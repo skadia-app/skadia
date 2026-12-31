@@ -7543,8 +7543,13 @@
       "selectedCount_other": "{{count}} seleccionados",
       "recalculate": {
         "title": "¿Detectar de nuevo?",
-        "message": "¿Descartar todos los trayectos en remonte detectados para esta actividad y detectarlos de nuevo? Los remontes rechazados antes pueden volver a proponerse.",
+        "message": "¿Descartar todos los trayectos en remonte detectados para esta actividad y detectarlos de nuevo? También se pierden tus confirmaciones y rechazos. Los remontes detectados de nuevo solo cuentan cuando los confirmas.",
         "confirm": "Sí, detectar de nuevo"
+      },
+      "turnOff": {
+        "title": "¿Desactivar la detección de remontes?",
+        "message": "¿Descartar todos los trayectos en remonte de esta actividad y no detectar más? También se pierden tus confirmaciones y rechazos.",
+        "confirm": "Sí, desactivar"
       },
       "title": "Revisar remontes",
       "openHelp": "Abrir ayuda de detección de remontes",

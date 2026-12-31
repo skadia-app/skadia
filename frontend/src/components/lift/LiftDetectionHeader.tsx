@@ -13,6 +13,8 @@ import { useToast } from '@/lib/toast'
 import { apiFetch } from '@/lib/auth'
 import { ApiError, throwOnApiResponse } from '@/api/client'
 import { fetchActiveJobs } from '@/api/jobs'
+import DiscardLiftsDialog from './DiscardLiftsDialog'
+import { isLiftDetectionOff } from './liftErrors'
 
 interface LiftDetectionHeaderProps {
   activityId: string
@@ -22,6 +24,8 @@ interface LiftDetectionHeaderProps {
   onJobStarted: () => void
   compact?: boolean
   osmSnapAvailable?: boolean
+  /** The activity has lifts, or it is not known yet. A change of the detection discards them, so it asks first. */
+  hasLiftsToDiscard?: boolean
 }
 
 interface LocalSettings {
@@ -118,6 +122,7 @@ export default function LiftDetectionHeader({
   onJobStarted,
   compact = false,
   osmSnapAvailable = true,
+  hasLiftsToDiscard = true,
 }: LiftDetectionHeaderProps) {
   const { addToast } = useToast()
   const { t } = useTranslation()
@@ -127,6 +132,7 @@ export default function LiftDetectionHeader({
   const resetMutation = useResetLiftDetectionConfig(activityId)
 
   const [local, setLocal] = useState<LocalSettings | null>(null)
+  const [unconfirmed, setUnconfirmed] = useState<DetectionUpdate | null>(null)
 
   // Sync local state when query data arrives or changes (e.g. after reset).
   useEffect(() => {
@@ -173,6 +179,10 @@ export default function LiftDetectionHeader({
       }
     },
     onError: err => {
+      if (isLiftDetectionOff(err)) {
+        addToast({ type: 'warning', title: t('lift.detectionHeader.masterOff') })
+        return
+      }
       if (err instanceof ApiError && err.status === 409) {
         addToast({ type: 'info', title: t('lift.detectionHeader.toasts.jobAlreadyRunning') })
         onJobStarted()
@@ -200,16 +210,24 @@ export default function LiftDetectionHeader({
   const allDisabled = masterOff || jobRunning || isApplying
   const resetUnavailable = override && !startsBackgroundRecompute(data, resetTargetSettings(data, osmSnapAvailable))
 
+  const apply = (update: DetectionUpdate) => {
+    setUnconfirmed(null)
+    if (update.kind === 'put') setLocal(update.settings)
+    recomputeMutation.mutate(update)
+  }
+
+  const request = (update: DetectionUpdate) => {
+    if (hasLiftsToDiscard) setUnconfirmed(update)
+    else apply(update)
+  }
+
   const handleToggle = (patch: Partial<LocalSettings>) => {
-    if (!local) return
-    const next = clampSettingsForCapabilities({ ...local, ...patch }, osmSnapAvailable)
-    setLocal(next)
-    recomputeMutation.mutate({ kind: 'put', settings: next })
+    request({ kind: 'put', settings: clampSettingsForCapabilities({ ...local, ...patch }, osmSnapAvailable) })
   }
 
   const handleReset = () => {
     if (resetUnavailable) return
-    recomputeMutation.mutate({ kind: 'reset' })
+    request({ kind: 'reset' })
   }
 
   return (
@@ -295,6 +313,13 @@ export default function LiftDetectionHeader({
       )}
       {!masterOff && resetUnavailable && (
         <p className="text-xs text-amber-700 dark:text-amber-400">{t('lift.detectionHeader.resetUnavailable')}</p>
+      )}
+      {unconfirmed && (
+        <DiscardLiftsDialog
+          turnsOff={unconfirmed.kind === 'put' && !startsBackgroundRecompute(data, unconfirmed.settings)}
+          onConfirm={() => apply(unconfirmed)}
+          onClose={() => setUnconfirmed(null)}
+        />
       )}
     </div>
   )

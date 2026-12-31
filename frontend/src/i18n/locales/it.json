@@ -7543,8 +7543,13 @@
       "selectedCount_other": "{{count}} selezionate",
       "recalculate": {
         "title": "Rilevare di nuovo?",
-        "message": "Eliminare tutte le corse in impianto rilevate per questa attività e rilevarle di nuovo? Gli impianti rifiutati in precedenza potrebbero essere proposti di nuovo.",
+        "message": "Eliminare tutte le corse in impianto rilevate per questa attività e rilevarle di nuovo? Andranno perse anche le tue conferme e i tuoi rifiuti. Gli impianti rilevati di nuovo contano solo dopo la tua conferma.",
         "confirm": "Sì, rileva di nuovo"
+      },
+      "turnOff": {
+        "title": "Disattivare il rilevamento degli impianti?",
+        "message": "Eliminare tutte le corse in impianto di questa attività e non rilevarne più? Andranno perse anche le tue conferme e i tuoi rifiuti.",
+        "confirm": "Sì, disattiva"
       },
       "title": "Controlla impianti",
       "openHelp": "Apri aiuto rilevamento impianti",
