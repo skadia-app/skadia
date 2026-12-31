@@ -10,6 +10,7 @@ import (
 	agenttools "github.com/skadia-app/skadia/services/api/internal/agent/tools"
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
+	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
@@ -71,6 +72,10 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 	h.AgentWriteTools = toolRegistry.WriteTools
 	toolDeps.RouteGoalSuggester = routeGoalSuggester(h)
 	toolDeps.CoverageAtPoint = h.CoverageAtPoint
+	// The graph manager is attached to h later during startup.
+	toolDeps.Isochrone = func(ctx context.Context, req routing.IsochroneRequest) (*routing.Isochrone, error) {
+		return h.GraphManager.Isochrone(ctx, req)
+	}
 	toolDeps.StartTagLocationBackfill = h.StartTagLocationBackfill
 }
 

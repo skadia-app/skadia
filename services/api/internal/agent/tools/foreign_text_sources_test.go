@@ -34,10 +34,6 @@ var noneToolSourceReviews = map[string]map[string]string{
 		"activity_photos":   "only COUNT(*) as photo_count, no content",
 		"activity_weather":  "reads temperature, wind and precipitation (numbers), allowlisted reading type and condition; condition is returned only when it equals a label of enrichment.WeatherConditionLabels (the fixed set mapWeatherCode produces), otherwise NULL, because the column also takes arbitrary text from data imports; the free-text columns label, tags and model are not read",
 	},
-	"get_isochrone": {
-		"osm_ways":              "routing graph costs only, no names",
-		"osm_ways_vertices_pgr": "vertex ids and coordinates only, no names",
-	},
 	"query_gear_maintenance": {
 		"gear_documents": "the workshop view behind it reads only photo document IDs (loadWorkshopPhotos), no file names or extracted text",
 	},

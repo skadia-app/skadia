@@ -23,6 +23,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/geosearch"
 	"github.com/skadia-app/skadia/services/api/internal/ml"
+	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -197,10 +198,12 @@ type Deps struct {
 	// CoverageAtPoint reads raw coverage codes at a point; the bool is false
 	// when no coverage grids are loaded.
 	CoverageAtPoint func(ctx context.Context, layers []string, lat, lon float64) (map[string]int, bool)
-	LLM             *agent.LLMResolver
-	SQLAgent        *agent.SQLAgent
-	Audit           *agent.AuditWriter
-	Confirm         *agent.ConfirmationManager
+	// Isochrone searches the routing graph this process has loaded right now.
+	Isochrone func(context.Context, routing.IsochroneRequest) (*routing.Isochrone, error)
+	LLM       *agent.LLMResolver
+	SQLAgent  *agent.SQLAgent
+	Audit     *agent.AuditWriter
+	Confirm   *agent.ConfirmationManager
 	// Access loads the rights of the user's access. Without it nothing but
 	// public data is readable.
 	Access             agent.AccessLoader

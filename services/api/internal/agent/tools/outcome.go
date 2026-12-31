@@ -65,12 +65,20 @@ func completedRead(tool *Tool, value any) agent.ToolRuntimeResult {
 		case routeStatusBlocked, "unavailable":
 			outcome, reason = agent.OutcomeBlocked, "unavailable"
 		}
-	case "gear_service_events", "get_activity_detail", "get_isochrone", "search_photos_by_content":
+	case "gear_service_events", "get_activity_detail", "search_photos_by_content":
 		switch {
 		case data["error"] != nil:
 			return runtimeResult(nil, agent.OutcomeFailed, "execution_failed")
 		case data["reason"] == "not_indexed" || data["fallback"] == true:
 			outcome, reason = agent.OutcomeBlocked, "unavailable"
+		}
+	case "get_isochrone":
+		switch data["status"] {
+		case "ok", "no_area", "not_measurable":
+		case isochroneNoNetwork:
+			outcome, reason = agent.OutcomeBlocked, "unavailable"
+		default:
+			outcome = agent.OutcomeUnknown
 		}
 	case "query_weather_at_point_time", "geocode_place":
 		switch data["status"] {

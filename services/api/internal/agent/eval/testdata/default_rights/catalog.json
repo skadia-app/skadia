@@ -215,7 +215,7 @@
     },
     "get_isochrone": {
       "area": "routing",
-      "summary": "Calculate a reachability area from a coordinate using the pgRouting topology.",
+      "summary": "Estimate the area a one-way hike can reach from a coordinate, in km².",
       "requires": [
         "get_agent_service_status",
         "resolve_route_place"

@@ -1838,7 +1838,7 @@
   },
   "get_isochrone": {
     "name": "get_isochrone",
-    "description": "Calculate a reachability area from a coordinate using the pgRouting topology.",
+    "description": "Estimate the area a one-way hike can reach from a coordinate, in km². 1 to 180 minutes, default 30. Hiking only, never cycling time. With each area, state the hiking profile and that time starts at the nearest network node, not counting the way there. The outline includes ground between paths and proves neither reachability of each point nor a return in time. Only the largest connected part counts: the area can be too small, miss the start or shrink with more time. truncated=true: only part was calculated; claim neither completeness nor a minimum. no_area and not_measurable have no size; never fill in one from earlier results.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -1847,14 +1847,19 @@
       ],
       "properties": {
         "lat": {
-          "type": "number"
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
         },
         "lng": {
-          "type": "number"
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
         },
         "time_minutes": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 180
         }
       },
       "additionalProperties": false
