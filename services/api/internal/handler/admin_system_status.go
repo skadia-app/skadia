@@ -249,7 +249,7 @@ func (h *Handler) collectCompressionSnapshot(ctx context.Context) systemstatus.C
 	snap.CompressedChunks = int(compressedChunks)
 	snap.UncompressedChunks = int(uncompressedChunks)
 	var toggleRunning, toggleFailed int64
-	_ = h.DB.Pool.QueryRow(ctx, `
+	_ = h.DB.Pool.QueryRow(dbaccount.System(ctx, dbaccount.Jobs), `
 		SELECT COUNT(*) FILTER (WHERE status IN ('queued','running')),
 		       COUNT(*) FILTER (WHERE status = 'failed' AND COALESCE(updated_at, finished_at, started_at, NOW()) >= NOW() - INTERVAL '24 hours')
 		  FROM background_jobs
@@ -307,11 +307,13 @@ func (h *Handler) storageMaintenanceModeActive(ctx context.Context) bool {
 	).Scan(&value) == nil
 }
 
+// collectJobsComponent counts the jobs of all accounts and of the instance,
+// which the account of the calling administrator does not see.
 func (h *Handler) collectJobsComponent(ctx context.Context) systemstatus.ComponentStatus {
 	snap := systemstatus.JobSnapshot{CheckedAt: time.Now().UTC()}
 	if h.DB != nil && h.DB.Pool != nil {
 		var running, stuck, failed int64
-		_ = h.DB.Pool.QueryRow(ctx, `
+		_ = h.DB.Pool.QueryRow(dbaccount.System(ctx, dbaccount.Jobs), `
 			SELECT
 			  COUNT(*) FILTER (WHERE status IN ('queued','running')) AS running,
 			  COUNT(*) FILTER (WHERE status IN ('queued','running') AND COALESCE(updated_at, started_at, NOW()) < NOW() - INTERVAL '2 hours') AS stuck,
@@ -325,12 +327,14 @@ func (h *Handler) collectJobsComponent(ctx context.Context) systemstatus.Compone
 	return systemstatus.JobStatusFromSnapshot(snap)
 }
 
+// collectGDPRArtifactComponent counts, like collectJobsComponent, for all
+// accounts.
 func (h *Handler) collectGDPRArtifactComponent(ctx context.Context) systemstatus.ComponentStatus {
 	snap := systemstatus.GDPRArtifactSnapshot{CheckedAt: time.Now().UTC()}
 	if h.DB != nil && h.DB.Pool != nil {
 		var staging string
 		var activeExports, activeImports, expired int64
-		_ = h.DB.Pool.QueryRow(ctx, `
+		_ = h.DB.Pool.QueryRow(dbaccount.System(ctx, dbaccount.Jobs), `
 			SELECT
 			  COUNT(*) FILTER (WHERE j.job_type = 'gdpr_export' AND j.status IN ('queued','running')) AS active_exports,
 			  COUNT(*) FILTER (WHERE j.job_type = 'data_import' AND j.status IN ('queued','running')) AS active_imports,

@@ -61,7 +61,7 @@ func jobMarkSQL(source JobSource, listed string) string {
 // ListedJobMarks reads the marks of the job lists of several users in one
 // statement; includeSystem adds those of the installation's system jobs.
 func (db *DB) ListedJobMarks(ctx context.Context, userIDs []string, includeSystem bool, hiddenTaskKeys []string) (ListedJobMarks, error) {
-	rows, err := db.Pool.Query(ctx, listedJobMarksSQL, pgx.StrictNamedArgs{
+	rows, err := db.Pool.Query(jobListContext(ctx, includeSystem), listedJobMarksSQL, pgx.StrictNamedArgs{
 		"owners":          backgroundJobOwners(userIDs, includeSystem),
 		"users":           userIDs,
 		"hidden_tasks":    hiddenTaskKeys,

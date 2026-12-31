@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -129,5 +130,70 @@ func TestSystemStatusReadsTheCompressionSwitchOfTheInstance(t *testing.T) {
 	h := &Handler{DB: &database.DB{Pool: pool, Accounts: sw}}
 	if snap := h.collectCompressionSnapshot(dbaccount.As(t.Context(), admin)); !snap.SettingEnabled {
 		t.Fatal("the compression switch of the instance reads as off")
+	}
+}
+
+// The system status counts the jobs of every account and of the instance, not
+// only those of the administrator who reads it.
+func TestSystemStatusCountsTheJobsOfEveryAccount(t *testing.T) {
+	fixture := testdb.Open(t)
+	admin, user := insertTestUser(t, fixture, WithIsAdmin(true)), insertTestUser(t, fixture)
+	pool, sw := strict.Open(t)
+	h := &Handler{DB: &database.DB{Pool: pool, Accounts: sw}}
+	ctx := dbaccount.As(t.Context(), admin)
+	counts := func() [3]int {
+		t.Helper()
+		failed, err := strconv.Atoi(h.collectJobsComponent(ctx).Details["failed_last_24h_count"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		bytes, err := strconv.Atoi(h.collectGDPRArtifactComponent(ctx).Details["staging_bytes"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return [3]int{failed, bytes, h.collectCompressionSnapshot(ctx).ToggleJobsFailed24h}
+	}
+	before := counts()
+	t.Cleanup(func() {
+		_, _ = fixture.Exec(context.Background(), `DELETE FROM background_jobs WHERE error = 'status-test' OR user_id = $1`, user)
+	})
+	execStreamSQL(t, fixture, `INSERT INTO background_jobs (user_id, job_type, entity_name, status, error, finished_at) VALUES
+		($1, 'synthetic', 'synthetic', 'failed', 'status-test', NOW()), ($2, 'compression_toggle', 'synthetic', 'failed', 'status-test', NOW())`, user, database.SystemJobUserID)
+	execStreamSQL(t, fixture, `WITH export AS (
+			INSERT INTO background_jobs (user_id, job_type, entity_name, status, finished_at) VALUES ($1::text, 'gdpr_export', 'synthetic', 'completed', NOW()) RETURNING id)
+		INSERT INTO gdpr_artifact_reservations (job_id, user_id, backend, kind, reserved_bytes, committed_bytes, expires_at)
+		SELECT id, $1::uuid, 'local', 'export', 5000, 4242, NOW() + INTERVAL '1 hour' FROM export`, user)
+	if after, want := counts(), [3]int{before[0] + 2, before[1] + 4242, before[2] + 1}; after != want {
+		t.Fatalf("failed jobs, bytes of archives and failed switches: %v, want %v", after, want)
+	}
+}
+
+// An administrator lists the jobs of the installation next to the own ones,
+// another account only the own ones, and nobody those of the other.
+func TestJobListShowsTheInstallationToAdministrators(t *testing.T) {
+	fixture := testdb.Open(t)
+	admin, user := insertTestUser(t, fixture, WithIsAdmin(true)), insertTestUser(t, fixture)
+	seedStreamJob(t, fixture, admin, "photo_clip_embed")
+	seedStreamJob(t, fixture, user, "photo_clip_embed")
+	seedStreamJob(t, fixture, database.SystemJobUserID, "osm_import")
+	pool, sw := strict.Open(t)
+	h := &Handler{DB: &database.DB{Pool: pool, Accounts: sw}}
+	for id, want := range map[string]map[string]bool{admin: {admin: true, database.SystemJobUserID: true}, user: {user: true}} {
+		ctx := dbaccount.As(t.Context(), id)
+		jobs, err := h.DB.ListActiveJobs(ctx, database.JobSourceBackground, id, id == admin, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		owners := map[string]bool{}
+		for _, job := range jobs {
+			owners[job.UserID] = true
+		}
+		marks, err := h.DB.ListedJobMarks(ctx, []string{id}, id == admin, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !maps.Equal(owners, want) || len(marks) != len(want) {
+			t.Errorf("owners of the jobs %v and marks %v, want %v", owners, marks, want)
+		}
 	}
 }
