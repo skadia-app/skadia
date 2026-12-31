@@ -24,10 +24,14 @@ var runSQLInputSchema = json.RawMessage(`{
   "additionalProperties": false
 }`)
 
+// sqlColumnHints is all the model learns about these columns unless a skill
+// text is loaded. TestSQLColumnHintsMatchTheDatabase checks the names.
+const sqlColumnHints = " Columns (_s seconds, _m meters, _min minutes): activities.elapsed_time_s (with pauses) and moving_time_s; by activity_id: activity_stops.duration_s, activity_intervals.duration_s, activity_photos.duration_s (video, or null), activity_detected_laps(elapsed_time_s,avg_heart_rate), activity_laps and activity_splits.total_elapsed_time_s, activity_tags.tag_id; tags(id,name); automation_rules(id,name,is_active,priority); planned_routes(id,name,sport_type,total_distance_m,estimated_time_min); devices(id,type,custom_name,product_name). Hours: / 3600.0. Use unique result names. Geometries: ST_AsText."
+
 func RunSQLTool() *Tool {
 	return &Tool{
 		Name:        "run_sql",
-		Description: "Execute a validated read-only SQL query against Skadia data. activity_laps and activity_splits hold the values recorded by the device, which can differ from the activity totals in activities when a value decision applies (activity_value_decisions.source other than file); prefer activities for totals. When you add up or count activities, leave out those with exclude_from_totals, and also those whose parent_id refers to such an activity. For times, records and counts on segments use query_segments: segment_efforts also holds times that do not count. tags.activity_count is not maintained; use resolve_entity for the number of activities with a tag.",
+		Description: "Execute a validated read-only SQL query against Skadia data. activity_laps and activity_splits hold the values recorded by the device, which can differ from the activity totals in activities when a value decision applies (activity_value_decisions.source other than file); prefer activities for totals. When you add up or count activities, leave out those with exclude_from_totals, and also those whose parent_id refers to such an activity. For times, records and counts on segments use query_segments: segment_efforts also holds times that do not count. tags.activity_count is not maintained; use resolve_entity for the number of activities with a tag." + sqlColumnHints,
 		InputSchema: runSQLInputSchema,
 		Permission:  PermissionRead,
 		AuditMode:   AuditRead,
