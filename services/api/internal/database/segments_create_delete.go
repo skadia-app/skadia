@@ -237,7 +237,7 @@ func similarSegmentExistsTx(ctx context.Context, tx pgx.Tx, userID, sportGroup s
 	rows, err := tx.Query(ctx, `
 		WITH imported AS MATERIALIZED (
 			SELECT track, ST_Length(track::geography) AS length_m,
-			       -- Web Mercator stretches distances with the latitude.
+			       -- As geo.MercatorDistance.
 			       $4 / cos(radians(ST_Y(ST_StartPoint(track)))) AS mercator_distance
 			FROM (SELECT ST_SetSRID(ST_GeomFromGeoJSON($3), 4326) AS track) t
 		)

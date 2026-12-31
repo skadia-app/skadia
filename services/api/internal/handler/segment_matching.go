@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	segmentMatchThresholdM     = 30.0 // largest distance between a ride and the course
+	segmentMatchThresholdM     = 30.0 // largest distance on the ground between a ride and the course
 	subTrackLengthTolerancePct = 0.40 // ±40% length tolerance
 	minSegmentEffortTimeS      = 5    // minimum effort duration
 	minSegmentMatchPoints      = 5    // minimum number of GPS points of an activity
@@ -170,6 +170,9 @@ func (a effortSource) courseEfforts(gpsStream []database.GPSStreamPoint, cand da
 	if course == nil {
 		return nil
 	}
+	// One latitude serves the whole course. Up to 60 degrees this changes the limit
+	// by less than 1 m over 100 km from north to south.
+	limit := geo.MercatorDistance(segmentMatchThresholdM, endpoints.StartLat)
 	for _, trav := range findTraversals(gpsStream, endpoints) {
 		if trav.isReverse && shouldSkipReverseTraversal(cand) {
 			continue
@@ -184,8 +187,8 @@ func (a effortSource) courseEfforts(gpsStream []database.GPSStreamPoint, cand da
 		ride := geo.LineStringToMercator(subLS)
 		// Between its points a ride is unknown, while a course has to be ridden
 		// along its whole length.
-		deviationM := geo.FarthestPointPlanar(ride, course)
-		if deviationM > segmentMatchThresholdM || !geo.LineCoveredPlanar(course, ride, segmentMatchThresholdM) {
+		deviation := geo.FarthestPointPlanar(ride, course)
+		if deviation > limit || !geo.LineCoveredPlanar(course, ride, limit) {
 			continue
 		}
 		elapsedS := elapsedSeconds(gpsStream, trav.startIdx, trav.endIdx)
@@ -197,7 +200,7 @@ func (a effortSource) courseEfforts(gpsStream []database.GPSStreamPoint, cand da
 		slog.Info("segment matched",
 			"activity_id", a.activityID,
 			"segment_id", cand.SegmentID,
-			"deviation_m", deviationM,
+			"deviation_m", deviation/geo.MercatorDistance(1, endpoints.StartLat),
 			"elapsed_s", effort.ElapsedTimeS,
 			"is_reverse", trav.isReverse)
 	}
