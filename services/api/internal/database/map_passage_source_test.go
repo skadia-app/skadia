@@ -100,31 +100,36 @@ func TestMapPassageSourcesWindow(t *testing.T) {
 	}
 }
 
-func TestMapPassageSourcesVisibility(t *testing.T) {
+// The owner's passages keep all their values in a privacy zone, whether its
+// mask is stored already or not, and on a map that is hidden from others.
+func TestMapPassageSourcesOwnZones(t *testing.T) {
 	f := newPassageSourceFixture(t)
 	id := f.track("cycling", passageSourceLine, nil, checkpointSecond(0))
 	course := testMapPassageCourse(t, []mapPassageControl{{[2]float64{12, 42}, 20}, {[2]float64{12.003, 42}, 20}})
-	measure := func(wantLines int) {
+	measure := func(step string) {
 		t.Helper()
 		s := f.sources(nil, 1)[id]
 		fwd, _, err := course.measure(t.Context(), s.Recording, s.AllowEdge)
-		if err != nil || len(fwd) != 1 || (fwd[0].DistanceM == nil) != (wantLines == 2) || (fwd[0].ElevationGainM == nil) != (wantLines == 2) {
-			t.Fatalf("passage: %+v %v", fwd, err)
+		if err != nil || len(fwd) != 1 || fwd[0].DistanceM == nil || fwd[0].ElevationGainM == nil {
+			t.Fatalf("%s: passage %+v %v", step, fwd, err)
 		}
 		lines, err := mapPassageLines(t.Context(), s.Recording, fwd[0], s.AllowEdge)
-		if err != nil || len(lines) != wantLines {
-			t.Fatalf("lines: %v %v", lines, err)
+		if err != nil || len(lines) != 1 {
+			t.Fatalf("%s: lines %v %v", step, lines, err)
 		}
 	}
-	measure(1)
+	measure("no zone")
+	const mask = `UPDATE activity_tracks SET track_public=skadia_privacy_mask_track(track_full,skadia_privacy_zones_geom($1)) WHERE activity_id=$2`
 	f.exec(`INSERT INTO user_privacy_zones(user_id,name,zone_type,center,radius_m,is_active)
  VALUES ($1,'Zone','circle',ST_SetSRID(ST_Point(12.0015,42),4326),20,true)`, f.user)
-	measure(2)
-	f.exec(`UPDATE activity_tracks SET track_public=skadia_privacy_mask_track(track_full,skadia_privacy_zones_geom($1)) WHERE activity_id=$2`, f.user, id)
-	f.exec(`UPDATE user_privacy_zones SET is_active=false WHERE user_id=$1`, f.user)
-	measure(2)
-	f.exec(`UPDATE activity_tracks SET track_public=ST_GeomFromText('MULTILINESTRING EMPTY',4326) WHERE activity_id=$1`, id)
-	f.sources(nil, 0)
+	measure("zone on the way")
+	f.exec(mask, f.user, id)
+	measure("stored mask")
+	f.exec(`UPDATE user_privacy_zones SET radius_m=5000 WHERE user_id=$1`, f.user)
+	f.exec(mask, f.user, id)
+	measure("zone around start and finish")
+	f.exec(`UPDATE activities SET hide_map=true WHERE id=$1`, id)
+	measure("hidden map")
 }
 
 func TestMapPassageSourcesDenseMap(t *testing.T) {
@@ -149,9 +154,7 @@ func TestMapPassageSourcesDenseMap(t *testing.T) {
 	check(map[string]string{"teleport_threshold_m": "110"}, 0)
 	f.exec(`INSERT INTO user_privacy_zones(user_id,name,zone_type,center,radius_m,is_active)
  VALUES ($1,'Zone','circle',ST_SetSRID(ST_Point(12.001,42),4326),15,true)`, f.user)
-	check(nil, 0)
-	f.exec(`UPDATE user_privacy_zones SET center=ST_SetSRID(ST_Point(12.001,42.0005),4326) WHERE user_id=$1`, f.user)
-	check(nil, 0)
+	check(nil, 1)
 }
 
 func TestMapPassageSourcesRepeatedEdges(t *testing.T) {
@@ -159,8 +162,6 @@ func TestMapPassageSourcesRepeatedEdges(t *testing.T) {
 	id := f.track("cycling", "LINESTRING(12 42,12.001 42,12 42,12.001 42,12.002 42)", nil, checkpointSecond(0))
 	// The saved line contains only one of the two identical forward
 	// traversals. It cannot witness both, or tell which copy survived.
-	f.exec(`UPDATE activity_tracks SET track_public=ST_GeomFromText(
- 'MULTILINESTRING((12.001 42,12 42,12.001 42,12.002 42))',4326) WHERE activity_id=$1`, id)
 	f.exec(`UPDATE heatmap_lines SET geom=ST_GeomFromText(
  'LINESTRING(12.001 42,12 42,12.001 42,12.002 42)',4326) WHERE activity_id=$1`, id)
 	s := f.sources(nil, 1)[id]
@@ -195,7 +196,7 @@ func TestMapPassageSourcesGroups(t *testing.T) {
 	f.exec("UPDATE activities SET sub_type=NULL WHERE id=$1", second)
 	f.sources(map[string]string{"sub_type": "road"}, 0)
 	f.exec("UPDATE activities SET hide_map=true WHERE id=$1", main)
-	f.sources(nil, 0)
+	f.sources(nil, 2)
 }
 
 func TestMapPassageSourcesLegs(t *testing.T) {

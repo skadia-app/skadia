@@ -219,29 +219,41 @@ func TestMapSearchAccount(t *testing.T) {
 	f.page(mapCircle, "", 0)
 }
 
+// The owner finds all activities where they went, also inside privacy zones
+// and with a map that is hidden from others. A pending refresh of what others
+// see does not make the result incomplete.
 func TestMapSearchPrivacy(t *testing.T) {
-	f := newMapFixture(t)
-	id := f.track("cycling", mapCrossing, nil)
+	f, other := newMapFixture(t), newMapFixture(t)
+	through := f.track("cycling", mapCrossing, nil)
+	inside := f.track("running", "LINESTRING(11.9999 42,12.0001 42)", nil)
+	hidden := f.track("hiking", mapCrossing, nil)
+	f.exec(`UPDATE activities SET hide_map=true WHERE id=$1`, hidden)
 	f.exec(`INSERT INTO user_privacy_zones(user_id,name,zone_type,center,radius_m,is_active)
  VALUES($1,'Zone','circle',ST_SetSRID(ST_Point(12,42),4326),150,true)`, f.account)
 	f.exec(`INSERT INTO privacy_track_refreshes(user_id) VALUES($1)`, f.account)
-	for _, attempts := range []int{0, 99} {
-		f.exec(`UPDATE privacy_track_refreshes SET attempts=$2 WHERE user_id=$1`, f.account, attempts)
-		if !f.page(mapCircle, "", 0).Incomplete {
-			t.Fatal("missing refresh warning")
+	reader, stranger := f.boundReader(), other.boundReader()
+	check := func(step string) {
+		t.Helper()
+		if p := reader.page(mapCircle, "", 3); p.Incomplete {
+			t.Errorf("%s: incomplete", step)
 		}
-		f.detail(mapCircle, id, 404)
-		d := f.detail(`{"center":[12.004,42],"radius_m":10}`, id, 200)
-		var g struct{ Coordinates [][][2]float64 }
-		if err := json.Unmarshal(d.Lines[0].Geometry, &g); err != nil || !d.Incomplete || len(g.Coordinates) != 2 || g.Coordinates[0][1][0] >= 11.999 || g.Coordinates[1][0][0] <= 12.001 {
-			t.Fatalf("crossed hidden stretch: %s", d.Lines[0].Geometry)
+		for id, box := range map[string][4]float64{through: {11.995, 42, 12.005, 42}, inside: {11.9999, 42, 12.0001, 42}, hidden: {11.995, 42, 12.005, 42}} {
+			d := reader.detail(mapCircle, id, 200)
+			var g struct {
+				Type        string
+				Coordinates [][][2]float64
+			}
+			if len(d.Lines) != 1 || json.Unmarshal(d.Lines[0].Geometry, &g) != nil || len(g.Coordinates) != 1 || d.BBox != box {
+				t.Errorf("%s: %s is cut: %+v", step, id, d)
+			}
+			stranger.detail(mapCircle, id, 404)
 		}
+		stranger.page(mapCircle, "", 0)
 	}
-	f.exec(`UPDATE user_privacy_zones SET radius_m=800 WHERE user_id=$1`, f.account)
-	f.page(`{"center":[12,42],"radius_m":1000}`, "", 0)
-	f.exec(`UPDATE user_privacy_zones SET is_active=false WHERE user_id=$1`, f.account)
-	f.exec(`UPDATE activity_tracks SET track_public=ST_GeomFromText('MULTILINESTRING EMPTY',4326) WHERE activity_id=$1`, id)
-	f.page(mapCircle, "", 0)
+	check("no stored mask")
+	f.exec(`UPDATE activity_tracks t SET track_public=skadia_privacy_mask_track(t.track_full,skadia_privacy_zones_geom($1))
+ FROM activities a WHERE a.id=t.activity_id AND a.user_id=$1`, f.account)
+	check("stored mask")
 }
 
 func TestMapSearchMultisport(t *testing.T) {
@@ -284,28 +296,6 @@ func TestMapSearchWorldCopiesAndGaps(t *testing.T) {
 	merged := f.track("cycling", mapCrossing, nil)
 	f.exec(`INSERT INTO activity_fusion_memberships(merged_id,source_id,field_key,user_id) VALUES($1,$2,'gps',$3)`, merged, id, f.account)
 	f.page(`{"center":[-180,10],"radius_m":120}`, "", 0)
-}
-
-func (f mapFixture) savePublicLines(id string) {
-	f.t.Helper()
-	f.exec(`DELETE FROM heatmap_lines WHERE activity_id=$1`, id)
-	f.exec(`INSERT INTO heatmap_lines(user_id,activity_id,sport_type,activity_date,geom,geom_3857)
- SELECT $1,$2,'running',CURRENT_DATE,g,ST_Transform(g,3857) FROM activity_tracks t CROSS JOIN skadia_heatmap_track_lines(t.track_public) g
- WHERE t.activity_id=$2`, f.account, id)
-}
-
-func TestMapSearchMaskedDiagonal(t *testing.T) {
-	f := newMapFixture(t)
-	id := f.track("running", "LINESTRING(11.997 41.998,12.004 42.002)", nil)
-	f.exec(`INSERT INTO user_privacy_zones(user_id,name,zone_type,center,radius_m,is_active)
- VALUES($1,'Zone','circle',ST_SetSRID(ST_Point(12,42),4326),120,true)`, f.account)
-	f.exec(`UPDATE activity_tracks SET track_public=skadia_privacy_mask_track(track_full,skadia_privacy_zones_geom($1)) WHERE activity_id=$2`, f.account, id)
-	f.savePublicLines(id)
-	d := f.detail(`{"center":[12,42],"radius_m":800}`, id, 200)
-	if d.BBox != [4]float64{11.997, 41.998, 12.004, 42.002} {
-		t.Fatal(d.BBox)
-	}
-	f.detail(mapCircle, id, 404)
 }
 
 func TestMapSearchLegacyFusion(t *testing.T) {
@@ -394,6 +384,8 @@ func TestMapSearchLegConnection(t *testing.T) {
 		t.Fatal("missing connection")
 	}
 	f.exec(`UPDATE activity_tracks SET track_public=ST_GeomFromText('MULTILINESTRING((11.995 42,11.996 42))',4326) WHERE activity_id=$1`, first)
+	reader.page(mapCircle, "", 1)
+	f.exec(`UPDATE activity_tracks SET track_full=ST_GeomFromText('LINESTRING(11.995 42,11.996 42)',4326) WHERE activity_id=$1`, first)
 	reader.page(mapCircle, "", 0)
 	reader.detail(mapCircle, whole, 404)
 }
@@ -461,13 +453,15 @@ func TestMapSearchEditedLegConnection(t *testing.T) {
 	}
 }
 
-func TestMapSearchManyMaskedParts(t *testing.T) {
+// An earlier version saved the parts of a track outside privacy zones. Until
+// the activity is saved again, they are shown as they are.
+func TestMapSearchManySavedParts(t *testing.T) {
 	f := newMapFixture(t)
 	id := f.track("running", "LINESTRING(12 42,12.00995 42)", nil)
-	f.exec(`UPDATE activity_tracks SET track_public=(
- SELECT ST_Collect(ST_Translate(ST_GeomFromText('LINESTRING(12 42,12.00005 42)',4326),i*0.0001,0) ORDER BY i)
- FROM generate_series(0,99) i) WHERE activity_id=$1`, id)
-	f.savePublicLines(id)
+	f.exec(`DELETE FROM heatmap_lines WHERE activity_id=$1`, id)
+	f.exec(`INSERT INTO heatmap_lines(user_id,activity_id,sport_type,activity_date,geom,geom_3857)
+ SELECT $1,$2,'running',CURRENT_DATE,g,ST_Transform(g,3857) FROM (
+  SELECT ST_Translate(ST_GeomFromText('LINESTRING(12 42,12.00005 42)',4326),i*0.0001,0) g FROM generate_series(0,99) i ORDER BY i) p`, f.account, id)
 	f.manyTracks()
 	for area, count := range map[string]int{
 		`{"polygon":[[12,41.99],[12.00004,41.99],[12.00004,42.01],[12,42.01]]}`: 1,
@@ -477,10 +471,9 @@ func TestMapSearchManyMaskedParts(t *testing.T) {
 		d := f.detail(area, id, 200)
 		var g struct{ Coordinates [][][2]float64 }
 		if len(d.Lines) != 1 || json.Unmarshal(d.Lines[0].Geometry, &g) != nil || len(g.Coordinates) != 100 {
-			t.Fatal("incomplete masked line")
+			t.Fatal("incomplete line")
 		}
 	}
-	f.exec(`UPDATE activity_tracks SET track_public=NULL WHERE activity_id=$1`, id)
 	f.detail(`{"center":[12.000075,42],"radius_m":1}`, id, 404)
 	f.detail(mapCircle, id, 200)
 }

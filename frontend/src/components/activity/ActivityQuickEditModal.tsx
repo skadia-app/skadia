@@ -460,7 +460,10 @@ export default function ActivityQuickEditModal({
               </label>
               {privacyDetailsOpen && (
                 <div className="mt-3 grid gap-2 md:grid-cols-3">
-                  <ToggleRow label={t('activityQuickEdit.privacy.hideMap')}>
+                  <ToggleRow
+                    label={t('activityQuickEdit.privacy.hideMap')}
+                    description={t('activityDetail.visibility.hideMapHint')}
+                  >
                     <Toggle
                       checked={draft.hideMap}
                       onChange={checked => patchDraft({ hideMap: checked })}

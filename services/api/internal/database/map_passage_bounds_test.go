@@ -153,30 +153,3 @@ func TestMapPassageCandidateDateLine(t *testing.T) {
 		f.checkCourseSource(c, id, 1)
 	}
 }
-
-func TestMapPassageZoneEnvelope(t *testing.T) {
-	f := newPassageSourceFixture(t)
-	id := f.track("cycling", "LINESTRING(12 42,12.005 42,12.01 42)", nil, checkpointSecond(0))
-	c := testMapPassageCourse(t, []mapPassageControl{{[2]float64{12, 42}, 30}, {[2]float64{12.01, 42}, 30}})
-	// Only the lower left corner of the box touches the last point.
-	f.exec(`INSERT INTO user_privacy_zones(user_id,name,zone_type,center,radius_m,is_active,polygon)
- VALUES($1,'Triangle','polygon',ST_SetSRID(ST_Point(12.011,42.001),4326),10,true,
- ST_GeomFromText('POLYGON((12.01 42.001,12.011 42,12.011 42.001,12.01 42.001))',4326))`, f.user)
-	f.checkCourseSource(c, id, 1)
-	f.exec("UPDATE user_privacy_zones SET polygon=ST_Translate(polygon,-0.003,-0.0005) WHERE user_id=$1", f.user)
-	f.checkCourseSource(c, id, 0)
-}
-
-func TestMapPassageSphericalZone(t *testing.T) {
-	f := newPassageSourceFixture(t)
-	id := f.track("cycling", "LINESTRING(12 60,12.02 60)", nil, checkpointSecond(0))
-	c := testMapPassageCourse(t, []mapPassageControl{{[2]float64{12, 60}, 30}, {[2]float64{12.02, 60}, 30}})
-	f.checkCourseSource(c, id, 1)
-	// The entire planar box of the strip lies south of the track. On
-	// the sphere its long edges bow north by about 105 m at the midpoint,
-	// putting the short track between them.
-	f.exec(`INSERT INTO user_privacy_zones(user_id,name,zone_type,center,radius_m,is_active,polygon)
- VALUES($1,'Arc','polygon',ST_SetSRID(ST_Point(12.01,59.9992),4326),10,true,
- ST_MakeEnvelope(11.51,59.9989,12.51,59.9995,4326))`, f.user)
-	f.checkCourseSource(c, id, 0)
-}

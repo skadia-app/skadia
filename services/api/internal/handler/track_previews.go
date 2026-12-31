@@ -20,7 +20,7 @@ const (
 )
 
 // GetTrackPreviews handles POST /api/v1/activities/track-previews.
-// It returns paginated activity metadata, tags, lead photo, and privacy-safe
+// It returns paginated activity metadata, tags, lead photo, and the
 // bounding boxes for a batch of activity IDs owned by the authenticated user. A
 // recording group is one entry: its primary recording with the requested
 // activities it stands for in track_ids.

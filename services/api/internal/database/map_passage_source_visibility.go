@@ -11,8 +11,8 @@ import (
 
 // A timed chord must pass two independent checks. SQL tests the chord
 // itself. Here its original map path must also be present, including any
-// additional vertices between the two fixes. Mask boundaries have no time
-// and can never become new fixes.
+// additional vertices between the two fixes: a jump can lie between them, and
+// saved lines can lag behind a changed track.
 func (in mapPassageInput) restrictEdges(ctx context.Context, recording CheckpointRecording, allowed []bool) error {
 	points := recording.points
 	if len(points) < 2 {

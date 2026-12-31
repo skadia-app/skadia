@@ -1801,7 +1801,7 @@
       "recordingGroupSports": "Comparer les sports des groupes d’enregistrements",
       "valueTransition": "Changement de valeur",
       "valueBulk": "Modification groupée des valeurs",
-      "privacyTracks": "Appliquer les zones privées aux traces et à la heatmap",
+      "privacyTracks": "Appliquer les zones privées à ce que voient les autres",
       "segmentEffortZones": "Vérifier les temps de segment dans les zones privées"
     },
     "status": {
@@ -3846,7 +3846,7 @@
       "chooseIntensity": "Choisir l'intensité...",
       "yesHideMap": "Oui (masquer la carte)",
       "noShowMap": "Non (afficher la carte)",
-      "hideMapWarning": "Attention, cette action masque la carte de façon permanente. Vérifie que les conditions sont correctes.",
+      "hideMapHint": "S’applique uniquement aux autres : ils ne voient pas la carte, toi si. Tu peux modifier ce réglage dans chaque activité.",
       "runTaskSchedule": "Tâche planifiée",
       "chooseSchedule": "Choisir une tâche planifiée...",
       "scheduleMissingOption": "Plus disponible",
@@ -5366,7 +5366,7 @@
       "title": "Visibilité",
       "whoCanSee": "Qui peut voir cette activité ?",
       "hideMap": "Masquer la carte",
-      "hideMapHint": "La carte n'est pas affichée aux autres utilisateurs",
+      "hideMapHint": "Les autres ne voient pas la carte. Toi, tu la vois toujours.",
       "visibleData": "Données visibles",
       "dataHint": "Les données non sélectionnées sont masquées pour les autres utilisateurs.",
       "data": {
@@ -5914,7 +5914,7 @@
     "newButton": "Nouvelle zone",
     "editTitle": "Modifier la zone privée",
     "newTitle": "Nouvelle zone privée",
-    "description": "Les données GPS dans les zones privées actives sont masquées dans les vues publiques. Protège les lieux sensibles comme ton domicile ou ton lieu de travail.",
+    "description": "Les données GPS dans les zones privées actives sont masquées pour les autres. Toi, tu vois toujours tes traces en entier, y compris sur la heatmap et dans la recherche de sorties. Protège les lieux sensibles comme ton domicile ou ton lieu de travail.",
     "loading": "Chargement des zones privées…",
     "empty": "Aucune zone privée définie.",
     "createFirst": "Créer la première zone",
@@ -5973,7 +5973,7 @@
       "pin": "Pin",
       "zone": "Zone",
       "pinDescription": "position exacte pour les règles. Déplace le point bleu sur la carte.",
-      "zoneDescription": "zone de masquage, invisible dans la heatmap publique.",
+      "zoneDescription": "partie de tes traces que les autres ne voient pas. Toi, tu la vois toujours.",
       "pinOutside": "Le pin est hors de la zone — il sera replacé au centre de la zone lors de l'enregistrement.",
       "offsetPinDisabledHint": "Active cette option pour séparer la position exacte (pin) de la zone de masquage.",
       "zoneColor": "Couleur de la zone",
@@ -6272,7 +6272,7 @@
       "automationDescription": "Règles pour les affectations et tags automatiques.",
       "automationRules": "Règles d'automatisation",
       "privacyTitle": "Confidentialité",
-      "privacyDescription": "Définis des zones où les données GPS sont automatiquement masquées dans les vues publiques.",
+      "privacyDescription": "Définis des zones où tes données GPS sont automatiquement masquées pour les autres.",
       "managePrivateZones": "Gérer les zones privées"
     },
     "map": {

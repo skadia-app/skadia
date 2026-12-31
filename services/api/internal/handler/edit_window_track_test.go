@@ -278,9 +278,13 @@ func TestTrimRetiresEffortsOutsideWindow(t *testing.T) {
 					AND ST_Length(ST_Intersection(t.track_public, skadia_privacy_zones_geom($2))::geography) > 1`, id, e.userID); n != 0 {
 					t.Errorf("%s: public track in the zone", what)
 				}
-				if n := e.srCount(`SELECT count(*) FROM heatmap_lines WHERE activity_id = $1
-					AND ST_Length(ST_Intersection(geom, skadia_privacy_zones_geom($2))::geography) > 1`, id, e.userID); n != 0 {
-					t.Errorf("%s: heatmap in the zone", what)
+			}
+			// The job of the edit renews the owner's lines.
+			heatmap := func(what string) {
+				t.Helper()
+				if n := e.srCount(`SELECT count(*) FROM heatmap_lines h JOIN activity_tracks t USING (activity_id)
+					WHERE activity_id = $1 AND ST_OrderingEquals(h.geom, t.track_full)`, id); n != 1 {
+					t.Errorf("%s: the owner's heatmap is not the shown track", what)
 				}
 			}
 			inZone := func(what string, want int) {
@@ -290,6 +294,7 @@ func TestTrimRetiresEffortsOutsideWindow(t *testing.T) {
 				}
 			}
 			visible("before")
+			heatmap("before")
 			inZone("before", 1)
 
 			e.ewtTrim(id, tc.from, tc.to)
@@ -300,12 +305,14 @@ func TestTrimRetiresEffortsOutsideWindow(t *testing.T) {
 			}
 			e.srDrain()
 			visible("trim, job")
+			heatmap("trim, job")
 			inZone("trim, job", 0)
 
 			e.ewtDiscard(id)
 			visible("discard")
 			e.srDrain()
 			visible("discard, job")
+			heatmap("discard, job")
 			inZone("discard, job", 1)
 		})
 	}

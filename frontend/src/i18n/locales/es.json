@@ -1800,7 +1800,7 @@
       "recordingGroupSports": "Comparar los deportes de los grupos de grabaciones",
       "valueTransition": "Cambio de valor",
       "valueBulk": "Modificación masiva de valores",
-      "privacyTracks": "Aplicar las zonas privadas a los tracks y al mapa de calor",
+      "privacyTracks": "Aplicar las zonas privadas a lo que ven los demás",
       "segmentEffortZones": "Comprobar los tiempos de segmento en las zonas privadas",
       "geodataSegmentFormat": "Reemplazar segmentos de enrutamiento ilegibles"
     },
@@ -3846,7 +3846,7 @@
       "chooseIntensity": "Elegir intensidad...",
       "yesHideMap": "Sí (ocultar mapa)",
       "noShowMap": "No (mostrar mapa)",
-      "hideMapWarning": "Atención: esta acción oculta el mapa de forma permanente. Comprueba que las condiciones sean correctas.",
+      "hideMapHint": "Solo afecta a los demás: ellos no ven el mapa, tú sí. Puedes cambiarlo en cada actividad.",
       "runTaskSchedule": "Tarea programada",
       "chooseSchedule": "Elegir tarea programada...",
       "scheduleMissingOption": "Ya no disponible",
@@ -5366,7 +5366,7 @@
       "title": "Visibilidad",
       "whoCanSee": "¿Quién puede ver esta actividad?",
       "hideMap": "Ocultar mapa",
-      "hideMapHint": "El mapa no se muestra a otros usuarios",
+      "hideMapHint": "Los demás no ven el mapa. Tú sigues viéndolo.",
       "visibleData": "Datos visibles",
       "dataHint": "Los datos no seleccionados se ocultan a otros usuarios.",
       "data": {
@@ -5914,7 +5914,7 @@
     "newButton": "Nueva zona",
     "editTitle": "Editar zona privada",
     "newTitle": "Nueva zona privada",
-    "description": "Los datos GPS dentro de zonas privadas activas se ocultan en vistas públicas. Protege lugares sensibles como tu casa o tu trabajo.",
+    "description": "Los datos GPS dentro de zonas privadas activas se ocultan a los demás. Tú sigues viendo tus tracks completos, también en el mapa de calor y en la búsqueda de salidas. Protege lugares sensibles como tu casa o tu trabajo.",
     "loading": "Cargando zonas privadas…",
     "empty": "Aún no hay zonas privadas definidas.",
     "createFirst": "Crear primera zona",
@@ -5973,7 +5973,7 @@
       "pin": "Pin",
       "zone": "Zona",
       "pinDescription": "posición exacta para reglas. Mueve el punto azul en el mapa.",
-      "zoneDescription": "área de enmascaramiento, invisible en el mapa de calor público.",
+      "zoneDescription": "parte de tus tracks que los demás no ven. Tú sigues viéndola.",
       "pinOutside": "El pin está fuera de la zona; al guardar se restablecerá al centro de la zona.",
       "offsetPinDisabledHint": "Activa esta opción para separar la ubicación exacta (pin) del área de enmascaramiento (zona).",
       "zoneColor": "Color de zona",
@@ -6272,7 +6272,7 @@
       "automationDescription": "Reglas para asignaciones y tags automáticos.",
       "automationRules": "Reglas de automatización",
       "privacyTitle": "Privacidad",
-      "privacyDescription": "Define zonas donde los datos GPS se ocultan automáticamente en vistas públicas.",
+      "privacyDescription": "Define zonas donde tus datos GPS se ocultan automáticamente a los demás.",
       "managePrivateZones": "Gestionar zonas privadas"
     },
     "map": {

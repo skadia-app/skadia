@@ -26,7 +26,7 @@ SELECT v.outing_id::text, d.id::text, a.id::text, d.started_at,
        ST_AsBinary(t.track_full),
        CASE WHEN ST_NumGeometries(v.geom) <> 1 OR ST_GeometryN(v.geom, 1) <> t.track_full
             THEN ST_AsBinary(v.geom) END,
-       f.gap, f.zones IS NOT NULL
+       f.gap
 FROM allowed v JOIN candidates c ON c.activity_id = v.id CROSS JOIN settings f
 JOIN activities a ON a.id = v.id AND a.user_id IS NOT DISTINCT FROM $1
 JOIN activities d ON d.id = COALESCE(v.parent_id, v.id) AND d.user_id IS NOT DISTINCT FROM $1

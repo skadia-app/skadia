@@ -99,9 +99,10 @@ func TestRebuildActivityHeatmap_ExcludedAndConcurrentNoDuplicates(t *testing.T) 
 }
 
 // The backfill adds missing rows, removes those of excluded activities and
-// leaves the rest alone, also a track that a privacy zone masks completely or
-// that has no line besides a jump of the GPS position. It neither writes the
-// former point table nor treats an activity without points as out of date.
+// leaves the rest alone, also a track without a line besides a jump of the GPS
+// position. It draws a track that a privacy zone masks completely. It neither
+// writes the former point table nor treats an activity without points as out of
+// date.
 func TestBackfillHeatmapAll(t *testing.T) {
 	ctx := t.Context()
 	pool := testdb.Open(t)
@@ -135,10 +136,10 @@ func TestBackfillHeatmapAll(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if n, err := db.BackfillHeatmapAll(ctx, userID); err != nil || n != 2 {
-		t.Fatalf("backfill = %d, %v; want the activity without rows and the excluded one", n, err)
+	if n, err := db.BackfillHeatmapAll(ctx, userID); err != nil || n != 3 {
+		t.Fatalf("backfill = %d, %v; want the two activities without rows and the excluded one", n, err)
 	}
-	for id, want := range map[string]int{missing: 1, kept: 1, excluded: 0, masked: 0, jump: 0, foreign: 0} {
+	for id, want := range map[string]int{missing: 1, kept: 1, excluded: 0, masked: 1, jump: 0, foreign: 0} {
 		if got := heatmapLineCount(t, db, id); got != want {
 			t.Errorf("activity %s: %d lines, want %d", id, got, want)
 		}

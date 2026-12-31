@@ -87,8 +87,9 @@ func TestRestoreOne_DisplaySettings(t *testing.T) {
 			if want := map[bool]string{false: "hide_map", true: "unknown_visibility"}[excluded]; !slices.Equal(manual, []string{want}) {
 				t.Errorf("set by hand = %v, want %s", manual, want)
 			}
-			if !masked || heatmapInZone {
-				t.Errorf("track masked = %t, heatmap in zone = %t, want true and false", masked, heatmapInZone)
+			// The zone limits only what others see, the owner's own lines stay whole.
+			if !masked || heatmapInZone == excluded {
+				t.Errorf("track masked = %t, heatmap in zone = %t, want true and %t", masked, heatmapInZone, !excluded)
 			}
 			if (lines > 0) == excluded {
 				t.Errorf("%d heatmap lines with excluded = %t", lines, excluded)

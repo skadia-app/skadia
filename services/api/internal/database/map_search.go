@@ -51,11 +51,9 @@ func mapAllowedSQL(outing, transition, currentSport string) string {
 // ErrMapSearchChanged means the next page no longer belongs to the same result.
 var ErrMapSearchChanged = errors.New("map search changed")
 
-// A failed refresh remains in the queue. Masking is always repeated on read,
-// but saved lines can be missing until their rebuild succeeds.
+// Saved lines can be missing until the rebuild of their activity succeeds.
 const mapIncompleteSQL = `
- SELECT EXISTS (SELECT FROM privacy_track_refreshes WHERE user_id = $1)
- OR EXISTS (SELECT FROM activity_derived_recompute_queue WHERE user_id = $1 AND rebuild_track_at IS NOT NULL)
+ SELECT EXISTS (SELECT FROM activity_derived_recompute_queue WHERE user_id = $1 AND rebuild_track_at IS NOT NULL)
  OR EXISTS (SELECT FROM counting_changes WHERE user_id = $1 AND activity_id IS NOT NULL)
  OR EXISTS (SELECT FROM counting_companion_changes WHERE user_id = $1 AND activity_id IS NOT NULL)`
 

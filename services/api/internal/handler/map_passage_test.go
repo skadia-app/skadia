@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"maps"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -128,16 +129,17 @@ func TestMapPassageSelection(t *testing.T) {
 	if empty.Counts != (model.MapPassageCounts{}) {
 		t.Fatalf("another account's counts: %+v", empty)
 	}
+	// Neither a zone around the start nor a map hidden from others changes
+	// what the owner finds.
 	setup.exec(`INSERT INTO user_privacy_zones(user_id,name,zone_type,center,radius_m,is_active)
  VALUES($1,'Zone','circle',ST_SetSRID(ST_Point(12,42),4326),150,true)`, f.account)
-	f.request(search+`,"offset":1,"revision":"`+page.Revision+`"}`, 409, nil)
-	var masked model.MapPassagePage
-	f.request(search+"}", 200, &masked)
-	if masked.Total != 0 || masked.Counts != (model.MapPassageCounts{}) {
-		t.Fatalf("masked control counted: %+v", masked)
+	setup.exec("UPDATE activities SET hide_map=true WHERE id=$1", id)
+	var unchanged model.MapPassagePage
+	f.request(search+`,"limit":1,"offset":1,"revision":"`+page.Revision+`"}`, 200, &unchanged)
+	if !reflect.DeepEqual(unchanged, second) {
+		t.Fatalf("result with a zone %+v, without %+v", unchanged, second)
 	}
-	f.request(detail, 404, nil)
-	setup.exec("UPDATE user_privacy_zones SET is_active=false WHERE user_id=$1", f.account)
+	f.request(detail, 200, nil)
 	setup.exec("UPDATE activities SET exclude_from_heatmap=true WHERE id=$1", id)
 	f.request(detail, 404, nil)
 	f.request(search+`,"offset":1,"revision":"`+page.Revision+`"}`, 409, nil)

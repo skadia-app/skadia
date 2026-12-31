@@ -152,11 +152,6 @@ export function invalidateQueriesForCompletedJob(
     return
   }
 
-  if (job.job_type === 'privacy_tracks') {
-    queryClient.invalidateQueries({ queryKey: ['terra-incognita'] })
-    return
-  }
-
   if (changesSegmentResults(job)) {
     invalidateSegmentResults(queryClient)
     return
@@ -292,7 +287,6 @@ const SILENT_REFRESH_JOB_TYPES: ReadonlySet<string> = new Set([
   'recompute_all_tss',
   'recompute_multisport',
   'segment_effort_zones',
-  'privacy_tracks',
 ])
 
 function isActivityImport(job: ActiveJob) {
@@ -304,7 +298,6 @@ const PARTIAL_RESULT_JOB_TYPES: ReadonlySet<string> = new Set([
   'counting_refresh',
   'recompute_all_tss',
   'segment_effort_zones',
-  'privacy_tracks',
   'stream_recompute',
   'activity_sport_changes',
   'recording_group_sports',

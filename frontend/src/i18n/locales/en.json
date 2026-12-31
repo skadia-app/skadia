@@ -1801,7 +1801,7 @@
       "recordingGroupSports": "Compare sports in recording groups",
       "valueTransition": "Change value",
       "valueBulk": "Bulk value changes",
-      "privacyTracks": "Apply private zones to tracks and heatmap",
+      "privacyTracks": "Apply private zones to what others see",
       "segmentEffortZones": "Check segment times against private zones"
     },
     "status": {
@@ -3846,7 +3846,7 @@
       "chooseIntensity": "Choose intensity...",
       "yesHideMap": "Yes (hide map)",
       "noShowMap": "No (show map)",
-      "hideMapWarning": "Warning: this action hides the map permanently. Check that the conditions are correct.",
+      "hideMapHint": "Applies to others only: they do not see the map, you still do. You can change this in each activity.",
       "runTaskSchedule": "Scheduled task",
       "chooseSchedule": "Choose scheduled task...",
       "scheduleMissingOption": "No longer available",
@@ -5366,7 +5366,7 @@
       "title": "Visibility",
       "whoCanSee": "Who can see this activity?",
       "hideMap": "Hide map",
-      "hideMapHint": "Map is not shown to other users",
+      "hideMapHint": "Others do not see the map. You still do.",
       "visibleData": "Visible data",
       "dataHint": "Unselected data is hidden from other users.",
       "data": {
@@ -5914,7 +5914,7 @@
     "newButton": "New zone",
     "editTitle": "Edit private zone",
     "newTitle": "New private zone",
-    "description": "GPS data inside active private zones is hidden in public views. Protect sensitive places such as your home or workplace.",
+    "description": "GPS data inside active private zones is hidden from others. You still see your own tracks in full, also on the heatmap and in the trip search. Protect sensitive places such as your home or workplace.",
     "loading": "Loading private zones…",
     "empty": "No private zones defined yet.",
     "createFirst": "Create first zone",
@@ -5973,7 +5973,7 @@
       "pin": "Pin",
       "zone": "Zone",
       "pinDescription": "exact position for rules. Move the blue point on the map.",
-      "zoneDescription": "masking area, hidden in the public heatmap.",
+      "zoneDescription": "area of your tracks that others do not see. You still see it.",
       "pinOutside": "Pin is outside the zone — it will be reset to the zone center when saved.",
       "offsetPinDisabledHint": "Enable this option to separate the exact location (pin) from the masking area (zone).",
       "zoneColor": "Zone color",
@@ -6272,7 +6272,7 @@
       "automationDescription": "Rules for automatic assignments and tags.",
       "automationRules": "Automation rules",
       "privacyTitle": "Privacy",
-      "privacyDescription": "Define zones where GPS data is automatically hidden from public views.",
+      "privacyDescription": "Define zones where your GPS data is automatically hidden from others.",
       "managePrivateZones": "Manage private zones"
     },
     "map": {

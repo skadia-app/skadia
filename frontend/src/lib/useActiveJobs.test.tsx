@@ -852,17 +852,14 @@ describe('useActiveJobs job transitions', () => {
     },
   )
 
-  it.each(['completed', 'failed'] as const)(
-    'refreshes map coverage silently after a %s track refresh',
-    async status => {
-      const job = makeJob({ id: 'tracks', job_type: 'privacy_tracks', status: 'running' })
-      const { invalidateSpy, push } = await setupHook([job])
-      invalidateSpy.mockClear()
-      await push([{ ...job, status }])
-      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['terra-incognita'] })
-      expect(notification).not.toHaveBeenCalled()
-    },
-  )
+  it.each(['completed', 'failed'] as const)('says nothing about a %s refresh of what others see', async status => {
+    const job = makeJob({ id: 'tracks', job_type: 'privacy_tracks', status: 'running' })
+    const { invalidateSpy, push } = await setupHook([job])
+    invalidateSpy.mockClear()
+    await push([{ ...job, status }])
+    expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['terra-incognita'] })
+    expect(notification).not.toHaveBeenCalled()
+  })
 
   describe.each(['segment_recompute', 'segment_recalculation'])('%s', job_type => {
     it.each(['completed', 'failed'] as const)('refreshes open results when %s even between snapshots', async status => {
