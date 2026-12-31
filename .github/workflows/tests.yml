@@ -240,6 +240,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          # TestServerTakeover also builds the first parent, the state before
+          # this one.
+          fetch-depth: 2
 
       - name: Start the test database
         # Not a service container, which the runner would start before the
@@ -343,6 +346,11 @@ jobs:
           if [ -n "$flags" ]; then
             mapfile -t select <<<"$flags"
           fi
+          # This one builds a second program and waits for several takeovers.
+          limit=()
+          if [ "$SHARD" = server-takeover ]; then
+            limit=(-timeout 18m)
+          fi
           cd services/api
           echo "Shard $SHARD: ${#pkgs[@]} packages ${select[*]}"
           # Coverage counts every package of the module that a test binary
@@ -350,7 +358,7 @@ jobs:
           # coverage job merges the raw data of all shards.
           cover=(-cover -coverpkg=./...)
           mkdir -p "$RUNNER_TEMP/go-coverage"
-          go test -p 1 -count=1 "${cover[@]}" "${select[@]}" "${pkgs[@]}" -args -test.gocoverdir="$RUNNER_TEMP/go-coverage"
+          go test -p 1 -count=1 "${limit[@]}" "${cover[@]}" "${select[@]}" "${pkgs[@]}" -args -test.gocoverdir="$RUNNER_TEMP/go-coverage"
           EOF
           }
           pids=()

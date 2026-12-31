@@ -15,10 +15,14 @@
 # table in its open transaction blocks that wait, and the migration it runs
 # next hits its lock_timeout.
 #
+# The number of connections is that of the development database
+# (max_connections): several tests that start whole servers run at once.
+#
 # All of these are server settings, so they hold from the first start.
 # shellcheck disable=SC2034  # used by the scripts that source this file
 TEST_POSTGRES_DISPOSABLE_FLAGS=(
   -c timescaledb.telemetry_level=off
   -c fsync=off -c synchronous_commit=off -c full_page_writes=off
   -c vacuum_truncate=off
+  -c max_connections=200
 )

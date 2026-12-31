@@ -354,7 +354,7 @@ test_server_up_locked() {
       "$image" postgres "${TEST_POSTGRES_DISPOSABLE_FLAGS[@]}" \
       -c wal_level=minimal -c max_wal_senders=0 \
       -c max_wal_size=256MB -c checkpoint_timeout=30min \
-      -c shared_buffers=256MB -c max_connections=200 \
+      -c shared_buffers=256MB \
       -c timescaledb.max_background_workers=32 \
       -c max_worker_processes=64 -c max_parallel_workers=16 >/dev/null; then
     echo "test_db.sh: '${TEST_SERVER_RUNTIME[*]} run' failed, the test server did not start. If port $port is taken, name another with SKADIA_TEST_PG_SERVER_PORT; for another container command set SKADIA_TEST_PG_RUNTIME" >&2
