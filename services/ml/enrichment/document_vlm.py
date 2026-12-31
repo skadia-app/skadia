@@ -108,12 +108,11 @@ async def _chat_via_broker(
     return await call_llm_broker(role, task_type, messages, timeout=timeout)
 
 
-async def _get_user_prompt(pool, user_id: str, prompt_type: str) -> str:
+async def _get_user_prompt(pool, user_id: str) -> str:
     """Lädt den benutzerdefinierten Prompt oder gibt den Default zurück."""
-    col = "ocr_invoice_prompt" if prompt_type == "invoice" else "ocr_gear_prompt"
     async with pool.acquire() as conn:
         result = await conn.fetchval(
-            f"SELECT {col} FROM user_enrichment_settings WHERE user_id = $1",
+            "SELECT ocr_invoice_prompt FROM user_enrichment_settings WHERE user_id = $1",
             user_id,
         )
     return result or EXTRACTION_PROMPT
@@ -405,7 +404,7 @@ async def process_document(
     """
     logger.info("processing document %s (is_text_pdf=%s)", doc_id, is_text_pdf)
 
-    prompt = await _get_user_prompt(pool, user_id, "invoice")
+    prompt = await _get_user_prompt(pool, user_id)
     result = None
 
     text_is_pdf_operator_stream = bool(extracted_text) and _looks_like_pdf_operator_stream(extracted_text or "")

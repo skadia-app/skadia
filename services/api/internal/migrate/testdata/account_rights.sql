@@ -131,13 +131,21 @@ BEGIN
                 'task_key',CASE WHEN idx=1 THEN 'geodata.' ELSE 'synthetic.' END||gen_random_uuid(),
                 'category',CASE WHEN idx=1 THEN 'geodata' ELSE 'other' END,
                 'encrypted',(t.id='rekey')=(idx=1),
+                'job_type',CASE WHEN idx=1 THEN 'photo_clip_embed' ELSE 'synthetic' END,
+                'cache_key',CASE WHEN idx=1 THEN 'changepoints.synthetic' ELSE 'synthetic' END,
+                'import_type',CASE WHEN idx=1 THEN 'document' ELSE 'other' END,
                 'event_type',CASE WHEN idx=1 THEN 'gdpr_purge_started' ELSE 'login' END,
                 'user_id',CASE WHEN idx<>1 OR t.rel<>'routing_profiles' THEN (SELECT id FROM subjects WHERE n=idx) END);
             key_name:=CASE WHEN t.rel IN ('server_settings','system_flags') THEN 'key'
-                WHEN t.rel='auth_audit_log' THEN 'user_id' ELSE 'id' END;
+                WHEN t.rel='auth_audit_log' OR t.id='ml' THEN 'user_id' ELSE 'id' END;
             key_value:=CASE WHEN key_name='id' THEN pg_temp.key_for(t.rel,idx)::text ELSE attrs->>key_name END;
             stmt:=pg_temp.example(t.tab,idx,attrs);
-            IF t.rights LIKE '%INSERT%' THEN
+            IF t.id='ml' AND t.rights LIKE '%INSERT%' THEN
+                PERFORM pg_temp.check_rows(t.dbrole,CASE t.rel
+                    WHEN 'analytics_cache' THEN format('INSERT INTO %s(user_id,cache_key,data) VALUES (%L,%L,''[]'')',t.tab,attrs->>'user_id',attrs->>'cache_key')
+                    ELSE format('INSERT INTO %s(user_id,job_type) VALUES (%L,%L)',t.tab,attrs->>'user_id',attrs->>'job_type') END,
+                    CASE WHEN idx=1 THEN 1 ELSE -1 END);
+            ELSIF t.rights LIKE '%INSERT%' THEN
                 PERFORM pg_temp.check_rows(t.dbrole,stmt,CASE WHEN idx=1 THEN 1 ELSE -1 END);
             END IF;
             EXECUTE stmt;
@@ -147,6 +155,7 @@ BEGIN
                 PERFORM pg_temp.check_rows(t.dbrole,format('DELETE FROM %s WHERE %I=%L',t.tab,key_name,key_value),
                     CASE WHEN idx=1 THEN 1 ELSE 0 END);
             END IF;
+            EXECUTE format('DELETE FROM %s WHERE %I=%L',t.tab,key_name,key_value);
         END LOOP;
     END LOOP;
     SET LOCAL session_replication_role=origin;

@@ -10,18 +10,20 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 )
 
-// CheckServerLogins returns an error unless server and maps name the logins
+// CheckServerLogins returns an error unless server, maps and ml name the logins
 // that the setup creates in their database, each with a password of its own.
-// owner is the login of the setup, empty when it is not known here. The
+// owner is the login of the setup, empty when it is not known here. ml is the
+// login of the ML service, empty in an installation without the service. The
 // addresses also go to other programs, so the short names of the logins are
 // not enough. No error contains an address.
-func CheckServerLogins(owner, server, maps string) error {
+func CheckServerLogins(owner, server, maps, ml string) error {
 	passwords := map[string]string{}
 	var database string
 	for _, login := range []struct{ variable, url, base string }{
-		{"API_DATABASE_URL", server, dbrole.API}, {"MAPWORK_DATABASE_URL", maps, dbrole.MapWork}, {"DATABASE_URL", owner, ""},
+		{"API_DATABASE_URL", server, dbrole.API}, {"MAPWORK_DATABASE_URL", maps, dbrole.MapWork},
+		{"ML_DATABASE_URL", ml, dbrole.ML}, {"DATABASE_URL", owner, ""},
 	} {
-		if login.url == "" && login.base == "" {
+		if login.url == "" && (login.base == "" || login.base == dbrole.ML) {
 			continue
 		}
 		config, err := pgxpool.ParseConfig(login.url)
@@ -54,9 +56,13 @@ func CheckServerLogins(owner, server, maps string) error {
 }
 
 // EnsureServerLoginPasswords gives the logins of the server processes the
-// passwords of their addresses. The setup has created them without one.
-func (db *DB) EnsureServerLoginPasswords(ctx context.Context, server, maps string) error {
-	for _, login := range []struct{ url, base string }{{server, dbrole.API}, {maps, dbrole.MapWork}} {
+// passwords of their addresses. The setup has created them without one, and
+// the login of the ML service gets none without an address.
+func (db *DB) EnsureServerLoginPasswords(ctx context.Context, server, maps, ml string) error {
+	for _, login := range []struct{ url, base string }{{server, dbrole.API}, {maps, dbrole.MapWork}, {ml, dbrole.ML}} {
+		if login.url == "" && login.base == dbrole.ML {
+			continue
+		}
 		applied, err := db.ensureRestrictedPassword(ctx, login.url, login.base)
 		if err == nil && !applied {
 			err = errors.New("the address does not name this login with a password")

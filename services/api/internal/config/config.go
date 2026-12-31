@@ -27,6 +27,7 @@ type DatabaseLogins struct {
 	Setup    string // migrations, roles, login passwords, and the commands an operator starts
 	Server   string // requests, jobs and heartbeat of a server process
 	Maps     string // tools that write map data (osm2pgsql, psql)
+	ML       string // ML service; only its password is applied during setup
 	Readonly string // free SQL of the assistant; empty: not set up
 	Tiles    string // tile server; only its password is applied during setup
 }
@@ -42,15 +43,15 @@ const ownLoginsTestEnv = "SKADIA_TEST_DATABASE_LOGINS"
 // takeServerLogins reads the logins of the server processes. Without them
 // the server works with the login of the setup, which is then required.
 func (cfg *Config) takeServerLogins() error {
-	server, maps := os.Getenv("API_DATABASE_URL"), os.Getenv("MAPWORK_DATABASE_URL")
+	server, maps, ml := os.Getenv("API_DATABASE_URL"), os.Getenv("MAPWORK_DATABASE_URL"), os.Getenv("ML_DATABASE_URL")
 	switch {
-	case server == "" && maps == "":
+	case server == "" && maps == "" && ml == "":
 		if cfg.Database.Setup == "" {
 			return errors.New("DATABASE_URL is required")
 		}
 		return nil
 	case server == "" || maps == "":
-		return errors.New("API_DATABASE_URL and MAPWORK_DATABASE_URL have to be set together")
+		return errors.New("API_DATABASE_URL and MAPWORK_DATABASE_URL have to be set together, also for ML_DATABASE_URL")
 	case os.Getenv(ownLoginsTestEnv) != "1":
 		return errors.New("API_DATABASE_URL and MAPWORK_DATABASE_URL are not supported yet; remove them")
 	case cfg.AccountMode != dbaccount.Strict:
@@ -58,7 +59,7 @@ func (cfg *Config) takeServerLogins() error {
 	case server == cfg.Database.Setup:
 		return errors.New("DATABASE_URL and API_DATABASE_URL have to name different logins")
 	}
-	cfg.Database.Server, cfg.Database.Maps = server, maps
+	cfg.Database.Server, cfg.Database.Maps, cfg.Database.ML = server, maps, ml
 	return nil
 }
 

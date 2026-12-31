@@ -89,13 +89,16 @@ func TestLoadAccountMode(t *testing.T) {
 func TestLoadServerLogins(t *testing.T) {
 	withBaseEnv(t)
 	const owner, server, maps = "postgres://owner:c-secret@localhost/synthetic", "postgres://api:a-secret@localhost/synthetic", "postgres://maps:b-secret@localhost/synthetic"
+	const ml = "postgres://ml:d-secret@localhost/synthetic"
 	for _, tc := range []struct {
-		name, owner, server, maps, allowed, mode string
-		want                                     string
+		name, owner, server, maps, ml, allowed, mode string
+		want                                         string
 	}{
 		{name: "none", owner: owner},
 		{name: "nothing", want: "DATABASE_URL is required"},
 		{name: "both", owner: owner, server: server, maps: maps, allowed: "1", mode: "strict"},
+		{name: "with the ML service", owner: owner, server: server, maps: maps, ml: ml, allowed: "1", mode: "strict"},
+		{name: "only the ML service", owner: owner, ml: ml, allowed: "1", mode: "strict", want: "have to be set together"},
 		{name: "without the setup", server: server, maps: maps, allowed: "1", mode: "strict"},
 		{name: "no maps", owner: owner, server: server, allowed: "1", mode: "strict", want: "have to be set together"},
 		{name: "no server", owner: owner, maps: maps, allowed: "1", mode: "strict", want: "have to be set together"},
@@ -104,7 +107,7 @@ func TestLoadServerLogins(t *testing.T) {
 		{name: "owner", owner: owner, server: owner, maps: maps, allowed: "1", mode: "strict", want: "different logins"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for key, value := range map[string]string{"DATABASE_URL": tc.owner, "API_DATABASE_URL": tc.server, "MAPWORK_DATABASE_URL": tc.maps,
+			for key, value := range map[string]string{"DATABASE_URL": tc.owner, "API_DATABASE_URL": tc.server, "MAPWORK_DATABASE_URL": tc.maps, "ML_DATABASE_URL": tc.ml,
 				ownLoginsTestEnv: tc.allowed, "SKADIA_ACCOUNT_MODE": tc.mode} {
 				t.Setenv(key, value)
 			}
@@ -118,7 +121,7 @@ func TestLoadServerLogins(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := DatabaseLogins{Setup: tc.owner, Server: tc.server, Maps: tc.maps, Readonly: cfg.Database.Readonly, Tiles: cfg.Database.Tiles}
+			want := DatabaseLogins{Setup: tc.owner, Server: tc.server, Maps: tc.maps, ML: tc.ml, Readonly: cfg.Database.Readonly, Tiles: cfg.Database.Tiles}
 			if tc.server == "" {
 				want.Server, want.Maps = owner, owner
 			}

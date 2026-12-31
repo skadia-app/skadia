@@ -1001,7 +1001,7 @@ jobs:
                   (
                       "photo embedding lifecycle",
                       [c for c in cases if c.get("classname") == "tests.test_photo_embedding_jobs"],
-                      46,
+                      49,
                   ),
                   (
                       "missing local photo mount",
@@ -1018,6 +1018,10 @@ jobs:
                       8,
                   ),
               ]
+              # The comparison of the rights needs all tests, so only the first pass has it.
+              if report == sys.argv[1]:
+                  rights = [c for c in cases if c.get("classname") == "tests.test_database_rights"]
+                  selected.append(("rights of the service login", rights, 5))
               for suite, required, expected in selected:
                   names = {case.get("name") for case in required}
                   if len(required) != expected or len(names) != expected or None in names:

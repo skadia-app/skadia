@@ -34,9 +34,9 @@ func serverLoginURL(t *testing.T, dsn, base string) string {
 // starts on the result, and a further setup next to it changes nothing.
 func TestSetupCommandServerLogins(t *testing.T) {
 	dsn := testdb.EmptyDSN(t)
-	logins := config.DatabaseLogins{Server: serverLoginURL(t, dsn, dbrole.API), Maps: serverLoginURL(t, dsn, dbrole.MapWork), Readonly: loginURL(t, dsn, dbrole.Readonly)}
+	logins := config.DatabaseLogins{Server: serverLoginURL(t, dsn, dbrole.API), Maps: serverLoginURL(t, dsn, dbrole.MapWork), ML: serverLoginURL(t, dsn, dbrole.ML), Readonly: loginURL(t, dsn, dbrole.Readonly)}
 	for key, value := range map[string]string{
-		"DATABASE_URL": dsn, "API_DATABASE_URL": logins.Server, "MAPWORK_DATABASE_URL": logins.Maps, "READONLY_DATABASE_URL": logins.Readonly,
+		"DATABASE_URL": dsn, "API_DATABASE_URL": logins.Server, "MAPWORK_DATABASE_URL": logins.Maps, "ML_DATABASE_URL": logins.ML, "READONLY_DATABASE_URL": logins.Readonly,
 		"TILES_DATABASE_URL": "", "DEV_AUTH": "false", "SKADIA_ACCOUNT_MODE": "strict", "SKADIA_TEST_DATABASE_LOGINS": "1",
 	} {
 		t.Setenv(key, value)
@@ -95,6 +95,14 @@ func TestSetupCommandServerLogins(t *testing.T) {
 	if err := migrate.CheckServerLogin(ctx, next, false); err != nil {
 		t.Error("the next server would not start", err)
 	}
+	service, err := pgxpool.New(ctx, logins.ML)
+	if err != nil {
+		t.Fatal("open the login of the ML service")
+	}
+	defer service.Close()
+	if err := service.Ping(ctx); err != nil {
+		t.Error("the ML service cannot log in", err)
+	}
 	var user, assumed, worker string
 	for pool, base := range map[*pgxpool.Pool]string{db.Pool: dbrole.API, db.MapPool(): dbrole.MapWork} {
 		if err := pool.QueryRow(dbaccount.System(ctx, dbaccount.Maps), "SELECT session_user, current_user, current_setting('skadia.worker_id')").Scan(&user, &assumed, &worker); err != nil ||
@@ -105,7 +113,7 @@ func TestSetupCommandServerLogins(t *testing.T) {
 	if db.ReadonlyPool == nil || db.Accounts.Reports() != 0 {
 		t.Error("no reader, or work without an identity", db.Accounts.ReportCounts())
 	}
-	for _, address := range []string{dsn, logins.Server, logins.Maps, logins.Readonly} {
+	for _, address := range []string{dsn, logins.Server, logins.Maps, logins.ML, logins.Readonly} {
 		u, _ := url.Parse(address)
 		if password, _ := u.User.Password(); password != "skadia" && strings.Contains(log.String(), password) {
 			t.Error("the log contains a password")

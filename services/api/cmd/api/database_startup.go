@@ -105,7 +105,7 @@ func startRuntime(ctx context.Context, db *database.DB, cfg *config.Config) bool
 // maintenance again after the migrations: it may have waited for their lock.
 func setUpInstallation(ctx context.Context, db *database.DB, cfg *config.Config) bool {
 	if cfg.Database.OwnLogins() {
-		if err := database.CheckServerLogins(cfg.Database.Setup, cfg.Database.Server, cfg.Database.Maps); err != nil {
+		if err := database.CheckServerLogins(cfg.Database.Setup, cfg.Database.Server, cfg.Database.Maps, cfg.Database.ML); err != nil {
 			slog.Error("the logins of the server are not configured correctly", "error", err)
 			return false
 		}
@@ -147,7 +147,7 @@ func prepareInstallation(ctx context.Context, db *database.DB, cfg *config.Confi
 	}
 
 	if cfg.Database.OwnLogins() {
-		if err := db.EnsureServerLoginPasswords(ctx, cfg.Database.Server, cfg.Database.Maps); err != nil {
+		if err := db.EnsureServerLoginPasswords(ctx, cfg.Database.Server, cfg.Database.Maps, cfg.Database.ML); err != nil {
 			slog.Error("the server cannot log in with its own logins", "error", err)
 			return false
 		}
