@@ -8,7 +8,11 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/offlinemap/pmtiles"
 )
 
@@ -383,6 +387,18 @@ func TestDetectRuntimeOfflineMapManagedOverview_DB(t *testing.T) {
 	}
 	if runtime := probeRuntime(ctx, pool, DetectInput{PMTilesDir: t.TempDir()}); !runtime.OfflineMap {
 		t.Fatal("runtime.OfflineMap = false for a published overview")
+	}
+
+	// Work of the instance finds the same as an account, although
+	// its own purpose may not read the map data.
+	bound, _ := strict.Open(t)
+	for name, ctx := range map[string]context.Context{
+		"job": dbaccount.System(ctx, dbaccount.Jobs), "administration": dbaccount.System(ctx, dbaccount.Admin),
+		"account": dbaccount.As(ctx, uuid.NewString()),
+	} {
+		if runtime := probeRuntime(ctx, bound, DetectInput{PMTilesDir: t.TempDir()}); !runtime.OfflineMap {
+			t.Errorf("%s: runtime.OfflineMap = false for a published overview", name)
+		}
 	}
 }
 
