@@ -14,11 +14,11 @@ trap 'rm -rf -- "$TEST_ROOT"' EXIT
 
 # The shards each workflow must run; the workflow tests below compare the
 # matrix of each workflow with its list.
-TEST_SHARDS="handler-1 handler-2 database-1 database-2 rest-3 rest-1 rest-2"
-RACE_SHARDS="handler-1 handler-2 database rest-1 rest-2 rest-3"
+TEST_SHARDS="handler-1 handler-2 account-modes database-1 database-2 rest-3 rest-1 rest-2"
+RACE_SHARDS="handler-1 handler-2 database rest-1 rest-2 rest-3 account-modes"
 
 MODULE="example.invalid/api"
-PACKAGES="$MODULE/cmd/server
+PACKAGES="$MODULE/cmd/api
 $MODULE/internal/alpha
 $MODULE/internal/bravo
 $MODULE/internal/database
@@ -113,13 +113,13 @@ test_packages_of_the_test_shards() {
 }
 
 # The packages with a run time in the script go first, each to the part with
-# less time so far; the others fill up the shorter parts. The only package
-# here with a run time is internal/migrate.
+# less time so far; the others fill up the shorter parts. The packages here
+# with a run time are internal/migrate and cmd/api.
 test_rest_parts_follow_the_run_times() {
   assert_eq "$MODULE/internal/migrate" "$(shard rest-1)" "rest-1 packages"
-  assert_eq "$MODULE/cmd/server
-$MODULE/internal/bravo" "$(shard rest-2)" "rest-2 packages"
+  assert_eq "$MODULE/cmd/api" "$(shard rest-2)" "rest-2 packages"
   assert_eq "$MODULE/internal/alpha
+$MODULE/internal/bravo
 $MODULE/internal/zulu" "$(shard rest-3)" "rest-3 packages"
 }
 
@@ -180,16 +180,36 @@ test_flags_of_the_parts_are_complements() {
 }
 
 test_whole_shards_have_no_flags() {
-  local name out
-  for name in database rest-1 rest-2 rest-3; do
-    out="$(PATH="$FAKE_BIN:$PATH" FAKE_GO_FAIL=1 "$SCRIPT_UNDER_TEST" --test-flags "$name")"
-    assert_eq "" "$out" "$name prints no test flags"
+  local out
+  out="$(PATH="$FAKE_BIN:$PATH" FAKE_GO_FAIL=1 "$SCRIPT_UNDER_TEST" --test-flags database)"
+  assert_eq "" "$out" "database prints no test flags"
+}
+
+# The test with a shard of its own: that shard runs it alone in its package,
+# every rest shard skips it by the same expression, and the expression names
+# exactly one test function of that package.
+test_single_test_shard_and_rest_are_complements() {
+  local name own other expr package
+  mapfile -t own < <(PATH="$FAKE_BIN:$PATH" FAKE_GO_FAIL=1 "$SCRIPT_UNDER_TEST" --test-flags account-modes)
+  assert_eq "-run" "${own[0]}" "account-modes selects with -run"
+  expr="${own[1]}"
+  [[ "$expr" =~ ^\^Test[A-Za-z0-9]+\$$ ]] || fail "the expression of account-modes does not name one test: $expr"
+  for name in rest-1 rest-2 rest-3; do
+    mapfile -t other < <(PATH="$FAKE_BIN:$PATH" FAKE_GO_FAIL=1 "$SCRIPT_UNDER_TEST" --test-flags "$name")
+    assert_eq "-skip $expr" "${other[*]}" "$name skips the test of account-modes"
   done
+  package="$(shard account-modes)"
+  assert_eq "$MODULE/cmd/api" "$package" "account-modes packages"
+  [[ "$(for name in rest-1 rest-2 rest-3; do shard "$name"; done | grep -cFx "$package")" -eq 1 ]] \
+    || fail "no rest shard runs the other tests of $package"
+  expr="${expr#^}"
+  assert_eq 1 "$(cat "$REPO_ROOT/services/api/${package#"$MODULE/"}"/*_test.go | grep -cE "^func ${expr%\$}\(")" \
+    "test functions of account-modes in services/api/${package#"$MODULE/"}"
 }
 
 test_usage_errors() {
   local args rc
-  for args in "" "nope" "handler-3" "rest-4" "--test-flags" "--test-flags nope" "handler-1 database" \
+  for args in "" "nope" "handler-3" "rest-4" "account" "--test-flags" "--test-flags nope" "handler-1 database" \
     "--shards" "--shards nope" "--shards rest-1" "--shards rest database"; do
     rc=0
     # shellcheck disable=SC2086 # word splitting builds the argument list
