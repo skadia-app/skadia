@@ -191,6 +191,8 @@ func (ps routingProfiles) find(key string) (routingProfile, *routeBlock) {
 	}
 }
 
+func profileNotFor(use profileUse) string { return "profile_not_for_" + string(use) }
+
 // unsuitedBlock names profiles that suit the use, those for the same sports
 // first.
 func (ps routingProfiles) unsuitedBlock(p routingProfile, use profileUse) *routeBlock {
@@ -198,7 +200,7 @@ func (ps routingProfiles) unsuitedBlock(p routingProfile, use profileUse) *route
 	slices.SortStableFunc(others, func(a, b routingProfile) int {
 		return cmp.Compare(kinship(b, p), kinship(a, p))
 	})
-	b := &routeBlock{reason: "profile_not_for_" + string(use), nextStep: "ask_for_one_of_the_candidates", details: map[string]any{}}
+	b := &routeBlock{reason: profileNotFor(use), nextStep: "ask_for_one_of_the_candidates", details: map[string]any{}}
 	if len(others) == 0 {
 		b.nextStep = "tell_the_user"
 	}

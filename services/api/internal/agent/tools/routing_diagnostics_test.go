@@ -92,13 +92,62 @@ func TestProfileDiagnosisFollowsThePlanningRight(t *testing.T) {
 	without.ReadScopes = slices.DeleteFunc(slices.Clone(without.ReadScopes), func(s agent.ReadScope) bool { return s == agent.ScopePlanning })
 	ctx := agent.WithAccessRights(t.Context(), agent.NewAccessRights(without))
 	for key, want := range map[string]string{"hiking-mountain": "ok", "Synthetic": "not_checked"} {
-		got, err := diagnoseProfile(ctx, deps, "user", key)
+		got, err := diagnoseProfile(ctx, deps, "user", key, "")
 		if err != nil || got.status["status"] != want || want != "ok" && (got.direct != nil || got.goal != nil) {
 			t.Errorf("%s without the right: %+v, %v", key, got, err)
 		}
 	}
-	got, err := diagnoseProfile(reading(t.Context()), deps, "user", "hiking-mountain")
+	got, err := diagnoseProfile(reading(t.Context()), deps, "user", "hiking-mountain", "")
 	if err != nil || got.direct != nil || got.other != profileUseRoundTrip {
 		t.Errorf("a direct profile: %+v, %v", got, err)
+	}
+}
+
+// A profile that is not made for the planning asked about comes with what to
+// choose instead. A name is only ambiguous when one of its profiles fits.
+func TestProfileDiagnosisNamesWhatToChooseInstead(t *testing.T) {
+	profile := func(key, label string, uses ...profileUse) routingProfile {
+		return routingProfile{key: key, label: label, uses: uses}
+	}
+	profiles := routingProfiles{all: []routingProfile{
+		profile("loop-1", "Twin", profileUseRoundTrip), profile("loop-2", "Twin", profileUseRoundTrip),
+		profile("old-1", "Old"), profile("old-2", "Old"),
+		profile("hiking-mountain", "hiking-mountain", profileUseDirect),
+	}}
+	found := map[string]any{"status": "available"}
+	for _, tc := range []struct {
+		key           string
+		asked         profileUse
+		profileReason any
+		status        string // of the direct plan
+		first         any    // the first candidate of the direct plan
+	}{
+		{"loop-1", profileUseDirect, nil, "not_applicable", "hiking-mountain"},
+		{"loop-1", profileUseRoundTrip, nil, "not_applicable", nil},
+		{"loop-1", "", nil, "not_applicable", nil},
+		{"Twin", profileUseDirect, "profile_not_for_direct", "not_applicable", "hiking-mountain"},
+		{"Twin", profileUseRoundTrip, "ambiguous_profile", "not_applicable", nil},
+		{"Twin", "", "ambiguous_profile", "not_applicable", nil},
+		{"Old", profileUseDirect, "profile_not_for_direct", routeStatusBlocked, "hiking-mountain"},
+		{"Old", profileUseRoundTrip, "profile_not_for_round_trip", routeStatusBlocked, "hiking-mountain"},
+		{"no-such-profile", profileUseDirect, "unknown_profile", routeStatusBlocked, nil},
+	} {
+		got := profiles.diagnose(tc.key, tc.asked)
+		plan := found
+		if got.direct != nil {
+			plan = planningDiagnosis(got.direct, nil)
+		}
+		plan = got.plan(profileUseDirect, plan)
+		var first any
+		if rows, _ := plan["candidates"].([]map[string]any); len(rows) > 0 {
+			first = rows[0]["key"]
+		}
+		if got.status["reason"] != tc.profileReason || plan["status"] != tc.status || first != tc.first || (first != nil) != (plan["next_step"] == "ask_for_one_of_the_candidates") {
+			t.Errorf("%s for %q: %v, plan %v", tc.key, tc.asked, got.status, plan)
+		}
+	}
+	twin := profiles.diagnose("Twin", profileUseRoundTrip)
+	if plan := twin.plan(profileUseRoundTrip, planningDiagnosis(twin.goal, nil)); plan["reason"] != "ambiguous_profile" {
+		t.Errorf("round trip with a shared name: %v", plan)
 	}
 }

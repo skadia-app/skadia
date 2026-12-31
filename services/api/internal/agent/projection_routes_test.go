@@ -67,6 +67,14 @@ func TestRouteResultsAtSmallBudgets(t *testing.T) {
 			500: {`"reason":"unknown_profile"`, `"next_step":"choose_from_list_routing_profiles"`, `"reason":"no_points_or_bbox"`},
 			200: {`"reason":"no_points_or_bbox"`},
 		}, []string{`"data":{}`}},
+		{"diagnosis with an unsuited profile", "get_routing_coverage", OutcomeSucceeded, map[string]any{"intent": "round_trip", "segments": cells, "direct_planning": free, "goal_planning": map[string]any{"status": "not_applicable", "reason": "profile_not_for_round_trip", "next_step": "ask_for_one_of_the_candidates", "candidates": []any{long}}}, map[int][]string{
+			500: {`"reason":"profile_not_for_round_trip"`, `"next_step":"ask_for_one_of_the_candidates"`},
+			200: {`"reason":"profile_not_for_round_trip"`, `"next_step":"ask_for_one_of_the_candidates"`},
+		}, nil},
+		{"service status with a block", "get_agent_service_status", OutcomeSucceeded, map[string]any{"blocking_reasons": []any{"missing_segments"}, "recommended_next_step": "read coverage before promising a route; blocked: direct_planning", "weather": map[string]any{"status": "ok", "detail": long}, "coverage": map[string]any{"segments": cells, "direct_planning": map[string]any{"status": "blocked", "reason": "missing_segments", "next_step": "ask_admin_for_map_data", "missing": cells}, "goal_planning": map[string]any{"status": "data_present", "route_guaranteed": false}}}, map[int][]string{
+			500: {`"blocking_reasons":["missing_segments"]`, `blocked: direct_planning"`},
+			200: {`"blocking_reasons":["missing_segments"]`, `"blocked_planning":["direct_planning"]`},
+		}, nil},
 		{"raw codes", "query_coverage", OutcomeSucceeded, map[string]any{"status": "partial", "raw_codes": map[string]any{"forest": 0}, "unknown_layers": []any{"noise"}, "note": "raw codes; 0 does not prove absence", "layers": []any{long}}, map[int][]string{
 			500: {`"forest":0`, `"unknown_layers":["noise"]`, "does not prove"},
 		}, nil},
