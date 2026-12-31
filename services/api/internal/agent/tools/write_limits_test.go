@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -185,39 +186,19 @@ func (b *boundTools) finished(result map[string]any, kind, entity string) {
 // takeover checks. It also returns the tables without a row of the account.
 func accountDigest(t *testing.T, fx gearToolFixture, account string) (string, []string) {
 	t.Helper()
-	rows, err := fx.pool.Query(t.Context(), `SELECT c.rel, c.kind, c.col::text, coalesce(c.parent,''), coalesce(p.col::text,'')
-        FROM skadia_rules.class c LEFT JOIN skadia_rules.tool_limit l USING (rel) LEFT JOIN skadia_rules.class p ON p.rel=c.parent
-        WHERE cardinality(l.insert_columns||l.update_columns)>0 OR l.may_delete OR c.rel IN ('activity_sport_changes',
-            'activity_derived_recompute_queue','import_queue','background_jobs','workshop_takeover_checks') ORDER BY c.rel`)
-	if err != nil {
-		t.Fatal(err)
+	tables := testdb.AccountTables(t, fx.pool, `cardinality(l.insert_columns||l.update_columns)>0 OR l.may_delete OR c.rel IN ('activity_sport_changes',
+        'activity_derived_recompute_queue','import_queue','background_jobs','workshop_takeover_checks')`)
+	if len(tables) < 30 {
+		t.Fatalf("tables to compare: %d", len(tables))
 	}
-	tables, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ Rel, Kind, Col, Parent, ParentCol string }])
-	if err != nil || len(tables) < 30 {
-		t.Fatalf("tables to compare: %d, %v", len(tables), err)
-	}
+	rows := testdb.AccountRows(t, fx.pool, tables, account)
 	var digest strings.Builder
 	var empty []string
 	for _, table := range tables {
-		rel, col := pgx.Identifier{table.Rel}.Sanitize(), pgx.Identifier{table.Col}.Sanitize()
-		own := "t." + col + "::text=$1"
-		if table.Kind == "parent" {
-			if table.ParentCol == "" {
-				t.Fatalf("%s: parent %s has no account column", table.Rel, table.Parent)
-			}
-			own = fmt.Sprintf("t.%s IN (SELECT id FROM %s WHERE %s::text=$1)", col,
-				pgx.Identifier{table.Parent}.Sanitize(), pgx.Identifier{table.ParentCol}.Sanitize())
-		}
-		var n int
-		var sum string
-		if err := fx.pool.QueryRow(t.Context(), fmt.Sprintf(`SELECT count(*), coalesce(md5(string_agg(md5(t::text), '' ORDER BY md5(t::text))), '')
-            FROM %s t WHERE %s`, rel, own), account).Scan(&n, &sum); err != nil {
-			t.Fatalf("%s: %v", table.Rel, err)
-		}
-		if n == 0 {
+		if len(rows[table.Rel]) == 0 {
 			empty = append(empty, table.Rel)
 		}
-		fmt.Fprintf(&digest, "%s %d %s\n", table.Rel, n, sum)
+		fmt.Fprintf(&digest, "%s %d %x\n", table.Rel, len(rows[table.Rel]), sha256.Sum256([]byte(strings.Join(rows[table.Rel], "\n"))))
 	}
 	return digest.String(), empty
 }
