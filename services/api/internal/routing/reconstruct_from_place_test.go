@@ -33,7 +33,7 @@ func wayBelowNearestNode() (*UnifiedRouter, LatLon) {
 
 func pathFrom(t *testing.T, r *UnifiedRouter, place LatLon, toLat, toLon float64) (*reachableState, uint32) {
 	t.Helper()
-	nodes, rs, _, err := r.FindReachableWithCoords(context.Background(), place.Lat, place.Lon, simpleCostConfig(), 1e6, nil)
+	nodes, rs, _, err := r.FindReachableWithCoords(context.Background(), place.Lat, place.Lon, simpleCostConfig(), 1e6)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -654,7 +654,7 @@ func TestReconstructFromPlace_NearATileBorder(t *testing.T) {
 
 	var checked, changes int
 	for _, place := range []LatLon{{Lat: 47.0014, Lon: 11.5}, {Lat: 47.0014, Lon: 11.4995}, {Lat: 47.0002, Lon: 11.503}, {Lat: 46.9995, Lon: 11.505}} {
-		nodes, rs, _, err := r.FindReachableWithCoords(context.Background(), place.Lat, place.Lon, cfg, 1e5, nil)
+		nodes, rs, _, err := r.FindReachableWithCoords(context.Background(), place.Lat, place.Lon, cfg, 1e5)
 		if err != nil {
 			t.Fatal(err)
 		}

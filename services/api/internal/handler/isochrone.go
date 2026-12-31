@@ -135,7 +135,7 @@ func (h *Handler) Isochrone(w http.ResponseWriter, r *http.Request) {
 	startLon := req.Start[0]
 
 	reachable, _, truncated, err := router.FindReachableWithCoords(
-		r.Context(), startLat, startLon, cfg, budget, nil,
+		r.Context(), startLat, startLon, cfg, budget,
 	)
 	if err != nil {
 		slog.Warn("isochrone: FindReachableWithCoords failed",

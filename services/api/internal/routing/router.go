@@ -642,10 +642,9 @@ type NodePareto struct {
 // ReachableNode is the exported representation of a reachable node, built
 // after findReachable completes from the active pareto front of each node.
 type ReachableNode struct {
-	NodeID  uint64
-	Lat     float64
-	Lon     float64
-	Unknown bool // Terra Incognita: incoming edge OSM-ID not in visited set
+	NodeID uint64
+	Lat    float64
+	Lon    float64
 
 	// Pareto-optimal states, sorted by cost ascending.
 	States []NodePareto
@@ -725,10 +724,9 @@ func (r *UnifiedRouter) nodeHasUsableEdge(nodeID uint64, cfg *CostConfig) bool {
 }
 
 // FindReachableWithCoords returns reachable nodes with per-state Pareto
-// coverage plus Terra Incognita flags. Used by SuggestRoutes and Isochrone.
+// coverage. Used by SuggestRoutes and Isochrone.
 func (r *UnifiedRouter) FindReachableWithCoords(ctx context.Context,
 	lat, lon float64, cfg *CostConfig, maxBudget float32,
-	visitedWayIDs map[int64]bool,
 ) ([]ReachableNode, *reachableState, bool, error) {
 
 	rs, truncated, err := r.FindReachable(ctx, lat, lon, cfg, maxBudget)
@@ -766,20 +764,12 @@ func (r *UnifiedRouter) FindReachableWithCoords(ctx context.Context,
 		}
 
 		minCostState := rs.slab.states[front.activeIDs[0]]
-		unknown := false
-		if visitedWayIDs != nil && minCostState.handle != 0 {
-			osmID := r.reader.EdgeOSMID(minCostState.handle)
-			if osmID != 0 {
-				unknown = !visitedWayIDs[osmID]
-			}
-		}
 
 		// Set deprecated aliases from States[0] for backward compat
 		rn := ReachableNode{
 			NodeID:         nodeID,
 			Lat:            float64(nodeLat) / 1e7,
 			Lon:            float64(nodeLon) / 1e7,
-			Unknown:        unknown,
 			States:         states,
 			StateSlabIDs:   slabIDs,
 			Cost:           minCostState.cost,
