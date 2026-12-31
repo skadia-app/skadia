@@ -366,6 +366,7 @@ async def _hrv_baseline_days_geq(conn, user_id: str, days: int, user_tz: str) ->
 
 
 async def _acwr_history_days_geq(conn, user_id: str, days: int, user_tz: str) -> bool:
+    """Count up to today only: pmc_daily goes on for 90 days without training."""
     row = await conn.fetchrow(
         """
         SELECT COUNT(*) AS n
@@ -373,6 +374,7 @@ async def _acwr_history_days_geq(conn, user_id: str, days: int, user_tz: str) ->
          WHERE user_id = $1::uuid
            AND sport_group = '__combined__'
            AND date >= ((NOW() AT TIME ZONE $3)::date - ($2::int || ' days')::interval)
+           AND date <= (NOW() AT TIME ZONE $3)::date
            AND acwr_ra IS NOT NULL AND acwr_ra <> 0
         """,
         user_id,

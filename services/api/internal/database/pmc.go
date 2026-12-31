@@ -135,6 +135,17 @@ func (db *DB) GetPMCRange(ctx context.Context, userID string, from, to time.Time
 	return days, nil
 }
 
+// CombinedLoadSQL selects from pmc_daily the load over all sports for the last
+// $2 days of user $1, up to today in the account zone $3. Without a row for
+// today, the last day before it is the latest one. Whoever needs the current
+// load or its history reads it through this: the stored curve goes on for 90
+// days without training, and holds a row per sport for the same day.
+const CombinedLoadSQL = `
+		FROM pmc_daily
+		WHERE user_id = $1::uuid AND sport_group = '__combined__'
+		  AND date > (now() AT TIME ZONE $3)::date - $2::int
+		  AND date <= (now() AT TIME ZONE $3)::date`
+
 // GetPMCRangeAllSports returns all pmc_daily rows for the given range, including
 // sport-specific rows (sport_group != '__combined__'). Used by the split_by_sport
 // API parameter to populate per-sport series in the frontend.
