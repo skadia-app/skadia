@@ -2782,8 +2782,6 @@
       },
       "targetDistance": "Target distance",
       "targetDistanceSlider": "Target distance slider",
-      "preferUnknown": "Prefer Terra Incognita",
-      "preferUnknownDescription": "Unknown roads and areas are weighted more strongly",
       "landscape": "Landscape",
       "noCoverageEffect": "(no surroundings data - landscape preferences have no effect)",
       "landscapePrefs": {

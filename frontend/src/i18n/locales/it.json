@@ -2782,8 +2782,6 @@
       },
       "targetDistance": "Distanza obiettivo",
       "targetDistanceSlider": "Slider distanza obiettivo",
-      "preferUnknown": "Preferisci Terra Incognita",
-      "preferUnknownDescription": "Strade e aree sconosciute ricevono un peso maggiore",
       "landscape": "Paesaggio",
       "noCoverageEffect": "(dati ambientali assenti, le preferenze paesaggistiche non hanno effetto)",
       "landscapePrefs": {

@@ -127,9 +127,6 @@ export default function RouteSuggestionDialog({ start, startLabel, onClose, onRe
   const [selectedProfile, setSelectedProfile] = useState<string>('')
   const [profileSportOverride, setProfileSportOverride] = useState(false)
 
-  // Terra Incognita toggle
-  const [preferUnknown, setPreferUnknown] = useState(false)
-
   // Landscape preferences (0–10)
   const [forest, setForest] = useState(5)
   const [water, setWater] = useState(3)
@@ -242,7 +239,6 @@ export default function RouteSuggestionDialog({ start, startLabel, onClose, onRe
         modifiers: requestModifiers,
         profile: effectiveProfile,
         profile_sport_override: profileSportOverride || undefined,
-        prefer_unknown: preferUnknown || undefined,
         landscape_prefs: {
           forest,
           water,
@@ -481,26 +477,6 @@ export default function RouteSuggestionDialog({ start, startLabel, onClose, onRe
               {maxTargetDistance} {targetDistanceUnit}
             </span>
           </div>
-        </div>
-
-        {/* Toggles */}
-        <div className="space-y-3">
-          <label className="flex items-center justify-between gap-3 cursor-pointer group">
-            <div>
-              <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300 block">
-                {t('routePlanner.suggestion.preferUnknown')}
-              </span>
-              <span className="text-xs text-neutral-500 dark:text-neutral-400">
-                {t('routePlanner.suggestion.preferUnknownDescription')}
-              </span>
-            </div>
-            <Toggle
-              checked={preferUnknown}
-              onChange={setPreferUnknown}
-              size="sm"
-              aria-label={t('routePlanner.suggestion.preferUnknown')}
-            />
-          </label>
         </div>
 
         {/* Landscape */}

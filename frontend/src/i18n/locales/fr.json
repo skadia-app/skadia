@@ -2782,8 +2782,6 @@
       },
       "targetDistance": "Distance cible",
       "targetDistanceSlider": "Curseur de distance cible",
-      "preferUnknown": "Privilégier Terra Incognita",
-      "preferUnknownDescription": "Les routes et zones inconnues reçoivent une pondération plus forte",
       "landscape": "Paysage",
       "noCoverageEffect": "(en l’absence de données d’environnement, les préférences de paysage n’ont aucun effet)",
       "landscapePrefs": {
