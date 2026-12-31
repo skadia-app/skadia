@@ -35,6 +35,13 @@ func PointToMercator(p orb.Point) orb.Point {
 	}
 }
 
+// MercatorDistance returns the length that a distance in meters has at the
+// latitude in Spherical Pseudo-Mercator, which stretches distances towards the
+// poles.
+func MercatorDistance(meters, lat float64) float64 {
+	return meters / math.Cos(lat*math.Pi/180)
+}
+
 // BearingDeg returns the initial bearing in degrees (0–360, clockwise from north)
 // from (lat1, lon1) to (lat2, lon2) using WGS84 coordinates.
 func BearingDeg(lat1, lon1, lat2, lon2 float64) float64 {

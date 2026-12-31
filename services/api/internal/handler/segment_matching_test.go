@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -30,6 +31,63 @@ func TestTimingTraversalPairing(t *testing.T) {
 			}
 			if got := findTraversals(stream, ep); !slices.Equal(got, tc.want) {
 				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// effortsBeside counts the efforts of a ride along a straight course. The ride
+// starts and ends on the course and keeps its distance on the ground in between.
+func effortsBeside(t *testing.T, start, end orb.Point, offsetM float64) int {
+	t.Helper()
+	course := orb.LineString{start, end}
+	track, err := geo.MarshalWKB(course)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lngScale := func(lat float64) float64 { return math.Cos(lat * math.Pi / 180) }
+	east, north := (end[0]-start[0])*lngScale(start[1]), end[1]-start[1]
+	length := math.Hypot(east, north)
+	var stream []database.GPSStreamPoint
+	for i := range 101 {
+		f := float64(i) / 100
+		p := database.GPSStreamPoint{
+			Time: time.Date(2026, 5, 1, 10, 0, 2*i, 0, time.UTC),
+			Lng:  start[0] + f*(end[0]-start[0]),
+			Lat:  start[1] + f*(end[1]-start[1]),
+		}
+		if i >= 10 && i <= 90 {
+			p.Lng -= offsetM * north / length / (geo.MetersPerDegreeLat * lngScale(p.Lat))
+			p.Lat += offsetM * east / length / geo.MetersPerDegreeLat
+		}
+		stream = append(stream, p)
+	}
+	return len(effortSource{}.courseEfforts(stream, database.CandidateSegment{TrackWKB: track}, &database.SegmentEndpoints{
+		StartLng: start[0], StartLat: start[1], EndLng: end[0], EndLat: end[1], LengthM: geo.Length(course),
+	}))
+}
+
+// The limit is a distance on the ground at every latitude. It is converted at
+// the start of the course, which is close enough for a course of 100 km from
+// north to south as well.
+func TestCourseEffortsMeasureOnTheGround(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		start, end orb.Point
+	}{
+		{"east at 0 degrees", orb.Point{10, 0}, orb.Point{10.01, 0}},
+		{"east at 47 degrees", orb.Point{10, 47}, orb.Point{10.01, 47}},
+		{"east at -47 degrees", orb.Point{10, -47}, orb.Point{10.01, -47}},
+		{"east at 65 degrees", orb.Point{10, 65}, orb.Point{10.02, 65}},
+		{"100 km north from 60 degrees", orb.Point{10, 60}, orb.Point{10, 60.9}},
+		{"100 km south to 60 degrees", orb.Point{10, 60.9}, orb.Point{10, 60}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := effortsBeside(t, tc.start, tc.end, 28); got != 1 {
+				t.Errorf("28 m beside: got %d efforts, want 1", got)
+			}
+			if got := effortsBeside(t, tc.start, tc.end, 32); got != 0 {
+				t.Errorf("32 m beside: got %d efforts, want 0", got)
 			}
 		})
 	}
