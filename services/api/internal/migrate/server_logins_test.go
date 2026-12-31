@@ -136,6 +136,8 @@ func TestServerLogins(t *testing.T) {
 		}
 	})
 
+	t.Run("objects", func(t *testing.T) { checkServerLoginObjects(t, pool, server, mapPool) })
+
 	t.Run("table in use", func(t *testing.T) {
 		execRuleSQL(t, pool, "ALTER TABLE osm_ways OWNER TO "+owner)
 		if err := CheckServerLogin(ctx, server, true); err == nil || !strings.Contains(err.Error(), "do not belong to the login for map data: osm_ways.") {
@@ -237,6 +239,9 @@ func checkServerLoginProblems(t *testing.T, pool *pgxpool.Pool) {
 		{"right to create in a schema", login("GRANT CREATE ON SCHEMA public TO %I", "skadia_api"), true, []string{"Login skadia_api_", "has additional rights"}},
 		{"right to create a schema", login("GRANT CREATE ON DATABASE "+pool.Config().ConnConfig.Database+" TO %I", "skadia_api"), true, []string{"Login skadia_api_", "has additional rights"}},
 		{"right to pass on", login("GRANT USAGE ON SCHEMA dem TO %I WITH GRANT OPTION", "skadia_mapwork"), true, []string{"Login skadia_mapwork_", "has additional rights"}},
+		{"missing rule for objects", "DROP EVENT TRIGGER skadia_map_ddl", true, []string{"skadia_map_ddl differs"}},
+		{"inactive rule for objects", "ALTER EVENT TRIGGER skadia_map_ddl DISABLE", true, []string{"skadia_map_ddl differs"}},
+		{"changed rule for objects", "ALTER FUNCTION skadia_rules.map_ddl() SECURITY INVOKER", true, []string{"skadia_map_ddl differs"}},
 		{"object of the API", login("CREATE SCHEMA synthetic AUTHORIZATION %I", "skadia_api"), true, []string{"has additional rights"}},
 		{"foreign table of the map login", login("ALTER TABLE geo_areas OWNER TO %I", "skadia_mapwork"), true, []string{"has additional rights"}},
 		{"attribute", login("ALTER ROLE %I BYPASSRLS", "skadia_api"), true, []string{"has additional rights"}},
@@ -266,6 +271,96 @@ func checkServerLoginProblems(t *testing.T, pool *pgxpool.Pool) {
 				}
 			}
 		})
+	}
+}
+
+// checkServerLoginObjects checks what the logins may create, also after they
+// have assumed a role: tables and their parts, and no temporary one with the
+// name of a relation or type of the application.
+func checkServerLoginObjects(t *testing.T, pool, server, mapPool *pgxpool.Pool) {
+	ctx := t.Context()
+	account, activity := uuid.NewString(), uuid.NewString()
+	execRuleSQL(t, pool, `INSERT INTO users(id,username) VALUES ($1::uuid,$1::text)`, account)
+	defer execRuleSQL(t, pool, "DELETE FROM users WHERE id=$1", account)
+	execRuleSQL(t, pool, `WITH a AS (INSERT INTO activities(id,user_id,sport_type,started_at) VALUES ($1,$2,'cycling',now()) RETURNING id),
+        g AS (INSERT INTO tags(user_id,name) VALUES ($2,'synthetic') RETURNING id) INSERT INTO activity_tags(activity_id,tag_id) SELECT a.id,g.id FROM a,g`, activity, account)
+
+	database := pool.Config().ConnConfig.Database
+	refused := map[string]string{
+		"function":            "CREATE FUNCTION pg_temp.synthetic() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+		"procedure":           "CREATE PROCEDURE pg_temp.synthetic() LANGUAGE sql AS 'SELECT 1'",
+		"aggregate":           "CREATE AGGREGATE pg_temp.synthetic(int) (sfunc=int4pl, stype=int)",
+		"operator":            "CREATE OPERATOR pg_temp.@@@ (leftarg=int, rightarg=int, function=int4pl)",
+		"type":                "CREATE TYPE pg_temp.synthetic AS (id int)",
+		"domain":              "CREATE DOMAIN pg_temp.synthetic AS text CHECK (value<>'')",
+		"view":                "CREATE TEMP VIEW synthetic AS SELECT 1 AS id",
+		"rule":                "CREATE TEMP TABLE synthetic(id int); CREATE RULE synthetic AS ON INSERT TO synthetic DO INSTEAD NOTHING",
+		"trigger":             "CREATE TEMP TABLE synthetic(id int); CREATE TRIGGER synthetic BEFORE UPDATE ON synthetic FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()",
+		"cast":                "CREATE TEMP TABLE synthetic(id int); CREATE CAST (synthetic AS text) WITH INOUT",
+		"name of a table":     "CREATE TEMP TABLE tags(id int)",
+		"name from a query":   "CREATE TEMP TABLE tags AS SELECT 1 AS id",
+		"name selected into":  "SELECT 1 AS id INTO TEMP tags",
+		"name after a change": "CREATE TEMP TABLE synthetic(id int); ALTER TABLE synthetic RENAME TO tags",
+		"name of a view":      "CREATE TEMP TABLE gear_cost_summary(id int)",
+		"name of a type":      "CREATE TEMP TABLE geometry(id int)",
+		"name for the rules":  "CREATE TEMP TABLE released(rel text)",
+		"sequence":            "CREATE TEMP SEQUENCE users",
+	}
+	for _, session := range []struct {
+		name, role string
+		pool       *pgxpool.Pool
+	}{
+		{"API login", "", server}, {"account", "skadia_account", server}, {"jobs", "sk_task_jobs", server},
+		{"map login", "", mapPool}, {"maps", "sk_task_maps", mapPool},
+	} {
+		run := func(statement string) error {
+			tx, err := session.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(context.Background()) //nolint:errcheck // Nothing of this stays.
+			if session.role != "" {
+				if _, err := tx.Exec(ctx, "SET LOCAL ROLE "+dbrole.ForDatabase(session.role, database)+"; SET LOCAL app.current_user_id='"+account+"'"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err = tx.Exec(ctx, statement)
+			return err
+		}
+		for name, statement := range refused {
+			if pg, ok := errors.AsType[*pgconn.PgError](run(statement)); !ok || pg.Code != "42501" || !strings.Contains(pg.Where, "map_ddl()") {
+				t.Errorf("%s: %s: %v", session.name, name, pg)
+			}
+		}
+		if err := run("CREATE TEMP TABLE synthetic(id serial PRIMARY KEY, name text UNIQUE CHECK (name<>'')); ALTER TABLE synthetic RENAME TO synthetic_other"); err != nil {
+			t.Errorf("%s: a temporary table: %v", session.name, err)
+		}
+		if session.role == "skadia_account" {
+			if err := run("DELETE FROM activities WHERE id='" + activity + "'"); err != nil {
+				t.Errorf("%s: delete an activity with a tag: %v", session.name, err)
+			}
+		}
+	}
+
+	// The map login also creates permanent tables. One with a name of the
+	// rules does not take the place of theirs.
+	if _, err := mapPool.Exec(ctx, "CREATE SCHEMA synthetic; CREATE FUNCTION synthetic.synthetic() RETURNS int LANGUAGE sql AS 'SELECT 1'"); err == nil {
+		t.Error("map login: a function in its own schema")
+	}
+	if _, err := mapPool.Exec(ctx, "CREATE TABLE public.released(rel text); INSERT INTO public.released VALUES ('synthetic')"); err != nil {
+		t.Fatal(err)
+	}
+	program, err := LatestEmbeddedVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for problem := range textRows(t, server, "SELECT problem,advice FROM skadia_start_problems($1,true)", program) {
+		if strings.Contains(problem, "synthetic") {
+			t.Errorf("the start check reads another table: %s", problem)
+		}
+	}
+	if _, err := mapPool.Exec(ctx, "DROP TABLE public.released"); err != nil {
+		t.Fatal(err)
 	}
 }
 

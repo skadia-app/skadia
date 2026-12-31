@@ -24,6 +24,26 @@ ALTER FUNCTION public.skadia_lift_osm_metadata(bigint) SET search_path=pg_catalo
 CREATE VIEW skadia_rules.logins AS
 SELECT id,public.skadia_db_role('skadia_'||id) AS dbrole FROM unnest(ARRAY['api','mapwork']) id;
 
+-- Only the owner adds code to the database. The logins of the server and map
+-- work create schemas, tables and their parts, and no temporary object with a
+-- name that already belongs to a relation or type.
+CREATE OR REPLACE FUNCTION skadia_rules.map_ddl() RETURNS event_trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,skadia_rules,public,pg_temp AS $$
+BEGIN
+    IF session_user NOT IN (SELECT dbrole FROM logins)
+        AND current_setting('role')<>skadia_db_role('sk_task_maps') THEN RETURN; END IF;
+    IF EXISTS (SELECT FROM pg_event_trigger_ddl_commands() c WHERE command_tag NOT IN ('GRANT','REVOKE','COMMENT') AND (
+        object_type NOT IN ('schema','table','index','sequence','table column','table constraint')
+        OR schema_name='pg_temp' AND EXISTS (
+            SELECT FROM pg_class own WHERE c.classid='pg_class'::regclass AND own.oid=c.objid AND own.relname IN (
+                SELECT relname FROM pg_class WHERE relnamespace IN (SELECT oid FROM application_schemas UNION SELECT 'pg_catalog'::regnamespace)
+                UNION ALL SELECT typname FROM pg_type WHERE typnamespace IN (SELECT oid FROM application_schemas UNION SELECT 'pg_catalog'::regnamespace))))) THEN
+        RAISE insufficient_privilege;
+    END IF;
+END
+$$;
+INSERT INTO skadia_rules.routine VALUES ('skadia_rules.map_ddl()', '{}');
+
 -- Imports and repairs replace these tables, so the map login owns them.
 ALTER TABLE skadia_rules.map_data ADD COLUMN owned boolean NOT NULL DEFAULT false;
 UPDATE skadia_rules.map_data SET owned=true WHERE rel='dem.raster_tiles'
