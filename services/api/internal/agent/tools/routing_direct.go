@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -85,7 +84,7 @@ type directRouteRequest struct {
 // directRoute is a request that passed every check.
 type directRoute struct {
 	url          string
-	profile      routingProfileToolItem
+	profile      routingProfile
 	versionCheck string
 }
 
@@ -99,21 +98,23 @@ func checkDirectRoute(ctx context.Context, deps *Deps, userID string, req direct
 	if block := longLegBlock(req.points); block != nil {
 		return directRoute{}, block, nil
 	}
-	profile, block, err := resolveDirectProfile(ctx, deps, userID, req.profileKey)
-	if err != nil || block != nil {
-		return directRoute{}, block, err
+	profiles, err := loadRoutingProfiles(ctx, deps, userID)
+	if err != nil {
+		return directRoute{}, nil, err
 	}
-	merged := routingProfileDefaultParams(profile)
-	maps.Copy(merged, req.params)
-	params, err := stringifyProfileParams(merged)
+	profile, block := profiles.choose(req.profileKey, profileUseDirect)
+	if block != nil {
+		return directRoute{}, block, nil
+	}
+	params, err := stringifyProfileParams(req.params)
 	if err == nil {
 		params = brouterenrich.NormalizeWayTagProfileParams(params)
-		err = routing.ValidateBRouterProfileParams(profile.BaseProfile, params)
+		err = routing.ValidateBRouterProfileParams(profile.key, params)
 	}
 	if err != nil {
 		return directRoute{}, &routeBlock{reason: "invalid_profile_params", nextStep: "use_params_from_list_routing_profiles"}, nil
 	}
-	requestURL, err := buildPlanRouteURL(routingServiceURL(deps), req.points, profile.BaseProfile, params)
+	requestURL, err := buildPlanRouteURL(routingServiceURL(deps), req.points, profile.key, params)
 	if errors.Is(err, errPlanRouteURLTooLong) {
 		return directRoute{}, &routeBlock{reason: "request_too_large", nextStep: "use_fewer_waypoints_or_params"}, nil
 	}
@@ -138,18 +139,6 @@ func checkDirectSegments(ctx context.Context, deps *Deps, frames []routeBBox) (c
 		return cellFindings{}, nil, err
 	}
 	return segments, segmentBlock(segments), nil
-}
-
-func resolveDirectProfile(ctx context.Context, deps *Deps, userID, key string) (routingProfileToolItem, *routeBlock, error) {
-	profile, err := resolveRoutingProfileForPreview(ctx, deps, userID, key)
-	if errors.Is(err, errRoutingProfileUnusable) {
-		return routingProfileToolItem{}, unknownProfileBlock(), nil
-	}
-	return profile, nil, err
-}
-
-func unknownProfileBlock() *routeBlock {
-	return &routeBlock{reason: "unknown_profile", nextStep: "choose_from_list_routing_profiles"}
 }
 
 // routingServiceURL is the address of the direct routing service, for the
@@ -197,10 +186,10 @@ func previewDirectRoute(ctx context.Context, deps *Deps, userID string, req dire
 	result["preview"] = true
 	result["segment_version_check"] = route.versionCheck
 	addPreviewMeasures(result)
-	result["profile_key"] = route.profile.Key
-	result["routing_profile"] = route.profile.Label
+	result["profile_key"] = route.profile.key
+	result["routing_profile"] = route.profile.label
 	result["routing_engine"] = "brouter"
-	attachRoutePreviewToken(userID, result, route.profile.Key, route.profile.BaseProfile, route.profile.ProfileVersion)
+	attachRoutePreviewToken(userID, result, route.profile.key, route.profile.baseProfile, route.profile.version())
 	return result, nil
 }
 

@@ -18,7 +18,8 @@ func fitRouteResult(tool string, status ResultStatus, obj map[string]any, try fu
 		return false, false
 	}
 	switch tool {
-	case "plan_route", "plan_route_between", "get_routing_coverage", "analyze_route_points", "query_coverage", "get_agent_service_status":
+	case "plan_route", "plan_route_between", "get_routing_coverage", "analyze_route_points", "query_coverage", "get_agent_service_status",
+		"list_routing_profiles", "suggest_route_goal":
 	default:
 		return false, false
 	}
@@ -35,17 +36,69 @@ func fitRouteResult(tool string, status ResultStatus, obj map[string]any, try fu
 		return fitRouteDiagnosis(obj, try), true
 	case "query_coverage":
 		return try(pickFields(obj, "status", "raw_codes", "unknown_layers", "note")), true
+	case "list_routing_profiles":
+		return fitRoutingProfiles(obj, try), true
+	case "suggest_route_goal":
+		return fitRoundTrips(obj, try), true
 	default:
 		return fitServiceStatus(obj, try), true
 	}
 }
 
 // tryRouteBlock keeps the reason with the next step and, if it fits, the
-// point or field concerned.
+// point or field concerned and what to choose instead.
 func tryRouteBlock(obj map[string]any, try func(any) bool) bool {
+	full := pickFields(obj, "reason", "next_step", "point", "fields", "suggested_waypoint_count", "profile_limits", "candidates")
+	if try(full) {
+		return true
+	}
+	if candidates, ok := obj["candidates"].([]any); ok {
+		full["candidates"] = pickRows(candidates, "key", "source")
+		if try(full) {
+			return true
+		}
+	}
 	return try(pickFields(obj, "reason", "next_step", "point", "fields", "suggested_waypoint_count")) ||
 		try(pickFields(obj, "reason", "next_step", "point")) ||
 		try(pickFields(obj, "reason", "next_step"))
+}
+
+func pickRows(rows []any, keys ...string) []any {
+	out := make([]any, 0, len(rows))
+	for _, item := range rows {
+		if row, ok := item.(map[string]any); ok {
+			out = append(out, pickFields(row, keys...))
+		}
+	}
+	return out
+}
+
+// fitRoutingProfiles keeps for each profile what it suits and what is still to
+// be asked before using it.
+func fitRoutingProfiles(obj map[string]any, try func(any) bool) bool {
+	rows, _ := obj["profiles"].([]any)
+	page := pickFields(obj, "count", "direct_routes")
+	page["profiles"] = pickRows(rows, "key", "label", "suited_for", "needs_clarification")
+	return len(rows) > 0 && fitCountedRows(page, "profiles", "shown", 1, try) || try(pickFields(obj, "count"))
+}
+
+// fitRoundTrips leaves out the lines of the loops, then the request, then
+// loops. What a loop misses and that the search was cut off stay with it.
+func fitRoundTrips(obj map[string]any, try func(any) bool) bool {
+	rows, _ := obj["variants"].([]any)
+	rated := []string{"variant", "distance_m", "distance_target_achieved", "ascent_m", "ascent_target_achieved", "substitute"}
+	full := maps.Clone(obj)
+	full["variants"] = pickRows(rows, append(rated, "loop_quality", "overlap_pct", "descent_m")...)
+	full["geometry_omitted"] = true
+	if try(full) {
+		return true
+	}
+	page := pickFields(obj, "partial_search", "saveable", "profile_key")
+	page["variants"] = pickRows(rows, rated...)
+	if len(rows) == 0 {
+		return try(pickFields(obj, "count", "partial_search"))
+	}
+	return fitCountedRows(page, "variants", "shown", 1, try) || try(pickFields(obj, "count", "partial_search"))
 }
 
 // fitRoutePreview leaves out the geometry, then everything but the measures.
@@ -75,6 +128,9 @@ func fitRouteDiagnosis(obj map[string]any, try func(any) bool) bool {
 	}
 	plans := routePlans(obj)
 	compact := pickFields(obj, "intent", "status", "reason", "next_step", "long_route_status", "max_leg_m", "suggested_intermediate_point_count")
+	if profile, ok := obj["profile"].(map[string]any); ok && profile["status"] == OutcomeBlocked {
+		compact["profile"] = pickFields(profile, "status", "reason", "next_step")
+	}
 	maps.Copy(compact, plans)
 	if len(compact) == 0 {
 		return false
@@ -104,8 +160,12 @@ func routePlans(obj map[string]any) map[string]any {
 // blocked one first.
 func fitOnePlan(plans map[string]any, intent any, try func(any) bool) bool {
 	rank := func(key string) int {
-		if plan, _ := plans[key].(map[string]any); plan["status"] == OutcomeBlocked {
+		plan, _ := plans[key].(map[string]any)
+		switch plan["status"] {
+		case OutcomeBlocked:
 			return 0
+		case "not_applicable":
+			return 2
 		}
 		return 1
 	}

@@ -202,21 +202,13 @@ type routingProfileVariantBase struct {
 
 func resolveVariantBaseProfile(ctx context.Context, deps *Deps, userID, key string) (routingProfileVariantBase, error) {
 	if deps != nil && deps.DB != nil {
-		profiles, err := listRoutingProfilesForTool(ctx, deps, userID)
+		profiles, err := loadRoutingProfiles(ctx, deps, userID)
 		if err != nil {
 			return routingProfileVariantBase{}, err
 		}
-		for _, profile := range profiles {
-			if profile.Key == key || profile.ID == key || profile.Label == key {
-				baseProfile := profile.BaseProfile
-				if !isValidBadRouterProfile(baseProfile) {
-					mapped, err := brouterPreviewProfileToBadRouter(baseProfile)
-					if err != nil {
-						return routingProfileVariantBase{}, err
-					}
-					baseProfile = mapped
-				}
-				return routingProfileVariantBaseFromProfile(ctx, deps.DB, profile.ID, baseProfile)
+		for _, profile := range profiles.all {
+			if profile.row != nil && (profile.key == key || profile.label == key) {
+				return routingProfileVariantBaseFromProfile(ctx, deps.DB, profile.key, profile.baseProfile)
 			}
 		}
 	}

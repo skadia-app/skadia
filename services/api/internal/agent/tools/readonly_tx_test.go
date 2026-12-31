@@ -300,9 +300,8 @@ func TestToolsWithoutReaderAreUnavailable(t *testing.T) {
 		}
 	})
 
-	// The tools that take the name of a routing profile find the profile of
-	// the account through the main pool, and no profile of that name for
-	// another account.
+	// The tools that take a routing profile find the profile of the account
+	// through the main pool, and no profile of that name for another account.
 	t.Run("a routing profile of the account", func(t *testing.T) {
 		all := NewRegistry()
 		RegisterAll(all)
@@ -322,7 +321,7 @@ func TestToolsWithoutReaderAreUnavailable(t *testing.T) {
 		} {
 			registered, _ := all.Get(tool)
 			for _, account := range []string{userID, uuid.NewString()} {
-				got, err := registered.ExecuteRead(ctx, toolDeps, account, json.RawMessage(args))
+				got, err := registered.ExecuteRead(reading(ctx), toolDeps, account, json.RawMessage(args))
 				if err != nil {
 					t.Fatalf("%s: %v", tool, err)
 				}
@@ -333,7 +332,7 @@ func TestToolsWithoutReaderAreUnavailable(t *testing.T) {
 				status, _ := coverage["profile"].(map[string]any)
 				want := "ok"
 				if account != userID {
-					want = "invalid"
+					want = routeStatusBlocked
 				}
 				if status["status"] != want {
 					t.Errorf("%s for the account %s: profile %v, want the status %q", tool, account, status, want)

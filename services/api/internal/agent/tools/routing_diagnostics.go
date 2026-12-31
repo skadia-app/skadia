@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -218,13 +219,13 @@ func executeGetRoutingCoverage(ctx context.Context, deps *Deps, userID string, r
 // route between points that is what lies under the legs, otherwise the whole
 // extent.
 func routingCoverage(ctx context.Context, deps *Deps, userID string, area coverageArea, profileKey, intent string) (map[string]any, error) {
-	profile, err := routingCoverageProfileStatus(ctx, deps, userID, profileKey)
+	profile, err := diagnoseProfile(ctx, deps, userID, profileKey)
 	if err != nil {
 		return nil, err
 	}
 	if area.empty() {
 		return map[string]any{
-			"intent": intent, "profile": profile, "status": "not_checked",
+			"intent": intent, "profile": profile.status, "status": "not_checked",
 			"reason": "no_points_or_bbox", "next_step": "give_points_or_a_bbox",
 		}, nil
 	}
@@ -265,9 +266,7 @@ func routingCoverage(ctx context.Context, deps *Deps, userID string, area covera
 	if deps == nil || deps.RouteGoalSuggester == nil {
 		goal = suggestionUnavailableBlock()
 	}
-	if profile["status"] == "invalid" {
-		direct, goal = unknownProfileBlock(), unknownProfileBlock()
-	}
+	direct, goal = cmp.Or(profile.direct, direct), cmp.Or(profile.goal, goal)
 	if point := placePointBlock(area.points); point != nil {
 		direct, goal = point, point
 	}
@@ -282,14 +281,14 @@ func routingCoverage(ctx context.Context, deps *Deps, userID string, area covera
 		"extent":          extent,
 		"cells":           len(cells),
 		"check_depth":     "local_files",
-		"profile":         profile,
+		"profile":         profile.status,
 		"place_search":    placeSearchCoverage(ctx, deps, area.frame()),
 		"segments":        segments.summary(),
 		"route_graph":     graph.summary(),
 		"elevation":       elevation.summary(),
 		"coverage_layers": layerSummary,
-		"direct_planning": planningDiagnosis(direct, present),
-		"goal_planning":   planningDiagnosis(goal, nil),
+		"direct_planning": profile.plan(profileUseDirect, planningDiagnosis(direct, present)),
+		"goal_planning":   profile.plan(profileUseRoundTrip, planningDiagnosis(goal, nil)),
 	}, nil
 }
 
@@ -358,4 +357,58 @@ func publicArea(a geodata.Area) map[string]any {
 		row["data_date"] = a.OSMSourceTimestamp.UTC().Format(time.RFC3339)
 	}
 	return row
+}
+
+// profileDiagnosis says what a named profile can be used for.
+type profileDiagnosis struct {
+	status       map[string]any
+	direct, goal *routeBlock
+	// other is the kind of planning the profile is not made for. That is
+	// nothing to repair, so it is no block.
+	other profileUse
+}
+
+// plan says that the profile is not made for a kind of planning, otherwise
+// what was found for it.
+func (d profileDiagnosis) plan(use profileUse, found map[string]any) map[string]any {
+	if d.other == use {
+		return map[string]any{"status": "not_applicable", "reason": "profile_not_for_" + string(use)}
+	}
+	return found
+}
+
+// diagnoseProfile looks at the profile of a diagnosis. The own profiles belong
+// to the planning area: without the right to it only the profiles of the
+// installation are looked up.
+func diagnoseProfile(ctx context.Context, deps *Deps, userID, key string) (profileDiagnosis, error) {
+	if strings.TrimSpace(key) == "" {
+		return profileDiagnosis{status: map[string]any{"status": "not_supplied"}}, nil
+	}
+	personal := agent.AccessRightsFrom(ctx).CanRead(agent.ScopePlanning)
+	profiles := directRoutingProfiles(ctx, deps)
+	if personal {
+		var err error
+		if profiles, err = loadRoutingProfiles(ctx, deps, userID); err != nil {
+			return profileDiagnosis{}, err
+		}
+	}
+	profile, block := profiles.find(key)
+	switch {
+	case block != nil && !personal:
+		return profileDiagnosis{status: map[string]any{"status": "not_checked", "reason": "no_right_to_routing_profiles"}}, nil
+	case block != nil:
+		return profileDiagnosis{status: block.result(), direct: block, goal: block}, nil
+	}
+	out := profileDiagnosis{
+		status: map[string]any{"status": "ok", "key": profile.key, "engine": profile.engine(), "base_profile": profile.baseProfile, "suited_for": append([]profileUse{}, profile.uses...)},
+	}
+	_, out.direct = profiles.choose(profile.key, profileUseDirect)
+	_, out.goal = profiles.choose(profile.key, profileUseRoundTrip)
+	switch {
+	case profile.suits(profileUseDirect):
+		out.other = profileUseRoundTrip
+	case profile.suits(profileUseRoundTrip):
+		out.other = profileUseDirect
+	}
+	return out, nil
 }

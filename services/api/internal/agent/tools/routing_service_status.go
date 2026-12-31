@@ -3,11 +3,9 @@ package tools
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -38,7 +36,7 @@ func executeGetAgentServiceStatus(ctx context.Context, deps *Deps, userID string
 		"blocking_reasons":      []string{},
 		"recommended_next_step": "resolve locations, analyze route points, then check coverage before planning",
 		"long_distance_policy":  longDistancePolicyStatus(),
-		"difficulty_support":    difficultySupportStatus(args.ProfileKey),
+		"difficulty_support":    difficultySupportStatus(),
 	}
 	if serviceSet["geocoding"] {
 		result["geocoding"] = geocodingStatus(ctx, deps, userID)
@@ -262,7 +260,7 @@ func routingStatus(ctx context.Context, deps *Deps) map[string]any {
 		"brouter_probe_error":     brouterError,
 		"badrouter_status":        badrouterStatus,
 		"route_suggestion_status": routeSuggestionStatus,
-		"profile_support_summary": "built-in and DB profile listing is available through list_routing_profiles; route-suggestion supports round-trip variants when injected",
+		"profile_support_summary": "list_routing_profiles names the profiles and what each suits",
 	}
 }
 
@@ -319,9 +317,8 @@ func longDistancePolicyStatus() map[string]any {
 	}
 }
 
-func difficultySupportStatus(profileKey string) map[string]any {
+func difficultySupportStatus() map[string]any {
 	return map[string]any{
-		"profile_key":           profileKey,
 		"sac":                   map[string]any{"status": "supported_when_tagged_coverage_exists", "backend_field": "max_sac_scale"},
 		"mtb":                   map[string]any{"status": "supported_when_tagged_coverage_exists", "backend_field": "max_mtb_scale"},
 		"via_ferrata":           map[string]any{"status": "unsupported_in_agent_goal_request", "backend_field": nil},
@@ -347,217 +344,4 @@ func coverageBlocks(coverage map[string]any) (reasons, blocked []string) {
 		}
 	}
 	return reasons, blocked
-}
-
-func rawHasJSONKey(raw json.RawMessage, key string) bool {
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &obj); err != nil {
-		return false
-	}
-	_, ok := obj[key]
-	return ok
-}
-
-func routingCoverageProfileStatus(ctx context.Context, deps *Deps, userID, profileKey string) (map[string]any, error) {
-	if strings.TrimSpace(profileKey) == "" {
-		return map[string]any{"status": "not_supplied"}, nil
-	}
-	if routeSuggestionProfileSupported(profileKey) {
-		return map[string]any{"status": "ok", "key": profileKey, "engine": "badrouter", "base_profile": profileKey}, nil
-	}
-	profile, err := resolveRoutingProfileForPreview(ctx, deps, userID, profileKey)
-	if errors.Is(err, errRoutingProfileUnusable) {
-		return map[string]any{"status": "invalid"}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"status": "ok", "key": profile.Key, "engine": profile.Engine, "base_profile": profile.BaseProfile}, nil
-}
-
-func buildRouteGoalSuggestionRequest(ctx context.Context, deps *Deps, userID string, start routeResolverRef, args suggestRouteGoalArgs) (RouteGoalSuggestionRequest, error) {
-	profile, err := routeGoalSuggestionProfile(ctx, deps, userID, args.ProfileKey)
-	if err != nil {
-		return RouteGoalSuggestionRequest{}, err
-	}
-	return RouteGoalSuggestionRequest{
-		StartLat:             start.Lat,
-		StartLng:             start.Lng,
-		RoundTrip:            valueOrDefaultBool(args.RoundTrip, true),
-		TargetDistanceM:      floatPtrValue(args.TargetDistanceM),
-		TargetAscentM:        args.TargetAscentM,
-		AscentTolerancePct:   args.AscentTolerancePct,
-		SportType:            strings.TrimSpace(args.SportQuery),
-		Profile:              profile,
-		SurfaceTendency:      strings.TrimSpace(args.SurfaceTendency),
-		MaxSacScale:          difficultyScaleInt(args.Difficulty, "max_sac_scale", "T"),
-		MaxMtbScale:          difficultyScaleInt(args.Difficulty, "max_mtb_scale", "S"),
-		LandscapePrefs:       routeGoalLandscapePrefs(args.LandscapePrefs),
-		Modifiers:            routeGoalModifiers(args.Modifiers),
-		MaxVariants:          args.MaxVariants,
-		ProfileSportOverride: true,
-	}, nil
-}
-
-func routeGoalSuggestionProfile(ctx context.Context, deps *Deps, userID, key string) (string, error) {
-	key = strings.TrimSpace(key)
-	if key == "" {
-		return "", fmt.Errorf("profile_key is required; call list_routing_profiles first")
-	}
-	profile, err := resolveRoutingProfileForPreview(ctx, deps, userID, key)
-	if err != nil {
-		return key, nil
-	}
-	if profile.Engine == "badrouter" && strings.TrimSpace(profile.Label) != "" {
-		return profile.Label, nil
-	}
-	if strings.TrimSpace(profile.BaseProfile) != "" {
-		return profile.BaseProfile, nil
-	}
-	return key, nil
-}
-
-func floatPtrValue(value *float64) float64 {
-	if value == nil {
-		return 0
-	}
-	return *value
-}
-
-func difficultyScaleInt(values map[string]any, key, prefix string) *int {
-	if values == nil {
-		return nil
-	}
-	raw, ok := values[key]
-	if !ok {
-		return nil
-	}
-	switch v := raw.(type) {
-	case float64:
-		n := int(v)
-		return &n
-	case int:
-		n := v
-		return &n
-	case string:
-		text := strings.TrimSpace(strings.TrimPrefix(strings.ToUpper(v), prefix))
-		n, err := strconv.Atoi(text)
-		if err != nil {
-			return nil
-		}
-		return &n
-	default:
-		return nil
-	}
-}
-
-func routeGoalLandscapePrefs(values map[string]any) map[string]int {
-	out := map[string]int{}
-	for _, key := range []string{"forest", "water", "protected", "low_noise", "low_traffic"} {
-		if n, ok := intFromAny(values[key]); ok {
-			if n < 0 {
-				n = 0
-			}
-			if n > 10 {
-				n = 10
-			}
-			out[key] = n
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
-func routeGoalModifiers(values map[string]any) RouteGoalSuggestionModifiers {
-	return RouteGoalSuggestionModifiers{
-		IsElectric: boolPtrFromAny(values["is_electric"]),
-		IsIndoor:   boolPtrFromAny(values["is_indoor"]),
-		IsVirtual:  boolPtrFromAny(values["is_virtual"]),
-		IsCommute:  boolPtrFromAny(values["is_commute"]),
-	}
-}
-
-func intFromAny(value any) (int, bool) {
-	switch v := value.(type) {
-	case float64:
-		return int(v), true
-	case int:
-		return v, true
-	default:
-		return 0, false
-	}
-}
-
-func boolPtrFromAny(value any) *bool {
-	v, ok := value.(bool)
-	if !ok {
-		return nil
-	}
-	return &v
-}
-
-func routeGoalAppliedConstraints(req RouteGoalSuggestionRequest) []string {
-	out := []string{"round_trip"}
-	if req.TargetDistanceM > 0 {
-		out = append(out, "target_distance_m")
-	}
-	if req.TargetAscentM != nil {
-		out = append(out, "target_ascent_m")
-	}
-	if req.MaxSacScale != nil {
-		out = append(out, "max_sac_scale")
-	}
-	if req.MaxMtbScale != nil {
-		out = append(out, "max_mtb_scale")
-	}
-	if len(req.LandscapePrefs) > 0 {
-		out = append(out, "landscape_prefs")
-	}
-	if req.SurfaceTendency != "" {
-		out = append(out, "surface_tendency")
-	}
-	return out
-}
-
-func suggestRouteGoalUnsupportedConstraints(args suggestRouteGoalArgs) []string {
-	out := []string{}
-	if args.End != nil || (args.RoundTrip != nil && !*args.RoundTrip) {
-		out = append(out, "fixed_end_goal")
-	}
-	if strings.TrimSpace(args.ElevationMode) != "" {
-		out = append(out, "elevation_mode")
-	}
-	if len(args.Preferences) > 0 {
-		out = append(out, "preferences")
-	}
-	if len(args.TargetFeatureRefs) > 0 {
-		out = append(out, "target_feature_refs")
-	}
-	if len(args.NearFeatureRefs) > 0 {
-		out = append(out, "near_feature_refs")
-	}
-	if len(args.AlongFeatureRefs) > 0 {
-		out = append(out, "along_feature_refs")
-	}
-	if len(args.AvoidFeatureRefs) > 0 {
-		out = append(out, "avoid_feature_refs")
-	}
-	if args.Difficulty != nil {
-		if _, ok := args.Difficulty["max_via_ferrata"]; ok {
-			out = append(out, "max_via_ferrata")
-		}
-		if _, ok := args.Difficulty["climbing_grade"]; ok {
-			out = append(out, "climbing_grade")
-		}
-	}
-	return out
-}
-
-func suggestRouteGoalUnsupportedReason(status string) string {
-	if status == "unsupported_constraint" {
-		return "one or more requested constraints are not implemented by the route-suggestion backend exposed to agent tools"
-	}
-	return "round-trip route suggestions are not service-backed in the agent runtime yet; use plan_route_between for fixed A-B previews and keep unsupported constraints explicit"
 }

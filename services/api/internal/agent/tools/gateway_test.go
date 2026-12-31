@@ -217,12 +217,12 @@ func TestSavedPlaceReferenceNeedsRoutes(t *testing.T) {
 	ref := encodeRouteResolverRef(userID, routeResolverRef{Kind: "location_tag", Source: routeRefSourceUserLocation, UserID: userID, Name: place, Lat: 48.123, Lng: 11.456})
 	reg := catalogTestRegistry()
 	access := &changingAccess{settings: defaultSettings()}
-	gateway := NewGateway(reg, &Deps{Access: access.load, BRouterSegmentsDir: t.TempDir()})
+	gateway := NewGateway(reg, &Deps{Access: access.load, BRouterSegmentsDir: t.TempDir(), BRouterProfilesDir: directProfilesDir(t, "hiking-mountain")})
 	calls := map[string]string{
 		"get_routing_coverage": `{"place_refs":["` + ref + `"]}`,
 		"analyze_route_points": `{"points":[{"ref":"` + ref + `"},{"lat":48.2,"lng":11.2}],"intent":"direct_route"}`,
 		"plan_route_between":   `{"from":{"ref":"` + ref + `"},"to":{"lat":48.2,"lng":11.2},"profile_key":"hiking-mountain"}`,
-		"suggest_route_goal":   `{"start":{"ref":"` + ref + `"},"round_trip":true,"target_distance_m":10000}`,
+		"suggest_route_goal":   `{"start":{"ref":"` + ref + `"},"profile_key":"x"}`,
 	}
 	run := func(name string) string {
 		tool, _ := reg.Get(name)

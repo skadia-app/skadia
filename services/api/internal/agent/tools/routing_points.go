@@ -207,12 +207,21 @@ func resolveNearForUser(ctx context.Context, point *routePoint, userID string) (
 }
 
 // retiredRouteInputs are arguments that never had an effect and are no
-// longer offered. A call that still names one is told so.
+// longer offered. A call that still names one is told so. A dot leads into an
+// object.
 var retiredRouteInputs = map[string][]string{
 	"geocode_place":         {"bbox"},
 	"plan_route_between":    {"constraints"},
 	"resolve_route_feature": {"relation"},
+	"suggest_route_goal": {
+		"end", "target_duration_min", "elevation_mode", "preferences", "landscape_prefs",
+		"target_feature_refs", "near_feature_refs", "along_feature_refs", "avoid_feature_refs",
+		"difficulty.max_via_ferrata", "difficulty.climbing_grade", "difficulty.difficulty_intent",
+	},
 }
+
+// maxRetiredNames bounds the arguments one refusal names.
+const maxRetiredNames = 3
 
 func retiredRouteInputError(toolName string, args json.RawMessage) agent.ToolInputError {
 	var fields map[string]json.RawMessage
@@ -227,12 +236,20 @@ func retiredRouteInputError(toolName string, args json.RawMessage) agent.ToolInp
 	}
 	var named []string
 	for _, field := range retiredRouteInputs[toolName] {
-		if _, ok := fields[field]; ok {
+		in, name := fields, field
+		if object, inner, ok := strings.Cut(field, "."); ok {
+			in, name = nil, inner
+			_ = json.Unmarshal(fields[object], &in)
+		}
+		if _, ok := in[name]; ok {
 			named = append(named, field)
 		}
 	}
 	if len(named) == 0 {
 		return ""
 	}
-	return agent.ToolInputError("not supported: " + strings.Join(named, ", ") + "; tell the user before planning without")
+	if len(named) > maxRetiredNames {
+		named = append(named[:maxRetiredNames], "...")
+	}
+	return agent.ToolInputError("not supported: " + strings.Join(named, ", ") + "; tell the user before going on without")
 }

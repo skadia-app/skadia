@@ -73,7 +73,10 @@ func (l *routeFileLog) files() *routeFiles {
 	}
 }
 
-func (l *routeFileLog) deps() *Deps { return &Deps{routeFiles: l.files()} }
+func (l *routeFileLog) deps(t *testing.T) *Deps {
+	t.Helper()
+	return &Deps{routeFiles: l.files(), BRouterProfilesDir: directProfilesDir(t, "hiking-mountain")}
+}
 
 func named(names ...string) func(string) bool {
 	return func(name string) bool {
@@ -219,7 +222,7 @@ func TestDirectToolsShareTheirChecks(t *testing.T) {
 			var results []any
 			for name, args := range calls {
 				log := tc.log
-				deps := log.deps()
+				deps := log.deps(t)
 				deps.BRouterURL = server.URL
 				run := executePlanRoute
 				if name == "plan_route_between" {
@@ -259,7 +262,7 @@ func TestDirectToolsShareTheirChecks(t *testing.T) {
 	// Without a readable version basis the attempt is allowed and marked.
 	for _, noLookup := range []bool{false, true} {
 		log := routeFileLog{noLookup: noLookup}
-		deps := log.deps()
+		deps := log.deps(t)
 		deps.BRouterURL = server.URL
 		got, err := executePlanRoute(t.Context(), deps, "user", json.RawMessage(`{"waypoints":[[0,0],[0.1,0.1]],"profile":"hiking-mountain"}`))
 		if err != nil {
@@ -317,14 +320,14 @@ func TestUnusablePointStopsTheCall(t *testing.T) {
 			"coverage": {executeGetRoutingCoverage, `{"points":[{"lat":48,"lng":11},` + point + `]}`},
 			"status":   {executeGetAgentServiceStatus, `{"services":["weather"],"points":[` + point + `]}`},
 			"between":  {executePlanRouteBetween, `{"from":{"lat":48,"lng":11},"via":[` + point + `],"to":{"lat":48.1,"lng":11.1},"profile_key":"hiking-mountain"}`},
-			"suggest":  {executeSuggestRouteGoal, `{"start":` + point + `}`},
+			"suggest":  {executeSuggestRouteGoal, `{"start":` + point + `,"profile_key":"x"}`},
 			"near":     {executeResolveRoutePlace, `{"query":"Synthetic","near":` + point + `}`},
 			"feature":  {executeResolveRouteFeature, `{"query":"Synthetic","near":` + point + `}`},
 			"own":      {executeResolveUserLocation, `{"near":` + point + `}`},
 			"geocode":  {executeGeocodePlace, `{"query":"Synthetic","near":` + point + `}`},
 		} {
 			log := routeFileLog{}
-			_, err := call.run(t.Context(), log.deps(), "user", json.RawMessage(call.args))
+			_, err := call.run(t.Context(), log.deps(t), "user", json.RawMessage(call.args))
 			if text := inputError(t, err); strings.Contains(text, "secret") || strings.Contains(text, "0000") {
 				t.Errorf("%s, %s: the message repeats the value: %s", tool, name, text)
 			}
@@ -360,11 +363,11 @@ func TestRoutePointCountIncludesEveryPoint(t *testing.T) {
 		{"plan", executePlanRoute, func(n int) string { return `{"profile":"no-such-profile","waypoints":` + waypoints(n) + `}` }},
 	} {
 		log := routeFileLog{}
-		if _, err := tc.run(t.Context(), log.deps(), "user", json.RawMessage(tc.args(25))); err != nil {
+		if _, err := tc.run(t.Context(), log.deps(t), "user", json.RawMessage(tc.args(25))); err != nil {
 			t.Errorf("%s: 25 points: %v", tc.name, err)
 		}
 		log = routeFileLog{}
-		_, err := tc.run(t.Context(), log.deps(), "user", json.RawMessage(tc.args(26)))
+		_, err := tc.run(t.Context(), log.deps(t), "user", json.RawMessage(tc.args(26)))
 		if text := inputError(t, err); !strings.Contains(text, "25") || len(log.reads) != 0 {
 			t.Errorf("%s: 26 points: %q, read %d files", tc.name, text, len(log.reads))
 		}
@@ -372,7 +375,7 @@ func TestRoutePointCountIncludesEveryPoint(t *testing.T) {
 	// References and points count together.
 	ref := `"` + encodeRouteResolverRef("", coordinatePoint(48, 11)) + `"`
 	refs := "[" + strings.TrimSuffix(strings.Repeat(ref+",", 20), ",") + "]"
-	_, err := executeGetRoutingCoverage(t.Context(), (&routeFileLog{}).deps(), "user", json.RawMessage(`{"place_refs":`+refs+`,"points":`+line(6)+`}`))
+	_, err := executeGetRoutingCoverage(t.Context(), (&routeFileLog{}).deps(t), "user", json.RawMessage(`{"place_refs":`+refs+`,"points":`+line(6)+`}`))
 	inputError(t, err)
 }
 
@@ -382,7 +385,7 @@ func TestRoutingDiagnosisReadsEachFileOnce(t *testing.T) {
 	log := routeFileLog{}
 	there := `{"lat":48.5,"lng":11.5},{"lat":48.6,"lng":11.6}`
 	args := json.RawMessage(`{"intent":"direct_route","points":[` + there + `,` + there + `,` + there + `]}`)
-	if _, err := executeAnalyzeRoutePoints(t.Context(), log.deps(), "user", args); err != nil {
+	if _, err := executeAnalyzeRoutePoints(t.Context(), log.deps(t), "user", args); err != nil {
 		t.Fatal(err)
 	}
 	if len(log.reads) != 1 || !isSegment(log.reads[0]) {
@@ -390,12 +393,12 @@ func TestRoutingDiagnosisReadsEachFileOnce(t *testing.T) {
 	}
 
 	log = routeFileLog{}
-	if _, err := executeAnalyzeRoutePoints(t.Context(), log.deps(), "user", json.RawMessage(`{"points":[`+there+`]}`)); err != nil || len(log.reads) != 0 {
+	if _, err := executeAnalyzeRoutePoints(t.Context(), log.deps(t), "user", json.RawMessage(`{"points":[`+there+`]}`)); err != nil || len(log.reads) != 0 {
 		t.Fatalf("measuring distances read %v, %v", log.reads, err)
 	}
 
 	coverage := func(ctx context.Context, log *routeFileLog, maxLng float64) (map[string]any, error) {
-		got, err := executeGetRoutingCoverage(ctx, log.deps(), "user", json.RawMessage(fmt.Sprintf(`{"bbox":{"min_lat":40,"min_lng":0,"max_lat":40.5,"max_lng":%v}}`, maxLng)))
+		got, err := executeGetRoutingCoverage(ctx, log.deps(t), "user", json.RawMessage(fmt.Sprintf(`{"bbox":{"min_lat":40,"min_lng":0,"max_lat":40.5,"max_lng":%v}}`, maxLng)))
 		m, _ := got.(map[string]any)
 		return m, err
 	}
@@ -451,21 +454,26 @@ func TestRoutingCoverageSaysWhatBlocksEachKindOfPlanning(t *testing.T) {
 		{name: "segment missing", log: routeFileLog{absent: named("E10")}, args: point, direct: "missing_segments", goal: "data_present"},
 		{name: "no suggestion search", noSuggester: true, args: point, direct: "data_present", goal: "suggestion_unavailable"},
 		{name: "unknown profile", args: point + `,"profile_key":"no-such-profile"`, direct: "unknown_profile", goal: "unknown_profile"},
+		{name: "direct profile", args: point + `,"profile_key":"hiking-mountain"`, direct: "data_present", goal: "not_applicable"},
 		{name: "point on a street", args: `"place_refs":["` + street + `"]`, direct: "orientation_point", goal: "orientation_point"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			deps := tc.log.deps()
+			deps := tc.log.deps(t)
 			if !tc.noSuggester {
 				deps.RouteGoalSuggester = suggester
 			}
-			out, err := executeGetRoutingCoverage(t.Context(), deps, "user", json.RawMessage(`{`+tc.args+`}`))
+			out, err := executeGetRoutingCoverage(reading(t.Context()), deps, "user", json.RawMessage(`{`+tc.args+`}`))
 			if err != nil {
 				t.Fatal(err)
 			}
 			got := out.(map[string]any)
 			for key, want := range map[string]string{"direct_planning": tc.direct, "goal_planning": tc.goal} {
 				plan := got[key].(map[string]any)
-				if want == "data_present" {
+				if want == "not_applicable" {
+					if plan["status"] != want || plan["reason"] != "profile_not_for_round_trip" {
+						t.Errorf("%s = %v, want no block", key, plan)
+					}
+				} else if want == "data_present" {
 					if plan["status"] != want || plan["route_guaranteed"] != false {
 						t.Errorf("%s = %v, want data without a promise", key, plan)
 					}
@@ -489,7 +497,7 @@ func TestRoutingCoverageSaysWhenLegsAreNotChecked(t *testing.T) {
 		far + `,"intent":"direct"}`:          "leg_too_long",
 		`{"points":[{"lat":48.5,"lng":11}]}`: nil,
 	} {
-		out, err := executeGetRoutingCoverage(reading(t.Context()), (&routeFileLog{}).deps(), "user", json.RawMessage(args))
+		out, err := executeGetRoutingCoverage(reading(t.Context()), (&routeFileLog{}).deps(t), "user", json.RawMessage(args))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -508,13 +516,14 @@ func TestRoutingCoverageSaysWhenLegsAreNotChecked(t *testing.T) {
 
 func TestServiceStatusNamesTheBlockedKindOfPlanning(t *testing.T) {
 	log := routeFileLog{absent: named("E10")}
-	deps := log.deps()
+	deps := log.deps(t)
 	deps.RouteGoalSuggester = func(context.Context, string, RouteGoalSuggestionRequest) (RouteGoalSuggestionResponse, error) {
 		return RouteGoalSuggestionResponse{}, nil
 	}
 	for args, want := range map[string][2]string{
-		`"points":[{"lat":48.5,"lng":11.5}]`:                         {"missing_segments", "blocked: direct_planning"},
-		`"bbox":{"min_lat":40,"min_lng":0,"max_lat":48,"max_lng":8}`: {"area_too_large", "blocked: any route here"},
+		`"points":[{"lat":48.5,"lng":11.5}]`:                                 {"missing_segments", "blocked: direct_planning"},
+		`"points":[{"lat":48.5,"lng":11.5}],"profile_key":"hiking-mountain"`: {"missing_segments", "blocked: direct_planning"},
+		`"bbox":{"min_lat":40,"min_lng":0,"max_lat":48,"max_lng":8}`:         {"area_too_large", "blocked: any route here"},
 	} {
 		out, err := executeGetAgentServiceStatus(reading(t.Context()), deps, "user", json.RawMessage(`{"services":["coverage"],`+args+`}`))
 		if err != nil {
@@ -529,7 +538,7 @@ func TestServiceStatusNamesTheBlockedKindOfPlanning(t *testing.T) {
 
 func TestRoutingCoverageLimitsExamples(t *testing.T) {
 	log := routeFileLog{absent: named("tile_", "4", "N4")}
-	out, err := executeGetRoutingCoverage(t.Context(), log.deps(), "user", json.RawMessage(`{"bbox":{"min_lat":40,"min_lng":0,"max_lat":41,"max_lng":4}}`))
+	out, err := executeGetRoutingCoverage(t.Context(), log.deps(t), "user", json.RawMessage(`{"bbox":{"min_lat":40,"min_lng":0,"max_lat":41,"max_lng":4}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -554,14 +563,14 @@ func TestRoutingCoverageGeometryIsExclusive(t *testing.T) {
 		`{"bbox":{"min_lat":48,"min_lng":179,"max_lat":49,"max_lng":-179}}`,
 	} {
 		log := routeFileLog{}
-		_, err := executeGetRoutingCoverage(t.Context(), log.deps(), "user", json.RawMessage(args))
+		_, err := executeGetRoutingCoverage(t.Context(), log.deps(t), "user", json.RawMessage(args))
 		inputError(t, err)
 		if len(log.reads) != 0 {
 			t.Errorf("%s read %v", args, log.reads)
 		}
 	}
 	log := routeFileLog{}
-	got, err := executeGetRoutingCoverage(t.Context(), log.deps(), "user", json.RawMessage(`{}`))
+	got, err := executeGetRoutingCoverage(t.Context(), log.deps(t), "user", json.RawMessage(`{}`))
 	if m := got.(map[string]any); err != nil || m["reason"] != "no_points_or_bbox" || m["direct_planning"] != nil || len(log.reads) != 0 {
 		t.Errorf("without geometry: %v, %v", got, err)
 	}
@@ -581,7 +590,7 @@ func TestPlanningRefusesOrientationPoints(t *testing.T) {
 			2: `{"from":{"lat":48.6,"lng":11.6},"via":[{"ref":"` + ref(geometry) + `"}],"to":{"lat":48.6,"lng":11.6},"profile_key":"hiking-mountain"}`,
 		} {
 			log := routeFileLog{}
-			got, err := executePlanRouteBetween(t.Context(), log.deps(), "user", json.RawMessage(args))
+			got, err := executePlanRouteBetween(t.Context(), log.deps(t), "user", json.RawMessage(args))
 			if m := got.(map[string]any); err != nil || m["reason"] != want || m["point"] != position || len(log.reads) != 0 {
 				t.Errorf("%q at %d: %v, %v", geometry, position, got, err)
 			}

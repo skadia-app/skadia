@@ -236,7 +236,7 @@
     },
     "list_routing_profiles": {
       "area": "routing",
-      "summary": "List real Skadia routing profiles visible to the user, including profile keys for route…"
+      "summary": "List the routing profiles the user can choose and what each suits."
     },
     "list_tags": {
       "area": "automation_tags",
@@ -402,7 +402,7 @@
     },
     "suggest_route_goal": {
       "area": "routing",
-      "summary": "Explain whether Skadia can suggest a goal-based or round-trip route from a start point.",
+      "summary": "Suggest round trips from a start point with a chosen routing profile.",
       "preview": true,
       "requires": [
         "get_agent_service_status",

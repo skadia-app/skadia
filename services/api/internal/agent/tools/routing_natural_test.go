@@ -76,7 +76,7 @@ func TestPlanRouteBetweenConvertsNamedLatLngToLegacyLonLatPreview(t *testing.T) 
 	}))
 	defer server.Close()
 
-	result, err := executePlanRouteBetween(context.Background(), &Deps{BRouterURL: server.URL, BRouterSegmentsDir: segmentsDir}, "user-1", json.RawMessage(`{
+	result, err := executePlanRouteBetween(context.Background(), &Deps{BRouterURL: server.URL, BRouterSegmentsDir: segmentsDir, BRouterProfilesDir: directProfilesDir(t, "hiking-mountain")}, "user-1", json.RawMessage(`{
 		"from": {"ref": "`+startRef+`"},
 		"to": {"lat": 48.1, "lng": 11.2},
 		"profile_key": "hiking-mountain"
@@ -112,7 +112,7 @@ func TestPlanRouteBetweenCoverageAcceptsOwnedUserLocationRefs(t *testing.T) {
 	}))
 	defer server.Close()
 
-	result, err := executePlanRouteBetween(reading(t.Context()), &Deps{BRouterURL: server.URL, BRouterSegmentsDir: segmentsDir}, userID, json.RawMessage(`{
+	result, err := executePlanRouteBetween(reading(t.Context()), &Deps{BRouterURL: server.URL, BRouterSegmentsDir: segmentsDir, BRouterProfilesDir: directProfilesDir(t, "hiking-mountain")}, userID, json.RawMessage(`{
 		"from": {"ref": "`+startRef+`"},
 		"to": {"lat": 48.1, "lng": 11.2},
 		"profile_key": "hiking-mountain"
@@ -122,122 +122,6 @@ func TestPlanRouteBetweenCoverageAcceptsOwnedUserLocationRefs(t *testing.T) {
 	}
 	if !called {
 		t.Fatalf("route preview was not called; result=%#v", result)
-	}
-}
-
-func TestSuggestRouteGoalUsesInjectedRoundTripSuggester(t *testing.T) {
-	var captured RouteGoalSuggestionRequest
-	routingTileDir := t.TempDir()
-	for _, tile := range []string{"tile_47_10.bin", "tile_47_11.bin", "tile_48_10.bin", "tile_48_11.bin"} {
-		if err := os.WriteFile(filepath.Join(routingTileDir, tile), []byte("x"), 0o644); err != nil {
-			t.Fatalf("write routing tile fixture: %v", err)
-		}
-	}
-	deps := &Deps{
-		RoutingTilesDir: routingTileDir,
-		RouteGoalSuggester: func(_ context.Context, userID string, req RouteGoalSuggestionRequest) (RouteGoalSuggestionResponse, error) {
-			if userID != "user-1" {
-				t.Fatalf("userID = %q, want user-1", userID)
-			}
-			captured = req
-			return RouteGoalSuggestionResponse{
-				Variants: []map[string]any{{
-					"variant":    1,
-					"distance_m": 12000.0,
-					"ascent_m":   450.0,
-				}},
-				CoverageAvailable: true,
-			}, nil
-		},
-	}
-	result, err := executeSuggestRouteGoal(context.Background(), deps, "user-1", json.RawMessage(`{
-		"start": {"lat": 48.0, "lng": 11.0},
-		"round_trip": true,
-		"target_distance_m": 12000,
-		"target_ascent_m": 450,
-		"profile_key": "mtb",
-		"difficulty": {"max_mtb_scale": "S2"},
-		"landscape_prefs": {"forest": 8, "water": 4},
-		"max_variants": 2
-	}`))
-	if err != nil {
-		t.Fatalf("executeSuggestRouteGoal: %v", err)
-	}
-	got := result.(map[string]any)
-	if got["status"] != "ok" {
-		t.Fatalf("status = %#v, want ok: %#v", got["status"], got)
-	}
-	if captured.StartLat != 48.0 || captured.StartLng != 11.0 {
-		t.Fatalf("captured start = %#v, want lat/lng", captured)
-	}
-	if captured.Profile != "mtb" || captured.TargetDistanceM != 12000 || captured.MaxMtbScale == nil || *captured.MaxMtbScale != 2 {
-		t.Fatalf("captured request = %#v, want mapped profile/distance/difficulty", captured)
-	}
-	variants := got["variants"].([]map[string]any)
-	if len(variants) != 1 {
-		t.Fatalf("variants = %#v, want one", variants)
-	}
-}
-
-func TestSuggestRouteGoalReturnsStructuredUnsupportedStateWithoutSuggester(t *testing.T) {
-	result, err := executeSuggestRouteGoal(context.Background(), nil, "user-1", json.RawMessage(`{
-		"start": {"lat": 48.0, "lng": 11.0},
-		"round_trip": true,
-		"target_ascent_m": 800
-	}`))
-	if err != nil {
-		t.Fatalf("executeSuggestRouteGoal: %v", err)
-	}
-	got := result.(map[string]any)
-	if got["status"] != "unsupported_backend_path" {
-		t.Fatalf("status = %#v, want unsupported_backend_path", got["status"])
-	}
-	if got["target_ascent_m"] == nil {
-		t.Fatalf("result missing target_ascent_m: %#v", got)
-	}
-}
-
-func TestSuggestRouteGoalSchemaRemovesAndRejectsDuration(t *testing.T) {
-	tool := SuggestRouteGoalTool()
-	if strings.Contains(string(tool.InputSchema), "target_duration_min") {
-		t.Fatalf("suggest_route_goal schema still exposes target_duration_min: %s", tool.InputSchema)
-	}
-	if err := validateArgs(tool.Name, tool.InputSchema, json.RawMessage(`{
-		"start": {"lat": 48.0, "lng": 11.0},
-		"round_trip": true,
-		"target_duration_min": 90
-	}`)); err == nil {
-		t.Fatal("validateArgs accepted duration-based suggest_route_goal request")
-	}
-}
-
-func TestSuggestRouteGoalRejectsFixedEndAlongAvoidAndViaFerrata(t *testing.T) {
-	result, err := executeSuggestRouteGoal(context.Background(), nil, "user-1", json.RawMessage(`{
-		"start": {"lat": 48.0, "lng": 11.0},
-		"end": {"lat": 48.1, "lng": 11.1},
-		"round_trip": false,
-		"elevation_mode": "moderate",
-		"preferences": {"min_forest_share": 60},
-		"target_feature_refs": ["route-ref:target"],
-		"near_feature_refs": ["route-ref:near"],
-		"along_feature_refs": ["route-ref:00000000-0000-0000-0000-000000000000"],
-		"avoid_feature_refs": ["route-ref:00000000-0000-0000-0000-000000000000"],
-		"difficulty": {"max_via_ferrata": "K3"}
-	}`))
-	if err != nil {
-		t.Fatalf("executeSuggestRouteGoal: %v", err)
-	}
-	got := result.(map[string]any)
-	if got["status"] != "unsupported_constraint" {
-		t.Fatalf("status = %#v, want unsupported_constraint: %#v", got["status"], got)
-	}
-	for _, want := range []string{"fixed_end_goal", "elevation_mode", "preferences", "target_feature_refs", "near_feature_refs", "along_feature_refs", "avoid_feature_refs", "max_via_ferrata"} {
-		if !containsAnyString(got["unsupported_constraints"], want) {
-			t.Fatalf("unsupported_constraints = %#v, want %s", got["unsupported_constraints"], want)
-		}
-	}
-	if variants := got["variants"].([]any); len(variants) != 0 {
-		t.Fatalf("variants = %#v, want none for unsupported constraints", variants)
 	}
 }
 

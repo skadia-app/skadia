@@ -23,6 +23,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/geosearch"
 	"github.com/skadia-app/skadia/services/api/internal/ml"
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 var ErrWriteToolRequiresEnvelope = errors.New("write tool requires execution envelope")
@@ -206,30 +207,22 @@ type Deps struct {
 
 type RouteGoalSuggester func(ctx context.Context, userID string, req RouteGoalSuggestionRequest) (RouteGoalSuggestionResponse, error)
 
+// RouteGoalSuggestionRequest asks for round trips from a start. Profile is the
+// chosen profile itself, never its name.
 type RouteGoalSuggestionRequest struct {
-	StartLat             float64
-	StartLng             float64
-	RoundTrip            bool
-	TargetDistanceM      float64
-	TargetAscentM        *float64
-	AscentTolerancePct   *float64
-	SportType            string
-	SubType              *string
-	Profile              string
-	SurfaceTendency      string
-	MaxSacScale          *int
-	MaxMtbScale          *int
-	LandscapePrefs       map[string]int
-	Modifiers            RouteGoalSuggestionModifiers
-	MaxVariants          *int
-	ProfileSportOverride bool
-}
-
-type RouteGoalSuggestionModifiers struct {
-	IsElectric *bool
-	IsIndoor   *bool
-	IsVirtual  *bool
-	IsCommute  *bool
+	StartLat           float64
+	StartLng           float64
+	TargetDistanceM    float64
+	TargetAscentM      *float64
+	AscentTolerancePct *float64
+	SportType          string
+	SubType            *string
+	Profile            *database.RoutingProfile
+	SurfaceTendency    string
+	MaxSacScale        *int
+	MaxMtbScale        *int
+	Modifiers          sport.ModifierFilters
+	MaxVariants        int
 }
 
 type RouteGoalSuggestionResponse struct {

@@ -101,3 +101,36 @@ func TestSuggestRoundTripVariant_RatesTheWayBackThatIsTaken(t *testing.T) {
 		t.Error("no turn has a loop")
 	}
 }
+
+// Only a line that returns on its way out leads back the same way. In the plain
+// test network the search has no reason to look for another way back.
+func TestSuggestRoutesForUser_SameWayBack(t *testing.T) {
+	for name, tc := range map[string]struct {
+		setup *testRoutingSetup
+		start [2]float64
+		loop  bool
+	}{
+		"plain":    {newTestRoutingHandler(t), [2]float64{12.10, 48.975}, false},
+		"own ways": {newTestRoutingHandlerWithOwnWays(t), [2]float64{12.10, 48.975}, true},
+		// The place of the start lies on the way, 0.3 m and 1.5 m beside a node.
+		"beside a node":           {newTestRoutingHandler(t), [2]float64{12.10, 48.9720027}, false},
+		"further beside the node": {newTestRoutingHandler(t), [2]float64{12.10, 48.9720135}, false},
+		// All ways have the same number, so every loop overlaps completely.
+		"one way number": {newTestRoutingHandler(t), [2]float64{12.1123, 48.955}, true},
+	} {
+		resp, err := tc.setup.Handler.SuggestRoutesForUser(t.Context(), "", RouteSuggestionRequest{Start: tc.start, RoundTrip: true, TargetDistanceM: 12000, Profile: "hiking"})
+		if err != nil || len(resp.Suggestions) == 0 {
+			t.Fatalf("%s: %d suggestions, %v", name, len(resp.Suggestions), err)
+		}
+		loop := false
+		for _, got := range resp.Suggestions {
+			loop = loop || !got.SameWayBack
+			if got.SameWayBack && (got.LoopQuality == string(LoopQualityLoop) || got.OverlapPct != 1) {
+				t.Errorf("%s: same way back with %s, overlap %.2f", name, got.LoopQuality, got.OverlapPct)
+			}
+		}
+		if loop != tc.loop {
+			t.Errorf("%s: another way back = %t, want %t", name, loop, tc.loop)
+		}
+	}
+}

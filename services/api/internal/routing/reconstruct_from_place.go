@@ -221,6 +221,19 @@ func sharedWayBackM(line []LatLonEle, turn int) float64 {
 	return sharedM
 }
 
+// ReturnsOnWayOut reports whether the last leg of a merged route leads back over
+// the way out for its whole length. One of the two may begin or end a few metres
+// further along the way, where the place of the start lies beside a node.
+func (r *RouteResult) ReturnsOnWayOut(back *RouteResult) bool {
+	turn := len(r.Coordinates) - len(back.Coordinates)
+	if turn <= 0 || len(back.Coordinates) < 2 {
+		return false
+	}
+	longerM := max(haversineSum(r.Coordinates[:turn+1]), haversineSum(r.Coordinates[turn:]))
+	sharedM := sharedWayBackM(r.Coordinates, turn)
+	return sharedM > 0 && sharedM >= longerM-2*sameLineM
+}
+
 // pointBetween returns the point at a distance from one point towards another
 // that is lengthM away.
 func pointBetween(from, to LatLonEle, distM, lengthM float64) LatLonEle {

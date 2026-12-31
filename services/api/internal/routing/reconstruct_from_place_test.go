@@ -228,6 +228,37 @@ func TestSharedWayBackM(t *testing.T) {
 	}
 }
 
+func TestReturnsOnWayOut(t *testing.T) {
+	mPerDeg := haversineSum([]LatLonEle{{}, {Lon: 1}})
+	line := func(meters ...float64) (out []LatLonEle) {
+		for _, m := range meters {
+			out = append(out, LatLonEle{Lon: m / mPerDeg})
+		}
+		return out
+	}
+	other := LatLonEle{Lon: 500 / mPerDeg, Lat: 100 / mPerDeg}
+	for name, tc := range map[string]struct {
+		out, back []LatLonEle
+		want      bool
+	}{
+		"back on itself":                {line(0, 400, 1000), line(1000, 400, 0), true},
+		"ends beside the first node":    {line(0, 400, 1000), line(1000, 400, 0, 1.5), true},
+		"begins beside the last node":   {line(0.3, 0, 400, 1000), line(1000, 400, 0), true},
+		"ends before the first node":    {line(0, 400, 1000), line(1000, 400, 1.5), true},
+		"other points on the way":       {line(0, 700, 1000), line(1000, 300, 0), true},
+		"another way back":              {line(0, 1000), []LatLonEle{line(1000)[0], other, line(0)[0]}, false},
+		"another way for the last part": {line(0, 400, 1000), append(line(1000, 400), LatLonEle{Lon: 200 / mPerDeg, Lat: 50 / mPerDeg}, LatLonEle{}), false},
+		"goes on past the start":        {line(400, 1000), line(1000, 400, 0), false},
+		"no way out":                    {nil, line(1000, 0), false},
+		"no way back":                   {line(0, 1000), nil, false},
+	} {
+		back := &RouteResult{Coordinates: tc.back}
+		if got := MergeLegs([]*RouteResult{{Coordinates: tc.out}, back}).ReturnsOnWayOut(back); got != tc.want {
+			t.Errorf("%s: %t, want %t", name, got, tc.want)
+		}
+	}
+}
+
 // testWay is a way of a test graph, with the points between its two nodes.
 type testWay struct {
 	from, to int

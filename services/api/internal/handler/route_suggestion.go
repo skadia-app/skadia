@@ -114,6 +114,9 @@ type RouteSuggestionRequest struct {
 	Modifiers *sport.ModifierFilters `json:"modifiers,omitempty"`
 	// Profile is the routing profile (e.g. "hiking", "mtb", "gravel") or a custom profile name.
 	Profile string `json:"profile"`
+	// StoredProfile is the chosen profile of an internal caller, in place of
+	// Profile: a name can stand for several profiles.
+	StoredProfile *database.RoutingProfile `json:"-"`
 	// ProfileSportOverride bypasses profile-vs-sport tuple matching after an explicit frontend warning.
 	ProfileSportOverride bool `json:"profile_sport_override"`
 	// LandscapePrefs holds per-dimension landscape preference weights (0–10).
@@ -156,6 +159,10 @@ type RouteSuggestion struct {
 
 	GeoJSON    json.RawMessage `json:"geojson"`
 	IsFallback bool            `json:"is_fallback"`
+	// SameWayBack says that the line returns on its own way out. OverlapPct
+	// cannot tell: it is also 1 when a loop uses every way of one leg on the
+	// other leg and others besides.
+	SameWayBack bool `json:"-"`
 
 	// Descriptors are dynamic variant labels (e.g. "more forest", "less ascent").
 	// Always present as an array (may be empty); never null.
@@ -196,6 +203,8 @@ type RouteSuggestionResponse struct {
 	Suggestions       []RouteSuggestion `json:"suggestions"`
 	CoverageAvailable bool              `json:"coverage_available"`
 	PartialSearch     bool              `json:"partial_search"`
+	// NoCandidates says that no way within reach is of the length for a loop.
+	NoCandidates bool `json:"-"`
 }
 
 type routeSuggestionError struct {
@@ -248,6 +257,10 @@ func (h *Handler) SuggestRoutes(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Routing Error", publicerr.Text(err), r.URL.Path)
 		return
 	}
+	if resp.NoCandidates {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "no candidate pool built", r.URL.Path)
+		return
+	}
 	httputil.WriteJSON(w, http.StatusOK, resp)
 }
 
@@ -296,7 +309,8 @@ func (h *Handler) SuggestRoutesForUser(ctx context.Context, userID string, req R
 	filtered, pool := buildCandidatePool(reachable, start.Lat, start.Lon, req.TargetDistanceM, maxVariants)
 	routingMetricDiversityPoolSize.Observe(float64(len(pool)))
 	if len(pool) == 0 {
-		return RouteSuggestionResponse{}, routeSuggestionError{Status: http.StatusNotFound, Title: "Not Found", Detail: "no candidate pool built"}
+		resp.NoCandidates = true
+		return resp, nil
 	}
 
 	// Step 3: Build all candidates in parallel.
@@ -396,6 +410,19 @@ func (h *Handler) suggestionCostConfig(ctx context.Context, userID string, req R
 // of that name, the custom profile of the user or of all users. The profile
 // has to suit the requested sport unless the user insists on it.
 func (h *Handler) suggestionProfile(ctx context.Context, userID string, req RouteSuggestionRequest) (routing.ProfileConfig, error) {
+	if chosen := req.StoredProfile; chosen != nil {
+		switch {
+		case req.Profile != "":
+			return routing.ProfileConfig{}, badRouteSuggestionRequest("two routing profiles given")
+		case !routingProfileMatchesSuggestionRequest(*chosen, req):
+			return routing.ProfileConfig{}, badRouteSuggestionRequest("profile does not match requested sport tuple")
+		}
+		cfg, err := routing.StoredProfile(chosen.BaseProfile, chosen.Config)
+		if err != nil {
+			return routing.ProfileConfig{}, badRouteSuggestionRequest("routing profile cannot be read")
+		}
+		return cfg, nil
+	}
 	if name := profileMap[req.Profile]; name != "" {
 		if !req.ProfileSportOverride && !builtinProfileMatchesSuggestionRequest(name, req) {
 			return routing.ProfileConfig{}, badRouteSuggestionRequest("profile does not match requested sport tuple")
@@ -568,6 +595,7 @@ func newRouteSuggestion(variant int, profile string, req RouteSuggestionRequest,
 		AscentTargetAchieved:   ascentTargetAchieved(req, c.AscentM),
 		GeoJSON:                json.RawMessage(merged.ToGeoJSON()),
 		IsFallback:             c.LoopQuality == LoopQualityOutAndBack,
+		SameWayBack:            merged.ReturnsOnWayOut(c.Leg2),
 		Descriptors:            descriptors,
 		ForestPct:              c.MergedForestPct,
 		ProtectedPct:           c.MergedProtectedArea,

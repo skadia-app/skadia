@@ -257,7 +257,7 @@ func checkSegments(ctx context.Context, deps *Deps, cells []routeCell) (cellFind
 	if err := ctx.Err(); err != nil {
 		return f, err
 	}
-	version, versionErr := files.lookupVersion(configuredDir(depsValue(deps, "brouter_profiles"), "BROUTER_PROFILES_DIR", "/data/brouter/profiles"))
+	version, versionErr := files.lookupVersion(configuredBRouterProfilesDir(deps))
 	f.versionOpen = versionErr != nil
 	dir := configuredDir(depsValue(deps, "brouter_segments"), "BROUTER_SEGMENTS_DIR", "/data/brouter/segments")
 	seen := map[string]bool{}

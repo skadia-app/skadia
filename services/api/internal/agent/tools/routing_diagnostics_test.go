@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"slices"
 	"testing"
+
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 )
 
 func TestAnalyzeRoutePointsShortRouteComputesDistances(t *testing.T) {
@@ -77,5 +80,25 @@ func TestLongRouteWithEnoughViaPointsIsAccepted(t *testing.T) {
 	}
 	if got["suggested_intermediate_point_count"].(int) != 0 {
 		t.Fatalf("suggested_intermediate_point_count = %#v, want 0", got["suggested_intermediate_point_count"])
+	}
+}
+
+// The own profiles belong to the planning area. Without the right to it only
+// the profiles of the installation are looked up, and nothing is said about
+// others.
+func TestProfileDiagnosisFollowsThePlanningRight(t *testing.T) {
+	deps := (&routeFileLog{}).deps(t)
+	without := agent.DefaultAccessSettings()
+	without.ReadScopes = slices.DeleteFunc(slices.Clone(without.ReadScopes), func(s agent.ReadScope) bool { return s == agent.ScopePlanning })
+	ctx := agent.WithAccessRights(t.Context(), agent.NewAccessRights(without))
+	for key, want := range map[string]string{"hiking-mountain": "ok", "Synthetic": "not_checked"} {
+		got, err := diagnoseProfile(ctx, deps, "user", key)
+		if err != nil || got.status["status"] != want || want != "ok" && (got.direct != nil || got.goal != nil) {
+			t.Errorf("%s without the right: %+v, %v", key, got, err)
+		}
+	}
+	got, err := diagnoseProfile(reading(t.Context()), deps, "user", "hiking-mountain")
+	if err != nil || got.direct != nil || got.other != profileUseRoundTrip {
+		t.Errorf("a direct profile: %+v, %v", got, err)
 	}
 }
