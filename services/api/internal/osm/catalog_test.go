@@ -139,16 +139,12 @@ func TestCatalogLegacyIDsResolve(t *testing.T) {
 		t.Fatalf("legacy list has %d ids", len(legacyRegionIDs))
 	}
 	for i, id := range legacyRegionIDs {
-		r, ok := RegionByID(id)
-		if !ok {
+		if _, ok := RegionByID(id); !ok {
 			t.Errorf("legacy id %q does not resolve", id)
 			continue
 		}
 		if Regions[i].ID != id {
 			t.Errorf("Regions[%d] = %q, want legacy order %q", i, Regions[i].ID, id)
-		}
-		if r.SizeMB <= 0 {
-			t.Errorf("%s: no size hint", id)
 		}
 	}
 	// Former labels and bboxes are kept.
@@ -167,6 +163,32 @@ func TestCatalogLegacyIDsResolve(t *testing.T) {
 	// Former entries take the current upstream URLs.
 	if r, _ := RegionByID("us-northeast"); r.URL != "https://download.geofabrik.de/north-america/us-northeast/us-northeast-latest.osm.pbf" {
 		t.Errorf("us-northeast URL = %s", r.URL)
+	}
+}
+
+// regionsWithoutSize returns the ids of the regions that have no size hint.
+func regionsWithoutSize(regions []Region) []string {
+	var ids []string
+	for _, r := range regions {
+		if r.SizeMB <= 0 {
+			ids = append(ids, r.ID)
+		}
+	}
+	return ids
+}
+
+// Every catalogue entry has a size hint, also one whose source is missing.
+func TestCatalogEveryEntryHasSize(t *testing.T) {
+	if len(Regions) < 500 {
+		t.Fatalf("catalogue has %d entries", len(Regions))
+	}
+	if ids := regionsWithoutSize(Regions); len(ids) > 0 {
+		t.Errorf("%d entries without a size hint: %v", len(ids), ids)
+	}
+	// The check reports an entry without a size.
+	sample := []Region{{ID: "sample-sized", SizeMB: 1}, {ID: "sample-unsized"}, {ID: "sample-negative", SizeMB: -1}}
+	if ids := regionsWithoutSize(sample); !slices.Equal(ids, []string{"sample-unsized", "sample-negative"}) {
+		t.Errorf("entries without a size = %v, want the two sample entries", ids)
 	}
 }
 
@@ -215,7 +237,7 @@ func TestCatalogSizeHints(t *testing.T) {
 			id = p.Parent
 		}
 	}
-	if pairs < 40 {
+	if pairs < 400 {
 		t.Fatalf("compared %d pairs", pairs)
 	}
 }

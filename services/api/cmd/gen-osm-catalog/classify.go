@@ -450,7 +450,7 @@ func build(entries []*upstream, legacyList []legacy, previous []catalogEntry) ([
 			out = append(out, catalogEntry{
 				ID: l.ID, Name: m.Name, Label: l.Label, Parent: m.Parent,
 				Continent: m.Parent, Class: m.Class, ISO: slices.Clone(m.ISO),
-				PBFURL: m.URL, BBox: l.BBox, SizeMB: l.SizeMB, SourceMissing: true,
+				PBFURL: m.URL, BBox: l.BBox, SourceMissing: true,
 			})
 			rep.SourceMissing = append(rep.SourceMissing, l.ID)
 			continue
@@ -465,7 +465,7 @@ func build(entries []*upstream, legacyList []legacy, previous []catalogEntry) ([
 		}
 		delete(rep.Antimeridian, l.ID) // the hand-written bbox replaces it
 		rep.PolarCaps = slices.DeleteFunc(rep.PolarCaps, func(s string) bool { return s == l.ID })
-		c.Label, c.BBox, c.SizeMB = l.Label, l.BBox, l.SizeMB
+		c.Label, c.BBox = l.Label, l.BBox
 		if l.Class != "" {
 			c.Class = l.Class
 		}
@@ -529,7 +529,7 @@ func keepVanished(out, previous []catalogEntry, notOffered map[string]bool) ([]c
 		out = append(out, catalogEntry{
 			ID: p.ID, Name: plainName(p.Name), Label: plainName(p.Label), Parent: p.Parent, Continent: p.Continent,
 			Class: p.Class, ISO: slices.Clone(p.ISO), PBFURL: p.PBFURL, BBox: p.BBox,
-			SizeMB: p.SizeMB, SourceMissing: true,
+			SourceMissing: true,
 		})
 		have[p.ID] = true
 		kept = append(kept, p.ID)

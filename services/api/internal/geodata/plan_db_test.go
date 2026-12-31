@@ -672,6 +672,34 @@ func TestPlanDB_CountsCellsToBuild(t *testing.T) {
 	}
 }
 
+// A source outside the catalogue whose size cannot be requested has no
+// size: the plan says so and counts no download for it.
+func TestPlanDB_UnknownSourceSize(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	const id = "test-unsized"
+	if _, ok := osm.RegionByID(id); ok {
+		t.Fatalf("%s is a catalogue entry", id)
+	}
+	if err := UpsertSource(ctx, tx, Source{ID: id, PBFURL: "https://example.invalid/unsized.pbf", State: SourceKnown}); err != nil {
+		t.Fatal(err)
+	}
+	insertPlanArea(t, tx, id, planTestBox, []string{id}, FeatureOSMData)
+	// Neither the server nor a missing size service gives a size.
+	for name, sizes := range map[string]SizeProber{"no answer": &fakeSizes{sizes: map[string]int64{}}, "no service": nil} {
+		p, err := BuildPlan(ctx, planTestEnv(tx, inventoryTestDirs(t), sizes, okCheck), []PlanChange{{Op: ChangeRedownload, ID: id}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := findStep(t, p.Areas[0], StepSourceFetch)
+		if st.DownloadBytes != 0 || !slices.ContainsFunc(p.Warnings, func(w PlanWarning) bool {
+			return w.Code == WarnSizeUnknown && w.Params["source"] == id && w.Params["replacement"] == nil
+		}) {
+			t.Errorf("%s: fetch=%+v warnings=%+v", name, st, p.Warnings)
+		}
+	}
+}
+
 func TestPlanDB_ReplacementSizes(t *testing.T) {
 	tx := adoptTestTx(t)
 	ctx := context.Background()

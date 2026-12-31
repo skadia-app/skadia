@@ -14,12 +14,16 @@
 // simplifies the polygons with Douglas-Peucker at 0.01° and rounds them to
 // three decimals. A ring that is not simple after that is simplified again at
 // a smaller tolerance. The entries of the former hand-written region list
-// keep their id, German label, bbox and size (legacy.go); renamed upstream
+// keep their id, German label and bbox (legacy.go); renamed upstream
 // entries are offered under the legacy id only. An entry of the catalogue
 // already in -out that vanished upstream stays as source-missing with its
 // old values (no polygon, no updates URL), so installed areas keep their id.
+// The size hints come from the list in sizes.go, not from the index or the
+// network; every entry needs one there.
 //
-// It fails on an entry no class rule matches, an id that does not match
+// It fails on an entry no class rule matches, an entry without a size hint,
+// a size hint that is not positive or whose id the catalogue lacks, an id
+// that does not match
 // ^[a-z0-9-]+$ or starts with "area-", an id collision, a subdivision that
 // covers 95 % or more of a sibling subdivision unless the pair is a listed
 // enclave, a ring that stays non-simple, rings of an entry that touch or
@@ -99,19 +103,11 @@ func run(index, out, date string) error {
 	if err != nil {
 		return err
 	}
-	entries, err := parseIndex(data)
-	if err != nil {
-		return err
-	}
 	previous, err := readPrevious(out)
 	if err != nil {
 		return err
 	}
-	cat, rep, err := build(entries, legacyRegions, previous)
-	if err != nil {
-		return err
-	}
-	files, err := encode(cat, date)
+	cat, rep, files, err := generate(data, legacyRegions, sizeHints, previous, date)
 	if err != nil {
 		return err
 	}
@@ -120,6 +116,28 @@ func run(index, out, date string) error {
 	}
 	printReport(os.Stderr, rep, len(cat), files)
 	return nil
+}
+
+// generate turns the index document into the catalogue and its files (name
+// -> content): every step of a run between reading its inputs and writing
+// its output.
+func generate(index []byte, legacyList []legacy, sizes map[string]int, previous []catalogEntry, date string) ([]catalogEntry, *report, map[string][]byte, error) {
+	entries, err := parseIndex(index)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	cat, rep, err := build(entries, legacyList, previous)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if err := applySizes(cat, sizes); err != nil {
+		return nil, nil, nil, err
+	}
+	files, err := encode(cat, date)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return cat, rep, files, nil
 }
 
 // readPrevious reads the catalogue currently in dir (the committed files) in

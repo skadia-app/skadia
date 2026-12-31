@@ -11,8 +11,9 @@ Geofabrik extract index (`index-v1.json`): extract ids, names, parents, ISO
 codes, download and update URLs, and the extract clipping polygons,
 simplified with Douglas-Peucker at 0.01° and rounded to three decimals. The
 clipping polygons are buffers around the extracts, not boundaries of
-countries or other administrative areas. The German labels, size hints and
-bounding boxes of the former hand-written region list are added to them.
+countries or other administrative areas. The German labels and bounding
+boxes of the former hand-written region list and a size hint for every entry
+are added to them.
 
 Regenerate them as described in the package documentation of
 `services/api/cmd/gen-osm-catalog`. The project's code license does not apply

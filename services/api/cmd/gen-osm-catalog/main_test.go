@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -166,7 +167,7 @@ func TestBuildClassifies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacyList := []legacy{{ID: "alpland", Label: "Alpenland", SizeMB: 9, BBox: bbox{5, 45, 10, 50}}}
+	legacyList := []legacy{{ID: "alpland", Label: "Alpenland", BBox: bbox{5, 45, 10, 50}}}
 	cat, rep, err := build(entries, legacyList, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -184,7 +185,7 @@ func TestBuildClassifies(t *testing.T) {
 			t.Errorf("%s = %q, want %q", id, classes[id], c)
 		}
 	}
-	if cat[0].ID != "alpland" || cat[0].Label != "Alpenland" || cat[0].SizeMB != 9 {
+	if cat[0].ID != "alpland" || cat[0].Label != "Alpenland" {
 		t.Errorf("legacy entry first with its values: %+v", cat[0])
 	}
 	if n := cat[2]; n.ID != "alpland-north" || n.UpstreamID != "alpland/north" || n.Parent != "alpland" || n.Continent != "europe" {
@@ -255,7 +256,7 @@ func TestBuildAliasAndMissing(t *testing.T) {
 	// shadows the upstream "alpland" entry; its children point to the alias.
 	legacyList := []legacy{
 		{ID: "alpland", Label: "Alpenland", BBox: bbox{5, 44, 11, 50}, Target: "alpland-and-more", Class: classCountry, ISO: []string{"AL"}},
-		{ID: "old-group", Label: "Alt", SizeMB: 5, BBox: bbox{1, 1, 2, 2}, Missing: &missing{Name: "Old", Parent: "europe", Class: classCollection, URL: "https://example.test/old.osm.pbf"}},
+		{ID: "old-group", Label: "Alt", BBox: bbox{1, 1, 2, 2}, Missing: &missing{Name: "Old", Parent: "europe", Class: classCollection, URL: "https://example.test/old.osm.pbf"}},
 	}
 	_, _, err = build(entries, legacyList, nil)
 	if err == nil || !strings.Contains(err.Error(), "is not offered") {
@@ -511,27 +512,149 @@ func TestCatalogueShellsValid(t *testing.T) {
 	}
 }
 
-// The committed catalogue reads as the previous one of the next run.
+// A run from an index document to the files: every entry gets its size
+// from the list, a second run over its own output changes nothing, and an
+// entry that vanished upstream keeps the size the list has for it.
+func TestGenerate(t *testing.T) {
+	index := testIndex(t, baseEntries()...)
+	legacyList := []legacy{{ID: "alpland", Label: "Alpenland", BBox: bbox{5, 45, 10, 50}}}
+	sizes := map[string]int{"europe": 900, "alpland": 40, "alpland-north": 25, "alpland-south": 16, "kosovo": 3, "dach": 300}
+	const date = "2026-01-01"
+	_, _, files, err := generate(index, legacyList, sizes, nil, date)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := writeDir(dir, files); err != nil {
+		t.Fatal(err)
+	}
+	previous, err := readPrevious(dir)
+	if err != nil || len(previous) != len(sizes) {
+		t.Fatalf("written catalogue = %d entries, %v", len(previous), err)
+	}
+	for _, c := range previous {
+		if c.SizeMB != sizes[c.ID] {
+			t.Errorf("%s: size %d in the files, want %d", c.ID, c.SizeMB, sizes[c.ID])
+		}
+	}
+	_, _, again, err := generate(index, legacyList, sizes, previous, date)
+	if err != nil || len(again) != len(files) {
+		t.Fatalf("second run: %d files, %v", len(again), err)
+	}
+	for name, want := range files {
+		if !bytes.Equal(again[name], want) {
+			t.Errorf("second run changes %s", name)
+		}
+	}
+
+	// kosovo vanishes upstream: the entry stays, with the size of the list
+	// and not the one of the previous files.
+	without := slices.DeleteFunc(baseEntries(), func(e testEntry) bool { return e.id == "kosovo" })
+	sizes["kosovo"] = 4
+	cat, _, _, err := generate(testIndex(t, without...), legacyList, sizes, previous, date)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k := cat[len(cat)-1]; k.ID != "kosovo" || !k.SourceMissing || k.SizeMB != 4 {
+		t.Errorf("vanished entry = %+v, want kosovo without source and 4 MiB", k)
+	}
+
+	// A size for an id the catalogue lacks fails the run.
+	sizes["elsewhere"] = 5
+	if _, _, _, err := generate(index, legacyList, sizes, nil, date); err == nil || !strings.Contains(err.Error(), "elsewhere: not in the catalogue") {
+		t.Errorf("unknown id: err = %v", err)
+	}
+	// So does an entry without a size, like a new upstream entry.
+	delete(sizes, "elsewhere")
+	delete(sizes, "dach")
+	if _, _, _, err := generate(index, legacyList, sizes, nil, date); err == nil || !strings.Contains(err.Error(), "dach: no size hint") {
+		t.Errorf("entry without a size: err = %v", err)
+	}
+}
+
+// The committed catalogue reads as the previous one of the next run, and
+// the last two steps of a run reproduce it byte for byte: the size hints of
+// sizes.go applied to its entries and encoded with its date give the
+// committed files. The index is not part of this test.
 func TestReadPreviousCommittedCatalogue(t *testing.T) {
-	prev, err := readPrevious(filepath.Join("..", "..", "internal", "osm", "catalog"))
+	dir := filepath.Join("..", "..", "internal", "osm", "catalog")
+	prev, err := readPrevious(dir)
 	if err != nil || len(prev) < 500 {
 		t.Fatalf("previous = %d entries, %v", len(prev), err)
 	}
 	if prev[0].ID != legacyRegions[0].ID {
 		t.Fatalf("first entry %q, want %q", prev[0].ID, legacyRegions[0].ID)
 	}
-	// The size hints of the committed catalogue are those of the legacy list.
-	sizes := map[string]int{}
-	for _, l := range legacyRegions {
-		sizes[l.ID] = l.SizeMB
+	committed := map[string]int{}
+	for i := range prev {
+		committed[prev[i].ID] = prev[i].SizeMB
+		prev[i].SizeMB = -1 // every size must come from the list
+	}
+	if err := applySizes(prev, sizeHints); err != nil {
+		t.Fatal(err)
 	}
 	for _, c := range prev {
-		if c.SizeMB != sizes[c.ID] {
-			t.Errorf("%s: committed size %d, legacy list has %d", c.ID, c.SizeMB, sizes[c.ID])
+		if c.SizeMB != committed[c.ID] {
+			t.Errorf("%s: committed size %d, size list has %d", c.ID, committed[c.ID], c.SizeMB)
 		}
-		delete(sizes, c.ID)
 	}
-	if len(sizes) != 0 {
-		t.Errorf("legacy entries not in the committed catalogue: %v", sizes)
+	data, err := os.ReadFile(filepath.Join(dir, metaFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta catalogMeta
+	if err := json.Unmarshal(data, &meta); err != nil {
+		t.Fatal(err)
+	}
+	files, err := encode(prev, meta.Generated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	onDisk, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	if err != nil || len(onDisk) != len(files) {
+		t.Fatalf("%d committed files, the generator writes %d (%v)", len(onDisk), len(files), err)
+	}
+	for name, want := range files {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("%s differs from what the generator writes", name)
+		}
+	}
+}
+
+func TestApplySizes(t *testing.T) {
+	list := func() []catalogEntry {
+		return []catalogEntry{{ID: "testland"}, {ID: "testland-north", SizeMB: 3}, {ID: "oldland", SourceMissing: true}}
+	}
+	cat := list()
+	if err := applySizes(cat, map[string]int{"testland": 40, "testland-north": 12, "oldland": 7}); err != nil {
+		t.Fatal(err)
+	}
+	// The list is the only source: a size the entry carried is replaced.
+	if cat[0].SizeMB != 40 || cat[1].SizeMB != 12 || cat[2].SizeMB != 7 {
+		t.Errorf("sizes = %d %d %d, want 40 12 7", cat[0].SizeMB, cat[1].SizeMB, cat[2].SizeMB)
+	}
+	// An entry without a hint fails, also one that carried a size and one
+	// without a source.
+	err := applySizes(list(), map[string]int{"testland": 40})
+	if err == nil {
+		t.Fatal("want an error for entries without a size hint")
+	}
+	for _, want := range []string{"testland-north: no size hint", "oldland: no size hint"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q: %v", want, err)
+		}
+	}
+	err = applySizes(list(), map[string]int{"testland": 0, "testland-north": -2, "oldland": 7, "elsewhere": 5})
+	if err == nil {
+		t.Fatal("want an error for unknown ids and sizes that are not positive")
+	}
+	for _, want := range []string{"elsewhere: not in the catalogue", "testland: size 0", "testland-north: size -2"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q: %v", want, err)
+		}
 	}
 }
