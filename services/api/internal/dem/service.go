@@ -3,6 +3,7 @@ package dem
 import (
 	"fmt"
 	"log/slog"
+	"path"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -85,7 +86,7 @@ type Service struct {
 	opener  openerFn // production: openGridFor; tests: custom fake
 
 	mu      sync.Mutex
-	cells   map[string]*cellEntry // keyed by cellNameFor(lat,lon)
+	cells   map[string]*cellEntry // keyed by cellNameFor(lat,lon), for Window with the source in front
 	corrupt []string              // cell names that failed to open
 
 	// closeMu serialises Close (write-lock) against concurrent lookups (read-lock).
@@ -244,7 +245,8 @@ func (s *Service) ForgetMissing() int {
 	for name, e := range s.cells {
 		if e.done.Load() && e.err != nil {
 			delete(s.cells, name)
-			s.corrupt = slices.DeleteFunc(s.corrupt, func(c string) bool { return c == name })
+			cell := path.Base(name)
+			s.corrupt = slices.DeleteFunc(s.corrupt, func(c string) bool { return c == cell })
 			n++
 		}
 	}
@@ -256,24 +258,31 @@ func (s *Service) ForgetMissing() int {
 // sync.Once until the first caller completes — only one mmap-open occurs.
 func (s *Service) gridFor(lat, lon float64) (*HGTGrid, error) {
 	cellName := cellNameFor(lat, lon)
+	return s.openCell(cellName, cellName, s.hgtDirs)
+}
 
+// openCell returns the grid kept under key, or opens the first file for the
+// cell in dirs.
+func (s *Service) openCell(key, cellName string, dirs []string) (*HGTGrid, error) {
 	s.mu.Lock()
-	e, ok := s.cells[cellName]
+	e, ok := s.cells[key]
 	if !ok {
 		e = &cellEntry{}
-		s.cells[cellName] = e
+		s.cells[key] = e
 	}
 	s.mu.Unlock()
 
 	e.once.Do(func() {
-		g, err := s.opener(s.hgtDirs, cellName)
+		g, err := s.opener(dirs, cellName)
 		if err != nil && err != ErrNoCoverage {
 			slog.Error("dem: failed to open HGT cell",
 				"cell", cellName,
 				"error", err,
 			)
 			s.mu.Lock()
-			s.corrupt = append(s.corrupt, cellName)
+			if !slices.Contains(s.corrupt, cellName) {
+				s.corrupt = append(s.corrupt, cellName)
+			}
 			s.mu.Unlock()
 		}
 		e.grid = g
