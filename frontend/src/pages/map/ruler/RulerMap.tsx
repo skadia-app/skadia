@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { useAccentColor } from '@/lib/accentColor'
 import type { Map as MapLibreMap } from '@/lib/maplibre'
 import { useNoDoubleTapZoom } from '@/lib/mapClicks'
+import { CursorReadout } from './CursorReadout'
 import { attachRulerGestures, type RulerGestures } from './rulerGestures'
 import { confirmedFeatures, line, marker } from './rulerMapData'
 import { attachRulerLayers, updateSelection, updateSource } from './rulerMapLayers'
@@ -19,6 +20,9 @@ interface Props extends RulerGestures {
   preview: Point[][]
   highlight: Point[]
   hover: Point | null
+  /** Shown beside the mouse pointer while points are placed, inserted or moved. */
+  readout: string | null
+  pointer: { x: number; y: number } | null
 }
 
 export function RulerMap(props: Props) {
@@ -71,20 +75,28 @@ export function RulerMap(props: Props) {
     gestures.current?.sync()
   }, [map, active, points, legs, crosshair, placement?.kind, index])
 
-  const container = map?.getCanvas().parentElement
-  if (!container || !active || !placement || !crosshair) return null
-  return createPortal(
-    <svg
-      aria-hidden="true"
-      className="pointer-events-none absolute left-1/2 top-1/2 z-[2] -translate-x-1/2 -translate-y-1/2"
-      width="34"
-      height="34"
-      viewBox="-17 -17 34 34"
-      strokeLinecap="round"
-    >
-      <path d="M-14 0h9M5 0h9M0 -14v9M0 5v9M0 0h0" stroke="white" strokeWidth="5" />
-      <path d="M-14 0h9M5 0h9M0 -14v9M0 5v9M0 0h0" stroke="#18181B" strokeWidth="2" />
-    </svg>,
-    container,
+  const canvas = map?.getCanvas()
+  const container = canvas?.parentElement
+  if (!canvas || !container || !active) return null
+  return (
+    <>
+      <CursorReadout canvas={canvas} at={props.pointer} text={placement && !crosshair ? props.readout : null} />
+      {placement &&
+        crosshair &&
+        createPortal(
+          <svg
+            aria-hidden="true"
+            className="pointer-events-none absolute left-1/2 top-1/2 z-[2] -translate-x-1/2 -translate-y-1/2"
+            width="34"
+            height="34"
+            viewBox="-17 -17 34 34"
+            strokeLinecap="round"
+          >
+            <path d="M-14 0h9M5 0h9M0 -14v9M0 5v9M0 0h0" stroke="white" strokeWidth="5" />
+            <path d="M-14 0h9M5 0h9M0 -14v9M0 5v9M0 0h0" stroke="#18181B" strokeWidth="2" />
+          </svg>,
+          container,
+        )}
+    </>
   )
 }

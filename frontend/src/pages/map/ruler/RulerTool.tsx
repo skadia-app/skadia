@@ -9,7 +9,7 @@ import { RulerActions, RulerControls } from './RulerControls'
 import { TerrainPanel } from './TerrainPanel'
 import { useWayChoices } from './WayPicker'
 import { direction, previewOf, selectedLeg } from './editing'
-import { formatArea, legRange, rangeBounds, rangePath, totals } from './readings'
+import { formatArea, legRange, pointerTotal, rangeBounds, rangePath, shownTotal, totals } from './readings'
 import type { Leg, Point, Sample, Selection, Span } from './types'
 import type { RulerEditor } from './useRulerEditor'
 import { useRulerLegs } from './useRulerLegs'
@@ -62,6 +62,7 @@ function RulerView({
   summary,
 }: Pick<Props, 'editor' | 'map' | 'styleVersion'> & RouteData) {
   const { t } = useTranslation()
+  const { formatDistanceCompact } = useUnitFormatters()
   const { value, selection, placement, active } = editor
   const { points, mode } = value
   const showProfile = active && value.elevation && summary.complete
@@ -73,6 +74,7 @@ function RulerView({
   if (range && (range.samples !== samples || range.selection !== selection)) setRange(null)
   if (cursor && cursor.samples !== samples) setCursor(null)
   const [target, setTarget] = useState<Point | null>(null)
+  const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null)
   const [crosshair, setCrosshair] = useState(() => window.matchMedia?.('(pointer: coarse)').matches ?? false)
   const preview = useMemo(
     () => (placement && target ? previewOf(value, placement, target) : null),
@@ -84,6 +86,7 @@ function RulerView({
   }, [range, selection, samples, legs])
   const highlight = useMemo(() => rangePath(legs, samples, span), [legs, samples, span])
   const hover = cursor?.samples === samples ? (samples[cursor.index]?.point ?? null) : null
+  const pointerLength = pointerTotal(value, summary.length, preview)
   return (
     <>
       <RulerMap
@@ -99,7 +102,10 @@ function RulerView({
         highlight={highlight}
         hover={hover}
         crosshair={crosshair}
+        readout={pointerLength === null ? null : formatDistanceCompact(pointerLength, 2)}
         onCrosshair={setCrosshair}
+        pointer={pointer}
+        onPointer={setPointer}
         onTarget={point => {
           editor.targetChanged(point)
           setTarget(point)
@@ -217,8 +223,7 @@ function RulerReadout({
   const air = mode === 'air'
   const length = provisional?.length ?? confirmed
   const angle = provisional?.bearing ?? direction(value, index)
-  const displayed =
-    air && provisional ? { length: provisional.total, closed: provisional.closed } : { length: summary.length, closed }
+  const displayed = shownTotal(value, summary.length, provisional)
   const distance = (m: number | null) => formatDistanceCompact(m, 2)
   const legText = provisional && !air ? t('map.ruler.direct') : t('map.ruler.length')
   const totalText = t(displayed.closed ? 'map.ruler.perimeter' : 'map.ruler.total')
