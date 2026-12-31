@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -165,5 +166,27 @@ func TestPhotonReverse_BaseURLWithFragment(t *testing.T) {
 	}
 	if got == nil || got.City != "X" {
 		t.Fatalf("result = %+v, want City=X", got)
+	}
+}
+
+// The lang parameter takes a single language the server has imported and
+// rejects the request otherwise, so the list goes into the header.
+func TestPhotonReverse_AsksForLanguagesInTheHeader(t *testing.T) {
+	var query url.Values
+	var header string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query, header = r.URL.Query(), r.Header.Get("Accept-Language")
+		_, _ = w.Write([]byte(`{"features":[]}`))
+	}))
+	defer srv.Close()
+	p := &Photon{BaseURL: publicEndpoint(t, srv) + "/reverse", Timeout: 2 * time.Second}
+	withRelaxedLimiters(t)
+	for lang, want := range map[string]string{"de,en": "de,en", "": "de,en", "it,en": "it,en"} {
+		if _, err := p.Reverse(context.Background(), 47.2, 11.4, lang); err != nil {
+			t.Fatalf("lang %q: %v", lang, err)
+		}
+		if header != want || query.Has("lang") {
+			t.Errorf("lang %q: header %q and query %v, want header %q and no lang", lang, header, query, want)
+		}
 	}
 }

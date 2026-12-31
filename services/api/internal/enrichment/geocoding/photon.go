@@ -64,10 +64,7 @@ func (p *Photon) Reverse(ctx context.Context, lat, lng float64, lang string) (*R
 	lat = RoundCoord(lat)
 	lng = RoundCoord(lng)
 	if lang == "" {
-		// Use the same Accept-Language-style fallback chain as Nominatim.
-		// Photon only honours the FIRST language token in the list but
-		// accepts the multi-language syntax without error, so we can keep
-		// the two providers aligned on a single default.
+		// The same default as Nominatim.
 		lang = "de,en"
 	}
 
@@ -78,7 +75,6 @@ func (p *Photon) Reverse(ctx context.Context, lat, lng float64, lang string) (*R
 	extra := url.Values{}
 	extra.Set("lat", fmt.Sprintf("%.3f", lat))
 	extra.Set("lon", fmt.Sprintf("%.3f", lng))
-	extra.Set("lang", lang)
 	// radius=1 km: sport-activity start/end points should match tightly —
 	// we only want the actual city/settlement the activity is in, not a
 	// metro area within 5 km (Photon's default 5 would pull the nearest
@@ -95,6 +91,10 @@ func (p *Photon) Reverse(ctx context.Context, lat, lng float64, lang string) (*R
 		return nil, fmt.Errorf("photon build request: %w", err)
 	}
 	req.Header.Set("User-Agent", CurrentUserAgent())
+	// Not the lang parameter: that takes one language the server has
+	// imported and rejects any other. From the header the server picks the
+	// first one it has and otherwise answers in its default.
+	req.Header.Set("Accept-Language", lang)
 	req.Header.Set("Accept", "application/json")
 
 	client := p.Client

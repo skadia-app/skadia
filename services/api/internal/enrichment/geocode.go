@@ -227,27 +227,11 @@ func postgisReverseGeocode(ctx context.Context, db *database.DB, lat, lng float6
 	// database.CountryAtPoint, which copes with imports whose osm_boundaries
 	// table lacks the country_code column.
 	//
-	// TODO (i18n): `name` is the OSM primary-language label ("Ελλάς", "Roma", "Αθήνα").
-	// Localization is NOT yet implemented on either path of ReverseGeocode:
-	//   - PostGIS (this function): always returns the primary-language OSM name.
-	//   - External fallback (externalReverseGeocode): forwards Accept-Language
-	//     "de,en" but that only fires when PostGIS found nothing (the "Option B
-	//     gap fill" case). No language-aware lookup exists when PostGIS matched.
-	//
-	// When the UI gains a per-user language setting, two paths are possible.
-	// Neither exists yet:
-	//
-	//   (A) Server-side — extend skadia-osm.lua to also store `tags` JSONB (or
-	//       explicit name:de / name:en columns) on osm_boundaries; change this
-	//       query to COALESCE(tags->>'name:'||$lang, name). Requires full OSM
-	//       re-import. Best for large self-host instances (fast, private, offline).
-	//
-	//   (B) Client-side — route a request with Accept-Language through the
-	//       external Nominatim/Photon fallback even when PostGIS already has a
-	//       match. Cheap to implement, works today, but adds external requests
-	//       for data we technically already hold. Best for small instances.
-	//
-	// Both are non-trivial changes. Pick one when i18n work starts.
+	// TODO (i18n): `name` is the OSM primary-language label ("Ελλάς", "Roma",
+	// "Αθήνα"), whatever the user's interface language. Only the external
+	// fallback asks for German or English, and it fills only the gaps of this
+	// lookup (no city or no country code). Localized local names would need
+	// the name:* tags in osm_boundaries (skadia-osm.lua and a re-import).
 	// admin_level 5 is included to stay consistent with enrichGeoTagsBorders
 	// (which already accepts 5 for Greek Περιφέρεια borders, finding #61).
 	// Without it, a Cretan activity would get a "Kreta" border crossing but

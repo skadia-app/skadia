@@ -26,10 +26,6 @@ const photonSearchTimeout = 4 * time.Second
 // never delays a search. Each user is limited further by the search quota.
 var photonSearchLimiter = rate.NewLimiter(rate.Limit(2), 2)
 
-// photonSearchLangs are the languages the public instance accepts; it
-// rejects others with HTTP 400.
-var photonSearchLangs = map[string]bool{"de": true, "en": true, "fr": true}
-
 // PhotonSearch is a forward search (geosearch.ForwardSearcher) on a
 // Photon-compatible endpoint.
 type PhotonSearch struct {
@@ -98,9 +94,6 @@ func (p *PhotonSearch) ForwardSearch(ctx context.Context, opts geosearch.SearchO
 		params.Set("lat", fmt.Sprintf("%.1f", pt.Lat))
 		params.Set("lon", fmt.Sprintf("%.1f", pt.Lng))
 	}
-	if photonSearchLangs[opts.Lang] {
-		params.Set("lang", opts.Lang)
-	}
 	fullURL, err := buildProviderURL(base, params)
 	if err != nil {
 		return nil, fmt.Errorf("photon search build url: %w", err)
@@ -110,6 +103,15 @@ func (p *PhotonSearch) ForwardSearch(ctx context.Context, opts geosearch.SearchO
 		return nil, fmt.Errorf("photon search build request: %w", err)
 	}
 	req.Header.Set("User-Agent", CurrentUserAgent())
+	// The interface language, then English; see Photon.Reverse for why not
+	// the lang parameter.
+	if opts.Lang != "" {
+		accept := opts.Lang
+		if accept != "en" {
+			accept += ",en"
+		}
+		req.Header.Set("Accept-Language", accept)
+	}
 	req.Header.Set("Accept", "application/json")
 
 	client := p.Client
