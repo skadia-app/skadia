@@ -38,6 +38,8 @@ type fakeSMTPServer struct {
 	auth string
 	// startTLS offers STARTTLS, implicitTLS speaks TLS from the first byte.
 	startTLS, implicitTLS bool
+	// hangUp ends the connection as soon as a mail is accepted.
+	hangUp bool
 	// on is called for every command.
 	on func(command string)
 
@@ -182,6 +184,9 @@ func (s *fakeSMTPServer) serve(conn net.Conn) {
 			s.mails++
 			s.mu.Unlock()
 			reply("250 accepted")
+			if s.hangUp {
+				return
+			}
 		case "QUIT":
 			reply("221 bye")
 			return
@@ -268,6 +273,18 @@ func TestSMTPSignIn(t *testing.T) {
 				t.Errorf("connections to %q, want %q", addresses, tc.address)
 			}
 		})
+	}
+}
+
+// What goes wrong after the server accepted the mail does not send it again.
+func TestSMTPAcceptedMailIsSentOnce(t *testing.T) {
+	t.Parallel()
+	s := startFakeSMTPServer(t, &fakeSMTPServer{startTLS: true, auth: "PLAIN", hangUp: true})
+	err := s.send(t, nil)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err != nil || s.mails != 1 {
+		t.Errorf("error %v, the server accepted %d mails, want 1", err, s.mails)
 	}
 }
 

@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"embed"
-	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -304,12 +303,14 @@ const smtpTimeout = 5 * time.Second
 
 // deliver hands the mail to the server. Cancelling ctx ends it before the mail
 // begins; a mail that is being handed over is finished.
-func deliver(ctx context.Context, client *gomail.Client, msg *gomail.Msg) (err error) {
+func deliver(ctx context.Context, client *gomail.Client, msg *gomail.Msg) error {
 	conn, err := client.DialToSMTPClientWithContext(ctx)
 	if err != nil {
 		return fmt.Errorf("connect: %w", err)
 	}
-	defer func() { err = errors.Join(err, client.CloseWithSMTPClient(conn)) }()
+	// The server has accepted or refused the mail by then, so an error here, for
+	// example when it closes the connection first, is no reason to send it again.
+	defer func() { _ = client.CloseWithSMTPClient(conn) }()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
