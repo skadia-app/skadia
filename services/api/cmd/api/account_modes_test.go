@@ -366,11 +366,13 @@ func runModePlan(t *testing.T, label, mode string, plan []modeStep, masks modeMa
 	return run
 }
 
-// modeFiles returns the paths of the files a server left behind.
+// modeFiles returns the paths of the files a server left behind. The watcher of
+// the library writes its state for the first time a minute after the start, and
+// whether a plan takes that long is chance.
 func modeFiles(t *testing.T, root string) (paths []string) {
 	t.Helper()
 	if err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err == nil && !entry.IsDir() {
+		if err == nil && !entry.IsDir() && path != filepath.Join(root, "library_base_path", "_cache", "watcher_state.json") {
 			paths = append(paths, strings.TrimPrefix(path, root))
 		}
 		return err
