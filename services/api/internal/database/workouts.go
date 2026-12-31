@@ -1,14 +1,11 @@
 package database
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
-	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -58,38 +55,6 @@ func (db *DB) UpsertWorkout(ctx context.Context, userID string, workout model.Wo
 		return "", fmt.Errorf("upsert workout: %w", err)
 	}
 	return workoutID, nil
-}
-
-// workoutContentHash identifies a workout by everything the user can change in
-// it. Weights and lengths are compared in the precision they are stored in.
-// The hash is stored, so the encoded fields and their order must not change.
-func workoutContentHash(workout model.WorkoutRecord, steps []model.WorkoutStepRecord) (string, error) {
-	stored := func(v *float64) *float64 {
-		if v == nil {
-			return nil
-		}
-		return new(float64(float32(*v)))
-	}
-	content := struct {
-		Workout model.WorkoutRecord
-		Steps   []model.WorkoutStepRecord
-	}{
-		model.WorkoutRecord{
-			Name: workout.Name, Description: workout.Description,
-			Sport: workout.Sport, SubSport: workout.SubSport, NumValidSteps: workout.NumValidSteps,
-			PoolLengthM: stored(workout.PoolLengthM), PoolLengthUnit: workout.PoolLengthUnit,
-		},
-		append([]model.WorkoutStepRecord{}, steps...),
-	}
-	slices.SortStableFunc(content.Steps, func(a, b model.WorkoutStepRecord) int { return cmp.Compare(a.MessageIndex, b.MessageIndex) })
-	for i := range content.Steps {
-		content.Steps[i].ExerciseWeightKg = stored(content.Steps[i].ExerciseWeightKg)
-	}
-	encoded, err := json.Marshal(content)
-	if err != nil {
-		return "", fmt.Errorf("encode workout: %w", err)
-	}
-	return fmt.Sprintf("%x", sha256.Sum256(encoded)), nil
 }
 
 func findWorkout(ctx context.Context, q Querier, userID, hash string) (string, error) {
@@ -143,6 +108,9 @@ func adoptNamedWorkout(ctx context.Context, tx pgx.Tx, userID string, workout mo
 }
 
 func insertWorkoutSteps(ctx context.Context, tx pgx.Tx, workoutID string, steps []model.WorkoutStepRecord) error {
+	if len(steps) == 0 {
+		return nil
+	}
 	batch := &pgx.Batch{}
 	for _, s := range steps {
 		batch.Queue(`

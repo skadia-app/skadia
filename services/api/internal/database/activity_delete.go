@@ -135,7 +135,8 @@ func deleteActivitiesTx(ctx context.Context, tx pgx.Tx, userID string, ids, rest
 		return deletion, fmt.Errorf("delete activities: %w", err)
 	}
 
-	if err := returnActivityPhotosTx(ctx, tx, userID, ids, restoredSourceIDs); err != nil {
+	photoTies, err := returnActivityPhotosTx(ctx, tx, userID, ids, restoredSourceIDs)
+	if err != nil {
 		return deletion, fmt.Errorf("delete activities: %w", err)
 	}
 	// The other photo rows cascade with their activity. Snapshot only this
@@ -180,6 +181,9 @@ func deleteActivitiesTx(ctx context.Context, tx pgx.Tx, userID string, ids, rest
 	}
 	deletion.deletedIDs, err = pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
+		return deletion, fmt.Errorf("delete activities: %w", err)
+	}
+	if err := retargetActivityPhotoTiesTx(ctx, tx, userID, photoTies); err != nil {
 		return deletion, fmt.Errorf("delete activities: %w", err)
 	}
 	// Attachments are polymorphic bookmarks without entity FKs. Remove only

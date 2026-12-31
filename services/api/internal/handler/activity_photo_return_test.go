@@ -198,6 +198,36 @@ func TestRemovedFusionGivesItsPhotosToThePrimary(t *testing.T) {
 	})
 }
 
+// After removing the outer merge, the equally long inner merge becomes the
+// group's primary, even when the other source has more recorded fields.
+func TestRemovedNestedFusionGivesTiedPhotosToResultingPrimary(t *testing.T) {
+	forBothRemovals(t, func(t *testing.T, f photoReturnFixture, remove func(string)) {
+		outer := f.recorded(t, "cycling", "", 0)
+		inner := f.recorded(t, "cycling", outer, 0)
+		other := f.recorded(t, "cycling", outer, 0)
+		source := f.recorded(t, "cycling", inner, 0)
+		f.exec(t, `UPDATE activities SET avg_heart_rate = 130, avg_power_w = 200, avg_cadence = 80 WHERE id = $1`, other)
+		f.fused(t, inner, source)
+		f.fused(t, outer, inner, other)
+		f.exec(t, `WITH grp AS (INSERT INTO recording_groups (user_id, primary_activity_id) VALUES ($1, $2) RETURNING id)
+			INSERT INTO recording_group_members (group_id, activity_id) SELECT grp.id, m.id FROM grp, unnest($3::uuid[]) m(id)`,
+			f.user, outer, []string{outer, inner, other})
+		tied := f.photo(t, outer, "", new(f.start.Add(30*time.Minute)))
+		undated := f.photo(t, outer, "", nil)
+		ofOther := f.photo(t, outer, other, nil)
+
+		remove(outer)
+
+		var shown string
+		if err := f.pool.QueryRow(t.Context(), `SELECT id FROM activities WHERE id IN ($1, $2) AND NOT is_group_secondary`, inner, other).Scan(&shown); err != nil || shown != inner {
+			t.Fatalf("the group shows %s, %v; want %s", shown, err, inner)
+		}
+		f.wantPhoto(t, "taken during both", tied, inner)
+		f.wantPhoto(t, "without a time", undated, inner)
+		f.wantPhoto(t, "known original", ofOther, other)
+	})
+}
+
 // The sources of an inner merge stay hidden behind its result.
 func TestRemovedNestedFusionReturnsItsPhotosToTheInnerResult(t *testing.T) {
 	forBothRemovals(t, func(t *testing.T, f photoReturnFixture, remove func(string)) {
