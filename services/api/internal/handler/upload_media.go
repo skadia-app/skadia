@@ -47,8 +47,12 @@ func (h *Handler) UploadMedia(w http.ResponseWriter, r *http.Request) {
 	}
 
 	maxUploadBytes := h.effectiveMaxUploadBytes(maxMediaUploadSize)
+	httputil.AcceptUpload(w, r)
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
 	if err := r.ParseMultipartForm(maxUploadBytes); err != nil {
+		if httputil.WriteUploadStalled(w, r, err) {
+			return
+		}
 		if _, large := errors.AsType[*http.MaxBytesError](err); large {
 			httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Payload Too Large", "file too large", "")
 			return

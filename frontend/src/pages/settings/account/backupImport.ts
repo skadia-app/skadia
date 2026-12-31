@@ -1,4 +1,6 @@
+import type { TFunction } from 'i18next'
 import type { DataImportStatus } from '@/api/auth'
+import { importReasonLabel } from '@/lib/importDiagnostics'
 
 export interface ImportResult {
   imported: number
@@ -32,6 +34,13 @@ interface TranslationFn {
 /** Explains a failed import by its error, or generically without one. */
 export function formatDataImportFailure(status: DataImportStatus, t: TranslationFn): string {
   return status.error ?? t('account.dataImport.failedGeneric')
+}
+
+/** Explains why a backup did not arrive, or undefined if there is nothing to add to the title. */
+export function formatDataImportUploadFailure(error: unknown, t: TFunction): string | undefined {
+  // The account API puts its error code into the message.
+  const stalled = error instanceof Error && error.message === 'upload_stalled'
+  return stalled ? importReasonLabel('upload stalled', t) : undefined
 }
 
 export function formatDataImportProgressMessage(status: DataImportStatus, t: TranslationFn): string | null {

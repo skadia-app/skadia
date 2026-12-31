@@ -133,7 +133,11 @@ func (h *Handler) CreateGPXRoute(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	httputil.AcceptUpload(w, r)
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxGPXBody))
+	if httputil.WriteUploadStalled(w, r, err) {
+		return
+	}
 	if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
 		httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Content Too Large", "GPX route body too large", r.URL.Path)
 		return

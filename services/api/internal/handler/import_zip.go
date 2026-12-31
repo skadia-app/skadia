@@ -200,8 +200,12 @@ func writeZIPProblem(w http.ResponseWriter, path string, err error) {
 // It parses the multipart form, extracts the ZIP to a temp dir bound to userID
 // and returns the dir path.
 func parseUploadedZIP(w http.ResponseWriter, r *http.Request, userID, path string) (string, bool) {
+	httputil.AcceptUpload(w, r)
 	r.Body = http.MaxBytesReader(w, r.Body, maxZIPUploadBytes+1<<20)
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		if httputil.WriteUploadStalled(w, r, err) {
+			return "", false
+		}
 		writeZIPProblem(w, path, err)
 		return "", false
 	}

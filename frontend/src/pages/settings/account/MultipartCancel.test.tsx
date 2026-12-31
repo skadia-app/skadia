@@ -143,6 +143,22 @@ describe('multipart cancellation ownership', () => {
     expect(button('account.dataImport.newImport')).toBeInTheDocument()
   }
 
+  it('says why a stalled upload failed', async () => {
+    const stalled = { type: 'error', message: i18n.t('importsPage.diagnostics.uploadStalled') }
+    const view = await begin()
+    await act(async () => {
+      parts[0].resolve(json({ error: 'upload_stalled' }, 400))
+    })
+    expect(toast).toHaveBeenLastCalledWith(expect.objectContaining(stalled))
+    toast.mockClear()
+    replacement = deferred()
+    await retryAs('single', view.container)
+    await act(async () => {
+      replacement?.resolve(json({ error: 'upload_stalled' }, 400))
+    })
+    expect(toast).toHaveBeenLastCalledWith(expect.objectContaining(stalled))
+  })
+
   it.each(['multipart', 'single'] as const)(
     'retains the original cancel handle when a %s replacement is rejected',
     async mode => {

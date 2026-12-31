@@ -38,6 +38,7 @@ const reasonKeys = new Map([
   ['processing failed', 'failed'],
   ['upload unavailable', 'uploadUnavailable'],
   ['upload busy', 'uploadBusy'],
+  ['upload stalled', 'uploadStalled'],
   ['source unavailable', 'sourceUnavailable'],
 ])
 
@@ -65,6 +66,7 @@ const problemReasons = new Map([
   ['activity_photo_limit_reached', 'activity photo limit exceeded'],
   ['import_upload_unavailable', 'upload unavailable'],
   ['import_upload_busy', 'upload busy'],
+  ['upload_stalled', 'upload stalled'],
   ['import_source_unavailable', 'source unavailable'],
   ['import_invalid_path', 'invalid path'],
   ['import_invalid_archive', 'invalid archive'],

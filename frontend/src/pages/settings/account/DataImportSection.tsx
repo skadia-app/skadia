@@ -18,6 +18,7 @@ import { BackupImportProgress, BackupImportResult } from './BackupImportStatus'
 import {
   formatDataImportFailure,
   formatDataImportProgressMessage,
+  formatDataImportUploadFailure,
   parseImportResult,
   webImportPartLimitBytes,
   type ImportResult,
@@ -159,7 +160,12 @@ export default function DataImportSection({
       await pollImportJob(job_id, abort)
     } catch (e) {
       if (abort.signal.aborted || (e instanceof DOMException && e.name === 'AbortError')) return
-      addToast({ type: 'error', title: t('account.dataImport.failedTitle'), duration: 0 })
+      addToast({
+        type: 'error',
+        title: t('account.dataImport.failedTitle'),
+        message: formatDataImportUploadFailure(e, t),
+        duration: 0,
+      })
       setPhase('upload')
     } finally {
       if (importAbortRef.current === abort) {
@@ -239,7 +245,12 @@ export default function DataImportSection({
       await pollImportJob(session.job_id, abort)
     } catch (e) {
       if (abort.signal.aborted || (e instanceof DOMException && e.name === 'AbortError')) return
-      addToast({ type: 'error', title: t('account.dataImport.failedTitle'), duration: 0 })
+      addToast({
+        type: 'error',
+        title: t('account.dataImport.failedTitle'),
+        message: formatDataImportUploadFailure(e, t),
+        duration: 0,
+      })
       setPhase('upload')
     } finally {
       if (importAbortRef.current === abort) {

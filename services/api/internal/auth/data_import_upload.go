@@ -3,9 +3,11 @@ package auth
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
+	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
 
 var (
@@ -116,4 +118,14 @@ func artifactFromImportUpload(upload importUploadMetadata) gdprartifacts.Artifac
 		Objects:   objects,
 		Multipart: &gdprartifacts.MultipartSummary{PartCount: len(objects), TotalSizeBytes: upload.ReceivedBytes},
 	}
+}
+
+// writeImportUploadEnded answers a stalled upload in the form of the account
+// import and reports whether err is one.
+func writeImportUploadEnded(w http.ResponseWriter, err error) bool {
+	if !errors.Is(err, httputil.ErrUploadStalled) {
+		return false
+	}
+	httputil.WriteJSONNoCache(w, httputil.UploadStalledStatus, map[string]string{"error": httputil.UploadStalledCode})
+	return true
 }

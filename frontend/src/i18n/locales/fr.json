@@ -4774,6 +4774,7 @@
       "failed": "Échec du traitement",
       "uploadUnavailable": "Le fichier envoyé n’est plus disponible. Renvoie l’export.",
       "uploadBusy": "Cet Upload est en cours d’utilisation. Réessaie dans un instant sans le renvoyer.",
+      "uploadStalled": "Upload interrompu ou trop lent. Vérifie ta connexion et réessaie.",
       "sourceUnavailable": "Source d’import indisponible. Vérifie le dossier.",
       "context": "{{contextLabel}} — {{reason}}",
       "file": "Fichier {{index}}",

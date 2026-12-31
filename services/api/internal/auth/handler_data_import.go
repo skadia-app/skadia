@@ -33,6 +33,7 @@ func (h *Handler) DataImport(w http.ResponseWriter, r *http.Request) {
 	userID := middleware.GetUserID(r.Context())
 	ctx := r.Context()
 
+	httputil.AcceptUpload(w, r)
 	// Limit request body to 4 GB.
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<30)
 
@@ -82,6 +83,9 @@ func (h *Handler) DataImport(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			_ = h.markImportJobFailed(ctx, jobID, "file_required")
 			_ = h.releaseGDPRArtifactCapacity(ctx, jobID, userID, 0)
+			if writeImportUploadEnded(w, err) {
+				return
+			}
 			httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "file_required"})
 			return
 		}
@@ -126,6 +130,9 @@ func (h *Handler) DataImport(w http.ResponseWriter, r *http.Request) {
 		slog.Error("data import: write artifact failed", "error", err)
 		_ = h.markImportJobFailed(ctx, jobID, "artifact_write_failed")
 		h.finishImportCleanup(ctx, jobID, userID)
+		if writeImportUploadEnded(w, err) {
+			return
+		}
 		if isArtifactCapacityError(err) {
 			httputil.WriteJSONNoCache(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "artifact_quota_exceeded"})
 			return
@@ -307,9 +314,13 @@ func (h *Handler) DataImportMultipartPart(w http.ResponseWriter, r *http.Request
 	if part.SizeBytes > 0 {
 		maxPartBytes = part.SizeBytes + 1
 	}
+	httputil.AcceptUpload(w, r)
 	r.Body = http.MaxBytesReader(w, r.Body, maxPartBytes)
 	if _, err := io.Copy(writer, r.Body); err != nil {
 		_ = writer.Abort(context.WithoutCancel(ctx))
+		if writeImportUploadEnded(w, err) {
+			return
+		}
 		if isArtifactCapacityError(err) {
 			httputil.WriteJSONNoCache(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "artifact_quota_exceeded"})
 			return
