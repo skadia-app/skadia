@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -106,4 +107,23 @@ func (s *SettingsStore) EmailDeliveryConfigured() bool {
 func (s *SettingsStore) EmailDeliveryConfig() (SMTPDeliveryConfig, bool) {
 	cfg, err := parseSMTPDeliveryConfig(s.values(smtpDeliveryKeys...))
 	return cfg, err == nil
+}
+
+// EmailDeliveryWarning says what an administrator should know about the mail
+// settings when the server starts.
+func (s *SettingsStore) EmailDeliveryWarning() string {
+	cfg, err := parseSMTPDeliveryConfig(s.values(smtpDeliveryKeys...))
+	switch {
+	case errors.Is(err, errSMTPSignInNotAllowed):
+		return "SMTP: no emails are sent, because signing in to the mail server without TLS is not allowed. Use TLS, or allow it with SMTP_ALLOW_UNENCRYPTED_AUTH=true or in the email settings"
+	case err != nil:
+		return ""
+	case cfg.SignsInUnencrypted():
+		return "SMTP: signing in without TLS is allowed (SMTP_ALLOW_UNENCRYPTED_AUTH), so the password and the emails are sent unencrypted"
+	case cfg.TLSMode == "none" && !cfg.localHost():
+		return "SMTP: TLS is off (SMTP_TLS=none), so the emails are sent unencrypted"
+	case cfg.TLSMode == "starttls" && cfg.Port == 25 && cfg.HasAuth:
+		return "SMTP: port 25 is used with STARTTLS. Earlier versions used port 587 instead. If emails do not arrive, set the port to 587 (SMTP_PORT)"
+	}
+	return ""
 }

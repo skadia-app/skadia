@@ -198,19 +198,26 @@ func TestEmailDeliveryWithoutTLS(t *testing.T) {
 		name       string
 		values     map[string]string
 		configured bool
+		warning    string // part of the message at the start
 	}{
-		{"not allowed", nil, false},
-		{"allowed", map[string]string{"smtp.allow_unencrypted_auth": "true"}, true},
-		{"without sign-in", map[string]string{"smtp.username": "", "smtp.password": ""}, true},
-		{"on this machine", map[string]string{"smtp.host": " localhost "}, true},
-		{"STARTTLS", map[string]string{"smtp.tls": "starttls"}, true},
+		{"not allowed", nil, false, "no emails are sent"},
+		{"allowed", map[string]string{"smtp.allow_unencrypted_auth": "true"}, true, "the password and the emails are sent unencrypted"},
+		{"without sign-in", map[string]string{"smtp.username": "", "smtp.password": ""}, true, "the emails are sent unencrypted"},
+		{"on this machine", map[string]string{"smtp.host": " localhost "}, true, ""},
+		{"STARTTLS", map[string]string{"smtp.tls": "starttls"}, true, ""},
+		{"STARTTLS on port 25", map[string]string{"smtp.tls": "starttls", "smtp.port": "25"}, true, "587"},
+		{"incomplete", map[string]string{"smtp.from": ""}, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			values := map[string]string{"smtp.host": "smtp.example.test", "smtp.port": "587", "smtp.from": "noreply@example.test",
 				"smtp.username": "sender", "smtp.password": "invented-password", "smtp.tls": "none"}
 			maps.Copy(values, tc.values)
-			if got := NewStoreForTest(values).EmailDeliveryConfigured(); got != tc.configured {
+			s := NewStoreForTest(values)
+			if got := s.EmailDeliveryConfigured(); got != tc.configured {
 				t.Errorf("configured = %t, want %t", got, tc.configured)
+			}
+			if got := s.EmailDeliveryWarning(); (got == "") != (tc.warning == "") || !strings.Contains(got, tc.warning) {
+				t.Errorf("warning = %q, want %q", got, tc.warning)
 			}
 		})
 	}

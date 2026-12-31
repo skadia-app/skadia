@@ -412,11 +412,6 @@ func Load() (*Config, error) {
 		}
 	}
 
-	// M48: Warn when SMTP is configured without TLS.
-	if cfg.SMTPTLSMode == "none" && cfg.SMTPHost != "" {
-		slog.Warn("SMTP_TLS=none: SMTP traffic is unencrypted — credentials and emails are transmitted in plaintext")
-	}
-
 	var err error
 	cfg.Secrets, err = loadEncryptionKeys()
 	if err != nil {
