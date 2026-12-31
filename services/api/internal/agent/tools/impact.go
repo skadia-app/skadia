@@ -94,7 +94,7 @@ var toolImpacts = map[string]Impact{
 
 	// Multiple objects.
 	"bulk_tag_activities":     {Objects: ObjectsDynamic, CountObjects: countBoundActivities},
-	"batch_set_activity_gear": {Objects: ObjectsDynamic, CountObjects: countBatchSetActivityGear},
+	"batch_set_activity_gear": {Objects: ObjectsDynamic, CountObjects: countBoundActivities},
 	// Broad for a call that sets applicable_sport_predicates: the gear then
 	// becomes the default for future activities of those sports.
 	"create_gear":           {Objects: ObjectsDynamic, CountObjects: countCreateGear, BroadWhen: createGearSetsDefaults},
@@ -129,19 +129,6 @@ func countBoundActivities(args json.RawMessage) (int, error) {
 	}
 	if len(in.ActivityIDs) == 0 {
 		return 0, fmt.Errorf("count requires prepared activity_ids")
-	}
-	return countDistinctNonEmpty(in.ActivityIDs), nil
-}
-
-// countBatchSetActivityGear counts the distinct activity IDs of the prepared
-// arguments. Arguments that still carry a selection have no known count.
-func countBatchSetActivityGear(args json.RawMessage) (int, error) {
-	var in batchSetActivityGearArgs
-	if err := json.Unmarshal(args, &in); err != nil {
-		return 0, err
-	}
-	if sel := strings.TrimSpace(string(in.Selection)); sel != "" && sel != "null" && sel != "{}" {
-		return 0, fmt.Errorf("batch_set_activity_gear count requires prepared activity_ids")
 	}
 	return countDistinctNonEmpty(in.ActivityIDs), nil
 }

@@ -500,7 +500,7 @@ func TestWriteToolsRunWithListedRights(t *testing.T) {
 			// keeps the usage values of both.
 			fx.maintenanceExec(t, `INSERT INTO activity_gear_assignments(user_id,activity_id,gear_id,role_key,source,distance_m_override,moving_time_s_override)
                 VALUES ($1,$2,$3,'additional','user',20000,NULL), ($1,$2,$3,'carried','user',NULL,600)`, fx.userID, later, fx.gearID)
-			b.run("batch_set_activity_gear", q(`{"gear_id":"%s","role_key":"primary","activity_ids":["%s","%s"]}`, fx.gearID, ride, later),
+			b.runOn([]string{ride, later}, "batch_set_activity_gear", q(`{"gear_id":"%s","role_key":"primary"}`, fx.gearID),
 				`count(*)=2 AND bool_and(role_key='primary') AND sum(distance_m_override)=20000 AND sum(moving_time_s_override)=600
                     FROM activity_gear_assignments WHERE gear_id=$1`, fx.gearID)
 			rotation := `EXISTS (SELECT FROM chain_rotation_groups g JOIN chain_rotation_members m ON m.group_id=g.id WHERE g.gear_id=$1)`

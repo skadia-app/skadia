@@ -348,7 +348,7 @@ func TestSelectionReferenceBelongsToItsSession(t *testing.T) {
 		"empty":             "",
 	}
 	for name, ref := range refs {
-		for _, tool := range []string{bulkTag} {
+		for _, tool := range []string{bulkTag, bulkGear} {
 			if err := f.refused(f.change(name, tool, f.args(tool, ref))); err != errNewPreviewNeeded {
 				t.Errorf("%s, %s: %v", name, tool, err)
 			}
@@ -357,6 +357,10 @@ func TestSelectionReferenceBelongsToItsSession(t *testing.T) {
 	almost := entry(`completed_at=now()-interval '4 minutes 30 seconds'`)
 	if _, err := f.b.PrepareAction(f.ctx(t.Context()), f.confirmable("in time", bulkTag, f.args(bulkTag, almost))); err != nil {
 		t.Errorf("a reference in its last minute: %v", err)
+	}
+	// The same reference serves another change that the user asks for.
+	if _, err := f.a.PrepareAction(f.ctx(t.Context()), f.confirmable("again", bulkGear, f.args(bulkGear, almost))); err != nil {
+		t.Errorf("a second change: %v", err)
 	}
 }
 
@@ -415,7 +419,7 @@ func TestSelectionMustBeTheSameSet(t *testing.T) {
 			ids := f.many(60)
 			ref := f.ref(`{"sport_type":"cycling","sample_size":1}`)
 			f.exec(t, tc.sql, ids[59])
-			for _, tool := range []string{bulkTag} {
+			for _, tool := range []string{bulkTag, bulkGear} {
 				call := f.change(tool, tool, f.args(tool, ref))
 				if tc.same {
 					if _, err := f.b.PrepareAction(f.ctx(t.Context()), f.confirmable(tool, tool, string(call.Args))); err != nil {
@@ -435,6 +439,7 @@ func TestSelectionIsShownForConfirmation(t *testing.T) {
 	ids := f.many(7)
 	f.exec(t, `UPDATE activities SET visited_country_codes='{AT}' WHERE user_id=$1`, f.user)
 	f.exec(t, `INSERT INTO activity_tags(activity_id,tag_id) SELECT id,$2 FROM activities WHERE user_id=$1 ORDER BY started_at DESC LIMIT 2`, f.user, f.tag)
+	f.exec(t, `INSERT INTO activity_gear_assignments(user_id,activity_id,gear_id,role_key,source) SELECT user_id,id,$2,'primary','user' FROM activities WHERE user_id=$1`, f.user, f.gear)
 	today := calendar.Day(time.Now())
 	from, to := today.AddDate(0, 0, -29).Format(time.DateOnly), today.Format(time.DateOnly)
 	filtered := map[string]any{"country_codes": []any{"AT"}, "date_from": from, "date_to": to}
@@ -447,6 +452,8 @@ func TestSelectionIsShownForConfirmation(t *testing.T) {
 		want            map[string]any
 	}{
 		{bulkTag, `{"country_codes":["at"]}`, map[string]any{"criteria": filtered, "tag_name": "Sample", "mode": "add", "count": 7.0, "activity_count": 5.0, "unchanged": 2.0}},
+		{bulkGear, `{"country_codes":["at"]}`, map[string]any{"criteria": filtered, "gear_id": f.gear, "gear_name": "Bike", "role_key": "primary", "activity_count": 7.0}},
+		{bulkGear, `{"gear_id":"` + f.gear + `","all_history":true}`, map[string]any{"criteria": map[string]any{"gear_name": "Bike", "all_history": true}, "gear_id": f.gear, "gear_name": "Bike", "role_key": "primary", "activity_count": 7.0}},
 	} {
 		for _, automatic := range []bool{false, true} {
 			id := fmt.Sprintf("%s-%d-%t", tc.tool, n, automatic)
@@ -516,7 +523,7 @@ func TestSelectionIsFixedOnceReserved(t *testing.T) {
 }
 
 func TestBoundRecordingsMustAllExist(t *testing.T) {
-	for _, tool := range []string{bulkTag} {
+	for _, tool := range []string{bulkTag, bulkGear} {
 		t.Run(tool, func(t *testing.T) {
 			f := newSelectionProcesses(t)
 			ids := f.many(3)
@@ -585,16 +592,18 @@ func TestEarlierBulkCallsOnlyRepeat(t *testing.T) {
 	tagCall := `{"tag_name":" Gone ","mode":"add","selection":{"activity_ids":["` + upper + `","` + ids[1] + `","` + ids[0] + `"]}}`
 	tagEntry := `{"tag_name":"Gone","mode":"add","selection":{"activity_ids":` + idList(ids...) + `},"prepared":true,"prepared_tag_id":"` + uuid.NewString() +
 		`","prepared_activity_ids":` + idList(ids...) + `,"prepared_count":2,"prepared_criteria":{}}`
+	gearCall := fmt.Sprintf(`{"gear_id":%q,"role_key":"primary","activity_ids":%s}`, f.gear, idList(ids...))
 	for name, tc := range map[string]struct {
 		tool, entry, call string
 		status            string
 		found             bool
 	}{
-		"tag":                  {bulkTag, tagEntry, tagCall, "executed", true},
-		"tag, still open":      {bulkTag, tagEntry, tagCall, "pending", true},
-		"tag, other mode":      {bulkTag, tagEntry, strings.Replace(tagCall, `"add"`, `"remove"`, 1), "executed", false},
-		"tag, other selection": {bulkTag, tagEntry, `{"tag_name":"Gone","mode":"add","selection":{"all_history":true}}`, "executed", false},
-		"tag, other IDs first": {bulkTag, tagEntry, `{"tag_name":"Gone","mode":"add","selection":{"activity_ids":` + idList(ids[1], ids[0]) + `}}`, "executed", true},
+		"tag":                     {bulkTag, tagEntry, tagCall, "executed", true},
+		"tag, still open":         {bulkTag, tagEntry, tagCall, "pending", true},
+		"tag, other mode":         {bulkTag, tagEntry, strings.Replace(tagCall, `"add"`, `"remove"`, 1), "executed", false},
+		"tag, other selection":    {bulkTag, tagEntry, `{"tag_name":"Gone","mode":"add","selection":{"all_history":true}}`, "executed", false},
+		"tag, other IDs first":    {bulkTag, tagEntry, `{"tag_name":"Gone","mode":"add","selection":{"activity_ids":` + idList(ids[1], ids[0]) + `}}`, "executed", true},
+		"gear cannot be compared": {bulkGear, gearCall, gearCall, "executed", false},
 	} {
 		stored(name, tc.tool, tc.entry, tc.status)
 		sink := &toolsCaptureSink{}
@@ -655,7 +664,8 @@ func TestPreparedRecordingsAreNoInput(t *testing.T) {
 	f := newSelectionProcesses(t)
 	ids := f.many(2)
 	for tool, args := range map[string]string{
-		bulkTag: fmt.Sprintf(`{"tag_id":%q,"tag_name":"Sample","mode":"add","activity_ids":%s}`, f.tag, idList(ids...)),
+		bulkTag:  fmt.Sprintf(`{"tag_id":%q,"tag_name":"Sample","mode":"add","activity_ids":%s}`, f.tag, idList(ids...)),
+		bulkGear: fmt.Sprintf(`{"gear_id":%q,"role_key":"primary","activity_ids":%s,"selection_ref":"s1:1"}`, f.gear, idList(ids...)),
 	} {
 		if err := f.refused(f.change(tool, tool, args)); err == nil {
 			t.Errorf("%s took prepared arguments", tool)
@@ -676,7 +686,7 @@ func TestSelectionWithOneConnectionPerPool(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		for _, tool := range []string{bulkTag} {
+		for _, tool := range []string{bulkTag, bulkGear} {
 			f.saved(f.change(tool, tool, f.args(tool, f.ref(`{"activity_ids":`+idList(ids...)+`}`))))
 		}
 	}()

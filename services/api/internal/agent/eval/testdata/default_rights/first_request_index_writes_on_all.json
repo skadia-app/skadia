@@ -87,7 +87,7 @@
     "- get_gear_stats: Retrieve gear/equipment statistics: name, type, brand, model, total distance, total…",
     "- query_gear_maintenance: Count maintenance intervals, urgent first.",
     "- add_gear_component [write]: Add a component such as a chain, tire, cassette, brake pad, fork, or shock to an owned…",
-    "- batch_set_activity_gear [write]: Assign an owned gear item as primary gear for a prepared list of owned activities after…",
+    "- batch_set_activity_gear [write]: Set primary gear on a previewed selection.",
     "- create_chain_rotation [write]: Create a chain rotation group from existing chain component IDs on an owned gear item…",
     "- create_gear [write]: Create a new top-level gear item such as a bike, shoes, watch, or sensor after user…",
     "- record_gear_service_event [write]: Record a maintenance/service event for an owned gear component after user confirmation.",

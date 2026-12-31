@@ -73,7 +73,7 @@
     },
     "batch_set_activity_gear": {
       "area": "gear",
-      "summary": "Assign an owned gear item as primary gear for a prepared list of owned activities after…",
+      "summary": "Set primary gear on a previewed selection.",
       "write": true,
       "requires": [
         "preview_activity_selection"

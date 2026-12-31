@@ -39,6 +39,8 @@ func TestSelectionThenChangeFitsSmallContexts(t *testing.T) {
 	}{
 		{"bulk_tag_activities", "Markiere alle Radfahrten aus 2025 mit Saison-2025.", `{"sport_query":"cycling","date_from":"2025-01-01","date_to":"2025-12-31"}`,
 			`{"selection_ref":"s1:4711","tag_name":"Saison-2025","mode":"add"}`, result(42, 10, filter), 42},
+		{"batch_set_activity_gear", "Ordne allen Radfahrten aus 2025 mein Rad zu.", `{"sport_query":"cycling","date_from":"2025-01-01","date_to":"2025-12-31"}`,
+			`{"selection_ref":"s1:4711","gear_id":"11111111-1111-4111-8111-000000000001","role_key":"primary"}`, result(42, 10, filter), 42},
 	} {
 		scenario := conversationScenario{ID: tc.tool, WriteTools: "all", ToolResults: map[string]json.RawMessage{preview: tc.result}, Turns: []conversationTurn{{
 			Messages: map[string]string{},
@@ -104,7 +106,7 @@ func (s conversationScenario) resultsWith(suite conversationSuite) map[string]js
 
 // The descriptions are what a small model pays before it can do anything.
 func TestSelectionToolDescriptionsAreShort(t *testing.T) {
-	for _, tool := range []*tools.Tool{tools.PreviewActivitySelectionTool(), tools.BulkTagActivitiesTool()} {
+	for _, tool := range []*tools.Tool{tools.PreviewActivitySelectionTool(), tools.BulkTagActivitiesTool(), tools.BatchSetActivityGearTool()} {
 		if len(tool.Description) > 45 || strings.Contains(string(tool.InputSchema), "description") {
 			t.Errorf("%s: %q", tool.Name, tool.Description)
 		}

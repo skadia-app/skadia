@@ -312,101 +312,30 @@
   },
   "batch_set_activity_gear": {
     "name": "batch_set_activity_gear",
-    "description": "Assign an owned gear item as primary gear for a prepared list of owned activities after user confirmation.",
+    "description": "Set primary gear on a previewed selection.",
     "input_schema": {
-      "additionalProperties": false,
+      "type": "object",
       "properties": {
-        "activity_ids": {
-          "items": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "type": "array"
+        "selection_ref": {
+          "type": "string"
         },
         "gear_id": {
-          "format": "uuid",
-          "type": "string"
+          "type": "string",
+          "format": "uuid"
         },
         "role_key": {
+          "type": "string",
           "enum": [
             "primary"
-          ],
-          "type": "string"
-        },
-        "selection": {
-          "additionalProperties": false,
-          "properties": {
-            "activity_ids": {
-              "items": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "all_history": {
-              "type": "boolean"
-            },
-            "date_from": {
-              "format": "date",
-              "type": "string"
-            },
-            "date_to": {
-              "format": "date",
-              "type": "string"
-            },
-            "days": {
-              "minimum": 1,
-              "type": "integer"
-            },
-            "gear_id": {
-              "format": "uuid",
-              "type": "string"
-            },
-            "is_commute": {
-              "type": "boolean"
-            },
-            "is_electric": {
-              "type": "boolean"
-            },
-            "is_indoor": {
-              "type": "boolean"
-            },
-            "is_virtual": {
-              "type": "boolean"
-            },
-            "max_distance_km": {
-              "minimum": 0,
-              "type": "number"
-            },
-            "min_distance_km": {
-              "minimum": 0,
-              "type": "number"
-            },
-            "sport_query": {
-              "type": "string"
-            },
-            "sport_type": {
-              "type": "string"
-            },
-            "sub_type": {
-              "type": "string"
-            },
-            "tag_name": {
-              "type": "string"
-            },
-            "title_search": {
-              "description": "Own titles only",
-              "type": "string"
-            }
-          },
-          "type": "object"
+          ]
         }
       },
       "required": [
+        "selection_ref",
         "gear_id",
         "role_key"
       ],
-      "type": "object"
+      "additionalProperties": false
     }
   },
   "bulk_tag_activities": {

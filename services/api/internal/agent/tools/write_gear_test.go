@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -482,11 +483,11 @@ func TestUpdateGearDefaultPredicatesRejectsUnknownSport(t *testing.T) {
 
 func TestBatchSetActivityGearRequiresPreparedActivityIDs(t *testing.T) {
 	ctx := context.Background()
-	args := json.RawMessage(`{"gear_id":"` + uuid.NewString() + `","role_key":"primary","selection":{"sport_type":"cycling"}}`)
+	args := json.RawMessage(`{"gear_id":"` + uuid.NewString() + `","role_key":"primary","selection_ref":"s1:1"}`)
 
 	_, err := BatchSetActivityGearTool().ExecuteWrite(ctx, nil, uuid.NewString(), args)
-	if err == nil || !strings.Contains(err.Error(), "UNSAFE_SELECTION") {
-		t.Fatalf("ExecuteConfirmed err = %v, want UNSAFE_SELECTION", err)
+	if _, ok := errors.AsType[agent.ToolInputError](err); !ok {
+		t.Fatalf("ExecuteWrite err = %v, want the arguments of a preparation", err)
 	}
 }
 
@@ -504,7 +505,7 @@ func TestBatchSetActivityGearSetsConcreteOwnedActivities(t *testing.T) {
 	}
 	envelope := gearWriteEnvelope(t, fx, "batch_set_activity_gear")
 	sessionID := uuid.NewString()
-	args := json.RawMessage(`{"gear_id":"` + fx.gearID + `","role_key":"primary","activity_ids":["` + activityA + `","` + activityB + `"]}`)
+	args := json.RawMessage(`{"gear_id":"` + fx.gearID + `","role_key":"primary","selection_ref":"` + previewRef(t, envelope.Deps, fx.userID, sessionID, `{"activity_ids":`+idList(activityA, activityB)+`}`) + `"}`)
 
 	if _, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
 		UserID: fx.userID, SessionID: sessionID, ToolCallID: "call-batch-concrete", ToolName: "batch_set_activity_gear", Args: args,

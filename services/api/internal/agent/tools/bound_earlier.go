@@ -70,3 +70,15 @@ func earlierBulkTagRequest(raw json.RawMessage) (json.RawMessage, error) {
 	slices.Sort(in.Selection.ActivityIDs)
 	return json.Marshal(in)
 }
+
+var earlierBatchGearSchema = json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "gear_id": {"type": "string", "format": "uuid"},
+    "role_key": {"type": "string", "enum": ["primary"]},
+    "activity_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "maxItems": 5000},
+    "selection": ` + earlierSelectionSchema + `
+  },
+  "required": ["gear_id", "role_key"],
+  "additionalProperties": false
+}`)
