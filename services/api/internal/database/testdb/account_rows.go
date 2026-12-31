@@ -17,6 +17,11 @@ type AccountTable struct {
 	rows string // selects the table name and the rows of the accounts in $1
 }
 
+// rowColumns selects the columns of the table c.rel. A geometry stays the text
+// that the database prints: its form in JSON takes many times as long.
+const rowColumns = `(SELECT string_agg(format(CASE WHEN a.atttypid=to_regtype('geometry') THEN '%1$I::text AS %1$I' ELSE '%1$I' END, a.attname), ', ' ORDER BY a.attnum)
+        FROM pg_attribute a WHERE a.attrelid=to_regclass(c.rel) AND a.attnum>0 AND NOT a.attisdropped)`
+
 // AccountTables returns the tables of the register that have an account
 // column, sorted by name. only narrows them with a condition on the register
 // row c and its tool limit l; empty means all.
@@ -25,13 +30,13 @@ func AccountTables(t testing.TB, pool *pgxpool.Pool, only string) []AccountTable
 	if only == "" {
 		only = "true"
 	}
-	rows, err := pool.Query(t.Context(), `SELECT c.rel, c.col::text, coalesce(c.parent,''), coalesce(p.col::text,'')
+	rows, err := pool.Query(t.Context(), `SELECT c.rel, `+rowColumns+`, c.col::text, coalesce(c.parent,''), coalesce(p.col::text,'')
         FROM skadia_rules.class c LEFT JOIN skadia_rules.tool_limit l USING (rel) LEFT JOIN skadia_rules.class p ON p.rel=c.parent
         WHERE c.col IS NOT NULL AND (`+only+`) ORDER BY c.rel`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ Rel, Col, Parent, ParentCol string }])
+	found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ Rel, Columns, Col, Parent, ParentCol string }])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,8 +51,8 @@ func AccountTables(t testing.TB, pool *pgxpool.Pool, only string) []AccountTable
 			own = fmt.Sprintf("t.%s IN (SELECT id FROM %s WHERE %s::text = ANY($1))", col,
 				pgx.Identifier{table.Parent}.Sanitize(), pgx.Identifier{table.ParentCol}.Sanitize())
 		}
-		tables[i] = AccountTable{table.Rel, fmt.Sprintf("SELECT %s, to_jsonb(t)::text FROM %s t WHERE %s",
-			pgQuoteLiteral(table.Rel), pgx.Identifier{table.Rel}.Sanitize(), own)}
+		tables[i] = AccountTable{table.Rel, fmt.Sprintf("SELECT %s, to_jsonb(t)::text FROM (SELECT %s FROM %s) t WHERE %s",
+			pgQuoteLiteral(table.Rel), table.Columns, pgx.Identifier{table.Rel}.Sanitize(), own)}
 	}
 	return tables
 }
@@ -56,18 +61,18 @@ func AccountTables(t testing.TB, pool *pgxpool.Pool, only string) []AccountTable
 // can reach, sorted by name. AccountRows returns all of their rows.
 func SharedTables(t testing.TB, pool *pgxpool.Pool) []AccountTable {
 	t.Helper()
-	rows, err := pool.Query(t.Context(), `SELECT rel FROM skadia_rules.class WHERE kind='shared' ORDER BY rel`)
+	rows, err := pool.Query(t.Context(), `SELECT c.rel, `+rowColumns+` FROM skadia_rules.class c WHERE c.kind='shared' ORDER BY c.rel`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ Rel, Columns string }])
 	if err != nil {
 		t.Fatal(err)
 	}
 	tables := make([]AccountTable, len(found))
-	for i, rel := range found {
-		tables[i] = AccountTable{rel, fmt.Sprintf("SELECT %s, to_jsonb(t)::text FROM %s t WHERE $1::text[] IS NOT NULL",
-			pgQuoteLiteral(rel), pgx.Identifier{rel}.Sanitize())}
+	for i, table := range found {
+		tables[i] = AccountTable{table.Rel, fmt.Sprintf("SELECT %s, to_jsonb(t)::text FROM (SELECT %s FROM %s) t WHERE $1::text[] IS NOT NULL",
+			pgQuoteLiteral(table.Rel), table.Columns, pgx.Identifier{table.Rel}.Sanitize())}
 	}
 	return tables
 }

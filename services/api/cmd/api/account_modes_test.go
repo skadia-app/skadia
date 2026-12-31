@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"net"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -226,6 +228,8 @@ type modeServer struct {
 	run           *modeRun
 	base, metrics string
 	db            *pgxpool.Pool
+	mail          *modeMail
+	saved         map[string][]byte
 	tables        []testdb.AccountTable
 	tokens        map[string]string
 	cookies       map[string][]*http.Cookie
@@ -265,13 +269,8 @@ func runModePlan(t *testing.T, label, mode string, plan []modeStep, masks modeMa
 		"BOOTSTRAP_ADMIN_USER=test_first", "BOOTSTRAP_ADMIN_EMAIL=first@example.invalid", "BOOTSTRAP_ADMIN_PASSWORD="+modePassword,
 		"SKADIA_TASK_WORKER=all", "LIBRARY_SYNC_ENABLED=true", metricsAddrEnv+"="+metrics, "SKADIA_DEPLOYMENT_PROFILE=full",
 		"HOTFOLDER_PATH="+filepath.Join(root, "hotfolder"))
-	env = append(env, modeServices(t)...)
-	writeModeFiles(t, root)
-	lifetime := time.Hour
-	if deadline, ok := t.Deadline(); ok {
-		lifetime = time.Until(deadline) - 30*time.Second
-	}
-	process, base := startAPIChild(t, lifetime, exe, root, accountRestartAddress(t), env, "-test.run=^TestAccountModes$")
+	mail := &modeMail{tokens: map[string]string{}}
+	env = append(env, modeServices(t, mail)...)
 	config, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -284,12 +283,18 @@ func runModePlan(t *testing.T, label, mode string, plan []modeStep, masks modeMa
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
+	writeModeFiles(t, root, db)
+	lifetime := time.Hour
+	if deadline, ok := t.Deadline(); ok {
+		lifetime = time.Until(deadline) - 30*time.Second
+	}
+	process, base := startAPIChild(t, lifetime, exe, root, accountRestartAddress(t), env, "-test.run=^TestAccountModes$")
 	run := &modeRun{label: label, done: map[string]bool{}, ready: time.Since(began),
 		form: newModeForm(masks, modeDay)}
 	for name, value := range map[string]string{"base": base, "root": root, "day": modeDay.Format(time.DateOnly), "from": modeDay.AddDate(0, 0, -14).Format(time.DateOnly)} {
 		run.form.capture(name, value)
 	}
-	s := &modeServer{t: t, run: run, base: base, metrics: "http://" + metrics + "/metrics", db: db, tokens: map[string]string{}, printed: map[string]map[string][]string{}, cookies: map[string][]*http.Cookie{},
+	s := &modeServer{t: t, run: run, base: base, metrics: "http://" + metrics + "/metrics", db: db, mail: mail, saved: map[string][]byte{}, tokens: map[string]string{}, printed: map[string]map[string][]string{}, cookies: map[string][]*http.Cookie{},
 		client: &http.Client{Timeout: time.Minute}, clients: map[string]*http.Client{},
 		tables: slices.Concat(testdb.AccountTables(t, db, ""), testdb.SharedTables(t, db))}
 	if len(s.tables) < 150 {
@@ -339,9 +344,24 @@ func runModePlan(t *testing.T, label, mode string, plan []modeStep, masks modeMa
 		t.Fatal(err)
 	}
 	run.reports = string(reports)
-	run.raw = modeWithoutOwnRuns(t, modeCountedRequests(t, s.everyTable()))
+	run.raw = modeWithoutOwnRuns(t, modeQueueRuns(t, modeCountedRequests(t, s.everyTable())))
+	run.raw["files"] = modeFiles(t, root)
 	run.content = run.form.rows(run.raw)
 	return run
+}
+
+// modeFiles returns the paths of the files a server left behind.
+func modeFiles(t *testing.T, root string) (paths []string) {
+	t.Helper()
+	if err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() {
+			paths = append(paths, strings.TrimPrefix(path, root))
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return paths
 }
 
 // modeWitness notes the role of every statement that writes tags. It shows
@@ -422,6 +442,15 @@ func (s *modeServer) step(step modeStep) (r modeAnswer) {
 		s.load(step)
 		return r
 	}
+	if step.kind == "mail" {
+		s.idle()
+		token := s.mail.token(step.who)
+		if token == "" {
+			s.t.Fatalf("%s: no mail with a link", step.at)
+		}
+		s.run.form.capture(step.capture[0][0], token)
+		return r
+	}
 	if step.method == "" {
 		s.idle()
 		r.changed = step.table != "" && !slices.Equal(s.before[step.table], s.rows(step)[step.table])
@@ -443,7 +472,7 @@ func (s *modeServer) step(step modeStep) (r modeAnswer) {
 		r.touched = s.touched()
 	}
 	var before map[string][]string
-	if s.run.form.values[step.owner] != "" && (look || step.names || step.print) {
+	if (s.run.form.values[step.owner] != "" || step.owner == modeEveryone) && (look || step.names || step.print) {
 		before = s.rows(step)
 	}
 	if step.names {
@@ -491,6 +520,14 @@ func (s *modeServer) step(step modeStep) (r modeAnswer) {
 			s.tokens[step.who] = token
 		}
 		for _, capture := range step.capture {
+			if capture[1] == "*" {
+				_, file, _ := strings.Cut(raw, "\n") // after the line with its type
+				if json.Valid([]byte(raw)) {
+					file = raw
+				}
+				s.saved[capture[0]] = []byte(file)
+				continue
+			}
 			field, parameter, _ := strings.Cut(capture[1], "?")
 			value, _ := modeValue(doc, field).(string)
 			if number, ok := modeValue(doc, field).(float64); ok {
@@ -508,8 +545,9 @@ func (s *modeServer) step(step modeStep) (r modeAnswer) {
 	r.has, r.lacked = has(raw), step.lacks == "" || !contains(raw, step.lacks)
 	r.answer = form(raw)
 	if step.print {
-		s.before, r.rows = before, s.rows(step)
-		r.changed = !reflect.DeepEqual(before, r.rows)
+		after := s.rows(step)
+		s.before, r.changed = before, !reflect.DeepEqual(before, after)
+		r.rows = modeQueueRuns(s.t, maps.Clone(after))
 	}
 	return r
 }
@@ -538,6 +576,9 @@ func (s *modeServer) load(step modeStep) {
 func (s *modeServer) rows(step modeStep) map[string][]string {
 	s.t.Helper()
 	account := s.run.form.values[step.owner]
+	if step.owner == modeEveryone {
+		account = modeEveryone
+	}
 	if account == "" {
 		s.t.Fatalf("%s: no step before it captured the id of %s", step.at, step.owner)
 	}
@@ -550,6 +591,12 @@ func (s *modeServer) rows(step modeStep) map[string][]string {
 func (s *modeServer) read(account string) map[string][]string {
 	s.idle()
 	defer func(began time.Time) { s.run.read += time.Since(began) }(time.Now())
+	if account == modeEveryone {
+		tables := modeWithoutOwnRuns(s.t, modeCountedRequests(s.t, s.everyTable()))
+		delete(tables, "server_settings") // what the running server
+		delete(tables, "task_workers")    // tells about itself
+		return tables
+	}
 	return modeCountedRequests(s.t, testdb.AccountRows(s.t, s.db, s.tables, account))
 }
 
@@ -584,9 +631,45 @@ func modeCountedRequests(t *testing.T, tables map[string][]string) map[string][]
 	return tables
 }
 
+// modeQueueKinds are the jobs that work through a queue of the account.
+var modeQueueKinds = []string{database.JobTypeCountingRefresh, database.JobTypeRecordingGroupSports, database.JobTypeSegmentEffortZones,
+	database.JobTypeSportChanges, database.JobTypeStreamRecompute, database.JobTypeValueTransition}
+
+// modeQueueRuns takes out the completed jobs of modeQueueKinds. Whether an
+// entry of a queue finds a job that still runs or needs another one is
+// chance, so only two servers are compared without them. What is left in the
+// queue, what the jobs wrote and a job that failed stay and show.
+func modeQueueRuns(t *testing.T, tables map[string][]string) map[string][]string {
+	t.Helper()
+	tables["background_jobs"] = slices.DeleteFunc(slices.Clone(tables["background_jobs"]), func(raw string) bool { return modeQueueRun(t, raw) })
+	return tables
+}
+
+func modeQueueRun(t *testing.T, raw string) bool {
+	t.Helper()
+	var row struct {
+		Kind   string  `json:"job_type"`
+		Status string  `json:"status"`
+		Error  *string `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(raw), &row); err != nil {
+		t.Fatalf("a row of background_jobs: %v", err)
+	}
+	return slices.Contains(modeQueueKinds, row.Kind) && row.Status == "completed" && row.Error == nil
+}
+
+// form gives the ids of the jobs that modeQueueRuns takes out no number:
+// their count is chance and would move the numbers of all ids after them.
 func (s *modeServer) form(rows map[string][]string) map[string][]string {
 	defer func(began time.Time) { s.run.read += time.Since(began) }(time.Now())
-	return s.run.form.rows(rows)
+	out := s.run.form.rows(modeQueueRuns(s.t, maps.Clone(rows)))
+	for _, raw := range rows["background_jobs"] {
+		if modeQueueRun(s.t, raw) {
+			out["background_jobs"] = append(out["background_jobs"], s.run.form.row("background_jobs", raw))
+		}
+	}
+	slices.Sort(out["background_jobs"])
+	return out
 }
 
 // touched names the rows that the read steps since the last look changed.
@@ -632,12 +715,15 @@ func (s *modeServer) filled(text string) string {
 	})
 }
 
-// send returns the status and the answer. A body "@<file> [<start>]" is an
-// upload of a synthetic file, see modeUpload.
+// send returns the status and the answer. A body "@saved <name>" is an answer
+// that an earlier step kept, and another one with "@" is an upload of a
+// synthetic file, see modeUpload.
 func (s *modeServer) send(who, method, path, body string) (int, string) {
 	content, payload := "application/json", []byte(s.filled(body))
-	if strings.HasPrefix(body, "@") {
-		content, payload = modeUpload(s.t, string(payload[1:]))
+	if name, ok := strings.CutPrefix(body, "@saved "); ok {
+		payload = s.saved[name]
+	} else if strings.HasPrefix(body, "@") {
+		content, payload = modeUpload(s.t, string(payload[1:]), s.saved)
 	}
 	req, err := http.NewRequestWithContext(s.t.Context(), method, s.base+s.filled(path), bytes.NewReader(payload))
 	if err != nil {
@@ -648,7 +734,7 @@ func (s *modeServer) send(who, method, path, body string) (int, string) {
 	}
 	req.Header.Set("Origin", s.base)
 	switch who {
-	case "guest":
+	case "guest", "visitor":
 	case "link", "revoked":
 		req.Header.Set("X-Skadia-Link-Token", s.filled("$"+who+"$"))
 	case "key", "adminkey":
@@ -671,7 +757,14 @@ func (s *modeServer) send(who, method, path, body string) (int, string) {
 	}
 	defer res.Body.Close()
 	if path != "/api/v1/auth/login" { // the plan signs in with the token
-		s.cookies[who] = append(s.cookies[who], res.Cookies()...)
+		for _, cookie := range res.Cookies() {
+			s.cookies[who] = append(slices.DeleteFunc(s.cookies[who], func(old *http.Cookie) bool { return old.Name == cookie.Name }), cookie)
+		}
+	}
+	if who == "key" && res.StatusCode == http.StatusTooManyRequests {
+		// A key has sixty requests and two more with every second.
+		time.Sleep(time.Second)
+		return s.send(who, method, path, body)
 	}
 	kind := res.Header.Get("Content-Type")
 	if strings.HasPrefix(kind, "text/event-stream") && method == http.MethodGet {
@@ -704,12 +797,17 @@ func (s *modeServer) from(who string) *http.Client {
 	return s.clients[who]
 }
 
-// modeWaiting names what still waits or runs in the queues of the server.
+// modeWaiting names what still waits or runs in the queues of the server. The
+// import of an account only lists five kinds of work, which nothing runs, and
+// a rows step may leave work to a worker named synthetic.
 const modeWaiting = `SELECT coalesce(string_agg(format('%s %s', n, queue), ', '), '') FROM (
-          SELECT 'background_jobs' queue, count(*) n FROM background_jobs WHERE status IN ('pending','queued','running','importing')
+          SELECT 'background_jobs '||job_type||' '||status queue, count(*) n FROM background_jobs WHERE status IN ('pending','queued','running','importing')
+          AND NOT (status='queued' AND job_type IN ('best_efforts_recalc','data_import_enrichment','heatmap_rebuild','pmc_recalc','segment_matching'))
+          AND 'synthetic' NOT IN (coalesce(locked_by, ''), coalesce(worker_id, '')) GROUP BY job_type, status
 UNION ALL SELECT 'task_schedules', count(*) FROM task_schedules WHERE next_trigger='manual' OR rerun_requested
 UNION ALL SELECT 'activity_derived_recompute_queue', count(*) FROM activity_derived_recompute_queue
 UNION ALL SELECT 'activity_value_transitions', count(*) FROM activity_value_transitions WHERE failed_code IS NULL
+UNION ALL SELECT 'counting_changes', count(*) FROM counting_changes
 UNION ALL SELECT 'privacy_track_refreshes', count(*) FROM privacy_track_refreshes
 UNION ALL SELECT 'segment_recalculation_runs', count(*) FROM segment_recalculation_runs WHERE status IN ('queued','running')
 UNION ALL SELECT 'garmin_import_jobs', count(*) FROM garmin_import_jobs WHERE status IN ('pending','running')
@@ -804,7 +902,7 @@ func (r *modeRun) check(plan []modeStep, off bool) []string {
 			bad("a read step between the last other step and this one changed rows: %s", difference)
 		}
 		switch {
-		case step.file != "":
+		case step.file != "", step.kind == "mail":
 			continue
 		case step.method == "":
 			if !r.done[step.key] {

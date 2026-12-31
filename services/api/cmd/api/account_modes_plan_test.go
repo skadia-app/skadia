@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -32,12 +33,14 @@ import (
 //	job <who> <kind> [changes=<table>]    a job of this kind has completed
 //	task <who> <key> [changes=<table>]    a run of this task has completed
 //	rows <who> <file>                     the SQL of the file has run
+//	mail <address> <name>                 captures the token of the last mail
 //
 // who is admin, a or b (the accounts of the plan, each with its id captured
-// under this name), guest (no credentials), link (no credentials, the link
-// token named "link"), key (the limited API key of a, named "key"), service
-// (the token that the services of the installation share) or, for a job or
-// task of the installation, system. $name$ in a path, body or SQL stands for
+// under this name), guest (no credentials), visitor (a guest with another
+// address, because the sign-in is limited by address), link (no credentials,
+// the link token named "link"), key (the limited API key of a, named "key"),
+// service (the token that the services of the installation share) or, for a
+// job or task of the installation, system. $name$ in a path, body or SQL stands for
 // a value that an earlier step captured, $day$ for the day of the run and
 // $from$ for a day two weeks before it.
 //
@@ -58,12 +61,14 @@ import (
 //
 // Options: <name>=<path> captures a value from the JSON answer, and
 // <name>=<path>?<parameter> that parameter of an address in it; the target of
-// a redirect counts as its field "location". has=<text>
-// is a captured value or another value, not the name of a field, and
-// lacks=<text> must not be in the answer. An answer without JSON is searched
-// with its content type and, for a redirect, its target ahead of it. Of a
-// stream of events that a GET opens the first one counts as the answer. owner=<who> names
-// another account than the sender.
+// a redirect counts as its field "location". <name>=* keeps the whole answer
+// for the body of a later step. has=<text> is a captured value or another
+// value, not the name of a field, and lacks=<text> must not be in the answer.
+// An answer without JSON is searched with its content type and, for a
+// redirect, its target ahead of it. Of a stream of events that a GET opens
+// the first one counts as the answer.
+// owner=<who> names another account than the sender, or "everyone" for the
+// rows of all tables.
 //
 // foreign=<status>: a step that names an object is sent before as another
 // account, which gets this status and leaves the rows of the owner alone. If
@@ -72,8 +77,8 @@ import (
 // mode does not find the object of another account where the off mode refuses
 // it or answers without it. The status of a send step, such as one that puts
 // the object of another account into an own one, may have the same form.
-// foreign=same stands for an object that everyone
-// may see: the answer contains has=<text>.
+// foreign=same stands for an object that everyone may see: the answer
+// contains has=<text>.
 //
 // Every read step is repeated in the roles that its route distinguishes, see
 // modeRoles. Where a role gets something else than stated there, guest= or
@@ -117,7 +122,13 @@ var (
 	modeReference = regexp.MustCompile(`\$[a-z_]+\$`)
 	modeFieldName = regexp.MustCompile(`^"?[A-Za-z_]+"?:?$`)
 	modePeople    = []string{"admin", "a", "b"}
+	modeGuests    = []string{"guest", "visitor"}
+	// The owners whose rows a step can compare: c and d sign up themselves.
+	modeOwners = slices.Concat(modePeople, []string{"c", "d", modeEveryone})
 )
+
+// modeEveryone is the owner of the rows of every table.
+const modeEveryone = "everyone"
 
 // modeStatus is what a sender has to get in the off and in the strict mode.
 type modeStatus struct{ off, strict int }
@@ -181,7 +192,7 @@ func modeRoles(s modeStep, route, access string, special map[string]string) ([]m
 		roles = append(roles, modeRole{who, status, shown})
 	}
 	switch {
-	case s.who == "guest", open && s.changes:
+	case slices.Contains(modeGuests, s.who), open && s.changes:
 	case open:
 		add("guest", refused, access == "none" || s.shared)
 	default:
@@ -280,6 +291,8 @@ func parseModePlan(file, text string, routes modeRoutes) ([]modeStep, []string) 
 			case s.table != "" && !s.byHand() && (!last.print || s.who != "system" && s.who != last.owner):
 				bad("changes=<table> needs the write step of the same account right ahead of it")
 			}
+		case s.kind == "mail" && len(f) == 3:
+			s.who, s.capture = f[1], [][2]string{{f[2]}}
 		case s.kind == "rows" && len(f) == 3:
 			s.who, s.owner, s.file = f[1], f[1], modeDir+"/"+f[2]
 		case slices.Contains([]string{"write", "read", "send"}, s.kind) && len(f) >= 5:
@@ -311,7 +324,7 @@ func parseModePlan(file, text string, routes modeRoutes) ([]modeStep, []string) 
 			}
 			route, ok := routes.find(s.method, s.path)
 			_, s.route, _ = strings.Cut(route, " ")
-			s.names = s.who != "guest" && modeReference.MatchString(strings.NewReplacer("$day$", "", "$from$", "").Replace(s.path+s.body))
+			s.names = !slices.Contains(modeGuests, s.who) && modeReference.MatchString(strings.NewReplacer("$day$", "", "$from$", "").Replace(s.path+s.body))
 			s.changes = s.kind == "write"
 			s.print = s.changes || s.kind == "read" && s.method != "GET" || s.kind == "send" && s.owner != ""
 			s.counts = s.kind != "send" && (s.status/100 == 2 || s.kind == "read" && s.status/100 == 3)
@@ -333,7 +346,7 @@ func parseModePlan(file, text string, routes modeRoutes) ([]modeStep, []string) 
 				bad("a read step with %s says in the comment above why it changes nothing", s.method)
 			case s.names != (s.foreign.off != 0):
 				bad("foreign=<status> belongs to exactly the steps that name an object")
-			case (s.print || s.names) && !slices.Contains(modePeople, s.owner):
+			case (s.print || s.names) && !slices.Contains(modeOwners, s.owner):
 				bad("%s has no rows to compare; name the account with owner=", s.owner)
 			}
 			if s.counts {
@@ -714,13 +727,29 @@ func (f *modeForm) captured(text string) string {
 	return f.replacer.Replace(text)
 }
 
+// named replaces the ids in a text. It runs for every row after every step,
+// so it only looks closer where the first dash of an id may be.
 func (f *modeForm) named(text string, missing func(id string) string) string {
-	return modeID.ReplaceAllStringFunc(text, func(id string) string {
-		if name, ok := f.names[id]; ok {
-			return name
+	var out strings.Builder
+	done := 0
+	for i := 8; i+28 <= len(text); i++ {
+		if text[i] != '-' || text[i+5] != '-' || !modeID.MatchString(text[i-8:i+28]) {
+			continue
 		}
-		return missing(id)
-	})
+		id := text[i-8 : i+28]
+		name, ok := f.names[id]
+		if !ok {
+			name = missing(id)
+		}
+		out.WriteString(text[done : i-8])
+		out.WriteString(name)
+		done = i + 28
+		i = done + 7
+	}
+	if done == 0 {
+		return text
+	}
+	return out.String() + text[done:]
 }
 
 func (f *modeForm) name(id string) string {
@@ -758,7 +787,7 @@ func (f *modeForm) rows(tables map[string][]string) map[string][]string {
 			waiting[i].shape = f.named(waiting[i].text, func(string) string { return "<id>" })
 		}
 		slices.SortFunc(waiting, func(a, b row) int {
-			return strings.Compare(a.table+"\x00"+a.shape+"\x00"+a.text, b.table+"\x00"+b.shape+"\x00"+b.text)
+			return cmp.Or(strings.Compare(a.table, b.table), strings.Compare(a.shape, b.shape), strings.Compare(a.text, b.text))
 		})
 		alike := func(i, j int) bool {
 			return j >= 0 && j < len(waiting) && waiting[j].table == waiting[i].table && waiting[j].shape == waiting[i].shape
@@ -822,7 +851,10 @@ func TestAccountModesPlan(t *testing.T) {
 		}
 		t.Errorf("%s: no problem names %q in %q", what, parts, problems)
 	}
-	step := slices.IndexFunc(plan, func(s modeStep) bool { return s.kind == "read" && s.method == "GET" })
+	step := slices.IndexFunc(plan, func(s modeStep) bool {
+		same := func(other modeStep) bool { return other.at != s.at && other.key == s.key }
+		return s.kind == "read" && s.method == "GET" && !slices.ContainsFunc(plan, same)
+	})
 	method, path, _ := strings.Cut(strings.TrimPrefix(plan[step].key, "route "), " ")
 	named("a route without a step", modeCoverage(slices.Delete(slices.Clone(plan), step, step+1), rest, known),
 		plan[step].key, known[plan[step].key], modeDir, "read a "+method+" "+path+" 200 has=", modeFastCheck)
@@ -1029,6 +1061,23 @@ func TestAccountModeOwnRuns(t *testing.T) {
 		row("system", "start", "completed", ""), row("system", "schedule", "completed", ""), row("system", "start", "failed", "shutdown")}, shown...)})
 	if !slices.Equal(got["background_jobs"], shown) {
 		t.Errorf("the comparison keeps %q, want %q", got["background_jobs"], shown)
+	}
+}
+
+// TestAccountModeQueueRuns checks that another run of a queue shows between
+// two looks at one server, but moves no number of an id.
+func TestAccountModeQueueRuns(t *testing.T) {
+	const run, track = "00000001-0000-4000-8000-000000000001", "00000002-0000-4000-8000-000000000002"
+	form := func(jobs ...string) map[string][]string {
+		s := modeServer{t: t, run: &modeRun{form: newModeForm(modeMasks{}, time.Now())}}
+		return s.form(map[string][]string{"background_jobs": jobs, "tracks": {`{"id":"` + track + `"}`}})
+	}
+	none, one := form(), form(fmt.Sprintf(`{"error":null,"id":%q,"job_type":%q,"status":"completed"}`, run, modeQueueKinds[0]))
+	if reflect.DeepEqual(none, one) {
+		t.Error("another run of a queue goes unnoticed")
+	}
+	if !slices.Equal(none["tracks"], one["tracks"]) {
+		t.Errorf("another run of a queue turns %q into %q", none["tracks"], one["tracks"])
 	}
 }
 
