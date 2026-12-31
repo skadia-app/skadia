@@ -163,7 +163,8 @@ func reportPipelineFailure(reporter ProgressReporter, code string, params map[st
 //  1. Download or reuse the source PBF, then preprocess it.
 //  2. Mark the region as importing and import into a staging schema.
 //  3. Atomically replace region data and import metadata, retrying after repair.
-//  4. Analyze tables, validate geometries and refresh the boundary index.
+//  4. Analyze tables, validate geometries, refresh the boundary index and
+//     free the space of replaced rows.
 //  5. Release staging, temporary files and the advisory lock on return.
 func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config PipelineConfig,
 	reporter ProgressReporter) bool {

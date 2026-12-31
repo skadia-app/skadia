@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -744,5 +745,104 @@ func TestUpdateRepairsDamagedPage(t *testing.T) {
 	compareContent(t, f.content(t), want)
 	if got := f.places(t, "sample")["osm_forests"]; !slices.Equal(got, before) {
 		t.Error("the attempt after the repair did not compare")
+	}
+}
+
+// Space freed after an update is used by the next one. A lock or a reader
+// that keeps the old rows only delays that.
+func TestUpdateFreesSpace(t *testing.T) {
+	f := newUpdateFixture(t)
+	ctx := t.Context()
+	f.exec(t, "CREATE EXTENSION IF NOT EXISTS pgstattuple")
+	dead := func(table string) (tuples, size int64) {
+		t.Helper()
+		if err := f.Pool.QueryRow(ctx, "SELECT dead_tuple_count, table_len FROM pgstattuple($1::text::regclass)", table).Scan(&tuples, &size); err != nil {
+			t.Fatal(err)
+		}
+		return tuples, size
+	}
+	update := func() {
+		t.Helper()
+		if _, err := updateRegion(ctx, f.publisher, "sample", "staging_sample", "", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, table := range fileTables() {
+		f.fill(t, table, 1, 300)
+	}
+	update()
+	f.finalizeRegionImport(ctx, "sample", nopProgress{})
+
+	reader, err := f.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Rollback(context.Background())
+	if _, err := reader.Exec(ctx, "SELECT FROM osm_lifts"); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, "UPDATE staging_sample.osm_pois SET name='new'; UPDATE staging_sample.osm_forests SET name='new'")
+	update()
+	f.finalizeRegionImport(ctx, "sample", nopProgress{})
+	if n, _ := dead("osm_pois"); n != 300 {
+		t.Fatalf("%d old rows, want 300 while a reader needs them", n)
+	}
+	if err := reader.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	locker, err := f.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer locker.Rollback(context.Background())
+	if _, err := locker.Exec(ctx, "LOCK osm_pois IN SHARE UPDATE EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	f.vacuumTables(ctx)
+	if n, _ := dead("osm_pois"); n != 300 {
+		t.Errorf("%d old rows in the locked table, want 300", n)
+	}
+	if n, _ := dead("osm_forests"); n != 0 {
+		t.Errorf("%d old rows after the locked table was skipped", n)
+	}
+	if err := locker.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	conns := f.Pool.AcquireAllIdle(ctx)
+	for _, conn := range conns {
+		var changed int
+		if err := conn.QueryRow(ctx, "SELECT count(*) FROM pg_settings WHERE name IN ('lock_timeout','statement_timeout') AND setting <> reset_val").Scan(&changed); err != nil || changed != 0 {
+			t.Errorf("%d timeouts left changed on a pooled connection: %v", changed, err)
+		}
+		conn.Release()
+	}
+
+	// An update without a change frees the rest.
+	vacuums := "SELECT relname || ' ' || vacuum_count FROM pg_stat_user_tables WHERE relname=ANY($1) AND schemaname='public' ORDER BY 1"
+	before := f.texts(t, vacuums, importNames(""))
+	update()
+	f.finalizeRegionImport(ctx, "sample", nopProgress{})
+	if n, _ := dead("osm_pois"); n != 0 {
+		t.Errorf("%d old rows after an update without a change", n)
+	}
+	for i, after := range f.texts(t, vacuums, importNames("")) {
+		if after == before[i] {
+			t.Errorf("no space freed in %s", after)
+		}
+	}
+
+	// Later updates use the space of earlier ones.
+	var first int64
+	for i := range 5 {
+		f.exec(t, "UPDATE staging_sample.osm_pois SET name='version "+strconv.Itoa(i)+"'")
+		update()
+		f.finalizeRegionImport(ctx, "sample", nopProgress{})
+		switch _, size := dead("osm_pois"); {
+		case i == 0:
+			first = size
+		case size != first:
+			t.Errorf("update %d: table grew from %d to %d bytes", i, first, size)
+		}
 	}
 }
