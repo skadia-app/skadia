@@ -1,12 +1,19 @@
 -- Use the full path for the conservative control envelopes. A timed
 -- chord can cross a circle even when the detailed path bends around it.
 -- The shared visibility query still checks all legs of candidate parents.
-WITH candidates AS MATERIALIZED (
+WITH filtered AS MATERIALIZED (
     SELECT DISTINCT h.activity_id
     FROM public.skadia_filtered_map_lines($2) h
-    JOIN activity_tracks t ON t.activity_id = h.activity_id
     WHERE h.user_id = $1 AND h.user_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid
-        {{near}}
+), candidates AS MATERIALIZED (
+    -- In a plain join a low estimate lets the planner repeat the spatial
+    -- search for every saved line. OFFSET 0 keeps the lookup by recording
+    -- separate, so the controls are only tested on the track it returns.
+    SELECT f.activity_id
+    FROM filtered f CROSS JOIN LATERAL (
+        SELECT track_full FROM activity_tracks WHERE activity_id = f.activity_id OFFSET 0
+    ) t
+    WHERE true{{near}}
 ),
 {{allowed}}
 SELECT v.outing_id::text, d.id::text, a.id::text, d.started_at,
