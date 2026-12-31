@@ -128,6 +128,68 @@ func (db *DB) MoveImportedPhotoToLeg(ctx context.Context, userID, photoID, legID
 	return tag.RowsAffected() > 0, nil
 }
 
+// returnActivityPhotosTx hands the photos of activities that are about to be
+// deleted to the recordings that remain of them: the legs of a multisport
+// activity or the sources of a merged one. A photo goes back to the recording
+// it came from. One added to the whole goes to the recording closest to the
+// time it was taken. Among equally close ones the primary of their group comes
+// first, then the earliest. Photos stay with the deleted activity, and are
+// deleted with it, when nothing remains or their recording goes too.
+//
+// A recording that is still merged into another result is not shown itself, so
+// that result gets the photo and remembers where it came from.
+//
+// restoredSourceIDs are the sources of deletedIDs[0] whose links have already
+// been removed.
+func returnActivityPhotosTx(ctx context.Context, tx pgx.Tx, userID string, deletedIDs, restoredSourceIDs []string) error {
+	if len(deletedIDs) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `WITH RECURSIVE link AS (
+			SELECT parent_id AS whole_id, id FROM activities WHERE user_id = $1 AND parent_id = ANY($2::uuid[])
+			UNION SELECT merged_id, source_id FROM activity_fusion_memberships WHERE user_id = $1 AND merged_id = ANY($2::uuid[])
+			UNION SELECT ($2::uuid[])[1], unnest($3::uuid[])
+		), part AS (
+			SELECT whole_id, id FROM link
+			UNION SELECT part.whole_id, link.id FROM part JOIN link ON link.whole_id = part.id
+		), shown AS (
+			SELECT recording.id AS part_id, recording.id FROM (
+				SELECT id FROM part
+				UNION SELECT source_activity_id FROM activity_photos WHERE user_id = $1 AND activity_id = ANY($2::uuid[])
+			) recording WHERE recording.id <> ALL($2::uuid[])
+			UNION SELECT shown.part_id, m.merged_id FROM shown JOIN activity_fusion_memberships m ON m.source_id = shown.id
+			WHERE m.user_id = $1 AND m.merged_id <> ALL($2::uuid[])
+		), holder AS (
+			SELECT shown.part_id, a.id, a.started_at, a.is_group_secondary,
+				COALESCE(a.ended_at, a.started_at + make_interval(secs => COALESCE(a.elapsed_time_s, 0))) AS ended_at
+			FROM shown JOIN activities a ON a.id = shown.id
+			WHERE a.user_id = $1 AND NOT EXISTS (SELECT FROM activity_fusion_memberships m
+				WHERE m.user_id = $1 AND m.source_id = a.id AND m.merged_id <> ALL($2::uuid[]))
+			FOR KEY SHARE OF a
+		), lead AS (
+			SELECT part.whole_id, fn_recording_group_pick_primary(array_agg(DISTINCT holder.id)) AS id
+			FROM part JOIN holder ON holder.part_id = part.id
+			JOIN recording_group_members member ON member.activity_id = holder.id
+			GROUP BY part.whole_id
+		), target AS (
+			SELECT DISTINCT ON (p.id) p.id AS photo_id, h.id AS activity_id
+			FROM activity_photos p
+			LEFT JOIN part ON part.whole_id = p.activity_id AND p.source_activity_id IS NULL
+			JOIN holder h ON h.part_id = COALESCE(p.source_activity_id, part.id)
+			LEFT JOIN lead ON lead.whole_id = p.activity_id
+			WHERE p.user_id = $1 AND p.activity_id = ANY($2::uuid[])
+			ORDER BY p.id, GREATEST(h.started_at - p.taken_at, p.taken_at - h.ended_at, interval '0'),
+				h.is_group_secondary, (h.id = lead.id) IS TRUE DESC, h.started_at, h.id
+		)
+		UPDATE activity_photos p
+		SET activity_id = target.activity_id, source_activity_id = NULLIF(p.source_activity_id, target.activity_id)
+		FROM target WHERE p.id = target.photo_id`,
+		userID, deletedIDs, restoredSourceIDs); err != nil {
+		return fmt.Errorf("return photos to the remaining recordings: %w", err)
+	}
+	return nil
+}
+
 func (db *DB) DeleteActivityPhoto(ctx context.Context, id, userID string) (fileID string, err error) {
 	err = db.Pool.QueryRow(ctx,
 		`DELETE FROM activity_photos WHERE id = $1 AND user_id = $2

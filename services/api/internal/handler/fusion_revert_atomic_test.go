@@ -123,15 +123,15 @@ func (f revertFixture) assertReverted(t *testing.T) {
 		(SELECT count(*) FROM activities WHERE id IN ($3, $4) AND parent_id IS NULL),
 		(SELECT count(*) FROM activity_fusion_memberships WHERE merged_id = $1),
 		(SELECT count(*) FROM activity_streams WHERE activity_id = $1),
-		(SELECT count(*) FROM activity_photos WHERE user_id = $2 AND activity_id = $3 AND source_activity_id IS NULL)`,
+		(SELECT count(*) FROM activity_photos WHERE user_id = $2 AND activity_id IN ($3, $4) AND source_activity_id IS NULL)`,
 		f.result, f.user, f.source, f.other).Scan(&activities, &visible, &memberships, &samples, &photos); err != nil {
 		t.Fatal(err)
 	}
-	if activities != 2 || visible != 2 || memberships != 0 || samples != 0 || photos != 1 {
-		t.Errorf("activities = %d, visible sources = %d, memberships = %d, samples = %d, source photos = %d; want 2, 2, 0, 0, 1",
+	if activities != 2 || visible != 2 || memberships != 0 || samples != 0 || photos != 2 {
+		t.Errorf("activities = %d, visible sources = %d, memberships = %d, samples = %d, source photos = %d; want 2, 2, 0, 0, 2",
 			activities, visible, memberships, samples, photos)
 	}
-	for id, want := range map[string]bool{f.resultFile: false, f.directPhotoFile: false, f.sourceFile: true, f.sourcePhotoFile: true} {
+	for id, want := range map[string]bool{f.resultFile: false, f.directPhotoFile: true, f.sourceFile: true, f.sourcePhotoFile: true} {
 		if got := f.fileExists(t, id); got != want {
 			t.Errorf("file %s exists = %t, want %t", id, got, want)
 		}

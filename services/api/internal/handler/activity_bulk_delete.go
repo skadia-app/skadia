@@ -166,7 +166,12 @@ func (h *Handler) cleanupBulkActivityFiles(ctx context.Context, userID string, f
 	cleanupFS, _ := h.ShadowFS.(interface {
 		DeleteWithCleanup(context.Context, string, string) (bool, error)
 	})
-	remaining := slices.Clone(fileIDs)
+	// A deletion can hand photos to a recording that remains.
+	remaining, err := database.FilesWithoutPhoto(ctx, h.DB.Pool, userID, fileIDs)
+	if err != nil {
+		slog.Warn("bulk delete activities: file cleanup discovery failed", "error", err)
+		return true
+	}
 	pending := false
 	for len(remaining) > 0 {
 		unreferenced, err := database.UnreferencedFileIDs(ctx, h.DB.Pool, userID, remaining)
