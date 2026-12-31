@@ -65,6 +65,7 @@ func exportFiles(src ExportSource, pattern string) ([]string, error) {
 
 func (s *StepsImporter) Detect(src ExportSource) (bool, int, error) {
 	available, total := false, 0
+	var unreadable error
 	for _, pattern := range []string{
 		udsGlob, sleepGlob, wellnessGlob, weightGlob, pressureGlob,
 		readinessGlob, loadGlob, ageGlob,
@@ -76,12 +77,14 @@ func (s *StepsImporter) Detect(src ExportSource) (bool, int, error) {
 		for _, file := range files {
 			available = true
 			var records []json.RawMessage
-			if src.ReadJSON(file, &records) == nil {
-				total += len(records)
+			if err := src.ReadJSON(file, &records); err != nil {
+				unreadable = cmp.Or(unreadable, err)
+				continue
 			}
+			total += len(records)
 		}
 	}
-	return available, total, nil
+	return available, total, unreadable
 }
 
 // parseBodyBattery extracts min/max values from Garmin's bodyBattery JSON field.

@@ -47,11 +47,11 @@ func (a *ActivitiesImporter) Detect(src ExportSource) (bool, int, error) {
 		return false, 0, err
 	}
 	count := 0
-	unreadable := false
+	var unreadable error
 	for _, z := range zips {
 		zr, err := OpenExportZIP(src, z)
 		if err != nil {
-			unreadable = true
+			unreadable = cmp.Or(unreadable, err)
 			continue
 		}
 		for index := range zr.File {
@@ -61,7 +61,7 @@ func (a *ActivitiesImporter) Detect(src ExportSource) (bool, int, error) {
 		}
 		zr.Close()
 	}
-	return count > 0 || unreadable, count, nil
+	return count > 0 || unreadable != nil, count, unreadable
 }
 
 // activityCandidate applies the same cached FIT probe to scan and import.

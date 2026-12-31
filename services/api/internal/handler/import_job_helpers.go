@@ -39,6 +39,9 @@ type categoryStats struct {
 	Found    int `json:"found"`
 	Existing int `json:"existing"`
 	New      int `json:"new"`
+	// Unreadable says that a part of the category cannot be read, so the
+	// counts may be too low.
+	Unreadable bool `json:"unreadable,omitempty"`
 	// Kinds splits the found items if the module imports several kinds.
 	Kinds []importutil.KindCount `json:"kinds,omitempty"`
 }
@@ -141,7 +144,7 @@ func buildScanResult(
 		if !m.Available {
 			continue
 		}
-		stats := categoryStats{Found: m.ItemCount, Kinds: m.Kinds}
+		stats := categoryStats{Found: m.ItemCount, Kinds: m.Kinds, Unreadable: m.Unreadable}
 		existing, err := existingFn(ctx, m.Name)
 		if err != nil {
 			slog.Warn(logPrefix+": existence check failed", "module", importdiag.Module(m.Name), "reason", importdiag.LogReason(err))
@@ -306,17 +309,6 @@ func newImportParams[S any](ctx context.Context, h *Handler, cb importJobCallbac
 		OnProgress:       onProgress,
 		OnModuleComplete: onModuleComplete,
 	}
-}
-
-// availableModules returns the names of the modules an export has items for.
-func availableModules(modules []importutil.DetectedModule) []string {
-	names := make([]string, 0, len(modules))
-	for _, m := range modules {
-		if m.Available {
-			names = append(names, m.Name)
-		}
-	}
-	return names
 }
 
 func writeImportSourceProblem(w http.ResponseWriter, path string, err error) {

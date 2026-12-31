@@ -296,8 +296,8 @@ func TestGarminImportersOmitPersonalDataAndAlignProgressTotals(t *testing.T) {
 
 	// Courses: Detect counts 2 valid courses across files; Import must emit 1/2 then 2/2.
 	avail, detectedCourses, err := (&CoursesImporter{}).Detect(src)
-	if err != nil || !avail || detectedCourses != 2 {
-		t.Fatalf("CoursesImporter.Detect = (%v, %d, %v), want (true, 2, nil)", avail, detectedCourses, err)
+	if err == nil || !avail || detectedCourses != 2 {
+		t.Fatalf("CoursesImporter.Detect = (%v, %d, %v), want (true, 2, an unreadable file)", avail, detectedCourses, err)
 	}
 	var courseProgress []string
 	courseRes, err := (&CoursesImporter{}).Import(ctx, ImportParams{

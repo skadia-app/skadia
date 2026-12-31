@@ -2,6 +2,7 @@ package garmin
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -129,8 +130,12 @@ func (i *CoursesImporter) Detect(src ExportSource) (bool, int, error) {
 	if len(files) == 0 {
 		return false, 0, nil
 	}
-	total, _ := countCourses(context.Background(), src, files)
-	return true, total, nil
+	total, checked := countCourses(context.Background(), src, files)
+	var unreadable error
+	for _, file := range checked {
+		unreadable = cmp.Or(unreadable, file.err)
+	}
+	return true, total, unreadable
 }
 
 type courseFile struct {

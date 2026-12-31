@@ -65,15 +65,17 @@ type garminGearDefaults struct {
 func (g *GearImporter) Detect(src ExportSource) (bool, int, error) {
 	files, err := exportFiles(src, gearGlob)
 	if err != nil || len(files) == 0 {
-		return false, 0, nil
+		return false, 0, err
 	}
 	available := false
 	total := 0
+	var unreadable error
 	for _, f := range files {
 		var wrapper []garminGearFile
 		if err := src.ReadJSON(f, &wrapper); err != nil {
 			// Keep the module selectable so Import can report the failed file.
 			available = true
+			unreadable = cmp.Or(unreadable, err)
 			continue
 		}
 		if len(wrapper) == 0 {
@@ -84,7 +86,7 @@ func (g *GearImporter) Detect(src ExportSource) (bool, int, error) {
 			total += len(section.GearDTOS)
 		}
 	}
-	return available, total, nil
+	return available, total, unreadable
 }
 
 func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*ImportResult, error) {
@@ -95,7 +97,7 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 	files, err := exportFiles(params.Source, gearGlob)
 	if err != nil || len(files) == 0 {
 		slog.Warn("garmin gear: no gear file found")
-		return result, nil
+		return result, err
 	}
 
 	type gearImportItem struct {

@@ -2,6 +2,7 @@ package garmin
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -51,5 +52,37 @@ func TestExportWithoutItsTopFolder(t *testing.T) {
 	}
 	if count, err := CountExistingActivityFiles(ctx, db, userID, src); err != nil || count != 1 {
 		t.Fatalf("existing files = %d, %v, want 1", count, err)
+	}
+}
+
+// Every part that cannot be read says so instead of looking absent or empty.
+func TestDetectionReportsUnreadableParts(t *testing.T) {
+	detectors := map[string]struct {
+		imp  DataImporter
+		file string
+	}{
+		"activities": {&ActivitiesImporter{}, "DI-Connect-Uploaded-Files/UploadedFiles_0-_Part1.zip"},
+		"monitoring": {&MonitoringFITImporter{}, "DI-Connect-Uploaded-Files/UploadedFiles_0-_Part1.zip"},
+		"gear":       {&GearImporter{}, "DI-Connect-Fitness/sample_gear.json"},
+		"health":     {&StepsImporter{}, "DI-Connect-Aggregator/UDSFile_1.json"},
+		"courses":    {&CoursesImporter{}, "DI-Connect-Routing/sample_courses_1.json"},
+	}
+	for name, tt := range detectors {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "DI_CONNECT", filepath.FromSlash(tt.file))
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("{"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := tt.imp.Detect(NewDirSource(dir)); err == nil {
+				t.Error("an unreadable file is not reported")
+			}
+			if _, _, err := tt.imp.Detect(NewDirSource(filepath.Join(dir, "gone"))); err == nil {
+				t.Error("an unreadable export is not reported")
+			}
+		})
 	}
 }

@@ -18,6 +18,8 @@ export interface CategoryStats {
   new: number
   /** Splits the found items if the category holds several kinds. */
   kinds?: { kind: string; found: number }[]
+  /** A part of the category could not be read, so the counts may be too low. */
+  unreadable?: boolean
 }
 
 export interface ScanResult {
