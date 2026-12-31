@@ -87,6 +87,10 @@ class TestMap {
   getSource = (id: string) => this.sources.get(id)
   getLayer = (id: string) => this.layers.get(id)
   getStyle = () => ({ layers: [...this.layers.values()] })
+  setPaintProperty = (id: string, name: string, value: unknown) => {
+    const layer = this.layers.get(id)!
+    this.layers.set(id, { ...layer, paint: { ...layer.paint, [name]: value } } as LayerSpecification)
+  }
   getCanvas = () => this.canvas
   getCanvasContainer = () => this.canvas
   hasImage = () => false
@@ -1202,6 +1206,36 @@ describe('Drawing a segment', () => {
     drawPoints(map, [12, 47], [12.01, 47])
     changeStyle()
     expect(order()).toEqual(heatmapFirst)
+  })
+
+  it('offers the heatmap color while the heatmap is on, and keeps it for all maps', async () => {
+    onTestFinished(() => localStorage.removeItem('skadia-sport-colors'))
+    localStorage.setItem('skadia-sport-colors', JSON.stringify({ mode: 'per-type', heatmapColor: '#123456' }))
+    const onClose = vi.fn()
+    const { map, queryClient } = openWithDeferredStyle('draw', { onClose })
+    queryClient.setQueryData(['heatmap-settings'], { teleport_filter_map: false })
+    const swatch = () => screen.queryByRole('button', { name: /Heatmap-Farbe/ })
+    const linePaint = () => map.getLayer('heatmap-base')?.paint
+    expect(swatch()).toBeNull()
+
+    fireEvent.click(button('Heatmap'))
+    expect(swatch()).toHaveAccessibleName('Heatmap-Farbe: #123456')
+    expect(linePaint()).toHaveProperty('line-color', '#123456')
+
+    fireEvent.click(swatch()!)
+    fireEvent.change(screen.getByPlaceholderText('#RRGGBB'), { target: { value: '#00AA88' } })
+    expect(linePaint()).toHaveProperty('line-color', '#00AA88')
+    expect(JSON.parse(localStorage.getItem('skadia-sport-colors')!)).toEqual({
+      mode: 'per-type',
+      heatmapColor: '#00AA88',
+    })
+
+    fireEvent.keyDown(screen.getByPlaceholderText('#RRGGBB'), { key: 'Escape' })
+    expect(screen.queryByPlaceholderText('#RRGGBB')).toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.click(button('Heatmap'))
+    expect(swatch()).toBeNull()
   })
 
   it('neither zooms nor ends with a double tap while drawing', () => {

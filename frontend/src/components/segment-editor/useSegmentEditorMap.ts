@@ -5,6 +5,7 @@ import { apiClient } from '@/api/client'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { applyMapStyle } from '@/lib/applyMapStyle'
 import { loadDefaultBaseStyle } from '@/lib/mapDefaults'
+import { useHeatmapColor } from '@/hooks/useHeatmapColor'
 import { useHeatmapOverlay } from '@/hooks/useHeatmapTiles'
 import { DRAG_TOLERANCE_PX } from '@/lib/mapPointDrag'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
@@ -121,6 +122,7 @@ export function useSegmentEditorMap({ mode, trackPoints }: SegmentEditorMapOptio
   const hasStyle = resolvedStyle !== null
   const appliedStyleKeyRef = useRef<string | null>(null)
   const [heatmapOn, setHeatmapOn] = useState(false)
+  const [heatmapColor, changeHeatmapColor] = useHeatmapColor()
 
   // ── styleVersion: bumped by persistent style.load handler (A4) ───────────
   // Downstream effects that add custom layers depend on this so they re-run
@@ -247,7 +249,14 @@ export function useSegmentEditorMap({ mode, trackPoints }: SegmentEditorMapOptio
     if ((mode === 'track' || mode === 'lap') && trackPoints.length >= 2) showActivityTrack(map, trackPoints)
   }, [mode, trackPoints, styleVersion])
 
-  useHeatmapOverlay({ mapRef, styleVersion, userId: currentUserId, enabled: heatmapOn, before: OVERLAY_LAYERS })
+  useHeatmapOverlay({
+    mapRef,
+    styleVersion,
+    userId: currentUserId,
+    enabled: heatmapOn,
+    before: OVERLAY_LAYERS,
+    color: heatmapColor,
+  })
 
   return {
     mapContainerRef,
@@ -260,6 +269,8 @@ export function useSegmentEditorMap({ mode, trackPoints }: SegmentEditorMapOptio
     supportedBase,
     heatmapOn,
     setHeatmapOn,
+    heatmapColor,
+    changeHeatmapColor,
   }
 }
 

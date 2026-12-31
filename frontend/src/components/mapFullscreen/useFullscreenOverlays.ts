@@ -6,8 +6,8 @@ import { useActivityPhotoMarkers, usePositionedActivityPhotos } from '../activit
 import type { GeoTag } from '@/api/types'
 import type { UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
 import type { UnitFormatOptions } from '@/lib/units'
+import { useHeatmapColor } from '@/hooks/useHeatmapColor'
 import { useHeatmapOverlay } from '@/hooks/useHeatmapTiles'
-import { loadHeatmapColor, saveHeatmapColor } from '@/lib/mapHeatmap'
 import { normaliseSummitProperties, TRACK_SUMMIT_ICON_IMAGE_EXPRESSION } from '@/lib/summitMarkers'
 import {
   applySummitLabelStyle,
@@ -41,7 +41,7 @@ export function useFullscreenOverlays({
   const [showPhotos, setShowPhotos] = useState(true)
   const [showSummits, setShowSummits] = useState(true)
   const [showHeatmap, setShowHeatmap] = useState(false)
-  const [heatmapColor, setHeatmapColor] = useState<string>(loadHeatmapColor)
+  const [heatmapColor, handleHeatmapColorChange] = useHeatmapColor()
 
   const { data: meData } = useQuery({
     queryKey: ['me'],
@@ -63,12 +63,6 @@ export function useFullscreenOverlays({
   )
 
   useHeatmapOverlay({ mapRef, styleVersion, userId, enabled: showHeatmap, before: 'track-line', color: heatmapColor })
-
-  // ── Heatmap color save handler ────────────────────────────────────────────
-  const handleHeatmapColorChange = (hex: string) => {
-    setHeatmapColor(hex)
-    saveHeatmapColor(hex)
-  }
 
   useActivityPhotoMarkers({
     mapRef,

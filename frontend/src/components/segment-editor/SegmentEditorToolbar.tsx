@@ -1,31 +1,35 @@
 import { useTranslation } from 'react-i18next'
 import { X } from 'lucide-react'
-import type { MapLayer } from '@/api/mapLayers'
+import ColorPicker from '@/components/ColorPicker'
 import { MapLayerRow } from '@/components/MapLayerGroups'
 import { MapLayerLabel } from '@/components/MapLayerLabel'
 import { cn } from '@/lib/utils'
 import type { SegmentEditorModalProps } from '../SegmentEditorModal'
+import type { useSegmentEditorMap } from './useSegmentEditorMap'
 
 interface SegmentEditorToolbarProps {
   mode: SegmentEditorModalProps['mode'] | 'course'
-  supportedBase: MapLayer[]
-  mapStyle: string
-  onSelectStyle: (key: string) => void
-  heatmapOn: boolean
-  onToggleHeatmap: () => void
+  map: Pick<
+    ReturnType<typeof useSegmentEditorMap>,
+    | 'supportedBase'
+    | 'selectedKey'
+    | 'setMapStyle'
+    | 'heatmapOn'
+    | 'setHeatmapOn'
+    | 'heatmapColor'
+    | 'changeHeatmapColor'
+  >
   onClose: () => void
 }
 
-export function SegmentEditorToolbar({
-  mode,
-  supportedBase,
-  mapStyle,
-  onSelectStyle,
-  heatmapOn,
-  onToggleHeatmap,
-  onClose,
-}: SegmentEditorToolbarProps) {
+/** On a phone, what appears at the end of the scrolling row would lie outside of the screen. */
+function scrollIntoRow(element: HTMLElement | null) {
+  element?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+}
+
+export function SegmentEditorToolbar({ mode, map, onClose }: SegmentEditorToolbarProps) {
   const { t } = useTranslation()
+  const { supportedBase, selectedKey, setMapStyle, heatmapOn, setHeatmapOn, heatmapColor, changeHeatmapColor } = map
   return (
     <div className="flex items-center gap-2 compact:flex-wrap compact:gap-y-1 low:flex-nowrap border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 px-4 py-2.5 compact:pl-3 compact:pr-1 compact:py-1 text-sm">
       <h2 className="shrink-0 font-semibold text-neutral-900 dark:text-neutral-100">
@@ -42,10 +46,10 @@ export function SegmentEditorToolbar({
               <button
                 key={l.key}
                 type="button"
-                onClick={() => onSelectStyle(l.key)}
+                onClick={() => setMapStyle(l.key)}
                 className={cn(
                   'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
-                  mapStyle === l.key
+                  selectedKey === l.key
                     ? 'bg-white dark:bg-neutral-700 shadow-sm text-neutral-900 dark:text-neutral-100'
                     : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100',
                 )}
@@ -57,10 +61,10 @@ export function SegmentEditorToolbar({
         </div>
 
         {/* B3 — Heatmap toggle: visually separated from basemap group */}
-        <div className="ml-3 border-l border-neutral-200 dark:border-neutral-700 pl-3 compact:shrink-0">
+        <div className="ml-3 flex items-center gap-1.5 border-l border-neutral-200 dark:border-neutral-700 pl-3 compact:shrink-0">
           <button
             type="button"
-            onClick={onToggleHeatmap}
+            onClick={() => setHeatmapOn(on => !on)}
             aria-pressed={heatmapOn}
             className={cn(
               'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
@@ -71,6 +75,11 @@ export function SegmentEditorToolbar({
           >
             {t('segmentEditor.map.heatmap')}
           </button>
+          {heatmapOn && (
+            <span ref={scrollIntoRow} className="flex">
+              <ColorPicker label={t('map.filters.heatmapColor')} value={heatmapColor} onChange={changeHeatmapColor} />
+            </span>
+          )}
         </div>
       </div>
 

@@ -166,15 +166,7 @@ function Editor({ segment, points, onClose }: Props & { points: CoursePoint[] })
         inert={blocked}
         className="fixed inset-0 z-50 flex flex-col bg-white dark:bg-neutral-950 text-neutral-900 dark:text-neutral-100 compact:[&_button]:min-h-11 compact:[&_button]:min-w-11"
       >
-        <SegmentEditorToolbar
-          mode="course"
-          supportedBase={map.supportedBase}
-          mapStyle={map.selectedKey}
-          onSelectStyle={map.setMapStyle}
-          heatmapOn={map.heatmapOn}
-          onToggleHeatmap={() => map.setHeatmapOn(v => !v)}
-          onClose={discard.requestClose}
-        />
+        <SegmentEditorToolbar mode="course" map={map} onClose={discard.requestClose} />
         <div
           ref={workArea}
           className={`grid flex-1 min-h-0 grid-rows-[minmax(min(12rem,45%),1fr)_minmax(0,auto)] ${ride.listing ? '' : 'low:grid-cols-[minmax(0,1fr)_20rem] low:grid-rows-[minmax(0,1fr)]'}`}
