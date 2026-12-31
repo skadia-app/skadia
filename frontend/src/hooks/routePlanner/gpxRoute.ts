@@ -4,6 +4,7 @@ import { isSelectableSportTuple, normalizeSportTuple, OPEN_SPORT_TYPE, routeSpor
 import { originalLeg } from './gpxOriginal'
 import { gpxPath, type GpxPathError } from './gpxPath'
 import { profileNameForRoute } from './profileNames'
+import { newUuid } from '@/lib/uuid'
 
 export type GpxMetadata = Pick<
   PlannedRoute,
@@ -60,7 +61,7 @@ function originalPath(line: GpxLine) {
   const coordinates = line.coordinates.map(point => [...point])
   if (coordinates.length < 2) return { error: 'line' as const }
   const waypoint = (type: 'start' | 'end', [lng, lat]: number[]): RouteWaypoint => ({
-    id: crypto.randomUUID(),
+    id: newUuid(),
     type,
     latlng: [lat, lng],
   })

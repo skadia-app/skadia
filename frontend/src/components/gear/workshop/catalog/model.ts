@@ -5,6 +5,7 @@ import type { Attribute, ComponentType, GearType, LocalizedString, OptionSet } f
 import { componentTypeLabel, isRemovedType } from '@/lib/gearSchemaHelpers'
 import { localizeString } from '@/i18n/localizedString'
 import type { SupportedLanguage } from '@/i18n/languages'
+import { newUuid } from '@/lib/uuid'
 
 export type Template = NonNullable<PersonalCatalog['templates']>[number]
 export type Slot = Template['slots'][number]
@@ -16,7 +17,7 @@ type Change = (draft: PersonalCatalog) => void
 export type Icon = View<{ typeKey?: string; icon?: string; types?: ReadonlyMap<string, ComponentType> }>
 export type EditorProps = { PartIcon?: Icon; schema: EffectiveGearSchema; draft: PersonalCatalog; change: Change }
 export function key() {
-  return 'personal.' + crypto.randomUUID()
+  return 'personal.' + newUuid()
 }
 export function title(row: Named, language: SupportedLanguage) {
   return (

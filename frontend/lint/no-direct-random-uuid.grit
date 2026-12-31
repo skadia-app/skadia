@@ -1,0 +1,23 @@
+// `crypto.randomUUID` exists only in secure contexts (HTTPS and localhost), so a
+// direct call breaks Skadia on plain HTTP. `newUuid` in src/lib/uuid.ts works
+// everywhere. Matches member access (with `?.`, or on window, self and
+// globalThis), element access and destructuring declarations.
+language js(typescript)
+
+or {
+  JsName() as $access,
+  JsReferenceIdentifier() as $access,
+  JsIdentifierBinding() as $access,
+  JsStringLiteralExpression() as $access,
+  JsTemplateExpression() as $access,
+  // `const { randomUUID: id } = crypto`; an object literal with this key, as in
+  // a test stub, is allowed.
+  JsLiteralMemberName() as $access where { $access <: within JsObjectBindingPatternProperty() }
+} where {
+  $access <: r"['\"`]?randomUUID['\"`]?",
+  register_diagnostic(
+    span = $access,
+    message = "Use newUuid() from '@/lib/uuid': crypto.randomUUID does not exist on plain HTTP.",
+    severity = "error"
+  )
+}

@@ -33,6 +33,7 @@ import { identityCodeLabels, identityCodesFor, isIdentityCodeKey } from '../iden
 import { usePartActionLabel } from '../usePartActionLabel'
 import { remoteFunctionsKey, remoteFunctionsOf } from './remoteValues'
 import { RemoteFunctionField, withRemoteSearchAliases } from './remoteFunctions'
+import { newUuid } from '@/lib/uuid'
 
 type FreeField = NonNullable<WorkshopIdentityInput['freeFields']>[number]
 function ExtraField({
@@ -381,9 +382,7 @@ export function IdentityFields({
               <button
                 className={linkButtonClass}
                 type="button"
-                onClick={() =>
-                  patch({ freeFields: [...extras, { key: 'field_' + crypto.randomUUID(), label: '', value: '' }] })
-                }
+                onClick={() => patch({ freeFields: [...extras, { key: 'field_' + newUuid(), label: '', value: '' }] })}
               >
                 <Plus aria-hidden className="size-4" />
                 {t('workshop.editor.addField')}

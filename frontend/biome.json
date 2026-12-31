@@ -27,6 +27,7 @@
     }
   },
   "assist": { "enabled": false },
+  "plugins": ["./lint/no-direct-random-uuid.grit"],
   "overrides": [
     {
       "includes": ["src/**/*.test.{ts,tsx}", "src/**/__tests__/**"],

@@ -2,6 +2,7 @@ import type { PlannedRoute, RouteWaypoint } from '@/api/routes'
 import { splitAtWaypoints } from './waypointLegs'
 import { originalBoundaryCuts, stripRemovedOriginals } from './gpxOriginal'
 import type { RoutePlannerState } from './state'
+import { newUuid } from '@/lib/uuid'
 
 /** An undo step can predate a split. Keep the boundary between the
  * surviving original and an unprotected section even in that step. */
@@ -17,7 +18,7 @@ function separateOriginals(state: RoutePlannerState, saved: PlannedRoute) {
     if (!indices || !from || !to) return [segment]
     const via = indices.map((i): RouteWaypoint => {
       const [lng, lat] = segment.geometry!.coordinates[i]
-      return { id: crypto.randomUUID(), type: 'via', latlng: [lat, lng] }
+      return { id: newUuid(), type: 'via', latlng: [lat, lng] }
     })
     additions.set(from.id, via)
     return splitAtWaypoints(segment, [from, ...via, to], indices)

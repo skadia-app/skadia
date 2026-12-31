@@ -18,6 +18,7 @@ import { OpeningShareFields, openingShares, shareChanges, validShares, type Shar
 import type { CareEditorRecords } from './useCareEditorRecords'
 import { type CareChange, type CareRow, type MaintenanceProps } from './types'
 import type { CareMetric, MaintenanceCondition, ServiceTask } from '@/api/workshop'
+import { newUuid } from '@/lib/uuid'
 
 interface ConditionDraft {
   id: string
@@ -300,9 +301,7 @@ export function TaskEditor({
               <button
                 type="button"
                 className={linkClass}
-                onClick={() =>
-                  setConditions(items => [...items, { id: crypto.randomUUID(), metric: free[0], limit: '' }])
-                }
+                onClick={() => setConditions(items => [...items, { id: newUuid(), metric: free[0], limit: '' }])}
               >
                 {t('workshop.care.actions.addCondition')}
               </button>

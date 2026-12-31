@@ -1,9 +1,10 @@
 import type { WorkshopChange, WorkshopRequest } from '@/api/workshop'
+import { newUuid } from '@/lib/uuid'
 
 /** Capture a fresh batch for review, the only place that numbers its changes: from 1, in list order. Its identifier and body are reused for submission retries. */
 export function createWorkshopRequest(revision: string, changes: readonly WorkshopChange<object>[]): WorkshopRequest {
   return {
-    requestId: crypto.randomUUID(),
+    requestId: newUuid(),
     revision,
     changes: changes.map((change, index) => ({ ...change, order: index + 1 })),
   }

@@ -15,6 +15,7 @@ import { ReviewMountFields, type ReviewMountDraft } from './ReviewInputs'
 import type { ReviewCenterProps, ReviewConversionInput } from './reviewTypes'
 import type { WorkshopRow } from '@/api/workshop'
 import { WorkshopDialog } from '../WorkshopDialog'
+import { newUuid } from '@/lib/uuid'
 
 export function ConversionEditor({
   source,
@@ -187,10 +188,7 @@ export function ConversionEditor({
               type="button"
               className={secondaryClass}
               onClick={() =>
-                setMounts(previous => [
-                  ...previous,
-                  { key: crypto.randomUUID(), gearId: '', slot: '', from: '', hasEnd: false },
-                ])
+                setMounts(previous => [...previous, { key: newUuid(), gearId: '', slot: '', from: '', hasEnd: false }])
               }
             >
               {t('workshop.review.conversion.addMount')}

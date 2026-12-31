@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useSyncExternalStore } from 'react'
 import { ApiError } from '@/api/client'
 import { createGpxRoute, type CreateGpxRouteRequest, type CreateGpxRouteResult } from '@/api/routes'
 import { authSession } from '@/lib/authSession'
+import { newUuid } from '@/lib/uuid'
 
 /** The id belongs to this preview or draft only. It never leaves the tab. */
 export type GpxSaveEntry = Pick<CreateGpxRouteRequest, 'route' | 'tag_ids'> & { id: number }
@@ -135,7 +136,7 @@ function createSaves(enabled: boolean) {
         continue
       const payload = payloadOf(entry)
       if (previous?.kind === 'duplicate' && operations.get(id)?.payload === payload) continue
-      batch.set(id, { id, payload, operation_id: crypto.randomUUID(), allow_copy: false })
+      batch.set(id, { id, payload, operation_id: newUuid(), allow_copy: false })
     }
     return run([...batch.values()])
   }
@@ -177,7 +178,7 @@ function createSaves(enabled: boolean) {
     if (previous.kind === 'changed' ? previous !== reviewedDraft : operations.get(id)?.payload !== payload) {
       return run([])
     }
-    return run([{ id, payload, operation_id: crypto.randomUUID(), allow_copy: true }])
+    return run([{ id, payload, operation_id: newUuid(), allow_copy: true }])
   }
 
   return {

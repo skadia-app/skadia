@@ -15,6 +15,7 @@ import { CareForm, fieldClass, inputClass, mutedClass } from '../controls'
 import type { CareChange, CareRow, MaintenanceProps } from './types'
 import type { CareEditorRecords } from './useCareEditorRecords'
 import type { SeriesDefinition, ServicePoint, ServiceSeries, WearDirection } from '@/api/workshop'
+import { newUuid } from '@/lib/uuid'
 
 interface MeasurementEditorProps extends Pick<MaintenanceProps, 'zone'>, CareEditorRecords {
   row: CareRow
@@ -67,7 +68,7 @@ export function MeasurementEditor({
   const [chosen, setChosen] = useState(() => effectivePoint?.seriesId ?? seriesId ?? initialSeriesId(list, preset))
   const [newSeries, setNewSeries] = useState(kind === 'point' && !chosen && (!!preset || !list.length))
   const [presetKey, setPresetKey] = useState(newSeries ? (preset?.key ?? '') : '')
-  const [customKey] = useState(() => crypto.randomUUID())
+  const [customKey] = useState(() => newUuid())
   const initialSeries = effectiveSeries ?? (newSeries ? preset : undefined)
   const [name, setName] = useState(initialSeries?.name ?? '')
   const [unit, setUnit] = useState(initialSeries?.unit ?? '')
