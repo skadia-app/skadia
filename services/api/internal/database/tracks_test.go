@@ -209,7 +209,7 @@ func TestGetHeatmapSettings_UnreadableIsNoDefault(t *testing.T) {
 	if s, err := failing.GetHeatmapSettings(ctx, uuid.NewString()); !errors.Is(err, context.Canceled) {
 		t.Errorf("settings = %+v, %v; want the error", s, err)
 	}
-	if s, err := db.GetHeatmapSettings(ctx, uuid.NewString()); err != nil || s.SamplingIntervalM != 20 || s.TeleportThresholdM != 2000 || !s.TeleportFilterMap || !s.TeleportFilterActivity {
+	if s, err := db.GetHeatmapSettings(ctx, uuid.NewString()); err != nil || s.TeleportThresholdM != 2000 || !s.TeleportFilterMap || !s.TeleportFilterActivity {
 		t.Errorf("settings of an unknown user = %+v, %v; want the defaults", s, err)
 	}
 }

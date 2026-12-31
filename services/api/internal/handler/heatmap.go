@@ -46,10 +46,6 @@ func (h *Handler) UpdateHeatmapSettings(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	if req.SamplingIntervalM < 10 || req.SamplingIntervalM > 100 {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "sampling_interval_m must be 10–100", r.URL.Path)
-		return
-	}
 	if req.TeleportThresholdM < 100 || req.TeleportThresholdM > 50000 {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "teleport_threshold_m must be 100–50000", r.URL.Path)
 		return

@@ -8,7 +8,6 @@ import { loadDefaultBaseStyle, saveDefaultBaseStyle } from '@/lib/mapDefaults'
 
 const capabilities = vi.hoisted(() => ({ value: {} as Record<string, boolean> }))
 const stored = vi.hoisted(() => ({
-  sampling_interval_m: 75,
   teleport_threshold_m: 5000,
   teleport_filter_map: false,
   teleport_filter_activity: true,
@@ -225,12 +224,12 @@ describe('heatmap and track settings', () => {
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain(i18n.t('settingsPage.analysis.loadFailed'))
     expect(mapTracks()).toBeNull()
-    expect(screen.queryByText(i18n.t('settingsPage.map.samplingInterval'))).toBeNull()
+    expect(screen.queryByText(i18n.t('settingsPage.map.minGapLength'))).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
     await waitFor(() => expect(mapTracks()?.checked).toBe(false))
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(screen.getByText('75 m')).not.toBeNull()
+    expect(screen.getByDisplayValue('5000')).not.toBeNull()
   })
 
   it('saves a change together with the other stored values', async () => {

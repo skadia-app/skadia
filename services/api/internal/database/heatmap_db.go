@@ -91,15 +91,14 @@ func (db *DB) BackfillHeatmapAll(ctx context.Context, userID string) (int, error
 // unknown user gets the defaults; any other error is returned, so that the
 // defaults cannot replace stored settings.
 func (db *DB) GetHeatmapSettings(ctx context.Context, userID string) (*model.HeatmapSettings, error) {
-	s := model.HeatmapSettings{SamplingIntervalM: 20, TeleportThresholdM: 2000, TeleportFilterMap: true, TeleportFilterActivity: true}
+	s := model.HeatmapSettings{TeleportThresholdM: 2000, TeleportFilterMap: true, TeleportFilterActivity: true}
 	err := db.Pool.QueryRow(ctx, `
-		SELECT COALESCE(heatmap_sample_interval_m, $2),
-		       COALESCE(teleport_threshold_m, $3),
-		       COALESCE(teleport_filter_map, $4),
-		       COALESCE(teleport_filter_activity, $5)
+		SELECT COALESCE(teleport_threshold_m, $2),
+		       COALESCE(teleport_filter_map, $3),
+		       COALESCE(teleport_filter_activity, $4)
 		FROM users WHERE id = $1`,
-		userID, s.SamplingIntervalM, s.TeleportThresholdM, s.TeleportFilterMap, s.TeleportFilterActivity,
-	).Scan(&s.SamplingIntervalM, &s.TeleportThresholdM, &s.TeleportFilterMap, &s.TeleportFilterActivity)
+		userID, s.TeleportThresholdM, s.TeleportFilterMap, s.TeleportFilterActivity,
+	).Scan(&s.TeleportThresholdM, &s.TeleportFilterMap, &s.TeleportFilterActivity)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("load heatmap settings: %w", err)
 	}
@@ -110,12 +109,11 @@ func (db *DB) GetHeatmapSettings(ctx context.Context, userID string) (*model.Hea
 func (db *DB) UpdateHeatmapSettings(ctx context.Context, userID string, s *model.HeatmapSettings) error {
 	_, err := db.Pool.Exec(ctx, `
 		UPDATE users SET
-		    heatmap_sample_interval_m = $2,
-		    teleport_threshold_m = $3,
-		    teleport_filter_map = $4,
-		    teleport_filter_activity = $5
+		    teleport_threshold_m = $2,
+		    teleport_filter_map = $3,
+		    teleport_filter_activity = $4
 		WHERE id = $1`,
-		userID, s.SamplingIntervalM, s.TeleportThresholdM, s.TeleportFilterMap, s.TeleportFilterActivity,
+		userID, s.TeleportThresholdM, s.TeleportFilterMap, s.TeleportFilterActivity,
 	)
 	return err
 }

@@ -70,7 +70,6 @@ function mapFixture() {
   client.setQueryData(['heatmap-settings'], {
     teleport_filter_map: true,
     teleport_threshold_m: 600,
-    sampling_interval_m: 30,
   })
   client.setQueryData(['terra-incognita'], { rings: [{ type: 'Polygon', coordinates: [] }], area_km2: 0 })
   const layers = new Set<string>()
@@ -227,7 +226,6 @@ describe('map page layers', () => {
         teleport_filter_map: true,
         teleport_filter_activity: false,
         teleport_threshold_m: 350,
-        sampling_interval_m: 10,
       })
       try {
         const { result, rerender } = renderHook(
@@ -266,7 +264,6 @@ describe('map page layers', () => {
         teleport_filter_map: true,
         teleport_filter_activity: false,
         teleport_threshold_m: 300,
-        sampling_interval_m: 10,
       })
     try {
       const { sourceCalls, result } = openHeatmap(true)

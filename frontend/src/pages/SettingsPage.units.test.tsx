@@ -46,7 +46,6 @@ vi.mock('@/api/settings', () => ({
   })),
   updateHotfolderSettings: mocks.updateHotfolderSettings,
   getHeatmapSettings: vi.fn(async () => ({
-    sampling_interval_m: 20,
     teleport_threshold_m: 2000,
     teleport_filter_map: true,
     teleport_filter_activity: true,
@@ -171,11 +170,8 @@ describe('SettingsPage unit preferences', () => {
     expect(await screen.findByText('Map settings')).toBeInTheDocument()
     expect(screen.getByText('3,281 ft')).toBeInTheDocument()
     expect(await screen.findByText('328 ft')).toBeInTheDocument()
-    expect(screen.getByText('328 ft (fast)')).toBeInTheDocument()
     expect(screen.getByText('6.2 mi')).toBeInTheDocument()
     expect(screen.getByText('6.2 mi (generous)')).toBeInTheDocument()
-    expect(screen.getByText('66 ft')).toBeInTheDocument()
-    expect(screen.getByText('33 ft (detailed)')).toBeInTheDocument()
     expect(screen.getByText('1.2 mi')).toBeInTheDocument()
 
     unmount()

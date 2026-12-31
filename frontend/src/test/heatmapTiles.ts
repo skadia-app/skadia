@@ -15,7 +15,6 @@ const saved = {
   teleport_filter_map: true,
   teleport_filter_activity: false,
   teleport_threshold_m: 300,
-  sampling_interval_m: 50,
 }
 
 export function testHeatmapLoads(open: () => HeatmapFixture | Promise<HeatmapFixture>) {
@@ -59,7 +58,7 @@ export function testHeatmapLoads(open: () => HeatmapFixture | Promise<HeatmapFix
       await waitFor(() => expect(urls()).toEqual(changed))
       expect(new URL(changed[1]).searchParams.get('teleport_threshold_m')).toBe('750')
 
-      for (const result of [next, { ...next, sampling_interval_m: 10 }, null]) {
+      for (const result of [next, { ...next, teleport_filter_activity: true }, null]) {
         if (result) get.mockResolvedValueOnce(result)
         else get.mockRejectedValueOnce(new Error('unavailable again'))
         await act(async () => {
