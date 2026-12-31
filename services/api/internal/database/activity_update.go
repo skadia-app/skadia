@@ -74,6 +74,9 @@ func (db *DB) updateLockedActivity(ctx context.Context, tx pgx.Tx, before *model
 		if err != nil {
 			return nil, err
 		}
+		if err := markManualEditTx(ctx, tx, before, update); err != nil {
+			return nil, err
+		}
 	}
 	impacted, err := applyPrimaryGearEdit(ctx, tx, id, userID, update.GearID)
 	if err != nil {
@@ -335,6 +338,7 @@ func (db *DB) UpdateActivityMetadataTx(ctx context.Context, tx pgx.Tx, id, userI
 	}
 	b := newSetBuilder(3)
 	clearSportConflict := update.SportType != nil || update.SubType != nil
+	var modifiers sport.ModifierPatch
 
 	if update.Title != nil {
 		b.Set("title", *update.Title)
@@ -357,15 +361,16 @@ func (db *DB) UpdateActivityMetadataTx(ctx context.Context, tx pgx.Tx, id, userI
 			return nil, fmt.Errorf("update activity metadata: read sport: %w", err)
 		}
 
-		patch, err := setActivitySport(b, update, currentSportType, currentSubType, parsedSportType, parsedSubType, questioned, chosen)
+		var err error
+		modifiers, err = setActivitySport(b, update, currentSportType, currentSubType, parsedSportType, parsedSubType, questioned, chosen)
 		if err != nil {
 			return nil, err
 		}
-		if patch.IsElectric != nil {
-			b.Set("is_electric", *patch.IsElectric)
+		if modifiers.IsElectric != nil {
+			b.Set("is_electric", *modifiers.IsElectric)
 		}
-		if patch.IsIndoor != nil {
-			b.Set("is_indoor", *patch.IsIndoor)
+		if modifiers.IsIndoor != nil {
+			b.Set("is_indoor", *modifiers.IsIndoor)
 		}
 	}
 	if clearSportConflict {
@@ -380,10 +385,13 @@ func (db *DB) UpdateActivityMetadataTx(ctx context.Context, tx pgx.Tx, id, userI
 	}
 	if clearSportConflict {
 		if _, err := dbaccount.FollowUp(ctx, tx, func(ctx context.Context) error {
-			_, err := resolveImportQueueByActivity(ctx, tx, userID, id)
-			return err
+			if _, err := resolveImportQueueByActivity(ctx, tx, userID, id); err != nil {
+				return fmt.Errorf("resolve sport conflict queue: %w", err)
+			}
+			return MarkManualFieldsTx(ctx, tx, userID, []string{id},
+				manualEditFields(&model.ActivityUpdate{IsElectric: modifiers.IsElectric, IsIndoor: modifiers.IsIndoor}))
 		}); err != nil {
-			return nil, fmt.Errorf("update activity metadata: resolve sport conflict queue: %w", err)
+			return nil, fmt.Errorf("update activity metadata: %w", err)
 		}
 	}
 	var a model.Activity

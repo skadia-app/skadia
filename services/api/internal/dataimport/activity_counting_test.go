@@ -25,7 +25,8 @@ func TestImportActivityCounting(t *testing.T) {
 			// A transitional export may still contain the obsolete flag.
 			{"id": mixed, "user_id": src, "title": "Mixed", "sport_type": "running", "started_at": "2033-06-10T09:30:00Z",
 				"exclude_from_stats": true, "exclude_from_totals": false, "exclude_from_load": true, "exclude_from_records": false,
-				"exclude_from_segments": true, "exclude_from_places": false, "exclude_from_heatmap": false, "exclude_from_gear": true},
+				"exclude_from_segments": true, "exclude_from_places": false, "exclude_from_heatmap": false, "exclude_from_gear": true,
+				"manual_fields": []string{"exclude_from_load", "hide_map"}},
 		},
 		extraFiles: map[string][]byte{
 			"data/best_effort_exclusions.json": mustMarshalJSON(t, []map[string]any{
@@ -57,6 +58,18 @@ func TestImportActivityCounting(t *testing.T) {
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("%s exclusions = %v, want %v", title, got, want)
+		}
+	}
+	for title, want := range map[string][]string{
+		"Stats": {"unknown_visibility"},
+		"Mixed": {"exclude_from_load", "hide_map"},
+	} {
+		var got []string
+		if err := pool.QueryRow(t.Context(), `SELECT manual_fields FROM activities WHERE user_id = $1 AND title = $2`, user, title).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s set by hand = %v, want %v", title, got, want)
 		}
 	}
 	var categories []string

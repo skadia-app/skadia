@@ -73,7 +73,7 @@ func resolveSportConflictTx(ctx context.Context, tx pgx.Tx, activityID, userID s
 		return SportConflictResult{}, nil, err
 	}
 	result := SportConflictResult{Resolved: pending}
-	var recheckUsers []string
+	var recheckUsers, manual []string
 	if pending {
 		var query string
 		var args []any
@@ -97,6 +97,7 @@ func resolveSportConflictTx(ctx context.Context, tx pgx.Tx, activityID, userID s
 			if answer.IsIndoor == nil {
 				answer.IsIndoor = patch.IsIndoor
 			}
+			manual = manualEditFields(&model.ActivityUpdate{IsElectric: answer.IsElectric, IsIndoor: answer.IsIndoor, IsVirtual: answer.IsVirtual})
 			result.Changed = answer.SportType != currentSport || answer.SubType != currentSubType ||
 				(answer.IsElectric != nil && *answer.IsElectric != electric) ||
 				(answer.IsIndoor != nil && *answer.IsIndoor != indoor) ||
@@ -115,6 +116,9 @@ func resolveSportConflictTx(ctx context.Context, tx pgx.Tx, activityID, userID s
 			return err
 		})
 		if err != nil {
+			return SportConflictResult{}, nil, err
+		}
+		if err := MarkManualFieldsTx(ctx, tx, userID, []string{activityID}, manual); err != nil {
 			return SportConflictResult{}, nil, err
 		}
 	}

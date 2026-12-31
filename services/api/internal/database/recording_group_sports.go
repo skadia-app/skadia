@@ -14,10 +14,23 @@ type recordingSport struct {
 	id, state string
 	sport.Snapshot
 	comparable, fixed, edited bool
+	manual                    []string
 }
 
 func (m recordingSport) protected() bool {
 	return m.fixed || m.edited
+}
+
+// refinedBy completes the recording from the group. Modifiers set by hand stay.
+func (m recordingSport) refinedBy(group sport.Snapshot) sport.Snapshot {
+	refined := m.RefinedBy(group)
+	if slices.Contains(m.manual, "is_electric") {
+		refined.IsElectric = m.IsElectric
+	}
+	if slices.Contains(m.manual, "is_indoor") {
+		refined.IsIndoor = m.IsIndoor
+	}
+	return refined
 }
 
 type recordingSports struct {
@@ -45,7 +58,7 @@ func recordingSportsSQL(filter string) string {
 	return `WITH members AS (
 		SELECT g.id AS gid,g.primary_activity_id, m.activity_id, m.sport_sync, m.sport_from_rule,
 			m.sport_baseline IS NOT NULL AND m.sport_baseline <> ` + recordingSportSnapshot + ` AS edited,
-			a.sport_type,a.sub_type,a.is_electric,a.is_indoor,a.sport_type_is_manual IS TRUE AS manual,
+			a.sport_type,a.sub_type,a.is_electric,a.is_indoor,a.sport_type_is_manual IS TRUE AS manual,a.manual_fields,
 			` + comparableRecording + ` AS comparable, a.sport_conflict_pending OR EXISTS (
 				SELECT FROM import_queue WHERE user_id=g.user_id AND ` + openSportQuestionSQL + `
 				AND metadata->>'activity_id'=a.id::text) AS pending
@@ -61,7 +74,7 @@ func recordingSportsSQL(filter string) string {
 	SELECT g.id::text,g.sport_choice,coalesce(g.sport_type,''),coalesce(g.sub_type,''),g.is_electric,g.is_indoor,
 		coalesce(p.current::text,''),coalesce(p.previous::text,''),m.activity_id::text,m.sport_sync,
 		m.sport_type,coalesce(m.sub_type,''),m.is_electric,m.is_indoor,m.comparable,
-		m.pending OR (m.manual AND NOT m.sport_from_rule),m.edited
+		m.pending OR (m.manual AND NOT m.sport_from_rule),m.edited,m.manual_fields
 	FROM members m JOIN picks p USING(gid) JOIN recording_groups g ON g.id=m.gid
 	ORDER BY g.id,m.activity_id`
 }
@@ -76,7 +89,7 @@ func scanRecordingSports(rows pgx.Rows) (map[string]*recordingSports, error) {
 		b := &group.chosen
 		if err := rows.Scan(&id, &group.choice, &b.Sport, &b.SubType, &b.IsElectric, &b.IsIndoor,
 			&group.primary, &group.previous, &m.id, &m.state, &m.Sport, &m.SubType, &m.IsElectric, &m.IsIndoor,
-			&m.comparable, &m.fixed, &m.edited); err != nil {
+			&m.comparable, &m.fixed, &m.edited, &m.manual); err != nil {
 			return nil, err
 		}
 		if result[id] == nil {
@@ -248,7 +261,7 @@ func (g *recordingSports) reconcileTx(ctx context.Context, tx pgx.Tx, userID, gr
 		if !update || !m.comparable || m.protected() {
 			continue
 		}
-		refined := m.RefinedBy(result.Sport)
+		refined := m.refinedBy(result.Sport)
 		if m.Snapshot == refined {
 			continue
 		}

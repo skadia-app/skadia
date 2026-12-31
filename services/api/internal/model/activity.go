@@ -165,6 +165,8 @@ type Activity struct {
 	RecordingDeviceName *string `json:"recording_device_name,omitempty"`
 	// Sidecar / manual-title tracking
 	TitleIsManual bool `json:"title_is_manual,omitempty"`
+	// ManualFields names the columns whose value the user set by hand.
+	ManualFields []string `json:"-"`
 
 	// Unified FileStore — link to user_files registry entry for the original file.
 	FileID *string `json:"file_id,omitempty"`

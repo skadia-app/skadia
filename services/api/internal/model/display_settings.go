@@ -9,6 +9,10 @@ import (
 // first.
 var ActivityVisibilityLevels = []string{"private", "bekannte", "instanz", "federation", "public"}
 
+// UnknownVisibilityOrigin in Activity.ManualFields: nobody recorded whether
+// the user or a rule set the visibility.
+const UnknownVisibilityOrigin = "unknown_visibility"
+
 // NarrowestVisibility returns the narrowest of the given values of
 // Activity.Visibility. An unknown value counts as private.
 func NarrowestVisibility(first string, others ...string) string {

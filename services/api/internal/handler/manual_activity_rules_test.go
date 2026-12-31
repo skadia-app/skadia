@@ -64,8 +64,9 @@ func TestCreateManualActivityRules(t *testing.T) {
 			initial := pipelineGear(t, db, owner, "Initial", true)
 			replacement := pipelineGear(t, db, owner, "Replacement", false)
 			want, source := initial, "rule"
-			req := CreateManualActivityRequest{SportType: "cycling", StartedAt: "2026-03-10T10:00:00Z", ElapsedTimeS: 1800, DistanceM: 5000}
-			actions := `[{"action":"notify","params":{"template":"Created"}}`
+			// The ticked flag stays although a rule clears it on creation.
+			req := CreateManualActivityRequest{SportType: "cycling", IsElectric: true, StartedAt: "2026-03-10T10:00:00Z", ElapsedTimeS: 1800, DistanceM: 5000}
+			actions := `[{"action":"notify","params":{"template":"Created"}},{"action":"set_electric","params":{"electric":false}}`
 			if variant != "default" {
 				target := replacement
 				switch variant {
@@ -110,7 +111,7 @@ func TestCreateManualActivityRules(t *testing.T) {
 			}
 			data, err := files.GetCompanion(ctx, owner, fileID, ".meta")
 			var meta sidecar.MetaFile
-			if err != nil || json.Unmarshal(data, &meta) != nil || meta.GearID != want || files.metaWrites != 1 {
+			if err != nil || json.Unmarshal(data, &meta) != nil || meta.GearID != want || !meta.IsElectric || files.metaWrites != 1 {
 				t.Fatalf("meta writes=%d gear=%q err=%v", files.metaWrites, meta.GearID, err)
 			}
 		})

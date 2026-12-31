@@ -43,6 +43,7 @@ internal/database/database.go openServerPool:pgxpool.NewWithConfig
 internal/database/dev_user.go global:app.current_user_id
 internal/database/request_tx.go *DB.withRequestActivityScope:app.current_user_id
 internal/database/request_tx.go *DB.withRequestActivityScope:role
+internal/database/tags_merge.go mergeTagActivitiesTx:dbaccount.FollowUp
 internal/database/value_totals_reapply.go watchValueCheckInputsOfTx:dbaccount.FollowUp
 internal/extproc/env.go environment:os.Environ
 internal/extproc/extproc.go Command:exec.CommandContext

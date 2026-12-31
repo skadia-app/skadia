@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -45,7 +46,9 @@ func (c *RuleChanges) record(field string, before, after activityWriteInputs) {
 type RuleChangeOptions struct {
 	// OverrideTagRemovals allows a manual run to restore a removed assignment.
 	OverrideTagRemovals bool
-	Changes             *RuleChanges
+	// OverrideManual lets the user's own rule run replace values set by hand.
+	OverrideManual bool
+	Changes        *RuleChanges
 }
 
 // ApplyRuleChange applies a single rule change to an activity owned by userID.
@@ -63,10 +66,14 @@ type RuleChangeOptions struct {
 //
 // Returns mutated=true only when committed database state actually changed.
 func (db *DB) ApplyRuleChange(ctx context.Context, userID, activityID, field string, value any) (bool, error) {
-	return db.ApplyRuleChangeWithOptions(ctx, userID, activityID, field, value, RuleChangeOptions{})
+	_, mutated, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, field, value, RuleChangeOptions{})
+	return mutated, err
 }
 
-func (db *DB) ApplyRuleChangeWithOptions(ctx context.Context, userID, activityID, field string, value any, opts RuleChangeOptions) (bool, error) {
+// ApplyRuleChangeWithOptions also returns the write it applied. Values set by
+// hand can leave less than the rule asked for.
+func (db *DB) ApplyRuleChangeWithOptions(ctx context.Context, userID, activityID, field string, value any, opts RuleChangeOptions) (rules.ActivityChange, bool, error) {
+	write := rules.ActivityChange{Field: field, Value: value}
 	switch field {
 	case "set_name_template", "prepend_title", "append_title", "set_description":
 		edit, ok := value.(rules.TextEdit)
@@ -74,93 +81,101 @@ func (db *DB) ApplyRuleChangeWithOptions(ctx context.Context, userID, activityID
 			edit, ok = rules.TextEdit{Text: rules.CleanTitle(title)}, true
 		}
 		if !ok {
-			return false, fmt.Errorf("%s requires a resolved text edit", field)
+			return write, false, fmt.Errorf("%s requires a resolved text edit", field)
 		}
 		_, changed, err := db.ApplyRuleText(ctx, userID, activityID, field, edit, opts.Changes)
-		return changed, err
+		return write, changed, err
 	case "gear_id":
 		gearID, ok := value.(string)
 		if !ok {
-			return false, fmt.Errorf("gear_id rule change: value must be a UUID string, got %T", value)
+			return write, false, fmt.Errorf("gear_id rule change: value must be a UUID string, got %T", value)
 		}
 		changed, err := db.applyRuleGearChange(ctx, userID, activityID, gearID, false)
 		if changed && opts.Changes != nil {
 			opts.Changes.Sidecar = true
 		}
-		return changed, err
+		return write, changed, err
 	case "notify":
 		// Handled upstream in ApplyRulesToActivity (requires userID).
 		// ApplyRuleChange is intentionally not called for this field; this case
 		// exists only so the default branch never fires for "notify".
-		return false, nil
+		return write, false, nil
 	case "webhook":
 		// Handled upstream in ApplyRulesToActivity (requires HTTP call).
 		// ApplyRuleChange is intentionally not called for this field; this case
 		// exists only so the default branch never fires for "webhook".
-		return false, nil
+		return write, false, nil
 	}
+	return db.applyRuleActivityWrite(ctx, userID, activityID, write, opts)
+}
+
+func (db *DB) applyRuleActivityWrite(ctx context.Context, userID, activityID string, write rules.ActivityChange, opts RuleChangeOptions) (rules.ActivityChange, bool, error) {
+	field := write.Field
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
-		return false, fmt.Errorf("%s rule change: begin: %w", field, err)
+		return write, false, fmt.Errorf("%s rule change: begin: %w", field, err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	// Level 1: acquire per-user tag/automation lifecycle lock FIRST before any
 	// activity or tag row locks so concurrent rule writes, tag renames/deletes/
 	// merges, and activity edits follow one unified lock hierarchy.
 	if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
-		return false, fmt.Errorf("%s rule change: %w", field, err)
+		return write, false, fmt.Errorf("%s rule change: %w", field, err)
 	}
 	// Level 2: lock target activity row BEFORE watchValueCheckInputsTx reads its
 	// snapshot and before any tag row locks are acquired.
-	var actLocked bool
-	if err := tx.QueryRow(ctx,
-		`SELECT true FROM activities WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`,
-		activityID, userID,
-	).Scan(&actLocked); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return false, fmt.Errorf("%s rule change: lock activity: %w", field, err)
+	origins, err := lockRuleValueOriginsTx(ctx, tx, userID, activityID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return write, false, fmt.Errorf("%s rule change: lock activity: %w", field, err)
+	}
+	write, allowed := origins.admit(write, opts.OverrideManual)
+	if !allowed {
+		return write, false, nil
 	}
 	var mutated bool
 	var before, after activityWriteInputs
 	recheckUsers, err := watchValueCheckInputsTx(ctx, tx, activityID, userID, func() error {
 		var applyErr error
-		mutated, applyErr = applyRuleActivityChangeTx(ctx, tx, userID, activityID, field, value, opts)
+		mutated, applyErr = applyRuleActivityChangeTx(ctx, tx, userID, activityID, write, origins.protected(opts), opts)
 		return applyErr
 	}, func(b, a activityWriteInputs) { before, after = b, a })
 	if err != nil {
-		return false, err
+		return write, false, err
+	}
+	if mutated {
+		if err := origins.releaseChangedTx(ctx, tx, userID, activityID, opts.OverrideManual); err != nil {
+			return write, false, fmt.Errorf("%s rule change: %w", field, err)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return false, fmt.Errorf("%s rule change: commit: %w", field, err)
+		return write, false, fmt.Errorf("%s rule change: commit: %w", field, err)
 	}
 	if mutated {
 		opts.Changes.record(field, before, after)
 	}
 	db.StartCountingRefresh(ctx, userID)
 	db.StartQueuedRecompute(ctx, recheckUsers...)
-	return mutated, nil
+	return write, mutated, nil
 }
 
 // applyRuleActivityChangeTx writes a rule change other than gear_id to the
-// user's activity in tx and reports whether any row actually changed.
-func applyRuleActivityChangeTx(ctx context.Context, tx pgx.Tx, userID, activityID, field string, value any, opts RuleChangeOptions) (bool, error) {
-	if excluded, ok := value.(bool); ok {
-		if c, legacy := rules.LegacyCountingChange(field, excluded); legacy {
-			field, value = "counting", c
-		}
-	}
+// user's activity in tx and reports whether any row actually changed. A
+// modifier tag stays as it is when protected lists its flag.
+func applyRuleActivityChangeTx(ctx context.Context, tx pgx.Tx, userID, activityID string, write rules.ActivityChange, protected []string, opts RuleChangeOptions) (bool, error) {
+	field, value := write.Field, write.Value
 	switch field {
 	case "add_tag":
 		tagID, ok := value.(string)
 		if !ok {
 			return false, fmt.Errorf("add_tag value must be a tag_id string")
 		}
-		return applyRuleAddTagTx(ctx, tx, userID, activityID, tagID, opts.OverrideTagRemovals)
+		return applyRuleAddTagTx(ctx, tx, userID, activityID, tagID, protected, opts.OverrideTagRemovals)
 	case "remove_tag", "remove_tag_retract":
 		tagID, ok := value.(string)
 		if !ok {
 			return false, fmt.Errorf("%s value must be a tag_id string", field)
 		}
-		return applyRuleRemoveTagTx(ctx, tx, userID, activityID, tagID, field == "remove_tag_retract")
+		return applyRuleRemoveTagTx(ctx, tx, userID, activityID, tagID, protected, field == "remove_tag_retract")
 	case "visibility":
 		ct, err := tx.Exec(ctx,
 			`UPDATE activities SET visibility = $1 WHERE id = $2 AND user_id = $3 AND visibility IS DISTINCT FROM $1`,
@@ -332,7 +347,7 @@ func lockRuleActivityAndTagTx(ctx context.Context, tx pgx.Tx, userID, activityID
 
 // applyRuleAddTagTx links a tag to the user's activity in tx and reports
 // whether either the junction table or the denormalized tags array changed.
-func applyRuleAddTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, tagID string, overrideRemovals bool) (bool, error) {
+func applyRuleAddTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, tagID string, protected []string, overrideRemovals bool) (bool, error) {
 	// Note: adding eligible system modifier tags via this path triggers
 	// sync_system_flags_and_tags which keeps boolean flags and tags in sync.
 	rc, found, err := lockRuleActivityAndTagTx(ctx, tx, userID, activityID, tagID)
@@ -341,6 +356,9 @@ func applyRuleAddTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, tagID
 	}
 	if !found {
 		slog.Warn("add_tag: tag not found for activity owner, skipping", "tag_id", tagID, "activity_id", activityID)
+		return false, nil
+	}
+	if rc.isSystem && slices.Contains(protected, rc.systemCode) {
 		return false, nil
 	}
 	// Enforce modifier eligibility before mutating activity_tags, activities.tags,
@@ -395,7 +413,7 @@ func applyRuleAddTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, tagID
 // applyRuleRemoveTagTx removes a tag from a user's activity in tx. With retract set
 // only rule/system/enrichment-provenance junctions are deleted, and the tag
 // cache is only touched when a junction was actually removed.
-func applyRuleRemoveTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, tagID string, retract bool) (bool, error) {
+func applyRuleRemoveTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, tagID string, protected []string, retract bool) (bool, error) {
 	rc, found, err := lockRuleActivityAndTagTx(ctx, tx, userID, activityID, tagID)
 	if err != nil {
 		return false, fmt.Errorf("remove_tag: resolve tag: %w", err)
@@ -406,6 +424,9 @@ func applyRuleRemoveTagTx(ctx context.Context, tx pgx.Tx, userID, activityID, ta
 	action := "remove_tag"
 	if retract {
 		action = "remove_tag_retract"
+	}
+	if rc.isSystem && slices.Contains(protected, rc.systemCode) {
+		return false, nil
 	}
 	// Enforce modifier eligibility before mutating activity_tags (e.g. the
 	// is_virtual system tag cannot be removed from virtual activities).

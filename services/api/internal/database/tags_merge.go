@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/tags"
 )
@@ -274,20 +275,18 @@ func mergeTagActivitiesTx(ctx context.Context, tx pgx.Tx, targetTagID, sourceTag
 				return fmt.Errorf("unknown modifier column %q", sync.ModifierKey)
 			}
 			// Apply modifier flag only to eligible activities (e.g. cycling-only for E-Bike).
-			if sync.OnlySportType != "" {
-				if _, err := tx.Exec(ctx,
-					fmt.Sprintf(`UPDATE activities SET %s = true WHERE id = ANY($1::uuid[]) AND user_id = $2 AND sport_type = $3`, col),
-					affected, userID, sync.OnlySportType,
-				); err != nil {
-					return fmt.Errorf("merge tags: set modifier %s: %w", col, err)
-				}
-			} else {
-				if _, err := tx.Exec(ctx,
-					fmt.Sprintf(`UPDATE activities SET %s = true WHERE id = ANY($1::uuid[]) AND user_id = $2`, col),
-					affected, userID,
-				); err != nil {
-					return fmt.Errorf("merge tags: set modifier %s: %w", col, err)
-				}
+			var changed []string
+			if err := tx.QueryRow(ctx, fmt.Sprintf(`WITH flagged AS (
+					UPDATE activities SET %s = true
+					WHERE id = ANY($1::uuid[]) AND user_id = $2 AND ($3 = '' OR sport_type = $3) RETURNING id)
+				SELECT ARRAY(SELECT id::text FROM flagged)`, col), affected, userID, sync.OnlySportType).Scan(&changed); err != nil {
+				return fmt.Errorf("merge tags: set modifier %s: %w", col, err)
+			}
+			// The user assigns the modifier with the merge.
+			if _, err := dbaccount.FollowUp(ctx, tx, func(ctx context.Context) error {
+				return MarkManualFieldsTx(ctx, tx, userID, changed, []string{col})
+			}); err != nil {
+				return fmt.Errorf("merge tags: %w", err)
 			}
 			if _, err := tx.Exec(ctx, `SELECT * FROM skadia_resync_system_modifier_tags($1::uuid[])`, affected); err != nil {
 				return fmt.Errorf("merge tags: resync modifier tags: %w", err)

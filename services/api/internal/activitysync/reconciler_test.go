@@ -76,6 +76,13 @@ func TestChangeDetectors_NoOpAndFields(t *testing.T) {
 		}
 	}
 
+	// The companion file also names the values set by hand.
+	marked := clone
+	marked.ManualFields = []string{"exclude_from_totals"}
+	if !SidecarInputChanged(base, &marked) || HeatmapInputChanged(base, &marked) || FilePathInputChanged(base, &marked) {
+		t.Fatalf("a value set by hand must trigger the sidecar only")
+	}
+
 	// Settings that limit what others see belong in the companion file only.
 	mapHidden, dataHidden := clone, clone
 	mapHidden.HideMap = true

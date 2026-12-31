@@ -27,7 +27,7 @@ func TestSportChangeEqualThreshold(t *testing.T) {
 				f.exec(`UPDATE activities SET sub_type='' WHERE user_id=$1 AND id=$2`, f.user, id)
 			}
 			var flags RuleChanges
-			changed, err := f.db.ApplyRuleChangeWithOptions(t.Context(), f.user, id, tc.field, tc.value, RuleChangeOptions{Changes: &flags})
+			_, changed, err := f.db.ApplyRuleChangeWithOptions(t.Context(), f.user, id, tc.field, tc.value, RuleChangeOptions{Changes: &flags})
 			want := RuleChanges{Totals: true, Heatmap: tc.heatmap, BestEfforts: true, RunningForm: tc.running, Sidecar: true, FilePath: true}
 			if err != nil || !changed || flags != want {
 				t.Fatalf("changed=%v flags=%+v want %+v: %v", changed, flags, want, err)

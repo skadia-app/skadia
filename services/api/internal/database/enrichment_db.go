@@ -60,6 +60,7 @@ var validEnrichmentCols = map[string]bool{
 	// Activity metadata (manual activity, recompute, importers)
 	"title":           true,
 	"title_is_manual": true,
+	"manual_fields":   true,
 	"description":     true,
 	// Timezone from GPS start position (tzf library)
 	"timezone": true,

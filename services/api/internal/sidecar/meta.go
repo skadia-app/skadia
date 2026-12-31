@@ -82,6 +82,11 @@ type MetaFile struct {
 	// before this field existed parse with it empty.
 	ValueDecisions []MetaValueDecision `json:"value_decisions,omitempty"`
 
+	// ManualFields names the values the user set by hand (Activity.ManualFields).
+	// It is always written: files without it leave the origin of the
+	// visibility unknown.
+	ManualFields []string `json:"manual_fields"`
+
 	// v2 fields — present only for fusion activities (omitempty keeps regular
 	// metadata files free of fusion noise).
 	Fusion        bool                   `json:"fusion,omitempty"`
@@ -170,6 +175,7 @@ func GenerateMetaFull(activityID string, data *model.ActivityData, activity *mod
 		m.LocationLat = activity.LocationLat
 		m.LocationLng = activity.LocationLng
 		m.TitleIsManual = activity.TitleIsManual
+		m.ManualFields = append([]string{}, activity.ManualFields...)
 	}
 
 	return m

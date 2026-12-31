@@ -20,7 +20,7 @@ func applyTestFusionSport(t *testing.T, db *database.DB, userID, activityID stri
 	t.Helper()
 	group := mergeTestGroup(t, db, userID, []string{insertMinimalActivity(t, db, userID), insertMinimalActivity(t, db, userID)})
 	if err := pgx.BeginFunc(t.Context(), db.Pool, func(tx pgx.Tx) error {
-		_, err := applyFusionSportSelection(t.Context(), tx, db, activityID, &selection, group)
+		_, err := applyFusionSportSelection(t.Context(), tx, db, userID, activityID, &selection, group)
 		return err
 	}); err != nil {
 		t.Fatalf("applyFusionSportSelection: %v", err)

@@ -78,6 +78,10 @@ func (e *Engine) runPhase5Activities(
 
 		rawRow = applyTransformers(exportMigration, "activities", rawRow)
 		normalizeActivityCounting(rawRow)
+		if _, recorded := rawRow["manual_fields"]; !recorded {
+			// Older archives do not tell who set the visibility.
+			rawRow["manual_fields"] = []any{model.UnknownVisibilityOrigin}
+		}
 
 		oldID := extractOldID(rawRow, activitySpec)
 		var normalizeErr error

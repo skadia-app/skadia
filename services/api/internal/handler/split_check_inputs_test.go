@@ -122,7 +122,8 @@ func TestSplitActivity_Part2KeepsMapAndPrivacySettings(t *testing.T) {
 	id := e.activity()
 	if _, err := e.pool.Exec(e.ctx, `
 		UPDATE activities SET visibility = 'public', hide_map = true, data_visibility = '{"heart_rate": false}',
-		       exclude_from_heatmap = true, exclude_from_records = true, exclude_from_load = true, exclude_from_gear = true
+		       exclude_from_heatmap = true, exclude_from_records = true, exclude_from_load = true, exclude_from_gear = true,
+		       manual_fields = '{hide_map}'
 		WHERE id = $1`, id); err != nil {
 		t.Fatalf("set privacy settings: %v", err)
 	}
@@ -134,11 +135,11 @@ func TestSplitActivity_Part2KeepsMapAndPrivacySettings(t *testing.T) {
 		if err := e.pool.QueryRow(e.ctx, `
 			SELECT jsonb_build_array(visibility, hide_map, data_visibility,
 				exclude_from_totals, exclude_from_load, exclude_from_records, exclude_from_segments,
-				exclude_from_places, exclude_from_heatmap, exclude_from_gear)::text
+				exclude_from_places, exclude_from_heatmap, exclude_from_gear, manual_fields)::text
 			FROM activities WHERE id = $1`, act).Scan(&got); err != nil {
 			t.Fatalf("read activity %s: %v", act, err)
 		}
-		if want := `["public", true, {"heart_rate": false}, false, true, true, false, false, true, true]`; got != want {
+		if want := `["public", true, {"heart_rate": false}, false, true, true, false, false, true, true, ["hide_map"]]`; got != want {
 			t.Errorf("activity %s settings = %s, want %s", act, got, want)
 		}
 	}

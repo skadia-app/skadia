@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -861,10 +862,10 @@ func restoreOne(
 // instead of the default it was inserted with.
 func applyMetaDisplaySettings(ctx context.Context, db *database.DB, activityID string, meta sidecar.MetaFile, inserted bool) error {
 	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
-		var visibility string
+		var userID, visibility string
 		var stored map[string]any
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(visibility, ''), data_visibility FROM activities WHERE id = $1 FOR UPDATE`,
-			activityID).Scan(&visibility, &stored); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT user_id::text, COALESCE(visibility, ''), data_visibility FROM activities WHERE id = $1 FOR UPDATE`,
+			activityID).Scan(&userID, &visibility, &stored); err != nil {
 			return err
 		}
 		switch {
@@ -874,16 +875,22 @@ func applyMetaDisplaySettings(ctx context.Context, db *database.DB, activityID s
 		default:
 			visibility = model.NarrowestVisibility(visibility, meta.Visibility)
 		}
-		_, err := tx.Exec(ctx, `
+		manual := meta.ManualFields
+		if manual == nil && inserted {
+			manual = []string{model.UnknownVisibilityOrigin}
+		}
+		if _, err := tx.Exec(ctx, `
 			UPDATE activities
 			SET visibility = NULLIF($2, ''),
 			    hide_map = COALESCE(hide_map, false) OR $3,
 			    data_visibility = $4,
-			    is_virtual = is_virtual OR $5`+database.AddCountingExclusionsSQL(meta.CountingSettings())+`
+			    is_virtual = CASE WHEN $6 THEN $5 ELSE is_virtual OR $5 END`+database.AddCountingExclusionsSQL(meta.CountingSettings())+`
 			WHERE id = $1`,
 			activityID, visibility, meta.HideMap, model.CombineDataVisibility(stored, meta.DataVisibility),
-			meta.IsVirtual)
-		return err
+			meta.IsVirtual, slices.Contains(manual, "is_virtual")); err != nil {
+			return err
+		}
+		return database.MarkManualFieldsTx(ctx, tx, userID, []string{activityID}, manual)
 	})
 }
 
@@ -919,7 +926,7 @@ func applyMetaUserFields(ctx context.Context, db *database.DB, activityID string
 		args = append(args, true)
 		argN++
 	}
-	// Bool fields — only set if true (false is the default anyway).
+	// Bool fields: false is the default, unless the user cleared the flag by hand.
 	for _, pair := range []struct {
 		field string
 		val   bool
@@ -930,9 +937,9 @@ func applyMetaUserFields(ctx context.Context, db *database.DB, activityID string
 		{"is_commute", meta.IsCommute},
 		{"exclude_lift_subtraction", meta.ExcludeLiftSubtraction},
 	} {
-		if pair.val {
+		if pair.val || slices.Contains(meta.ManualFields, pair.field) {
 			sets = append(sets, fmt.Sprintf("%s = $%d", pair.field, argN))
-			args = append(args, true)
+			args = append(args, pair.val)
 			argN++
 		}
 	}
