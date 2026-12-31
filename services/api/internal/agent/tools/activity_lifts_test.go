@@ -1,9 +1,9 @@
 package tools
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
-	"time"
 )
 
 func checkLiftPair(t *testing.T, row map[string]any, field string, net, recorded float64) {
@@ -56,12 +56,16 @@ func TestActivityLiftValues(t *testing.T) {
 			}
 		})
 	}
-	preview, err := previewActivitySelection(t.Context(), f.deps.Readonly, f.userID, activitySelectionCriteria{MinDistanceKM: new(35.0)}, time.Now(), 10)
-	if err != nil || len(preview.Sample) != 1 {
-		t.Fatalf("selection: %v %v", preview, err)
+	preview, err := executePreviewActivitySelection(t.Context(), &PreviewExecutionDeps{Readonly: f.deps.Readonly, today: selectionToday}, f.userID, json.RawMessage(`{"min_distance_km":35}`))
+	if err != nil {
+		t.Fatal(err)
 	}
-	checkLiftPair(t, preview.Sample[0], "km", 32, 40)
-	checkLiftPair(t, preview.Sample[0], "elevation_m", 200, 2100)
+	samples := preview.(map[string]any)["sample_activities"].([]map[string]any)
+	if len(samples) != 1 {
+		t.Fatalf("selection: %v", preview)
+	}
+	checkLiftPair(t, samples[0], "km", 32, 40)
+	checkLiftPair(t, samples[0], "elevation_m", 200, 2100)
 	for _, tool := range []string{"aggregate_stats", "aggregate_time_series"} {
 		for _, metric := range []string{"total_distance", "avg_distance", "total_elevation"} {
 			args := fmt.Sprintf(`{"metric":%q}`, metric)

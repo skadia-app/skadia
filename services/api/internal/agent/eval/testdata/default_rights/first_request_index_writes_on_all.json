@@ -46,7 +46,7 @@
     "- compare_periods: Compare activity totals and heart rate for two inclusive ranges of local start days.",
     "- get_activity_detail: Read one activity recording.",
     "- get_background_job_status: Read the status of a user-owned background job by ID.",
-    "- preview_activity_selection: Preview matching activities (default 30 days).",
+    "- preview_activity_selection: Preview an activity selection for a change.",
     "- query_activities: List by local recording day (default 30 days).",
     "- query_records: Rank activities and legs by metric.",
     "- rename_activity [write]: Rename an owned activity after user confirmation.",

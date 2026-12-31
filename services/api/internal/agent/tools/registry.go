@@ -174,6 +174,8 @@ type PreviewExecutionDeps struct {
 	Readonly *pgxpool.Pool
 	SQLAgent *agent.SQLAgent
 	rules    *rulePreviewReads // only for a rule preview
+	// today is the account's current day, only for an activity selection.
+	today func() (time.Time, error)
 }
 
 type Deps struct {

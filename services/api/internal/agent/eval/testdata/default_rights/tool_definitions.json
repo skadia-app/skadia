@@ -2185,7 +2185,7 @@
   },
   "preview_activity_selection": {
     "name": "preview_activity_selection",
-    "description": "Preview matching activities (default 30 days). Distance/ascent exclude lifts, filters include them.",
+    "description": "Preview an activity selection for a change.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -2194,17 +2194,18 @@
             "format": "uuid",
             "type": "string"
           },
+          "minItems": 1,
           "type": "array"
         },
         "all_history": {
           "type": "boolean"
         },
         "country_codes": {
-          "description": "ISO-3166-1 alpha-2 country codes matched against all countries detected for an activity",
           "items": {
             "pattern": "^[A-Za-z]{2}$",
             "type": "string"
           },
+          "minItems": 1,
           "type": "array"
         },
         "date_from": {
@@ -2249,7 +2250,6 @@
           "type": "integer"
         },
         "sport_query": {
-          "description": "Sport, preferably as canonical key (e.g. cycling, running, hiking, swimming); the user's wording also works",
           "type": "string"
         },
         "sport_type": {
@@ -2262,7 +2262,6 @@
           "type": "string"
         },
         "title_search": {
-          "description": "Own titles only",
           "type": "string"
         }
       },

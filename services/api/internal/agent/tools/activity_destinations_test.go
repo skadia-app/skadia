@@ -1,10 +1,10 @@
 package tools
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestActivityDestinations(t *testing.T) {
@@ -25,14 +25,14 @@ func TestActivityDestinations(t *testing.T) {
 			id := insertActivityToolActivity(t, f.pool, f.userID, tc.name)
 			f.exec(t, `UPDATE activities SET start_city=$2,end_city=$3 WHERE id=$1`, id, tc.start, tc.end)
 			criteria := fmt.Sprintf(`{"title_search":%q}`, tc.name)
-			sample, err := previewActivitySelection(t.Context(), f.deps.Readonly, f.userID, activitySelectionCriteria{TitleSearch: tc.name}, time.Now(), 10)
+			sample, err := executePreviewActivitySelection(t.Context(), &PreviewExecutionDeps{Readonly: f.deps.Readonly, today: selectionToday}, f.userID, json.RawMessage(criteria))
 			if err != nil {
 				t.Fatal(err)
 			}
 			for name, rows := range map[string][]map[string]any{
 				"activities": f.read(t, "query_activities", criteria)["activities"].([]map[string]any),
 				"records":    f.read(t, "query_records", criteria)["records"].([]map[string]any),
-				"preview":    sample.Sample,
+				"preview":    sample.(map[string]any)["sample_activities"].([]map[string]any),
 				"routes":     f.read(t, "search_routes", fmt.Sprintf(`{"activity_id":%q}`, id))["routes"].([]map[string]any),
 			} {
 				if len(rows) != 1 {

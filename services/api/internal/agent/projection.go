@@ -113,6 +113,11 @@ func newProjection(tool, raw string, status ResultStatus) toolProjection {
 		}
 	case "dry_run_rule":
 		p.describeRuleSample(data)
+	case "preview_activity_selection":
+		if data["count"] != nil && data["executable"] != nil {
+			p.Coverage = "complete" // Every match is counted.
+			p.DetailsLimited = p.DetailsLimited || data["truncated"] == true
+		}
 	case "get_gear_documents":
 		p.Coverage = "complete" // Every linked document was read.
 	case weatherTool:
@@ -165,6 +170,8 @@ func fitToolResult(tool string, status ResultStatus, original any, try func(any)
 	switch {
 	case tool == "dry_run_rule" && status.Outcome == OutcomeSucceeded:
 		return fitRuleSample(obj, try)
+	case tool == "preview_activity_selection" && status.Outcome == OutcomeSucceeded && obj["executable"] != nil:
+		return fitSelectionPreview(obj, try)
 	case tool == "get_analytics" && resultCount(obj["version"]) == StoredAnalysisVersion:
 		return fitStoredAnalysis(obj, try)
 	case (tool == "list_automation_rules" || tool == "list_tags") && status.Outcome == OutcomeSucceeded:
@@ -242,6 +249,27 @@ func fitTagAssignment(tool string, obj map[string]any, try func(any) bool) bool 
 	}
 	delete(summary, "affected_ids")
 	return try(summary)
+}
+
+// The reference to a selection stays with its size, limits and criteria. Only
+// whole examples are left out, and their number always matches those shown.
+func fitSelectionPreview(obj map[string]any, try func(any) bool) bool {
+	samples, _ := obj["sample_activities"].([]any)
+	page := maps.Clone(obj)
+	fit := func(n int) bool {
+		page["sample_activities"], page["sample_count"] = samples[:n], n
+		page["truncated"] = resultCount(obj["count"]) > n
+		if n == 0 {
+			delete(page, "sample_activities")
+		}
+		return try(page)
+	}
+	if fitPrefix(len(samples), 0, fit) {
+		return true
+	}
+	// The reference counts more than the advice on using it.
+	delete(page, "note")
+	return fit(0)
 }
 
 // Keep each tag or catalog entry intact. Only advance past visible rows.

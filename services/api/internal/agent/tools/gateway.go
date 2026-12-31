@@ -432,7 +432,7 @@ func (g *Gateway) auditedRead(ctx context.Context, tool *Tool, req ToolExecution
 		ToolCallID: req.ToolCallID,
 		ToolName:   tool.Name,
 		Args:       args,
-	}, func() (any, json.RawMessage, error) {
+	}, func(int64) (any, json.RawMessage, error) {
 		result, err := g.executeReadTool(ctx, tool, req)
 		if tool.Name != "run_sql" {
 			return result, nil, err

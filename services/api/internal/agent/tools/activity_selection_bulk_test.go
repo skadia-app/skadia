@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/calendar"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
@@ -118,7 +121,7 @@ func TestBulkSelectionRequiresExplicitEffectiveCriteria(t *testing.T) {
 			{"all_history alone", `{"all_history":true}`, 4},
 		}
 		for _, tc := range cases {
-			preview, err := executePreviewActivitySelection(ctx, &PreviewExecutionDeps{Readonly: f.deps.Readonly}, f.userID, json.RawMessage(tc.sel))
+			preview, err := executePreviewActivitySelection(ctx, &PreviewExecutionDeps{Readonly: f.deps.Readonly, today: selectionToday}, f.userID, json.RawMessage(tc.sel))
 			if err != nil {
 				t.Fatalf("preview (%s): %v", tc.name, err)
 			}
@@ -205,14 +208,6 @@ func TestBulkSelectionRequiresExplicitEffectiveCriteria(t *testing.T) {
 		sample := value["sample_activities"].([]any)
 		if value["count"] != float64(1) || len(sample) != 1 || sample[0].(map[string]any)["id"] != ownID {
 			t.Fatalf("selection: %#v", value)
-		}
-	})
-
-	t.Run("preview_activity_selection keeps read-path behavior for empty and blank activity_ids", func(t *testing.T) {
-		for _, raw := range []string{`{"activity_ids":[]}`, fmt.Sprintf(`{"activity_ids":["","%s"]}`, ownID)} {
-			if _, err := executePreviewActivitySelection(ctx, &PreviewExecutionDeps{Readonly: f.deps.Readonly}, f.userID, json.RawMessage(raw)); err != nil {
-				t.Fatalf("executePreviewActivitySelection(%s): %v", raw, err)
-			}
 		}
 	})
 
@@ -479,4 +474,103 @@ func TestActivitySelectionReadsOneSnapshotInRepeatableReadTx(t *testing.T) {
 			t.Fatalf("READ COMMITTED control err = %T (%v), want filter exclusion error", err, err)
 		}
 	})
+}
+
+func TestSelectionPreviewRefusesInvalidInput(t *testing.T) {
+	f := newActivityFixture(t)
+	own := insertActivityToolActivity(t, f.pool, f.userID, "Run")
+	foreign := insertActivityToolActivity(t, f.pool, f.insertUser(t), "Private")
+	many := idList(slices.Repeat([]string{own}, maxBulkTagActivityIDs+1)...)
+	for _, tc := range []struct{ args, want string }{
+		{`{"activity_ids":[]}`, "activity_ids"},
+		{`{"activity_ids":["` + own + `","rejected"]}`, "activity_ids"},
+		{`{"activity_ids":["` + own + `",""]}`, "activity_ids"},
+		{`{"activity_ids":["` + strings.ReplaceAll(own, "-", "") + `"]}`, "activity_ids"},
+		{`{"activity_ids":["{` + own + `}"]}`, "activity_ids"},
+		{`{"activity_ids":["urn:uuid:` + own + `"]}`, "activity_ids"},
+		{`{"activity_ids":` + many + `}`, "activity_ids"},
+		{`{"activity_ids":["` + own + `","` + uuid.NewString() + `"]}`, "unknown or unavailable"},
+		// Missing and foreign recordings read the same, and come first.
+		{`{"activity_ids":["` + own + `","` + foreign + `"],"sport_type":"swimming"}`, "unknown or unavailable"},
+		{`{"activity_ids":["` + own + `"],"sport_type":"swimming"}`, "excluded by the selection filters"},
+		{`{"country_codes":[]}`, "country_codes"},
+		{`{"country_codes":["DE","rejected","FR"]}`, "country_codes"},
+		{`{"country_codes":["DE"," F"]}`, "country_codes"},
+		{`{"country_codes":["DE","ÄÖ"]}`, "country_codes"},
+		{`{"country_codes":"DE"}`, "country_codes"},
+		{`{"days":0}`, "days"},
+		{`{"days":1.5}`, "days"},
+		{`{"days":null}`, "days"},
+		{`{"days":1e30}`, "days"},
+		{`{"date_from":null}`, "date_from"},
+		{`{"date_from":"0000-01-01"}`, "date_from"},
+		{`{"date_from":"2026-02-30"}`, "date_from"},
+		{`{"date_from":"2026-02-02","date_to":"2026-02-01"}`, "date_to"},
+		{`{"min_distance_km":-1}`, "min_distance_km"},
+		{`{"min_distance_km":2,"max_distance_km":1}`, "min_distance_km"},
+		{`{"max_distance_km":1e306}`, "max_distance_km"},
+		{`{"min_distance_km":1e999999}`, "min_distance_km"},
+		{`{"sample_size":0}`, "sample_size"},
+		{`{"sample_size":51}`, "sample_size"},
+		{`{"sub_type":"  "}`, "sub_type"},
+		{`{"gear_id":"rejected"}`, "gear_id"},
+		{`{"sport_query":"rejected"}`, "sport_query"},
+		{`{"rejected":true}`, "unknown field"},
+		{`{"country_codes":["DE"],"consent":true}`, "unknown field"},
+	} {
+		_, err := runSelectionPreview(t, f.deps, f.userID, uuid.NewString(), tc.args)
+		inputErr, ok := errors.AsType[agent.ToolInputError](err)
+		if short := tc.args[:min(len(tc.args), 90)]; !ok || !strings.Contains(inputErr.Error(), tc.want) || strings.Contains(inputErr.Error(), "rejected") {
+			t.Errorf("%s: %v, want an input error about %s", short, err, tc.want)
+		}
+	}
+}
+
+func TestSelectionPreviewCriteria(t *testing.T) {
+	f := newActivityFixture(t)
+	recent := insertActivityToolActivity(t, f.pool, f.userID, "Recent")
+	old := insertActivityToolActivity(t, f.pool, f.userID, "Old")
+	f.exec(t, `UPDATE activities SET started_at=now()-interval '90 days', sport_type='cycling', sub_type='', visited_country_codes='{DE,FR}' WHERE id=$1`, old)
+	f.exec(t, `UPDATE activities SET sub_type='trail', visited_country_codes='{DE}', is_indoor=true WHERE id=$1`, recent)
+	day := func(back int) string { return calendar.Day(time.Now()).AddDate(0, 0, -back).Format(time.DateOnly) }
+	for _, tc := range []struct {
+		args     string
+		ids      []string
+		ref      bool
+		criteria map[string]any
+	}{
+		// Nothing was selected: the recent recordings only help to find a criterion.
+		{`{}`, []string{recent}, false, map[string]any{"days": 30.0, "default_days_applied": true}},
+		{`{"all_history":false,"title_search":"  ","date_to":" "}`, []string{recent}, false, map[string]any{"days": 30.0, "default_days_applied": true}},
+		{`{"all_history":true}`, []string{recent, old}, true, map[string]any{"all_history": true}},
+		{`{"country_codes":["fr","DE","De"]}`, []string{recent}, true, map[string]any{"country_codes": []any{"DE", "FR"}, "days": 30.0, "default_days_applied": true}},
+		{`{"country_codes":["fr"]}`, nil, false, map[string]any{"country_codes": []any{"FR"}, "days": 30.0, "default_days_applied": true}},
+		{`{"country_codes":["fr"],"all_history":true}`, []string{old}, true, map[string]any{"country_codes": []any{"FR"}, "all_history": true}},
+		{`{"sub_type":"","all_history":true}`, []string{old}, true, map[string]any{"sub_type": "", "all_history": true}},
+		{`{"is_indoor":false,"all_history":true}`, []string{old}, true, map[string]any{"is_indoor": false, "all_history": true}},
+		{`{"activity_ids":[" ` + strings.ToUpper(old) + ` ","` + old + `"]}`, []string{old}, true, map[string]any{"activity_ids": []any{old}}},
+		// Time bounds count for named recordings as well and replace the history.
+		{`{"activity_ids":["` + recent + `"],"all_history":true,"days":7}`, []string{recent}, true, map[string]any{"activity_ids": []any{recent}, "days": 7.0}},
+		{`{"date_to":"` + day(30) + `"}`, []string{old}, true, map[string]any{"date_to": day(30)}},
+		{`{"date_from":"0001-01-01","date_to":"9999-12-31"}`, []string{recent, old}, true, map[string]any{"date_from": "0001-01-01", "date_to": "9999-12-31"}},
+		// The last days and the bounds have no day in common.
+		{`{"days":7,"date_to":"` + day(30) + `"}`, nil, false, map[string]any{"days": 7.0, "date_to": day(30)}},
+	} {
+		got := previewSelection(t, f.deps, f.userID, uuid.NewString(), tc.args)
+		samples, _ := got["sample_activities"].([]any)
+		var ids []string
+		for _, s := range samples {
+			ids = append(ids, s.(map[string]any)["id"].(string))
+		}
+		criteria, _ := got["criteria"].(map[string]any)
+		if span, given := got["effective_range"]; given != (criteria["days"] != nil) || given && (span == nil) != strings.Contains(tc.args, `"days":7,"date_to"`) {
+			t.Errorf("%s: effective range %v", tc.args, span)
+		}
+		if got["count"] != float64(len(tc.ids)) || !slices.Equal(ids, tc.ids) || !reflect.DeepEqual(criteria, tc.criteria) {
+			t.Errorf("%s: %v", tc.args, got)
+		}
+		if _, ref := got["selection_ref"]; ref != tc.ref || got["executable"] != tc.ref || (got["note"] == noteNoCriteria) != (!tc.ref && got["count"] != 0.0) || got["selection"] != nil {
+			t.Errorf("%s: reference %v, executable %v, internal part %v", tc.args, got["selection_ref"], got["executable"], got["selection"])
+		}
+	}
 }

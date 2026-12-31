@@ -207,6 +207,9 @@ func TestBulkSelectionInputErrorsFitModelBudget(t *testing.T) {
 
 	unknownID := uuid.NewString()
 	for _, tc := range []struct{ name, args, hint string }{
+		{"preview_activity_selection", fmt.Sprintf(`{"activity_ids":["%s"],"days":7}`, oldActID), "excluded by the selection filters"},
+		{"preview_activity_selection", fmt.Sprintf(`{"activity_ids":["%s","%s"],"days":7}`, oldActID, unknownID), "unknown or unavailable"},
+		{"preview_activity_selection", `{"country_codes":["DE","private"]}`, "country_codes"},
 		{"batch_set_activity_gear", fmt.Sprintf(`{"gear_id":"%s","role_key":"primary","selection":{"activity_ids":["%s"],"days":7}}`, gearID, oldActID), "excluded by the selection filters"},
 		{"batch_set_activity_gear", fmt.Sprintf(`{"gear_id":"%s","role_key":"primary","selection":{"activity_ids":["%s","%s"],"days":7}}`, gearID, oldActID, unknownID), "unknown or unavailable"},
 		{"bulk_tag_activities", fmt.Sprintf(`{"tag_name":"Commute","mode":"add","selection":{"activity_ids":["%s"],"days":7}}`, oldActID), "excluded by the selection filters"},

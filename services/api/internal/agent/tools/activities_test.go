@@ -336,9 +336,9 @@ func TestActivityToolsCountMergedRecordingsOnce(t *testing.T) {
 	if rows, err := queryRowsForUser(ctx, deps, userID, routesSQL, params...); err != nil || len(rows) != 1 {
 		t.Fatalf("routes = %v, err = %v; want one activity", rows, err)
 	}
-	found, err := resolveActivitySelectionIDs(ctx, pool, userID, activitySelectionCriteria{Days: new(30)}, now, 10)
-	if err != nil || found.Count != 1 {
-		t.Fatalf("activity search = %+v, err = %v; want one activity", found, err)
+	found := selectRecordings(t, deps, userID, `{"days":30}`)
+	if found.Count != 1 {
+		t.Fatalf("activity search = %+v; want one activity", found)
 	}
 	for query, want := range map[string]int{"Merged": 1, "Original": 0, "Group": 0} {
 		raw, err := json.Marshal(resolveEntityArgs{EntityType: "activity", Query: query})
@@ -353,9 +353,9 @@ func TestActivityToolsCountMergedRecordingsOnce(t *testing.T) {
 			t.Errorf("activities named %q = %v, want %d", query, n, want)
 		}
 	}
-	named, err := resolveActivitySelectionIDs(ctx, pool, userID, activitySelectionCriteria{ActivityIDs: []string{source}}, now, 10)
-	if err != nil || named.Count != 1 {
-		t.Fatalf("activity named by ID = %+v, err = %v; want it reachable", named, err)
+	named := selectRecordings(t, deps, userID, `{"activity_ids":`+idList(source)+`}`)
+	if named.Count != 1 {
+		t.Fatalf("activity named by ID = %+v; want it reachable", named)
 	}
 }
 
@@ -855,14 +855,9 @@ func TestDurationAndBatchSelectionKeepParentAndLeg(t *testing.T) {
 	if err := pool.QueryRow(ctx, query, args...).Scan(&hours, &count); err != nil || count != 1 || hours != 0.5 {
 		t.Fatalf("hours %v count %v error %v", hours, count, err)
 	}
-	criteria := activitySelectionCriteria{AllHistory: true}
-	preview, err := previewActivitySelection(ctx, pool, user, criteria, now, 5)
-	if err != nil || preview.Count != 2 {
-		t.Fatalf("preview: %+v %v", preview, err)
-	}
-	selection, err := resolveActivitySelectionIDs(ctx, pool, user, criteria, now, 5)
-	if err != nil || len(selection.IDs) != 2 || !slices.Contains(selection.IDs, parent) || !slices.Contains(selection.IDs, leg) {
-		t.Fatalf("batch: %+v %v", selection, err)
+	selection := selectRecordings(t, &Deps{Readonly: testdb.OpenReadonly(t)}, user, `{"all_history":true}`)
+	if selection.Count != 2 || len(selection.IDs) != 2 || !slices.Contains(selection.IDs, parent) || !slices.Contains(selection.IDs, leg) {
+		t.Fatalf("batch: %+v", selection)
 	}
 }
 

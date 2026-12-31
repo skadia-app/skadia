@@ -82,7 +82,7 @@ func TestReadAndPreviewToolsRunWithSkadiaReadonlyAndRLSIsolation(t *testing.T) {
 	}
 
 	// 2. preview_activity_selection must succeed on skadia_readonly with RLS context set.
-	previewRes, err := executePreviewActivitySelection(ctx, &PreviewExecutionDeps{Readonly: db.ReadonlyPool}, userA, json.RawMessage(`{"days":30,"sample_size":10}`))
+	previewRes, err := executePreviewActivitySelection(ctx, &PreviewExecutionDeps{Readonly: db.ReadonlyPool, today: selectionToday}, userA, json.RawMessage(`{"days":30,"sample_size":10}`))
 	if err != nil {
 		t.Fatalf("executePreviewActivitySelection on skadia_readonly: %v", err)
 	}

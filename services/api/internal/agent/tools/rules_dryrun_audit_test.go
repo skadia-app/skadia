@@ -228,7 +228,7 @@ func yieldToOtherReader(t *testing.T, view string, before int64) {
 func TestSelectionPreviewAlongsideRulePreview(t *testing.T) {
 	f := newRulePreviewFixture(t)
 	f.gateway.Registry.Register(PreviewActivitySelectionTool())
-	selection := ToolExecutionRequest{UserID: f.owner, SessionID: uuid.NewString(), ToolCallID: "selection", ToolName: "preview_activity_selection", Args: json.RawMessage(`{"days":30}`)}
+	selection := ToolExecutionRequest{UserID: f.owner, SessionID: uuid.NewString(), ToolCallID: "selection", ToolName: previewSelectionTool, Args: json.RawMessage(`{"days":30}`)}
 	reader := f.hold(f.db.ReadonlyPool)
 	waiting := f.start(t.Context(), selection)
 	f.waitFor("the committed entry of the selection", func() bool { status, _ := f.entry(selection); return status == "pending" })

@@ -81,7 +81,7 @@ func (r *AgentToolRuntime) executeRead(ctx context.Context, req agent.ToolRuntim
 		CanAsk:               sink != nil && r.Deps.Confirm != nil,
 	}
 	switch tool.Name {
-	case "dry_run_rule", "get_activity_detail", "get_activity_tags", "get_isochrone", weatherToolName:
+	case "dry_run_rule", previewSelectionTool, "get_activity_detail", "get_activity_tags", "get_isochrone", weatherToolName:
 		// Validate the original keys and numbers before any consent stripping or rounding.
 	default:
 		call.Args = stripExternalReadConsentArgs(req.Args)
