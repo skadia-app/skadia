@@ -11227,6 +11227,30 @@
             "external_geocoding": "Search place via external service?",
             "default": "Run external lookup?"
           }
+        },
+        "criteria": {
+          "activityIds": "Individually selected activities",
+          "allHistory": "Entire history",
+          "countries": "Countries",
+          "from": "From",
+          "to": "To",
+          "days": "Last days",
+          "gearId": "Gear ID",
+          "commute": "Commute",
+          "electric": "E-Bike",
+          "indoor": "Indoor",
+          "virtual": "Virtual",
+          "maxDistance": "Distance at most",
+          "minDistance": "Distance at least",
+          "sport": "Sport",
+          "subType": "Subtype",
+          "title": "Title contains"
+        },
+        "recompute": {
+          "scope": "Recalculation",
+          "gearUsage": "Gear usage",
+          "liftStats": "Lift values",
+          "gearUsageMayChange": "This may also change gear usage."
         }
       },
       "unknown": "Decision unknown",

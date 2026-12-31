@@ -4,6 +4,7 @@ import type { TFunction } from 'i18next'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { renderWriteSummary } from './writeSummary'
 import { formatRoutingVariantPreview } from './routingVariantPreview'
+import { recomputeLines, selectionLines } from './selectionPreview'
 import type { ToolConfirmRequest } from './ChatToolConfirm'
 import { isRecord } from '@/lib/isRecord'
 import { textValue } from '@/lib/textValue'
@@ -183,6 +184,7 @@ function formatPreview(
     if (mode) lines.push(`${t('chatPage.confirm.preview.action')}: ${formatMode(mode, t)}`)
     const gearName = textValue(preview.gear_name)
     if (gearName) lines.push(`${t('chatPage.confirm.preview.gear')}: ${gearName}`)
+    lines.push(...recomputeLines(preview, t))
     // Only a gear change lists its fields and attribute keys here.
     const changedFields = uniqueStrings(preview.fields, preview.attribute_keys)
     if (changedFields.length > 0) {
@@ -197,7 +199,7 @@ function formatPreview(
     }
     if (isRecord(preview.criteria)) {
       lines.push(`${t('chatPage.confirm.preview.selection')}:`)
-      lines.push(formatObjectLines(preview.criteria, '  '))
+      lines.push(...selectionLines(preview.criteria, t, formatDistance, locale).map(line => `  ${line}`))
     }
     if (Array.isArray(preview.sample_activities) && preview.sample_activities.length > 0) {
       lines.push(`${t('chatPage.confirm.preview.examples')}:`)

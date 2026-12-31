@@ -11227,6 +11227,30 @@
             "external_geocoding": "¿Buscar el lugar mediante un servicio externo?",
             "default": "¿Ejecutar consulta externa?"
           }
+        },
+        "criteria": {
+          "activityIds": "Actividades seleccionadas una a una",
+          "allHistory": "Todo el historial",
+          "countries": "Países",
+          "from": "Desde",
+          "to": "Hasta",
+          "days": "Últimos días",
+          "gearId": "ID del equipamiento",
+          "commute": "Desplazamiento",
+          "electric": "E-Bike",
+          "indoor": "Indoor",
+          "virtual": "Virtual",
+          "maxDistance": "Distancia máxima",
+          "minDistance": "Distancia mínima",
+          "sport": "Deporte",
+          "subType": "Subtipo",
+          "title": "El título contiene"
+        },
+        "recompute": {
+          "scope": "Recálculo",
+          "gearUsage": "Uso del equipamiento",
+          "liftStats": "Valores de Lift",
+          "gearUsageMayChange": "También puede cambiar el uso del equipamiento."
         }
       },
       "unknown": "Decisión desconocida",

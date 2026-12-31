@@ -16,6 +16,7 @@
 - Controllo dei valori: hint = segnalazione, suggested value = suggerimento, implausible = poco plausibile, elevation (indicatore) = dislivello, moving time = tempo in movimento.
 - Valutazione dei modelli (LLM) — reasoning effort = sforzo di ragionamento, test case = caso di test, requests per minute = richieste al minuto, interrupted = interrotta.
 - Nella chat, «Confermato» indica la decisione e «Eseguito» il completamento con successo. Il conteggio può riguardare l’intera selezione anche quando la scheda indica «Dettagli ridotti».
+- Selezione per le modifiche in chat: anteprima (mostra le registrazioni interessate), selezione (l’insieme concordato con i suoi filtri), ricalcolare (uso del Gear, valori Lift).
 - Autorizzazioni dell’assistente (impostazioni): area = area (ciò che l’assistente può leggere, ad es. «Attività»), read access = accesso in lettura, free queries = query libere (query SQL proprie dell’assistente), document text = testo dei documenti (testo OCR), route planning = pianificazione dei percorsi, saved routes & places = percorsi e luoghi salvati. La pianificazione e i percorsi salvati sono due aree distinte.
 - Regole di automazione — light phase = Fase di luce, enable delivery = Autorizza invio, preview only = Solo anteprima, simulate = Simula, weather tag = tag meteo.
 - Regole di automazione — dwell = Permanenza nella zona, inactive copy = copia inattiva, prepend to title = Aggiungi all’inizio del titolo, append to title = Aggiungi alla fine del titolo, set description = Imposta descrizione.
