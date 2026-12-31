@@ -10,13 +10,8 @@ step "Step 16: Compose render check"
 
 # Compose checks exactly the file that is installed afterwards.
 env_set "SKADIA_SETUP_STATE" "complete"
-_compose_file_for_check="$(env_get "COMPOSE_FILE")"
-_compose_profiles_for_check="$(env_get "COMPOSE_PROFILES")"
-_compose_separator_for_check="$(env_get "COMPOSE_PATH_SEPARATOR")"
-if COMPOSE_FILE="${_compose_file_for_check:-docker-compose.yml}" \
-   COMPOSE_PROFILES="${_compose_profiles_for_check:-}" \
-   COMPOSE_PATH_SEPARATOR="${_compose_separator_for_check:-:}" \
-   "$RUNTIME" compose --env-file "$SETUP_ENV" config >/dev/null; then
+# The subshell keeps the message of finish_setup visible after Ctrl+C.
+if (draft_compose config) >/dev/null; then
     ok "Compose configuration renders successfully."
 else
     error "Compose configuration did not render. Review .env and docker-compose.yml."

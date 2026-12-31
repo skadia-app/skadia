@@ -4661,6 +4661,114 @@ test_segment_download_rejects_an_unknown_region() {
     [ ! -e "$dir/calls" ] || fail "compose called for an unknown region"
 }
 
+DATABASE_LOGIN_KEYS='^(API|MAPWORK|ML)_DATABASE_URL=|^SKADIA_ACCOUNT_MODE='
+
+test_database_logins_change_and_return() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    if run_setup_args "$tmp" --database-logins own; then fail "changed logins without .env"; fi
+    assert_contains "There is no .env" "$tmp/out"
+    if run_setup_args "$tmp" --database-logins; then fail "accepted no target"; fi
+    assert_contains "must be own or owner" "$tmp/out"
+
+    printf '%s\n' '# my notes' "POSTGRES_PASSWORD='s\$ecret&#/\\1 \"x\"'" 'MY_OWN=1  # stays' '# SKADIA_ACCOUNT_MODE=off' '' '  INDENTED=2' > "$tmp/.env"
+    cp "$tmp/.env" "$tmp/start"
+    stub_command "$tmp" podman 'if [ "${2:-}" = "--env-file" ] && [ "$4" != exec ]; then grep -c "^API_DATABASE_URL=postgres" "$3" >> drafts || true; fi
+        grep -c "^API_DATABASE_URL=" .env >> installed || true; [ -z "${API_DATABASE_URL+x}" ] || touch leaked'
+    : > "$tmp/commands.log"
+    API_DATABASE_URL=other run_setup_args "$tmp" --database-logins own
+    grep -o 'build api\|run .*' "$tmp/commands.log" > "$tmp/steps"
+    printf '%s\n' 'build api' 'run --rm -T api-setup /api setup -check ' 'run --rm -T api-setup ' | diff - "$tmp/steps" || fail "unexpected steps"
+    [ "$(sort -u "$tmp/drafts")" = 1 ] || fail "a step ran without the new logins"
+    [ "$(sort -u "$tmp/installed")" = 0 ] || fail ".env changed before the logins were tried"
+    [ ! -e "$tmp/leaked" ] || fail "the shell hides the new logins from Compose"
+    ! grep -qE '[0-9a-f]{32}' "$tmp/out" "$tmp/commands.log" || fail "a password is visible"
+    assert_env "$tmp/.env" "SKADIA_ACCOUNT_MODE" "strict"
+    assert_file_mode "$tmp/.env" "600"
+    grep -vE "$DATABASE_LOGIN_KEYS" "$tmp/.env" | diff <(grep -v SKADIA_ACCOUNT_MODE "$tmp/start") - || fail "other lines changed"
+
+    cp "$tmp/.env" "$tmp/own"
+    run_setup_args "$tmp" --database-logins=own
+    diff "$tmp/own" "$tmp/.env" || fail "a repeated change set other passwords"
+
+    # The way back works without a runtime and a database.
+    stub_command "$tmp" podman 'exit 1'
+    run_setup_args "$tmp" --database-logins owner
+    assert_contains "The own logins keep their passwords" "$tmp/out"
+    assert_contains "SKADIA_ACCOUNT_MODE is off" "$tmp/out"
+    assert_env "$tmp/.env" "SKADIA_ACCOUNT_MODE" "off"
+    [ "$(grep -cE '^(API|MAPWORK|ML)_DATABASE_URL=$' "$tmp/.env")" = 3 ] || fail "a login of a service is left"
+    grep -vE "$DATABASE_LOGIN_KEYS" "$tmp/.env" | diff <(grep -v SKADIA_ACCOUNT_MODE "$tmp/start") - || fail "other lines changed on the way back"
+
+    # With the database it also removes the passwords of the own logins.
+    stub_command "$tmp" podman ''
+    : > "$tmp/commands.log"
+    run_setup_args "$tmp" --database-logins owner
+    [ "$(grep 'exec -T postgres psql' "$tmp/commands.log" | tr -d '\\' | grep -oE 'skadia_[a-z]+_skadia PASSWORD NULL' | wc -l)" = 3 ] || fail "a login keeps its password"
+    assert_not_contains "keep their passwords" "$tmp/out"
+
+    # Without own logins there is nothing to change back in .env.
+    printf 'POSTGRES_PASSWORD=synthetic\nSKADIA_ACCOUNT_MODE=report\n' > "$tmp/.env"
+    cp "$tmp/.env" "$tmp/before"
+    run_setup_args "$tmp" --database-logins owner
+    diff "$tmp/before" "$tmp/.env" || fail "the way back changed an installation without own logins"
+
+    # A link to the installation gives Compose no other directory names.
+    ln -s "$tmp" "$tmp/link"
+    stub_command "$tmp" podman 'echo "$PWD" >> directories'
+    run_setup_args "$tmp/link" --database-logins own
+    [ "$(sort -u "$tmp/directories")" = "$(cd "$tmp" && pwd -P)" ] || fail "Compose ran in: $(sort -u "$tmp/directories")"
+    assert_env_matches "$tmp/.env" "API_DATABASE_URL" '^postgres://skadia_api_skadia:'
+}
+
+test_database_logins_change_uses_the_compose_files_of_the_installation() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf 'POSTGRES_PASSWORD=synthetic\n' > "$tmp/.env"
+    cp "$tmp/.env" "$tmp/start"
+    printf 'services: {}\n' > "$tmp/docker-compose.override.yml"
+    stub_command "$tmp" podman '[ "${2:-}" != "--env-file" ] || echo "$COMPOSE_FILE" >> files'
+    if run_setup_args "$tmp" --database-logins own; then fail "ignored an override file"; fi
+    assert_contains "SKADIA_ALLOW_COMPOSE_OVERRIDE=true ./scripts/setup.sh --database-logins own" "$tmp/out"
+    [ ! -e "$tmp/files" ] || fail "Compose ran without the override file"
+    diff "$tmp/start" "$tmp/.env" || fail ".env changed"
+
+    SKADIA_ALLOW_COMPOSE_OVERRIDE=true run_setup_args "$tmp" --database-logins own
+    [ "$(sort -u "$tmp/files")" = "docker-compose.yml:docker-compose.override.yml" ] || fail "Compose ran with: $(sort -u "$tmp/files")"
+    assert_env "$tmp/.env" "COMPOSE_FILE" "docker-compose.yml:docker-compose.override.yml"
+    run_setup_args "$tmp" --database-logins owner
+
+    printf 'POSTGRES_PASSWORD=synthetic\nCOMPOSE_FILE=other.yml\n' > "$tmp/.env"
+    if run_setup_args "$tmp" --database-logins own; then fail "accepted unknown Compose files"; fi
+    assert_contains "Custom COMPOSE_FILE is set to 'other.yml'." "$tmp/out"
+}
+
+test_database_logins_change_stops_without_a_trace() {
+    local tmp step
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf 'POSTGRES_PASSWORD=synthetic\n' > "$tmp/.env"
+    cp "$tmp/.env" "$tmp/start"
+    # The database has processes of its own, which are no running service.
+    stub_command "$tmp" podman "case \"\$*\" in *pg_stat_activity*\"backend_type = 'client backend'\"*) echo 2 ;; esac"
+    if run_setup_args "$tmp" --database-logins own; then fail "went on next to running services"; fi
+    assert_contains "(2 connections)" "$tmp/out"
+    ! grep -q 'build api' "$tmp/commands.log" || fail "built the image next to running services"
+    diff "$tmp/start" "$tmp/.env" || fail ".env changed next to running services"
+    for step in 'build api' '-check' 'api-setup'; do
+        stub_command "$tmp" podman "case \"\$*\" in *'$step') exit 1 ;; esac"
+        if run_setup_args "$tmp" --database-logins own; then fail "went on after a failure at $step"; fi
+        diff "$tmp/start" "$tmp/.env" || fail ".env changed although $step failed"
+        ! compgen -G "$tmp/.env.setup.*" >/dev/null || fail "a draft with passwords is left after $step"
+    done
+    stub_command "$tmp" podman 'case "$*" in *api-setup) echo OTHER=1 >> .env ;; esac'
+    if run_setup_args "$tmp" --database-logins own; then fail "overwrote a change made meanwhile"; fi
+    assert_contains ".env was changed while setup was running" "$tmp/out"
+    assert_env "$tmp/.env" "OTHER" "1"
+}
+
 test_compose_gives_the_owner_login_only_to_the_setup() {
     local file="$ROOT/docker-compose.yml" owner='postgres://skadia:${POSTGRES_PASSWORD}@'
     [ "$(grep -cF "$owner" "$file")" = 3 ] || fail "unexpected use of the login of the database owner"
