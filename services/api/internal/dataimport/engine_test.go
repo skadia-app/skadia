@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
@@ -367,6 +368,15 @@ func newEngine(pool *pgxpool.Pool) *Engine {
 		ShadowFS: newMockShadowFS(),
 		Config:   EngineConfig{},
 	}
+}
+
+// newBoundEngine is newEngine with sessions that belong to an account.
+func newBoundEngine(t *testing.T) *Engine {
+	t.Helper()
+	pool, accounts := strict.Open(t)
+	eng := newEngine(pool)
+	eng.Accounts = accounts
+	return eng
 }
 
 // openZipSource opens a ZipSource from path, failing the test on error.

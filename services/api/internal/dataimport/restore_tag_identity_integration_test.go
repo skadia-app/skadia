@@ -25,7 +25,9 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/dataimport"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
@@ -280,13 +282,18 @@ func (s *tagRestoreTestShadowFS) DeleteCompanionAt(_ context.Context, _ string) 
 
 var _ shadowfs.ShadowFS = (*tagRestoreTestShadowFS)(nil)
 
+// runTagRestoreImport imports an archive in the strict mode, unless the test
+// has a pool with a role of its own.
 func runTagRestoreImport(t *testing.T, pool *pgxpool.Pool, targetUserID string, src dataimport.Source, onProgress func(dataimport.ProgressEvent)) *dataimport.ImportResult {
 	t.Helper()
 	eng := &dataimport.Engine{
 		DB:       pool,
 		ShadowFS: &tagRestoreTestShadowFS{},
 	}
-	res, err := eng.RunImport(context.Background(), dataimport.ImportInput{
+	if pool == testdb.Open(t) {
+		eng.DB, eng.Accounts = strict.Open(t)
+	}
+	res, err := eng.RunImport(dbaccount.As(context.Background(), targetUserID), dataimport.ImportInput{
 		Source:       src,
 		TargetUserID: targetUserID,
 		OnProgress:   onProgress,
@@ -1683,12 +1690,13 @@ func TestGDPRExportToFreshAccountRestoreRoundtripSingleAndMultipart(t *testing.T
 				GDPRExportPartTargetBytes:         1 << 20,
 				GDPRMultipartMaxParts:             16,
 			}
-			h := auth.NewHandler(db, cfg, settings.NewStoreForTest(map[string]string{}), &auth.Mailer{}, middleware.NewRateLimiter(exportCtx), exportCtx)
+			program, accounts := strict.Open(t)
+			h := auth.NewHandler(&database.DB{Pool: program, Accounts: accounts}, cfg, settings.NewStoreForTest(map[string]string{}), &auth.Mailer{}, middleware.NewRateLimiter(exportCtx), exportCtx)
 			h.ShadowFS = srcFS
 			h.ArtifactStore = store
 
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/data-export", nil).
-				WithContext(context.WithValue(ctx, middleware.UserIDKey, srcUserID))
+				WithContext(context.WithValue(dbaccount.As(ctx, srcUserID), middleware.UserIDKey, srcUserID))
 			rec := httptest.NewRecorder()
 			h.DataExport(rec, req)
 			if rec.Code != http.StatusAccepted {

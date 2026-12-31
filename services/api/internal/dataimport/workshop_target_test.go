@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // commitWorkshopChanges commits one workshop request for owner.
@@ -97,7 +98,7 @@ func TestWorkshopRestoreResetsEmptyTakeover(t *testing.T) {
 	if !before.takenOver || before.operations != 1 || before.checks != 1 {
 		t.Fatalf("before restore %+v", before)
 	}
-	result, err := newEngine(pool).RunImport(ctx, ImportInput{Source: openZipSource(t, legacyWorkshopArchive(t)), TargetUserID: owner})
+	result, err := newBoundEngine(t).RunImport(dbaccount.As(ctx, owner), ImportInput{Source: openZipSource(t, legacyWorkshopArchive(t)), TargetUserID: owner})
 	if err != nil {
 		t.Fatalf("restore: %v", err)
 	}
@@ -189,7 +190,7 @@ func TestWorkshopRestoreResetKeepsPartNumbers(t *testing.T) {
 	}
 	commitWorkshopChanges(t, pool, owner, takeoverChange(time.Now()))
 	before := readWorkshopTarget(t, pool, owner)
-	result, err := newEngine(pool).RunImport(ctx, ImportInput{Source: openZipSource(t, legacyWorkshopArchive(t)), TargetUserID: owner})
+	result, err := newBoundEngine(t).RunImport(dbaccount.As(ctx, owner), ImportInput{Source: openZipSource(t, legacyWorkshopArchive(t)), TargetUserID: owner})
 	if err != nil {
 		t.Fatalf("restore: %v", err)
 	}
@@ -425,7 +426,7 @@ func TestWorkshopRestoreWarnsAboutSameNamedEquipment(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO gear(user_id,name,type,scope) VALUES($1,'tour ','bike','bike')`, owner); err != nil {
 		t.Fatal(err)
 	}
-	result, err := newEngine(pool).RunImport(ctx, ImportInput{Source: openZipSource(t, legacyWorkshopArchive(t)), TargetUserID: owner})
+	result, err := newBoundEngine(t).RunImport(dbaccount.As(ctx, owner), ImportInput{Source: openZipSource(t, legacyWorkshopArchive(t)), TargetUserID: owner})
 	if err != nil {
 		t.Fatalf("restore: %v", err)
 	}

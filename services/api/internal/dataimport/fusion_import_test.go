@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // ---------------------------------------------------------------------------
@@ -76,8 +78,8 @@ func TestFusionMembershipsImport(t *testing.T) {
 	})
 
 	src := openZipSource(t, zipPath)
-	eng := newEngine(pool)
-	result, err := eng.RunImport(context.Background(), ImportInput{
+	eng := newBoundEngine(t)
+	result, err := eng.RunImport(dbaccount.As(t.Context(), userID), ImportInput{
 		Source:       src,
 		TargetUserID: userID,
 	})
