@@ -192,7 +192,9 @@ func TestSessionBoundaries(t *testing.T) {
 		if uses != "" {
 			for op := range strings.SplitSeq(uses, "\n") {
 				site := path + " " + op
-				if !allowed[site] {
+				if !allowed[site] && strings.HasSuffix(op, ":MapPool") {
+					t.Errorf("%s: only code that works on the map data alone, as dbaccount.Maps or dbaccount.MapStructure, may use the map pool; requests, jobs and settings use the main pool. List such code in testdata/session-uses.txt", site)
+				} else if !allowed[site] {
 					t.Errorf("%s: use the shared database pool, the logins of config.DatabaseLogins, the dbaccount helpers and extproc for other programs. Review any necessary exception in testdata/session-uses.txt", site)
 				}
 				delete(allowed, site)

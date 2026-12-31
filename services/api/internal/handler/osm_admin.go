@@ -595,10 +595,11 @@ func (h *Handler) RetryOSMEnrichment(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) runOSMEnrichment(ctx context.Context, jobID, regionFilter string) {
 	defer capabilities.InvalidateCache()
-	reporter := h.mapJobReporter(ctx, jobID)
-	pipeline := &osmregions.Pipeline{Pool: reporter.db.Pool, DataDir: h.Config.OSMDataDir, DBURL: h.Config.MapDatabaseURL}
+	reporter := &jobReporter{db: h.DB, jobID: jobID, stop: ctx}
+	maps := h.DB.MapPool()
+	pipeline := &osmregions.Pipeline{Pool: maps, DataDir: h.Config.OSMDataDir, DBURL: h.Config.MapDatabaseURL}
 	pipeline.RunEnrichmentAndSplitting(ctx, regionFilter, reporter)
-	h.recordGeodataChange(reporter.db.Pool, geodataChange{kinds: []geodata.ReloadKind{geodata.ReloadOSM}})
+	h.recordGeodataChange(maps, geodataChange{kinds: []geodata.ReloadKind{geodata.ReloadOSM}})
 	failStoppedJob(ctx, reporter)
 }
 

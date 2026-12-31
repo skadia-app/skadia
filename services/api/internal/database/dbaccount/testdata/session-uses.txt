@@ -5,7 +5,7 @@ cmd/api/database_startup.go setUpInstallation:dbaccount.Setup
 cmd/api/database_startup.go setUpSchema:dbaccount.Setup
 cmd/api/geodata_cli.go prepareAdoptionReadOnly:pgx.ConnectConfig
 cmd/api/geodata_wiring.go newGeodataRuntime:MapPool
-cmd/api/main.go serveWithAccounts:MapPool
+cmd/api/geodata_wiring.go newOfflineBuilder:MapPool
 cmd/api/main.go startServerDatabase:database.NewSetup
 cmd/api/osm_cli.go runEnsureOSMIndexesCLI:database.New
 cmd/api/routing_startup.go startGeodataAdoption:MapPool
@@ -46,8 +46,9 @@ internal/database/value_totals_reapply.go watchValueCheckInputsOfTx:dbaccount.Fo
 internal/extproc/env.go environment:os.Environ
 internal/extproc/extproc.go Command:exec.CommandContext
 internal/extproc/extproc.go global:exec.Cmd
+internal/handler/dem_import.go *Handler.runDEMImportJob:MapPool
 internal/handler/dem_import.go *Handler.runDEMImportJob:dbaccount.MapStructure
-internal/handler/job_reporter.go *Handler.mapJobReporter:MapPool
+internal/handler/osm_admin.go *Handler.runOSMEnrichment:MapPool
 internal/osm/country_boundary_index.go refreshCountryBoundaryIndexRows:temp:country_boundary_copy
 internal/osm/country_boundary_index.go refreshCountryBoundaryIndexRows:temp:country_boundary_edges_copy
 internal/osm/enrichment.go RunSpatialEnrichmentOpts:dbaccount.MapStructure
@@ -60,4 +61,3 @@ internal/osm/pipeline_staging.go dropImportObjects:dbaccount.MapStructure
 internal/osm/repair.go repairCorruptedTableWith:dbaccount.MapStructure
 internal/osm/required_indexes.go ensureRequiredIndexes:dbaccount.MapStructure
 internal/osm/required_indexes.go ensureTableIndexes:dbaccount.MapStructure
-internal/tasks/jobs.go *runReporter.exec:MapPool

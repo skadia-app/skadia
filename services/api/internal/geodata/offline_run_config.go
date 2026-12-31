@@ -83,7 +83,9 @@ func (s OfflineSettings) LimitsOff() bool {
 // OfflineConfig wires an OfflineBuilder. DB, Store, ScratchDir and
 // Upstream are required.
 type OfflineConfig struct {
-	DB         DB
+	DB DB
+	// Jobs records the figures of a run in its job row; nil: DB.
+	Jobs       Querier
 	Store      offlinemap.Store
 	ScratchDir string // OFFLINE_MAP_DIR/scratch (offlinemap.ScratchDir)
 	// Upstream is the process's one client of the upstream build host; its
@@ -127,6 +129,9 @@ type OfflineBuilder struct {
 
 // NewOfflineBuilder returns a builder; missing hooks get their defaults.
 func NewOfflineBuilder(cfg OfflineConfig) *OfflineBuilder {
+	if cfg.Jobs == nil {
+		cfg.Jobs = cfg.DB
+	}
 	if cfg.Request == nil {
 		cfg.Request = func(ctx context.Context, mode tasks.RequestMode) error {
 			_, err := tasks.RequestRun(ctx, OfflineMapKey, mode)

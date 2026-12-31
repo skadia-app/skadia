@@ -24,8 +24,8 @@ func ImportWorker(t testing.TB, url string) (*pgxpool.Pool, string) {
 	}
 	t.Cleanup(pool.Close)
 	job := uuid.NewString()
-	if _, err := pool.Exec(ctx, `INSERT INTO background_jobs(id,user_id,job_type,status,worker_id)
-		VALUES($1,'system','test_import','running','import-worker')`, job); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO background_jobs(id,user_id,job_type,status,worker_id,task_key)
+		VALUES($1,'system','test_import','running','import-worker','geodata.reconcile')`, job); err != nil {
 		t.Fatal(err)
 	}
 	return pool, job

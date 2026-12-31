@@ -170,10 +170,9 @@ func (e *Engine) GoJob(jobID string, fn func(ctx context.Context)) {
 
 // runReporter is the Reporter of an engine run.
 type runReporter struct {
-	mapProgress bool
-	e           *Engine
-	jobID       string
-	job         *localJob
+	e     *Engine
+	jobID string
+	job   *localJob
 
 	mu           sync.Mutex
 	progress     int64
@@ -186,11 +185,7 @@ func (r *runReporter) exec(sql string, args ...any) {
 	ctx, cancel := r.e.stmtCtx(context.Background())
 	defer cancel()
 	all := append([]any{r.jobID, r.e.cfg.WorkerID}, args...)
-	pool := r.e.pool
-	if r.mapProgress && r.e.cfg.MapPool != nil {
-		pool = r.e.cfg.MapPool
-	}
-	if _, err := pool.Exec(dbaccount.System(ctx, dbaccount.Jobs), sql, all...); err != nil {
+	if _, err := r.e.pool.Exec(dbaccount.System(ctx, dbaccount.Jobs), sql, all...); err != nil {
 		slog.Debug("tasks: reporter write failed", "job_id", r.jobID, "error", err)
 	}
 }

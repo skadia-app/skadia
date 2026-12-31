@@ -80,8 +80,8 @@ func (h *Handler) runDEMImportJob(jobID, source string) {
 	if !ok {
 		return
 	}
-	reporter := h.mapJobReporter(ctx, jobID)
-	pool := reporter.db.Pool
+	reporter := &jobReporter{db: h.DB, jobID: jobID, stop: ctx}
+	pool := h.DB.MapPool()
 	structure := dbaccount.MapStructure(ctx)
 	defer func() {
 		if rec := recover(); rec != nil {
@@ -118,7 +118,7 @@ func (h *Handler) runDEMImportJob(jobID, source string) {
 	if h.DB.Accounts.Enabled() {
 		_, err = pool.Exec(structure, "VACUUM ANALYZE dem.raster_tiles")
 	} else {
-		err = runVacuumAnalyzeDEM(ctx, h.Config.MapDatabaseURL, dbutil.ApplicationName(h.DB.Pool))
+		err = runVacuumAnalyzeDEM(ctx, h.Config.MapDatabaseURL, dbutil.ApplicationName(pool))
 	}
 	if err != nil {
 		slog.Warn("dem import: VACUUM ANALYZE skipped", "error", err, "job_id", jobID)

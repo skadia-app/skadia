@@ -44,6 +44,20 @@ func (s *Switch) InstallSetup(cfg *pgxpool.Config) error    { return s.installLo
 func (s *Switch) InstallMaps(cfg *pgxpool.Config) error     { return s.installLogin(cfg, structureLogin) }
 func (s *Switch) InstallReadonly(cfg *pgxpool.Config) error { return s.installLogin(cfg, sqlLogin) }
 
+// refuseOtherWork keeps a valid identity other than map work off the sessions
+// of the map pool, at checkout and in a part of a transaction; it belongs on
+// the main pool. The report mode only notes it.
+func (s *Switch) refuseOtherWork(st *session, want identity) error {
+	if !st.maps || want.base == "" || want.login() || want.err != nil || want.purpose == Maps {
+		return nil
+	}
+	s.report("other work on the map pool")
+	if s.mode == Report {
+		return nil
+	}
+	return ErrIdentity
+}
+
 func (s *Switch) installLogin(cfg *pgxpool.Config, login string) error {
 	if err := s.Install(cfg); err != nil || s.off() {
 		return err
@@ -53,7 +67,7 @@ func (s *Switch) installLogin(cfg *pgxpool.Config, login string) error {
 		if err != nil {
 			return false, err
 		}
-		st.reader = false
+		st.reader, st.maps = false, login == structureLogin
 		want := wanted(ctx)
 		// An identified caller uses the reader login as-is. The transaction
 		// sets its local account, and the original context stays valid for
@@ -63,6 +77,9 @@ func (s *Switch) installLogin(cfg *pgxpool.Config, login string) error {
 			if login == sqlLogin && want != (identity{}) {
 				s.report("expected reader login")
 				return true, ErrIdentity
+			}
+			if err := s.refuseOtherWork(st, want); err != nil {
+				return true, err
 			}
 			return s.prepare(ctx, conn)
 		}

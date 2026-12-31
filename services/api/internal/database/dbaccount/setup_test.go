@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -66,6 +67,46 @@ func TestReaderLogin(t *testing.T) {
 			}
 			if err = pool.Ping(FreeSQL(ctx)); err != nil {
 				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// The map pool takes map work alone. A report names other work and lets it
+// run, like work without an identity.
+func TestMapPoolTakesMapWork(t *testing.T) {
+	for name, mode := range map[string]Mode{"report": Report, "strict": Strict} {
+		t.Run(name, func(t *testing.T) {
+			s := NewSwitch(mode)
+			pool := loginPool(t, s.InstallMaps)
+			for _, ctx := range []context.Context{System(t.Context(), Maps), MapStructure(t.Context()), System(t.Context(), Maps)} {
+				if err := pool.Ping(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if s.Reports() != 0 {
+				t.Fatal(s.ReportCounts())
+			}
+			other := []context.Context{System(t.Context(), Jobs), System(t.Context(), Settings), As(t.Context(), a), AsGuest(t.Context())}
+			for _, ctx := range other {
+				if err := pool.Ping(ctx); mode == Strict && !errors.Is(err, ErrIdentity) || mode == Report && err != nil {
+					t.Error(err)
+				}
+			}
+			// The same holds for a part of a transaction that began as map work.
+			ctx := System(t.Context(), Maps)
+			err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+				ran := func(context.Context) error { return nil }
+				if err := InSystem(ctx, tx, Maps, ran); err != nil {
+					t.Error(err)
+				}
+				if err := InSystem(ctx, tx, Jobs, ran); mode == Strict && !errors.Is(err, ErrIdentity) || mode == Report && err != nil {
+					t.Error(err)
+				}
+				return nil
+			})
+			if n := s.ReportCounts()["other work on the map pool"]; err != nil || n != uint64(len(other)+1) {
+				t.Fatal(err, s.ReportCounts())
 			}
 		})
 	}

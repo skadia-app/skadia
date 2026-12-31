@@ -177,9 +177,7 @@ const (
 // Definition is one task of the catalogue (§4.2).
 type Definition struct {
 	// Work applies only to system schedules. User schedules take their owner from the locked row.
-	Work dbaccount.WorkOrigin `json:"-"`
-	// Keep progress updates on the pool holding this task’s session locks.
-	MapProgress       bool                                            `json:"-"`
+	Work              dbaccount.WorkOrigin                            `json:"-"`
 	Key               string                                          // unique, dotted
 	JobType           string                                          // background_jobs.job_type; defaults to Key
 	Scope             string                                          // "system" | "user"

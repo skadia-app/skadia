@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -337,26 +338,29 @@ func (b *importBuild) populate(ctx context.Context, pool *pgxpool.Pool, progress
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var failure error
-	var done int64
+	finished := make(chan struct{}, len(b.tables))
 	report := func(table string, err error) {
+		if err == nil {
+			finished <- struct{}{}
+			return
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		// A fatal outcome in any session rules out fallback, even if a
 		// different session has already reported a recoverable SQL error.
-		if err != nil {
-			if failure == nil || !canMerge(ctx, err) {
-				failure = fmt.Errorf("build %s: %w", table, err)
-			}
-			return
-		}
-		done++
-		// The reporter may itself need a pooled connection.
-		if stats := pool.Stat(); stats.AcquiredConns() < stats.MaxConns() {
-			progress.SetProgress(done)
+		if failure == nil || !canMerge(ctx, err) {
+			failure = fmt.Errorf("build %s: %w", table, err)
 		}
 	}
+	var sessions atomic.Int64
+	sessions.Store(int64(len(conns)))
 	for _, conn := range conns {
 		wg.Go(func() {
+			defer func() {
+				if sessions.Add(-1) == 0 {
+					close(finished)
+				}
+			}()
 			for table := range work {
 				mu.Lock()
 				stop := failure != nil
@@ -368,8 +372,25 @@ func (b *importBuild) populate(ctx context.Context, pool *pgxpool.Pool, progress
 			}
 		})
 	}
+	reportTables(finished, pool, progress)
 	wg.Wait()
 	return failure
+}
+
+// reportTables counts the finished tables until the last session closes the
+// channel. It runs outside the sessions, so a slow reporter holds up none.
+func reportTables(finished <-chan struct{}, pool *pgxpool.Pool, progress PhaseReporter) {
+	var done int64
+	for range finished {
+		done++
+		if len(finished) > 0 {
+			continue // the next count replaces this one
+		}
+		// The reporter may itself need a connection of this pool.
+		if stats := pool.Stat(); stats.AcquiredConns() < stats.MaxConns() {
+			progress.SetProgress(done)
+		}
+	}
 }
 
 func builderConnection(ctx context.Context, pool *pgxpool.Pool) (*pgxpool.Conn, error) {

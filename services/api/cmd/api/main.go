@@ -148,7 +148,6 @@ func serveWithAccounts(mode dbaccount.Mode, cfg *config.Config) {
 		os.Exit(1)
 	}
 	taskCfg.Accounts = db.Accounts
-	taskCfg.MapPool = db.MapPool()
 	taskEngine, err := tasks.New(db.Pool, taskCfg, resumeHooks.hooks())
 	if err != nil {
 		slog.Error("failed to create the task engine", "error", err)
@@ -263,7 +262,7 @@ func serveWithAccounts(mode dbaccount.Mode, cfg *config.Config) {
 		exitStartup(1)
 	}
 	registerMaintenanceTasks(tasks.Register, maintenance)
-	registerGeodataTasks(func(def tasks.Definition) { def.MapProgress = true; tasks.Register(def) }, geo.reconciler, geo.refresher, geo.rebuilder, geo.formatter, geo.changer, geo.offline, geo.gate)
+	registerGeodataTasks(tasks.Register, geo.reconciler, geo.refresher, geo.rebuilder, geo.formatter, geo.changer, geo.offline, geo.gate)
 	// The bulk recompute users start, plan or let follow map updates.
 	tasks.Register(h.RecomputeTaskDefinition())
 	startGeodataAdoption(cfg, db, taskCfg, geo)
