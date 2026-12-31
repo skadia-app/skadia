@@ -25,6 +25,7 @@ func measurementLoad(columns string) effectiveLoad {
 }
 
 var measurementEffectiveLoad = measurementLoad(effectiveFullCols)
+var measurementCourseLoad = measurementLoad(effectiveDeriveCols)
 var measurementStoredSQL = measurementEffectiveLoad.all
 
 // withOwnedActivityMeasurementTx authorizes the root and reads all dependent
@@ -74,6 +75,37 @@ func (db *DB) GetOwnedActivityStreams(ctx context.Context, userID, activityID, v
 		return nil, EffectiveStreamMeta{}, err
 	}
 	return streams, meta, nil
+}
+
+// GetEffectiveCourseStream returns the rows of GetOwnedActivityStreams with
+// effective values, limited to position, altitude and distance.
+func (db *DB) GetEffectiveCourseStream(ctx context.Context, userID, activityID string) ([]model.StreamPoint, error) {
+	var points []model.StreamPoint
+	err := db.withOwnedActivityMeasurementTx(ctx, userID, activityID, "self", func(tx pgx.Tx, rootID string) error {
+		src, err := loadEffectiveStreamSource(ctx, tx, rootID)
+		if err != nil {
+			return err
+		}
+		points = make([]model.StreamPoint, 0, src.PointCountHint)
+		unwindowed, err := queryEffectiveRows(ctx, tx, measurementCourseLoad, src, func() { points = points[:0] }, func(rows pgx.Rows) error {
+			var p model.StreamPoint
+			if err := rows.Scan(derivationInputScanDest(&p)...); err != nil {
+				return fmt.Errorf("scan activity course: %w", err)
+			}
+			points = append(points, p)
+			return nil
+		})
+		if err != nil || unwindowed {
+			return err
+		}
+		derived, err := deriveEffectiveWindow(ctx, tx, src, points, false)
+		if err != nil {
+			return err
+		}
+		derived.applyToPoints(points)
+		return nil
+	})
+	return points, err
 }
 
 func getMeasurementStoredStreams(ctx context.Context, tx pgx.Tx) ([]model.StreamResponse, error) {

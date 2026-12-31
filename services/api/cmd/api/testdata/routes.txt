@@ -71,6 +71,7 @@ required      DELETE /api/v1/target-regions/{id}
 required      DELETE /api/v1/task-schedules/{id}
 required      GET    /api/v1/access-scopes
 required      GET    /api/v1/activities
+required      GET    /api/v1/activities/latest-tour
 required      GET    /api/v1/activities/recompute-status
 required      GET    /api/v1/activities/sport-type-stats
 required      GET    /api/v1/activities/{id}

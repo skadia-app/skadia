@@ -21,6 +21,7 @@ func mountActivityRoutes(r chi.Router, authRL *middleware.RateLimiter, h *handle
 		Post("/value-jobs/{id}/cancel", h.CancelValueJob)
 	r.Get("/activities/sport-type-stats", h.GetSportTypeStats)
 	r.Get("/activities", h.ListActivities)
+	r.Get("/activities/latest-tour", h.GetLatestTour)
 	r.Post("/activities/track-previews", h.GetTrackPreviews)
 	r.Post("/activities/map-search", h.SearchMap)
 	r.Post("/activities/export-zip", h.ExportActivitiesZip)

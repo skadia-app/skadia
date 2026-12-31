@@ -17,6 +17,9 @@ tool query_activities
 tool get_activity_detail
   GET /api/v1/activities/{id}
 
+tool query_activities, get_activity_detail
+  GET /api/v1/activities/latest-tour
+
 tool update_activity_metadata, rename_activity, set_activity_gear
   PATCH /api/v1/activities/{id}
 

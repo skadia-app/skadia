@@ -198,6 +198,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	for _, path := range []string{
 		"/api/v1/activities",
 		"/api/v1/activities/sport-type-stats",
+		"/api/v1/activities/latest-tour",
 		"/api/v1/imports",
 		"/api/v1/activities/{id}",
 		"/api/v1/activities/{id}/streams",

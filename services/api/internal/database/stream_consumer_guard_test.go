@@ -67,6 +67,7 @@ var effectiveStreamLoaderNames = map[string]bool{
 	"GetEffectiveStreamPointsLightweight": true,
 	"GetEffectiveStreamPointsPMC":         true,
 	"GetEffectiveGPSStream":               true,
+	"GetEffectiveCourseStream":            true,
 }
 
 // activityStreamsReadRe matches a SQL read of activity_streams or its
@@ -107,6 +108,7 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/database/edited_recording.go:trimmedRecordingsBeginningIn:sql":                          {consumerNA, "row times only: which recordings have points in a time window"},
 	"internal/database/effective_details.go:effectiveDetailWindowSQL:sql":                             {consumerEffective, "device laps, splits and segment laps adjusted to the effective values on read"},
 	"internal/database/effective_laps_probe.go:loadProbeWindowTimes:sql":                              {consumerNA, "calibration probe: row times only, to count the rows device laps leave out"},
+	"internal/database/latest_tour.go:tourLine:GetEffectiveCourseStream":                              {consumerEffective, "distance and elevation of the latest tour as the activity page shows them"},
 	"internal/database/effective_session.go:EffectiveSessionGradeStats:GetEffectiveStreamPointsPMC":   {consumerEffective, "session grade statistics from the effective per-point grade"},
 	"internal/database/effective_streams.go:GetEffectiveStreamPoints:GetEffectiveStreamPointsFor":     {consumerEffective, "effective loader"},
 	"internal/database/effective_streams.go:effectiveAllSQL:sql":                                      {consumerEffective, "unwindowed fallback of the effective loads when the activity window holds none of the rows (stored values, stale)"},
