@@ -10,6 +10,9 @@ BEGIN
 END
 $$;
 
+DELETE FROM skadia_rules.routine WHERE signature='public.skadia_start_problems(bigint,boolean)';
+DROP FUNCTION public.skadia_start_problems(bigint,boolean);
+
 DROP FUNCTION skadia_rules.install_logins();
 CREATE OR REPLACE VIEW skadia_rules.function_roles AS
 SELECT dbrole FROM skadia_rules.identities

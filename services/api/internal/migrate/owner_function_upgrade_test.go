@@ -61,7 +61,7 @@ func TestMigration_AccountStartCheck_RoundTrip(t *testing.T) {
 }
 
 func TestMigration_ServerLogins_RoundTrip(t *testing.T) {
-	checkFunctionUpgrade(t, "_server_logins.up.sql", nil, true)
+	checkFunctionUpgrade(t, "_server_logins.up.sql", map[string]string{"skadia_start_problems(bigint,boolean)": ""}, true)
 }
 
 // checkFunctionUpgrade checks a migration that adds functions of the owner.

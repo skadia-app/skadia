@@ -42,6 +42,7 @@ FROM skadia_rules.logins l JOIN pg_roles r ON r.rolname=l.dbrole
 JOIN pg_namespace n ON n.nspname='skadia_rules'
 JOIN (VALUES ('api','CONNECT','DATABASE',current_database()::text),
     ('api','USAGE','SCHEMA','public'),
+    ('api','EXECUTE','FUNCTION','public.skadia_start_problems(bigint,boolean)'),
     ('mapwork','CONNECT','DATABASE',current_database()),
     ('mapwork','CREATE','DATABASE',current_database()),
     ('mapwork','USAGE','SCHEMA','public'),('mapwork','CREATE','SCHEMA','public'),
@@ -151,7 +152,7 @@ SELECT p.oid::regprocedure::text AS name FROM pg_proc p WHERE p.prosecdef
 -- setup calls this under the migration lock and applies the rules afterwards.
 CREATE FUNCTION skadia_rules.install_logins() RETURNS void LANGUAGE plpgsql
 SET search_path=pg_catalog,skadia_rules,public,pg_temp AS $$
-DECLARE r record; names text; owner name := (SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname='skadia_rules');
+DECLARE r record; names text; same boolean; owner name := (SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname='skadia_rules');
 BEGIN
     IF current_user<>owner THEN
         RAISE EXCEPTION 'Set up the logins of the server as %, the owner of this installation.',owner;
@@ -169,12 +170,59 @@ BEGIN
     IF names IS NOT NULL THEN
         RAISE EXCEPTION 'Restore the attributes and remove additional memberships, rights and objects of %.',names;
     END IF;
+    -- The right to the start check belongs to the installation. The rules would
+    -- grant the rights on every function again, also on those of other roles,
+    -- which an owner without the rights of a superuser may not change.
+    SELECT auxiliary=auxiliary_state() INTO same FROM installation;
     FOR r IN SELECT * FROM login_gaps LOOP
         EXECUTE r.command;
     END LOOP;
+    IF same THEN UPDATE installation SET auxiliary=auxiliary_state() WHERE auxiliary<>auxiliary_state(); END IF;
     SELECT string_agg(command,'; ') INTO names FROM login_gaps WHERE needed;
     IF names IS NOT NULL THEN
         RAISE EXCEPTION 'An administrator of the database server has to run: %.',names;
     END IF;
 END
 $$;
+
+-- The start check for a server without the login of the owner, and the only
+-- thing its login may do without assuming a role. Such a server cannot set
+-- anything up, so it also learns whether the setup fits its settings.
+CREATE FUNCTION public.skadia_start_problems(program bigint, dev_auth boolean) RETURNS TABLE(stops boolean,problem text,advice text)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,skadia_rules,public,pg_temp AS $$
+DECLARE setup constant text := 'Run "api setup" with the settings of this server.';
+BEGIN
+    RETURN QUERY
+    SELECT true,format('The database is in maintenance mode since %s: %s.',f.set_at,f.value),
+        'Complete the storage migration or see docs for recovery steps.'
+        FROM system_flags f WHERE f.key='maintenance_mode' AND f.expires_at>now()
+    UNION ALL
+    SELECT p.stops,p.problem,p.advice FROM start_problems(program) p
+    UNION ALL
+    SELECT true,format('Login %s is missing or has additional rights.',i.dbrole),
+        'Restore its attributes, remove additional memberships, rights and objects, and run "api setup".' FROM login_issues i
+    UNION ALL
+    SELECT g.needed,format('A right is missing: %s.',g.command),setup FROM login_gaps g
+    UNION ALL
+    SELECT true,format('These map tables do not belong to the login for map data: %s.',string_agg(h.rel,', ' ORDER BY h.rel)),setup
+        FROM map_handover h WHERE h.needed HAVING count(*)>0
+    UNION ALL
+    SELECT true,format('These functions do not belong to the owner of the installation: %s.',string_agg(f.name,', ' ORDER BY f.name)),
+        'Give them to the owner of the schema skadia_rules.' FROM foreign_functions f HAVING count(*)>0
+    UNION ALL
+    SELECT false,format('The sessions of these logins cannot be read, so their abandoned work is not ended: %s.',string_agg(s.login,', ' ORDER BY s.login)),
+        setup FROM skadia_server_logins() s(login)
+        WHERE NOT pg_has_role(current_user,s.login,'USAGE') AND NOT pg_has_role(current_user,'pg_read_all_stats','USAGE') HAVING count(*)>0
+    UNION ALL
+    SELECT true,CASE WHEN dev_auth THEN 'The development account is missing or not active, and this server signs in with it.'
+        ELSE 'The development account is active, and this server does not use it.' END,setup
+        FROM (SELECT EXISTS (SELECT FROM users u WHERE u.id='00000000-0000-0000-0000-000000000001'
+                AND u.is_active AND u.is_admin AND u.deleted_at IS NULL) AS ready,
+            EXISTS (SELECT FROM users u WHERE u.id='00000000-0000-0000-0000-000000000001' AND u.username='dev' AND u.email='dev@localhost'
+                AND u.is_active AND u.deleted_at IS NULL AND coalesce(u.password_hash,'')='' AND u.last_login_at IS NULL
+                AND NOT EXISTS (SELECT FROM oauth_connections o WHERE o.user_id=u.id)) AS placeholder) dev
+        WHERE CASE WHEN dev_auth THEN NOT dev.ready ELSE dev.placeholder END;
+END
+$$;
+REVOKE ALL ON FUNCTION public.skadia_start_problems(bigint,boolean) FROM PUBLIC;
+INSERT INTO skadia_rules.routine VALUES ('public.skadia_start_problems(bigint,boolean)', '{}');

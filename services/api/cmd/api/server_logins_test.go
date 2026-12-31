@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"net/url"
 	"slices"
@@ -12,8 +13,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/config"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/migrate"
 )
 
 // serverLoginURL is the address of a login of the server, with its full name.
@@ -27,8 +30,8 @@ func serverLoginURL(t *testing.T, dsn, base string) string {
 	return u.String()
 }
 
-// The setup prepares the logins of the server, and a further one changes
-// nothing.
+// The setup prepares the logins of the server. A server that knows only them
+// starts on the result, and a further setup next to it changes nothing.
 func TestSetupCommandServerLogins(t *testing.T) {
 	dsn := testdb.EmptyDSN(t)
 	logins := config.DatabaseLogins{Server: serverLoginURL(t, dsn, dbrole.API), Maps: serverLoginURL(t, dsn, dbrole.MapWork), Readonly: loginURL(t, dsn, dbrole.Readonly)}
@@ -63,8 +66,44 @@ func TestSetupCommandServerLogins(t *testing.T) {
 	t.Cleanup(admin.Close)
 	want := setupState(t, admin)
 	setup(0)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cfg := &config.Config{Database: logins, StorageBackend: "local", LibraryBasePath: t.TempDir()}
+	db, _, _, _ := startServerDatabase(ctx, cfg, "synthetic-server", dbaccount.Strict)
+	defer db.Close()
+	if !prepareDatabase(ctx, db, cfg) {
+		t.Fatal("server start on the prepared database")
+	}
+	setup(0)
+	// A server that works as the owner, as every one did before.
+	previous := *cfg
+	previous.Database = config.DatabaseLogins{Setup: dsn, Server: dsn, Maps: dsn}
+	old, _, _, _ := startServerDatabase(ctx, &previous, "synthetic-previous", dbaccount.Off)
+	defer old.Close()
+	if !prepareDatabase(ctx, old, &previous) {
+		t.Fatal("server start as the owner")
+	}
 	if !slices.Equal(setupState(t, admin), want) {
-		t.Error("a further setup changed the installation")
+		t.Error("a further setup or a server changed the installation")
+	}
+	next, err := pgxpool.New(ctx, logins.Server)
+	if err != nil {
+		t.Fatal("open the login of the server")
+	}
+	defer next.Close()
+	if err := migrate.CheckServerLogin(ctx, next, false); err != nil {
+		t.Error("the next server would not start", err)
+	}
+	var user, assumed, worker string
+	for pool, base := range map[*pgxpool.Pool]string{db.Pool: dbrole.API, db.MapPool(): dbrole.MapWork} {
+		if err := pool.QueryRow(dbaccount.System(ctx, dbaccount.Maps), "SELECT session_user, current_user, current_setting('skadia.worker_id')").Scan(&user, &assumed, &worker); err != nil ||
+			!strings.HasPrefix(user, base+"_") || !strings.HasPrefix(assumed, "sk_task_maps_") || worker != "synthetic-server" {
+			t.Errorf("session of %s: %s as %s for %q, %v", base, user, assumed, worker, err)
+		}
+	}
+	if db.ReadonlyPool == nil || db.Accounts.Reports() != 0 {
+		t.Error("no reader, or work without an identity", db.Accounts.ReportCounts())
 	}
 	for _, address := range []string{dsn, logins.Server, logins.Maps, logins.Readonly} {
 		u, _ := url.Parse(address)

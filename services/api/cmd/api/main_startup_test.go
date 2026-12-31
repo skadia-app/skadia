@@ -11,7 +11,9 @@ func TestStorageCheckBeforeWorkerAndDatabasePreparation(t *testing.T) {
 	inOrder(t, "main.go", "openServerStorage", "settings.NewSettingsStore(", "storageReady(dbaccount.System(ctx, dbaccount.Admin), cfg, store)")
 	inOrder(t, "main.go", "startServerDatabase", "database.NewSetup(ctx, cfg.Database.Setup", "setUpSchema(ctx, db, false)", "openServerStorage(ctx, cfg, db)",
 		"db.Accounts.Enabled()", "prepareInstallation(ctx, db, cfg)", "openRuntime(ctx, db, cfg)")
-	inOrder(t, "database_startup.go", "openRuntime", "migrate.CheckStart(dbaccount.Setup(ctx), db.Pool)", "db.StartRuntime(ctx, cfg.Database.Server)")
+	inOrder(t, "database_startup.go", "openRuntime", "migrate.CheckStart(dbaccount.Setup(ctx), db.Pool)", "startRuntime(ctx, db, cfg)")
+	inOrder(t, "main.go", "startWithOwnLogins", "setUpDatabase(ctx, cfg)", `cfg.Database.Setup = ""`, "database.NewSetup(ctx, cfg.Database.Server",
+		"checkServerLogin(ctx, db, cfg)", "openServerStorage(ctx, cfg, db)", "startRuntime(ctx, db, cfg)")
 	inOrder(t, "main.go", "runServer", "cfg := loadServerConfig()", "serveWithAccounts(cfg.AccountMode, cfg)")
 	inOrder(t, "main.go", "serveWithAccounts", "startServerDatabase(", "taskEngine.RegisterWorker(ctx)", "prepareDatabase(ctx, db, cfg)", "exitIfMaintenanceMode(")
 }

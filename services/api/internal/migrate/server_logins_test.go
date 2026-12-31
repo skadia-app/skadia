@@ -3,6 +3,7 @@ package migrate
 import (
 	"context"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
@@ -20,6 +23,30 @@ import (
 var mapTables = strings.Fields(`dem.raster_tiles osm_boundaries osm_country_boundary_cells osm_country_boundary_edges
 	osm_forests osm_glaciers osm_landuse osm_lifts osm_piste_areas osm_pistes osm_pois osm_railways osm_route_members
 	osm_route_regions osm_routes osm_waters osm_waterways osm_way_regions osm_ways osm_wetlands`)
+
+// asLogin gives a login a password, as the setup does, and returns its
+// address.
+func asLogin(t *testing.T, pool *pgxpool.Pool, base string) string {
+	t.Helper()
+	u, err := url.Parse(pool.Config().ConnString())
+	if err != nil {
+		t.Fatal("invalid test URL")
+	}
+	role, password := dbrole.ForDatabase(base, pool.Config().ConnConfig.Database), uuid.NewString()
+	execRuleSQL(t, pool, "ALTER ROLE "+pgx.Identifier{role}.Sanitize()+" PASSWORD '"+password+"'")
+	u.User = url.UserPassword(role, password)
+	return u.String()
+}
+
+func serverLoginPool(t *testing.T, address string) *pgxpool.Pool {
+	t.Helper()
+	pool, err := pgxpool.New(t.Context(), address)
+	if err != nil {
+		t.Fatal("open the pool of a login")
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
 
 // owners returns the owner of every map table and of every schema and copy
 // that an interrupted import can leave.
@@ -52,6 +79,13 @@ func TestServerLogins(t *testing.T) {
 	for _, name := range mapTables {
 		handedOver[name] = mapLogin
 	}
+	startCheck := func(t *testing.T, login *pgxpool.Pool) {
+		t.Helper()
+		if err := CheckServerLogin(ctx, login, true); err != nil {
+			t.Error(err)
+		}
+	}
+
 	// An installation without the logins stays as it was, whatever its map
 	// tables are called.
 	if created := textRows(t, pool, "SELECT dbrole::text,'' FROM skadia_rules.logins JOIN pg_roles ON rolname=dbrole"); len(created) != 0 {
@@ -61,6 +95,8 @@ func TestServerLogins(t *testing.T) {
 	execRuleSQL(t, pool, `CREATE SCHEMA staging_sample; CREATE TABLE staging_sample.osm_ways(id int); CREATE TABLE osm_ways_repair(id int); CREATE TABLE gear_repair(id int, source_region text);
         CREATE SCHEMA staging_operator; CREATE TABLE staging_operator.notes(id int)`)
 	setup(t)
+	server := serverLoginPool(t, asLogin(t, pool, dbrole.API))
+	startCheck(t, server)
 
 	t.Run("owned tables", func(t *testing.T) {
 		if len(mapTables) != 20 {
@@ -72,6 +108,8 @@ func TestServerLogins(t *testing.T) {
 		requireSame(t, "owners", owners(t, pool), want)
 	})
 	execRuleSQL(t, pool, "DROP SCHEMA staging_sample, staging_operator CASCADE; DROP TABLE osm_ways_repair, gear_repair")
+
+	t.Run("start", func(t *testing.T) { checkServerLoginProblems(t, pool) })
 
 	t.Run("repeated and concurrent setup", func(t *testing.T) {
 		state := func() []string {
@@ -96,6 +134,9 @@ func TestServerLogins(t *testing.T) {
 
 	t.Run("table in use", func(t *testing.T) {
 		execRuleSQL(t, pool, "ALTER TABLE osm_ways OWNER TO "+owner)
+		if err := CheckServerLogin(ctx, server, true); err == nil || !strings.Contains(err.Error(), "do not belong to the login for map data: osm_ways.") {
+			t.Fatalf("start with a table of another owner: %v", err)
+		}
 		reader, err := pool.Begin(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -106,6 +147,7 @@ func TestServerLogins(t *testing.T) {
 		time.AfterFunc(700*time.Millisecond, func() { _ = reader.Rollback(context.Background()) })
 		setup(t)
 		requireSame(t, "owners", owners(t, pool), handedOver)
+		startCheck(t, server)
 	})
 
 	// The setup of an earlier version does not know what a newer one wants.
@@ -117,10 +159,12 @@ func TestServerLogins(t *testing.T) {
 		execRuleSQL(t, pool, "UPDATE schema_migrations SET version=version-1")
 		setup(t)
 		requireSame(t, "owners", owners(t, pool), handedOver)
+		startCheck(t, server)
 	})
 
 	// The way back returns the tables and removes the logins.
 	t.Run("back and forward", func(t *testing.T) {
+		server.Close()
 		at := slices.IndexFunc(all, func(m embeddedMigration) bool { return strings.HasSuffix(m.name, "_server_logins.up.sql") })
 		if at < 1 {
 			t.Fatal("no migration")
@@ -139,5 +183,81 @@ func TestServerLogins(t *testing.T) {
 			t.Error("the rules differ after the way back and forward")
 		}
 		setup(t)
+		startCheck(t, serverLoginPool(t, asLogin(t, pool, dbrole.API)))
 	})
+}
+
+// Every condition that keeps a server without the login of the owner from
+// starting, on top of the ones TestStartCheck covers.
+func checkServerLoginProblems(t *testing.T, pool *pgxpool.Pool) {
+	program, err := LatestEmbeddedVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := func(command, base string) string {
+		return `DO $$ BEGIN EXECUTE format('` + command + `',skadia_db_role('` + base + `')); END $$`
+	}
+	const maintenance = "INSERT INTO system_flags(key,value,expires_at) VALUES ('maintenance_mode','synthetic',now()+interval '1 hour')"
+	for _, tc := range []struct {
+		name, change string
+		dev          bool
+		// want lists parts of the error. Without any the server starts.
+		want []string
+	}{
+		{"development account", "SELECT", true, nil},
+		{"unwanted development account", "SELECT", false, []string{"development account is active", "api setup"}},
+		{"no development account", "UPDATE users SET is_active=false", false, nil},
+		{"missing development account", "UPDATE users SET is_active=false", true, []string{"development account is missing"}},
+		{"used account", "UPDATE users SET username='synthetic'", false, nil},
+		{"maintenance", maintenance, true, []string{"maintenance mode", "synthetic"}},
+		{"past maintenance", maintenance + "; UPDATE system_flags SET expires_at=now()-interval '1 minute'", true, nil},
+		{"removed right", login("REVOKE SELECT ON osm_ways FROM %I", "sk_task_maps"), true, []string{"differ from the installed ones: osm_ways"}},
+		{"released table", "INSERT INTO skadia_rules.released VALUES ('gear')", true, []string{"released for a schema change: gear"}},
+		{"unregistered table", "CREATE TABLE synthetic_extra(id int)", true, []string{"synthetic_extra is not registered"}},
+		{"older schema", "UPDATE schema_migrations SET version=version-1", true, []string{"The schema is at version"}},
+		{"newer schema", "UPDATE schema_migrations SET version=version+1; UPDATE skadia_rules.installation SET target=target+1,defined=skadia_rules.defined_for()", true, nil},
+		{"owner of a table", "ALTER TABLE osm_ways OWNER TO CURRENT_USER; UPDATE skadia_rules.applied a SET actual=skadia_rules.actual(c) FROM skadia_rules.class c WHERE c.rel=a.rel", true,
+			[]string{"do not belong to the login for map data: osm_ways.", "api setup"}},
+		{"leftover of an import", "CREATE SCHEMA staging_sample; CREATE TABLE staging_sample.osm_ways(id int)", true, nil},
+		{"role of the API", login("REVOKE skadia_account_%s FROM %%I", "skadia_api"), true, []string{"A right is missing: GRANT skadia_account_", "WITH INHERIT FALSE, SET TRUE"}},
+		{"additional role", login("GRANT pg_read_all_data TO %I", "skadia_api"), true, []string{"has additional rights", "remove additional memberships"}},
+		{"additional role of the map login", login("GRANT skadia_account_%s TO %%I", "skadia_mapwork"), true, []string{"Login skadia_mapwork_", "has additional rights"}},
+		{"no functions for the map login", login("REVOKE skadia_functions_%s FROM %%I", "skadia_mapwork"), true, []string{"do not belong to the role skadia_functions_", ": skadia_mapwork_", "api setup"}},
+		{"functions for the API", login("GRANT skadia_functions_%s TO %%I WITH INHERIT TRUE, SET FALSE", "skadia_api"), true, []string{"Login skadia_api_", "has additional rights"}},
+		{"map login as the role for functions", login("GRANT skadia_functions_%s TO %%I WITH INHERIT TRUE, SET TRUE", "skadia_mapwork"), true, []string{"Login skadia_mapwork_", "has additional rights"}},
+		{"inherited role", login("GRANT skadia_account_%s TO %%I WITH INHERIT TRUE", "skadia_api"), true, []string{"has additional rights"}},
+		{"additional right", login("GRANT SELECT (id) ON users TO %I", "skadia_mapwork"), true, []string{"has additional rights"}},
+		{"right to create in a schema", login("GRANT CREATE ON SCHEMA public TO %I", "skadia_api"), true, []string{"Login skadia_api_", "has additional rights"}},
+		{"right to create a schema", login("GRANT CREATE ON DATABASE "+pool.Config().ConnConfig.Database+" TO %I", "skadia_api"), true, []string{"Login skadia_api_", "has additional rights"}},
+		{"right to pass on", login("GRANT USAGE ON SCHEMA dem TO %I WITH GRANT OPTION", "skadia_mapwork"), true, []string{"Login skadia_mapwork_", "has additional rights"}},
+		{"object of the API", login("CREATE SCHEMA synthetic AUTHORIZATION %I", "skadia_api"), true, []string{"has additional rights"}},
+		{"foreign table of the map login", login("ALTER TABLE geo_areas OWNER TO %I", "skadia_mapwork"), true, []string{"has additional rights"}},
+		{"attribute", login("ALTER ROLE %I BYPASSRLS", "skadia_api"), true, []string{"has additional rights"}},
+		{"missing login", login("ALTER ROLE %I RENAME TO synthetic_renamed", "skadia_mapwork"), true, []string{"Login skadia_mapwork_", "is missing"}},
+		{"work schema", login("REVOKE CREATE ON SCHEMA dem FROM %I", "skadia_mapwork"), true, []string{"A right is missing: GRANT CREATE ON SCHEMA dem TO skadia_mapwork_"}},
+		{"damaged pages", login("REVOKE SET ON PARAMETER zero_damaged_pages FROM %I", "skadia_mapwork"), true, nil},
+		{"function of another login", "CREATE ROLE synthetic_owner SUPERUSER; ALTER FUNCTION skadia_server_logins() OWNER TO synthetic_owner", true, []string{"do not belong to the owner of the installation: skadia_server_logins()"}},
+		{"own function of another login", "CREATE ROLE synthetic_owner SUPERUSER; CREATE SCHEMA synthetic_other; CREATE FUNCTION synthetic_other.own() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'; ALTER FUNCTION synthetic_other.own() OWNER TO synthetic_owner", true, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tx, err := pool.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(context.Background()) //nolint:errcheck // The change is only for this case.
+			change := strings.ReplaceAll(strings.ReplaceAll(tc.change, "_%s", "_"+pool.Config().ConnConfig.Database), "%%I", "%I")
+			if _, err := tx.Exec(t.Context(), change); err != nil {
+				t.Fatal(err)
+			}
+			err = readProblems(t.Context(), tx, serverLoginProblemsSQL, program, tc.dev)
+			if (err == nil) != (len(tc.want) == 0) {
+				t.Fatalf("start: %v, want %q", err, tc.want)
+			}
+			for _, part := range tc.want {
+				if !strings.Contains(err.Error(), part) {
+					t.Errorf("%q is missing in: %v", part, err)
+				}
+			}
+		})
+	}
 }

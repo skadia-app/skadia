@@ -88,7 +88,7 @@ func TestDirectMapJobsBound(t *testing.T) {
 		t.Fatal("setup pool")
 	}
 	defer db.Close()
-	if err := db.StartRuntime(ctx, dsn); err != nil {
+	if err := db.StartRuntime(ctx, dsn, dsn); err != nil {
 		t.Fatal("runtime pools")
 	}
 	h := &Handler{DB: db, Config: &HandlerConfig{}}

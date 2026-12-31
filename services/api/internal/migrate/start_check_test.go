@@ -143,12 +143,12 @@ func checkStartWaits(t *testing.T, pool *pgxpool.Pool) {
 	defer lock.Unlock()
 	execRuleSQL(t, pool, "UPDATE schema_migrations SET version=version+1,dirty=true")
 	wait := dbutil.SessionLockWait{Poll: 10 * time.Millisecond, LogEvery: time.Minute, Limit: 50 * time.Millisecond}
-	if err := checkStart(t.Context(), pool, wait); err == nil || !strings.Contains(err.Error(), "schema migrations lock not acquired") {
+	if err := checkStart(t.Context(), pool, wait, startProblems); err == nil || !strings.Contains(err.Error(), "schema migrations lock not acquired") {
 		t.Fatalf("check during a migration: %v", err)
 	}
 	wait.Limit = time.Minute
 	result := make(chan error, 1)
-	go func() { result <- checkStart(t.Context(), pool, wait) }()
+	go func() { result <- checkStart(t.Context(), pool, wait, startProblems) }()
 	select {
 	case err := <-result:
 		t.Fatalf("the check did not wait: %v", err)

@@ -77,7 +77,22 @@ func openRuntime(ctx context.Context, db *database.DB, cfg *config.Config) bool 
 			"help", "Resolve the problems, or start with SKADIA_ACCOUNT_MODE=off as before.")
 		return false
 	}
-	if err := db.StartRuntime(ctx, cfg.Database.Server); err != nil {
+	return startRuntime(ctx, db, cfg)
+}
+
+// checkServerLogin is the check of openRuntime for a server with a login of
+// its own, which learns nothing about the database in any other way.
+func checkServerLogin(ctx context.Context, db *database.DB, cfg *config.Config) bool {
+	if err := migrate.CheckServerLogin(dbaccount.Setup(ctx), db.Pool, cfg.DevAuth); err != nil {
+		slog.Error("the database is not ready for this server, server cannot start", "error", err,
+			"help", `The setup prepares the database and its logins. Run "api setup" with the settings of this server.`)
+		return false
+	}
+	return true
+}
+
+func startRuntime(ctx context.Context, db *database.DB, cfg *config.Config) bool {
+	if err := db.StartRuntime(ctx, cfg.Database.Server, cfg.Database.Maps); err != nil {
 		slog.Error("failed to open runtime pools", "error", err)
 		return false
 	}
@@ -165,6 +180,18 @@ func prepareRuntime(ctx context.Context, db *database.DB) bool {
 		slog.Warn("failed to clean up expired system_flags", "error", err)
 	}
 
+	return true
+}
+
+// openReadonly opens the read-only login for a server that cannot repair it.
+func openReadonly(ctx context.Context, db *database.DB, cfg *config.Config) bool {
+	if cfg.Database.Readonly == "" {
+		return true
+	}
+	if err := db.OpenReadonly(ctx, cfg.Database.Readonly); err != nil {
+		slog.Error("failed to connect to readonly database", "error", err, "help", "Check READONLY_DATABASE_URL. "+db.ReadonlyAccessHelp())
+		return false
+	}
 	return true
 }
 

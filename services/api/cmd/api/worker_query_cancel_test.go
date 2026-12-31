@@ -50,7 +50,7 @@ func checkQueryCancel(t *testing.T, mode dbaccount.Mode, asOwner bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := db.StartRuntime(ctx, dsn); err != nil {
+		if err := db.StartRuntime(ctx, dsn, dsn); err != nil {
 			t.Fatal(err)
 		}
 		return db

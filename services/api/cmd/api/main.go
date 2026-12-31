@@ -89,6 +89,9 @@ func runServer() {
 // server keeps that pool and prepareDatabase finishes the setup once the
 // worker is registered.
 func startServerDatabase(ctx context.Context, cfg *config.Config, workerID string, mode dbaccount.Mode) (*database.DB, *settings.SettingsStore, storageBackends, *shadowfs.UnifiedShadowFS) {
+	if cfg.Database.OwnLogins() {
+		return startWithOwnLogins(ctx, cfg, workerID, mode)
+	}
 	db, err := database.NewSetup(ctx, cfg.Database.Setup, workerID, mode)
 	if err != nil {
 		slog.Error("failed to connect to database", "error", err)
@@ -112,9 +115,39 @@ func startServerDatabase(ctx context.Context, cfg *config.Config, workerID strin
 	return db, settingsStore, backends, store
 }
 
+// startWithOwnLogins opens the database for a server whose processes do not
+// work as its owner. With the address of the owner the server first does what
+// "api setup" does, before it checks the file storage, and then forgets that
+// address.
+func startWithOwnLogins(ctx context.Context, cfg *config.Config, workerID string, mode dbaccount.Mode) (*database.DB, *settings.SettingsStore, storageBackends, *shadowfs.UnifiedShadowFS) {
+	if cfg.Database.Setup != "" {
+		if code := setUpDatabase(ctx, cfg); code != 0 {
+			os.Exit(code)
+		}
+		cfg.Database.Setup = ""
+	} else if err := database.CheckServerLogins("", cfg.Database.Server, cfg.Database.Maps); err != nil {
+		slog.Error("the logins of the server are not configured correctly", "error", err)
+		os.Exit(1)
+	}
+	db, err := database.NewSetup(ctx, cfg.Database.Server, workerID, mode)
+	if err != nil {
+		slog.Error("failed to connect to database", "error", err, "help", `The setup creates the login of the server. Run "api setup" first.`)
+		os.Exit(1)
+	}
+	if !checkServerLogin(ctx, db, cfg) {
+		os.Exit(1)
+	}
+	settingsStore, backends, _ := openServerStorage(ctx, cfg, db)
+	if !startRuntime(ctx, db, cfg) || !openReadonly(ctx, db, cfg) {
+		os.Exit(1)
+	}
+	return db, settingsStore, backends, backends.store(db.Pool, cfg, cfg.StorageBackend, settingsStore)
+}
+
 // openServerStorage opens the settings and the file storage. It ends the
-// process when the storage does not fit the database, before anything but
-// the schema has changed.
+// process when the storage does not fit the database. When the server works
+// with one login, only the schema has changed by then; with logins of its own
+// the whole setup has run.
 func openServerStorage(ctx context.Context, cfg *config.Config, db *database.DB) (*settings.SettingsStore, storageBackends, *shadowfs.UnifiedShadowFS) {
 	// Settings store — write-through cache over server_settings table.
 	settingsStore := settings.NewSettingsStore(db, cfg.Secrets, cfg.StorageBackend)

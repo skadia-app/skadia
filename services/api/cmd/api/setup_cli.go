@@ -39,6 +39,12 @@ func runSetupCLI(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	return setUpDatabase(ctx, cfg)
+}
+
+// setUpDatabase runs the whole setup on a connection of its own and returns
+// the exit code.
+func setUpDatabase(ctx context.Context, cfg *config.Config) int {
 	db, err := database.New(ctx, cfg.Database.Setup)
 	if err != nil {
 		slog.Error("failed to connect to database", "error", err)
