@@ -21,6 +21,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
+	"github.com/skadia-app/skadia/services/api/internal/garminapi"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	analyticshandler "github.com/skadia-app/skadia/services/api/internal/handler/analytics"
@@ -262,6 +263,7 @@ func serveWithAccounts(mode dbaccount.Mode, cfg *config.Config) {
 		Config:         handlerCfg,
 		Reencrypt:      reencrypt.New(db.Pool, cfg.Secrets),
 		ML:             mlpkg.NewClient(cfg.MLServiceURL),
+		GarminAPI:      garminapi.New(),
 
 		FusionQueueDebounce: uploadDebounce,
 	}

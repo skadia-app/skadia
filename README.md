@@ -260,7 +260,7 @@ Core activity files, GPS streams, photos, gear, health entries, and imported geo
   - **Historical weather enrichment** queries Open-Meteo with activity start coordinates and timestamps on import (disable per user in Settings).
   - **Built-in online map styles** (OSM, OpenTopoMap, CyclOSM, Esri, CARTO) load map tiles directly in your browser unless you switch to local Martin vector tiles.
   - **Password breach check** sends a k-anonymity SHA-1 prefix to Have I Been Pwned during account registration and admin user creation.
-- **Opt-in only (disabled until configured):** Online map place search (queries `https://photon.komoot.io/api` or a custom `SKADIA_GEOSEARCH_ONLINE_URL` only when enabled per user, with optional reference coordinates rounded to one decimal place; set to `off` to disable instance-wide), external reverse-geocoding fallback on import (Nominatim/Photon), Open-Meteo elevation fallback, Komoot connector, Strava/Google social login, external LLM endpoints, HuggingFace model downloads (`ml`), and on-demand geodata downloads (GeoFabrik, BRouter, AWS Open Data).
+- **Opt-in only (disabled until configured):** Online map place search (queries `https://photon.komoot.io/api` or a custom `SKADIA_GEOSEARCH_ONLINE_URL` only when enabled per user, with optional reference coordinates rounded to one decimal place; set to `off` to disable instance-wide), external reverse-geocoding fallback on import (Nominatim/Photon), Open-Meteo elevation fallback, Komoot connector, a connected Garmin account (`personal.connectapi.garmin.com`), Strava/Google social login, external LLM endpoints, HuggingFace model downloads (`ml`), and on-demand geodata downloads (GeoFabrik, BRouter, AWS Open Data).
 
 ---
 

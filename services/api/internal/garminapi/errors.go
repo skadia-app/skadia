@@ -41,6 +41,17 @@ var (
 	ErrSeveralRecordings = errors.New("garmin: several recordings in the archive")
 )
 
+// IsUnavailable reports whether Garmin did not give a usable answer to a request
+// that it neither refused to this key nor throttled.
+func IsUnavailable(err error) bool {
+	for _, kind := range []error{ErrBadRequest, ErrNotFound, ErrUnreachable, ErrTimeout, ErrServer, ErrUnexpected, ErrInterrupted, ErrTooLarge} {
+		if errors.Is(err, kind) {
+			return true
+		}
+	}
+	return false
+}
+
 // ThrottledError means that Garmin wants fewer requests.
 type ThrottledError struct {
 	// Wait is how long Garmin asks to wait, 0 if it does not say.

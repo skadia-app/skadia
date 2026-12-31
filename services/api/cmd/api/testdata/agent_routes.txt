@@ -316,6 +316,15 @@ none the texts of notices about closed trails come from strangers
   GET /api/v1/geo-notices/tiles/{z}/{x}/{y}
   GET /api/v1/geo-notices/{id}
 
+none connecting a Garmin account and choosing what it brings stays with the person
+  DELETE /api/v1/import/garmin/connection
+  GET /api/v1/import/garmin/connection
+  PATCH /api/v1/import/garmin/connection
+  POST /api/v1/import/garmin/connection
+  POST /api/v1/import/garmin/connection/compare
+  POST /api/v1/import/garmin/connection/selection
+  PUT /api/v1/import/garmin/connection/key
+
 none the conversation with the built-in assistant, which is an agent itself
   POST /api/v1/chat/sessions
   POST /api/v1/chat/sessions/{id}/confirm

@@ -96,6 +96,9 @@ user_api_keys.revoked_at time
 reverse_geocode_cache.fetched_at time
 background_jobs.cancel_requested_at time
 komoot_credentials.last_sync_at time
+garmin_connections.connected_at time
+garmin_entries.wanted_since time
+answer.connected_at time
 garmin_import_jobs.completed_at time
 strava_import_jobs.completed_at time
 email_outbox.next_attempt_at time
@@ -145,6 +148,7 @@ auth_codes.code_hash secret
 users.password_hash secret
 email_tokens.token_hash secret
 komoot_credentials.encrypted_password secret
+garmin_connections.api_key_enc secret
 garmin_import_jobs.source_path secret
 strava_import_jobs.source_path secret
 workshop_requests.body_hash secret

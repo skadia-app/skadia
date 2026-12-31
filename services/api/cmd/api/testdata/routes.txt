@@ -43,6 +43,7 @@ required      DELETE /api/v1/hardware/{id}
 required      DELETE /api/v1/hardware/{id}/value-rules/{metric}
 required      DELETE /api/v1/import-queue/ignored-photos
 required      DELETE /api/v1/import-queue/{id}
+session       DELETE /api/v1/import/garmin/connection
 required      DELETE /api/v1/import/komoot/credentials
 required      DELETE /api/v1/map-layers/user/{id}
 required      DELETE /api/v1/notifications
@@ -259,6 +260,7 @@ required      GET    /api/v1/import-queue/count
 required      GET    /api/v1/import-queue/ignored-photos
 required      GET    /api/v1/import-queue/{id}/preview
 required      GET    /api/v1/import-queue/{id}/thumb
+session       GET    /api/v1/import/garmin/connection
 required      GET    /api/v1/import/garmin/jobs/{id}
 required      GET    /api/v1/import/komoot/credentials
 required      GET    /api/v1/import/komoot/jobs/{id}
@@ -394,6 +396,7 @@ required      PATCH  /api/v1/governance-scopes/{id}/bindings/{binding_id}
 required      PATCH  /api/v1/governance-scopes/{id}/roles/{role_id}
 required      PATCH  /api/v1/hardware/{id}
 required      PATCH  /api/v1/import-queue/{id}
+session       PATCH  /api/v1/import/garmin/connection
 required      PATCH  /api/v1/map-layers/user/{id}
 required      PATCH  /api/v1/me
 required      PATCH  /api/v1/recording-groups/{id}/primary
@@ -580,6 +583,9 @@ required      POST   /api/v1/import-queue/resolve-settled
 required      POST   /api/v1/import-queue/{id}/assign
 required      POST   /api/v1/import-queue/{id}/resolve-pdf
 required      POST   /api/v1/import/from-url
+session       POST   /api/v1/import/garmin/connection
+session       POST   /api/v1/import/garmin/connection/compare
+session       POST   /api/v1/import/garmin/connection/selection
 required      POST   /api/v1/import/garmin/detect
 required      POST   /api/v1/import/garmin/scan
 required      POST   /api/v1/import/garmin/start
@@ -687,6 +693,7 @@ required      PUT    /api/v1/gear/setups/{id}
 required      PUT    /api/v1/gear/{id}
 required      PUT    /api/v1/gear/{id}/distinct-from/{otherId}
 required      PUT    /api/v1/hardware/{id}/value-rules/{metric}
+session       PUT    /api/v1/import/garmin/connection/key
 required      PUT    /api/v1/privacy-zones/{id}
 required      PUT    /api/v1/routes/{id}/photos/reorder
 required      PUT    /api/v1/routes/{id}/tags

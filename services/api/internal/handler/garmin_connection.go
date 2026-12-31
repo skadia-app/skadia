@@ -1,0 +1,448 @@
+package handler
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"math"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/garmin"
+	"github.com/skadia-app/skadia/services/api/internal/garminapi"
+	"github.com/skadia-app/skadia/services/api/internal/garminconnect"
+	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/secretstore"
+	"github.com/skadia-app/skadia/services/api/internal/timezone"
+)
+
+// The connection of an account to its own Garmin account. The key and the token
+// are in no answer and no log entry.
+
+// Machine error codes of the Garmin connection.
+const (
+	garminErrNotConnected     = "garmin_not_connected"
+	garminErrAlreadyConnected = "garmin_already_connected"
+	garminErrOutdated         = "garmin_selection_outdated"
+	garminErrKeyRejected      = "garmin_key_rejected"
+	garminErrKeyUnreadable    = "garmin_key_unreadable"
+	garminErrOtherAccount     = "garmin_other_account"
+	garminErrUnknownAccount   = "garmin_unknown_account"
+	garminErrThrottled        = "garmin_throttled"
+	garminErrUnavailable      = "garmin_unavailable"
+)
+
+const (
+	garminBodyLimit      = 16 << 10
+	garminSelectionLimit = 1 << 20 // about 80,000 activities
+
+	garminDefaultDays = 30
+	garminAll         = "all"
+)
+
+// garminIntervals are the minutes between two looks for new activities, 0 for
+// never.
+var garminIntervals = []int{0, 15, 60, 360, 1440}
+
+type garminConnectionResponse struct {
+	ID           string  `json:"id"`
+	KeyExpiresOn *string `json:"key_expires_on"`
+	// Since is a day or "all".
+	Since              string     `json:"since"`
+	EarlierSince       *string    `json:"earlier_since"` // applies once its selection is confirmed
+	SelectionConfirmed bool       `json:"selection_confirmed"`
+	IntervalMinutes    int        `json:"interval_minutes"`
+	Paused             bool       `json:"paused"`
+	ThrottledUntil     *time.Time `json:"throttled_until"`
+	ConnectedAt        time.Time  `json:"connected_at"`
+}
+
+func newGarminConnectionResponse(c *database.GarminConnection) garminConnectionResponse {
+	response := garminConnectionResponse{
+		ID: c.ID, Since: formatGarminSince(c.Since), SelectionConfirmed: c.Confirmed, IntervalMinutes: c.IntervalMinutes,
+		Paused: c.Paused, ConnectedAt: c.ConnectedAt,
+	}
+	if c.KeyExpiresOn != nil {
+		response.KeyExpiresOn = new(c.KeyExpiresOn.Format(time.DateOnly))
+	}
+	if c.EarlierSince != nil {
+		response.EarlierSince = new(formatGarminSince(*c.EarlierSince))
+	}
+	if c.ThrottledUntil != nil && c.ThrottledUntil.After(time.Now()) {
+		response.ThrottledUntil = c.ThrottledUntil
+	}
+	return response
+}
+
+func formatGarminSince(day time.Time) string {
+	if day.IsZero() {
+		return garminAll
+	}
+	return day.Format(time.DateOnly)
+}
+
+func parseGarminSince(value string) (time.Time, error) {
+	if value == garminAll {
+		return time.Time{}, nil
+	}
+	day, err := time.Parse(time.DateOnly, value)
+	if err == nil && day.Year() < 1970 {
+		err = errors.New("too early")
+	}
+	return day, err
+}
+
+func (h *Handler) garmin() garminconnect.Service {
+	return garminconnect.Service{DB: h.DB, Garmin: h.GarminAPI, Secrets: h.secrets()}
+}
+
+// GetGarminConnection answers {"connection": null} without one.
+//
+// GET /api/v1/import/garmin/connection
+func (h *Handler) GetGarminConnection(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	c, err := h.DB.GetGarminConnection(r.Context(), userID)
+	if errors.Is(err, database.ErrGarminNotConnected) {
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{"connection": nil})
+		return
+	}
+	writeGarminConnection(w, r, http.StatusOK, c, err)
+}
+
+func writeGarminConnection(w http.ResponseWriter, r *http.Request, status int, c *database.GarminConnection, err error) {
+	if err != nil {
+		writeGarminError(w, r, err)
+		return
+	}
+	httputil.WriteJSON(w, status, map[string]any{"connection": newGarminConnectionResponse(c)})
+}
+
+type garminKeyRequest struct {
+	APIKey       string  `json:"api_key"`
+	KeyExpiresOn *string `json:"key_expires_on"`
+}
+
+// read returns the key without spaces around it and the day on which it
+// expires, nil if unknown.
+func (req garminKeyRequest) read(w http.ResponseWriter) (key string, expires *time.Time, ok bool) {
+	if key = strings.TrimSpace(req.APIKey); key == "" {
+		writeInvalidGarminRequest(w, "api_key is required")
+		return "", nil, false
+	}
+	expires, ok = parseGarminExpiry(w, req.KeyExpiresOn)
+	return key, expires, ok
+}
+
+// parseGarminExpiry returns the day on which a key expires, nil if unknown.
+func parseGarminExpiry(w http.ResponseWriter, value *string) (*time.Time, bool) {
+	if value == nil {
+		return nil, true
+	}
+	day, err := time.Parse(time.DateOnly, *value)
+	if err != nil {
+		writeInvalidGarminRequest(w, "key_expires_on must be null or a day like 2026-05-01")
+		return nil, false
+	}
+	return &day, true
+}
+
+// ConnectGarmin checks a key with Garmin and stores it. Without since,
+// activities of the last 30 days are to be imported.
+//
+// POST /api/v1/import/garmin/connection
+func (h *Handler) ConnectGarmin(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		garminKeyRequest
+		Since *string `json:"since"`
+	}
+	if !decodeJSONObjectBody(w, r, &req, garminBodyLimit, false) {
+		return
+	}
+	key, expires, ok := req.read(w)
+	if !ok {
+		return
+	}
+	since, err := h.defaultGarminSince(r.Context(), userID)
+	if err != nil {
+		writeGarminError(w, r, err)
+		return
+	}
+	if req.Since != nil {
+		if since, err = parseGarminSince(*req.Since); err != nil {
+			writeInvalidGarminSince(w)
+			return
+		}
+	}
+	if !h.requireEncryptionKey(w, r) {
+		return
+	}
+	if err := h.garmin().Connect(r.Context(), userID, key, expires, since); err != nil {
+		writeGarminError(w, r, err)
+		return
+	}
+	c, err := h.DB.GetGarminConnection(r.Context(), userID)
+	writeGarminConnection(w, r, http.StatusCreated, c, err)
+}
+
+func (h *Handler) defaultGarminSince(ctx context.Context, userID string) (time.Time, error) {
+	name, err := h.DB.AccountTimeZone(ctx, userID)
+	if err != nil {
+		return time.Time{}, err
+	}
+	_, zone := timezone.Resolve(name)
+	year, month, day := time.Now().In(zone).Date()
+	return time.Date(year, month, day-garminDefaultDays, 0, 0, 0, 0, time.UTC), nil
+}
+
+// ReplaceGarminKey stores another key of the same Garmin account.
+//
+// PUT /api/v1/import/garmin/connection/key
+func (h *Handler) ReplaceGarminKey(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	var req garminKeyRequest
+	if !decodeJSONObjectBody(w, r, &req, garminBodyLimit, false) {
+		return
+	}
+	key, expires, ok := req.read(w)
+	if !ok || !h.requireEncryptionKey(w, r) {
+		return
+	}
+	c, err := h.garmin().ReplaceKey(r.Context(), userID, key, expires)
+	writeGarminConnection(w, r, http.StatusOK, c, err)
+}
+
+// PatchGarminConnection changes settings. An earlier since waits for its
+// selection once the first one was confirmed, a later one applies at once.
+//
+// PATCH /api/v1/import/garmin/connection
+func (h *Handler) PatchGarminConnection(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Since           *string                `json:"since"`
+		IntervalMinutes *int                   `json:"interval_minutes"`
+		Paused          *bool                  `json:"paused"`
+		KeyExpiresOn    model.Optional[string] `json:"key_expires_on"`
+	}
+	if !decodeJSONObjectBody(w, r, &req, garminBodyLimit, false) {
+		return
+	}
+	var since time.Time
+	var err error
+	if req.Since != nil {
+		if since, err = parseGarminSince(*req.Since); err != nil {
+			writeInvalidGarminSince(w)
+			return
+		}
+	}
+	expires, ok := parseGarminExpiry(w, req.KeyExpiresOn.Value)
+	if !ok {
+		return
+	}
+	if req.IntervalMinutes != nil && !slices.Contains(garminIntervals, *req.IntervalMinutes) {
+		writeInvalidGarminRequest(w, "interval_minutes must be 0, 15, 60, 360 or 1440")
+		return
+	}
+	c, err := h.DB.UpdateGarminConnection(r.Context(), userID, func(c *database.GarminConnection) error {
+		if req.Since != nil {
+			c.ChangeSince(since)
+		}
+		if req.IntervalMinutes != nil {
+			c.IntervalMinutes = *req.IntervalMinutes
+		}
+		if req.Paused != nil {
+			c.Paused = *req.Paused
+		}
+		if req.KeyExpiresOn.Set {
+			c.KeyExpiresOn = expires
+		}
+		return nil
+	})
+	writeGarminConnection(w, r, http.StatusOK, c, err)
+}
+
+// DisconnectGarmin forgets the key and the settings. Activities stay, and
+// deleted ones stay remembered.
+//
+// DELETE /api/v1/import/garmin/connection
+func (h *Handler) DisconnectGarmin(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	if err := h.DB.DeleteGarminConnection(r.Context(), userID); err != nil {
+		writeGarminError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type garminComparisonResponse struct {
+	Connection garminConnectionResponse `json:"connection"`
+	// Since belongs to the lists and has to be sent with the selection.
+	Since   string                `json:"since"`
+	Present int                   `json:"present"`
+	Missing []garminEntryResponse `json:"missing"`
+	Skipped []garminEntryResponse `json:"skipped"` // deleted or left out
+}
+
+type garminEntryResponse struct {
+	GarminActivityID int64   `json:"garmin_activity_id"`
+	Name             string  `json:"name"`
+	SportType        *string `json:"sport_type"`
+	SubType          *string `json:"sub_type"`
+	// StartedAtLocal is the local time without a zone.
+	StartedAtLocal string   `json:"started_at_local"`
+	ElapsedTimeS   *int64   `json:"elapsed_time_s"`
+	DistanceM      *float64 `json:"distance_m"`
+}
+
+func newGarminEntries(list []garminapi.Activity) []garminEntryResponse {
+	entries := make([]garminEntryResponse, 0, len(list))
+	for _, a := range list {
+		entry := garminEntryResponse{
+			GarminActivityID: *a.ActivityID, Name: a.ActivityName,
+			StartedAtLocal: strings.Replace(a.StartTimeLocal, " ", "T", 1), DistanceM: a.Distance,
+		}
+		if a.ElapsedDuration != nil {
+			entry.ElapsedTimeS = new(int64(math.Round(*a.ElapsedDuration)))
+		}
+		if a.ActivityType != nil {
+			if listed, ok := garmin.ListedSport(a.ActivityType.TypeKey); ok {
+				entry.SportType = &listed.Sport
+				if listed.HasSubType() {
+					entry.SubType = &listed.SubType
+				}
+			}
+		}
+		entries = append(entries, entry)
+	}
+	return entries
+}
+
+// CompareGarmin reads the list of activities from Garmin and answers with those
+// the account does not have. If there are none, the selection is confirmed.
+//
+// POST /api/v1/import/garmin/connection/compare
+func (h *Handler) CompareGarmin(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	found, err := h.garmin().Compare(r.Context(), userID)
+	if err != nil {
+		writeGarminError(w, r, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, garminComparisonResponse{
+		Connection: newGarminConnectionResponse(found.Connection), Since: formatGarminSince(found.Since), Present: found.Present,
+		Missing: newGarminEntries(found.Missing), Skipped: newGarminEntries(found.Skipped),
+	})
+}
+
+// SelectGarminActivities confirms the selection of a comparison. Entries that it
+// does not name keep their state.
+//
+// POST /api/v1/import/garmin/connection/selection
+func (h *Handler) SelectGarminActivities(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		ConnectionID string `json:"connection_id"`
+		Since        string `json:"since"`
+		// Skip are missing entries to leave out, Load skipped ones to import.
+		Skip []int64 `json:"skip"`
+		Load []int64 `json:"load"`
+	}
+	if !decodeJSONObjectBody(w, r, &req, garminSelectionLimit, false) {
+		return
+	}
+	since, err := parseGarminSince(req.Since)
+	if err != nil {
+		writeInvalidGarminSince(w)
+		return
+	}
+	named := slices.Concat(req.Skip, req.Load)
+	slices.Sort(named)
+	if len(named) > 0 && named[0] <= 0 || len(slices.Compact(named)) != len(req.Skip)+len(req.Load) {
+		writeInvalidGarminRequest(w, "skip and load must name every activity once")
+		return
+	}
+	c, err := h.DB.ConfirmGarminSelection(r.Context(), userID, req.ConnectionID, since, req.Skip, req.Load)
+	writeGarminConnection(w, r, http.StatusOK, c, err)
+}
+
+func writeInvalidGarminRequest(w http.ResponseWriter, message string) {
+	httputil.WriteMachineError(w, http.StatusBadRequest, jsonBodyErrInvalidRequest, message, nil)
+}
+
+func writeInvalidGarminSince(w http.ResponseWriter) {
+	writeInvalidGarminRequest(w, `since must be "all" or a day like 2026-05-01`)
+}
+
+var garminErrors = []struct {
+	err     error
+	status  int
+	code    string
+	message string
+}{
+	{database.ErrGarminNotConnected, http.StatusNotFound, garminErrNotConnected, "no Garmin account is connected"},
+	{database.ErrGarminConnected, http.StatusConflict, garminErrAlreadyConnected, "a Garmin account is already connected"},
+	{database.ErrGarminOutdated, http.StatusConflict, garminErrOutdated, "the connection has changed, compare again"},
+	{garminconnect.ErrOtherAccount, http.StatusConflict, garminErrOtherAccount, "the key belongs to another Garmin account, disconnect first"},
+	{garminconnect.ErrUnknownAccount, http.StatusConflict, garminErrUnknownAccount, "the Garmin account of the key has no activity to tell it by, disconnect first"},
+	{garminconnect.ErrUnreadableKey, http.StatusConflict, garminErrKeyUnreadable, "the stored key cannot be decrypted, enter it again"},
+	{garminapi.ErrRejected, http.StatusUnprocessableEntity, garminErrKeyRejected, "Garmin rejected the key"},
+	{garminapi.ErrForbidden, http.StatusUnprocessableEntity, garminErrKeyRejected, "Garmin rejected the key"},
+}
+
+func writeGarminError(w http.ResponseWriter, r *http.Request, err error) {
+	if middleware.ClientGone(r, err) {
+		return // no one waits for the answer
+	}
+	if wait, ok := errors.AsType[*garminconnect.WaitError](err); ok {
+		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(time.Until(wait.Until).Seconds())))))
+		httputil.WriteMachineError(w, http.StatusServiceUnavailable, garminErrThrottled, "Garmin asked for fewer requests",
+			map[string]any{"retry_at": wait.Until.UTC().Format(time.RFC3339)})
+		return
+	}
+	for _, known := range garminErrors {
+		if errors.Is(err, known.err) {
+			if known.code == garminErrKeyUnreadable {
+				slog.Error("decrypt Garmin key", "error", err)
+			}
+			httputil.WriteMachineError(w, known.status, known.code, known.message, nil)
+			return
+		}
+	}
+	switch {
+	case errors.Is(err, secretstore.ErrNoKey):
+		writeMissingEncryptionKey(w, r)
+	case garminapi.IsUnavailable(err):
+		slog.Warn("Garmin did not answer", "error", err)
+		httputil.WriteMachineError(w, http.StatusBadGateway, garminErrUnavailable, "Garmin does not answer as expected, try again later", nil)
+	default:
+		slog.Error("Garmin connection", "path", r.URL.Path, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "the Garmin connection could not be read or changed", r.URL.Path)
+	}
+}
