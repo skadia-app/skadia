@@ -1,6 +1,8 @@
 package outbound
 
 import (
+	"bytes"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +12,9 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"golang.org/x/net/http2"
+	"golang.org/x/net/http2/hpack"
 )
 
 func TestWithoutURL(t *testing.T) {
@@ -107,5 +112,77 @@ func TestWithoutURL_BrokenConnection(t *testing.T) {
 	}
 	if got := WithoutURL(err); !errors.Is(got, io.ErrUnexpectedEOF) {
 		t.Errorf("err = %v, want %v", got, io.ErrUnexpectedEOF)
+	}
+}
+
+// HTTP/2 quotes the reason for closing a connection and the name of an invalid
+// header field.
+func TestWithoutURL_HTTP2(t *testing.T) {
+	const secret = "Secret-Token"
+	for name, tc := range map[string]struct {
+		answer func(*http2.Framer) error
+		want   error
+	}{
+		"closed": {func(f *http2.Framer) error {
+			return f.WriteGoAway(1, http2.ErrCodeProtocol, []byte("refused "+secret))
+		}, errClosedByServer},
+		"header": {func(f *http2.Framer) error {
+			var block bytes.Buffer
+			encoder := hpack.NewEncoder(&block)
+			for _, field := range []hpack.HeaderField{{Name: ":status", Value: "200"}, {Name: secret, Value: "x"}} {
+				if err := encoder.WriteField(field); err != nil {
+					return err
+				}
+			}
+			return f.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: block.Bytes(), EndStream: true, EndHeaders: true})
+		}, errInvalidResponse},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewUnstartedServer(nil)
+			srv.TLS = &tls.Config{NextProtos: []string{"h2"}}
+			srv.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){
+				"h2": func(_ *http.Server, conn *tls.Conn, _ http.Handler) {
+					if _, err := io.ReadFull(conn, make([]byte, len(http2.ClientPreface))); err != nil {
+						t.Error(err)
+						return
+					}
+					framer := http2.NewFramer(conn, conn)
+					if err := framer.WriteSettings(); err != nil {
+						t.Error(err)
+						return
+					}
+					for {
+						frame, err := framer.ReadFrame()
+						if err != nil {
+							return
+						}
+						if _, request := frame.(*http2.HeadersFrame); request {
+							if err := tc.answer(framer); err != nil {
+								t.Error(err)
+							}
+							if tc.want == errClosedByServer {
+								return
+							}
+						}
+					}
+				},
+			}
+			srv.StartTLS()
+			defer srv.Close()
+			client := srv.Client()
+			client.Transport.(*http.Transport).ForceAttemptHTTP2 = true
+			resp, err := client.Get(srv.URL)
+			if err == nil {
+				resp.Body.Close()
+				t.Fatal("the response was read")
+			}
+			// Otherwise the test says nothing about these errors.
+			if !strings.Contains(err.Error(), secret) {
+				t.Fatalf("err = %v, want one that quotes the server", err)
+			}
+			if got := WithoutURL(err); got != tc.want {
+				t.Errorf("err = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
