@@ -26,6 +26,42 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
+// adminPurposeRoutes are the admin routes that work under the admin purpose
+// instead of the account of the calling administrator, by path below
+// /api/v1/admin, each group with its reason. Every other admin route keeps
+// the caller's account.
+var adminPurposeRoutes = []struct {
+	reason string
+	routes []string
+}{
+	{"They manage the accounts, sessions, keys and folders of other users and read the audit log of all of them.", []string{
+		"GET /users", "POST /users", "DELETE /users/{id}", "POST /users/{id}/activate", "POST /users/{id}/deactivate",
+		"POST /users/{id}/reset-password", "GET /users/{id}/sessions", "POST /users/{id}/revoke-sessions",
+		"GET /users/{id}/api-keys", "DELETE /users/{id}/api-keys/{keyId}", "POST /users/{id}/revoke-api-keys",
+		"POST /users/{id}/hotfolder", "POST /users/{id}/set-admin", "POST /users/{id}/restore",
+		"GET /users/{id}/library-dir", "PUT /users/{id}/library-dir", "GET /audit-log",
+	}},
+	{"They read and write the settings and the mail templates of the instance, which no account may read itself.", []string{
+		"GET /settings", "PUT /settings", "POST /settings/reload", "POST /settings/test-email",
+		"GET /email/templates", "GET /email/templates/{key}", "PUT /email/templates/{key}", "DELETE /email/templates/{key}",
+		"POST /email/templates/{key}/preview", "POST /email/templates/{key}/test",
+		"GET /library-settings", "PUT /library-settings",
+	}},
+	{"They write the map layers of the instance; the list of them is read under the settings purpose.", []string{
+		"POST /map-layers", "PATCH /map-layers/{id}", "DELETE /map-layers/{id}", "POST /map-layers/sort", "PATCH /system-layer-visibility/{key}",
+	}},
+	{"Background jobs are the work of the instance: the account of an administrator sees none of the system schedules, of the workers or of the runs of other accounts.", []string{
+		"GET /tasks", "GET /task-schedules", "POST /task-schedules", "POST /task-schedules/preview", "PATCH /task-schedules/{id}",
+		"DELETE /task-schedules/{id}", "POST /task-schedules/{id}/run-now", "GET /task-runs", "POST /task-runs/{id}/cancel",
+		"GET /task-db-jobs", "GET /task-workers", "GET /task-settings", "PUT /task-settings",
+	}},
+	{"The model settings and the trust limit belong to the instance; no account may write them.", []string{
+		"GET /llm-config", "PUT /llm-config/{role}", "PATCH /llm-config/{role}/eval-waiver", "POST /llm-config/{role}/eval",
+		"DELETE /llm-config/{role}/model-evals", "GET /llm-config/models", "POST /llm-config/models", "POST /llm-config/test",
+		"GET /llm-config/max-auto-confirm-level", "PUT /llm-config/max-auto-confirm-level",
+	}},
+}
+
 type passwordCheckTransport struct{}
 
 func (passwordCheckTransport) RoundTrip(*http.Request) (*http.Response, error) {
@@ -65,6 +101,8 @@ func TestRequestRoutes(t *testing.T) {
 	}{
 		{"sports/taxonomy", "", 200}, {"target-places?link_token=sample", "", 200}, {"target-places", jwt, 200}, {"target-places", "invalid", 401},
 		{"auth/sessions", "", 401}, {"auth/sessions", jwt, 200}, {"admin/users", jwt, 200}, {"target-places", key, 200}, {"admin/users", key, 403},
+		// The model settings belong to the instance, also where an account reads them.
+		{"admin/llm-config", jwt, 200}, {"user/llm-config/options", jwt, 200},
 	} {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/"+c.path, nil)
 		if c.bearer != "" {
@@ -79,27 +117,50 @@ func TestRequestRoutes(t *testing.T) {
 	waitForResult := func(query string, args ...any) { t.Helper(); testdb.WaitForResult(t, ctx, fixture, query, args...) }
 	waitForResult("SELECT last_used_at IS NOT NULL FROM user_api_keys WHERE user_id=$1", id)
 
-	// Replay the actual middleware chain with a role probe as the endpoint.
-	roles := map[string]string{"/api/v1/admin/users": "sk_task_admin", "/api/v1/admin/osm-status": "skadia_account"}
+	// Replay the actual middleware chain of every admin route with a role
+	// probe as the endpoint: a route works under the admin purpose exactly
+	// when adminPurposeRoutes lists it, and as the calling account otherwise.
+	listed := map[string]bool{}
+	for _, group := range adminPurposeRoutes {
+		if len(strings.Fields(group.reason)) < 4 {
+			t.Fatalf("admin purpose without a reason: %v", group.routes)
+		}
+		for _, route := range group.routes {
+			listed[route] = false
+		}
+	}
+	database := pool.Config().ConnConfig.Database
 	if err := chi.Walk(r, func(method, path string, _ http.Handler, chain ...func(http.Handler) http.Handler) error {
-		role, ok := roles[path]
-		if !ok || method != http.MethodGet {
+		route, ok := strings.CutPrefix(path, "/api/v1/admin")
+		if !ok {
 			return nil
 		}
+		route = method + " " + route
+		want := "skadia_account"
+		if _, ok := listed[route]; ok {
+			want, listed[route] = "sk_task_admin", true
+		}
+		var got string
 		probe := chi.NewRouter()
-		probe.With(chain...).Get(path, func(_ http.ResponseWriter, req *http.Request) {
-			var got string
-			if err := pool.QueryRow(req.Context(), "SELECT current_user").Scan(&got); err != nil || got != dbrole.ForDatabase(role, pool.Config().ConnConfig.Database) {
-				t.Error(path, got, err)
+		probe.With(chain...).MethodFunc(method, path, func(_ http.ResponseWriter, req *http.Request) {
+			if err := pool.QueryRow(req.Context(), "SELECT current_user").Scan(&got); err != nil {
+				t.Error(route, err)
 			}
-			delete(roles, path)
 		})
 		req := httptest.NewRequest(method, path, nil)
 		req.Header.Set("Authorization", "Bearer "+jwt)
 		probe.ServeHTTP(httptest.NewRecorder(), req)
+		if got != dbrole.ForDatabase(want, database) {
+			t.Errorf("%s works as %q, want %s: list a route of the instance with its reason in adminPurposeRoutes", route, got, want)
+		}
 		return nil
-	}); err != nil || len(roles) > 0 {
-		t.Fatal("missing route roles", roles, err)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for route, found := range listed {
+		if !found {
+			t.Errorf("%s: listed in adminPurposeRoutes, but no such route", route)
+		}
 	}
 	call := func(method, path, bearer, body string, cookie *http.Cookie, status int) *http.Response {
 		t.Helper()

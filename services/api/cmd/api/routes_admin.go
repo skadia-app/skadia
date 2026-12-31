@@ -55,8 +55,11 @@ func mountAdminRoutes(
 		r.Get("/dem/status", h.GetDEMRegionStatus)
 		r.Post("/dem/import", h.ImportDEM)
 
-		// Background jobs: catalogue, schedules, runs, workers, settings
-		tasksAdmin.Routes(r)
+		// Background jobs: catalogue, schedules, runs, workers, settings.
+		// They are the work of the instance: the account of the calling
+		// admin sees none of the system schedules, of the workers or of the
+		// runs of other accounts.
+		tasksAdmin.Routes(manage)
 
 		// Routing infrastructure
 		r.Get("/routing/vf-encoding-coverage", h.GetVfEncodingCoverage)
@@ -64,17 +67,18 @@ func mountAdminRoutes(
 		r.Post("/routing/brouter-profiles", h.HandleUploadBrouterProfile)
 		r.Delete("/routing/brouter-profiles/{name}", h.HandleDeleteBrouterProfile)
 
-		// LLM config (system-level)
-		r.Get("/llm-config", h.GetLLMConfig)
-		r.Put("/llm-config/{role}", h.PutLLMConfigRole)
-		r.Patch("/llm-config/{role}/eval-waiver", h.PatchLLMConfigEvalWaiver)
-		r.Post("/llm-config/{role}/eval", h.PostLLMConfigEval)
-		r.Delete("/llm-config/{role}/model-evals", h.DeleteLLMModelEval)
-		r.Get("/llm-config/models", h.GetLLMModels)
-		r.Get("/llm-config/max-auto-confirm-level", h.GetAdminChatWriteTrustLimit)
-		r.Put("/llm-config/max-auto-confirm-level", h.PutAdminChatWriteTrustLimit)
-		r.Post("/llm-config/models", h.PostLLMModels)
-		r.Post("/llm-config/test", h.TestLLMConnection)
+		// LLM config (system-level): the model settings and the trust limit
+		// of the instance, which no account may write.
+		manage.Get("/llm-config", h.GetLLMConfig)
+		manage.Put("/llm-config/{role}", h.PutLLMConfigRole)
+		manage.Patch("/llm-config/{role}/eval-waiver", h.PatchLLMConfigEvalWaiver)
+		manage.Post("/llm-config/{role}/eval", h.PostLLMConfigEval)
+		manage.Delete("/llm-config/{role}/model-evals", h.DeleteLLMModelEval)
+		manage.Get("/llm-config/models", h.GetLLMModels)
+		manage.Get("/llm-config/max-auto-confirm-level", h.GetAdminChatWriteTrustLimit)
+		manage.Put("/llm-config/max-auto-confirm-level", h.PutAdminChatWriteTrustLimit)
+		manage.Post("/llm-config/models", h.PostLLMModels)
+		manage.Post("/llm-config/test", h.TestLLMConnection)
 
 		// Best efforts batch operations
 		r.Post("/best-efforts/recalc-all", h.RecalcAllUsersBestEfforts)

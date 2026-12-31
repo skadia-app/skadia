@@ -108,3 +108,26 @@ func TestDetachedJobCountsAndKeepsItsAccount(t *testing.T) {
 		t.Fatalf("job ran as %q", got)
 	}
 }
+
+// The system status of an administrator shows the compression switch of the
+// instance, which the account of the administrator may not read itself.
+func TestSystemStatusReadsTheCompressionSwitchOfTheInstance(t *testing.T) {
+	fixture := testdb.Open(t)
+	admin := insertTestUser(t, fixture, WithIsAdmin(true))
+	var stored bool
+	if err := fixture.QueryRow(t.Context(), `SELECT COALESCE((SELECT value = 'true' FROM server_settings WHERE key = 'timescale.compression'), false)`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if !stored {
+		execStreamSQL(t, fixture, `INSERT INTO server_settings (key, value) VALUES ('timescale.compression', 'true')
+			ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`)
+		t.Cleanup(func() {
+			_, _ = fixture.Exec(context.Background(), `UPDATE server_settings SET value = 'false' WHERE key = 'timescale.compression'`)
+		})
+	}
+	pool, sw := strict.Open(t)
+	h := &Handler{DB: &database.DB{Pool: pool, Accounts: sw}}
+	if snap := h.collectCompressionSnapshot(dbaccount.As(t.Context(), admin)); !snap.SettingEnabled {
+		t.Fatal("the compression switch of the instance reads as off")
+	}
+}

@@ -145,3 +145,27 @@ func TestAccountCountsShareOnePass(t *testing.T) {
 		t.Errorf("counters after a notification count beyond its limit: %+v, %v", cut, err)
 	}
 }
+
+// The token of the summit tiles joins the places of its account with the
+// version of the map data, a setting of the instance: each part is read
+// under its own identity.
+func TestAccountWorkReadsInstanceSettingsApart(t *testing.T) {
+	e := newVTEnv(t)
+	db := strictDB(t)
+	var before *string
+	if err := e.pool.QueryRow(e.ctx, `SELECT (SELECT value FROM server_settings WHERE key = $1)`, GeodataVersionKey).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(`INSERT INTO server_settings (key, value) VALUES ($1, '7001') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, GeodataVersionKey)
+	t.Cleanup(func() {
+		if before == nil {
+			_, _ = e.pool.Exec(context.Background(), `DELETE FROM server_settings WHERE key = $1`, GeodataVersionKey)
+			return
+		}
+		_, _ = e.pool.Exec(context.Background(), `UPDATE server_settings SET value = $2 WHERE key = $1`, GeodataVersionKey, *before)
+	})
+	token, err := db.GetSummitTileVersion(dbaccount.As(t.Context(), e.user), e.user)
+	if err != nil || !strings.HasSuffix(token, "-7001") {
+		t.Fatalf("summit tile version %q, want the stored geodata version at its end (%v)", token, err)
+	}
+}

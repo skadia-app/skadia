@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -32,8 +33,10 @@ func scanLLMConfig(row pgx.Row, encryptedKey *string) (model.LLMSystemConfig, er
 	return c, nil
 }
 
+// GetLLMSystemConfig reads the model settings of the instance. They belong to
+// no account, so the read runs as the settings purpose for every caller.
 func (db *DB) GetLLMSystemConfig(ctx context.Context) ([]model.LLMSystemConfig, error) {
-	rows, err := db.Pool.Query(ctx, `SELECT `+llmConfigColumns+` FROM llm_system_config ORDER BY role`)
+	rows, err := db.Pool.Query(dbaccount.System(ctx, dbaccount.Settings), `SELECT `+llmConfigColumns+` FROM llm_system_config ORDER BY role`)
 	if err != nil {
 		return nil, err
 	}
@@ -53,9 +56,10 @@ func (db *DB) GetLLMSystemConfig(ctx context.Context) ([]model.LLMSystemConfig, 
 
 // GetLLMRole binds the encrypted credential to the same snapshot as its
 // endpoint and revision. The credential stays outside the public config.
+// The read runs as the settings purpose, as in GetLLMSystemConfig.
 func (db *DB) GetLLMRole(ctx context.Context, role string) (model.LLMSystemConfig, string, error) {
 	var enc string
-	c, err := scanLLMConfig(db.Pool.QueryRow(ctx,
+	c, err := scanLLMConfig(db.Pool.QueryRow(dbaccount.System(ctx, dbaccount.Settings),
 		`SELECT `+llmConfigColumns+`, COALESCE(api_key_enc, '') FROM llm_system_config WHERE role = $1`, role), &enc)
 	return c, enc, err
 }

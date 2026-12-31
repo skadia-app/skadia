@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/buildinfo"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -193,7 +194,10 @@ func (h *Handler) collectCompressionSnapshot(ctx context.Context) systemstatus.C
 		return snap
 	}
 	var setting string
-	if err := h.DB.Pool.QueryRow(ctx, `SELECT value FROM server_settings WHERE key = 'timescale.compression'`).Scan(&setting); err == nil {
+	// The switch is a setting of the instance, read apart from the account
+	// of the calling administrator.
+	if err := h.DB.Pool.QueryRow(dbaccount.System(ctx, dbaccount.Settings),
+		`SELECT value FROM server_settings WHERE key = 'timescale.compression'`).Scan(&setting); err == nil {
 		snap.SettingEnabled = setting == "true"
 	}
 	_ = h.DB.Pool.QueryRow(ctx, `
