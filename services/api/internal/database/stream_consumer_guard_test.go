@@ -81,8 +81,8 @@ var activityStreamsReadRe = regexp.MustCompile(`(?i)(\b(from|join|using)\s+|,\s*
 // the called loader or streamConsumerSQL for a SQL text (collectStreamConsumers).
 var streamConsumers = map[string]streamConsumer{
 	"cmd/lift_detect_db_scan/main.go:loadStreamPoints:sql":                                            {consumerRaw, "lift detection dev tool; lift detection must not depend on decisions"},
-	"internal/agent/tools/activity_context.go:buildWeatherActivityPointSQL:sql":                       {consumerNA, "time, lat, lng, altitude only"},
-	"internal/agent/tools/activity_context.go:buildWeatherAtPointTimeSQL:sql":                         {consumerNA, "time, lat, lng, altitude only"},
+	"internal/agent/tools/weather_match.go:lastTrackTime:sql":                                         {consumerNA, "time only"},
+	"internal/agent/tools/weather_match.go:nearestTrackPoint:sql":                                     {consumerNA, "time, lat, lng, altitude only"},
 	"internal/backfill/activity_enrichments.go:enrichOneCandidate:GetEnrichmentStream":                {consumerNA, "surface and track analysis read geometry only"},
 	"internal/bestefforts/service.go:recalcAllLoadedActivities:GetEffectiveStreamPointsLightweight":   {consumerEffective, "best efforts are derived results; batch-loaded sources"},
 	"internal/database/recording_coverage.go:storedStreamCoverage:sql":                                {consumerRaw, "compare stored measurement shares before replacing a recording"},

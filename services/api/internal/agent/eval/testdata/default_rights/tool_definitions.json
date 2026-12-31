@@ -2836,7 +2836,7 @@
   },
   "query_weather_at_point_time": {
     "name": "query_weather_at_point_time",
-    "description": "Return stored or explicitly enabled live weather for an owned activity or explicit point/time.",
+    "description": "Stored weather of an activity, or an external estimate for a track point or a place. activity_id alone lists the stored values; add at_time or offset_s for one moment. stored_then_fetch asks the external service only if the activity has no stored weather. A place needs lat, lng, mode fetch_only and at_time, or query_kind current_place for now. No forecasts.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -2846,11 +2846,13 @@
         },
         "at_time": {
           "type": "string",
-          "format": "date-time"
+          "format": "date-time",
+          "description": "With offset or Z"
         },
         "offset_s": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Seconds since the activity started, pauses included"
         },
         "lat": {
           "type": "number",
@@ -2864,7 +2866,8 @@
         },
         "time": {
           "type": "string",
-          "format": "date-time"
+          "format": "date-time",
+          "description": "Old name of at_time"
         },
         "query_kind": {
           "type": "string",

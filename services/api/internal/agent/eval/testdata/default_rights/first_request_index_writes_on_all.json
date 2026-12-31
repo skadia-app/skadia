@@ -63,7 +63,7 @@
     "- plan_route: Preview a route between [lng,lat] waypoints via the configured routing service.",
     "- plan_route_between: Preview an A-to-B route using resolver refs or named lat/lng objects.",
     "- query_coverage: Query coverage-grid layer values at a geographic point through the internal coverage…",
-    "- query_weather_at_point_time: Return stored or explicitly enabled live weather for an owned activity or explicit…",
+    "- query_weather_at_point_time: Stored weather of an activity, or an external estimate for a track point or a place.",
     "- resolve_route_feature: Resolve lakes, rivers, forests, summits, passes, trails, or shared OSM POIs for route…",
     "- resolve_route_place: Resolve a named place, street, or POI from Skadia's imported map data into candidate…",
     "- resolve_user_location: Resolve the current user's saved location tags into route-point refs with coordinates.",

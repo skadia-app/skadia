@@ -354,7 +354,7 @@ func TestExternalReadManualConfirmWeatherConfirmedAndDeclined(t *testing.T) {
 		t.Fatalf("confirmed Execute: %v", err)
 	}
 	gotMap := toolResultMap(t, res)
-	if gotMap["status"] != "ok" || gotMap["source"] != "live_provider" || fetchCalls != 1 {
+	if gotMap["status"] != "ok" || gotMap["source"] != weatherSourceExternal || fetchCalls != 1 {
 		t.Fatalf("confirmed result = %#v, fetchCalls=%d", gotMap, fetchCalls)
 	}
 	// Provider rate_limit preserved AND runtime tool_rate_limit burned exactly once (120 -> 119).

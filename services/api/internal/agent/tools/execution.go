@@ -358,7 +358,7 @@ func validateToolInput(toolName string, compiled *jsonschema.Schema, args json.R
 		switch toolName {
 		case "get_activity_detail", "get_activity_tags", "query_activities", "aggregate_stats", "aggregate_time_series", "query_records", "compare_periods", "search_routes",
 			"tag_activity", "bulk_tag_activities", "batch_set_activity_gear", "update_gear_metadata", "record_health_metric",
-			"list_automation_rules", "list_tags":
+			"list_automation_rules", "list_tags", weatherToolName:
 			return schemaInputError(compiled, invalid)
 		}
 	}
@@ -374,6 +374,12 @@ func validateToolInput(toolName string, compiled *jsonschema.Schema, args json.R
 			return agent.ToolInputError("arguments must be a valid JSON object with finite numbers")
 		}
 		_, err = parseHealthMetric(args)
+		return err
+	case weatherToolName:
+		if err != nil {
+			return agent.ToolInputError("arguments must be a valid JSON object with finite numbers")
+		}
+		_, err = parseWeatherRequest(args)
 		return err
 	}
 	if toolName == "run_sql" && (err != nil || agent.SQLArgument(args) == "") {
@@ -459,8 +465,11 @@ func translateFieldSchemaInputError(path []string, inArray bool, errorKind jsons
 	case *kind.Enum:
 		return agent.ToolInputError(field + " must be a listed value")
 	case *kind.Minimum:
-		if rule.Want.Sign() == 0 {
+		switch rule.Want.Sign() {
+		case 0:
 			return agent.ToolInputError(field + " must be non-negative")
+		case -1:
+			return agent.ToolInputError(field + " must be at least " + rule.Want.RatString())
 		}
 		return agent.ToolInputError(field + " must be positive")
 	case *kind.Maximum:

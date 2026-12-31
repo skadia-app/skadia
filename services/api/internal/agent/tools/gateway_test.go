@@ -395,6 +395,8 @@ func validArgs(tool *Tool) json.RawMessage {
 	switch tool.Name {
 	case "resolve_entity":
 		return json.RawMessage(`{"entity_type":"gear","query":"synthetic"}`)
+	case weatherToolName:
+		return json.RawMessage(`{"activity_id":"00000000-0000-4000-8000-000000000001"}`)
 	case "get_analytics":
 		return json.RawMessage(`{"analysis":"readiness"}`)
 	case "run_sql":
