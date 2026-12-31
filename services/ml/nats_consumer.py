@@ -25,6 +25,7 @@ from enrichment.document_vlm import (
 from enrichment.user_files import download_user_file
 from models.image_process import image_model
 from nats_analytics import _process_analytics_message as _dispatch_analytics_message
+from nats_analytics import _return_analytics_message
 from nats_document import _process_document_message as _dispatch_document_message
 from nats_document import _return_document_message
 from nats_photo import MAX_CONCURRENT_PHOTO_EMBED, PHOTO_ACK_WAIT_SECONDS
@@ -114,6 +115,7 @@ async def _process_analytics_message(msg, nc: nats.NATS, publisher=None) -> None
         get_pool=get_pool,
         cluster_activities=cluster_activities,
         handle_readiness_message=handle_readiness_message,
+        shared_semaphore=_global_semaphore,
     )
 
 
@@ -329,7 +331,16 @@ async def start_consumers(nc: nats.NATS) -> list[asyncio.Task]:
                 return_message=lambda msg: _return_document_message(msg, get_pool=get_pool),
             )
         ),
-        asyncio.create_task(_pull_loop(sub_analytics, lambda msg: _process_analytics_message(msg, nc), "analytics")),
+        asyncio.create_task(
+            _pull_loop(
+                sub_analytics,
+                lambda msg: _process_analytics_message(msg, nc),
+                "analytics",
+                max_inflight=MAX_FETCHED_MESSAGES,
+                handler_takes_slot=True,
+                return_message=_return_analytics_message,
+            )
+        ),
         asyncio.create_task(
             _pull_loop(
                 sub_photo,

@@ -9,6 +9,7 @@ import uuid
 import nats
 import pytest
 
+import nats_analytics
 import nats_consumer
 import nats_document
 import nats_runtime
@@ -75,6 +76,9 @@ class Service:
         self.statuses: list[tuple[str, str]] = []
         self.photo_handled = asyncio.Event()
         self.analytics_users: list[str] = []
+        self.analytics_running: list[str] = []
+        self.finish_analytics = asyncio.Event()
+        self.finish_analytics.set()
         self.tasks: list[asyncio.Task] = []
 
     def subscription(self, subject: str):
@@ -103,7 +107,13 @@ class Service:
             self.running.remove(doc_id)
 
     async def cluster_activities(self, conn, user_id):
+        assert user_id not in self.analytics_running, "Jobs of one user must not overlap"
         self.analytics_users.append(user_id)
+        self.analytics_running.append(user_id)
+        try:
+            await self.finish_analytics.wait()
+        finally:
+            self.analytics_running.remove(user_id)
 
     def add(self, name, *messages):
         for msg in messages:
@@ -173,6 +183,8 @@ async def service(monkeypatch):
     monkeypatch.setattr(nats_consumer, "_global_semaphore", asyncio.Semaphore(SHARED_SLOTS))
     monkeypatch.setattr(nats_document, "_document_semaphore", asyncio.Semaphore(DOCUMENT_SLOTS), raising=False)
     monkeypatch.setattr(nats_document, "_user_semaphores", nats_runtime._BoundedSemaphoreMap(USER_SLOTS))
+    monkeypatch.setattr(nats_analytics, "_analytics_semaphores", nats_runtime._BoundedSemaphoreMap(1))
+    monkeypatch.setattr(nats_analytics, "ANALYTICS_HEARTBEAT_SECONDS", 0.005, raising=False)
 
     async def publish(*args):
         return None
@@ -390,3 +402,38 @@ async def test_shutdown_ends_when_messages_cannot_be_returned(monkeypatch, caplo
 
     await stop_loop_with(message(), handler, return_message)
     assert "could not return 1 of 1 messages" in caplog.text
+
+
+async def test_analytics_jobs_of_one_user_hold_up_nobody_else(service):
+    service.finish_analytics.clear()
+    mine = [message(user_id=FIRST_USER) for _ in range(6)]
+    service.add("analytics", *mine)
+    await wait_until(lambda: service.analytics_running == [FIRST_USER])
+    await asyncio.sleep(0.05)
+
+    other = message(user_id=OTHER_USER)
+    service.add("photo", object())
+    service.add("analytics", other)
+    await asyncio.wait_for(service.photo_handled.wait(), 1)
+    await wait_until(lambda: service.analytics_running == [FIRST_USER, OTHER_USER])
+    await wait_until(lambda: all(msg.beats > 1 for msg in mine))
+
+    service.finish_analytics.set()
+    await wait_until(lambda: all(msg.acked == 1 for msg in [*mine, other]))
+    assert service.analytics_users.count(FIRST_USER) == len(mine), "Every request is computed"
+    assert not any(msg.naked for msg in mine)
+
+
+async def test_shutdown_returns_the_slots_of_waiting_analytics_jobs(service):
+    service.finish_analytics.clear()
+    messages = [message(user_id=FIRST_USER) for _ in range(3)]
+    messages[-1].metadata.num_delivered = nats_runtime.MAX_RETRIES
+    service.add("analytics", *messages)
+    await wait_until(lambda: all(msg.beats for msg in messages))
+    assert service.analytics_running == [FIRST_USER]
+
+    await service.stop()
+    assert service.analytics_running == []
+    assert [(msg.acked, msg.naked, msg.delay) for msg in messages] == [(0, 1, 30), (0, 1, 30), (1, 0, None)]
+    await assert_all_slots_free()
+    await asyncio.wait_for(nats_analytics._analytics_semaphores[FIRST_USER].acquire(), 1)
