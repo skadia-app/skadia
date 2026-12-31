@@ -223,7 +223,7 @@ var readCallsWithoutReader = map[string]string{
 	"get_gear_for_activity":       `{"activity_id":"00000000-0000-4000-8000-000000000002"}`,
 	"query_weather_at_point_time": `{"activity_id":"00000000-0000-4000-8000-000000000002"}`,
 	"resolve_entity":              `{"entity_type":"route","query":"test"}`,
-	"resolve_route_feature":       `{"query":"Synthetic Lake"}`,
+	"resolve_route_feature":       `{"query":"Synthetic Peak"}`,
 	"resolve_route_place":         `{"query":"Synthetic Place"}`,
 	"run_sql":                     `{"sql":"SELECT 1"}`,
 	"search_documents":            `{"query":"note"}`,
@@ -242,7 +242,7 @@ var answersWithoutReader = map[string]string{
 	"plan_route":                    "plans through the routing service; reads the routing profile through the main pool",
 	"plan_route_between":            "plans through the routing service; reads the routing profile through the main pool",
 	"suggest_route_goal":            "works on the given points and on routing files; reads the routing profile through the main pool",
-	"query_coverage":                "asks the coverage service, reads no account data",
+	"query_coverage":                "reads the coverage grids, no account data",
 }
 
 // Without the read-only access a tool does not read through the owner pool
@@ -314,14 +314,11 @@ func TestToolsWithoutReaderAreUnavailable(t *testing.T) {
 		t.Cleanup(func() {
 			_, _ = owner.Exec(context.Background(), `DELETE FROM routing_profiles WHERE id = $1`, profile.ID)
 		})
-		toolDeps := &Deps{DB: db, RouteGoalSuggester: func(context.Context, string, RouteGoalSuggestionRequest) (RouteGoalSuggestionResponse, error) {
-			return RouteGoalSuggestionResponse{}, errors.New("the test plans no route")
-		}}
+		toolDeps := &Deps{DB: db}
 		key, _ := json.Marshal(name)
 		for tool, args := range map[string]string{
 			"get_routing_coverage":     `{"profile_key":` + string(key) + `}`,
 			"get_agent_service_status": `{"services":["coverage"],"bbox":{"min_lat":47.1,"min_lng":11.2,"max_lat":47.11,"max_lng":11.21},"profile_key":` + string(key) + `}`,
-			"suggest_route_goal":       `{"start":{"lat":47.1,"lng":11.2},"profile_key":` + string(key) + `}`,
 		} {
 			registered, _ := all.Get(tool)
 			for _, account := range []string{userID, uuid.NewString()} {

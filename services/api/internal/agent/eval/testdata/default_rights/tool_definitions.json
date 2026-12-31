@@ -241,7 +241,7 @@
   },
   "analyze_route_points": {
     "name": "analyze_route_points",
-    "description": "Resolve route-point refs or lat/lng points and compute straight-line route diagnostics, required local tiles, and long-leg waypoint requirements before expensive routing.",
+    "description": "Measure the straight-line legs between 2 to 25 points and tell where waypoints are needed. Intents direct_route and goal_route also check the local routing data.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -251,6 +251,7 @@
         "points": {
           "type": "array",
           "minItems": 2,
+          "maxItems": 25,
           "items": {
             "type": "object",
             "properties": {
@@ -1548,7 +1549,7 @@
   },
   "geocode_place": {
     "name": "geocode_place",
-    "description": "Resolve user locations, imported map places, or optional external place names into route-point refs. Always check routing coverage before planning.",
+    "description": "Resolve user locations, imported map places, or optional external place names into route-point refs. Always check routing coverage before planning. A candidate with orientation_only is one point on a street or area: ask for an access point before planning.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -1579,30 +1580,6 @@
               "type": "number"
             },
             "lng": {
-              "type": "number"
-            }
-          },
-          "additionalProperties": false
-        },
-        "bbox": {
-          "type": "object",
-          "required": [
-            "min_lat",
-            "min_lng",
-            "max_lat",
-            "max_lng"
-          ],
-          "properties": {
-            "min_lat": {
-              "type": "number"
-            },
-            "min_lng": {
-              "type": "number"
-            },
-            "max_lat": {
-              "type": "number"
-            },
-            "max_lng": {
               "type": "number"
             }
           },
@@ -1694,6 +1671,7 @@
         },
         "points": {
           "type": "array",
+          "maxItems": 25,
           "items": {
             "type": "object",
             "properties": {
@@ -1884,24 +1862,27 @@
   },
   "get_routing_coverage": {
     "name": "get_routing_coverage",
-    "description": "Check imported map region, BRouter tile, DEM cell, and semantic coverage hints for route points before promising a route.",
+    "description": "Check which local map and routing data lies under route points or a bbox. Use before promising a route. Give either points and refs (at most 25) or a bbox. Data in place does not guarantee a route.",
     "input_schema": {
       "type": "object",
       "properties": {
         "place_refs": {
           "type": "array",
+          "maxItems": 25,
           "items": {
             "type": "string"
           }
         },
         "feature_refs": {
           "type": "array",
+          "maxItems": 25,
           "items": {
             "type": "string"
           }
         },
         "points": {
           "type": "array",
+          "maxItems": 25,
           "items": {
             "type": "object",
             "properties": {
@@ -2079,7 +2060,7 @@
   },
   "plan_route": {
     "name": "plan_route",
-    "description": "Preview a route between [lng,lat] waypoints via the configured routing service. The profile must be a key from list_routing_profiles. This is read-only and never saves a route. BRouter previews may include segments, way types, surfaces, SAC/MTB ranges, and trail visibility when the segment response contains those tags; coverage percentages remain unavailable on this path.",
+    "description": "Preview a route between [lng,lat] waypoints via the configured routing service. Never pass the coordinates of a candidate marked orientation_only: ask for an access point. The profile must be a key from list_routing_profiles. This is read-only and never saves a route. BRouter previews may include segments, way types, surfaces, SAC/MTB ranges, and trail visibility when the segment response contains those tags; coverage percentages remain unavailable on this path.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -2090,6 +2071,7 @@
         "waypoints": {
           "type": "array",
           "minItems": 2,
+          "maxItems": 25,
           "items": {
             "type": "array",
             "minItems": 2,
@@ -2159,6 +2141,7 @@
         },
         "via": {
           "type": "array",
+          "maxItems": 23,
           "items": {
             "type": "object",
             "properties": {
@@ -2187,9 +2170,6 @@
               "boolean"
             ]
           }
-        },
-        "constraints": {
-          "type": "object"
         },
         "name_hint": {
           "type": "string"
@@ -2525,7 +2505,7 @@
   },
   "query_coverage": {
     "name": "query_coverage",
-    "description": "Query coverage-grid layer values at a geographic point through the internal coverage endpoint.",
+    "description": "Read raw coverage grid codes at one point. Name 1 to 8 layers, comma-separated: forest, landuse, water, protected, urbanization, river_proximity, noise, traffic, populate, industrial, mw_density, hw_density. The codes have no legend: never read 0 as proof that a feature is absent.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -3061,7 +3041,7 @@
   },
   "resolve_route_feature": {
     "name": "resolve_route_feature",
-    "description": "Resolve lakes, rivers, forests, summits, passes, trails, or shared OSM POIs for route constraints such as target, pass-near, along, or avoid.",
+    "description": "Find a summit, pass, signed trail or point of interest in the imported map data by name. A trail is a line: its point only shows where it lies, ask for an access point before planning. Lakes, rivers and forests cannot be searched.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -3076,10 +3056,6 @@
           "type": "string",
           "enum": [
             "all",
-            "water",
-            "river",
-            "lake",
-            "forest",
             "summit",
             "pass",
             "trail",
@@ -3125,15 +3101,6 @@
           },
           "additionalProperties": false
         },
-        "relation": {
-          "type": "string",
-          "enum": [
-            "target",
-            "pass_near",
-            "along",
-            "avoid"
-          ]
-        },
         "limit": {
           "type": "integer",
           "minimum": 1,
@@ -3145,7 +3112,7 @@
   },
   "resolve_route_place": {
     "name": "resolve_route_place",
-    "description": "Resolve a named place, street, or POI from Skadia's imported map data into candidate route points. Use before asking the user for coordinates.",
+    "description": "Resolve a named place, street, or POI from Skadia's imported map data into candidate route points. Use before asking the user for coordinates. A candidate with orientation_only is one point on a street or area: ask for an access point before planning.",
     "input_schema": {
       "type": "object",
       "required": [

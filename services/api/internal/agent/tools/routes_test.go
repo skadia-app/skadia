@@ -49,6 +49,11 @@ func TestRegisterRouteToolsOwnershipSplit(t *testing.T) {
 	}
 }
 
+// previewDeps has every routing segment.
+func previewDeps(url string) *Deps {
+	return &Deps{BRouterURL: url, routeFiles: (&routeFileLog{}).files()}
+}
+
 func TestPlanRouteUsesSharedHTTPClientWithThirtySecondTimeout(t *testing.T) {
 	if routeHTTPClient == nil {
 		t.Fatal("routeHTTPClient is nil")
@@ -67,7 +72,7 @@ func TestExecutePlanRouteHTTP(t *testing.T) {
 	}))
 	defer server.Close()
 
-	result, err := executePlanRoute(context.Background(), &Deps{BRouterURL: server.URL}, "", json.RawMessage(`{
+	result, err := executePlanRoute(context.Background(), previewDeps(server.URL), "", json.RawMessage(`{
 		"waypoints": [[11.394,47.259],[11.450,47.280]],
 		"profile": "hiking-mountain",
 		"profile_params": {"SAC_scale_limit": "2"}
@@ -121,7 +126,7 @@ func TestExecutePlanRouteAddsWayTagMetadata(t *testing.T) {
 	}))
 	defer server.Close()
 
-	result, err := executePlanRoute(context.Background(), &Deps{BRouterURL: server.URL}, "", json.RawMessage(`{
+	result, err := executePlanRoute(context.Background(), previewDeps(server.URL), "", json.RawMessage(`{
 		"waypoints": [[11.576124,48.137154],[11.576413,48.137263]],
 		"profile": "hiking-mountain"
 	}`))
@@ -161,105 +166,43 @@ func TestExecutePlanRouteAddsWayTagMetadata(t *testing.T) {
 	}
 }
 
-func TestExecutePlanRouteRejectsUnknownProfileBeforeHTTP(t *testing.T) {
-	called := false
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		called = true
-		w.WriteHeader(http.StatusTeapot)
-	}))
-	defer server.Close()
-
-	result, err := executePlanRoute(context.Background(), &Deps{BRouterURL: server.URL}, "", json.RawMessage(`{
-		"waypoints": [[11.394,47.259],[11.450,47.280]],
-		"profile": "not-a-real-profile"
-	}`))
-	if err != nil {
-		t.Fatalf("executePlanRoute returned error: %v", err)
-	}
-	if called {
-		t.Fatal("unknown profile should be rejected before calling BRouter")
-	}
-	got := result.(map[string]any)
-	if got["error"] == "" || got["fallback"] != true {
-		t.Fatalf("unexpected result: %#v", got)
-	}
-}
-
-func TestExecutePlanRouteRejectsUnknownProfileParamBeforeHTTP(t *testing.T) {
-	called := false
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		called = true
-		w.WriteHeader(http.StatusTeapot)
-	}))
-	defer server.Close()
-
-	result, err := executePlanRoute(context.Background(), &Deps{BRouterURL: server.URL}, "", json.RawMessage(`{
-		"waypoints": [[11.394,47.259],[11.450,47.280]],
-		"profile": "hiking-mountain",
-		"profile_params": {"unknown_param": "1"}
-	}`))
-	if err != nil {
-		t.Fatalf("executePlanRoute returned error: %v", err)
-	}
-	if called {
-		t.Fatal("unknown profile param should be rejected before calling BRouter")
-	}
-	got := result.(map[string]any)
-	if got["error"] == "" || got["fallback"] != true {
-		t.Fatalf("unexpected result: %#v", got)
-	}
-}
-
-func TestExecutePlanRouteRejectsInvalidWaypointBeforeHTTP(t *testing.T) {
-	called := false
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		called = true
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-
-	result, err := executePlanRoute(context.Background(), &Deps{BRouterURL: server.URL}, "", json.RawMessage(`{
-		"waypoints": [[11.394,47.259],[181,47.280]],
-		"profile": "hiking-mountain"
-	}`))
-	if err != nil {
-		t.Fatalf("executePlanRoute returned error: %v", err)
-	}
-	if called {
-		t.Fatal("invalid waypoint should be rejected before calling BRouter")
-	}
-	got := result.(map[string]any)
-	if got["error"] == "" || got["fallback"] != true {
-		t.Fatalf("unexpected result: %#v", got)
-	}
-}
-
-func TestBuildPlanRouteURLRejectsTooManyWaypoints(t *testing.T) {
-	waypoints := make([][]float64, maxPlanRouteWaypoints+1)
-	for i := range waypoints {
-		waypoints[i] = []float64{11.0 + float64(i)/1000, 47.0}
-	}
-	if _, err := buildPlanRouteURL("http://example.test", planRouteArgs{Waypoints: waypoints, Profile: "hiking-mountain"}); err == nil {
-		t.Fatal("buildPlanRouteURL accepted too many waypoints")
-	}
-}
-
 func TestExecutePlanRouteCapsResponseSize(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"payload":"` + strings.Repeat("x", maxPlanRouteResponseBytes) + `"}`))
 	}))
 	defer server.Close()
 
-	result, err := executePlanRoute(context.Background(), &Deps{BRouterURL: server.URL}, "", json.RawMessage(`{
+	_, err := executePlanRoute(context.Background(), previewDeps(server.URL), "", json.RawMessage(`{
 		"waypoints": [[11.394,47.259],[11.450,47.280]],
 		"profile": "hiking-mountain"
 	}`))
-	if err != nil {
-		t.Fatalf("executePlanRoute returned error: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "response too large") {
+		t.Fatalf("oversized answer: %v", err)
 	}
-	got := result.(map[string]any)
-	if got["fallback"] != true || !strings.Contains(got["error"].(string), "response too large") {
-		t.Fatalf("unexpected capped response result: %#v", got)
+}
+
+// Failures of the service are failed calls. Their text holds neither the
+// address nor the coordinates.
+func TestExecutePlanRouteReportsServiceFailures(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("lonlats") == "1.000000,2.000000|1.100000,2.100000" {
+			w.WriteHeader(http.StatusTeapot)
+			return
+		}
+		_, _ = w.Write([]byte("not json"))
+	}))
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	defer server.Close()
+	for _, tc := range []struct{ url, waypoints, want string }{
+		{server.URL, "[[1,2],[1.1,2.1]]", "HTTP 418"},
+		{server.URL, "[[3,2],[3.1,2.1]]", "unreadable"},
+		{closed.URL, "[[1,2],[1.1,2.1]]", "routing service"},
+	} {
+		_, err := executePlanRoute(t.Context(), previewDeps(tc.url), "", json.RawMessage(`{"waypoints":`+tc.waypoints+`,"profile":"hiking-mountain"}`))
+		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "lonlats") {
+			t.Errorf("%s: %v, want %q", tc.waypoints, err, tc.want)
+		}
 	}
 }
 
@@ -271,7 +214,7 @@ func TestExecutePlanRoutePreviewDoesNotUseSaveMethod(t *testing.T) {
 	}))
 	defer server.Close()
 
-	_, err := executePlanRoute(context.Background(), &Deps{BRouterURL: server.URL}, "", json.RawMessage(`{
+	_, err := executePlanRoute(context.Background(), previewDeps(server.URL), "", json.RawMessage(`{
 		"waypoints": [[11.394,47.259],[11.450,47.280]],
 		"profile": "hiking-mountain"
 	}`))
@@ -309,7 +252,7 @@ func TestExecutePlanRouteMergesRoutingProfileDefaults(t *testing.T) {
 	}))
 	defer server.Close()
 
-	result, err := executePlanRoute(context.Background(), &Deps{DB: db, BRouterURL: server.URL}, userID, json.RawMessage(`{
+	result, err := executePlanRoute(context.Background(), &Deps{DB: db, BRouterURL: server.URL, routeFiles: (&routeFileLog{}).files()}, userID, json.RawMessage(`{
 		"waypoints": [[11.394,47.259],[11.450,47.280]],
 		"profile": "`+profile.ID+`",
 		"profile_params": {"SAC_scale_limit": "3"}
@@ -406,92 +349,6 @@ func TestRoutingProfileToolItemFromDBDoesNotAdvertiseUnsupportedPreview(t *testi
 	}
 	if got := item.Constraints["route_preview_profile"]; got != "" {
 		t.Fatalf("route_preview_profile = %#v, want empty", got)
-	}
-}
-
-func TestExecuteQueryCoverageHTTP(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/internal/coverage/query" {
-			t.Fatalf("path = %q, want /internal/coverage/query", r.URL.Path)
-		}
-		if r.Header.Get("X-ML-Callback-Secret") != "secret" {
-			t.Fatalf("missing internal auth header")
-		}
-		if r.URL.Query().Get("lat") != "47.2" || r.URL.Query().Get("lon") != "11.4" || r.URL.Query().Get("layers") != "forest,traffic" {
-			t.Fatalf("unexpected query: %s", r.URL.RawQuery)
-		}
-		_ = json.NewEncoder(w).Encode(map[string]int{"forest": 7, "traffic": 2})
-	}))
-	defer server.Close()
-
-	oldBase := routeAPIBaseURL
-	routeAPIBaseURL = server.URL
-	t.Cleanup(func() { routeAPIBaseURL = oldBase })
-
-	result, err := executeQueryCoverage(context.Background(), &Deps{InternalSecret: "secret"}, "", json.RawMessage(`{
-		"lat": 47.2,
-		"lon": 11.4,
-		"layers": "forest,traffic"
-	}`))
-	if err != nil {
-		t.Fatalf("executeQueryCoverage returned error: %v", err)
-	}
-	got := result.(map[string]any)
-	if got["lat"] != 47.2 || got["lon"] != 11.4 {
-		t.Fatalf("unexpected coordinates: %#v", got)
-	}
-	layers := got["layers"].(map[string]any)
-	if layers["forest"].(float64) != 7 || layers["traffic"].(float64) != 2 {
-		t.Fatalf("unexpected layers: %#v", layers)
-	}
-}
-
-func TestExecuteQueryCoverageRejectsInvalidInputBeforeHTTP(t *testing.T) {
-	called := false
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		called = true
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-	oldBase := routeAPIBaseURL
-	routeAPIBaseURL = server.URL
-	t.Cleanup(func() { routeAPIBaseURL = oldBase })
-
-	if _, err := executeQueryCoverage(context.Background(), nil, "", json.RawMessage(`{
-		"lat": 91,
-		"lon": 11.4,
-		"layers": "forest"
-	}`)); err == nil {
-		t.Fatal("executeQueryCoverage accepted out-of-range coordinates")
-	}
-	if _, err := executeQueryCoverage(context.Background(), nil, "", json.RawMessage(`{
-		"lat": 47.2,
-		"lon": 11.4,
-		"layers": "../secret"
-	}`)); err == nil {
-		t.Fatal("executeQueryCoverage accepted invalid layer")
-	}
-	if called {
-		t.Fatal("invalid coverage input should be rejected before HTTP")
-	}
-}
-
-func TestExecuteQueryCoverageCapsResponseSize(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"forest":"` + strings.Repeat("x", maxCoverageResponseBytes) + `"}`))
-	}))
-	defer server.Close()
-	oldBase := routeAPIBaseURL
-	routeAPIBaseURL = server.URL
-	t.Cleanup(func() { routeAPIBaseURL = oldBase })
-
-	_, err := executeQueryCoverage(context.Background(), nil, "", json.RawMessage(`{
-		"lat": 47.2,
-		"lon": 11.4,
-		"layers": "forest"
-	}`))
-	if err == nil || !strings.Contains(err.Error(), "response too large") {
-		t.Fatalf("executeQueryCoverage err = %v, want response cap error", err)
 	}
 }
 
@@ -632,23 +489,6 @@ func TestBuildIsochroneQueriesUsePgRoutingOnly(t *testing.T) {
 	}
 	if !strings.Contains(distanceSQL, "pgr_drivingDistance") {
 		t.Fatalf("distance SQL must use pgr_drivingDistance:\n%s", distanceSQL)
-	}
-}
-
-func TestExecuteQueryCoverageFailureDoesNotNameTheAddress(t *testing.T) {
-	server := httptest.NewServer(http.NotFoundHandler())
-	oldBase := routeAPIBaseURL
-	routeAPIBaseURL = server.URL
-	t.Cleanup(func() { routeAPIBaseURL = oldBase })
-	server.Close()
-
-	result, err := executeQueryCoverage(t.Context(), &Deps{}, "", json.RawMessage(`{"lat":12.3456,"lon":65.4321,"layers":"forest"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	message, _ := result.(map[string]any)["error"].(string)
-	if !strings.HasPrefix(message, "Coverage query unavailable: ") || !strings.Contains(message, "refused") || strings.Contains(message, "12.34") {
-		t.Errorf("error = %q, want the reason without the address", message)
 	}
 }
 

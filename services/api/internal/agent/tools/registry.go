@@ -171,6 +171,7 @@ type PreviewExecutionDeps struct {
 
 type Deps struct {
 	services                 *readServices
+	routeFiles               *routeFiles
 	StartTagLocationBackfill func(ctx context.Context, userID, tagID string)
 
 	DB                 *database.DB
@@ -189,11 +190,13 @@ type Deps struct {
 	GeoSearchCache     *geosearch.Cache
 	GeoSearchQuota     *geosearch.Limiter
 	RouteGoalSuggester RouteGoalSuggester
-	InternalSecret     string
-	LLM                *agent.LLMResolver
-	SQLAgent           *agent.SQLAgent
-	Audit              *agent.AuditWriter
-	Confirm            *agent.ConfirmationManager
+	// CoverageAtPoint reads raw coverage codes at a point; the bool is false
+	// when no coverage grids are loaded.
+	CoverageAtPoint func(ctx context.Context, layers []string, lat, lon float64) (map[string]int, bool)
+	LLM             *agent.LLMResolver
+	SQLAgent        *agent.SQLAgent
+	Audit           *agent.AuditWriter
+	Confirm         *agent.ConfirmationManager
 	// Access loads the rights of the user's access. Without it nothing but
 	// public data is readable.
 	Access             agent.AccessLoader

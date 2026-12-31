@@ -159,6 +159,9 @@ func (p toolProjection) fitBudget(tool string, budget int) toolProjection {
 
 func fitToolResult(tool string, status ResultStatus, original any, try func(any) bool) bool {
 	obj, _ := original.(map[string]any)
+	if fits, handled := fitRouteResult(tool, status, obj, try); handled {
+		return fits
+	}
 	switch {
 	case tool == "dry_run_rule" && status.Outcome == OutcomeSucceeded:
 		return fitRuleSample(obj, try)

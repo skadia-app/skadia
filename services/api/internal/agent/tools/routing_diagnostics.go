@@ -4,13 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
+	"log/slog"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/geo"
-	"github.com/skadia-app/skadia/services/api/internal/osm"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/geodata"
 )
 
 const defaultMaxDirectRouteLegM = 100000
@@ -20,142 +23,76 @@ type analyzeRoutePointsArgs struct {
 	Intent string       `json:"intent,omitempty"`
 }
 
+type getRoutingCoverageArgs struct {
+	PlaceRefs   []string     `json:"place_refs,omitempty"`
+	FeatureRefs []string     `json:"feature_refs,omitempty"`
+	Points      []routePoint `json:"points,omitempty"`
+	BBox        *routeBBox   `json:"bbox,omitempty"`
+	ProfileKey  string       `json:"profile_key,omitempty"`
+	Intent      string       `json:"intent,omitempty"`
+}
+
 func executeAnalyzeRoutePoints(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
 	var args analyzeRoutePointsArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode analyze_route_points args: %w", err)
 	}
-	points := make([]routeResolverRef, 0, len(args.Points))
-	invalidRefs := []string{}
-	for _, point := range args.Points {
-		resolved, err := resolveRoutePointForUser(ctx, point, userID)
-		if err != nil {
-			if point.Ref != "" {
-				invalidRefs = append(invalidRefs, point.Ref)
-			}
-			continue
-		}
-		points = append(points, resolved)
+	if len(args.Points) < 2 {
+		return nil, agent.ToolInputError("points must contain at least 2 entries")
 	}
-	if len(invalidRefs) > 0 || len(points) < 2 {
-		reasons := []string{}
-		if len(invalidRefs) > 0 {
-			reasons = append(reasons, "invalid_or_foreign_route_ref")
-		}
-		if len(points) < 2 {
-			reasons = append(reasons, "at_least_two_points_required")
-		}
-		return map[string]any{
-			"intent":                             defaultString(args.Intent, "distance_only"),
-			"long_route_status":                  "invalid_points",
-			"blocking_reasons":                   reasons,
-			"invalid_refs":                       invalidRefs,
-			"legs":                               []map[string]any{},
-			"total_straight_line_m":              float64(0),
-			"max_leg_m":                          float64(0),
-			"max_direct_leg_m":                   float64(maxDirectRouteLegM()),
-			"suggested_intermediate_point_count": 0,
-			"recommended_next_step":              "resolve route points again before route planning",
-		}, nil
+	points, err := resolveNamedRoutePoints(ctx, namedRoutePoints("points", args.Points), userID)
+	if err != nil {
+		return nil, err
 	}
-
-	maxDirect := maxDirectRouteLegM()
+	limit := float64(maxDirectRouteLegM())
 	legs := make([]map[string]any, 0, len(points)-1)
-	total := 0.0
-	maxLeg := 0.0
-	suggested := 0
-	agg := newRouteCoverageAggregate()
-	for i := 0; i < len(points)-1; i++ {
-		from := points[i]
-		to := points[i+1]
-		distance := geo.DistanceHaversine(from.Lat, from.Lng, to.Lat, to.Lng)
-		total += distance
-		maxLeg = math.Max(maxLeg, distance)
-		if distance > float64(maxDirect) {
-			suggested += int(math.Ceil(distance/float64(maxDirect))) - 1
-		}
-		legBBox := bboxForPoints([]routeResolverRef{from, to})
-		leg := routePointLegDiagnostics(deps, from, to, legBBox, distance)
-		legs = append(legs, leg)
-		agg.add(leg)
+	total, longest, suggested := 0.0, 0.0, 0
+	for i := range len(points) - 1 {
+		d := legDistance(points[i], points[i+1])
+		total += d
+		longest = max(longest, d)
+		suggested += waypointsForLeg(d, limit)
+		legs = append(legs, map[string]any{
+			"from":                     routeLegPoint(points[i]),
+			"to":                       routeLegPoint(points[i+1]),
+			"straight_line_distance_m": d,
+		})
 	}
 	status := "ok"
-	reasons := []string{}
-	next := "route points are within the direct-leg policy"
-	if maxLeg > float64(maxDirect) {
+	if longest > limit {
 		status = "requires_waypoints"
-		reasons = append(reasons, "max_direct_leg_exceeded")
-		next = "ask the user for intermediate waypoints before direct route planning"
 	}
-	return map[string]any{
-		"intent":                             defaultString(args.Intent, "distance_only"),
+	intent := defaultString(args.Intent, "distance_only")
+	result := map[string]any{
+		"intent":                             intent,
 		"legs":                               legs,
 		"total_straight_line_m":              total,
-		"max_leg_m":                          maxLeg,
-		"max_direct_leg_m":                   float64(maxDirect),
+		"max_leg_m":                          longest,
+		"max_direct_leg_m":                   limit,
 		"long_route_status":                  status,
 		"suggested_intermediate_point_count": suggested,
-		"coverage_matrix":                    agg.result(),
-		"blocking_reasons":                   reasons,
-		"recommended_next_step":              next,
-	}, nil
-}
-
-func routePointLegDiagnostics(deps *Deps, from, to routeResolverRef, bbox routeBBox, distance float64) map[string]any {
-	requiredTiles := osm.BRouterTileIDs([]osm.Region{{MinLon: bbox.MinLng, MinLat: bbox.MinLat, MaxLon: bbox.MaxLng, MaxLat: bbox.MaxLat}})
-	segments := brouterSegmentPresence(deps, requiredTiles)
-	requiredDEM := demCellsForBBox(&bbox)
-	demDir, presentDEM, missingDEM := demCellPresence(deps, requiredDEM)
-	graphIDs, truncated := graphTileIDsForBBox(&bbox)
-	requiredGraph := graphTileLabels(graphIDs)
-	routingDir, presentGraph, missingGraph := badRouterTilePresence(deps, graphIDs)
-	coverageDir, presentLayers, missingLayers := coverageLayerPresence(deps, graphIDs)
-	return map[string]any{
-		"from":                     routeLegPoint(from),
-		"to":                       routeLegPoint(to),
-		"straight_line_distance_m": distance,
-		"brouter": map[string]any{
-			"segments_dir":           segments.dir,
-			"required_rd5_tiles":     requiredTiles,
-			"present_rd5_tiles":      segments.present,
-			"missing_rd5_tiles":      segments.missing,
-			"incompatible_rd5_tiles": segments.incompatible,
-			"verification":           segments.verification,
-		},
-		"dem": map[string]any{
-			"dem_dir":            demDir,
-			"required_hgt_cells": requiredDEM,
-			"present_hgt_cells":  presentDEM,
-			"missing_hgt_cells":  missingDEM,
-			"status":             demCoverageStatus(requiredDEM, missingDEM),
-			"verification":       "file_presence_only",
-		},
-		"badrouter": map[string]any{
-			"routing_tiles_dir":   routingDir,
-			"required_tiles":      requiredGraph,
-			"present_tiles":       presentGraph,
-			"missing_tiles":       missingGraph,
-			"tile_list_truncated": truncated,
-			"verification":        "file_presence_only",
-		},
-		"coverage_layers": map[string]any{
-			"coverage_base_dir":   coverageDir,
-			"required_layers":     routeCoverageLayerNames(),
-			"present_layers":      presentLayers,
-			"missing_layers":      missingLayers,
-			"tile_list_truncated": truncated,
-			"verification":        "file_presence_only",
-		},
 	}
+	switch intent {
+	case "direct_route":
+		result["direct_planning"], err = directPointsDiagnosis(ctx, deps, points)
+	case "goal_route":
+		result["goal_planning"], err = goalDiagnosis(ctx, deps, points, legFrames(points))
+	}
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func routeLegPoint(point routeResolverRef) map[string]any {
-	return map[string]any{
+	out := map[string]any{
 		"ref_name": point.Name,
 		"source":   point.Source,
 		"lat":      point.Lat,
 		"lng":      point.Lng,
 	}
+	markOrientation(out, point)
+	return out
 }
 
 func maxDirectRouteLegM() int {
@@ -170,75 +107,255 @@ func maxDirectRouteLegM() int {
 	return v
 }
 
-type routeCoverageAggregate struct {
-	requiredRD5 map[string]bool
-	presentRD5  map[string]bool
-	missingRD5  map[string]bool
-	// incompatibleRD5 are present segments the router cannot read.
-	incompatibleRD5 map[string]bool
-	requiredDEM     map[string]bool
-	presentDEM      map[string]bool
-	missingDEM      map[string]bool
-	requiredGraph   map[string]bool
-	presentGraph    map[string]bool
-	missingGraph    map[string]bool
-	presentLayers   map[string]bool
-	missingLayers   map[string]bool
-}
-
-func newRouteCoverageAggregate() *routeCoverageAggregate {
-	return &routeCoverageAggregate{
-		requiredRD5:     map[string]bool{},
-		presentRD5:      map[string]bool{},
-		missingRD5:      map[string]bool{},
-		incompatibleRD5: map[string]bool{},
-		requiredDEM:     map[string]bool{},
-		presentDEM:      map[string]bool{},
-		missingDEM:      map[string]bool{},
-		requiredGraph:   map[string]bool{},
-		presentGraph:    map[string]bool{},
-		missingGraph:    map[string]bool{},
-		presentLayers:   map[string]bool{},
-		missingLayers:   map[string]bool{},
+// planningDiagnosis says whether planning is blocked. Without a block it
+// only says that the data is there: that does not make a route certain.
+func planningDiagnosis(block *routeBlock, present map[string]any) map[string]any {
+	if block != nil {
+		return block.result()
 	}
+	out := map[string]any{"status": "data_present", "route_guaranteed": false}
+	maps.Copy(out, present)
+	return out
 }
 
-func (a *routeCoverageAggregate) add(leg map[string]any) {
-	addStrings(a.requiredRD5, leg["brouter"].(map[string]any)["required_rd5_tiles"])
-	addStrings(a.presentRD5, leg["brouter"].(map[string]any)["present_rd5_tiles"])
-	addStrings(a.missingRD5, leg["brouter"].(map[string]any)["missing_rd5_tiles"])
-	addStrings(a.incompatibleRD5, leg["brouter"].(map[string]any)["incompatible_rd5_tiles"])
-	addStrings(a.requiredDEM, leg["dem"].(map[string]any)["required_hgt_cells"])
-	addStrings(a.presentDEM, leg["dem"].(map[string]any)["present_hgt_cells"])
-	addStrings(a.missingDEM, leg["dem"].(map[string]any)["missing_hgt_cells"])
-	addStrings(a.requiredGraph, leg["badrouter"].(map[string]any)["required_tiles"])
-	addStrings(a.presentGraph, leg["badrouter"].(map[string]any)["present_tiles"])
-	addStrings(a.missingGraph, leg["badrouter"].(map[string]any)["missing_tiles"])
-	addStrings(a.presentLayers, leg["coverage_layers"].(map[string]any)["present_layers"])
-	addStrings(a.missingLayers, leg["coverage_layers"].(map[string]any)["missing_layers"])
+// directPointsDiagnosis runs the checks of the direct tools that need no
+// profile.
+func directPointsDiagnosis(ctx context.Context, deps *Deps, points []routeResolverRef) (map[string]any, error) {
+	if block := placePointBlock(points); block != nil {
+		return block.result(), nil
+	}
+	if block := longLegBlock(points); block != nil {
+		return block.result(), nil
+	}
+	return directAreaDiagnosis(ctx, deps, legFrames(points))
 }
 
-func (a *routeCoverageAggregate) result() map[string]any {
+func directAreaDiagnosis(ctx context.Context, deps *Deps, frames []routeBBox) (map[string]any, error) {
+	segments, block, err := checkDirectSegments(ctx, deps, frames)
+	if err != nil {
+		return nil, err
+	}
+	return planningDiagnosis(block, map[string]any{"segment_version_check": segments.versionCheck()}), nil
+}
+
+func goalDiagnosis(ctx context.Context, deps *Deps, points []routeResolverRef, frames []routeBBox) (map[string]any, error) {
+	block, err := goalBlock(ctx, deps, points, frames)
+	if err != nil {
+		return nil, err
+	}
+	return planningDiagnosis(block, nil), nil
+}
+
+// goalBlock checks what a round trip suggestion needs: the suggestion search
+// and its local graph under the frames.
+func goalBlock(ctx context.Context, deps *Deps, points []routeResolverRef, frames []routeBBox) (*routeBlock, error) {
+	if block := placePointBlock(points); block != nil {
+		return block, nil
+	}
+	if deps == nil || deps.RouteGoalSuggester == nil {
+		return suggestionUnavailableBlock(), nil
+	}
+	cells, block := routeCells(frames)
+	if block != nil {
+		return block, nil
+	}
+	graph, err := checkGraphTiles(ctx, deps, cells)
+	if err != nil {
+		return nil, err
+	}
+	return graphBlock(graph), nil
+}
+
+func suggestionUnavailableBlock() *routeBlock {
+	return &routeBlock{reason: "suggestion_unavailable", nextStep: "use_plan_route_between"}
+}
+
+// coverageArea is the checked geometry of a coverage call: points or a box.
+type coverageArea struct {
+	points []routeResolverRef
+	bbox   *routeBBox
+}
+
+func (a coverageArea) empty() bool { return a.bbox == nil && len(a.points) == 0 }
+
+func (a coverageArea) frame() routeBBox {
+	if a.bbox != nil {
+		return *a.bbox
+	}
+	return pointsFrame(a.points...)
+}
+
+func resolveCoverageArea(ctx context.Context, args getRoutingCoverageArgs, userID string) (coverageArea, error) {
+	named := namedRouteRefs("place_refs", args.PlaceRefs)
+	named = append(named, namedRouteRefs("feature_refs", args.FeatureRefs)...)
+	named = append(named, namedRoutePoints("points", args.Points)...)
+	if args.BBox != nil && len(named) > 0 {
+		return coverageArea{}, agent.ToolInputError("use either bbox or points, not both")
+	}
+	if err := checkOptionalBBox(args.BBox); err != nil {
+		return coverageArea{}, err
+	}
+	points, err := resolveNamedRoutePoints(ctx, named, userID)
+	if err != nil {
+		return coverageArea{}, err
+	}
+	return coverageArea{points: points, bbox: args.BBox}, nil
+}
+
+func executeGetRoutingCoverage(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
+	var args getRoutingCoverageArgs
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return nil, fmt.Errorf("decode get_routing_coverage args: %w", err)
+	}
+	area, err := resolveCoverageArea(ctx, args, userID)
+	if err != nil {
+		return nil, err
+	}
+	return routingCoverage(ctx, deps, userID, area, args.ProfileKey, defaultString(args.Intent, "diagnostics"))
+}
+
+// routingCoverage reports which local data lies under an area. For a direct
+// route between points that is what lies under the legs, otherwise the whole
+// extent.
+func routingCoverage(ctx context.Context, deps *Deps, userID string, area coverageArea, profileKey, intent string) (map[string]any, error) {
+	profile, err := routingCoverageProfileStatus(ctx, deps, userID, profileKey)
+	if err != nil {
+		return nil, err
+	}
+	if area.empty() {
+		return map[string]any{
+			"intent": intent, "profile": profile, "status": "not_checked",
+			"reason": "no_points_or_bbox", "next_step": "give_points_or_a_bbox",
+		}, nil
+	}
+	frames := []routeBBox{area.frame()}
+	legs := intent == "direct" && len(area.points) > 1
+	if legs {
+		if block := longLegBlock(area.points); block != nil {
+			return block.result(), nil
+		}
+		frames = legFrames(area.points)
+	}
+	cells, block := routeCells(frames)
+	if block != nil {
+		return block.result(), nil
+	}
+	segments, err := checkSegments(ctx, deps, cells)
+	if err != nil {
+		return nil, err
+	}
+	graph, err := checkGraphTiles(ctx, deps, cells)
+	if err != nil {
+		return nil, err
+	}
+	elevation, err := checkElevationCells(ctx, deps, cells)
+	if err != nil {
+		return nil, err
+	}
+	layers, layerGaps, err := checkCoverageLayers(ctx, deps, cells)
+	if err != nil {
+		return nil, err
+	}
+	layerSummary := layers.summary()
+	if len(layerGaps) > 0 {
+		layerSummary["layers_with_gaps"] = layerGaps
+	}
+
+	direct, goal := segmentBlock(segments), graphBlock(graph)
+	if deps == nil || deps.RouteGoalSuggester == nil {
+		goal = suggestionUnavailableBlock()
+	}
+	if profile["status"] == "invalid" {
+		direct, goal = unknownProfileBlock(), unknownProfileBlock()
+	}
+	if point := placePointBlock(area.points); point != nil {
+		direct, goal = point, point
+	}
+	extent, present := "whole_area", map[string]any{"segment_version_check": segments.versionCheck()}
+	if legs {
+		extent = "legs"
+	} else if len(area.points) > 1 {
+		present["leg_lengths"] = "not_checked"
+	}
 	return map[string]any{
-		"brouter": map[string]any{
-			"required_rd5_tiles":     sortedSetStrings(a.requiredRD5),
-			"present_rd5_tiles":      sortedSetStrings(a.presentRD5),
-			"missing_rd5_tiles":      sortedSetStrings(a.missingRD5),
-			"incompatible_rd5_tiles": sortedSetStrings(a.incompatibleRD5),
-		},
-		"dem": map[string]any{
-			"required_hgt_cells": sortedSetStrings(a.requiredDEM),
-			"present_hgt_cells":  sortedSetStrings(a.presentDEM),
-			"missing_hgt_cells":  sortedSetStrings(a.missingDEM),
-		},
-		"badrouter": map[string]any{
-			"required_tiles": sortedSetStrings(a.requiredGraph),
-			"present_tiles":  sortedSetStrings(a.presentGraph),
-			"missing_tiles":  sortedSetStrings(a.missingGraph),
-		},
-		"coverage_layers": map[string]any{
-			"present_layers": sortedSetStrings(a.presentLayers),
-			"missing_layers": sortedSetStrings(a.missingLayers),
-		},
+		"intent":          intent,
+		"extent":          extent,
+		"cells":           len(cells),
+		"check_depth":     "local_files",
+		"profile":         profile,
+		"place_search":    placeSearchCoverage(ctx, deps, area.frame()),
+		"segments":        segments.summary(),
+		"route_graph":     graph.summary(),
+		"elevation":       elevation.summary(),
+		"coverage_layers": layerSummary,
+		"direct_planning": planningDiagnosis(direct, present),
+		"goal_planning":   planningDiagnosis(goal, nil),
+	}, nil
+}
+
+// placeSearchCoverage reports which areas with map data overlap the frame.
+// Overlapping says nothing about how complete the map data is there.
+//
+// The areas are read with the service pool (a fixed query without user
+// input): the read-only role has no access to the area tables.
+func placeSearchCoverage(ctx context.Context, deps *Deps, frame routeBBox) map[string]any {
+	if deps == nil || deps.DB == nil || deps.DB.Pool == nil {
+		return map[string]any{"status": "unknown"}
 	}
+	areas, err := geodata.ListAreas(ctx, deps.DB.Pool)
+	if err != nil {
+		slog.Warn("routing coverage: reading the geodata areas failed", "error", err)
+		return map[string]any{"status": "unknown"}
+	}
+	return mapDataCoverage(areas, frame)
+}
+
+func mapDataCoverage(areas []geodata.Area, frame routeBBox) map[string]any {
+	areas = slices.DeleteFunc(slices.Clone(areas), func(a geodata.Area) bool {
+		return !areaIntersects(a, frame) || !a.MapDataAvailable()
+	})
+	if len(areas) == 0 {
+		return map[string]any{"status": "no_map_data"}
+	}
+	slices.SortFunc(areas, func(x, y geodata.Area) int {
+		return strings.Compare(x.Label+"\x00"+x.ID, y.Label+"\x00"+y.ID)
+	})
+	out := map[string]any{
+		"status":       "overlaps_map_data",
+		"completeness": "unknown",
+		"region_count": len(areas),
+	}
+	regions := make([]map[string]any, 0, maxRouteExamples)
+	for _, a := range areas[:min(len(areas), maxRouteExamples)] {
+		regions = append(regions, publicArea(a))
+	}
+	out["regions"] = regions
+	if len(areas) > maxRouteExamples {
+		out["more_regions"] = true
+	}
+	return out
+}
+
+func areaIntersects(a geodata.Area, bbox routeBBox) bool {
+	return a.BBox.MaxLat >= bbox.MinLat && a.BBox.MinLat <= bbox.MaxLat &&
+		a.BBox.MaxLon >= bbox.MinLng && a.BBox.MinLon <= bbox.MaxLng
+}
+
+// publicArea is what every user may see of an area: its label and kind, the
+// box rounded outward to whole degrees and the date of the map data; the id
+// only for a catalogue region, never the exact box.
+func publicArea(a geodata.Area) map[string]any {
+	cells := a.BBox.Outward()
+	row := map[string]any{
+		"label": a.Label,
+		"kind":  a.Kind,
+		"cells": map[string]any{"min_lat": cells.MinLat, "min_lng": cells.MinLon, "max_lat": cells.MaxLat, "max_lng": cells.MaxLon},
+	}
+	if a.Kind == geodata.AreaKindCatalog {
+		row["region_id"] = a.ID
+	}
+	if a.OSMSourceTimestamp != nil {
+		row["data_date"] = a.OSMSourceTimestamp.UTC().Format(time.RFC3339)
+	}
+	return row
 }
