@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
+import type { ReactNode } from 'react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import FilterNotAppliedBadge from '@/components/analytics/filters/FilterNotAppliedBadge'
 import { GlobalSportSettingsProvider } from '@/lib/globalSportSettings'
 import AnalyticsPage from '../AnalyticsPage'
 
@@ -26,13 +28,15 @@ function CurrentLocation() {
   return <output data-testid="location">{pathname + search}</output>
 }
 
-function renderPage(path: string) {
+/** beside stands for what a tab shows below the panel. */
+function renderPage(path: string, beside?: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
       <GlobalSportSettingsProvider>
         <MemoryRouter initialEntries={[path]}>
           <AnalyticsPage />
+          {beside}
           <CurrentLocation />
         </MemoryRouter>
       </GlobalSportSettingsProvider>
@@ -66,6 +70,28 @@ describe('Analytics tabs', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Statistiken' }))
 
     expect(location().params.toString()).toBe('sport_type=running')
+  })
+})
+
+describe('The note that the filter does not apply', () => {
+  afterEach(() => {
+    Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+  })
+
+  it('opens the filter panel and brings it into view', () => {
+    const inView: string[] = []
+    Element.prototype.scrollIntoView = function () {
+      inView.push(this.id)
+    }
+    renderPage('/analytics/health?sport_type=cycling', <FilterNotAppliedBadge />)
+
+    fireEvent.click(screen.getByRole('button', { name: /Filter gilt hier nicht/ }))
+
+    expect(inView).toEqual(['analytics-filter-panel'])
+    const panel = document.getElementById('analytics-filter-panel')
+    expect(panel).toHaveFocus()
+    // It ends below the fixed bar at the top.
+    expect(panel).toHaveClass('scroll-mt-16')
   })
 })
 

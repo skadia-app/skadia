@@ -12,7 +12,9 @@ export default function FilterNotAppliedBadge({ className }: { className?: strin
   function handleClick() {
     // Open a collapsed filter panel before scrolling to it.
     window.dispatchEvent(new CustomEvent('analytics:open-filter-panel'))
-    document.getElementById('analytics-filter-panel')?.scrollIntoView({ behavior: 'smooth' })
+    const panel = document.getElementById('analytics-filter-panel')
+    panel?.scrollIntoView({ behavior: 'smooth' })
+    panel?.focus({ preventScroll: true })
   }
 
   return (

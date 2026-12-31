@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect, useLayoutEffect, useRef } from 'react'
+import { flushSync } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 import { SEASON_OPTIONS, WEEKDAY_OPTIONS } from '@/components/analytics/filters/calendarOptions'
@@ -783,7 +784,8 @@ export default function AnalyticsPage() {
 
   useEffect(() => {
     function handleOpenFilterPanel() {
-      setFilterOpen(true)
+      // The sender scrolls to the panel right away, so it has to be there.
+      flushSync(() => setFilterOpen(true))
     }
     window.addEventListener('analytics:open-filter-panel', handleOpenFilterPanel)
     return () => {
@@ -900,7 +902,7 @@ export default function AnalyticsPage() {
 
       {/* Collapsible filter panel — hidden on tabs with their own filter model */}
       {!hideFilterControls && filterOpen && (
-        <div id="analytics-filter-panel">
+        <div id="analytics-filter-panel" tabIndex={-1} className="scroll-mt-16">
           <FilterPanel
             filters={filters}
             period={period}
