@@ -565,7 +565,7 @@ func TestRevertFusionSerializesWithPostProcessLock(t *testing.T) {
 		userID:       userID,
 		allSourceIDs: []string{srcID},
 	})
-	for _, table := range []string{"activity_tracks", "heatmap_lines", "heatmap_points", "activity_enrichments"} {
+	for _, table := range []string{"activity_tracks", "heatmap_lines", "activity_enrichments"} {
 		var count int
 		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM `+table+` WHERE activity_id = $1`, mergedID).Scan(&count); err != nil {
 			t.Fatalf("count %s after late cleanup: %v", table, err)

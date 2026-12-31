@@ -32,12 +32,11 @@ func (db *DB) StaleHeatmapActivities(ctx context.Context, userID string, ids []s
 		SELECT a.id::text
 		FROM activities a
 		CROSS JOIN LATERAL (
-			SELECT EXISTS (SELECT FROM heatmap_lines h WHERE h.activity_id = a.id) AS lines,
-			       EXISTS (SELECT FROM heatmap_points h WHERE h.activity_id = a.id) AS points
+			SELECT EXISTS (SELECT FROM heatmap_lines h WHERE h.activity_id = a.id) AS lines
 		) stored
 		WHERE a.user_id = $1 AND a.id = ANY($2::uuid[])
 		  AND CASE WHEN `+heatmapDrawnSQL+`
-		           THEN NOT (stored.lines AND stored.points)
+		           THEN NOT stored.lines
 		                AND EXISTS (SELECT `+heatmapTrackLinesSQL+` AND t.activity_id = a.id)
 		           WHEN a.has_gps AND NOT a.is_virtual AND EXISTS (
 		               SELECT FROM skadia_activity_recordings r
@@ -48,7 +47,7 @@ func (db *DB) StaleHeatmapActivities(ctx context.Context, userID string, ids []s
 		               WHERE r.activity_id = a.id AND r.user_id IS NOT DISTINCT FROM a.user_id
 		                 AND r.is_secondary AND NOT r.excluded_heatmap AND NOT main.excluded_heatmap
 		           ) THEN false
-		           ELSE stored.lines OR stored.points END
+		           ELSE stored.lines END
 		ORDER BY a.id`, userID, ids)
 	if err != nil {
 		return nil, fmt.Errorf("find stale heatmap rows: %w", err)
@@ -88,23 +87,18 @@ func (db *DB) BackfillHeatmapAll(ctx context.Context, userID string) (int, error
 	return done, nil
 }
 
-// GetHeatmapSettings returns all heatmap-related settings for a user.
+// GetHeatmapSettings returns all heatmap-related settings for a user. Only an
+// unknown user gets the defaults; any other error is returned, so that the
+// defaults cannot replace stored settings.
 func (db *DB) GetHeatmapSettings(ctx context.Context, userID string) (*model.HeatmapSettings, error) {
-	return loadHeatmapSettings(ctx, db.Pool, userID)
-}
-
-// loadHeatmapSettings returns the defaults for an unknown user only. Any other
-// error is returned: rows built with the wrong settings would stay.
-func loadHeatmapSettings(ctx context.Context, q rowQuerier, userID string) (*model.HeatmapSettings, error) {
-	s := model.HeatmapSettings{SamplingIntervalM: 20, TeleportThresholdM: 2000, TeleportFilterMap: true, TeleportFilterActivity: true}
-	err := q.QueryRow(ctx, `
-		SELECT COALESCE(heatmap_sample_interval_m, $2),
-		       COALESCE(teleport_threshold_m, $3),
-		       COALESCE(teleport_filter_map, $4),
-		       COALESCE(teleport_filter_activity, $5)
+	s := model.HeatmapSettings{TeleportThresholdM: 2000, TeleportFilterMap: true, TeleportFilterActivity: true}
+	err := db.Pool.QueryRow(ctx, `
+		SELECT COALESCE(teleport_threshold_m, $2),
+		       COALESCE(teleport_filter_map, $3),
+		       COALESCE(teleport_filter_activity, $4)
 		FROM users WHERE id = $1`,
-		userID, s.SamplingIntervalM, s.TeleportThresholdM, s.TeleportFilterMap, s.TeleportFilterActivity,
-	).Scan(&s.SamplingIntervalM, &s.TeleportThresholdM, &s.TeleportFilterMap, &s.TeleportFilterActivity)
+		userID, s.TeleportThresholdM, s.TeleportFilterMap, s.TeleportFilterActivity,
+	).Scan(&s.TeleportThresholdM, &s.TeleportFilterMap, &s.TeleportFilterActivity)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("load heatmap settings: %w", err)
 	}
@@ -115,21 +109,23 @@ func loadHeatmapSettings(ctx context.Context, q rowQuerier, userID string) (*mod
 func (db *DB) UpdateHeatmapSettings(ctx context.Context, userID string, s *model.HeatmapSettings) error {
 	_, err := db.Pool.Exec(ctx, `
 		UPDATE users SET
-		    heatmap_sample_interval_m = $2,
-		    teleport_threshold_m = $3,
-		    teleport_filter_map = $4,
-		    teleport_filter_activity = $5
+		    teleport_threshold_m = $2,
+		    teleport_filter_map = $3,
+		    teleport_filter_activity = $4
 		WHERE id = $1`,
-		userID, s.SamplingIntervalM, s.TeleportThresholdM, s.TeleportFilterMap, s.TeleportFilterActivity,
+		userID, s.TeleportThresholdM, s.TeleportFilterMap, s.TeleportFilterActivity,
 	)
 	return err
 }
 
-// RebuildActivityHeatmapAtomic is the only writer of heatmap_lines and
-// heatmap_points. It replaces the rows of one activity of the user in one
-// transaction. An activity that is not drawn (heatmapDrawnSQL) or no longer
-// exists only loses its rows; that of another user is left alone. The user's
-// Terra Incognita cache is invalidated after the commit.
+// RebuildActivityHeatmapAtomic is the only writer of heatmap_lines. It replaces
+// the rows of one activity of the user in one transaction. An activity that is
+// not drawn (heatmapDrawnSQL) or no longer exists only loses its rows; that of
+// another user is left alone. The user's Terra Incognita cache is invalidated
+// after the commit.
+//
+// The table heatmap_points stays only because older versions still write it.
+// Nothing reads it any more.
 //
 // Whether the activity is drawn also depends on its multisport activity and on
 // merges. If that changes during the rebuild, the counting_refresh job may run
@@ -178,10 +174,8 @@ func (db *DB) rebuildActivityHeatmap(ctx context.Context, userID, activityID str
 		return nil
 	}
 
-	for _, table := range []string{"heatmap_lines", "heatmap_points"} {
-		if _, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE activity_id = $1 AND user_id = $2`, activityID, userID); err != nil {
-			return fmt.Errorf("rebuild activity heatmap: clear %s: %w", table, err)
-		}
+	if _, err := tx.Exec(ctx, `DELETE FROM heatmap_lines WHERE activity_id = $1 AND user_id = $2`, activityID, userID); err != nil {
+		return fmt.Errorf("rebuild activity heatmap: clear lines: %w", err)
 	}
 	// A statement of its own: it sees what was committed while the lock was
 	// awaited, also in other rows.
@@ -190,11 +184,7 @@ func (db *DB) rebuildActivityHeatmap(ctx context.Context, userID, activityID str
 		return fmt.Errorf("rebuild activity heatmap: check activity: %w", err)
 	}
 	if drawn {
-		settings, err := loadHeatmapSettings(ctx, tx, userID)
-		if err != nil {
-			return fmt.Errorf("rebuild activity heatmap: %w", err)
-		}
-		if err := insertHeatmapRowsTx(ctx, tx, activityID, settings.SamplingIntervalM); err != nil {
+		if err := insertHeatmapLinesTx(ctx, tx, activityID); err != nil {
 			return fmt.Errorf("rebuild activity heatmap: %w", err)
 		}
 	}
@@ -208,35 +198,19 @@ func (db *DB) rebuildActivityHeatmap(ctx context.Context, userID, activityID str
 	return nil
 }
 
-// insertHeatmapRowsTx inserts both kinds of heatmap rows of an activity from one
-// decomposition of its track (heatmapTrackLinesSQL): every part of a masked
-// track is decomposed on its own, and no line bridges a masked gap. A jump of
-// the GPS position starts a new line. The caller removes old rows.
-func insertHeatmapRowsTx(ctx context.Context, tx pgx.Tx, activityID string, intervalM int) error {
+// insertHeatmapLinesTx inserts the heatmap lines of an activity from its track
+// (heatmapTrackLinesSQL): every part of a masked track is decomposed on its
+// own, and no line bridges a masked gap. A jump of the GPS position starts a
+// new line. The caller removes old rows.
+func insertHeatmapLinesTx(ctx context.Context, tx pgx.Tx, activityID string) error {
 	if _, err := tx.Exec(ctx, `
-		CREATE TEMP TABLE _heatmap_rebuild ON COMMIT DROP AS
-		SELECT a.user_id, a.id AS activity_id, a.sport_type, a.sub_type, a.started_at::date AS activity_date, l.geom
+		INSERT INTO heatmap_lines (user_id, activity_id, sport_type, sub_type, geom, geom_3857, activity_date)
+		SELECT a.user_id, a.id, a.sport_type, a.sub_type, l.geom, ST_Transform(l.geom, 3857), a.started_at::date
 		FROM (SELECT t.activity_id, l.geom `+heatmapTrackLinesSQL+` AND t.activity_id = $1) l
 		JOIN activities a ON a.id = l.activity_id`,
 		activityID,
 	); err != nil {
-		return fmt.Errorf("decompose track: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO heatmap_lines (user_id, activity_id, sport_type, sub_type, geom, geom_3857, activity_date)
-		SELECT user_id, activity_id, sport_type, sub_type, geom, ST_Transform(geom, 3857), activity_date
-		FROM _heatmap_rebuild`,
-	); err != nil {
 		return fmt.Errorf("insert lines: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO heatmap_points (user_id, activity_id, sport_type, sub_type, activity_date, geom)
-		SELECT user_id, activity_id, sport_type, sub_type, activity_date,
-		       (ST_DumpPoints(ST_Segmentize(geom::geography, $1)::geometry)).geom
-		FROM _heatmap_rebuild`,
-		intervalM,
-	); err != nil {
-		return fmt.Errorf("insert points: %w", err)
 	}
 	return nil
 }

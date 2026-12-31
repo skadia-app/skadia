@@ -1,8 +1,8 @@
 -- cleanup_heatmap_teleport.sql
--- Renews the heatmap_lines and heatmap_points of activities whose stored lines
--- still contain a GPS jump: two consecutive points more than 2000 m apart, or
--- on different sides of the date line. The rule is the one that also splits
--- lines when they are saved (skadia_heatmap_track_lines).
+-- Renews the heatmap_lines of activities whose stored lines still contain a GPS
+-- jump: two consecutive points more than 2000 m apart, or on different sides of
+-- the date line. The rule is the one that also splits lines when they are saved
+-- (skadia_heatmap_track_lines).
 --
 -- Run:
 --   distrobox-host-exec podman exec -i skadia-postgres-1 \
@@ -54,16 +54,7 @@ DELETE FROM heatmap_lines
 WHERE activity_id IN (SELECT activity_id FROM teleport_activities);
 
 -- ────────────────────────────────────────────────────────────────────────────
--- Step 2: remove the heatmap_points of the same activities
--- ────────────────────────────────────────────────────────────────────────────
-\echo ''
-\echo '=== Remove affected heatmap_points ==='
-
-DELETE FROM heatmap_points
-WHERE activity_id IN (SELECT activity_id FROM teleport_activities);
-
--- ────────────────────────────────────────────────────────────────────────────
--- Step 3: let the API rebuild the rows. Its counting_refresh job decides which
+-- Step 2: let the API rebuild the rows. Its counting_refresh job decides which
 -- activities the heatmap shows and splits their tracks at GPS jumps.
 -- ────────────────────────────────────────────────────────────────────────────
 \echo ''

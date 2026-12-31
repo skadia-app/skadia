@@ -519,7 +519,6 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 
 	// ── admin:ops (also satisfied by admin:full) ─────────────────────────────
 	add(http.MethodPost, "/api/v1/admin/backfill-heatmap", adminScope(ScopeAdminOps))
-	add(http.MethodPost, "/api/v1/admin/backfill-heatmap-points", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/backfill-weather", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/backfill-enrichment", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/backfill-sunrise-sunset", adminScope(ScopeAdminOps))

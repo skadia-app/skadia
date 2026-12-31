@@ -180,10 +180,10 @@ func TestApplyRulesToActivityReconcilesPartialFailure(t *testing.T) {
 		t.Fatalf("link file_id: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO heatmap_points (user_id, activity_id, sport_type, activity_date, geom)
-		VALUES ($1, $2, 'running', CURRENT_DATE, ST_SetSRID(ST_MakePoint(11.0, 47.0), 4326))
+		INSERT INTO heatmap_lines (user_id, activity_id, sport_type, activity_date, geom)
+		VALUES ($1, $2, 'running', CURRENT_DATE, ST_SetSRID(ST_MakeLine(ST_MakePoint(11.0, 47.0), ST_MakePoint(11.01, 47.01)), 4326))
 	`, userID, actID); err != nil {
-		t.Fatalf("insert heatmap_points: %v", err)
+		t.Fatalf("insert heatmap_lines: %v", err)
 	}
 
 	localFS := shadowfs.NewUnifiedShadowFS(
@@ -237,11 +237,11 @@ func TestApplyRulesToActivityReconcilesPartialFailure(t *testing.T) {
 
 	// Committed is_virtual=true must still have been reconciled despite action 2 error.
 	var hmCount int
-	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM heatmap_points WHERE activity_id = $1`, actID).Scan(&hmCount); err != nil {
-		t.Fatalf("count heatmap_points: %v", err)
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM heatmap_lines WHERE activity_id = $1`, actID).Scan(&hmCount); err != nil {
+		t.Fatalf("count heatmap_lines: %v", err)
 	}
 	if hmCount != 0 {
-		t.Fatalf("heatmap_points = %d after partial rule failure, want 0 (committed mutation must reconcile)", hmCount)
+		t.Fatalf("heatmap_lines = %d after partial rule failure, want 0 (committed mutation must reconcile)", hmCount)
 	}
 	metaBytes, err := os.ReadFile(fullPath + ".meta")
 	if err != nil {
@@ -677,7 +677,7 @@ func TestAssignActivitiesToTagSurfacesPostCommitReconcileError(t *testing.T) {
 
 // A writer can make a track visible between the rule's initial read and its
 // update. Both outer snapshots then say "excluded" even though the rule must
-// remove the newly published points.
+// remove the newly published line.
 func TestApplyRulesReconcilesInterveningHeatmapChange(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := &Handler{DB: &database.DB{Pool: pool}}
@@ -696,8 +696,8 @@ func TestApplyRulesReconcilesInterveningHeatmapChange(t *testing.T) {
 	if _, err := tx.Exec(ctx, "UPDATE activities SET exclude_from_heatmap=false WHERE id=$1", id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO heatmap_points(user_id,activity_id,sport_type,activity_date,geom)
-      VALUES ($1,$2,'cycling',CURRENT_DATE,ST_SetSRID(ST_MakePoint(1,2),4326))`, userID, id); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO heatmap_lines(user_id,activity_id,sport_type,activity_date,geom)
+      VALUES ($1,$2,'cycling',CURRENT_DATE,ST_SetSRID(ST_MakeLine(ST_MakePoint(1,2),ST_MakePoint(1.01,2.01)),4326))`, userID, id); err != nil {
 		t.Fatal(err)
 	}
 	rule := model.AutomationRule{
@@ -733,11 +733,11 @@ func TestApplyRulesReconcilesInterveningHeatmapChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	var excluded, visible bool
-	if err := pool.QueryRow(ctx, `SELECT exclude_from_heatmap, EXISTS(SELECT FROM heatmap_points WHERE activity_id=$1)
+	if err := pool.QueryRow(ctx, `SELECT exclude_from_heatmap, EXISTS(SELECT FROM heatmap_lines WHERE activity_id=$1)
       FROM activities WHERE id=$1`, id).Scan(&excluded, &visible); err != nil {
 		t.Fatal(err)
 	}
 	if !excluded || visible {
-		t.Fatalf("excluded=%t visible=%t, want excluded and no points", excluded, visible)
+		t.Fatalf("excluded=%t visible=%t, want excluded and no line", excluded, visible)
 	}
 }

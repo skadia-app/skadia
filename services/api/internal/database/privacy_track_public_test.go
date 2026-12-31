@@ -111,8 +111,7 @@ func (f ptFixture) addCircleZone(t *testing.T, lon float64, radiusM int) string 
 
 func (f ptFixture) clearHeatmap(t *testing.T) {
 	t.Helper()
-	if _, err := f.pool.Exec(context.Background(), `WITH l AS (DELETE FROM heatmap_lines WHERE activity_id = $1)
-		DELETE FROM heatmap_points WHERE activity_id = $1`, f.activityID); err != nil {
+	if _, err := f.pool.Exec(context.Background(), `DELETE FROM heatmap_lines WHERE activity_id = $1`, f.activityID); err != nil {
 		t.Fatalf("delete heatmap rows: %v", err)
 	}
 }
@@ -163,12 +162,10 @@ func (f ptFixture) assertSplitAroundZone(t *testing.T) {
 	}
 
 	var (
-		lines, bad3857         int
-		linesHitZone           bool
-		linesStart, linesEnd   bool
-		linesLenM              float64
-		points, pointsInZone   int
-		pointsStart, pointsEnd bool
+		lines, bad3857       int
+		linesHitZone         bool
+		linesStart, linesEnd bool
+		linesLenM            float64
 	)
 	if err := f.pool.QueryRow(ctx, `
 		SELECT COUNT(*),
@@ -197,24 +194,6 @@ func (f ptFixture) assertSplitAroundZone(t *testing.T) {
 	}
 	if math.Abs(linesLenM-publicLenM) > 1 {
 		t.Fatalf("heatmap_lines length = %.1f m, want track_public length %.1f m", linesLenM, publicLenM)
-	}
-
-	if err := f.pool.QueryRow(ctx, `
-		SELECT COUNT(*),
-		       COUNT(*) FILTER (WHERE ST_Intersects(p.geom, `+ptZoneCoreSQL+`)),
-		       COALESCE(bool_or(ST_DWithin(p.geom::geography, ST_StartPoint(t.track_full)::geography, 0.5)), false),
-		       COALESCE(bool_or(ST_DWithin(p.geom::geography, ST_EndPoint(t.track_full)::geography, 0.5)), false)
-		FROM heatmap_points p
-		JOIN activity_tracks t ON t.activity_id = p.activity_id
-		WHERE p.activity_id = $1`, args...,
-	).Scan(&points, &pointsInZone, &pointsStart, &pointsEnd); err != nil {
-		t.Fatalf("read heatmap_points: %v", err)
-	}
-	if points == 0 || pointsInZone != 0 {
-		t.Fatalf("heatmap_points = %d with %d inside the zone, want > 0 and none inside", points, pointsInZone)
-	}
-	if !pointsStart || !pointsEnd {
-		t.Fatalf("heatmap_points lost an outside part: start=%v end=%v", pointsStart, pointsEnd)
 	}
 }
 
@@ -297,19 +276,18 @@ func TestTrackPublic_FullyMaskedStoresEmptyAndNoHeatmap(t *testing.T) {
 		t.Fatalf("RebuildActivityHeatmapAtomic: %v", err)
 	}
 	var (
-		wkt           string
-		lines, points int
+		wkt   string
+		lines int
 	)
 	if err := f.pool.QueryRow(ctx, `
 		SELECT ST_AsText(t.track_public),
-		       (SELECT COUNT(*) FROM heatmap_lines h WHERE h.activity_id = t.activity_id),
-		       (SELECT COUNT(*) FROM heatmap_points p WHERE p.activity_id = t.activity_id)
+		       (SELECT COUNT(*) FROM heatmap_lines h WHERE h.activity_id = t.activity_id)
 		FROM activity_tracks t WHERE t.activity_id = $1`, f.activityID,
-	).Scan(&wkt, &lines, &points); err != nil {
+	).Scan(&wkt, &lines); err != nil {
 		t.Fatalf("read state: %v", err)
 	}
-	if wkt != "MULTILINESTRING EMPTY" || lines != 0 || points != 0 {
-		t.Fatalf("fully masked: track_public=%s lines=%d points=%d; want MULTILINESTRING EMPTY, 0, 0", wkt, lines, points)
+	if wkt != "MULTILINESTRING EMPTY" || lines != 0 {
+		t.Fatalf("fully masked: track_public=%s lines=%d; want MULTILINESTRING EMPTY, 0", wkt, lines)
 	}
 }
 

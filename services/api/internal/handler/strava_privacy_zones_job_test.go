@@ -153,7 +153,7 @@ func TestStravaPrivacyZonesImportCompletesBeforeTrackRefresh(t *testing.T) {
 	runPrivacyTracks(t, h, userID)
 	var refreshed bool
 	if err := pool.QueryRow(ctx, `SELECT track_public IS NOT NULL AND NOT ST_IsEmpty(track_public)
- AND EXISTS(SELECT FROM heatmap_points WHERE activity_id=$1)
+ AND EXISTS(SELECT FROM heatmap_lines WHERE activity_id=$1)
  AND NOT EXISTS(SELECT FROM privacy_track_refreshes WHERE user_id=$2)
  FROM activity_tracks WHERE activity_id=$1`, act.ID, userID).Scan(&refreshed); err != nil || !refreshed {
 		t.Fatalf("refresh after a new change: %v, %v", refreshed, err)

@@ -187,7 +187,6 @@ function TrackDisplaySettings({ stored }: { stored: HeatmapSettings }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { formatDistanceCompact: fmtDistance, options } = useUnitFormatters()
-  const [localInterval, setLocalInterval] = useState<number | null>(null)
   const [localThreshold, setLocalThreshold] = useState<number | null>(null)
   const [localFilterMap, setLocalFilterMap] = useState<boolean | null>(null)
   const [localFilterActivity, setLocalFilterActivity] = useState<boolean | null>(null)
@@ -196,53 +195,23 @@ function TrackDisplaySettings({ stored }: { stored: HeatmapSettings }) {
     mutationFn: updateHeatmapSettings,
     onSuccess: saved => {
       queryClient.setQueryData(heatmapSettingsQuery.queryKey, saved)
-      setLocalInterval(null)
       setLocalThreshold(null)
       setLocalFilterMap(null)
       setLocalFilterActivity(null)
     },
   })
 
-  const currentInterval = localInterval ?? stored.sampling_interval_m
   const currentThreshold = localThreshold ?? stored.teleport_threshold_m
   const currentFilterMap = localFilterMap ?? stored.teleport_filter_map
   const currentFilterActivity = localFilterActivity ?? stored.teleport_filter_activity
 
   const isDirty =
-    (localInterval !== null && localInterval !== stored.sampling_interval_m) ||
     (localThreshold !== null && localThreshold !== stored.teleport_threshold_m) ||
     (localFilterMap !== null && localFilterMap !== stored.teleport_filter_map) ||
     (localFilterActivity !== null && localFilterActivity !== stored.teleport_filter_activity)
 
   return (
     <>
-      <div>
-        <div className="flex items-center justify-between mb-2">
-          <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
-            {t('settingsPage.map.samplingInterval')}
-          </label>
-          <span className="text-sm text-neutral-500 tabular-nums">{fmtDistance(currentInterval)}</span>
-        </div>
-        <input
-          type="range"
-          min={10}
-          max={100}
-          step={5}
-          value={currentInterval}
-          onChange={e => setLocalInterval(Number(e.target.value))}
-          className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT cursor-pointer"
-        />
-        <div className="flex justify-between text-xs text-neutral-400 mt-1">
-          <span>
-            {fmtDistance(10)} ({t('settingsPage.map.intervalMinHint')})
-          </span>
-          <span>
-            {fmtDistance(100)} ({t('settingsPage.map.intervalMaxHint')})
-          </span>
-        </div>
-        <p className="text-xs text-neutral-400 mt-2">{t('settingsPage.map.intervalDescription')}</p>
-      </div>
-
       {/* ── Teleportation gaps ── */}
       <div className="border-t border-neutral-200 dark:border-neutral-700 pt-5">
         <h3 className="text-sm font-semibold text-neutral-700 dark:text-neutral-300 mb-3">
@@ -320,7 +289,6 @@ function TrackDisplaySettings({ stored }: { stored: HeatmapSettings }) {
         <button
           onClick={() =>
             updateHeatmapMut.mutate({
-              sampling_interval_m: currentInterval,
               teleport_threshold_m: currentThreshold,
               teleport_filter_map: currentFilterMap,
               teleport_filter_activity: currentFilterActivity,

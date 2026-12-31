@@ -21,6 +21,13 @@ import (
 
 func beforeEligibilityRemoval(t *testing.T) (*pgxpool.Pool, embeddedMigration) {
 	t.Helper()
+	return databaseBefore(t, "segment_eligibility_on_read")
+}
+
+// databaseBefore returns a new database with all migrations before the one of
+// topic, and that migration.
+func databaseBefore(t *testing.T, topic string) (*pgxpool.Pool, embeddedMigration) {
+	t.Helper()
 	ctx := t.Context()
 	pool, err := pgxpool.New(ctx, testdb.EmptyDSN(t))
 	if err != nil {
@@ -35,14 +42,14 @@ func beforeEligibilityRemoval(t *testing.T) (*pgxpool.Pool, embeddedMigration) {
 		t.Fatal(err)
 	}
 	for _, m := range all {
-		if strings.HasSuffix(m.name, "_segment_eligibility_on_read.up.sql") {
+		if strings.HasSuffix(m.name, "_"+topic+".up.sql") {
 			return pool, m
 		}
 		if err := applyPendingMigration(ctx, pool, m); err != nil {
 			t.Fatal(err)
 		}
 	}
-	t.Fatal("missing segment eligibility migration")
+	t.Fatalf("missing migration %s", topic)
 	return nil, embeddedMigration{}
 }
 

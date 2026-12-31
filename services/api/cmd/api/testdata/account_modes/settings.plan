@@ -10,8 +10,8 @@ read a GET /api/v1/settings/enrichment 200 has=:23
 write a PUT /api/v1/settings/file-schemas/media 200 -- {"schema":"{year}/synthetic_{title}"}
 read a GET /api/v1/settings/file-schemas 200 has=/synthetic_
 read a GET /api/v1/settings/file-schemas-context 200 has=:"local"
-write a PUT /api/v1/settings/heatmap 200 -- {"sampling_interval_m":33,"teleport_threshold_m":2100}
-read a GET /api/v1/settings/heatmap 200 has=:33
+write a PUT /api/v1/settings/heatmap 200 -- {"teleport_threshold_m":2100}
+read a GET /api/v1/settings/heatmap 200 has=:2100
 write a PUT /api/v1/settings/import 200 -- {"conflict_strategy":"enrich_missing","gps_duplicate_threshold":73,"fusion_time_window_min":31}
 read a GET /api/v1/settings/import 200 has=:73
 read a GET /api/v1/settings/library-dir 200 has=$a$

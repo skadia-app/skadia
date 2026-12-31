@@ -289,9 +289,8 @@ health_daily_summary.at number
 # The refusal says which of two lookups found nothing.
 /api/v1/target-overlays/reports/{id}/status.detail secret
 
-# How often the server replaced the lines and points of a ride before.
+# How often the server replaced the lines of a ride before.
 heatmap_lines.id number
-heatmap_points.id number
 
 # The files of the edits and of an entered activity hold the times at which they
 # were made.

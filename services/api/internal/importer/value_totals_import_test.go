@@ -701,8 +701,7 @@ func TestImportReconcilesVirtualSportOnceAfterMatching(t *testing.T) {
 	err := e.db.Pool.QueryRow(e.ctx, `SELECT a.title='Updated' AND a.intensity='moderat' AND a.is_virtual AND a.sport_type='cycling'
 		AND time_of_day IS NULL AND sunrise_at IS NULL AND sunset_at IS NULL
 		AND NOT EXISTS(SELECT FROM activity_weather WHERE activity_id=a.id)
-		AND NOT EXISTS(SELECT FROM heatmap_lines WHERE activity_id=a.id)
-		AND NOT EXISTS(SELECT FROM heatmap_points WHERE activity_id=a.id),
+		AND NOT EXISTS(SELECT FROM heatmap_lines WHERE activity_id=a.id),
 		(SELECT times_applied FROM automation_rules WHERE user_id=a.user_id AND name='Reconcile'),
 		(SELECT count(*) FROM notifications WHERE user_id=a.user_id AND category='rule')
 		FROM activities a WHERE a.id=$1`, id).Scan(&clean, &applied, &delivered)
