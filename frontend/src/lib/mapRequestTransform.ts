@@ -6,6 +6,8 @@ import { getToken } from '@/lib/auth'
 const GEODATA_TILE_PATH = '/api/v1/tiles/'
 /** Tiles of the coverage overlays. Their address already names the version of the geodata. */
 const COVERAGE_TILE_PATH = '/api/v1/coverage/tiles/'
+/** Tiles with notices about places. Their address already names the version of the notices. */
+const NOTICE_TILE_PATH = '/api/v1/geo-notices/tiles/'
 /** Tiles of map layers that the Skadia server loads. */
 const LAYER_TILE_PATH = /^\/api\/v1\/map-layers\/(?:user\/)?\d+\/tiles\//
 
@@ -50,6 +52,7 @@ function isTilePath(url: URL): boolean {
     url.origin === window.location.origin &&
     (url.pathname.startsWith(GEODATA_TILE_PATH) ||
       url.pathname.startsWith(COVERAGE_TILE_PATH) ||
+      url.pathname.startsWith(NOTICE_TILE_PATH) ||
       LAYER_TILE_PATH.test(url.pathname))
   )
 }

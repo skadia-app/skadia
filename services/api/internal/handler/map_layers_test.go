@@ -20,6 +20,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // newMapLayerHandler returns a Handler backed by the live test DB.
@@ -115,8 +116,8 @@ func TestGetMapLayers_ReturnsSeededLayers(t *testing.T) {
 			t.Errorf("missing seeded system map layer %q (got system keys: %v)", wantKey, systemKeys)
 		}
 	}
-	if len(resp.SystemVisibility) != 14 {
-		t.Errorf("expected 14 system_visibility entries, got %d", len(resp.SystemVisibility))
+	if want := len(model.SystemLayerKeySet()); len(resp.SystemVisibility) != want {
+		t.Errorf("expected %d system_visibility entries, got %d", want, len(resp.SystemVisibility))
 	}
 }
 

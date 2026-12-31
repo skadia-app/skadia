@@ -16,6 +16,7 @@ import { CoverageRow } from './layer-panel/CoverageRow'
 import { LayerRow } from './layer-panel/LayerRow'
 import { InstanceOverlayRow, UserLayerRow } from './layer-panel/OverlayRows'
 import { SummitsRow } from './layer-panel/SummitsRow'
+import { TrailClosuresRow } from './layer-panel/TrailClosuresRow'
 import {
   buildRowDrag,
   useLayerDrag,
@@ -84,11 +85,16 @@ function ZoneHeader({ icon, label }: { icon: 'above' | 'below'; label: string })
 
 // ---------- Zones ----------
 
-const SYSTEM_ABOVE_KEYS = ['summits', 'waters', 'forests', 'visitedPois', 'amenities'] as const
+const SYSTEM_ABOVE_KEYS = ['trailClosures', 'summits', 'waters', 'forests', 'visitedPois', 'amenities'] as const
 type SystemAboveKey = (typeof SYSTEM_ABOVE_KEYS)[number]
 
 const SYSTEM_ABOVE_META: Record<SystemAboveKey, { fallbackKey: string; visKey: string; flag: keyof MapOverlayState }> =
   {
+    trailClosures: {
+      fallbackKey: 'map.layers.system.trailClosures',
+      visKey: 'trail_closures',
+      flag: 'showTrailClosures',
+    },
     summits: { fallbackKey: 'map.layers.system.summits', visKey: 'summits', flag: 'showSummits' },
     waters: { fallbackKey: 'map.layers.system.waters', visKey: 'waters', flag: 'showWaters' },
     forests: { fallbackKey: 'map.layers.system.forests', visKey: 'forests', flag: 'showForests' },
@@ -120,6 +126,17 @@ function renderLayerRow(
           onOverlayChange={panel.onOverlayChange}
           label={vis.label ?? t(meta.fallbackKey)}
           tooFarOut={tooFarOut}
+        />
+      )
+    }
+    if (entry.key === 'trailClosures') {
+      return (
+        <TrailClosuresRow
+          key={entry.key}
+          drag={drag}
+          overlayState={panel.overlayState}
+          onOverlayChange={panel.onOverlayChange}
+          label={vis.label ?? t(meta.fallbackKey)}
         />
       )
     }
@@ -241,7 +258,8 @@ export function LayerPanel(props: LayerPanelProps) {
   const buttonRounded = props.buttonRounded ?? false
 
   const anyActive =
-    Object.values(props.overlayState).some(Boolean) ||
+    SYSTEM_ABOVE_KEYS.some(key => props.overlayState[SYSTEM_ABOVE_META[key].flag]) ||
+    props.overlayState.showSegmentsOverlay ||
     Object.values(props.coverageState).some(group => group.enabled) ||
     props.userOverlays.some(l => l.enabled) ||
     props.systemOverlays.some(l => props.systemOverlayEnabled[l.key])

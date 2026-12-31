@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react'
 import type * as maplibregl from 'maplibre-gl'
 import { COVERAGE_GROUPS } from '@/lib/coverageLayers'
 import { layersOfOverlay } from '@/lib/mapOverlay'
+import { CLOSURE_SYMBOL_LAYERS, TRAIL_CLOSURES } from '@/lib/trailClosures'
 import { isUserLayerEntryKey } from '@/lib/userMapLayer'
 
 export interface LayerEntry {
@@ -18,7 +19,14 @@ const layersOfEntry = (map: maplibregl.Map, { maplibreIds }: LayerEntry): string
 
 const LS_KEY = 'skadia-layer-order'
 
+const CLOSURES: LayerEntry = {
+  key: 'trailClosures',
+  zone: 'above',
+  maplibreIds: [TRAIL_CLOSURES, ...CLOSURE_SYMBOL_LAYERS],
+}
+
 const SYSTEM_DEFAULTS: LayerEntry[] = [
+  CLOSURES,
   // Visited summits last so they stay above the unvisited markers.
   { key: 'summits', zone: 'above', maplibreIds: ['summits-layer', 'summits-visited-layer'] },
   { key: 'waters', zone: 'above', maplibreIds: ['waters-layer'] },
@@ -41,7 +49,8 @@ function mergeWithDefaults(saved: LayerEntry[]): LayerEntry[] {
   )
   const savedKeys = new Set(valid.map(e => e.key))
   const missing = SYSTEM_DEFAULTS.filter(d => !savedKeys.has(d.key))
-  return [...valid, ...missing]
+  // A closed trail starts on top, also in an order saved before the layer existed.
+  return [...missing.filter(d => d === CLOSURES), ...valid, ...missing.filter(d => d !== CLOSURES)]
 }
 
 function loadFromStorage(): LayerEntry[] | null {

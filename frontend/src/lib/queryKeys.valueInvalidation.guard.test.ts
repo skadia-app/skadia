@@ -251,6 +251,7 @@ const UNAFFECTED: Record<string, string[]> = {
     'custom-maps',
     'custom-map-markers',
     'all-custom-map-markers',
+    'geo-notices',
     'map-layers',
     'user-map-layers',
     'imagery-index',

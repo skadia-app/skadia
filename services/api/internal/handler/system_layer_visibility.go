@@ -11,7 +11,7 @@ import (
 )
 
 // GetSystemLayerKeys — public (no auth required).
-// Returns the 14 SystemLayerDescriptors that are the code source-of-truth.
+// Returns the SystemLayerDescriptors that are the code source-of-truth.
 // Mounted on the top-level router (no jwtAuth middleware) in main.go.
 func (h *Handler) GetSystemLayerKeys(w http.ResponseWriter, r *http.Request) {
 	type systemLayerDescriptorResponse struct {

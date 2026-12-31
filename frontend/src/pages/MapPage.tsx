@@ -56,6 +56,8 @@ import { useCustomMapMarkers } from './map/useCustomMapMarkers'
 import { usePhotoMarkers, PhotoLightbox } from './map/MapPhotos'
 import { useLocationTags } from './map/useLocationTags'
 import { useTrackInspector } from './map/useTrackInspector'
+import { TrailClosureCard } from './map/TrailClosureCard'
+import { useTrailClosures } from './map/useTrailClosures'
 import { useSegmentLayer } from './map/useSegmentLayer'
 import { useGeographicOverlays } from './map/useGeographicOverlays'
 import { PlannerSidebar, PlannerDialogs, PlannerProfile } from './map/PlannerPanels'
@@ -263,6 +265,13 @@ function LoadedMapPage() {
     setHighlightedTrackIds,
     enabled: !comparison && viewMode === 'tracks' && mapFree && !location.selection,
   })
+  const closures = useTrailClosures({
+    mapRef,
+    styleVersion,
+    overlayState,
+    applyOrderRef,
+    clickable: !comparison && mapFree && !location.selection,
+  })
   useSegmentLayer(mapRef, styleVersion, showSegments, !paused)
   useGeographicOverlays({ mapRef, styleVersion, catalog, currentUserId, overlayState, registerIds })
   useRestoreLayerOrder(mapRef, styleVersion, applyOrder)
@@ -309,6 +318,7 @@ function LoadedMapPage() {
       location.close()
       location.setSearchPoint(null)
       inspector?.onClose()
+      closures.close()
     }
   }
   const filterPanel = (
@@ -600,6 +610,14 @@ function LoadedMapPage() {
             )}
             {selectedPhoto && <PhotoLightbox selectedPhoto={selectedPhoto} onClose={() => setSelectedPhoto(null)} />}
 
+            {closures.selection && (
+              <TrailClosureCard
+                key={closures.selection.ids.join()}
+                selection={closures.selection}
+                containerRef={mapRelativeRef}
+                onClose={closures.close}
+              />
+            )}
             {inspector && (
               <TrackInspectorPopover
                 {...inspector}

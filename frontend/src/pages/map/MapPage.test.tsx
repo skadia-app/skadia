@@ -124,6 +124,7 @@ function makeMap() {
     getSource: (id: string) => sources.get(id),
     removeSource: (id: string) => sources.delete(id),
     setFilter: vi.fn(),
+    hasImage: () => true,
     setLayoutProperty: vi.fn(),
     getLayoutProperty: vi.fn(),
     setPaintProperty: vi.fn(),
@@ -210,6 +211,7 @@ async function renderPage({
   withPin = false,
   routing = true,
   showSegmentsOverlay = false,
+  showTrailClosures = false,
 } = {}) {
   vi.stubGlobal(
     'ResizeObserver',
@@ -223,7 +225,10 @@ async function renderPage({
   mapOptions = null
   renderedMaps.length = 0
   let serverViewport: StoredViewport = { center: [1, 2], zoom: 8, viewMode: 'tracks', baseStyle: 'first' }
-  localStorage.setItem('skadia-map-overlays', JSON.stringify({ showWaters: true, showSegmentsOverlay }))
+  localStorage.setItem(
+    'skadia-map-overlays',
+    JSON.stringify({ showWaters: true, showSegmentsOverlay, showTrailClosures }),
+  )
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, enabled: false } } })
   client.setQueryDefaults(['me'], { enabled: true })
   if (!retryProfile) client.setQueryData(['me'], profile)
@@ -243,6 +248,12 @@ async function renderPage({
       role: 'base',
     })),
     system_visibility: {},
+  })
+  client.setQueryData(['geo-notices', 'status'], {
+    server_time: new Date().toISOString(),
+    tile_state: 'state',
+    sources: [],
+    clockOffset: 0,
   })
   client.setQueryData(['sport-type-stats'], [])
   client.setQueryData(['tags'], withPin ? [pin] : [])
@@ -810,7 +821,8 @@ it('pauses track inspection and segment navigation only while choosing a GPX cou
     map.emit('mousedown', track)
     map.emit('click', track)
   }
-  const openSegment = () => map.emit('click:segments-overlay-lines', { features: [{ properties: { id: 'one' } }] })
+  const openSegment = () =>
+    map.emit('click:segments-overlay-lines', { point: { x: 20, y: 25 }, features: [{ properties: { id: 'one' } }] })
   await waitFor(() => expect(map.getLayer('segments-overlay-lines')).toBe(true))
   map.queryRenderedFeatures.mockImplementation((_point?: unknown, options?: { layers: string[] }) =>
     options?.layers.includes('heatmap-lines') ? [{ properties: { activity_id: 'track' } }] : [],
@@ -838,7 +850,7 @@ it('opens no segment while a tool takes the clicks', async () => {
   await renderPage({ showSegmentsOverlay: true })
   map.emit('style.load')
   const openSegment = () =>
-    map.emit('click:segments-overlay-lines', { features: [{ properties: { id: 'one' } }] })
+    map.emit('click:segments-overlay-lines', { point: { x: 20, y: 25 }, features: [{ properties: { id: 'one' } }] })
   await waitFor(() => expect(map.getLayer('segments-overlay-lines')).toBe(true))
   const assignment = screen.getByText(i18n.t('map.assignment'), { selector: 'button' })
   fireEvent.click(assignment)
@@ -847,6 +859,45 @@ it('opens no segment while a tool takes the clicks', async () => {
   fireEvent.click(assignment)
   openSegment()
   expect(screen.getByTestId('segment-page')).toBeTruthy()
+})
+
+it('opens the closed trail instead of the segment below its symbol', async () => {
+  await renderPage({ showSegmentsOverlay: true, showTrailClosures: true })
+  map.emit('style.load')
+  await waitFor(() => expect(map.getLayer('trail-closure-symbols')).toBe(true))
+  await waitFor(() => expect(map.getLayer('segments-overlay-lines')).toBe(true))
+  const hit = { point: { x: 20, y: 25 }, originalEvent: { button: 0 }, features: [{ properties: { id: 'one' } }] }
+  const clickOn = (layer: string) => {
+    map.queryRenderedFeatures.mockImplementation((_point?: unknown, options?: { layers: string[] }) =>
+      options?.layers.includes(layer)
+        ? [{ properties: { id: 7, activity_id: 'track' }, geometry: { type: 'LineString' } }]
+        : [],
+    )
+    map.emit('mousedown', hit)
+    map.emit('click', hit)
+  }
+  clickOn('trail-closure-symbols')
+  map.emit('click:segments-overlay-lines', hit)
+  expect(screen.queryByTestId('segment-page')).toBeNull()
+  expect(screen.getByRole('dialog', { name: i18n.t('map.closures.card') })).toBeTruthy()
+
+  // A tour next to it closes the notice.
+  vi.mocked(fetchTrackPreviews).mockImplementation(() => new Promise(() => {}))
+  clickOn('heatmap-lines')
+  expect(screen.queryByRole('dialog', { name: i18n.t('map.closures.card') })).toBeNull()
+  expect([...map.highlighted]).toEqual(['track'])
+
+  // A line of a closed trail comes before the tour below it.
+  clickOn('trail-closures:lines')
+  expect(screen.getByRole('dialog', { name: i18n.t('map.closures.card') })).toBeTruthy()
+  expect([...map.highlighted]).toEqual([])
+
+  // The ruler takes the clicks and closes the notice.
+  fireEvent.click(screen.getByText(i18n.t('map.ruler.title'), { selector: 'button' }))
+  expect(screen.queryByRole('dialog', { name: i18n.t('map.closures.card') })).toBeNull()
+  clickOn('trail-closure-symbols')
+  expect(screen.queryByRole('dialog', { name: i18n.t('map.closures.card') })).toBeNull()
+  expect(map.getLayer('trail-closure-symbols')).toBe(true)
 })
 
 it('pauses a draft only after a successful read and resumes with its history and passive lines', async () => {

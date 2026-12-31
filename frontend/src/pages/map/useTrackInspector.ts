@@ -10,7 +10,7 @@ import type { MapFilterState } from '@/lib/mapFilterState'
 import type { MapRef } from './mapRef'
 
 import { useActivityFilters } from './useActivityFilters'
-import { hitMapObject } from './mapHitTest'
+import { closuresAt, hitMapObject } from './mapHitTest'
 
 // One stable value, so clearing an empty highlight does not render again.
 const NO_TRACKS: readonly string[] = []
@@ -263,6 +263,10 @@ export function useTrackInspector({
         return
       }
 
+      if (closuresAt(map, e.point).length > 0) {
+        closeTrackInspector()
+        return
+      }
       if (hitMapObject(map, e.point)) return
 
       if (!map.getLayer('heatmap-lines')) return

@@ -62,8 +62,8 @@ describe('useLayerOrder summit ids', () => {
     localStorage.setItem(LS_KEY, JSON.stringify([saved('old-id')]))
     const { result } = renderHook(() => useLayerOrder())
     act(() => result.current.addUserEntry('user-5', 'below', ['new-id']))
-    expect(result.current.layerEntries[0]).toEqual(saved('new-id'))
-    expect(JSON.parse(localStorage.getItem(LS_KEY) ?? '[]')[0]).toEqual(saved('new-id'))
+    expect(result.current.layerEntries.find(e => e.key === 'user-5')).toEqual(saved('new-id'))
+    expect(JSON.parse(localStorage.getItem(LS_KEY) ?? '[]')).toContainEqual(saved('new-id'))
     const before = result.current.layerEntries
     act(() => result.current.addUserEntry('user-5', 'below', ['new-id']))
     expect(result.current.layerEntries).toBe(before)
@@ -80,7 +80,7 @@ describe('useLayerOrder summit ids', () => {
     const { result } = renderHook(() => useLayerOrder())
     // mergeWithDefaults keeps the saved entry and its saved position.
     const keys = result.current.layerEntries.map(e => e.key)
-    expect(keys.slice(0, 2)).toEqual(['waters', 'summits'])
+    expect(keys.slice(0, 3)).toEqual(['trailClosures', 'waters', 'summits'])
     expect(result.current.layerEntries.find(e => e.key === 'summits')?.maplibreIds).toEqual(['summits-layer'])
 
     act(() => {
@@ -106,5 +106,30 @@ describe('useLayerOrder summit ids', () => {
     expect(moved.indexOf('summits-visited-layer')).toBe(moved.indexOf('summits-layer') + 1)
     // The first entry of the list (waters) ends on top of the map.
     expect(moved.at(-1)).toBe('waters-layer')
+  })
+})
+
+describe('useLayerOrder with the closed trails', () => {
+  beforeEach(() => localStorage.clear())
+  afterEach(() => localStorage.clear())
+
+  const keys = () => renderHook(() => useLayerOrder()).result.current.layerEntries.map(({ key }) => key)
+  const save = (...entries: string[]) =>
+    localStorage.setItem(LS_KEY, JSON.stringify(entries.map(key => ({ key, zone: 'above', maplibreIds: [] }))))
+
+  it('starts with the closed trails on top', () => {
+    expect(keys()[0]).toBe('trailClosures')
+  })
+
+  it('puts them on top of an order from before they existed, and other new layers at the end', () => {
+    save('waters', 'summits', 'forests', 'amenities')
+    const order = keys()
+    expect(order.slice(0, 5)).toEqual(['trailClosures', 'waters', 'summits', 'forests', 'amenities'])
+    expect(order.indexOf('visitedPois')).toBeGreaterThan(4)
+  })
+
+  it('keeps the place the user gave them', () => {
+    save('waters', 'trailClosures', 'summits')
+    expect(keys().slice(0, 3)).toEqual(['waters', 'trailClosures', 'summits'])
   })
 })
