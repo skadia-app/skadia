@@ -37,3 +37,13 @@ type ActivityPreview struct {
 	ActivitySummary
 	TrackGeoJSON *string `json:"track_geojson,omitempty"`
 }
+
+// WithoutLifts has the values of an activity without its confirmed lift rides.
+// They stay in if the user has switched the deduction off for the activity.
+type WithoutLifts struct {
+	DistanceM      *float64 `json:"distance_m,omitempty"`
+	ElevationGainM *float64 `json:"elevation_gain_m,omitempty"`
+	ElevationLossM *float64 `json:"elevation_loss_m,omitempty"`
+	// Deducted tells whether any of the values is smaller than the recorded one.
+	Deducted bool `json:"deducted"`
+}

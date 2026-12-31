@@ -92,7 +92,9 @@ func (h *Handler) GetTrackPreviews(w http.ResponseWriter, r *http.Request) {
 	}
 	offset := max(req.Offset, 0)
 
-	resp, err := h.DB.GetTrackPreviews(r.Context(), userID, deduped, limit, offset)
+	resp, err := h.DB.GetTrackPreviews(r.Context(), userID, model.TrackPreviewsRequest{
+		ActivityIDs: deduped, Limit: limit, Offset: offset, IncludeLine: req.IncludeLine, IncludeNet: req.IncludeNet,
+	})
 	if httputil.HandleDBErr(w, r, err, "activities not found", "op", "get_track_previews") {
 		return
 	}

@@ -39,14 +39,7 @@ type recordingSide struct {
 
 const recordingPreviewPixels = 800
 
-// The stored simplified line has a tolerance of 0.0001 degrees. On short
-// tracks that can span many pixels, so simplify from the full geometry.
-var recordingLineSQL = `COALESCE(
-	CASE WHEN ` + trackPixelSQL("t.bbox", recordingPreviewPixels) + ` >= 0.0001 THEN t.track_simplified END,
-	t.track_full, t.track_simplified)`
-
-// Use the comparison's source view. Collect the lines in time order without
-// drawing a link between legs. A single line keeps the usual preview shape.
+// Use the comparison's source view.
 var recordingPreviewsSQL = `
 	WITH selected AS (
 		SELECT group_id, activity_id, is_primary
@@ -63,16 +56,7 @@ var recordingPreviewsSQL = `
 	FROM selected s
 	JOIN activities a ON a.id = s.activity_id AND a.user_id = $1
 	` + deviceNameJoin + ` AND rd.user_id = a.user_id
-	CROSS JOIN LATERAL (
-		SELECT CASE WHEN ST_NumGeometries(lines) = 1 THEN ST_GeometryN(lines, 1) ELSE lines END AS line
-		FROM (
-			SELECT ST_Collect(` + recordingLineSQL + ` ORDER BY r.source_started_at, r.source_id) AS lines
-			FROM public.skadia_activity_recording_sources r
-			JOIN activities source ON source.id = r.source_id AND source.user_id = r.user_id AND source.has_gps
-			JOIN activity_tracks t ON t.activity_id = source.id
-			WHERE r.root_id = a.id AND r.user_id = a.user_id
-		) parts
-	) tracks
+	` + trackWithLegsSQL(recordingPreviewPixels, "TRUE") + `
 	ORDER BY s.is_primary DESC, a.started_at, a.id`
 
 func recordingPreviews(ctx context.Context, tx pgx.Tx, userID string, groups, singles []string) (map[recordingSide][]RecordingPreview, error) {

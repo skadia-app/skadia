@@ -7,6 +7,8 @@ read a GET /api/v1/activities/$act$/export 200 has=<gpx foreign=404
 write a PATCH /api/v1/activities/$act$ 200 foreign=404 -- {"title":"Synthetic title"}
 # The request only reads; the ids are in the body because the list can be long.
 read a POST /api/v1/activities/track-previews 200 has=$act$ foreign=200 -- {"activity_ids":["$act$"],"limit":10}
+# The same request with the additions; it only reads too.
+read a POST /api/v1/activities/track-previews 200 has="deducted":false foreign=200 -- {"activity_ids":["$act$"],"include_line":true,"include_net":true}
 write a POST /api/v1/gear 201 bike=id -- {"name":"Synthetic bike","type":"bike"}
 write a POST /api/v1/activities/$act$/gear-assignments 201 foreign=404 -- {"gear_id":"$bike$"}
 # The totals of the gear follow in the job.
