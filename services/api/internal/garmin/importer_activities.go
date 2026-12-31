@@ -42,7 +42,7 @@ func (a *ActivitiesImporter) Description() string {
 func (a *ActivitiesImporter) Priority() int { return 30 }
 
 func (a *ActivitiesImporter) Detect(src ExportSource) (bool, int, error) {
-	zips, err := src.FindFiles("DI_CONNECT/DI-Connect-Uploaded-Files/UploadedFiles_*.zip")
+	zips, err := exportFiles(src, uploadsGlob)
 	if err != nil || len(zips) == 0 {
 		return false, 0, err
 	}
@@ -84,7 +84,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 
 	result := &ImportResult{}
 
-	zips, err := params.Source.FindFiles("DI_CONNECT/DI-Connect-Uploaded-Files/UploadedFiles_*.zip")
+	zips, err := exportFiles(params.Source, uploadsGlob)
 	if err != nil || len(zips) == 0 {
 		slog.Warn("garmin activities: no uploaded files ZIPs found")
 		return result, err
@@ -414,7 +414,7 @@ type activitySummary struct {
 // readActivitySummaries visits every entry with an activity ID in the export's
 // summary files and reports whether all files could be read.
 func readActivitySummaries(src ExportSource, result *ImportResult, visit func(activitySummary)) bool {
-	files, err := src.FindFiles("DI_CONNECT/DI-Connect-Fitness/*_summarizedActivities.json")
+	files, err := exportFiles(src, summariesGlob)
 	complete := err == nil
 	for i, f := range files {
 		var root []struct {
@@ -499,7 +499,7 @@ func matchGarminLegs(byStartTime map[int64]int64, legs []*model.ActivityData) []
 }
 
 func loadGearActivityAssignments(src ExportSource, result *ImportResult) (map[int64][][]string, bool) {
-	files, err := src.FindFiles("DI_CONNECT/DI-Connect-Fitness/*_gear.json")
+	files, err := exportFiles(src, gearGlob)
 	if err != nil || len(files) == 0 {
 		return nil, err == nil
 	}

@@ -24,11 +24,6 @@ import (
 	sporttax "github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
-var courseFilePatterns = []string{
-	"DI_CONNECT/DI-Connect-Routing/*_courses_*.json",
-	"DI-Connect-Routing/*_courses_*.json",
-}
-
 // GarminCourse represents a single course from the Garmin Connect export JSON.
 type GarminCourse struct {
 	CourseID      int64              `json:"courseId"`
@@ -111,13 +106,9 @@ func (p GarminCoursePoint) pointType() string {
 }
 
 func findCourseFiles(src ExportSource) ([]string, error) {
-	var files []string
-	for _, pattern := range courseFilePatterns {
-		matches, err := src.FindFiles(pattern)
-		if err != nil {
-			return nil, err
-		}
-		files = append(files, matches...)
+	files, err := exportFiles(src, coursesGlob)
+	if err != nil {
+		return nil, err
 	}
 	slices.Sort(files)
 	return files, nil

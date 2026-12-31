@@ -63,7 +63,7 @@ type garminGearDefaults struct {
 }
 
 func (g *GearImporter) Detect(src ExportSource) (bool, int, error) {
-	files, err := src.FindFiles("DI_CONNECT/DI-Connect-Fitness/*_gear.json")
+	files, err := exportFiles(src, gearGlob)
 	if err != nil || len(files) == 0 {
 		return false, 0, nil
 	}
@@ -92,7 +92,7 @@ func (g *GearImporter) Import(ctx context.Context, params ImportParams) (*Import
 	ctx = database.WithWorkshopSource(ctx, database.WorkshopSourceImport)
 	result := &ImportResult{}
 
-	files, err := params.Source.FindFiles("DI_CONNECT/DI-Connect-Fitness/*_gear.json")
+	files, err := exportFiles(params.Source, gearGlob)
 	if err != nil || len(files) == 0 {
 		slog.Warn("garmin gear: no gear file found")
 		return result, nil

@@ -242,7 +242,7 @@ func findExistingActivityFile(ctx context.Context, db *database.DB, user string,
 // A bad entry does not erase the proven count from other files. Cancellation
 // and database errors remain errors, unlike individual unreadable files.
 func CountExistingActivityFiles(ctx context.Context, db *database.DB, user string, src ExportSource) (int, error) {
-	zips, err := src.FindFiles("DI_CONNECT/DI-Connect-Uploaded-Files/UploadedFiles_*.zip")
+	zips, err := exportFiles(src, uploadsGlob)
 	if err != nil {
 		return 0, err
 	}

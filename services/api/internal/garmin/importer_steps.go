@@ -44,6 +44,9 @@ const (
 	loadGlob      = "DI-Connect-Metrics/MetricsAcuteTrainingLoad_*.json"
 	ageGlob       = "DI-Connect-Wellness/*_fitnessAgeData.json"
 	uploadsGlob   = "DI-Connect-Uploaded-Files/UploadedFiles_*.zip"
+	summariesGlob = "DI-Connect-Fitness/*_summarizedActivities.json"
+	gearGlob      = "DI-Connect-Fitness/*_gear.json"
+	coursesGlob   = "DI-Connect-Routing/*_courses_*.json"
 )
 
 // Accept both the enclosing DI_CONNECT directory and its extracted contents.
