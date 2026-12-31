@@ -3,8 +3,10 @@ package auth
 import (
 	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net/textproto"
 	"time"
 
 	gomail "github.com/wneessen/go-mail"
@@ -317,8 +319,19 @@ func deliver(ctx context.Context, client *gomail.Client, msg *gomail.Msg) error 
 	return client.SendWithSMTPClient(conn, msg)
 }
 
+// refusedForGood reports whether the server answered with a permanent error
+// (5xx), such as a wrong password or an unknown recipient.
+func refusedForGood(err error) bool {
+	if e, ok := errors.AsType[*gomail.SendError](err); ok {
+		return e.ErrorCode() >= 500
+	}
+	e, ok := errors.AsType[*textproto.Error](err)
+	return ok && e.Code >= 500
+}
+
 // sendRaw creates an SMTP client and dispatches the message.
-// Retries up to 2 times on errors (1s, 3s backoff).
+// Retries up to 2 times on transient errors (1s, 3s backoff). Repeating a
+// permanent one at once does not help, and wrong passwords can lock the account.
 // Cancelling ctx ends the retries, see deliver.
 func (m *Mailer) sendRaw(ctx context.Context, to, subject, templateName, htmlBody, textBody string) error {
 	if m.deliverRaw != nil {
@@ -379,6 +392,9 @@ func (m *Mailer) sendRaw(ctx context.Context, to, subject, templateName, htmlBod
 		}
 		if err := deliver(ctx, client, msg); err != nil {
 			lastErr = err
+			if refusedForGood(err) {
+				return fmt.Errorf("refused by the mail server: %w", err)
+			}
 			if attempt < maxAttempts-1 {
 				slog.Warn("email send failed, retrying",
 					"template", templateName, "to", to,

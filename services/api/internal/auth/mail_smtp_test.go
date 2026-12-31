@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,6 +41,8 @@ type fakeSMTPServer struct {
 	startTLS, implicitTLS bool
 	// hangUp ends the connection as soon as a mail is accepted.
 	hangUp bool
+	// refuse has the answer to commands the server refuses.
+	refuse map[string]string
 	// on is called for every command.
 	on func(command string)
 
@@ -127,6 +130,10 @@ func (s *fakeSMTPServer) serve(conn net.Conn) {
 		verb, rest, _ := strings.Cut(line, " ")
 		if s.on != nil {
 			s.on(verb)
+		}
+		if answer := s.refuse[verb]; answer != "" {
+			reply(answer)
+			continue
 		}
 		switch strings.ToUpper(verb) {
 		case "EHLO":
@@ -285,6 +292,32 @@ func TestSMTPAcceptedMailIsSentOnce(t *testing.T) {
 	defer s.mu.Unlock()
 	if err != nil || s.mails != 1 {
 		t.Errorf("error %v, the server accepted %d mails, want 1", err, s.mails)
+	}
+}
+
+// A refusal for good is not repeated at once: wrong passwords can lock the account.
+func TestSMTPRepeatsOnlyTemporaryErrors(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		command, answer string
+		attempts        int
+	}{
+		{"AUTH", "535 5.7.8 wrong user name or password", 1},
+		{"RCPT", "550 5.1.1 no such user", 1},
+		{"RCPT", "451 4.7.1 try again later", 3},
+	} {
+		t.Run(tc.answer[:3], func(t *testing.T) {
+			t.Parallel()
+			var attempts atomic.Int32
+			s := startFakeSMTPServer(t, &fakeSMTPServer{startTLS: true, auth: "PLAIN", refuse: map[string]string{tc.command: tc.answer}, on: func(command string) {
+				if command == tc.command {
+					attempts.Add(1)
+				}
+			}})
+			if err := s.send(t, nil); err == nil || !strings.Contains(err.Error(), tc.answer[:3]) || int(attempts.Load()) != tc.attempts {
+				t.Errorf("error %v after %d attempts, want %d", err, attempts.Load(), tc.attempts)
+			}
+		})
 	}
 }
 
