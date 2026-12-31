@@ -1,0 +1,280 @@
+package auth
+
+import (
+	"bufio"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"fmt"
+	"maps"
+	"math/big"
+	"net"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	gomail "github.com/wneessen/go-mail"
+
+	"github.com/skadia-app/skadia/services/api/internal/settings"
+)
+
+const (
+	testSMTPHost     = "mail.example.test"
+	testSMTPUser     = "sender"
+	testSMTPPassword = "invented-password"
+)
+
+// fakeSMTPServer is a mail server of the tests. It records who signed in and
+// what it accepted.
+type fakeSMTPServer struct {
+	// auth is what it advertises after AUTH; empty means no sign-in.
+	auth string
+	// startTLS offers STARTTLS, implicitTLS speaks TLS from the first byte.
+	startTLS, implicitTLS bool
+
+	listener net.Listener
+	tls      *tls.Config
+	roots    *x509.CertPool
+
+	mu      sync.Mutex
+	dialled []string // addresses the client asked for
+	logins  []string // "<mechanism> <user> <password> tls=<bool>"
+	mails   int
+}
+
+func startFakeSMTPServer(t *testing.T, s *fakeSMTPServer) *fakeSMTPServer {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: testSMTPHost}, DNSNames: []string{testSMTPHost},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.roots = x509.NewCertPool()
+	s.roots.AddCert(cert)
+	s.tls = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS12}
+	s.listener, err = net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var connections sync.WaitGroup
+	connections.Go(func() {
+		for {
+			conn, err := s.listener.Accept()
+			if err != nil {
+				return
+			}
+			connections.Go(func() { s.serve(conn) })
+		}
+	})
+	t.Cleanup(func() {
+		_ = s.listener.Close()
+		connections.Wait()
+	})
+	return s
+}
+
+func (s *fakeSMTPServer) serve(conn net.Conn) {
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	encrypted := s.implicitTLS
+	if encrypted {
+		conn = tls.Server(conn, s.tls)
+	}
+	in := bufio.NewReader(conn)
+	reply := func(lines ...string) { _, _ = fmt.Fprintf(conn, "%s\r\n", strings.Join(lines, "\r\n")) }
+	read := func() (string, bool) {
+		line, err := in.ReadString('\n')
+		return strings.TrimRight(line, "\r\n"), err == nil
+	}
+	decode := func(raw string) string {
+		plain, _ := base64.StdEncoding.DecodeString(raw)
+		return string(plain)
+	}
+	login := func(mechanism, user, password string) {
+		s.mu.Lock()
+		s.logins = append(s.logins, fmt.Sprintf("%s %s %s tls=%t", mechanism, user, password, encrypted))
+		s.mu.Unlock()
+		reply("235 ok")
+	}
+	reply("220 " + testSMTPHost)
+	for {
+		line, ok := read()
+		if !ok {
+			return
+		}
+		verb, rest, _ := strings.Cut(line, " ")
+		switch strings.ToUpper(verb) {
+		case "EHLO":
+			lines := []string{testSMTPHost}
+			if s.startTLS && !encrypted {
+				lines = append(lines, "STARTTLS")
+			}
+			if s.auth != "" {
+				lines = append(lines, "AUTH "+s.auth)
+			}
+			for i := range lines {
+				separator := "-"
+				if i == len(lines)-1 {
+					separator = " "
+				}
+				lines[i] = "250" + separator + lines[i]
+			}
+			reply(lines...)
+		case "STARTTLS":
+			reply("220 go")
+			conn, encrypted = tls.Server(conn, s.tls), true
+			in = bufio.NewReader(conn)
+		case "AUTH":
+			mechanism, initial, _ := strings.Cut(rest, " ")
+			switch {
+			case !slices.Contains(strings.Fields(s.auth), mechanism):
+				reply("504 mechanism not supported")
+			case mechanism == "PLAIN":
+				parts := strings.Split(decode(initial), "\x00")
+				login(mechanism, parts[1], parts[2])
+			case mechanism == "LOGIN":
+				reply("334 " + base64.StdEncoding.EncodeToString([]byte("Username:")))
+				user, _ := read()
+				reply("334 " + base64.StdEncoding.EncodeToString([]byte("Password:")))
+				password, _ := read()
+				login(mechanism, decode(user), decode(password))
+			case mechanism == "CRAM-MD5":
+				reply("334 " + base64.StdEncoding.EncodeToString([]byte("<1@"+testSMTPHost+">")))
+				answer, _ := read()
+				user, _, _ := strings.Cut(decode(answer), " ")
+				login(mechanism, user, "hidden")
+			default:
+				reply("504 mechanism not supported")
+			}
+		case "DATA":
+			reply("354 go")
+			for {
+				if line, ok = read(); !ok {
+					return
+				} else if line == "." {
+					break
+				}
+			}
+			s.mu.Lock()
+			s.mails++
+			s.mu.Unlock()
+			reply("250 accepted")
+		case "QUIT":
+			reply("221 bye")
+			return
+		default:
+			reply("250 ok")
+		}
+	}
+}
+
+// mailer returns a mailer whose connections all end at the server, whatever
+// host and port the settings name.
+func (s *fakeSMTPServer) mailer(values map[string]string) *Mailer {
+	all := map[string]string{
+		"app.name": "Skadia", "app.url": "https://fit.example.test",
+		"smtp.host": testSMTPHost, "smtp.port": "587", "smtp.from": "noreply@example.test", "smtp.tls": "starttls",
+		"smtp.username": testSMTPUser, "smtp.password": testSMTPPassword,
+	}
+	maps.Copy(all, values)
+	config := &tls.Config{RootCAs: s.roots, ServerName: testSMTPHost, MinVersion: tls.VersionTLS12}
+	m := NewMailer(settings.NewStoreForTest(all))
+	m.smtpOptions = []gomail.Option{
+		gomail.WithTLSConfig(config),
+		gomail.WithDialContextFunc(func(ctx context.Context, network, address string) (net.Conn, error) {
+			s.mu.Lock()
+			s.dialled = append(s.dialled, address)
+			s.mu.Unlock()
+			conn, err := new(net.Dialer).DialContext(ctx, network, s.listener.Addr().String())
+			if err == nil && all["smtp.tls"] == "ssl" {
+				conn = tls.Client(conn, config)
+			}
+			return conn, err
+		}),
+	}
+	return m
+}
+
+func (s *fakeSMTPServer) send(t *testing.T, values map[string]string) error {
+	t.Helper()
+	return s.mailer(values).SendTestEmail("recipient@example.test", DefaultEmailLocale, "ada")
+}
+
+func TestSMTPSignIn(t *testing.T) {
+	t.Parallel()
+	const (
+		plain = "PLAIN " + testSMTPUser + " " + testSMTPPassword
+		login = "LOGIN " + testSMTPUser + " " + testSMTPPassword
+	)
+	for _, tc := range []struct {
+		name     string
+		server   *fakeSMTPServer
+		settings map[string]string
+		login    string // "" means that the mail is not sent
+		address  string // "" means that there is no connection
+	}{
+		{"PLAIN after STARTTLS", &fakeSMTPServer{startTLS: true, auth: "PLAIN LOGIN"}, nil, plain + " tls=true", testSMTPHost + ":587"},
+		{"PLAIN stays the first choice", &fakeSMTPServer{startTLS: true, auth: "NTLM CRAM-MD5 SCRAM-SHA-256 LOGIN PLAIN"}, nil, plain + " tls=true", testSMTPHost + ":587"},
+		{"only LOGIN", &fakeSMTPServer{startTLS: true, auth: "LOGIN"}, nil, login + " tls=true", testSMTPHost + ":587"},
+		{"only LOGIN with implicit TLS", &fakeSMTPServer{implicitTLS: true, auth: "LOGIN"}, map[string]string{"smtp.tls": "ssl", "smtp.port": "465"}, login + " tls=true", testSMTPHost + ":465"},
+		{"neither PLAIN nor LOGIN", &fakeSMTPServer{startTLS: true, auth: "XOAUTH2 CRAM-MD5"}, nil, "CRAM-MD5 " + testSMTPUser + " hidden tls=true", testSMTPHost + ":587"},
+		{"STARTTLS on port 25", &fakeSMTPServer{startTLS: true, auth: "PLAIN"}, map[string]string{"smtp.port": "25"}, plain + " tls=true", testSMTPHost + ":25"},
+		{"STARTTLS not offered", &fakeSMTPServer{auth: "PLAIN LOGIN"}, nil, "", testSMTPHost + ":587"},
+		{"no TLS", &fakeSMTPServer{auth: "PLAIN LOGIN"}, map[string]string{"smtp.tls": "none", "smtp.port": "25"}, "", ""},
+		// These methods hide the password, but what they send can be used to guess it.
+		{"no TLS and only other methods", &fakeSMTPServer{auth: "SCRAM-SHA-256 CRAM-MD5"}, map[string]string{"smtp.tls": "none"}, "", ""},
+		{"no TLS on this machine", &fakeSMTPServer{auth: "PLAIN"}, map[string]string{"smtp.tls": "none", "smtp.host": "localhost", "smtp.port": "25"}, plain + " tls=false", "localhost:25"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := startFakeSMTPServer(t, tc.server)
+			err := s.send(t, tc.settings)
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if tc.login == "" {
+				if err == nil || s.mails != 0 || len(s.logins) != 0 {
+					t.Errorf("error %v, %d mails, sign-ins %q; want a refusal without a sign-in", err, s.mails, s.logins)
+				}
+			} else if err != nil || s.mails != 1 || !slices.Equal(s.logins, []string{tc.login}) {
+				t.Errorf("error %v, %d mails, sign-ins %q; want one mail after %q", err, s.mails, s.logins, tc.login)
+			}
+			if addresses := slices.Compact(s.dialled); tc.address == "" && len(addresses) != 0 || tc.address != "" && !slices.Equal(addresses, []string{tc.address}) {
+				t.Errorf("connections to %q, want %q", addresses, tc.address)
+			}
+		})
+	}
+}
+
+// Without a user name there is no sign-in, with and without TLS.
+func TestSMTPWithoutSignIn(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"none", "starttls"} {
+		s := startFakeSMTPServer(t, &fakeSMTPServer{startTLS: true, auth: "PLAIN"})
+		if err := s.send(t, map[string]string{"smtp.tls": mode, "smtp.username": "", "smtp.password": ""}); err != nil {
+			t.Fatal(err)
+		}
+		s.mu.Lock()
+		if s.mails != 1 || len(s.logins) != 0 {
+			t.Errorf("%s: %d mails, sign-ins %q", mode, s.mails, s.logins)
+		}
+		s.mu.Unlock()
+	}
+}

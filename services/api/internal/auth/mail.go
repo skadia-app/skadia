@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -33,6 +34,8 @@ type Mailer struct {
 	templates  *EmailTemplateStore
 	outbox     *EmailOutboxStore
 	deliverRaw func(to, subject, templateName, htmlBody, textBody string) error
+	// smtpOptions are added to those of every SMTP client. Only tests set them.
+	smtpOptions []gomail.Option
 }
 
 // NewMailer creates a mailer backed by the SettingsStore.
@@ -276,6 +279,23 @@ func (m *Mailer) SendTestEmail(to string, locale EmailLocale, username string) e
 	return m.sendRaw(to, rendered.Subject, string(EmailTemplateTest), rendered.HTMLBody, rendered.TextBody)
 }
 
+var errSMTPAuthUnencrypted = errors.New("SMTP sign-in without TLS is not allowed")
+
+// smtpAuthMethods returns the preferred sign-in methods. The client takes the
+// first one the server offers. When it offers none of them, the client picks
+// another one it supports.
+//
+// Without TLS there is no sign-in, except on this machine: PLAIN and LOGIN send
+// the password readably, and what the other methods send can be used to guess it.
+func smtpAuthMethods(cfg settings.SMTPDeliveryConfig) ([]gomail.SMTPAuthType, error) {
+	// The names the client trusts without TLS.
+	local := cfg.Host == "localhost" || cfg.Host == "127.0.0.1" || cfg.Host == "::1"
+	if cfg.TLSMode == "none" && !local {
+		return nil, errSMTPAuthUnencrypted
+	}
+	return []gomail.SMTPAuthType{gomail.SMTPAuthPlain, gomail.SMTPAuthLogin}, nil
+}
+
 // sendRaw creates an SMTP client and dispatches the message.
 // Retries up to 2 times on transient dial/send errors (1s, 3s backoff).
 func (m *Mailer) sendRaw(to, subject, templateName, htmlBody, textBody string) error {
@@ -299,31 +319,33 @@ func (m *Mailer) sendRaw(to, subject, templateName, htmlBody, textBody string) e
 	msg.SetBodyString(gomail.TypeTextHTML, htmlBody)
 	msg.AddAlternativeString(gomail.TypeTextPlain, textBody)
 
-	// Build client options based on TLS mode.
 	opts := []gomail.Option{
 		gomail.WithPort(cfg.Port),
 		gomail.WithTimeout(5 * time.Second),
 	}
-
-	// Only enable SMTP auth when credentials are provided.
-	// Relay servers without auth would reject an unsolicited PLAIN attempt.
+	switch cfg.TLSMode {
+	case "ssl":
+		// Implicit TLS (port 465), without STARTTLS.
+		opts = append(opts, gomail.WithSSL())
+	case "none":
+		opts = append(opts, gomail.WithTLSPolicy(gomail.NoTLS))
+	default: // "starttls"
+		// WithTLSPortPolicy would replace port 25 by 587.
+		opts = append(opts, gomail.WithTLSPolicy(gomail.TLSMandatory))
+	}
+	// Relays without a sign-in reject one, so there is none without credentials.
 	if cfg.HasAuth {
+		methods, err := smtpAuthMethods(cfg)
+		if err != nil {
+			return err
+		}
 		opts = append(opts,
-			gomail.WithSMTPAuth(gomail.SMTPAuthPlain),
+			gomail.WithOpportunisticSMTPAuth(methods...),
 			gomail.WithUsername(cfg.Username),
 			gomail.WithPassword(cfg.Password),
 		)
 	}
-
-	switch cfg.TLSMode {
-	case "ssl":
-		// Implicit SSL/TLS (port 465) — direct TLS connection, no STARTTLS negotiation.
-		opts = append(opts, gomail.WithSSL())
-	case "none":
-		opts = append(opts, gomail.WithTLSPortPolicy(gomail.NoTLS))
-	default: // "starttls"
-		opts = append(opts, gomail.WithTLSPortPolicy(gomail.TLSMandatory))
-	}
+	opts = append(opts, m.smtpOptions...)
 
 	const maxAttempts = 3
 	backoff := 1 * time.Second
