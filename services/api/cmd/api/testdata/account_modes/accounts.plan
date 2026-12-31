@@ -1,0 +1,24 @@
+# The accounts and their credentials. These steps run ahead of every area.
+
+# The first administrator creates two accounts, and each sets its password.
+send admin POST /api/v1/auth/login 200 -- {"email":"first@example.invalid","password":"Synthetic-Passw0rd-1234!"}
+send admin GET /api/v1/admin/users 200 admin=users.0.id
+send admin POST /api/v1/admin/users 201 a=user.id -- {"email":"a@example.invalid","username":"plan_a","password":"Synthetic-Passw0rd-1234!"}
+send admin POST /api/v1/admin/users 201 b=user.id -- {"email":"b@example.invalid","username":"plan_b","password":"Synthetic-Passw0rd-1234!"}
+send a POST /api/v1/auth/login 200 -- {"email":"a@example.invalid","password":"Synthetic-Passw0rd-1234!"}
+send a POST /api/v1/auth/change-password 200 -- {"current_password":"Synthetic-Passw0rd-1234!","new_password":"Synthetic-Passw0rd-5678!"}
+send a POST /api/v1/auth/login 200 -- {"email":"a@example.invalid","password":"Synthetic-Passw0rd-5678!"}
+send b POST /api/v1/auth/login 200 -- {"email":"b@example.invalid","password":"Synthetic-Passw0rd-1234!"}
+send b POST /api/v1/auth/change-password 200 -- {"current_password":"Synthetic-Passw0rd-1234!","new_password":"Synthetic-Passw0rd-5678!"}
+send b POST /api/v1/auth/login 200 -- {"email":"b@example.invalid","password":"Synthetic-Passw0rd-5678!"}
+
+# The API keys of the roles, with the scopes of modeKeyScopes. The first use
+# of a key is noted at the key, so it happens here.
+write a POST /api/v1/auth/api-keys 201 keyid=api_key.id key=key -- {"name":"Synthetic key","scopes":["activities:read","gear:read","routes:read"]}
+write admin POST /api/v1/auth/api-keys 201 adminkey=key -- {"name":"Synthetic admin key","scopes":["admin:ops"]}
+send key GET /api/v1/gear/component-presets 200
+send adminkey GET /api/v1/admin/tasks 200
+
+# What most areas start from.
+write a POST /api/v1/tags 201 tag=id -- {"name":"Synthetic tag","color":"#112233"}
+write a POST /api/v1/activities/upload 201 act=activity.id -- @gpx

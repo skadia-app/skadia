@@ -1,0 +1,106 @@
+# Activities, their tags, recording groups and the devices that recorded them.
+read a GET /api/v1/activities 200 has=$act$
+read a GET /api/v1/activities/$act$ 200 has=$act$ foreign=404
+read a GET /api/v1/activities/$act$/streams 200 has=2026-11-03T08:19:55Z foreign=404
+read a GET /api/v1/activities/$act$/track 200 has="coordinates":[[ foreign=404
+read a GET /api/v1/activities/$act$/export 200 has=<gpx foreign=404
+write a PATCH /api/v1/activities/$act$ 200 foreign=404 -- {"title":"Synthetic title"}
+# The request only reads; the ids are in the body because the list can be long.
+read a POST /api/v1/activities/track-previews 200 has=$act$ foreign=200 -- {"activity_ids":["$act$"],"limit":10}
+write a POST /api/v1/gear 201 bike=id -- {"name":"Synthetic bike","type":"bike"}
+write a POST /api/v1/activities/$act$/gear-assignments 201 foreign=404 -- {"gear_id":"$bike$"}
+# The totals of the gear follow in the job.
+write a PATCH /api/v1/activities/$act$ 200 foreign=404 -- {"counting":{"gear":false}}
+job a counting_refresh changes=gear
+send guest GET /api/v1/activities 401
+read a GET /api/v1/activities/$act$/edits 200 has=$act$ foreign=404
+
+# What the server derives from the recording.
+read a GET /api/v1/activities/sport-type-stats 200 has="count":1
+read a GET /api/v1/activities/$act$/best-efforts 200 has=$act$ foreign=200
+read a GET /api/v1/activities/$act$/climbs 200 has="climb_number":2 foreign=404
+read a GET /api/v1/activities/$act$/enrichment-status 200 has="surfaces","status":"completed" foreign=404
+read a GET /api/v1/activities/$act$/geo-tags 200 has=$act$ foreign=404
+read a GET /api/v1/activities/$act$/track-summary 200 has=:"gravel" foreign=404
+read a GET /api/v1/activities/$act$/lift-candidates 200 has=$act$ foreign=404
+read a GET /api/v1/activities/$act$/lifts/candidates 200 has=$act$ foreign=404
+read a GET /api/v1/activities/$act$/lifts/detection-config 200 has="master_enabled":true foreign=404
+read a GET /api/v1/activities/$act$/value-check 200 has="effective_value":59 foreign=404
+read a GET /api/v1/activities/$act$/value-check/status 200 has="version":1 foreign=404
+write a POST /api/v1/activities/value-check 202 checked=job_id -- {"dry_run":true}
+job a value_check changes=background_jobs
+read a GET /api/v1/value-jobs/$checked$ 200 has=$checked$ foreign=404
+
+# What only a recording device delivers.
+rows a activity.sql
+read a GET /api/v1/activities/$act$/climb-pro 200 has=717 foreign=404
+read a GET /api/v1/activities/$act$/detected-laps 200 has=1111 foreign=404
+read a GET /api/v1/activities/$act$/developer-fields 200 has=4242 foreign=404
+read a GET /api/v1/activities/$act$/dive 200 has=:"fresh" foreign=404
+read a GET /api/v1/activities/$act$/events 200 has=5151 foreign=404
+read a GET /api/v1/activities/$act$/health-context 200 has="resting_hr":51 foreign=404
+read a GET /api/v1/activities/$act$/hr-data 200 has=121 foreign=404
+read a GET /api/v1/activities/$act$/intervals 200 has=:"synthetic_hard" foreign=404
+read a GET /api/v1/activities/$act$/jumps 200 has="score":77 foreign=404
+read a GET /api/v1/activities/$act$/laps 200 has=1212 foreign=404
+read a GET /api/v1/activities/$act$/lengths 200 has=:"synthetic_stroke" foreign=404
+read a GET /api/v1/activities/$act$/segment-laps 200 has="MessageIndex":0 foreign=404
+read a GET /api/v1/activities/$act$/sensors 200 has=:"synthetic" foreign=404
+read a GET /api/v1/activities/$act$/sets 200 has=21.5 foreign=404
+read a GET /api/v1/activities/$act$/splits 200 has=:"synthetic_split" foreign=404
+read a GET /api/v1/activities/$act$/stops 200 has=:"restaurant" foreign=404
+read a GET /api/v1/geo/visited-pois 200 has=:"restaurant"
+read a GET /api/v1/activities/$act$/zone-distribution 200 has=240 foreign=404
+read a GET /api/v1/hardware 200 has=$device$
+read a GET /api/v1/hardware/$device$ 200 has=$device$ foreign=404
+read a GET /api/v1/hardware/$device$/activities 200 has=$act$ foreign=404
+write a PUT /api/v1/hardware/$device$/value-rules/distance 200 foreign=404 -- {"policy":"trust"}
+read a GET /api/v1/hardware/$device$/value-rules 200 has=:"trust" foreign=404
+
+# Several recordings of one ride, and one activity of several parts.
+write a POST /api/v1/activities/upload 201 twin=activity.id -- @gpx 2026-11-03T08:01 100
+job a fusion_queue_compute changes=fusion_candidates
+read a GET /api/v1/activities/$act$/fusion-candidates 200 has=$twin$ foreign=200/404
+read a GET /api/v1/fusion-queue 200 has=$twin$
+read a GET /api/v1/fusion-queue/cases 200 has=$twin$
+write a POST /api/v1/recording-groups 201 group=id foreign=404 -- {"activity_ids":["$act$","$twin$"]}
+read a GET /api/v1/recording-groups 200 has=$twin$
+read a GET /api/v1/recording-groups/overview 200 has=$group$
+read a GET /api/v1/recording-groups/$group$ 200 has=$group$ foreign=403/404
+read a GET /api/v1/recording-groups/$group$/members 200 has=$twin$ foreign=403/404
+write a POST /api/v1/activities/upload 201 swim=activity.id -- @gpx 2026-11-12T08:00 60
+write a POST /api/v1/activities/upload 201 run=activity.id -- @gpx 2026-11-12T10:00 60
+write a POST /api/v1/activities/group 201 foreign=400 parent=id -- {"activity_ids":["$swim$","$run$"],"title":"Synthetic parts"}
+read a GET /api/v1/activities/$parent$/children 200 has=$swim$ foreign=404
+rows a review.sql
+read a GET /api/v1/activities/$parent$/value-check/open-parts 200 has=$run$ foreign=404
+read a GET /api/v1/activities/$parent$/combined-track 200 has="coordinates":[[ foreign=404
+send b POST /api/v1/activities/group 400 owner=a foreign=409 -- {"activity_ids":["$swim$","$run$"],"title":"Synthetic theft"}
+
+# Tags.
+write a POST /api/v1/tags 201 spare=id -- {"name":"Synthetic spare","color":"#778899"}
+read a GET /api/v1/tags 200 has=$tag$
+write a PATCH /api/v1/tags/$tag$ 200 foreign=404 -- {"name":"Synthetic tag renamed","color":"#445566"}
+write a POST /api/v1/tags/$tag$/assign-activities 204 foreign=404 -- {"activity_ids":["$act$"]}
+read a GET /api/v1/tags/$tag$/activities 200 has=$act$ foreign=200
+read a GET /api/v1/tags/$tag$/delete-impact 200 has="activity_assignments":1 foreign=404
+write a POST /api/v1/tags/$spare$/assign-activities 204 foreign=404 -- {"activity_ids":["$twin$"]}
+read a GET /api/v1/tags/$tag$/merge-preview?source_tag_id=$spare$ 200 has="transferable_assignments":1 foreign=404
+write a DELETE /api/v1/tags/$tag$/activities 204 foreign=404 -- {"activity_ids":["$act$"]}
+write a POST /api/v1/tags/$tag$/assign-activities 204 foreign=404 -- {"activity_ids":["$act$"]}
+write a DELETE /api/v1/tags/$spare$ 204 foreign=404
+# An own tag with the activity of another account, and with its tag.
+write b POST /api/v1/tags 201 other=id -- {"name":"Synthetic other","color":"#aabbcc"}
+send b POST /api/v1/tags/$other$/assign-activities 204 owner=a foreign=404 -- {"activity_ids":["$act$"]}
+send b DELETE /api/v1/tags/$other$/activities 204 owner=a foreign=404 -- {"activity_ids":["$act$"]}
+send b GET /api/v1/tags/$other$/merge-preview?source_tag_id=$tag$ 404 owner=a foreign=404
+send guest GET /api/v1/tags 401
+write a PUT /api/v1/tag-zones/$tag$ 200 foreign=404 -- {"zone_type":"circle","center":[1.0,1.0],"radius_m":123}
+read a GET /api/v1/tag-zones/$tag$ 200 has=123 foreign=404
+
+# Rules that act on activities.
+write a POST /api/v1/automation-rules 201 foreign=400 rule=id -- {"name":"Synthetic rule","conditions":[{"field":"distance_m","op":"gt","value":1000}],"conditions_logic":"and","actions":[{"action":"add_tag","params":{"tag_id":"$tag$"}}],"trigger_event":"on_import"}
+read a GET /api/v1/automation-rules 200 has=$rule$
+read a GET /api/v1/automation-rules/$rule$ 200 has=$rule$ foreign=404
+write a POST /api/v1/best-effort-exclusions 204 foreign=404 -- {"activity_id":"$act$","category":"sup_longest_distance"}
+read a GET /api/v1/best-effort-exclusions 200 has=$act$

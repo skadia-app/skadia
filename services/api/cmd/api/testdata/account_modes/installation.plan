@@ -1,0 +1,88 @@
+# The administration, the shared map data and the routes of other services.
+read admin GET /api/v1/admin/users 200 has=$b$
+read admin GET /api/v1/admin/users/$a$/sessions 200 has="sessions":[{ foreign=403
+read admin GET /api/v1/admin/users/$a$/api-keys 200 has=$keyid$ foreign=403
+read admin GET /api/v1/admin/users/$a$/library-dir 200 has=$a$ foreign=403
+read admin GET /api/v1/admin/audit-log 200 has=$a$
+write admin PUT /api/v1/admin/settings 200 -- {"geodata.requests_enabled":"true"}
+read admin GET /api/v1/admin/settings 200 has=:"db"
+read admin GET /api/v1/admin/encryption 200 has=:"ENCRYPTION_KEY"
+read admin GET /api/v1/admin/email/templates 200 has=:"verify_email"
+read admin GET /api/v1/admin/email/templates/verify_email 200 has=:"verify_email"
+read admin GET /api/v1/admin/library-settings 200 has={title}
+read admin GET /api/v1/admin/llm-config 200 has=:"document_extract"
+read admin GET /api/v1/admin/llm-config/max-auto-confirm-level 200 has=:"auto_single"
+read admin GET /api/v1/admin/map-layers 200 has=:"osm"
+read admin GET /api/v1/admin/storage 200 has=$a$
+rows a jobs.sql
+read admin GET /api/v1/admin/system-status 200 has="failed_last_24h_count":"1"
+read admin GET /api/v1/admin/system-status/export 200 has="staging_bytes":"4242"
+# Only an administrator sees the jobs of the installation in the job list.
+read admin GET /api/v1/jobs/active 200 has=:"synthetic_system"
+read admin GET /api/v1/jobs/stream 200 has=:"synthetic_system"
+send a GET /api/v1/jobs/active 200 lacks=:"synthetic_system"
+
+# Tasks of the installation.
+send admin POST /api/v1/admin/streams/dedup/dry-run 202 dedup=job_id -- {}
+# It removes the counts of requests by API key that are older than an hour,
+# and those of the plan are not.
+task system maintenance.agent_rate_limits
+read admin GET /api/v1/admin/streams/dedup/latest 200 has=$dedup$
+read admin GET /api/v1/admin/streams/dedup/$dedup$ 200 has=$dedup$ foreign=403
+read admin GET /api/v1/admin/tasks 200 has=:"maintenance.agent_rate_limits"
+read admin GET /api/v1/admin/task-schedules 200 has=:"maintenance.agent_rate_limits"
+read admin GET /api/v1/admin/task-runs?include_hidden=true&task_key=maintenance.agent_rate_limits 200 has=:"maintenance.agent_rate_limits"
+read admin GET /api/v1/admin/task-db-jobs 200 has=:"policy_telemetry"
+read admin GET /api/v1/admin/task-workers 200 has="alive":true
+read admin GET /api/v1/admin/task-settings 200 has=:"UTC"
+
+# Map data that every account shares.
+rows a areas.sql
+read admin GET /api/v1/admin/dem-status 200 has=:"glo30"
+read admin GET /api/v1/admin/dem/status 200 has=:"glo30"
+read admin GET /api/v1/admin/osm-status 200 has={"summit":1}
+read admin GET /api/v1/admin/osm-regions/status 200 has=:"Synthetic
+read admin GET /api/v1/admin/osm-disk-usage 200 has=:"osm_pois"
+read admin GET /api/v1/admin/routing/vf-encoding-coverage 200 has="truncated":false
+read a GET /api/v1/summits/collection 200 has=:"Synthetic
+read a GET /api/v1/summits/by-name/activities?name=Synthetic%20summit 200 has=$act$
+read a GET /api/v1/summits/1/activities 200 has=$act$
+read a GET /api/v1/summits/tile-version 200 has=:"v5-1-
+read a GET /api/v1/search/pois?q=synthetic 200 has=:"Synthetic
+read a GET /api/v1/geo/search?q=synthetic 200 has=:"Synthetic
+read a GET /api/v1/enrichment/geocoding-gap 200 has=:1
+# The answer is stored for the next request.
+write a GET /api/v1/terra-incognita/coverage 200
+read a GET /api/v1/coverage/info 200 has=:""
+read a GET /api/v1/coverage/tiles/forest/10/515/509.png 200 has=image/png
+read a GET /api/v1/tiles/catalog 200 has=:"application/x-protobuf"
+read a GET /api/v1/tiles/synthetic/1/1/1 200 has=$a$
+
+# What everyone and the services of the installation may ask.
+read guest GET /api/v1/auth/config 200 has=:["google"]
+read a GET /api/v1/capabilities 200 has=:"full"
+read a GET /api/v1/ml/status 200 has="available":true
+read guest GET /api/v1/sports/taxonomy 200 has=:"trail"
+read guest GET /api/v1/system-layers/keys 200 has=:"summits"
+read guest GET /api/v1/auth/social/google 307 state=location?state has=synthetic-client
+# The sign-in creates an account, which the comparison at the end shows.
+read guest GET /api/v1/auth/social/google/callback?state=$state$&code=synthetic 307 has=/callback?code=
+read service GET /internal/ai-broker/roles 200 has=:"not_configured" guest=401
+read service GET /internal/coverage/query?lat=1.5&lon=1.5&layers=forest 200 has=:80 guest=401
+read guest GET /health 200 has=:"ok"
+read guest GET /healthz 200 has=:"ok"
+read guest GET /livez 200 has=:"ok"
+read guest GET /readyz 200 has=:"ready"
+read admin GET /metrics 200 has=go_info{
+
+# The areas of the map data, and the one that a asks for.
+write a POST /api/v1/geodata/requests 201 request=id -- {"kind":"catalog","region_id":"liechtenstein","features":["osm_data"]}
+read admin GET /api/v1/admin/geodata/areas 200 has=:"Synthetic
+read admin GET /api/v1/admin/geodata/catalog 200 has=:"liechtenstein"
+read admin GET /api/v1/admin/geodata/defaults 200 has=:"download"
+read admin GET /api/v1/admin/geodata/requests 200 has=$request$
+read admin GET /api/v1/admin/geodata/storage 200 has=:"coverage_tile"
+read admin GET /api/v1/admin/geodata/suggestions 200 has=:"australia"
+read a GET /api/v1/geodata/areas 200 has=:"Synthetic
+read a GET /api/v1/geodata/catalog 200 has=:"liechtenstein"
+read a GET /api/v1/geodata/requests 200 has=$request$

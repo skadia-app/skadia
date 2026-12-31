@@ -1,0 +1,76 @@
+# What an account sets for itself, its messages and its schedules.
+# What the sign-in to another service and a conversation leave behind.
+rows a settings.sql
+read a GET /api/v1/me 200 has=$a$
+read a GET /api/v1/auth/sessions 200 has="sessions":[{
+read a GET /api/v1/auth/api-keys 200 has=$keyid$
+write a PUT /api/v1/settings/enrichment 200 -- {"climb_min_elevation_m":23}
+read a GET /api/v1/settings/enrichment 200 has=:23
+write a PUT /api/v1/settings/file-schemas/media 200 -- {"schema":"{year}/synthetic_{title}"}
+read a GET /api/v1/settings/file-schemas 200 has=/synthetic_
+read a GET /api/v1/settings/file-schemas-context 200 has=:"local"
+write a PUT /api/v1/settings/heatmap 200 -- {"sampling_interval_m":33,"teleport_threshold_m":2100}
+read a GET /api/v1/settings/heatmap 200 has=:33
+write a PUT /api/v1/settings/import 200 -- {"conflict_strategy":"enrich_missing","gps_duplicate_threshold":73,"fusion_time_window_min":31}
+read a GET /api/v1/settings/import 200 has=:73
+read a GET /api/v1/settings/library-dir 200 has=$a$
+read a GET /api/v1/settings/limits 200 has=:50
+write a PUT /api/v1/settings/map-viewport 200 -- {"center":[1.1,1.2],"zoom":7,"viewMode":"tracks","baseStyle":"osm"}
+read a GET /api/v1/settings/map-viewport 200 has=1.2
+read a GET /api/v1/settings/ml/chat-profile-defaults 200 has=:"auto"
+write a PUT /api/v1/settings/ml/user/notify_gear 200 -- true
+read a GET /api/v1/settings/ml/user 200 has=:true
+write a PATCH /api/v1/settings/profile 200 -- {"height_cm":177}
+read a GET /api/v1/settings/profile 200 has=:177
+write a PATCH /api/v1/settings/sport-colors 200 -- {"colors":{"cycling":"#123456"}}
+read a GET /api/v1/settings/sport-colors 200 has=#123456
+write a PATCH /api/v1/settings/weather 200 -- {"reading_mode":"auto","mountain_threshold_m":512,"long_duration_s":14400,"display_fields":["temp_c"],"auto_tags":true}
+read a GET /api/v1/settings/weather 200 has=:512
+read a GET /api/v1/settings/shadow-fs 200 has=$a$
+# The folder of a new account is watched from the next minute on, or as soon
+# as it is switched on.
+send admin POST /api/v1/admin/users/$a$/hotfolder 200 foreign=403 -- {"enabled":true}
+read a GET /api/v1/settings/hotfolder 200 has="hotfolder_active":true
+write a PUT /api/v1/user/readiness-preferences 200 -- {"preferred_source":"skadia"}
+read a GET /api/v1/user/readiness-preferences 200 has=:"skadia"
+write a PUT /api/v1/training-zones 200 -- {"sport":2,"zone_type":"hr","zone_names":["one","two"],"zone_highs":[121,151],"threshold_heart_rate":161}
+read a GET /api/v1/training-zones 200 has=:161
+write a POST /api/v1/privacy-zones 201 zone=id -- {"name":"Synthetic zone","lat":1.04,"lng":1.02,"radius_m":200}
+read a GET /api/v1/privacy-zones 200 has=$zone$
+write a POST /api/v1/devices/register 200 -- {"token":"synthetic-device-token","platform":"android","device_name":"Synthetic phone"}
+read a GET /api/v1/devices 200 has=:"android"
+read a GET /api/v1/import/komoot/credentials 200 has=route@example.invalid
+write a POST /api/v1/map-layers/user/ 201 layer=id -- {"name":"Synthetic layer","role":"overlay","source_kind":"raster_tiles","url_template":"https://203.0.113.7/{z}/{x}/{y}.png"}
+read a GET /api/v1/map-layers/user/ 200 has=203.0.113.7
+write a POST /api/v1/map-layers/user/ 201 own=id -- {"name":"Synthetic tiles","role":"overlay","source_kind":"raster_tiles","url_template":"http://10.20.30.40/map/{z}/{x}/{y}","proxy_through_backend":true}
+read a GET /api/v1/map-layers/user/$own$/tiles/1/1/1 200 has=image/png foreign=404
+send admin POST /api/v1/admin/map-layers 201 shared=id -- {"key":"synthetic","name":"Synthetic tiles","role":"overlay","source_kind":"raster_tiles","url_template":"http://10.20.30.40/map/{z}/{x}/{y}","proxy_through_backend":true,"enabled":true}
+read a GET /api/v1/map-layers 200 has=:"synthetic"
+read a GET /api/v1/map-layers/$shared$/tiles/1/1/1 200 has=image/png foreign=same
+
+# The assistant and its messages.
+send admin PUT /api/v1/admin/llm-config/tool_agent 200 -- {"backend_type":"ollama","api_base":"http://203.0.113.7:11434","model_name":"synthetic-model","enabled":true,"api_key_state":"unchanged"}
+read a GET /api/v1/chat/sessions 200 has=$chat$
+read a GET /api/v1/chat/sessions/$chat$/messages 200 has="content":"Synthetic foreign=404
+read a GET /api/v1/notifications 200 has="title":"Synthetic
+read a GET /api/v1/notifications/unread-count 200 has=:1
+read a GET /api/v1/user/llm-config 200 has=:"synthetic-other"
+read a GET /api/v1/user/llm-config/options 200 has=:"synthetic-model"
+# These requests are counted for each account.
+send key GET /api/v1/chat/write-trust 403
+write a GET /api/v1/chat/write-trust 200 has=:"ask"
+send key GET /api/v1/agent/accesses/assistant 403
+send key GET /api/v1/agent/rights-catalog 403
+write a GET /api/v1/agent/rights-catalog 200 has=:"documents_text"
+write a GET /api/v1/agent/accesses/assistant 200 has=:"assistant"
+
+# The schedules of an account.
+write a POST /api/v1/task-schedules 201 schedule=id -- {"task_key":"activities.recompute","timing":{"kind":"calendar","frequency":"monthly","day":1,"time":"03:00"}}
+write a POST /api/v1/task-schedules/$schedule$/run-now 202 foreign=404
+read a GET /api/v1/activities/recompute-status 200 has=$schedule$
+write admin POST /api/v1/task-schedules 201 adminschedule=id -- {"task_key":"activities.recompute","timing":{"kind":"calendar","frequency":"monthly","day":1,"time":"03:00"}}
+write admin POST /api/v1/task-schedules/$adminschedule$/run-now 202 foreign=404
+read admin GET /api/v1/admin/activities/recompute-status 200 has=$adminschedule$
+read a GET /api/v1/tasks 200 has=:"activities.recompute"
+read a GET /api/v1/task-schedules 200 has=$schedule$
+read a GET /api/v1/task-runs 200 has=$schedule$

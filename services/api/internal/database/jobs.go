@@ -691,6 +691,16 @@ func backgroundJobOwners(userIDs []string, includeSystem bool) []string {
 	return userIDs
 }
 
+// jobListContext returns the context for reading the job lists of these
+// users. No account sees the jobs of the installation, so a list with them
+// is read as the queue; its query names the owners itself.
+func jobListContext(ctx context.Context, includeSystem bool) context.Context {
+	if includeSystem {
+		return dbaccount.System(ctx, dbaccount.Jobs)
+	}
+	return ctx
+}
+
 // ListActiveBackgroundJobs returns running jobs first, followed by recently
 // completed, failed or cancelled jobs for one user (a cancelled job stays
 // listed like a completed one, so clients watching the list see it end).
@@ -705,7 +715,7 @@ func backgroundJobOwners(userIDs []string, includeSystem bool) []string {
 // shutdown-cancelled and restart-interrupted
 // fusion_queue_compute rows are omitted from the 5-minute failure display.
 func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string, includeSystem bool, hiddenTaskKeys []string) ([]BackgroundJob, error) {
-	rows, err := db.Pool.Query(ctx, `
+	rows, err := db.Pool.Query(jobListContext(ctx, includeSystem), `
 		WITH ranked AS (
 			SELECT listed.*,
 			       ROW_NUMBER() OVER (

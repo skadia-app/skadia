@@ -1,11 +1,17 @@
 # Fields whose values differ between two runs of the same program, read by
 # the comparison of the account modes: "<table>.<field> <kind>", with
-# "answer" for the answers of the server and "*" for every table. A field
-# of a JSON value inside a column or an answer counts like the column.
+# "answer" for the answers of the server, the path of a route for its answers
+# alone and "*" for every table. A field of a JSON value inside a column or
+# an answer counts like the column.
 #   time    a time during the run
 #   later   a time during the run plus the duration that follows
 #   secret  a text that is not empty
 #   number  a number that is not negative
+#   set     a list without an order, "<path>.*" for every list of the answer
+#   pair    "<path>.*" or "<table>.*": fields that end in _a and _b, where
+#           chance decides which of the two sides is which
+#   any     what chance decides, even whether the field is there
+#   id      the id of an object, where chance decides which of several
 
 # When a row or an object was written.
 *.created_at time
@@ -13,28 +19,159 @@
 answer.created_at time
 answer.updated_at time
 automation_rules.last_evaluated_at time
-activity_enrichment_meta.computed_at time
-activity_value_check_cache.computed_at time
+*.computed_at time
 background_jobs.continues_since time
-background_jobs.started_at time
+*.started_at time
 background_jobs.finished_at time
 geo_offline_state.at time
+background_jobs.lease_item time
+background_jobs.used_at time
+task_schedules.last_run_at time
+answer.checked_at time
+answer.generated_at time
+answer.started_at time
+/api/v1/admin/geodata/defaults.recorded_at time
+/api/v1/admin/geodata/defaults.seen_at time
+answer.finished_at time
+/api/v1/admin/task-workers.heartbeat_at time
+/api/v1/task-schedules.last_run_at time
+/api/v1/downloads/gdpr/data-export/{jobID}/manifest.exported_at time
+*.last_used_at time
 users.fusion_invalidated_at time
+answer.last_used_at time
+answer.last_evaluated_at time
+/api/v1/gear/workshop.asOf time
+/api/v1/gear/workshop.now time
 users.last_login_at time
 answer.last_login_at time
 users.password_changed_at time
 workshop_takeover_checks.checked_at time
+route_course_profile_projection.generated_at time
+segment_versions.published_at time
+/api/v1/route-publications.published_at time
+target_collection_members.added_at time
+answer.added_at time
+object_access_grants.revoked_at time
+/api/v1/access-scopes.revoked_at time
+segment_leaderboard_equivalence_group_versions.joined_at time
+*.retired_at time
+*.superseded_at time
+*.claimed_at time
+segment_recalculation_run_activities.processed_at time
+segment_recalculation_runs.completed_at time
+/api/v1/segments/{id}/versions/revisions/{revision_id}.retired_at time
+# A part that changes its place without a stated day does so now.
+gear_component_swap_events.swap_date time
+component_assignments.installed_at time
+/api/v1/gear/components/{id}/history.installed_at time
 # The settings that hold a time as their text; every other value is compared.
 server_settings.value time
 
 # Deadlines counted from the time of writing.
 refresh_tokens.expires_at later 168h
+auth_codes.expires_at later 30s
+/api/v1/auth/sessions.expires_at later 168h
+/api/v1/admin/users/{id}/sessions.expires_at later 168h
+background_jobs.expires_at later 1m,24h
+/api/v1/auth/data-export/{jobID}/download-session.expires_at later 1m
+gdpr_artifact_reservations.expires_at later 24h
+/api/v1/auth/data-export/latest.expires_at later 24h
+/api/v1/auth/data-export/{jobID}.expires_at later 24h
+/api/v1/auth/data-import/multipart.expires_at later 24h
+/api/v1/auth/data-import/{jobID}.expires_at later 24h
 
 # Random secrets and what is derived from them.
 answer.token secret
 object_access_grants.link_token_hash secret
 refresh_tokens.token_hash secret
+auth_codes.code_hash secret
 users.password_hash secret
+
+# The start of an API key, which the owner recognises it by.
+answer.key_prefix secret
+auth_audit_log.key_prefix secret
+user_api_keys.key_prefix secret
+user_api_keys.key_hash secret
+
+# What the server sorts by random ids, and the sums of data with such ids.
+activity_value_check_cache.input_hash secret
+background_jobs.cursor_activity_id id
+route_publication_events.operation_input_hash secret
+route_course_publications.operation_input_hash secret
+target_revision_snapshots.snapshot_hash secret
+segment_efforts.eligibility_source_hash secret
+segment_recalculation_runs.operation_key_hash secret
+segment_recalculation_runs.idempotency_key secret
+segment_version_revisions.before_snapshot_sha256 secret
+segment_version_revisions.after_snapshot_sha256 secret
+segment_version_revisions.equivalence_groups set
+/api/v1/segments/{id}/versions/revisions/{revision_id}.equivalence_groups set
+/api/v1/segments/{id}/versions/revisions/{revision_id}.before_snapshot_sha256 secret
+/api/v1/segments/{id}/versions/revisions/{revision_id}.after_snapshot_sha256 secret
+/api/v1/segments/{id}.state secret
+/api/v1/segments/{id}/versions.state secret
+/api/v1/segments/{id}/course.state secret
+/api/v1/access-scopes.grants set
+fusion_candidates.* pair
+fusion_pair_checks.* pair
+fusion_pair_checks.fingerprint secret
+gear_distinct_pairs.* pair
+/api/v1/fusion-queue.* pair
+/api/v1/fusion-queue/cases.* pair
+/api/v1/fusion-queue/cases.key secret
+/api/v1/fusion-queue/cases.sides set
+/api/v1/recording-groups.* set
+/api/v1/recording-groups/overview.* set
+/api/v1/recording-groups/{id}.* set
+/api/v1/gear/duplicate-candidates.* set
+/api/v1/gear/distinct-pairs.gear_ids set
+/api/v1/gear/workshop.* set
+
+# A task that runs at the start of the server begins at a random moment of
+# the first two minutes.
+/api/v1/admin/task-schedules.next_run_at any
+/api/v1/admin/task-schedules.last_run_at any
+/api/v1/admin/task-schedules.last_job_id any
+/api/v1/admin/task-schedules.last_status any
+/api/v1/admin/task-schedules.running_job_id any
+# The version of the summits follows from the time of their last change.
+/api/v1/summits/tile-version.version secret
+# The version of the tiles depends on the signing key of the server.
+/api/v1/map-layers.tile_version secret
+/api/v1/admin/map-layers.tile_version secret
+/api/v1/map-layers/user/.tile_version secret
+# The address of the sign-in holds a random state, the metrics are counters.
+/api/v1/auth/social/{provider}.* secret
+/api/v1/auth/social/{provider}/callback.* secret
+/metrics.* secret
+# The accounts in the order of their random ids.
+/api/v1/admin/storage.users set
+
+# What the machine has, and how long the server runs.
+/api/v1/admin/dem/status.disk_free_bytes number
+/api/v1/admin/geodata/storage.free_bytes number
+/api/v1/admin/system-status.uptime_seconds number
+/api/v1/admin/system-status/export.uptime_seconds number
 
 # How long the work took.
 import_log.duration_ms number
+/api/v1/imports.duration_ms number
+/api/v1/ml/status.latency_ms number
+
+# An archive holds times and random ids, compressed.
+background_jobs.sha256 secret
+background_jobs.size_bytes number
+background_jobs.total_size_bytes number
+background_jobs.secret_hash secret
+gdpr_artifact_reservations.reserved_bytes number
+/api/v1/downloads/gdpr/data-export/{jobID}/manifest.sha256 secret
+/api/v1/downloads/gdpr/data-export/{jobID}/manifest.size_bytes number
+/api/v1/downloads/gdpr/data-export/{jobID}/parts/{partName}.* secret
+gdpr_artifact_reservations.committed_bytes number
+/api/v1/auth/data-export/latest.sha256 secret
+/api/v1/auth/data-export/latest.size_bytes number
+/api/v1/auth/data-export/{jobID}.sha256 secret
+/api/v1/auth/data-export/{jobID}.size_bytes number
+/api/v1/auth/data-export/{jobID}/download-session.sha256 secret
+/api/v1/auth/data-export/{jobID}/download-session.size_bytes number
+

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"maps"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -12,4 +14,6 @@ import (
 // need the instance to themselves.
 var installation = testdb.NewPrepared(migrate.Run)
 
-func TestMain(m *testing.M) { os.Exit(installation.Run(m)) }
+func TestMain(m *testing.M) {
+	os.Exit(installation.Run(m, slices.Collect(maps.Values(modeDatabases))...))
+}

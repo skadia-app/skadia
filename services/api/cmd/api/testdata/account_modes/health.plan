@@ -1,0 +1,54 @@
+# Health data, analyses and workouts.
+# The analyses show a window that ends today, so the ride lies in it.
+write a POST /api/v1/activities/upload 201 ride=activity.id -- @gpx $from$T08:00
+rows a health.sql
+read a GET /api/v1/health/blood-pressure 200 has=121
+read a GET /api/v1/health/daily-summary 200 has=9001
+read a GET /api/v1/health/fitness-age 200 has=33.5
+read a GET /api/v1/health/hrv 200 has=47.5
+read a GET /api/v1/health/monitoring?from=$from$T00:00:00Z&to=$day$T00:00:00Z 200 has="heart_rate":63
+read a GET /api/v1/health/monitoring/daily?from=$from$&to=$day$ 200 has="heart_rate":63
+read a GET /api/v1/health/overview 200 has=9001
+read a GET /api/v1/health/readiness 200 has=66
+read a GET /api/v1/health/sleep 200 has=72
+read a GET /api/v1/health/spo2 200 has=97
+read a GET /api/v1/health/stress 200 has=29
+read a GET /api/v1/health/training-load 200 has=51.5
+read a GET /api/v1/health/weight 200 has=70707
+read a GET /api/v1/workouts 200 has=$workout$
+read a GET /api/v1/workouts/$workout$ 200 has=:"Synthetic foreign=404
+read a GET /api/v1/stats/pmc?from=$from$&to=$day$ 200 has=51.5
+read a GET /api/v1/stats/power-curve 200 has=180
+read a GET /api/v1/running-form/baseline 200 has="activity_count":1
+read a GET /api/v1/running-form/trend 200 has=$ride$
+read a GET /api/v1/analytics/activity-glucose 200 has=$ride$
+read a GET /api/v1/analytics/anomalies-v2 200 has=anomalies_v2
+read a GET /api/v1/analytics/changepoints?metric=resting_hr 200 has=:17
+read a GET /api/v1/analytics/correlations-v2 200 has=correlations_v2
+read a GET /api/v1/analytics/distributions 200 has="percentage":50
+read a GET /api/v1/analytics/eddington 200 has="number":2
+read a GET /api/v1/analytics/features?activity_id=$ride$ 200 has="synthetic_feature":1.5 foreign=404
+read a GET /api/v1/analytics/health-metrics 200 has="current":51
+read a GET /api/v1/analytics/hrv 200 has="day_rmssd":54
+read a GET /api/v1/analytics/hrv-extended?activity_id=$ride$ 200 has=42.5 foreign=404
+read a GET /api/v1/analytics/hrv/correlation 200 has="rmssd":45.5
+read a GET /api/v1/analytics/hrv/dfa-alpha1?activity_id=$ride$ 200 has="count":600 foreign=404
+read a GET /api/v1/analytics/insights/clusters 200 has=clusters"}
+read a GET /api/v1/analytics/insights/correlations 200 has=correlations"}
+read a GET /api/v1/analytics/insights/projection 200 has="current":41.5
+read a GET /api/v1/analytics/insights/warnings 200 has=77.5
+read a GET /api/v1/analytics/lifetime-stats 200 has="active_days":2
+read a GET /api/v1/analytics/personal-records 200 has=$act$
+read a GET /api/v1/analytics/pmc 200 has=:"danger"
+read a GET /api/v1/analytics/readiness 200 has=readiness"}
+read a GET /api/v1/analytics/similar-routes?activity_id=$ride$ 200 has=$act$ foreign=200 admin=200
+read a GET /api/v1/analytics/sleep 200 has=72
+read a GET /api/v1/analytics/streaks 200 has="max_streak":1
+read a GET /api/v1/analytics/training-volume 200 has=59
+read a GET /api/v1/analytics/weight 200 has=70.707
+read a GET /api/v1/analytics/year-progression 200 has="years":[{
+read a GET /api/v1/analytics/year-progression-rolling 200 has="years":[{
+read a GET /api/v1/analytics/yearly-overview 200 has="count":1
+read a GET /api/v1/analytics/zone-distribution 200 has="zone_1":240
+read a GET /api/v1/personal-records 200 has=$ride$
+read a GET /api/v1/personal-records/history?category=sup_longest_distance&sport_group=cycling 200 has=$ride$

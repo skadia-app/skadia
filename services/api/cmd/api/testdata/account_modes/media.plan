@@ -1,0 +1,52 @@
+# Photos, files, imports from elsewhere and the copy of an account.
+write a POST /api/v1/activities/$act$/photos 201 photo=id foreign=404 -- @png photo
+write a PATCH /api/v1/activities/$act$/photos/$photo$ 200 foreign=404 -- {"lat":1.01,"lng":1.005}
+write a POST /api/v1/custom-maps 201 map=id -- {"name":"Synthetic map"}
+rows a media.sql
+read a GET /api/v1/activities/$act$/photos 200 has=$photo$ foreign=404
+read a GET /api/v1/photos 200 has=$photo$
+read a GET /api/v1/photos/search?q=synthetic 200 has=$photo$
+read a GET /api/v1/map/photos?bbox=0,0,2,2 200 has=$photo$
+read a GET /api/v1/photos/$photo$/thumb 200 has=image/ foreign=404
+read a GET /api/v1/photos/$photo$/preview 200 has=image/ foreign=404
+read a GET /api/v1/photos/$photo$/full 200 has=image/png foreign=404
+write a POST /api/v1/tags/$tag$/cover-image 200 cover=cover_file_id foreign=404 -- @png image
+read a GET /api/v1/tags/$tag$/cover 200 has=image/ foreign=404
+read a GET /api/v1/files/$cover$ 200 has=image/ foreign=404
+read a GET /api/v1/media/skadia-media/$a$/media/unknown/unknown/unknown_unknown.png 200 has=image/png foreign=403
+write a POST /api/v1/custom-maps/$map$/markers/$marker$/image 200 foreign=404 -- @png file
+read a GET /api/v1/custom-maps 200 has=$map$
+read a GET /api/v1/custom-maps/$map$/markers 200 has=$marker$ foreign=200
+read a GET /api/v1/custom-maps/$map$/markers/$marker$/image 200 has=image/ foreign=404
+# An own map with the marker of another account.
+write b POST /api/v1/custom-maps 201 other=id -- {"name":"Synthetic other"}
+send b GET /api/v1/custom-maps/$other$/markers/$marker$/image 404 owner=a foreign=404
+
+# Imports.
+write a POST /api/v1/upload/media 200 -- @png files
+rows a imports.sql
+read a GET /api/v1/import-queue 200 queued=0.id has=synthetic.png
+read a GET /api/v1/import-queue/count 200 has=:1
+read a GET /api/v1/import-queue/ignored-photos 200 has=:1
+read a GET /api/v1/import-queue/$queued$/thumb 200 has=image/ foreign=404
+read a GET /api/v1/import-queue/$queued$/preview 200 has=image/ foreign=404
+read a GET /api/v1/import/garmin/jobs/$garmin$ 200 has=$garmin$ foreign=404
+read a GET /api/v1/import/strava/jobs/$strava$ 200 has=$strava$ foreign=404
+read a GET /api/v1/import/komoot/jobs/$komoot$ 200 has=$komoot$ foreign=404
+read a GET /api/v1/imports 200 has=synthetic-import.fit
+read a GET /api/v1/jobs/active 200 has="pending_enrichments":1
+read a GET /api/v1/jobs/stream 200 has="pending_enrichments":1
+
+# The copy that an account takes along, and the import of one.
+write a POST /api/v1/auth/data-export 202 export=job_id -- {}
+job a gdpr_export changes=background_jobs
+read a GET /api/v1/auth/data-export/latest 200 has=$export$
+read a GET /api/v1/auth/data-export/$export$ 200 has=$export$ foreign=404
+write a POST /api/v1/auth/data-export/$export$/download-session 200 session=url?session_id copy=objects.1.name foreign=404 -- {"all":true}
+# The server notes every download.
+write a GET /api/v1/auth/data-export/$legacy$/download 200 has=application/zip foreign=404
+# The address works once.
+write a GET /api/v1/downloads/gdpr/data-export/$export$/manifest?session_id=$session$ 200 has=$copy$ foreign=401
+write a GET /api/v1/downloads/gdpr/data-export/$export$/parts/$copy$?session_id=$session$ 200 has=application/zip foreign=401
+write a POST /api/v1/auth/data-import/multipart 202 import=job_id -- {"format_version":1,"multipart":true,"parts":[{"name":"metadata.zip","role":"metadata","sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","size_bytes":0}]}
+read a GET /api/v1/auth/data-import/$import$ 200 has=$import$ foreign=404

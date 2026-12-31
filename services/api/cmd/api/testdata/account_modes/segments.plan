@@ -1,0 +1,29 @@
+# Segments, their versions and the efforts on them.
+write b POST /api/v1/activities/upload 201 other=activity.id -- @gpx 2026-11-05T09:00
+write a PATCH /api/v1/activities/$act$ 200 foreign=404 -- {"visibility":"public"}
+write b PATCH /api/v1/activities/$other$ 200 foreign=404 -- {"visibility":"public"}
+write a POST /api/v1/segments 201 segment=id -- {"name":"Synthetic segment","sport_group":"bike","visibility":"private","elevation_kind":"uphill","geojson_track":"{\"type\":\"LineString\",\"coordinates\":[[1.000500,1.001000],[1.002000,1.004000],[1.005000,1.010000]]}"}
+write a POST /api/v1/segments/$segment$/favorite 200 foreign=404
+read a GET /api/v1/segments 200 has=$segment$
+read a GET /api/v1/segments/$segment$ 200 state=state has=$segment$ foreign=404 admin=same
+read a GET /api/v1/segments/$segment$/course-activities 200 has=$act$ foreign=404 admin=403
+read a GET /api/v1/segments/$segment$/export 200 has=<gpx foreign=404 admin=same
+read a GET /api/v1/segments/$segment$/favorite 200 has=:true foreign=404 admin=200
+read a GET /api/v1/segments/$segment$/performances 200 has=$act$ foreign=404 admin=200
+read a GET /api/v1/segment-prs 200 has=$segment$
+read a GET /api/v1/activities/$act$/segments 200 has=$segment$ foreign=404
+
+# A new course makes a revision.
+write a PUT /api/v1/segments/$segment$/course 200 foreign=404 -- {"state":"$state$","version_change":{"kind":"correction"},"geojson_track":"{\"type\":\"LineString\",\"coordinates\":[[1.000500,1.001000],[1.002000,1.004000],[1.004000,1.008000]]}"}
+read a GET /api/v1/segments/$segment$/versions 200 has="is_current":true foreign=404 admin=same
+read a GET /api/v1/segments/$segment$/versions/revisions 200 revision=revisions.0.id has=:"course_correction" foreign=403/404 admin=same
+read a GET /api/v1/segments/$segment$/versions/revisions/$revision$ 200 has=$revision$ foreign=403/404 admin=same
+# An own segment with the revision of another account.
+write b POST /api/v1/segments 201 foreignsegment=id -- {"name":"Synthetic other","sport_group":"bike","visibility":"private","elevation_kind":"uphill","geojson_track":"{\"type\":\"LineString\",\"coordinates\":[[1.000500,1.001000],[1.002000,1.004000],[1.005000,1.010000]]}"}
+send b GET /api/v1/segments/$foreignsegment$/versions/revisions/$revision$ 404 owner=a foreign=403/404
+
+# A public segment shows the public rides of every account, and only those.
+write a POST /api/v1/segments/$segment$/publish 202 foreign=404 -- {}
+read a GET /api/v1/segments/$segment$/leaderboard 200 has=$b$ foreign=same
+read a GET /api/v1/segment-prs/global-top 200 has=$segment$
+read a GET /api/v1/activities/$act$/segments/comparison 200 has="participant_count":2 foreign=404

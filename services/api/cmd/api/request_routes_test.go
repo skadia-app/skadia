@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -60,6 +61,7 @@ var adminPurposeRoutes = []struct {
 		"DELETE /llm-config/{role}/model-evals", "GET /llm-config/models", "POST /llm-config/models", "POST /llm-config/test",
 		"GET /llm-config/max-auto-confirm-level", "PUT /llm-config/max-auto-confirm-level",
 	}},
+	{"The storage overview counts the files of all accounts.", []string{"GET /storage"}},
 	{"The map areas, their files and the area requests of all users belong to the instance; an account reads the areas and its own requests only.", []string{
 		"GET /geodata/catalog", "GET /geodata/areas", "POST /geodata/areas", "PATCH /geodata/areas/{id}", "DELETE /geodata/areas/{id}",
 		"POST /geodata/areas/{id}/{action}", "POST /geodata/areas/{id}/planned-changes", "DELETE /geodata/planned-changes/{id}",
@@ -85,7 +87,7 @@ func TestRequestRoutes(t *testing.T) {
 	st := settings.NewStoreForTest(map[string]string{"auth.api_keys_enabled": "true", "app.url": "https://example.invalid", "smtp.host": "smtp.invalid", "smtp.from": "test@example.invalid", "smtp.port": "587", "smtp.tls": "starttls"})
 	rl := middleware.NewRateLimiter(ctx)
 	a := auth.NewHandler(db, cfg, st, auth.NewMailerWithDB(db, st, secretstoretest.Ring(1)), rl, ctx)
-	r := buildRouter(cfg, db, st, rl, a, &handler.Handler{DB: db, Settings: st}, analyticshandler.NewHandler(nil, nil), ctx)
+	r := buildRouter(cfg, db, st, rl, a, &handler.Handler{DB: db, Settings: st, Config: &handler.HandlerConfig{StorageBackend: "local"}}, analyticshandler.NewHandler(nil, nil), ctx)
 	id := uuid.NewString()
 	token, err := auth.GenerateToken()
 	if err != nil {
@@ -220,6 +222,27 @@ func TestRequestRoutes(t *testing.T) {
 	signed, err := auth.IssueJWT(member, false, false, false, cfg.JWTSecretBytes)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The storage overview is about every account, not only the caller's own.
+	if _, err := fixture.Exec(ctx, `INSERT INTO user_files (user_id,file_type,storage_backend,storage_path,content_type,file_name,size_bytes) VALUES ($1,'media','local',$2,'image/png','synthetic.png',7)`, member, member+"/synthetic.png"); err != nil {
+		t.Fatal(err)
+	}
+	overview := call("GET", "admin/storage", jwt, "", nil, 200)
+	var storage struct {
+		Users []struct {
+			UserID    string `json:"user_id"`
+			FileCount int    `json:"file_count"`
+		} `json:"users"`
+	}
+	if err := json.NewDecoder(overview.Body).Decode(&storage); err != nil {
+		t.Fatal(err)
+	}
+	counted := map[string]int{}
+	for _, u := range storage.Users {
+		counted[u.UserID] = u.FileCount
+	}
+	if own, ok := counted[id]; !ok || own != 0 || counted[member] != 1 {
+		t.Errorf("storage overview: %d files of the caller (listed: %t), %d of another account, want 0 and 1", own, ok, counted[member])
 	}
 	byEmail := `{"email":"` + email + `"}`
 	for i, c := range []struct{ path, bearer, body, kind string }{
