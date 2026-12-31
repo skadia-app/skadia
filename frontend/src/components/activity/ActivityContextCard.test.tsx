@@ -165,4 +165,13 @@ describe('ActivityContextCard', () => {
 
     expect(screen.getByText('Bayern, Deutschland')).toBeInTheDocument()
   })
+
+  it('marks a best effort that is probably a measurement error', () => {
+    render(
+      <ActivityContextCard activity={activity()} bestEfforts={[{ ...bestEffort, suspicious: true }]} nearMisses={[]} />,
+      { wrapper },
+    )
+
+    expect(screen.getByText('Verdächtig')).toBeInTheDocument()
+  })
 })

@@ -106,6 +106,8 @@ func TestSuspiciousEffortsRankBehindAllOthers(t *testing.T) {
 		}
 		if at := slices.IndexFunc(history, func(e PRHistoryEntry) bool { return e.ActivityID == id }); history[at].Rank != i+1 {
 			t.Errorf("history rank of record %d = %d", i+1, history[at].Rank)
+		} else if history[at].Suspicious != (i >= 2) {
+			t.Errorf("record %d in the history: suspicious = %t", i+1, history[at].Suspicious)
 		}
 	}
 	if got := detail(best); got.Ranked[0].Rank != 1 || len(got.NearMisses) != 0 {

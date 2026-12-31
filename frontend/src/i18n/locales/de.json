@@ -3403,7 +3403,7 @@
       "record": "Rekord"
     },
     "suspicious": "Verdächtig",
-    "suspiciousSensorValueTitle": "Möglicherweise fehlerhafter Sensor-Wert (Stuck Value)"
+    "suspiciousSensorValueTitle": "Wahrscheinlich ein Messfehler. Zählt erst nach allen anderen Leistungen."
   },
   "activityStats": {
     "distance": "Distanz",

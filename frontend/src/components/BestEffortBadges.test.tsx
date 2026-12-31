@@ -1,7 +1,9 @@
 import '@testing-library/jest-dom/vitest'
 import { render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { i18n } from '@/i18n/i18n'
+import { ToastProvider } from '@/lib/toast'
 import { BestEffortBadges } from './BestEffortBadges'
 
 vi.mock('@/providers/UserProvider', () => ({
@@ -47,5 +49,31 @@ describe('BestEffortBadges unit formatting', () => {
     )
 
     expect(screen.getByText(new RegExp(`^${expected} `))).toBeInTheDocument()
+  })
+
+  it('marks a best effort that is probably a measurement error', () => {
+    const effort = {
+      activity_id: 'activity-1',
+      sport_group: 'cycling',
+      achieved_at: '2025-06-01T08:00:00Z',
+      rank: 1,
+      elapsed_time_s: 600,
+    }
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ToastProvider>
+          <BestEffortBadges
+            activityId="activity-1"
+            bestEfforts={[
+              { ...effort, id: 'effort-1', category: 'dist_5km' },
+              { ...effort, id: 'effort-2', category: 'dist_10km', suspicious: true },
+            ]}
+            nearMisses={[]}
+          />
+        </ToastProvider>
+      </QueryClientProvider>,
+    )
+
+    expect(screen.getAllByText('Suspicious')).toHaveLength(1)
   })
 })

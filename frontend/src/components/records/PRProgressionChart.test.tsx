@@ -2,6 +2,7 @@ import { render } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { PRProgressionChart } from './PRProgressionChart'
 import type { PRHistoryEntry } from '@/api/bestEfforts'
+import { i18n } from '@/i18n/i18n'
 import { expectMarkupNameAsText, MARKUP_NAME } from '@/test/markupText'
 
 const state = vi.hoisted(() => ({
@@ -64,6 +65,35 @@ describe('PRProgressionChart formatting', () => {
     expect(tooltip).toContain(expectedTooltipDate)
     expect(tooltip).toContain(`<b>${expectedWatts} W</b>`)
     expect(tick).toBe(expectedTickDate)
+  })
+})
+
+describe('PRProgressionChart with a probable measurement error', () => {
+  it('names it and gives it no medal', () => {
+    const entry: PRHistoryEntry = {
+      activity_id: 'activity-1',
+      achieved_at: '2026-05-01T12:00:00Z',
+      value_numeric: 1900,
+      rank: 1,
+    }
+    const point = (suspicious: boolean) => {
+      state.queryData = [{ ...entry, suspicious }]
+      render(<PRProgressionChart category="power_5min" sportGroup="cycling" isExpanded language="en" />)
+      const data = [new Date(entry.achieved_at).getTime(), 1900, state.queryData[0]]
+      const series = state.option.series[0]
+      return {
+        color: series.itemStyle.color({ data }),
+        size: series.symbolSize(data),
+        tooltip: state.option.tooltip.formatter({ data }),
+      }
+    }
+
+    const plausible = point(false)
+    const suspicious = point(true)
+    expect(suspicious.color).not.toBe(plausible.color)
+    expect(suspicious.size).toBeLessThan(plausible.size)
+    expect(suspicious.tooltip).toContain(i18n.t('records.suspicious'))
+    expect(plausible.tooltip).not.toContain(i18n.t('records.suspicious'))
   })
 })
 

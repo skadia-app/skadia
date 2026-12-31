@@ -12,6 +12,7 @@ import { sportDetailLabel } from '@/lib/sportTaxonomy'
 import { categoryLabel, formatBestEffortValue } from '@/lib/bestEffortLabels'
 import TagsBadges from '@/components/activity/TagsBadges'
 import ActivityGearSection from '@/components/activity/ActivityGearSection'
+import { SuspiciousBadge } from '@/components/records/SuspiciousBadge'
 import WeatherBadge from '@/components/WeatherBadge'
 import { SunInfo } from '@/components/activity/SunInfo'
 import { isSupportedLanguage, localeForLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
@@ -286,6 +287,7 @@ export default function ActivityContextCard({
                   <div className="min-w-0">
                     <div className="font-semibold text-neutral-900 dark:text-neutral-100">
                       {bestEffortLabel(bestEfforts[0].category, t, language)}
+                      {bestEfforts[0].suspicious && <SuspiciousBadge className="ml-2" />}
                     </div>
                     <div className="text-xs text-neutral-500 dark:text-neutral-400">
                       {[

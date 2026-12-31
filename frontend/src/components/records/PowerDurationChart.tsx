@@ -6,6 +6,7 @@ import { GridComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { useECharts } from '@/hooks/useECharts'
 import type { BestEffortRanked } from '@/api/bestEfforts'
+import { pickBestPerCategory } from '@/lib/bestEffortRanking'
 import { POWER_DURATIONS, categoryLabel } from '@/lib/bestEffortLabels'
 import type { SupportedLanguage } from '@/i18n/languages'
 import { localeForLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
@@ -36,7 +37,6 @@ interface PowerDurationChartProps {
 export function PowerDurationChart({ records, series, height = 220, language }: PowerDurationChartProps) {
   const { t } = useTranslation()
   const locale = localeForLanguage(language ?? FALLBACK_LANGUAGE)
-  const rank1 = useMemo(() => records.filter(r => r.rank === 1), [records])
   const durationLabels = useMemo(
     () =>
       POWER_DURATIONS.map(category =>
@@ -48,16 +48,12 @@ export function PowerDurationChart({ records, series, height = 220, language }: 
   const chartSeries = useMemo(() => {
     return series
       .map(s => {
-        const data = POWER_DURATIONS.map(cat => {
-          const matching = rank1
-            .filter(r => r.category === cat && s.sportGroups.includes(r.sport_group))
-            .sort((a, b) => (b.value_numeric ?? 0) - (a.value_numeric ?? 0))
-          return matching[0]?.value_numeric ?? null
-        })
+        const best = pickBestPerCategory(records.filter(r => s.sportGroups.includes(r.sport_group)))
+        const data = POWER_DURATIONS.map(cat => best.find(r => r.category === cat)?.value_numeric ?? null)
         return { ...s, data }
       })
       .filter(s => s.data.some(v => v !== null))
-  }, [rank1, series])
+  }, [records, series])
 
   const containerRef = useECharts(
     theme => ({

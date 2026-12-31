@@ -935,6 +935,7 @@ type PRHistoryEntry struct {
 	ElapsedTimeS *float64  `json:"elapsed_time_s,omitempty"`
 	ValueNumeric *float64  `json:"value_numeric,omitempty"`
 	Rank         int       `json:"rank"`
+	Suspicious   bool      `json:"suspicious"`
 }
 
 // GetPRHistory returns up to 200 best effort rows for the given
@@ -966,7 +967,8 @@ func getPRHistory(ctx context.Context, q dbQueryer, userID string, category, spo
 		        RANK() OVER (
 		            ORDER BY
 		                `+bestEffortPerformanceOrderSQL+`
-		        ) AS rank
+		        ) AS rank,
+		        be.suspicious
 		 FROM public.best_efforts be
 		 JOIN public.activities a ON a.id = be.activity_id
 		 WHERE be.user_id    = $1
@@ -991,6 +993,7 @@ func getPRHistory(ctx context.Context, q dbQueryer, userID string, category, spo
 			&e.ElapsedTimeS,
 			&e.ValueNumeric,
 			&e.Rank,
+			&e.Suspicious,
 		); err != nil {
 			return nil, fmt.Errorf("scan pr history entry: %w", err)
 		}

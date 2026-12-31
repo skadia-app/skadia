@@ -5,6 +5,7 @@ import { useClickOutside } from '@/hooks/useClickOutside'
 import { addExclusion } from '@/api/bestEfforts'
 import { invalidateAfterRecordExclusion } from '@/lib/countingInvalidation'
 import { useToast } from '@/lib/toast'
+import { SuspiciousBadge } from '@/components/records/SuspiciousBadge'
 import { categoryLabel, formatBestEffortDifference, formatBestEffortValue } from '@/lib/bestEffortLabels'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import type { BestEffortRanked, NearMiss } from '@/api/bestEfforts'
@@ -146,6 +147,7 @@ function EffortBadge({ effort, activityId }: EffortBadgeProps) {
         <span className="opacity-75">{effortRankLabel}</span>
         <span className="font-mono opacity-60">{effortValueLabel}</span>
       </button>
+      {effort.suspicious && <SuspiciousBadge />}
       <PercentileBadge percentile={effort.percentile} category={effort.category} />
 
       {open && (

@@ -51,4 +51,18 @@ describe('PowerDurationChart formatting', () => {
     expect(state.option.yAxis.name).toBe('W')
     expect(state.option.tooltip.valueFormatter(1234.6)).toBe(`${expectedWatts} W`)
   })
+
+  it('prefers a plausible value over a higher probable measurement error', () => {
+    render(
+      <PowerDurationChart
+        records={[
+          { ...record, id: 'faulty', sport_group: 'cycling_virtual', value_numeric: 1900, suspicious: true },
+          { ...record, value_numeric: 280, suspicious: false },
+        ]}
+        series={[{ name: 'Bike', color: '#f97316', sportGroups: ['cycling', 'cycling_virtual'] }]}
+      />,
+    )
+
+    expect(state.option.series[0].data.filter((v: number | null) => v !== null)).toEqual([280])
+  })
 })
