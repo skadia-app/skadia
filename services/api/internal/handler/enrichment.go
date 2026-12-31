@@ -228,6 +228,13 @@ func (h *Handler) backfillActivity(ctx context.Context, userID, id string, allRu
 	if info.ImportPending {
 		return activityedit.ErrImportPending
 	}
+	mapData, err := h.hasMapData(ctx)
+	if err != nil {
+		return err
+	}
+	if err := h.discardOutdatedMapResults(ctx, userID, id, !mapData); err != nil {
+		return err
+	}
 	var data model.ActivityData
 	if err := h.DB.Pool.QueryRow(ctx, `
         SELECT has_gps, is_virtual, sport_type, started_at, COALESCE(ended_at, started_at),
@@ -249,12 +256,16 @@ func (h *Handler) backfillActivity(ctx context.Context, userID, id string, allRu
 	var stream enrichment.StreamEnrichmentSettings
 	if settingsErr == nil {
 		stream = enrichment.StreamSettingsFromModel(settings)
+		stream.EnableStopDetection = stream.EnableStopDetection && mapData
 	}
 	runStream := !info.TotalsUnavailable && settingsErr == nil
 	var pending []string
 	switch {
 	case data.HasGPS:
-		pending = []string{"light", "geo", "weather", "summits", "borders", "surfaces", "ascents", "intervals", "stops", "lift"}
+		pending = []string{"light", "geo", "weather", "ascents", "intervals", "lift"}
+		if mapData {
+			pending = append(pending, "summits", "borders", "surfaces", "stops")
+		}
 	case !parent:
 		// What does not run here must not block a source for good.
 		pending = []string{"summits", "borders", "surfaces", "stops"}
@@ -290,7 +301,7 @@ func (h *Handler) backfillActivity(ctx context.Context, userID, id string, allRu
 		stream.FailOnModuleError = true
 		stream.Bulk = true
 		stream.Segments = segments
-		stream.ForceDisableOSMSnap = h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
+		stream.ForceDisableOSMSnap = !mapData
 		failures = errors.Join(failures, enrichment.RunStreamEnrichment(ctx, h.DB, userID, id, stream))
 	} else {
 		if !info.TotalsUnavailable {
@@ -300,7 +311,7 @@ func (h *Handler) backfillActivity(ctx context.Context, userID, id string, allRu
 		_, err := enrichment.SettleWithoutPositions(ctx, h.DB, userID, id, "stops", "laps", "segments")
 		failures = errors.Join(failures, err)
 	}
-	failures = errors.Join(failures, enrichment.RunImportGeo(ctx, h.DB, userID, id, data.SportType, data.IsVirtual, h.TrackSources()))
+	failures = errors.Join(failures, h.refreshPlaces(ctx, userID, id, data.SportType, data.IsVirtual, mapData))
 	if data.HasGPS {
 		publish("weather", enrichment.RefreshImportWeather(ctx, h.DB, userID, id, &data, h.Stage1Deps))
 	}

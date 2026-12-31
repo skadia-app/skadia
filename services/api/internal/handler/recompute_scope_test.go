@@ -250,7 +250,7 @@ func TestPlanRecompute(t *testing.T) {
 			want := buildRecomputeScopeFlags(nil)
 			want.doSummits, want.doSettlements, want.doForests, want.doWater, want.doBorders = false, false, false, false, false
 			want.doSurfaces, want.doStops, want.doGeoData = false, false, false
-			if plan.flags != want || plan.mapData {
+			if plan.flags != want || !plan.noMapData {
 				t.Fatalf("plan = %+v, want the flags %+v without map data", plan, want)
 			}
 			if got := plan.leftOutFor(true); !slices.Equal(got, mapDataScopes) {

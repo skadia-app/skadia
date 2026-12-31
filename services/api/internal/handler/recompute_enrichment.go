@@ -133,7 +133,7 @@ func (r *activityRecompute) enrichStreams(ctx context.Context) error {
 		stream = enrichment.StreamSettingsFromModel(settings)
 		stream.EnableStopDetection = stream.EnableStopDetection && r.scope.doStops
 	}
-	stream.ForceDisableOSMSnap = !r.mapData
+	stream.ForceDisableOSMSnap = r.noMapData
 	stream.FailOnModuleError = true
 	stream.PublishRuleSources = true
 	stream.Bulk = r.bulk

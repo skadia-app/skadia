@@ -247,9 +247,11 @@ type recomputePlan struct {
 	// scope as requested; empty means everything.
 	scope map[string]bool
 	flags recomputeScopeFlags
-	// mapData: the server has map data. Without it no result that needs it is
-	// calculated, whatever the scope.
-	mapData bool
+	// noMapData: the server has no map data. No result that needs it is
+	// calculated then, whatever the scope, and results of an earlier course of
+	// the track are removed (recompute_map_data.go). It stays false if the check
+	// failed, so that nothing is removed on a guess.
+	noMapData bool
 	// leftOut names the leaf scopes, sorted, that a recompute of everything
 	// leaves out because the server cannot serve their feature.
 	leftOut []string
@@ -269,7 +271,8 @@ func (p recomputePlan) leftOutFor(hasGPS bool) []string {
 // feature leaves out its parts and never refuses the recompute. A named scope
 // is taken as named and refused (*featureUnavailableError) when it needs a
 // feature the server cannot serve. A failed check of the map data refuses every
-// recompute whose result depends on the answer.
+// recompute that would calculate something from the answer; any other one leaves
+// the stored map results alone.
 func (h *Handler) planRecompute(ctx context.Context, scope map[string]bool) (recomputePlan, error) {
 	caps := h.detectCapabilitiesForGate(ctx)
 	flags := buildRecomputeScopeFlags(scope)
@@ -277,7 +280,7 @@ func (h *Handler) planRecompute(ctx context.Context, scope map[string]bool) (rec
 	if err != nil && (flags.allScope || flags.doLifts) { // named map results are refused below
 		return recomputePlan{}, err
 	}
-	plan := recomputePlan{scope: scope, flags: flags, mapData: mapData}
+	plan := recomputePlan{scope: scope, flags: flags, noMapData: err == nil && !mapData}
 	if len(scope) > 0 {
 		if key, reason := scopeUnavailableReason(caps, scope); key != "" {
 			return recomputePlan{}, &featureUnavailableError{key, reason}

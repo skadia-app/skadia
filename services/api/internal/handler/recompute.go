@@ -233,7 +233,7 @@ func (h *Handler) runMultisportRecompute(ctx context.Context, jobID, parentID, u
 		child := &children[i]
 		_ = h.DB.UpdateBackgroundJobPhase(jobs, jobID, fmt.Sprintf("Disziplin %d/%d", i+1, len(children)))
 		if titlesOnly {
-			if err := h.refreshRecomputeTitle(ctx, child.UserID, child.ID); err != nil {
+			if err := h.renewTitle(ctx, plan, child.UserID, child.ID); err != nil {
 				failures++
 				slog.Error("reprocess multisport: child auto title failed", "parent_id", parentID, "child_id", child.ID, "error", err)
 			}
@@ -266,7 +266,7 @@ func (h *Handler) runMultisportRecompute(ctx context.Context, jobID, parentID, u
 		parentScope := expandRecomputeScopeLeaves(plan.scope)
 		// The parent title is refreshed below, once, after its values.
 		delete(parentScope, "auto_title")
-		aggrErr = run.replayStored(ctx, parentScope)
+		aggrErr = run.replayStored(ctx, plan, parentScope)
 		if aggrErr == nil {
 			partial.add(run.skipped)
 		}

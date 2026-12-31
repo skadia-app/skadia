@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -14,15 +13,17 @@ import (
 // rebuildTrackResults renews what follows from the part of the recording the
 // activity shows: the track, the heatmap, the places, the surfaces and the
 // lifts. Results that no later step replaces are removed first, because they
-// can come from points that are no longer shown.
+// can come from points that are no longer shown. Without map data (mapData)
+// the places, the surfaces and the stops stay removed and their rule sources
+// open.
 // Lifts the user confirmed stay confirmed if the detection finds them again.
 //
 // The caller holds the activity's post-process lock and recalculates the other
 // derived results afterwards, also after an error. It gets the activity as it
 // is now and the segments that had efforts before.
-func (h *Handler) rebuildTrackResults(ctx context.Context, it database.DerivedRecomputeItem, userID string) (*model.Activity, []string, error) {
+func (h *Handler) rebuildTrackResults(ctx context.Context, it database.DerivedRecomputeItem, userID string, mapData bool) (*model.Activity, []string, error) {
 	activityID := it.ActivityID
-	r := activityRecompute{h: h, activityID: activityID, userID: userID, bulk: it.Bulk}
+	r := activityRecompute{h: h, activityID: activityID, userID: userID, bulk: it.Bulk, noMapData: !mapData}
 	segments, err := h.DB.GetAffectedSegmentIDs(ctx, activityID, true)
 	if err != nil {
 		return nil, nil, err
@@ -56,7 +57,7 @@ func (h *Handler) rebuildTrackResults(ctx context.Context, it database.DerivedRe
 		err = r.markSourcesReady(ctx, "geo")
 	}
 	step("locations", err)
-	step("places", enrichment.RunImportGeo(ctx, h.DB, userID, activityID, act.SportType, act.IsVirtual, h.TrackSources()))
+	step("places", h.refreshPlaces(ctx, userID, activityID, act.SportType, act.IsVirtual, mapData))
 	step("countries", h.DB.RefreshActivityVisitedCountries(ctx, activityID))
 	return act, segments, errors.Join(errs...)
 }
@@ -74,7 +75,7 @@ func (r *activityRecompute) rebuildLifts(ctx context.Context, act *model.Activit
 	if act.HasGPS && settings.EnableLiftDetection {
 		return enrichment.RunStreamEnrichment(ctx, r.h.DB, r.userID, r.activityID, enrichment.StreamEnrichmentSettings{
 			EnableLiftDetection: true,
-			ForceDisableOSMSnap: r.h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != "",
+			ForceDisableOSMSnap: r.noMapData,
 			FailOnModuleError:   true,
 			PublishRuleSources:  true,
 			TotalsStayReady:     true,

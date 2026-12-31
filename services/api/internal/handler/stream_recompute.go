@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
-	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
@@ -328,11 +327,7 @@ func (h *Handler) streamRecomputeItem(ctx context.Context, userID string, it dat
 	if !derive {
 		return streamDerivedResult{}, nil
 	}
-	res, err := h.recomputeStreamDerived(ctx, it, userID)
-	if err == nil && it.RebuildTrackAt != nil {
-		err = h.DB.FinishTrackRebuild(ctx, it)
-	}
-	return res, err
+	return h.recomputeStreamDerived(ctx, it, userID)
 }
 
 // wakeLeaseJobs wakes this process's lease runner when it runs.
@@ -510,7 +505,14 @@ func (h *Handler) recomputeStreamDerived(ctx context.Context, it database.Derive
 		return res, err
 	}
 	defer unlock()
-	return h.recomputeStreamDerivedLocked(ctx, it, userID)
+	res, err = h.recomputeStreamDerivedLocked(ctx, it, userID)
+	if err == nil && it.RebuildTrackAt != nil {
+		// Under the lock: without map data a recompute that still finds the
+		// request takes the new results for those of the earlier course and
+		// removes them.
+		err = h.DB.FinishTrackRebuild(ctx, it)
+	}
+	return res, err
 }
 
 // recomputeStreamDerivedLocked lets a caller keep the post-process lock across
@@ -540,10 +542,14 @@ func (h *Handler) recomputeStreamDerivedLocked(ctx context.Context, it database.
 	if act.ImportPendingHash != nil || info.TotalsUnavailable {
 		return res, fmt.Errorf("stream recompute inputs pending")
 	}
+	mapData, err := h.hasMapData(ctx)
+	if err != nil {
+		return res, err
+	}
 	var errs []error
 	if it.RebuildTrackAt != nil {
 		var err error
-		act, res.SegmentIDs, err = h.rebuildTrackResults(ctx, it, userID)
+		act, res.SegmentIDs, err = h.rebuildTrackResults(ctx, it, userID, mapData)
 		if act == nil {
 			return res, err
 		}
@@ -554,7 +560,7 @@ func (h *Handler) recomputeStreamDerivedLocked(ctx context.Context, it database.
 			return res, err
 		}
 	}
-	segments, moduleErrs, err := h.recomputeFromPoints(ctx, act, it.Bulk)
+	segments, moduleErrs, err := h.recomputeFromPoints(ctx, act, it.Bulk, mapData)
 	if err != nil {
 		return res, err
 	}
@@ -589,13 +595,17 @@ func (h *Handler) recomputePointSummaries(ctx context.Context, act *model.Activi
 
 // recomputeFromPoints detects climbs, stops, intervals, segment efforts and laps
 // again. It returns the segments the activity had efforts on and the errors of
-// single results; err means that nothing was recomputed.
-func (h *Handler) recomputeFromPoints(ctx context.Context, act *model.Activity, bulk bool) (segmentIDs []string, moduleErrs []error, err error) {
+// single results; err means that nothing was recomputed. Without map data the
+// stops stay as they are.
+func (h *Handler) recomputeFromPoints(ctx context.Context, act *model.Activity, bulk, mapData bool) (segmentIDs []string, moduleErrs []error, err error) {
 	activityID, userID := act.ID, act.UserID
 	// The load is not marked: the stored one goes on counting until the new
 	// one replaces it, also if no attempt succeeds. After a change of the
 	// values it is closer to the truth than a day without load.
-	pending := []string{"stops", "segments", "laps"}
+	pending := []string{"segments", "laps"}
+	if mapData || !act.HasGPS { // without GPS they are settled
+		pending = append(pending, "stops")
+	}
 	if act.HasGPS {
 		pending = append(pending, "ascents", "intervals")
 	}
@@ -620,6 +630,7 @@ func (h *Handler) recomputeFromPoints(ctx context.Context, act *model.Activity, 
 	// would re-evaluate the totals and could queue this recompute again.
 	// Only a rebuild of the track runs them, once.
 	streamSettings.EnableLiftDetection = false
+	streamSettings.EnableStopDetection = streamSettings.EnableStopDetection && mapData
 	// Lifts left over in an activity without GPS are removed. What follows from
 	// the totals is recomputed below.
 	streamSettings.DerivedFollows = true
@@ -627,7 +638,7 @@ func (h *Handler) recomputeFromPoints(ctx context.Context, act *model.Activity, 
 	streamSettings.PublishRuleSources = true
 	streamSettings.FailOnModuleError = true
 	streamSettings.SkipGearRefresh = true
-	streamSettings.ForceDisableOSMSnap = h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
+	streamSettings.ForceDisableOSMSnap = !mapData
 	// Without GPS the enrichment already removes the efforts.
 	segmentIDs, err = h.DB.GetAffectedSegmentIDs(ctx, activityID, false)
 	if err != nil {

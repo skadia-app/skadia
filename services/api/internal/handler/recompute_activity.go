@@ -26,7 +26,7 @@ type activityRecompute struct {
 	userID         string
 	scope          recomputeScopeFlags
 	bulk           bool
-	mapData        bool     // recomputePlan.mapData
+	noMapData      bool     // recomputePlan.noMapData
 	skipped        []string // stages that need the missing original recording
 	leftOut        []string // parts this server cannot serve (recomputePlan.leftOutFor)
 	recordingWrite database.RecordingWrite
@@ -53,12 +53,12 @@ func (run *activityRecompute) execute(ctx context.Context, plan recomputePlan, s
 	h, activityID, userID := run.h, run.activityID, run.userID
 	flags := plan.flags
 	if flags.autoTitleOnly() {
-		return h.recomputeTitleOnly(ctx, activityID, userID)
+		return h.recomputeTitleOnly(ctx, plan, activityID, userID)
 	}
 
 	original, err := h.loadRecomputeOriginal(ctx, activityID, userID)
 	if flags.doMetrics && (errors.Is(err, errNoOriginalFile) || errors.Is(err, errMultisportParentOriginal)) {
-		return run.replayStored(ctx, plan.scope)
+		return run.replayStored(ctx, plan, plan.scope)
 	}
 	if err != nil {
 		return err
@@ -66,7 +66,7 @@ func (run *activityRecompute) execute(ctx context.Context, plan recomputePlan, s
 	if original.sidecar != nil {
 		flags = flags.forSidecar()
 	}
-	run.scope, run.mapData = flags, plan.mapData
+	run.scope, run.noMapData = flags, plan.noMapData
 
 	// Parsing can overlap an import. Recheck both the child and parent
 	// identities under the writer lock and keep it through reconciliation.
@@ -76,6 +76,9 @@ func (run *activityRecompute) execute(ctx context.Context, plan recomputePlan, s
 	}
 	defer unlockPostProcess()
 	if err := run.checkOriginal(ctx, original.info); err != nil {
+		return err
+	}
+	if err := h.discardOutdatedMapResults(ctx, userID, activityID, plan.noMapData); err != nil {
 		return err
 	}
 	if err := h.DB.SetRuleSourcesUnavailable(ctx, userID, activityID, true, flags.pendingRuleSources()...); err != nil {
@@ -103,7 +106,7 @@ func (run *activityRecompute) execute(ctx context.Context, plan recomputePlan, s
 	return run.reconcileActivity(ctx, finalData)
 }
 
-func (h *Handler) recomputeTitleOnly(ctx context.Context, activityID, userID string) error {
+func (h *Handler) recomputeTitleOnly(ctx context.Context, plan recomputePlan, activityID, userID string) error {
 	info, err := h.DB.GetActivityReprocessInfo(ctx, activityID)
 	if err != nil {
 		return err
@@ -114,10 +117,26 @@ func (h *Handler) recomputeTitleOnly(ctx context.Context, activityID, userID str
 	if info.ImportPending {
 		return activityedit.ErrImportPending
 	}
-	if err := h.refreshRecomputeTitle(ctx, userID, activityID); err != nil {
+	if err := h.renewTitle(ctx, plan, userID, activityID); err != nil {
 		return fmt.Errorf("auto title recompute: %w", err)
 	}
 	return nil
+}
+
+// renewTitle builds the title of an activity that is not recomputed otherwise.
+// The caller does not hold the activity's post-process lock.
+func (h *Handler) renewTitle(ctx context.Context, plan recomputePlan, userID, activityID string) error {
+	if plan.noMapData {
+		unlock, err := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
+		if err != nil {
+			return fmt.Errorf("acquire postprocess lock: %w", err)
+		}
+		defer unlock()
+		if err := h.discardOutdatedMapResults(ctx, userID, activityID, plan.noMapData); err != nil {
+			return err
+		}
+	}
+	return h.refreshRecomputeTitle(ctx, userID, activityID)
 }
 
 func (h *Handler) refreshRecomputeTitle(ctx context.Context, userID, activityID string) error {
@@ -228,7 +247,7 @@ func (r *activityRecompute) rewriteFromOriginal(ctx context.Context, original *r
 // replayStored handles the stages that can be reconstructed without
 // reparsing a whole recording. Report the other requested stages separately
 // from failures of the stages that actually ran.
-func (r *activityRecompute) replayStored(ctx context.Context, scope map[string]bool) error {
+func (r *activityRecompute) replayStored(ctx context.Context, plan recomputePlan, scope map[string]bool) error {
 	db := r.h.DB
 	unlock, err := db.AcquireActivityPostProcessLock(ctx, r.activityID)
 	if err != nil {
@@ -244,6 +263,9 @@ func (r *activityRecompute) replayStored(ctx context.Context, scope map[string]b
 	}
 	if info.ImportPending {
 		return activityedit.ErrImportPending
+	}
+	if err := r.h.discardOutdatedMapResults(ctx, r.userID, r.activityID, plan.noMapData); err != nil {
+		return err
 	}
 	remaining := expandRecomputeScopeLeaves(scope)
 	aggregated := false

@@ -256,8 +256,6 @@ func TestTrackRebuild_MeasuresSharesOfTheShownTrack(t *testing.T) {
 	}
 
 	e.exec(`DELETE FROM activity_enrichments WHERE activity_id = $1 AND category IN ('forest_pct', 'protected_pct')`, id)
-	// The stages of a recompute of the whole activity, entered after its
-	// capability check: the test database has no imported map.
 	r := activityRecompute{h: e.h, activityID: id, userID: e.userID, scope: recomputeScopeFlags{allScope: true, doGeoData: true}}
 	act, err := r.reload(e.ctx)
 	if err != nil {
