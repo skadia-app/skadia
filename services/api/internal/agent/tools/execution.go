@@ -76,33 +76,15 @@ func (e *ExecutionEnvelope) PrepareConfirmation(ctx context.Context, req ToolExe
 	return &PreparedConfirmation{Summary: prepared.Summary, SummaryParams: prepared.SummaryParams, ExpiresAt: prepared.ExpiresAt, Response: prepared.Response}, nil
 }
 
-// executePreview runs an authorized call of a preview tool.
+// executePreview runs an authorized call of a preview tool. A calculation can
+// need both pools, so the connection of the audit entry is free meanwhile.
 func (e *ExecutionEnvelope) executePreview(ctx context.Context, tool *Tool, req ToolExecutionRequest) (any, error) {
+	args, deps := req.Args, &PreviewExecutionDeps{Readonly: e.Deps.Readonly, SQLAgent: e.Deps.SQLAgent}
 	if tool.Name == "dry_run_rule" {
-		return e.previewRule(ctx, tool, req)
+		args, deps.rules = agent.PublicRulePreviewArgs(args), bindRulePreviewReads(e.Deps, req.UserID)
 	}
-	detail, executed, err := e.audit().WithAuditSlot(ctx, previewAuditRow(tool, req, req.Args), func(ctx context.Context, _ pgx.Tx) (json.RawMessage, error) {
-		return e.preview(ctx, tool, req, &PreviewExecutionDeps{Readonly: e.Deps.Readonly, SQLAgent: e.Deps.SQLAgent})
-	})
-	// A preview must describe this request, even when a provider reuses
-	// an ID belonging to a different tool or a finished operation.
-	if errors.Is(err, agent.ErrAuditInFlight) || (err == nil && !executed) {
-		return nil, agent.ErrReadAuditConflict
-	}
-	if err != nil {
-		return nil, err
-	}
-	return decodePreview(detail)
-}
-
-// previewRule needs both pools for the calculation, so unlike other previews
-// it must not keep the connection of the audit entry until it is done.
-func (e *ExecutionEnvelope) previewRule(ctx context.Context, tool *Tool, req ToolExecutionRequest) (any, error) {
-	return e.runReserved(ctx, previewAuditRow(tool, req, agent.PublicRulePreviewArgs(req.Args)), func() (any, json.RawMessage, error) {
-		detail, err := e.preview(ctx, tool, req, &PreviewExecutionDeps{
-			Readonly: e.Deps.Readonly,
-			rules:    bindRulePreviewReads(e.Deps, req.UserID),
-		})
+	return e.runReserved(ctx, previewAuditRow(tool, req, args), func() (any, json.RawMessage, error) {
+		detail, err := e.preview(ctx, tool, req, deps)
 		if err != nil {
 			return nil, detail, err
 		}

@@ -145,7 +145,8 @@ func TestActivityTitleReplyBudgets(t *testing.T) {
 			runtime := productionRuntime(newFixtureRegistry(), agent.DefaultAccessSettings())
 			runtime.Deps.Readonly = testdb.OpenReadonly(t)
 			if tc.name == "preview_activity_selection" {
-				runtime.Deps.Audit = agent.NewAuditWriter(&database.DB{Pool: pool})
+				runtime.Deps.DB = &database.DB{Pool: pool}
+				runtime.Deps.Audit = agent.NewAuditWriter(runtime.Deps.DB)
 			}
 			views := activityViews(t, runtime, seed.UserID, tc.name, tc.args)
 			full := views[10000].Data
@@ -370,7 +371,8 @@ func TestActivityLiftReplyBudgets(t *testing.T) {
 	}
 	runtime := productionRuntime(newFixtureRegistry(), agent.DefaultAccessSettings())
 	runtime.Deps.Readonly = testdb.OpenReadonly(t)
-	runtime.Deps.Audit = agent.NewAuditWriter(&database.DB{Pool: pool})
+	runtime.Deps.DB = &database.DB{Pool: pool}
+	runtime.Deps.Audit = agent.NewAuditWriter(runtime.Deps.DB)
 	const day = `{"date_from":"2026-02-14","date_to":"2026-02-14"}`
 	const stats = `{"metric":"total_distance","date_from":"2026-02-14","date_to":"2026-02-14"}`
 	for _, tc := range []struct{ name, key, args, fields string }{

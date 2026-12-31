@@ -168,12 +168,12 @@ func TestRulePreviewAlongsideApp(t *testing.T) {
 	wg.Wait()
 }
 
-// An activity selection preview keeps an application connection and then asks
-// for the reader. The rule preview holds the reader and needs an application
-// connection. It gives up, and both pools work again.
-func TestRulePreviewYieldsToSelectionPreview(t *testing.T) {
+// Whoever keeps an application connection and then asks for the reader waits for
+// the rule preview, which holds the reader and needs an application connection.
+// The rule preview gives up, and both pools work again.
+func TestRulePreviewYieldsToOtherReader(t *testing.T) {
 	for view, before := range acquiredBeforeReader {
-		t.Run(view, func(t *testing.T) { yieldToSelectionPreview(t, view, before) })
+		t.Run(view, func(t *testing.T) { yieldToOtherReader(t, view, before) })
 	}
 }
 
@@ -181,23 +181,8 @@ func TestRulePreviewYieldsToSelectionPreview(t *testing.T) {
 // settings and gear proposals before it needs the reader.
 var acquiredBeforeReader = map[string]int64{agent.RuleViewConditions: 1, agent.RuleViewEffects: 3}
 
-func yieldToSelectionPreview(t *testing.T, view string, before int64) {
+func yieldToOtherReader(t *testing.T, view string, before int64) {
 	f := newRulePreviewFixture(t)
-	started, proceed := make(chan struct{}), make(chan struct{})
-	f.gateway.Registry.Register(&Tool{
-		Name: "test_selection", Rights: rightsIn(agent.ScopePublic), Permission: PermissionRead, AuditMode: AuditPreview,
-		InputSchema: json.RawMessage(`{"type":"object"}`),
-		ExecutePreview: func(ctx context.Context, deps *PreviewExecutionDeps, _ string, _ json.RawMessage) (any, error) {
-			close(started)
-			<-proceed
-			conn, err := deps.Readonly.Acquire(ctx)
-			if err != nil {
-				return nil, err
-			}
-			conn.Release()
-			return map[string]any{"ok": true}, nil
-		},
-	})
 	reader := f.hold(f.db.ReadonlyPool)
 	req := f.view(f.request(uuid.NewString(), "rule"), view)
 	used := f.db.Pool.Stat().AcquireCount()
@@ -209,21 +194,25 @@ func yieldToSelectionPreview(t *testing.T, view string, before int64) {
 	if status, _ := f.entry(req); status != "pending" {
 		t.Fatalf("audit status %q", status)
 	}
-	selection := f.start(t.Context(), ToolExecutionRequest{UserID: f.owner, SessionID: uuid.NewString(), ToolCallID: "selection", ToolName: "test_selection", Args: json.RawMessage(`{}`)})
-	<-started
+	kept := f.hold(f.db.Pool)
 	acquired := f.db.ReadonlyPool.Stat().AcquireCount()
 	reader.Release()
 	f.waitFor("the rule preview to hold the reader", func() bool { return f.db.ReadonlyPool.Stat().AcquireCount() > acquired })
 	begun := time.Now()
-	close(proceed)
-	if out := f.finish(selection); out.err != nil {
-		t.Fatalf("selection preview: %v", out.err)
+	ctx, cancel := context.WithTimeout(f.account(t.Context()), 20*time.Second)
+	defer cancel()
+	other, err := f.db.ReadonlyPool.Acquire(ctx)
+	if err != nil {
+		t.Fatalf("other reader: %v", err)
 	}
+	waited := time.Since(begun)
+	other.Release()
+	kept.Release()
 	out := f.finish(rule)
 	if !errors.Is(out.err, database.ErrPreviewBusy) || out.value != nil {
 		t.Fatalf("rule preview %v, error %v; want no result and no free connection", out.value, out.err)
 	}
-	if waited := time.Since(begun); waited > previewConnWait+3*time.Second {
+	if waited > previewConnWait+3*time.Second {
 		t.Errorf("gave up after %v", waited)
 	}
 	if status, _ := f.entry(req); status != "error" {
@@ -231,6 +220,28 @@ func yieldToSelectionPreview(t *testing.T, view string, before int64) {
 	}
 	if out := f.finish(f.start(t.Context(), f.view(f.request(uuid.NewString(), "again"), view))); out.err != nil {
 		t.Errorf("new preview: %v", out.err)
+	}
+}
+
+// The preview of a selection keeps no application connection while it waits for
+// the reader or reads, so it and a rule preview do not wait for each other.
+func TestSelectionPreviewAlongsideRulePreview(t *testing.T) {
+	f := newRulePreviewFixture(t)
+	f.gateway.Registry.Register(PreviewActivitySelectionTool())
+	selection := ToolExecutionRequest{UserID: f.owner, SessionID: uuid.NewString(), ToolCallID: "selection", ToolName: "preview_activity_selection", Args: json.RawMessage(`{"days":30}`)}
+	reader := f.hold(f.db.ReadonlyPool)
+	waiting := f.start(t.Context(), selection)
+	f.waitFor("the committed entry of the selection", func() bool { status, _ := f.entry(selection); return status == "pending" })
+	f.hold(f.db.Pool).Release()
+	rule := f.start(t.Context(), f.request(uuid.NewString(), "rule"))
+	reader.Release()
+	for name, done := range map[string]<-chan previewOutcome{"selection": waiting, "rule": rule} {
+		if out := f.finish(done); out.err != nil {
+			t.Errorf("%s: %v", name, out.err)
+		}
+	}
+	if status, _ := f.entry(selection); status != "executed" {
+		t.Errorf("audit status %q", status)
 	}
 }
 
