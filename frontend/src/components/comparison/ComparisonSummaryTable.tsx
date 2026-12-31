@@ -196,56 +196,79 @@ export default function ComparisonSummaryTable({ metricColumnLabel }: Comparison
 
   if (visibleSources.length === 0) return null
 
+  // The metric names stay in place while the sources scroll sideways. They need
+  // an opaque background that matches the page or the tint of the header row.
+  const labelCell = 'sticky left-0 z-10'
+  // On phones both widths are set, so that 30px of the next recording always show:
+  // label column 7.5rem, cell padding 1rem, rest of the next column 1.875rem.
+  const labelWidth = 'w-26 sm:w-auto'
+  const sourceWidth = 'w-[clamp(5rem,calc(100cqw-10.375rem),9rem)] sm:w-auto'
+
   return (
-    <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">
+    // The frame shows the focus: the sticky cells would paint over a ring inside it.
+    <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden has-focus-visible:outline-2 has-focus-visible:outline-accent-DEFAULT">
       {timeRange && (
         <div className="px-4 py-2 text-xs text-neutral-400 dark:text-neutral-500 bg-neutral-50 dark:bg-neutral-900/50 border-b border-neutral-200 dark:border-neutral-800">
           {t('comparisonCharts.selectedRangeStats')}
         </div>
       )}
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/50">
-            <th className="text-left px-4 py-3 font-medium text-neutral-500 dark:text-neutral-400 w-36">
-              {metricColumnLabel ?? t('comparisonCharts.metric')}
-            </th>
-            {visibleSources.map(src => (
-              <th key={src.id} className="text-left px-4 py-3">
-                <div className="flex items-center gap-2">
-                  <div className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: src.color }} />
-                  <span className="font-medium text-neutral-800 dark:text-neutral-200 truncate text-sm">
-                    {src.label}
-                  </span>
-                </div>
+      <div
+        role="region"
+        aria-label={t('comparisonCharts.summaryTable')}
+        // For the keyboard, which scrolls what has the focus.
+        tabIndex={0}
+        className="@container overflow-x-auto focus-visible:outline-none"
+      >
+        <table className="w-full text-xs sm:text-sm">
+          <thead>
+            <tr className="border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/50">
+              <th
+                scope="col"
+                className={`${labelCell} bg-neutral-50 dark:bg-neutral-950 dark:bg-linear-to-r dark:from-neutral-900/50 dark:to-neutral-900/50 text-left px-2 sm:px-4 py-3 font-medium text-neutral-500 dark:text-neutral-400 sm:w-36`}
+              >
+                <div className={labelWidth}>{metricColumnLabel ?? t('comparisonCharts.metric')}</div>
               </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800/50">
-          {METRIC_LABELS.map(({ key, labelKey, higherIsBetter }) => {
-            const bestIdx = findBestIdx(metrics, key, higherIsBetter)
-            return (
-              <tr key={key}>
-                <td className="px-4 py-2.5 text-neutral-500 dark:text-neutral-400 font-medium">
-                  {t(`comparisonCharts.summaryMetrics.${labelKey}`)}
-                </td>
-                {metrics.map((m, i) => (
-                  <td
-                    key={visibleSources[i]?.id ?? i}
-                    className={`px-4 py-2.5 tabular-nums ${
-                      bestIdx === i
-                        ? 'text-neutral-900 dark:text-neutral-100 font-semibold'
-                        : 'text-neutral-600 dark:text-neutral-400'
-                    }`}
+              {visibleSources.map(src => (
+                <th key={src.id} scope="col" className="text-left px-2 sm:px-4 py-3">
+                  <div className={`${sourceWidth} flex items-center gap-1.5 sm:gap-2`}>
+                    <div className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: src.color }} />
+                    <span className="min-w-0 sm:w-max wrap-anywhere font-medium text-neutral-800 dark:text-neutral-200">
+                      {src.label}
+                    </span>
+                  </div>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800/50">
+            {METRIC_LABELS.map(({ key, labelKey, higherIsBetter }) => {
+              const bestIdx = findBestIdx(metrics, key, higherIsBetter)
+              return (
+                <tr key={key}>
+                  <th
+                    scope="row"
+                    className={`${labelCell} bg-white dark:bg-neutral-950 px-2 sm:px-4 py-2.5 text-left text-neutral-500 dark:text-neutral-400 font-medium`}
                   >
-                    {m[key].display}
-                  </td>
-                ))}
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
+                    {t(`comparisonCharts.summaryMetrics.${labelKey}`)}
+                  </th>
+                  {metrics.map((m, i) => (
+                    <td
+                      key={visibleSources[i]?.id ?? i}
+                      className={`px-2 sm:px-4 py-2.5 tabular-nums ${
+                        bestIdx === i
+                          ? 'text-neutral-900 dark:text-neutral-100 font-semibold'
+                          : 'text-neutral-600 dark:text-neutral-400'
+                      }`}
+                    >
+                      {m[key].display}
+                    </td>
+                  ))}
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }

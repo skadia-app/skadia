@@ -11565,6 +11565,7 @@
   },
   "comparisonCharts": {
     "metric": "Metric",
+    "summaryTable": "Compared metrics",
     "noTimeSeriesData": "No time-series data available",
     "selectedRangeStats": "Statistics for selected time range",
     "loadingGpsData": "Loading GPS data…",

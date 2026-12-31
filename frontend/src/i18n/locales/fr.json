@@ -11565,6 +11565,7 @@
   },
   "comparisonCharts": {
     "metric": "Métrique",
+    "summaryTable": "Comparaison des métriques",
     "noTimeSeriesData": "Aucune donnée de série temporelle disponible",
     "selectedRangeStats": "Statistiques pour la plage sélectionnée",
     "loadingGpsData": "Chargement des données GPS…",

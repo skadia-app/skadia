@@ -280,6 +280,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- The summary table of a recording group scrolls sideways within its card when the recordings do not fit, and the metric names stay in view. Before, the right columns were cut off and could not be reached. On narrow screens long device names now wrap, and the next recording shows at the edge of the table.
 - Confirmed lift and cable car rides no longer set best efforts. Their distance and ascent are left out of the best efforts over distance and ascent and of the longest distance, most ascent and biggest climb, as they already are in the totals of the activity. Confirming or rejecting a lift updates the best efforts. If you count lifts for an activity, they still count here.
 - Impossible best efforts no longer take first place, for example from a fast car ride left in the recording or a faulty sensor. Skadia marks distances and ascents far beyond what people reach in the time in this sport and ranks them behind all other efforts, on the activity page and in the record charts too. The same applies to power values marked before. After the update, the best efforts are calculated again in the background.
 - Dissolving a multisport activity or removing a merged recording keeps its photos. Each photo returns to the recording it came from. A photo you added to the whole activity goes to the recording closest to the time it was taken. If several fit equally well, it goes to the one shown for their group, otherwise to the first.
