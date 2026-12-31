@@ -244,6 +244,7 @@ func TestAssignmentLocationAfterPreview(t *testing.T) {
 	}
 	reg := tools.NewRegistry()
 	reg.Register(tools.BulkTagActivitiesTool())
+	reg.Register(tools.PreviewActivitySelectionTool())
 	ctx = dbaccount.As(ctx, user)
 	chat, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -257,8 +258,14 @@ func TestAssignmentLocationAfterPreview(t *testing.T) {
 		DB: h.DB, Readonly: h.DB.ReadonlyPool, Confirm: confirm, Audit: agent.NewAuditWriter(h.DB), ActivitySync: h.NewActivityReconciler(),
 		Access: func(context.Context, string) (*agent.AccessSettings, error) { return &settings, nil },
 	})
-	req := tools.ConfirmableActionRequest{UserID: user, SessionID: uuid.NewString(), ToolCallID: "assign", ToolName: "bulk_tag_activities",
-		Args: json.RawMessage(`{"tag_name":"Studio","mode":"add","selection":{"all_history":true}}`)}
+	req := tools.ConfirmableActionRequest{UserID: user, SessionID: uuid.NewString(), ToolCallID: "assign", ToolName: "bulk_tag_activities"}
+	preview, err := gateway.Read(ctx, tools.ReadRequest{UserID: user, SessionID: req.SessionID,
+		ToolCallID: "preview", ToolName: "preview_activity_selection", Args: json.RawMessage(`{"all_history":true}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection, _ := preview.Result.Result.(map[string]any)
+	req.Args, _ = json.Marshal(map[string]any{"selection_ref": selection["selection_ref"], "tag_name": "Studio", "mode": "add"})
 	p, err := gateway.PrepareAction(ctx, req)
 	if err != nil {
 		t.Fatal(err)

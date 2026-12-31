@@ -113,7 +113,7 @@
     "- list_automation_rules: Page own rules (2 by default).",
     "- list_tags: Page selectable tags by stored name (5 by default), most outings first with activity…",
     "- apply_automation_rule_retroactively [write]: Apply one existing automation rule to the current user's activities in a background job…",
-    "- bulk_tag_activities [write]: Add or remove an existing tag on a prepared activity selection after user confirmation.",
+    "- bulk_tag_activities [write]: Add or remove a tag on a previewed selection.",
     "- create_automation_rule [write]: Create an automation rule after user confirmation.",
     "- create_tag [write]: Create a manual tag after user confirmation.",
     "- delete_automation_rule [write]: Delete an automation rule after user confirmation.",

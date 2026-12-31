@@ -162,6 +162,21 @@ func (db *DB) AuditSlotRow(ctx context.Context, tx pgx.Tx, userID, sessionID, to
 	return row, err
 }
 
+// FinishedToolCall reads the entry of a call that ended successfully, or nil.
+// Account, session and tool have to match as well as the ID.
+func FinishedToolCall(ctx context.Context, q Querier, id int64, userID, sessionID, tool string) (*AgentAuditRow, error) {
+	row, err := scanAgentAuditRow(q.QueryRow(ctx, `
+		SELECT id, user_id::text, session_id::text, tool_call_id, tool_name, args, result_status,
+		       result_detail, requested_at, completed_at
+		FROM agent_audit_log
+		WHERE id = $1 AND user_id = $2 AND session_id = $3 AND tool_name = $4 AND result_status = 'executed'
+	`, id, userID, sessionID, tool))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return row, err
+}
+
 // Clock reads the current time of the database, also within a transaction
 // that waited for a lock.
 func Clock(ctx context.Context, q Querier) (time.Time, error) {

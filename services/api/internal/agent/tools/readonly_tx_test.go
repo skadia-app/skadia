@@ -344,7 +344,7 @@ func TestToolsWithoutReaderAreUnavailable(t *testing.T) {
 
 	// A write tool that selects its activities through the reader stops
 	// before it prepares anything.
-	prepared, err := prepareBulkTagActivities(ctx, deps, userID, json.RawMessage(`{"tag_name":"synthetic","mode":"add","selection":{"days":30}}`))
+	prepared, err := prepareBulkTagActivities(ctx, deps, userID, json.RawMessage(`{"tag_name":"synthetic","mode":"add"}`), &selectionReference{})
 	if prepared != nil || !errors.Is(err, agent.ReaderUnavailableError{}) {
 		t.Fatalf("bulk_tag_activities without a reader = %v, %v; want nothing prepared and ReaderUnavailableError", prepared, err)
 	}

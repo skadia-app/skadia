@@ -411,120 +411,31 @@
   },
   "bulk_tag_activities": {
     "name": "bulk_tag_activities",
-    "description": "Add or remove an existing tag on a prepared activity selection after user confirmation.",
+    "description": "Add or remove a tag on a previewed selection.",
     "input_schema": {
-      "additionalProperties": false,
+      "type": "object",
       "properties": {
+        "selection_ref": {
+          "type": "string"
+        },
+        "tag_name": {
+          "type": "string",
+          "minLength": 1
+        },
         "mode": {
+          "type": "string",
           "enum": [
             "add",
             "remove"
-          ],
-          "type": "string"
-        },
-        "prepared": {
-          "type": "boolean"
-        },
-        "prepared_activity_ids": {
-          "items": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "prepared_count": {
-          "minimum": 0,
-          "type": "integer"
-        },
-        "prepared_criteria": {
-          "type": "object"
-        },
-        "prepared_tag_id": {
-          "format": "uuid",
-          "type": "string"
-        },
-        "prepared_unchanged": {
-          "minimum": 0,
-          "type": "integer"
-        },
-        "selection": {
-          "additionalProperties": false,
-          "properties": {
-            "activity_ids": {
-              "items": {
-                "format": "uuid",
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "all_history": {
-              "type": "boolean"
-            },
-            "date_from": {
-              "format": "date",
-              "type": "string"
-            },
-            "date_to": {
-              "format": "date",
-              "type": "string"
-            },
-            "days": {
-              "minimum": 1,
-              "type": "integer"
-            },
-            "gear_id": {
-              "format": "uuid",
-              "type": "string"
-            },
-            "is_commute": {
-              "type": "boolean"
-            },
-            "is_electric": {
-              "type": "boolean"
-            },
-            "is_indoor": {
-              "type": "boolean"
-            },
-            "is_virtual": {
-              "type": "boolean"
-            },
-            "max_distance_km": {
-              "minimum": 0,
-              "type": "number"
-            },
-            "min_distance_km": {
-              "minimum": 0,
-              "type": "number"
-            },
-            "sport_query": {
-              "type": "string"
-            },
-            "sport_type": {
-              "type": "string"
-            },
-            "sub_type": {
-              "type": "string"
-            },
-            "tag_name": {
-              "type": "string"
-            },
-            "title_search": {
-              "description": "Own titles only",
-              "type": "string"
-            }
-          },
-          "type": "object"
-        },
-        "tag_name": {
-          "minLength": 1,
-          "type": "string"
+          ]
         }
       },
       "required": [
+        "selection_ref",
         "tag_name",
         "mode"
       ],
-      "type": "object"
+      "additionalProperties": false
     }
   },
   "compare_periods": {

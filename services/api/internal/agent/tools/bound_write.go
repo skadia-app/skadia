@@ -26,9 +26,22 @@ type BoundWrite struct {
 	// Request returns the checked request in one spelling. Two calls with the
 	// same ID are the same request exactly when these are equal.
 	Request func(args json.RawMessage) (json.RawMessage, error)
-	// StoredRequest reads the request back from an entry of the time before
-	// requests were stored. Nil, or an error, means that it cannot be told.
-	StoredRequest func(args json.RawMessage) (json.RawMessage, error)
+	// Prepare turns a request into the exact change, for the selection its
+	// selection_ref names. Without it the tool has an ordinary PrepareWrite.
+	Prepare func(ctx context.Context, deps *Deps, userID string, args json.RawMessage, selection *selectionReference) (*PreparedWrite, error)
+	// PreparedSchema describes the arguments that are executed. No caller can
+	// send them: they are only made by Prepare and read back from the entry.
+	PreparedSchema json.RawMessage
+	Earlier        *earlierInput
+}
+
+// earlierInput is the request format of a tool before selection_ref. It only
+// finds the outcome of an earlier call and never starts a change.
+type earlierInput struct {
+	Schema json.RawMessage
+	// Request reads the request from a call as well as from its entry. Nil, or
+	// an error, means that the entries do not tell it.
+	Request func(args json.RawMessage) (json.RawMessage, error)
 }
 
 const (
@@ -127,9 +140,9 @@ func (e *ExecutionEnvelope) prepareBoundWrite(ctx context.Context, tool *Tool, r
 	}
 	var action *PreparedAction
 	var card agent.WriteCard
-	payload, err := e.prepareWritePayload(dbaccount.AsReadOnly(ctx), tool, req)
+	payload, expires, err := e.boundPayload(ctx, tool, req)
 	if err == nil {
-		action, card, err = e.reserveBoundWrite(ctx, tool, req, request, payload, interactive)
+		action, card, err = e.reserveBoundWrite(ctx, tool, req, request, payload, expires, interactive)
 	}
 	if err != nil {
 		// Another process may have finished the same call in the meantime.
@@ -142,6 +155,48 @@ func (e *ExecutionEnvelope) prepareBoundWrite(ctx context.Context, tool *Tool, r
 		return action, nil
 	}
 	return e.registerBoundWrite(ctx, tool, req, payload, action, card)
+}
+
+// boundPayload prepares the change without holding the slot. expires is the end
+// of the selection it is based on.
+func (e *ExecutionEnvelope) boundPayload(ctx context.Context, tool *Tool, req ConfirmableActionRequest) (payload *PreparedWrite, expires time.Time, err error) {
+	prepare := tool.PrepareWrite
+	if tool.Bound.Prepare != nil {
+		selection, err := e.selectionOf(ctx, req)
+		if err != nil {
+			return nil, expires, err
+		}
+		expires = selection.expires
+		prepare = func(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (*PreparedWrite, error) {
+			if err := selection.nameGear(ctx, deps, userID); err != nil {
+				return nil, err
+			}
+			return tool.Bound.Prepare(ctx, deps, userID, args, selection)
+		}
+	}
+	payload, err = e.preparePayload(dbaccount.AsReadOnly(ctx), tool, prepare, req)
+	return payload, expires, err
+}
+
+// repeatEarlierInput answers a call in the format of an earlier version, if its
+// slot is taken. The rights are those of today.
+func (e *ExecutionEnvelope) repeatEarlierInput(ctx context.Context, tool *Tool, req ConfirmableActionRequest, interactive bool) (*PreparedAction, error) {
+	earlier := tool.Bound.Earlier
+	if earlier == nil || validateArgs(tool.Name, earlier.Schema, req.Args) != nil {
+		return nil, nil
+	}
+	ctx, no := e.authorizeArgs(ctx, ToolExecutionRequest{UserID: req.UserID, ToolName: tool.Name, Args: req.Args, IsAdmin: req.Caller.IsAdmin}, earlier.Schema)
+	if no != nil {
+		return nil, no.err
+	}
+	var request json.RawMessage
+	if earlier.Request != nil {
+		var err error
+		if request, err = earlier.Request(req.Args); err != nil {
+			return nil, nil
+		}
+	}
+	return e.earlierWrite(ctx, tool, req, request, interactive)
 }
 
 func (e *ExecutionEnvelope) earlierWrite(ctx context.Context, tool *Tool, req ConfirmableActionRequest, request json.RawMessage, interactive bool) (action *PreparedAction, err error) {
@@ -191,16 +246,16 @@ func sameRequest(tool *Tool, row *database.AgentAuditRow, request json.RawMessag
 	if stored, ok := boundRequestOf(row); ok {
 		return jsonEqualRaw(stored.Args, request)
 	}
-	if tool.Bound.StoredRequest == nil {
+	if tool.Bound.Earlier == nil || tool.Bound.Earlier.Request == nil {
 		return false
 	}
-	stored, err := tool.Bound.StoredRequest(row.Args)
+	stored, err := tool.Bound.Earlier.Request(row.Args)
 	return err == nil && jsonEqualRaw(stored, request)
 }
 
 // reserveBoundWrite takes the free slot. The card it returns has to be
 // registered next; it is empty when the call was finished or already there.
-func (e *ExecutionEnvelope) reserveBoundWrite(ctx context.Context, tool *Tool, req ConfirmableActionRequest, request json.RawMessage, payload *PreparedWrite, interactive bool) (action *PreparedAction, card agent.WriteCard, err error) {
+func (e *ExecutionEnvelope) reserveBoundWrite(ctx context.Context, tool *Tool, req ConfirmableActionRequest, request json.RawMessage, payload *PreparedWrite, expires time.Time, interactive bool) (action *PreparedAction, card agent.WriteCard, err error) {
 	err = e.inWriteSlot(ctx, req.UserID, req.SessionID, req.ToolCallID, func(tx pgx.Tx, row *database.AgentAuditRow) error {
 		if row != nil {
 			action, err = e.repeatedWrite(ctx, tx, tool, row, request, interactive)
@@ -218,6 +273,9 @@ func (e *ExecutionEnvelope) reserveBoundWrite(ctx context.Context, tool *Tool, r
 		now, err := database.Clock(ctx, tx)
 		if err != nil {
 			return err
+		}
+		if !expires.IsZero() && !now.Before(expires) {
+			return errNewPreviewNeeded
 		}
 		bound := boundRequest{Version: boundRequestVersion, Args: request}
 		if payload.ImmediateResult == nil {
@@ -494,6 +552,10 @@ func (w *boundExecution) writeOnce(ctx, admission context.Context) (result any, 
 	if err != nil {
 		_ = tx.Rollback(context.WithoutCancel(ctx))
 		return nil, w.cardRefused(ctx, err), nil
+	}
+	if err := w.tool.checkPreparedArgs(args); err != nil {
+		_ = tx.Rollback(context.WithoutCancel(ctx))
+		return nil, e.closeNotStarted(ctx, row, err), nil
 	}
 	done := e.completeWrite(ctx, tx, w.tool, row, args, w.caller, confirmedAuditSource(answer))
 	if done.execErr != nil {

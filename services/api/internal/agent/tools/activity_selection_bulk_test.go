@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/calendar"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -91,8 +91,38 @@ func (f *selectionProcesses) many(n int) (ids []string) {
 	return ids
 }
 
+func (f *selectionProcesses) ref(selection string) string {
+	f.t.Helper()
+	return previewRef(f.t, f.a.Deps, f.user, f.session, selection)
+}
+
+func (f *selectionProcesses) args(tool, ref string) string {
+	switch tool {
+	case bulkTag:
+		return fmt.Sprintf(`{"selection_ref":%q,"tag_name":"Sample","mode":"add"}`, ref)
+	case bulkGear:
+		return fmt.Sprintf(`{"selection_ref":%q,"gear_id":%q,"role_key":"primary"}`, ref, f.gear)
+	}
+	return fmt.Sprintf(`{"selection_ref":%q,"scope":["lift_stats"]}`, ref)
+}
+
 func (f *selectionProcesses) change(id, tool, args string) agent.ToolRuntimeRequest {
 	return agent.ToolRuntimeRequest{UserID: f.user, SessionID: f.session, ToolCallID: id, ToolName: tool, Args: json.RawMessage(args)}
+}
+
+// refused sends a change that must not take a slot.
+func (f *selectionProcesses) refused(call agent.ToolRuntimeRequest) error {
+	f.t.Helper()
+	sink := &toolsCaptureSink{}
+	got, err := f.b.Execute(f.t.Context(), call, sink)
+	if err == nil || len(sink.events) != 0 {
+		f.t.Errorf("%s %s was accepted: %+v %v", call.ToolName, call.Args, got, sink.events)
+	}
+	var slots int
+	if err := f.setup.QueryRow(f.t.Context(), `SELECT count(*) FROM agent_audit_log WHERE session_id=$1 AND tool_call_id=$2`, call.SessionID, call.ToolCallID).Scan(&slots); err != nil || slots != 0 {
+		f.t.Errorf("%s left %d entries: %v", call.ToolName, slots, err)
+	}
+	return err
 }
 
 // saved runs a change that the user confirms.
@@ -105,463 +135,6 @@ func (f *selectionProcesses) saved(call agent.ToolRuntimeRequest) agent.ToolRunt
 		f.t.Fatalf("%s: %+v", call.ToolName, got)
 	}
 	return got
-}
-
-func TestBulkSelectionRequiresExplicitEffectiveCriteria(t *testing.T) {
-	f := newActivityFixture(t)
-	ctx := t.Context()
-	insertActivityToolTag(t, f.pool, f.userID, "BatchTag")
-	ownID := insertActivityToolActivity(t, f.pool, f.userID, "Recent Run")
-	oldID := insertActivityToolActivity(t, f.pool, f.userID, "Old Ride")
-	f.exec(t, `UPDATE activities SET started_at = now() - interval '90 days', sport_type = 'cycling', sub_type = NULL, is_indoor = false WHERE id = $1`, oldID)
-	f.exec(t, `UPDATE activities SET started_at = now() - interval '2 days', sport_type = 'running', sub_type = 'trail', is_indoor = true WHERE id = $1`, ownID)
-
-	deps := &Deps{
-		DB:       f.db,
-		Readonly: f.deps.Readonly,
-		Audit:    agent.NewAuditWriter(f.db),
-		Confirm:  agent.NewConfirmationManager(5 * time.Minute),
-		Access:   grantedAccess("bulk_tag_activities", "batch_set_activity_gear"),
-	}
-	t.Cleanup(deps.Confirm.Close)
-	envelope := NewExecutionEnvelope(f.reg, deps)
-
-	expectInputError := func(t *testing.T, tool, args, wantSubstr string) {
-		t.Helper()
-		_, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
-			UserID:     f.userID,
-			SessionID:  uuid.NewString(),
-			ToolCallID: "call-" + uuid.NewString(),
-			ToolName:   tool,
-			Args:       json.RawMessage(args),
-		})
-		if err == nil {
-			t.Fatalf("%s(%s): expected ToolInputError, got nil", tool, args)
-		}
-		inputErr, ok := errors.AsType[agent.ToolInputError](err)
-		if !ok {
-			t.Fatalf("%s(%s): err = %T (%v), want agent.ToolInputError", tool, args, err, err)
-		}
-		if wantSubstr != "" && !strings.Contains(inputErr.Error(), wantSubstr) {
-			t.Fatalf("%s(%s): error = %q, want substring %q", tool, args, inputErr.Error(), wantSubstr)
-		}
-	}
-
-	t.Run("missing selection", func(t *testing.T) {
-		expectInputError(t, "bulk_tag_activities", `{"tag_name":"BatchTag","mode":"add"}`, "selection requires")
-		expectInputError(t, "batch_set_activity_gear", `{"gear_id":"`+f.gearID+`","role_key":"primary"}`, "selection or activity_ids is required")
-	})
-
-	t.Run("empty selection object", func(t *testing.T) {
-		expectInputError(t, "bulk_tag_activities", `{"tag_name":"BatchTag","mode":"add","selection":{}}`, "selection requires")
-		expectInputError(t, "batch_set_activity_gear", `{"gear_id":"`+f.gearID+`","role_key":"primary","selection":{}}`, "selection requires")
-	})
-
-	t.Run("whitespace or false all_history is not a filter", func(t *testing.T) {
-		for _, sel := range []string{`{"title_search":"   "}`, `{"all_history":false}`, `{"title_search":"  ","all_history":false}`} {
-			expectInputError(t, "bulk_tag_activities", `{"tag_name":"BatchTag","mode":"add","selection":`+sel+`}`, "selection requires")
-			expectInputError(t, "batch_set_activity_gear", `{"gear_id":"`+f.gearID+`","role_key":"primary","selection":`+sel+`}`, "selection requires")
-		}
-	})
-
-	t.Run("direct activity_ids and selection together are rejected", func(t *testing.T) {
-		for _, sel := range []string{`{"days":30}`, `{}`} {
-			args := fmt.Sprintf(`{"gear_id":"%s","role_key":"primary","activity_ids":["%s"],"selection":%s}`, f.gearID, ownID, sel)
-			expectInputError(t, "batch_set_activity_gear", args, "not both")
-		}
-	})
-
-	t.Run("empty list, empty entry, invalid entry, and >5000 inputs before dedup fail", func(t *testing.T) {
-		expectInputError(t, "batch_set_activity_gear", `{"gear_id":"`+f.gearID+`","role_key":"primary","activity_ids":[]}`, "must not be empty")
-		expectInputError(t, "batch_set_activity_gear", `{"gear_id":"`+f.gearID+`","role_key":"primary","selection":{"activity_ids":[],"days":30}}`, "must not be empty")
-		expectInputError(t, "bulk_tag_activities", `{"tag_name":"BatchTag","mode":"add","selection":{"activity_ids":[],"days":30}}`, "must not be empty")
-		expectInputError(t, "batch_set_activity_gear", `{"gear_id":"`+f.gearID+`","role_key":"primary","activity_ids":["`+ownID+`",""]}`, "UUID")
-		expectInputError(t, "batch_set_activity_gear", `{"gear_id":"`+f.gearID+`","role_key":"primary","selection":{"activity_ids":["`+ownID+`","not-a-uuid"]}}`, "UUID")
-		expectInputError(t, "bulk_tag_activities", `{"tag_name":"BatchTag","mode":"add","selection":{"activity_ids":["`+ownID+`","   "]}}`, "UUID")
-
-		tooMany := make([]string, maxBulkTagActivityIDs+1)
-		for i := range tooMany {
-			tooMany[i] = ownID
-		}
-		tooManyJSON, err := json.Marshal(tooMany)
-		if err != nil {
-			t.Fatal(err)
-		}
-		expectInputError(t, "batch_set_activity_gear", fmt.Sprintf(`{"gear_id":"%s","role_key":"primary","activity_ids":%s}`, f.gearID, tooManyJSON), "at most 5000")
-		expectInputError(t, "bulk_tag_activities", fmt.Sprintf(`{"tag_name":"BatchTag","mode":"add","selection":{"activity_ids":%s}}`, tooManyJSON), "at most 5000")
-	})
-
-	t.Run("is_indoor false, empty sub_type, and explicit all_history are effective filters", func(t *testing.T) {
-		recentOutdoorID := insertActivityToolActivity(t, f.pool, f.userID, "Recent Outdoor")
-		recentEmptySubID := insertActivityToolActivity(t, f.pool, f.userID, "Recent Empty SubType")
-		f.exec(t, `UPDATE activities SET started_at = now() - interval '3 days', sport_type = 'cycling', sub_type = NULL, is_indoor = false WHERE id = $1`, recentOutdoorID)
-		f.exec(t, `UPDATE activities SET started_at = now() - interval '4 days', sport_type = 'cycling', sub_type = '', is_indoor = true WHERE id = $1`, recentEmptySubID)
-
-		cases := []struct {
-			name      string
-			sel       string
-			wantCount int
-		}{
-			{"is_indoor false alone without all_history", `{"is_indoor":false}`, 1},
-			{"empty sub_type alone without all_history matches NULL and empty string", `{"sub_type":""}`, 2},
-			{"empty sub_type with all_history matches NULL and empty string excluding trail", `{"sub_type":"","all_history":true}`, 3},
-			{"is_indoor false with all_history", `{"is_indoor":false,"all_history":true}`, 2},
-			{"all_history alone", `{"all_history":true}`, 4},
-		}
-		for _, tc := range cases {
-			preview, err := executePreviewActivitySelection(ctx, &PreviewExecutionDeps{Readonly: f.deps.Readonly, today: selectionToday}, f.userID, json.RawMessage(tc.sel))
-			if err != nil {
-				t.Fatalf("preview (%s): %v", tc.name, err)
-			}
-			if got := preview.(map[string]any)["count"]; got != tc.wantCount {
-				t.Fatalf("preview (%s) = %v, want %d", tc.name, got, tc.wantCount)
-			}
-			for _, tool := range []struct{ name, args string }{
-				{"bulk_tag_activities", `{"tag_name":"BatchTag","mode":"add","selection":` + tc.sel + `}`},
-				{"batch_set_activity_gear", `{"gear_id":"` + f.gearID + `","role_key":"primary","selection":` + tc.sel + `}`},
-			} {
-				prepared, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
-					UserID: f.userID, SessionID: uuid.NewString(), ToolCallID: "ok-" + uuid.NewString(),
-					ToolName: tool.name, Args: json.RawMessage(tool.args),
-				})
-				if err != nil {
-					t.Fatalf("%s (%s): %v", tool.name, tc.name, err)
-				}
-				if prepared.Impact.Objects != tc.wantCount {
-					t.Fatalf("%s (%s): impact objects = %d, want %d", tool.name, tc.name, prepared.Impact.Objects, tc.wantCount)
-				}
-			}
-		}
-	})
-
-	t.Run("blank sub_type is not a filter", func(t *testing.T) {
-		expectInputError(t, "batch_set_activity_gear", fmt.Sprintf(`{"gear_id":"%s","role_key":"primary","selection":{"sub_type":"  "}}`, f.gearID), "sub_type")
-		expectInputError(t, "bulk_tag_activities", `{"tag_name":"BatchTag","mode":"add","selection":{"sub_type":"  "}}`, "sub_type")
-	})
-
-	t.Run("strict UUID validation rejects wrapped, urn, and unhyphenated IDs and normalizes uppercase gear_id", func(t *testing.T) {
-		noHyphens := strings.ReplaceAll(ownID, "-", "")
-		badIDs := []string{
-			"{" + ownID + "}",
-			"x" + ownID + "y",
-			"urn:uuid:" + ownID,
-			noHyphens,
-		}
-		for _, bad := range badIDs {
-			expectInputError(t, "batch_set_activity_gear", fmt.Sprintf(`{"gear_id":"%s","role_key":"primary","activity_ids":["%s","%s"]}`, f.gearID, ownID, bad), "UUID")
-			expectInputError(t, "bulk_tag_activities", fmt.Sprintf(`{"tag_name":"BatchTag","mode":"add","selection":{"activity_ids":["%s","%s"]}}`, ownID, bad), "UUID")
-			expectInputError(t, "batch_set_activity_gear", fmt.Sprintf(`{"gear_id":"%s","role_key":"primary","activity_ids":["%s"]}`, bad, ownID), "UUID")
-			expectInputError(t, "bulk_tag_activities", fmt.Sprintf(`{"tag_name":"BatchTag","mode":"add","selection":{"gear_id":"%s"}}`, bad), "UUID")
-		}
-
-		prepared, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
-			UserID: f.userID, SessionID: uuid.NewString(), ToolCallID: "upper-gear-" + uuid.NewString(),
-			ToolName: "batch_set_activity_gear",
-			Args:     json.RawMessage(fmt.Sprintf(`{"gear_id":"%s","role_key":"primary","activity_ids":["%s"]}`, strings.ToUpper(f.gearID), strings.ToUpper(ownID))),
-		})
-		if err != nil {
-			t.Fatalf("uppercase gear_id PrepareAction: %v", err)
-		}
-		pending, lookupErr := envelope.Deps.Confirm.PendingAction(t.Context(), prepared.ActionID)
-		if lookupErr != nil {
-			t.Fatal(lookupErr)
-		}
-		if pending == nil {
-			t.Fatal("missing pending confirmation for uppercase gear_id")
-		}
-		var bound batchSetActivityGearArgs
-		if err := json.Unmarshal(pending.Args, &bound); err != nil {
-			t.Fatalf("unmarshal bound args: %v", err)
-		}
-		if bound.GearID != f.gearID {
-			t.Fatalf("bound gear_id = %q, want canonical %q", bound.GearID, f.gearID)
-		}
-	})
-
-	t.Run("gateway preview with one connection per pool", func(t *testing.T) {
-		db := singleToolDB(t)
-		reg := NewRegistry()
-		reg.Register(PreviewActivitySelectionTool())
-		g := NewGateway(reg, &Deps{Access: grantedAccess(), DB: db, Readonly: db.ReadonlyPool, Audit: agent.NewAuditWriter(db)})
-		call, cancel := context.WithTimeout(ctx, 10*time.Second)
-		defer cancel()
-		out, err := g.Read(call, ReadRequest{
-			UserID: f.userID, SessionID: uuid.NewString(), ToolCallID: "selection",
-			ToolName: "preview_activity_selection", Args: json.RawMessage(`{"activity_ids":["` + ownID + `"]}`),
-		})
-		if err != nil || out.Result.Outcome != agent.OutcomeSucceeded {
-			t.Fatalf("preview: %+v, %v", out.Result, err)
-		}
-		value := out.Result.Result.(map[string]any)
-		sample := value["sample_activities"].([]any)
-		if value["count"] != float64(1) || len(sample) != 1 || sample[0].(map[string]any)["id"] != ownID {
-			t.Fatalf("selection: %#v", value)
-		}
-	})
-
-	t.Run("zero matches and over-cap matches are rejected", func(t *testing.T) {
-		expectInputError(t, "bulk_tag_activities", `{"tag_name":"BatchTag","mode":"add","selection":{"sport_type":"swimming","all_history":true}}`, "matched no activities")
-		expectInputError(t, "batch_set_activity_gear", `{"gear_id":"`+f.gearID+`","role_key":"primary","selection":{"sport_type":"swimming","all_history":true}}`, "matched no activities")
-		if _, err := resolveActivitySelectionIDs(ctx, f.deps.Readonly, f.userID, activitySelectionCriteria{AllHistory: true}, time.Now().UTC(), 1); err == nil {
-			t.Fatal("expected over-cap error for cap=1 with 2 activities")
-		} else if inputErr, ok := errors.AsType[agent.ToolInputError](err); !ok || !strings.Contains(inputErr.Error(), "more than 1") {
-			t.Fatalf("over-cap err = %T (%v), want ToolInputError", err, err)
-		}
-	})
-}
-
-func TestBulkSelectionDuplicatesAvailabilityAndFilterExclusion(t *testing.T) {
-	f := newActivityFixture(t)
-	ctx := t.Context()
-	tagID := insertActivityToolTag(t, f.pool, f.userID, "FilterTag")
-	recentID := insertActivityToolActivity(t, f.pool, f.userID, "Recent Run")
-	oldID := insertActivityToolActivity(t, f.pool, f.userID, "Old Run")
-	f.exec(t, `UPDATE activities SET started_at = now() - interval '2 days' WHERE id = $1`, recentID)
-	f.exec(t, `UPDATE activities SET started_at = now() - interval '90 days' WHERE id = $1`, oldID)
-
-	otherUser := f.insertUser(t)
-	foreignID := insertActivityToolActivity(t, f.pool, otherUser, "Foreign Run")
-	unknownID := uuid.NewString()
-
-	deps := &Deps{
-		DB:       f.db,
-		Readonly: f.deps.Readonly,
-		Audit:    agent.NewAuditWriter(f.db),
-		Confirm:  agent.NewConfirmationManager(5 * time.Minute),
-		Access:   grantedAccess("bulk_tag_activities", "batch_set_activity_gear"),
-	}
-	t.Cleanup(deps.Confirm.Close)
-	envelope := NewExecutionEnvelope(f.reg, deps)
-
-	t.Run("duplicate IDs direct and nested are normalized and counted once", func(t *testing.T) {
-		upper := strings.ToUpper(recentID)
-		for name, args := range map[string]string{
-			"direct": fmt.Sprintf(`{"gear_id":"%s","role_key":"primary","activity_ids":["%s","%s"]}`, f.gearID, recentID, upper),
-			"nested": fmt.Sprintf(`{"gear_id":"%s","role_key":"primary","selection":{"activity_ids":["%s","%s"]}}`, f.gearID, recentID, upper),
-		} {
-			t.Run(name, func(t *testing.T) {
-				sess, call := uuid.NewString(), "dup-"+name
-				prepared, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
-					UserID: f.userID, SessionID: sess, ToolCallID: call, ToolName: "batch_set_activity_gear", Args: json.RawMessage(args),
-				})
-				if err != nil {
-					t.Fatalf("PrepareAction: %v", err)
-				}
-				if prepared.Impact.Objects != 1 {
-					t.Fatalf("impact objects = %d, want 1", prepared.Impact.Objects)
-				}
-				confirmEnvelopeTool(t, envelope, sess, call)
-				res, err := envelope.ExecuteConfirmedAction(ctx, prepared.ActionID, f.userID)
-				if err != nil {
-					t.Fatalf("ExecuteConfirmedAction: %v", err)
-				}
-				if res.(map[string]any)["affected_count"] != 1 {
-					t.Fatalf("result = %#v, want affected_count=1", res)
-				}
-			})
-		}
-
-		prepared, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
-			UserID: f.userID, SessionID: uuid.NewString(), ToolCallID: "dup-tag",
-			ToolName: "bulk_tag_activities",
-			Args:     json.RawMessage(fmt.Sprintf(`{"tag_name":"FilterTag","mode":"add","selection":{"activity_ids":["%s","%s"]}}`, recentID, strings.ToUpper(recentID))),
-		})
-		if err != nil {
-			t.Fatalf("bulk_tag_activities duplicate: %v", err)
-		}
-		if prepared.Impact.Objects != 1 {
-			t.Fatalf("bulk_tag_activities impact objects = %d, want 1", prepared.Impact.Objects)
-		}
-	})
-
-	t.Run("own ID outside time window reports filter reason", func(t *testing.T) {
-		for _, tc := range []struct{ tool, args string }{
-			{"batch_set_activity_gear", fmt.Sprintf(`{"gear_id":"%s","role_key":"primary","selection":{"activity_ids":["%s"],"days":7}}`, f.gearID, oldID)},
-			{"bulk_tag_activities", fmt.Sprintf(`{"tag_name":"FilterTag","mode":"add","selection":{"activity_ids":["%s"],"days":7}}`, oldID)},
-		} {
-			_, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
-				UserID: f.userID, SessionID: uuid.NewString(), ToolCallID: "filter-" + uuid.NewString(),
-				ToolName: tc.tool, Args: json.RawMessage(tc.args),
-			})
-			inputErr, ok := errors.AsType[agent.ToolInputError](err)
-			if !ok || !strings.Contains(inputErr.Error(), "excluded by the selection filters") {
-				t.Fatalf("%s: err = %T (%v), want filter exclusion ToolInputError", tc.tool, err, err)
-			}
-		}
-	})
-
-	t.Run("unavailable ID takes precedence over filter exclusion", func(t *testing.T) {
-		for _, badID := range []string{unknownID, foreignID} {
-			for _, tc := range []struct{ tool, args string }{
-				{"batch_set_activity_gear", fmt.Sprintf(`{"gear_id":"%s","role_key":"primary","selection":{"activity_ids":["%s","%s"],"days":7}}`, f.gearID, oldID, badID)},
-				{"bulk_tag_activities", fmt.Sprintf(`{"tag_name":"FilterTag","mode":"add","selection":{"activity_ids":["%s","%s"],"days":7}}`, oldID, badID)},
-			} {
-				_, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
-					UserID: f.userID, SessionID: uuid.NewString(), ToolCallID: "avail-" + uuid.NewString(),
-					ToolName: tc.tool, Args: json.RawMessage(tc.args),
-				})
-				inputErr, ok := errors.AsType[agent.ToolInputError](err)
-				if !ok || !strings.Contains(inputErr.Error(), "unknown or unavailable") {
-					t.Fatalf("%s: err = %T (%v), want unknown or unavailable ToolInputError", tc.tool, err, err)
-				}
-			}
-		}
-	})
-
-	t.Run("bulk_tag_activities rejects whole selection when one of two IDs fails filter", func(t *testing.T) {
-		_, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
-			UserID: f.userID, SessionID: uuid.NewString(), ToolCallID: "tag-partial",
-			ToolName: "bulk_tag_activities",
-			Args:     json.RawMessage(fmt.Sprintf(`{"tag_name":"FilterTag","mode":"add","selection":{"activity_ids":["%s","%s"],"days":7}}`, recentID, oldID)),
-		})
-		if inputErr, ok := errors.AsType[agent.ToolInputError](err); !ok || !strings.Contains(inputErr.Error(), "excluded by the selection filters") {
-			t.Fatalf("err = %T (%v), want filter exclusion ToolInputError", err, err)
-		}
-		assertActivityTagLinked(t, f.pool, recentID, tagID, false)
-		assertActivityTagLinked(t, f.pool, oldID, tagID, false)
-	})
-
-	t.Run("disappearing activity before execute aborts without partial changes", func(t *testing.T) {
-		keepTag := insertActivityToolActivity(t, f.pool, f.userID, "Keep Tag")
-		dropTag := insertActivityToolActivity(t, f.pool, f.userID, "Drop Tag")
-		sess, call := uuid.NewString(), "tag-vanish"
-		prepared, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
-			UserID: f.userID, SessionID: sess, ToolCallID: call,
-			ToolName: "bulk_tag_activities",
-			Args:     json.RawMessage(fmt.Sprintf(`{"tag_name":"FilterTag","mode":"add","selection":{"activity_ids":["%s","%s"]}}`, keepTag, dropTag)),
-		})
-		if err != nil {
-			t.Fatalf("PrepareAction bulk_tag: %v", err)
-		}
-		f.exec(t, `DELETE FROM activities WHERE id = $1`, dropTag)
-		confirmEnvelopeTool(t, envelope, sess, call)
-		if _, err := envelope.ExecuteConfirmedAction(ctx, prepared.ActionID, f.userID); !errors.Is(err, database.ErrActivityNotFound) {
-			t.Fatalf("ExecuteConfirmedAction bulk_tag err = %v, want ErrActivityNotFound", err)
-		}
-		assertActivityTagLinked(t, f.pool, keepTag, tagID, false)
-
-		keepGear := insertActivityToolActivity(t, f.pool, f.userID, "Keep Gear")
-		dropGear := insertActivityToolActivity(t, f.pool, f.userID, "Drop Gear")
-		sessG, callG := uuid.NewString(), "gear-vanish"
-		preparedG, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
-			UserID: f.userID, SessionID: sessG, ToolCallID: callG,
-			ToolName: "batch_set_activity_gear",
-			Args:     json.RawMessage(fmt.Sprintf(`{"gear_id":"%s","role_key":"primary","activity_ids":["%s","%s"]}`, f.gearID, keepGear, dropGear)),
-		})
-		if err != nil {
-			t.Fatalf("PrepareAction batch_gear: %v", err)
-		}
-		f.exec(t, `DELETE FROM activities WHERE id = $1`, dropGear)
-		confirmEnvelopeTool(t, envelope, sessG, callG)
-		if _, err := envelope.ExecuteConfirmedAction(ctx, preparedG.ActionID, f.userID); err == nil {
-			t.Fatal("ExecuteConfirmedAction batch_gear succeeded after activity disappeared")
-		}
-		var assigned bool
-		if err := f.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM activity_gear_assignments WHERE activity_id = $1)`, keepGear).Scan(&assigned); err != nil {
-			t.Fatal(err)
-		}
-		if assigned {
-			t.Fatal("batch_set_activity_gear assigned remaining activity after another disappeared")
-		}
-	})
-
-	t.Run("same gear can still receive manual assignment", func(t *testing.T) {
-		act := insertActivityToolActivity(t, f.pool, f.userID, "Auto Assigned")
-		if _, err := database.SetPrimaryGearForActivityTx(ctx, f.pool, act, f.gearID, "auto"); err != nil {
-			t.Fatal(err)
-		}
-		sess, call := uuid.NewString(), "same-gear"
-		prepared, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
-			UserID: f.userID, SessionID: sess, ToolCallID: call,
-			ToolName: "batch_set_activity_gear",
-			Args:     json.RawMessage(fmt.Sprintf(`{"gear_id":"%s","role_key":"primary","activity_ids":["%s"]}`, f.gearID, act)),
-		})
-		if err != nil {
-			t.Fatalf("PrepareAction: %v", err)
-		}
-		confirmEnvelopeTool(t, envelope, sess, call)
-		if _, err := envelope.ExecuteConfirmedAction(ctx, prepared.ActionID, f.userID); err != nil {
-			t.Fatalf("ExecuteConfirmedAction: %v", err)
-		}
-		var source string
-		if err := f.pool.QueryRow(ctx, `SELECT source FROM activity_gear_assignments WHERE activity_id = $1 AND gear_id = $2 AND role_key = 'primary'`, act, f.gearID).Scan(&source); err != nil {
-			t.Fatal(err)
-		}
-		if source != "user" {
-			t.Fatalf("source = %q, want user", source)
-		}
-	})
-}
-
-func TestActivitySelectionReadsOneSnapshotInRepeatableReadTx(t *testing.T) {
-	pool := testdb.Open(t)
-	readonly := testdb.OpenReadonly(t)
-	ctx := t.Context()
-	user := insertActivityToolUser(t, pool)
-	now := time.Now().UTC()
-
-	t.Run("repeatable read hides concurrent update between queries while read committed sees it", func(t *testing.T) {
-		actRR := insertActivityToolActivity(t, pool, user, "Snapshot RR")
-		if _, err := pool.Exec(ctx, `UPDATE activities SET started_at = now() - interval '1 day', sport_type = 'running' WHERE id = $1`, actRR); err != nil {
-			t.Fatal(err)
-		}
-		normalizedRR, err := normalizeExplicitActivitySelection(activitySelectionCriteria{
-			ActivityIDs: []string{actRR},
-			SportType:   "running",
-		}, 10)
-		if err != nil {
-			t.Fatalf("normalize: %v", err)
-		}
-		if err := withReadonlyPoolUserRepeatableReadTx(ctx, readonly, user, func(tx pgx.Tx) error {
-			first, err := resolveActivitySelectionIDsTx(ctx, tx, user, normalizedRR, now, 10)
-			if err != nil {
-				return fmt.Errorf("first resolve: %w", err)
-			}
-			if first.Count != 1 || len(first.IDs) != 1 || first.IDs[0] != actRR {
-				return fmt.Errorf("first selection = %+v", first)
-			}
-			// Concurrent writer commits a conflicting update on a separate connection.
-			if _, err := pool.Exec(ctx, `UPDATE activities SET sport_type = 'cycling' WHERE id = $1`, actRR); err != nil {
-				return fmt.Errorf("concurrent update: %w", err)
-			}
-			second, err := resolveActivitySelectionIDsTx(ctx, tx, user, normalizedRR, now, 10)
-			if err != nil {
-				return fmt.Errorf("second resolve in repeatable read failed: %w", err)
-			}
-			if second.Count != 1 || len(second.IDs) != 1 || second.IDs[0] != actRR {
-				return fmt.Errorf("second selection = %+v, want unchanged snapshot", second)
-			}
-			return nil
-		}); err != nil {
-			t.Fatalf("repeatable read snapshot test failed: %v", err)
-		}
-
-		// Control: under READ COMMITTED the exact same concurrent update breaks the second query.
-		actRC := insertActivityToolActivity(t, pool, user, "Snapshot RC")
-		if _, err := pool.Exec(ctx, `UPDATE activities SET started_at = now() - interval '1 day', sport_type = 'running' WHERE id = $1`, actRC); err != nil {
-			t.Fatal(err)
-		}
-		normalizedRC, err := normalizeExplicitActivitySelection(activitySelectionCriteria{
-			ActivityIDs: []string{actRC},
-			SportType:   "running",
-		}, 10)
-		if err != nil {
-			t.Fatalf("normalize RC: %v", err)
-		}
-		err = withReadonlyPoolUserTx(ctx, readonly, user, func(tx pgx.Tx) error {
-			if _, err := resolveActivitySelectionIDsTx(ctx, tx, user, normalizedRC, now, 10); err != nil {
-				return err
-			}
-			if _, err := pool.Exec(ctx, `UPDATE activities SET sport_type = 'cycling' WHERE id = $1`, actRC); err != nil {
-				return err
-			}
-			_, err := resolveActivitySelectionIDsTx(ctx, tx, user, normalizedRC, now, 10)
-			return err
-		})
-		if inputErr, ok := errors.AsType[agent.ToolInputError](err); !ok || !strings.Contains(inputErr.Error(), "excluded by the selection filters") {
-			t.Fatalf("READ COMMITTED control err = %T (%v), want filter exclusion error", err, err)
-		}
-	})
 }
 
 func TestSelectionPreviewRefusesInvalidInput(t *testing.T) {
@@ -657,40 +230,312 @@ func TestSelectionPreviewCriteria(t *testing.T) {
 		if got["count"] != float64(len(tc.ids)) || !slices.Equal(ids, tc.ids) || !reflect.DeepEqual(criteria, tc.criteria) {
 			t.Errorf("%s: %v", tc.args, got)
 		}
-		if _, ref := got["selection_ref"]; ref != tc.ref || got["executable"] != tc.ref || (got["note"] == noteNoCriteria) != (!tc.ref && got["count"] != 0.0) || got["selection"] != nil {
+		if _, ref := got["selection_ref"]; ref != tc.ref || got["executable"] != tc.ref || (got["note"] == SelectionNote) != tc.ref || (got["note"] == noteNoCriteria) != (!tc.ref && got["count"] != 0.0) || got["selection"] != nil {
 			t.Errorf("%s: reference %v, executable %v, internal part %v", tc.args, got["selection_ref"], got["executable"], got["selection"])
 		}
 	}
 }
 
-func TestLongIDListsStayInside(t *testing.T) {
-	reg := NewRegistry()
-	RegisterAll(reg)
-	ids := make([]string, maxReplayedActivityIDs+1)
-	for i := range ids {
-		ids[i] = uuid.NewString()
+func TestSelectionDaysAreLocalAndFixed(t *testing.T) {
+	f := newActivityFixture(t)
+	early := insertActivityToolActivity(t, f.pool, f.userID, "Before midnight")
+	late := insertActivityToolActivity(t, f.pool, f.userID, "After midnight")
+	f.exec(t, `UPDATE activities SET timezone='Asia/Tokyo', started_at=CASE WHEN id=$2 THEN '2026-05-09 14:59:59Z' ELSE '2026-05-09 15:00:00Z' END::timestamptz WHERE user_id=$1`, f.userID, early)
+	if got := selectRecordings(t, f.deps, f.userID, `{"date_from":"2026-05-10","date_to":"2026-05-10"}`); !slices.Equal(got.IDs, []string{late}) {
+		t.Errorf("local day: %v", got)
 	}
-	everything := agent.DefaultAccessSettings()
-	everything.WriteEnabled, everything.AllowedWriteTools = true, writeToolNames(reg)
-	rights := agent.NewAccessRights(everything)
-	for tool, format := range map[string]string{
-		previewSelectionTool: `{"activity_ids":%s}`,
-		bulkTag:              `{"tag_name":"Sample","mode":"add","selection":{"activity_ids":%s}}`,
-		bulkGear:             `{"gear_id":"` + ids[0] + `","role_key":"primary","activity_ids":%s}`,
-		bulkRecompute:        `{"activity_ids":%s}`,
+	reference := referenceTo(t, f.deps, f.userID, `{"date_from":"2026-05-10","date_to":"2026-05-10"}`)
+	// A corrected zone moves the other recording into the day.
+	f.exec(t, `UPDATE activities SET timezone='Pacific/Auckland' WHERE id=$1`, early)
+	if _, err := reference.readBound(t.Context(), f.deps, f.userID); err != errSelectionChanged {
+		t.Errorf("a corrected zone went unnoticed: %v", err)
+	}
+
+	args, err := decodePreviewSelection(json.RawMessage(`{"days":2,"date_from":"2026-05-01"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	on := func(date string) func() (time.Time, error) {
+		return func() (time.Time, error) { return time.Parse(time.DateOnly, date) }
+	}
+	selection, err := prepareActivitySelection(args.activitySelectionCriteria, on("2026-05-10"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := selectionPreview{selection: selection}.response()
+	if response["effective_range"] != (calendar.Range{From: "2026-05-09", To: "2026-05-10"}) || response["criteria"].(map[string]any)["days"] != 2 {
+		t.Errorf("response %v", response)
+	}
+	// The change on the next day still means the days of the preview.
+	detail, _ := json.Marshal(map[string]any{storedSelectionKey: selection.stored(selectedRecordings{Count: 1, IDs: []string{late}})})
+	completed := time.Date(2026, 5, 11, 0, 0, 1, 0, time.UTC)
+	kept := referenceFrom(&database.AgentAuditRow{Args: json.RawMessage(`{"days":2,"date_from":"2026-05-01"}`), ResultDetail: detail, CompletedAt: &completed})
+	if kept == nil || kept.selection.dates != (calendar.Range{From: "2026-05-09", To: "2026-05-10"}) || !kept.expires.Equal(completed.Add(5*time.Minute)) {
+		t.Errorf("kept %+v", kept)
+	}
+
+	broken := func() (time.Time, error) { return time.Time{}, errors.New("no account day") }
+	for raw, fails := range map[string]bool{
+		`{}`: true, `{"days":1}`: true, `{"country_codes":["DE"]}`: true,
+		`{"all_history":true}`: false, `{"date_to":"2026-05-10"}`: false, `{"activity_ids":["` + late + `"]}`: false,
 	} {
-		registered, _ := reg.Get(tool)
-		for n, want := range map[int]bool{maxReplayedActivityIDs: true, maxReplayedActivityIDs + 1: false} {
-			if got := reg.mayReplay(registered, fmt.Appendf(nil, format, idList(ids[:n]...)), rights, nil); got != want {
-				t.Errorf("%s with %d IDs: replay %v", tool, n, got)
+		args, _ := decodePreviewSelection(json.RawMessage(raw))
+		if _, err := prepareActivitySelection(args.activitySelectionCriteria, broken); (err != nil) != fails {
+			t.Errorf("%s without an account day: %v", raw, err)
+		}
+	}
+}
+
+func TestSelectionLimitOfAChange(t *testing.T) {
+	f := newSelectionProcesses(t)
+	f.many(maxBulkTagActivityIDs)
+	const all = `{"sport_type":"cycling","sample_size":50}`
+	got := previewSelection(t, f.a.Deps, f.user, f.session, all)
+	if got["count"] != 5000.0 || got["sample_count"] != 50.0 || got["truncated"] != true || got["executable"] != true {
+		t.Fatalf("preview: count %v, samples %v", got["count"], got["sample_count"])
+	}
+	ref := got["selection_ref"].(string)
+	action, err := f.a.PrepareAction(f.ctx(t.Context()), f.confirmable("full", bulkTag, f.args(bulkTag, ref)))
+	if err != nil || action.Impact.Objects != 5000 {
+		t.Fatalf("change of 5,000: %+v %v", action, err)
+	}
+	f.many(1)
+	if got := previewSelection(t, f.a.Deps, f.user, f.session, all); got["count"] != 5001.0 || got["executable"] != false || got["selection_ref"] != nil || got["note"] != noteTooMany {
+		t.Errorf("over the limit: count %v, reference %v", got["count"], got["selection_ref"])
+	}
+	if err := f.refused(f.change("late", bulkTag, f.args(bulkTag, ref))); err != errSelectionChanged {
+		t.Errorf("a grown selection: %v", err)
+	}
+}
+
+func (f *selectionProcesses) confirmable(id, tool, args string) ConfirmableActionRequest {
+	return ConfirmableActionRequest{UserID: f.user, SessionID: f.session, ToolCallID: id, ToolName: tool, Args: json.RawMessage(args), Caller: CallerContext{Transport: "internal_chat"}}
+}
+
+func TestSelectionReferenceBelongsToItsSession(t *testing.T) {
+	f := newSelectionProcesses(t)
+	ids := f.many(3)
+	named := `{"activity_ids":` + idList(ids...) + `}`
+	db := &database.DB{Pool: f.setup}
+	other, err := db.CreateSession(t.Context(), f.user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stranger := insertActivityToolUser(t, f.setup)
+	entry := func(change string) string {
+		ref := f.ref(named)
+		id, _ := parseSelectionRef(ref)
+		if change != "" {
+			f.exec(t, `UPDATE agent_audit_log SET `+change+` WHERE id=$1`, id)
+		}
+		return ref
+	}
+	refs := map[string]string{
+		"other session":     previewRef(t, f.a.Deps, f.user, other.ID, named),
+		"other account":     entry(`user_id='` + stranger + `'`),
+		"other tool":        entry(`tool_name='dry_run_rule'`),
+		"unfinished":        entry(`result_status='pending'`),
+		"failed":            entry(`result_status='error'`),
+		"expired":           entry(`completed_at=now()-interval '5 minutes'`),
+		"other version":     entry(`result_detail=jsonb_set(result_detail,'{selection,version}','2')`),
+		"earlier preview":   entry(`result_detail=result_detail-'selection'`),
+		"not executable":    entry(`result_detail=jsonb_set(result_detail,'{selection,executable}','false')`),
+		"other request":     entry(`args='{"sport_type":"running"}'`),
+		"unknown":           "s1:999999999999",
+		"no number":         "s1:abc",
+		"other spelling":    strings.Replace(f.ref(named), "s1:", "s1:0", 1),
+		"without a version": strings.TrimPrefix(f.ref(named), "s1:"),
+		"empty":             "",
+	}
+	for name, ref := range refs {
+		for _, tool := range []string{bulkTag} {
+			if err := f.refused(f.change(name, tool, f.args(tool, ref))); err != errNewPreviewNeeded {
+				t.Errorf("%s, %s: %v", name, tool, err)
 			}
 		}
 	}
-	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{Access: grantedAccess()}))
-	for n, want := range map[int]string{5: `{"activity_ids":` + idList(ids[:5]...) + `}`, 6: `{"activity_id_count":6,"activity_id_examples":` + idList(ids[:5]...) + `}`} {
-		if got, ok := runtime.PublicToolCallArgs(previewSelectionTool, json.RawMessage(`{"activity_ids":`+idList(ids[:n]...)+`}`)); !ok || !jsonEqualRaw(got, json.RawMessage(want)) {
-			t.Errorf("shown arguments for %d IDs: %s", n, got)
+	almost := entry(`completed_at=now()-interval '4 minutes 30 seconds'`)
+	if _, err := f.b.PrepareAction(f.ctx(t.Context()), f.confirmable("in time", bulkTag, f.args(bulkTag, almost))); err != nil {
+		t.Errorf("a reference in its last minute: %v", err)
+	}
+}
+
+// The end of a selection counts at the moment of the reservation, after every
+// wait for the slot.
+func TestSelectionExpiresWhileWaitingForTheSlot(t *testing.T) {
+	f := newSelectionProcesses(t)
+	f.many(2)
+	req := f.confirmable("call", bulkTag, f.args(bulkTag, f.ref(`{"sport_type":"cycling"}`)))
+	tool, _ := f.a.Registry.Get(bulkTag)
+	ctx := f.ctx(t.Context())
+	payload, expires, err := f.a.boundPayload(ctx, tool, req)
+	if err != nil || time.Until(expires) > 5*time.Minute {
+		t.Fatalf("payload until %v: %v", expires, err)
+	}
+	request, _ := tool.Bound.Request(req.Args)
+	for name, tc := range map[string]struct {
+		left time.Duration
+		want error
+	}{"in time": {time.Minute, nil}, "too late": {300 * time.Millisecond, errNewPreviewNeeded}} {
+		req.ToolCallID = name
+		tx := f.holdSlot(t, name)
+		done := make(chan error, 1)
+		go func() {
+			_, _, err := f.a.reserveBoundWrite(ctx, tool, req, request, payload, time.Now().Add(tc.left), true)
+			done <- err
+		}()
+		f.awaitSlotWaiter(t, tx)
+		time.Sleep(350 * time.Millisecond)
+		if err := tx.Commit(t.Context()); err != nil {
+			t.Fatal(err)
 		}
+		if err := <-done; err != tc.want {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	var reserved []string
+	if err := f.setup.QueryRow(t.Context(), `SELECT array_agg(tool_call_id) FROM agent_audit_log WHERE session_id=$1 AND tool_name=$2`, f.session, bulkTag).Scan(&reserved); err != nil || !slices.Equal(reserved, []string{"in time"}) {
+		t.Errorf("reserved %v %v", reserved, err)
+	}
+}
+
+func TestSelectionMustBeTheSameSet(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sql  string
+		same bool
+	}{
+		"other order":            {`UPDATE activities SET started_at=started_at-interval '1 day' WHERE id=$1`, true},
+		"swap outside a sample":  {`WITH gone AS (DELETE FROM activities WHERE id=$1 RETURNING user_id) INSERT INTO activities(user_id,sport_type,started_at) SELECT user_id,'cycling',now()-interval '3 days' FROM gone`, false},
+		"one no longer matches":  {`UPDATE activities SET sport_type='running' WHERE id=$1`, false},
+		"one more matches":       {`INSERT INTO activities(user_id,sport_type,started_at) SELECT user_id,'cycling',now() FROM activities WHERE id=$1`, false},
+		"other values, same set": {`UPDATE activities SET distance_m=1 WHERE id=$1`, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSelectionProcesses(t)
+			ids := f.many(60)
+			ref := f.ref(`{"sport_type":"cycling","sample_size":1}`)
+			f.exec(t, tc.sql, ids[59])
+			for _, tool := range []string{bulkTag} {
+				call := f.change(tool, tool, f.args(tool, ref))
+				if tc.same {
+					if _, err := f.b.PrepareAction(f.ctx(t.Context()), f.confirmable(tool, tool, string(call.Args))); err != nil {
+						t.Errorf("%s: %v", tool, err)
+					}
+				} else if err := f.refused(call); err != errSelectionChanged {
+					t.Errorf("%s: %v", tool, err)
+				}
+			}
+		})
+	}
+}
+
+// Both events must say what is agreed on, whatever the result card shows later.
+func TestSelectionIsShownForConfirmation(t *testing.T) {
+	f := newSelectionProcesses(t)
+	ids := f.many(7)
+	f.exec(t, `UPDATE activities SET visited_country_codes='{AT}' WHERE user_id=$1`, f.user)
+	f.exec(t, `INSERT INTO activity_tags(activity_id,tag_id) SELECT id,$2 FROM activities WHERE user_id=$1 ORDER BY started_at DESC LIMIT 2`, f.user, f.tag)
+	today := calendar.Day(time.Now())
+	from, to := today.AddDate(0, 0, -29).Format(time.DateOnly), today.Format(time.DateOnly)
+	filtered := map[string]any{"country_codes": []any{"AT"}, "date_from": from, "date_to": to}
+	store := agent.NewMemoryTrustStore()
+	store.AddSession(f.user, f.session)
+	store.SetMaxAutoConfirmSetting("auto_all")
+	writeTrustRuntimeEnv{userID: f.user, sessionID: f.session, store: store}.setLevel(t, agent.TrustAutoAll)
+	for n, tc := range []struct {
+		tool, selection string
+		want            map[string]any
+	}{
+		{bulkTag, `{"country_codes":["at"]}`, map[string]any{"criteria": filtered, "tag_name": "Sample", "mode": "add", "count": 7.0, "activity_count": 5.0, "unchanged": 2.0}},
+	} {
+		for _, automatic := range []bool{false, true} {
+			id := fmt.Sprintf("%s-%d-%t", tc.tool, n, automatic)
+			call := f.change(id, tc.tool, f.args(tc.tool, f.ref(tc.selection)))
+			if automatic {
+				call.WriteTrust = agent.NewWriteTrustTurn(store, f.user, f.session, trustTestModel)
+			}
+			event, _, done := f.runCall(t, t.Context(), call)
+			if (event.Type == agent.EventToolAutoConfirmed) != automatic {
+				t.Errorf("%s: event %s", id, event.Type)
+			}
+			if !automatic {
+				f.b.Deps.Confirm.ResolveChat(f.ctx(t.Context()), f.user, f.session, agent.ChatAnswer{ToolCallID: id, ConfirmationID: event.ConfirmationID})
+			}
+			<-done
+			raw, _ := json.Marshal(event.Preview)
+			var got map[string]any
+			_ = json.Unmarshal(raw, &got)
+			samples, _ := got["sample_ids"].([]any)
+			delete(got, "sample_ids")
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("%s shows\n%v, want\n%v", id, got, tc.want)
+			}
+			if len(samples) != 5 || slices.ContainsFunc(samples, func(s any) bool { return !slices.Contains(ids, s.(string)) }) {
+				t.Errorf("%s: examples %v", id, samples)
+			}
+		}
+	}
+}
+
+func TestSelectionIsFixedOnceReserved(t *testing.T) {
+	f := newSelectionProcesses(t)
+	ids := f.many(3)
+	const tagged = `{"tag_name":"Sample","all_history":true}`
+	f.exec(t, `INSERT INTO activity_tags(activity_id,tag_id) SELECT id,$2 FROM activities WHERE user_id=$1`, f.user, f.tag)
+	remove := f.change("remove", bulkTag, fmt.Sprintf(`{"selection_ref":%q,"tag_name":"Sample","mode":"remove"}`, f.ref(tagged)))
+	event, _, done := f.runCall(t, t.Context(), remove)
+	f.many(1)
+	f.exec(t, `UPDATE activities SET sport_type='running' WHERE id=$1`, ids[0])
+	f.exec(t, `UPDATE agent_audit_log SET completed_at=completed_at-interval '10 minutes' WHERE session_id=$1 AND tool_name=$2`, f.session, previewSelectionTool)
+	sink := &toolsCaptureSink{}
+	if got, err := f.b.Execute(t.Context(), remove, sink); err != nil || got.ReasonCode != "in_progress" || len(sink.events) != 0 {
+		t.Errorf("open change after the preview expired: %+v %v", got, err)
+	}
+	f.confirm(t, "remove", event)
+	if got := <-done; got.Outcome != agent.OutcomeSucceeded || !strings.Contains(got.Summary, `"affected":3`) {
+		t.Fatalf("remove: %+v", got)
+	}
+	// The change emptied its own selection. The same call still knows its outcome.
+	got, err := f.b.Execute(t.Context(), remove, &toolsCaptureSink{})
+	if err != nil || got.Source != agent.SourcePriorAction || !strings.Contains(got.Summary, `"affected":3`) {
+		t.Errorf("repeat: %+v %v", got, err)
+	}
+	if again := previewSelection(t, f.b.Deps, f.user, f.session, tagged); again["count"] != 0.0 || again["selection_ref"] != nil {
+		t.Errorf("new preview: %v", again)
+	}
+	other := remove
+	other.Args = json.RawMessage(strings.Replace(string(remove.Args), `"remove"`, `"add"`, 1))
+	if _, err := f.b.Execute(t.Context(), other, &toolsCaptureSink{}); !errors.Is(err, agent.ErrConfirmationConflict) {
+		t.Errorf("other mode under the same call: %v", err)
+	}
+	other = remove
+	other.ToolCallID = "new"
+	if err := f.refused(other); err != errNewPreviewNeeded {
+		t.Errorf("new call with an expired reference: %v", err)
+	}
+}
+
+func TestBoundRecordingsMustAllExist(t *testing.T) {
+	for _, tool := range []string{bulkTag} {
+		t.Run(tool, func(t *testing.T) {
+			f := newSelectionProcesses(t)
+			ids := f.many(3)
+			call := f.change("call", tool, f.args(tool, f.ref(`{"activity_ids":`+idList(ids...)+`}`)))
+			event, _, done := f.runCall(t, t.Context(), call)
+			f.exec(t, `DELETE FROM activities WHERE id=$1`, ids[1])
+			f.confirm(t, "call", event)
+			if got := <-done; got.Outcome == agent.OutcomeSucceeded {
+				t.Errorf("result %+v", got)
+			}
+			var touched int
+			if err := f.setup.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM activity_tags WHERE tag_id=$1)+(SELECT count(*) FROM activity_gear_assignments WHERE gear_id=$2)
+				+(SELECT count(*) FROM background_jobs WHERE user_id=$3)`, f.tag, f.gear, f.user).Scan(&touched); err != nil || touched != 0 {
+				t.Errorf("%d changes to the rest: %v", touched, err)
+			}
+			if status, _ := f.entry(t, "call"); status != "error" {
+				t.Errorf("stored %s", status)
+			}
+		})
 	}
 }
 
@@ -722,6 +567,153 @@ func TestRecomputeHoldsItsRecordings(t *testing.T) {
 	for _, summary := range []string{got.Summary, repeat.Summary} {
 		if err != nil || !strings.Contains(summary, `"status":"accepted"`) || !strings.Contains(summary, "does not prove") || strings.Contains(summary, `"started"`) {
 			t.Errorf("claims a start: %s %v", summary, err)
+		}
+	}
+}
+
+// Calls in the format of earlier versions only find what became of them.
+func TestEarlierBulkCallsOnlyRepeat(t *testing.T) {
+	f := newSelectionProcesses(t)
+	ids := f.many(2)
+	stored := func(id, tool, args, status string) {
+		f.t.Helper()
+		f.exec(t, `INSERT INTO agent_audit_log(user_id,session_id,tool_call_id,tool_name,args,result_status,result_detail,completed_at)
+			VALUES($1,$2,$3,$4,$5::jsonb,$6,$7::jsonb,CASE WHEN $6<>'pending' THEN now()-interval '1 day' END)`, f.user, f.session, id, tool, args, status,
+			`{"caller":{"transport":"internal_chat"},"interactive":true,"result":{"status":"started","activity_count":2,"job_id":"`+uuid.NewString()+`"}}`)
+	}
+	upper := strings.ToUpper(ids[0])
+	tagCall := `{"tag_name":" Gone ","mode":"add","selection":{"activity_ids":["` + upper + `","` + ids[1] + `","` + ids[0] + `"]}}`
+	tagEntry := `{"tag_name":"Gone","mode":"add","selection":{"activity_ids":` + idList(ids...) + `},"prepared":true,"prepared_tag_id":"` + uuid.NewString() +
+		`","prepared_activity_ids":` + idList(ids...) + `,"prepared_count":2,"prepared_criteria":{}}`
+	for name, tc := range map[string]struct {
+		tool, entry, call string
+		status            string
+		found             bool
+	}{
+		"tag":                  {bulkTag, tagEntry, tagCall, "executed", true},
+		"tag, still open":      {bulkTag, tagEntry, tagCall, "pending", true},
+		"tag, other mode":      {bulkTag, tagEntry, strings.Replace(tagCall, `"add"`, `"remove"`, 1), "executed", false},
+		"tag, other selection": {bulkTag, tagEntry, `{"tag_name":"Gone","mode":"add","selection":{"all_history":true}}`, "executed", false},
+		"tag, other IDs first": {bulkTag, tagEntry, `{"tag_name":"Gone","mode":"add","selection":{"activity_ids":` + idList(ids[1], ids[0]) + `}}`, "executed", true},
+	} {
+		stored(name, tc.tool, tc.entry, tc.status)
+		sink := &toolsCaptureSink{}
+		got, err := f.b.Execute(t.Context(), f.change(name, tc.tool, tc.call), sink)
+		switch {
+		case !tc.found:
+			if !errors.Is(err, agent.ErrConfirmationConflict) || got.Result != nil {
+				t.Errorf("%s: %+v %v", name, got, err)
+			}
+		case tc.status == "pending":
+			if err != nil || got.ReasonCode != reasonOutcomeUnknown {
+				t.Errorf("%s: %+v %v", name, got, err)
+			}
+		default:
+			if err != nil || got.Outcome != agent.OutcomeSucceeded || got.Source != agent.SourcePriorAction {
+				t.Errorf("%s: %+v %v", name, got, err)
+			}
+		}
+		if len(sink.events) != 0 {
+			t.Errorf("%s asked: %v", name, sink.events)
+		}
+		// Without an entry the format is refused like any other wrong input.
+		if err := f.refused(f.change(name+" new", tc.tool, tc.call)); err == nil || !strings.Contains(err.Error(), "selection_ref is required") {
+			t.Errorf("%s started anew: %v", name, err)
+		}
+	}
+	f.allowWrites(bulkGear)
+	got, err := f.b.Execute(t.Context(), f.change("tag", bulkTag, tagCall), &toolsCaptureSink{})
+	if _, denied := errors.AsType[*agent.AccessDeniedError](err); !denied || got.Source == agent.SourcePriorAction {
+		t.Errorf("without the right: %+v %v", got, err)
+	}
+	// The entry of a new call is never found with the old format.
+	f.allowWrites(bulkTag)
+	f.many(1)
+	call := f.change("new", bulkTag, f.args(bulkTag, f.ref(`{"activity_ids":`+idList(ids...)+`}`)))
+	f.saved(call)
+	call.Args = json.RawMessage(`{"tag_name":"Sample","mode":"add","selection":{"activity_ids":` + idList(ids...) + `}}`)
+	if _, err := f.b.Execute(t.Context(), call, &toolsCaptureSink{}); !errors.Is(err, agent.ErrConfirmationConflict) {
+		t.Errorf("old format on a new entry: %v", err)
+	}
+}
+
+// A change with nothing to do is finished without a question. It must not store
+// or tell anything for a session that was deleted meanwhile.
+func TestFinishedSelectionOfADeletedSession(t *testing.T) {
+	f := newSelectionProcesses(t)
+	f.many(2)
+	f.saved(f.change("first", bulkTag, f.args(bulkTag, f.ref(`{"all_history":true}`))))
+	ref := f.ref(`{"all_history":true}`)
+	f.exec(t, `DELETE FROM chat_sessions WHERE id=$1`, f.session)
+	if err := f.refused(f.change("again", bulkTag, f.args(bulkTag, ref))); !errors.Is(err, errNotRegistered) {
+		t.Errorf("deleted session: %v", err)
+	}
+}
+
+// The prepared form is only made by the server, and a request never contains it.
+func TestPreparedRecordingsAreNoInput(t *testing.T) {
+	f := newSelectionProcesses(t)
+	ids := f.many(2)
+	for tool, args := range map[string]string{
+		bulkTag: fmt.Sprintf(`{"tag_id":%q,"tag_name":"Sample","mode":"add","activity_ids":%s}`, f.tag, idList(ids...)),
+	} {
+		if err := f.refused(f.change(tool, tool, args)); err == nil {
+			t.Errorf("%s took prepared arguments", tool)
+		}
+		registered, _ := f.a.Registry.Get(tool)
+		if err := registered.checkPreparedArgs(json.RawMessage(f.args(tool, "s1:1"))); err == nil {
+			t.Errorf("%s would execute a request", tool)
+		}
+	}
+}
+
+func TestSelectionWithOneConnectionPerPool(t *testing.T) {
+	f := newSelectionProcesses(t)
+	ids := f.many(2)
+	single := singleToolDB(t)
+	f.a.Deps.DB, f.a.Deps.Readonly = single, single.ReadonlyPool
+	f.a.Deps.Audit, f.a.Deps.Access = agent.NewAuditWriter(single), agent.AssistantAccess(single)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for _, tool := range []string{bulkTag} {
+			f.saved(f.change(tool, tool, f.args(tool, f.ref(`{"activity_ids":`+idList(ids...)+`}`))))
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("waits for a second connection")
+	}
+}
+
+func TestLongIDListsStayInside(t *testing.T) {
+	reg := NewRegistry()
+	RegisterAll(reg)
+	ids := make([]string, maxReplayedActivityIDs+1)
+	for i := range ids {
+		ids[i] = uuid.NewString()
+	}
+	everything := agent.DefaultAccessSettings()
+	everything.WriteEnabled, everything.AllowedWriteTools = true, writeToolNames(reg)
+	rights := agent.NewAccessRights(everything)
+	for tool, format := range map[string]string{
+		previewSelectionTool: `{"activity_ids":%s}`,
+		bulkTag:              `{"tag_name":"Sample","mode":"add","selection":{"activity_ids":%s}}`,
+		bulkGear:             `{"gear_id":"` + ids[0] + `","role_key":"primary","activity_ids":%s}`,
+		bulkRecompute:        `{"activity_ids":%s}`,
+	} {
+		registered, _ := reg.Get(tool)
+		for n, want := range map[int]bool{maxReplayedActivityIDs: true, maxReplayedActivityIDs + 1: false} {
+			if got := reg.mayReplay(registered, fmt.Appendf(nil, format, idList(ids[:n]...)), rights, nil); got != want {
+				t.Errorf("%s with %d IDs: replay %v", tool, n, got)
+			}
+		}
+	}
+	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{Access: grantedAccess()}))
+	for n, want := range map[int]string{5: `{"activity_ids":` + idList(ids[:5]...) + `}`, 6: `{"activity_id_count":6,"activity_id_examples":` + idList(ids[:5]...) + `}`} {
+		if got, ok := runtime.PublicToolCallArgs(previewSelectionTool, json.RawMessage(`{"activity_ids":`+idList(ids[:n]...)+`}`)); !ok || !jsonEqualRaw(got, json.RawMessage(want)) {
+			t.Errorf("shown arguments for %d IDs: %s", n, got)
 		}
 	}
 }

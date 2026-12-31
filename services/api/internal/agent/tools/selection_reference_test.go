@@ -2,6 +2,7 @@ package tools
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -57,6 +58,19 @@ func previewRef(t testing.TB, deps *Deps, userID, sessionID, selection string) s
 		t.Fatalf("no reference: %v", result)
 	}
 	return ref
+}
+
+// referenceTo is the reference as a preparation receives it.
+func referenceTo(t testing.TB, deps *Deps, userID, selection string) *selectionReference {
+	t.Helper()
+	session := uuid.NewString()
+	env := NewExecutionEnvelope(NewRegistry(), deps)
+	reference, err := env.selectionOf(t.Context(), ConfirmableActionRequest{UserID: userID, SessionID: session,
+		Args: fmt.Appendf(nil, `{"selection_ref":%q}`, previewRef(t, deps, userID, session, selection))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reference
 }
 
 func idList(ids ...string) string {

@@ -606,32 +606,29 @@ func TestBulkTagActivitiesPrepareAndExecuteUsesPreparedIDsOnly(t *testing.T) {
 	}
 
 	db := &database.DB{Pool: pool}
-	prepared, err := prepareBulkTagActivities(ctx, &Deps{DB: db, Readonly: pool}, userA, json.RawMessage(`{
-		"tag_name":"Bulk",
-		"mode":"add",
-		"selection":{"sport_type":"running","min_distance_km":10,"days":30}
-	}`))
+	deps := &Deps{DB: db, Readonly: testdb.OpenReadonly(t)}
+	prepared, err := prepareBulkTagActivities(ctx, deps, userA, json.RawMessage(`{"tag_name":"Bulk","mode":"add"}`),
+		referenceTo(t, deps, userA, `{"sport_type":"running","min_distance_km":10,"days":30}`))
 	if err != nil {
 		t.Fatalf("prepareBulkTagActivities: %v", err)
 	}
-	var preparedArgs bulkTagActivitiesArgs
+	var preparedArgs preparedBulkTag
 	if err := json.Unmarshal(prepared.Args, &preparedArgs); err != nil {
 		t.Fatalf("decode prepared args: %v", err)
 	}
-	if !reflect.DeepEqual(preparedArgs.PreparedActivityIDs, []string{ownMatch}) {
-		t.Fatalf("prepared ids = %#v, want only %s", preparedArgs.PreparedActivityIDs, ownMatch)
+	if !reflect.DeepEqual(preparedArgs.ActivityIDs, []string{ownMatch}) {
+		t.Fatalf("prepared ids = %#v, want only %s", preparedArgs.ActivityIDs, ownMatch)
 	}
-
-	preparedArgs.Selection = activitySelectionCriteria{ActivityIDs: []string{otherUserActivity, ownNonMatch}, AllHistory: true}
-	executeRaw, err := json.Marshal(preparedArgs)
-	if err != nil {
-		t.Fatalf("marshal execute args: %v", err)
+	// A request next to the prepared arguments is refused, not selected again.
+	mixed := json.RawMessage(strings.Replace(string(prepared.Args), "{", `{"selection_ref":"s1:1",`, 1))
+	if _, err := executeBulkTagActivities(ctx, &WriteExecutionDeps{Deps: &Deps{DB: db}}, userA, mixed); err == nil {
+		t.Fatal("accepted a request as prepared arguments")
 	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatalf("begin tx: %v", err)
 	}
-	result, execErr := executeBulkTagActivities(ctx, &WriteExecutionDeps{Deps: &Deps{DB: db}, Tx: tx}, userA, executeRaw)
+	result, execErr := executeBulkTagActivities(ctx, &WriteExecutionDeps{Deps: &Deps{DB: db}, Tx: tx}, userA, prepared.Args)
 	if execErr != nil {
 		_ = tx.Rollback(ctx)
 		t.Fatalf("executeBulkTagActivities: %v", execErr)
@@ -660,25 +657,11 @@ func TestBulkTagActivitiesConcurrentWithSingleActivityWriterNoDeadlock(t *testin
 	}
 	tagID := insertActivityToolTag(t, pool, userID, "BatchRaceTag")
 
-	addRaw, err := json.Marshal(bulkTagActivitiesArgs{
-		TagName:             "BatchRaceTag",
-		Mode:                "add",
-		Prepared:            true,
-		PreparedTagID:       tagID,
-		PreparedActivityIDs: actIDs,
-		PreparedCount:       len(actIDs),
-	})
+	addRaw, err := json.Marshal(preparedBulkTag{TagID: tagID, TagName: "BatchRaceTag", Mode: "add", ActivityIDs: actIDs})
 	if err != nil {
 		t.Fatalf("marshal add args: %v", err)
 	}
-	remRaw, err := json.Marshal(bulkTagActivitiesArgs{
-		TagName:             "BatchRaceTag",
-		Mode:                "remove",
-		Prepared:            true,
-		PreparedTagID:       tagID,
-		PreparedActivityIDs: actIDs,
-		PreparedCount:       len(actIDs),
-	})
+	remRaw, err := json.Marshal(preparedBulkTag{TagID: tagID, TagName: "BatchRaceTag", Mode: "remove", ActivityIDs: actIDs})
 	if err != nil {
 		t.Fatalf("marshal remove args: %v", err)
 	}

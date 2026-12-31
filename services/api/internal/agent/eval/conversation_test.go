@@ -166,9 +166,8 @@ func TestConversationHarnessRunsAllScenarios(t *testing.T) {
 	}
 	// Lower bound per preset, checked for every UI language: a change to the
 	// loop or the tool offer must not make a scripted turn unreachable.
-	// tiny misses S5 (four tool rounds, one call per step) and S7 (the bulk
-	// write tool with its required preview tool does not fit 4096 tokens).
-	minReached := map[string]int{"tiny": 10, "small": 12, "medium": 12, "large": 12}
+	// tiny misses S5 (four tool rounds, one call per step).
+	minReached := map[string]int{"tiny": 11, "small": 12, "medium": 12, "large": 12}
 	for _, preset := range deterministicPresets {
 		for _, lang := range model.SupportedUserLocales {
 			key := preset + "/" + lang

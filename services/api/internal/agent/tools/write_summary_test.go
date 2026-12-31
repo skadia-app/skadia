@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
@@ -157,7 +158,7 @@ func TestWriteSummaryParamsMatchDeclaration(t *testing.T) {
 		"update_activity_metadata":            q(`{"activity_id":"%s","fields":{"title":"New","description":"d"}}`, activityNamed),
 		"rename_activity":                     q(`{"activity_id":"%s","title":"Renamed"}`, activityNamed),
 		"tag_activity":                        q(`{"activity_id":"%s","tag_name":"Summary Tag","mode":"add"}`, activityNamed),
-		"bulk_tag_activities":                 q(`{"tag_name":"Summary Tag","mode":"add","selection":{"activity_ids":["%s"]}}`, activityNamed),
+		"bulk_tag_activities":                 q(`{"tag_id":"%s","tag_name":"Summary Tag","mode":"add","activity_ids":["%s"]}`, tagID, activityNamed),
 		"create_tag":                          q(`{"name":"Fresh Tag"}`),
 		"update_tag":                          q(`{"tag_id":"%s","fields":{"name":"Renamed Tag","color":"#334455"}}`, tagID),
 		"delete_tag":                          q(`{"tag_id":"%s"}`, tagID),
@@ -227,7 +228,22 @@ func TestWriteSummaryParamsMatchDeclaration(t *testing.T) {
 			}
 			check("SummaryForUser", summary.Text, summary.Params)
 
-			prepared, err := envelope.prepareWritePayload(ctx, tool, ConfirmableActionRequest{UserID: fx.userID, ToolName: tool.Name, Args: args})
+			req := ConfirmableActionRequest{UserID: fx.userID, SessionID: uuid.NewString(), ToolName: tool.Name, Args: args}
+			prepare := func() (*PreparedWrite, error) { return envelope.prepareWritePayload(ctx, tool, req) }
+			if tool.Bound != nil && tool.Bound.Prepare != nil {
+				prepare = func() (*PreparedWrite, error) {
+					prepared, _, err := envelope.boundPayload(ctx, tool, req)
+					return prepared, err
+				}
+				// The example is the prepared form, a request names a preview.
+				var fields map[string]any
+				_ = json.Unmarshal(args, &fields)
+				fields["selection_ref"] = previewRef(t, deps, fx.userID, req.SessionID, fmt.Sprintf(`{"activity_ids":["%s"]}`, fields["activity_ids"].([]any)[0]))
+				delete(fields, "activity_ids")
+				delete(fields, "tag_id")
+				req.Args, _ = json.Marshal(fields)
+			}
+			prepared, err := prepare()
 			if err != nil {
 				t.Fatalf("prepareWritePayload: %v", err)
 			}

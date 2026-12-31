@@ -33,7 +33,7 @@ func (w *AuditWriter) ClaimPendingChecked(ctx context.Context, row database.Agen
 // ClaimFinishedAssignment records an already satisfied request atomically.
 // A conflicting slot, including a pending confirmation, stays untouched.
 func (w *AuditWriter) ClaimFinishedAssignment(ctx context.Context, row database.AgentAuditRow, detail json.RawMessage) (bool, *database.AgentAuditRow, error) {
-	if (row.ToolName != "tag_activity" && row.ToolName != "bulk_tag_activities") || len(detail) == 0 {
+	if row.ToolName != "tag_activity" || len(detail) == 0 {
 		return false, nil, fmt.Errorf("expected a completed tag assignment")
 	}
 	return w.claimWrite(ctx, row, detail, nil)

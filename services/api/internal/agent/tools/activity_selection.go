@@ -29,7 +29,7 @@ const (
 	maxShownActivityIDs = 5
 )
 
-// Both bulk writes that name their recordings themselves accept these filters.
+// A gear change that names its recordings itself accepts these filters.
 const activitySelectionFilters = `"sport_type": {"type": "string"},
     "sub_type": {"type": "string"},
     "days": {"type": "integer", "minimum": 1},
@@ -312,14 +312,6 @@ func (p selectionPreview) response() map[string]any {
 		"truncated":         p.found.Count > len(p.samples),
 		storedSelectionKey:  stored,
 	})
-}
-
-func resolveActivitySelectionIDs(ctx context.Context, pool *pgxpool.Pool, userID string, criteria activitySelectionCriteria, now time.Time, cap int) (*activitySelectionResult, error) {
-	normalized, err := normalizeExplicitActivitySelection(criteria, cap)
-	if err != nil {
-		return nil, err
-	}
-	return resolveNormalizedActivitySelectionIDs(ctx, pool, userID, normalized, now, cap)
 }
 
 func resolveNormalizedActivitySelectionIDs(ctx context.Context, pool *pgxpool.Pool, userID string, normalized activitySelectionCriteria, now time.Time, cap int) (*activitySelectionResult, error) {

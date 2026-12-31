@@ -48,8 +48,8 @@ func newBoundProcesses(t *testing.T, observers ...pgx.QueryTracer) *boundProcess
 	})
 	tool.Impact = Impact{Objects: ObjectsOne}
 	tool.Bound = &BoundWrite{
-		Request:       func(args json.RawMessage) (json.RawMessage, error) { return args, nil },
-		StoredRequest: func(args json.RawMessage) (json.RawMessage, error) { return args, nil },
+		Request: func(args json.RawMessage) (json.RawMessage, error) { return args, nil },
+		Earlier: &earlierInput{Schema: tool.InputSchema, Request: func(args json.RawMessage) (json.RawMessage, error) { return args, nil }},
 	}
 	reg.Register(tool)
 	process := func() *AgentToolRuntime {

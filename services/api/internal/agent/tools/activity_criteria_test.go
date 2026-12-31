@@ -1,15 +1,12 @@
 package tools
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"slices"
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
@@ -175,59 +172,6 @@ func TestActivityHistoryBounds(t *testing.T) {
 	}
 }
 
-func TestActivitySelectionPreviewBounds(t *testing.T) {
-	f := newActivityFixture(t)
-	insertActivityToolTag(t, f.pool, f.userID, "Sample")
-	a := insertActivityToolActivity(t, f.pool, f.userID, "First")
-	b := insertActivityToolActivity(t, f.pool, f.userID, "Second")
-	insertActivityToolActivity(t, f.pool, f.userID, "Third")
-	f.exec(t, `UPDATE activities SET started_at='2020-01-05' WHERE user_id=$1`, f.userID)
-	ids := []string{a, b}
-	for _, bounds := range []string{"", `,"date_to":"2020-01-05"`} {
-		selection := fmt.Sprintf(`{"activity_ids":["%s","%s"],"all_history":true%s}`, a, b, bounds)
-		want := map[string]any{"activity_ids": ids}
-		if bounds == "" {
-			want["all_history"] = true
-		} else {
-			want["date_to"] = "2020-01-05"
-		}
-		got, err := executePreviewActivitySelection(t.Context(), &PreviewExecutionDeps{Readonly: f.deps.Readonly}, f.userID, json.RawMessage(selection))
-		if err != nil {
-			t.Fatal(err)
-		}
-		preview := got.(map[string]any)
-		checkCriteria(t, preview, want)
-		samples := preview["sample_activities"].([]map[string]any)
-		if preview["count"] != 2 || len(samples) != 2 || !slices.Contains(ids, samples[0]["id"].(string)) || !slices.Contains(ids, samples[1]["id"].(string)) || samples[0]["id"] == samples[1]["id"] {
-			t.Fatal(preview)
-		}
-		for toolName, raw := range map[string]string{
-			"bulk_tag_activities":     `{"tag_name":"Sample","mode":"add","selection":` + selection + "}",
-			"batch_set_activity_gear": `{"role_key":"primary","gear_id":"` + f.gearID + `","selection":` + selection + "}",
-		} {
-			tool, ok := f.reg.Get(toolName)
-			if !ok {
-				t.Fatalf("missing %s", toolName)
-			}
-			prepared, err := tool.PrepareWrite(t.Context(), f.deps, f.userID, json.RawMessage(raw))
-			if err != nil {
-				t.Fatal(err)
-			}
-			checkCriteria(t, prepared.Preview.(map[string]any), want)
-			var p struct {
-				Tag  []string `json:"prepared_activity_ids"`
-				Gear []string `json:"activity_ids"`
-			}
-			if err := json.Unmarshal(prepared.Args, &p); err != nil {
-				t.Fatal(err)
-			}
-			if got := append(p.Tag, p.Gear...); !slices.Equal(got, []string{samples[0]["id"].(string), samples[1]["id"].(string)}) {
-				t.Errorf("%s ids = %v", toolName, got)
-			}
-		}
-	}
-}
-
 func TestActivityComparisonScope(t *testing.T) {
 	f := newActivityFixture(t)
 	f.exec(t, `INSERT INTO activities(user_id,started_at,sport_type,is_indoor,visited_country_codes) VALUES
@@ -240,67 +184,6 @@ func TestActivityComparisonScope(t *testing.T) {
 		if p["count"] != int64(i+1) || p["range"] != "2025-01-01 - "+end {
 			t.Error(p)
 		}
-	}
-}
-
-func TestActivityBulkTagConfirmation(t *testing.T) {
-	for _, legacy := range []bool{false, true} {
-		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
-			f := newActivityFixture(t)
-			tag := insertActivityToolTag(t, f.pool, f.userID, "Sample")
-			a := insertActivityToolActivity(t, f.pool, f.userID, "First")
-			b := insertActivityToolActivity(t, f.pool, f.userID, "Later")
-			c := insertActivityToolActivity(t, f.pool, f.userID, "Unnamed")
-			f.exec(t, `UPDATE activities SET started_at=CASE WHEN id=$2 THEN '2020-01-06'::timestamptz ELSE '2020-01-05'::timestamptz END, sport_type=CASE WHEN id=$3 THEN 'cycling' ELSE 'running' END WHERE user_id=$1`, f.userID, b, c)
-			deps := actionDeps(t, f.db, f.userID)
-			deps.Readonly = f.deps.Readonly
-			deps.Access = grantedAccess("bulk_tag_activities")
-			envelope := NewExecutionEnvelope(f.reg, deps)
-			selection := `{"sport_type":"running","all_history":true,"date_to":"2020-01-05"}`
-			req := ConfirmableActionRequest{UserID: f.userID, SessionID: uuid.NewString(), ToolCallID: "tag", ToolName: "bulk_tag_activities", Args: json.RawMessage(`{"tag_name":"Sample","mode":"add","selection":` + selection + "}")}
-			ctx := t.Context()
-			got, err := executePreviewActivitySelection(ctx, &PreviewExecutionDeps{Readonly: deps.Readonly}, f.userID, json.RawMessage(selection))
-			if err != nil {
-				t.Fatal(err)
-			}
-			preview := got.(map[string]any)
-			samples := preview["sample_activities"].([]map[string]any)
-			if preview["count"] != 1 || len(samples) != 1 || samples[0]["id"] != a {
-				t.Fatal(preview)
-			}
-			want := map[string]any{"sport_type": "running", "date_to": "2020-01-05"}
-			checkCriteria(t, preview, want)
-			tool, _ := f.reg.Get(req.ToolName)
-			if legacy {
-				tool.PrepareWrite = func(context.Context, *Deps, string, json.RawMessage) (*PreparedWrite, error) {
-					return &PreparedWrite{Args: json.RawMessage(fmt.Sprintf(`{"tag_name":"Sample","mode":"add","selection":%s,"prepared":true,"prepared_tag_id":"%s","prepared_activity_ids":["%s"],"prepared_count":1,"prepared_criteria":%s}`, selection, tag, a, selection))}, nil
-				}
-			}
-			first, err := envelope.PrepareAction(ctx, req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			tool.PrepareWrite = prepareBulkTagActivities
-			second, err := envelope.PrepareAction(ctx, req)
-			if err != nil || first.ActionID != second.ActionID {
-				t.Fatalf("repeat: %v %v", second, err)
-			}
-			if second.Status != ActionStatusPending || second.Response != nil {
-				t.Fatalf("the repeat got its own receiver: %+v", second)
-			}
-			// The open request keeps its recordings, whatever a new selection finds.
-			f.exec(t, `UPDATE activities SET started_at=CASE WHEN id=$2 THEN '2020-01-05'::timestamptz ELSE '2020-01-06'::timestamptz END WHERE user_id=$1`, f.userID, b)
-			if third, err := envelope.PrepareAction(ctx, req); err != nil || third.ActionID != first.ActionID || third.Status != ActionStatusPending {
-				t.Fatalf("changed selection: %v %v", third, err)
-			}
-			confirmEnvelopeTool(t, envelope, req.SessionID, req.ToolCallID)
-			if _, err := envelope.ExecuteConfirmedAction(ctx, first.ActionID, f.userID); err != nil {
-				t.Fatal(err)
-			}
-			for _, id := range []string{a, b, c} {
-				assertActivityTagLinked(t, f.pool, id, tag, id == a)
-			}
-		})
 	}
 }
 

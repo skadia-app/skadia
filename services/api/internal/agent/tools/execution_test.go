@@ -454,7 +454,7 @@ func TestValidateArgsExtremeExponents(t *testing.T) {
 			t.Errorf("extreme exponent: %v", err)
 		}
 	}
-	if err := ValidateToolArgs(BulkTagActivitiesTool(), json.RawMessage(`{"mode":"add","tag_name":"example","prepared_criteria":{"values":[1e2000000]}}`)); err != agent.ToolInputError("number exponent is out of range") {
+	if err := ValidateToolArgs(BulkTagActivitiesTool(), json.RawMessage(`{"mode":"add","tag_name":"example","selection":{"values":[1e2000000]}}`)); err != agent.ToolInputError("number exponent is out of range") {
 		t.Errorf("array: %v", err)
 	}
 }

@@ -44,6 +44,8 @@ func NewGateway(reg *Registry, deps *Deps) *Gateway {
 // decision is one question to Registry.decide.
 type decision struct {
 	args json.RawMessage
+	// schema replaces the input schema of the tool, for an earlier format.
+	schema json.RawMessage
 	// listing asks whether a tool can be offered at all. There are no
 	// arguments yet, so a tool with an area per call counts as allowed as
 	// soon as one of its areas is readable.
@@ -82,7 +84,11 @@ func (r *Registry) decide(name string, q decision) *refusal {
 	// Invalid arguments keep their own error: a wrong value must not read
 	// like a switched-off area.
 	if !q.listing {
-		if err := validateArgs(tool.Name, tool.InputSchema, q.args); err != nil {
+		schema := tool.InputSchema
+		if q.schema != nil {
+			schema = q.schema
+		}
+		if err := validateArgs(tool.Name, schema, q.args); err != nil {
 			return &refusal{"", err}
 		}
 	}
@@ -164,6 +170,11 @@ func (r *Registry) mayReplay(tool *Tool, args json.RawMessage, rights agent.Acce
 // authorize decides about one call and returns a context that carries the
 // rights to the tool. It reads the rights from the store on every call.
 func (e *ExecutionEnvelope) authorize(ctx context.Context, req ToolExecutionRequest) (context.Context, *refusal) {
+	return e.authorizeArgs(ctx, req, nil)
+}
+
+// authorizeArgs is authorize with a schema of its own for the arguments.
+func (e *ExecutionEnvelope) authorizeArgs(ctx context.Context, req ToolExecutionRequest, schema json.RawMessage) (context.Context, *refusal) {
 	if e == nil || e.Registry == nil {
 		return ctx, &refusal{agent.ToolUnavailableUnknown, fmt.Errorf("tool registry is not configured")}
 	}
@@ -174,6 +185,7 @@ func (e *ExecutionEnvelope) authorize(ctx context.Context, req ToolExecutionRequ
 	rights := e.rights(ctx, req.UserID)
 	if no := e.Registry.decide(req.ToolName, decision{
 		args:   req.Args,
+		schema: schema,
 		rights: rights,
 		admin: func(tool *Tool) error {
 			return requireAdminAccess(ctx, e.Deps, req.UserID, req.IsAdmin, tool)

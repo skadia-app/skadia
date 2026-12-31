@@ -81,7 +81,7 @@
     },
     "bulk_tag_activities": {
       "area": "automation_tags",
-      "summary": "Add or remove an existing tag on a prepared activity selection after user confirmation.",
+      "summary": "Add or remove a tag on a previewed selection.",
       "write": true,
       "requires": [
         "preview_activity_selection"

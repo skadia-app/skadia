@@ -121,7 +121,7 @@ func StartRecomputeActivitiesTool() *Tool {
 		SummaryParams:        []string{"count"},
 		PrepareWrite:         prepareStartRecomputeActivities,
 		ExecuteWrite:         executeStartRecomputeActivities,
-		Bound:                &BoundWrite{Request: recomputeRequest, StoredRequest: recomputeRequest},
+		Bound:                &BoundWrite{Request: recomputeRequest, Earlier: &earlierInput{Request: recomputeRequest}},
 	}
 }
 

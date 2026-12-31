@@ -101,6 +101,11 @@ func (e *ExecutionEnvelope) prepareAction(ctx context.Context, req ConfirmableAc
 	}
 	ctx, no := e.authorize(ctx, ToolExecutionRequest{UserID: req.UserID, ToolName: req.ToolName, Args: req.Args, IsAdmin: req.Caller.IsAdmin})
 	if no != nil {
+		if tool.Bound != nil {
+			if earlier, err := e.repeatEarlierInput(ctx, tool, req, interactive); earlier != nil || err != nil {
+				return earlier, err
+			}
+		}
 		return nil, no.err
 	}
 	if tool.Bound != nil {
@@ -220,7 +225,7 @@ func (e *ExecutionEnvelope) existingPreparation(ctx context.Context, req Confirm
 		comparable = auditArgs
 	}
 	same := jsonEqualRaw(existing.Args, comparable)
-	if existing.ResultStatus != string(ActionStatusPending) && isTagAssignment(existing.ToolName) {
+	if existing.ResultStatus != string(ActionStatusPending) && existing.ToolName == "tag_activity" {
 		same = sameFinishedAssignment(existing.Args, comparable)
 	}
 	if existing.ToolName != req.ToolName || !same {
@@ -723,16 +728,22 @@ func (e *ExecutionEnvelope) actionSummary(ctx context.Context, tool *Tool, req C
 }
 
 func (e *ExecutionEnvelope) prepareWritePayload(ctx context.Context, tool *Tool, req ConfirmableActionRequest) (*PreparedWrite, error) {
+	return e.preparePayload(ctx, tool, tool.PrepareWrite, req)
+}
+
+type prepareWriteFunc = func(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (*PreparedWrite, error)
+
+func (e *ExecutionEnvelope) preparePayload(ctx context.Context, tool *Tool, prepare prepareWriteFunc, req ConfirmableActionRequest) (*PreparedWrite, error) {
 	out := &PreparedWrite{Args: append(json.RawMessage(nil), req.Args...)}
-	if tool.PrepareWrite != nil {
-		prepared, err := tool.PrepareWrite(ctx, e.Deps, req.UserID, req.Args)
+	if prepare != nil {
+		prepared, err := prepare(ctx, e.Deps, req.UserID, req.Args)
 		if err != nil {
 			return nil, err
 		}
 		if prepared != nil {
 			if len(prepared.Args) > 0 {
 				out.Args = append(json.RawMessage(nil), prepared.Args...)
-				if err := validateArgs(tool.Name, tool.InputSchema, out.Args); err != nil {
+				if err := tool.checkPreparedArgs(out.Args); err != nil {
 					return nil, err
 				}
 			}
@@ -763,6 +774,14 @@ func (e *ExecutionEnvelope) prepareWritePayload(ctx context.Context, tool *Tool,
 		out.Preview = actionPreview(tool.Name, out.Args)
 	}
 	return out, nil
+}
+
+// checkPreparedArgs validates what the preparation made of a request.
+func (t *Tool) checkPreparedArgs(args json.RawMessage) error {
+	if t.Bound != nil && len(t.Bound.PreparedSchema) > 0 {
+		return validateArgs(t.Name, t.Bound.PreparedSchema, args)
+	}
+	return validateArgs(t.Name, t.InputSchema, args)
 }
 
 func previewFromPreparedOrArgs(preview any, toolName string, args json.RawMessage) any {
