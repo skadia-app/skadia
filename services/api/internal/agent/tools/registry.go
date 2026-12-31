@@ -312,6 +312,8 @@ func (e adminRequiredError) Error() string {
 	return "admin privileges required for tool: " + string(e)
 }
 
+func (adminRequiredError) Is(err error) bool { return err == agent.ErrToolForbidden }
+
 // requireAdminAccess enforces Tool.RequiresAdmin fail-closed across all tool
 // execution entry points, verifying both the caller's admin flag and (when DB
 // is wired) live users.is_admin state to guard against mid-session demotions.

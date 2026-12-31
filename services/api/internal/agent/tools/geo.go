@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/osm/pois"
@@ -259,7 +260,7 @@ func buildGeoVisitsSQL(userID string, args queryGeoFeaturesArgs, now time.Time) 
 		for _, id := range args.ActivityIDs {
 			parsed, err := uuid.Parse(id)
 			if err != nil {
-				return geoVisits{}, fmt.Errorf("invalid activity_id %q: %w", id, err)
+				return geoVisits{}, agent.ToolInputError("activity_ids must be UUIDs")
 			}
 			ids = append(ids, parsed)
 		}
@@ -455,7 +456,7 @@ WHERE ST_DWithin(geom::geography, ST_Point($1,$2)::geography, $3)
 	if args.MaxSacScale != "" {
 		maxLevel := sacScaleOrder[args.MaxSacScale]
 		if maxLevel == 0 {
-			return "", nil, fmt.Errorf("invalid max_sac_scale %q", args.MaxSacScale)
+			return "", nil, agent.ToolInputError("max_sac_scale is unknown")
 		}
 		allowed := make([]string, 0, len(sacScaleOrder))
 		for scale, level := range sacScaleOrder {
@@ -506,11 +507,11 @@ func (a queryGeoFeaturesArgs) groupBy() string {
 func parseMTBScale(value string) (int, error) {
 	matches := mtbScaleDigits.FindString(value)
 	if matches == "" {
-		return 0, fmt.Errorf("invalid max_mtb_scale %q", value)
+		return 0, agent.ToolInputError("max_mtb_scale must be S0 to S5")
 	}
 	parsed, err := strconv.Atoi(matches)
 	if err != nil || parsed < 0 || parsed > 5 {
-		return 0, fmt.Errorf("invalid max_mtb_scale %q", value)
+		return 0, agent.ToolInputError("max_mtb_scale must be S0 to S5")
 	}
 	return parsed, nil
 }

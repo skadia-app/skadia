@@ -333,10 +333,10 @@ func executeAddGearComponent(ctx context.Context, deps *WriteExecutionDeps, user
 	}
 	in.Type = componentType
 	if strings.TrimSpace(in.GearID) == "" || in.Name == "" || in.Type == "" {
-		return nil, fmt.Errorf("INVALID_ARGUMENT")
+		return nil, agent.ErrToolArguments
 	}
 	if err := database.ValidatePurchaseDate(trimPtr(in.PurchaseDate)); err != nil {
-		return nil, fmt.Errorf("INVALID_ARGUMENT")
+		return nil, agent.ErrToolArguments
 	}
 	if err := requireOwnedGear(ctx, deps, in.GearID, userID); err != nil {
 		return nil, err
@@ -362,7 +362,7 @@ func executeAddGearComponent(ctx context.Context, deps *WriteExecutionDeps, user
 		component, err = database.CreateComponentTx(ctx, deps.Tx, in.GearID, create)
 		return err
 	}); errors.Is(err, database.ErrParentComponentNotFound) {
-		return nil, fmt.Errorf("FORBIDDEN")
+		return nil, agent.ErrToolForbidden
 	} else if err != nil {
 		return nil, err
 	}
@@ -404,7 +404,7 @@ func executeRecordGearServiceEvent(ctx context.Context, deps *WriteExecutionDeps
 		return nil, err
 	}
 	if strings.TrimSpace(in.PerformedAt) == "" {
-		return nil, fmt.Errorf("INVALID_ARGUMENT")
+		return nil, agent.ErrToolArguments
 	}
 	create := &database.ServiceEventCreate{
 		IntervalID:  trimPtr(in.IntervalID),
@@ -523,11 +523,11 @@ func executeBatchSetActivityGear(ctx context.Context, deps *WriteExecutionDeps, 
 	}
 	_, gearID, ok := parseStrictUUID(in.GearID)
 	if !ok {
-		return nil, fmt.Errorf("INVALID_ARGUMENT")
+		return nil, agent.ErrToolArguments
 	}
 	ids, err := normalizeStrictActivityIDs(in.ActivityIDs, maxBulkTagActivityIDs)
 	if err != nil || len(ids) != len(in.ActivityIDs) {
-		return nil, fmt.Errorf("INVALID_ARGUMENT")
+		return nil, agent.ErrToolArguments
 	}
 	if err := assignPrimaryGear(ctx, deps, userID, gearID, ids); err != nil {
 		return nil, err
@@ -676,14 +676,14 @@ func parseCreateChainRotationArgs(args json.RawMessage) (createChainRotationArgs
 	in.GearID = strings.TrimSpace(in.GearID)
 	name, err := database.RotationName(in.Name)
 	if err != nil {
-		return createChainRotationArgs{}, fmt.Errorf("INVALID_ARGUMENT: %w", err)
+		return createChainRotationArgs{}, agent.ArgumentError(err)
 	}
 	in.Name = name
 	for i := range in.ComponentIDs {
 		in.ComponentIDs[i] = strings.TrimSpace(in.ComponentIDs[i])
 	}
 	if in.GearID == "" || len(in.ComponentIDs) < 2 {
-		return createChainRotationArgs{}, fmt.Errorf("INVALID_ARGUMENT")
+		return createChainRotationArgs{}, agent.ErrToolArguments
 	}
 	return in, nil
 }
@@ -720,13 +720,13 @@ func validateChainRotationOwnership(ctx context.Context, deps *Deps, userID stri
 		return "", nil, err
 	}
 	if len(namesByID) != len(in.ComponentIDs) {
-		return "", nil, fmt.Errorf("FORBIDDEN")
+		return "", nil, agent.ErrToolForbidden
 	}
 	names := make([]string, 0, len(in.ComponentIDs))
 	for _, componentID := range in.ComponentIDs {
 		name, ok := namesByID[componentID]
 		if !ok {
-			return "", nil, fmt.Errorf("FORBIDDEN")
+			return "", nil, agent.ErrToolForbidden
 		}
 		names = append(names, name)
 	}
@@ -737,7 +737,7 @@ func validateChainRotationOwnership(ctx context.Context, deps *Deps, userID stri
 // the other ownership checks do.
 func ownedComponentError(err error) error {
 	if errors.Is(err, database.ErrComponentNotFound) {
-		return fmt.Errorf("FORBIDDEN")
+		return agent.ErrToolForbidden
 	}
 	return err
 }

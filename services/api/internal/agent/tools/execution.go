@@ -225,7 +225,7 @@ func (e *ExecutionEnvelope) writeTool(name string) (*Tool, error) {
 	}
 	tool, ok := e.Registry.Get(name)
 	if !ok {
-		return nil, fmt.Errorf("unknown tool: %s", name)
+		return nil, fmt.Errorf("%w: %s", agent.ErrUnknownTool, name)
 	}
 	if tool.Permission == PermissionRead {
 		return nil, fmt.Errorf("tool is not a write tool: %s", name)
@@ -425,7 +425,7 @@ func validateToolInput(toolName string, compiled *jsonschema.Schema, args json.R
 	if toolName == "run_sql" && (err != nil || agent.SQLArgument(args) == "") {
 		return agent.ErrSQLArguments
 	}
-	return err
+	return agent.ArgumentError(err)
 }
 
 // Report one correction at a time. Only schema-defined names and constraints

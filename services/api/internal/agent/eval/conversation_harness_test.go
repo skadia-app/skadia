@@ -208,7 +208,7 @@ func (r *fixtureToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeR
 	tool, ok := r.reg.Get(req.ToolName)
 	if !ok {
 		record.Error = "unknown tool"
-		return agent.ToolRuntimeResult{}, fmt.Errorf("unknown tool: %s", req.ToolName)
+		return agent.ToolRuntimeResult{}, fmt.Errorf("%w: %s", agent.ErrUnknownTool, req.ToolName)
 	}
 	if err := tools.CheckToolAdmission(req); err != nil {
 		record.Error = err.Error()

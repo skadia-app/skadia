@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
@@ -274,7 +275,7 @@ func applyRuleEdit(ctx context.Context, deps *WriteExecutionDeps, userID string,
 		return nil, err
 	}
 	if rule == nil {
-		return nil, fmt.Errorf("FORBIDDEN")
+		return nil, agent.ErrToolForbidden
 	}
 	return map[string]any{"affected_id": rule.ID, "rule_id": rule.ID, "status": "ok"}, nil
 }
@@ -432,7 +433,7 @@ func parseRuleCreate(args json.RawMessage) (*model.AutomationRuleCreate, error) 
 	}
 	create.Name = strings.TrimSpace(create.Name)
 	if create.Name == "" {
-		return nil, fmt.Errorf("INVALID_ARGUMENT")
+		return nil, agent.ErrToolArguments
 	}
 	if err := validateAutomationTriggerEvent(create.TriggerEvent); err != nil {
 		return nil, err
@@ -446,12 +447,12 @@ func decodeUpdateAutomationRuleArgs(args json.RawMessage) (updateAutomationRuleA
 		return in, err
 	}
 	if strings.TrimSpace(in.RuleID) == "" {
-		return in, fmt.Errorf("INVALID_ARGUMENT")
+		return in, agent.ErrToolArguments
 	}
 	if in.Fields.Name != nil {
 		name := strings.TrimSpace(*in.Fields.Name)
 		if name == "" {
-			return in, fmt.Errorf("INVALID_ARGUMENT")
+			return in, agent.ErrToolArguments
 		}
 		in.Fields.Name = &name
 	}
@@ -469,7 +470,7 @@ func decodeAutomationRuleIDArgs(args json.RawMessage) (automationRuleIDArgs, err
 		return in, err
 	}
 	if strings.TrimSpace(in.RuleID) == "" {
-		return in, fmt.Errorf("INVALID_ARGUMENT")
+		return in, agent.ErrToolArguments
 	}
 	return in, nil
 }
@@ -545,7 +546,7 @@ func prepareCandidateRule(current model.AutomationRule, u model.AutomationRuleUp
 
 func validateAutomationTriggerEvent(event string) error {
 	if _, ok := automationTriggerEvents[event]; !ok {
-		return fmt.Errorf("invalid trigger_event %q", event)
+		return agent.ToolInputError("trigger_event is unknown")
 	}
 	return nil
 }
@@ -569,7 +570,7 @@ func ownedAutomationRule(ctx context.Context, deps *Deps, userID, ruleID string)
 		return nil, err
 	}
 	if rule == nil {
-		return nil, fmt.Errorf("FORBIDDEN")
+		return nil, agent.ErrToolForbidden
 	}
 	return rule, nil
 }

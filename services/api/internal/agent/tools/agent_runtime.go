@@ -38,7 +38,7 @@ func (r *AgentToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeReq
 	}
 	tool, ok := r.Registry.Get(req.ToolName)
 	if !ok {
-		return agent.ToolRuntimeResult{}, fmt.Errorf("unknown tool: %s", req.ToolName)
+		return agent.ToolRuntimeResult{}, fmt.Errorf("%w: %s", agent.ErrUnknownTool, req.ToolName)
 	}
 	ctx, err := r.account(ctx, req.UserID)
 	if err != nil {
@@ -66,7 +66,7 @@ func (r *AgentToolRuntime) executeTool(ctx context.Context, req agent.ToolRuntim
 // exactly the calls the production runtime admits.
 func CheckToolAdmission(req agent.ToolRuntimeRequest) error {
 	if req.EnforceTools && !stringInList(req.AllowedTools, req.ToolName) {
-		return fmt.Errorf("tool is not available for this turn: %s", req.ToolName)
+		return fmt.Errorf("%w: %s", agent.ErrToolNotOffered, req.ToolName)
 	}
 	return nil
 }

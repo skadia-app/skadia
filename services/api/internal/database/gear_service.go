@@ -296,7 +296,7 @@ func checkServiceInterval(name, metric *string, value *float64) error {
 // database.
 func serviceIntervalError(err error) error {
 	switch {
-	case isUnreadableValue(err):
+	case IsUnreadableValue(err):
 		return fmt.Errorf("%w: unreadable value or date", ErrServiceInterval)
 	case isForeignKeyViolation(err, "gear_service_intervals_component_id_fkey"):
 		return ErrComponentNotFound // deleted meanwhile

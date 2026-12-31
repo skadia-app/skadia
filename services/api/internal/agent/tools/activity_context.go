@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
@@ -227,7 +228,7 @@ func buildActivityTerrainSummarySQL(userID string, args queryActivityTerrainSumm
 	if args.ActivityID != "" {
 		parsed, err := uuid.Parse(args.ActivityID)
 		if err != nil {
-			return "", nil, nil, fmt.Errorf("invalid activity_id: %w", err)
+			return "", nil, nil, agent.ToolInputError("activity_id must be a UUID")
 		}
 		criteria.ActivityIDs = []string{parsed.String()}
 		criteria.AllHistory = true

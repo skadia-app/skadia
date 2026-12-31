@@ -69,7 +69,7 @@ type refusal struct {
 func (r *Registry) decide(name string, q decision) *refusal {
 	tool, ok := r.Get(name)
 	if !ok {
-		return &refusal{agent.ToolUnavailableUnknown, fmt.Errorf("unknown tool: %s", name)}
+		return &refusal{agent.ToolUnavailableUnknown, fmt.Errorf("%w: %s", agent.ErrUnknownTool, name)}
 	}
 	if q.admin != nil {
 		if err := q.admin(tool); err != nil {
