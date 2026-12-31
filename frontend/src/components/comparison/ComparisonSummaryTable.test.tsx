@@ -139,3 +139,31 @@ describe('ComparisonSummaryTable width', () => {
     for (const cell of rowHeaders) expect(cell).toHaveClass('text-left')
   })
 })
+
+describe('ComparisonSummaryTable normalized power', () => {
+  it('shows the value of the device, else the computed one', () => {
+    render(
+      <SourcesProvider
+        sources={[
+          {
+            id: 'source-a',
+            label: 'Source A',
+            color: '#3b82f6',
+            activity: activity({ id: 'activity-a', normalized_power_w: 220, computed_np_w: 199 }),
+          },
+          {
+            id: 'source-b',
+            label: 'Source B',
+            color: '#ef4444',
+            activity: activity({ id: 'activity-b', normalized_power_w: null, computed_np_w: 233 }),
+          },
+        ]}
+      >
+        <ComparisonSummaryTable />
+      </SourcesProvider>,
+    )
+
+    const cells = screen.getByRole('rowheader', { name: 'NP' }).closest('tr')?.querySelectorAll('td')
+    expect(Array.from(cells ?? [], cell => cell.textContent)).toEqual(['220 W', '233 W'])
+  })
+})

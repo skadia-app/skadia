@@ -46,6 +46,15 @@ describe('StatsGrid unit preferences', () => {
   })
 
   it.each([
+    [{ computed_np_w: 233 }, '233 W'],
+    [{ normalized_power_w: 220, computed_np_w: 233 }, '220 W'],
+  ])('shows the normalized power of the device, else the computed one (%o)', (values, shown) => {
+    render(<StatsGrid activity={activity(values)} />)
+
+    expect(screen.getByText(shown)).toBeInTheDocument()
+  })
+
+  it.each([
     [2.4, 1.6],
     [0, null],
     [null, 1.6],

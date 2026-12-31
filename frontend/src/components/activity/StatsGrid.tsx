@@ -11,6 +11,7 @@ import { fieldLabel, fieldUnit, formatSpeedValue, cyclesLabel, defaultSpeedMode 
 import { getSegmentGroup } from '@/lib/sportTaxonomy'
 import { getNetActivityTotals, getNetAverageSpeedMs } from '@/lib/netActivityTotals'
 import { isPedalled, meanPedallingPower } from '@/lib/pedallingPower'
+import { normalizedPower, trainingStressScore } from '@/lib/trainingValues'
 import { localeForLanguage } from '@/i18n/languages'
 import { useUser } from '@/providers/UserProvider'
 import {
@@ -150,6 +151,7 @@ export function StatsGrid({
   const { locale, units } = useUser()
   const unitOptions = { locale: localeForLanguage(locale), units }
   const sport = activity.sport_type
+  const npValue = normalizedPower(activity)
   // Shown only next to an average that is lower because it counts coasting.
   const pedallingPower = useMemo(
     () => (streams && isPedalled(sport, activity.sub_type) ? meanPedallingPower(streams) : null),
@@ -231,10 +233,10 @@ export function StatsGrid({
           value: fmtPower(activity.max_power_w),
         }
       : null,
-    activity.normalized_power_w != null
+    npValue != null
       ? {
           label: 'NP',
-          value: fmtPower(activity.normalized_power_w),
+          value: fmtPower(npValue),
           title: t('activityStats.normalizedPower'),
         }
       : null,
@@ -262,10 +264,10 @@ export function StatsGrid({
         }
       : null,
 
-    // TSS (prefer computed_tss if available, fall back to tss)
+    // TSS
     (() => {
-      const tssValue = activity.computed_tss ?? activity.tss
-      if (tssValue == null || tssValue <= 0) return null
+      const tssValue = trainingStressScore(activity)
+      if (tssValue == null) return null
       const method = activity.tss_method ? TSS_METHOD_INFO[activity.tss_method] : undefined
       const isStrength = STRENGTH_SPORT_TYPES.includes(sport)
       const isHrBased = method?.icon === '♥'

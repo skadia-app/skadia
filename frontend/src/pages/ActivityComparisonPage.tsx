@@ -32,6 +32,7 @@ import {
 } from '@/lib/units'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { displayActivityTitle } from '@/lib/activityTitle'
+import { normalizedPower, trainingStressScore } from '@/lib/trainingValues'
 import { fieldUnit, formatSpeedValue, defaultSpeedMode } from '@/lib/sportFieldLabels'
 
 import { SportIcon } from '@/components/SportIcon'
@@ -199,14 +200,17 @@ function metricRows(
     },
     {
       labelKey: 'np',
-      getValue: a => fmtPower(a.normalized_power_w),
-      getRawValue: a => a.normalized_power_w,
+      getValue: a => fmtPower(normalizedPower(a)),
+      getRawValue: normalizedPower,
       higherIsBetter: true,
     },
     {
       labelKey: 'tss',
-      getValue: a => (a.tss != null ? `${Math.round(a.tss)}` : '\u2014'),
-      getRawValue: a => a.tss,
+      getValue: a => {
+        const tss = trainingStressScore(a)
+        return tss != null ? `${Math.round(tss)}` : '\u2014'
+      },
+      getRawValue: trainingStressScore,
     },
     {
       labelKey: 'calories',
