@@ -48,6 +48,7 @@ describe('ZoneTable unit preferences', () => {
     expect(screen.queryByDisplayValue('36')).not.toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText('Upper bound for zone 2'), { target: { value: '30' } })
+    fireEvent.blur(screen.getByLabelText('Upper bound for zone 2'))
 
     expect(onChange).toHaveBeenCalledWith([
       { name: 'Z1', high: 5 },

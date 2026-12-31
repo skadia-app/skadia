@@ -12,7 +12,7 @@ import { updateTrainingZones, ZONE_TYPES } from '@/api/trainingZones'
 import type { EffectiveFtp, SportZones, ZoneDetail, ZoneType, TrainingZoneUpdate } from '@/api/trainingZones'
 import { speedDisplayUnit, speedFromDisplayValue, speedToDisplayValue, type UnitSystem } from '@/lib/units'
 import { useUser } from '@/providers/UserProvider'
-import ZoneTable from './ZoneTable'
+import ZoneTable, { OPEN_ZONE_HIGH, zoneErrors } from './ZoneTable'
 import type { ZoneRow } from './ZoneTable'
 import { useTranslation } from 'react-i18next'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
@@ -62,7 +62,7 @@ function zoneDetailToRows(detail: ZoneDetail): ZoneRow[] {
 
 function rowsToNamesHighs(rows: ZoneRow[]): { zone_names: string[]; zone_highs: number[] } {
   // Last zone has an implicit infinite upper bound; store it as a large sentinel
-  const highs = rows.map((r, i) => (i === rows.length - 1 ? 9999 : r.high))
+  const highs = rows.map((r, i) => (i === rows.length - 1 ? OPEN_ZONE_HIGH : r.high))
   return { zone_names: rows.map(r => r.name), zone_highs: highs }
 }
 
@@ -230,7 +230,9 @@ function ZoneSection({
               onSuccess: () => setDraft(current => (current === state ? null : current)),
             })
           }
-          disabled={disabled || mutation.isPending || config.isSaveDisabled(state)}
+          disabled={
+            disabled || mutation.isPending || config.isSaveDisabled(state) || zoneErrors(state.rows).some(Boolean)
+          }
           className="cursor-pointer px-3 py-1.5 text-sm font-medium rounded-lg bg-accent-DEFAULT hover:bg-accent-600 text-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
         >
           {mutation.isPending ? strings.saving : strings.sections[config.copyKey].saveLabel}

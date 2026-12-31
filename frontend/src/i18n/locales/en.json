@@ -14101,6 +14101,8 @@
       "high": "High",
       "max": "max",
       "upperBoundAria": "Upper bound for zone {{number}}",
+      "orderError": "Must be above {{value}}",
+      "limitError": "Must be below {{value}}",
       "removeTitle": "Remove zone",
       "removeAria": "Remove zone {{number}}",
       "add": "+ Add zone"

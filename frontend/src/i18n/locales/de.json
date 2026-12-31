@@ -14101,6 +14101,8 @@
       "high": "Obergrenze",
       "max": "max.",
       "upperBoundAria": "Obergrenze für Zone {{number}}",
+      "orderError": "Muss über {{value}} liegen",
+      "limitError": "Muss unter {{value}} liegen",
       "removeTitle": "Zone entfernen",
       "removeAria": "Zone {{number}} entfernen",
       "add": "+ Zone hinzufügen"
