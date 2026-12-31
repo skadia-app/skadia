@@ -2,7 +2,14 @@ package database
 
 import (
 	"reflect"
+	"regexp"
+	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/editor"
 )
 
 func (f passageSourceFixture) checkCourseSource(c mapPassageCourse, id string, want int) {
@@ -39,6 +46,74 @@ func passageCandidateFixture(t *testing.T) (passageSourceFixture, mapPassageCour
 func TestMapPassageCandidateControls(t *testing.T) {
 	f, c, id := passageCandidateFixture(t)
 	f.checkCourseSource(c, id, 1)
+	// Several saved lines still make one source.
+	f.exec(`WITH h AS (DELETE FROM heatmap_lines WHERE activity_id=$1 RETURNING *)
+ INSERT INTO heatmap_lines(user_id,activity_id,sport_type,activity_date,geom,geom_3857)
+ SELECT user_id,activity_id,sport_type,activity_date,g,ST_Transform(g,3857)
+ FROM h CROSS JOIN unnest(ARRAY[ST_GeomFromText('LINESTRING(12 42,12 42.012,12.024 42.012,12.024 42)',4326),
+  ST_GeomFromText('LINESTRING(12.024 42,12.04 42,12.05 42)',4326)]) g`, id)
+	f.checkCourseSource(c, id, 1)
+}
+
+type passagePlanNode struct {
+	Relation    string            `json:"Relation Name"`
+	Subplan     string            `json:"Subplan Name"`
+	Filter      string            `json:"Filter"`
+	IndexCond   string            `json:"Index Cond"`
+	RecheckCond string            `json:"Recheck Cond"`
+	Plans       []passagePlanNode `json:"Plans"`
+}
+
+func (n passagePlanNode) trackScans(candidates bool) []string {
+	if n.Subplan != "" {
+		candidates = n.Subplan == "CTE candidates"
+	}
+	var scans []string
+	if candidates && n.Relation == "activity_tracks" {
+		scans = append(scans, n.Filter+n.IndexCond+n.RecheckCond)
+	}
+	for _, child := range n.Plans {
+		scans = append(scans, child.trackScans(candidates)...)
+	}
+	return scans
+}
+
+// Every scan of the tracks must be tied to one recording and leave the
+// controls to a later step. Row counts would depend on the estimates of
+// the planner. With just sequential scans and nested loops left, a spatial
+// search over all tracks shows up as the filter of the scan. The test finds
+// the step by the name of its CTE.
+func TestMapPassageCandidateLookup(t *testing.T) {
+	f := newPassageSourceFixture(t)
+	c := testMapPassageCourse(t, []mapPassageControl{{[2]float64{12, 42}, 30}, {[2]float64{12.05, 42}, 30}})
+	bound := regexp.MustCompile(`\(activity_id = \w+\.activity_id\)`)
+	for name, db := range map[string]*DB{"owner": f.db, "account": f.reader} {
+		t.Run(name, func(t *testing.T) {
+			ctx := dbaccount.As(t.Context(), f.user)
+			var plans []struct{ Plan passagePlanNode }
+			err := withUserTx(ctx, db.Pool, f.user, requestReadSnapshot, func(tx pgx.Tx) error {
+				for _, method := range []string{"hashjoin", "mergejoin", "indexscan", "indexonlyscan", "bitmapscan"} {
+					if _, err := tx.Exec(ctx, "SET LOCAL enable_"+method+"=off"); err != nil {
+						return err
+					}
+				}
+				query, args := c.sourceQuery([]any{f.user, map[string]string{}, transitionSport, editor.AuditEditTrim, editor.AuditEditSplit, valueCheckEventTimer, nil})
+				return tx.QueryRow(ctx, "EXPLAIN (FORMAT JSON) "+query, args...).Scan(&plans)
+			})
+			if err != nil || len(plans) != 1 {
+				t.Fatalf("explain: %v %v", plans, err)
+			}
+			scans := plans[0].Plan.trackScans(false)
+			if len(scans) == 0 {
+				t.Fatal("found no scan of the tracks")
+			}
+			for _, scan := range scans {
+				if !bound.MatchString(scan) || strings.Contains(scan, "st_intersects") {
+					t.Fatalf("tracks are not looked up by recording: %q", scan)
+				}
+			}
+		})
+	}
 }
 
 func TestMapPassagePreselection(t *testing.T) {
