@@ -2,7 +2,7 @@ package graph
 
 import "testing"
 
-func TestFindNearEdges_ReturnsRawTags(t *testing.T) {
+func TestFindNearEdges_ReturnsTheValuesOfTheEdge(t *testing.T) {
 	tags1 := EncodeOSMTags(&RawTags{
 		Highway: "track",
 		Surface: "gravel",
@@ -14,6 +14,7 @@ func TestFindNearEdges_ReturnsRawTags(t *testing.T) {
 		EdgeCount: 1,
 		Offsets:   []uint32{0, 1, 1},
 		Targets:   []uint32{1},
+		EdgeDist:  []uint32{7583},
 		EdgeTags1: []uint64{tags1},
 		EdgeTags2: []uint64{tags2},
 		NodeLat:   []int32{470000000, 470000000},
@@ -33,6 +34,9 @@ func TestFindNearEdges_ReturnsRawTags(t *testing.T) {
 	}
 	if got[0].Tags2 != tags2 {
 		t.Fatalf("Tags2 = %d, want %d", got[0].Tags2, tags2)
+	}
+	if got[0].LengthCm != 7583 {
+		t.Fatalf("LengthCm = %d, want 7583", got[0].LengthCm)
 	}
 	if got[0].Highway != "track" {
 		t.Fatalf("Highway = %q, want %q", got[0].Highway, "track")

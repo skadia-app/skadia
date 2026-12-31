@@ -98,18 +98,15 @@ func TestHasMatchedTrackLength_AgreesWithTheAggregatedStretches(t *testing.T) {
 		// Every subset of the track points as the matched ones.
 		for subset := range 1 << len(coords) {
 			var matched []int
-			var edgeIdxs []uint32
-			var tags1, tags2 []uint64
+			matches := make([]trackPointMatch, len(coords))
 			for i := range coords {
 				if subset&(1<<i) == 0 {
 					continue
 				}
 				matched = append(matched, i)
-				edgeIdxs = append(edgeIdxs, uint32(i))
-				tags1 = append(tags1, 1)
-				tags2 = append(tags2, inForest)
+				matches[i] = trackPointMatch{OnWay: true, EdgeIdx: uint32(i), Tags1: 1, Tags2: inForest}
 			}
-			starts, _, rangeTags2 := buildMatchedEdgeRanges(edgeIdxs, tags1, tags2, matched, lastCoordIdx)
+			starts, _, rangeTags2 := buildMatchedEdgeRanges(matches)
 			forest, _ := edgetags.AggregateForestProtected(coords, starts, rangeTags2, lastCoordIdx)
 			if got := hasMatchedTrackLength(coords, matched); got != (forest > 0) {
 				t.Errorf("%s, matched %v: hasMatchedTrackLength = %v, forest share of the stretches = %.3f", name, matched, got, forest)
@@ -121,13 +118,8 @@ func TestHasMatchedTrackLength_AgreesWithTheAggregatedStretches(t *testing.T) {
 func TestBuildMatchedEdgeRanges_SplitsAtUnmatchedGaps(t *testing.T) {
 	t1 := graph.EncodeOSMTags(&graph.RawTags{SacScale: "hiking"})
 
-	starts, tags1, tags2 := buildMatchedEdgeRanges(
-		[]uint32{7, 7},
-		[]uint64{t1, t1},
-		[]uint64{0, 0},
-		[]int{0, 2},
-		3,
-	)
+	onEdge := trackPointMatch{OnWay: true, EdgeIdx: 7, Tags1: t1}
+	starts, tags1, tags2 := buildMatchedEdgeRanges([]trackPointMatch{0: onEdge, 2: onEdge, 3: {}})
 
 	wantStarts := []int{0, 1, 2, 3}
 	if !reflect.DeepEqual(starts, wantStarts) {
