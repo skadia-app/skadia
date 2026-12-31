@@ -10,10 +10,6 @@ import { formatWeight as formatUnitWeight, type UnitSystem } from '@/lib/units'
 const SET_TYPE_REST = 0
 const SET_TYPE_ACTIVE = 1
 
-function exerciseLabel(categories: number[] | undefined, t: TFunction): string {
-  return exerciseCategoryLabel(categories?.[0], t) ?? t('activityDetail.strengthSets.unknown')
-}
-
 function setTypeLabel(type: number | undefined, t: TFunction): string {
   if (type === SET_TYPE_ACTIVE) return t('activityDetail.strengthSets.workSet')
   if (type === SET_TYPE_REST) return t('activityDetail.strengthSets.rest')
@@ -51,7 +47,10 @@ export function StrengthSetsTable({ sets }: Props) {
   let currentGroup: (ActivitySet & { index: number })[] = []
 
   sets.forEach((s, i) => {
-    const label = exerciseLabel(s.exercise_categories, t)
+    const exercise = exerciseCategoryLabel(s.exercise_categories?.[0], t)
+    // A rest names no exercise of its own, so it stays in the block it interrupts.
+    const staysInBlock = s.set_type === SET_TYPE_REST && currentGroup.length > 0
+    const label = exercise ?? (staysInBlock ? currentLabel : t('activityDetail.strengthSets.unknown'))
     if (label !== currentLabel) {
       if (currentGroup.length > 0) groups.push({ label: currentLabel, sets: currentGroup })
       currentLabel = label
@@ -70,7 +69,7 @@ export function StrengthSetsTable({ sets }: Props) {
       </div>
       <div className="divide-y divide-neutral-100 dark:divide-neutral-800">
         {groups.map(g => (
-          <div key={g.label} className="px-4 py-3">
+          <div key={g.sets[0].index} className="px-4 py-3">
             <div className="text-sm font-medium text-neutral-800 dark:text-neutral-200 mb-2">{g.label}</div>
             <table className="w-full text-sm">
               <thead>

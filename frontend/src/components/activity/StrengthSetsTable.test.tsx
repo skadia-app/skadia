@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { render, screen, within } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ActivitySet } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
 import { StrengthSetsTable } from './StrengthSetsTable'
@@ -65,6 +65,34 @@ describe('StrengthSetsTable', () => {
     render(<StrengthSetsTable sets={sets} />)
     expect(screen.getByText(i18n.t('activityDetail.strengthSets.exercises.curls'))).toBeInTheDocument()
     expect(screen.getByText(i18n.t('activityDetail.strengthSets.unknown'))).toBeInTheDocument()
+  })
+
+  it('keeps a rest without an exercise in the running block', async () => {
+    await i18n.changeLanguage('en')
+    const rest = { set_type: 0, exercise_categories: undefined }
+    // -1 is how the FIT value for an unknown exercise is stored.
+    const sets = [
+      activitySet({ exercise_categories: [7] }),
+      activitySet(rest),
+      activitySet({ exercise_categories: [7] }),
+    ]
+
+    render(<StrengthSetsTable sets={[...sets, activitySet({ set_type: 0, exercise_categories: [-1] })]} />)
+
+    expect(screen.getAllByText('Curls')).toHaveLength(1)
+    expect(screen.queryByText('Unknown')).not.toBeInTheDocument()
+    expect(screen.getAllByRole('row')).toHaveLength(5)
+  })
+
+  it('gives every block its own key when an exercise comes back', () => {
+    const errors = vi.spyOn(console, 'error')
+    const sets = [7, 8, 7].map(category => activitySet({ exercise_categories: [category] }))
+
+    render(<StrengthSetsTable sets={sets} />)
+
+    expect(screen.getAllByText(i18n.t('activityDetail.strengthSets.exercises.curls'))).toHaveLength(2)
+    expect(errors).not.toHaveBeenCalled()
+    errors.mockRestore()
   })
 
   it('formats FIT kilogram display-unit weights without changing the stored kg value', () => {
