@@ -66,6 +66,9 @@ type servingShutdown struct {
 const (
 	shutdownHTTPTimeout = 5 * time.Second
 	shutdownJobsTimeout = 20 * time.Second
+	// Statements that hang can hold every connection of the pool. The stop
+	// goes on when the cancel does not get one.
+	shutdownCancelTimeout = 3 * time.Second
 )
 
 // stopServing stops the HTTP listener first and finishes in-flight requests,
@@ -105,7 +108,8 @@ const staleQueryAge = 5 * time.Second
 // SIGKILL arrives. Only this process's sessions: other instances and
 // command-line runs that share a database login keep their queries.
 func cancelWorkerQueries(pool *pgxpool.Pool, applicationName string) {
-	ctx := dbaccount.System(context.Background(), dbaccount.Jobs)
+	ctx, cancel := context.WithTimeout(dbaccount.System(context.Background(), dbaccount.Jobs), shutdownCancelTimeout)
+	defer cancel()
 	if _, err := pool.Exec(ctx, "SELECT public.skadia_cancel_worker_queries($1, $2)", applicationName, staleQueryAge); err != nil {
 		slog.Warn("failed to cancel active queries on shutdown", "error", err)
 	}

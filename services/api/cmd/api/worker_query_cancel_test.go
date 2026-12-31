@@ -14,6 +14,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 )
 
 // Two server processes with names as long as the server accepts, equal up
@@ -134,5 +135,36 @@ func checkQueryCancel(t *testing.T, mode dbaccount.Mode, asOwner bool) {
 	}
 	if stopping.Accounts.Reports() != 0 || other.Accounts.Reports() != 0 {
 		t.Error(stopping.Accounts.ReportCounts(), other.Accounts.ReportCounts())
+	}
+}
+
+// Statements that hang can hold every connection of the pool. The stop then
+// goes on without the cancel.
+func TestStopGoesOnWithoutAFreeConnection(t *testing.T) {
+	strictPool, _ := strict.Open(t)
+	cfg := strictPool.Config()
+	cfg.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	held, err := pool.Acquire(dbaccount.System(t.Context(), dbaccount.Jobs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Release()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		cancelWorkerQueries(pool, "skadia-api:"+uuid.NewString())
+	}()
+	select {
+	case <-done:
+	case <-time.After(shutdownCancelTimeout + 10*time.Second):
+		held.Release()
+		<-done
+		t.Fatal("the cancel still waits for a connection")
 	}
 }
