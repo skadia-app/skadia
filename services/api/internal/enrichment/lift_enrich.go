@@ -150,8 +150,7 @@ func replaceStreamLifts(
 	// Without this lock, two callers (e.g. cron retry + manual retry, or two
 	// stream-enrichment pipeline runs) can race on the DELETE → INSERT
 	// sequence below. That race produces duplicated rows on the audit-row
-	// path (lookupCanonicalSegmentEffortIDTx's `ORDER BY created_at DESC LIMIT
-	// 1` becomes non-deterministic) and orphaned segment_efforts.
+	// path and orphaned segment_efforts.
 	//
 	// The lock is session-scoped on a dedicated connection that is held
 	// until the function returns (database.TryLiftLock). A lock that ends
@@ -687,7 +686,7 @@ func liftCandidateEligibility(ctx context.Context, tx pgx.Tx, userID, activityID
 // thread it back to the audit-candidate insert.
 //
 // Tx-bound: the INSERT must be visible to subsequent statements in the same
-// Tx (lookupCanonicalSegmentEffortIDTx + ON CONFLICT semantics for
+// Tx (ON CONFLICT semantics for
 // insertAuditCandidateTx) and must roll back together with the rest of the
 // rebuild on any failure.
 func insertSegmentEffortTx(
@@ -750,24 +749,30 @@ func insertSegmentEffortTx(
 // arrives here.
 //
 // Tx contract: the INSERT runs on tx so it commits atomically with the
-// rest of the rebuild. The IsRejectedAnySourceInWindow read intentionally
-// runs on db.Pool: rejected_by_user rows are preserved across the Tx's
-// destructive cleanup (the DELETE filters NOT alc.rejected_by_user) and
-// are not modified inside the Tx, so a separate-connection
-// READ COMMITTED snapshot returns the same rows the Tx would see.
+// rest of the rebuild. So does the IsRejectedAnySourceInWindow read: only the
+// Tx knows if it has discarded the decisions of the user.
 func insertAuditCandidateTx(
 	ctx context.Context,
-	db *database.DB,
 	tx pgx.Tx,
 	userID, activityID string,
 	ride lifts.LiftRide,
 	segmentEffortID string,
 ) error {
-	suppressed, err := db.IsRejectedAnySourceInWindow(ctx, activityID, ride.StartedAt, ride.EndedAt)
+	suppressed, err := database.IsRejectedAnySourceInWindow(ctx, tx, activityID, ride.StartedAt, ride.EndedAt)
 	if err != nil {
 		return fmt.Errorf("check rejected window: %w", err)
 	}
 	if suppressed {
+		// The ride of a merge is stored for its other lifts. It counts whole, so
+		// the rejected one stays a part of it, as before the detection. The ends of
+		// the lift are known again, so its meters are due.
+		if _, err := tx.Exec(ctx, `
+			UPDATE activity_lift_candidates alc SET segment_effort_id = $4, meters_due_at = '-infinity'
+			WHERE alc.activity_id = $1 AND alc.rejected_by_user AND alc.segment_effort_id IS NULL
+			  AND `+database.SameLiftSQL("alc", "$2::timestamptz", "$3::timestamptz"),
+			activityID, ride.StartedAt, ride.EndedAt, segmentEffortID); err != nil {
+			return fmt.Errorf("link the rejected lift: %w", err)
+		}
 		return nil
 	}
 	_, err = tx.Exec(ctx, `
@@ -836,26 +841,6 @@ func insertHeuristicCandidateTx(
 		return fmt.Errorf("insert: %w", err)
 	}
 	return nil
-}
-
-// lookupCanonicalSegmentEffortIDTx returns the id of the segment_effort
-// that the canonical Stage-2 ride just inserted (matched by activity_id +
-// started_at). Runs on the caller-supplied Tx so the just-inserted
-// canonical row is visible (the destructive cleanup + rebuild commits
-// atomically; a separate-connection lookup would not see the row yet).
-// Returns the empty string when not found — caller treats that as "no
-// canonical row" and skips the audit insert.
-func lookupCanonicalSegmentEffortIDTx(ctx context.Context, tx pgx.Tx, activityID string, startedAt time.Time) (string, error) {
-	var id string
-	err := tx.QueryRow(ctx, `
-		SELECT id FROM segment_efforts
-		WHERE activity_id = $1 AND started_at = $2 AND is_cable_hold_merge = true
-		ORDER BY created_at DESC LIMIT 1
-	`, activityID, startedAt).Scan(&id)
-	if err != nil {
-		return "", fmt.Errorf("lookup: %w", err)
-	}
-	return id, nil
 }
 
 // stage3Row holds the derived metrics for one Stage-3 plan entry after the
@@ -930,7 +915,7 @@ func insertStage3SegmentEffortsBatched(
 		if !ok {
 			continue
 		}
-		suppressed, err := db.IsRejectedAnySourceInWindow(ctx, activityID, row.startedAt, row.endedAt)
+		suppressed, err := database.IsRejectedAnySourceInWindow(ctx, tx, activityID, row.startedAt, row.endedAt)
 		if err != nil {
 			return 0, fmt.Errorf("stage3 check rejected window: %w", err)
 		}

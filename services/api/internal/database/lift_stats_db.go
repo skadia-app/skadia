@@ -27,15 +27,12 @@ import (
 // candidates → 1 segment_effort) and Stage 3 method-A-only inserts
 // (1 audit candidate → 1 segment_effort).
 //
-// soft-reject review: the segment_efforts arm filters out
-// efforts whose audit-row has been soft-rejected by the user. The predicate
-// is "NOT EXISTS a rejected audit-row referencing this effort" rather than
-// a JOIN on segment_effort_id — Stage 2 cable-hold merges produce one
-// canonical effort with N audit-rows, and a JOIN would N-fold the count
-// of every kept merge. The NOT EXISTS form is also correct for
-// segment_efforts that have no audit-row at all (pre-audit-row data): the
-// sub-select returns zero rows, the predicate is true, the effort is
-// counted normally.
+// A ride of several lifts (Stage 2 cable-hold merge: one canonical effort with
+// N audit-rows) counts as a whole while the user has confirmed at least one of
+// them and not rejected it, and not at all once all are rejected. The
+// detection keeps that: it stores such a ride again and leaves its rejected
+// lifts linked to it. A JOIN on segment_effort_id would N-fold the count. An
+// effort without any audit-row (pre-audit-row data) is counted.
 type recomputeOpts struct {
 	skipGearRefresh  bool
 	derivedFollows   bool
@@ -200,10 +197,6 @@ func countedSnappedLiftsSQL(activity string) string {
 		JOIN segments s ON s.id = se.segment_id
 		WHERE se.activity_id = ` + activity + ` AND ` + ImportedLiftSQL("s") + `
 		  AND se.superseded_at IS NULL
-		  AND NOT EXISTS (
-			SELECT 1 FROM activity_lift_candidates alc
-			WHERE alc.segment_effort_id = se.id AND alc.activity_id = se.activity_id AND alc.rejected_by_user = true
-		  )
 		  AND (
 			EXISTS (
 				SELECT 1 FROM activity_lift_candidates alc
@@ -216,6 +209,16 @@ func countedSnappedLiftsSQL(activity string) string {
 				WHERE alc.segment_effort_id = se.id AND alc.activity_id = se.activity_id
 			)
 		  )`
+}
+
+// liftNotRejectedSQL returns the condition that the ride of lift, an alias of
+// activity_lift_candidates, is not rejected. A ride of several lifts is only
+// rejected with all of them.
+func liftNotRejectedSQL(lift string) string {
+	return `(NOT ` + lift + `.rejected_by_user OR EXISTS (
+		SELECT 1 FROM activity_lift_candidates other
+		WHERE other.activity_id = ` + lift + `.activity_id AND other.segment_effort_id = ` + lift + `.segment_effort_id
+		  AND NOT other.rejected_by_user))`
 }
 
 // With countUnconfirmed, candidates count before the user has confirmed them

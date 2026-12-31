@@ -34,9 +34,6 @@ func independentLiftTotalsSQL(countUnconfirmed bool) string {
 			JOIN segments s ON s.id = se.segment_id
 			WHERE se.activity_id = $1 AND %s
 			  AND se.superseded_at IS NULL
-			  AND NOT EXISTS (
-				SELECT 1 FROM activity_lift_candidates alc
-				WHERE alc.segment_effort_id = se.id AND alc.activity_id = se.activity_id AND alc.rejected_by_user = true)
 			  AND (EXISTS (
 					SELECT 1 FROM activity_lift_candidates alc
 					WHERE alc.segment_effort_id = se.id AND alc.activity_id = se.activity_id AND alc.confirmed = true AND NOT alc.rejected_by_user)
@@ -156,15 +153,16 @@ func TestRecomputeLiftStatsMatchesIndependentSums(t *testing.T) {
 	halfConfirmedEffort := fx.liftEffort(t, fx.activityID, lift, version, 11, 70, 35.0, 7.0, false, false)
 	fx.liftCandidate(t, fx.activityID, 35, halfConfirmedEffort, "osm", true, false, 40, 4, 0.0, 20.0)
 	fx.liftCandidate(t, fx.activityID, 36, halfConfirmedEffort, "osm", false, false, 30, 3, 0.0, 15.0)
+	// Nor does one that the user rejected.
+	partlyRejectedEffort := fx.liftEffort(t, fx.activityID, lift, version, 8, 80, 45.0, 9.0, true, false)
+	fx.liftCandidate(t, fx.activityID, 26, partlyRejectedEffort, "osm", true, false, 40, 4, 0.0, 20.0)
+	fx.liftCandidate(t, fx.activityID, 27, partlyRejectedEffort, "osm", true, true, 40, 5, 0.0, 25.0)
 
 	// Efforts that do not count.
 	rejectedEffort := fx.liftEffort(t, fx.activityID, lift, version, 6, 1000, 1000.0, 1000.0, false, false)
 	fx.liftCandidate(t, fx.activityID, 24, rejectedEffort, "osm", true, true, 1000, 1000, 0.0, 1000.0)
 	unconfirmedEffort := fx.liftEffort(t, fx.activityID, lift, version, 7, 2000, 2000.0, 2000.0, false, false)
 	fx.liftCandidate(t, fx.activityID, 25, unconfirmedEffort, "osm", false, false, 2000, 2000, 0.0, 2000.0)
-	partlyRejectedEffort := fx.liftEffort(t, fx.activityID, lift, version, 8, 4000, 4000.0, 4000.0, true, false)
-	fx.liftCandidate(t, fx.activityID, 26, partlyRejectedEffort, "osm", true, false, 2000, 2000, 0.0, 2000.0)
-	fx.liftCandidate(t, fx.activityID, 27, partlyRejectedEffort, "osm", true, true, 2000, 2000, 0.0, 2000.0)
 	fx.liftEffort(t, fx.activityID, lift, version, 9, 8000, 8000.0, 8000.0, false, true) // replaced
 	fx.addDrawnLift(t)                                                                   // lift without a map ID
 
@@ -211,7 +209,7 @@ func TestRecomputeLiftStatsMatchesIndependentSums(t *testing.T) {
 			recompute: func(activityID string) error {
 				return db.RecomputeLiftStats(ctx, fx.userID, activityID)
 			},
-			want: liftTotals{count: 9, durationS: 1320, ascentM: 417.5, descentM: 2.5, distanceM: 2235},
+			want: liftTotals{count: 10, durationS: 1400, ascentM: 426.5, descentM: 2.5, distanceM: 2280},
 		},
 		{
 			name:             "unconfirmed heuristic rides too",
@@ -220,7 +218,7 @@ func TestRecomputeLiftStatsMatchesIndependentSums(t *testing.T) {
 				_, err := fx.pool.Exec(ctx, database.LiftStatsUpdateSQL(true), activityID, fx.userID)
 				return err
 			},
-			want: liftTotals{count: 10, durationS: 1365, ascentM: 429.5, descentM: 3.5, distanceM: 2285},
+			want: liftTotals{count: 11, durationS: 1445, ascentM: 438.5, descentM: 3.5, distanceM: 2330},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -252,8 +250,8 @@ func TestRecomputeLiftStatsMatchesIndependentSums(t *testing.T) {
 	for _, ride := range info.Lifts {
 		seconds += ride.End.Sub(ride.Start).Seconds()
 	}
-	if len(info.Lifts) != 9 || seconds != 1320 {
-		t.Errorf("best efforts leave out %d rides of %.0f s, want 9 rides of 1320 s", len(info.Lifts), seconds)
+	if len(info.Lifts) != 10 || seconds != 1400 {
+		t.Errorf("best efforts leave out %d rides of %.0f s, want 10 rides of 1400 s", len(info.Lifts), seconds)
 	}
 }
 

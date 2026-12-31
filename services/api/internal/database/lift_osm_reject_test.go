@@ -8,9 +8,9 @@ package database_test
 // lift had zero effect on activities.lift_count / lift_duration_s /
 // lift_ascent_m / lift_descent_m / lift_distance_m.
 //
-// Post-fix: recomputeLiftStats excludes segment_efforts whose audit-row was
-// soft-rejected (NOT EXISTS sub-query in the segment_efforts arm). The
-// pre-Phase-4c case (segment_effort without any audit-row) keeps counting.
+// Post-fix: recomputeLiftStats excludes segment_efforts whose audit-rows are all
+// soft-rejected. The pre-Phase-4c case (segment_effort without any audit-row)
+// keeps counting.
 
 import (
 	"context"
@@ -25,8 +25,7 @@ import (
 // TestRecomputeLiftStats_RejectedOSMSegmentEffortExcluded: two OSM-snapped
 // lifts on the activity, one rejected via the audit-row, the other not.
 // Pre-fix: lift_count = 2 (both segment_efforts counted). Post-fix:
-// lift_count = 1 (rejected one filtered out via NOT EXISTS rejected
-// audit-row).
+// lift_count = 1 (the rejected one is left out).
 func TestRecomputeLiftStats_RejectedOSMSegmentEffortExcluded(t *testing.T) {
 	fx := newLiftDedupFixture(t)
 	ctx := context.Background()
@@ -103,16 +102,11 @@ func TestRecomputeLiftStats_RejectedOSMSegmentEffortExcluded(t *testing.T) {
 	}
 }
 
-// TestRecomputeLiftStats_RejectedOSMCableHoldMergeExcluded: a Stage-2
-// cable-hold merge produces 1 segment_effort + N audit-rows referencing it.
-// If the user rejects ANY of the audit-rows the canonical merge is excluded
-// (this is the only sensible UX — the user has no way to reject "half a
-// merged lift"). The NOT EXISTS predicate matches when at least one
-// audit-row carries rejected_by_user=true.
-//
-// Also verifies the dedup contract: without the rejected flag the merge
-// counts as exactly 1, never N.
-func TestRecomputeLiftStats_RejectedOSMCableHoldMergeExcluded(t *testing.T) {
+// TestRecomputeLiftStats_OSMCableHoldMergeCountsWhole: a Stage-2 cable-hold
+// merge produces 1 segment_effort + N audit-rows referencing it. It counts as
+// exactly 1, never N, as long as one confirmed audit-row is not rejected, and
+// not at all once the user has rejected every one of them.
+func TestRecomputeLiftStats_OSMCableHoldMergeCountsWhole(t *testing.T) {
 	fx := newLiftDedupFixture(t)
 	ctx := context.Background()
 
@@ -129,41 +123,50 @@ func TestRecomputeLiftStats_RejectedOSMCableHoldMergeExcluded(t *testing.T) {
 	`, effortID, fx.activityID, fx.segmentID, fx.versionID, fx.userID, now); err != nil {
 		t.Fatalf("segment_effort: %v", err)
 	}
-	// Three audit candidates — first one rejected.
+	// Three confirmed audit candidates.
 	for i := range 3 {
 		started := now.Add(time.Duration(i*200) * time.Second)
 		ended := started.Add(150 * time.Second)
-		rejected := i == 0
 		if _, err := fx.pool.Exec(ctx, `
 			INSERT INTO activity_lift_candidates
 				(activity_id, started_at, ended_at, duration_s, ascent_m, descent_m, distance_m,
-				 confidence, confirmed, source, segment_effort_id, rejected_by_user)
-			VALUES ($1, $2, $3, 150, 65, 0, 200, 'high', true, 'osm', $4, $5)
-		`, fx.activityID, started, ended, effortID, rejected); err != nil {
+				 confidence, confirmed, source, segment_effort_id)
+			VALUES ($1, $2, $3, 150, 65, 0, 200, 'high', true, 'osm', $4)
+		`, fx.activityID, started, ended, effortID); err != nil {
 			t.Fatalf("audit candidate %d: %v", i, err)
 		}
 	}
 
 	db := &database.DB{Pool: fx.pool}
-	if err := db.RecomputeLiftStats(ctx, fx.userID, fx.activityID); err != nil {
-		t.Fatalf("recompute: %v", err)
-	}
-	var liftCount int
-	if err := fx.pool.QueryRow(ctx,
-		"SELECT lift_count FROM activities WHERE id = $1", fx.activityID,
-	).Scan(&liftCount); err != nil {
-		t.Fatalf("query: %v", err)
-	}
-	if liftCount != 0 {
-		t.Errorf("lift_count = %d, want 0 (any rejected audit-row excludes the canonical merge)", liftCount)
+	for rejected := range 4 {
+		if _, err := fx.pool.Exec(ctx, `
+			UPDATE activity_lift_candidates SET rejected_by_user = started_at < $2 WHERE activity_id = $1`,
+			fx.activityID, now.Add(time.Duration(rejected*200)*time.Second)); err != nil {
+			t.Fatalf("reject %d: %v", rejected, err)
+		}
+		if err := db.RecomputeLiftStats(ctx, fx.userID, fx.activityID); err != nil {
+			t.Fatalf("recompute: %v", err)
+		}
+		var liftCount, seconds int
+		if err := fx.pool.QueryRow(ctx,
+			"SELECT lift_count, lift_duration_s FROM activities WHERE id = $1", fx.activityID,
+		).Scan(&liftCount, &seconds); err != nil {
+			t.Fatalf("query: %v", err)
+		}
+		want := 1
+		if rejected == 3 {
+			want = 0
+		}
+		if liftCount != want || seconds != want*600 {
+			t.Errorf("%d of 3 rejected: lift_count = %d with %d s, want %d with %d s", rejected, liftCount, seconds, want, want*600)
+		}
 	}
 }
 
 // TestRecomputeLiftStats_SegmentEffortWithoutAuditRowStillCounts: a lift
 // segment_effort that has no audit-row at all (pre-Phase-4c data, or any
 // future code path that emits segment_efforts without the audit mirror)
-// must keep counting. The NOT EXISTS predicate is true when no rejected
-// audit-row exists for the effort.
+// must keep counting.
 func TestRecomputeLiftStats_SegmentEffortWithoutAuditRowStillCounts(t *testing.T) {
 	fx := newLiftDedupFixture(t)
 	ctx := context.Background()

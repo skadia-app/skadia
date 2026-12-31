@@ -290,9 +290,9 @@ func (db *DB) IsOSMRejectedInWindow(ctx context.Context, activityID string, star
 // insert site where the ON CONFLICT (activity_id, started_at) DO UPDATE
 // would otherwise silently flip a rejected heuristic row's source to 'osm'
 // while retaining its rejection.
-func (db *DB) IsRejectedAnySourceInWindow(ctx context.Context, activityID string, startedAt, endedAt time.Time) (bool, error) {
+func IsRejectedAnySourceInWindow(ctx context.Context, q Querier, activityID string, startedAt, endedAt time.Time) (bool, error) {
 	var exists bool
-	err := db.Pool.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1 FROM activity_lift_candidates
 			WHERE activity_id = $1
