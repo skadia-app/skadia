@@ -5,6 +5,7 @@ import { refusalDetail } from '@/api/client'
 import { isImportedLift, publishSegment, type Segment } from '@/api/segments'
 import { useModal } from '@/lib/modal'
 import { useToast } from '@/lib/toast'
+import { invalidateSegmentResults } from '@/lib/valueCheckInvalidation'
 import { useZoneConfirmation } from './useZoneConfirmation'
 
 interface PublishRequest {
@@ -27,14 +28,13 @@ export function usePublishSegment() {
   const publishMut = useMutation({
     mutationFn: ({ segmentId, confirmed }: PublishRequest) =>
       confirmed ? publishSegment(segmentId, { privacyZoneConfirmed: true }) : publishSegment(segmentId),
-    onSuccess: (data, { segmentId }) => {
+    onSuccess: data => {
       addToast({
         type: 'success',
         title: t('segmentDetail.toasts.publishSuccessTitle'),
         message: data.run_id ? t('segmentDetail.toasts.publishSuccessMessage') : undefined,
       })
-      qc.invalidateQueries({ queryKey: ['segment', segmentId] })
-      qc.invalidateQueries({ queryKey: ['segments'] })
+      invalidateSegmentResults(qc)
     },
     onError: (error, { segmentId }) => {
       if (askAboutZone(error, () => publishMut.mutate({ segmentId, confirmed: true }))) return

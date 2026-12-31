@@ -72,7 +72,7 @@ func TestEffortsShowDetailsOfVersion_DB(t *testing.T) {
 	s.recalculate(t, segmentID)
 	details := func(activityID string) string {
 		t.Helper()
-		efforts, err := s.h.DB.GetActivitySegmentEfforts(t.Context(), activityID)
+		efforts, err := s.h.DB.GetActivitySegmentEfforts(t.Context(), s.userID, activityID)
 		if err != nil {
 			t.Fatal(err)
 		}

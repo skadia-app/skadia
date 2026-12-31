@@ -12,7 +12,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
-const segmentRankLockSQL = "SELECT FROM segments WHERE id = $1 FOR NO KEY UPDATE"
+const segmentCountsLockSQL = "SELECT FROM segments WHERE id = $1 FOR NO KEY UPDATE"
 
 // staleEffortCount marks the drawn segment as not refreshed.
 const staleEffortCount = 99
@@ -100,15 +100,15 @@ func TestSegmentRunsGoOnAtTheNextInterval(t *testing.T) {
 	})
 }
 
-// A run ends after the ranks of its segment are stored, whoever stores them.
-func TestSegmentRunEndsAfterItsRanks(t *testing.T) {
-	t.Run("another worker while the ranks are stored", func(t *testing.T) {
+// A run ends after the counts of its segment are stored, whoever stores them.
+func TestSegmentRunEndsAfterItsCounts(t *testing.T) {
+	t.Run("another worker while the counts are stored", func(t *testing.T) {
 		e := newImportedLiftEnv(t)
 		runID := e.queueFinishRun(t)
 		refreshes := 0
-		h := newTestHandler(t, hookedTestPool(t, queryHook{text: segmentRankLockSQL, onStart: func() {
+		h := newTestHandler(t, hookedTestPool(t, queryHook{text: segmentCountsLockSQL, onStart: func() {
 			refreshes++
-			e.wantRun(t, "before the ranks", runID, "running", false)
+			e.wantRun(t, "before the counts", runID, "running", false)
 			e.h.processSegmentRecalculationRuns(t.Context())
 			e.wantRun(t, "after another worker", runID, "running", false)
 		}}))
@@ -120,12 +120,12 @@ func TestSegmentRunEndsAfterItsRanks(t *testing.T) {
 	})
 
 	for name, away := range map[string]time.Duration{"a short": 8 * time.Minute, "a long": time.Hour} {
-		t.Run("the process ends before the ranks and is away for "+name+" time", func(t *testing.T) {
+		t.Run("the process ends before the counts and is away for "+name+" time", func(t *testing.T) {
 			e := newImportedLiftEnv(t)
 			runID := e.queueFinishRun(t)
-			h := newTestHandler(t, hookedTestPool(t, queryHook{text: segmentRankLockSQL, fail: func(string) bool { return true }}))
+			h := newTestHandler(t, hookedTestPool(t, queryHook{text: segmentCountsLockSQL, fail: func(string) bool { return true }}))
 			h.processSegmentRecalculationRuns(t.Context())
-			e.wantRun(t, "without ranks", runID, "running", false)
+			e.wantRun(t, "without counts", runID, "running", false)
 			e.h.processSegmentRecalculationRuns(t.Context())
 			e.wantRun(t, "right after that", runID, "running", false)
 			e.ageRun(t, runID, away)
@@ -139,7 +139,7 @@ func TestSegmentRunEndsAfterItsRanks(t *testing.T) {
 		runID := e.queueFinishRun(t)
 		ctx, stop := context.WithCancel(t.Context())
 		defer stop()
-		h := newTestHandler(t, hookedTestPool(t, queryHook{text: segmentRankLockSQL, onStart: stop}))
+		h := newTestHandler(t, hookedTestPool(t, queryHook{text: segmentCountsLockSQL, onStart: stop}))
 		h.processSegmentRecalculationRuns(ctx)
 		e.wantRun(t, "at the end", runID, "completed", true)
 	})
@@ -176,7 +176,7 @@ func TestEmptySegmentRunTakesItsTurn(t *testing.T) {
 		t.Fatalf("request = %d activities, %v; want none", total, err)
 	}
 	refreshes := 0
-	h := newTestHandler(t, hookedTestPool(t, queryHook{text: segmentRankLockSQL, onStart: func() {
+	h := newTestHandler(t, hookedTestPool(t, queryHook{text: segmentCountsLockSQL, onStart: func() {
 		if refreshes++; refreshes == 1 {
 			if status, _ := e.runState(t, runID); status != "queued" {
 				t.Errorf("during the run before, the empty one is %s, want queued", status)
@@ -194,12 +194,12 @@ func TestEmptySegmentRunTakesItsTurn(t *testing.T) {
 	}
 }
 
-// A run whose ranks cannot be stored fails after a while, so that it does not
+// A run whose counts cannot be stored fails after a while, so that it does not
 // stand in the job list forever.
-func TestSegmentRunIsGivenUpWithoutRanks(t *testing.T) {
+func TestSegmentRunIsGivenUpWithoutCounts(t *testing.T) {
 	e := newImportedLiftEnv(t)
 	runID := e.queueFinishRun(t)
-	h := newTestHandler(t, hookedTestPool(t, queryHook{text: segmentRankLockSQL, fail: func(string) bool { return true }}))
+	h := newTestHandler(t, hookedTestPool(t, queryHook{text: segmentCountsLockSQL, fail: func(string) bool { return true }}))
 	h.processSegmentRecalculationRuns(t.Context())
 	for _, step := range []struct {
 		wait time.Duration
@@ -235,7 +235,7 @@ func TestUnfinishableRunsDoNotHoldUpActivities(t *testing.T) {
 		}
 		return processed
 	}
-	h := newTestHandler(t, hookedTestPool(t, queryHook{text: segmentRankLockSQL, fail: func(string) bool {
+	h := newTestHandler(t, hookedTestPool(t, queryHook{text: segmentCountsLockSQL, fail: func(string) bool {
 		if processed() == 0 {
 			before++
 		}

@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
 import { invalidateSegmentResults } from '@/lib/valueCheckInvalidation'
+import { cacheSegmentResults, expectSegmentResultsOutdated } from '@/test/segmentResults'
 import SegmentDetailPage from './SegmentDetailPage'
 
 const mocks = vi.hoisted(() => ({
@@ -487,9 +488,9 @@ describe('SegmentDetailPage publish privacy gate', () => {
     expect(screen.getByRole('button', { name: 'Löschen' })).toBeInTheDocument()
   })
 
-  it('marks the cached segment lists as outdated after deleting', async () => {
+  it('marks everything that shows segment times as outdated after deleting', async () => {
     const queryClient = renderPage()
-    queryClient.setQueryData(['segments', 'all-groups'], { segments: [], has_more: false })
+    cacheSegmentResults(queryClient)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Löschen' }))
     await act(async () => {
@@ -497,7 +498,7 @@ describe('SegmentDetailPage publish privacy gate', () => {
     })
 
     expect(await screen.findByText('Segmentliste')).toBeInTheDocument()
-    expect(queryClient.getQueryState(['segments', 'all-groups'])?.isInvalidated).toBe(true)
+    expectSegmentResultsOutdated(queryClient)
   })
 
   it.each([
@@ -534,7 +535,8 @@ describe('SegmentDetailPage publish privacy gate', () => {
     { answer: { status: 'published' }, message: undefined },
   ])('after publishing with $answer.status says $message', async ({ answer, message }) => {
     mocks.publishSegment.mockResolvedValueOnce(answer)
-    renderPage()
+    const queryClient = renderPage()
+    cacheSegmentResults(queryClient)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Veröffentlichen' }))
     const question = mocks.openModal.mock.calls.at(-1)?.[0]
@@ -543,6 +545,8 @@ describe('SegmentDetailPage publish privacy gate', () => {
     await waitFor(() =>
       expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'success', message })),
     )
+    // Now others can be on its list.
+    expectSegmentResultsOutdated(queryClient)
   })
 
   it('uses generic labels for unknown segment taxonomy and climb values', async () => {

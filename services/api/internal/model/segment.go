@@ -313,10 +313,22 @@ type SegmentEffort struct {
 	IsSegmentRecord                bool      `json:"is_segment_record"`
 	InLeaderboard                  bool      `json:"in_leaderboard"`
 	CreatedAt                      time.Time `json:"created_at"`
-	// ParticipantCount and LocalDate are set on leaderboards only: the number of
-	// people in the ranking and the day the activity began, where it began.
+	// ParticipantCount is the number of people in the ranking, on leaderboards and
+	// in the list of top places. LocalDate is set on leaderboards only: the day the
+	// activity began, where it began.
 	ParticipantCount *int   `json:"participant_count,omitempty"`
 	LocalDate        string `json:"local_date,omitempty"`
+	// OwnBestTimeS is the rider's fastest time in the ranking the effort counts
+	// in, private ones included. It is set for the efforts of an activity and in
+	// the lists of best times, and missing for an effort that counts in no ranking.
+	OwnBestTimeS *int `json:"own_best_time_s,omitempty"`
+	// Course says which course of the segment the ranking of the effort belongs
+	// to. It is missing for an effort without a ranking or on a hidden segment.
+	Course *SegmentEffortCourse `json:"course,omitempty"`
+	// SegmentHidden marks an effort of an activity on a segment its rider no
+	// longer sees. Only name, time, direction and the ranks among the rider's own
+	// efforts are given then.
+	SegmentHidden bool `json:"segment_hidden,omitempty"`
 	// Joined fields
 	SegmentName     *string                   `json:"segment_name,omitempty"`
 	DisplayName     *string                   `json:"display_name,omitempty"`
@@ -325,6 +337,33 @@ type SegmentEffort struct {
 	SegmentTypeMeta *json.RawMessage          `json:"segment_type_meta,omitempty"`
 	CourseKind      string                    `json:"course_kind,omitempty"`
 	ControlSummary  *CheckpointControlSummary `json:"control_summary,omitempty"`
+}
+
+// SegmentEffortCourse places a ranking among the courses a segment has had.
+// Current is set if its times compare with the course of today. Otherwise
+// Periods are the times its versions were valid, oldest first and empty if none
+// of them is listed any more, and VersionStarts the starts of all listed versions
+// of the segment, which decide how exactly a period is written.
+type SegmentEffortCourse struct {
+	Current       bool                  `json:"current"`
+	Periods       []SegmentCoursePeriod `json:"periods,omitempty"`
+	VersionStarts []*time.Time          `json:"version_starts,omitempty"`
+}
+
+// SegmentCoursePeriod is the time a version was valid. Until is exclusive.
+type SegmentCoursePeriod struct {
+	From  *time.Time `json:"from"`
+	Until *time.Time `json:"until"`
+}
+
+// SegmentEffortComparison compares an effort with the ranking it counts in.
+// Place is set if the effort is the entry of its rider and among the first
+// places that are named.
+type SegmentEffortComparison struct {
+	EffortID         string `json:"effort_id"`
+	Place            *int   `json:"place,omitempty"`
+	ParticipantCount int    `json:"participant_count"`
+	BestTimeS        int    `json:"best_time_s"`
 }
 
 type CourseKind string

@@ -206,7 +206,7 @@ func TestEffortDirectionRelativeToReferenceVersionAcrossAllReaders(t *testing.T)
 
 	// 3. GetActivitySegmentEfforts (both activities report is_reverse = true and segment_type = standard)
 	for _, actID := range []string{actBefore, actAfter} {
-		efforts, err := db.GetActivitySegmentEfforts(ctx, actID)
+		efforts, err := db.GetActivitySegmentEfforts(ctx, userID, actID)
 		if err != nil {
 			t.Fatalf("GetActivitySegmentEfforts(%s): %v", actID, err)
 		}
@@ -235,7 +235,22 @@ func TestEffortDirectionRelativeToReferenceVersionAcrossAllReaders(t *testing.T)
 		}
 	}
 
-	// 5. GetUserGlobalTopSegmentEfforts
+	// 5. GetUserGlobalTopSegmentEfforts: somebody else is slower on both courses.
+	otherID := insertObjectAccessTestUser(t, db)
+	for versionID, storedReverse := range map[string]bool{v1ID: false, v2ID: true} {
+		if _, err := db.Pool.Exec(ctx, `
+			WITH ride AS (
+				INSERT INTO activities (user_id, title, sport_type, sub_type, started_at, moving_time_s, visibility, file_hash, enrichment_status)
+				VALUES ($1, 'Uphill', 'cycling', 'road', $4, 3600, 'public', 'dir-hash-' || gen_random_uuid(), 'complete')
+				RETURNING id
+			)
+			INSERT INTO segment_efforts (segment_id, segment_version_id, activity_id, user_id, started_at, elapsed_time_s,
+				is_reverse, sport_type, sub_type, in_leaderboard)
+			SELECT $2, $3, ride.id, $1, $4, 400, $5, 'cycling', 'road', true FROM ride
+		`, otherID, segID, versionID, tAfter, storedReverse); err != nil {
+			t.Fatalf("insert effort of another rider: %v", err)
+		}
+	}
 	top, err := db.GetUserGlobalTopSegmentEfforts(ctx, userID)
 	if err != nil {
 		t.Fatalf("GetUserGlobalTopSegmentEfforts: %v", err)
@@ -248,6 +263,9 @@ func TestEffortDirectionRelativeToReferenceVersionAcrossAllReaders(t *testing.T)
 			t.Errorf("global top effort %s is_reverse = false, want true", entry.ID)
 		}
 	}
+	if _, err := db.Pool.Exec(ctx, `DELETE FROM segment_efforts WHERE user_id = $1`, otherID); err != nil {
+		t.Fatal(err)
+	}
 
 	// History reader MUST NOT convert direction (it reports each effort's own version)
 	history, err := db.GetActivitySegmentEffortHistory(ctx, actBefore, segID)
@@ -258,16 +276,7 @@ func TestEffortDirectionRelativeToReferenceVersionAcrossAllReaders(t *testing.T)
 		t.Fatalf("history for v1 activity = %+v, want 1 row with stored is_reverse=false", history)
 	}
 
-	t.Run("overall ranks cross groups but stored ranks stay local", func(t *testing.T) {
-		if err := db.UpdateSegmentEffortRanks(ctx, segID); err != nil {
-			t.Fatal(err)
-		}
-		for _, id := range []string{effortBefore, effortAfter} {
-			var rank int
-			if err := db.Pool.QueryRow(ctx, `SELECT rank_overall FROM segment_efforts WHERE id=$1`, id).Scan(&rank); err != nil || rank != 1 {
-				t.Fatalf("stored group rank = %d, want 1: %v", rank, err)
-			}
-		}
+	t.Run("overall ranks cross groups", func(t *testing.T) {
 		// Only the best of the rider's times has a place.
 		check := func(e model.SegmentEffort, id string, rank int) {
 			t.Helper()

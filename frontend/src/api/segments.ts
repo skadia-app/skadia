@@ -1,4 +1,4 @@
-import { apiClient, apiDownload } from './client'
+import { ApiError, apiClient, apiDownload } from './client'
 import type { DetectedLap } from './types'
 import type { SportPredicate } from '@/lib/sportPredicates'
 import type { TargetOverlaySummary } from './targetOverlays'
@@ -110,15 +110,51 @@ export interface SegmentEffort {
   is_indoor?: boolean
   is_virtual?: boolean
   is_electric?: boolean
+  /** The place among everyone, in the list of top places only. */
   rank_overall?: number
   is_personal_best: boolean
+  /** 1 to 3 among the rider's own times in the ranking. */
   personal_rank?: number
   is_segment_record: boolean
+  /** The sport of the ranking the time counts in. */
+  leaderboard_sport_type?: string
+  /**
+   * The rider's fastest time in the ranking, on the efforts of an activity and
+   * in the lists of best times. It is missing for a time that counts in no
+   * ranking, and an older server never sends it: the ranks of such a row are
+   * stored values and are not shown (see `countsInRanking`).
+   */
+  own_best_time_s?: number
+  /** The number of people in the ranking, in the list of top places. */
+  participant_count?: number
+  /** Missing for a time without a ranking and on a hidden segment. */
+  course?: SegmentEffortCourse
+  /** A time of an own activity on a segment its rider no longer sees. */
+  segment_hidden?: boolean
   segment_name?: string
   segment_type?: string
   segment_type_meta?: Record<string, unknown>
   course_kind?: CourseKind
   control_summary?: CheckpointControlSummary
+}
+
+/** Which course of the segment the ranking of a time belongs to. */
+export interface SegmentEffortCourse {
+  /** Its times compare with the course of today. */
+  current: boolean
+  /** When its versions were valid, oldest first. Missing if none of them is listed any more. */
+  periods?: { from: string | null; until: string | null }[]
+  /** The starts of all listed versions of the segment. */
+  version_starts?: (string | null)[]
+}
+
+/** How a time of an own activity compares with everyone in its ranking. */
+export interface SegmentEffortComparison {
+  effort_id: string
+  /** Set if the time is the entry of its rider and among the first places. */
+  place?: number
+  participant_count: number
+  best_time_s: number
 }
 
 /** The value of `sub_type` that stands for activities without a subtype. */
@@ -540,6 +576,22 @@ export async function deleteSegments(ids: string[]): Promise<{ deleted: number }
 
 export async function fetchActivitySegments(activityId: string): Promise<SegmentEffort[]> {
   return apiClient<SegmentEffort[]>(`/activities/${activityId}/segments`)
+}
+
+/**
+ * How the times of an own activity compare with everyone. Null where there is
+ * no comparison: an older server does not know the request.
+ */
+export async function fetchActivitySegmentComparison(activityId: string): Promise<SegmentEffortComparison[] | null> {
+  try {
+    const { efforts } = await apiClient<{ efforts?: SegmentEffortComparison[] }>(
+      `/activities/${activityId}/segments/comparison`,
+    )
+    return Array.isArray(efforts) ? efforts : null
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null
+    throw error
+  }
 }
 
 export async function fetchDetectedLaps(activityId: string): Promise<DetectedLap[]> {

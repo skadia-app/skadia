@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// A run whose activities are all processed is not finished yet: the ranks and
+// A run whose activities are all processed is not finished yet: the counts and
 // observations of its segment follow. The worker that ended the last activity
 // claims the run for that. Any other worker takes over once the claim is older
 // than segmentRecalculationFinishLease, which also covers runs that lost their

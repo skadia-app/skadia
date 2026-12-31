@@ -3394,9 +3394,12 @@
       "title": "Segmente",
       "personal": "Persönlich",
       "globalTop10": "Global Top 10",
-      "empty": "Keine Segment-Daten",
+      "emptyFilter": "Keine Segmentzeiten für diese Auswahl",
+      "emptyGlobal": "Noch kein Platz unter den ersten zehn. Hier stehen Segmente, auf denen auch andere eine Zeit haben.",
+      "comparisonUnavailable": "Der Vergleich mit anderen ist gerade nicht verfügbar.",
+      "globalFailed": "Die Plätze konnten nicht geladen werden.",
+      "globalLoading": "Plätze werden geladen",
       "unknown": "Unbekanntes Segment",
-      "globalMeta": "{{duration}} · #{{rank}} von {{count}} Athleten",
       "record": "Rekord"
     },
     "suspicious": "Verdächtig",
@@ -11428,6 +11431,7 @@
         "sql_source": "Die Datenquelle ist unbekannt oder nicht verfügbar.",
         "sql_catalog": "Der Zugriff auf Systemkataloge ist gesperrt.",
         "sql_field": "Die Abfrage enthält ein ungültiges Feld.",
+        "sql_grouping": "Die Abfrage gruppiert ihre Spalten falsch.",
         "sql_operation": "Diese Art von Abfrage ist nicht erlaubt.",
         "sql_statement": "Die Abfrage hat eine ungültige Form.",
         "sql_limit": "Nach zwei Fehlern sind weitere SQL-Abfragen für diese Nachricht ausgesetzt.",
@@ -11824,9 +11828,12 @@
       "onlyElectric": "Nur E-Bikes",
       "people_one": "{{count}} Person",
       "people_other": "{{count}} Personen",
+      "placeOfPeople_one": "Platz {{place}} von {{count}} Person",
+      "placeOfPeople_other": "Platz {{place}} von {{count}} Personen",
       "noMatch": "Keine Zeit passt zu diesen Filtern.",
       "current": "Aktuell",
       "overall": "Alle Versionen",
+      "earlierCourse": "Frühere Strecke",
       "from": "ab {{date}}",
       "until": "bis {{date}}",
       "range": "{{start}} – {{end}}",
@@ -13651,9 +13658,18 @@
     "table": {
       "segment": "Segment",
       "time": "Zeit",
-      "rank": "Rang",
+      "ownBest": "Eigene Bestzeit",
+      "overallBest": "Gesamtbestzeit",
       "direction": "Richtung"
     },
+    "ownRank": {
+      "best": "Beste eigene",
+      "second": "Zweitbeste eigene",
+      "third": "Drittbeste eigene"
+    },
+    "record": "Rekord",
+    "comparisonFailed": "Der Vergleich mit anderen konnte nicht geladen werden.",
+    "comparisonLoading": "Vergleich mit anderen wird geladen",
     "title": "Segmente"
   },
   "climbs": {

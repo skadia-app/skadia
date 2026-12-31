@@ -103,14 +103,16 @@ func (f *outingFixture) wantEverywhere(public, own, admin []int) {
 	f.wantCounts(f.ownerID, len(public), min(1, len(public)), 0)
 	// The rider's number of efforts includes those that others do not see.
 	f.wantCounts(f.riderID, len(own), min(1, len(public)), len(own))
-	var stored, best []int
-	if err := f.db.Pool.QueryRow(f.t.Context(), `SELECT array_agg(elapsed_time_s ORDER BY elapsed_time_s),
-			array_agg(elapsed_time_s ORDER BY elapsed_time_s) FILTER (WHERE rank_overall = 1)
-		FROM segment_efforts WHERE segment_id = $1 AND rank_overall IS NOT NULL`, f.segmentID).Scan(&stored, &best); err != nil {
+	// The rider has one place in each sport and direction, with the best of these
+	// times.
+	var best []int
+	if err := f.db.Pool.QueryRow(f.t.Context(), `SELECT array_agg(best ORDER BY best) FROM (
+			SELECT min(elapsed_time_s) AS best FROM segment_efforts
+			WHERE segment_id = $1 AND superseded_at IS NULL AND elapsed_time_s = ANY($2::int[])
+			GROUP BY leaderboard_sport_type, is_reverse
+		) rankings`, f.segmentID, public).Scan(&best); err != nil {
 		f.t.Fatal(err)
 	}
-	f.wantTimes("stored ranks", stored, public)
-	// The rider has one place in each direction, with the best of these times.
 	f.wantTimes("leaderboard", f.times(model.SegmentLeaderboardQuery{}), best)
 }
 
@@ -294,12 +296,13 @@ func TestSwitchingThePrimaryBringsItsLaps(t *testing.T) {
 }
 
 // While the efforts of a rider wait for a check against a new zone, others see
-// none of any device. The stored ranks and counts do not change for that.
+// none of any device. The stored counts do not change for that.
 func TestHeldEffortsOfAnOuting(t *testing.T) {
 	f := newOutingFixture(t)
 	primary, second := f.device("public", 0), f.device("public", 0)
 	f.group(f.riderID, primary, second)
-	first, other := f.ride(primary, 0, 61), f.ride(second, 0, 60)
+	f.ride(primary, 0, 61)
+	f.ride(second, 0, 60)
 	f.observe()
 	f.exec(`INSERT INTO segment_effort_zone_checks (user_id, segment_id, hold) VALUES ($1, $2, true)`, f.riderID, f.segmentID)
 	f.rank()
@@ -308,7 +311,6 @@ func TestHeldEffortsOfAnOuting(t *testing.T) {
 	f.wantTimes("observations for the rider", f.observedTimes(f.riderID, false, f.versionID), []int{61})
 	f.wantTimes("rider", f.ownTimes(f.riderID), []int{61})
 	f.wantCounts(f.ownerID, 1, 1, 0)
-	f.wantStored("while held", map[string]storedEffortRank{first: {1, true, 1, true}, other: {}})
 }
 
 // If the recording that counts does not fit a filter, the outing is missing. No
@@ -349,22 +351,13 @@ func TestRecordingWithoutPlaceKeepsOthersOff(t *testing.T) {
 	primary, second := f.device("public", 0), f.device("public", 0)
 	f.group(f.riderID, primary, second)
 	first, faster := f.ride(primary, 0, 61), f.ride(second, 0, 60)
-	f.exec(`UPDATE segment_efforts SET rank_overall = 1, personal_rank = 1, is_personal_best = true, is_segment_record = true,
-		in_leaderboard = id <> $1 WHERE id IN ($1, $2)`, first, faster)
+	f.exec(`UPDATE segment_efforts SET in_leaderboard = id <> $1 WHERE id IN ($1, $2)`, first, faster)
 	f.rank()
 	f.observe()
 	f.wantTimes("leaderboard", f.times(model.SegmentLeaderboardQuery{}), nil)
 	f.wantTimes("leaderboard of the rider", f.times(model.SegmentLeaderboardQuery{ViewerID: f.riderID, OnlyOwn: true}), nil)
 	f.wantTimes("observations", f.observedTimes(f.ownerID, false, f.versionID), []int{61})
 	f.wantCounts(f.riderID, 1, 1, 1)
-	var ranked int
-	if err := f.db.Pool.QueryRow(t.Context(), `SELECT count(*) FROM segment_efforts WHERE segment_id = $1
-		AND (rank_overall IS NOT NULL OR personal_rank IS NOT NULL OR is_personal_best OR is_segment_record)`, f.segmentID).Scan(&ranked); err != nil {
-		t.Fatal(err)
-	}
-	if ranked != 0 {
-		t.Errorf("%d efforts keep a rank", ranked)
-	}
 }
 
 // A traversal stored for two versions of a segment has one place, on each
@@ -379,13 +372,6 @@ func TestTraversalStoredForTwoVersions(t *testing.T) {
 	f.effortOn(f.segmentID, laterID, ride, minutes(0), 60)
 	f.rank()
 	f.observe()
-	var ranked int
-	if err := f.db.Pool.QueryRow(t.Context(), `SELECT count(*) FROM segment_efforts WHERE segment_id = $1 AND rank_overall = 1`, f.segmentID).Scan(&ranked); err != nil {
-		t.Fatal(err)
-	}
-	if ranked != 2 {
-		t.Errorf("%d copies hold the first place of their version, want 2", ranked)
-	}
 	f.wantCounts(f.ownerID, 1, 1, 0)
 	all := model.SegmentLeaderboardQuery{Scope: "sport_overall", SportType: "cycling"}
 	f.wantTimes("all versions", f.times(all), []int{60})
@@ -413,7 +399,7 @@ func TestLaterCopyOfTraversalKeepsThePlace(t *testing.T) {
 	if counted != later {
 		t.Errorf("the copy without a place counts")
 	}
-	shown, err := f.db.GetActivitySegmentEfforts(t.Context(), ride)
+	shown, err := f.db.GetActivitySegmentEfforts(t.Context(), f.riderID, ride)
 	if err != nil {
 		t.Fatal(err)
 	}

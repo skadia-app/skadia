@@ -163,7 +163,7 @@ func TestZoneChangeDuringTheCheckOfEfforts(t *testing.T) {
 	f.runChecks(riderID)
 	f.wantLeaderboard("after both")
 
-	// A step that ends after the marks leaves the ranks to the next one.
+	// A step that ends after the marks leaves the counts to the next one.
 	if err := f.db.DeletePrivacyZone(t.Context(), zoneID, riderID); err != nil {
 		t.Fatal(err)
 	}
@@ -177,11 +177,11 @@ func TestZoneChangeDuringTheCheckOfEfforts(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	if err := f.db.RunEffortZoneCheck(ctx, f.claimChecks(riderID)[0]); !errors.Is(err, errEffortZoneRanks) {
-		t.Fatalf("error %v, want one of the ranks", err)
+	if err := f.db.RunEffortZoneCheck(ctx, f.claimChecks(riderID)[0]); !errors.Is(err, errEffortZoneCounts) {
+		t.Fatalf("error %v, want one of the counts", err)
 	}
 	if f.flagged(inside) {
-		t.Error("the marks have to be stored before the ranks")
+		t.Error("the marks have to be stored before the counts")
 	}
 	if err := blocker.Rollback(t.Context()); err != nil {
 		t.Fatal(err)
@@ -224,7 +224,7 @@ func TestFailedEffortZoneChecks(t *testing.T) {
 		t.Fatalf("given up: %d checks, marked %t; want an effort nobody else sees", checks, f.flagged(effort))
 	}
 
-	// The marks are right if only the ranks failed.
+	// The marks are right if only the counts failed.
 	f.updateZone(riderID, zoneID, model.PrivacyZoneUpdate{RadiusM: new(120)})
 	check := f.claimChecks(riderID)[0]
 	if err := pgx.BeginFunc(t.Context(), f.db.Pool, func(tx pgx.Tx) error {
@@ -238,12 +238,12 @@ func TestFailedEffortZoneChecks(t *testing.T) {
 	}
 	f.wantLeaderboard("marks stored", direct)
 	for range effortZoneCheckMaxAttempts {
-		fail(fmt.Errorf("%w: broken", errEffortZoneRanks))
+		fail(fmt.Errorf("%w: broken", errEffortZoneCounts))
 	}
 	if checks, _ := f.queued(riderID); checks != 0 || f.flagged(effort) {
-		t.Fatalf("ranks given up: %d checks, marked %t", checks, f.flagged(effort))
+		t.Fatalf("counts given up: %d checks, marked %t", checks, f.flagged(effort))
 	}
-	f.wantLeaderboard("ranks given up", direct)
+	f.wantLeaderboard("counts given up", direct)
 
 	// The segment is gone, its row must not stay.
 	f.updateZone(riderID, zoneID, model.PrivacyZoneUpdate{RadiusM: new(140)})
@@ -284,7 +284,7 @@ func TestEffortZoneFollowsGPSEdits(t *testing.T) {
 		}
 		f.wantLeaderboard(name + " inside")
 		if checks, holding := f.queued(riderID); checks != 1 || holding != 0 {
-			t.Errorf("%s: %d checks, %d holding; want the ranks to follow", name, checks, holding)
+			t.Errorf("%s: %d checks, %d holding; want the counts to follow", name, checks, holding)
 		}
 		f.runChecks(riderID)
 		f.wantCounts(f.ownerID, 0, 0, 0)
@@ -394,7 +394,7 @@ func TestZoneChangeAndNewEffortAtTheSameTime(t *testing.T) {
 	}
 }
 
-// Zone changes, GPS edits, new matches, ranks and checks of the same efforts
+// Zone changes, GPS edits, new matches, counts and checks of the same efforts
 // run at the same time. None of them fails, and the last state is right.
 func TestEffortZonesUnderLoad(t *testing.T) {
 	f := newEffortCountingFixture(t)
@@ -453,9 +453,9 @@ func TestEffortZonesUnderLoad(t *testing.T) {
 			_, err := replaceTestEfforts(ctx, f.db, ride, riderID, otherSegment, nil, e)
 			return err
 		},
-		"ranks": func(i int) error { return f.db.UpdateSegmentEffortRanks(ctx, segments[i%2][0]) },
-		"ranks of the other rider": func(i int) error {
-			return f.db.UpdateSegmentEffortRanks(ctx, segments[(i+1)%2][0])
+		"counts": func(i int) error { return f.db.UpdateSegmentCounts(ctx, segments[i%2][0]) },
+		"counts of the other segment": func(i int) error {
+			return f.db.UpdateSegmentCounts(ctx, segments[(i+1)%2][0])
 		},
 		"check": func(int) error {
 			checks, err := f.db.ClaimEffortZoneChecks(ctx, riderID, 100, nil)
@@ -505,11 +505,11 @@ func TestEffortZonesUnderLoad(t *testing.T) {
 	}
 	before := stored()
 	for _, s := range segments {
-		if err := f.db.UpdateSegmentEffortRanks(ctx, s[0]); err != nil {
+		if err := f.db.UpdateSegmentCounts(ctx, s[0]); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if after := stored(); after != before {
-		t.Errorf("stored ranks were\n%s\nwant\n%s", before, after)
+		t.Errorf("stored state was\n%s\nwant\n%s", before, after)
 	}
 }

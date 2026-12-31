@@ -123,7 +123,7 @@ func TestExcludedEffortsDoNotCount(t *testing.T) {
 				}
 			}
 			// The page of the activity still shows the time, without a rank.
-			shown, err := f.db.GetActivitySegmentEfforts(t.Context(), best)
+			shown, err := f.db.GetActivitySegmentEfforts(t.Context(), riderID, best)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -337,7 +337,7 @@ func TestCountedEffortsWithoutStatistics(t *testing.T) {
 		}
 	}
 	check("owner")
-	if err := UpdateSegmentEffortRanksTx(t.Context(), tx, f.segmentID); err != nil {
+	if err := UpdateSegmentCountsTx(t.Context(), tx, f.segmentID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tx.Exec(t.Context(), `SELECT set_config('app.current_user_id', $1, true)`, riderID); err != nil {

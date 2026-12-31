@@ -318,7 +318,7 @@ func run(ctx context.Context, cfg runConfig) int {
 		}
 	}
 
-	// The same applies to the ranks and counts of the lifts.
+	// The same applies to the counts of the lifts.
 	segmentErr := segments.Refresh(ctx, db)
 	if segmentErr != nil {
 		slog.Warn("lift segment refresh failed", "error", segmentErr)

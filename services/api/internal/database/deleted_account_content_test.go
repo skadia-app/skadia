@@ -483,7 +483,7 @@ func TestOwnEffortsOnSegmentOfDeletedAccount(t *testing.T) {
 			rides[rider] = f.activity(rider, "public", effortTestStart)
 			f.effortOn(segmentID, versionID, rides[rider], effortTestStart, 60)
 		}
-		if err := f.db.UpdateSegmentEffortRanks(ctx, segmentID); err != nil {
+		if err := f.db.UpdateSegmentCounts(ctx, segmentID); err != nil {
 			t.Fatal(err)
 		}
 		f.whileDeleted(func(when string, deleted bool) {
@@ -497,7 +497,7 @@ func TestOwnEffortsOnSegmentOfDeletedAccount(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				onActivity, err := f.db.GetActivitySegmentEfforts(ctx, activityID)
+				onActivity, err := f.db.GetActivitySegmentEfforts(ctx, rider, activityID)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -509,11 +509,14 @@ func TestOwnEffortsOnSegmentOfDeletedAccount(t *testing.T) {
 				for list, got := range map[string]bool{
 					"records": slices.ContainsFunc(records, onSegment), "activity": slices.ContainsFunc(onActivity, onSegment),
 					"history": slices.ContainsFunc(history, onSegment),
-					"top":     slices.ContainsFunc(top, func(e GlobalTopSegmentEffort) bool { return onSegment(e.SegmentEffort) }),
 				} {
 					if got != want {
 						t.Errorf("%s segment, %s, own account %t: %s has the effort %t, want %t", visibility, when, rider == f.goneID, list, got, want)
 					}
+				}
+				// A deleted account has no place among others, as on the leaderboard.
+				if got := slices.ContainsFunc(top, func(e GlobalTopSegmentEffort) bool { return onSegment(e.SegmentEffort) }); got == deleted {
+					t.Errorf("%s segment, %s, own account %t: top has the effort %t", visibility, when, rider == f.goneID, got)
 				}
 			}
 			var matched bool

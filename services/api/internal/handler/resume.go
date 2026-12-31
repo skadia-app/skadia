@@ -26,7 +26,7 @@ type legacyResumeDefinition struct {
 // container restart, their required service and their resume function. Only
 // fully idempotent jobs belong here.
 var legacyResumeCatalog = map[string]legacyResumeDefinition{
-	"segment_recompute":       {resume: (*Handler).resumeSegmentRanks},
+	"segment_recompute":       {resume: (*Handler).resumeSegmentCounts},
 	"recalc_best_efforts":     {resume: (*Handler).resumeBestEffortsRecalc, requiresBestEfforts: true},
 	"recalc_best_efforts_all": {resume: (*Handler).resumeAllUsersBestEffortsRecalc, requiresBestEfforts: true},
 }
@@ -271,7 +271,7 @@ func endingContext(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 // refreshOrFinishSegmentRecalculation finishes the run of a processed activity if
-// it was the last one. Before that, it refreshes the ranks and observations of
+// it was the last one. Before that, it refreshes the counts and observations of
 // the segment now and then, not after every activity.
 func (h *Handler) refreshOrFinishSegmentRecalculation(ctx context.Context, claim database.SegmentRecalculationActivityClaim) {
 	claimCtx, cancelClaim := endingContext(ctx)
@@ -318,7 +318,7 @@ func (h *Handler) finishAbandonedSegmentRecalculations(ctx context.Context) {
 	}
 }
 
-// finishSegmentRecalculation refreshes the ranks and observations of the segment
+// finishSegmentRecalculation refreshes the counts and observations of the segment
 // of a claimed run and then ends the run. If that fails or the process is
 // stopping, the run stays unfinished for another try, unless it is to be given
 // up. It reports whether the segment was refreshed.
@@ -458,17 +458,17 @@ func (h *Handler) resumeAllUsersBestEffortsRecalc(job database.BackgroundJob) {
 	})
 }
 
-// resumeSegmentRanks restarts the rank refresh of a segment that became
+// resumeSegmentCounts restarts the refresh of the counts of a segment that became
 // private. Older rows of the same type stood for matching all activities
 // again; recalculation runs do that now, so such a row ends as interrupted.
-func (h *Handler) resumeSegmentRanks(job database.BackgroundJob) {
+func (h *Handler) resumeSegmentCounts(job database.BackgroundJob) {
 	if job.EntityID == nil || *job.EntityID == "" || segmentRecomputeKind(job.Metadata) != segmentRecomputeEffortRanks {
-		slog.Warn("resume: segment_recompute job is no rank refresh", "job_id", job.ID)
+		slog.Warn("resume: segment_recompute job is no refresh of counts", "job_id", job.ID)
 		h.failUnresumableJob(job.ID)
 		return
 	}
 	segmentID := *job.EntityID
-	slog.Info("resume: restarting segment rank refresh", "job_id", job.ID, "segment_id", segmentID)
+	slog.Info("resume: restarting refresh of segment counts", "job_id", job.ID, "segment_id", segmentID)
 	h.goLegacyJob(context.Background(), job.ID, job.JobType, job.UserID, func(ctx context.Context) {
 		h.runSegmentToPrivateRecompute(ctx, job.ID, segmentID)
 	})

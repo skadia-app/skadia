@@ -155,9 +155,10 @@ func LockSegmentEffortReplacementTx(ctx context.Context, tx pgx.Tx, activityID, 
 }
 
 // lockCurrentEffortsTx locks the current efforts matching filter, a condition on
-// se, in the order of their ids. The updates of ranks and zone marks and the
-// replacement of efforts run often and at the same time; without a common order
-// they could block each other.
+// se, in the order of their ids. Zone marks, a new match and the removal of a
+// version update several efforts each and can meet on the same ones: some work
+// through an activity, others through a segment. Without a common order they
+// could block each other.
 func lockCurrentEffortsTx(ctx context.Context, tx pgx.Tx, filter string, args ...any) error {
 	if _, err := tx.Exec(ctx, `
 		SELECT 1 FROM segment_efforts se

@@ -5,9 +5,12 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PrivacySettingsPage from './PrivacySettingsPage'
 import { expectMarkupNameAsText, MARKUP_NAME } from '@/test/markupText'
+import { cacheSegmentResults, expectSegmentResultsOutdated } from '@/test/segmentResults'
 
 const mocks = vi.hoisted(() => ({
   listPrivacyZones: vi.fn(),
+  deletePrivacyZone: vi.fn(),
+  openModal: vi.fn(),
   updatePrivacyZone: vi.fn(),
   addToast: vi.fn(),
   popupHtml: [] as string[],
@@ -15,7 +18,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/api/privacy', () => ({
   listPrivacyZones: mocks.listPrivacyZones,
-  deletePrivacyZone: vi.fn(),
+  deletePrivacyZone: mocks.deletePrivacyZone,
   updatePrivacyZone: mocks.updatePrivacyZone,
 }))
 
@@ -46,7 +49,7 @@ vi.mock('@/lib/toast', () => ({
 }))
 
 vi.mock('@/lib/modal', () => ({
-  useModal: () => ({ openModal: vi.fn() }),
+  useModal: () => ({ openModal: mocks.openModal }),
 }))
 
 vi.mock('@/providers/UserProvider', () => ({
@@ -120,13 +123,14 @@ function renderPrivacySettings() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
-  return render(
+  render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
         <PrivacySettingsPage />
       </MemoryRouter>
     </QueryClientProvider>,
   )
+  return client
 }
 
 describe('PrivacySettingsPage', () => {
@@ -237,6 +241,27 @@ describe('PrivacySettingsPage', () => {
     expect(dialog.querySelectorAll('a[href="/objects?own_private=true"]')).toHaveLength(2)
     expect(within(dialog).queryByRole('heading', { name: /Segment/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Store zone' })).not.toBeInTheDocument()
+  })
+
+  it('marks everything that shows segment times as outdated after a zone was changed or deleted', async () => {
+    mocks.updatePrivacyZone.mockResolvedValue({
+      id: 'zone-1',
+      hidden_segments: [],
+      hidden_places: [],
+      hidden_regions: [],
+    })
+    mocks.deletePrivacyZone.mockResolvedValue(undefined)
+    const client = renderPrivacySettings()
+
+    cacheSegmentResults(client)
+    fireEvent.click(await screen.findByRole('button', { name: 'Deaktivieren' }))
+    await waitFor(() => expectSegmentResultsOutdated(client))
+
+    cacheSegmentResults(client)
+    fireEvent.click(screen.getByRole('button', { name: 'Löschen' }))
+    mocks.openModal.mock.calls.at(-1)?.[0].buttons[1].onClick()
+    await waitFor(() => expectSegmentResultsOutdated(client))
+    expect(mocks.deletePrivacyZone).toHaveBeenCalledOnce()
   })
 
   it('stays quiet when nothing is affected and says when switching fails', async () => {

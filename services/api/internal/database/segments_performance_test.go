@@ -115,7 +115,7 @@ func TestGetSegmentPerformancesCollapsesRecordingGroupAndDuplicateEfforts(t *tes
 		}
 	}
 
-	activityEfforts, err := db.GetActivitySegmentEfforts(ctx, primaryID)
+	activityEfforts, err := db.GetActivitySegmentEfforts(ctx, userID, primaryID)
 	if err != nil {
 		t.Fatalf("GetActivitySegmentEfforts: %v", err)
 	}
@@ -136,10 +136,10 @@ func TestGetSegmentPerformancesCollapsesRecordingGroupAndDuplicateEfforts(t *tes
 		}
 	}
 
-	if err := db.UpdateSegmentEffortRanks(ctx, segmentID); err != nil {
-		t.Fatalf("UpdateSegmentEffortRanks: %v", err)
+	if err := db.UpdateSegmentCounts(ctx, segmentID); err != nil {
+		t.Fatalf("UpdateSegmentCounts: %v", err)
 	}
-	// Ranks that did not change are not written again.
+	// The counts are stored with the segment alone, no effort is written.
 	rowVersions := func() (v string) {
 		t.Helper()
 		if err := pool.QueryRow(ctx, `SELECT string_agg(xmin::text, ',' ORDER BY id) FROM segment_efforts WHERE segment_id = $1`, segmentID).Scan(&v); err != nil {
@@ -148,21 +148,21 @@ func TestGetSegmentPerformancesCollapsesRecordingGroupAndDuplicateEfforts(t *tes
 		return v
 	}
 	written := rowVersions()
-	if err := db.UpdateSegmentEffortRanks(ctx, segmentID); err != nil {
-		t.Fatalf("UpdateSegmentEffortRanks again: %v", err)
+	if err := db.UpdateSegmentCounts(ctx, segmentID); err != nil {
+		t.Fatalf("UpdateSegmentCounts again: %v", err)
 	}
 	if again := rowVersions(); again != written {
-		t.Fatalf("a second run rewrote efforts: %s, before %s", again, written)
+		t.Fatalf("an update of the counts wrote efforts: %s, before %s", again, written)
 	}
-	// An update waits for one that has not committed yet: it would take over
-	// ranks from before that one.
+	// An update waits for one that has not committed yet: it could otherwise
+	// store older counts after that one.
 	first, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer first.Rollback(ctx) //nolint:errcheck
-	if err := UpdateSegmentEffortRanksTx(ctx, first, segmentID); err != nil {
-		t.Fatalf("UpdateSegmentEffortRanksTx: %v", err)
+	if err := UpdateSegmentCountsTx(ctx, first, segmentID); err != nil {
+		t.Fatalf("UpdateSegmentCountsTx: %v", err)
 	}
 	second, err := pool.Begin(ctx)
 	if err != nil {
@@ -172,7 +172,7 @@ func TestGetSegmentPerformancesCollapsesRecordingGroupAndDuplicateEfforts(t *tes
 	if _, err := second.Exec(ctx, `SET LOCAL lock_timeout = '100ms'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := UpdateSegmentEffortRanksTx(ctx, second, segmentID); !isLockTimeoutError(err) {
+	if err := UpdateSegmentCountsTx(ctx, second, segmentID); !isLockTimeoutError(err) {
 		t.Fatalf("a second update beside an open one: %v, want it to wait", err)
 	}
 	if err := first.Commit(ctx); err != nil {

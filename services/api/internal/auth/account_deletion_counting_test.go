@@ -16,7 +16,7 @@ import (
 )
 
 // Every way to delete and to restore an account changes the leaderboard at once
-// and makes the segments of the account due for new ranks and counts, as well as
+// and makes the segments of the account due for new counts, as well as
 // the numbers of what it wrote about.
 func TestDeletingAndRestoringAnAccountRefreshesSegments(t *testing.T) {
 	h, db := apiKeyTestHandler(t, nil)

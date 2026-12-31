@@ -139,11 +139,11 @@ func (env *resumeTestEnv) insertRunningJob(t *testing.T, jobType string) (jobID,
 	return jobID, segmentID
 }
 
-// insertRankRefreshJob inserts the running row of a rank refresh.
-func (env *resumeTestEnv) insertRankRefreshJob(t *testing.T) (jobID, segmentID string) {
+// insertCountsRefreshJob inserts the running row of a refresh of segment counts.
+func (env *resumeTestEnv) insertCountsRefreshJob(t *testing.T) (jobID, segmentID string) {
 	t.Helper()
 	segmentID = uuid.NewString()
-	jobID, err := env.h.insertSegmentRanksJob(context.Background(), env.userID, segmentID, "test segment")
+	jobID, err := env.h.insertSegmentCountsJob(context.Background(), env.userID, segmentID, "test segment")
 	if err != nil {
 		t.Fatalf("insert job: %v", err)
 	}
@@ -217,12 +217,12 @@ func startTestEngineAs(t *testing.T, pool *pgxpool.Pool, workerID string, cat *t
 	return e
 }
 
-// Regression: a rank refresh interrupted by a restart (row left running, its
-// worker gone) is resumed by the scheduler instead of failed.
-func TestInterruptedSegmentRankRefreshIsResumed(t *testing.T) {
+// Regression: a refresh of segment counts interrupted by a restart (row left
+// running, its worker gone) is resumed by the scheduler instead of failed.
+func TestInterruptedSegmentCountsRefreshIsResumed(t *testing.T) {
 	env := newResumeTestEnv(t)
 	e := startResumeEngine(t, env)
-	jobID, _ := env.insertRankRefreshJob(t)
+	jobID, _ := env.insertCountsRefreshJob(t)
 	// The process that ran it is gone without a worker row.
 	if _, err := env.pool.Exec(context.Background(),
 		`UPDATE background_jobs SET worker_id = $2 WHERE id = $1`, jobID, "test-dead-"+uuid.NewString()[:8]); err != nil {
@@ -285,7 +285,7 @@ func TestInterruptedOldSegmentJobsEndAsInterrupted(t *testing.T) {
 func TestResumedJobStoppedByShutdownStaysRunning(t *testing.T) {
 	env := newResumeTestEnv(t)
 	e := startResumeEngine(t, env)
-	jobID, _ := env.insertRankRefreshJob(t)
+	jobID, _ := env.insertCountsRefreshJob(t)
 	// Once closing, GoJob starts the function with the shutdown cause.
 	e.BeginShutdown(context.Background())
 
@@ -325,7 +325,7 @@ func TestFinishResumedJobByCause(t *testing.T) {
 
 func TestSegmentToPrivateRecomputeKeepsRowOnShutdown(t *testing.T) {
 	env := newResumeTestEnv(t)
-	jobID, segmentID := env.insertRankRefreshJob(t)
+	jobID, segmentID := env.insertCountsRefreshJob(t)
 	env.h.runSegmentToPrivateRecompute(cancelledWith(tasks.ErrCauseShutdown), jobID, segmentID)
 	if status, errText, _, _ := env.jobState(t, jobID); status != "running" {
 		t.Fatalf("status = %s (error %q), want running", status, errText)
@@ -336,13 +336,13 @@ func TestSegmentToPrivateRecomputeKeepsRowOnShutdown(t *testing.T) {
 	}
 }
 
-// A rank refresh (public→private switch) taken over by another worker is
-// resumed as a rank refresh, not as a re-match of all activities, which
-// would reset the row's progress to the number of activities.
-func TestTakenOverSegmentRankRefreshResumesAsRankRefresh(t *testing.T) {
+// A refresh of segment counts (public→private switch) taken over by another
+// worker is resumed as such, not as a re-match of all activities, which would
+// reset the row's progress to the number of activities.
+func TestTakenOverSegmentCountsRefreshResumesAsSuch(t *testing.T) {
 	env := newResumeTestEnv(t)
 	e := startResumeEngine(t, env)
-	jobID, _ := env.insertRankRefreshJob(t)
+	jobID, _ := env.insertCountsRefreshJob(t)
 	if _, err := env.pool.Exec(context.Background(),
 		`UPDATE background_jobs SET worker_id = $2 WHERE id = $1`, jobID, "test-dead-"+uuid.NewString()[:8]); err != nil {
 		t.Fatalf("mark orphan: %v", err)
@@ -392,7 +392,7 @@ func TestSegmentRecomputeKind(t *testing.T) {
 func TestTakenOverJobSurvivesLoadError(t *testing.T) {
 	env := newResumeTestEnv(t)
 	e := startResumeEngine(t, env)
-	jobID, _ := env.insertRankRefreshJob(t)
+	jobID, _ := env.insertCountsRefreshJob(t)
 	if _, err := env.pool.Exec(context.Background(),
 		`UPDATE background_jobs SET worker_id = $2 WHERE id = $1`, jobID, "test-dead-"+uuid.NewString()[:8]); err != nil {
 		t.Fatalf("mark orphan: %v", err)

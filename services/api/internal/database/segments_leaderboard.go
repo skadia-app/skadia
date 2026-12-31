@@ -200,7 +200,7 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 	args := segmentQueryArgs{q.SegmentID}
 	knownZone := cal.zoneSQL(args.bind)
 	efforts := segmentEffortsSQL(effortSelection{
-		columns: `se.segment_id, se.segment_version_id, se.activity_id, se.sport_type,
+		columns: `se.segment_version_id, se.activity_id, se.sport_type,
 		       ` + activitySubTypeSQL("act") + ` AS sub_type,
 		       COALESCE(act.is_indoor, false) AS is_indoor,
 		       COALESCE(act.is_virtual, false) AS is_virtual,
@@ -223,7 +223,7 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 	})
 	viewer := "NULLIF(" + args.bind(q.ViewerID) + ", '')::uuid"
 	query := `
-		WITH ranked AS (` + personPlacesSQL(efforts) + `
+		WITH ranked AS (` + personPlacesSQL(efforts, sportRankingSQL) + `
 		)
 		SELECT id, segment_id, segment_version_id, activity_id,
 		       user_id, started_at, elapsed_time_s,
@@ -347,67 +347,30 @@ func (db *DB) resolveSegmentLeaderboardGroup(ctx context.Context, segmentID, sco
 	}
 }
 
-func (db *DB) UpdateSegmentEffortRanks(ctx context.Context, segmentID string) error {
+// UpdateSegmentCounts stores how many efforts and people everyone sees on a
+// segment. The places are not stored: every reader computes them
+// (personPlacesSQL).
+func (db *DB) UpdateSegmentCounts(ctx context.Context, segmentID string) error {
 	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
-		return UpdateSegmentEffortRanksTx(ctx, tx, segmentID)
+		return UpdateSegmentCountsTx(ctx, tx, segmentID)
 	})
 }
 
-func UpdateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string) error {
+func UpdateSegmentCountsTx(ctx context.Context, tx pgx.Tx, segmentID string) error {
 	return dbaccount.InSystem(ctx, tx, dbaccount.Compare, func(part context.Context) error {
-		return updateSegmentEffortRanksTx(part, tx, segmentID)
+		return updateSegmentCountsTx(part, tx, segmentID)
 	})
 }
 
-func updateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string) error {
-	// One update per segment at a time: the ranks are computed from what the
-	// one before has stored. The callers' transactions lock the segment first too.
+func updateSegmentCountsTx(ctx context.Context, tx pgx.Tx, segmentID string) error {
+	// One update per segment at a time. The callers' transactions lock the
+	// segment first too.
 	if _, err := tx.Exec(ctx, `SELECT FROM segments WHERE id = $1 FOR NO KEY UPDATE`, segmentID); err != nil {
-		return fmt.Errorf("lock segment for ranks: %w", err)
+		return fmt.Errorf("lock segment for counts: %w", err)
 	}
-	// Unchanged efforts are neither locked nor written, so the update rarely
-	// meets a delete that removes the efforts of several activities at the same
-	// time. The others are locked in the order of their ids
-	// (lockCurrentEffortsTx). started_at belongs to the key of the hypertable.
-	_, err := tx.Exec(ctx, `
-		WITH canonical AS (`+segmentEffortsSQL(effortSelection{
-		columns:   "se.rank_overall, se.is_personal_best, se.personal_rank, se.is_segment_record",
-		condition: "se.in_leaderboard",
-		copies:    leaderboardGroupSQL,
-		withHeld:  true,
-	})+`
-		), ranked AS (
-			SELECT *,`+effortRanksSQL+`
-			FROM canonical
-		), changed AS MATERIALIZED (
-			SELECT id, started_at, public_rank, own_rank
-			FROM ranked
-			WHERE rank_overall IS DISTINCT FROM public_rank
-			   OR is_personal_best IS DISTINCT FROM COALESCE(own_rank = 1, false)
-			   OR personal_rank IS DISTINCT FROM CASE WHEN own_rank <= 3 THEN own_rank END
-			   OR is_segment_record IS DISTINCT FROM COALESCE(public_rank = 1, false)
-		), locked AS MATERIALIZED (
-			SELECT se.id
-			FROM segment_efforts se
-			WHERE se.segment_id = $1 AND se.id IN (SELECT id FROM changed)
-			ORDER BY se.id
-			FOR NO KEY UPDATE OF se
-		)
-		UPDATE segment_efforts se
-		SET rank_overall      = c.public_rank,
-		    is_personal_best  = COALESCE(c.own_rank = 1, false),
-		    personal_rank     = CASE WHEN c.own_rank <= 3 THEN c.own_rank::smallint END,
-		    is_segment_record = COALESCE(c.public_rank = 1, false)
-		FROM changed c
-		WHERE se.segment_id = $1 AND se.id = c.id AND se.started_at = c.started_at
-		  AND (SELECT count(*) FROM locked) > 0`, segmentID)
-	if err != nil {
-		return fmt.Errorf("update effort ranks: %w", err)
-	}
-
 	// Like the leaderboard, the counts leave out a traversal whose counting
 	// recording is not public, even if another recording of it is.
-	_, err = tx.Exec(ctx, `
+	_, err := tx.Exec(ctx, `
 		UPDATE segments SET (effort_count, athlete_count) = (
 			SELECT COUNT(*), COUNT(DISTINCT user_id)
 			FROM (`+segmentEffortsSQL(effortSelection{withHeld: true})+`
@@ -418,6 +381,5 @@ func updateSegmentEffortRanksTx(ctx context.Context, tx pgx.Tx, segmentID string
 	if err != nil {
 		return fmt.Errorf("update segment counts: %w", err)
 	}
-
 	return nil
 }

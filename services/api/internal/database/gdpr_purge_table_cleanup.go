@@ -133,7 +133,7 @@ func (db *DB) deleteUserDataPhase1(ctx context.Context, conn *pgxpool.Conn, user
 		}
 	}
 	if len(actIDs) > 0 {
-		// On segments of others, the ranks and counts change. Record that for
+		// On segments of others, the places and counts change. Record that for
 		// the owner of each segment, whose counting refresh updates them, with one
 		// row per segment so that it works through many in batches. The changes
 		// recorded for the account itself go with it.

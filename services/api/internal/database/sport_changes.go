@@ -161,7 +161,7 @@ func (db *DB) DelaySportChange(ctx context.Context, userID string, c *SportChang
 }
 
 // Keep former segments until acknowledgement. A failed rematch can already
-// have removed the efforts whose ranks still need refreshing.
+// have removed the efforts whose segments still need refreshing.
 func (c *SportChange) rememberSegmentsTx(ctx context.Context, tx pgx.Tx, userID string) ([]string, error) {
 	ids, err := affectedSegmentIDs(ctx, tx, c.ActivityID, false)
 	if err != nil {

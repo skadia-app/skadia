@@ -16,7 +16,7 @@ import (
 const segmentRefreshGrace = 5 * time.Second
 
 // RefreshSegmentResults updates what is stored per segment about its efforts:
-// ranks, counts and target observations. It belongs after every change of the
+// counts and target observations. It belongs after every change of the
 // efforts of a segment. A failed segment does not hold back the others. The
 // efforts are already stored, and apart from recalculation runs nothing repeats
 // a refresh that was cut off, so it goes on for a moment after ctx ended.
@@ -38,12 +38,12 @@ func (db *DB) refreshSegmentResults(ctx context.Context, allObservations bool, s
 	defer cancel()
 	defer context.AfterFunc(ctx, func() { time.AfterFunc(segmentRefreshGrace, cancel) })()
 
-	// The observations of one segment can take longer, so the ranks of all of
+	// The observations of one segment can take longer, so the counts of all of
 	// them come first.
 	var result error
 	for _, id := range segmentIDs {
-		if err := db.UpdateSegmentEffortRanks(work, id); err != nil {
-			result = errors.Join(result, fmt.Errorf("ranks of segment %s: %w", id, err))
+		if err := db.UpdateSegmentCounts(work, id); err != nil {
+			result = errors.Join(result, fmt.Errorf("counts of segment %s: %w", id, err))
 		}
 	}
 	for _, id := range segmentIDs {

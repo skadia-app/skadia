@@ -525,7 +525,7 @@ func TestFusionRecompute_LoadCurveBusyAndValueFails(t *testing.T) {
 	e.h.PMC.LockWait = 50 * time.Millisecond
 	e.finishFailing(id, "INSERT INTO activity_detected_laps")
 	if errs := e.h.refreshCrossActivityResults(e.ctx, e.userID, []string{"no uuid"}, true); len(errs) != 1 || errors.Is(errs[0], pmc.ErrRecalcLockTimeout) {
-		t.Errorf("failed ranks beside a busy curve: %v", errs)
+		t.Errorf("failed counts beside a busy curve: %v", errs)
 	}
 	unlock()
 	if n := e.srCount(`SELECT count(*) FROM activity_derived_recompute_queue WHERE activity_id = $1 AND attempts = 1 AND last_error LIKE '%lap%'`, id); n != 1 {
@@ -805,8 +805,14 @@ func TestFusionRecompute_MergedAgain(t *testing.T) {
 		t.Errorf("%d activities below the merged one in the heatmap", n)
 	}
 	e.settled(outer)
-	if n := e.srCount(`SELECT count(*) FROM segment_efforts WHERE activity_id = $1 AND (personal_rank IS NOT NULL OR rank_overall IS NOT NULL)`, inner); n != 0 {
-		t.Errorf("%d segment ranks of the activity below", n)
+	below, err := e.h.DB.GetActivitySegmentEfforts(t.Context(), e.userID, inner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, effort := range below {
+		if effort.OwnBestTimeS != nil || effort.PersonalRank != nil {
+			t.Errorf("segment rank of the activity below: %+v", effort)
+		}
 	}
 }
 

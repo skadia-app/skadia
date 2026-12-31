@@ -96,22 +96,15 @@ func TestGetUserSegmentPRsIncludesActivityModifiers(t *testing.T) {
 
 func TestGetUserGlobalTopSegmentEffortsIgnoresSupersededRows(t *testing.T) {
 	db, userID := segmentPRTestDB(t)
+	otherID := insertObjectAccessTestUser(t, db)
 	ctx := context.Background()
-
-	activityID := uuid.NewString()
-	if _, err := db.Pool.Exec(ctx,
-		`INSERT INTO activities (id, user_id, sport_type, sub_type, title, started_at, file_hash, visibility, enrichment_status)
-		 VALUES ($1, $2, 'cycling', 'road', 'Segment Global Top Superseded Test', $3, $4, 'private', 'complete')`,
-		activityID, userID, time.Now().UTC(), "segment-global-top-"+activityID,
-	); err != nil {
-		t.Fatalf("insert activity: %v", err)
-	}
 
 	segmentID := uuid.NewString()
 	versionID := uuid.NewString()
+	// The stored count of the segment is not the number of people in a ranking.
 	if _, err := db.Pool.Exec(ctx,
-		`INSERT INTO segments (id, created_by, name, sport_group, segment_type, athlete_count)
-		 VALUES ($1, $2, 'Global Top Segment', 'bike', 'standard', 7)`,
+		`INSERT INTO segments (id, created_by, name, sport_group, segment_type, visibility, athlete_count)
+		 VALUES ($1, $2, 'Global Top Segment', 'bike', 'standard', 'public', 7)`,
 		segmentID, userID,
 	); err != nil {
 		t.Fatalf("insert segment: %v", err)
@@ -124,22 +117,40 @@ func TestGetUserGlobalTopSegmentEffortsIgnoresSupersededRows(t *testing.T) {
 		t.Fatalf("insert segment version: %v", err)
 	}
 
+	startedAt := time.Now().UTC()
+	activities := map[string]string{userID: uuid.NewString(), otherID: uuid.NewString()}
+	for riderID, activityID := range activities {
+		if _, err := db.Pool.Exec(ctx,
+			`INSERT INTO activities (id, user_id, sport_type, sub_type, title, started_at, file_hash, visibility, enrichment_status)
+			 VALUES ($1, $2, 'cycling', 'road', 'Segment Global Top Superseded Test', $3, $4, 'public', 'complete')`,
+			activityID, riderID, startedAt, "segment-global-top-"+activityID,
+		); err != nil {
+			t.Fatalf("insert activity: %v", err)
+		}
+	}
+
 	activeEffortID := uuid.NewString()
 	supersededEffortID := uuid.NewString()
-	startedAt := time.Now().UTC()
 	if _, err := db.Pool.Exec(ctx,
-		`INSERT INTO segment_efforts (id, segment_id, segment_version_id, activity_id, user_id, started_at, elapsed_time_s, sport_type, sub_type, rank_overall, in_leaderboard)
-		 VALUES ($1, $2, $3, $4, $5, $6, 60, 'cycling', 'road', 2, true)`,
-		activeEffortID, segmentID, versionID, activityID, userID, startedAt,
+		`INSERT INTO segment_efforts (id, segment_id, segment_version_id, activity_id, user_id, started_at, elapsed_time_s, sport_type, sub_type, in_leaderboard)
+		 VALUES ($1, $2, $3, $4, $5, $6, 60, 'cycling', 'road', true)`,
+		activeEffortID, segmentID, versionID, activities[userID], userID, startedAt,
 	); err != nil {
 		t.Fatalf("insert active segment effort: %v", err)
 	}
 	if _, err := db.Pool.Exec(ctx,
-		`INSERT INTO segment_efforts (id, segment_id, segment_version_id, activity_id, user_id, started_at, elapsed_time_s, sport_type, sub_type, rank_overall, in_leaderboard, superseded_by_effort_id)
-		 VALUES ($1, $2, $3, $4, $5, $6, 55, 'cycling', 'road', 1, true, $7)`,
-		supersededEffortID, segmentID, versionID, activityID, userID, startedAt.Add(-time.Second), activeEffortID,
+		`INSERT INTO segment_efforts (id, segment_id, segment_version_id, activity_id, user_id, started_at, elapsed_time_s, sport_type, sub_type, in_leaderboard, superseded_by_effort_id)
+		 VALUES ($1, $2, $3, $4, $5, $6, 55, 'cycling', 'road', true, $7)`,
+		supersededEffortID, segmentID, versionID, activities[userID], userID, startedAt.Add(-time.Second), activeEffortID,
 	); err != nil {
 		t.Fatalf("insert superseded segment effort: %v", err)
+	}
+	if _, err := db.Pool.Exec(ctx,
+		`INSERT INTO segment_efforts (segment_id, segment_version_id, activity_id, user_id, started_at, elapsed_time_s, sport_type, sub_type, in_leaderboard)
+		 VALUES ($1, $2, $3, $4, $5, 58, 'cycling', 'road', true)`,
+		segmentID, versionID, activities[otherID], otherID, startedAt,
+	); err != nil {
+		t.Fatalf("insert segment effort of another rider: %v", err)
 	}
 
 	efforts, err := db.GetUserGlobalTopSegmentEfforts(ctx, userID)
@@ -152,7 +163,7 @@ func TestGetUserGlobalTopSegmentEffortsIgnoresSupersededRows(t *testing.T) {
 	if efforts[0].ID != activeEffortID {
 		t.Fatalf("effort id = %s, want active effort %s", efforts[0].ID, activeEffortID)
 	}
-	if efforts[0].AthleteCount != 7 {
-		t.Fatalf("athlete_count = %d, want 7", efforts[0].AthleteCount)
+	if efforts[0].RankOverall == nil || *efforts[0].RankOverall != 2 || efforts[0].AthleteCount != 2 {
+		t.Fatalf("place %v among %d, want 2 among 2", efforts[0].RankOverall, efforts[0].AthleteCount)
 	}
 }

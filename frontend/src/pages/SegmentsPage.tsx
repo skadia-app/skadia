@@ -20,6 +20,7 @@ import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { triggerBlobDownload } from '@/lib/utils'
+import { invalidateSegmentResults } from '@/lib/valueCheckInvalidation'
 import SegmentEditorModal from '@/components/SegmentEditorModal'
 import SegmentEditModal from '@/components/SegmentEditModal'
 import DifficultyBadge from '@/components/DifficultyBadge'
@@ -405,9 +406,7 @@ export default function SegmentsPage() {
 
   const deleteMut = useMutation({
     mutationFn: deleteSegment,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['segments'] })
-    },
+    onSuccess: () => invalidateSegmentResults(queryClient),
   })
 
   const { start, hasOwnRun, isRecomputing: isSegmentRecomputing } = useSegmentRecalculation(me?.user_id)
@@ -427,7 +426,7 @@ export default function SegmentsPage() {
       setSelectedIds(new Set())
       setSelectionMode(false)
       setConfirmBulkDelete(false)
-      queryClient.invalidateQueries({ queryKey: ['segments'] })
+      invalidateSegmentResults(queryClient)
     },
     onError: () => {
       addToast({

@@ -13,6 +13,7 @@ import { usePublishSegment } from '@/hooks/usePublishSegment'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { triggerBlobDownload } from '@/lib/utils'
+import { invalidateSegmentResults } from '@/lib/valueCheckInvalidation'
 import { LeaderboardModal } from '@/components/LeaderboardModal'
 import { SegmentMinimap } from '@/components/SegmentDetail/SegmentMinimap'
 import { SegmentActivityList } from '@/components/SegmentDetail/SegmentActivityList'
@@ -80,7 +81,7 @@ export default function SegmentDetailPage() {
   const deleteMut = useMutation({
     mutationFn: () => deleteSegment(id!),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['segments'] })
+      invalidateSegmentResults(queryClient)
       navigate('/segments')
     },
     onError: () => addToast({ type: 'error', title: t('segmentDetail.toasts.deleteFailed'), duration: 0 }),

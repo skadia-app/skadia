@@ -296,7 +296,7 @@ func TestTrimRetiresEffortsOutsideWindow(t *testing.T) {
 			visible("trim")
 			inZone("trim", 0)
 			if n := e.srCount(`SELECT count(*) FROM segment_effort_zone_checks WHERE user_id = $1 AND segment_id = $2 AND ranks_due AND NOT hold`, e.userID, seg); n != 1 {
-				t.Error("ranks of the segment not queued")
+				t.Error("counts of the segment not queued")
 			}
 			e.srDrain()
 			visible("trim, job")

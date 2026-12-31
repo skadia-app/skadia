@@ -70,7 +70,7 @@ func (db *DB) finishSegmentTimelineChangeTx(ctx context.Context, tx pgx.Tx, inpu
 			return nil, err
 		}
 	}
-	if err := UpdateSegmentEffortRanksTx(ctx, tx, input.SegmentID); err != nil {
+	if err := UpdateSegmentCountsTx(ctx, tx, input.SegmentID); err != nil {
 		return nil, err
 	}
 	if input.RemovedVersionID != "" {

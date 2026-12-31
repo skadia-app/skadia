@@ -26,8 +26,8 @@ const JobTypeSegmentEffortZones = "segment_effort_zones"
 // is given up.
 const effortZoneCheckMaxAttempts = 3
 
-// errEffortZoneRanks marks a failure after the marks were stored.
-var errEffortZoneRanks = errors.New("update segment ranks")
+// errEffortZoneCounts marks a failure after the marks were stored.
+var errEffortZoneCounts = errors.New("update segment counts")
 
 // EffortZoneCheck is a queued check of the efforts a user has on one segment.
 // RequestedAt identifies the request: a later one keeps the row. With
@@ -105,7 +105,7 @@ func markEffortsInZonesTx(ctx context.Context, tx pgx.Tx, filter string, args ..
 
 // refreshEffortZonesOfActivityTx belongs to every change of the stored points
 // and track of an activity and runs after both are written. The marks change
-// with them; the background job updates the stored ranks.
+// with them; the background job updates the stored counts.
 func refreshEffortZonesOfActivityTx(ctx context.Context, tx pgx.Tx, activityID string) error {
 	var userID string
 	if err := tx.QueryRow(ctx, `SELECT user_id::text FROM activities WHERE id = $1`, activityID).Scan(&userID); err != nil {
@@ -128,7 +128,7 @@ func refreshEffortZonesOfActivityTx(ctx context.Context, tx pgx.Tx, activityID s
 
 // retireEffortsOutsideWindowTx supersedes the current efforts of an activity
 // that do not lie completely inside w, the part of the recording it shows, and
-// queues the ranks of their segments. skadia_effort_in_privacy_zone asks the
+// queues the counts of their segments. skadia_effort_in_privacy_zone asks the
 // track first: an effort in a part the track no longer shows would count as
 // outside every zone. The duration is a whole number of seconds, hence the
 // extra one, as there. Efforts that still fit are found again by the matcher.
@@ -199,8 +199,9 @@ func (db *DB) GetEffortZoneCheck(ctx context.Context, userID, segmentID string) 
 	return &check, nil
 }
 
-// RunEffortZoneCheck stores the marks of the efforts, then the ranks if a mark
-// changed. A process that ends in between leaves ranks_due behind. With
+// RunEffortZoneCheck stores the marks of the efforts, then the counts of the
+// segment if a mark changed. A process that ends in between leaves ranks_due
+// behind, which is named after what was stored at first. With
 // CheckSegments, it first makes the segment private if others could see it in
 // a zone; that takes the zones exclusively.
 func (db *DB) RunEffortZoneCheck(ctx context.Context, check EffortZoneCheck) error {
@@ -224,15 +225,15 @@ func (db *DB) RunEffortZoneCheck(ctx context.Context, check EffortZoneCheck) err
 		return err
 	}
 	if ranksDue {
-		if err := db.UpdateSegmentEffortRanks(ctx, check.SegmentID); err != nil {
-			return fmt.Errorf("%w: %w", errEffortZoneRanks, err)
+		if err := db.UpdateSegmentCounts(ctx, check.SegmentID); err != nil {
+			return fmt.Errorf("%w: %w", errEffortZoneCounts, err)
 		}
 	}
 	return db.dropEffortZoneCheck(ctx, check)
 }
 
 // releaseEffortZoneCheckTx ends the hold once the marks are stored and reports
-// whether ranks are due. A zone change cannot come in between, because the
+// whether the counts are due. A zone change cannot come in between, because the
 // caller shares the lock of the zones. A later request for new points keeps
 // its row, but its marks are stored as well.
 func releaseEffortZoneCheckTx(ctx context.Context, tx pgx.Tx, check EffortZoneCheck, changed bool) (bool, error) {
@@ -290,7 +291,7 @@ func (db *DB) FailEffortZoneCheck(ctx context.Context, check EffortZoneCheck, ca
 // hold back the other efforts of the account forever. Efforts nobody could
 // check count as inside a zone. If the segment still waited for CheckSegments,
 // it becomes private (hideUncheckedSegment). The next change of the segment
-// updates its ranks.
+// updates its counts.
 func (db *DB) GiveUpEffortZoneCheck(ctx context.Context, check EffortZoneCheck, cause error) error {
 	// Before the marks: storing them ends CheckSegments. A transient error
 	// keeps the check for the next run. A lasting one leaves the segment as it
@@ -304,7 +305,7 @@ func (db *DB) GiveUpEffortZoneCheck(ctx context.Context, check EffortZoneCheck, 
 	}
 	slog.Error("privacy zone check of segment efforts given up",
 		"segment_id", check.SegmentID, "user_id", check.UserID, "error", cause)
-	if !errors.Is(cause, errEffortZoneRanks) {
+	if !errors.Is(cause, errEffortZoneCounts) {
 		if err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
 			if err := LockZonesForEffortsTx(ctx, tx, check.UserID); err != nil {
 				return err

@@ -3394,9 +3394,12 @@
       "title": "Segments",
       "personal": "Personnel",
       "globalTop10": "Top 10 global",
-      "empty": "Aucune donnée de segment",
+      "emptyFilter": "Aucun temps de segment pour cette sélection",
+      "emptyGlobal": "Pas encore de place parmi les dix premières. Les segments où d’autres ont aussi un temps apparaissent ici.",
+      "comparisonUnavailable": "La comparaison avec les autres n’est pas disponible pour le moment.",
+      "globalFailed": "Impossible de charger les places.",
+      "globalLoading": "Chargement des places",
       "unknown": "Segment inconnu",
-      "globalMeta": "{{duration}} · #{{rank}} sur {{count}} athlètes",
       "record": "Record"
     },
     "suspicious": "Suspect",
@@ -11428,6 +11431,7 @@
         "sql_source": "La source de données est inconnue ou indisponible.",
         "sql_catalog": "L’accès aux catalogues système est bloqué.",
         "sql_field": "La requête contient un champ incorrect.",
+        "sql_grouping": "La requête regroupe mal ses colonnes.",
         "sql_operation": "Ce type de requête n’est pas autorisé.",
         "sql_statement": "Le format de la requête est incorrect.",
         "sql_limit": "Après deux erreurs, les requêtes SQL sont suspendues pour ce message.",
@@ -11824,9 +11828,12 @@
       "onlyElectric": "E-Bike uniquement",
       "people_one": "{{count}} personne",
       "people_other": "{{count}} personnes",
+      "placeOfPeople_one": "Place {{place}} sur {{count}} personne",
+      "placeOfPeople_other": "Place {{place}} sur {{count}} personnes",
       "noMatch": "Aucun temps ne correspond à ces filtres.",
       "current": "Actuelle",
       "overall": "Toutes les versions",
+      "earlierCourse": "Ancien parcours",
       "from": "à partir du {{date}}",
       "until": "jusqu’au {{date}}",
       "range": "du {{start}} au {{end}}",
@@ -13651,9 +13658,18 @@
     "table": {
       "segment": "Segment",
       "time": "Temps",
-      "rank": "Rang",
+      "ownBest": "Meilleur temps personnel",
+      "overallBest": "Meilleur temps général",
       "direction": "Sens"
     },
+    "ownRank": {
+      "best": "Ton meilleur temps",
+      "second": "Ton 2e temps",
+      "third": "Ton 3e temps"
+    },
+    "record": "Record",
+    "comparisonFailed": "Impossible de charger la comparaison avec les autres.",
+    "comparisonLoading": "Chargement de la comparaison avec les autres",
     "title": "Segments"
   },
   "climbs": {

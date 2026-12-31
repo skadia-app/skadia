@@ -6,7 +6,7 @@ import (
 )
 
 // An import into an account that is marked as deleted restores it and makes
-// the segments it rode due for new ranks and counts.
+// the segments it rode due for new counts.
 func TestProfileImportRestoresTheAccountOnSegments(t *testing.T) {
 	pool := testDB(t)
 	user := createTestUser(t, pool)

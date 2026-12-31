@@ -18,7 +18,7 @@ import (
 // deleted, and so on. Triggers record each change in counting_changes within
 // its own transaction, whatever code made it; one counting_refresh job per
 // user works through them and refreshes what is stored: heatmap rows, gear
-// totals, segment ranks, the training load curve and the analytics cache.
+// totals, segment counts, the training load curve and the analytics cache.
 // Deleting and restoring an account also changes the numbers of the objects it
 // wrote about and of the collections its objects are in.
 
@@ -223,6 +223,7 @@ func (c *countingRun) refresh(batch database.CountingBatch) error {
 		return err
 	}
 	// Both clear the analytics cache, so it is empty even without the other.
+	// The step is stored with the job under the name of what it wrote at first.
 	if err := c.step("ranks", func() []error {
 		return c.h.refreshCrossActivityResults(ctx, userID, batch.SegmentIDs, false)
 	}); err != nil {

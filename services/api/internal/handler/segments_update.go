@@ -87,13 +87,13 @@ func (h *Handler) UpdateSegment(w http.ResponseWriter, r *http.Request) {
 	// no longer include other users' efforts. Track as background_job (ActiveJobsIndicator).
 	if update.Visibility != nil && *update.Visibility == "private" && existing.Visibility == "public" {
 		entityName := existing.Name
-		jID, err := h.insertSegmentRanksJob(r.Context(), userID, id, entityName)
+		jID, err := h.insertSegmentCountsJob(r.Context(), userID, id, entityName)
 		if err != nil {
 			// Without a row (e.g. another recompute of this user is running)
 			// the counts are still refreshed, just not shown as a job.
 			slog.Warn("update segment: recompute job row not created", "segment_id", id, "error", err)
 			h.goLocalJob(r.Context(), "segment-to-private-"+id, "", "segment_recompute", userID, func(ctx context.Context) {
-				if err := h.DB.UpdateSegmentEffortRanks(ctx, id); err != nil {
+				if err := h.DB.UpdateSegmentCounts(ctx, id); err != nil {
 					slog.Warn("update segment: recompute after public→private failed", "segment_id", id, "error", err)
 				}
 			})

@@ -159,7 +159,7 @@ func TestDeleteSegmentVersionEffortsAndOutings_DB(t *testing.T) {
 		t.Fatalf("seed baseline recalculation: %v", err)
 	}
 	s.h.processSegmentRecalculationRuns(t.Context())
-	if err := s.h.DB.UpdateSegmentEffortRanks(t.Context(), seg.ID); err != nil {
+	if err := s.h.DB.UpdateSegmentCounts(t.Context(), seg.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -206,20 +206,7 @@ func TestDeleteSegmentVersionEffortsAndOutings_DB(t *testing.T) {
 	if len(preLB) != 1 || preLB[0].UserID != s.userID || preLB[0].RankOverall == nil || *preLB[0].RankOverall != 1 || !preLB[0].IsSegmentRecord {
 		t.Fatalf("pre-run leaderboard = %+v, want only owner at rank 1", preLB)
 	}
-	// 3. Stored rank on owner's v1 effort is already updated to rank 1, record=true.
-	var ownerRank int
-	var ownerRecord bool
-	if err := s.pool.QueryRow(t.Context(), `
-		SELECT rank_overall, is_segment_record
-		FROM segment_efforts
-		WHERE segment_id = $1 AND activity_id = $2 AND superseded_at IS NULL
-	`, seg.ID, ownerOuting1Primary).Scan(&ownerRank, &ownerRecord); err != nil {
-		t.Fatalf("pre-run owner stored rank: %v", err)
-	}
-	if ownerRank != 1 || !ownerRecord {
-		t.Fatalf("pre-run stored rank = (%d, record=%v), want (1, true)", ownerRank, ownerRecord)
-	}
-	// 4. riderB's activity efforts, PRs, global top and segment performances show ZERO v2 efforts.
+	// 3. riderB's activity efforts, PRs, global top and segment performances show ZERO v2 efforts.
 	var riderBActEfforts []model.SegmentEffort
 	if err := json.Unmarshal(s.request(t, http.MethodGet, "/api/v1/activities/"+riderBOutingPrimary+"/segments", riderB, "", http.StatusOK), &riderBActEfforts); err != nil {
 		t.Fatal(err)
@@ -1578,11 +1565,11 @@ func TestDeleteSegmentVersionWithLockedObservation_DB(t *testing.T) {
 		t.Fatalf("automatically started run: %s", status)
 	}
 	var observations, matched int
-	if err := s.pool.QueryRow(ctx, `SELECT count(*),count(DISTINCT se.rank_overall)
+	if err := s.pool.QueryRow(ctx, `SELECT count(*),count(DISTINCT se.id)
 		FROM target_activity_observations o
 		LEFT JOIN segment_efforts se ON se.id::text=o.source_id AND se.superseded_at IS NULL
-		  AND se.segment_version_id=$2 AND se.activity_id=o.activity_id AND se.rank_overall IN (1,2)
+		  AND se.segment_version_id=$2 AND se.activity_id=o.activity_id
 		WHERE o.subject_id=$1 AND o.source_type='segment_effort' AND o.superseded_at IS NULL`, seg.ID, versions.Versions[0].ID).Scan(&observations, &matched); err != nil || observations != 2 || matched != 2 {
-		t.Fatalf("active observations=%d, matching v1 ranks=%d, want 2 each: %v", observations, matched, err)
+		t.Fatalf("active observations=%d, matching v1 efforts=%d, want 2 each: %v", observations, matched, err)
 	}
 }
