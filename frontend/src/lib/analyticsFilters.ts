@@ -1,5 +1,6 @@
 import { useSearchParams } from 'react-router-dom'
 import { useMemo, useCallback } from 'react'
+import { newUuid } from '@/lib/uuid'
 
 export interface AnalyticsFilterState {
   from: string
@@ -41,28 +42,60 @@ export interface AnalyticsFilterState {
 
 const PRESET_KEY = 'skadia-analytics-presets'
 
+/** Periods that end on the current day. */
+const RELATIVE_PERIODS = ['30d', '90d', '6m', '1y'] as const
+export type RelativePeriod = (typeof RELATIVE_PERIODS)[number]
+
+// Marks in the URL that `from` and `to` stand for such a period. The API does not get it.
+const PERIOD_PARAM = 'period'
+
 export interface FilterPreset {
+  id: string
   name: string
   filters: Partial<AnalyticsFilterState>
+  /** Set when the dates move with the current day. `filters` then has none. */
+  period?: RelativePeriod
+}
+
+function storePresets(presets: FilterPreset[]) {
+  localStorage.setItem(PRESET_KEY, JSON.stringify(presets))
+}
+
+type StoredPreset = Omit<FilterPreset, 'id'> & { id?: string }
+
+function isStoredPreset(value: unknown): value is StoredPreset {
+  if (typeof value !== 'object' || value === null) return false
+  const { name, filters } = value as Partial<StoredPreset>
+  return typeof name === 'string' && typeof filters === 'object' && filters !== null
 }
 
 export function getPresets(): FilterPreset[] {
+  let stored: unknown
   try {
-    return JSON.parse(localStorage.getItem(PRESET_KEY) || '[]')
+    stored = JSON.parse(localStorage.getItem(PRESET_KEY) || '[]')
   } catch {
     return []
   }
+  if (!Array.isArray(stored)) return []
+  const readable = stored.filter(isStoredPreset)
+  if (readable.every(preset => preset.id)) return readable as FilterPreset[]
+  // Earlier versions saved no id. Each preset gets one, so that it can be deleted alone.
+  // It follows from the position, so it is the same on each read if it cannot be written.
+  const presets = readable.map((preset, index) => ({ ...preset, id: preset.id ?? `earlier-${index}` }))
+  try {
+    storePresets(presets)
+  } catch {
+    // The storage is full or blocked. The filters can still be applied.
+  }
+  return presets
 }
 
-export function savePreset(preset: FilterPreset) {
-  const presets = getPresets()
-  presets.push(preset)
-  localStorage.setItem(PRESET_KEY, JSON.stringify(presets))
+export function savePreset(preset: Omit<FilterPreset, 'id'>) {
+  storePresets([...getPresets(), { ...preset, id: newUuid() }])
 }
 
-export function deletePreset(name: string) {
-  const presets = getPresets().filter(p => p.name !== name)
-  localStorage.setItem(PRESET_KEY, JSON.stringify(presets))
+export function deletePreset(id: string) {
+  storePresets(getPresets().filter(preset => preset.id !== id))
 }
 
 export function activeFilterCount(filters: AnalyticsFilterState): number {
@@ -189,12 +222,23 @@ function encodeFilterValue(key: string, value: unknown): string | null {
   return value ? String(value) : null
 }
 
+function markPeriod(params: URLSearchParams, period: RelativePeriod | undefined) {
+  if (period) params.set(PERIOD_PARAM, period)
+  else params.delete(PERIOD_PARAM)
+}
+
 export function useAnalyticsFilters() {
   const [searchParams, setSearchParams] = useSearchParams()
   const filters = useMemo(() => readFilters(searchParams), [searchParams])
 
+  // Without both dates the address stands for no period. Whether they are the ones
+  // of the period today, only the account knows.
+  const period =
+    filters.from && filters.to ? RELATIVE_PERIODS.find(value => value === searchParams.get(PERIOD_PARAM)) : undefined
+
+  /** `newPeriod` names the period that new dates stand for. Other new dates are fixed days. */
   const setFilters = useCallback(
-    (updates: Partial<AnalyticsFilterState>) => {
+    (updates: Partial<AnalyticsFilterState>, newPeriod?: RelativePeriod) => {
       setSearchParams(
         prev => {
           const next = new URLSearchParams(prev)
@@ -204,6 +248,7 @@ export function useAnalyticsFilters() {
             if (encoded === null) next.delete(paramKey)
             else next.set(paramKey, encoded)
           }
+          if ('from' in updates || 'to' in updates) markPeriod(next, newPeriod)
           return next
         },
         { replace: true },
@@ -222,5 +267,12 @@ export function useAnalyticsFilters() {
     return params.toString()
   }, [filters])
 
-  return { filters, setFilters, toQueryString }
+  /** The query that carries the filter to another page of the analytics. */
+  const toLinkSearch = useCallback(() => {
+    const params = new URLSearchParams(toQueryString())
+    if (period) params.set(PERIOD_PARAM, period)
+    return params.toString()
+  }, [toQueryString, period])
+
+  return { filters, period, setFilters, toQueryString, toLinkSearch }
 }

@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { MemoryRouter, useLocation } from 'react-router-dom'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GlobalSportSettingsProvider } from '@/lib/globalSportSettings'
 import AnalyticsPage from '../AnalyticsPage'
 
@@ -147,5 +147,144 @@ describe('Analytics filter reset', () => {
 
     expect(location().params.get('include_gear')).toBe('gear-a')
     expect(location().params.get('exclude_gear')).toBeNull()
+  })
+})
+
+describe('Saved analytics filters', () => {
+  const STORAGE_KEY = 'skadia-analytics-presets'
+
+  afterEach(() => {
+    localStorage.clear()
+    vi.restoreAllMocks()
+  })
+
+  function profileOfDay(today: string, from: string) {
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    fetch.mockImplementation(async () =>
+      Response.json({ account_today: today, date_presets: { '30d': { from, to: today } } }),
+    )
+  }
+
+  function openPanel(query = '') {
+    const view = renderPage(`/analytics/training${query}`)
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    return view
+  }
+
+  /** Waits for the check of the period against the account before saving. */
+  async function saveOnceChecked(name: string) {
+    fireEvent.click(screen.getByRole('button', { name: '+ Als Filter-Preset speichern' }))
+    fireEvent.change(screen.getByPlaceholderText('Filter-Name…'), { target: { value: name } })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Speichern' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+  }
+
+  const savedPresets = () => JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]')
+
+  async function chooseLast30Days(from: string) {
+    fireEvent.click(screen.getByRole('button', { name: '30 Tage' }))
+    await waitFor(() => expect(location().params.get('from')).toBe(from))
+  }
+
+  it('moves a period of the last days along with the current day', async () => {
+    profileOfDay('2026-01-31', '2026-01-02')
+    const first = openPanel('?sport_type=cycling')
+    await chooseLast30Days('2026-01-02')
+    await saveOnceChecked('Month')
+    first.unmount()
+
+    vi.restoreAllMocks()
+    profileOfDay('2026-03-31', '2026-03-02')
+    openPanel()
+    fireEvent.click(screen.getByRole('button', { name: 'Month' }))
+
+    await waitFor(() => expect(location().params.get('from')).toBe('2026-03-02'))
+    expect(location().params.get('to')).toBe('2026-03-31')
+    expect(location().params.get('sport_type')).toBe('cycling')
+  })
+
+  it('keeps the period relative across tabs and says so before saving', async () => {
+    profileOfDay('2026-01-31', '2026-01-02')
+    openPanel()
+    await chooseLast30Days('2026-01-02')
+    fireEvent.click(screen.getByRole('link', { name: 'Statistiken' }))
+
+    fireEvent.click(screen.getByRole('button', { name: '+ Als Filter-Preset speichern' }))
+
+    expect(
+      await screen.findByText('Der Zeitraum wird als „30 Tage“ gespeichert, nicht als feste Tage.'),
+    ).toBeInTheDocument()
+  })
+
+  it.each([
+    ['typed by hand', () => fireEvent.change(screen.getByLabelText('Von'), { target: { value: '2026-01-10' } })],
+    ['reset', () => fireEvent.click(screen.getAllByRole('button', { name: 'Zurücksetzen' })[0])],
+  ])('saves fixed days once the dates were %s', async (_how, change) => {
+    profileOfDay('2026-01-31', '2026-01-02')
+    openPanel()
+    await chooseLast30Days('2026-01-02')
+    change()
+    await saveOnceChecked('Fixed')
+
+    const [saved] = savedPresets()
+    expect(saved.period).toBeUndefined()
+    expect(saved.filters.from).toBe(location().params.get('from') ?? '')
+  })
+
+  it.each([
+    ['other dates', '?period=30d&from=2020-01-01&to=2020-12-31'],
+    ['the dates of an earlier day', '?period=30d&from=2026-01-01&to=2026-01-30'],
+    ['no end', '?period=30d&from=2026-01-02'],
+    ['no dates', '?period=30d'],
+  ])('saves fixed days when a link names a period with %s', async (_case, query) => {
+    profileOfDay('2026-01-31', '2026-01-02')
+    openPanel(query)
+
+    await saveOnceChecked('Fixed')
+
+    const [saved] = savedPresets()
+    expect(saved.period).toBeUndefined()
+    expect(saved.filters.from).toBe(location().params.get('from') ?? '')
+    expect(screen.queryByText(/nicht als feste Tage/)).not.toBeInTheDocument()
+  })
+
+  it('skips entries of the storage that are no filter', () => {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify([null, 'text', { name: 'x' }, { filters: {} }, { name: 'Tour', filters: { from: '2025-06-01' } }]),
+    )
+    openPanel()
+
+    expect(screen.getAllByRole('button', { name: 'Preset löschen' })).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Tour' }))
+    expect(location().params.get('from')).toBe('2025-06-01')
+  })
+
+  it('shows the filters when the storage takes no writes', () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify([{ name: 'Tour', filters: {} }]))
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError')
+    })
+
+    openPanel()
+
+    expect(screen.getByRole('button', { name: 'Tour' })).toBeInTheDocument()
+  })
+
+  it('loads fixed filters of earlier versions and deletes only the chosen one', () => {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify([
+        { name: 'Tour', filters: { from: '2025-06-01', to: '2025-06-30' } },
+        { name: 'Tour', filters: { from: '2024-06-01', to: '2024-06-30' } },
+      ]),
+    )
+    openPanel()
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Preset löschen' })[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Tour' }))
+
+    expect(location().params.get('from')).toBe('2024-06-01')
+    expect(location().params.get('to')).toBe('2024-06-30')
   })
 })

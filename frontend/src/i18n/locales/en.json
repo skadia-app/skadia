@@ -6386,6 +6386,7 @@
       "saveAsPreset": "+ Save as filter preset",
       "notAppliedHere": "Filter does not apply here",
       "openFilters": "Open filters",
+      "savesRelativePeriod": "The period is saved as “{{period}}”, not as fixed days.",
       "triState": {
         "all": "All",
         "only": "Only",

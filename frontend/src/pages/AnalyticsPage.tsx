@@ -1,10 +1,11 @@
 import { useState, useMemo, useEffect, useLayoutEffect, useRef, useId } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useQuery } from '@tanstack/react-query'
 import { SEASON_OPTIONS, WEEKDAY_OPTIONS } from '@/components/analytics/filters/calendarOptions'
 import { useFilterSummary } from '@/components/analytics/filters/useFilterSummary'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAnalyticsFilters, getPresets, savePreset, deletePreset, activeFilterCount } from '@/lib/analyticsFilters'
-import type { AnalyticsFilterState, FilterPreset } from '@/lib/analyticsFilters'
+import type { AnalyticsFilterState, FilterPreset, RelativePeriod } from '@/lib/analyticsFilters'
 import { generateActivityFilterOptions, getOptionKey } from '@/lib/sportOptions'
 import type { SportOption } from '@/lib/sportOptions'
 import { useVisibleSportOptions } from '@/hooks/useSportTypeStats'
@@ -14,7 +15,7 @@ import type { TagFilter } from '@/components/TagFilterInput'
 import GearFilterInput from '@/components/GearFilterInput'
 import type { GearFilter } from '@/components/GearFilterInput'
 import { Spinner } from '@/components/ui/Spinner'
-import { getMe, type AccountDatePreset, type MeData } from '@/api/auth'
+import { getMe, type MeData } from '@/api/auth'
 import { authSession } from '@/lib/authSession'
 import { isCalendarDay } from '@/lib/dateUtils'
 import { useCapabilities } from '@/hooks/useCapabilities'
@@ -31,9 +32,9 @@ const tabs: Array<{ to: string; labelKey: string; requiresCapability?: Capabilit
 ]
 
 // Quick-select date presets
-type AnalyticsDatePreset = Exclude<AccountDatePreset, 'thisYear' | 'ly'> | 'all'
+type AnalyticsDatePreset = RelativePeriod | 'all'
 
-function selectedRange(profile: MeData, preset: Exclude<AnalyticsDatePreset, 'all'>) {
+function selectedRange(profile: MeData, preset: RelativePeriod) {
   const today = profile?.account_today
   const range = profile?.date_presets?.[preset]
   if (!isCalendarDay(today) || !isCalendarDay(range?.from) || range.to !== today || range.from > range.to) return null
@@ -268,12 +269,14 @@ function SportTypeSelector({ selected, onChange }: SportTypeSelectorProps) {
 
 interface FilterPanelProps {
   filters: AnalyticsFilterState
-  onFilterChange: (updates: Partial<AnalyticsFilterState>) => void
+  /** The period that the dates of the filter stand for, if any. */
+  period?: RelativePeriod
+  onFilterChange: (updates: Partial<AnalyticsFilterState>, period?: RelativePeriod) => void
   onReset: () => void
   onClose: () => void
 }
 
-function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: FilterPanelProps) {
+function FilterPanel({ filters, period, onFilterChange: setFilters, onReset, onClose }: FilterPanelProps) {
   const { t } = useTranslation()
   const { key: locationKey } = useLocation()
   const [presets, setPresets] = useState<FilterPreset[]>(getPresets)
@@ -326,20 +329,46 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
     })
   }
 
+  // A link can name a period beside other dates, for instance one of an earlier day.
+  // The filter is saved as that period only when its dates are those of today.
+  const periodCheck = useQuery({
+    queryKey: ['me'],
+    queryFn: getMe,
+    enabled: showSavePreset && !!period,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    retry: false,
+  })
+  const checkingPeriod = !!period && periodCheck.isFetching
+  const todaysRange = period && periodCheck.data && !checkingPeriod ? selectedRange(periodCheck.data, period) : null
+  const savedPeriod = todaysRange?.from === filters.from && todaysRange?.to === filters.to ? period : undefined
+
   const handleSavePreset = () => {
-    if (!presetName.trim()) return
-    savePreset({ name: presetName.trim(), filters })
+    if (!presetName.trim() || checkingPeriod) return
+    const name = presetName.trim()
+    if (savedPeriod) {
+      const { from: _from, to: _to, ...others } = filters
+      savePreset({ name, filters: others, period: savedPeriod })
+    } else {
+      savePreset({ name, filters })
+    }
     setPresets(getPresets())
     setPresetName('')
     setShowSavePreset(false)
   }
 
-  const handleDeletePreset = (name: string) => {
-    deletePreset(name)
+  const handleDeletePreset = (id: string) => {
+    deletePreset(id)
     setPresets(getPresets())
   }
 
-  async function applyDatePreset(preset: AnalyticsDatePreset) {
+  const applySavedPreset = (preset: FilterPreset) => {
+    if (preset.period) void applyDatePreset(preset.period, preset.filters)
+    else onFilterChange(preset.filters)
+  }
+
+  /** Sets the dates of the period, together with `others`. */
+  async function applyDatePreset(preset: AnalyticsDatePreset, others: Partial<AnalyticsFilterState> = {}) {
     clearDatePresetRequest()
     if (preset === 'all') {
       setFilters({ from: '', to: '' })
@@ -365,7 +394,7 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
       return
     }
     setDatePresetStatus(null)
-    setFilters(range)
+    setFilters({ ...others, ...range }, preset)
   }
 
   const toggleSeason = (season: string) => {
@@ -423,17 +452,17 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
           <div className="flex flex-wrap gap-1.5">
             {presets.map(p => (
               <div
-                key={p.name}
+                key={p.id}
                 className="flex items-center gap-1 rounded-full bg-neutral-100 dark:bg-neutral-800 pl-2.5 pr-1 py-0.5"
               >
                 <button
-                  onClick={() => onFilterChange(p.filters)}
+                  onClick={() => applySavedPreset(p)}
                   className="text-xs text-neutral-700 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-neutral-100 cursor-pointer"
                 >
                   {p.name}
                 </button>
                 <button
-                  onClick={() => handleDeletePreset(p.name)}
+                  onClick={() => handleDeletePreset(p.id)}
                   className="text-neutral-400 hover:text-rose-500 cursor-pointer transition-colors text-xs leading-none"
                   aria-label={t('analyticsPage.filters.deletePreset')}
                 >
@@ -694,6 +723,15 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
 
       {/* Save preset */}
       <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800">
+        {showSavePreset && savedPeriod && (
+          <p className="mb-1.5 text-xs text-neutral-500 dark:text-neutral-400">
+            {t('analyticsPage.filters.savesRelativePeriod', {
+              period: t(
+                `analyticsPage.filters.datePresets.${DATE_PRESETS.find(p => p.value === savedPeriod)?.labelKey}`,
+              ),
+            })}
+          </p>
+        )}
         {showSavePreset ? (
           <div className="flex items-center gap-2">
             <input
@@ -708,7 +746,8 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
             />
             <button
               onClick={handleSavePreset}
-              className="text-xs px-2.5 py-1 rounded-md bg-[var(--color-accent-DEFAULT)] text-white font-medium hover:opacity-90 cursor-pointer transition-opacity"
+              disabled={checkingPeriod}
+              className="text-xs px-2.5 py-1 rounded-md bg-[var(--color-accent-DEFAULT)] text-white font-medium hover:opacity-90 cursor-pointer transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {t('analyticsPage.filters.save')}
             </button>
@@ -736,7 +775,7 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
 
 export default function AnalyticsPage() {
   const { t } = useTranslation()
-  const { filters, setFilters, toQueryString } = useAnalyticsFilters()
+  const { filters, period, setFilters, toLinkSearch } = useAnalyticsFilters()
   const [filterOpen, setFilterOpen] = useState(false)
   const location = useLocation()
   const summaryLabelId = useId()
@@ -758,7 +797,7 @@ export default function AnalyticsPage() {
   const filterCount = activeFilterCount(filters)
   const filterSummary = useFilterSummary(filters)
   // The filter lives in the URL, so every tab link carries it along.
-  const tabSearch = toQueryString()
+  const tabSearch = toLinkSearch()
 
   const resetFilters = () => {
     setFilters({
@@ -876,6 +915,7 @@ export default function AnalyticsPage() {
         <div id="analytics-filter-panel">
           <FilterPanel
             filters={filters}
+            period={period}
             onFilterChange={setFilters}
             onReset={resetFilters}
             onClose={() => setFilterOpen(false)}
