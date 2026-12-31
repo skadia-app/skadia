@@ -276,6 +276,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- The analysis of a track that crosses a full degree of latitude or longitude follows the same way across that line. Before, it could switch there to another way within 25 m, or store the way behind the line with the difficulty and forest share of the way before it. The surface and difficulty suggestion for such a segment is fixed as well. A stored analysis changes when its activity is analysed again.
 - Best times, leaderboards and the segment times of an activity are up to date at once after you delete or publish a segment, or add, change or delete a privacy zone. Before, they could show the earlier state for up to five minutes.
 - The chat assistant now finds your stored activity clusters. For clusters and correlations it says when they were computed and whether they have expired or were stored without an expiry. Results read before this change are not reused in follow-up replies.
 - The chat assistant no longer offers checks for unusual values, DFA alpha1 or similar routes, which never returned a result.

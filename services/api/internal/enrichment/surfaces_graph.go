@@ -93,6 +93,10 @@ func equirectDistMeters(lat1, lng1, lat2, lng2 float64) float64 {
 //	shared node (to/from overlap) → -0.5
 //	unconnected                   → -max(gcDist/10, 3.0)
 //
+// Edge and node numbers count within one tile. A step between two points that
+// are served by different tiles is in crossings, under the index of its second
+// point, and is scored in the tile of that point (see tileCrossing).
+//
 // Offroad handling:
 //   - When candidates[t] is nil/empty the point is considered offroad and
 //     its entry in the output is a zero-value EdgeCandidate.
@@ -102,6 +106,7 @@ func equirectDistMeters(lat1, lng1, lat2, lng2 float64) float64 {
 func viterbiMatch(
 	pts []resampledPoint,
 	candidates [][]graph.EdgeCandidate,
+	crossings map[int]tileCrossing,
 ) []graph.EdgeCandidate {
 	n := len(pts)
 	if n == 0 {
@@ -149,6 +154,7 @@ func viterbiMatch(
 			// Normal step: emission + best transition from previous on-road step.
 			prevCands := candidates[lastOnRoad]
 			prevStates := steps[lastOnRoad]
+			crossing := crossings[t] // nil within one tile
 
 			for k, ec := range cands {
 				emit := -0.5 * (ec.DistM * ec.DistM / sigma2)
@@ -156,7 +162,7 @@ func viterbiMatch(
 				bestPrev := -1
 
 				for pk, pec := range prevCands {
-					trans := transitionLogProb(pec, ec, pts[lastOnRoad], pts[t])
+					trans := crossing.transitionLogProb(pk, pec, ec, pts[lastOnRoad], pts[t])
 					score := prevStates[pk].prob + trans
 					if score > best {
 						best = score
@@ -257,7 +263,8 @@ func viterbiMatch(
 }
 
 // transitionLogProb returns the log-probability of transitioning from edge pec
-// to edge ec given the two resampled track positions. Three cases:
+// to edge ec of the same tile given the two resampled track positions. Three
+// cases:
 //
 //   - Same edge (EdgeIdx matches)         →  0
 //   - Shared node                         → -0.5
@@ -274,8 +281,13 @@ func transitionLogProb(
 		pec.NodeFrom == ec.NodeFrom || pec.NodeFrom == ec.NodeTo {
 		return -0.5
 	}
-	// Disconnected: penalise by great-circle distance between the projected
-	// foot-points (approximated with equirectangular).
+	return disconnectedLogProb(from, to)
+}
+
+// disconnectedLogProb is the log-probability of a step between two edges that
+// are not connected: penalise by great-circle distance between the track
+// positions (approximated with equirectangular).
+func disconnectedLogProb(from, to resampledPoint) float64 {
 	gcDist := equirectDistMeters(from.lat, from.lng, to.lat, to.lng)
 	return -max(gcDist/10.0, 3.0)
 }

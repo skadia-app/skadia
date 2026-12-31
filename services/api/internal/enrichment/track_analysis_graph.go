@@ -123,7 +123,10 @@ func enrichTrackAnalysisGraph(
 // buildMatchedEdgeRanges cuts the track into stretches. A stretch starts at
 // track point edgeCoordStart[k], reaches up to the start of the next one and
 // has the tags t1Out[k] and t2Out[k]. Consecutive points on one edge form one
-// stretch, consecutive points near no way form one without tags.
+// stretch, consecutive points near no way form one without tags. A change of
+// tiles always starts a stretch: edge numbers count within one tile, and two
+// tiles may carry different tags for one way. Shares and ranges computed from
+// the stretches do not depend on where a stretch with equal tags is cut.
 func buildMatchedEdgeRanges(matches []trackPointMatch) (edgeCoordStart []int, t1Out, t2Out []uint64) {
 	if !slices.ContainsFunc(matches, func(m trackPointMatch) bool { return m.OnWay }) {
 		return nil, nil, nil
@@ -132,7 +135,7 @@ func buildMatchedEdgeRanges(matches []trackPointMatch) (edgeCoordStart []int, t1
 		m := &matches[i]
 		if i > 0 {
 			prev := &matches[i-1]
-			if m.OnWay == prev.OnWay && (!m.OnWay || m.EdgeIdx == prev.EdgeIdx) {
+			if m.OnWay == prev.OnWay && (!m.OnWay || !m.NewTile && m.EdgeIdx == prev.EdgeIdx) {
 				continue
 			}
 		}

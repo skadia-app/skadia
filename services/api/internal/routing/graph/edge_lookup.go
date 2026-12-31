@@ -112,6 +112,14 @@ func FindNearEdges(g *Graph, lat, lng float64) []EdgeCandidate {
 	return candidates
 }
 
+// DistanceToEdge returns the distance in metres from a point to the line of an
+// edge that FindNearEdges returned for g.
+func DistanceToEdge(g *Graph, edge EdgeCandidate, lat, lng float64) float64 {
+	line := getEdgeGeometry(g, edge.EdgeIdx, edge.NodeFrom, edge.NodeTo)
+	_, _, distM := closestPointOnPolyline(lat, lng, line, math.Cos(lat*math.Pi/180))
+	return distM
+}
+
 // getEdgeGeometry assembles the full polyline for an edge:
 // [fromNode, intermediate..., toNode].
 //

@@ -38,7 +38,7 @@ func TestViterbiMatch_AllOffroad(t *testing.T) {
 	candidates := make([][]graph.EdgeCandidate, len(pts))
 	// All nil — every point is offroad.
 
-	result := viterbiMatch(pts, candidates)
+	result := viterbiMatch(pts, candidates, nil)
 
 	if len(result) != len(pts) {
 		t.Fatalf("result length = %d, want %d", len(result), len(pts))
@@ -61,7 +61,7 @@ func TestViterbiMatch_SingleEdge(t *testing.T) {
 		{ec},
 	}
 
-	result := viterbiMatch(pts, candidates)
+	result := viterbiMatch(pts, candidates, nil)
 
 	if len(result) != 3 {
 		t.Fatalf("result length = %d, want 3", len(result))
@@ -92,7 +92,7 @@ func TestViterbiMatch_OffroadGapReinit(t *testing.T) {
 		candidates[i] = []graph.EdgeCandidate{onRoadEC}
 	}
 
-	result := viterbiMatch(pts, candidates)
+	result := viterbiMatch(pts, candidates, nil)
 
 	if len(result) != n {
 		t.Fatalf("result length = %d, want %d", len(result), n)
@@ -142,7 +142,7 @@ func TestViterbiMatch_MultiSegmentBacktrack(t *testing.T) {
 		candidates[i] = []graph.EdgeCandidate{edge3}
 	}
 
-	result := viterbiMatch(pts, candidates)
+	result := viterbiMatch(pts, candidates, nil)
 
 	// Segment A (0-4) must be matched to edge1 (asphalt), NOT offroad
 	if result[2].Surface != "asphalt" {
