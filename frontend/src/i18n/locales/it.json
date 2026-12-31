@@ -6989,6 +6989,11 @@
         "date-desc": "Prima i più recenti",
         "date-asc": "Prima i più vecchi"
       }
+    },
+    "tabs": {
+      "label": "Tempi sul segmento",
+      "mine": "I miei tempi",
+      "leaderboard": "Classifica"
     }
   },
   "segmentEdit": {
@@ -11994,8 +11999,6 @@
       "best": "Migliore"
     },
     "leaderboard": {
-      "title": "Classifica",
-      "onlyMine": "Solo io",
       "loading": "Caricamento classifica...",
       "empty": "Ancora nessuna voce",
       "period": "Percorso",
@@ -12018,8 +12021,8 @@
       "range": "dal {{start}} al {{end}}",
       "caution": "I tempi su versioni diverse del percorso sono solo in parte confrontabili.",
       "emptyPeriod": "Ancora nessun tempo su questo percorso",
-      "privateOnly": "Solo tu puoi vedere i tuoi tempi.",
-      "showMine": "Mostra i miei tempi",
+      "privateOnly": "Qui i tuoi tempi non contano pubblicamente. Li trovi in «I miei tempi».",
+      "showMine": "Apri i miei tempi",
       "failed": "Impossibile caricare la classifica.",
       "columns": {
         "rank": "Posizione",

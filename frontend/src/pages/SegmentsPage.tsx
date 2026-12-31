@@ -14,6 +14,7 @@ import { getMe } from '@/api/auth'
 import { useModal } from '@/lib/modal'
 import { useToast } from '@/lib/toast'
 import { useSegmentRecalculation } from '@/hooks/useSegmentRecalculation'
+import { comparisonTab, SEGMENT_TAB_PARAM } from '@/lib/segmentTabs'
 import { segmentGroupColor } from '@/lib/sportGroupColors'
 import { useGlobalSportSettings } from '@/lib/globalSportSettings'
 import { useCapabilities } from '@/hooks/useCapabilities'
@@ -31,7 +32,6 @@ import {
   SEGMENT_TYPES,
   SURFACE_DROPDOWN_OPTIONS,
 } from '@/components/segment-editor/constants'
-import { LeaderboardModal } from '@/components/LeaderboardModal'
 import { Pill } from '@/components/ui/Pill'
 
 const SPORT_GROUP_ICONS: Record<string, string> = {
@@ -208,7 +208,6 @@ export default function SegmentsPage() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [selectionMode, setSelectionMode] = useState(false)
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false)
-  const [openedSegment, setOpenedSegment] = useState<Segment | null>(null)
 
   const { data: me } = useQuery({
     queryKey: ['me'],
@@ -339,8 +338,6 @@ export default function SegmentsPage() {
   })
 
   const segments = useMemo(() => data?.pages.flatMap(p => p.segments) ?? [], [data])
-  // The dialog stays open when a refresh drops the segment from the filtered list.
-  const selectedSegment = segments.find(s => s.id === openedSegment?.id) ?? openedSegment
   const segmentRecomputeAvailable = featureAvailable(capabilities, 'segment_recompute')
   const fullSegmentEnrichmentAvailable = featureAvailable(capabilities, 'segment_enrichment_suggest')
   const hasHistoricalDifficulty = segments.some(
@@ -409,7 +406,7 @@ export default function SegmentsPage() {
     onSuccess: () => invalidateSegmentResults(queryClient),
   })
 
-  const { start, hasOwnRun, isRecomputing: isSegmentRecomputing } = useSegmentRecalculation(me?.user_id)
+  const { start, isRecomputing: isSegmentRecomputing } = useSegmentRecalculation(me?.user_id)
 
   const toggleSelect = (id: string) => {
     setSelectedIds(prev => {
@@ -1017,10 +1014,10 @@ export default function SegmentsPage() {
                     <button
                       onClick={e => {
                         e.stopPropagation()
-                        setOpenedSegment(segment)
+                        navigate(`/segments/${segment.id}?${SEGMENT_TAB_PARAM}=${comparisonTab(segment)}`)
                       }}
                       className="p-1 rounded text-neutral-400 hover:text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-900/20 cursor-pointer transition-colors"
-                      title={t('segmentsList.leaderboard.title')}
+                      title={t(`segmentDetail.tabs.${comparisonTab(segment)}`)}
                     >
                       <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                         <path
@@ -1130,16 +1127,6 @@ export default function SegmentsPage() {
         <div ref={sentinelRef} className="h-8 flex items-center justify-center mt-4">
           {isFetchingNextPage && <span className="text-sm text-neutral-400">{t('common.loading')}</span>}
         </div>
-      )}
-
-      {/* Leaderboard Modal */}
-      {selectedSegment && (
-        <LeaderboardModal
-          segment={selectedSegment}
-          viewerId={me?.user_id}
-          ownRun={hasOwnRun(selectedSegment.id)}
-          onClose={() => setOpenedSegment(null)}
-        />
       )}
 
       {editingSegment && <SegmentEditModal segment={editingSegment} onClose={() => setEditingSegment(null)} />}

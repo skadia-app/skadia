@@ -63,19 +63,17 @@ describe('leaderboard filters', () => {
     })
     return data(cycling)
   }
-  it('offers a filter only where there is a choice for the course, direction and audience', () => {
-    const offer = (choice: object) => resolveLeaderboard(filtered(), { mine: false, ...choice })?.filters
+  it('offers a filter only where there is a choice for the course and direction', () => {
+    const offer = (choice: object) => resolveLeaderboard(filtered(), choice)?.filters
     expect(offer({ direction: 'forward' })).toEqual({ subTypes: [], electric: true })
     expect(offer({ direction: 'reverse' })).toEqual({ subTypes: ['gravel_cycling', 'road'], electric: false })
     expect(offer({ direction: 'forward', period: ALL_VERSIONS })).toEqual({
       subTypes: ['road', 'generic'],
       electric: true,
     })
-    expect(offer({ mine: true })).toEqual({ subTypes: [], electric: false })
   })
   it('drops a filter that is no longer on offer and keeps the days', () => {
     const choice = {
-      mine: false,
       from: '2026-12-01',
       to: '',
       subType: 'gravel_cycling',
@@ -91,7 +89,6 @@ describe('leaderboard filters', () => {
   })
   it('sends no filter without an offer', () => {
     const board = resolveLeaderboard(data(sport('cycling', 1, 0)), {
-      mine: false,
       from: '2026-12-01',
       electric: 'only_electric',
     })
@@ -105,37 +102,33 @@ describe('leaderboard choices', () => {
     const cycling = sport('cycling', 3, 0)
     const running = sport('running', 1, 1)
     running.groups.push({ ...running.groups[0], leaderboard_group_id: 'old' })
-    expect(resolveLeaderboard(data(cycling, running), { mine: false })?.selection).toEqual({
+    expect(resolveLeaderboard(data(cycling, running), {})?.selection).toEqual({
       sport: 'running',
       direction: 'forward',
       period: 'new',
-      mine: false,
     })
-    expect(
-      resolveLeaderboard(data(sport('running', 0, 0), sport('cycling', 0, 0)), { mine: false })?.selection.sport,
-    ).toBe('running')
+    expect(resolveLeaderboard(data(sport('running', 0, 0), sport('cycling', 0, 0)), {})?.selection.sport).toBe(
+      'running',
+    )
   })
   it('links to own times even if the private sport was ridden only in a previous period', () => {
     const privateSport = sport('cycling', 1, 0, false, false)
     privateSport.groups[0].leaderboard_group_id = 'old'
     const values = data(privateSport)
-    expect(resolveLeaderboard(values, { mine: false })?.privateOnly).toBe(true)
-    expect(resolveLeaderboard(values, { mine: true })?.alternatives.map(p => p.id)).toEqual(['old'])
+    expect(resolveLeaderboard(values, {})?.ownTimes).toEqual({ sport: 'cycling', direction: undefined })
+    expect(resolveLeaderboard(values, { direction: 'reverse' })?.ownTimes?.direction).toBe('reverse')
   })
   it('uses the available direction, even when the most frequent own direction is private', () => {
     const values = data(sport('cycling', 0, 150, true, false))
-    expect(resolveLeaderboard(values, { mine: false })?.selection.direction).toBe('forward')
-    expect(resolveLeaderboard(values, { mine: true })?.selection.direction).toBe('reverse')
-    expect(resolveLeaderboard(data(sport('cycling', 0, 0, false, true)), { mine: false })?.selection.direction).toBe(
-      'reverse',
-    )
-    expect(resolveLeaderboard(data(sport('cycling', 3, 150)), { mine: false })?.selection.direction).toBe('reverse')
+    expect(resolveLeaderboard(values, {})?.selection.direction).toBe('forward')
+    expect(resolveLeaderboard(data(sport('cycling', 0, 0, false, true)), {})?.selection.direction).toBe('reverse')
+    expect(resolveLeaderboard(data(sport('cycling', 3, 150)), {})?.selection.direction).toBe('reverse')
   })
-  it('keeps choices across audiences, then drops a vanished direction, period or sport', () => {
+  it('keeps choices, then drops a vanished direction, period or sport', () => {
     const values = data(sport('cycling', 5, 1), sport('running', 2, 1))
-    const choice = { sport: 'running', period: ALL_VERSIONS, direction: 'reverse' as const, mine: true }
+    const choice = { sport: 'running', period: ALL_VERSIONS, direction: 'reverse' as const }
     expect(resolveLeaderboard(values, choice, true)?.selection).toEqual(choice)
-    const reduced = { ...values, versions: [current], sports: [sport('running', 2, 0)] }
+    const reduced = { ...values, versions: [current], sports: [sport('running', 2, 0, true, false)] }
     expect(resolveLeaderboard(reduced, choice, true)?.selection).toEqual({
       ...choice,
       period: 'new',
@@ -143,7 +136,8 @@ describe('leaderboard choices', () => {
     })
     expect(resolveLeaderboard(data(sport('cycling', 3, 1)), choice, true)?.selection.sport).toBe('cycling')
     expect(
-      resolveLeaderboard(data(sport('cycling', 3, 1), sport('running', 0, 0)), choice, true)?.selection.sport,
+      resolveLeaderboard(data(sport('cycling', 3, 1), sport('running', 0, 0, false, false)), choice, true)?.selection
+        .sport,
     ).toBe('cycling')
   })
   it('coalesces adjacent periods and lists separated intervals newest group first', () => {
@@ -175,11 +169,11 @@ describe('leaderboard choices', () => {
     const lost = sport('cycling', 1, 0)
     lost.groups[0].leaderboard_group_id = 'lost'
     const values = { ...data(lost), versions: [current] }
-    const board = resolveLeaderboard(values, { mine: false })
+    const board = resolveLeaderboard(values, {})
     expect(board?.alternatives.map(p => p.id)).toEqual([ALL_VERSIONS])
-    expect(board?.privateOnly).toBe(false)
+    expect(board?.ownTimes).toBeUndefined()
     const ungrouped = { ...values, versions: [{ ...current, leaderboard_group_id: '' }] }
-    expect(resolveLeaderboard(ungrouped, { mine: false })?.query?.scope).toBe('sport_overall')
+    expect(resolveLeaderboard(ungrouped, {})?.query?.scope).toBe('sport_overall')
   })
   it('uses the supplied past or future reference without inventing a current period', () => {
     for (const reference of ['one', 'two']) {
@@ -188,11 +182,11 @@ describe('leaderboard choices', () => {
         versions: [old, { ...current, is_current: false }],
         reference_version_id: reference,
       }
-      const board = resolveLeaderboard(values, { mine: false })
+      const board = resolveLeaderboard(values, {})
       expect(board?.selection.period).toBe(reference === 'one' ? 'old' : 'new')
       expect(board?.periods.some(p => p.current)).toBe(false)
     }
-    expect(resolveLeaderboard({ versions: [], sports: [] }, { mine: false })).toBeNull()
+    expect(resolveLeaderboard({ versions: [], sports: [] }, {})).toBeNull()
   })
   it('shows clock time when a period starts off midnight or two versions start on the same day', () => {
     const periods = leaderboardPeriods({

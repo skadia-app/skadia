@@ -6989,6 +6989,11 @@
         "date-desc": "Neueste zuerst",
         "date-asc": "Älteste zuerst"
       }
+    },
+    "tabs": {
+      "label": "Zeiten auf dem Segment",
+      "mine": "Meine Zeiten",
+      "leaderboard": "Bestenliste"
     }
   },
   "segmentEdit": {
@@ -11994,8 +11999,6 @@
       "best": "Beste"
     },
     "leaderboard": {
-      "title": "Bestenliste",
-      "onlyMine": "Nur ich",
       "loading": "Lade Bestenliste...",
       "empty": "Noch keine Einträge",
       "period": "Strecke",
@@ -12018,8 +12021,8 @@
       "range": "{{start}} – {{end}}",
       "caution": "Zeiten auf verschiedenen Versionen der Strecke sind nur bedingt vergleichbar.",
       "emptyPeriod": "Auf dieser Strecke noch keine Zeiten",
-      "privateOnly": "Deine Zeiten sind nur unter „Nur ich“ sichtbar.",
-      "showMine": "Zu „Nur ich“",
+      "privateOnly": "Deine Zeiten zählen hier nicht öffentlich. Du findest sie unter „Meine Zeiten“.",
+      "showMine": "Meine Zeiten öffnen",
       "failed": "Die Bestenliste konnte nicht geladen werden.",
       "columns": {
         "rank": "Rang",

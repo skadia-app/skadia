@@ -1,10 +1,11 @@
 import '@testing-library/jest-dom/vitest'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Segment, SegmentVersions } from '@/api/segments'
 import { i18n } from '@/i18n/i18n'
-import { LeaderboardModal } from './LeaderboardModal'
+import { segmentPeriodsQuery } from '@/hooks/useSegmentPerformances'
+import { SegmentLeaderboard } from './SegmentLeaderboard'
 
 const { leaderboard, versions } = vi.hoisted(() => ({ leaderboard: vi.fn(), versions: vi.fn() }))
 vi.mock('@/api/segments', async original => ({
@@ -55,18 +56,24 @@ const entry = {
   elapsed_time_s: 72,
   started_at: '2026-12-05T10:00:00Z',
 }
-function show(course = segment, signedIn = true, ownRun = false, onClose = vi.fn()) {
+const onShowOwnTimes = vi.fn()
+function Board({ course, viewerId }: { course: Segment; viewerId?: string }) {
+  const answer = useQuery(segmentPeriodsQuery(course.id, viewerId))
+  return <SegmentLeaderboard segment={course} viewerId={viewerId} versions={answer} onShowOwnTimes={onShowOwnTimes} />
+}
+function show(course = segment, signedIn = true) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <LeaderboardModal segment={course} viewerId={signedIn ? 'viewer' : undefined} ownRun={ownRun} onClose={onClose} />
+      <Board course={course} viewerId={signedIn ? 'viewer' : undefined} />
     </QueryClientProvider>,
   )
   return client
 }
 
-describe('LeaderboardModal', () => {
+describe('SegmentLeaderboard', () => {
   beforeEach(() => {
+    onShowOwnTimes.mockReset()
     versions.mockReset().mockResolvedValue(data)
     leaderboard.mockReset().mockResolvedValue([entry])
   })
@@ -80,7 +87,7 @@ describe('LeaderboardModal', () => {
     })
     show()
     await screen.findByText('Taylor')
-    const common = { sport_type: 'cycling', only_mine: false, is_reverse: true }
+    const common = { sport_type: 'cycling', is_reverse: true }
     expect(leaderboard).toHaveBeenLastCalledWith(segment.id, {
       ...common,
       scope: 'equivalence_group',
@@ -101,12 +108,10 @@ describe('LeaderboardModal', () => {
     await waitFor(() => expect(leaderboard).toHaveBeenLastCalledWith(segment.id, { ...common, scope: 'sport_overall' }))
     fireEvent.change(screen.getByRole('combobox', { name: 'Sportart' }), { target: { value: 'running' } })
     fireEvent.change(screen.getByRole('combobox', { name: 'Richtung' }), { target: { value: 'forward' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Nur ich' }))
     await waitFor(() =>
       expect(leaderboard).toHaveBeenLastCalledWith(segment.id, {
         sport_type: 'running',
         scope: 'sport_overall',
-        only_mine: true,
         is_reverse: false,
       }),
     )
@@ -121,7 +126,6 @@ describe('LeaderboardModal', () => {
     await screen.findByText('Taylor')
     expect(screen.getByText('Radfahren')).toBeInTheDocument()
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Nur ich' })).not.toBeInTheDocument()
     expect(leaderboard).toHaveBeenCalledWith(
       segment.id,
       expect.objectContaining({
@@ -131,17 +135,22 @@ describe('LeaderboardModal', () => {
       }),
     )
   })
-  it('links to unranked private rides without querying a nonexistent public direction', async () => {
+  it('leads to own times that do not count for everyone, with the same sport', async () => {
     versions.mockResolvedValue({
       ...data,
       sports: [{ ...sport, groups: [{ ...group, public: { forward: false, reverse: false } }] }],
     })
     show()
-    const mine = await screen.findByRole('button', { name: 'Zu „Nur ich“' })
+    expect(await screen.findByText(/Du findest sie unter „Meine Zeiten“/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Meine Zeiten öffnen' }))
+    expect(onShowOwnTimes).toHaveBeenCalledExactlyOnceWith('cycling', undefined)
     expect(leaderboard).not.toHaveBeenCalled()
-    fireEvent.click(mine)
-    expect(await screen.findByText('–')).toBeInTheDocument()
-    expect(leaderboard).toHaveBeenCalledWith(segment.id, expect.objectContaining({ is_reverse: true, only_mine: true }))
+  })
+  it('reports an older server that does not say what there are times for', async () => {
+    versions.mockResolvedValue({ ...data, sports: undefined })
+    show()
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(leaderboard).not.toHaveBeenCalled()
   })
   it('links to the course with times and switches direction', async () => {
     versions.mockResolvedValue({
@@ -214,9 +223,8 @@ describe('LeaderboardModal', () => {
     expect(screen.queryByText(empty)).not.toBeInTheDocument()
   })
   it('keeps the last table during refresh and falls back when a direction disappears', async () => {
-    const client = show(segment, true, true)
+    const client = show()
     await screen.findByText('Taylor')
-    expect(screen.getByText('Zeiten werden gerade neu ausgewertet')).toBeInTheDocument()
     let finish!: (result: SegmentVersions) => void
     versions.mockReturnValueOnce(
       new Promise(resolve => {
@@ -252,7 +260,7 @@ const filterFields = () =>
   ['Unterart', 'E-Bike'].filter(name => screen.queryByRole('combobox', { name })).length +
   (screen.queryByRole('group', { name: 'Zeitraum' }) ? 1 : 0)
 
-describe('LeaderboardModal with filters', () => {
+describe('SegmentLeaderboard with filters', () => {
   beforeEach(() => {
     versions.mockReset().mockResolvedValue(filterData)
     leaderboard.mockReset().mockResolvedValue([ranked])
@@ -261,10 +269,6 @@ describe('LeaderboardModal with filters', () => {
     show()
     expect(await screen.findByText('3 Personen')).toBeInTheDocument()
     expect(screen.getByText(/06\.12\./)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Nur ich' }))
-    await waitFor(() => expect(leaderboard).toHaveBeenCalledTimes(2))
-    await screen.findByText('Taylor')
-    expect(screen.queryByText('3 Personen')).not.toBeInTheDocument()
   })
   it('marks the own entry and sets it apart only after the first hundred', async () => {
     const people = Array.from({ length: 100 }, (_, i) => ({
@@ -279,42 +283,35 @@ describe('LeaderboardModal with filters', () => {
     const client = show()
     const last = (await screen.findByText('Viewer')).closest('tr')
     expect(last).toHaveAttribute('aria-current', 'true')
-    expect(last).toHaveTextContent('#101')
+    expect(last).toHaveTextContent('101')
     expect(last).toHaveClass('border-double')
     expect(screen.getByText('Person 99').closest('tr')).not.toHaveAttribute('aria-current')
     leaderboard.mockResolvedValue([people[0], { ...own, rank_overall: 2 }])
     await act(() => client.invalidateQueries({ queryKey: ['segment-leaderboard'] }))
-    await waitFor(() => expect(screen.getByText('#2')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('2')).toBeInTheDocument())
     expect(screen.getByText('Viewer').closest('tr')).toHaveAttribute('aria-current', 'true')
     expect(screen.getByText('Viewer').closest('tr')).not.toHaveClass('border-double')
   })
-  it('keeps the filters between everyone and the viewer', async () => {
+  it('sends all filters together', async () => {
     show()
     await screen.findByText('Taylor')
     choose('Unterart', 'generic')
     choose('E-Bike', 'exclude_electric')
     fireEvent.click(within(screen.getByRole('group', { name: 'Zeitraum' })).getByRole('button'))
     fireEvent.click(screen.getByRole('button', { name: i18n.t('dateRangePicker.shortcuts.last30Days') }))
-    const filters = {
-      sub_type: 'generic',
-      electric_mode: 'exclude_electric',
-      from: expect.stringMatching(/^\d{4}-\d\d-\d\d$/),
-      to: expect.stringMatching(/^\d{4}-\d\d-\d\d$/),
-    }
-    for (const [name, mine] of [
-      ['Nur ich', true],
-      ['Alle', false],
-    ] as const) {
-      fireEvent.click(screen.getByRole('button', { name }))
-      await waitFor(() =>
-        expect(leaderboard).toHaveBeenLastCalledWith(
-          segment.id,
-          expect.objectContaining({ ...filters, only_mine: mine }),
-        ),
-      )
-      expect(select('Unterart')).toHaveValue('generic')
-      expect(select('E-Bike')).toHaveValue('exclude_electric')
-    }
+    await waitFor(() =>
+      expect(leaderboard).toHaveBeenLastCalledWith(
+        segment.id,
+        expect.objectContaining({
+          sub_type: 'generic',
+          electric_mode: 'exclude_electric',
+          from: expect.stringMatching(/^\d{4}-\d\d-\d\d$/),
+          to: expect.stringMatching(/^\d{4}-\d\d-\d\d$/),
+        }),
+      ),
+    )
+    expect(select('Unterart')).toHaveValue('generic')
+    expect(select('E-Bike')).toHaveValue('exclude_electric')
   })
   it('shows the subtypes in the order of the server', async () => {
     show()
@@ -323,21 +320,6 @@ describe('LeaderboardModal with filters', () => {
       .getAllByRole('option')
       .map(option => option.textContent)
     expect(labels).toEqual(['Alle', 'Rennrad', 'Gravel', 'Ohne Angabe'])
-  })
-  it('closes only the calendar with Escape and beside it', async () => {
-    const onClose = vi.fn()
-    show(segment, true, false, onClose)
-    await screen.findByText('Taylor')
-    choose('E-Bike', 'exclude_electric')
-    const period = within(screen.getByRole('group', { name: 'Zeitraum' })).getByRole('button')
-    fireEvent.click(period)
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
-    expect(screen.queryAllByRole('grid')).toHaveLength(0)
-    expect(period).toHaveFocus()
-    expect(onClose).not.toHaveBeenCalled()
-    expect(select('E-Bike')).toHaveValue('exclude_electric')
-    fireEvent.keyDown(period, { key: 'Escape' })
-    expect(onClose).toHaveBeenCalledTimes(1)
   })
   it('explains that no time matches the filters and resets them', async () => {
     leaderboard.mockImplementation(async (_, query) => (query.electric_mode ? [] : [ranked]))
@@ -387,7 +369,9 @@ describe('LeaderboardModal with filters', () => {
       ],
     })
     show()
-    expect(await screen.findByText('Deine Zeiten sind nur unter „Nur ich“ sichtbar.')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Deine Zeiten zählen hier nicht öffentlich. Du findest sie unter „Meine Zeiten“.'),
+    ).toBeInTheDocument()
     expect(filterFields()).toBe(0)
   })
   it.each([
