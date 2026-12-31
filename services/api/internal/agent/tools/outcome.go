@@ -60,28 +60,12 @@ func completedRead(tool *Tool, value any) agent.ToolRuntimeResult {
 		// string is private, even when the status is available.
 		job, _ := data["job"].(map[string]any)
 		delete(job, "error")
-	case "get_agent_service_status", "get_routing_coverage":
-		coverage := data
-		if tool.Name == "get_agent_service_status" {
-			coverage, _ = data["coverage"].(map[string]any)
-			delete(coverage, "error")
+	case "get_routing_coverage", "query_coverage", "plan_route", "plan_route_between", "suggest_route_goal":
+		switch data["status"] {
+		case routeStatusBlocked, "unavailable", "unsupported_constraint", "unsupported_backend_path":
+			outcome, reason = agent.OutcomeBlocked, "unavailable"
 		}
-		profile, _ := coverage["profile"].(map[string]any)
-		delete(profile, "error")
-	case "plan_route_between", "suggest_route_goal":
-		if hints := routeBlockHints(tool.Name, data); hints != nil {
-			return runtimeResult(hints, agent.OutcomeBlocked, "unavailable")
-		}
-		if data["error"] != nil {
-			return runtimeResult(nil, agent.OutcomeFailed, "execution_failed")
-		}
-		if data["fallback"] == true {
-			return runtimeResult(nil, agent.OutcomeBlocked, "unavailable")
-		}
-		if tool.Name == "suggest_route_goal" && data["status"] != "ok" {
-			outcome = agent.OutcomeUnknown
-		}
-	case "gear_service_events", "get_activity_detail", "get_isochrone", "query_coverage", "plan_route", "search_photos_by_content":
+	case "gear_service_events", "get_activity_detail", "get_isochrone", "search_photos_by_content":
 		switch {
 		case data["error"] != nil:
 			return runtimeResult(nil, agent.OutcomeFailed, "execution_failed")
@@ -107,66 +91,6 @@ func completedRead(tool *Tool, value any) agent.ToolRuntimeResult {
 		}
 	}
 	return runtimeResult(value, outcome, reason)
-}
-
-// Route previews also use "error" for correctable obstacles. Rebuild only
-// their public hints, since analysis and coverage can include local paths
-// and backend errors. A fallback alone can still be a technical failure.
-func routeBlockHints(tool string, data map[string]any) map[string]any {
-	if data["fallback"] == true && data["needs_resolution"] == true {
-		return map[string]any{"fallback": true, "needs_resolution": true}
-	}
-	reason, _ := data["blocking_reason"].(string)
-	switch reason {
-	case "invalid_or_expired_resolver_ref", "no_points_or_bbox", "invalid_or_incompatible_profile",
-		"missing_brouter_segments", "incompatible_brouter_segments", "route_suggester_unavailable", "missing_badrouter_tiles", "max_direct_leg_exceeded":
-	default:
-		reason = ""
-	}
-	hints := map[string]any{}
-	if tool == "plan_route_between" {
-		if data["fallback"] != true || (reason == "" && data["unsupported_constraint"] != true) {
-			return nil
-		}
-		hints["fallback"] = true
-		if data["unsupported_constraint"] == true {
-			hints["unsupported_constraint"] = true
-		}
-		if data["requires_waypoints"] == true {
-			hints["requires_waypoints"] = true
-			hints["long_route_status"] = "requires_waypoints"
-			if count, ok := data["suggested_waypoint_count"].(int); ok && count > 0 {
-				hints["suggested_waypoint_count"] = count
-			}
-		}
-	} else {
-		switch data["status"] {
-		case "unsupported_constraint":
-			if constraints := publicRouteConstraints(data["unsupported_constraints"]); len(constraints) > 0 {
-				hints["unsupported_constraints"] = constraints
-			}
-		case "unsupported_backend_path", "coverage_blocked":
-		default:
-			return nil
-		}
-		hints["status"] = data["status"]
-	}
-	if reason != "" {
-		hints["blocking_reason"] = reason
-	}
-	return hints
-}
-
-func publicRouteConstraints(raw any) []string {
-	var constraints []string
-	for _, key := range anyStringSlice(raw) {
-		switch key {
-		case "fixed_end_goal", "max_direct_leg_exceeded", "target_duration_min", "elevation_mode", "preferences",
-			"target_feature_refs", "near_feature_refs", "along_feature_refs", "avoid_feature_refs", "max_via_ferrata", "climbing_grade":
-			constraints = append(constraints, key)
-		}
-	}
-	return constraints
 }
 
 // The audit record can contain a caller, internal diagnostics and consent

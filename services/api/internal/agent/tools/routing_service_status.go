@@ -3,10 +3,10 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
-	"os"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,6 +28,11 @@ func executeGetAgentServiceStatus(ctx context.Context, deps *Deps, userID string
 			return nil, fmt.Errorf("decode get_agent_service_status args: %w", err)
 		}
 	}
+	// Every argument is checked before any service is asked.
+	area, err := resolveCoverageArea(ctx, getRoutingCoverageArgs{Points: args.Points, BBox: args.BBox}, userID)
+	if err != nil {
+		return nil, err
+	}
 	serviceSet := selectedStatusServices(args.Services)
 	result := map[string]any{
 		"blocking_reasons":      []string{},
@@ -45,12 +50,17 @@ func executeGetAgentServiceStatus(ctx context.Context, deps *Deps, userID string
 		result["routing"] = routingStatus(ctx, deps)
 	}
 	if serviceSet["coverage"] {
-		coverage, reasons := statusCoverage(ctx, deps, userID, args)
-		result["coverage"] = coverage
-		if len(reasons) > 0 {
-			result["blocking_reasons"] = reasons
-			result["recommended_next_step"] = "install or build missing local route coverage before promising route generation"
+		coverage := map[string]any{"status": "not_checked", "reason": "points_or_bbox_not_supplied"}
+		if !area.empty() {
+			if coverage, err = routingCoverage(ctx, deps, userID, area, args.ProfileKey, "diagnostics"); err != nil {
+				return nil, err
+			}
+			if reasons, blocked := coverageBlocks(coverage); len(reasons) > 0 {
+				result["blocking_reasons"] = reasons
+				result["recommended_next_step"] = "read coverage before promising a route; blocked: " + strings.Join(blocked, ", ")
+			}
 		}
+		result["coverage"] = coverage
 	}
 	return result, nil
 }
@@ -235,18 +245,7 @@ func weatherStatusUserMessage(status, liveStatus string) string {
 }
 
 func routingStatus(ctx context.Context, deps *Deps) map[string]any {
-	brouterURL := ""
-	if deps != nil {
-		brouterURL = strings.TrimSpace(deps.BRouterURL)
-	}
-	if brouterURL == "" {
-		brouterURL = strings.TrimSpace(os.Getenv("BROUTER_URL"))
-	}
-	brouterStatus := "unconfigured"
-	brouterError := ""
-	if brouterURL != "" {
-		brouterStatus, brouterError = probeBRouterStatus(ctx, brouterURL)
-	}
+	brouterStatus, brouterError := probeBRouterStatus(ctx, routingServiceURL(deps))
 	badrouterStatus := "unconfigured_in_agent_runtime"
 	routeSuggestionStatus := "not_injected"
 	if deps != nil && deps.RouteGoalSuggester != nil {
@@ -260,7 +259,6 @@ func routingStatus(ctx context.Context, deps *Deps) map[string]any {
 		"needs":                   needs,
 		"next_action":             nextAction,
 		"brouter_status":          brouterStatus,
-		"brouter_url_configured":  brouterURL != "",
 		"brouter_probe_error":     brouterError,
 		"badrouter_status":        badrouterStatus,
 		"route_suggestion_status": routeSuggestionStatus,
@@ -332,27 +330,23 @@ func difficultySupportStatus(profileKey string) map[string]any {
 	}
 }
 
-func statusCoverage(ctx context.Context, deps *Deps, userID string, args getAgentServiceStatusArgs) (map[string]any, []string) {
-	if args.BBox == nil && len(args.Points) == 0 {
-		return map[string]any{"status": "not_checked", "reason": "points_or_bbox_not_supplied"}, nil
+// coverageBlocks lists what blocks planning in a coverage result and the kinds
+// of planning it blocks.
+func coverageBlocks(coverage map[string]any) (reasons, blocked []string) {
+	if coverage["status"] == routeStatusBlocked {
+		return []string{stringValue(coverage["reason"])}, []string{"any route here"}
 	}
-	raw, err := json.Marshal(getRoutingCoverageArgs{Points: args.Points, BBox: args.BBox, ProfileKey: args.ProfileKey, Intent: "diagnostics"})
-	if err != nil {
-		return map[string]any{"status": "error", "error": err.Error()}, []string{"coverage_status_failed"}
+	for _, kind := range []string{"direct_planning", "goal_planning"} {
+		plan, _ := coverage[kind].(map[string]any)
+		if plan["status"] != routeStatusBlocked {
+			continue
+		}
+		blocked = append(blocked, kind)
+		if reason := stringValue(plan["reason"]); !slices.Contains(reasons, reason) {
+			reasons = append(reasons, reason)
+		}
 	}
-	coverage, err := executeGetRoutingCoverage(ctx, deps, userID, raw)
-	if err != nil {
-		return map[string]any{"status": "error", "error": err.Error()}, []string{"coverage_status_failed"}
-	}
-	m, ok := coverage.(map[string]any)
-	if !ok {
-		return map[string]any{"status": "error", "error": "unexpected coverage result"}, []string{"coverage_status_failed"}
-	}
-	reasons := []string{}
-	if reason := stringValue(m["blocking_reason"]); reason != "" {
-		reasons = append(reasons, reason)
-	}
-	return m, reasons
+	return reasons, blocked
 }
 
 func rawHasJSONKey(raw json.RawMessage, key string) bool {
@@ -364,24 +358,21 @@ func rawHasJSONKey(raw json.RawMessage, key string) bool {
 	return ok
 }
 
-func routingCoverageProfileStatus(ctx context.Context, deps *Deps, userID, profileKey string) map[string]any {
+func routingCoverageProfileStatus(ctx context.Context, deps *Deps, userID, profileKey string) (map[string]any, error) {
 	if strings.TrimSpace(profileKey) == "" {
-		return map[string]any{"valid": true, "status": "not_supplied"}
+		return map[string]any{"status": "not_supplied"}, nil
 	}
 	if routeSuggestionProfileSupported(profileKey) {
-		return map[string]any{"valid": true, "status": "ok", "key": profileKey, "engine": "badrouter", "base_profile": profileKey}
+		return map[string]any{"status": "ok", "key": profileKey, "engine": "badrouter", "base_profile": profileKey}, nil
 	}
 	profile, err := resolveRoutingProfileForPreview(ctx, deps, userID, profileKey)
+	if errors.Is(err, errRoutingProfileUnusable) {
+		return map[string]any{"status": "invalid"}, nil
+	}
 	if err != nil {
-		return map[string]any{"valid": false, "status": "invalid", "error": err.Error()}
+		return nil, err
 	}
-	return map[string]any{
-		"valid":        true,
-		"status":       "ok",
-		"key":          profile.Key,
-		"engine":       profile.Engine,
-		"base_profile": profile.BaseProfile,
-	}
+	return map[string]any{"status": "ok", "key": profile.Key, "engine": profile.Engine, "base_profile": profile.BaseProfile}, nil
 }
 
 func buildRouteGoalSuggestionRequest(ctx context.Context, deps *Deps, userID string, start routeResolverRef, args suggestRouteGoalArgs) (RouteGoalSuggestionRequest, error) {
@@ -569,59 +560,4 @@ func suggestRouteGoalUnsupportedReason(status string) string {
 		return "one or more requested constraints are not implemented by the route-suggestion backend exposed to agent tools"
 	}
 	return "round-trip route suggestions are not service-backed in the agent runtime yet; use plan_route_between for fixed A-B previews and keep unsupported constraints explicit"
-}
-
-func suggestRouteGoalLongRouteBlock(ctx context.Context, deps *Deps, userID string, args suggestRouteGoalArgs) (map[string]any, bool) {
-	raw, err := json.Marshal(analyzeRoutePointsArgs{Points: []routePoint{args.Start, *args.End}, Intent: "direct_route"})
-	if err != nil {
-		return nil, false
-	}
-	result, err := executeAnalyzeRoutePoints(ctx, deps, userID, raw)
-	if err != nil {
-		return map[string]any{"status": "error", "error": err.Error(), "variants": []any{}}, true
-	}
-	analysis := result.(map[string]any)
-	if analysis["long_route_status"] != "requires_waypoints" {
-		return nil, false
-	}
-	return map[string]any{
-		"status":                  "unsupported_constraint",
-		"unsupported_constraints": []string{"fixed_end_goal", "max_direct_leg_exceeded"},
-		"analysis":                analysis,
-		"variants":                []any{},
-		"applied_constraints":     []string{},
-		"post_validation":         map[string]any{"status": "not_run"},
-	}, true
-}
-
-func addStrings(dst map[string]bool, raw any) {
-	for _, value := range anyStringSlice(raw) {
-		dst[value] = true
-	}
-}
-
-func anyStringSlice(raw any) []string {
-	switch values := raw.(type) {
-	case []string:
-		return values
-	case []any:
-		out := make([]string, 0, len(values))
-		for _, value := range values {
-			if s, ok := value.(string); ok {
-				out = append(out, s)
-			}
-		}
-		return out
-	default:
-		return nil
-	}
-}
-
-func sortedSetStrings(values map[string]bool) []string {
-	out := make([]string, 0, len(values))
-	for value := range values {
-		out = append(out, value)
-	}
-	sort.Strings(out)
-	return out
 }

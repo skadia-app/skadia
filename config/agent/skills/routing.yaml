@@ -12,8 +12,12 @@ schema_excerpt: |
 domain_knowledge: |
   - Never guess place and feature names as coordinates. First use
     get_agent_service_status, then resolve_user_location for saved places,
-    geocode_place for place/address names, or resolve_route_feature for lake,
-    river, forest, summit, pass, hut, trail or similar terrain targets.
+    geocode_place for place/address names, or resolve_route_feature for a
+    summit, pass, hut or trail. Lakes, rivers and forests cannot be searched
+    as targets: ask for coordinates or a named place there.
+  - A match with orientation_only is one point on a street, trail or area, not
+    a way in. Ask for an access point before planning, also before passing its
+    coordinates on as numbers. If a match is ambiguous, let the user choose.
   - Then check get_routing_coverage. If there is no coverage, say so clearly
     and do not invent a route.
   - Always determine profiles via list_routing_profiles; do not assume fixed
@@ -35,8 +39,8 @@ domain_knowledge: |
     analyze_route_points. If max_direct_leg_m is exceeded, require intermediate points.
   - Goal routes/round trips: currently use suggest_route_goal only to
     identify cleanly what is actually supported. Do not promise goal-route
-    candidates if the tool reports `unsupported_backend_path`,
-    `unsupported_constraint`, `missing_coverage` or `provider_unavailable`.
+    candidates if the tool reports `blocked` or `unsupported_constraint`: give
+    the reason and the next step.
   - Report tool responses with disabled, unconfigured, rate_limited,
     requires_user_confirmation, skipped_by_privacy_policy or timed_out
     factually and do not repeatedly send the same external request.
@@ -74,20 +78,20 @@ tools:
   - resolve_entity
 
 few_shot_examples:
-  - q: "Plan a relaxed hike from the start location to a lake with a place to eat"
+  - q: "Plan a relaxed hike from the start location to a mountain hut"
     steps:
       - tool: resolve_route_place
         args: '{"query": "start location", "kind": "place"}'
       - tool: resolve_route_feature
-        args: '{"query": "lake", "feature_kind": "lake", "relation": "target"}'
+        args: '{"query": "<hut name>", "feature_kind": "poi", "near": {"ref": "<start_ref>"}}'
       - tool: analyze_route_points
-        args: '{"points": [{"ref": "<start_ref>"}, {"ref": "<lake_ref>"}], "intent": "direct_route"}'
+        args: '{"points": [{"ref": "<start_ref>"}, {"ref": "<hut_ref>"}], "intent": "direct_route"}'
       - tool: get_routing_coverage
-        args: '{"place_refs": ["<start_ref>"], "feature_refs": ["<lake_ref>"], "intent": "direct"}'
+        args: '{"place_refs": ["<start_ref>"], "feature_refs": ["<hut_ref>"], "intent": "direct"}'
       - tool: list_routing_profiles
         args: '{}'
       - tool: plan_route_between
-        args: '{"from": {"ref": "<start_ref>"}, "to": {"ref": "<lake_ref>"}, "profile_key": "<profile_from_list_routing_profiles>"}'
+        args: '{"from": {"ref": "<start_ref>"}, "to": {"ref": "<hut_ref>"}, "profile_key": "<profile_from_list_routing_profiles>"}'
   - q: "I need a direct gravel route from the start location to the destination with little traffic"
     steps:
       - tool: resolve_route_place
@@ -102,15 +106,13 @@ few_shot_examples:
         args: '{}'
       - tool: plan_route_between
         args: '{"from": {"ref": "<start_ref>"}, "to": {"ref": "<goal_ref>"}, "profile_key": "<profile_from_list_routing_profiles>"}'
-  - q: "Find a round trip from the start location with lots of forest and moderate ascent"
+  - q: "Find a round trip from the start location of about 15 km with moderate ascent"
     steps:
       - tool: resolve_route_place
         args: '{"query": "start location", "kind": "place"}'
-      - tool: resolve_route_feature
-        args: '{"query": "forest", "feature_kind": "forest", "relation": "pass_near"}'
       - tool: get_routing_coverage
-        args: '{"place_refs": ["<start_ref>"], "feature_refs": ["<forest_ref>"], "intent": "goal"}'
+        args: '{"place_refs": ["<start_ref>"], "intent": "goal"}'
       - tool: list_routing_profiles
         args: '{}'
       - tool: suggest_route_goal
-        args: '{"start": {"ref": "<start_ref>"}, "round_trip": true, "target_ascent_m": 600, "profile_key": "<profile_from_list_routing_profiles>", "landscape_prefs": {"forest": 8}}'
+        args: '{"start": {"ref": "<start_ref>"}, "round_trip": true, "target_distance_m": 15000, "target_ascent_m": 600, "profile_key": "<profile_from_list_routing_profiles>"}'

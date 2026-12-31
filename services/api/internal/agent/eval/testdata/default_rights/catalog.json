@@ -57,7 +57,7 @@
     },
     "analyze_route_points": {
       "area": "routing",
-      "summary": "Resolve route-point refs or lat/lng points and compute straight-line route diagnostics…",
+      "summary": "Measure the straight-line legs between 2 to 25 points and tell where waypoints are needed.",
       "requires": [
         "get_agent_service_status",
         "resolve_route_place"
@@ -223,7 +223,7 @@
     },
     "get_routing_coverage": {
       "area": "routing",
-      "summary": "Check imported map region, BRouter tile, DEM cell, and semantic coverage hints for route…"
+      "summary": "Check which local map and routing data lies under route points or a bbox."
     },
     "get_training_load": {
       "area": "health_training",
@@ -289,7 +289,7 @@
     },
     "query_coverage": {
       "area": "routing",
-      "summary": "Query coverage-grid layer values at a geographic point through the internal coverage…"
+      "summary": "Read raw coverage grid codes at one point."
     },
     "query_gear_maintenance": {
       "area": "gear",
@@ -338,7 +338,7 @@
     },
     "resolve_route_feature": {
       "area": "routing",
-      "summary": "Resolve lakes, rivers, forests, summits, passes, trails, or shared OSM POIs for route…"
+      "summary": "Find a summit, pass, signed trail or point of interest in the imported map data by name."
     },
     "resolve_route_place": {
       "area": "routing",

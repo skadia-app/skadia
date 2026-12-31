@@ -43,7 +43,6 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 		RoutingGraphPath:   cfg.RoutingGraphPath,
 		RoutingTilesDir:    filepath.Join(filepath.Dir(cfg.RoutingGraphPath), "tiles"),
 		CoverageBaseDir:    filepath.Join(filepath.Dir(cfg.RoutingGraphPath), "coverage"),
-		InternalSecret:     cfg.MLCallbackSecret,
 		LLM:                llmResolver,
 		SQLAgent:           agent.NewSQLAgent(db),
 		Audit:              agent.NewAuditWriter(db),
@@ -72,6 +71,7 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 	toolDeps.CapabilityProvider = h.RuntimeCapabilities
 	h.AgentWriteTools = toolRegistry.WriteTools
 	toolDeps.RouteGoalSuggester = routeGoalSuggester(h)
+	toolDeps.CoverageAtPoint = h.CoverageAtPoint
 	toolDeps.StartTagLocationBackfill = h.StartTagLocationBackfill
 }
 

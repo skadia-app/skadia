@@ -9,7 +9,6 @@ import (
 	"maps"
 	"math"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -20,23 +19,16 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/outbound"
+	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
-	"github.com/skadia-app/skadia/services/api/internal/routing/brouterenrich"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
-var (
-	routeHTTPClient = &http.Client{Timeout: 30 * time.Second}
-	routeAPIBaseURL = "http://api:8080"
-)
+var routeHTTPClient = &http.Client{Timeout: 30 * time.Second}
 
 const (
-	maxPlanRouteWaypoints     = 25
 	maxPlanRouteURLBytes      = 8192
 	maxPlanRouteResponseBytes = 1 << 20
-	maxCoverageLayers         = 8
-	maxCoverageResponseBytes  = 64 << 10
 	maxRouteGeometryBytes     = 500_000
 	maxRouteGeometryVertices  = 2_000
 	maxRouteGeometryLengthM   = 200_000
@@ -58,12 +50,6 @@ type searchRoutesArgs struct {
 	CountryCodes []string `json:"country_codes,omitempty"`
 	Days         *int     `json:"days,omitempty"`
 	Limit        *int     `json:"limit,omitempty"`
-}
-
-type planRouteArgs struct {
-	Waypoints     [][]float64    `json:"waypoints"`
-	Profile       string         `json:"profile,omitempty"`
-	ProfileParams map[string]any `json:"profile_params,omitempty"`
 }
 
 type searchPOIsOnRouteArgs struct {
@@ -139,8 +125,8 @@ func RouteTools() []*Tool {
 		},
 		{
 			Name:        "plan_route",
-			Description: "Preview a route between [lng,lat] waypoints via the configured routing service. The profile must be a key from list_routing_profiles. This is read-only and never saves a route. BRouter previews may include segments, way types, surfaces, SAC/MTB ranges, and trail visibility when the segment response contains those tags; coverage percentages remain unavailable on this path.",
-			InputSchema: json.RawMessage(`{"type":"object","required":["waypoints","profile"],"properties":{"waypoints":{"type":"array","minItems":2,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}}},"profile":{"type":"string"},"profile_params":{"type":"object","additionalProperties":{"type":["string","number","boolean"]}}},"additionalProperties":false}`),
+			Description: "Preview a route between [lng,lat] waypoints via the configured routing service. Never pass the coordinates of a candidate marked orientation_only: ask for an access point. The profile must be a key from list_routing_profiles. This is read-only and never saves a route. BRouter previews may include segments, way types, surfaces, SAC/MTB ranges, and trail visibility when the segment response contains those tags; coverage percentages remain unavailable on this path.",
+			InputSchema: json.RawMessage(`{"type":"object","required":["waypoints","profile"],"properties":{"waypoints":{"type":"array","minItems":2,"maxItems":25,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}}},"profile":{"type":"string"},"profile_params":{"type":"object","additionalProperties":{"type":["string","number","boolean"]}}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: false,
 			ExecuteRead: executePlanRoute,
@@ -172,7 +158,7 @@ func RouteTools() []*Tool {
 		},
 		{
 			Name:        "query_coverage",
-			Description: "Query coverage-grid layer values at a geographic point through the internal coverage endpoint.",
+			Description: "Read raw coverage grid codes at one point. Name 1 to 8 layers, comma-separated: forest, landuse, water, protected, urbanization, river_proximity, noise, traffic, populate, industrial, mw_density, hw_density. The codes have no legend: never read 0 as proof that a feature is absent.",
 			InputSchema: json.RawMessage(`{"type":"object","required":["lat","lon","layers"],"properties":{"lat":{"type":"number"},"lon":{"type":"number"},"layers":{"type":"string"}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: false,
@@ -225,71 +211,6 @@ func executeSearchRoutes(ctx context.Context, deps *Deps, userID string, raw jso
 		compactDestination(row, row)
 	}
 	return map[string]any{"routes": rows}, nil
-}
-
-func executePlanRoute(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
-	var args planRouteArgs
-	if err := json.Unmarshal(raw, &args); err != nil {
-		return nil, fmt.Errorf("decode plan_route args: %w", err)
-	}
-	if len(args.Waypoints) < 2 {
-		return map[string]any{"error": "at least 2 waypoints required", "fallback": true}, nil
-	}
-	if err := validateWaypoints(args.Waypoints); err != nil {
-		return map[string]any{"error": err.Error(), "fallback": true}, nil
-	}
-	resolved, err := resolveRoutingProfileForPreview(ctx, deps, userID, args.Profile)
-	if err != nil {
-		return map[string]any{"error": err.Error(), "fallback": true}, nil
-	}
-	mergedParams := routingProfileDefaultParams(resolved)
-	maps.Copy(mergedParams, args.ProfileParams)
-	params, err := stringifyProfileParams(mergedParams)
-	if err != nil {
-		return map[string]any{"error": err.Error(), "fallback": true}, nil
-	}
-	params = brouterenrich.NormalizeWayTagProfileParams(params)
-	if err := routing.ValidateBRouterProfileParams(resolved.BaseProfile, params); err != nil {
-		return map[string]any{"error": err.Error(), "fallback": true}, nil
-	}
-	args.Profile = resolved.BaseProfile
-	args.ProfileParams = mapStringAny(params)
-
-	baseURL := "http://brouter:17777"
-	if deps != nil && deps.BRouterURL != "" {
-		baseURL = deps.BRouterURL
-	}
-	requestURL, err := buildPlanRouteURL(baseURL, args)
-	if err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := routeHTTPClient.Do(req)
-	if err != nil {
-		return map[string]any{"error": "Routing unavailable - are the BRouter segments loaded?", "fallback": true}, nil
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return map[string]any{"error": fmt.Sprintf("BRouter returned HTTP %d", resp.StatusCode), "fallback": true}, nil
-	}
-	body, err := readCappedBody(resp.Body, maxPlanRouteResponseBytes)
-	if err != nil {
-		return map[string]any{"error": err.Error(), "fallback": true}, nil
-	}
-	var result map[string]any
-	if err := json.Unmarshal(body, &result); err != nil {
-		return nil, fmt.Errorf("decode BRouter response: %w", err)
-	}
-	brouterenrich.InjectWayTagEnrichment(result)
-	result["preview"] = true
-	result["profile_key"] = resolved.Key
-	result["routing_profile"] = resolved.Label
-	result["routing_engine"] = "brouter"
-	attachRoutePreviewToken(userID, result, resolved.Key, resolved.BaseProfile, resolved.ProfileVersion)
-	return result, nil
 }
 
 func executeSearchPOIsOnRoute(ctx context.Context, deps *Deps, _ string, raw json.RawMessage) (any, error) {
@@ -365,46 +286,42 @@ func executeQueryCoverage(ctx context.Context, deps *Deps, _ string, raw json.Ra
 		return nil, fmt.Errorf("decode query_coverage args: %w", err)
 	}
 	if !validLatLng(args.Lat, args.Lon) {
-		return nil, fmt.Errorf("coordinates out of range")
+		return nil, agent.ToolInputError("lat and lon are out of range")
 	}
-	layers, err := parseCoverageLayers(args.Layers)
+	layers, err := coverage.ParseQueryLayers(args.Layers)
 	if err != nil {
+		return nil, agent.ToolInputError(fmt.Sprintf("layers takes 1 to %d of: %s", coverage.MaxQueryLayers, strings.Join(coverage.QueryLayers, ",")))
+	}
+	unavailable := map[string]any{"status": "unavailable", "reason": "coverage_unavailable", "next_step": "ask_admin_for_coverage_data"}
+	if deps == nil || deps.CoverageAtPoint == nil {
+		return unavailable, nil
+	}
+	values, loaded := deps.CoverageAtPoint(ctx, layers, args.Lat, args.Lon)
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	baseURL := routeAPIBaseURL
-	u, err := url.Parse(strings.TrimRight(baseURL, "/") + "/internal/coverage/query")
-	if err != nil {
-		return nil, err
+	codes := make(map[string]any, len(layers))
+	unknown := make([]string, 0, len(layers))
+	for _, layer := range layers {
+		code, ok := values[layer]
+		if !loaded || !ok || code == coverage.UnknownValue {
+			unknown = append(unknown, layer)
+			continue
+		}
+		codes[layer] = code
 	}
-	q := u.Query()
-	q.Set("lat", strconvFloat(args.Lat))
-	q.Set("lon", strconvFloat(args.Lon))
-	q.Set("layers", strings.Join(layers, ","))
-	u.RawQuery = q.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return nil, err
+	if len(codes) == 0 {
+		return unavailable, nil
 	}
-	if deps != nil && deps.InternalSecret != "" {
-		req.Header.Set("X-ML-Callback-Secret", deps.InternalSecret)
+	result := map[string]any{
+		"status": "ok", "lat": args.Lat, "lon": args.Lon, "raw_codes": codes,
+		"note": "raw codes without legend; 0 does not prove absence",
 	}
-	resp, err := routeHTTPClient.Do(req)
-	if err != nil {
-		return map[string]any{"error": fmt.Sprintf("Coverage query unavailable: %v", outbound.WithoutURL(err)), "values": map[string]any{}}, nil
+	if len(unknown) > 0 {
+		result["status"] = "partial"
+		result["unknown_layers"] = unknown
 	}
-	defer resp.Body.Close()
-	body, err := readCappedBody(resp.Body, maxCoverageResponseBytes)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return map[string]any{"error": fmt.Sprintf("Coverage query returned HTTP %d", resp.StatusCode), "values": map[string]any{}}, nil
-	}
-	var coverageValues map[string]any
-	if err := json.Unmarshal(body, &coverageValues); err != nil {
-		return nil, fmt.Errorf("decode coverage response: %w", err)
-	}
-	return map[string]any{"lat": args.Lat, "lon": args.Lon, "layers": coverageValues}, nil
+	return result, nil
 }
 
 func (args searchRoutesArgs) locationCondition(index int) string {
@@ -456,61 +373,6 @@ func buildSearchRoutesSQL(userID string, args searchRoutesArgs, now time.Time) (
 	return sql, params, limit, nil
 }
 
-func buildPlanRouteURL(baseURL string, args planRouteArgs) (string, error) {
-	if err := validateWaypoints(args.Waypoints); err != nil {
-		return "", err
-	}
-	u, err := url.Parse(strings.TrimRight(baseURL, "/") + "/brouter")
-	if err != nil {
-		return "", err
-	}
-	if u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
-		return "", fmt.Errorf("invalid routing service URL")
-	}
-	lonlats := make([]string, 0, len(args.Waypoints))
-	for _, wp := range args.Waypoints {
-		if len(wp) != 2 {
-			return "", fmt.Errorf("waypoints must be [lng,lat] pairs")
-		}
-		lonlats = append(lonlats, fmt.Sprintf("%.6f,%.6f", wp[0], wp[1]))
-	}
-	profile := args.Profile
-	if profile == "" {
-		profile = "hiking-mountain"
-	}
-	q := u.Query()
-	q.Set("lonlats", strings.Join(lonlats, "|"))
-	q.Set("profile", profile)
-	q.Set("format", "geojson")
-	for k, v := range args.ProfileParams {
-		q.Set("profile:"+k, fmt.Sprint(v))
-	}
-	u.RawQuery = q.Encode()
-	if len(u.String()) > maxPlanRouteURLBytes {
-		return "", fmt.Errorf("routing request URL too large")
-	}
-	return u.String(), nil
-}
-
-func validateWaypoints(waypoints [][]float64) error {
-	if len(waypoints) < 2 {
-		return fmt.Errorf("at least 2 waypoints required")
-	}
-	if len(waypoints) > maxPlanRouteWaypoints {
-		return fmt.Errorf("too many waypoints (max %d)", maxPlanRouteWaypoints)
-	}
-	for i, wp := range waypoints {
-		if len(wp) != 2 {
-			return fmt.Errorf("waypoints must be [lng,lat] pairs")
-		}
-		lng, lat := wp[0], wp[1]
-		if !validLatLng(lat, lng) {
-			return fmt.Errorf("waypoint %d coordinates out of range", i)
-		}
-	}
-	return nil
-}
-
 func validLatLng(lat, lng float64) bool {
 	return !math.IsNaN(lat) && !math.IsInf(lat, 0) &&
 		!math.IsNaN(lng) && !math.IsInf(lng, 0) &&
@@ -527,37 +389,6 @@ func readCappedBody(r io.Reader, maxBytes int64) ([]byte, error) {
 		return nil, fmt.Errorf("response too large (max %d bytes)", maxBytes)
 	}
 	return body, nil
-}
-
-func parseCoverageLayers(raw string) ([]string, error) {
-	allowed := map[string]bool{
-		"forest": true, "landuse": true, "water": true, "protected": true,
-		"urbanization": true, "river_proximity": true, "noise": true, "traffic": true,
-		"populate": true, "industrial": true, "mw_density": true, "hw_density": true,
-	}
-	seen := map[string]bool{}
-	out := make([]string, 0)
-	for part := range strings.SplitSeq(raw, ",") {
-		layer := strings.TrimSpace(part)
-		if layer == "" {
-			continue
-		}
-		if !allowed[layer] {
-			return nil, fmt.Errorf("invalid coverage layer %q", layer)
-		}
-		if seen[layer] {
-			continue
-		}
-		seen[layer] = true
-		out = append(out, layer)
-	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("at least one coverage layer is required")
-	}
-	if len(out) > maxCoverageLayers {
-		return nil, fmt.Errorf("too many coverage layers (max %d)", maxCoverageLayers)
-	}
-	return out, nil
 }
 
 func buildSearchPOIsOnRouteSQL(args searchPOIsOnRouteArgs) (string, []any, int, error) {
@@ -693,10 +524,6 @@ SELECT ST_AsGeoJSON(ST_ConvexHull(ST_Collect(
 ))) AS geojson
 FROM unnest($1::float8[], $2::float8[]) AS t(lng, lat)`
 	return nearestSQL, distanceSQL, hullSQL
-}
-
-func strconvFloat(v float64) string {
-	return strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.12f", v), "0"), ".")
 }
 
 func listRoutingProfilesForTool(ctx context.Context, deps *Deps, userID string) ([]routingProfileToolItem, error) {
@@ -849,10 +676,14 @@ func routingProfileSupportsSport(profile routingProfileToolItem, sportType strin
 	return slices.Contains(profile.SportTypes, sportType)
 }
 
+// errRoutingProfileUnusable covers unknown profiles and ones the direct tools
+// cannot use.
+var errRoutingProfileUnusable = errors.New("unknown or unusable routing profile")
+
 func resolveRoutingProfileForPreview(ctx context.Context, deps *Deps, userID, key string) (routingProfileToolItem, error) {
 	key = strings.TrimSpace(key)
 	if key == "" {
-		return routingProfileToolItem{}, fmt.Errorf("profile is required; call list_routing_profiles first")
+		return routingProfileToolItem{}, errRoutingProfileUnusable
 	}
 	profiles, err := listRoutingProfilesForTool(ctx, deps, userID)
 	if err != nil {
@@ -865,13 +696,13 @@ func resolveRoutingProfileForPreview(ctx context.Context, deps *Deps, userID, ke
 			}
 			mapped := mapBadRouterBaseProfileToBRouter(profile.BaseProfile)
 			if mapped == "" {
-				return routingProfileToolItem{}, fmt.Errorf("routing profile %q cannot be previewed through BRouter", key)
+				return routingProfileToolItem{}, errRoutingProfileUnusable
 			}
 			profile.BaseProfile = mapped
 			return profile, nil
 		}
 	}
-	return routingProfileToolItem{}, fmt.Errorf("unknown routing profile %q; call list_routing_profiles first", key)
+	return routingProfileToolItem{}, errRoutingProfileUnusable
 }
 
 func routingProfileDefaultParams(profile routingProfileToolItem) map[string]any {
@@ -922,12 +753,4 @@ func stringifyProfileParams(params map[string]any) (map[string]string, error) {
 		}
 	}
 	return out, nil
-}
-
-func mapStringAny(values map[string]string) map[string]any {
-	out := make(map[string]any, len(values))
-	for key, value := range values {
-		out[key] = value
-	}
-	return out
 }

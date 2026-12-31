@@ -264,6 +264,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Removed
 
+- The chat assistant no longer offers a search for lakes, rivers, water and forests as route targets. It never found any. Give coordinates or a named place instead.
 - The route suggestion dialog no longer shows the switch “Prefer Terra Incognita”. It had no effect on the suggestions. `POST /api/v1/routes/suggest` ignores `prefer_unknown`; a request that still sends it gets the same suggestions as before.
 - The environment variable `SKADIA_WRITE_COVERAGE_TO_DB` no longer has an effect. Map imports do not write landscape values such as forest share, noise or traffic into `osm_ways` any more; routing tiles take them from the coverage files as before. The seven columns stay in the table for now and are no longer read.
 - The standalone OSM import script has been removed. Use the map data import in the administration area to update regions.
@@ -288,6 +289,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - When the chat assistant looks up weather with the external service, the confirmation says whether it is about the current or past weather and shows the time in UTC, the rounded position, the elevation that is sent and the weather model. If any of this changes while the question is open, nothing is sent and a new confirmation is needed. The answer names the full hour the value is for and never one in the future.
 - Checking an activity rule in chat no longer blocks the rule preview in the app when all database connections are in use. While it reads, the check waits up to five seconds for a further connection and then reports an error without partial counts.
 - Checking a stored activity rule in chat reports an invalid definition even if the rule also uses an old time of day such as "morgen". Before, only the old time was named and every activity counted as skipped.
+- The chat assistant checks a route request before asking the routing service. An unclear, expired or incomplete place stops the request, no matter how the route is planned, and is no longer skipped or guessed. Legs that are too long, missing or incompatible routing data and unknown profiles are reported with the reason and the next step.
+- Place searches in chat put the match nearest to the point you name first, saved places included, before the list is cut. They say when more places match. The point of a street, trail or area only shows where it lies, so the assistant asks for an access point before planning from it.
 - The calendar in the map filters applies a date range only after the second day is chosen, and Escape closes it without changing the filters. Before, the first chosen day already filtered the map.
 - A run that applies a map area discards the removal of the area's map data, and the enrichment of its ways, when the run was cancelled, has ended or no longer belongs to this server. Before, a server that had lost its run, for example after it stalled, could still complete such a change while the next run was already working on the map data. Map imports already stopped in that case.
 - A map import leaves a file named `import-ready.osm.pbf` in the map data directory (`OSM_DATA_DIR`) alone. Before, an import that filtered its source deleted a file of that name when it finished, although it never creates one.

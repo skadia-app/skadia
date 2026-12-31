@@ -4,14 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"math"
-	"os"
-	"path/filepath"
 	"testing"
-
-	"github.com/skadia-app/skadia/services/api/internal/osm/osmtest"
 )
 
-func TestAnalyzeRoutePointsShortRouteComputesDistancesAndCoverageRequirements(t *testing.T) {
+func TestAnalyzeRoutePointsShortRouteComputesDistances(t *testing.T) {
 	result, err := executeAnalyzeRoutePoints(context.Background(), nil, "user-1", json.RawMessage(`{
 		"points": [{"lat": 48.0, "lng": 11.0}, {"lat": 48.1, "lng": 11.1}],
 		"intent": "distance_only"
@@ -30,13 +26,10 @@ func TestAnalyzeRoutePointsShortRouteComputesDistancesAndCoverageRequirements(t 
 	if len(legs) != 1 {
 		t.Fatalf("legs = %#v, want one leg", legs)
 	}
-	brouter := legs[0]["brouter"].(map[string]any)
-	if tiles := brouter["required_rd5_tiles"].([]string); len(tiles) == 0 {
-		t.Fatalf("required rd5 tiles empty: %#v", brouter)
-	}
-	dem := legs[0]["dem"].(map[string]any)
-	if cells := dem["required_hgt_cells"].([]string); len(cells) == 0 {
-		t.Fatalf("required DEM cells empty: %#v", dem)
+	for _, key := range []string{"direct_planning", "goal_planning"} {
+		if got[key] != nil {
+			t.Fatalf("%s = %v although only distances were asked for", key, got[key])
+		}
 	}
 }
 
@@ -84,31 +77,5 @@ func TestLongRouteWithEnoughViaPointsIsAccepted(t *testing.T) {
 	}
 	if got["suggested_intermediate_point_count"].(int) != 0 {
 		t.Fatalf("suggested_intermediate_point_count = %#v, want 0", got["suggested_intermediate_point_count"])
-	}
-}
-
-// The coverage matrix of all legs lists present segments the router cannot
-// read.
-func TestAnalyzeRoutePointsAggregatesIncompatibleSegments(t *testing.T) {
-	segmentsDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(segmentsDir, "E10_N45.rd5"), osmtest.SegmentBody(11, 200, 0), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("BROUTER_SEGMENTS_DIR", segmentsDir)
-	t.Setenv("BROUTER_PROFILES_DIR", osmtest.ProfilesDir(t, 10))
-	t.Setenv("DEM_DATA_DIR", t.TempDir())
-	result, err := executeAnalyzeRoutePoints(context.Background(), nil, "user-1", json.RawMessage(`{
-		"points": [{"lat": 48.0, "lng": 11.0}, {"lat": 48.1, "lng": 11.1}],
-		"intent": "distance_only"
-	}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	brouter := result.(map[string]any)["coverage_matrix"].(map[string]any)["brouter"].(map[string]any)
-	if got := brouter["incompatible_rd5_tiles"].([]string); len(got) != 1 || got[0] != "E10_N45" {
-		t.Fatalf("incompatible tiles = %#v", brouter)
-	}
-	if got := brouter["present_rd5_tiles"].([]string); len(got) != 0 {
-		t.Fatalf("present tiles = %#v", got)
 	}
 }

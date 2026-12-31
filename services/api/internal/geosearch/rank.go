@@ -39,8 +39,9 @@ func (k matchKind) sql() string {
 //     populous first, then the nearest.
 //  2. The higher score (rankScore) comes first: similarity of the name,
 //     prominence of the place, and distance to the reference point.
-//  3. On a tie places come before streets, then the lower osm_id, so the
-//     order is deterministic.
+//  3. On a tie places come before streets, then the lower osm_id, then the
+//     object kind (a node and a way can share a number), so the order is
+//     deterministic.
 //
 // Then a place moves before the first street of the same name in its group
 // (promoteSameNamedPlaces): a typed name that is both a place and a street
@@ -153,7 +154,10 @@ func compareResults(a, b Result) int {
 		}
 		return -1
 	}
-	return cmp.Compare(a.osmID, b.osmID)
+	if c := cmp.Compare(a.osmID, b.osmID); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.Object.Kind, b.Object.Kind)
 }
 
 // compareDistance orders known distances nearest first, unknown last.
@@ -229,13 +233,23 @@ func bigCitySQL(population string) string {
 var scoreSQL = sqlFloat(similarityWeight) + ` * sim::float8 + prom - COALESCE(log(1 + dist_m / 1000), 0)`
 
 // placeOrderSQL orders place rows within one match kind: the columns big,
-// pop, dist_m, score and osm_id as compareResults orders places.
+// pop, dist_m, score, osm_id and object_kind as compareResults orders places.
 const placeOrderSQL = `big DESC, CASE WHEN big THEN pop END DESC NULLS LAST,
-	CASE WHEN big THEN dist_m END NULLS LAST, score DESC, osm_id`
+	CASE WHEN big THEN dist_m END NULLS LAST, score DESC, osm_id, object_kind`
 
 // PopulationSQL is the population of an osm_pois row (see populationSQL),
 // for other queries over places.
 const PopulationSQL = populationSQL
+
+// ObjectKindSQL is the kind of the map object of an osm_pois row (see
+// MapObject).
+const ObjectKindSQL = `CASE osm_type WHEN 'N' THEN 'node' WHEN 'W' THEN 'way' WHEN 'R' THEN 'relation' ELSE '' END`
+
+// GeometryKindSQL is the geometry kind of a row with a geom column, empty for
+// another geometry type.
+const GeometryKindSQL = `CASE WHEN GeometryType(geom) = 'POINT' THEN '` + GeometryPoint + `'
+		WHEN GeometryType(geom) IN ('LINESTRING', 'MULTILINESTRING') THEN '` + GeometryLine + `'
+		WHEN GeometryType(geom) IN ('POLYGON', 'MULTIPOLYGON') THEN '` + GeometryPolygon + `' ELSE '' END`
 
 // PlaceCategoriesSQL is the condition on the place categories of the search
 // (see placeCategories), the predicate of its partial name indexes.

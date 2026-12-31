@@ -47,6 +47,13 @@ func BRouterTileIDs(regions []Region) []string {
 	return tiles
 }
 
+// BRouterTileForCell returns the 5x5 degree tile that contains the 1x1 degree
+// cell with the south-west corner (lon, lat).
+func BRouterTileForCell(lon, lat int) string {
+	corner := func(v int) int { return int(math.Floor(float64(v)/5)) * 5 }
+	return formatBRouterTileID(corner(lon), corner(lat))
+}
+
 func formatBRouterTileID(lon, lat int) string {
 	lonPrefix := "E"
 	if lon < 0 {

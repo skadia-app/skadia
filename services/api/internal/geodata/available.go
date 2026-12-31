@@ -9,13 +9,19 @@ var DerivedFeatures = []Feature{FeatureCoverage, FeatureRoutingBadRouter}
 // IsDerived reports whether f is built from the map data of the area.
 func (f Feature) IsDerived() bool { return slices.Contains(DerivedFeatures, f) }
 
+// MapDataAvailable reports whether the map data of the area is in place for
+// users: it was imported (osm_generation > 0) and no removal of it
+// (remove_osm, delete) is pending.
+func (a Area) MapDataAvailable() bool {
+	return a.HasFeature(FeatureOSMData) && a.OSMGeneration > 0 && !a.removing()
+}
+
 // AvailableFeatures returns the features of a whose data is in place, in
 // canonical order: what users can use while admins work on the area. A
 // refresh, a reimport, a failed step or derived data older than the map
 // data do not take a feature away, as long as its data is still served.
 //
-//   - osm_data: map data was imported (osm_generation > 0) and no removal of
-//     it (remove_osm, delete) is pending.
+//   - osm_data: MapDataAvailable.
 //   - a derived feature (coverage, routing_badrouter): it was built at least
 //     once (derived_generation > 0).
 //   - any other feature with cells: every cell of the bbox is present or
@@ -36,7 +42,7 @@ func AvailableFeatures(a Area, artifacts map[CellKind]map[string]Artifact, offli
 		ok := false
 		switch k, hasCells := f.CellKind(); {
 		case f == FeatureOSMData:
-			ok = a.OSMGeneration > 0 && !a.HasOp(OpRemoveOSM)
+			ok = a.MapDataAvailable()
 		case f == FeatureOfflineMap:
 			ok = offlineReady[a.ID]
 		case f.IsDerived():

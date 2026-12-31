@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -38,19 +39,23 @@ func TestResolveUserLocationOwnerIsolationAndLeakedRefRejected(t *testing.T) {
 	}
 
 	leakedRef := candidates[0]["ref"].(string)
-	analysis, err := executeAnalyzeRoutePoints(context.Background(), nil, userB, json.RawMessage(`{
+	_, err = executeAnalyzeRoutePoints(reading(t.Context()), nil, userB, json.RawMessage(`{
 		"points": [{"ref": "`+leakedRef+`"}, {"lat": 48.2, "lng": 11.2}],
 		"intent": "direct_route"
 	}`))
-	if err != nil {
-		t.Fatalf("executeAnalyzeRoutePoints leaked ref: %v", err)
+	_, unknown := executeAnalyzeRoutePoints(reading(t.Context()), nil, userB, json.RawMessage(`{
+		"points": [{"ref": "route-ref:unknown"}, {"lat": 48.2, "lng": 11.2}]
+	}`))
+	if inputError(t, err) != inputError(t, unknown) {
+		t.Fatalf("another account's reference answers %v, an unknown one %v", err, unknown)
 	}
-	analysisMap := analysis.(map[string]any)
-	if analysisMap["long_route_status"] != "invalid_points" {
-		t.Fatalf("leaked ref analysis = %#v, want invalid_points", analysisMap)
+	// The right may be withdrawn while the reference still lives.
+	_, err = decodeRouteResolverRefForUser(t.Context(), leakedRef, userA)
+	if !errors.Is(err, errRoutePointRef) {
+		t.Fatalf("reference without the right to read saved places: %v", err)
 	}
-	if !containsAnyString(analysisMap["blocking_reasons"], "invalid_or_foreign_route_ref") {
-		t.Fatalf("blocking_reasons = %#v, want invalid_or_foreign_route_ref", analysisMap["blocking_reasons"])
+	if _, err := decodeRouteResolverRefForUser(reading(t.Context()), leakedRef, userA); err != nil {
+		t.Fatalf("reference with the right: %v", err)
 	}
 }
 
@@ -133,26 +138,6 @@ func TestGeocodePlaceUsesSharedSearchAndReturnsRouteRefs(t *testing.T) {
 	}
 }
 
-func TestGeocodePlaceLocalMapUsesPlaceSearch(t *testing.T) {
-	sources := normalizeGeocodePlaceSources("local_map")
-	if got := geosearchPlaceType(sources); got != "place" {
-		t.Fatalf("geosearchPlaceType(local_map) = %q, want place", got)
-	}
-
-	allSources := normalizeGeocodePlaceSources("")
-	if got := geosearchPlaceType(allSources); got != "place" {
-		t.Fatalf("geosearchPlaceType(default) = %q, want place", got)
-	}
-	if !allSources["external"] {
-		t.Fatalf("default geocode sources = %#v, want external included for all-source lookup", allSources)
-	}
-
-	externalSources := normalizeGeocodePlaceSources("external")
-	if got := geosearchPlaceType(externalSources); got != "external" {
-		t.Fatalf("geosearchPlaceType(external) = %q, want external", got)
-	}
-}
-
 func TestGeocodePlaceExternalDisabledAndRateLimited(t *testing.T) {
 	provider := &geocodePlaceForwardProvider{}
 	disabled, err := executeGeocodePlace(context.Background(), &Deps{
@@ -204,22 +189,6 @@ func TestGeocodePlaceExternalDisabledAndRateLimited(t *testing.T) {
 	}
 }
 
-func TestGeocodePlaceRejectsUnsupportedBBoxAndInvalidNear(t *testing.T) {
-	if _, err := executeGeocodePlace(context.Background(), nil, "user-a", json.RawMessage(`{
-		"query": "Synthetic Place",
-		"bbox": {"min_lat": 48.0, "min_lng": 11.0, "max_lat": 48.5, "max_lng": 11.5}
-	}`)); err == nil || !strings.Contains(err.Error(), "bbox") {
-		t.Fatalf("executeGeocodePlace bbox error = %v, want unsupported bbox error", err)
-	}
-
-	if _, err := executeGeocodePlace(context.Background(), nil, "user-a", json.RawMessage(`{
-		"query": "Synthetic Place",
-		"near": {"ref": "route-ref:not-json"}
-	}`)); err == nil || !strings.Contains(err.Error(), "invalid near") {
-		t.Fatalf("executeGeocodePlace near error = %v, want invalid near error", err)
-	}
-}
-
 func insertRouteLocationTag(t *testing.T, pool *pgxpool.Pool, userID, name, category string, lat, lng float64) string {
 	t.Helper()
 	id := uuid.NewString()
@@ -236,11 +205,13 @@ func insertRouteLocationTag(t *testing.T, pool *pgxpool.Pool, userID, name, cate
 
 type geocodePlaceForwardProvider struct {
 	calls   int
+	last    geosearch.SearchOptions
 	results []geosearch.Result
 }
 
 func (p *geocodePlaceForwardProvider) ForwardSearch(_ context.Context, opts geosearch.SearchOptions) ([]geosearch.Result, error) {
 	p.calls++
+	p.last = opts
 	if p.results != nil {
 		return p.results, nil
 	}
@@ -302,5 +273,96 @@ func TestGeocodePlaceKeepsSearchOrder(t *testing.T) {
 	}
 	if area, _ := candidates[0]["area"].(*geosearch.Area); area == nil || area.State != "Synthetic State" {
 		t.Fatalf("candidate area = %#v, want the area of the result", candidates[0]["area"])
+	}
+}
+
+// One shown match does not prove that there is only one, the point of a
+// street is no way in, and the reference point reaches the source.
+func TestGeocodePlacePassesTheReferenceOnAndMarksStreets(t *testing.T) {
+	provider := &geocodePlaceForwardProvider{results: []geosearch.Result{{Name: "Synthetic Lane", Type: "street", Lat: 48.3, Lng: 11.3, Source: geosearch.SourceExternal}}}
+	deps := &Deps{
+		GeoSearchExternal: provider,
+		GeoSearchPolicy:   geosearch.ExternalPolicyAllowed,
+		GeoSearchCache:    geosearch.NewCache(time.Minute),
+		GeoSearchQuota:    geosearch.NewLimiter(10, time.Hour, geocodePlaceFixedClock()),
+	}
+	near := encodeRouteResolverRef("user-a", routeResolverRef{Kind: "place", GeometryKind: geosearch.GeometryPoint, Lat: 0, Lng: 7, CreatedAt: time.Now()})
+	result, err := executeGeocodePlace(t.Context(), deps, "user-a", json.RawMessage(`{"query":"Synthetic Lane","sources":"external","near":{"ref":"`+near+`"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if provider.last.Near == nil || *provider.last.Near != (geosearch.Point{Lat: 0, Lng: 7}) {
+		t.Errorf("near = %v, want the point of the reference", provider.last.Near)
+	}
+	got := result.(map[string]any)
+	row := got["candidates"].([]map[string]any)[0]
+	if got["uniqueness"] != "open" || row["orientation_only"] != true || row["object_kind"] != "unknown" {
+		t.Errorf("result = %v, want an open match that only shows the way", got)
+	}
+	ref, err := decodeRouteResolverRef(row["ref"].(string))
+	if err != nil || !ref.isOrientation() {
+		t.Errorf("reference = %+v, %v, want the mark kept", ref, err)
+	}
+
+	for _, args := range []string{
+		`{"query":"Synthetic Lane","near":{"ref":"route-ref:gone"}}`,
+		`{"query":"Synthetic Lane","near":{"lat":48}}`,
+		`{"query":"Synthetic Lane","near":{"ref":"` + near + `","lat":48,"lng":11}}`,
+	} {
+		_, err := executeGeocodePlace(t.Context(), deps, "user-a", json.RawMessage(args))
+		inputError(t, err)
+	}
+	if provider.calls != 1 {
+		t.Errorf("the source was asked %d times, want no search with an unusable reference", provider.calls)
+	}
+}
+
+func TestGeocodePlaceKeepsExternalGeometryForRouting(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		kind        string
+		geometry    string
+		want        string
+		blockReason string
+	}{
+		{"administrative area", "place", geosearch.GeometryPolygon, geosearch.GeometryPolygon, "orientation_point"},
+		{"point of interest", "place", geosearch.GeometryPoint, geosearch.GeometryPoint, ""},
+		{"unresolved place", "place", "", "unknown", "unclear_place"},
+		{"street", "street", geosearch.GeometryLine, geosearch.GeometryLine, "orientation_point"},
+		{"street without geometry", "street", "", geosearch.GeometryLine, "orientation_point"},
+		{"address", "address", "", geosearch.GeometryPoint, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			provider := &geocodePlaceForwardProvider{results: []geosearch.Result{{
+				Name: "Synthetic Place", Type: tt.kind, Lat: 48, Lng: 11, Source: geosearch.SourceExternal,
+				Object: geosearch.MapObject{Geometry: tt.geometry},
+			}}}
+			deps := &Deps{
+				GeoSearchExternal: provider,
+				GeoSearchPolicy:   geosearch.ExternalPolicyAllowed,
+				GeoSearchCache:    geosearch.NewCache(time.Minute),
+				GeoSearchQuota:    geosearch.NewLimiter(10, time.Hour, geocodePlaceFixedClock()),
+			}
+			result, err := executeGeocodePlace(t.Context(), deps, "user-a", json.RawMessage(`{"query":"Synthetic Place","sources":"external"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			row := result.(map[string]any)["candidates"].([]map[string]any)[0]
+			if row["geometry_kind"] != tt.want || (row["orientation_only"] == true) != (tt.blockReason == "orientation_point") {
+				t.Errorf("candidate = %v, want geometry %q and orientation only for streets and areas", row, tt.want)
+			}
+			ref, err := decodeRouteResolverRef(row["ref"].(string))
+			if err != nil {
+				t.Fatal(err)
+			}
+			block := placePointBlock([]routeResolverRef{ref})
+			if tt.blockReason == "" {
+				if block != nil {
+					t.Fatalf("point candidate blocked: %+v", block)
+				}
+			} else if block == nil || block.reason != tt.blockReason {
+				t.Fatalf("block = %+v, want reason %q", block, tt.blockReason)
+			}
+		})
 	}
 }

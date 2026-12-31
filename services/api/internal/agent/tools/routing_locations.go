@@ -5,13 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/geosearch"
 	"github.com/skadia-app/skadia/services/api/internal/geosearch/geoareas"
 )
@@ -27,7 +28,6 @@ type geocodePlaceArgs struct {
 	Query   string      `json:"query"`
 	Sources string      `json:"sources,omitempty"`
 	Near    *routePoint `json:"near,omitempty"`
-	BBox    *routeBBox  `json:"bbox,omitempty"`
 	Limit   *int        `json:"limit,omitempty"`
 }
 
@@ -45,68 +45,85 @@ func executeResolveUserLocation(ctx context.Context, deps *Deps, userID string, 
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode resolve_user_location args: %w", err)
 	}
-	category := strings.TrimSpace(args.Category)
-	if category == "" {
-		category = "standort"
-	}
-	limit := clampIntPtr(args.Limit, 5, 1, maxRouteResolverCandidates)
-	query := strings.TrimSpace(args.Query)
-
-	sql, params := buildResolveUserLocationSQL(userID, query, category, limit)
-	rows, err := queryRowsForUser(ctx, deps, userID, sql, params...)
+	near, err := resolveNearForUser(ctx, args.Near, userID)
 	if err != nil {
 		return nil, err
 	}
-	near, _ := resolveOptionalNearPointForUser(ctx, args.Near, userID)
-	candidates := make([]map[string]any, 0, len(rows))
+	search := userLocationSearch{
+		query:    strings.TrimSpace(args.Query),
+		category: defaultString(strings.TrimSpace(args.Category), "standort"),
+		near:     near,
+		limit:    clampIntPtr(args.Limit, 5, 1, maxRouteResolverCandidates),
+	}
+	candidates, more, err := findUserLocations(ctx, deps, userID, search)
+	if err != nil {
+		return nil, err
+	}
+	missing, err := countUserLocationMatchesMissingCoordinates(ctx, deps, userID, search.query, search.category)
+	if err != nil {
+		return nil, err
+	}
+	result := map[string]any{
+		"query":                       search.query,
+		"category":                    search.category,
+		"candidates":                  candidates,
+		"count":                       len(candidates),
+		"ambiguous":                   more || len(candidates) > 1,
+		"skipped_missing_coordinates": missing,
+		"not_found_reason":            notFoundReason(len(candidates), "no matching user location with coordinates"),
+	}
+	if more {
+		result["more_matches"] = true
+	}
+	return result, nil
+}
+
+type userLocationSearch struct {
+	query    string
+	category string
+	near     *geosearch.Point
+	limit    int
+}
+
+// findUserLocations returns the best matches among the saved places and
+// whether there are more than the limit.
+func findUserLocations(ctx context.Context, deps *Deps, userID string, s userLocationSearch) ([]map[string]any, bool, error) {
+	limit := s.limit
+	s.limit++
+	sql, params := buildResolveUserLocationSQL(userID, s)
+	rows, err := queryRowsForUser(ctx, deps, userID, sql, params...)
+	if err != nil {
+		return nil, false, err
+	}
+	more := len(rows) > limit
+	rows = rows[:min(len(rows), limit)]
 	for _, row := range rows {
-		lat := numberValue(row["lat"])
-		lng := numberValue(row["lng"])
-		if near != nil {
-			row["distance_m"] = geo.DistanceHaversine(near.Lat, near.Lng, lat, lng)
-		}
-		tagID := stringValue(row["source_id"])
-		name := stringValue(row["name"])
 		row["ref"] = encodeRouteResolverRef(userID, routeResolverRef{
-			Kind:      "location_tag",
-			Source:    routeRefSourceUserLocation,
-			SourceID:  tagID,
-			UserID:    userID,
-			Name:      name,
-			Lat:       lat,
-			Lng:       lng,
-			CreatedAt: time.Now(),
+			Kind:         "location_tag",
+			Source:       routeRefSourceUserLocation,
+			SourceID:     stringValue(row["source_id"]),
+			GeometryKind: geosearch.GeometryPoint,
+			UserID:       userID,
+			Name:         stringValue(row["name"]),
+			Lat:          numberValue(row["lat"]),
+			Lng:          numberValue(row["lng"]),
+			CreatedAt:    time.Now(),
 		})
 		row["confidence"] = routeResolverConfidence(1, numberValue(row["distance_m"]))
 		row["source"] = routeRefSourceUserLocation
 		delete(row, "source_id")
-		candidates = append(candidates, row)
+		if row["distance_m"] == nil {
+			delete(row, "distance_m")
+		}
 	}
-	sortRouteCandidateRows(candidates)
-	if len(candidates) > limit {
-		candidates = candidates[:limit]
-	}
-
-	missing, err := countUserLocationMatchesMissingCoordinates(ctx, deps, userID, query, category)
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{
-		"query":                       query,
-		"category":                    category,
-		"candidates":                  candidates,
-		"count":                       len(candidates),
-		"ambiguous":                   len(candidates) > 1,
-		"skipped_missing_coordinates": missing,
-		"not_found_reason":            notFoundReason(len(candidates), "no matching user location with coordinates"),
-	}, nil
+	return rows, more, nil
 }
 
 func GeocodePlaceTool() *Tool {
 	return &Tool{
 		Name:             "geocode_place",
-		Description:      "Resolve user locations, imported map places, or optional external place names into route-point refs. Always check routing coverage before planning.",
-		InputSchema:      json.RawMessage(`{"type":"object","required":["query"],"properties":{"query":{"type":"string","minLength":2},"sources":{"type":"string","enum":["user_locations","local_map","external","all"],"default":"all"},"near":{"type":"object","properties":{"ref":{"type":"string"},"lat":{"type":"number"},"lng":{"type":"number"}},"additionalProperties":false},"bbox":{"type":"object","required":["min_lat","min_lng","max_lat","max_lng"],"properties":{"min_lat":{"type":"number"},"min_lng":{"type":"number"},"max_lat":{"type":"number"},"max_lng":{"type":"number"}},"additionalProperties":false},"limit":{"type":"integer","minimum":1,"maximum":10}},"additionalProperties":false}`),
+		Description:      "Resolve user locations, imported map places, or optional external place names into route-point refs. Always check routing coverage before planning. A candidate with orientation_only is one point on a street or area: ask for an access point before planning.",
+		InputSchema:      json.RawMessage(`{"type":"object","required":["query"],"properties":{"query":{"type":"string","minLength":2},"sources":{"type":"string","enum":["user_locations","local_map","external","all"],"default":"all"},"near":{"type":"object","properties":{"ref":{"type":"string"},"lat":{"type":"number"},"lng":{"type":"number"}},"additionalProperties":false},"limit":{"type":"integer","minimum":1,"maximum":10}},"additionalProperties":false}`),
 		Permission:       PermissionRead,
 		RateLimitPerHour: 60,
 		Timeout:          5 * time.Second,
@@ -122,29 +139,21 @@ func executeGeocodePlace(ctx context.Context, deps *Deps, userID string, raw jso
 	}
 	query := strings.TrimSpace(args.Query)
 	if len(query) < 2 {
-		return nil, fmt.Errorf("geocode_place query must be at least 2 characters")
-	}
-	if args.BBox != nil {
-		return nil, fmt.Errorf("geocode_place bbox is not supported yet; resolve a nearby point first")
+		return nil, agent.ToolInputError("query must be at least 2 characters")
 	}
 	sources := normalizeGeocodePlaceSources(args.Sources)
 	limit := clampIntPtr(args.Limit, 5, 1, 10)
-	near, err := resolveOptionalNearPointForUser(ctx, args.Near, userID)
+	near, err := resolveNearForUser(ctx, args.Near, userID)
 	if err != nil {
-		return nil, fmt.Errorf("invalid near point: %w", err)
+		return nil, err
 	}
 
 	candidates := []map[string]any{}
+	more := false
 	if sources["user_locations"] && strings.TrimSpace(userID) != "" {
-		userRaw, _ := json.Marshal(resolveUserLocationArgs{Query: query, Limit: &limit})
-		userResult, err := executeResolveUserLocation(ctx, deps, userID, userRaw)
+		candidates, more, err = findUserLocations(ctx, deps, userID, userLocationSearch{query: query, category: "standort", near: near, limit: limit})
 		if err != nil {
 			return nil, err
-		}
-		if userMap, ok := userResult.(map[string]any); ok {
-			if rows, ok := userMap["candidates"].([]map[string]any); ok {
-				candidates = append(candidates, rows...)
-			}
 		}
 	}
 
@@ -159,14 +168,17 @@ func executeGeocodePlace(ctx context.Context, deps *Deps, userID string, raw jso
 			localResult, err := service.Search(ctx, geosearch.SearchOptions{
 				Query:  query,
 				Type:   "place",
-				Limit:  limit,
-				Near:   geosearchPoint(near),
+				Limit:  limit + 1,
+				Near:   near,
 				UserID: userID,
 			})
 			if err != nil {
 				return nil, err
 			}
 			searchResult.LocalStatus = localResult.LocalStatus
+			searchResult.Online = localResult.Online
+			searchResult.AddressDetected = localResult.AddressDetected
+			searchResult.ReferenceCountryCode = localResult.ReferenceCountryCode
 			searchResult.Results = append(searchResult.Results, localResult.Results...)
 		}
 		if sources["external"] && len(candidates) == 0 && len(searchResult.Results) == 0 {
@@ -198,7 +210,7 @@ func executeGeocodePlace(ctx context.Context, deps *Deps, userID string, raw jso
 					Query:            query,
 					Type:             "external",
 					Limit:            limit,
-					Near:             geosearchPoint(near),
+					Near:             near,
 					UserID:           userID,
 					IncludeExternal:  true,
 					ConsentConfirmed: approved,
@@ -214,25 +226,23 @@ func executeGeocodePlace(ctx context.Context, deps *Deps, userID string, raw jso
 		}
 		searchResult.Count = len(searchResult.Results)
 	}
-	// Saved user locations are ordered by distance; map search candidates
-	// follow in the order of the search, which already weighs distance
-	// against how well and how prominent a place matches. Sorting them by
-	// distance again would put a near hamlet before a far city of the same
-	// name.
-	sortRouteCandidateRows(candidates)
+	// Saved places come first, ordered by distance. The map results follow in
+	// the order of the search, which already weighs distance against how well
+	// and how prominent a place matches. Sorting them by distance again would
+	// put a near hamlet before a far city of the same name.
 	for _, result := range searchResult.Results {
 		candidates = append(candidates, geocodePlaceCandidate(userID, result))
 	}
 	if len(candidates) > limit {
-		candidates = candidates[:limit]
+		candidates, more = candidates[:limit], true
 	}
 
-	return map[string]any{
+	out := map[string]any{
 		"query":             query,
 		"sources":           sourcesForGeocodeResult(sources),
 		"candidates":        candidates,
 		"count":             len(candidates),
-		"ambiguous":         len(candidates) > 1,
+		"ambiguous":         more || len(candidates) > 1,
 		"status":            geocodePlaceStatus(len(candidates), sources, searchResult),
 		"not_found_reason":  notFoundReason(len(candidates), "no matching place"),
 		"local_status":      searchResult.LocalStatus,
@@ -244,23 +254,46 @@ func executeGeocodePlace(ctx context.Context, deps *Deps, userID string, raw jso
 		"lookup_exhausted":  geocodeLookupExhausted(sources, searchResult),
 		"needs":             geocodePlaceNeeds(len(candidates), sources, searchResult),
 		"next_action":       geocodePlaceNextAction(len(candidates), sources, searchResult),
-	}, nil
+	}
+	if more {
+		out["more_matches"] = true
+	}
+	if len(candidates) == 1 && !more {
+		// The sources rank and cut their matches themselves, and later ones
+		// are not asked once an earlier one has a match.
+		out["uniqueness"] = "open"
+	}
+	if sources["local_map"] && searchResult.LocalStatus == geosearch.LocalStatusAvailable {
+		out["address_detected"] = searchResult.AddressDetected
+	}
+	if searchResult.Online != nil {
+		out["online"] = searchResult.Online
+	}
+	if searchResult.ReferenceCountryCode != "" {
+		out["reference_country_code"] = searchResult.ReferenceCountryCode
+	}
+	return out, nil
 }
 
-func buildResolveUserLocationSQL(userID, query, category string, limit int) (string, []any) {
-	params := []any{userID, category}
+func buildResolveUserLocationSQL(userID string, s userLocationSearch) (string, []any) {
+	params := []any{userID, s.category}
 	where := []string{"user_id = $1", "category = $2", "lat IS NOT NULL", "lng IS NOT NULL"}
-	if strings.TrimSpace(query) != "" {
-		params = append(params, "%"+database.EscapeLike(query)+"%")
+	if s.query != "" {
+		params = append(params, "%"+database.EscapeLike(s.query)+"%")
 		where = append(where, fmt.Sprintf("name ILIKE $%d", len(params)))
 	}
-	params = append(params, limit)
+	distance := "NULL::float8"
+	if s.near != nil {
+		params = append(params, s.near.Lng, s.near.Lat)
+		distance = fmt.Sprintf("ST_Distance(ST_SetSRID(ST_Point(lng,lat),4326)::geography, ST_SetSRID(ST_Point($%d,$%d),4326)::geography)", len(params)-1, len(params))
+	}
+	params = append(params, s.limit)
 	sql := fmt.Sprintf(`
-SELECT id::text AS source_id, name, category, lat, lng
+SELECT id::text AS source_id, name, category, lat, lng, %s AS distance_m
 FROM tags
 WHERE %s
-ORDER BY name ASC
-LIMIT $%d`, strings.Join(where, " AND "), len(params))
+ORDER BY distance_m NULLS LAST, name, id
+LIMIT $%d`, distance, strings.Join(where, " AND "), len(params))
 	return sql, params
 }
 
@@ -281,40 +314,6 @@ func countUserLocationMatchesMissingCoordinates(ctx context.Context, deps *Deps,
 	return int(numberValue(rows[0]["count"])), nil
 }
 
-func resolveOptionalNearPointForUser(ctx context.Context, point *routePoint, userID string) (*routeResolverRef, error) {
-	if point == nil {
-		return nil, nil
-	}
-	resolved, err := resolveRoutePointForUser(ctx, *point, userID)
-	if err != nil {
-		return nil, err
-	}
-	return &resolved, nil
-}
-
-func sortRouteCandidateRows(rows []map[string]any) {
-	for i := 1; i < len(rows); i++ {
-		for j := i; j > 0 && routeCandidateLess(rows[j], rows[j-1]); j-- {
-			rows[j], rows[j-1] = rows[j-1], rows[j]
-		}
-	}
-}
-
-func routeCandidateLess(a, b map[string]any) bool {
-	ad := numberValue(a["distance_m"])
-	bd := numberValue(b["distance_m"])
-	if ad > 0 || bd > 0 {
-		if ad == 0 {
-			return false
-		}
-		if bd == 0 {
-			return true
-		}
-		return ad < bd
-	}
-	return strings.ToLower(stringValue(a["name"])) < strings.ToLower(stringValue(b["name"]))
-}
-
 func normalizeGeocodePlaceSources(raw string) map[string]bool {
 	switch strings.TrimSpace(raw) {
 	case "user_locations":
@@ -328,13 +327,6 @@ func normalizeGeocodePlaceSources(raw string) map[string]bool {
 	default:
 		return map[string]bool{"user_locations": true, "local_map": true, "external": true}
 	}
-}
-
-func geosearchPoint(ref *routeResolverRef) *geosearch.Point {
-	if ref == nil {
-		return nil
-	}
-	return &geosearch.Point{Lat: ref.Lat, Lng: ref.Lng}
 }
 
 func geocodePlaceService(deps *Deps) *geosearch.Service {
@@ -482,33 +474,44 @@ func geosearchQuotaFromRateLimit(res database.RateLimitResult, used bool) geosea
 	return state
 }
 
-func geosearchPlaceType(sources map[string]bool) string {
-	if sources["external"] && !sources["local_map"] {
-		return "external"
-	}
-	return "place"
-}
-
 func geocodePlaceCandidate(userID string, result geosearch.Result) map[string]any {
+	ref := routeResolverRef{
+		Kind:         result.Type,
+		Source:       string(result.Source),
+		ObjectKind:   result.Object.Kind,
+		GeometryKind: result.Object.Geometry,
+		Name:         result.Name,
+		Lat:          result.Lat,
+		Lng:          result.Lng,
+		CreatedAt:    time.Now(),
+	}
+	if result.Object.OsmID != 0 {
+		ref.SourceOSMID = strconv.FormatInt(result.Object.OsmID, 10)
+	}
+	if result.Source == geosearch.SourceExternal && ref.GeometryKind == "" {
+		// A generic place can be a whole region, not a precise destination.
+		switch result.Type {
+		case "address":
+			ref.GeometryKind = geosearch.GeometryPoint
+		case "street":
+			ref.GeometryKind = geosearch.GeometryLine
+		}
+	}
 	row := map[string]any{
-		"ref": encodeRouteResolverRef(userID, routeResolverRef{
-			Kind:      result.Type,
-			Source:    string(result.Source),
-			Name:      result.Name,
-			Lat:       result.Lat,
-			Lng:       result.Lng,
-			CreatedAt: time.Now(),
-		}),
+		"ref":             encodeRouteResolverRef(userID, ref),
 		"name":            result.Name,
 		"kind":            result.Type,
 		"subtype":         result.Subtype,
 		"lat":             result.Lat,
 		"lng":             result.Lng,
 		"source":          string(result.Source),
+		"object_kind":     defaultString(ref.ObjectKind, "unknown"),
+		"geometry_kind":   defaultString(ref.GeometryKind, "unknown"),
 		"confidence":      routeResolverConfidence(result.Similarity, optionalDistance(result.DistanceM)),
 		"coverage_hint":   "check_get_routing_coverage",
 		"external_result": result.Source == geosearch.SourceExternal,
 	}
+	markOrientation(row, ref)
 	if result.DistanceM != nil {
 		row["distance_m"] = *result.DistanceM
 	}

@@ -150,13 +150,12 @@ func mapDataInTables(a Area) bool {
 }
 
 // segmentSourceArea reports whether the segment build reads the area's
-// source file: it was imported (osm_generation > 0), has osm_data and no
-// removal (remove_osm, delete) is pending. The build reads files, not the
+// source file: its map data is available. The build reads files, not the
 // tables, so an area on its way out feeds no segment: its file may be gone
 // already, or go with the removal, and a segment built from it would keep
 // the removed map data.
 func segmentSourceArea(a Area) bool {
-	return a.OSMGeneration > 0 && a.HasFeature(FeatureOSMData) && !a.removing()
+	return a.MapDataAvailable()
 }
 
 // Version documents. Hashed as JSON; field order is fixed by the structs and

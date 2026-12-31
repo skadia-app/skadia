@@ -75,10 +75,10 @@ var toolForeignText = map[string]ForeignText{
 	"plan_route":                     ForeignTextExternal,
 	"plan_route_between":             ForeignTextExternal,
 	"analyze_route_points":           ForeignTextExternal, // echoes resolved place names
-	"get_routing_coverage":           ForeignTextExternal, // echoes resolved place names
+	"get_routing_coverage":           ForeignTextExternal, // its points can come from map data or external geocoding
 	"suggest_route_goal":             ForeignTextExternal,
-	// Its coverage part echoes the names of resolved route points;
-	// ForeignTextFor narrows calls without resolver refs.
+	// The points of its coverage part can come from map data or external
+	// geocoding; ForeignTextFor narrows calls without resolver refs.
 	"get_agent_service_status": ForeignTextExternal,
 	// Segments include public segments created by other users.
 	"query_segments": ForeignTextExternal,
@@ -174,9 +174,8 @@ func resolveEntityForeignText(args json.RawMessage) ForeignText {
 	}
 }
 
-// agentServiceStatusForeignText: the coverage part returns the decoded
-// resolver refs of the points, which carry names from map data or external
-// geocoding. Calls that check no coverage or pass no refs carry only status
+// agentServiceStatusForeignText: the resolver refs of the coverage part can
+// come from map data or external geocoding. Calls that check no coverage or pass no refs carry only status
 // values and admin/system-authored region labels.
 func agentServiceStatusForeignText(args json.RawMessage) ForeignText {
 	var in getAgentServiceStatusArgs

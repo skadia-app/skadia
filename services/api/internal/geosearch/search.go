@@ -87,6 +87,10 @@ type Result struct {
 	Source     Source   `json:"source"`
 	Area       *Area    `json:"area,omitempty"`
 
+	// Object describes the geometry behind the result and identifies local map
+	// objects for callers that create references; it is not part of the response.
+	Object MapObject `json:"-"`
+
 	// match is how the name matches the query; it ranks local results
 	// (rankLocalResults) and is not part of the response, like population
 	// (of a place, 0 when unknown) and osmID (of a place, or the lowest of
@@ -95,6 +99,23 @@ type Result struct {
 	population         int64
 	osmID              int64
 	referenceDistanceM *float64 // distance to the original reference while ranking by locality
+}
+
+// Geometry kinds of a map object. Only a point is a place of its own; the
+// coordinates of a line or an area are one point on it.
+const (
+	GeometryPoint   = "point"
+	GeometryLine    = "line"
+	GeometryPolygon = "polygon"
+)
+
+// MapObject identifies the map object behind a result. Nodes, ways and
+// relations are numbered independently, so OsmID alone does not identify one.
+// Empty fields are unknown.
+type MapObject struct {
+	Kind     string // "node", "way" or "relation"
+	OsmID    int64  // as stored: the import negates the relation ids of places
+	Geometry string // GeometryPoint, GeometryLine or GeometryPolygon
 }
 
 type SearchResult struct {

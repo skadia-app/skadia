@@ -46,20 +46,6 @@ func TestQueryCoverageRejectsInvalidLayerBeforeReader(t *testing.T) {
 	}
 }
 
-func TestParseCoverageQueryLayersDedupesAndCaps(t *testing.T) {
-	layers, err := parseCoverageQueryLayers("forest, traffic,forest")
-	if err != nil {
-		t.Fatalf("parseCoverageQueryLayers: %v", err)
-	}
-	if len(layers) != 2 || layers[0] != "forest" || layers[1] != "traffic" {
-		t.Fatalf("layers = %#v, want deduped ordered layers", layers)
-	}
-
-	if _, err := parseCoverageQueryLayers("forest,landuse,water,protected,urbanization,river_proximity,noise,traffic,populate"); err == nil {
-		t.Fatal("parseCoverageQueryLayers accepted too many layers")
-	}
-}
-
 // The point query answers with the cell value as stored, also one that the
 // layer does not know, with -1 for a layer it cannot read, and with 503
 // until the process has loaded the coverage directory.
