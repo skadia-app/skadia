@@ -7,14 +7,15 @@ import { beforeEach, expect, it, vi } from 'vitest'
 
 import type { Device, DeviceActivity } from '@/api/hardware'
 import { i18n } from '@/i18n/i18n'
+import type { ModalConfig } from '@/lib/modal'
 
-const mocks = vi.hoisted(() => ({ apiClient: vi.fn() }))
+const mocks = vi.hoisted(() => ({ apiClient: vi.fn(), openModal: vi.fn() }))
 
 vi.mock('@/api/client', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/client')>()),
   apiClient: mocks.apiClient,
 }))
-vi.mock('@/lib/modal', () => ({ useModal: () => ({ openModal: vi.fn() }) }))
+vi.mock('@/lib/modal', () => ({ useModal: () => ({ openModal: mocks.openModal }) }))
 vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
 
 import DeviceDetailPage from './DeviceDetailPage'
@@ -52,6 +53,8 @@ const listRequests = () =>
 function answer(path: string): unknown {
   const url = new URL(path, 'http://localhost')
   const [, , id, activities] = url.pathname.split('/')
+  if (url.pathname === '/hardware') return Object.keys(lists).map(device)
+  if (id === 'merge') return undefined
   if (!activities) return device(id)
   const after = url.searchParams.get('after')
   if (failing(after)) throw new Error('synthetic failure')
@@ -158,4 +161,24 @@ it('keeps the list when the next page fails and goes on from there', async () =>
   click('Try again')
   await waitFor(() => expect(rows()).toHaveLength(100))
   expect(listRequests().filter(path => !path.includes('after'))).toHaveLength(1)
+})
+
+it('reads the activities of the target again after a merge', async () => {
+  renderPage()
+  go('to b')
+  await waitFor(() => expect(rows()).toHaveLength(2))
+  go('to a')
+  await waitFor(() => expect(rows()).toHaveLength(50))
+
+  click('Merge')
+  await screen.findByRole('option', { name: 'Sensor b' })
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'b' } })
+  fireEvent.click(screen.getAllByRole('button', { name: 'Merge' })[1])
+  lists.b = recordings('Walk', 3)
+  const { buttons } = mocks.openModal.mock.calls[0][0] as ModalConfig
+  buttons.find(button => button.variant === 'destructive')!.onClick()
+  await screen.findByText('elsewhere')
+
+  go('to b')
+  await waitFor(() => expect(rows()).toHaveLength(3))
 })

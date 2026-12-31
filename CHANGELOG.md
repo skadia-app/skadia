@@ -443,6 +443,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - When you import an account archive, each completed part of a split activity gets its measurements back from the matching original recording. If the recording is missing or has changed, the import reports a warning.
 - The chat assistant reports which activities and dates its statistics cover, counts outings in each group and leaves missing averages unknown instead of reporting zero.
 - When a database migration stops an upgrade, the start log of the API also shows what the migration advises you to do. Before, it held only the short error message.
+- The page of a device or sensor keeps its activities when you go back to it from one of them. Before, it claimed that there were none. If they cannot be loaded, the page says so and lets you try again. After merging two devices, the remaining one shows the added activities at once.
 - The extended HRV values and the features of an activity answer `500` when the database fails. Before, they answered `404` as if the activity did not exist.
 - Readiness answers `500` when your source setting cannot be read. Before, it could show an outdated result.
 - The chat assistant can read the service history of gear and parts again. After the workshop was set up for an account, reading it failed with a permission error.

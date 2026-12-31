@@ -153,8 +153,11 @@ export default function DeviceDetailPage() {
 
   const mergeMutation = useMutation({
     mutationFn: (targetId: string) => mergeDevices(id!, targetId),
-    onSuccess: () => {
+    onSuccess: (_, targetId) => {
       queryClient.invalidateQueries({ queryKey: ['devices'] })
+      // The target has taken over this device's activities.
+      queryClient.invalidateQueries({ queryKey: ['device', targetId] })
+      queryClient.invalidateQueries({ queryKey: ['device-activities', targetId] })
       navigate(`/hardware/${device?.type ?? 'recorder'}`)
     },
   })
