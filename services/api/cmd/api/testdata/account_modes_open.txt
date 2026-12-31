@@ -4,24 +4,8 @@
 # reason, its limit and what proves it instead:
 #   except <key> | <reason> | <limit> | <proof instead>
 
-open route DELETE /api/v1/admin/email/templates/{key}
-open route DELETE /api/v1/admin/geodata/areas/{id}
-open route DELETE /api/v1/admin/geodata/cleanup
-open route DELETE /api/v1/admin/geodata/cleanup-intermediate
-open route DELETE /api/v1/admin/geodata/planned-changes/{id}
-open route DELETE /api/v1/admin/llm-config/{role}/model-evals
-open route DELETE /api/v1/admin/map-layers/{id}
 open route DELETE /api/v1/admin/routing/brouter-profiles/{name}
-open route DELETE /api/v1/admin/task-schedules/{id}
-open route DELETE /api/v1/admin/users/{id}
-open route DELETE /api/v1/admin/users/{id}/api-keys/{keyId}
 except route DELETE /api/v1/auth/link/{provider} | The server answers every request with 501, because it has no unlinking yet. | It reads and writes no data of Skadia; TestRequestRoutes checks its role. | The handler has one statement, and an unlinking that is built needs a step here.
-except route GET /api/v1/admin/llm-config/models | It lists the models of a language model server, and the server refuses addresses of its own machine. | It reads and writes no data of Skadia; TestRequestRoutes checks its role. | TestPostLLMModelsRejectsBlockedEndpointAndGetNeverReusesStoredKey and the provider tests of internal/agent/llmwire
-open route PATCH /api/v1/admin/geodata/areas/{id}
-open route PATCH /api/v1/admin/llm-config/{role}/eval-waiver
-open route PATCH /api/v1/admin/map-layers/{id}
-open route PATCH /api/v1/admin/system-layer-visibility/{key}
-open route PATCH /api/v1/admin/task-schedules/{id}
 open route POST /api/v1/admin/activities/recompute-all
 open route POST /api/v1/admin/backfill-activity-countries
 open route POST /api/v1/admin/backfill-activity-enrichments
@@ -36,23 +20,6 @@ open route POST /api/v1/admin/backfill-weather
 open route POST /api/v1/admin/best-efforts/recalc-all
 open route POST /api/v1/admin/dem/import
 open route POST /api/v1/admin/detect-max-hr
-open route POST /api/v1/admin/email/templates/{key}/preview
-open route POST /api/v1/admin/email/templates/{key}/test
-open route POST /api/v1/admin/geodata/areas
-open route POST /api/v1/admin/geodata/areas/{id}/planned-changes
-open route POST /api/v1/admin/geodata/areas/{id}/{action}
-open route POST /api/v1/admin/geodata/cleanup
-open route POST /api/v1/admin/geodata/cleanup-intermediate
-open route POST /api/v1/admin/geodata/offline/retry
-open route POST /api/v1/admin/geodata/offline/update
-open route POST /api/v1/admin/geodata/plan
-open route POST /api/v1/admin/geodata/requests/{id}/approve
-open route POST /api/v1/admin/geodata/requests/{id}/decline
-open route POST /api/v1/admin/llm-config/models
-open route POST /api/v1/admin/llm-config/test
-open route POST /api/v1/admin/llm-config/{role}/eval
-open route POST /api/v1/admin/map-layers
-open route POST /api/v1/admin/map-layers/sort
 open route POST /api/v1/admin/osm-import/retry-enrichment
 open route POST /api/v1/admin/phash-backfill
 open route POST /api/v1/admin/photos/recompute-embeddings
@@ -61,37 +28,15 @@ open route POST /api/v1/admin/photos/recompute-thumbnails
 open route POST /api/v1/admin/recompute-tss
 open route POST /api/v1/admin/rename-execute-bulk
 open route POST /api/v1/admin/routing/brouter-profiles
-open route POST /api/v1/admin/settings/reload
-open route POST /api/v1/admin/settings/test-email
 open route POST /api/v1/admin/storage/backfill-meta
 open route POST /api/v1/admin/storage/backfill-thumbnails
 open route POST /api/v1/admin/storage/reconcile
 open route POST /api/v1/admin/streams/dedup/apply
 open route POST /api/v1/admin/streams/dedup/dry-run
-open route POST /api/v1/admin/task-runs/{id}/cancel
-open route POST /api/v1/admin/task-schedules
-open route POST /api/v1/admin/task-schedules/preview
-open route POST /api/v1/admin/task-schedules/{id}/run-now
-open route POST /api/v1/admin/users
-open route POST /api/v1/admin/users/{id}/activate
-open route POST /api/v1/admin/users/{id}/deactivate
 open route POST /api/v1/admin/users/{id}/files/{type}/rename-execute
-open route POST /api/v1/admin/users/{id}/hotfolder
-open route POST /api/v1/admin/users/{id}/reset-password
-open route POST /api/v1/admin/users/{id}/restore
-open route POST /api/v1/admin/users/{id}/revoke-api-keys
-open route POST /api/v1/admin/users/{id}/revoke-sessions
-open route POST /api/v1/admin/users/{id}/set-admin
 except route POST /api/v1/auth/link/{provider} | The server answers every request with 501, because it has no linking yet. | It reads and writes no data of Skadia; TestRequestRoutes checks its role. | The handler has one statement, and a linking that is built needs a step here.
 open route POST /api/v1/custom-maps/{mapID}/markers
-open route PUT /api/v1/admin/email/templates/{key}
-open route PUT /api/v1/admin/geodata/defaults
-open route PUT /api/v1/admin/library-settings
-open route PUT /api/v1/admin/llm-config/max-auto-confirm-level
-open route PUT /api/v1/admin/llm-config/{role}
 open route PUT /api/v1/admin/routing/cache-budget
-open route PUT /api/v1/admin/task-settings
-open route PUT /api/v1/admin/users/{id}/library-dir
 open job activity_derived_refresh
 open job activity_re_enrich
 open job activity_recompute
@@ -139,12 +84,6 @@ open job value_transition
 open job weather_backfill
 open job workshop_takeover
 open task activities.recompute
-open task geodata.change_area
-open task geodata.offline_map
-open task geodata.rebuild_derived
-open task geodata.reconcile
-open task geodata.refresh
-open task geodata.segment_format
 open task maintenance.device_orphan_cleanup
 open task maintenance.gdpr_artifacts
 open task maintenance.idempotency_keys

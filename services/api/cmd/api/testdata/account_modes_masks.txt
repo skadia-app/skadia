@@ -27,6 +27,10 @@ background_jobs.lease_item time
 background_jobs.used_at time
 task_schedules.last_run_at time
 answer.checked_at time
+/api/v1/admin/llm-config/{role}/eval.completed_at time
+llm_system_config.completed_at time
+llm_system_config.waived_at time
+llm_backend_state.next_eval_at time
 answer.generated_at time
 answer.started_at time
 /api/v1/admin/geodata/defaults.recorded_at time
@@ -110,6 +114,10 @@ component_assignments.installed_at time
 /api/v1/gear/components/{id}/history.installed_at time
 # The settings that hold a time as their text; every other value is compared.
 server_settings.value time
+server_settings.recorded_at time
+task_workers.heartbeat_at time
+email_rate_limits.sent_at time
+/api/v1/admin/settings.changed set
 
 # Deadlines counted from the time of writing.
 refresh_tokens.expires_at later 168h
@@ -244,6 +252,7 @@ background_jobs.duration_ms number
 auth_audit_log.duration_ms number
 /api/v1/imports.duration_ms number
 /api/v1/ml/status.latency_ms number
+/api/v1/admin/llm-config/test.latency_ms any
 
 # An archive holds times and random ids, compressed.
 background_jobs.sha256 secret
@@ -289,3 +298,23 @@ heatmap_points.id number
 activities.file_hash secret
 user_files.file_hash secret
 user_files.size_bytes number
+
+# The changed settings in the order of a map.
+auth_audit_log.changed_keys secret
+
+# The map data.
+# A short job ends before its first measurement. Whether a job can measure at
+# all shows in the tests of the task runner and of the map import.
+background_jobs.db_size_peak_bytes any
+/api/v1/admin/geodata/plan.free_bytes number
+answer.decided_at time
+geo_area_requests.decided_at time
+geo_area_requests.first_run_notified_at time
+geo_areas.osm_extract time
+geo_areas.at time
+geo_areas.run_at time
+geo_areas.seconds number
+geo_offline_cells.built_at time
+geo_offline_cells.fingerprint secret
+geo_offline_state.latest_checked_at time
+task_schedules.area_created_at time
