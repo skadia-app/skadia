@@ -1,0 +1,70 @@
+{
+  "sources": [
+    {
+      "key": "digitize_the_planet",
+      "name": "Digitize the Planet",
+      "url": "https://digitizetheplanet.org/",
+      "api": "https://platform.digitizetheplanet.org/api/v2/",
+      "checked": "2026-12-31",
+      "terms": [
+        {
+          "page": "https://digitizetheplanet.org/nutzungsbedingungen/",
+          "texts": [
+            "vermittelt und kuratiert DtP in Anlehnung an §§ 1 Abs. 1, 4 Abs. 1 und § 10 DNG (= Datennutzungsgesetz) nach dem Grundsatz „konzeptionell und standardmäßig offen“ aufbereitete Daten unentgeltlich für jede kommerzielle und nichtkommerzielle Nutzung.",
+            "Zum Abruf von Daten über die Plattform ist keine Registrierung erforderlich.",
+            "Im Einzelnen gelten die jeweiligen Lizenzbestimmungen, wie sie über die Plattform bzw. API ausgegeben werden. Soweit keine abweichende Lizenz auf der Plattform bzw. im Payload ausgegeben wird, erfolgt die Freigabe der über die Plattform vermittelten Daten im Sinne der CC0-Bedingungen.",
+            "Stand: 30.06.2026"
+          ]
+        },
+        {
+          "page": "https://opendata.swiss/de/terms-of-use",
+          "texts": [
+            "Freie Nutzung Sie dürfen diesen Datensatz für nicht kommerzielle Zwecke nutzen. Sie dürfen diesen Datensatz für kommerzielle Zwecke nutzen. Eine Quellenangabe wird empfohlen (Autor, Titel und Link zum Datensatz).",
+            "Freie Nutzung. Quellenangabe ist Pflicht. Sie dürfen diesen Datensatz für nicht kommerzielle Zwecke nutzen. Sie dürfen diesen Datensatz für kommerzielle Zwecke nutzen. Eine Quellenangabe ist Pflicht (Autor, Titel und Link zum Datensatz)."
+          ]
+        }
+      ],
+      "licenses": [
+        { "name": "CC0 1.0", "uri": "https://creativecommons.org/publicdomain/zero/1.0/", "attribution": false },
+        { "name": "CC BY 4.0", "uri": "https://creativecommons.org/licenses/by/4.0/", "attribution": true },
+        { "name": "opendata.swiss 0", "uri": "https://opendata.swiss/de/terms-of-use", "attribution": true },
+        { "name": "opendata.swiss BY", "uri": "https://opendata.swiss/de/terms-of-use", "attribution": true }
+      ],
+      "publishers": [
+        { "id": "1", "name": "Digitize the Planet", "licenses": ["CC0 1.0"] },
+        {
+          "id": "2",
+          "name": "Bundesamt für Strassen ASTRA",
+          "licenses": ["opendata.swiss 0"],
+          "datasets": [
+            {
+              "title": "Sperrungen / Umleitungen Wanderwege und Wanderland",
+              "url": "https://opendata.swiss/de/dataset/sperrungen-umleitungen-wanderwege-und-wanderland",
+              "terms": "https://opendata.swiss/terms-of-use#terms_by"
+            },
+            {
+              "title": "Sperrungen / Umleitungen Veloland",
+              "url": "https://opendata.swiss/de/dataset/sperrungen-umleitungen-veloland",
+              "terms": "https://opendata.swiss/terms-of-use#terms_by",
+              "activity": "cycling"
+            },
+            {
+              "title": "Sperrungen / Umleitungen Mountainbikeland",
+              "url": "https://opendata.swiss/de/dataset/sperrungen-umleitungen-mountainbikeland",
+              "terms": "https://opendata.swiss/terms-of-use#terms_by",
+              "activity": "cycling"
+            }
+          ]
+        },
+        { "id": "3", "name": "General Solutions Steiner GmbH", "licenses": ["CC0 1.0"] },
+        { "id": "4", "name": "Deutscher Alpenverein", "licenses": ["CC BY 4.0"] },
+        { "id": "5", "name": "Nationalpark Harz", "licenses": ["CC BY 4.0"] },
+        {
+          "id": "6",
+          "name": "Nationalpark- und Forstverwaltung Sächsische Schweiz",
+          "licenses": ["CC BY 4.0"]
+        }
+      ]
+    }
+  ]
+}
