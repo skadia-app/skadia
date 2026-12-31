@@ -52,9 +52,11 @@ func TestReplacementSportDetailsRollbackWithFileIdentity(t *testing.T) {
 		return state
 	}
 	before := snapshot()
-	var heatmap int
-	if err := e.db.Pool.QueryRow(e.ctx, `SELECT count(*) FROM heatmap_lines WHERE activity_id=$1`, first.ActivityID).Scan(&heatmap); err != nil || heatmap == 0 {
-		t.Fatalf("normal outdoor fixture has no heatmap: %d %v", heatmap, err)
+	// The map draws the lines. The former point table stays empty.
+	var heatmap, points int
+	if err := e.db.Pool.QueryRow(e.ctx, `SELECT (SELECT count(*) FROM heatmap_lines WHERE activity_id=$1),
+		(SELECT count(*) FROM heatmap_points WHERE activity_id=$1)`, first.ActivityID).Scan(&heatmap, &points); err != nil || heatmap == 0 || points != 0 {
+		t.Fatalf("normal outdoor fixture: %d heatmap lines, %d points, %v; want lines only", heatmap, points, err)
 	}
 	fn := "synthetic_replacement_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	e.exec(`CREATE FUNCTION ` + fn + `() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN

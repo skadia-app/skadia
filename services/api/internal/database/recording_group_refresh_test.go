@@ -615,8 +615,7 @@ func TestDeleteActivity_PrimaryOfThreeMemberGroup(t *testing.T) {
 	}
 	// Simulate secondaries whose heatmap rows an earlier rebuild removed.
 	for _, id := range []string{actB, actC} {
-		if _, err := db.Pool.Exec(ctx, `WITH l AS (DELETE FROM heatmap_lines WHERE activity_id = $1)
-			DELETE FROM heatmap_points WHERE activity_id = $1`, id); err != nil {
+		if _, err := db.Pool.Exec(ctx, `DELETE FROM heatmap_lines WHERE activity_id = $1`, id); err != nil {
 			t.Fatalf("delete heatmap rows: %v", err)
 		}
 	}

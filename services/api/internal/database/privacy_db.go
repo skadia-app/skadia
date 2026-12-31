@@ -327,8 +327,8 @@ func (db *DB) RecomputeAllTrackPublic(ctx context.Context, userID string) error 
 	}
 
 	// Step 2: Rebuild heatmap_lines (including geom_3857 and teleport splits)
-	// and heatmap_points for all tracked activities of this user so privacy
-	// changes apply consistently to MVT tiles and point heatmaps.
+	// for all tracked activities of this user so privacy changes apply to the
+	// map tiles.
 	rows, err := db.Pool.Query(ctx, `
 		SELECT t.activity_id::text
 		FROM activity_tracks t

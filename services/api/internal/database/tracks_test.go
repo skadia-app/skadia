@@ -100,7 +100,8 @@ func TestRebuildActivityHeatmap_ExcludedAndConcurrentNoDuplicates(t *testing.T) 
 
 // The backfill adds missing rows, removes those of excluded activities and
 // leaves the rest alone, also a track that a privacy zone masks completely or
-// that has no line besides a jump of the GPS position.
+// that has no line besides a jump of the GPS position. It neither writes the
+// former point table nor treats an activity without points as out of date.
 func TestBackfillHeatmapAll(t *testing.T) {
 	ctx := t.Context()
 	pool := testdb.Open(t)
@@ -145,6 +146,10 @@ func TestBackfillHeatmapAll(t *testing.T) {
 	if n, err := db.BackfillHeatmapAll(ctx, userID); err != nil || n != 0 {
 		t.Errorf("second backfill = %d, %v; want nothing to do", n, err)
 	}
+	var points int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM heatmap_points WHERE user_id IN ($1, $2)`, userID, otherID).Scan(&points); err != nil || points != 0 {
+		t.Errorf("%d heatmap points, %v; want none", points, err)
+	}
 }
 
 func TestInsertWeatherReadings_MissingActivityNoOp(t *testing.T) {
@@ -166,56 +171,42 @@ func TestInsertWeatherReadings_MissingActivityNoOp(t *testing.T) {
 	}
 }
 
-// The spacing of the heatmap points is a setting of the account. If it cannot
-// be read, the stored points stay instead of getting the default spacing.
-func TestRebuildActivityHeatmap_UnreadableSettingsKeepPoints(t *testing.T) {
+// A rebuild that fails keeps the stored lines, and the backfill reports it.
+func TestRebuildActivityHeatmap_FailureKeepsLines(t *testing.T) {
 	ctx := t.Context()
 	pool := testdb.Open(t)
 	db := &DB{Pool: pool}
-	userID, actID := uuid.NewString(), uuid.NewString()
-	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID) })
-	for _, stmt := range []struct {
-		sql  string
-		args []any
-	}{
-		{`INSERT INTO users (id, username, email, registration_source, heatmap_sample_interval_m)
-		  VALUES ($1::uuid, 'hm-' || $1::text, $1::text || '@example.test', 'test', 100)`, []any{userID}},
-		{`INSERT INTO activities (id, user_id, sport_type, started_at, has_gps) VALUES ($1, $2, 'running', NOW(), true)`, []any{actID, userID}},
-		{`INSERT INTO activity_tracks (activity_id, track_full, track_simplified, bbox, point_count)
-		  SELECT $1, l, l, ST_Envelope(l), 2 FROM (SELECT ST_GeomFromText('LINESTRING(11 47, 11.01 47.01)', 4326) AS l) line`, []any{actID}},
-	} {
-		if _, err := pool.Exec(ctx, stmt.sql, stmt.args...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	points := func() (n int) {
-		t.Helper()
-		if err := pool.QueryRow(ctx, `SELECT count(*) FROM heatmap_points WHERE activity_id = $1`, actID).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
+	userID := insertGroupRefreshTestUser(t, db)
+	actID := insertGroupRefreshTestActivity(t, db, userID, insertGroupRefreshTestGear(t, db, userID), time.Now(), 1000, 300)
 	if err := db.RebuildActivityHeatmapAtomic(ctx, userID, actID); err != nil {
 		t.Fatal(err)
 	}
-	before := points()
-	if before < 10 || before > 30 {
-		t.Fatalf("%d points, want one about every 100 m", before)
+	before := heatmapLineCount(t, db, actID)
+	if before == 0 {
+		t.Fatal("the activity has no lines")
 	}
-	failing := &DB{Pool: testdb.OpenFailing(t, "heatmap_sample_interval_m")}
+	failing := &DB{Pool: testdb.OpenFailing(t, "INSERT INTO heatmap_lines")}
 	if err := failing.RebuildActivityHeatmapAtomic(ctx, userID, actID); !errors.Is(err, context.Canceled) {
-		t.Errorf("error = %v, want that of the failed read", err)
+		t.Errorf("error = %v, want that of the failed insert", err)
 	}
-	if got := points(); got != before {
-		t.Errorf("%d points, want the %d stored ones", got, before)
+	if got := heatmapLineCount(t, db, actID); got != before {
+		t.Errorf("%d lines, want the %d stored ones", got, before)
 	}
 	if _, err := pool.Exec(ctx, `DELETE FROM heatmap_lines WHERE activity_id = $1`, actID); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := failing.BackfillHeatmapAll(ctx, userID); n != 0 || !errors.Is(err, context.Canceled) {
-		t.Errorf("backfill = %d, %v; want the error of the failed read", n, err)
+		t.Errorf("backfill = %d, %v; want the error of the failed insert", n, err)
 	}
-	if s, err := failing.GetHeatmapSettings(ctx, userID); !errors.Is(err, context.Canceled) {
+}
+
+// Settings that cannot be read are an error. Only an unknown user gets the
+// defaults.
+func TestGetHeatmapSettings_UnreadableIsNoDefault(t *testing.T) {
+	ctx := t.Context()
+	db := &DB{Pool: testdb.Open(t)}
+	failing := &DB{Pool: testdb.OpenFailing(t, "teleport_threshold_m")}
+	if s, err := failing.GetHeatmapSettings(ctx, uuid.NewString()); !errors.Is(err, context.Canceled) {
 		t.Errorf("settings = %+v, %v; want the error", s, err)
 	}
 	if s, err := db.GetHeatmapSettings(ctx, uuid.NewString()); err != nil || s.SamplingIntervalM != 20 || s.TeleportThresholdM != 2000 || !s.TeleportFilterMap || !s.TeleportFilterActivity {

@@ -95,7 +95,7 @@ var activityStores = map[string]struct {
 	"fusion_candidates":                    {derivedFromGeometry, "time overlap and field richness of two recordings"},
 	"fusion_pair_checks":                   {derivedFromGeometry, "pairs compared for fusion_candidates, keyed by a fingerprint of their inputs"},
 	"heatmap_lines":                        {derivedFromGeometry, "heatmap of the route geometry"},
-	"heatmap_points":                       {derivedFromGeometry, "heatmap of the route geometry"},
+	"heatmap_points":                       {notDerived, "no longer written or read; kept for older versions"},
 	"import_log":                           {notDerived, "import bookkeeping"},
 	"recording_group_members":              {valueCheckInput, "recording-group siblings"},
 	"recording_groups":                     {valueCheckInput, "recording groups (the primary activity)"},

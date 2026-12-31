@@ -1,7 +1,6 @@
 -- What the server derived from the recordings is gone, two of them hold their
 -- first seconds twice, and all name an application that the server knows.
 DELETE FROM heatmap_lines;
-DELETE FROM heatmap_points;
 DELETE FROM activity_weather;
 DELETE FROM activity_enrichments;
 DELETE FROM best_efforts;

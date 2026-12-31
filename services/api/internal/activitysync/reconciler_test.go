@@ -155,10 +155,10 @@ func TestReconcileAfterChange_HeatmapVirtualAndSportSideEffects(t *testing.T) {
 		t.Fatalf("insert activity: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO heatmap_points (user_id, activity_id, sport_type, activity_date, geom)
-		VALUES ($1, $2, 'running', CURRENT_DATE, ST_SetSRID(ST_MakePoint(11.0, 47.0), 4326))
+		INSERT INTO heatmap_lines (user_id, activity_id, sport_type, activity_date, geom)
+		VALUES ($1, $2, 'running', CURRENT_DATE, ST_SetSRID(ST_MakeLine(ST_MakePoint(11.0, 47.0), ST_MakePoint(11.01, 47.01)), 4326))
 	`, userID, actID); err != nil {
-		t.Fatalf("insert heatmap point: %v", err)
+		t.Fatalf("insert heatmap line: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO best_efforts (user_id, activity_id, sport_group, category, elapsed_time_s, achieved_at)
@@ -219,11 +219,11 @@ func TestReconcileAfterChange_HeatmapVirtualAndSportSideEffects(t *testing.T) {
 		t.Fatalf("reconcile virtual: %v", err)
 	}
 	var hmCount int
-	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM heatmap_points WHERE activity_id = $1`, actID).Scan(&hmCount); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM heatmap_lines WHERE activity_id = $1`, actID).Scan(&hmCount); err != nil {
 		t.Fatalf("count heatmap: %v", err)
 	}
 	if hmCount != 0 {
-		t.Fatalf("heatmap points = %d after is_virtual=true reconcile, want 0", hmCount)
+		t.Fatalf("heatmap lines = %d after is_virtual=true reconcile, want 0", hmCount)
 	}
 	if refreshedCount != 1 {
 		t.Fatalf("RefreshFilePath count = %d, want 1", refreshedCount)
@@ -863,18 +863,15 @@ func TestReconcileAfterChange_ConcurrentSportVsVirtualHeatmapSerialization(t *te
 
 	assertZeroHeatmapAndClearedCache := func(t *testing.T) {
 		t.Helper()
-		var lines, points, cacheRows int
+		var lines, cacheRows int
 		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM heatmap_lines WHERE activity_id = $1`, actID).Scan(&lines); err != nil {
 			t.Fatalf("count heatmap_lines: %v", err)
-		}
-		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM heatmap_points WHERE activity_id = $1`, actID).Scan(&points); err != nil {
-			t.Fatalf("count heatmap_points: %v", err)
 		}
 		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM terra_incognita_cache WHERE user_id = $1`, userID).Scan(&cacheRows); err != nil {
 			t.Fatalf("count terra_incognita_cache: %v", err)
 		}
-		if lines != 0 || points != 0 {
-			t.Fatalf("ineligible activity heatmap rows = (lines=%d, points=%d), want (0, 0)", lines, points)
+		if lines != 0 {
+			t.Fatalf("ineligible activity has %d heatmap lines, want 0", lines)
 		}
 		if cacheRows != 0 {
 			t.Fatalf("terra_incognita_cache rows = %d after heatmap rebuild commit, want 0", cacheRows)
@@ -944,9 +941,6 @@ func TestReconcileAfterChange_ConcurrentSportVsVirtualHeatmapSerialization(t *te
 		if _, err := txVirt.Exec(ctx, `DELETE FROM heatmap_lines WHERE activity_id = $1`, actID); err != nil {
 			t.Fatalf("txVirt delete lines: %v", err)
 		}
-		if _, err := txVirt.Exec(ctx, `DELETE FROM heatmap_points WHERE activity_id = $1`, actID); err != nil {
-			t.Fatalf("txVirt delete points: %v", err)
-		}
 
 		// Session 1 (older sport edit with stale snapshot) attempts to reconcile heatmap.
 		sportDone := make(chan error, 1)
@@ -1004,21 +998,12 @@ func TestReconcileAfterChange_ConcurrentSportVsVirtualHeatmapSerialization(t *te
 		if _, err := txSport.Exec(ctx, `DELETE FROM heatmap_lines WHERE activity_id = $1`, actID); err != nil {
 			t.Fatalf("txSport delete lines: %v", err)
 		}
-		if _, err := txSport.Exec(ctx, `DELETE FROM heatmap_points WHERE activity_id = $1`, actID); err != nil {
-			t.Fatalf("txSport delete points: %v", err)
-		}
 		if _, err := txSport.Exec(ctx, `
 			INSERT INTO heatmap_lines (user_id, activity_id, sport_type, geom, geom_3857, activity_date)
 			SELECT $1, $2, 'cycling', t.track_full, ST_Transform(t.track_full, 3857), '2024-06-15'::date
 			FROM activity_tracks t WHERE t.activity_id = $2
 		`, userID, actID); err != nil {
 			t.Fatalf("txSport insert cycling line: %v", err)
-		}
-		if _, err := txSport.Exec(ctx, `
-			INSERT INTO heatmap_points (user_id, activity_id, sport_type, activity_date, geom)
-			VALUES ($1, $2, 'cycling', '2024-06-15'::date, ST_SetSRID(ST_MakePoint(11.0, 47.0), 4326))
-		`, userID, actID); err != nil {
-			t.Fatalf("txSport insert cycling point: %v", err)
 		}
 		if err := txSport.Commit(ctx); err != nil {
 			t.Fatalf("commit txSport: %v", err)

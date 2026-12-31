@@ -269,6 +269,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Removed
 
+- Skadia no longer stores single heatmap points next to the lines. No map showed them. The tile source `heatmap_points` is gone; the heatmap looks the same as before.
 - The chat assistant no longer offers a search for lakes, rivers, water and forests as route targets. It never found any. Give coordinates or a named place instead.
 - The route suggestion dialog no longer shows the switch “Prefer Terra Incognita”. It had no effect on the suggestions. `POST /api/v1/routes/suggest` ignores `prefer_unknown`; a request that still sends it gets the same suggestions as before.
 - The environment variable `SKADIA_WRITE_COVERAGE_TO_DB` no longer has an effect. Map imports do not write landscape values such as forest share, noise or traffic into `osm_ways` any more; routing tiles take them from the coverage files as before. The seven columns stay in the table for now and are no longer read.
@@ -823,7 +824,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - If your activities cannot be read for a moment, the training load curve stays as it is, and a recalculation after a change or an import is tried again. Before, it was skipped without another attempt.
 - The training load of an activity is no longer calculated with default thresholds when your training zones, health data or profile cannot be read for a moment. The calculation is repeated automatically, and until then the load that was already there keeps counting. After an import or a reprocess, whose values are new, the activity counts again once the calculation succeeds. When the server is shut down during a recalculation of all activities, the remaining ones follow after the start.
 - After you change your training zones, open pages show the recalculated training load without reloading, and the readiness follows it. Before, the readiness could still use the previous load.
-- When your stored settings for the heatmap and for GPS jumps cannot be loaded, the settings page says so and lets you try again. Before, it showed default values, and saving one change replaced the other settings with them. Heatmap points are no longer stored with the default spacing in this case.
+- When your stored settings for the heatmap and for GPS jumps cannot be loaded, the settings page says so and lets you try again. Before, it showed default values, and saving one change replaced the other settings with them.
 - The summit layer of the map no longer shows old colors for up to a day after an activity was excluded from statistics, deleted or grouped.
 - The import of map data for a region gives its database lock back even when the statement that releases it fails. Before, a later import of the same region could report a running import until the database connection that held the lock was closed. The same applies to the update of system tags and rules at the start and to the one-off reimport of developer fields.
 - The update of system tags and rules at the start stops with an error when it cannot read the list of accounts to the end. Before, it could end early and report that it was done.

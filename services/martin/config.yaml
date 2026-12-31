@@ -1,5 +1,5 @@
 # Disable the main tile cache so per-user Postgres function sources
-# (heatmap_lines, heatmap_points, summits) can never serve one user's tiles
+# (heatmap_lines, summits) can never serve one user's tiles
 # to another.
 cache:
   size_mb: 0
@@ -16,9 +16,6 @@ postgres:
     heatmap_lines:
       schema: public
       function: heatmap_lines_mvt
-    heatmap_points:
-      schema: public
-      function: heatmap_points_mvt
     waters:
       schema: public
       function: waters_mvt

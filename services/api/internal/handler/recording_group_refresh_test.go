@@ -273,8 +273,7 @@ func insertGroupRefreshCandidate(t *testing.T, pool *pgxpool.Pool, userID, a, b 
 // removeHeatmapRows simulates a secondary whose rows an earlier rebuild removed.
 func removeHeatmapRows(t *testing.T, db *database.DB, activityID string) {
 	t.Helper()
-	if _, err := db.Pool.Exec(context.Background(), `WITH l AS (DELETE FROM heatmap_lines WHERE activity_id = $1)
-		DELETE FROM heatmap_points WHERE activity_id = $1`, activityID); err != nil {
+	if _, err := db.Pool.Exec(context.Background(), `DELETE FROM heatmap_lines WHERE activity_id = $1`, activityID); err != nil {
 		t.Fatalf("delete heatmap rows: %v", err)
 	}
 }

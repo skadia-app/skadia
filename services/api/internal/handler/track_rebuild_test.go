@@ -19,7 +19,6 @@ func (e *rvtEnv) trStale(id string) {
 		VALUES ($1, $2, $2::timestamptz + interval '5 minutes', 300, 100, 0, 200, 'high', true)`, id, rvtStart)
 	e.exec(`UPDATE activities SET lift_count = 1, visited_country_codes = '{ZZ}', start_city = 'Synthetic City', start_country_code = 'ZZ' WHERE id = $1`, id)
 	e.exec(`DELETE FROM heatmap_lines WHERE activity_id = $1`, id)
-	e.exec(`DELETE FROM heatmap_points WHERE activity_id = $1`, id)
 }
 
 // trLeft counts what is left of trStale.

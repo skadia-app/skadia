@@ -460,7 +460,7 @@ func TestHighRateTrackFlagAndPrivacyRebuildAndRecomputeAll(t *testing.T) {
 	}
 
 	// 3. Large privacy zone covering the entire track -> RecomputeAllTrackPublic stores
-	// LINESTRING EMPTY and removes heatmap_lines (incl. geom_3857) & heatmap_points.
+	// LINESTRING EMPTY and removes heatmap_lines (incl. geom_3857).
 	if err := db.RebuildActivityHeatmapAtomic(ctx, userID, actHighRate); err != nil {
 		t.Fatalf("RebuildActivityHeatmapAtomic initial: %v", err)
 	}
@@ -474,12 +474,11 @@ func TestHighRateTrackFlagAndPrivacyRebuildAndRecomputeAll(t *testing.T) {
 		t.Fatalf("RecomputeAllTrackPublic: %v", err)
 	}
 	var isEmpty bool
-	var hmLines, hmPoints int
+	var hmLines int
 	_ = pool.QueryRow(ctx, `SELECT ST_IsEmpty(track_public) FROM activity_tracks WHERE activity_id = $1`, actHighRate).Scan(&isEmpty)
 	_ = pool.QueryRow(ctx, `SELECT count(*) FROM heatmap_lines WHERE activity_id = $1`, actHighRate).Scan(&hmLines)
-	_ = pool.QueryRow(ctx, `SELECT count(*) FROM heatmap_points WHERE activity_id = $1`, actHighRate).Scan(&hmPoints)
-	if !isEmpty || hmLines != 0 || hmPoints != 0 {
-		t.Fatalf("fully masked track: isEmpty=%v hmLines=%d hmPoints=%d, want true, 0, 0", isEmpty, hmLines, hmPoints)
+	if !isEmpty || hmLines != 0 {
+		t.Fatalf("fully masked track: isEmpty=%v hmLines=%d, want true, 0", isEmpty, hmLines)
 	}
 }
 

@@ -444,11 +444,10 @@ func CleanupUserJobs(t testing.TB, pool *pgxpool.Pool, userID string) {
 // that is either fully inside a zone or entirely outside all zones.
 func AssertTrackMasked(t testing.TB, pool *pgxpool.Pool, id string, masked bool) {
 	t.Helper()
-	var empty, lines, points bool
+	var empty, lines bool
 	if err := pool.QueryRow(t.Context(), `SELECT COALESCE(ST_IsEmpty(track_public),false),
-  EXISTS(SELECT FROM heatmap_lines WHERE activity_id=$1),
-  EXISTS(SELECT FROM heatmap_points WHERE activity_id=$1)
-  FROM activity_tracks WHERE activity_id=$1`, id).Scan(&empty, &lines, &points); err != nil || empty != masked || lines == masked || points == masked {
-		t.Fatalf("want masked %t: empty %t, lines %t, points %t, error %v", masked, empty, lines, points, err)
+  EXISTS(SELECT FROM heatmap_lines WHERE activity_id=$1)
+  FROM activity_tracks WHERE activity_id=$1`, id).Scan(&empty, &lines); err != nil || empty != masked || lines == masked {
+		t.Fatalf("want masked %t: empty %t, lines %t, error %v", masked, empty, lines, err)
 	}
 }
