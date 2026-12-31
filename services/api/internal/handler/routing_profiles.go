@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
@@ -51,19 +50,14 @@ type profileListItem struct {
 
 func profileListItemFromDBProfile(dp database.RoutingProfile, userID string) profileListItem {
 	id := dp.ID
-	editable := dp.Source == routing.SourceUser && dp.UserID != nil && *dp.UserID == userID
 	var configMsg *json.RawMessage
 	if len(dp.Config) > 0 {
 		msg := json.RawMessage(dp.Config)
 		configMsg = &msg
 	}
-	preds := dp.Predicates
-	if len(preds) == 0 {
-		var err error
-		preds, err = sport.PredicatesFromSportTypes(dp.SportTypes)
-		if err != nil {
-			preds = []sport.Predicate{}
-		}
+	preds, err := dp.SportPredicates()
+	if err != nil {
+		preds = []sport.Predicate{}
 	}
 	sportTypes := sport.SportTypesFromPredicates(preds)
 	return profileListItem{
@@ -76,7 +70,7 @@ func profileListItemFromDBProfile(dp database.RoutingProfile, userID string) pro
 		ModifierFilters: dp.ModifierFilters,
 		Source:          dp.Source,
 		Config:          configMsg,
-		Editable:        editable,
+		Editable:        dp.EditableBy(userID),
 	}
 }
 
@@ -98,27 +92,6 @@ func profileListItemFromBRouterProfile(name string, preds []sport.Predicate) pro
 	}
 }
 
-func normalizeProfileStorageFields(predicates *[]sport.Predicate, modifierFilters *sport.ModifierFilters, sportTypes []string) ([]sport.Predicate, sport.ModifierFilters, []string, error) {
-	var preds []sport.Predicate
-	var err error
-	if predicates != nil {
-		preds, err = sport.NormalizePredicates(*predicates)
-	} else {
-		preds, err = sport.PredicatesFromSportTypes(sportTypes)
-	}
-	if err != nil {
-		return nil, sport.ModifierFilters{}, nil, err
-	}
-	if err := sport.ValidatePredicates(preds, false); err != nil {
-		return nil, sport.ModifierFilters{}, nil, err
-	}
-	filters := sport.ModifierFilters{}
-	if modifierFilters != nil {
-		filters = *modifierFilters
-	}
-	return preds, filters, sport.SportTypesFromPredicates(preds), nil
-}
-
 func validateLegacySportTypesForProfile(sportTypes []string) ([]sport.Predicate, error) {
 	preds, err := sport.PredicatesFromSportTypes(sportTypes)
 	if err != nil {
@@ -128,35 +101,6 @@ func validateLegacySportTypesForProfile(sportTypes []string) ([]sport.Predicate,
 		return nil, err
 	}
 	return preds, nil
-}
-
-func brouterProfilePredicates(name string) []sport.Predicate {
-	switch name {
-	case "trekking":
-		return routing.DefaultPredicates("trekking")
-	case "fastbike":
-		return routing.DefaultPredicates("road")
-	case "mtb":
-		return routing.DefaultPredicates("mtb")
-	case "gravel":
-		return routing.DefaultPredicates("gravel")
-	case "hiking-mountain":
-		return []sport.Predicate{{Sport: "hiking"}, {Sport: "mountaineering"}}
-	default:
-		return []sport.Predicate{}
-	}
-}
-
-func isVisibleBRouterProfile(name string) bool {
-	if _, ok := legacyBRouterProfileAliases[name]; ok {
-		return false
-	}
-	switch name {
-	case "all", "softaccess":
-		return false
-	default:
-		return isSafeBRouterProfileName(name)
-	}
 }
 
 // HandleListProfiles returns the combined list of system, user/filesystem, and BRouter profiles.
@@ -190,15 +134,11 @@ func (h *Handler) HandleListProfiles(w http.ResponseWriter, r *http.Request) {
 		profiles = append(profiles, cached...)
 	} else {
 		brouterCacheMu.Unlock()
-		brouterDir := h.Config.BRouterProfilesDir
-		matches, _ := filepath.Glob(filepath.Join(brouterDir, "*.brf"))
+		// Without a readable directory no profile is installed.
+		installed, _ := routing.InstalledBRouterProfiles(h.Config.BRouterProfilesDir)
 		var items []profileListItem
-		for _, path := range matches {
-			base := strings.TrimSuffix(filepath.Base(path), ".brf")
-			if !isVisibleBRouterProfile(base) {
-				continue
-			}
-			items = append(items, profileListItemFromBRouterProfile(base, brouterProfilePredicates(base)))
+		for _, name := range installed {
+			items = append(items, profileListItemFromBRouterProfile(name, routing.BRouterProfilePredicates(name)))
 		}
 		brouterCacheMu.Lock()
 		brouterCacheItems = items
@@ -252,30 +192,21 @@ func (h *Handler) HandleCreateProfile(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "unknown base_profile", r.URL.Path)
 		return
 	}
-	preds, modifierFilters, canonicalSportTypes, err := normalizeProfileStorageFields(req.Predicates, req.ModifierFilters, req.SportTypes)
+	cfg, err := routing.CheckedProfile(req.Config, req.Predicates, req.ModifierFilters, req.SportTypes)
 	if err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 		return
 	}
-	req.Config.Predicates = preds
-	req.Config.ModifierFilters = modifierFilters
-	req.Config.SportTypes = canonicalSportTypes
 
-	if err := routing.ValidateFullProfile(req.Config, canonicalSportTypes); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-		return
-	}
-
-	configJSON, err := json.Marshal(req.Config)
+	configJSON, err := json.Marshal(cfg)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to serialize config", r.URL.Path)
 		return
 	}
 
-	profile, err := h.DB.CreateRoutingProfile(r.Context(), userID, req.Name, req.BaseProfile, preds, modifierFilters, configJSON)
+	profile, err := h.DB.CreateRoutingProfile(r.Context(), userID, req.Name, req.BaseProfile, cfg.Predicates, cfg.ModifierFilters, configJSON)
 	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		if errors.Is(err, database.ErrRoutingProfileNameTaken) {
 			httputil.WriteError(w, http.StatusConflict, "Conflict", "profile name already exists", r.URL.Path)
 			return
 		}
@@ -333,30 +264,21 @@ func (h *Handler) HandleUpdateProfile(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "name is required", r.URL.Path)
 		return
 	}
-	preds, modifierFilters, canonicalSportTypes, err := normalizeProfileStorageFields(req.Predicates, req.ModifierFilters, req.SportTypes)
+	cfg, err := routing.CheckedProfile(req.Config, req.Predicates, req.ModifierFilters, req.SportTypes)
 	if err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 		return
 	}
-	req.Config.Predicates = preds
-	req.Config.ModifierFilters = modifierFilters
-	req.Config.SportTypes = canonicalSportTypes
 
-	if err := routing.ValidateFullProfile(req.Config, canonicalSportTypes); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-		return
-	}
-
-	configJSON, err := json.Marshal(req.Config)
+	configJSON, err := json.Marshal(cfg)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to serialize config", r.URL.Path)
 		return
 	}
 
-	updated, err := h.DB.UpdateRoutingProfile(r.Context(), id, req.Name, preds, modifierFilters, configJSON)
+	updated, err := h.DB.UpdateRoutingProfile(r.Context(), id, req.Name, cfg.Predicates, cfg.ModifierFilters, configJSON)
 	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		if errors.Is(err, database.ErrRoutingProfileNameTaken) {
 			httputil.WriteError(w, http.StatusConflict, "Conflict", "profile name already exists", r.URL.Path)
 			return
 		}
@@ -498,29 +420,21 @@ func (h *Handler) HandleImportProfiles(w http.ResponseWriter, r *http.Request) {
 			defaultPredicates := routing.DefaultPredicates(cfg.Profile)
 			inputPredicates = &defaultPredicates
 		}
-		preds, modifierFilters, canonicalSportTypes, err := normalizeProfileStorageFields(inputPredicates, &cfg.ModifierFilters, sportTypes)
+		checked, err := routing.CheckedProfile(cfg, inputPredicates, &cfg.ModifierFilters, sportTypes)
 		if err != nil {
 			results = append(results, importResult{Name: cfg.Name, Success: false, Error: err.Error()})
 			continue
 		}
-		cfg.Predicates = preds
-		cfg.ModifierFilters = modifierFilters
-		cfg.SportTypes = canonicalSportTypes
-		if err := routing.ValidateFullProfile(cfg, canonicalSportTypes); err != nil {
-			results = append(results, importResult{Name: cfg.Name, Success: false, Error: err.Error()})
-			continue
-		}
 
-		configJSON, err := json.Marshal(cfg)
+		configJSON, err := json.Marshal(checked)
 		if err != nil {
 			results = append(results, importResult{Name: cfg.Name, Success: false, Error: "failed to serialize config"})
 			continue
 		}
 
-		_, err = h.DB.CreateRoutingProfile(r.Context(), userID, cfg.Name, cfg.Profile, preds, modifierFilters, configJSON)
+		_, err = h.DB.CreateRoutingProfile(r.Context(), userID, cfg.Name, cfg.Profile, checked.Predicates, checked.ModifierFilters, configJSON)
 		if err != nil {
-			var pgErr *pgconn.PgError
-			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			if errors.Is(err, database.ErrRoutingProfileNameTaken) {
 				results = append(results, importResult{Name: cfg.Name, Success: false, Error: "profile name already exists"})
 				continue
 			}
@@ -570,18 +484,13 @@ func (h *Handler) HandleExportProfile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Merge with base defaults so export is always complete
-	if exportConfig.Profile != "" {
-		if base, err := routing.BuiltinProfile(exportConfig.Profile); err == nil {
-			exportConfig = routing.MergeProfile(base, exportConfig)
-		}
+	if complete, err := routing.CompleteProfile(exportConfig); err == nil {
+		exportConfig = complete
 	}
 
 	// Set metadata from DB record
 	exportConfig.Name = profile.Name
-	exportPredicates := profile.Predicates
-	if len(exportPredicates) == 0 {
-		exportPredicates, _ = sport.PredicatesFromSportTypes(profile.SportTypes)
-	}
+	exportPredicates, _ := profile.SportPredicates()
 	exportConfig.Predicates = exportPredicates
 	exportConfig.ModifierFilters = profile.ModifierFilters
 	exportConfig.SportTypes = sport.SportTypesFromPredicates(exportPredicates)
@@ -643,7 +552,7 @@ func (h *Handler) HandleUploadBrouterProfile(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	profileName := strings.TrimSuffix(base, filepath.Ext(base))
-	if !isSafeBRouterProfileName(profileName) {
+	if !routing.IsSafeBRouterProfileName(profileName) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid profile name", r.URL.Path)
 		return
 	}

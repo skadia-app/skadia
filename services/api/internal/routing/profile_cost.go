@@ -25,8 +25,12 @@ type preparedSurfaceCosts struct {
 }
 
 func buildEdgeCostClosure(p ProfileConfig) func(tags1, tags2 uint64) EdgeCostFactors {
+	return newPreparedEdgeCosts(p).edgeCost
+}
+
+func newPreparedEdgeCosts(p ProfileConfig) *preparedEdgeCosts {
 	directional := p.Profile == "hiking" || p.Profile == "mtb"
-	costs := &preparedEdgeCosts{
+	return &preparedEdgeCosts{
 		bike:              isBikeProfile(p.Profile),
 		road:              p.Profile == "road",
 		directional:       directional,
@@ -48,7 +52,6 @@ func buildEdgeCostClosure(p ProfileConfig) func(tags1, tags2 uint64) EdgeCostFac
 		sac:               prepareSacPenalties(derefInt(p.MaxSacScale), derefInt(p.SacPreferred)),
 		surfaces:          prepareSurfaceCosts(p.Profile, derefBool(p.WetWeather), directional),
 	}
-	return costs.edgeCost
 }
 
 func prepareHighwayCosts(p ProfileConfig) (costs [32]float32) {

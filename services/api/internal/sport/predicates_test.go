@@ -3,6 +3,7 @@ package sport
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -182,5 +183,26 @@ func TestPredicatesFromFilterTokens(t *testing.T) {
 	}
 	if !reflect.DeepEqual(preds, expected) {
 		t.Fatalf("PredicatesFromFilterTokens() = %#v, want %#v", preds, expected)
+	}
+}
+
+func TestModifiersNobodyNamedStayOpen(t *testing.T) {
+	electric := ModifierFilters{IsElectric: new(true)}
+	if open, ok := CompareModifiers(electric, ModifierFilters{IsIndoor: new(false)}); !ok || !slices.Equal(open, []string{"is_electric"}) {
+		t.Errorf("unnamed = %v, %v; want is_electric open", open, ok)
+	}
+	if open, ok := CompareModifiers(electric, ModifierFilters{IsElectric: new(false)}); ok || len(open) != 0 {
+		t.Errorf("contradiction = %v, %v", open, ok)
+	}
+	if open, ok := CompareModifiers(electric, electric); !ok || len(open) != 0 {
+		t.Errorf("match = %v, %v", open, ok)
+	}
+
+	joined, conflicts := JoinModifiers(ModifierFilters{IsCommute: new(true)}, ModifierPatch{IsElectric: new(true)})
+	if len(conflicts) != 0 || joined.IsElectric == nil || !*joined.IsElectric || joined.IsCommute == nil || joined.IsIndoor != nil {
+		t.Errorf("joined = %+v, %v", joined, conflicts)
+	}
+	if _, conflicts := JoinModifiers(ModifierFilters{IsElectric: new(false)}, ModifierPatch{IsElectric: new(true)}); !slices.Equal(conflicts, []string{"is_electric"}) {
+		t.Errorf("conflicts = %v", conflicts)
 	}
 }

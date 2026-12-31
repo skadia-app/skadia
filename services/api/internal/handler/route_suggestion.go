@@ -48,15 +48,10 @@ func routingProfileMatchesSuggestionRequest(profile database.RoutingProfile, req
 }
 
 func routingProfileMatchesSuggestionRequestWithFilters(profile database.RoutingProfile, req RouteSuggestionRequest, filters sport.ModifierFilters) bool {
-	preds := profile.Predicates
-	if len(preds) == 0 {
-		var err error
-		preds, err = sport.PredicatesFromSportTypes(profile.SportTypes)
-		if err != nil {
-			return false
-		}
+	preds, err := profile.SportPredicates()
+	if err != nil {
+		return false
 	}
-
 	if !predicatesMatchSuggestionRequest(preds, req) {
 		return false
 	}
@@ -418,9 +413,7 @@ func (h *Handler) suggestionProfile(ctx context.Context, userID string, req Rout
 	if !req.ProfileSportOverride && !routingProfileMatchesSuggestionRequest(*custom, req) {
 		return routing.ProfileConfig{}, badRouteSuggestionRequest("profile does not match requested sport tuple")
 	}
-	var profileCfg routing.ProfileConfig
-	_ = json.Unmarshal(custom.Config, &profileCfg)
-	profileCfg.Profile = custom.BaseProfile
+	profileCfg, _ := routing.StoredProfile(custom.BaseProfile, custom.Config)
 	return profileCfg, nil
 }
 

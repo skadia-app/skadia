@@ -262,3 +262,37 @@ func validatePredicateSubType(sportType, subType string) error {
 func boolFilterMatches(filter *bool, state bool) bool {
 	return filter == nil || *filter == state
 }
+
+// JoinModifiers adds the modifiers a sport name settles to those somebody
+// named. conflicts lists the modifiers on which the two disagree.
+func JoinModifiers(named ModifierFilters, settled ModifierPatch) (joined ModifierFilters, conflicts []string) {
+	joined = named
+	for _, key := range SportModifierKeysWithCapability("modifier_filter") {
+		value, given := modifierPatchValue(settled, key), modifierFilterValue(named, key)
+		switch {
+		case value == nil:
+		case given == nil:
+			SetModifierFilter(&joined, key, value)
+		case *given != *value:
+			conflicts = append(conflicts, key)
+		}
+	}
+	return joined, conflicts
+}
+
+// CompareModifiers checks filters against the known modifiers. Modifiers a
+// filter needs and nobody named are open: they are listed and do not count as
+// a mismatch.
+func CompareModifiers(filters, known ModifierFilters) (open []string, matches bool) {
+	for _, key := range SportModifierKeysWithCapability("modifier_filter") {
+		want, have := modifierFilterValue(filters, key), modifierFilterValue(known, key)
+		switch {
+		case want == nil:
+		case have == nil:
+			open = append(open, key)
+		case *want != *have:
+			return nil, false
+		}
+	}
+	return open, true
+}
