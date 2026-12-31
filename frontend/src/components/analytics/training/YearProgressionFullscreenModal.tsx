@@ -247,25 +247,28 @@ function ModalStateContainer({
   const shownFilter = useShownFilter(mode, queryParams, rollingQueryParams, pageQuery)
 
   // ── Data fetching ────────────────────────────────────────────────────────────
-  const progressResult = useYearProgression({ mode: 'progress', metric, queryParams })
+  const progressResult = useYearProgression({ mode: 'progress', metric, queryParams, enabled: !sportsExplicitlyEmpty })
   const rollingResult = useYearProgression({
     mode: 'rolling',
     metric,
     periodDays,
     granularity,
     queryParams: rollingQueryParams,
+    enabled: !sportsExplicitlyEmpty,
   })
 
   const activeResult = mode === 'progress' ? progressResult : rollingResult
-  const { isLoading, isError } = activeResult
+  const isLoading = !sportsExplicitlyEmpty && activeResult.isLoading
+  const isError = !sportsExplicitlyEmpty && activeResult.isError
 
   // ── Available years (mode-specific, only years that have non-zero data) ─────
   const availableYears = useMemo(() => {
+    if (sportsExplicitlyEmpty) return []
     if (mode === 'progress') {
       return progressResult.data?.years?.filter(y => y.total > 0 || y.monthly?.some(v => v > 0)).map(y => y.year) ?? []
     }
     return rollingResult.data?.years?.filter(y => y.points?.some(p => p.value > 0)).map(y => y.year) ?? []
-  }, [mode, progressResult.data?.years, rollingResult.data?.years]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sportsExplicitlyEmpty, mode, progressResult.data?.years, rollingResult.data?.years]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Year-Set-Mismatch rule: trim selectedYears to available years on load / mode switch.
   useEffect(() => {
@@ -373,7 +376,7 @@ function ModalStateContainer({
     }
   }, [rollingResult.data?.years, selectedYears, metricDisplay, currentYear, t])
 
-  const activeOption = mode === 'progress' ? progressChartOption : rollingChartOption
+  const activeOption = sportsExplicitlyEmpty ? null : mode === 'progress' ? progressChartOption : rollingChartOption
 
   // Progress-mode click handler: converts the clicked month index (x-axis category index)
   // into a Date in the year of the clicked series, then locks the comparison table.
@@ -593,7 +596,9 @@ function ModalStateContainer({
                 {t('analyticsTrainingStats.states.noData')}
               </div>
             )}
-            <div ref={chartContainerRef} className="w-full h-full" data-testid="year-progression-chart" />
+            {!sportsExplicitlyEmpty && (
+              <div ref={chartContainerRef} className="w-full h-full" data-testid="year-progression-chart" />
+            )}
           </div>
         </div>
 
@@ -612,7 +617,7 @@ function ModalStateContainer({
           </div>
 
           {/* Year comparison table (progress mode only — rolling has no cumulative data) */}
-          {mode === 'progress' && (
+          {mode === 'progress' && !sportsExplicitlyEmpty && (
             <div>
               <YearComparisonTable
                 years={displayProgressYears}

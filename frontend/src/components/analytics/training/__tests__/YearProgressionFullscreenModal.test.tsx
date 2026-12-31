@@ -138,6 +138,39 @@ describe('YearProgressionFullscreenModal', () => {
       best_year: 0,
     })
   })
+  it('does not show or fetch all-sport values when the last sport is deselected', async () => {
+    wrapper(
+      <YearProgressionFullscreenModal open={true} onClose={vi.fn()} pageQuery="sport_type=cycling%3Aroad&country=AT" />,
+    )
+    await screen.findByRole('button', { name: '2024' })
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    expect(screen.getByTestId('year-progression-chart')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Radfahrten' }))
+    const progressCalls = mockFetchYearProgression.mock.calls.length
+    const rollingCalls = mockFetchYearProgressionRolling.mock.calls.length
+    await userEvent.click(screen.getByRole('checkbox', { name: /Rennrad/ }))
+
+    expect(screen.getByText('Bitte mindestens eine Sportart auswählen')).toBeInTheDocument()
+    expect(screen.queryByTestId('year-progression-chart')).not.toBeInTheDocument()
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    expect(mockFetchYearProgression).toHaveBeenCalledTimes(progressCalls)
+    expect(mockFetchYearProgressionRolling).toHaveBeenCalledTimes(rollingCalls)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Gleitend' }))
+    expect(screen.getByText('Bitte mindestens eine Sportart auswählen')).toBeInTheDocument()
+    expect(screen.queryByTestId('year-progression-chart')).not.toBeInTheDocument()
+    expect(mockFetchYearProgressionRolling).toHaveBeenCalledTimes(rollingCalls)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Verlauf' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Alle auswählen' }))
+    await screen.findByRole('button', { name: '2024' })
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    expect(screen.getByTestId('year-progression-chart')).toBeInTheDocument()
+    const query = new URLSearchParams(mockFetchYearProgression.mock.lastCall?.[0] as string)
+    expect(query.get('sport_type')).toBeNull()
+    expect(query.get('country')).toBe('AT')
+  })
+
   it('renders nothing when open=false', () => {
     const { container } = wrapper(<YearProgressionFullscreenModal open={false} onClose={vi.fn()} />)
     expect(container).toBeEmptyDOMElement()
