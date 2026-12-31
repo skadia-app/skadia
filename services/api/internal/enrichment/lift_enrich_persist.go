@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/lifts"
 )
@@ -14,7 +15,7 @@ import (
 // persistStreamLiftPlan replaces stored results atomically. The caller retains
 // the lift lock and recomputes activity totals only after this commit succeeds.
 func persistStreamLiftPlan(
-	ctx context.Context, db *database.DB, userID, activityID string, plan streamLiftPlan,
+	ctx context.Context, db *database.DB, userID, activityID string, plan streamLiftPlan, run liftRun,
 ) (liftResult, int, error) {
 	osmCandidates, stage3 := plan.osmCandidates, plan.stage3
 	// 4. Atomic destructive cleanup + rebuild.
@@ -51,6 +52,13 @@ func persistStreamLiftPlan(
 	known, err := knownLiftsTx(ctx, tx, userID, activityID)
 	if err != nil {
 		return liftResult{}, 0, err
+	}
+	var before []bestefforts.TimeRange
+	if !run.derivedFollows {
+		before, err = database.CountedLiftRangesTx(ctx, tx, activityID)
+		if err != nil {
+			return liftResult{}, 0, err
+		}
 	}
 	liftsBefore, err := cleanupLiftDetectionTx(ctx, tx, userID, activityID, false, osmCandidates)
 	if err != nil {
@@ -89,6 +97,14 @@ func persistStreamLiftPlan(
 		return liftResult{}, 0, fmt.Errorf("enrichStreamLifts: %w", err)
 	}
 
+	var queued bool
+	if !run.derivedFollows {
+		queued, err = database.QueueCountedLiftRangeChangeTx(ctx, tx, userID, activityID, before, run.bulk)
+		if err != nil {
+			return liftResult{}, 0, err
+		}
+	}
+
 	// Commit the cleanup + rebuild atomically. RecomputeLiftStats runs on
 	// db.Pool (its own internal Tx) afterwards: a recompute failure here
 	// leaves the candidates / segment_efforts in their correct rebuilt
@@ -100,7 +116,7 @@ func persistStreamLiftPlan(
 
 	segmentIDs := slices.Concat(liftsBefore, liftsAfter)
 	slices.Sort(segmentIDs)
-	result := liftResult{segmentIDs: slices.Compact(segmentIDs)}
+	result := liftResult{segmentIDs: slices.Compact(segmentIDs), liftRangesQueued: queued}
 	return result, osmMatches, nil
 }
 

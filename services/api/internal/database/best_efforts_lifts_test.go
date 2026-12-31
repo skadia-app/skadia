@@ -135,6 +135,59 @@ func TestChangedLiftsQueueRecompute(t *testing.T) {
 	}
 }
 
+func TestMovedCountedLiftQueuesRecomputeWithUnchangedTotals(t *testing.T) {
+	f := newLiftEffortFixture(t)
+	f.recomputeLifts(t)
+	if !f.takeQueued(t, f.activityID) {
+		t.Fatal("initial lift queued no recompute")
+	}
+	ctx := t.Context()
+	tx, err := f.db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	before, err := CountedLiftRangesTx(ctx, tx, f.activityID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := bestefforts.TimeRange{Start: f.lift.Start.Add(time.Minute), End: f.lift.End.Add(time.Minute)}
+	if _, err := tx.Exec(ctx, `UPDATE activity_lift_candidates SET started_at = $2, ended_at = $3
+		WHERE activity_id = $1 AND confirmed AND NOT rejected_by_user`, f.activityID, moved.Start, moved.End); err != nil {
+		t.Fatal(err)
+	}
+	queued, err := QueueCountedLiftRangeChangeTx(ctx, tx, f.userID, f.activityID, before, false)
+	if err != nil || !queued {
+		t.Fatalf("moved lift queued = %v, %v", queued, err)
+	}
+	after, err := CountedLiftRangesTx(ctx, tx, f.activityID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if queued, err := QueueCountedLiftRangeChangeTx(ctx, tx, f.userID, f.activityID, after, false); err != nil || queued {
+		t.Fatalf("identical intervals queued = %v, %v", queued, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The request belongs to the committed interval change, independent of
+	// the later refresh of the unchanged activity totals.
+	var pending bool
+	if err := f.db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM activity_derived_recompute_queue
+		WHERE activity_id = $1 AND recompute_derived)`, f.activityID).Scan(&pending); err != nil || !pending {
+		t.Fatalf("interval change not queued after commit: %v, %v", pending, err)
+	}
+	f.recomputeLifts(t, WithQueuedLiftRangeChange())
+	f.expectInfo(t, "shifted lift", f.activityID, 27000, 800, moved)
+	if !f.takeQueued(t, f.activityID) {
+		t.Error("shifted lift left no recompute request")
+	}
+	f.recomputeLifts(t)
+	if f.takeQueued(t, f.activityID) {
+		t.Error("unchanged aggregates queued again")
+	}
+}
+
 // Totals that were never written count as no lifts.
 func TestActivityWithoutLiftsQueuesNoRecompute(t *testing.T) {
 	db, userID, activityID := bestEffortsCleanupDB(t)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -36,9 +37,10 @@ import (
 // sub-select returns zero rows, the predicate is true, the effort is
 // counted normally.
 type recomputeOpts struct {
-	skipGearRefresh bool
-	derivedFollows  bool
-	bulk            bool
+	skipGearRefresh  bool
+	derivedFollows   bool
+	bulk             bool
+	liftRangesQueued bool
 }
 
 type recomputeOpt func(*recomputeOpts)
@@ -59,6 +61,13 @@ func WithSkipGearRefresh() RecomputeOpt {
 // stream themselves afterwards, so a change of the lifts queues nothing.
 func WithDerivedFollows() RecomputeOpt {
 	return func(o *recomputeOpts) { o.derivedFollows = true }
+}
+
+// WithQueuedLiftRangeChange starts a derived recompute already queued in the
+// transaction that replaced the counted lift intervals, even if the lift
+// totals are unchanged. Aggregate changes still supersede earlier requests.
+func WithQueuedLiftRangeChange() RecomputeOpt {
+	return func(o *recomputeOpts) { o.liftRangesQueued = true }
 }
 
 // WithBulk marks a run over many activities (TotalsOptions.Bulk).
@@ -154,13 +163,17 @@ func (db *DB) recomputeLiftStatsTx(
 			return nil, false, fmt.Errorf("recompute lift stats: refresh gear stats: %w", err)
 		}
 	}
-	queued = changed && !cfg.derivedFollows
-	if queued {
+	queued = cfg.needsDerivedRecompute(changed)
+	if changed && !cfg.derivedFollows {
 		if err := enqueueDerivedRecomputeTx(ctx, tx, activityID, userID, cfg.bulk); err != nil {
 			return nil, false, fmt.Errorf("recompute lift stats: %w", err)
 		}
 	}
 	return gearIDs, queued, nil
+}
+
+func (o recomputeOpts) needsDerivedRecompute(aggregatesChanged bool) bool {
+	return !o.derivedFollows && (aggregatesChanged || o.liftRangesQueued)
 }
 
 // countedSnappedLiftsSQL selects the rides of an activity on imported lifts
@@ -268,7 +281,7 @@ func loadCountedLifts(ctx context.Context, q Querier, activityIDs []string) (map
 			UNION ALL
 			SELECT started_at, ended_at FROM (`+countedHeuristicLiftsSQL("a.id", lifts.AutoConfirmHeuristic)+`) heuristic
 		) l
-		ORDER BY a.id, l.started_at`, activityIDs)
+		ORDER BY a.id, l.started_at, l.ended_at`, activityIDs)
 	if err != nil {
 		return nil, fmt.Errorf("load counted lifts: %w", err)
 	}
@@ -282,6 +295,37 @@ func loadCountedLifts(ctx context.Context, q Querier, activityIDs []string) (map
 		return nil, fmt.Errorf("load counted lifts: %w", err)
 	}
 	return rides, nil
+}
+
+// CountedLiftRangesTx reads the same ordered lift intervals as best efforts.
+// A lift-row replacement reads them before and after the change in its Tx.
+func CountedLiftRangesTx(ctx context.Context, tx pgx.Tx, activityID string) ([]bestefforts.TimeRange, error) {
+	rides, err := loadCountedLifts(ctx, tx, []string{activityID})
+	return rides[activityID], err
+}
+
+func countedLiftRangesChanged(before, after []bestefforts.TimeRange) bool {
+	return !slices.EqualFunc(before, after, func(a, b bestefforts.TimeRange) bool {
+		return a.Start.Equal(b.Start) && a.End.Equal(b.End)
+	})
+}
+
+// QueueCountedLiftRangeChangeTx records a change of the intervals within the
+// same transaction as the replacement. Equal aggregate sums do not imply
+// equal intervals, so the derived results can need recomputation even then.
+// The caller starts the queued work after refreshing the lift totals.
+func QueueCountedLiftRangeChangeTx(ctx context.Context, tx pgx.Tx, userID, activityID string, before []bestefforts.TimeRange, bulk bool) (bool, error) {
+	after, err := CountedLiftRangesTx(ctx, tx, activityID)
+	if err != nil {
+		return false, err
+	}
+	if !countedLiftRangesChanged(before, after) {
+		return false, nil
+	}
+	if err := enqueueDerivedRecomputeTx(ctx, tx, activityID, userID, bulk); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (db *DB) afterLiftStatsCommit(ctx context.Context, userID, activityID string, gearIDs []string) {

@@ -120,24 +120,31 @@ func computeBestEffortRecordsForSportGroup[T model.BestEffortPoint](info Activit
 	power := NewPowerTimeline(stream)
 	stuckRegions := findStuckPowerRegions(stream, medianPower, 120.0, 2.0)
 
-	climbM, climbSeconds := biggestClimb(stream, info.Climbs, assisted)
-
+	var distances, elevations []windowPoint
 	var efforts []BestEffortRecord
 	for _, cat := range categories {
 		var result *EffortResult
 
 		switch {
 		case cat.DistanceM > 0:
-			result = ComputeDistanceBestEffort(stream, cat, assisted)
+			if distances == nil {
+				distances = distancePoints(stream, assisted)
+			}
+			result = fastestWindow(stream, distances, cat, cat.DistanceM)
 		case cat.ElevationM > 0:
-			result = ComputeElevationBestEffort(stream, cat, assisted, limits.elevation)
+			if elevations == nil {
+				elevations = elevationPoints(stream, assisted, limits.elevation)
+			}
+			result = fastestWindow(stream, elevations, cat, cat.ElevationM)
 		case cat.DurationS > 0:
 			result = ComputePowerBestEffort(power, cat, stuckRegions)
 		case cat.Type == TypeValueSuperlative:
-			result = ComputeSuperlative(cat, info.DistanceM, info.ElevationGainM, climbM, float64(info.ElapsedTimeS))
-			if result != nil && cat.Key == "sup_biggest_climb" && climbSeconds > 0 {
-				result.ElapsedTimeS = climbSeconds
+			var climbM float64
+			var climbSeconds int
+			if cat.Key == "sup_biggest_climb" {
+				climbM, climbSeconds = biggestClimb(stream, info.Climbs, assisted)
 			}
+			result = ComputeSuperlative(cat, info.DistanceM, info.ElevationGainM, climbM, float64(info.ElapsedTimeS), climbSeconds)
 		}
 
 		if result == nil {

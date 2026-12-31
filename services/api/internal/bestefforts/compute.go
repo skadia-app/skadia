@@ -194,9 +194,13 @@ func ComputeElevationBestEffort[T model.BestEffortPoint](stream []T, cat Categor
 		return nil
 	}
 
-	// Precompute cumulative positive gain array.
-	points := make([]windowPoint, n)
-	for i := 1; i < n; i++ {
+	return fastestWindow(stream, elevationPoints(stream, assisted, limit), cat, target)
+}
+
+// elevationPoints accumulates usable positive elevation gain once per stream.
+func elevationPoints[T model.BestEffortPoint](stream []T, assisted []bool, limit paceLimit) []windowPoint {
+	points := make([]windowPoint, len(stream))
+	for i := 1; i < len(stream); i++ {
 		prev := stream[i-1].BEAltitudeM()
 		curr := stream[i].BEAltitudeM()
 		var delta float64
@@ -212,7 +216,7 @@ func ComputeElevationBestEffort[T model.BestEffortPoint](stream []T, cat Categor
 		points[i] = windowPoint{orig: i, amountM: points[i-1].amountM + delta}
 	}
 
-	return fastestWindow(stream, points, cat, target)
+	return points
 }
 
 // PowerTimeline is the power of a recording over time. Build it once per
@@ -302,8 +306,9 @@ func ComputePowerBestEffort(timeline PowerTimeline, cat Category, stuckRegions [
 // by directly recording the provided summary value (e.g. total distance,
 // total elevation gain, biggest climb, total duration).
 // The caller is responsible for selecting the appropriate value for the category.
-func ComputeSuperlative(cat Category, distanceM, elevGainM, biggestClimbM, durationS float64) *EffortResult {
+func ComputeSuperlative(cat Category, distanceM, elevGainM, biggestClimbM, durationS float64, biggestClimbSeconds int) *EffortResult {
 	var value float64
+	elapsed := int(durationS)
 	switch cat.Key {
 	case "sup_longest_distance":
 		value = distanceM
@@ -311,6 +316,9 @@ func ComputeSuperlative(cat Category, distanceM, elevGainM, biggestClimbM, durat
 		value = elevGainM
 	case "sup_biggest_climb":
 		value = biggestClimbM
+		if biggestClimbSeconds > 0 {
+			elapsed = biggestClimbSeconds
+		}
 	case "sup_longest_duration":
 		value = durationS
 	default:
@@ -322,7 +330,7 @@ func ComputeSuperlative(cat Category, distanceM, elevGainM, biggestClimbM, durat
 	}
 	return &EffortResult{
 		Category:       cat.Key,
-		ElapsedTimeS:   int(durationS),
+		ElapsedTimeS:   elapsed,
 		ValueNumeric:   value,
 		StreamStartIdx: 0,
 		StreamEndIdx:   0,
