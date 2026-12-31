@@ -1,9 +1,13 @@
 package handler
 
 import (
+	"cmp"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strconv"
 
 	"github.com/go-chi/chi/v5"
 
@@ -71,13 +75,31 @@ func writeSegmentTimesError(w http.ResponseWriter, r *http.Request, err error, f
 	}
 }
 
+// leaderboardLimit reads limit and refuses it, sort and order together with
+// only_mine. The database checks the rest.
+func leaderboardLimit(query url.Values) (int, error) {
+	if query.Get("only_mine") == "true" && cmp.Or(query.Get("sort"), query.Get("order"), query.Get("limit")) != "" {
+		return 0, errors.New("sort, order and limit do not apply to only_mine")
+	}
+	value := query.Get("limit")
+	if value == "" {
+		return 0, nil
+	}
+	limit, err := strconv.Atoi(value)
+	if err != nil || limit < 1 || limit > model.MaxLeaderboardRows {
+		return 0, fmt.Errorf("limit must be a number from 1 to %d", model.MaxLeaderboardRows)
+	}
+	return limit, nil
+}
+
 // GetSegmentLeaderboard returns ranked efforts for a segment.
 // The is_reverse query parameter and response field are relative to the
 // segment's reference version (current version, else last past, else first
 // future; stored direction when all versions are retired). from and to are
 // calendar days, compared with the day the activity began where it began.
 // sub_type is the subtype of the activity, or "generic" for none. gear_id is its
-// primary gear, or "none".
+// primary gear, or "none". sort (time or date), order (asc or desc) and limit
+// need a sport and a direction; the places do not depend on them.
 func (h *Handler) GetSegmentLeaderboard(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	userID := middleware.GetUserID(r.Context())
@@ -109,6 +131,12 @@ func (h *Handler) GetSegmentLeaderboard(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	limit, err := leaderboardLimit(r.URL.Query())
+	if err != nil {
+		httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error(), r.URL.Path)
+		return
+	}
+
 	efforts, err := h.DB.GetSegmentLeaderboardWithQuery(r.Context(), model.SegmentLeaderboardQuery{
 		SegmentID:    id,
 		SportType:    sportType,
@@ -123,6 +151,9 @@ func (h *Handler) GetSegmentLeaderboard(w http.ResponseWriter, r *http.Request) 
 		Scope:                         scope,
 		VersionID:                     versionID,
 		LeaderboardEquivalenceGroupID: leaderboardEquivalenceGroupID,
+		Sort:                          r.URL.Query().Get("sort"),
+		Order:                         r.URL.Query().Get("order"),
+		Limit:                         limit,
 	})
 	if err != nil {
 		writeSegmentTimesError(w, r, err, "failed to get leaderboard")

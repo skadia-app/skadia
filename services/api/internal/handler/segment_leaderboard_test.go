@@ -103,9 +103,21 @@ func TestSegmentLeaderboardResponse_DB(t *testing.T) {
 		for _, query := range []string{
 			"from=2026-02-30", "to=tomorrow", "from=2026-05-15&to=2026-05-14", "sub_type=no_such_subtype",
 			"scope=equivalence_group&leaderboard_equivalence_group_id=unknown",
+			"limit=0", "limit=1001", "limit=many", "sort=name", "order=up", "sort=date&only_mine=true",
 		} {
 			if rec := get(fast, board+"&"+query); rec.Code != http.StatusUnprocessableEntity {
 				t.Errorf("%s: %d %s", query, rec.Code, rec.Body)
+			}
+		}
+	})
+	t.Run("order", func(t *testing.T) {
+		got := rows(fast, board+"&sort=time&order=desc&limit=1")
+		if len(got) != 2 || got[0]["user_id"] != slow || got[1]["user_id"] != fast || got[0]["best_time_s"] != 48.0 {
+			t.Errorf("rows %v", got)
+		}
+		for _, query := range []string{"sort=date", "sport_type=cycling&order=desc", "is_reverse=false&limit=5"} {
+			if rec := get(fast, query); rec.Code != http.StatusUnprocessableEntity {
+				t.Errorf("%s: %d", query, rec.Code)
 			}
 		}
 	})

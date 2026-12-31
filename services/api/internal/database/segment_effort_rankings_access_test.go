@@ -435,6 +435,9 @@ func TestRiderPagesOnACheckpointCourse(t *testing.T) {
 	}
 	f.want("earlier course", version(f.versionID), "B 49 1/2", "A 50 2/2")
 	f.want("course of today", version(later), "C 51 1/3", "A 52 2/3", "B 53 3/3")
+	latest := version(later)
+	latest.Sort, latest.Order, latest.Limit = "date", "desc", 2
+	f.want("latest two of today's course", latest, "B 53 3/3", "A 52 2/3")
 	f.wantActivity(f.a, earlierRide, "50 own 1/50, place 2/2 best 49")
 	f.wantActivity(f.a, laterRide, "52 own 1/52, place 2/3 best 51")
 	f.wantPerformances("own times", f.a, nil, "52 1/52", "50 other course")

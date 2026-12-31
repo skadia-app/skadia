@@ -314,10 +314,12 @@ type SegmentEffort struct {
 	InLeaderboard                  bool      `json:"in_leaderboard"`
 	CreatedAt                      time.Time `json:"created_at"`
 	// ParticipantCount is the number of people in the ranking, on leaderboards and
-	// in the list of top places. LocalDate is set on leaderboards only: the day the
-	// activity began, where it began.
+	// in the list of top places. LocalDate and BestTimeS are set on leaderboards
+	// only: the day the activity began, where it began, and the time on the first
+	// place.
 	ParticipantCount *int   `json:"participant_count,omitempty"`
 	LocalDate        string `json:"local_date,omitempty"`
+	BestTimeS        *int   `json:"best_time_s,omitempty"`
 	// OwnBestTimeS is the rider's fastest time in the ranking the effort counts
 	// in, private ones included. It is set for the efforts of an activity and in
 	// the lists of best times, and missing for an effort that counts in no ranking.
@@ -490,7 +492,16 @@ type SegmentLeaderboardQuery struct {
 	Scope                         string
 	VersionID                     string
 	LeaderboardEquivalenceGroupID string
+	// Sort is time or date, Order asc or desc and Limit how many rows come
+	// before the viewer's own, at most MaxLeaderboardRows. Empty means the first
+	// hundred places. They need a single leaderboard: a sport and a direction, and
+	// not OnlyOwn.
+	Sort, Order string
+	Limit       int
 }
+
+// MaxLeaderboardRows is the highest SegmentLeaderboardQuery.Limit.
+const MaxLeaderboardRows = 1000
 
 // SegmentPerformanceQuery asks for the times of a user on a segment.
 type SegmentPerformanceQuery struct {
