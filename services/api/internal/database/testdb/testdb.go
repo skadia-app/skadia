@@ -23,9 +23,9 @@ import (
 )
 
 const (
-	readonlyRoleTimeout = 30 * time.Second
-	readonlyRoleTTL     = time.Hour
-	roleReplayTimeout   = 2 * time.Minute
+	loginRoleTimeout  = 30 * time.Second
+	loginRoleTTL      = time.Hour
+	roleReplayTimeout = 2 * time.Minute
 )
 
 // RequireSafeDSN returns TEST_DATABASE_URL after asserting that it points at a
@@ -188,23 +188,7 @@ func ReadonlyDSN(t testing.TB) string {
 	t.Helper()
 	dsn := RequireSafeDSN(t)
 
-	var suffixBytes [6]byte
-	if _, err := rand.Read(suffixBytes[:]); err != nil {
-		t.Fatalf("testdb.ReadonlyDSN: random role suffix: %v", err)
-	}
-	var passwordBytes [16]byte
-	if _, err := rand.Read(passwordBytes[:]); err != nil {
-		t.Fatalf("testdb.ReadonlyDSN: random password: %v", err)
-	}
-	role := "skadia_test_ro_" + hex.EncodeToString(suffixBytes[:])
-	password := hex.EncodeToString(passwordBytes[:])
-
-	roDSN, err := buildReadonlyDSN(dsn, role, password)
-	if err != nil {
-		t.Fatalf("testdb.ReadonlyDSN: %v", err)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), readonlyRoleTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), loginRoleTimeout)
 	defer cancel()
 
 	conn, err := pgx.Connect(ctx, dsn)
@@ -225,40 +209,8 @@ func ReadonlyDSN(t testing.TB) string {
 		t.Fatal("testdb.ReadonlyDSN: role skadia_readonly does not have LOGIN attribute")
 	}
 
+	roDSN, role := createLogin(t, conn, dsn, "NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT CONNECTION LIMIT 16 IN ROLE "+pgx.Identifier{readonly}.Sanitize())
 	roleIdent := pgx.Identifier{role}.Sanitize()
-	validUntil := time.Now().UTC().Add(readonlyRoleTTL).Format(time.RFC3339)
-	createStmt := fmt.Sprintf(
-		`CREATE ROLE %s LOGIN PASSWORD %s NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT CONNECTION LIMIT 16 VALID UNTIL %s IN ROLE %s`,
-		roleIdent,
-		pgQuoteLiteral(password),
-		pgQuoteLiteral(validUntil),
-		pgx.Identifier{readonly}.Sanitize(),
-	)
-	if _, err := conn.Exec(ctx, createStmt); err != nil {
-		t.Fatalf("testdb.ReadonlyDSN: create role %s: %v", role, err)
-	}
-
-	t.Cleanup(func() {
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), readonlyRoleTimeout)
-		defer cleanupCancel()
-
-		cleanupConn, err := pgx.Connect(cleanupCtx, dsn)
-		if err != nil {
-			t.Errorf("testdb.ReadonlyDSN: cleanup connect: %v", err)
-			return
-		}
-		defer cleanupConn.Close(cleanupCtx)
-
-		if _, err := cleanupConn.Exec(cleanupCtx,
-			`SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE usename = $1 AND pid <> pg_backend_pid()`,
-			role,
-		); err != nil {
-			t.Errorf("testdb.ReadonlyDSN: terminate backends for %s: %v", role, err)
-		}
-		if _, err := cleanupConn.Exec(cleanupCtx, fmt.Sprintf(`DROP ROLE IF EXISTS %s`, roleIdent)); err != nil {
-			t.Errorf("testdb.ReadonlyDSN: drop role %s: %v", role, err)
-		}
-	})
 
 	alterStmts := make([]string, 0, 1+len(roleConfig))
 	alterStmts = append(alterStmts, fmt.Sprintf(`ALTER ROLE %s SET role = %s`, roleIdent, pgQuoteLiteral(readonly)))
@@ -295,7 +247,73 @@ func OpenReadonly(t testing.TB) *pgxpool.Pool {
 	return pool
 }
 
-func buildReadonlyDSN(dsn, role, password string) (string, error) {
+// SecondOwnerDSN provisions a login that has every right of the owner of the
+// test database without being that owner. The cleanup order of ReadonlyDSN
+// applies.
+func SecondOwnerDSN(t testing.TB) string {
+	t.Helper()
+	dsn := RequireSafeDSN(t)
+	ctx, cancel := context.WithTimeout(context.Background(), loginRoleTimeout)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatalf("testdb.SecondOwnerDSN: connect admin: %v", err)
+	}
+	defer conn.Close(ctx)
+	login, _ := createLogin(t, conn, dsn, "SUPERUSER")
+	return login
+}
+
+// createLogin adds a login with a random name and password on conn and
+// returns dsn with it, and its name. The login ends with the test, together
+// with its sessions.
+func createLogin(t testing.TB, conn *pgx.Conn, dsn, attributes string) (login, role string) {
+	t.Helper()
+	var suffix [6]byte
+	var secret [16]byte
+	for _, b := range [][]byte{suffix[:], secret[:]} {
+		if _, err := rand.Read(b); err != nil {
+			t.Fatalf("testdb: random login: %v", err)
+		}
+	}
+	role = "skadia_test_ro_" + hex.EncodeToString(suffix[:])
+	password := hex.EncodeToString(secret[:])
+	login, err := dsnWithLogin(dsn, role, password)
+	if err != nil {
+		t.Fatalf("testdb: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), loginRoleTimeout)
+	defer cancel()
+	validUntil := time.Now().UTC().Add(loginRoleTTL).Format(time.RFC3339)
+	if _, err := conn.Exec(ctx, fmt.Sprintf(`CREATE ROLE %s LOGIN PASSWORD %s VALID UNTIL %s %s`,
+		pgx.Identifier{role}.Sanitize(), pgQuoteLiteral(password), pgQuoteLiteral(validUntil), attributes)); err != nil {
+		t.Fatalf("testdb: create login %s: %v", role, err)
+	}
+	t.Cleanup(func() { dropLogin(t, dsn, role) })
+	return login, role
+}
+
+func dropLogin(t testing.TB, dsn, role string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), loginRoleTimeout)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Errorf("testdb: connect to drop login %s: %v", role, err)
+		return
+	}
+	defer conn.Close(ctx)
+	if _, err := conn.Exec(ctx,
+		`SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE usename = $1 AND pid <> pg_backend_pid()`, role); err != nil {
+		t.Errorf("testdb: end the sessions of login %s: %v", role, err)
+	}
+	if _, err := conn.Exec(ctx, "DROP ROLE IF EXISTS "+pgx.Identifier{role}.Sanitize()); err != nil {
+		t.Errorf("testdb: drop login %s: %v", role, err)
+	}
+}
+
+func dsnWithLogin(dsn, role, password string) (string, error) {
 	u, err := url.Parse(dsn)
 	if err != nil {
 		return "", fmt.Errorf("parse dsn url: %w", err)

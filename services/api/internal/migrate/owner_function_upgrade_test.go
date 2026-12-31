@@ -1,0 +1,109 @@
+package migrate
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+)
+
+// The list of the server logins and the end of the statements of a process:
+// who may run them, and the way forward, back and forward again.
+func TestMigration_WorkerQueryCancel_Grants(t *testing.T) {
+	checkFunctionUpgrade(t, "_worker_query_cancel.up.sql", map[string]string{
+		"skadia_server_logins()": "", "skadia_cancel_worker_queries(text,interval)": "jobs",
+	})
+	logins := func(db interface {
+		QueryRow(context.Context, string, ...any) pgx.Row
+	}) (listed []string, caller string) {
+		t.Helper()
+		if err := db.QueryRow(t.Context(), `SELECT ARRAY(SELECT public.skadia_server_logins()), session_user::text`).Scan(&listed, &caller); err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(listed)
+		return listed, caller
+	}
+	listed, owner := logins(testdb.Open(t))
+	if !slices.Equal(listed, []string{owner}) {
+		t.Errorf("server logins for the owner %s: %v", owner, listed)
+	}
+	conn, err := pgx.Connect(t.Context(), testdb.SecondOwnerDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	listed, caller := logins(conn)
+	want := []string{owner, caller}
+	slices.Sort(want)
+	if caller == owner || !slices.Equal(listed, want) {
+		t.Errorf("server logins for %s: %v, want %v", caller, listed, want)
+	}
+}
+
+// checkFunctionUpgrade checks a migration that adds functions of the owner.
+// callers names the purpose that may run each of them, or none. Nothing
+// else gains a right, and the way back restores rights and definitions.
+func checkFunctionUpgrade(t *testing.T, migration string, callers map[string]string) {
+	t.Helper()
+	ctx := t.Context()
+	pool, err := pgxpool.New(ctx, testdb.EmptyDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := ensureSchemaMigrations(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	all, err := embeddedMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := slices.IndexFunc(all, func(m embeddedMigration) bool { return strings.HasSuffix(m.name, migration) })
+	if at < 1 {
+		t.Fatalf("no migration %s", migration)
+	}
+	for _, m := range all[:at] {
+		if err := applyPendingMigration(ctx, pool, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := registerIntermediateTables(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	definitions := installedDefinitions(t, pool)
+	checkGrantRange(t, pool, migration, migration, func(_, expected, after, roles map[string]string, owner string) {
+		for signature, caller := range callers {
+			expected["owner function "+signature] = owner
+			expected["routine public."+signature] = "{" + caller + "}"
+			if caller != "" {
+				expected["function "+signature+" "+roles[caller]+" EXECUTE"] = owner + " f"
+			}
+			for id, role := range roles {
+				var may bool
+				if err := pool.QueryRow(ctx, "SELECT has_function_privilege($1,$2,'EXECUTE')", role, "public."+signature).Scan(&may); err != nil || may != (id == caller) {
+					t.Errorf("%s may execute %s: %t, %v", id, signature, may, err)
+				}
+			}
+		}
+		requireSame(t, "upgrade", after, expected)
+	})
+	upgraded := installedDefinitions(t, pool)
+	if slices.Equal(upgraded, definitions) {
+		t.Error("the upgrade changed no definition")
+	}
+	down, err := os.ReadFile(filepath.Join("migrations", strings.TrimSuffix(all[at].name, ".up.sql")+".down.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	execRuleSQL(t, pool, string(down))
+	if got := installedDefinitions(t, pool); !slices.Equal(got, definitions) {
+		t.Error("the way back left other definitions")
+	}
+}

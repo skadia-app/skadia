@@ -7,9 +7,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 )
 
@@ -41,8 +43,13 @@ func (env *engineTestEnv) checkedEngine(mode dbaccount.Mode) *Engine {
 	t := env.t
 	pool, accounts := strict.OpenProbe(t, mode, nil)
 	cfg := pool.Config()
+	login, err := pgx.ParseConfig(env.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.User, cfg.ConnConfig.Password = login.User, login.Password
 	cfg.ConnConfig.RuntimeParams["skadia.worker_id"] = env.key("worker")
-	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	pool, err = pgxpool.NewWithConfig(t.Context(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,14 +152,22 @@ func checkWriterSessions(t *testing.T, mode dbaccount.Mode) {
 	}
 }
 
+// The sessions of a worker end once its lease has expired, with the login
+// that owns the installation and with another one. A session of a login no
+// server works with stays, whatever name it gives itself.
 func TestReapOnlyExpiredPeerSessions(t *testing.T) {
 	for _, mode := range []dbaccount.Mode{dbaccount.Off, dbaccount.Strict} {
-		t.Run([]string{"off", "report", "strict"}[mode], func(t *testing.T) { checkPeerSessions(t, mode) })
+		for _, login := range []string{"owner", "other login"} {
+			t.Run([]string{"off", "report", "strict"}[mode]+"/"+login, func(t *testing.T) { checkPeerSessions(t, mode, login == "owner") })
+		}
 	}
 }
 
-func checkPeerSessions(t *testing.T, mode dbaccount.Mode) {
+func checkPeerSessions(t *testing.T, mode dbaccount.Mode, asOwner bool) {
 	env := newEngineTestEnv(t)
+	if !asOwner {
+		env.dsn = testdb.SecondOwnerDSN(t)
+	}
 	e := env.checkedEngine(mode)
 	e.skipRegionReset = true
 	ctx := dbaccount.System(t.Context(), dbaccount.Jobs)
@@ -165,6 +180,16 @@ func checkPeerSessions(t *testing.T, mode dbaccount.Mode) {
 	if _, err = env.pool.Exec(t.Context(), `INSERT INTO task_workers (worker_id, hostname, runs_tasks, volumes) VALUES ($1,'peer',true,'{}')`, peer.WorkerID()); err != nil {
 		t.Fatal(err)
 	}
+	namesake, err := pgx.ParseConfig(testdb.ReadonlyDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	namesake.RuntimeParams["application_name"] = peer.ApplicationName()
+	foreign, err := pgx.ConnectConfig(ctx, namesake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = foreign.Close(ctx) }()
 	own, err := e.hbConnect(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -180,6 +205,9 @@ func checkPeerSessions(t *testing.T, mode dbaccount.Mode) {
 	waitFor(t, "expired peer disconnect", func() bool { return conn.Ping(ctx) != nil })
 	if err := own.Ping(ctx); err != nil {
 		t.Fatalf("own connection: %v", err)
+	}
+	if err := foreign.Ping(ctx); err != nil {
+		t.Fatalf("session of a foreign login: %v", err)
 	}
 }
 

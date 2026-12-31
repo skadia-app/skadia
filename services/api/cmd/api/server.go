@@ -95,20 +95,18 @@ func stopServing(s servingShutdown) (drained bool) {
 	return drained
 }
 
+// staleQueryAge is how long a statement must have run to be cancelled at the
+// end of a stop.
+const staleQueryAge = 5 * time.Second
+
+// cancelWorkerQueries cancels what the sessions of this process still run.
+// Active DB queries from orphaned goroutines would block locks
+// indefinitely. Kill them so PostgreSQL can release row-locks before
+// SIGKILL arrives. Only this process's sessions: other instances and
+// command-line runs that share a database login keep their queries.
 func cancelWorkerQueries(pool *pgxpool.Pool, applicationName string) {
-	// Active DB queries from orphaned goroutines would block locks
-	// indefinitely. Kill them so PostgreSQL can release row-locks
-	// before SIGKILL arrives. Only this process's sessions: other
-	// instances and command-line runs that share the database user
-	// keep their queries.
-	if _, err := pool.Exec(context.Background(), `
-				SELECT pg_cancel_backend(pid)
-				FROM pg_stat_activity
-				WHERE usename = current_user
-				  AND application_name = $1
-				  AND pid != pg_backend_pid()
-				  AND state = 'active'
-				  AND query_start < now() - interval '5 seconds'`, applicationName); err != nil {
+	ctx := dbaccount.System(context.Background(), dbaccount.Jobs)
+	if _, err := pool.Exec(ctx, "SELECT public.skadia_cancel_worker_queries($1, $2)", applicationName, staleQueryAge); err != nil {
 		slog.Warn("failed to cancel active queries on shutdown", "error", err)
 	}
 }

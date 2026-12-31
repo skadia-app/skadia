@@ -35,6 +35,8 @@ var purposeCalls = map[string]struct {
 }{
 	"public.skadia_analyze_imports()": {"upkeep", []string{"internal/database/activity_import_statistics.go: refreshActivityStatisticsTx"},
 		"refreshes the planner statistics of whole tables after imports"},
+	"public.skadia_cancel_worker_queries(text, interval)": {"jobs", []string{"cmd/api/server.go: cancelWorkerQueries"},
+		"cancels what the database sessions of a stopping server process still run, whoever's work it is"},
 	"public.skadia_document_source(uuid)": {"jobs", []string{"internal/handler/document_processed.go: Handler.HandleDocumentProcessedMessage"},
 		"finds the account of a document for a notification that names only the document"},
 	"public.skadia_reap_worker_sessions(double precision)": {"jobs", []string{"internal/tasks/reaper.go: Engine.reapWorkerRows"},
