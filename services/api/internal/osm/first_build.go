@@ -159,29 +159,24 @@ func (b *importBuild) planLoad(ctx context.Context, tx pgx.Tx, t *buildTable) er
 	input := slices.Clone(t.common)
 	var from string
 	var args []any
-	switch t.Name {
-	case "osm_ways":
+	switch t.Region {
+	case osmtables.ViaJunction:
 		if !routeDefaultsMatch(t.columns) {
 			return fmt.Errorf("%w: route defaults differ", errUseMerge)
 		}
 		var derived []string
 		from, derived = wayRows(b.staging, cols, true)
 		input = append(input, derived...)
-	case "osm_route_regions", "osm_way_regions":
-		table := "osm_ways"
-		if t.Name == "osm_route_regions" {
-			table = "osm_routes"
-		}
-		from = regionRows(b.staging, table)
+	case osmtables.Junction:
+		from = regionRows(b.staging, t.Owned)
 		input = []string{"osm_id", "region_id"}
 		args = []any{b.region}
-	default:
-		if t.Region != osmtables.SourceRegion {
-			return fmt.Errorf("%w: unsupported region mapping", errUseMerge)
-		}
+	case osmtables.SourceRegion:
 		from = sourceRows(b.staging, t.Name, t.common, t.ValidateArea)
 		input = append(input, "source_region")
 		args = []any{b.region}
+	default:
+		return fmt.Errorf("%w: unsupported region mapping", errUseMerge)
 	}
 	var raw, exprs []string
 	for _, col := range t.columns {

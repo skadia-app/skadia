@@ -294,8 +294,8 @@ func TestImportRegionFromStaging_HandlesDuplicateStagingIDsAndMultiRegionMerge(t
 		}
 	}
 
-	if err := importRegionFromStaging(ctx, tx, schemaA, "test_reg_a"); err != nil {
-		t.Fatalf("importRegionFromStaging(reg_a) failed: %v", err)
+	if err := (&regionUpdate{region: "test_reg_a", staging: schemaA}).load(ctx, tx); err != nil {
+		t.Fatalf("load reg_a: %v", err)
 	}
 
 	// The ferry wins even when the path is physically last.
@@ -316,8 +316,8 @@ func TestImportRegionFromStaging_HandlesDuplicateStagingIDsAndMultiRegionMerge(t
 		t.Fatalf("osm_route_members count after A = %d, want 2", rwmCountA)
 	}
 
-	if err := importRegionFromStaging(ctx, tx, schemaB, "test_reg_b"); err != nil {
-		t.Fatalf("importRegionFromStaging(reg_b) failed: %v", err)
+	if err := (&regionUpdate{region: "test_reg_b", staging: schemaB}).load(ctx, tx); err != nil {
+		t.Fatalf("load reg_b: %v", err)
 	}
 
 	// Verify region B updated shared border way 555001 cleanly.
@@ -348,8 +348,8 @@ func TestImportRegionFromStaging_HandlesDuplicateStagingIDsAndMultiRegionMerge(t
 
 	// Clearing reg_a removes exclusive way 555002 and reg_a source_region rows,
 	// while keeping shared border way 555001 owned by reg_b.
-	if err := clearRegionData(ctx, tx, "test_reg_a"); err != nil {
-		t.Fatalf("clearRegionData(reg_a) failed: %v", err)
+	if err := (&regionUpdate{region: "test_reg_a"}).clear(ctx, tx); err != nil {
+		t.Fatalf("clear reg_a: %v", err)
 	}
 
 	var remainingWays int
@@ -398,8 +398,8 @@ func TestImportRegionFromStaging_StoresWaysInSpatialOrder(t *testing.T) {
 		}
 	}
 
-	if err := importRegionFromStaging(ctx, tx, schema, "test_order"); err != nil {
-		t.Fatalf("importRegionFromStaging failed: %v", err)
+	if _, _, err := importWays(ctx, tx, schema); err != nil {
+		t.Fatalf("import ways: %v", err)
 	}
 
 	var ways, placeChanges int
@@ -462,9 +462,9 @@ func TestImportRegionFromStaging_ReturnsOriginalErrorImmediately(t *testing.T) {
 		}
 	}
 
-	err = importRegionFromStaging(ctx, tx, schemaBad, "test_bad")
+	err = (&regionUpdate{region: "test_bad", staging: schemaBad}).load(ctx, tx)
 	if err == nil {
-		t.Fatal("expected importRegionFromStaging to return an error, got nil")
+		t.Fatal("expected an error, got nil")
 	}
 	if !strings.Contains(err.Error(), "import osm_pois:") {
 		t.Errorf("error = %q, want prefix containing %q", err.Error(), "import osm_pois:")

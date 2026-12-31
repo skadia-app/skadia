@@ -61,9 +61,8 @@ func (p *Pipeline) publishOrMerge(ctx context.Context, conn *pgxpool.Conn, b *im
 		return published, err
 	}
 	attemptMerge := func() error {
-		return importTransaction(ctx, conn, func(tx pgx.Tx) error {
-			return mergeRegionRows(ctx, tx, b.staging, b.region, job, record)
-		})
+		_, err := updateRegion(ctx, conn, b.region, b.staging, job, record)
+		return err
 	}
 	err = retryRegionMerge(b.region, attemptMerge,
 		func(err error) (string, string) { return identifyCorruptedRelation(ctx, p.Pool, err) },
@@ -125,23 +124,6 @@ func regionRecorder(regionID, pbfPath string, categories []string, importStart t
 		}
 		return nil
 	}
-}
-
-func mergeRegionRows(ctx context.Context, tx pgx.Tx, stagingSchema, regionID, job string, record recordImport) error {
-	if err := lockStaging(ctx, tx, stagingSchema); err != nil {
-		return err
-	}
-	return withStagingInput(ctx, tx, stagingSchema, func(ctx context.Context) error {
-		if err := writeForJob(ctx, tx, job, regionID, func() error {
-			return replaceRegion(ctx, tx, regionID, stagingSchema)
-		}); err != nil {
-			return err
-		}
-		if record == nil {
-			return nil
-		}
-		return record(ctx, tx)
-	})
 }
 
 // retryRegionMerge retries once after repairing an identified public table.

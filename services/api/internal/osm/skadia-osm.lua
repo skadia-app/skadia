@@ -128,7 +128,7 @@ tables.boundaries = osm2pgsql.define_area_table('osm_boundaries', {
     { column = 'osm_id',         type = 'int8',    not_null = true },
     { column = 'name',           type = 'text' },
     { column = 'boundary_type',  type = 'text' },
-    { column = 'admin_level',    type = 'int2' },
+    { column = 'admin_level',    type = 'int4' },
     { column = 'protect_class',  type = 'text' },
     -- ISO 3166-1 alpha-2 code; only set on country boundaries (admin_level 2)
     { column = 'country_code',   type = 'text' },

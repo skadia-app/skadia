@@ -70,6 +70,7 @@ internal/osm/enrichment.go repairEnrichmentTables:dbaccount.MapStructure
 internal/osm/pipeline.go *Pipeline.RunPerRegion:dbaccount.MapStructure
 internal/osm/pipeline.go *Pipeline.prepareStaging:dbaccount.MapStructure
 internal/osm/pipeline_finalize.go *Pipeline.finalizeRegionImport:dbaccount.MapStructure
+internal/osm/pipeline_finalize.go *Pipeline.vacuumTables:dbaccount.MapStructure
 internal/osm/pipeline_staging.go *Pipeline.ImportRegionFromStaging:dbaccount.MapStructure
 internal/osm/pipeline_staging.go dropImportObjects:dbaccount.MapStructure
 internal/osm/repair.go repairCorruptedTableWith:dbaccount.MapStructure

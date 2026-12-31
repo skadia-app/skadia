@@ -120,11 +120,10 @@ internal/osm/country_boundary_index.go copyCountryBoundaryRow:background # Rollb
 internal/osm/country_boundary_index.go indexCountryBoundaryRow:background # Rollback of its own transaction.
 internal/osm/first_transaction.go finishImport:background # Rollback of the transaction of the import.
 internal/osm/pipeline_staging.go *Pipeline.ClearRegionData:background # Rollback of its own transaction.
-internal/osm/pipeline_staging.go *Pipeline.ImportRegionFromStaging:background # Rollback of its own transaction.
 internal/osm/repair.go execInTx:background # Rollback on the connection of the repair.
 internal/osm/repair.go repairCorruptedTableWith:background x3 # Two session resets and the drop of its work table, all on the connection of the repair.
 internal/osm/required_indexes.go closeConn:background # Close of a connection with changed session settings.
-internal/osm/required_indexes.go prepareIndexSession:background # Reset of the session setting on the connection it changed.
+internal/osm/required_indexes.go prepareMaintenance:background # Reset of the session settings on the connection it changed.
 internal/shadowfs/activity_file_refresh.go RefreshActivityFilePath:background # Unlock on the connection that holds the lock.
 internal/tasks/heartbeat.go *Engine.dropHBLocked:background # Close of the heartbeat connection of the engine.
 

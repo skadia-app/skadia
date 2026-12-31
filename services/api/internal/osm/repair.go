@@ -495,7 +495,7 @@ func restoreReplacedTable(ctx context.Context, pool *pgxpool.Pool, schema, table
 	if err != nil {
 		return fmt.Errorf("repair of %s: no connection to rebuild indexes: %w", qualified, err)
 	}
-	reset, err := prepareIndexSession(ctx, build)
+	reset, err := prepareMaintenance(ctx, build, 0)
 	if err != nil {
 		build.Release()
 		return fmt.Errorf("repair of %s: %w", qualified, err)

@@ -306,7 +306,17 @@ func checkMapMergeAccess(t *testing.T, existing, fail bool) {
 		}
 		return nil
 	}
-	_, err = p.publishOrMerge(ctx, conn, &importBuild{staging: "staging_sample", region: "sample"}, f.job, record, &phaseRecorder{})
+	merge := func() error {
+		_, err := p.publishOrMerge(ctx, conn, &importBuild{staging: "staging_sample", region: "sample"}, f.job, record, &phaseRecorder{})
+		return err
+	}
+	err = merge()
+	if err == nil {
+		// The second merge finds rows to compare and keeps them.
+		f.exec(t, "CREATE TABLE kept AS SELECT ctid AS place, xmin AS writer FROM osm_forests")
+		err = merge()
+		f.check(t, "EXISTS(TABLE kept) AND NOT EXISTS(SELECT place, writer FROM kept EXCEPT SELECT ctid, xmin FROM osm_forests)")
+	}
 	conn.Release()
 	if fail {
 		if !errors.Is(err, interrupted) {

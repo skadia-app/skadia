@@ -35,10 +35,10 @@ type relationFile struct{ tablespace, filenode uint32 }
 // extractCorruptedRelation reads from a corruption error what it can about
 // the corrupted table without asking the database: the schema and table of
 // the error fields, else the filenode of the named data file, else the
-// table of a clearRegionData step ("clear <table>: ..."), which only touches
-// public tables. Steps of importRegionFromStaging ("import <table>: ...")
-// read the staging table and write the public one, so they do not identify
-// the corrupted table.
+// table of a clearing step of regionUpdate ("clear <table>: ..."), which only
+// touches public tables. Its loading steps ("import <table>: ...") read the
+// staging table and write the public one, so they do not identify the
+// corrupted table.
 func extractCorruptedRelation(err error) (schema, table string, file relationFile) {
 	if err == nil {
 		return "", "", file

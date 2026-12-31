@@ -1,6 +1,7 @@
 package osm
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -83,4 +84,41 @@ func TestImportTablesMatchMigratedSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	osmtest.CheckImportTables(t, names)
+}
+
+// An update keeps a row only if the file supplies the type of the column.
+// A different type rewrites every row of the table each time.
+func TestImportTypesMatchMigratedSchema(t *testing.T) {
+	pool := testdb.Open(t)
+	script := string(LuaScript)
+	column := regexp.MustCompile(`column\s*=\s*'(\w+)',\s*type\s*=\s*'(\w+)'`)
+	defs := luaTable.FindAllStringSubmatchIndex(script, -1)
+	checked := 0
+	for i, def := range defs {
+		end := len(script)
+		if i+1 < len(defs) {
+			end = defs[i+1][0]
+		}
+		table := script[def[4]:def[5]]
+		for _, m := range column.FindAllStringSubmatch(script[def[1]:end], -1) {
+			typ := m[2]
+			if strings.HasSuffix(typ, "linestring") {
+				typ = "geometry"
+			}
+			var ok bool
+			var got string
+			if err := pool.QueryRow(t.Context(), `SELECT atttypid=$3::text::regtype, format_type(atttypid,atttypmod)
+				FROM pg_attribute WHERE attrelid=$1::text::regclass AND attname=$2 AND NOT attisdropped`,
+				table, m[1], typ).Scan(&ok, &got); err != nil {
+				t.Fatalf("%s.%s: %v", table, m[1], err)
+			}
+			if !ok {
+				t.Errorf("%s.%s: file has %s, table has %s", table, m[1], m[2], got)
+			}
+			checked++
+		}
+	}
+	if want := strings.Count(script, "{ column = '"); checked != want {
+		t.Errorf("checked %d columns, want %d", checked, want)
+	}
 }

@@ -419,7 +419,7 @@ func ensureRequiredIndexes(ctx context.Context, pool *pgxpool.Pool, cfg ensureCo
 	// they fail instead of going on without it.
 	conn := lock.Conn()
 
-	resetSession, err := prepareIndexSession(ctx, conn)
+	resetSession, err := prepareMaintenance(ctx, conn, 0)
 	if err != nil {
 		return res, err
 	}
@@ -460,20 +460,25 @@ func ensureRequiredIndexes(ctx context.Context, pool *pgxpool.Pool, cfg ensureCo
 	return res, nil
 }
 
-// Concurrent builds run outside transactions and may take minutes.
-// Restore the timeout or close the connection before returning it.
-func prepareIndexSession(ctx context.Context, conn *pgxpool.Conn) (func(), error) {
+// Index builds and VACUUM run outside transactions and may take minutes.
+// A positive lockWait bounds the wait for each lock. The returned function
+// restores the timeouts or closes the connection.
+func prepareMaintenance(ctx context.Context, conn *pgxpool.Conn, lockWait time.Duration) (func(), error) {
 	reset := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := conn.Exec(ctx, `RESET statement_timeout`); err != nil {
-			slog.Warn("osm indexes: resetting the session failed; closing the connection", "error", err)
+		if _, err := conn.Exec(ctx, `RESET statement_timeout; RESET lock_timeout`); err != nil {
+			slog.Warn("osm maintenance: resetting the session failed; closing the connection", "error", err)
 			closeConn(conn)
 		}
 	}
-	if _, err := conn.Exec(ctx, `SET statement_timeout = 0`); err != nil {
+	settings := `SET statement_timeout = 0`
+	if lockWait > 0 {
+		settings += fmt.Sprintf(`; SET lock_timeout = '%dms'`, lockWait.Milliseconds())
+	}
+	if _, err := conn.Exec(ctx, settings); err != nil {
 		reset()
-		return func() {}, fmt.Errorf("prepare index session: %w", err)
+		return func() {}, fmt.Errorf("prepare maintenance session: %w", err)
 	}
 	return reset, nil
 }
@@ -494,7 +499,7 @@ func resolvedIndexBody(body string) string {
 
 // ensureTableIndexes builds the missing required indexes of tables with
 // plain (non-concurrent) CREATE INDEX on up to parallel connections of pool,
-// each prepared with prepareIndexSession. Plain builds block writes on the
+// each prepared with prepareMaintenance. Plain builds block writes on the
 // table while they run and are faster; the import and repair paths use them
 // on tables they have just rebuilt. The caller keeps the maintenance run
 // away (maintenance lock) where that matters.
@@ -519,7 +524,7 @@ func ensureTableIndexes(ctx context.Context, pool *pgxpool.Pool, schema string, 
 			conn, err := pool.Acquire(ctx)
 			var reset func()
 			if err == nil {
-				reset, err = prepareIndexSession(ctx, conn)
+				reset, err = prepareMaintenance(ctx, conn, 0)
 			}
 			if err != nil {
 				slog.Warn("osm indexes: no connection for index builds", "error", err)
