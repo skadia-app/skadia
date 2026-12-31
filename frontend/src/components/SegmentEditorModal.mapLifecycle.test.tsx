@@ -1014,11 +1014,11 @@ describe('Drawing a segment', () => {
   it('refuses the 501st point and says so', () => {
     const { map } = openWithDeferredStyle('draw')
     act(() => {
-      for (let i = 0; i < 500; i++) map.emit('click', 12 + i / 1000, 47)
+      for (let i = 0; i < 2000; i++) map.emit('click', 12 + i / 1000, 47)
     })
-    expect(screen.getByText('Mehr als 500 Punkte sind nicht möglich.')).toBeVisible()
+    expect(screen.getByText('Mehr als 2000 Punkte sind nicht möglich.')).toBeVisible()
     act(() => void map.emit('click', 13, 48))
-    expect(screen.getByText(/^500 Punkte/)).toBeVisible()
+    expect(screen.getByText(/^2000 Punkte/)).toBeVisible()
   })
 
   it('saves the drawn line with closely spaced points, because rides are compared only at its points', async () => {
@@ -1225,7 +1225,7 @@ describe('Drawing a segment', () => {
     act(() => void map.emit('mousemove', 12.01, 47))
     expect(coordinates(mapData(map, 'drawn-next'))).toHaveLength(2)
     act(() => {
-      for (let i = 1; i < 500; i++) map.emit('click', 12 + i / 1000, 47)
+      for (let i = 1; i < 2000; i++) map.emit('click', 12 + i / 1000, 47)
     })
     act(() => void map.emit('mousemove', 13, 47))
     expect(mapData(map, 'drawn-next')).toMatchObject({ features: [] })

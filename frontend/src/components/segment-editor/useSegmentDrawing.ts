@@ -17,7 +17,7 @@ import {
 /** Names of the steps, translated under `segmentEditor.draw.steps`. */
 export type DrawStep = 'add' | 'insert' | 'move' | 'delete' | 'reverse' | 'clear'
 
-/** Steps that can be undone. More than the points a line can have. */
+/** Steps that can be undone. */
 const HISTORY_LIMIT = 1000
 
 /**

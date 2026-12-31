@@ -7,7 +7,7 @@ import { measureCourse } from './measuredCourse'
 type LngLat = [lng: number, lat: number]
 
 /** How many points a line may be given. */
-export const MAX_LINE_POINTS = 500
+export const MAX_LINE_POINTS = 2000
 
 /** Closer points count as one. */
 const SAME_POINT_M = 0.01
