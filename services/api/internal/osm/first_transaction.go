@@ -67,6 +67,11 @@ func canMerge(ctx context.Context, err error) bool {
 	if errors.Is(err, errUseMerge) {
 		return true
 	}
+	// The merge asks for the job in the same way, so a refusal of the check
+	// would only come back after its work. A lock that is taken goes away.
+	if errors.Is(err, errJobCheck) && !isLockTimeout(err) {
+		return false
+	}
 	// Opt in to definite SQL failures, never to I/O, resource, shutdown,
 	// transport errors or an unknown outcome.
 	pg, ok := errors.AsType[*pgconn.PgError](err)

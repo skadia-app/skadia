@@ -216,7 +216,7 @@ func (b *importBuild) lockSwap(ctx context.Context, tx pgx.Tx, job string, deadl
 		return err
 	}
 	if err := checkImportJob(ctx, tx, job, b.region, publishJob); err != nil {
-		return fmt.Errorf("job or area: %w", err)
+		return fmt.Errorf("job or area: %w", jobCheckError(err))
 	}
 	var found bool
 	if err := dbaccount.InSystem(ctx, tx, dbaccount.Maps, func(ctx context.Context) error {

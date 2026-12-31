@@ -3,6 +3,7 @@ package osm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -91,6 +92,40 @@ func TestImportJobCheckWhenBound(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The merge asks for the job in the same way. When the database refuses the
+// check, before the build or at the publication, the import ends with that
+// error and hands nothing over. A lock that is taken still leads to the merge.
+func TestRefusedJobCheckDoesNotMerge(t *testing.T) {
+	for name, right := range map[string]string{"before the build": "SELECT", "at the publication": "UPDATE"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFirstFixture(t)
+			f.stage(t)
+			pool, _ := f.boundMaps(t, 4)
+			ctx := dbaccount.MapStructure(t.Context())
+			conn, err := pool.Acquire(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Release()
+			f.exec(t, grantOnJobs("REVOKE "+right, "FROM"))
+
+			b := &importBuild{staging: "staging_sample", region: "sample"}
+			p := &Pipeline{Pool: pool, CheckSchema: f.CheckSchema}
+			published, err := p.firstImport(ctx, conn, b, f.job, regionRecorder("sample", "", []string{"ways"}, time.Now()), &phaseRecorder{})
+			pg, ok := errors.AsType[*pgconn.PgError](err)
+			if published || !errors.Is(err, errJobCheck) || !ok || pg.Code != "42501" {
+				t.Errorf("published=%t: %v", published, err)
+			}
+			f.check(t, "NOT EXISTS(TABLE osm_ways) AND EXISTS(TABLE staging_sample.osm_ways)")
+			f.check(t, "(SELECT count(*)=0 FROM pg_namespace WHERE nspname='"+b.schema+"')")
+		})
+	}
+	taken := &pgconn.PgError{Code: "55P03", Severity: "ERROR"}
+	if !canMerge(t.Context(), jobCheckError(taken)) || !canMerge(t.Context(), fmt.Errorf("%w: %w", errUseMerge, jobCheckError(errors.New("busy")))) {
+		t.Error("a taken lock no longer leads to the merge")
 	}
 }
 
