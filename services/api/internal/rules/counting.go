@@ -58,6 +58,14 @@ func LegacyCountingChange(field string, excluded bool) (CountingChange, bool) {
 	return CountingChange{}, false
 }
 
+// Without leaves out the areas whose column is listed.
+func (c CountingChange) Without(columns []string) CountingChange {
+	c.areas = slices.DeleteFunc(slices.Clone(c.areas), func(area string) bool {
+		return slices.Contains(columns, model.CountingColumn(area))
+	})
+	return c
+}
+
 func (c CountingChange) Fields() []ActivityChange {
 	fields := make([]ActivityChange, 0, len(c.areas))
 	for _, area := range c.areas {

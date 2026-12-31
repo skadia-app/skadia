@@ -143,13 +143,19 @@ func (ac applyContext) record(mutated bool, field string, value any) {
 	}
 }
 
+// byUser reports the user's own request to apply the rules. It also replaces
+// values set by hand.
+func (ac applyContext) byUser() bool {
+	return Occasion(ac.trigger) == Manual || ac.trigger == "on_manual_apply"
+}
+
 func (ac applyContext) external() bool { return ac.allowExternal && runTaskFires(ac.trigger) }
 
 func (ac applyContext) eligible(rule model.AutomationRule, created time.Time) bool {
 	if !shouldEvaluateRule(rule, ac.trigger) {
 		return false
 	}
-	if Occasion(ac.trigger) == Manual || ac.trigger == "on_manual_apply" || rule.IsSystem || rule.ApplyRetroactive {
+	if ac.byUser() || rule.IsSystem || rule.ApplyRetroactive {
 		return true
 	}
 	return !created.IsZero() && !rule.CreatedAt.IsZero() && !created.Before(rule.CreatedAt)
@@ -329,8 +335,8 @@ func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID 
 	}
 	mutated := false
 	if canonicalTagID != "" {
-		changed, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, "remove_tag_retract", canonicalTagID, database.RuleChangeOptions{Changes: ac.changes})
-		ac.record(changed, "remove_tag_retract", canonicalTagID)
+		applied, changed, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, "remove_tag_retract", canonicalTagID, database.RuleChangeOptions{Changes: ac.changes, OverrideManual: ac.byUser()})
+		ac.record(changed, applied.Field, applied.Value)
 		mutated = mutated || changed
 		if err != nil {
 			return mutated, fmt.Errorf("retract system tag: %w", err)
@@ -350,8 +356,8 @@ func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID 
 				continue
 			}
 		}
-		changed, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, write.Field, write.Value, database.RuleChangeOptions{Changes: ac.changes})
-		ac.record(changed, write.Field, write.Value)
+		applied, changed, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, write.Field, write.Value, database.RuleChangeOptions{Changes: ac.changes, OverrideManual: ac.byUser()})
+		ac.record(changed, applied.Field, applied.Value)
 		mutated = mutated || changed
 		if err != nil {
 			return mutated, fmt.Errorf("retract field %s: %w", write.Field, err)
@@ -511,11 +517,12 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 				continue
 			}
 		}
-		mutated, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, change.Field, val, database.RuleChangeOptions{
+		write, mutated, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, change.Field, val, database.RuleChangeOptions{
 			Changes:             ac.changes,
 			OverrideTagRemovals: ac.overrideTagRemovals,
+			OverrideManual:      ac.byUser(),
 		})
-		ac.record(mutated, change.Field, val)
+		ac.record(mutated, write.Field, write.Value)
 		anyMutated = anyMutated || mutated
 		if err != nil {
 			return anyMutated, fmt.Errorf("apply %s: %w", change.Field, err)

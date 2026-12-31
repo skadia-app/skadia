@@ -957,7 +957,7 @@ func TestApplyRuleChangeTagModifierEligibilityAndSafeRemovalOverride(t *testing.
 	if _, err := pool.Exec(ctx, `INSERT INTO activity_tag_removals (activity_id, tag_id) VALUES ($1, $2)`, runAct, ebikeID); err != nil {
 		t.Fatalf("seed ebike removal: %v", err)
 	}
-	mutated, err := db.ApplyRuleChangeWithOptions(ctx, owner, runAct, "add_tag", ebikeID, RuleChangeOptions{OverrideTagRemovals: true})
+	_, mutated, err := db.ApplyRuleChangeWithOptions(ctx, owner, runAct, "add_tag", ebikeID, RuleChangeOptions{OverrideTagRemovals: true})
 	if err != nil {
 		t.Fatalf("ApplyRuleChangeWithOptions(is_electric on running): %v", err)
 	}
@@ -986,7 +986,7 @@ func TestApplyRuleChangeTagModifierEligibilityAndSafeRemovalOverride(t *testing.
 	if _, err := pool.Exec(ctx, `INSERT INTO activity_tag_removals (activity_id, tag_id) VALUES ($1, $2)`, bikeAct, ebikeID); err != nil {
 		t.Fatalf("seed bike ebike removal: %v", err)
 	}
-	mutated, err = db.ApplyRuleChangeWithOptions(ctx, owner, bikeAct, "add_tag", ebikeID, RuleChangeOptions{OverrideTagRemovals: true})
+	_, mutated, err = db.ApplyRuleChangeWithOptions(ctx, owner, bikeAct, "add_tag", ebikeID, RuleChangeOptions{OverrideTagRemovals: true})
 	if err != nil || !mutated {
 		t.Fatalf("ApplyRuleChangeWithOptions(is_electric on cycling) = (%v, %v), want (true, nil)", mutated, err)
 	}
@@ -1031,7 +1031,7 @@ func TestApplyRuleChangeTagModifierEligibilityAndSafeRemovalOverride(t *testing.
 	if _, err := pool.Exec(ctx, `INSERT INTO activity_tag_removals (activity_id, tag_id) VALUES ($1, $2)`, runAct, customID); err != nil {
 		t.Fatalf("seed stale custom removal: %v", err)
 	}
-	mutated, err = db.ApplyRuleChangeWithOptions(ctx, owner, runAct, "add_tag", customID, RuleChangeOptions{OverrideTagRemovals: true})
+	_, mutated, err = db.ApplyRuleChangeWithOptions(ctx, owner, runAct, "add_tag", customID, RuleChangeOptions{OverrideTagRemovals: true})
 	if err != nil || mutated {
 		t.Fatalf("no-op custom override = (%v, %v), want (false, nil)", mutated, err)
 	}
@@ -1050,7 +1050,7 @@ func TestApplyRuleChangeTagModifierEligibilityAndSafeRemovalOverride(t *testing.
 	if mutated, err := db.ApplyRuleChange(ctx, owner, runAct, "add_tag", customID); err != nil || mutated {
 		t.Fatalf("custom add_tag without override = (%v, %v), want (false, nil)", mutated, err)
 	}
-	if mutated, err := db.ApplyRuleChangeWithOptions(ctx, owner, runAct, "add_tag", customID, RuleChangeOptions{OverrideTagRemovals: true}); err != nil || !mutated {
+	if _, mutated, err := db.ApplyRuleChangeWithOptions(ctx, owner, runAct, "add_tag", customID, RuleChangeOptions{OverrideTagRemovals: true}); err != nil || !mutated {
 		t.Fatalf("custom add_tag with override = (%v, %v), want (true, nil)", mutated, err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM activity_tag_removals WHERE activity_id = $1 AND tag_id = $2)`, runAct, customID).Scan(&customRemovalExists); err != nil {
