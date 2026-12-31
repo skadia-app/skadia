@@ -10797,6 +10797,86 @@
         "create_routing_profile_variant": "Crear variante de perfil de routing"
       }
     },
+    "externalAgents": {
+      "title": "Agentes externos",
+      "description": "Conecta tu propio programa de agente con Skadia. Cada acceso tiene su propia clave y solo lee lo que permites. No puede cambiar nada.",
+      "loadError": "No se pudieron cargar los accesos.",
+      "keysDisabled": "Las claves API están desactivadas en esta instalación. Los accesos existentes no pueden conectarse, pero puedes seguir editándolos y finalizándolos.",
+      "empty": "Todavía no hay ningún acceso. Crea uno y después introduce la dirección y la clave en tu programa de agente.",
+      "used": "{{used}} de {{max}} accesos",
+      "limitReached": "{{used}} de {{max}} accesos. Finaliza uno para crear otro.",
+      "dataNotice": "Lo que lee el agente se envía a tu programa de agente y a su proveedor del modelo.",
+      "actions": {
+        "create": "Crear acceso",
+        "edit": "Editar",
+        "renew": "Nueva clave",
+        "end": "Finalizar"
+      },
+      "list": {
+        "reads": "Lee: {{areas}}",
+        "readsPublicOnly": "Solo lee los datos cartográficos públicos y el estado del servicio",
+        "areaUnavailable": "{{area}} (no disponible)",
+        "lastUsed": "Último uso: {{date}}",
+        "neverUsed": "Nunca usado",
+        "expiresOn": "Válido hasta el {{date}}",
+        "expiredOn": "Caducó el {{date}}",
+        "noExpiry": "Sin caducidad",
+        "expiredHint": "La clave ha caducado. Crea una nueva clave para seguir usando este acceso.",
+        "revokedHint": "La clave se revocó. Crea una nueva clave para seguir usando este acceso."
+      },
+      "form": {
+        "createTitle": "Crear acceso",
+        "editTitle": "Editar acceso",
+        "name": "Nombre",
+        "namePlaceholder": "p. ej. Agente en el portátil",
+        "creating": "Creando…"
+      },
+      "scopeDescriptions": {
+        "documents_text": "Texto reconocido en tus documentos. Puede contener direcciones, nombres o importes.",
+        "sql": "Consultas SQL escritas por el agente. Solo llegan a las áreas que permites aquí."
+      },
+      "connect": {
+        "created": "Acceso creado: {{name}}",
+        "renewed": "Nueva clave: {{name}}",
+        "address": "Dirección",
+        "addressHint": "Introduce la dirección y la clave en tu programa de agente o usa la configuración de abajo. La dirección debe ser accesible desde el dispositivo en el que se ejecuta el programa.",
+        "configuration": "Configuración",
+        "configurationHint": "Para programas con un archivo JSON para servidores MCP. Contiene la clave.",
+        "copied": "Copiado",
+        "copyFailed": "No se pudo copiar. Selecciona el texto y cópialo a mano."
+      },
+      "renew": {
+        "title": "Crear nueva clave",
+        "message": "La clave actual de «{{name}}» deja de funcionar de inmediato. Introduce la nueva en tu programa de agente.",
+        "messageInactive": "Introduce después la nueva clave de «{{name}}» en tu programa de agente.",
+        "confirm": "Crear clave"
+      },
+      "end": {
+        "title": "Finalizar acceso",
+        "message": "¿Finalizar «{{name}}»? El programa de agente pierde el acceso de inmediato. Esto no se puede deshacer.",
+        "confirm": "Finalizar"
+      },
+      "toasts": {
+        "saved": "Acceso guardado",
+        "ended": "Acceso finalizado"
+      },
+      "errors": {
+        "invalid_name": "Introduce un nombre de 100 caracteres como máximo.",
+        "invalid_read_scopes": "Las áreas elegidas ya no corresponden a esta instalación. Recarga la página e inténtalo de nuevo.",
+        "invalid_expiry": "Elige una validez entre 1 día y 10 años, o sin caducidad.",
+        "session_expired": "Tu sesión ha terminado. Vuelve a iniciar sesión.",
+        "api_keys_disabled": "Las claves API están desactivadas en esta instalación.",
+        "access_not_found": "Este acceso ya no existe.",
+        "max_accesses_reached": "Se alcanzó el número máximo de accesos. Finaliza uno para crear otro.",
+        "feature_unavailable": "Un área elegida no está disponible ahora en esta instalación. Revisa la selección.",
+        "too_many_requests": "Demasiados intentos. Espera un momento e inténtalo de nuevo.",
+        "other": "No ha funcionado. Inténtalo de nuevo.",
+        "noAnswer": {
+          "create": "La respuesta no ha llegado. Cierra esta ventana y mira la lista: si el acceso está ahí, crea una nueva clave para él.",
+          "renew": "La respuesta no ha llegado. Es posible que la clave actual ya no funcione. Vuelve a crear una clave nueva."
+        }
+      }
+    },
     "mapFullscreen": {
       "heatmap": "Mapa de calor",
       "showHeatmap": "Mostrar mapa de calor",

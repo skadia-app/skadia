@@ -11,6 +11,7 @@ import ChatWriteTrustSettings from '@/components/ChatWriteTrustSettings'
 import AccountSettingsTab from '@/pages/settings/AccountSettingsTab'
 import AdminSettingsTab from '@/pages/settings/AdminSettingsTab'
 import { type AdminSubTab, resolveAdminSubTab } from '@/pages/settings/adminSubTabs'
+import { ExternalAgentsSection } from '@/pages/settings/externalAgents/ExternalAgentsSection'
 import { MLServiceSection } from '@/pages/settings/MLServiceSection'
 import { NotificationSettingsSection } from '@/pages/settings/NotificationSettingsSection'
 import { ValuePlausibilitySettingsSection } from '@/pages/settings/ValuePlausibilitySettingsSection'
@@ -142,6 +143,7 @@ export default function SettingsPage() {
               <ChatProfileSettings />
               <AssistantAccessSettings />
               <ChatWriteTrustSettings />
+              <ExternalAgentsSection />
             </div>
           )}
 
