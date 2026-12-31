@@ -63,7 +63,7 @@ const REPS = 29
 /** The `repeat_until_…` values. Such a step holds no work of its own, it returns to an earlier step. */
 const REPEATS = new Set([REPEAT_UNTIL_STEPS_COMPLETE, 7, 8, 9, 10, 11, 12, 13, 17, 18, 27])
 
-type StepDuration =
+export type StepDuration =
   | { kind: 'time'; seconds: number | null }
   | { kind: 'distance'; meters: number | null }
   /** `count` is only known for a repeat by number; the other repeats end on a condition. */
@@ -95,8 +95,11 @@ function formatStepDistance(meters: number, options: UnitFormatOptions): string 
 }
 
 /** Undefined for a duration without a value or one that is not put into words, such as a heart rate or calorie goal. */
-export function formatStepDuration(step: WorkoutStep, t: TFunction, options: UnitFormatOptions): string | undefined {
-  const duration = stepDuration(step)
+export function formatStepDuration(
+  duration: StepDuration,
+  t: TFunction,
+  options: UnitFormatOptions,
+): string | undefined {
   switch (duration.kind) {
     case 'time':
       return duration.seconds == null ? undefined : fmtDuration(duration.seconds, 'short')

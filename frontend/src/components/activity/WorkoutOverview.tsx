@@ -1,16 +1,21 @@
 import { useTranslation } from 'react-i18next'
-import type { Workout, WorkoutStep } from '@/api/types'
+import type { Workout } from '@/api/types'
 import { exerciseCategoryLabel } from '@/lib/exerciseCategories'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { formatStepDuration, intensityLabel, stepDuration, workoutIntensity } from '@/lib/workoutSteps'
+import {
+  formatStepDuration,
+  intensityLabel,
+  stepDuration,
+  type StepDuration,
+  workoutIntensity,
+} from '@/lib/workoutSteps'
 
 interface Props {
   workout: Workout
 }
 
 /** Width of a bar: its time in seconds, and the same share for every step without a known time. */
-function stepWeight(step: WorkoutStep): number {
-  const duration = stepDuration(step)
+function stepWeight(duration: StepDuration): number {
   return (duration.kind === 'time' ? duration.seconds : null) ?? 30
 }
 
@@ -19,16 +24,16 @@ export function WorkoutOverview({ workout }: Props) {
   const { options: unitOptions } = useUnitFormatters()
   if (!workout.steps?.length) return null
 
-  const renderSteps = workout.steps.filter(s => stepDuration(s).kind !== 'repeat')
+  const decodedSteps = workout.steps.map(step => ({ step, duration: stepDuration(step) }))
+  const renderSteps = decodedSteps.filter(({ duration }) => duration.kind !== 'repeat')
   if (renderSteps.length === 0) return null
   // Every step may last zero seconds; the bars then have their smallest width.
-  const totalWeight = renderSteps.reduce((acc, s) => acc + stepWeight(s), 0) || 1
+  const totalWeight = renderSteps.reduce((acc, { duration }) => acc + stepWeight(duration), 0) || 1
 
   const repeatTargets = new Set(
-    workout.steps.flatMap(s => {
-      const duration = stepDuration(s)
-      return duration.kind === 'repeat' && duration.fromStep != null ? [duration.fromStep] : []
-    }),
+    decodedSteps.flatMap(({ duration }) =>
+      duration.kind === 'repeat' && duration.fromStep != null ? [duration.fromStep] : [],
+    ),
   )
 
   return (
@@ -41,15 +46,15 @@ export function WorkoutOverview({ workout }: Props) {
       </div>
       <div className="px-4 py-3">
         <div className="flex h-20 gap-0.5 rounded-lg overflow-x-auto">
-          {renderSteps.map((step, i) => {
-            const pct = (stepWeight(step) / totalWeight) * 100
+          {renderSteps.map(({ step, duration }, i) => {
+            const pct = (stepWeight(duration) / totalWeight) * 100
             const color = workoutIntensity(step.intensity).barClass
             const label =
               step.step_name ||
               exerciseCategoryLabel(step.exercise_category, t) ||
               intensityLabel(step.intensity, t) ||
               ''
-            const dur = formatStepDuration(step, t, unitOptions) ?? ''
+            const dur = formatStepDuration(duration, t, unitOptions) ?? ''
             const isLoopStart = repeatTargets.has(step.message_index)
 
             return (

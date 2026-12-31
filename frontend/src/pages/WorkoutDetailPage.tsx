@@ -8,7 +8,7 @@ import { fmtDuration, fmtDateCompact } from '@/lib/format'
 import type { WorkoutActivityRef } from '@/api/types'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { formatStepDuration, intensityLabel, workoutIntensity } from '@/lib/workoutSteps'
+import { formatStepDuration, intensityLabel, stepDuration, workoutIntensity } from '@/lib/workoutSteps'
 
 export default function WorkoutDetailPage() {
   const { t } = useTranslation()
@@ -99,7 +99,7 @@ export default function WorkoutDetailPage() {
                         {step.notes && <div className="text-xs text-neutral-400 font-normal">{step.notes}</div>}
                       </td>
                       <td className="px-4 py-2 tabular-nums text-neutral-600 dark:text-neutral-400">
-                        {formatStepDuration(step, t, unitOptions) ?? '—'}
+                        {formatStepDuration(stepDuration(step), t, unitOptions) ?? '—'}
                       </td>
                       <td className="px-4 py-2">
                         {intensity ? (
