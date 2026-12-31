@@ -302,6 +302,12 @@ user_files.size_bytes number
 # The changed settings in the order of a map.
 auth_audit_log.changed_keys secret
 
+# Jobs, imports and what they leave behind.
+workshop_accounts.taken_over_at time
+workshop_operations.effective_at time
+workshop_operations.at time
+workshop_takeover_checks.at time
+
 # The map data.
 # A short job ends before its first measurement. Whether a job can measure at
 # all shows in the tests of the task runner and of the map import.

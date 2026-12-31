@@ -1,0 +1,90 @@
+# The work that an account starts for itself. Each step compares the rows of
+# all accounts: b has a recording of the same day and the same kinds of data.
+send b POST /api/v1/activities/upload 201 his=activity.id owner=b -- @gpx 2026-11-03T08:30
+send a PATCH /api/v1/activities/$act$ 200 owner=a foreign=404 -- {"visibility":"public"}
+send b PATCH /api/v1/activities/$his$ 200 owner=b foreign=404 -- {"visibility":"public"}
+rows a upkeep.sql
+send a POST /api/v1/activities/re-enrich 202 owner=each foreign=200 -- {"modules":["surfaces"],"ids":["$act$"]}
+job a activity_re_enrich changes=a:activity_enrichments
+send a POST /api/v1/activities/$act$/recompute 202 owner=each foreign=404
+job a activity_recompute changes=a:activities
+send a POST /api/v1/best-efforts/recalc 202 owner=each
+job a recalc_best_efforts changes=a:best_efforts
+send a PUT /api/v1/settings/enrichment 200 -- {"geocode_fallback_provider":"nominatim"}
+rows a places.sql
+send a POST /api/v1/enrichment/geocoding-backfill 202 owner=each
+job a geocoding_backfill changes=a:activities
+send a POST /api/v1/activities/$act$/lifts/recalculate-all 204 owner=each foreign=404
+job a lift_recompute changes=a:activities
+
+# Rules.
+send a POST /api/v1/automation-rules 201 rule=id foreign=400 -- {"name":"Synthetic rule","conditions":[{"field":"distance_m","op":"gt","value":1000}],"conditions_logic":"and","actions":[{"action":"add_tag","params":{"tag_id":"$tag$"}}],"trigger_event":"on_import"}
+send a POST /api/v1/automation-rules/$rule$/apply 202 owner=each foreign=404
+job a rule_apply changes=a:activity_tags
+send a DELETE /api/v1/tags/$tag$/activities 204 foreign=404 -- {"activity_ids":["$act$"]}
+send a POST /api/v1/automation-rules/apply?override_tag_removals=true 202 owner=each
+job a apply_rules changes=a:activity_tags
+
+# Values and their sources.
+rows a values.sql
+send a POST /api/v1/activities/value-decisions/bulk 202 owner=each -- {"action":"ignore"}
+job a value_bulk changes=a:activity_value_decisions
+send a POST /api/v1/activities/$act$/correct-distance 202 owner=each foreign=404
+job a value_transition changes=a:activities
+
+# Segments and hidden places.
+send a POST /api/v1/segments 201 segment=id owner=each -- {"name":"Synthetic segment","sport_group":"bike","visibility":"private","elevation_kind":"uphill","geojson_track":"{\"type\":\"LineString\",\"coordinates\":[[1.000500,1.001000],[1.002000,1.004000],[1.005000,1.010000]]}"}
+send a GET /api/v1/segments/$segment$ 200 foreign=404 state=state
+send a PUT /api/v1/segments/$segment$/course 200 owner=each foreign=404 -- {"state":"$state$","version_change":{"kind":"correction"},"geojson_track":"{\"type\":\"LineString\",\"coordinates\":[[1.000500,1.001000],[1.002000,1.004000],[1.004000,1.008000]]}"}
+job a segment_recalculation changes=a:segment_efforts
+send a POST /api/v1/segments/$segment$/publish 202 foreign=404 -- {}
+send a GET /api/v1/segments/$segment$ 200 foreign=200 state=state
+send a PUT /api/v1/segments/$segment$ 200 owner=each foreign=403 -- {"visibility":"private","state":"$state$"}
+job a segment_recompute changes=a:segments
+send a POST /api/v1/privacy-zones 201 owner=each -- {"name":"Synthetic zone","lat":1.004,"lng":1.002,"radius_m":300}
+job a privacy_tracks changes=a:activity_tracks
+job a segment_effort_zones changes=a:segment_efforts
+
+# Several recordings of one ride, and one activity of several parts. With an
+# owner each step waits for the work of the one before: two changes at once
+# share one run or have one each.
+send a POST /api/v1/activities/upload 201 twin=activity.id owner=a -- @gpx 2026-11-03T08:01 100
+send a PATCH /api/v1/activities/$twin$ 200 owner=a foreign=404 -- {"sport_type":"cycling","sub_type":"mountain"}
+send a POST /api/v1/recording-groups 201 owner=each foreign=404 -- {"activity_ids":["$act$","$twin$"]}
+job a recording_group_sports changes=a:recording_group_members
+job a activity_sport_changes changes=a:activities
+job a stream_recompute changes=a:activities
+send a POST /api/v1/activities/upload 201 swim=activity.id owner=a -- @gpx 2026-11-12T08:00 60
+send a POST /api/v1/activities/upload 201 run=activity.id owner=a -- @gpx 2026-11-12T10:00 60
+send a POST /api/v1/activities/group 201 owner=a foreign=400 parent=id -- {"activity_ids":["$swim$","$run$"],"title":"Synthetic parts"}
+rows a parts.sql
+send a POST /api/v1/activities/$parent$/recompute 202 owner=each foreign=404
+job a recompute_multisport changes=a:activities
+
+# What comes from elsewhere.
+send a POST /api/v1/import/garmin/upload-zip 202 owner=each -- @zip
+job a garmin_import changes=a:users
+send b POST /api/v1/import/strava/upload-zip 202 owner=each -- @zip
+job b strava_import changes=b:users
+send a POST /api/v1/import/komoot/login 200 -- {"email":"route@example.invalid","password":"synthetic","save_credentials":true}
+send a POST /api/v1/import/komoot/start 202 owner=each -- {"import_recorded":true}
+job a komoot_import changes=a:activities
+# A copy goes into an account without recordings.
+send admin POST /api/v1/auth/data-import 202 owner=each -- @zip copy
+job admin data_import changes=admin:gear
+
+# The parts of the gear, for an account that still has the older form.
+rows a settle.sql
+send admin PUT /api/v1/admin/settings 200 -- {"workshop.auto_takeover":"true"}
+rows a takeover.sql
+# The runner of these jobs wakes for b and takes that of a along.
+send b POST /api/v1/activities/value-decisions/bulk 202 -- {"action":"ignore"}
+# It has nothing to print the rows before; jobs_done.sql looks at the result.
+job a workshop_takeover
+rows a jobs_done.sql
+
+# The recordings of all accounts are unpacked and packed.
+send admin PUT /api/v1/admin/settings 200 owner=each -- {"timescale.compression":"false"}
+job admin compression_toggle changes=admin:server_settings
+send admin PUT /api/v1/admin/settings 200 owner=each -- {"timescale.compression":"true"}
+job admin compression_toggle changes=admin:server_settings

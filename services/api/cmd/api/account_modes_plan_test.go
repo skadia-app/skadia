@@ -98,7 +98,7 @@ const (
 	modeFastCheck = "go test ./cmd/api -run TestAccountModesPlan"
 	// modeOpenLimit is the number of routes, job kinds and tasks that have
 	// neither a step nor an exception yet.
-	modeOpenLimit = 30
+	modeOpenLimit = 1
 )
 
 type modeStep struct {
@@ -850,12 +850,8 @@ func TestAccountModesPlan(t *testing.T) {
 	}
 	known := modeKnownKeys(routes)
 	problems = slices.Concat(problems, more, last, modeCoverage(plan, rest, known))
-	switch open := len(rest.open); {
-	case open > modeOpenLimit:
-		problems = append(problems, fmt.Sprintf("%s has %d open entries, modeOpenLimit is %d: the list must not grow, a new route, job kind or task gets a step in %s",
-			modeOpenPath, open, modeOpenLimit, modeDir))
-	case open < modeOpenLimit:
-		problems = append(problems, fmt.Sprintf("%s has %d open entries: lower modeOpenLimit to that", modeOpenPath, open))
+	if open := len(rest.open); open != modeOpenLimit {
+		problems = append(problems, fmt.Sprintf("%s has %d open entries, want %d: a new route, job kind or task gets a step in %s", modeOpenPath, open, modeOpenLimit, modeDir))
 	}
 	if len(problems) > 0 {
 		t.Fatal(strings.Join(problems, "\n"))
