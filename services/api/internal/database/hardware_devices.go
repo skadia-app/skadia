@@ -843,42 +843,104 @@ func (db *DB) LinkRecordingDevice(ctx context.Context, activityID string, d mode
 // This intentionally uses field-based matching, NOT array index / device_index.
 func (db *DB) LinkSensorDevice(ctx context.Context, activityID string, sr model.SensorRecord, d model.DeviceUpsert) error {
 	return db.linkHWDevice(ctx, activityID, d, func(q rowQuerier, deviceID string) error {
-		return setSensorDeviceID(ctx, q, activityID, sr, deviceID)
+		link := sensorDeviceLink(activityID, sr, deviceID)
+		if _, err := q.Exec(ctx, link.SQL, link.Arguments...); err != nil {
+			return fmt.Errorf("link sensor device: %w", err)
+		}
+		return nil
 	})
 }
 
-func setSensorDeviceID(ctx context.Context, q rowQuerier, activityID string, sr model.SensorRecord, deviceID string) error {
-	var err error
-
+func sensorDeviceLink(activityID string, sr model.SensorRecord, deviceID string) pgx.QueuedQuery {
 	if sr.SerialNumber != nil {
 		// Same identity rule as UpsertHWDevice / idx_devices_serial: one
 		// activity may carry sensors of different manufacturer families that
 		// report the same serial number.
-		_, err = q.Exec(ctx,
-			`UPDATE activity_sensors SET device_id = $1
+		return pgx.QueuedQuery{
+			SQL: `UPDATE activity_sensors SET device_id = $1
 			 WHERE activity_id = $2 AND serial_number = $3
 			   AND skadia_device_manufacturer_family(manufacturer_id) = skadia_device_manufacturer_family($4)`,
-			deviceID, activityID, *sr.SerialNumber, int(sr.ManufacturerID),
-		)
-	} else if sr.AntDeviceNumber != nil {
-		_, err = q.Exec(ctx,
-			`UPDATE activity_sensors SET device_id = $1
+			Arguments: []any{deviceID, activityID, *sr.SerialNumber, int(sr.ManufacturerID)},
+		}
+	}
+	if sr.AntDeviceNumber != nil {
+		return pgx.QueuedQuery{
+			SQL: `UPDATE activity_sensors SET device_id = $1
 			 WHERE activity_id = $2 AND ant_device_number = $3 AND serial_number IS NULL`,
-			deviceID, activityID, *sr.AntDeviceNumber,
-		)
-	} else {
-		_, err = q.Exec(ctx,
-			`UPDATE activity_sensors SET device_id = $1
+			Arguments: []any{deviceID, activityID, *sr.AntDeviceNumber},
+		}
+	}
+	return pgx.QueuedQuery{
+		SQL: `UPDATE activity_sensors SET device_id = $1
 			 WHERE activity_id = $2
 			   AND manufacturer_id = $3
 			   AND product_name = $4
 			   AND serial_number IS NULL AND ant_device_number IS NULL`,
-			deviceID, activityID, sr.ManufacturerID, sr.ProductName,
-		)
+		Arguments: []any{deviceID, activityID, sr.ManufacturerID, sr.ProductName},
+	}
+}
+
+// deviceLinks restore the devices of replaced sensor and app rows.
+type deviceLinks struct{ sensors, apps []pgx.QueuedQuery }
+
+// deviceLinksTx reads the devices of an activity's sensors and apps before their
+// rows are replaced. Without them the new rows would name no device until they
+// are linked again, and DeleteOrphanDevices could take the device away. The
+// devices stay locked, so that none is merged or deleted before the commit.
+func deviceLinksTx(ctx context.Context, tx pgx.Tx, activityID string) (deviceLinks, error) {
+	var links deviceLinks
+	// A merge that ended while the lock was waiting has moved the rows to
+	// another device: look again until all of them are locked.
+	locked := []string{}
+	for {
+		rows, err := tx.Query(ctx, `
+			SELECT DISTINCT used.device_id::text FROM (`+sensorUsesSQL()+`) used
+			WHERE used.activity_id = $1 AND used.device_id <> ALL($2::uuid[])`, activityID, locked)
+		if err != nil {
+			return links, fmt.Errorf("read devices: %w", err)
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return links, fmt.Errorf("read devices: %w", err)
+		}
+		if len(ids) == 0 {
+			if len(locked) == 0 {
+				return links, nil
+			}
+			break
+		}
+		if _, err := tx.Exec(ctx, `SELECT FROM devices WHERE id = ANY($1::uuid[]) ORDER BY id FOR KEY SHARE`, ids); err != nil {
+			return links, fmt.Errorf("lock devices: %w", err)
+		}
+		locked = append(locked, ids...)
 	}
 
+	var deviceID string
+	var sr model.SensorRecord
+	rows, err := tx.Query(ctx, `
+		SELECT device_id::text, serial_number, ant_device_number, COALESCE(manufacturer_id, 0), COALESCE(product_name, '')
+		FROM activity_sensors WHERE activity_id = $1 AND device_id IS NOT NULL ORDER BY id`, activityID)
 	if err != nil {
-		return fmt.Errorf("set sensor device id: %w", err)
+		return links, fmt.Errorf("read sensor devices: %w", err)
 	}
-	return nil
+	if _, err := pgx.ForEachRow(rows, []any{&deviceID, &sr.SerialNumber, &sr.AntDeviceNumber, &sr.ManufacturerID, &sr.ProductName}, func() error {
+		links.sensors = append(links.sensors, sensorDeviceLink(activityID, sr, deviceID))
+		return nil
+	}); err != nil {
+		return links, fmt.Errorf("read sensor devices: %w", err)
+	}
+	var applicationID []byte
+	rows, err = tx.Query(ctx, `
+		SELECT device_id::text, application_id
+		FROM activity_developer_apps WHERE activity_id = $1 AND device_id IS NOT NULL`, activityID)
+	if err != nil {
+		return links, fmt.Errorf("read app devices: %w", err)
+	}
+	if _, err := pgx.ForEachRow(rows, []any{&deviceID, &applicationID}, func() error {
+		links.apps = append(links.apps, developerAppDeviceLink(activityID, applicationID, deviceID))
+		return nil
+	}); err != nil {
+		return links, fmt.Errorf("read app devices: %w", err)
+	}
+	return links, nil
 }

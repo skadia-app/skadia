@@ -130,7 +130,14 @@ func (b *recordingBatch) group(name, clear string, args ...any) *pgx.Batch {
 }
 
 func replaceRecordingRowsTx(ctx context.Context, tx pgx.Tx, id string, data, shown *model.ActivityData, rows RecordingRows) (RecordingWrite, error) {
-	groups := rows.recordingBatch(id, normalizedRecording(data), shown)
+	var links deviceLinks
+	if rows.Sensors {
+		var err error
+		if links, err = deviceLinksTx(ctx, tx, id); err != nil {
+			return RecordingWrite{}, err
+		}
+	}
+	groups := rows.recordingBatch(id, normalizedRecording(data), shown, links)
 	if len(groups) == 0 {
 		return RecordingWrite{}, nil
 	}
@@ -257,11 +264,19 @@ func (b recordingBatch) replay(ctx context.Context, tx pgx.Tx, id string, rr []u
 	return result, nil
 }
 
-func (rows RecordingRows) recordingBatch(id string, data, shown *model.ActivityData) recordingBatch {
+func (rows RecordingRows) recordingBatch(id string, data, shown *model.ActivityData, links deviceLinks) recordingBatch {
 	var b recordingBatch
 	if rows.Sensors {
-		queueSensors(b.group("sensors", "DELETE FROM activity_sensors WHERE activity_id=$1", id), id, data.Sensors)
-		queueDeveloperApps(b.group("developer_apps", "DELETE FROM activity_developer_apps WHERE activity_id=$1", id), id, data.DeveloperApps)
+		sensors := b.group("sensors", "DELETE FROM activity_sensors WHERE activity_id=$1", id)
+		queueSensors(sensors, id, data.Sensors)
+		for _, link := range links.sensors {
+			sensors.Queue(link.SQL, link.Arguments...)
+		}
+		apps := b.group("developer_apps", "DELETE FROM activity_developer_apps WHERE activity_id=$1", id)
+		queueDeveloperApps(apps, id, data.DeveloperApps)
+		for _, link := range links.apps {
+			apps.Queue(link.SQL, link.Arguments...)
+		}
 	}
 	if rows.Dive {
 		gases := b.group("dive_gases", "DELETE FROM activity_dive_gases WHERE activity_id=$1", id)

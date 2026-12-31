@@ -548,13 +548,18 @@ func TestLinkSensorsWhileTheirDeviceIsMerged(t *testing.T) {
 		name   string
 		linked bool // before the merge
 		run    func(user, activity string, d model.DeviceUpsert) error
+		target bool // the sensor must follow the merge
 	}{
 		{"link again", true, func(_, activity string, d model.DeviceUpsert) error {
 			return db.LinkSensorDevice(t.Context(), activity, sensor, d)
-		}},
+		}, false},
 		{"first link", false, func(_, activity string, d model.DeviceUpsert) error {
 			return db.LinkSensorDevice(t.Context(), activity, sensor, d)
-		}},
+		}, false},
+		{"replace the rows", true, func(user, activity string, _ model.DeviceUpsert) error {
+			_, err := db.ReplaceRecordingRows(t.Context(), user, activity, &model.ActivityData{Sensors: []model.SensorRecord{sensor}}, &model.ActivityData{}, RecordingRows{Sensors: true})
+			return err
+		}, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			userID := hwDeviceTestUser(t, db)
@@ -611,7 +616,7 @@ func TestLinkSensorsWhileTheirDeviceIsMerged(t *testing.T) {
 			if err := db.Pool.QueryRow(t.Context(), `SELECT COALESCE(device_id::text, '') FROM activity_sensors WHERE activity_id = $1`, activity).Scan(&got); err != nil {
 				t.Fatal(err)
 			}
-			if got == "" || got == source {
+			if got == "" || got == source || tt.target && got != target {
 				t.Errorf("the sensor is linked to %q; source %s, target %s", got, source, target)
 			}
 		})

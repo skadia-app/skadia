@@ -2,6 +2,7 @@ package importer
 
 import (
 	"context"
+	"maps"
 	"testing"
 	"time"
 
@@ -143,5 +144,66 @@ func TestRegisterRecordingSensorsWhileOrphansAreDeleted(t *testing.T) {
 	}
 	if got := r.linkedDevice(t); got != device {
 		t.Errorf("the app is linked to %q, want the existing device %s", got, device)
+	}
+}
+
+// Reprocessing replaces the sensors and apps of an activity before it links
+// them again. The cleanup can run in between and must not take the devices.
+func TestReplacedRecordingRowsKeepTheirDevices(t *testing.T) {
+	r := newAppRecording(t)
+	serial := int64(424242)
+	sensor := func(index int16, serial *int64, ant *int32, name string) model.SensorRecord {
+		return model.SensorRecord{
+			DeviceIndex: index, SerialNumber: serial, AntDeviceNumber: ant, SourceType: "antplus", ManufacturerID: 32, ProductName: name,
+			DeviceUpsert: &model.DeviceUpsert{Type: "sensor", SourceType: "antplus", ManufacturerID: 32, SerialNumber: serial, AntDeviceNumber: ant, ProductName: name},
+		}
+	}
+	ant := int32(4242)
+	data := &model.ActivityData{
+		StartedAt:     time.Now(),
+		DeveloperApps: []model.DeveloperAppRecord{r.app},
+		Sensors:       []model.SensorRecord{sensor(1, &serial, nil, "Serial"), sensor(2, nil, &ant, "ANT"), sensor(3, nil, nil, "Name")},
+	}
+	ctx := dbaccount.As(t.Context(), r.user)
+	replace := func() database.RecordingWrite {
+		t.Helper()
+		write, err := r.db.ReplaceRecordingRows(ctx, r.user, r.activity, data, data, database.RecordingRows{Sensors: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return write
+	}
+	links := func() map[string]string {
+		t.Helper()
+		var found map[string]string
+		if err := r.setup.QueryRow(t.Context(), `
+			SELECT jsonb_object_agg(d.product_name, d.id || ' ' || COALESCE(d.custom_name, '')) FROM devices d
+			WHERE d.id IN (SELECT device_id FROM activity_sensors WHERE activity_id = $1
+			               UNION SELECT device_id FROM activity_developer_apps WHERE activity_id = $1)`, r.activity).Scan(&found); err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+
+	if !RegisterRecordingSensors(ctx, r.db, r.user, r.activity, data, replace()) {
+		t.Fatal("the sensors were not registered")
+	}
+	if _, err := r.setup.Exec(t.Context(), `UPDATE devices SET custom_name = 'My ' || product_name WHERE user_id = $1`, r.user); err != nil {
+		t.Fatal(err)
+	}
+	want := links()
+	if len(want) != 4 {
+		t.Fatalf("linked devices: %v", want)
+	}
+
+	write := replace()
+	if _, err := r.db.DeleteOrphanDevices(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !RegisterRecordingSensors(ctx, r.db, r.user, r.activity, data, write) {
+		t.Error("the sensors were not registered again")
+	}
+	if got := links(); !maps.Equal(got, want) {
+		t.Errorf("devices after reprocessing: %v, want %v", got, want)
 	}
 }
