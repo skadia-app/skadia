@@ -17,6 +17,7 @@ export function useSegmentResults(segment: Segment | undefined, viewerId?: strin
     segmentId,
     viewerId,
     query: resolved ? leaderboardQuery(resolved) : undefined,
+    sort: resolved?.selection.sort,
     enabled: resolved?.selection.tab === 'leaderboard',
   })
 

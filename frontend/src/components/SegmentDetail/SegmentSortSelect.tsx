@@ -1,7 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import type { SegmentSort } from '@/lib/segmentSort'
-
-const CHOICES = ['time-asc', 'time-desc', 'date-desc', 'date-asc'] as const
+import { SEGMENT_SORTS, type SegmentSort, sortName, sortNamed } from '@/lib/segmentSort'
 
 interface SegmentSortSelectProps {
   sort: SegmentSort
@@ -16,13 +14,10 @@ export function SegmentSortSelect({ sort, onSort }: SegmentSortSelectProps) {
       {t('segmentDetail.ownTimes.sort.label')}
       <select
         className="min-h-10 min-w-0 cursor-pointer rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-2 py-1.5 text-neutral-900 dark:text-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT"
-        value={`${sort.by}-${sort.order}`}
-        onChange={event => {
-          const [by, order] = event.target.value.split('-') as [SegmentSort['by'], SegmentSort['order']]
-          onSort({ by, order })
-        }}
+        value={sortName(sort)}
+        onChange={event => onSort(sortNamed(event.target.value) ?? sort)}
       >
-        {CHOICES.map(choice => (
+        {SEGMENT_SORTS.map(choice => (
           <option key={choice} value={choice}>
             {t(`segmentDetail.ownTimes.sort.${choice}`)}
           </option>

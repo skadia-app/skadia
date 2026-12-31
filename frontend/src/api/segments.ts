@@ -298,6 +298,8 @@ export interface LeaderboardEntry {
   started_at: string
   /** The day the activity started, where it started. An older server leaves it out. */
   local_date?: string
+  /** The time in first place of the list with its filters. An older server leaves it out. */
+  best_time_s?: number
   display_name: string
   gear_name?: string
 }
@@ -315,6 +317,11 @@ export type SegmentLeaderboardQuery = {
   gear_id?: string
   version_id?: string
   leaderboard_equivalence_group_id?: string
+  /** Order and number of rows need a sport and a direction. */
+  sort?: 'time' | 'date'
+  order?: 'asc' | 'desc'
+  /** At most 1000 */
+  limit?: number
 }
 
 /** Without a scope, the times are ranked on the course of today. */

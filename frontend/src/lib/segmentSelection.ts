@@ -12,6 +12,7 @@ import { addDays, presetToRange } from '@/lib/accountDay'
 import { isCalendarDay } from '@/lib/dateUtils'
 import { segmentHasDirection } from '@/lib/segmentDirection'
 import { ALL_VERSIONS, leaderboardPeriods } from '@/lib/segmentLeaderboard'
+import { FASTEST_FIRST, isSameSort, type SegmentSort, sortName, sortNamed } from '@/lib/segmentSort'
 import { activeSegmentTab, SEGMENT_TAB_PARAM, type SegmentTab, segmentTabs } from '@/lib/segmentTabs'
 
 // The one selection of the segment page. The address holds what somebody asked
@@ -40,10 +41,13 @@ export interface SelectionWishes {
   electric?: string
   /** An id, or NO_GEAR. */
   gear?: string
+  /** The order of both lists. */
+  sort?: SegmentSort
 }
 
 export interface SegmentSelection extends SelectionWishes {
   tab: SegmentTab
+  sort: SegmentSort
   direction: Direction
   electric?: 'exclude_electric' | 'only_electric'
 }
@@ -262,6 +266,7 @@ export function resolveSelection(sources: SelectionSources, wishes: SelectionWis
       directions.find(d => d === wishes.direction) ?? (directed && chosen ? preferredDirection(chosen) : 'forward'),
     course: courses.find(c => c.id === wishes.course)?.id ?? defaultCourse,
     period: wishes.period,
+    sort: wishes.sort ?? FASTEST_FIRST,
   }
   const filters = filterable ? offeredFilters(sources, selection) : { subTypes: [], electric: false, gears: [] }
   selection.subType = filters.subTypes.find(id => id === wishes.subType)
@@ -313,7 +318,7 @@ function readPeriod(params: URLSearchParams): SelectionWishes['period'] {
 
 export function readWishes(params: URLSearchParams): SelectionWishes {
   const plain = PLAIN_FIELDS.map(field => [field, params.get(PARAMS[field]) || undefined])
-  return { ...Object.fromEntries(plain), period: readPeriod(params) }
+  return { ...Object.fromEntries(plain), period: readPeriod(params), sort: sortNamed(params.get('sort')) }
 }
 
 /** Another sport keeps the direction, unless the own times of that sport are all in the other one. */
@@ -360,6 +365,7 @@ export function addressAfter(
   write('period', typeof period === 'string' ? period : undefined)
   write('from', range?.from)
   write('to', range?.to)
+  write('sort', isSameSort(selection.sort, FASTEST_FIRST) ? undefined : sortName(selection.sort))
   return next
 }
 

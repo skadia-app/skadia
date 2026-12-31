@@ -12029,6 +12029,7 @@
       "onlyElectric": "Solo E-Bikes",
       "people_one": "{{count}} persona",
       "people_other": "{{count}} personas",
+      "limit": "Se muestran como máximo {{limit}} personas. El período, los filtros o el orden inverso muestran el resto.",
       "placeOfPeople_one": "Puesto {{place}} de {{count}} persona",
       "placeOfPeople_other": "Puesto {{place}} de {{count}} personas",
       "current": "Actual",
@@ -12046,8 +12047,9 @@
       "failed": "No se ha podido cargar la clasificación.",
       "columns": {
         "rank": "Puesto",
-        "athlete": "Atleta",
+        "name": "Nombre",
         "time": "Tiempo",
+        "gap": "Diferencia",
         "date": "Fecha",
         "gear": "Equipamiento"
       }

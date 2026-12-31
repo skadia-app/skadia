@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { FASTEST_FIRST, sortOwnTimes, toggleSort } from './segmentSort'
+import { FASTEST_FIRST, SEGMENT_SORTS, sortName, sortNamed, sortOwnTimes, toggleSort } from './segmentSort'
 
 const time = (id: string, elapsed_time_s: number, day: string, start: string) => ({
   id,
@@ -41,4 +41,10 @@ it('reverses the active column and starts another with the fastest or the latest
   expect(toggleSort(FASTEST_FIRST, 'time')).toEqual({ by: 'time', order: 'desc' })
   expect(toggleSort(FASTEST_FIRST, 'date')).toEqual({ by: 'date', order: 'desc' })
   expect(toggleSort({ by: 'date', order: 'desc' }, 'time')).toEqual(FASTEST_FIRST)
+})
+
+it('names every order for the address and ignores other names', () => {
+  expect(SEGMENT_SORTS.map(name => sortName(sortNamed(name)!))).toEqual([...SEGMENT_SORTS])
+  expect(sortNamed('name-asc')).toBeUndefined()
+  expect(sortNamed(null)).toBeUndefined()
 })

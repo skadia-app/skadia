@@ -2,10 +2,12 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { SegmentLeaderboardQuery } from '@/api/segments'
-import { useSegmentLeaderboard } from '@/hooks/useSegmentLeaderboard'
+import type { LeaderboardEntry, SegmentLeaderboardQuery } from '@/api/segments'
+import { useState } from 'react'
+import { MAX_ROWS, type SegmentLeaderboardState, useSegmentLeaderboard } from '@/hooks/useSegmentLeaderboard'
 import type { SegmentAnswersState } from '@/hooks/useSegmentPerformances'
 import { i18n } from '@/i18n/i18n'
+import { FASTEST_FIRST } from '@/lib/segmentSort'
 import { SegmentLeaderboard } from './SegmentLeaderboard'
 
 const { leaderboard } = vi.hoisted(() => ({ leaderboard: vi.fn() }))
@@ -36,8 +38,11 @@ const answered: SegmentAnswersState = {
 }
 
 function List({ query, loaded }: { query: SegmentLeaderboardQuery; loaded: SegmentAnswersState }) {
-  const state = useSegmentLeaderboard({ segmentId: 'seg', viewerId: 'viewer', query, enabled: true })
-  return <SegmentLeaderboard leaderboard={state} viewerId="viewer" loaded={loaded} empty={<p>Leer</p>} />
+  const [sort, setSort] = useState(FASTEST_FIRST)
+  const state = useSegmentLeaderboard({ segmentId: 'seg', viewerId: 'viewer', query, sort, enabled: true })
+  return (
+    <SegmentLeaderboard leaderboard={state} viewerId="viewer" loaded={loaded} onSort={setSort} empty={<p>Leer</p>} />
+  )
 }
 function show(query: SegmentLeaderboardQuery = {}, loaded = answered) {
   render(
@@ -74,6 +79,58 @@ describe('SegmentLeaderboard', () => {
     show()
     expect(await screen.findByText('Person 2')).toBeInTheDocument()
     expect(screen.queryByText(/Personen/)).toBeNull()
+  })
+
+  it('neither sorts nor lengthens the list of a server that cannot', async () => {
+    leaderboard.mockResolvedValue([...people(100, { participant_count: 250 }), person(180, { user_id: 'viewer' })])
+    show()
+    expect((await screen.findByText('Person 180')).closest('tr')).toHaveClass('border-double')
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.queryByRole('columnheader', { name: 'Abstand' })).toBeNull()
+  })
+
+  it('does not set the own entry apart where only this one was missing', async () => {
+    const last = person(101, { user_id: 'viewer', participant_count: 101, best_time_s: 71 })
+    leaderboard.mockResolvedValue([...people(100, { participant_count: 101, best_time_s: 71 }), last])
+    show()
+    expect((await screen.findByText('Person 101')).closest('tr')).not.toHaveClass('border-double')
+    expect(screen.queryByRole('button', { name: /weitere/ })).toBeNull()
+  })
+
+  it('says at the longest list what shows the rest', () => {
+    const state: SegmentLeaderboardState = {
+      rows: people(2, { participant_count: 1200, best_time_s: 71 }) as LeaderboardEntry[],
+      listed: MAX_ROWS,
+      sort: FASTEST_FIRST,
+      sortable: true,
+      people: 1200,
+      remaining: 0,
+      showMore: vi.fn(),
+      isOutdated: false,
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+      ignoresFilters: false,
+      retry: vi.fn(),
+    }
+    render(<SegmentLeaderboard leaderboard={state} loaded={answered} onSort={vi.fn()} empty={null} />)
+    expect(screen.getByText(/höchstens 1000 Personen.*umgekehrte Sortierung/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /weitere/ })).toBeNull()
+  })
+
+  it('keeps the rows in their order when another order cannot be loaded', async () => {
+    leaderboard.mockResolvedValueOnce(people(3, { best_time_s: 71 })).mockRejectedValueOnce(new Error('offline'))
+    show()
+    const date = await screen.findByRole('button', { name: 'Datum' })
+    fireEvent.click(date)
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.getByText('Person 1')).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Zeit' })).toHaveAttribute('aria-sort', 'ascending')
+    leaderboard.mockResolvedValue(people(3, { best_time_s: 71 }).reverse())
+    fireEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
+    await waitFor(() =>
+      expect(screen.getByRole('columnheader', { name: 'Datum' })).toHaveAttribute('aria-sort', 'descending'),
+    )
   })
 
   it('does not call the list empty without knowing what there are times for', async () => {

@@ -12029,6 +12029,7 @@
       "onlyElectric": "Nur E-Bikes",
       "people_one": "{{count}} Person",
       "people_other": "{{count}} Personen",
+      "limit": "Es werden höchstens {{limit}} Personen gezeigt. Zeitraum, Filter oder die umgekehrte Sortierung zeigen den Rest.",
       "placeOfPeople_one": "Platz {{place}} von {{count}} Person",
       "placeOfPeople_other": "Platz {{place}} von {{count}} Personen",
       "current": "Aktuell",
@@ -12045,9 +12046,10 @@
       "showMine": "Meine Zeiten öffnen",
       "failed": "Die Bestenliste konnte nicht geladen werden.",
       "columns": {
-        "rank": "Rang",
-        "athlete": "Athlet",
+        "rank": "Platz",
+        "name": "Name",
         "time": "Zeit",
+        "gap": "Abstand",
         "date": "Datum",
         "gear": "Ausrüstung"
       }

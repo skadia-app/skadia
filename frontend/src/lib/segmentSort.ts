@@ -8,6 +8,21 @@ export interface SegmentSort {
 
 export const FASTEST_FIRST: SegmentSort = { by: 'time', order: 'asc' }
 
+/** The orders by name, as they stand in the address and in the field for narrow screens. */
+export const SEGMENT_SORTS = ['time-asc', 'time-desc', 'date-desc', 'date-asc'] as const
+
+export function sortName({ by, order }: SegmentSort): (typeof SEGMENT_SORTS)[number] {
+  return `${by}-${order}`
+}
+
+export function sortNamed(name: string | null): SegmentSort | undefined {
+  if (!SEGMENT_SORTS.some(known => known === name)) return undefined
+  const [by, order] = name!.split('-') as [SegmentSort['by'], SegmentSort['order']]
+  return { by, order }
+}
+
+export const isSameSort = (a: SegmentSort, b: SegmentSort) => sortName(a) === sortName(b)
+
 /** What a column header does: reverse its own order, or start with the fastest or the latest. */
 export function toggleSort(sort: SegmentSort, by: SegmentSort['by']): SegmentSort {
   if (sort.by === by) return { by, order: sort.order === 'asc' ? 'desc' : 'asc' }

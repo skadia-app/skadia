@@ -31,7 +31,6 @@ import { CourseEditor } from '@/components/segment-editor/CourseEditor'
 import SegmentEditModal from '@/components/SegmentEditModal'
 import DifficultyBadge from '@/components/DifficultyBadge'
 import { Spinner } from '@/components/ui/Spinner'
-import { FASTEST_FIRST, type SegmentSort } from '@/lib/segmentSort'
 import { ALL_VERSIONS } from '@/lib/segmentLeaderboard'
 import { leaderboardEmptyReason, ownTimesEmptyReason } from '@/lib/segmentSelection'
 import { type SegmentResultsState, useSegmentResults } from '@/hooks/useSegmentResults'
@@ -379,7 +378,6 @@ function SegmentResults({
   ownRun: boolean
 }) {
   const { t } = useTranslation()
-  const [sort, setSort] = useState<SegmentSort>(FASTEST_FIRST)
   const { loaded, selection, own, trend, leaderboard } = results
   const { resolved, sources, change, reset } = selection
   const tab = resolved?.selection.tab
@@ -453,8 +451,8 @@ function SegmentResults({
                   />
                 }
                 hasRanking={!isImportedLift(segment)}
-                sort={sort}
-                onSort={setSort}
+                sort={resolved.selection.sort}
+                onSort={sort => change({ sort })}
               />
             </div>
           ) : (
@@ -462,6 +460,7 @@ function SegmentResults({
               leaderboard={leaderboard}
               viewerId={viewerId}
               loaded={loaded}
+              onSort={sort => change({ sort })}
               empty={
                 <EmptyTimes
                   list="leaderboard"

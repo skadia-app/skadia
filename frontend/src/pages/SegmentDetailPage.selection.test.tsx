@@ -116,7 +116,7 @@ function leaderboard(query: Query = {}): LeaderboardEntry[] {
     .filter(ride => sportOf(ride) === query.sport_type && !!ride.reverse === query.is_reverse)
     .sort((a, b) => a.time - b.time)
   for (const ride of listed) if (!best.has(ride.person ?? 'me')) best.set(ride.person ?? 'me', ride)
-  return [...best].map(
+  const rows = [...best].map(
     ([person, ride], index) =>
       ({
         id: ride.id,
@@ -125,11 +125,20 @@ function leaderboard(query: Query = {}): LeaderboardEntry[] {
         elapsed_time_s: ride.time,
         rank_overall: index + 1,
         participant_count: best.size,
+        best_time_s: listed[0].time,
         started_at: `${dayOf(ride)}T10:00:00Z`,
         local_date: dayOf(ride),
       }) as LeaderboardEntry,
   )
+  // Equal days follow the places.
+  if (query.sort === 'date') rows.sort((a, b) => a.local_date!.localeCompare(b.local_date!))
+  if (query.order === 'desc') rows.reverse()
+  const { limit = 100 } = query
+  return [...rows.slice(0, limit), ...rows.slice(limit).filter(row => row.user_id === 'me')]
 }
+/** Others with the times 101, 102 and so on. */
+const crowd = (count: number) =>
+  Array.from({ length: count }, (_, i): Ride => ({ id: `p${i}`, person: `Person ${i + 1}`, time: 101 + i }))
 
 function versions(): SegmentVersions {
   const change = '2026-04-01T00:00:00'
@@ -209,21 +218,17 @@ const chart = () => text('Verlauf')
 const address = () => text('Adresse')
 const ownTimes = () => within(screen.getByRole('tabpanel')).queryAllByRole('link')
 const ownRows = () => ownTimes().map(link => link.textContent)
-/** Place and name of every person. */
+/** Place and name of every person. Reads the cells directly, as finding hundreds of rows by role takes seconds. */
 const people = () =>
-  screen
-    .queryAllByRole('row')
-    .slice(1)
-    .map(row => {
-      const [place, name] = within(row).getAllByRole('cell')
-      return `${place.textContent} ${name.textContent}`
-    })
+  [...document.querySelectorAll<HTMLTableRowElement>('tbody tr')].map(
+    ({ cells: [place, name] }) => `${place.textContent} ${name.textContent}`,
+  )
 const tab = (name: string) => screen.getByRole('tab', { name: new RegExp(name) })
 const show = (name: string) => fireEvent.mouseDown(tab(name))
 const field = (name: string) => screen.queryByRole('combobox', { name })
 const choose = (name: string, value: string) =>
   fireEvent.change(screen.getByRole('combobox', { name }), { target: { value } })
-const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const press = (name: string) => fireEvent.click(screen.getByText(name, { selector: 'button' }))
 
 function setNarrow(narrow: boolean) {
   vi.stubGlobal('matchMedia', () => ({
@@ -397,6 +402,111 @@ describe('the address', () => {
     await act(async () => invalidateSegmentResults(client))
     await waitFor(() => expect(address()).toContain('direction=reverse'))
     expect(ownRows()).toEqual(['hoch'])
+  })
+})
+
+describe('order and length of the leaderboard', () => {
+  const rowOf = (name: string) => screen.getByText(name).closest('tr')
+  const sorted = (name: string) => screen.getByRole('columnheader', { name }).getAttribute('aria-sort')
+
+  it('sorts everybody by date in both lists and shows each person once after two clicks', async () => {
+    rides = crowd(250).map((ride, i) => ({ ...ride, day: `2026-0${1 + (i % 7)}-10` }))
+    open('?tab=leaderboard')
+    await waitFor(() => expect(people()).toHaveLength(100))
+    press('Datum')
+    await waitFor(() => expect(people()[0]).toBe('245 Person 245'))
+    expect(address()).toContain('sort=date-desc')
+    press('100 weitere anzeigen')
+    await waitFor(() => expect(people()).toHaveLength(200))
+    press('50 weitere anzeigen')
+    await waitFor(() => expect(people()).toHaveLength(250))
+    expect(new Set(people()).size).toBe(250)
+    expect(screen.queryByRole('button', { name: /weitere anzeigen/ })).toBeNull()
+    show('Meine Zeiten')
+    expect(address()).toContain('sort=date-desc')
+  })
+
+  it('reverses the places of equal times and keeps gaps to place 1', async () => {
+    rides = [
+      { id: 'x', time: 50, person: 'Mira' },
+      { id: 'y', time: 50, person: 'Jonas' },
+      { id: 'z', time: 55, person: 'Lena' },
+    ]
+    open('?tab=leaderboard&sort=time-desc')
+    await waitFor(() => expect(people()).toEqual(['3 Lena', '2 Jonas', '1 Mira']))
+    expect(rowOf('Lena')).toHaveTextContent('+0:05')
+    expect(rowOf('Mira')).not.toHaveTextContent('+')
+    expect(sorted('Zeit')).toBe('descending')
+    press('Zeit')
+    await waitFor(() => expect(people()).toEqual(['1 Mira', '2 Jonas', '3 Lena']))
+    expect(address()).not.toContain('sort')
+  })
+
+  it('takes all rows from the longer list, so that a new best time leaves no old gap', async () => {
+    rides = crowd(150)
+    open('?tab=leaderboard')
+    await waitFor(() => expect(people()).toHaveLength(100))
+    rides = [{ id: 'neu', time: 90, person: 'Neu' }, ...rides]
+    press('50 weitere anzeigen')
+    await waitFor(() => expect(people()).toHaveLength(151))
+    expect(people().slice(0, 2)).toEqual(['1 Neu', '2 Person 1'])
+    expect(rowOf('Person 1')).toHaveTextContent('+0:11')
+  })
+
+  it('sets the own entry apart until the list reaches it, with a gap to a hidden place 1', async () => {
+    rides = [...crowd(249), { id: 'ich', time: 279.5, day: '2026-01-01' }]
+    open('?tab=leaderboard')
+    await waitFor(() => expect(people()).toHaveLength(101))
+    expect(people().at(-1)).toBe('180 Ich')
+    expect(rowOf('Ich')).toHaveClass('border-double')
+    expect(rowOf('Ich')).toHaveAttribute('aria-current', 'true')
+    press('100 weitere anzeigen')
+    await waitFor(() => expect(people()).toHaveLength(200))
+    expect(people()[179]).toBe('180 Ich')
+    expect(rowOf('Ich')).not.toHaveClass('border-double')
+    press('Zeit')
+    await waitFor(() => expect(people()[0]).toBe('250 Person 249'))
+    expect(rowOf('Person 249')).toHaveTextContent('+4:08')
+  })
+
+  it('works on a lap course, which has no direction', async () => {
+    segment = { segment_type: 'lap' }
+    rides = crowd(120)
+    open('?tab=leaderboard')
+    await waitFor(() => expect(people()).toHaveLength(100))
+    expect(field('Richtung')).toBeNull()
+    press('Zeit')
+    await waitFor(() => expect(people()[0]).toBe('120 Person 120'))
+    press('20 weitere anzeigen')
+    await waitFor(() => expect(people()).toHaveLength(120))
+    expect(api.fetchSegmentLeaderboard.mock.lastCall?.[1]).toMatchObject({ is_reverse: false, limit: 200 })
+  })
+
+  it('keeps the rows when more of them fail to load, and tries again', async () => {
+    rides = crowd(150)
+    open('?tab=leaderboard')
+    await waitFor(() => expect(people()).toHaveLength(100))
+    api.fetchSegmentLeaderboard.mockRejectedValueOnce(new Error('offline'))
+    press('50 weitere anzeigen')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Die Bestenliste konnte nicht geladen werden.')
+    expect(people()).toHaveLength(100)
+    expect(screen.getByText('150 Personen')).toBeInTheDocument()
+    press('Erneut versuchen')
+    await waitFor(() => expect(people()).toHaveLength(150))
+  })
+
+  it('keeps order and length when the width changes, with a field instead of column headers', async () => {
+    rides = crowd(150)
+    open('?tab=leaderboard&sort=time-desc')
+    await waitFor(() => expect(people()).toHaveLength(100))
+    press('50 weitere anzeigen')
+    await waitFor(() => expect(people()).toHaveLength(150))
+    setNarrow(true)
+    press('Dieses Jahr')
+    expect(await screen.findByRole('combobox', { name: 'Sortierung' })).toHaveValue('time-desc')
+    expect(screen.queryByRole('table')).toBeNull()
+    choose('Sortierung', 'time-asc')
+    await waitFor(() => expect(address()).not.toContain('sort'))
   })
 })
 

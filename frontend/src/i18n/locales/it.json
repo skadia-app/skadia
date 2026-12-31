@@ -12029,6 +12029,7 @@
       "onlyElectric": "Solo E-Bike",
       "people_one": "{{count}} persona",
       "people_other": "{{count}} persone",
+      "limit": "Sono mostrate al massimo {{limit}} persone. Il periodo, i filtri o l’ordine inverso mostrano le altre.",
       "placeOfPeople_one": "Posto {{place}} su {{count}} persona",
       "placeOfPeople_other": "Posto {{place}} su {{count}} persone",
       "current": "Attuale",
@@ -12045,9 +12046,10 @@
       "showMine": "Apri i miei tempi",
       "failed": "Impossibile caricare la classifica.",
       "columns": {
-        "rank": "Posizione",
-        "athlete": "Atleta",
+        "rank": "Posto",
+        "name": "Nome",
         "time": "Tempo",
+        "gap": "Distacco",
         "date": "Data",
         "gear": "Attrezzatura"
       }

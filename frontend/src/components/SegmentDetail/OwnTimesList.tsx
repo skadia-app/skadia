@@ -9,6 +9,7 @@ import { fmtTimeGap } from '@/lib/segmentEffortPlaces'
 import { type ComparedPerformance, fmtPerformanceDay } from '@/lib/segmentOwnTimes'
 import { type SegmentSort, sortOwnTimes } from '@/lib/segmentSort'
 import { sportLabel } from '@/lib/sportTaxonomy'
+import { MoreRowsButton } from './MoreRowsButton'
 import { RankBadge } from './RankBadge'
 import { SegmentSortHeader } from './SegmentSortHeader'
 import { SegmentSortSelect } from './SegmentSortSelect'
@@ -54,15 +55,7 @@ export function OwnTimesList({ times, empty, hasRanking, sort, onSort }: OwnTime
         {!wide && <SegmentSortSelect sort={sort} onSort={onSort} />}
       </div>
       {wide ? <TimesTable {...rows} all={times} sort={sort} onSort={onSort} /> : <TimesCards {...rows} />}
-      {remaining > 0 && (
-        <button
-          type="button"
-          onClick={() => setLimit(limit + PAGE_SIZE)}
-          className="rounded-lg border border-neutral-300 dark:border-neutral-600 px-3 py-1.5 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT transition-colors cursor-pointer"
-        >
-          {t('segmentDetail.ownTimes.more', { count: remaining })}
-        </button>
-      )}
+      {remaining > 0 && <MoreRowsButton count={remaining} onClick={() => setLimit(limit + PAGE_SIZE)} />}
     </div>
   )
 }

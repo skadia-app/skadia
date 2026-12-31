@@ -12029,6 +12029,7 @@
       "onlyElectric": "Only e-bikes",
       "people_one": "{{count}} person",
       "people_other": "{{count}} people",
+      "limit": "At most {{limit}} people are shown. The period, the filters or the reverse order show the rest.",
       "placeOfPeople_one": "Place {{place}} of {{count}} person",
       "placeOfPeople_other": "Place {{place}} of {{count}} people",
       "current": "Current",
@@ -12045,9 +12046,10 @@
       "showMine": "Open my times",
       "failed": "Could not load the leaderboard.",
       "columns": {
-        "rank": "Rank",
-        "athlete": "Athlete",
+        "rank": "Place",
+        "name": "Name",
         "time": "Time",
+        "gap": "Gap",
         "date": "Date",
         "gear": "Gear"
       }
