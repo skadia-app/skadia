@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,6 +92,11 @@ func TestRouteAcrossInstances(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			owner, user := executionEnvelopeTestDB(t)
 			insertRouteLocationTag(t, owner.Pool, user, "Synthetic Depot", "standort", 48.1, 11.1)
+			mustExec(t, owner, `INSERT INTO osm_pois (osm_id, osm_type, name, category, type, tags, geom)
+				VALUES (-990107, 'N', 'Synthetic Spring', 'natural', 'spring', '{}', ST_SetSRID(ST_MakePoint(11.15, 48.15), 4326))`)
+			t.Cleanup(func() {
+				_, _ = owner.Pool.Exec(context.Background(), `DELETE FROM osm_pois WHERE osm_id = -990107`)
+			})
 			a, b, c := newRouteInstance(t, mode, user, router.URL), newRouteInstance(t, mode, user, router.URL), newRouteInstance(t, mode, user, router.URL)
 			count := func(sql string) (n int) {
 				t.Helper()
@@ -118,7 +124,20 @@ func TestRouteAcrossInstances(t *testing.T) {
 				args, _ := json.Marshal(map[string]any{"preview_token": route["route_preview_token"], "name": "Synthetic Round", "sport_type": "hiking"})
 				return args
 			}
+			// Places along the route are found from any server, as often as
+			// wanted. The line stays where it is.
 			args := plan(b)
+			var saved savePlannedRouteArgs
+			if err := json.Unmarshal(args, &saved); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				along, err := c.read("search_pois_on_route", `{"preview_token":"`+saved.PreviewToken+`","buffer_m":100}`)
+				raw, _ := json.Marshal(along)
+				if err != nil || along["count"] != 1.0 || !strings.Contains(string(raw), "Synthetic Spring") || strings.Contains(string(raw), "LineString") {
+					t.Fatalf("places along the route = %s, %v", raw, err)
+				}
+			}
 			first, err := c.prepareSave(a, args)
 			if err != nil {
 				t.Fatal(err)
@@ -133,6 +152,9 @@ func TestRouteAcrossInstances(t *testing.T) {
 			checkSavedRoute(t, owner, user)
 			if routes() != 1 || previews() != 0 {
 				t.Fatalf("after saving: %d routes, %d previews", routes(), previews())
+			}
+			if _, err := a.read("search_pois_on_route", `{"preview_token":"`+saved.PreviewToken+`"}`); !errors.Is(err, agent.ErrRoutePreviewGone) {
+				t.Errorf("places along a saved preview: %v", err)
 			}
 			// The repeated action only tells its result.
 			if err := c.save(first); err != nil {

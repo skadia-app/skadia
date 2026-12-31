@@ -46,7 +46,8 @@ type searchRoutesArgs struct {
 }
 
 type searchPOIsOnRouteArgs struct {
-	RouteGeometry string `json:"route_geometry"`
+	RouteGeometry string `json:"route_geometry,omitempty"`
+	PreviewToken  string `json:"preview_token,omitempty"`
 	BufferM       *int   `json:"buffer_m,omitempty"`
 	Category      string `json:"category,omitempty"`
 	Limit         *int   `json:"limit,omitempty"`
@@ -95,8 +96,8 @@ func RouteTools() []*Tool {
 		},
 		{
 			Name:        "search_pois_on_route",
-			Description: "Find shared OSM POIs along a provided GeoJSON route geometry.",
-			InputSchema: json.RawMessage(`{"type":"object","required":["route_geometry"],"properties":{"route_geometry":{"type":"string","maxLength":500000},"buffer_m":{"type":"integer","minimum":1,"maximum":5000},"category":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":50}},"additionalProperties":false}`),
+			Description: "Find shared OSM POIs along a planned route or a GeoJSON line. Pass exactly one of preview_token (the full route_preview_token of a planned route, never its label) and route_geometry.",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"preview_token":{"type":"string","format":"uuid"},"route_geometry":{"type":"string","maxLength":500000},"buffer_m":{"type":"integer","minimum":1,"maximum":5000},"category":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":50}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: false,
 			ExecuteRead: executeSearchPOIsOnRoute,
@@ -161,6 +162,22 @@ func executeSearchPOIsOnRoute(ctx context.Context, deps *Deps, _ string, raw jso
 	var args searchPOIsOnRouteArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode search_pois_on_route args: %w", err)
+	}
+	if (args.PreviewToken == "") == (args.RouteGeometry == "") {
+		return nil, agent.ToolInputError("use exactly one of preview_token and route_geometry")
+	}
+	if args.PreviewToken != "" {
+		// The line itself needs no right, a route planned with the user's
+		// profiles does.
+		rights := agent.AccessRightsFrom(ctx)
+		if !rights.CanRead(agent.ScopePlanning) {
+			return nil, &agent.AccessDeniedError{Tool: "search_pois_on_route", Reason: agent.ToolUnavailableDisabledByUser, Areas: []agent.ReadScope{agent.ScopePlanning}}
+		}
+		preview, _, err := loadRoutePreview(deps, rights, args.PreviewToken)
+		if err != nil {
+			return nil, err
+		}
+		args.RouteGeometry = preview.Route.GeometryGeoJSON
 	}
 	sql, params, _, err := buildSearchPOIsOnRouteSQL(args)
 	if err != nil {

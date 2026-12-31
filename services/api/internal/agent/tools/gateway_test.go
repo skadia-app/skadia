@@ -491,6 +491,8 @@ func TestReplayFollowsRightsNow(t *testing.T) {
 		{"unknown reference without routes", "get_routing_coverage", `{"place_refs":["` + routeRefPrefix + `gone"]}`, []agent.ReadScope{agent.ScopeRoutes}, false},
 		{"map place without routes", "get_routing_coverage", `{"place_refs":["` + public + `"]}`, []agent.ReadScope{agent.ScopeRoutes}, true},
 		{"saved place without photos", "get_routing_coverage", `{"place_refs":["` + saved + `"]}`, []agent.ReadScope{agent.ScopePhotos}, true},
+		{"search along a preview", "search_pois_on_route", `{"preview_token":"00000000-0000-4000-8000-0000000000aa"}`, nil, false},
+		{"search along a line", "search_pois_on_route", `{"route_geometry":"{}"}`, nil, true},
 		{"tool of an open area", "gear_list", `{}`, []agent.ReadScope{agent.ScopeHealth}, true},
 	} {
 		if got := replays(t, tc.tool, tc.args, tc.revoked...); got != tc.want {

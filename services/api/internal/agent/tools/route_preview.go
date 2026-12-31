@@ -230,6 +230,14 @@ func (p routePreview) readable(rights agent.AccessRights) bool {
 	return !slices.ContainsFunc(p.Points, func(point previewPoint) bool { return !placeReadable(rights, point.Source) })
 }
 
+// namesRoutePreview reports whether a call builds on an earlier preview.
+func namesRoutePreview(args json.RawMessage) bool {
+	var in struct {
+		PreviewToken json.RawMessage `json:"preview_token"`
+	}
+	return json.Unmarshal(args, &in) == nil && len(in.PreviewToken) > 0
+}
+
 // loadRoutePreview returns a preview the call may use. A missing right looks
 // like a preview that is gone.
 func loadRoutePreview(deps *Deps, rights agent.AccessRights, token string) (routePreview, database.RouteReference, error) {

@@ -248,6 +248,8 @@
     "  trip from suggest_route_goal cannot be saved. plan_route_between can plan",
     "  a new route over its via_point, which may take other ways: show its",
     "  measures before saving.",
+    "- For places along a planned route, pass its route_preview_token to",
+    "  search_pois_on_route.",
     "",
     "## Context: Segments, best times, PRs, leaderboard, laps",
     "",

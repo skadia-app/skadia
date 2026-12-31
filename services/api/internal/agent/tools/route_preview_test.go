@@ -2,6 +2,7 @@ package tools
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -329,6 +330,37 @@ func TestPreviewNeedsTheRightsOfItsPlaces(t *testing.T) {
 		if _, ok := toolRights["save_planned_route"].missing(agent.AccessRights{}, nil, false); ok || !slices.Contains(toolRights["save_planned_route"].Areas, area) {
 			t.Errorf("save_planned_route does not need %s", area)
 		}
+	}
+}
+
+// A search along a preview needs its rights. A missing one for a place looks
+// like a preview that is gone.
+func TestSearchAlongPreviewNeedsItsRights(t *testing.T) {
+	deps, _ := withReferences(&Deps{}, "user")
+	points := positionsAt([2]float64{11, 48}, [2]float64{11, 48.003})
+	points[0].Source = routeRefSourceUserLocation
+	answer, err := calculate(t, deps, serviceLine(shortLine, shortSums), points)
+	if err != nil {
+		t.Fatal(err)
+	}
+	search := func(rights agent.AccessRights, args string) error {
+		_, err := executeSearchPOIsOnRoute(agent.WithAccessRights(t.Context(), rights), deps, "user", json.RawMessage(args))
+		return err
+	}
+	named := `{"preview_token":"` + answer.PreviewToken + `"}`
+	if err := search(defaultRights().Without(agent.ScopeRoutes), named); err != agent.ErrRoutePreviewGone {
+		t.Errorf("without routes: %v", err)
+	}
+	if err := search(defaultRights().Without(agent.ScopePlanning), named); !isAccessDenied(err) {
+		t.Errorf("without planning: %v", err)
+	}
+	for _, args := range []string{`{}`, `{"preview_token":"` + answer.PreviewToken + `","route_geometry":"{}"}`} {
+		if _, ok := errors.AsType[agent.ToolInputError](search(defaultRights(), args)); !ok {
+			t.Errorf("%s is accepted", args)
+		}
+	}
+	if err := search(defaultRights(), `{"preview_token":"`+answer.RouteLabel+`"}`); err != agent.ErrRoutePreviewGone {
+		t.Errorf("label instead of the key: %v", err)
 	}
 }
 

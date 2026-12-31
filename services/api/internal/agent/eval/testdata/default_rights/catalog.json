@@ -377,7 +377,7 @@
     },
     "search_pois_on_route": {
       "area": "routing",
-      "summary": "Find shared OSM POIs along a provided GeoJSON route geometry."
+      "summary": "Find shared OSM POIs along a planned route or a GeoJSON line."
     },
     "search_routes": {
       "area": "routing",

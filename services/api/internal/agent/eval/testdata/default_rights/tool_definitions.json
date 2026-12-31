@@ -3254,7 +3254,7 @@
   },
   "search_pois_on_route": {
     "name": "search_pois_on_route",
-    "description": "Find shared OSM POIs along a provided GeoJSON route geometry.",
+    "description": "Find shared OSM POIs along a planned route or a GeoJSON line. Pass exactly one of preview_token (the full route_preview_token of a planned route, never its label) and route_geometry.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -3271,13 +3271,14 @@
           "minimum": 1,
           "type": "integer"
         },
+        "preview_token": {
+          "format": "uuid",
+          "type": "string"
+        },
         "route_geometry": {
           "type": "string"
         }
       },
-      "required": [
-        "route_geometry"
-      ],
       "type": "object"
     }
   },
