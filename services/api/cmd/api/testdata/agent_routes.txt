@@ -1,0 +1,739 @@
+# How agents reach each route outside the administration, checked by
+# TestAgentRoutes. A line without indent is an answer, the indented lines below
+# it are its routes, each written as in routes.txt:
+#
+#   tool <name>[, <name>]     a tool delivers or changes the data of the route
+#   query <table>[, <table>]  the free queries read the data from these tables
+#   none <reason>             deliberately not offered to agents
+#   planned <topic>           a planned package or topic brings it
+#   open                      nobody has decided it; no answer for a new route
+#
+# An answer says that agents reach the matter of the route, not that they get
+# every field. A similar name is not enough: read the handler and the tool.
+
+tool query_activities
+  GET /api/v1/activities
+
+tool get_activity_detail
+  GET /api/v1/activities/{id}
+
+tool update_activity_metadata, rename_activity, set_activity_gear
+  PATCH /api/v1/activities/{id}
+
+tool set_activity_gear
+  POST /api/v1/activities/{id}/gear-assignments
+
+tool aggregate_stats
+  GET /api/v1/activities/sport-type-stats
+
+tool aggregate_time_series
+  GET /api/v1/analytics/training-volume
+  GET /api/v1/analytics/year-progression
+  GET /api/v1/analytics/yearly-overview
+
+tool query_records
+  GET /api/v1/analytics/personal-records
+
+tool query_activity_terrain_summary
+  GET /api/v1/activities/{id}/track-summary
+
+tool get_background_job_status
+  GET /api/v1/value-jobs/{id}
+  GET /api/v1/import/komoot/jobs/{id}
+
+query activities
+  GET /api/v1/activities/{id}/children
+  GET /api/v1/running-form/baseline
+  GET /api/v1/running-form/trend
+
+query activity_climbs
+  GET /api/v1/activities/{id}/climbs
+
+query activity_detected_laps
+  GET /api/v1/activities/{id}/detected-laps
+
+query activity_geo_tags
+  GET /api/v1/activities/{id}/geo-tags
+
+query activity_intervals
+  GET /api/v1/activities/{id}/intervals
+
+query activity_rr_intervals
+  GET /api/v1/analytics/hrv/dfa-alpha1
+
+query activity_sensors, devices
+  GET /api/v1/activities/{id}/sensors
+
+query activity_stops
+  GET /api/v1/activities/{id}/stops
+
+query activity_photos, activities
+  GET /api/v1/activities/{id}/photos
+  GET /api/v1/map/photos
+  GET /api/v1/photos
+
+tool search_photos_by_content
+  GET /api/v1/photos/search
+
+query devices
+  GET /api/v1/hardware
+  GET /api/v1/hardware/{id}
+
+query activity_sensors, devices, activities
+  GET /api/v1/hardware/{id}/activities
+
+query workouts, workout_steps, activities
+  GET /api/v1/workouts
+  GET /api/v1/workouts/{id}
+
+query user_daily_features
+  GET /api/v1/analytics/features
+  GET /api/v1/analytics/hrv-extended
+
+tool get_training_load
+  GET /api/v1/analytics/pmc
+  GET /api/v1/stats/pmc
+
+tool get_analytics
+  GET /api/v1/analytics/insights/clusters
+  GET /api/v1/analytics/insights/correlations
+  GET /api/v1/analytics/readiness
+
+tool get_health_status
+  GET /api/v1/analytics/hrv
+  GET /api/v1/analytics/sleep
+  GET /api/v1/analytics/weight
+  GET /api/v1/health/hrv
+  GET /api/v1/health/sleep
+  GET /api/v1/health/weight
+
+query health_daily_summary
+  GET /api/v1/health/daily-summary
+
+tool record_health_metric
+  POST /api/v1/health/weight
+
+tool gear_list
+  GET /api/v1/gear
+
+query gear
+  GET /api/v1/gear/pending-review
+
+tool create_gear
+  POST /api/v1/gear
+
+tool get_gear_stats, gear_component_detail
+  GET /api/v1/gear/{id}
+
+tool update_gear_metadata, update_gear_default_predicates
+  PUT /api/v1/gear/{id}
+
+tool gear_summary
+  GET /api/v1/gear/summary
+
+tool query_gear_maintenance
+  GET /api/v1/gear/maintenance-alerts
+  GET /api/v1/gear/components/{id}/service-intervals
+
+tool gear_service_events
+  GET /api/v1/gear/components/{id}/services
+
+tool record_gear_service_event
+  POST /api/v1/gear/components/{id}/services
+
+tool add_gear_component
+  POST /api/v1/gear/{id}/components
+
+tool update_gear_component_status
+  PATCH /api/v1/gear/components/{id}/status
+
+tool create_chain_rotation
+  POST /api/v1/gear/{id}/chain-rotation
+
+tool get_gear_documents
+  GET /api/v1/gear/{id}/documents
+
+planned reading the workshop: history, places, costs and stock of parts
+  GET /api/v1/gear/workshop
+  GET /api/v1/gear/components/{id}/history
+  GET /api/v1/gear/{id}/costs
+
+planned changing the workshop through its own preview, and receipts
+  POST /api/v1/gear/workshop/preview
+  POST /api/v1/gear/workshop/commit
+  POST /api/v1/gear/{id}/documents
+  POST /api/v1/gear/components/{id}/documents
+  POST /api/v1/gear/components/{id}/remove
+  POST /api/v1/gear/components/{id}/transfer
+  POST /api/v1/gear/{id}/components/swap
+
+planned accepting files: recordings and tours
+  POST /api/v1/activities/upload
+  POST /api/v1/routes/gpx
+
+tool list_tags
+  GET /api/v1/tags
+
+tool create_tag
+  POST /api/v1/tags
+
+tool update_tag
+  PATCH /api/v1/tags/{id}
+
+tool delete_tag
+  DELETE /api/v1/tags/{id}
+
+tool merge_tags
+  POST /api/v1/tags/{id}/merge
+
+tool tag_activity, bulk_tag_activities
+  POST /api/v1/tags/{id}/assign-activities
+  DELETE /api/v1/tags/{id}/activities
+
+query activity_tags, activities
+  GET /api/v1/tags/{id}/activities
+
+query automation_rules
+  GET /api/v1/automation-rules
+  GET /api/v1/automation-rules/{id}
+
+tool create_automation_rule
+  POST /api/v1/automation-rules
+
+tool update_automation_rule
+  PUT /api/v1/automation-rules/{id}
+
+tool delete_automation_rule
+  DELETE /api/v1/automation-rules/{id}
+
+tool dry_run_rule, apply_automation_rule_retroactively
+  POST /api/v1/automation-rules/{id}/apply
+
+query planned_routes
+  GET /api/v1/routes
+  GET /api/v1/routes/{id}
+
+tool save_planned_route
+  POST /api/v1/routes
+
+tool suggest_route_goal
+  POST /api/v1/routes/suggest
+
+tool plan_route, plan_route_between
+  POST /api/v1/routing/route
+
+tool list_routing_profiles
+  GET /api/v1/routing/profiles/
+
+tool create_routing_profile_variant
+  POST /api/v1/routing/profiles/
+
+tool geocode_place
+  GET /api/v1/geo/search
+
+tool resolve_route_feature
+  GET /api/v1/search/pois
+
+tool query_coverage
+  GET /internal/coverage/query
+
+tool query_geo_features
+  GET /api/v1/geo/visited-pois
+  GET /api/v1/summits/collection
+
+query activity_geo_tags, activities
+  GET /api/v1/summits/{osm_id}/activities
+  GET /api/v1/summits/by-name/activities
+
+tool query_segments
+  GET /api/v1/segments
+  GET /api/v1/segment-prs
+
+none the account, its sign-in, sessions and keys stay with the person
+  DELETE /api/v1/auth/account
+  DELETE /api/v1/auth/api-keys/{id}
+  DELETE /api/v1/auth/link/{provider}
+  GET /api/v1/auth/api-keys
+  GET /api/v1/auth/config
+  GET /api/v1/auth/data-export/latest
+  GET /api/v1/auth/data-export/{jobID}
+  GET /api/v1/auth/data-export/{jobID}/download
+  GET /api/v1/auth/data-import/{jobID}
+  GET /api/v1/auth/sessions
+  GET /api/v1/auth/social/{provider}
+  GET /api/v1/auth/social/{provider}/callback
+  GET /api/v1/downloads/gdpr/data-export/{jobID}/manifest
+  GET /api/v1/downloads/gdpr/data-export/{jobID}/parts/{partName}
+  POST /api/v1/auth/api-keys
+  POST /api/v1/auth/cancel-deletion
+  POST /api/v1/auth/change-email
+  POST /api/v1/auth/change-password
+  POST /api/v1/auth/confirm-email-change
+  POST /api/v1/auth/data-export
+  POST /api/v1/auth/data-export/{jobID}/download-session
+  POST /api/v1/auth/data-import
+  POST /api/v1/auth/data-import/multipart
+  POST /api/v1/auth/data-import/{jobID}/cancel
+  POST /api/v1/auth/data-import/{jobID}/parts/{partName}
+  POST /api/v1/auth/data-import/{jobID}/start
+  POST /api/v1/auth/exchange-code
+  POST /api/v1/auth/forgot-password
+  POST /api/v1/auth/link/{provider}
+  POST /api/v1/auth/login
+  POST /api/v1/auth/logout
+  POST /api/v1/auth/mobile/exchange
+  POST /api/v1/auth/mobile/login
+  POST /api/v1/auth/mobile/logout
+  POST /api/v1/auth/mobile/refresh
+  POST /api/v1/auth/refresh
+  POST /api/v1/auth/register
+  POST /api/v1/auth/resend-verification
+  POST /api/v1/auth/resend-verification-email
+  POST /api/v1/auth/reset-password
+  POST /api/v1/auth/sessions/{familyId}/revoke
+  POST /api/v1/auth/verify-email
+
+none health checks and calls between the services of the installation
+  GET /health
+  GET /healthz
+  GET /internal/ai-broker/roles
+  GET /livez
+  GET /readyz
+  POST /api/v1/internal/ml-callback
+  POST /internal/ai-broker/chat
+
+none only the person decides what an agent may do
+  DELETE /api/v1/chat/write-trust/models/{identity_hash}
+  GET /api/v1/agent/accesses/assistant
+  GET /api/v1/agent/rights-catalog
+  GET /api/v1/chat/write-trust
+  PUT /api/v1/agent/accesses/assistant
+  PUT /api/v1/chat/sessions/{id}/write-trust
+  PUT /api/v1/chat/write-trust
+
+none the conversation with the built-in assistant, which is an agent itself
+  POST /api/v1/chat/sessions
+  POST /api/v1/chat/sessions/{id}/confirm
+  POST /api/v1/chat/sessions/{id}/send
+
+open
+  DELETE /api/v1/activities
+  DELETE /api/v1/activities/{id}
+  DELETE /api/v1/activities/{id}/edits
+  DELETE /api/v1/activities/{id}/gear-assignments/{assignmentID}
+  DELETE /api/v1/activities/{id}/group
+  DELETE /api/v1/activities/{id}/lift-candidates/{cid}
+  DELETE /api/v1/activities/{id}/lifts/detection-config
+  DELETE /api/v1/activities/{id}/photos/{photoID}
+  DELETE /api/v1/activities/{id}/value-decisions/{metric}
+  DELETE /api/v1/activities/{id}/value-decisions/{metric}/transition
+  DELETE /api/v1/best-effort-exclusions/{activityID}/{category}
+  DELETE /api/v1/chat/sessions/{id}
+  DELETE /api/v1/custom-maps/{mapID}
+  DELETE /api/v1/custom-maps/{mapID}/markers/{markerID}
+  DELETE /api/v1/custom-maps/{mapID}/markers/{markerID}/image
+  DELETE /api/v1/devices/{id}
+  DELETE /api/v1/gear/chain-rotation/{id}
+  DELETE /api/v1/gear/components/{id}
+  DELETE /api/v1/gear/documents/{docId}
+  DELETE /api/v1/gear/service-intervals/{id}
+  DELETE /api/v1/gear/services/{id}
+  DELETE /api/v1/gear/setups/{id}
+  DELETE /api/v1/gear/{id}
+  DELETE /api/v1/gear/{id}/distinct-from/{otherId}
+  DELETE /api/v1/geodata/requests/{id}
+  DELETE /api/v1/hardware/{id}
+  DELETE /api/v1/hardware/{id}/value-rules/{metric}
+  DELETE /api/v1/import-queue/ignored-photos
+  DELETE /api/v1/import-queue/{id}
+  DELETE /api/v1/import/komoot/credentials
+  DELETE /api/v1/map-layers/user/{id}
+  DELETE /api/v1/notifications
+  DELETE /api/v1/notifications/{id}
+  DELETE /api/v1/privacy-zones/{id}
+  DELETE /api/v1/routes/{id}
+  DELETE /api/v1/routes/{id}/photos/{photoId}
+  DELETE /api/v1/routes/{id}/tags/{tagId}
+  DELETE /api/v1/routing/profiles/{id}
+  DELETE /api/v1/segments
+  DELETE /api/v1/segments/{id}
+  DELETE /api/v1/segments/{id}/favorite
+  DELETE /api/v1/segments/{id}/versions/{version}
+  DELETE /api/v1/tag-zones/{tagId}
+  DELETE /api/v1/tags/orphan
+  DELETE /api/v1/tags/{id}/cover-image
+  DELETE /api/v1/target-collections/{id}
+  DELETE /api/v1/target-collections/{id}/members/{member_id}
+  DELETE /api/v1/target-overlays/content/{id}
+  DELETE /api/v1/target-places/{id}
+  DELETE /api/v1/target-regions/{id}
+  DELETE /api/v1/task-schedules/{id}
+  GET /api/v1/access-scopes
+  GET /api/v1/activities/recompute-status
+  GET /api/v1/activities/{id}/best-efforts
+  GET /api/v1/activities/{id}/climb-pro
+  GET /api/v1/activities/{id}/combined-track
+  GET /api/v1/activities/{id}/developer-fields
+  GET /api/v1/activities/{id}/dive
+  GET /api/v1/activities/{id}/edits
+  GET /api/v1/activities/{id}/enrichment-status
+  GET /api/v1/activities/{id}/events
+  GET /api/v1/activities/{id}/export
+  GET /api/v1/activities/{id}/fusion-candidates
+  GET /api/v1/activities/{id}/health-context
+  GET /api/v1/activities/{id}/hr-data
+  GET /api/v1/activities/{id}/jumps
+  GET /api/v1/activities/{id}/laps
+  GET /api/v1/activities/{id}/lengths
+  GET /api/v1/activities/{id}/lift-candidates
+  GET /api/v1/activities/{id}/lifts/candidates
+  GET /api/v1/activities/{id}/lifts/detection-config
+  GET /api/v1/activities/{id}/segment-laps
+  GET /api/v1/activities/{id}/segments
+  GET /api/v1/activities/{id}/segments/comparison
+  GET /api/v1/activities/{id}/sets
+  GET /api/v1/activities/{id}/splits
+  GET /api/v1/activities/{id}/streams
+  GET /api/v1/activities/{id}/track
+  GET /api/v1/activities/{id}/value-check
+  GET /api/v1/activities/{id}/value-check/open-parts
+  GET /api/v1/activities/{id}/value-check/status
+  GET /api/v1/activities/{id}/zone-distribution
+  GET /api/v1/analytics/activity-glucose
+  GET /api/v1/analytics/anomalies-v2
+  GET /api/v1/analytics/changepoints
+  GET /api/v1/analytics/correlations-v2
+  GET /api/v1/analytics/distributions
+  GET /api/v1/analytics/eddington
+  GET /api/v1/analytics/health-metrics
+  GET /api/v1/analytics/hrv/correlation
+  GET /api/v1/analytics/insights/projection
+  GET /api/v1/analytics/insights/warnings
+  GET /api/v1/analytics/lifetime-stats
+  GET /api/v1/analytics/similar-routes
+  GET /api/v1/analytics/streaks
+  GET /api/v1/analytics/year-progression-rolling
+  GET /api/v1/analytics/zone-distribution
+  GET /api/v1/best-effort-exclusions
+  GET /api/v1/capabilities
+  GET /api/v1/chat/sessions
+  GET /api/v1/chat/sessions/{id}/messages
+  GET /api/v1/coverage/info
+  GET /api/v1/coverage/tiles/*
+  GET /api/v1/custom-maps
+  GET /api/v1/custom-maps/{mapID}/markers
+  GET /api/v1/custom-maps/{mapID}/markers/{markerID}/image
+  GET /api/v1/devices
+  GET /api/v1/enrichment/geocoding-gap
+  GET /api/v1/files/{fileID}
+  GET /api/v1/fusion-queue
+  GET /api/v1/fusion-queue/cases
+  GET /api/v1/gear/component-presets
+  GET /api/v1/gear/components/{id}/documents
+  GET /api/v1/gear/distinct-pairs
+  GET /api/v1/gear/documents/{docId}/download
+  GET /api/v1/gear/duplicate-candidates
+  GET /api/v1/gear/schema
+  GET /api/v1/gear/{id}/chain-rotation
+  GET /api/v1/gear/{id}/setups
+  GET /api/v1/geodata/areas
+  GET /api/v1/geodata/catalog
+  GET /api/v1/geodata/requests
+  GET /api/v1/governance-scopes
+  GET /api/v1/governance-scopes/{id}
+  GET /api/v1/governance/effective-targets
+  GET /api/v1/hardware/{id}/value-rules
+  GET /api/v1/health/blood-pressure
+  GET /api/v1/health/fitness-age
+  GET /api/v1/health/monitoring
+  GET /api/v1/health/monitoring/daily
+  GET /api/v1/health/overview
+  GET /api/v1/health/readiness
+  GET /api/v1/health/spo2
+  GET /api/v1/health/stress
+  GET /api/v1/health/training-load
+  GET /api/v1/import-queue
+  GET /api/v1/import-queue/count
+  GET /api/v1/import-queue/ignored-photos
+  GET /api/v1/import-queue/{id}/preview
+  GET /api/v1/import-queue/{id}/thumb
+  GET /api/v1/import/garmin/jobs/{id}
+  GET /api/v1/import/komoot/credentials
+  GET /api/v1/import/strava/jobs/{id}
+  GET /api/v1/imports
+  GET /api/v1/jobs/active
+  GET /api/v1/jobs/stream
+  GET /api/v1/map-layers
+  GET /api/v1/map-layers/user/
+  GET /api/v1/map-layers/user/{id}/tiles/{z}/{x}/{y}
+  GET /api/v1/map-layers/{id}/tiles/{z}/{x}/{y}
+  GET /api/v1/me
+  GET /api/v1/media/{bucket}/*
+  GET /api/v1/ml/status
+  GET /api/v1/notifications
+  GET /api/v1/notifications/unread-count
+  GET /api/v1/personal-records
+  GET /api/v1/personal-records/history
+  GET /api/v1/photos/{photoID}/full
+  GET /api/v1/photos/{photoID}/preview
+  GET /api/v1/photos/{photoID}/thumb
+  GET /api/v1/privacy-zones
+  GET /api/v1/recording-groups
+  GET /api/v1/recording-groups/overview
+  GET /api/v1/recording-groups/{id}
+  GET /api/v1/recording-groups/{id}/members
+  GET /api/v1/route-publications
+  GET /api/v1/routes/from-activity/{activityId}/draft
+  GET /api/v1/routes/from-activity/{activityId}/waypoints
+  GET /api/v1/routes/{id}/gpx
+  GET /api/v1/routes/{id}/photos/{photoId}/full
+  GET /api/v1/routes/{id}/photos/{photoId}/preview
+  GET /api/v1/routes/{id}/photos/{photoId}/thumb
+  GET /api/v1/routing/profiles/defaults/{name}
+  GET /api/v1/routing/profiles/{id}/export
+  GET /api/v1/routing/status
+  GET /api/v1/segment-prs/global-top
+  GET /api/v1/segments/{id}
+  GET /api/v1/segments/{id}/course-activities
+  GET /api/v1/segments/{id}/export
+  GET /api/v1/segments/{id}/favorite
+  GET /api/v1/segments/{id}/leaderboard
+  GET /api/v1/segments/{id}/performances
+  GET /api/v1/segments/{id}/versions
+  GET /api/v1/segments/{id}/versions/revisions
+  GET /api/v1/segments/{id}/versions/revisions/{revision_id}
+  GET /api/v1/settings/enrichment
+  GET /api/v1/settings/file-schemas
+  GET /api/v1/settings/file-schemas-context
+  GET /api/v1/settings/heatmap
+  GET /api/v1/settings/hotfolder
+  GET /api/v1/settings/import
+  GET /api/v1/settings/library-dir
+  GET /api/v1/settings/limits
+  GET /api/v1/settings/map-viewport
+  GET /api/v1/settings/ml/chat-profile-defaults
+  GET /api/v1/settings/ml/user
+  GET /api/v1/settings/profile
+  GET /api/v1/settings/shadow-fs
+  GET /api/v1/settings/sport-colors
+  GET /api/v1/settings/weather
+  GET /api/v1/sports/taxonomy
+  GET /api/v1/stats/power-curve
+  GET /api/v1/summits/tile-version
+  GET /api/v1/system-layers/keys
+  GET /api/v1/tag-zones/{tagId}
+  GET /api/v1/tags/{id}/cover
+  GET /api/v1/tags/{id}/delete-impact
+  GET /api/v1/tags/{id}/merge-preview
+  GET /api/v1/target-collections
+  GET /api/v1/target-collections/{id}
+  GET /api/v1/target-overlays/content
+  GET /api/v1/target-overlays/observations
+  GET /api/v1/target-overlays/reports
+  GET /api/v1/target-overlays/reports/{id}
+  GET /api/v1/target-overlays/summary
+  GET /api/v1/target-places
+  GET /api/v1/target-places/{id}
+  GET /api/v1/target-regions
+  GET /api/v1/target-regions/{id}
+  GET /api/v1/task-runs
+  GET /api/v1/task-schedules
+  GET /api/v1/tasks
+  GET /api/v1/terra-incognita/coverage
+  GET /api/v1/tiles/*
+  GET /api/v1/training-zones
+  GET /api/v1/user/llm-config
+  GET /api/v1/user/llm-config/options
+  GET /api/v1/user/readiness-preferences
+  PATCH /api/v1/access-scopes/{id}
+  PATCH /api/v1/activities/{id}/lift-candidates/{cid}/unconfirm
+  PATCH /api/v1/activities/{id}/photos/{photoID}
+  PATCH /api/v1/activities/{id}/resolve-sport-conflict
+  PATCH /api/v1/activities/{id}/splits/{splitId}
+  PATCH /api/v1/gear/{id}/review
+  PATCH /api/v1/gear/{id}/status
+  PATCH /api/v1/governance-scopes/{id}
+  PATCH /api/v1/governance-scopes/{id}/bindings/{binding_id}
+  PATCH /api/v1/governance-scopes/{id}/roles/{role_id}
+  PATCH /api/v1/hardware/{id}
+  PATCH /api/v1/import-queue/{id}
+  PATCH /api/v1/map-layers/user/{id}
+  PATCH /api/v1/me
+  PATCH /api/v1/recording-groups/{id}/primary
+  PATCH /api/v1/recording-groups/{id}/sport-type
+  PATCH /api/v1/routes/{id}
+  PATCH /api/v1/segments/{id}/versions/{version}
+  PATCH /api/v1/settings/profile
+  PATCH /api/v1/settings/sport-colors
+  PATCH /api/v1/settings/weather
+  PATCH /api/v1/target-collections/{id}
+  PATCH /api/v1/target-collections/{id}/members/{member_id}
+  PATCH /api/v1/target-places/{id}
+  PATCH /api/v1/target-regions/{id}
+  PATCH /api/v1/task-schedules/{id}
+  PATCH /api/v1/user/llm-config
+  POST /api/v1/access-scopes
+  POST /api/v1/activities/export-zip
+  POST /api/v1/activities/group
+  POST /api/v1/activities/manual
+  POST /api/v1/activities/map-search
+  POST /api/v1/activities/re-enrich
+  POST /api/v1/activities/recompute-all
+  POST /api/v1/activities/track-previews
+  POST /api/v1/activities/value-check
+  POST /api/v1/activities/value-decisions/bulk
+  POST /api/v1/activities/{id}/correct-distance
+  POST /api/v1/activities/{id}/correct-elevation
+  POST /api/v1/activities/{id}/edits/apply
+  POST /api/v1/activities/{id}/edits/detect-gps-outliers
+  POST /api/v1/activities/{id}/edits/detect-hr-spikes
+  POST /api/v1/activities/{id}/lift-candidates/{cid}/confirm
+  POST /api/v1/activities/{id}/lifts/acknowledge
+  POST /api/v1/activities/{id}/lifts/confirm-all
+  POST /api/v1/activities/{id}/lifts/recalculate-all
+  POST /api/v1/activities/{id}/lifts/reject-all
+  POST /api/v1/activities/{id}/photos
+  POST /api/v1/activities/{id}/recompute
+  POST /api/v1/activities/{id}/reset-distance
+  POST /api/v1/activities/{id}/reset-elevation
+  POST /api/v1/activities/{id}/revert-fusion
+  POST /api/v1/activities/{id}/split
+  POST /api/v1/activities/{id}/trim
+  POST /api/v1/activities/{id}/value-decisions/{metric}/acknowledge
+  POST /api/v1/activities/{id}/value-decisions/{metric}/revert
+  POST /api/v1/analytics/insights/refresh
+  POST /api/v1/automation-rules/apply
+  POST /api/v1/automation-rules/commute
+  POST /api/v1/best-effort-exclusions
+  POST /api/v1/best-efforts/recalc
+  POST /api/v1/custom-maps
+  POST /api/v1/custom-maps/{mapID}/markers
+  POST /api/v1/custom-maps/{mapID}/markers/{markerID}/image
+  POST /api/v1/devices/register
+  POST /api/v1/elevation/profile
+  POST /api/v1/elevation/query
+  POST /api/v1/enrichment/geocoding-backfill
+  POST /api/v1/fusion-candidates/dismiss
+  POST /api/v1/fusion-candidates/restore
+  POST /api/v1/fusion-merge
+  POST /api/v1/fusion-queue/rescan
+  POST /api/v1/gear/components/{id}/service-intervals
+  POST /api/v1/gear/setups/{id}/activate
+  POST /api/v1/gear/workshop/restore-notices/{id}/dismiss
+  POST /api/v1/gear/{id}/chain-rotation/swap
+  POST /api/v1/gear/{id}/merge
+  POST /api/v1/gear/{id}/merge/preview
+  POST /api/v1/gear/{id}/setups
+  POST /api/v1/geodata/requests
+  POST /api/v1/governance-scopes
+  POST /api/v1/governance-scopes/{id}/bindings
+  POST /api/v1/governance-scopes/{id}/roles
+  POST /api/v1/hardware/merge
+  POST /api/v1/hardware/{id}/value-rules/apply
+  POST /api/v1/health/blood-pressure
+  POST /api/v1/health/resting-heart-rate
+  POST /api/v1/import-queue/resolve-settled
+  POST /api/v1/import-queue/{id}/assign
+  POST /api/v1/import-queue/{id}/resolve-pdf
+  POST /api/v1/import/from-url
+  POST /api/v1/import/garmin/detect
+  POST /api/v1/import/garmin/scan
+  POST /api/v1/import/garmin/start
+  POST /api/v1/import/garmin/upload-zip
+  POST /api/v1/import/garmin/upload-zip-scan
+  POST /api/v1/import/health-data
+  POST /api/v1/import/komoot/login
+  POST /api/v1/import/komoot/scan
+  POST /api/v1/import/komoot/start
+  POST /api/v1/import/strava/detect
+  POST /api/v1/import/strava/scan
+  POST /api/v1/import/strava/start
+  POST /api/v1/import/strava/upload-zip
+  POST /api/v1/import/strava/upload-zip-scan
+  POST /api/v1/isochrone
+  POST /api/v1/lift-candidates/{id}/restore
+  POST /api/v1/lifts/recalculate-all
+  POST /api/v1/map-layers/user/
+  POST /api/v1/map-layers/user/sort
+  POST /api/v1/notifications/read-all
+  POST /api/v1/notifications/{id}/read
+  POST /api/v1/privacy-zones
+  POST /api/v1/recording-groups
+  POST /api/v1/recording-groups/{id}/dissolve
+  POST /api/v1/recording-groups/{id}/keep-sports
+  POST /api/v1/recording-groups/{id}/members
+  POST /api/v1/recording-groups/{id}/merge
+  POST /api/v1/recording-groups/{id}/release
+  POST /api/v1/route-publications/{id}/relationships
+  POST /api/v1/routes/from-activity/{activityId}
+  POST /api/v1/routes/sport-assignments
+  POST /api/v1/routes/{id}/duplicate
+  POST /api/v1/routes/{id}/fork
+  POST /api/v1/routes/{id}/photos
+  POST /api/v1/routes/{id}/publication-privacy-review
+  POST /api/v1/routes/{id}/publish-course
+  POST /api/v1/routes/{id}/relationships
+  POST /api/v1/routes/{id}/snapshots
+  POST /api/v1/routes/{id}/tags/{tagId}
+  POST /api/v1/routing/profiles/import
+  POST /api/v1/routing/route-internal
+  POST /api/v1/segments
+  POST /api/v1/segments/enrichment-suggest
+  POST /api/v1/segments/export
+  POST /api/v1/segments/import
+  POST /api/v1/segments/import-lifts
+  POST /api/v1/segments/lap-preview
+  POST /api/v1/segments/{id}/favorite
+  POST /api/v1/segments/{id}/publish
+  POST /api/v1/segments/{id}/recompute
+  POST /api/v1/segments/{id}/reverse
+  POST /api/v1/settings/file-schemas/{type}/rename-execute
+  POST /api/v1/settings/file-schemas/{type}/rename-preview
+  POST /api/v1/shadow-fs/execute-rename
+  POST /api/v1/shadow-fs/preview-rename
+  POST /api/v1/tags/seed-defaults
+  POST /api/v1/tags/{id}/cover-image
+  POST /api/v1/tags/{id}/sync-location
+  POST /api/v1/target-collections
+  POST /api/v1/target-collections/{id}/members
+  POST /api/v1/target-overlays/content
+  POST /api/v1/target-overlays/reports
+  POST /api/v1/target-overlays/reports/{id}/status
+  POST /api/v1/target-places
+  POST /api/v1/target-regions
+  POST /api/v1/task-runs/{id}/cancel
+  POST /api/v1/task-schedules
+  POST /api/v1/task-schedules/preview
+  POST /api/v1/task-schedules/{id}/run-now
+  POST /api/v1/upload/media
+  POST /api/v1/value-jobs/{id}/cancel
+  PUT /api/v1/activities/{id}/edits
+  PUT /api/v1/activities/{id}/lifts/detection-config
+  PUT /api/v1/activities/{id}/value-decisions/{metric}
+  PUT /api/v1/automation-rules/{id}/gear-delivery
+  PUT /api/v1/custom-maps/{mapID}
+  PUT /api/v1/custom-maps/{mapID}/markers/{markerID}
+  PUT /api/v1/gear/chain-rotation/{id}
+  PUT /api/v1/gear/components/{id}
+  PUT /api/v1/gear/service-intervals/{id}
+  PUT /api/v1/gear/setups/{id}
+  PUT /api/v1/gear/{id}/distinct-from/{otherId}
+  PUT /api/v1/hardware/{id}/value-rules/{metric}
+  PUT /api/v1/privacy-zones/{id}
+  PUT /api/v1/routes/{id}/photos/reorder
+  PUT /api/v1/routes/{id}/tags
+  PUT /api/v1/routing/profiles/{id}
+  PUT /api/v1/segments/{id}
+  PUT /api/v1/segments/{id}/course
+  PUT /api/v1/settings/enrichment
+  PUT /api/v1/settings/file-schemas/{type}
+  PUT /api/v1/settings/heatmap
+  PUT /api/v1/settings/hotfolder
+  PUT /api/v1/settings/import
+  PUT /api/v1/settings/library-dir
+  PUT /api/v1/settings/map-viewport
+  PUT /api/v1/settings/ml/user/{key}
+  PUT /api/v1/settings/shadow-fs
+  PUT /api/v1/tag-zones/{tagId}
+  PUT /api/v1/training-zones
+  PUT /api/v1/user/readiness-preferences
