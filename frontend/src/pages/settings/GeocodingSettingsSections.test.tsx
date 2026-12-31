@@ -6,7 +6,12 @@ import { fetchActiveJobs } from '@/api/jobs'
 import { i18n } from '@/i18n/i18n'
 import { GeocodingFallbackSection } from './GeocodingSettingsSections'
 
-const enrichment = vi.hoisted(() => ({ provider: 'photon', url: null as string | null, mutate: vi.fn() }))
+const enrichment = vi.hoisted(() => ({
+  provider: 'photon',
+  url: null as string | null,
+  mutate: vi.fn(),
+  addToast: vi.fn(),
+}))
 
 vi.mock('@/lib/useEnrichmentSettings', () => ({
   useEnrichmentSettings: () => ({
@@ -29,7 +34,7 @@ vi.mock('@/api/enrichment', () => ({
 // Never answers, so the list holds only what the page and the test put there.
 vi.mock('@/api/jobs', () => ({ fetchActiveJobs: vi.fn(() => new Promise(() => {})) }))
 
-vi.mock('@/lib/toast', () => ({ useToast: () => ({ addToast: vi.fn() }) }))
+vi.mock('@/lib/toast', () => ({ useToast: () => ({ addToast: enrichment.addToast }) }))
 
 interface JobList {
   jobs: { id: string; progress_current?: number }[]
@@ -82,6 +87,16 @@ function renderSection(provider: string, url: string | null) {
   )
 }
 
+// Chooses a service; the server answers with the given address.
+function chooseProvider(value: string, answeredUrl: string | null) {
+  enrichment.addToast.mockClear()
+  enrichment.mutate.mockImplementationOnce((_patch, options) =>
+    options.onSuccess({ geocode_fallback_provider: value, geocode_fallback_url: answeredUrl }),
+  )
+  fireEvent.change(screen.getByLabelText(i18n.t('settingsPage.geocoding.providerLabel')), { target: { value } })
+  return enrichment.mutate.mock.calls.map(call => call[0])
+}
+
 describe('server address of the place detection', () => {
   it.each([
     ['nominatim', 'https://nominatim.openstreetmap.org/reverse'],
@@ -91,4 +106,20 @@ describe('server address of the place detection', () => {
     expect(screen.getByLabelText(i18n.t('settingsPage.geocoding.urlLabel'))).toHaveAttribute('placeholder', example)
   })
 
+  const address = 'https://places.example.org/reverse'
+  const saved = () => ({ type: 'success', title: i18n.t('settingsPage.geocoding.saved') })
+
+  it.each(['nominatim', 'off'])('names the address the server removed when switching to %s', next => {
+    renderSection('photon', address)
+    expect(chooseProvider(next, null)).toEqual([{ geocode_fallback_provider: next }])
+    const message = i18n.t('settingsPage.geocoding.urlRemoved', { url: address })
+    expect(message).toContain(address)
+    expect(enrichment.addToast).toHaveBeenCalledWith({ ...saved(), message })
+  })
+
+  it('says nothing about an address the server kept', () => {
+    renderSection('off', address)
+    chooseProvider('photon', address)
+    expect(enrichment.addToast).toHaveBeenCalledWith(saved())
+  })
 })

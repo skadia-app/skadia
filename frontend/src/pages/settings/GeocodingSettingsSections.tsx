@@ -35,9 +35,20 @@ export function GeocodingFallbackSection() {
   function handleProviderChange(next: GeocodeProvider) {
     if (!settings) return
     if (next === provider) return
+    // The server drops the address of the service that is left; say which.
     mutation.mutate(
       { geocode_fallback_provider: next },
-      { onSuccess: () => addToast({ type: 'success', title: t('settingsPage.geocoding.saved') }) },
+      {
+        onSuccess: updated => {
+          setUrlLocal(null)
+          const removed = savedUrl !== '' && !updated.geocode_fallback_url
+          addToast({
+            type: 'success',
+            title: t('settingsPage.geocoding.saved'),
+            ...(removed && { message: t('settingsPage.geocoding.urlRemoved', { url: savedUrl }) }),
+          })
+        },
+      },
     )
   }
 

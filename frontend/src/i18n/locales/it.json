@@ -6584,6 +6584,7 @@
       "timeoutUnit": "secondi",
       "attribution": "Dati © contributori OpenStreetMap (ODbL).",
       "saved": "Impostazione salvata",
+      "urlRemoved": "L'URL del server {{url}} è stato rimosso.",
       "invalidTimeout": "Il timeout deve essere tra 1 e 30 secondi",
       "providers": {
         "off": "Disattivato",
