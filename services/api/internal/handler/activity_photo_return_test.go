@@ -253,19 +253,22 @@ func TestRemovedNestedFusionReturnsItsPhotosToTheInnerResult(t *testing.T) {
 	})
 }
 
-// Deleting a nested merge with its sources keeps those of the inner merge.
-func TestDeletedNestedFusionLeavesItsPhotosToTheRemainingSource(t *testing.T) {
+// A source that another result needs is all that remains of a deleted nested
+// merge. It is not shown itself, so that result gets the photos.
+func TestDeletedNestedFusionLeavesItsPhotosToWhatRemains(t *testing.T) {
 	f := newPhotoReturnFixture(t)
-	outer := f.recorded(t, "cycling", "", 0)
-	inner := f.recorded(t, "cycling", outer, 0)
-	source := f.recorded(t, "cycling", inner, 0)
-	f.fused(t, inner, source)
+	outer, inner, gone := f.recorded(t, "cycling", "", 0), f.recorded(t, "cycling", "", 0), f.recorded(t, "cycling", "", 0)
+	shared, remaining := f.recorded(t, "cycling", "", 0), f.recorded(t, "cycling", "", 0)
+	f.fused(t, inner, gone, shared)
 	f.fused(t, outer, inner)
-	added := f.photo(t, outer, "", nil)
+	f.fused(t, remaining, shared)
+	added, ofShared := f.photo(t, outer, "", nil), f.photo(t, outer, shared, nil)
 
 	f.call(t, f.h.DeleteActivity, http.MethodDelete, outer, "?sources=delete")
 
-	f.wantPhoto(t, "added to the outer result", added, source)
+	ofShared.origin = shared
+	f.wantPhoto(t, "added to the outer result", added, remaining)
+	f.wantPhoto(t, "of the shared source", ofShared, remaining)
 }
 
 func TestDeletingAFusionWithItsSourcesDeletesThePhotos(t *testing.T) {

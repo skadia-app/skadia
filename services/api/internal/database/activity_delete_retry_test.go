@@ -14,7 +14,7 @@ import (
 // The deletion locks the first ride and waits for the second. Closing the
 // cycle from the holder makes the deletion's shorter timeout fire first.
 func TestActivityDeletionDeadlockRetry(t *testing.T) {
-	for _, path := range []string{"single attempt", "direct", "selected", "selection changed"} {
+	for _, path := range []string{"single attempt", "direct", "selected", "selection changed", "merge changed"} {
 		t.Run(path, func(t *testing.T) {
 			db, user := activitiesParentTestDB(t)
 			ctx := t.Context()
@@ -70,9 +70,13 @@ func TestActivityDeletionDeadlockRetry(t *testing.T) {
 			}()
 			waitForBlockedBackend(t, db, holder.Conn().PgConn().PID())
 			lock(ids[0])
-			if path == "selection changed" {
-				if _, err := holder.Exec(ctx, `INSERT INTO activities (user_id,sport_type,started_at,parent_id)
-					VALUES ($1,'cycling',now(),$2)`, user, ids[0]); err != nil {
+			change := map[string]string{
+				"selection changed": `INSERT INTO activities (user_id,sport_type,started_at,parent_id) VALUES ($1,'cycling',now(),$2)`,
+				"merge changed": `WITH source AS (INSERT INTO activities (user_id,sport_type,started_at) VALUES ($1,'cycling',now()) RETURNING id)
+					INSERT INTO activity_fusion_memberships (merged_id,source_id,field_key,user_id) SELECT $2,id,'gps',$1 FROM source`,
+			}[path]
+			if change != "" {
+				if _, err := holder.Exec(ctx, change, user, ids[0]); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -87,7 +91,7 @@ func TestActivityDeletionDeadlockRetry(t *testing.T) {
 					t.Fatalf("single attempt: got %v, want deadlock", err)
 				}
 				want = 2
-			case "selection changed":
+			case "selection changed", "merge changed":
 				if !errors.Is(err, ErrActivityDeleteSelectionChanged) {
 					t.Fatalf("changed selection: %v", err)
 				}

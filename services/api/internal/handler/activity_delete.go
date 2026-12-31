@@ -51,8 +51,9 @@ func (h *Handler) DeleteActivity(w http.ResponseWriter, r *http.Request) {
 	h.deleteActivity(w, r, userID, activity.ID, r.URL.Query().Get("sources") == "delete")
 }
 
-// deleteActivity deletes an owned activity and answers the request. Its legs or
-// fusion sources are deleted with it or become activities of their own.
+// deleteActivity deletes an owned activity and answers the request. Everything
+// it consists of is deleted with it, or its legs and fusion sources become
+// activities of their own.
 func (h *Handler) deleteActivity(w http.ResponseWriter, r *http.Request, userID, id string, deleteSources bool) {
 	deleted, cleanupPending, ok := h.deleteActivitySelection(w, r, userID, []string{id}, deleteSources)
 	if !ok {
@@ -71,10 +72,10 @@ func (h *Handler) deleteActivity(w http.ResponseWriter, r *http.Request, userID,
 }
 
 // deleteActivitySelection deletes the owned activities among selectedIDs with
-// their files, and with deleteSources also their legs or fusion sources. It
-// answers the request only if it fails.
+// their files, and with deleteSources also everything they consist of (see
+// PlanActivityDeletion). It answers the request only if it fails.
 func (h *Handler) deleteActivitySelection(w http.ResponseWriter, r *http.Request, userID string, selectedIDs []string, deleteSources bool) (deleted int64, cleanupPending, ok bool) {
-	// Snapshot the selection with its legs or sources for row-lock
+	// Snapshot the selection with its legs and sources for row-lock
 	// revalidation. Retained ones are detached in the deletion transaction.
 	lockCtx, cancelLock := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancelLock()
