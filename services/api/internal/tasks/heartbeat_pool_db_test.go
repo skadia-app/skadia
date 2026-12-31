@@ -103,3 +103,17 @@ func TestHeartbeatReconnectWithIdentity(t *testing.T) {
 		e.dropHBLocked()
 	}
 }
+
+func TestDiskGuardMeasuresTheDatabase(t *testing.T) {
+	env := newEngineTestEnv(t)
+	pool, s := strict.Open(t)
+	e, err := New(pool, Config{WorkerID: env.key("size"), DatabaseURL: env.dsn, Accounts: s, manualHeartbeat: true, Catalog: env.cat, Settings: env.set}, Hooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(dbaccount.System(t.Context(), dbaccount.Jobs), time.Second)
+	defer cancel()
+	if peak := e.diskGuard(ctx, &Definition{}, &localJob{}); peak <= 0 {
+		t.Errorf("size %d", peak)
+	}
+}

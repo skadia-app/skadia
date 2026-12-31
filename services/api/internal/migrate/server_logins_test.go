@@ -245,11 +245,13 @@ func TestServerLogins(t *testing.T) {
 		if at < 1 {
 			t.Fatal("no migration")
 		}
-		down, err := os.ReadFile(filepath.Join("migrations", strings.TrimSuffix(all[at].name, ".up.sql")+".down.sql"))
-		if err != nil {
-			t.Fatal(err)
+		for _, m := range slices.Backward(all[at:]) {
+			down, err := os.ReadFile(filepath.Join("migrations", strings.TrimSuffix(m.name, ".up.sql")+".down.sql"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			execRuleSQL(t, pool, string(down))
 		}
-		execRuleSQL(t, pool, string(down))
 		execRuleSQL(t, pool, "UPDATE schema_migrations SET version=$1", all[at-1].version)
 		if err := Run(ctx, pool); err != nil {
 			t.Fatal(err)

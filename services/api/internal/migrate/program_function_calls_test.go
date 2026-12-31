@@ -64,6 +64,8 @@ var purposeCalls = map[string]struct {
 	"skadia_task.configure_activity_streams(text)": {"admin", []string{
 		"internal/handler/admin_settings.go: Handler.disableCompression", "internal/handler/admin_settings.go: Handler.enableCompression"},
 		"changes how the stream table of all accounts is stored"},
+	"skadia_task.database_size()": {"jobs", []string{"internal/geodata/steps_osm.go: DatabaseSizeFunc", "internal/tasks/run.go: Engine.diskGuard"},
+		"measures the database of all accounts while a task runs, for an import under the purpose of the map data"},
 	"skadia_task.decompress_streams(regclass)": {"admin", []string{"internal/handler/admin_settings.go: Handler.disableCompression"},
 		"unpacks stored stream partitions of all accounts"},
 }

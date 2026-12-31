@@ -130,7 +130,7 @@ func (e *Engine) diskGuard(ctx context.Context, def *Definition, j *localJob) in
 		sctx, cancel := e.stmtCtx(ctx)
 		defer cancel()
 		var size int64
-		if err := e.pool.QueryRow(sctx, `SELECT pg_database_size(current_database())`).Scan(&size); err == nil {
+		if err := e.pool.QueryRow(sctx, `SELECT skadia_task.database_size()`).Scan(&size); err == nil {
 			peak = max(peak, size)
 		}
 	}
