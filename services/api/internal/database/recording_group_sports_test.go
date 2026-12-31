@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func (f recordingFixture) recording(s, sub string, richness int) string {
@@ -381,4 +383,26 @@ func TestRecordingSportsCountPendingOnly(t *testing.T) {
 	count(1)
 	f.exec(`UPDATE recording_group_members SET sport_sync='matched' WHERE group_id=$1`, h)
 	count(0)
+}
+
+// An edit from before the first comparison is not in any baseline. The group
+// still completes the sport, but not a modifier that was set by hand.
+func TestRecordingSportsKeepModifiersSetByHand(t *testing.T) {
+	f := newRecordingFixture(t)
+	a, b, c := f.recording("cycling", "mountain", 2), f.recording("cycling", "", 1), f.recording("cycling", "", 0)
+	f.exec(`UPDATE activities SET is_electric=true,is_indoor=true WHERE id=$1`, a)
+	if _, err := f.db.UpdateActivity(t.Context(), b, f.user, &model.ActivityUpdate{IsElectric: new(false)}); err != nil {
+		t.Fatal(err)
+	}
+	g := f.group(a, b, c)
+	f.syncSports(g)
+	f.checkSport(`SELECT sub_type='mountain' AND is_indoor AND NOT is_electric AND manual_fields='{is_electric}' FROM activities WHERE id=$1`, b)
+	f.checkSport(`SELECT sub_type='mountain' AND is_indoor AND is_electric AND manual_fields='{}' FROM activities WHERE id=$1`, c)
+
+	// Another arrival compares again.
+	d := f.recording("cycling", "mountain", 3)
+	f.exec(`UPDATE activities SET is_electric=true WHERE id=$1`, d)
+	f.joinSport(g, d, true)
+	f.syncSports(g)
+	f.checkSport(`SELECT NOT is_electric AND manual_fields='{is_electric}' FROM activities WHERE id=$1`, b)
 }
