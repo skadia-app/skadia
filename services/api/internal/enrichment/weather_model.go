@@ -28,7 +28,7 @@ const (
 const forecastModelWindow = 120 * 24 * time.Hour
 
 // selectWeatherModel returns the best Open-Meteo endpoint and model for the
-// given location and date, prioritising highest spatial resolution.
+// given location and date as of now, prioritising highest spatial resolution.
 //
 // Within the ~120-day rolling window of historical-forecast-api:
 //
@@ -37,8 +37,8 @@ const forecastModelWindow = 120 * 24 * time.Hour
 //
 // Beyond that window all forecast models return HTTP 500. ERA5-Land
 // (archive-api, ~11 km) is the only reliable option and covers data back to 1940.
-func selectWeatherModel(lat, lng float64, date time.Time) (endpoint, modelID string) {
-	if time.Since(date) > forecastModelWindow {
+func selectWeatherModel(lat, lng float64, date, now time.Time) (endpoint, modelID string) {
+	if now.Sub(date) > forecastModelWindow {
 		return archiveEndpoint, "era5_land"
 	}
 	// Within the rolling window, use the highest-resolution model for the region.

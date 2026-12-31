@@ -32,7 +32,7 @@ func TestSelectWeatherModel(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			endpoint, m := selectWeatherModel(tt.lat, tt.lng, tt.date)
+			endpoint, m := selectWeatherModel(tt.lat, tt.lng, tt.date, time.Now())
 			if m != tt.wantModel {
 				t.Errorf("model: got %q, want %q", m, tt.wantModel)
 			}

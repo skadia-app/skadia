@@ -188,7 +188,7 @@ func TestWeatherReadingNullableHourlyValues(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := WeatherRequest{ReadingType: "single", At: time.Date(2030, 1, 3, tc.hour, 0, 0, 0, time.UTC)}
-			r, err := fetchSingle(t.Context(), server.Client(), server.URL, "test", req)
+			r, err := fetchSingle(t.Context(), server.Client(), newWeatherLookup(server.URL, "test", req), req)
 			if tc.hour == 8 {
 				if err == nil || r != nil {
 					t.Fatalf("expected no usable data, got %+v, %v", r, err)
@@ -216,6 +216,70 @@ func TestWeatherReadingNullableHourlyValues(t *testing.T) {
 			}
 			if r.TempC == nil || *r.TempC != 0 || r.Humidity == nil || *r.Humidity != 0 || r.PrecipitationMM == nil || *r.PrecipitationMM != 0 {
 				t.Fatalf("real zero measurements lost: %+v", r)
+			}
+		})
+	}
+}
+
+// The lookup holds exactly what is sent: four decimals, the UTC day and a
+// positive elevation in whole meters.
+func TestWeatherLookupIsWhatIsSent(t *testing.T) {
+	now := time.Date(2031, 6, 1, 12, 0, 0, 0, time.UTC)
+	at := time.Date(2031, 2, 2, 0, 1, 0, 0, time.FixedZone("", 2*3600))
+	got := ResolveWeatherLookup(WeatherRequest{Lat: 12.34567, Lng: -65.43219, ElevationM: 812.6, At: at}, now)
+	want := WeatherLookup{Endpoint: forecastEndpoint, Model: "ecmwf_ifs_hres", Lat: "12.3457", Lng: "-65.4322", Date: "2031-02-01", Elevation: "813"}
+	if got != want {
+		t.Errorf("lookup = %+v, want %+v", got, want)
+	}
+	if got := ResolveWeatherLookup(WeatherRequest{Lat: 12.34567, Lng: -65.43219, ElevationM: -3, At: at}, now.AddDate(0, 0, 2)); got.Endpoint != archiveEndpoint || got.Elevation != "" {
+		t.Errorf("two days later = %+v, want the archive and no elevation", got)
+	}
+}
+
+func TestFetchWeatherHourUsesNeighbouringHours(t *testing.T) {
+	var hours, temps, query string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query = r.URL.RawQuery
+		_, _ = w.Write([]byte(`{"hourly":{"time":[` + hours + `],"temperature_2m":[` + temps + `],"precipitation":[0]}}`))
+	}))
+	defer server.Close()
+	day := time.Date(2031, 2, 1, 0, 0, 0, 0, time.UTC)
+	at := func(hour, minute int) time.Time {
+		return day.Add(time.Duration(hour)*time.Hour + time.Duration(minute)*time.Minute)
+	}
+	for _, tc := range []struct {
+		name         string
+		hours, temps string
+		at, now      time.Time
+		want         time.Time
+		temp         float64
+	}{
+		{"nearest", `"2031-02-01T14:00","2031-02-01T15:00"`, "1,2", at(14, 45), at(20, 0), at(15, 0), 2},
+		{"never ahead of now", `"2031-02-01T14:00","2031-02-01T15:00"`, "1,2", at(14, 45), at(14, 45), at(14, 0), 1},
+		{"the first of two equally close", `"2031-02-01T15:00","2031-02-01T14:00"`, "2,1", at(14, 30), at(20, 0), at(15, 0), 2},
+		{"a full hour only itself", `"2031-02-01T13:00","2031-02-01T15:00"`, "1,2", at(14, 0), at(20, 0), time.Time{}, 0},
+		{"no farther hour", `"2031-02-01T12:00","2031-02-01T17:00"`, "1,2", at(14, 30), at(20, 0), time.Time{}, 0},
+		{"the other neighbour in a gap", `"2031-02-01T15:00"`, "2", at(14, 10), at(20, 0), at(15, 0), 2},
+		{"same day at midnight", `"2031-02-01T23:00","2031-02-02T00:00"`, "1,2", at(23, 59), at(30, 0), at(23, 0), 1},
+		{"only full hours", `"2031-02-01T14:30","bad","2031-02-01T14:00"`, "8,9,1", at(14, 30), at(20, 0), at(14, 0), 1},
+		{"an empty hour has no substitute", `"2031-02-01T13:00","2031-02-01T14:00"`, "1,null", at(14, 0), at(20, 0), time.Time{}, 0},
+		{"no hours", ``, ``, at(14, 0), at(20, 0), time.Time{}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hours, temps = tc.hours, tc.temps
+			lookup := newWeatherLookup(server.URL, "test", WeatherRequest{Lat: 0, Lng: 0, At: tc.at})
+			r, hour, err := FetchWeatherHour(t.Context(), lookup, tc.at, tc.now)
+			if tc.want.IsZero() {
+				if err == nil || r != nil {
+					t.Fatalf("got %+v at %s, want no reading", r, hour)
+				}
+				return
+			}
+			if err != nil || !hour.Equal(tc.want) || r.TempC == nil || *r.TempC != tc.temp {
+				t.Fatalf("got %+v at %s, %v; want %v at %s", r, hour, err, tc.temp, tc.want)
+			}
+			if !strings.Contains(query, "start_date=2031-02-01&") || !strings.Contains(query, "latitude=0.0000&") {
+				t.Errorf("query = %s", query)
 			}
 		})
 	}
