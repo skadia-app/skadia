@@ -107,6 +107,7 @@ var countingRuleReaders = map[string]string{
 	"internal/database/activities_parent.go:aggregateParentMetrics":           "adds up the legs of a parent, without the sources of an old merge",
 	"internal/database/activities_reprocess.go:getActivityReprocessInfo":      "looks for the multisport parent, not for the result of a merge",
 	"internal/database/activity_import.go:FindActivitiesByTimeRange":          "duplicate check: every recording except results of merges",
+	"internal/database/activity_photos.go:returnActivityPhotosTx":             "takes a merge apart: finds the recording shown instead of a hidden source",
 	"internal/database/activity_rule_map.go:activityRuleMapSQL":               "offers the group role as a condition of the rules",
 	"internal/database/best_efforts.go:getBestEffortExclusions":               "lists the recording’s own records switch so it can be undone",
 	"internal/database/counting_settings.go:inheritedCountingSQL":             "checks for a parent or secondary before loading exclusions from the contributions view",

@@ -135,8 +135,12 @@ func deleteActivitiesTx(ctx context.Context, tx pgx.Tx, userID string, ids, rest
 		return deletion, fmt.Errorf("delete activities: %w", err)
 	}
 
-	// Photo rows cascade with their activity. Snapshot only this selection's
-	// owned photos so bookmark cleanup never becomes an orphan sweep.
+	photoTies, err := returnActivityPhotosTx(ctx, tx, userID, ids, restoredSourceIDs)
+	if err != nil {
+		return deletion, fmt.Errorf("delete activities: %w", err)
+	}
+	// The other photo rows cascade with their activity. Snapshot only this
+	// selection's owned photos so bookmark cleanup never becomes an orphan sweep.
 	rows, err := tx.Query(ctx, `SELECT p.id::text FROM activity_photos p
 		JOIN activities a ON a.id = p.activity_id
 		WHERE p.user_id = $1 AND a.user_id = $1 AND a.id = ANY($2::uuid[])`, userID, ids)
@@ -177,6 +181,9 @@ func deleteActivitiesTx(ctx context.Context, tx pgx.Tx, userID string, ids, rest
 	}
 	deletion.deletedIDs, err = pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
+		return deletion, fmt.Errorf("delete activities: %w", err)
+	}
+	if err := retargetActivityPhotoTiesTx(ctx, tx, userID, photoTies); err != nil {
 		return deletion, fmt.Errorf("delete activities: %w", err)
 	}
 	// Attachments are polymorphic bookmarks without entity FKs. Remove only

@@ -2,7 +2,10 @@ package database
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"fmt"
+	"math"
 
 	"github.com/jackc/pgx/v5"
 
@@ -10,84 +13,137 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
+// UpsertWorkout returns the ID of the user's stored workout with this content,
+// storing it if there is none. A stored workout never changes, because earlier
+// activities refer to it: the same workout with another target is a new one.
 func (db *DB) UpsertWorkout(ctx context.Context, userID string, workout model.WorkoutRecord, steps []model.WorkoutStepRecord) (string, error) {
-	if workout.SourceHash == "" {
-		workout.SourceHash = "empty"
+	hash, err := workoutContentHash(workout, steps)
+	if err != nil {
+		return "", err
 	}
-
 	var workoutID string
-	err := db.Pool.QueryRow(ctx, `
-		INSERT INTO workouts (
-			user_id, name, description, sport, sub_sport,
-			capabilities, num_valid_steps, pool_length_m, pool_length_unit,
-			source_hash
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-		ON CONFLICT (user_id, source_hash) DO UPDATE SET
-			name = EXCLUDED.name,
-			description = EXCLUDED.description,
-			sport = EXCLUDED.sport,
-			sub_sport = EXCLUDED.sub_sport,
-			capabilities = EXCLUDED.capabilities,
-			num_valid_steps = EXCLUDED.num_valid_steps,
-			pool_length_m = EXCLUDED.pool_length_m,
-			pool_length_unit = EXCLUDED.pool_length_unit
-		RETURNING id`,
-		userID, workout.Name, workout.Description, workout.Sport, workout.SubSport,
-		workout.Capabilities, workout.NumValidSteps, workout.PoolLengthM, workout.PoolLengthUnit,
-		workout.SourceHash,
-	).Scan(&workoutID)
+	err = db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		if workoutID, err = findWorkout(ctx, tx, userID, hash); err != nil || workoutID != "" {
+			return err
+		}
+		if workoutID, err = adoptNamedWorkout(ctx, tx, userID, workout, hash); err != nil || workoutID != "" {
+			return err
+		}
+		err := tx.QueryRow(ctx, `
+			INSERT INTO workouts (
+				user_id, name, description, sport, sub_sport,
+				capabilities, num_valid_steps, pool_length_m, pool_length_unit,
+				source_hash
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+			ON CONFLICT (user_id, source_hash) DO NOTHING
+			RETURNING id`,
+			userID, workout.Name, workout.Description, workout.Sport, workout.SubSport,
+			workout.Capabilities, workout.NumValidSteps, workout.PoolLengthM, workout.PoolLengthUnit,
+			hash,
+		).Scan(&workoutID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Another import has just stored it.
+			workoutID, err = findWorkout(ctx, tx, userID, hash)
+			return err
+		}
+		if err != nil {
+			return fmt.Errorf("insert workout: %w", err)
+		}
+		return insertWorkoutSteps(ctx, tx, workoutID, steps)
+	})
 	if err != nil {
 		return "", fmt.Errorf("upsert workout: %w", err)
 	}
-
-	// Delete old steps before inserting new ones (prevents UNIQUE violation on re-import)
-	_, err = db.Pool.Exec(ctx, `DELETE FROM workout_steps WHERE workout_id = $1`, workoutID)
-	if err != nil {
-		return "", fmt.Errorf("delete workout steps: %w", err)
-	}
-
-	if len(steps) > 0 {
-		batch := &pgx.Batch{}
-		for _, s := range steps {
-			batch.Queue(`
-				INSERT INTO workout_steps (
-					workout_id, message_index, step_name, notes,
-					duration_type, duration_value, target_type, target_value,
-					custom_target_low, custom_target_high,
-					intensity, exercise_category, exercise_name,
-					exercise_weight_kg, weight_display_unit, equipment,
-					secondary_target_type, secondary_target_value,
-					secondary_custom_target_low, secondary_custom_target_high
-				) VALUES (
-					$1, $2, $3, $4,
-					$5, $6, $7, $8,
-					$9, $10,
-					$11, $12, $13,
-					$14, $15, $16,
-					$17, $18,
-					$19, $20
-				)`,
-				workoutID, s.MessageIndex, s.StepName, s.Notes,
-				s.DurationType, s.DurationValue, s.TargetType, s.TargetValue,
-				s.CustomTargetLow, s.CustomTargetHigh,
-				s.Intensity, s.ExerciseCategory, s.ExerciseName,
-				s.ExerciseWeightKg, s.WeightDisplayUnit, s.Equipment,
-				s.SecondaryTargetType, s.SecondaryTargetValue,
-				s.SecondaryCustomTargetLow, s.SecondaryCustomTargetHigh,
-			)
-		}
-
-		br := db.Pool.SendBatch(ctx, batch)
-		defer br.Close()
-
-		for range steps {
-			if _, err := br.Exec(); err != nil {
-				return "", fmt.Errorf("insert workout step: %w", err)
-			}
-		}
-	}
-
 	return workoutID, nil
+}
+
+func findWorkout(ctx context.Context, q Querier, userID, hash string) (string, error) {
+	var id string
+	err := q.QueryRow(ctx, `SELECT id FROM workouts WHERE user_id = $1 AND source_hash = $2`, userID, hash).Scan(&id)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("find workout: %w", err)
+	}
+	return id, nil
+}
+
+// adoptNamedWorkout finds a workout stored when only name, sport and number of
+// steps identified it, and identifies it by its content from now on. One with
+// other content stays as it is.
+func adoptNamedWorkout(ctx context.Context, tx pgx.Tx, userID string, workout model.WorkoutRecord, hash string) (string, error) {
+	// The values of a missing sport, sub sport and number of steps in a file.
+	name, sport, subSport, numSteps := "", int16(math.MaxUint8), int16(math.MaxUint8), uint16(math.MaxUint16)
+	if workout.Name != nil {
+		name = *workout.Name
+	}
+	if workout.Sport != nil {
+		sport = *workout.Sport
+	}
+	if workout.SubSport != nil {
+		subSport = *workout.SubSport
+	}
+	if workout.NumValidSteps != nil {
+		numSteps = uint16(*workout.NumValidSteps)
+	}
+	named := fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s|%d|%d|%d", name, sport, subSport, numSteps)))
+
+	var id string
+	err := tx.QueryRow(ctx, `SELECT id FROM workouts WHERE user_id = $1 AND source_hash = $2 FOR UPDATE`, userID, named).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("find named workout: %w", err)
+	}
+	stored, steps, err := getWorkoutContent(ctx, tx, id, userID)
+	if err != nil {
+		return "", err
+	}
+	if storedHash, err := workoutContentHash(*stored, steps); err != nil || storedHash != hash {
+		return "", err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE workouts SET source_hash = $3 WHERE id = $1 AND user_id = $2`, id, userID, hash); err != nil {
+		return "", fmt.Errorf("adopt named workout: %w", err)
+	}
+	return id, nil
+}
+
+func insertWorkoutSteps(ctx context.Context, tx pgx.Tx, workoutID string, steps []model.WorkoutStepRecord) error {
+	if len(steps) == 0 {
+		return nil
+	}
+	batch := &pgx.Batch{}
+	for _, s := range steps {
+		batch.Queue(`
+			INSERT INTO workout_steps (
+				workout_id, message_index, step_name, notes,
+				duration_type, duration_value, target_type, target_value,
+				custom_target_low, custom_target_high,
+				intensity, exercise_category, exercise_name,
+				exercise_weight_kg, weight_display_unit, equipment,
+				secondary_target_type, secondary_target_value,
+				secondary_custom_target_low, secondary_custom_target_high
+			) VALUES (
+				$1, $2, $3, $4,
+				$5, $6, $7, $8,
+				$9, $10,
+				$11, $12, $13,
+				$14, $15, $16,
+				$17, $18,
+				$19, $20
+			)`,
+			workoutID, s.MessageIndex, s.StepName, s.Notes,
+			s.DurationType, s.DurationValue, s.TargetType, s.TargetValue,
+			s.CustomTargetLow, s.CustomTargetHigh,
+			s.Intensity, s.ExerciseCategory, s.ExerciseName,
+			s.ExerciseWeightKg, s.WeightDisplayUnit, s.Equipment,
+			s.SecondaryTargetType, s.SecondaryTargetValue,
+			s.SecondaryCustomTargetLow, s.SecondaryCustomTargetHigh,
+		)
+	}
+	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+		return fmt.Errorf("insert workout steps: %w", err)
+	}
+	return nil
 }
 
 // GetWorkout reads the template, ordered steps and counted activity references
@@ -107,7 +163,7 @@ func (db *DB) GetWorkout(ctx context.Context, workoutID, userID string) (*model.
 	return workout, steps, activities, nil
 }
 
-func getWorkout(ctx context.Context, q Querier, workoutID, userID string) (*model.WorkoutRecord, []model.WorkoutStepRecord, []model.WorkoutActivityRef, error) {
+func getWorkoutContent(ctx context.Context, q Querier, workoutID, userID string) (*model.WorkoutRecord, []model.WorkoutStepRecord, error) {
 	var w model.WorkoutRecord
 	err := q.QueryRow(ctx, `
 		SELECT w.id, w.name, w.description, w.sport, w.sub_sport,
@@ -122,7 +178,7 @@ func getWorkout(ctx context.Context, q Querier, workoutID, userID string) (*mode
 		&w.SourceHash,
 	)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("get workout: %w", err)
+		return nil, nil, fmt.Errorf("get workout: %w", err)
 	}
 
 	rows, err := q.Query(ctx, `
@@ -139,7 +195,7 @@ func getWorkout(ctx context.Context, q Querier, workoutID, userID string) (*mode
 		workoutID,
 	)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("get workout steps: %w", err)
+		return nil, nil, fmt.Errorf("get workout steps: %w", err)
 	}
 	defer rows.Close()
 
@@ -155,15 +211,23 @@ func getWorkout(ctx context.Context, q Querier, workoutID, userID string) (*mode
 			&s.SecondaryTargetType, &s.SecondaryTargetValue,
 			&s.SecondaryCustomTargetLow, &s.SecondaryCustomTargetHigh,
 		); err != nil {
-			return nil, nil, nil, fmt.Errorf("scan workout step: %w", err)
+			return nil, nil, fmt.Errorf("scan workout step: %w", err)
 		}
 		steps = append(steps, s)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, nil, fmt.Errorf("get workout steps: %w", err)
+		return nil, nil, fmt.Errorf("get workout steps: %w", err)
 	}
 	if steps == nil {
 		steps = []model.WorkoutStepRecord{}
+	}
+	return &w, steps, nil
+}
+
+func getWorkout(ctx context.Context, q Querier, workoutID, userID string) (*model.WorkoutRecord, []model.WorkoutStepRecord, []model.WorkoutActivityRef, error) {
+	workout, steps, err := getWorkoutContent(ctx, q, workoutID, userID)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 
 	activityTitleSQL := activitytitle.DisplayTitleSQLWithPublicSettings("a")
@@ -198,7 +262,7 @@ func getWorkout(ctx context.Context, q Querier, workoutID, userID string) (*mode
 		activities = []model.WorkoutActivityRef{}
 	}
 
-	return &w, steps, activities, nil
+	return workout, steps, activities, nil
 }
 
 // workoutOutingsSQL returns the common table expressions, without WITH, that end

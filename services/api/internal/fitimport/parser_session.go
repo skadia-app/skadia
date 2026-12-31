@@ -149,6 +149,7 @@ func applySessionSummary(data *model.ActivityData, session *mesgdef.Session) {
 	}
 	if session.WorkoutFeel != basetype.Uint8Invalid {
 		data.WorkoutFeel = int(session.WorkoutFeel)
+		data.WorkoutFeelValid = true
 	}
 	// HRV RMSSD
 	if session.RmssdHrv != basetype.Uint8Invalid {

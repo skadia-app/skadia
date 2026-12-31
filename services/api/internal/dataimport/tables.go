@@ -84,9 +84,8 @@ func allTables() []tableSpec {
 			Deferred: []string{"primary_activity_id"},
 		},
 		{
-			// UNIQUE (user_id, source_hash): a workout from the same source
-			// file merges even when it was renamed; name is the fallback for
-			// workouts without a source hash.
+			// UNIQUE (user_id, source_hash): a workout with the same content
+			// merges. Name is the fallback for workouts without a source hash.
 			Name:       "workouts",
 			Phase:      2,
 			PKField:    "id",
@@ -663,10 +662,9 @@ var fileRefColumns = map[string][]string{
 //
 // activity_photos.source_activity_id: a cleared source makes a photo that a
 // fusion had moved onto the merged activity look as if it was uploaded there
-// directly. Reverting that fusion then deletes the photo together with the
-// merged activity instead of moving it back (see the revert-fusion photo
-// restore in handler/fusion_revert.go). Without this rule the photo row would
-// not be imported at all.
+// directly. Reverting that fusion then gives the photo to the closest source,
+// not necessarily to its own (see returnActivityPhotosTx in the database
+// package). Without this rule the photo row would not be imported at all.
 var optionalRefColumns = map[string]map[string]string{
 	"activities": {
 		"recording_device_id": "devices",

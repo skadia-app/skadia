@@ -1,9 +1,6 @@
 package fitimport
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
 	"testing"
 
 	"github.com/muktihari/fit/profile/basetype"
@@ -11,7 +8,7 @@ import (
 	"github.com/muktihari/fit/profile/typedef"
 )
 
-func TestExtractWorkout_SourceHash(t *testing.T) {
+func TestExtractWorkout(t *testing.T) {
 	workout := &mesgdef.Workout{
 		WktName:        "Test",
 		WktDescription: "A test workout",
@@ -51,13 +48,6 @@ func TestExtractWorkout_SourceHash(t *testing.T) {
 	// NumValidSteps
 	if result.NumValidSteps == nil || *result.NumValidSteps != 3 {
 		t.Errorf("NumValidSteps: got %v, want 3", result.NumValidSteps)
-	}
-
-	// SourceHash: SHA256 of "Test|1|0|3"
-	expected := sha256.Sum256(fmt.Appendf(nil, "%s|%d|%d|%d", "Test", 1, 0, 3))
-	expectedHash := hex.EncodeToString(expected[:])
-	if result.SourceHash != expectedHash {
-		t.Errorf("SourceHash:\ngot  %s\nwant %s", result.SourceHash, expectedHash)
 	}
 
 	// Capabilities should be nil (invalid = 0x0)

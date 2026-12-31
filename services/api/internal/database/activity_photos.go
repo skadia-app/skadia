@@ -128,6 +128,122 @@ func (db *DB) MoveImportedPhotoToLeg(ctx context.Context, userID, photoID, legID
 	return tag.RowsAffected() > 0, nil
 }
 
+type activityPhotoReturnTie struct {
+	PhotoID   string
+	HolderIDs []string
+}
+
+// returnActivityPhotosTx hands the photos of activities that are about to be
+// deleted to the recordings that remain of them: the legs of a multisport
+// activity or the sources of a merged one. A photo goes back to the recording
+// it came from. One added to the whole goes to the recording closest to the
+// time it was taken. Among equally close ones the primary of their group comes
+// first, then the earliest. Photos stay with the deleted activity, and are
+// deleted with it, when nothing remains or their recording goes too.
+//
+// A recording that is still merged into another result is not shown itself, so
+// that result gets the photo and remembers where it came from.
+//
+// restoredSourceIDs are the sources of deletedIDs[0] whose links have already
+// been removed. Equal-time candidates for photos without a recorded origin
+// are retained so the final group primary can decide after the deletion.
+func returnActivityPhotosTx(ctx context.Context, tx pgx.Tx, userID string, deletedIDs, restoredSourceIDs []string) ([]activityPhotoReturnTie, error) {
+	if len(deletedIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := tx.Query(ctx, `WITH RECURSIVE link AS (
+			SELECT parent_id AS whole_id, id FROM activities WHERE user_id = $1 AND parent_id = ANY($2::uuid[])
+			UNION SELECT merged_id, source_id FROM activity_fusion_memberships WHERE user_id = $1 AND merged_id = ANY($2::uuid[])
+			UNION SELECT ($2::uuid[])[1], unnest($3::uuid[])
+		), part AS (
+			SELECT whole_id, id FROM link
+			UNION SELECT part.whole_id, link.id FROM part JOIN link ON link.whole_id = part.id
+		), shown AS (
+			SELECT recording.id AS part_id, recording.id FROM (
+				SELECT id FROM part
+				UNION SELECT source_activity_id FROM activity_photos WHERE user_id = $1 AND activity_id = ANY($2::uuid[])
+			) recording WHERE recording.id <> ALL($2::uuid[])
+			UNION SELECT shown.part_id, m.merged_id FROM shown JOIN activity_fusion_memberships m ON m.source_id = shown.id
+			WHERE m.user_id = $1 AND m.merged_id <> ALL($2::uuid[])
+		), holder AS (
+			SELECT shown.part_id, a.id, a.started_at, a.is_group_secondary,
+				COALESCE(a.ended_at, a.started_at + make_interval(secs => COALESCE(a.elapsed_time_s, 0))) AS ended_at
+			FROM shown JOIN activities a ON a.id = shown.id
+			WHERE a.user_id = $1 AND NOT EXISTS (SELECT FROM activity_fusion_memberships m
+				WHERE m.user_id = $1 AND m.source_id = a.id AND m.merged_id <> ALL($2::uuid[]))
+			FOR KEY SHARE OF a
+		), lead AS (
+			SELECT part.whole_id, fn_recording_group_pick_primary(array_agg(DISTINCT holder.id)) AS id
+			FROM part JOIN holder ON holder.part_id = part.id
+			JOIN recording_group_members member ON member.activity_id = holder.id
+			GROUP BY part.whole_id
+		), candidate AS (
+			SELECT p.id AS photo_id, p.source_activity_id, h.id AS activity_id,
+				GREATEST(h.started_at - p.taken_at, p.taken_at - h.ended_at, interval '0') AS distance,
+				h.is_group_secondary, (h.id = lead.id) IS TRUE AS is_lead, h.started_at
+			FROM activity_photos p
+			LEFT JOIN part ON part.whole_id = p.activity_id AND p.source_activity_id IS NULL
+			JOIN holder h ON h.part_id = COALESCE(p.source_activity_id, part.id)
+			LEFT JOIN lead ON lead.whole_id = p.activity_id
+			WHERE p.user_id = $1 AND p.activity_id = ANY($2::uuid[])
+		), target AS (
+			SELECT DISTINCT ON (photo_id) photo_id, activity_id, distance FROM candidate
+			ORDER BY photo_id, distance, is_group_secondary, is_lead DESC, started_at, activity_id
+		), moved AS (
+			UPDATE activity_photos p
+			SET activity_id = target.activity_id, source_activity_id = NULLIF(p.source_activity_id, target.activity_id)
+			FROM target WHERE p.id = target.photo_id
+			RETURNING p.id
+		)
+		SELECT c.photo_id::text, array_agg(DISTINCT c.activity_id::text)
+		FROM candidate c JOIN target t ON t.photo_id = c.photo_id AND t.distance = c.distance
+		JOIN moved ON moved.id = c.photo_id
+		WHERE c.source_activity_id IS NULL
+		GROUP BY c.photo_id HAVING COUNT(DISTINCT c.activity_id) > 1`,
+		userID, deletedIDs, restoredSourceIDs)
+	if err != nil {
+		return nil, fmt.Errorf("return photos to the remaining recordings: %w", err)
+	}
+	ties, err := pgx.CollectRows(rows, pgx.RowToStructByPos[activityPhotoReturnTie])
+	if err != nil {
+		return nil, fmt.Errorf("collect equal-time photo holders: %w", err)
+	}
+	return ties, nil
+}
+
+// retargetActivityPhotoTiesTx resolves only the equal-time choices captured
+// before deletion. The group triggers have now selected the primary using the
+// surviving fusion topology; a photo's recorded origin and distance rule
+// were already resolved and never enter this second choice.
+func retargetActivityPhotoTiesTx(ctx context.Context, tx pgx.Tx, userID string, ties []activityPhotoReturnTie) error {
+	if len(ties) == 0 {
+		return nil
+	}
+	var photoIDs, holderIDs []string
+	for _, tie := range ties {
+		for _, holderID := range tie.HolderIDs {
+			photoIDs = append(photoIDs, tie.PhotoID)
+			holderIDs = append(holderIDs, holderID)
+		}
+	}
+	if _, err := tx.Exec(ctx, `WITH target AS (
+			SELECT DISTINCT ON (p.id) p.id AS photo_id, a.id AS activity_id
+			FROM unnest($2::uuid[], $3::uuid[]) c(photo_id, holder_id)
+			JOIN activity_photos p ON p.id = c.photo_id
+			JOIN activities a ON a.id = c.holder_id
+			LEFT JOIN recording_group_members m ON m.activity_id = a.id
+			LEFT JOIN recording_groups g ON g.id = m.group_id
+			WHERE p.user_id = $1 AND a.user_id = $1 AND p.source_activity_id IS NULL
+			ORDER BY p.id, a.is_group_secondary, (g.primary_activity_id = a.id) IS TRUE DESC, a.started_at, a.id
+		)
+		UPDATE activity_photos p SET activity_id = target.activity_id
+		FROM target WHERE p.id = target.photo_id AND p.activity_id IS DISTINCT FROM target.activity_id`,
+		userID, photoIDs, holderIDs); err != nil {
+		return fmt.Errorf("retarget equal-time photos: %w", err)
+	}
+	return nil
+}
+
 func (db *DB) DeleteActivityPhoto(ctx context.Context, id, userID string) (fileID string, err error) {
 	err = db.Pool.QueryRow(ctx,
 		`DELETE FROM activity_photos WHERE id = $1 AND user_id = $2

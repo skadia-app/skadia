@@ -34,7 +34,7 @@ func titleSurfaceTestDB(t *testing.T) (*DB, string) {
 func TestWorkoutActivitiesUseAutoTitleForEmptySourceUnlessManual(t *testing.T) {
 	ctx := context.Background()
 	db, userID := titleSurfaceTestDB(t)
-	workoutID, err := db.UpsertWorkout(ctx, userID, model.WorkoutRecord{SourceHash: uuid.NewString()}, nil)
+	workoutID, err := db.UpsertWorkout(ctx, userID, model.WorkoutRecord{}, nil)
 	if err != nil {
 		t.Fatalf("UpsertWorkout: %v", err)
 	}

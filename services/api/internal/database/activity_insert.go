@@ -269,7 +269,7 @@ func insertActivityOnQuerier(ctx context.Context, q rowQuerier, userID string, d
 			data.AvgLapTimeS, data.BestLapIndex, data.NumLaps, data.FirstLapIndex, // $134-$137
 			data.IntensityFactor, data.LeftRightBalance, data.SportProfileName, data.SportIndex, // $138-$141
 			data.NecLat, data.NecLng, data.SwcLat, data.SwcLng, // $142-$145
-			data.IsManualEntry, nilIfZeroInt(data.WorkoutFeel), nilIfZeroInt(data.WorkoutRpe), // $146-$148
+			data.IsManualEntry, sessionIntMetric(data.WorkoutFeel, data.WorkoutFeelValid), nilIfZeroInt(data.WorkoutRpe), // $146-$148
 			nilIfEmpty(data.Timezone),                                                 // $149
 			nilIfZeroInt(data.MaxCadence), data.MinTemperatureC, data.MaxTemperatureC, // $150-$152
 			nilIfZeroInt(data.NumSessions),                                                         // $153

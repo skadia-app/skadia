@@ -33,6 +33,15 @@ func (b *setBuilder) Set(col string, val any) {
 	b.idx++
 }
 
+// SetIfNull adds an assignment that only fills a column without a value. As it
+// never replaces or clears one, onSet does not see it. The rules for col are
+// those of Set.
+func (b *setBuilder) SetIfNull(col string, val any) {
+	b.sets = append(b.sets, fmt.Sprintf("%s = COALESCE(%s, $%d)", col, col, b.idx))
+	b.args = append(b.args, val)
+	b.idx++
+}
+
 func (b *setBuilder) SetExpr(expr string, vals ...any) {
 	b.sets = append(b.sets, expr) // for complex expressions or literals
 	b.args = append(b.args, vals...)

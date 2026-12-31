@@ -41,7 +41,7 @@ func TestRevertFusionPhotoRestoreFailureRollsBack(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.RevertFusion(rr, injectChiURLParam(req, "id", merged))
 	tx.requireClosed(t)
-	if !tx.tripped.Load() || rr.Code != http.StatusInternalServerError || !strings.Contains(rr.Body.String(), "restore photos failed") {
+	if !tx.tripped.Load() || rr.Code != http.StatusInternalServerError || !strings.Contains(rr.Body.String(), "failed to delete fusion result") {
 		t.Fatalf("photo restore failure returned %d %s", rr.Code, rr.Body.String())
 	}
 

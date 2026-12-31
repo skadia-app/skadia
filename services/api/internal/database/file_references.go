@@ -26,3 +26,17 @@ func UnreferencedFileIDs(ctx context.Context, q Querier, userID string, fileIDs 
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
+
+// FilesWithoutPhoto leaves out the files that belong to an existing photo: its
+// original, earlier versions of it and its previews.
+func FilesWithoutPhoto(ctx context.Context, q Querier, userID string, fileIDs []string) ([]string, error) {
+	rows, err := q.Query(ctx, `SELECT f.id::text FROM user_files f
+		WHERE f.user_id = $1 AND f.id = ANY($2::uuid[])
+		AND NOT EXISTS (SELECT 1 FROM activity_photos p
+			WHERE f.parent_type = 'photo' AND p.id = f.parent_id AND p.user_id = f.user_id)
+		ORDER BY f.id`, userID, fileIDs)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}

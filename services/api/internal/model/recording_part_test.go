@@ -19,7 +19,7 @@ func TestPartOfRecordingLeavesOutWholeValues(t *testing.T) {
 		AvgCadence MaxCadence AvgTemperatureC MinTemperatureC MaxTemperatureC
 		TotalCalories TotalCaloriesValid AerobicTrainingEffect AerobicTrainingEffectValid AnaerobicTrainingEffect AnaerobicTrainingEffectValid
 		TrainingLoadPeak TrainingLoadPeakValid AvgSpo2Pct AvgSpo2PctValid AvgRespirationRate AvgRespirationRateValid AvgStressLevel AvgStressLevelValid
-		WorkoutRpe WorkoutFeel SessionRmssdMs SessionRmssdMsValid AvgCoreTemperatureC AvgCoreTemperatureCValid ThresholdPowerW ThresholdPowerWValid
+		WorkoutRpe WorkoutFeel WorkoutFeelValid SessionRmssdMs SessionRmssdMsValid AvgCoreTemperatureC AvgCoreTemperatureCValid ThresholdPowerW ThresholdPowerWValid
 		TimeInZoneData TSS TRIMP StartLat StartLng EndLat EndLng
 		TotalCycles TotalWorkJ TotalFatCalories MetabolicCalories TotalMovingTimeS
 		NumLengths NumActiveLengths AvgStrokeCount AvgStrokeDistanceM StrokeCount ZoneCount

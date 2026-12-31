@@ -147,7 +147,8 @@ func (h *Handler) revertFusionRows(ctx context.Context, w http.ResponseWriter, r
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", publicerr.Text(err), r.URL.Path)
 		return reverted, false
 	}
-	// The photos of the sources have moved back, so their files are not listed.
+	// This includes the photos, which the deletion returns to the sources. The
+	// cleanup keeps the files of photos that still exist.
 	if reverted.fileIDs, err = h.collectBulkActivityFiles(ctx, tx, userID, []string{id}); err != nil {
 		slog.Error("revert-fusion: collect files failed", "merged_id", id, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list activity files", r.URL.Path)
@@ -223,20 +224,6 @@ func restoreFusionLinksTx(ctx context.Context, tx pgx.Tx, userID, id string, sou
 	); err != nil {
 		slog.Error("revert-fusion: restore V1 sources failed", "error", err)
 		return errors.New("restore V1 failed")
-	}
-
-	// Direct uploads have no source and follow the result on deletion.
-	if _, err := tx.Exec(ctx,
-		`UPDATE activity_photos
-		 SET activity_id = source_activity_id,
-		     source_activity_id = NULL
-		 WHERE activity_id = $1
-		   AND user_id = $2
-		   AND source_activity_id IS NOT NULL`,
-		id, userID,
-	); err != nil {
-		slog.Error("revert-fusion: restore photos failed", "merged_id", id, "error", err)
-		return errors.New("restore photos failed")
 	}
 
 	if err := database.DeleteFusionMembershipsForMerged(ctx, tx, id); err != nil {

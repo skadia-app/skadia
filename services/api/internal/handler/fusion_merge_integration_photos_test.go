@@ -251,20 +251,15 @@ func TestRevertFusionRestoresPhotos(t *testing.T) {
 //     P_C.source_activity_id = C.
 //
 // Revert M2:
-//   - P_A → activity_id = A  (note: A is still hidden under M1)
-//   - P_B → activity_id = B
+//   - P_A and P_B → activity_id = M1, because A and B are still part of it.
+//     They keep their source_activity_id.
 //   - P_C → activity_id = C
-//
-// This test documents the INCONSISTENCY: after reverting M2, P_A is restored to A
-// which remains hidden (parent_id = M1).  A is visible only when M1 is later
-// reverted.  The photo is not lost, but the visibility state is surprising — the
-// the inconsistency remains documented.
 //
 // Revert M1:
 //   - A and B become visible (parent_id = NULL).
-//   - P_A is already on A; P_B is already on B.  Photos are intact.
+//   - P_A → activity_id = A, P_B → activity_id = B.
 //
-// This test documents current behaviour.  If COALESCE were ever removed and
+// If COALESCE were ever removed and
 // source_activity_id were overwritten with M1 during the second fusion, the
 // assertion at "P_A.source_activity_id = A after M2 merge" would fail — which
 // is the regression the test is guarding against.
@@ -519,29 +514,20 @@ func testTransitiveFusionPhotoRestore(t *testing.T, grouped bool) {
 	t.Logf("Reverted M2=%s", m2ID)
 
 	// After reverting M2:
-	// — P_A is restored to A (activity_id = A).
-	//   INCONSISTENCY NOTE (regression case): A still has parent_id = M1 (A is hidden under M1).
-	//   The photo is not lost but it is attached to a hidden activity.
-	//   This test DOCUMENTS the inconsistency — it is not an error in the current codebase.
-	if got := countPhotosOf(t, actA); got != 1 {
-		t.Errorf("after revert(M2): A photos: want 1 (P_A restored), got %d — "+
-			"photo restore via source_activity_id failed", got)
+	// — P_A and P_B are on M1, which is shown instead of A and B.
+	if got := countPhotosOf(t, m1ID); got != 2 {
+		t.Errorf("after revert(M2): M1 photos: want 2, got %d", got)
 	}
-	// — P_B restored to B.
-	if got := countPhotosOf(t, actB); got != 1 {
-		t.Errorf("after revert(M2): B photos: want 1 (P_B restored), got %d", got)
+	var origins int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(DISTINCT source_activity_id) FROM activity_photos
+		WHERE activity_id = $1 AND source_activity_id IN ($2, $3)`, m1ID, actA, actB).Scan(&origins); err != nil || origins != 2 {
+		t.Errorf("after revert(M2): photos on M1 with their source: want 2, got %d, %v", origins, err)
 	}
 	// — P_C restored to C.
 	if got := countPhotosOf(t, actC); got != 1 {
 		t.Errorf("after revert(M2): C photos: want 1 (P_C restored), got %d", got)
 	}
-	// — source_activity_id cleared on restored photos.
-	if got := photoSourceOf(t, actA); got != "" {
-		t.Errorf("after revert(M2): P_A.source_activity_id: want NULL (cleared), got %s", got)
-	}
-	if got := photoSourceOf(t, actB); got != "" {
-		t.Errorf("after revert(M2): P_B.source_activity_id: want NULL (cleared), got %s", got)
-	}
+	// — source_activity_id cleared on the restored photo.
 	if got := photoSourceOf(t, actC); got != "" {
 		t.Errorf("after revert(M2): P_C.source_activity_id: want NULL (cleared), got %s", got)
 	}
@@ -570,7 +556,6 @@ func testTransitiveFusionPhotoRestore(t *testing.T, grouped bool) {
 	t.Logf("after revert(M2): M1 memberships=%d (intact) — OK", m1MembershipCount)
 
 	// — A is still hidden (parent_id = M1) because M1 was not reverted.
-	//   This documents the regression case inconsistency: photo P_A is on A but A is hidden.
 	var aParentID *string
 	if err := pool.QueryRow(ctx,
 		`SELECT parent_id FROM activities WHERE id = $1`, actA,
@@ -613,12 +598,15 @@ func testTransitiveFusionPhotoRestore(t *testing.T, grouped bool) {
 	if bParentAfterM1 != nil {
 		t.Errorf("after revert(M1): B.parent_id: want NULL (visible), got %s", *bParentAfterM1)
 	}
-	// — Photos stay on A and B (not re-hidden).
+	// — The photos are back on A and B, without a source.
 	if got := countPhotosOf(t, actA); got != 1 {
-		t.Errorf("after revert(M1): A photos: want 1 (P_A, not moved), got %d", got)
+		t.Errorf("after revert(M1): A photos: want 1 (P_A), got %d", got)
 	}
 	if got := countPhotosOf(t, actB); got != 1 {
-		t.Errorf("after revert(M1): B photos: want 1 (P_B, not moved), got %d", got)
+		t.Errorf("after revert(M1): B photos: want 1 (P_B), got %d", got)
+	}
+	if a, b := photoSourceOf(t, actA), photoSourceOf(t, actB); a != "" || b != "" {
+		t.Errorf("after revert(M1): sources of the photos: want none, got %q, %q", a, b)
 	}
 	// — M1 deleted.
 	var m1Exists bool

@@ -187,7 +187,7 @@ func (h *Handler) createManualActivityInner(w http.ResponseWriter, r *http.Reque
 		Source:       "manual",
 	}
 	if req.WorkoutFeel != nil {
-		data.WorkoutFeel = *req.WorkoutFeel
+		data.WorkoutFeel, data.WorkoutFeelValid = *req.WorkoutFeel, true
 	}
 	if req.WorkoutRpe != nil {
 		data.WorkoutRpe = *req.WorkoutRpe
