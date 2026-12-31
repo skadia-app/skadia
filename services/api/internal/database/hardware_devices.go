@@ -54,7 +54,7 @@ const hwDeviceInsertSerialSQL = `INSERT INTO devices (
 			ELSE devices.product_name
 			END,
 		device_types  = CASE WHEN array_length(EXCLUDED.device_types, 1) > 0 THEN EXCLUDED.device_types ELSE devices.device_types END,
-		source_type   = COALESCE(NULLIF(EXCLUDED.source_type, ''), devices.source_type)
+		source_type   = COALESCE(EXCLUDED.source_type, devices.source_type)
 	 RETURNING id`
 
 // scanHWDevice scans a hardware device row (activity_count is expected as the last column).
@@ -92,6 +92,8 @@ func upsertHWDevice(ctx context.Context, q rowQuerier, d model.DeviceUpsert) (st
 	if model.IsExportedRecorder(d.Type, d.ManufacturerID, d.ProductID) {
 		d.SerialNumber = nil
 	}
+	// An app has no connection type; the column takes NULL for that, not ''.
+	sourceType := nilIfEmpty(d.SourceType)
 	var existingID string
 
 	seenAt := d.SeenAt
@@ -152,9 +154,9 @@ func upsertHWDevice(ctx context.Context, q rowQuerier, d model.DeviceUpsert) (st
 				ELSE product_name
 				END,
 				device_types  = CASE WHEN array_length($4::text[], 1) > 0 THEN $4 ELSE device_types END,
-				source_type   = COALESCE(NULLIF($5, ''), source_type)
+				source_type   = COALESCE($5, source_type)
 			 WHERE id = $1`,
-			existingID, seenAt, d.ProductName, d.DeviceTypes, d.SourceType,
+			existingID, seenAt, d.ProductName, d.DeviceTypes, sourceType,
 		)
 		if err != nil {
 			return "", fmt.Errorf("upsert hw device (update): %w", err)
@@ -169,7 +171,7 @@ func upsertHWDevice(ctx context.Context, q rowQuerier, d model.DeviceUpsert) (st
 		err := q.QueryRow(ctx,
 			hwDeviceInsertSerialSQL,
 			d.UserID, d.Type, d.Manufacturer, d.ManufacturerID, d.ProductName, d.ProductID,
-			*d.SerialNumber, d.AntDeviceNumber, d.DeviceTypes, d.SourceType, seenAt,
+			*d.SerialNumber, d.AntDeviceNumber, d.DeviceTypes, sourceType, seenAt,
 		).Scan(&newID)
 		if err != nil {
 			return "", fmt.Errorf("upsert hw device (insert serial): %w", err)
@@ -193,10 +195,10 @@ func upsertHWDevice(ctx context.Context, q rowQuerier, d model.DeviceUpsert) (st
 					ELSE devices.product_name
 					END,
 				device_types  = CASE WHEN array_length(EXCLUDED.device_types, 1) > 0 THEN EXCLUDED.device_types ELSE devices.device_types END,
-				source_type   = COALESCE(NULLIF(EXCLUDED.source_type, ''), devices.source_type)
+				source_type   = COALESCE(EXCLUDED.source_type, devices.source_type)
 			 RETURNING id`,
 			d.UserID, d.Type, d.Manufacturer, d.ManufacturerID, d.ProductName, d.ProductID,
-			nil, *d.AntDeviceNumber, d.DeviceTypes, d.SourceType, seenAt,
+			nil, *d.AntDeviceNumber, d.DeviceTypes, sourceType, seenAt,
 		).Scan(&newID)
 		if err != nil {
 			return "", fmt.Errorf("upsert hw device (insert ant): %w", err)
@@ -217,10 +219,10 @@ func upsertHWDevice(ctx context.Context, q rowQuerier, d model.DeviceUpsert) (st
 				last_seen_at  = GREATEST(devices.last_seen_at, EXCLUDED.last_seen_at),
 				first_seen_at = LEAST(devices.first_seen_at, EXCLUDED.first_seen_at),
 				device_types  = CASE WHEN array_length(EXCLUDED.device_types, 1) > 0 THEN EXCLUDED.device_types ELSE devices.device_types END,
-				source_type   = COALESCE(NULLIF(EXCLUDED.source_type, ''), devices.source_type)
+				source_type   = COALESCE(EXCLUDED.source_type, devices.source_type)
 			 RETURNING id`,
 			d.UserID, d.Type, d.Manufacturer, d.ManufacturerID, d.ProductName, d.ProductID,
-			nil, nil, d.DeviceTypes, d.SourceType, seenAt,
+			nil, nil, d.DeviceTypes, sourceType, seenAt,
 		).Scan(&newID)
 		if insertErr != nil {
 			return "", fmt.Errorf("upsert hw device (insert name): %w", insertErr)
