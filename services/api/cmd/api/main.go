@@ -129,6 +129,11 @@ func openServerStorage(ctx context.Context, cfg *config.Config, db *database.DB)
 	return settingsStore, backends, store
 }
 
+// uploadDebounce is how long uploads have to settle before the work that
+// follows all of them. Zero is the default of the importer and the handler;
+// the tests that run the whole server shorten it.
+var uploadDebounce time.Duration
+
 func serveWithAccounts(mode dbaccount.Mode, cfg *config.Config) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -224,6 +229,8 @@ func serveWithAccounts(mode dbaccount.Mode, cfg *config.Config) {
 		Config:         handlerCfg,
 		Reencrypt:      reencrypt.New(db.Pool, cfg.Secrets),
 		ML:             mlpkg.NewClient(cfg.MLServiceURL),
+
+		FusionQueueDebounce: uploadDebounce,
 	}
 	h.ActivitySync = h.NewActivityReconciler()
 	if err := wireMapProxy(h, cfg); err != nil {
