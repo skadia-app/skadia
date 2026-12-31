@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -414,5 +415,88 @@ func TestDeviceActivitiesCountOutings(t *testing.T) {
 	}
 	if last := page[len(page)-1]; last.SportType != "multisport" || last.DistanceM == nil || *last.DistanceM != 52000 {
 		t.Errorf("triathlon is listed as %+v, want the whole activity", last)
+	}
+}
+
+// The cleanup keeps a device that only one kind of reference still uses, with
+// the name its owner gave it, and deletes the one without any.
+func TestDeleteOrphanDevicesKeepsUsedDevices(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	userID := hwDeviceTestUser(t, db)
+	var activityID string
+	if err := db.Pool.QueryRow(t.Context(), `
+		INSERT INTO activities (user_id, sport_type, started_at) VALUES ($1, 'cycling', now()) RETURNING id`, userID).Scan(&activityID); err != nil {
+		t.Fatal(err)
+	}
+	link := map[string]string{
+		"recorder": `UPDATE activities SET recording_device_id = $2 WHERE id = $1`,
+		"sensor":   `INSERT INTO activity_sensors (activity_id, device_index, source_type, device_id) VALUES ($1, 1, 'antplus', $2)`,
+		"app":      `INSERT INTO activity_developer_apps (activity_id, application_id, app_name, device_id) VALUES ($1, '\x01', 'app', $2)`,
+		"unused":   "",
+	}
+	for name, query := range link {
+		kind := "sensor"
+		if name == "recorder" {
+			kind = name
+		}
+		id := upsertHWDeviceForTest(t, db, model.DeviceUpsert{UserID: userID, Type: kind, ProductName: name, SourceType: "antplus"})
+		if _, err := db.Pool.Exec(t.Context(), `UPDATE devices SET custom_name = 'My ' || product_name WHERE id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
+		if query != "" {
+			if _, err := db.Pool.Exec(t.Context(), query, activityID, id); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	if n, err := strictDB(t).DeleteOrphanDevices(t.Context()); err != nil || n < 1 {
+		t.Fatalf("DeleteOrphanDevices = %d, %v", n, err)
+	}
+	devices, err := db.ListHWDevices(t.Context(), userID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	for _, d := range devices {
+		if d.CustomName == nil || *d.CustomName != "My "+*d.ProductName || d.ActivityCount != 1 {
+			t.Errorf("device after the cleanup: %+v", d)
+		}
+		left = append(left, *d.ProductName)
+	}
+	slices.Sort(left)
+	if want := []string{"app", "recorder", "sensor"}; !slices.Equal(left, want) {
+		t.Errorf("devices left: %v, want %v", left, want)
+	}
+}
+
+// Every column that names a device either keeps it in the list (deviceUses) or
+// is a reason to look at it here again.
+func TestEveryDeviceReferenceIsKnown(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	want := []string{
+		"activity_value_decisions.rule_device_id", // a past decision, checked again when the device goes
+		"device_value_rules.device_id",            // belongs to the device and goes with it
+	}
+	for _, use := range deviceUses {
+		want = append(want, use.table+"."+use.device)
+	}
+	rows, err := db.Pool.Query(t.Context(), `
+		SELECT c.relname::text || '.' || a.attname::text
+		  FROM pg_constraint k
+		  JOIN pg_class c ON c.oid = k.conrelid
+		  JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = ANY (k.conkey)
+		 WHERE k.contype = 'f' AND k.confrelid = 'devices'::regclass`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("columns that reference a device: %v, want %v", got, want)
 	}
 }

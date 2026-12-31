@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -231,25 +232,30 @@ func upsertHWDevice(ctx context.Context, q rowQuerier, d model.DeviceUpsert) (st
 	return newID, nil
 }
 
+// deviceUses are the columns through which an activity uses a device, with the
+// type of the devices they hold. A device named by none of them is unused.
+var deviceUses = []struct{ deviceType, table, activity, device string }{
+	{"recorder", "activities", "id", "recording_device_id"},
+	{"sensor", "activity_sensors", "activity_id", "device_id"},
+	{"sensor", "activity_developer_apps", "activity_id", "device_id"},
+}
+
 // deviceOutingsSQL lists the activities (outing_id) each device (device_id)
 // recorded or was worn in, once per device. The legs of a multisport activity
 // stand for the whole. Every recording counts, also one left out of the
 // statistics or merged into another, which no longer names its recorder.
 // condition selects the devices, aliased as d.
 func deviceOutingsSQL(condition string) string {
+	uses := make([]string, len(deviceUses))
+	for i, use := range deviceUses {
+		uses[i] = `
+			SELECT d.id AS device_id, d.user_id, u.` + use.activity + ` AS activity_id
+			FROM devices d JOIN ` + use.table + ` u ON u.` + use.device + ` = d.id
+			WHERE d.type = '` + use.deviceType + `' AND ` + condition
+	}
 	return `SELECT DISTINCT used.device_id, COALESCE(whole.id, a.id) AS outing_id
-		FROM (
-			SELECT d.id AS device_id, d.user_id, r.id AS activity_id
-			FROM devices d JOIN activities r ON r.recording_device_id = d.id
-			WHERE d.type = 'recorder' AND ` + condition + `
-			UNION ALL
-			SELECT d.id, d.user_id, s.activity_id
-			FROM devices d JOIN activity_sensors s ON s.device_id = d.id
-			WHERE d.type = 'sensor' AND ` + condition + `
-			UNION ALL
-			SELECT d.id, d.user_id, app.activity_id
-			FROM devices d JOIN activity_developer_apps app ON app.device_id = d.id
-			WHERE d.type = 'sensor' AND ` + condition + `
+		FROM (` + strings.Join(uses, `
+			UNION ALL`) + `
 		) used
 		JOIN activities a ON a.id = used.activity_id AND a.user_id IS NOT DISTINCT FROM used.user_id
 		LEFT JOIN activities whole ON whole.id = ` + multisportParentIDSQL + `::uuid AND whole.user_id IS NOT DISTINCT FROM a.user_id`
@@ -492,12 +498,11 @@ func (db *DB) DeleteHWDevice(ctx context.Context, userID, id string) (bool, erro
 	return true, nil
 }
 
-// DeleteOrphanDevices deletes the devices of every user that no activity
-// records with (recording_device_id) and no activity sensor references,
-// and returns how many it deleted. A value decision can still name such a
-// device as its rule device (the activity's recording device changed
-// since); the foreign key clears that reference, so those activities are
-// queued for a re-check in the same transaction, as DeleteHWDevice does.
+// DeleteOrphanDevices deletes the devices of every user that no activity uses
+// (deviceUses), and returns how many it deleted. A value decision can still
+// name such a device as its rule device (the activity's recording device
+// changed since); the foreign key clears that reference, so those activities
+// are queued for a re-check in the same transaction, as DeleteHWDevice does.
 func (db *DB) DeleteOrphanDevices(ctx context.Context) (int64, error) {
 	var deleted int64
 	err := db.forSelectedUsers(ctx, dbaccount.Upkeep, "SELECT d.user_id"+orphanDevices, func(account context.Context, owner string) error {
@@ -508,9 +513,16 @@ func (db *DB) DeleteOrphanDevices(ctx context.Context) (int64, error) {
 	return deleted, err
 }
 
-const orphanDevices = ` FROM devices d
-		WHERE NOT EXISTS (SELECT 1 FROM activities a WHERE a.recording_device_id = d.id)
-		  AND NOT EXISTS (SELECT 1 FROM activity_sensors s WHERE s.device_id = d.id)`
+// orphanDevices selects the devices, aliased as d, that no activity uses.
+var orphanDevices = func() string {
+	unused := make([]string, len(deviceUses))
+	for i, use := range deviceUses {
+		unused[i] = `NOT EXISTS (SELECT 1 FROM ` + use.table + ` u WHERE u.` + use.device + ` = d.id)`
+	}
+	return ` FROM devices d
+		WHERE ` + strings.Join(unused, `
+		  AND `)
+}()
 
 func (db *DB) deleteUserOrphans(ctx context.Context, owner string) (int64, error) {
 	tx, err := db.Pool.Begin(ctx)
