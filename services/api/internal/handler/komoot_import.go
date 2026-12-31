@@ -103,24 +103,6 @@ func (h *Handler) KomootLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Quick scan to get tour counts
-	tours, err := client.ListTours(r.Context(), nil)
-	if err != nil {
-		slog.Warn("komoot: list tours after login failed", "error", err)
-		tours = nil
-	}
-
-	var recordedCount, plannedCount int
-	for _, t := range tours {
-		switch t.Type {
-		case "tour_recorded":
-			recordedCount++
-		case "tour_planned":
-			plannedCount++
-		}
-	}
-	newCount := len(tours)
-
 	// Always save credentials (import goroutine needs them to re-login).
 	// If user chose not to persist, delete_credentials_after will clean up post-import.
 	if err := h.DB.SaveKomootCredentials(r.Context(), userID, database.KomootCredentials{
@@ -137,18 +119,25 @@ func (h *Handler) KomootLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+	response := map[string]any{
 		"status":            "ok",
 		"komoot_user_id":    client.UserID(),
 		"credentials_saved": req.SaveCredentials,
-		"scan": KomootScanResult{
-			TourCount:      len(tours),
-			RecordedCount:  recordedCount,
-			PlannedCount:   plannedCount,
-			NewCount:       newCount,
-			HasCredentials: req.SaveCredentials,
-		},
-	})
+	}
+	// The sign-in holds even if the tours cannot be counted. Without counts the
+	// page scans again and shows what fails there.
+	tours, err := client.ListTours(r.Context(), nil)
+	var scan KomootScanResult
+	if err == nil {
+		scan, err = h.countKomootTours(r.Context(), userID, tours)
+	}
+	if err != nil {
+		slog.Warn("komoot: scan after login failed", "error", err)
+	} else {
+		scan.HasCredentials = req.SaveCredentials
+		response["scan"] = scan
+	}
+	httputil.WriteJSON(w, http.StatusOK, response)
 }
 
 // KomootScan re-scans Komoot tours using stored credentials.
@@ -188,35 +177,34 @@ func (h *Handler) KomootScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var recordedCount, plannedCount int
+	scan, err := h.countKomootTours(r.Context(), userID, tours)
+	if err != nil {
+		slog.Error("komoot scan: count new tours failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to count tours", r.URL.Path)
+		return
+	}
+	scan.HasCredentials = true
+
+	httputil.WriteJSON(w, http.StatusOK, scan)
+}
+
+// countKomootTours counts the tours by type. New are the recorded tours the
+// account has no activity for yet.
+func (h *Handler) countKomootTours(ctx context.Context, userID string, tours []komoot.Tour) (KomootScanResult, error) {
+	result := KomootScanResult{TourCount: len(tours)}
+	var recorded []int64
 	for _, t := range tours {
 		switch t.Type {
 		case "tour_recorded":
-			recordedCount++
+			recorded = append(recorded, t.ID)
 		case "tour_planned":
-			plannedCount++
+			result.PlannedCount++
 		}
 	}
-
-	// Estimate new_count: count tours whose komoot_tour_id is not yet in DB
-	// This is a fast EXISTS check, not a full scan
-	newCount := 0
-	for _, t := range tours {
-		if t.Type == "tour_recorded" {
-			exists, _ := h.DB.ActivityExistsByKomootTourID(r.Context(), userID, t.ID)
-			if !exists {
-				newCount++
-			}
-		}
-	}
-
-	httputil.WriteJSON(w, http.StatusOK, KomootScanResult{
-		TourCount:      len(tours),
-		RecordedCount:  recordedCount,
-		PlannedCount:   plannedCount,
-		NewCount:       newCount,
-		HasCredentials: true,
-	})
+	result.RecordedCount = len(recorded)
+	var err error
+	result.NewCount, err = h.DB.CountNewKomootTours(ctx, userID, recorded)
+	return result, err
 }
 
 // KomootStartImport starts an async Komoot import job.

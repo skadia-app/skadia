@@ -17,14 +17,15 @@ func (db *DB) SetActivityKomootTourID(ctx context.Context, activityID string, to
 	return err
 }
 
-// ActivityExistsByKomootTourID returns true if the user already has an activity with this Komoot tour ID.
-func (db *DB) ActivityExistsByKomootTourID(ctx context.Context, userID string, tourID int64) (bool, error) {
-	var exists bool
+// CountNewKomootTours counts the tour IDs the user has no activity for yet.
+func (db *DB) CountNewKomootTours(ctx context.Context, userID string, tourIDs []int64) (int, error) {
+	var count int
 	err := db.Pool.QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM activities WHERE user_id = $1 AND komoot_tour_id = $2)`,
-		userID, tourID,
-	).Scan(&exists)
-	return exists, err
+		`SELECT count(*) FROM unnest($2::bigint[]) AS tour(id)
+		 WHERE NOT EXISTS (SELECT 1 FROM activities WHERE user_id = $1 AND komoot_tour_id = tour.id)`,
+		userID, tourIDs,
+	).Scan(&count)
+	return count, err
 }
 
 // GetActivityIDByKomootTourID returns the activity ID for a given Komoot tour ID.
