@@ -41,6 +41,8 @@ func TestSelectionThenChangeFitsSmallContexts(t *testing.T) {
 			`{"selection_ref":"s1:4711","tag_name":"Saison-2025","mode":"add"}`, result(42, 10, filter), 42},
 		{"batch_set_activity_gear", "Ordne allen Radfahrten aus 2025 mein Rad zu.", `{"sport_query":"cycling","date_from":"2025-01-01","date_to":"2025-12-31"}`,
 			`{"selection_ref":"s1:4711","gear_id":"11111111-1111-4111-8111-000000000001","role_key":"primary"}`, result(42, 10, filter), 42},
+		{"start_recompute_activities", "Berechne diese Fahrt neu.", `{"activity_ids":["` + fmt.Sprintf(id, 0) + `"]}`,
+			`{"selection_ref":"s1:4711"}`, result(1, 1, map[string]any{"activity_ids": []string{fmt.Sprintf(id, 0)}}), 1},
 	} {
 		scenario := conversationScenario{ID: tc.tool, WriteTools: "all", ToolResults: map[string]json.RawMessage{preview: tc.result}, Turns: []conversationTurn{{
 			Messages: map[string]string{},
@@ -106,7 +108,7 @@ func (s conversationScenario) resultsWith(suite conversationSuite) map[string]js
 
 // The descriptions are what a small model pays before it can do anything.
 func TestSelectionToolDescriptionsAreShort(t *testing.T) {
-	for _, tool := range []*tools.Tool{tools.PreviewActivitySelectionTool(), tools.BulkTagActivitiesTool(), tools.BatchSetActivityGearTool()} {
+	for _, tool := range []*tools.Tool{tools.PreviewActivitySelectionTool(), tools.BulkTagActivitiesTool(), tools.BatchSetActivityGearTool(), tools.StartRecomputeActivitiesTool()} {
 		if len(tool.Description) > 45 || strings.Contains(string(tool.InputSchema), "description") {
 			t.Errorf("%s: %q", tool.Name, tool.Description)
 		}

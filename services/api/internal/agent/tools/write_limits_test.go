@@ -371,7 +371,7 @@ func TestWriteToolsRunWithListedRights(t *testing.T) {
 		// its end: the rule changed the matching activity.
 		applied := b.run("apply_automation_rule_retroactively", q(`{"rule_id":"%s"}`, rule.ID), `NOT is_indoor FROM activities WHERE id=$1`, second)
 		b.finished(applied, database.JobTypeApplyRule, rule.ID)
-		b.finished(b.run("start_recompute_activities", q(`{"activity_ids":["%s"]}`, ride), `true`), derivedRefreshJobType, "")
+		b.finished(b.runOn([]string{ride}, "start_recompute_activities", `{"scope":["gear_usage","lift_stats"]}`, `true`), derivedRefreshJobType, "")
 		// An ordinary target takes over the activities of the source.
 		b.run("merge_tags", q(`{"source_tag_id":"%s","target_tag_id":"%s"}`, tag, target),
 			`'Bound Target'=ANY(tags) AND NOT 'Bound Tag'=ANY(tags) AND NOT EXISTS (SELECT FROM tags WHERE id=$2)

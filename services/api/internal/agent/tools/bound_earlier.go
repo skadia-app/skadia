@@ -82,3 +82,26 @@ var earlierBatchGearSchema = json.RawMessage(`{
   "required": ["gear_id", "role_key"],
   "additionalProperties": false
 }`)
+
+var earlierRecomputeSchema = json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "activity_ids": {"type": "array", "minItems": 1, "maxItems": 5000, "items": {"type": "string", "format": "uuid"}},
+    "scope": ` + recomputeScopeSchema + `
+  },
+  "required": ["activity_ids"],
+  "additionalProperties": false
+}`)
+
+func earlierRecomputeRequest(raw json.RawMessage) (json.RawMessage, error) {
+	var in preparedRecompute
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return nil, err
+	}
+	in.ActivityIDs, in.Scope = dedupeNonEmpty(in.ActivityIDs), recomputeScope(in.Scope)
+	if len(in.ActivityIDs) == 0 {
+		return nil, errors.New("entry without activity_ids")
+	}
+	slices.Sort(in.ActivityIDs)
+	return json.Marshal(in)
+}

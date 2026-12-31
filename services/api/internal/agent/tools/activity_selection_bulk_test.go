@@ -348,7 +348,7 @@ func TestSelectionReferenceBelongsToItsSession(t *testing.T) {
 		"empty":             "",
 	}
 	for name, ref := range refs {
-		for _, tool := range []string{bulkTag, bulkGear} {
+		for _, tool := range []string{bulkTag, bulkGear, bulkRecompute} {
 			if err := f.refused(f.change(name, tool, f.args(tool, ref))); err != errNewPreviewNeeded {
 				t.Errorf("%s, %s: %v", name, tool, err)
 			}
@@ -429,6 +429,9 @@ func TestSelectionMustBeTheSameSet(t *testing.T) {
 					t.Errorf("%s: %v", tool, err)
 				}
 			}
+			if err := f.refused(f.change("recompute", bulkRecompute, f.args(bulkRecompute, ref))); err == nil || !strings.Contains(err.Error(), "explicit activity_ids") {
+				t.Errorf("recompute of a filter: %v", err)
+			}
 		})
 	}
 }
@@ -443,6 +446,7 @@ func TestSelectionIsShownForConfirmation(t *testing.T) {
 	today := calendar.Day(time.Now())
 	from, to := today.AddDate(0, 0, -29).Format(time.DateOnly), today.Format(time.DateOnly)
 	filtered := map[string]any{"country_codes": []any{"AT"}, "date_from": from, "date_to": to}
+	named := map[string]any{"activity_id_count": 7.0}
 	store := agent.NewMemoryTrustStore()
 	store.AddSession(f.user, f.session)
 	store.SetMaxAutoConfirmSetting("auto_all")
@@ -454,8 +458,12 @@ func TestSelectionIsShownForConfirmation(t *testing.T) {
 		{bulkTag, `{"country_codes":["at"]}`, map[string]any{"criteria": filtered, "tag_name": "Sample", "mode": "add", "count": 7.0, "activity_count": 5.0, "unchanged": 2.0}},
 		{bulkGear, `{"country_codes":["at"]}`, map[string]any{"criteria": filtered, "gear_id": f.gear, "gear_name": "Bike", "role_key": "primary", "activity_count": 7.0}},
 		{bulkGear, `{"gear_id":"` + f.gear + `","all_history":true}`, map[string]any{"criteria": map[string]any{"gear_name": "Bike", "all_history": true}, "gear_id": f.gear, "gear_name": "Bike", "role_key": "primary", "activity_count": 7.0}},
+		{bulkRecompute, `{"activity_ids":` + idList(ids...) + `}`, map[string]any{"criteria": named, "scope": []any{"lift_stats"}, "activity_count": 7.0, "gear_usage_may_change": true}},
 	} {
 		for _, automatic := range []bool{false, true} {
+			if automatic && tc.tool == bulkRecompute {
+				continue // It always asks.
+			}
 			id := fmt.Sprintf("%s-%d-%t", tc.tool, n, automatic)
 			call := f.change(id, tc.tool, f.args(tc.tool, f.ref(tc.selection)))
 			if automatic {
@@ -523,7 +531,7 @@ func TestSelectionIsFixedOnceReserved(t *testing.T) {
 }
 
 func TestBoundRecordingsMustAllExist(t *testing.T) {
-	for _, tool := range []string{bulkTag, bulkGear} {
+	for _, tool := range []string{bulkTag, bulkGear, bulkRecompute} {
 		t.Run(tool, func(t *testing.T) {
 			f := newSelectionProcesses(t)
 			ids := f.many(3)
@@ -568,7 +576,7 @@ func TestRecomputeHoldsItsRecordings(t *testing.T) {
 		*d.AfterCommit = nil // The process stops after the commit.
 		return result, err
 	}
-	call := f.change("call", bulkRecompute, `{"activity_ids":`+idList(ids...)+`,"scope":["lift_stats"]}`)
+	call := f.change("call", bulkRecompute, f.args(bulkRecompute, f.ref(`{"activity_ids":`+idList(ids...)+`}`)))
 	got := f.saved(call)
 	repeat, err := f.b.Execute(t.Context(), call, &toolsCaptureSink{})
 	for _, summary := range []string{got.Summary, repeat.Summary} {
@@ -593,17 +601,22 @@ func TestEarlierBulkCallsOnlyRepeat(t *testing.T) {
 	tagEntry := `{"tag_name":"Gone","mode":"add","selection":{"activity_ids":` + idList(ids...) + `},"prepared":true,"prepared_tag_id":"` + uuid.NewString() +
 		`","prepared_activity_ids":` + idList(ids...) + `,"prepared_count":2,"prepared_criteria":{}}`
 	gearCall := fmt.Sprintf(`{"gear_id":%q,"role_key":"primary","activity_ids":%s}`, f.gear, idList(ids...))
+	recompute := func(scope string) string { return `{"activity_ids":` + idList(ids...) + scope + `}` }
 	for name, tc := range map[string]struct {
 		tool, entry, call string
 		status            string
 		found             bool
 	}{
-		"tag":                     {bulkTag, tagEntry, tagCall, "executed", true},
-		"tag, still open":         {bulkTag, tagEntry, tagCall, "pending", true},
-		"tag, other mode":         {bulkTag, tagEntry, strings.Replace(tagCall, `"add"`, `"remove"`, 1), "executed", false},
-		"tag, other selection":    {bulkTag, tagEntry, `{"tag_name":"Gone","mode":"add","selection":{"all_history":true}}`, "executed", false},
-		"tag, other IDs first":    {bulkTag, tagEntry, `{"tag_name":"Gone","mode":"add","selection":{"activity_ids":` + idList(ids[1], ids[0]) + `}}`, "executed", true},
-		"gear cannot be compared": {bulkGear, gearCall, gearCall, "executed", false},
+		"tag":                        {bulkTag, tagEntry, tagCall, "executed", true},
+		"tag, still open":            {bulkTag, tagEntry, tagCall, "pending", true},
+		"tag, other mode":            {bulkTag, tagEntry, strings.Replace(tagCall, `"add"`, `"remove"`, 1), "executed", false},
+		"tag, other selection":       {bulkTag, tagEntry, `{"tag_name":"Gone","mode":"add","selection":{"all_history":true}}`, "executed", false},
+		"recompute, no scope":        {bulkRecompute, recompute(`,"scope":["gear_usage","lift_stats"]`), recompute(""), "executed", true},
+		"recompute, other IDs first": {bulkRecompute, recompute(`,"scope":["lift_stats"]`), `{"scope":["lift_stats"],"activity_ids":` + idList(ids[1], ids[0]) + `}`, "executed", true},
+		"tag, other IDs first":       {bulkTag, tagEntry, `{"tag_name":"Gone","mode":"add","selection":{"activity_ids":` + idList(ids[1], ids[0]) + `}}`, "executed", true},
+		"recompute, empty scope":     {bulkRecompute, recompute(`,"scope":["gear_usage","lift_stats"]`), recompute(`,"scope":[]`), "executed", true},
+		"recompute, scope order":     {bulkRecompute, recompute(`,"scope":["gear_usage","lift_stats"]`), recompute(`,"scope":["lift_stats","gear_usage"]`), "executed", false},
+		"gear cannot be compared":    {bulkGear, gearCall, gearCall, "executed", false},
 	} {
 		stored(name, tc.tool, tc.entry, tc.status)
 		sink := &toolsCaptureSink{}
@@ -618,7 +631,7 @@ func TestEarlierBulkCallsOnlyRepeat(t *testing.T) {
 				t.Errorf("%s: %+v %v", name, got, err)
 			}
 		default:
-			if err != nil || got.Outcome != agent.OutcomeSucceeded || got.Source != agent.SourcePriorAction {
+			if err != nil || got.Outcome != agent.OutcomeSucceeded || got.Source != agent.SourcePriorAction || (tc.tool == bulkRecompute) == strings.Contains(got.Summary, `"started"`) {
 				t.Errorf("%s: %+v %v", name, got, err)
 			}
 		}
@@ -664,8 +677,9 @@ func TestPreparedRecordingsAreNoInput(t *testing.T) {
 	f := newSelectionProcesses(t)
 	ids := f.many(2)
 	for tool, args := range map[string]string{
-		bulkTag:  fmt.Sprintf(`{"tag_id":%q,"tag_name":"Sample","mode":"add","activity_ids":%s}`, f.tag, idList(ids...)),
-		bulkGear: fmt.Sprintf(`{"gear_id":%q,"role_key":"primary","activity_ids":%s,"selection_ref":"s1:1"}`, f.gear, idList(ids...)),
+		bulkTag:       fmt.Sprintf(`{"tag_id":%q,"tag_name":"Sample","mode":"add","activity_ids":%s}`, f.tag, idList(ids...)),
+		bulkGear:      fmt.Sprintf(`{"gear_id":%q,"role_key":"primary","activity_ids":%s,"selection_ref":"s1:1"}`, f.gear, idList(ids...)),
+		bulkRecompute: fmt.Sprintf(`{"activity_ids":%s,"scope":["gear_usage"],"selection_ref":"s1:1"}`, idList(ids...)),
 	} {
 		if err := f.refused(f.change(tool, tool, args)); err == nil {
 			t.Errorf("%s took prepared arguments", tool)
@@ -686,7 +700,7 @@ func TestSelectionWithOneConnectionPerPool(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		for _, tool := range []string{bulkTag, bulkGear} {
+		for _, tool := range []string{bulkTag, bulkGear, bulkRecompute} {
 			f.saved(f.change(tool, tool, f.args(tool, f.ref(`{"activity_ids":`+idList(ids...)+`}`))))
 		}
 	}()

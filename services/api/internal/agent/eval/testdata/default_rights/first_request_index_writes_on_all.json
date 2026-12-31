@@ -50,7 +50,7 @@
     "- query_activities: List by local recording day (default 30 days).",
     "- query_records: Rank activities and legs by metric.",
     "- rename_activity [write]: Rename an owned activity after user confirmation.",
-    "- start_recompute_activities [write]: Start a background recompute for concrete activity IDs.",
+    "- start_recompute_activities [write]: Recompute gear/lift data of previewed IDs.",
     "- update_activity_metadata [write]: Update safe metadata fields on an owned activity after user confirmation.",
     "",
     "### routing: Place resolution, air-line distance, route coverage diagnostics, route previews, goal route suggestions, terrain, and weather context.",

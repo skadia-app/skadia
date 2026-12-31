@@ -96,8 +96,9 @@ func TestRefreshReservationOutcomes(t *testing.T) {
 			deps := actionDepsWithConfirm(db, owner, confirm)
 			deps.Access = grantedAccess(tool.Name)
 			g := NewGateway(reg, deps)
-			raw, _ := json.Marshal(map[string]any{"activity_ids": []string{id}, "scope": []string{scope}})
-			req := ConfirmableActionRequest{UserID: owner, ToolName: tool.Name, SessionID: uuid.NewString(), ToolCallID: "refresh", Args: raw}
+			deps.Readonly = testdb.OpenReadonly(t)
+			req := ConfirmableActionRequest{UserID: owner, ToolName: tool.Name, SessionID: uuid.NewString(), ToolCallID: "refresh"}
+			req.Args, _ = json.Marshal(map[string]any{"selection_ref": previewRef(t, deps, owner, req.SessionID, `{"activity_ids":`+idList(id)+`}`), "scope": []string{scope}})
 			p, err := g.PrepareAction(ctx, req)
 			if err != nil {
 				t.Fatal(err)
@@ -250,12 +251,8 @@ func TestRefreshScopesStayClosed(t *testing.T) {
 	if len(allowed) != 2 || !recomputeScopeSet(allowed)["gear_usage"] || !recomputeScopeSet(allowed)["lift_stats"] {
 		t.Fatal(allowed)
 	}
-	prepared, err := prepareStartRecomputeActivities(t.Context(), nil, "", json.RawMessage(`{"activity_ids":["`+uuid.NewString()+`"]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var args startRecomputeActivitiesArgs
-	if err := json.Unmarshal(prepared.Args, &args); err != nil || !slices.Equal(args.Scope, allowed) {
+	args, err := decodeRecomputeArgs(json.RawMessage(`{"selection_ref":"s1:1"}`))
+	if err != nil || !slices.Equal(args.Scope, allowed) {
 		t.Fatal("default refresh scope disagrees with schema")
 	}
 	for _, tc := range []struct {

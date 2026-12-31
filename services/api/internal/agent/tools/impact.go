@@ -90,7 +90,7 @@ var toolImpacts = map[string]Impact{
 	"enable_automation_rule":              impactBroadSingle,
 	"update_gear_default_predicates":      impactBroadSingle,
 	"apply_automation_rule_retroactively": {Broad: true, Objects: ObjectsMany},
-	"start_recompute_activities":          {Broad: true, Objects: ObjectsDynamic, CountObjects: countStartRecomputeActivities},
+	"start_recompute_activities":          {Broad: true, Objects: ObjectsDynamic, CountObjects: countBoundActivities},
 
 	// Multiple objects.
 	"bulk_tag_activities":     {Objects: ObjectsDynamic, CountObjects: countBoundActivities},
@@ -159,14 +159,6 @@ func countCreateChainRotation(args json.RawMessage) (int, error) {
 		return 0, err
 	}
 	return 1 + countDistinctNonEmpty(in.ComponentIDs), nil
-}
-
-func countStartRecomputeActivities(args json.RawMessage) (int, error) {
-	var in startRecomputeActivitiesArgs
-	if err := json.Unmarshal(args, &in); err != nil {
-		return 0, err
-	}
-	return countDistinctNonEmpty(in.ActivityIDs), nil
 }
 
 func countDistinctNonEmpty(values []string) int {

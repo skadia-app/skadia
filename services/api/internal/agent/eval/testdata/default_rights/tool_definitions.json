@@ -3454,33 +3454,28 @@
   },
   "start_recompute_activities": {
     "name": "start_recompute_activities",
-    "description": "Start a background recompute for concrete activity IDs. This recomputes derived gear/lift data only; it does not re-import original files.",
+    "description": "Recompute gear/lift data of previewed IDs.",
     "input_schema": {
-      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "selection_ref"
+      ],
       "properties": {
-        "activity_ids": {
-          "items": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "minItems": 1,
-          "type": "array"
+        "selection_ref": {
+          "type": "string"
         },
         "scope": {
+          "type": "array",
           "items": {
+            "type": "string",
             "enum": [
               "gear_usage",
               "lift_stats"
-            ],
-            "type": "string"
-          },
-          "type": "array"
+            ]
+          }
         }
       },
-      "required": [
-        "activity_ids"
-      ],
-      "type": "object"
+      "additionalProperties": false
     }
   },
   "suggest_route_goal": {

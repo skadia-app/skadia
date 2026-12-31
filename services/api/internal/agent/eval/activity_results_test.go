@@ -196,7 +196,7 @@ func TestBulkSelectionInputErrorsFitModelBudget(t *testing.T) {
 	reg := newFixtureRegistry()
 	settings := agent.DefaultAccessSettings()
 	settings.WriteEnabled = true
-	settings.AllowedWriteTools = []string{"batch_set_activity_gear", "bulk_tag_activities", "update_gear_metadata"}
+	settings.AllowedWriteTools = []string{"batch_set_activity_gear", "bulk_tag_activities", "start_recompute_activities", "update_gear_metadata"}
 	runtime := tools.NewAgentToolRuntime(tools.NewGateway(reg, &tools.Deps{
 		DB:       db,
 		Readonly: readonly,
@@ -213,6 +213,7 @@ func TestBulkSelectionInputErrorsFitModelBudget(t *testing.T) {
 		{"batch_set_activity_gear", fmt.Sprintf(`{"gear_id":"%s","role_key":"primary","selection_ref":"private"}`, gearID), "run preview_activity_selection again"},
 		{"bulk_tag_activities", `{"tag_name":"Commute","mode":"add","selection_ref":"s1:1"}`, "run preview_activity_selection again"},
 		{"bulk_tag_activities", `{"tag_name":"Commute","mode":"add"}`, "selection_ref is required"},
+		{"start_recompute_activities", fmt.Sprintf(`{"activity_ids":["%s"]}`, oldActID), "selection_ref is required"},
 		{"update_gear_metadata", fmt.Sprintf(`{"gear_id":"%s","fields":{"attribute_changes":{"serial_number":"   "}}}`, gearID), "gear page"},
 		{"update_gear_metadata", fmt.Sprintf(`{"gear_id":"%s","fields":{"attribute_changes":{"material":"steel"}}}`, gearID), "volume"},
 		{"update_gear_metadata", fmt.Sprintf(`{"gear_id":"%s","fields":{"attributes":{"material":"steel"}}}`, gearID), "unknown field"},

@@ -394,7 +394,7 @@
     },
     "start_recompute_activities": {
       "area": "activities",
-      "summary": "Start a background recompute for concrete activity IDs.",
+      "summary": "Recompute gear/lift data of previewed IDs.",
       "write": true,
       "requires": [
         "preview_activity_selection"

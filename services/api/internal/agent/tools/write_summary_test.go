@@ -169,7 +169,7 @@ func TestWriteSummaryParamsMatchDeclaration(t *testing.T) {
 		"enable_automation_rule":              q(`{"rule_id":"%s"}`, rule.ID),
 		"disable_automation_rule":             q(`{"rule_id":"%s"}`, rule.ID),
 		"apply_automation_rule_retroactively": q(`{"rule_id":"%s"}`, rule.ID),
-		"start_recompute_activities":          q(`{"activity_ids":["%s"]}`, activityID),
+		"start_recompute_activities":          q(`{"activity_ids":["%s"],"scope":["gear_usage"]}`, activityID),
 		"save_planned_route":                  routeArgs,
 		"create_gear":                         q(`{"name":"New Bike","gear_type":"bike","components":[{"name":"Chain","type":"chain"}]}`),
 		"update_gear_metadata":                q(`{"gear_id":"%s","fields":{"brand":"Acme","notes":"n"}}`, fx.gearID),
@@ -230,7 +230,7 @@ func TestWriteSummaryParamsMatchDeclaration(t *testing.T) {
 
 			req := ConfirmableActionRequest{UserID: fx.userID, SessionID: uuid.NewString(), ToolName: tool.Name, Args: args}
 			prepare := func() (*PreparedWrite, error) { return envelope.prepareWritePayload(ctx, tool, req) }
-			if tool.Bound != nil && tool.Bound.Prepare != nil {
+			if tool.Bound != nil {
 				prepare = func() (*PreparedWrite, error) {
 					prepared, _, err := envelope.boundPayload(ctx, tool, req)
 					return prepared, err
