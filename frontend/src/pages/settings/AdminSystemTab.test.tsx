@@ -548,6 +548,58 @@ describe('AdminSystemTab', () => {
     })
   })
 
+  it('allows the mail sign-in without encryption only as an own choice, with a warning', async () => {
+    const field = (value: string) => ({ value, source: 'db' })
+    mocks.getAdminSettings.mockResolvedValue({
+      smtp: {
+        host: field('mail.example.test'),
+        port: field('25'),
+        username: field('sender'),
+        password: { value: '***', source: 'db', has_value: true },
+        from: field('sender@example.test'),
+        tls: field('starttls'),
+        allow_unencrypted_auth: { value: 'false', source: 'default' },
+      },
+    })
+    render(<AdminSystemTab />, { wrapper })
+
+    const host = await screen.findByDisplayValue('mail.example.test')
+    const form = within(host.closest('section')!)
+    const name = 'Anmeldung ohne Verschlüsselung erlauben'
+    expect(form.queryByRole('switch', { name })).not.toBeInTheDocument()
+
+    await userEvent.selectOptions(form.getByDisplayValue('STARTTLS'), 'none')
+    expect(form.getByRole('switch', { name })).toHaveAttribute('aria-checked', 'false')
+    expect(form.getByText(/meldet sich Skadia nicht am Mailserver an/)).toBeInTheDocument()
+    expect(form.getByRole('button', { name: 'Test-E-Mail senden' })).toBeDisabled()
+
+    await userEvent.click(form.getByRole('switch', { name }))
+    const warning = /werden ohne Verschlüsselung übertragen/
+    expect(form.getByText(warning)).toBeInTheDocument()
+    expect(form.getByRole('button', { name: 'Test-E-Mail senden' })).toBeEnabled()
+
+    // The choice stays, but the warning only shows when the password really is sent readably.
+    await userEvent.selectOptions(form.getByDisplayValue('Keine Verschlüsselung'), 'starttls')
+    expect(form.getByRole('switch', { name })).toHaveAttribute('aria-checked', 'true')
+    expect(form.queryByText(warning)).not.toBeInTheDocument()
+    await userEvent.selectOptions(form.getByDisplayValue('STARTTLS'), 'none')
+    expect(form.getByText(warning)).toBeInTheDocument()
+    await userEvent.clear(host)
+    await userEvent.type(host, 'localhost')
+    expect(form.queryByText(warning)).not.toBeInTheDocument()
+    await userEvent.clear(host)
+    await userEvent.type(host, 'mail.example.test')
+    const user = form.getByDisplayValue('sender')
+    await userEvent.clear(user)
+    expect(form.queryByText(warning)).not.toBeInTheDocument()
+    await userEvent.type(user, 'sender')
+
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    expect(mocks.putAdminSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ 'smtp.tls': 'none', 'smtp.allow_unencrypted_auth': 'true' }),
+    )
+  })
+
   it('keeps locked social login fields disabled', async () => {
     mocks.getAdminSettings.mockResolvedValue({
       social: {

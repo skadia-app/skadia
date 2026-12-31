@@ -59,7 +59,7 @@ internal/handler/lease_jobs.go *leaseJobRunner.claimAll:start # A claimed job of
 internal/handler/resume.go *Handler.startSegmentRecalculationRuns:start # Drains the queue of segment recalculations; the worker names the queue purpose.
 internal/settings/store.go NewSettingsStore:background # First load of the settings cache at start; the store reads as the settings.
 internal/settings/store.go *SettingsStore.Get:background # Getter without a context; the read behind it names the settings purpose.
-internal/settings/store.go *SettingsStore.Get:go # Rebuild of the settings cache of the process; the store reads as the settings.
+internal/settings/store.go *SettingsStore.rebuildIfStale:go # Rebuild of the settings cache of the process; the store reads as the settings.
 internal/settings/store.go *SettingsStore.triggerRebuild:background # Rebuild of the settings cache of the process; the store reads as the settings.
 internal/shadowfs/hotfolder_watch.go *Watcher.requestScan:start # Scan of one folder, awaited when its watcher stops; each import binds the account of the folder.
 internal/shadowfs/hotfolder_watch.go newSharedWatch:start # Dispatch loop of file events, awaited at close; no database work.

@@ -418,23 +418,48 @@ func (s *SettingsStore) Get(key string) CachedSetting {
 		return s.KeepVersions(context.Background())
 	}
 
-	// TTL check — if stale, start a background rebuild unless one is
-	// already running or the last load failed less than failedLoadBackoff
-	// ago. Readers keep seeing the cached value during the rebuild (no
-	// blocking), and a burst of stale reads starts one goroutine.
 	s.mu.RLock()
+	stale := s.staleLocked()
+	cs := s.cache[key]
+	s.mu.RUnlock()
+	s.rebuildIfStale(stale)
+	return cs
+}
+
+// values returns the cached values of keys, read together. It is nil-safe and
+// refreshes a stale cache like Get.
+func (s *SettingsStore) values(keys ...string) map[string]string {
+	if s == nil {
+		return nil
+	}
+	values := make(map[string]string, len(keys))
+	s.mu.RLock()
+	stale := s.staleLocked()
+	for _, key := range keys {
+		values[key] = s.cache[key].Value
+	}
+	s.mu.RUnlock()
+	s.rebuildIfStale(stale)
+	return values
+}
+
+// staleLocked reports whether the cache is older than its TTL. The caller holds mu.
+func (s *SettingsStore) staleLocked() bool {
 	// NOTE: IsZero-Guard removed deliberately — if the initial loadCache in
 	// NewSettingsStore failed (DB down at startup), lastLoad stays zero and an
 	// IsZero check would block ALL future rebuild attempts. time.Since(zero) is
 	// huge → stale = true → a Get after the backoff starts a rebuild.
-	stale := s.ttl > 0 && time.Since(s.lastLoad) > s.ttl
-	cs := s.cache[key]
-	s.mu.RUnlock()
+	return s.ttl > 0 && time.Since(s.lastLoad) > s.ttl
+}
 
+// rebuildIfStale starts a background rebuild of a stale cache unless one is
+// already running or the last load failed less than failedLoadBackoff ago.
+// Readers keep seeing the cached value during the rebuild (no blocking), and a
+// burst of stale reads starts one goroutine.
+func (s *SettingsStore) rebuildIfStale(stale bool) {
 	if stale && !s.inFailureBackoff() && s.rebuilding.CompareAndSwap(false, true) {
 		go s.triggerRebuild()
 	}
-	return cs
 }
 
 // inFailureBackoff reports whether the last load failed less than

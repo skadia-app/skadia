@@ -241,6 +241,9 @@ func TestSMTPSignIn(t *testing.T) {
 		{"no TLS", &fakeSMTPServer{auth: "PLAIN LOGIN"}, map[string]string{"smtp.tls": "none", "smtp.port": "25"}, "", ""},
 		// These methods hide the password, but what they send can be used to guess it.
 		{"no TLS and only other methods", &fakeSMTPServer{auth: "SCRAM-SHA-256 CRAM-MD5"}, map[string]string{"smtp.tls": "none"}, "", ""},
+		{"no TLS allowed", &fakeSMTPServer{auth: "PLAIN LOGIN"}, map[string]string{"smtp.tls": "none", "smtp.port": "25", "smtp.allow_unencrypted_auth": "true"}, plain + " tls=false", testSMTPHost + ":25"},
+		{"no TLS allowed, only LOGIN", &fakeSMTPServer{auth: "LOGIN"}, map[string]string{"smtp.tls": "none", "smtp.allow_unencrypted_auth": "true"}, login + " tls=false", testSMTPHost + ":587"},
+		{"STARTTLS stays mandatory when no TLS is allowed", &fakeSMTPServer{auth: "PLAIN LOGIN"}, map[string]string{"smtp.allow_unencrypted_auth": "true"}, "", testSMTPHost + ":587"},
 		{"no TLS on this machine", &fakeSMTPServer{auth: "PLAIN"}, map[string]string{"smtp.tls": "none", "smtp.host": "localhost", "smtp.port": "25"}, plain + " tls=false", "localhost:25"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -260,6 +263,17 @@ func TestSMTPSignIn(t *testing.T) {
 				t.Errorf("connections to %q, want %q", addresses, tc.address)
 			}
 		})
+	}
+}
+
+// A method that hides the password goes before PLAIN when TLS is off.
+func TestSMTPMethodsWithoutTLS(t *testing.T) {
+	methods := smtpAuthMethods(settings.SMTPDeliveryConfig{Host: testSMTPHost, TLSMode: "none", HasAuth: true, AllowUnencryptedAuth: true})
+	plain := slices.Index(methods, gomail.SMTPAuthPlainNoEnc)
+	for _, hidden := range []gomail.SMTPAuthType{gomail.SMTPAuthSCRAMSHA256, gomail.SMTPAuthSCRAMSHA1, gomail.SMTPAuthCramMD5} {
+		if i := slices.Index(methods, hidden); i < 0 || i > plain {
+			t.Errorf("%s is not tried before PLAIN: %v", hidden, methods)
+		}
 	}
 }
 

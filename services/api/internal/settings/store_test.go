@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"runtime"
 	"slices"
 	"strings"
@@ -191,6 +192,62 @@ func TestSMTPDeliveryConfigTrimsWhitespaceCredentials(t *testing.T) {
 	}
 }
 
+// A sign-in without TLS that nobody allowed sends nothing, so mail does not count as configured.
+func TestEmailDeliveryWithoutTLS(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		values     map[string]string
+		configured bool
+	}{
+		{"not allowed", nil, false},
+		{"allowed", map[string]string{"smtp.allow_unencrypted_auth": "true"}, true},
+		{"without sign-in", map[string]string{"smtp.username": "", "smtp.password": ""}, true},
+		{"on this machine", map[string]string{"smtp.host": " localhost "}, true},
+		{"STARTTLS", map[string]string{"smtp.tls": "starttls"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			values := map[string]string{"smtp.host": "smtp.example.test", "smtp.port": "587", "smtp.from": "noreply@example.test",
+				"smtp.username": "sender", "smtp.password": "invented-password", "smtp.tls": "none"}
+			maps.Copy(values, tc.values)
+			if got := NewStoreForTest(values).EmailDeliveryConfigured(); got != tc.configured {
+				t.Errorf("configured = %t, want %t", got, tc.configured)
+			}
+		})
+	}
+}
+
+// The mail settings come from one state of the cache.
+func TestEmailDeliveryConfigIsReadTogether(t *testing.T) {
+	states := make([]map[string]CachedSetting, 2)
+	for i, name := range []string{"one", "two"} {
+		states[i] = NewStoreForTest(map[string]string{"smtp.host": name + ".example.test", "smtp.port": "587",
+			"smtp.from": name + "@example.test", "smtp.username": name, "smtp.password": "invented-" + name}).cache
+	}
+	s := &SettingsStore{cache: states[0]}
+	stop := make(chan struct{})
+	var writer sync.WaitGroup
+	writer.Go(func() {
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+				s.mu.Lock()
+				s.cache = states[i%2]
+				s.mu.Unlock()
+			}
+		}
+	})
+	defer writer.Wait()
+	defer close(stop)
+	for range 20_000 {
+		cfg, _ := s.EmailDeliveryConfig()
+		if cfg.Host != cfg.Username+".example.test" || cfg.Password != "invented-"+cfg.Username {
+			t.Fatalf("host %s with the account %s", cfg.Host, cfg.Username)
+		}
+	}
+}
+
 // TestValidation_InvalidRegMode verifies that registration.mode rejects unknown modes.
 func TestValidation_InvalidRegMode(t *testing.T) {
 	kd := KeysByKey["registration.mode"]
@@ -313,7 +370,7 @@ func TestSettingsStoreCrossFieldRulesApplyToChangedValues(t *testing.T) {
 	pool := settingsTestPool(t)
 	clearWriteTestKeys(t, pool)
 	ctx := t.Context()
-	keys := []string{"registration.mode", "smtp.host", "smtp.port", "smtp.username", "smtp.password", "smtp.from", "smtp.tls",
+	keys := []string{"registration.mode", "smtp.host", "smtp.port", "smtp.username", "smtp.password", "smtp.from", "smtp.tls", "smtp.allow_unencrypted_auth",
 		"library.sync_enabled", "library.sync_auto_import", "hotfolder.mode"}
 	for _, key := range keys {
 		t.Setenv(KeysByKey[key].EnvVar, "")
@@ -337,6 +394,8 @@ func TestSettingsStoreCrossFieldRulesApplyToChangedValues(t *testing.T) {
 		return out
 	}
 	completeMail := []string{"smtp.host", "smtp.example.test", "smtp.from", "noreply@example.test"}
+	signInWithoutTLS := map[string]string{"REGISTRATION_MODE": "open", "SMTP_HOST": "smtp.example.test", "SMTP_FROM": "noreply@example.test",
+		"SMTP_USERNAME": "sender", "SMTP_PASSWORD": "invented-password", "SMTP_TLS": "none"}
 	for _, tc := range []struct {
 		name    string
 		env     map[string]string
@@ -349,6 +408,9 @@ func TestSettingsStoreCrossFieldRulesApplyToChangedValues(t *testing.T) {
 		{"open registration without mail, incomplete mail", map[string]string{"REGISTRATION_MODE": "open"}, nil, []string{"smtp.host", "smtp.example.test"}, "smtp.from"},
 		{"open registration without mail, complete mail", map[string]string{"REGISTRATION_MODE": "open"}, nil, completeMail, ""},
 		{"open registration, mail value removed", map[string]string{"REGISTRATION_MODE": "open"}, completeMail, []string{"smtp.from", ""}, "smtp.from"},
+		{"open registration, sign-in without TLS not allowed, other setting", signInWithoutTLS, nil, []string{writeTestKeyA, "7"}, ""},
+		{"open registration, sign-in without TLS allowed", signInWithoutTLS, nil, []string{"smtp.allow_unencrypted_auth", "true"}, ""},
+		{"open registration, permission withdrawn", signInWithoutTLS, []string{"smtp.allow_unencrypted_auth", "true"}, []string{"smtp.allow_unencrypted_auth", "false"}, "smtp.allow_unencrypted_auth"},
 		{"registration opened without mail", nil, nil, []string{"registration.mode", "open"}, "smtp.host"},
 		{"auto-import without sync, other setting", map[string]string{"LIBRARY_SYNC_AUTO_IMPORT": "true"}, nil, []string{writeTestKeyA, "7"}, ""},
 		{"sync switched off under auto-import", nil, []string{"library.sync_enabled", "true", "library.sync_auto_import", "true"}, []string{"library.sync_enabled", "false"}, "library.sync_auto_import"},

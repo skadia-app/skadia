@@ -31,13 +31,15 @@ export default function AdminSystemTab() {
     return queryClient.invalidateQueries({ queryKey: ADMIN_SETTINGS_KEY })
   }
 
-  const smtpConfigured = isSmtpDeliveryConfigured(
-    settings?.smtp?.host?.value ?? '',
-    settings?.smtp?.port?.value ?? '',
-    settings?.smtp?.username?.value ?? '',
-    settings?.smtp?.password?.has_value ? '***' : (settings?.smtp?.password?.value ?? ''),
-    settings?.smtp?.from?.value ?? '',
-  )
+  const smtpConfigured = isSmtpDeliveryConfigured({
+    host: settings?.smtp?.host?.value ?? '',
+    port: settings?.smtp?.port?.value ?? '',
+    username: settings?.smtp?.username?.value ?? '',
+    password: settings?.smtp?.password?.has_value ? '***' : (settings?.smtp?.password?.value ?? ''),
+    from: settings?.smtp?.from?.value ?? '',
+    tlsMode: settings?.smtp?.tls?.value ?? '',
+    allowUnencryptedAuth: settings?.smtp?.allow_unencrypted_auth?.value === 'true',
+  })
 
   if (isLoading) {
     return (

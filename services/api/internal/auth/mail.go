@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"embed"
-	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -279,21 +278,22 @@ func (m *Mailer) SendTestEmail(to string, locale EmailLocale, username string) e
 	return m.sendRaw(to, rendered.Subject, string(EmailTemplateTest), rendered.HTMLBody, rendered.TextBody)
 }
 
-var errSMTPAuthUnencrypted = errors.New("SMTP sign-in without TLS is not allowed")
-
 // smtpAuthMethods returns the preferred sign-in methods. The client takes the
 // first one the server offers. When it offers none of them, the client picks
 // another one it supports.
 //
-// Without TLS there is no sign-in, except on this machine: PLAIN and LOGIN send
-// the password readably, and what the other methods send can be used to guess it.
-func smtpAuthMethods(cfg settings.SMTPDeliveryConfig) ([]gomail.SMTPAuthType, error) {
-	// The names the client trusts without TLS.
-	local := cfg.Host == "localhost" || cfg.Host == "127.0.0.1" || cfg.Host == "::1"
-	if cfg.TLSMode == "none" && !local {
-		return nil, errSMTPAuthUnencrypted
+// PLAIN and LOGIN send the password readably, and what the other methods send can
+// be used to guess it. So without TLS there is a sign-in only on this machine or
+// when an administrator allowed it: EmailDeliveryConfig refuses other settings.
+// Then methods that hide the password go first.
+func smtpAuthMethods(cfg settings.SMTPDeliveryConfig) []gomail.SMTPAuthType {
+	if cfg.SignsInUnencrypted() {
+		return []gomail.SMTPAuthType{
+			gomail.SMTPAuthSCRAMSHA256, gomail.SMTPAuthSCRAMSHA1, gomail.SMTPAuthCramMD5,
+			gomail.SMTPAuthPlainNoEnc, gomail.SMTPAuthLoginNoEnc,
+		}
 	}
-	return []gomail.SMTPAuthType{gomail.SMTPAuthPlain, gomail.SMTPAuthLogin}, nil
+	return []gomail.SMTPAuthType{gomail.SMTPAuthPlain, gomail.SMTPAuthLogin}
 }
 
 // sendRaw creates an SMTP client and dispatches the message.
@@ -335,12 +335,8 @@ func (m *Mailer) sendRaw(to, subject, templateName, htmlBody, textBody string) e
 	}
 	// Relays without a sign-in reject one, so there is none without credentials.
 	if cfg.HasAuth {
-		methods, err := smtpAuthMethods(cfg)
-		if err != nil {
-			return err
-		}
 		opts = append(opts,
-			gomail.WithOpportunisticSMTPAuth(methods...),
+			gomail.WithOpportunisticSMTPAuth(smtpAuthMethods(cfg)...),
 			gomail.WithUsername(cfg.Username),
 			gomail.WithPassword(cfg.Password),
 		)
