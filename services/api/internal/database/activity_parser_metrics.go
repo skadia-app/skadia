@@ -227,9 +227,6 @@ func setParserLocation(b *setBuilder, column string, lat, lng float64) {
 }
 
 func setParserMovementMetrics(b *setBuilder, data *model.ActivityData) {
-	// FIT SDK — Workout
-	b.Set("workout_id", data.WorkoutID)
-
 	// FIT SDK — Movement / Cycles
 	b.Set("total_cycles", data.TotalCycles)
 	b.Set("total_work_j", data.TotalWorkJ)

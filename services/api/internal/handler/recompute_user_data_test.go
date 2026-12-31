@@ -149,3 +149,44 @@ func TestManualActivityKeepsLowestFeel(t *testing.T) {
 		}
 	}
 }
+
+// intervalFIT is a ride with the workout "Intervals": one step at a target
+// power, which can change without the name or the number of steps.
+func intervalFIT(t *testing.T, power uint32) []byte {
+	t.Helper()
+	workout := mesgdef.NewWorkout(nil)
+	workout.WktName, workout.Sport, workout.NumValidSteps = "Intervals", typedef.SportCycling, 1
+	step := mesgdef.NewWorkoutStep(nil)
+	step.MessageIndex, step.WktStepName = 0, "Effort"
+	step.DurationType, step.DurationValue = typedef.WktStepDurationTime, 300_000
+	step.TargetType, step.TargetValue = typedef.WktStepTargetPower, power
+	return sessionFIT(t, nil, workout.ToMesg(nil), step.ToMesg(nil))
+}
+
+// workout returns the workout of an activity and the target of its only step.
+func (f userDataFixture) workout(t *testing.T, activityID string) (id string, target int32) {
+	t.Helper()
+	if err := f.pool.QueryRow(t.Context(), `SELECT COALESCE(workout_id::text, '') FROM activities WHERE id = $1`, activityID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if id == "" {
+		return "", 0
+	}
+	_, steps, _, err := f.h.DB.GetWorkout(dbaccount.As(t.Context(), f.userID), id, f.userID)
+	if err != nil || len(steps) != 1 || steps[0].TargetValue == nil {
+		t.Fatalf("workout of %s: steps %v, %v", activityID, steps, err)
+	}
+	return id, *steps[0].TargetValue
+}
+
+// Metrics alone do not read the workout, so they must not remove it.
+func TestRecomputeOfMetricsKeepsTheWorkout(t *testing.T) {
+	f := newUserDataFixture(t)
+	id := f.storedFile(t, "fit", intervalFIT(t, 200))
+	f.recompute(t, id, "metrics", "details")
+	want, _ := f.workout(t, id)
+	f.recompute(t, id, "streams", "metrics")
+	if got, _ := f.workout(t, id); want == "" || got != want {
+		t.Errorf("workout %q after the metrics, want %q", got, want)
+	}
+}
