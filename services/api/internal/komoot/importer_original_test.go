@@ -14,9 +14,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
@@ -36,18 +39,34 @@ func (offlineTour) Reverse(context.Context, *database.DB, string, float64, float
 
 func testTourImport(t *testing.T, target string, strategy importer.ConflictStrategy) KomootImportParams {
 	t.Helper()
-	ctx := t.Context()
-	pool := testdb.Open(t)
+	db := &database.DB{Pool: testdb.Open(t)}
+	return tourImport(t, db, insertTourUser(t, db.Pool), target, strategy)
+}
+
+// strictTourImport runs the import on connections that are bound to its account.
+func strictTourImport(t *testing.T, strategy importer.ConflictStrategy) (context.Context, KomootImportParams) {
+	t.Helper()
+	user := insertTourUser(t, testdb.Open(t))
+	pool, accounts := strict.Open(t)
+	return dbaccount.As(t.Context(), user), tourImport(t, &database.DB{Pool: pool, Accounts: accounts}, user, "local", strategy)
+}
+
+func insertTourUser(t *testing.T, owner *pgxpool.Pool) string {
+	t.Helper()
 	user := uuid.NewString()
-	if _, err := pool.Exec(ctx, `INSERT INTO users (id, username, email, email_verified, registration_source)
+	if _, err := owner.Exec(t.Context(), `INSERT INTO users (id, username, email, email_verified, registration_source)
         VALUES ($1, $2, $3, true, 'test')`, user, "tour-"+user, user+"@example.invalid"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), "DELETE FROM users WHERE id=$1", user) })
-	db := &database.DB{Pool: pool}
+	t.Cleanup(func() { _, _ = owner.Exec(context.Background(), "DELETE FROM users WHERE id=$1", user) })
+	return user
+}
+
+func tourImport(t *testing.T, db *database.DB, user, target string, strategy importer.ConflictStrategy) KomootImportParams {
+	t.Helper()
 	dir := t.TempDir()
 	files := shadowfs.NewLocalBackend(dir)
-	fs := shadowfs.NewUnifiedShadowFS(pool, files, files, target, dir, shadowfs.NewSchemaRenderer(), nil, 0, "originals", "", "")
+	fs := shadowfs.NewUnifiedShadowFS(db.Pool, files, files, target, dir, shadowfs.NewSchemaRenderer(), nil, 0, "originals", "", "")
 	svc := importer.NewService(db, fs, nil)
 	svc.Stage1Deps = &enrichment.Stage1Deps{Weather: offlineTour{}, Geocoder: offlineTour{}}
 	t.Cleanup(svc.Close)

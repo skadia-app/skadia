@@ -16,6 +16,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/komoot"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 // --- Request/Response types ---
@@ -268,25 +269,35 @@ func (h *Handler) startKomootImport(w http.ResponseWriter, r *http.Request, logi
 
 	deleteCredentialsAfter := shouldDeleteKomootCredentialsAfterImport(req, creds)
 
-	// Run async
-	h.goDetachedJob(r.Context(), jobID, "komoot_import", userID, func(bgCtx context.Context) {
+	// Run async. The run can be cancelled and stops with the server. Should it
+	// fail to end its job, the heartbeat of this instance does that.
+	h.goLegacyJob(r.Context(), jobID, "komoot_import", userID, func(bgCtx context.Context) {
 		jobs := dbaccount.System(bgCtx, dbaccount.Jobs)
+		var report importutil.RunReport
+		ran := false
+		// Every run ends here, however it went.
 		defer func() {
 			if rec := recover(); rec != nil {
 				slog.Error("komoot import: panic", "job_id", jobID, "panic", rec)
-				// Credentials first: ending the job can take its retries.
-				if deleteCredentialsAfter {
-					if delErr := h.DB.DeleteKomootCredentials(bgCtx, userID); delErr != nil {
-						slog.Error("komoot import: delete credentials on panic failed", "job_id", jobID, "error", delErr)
-					}
-				}
-				h.failKomootImport(jobID)
+				ran = false
 			}
+			// Credentials first: ending the job can take its retries.
+			if deleteCredentialsAfter {
+				h.deleteTemporaryKomootCredentials(bgCtx, userID, jobID)
+			}
+			// A stopped run records why. Any other run without a result only fails.
+			stopCode := tasks.LegacyJobStopCode(bgCtx)
+			if stopCode == "" && !ran {
+				h.failKomootImport(jobID)
+				return
+			}
+			endKomootImport(jobID, func(ctx context.Context) error {
+				return h.finishKomootImport(ctx, userID, jobID, stopCode, report)
+			})
 		}()
 		client, err := login(bgCtx, creds.Email, password)
 		if err != nil {
 			slog.Error("komoot import: login failed", "job_id", jobID, "error", err)
-			h.failKomootImport(jobID)
 			return
 		}
 
@@ -306,7 +317,6 @@ func (h *Handler) startKomootImport(w http.ResponseWriter, r *http.Request, logi
 			},
 		}
 
-		var report importutil.RunReport
 		add := func(kind string, result *komoot.KomootImportResult, err error) {
 			if result == nil {
 				result = &komoot.KomootImportResult{}
@@ -351,25 +361,14 @@ func (h *Handler) startKomootImport(w http.ResponseWriter, r *http.Request, logi
 			add("media", photoResult, err)
 		}
 
+		ran = true
+
 		// Only a run without errors has synced all it was asked for.
-		if len(report.Errors) == 0 {
+		if tasks.LegacyJobStopCode(bgCtx) == "" && len(report.Errors) == 0 {
 			if err := h.DB.UpdateKomootLastSync(bgCtx, userID, client.UserID()); err != nil {
 				slog.Warn("komoot import: record last sync", "job_id", jobID, "error", err)
 			}
 		}
-
-		// Delete credentials after import if requested
-		if deleteCredentialsAfter {
-			if delErr := h.DB.DeleteKomootCredentials(bgCtx, userID); delErr != nil {
-				slog.Error("komoot import: delete credentials after import failed", "job_id", jobID, "error", delErr)
-			} else {
-				slog.Info("komoot import: credentials deleted after import", "job_id", jobID)
-			}
-		}
-
-		endKomootImport(jobID, func(ctx context.Context) error {
-			return h.finishKomootImport(ctx, userID, jobID, report)
-		})
 
 		slog.Info("komoot import completed",
 			"job_id", jobID,
@@ -404,14 +403,27 @@ func (h *Handler) failKomootImport(jobID string) {
 	endKomootImport(jobID, func(ctx context.Context) error { return h.DB.FailBackgroundJob(ctx, jobID) })
 }
 
+// deleteTemporaryKomootCredentials removes the credentials a run was not to
+// keep, also when the run was cancelled or the server stops.
+func (h *Handler) deleteTemporaryKomootCredentials(run context.Context, userID, jobID string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(run), completeJobTimeout)
+	defer cancel()
+	if err := h.DB.DeleteKomootCredentials(ctx, userID); err != nil {
+		slog.Error("komoot import: delete credentials failed", "job_id", jobID, "error", err)
+		return
+	}
+	slog.Info("komoot import: credentials deleted after import", "job_id", jobID)
+}
+
 // Keep only the public result rows in job metadata. The tour assignment
 // and per-file diagnostics belong to the running import.
-func (h *Handler) finishKomootImport(ctx context.Context, userID, jobID string, report importutil.RunReport) error {
+func (h *Handler) finishKomootImport(ctx context.Context, userID, jobID, stopCode string, report importutil.RunReport) error {
 	metadata, err := json.Marshal(map[string]any{"module_results": report.Kinds})
 	if err != nil {
 		return err
 	}
-	return h.DB.CompleteOwnedBackgroundJobWithMetadata(ctx, jobID, userID, "komoot_import", len(report.Errors) > 0, "", metadata, database.CompleteJobOptions{})
+	failed := len(report.Errors) > 0 || stopCode != ""
+	return h.DB.CompleteOwnedBackgroundJobWithMetadata(ctx, jobID, userID, "komoot_import", failed, stopCode, metadata, database.CompleteJobOptions{})
 }
 
 func shouldDeleteKomootCredentialsAfterImport(req KomootStartRequest, creds *database.KomootCredentials) bool {

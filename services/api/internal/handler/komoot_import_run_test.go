@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,6 +20,8 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/komoot"
+	"github.com/skadia-app/skadia/services/api/internal/shutdown"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 // fakeKomoot answers the calls of the Komoot client. Other hosts pass through.
@@ -26,6 +29,9 @@ type fakeKomoot struct {
 	next        http.RoundTripper
 	tours       []komoot.Tour
 	toursStatus int
+	// held receives a value when the tours are asked for; the answer then
+	// waits until the request is given up.
+	held chan struct{}
 }
 
 func useFakeKomoot(t *testing.T, tours ...komoot.Tour) *fakeKomoot {
@@ -44,6 +50,10 @@ func (f *fakeKomoot) RoundTrip(r *http.Request) (*http.Response, error) {
 	switch {
 	case strings.HasPrefix(r.URL.Path, "/v006/account/email/"):
 		_ = json.NewEncoder(rec).Encode(komoot.LoginResponse{Username: "4711", Password: "session-token"})
+	case f.held != nil:
+		f.held <- struct{}{}
+		<-r.Context().Done()
+		return nil, r.Context().Err()
 	case f.toursStatus != http.StatusOK:
 		rec.WriteHeader(f.toursStatus)
 	default:
@@ -256,6 +266,101 @@ func TestKomootImportRemovesTemporaryCredentialsBeforeEndingAPanickedJob(t *test
 	}
 	if stored != 0 {
 		t.Fatalf("stored credentials when the job ended = %d, want 0", stored)
+	}
+}
+
+// A sign-in that fails is an end of the run like any other.
+func TestKomootImportRemovesTemporaryCredentialsAfterAFailedSignIn(t *testing.T) {
+	a := newKomootAccount(t)
+	rec := a.serve(func(w http.ResponseWriter, r *http.Request) {
+		a.h.startKomootImport(w, r, func(context.Context, string, string) (*komoot.Client, error) {
+			return nil, errors.New("komoot login: invalid credentials")
+		})
+	}, `{"delete_credentials_after":true}`)
+	jobID := directJobID(t, rec)
+	if status := waitForJobEnd(t, a.owner, jobID); status != "failed" {
+		t.Fatalf("status = %s, want failed", status)
+	}
+	var reason string
+	var stored int
+	if err := a.owner.QueryRow(t.Context(), `SELECT COALESCE(error, ''), (SELECT count(*) FROM komoot_credentials WHERE user_id = $2)
+		FROM background_jobs WHERE id = $1`, jobID, a.userID).Scan(&reason, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if reason != "" || stored != 0 {
+		t.Fatalf("error = %q, stored credentials = %d, want none", reason, stored)
+	}
+}
+
+func TestKomootImportStopsWhenCancelled(t *testing.T) {
+	for _, tt := range []struct {
+		name                    string
+		temporary, duringSignIn bool
+	}{
+		{name: "stored credentials"},
+		{name: "temporary credentials", temporary: true},
+		{name: "during sign-in", temporary: true, duringSignIn: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := useFakeKomoot(t)
+			held := make(chan struct{})
+			login := komoot.Login
+			if tt.duringSignIn {
+				login = func(ctx context.Context, _, _ string) (*komoot.Client, error) {
+					held <- struct{}{}
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+			} else {
+				fake.held = held
+			}
+			a := newKomootAccount(t)
+			engine, err := tasks.New(a.owner, tasks.Config{}, tasks.Hooks{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			previous := tasks.Default()
+			tasks.SetDefault(engine)
+			t.Cleanup(func() { tasks.SetDefault(previous) })
+
+			body := fmt.Sprintf(`{"import_recorded":true,"delete_credentials_after":%t}`, tt.temporary)
+			jobID := directJobID(t, a.serve(func(w http.ResponseWriter, r *http.Request) { a.h.startKomootImport(w, r, login) }, body))
+			select {
+			case <-held:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the run did not reach the service")
+			}
+			// The heartbeat ends a cancellable row of its own that no run holds,
+			// unless the job can be resumed.
+			var cancellable bool
+			if err := a.owner.QueryRow(t.Context(), `SELECT cancellable FROM background_jobs WHERE id = $1`, jobID).Scan(&cancellable); err != nil || !cancellable {
+				t.Fatalf("cancellable = %t, %v", cancellable, err)
+			}
+			if a.h.IsResumableJob(tasks.LegacyJob{ID: jobID, UserID: a.userID, JobType: "komoot_import", StartedAt: time.Now()}) {
+				t.Fatal("a Komoot import cannot be resumed")
+			}
+
+			shutdown.Cancel(jobID)
+			if status := waitForJobEnd(t, a.owner, jobID); status != "failed" {
+				t.Fatalf("status = %s, want failed", status)
+			}
+			var reason string
+			var stored, synced int
+			if err := a.owner.QueryRow(t.Context(), `SELECT COALESCE(error, '') FROM background_jobs WHERE id = $1`, jobID).Scan(&reason); err != nil || reason != tasks.CodeCancelled {
+				t.Fatalf("error = %q, %v, want %q", reason, err, tasks.CodeCancelled)
+			}
+			if err := a.owner.QueryRow(t.Context(),
+				`SELECT count(*), count(last_sync_at) FROM komoot_credentials WHERE user_id = $1`, a.userID).Scan(&stored, &synced); err != nil {
+				t.Fatal(err)
+			}
+			want := 1
+			if tt.temporary {
+				want = 0
+			}
+			if stored != want || synced != 0 {
+				t.Fatalf("stored credentials = %d, synced = %d, want %d and 0", stored, synced, want)
+			}
+		})
 	}
 }
 

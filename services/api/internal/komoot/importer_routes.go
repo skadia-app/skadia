@@ -63,6 +63,9 @@ func (i *RoutesImporter) Import(ctx context.Context, p KomootImportParams) (*Kom
 	}
 
 	for idx, tour := range planned {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
 		if p.OnProgress != nil {
 			p.OnProgress(idx+1, total, fmt.Sprintf("routes: %d/%d", idx+1, total))
 		}
