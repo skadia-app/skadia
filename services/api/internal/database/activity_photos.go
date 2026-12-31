@@ -152,8 +152,7 @@ func returnActivityPhotosTx(ctx context.Context, tx pgx.Tx, userID string, delet
 		return nil, nil
 	}
 	rows, err := tx.Query(ctx, `WITH RECURSIVE link AS (
-			SELECT parent_id AS whole_id, id FROM activities WHERE user_id = $1 AND parent_id = ANY($2::uuid[])
-			UNION SELECT merged_id, source_id FROM activity_fusion_memberships WHERE user_id = $1 AND merged_id = ANY($2::uuid[])
+			SELECT whole.id AS whole_id, part.id FROM unnest($2::uuid[]) whole(id), `+activityPartsSQL("whole.id")+` part
 			UNION SELECT ($2::uuid[])[1], unnest($3::uuid[])
 		), part AS (
 			SELECT whole_id, id FROM link
