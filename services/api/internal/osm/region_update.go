@@ -55,7 +55,21 @@ func updateRegion(ctx context.Context, conn *pgxpool.Conn, region, staging, job 
 		slog.Warn("osm import: replacing the region without a comparison", "region", region, "reason", err)
 		u, err = attempt(false)
 	}
+	if err == nil {
+		u.log()
+	}
 	return u, err
+}
+
+// log reports what a committed update wrote. Rows removed and flags changed
+// by the clean-up of routes are not counted.
+func (u *regionUpdate) log() {
+	for _, table := range osmtables.All() {
+		c := u.count(table.Name)
+		slog.Info("osm import: table updated", "region", u.region, "table", table.Name,
+			"unchanged", c.unchanged, "deleted", c.deleted, "inserted", c.inserted, "overwritten", c.overwritten,
+			"repeated_without_comparison", !u.compare)
+	}
 }
 
 func mergeRegionRows(ctx context.Context, tx pgx.Tx, u *regionUpdate, job string, record recordImport) error {

@@ -1,9 +1,11 @@
 package osm
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strconv"
@@ -721,11 +723,15 @@ func TestUpdateReplacesDamagedValue(t *testing.T) {
 	if _, err := f.Pool.Exec(t.Context(), "SELECT md5(tags::text) FROM osm_pois"); !errors.As(err, &pg) || pg.Code != "XX001" {
 		t.Fatalf("value still readable: %v", err)
 	}
+	logged := captureLog(t)
 	u, err := updateRegion(t.Context(), f.publisher, "sample", "staging_sample", "", nil)
 	if err != nil || u.compare {
 		t.Fatalf("%+v %v", u, err)
 	}
 	compareContent(t, f.content(t), want)
+	if line := "table=osm_pois unchanged=0 deleted=3 inserted=3 overwritten=0 repeated_without_comparison=true"; !strings.Contains(logged.String(), line) {
+		t.Errorf("no line %q in\n%s", line, logged)
+	}
 }
 
 // A page that also stops the plain replacement leads to the repair of the
@@ -843,6 +849,50 @@ func TestUpdateFreesSpace(t *testing.T) {
 			first = size
 		case size != first:
 			t.Errorf("update %d: table grew from %d to %d bytes", i, first, size)
+		}
+	}
+}
+
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return &logged
+}
+
+// The log has one line per table once an update is committed.
+func TestUpdateLog(t *testing.T) {
+	f := newUpdateFixture(t)
+	for _, table := range fileTables() {
+		f.fill(t, table, 1, 3)
+	}
+	logged := captureLog(t)
+	run := func(record recordImport) error {
+		logged.Reset()
+		_, err := updateRegion(t.Context(), f.publisher, "sample", "staging_sample", "", record)
+		return err
+	}
+	stop := errors.New("stop")
+	if err := run(func(context.Context, pgx.Tx) error { return stop }); !errors.Is(err, stop) {
+		t.Fatal(err)
+	}
+	if strings.Contains(logged.String(), "table updated") {
+		t.Errorf("update without a commit logged:\n%s", logged)
+	}
+	for range 2 {
+		if err := run(nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, table := range osmtables.All() {
+		counts := "unchanged=3 deleted=0 inserted=0"
+		if table.Region == osmtables.ViaJunction || table.Owned == "osm_ways" {
+			counts = "unchanged=0 deleted=3 inserted=3"
+		}
+		if line := "region=sample table=" + table.Name + " " + counts + " overwritten=0 repeated_without_comparison=false"; strings.Count(logged.String(), line) != 1 {
+			t.Errorf("no line %q in\n%s", line, logged)
 		}
 	}
 }
