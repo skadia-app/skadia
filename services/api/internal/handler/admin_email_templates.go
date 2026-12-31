@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/auth"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
@@ -152,7 +153,8 @@ func (h *Handler) AdminTestEmailTemplate(w http.ResponseWriter, r *http.Request)
 		})
 		return
 	}
-	admin, err := h.DB.GetUserByID(r.Context(), adminID)
+	// An administrator reads the own row as an account.
+	admin, err := h.DB.GetUserByID(dbaccount.As(r.Context(), adminID), adminID)
 	if err != nil {
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
