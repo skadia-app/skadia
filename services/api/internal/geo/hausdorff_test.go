@@ -69,16 +69,16 @@ func TestHausdorffDistance(t *testing.T) {
 	})
 }
 
-func TestHausdorffDistancePlanar(t *testing.T) {
+func TestFarthestPointPlanar(t *testing.T) {
 	t.Run("identical lines returns 0", func(t *testing.T) {
 		ls := orb.LineString{
 			{0, 0},
 			{100, 0},
 			{100, 100},
 		}
-		got := HausdorffDistancePlanar(ls, ls)
+		got := FarthestPointPlanar(ls, ls)
 		if got != 0.0 {
-			t.Errorf("HausdorffDistancePlanar(same, same) = %f, want 0", got)
+			t.Errorf("FarthestPointPlanar(same, same) = %f, want 0", got)
 		}
 	})
 
@@ -91,9 +91,9 @@ func TestHausdorffDistancePlanar(t *testing.T) {
 			{0, 100},
 			{1000, 100},
 		}
-		got := HausdorffDistancePlanar(ls1, ls2)
+		got := FarthestPointPlanar(ls1, ls2)
 		if math.Abs(got-100) > 0.001 {
-			t.Errorf("HausdorffDistancePlanar(parallel 100) = %f, want 100", got)
+			t.Errorf("FarthestPointPlanar(parallel 100) = %f, want 100", got)
 		}
 	})
 
@@ -109,17 +109,24 @@ func TestHausdorffDistancePlanar(t *testing.T) {
 			{750, 0},
 			{1000, 0},
 		}
-		got := HausdorffDistancePlanar(sparse, dense)
+		got := FarthestPointPlanar(sparse, dense)
 		if got != 0 {
-			t.Errorf("HausdorffDistancePlanar(same path different sampling) = %f, want 0", got)
+			t.Errorf("FarthestPointPlanar(same path different sampling) = %f, want 0", got)
 		}
 	})
 
 	t.Run("empty input returns Inf", func(t *testing.T) {
 		ls := orb.LineString{{0, 0}}
-		got := HausdorffDistancePlanar(orb.LineString{}, ls)
+		got := FarthestPointPlanar(orb.LineString{}, ls)
 		if !math.IsInf(got, 1) {
-			t.Errorf("HausdorffDistancePlanar(empty, ls) = %f, want +Inf", got)
+			t.Errorf("FarthestPointPlanar(empty, ls) = %f, want +Inf", got)
+		}
+	})
+
+	t.Run("the way between the points does not count", func(t *testing.T) {
+		got := FarthestPointPlanar(orb.LineString{{0, 0}, {1000, 0}}, orb.LineString{{0, 0}, {500, 400}, {1000, 0}})
+		if got != 0 {
+			t.Errorf("got %f, want 0", got)
 		}
 	})
 }

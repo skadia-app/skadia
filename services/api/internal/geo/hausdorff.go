@@ -16,15 +16,19 @@ func HausdorffDistance(a, b orb.LineString) float64 {
 	return max(directedHausdorff(a, b), directedHausdorff(b, a))
 }
 
-// HausdorffDistancePlanar returns a polyline Hausdorff distance using Euclidean
-// point-to-segment distance. Use this when coordinates are already in a
-// projected coordinate system where X/Y values are in meters.
+// FarthestPointPlanar returns how far the farthest point of line is from other,
+// for lines in a projection with Euclidean distances. Only the points of line
+// count, not the way between them; LineCoveredPlanar measures that too.
 // Returns math.Inf(1) if either LineString is empty.
-func HausdorffDistancePlanar(a, b orb.LineString) float64 {
-	if len(a) == 0 || len(b) == 0 {
+func FarthestPointPlanar(line, other orb.LineString) float64 {
+	if len(line) == 0 {
 		return math.Inf(1)
 	}
-	return max(directedHausdorffPlanar(a, b), directedHausdorffPlanar(b, a))
+	farthest := 0.0
+	for _, p := range line {
+		farthest = max(farthest, pointToLineStringDistancePlanar(p, other))
+	}
+	return farthest
 }
 
 // directedHausdorff computes max over all points in a of (min Haversine distance to b).
@@ -38,18 +42,6 @@ func directedHausdorff(a, b orb.LineString) float64 {
 				minDist = d
 			}
 		}
-		if minDist > maxDist {
-			maxDist = minDist
-		}
-	}
-	return maxDist
-}
-
-// directedHausdorffPlanar computes max over all points in a of (min Euclidean distance to b's polyline).
-func directedHausdorffPlanar(a, b orb.LineString) float64 {
-	maxDist := 0.0
-	for _, pa := range a {
-		minDist := pointToLineStringDistancePlanar(pa, b)
 		if minDist > maxDist {
 			maxDist = minDist
 		}
