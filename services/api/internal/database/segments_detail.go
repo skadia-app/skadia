@@ -192,9 +192,15 @@ func (db *DB) GetSegmentsForExportWithAccess(ctx context.Context, ids []string, 
 
 // The edit state and the version list must cover the same timeline.
 func segmentTimelineFilterSQL() string {
-	return `sv.matching_contract_key = ` + segmentCourseContractSQL("s.course_kind") + `
-		  AND sv.matching_contract_version = 1
-		  AND sv.validity_basis <> 'rollback_retired'`
+	return segmentTimelineSQL("sv", "s.course_kind")
+}
+
+// segmentTimelineSQL holds for the versions that are listed as the courses of a
+// segment over time.
+func segmentTimelineSQL(version, courseKindExpr string) string {
+	return version + `.matching_contract_key = ` + segmentCourseContractSQL(courseKindExpr) + `
+		  AND ` + version + `.matching_contract_version = 1
+		  AND ` + version + `.validity_basis <> 'rollback_retired'`
 }
 
 func applySegmentVersionDetails(v *model.SegmentVersionPeriod, rawMeta []byte) error {

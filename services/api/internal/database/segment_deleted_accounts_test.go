@@ -280,20 +280,13 @@ func TestDeletedAccountDoesNotShortenTheLeaderboard(t *testing.T) {
 	}
 }
 
-// Another rider's best places move up with the refresh.
+// Another rider's best places move up at once.
 func TestDeletedAccountInGlobalTop(t *testing.T) {
 	f := newEffortCountingFixture(t)
-	goneID, fastID, riderID := f.user(), f.user(), f.user()
-	for i := range 10 {
-		userID := fastID
-		if i == 4 {
-			userID = goneID
-		}
-		start := effortTestStart.Add(time.Duration(i) * time.Hour)
-		f.effort(f.activity(userID, "public", start), start, 60+i)
-	}
+	goneID, riderID := f.user(), f.user()
+	f.crowd(9, 60)
+	f.effort(f.activity(goneID, "public", effortTestStart), effortTestStart, 80)
 	f.effort(f.activity(riderID, "public", effortTestStart), effortTestStart, 100)
-	f.rank()
 	top := func() []GlobalTopSegmentEffort {
 		t.Helper()
 		efforts, err := f.db.GetUserGlobalTopSegmentEfforts(t.Context(), riderID)
@@ -303,12 +296,15 @@ func TestDeletedAccountInGlobalTop(t *testing.T) {
 		return efforts
 	}
 	if got := top(); len(got) != 0 {
-		t.Fatalf("rank 11 is among the top: %+v", got)
+		t.Fatalf("place 11 is among the top: %+v", got)
 	}
 	f.deleteAccount(goneID)
-	f.refreshRanks(goneID)
-	if got := top(); len(got) != 1 || *got[0].RankOverall != 10 || got[0].AthleteCount != 2 {
-		t.Errorf("top = %+v, want rank 10 among 2 athletes", got)
+	if got := top(); len(got) != 1 || *got[0].RankOverall != 10 || got[0].AthleteCount != 10 || *got[0].ParticipantCount != 10 {
+		t.Errorf("top = %+v, want place 10 among 10 people", got)
+	}
+	f.restoreAccount(goneID)
+	if got := top(); len(got) != 0 {
+		t.Errorf("place 11 is among the top again: %+v", got)
 	}
 }
 
@@ -410,11 +406,10 @@ var effortReaders = map[string]effortReaderClass{
 	"internal/database/rule_preview.go:LegacyRuleEfforts":                              effortsOwn,
 	"internal/database/segment_effort_counting.go:CountedEffortsOfUserSQL":             effortsOwn,
 	"internal/database/segment_effort_counting.go:ownEffortCountsSQL":                  effortsOwn,
+	"internal/database/segment_effort_rankings.go:activityEffortsSQL":                  effortsOwn,
+	"internal/database/segment_effort_rankings.go:readRiddenSegments":                  effortsOwn,
 	"internal/database/segments_effort_reads.go:GetActivitySegmentEffortHistory":       effortsOwn,
-	"internal/database/segments_effort_reads.go:GetActivitySegmentEfforts":             effortsOwn,
 	"internal/database/segments_effort_reads.go:GetSegmentPerformances":                effortsOwn,
-	"internal/database/segments_effort_reads.go:GetUserGlobalTopSegmentEfforts":        effortsOwn,
-	"internal/database/segments_effort_reads.go:GetUserSegmentPRs":                     effortsOwn,
 	"internal/database/outing_calendar.go:segmentZonesSQL":                             effortsUpkeep,
 	"internal/database/counting_refresh.go:LoadCountingBatch":                          effortsUpkeep,
 	"internal/database/counting_refresh.go:expandAccountChanges":                       effortsUpkeep,

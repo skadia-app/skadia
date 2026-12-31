@@ -136,34 +136,36 @@ func (h *Handler) GetSegmentLeaderboard(w http.ResponseWriter, r *http.Request) 
 	httputil.WriteJSON(w, http.StatusOK, efforts)
 }
 
-// GetActivitySegmentEfforts returns current segment efforts of an activity.
-// Each effort's is_reverse is relative to its segment's reference version.
+// GetActivitySegmentEfforts returns the current segment efforts of an activity
+// of the user with the ranks among the user's own efforts. Each effort's
+// is_reverse is relative to its segment's reference version.
 func (h *Handler) GetActivitySegmentEfforts(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
 		return
 	}
-	id := chi.URLParam(r, "id")
-
-	activity, err := h.DB.GetActivity(r.Context(), id)
-	if err != nil {
-		slog.Error("get activity segment efforts: get activity failed", "id", id, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
+	efforts, err := h.DB.GetActivitySegmentEfforts(r.Context(), userID, chi.URLParam(r, "id"))
+	if handleActivityDetailReadError(w, r, err, "failed to get segment efforts") {
 		return
 	}
-	if activity == nil || activity.UserID != userID {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
-		return
-	}
-
-	efforts, err := h.DB.GetActivitySegmentEfforts(r.Context(), id)
-	if err != nil {
-		slog.Error("get activity segment efforts failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get segment efforts", r.URL.Path)
-		return
-	}
-
 	httputil.WriteJSON(w, http.StatusOK, efforts)
+}
+
+// GetActivitySegmentComparison compares the segment efforts of an activity of
+// the user with the rankings they count in: the place of the user's entry, the
+// number of people and the best time. Its rows belong to the efforts of
+// GetActivitySegmentEfforts by effort_id. For everybody else the activity does
+// not exist here, whatever their rights.
+func (h *Handler) GetActivitySegmentComparison(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	comparisons, err := h.DB.GetActivitySegmentComparison(r.Context(), userID, chi.URLParam(r, "id"))
+	if handleActivityDetailReadError(w, r, err, "failed to get segment comparison") {
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"efforts": comparisons})
 }
 
 func (h *Handler) GetActivityDetectedLaps(w http.ResponseWriter, r *http.Request) {
@@ -213,7 +215,7 @@ func (h *Handler) GetSegmentPerformances(w http.ResponseWriter, r *http.Request)
 	})
 }
 
-// GetSegmentPRs returns all segment efforts where the authenticated user achieved personal rank 1–3.
+// GetSegmentPRs returns the three fastest efforts of the authenticated user in each ranking.
 // Each effort's is_reverse is relative to its segment's reference version.
 func (h *Handler) GetSegmentPRs(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
@@ -234,8 +236,8 @@ func (h *Handler) GetSegmentPRs(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// GetGlobalTopSegmentEfforts returns all segment efforts where the authenticated user
-// is ranked in the global top 10 (rank_overall <= 10).
+// GetGlobalTopSegmentEfforts returns the entries of the authenticated user among the
+// first ten places of the rankings that other people are in as well.
 // Each effort's is_reverse is relative to its segment's reference version.
 func (h *Handler) GetGlobalTopSegmentEfforts(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)

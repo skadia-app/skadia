@@ -200,7 +200,7 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 	args := segmentQueryArgs{q.SegmentID}
 	knownZone := cal.zoneSQL(args.bind)
 	efforts := segmentEffortsSQL(effortSelection{
-		columns: `se.segment_id, se.segment_version_id, se.activity_id, se.sport_type,
+		columns: `se.segment_version_id, se.activity_id, se.sport_type,
 		       ` + activitySubTypeSQL("act") + ` AS sub_type,
 		       COALESCE(act.is_indoor, false) AS is_indoor,
 		       COALESCE(act.is_virtual, false) AS is_virtual,
@@ -223,7 +223,7 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 	})
 	viewer := "NULLIF(" + args.bind(q.ViewerID) + ", '')::uuid"
 	query := `
-		WITH ranked AS (` + personPlacesSQL(efforts) + `
+		WITH ranked AS (` + personPlacesSQL(efforts, sportRankingSQL) + `
 		)
 		SELECT id, segment_id, segment_version_id, activity_id,
 		       user_id, started_at, elapsed_time_s,

@@ -98,6 +98,7 @@ required      GET    /api/v1/activities/{id}/lifts/detection-config
 required      GET    /api/v1/activities/{id}/photos
 required      GET    /api/v1/activities/{id}/segment-laps
 required      GET    /api/v1/activities/{id}/segments
+required      GET    /api/v1/activities/{id}/segments/comparison
 required      GET    /api/v1/activities/{id}/sensors
 required      GET    /api/v1/activities/{id}/sets
 required      GET    /api/v1/activities/{id}/splits

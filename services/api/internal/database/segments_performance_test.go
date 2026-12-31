@@ -115,7 +115,7 @@ func TestGetSegmentPerformancesCollapsesRecordingGroupAndDuplicateEfforts(t *tes
 		}
 	}
 
-	activityEfforts, err := db.GetActivitySegmentEfforts(ctx, primaryID)
+	activityEfforts, err := db.GetActivitySegmentEfforts(ctx, userID, primaryID)
 	if err != nil {
 		t.Fatalf("GetActivitySegmentEfforts: %v", err)
 	}

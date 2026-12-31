@@ -402,7 +402,7 @@ func TestSegmentEffortCurrentReadsIgnoreSupersededRows(t *testing.T) {
 		t.Fatalf("insert superseded effort: %v", err)
 	}
 
-	activityEfforts, err := db.GetActivitySegmentEfforts(ctx, activityID)
+	activityEfforts, err := db.GetActivitySegmentEfforts(ctx, userID, activityID)
 	if err != nil {
 		t.Fatalf("GetActivitySegmentEfforts: %v", err)
 	}

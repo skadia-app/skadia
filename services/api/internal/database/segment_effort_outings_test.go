@@ -413,7 +413,7 @@ func TestLaterCopyOfTraversalKeepsThePlace(t *testing.T) {
 	if counted != later {
 		t.Errorf("the copy without a place counts")
 	}
-	shown, err := f.db.GetActivitySegmentEfforts(t.Context(), ride)
+	shown, err := f.db.GetActivitySegmentEfforts(t.Context(), f.riderID, ride)
 	if err != nil {
 		t.Fatal(err)
 	}

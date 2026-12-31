@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -35,90 +34,59 @@ func rideOnKeptSegmentSQL(efforts, segments string) string {
 	return "(" + segments + ".created_by = " + efforts + ".user_id OR " + accesssql.SegmentKeptSQL(segments) + ")"
 }
 
-// GetActivitySegmentEfforts lists the current efforts of an activity. Surface
-// and difficulty are those of the version the time belongs to; is_reverse is
-// converted relative to each segment's reference version.
-func (db *DB) GetActivitySegmentEfforts(ctx context.Context, activityID string) ([]model.SegmentEffort, error) {
-	rows, err := db.Pool.Query(ctx, `
-		WITH ranked AS (
-		SELECT se.id, se.segment_id, se.segment_version_id, se.activity_id,
-		       se.user_id, se.started_at, se.elapsed_time_s,
-		       `+effectiveEffortIsReverseSQL("se", "sv", "ref_sv")+` AS is_reverse, se.sport_type, se.sub_type,
-		       COALESCE(a.is_indoor, false) AS is_indoor,
-		       COALESCE(a.is_virtual, false) AS is_virtual,
-		       COALESCE(a.is_electric, false) AS is_electric,
-		       se.gear_id,
-		       se.avg_power_w, se.avg_heart_rate, se.avg_speed_ms,
-		       se.rank_overall, se.is_personal_best, se.personal_rank, se.is_segment_record,
-		       se.in_leaderboard, se.created_at,
-		       s.name AS segment_name,
-		       NULL::text AS display_name,
-		       g.name AS gear_name,
-		       s.segment_type,
-		       sv.segment_type_meta,
-		       s.course_kind,
-		       cp.control_summary,
-		       `+distinctEffortSQL+` AS is_distinct
-		FROM segment_efforts se
-		JOIN segment_versions sv ON sv.id = se.segment_version_id
-		JOIN segments s ON s.id = se.segment_id
-		`+referenceSegmentCourseVersionLateral("LEFT JOIN", "s.id", "s.course_kind", "NOW()", "ref_sv", "reversed")+`
-		LEFT JOIN checkpoint_course_projection cp
-		       ON cp.segment_id = s.id
-		      AND s.course_kind = 'checkpoint_sequence'
-		JOIN activities a ON a.id = se.activity_id
-		LEFT JOIN gear g ON g.id = se.gear_id AND g.user_id = se.user_id
-		WHERE se.activity_id = $1
-		  AND se.superseded_at IS NULL
-		  AND `+rideOnKeptSegmentSQL("se", "s")+`
-		)
-		SELECT id, segment_id, segment_version_id, activity_id,
-		       user_id, started_at, elapsed_time_s,
-		       is_reverse, sport_type, sub_type,
-		       is_indoor, is_virtual, is_electric,
-		       gear_id,
-		       avg_power_w, avg_heart_rate, avg_speed_ms,
-		       rank_overall, is_personal_best, personal_rank, is_segment_record,
-		       in_leaderboard, created_at,
-		       segment_name,
-		       display_name,
-		       gear_name,
-		       segment_type,
-		       segment_type_meta,
-		       course_kind,
-		       control_summary
-		FROM ranked
-		WHERE is_distinct
-		ORDER BY started_at ASC`, activityID)
+// GetActivitySegmentEfforts lists the current efforts of an activity of the
+// user, each traversal once, or fails with ErrActivityNotFound. The ranks are
+// those among the user's own efforts in the ranking of each effort, private
+// ones included; the place among everyone is not part of it
+// (GetActivitySegmentComparison). is_reverse is relative to each segment's
+// reference version, surface and difficulty are those of the version the time
+// belongs to. An effort on a segment the user no longer sees is marked and
+// comes without them.
+func (db *DB) GetActivitySegmentEfforts(ctx context.Context, userID, activityID string) ([]model.SegmentEffort, error) {
+	var efforts []model.SegmentEffort
+	err := db.readRankings(ctx, userID, activityID, func(ctx context.Context, tx pgx.Tx, segments riddenSegments) error {
+		rows, err := tx.Query(ctx, activityEffortsSQL(), activityID, userID, segments.visible)
+		if err != nil {
+			return err
+		}
+		efforts, err = collectEffortRows(rows)
+		return err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("get activity segment efforts: %w", err)
 	}
-	defer rows.Close()
-
-	var efforts []model.SegmentEffort
-	for rows.Next() {
-		var e model.SegmentEffort
-		var controlSummaryJSON []byte
-		err := scanSegmentEffort(rows, &e, &e.SegmentType, &e.SegmentTypeMeta, &e.CourseKind, &controlSummaryJSON)
-		if err != nil {
-			return nil, fmt.Errorf("scan effort: %w", err)
-		}
-		if len(controlSummaryJSON) > 0 && string(controlSummaryJSON) != "null" {
-			var summary model.CheckpointControlSummary
-			if err := json.Unmarshal(controlSummaryJSON, &summary); err != nil {
-				return nil, fmt.Errorf("decode effort checkpoint summary: %w", err)
-			}
-			e.ControlSummary = &summary
-		}
-		efforts = append(efforts, e)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("get activity segment efforts: %w", err)
-	}
-	if efforts == nil {
-		efforts = []model.SegmentEffort{}
-	}
 	return efforts, nil
+}
+
+// GetActivitySegmentComparison compares the efforts of an activity of the user
+// with everyone else, or fails with ErrActivityNotFound. Each row belongs to an
+// effort of GetActivitySegmentEfforts by its id. Efforts on private segments
+// and on segments the user does not see have none, nor have those in a ranking
+// in which the user stands alone.
+func (db *DB) GetActivitySegmentComparison(ctx context.Context, userID, activityID string) ([]model.SegmentEffortComparison, error) {
+	comparisons := []model.SegmentEffortComparison{}
+	err := db.readRankings(ctx, userID, activityID, func(ctx context.Context, tx pgx.Tx, segments riddenSegments) error {
+		if len(segments.shared) == 0 {
+			return nil
+		}
+		rows, err := tx.Query(ctx, activityComparisonSQL(), segments.shared, userID, activityID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var c model.SegmentEffortComparison
+			if err := rows.Scan(&c.EffortID, &c.Place, &c.ParticipantCount, &c.BestTimeS); err != nil {
+				return fmt.Errorf("scan comparison: %w", err)
+			}
+			comparisons = append(comparisons, c)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("get activity segment comparison: %w", err)
+	}
+	return comparisons, nil
 }
 
 // GetActivitySegmentEffortHistory returns the match history of an activity on a
@@ -268,107 +236,61 @@ func (db *DB) GetSegmentPerformances(ctx context.Context, segmentID, userID stri
 	return performances, rows.Err()
 }
 
-func userSegmentRecordSelectSQL() string {
-	return `
-		SELECT se.id, se.segment_id, se.segment_version_id, se.activity_id,
-		       se.user_id, se.started_at, se.elapsed_time_s,
-		       ` + effectiveEffortIsReverseSQL("se", "sv", "ref_sv") + ` AS is_reverse, se.sport_type, se.sub_type,
-		       COALESCE(a.is_indoor, false), COALESCE(a.is_virtual, false), COALESCE(a.is_electric, false),
-		       se.gear_id,
-		       se.avg_power_w, se.avg_heart_rate, se.avg_speed_ms,
-		       se.rank_overall, se.is_personal_best, se.personal_rank, se.is_segment_record,
-		       se.in_leaderboard, se.created_at,
-		       s.name AS segment_name,
-		       NULL::text AS display_name,
-		       NULL::text AS gear_name`
-}
-
-// GetUserSegmentPRs returns all segment efforts where the user achieved personal_rank 1, 2, or 3,
-// one row per (segment, personal_rank), ordered by segment name then rank.
-// is_reverse is converted relative to each segment's reference version.
+// GetUserSegmentPRs returns the three fastest efforts of the user in each
+// ranking on the segments they see, private efforts included, ordered by the
+// name of the segment. is_reverse is relative to each segment's reference
+// version.
 func (db *DB) GetUserSegmentPRs(ctx context.Context, userID string) ([]model.SegmentEffort, error) {
-	rows, err := db.Pool.Query(ctx, userSegmentRecordSelectSQL()+`
-		FROM segment_efforts se
-		JOIN segments s ON s.id = se.segment_id
-		JOIN segment_versions sv ON sv.id = se.segment_version_id
-		`+referenceSegmentCourseVersionLateral("LEFT JOIN", "s.id", "s.course_kind", "NOW()", "ref_sv", "reversed")+`
-		JOIN activities a ON a.id = se.activity_id
-		WHERE se.user_id = $1
-		  AND se.personal_rank IS NOT NULL
-		  AND se.personal_rank <= 3
-		  AND se.superseded_at IS NULL
-		  AND `+rideOnKeptSegmentSQL("se", "s")+`
-		ORDER BY s.name ASC, se.personal_rank ASC`,
-		userID)
+	efforts := []model.SegmentEffort{}
+	err := db.readRankings(ctx, userID, "", func(ctx context.Context, tx pgx.Tx, segments riddenSegments) error {
+		if len(segments.visible) == 0 {
+			return nil
+		}
+		rows, err := tx.Query(ctx, ownBestEffortsSQL(), segments.visible, userID)
+		if err != nil {
+			return err
+		}
+		efforts, err = collectEffortRows(rows)
+		return err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("get user segment prs: %w", err)
-	}
-	defer rows.Close()
-
-	var efforts []model.SegmentEffort
-	for rows.Next() {
-		var e model.SegmentEffort
-		err := scanSegmentEffort(rows, &e)
-		if err != nil {
-			return nil, fmt.Errorf("scan segment pr: %w", err)
-		}
-		efforts = append(efforts, e)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("get user segment prs: %w", err)
-	}
-	if efforts == nil {
-		efforts = []model.SegmentEffort{}
 	}
 	return efforts, nil
 }
 
-// GlobalTopSegmentEffort wraps a SegmentEffort with the segment's current athlete count,
-// so the frontend can render "#rank von N" labels.
+// GlobalTopSegmentEffort is an entry among the first places of a ranking.
+// AthleteCount is the number of people in that ranking, like
+// ParticipantCount: clients that read only the older field show the place and
+// the number of the same ranking.
 type GlobalTopSegmentEffort struct {
 	model.SegmentEffort
 	AthleteCount int `json:"athlete_count"`
 }
 
-// GetUserGlobalTopSegmentEfforts returns all segment efforts where the user is ranked
-// rank_overall <= 10 and the effort is in the leaderboard.
-// Ordered by rank_overall ASC, then segment name ASC.
-// is_reverse is converted relative to each segment's reference version.
+// GetUserGlobalTopSegmentEfforts returns the entries of the user among the
+// first ten places of the rankings on the segments they see, private segments
+// and rankings with nobody else left out. Each ranking has one row at most,
+// ordered by place and the name of the segment. is_reverse is relative to each
+// segment's reference version.
 func (db *DB) GetUserGlobalTopSegmentEfforts(ctx context.Context, userID string) ([]GlobalTopSegmentEffort, error) {
-	rows, err := db.Pool.Query(ctx, userSegmentRecordSelectSQL()+`,
-		       s.athlete_count
-		FROM segment_efforts se
-		JOIN segments s ON s.id = se.segment_id
-		JOIN segment_versions sv ON sv.id = se.segment_version_id
-		`+referenceSegmentCourseVersionLateral("LEFT JOIN", "s.id", "s.course_kind", "NOW()", "ref_sv", "reversed")+`
-		JOIN activities a ON a.id = se.activity_id
-		WHERE se.user_id = $1
-		  AND se.rank_overall IS NOT NULL
-		  AND se.rank_overall <= 10
-		  AND se.in_leaderboard = true
-		  AND se.superseded_at IS NULL
-		  AND `+rideOnKeptSegmentSQL("se", "s")+`
-		ORDER BY se.rank_overall ASC, s.name ASC`,
-		userID)
+	efforts := []GlobalTopSegmentEffort{}
+	err := db.readRankings(ctx, userID, "", func(ctx context.Context, tx pgx.Tx, segments riddenSegments) error {
+		if len(segments.shared) == 0 {
+			return nil
+		}
+		rows, err := tx.Query(ctx, topPlacesSQL(), segments.shared, userID)
+		if err != nil {
+			return err
+		}
+		rankings, err := collectEffortRows(rows)
+		for _, e := range rankings {
+			efforts = append(efforts, GlobalTopSegmentEffort{SegmentEffort: e, AthleteCount: *e.ParticipantCount})
+		}
+		return err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("get user global top segment efforts: %w", err)
-	}
-	defer rows.Close()
-
-	var efforts []GlobalTopSegmentEffort
-	for rows.Next() {
-		var e GlobalTopSegmentEffort
-		err := scanSegmentEffort(rows, &e.SegmentEffort, &e.AthleteCount)
-		if err != nil {
-			return nil, fmt.Errorf("scan global top segment effort: %w", err)
-		}
-		efforts = append(efforts, e)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("get user global top segment efforts: %w", err)
-	}
-	if efforts == nil {
-		efforts = []GlobalTopSegmentEffort{}
 	}
 	return efforts, nil
 }

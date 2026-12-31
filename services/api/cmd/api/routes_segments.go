@@ -40,6 +40,7 @@ func mountSegmentRoutes(r chi.Router, authRL *middleware.RateLimiter, h *handler
 	r.Delete("/segments/{id}/favorite", h.RemoveSegmentFavorite)
 	r.Get("/segments/{id}/performances", h.GetSegmentPerformances)
 	r.Get("/activities/{id}/segments", h.GetActivitySegmentEfforts)
+	r.Get("/activities/{id}/segments/comparison", h.GetActivitySegmentComparison)
 	r.Get("/activities/{id}/detected-laps", h.GetActivityDetectedLaps)
 	r.Get("/activities/{id}/stops", h.GetActivityStops)
 	r.Get("/activities/{id}/lifts/candidates", h.GetLiftCandidates)
