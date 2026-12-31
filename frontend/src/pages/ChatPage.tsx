@@ -247,8 +247,9 @@ export default function ChatPage() {
   )
 
   const handleSend = useCallback(
-    async (text: string) => {
-      if (isStreaming) return
+    // Resolves to false when the message did not reach the assistant.
+    async (text: string): Promise<boolean> => {
+      if (isStreaming) return false
 
       let sessionId = activeSessionId
 
@@ -263,7 +264,7 @@ export default function ChatPage() {
           sessionId = session.id
         } catch {
           addToast({ type: 'error', title: t('chatPage.toasts.createSessionFailed'), duration: 0 })
-          return
+          return false
         }
       }
 
@@ -327,7 +328,7 @@ export default function ChatPage() {
               clearToken()
               redirectToLogin()
             }
-            return
+            return false
           }
         }
 
@@ -345,7 +346,7 @@ export default function ChatPage() {
           }
           removeOptimisticUserMessage()
           setIsStreaming(false)
-          return
+          return false
         }
         responseAccepted = true
 
@@ -354,7 +355,7 @@ export default function ChatPage() {
           addToast({ type: 'error', title: t('chatPage.toasts.streamingUnavailable'), duration: 0 })
           removeOptimisticUserMessage()
           setIsStreaming(false)
-          return
+          return false
         }
 
         // Initialize streaming assistant message
@@ -415,7 +416,7 @@ export default function ChatPage() {
             }
             if (activeSessionIdRef.current !== streamSessionId) {
               await reader.cancel()
-              return
+              return true
             }
 
             switch (evt.type) {
@@ -519,7 +520,7 @@ export default function ChatPage() {
                 )
                 setIsStreaming(false)
                 await reader.cancel()
-                return
+                return true
 
               case 'chat.done':
                 setThinking(null)
@@ -583,7 +584,7 @@ export default function ChatPage() {
           ),
         )
       } catch (err) {
-        if (err instanceof Error && err.name === 'AbortError') return
+        if (err instanceof Error && err.name === 'AbortError') return true
         if (!responseAccepted) {
           removeOptimisticUserMessage()
         }
@@ -608,6 +609,7 @@ export default function ChatPage() {
         }
         void refreshSessionTrust()
       }
+      return responseAccepted
     },
     [activeSessionId, isStreaming, addToast, t, i18n, refreshSessionTrust],
   )

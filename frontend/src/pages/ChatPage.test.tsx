@@ -642,6 +642,43 @@ describe('ChatPage', () => {
     })
   })
 
+  it.each([
+    ['the server rejects the message', async () => new Response('slow down', { status: 429 })],
+    [
+      'the connection fails',
+      async (): Promise<Response> => {
+        throw new TypeError('Failed to fetch')
+      },
+    ],
+  ])('puts the message back into the input when %s', async (_case, send) => {
+    vi.stubGlobal('fetch', vi.fn(send))
+
+    renderPage()
+    await screen.findByText('Chat 1')
+    await sendMessage('A long question')
+
+    await waitFor(() => expect(screen.getByPlaceholderText('Frag mich etwas…')).toHaveValue('A long question'))
+  })
+
+  it('keeps newly typed text when the older message fails', async () => {
+    vi.mocked(listSessions).mockResolvedValue([])
+    let fail!: (reason: Error) => void
+    vi.mocked(createSession).mockReturnValue(
+      new Promise((_resolve, reject) => {
+        fail = reject
+      }),
+    )
+
+    renderPage()
+    await sendMessage('First question')
+    const input = screen.getByPlaceholderText('Frag mich etwas…')
+    expect(input).toHaveValue('')
+    fireEvent.change(input, { target: { value: 'Second question' } })
+    await act(async () => fail(new Error('offline')))
+
+    expect(input).toHaveValue('Second question')
+  })
+
   it('keeps streamed messages when the first session is auto-created', async () => {
     vi.mocked(listSessions).mockResolvedValue([])
     vi.mocked(createSession).mockResolvedValue({
@@ -927,7 +964,7 @@ describe('ChatPage', () => {
     await sendMessage('nicht speichern')
 
     await waitFor(() => {
-      expect(screen.queryByText('nicht speichern')).not.toBeInTheDocument()
+      expect(screen.queryByText('nicht speichern', { ignore: 'textarea' })).not.toBeInTheDocument()
     })
     expect(await screen.findByText('Zu viele Anfragen')).toBeInTheDocument()
   })
@@ -943,7 +980,7 @@ describe('ChatPage', () => {
     await sendMessage('nicht speichern')
 
     await waitFor(() => {
-      expect(screen.queryByText('nicht speichern')).not.toBeInTheDocument()
+      expect(screen.queryByText('nicht speichern', { ignore: 'textarea' })).not.toBeInTheDocument()
     })
     expect(clearToken).toHaveBeenCalled()
     expect(redirectToLogin).toHaveBeenCalled()
