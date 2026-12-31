@@ -61,6 +61,7 @@ function setup() {
     onPlace: vi.fn(),
     onSelect: vi.fn(),
     onCrosshair: vi.fn(),
+    onPointer: vi.fn(),
   }
   const props: ComponentProps<typeof RulerMap> = {
     map: map as unknown as MapLibreMap,
@@ -75,6 +76,8 @@ function setup() {
     ring: null,
     preview: [],
     crosshair: false,
+    readout: null,
+    pointer: null,
     ...callbacks,
   }
   const view = render(<RulerMap {...props} />)
@@ -384,4 +387,73 @@ it('refreshes the stationary pointer once a new path is rendered below it', () =
   emit('sourcedata', 0, 0, {}, 'ruler-preview')
   emit('render')
   expect(onTarget).not.toHaveBeenCalled()
+})
+
+it('places the readout beside the pointer, inside the map and only for mouse placement', () => {
+  const { map, update } = setup()
+  const readout = () => map.getCanvasContainer().querySelector<HTMLElement>('[data-testid="ruler-cursor-readout"]')
+  const size = (name: 'offsetWidth' | 'offsetHeight', value: number) =>
+    vi.spyOn(HTMLElement.prototype, name, 'get').mockReturnValue(value)
+  const width = size('offsetWidth', 50)
+  const height = size('offsetHeight', 20)
+  try {
+    update({ readout: '3.45 km' })
+    expect(readout()).toBeNull()
+    update({ pointer: { x: 20, y: 30 } })
+    expect(readout()?.textContent).toBe('3.45 km')
+    expect(readout()?.style.transform).toBe('translate(34px, 44px)')
+    // Both edges would clip the label: 150 + 14 + 50 > 200 and 80 + 14 + 20 > 100.
+    update({ pointer: { x: 150, y: 80 } })
+    expect(readout()?.style.transform).toBe('translate(86px, 46px)')
+    for (const patch of [{ crosshair: true }, { placement: null }, { active: false }]) {
+      update({ crosshair: false, placement: { kind: 'append' }, active: true })
+      expect(readout()).not.toBeNull()
+      update(patch)
+      expect(readout()).toBeNull()
+    }
+  } finally {
+    width.mockRestore()
+    height.mockRestore()
+  }
+})
+
+it('withholds hidden pointer updates and restores the stationary pointer when placement resumes', () => {
+  const { emit, update, onPointer, onTarget } = setup()
+  update({ placement: null })
+  emit('mousemove', 60, 40)
+  expect(onPointer).toHaveBeenLastCalledWith(null)
+  expect(onTarget).toHaveBeenLastCalledWith(null)
+
+  update({ placement: { kind: 'append' } })
+  expect(onPointer).toHaveBeenLastCalledWith(expect.objectContaining({ x: 60, y: 40 }))
+  expect(onTarget).toHaveBeenLastCalledWith({ lng: 60, lat: 40 })
+
+  update({ crosshair: true })
+  expect(onPointer).toHaveBeenLastCalledWith(null)
+})
+
+it('reports the pointer over points too, follows a dragged point and withholds it during a pan', () => {
+  const { canvas, emit, update, onPointer } = setup()
+  emit('mousemove', 60, 40)
+  expect(onPointer).toHaveBeenLastCalledWith(expect.objectContaining({ x: 60, y: 40 }))
+  emit('mousemove', 10, 20)
+  expect(onPointer).toHaveBeenLastCalledWith(expect.objectContaining({ x: 10, y: 20 }))
+  emit('move', 0, 0, { buttons: 1 })
+  expect(onPointer).toHaveBeenLastCalledWith(null)
+  // A path rendered during the pan must not bring the value back.
+  emit('sourcedata', 0, 0, {}, 'ruler-confirmed')
+  emit('render')
+  expect(onPointer).toHaveBeenLastCalledWith(null)
+  emit('mouseup', 90, 50)
+  expect(onPointer).toHaveBeenLastCalledWith(expect.objectContaining({ x: 90, y: 50 }))
+  emit('move')
+  expect(onPointer).toHaveBeenLastCalledWith(expect.objectContaining({ x: 90, y: 50 }))
+  fireEvent.mouseLeave(canvas)
+  expect(onPointer).toHaveBeenLastCalledWith(null)
+  emit('mousedown', 12, 20)
+  fireEvent.mouseMove(window, { clientX: 32, clientY: 140, buttons: 1 })
+  update({ placement: { kind: 'move', index: 0 } })
+  fireEvent.mouseLeave(canvas)
+  emit('move', 0, 0, { buttons: 1 })
+  expect(onPointer).toHaveBeenLastCalledWith({ x: 30, y: 140 })
 })

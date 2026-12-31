@@ -11,6 +11,8 @@ export interface RulerGestures {
   crosshair: boolean
   onCrosshair: (value: boolean) => void
   onTarget: (point: Point | null) => void
+  /** Canvas pixel of the mouse while its value may be shown there. */
+  onPointer: (at: { x: number; y: number } | null) => void
   onPlace: (point: Point) => void
   onSelect: (selection: Selection) => void
   onDragStart: (index: number) => void
@@ -62,6 +64,8 @@ export function attachRulerGestures(map: MapLibreMap, current: () => RulerGestur
   const controller = new AbortController()
   const { signal } = controller
   let mouse: Pixel | null = null
+  // A pan or rotation leaves the preview at the old pixel. No value belongs there until the mouse moves freely again.
+  let panned = false
   let armed = false
   let dragged: Point | null = null
   let pressedPoints: Point[] | null = null
@@ -94,7 +98,8 @@ export function attachRulerGestures(map: MapLibreMap, current: () => RulerGestur
 
   function refresh(crosshair = current().crosshair) {
     if (drag.isPressed()) return
-    const { placement, onTarget } = current()
+    const { placement, onTarget, onPointer } = current()
+    onPointer(placement && !crosshair && !panned ? mouse : null)
     const hit = !crosshair && mouse ? hitAtPointer(mouse) : null
     canvas.style.cursor = pointerCursor(hit, placement)
     if (!placement || hit) onTarget(null)
@@ -113,13 +118,15 @@ export function attachRulerGestures(map: MapLibreMap, current: () => RulerGestur
     if (mouse && !current().crosshair) refresh()
   }
 
-  function cameraMove() {
+  function cameraMove(e: { originalEvent?: unknown }) {
+    if ((e.originalEvent as Partial<MouseEvent> | undefined)?.buttons && !drag.isPressed()) panned = true
     refresh()
   }
 
   function mouseMove(e: MapMouseEvent) {
     if (drag.isPressed() || e.originalEvent.buttons || drag.isFromTouch(e) || blocked()) return
     mouse = e.point
+    panned = false
     current().onCrosshair(false)
     refresh(false)
   }
@@ -131,7 +138,9 @@ export function attachRulerGestures(map: MapLibreMap, current: () => RulerGestur
 
   function mouseLeave() {
     mouse = null
-    if (!current().crosshair && !drag.isPressed()) current().onTarget(null)
+    if (drag.isPressed()) return
+    current().onPointer(null)
+    if (!current().crosshair) current().onTarget(null)
   }
 
   function confirmPointer(at: Pixel, touch = false, point?: number | null) {
@@ -210,6 +219,7 @@ export function attachRulerGestures(map: MapLibreMap, current: () => RulerGestur
       const { x, y } = map.project([point.lng, point.lat])
       handle.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`
       dragged = target(point)
+      current().onPointer({ x, y })
       current().onTarget(dragged)
     },
     onDragEnd: () => finish(blocked() ? null : dragged),

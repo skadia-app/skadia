@@ -4,7 +4,7 @@ import type { UnitFormatOptions } from '@/lib/units'
 import { measureArea } from './area'
 import { arc } from './geometry'
 import { pathDistances } from './paths'
-import type { Leg, Point, Sample, Span } from './types'
+import type { Leg, Measurement, Point, Problem, Sample, Span } from './types'
 
 export function totals(legs: Leg[], closed: boolean) {
   const error = legs.find(leg => leg.error)?.error
@@ -13,6 +13,25 @@ export function totals(legs: Leg[], closed: boolean) {
   const length = complete ? legs.reduce((sum, leg) => sum + leg.length, 0) : null
   const region = closed && complete ? measureArea(legs.flatMap(({ path }, i) => (i ? path.slice(1) : path))) : null
   return { length, region, error, pending, complete }
+}
+
+/** A straight-line preview replaces the confirmed total. Along paths, only confirmed legs count. */
+export function shownTotal(
+  { mode, closed }: Pick<Measurement, 'mode' | 'closed'>,
+  confirmed: number | null,
+  preview: { total: number; closed: boolean } | null | undefined,
+) {
+  return mode === 'air' && preview ? { length: preview.total, closed: preview.closed } : { length: confirmed, closed }
+}
+
+/** The total beside the mouse pointer. None over a target that cannot be placed. */
+export function pointerTotal(
+  value: Pick<Measurement, 'mode' | 'closed'>,
+  confirmed: number | null,
+  preview: { problem: Problem | null; reading: { total: number; closed: boolean } | null } | null,
+) {
+  if (preview?.problem && preview.problem !== 'duplicate') return null
+  return shownTotal(value, confirmed, preview?.reading).length
 }
 
 export function formatArea(m2: number, { locale, units }: UnitFormatOptions) {
