@@ -61,14 +61,17 @@ func NewPrepared(prepare func(context.Context, *pgxpool.Pool) error) *Prepared {
 // Call it from TestMain. What a crashed run leaves behind is removed by the
 // next run of the package with the same test database. Two such runs at the
 // same time would therefore disturb each other; test_db.sh run prevents that.
-func (p *Prepared) Run(m *testing.M) int {
+// A package with several databases names the others as more.
+func (p *Prepared) Run(m *testing.M, more ...*Prepared) int {
 	code := m.Run()
-	if p.admin == nil {
-		return code
-	}
-	if err := p.remove(context.Background()); err != nil {
-		fmt.Fprintln(os.Stderr, "testdb.Prepared:", err)
-		return max(code, 1)
+	for _, p := range append(more, p) {
+		if p.admin == nil {
+			continue
+		}
+		if err := p.remove(context.Background()); err != nil {
+			fmt.Fprintln(os.Stderr, "testdb.Prepared:", err)
+			code = max(code, 1)
+		}
 	}
 	return code
 }
