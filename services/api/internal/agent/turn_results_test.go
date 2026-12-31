@@ -134,6 +134,10 @@ func TestSQLFailureBudgetPerMessage(t *testing.T) {
 		{"duplicate", []llmwire.ToolCallDelta{q1, q1, q3}, []error{sqlField}, []string{"sql_field", "sql_repeat", "sql_limit"}, 1},
 		{"arguments", []llmwire.ToolCallDelta{missing, missing, q1}, []error{ErrSQLArguments, ErrSQLArguments}, []string{"sql_arguments", "sql_arguments", "sql_limit"}, 2},
 		{"different", []llmwire.ToolCallDelta{q1, q2, q3}, []error{sqlField, sqlSource}, []string{"sql_field", "sql_source", "sql_limit"}, 2},
+		{"corrected column", []llmwire.ToolCallDelta{
+			loopCall("e", "run_sql", `{"sql":"SELECT duration_s FROM activities"}`),
+			loopCall("f", "run_sql", `{"sql":"SELECT elapsed_time_s FROM activities"}`),
+		}, []error{sqlField, nil}, []string{"sql_field", ""}, 2},
 		{"success does not reset", []llmwire.ToolCallDelta{q1, q2, q1, q3}, []error{sqlField, nil}, []string{"sql_field", "", "sql_repeat", "sql_limit"}, 2},
 		{"transient", []llmwire.ToolCallDelta{q1, q1, q1, q1}, []error{context.DeadlineExceeded, ErrReadAuditConflict, errors.New("connection failed"), nil}, []string{"timeout", "call_conflict", "execution_failed", ""}, 4},
 	} {

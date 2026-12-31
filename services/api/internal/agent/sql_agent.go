@@ -20,9 +20,6 @@ var sqlPlaceholder = regexp.MustCompile(`\$\d+`)
 var sqlUserIDFilter = regexp.MustCompile(`(?i)\buser_id\s*=`)
 var sqlRoleKeywords = regexp.MustCompile(`(?i)\b(current_user|session_user|current_role)\b`)
 var sqlWriteKeywords = regexp.MustCompile(`(?i)^\s*(insert|update|delete|drop|alter|create)\b`)
-var sqlRoundCall = regexp.MustCompile(`(?i)ROUND\(([^()]+(?:\([^()]*\))?[^()]*),\s*(\d+)\)`)
-var sqlGeoElevation = regexp.MustCompile(`\b(agt?|gt)\.elevation\b`)
-var sqlDuration = regexp.MustCompile(`\bduration_s\b`)
 
 // TableWhitelist defines the exact 41 tables accessible to the SQL Agent.
 // Must remain 1:1 synchronized with the SELECT grants of the dedicated
@@ -125,24 +122,6 @@ func (q SQLQuery) Validate() error {
 		}
 	}
 	return nil
-}
-
-func autofixSQL(sql string) string {
-	fixed := sql
-	prev := ""
-	for fixed != prev {
-		prev = fixed
-		fixed = sqlRoundCall.ReplaceAllStringFunc(fixed, func(match string) string {
-			parts := sqlRoundCall.FindStringSubmatch(match)
-			if len(parts) != 3 || strings.Contains(strings.ToLower(parts[1]), "::numeric") {
-				return match
-			}
-			return fmt.Sprintf("ROUND((%s)::numeric, %s)", strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2]))
-		})
-	}
-	fixed = sqlDuration.ReplaceAllString(fixed, "elapsed_time_s")
-	fixed = sqlGeoElevation.ReplaceAllString(fixed, "$1.ele")
-	return fixed
 }
 
 // ExecuteSQL reports overflow of the tool's row cap, not of a LIMIT in the SQL.

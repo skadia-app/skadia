@@ -22,6 +22,7 @@ func SQLArgument(args json.RawMessage) string {
 type SQLQuery struct {
 	// Text is the supplied query after the corrections of autofixSQL.
 	Text     string
+	scan     sqlScan
 	analysis SQLAnalysis
 	err      error
 }
@@ -29,7 +30,9 @@ type SQLQuery struct {
 // NewSQLQuery gives the same result for a query and for its own Text.
 func NewSQLQuery(sql string) SQLQuery {
 	q := SQLQuery{Text: autofixSQL(sql)}
-	q.analysis, q.err = AnalyzeSQL(q.Text)
+	if q.scan, q.err = scanSQL(q.Text); q.err == nil {
+		q.analysis, q.err = q.scan.analyze()
+	}
 	return q
 }
 

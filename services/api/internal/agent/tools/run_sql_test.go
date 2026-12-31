@@ -81,14 +81,21 @@ func TestRunSQLArgumentErrors(t *testing.T) {
 	}
 }
 
+// A corrected column is a new query, so the attempt after a failure still runs.
 func TestRunSQLAuditUsesNormalizedInput(t *testing.T) {
-	args := json.RawMessage(`{"sql":"SELECT duration_s FROM activities"}`)
-	normalized := json.RawMessage(`{"sql":"SELECT elapsed_time_s FROM activities"}`)
-	want := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("SELECT elapsed_time_s FROM activities")))
-	raw, tables := runSQLAuditArgs(args)
-	if len(tables) != 1 || tables[0] != "activities" || !strings.Contains(string(raw), want) ||
-		agent.SQLInputHash(args) != want || agent.SQLInputHash(normalized) != want || !agent.SQLHasTables(args) {
-		t.Fatalf("audit and execution metadata disagree: %s, %v", raw, tables)
+	hash := func(sql string) string { return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(sql))) }
+	for supplied, run := range map[string]string{
+		"SELECT duration_s FROM activities":            "SELECT duration_s FROM activities",
+		"SELECT elapsed_time_s FROM activities":        "SELECT elapsed_time_s FROM activities",
+		"SELECT ROUND(distance_m, 1) FROM activities":  "SELECT ROUND((distance_m)::numeric, 1) FROM activities",
+		"SELECT EXTRACT(YEAR FROM x) FROM activities ": "SELECT EXTRACT(YEAR FROM x) FROM activities ",
+	} {
+		args, _ := json.Marshal(map[string]string{"sql": supplied})
+		raw, tables := runSQLAuditArgs(args)
+		if !slices.Equal(tables, []string{"activities"}) || !strings.Contains(string(raw), hash(run)) ||
+			agent.SQLInputHash(args) != hash(run) || !agent.SQLHasTables(args) {
+			t.Errorf("%s: audit and execution metadata disagree: %s, %v", supplied, raw, tables)
+		}
 	}
 	for _, missing := range []string{`{}`, `{"sql":`, `{"sql":123}`, `{"sql":"  "}`} {
 		if got := agent.SQLInputHash(json.RawMessage(missing)); got != "" {
@@ -127,6 +134,161 @@ func newRunSQLTestRuntime(t *testing.T) (*AgentToolRuntime, string) {
 		Access:   grantedAccess(),
 	}))
 	return runtime, userID
+}
+
+// auditedQuery is what a query leaves behind besides its result.
+type auditedQuery struct {
+	status string
+	tables []string
+	rows   int
+}
+
+// runQuery sends a query through the whole tool and reads its audit entry.
+func runQuery(t *testing.T, runtime *AgentToolRuntime, userID, sql string) (agent.ToolRuntimeResult, auditedQuery, error) {
+	t.Helper()
+	args, _ := json.Marshal(map[string]string{"sql": sql})
+	req := agent.ToolRuntimeRequest{UserID: userID, SessionID: uuid.NewString(), ToolCallID: "query", ToolName: "run_sql", Args: args}
+	result, runErr := runtime.Execute(t.Context(), req, nil)
+	var audit auditedQuery
+	var detail struct {
+		Tables   []string `json:"tables"`
+		RowCount int      `json:"row_count"`
+	}
+	if err := runtime.Deps.DB.Pool.QueryRow(dbaccount.As(t.Context(), userID), `
+		SELECT result_status, result_detail FROM agent_audit_log
+		WHERE user_id = $1 AND session_id = $2 AND tool_call_id = $3`, userID, req.SessionID, req.ToolCallID).Scan(&audit.status, &detail); err != nil {
+		t.Fatal(err)
+	}
+	audit.tables, audit.rows = detail.Tables, detail.RowCount
+	return result, audit, runErr
+}
+
+// seedQuerySamples gives the user two activities with details, and another
+// user one activity whose stop must never show up. It returns the activity and
+// the tag that belong together.
+func seedQuerySamples(t *testing.T, userID string) (ride, tag string) {
+	t.Helper()
+	pool := testdb.Open(t)
+	_, other := executionEnvelopeTestDB(t)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	ride, tag = uuid.NewString(), uuid.NewString()
+	hike, otherRide := uuid.NewString(), uuid.NewString()
+	exec(`INSERT INTO activities (id, user_id, sport_type, title, started_at, elapsed_time_s, moving_time_s) VALUES
+		($1, $4, 'cycling', 'Ride to the copy shop', '2025-06-15 10:00Z', 5400, 5000),
+		($2, $4, 'hiking', 'Lake Loop', '2026-06-15 10:00Z', 7200, 6000),
+		($3, $5, 'cycling', 'Other copy shop', '2025-06-15 10:00Z', 100, 100)`, ride, hike, otherRide, userID, other)
+	exec(`INSERT INTO activity_stops (activity_id, duration_s, location, started_at, ended_at)
+		SELECT id, seconds, ST_SetSRID(ST_MakePoint(8, 49), 4326), now(), now()
+		FROM (VALUES ($1::uuid, 900), ($1, 60), ($1, NULL), ($2, 700), ($3, 5000)) AS s(id, seconds)`, ride, hike, otherRide)
+	exec(`INSERT INTO activity_intervals (activity_id, segment_num, start_time, end_time, duration_s, intensity) VALUES ($1, 1, now(), now(), 90, 'active')`, ride)
+	exec(`INSERT INTO activity_photos (user_id, activity_id, original_filename, content_type, file_size_bytes, duration_s) VALUES
+		($2, $1, 'a.mp4', 'video/mp4', 1, 12.5), ($2, $1, 'b.jpg', 'image/jpeg', 1, NULL)`, ride, userID)
+	exec(`INSERT INTO activity_detected_laps (activity_id, lap_number, start_time, end_time, elapsed_time_s, avg_heart_rate) VALUES ($1, 1, now(), now(), 300, 140)`, ride)
+	exec(`INSERT INTO activity_laps (activity_id, message_index, total_elapsed_time_s) VALUES ($1, 1, 301.5)`, ride)
+	exec(`INSERT INTO activity_splits (activity_id, message_index, total_elapsed_time_s) VALUES ($1, 1, 45.5)`, ride)
+	exec(`INSERT INTO activity_geo_tags (activity_id, category, name, ele, ele_m) VALUES
+		($1, 'summit', 'Both', 1200, 1190), ($1, 'summit', 'Second', NULL, 900), ($1, 'summit', 'None', NULL, NULL)`, hike)
+	exec(`INSERT INTO tags (id, user_id, name) VALUES ($1, $2, 'aSample')`, tag, userID)
+	exec(`INSERT INTO activity_tags (activity_id, tag_id, assigned_by) VALUES ($1, $2, 'manual')`, ride, tag)
+	return ride, tag
+}
+
+func TestRunSQLQueries(t *testing.T) {
+	runtime, userID := newRunSQLTestRuntime(t)
+	seedQuerySamples(t, userID)
+	for _, tc := range []struct {
+		name, sql string
+		tables    []string
+		want      string // rows as JSON
+	}{
+		{"long stops", `SELECT count(*) AS n FROM activity_stops WHERE duration_s > 600`, []string{"activity_stops"}, `[{"n":2}]`},
+		{"unknown stop time", `SELECT duration_s FROM activity_stops ORDER BY duration_s DESC NULLS FIRST`, []string{"activity_stops"}, `[{"duration_s":null},{"duration_s":900},{"duration_s":700},{"duration_s":60}]`},
+		{"intervals", `SELECT duration_s FROM activity_intervals`, []string{"activity_intervals"}, `[{"duration_s":90}]`},
+		{"videos", `SELECT duration_s AS seconds FROM activity_photos ORDER BY 1`, []string{"activity_photos"}, `[{"seconds":12.5},{"seconds":null}]`},
+		{"rounds", `SELECT d.elapsed_time_s, d.avg_heart_rate, l.total_elapsed_time_s FROM activity_detected_laps d JOIN activity_laps l ON l.activity_id = d.activity_id`,
+			[]string{"activity_detected_laps", "activity_laps"}, `[{"avg_heart_rate":140,"elapsed_time_s":300,"total_elapsed_time_s":301.5}]`},
+		{"splits", `SELECT total_elapsed_time_s FROM activity_splits`, []string{"activity_splits"}, `[{"total_elapsed_time_s":45.5}]`},
+		{"both durations", `SELECT a.elapsed_time_s / 3600.0 = 1.5 AS hours, sum(s.duration_s) AS duration_s FROM activities a JOIN activity_stops s ON s.activity_id = a.id GROUP BY a.id ORDER BY 2 DESC`,
+			[]string{"activities", "activity_stops"}, `[{"duration_s":960,"hours":true},{"duration_s":700,"hours":false}]`},
+		{"years", `SELECT EXTRACT(YEAR FROM started_at)::int AS year, count(*) AS n FROM activities GROUP BY EXTRACT(YEAR FROM started_at) ORDER BY 1`,
+			[]string{"activities"}, `[{"n":1,"year":2025},{"n":1,"year":2026}]`},
+		{"years with alias", `WITH y AS (SELECT EXTRACT(YEAR FROM a.started_at)::int AS year FROM activities a) SELECT max(year) AS year FROM y`,
+			[]string{"activities"}, `[{"year":2026}]`},
+		{"names", `SELECT SUBSTRING(name FROM 2) AS rest, TRIM('a' FROM name) AS bare FROM tags`, []string{"tags"}, `[{"bare":"Sample","rest":"Sample"}]`},
+		{"number series", `SELECT n FROM generate_series(1, 2) AS n`, nil, `[{"n":1},{"n":2}]`},
+		{"list as source", `SELECT u FROM unnest(ARRAY[3, 4]) u`, nil, `[{"u":3},{"u":4}]`},
+		{"objects as source", `SELECT e FROM jsonb_array_elements('[{"k":1}]') AS e`, nil, `[{"e":{"k":1}}]`},
+		{"series with tables", `SELECT n, a.title FROM generate_series(1, 1) n, activities a JOIN activity_stops s ON s.activity_id = a.id AND s.duration_s > 800`,
+			[]string{"activities", "activity_stops"}, `[{"n":1,"title":"Ride to the copy shop"}]`},
+		{"elevation", `SELECT ag.elevation, ag.name FROM activity_geo_tags ag ORDER BY ag.elevation DESC NULLS LAST`, []string{"activity_geo_tags"},
+			`[{"elevation":1200,"name":"Both"},{"elevation":900,"name":"Second"},{"elevation":null,"name":"None"}]`},
+		{"window", `SELECT title, rank() OVER (ORDER BY elapsed_time_s DESC) AS place FROM activities ORDER BY 2`, []string{"activities"},
+			`[{"place":1,"title":"Lake Loop"},{"place":2,"title":"Ride to the copy shop"}]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, audit, err := runQuery(t, runtime, userID, tc.sql)
+			if err != nil || result.Outcome != agent.OutcomeSucceeded {
+				t.Fatalf("result = %+v, %v", result, err)
+			}
+			got, _ := json.Marshal(result.Result.(map[string]any)["rows"])
+			if string(got) != tc.want {
+				t.Errorf("rows = %s, want %s", got, tc.want)
+			}
+			var want []any
+			if err := json.Unmarshal([]byte(tc.want), &want); err != nil {
+				t.Fatal(err)
+			}
+			if audit.status != "executed" || !slices.Equal(audit.tables, tc.tables) || audit.rows != len(want) {
+				t.Errorf("audit = %+v, want %v with %d rows", audit, tc.tables, len(want))
+			}
+		})
+	}
+	for _, tc := range []struct{ name, sql, code string }{
+		{"no such duration", `SELECT duration_s FROM activities`, "sql_field"},
+		{"blocked source beside an argument", `SELECT EXTRACT(YEAR FROM created_at) FROM users`, "sql_source"},
+		{"blocked source beside a series", `SELECT n FROM generate_series(1, 2) n, users`, "sql_source"},
+		{"other function as source", `SELECT * FROM json_each('{}')`, "sql_source"},
+		{"account comparison", `SELECT 1 AS n FROM activities a JOIN gear g ON g.user_id = a.user_id`, "sql_operation"},
+		{"trailing semicolon", `SELECT 1 AS n;`, "sql_statement"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, audit, err := runQuery(t, runtime, userID, tc.sql)
+			code, _, counts := agent.SQLDiagnostic(err)
+			if code != tc.code || !counts || result.Result != nil || audit.status != "error" || audit.rows != 0 {
+				t.Errorf("result = %+v, %s counted=%t (%v), audit %+v; want %s", result, code, counts, err, audit, tc.code)
+			}
+		})
+	}
+}
+
+// The words around an argument must not hide a table of a closed area, and
+// the message still names the area.
+func TestRunSQLClosedAreaBesideArgumentsAndFunctions(t *testing.T) {
+	runtime, userID := newRunSQLTestRuntime(t)
+	seedQuerySamples(t, userID)
+	access := &changingAccess{settings: defaultSettings()}
+	access.revoke(agent.ScopePhotos, agent.ScopeTags)
+	runtime.Deps.Access = access.load
+	for sql, area := range map[string]agent.ReadScope{
+		`SELECT EXTRACT(YEAR FROM p.taken_at) AS y FROM activity_photos p`:                        agent.ScopePhotos,
+		`SELECT TRIM('a' FROM (SELECT name FROM tags LIMIT 1)) AS n FROM activities`:              agent.ScopeTags,
+		`SELECT n FROM generate_series(1, 2) n JOIN activity_photos p ON p.duration_s > n`:        agent.ScopePhotos,
+		`SELECT u FROM unnest(ARRAY(SELECT duration_s FROM activity_photos)) u`:                   agent.ScopePhotos,
+		`SELECT t.name FROM activity_tags x JOIN tags t ON t.id = x.tag_id WHERE t.name = 'copy'`: agent.ScopeTags,
+	} {
+		_, audit, err := runQuery(t, runtime, userID, sql)
+		if denied, ok := errors.AsType[*agent.AccessDeniedError](err); !ok || !slices.Equal(denied.Areas, []agent.ReadScope{area}) || audit.status != "error" {
+			t.Errorf("%s: %v, audit %+v; want closed area %s", sql, err, audit, area)
+		}
+	}
+	if result, _, err := runQuery(t, runtime, userID, `SELECT EXTRACT(YEAR FROM started_at)::int AS y FROM activities ORDER BY 1 LIMIT 1`); err != nil {
+		t.Errorf("open area: %+v, %v", result, err)
+	}
 }
 
 func TestRunSQLRuntimeRejectsNonJSONRowsBeforeAuditCompletion(t *testing.T) {
