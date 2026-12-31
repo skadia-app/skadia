@@ -177,6 +177,23 @@ func (db *DB) GetTrainingVolume(ctx context.Context, userID string, granularity 
 	return result, nil
 }
 
+// wholeActivityZoneSQL returns the condition on the alias of a row in
+// activity_time_in_zone under which it counts in the time of the whole activity.
+// A device stores the same time for the activity, for each lap and for each
+// segment lap, so only the rows of the activity count. A trim or split cannot
+// divide them; they keep counting in full. Some recordings have zones for their
+// laps only. The laps together stand in for the activity as long as it shows all
+// of them, which it no longer does after a trim or split. A reader sums the
+// seconds of a zone over these rows.
+func wholeActivityZoneSQL(z string) string {
+	return `(` + z + `.lap_id IS NULL AND ` + z + `.segment_lap_id IS NULL
+		OR ` + z + `.lap_id IS NOT NULL
+		AND NOT EXISTS (SELECT 1 FROM public.activity_time_in_zone w
+			WHERE w.activity_id = ` + z + `.activity_id AND w.zone_type = ` + z + `.zone_type
+			  AND w.lap_id IS NULL AND w.segment_lap_id IS NULL)
+		AND NOT ` + WindowEditedSQL(z+`.activity_id`) + `)`
+}
+
 // GetZoneDistribution returns time-in-zone totals aggregated by period and zone index.
 // zoneType: "hr"|"power"|"cadence"
 // granularity: "week"|"month"|"year"|"day"
@@ -200,10 +217,10 @@ func (db *DB) GetZoneDistribution(ctx context.Context, userID string, zoneType s
 			SUM(tz.seconds)::bigint               AS total_seconds
 		FROM units u
 		JOIN activity_time_in_zone tz ON tz.activity_id = u.id
-		WHERE tz.zone_type = $%d
+		WHERE tz.zone_type = $%d AND %s
 		GROUP BY period, tz.zone_index
 		ORDER BY period, tz.zone_index`,
-			CountedOutingsSQL(CountingTotals, filter), periodSQL, filter.nextArg())
+			CountedOutingsSQL(CountingTotals, filter), periodSQL, filter.nextArg(), wholeActivityZoneSQL("tz"))
 
 		rows, err := tx.Query(ctx, query, filter.QueryArgs(accountID, safeZoneType)...)
 		if err != nil {
