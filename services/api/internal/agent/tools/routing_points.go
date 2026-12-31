@@ -82,7 +82,7 @@ func loadPlace(deps *Deps, raw string) (routeResolverRef, error) {
 	if !ok {
 		return routeResolverRef{}, errRoutePointRef
 	}
-	place, err := loadReference[routeResolverRef](deps, database.RouteReferencePlace, placeReferenceVersion, id)
+	place, _, err := loadReference[routeResolverRef](deps, database.RouteReferencePlace, placeReferenceVersion, id)
 	switch {
 	case errors.Is(err, errNoReference), err == nil && !validLatLng(place.Lat, place.Lng):
 		return routeResolverRef{}, errRoutePointRef

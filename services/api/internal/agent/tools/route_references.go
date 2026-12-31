@@ -22,9 +22,9 @@ const (
 // cannot reach the table, so the account is bound before a tool runs.
 type routeReferences interface {
 	// issue stores the payloads of one answer together or not at all.
-	issue(kind database.RouteReferenceKind, version int, payloads [][]byte) ([]string, error)
+	issue(kind database.RouteReferenceKind, version int, payloads [][]byte) ([]database.RouteReference, error)
 	// load returns errNoReference for everything that is no valid reference.
-	load(kind database.RouteReferenceKind, version int, id string) ([]byte, error)
+	load(kind database.RouteReferenceKind, version int, id string) (database.RouteReference, error)
 }
 
 var (
@@ -45,7 +45,7 @@ const (
 	issueReferencesRest = 250 * time.Millisecond
 )
 
-func (r accountReferences) issue(kind database.RouteReferenceKind, version int, payloads [][]byte) ([]string, error) {
+func (r accountReferences) issue(kind database.RouteReferenceKind, version int, payloads [][]byte) ([]database.RouteReference, error) {
 	if r.db == nil || r.db.Pool == nil {
 		return nil, errReferencesUnavailable
 	}
@@ -58,9 +58,9 @@ func (r accountReferences) issue(kind database.RouteReferenceKind, version int, 
 	return r.db.IssueRouteReferences(ctx, r.userID, kind, version, payloads)
 }
 
-func (r accountReferences) load(kind database.RouteReferenceKind, version int, id string) ([]byte, error) {
+func (r accountReferences) load(kind database.RouteReferenceKind, version int, id string) (database.RouteReference, error) {
 	if r.db == nil || r.db.Pool == nil {
-		return nil, errReferencesUnavailable
+		return database.RouteReference{}, errReferencesUnavailable
 	}
 	return r.db.RouteReference(r.ctx, r.userID, kind, version, id)
 }
@@ -74,7 +74,7 @@ func (deps *Deps) references() routeReferences {
 
 // issueReferences stores one value per reference. A failure leaves the caller
 // without references, not without an answer.
-func issueReferences[V any](deps *Deps, kind database.RouteReferenceKind, version int, values []V) ([]string, bool) {
+func issueReferences[V any](deps *Deps, kind database.RouteReferenceKind, version int, values []V) ([]database.RouteReference, bool) {
 	payloads := make([][]byte, len(values))
 	for i, value := range values {
 		raw, err := json.Marshal(value)
@@ -83,30 +83,30 @@ func issueReferences[V any](deps *Deps, kind database.RouteReferenceKind, versio
 		}
 		payloads[i] = raw
 	}
-	ids, err := deps.references().issue(kind, version, payloads)
-	if err != nil || len(ids) != len(values) {
+	refs, err := deps.references().issue(kind, version, payloads)
+	if err != nil || len(refs) != len(values) {
 		slog.Warn("route references were not issued", "kind", kind, "count", len(values), "error", err)
 		return nil, false
 	}
-	return ids, true
+	return refs, true
 }
 
-func loadReference[V any](deps *Deps, kind database.RouteReferenceKind, version int, id string) (V, error) {
+func loadReference[V any](deps *Deps, kind database.RouteReferenceKind, version int, id string) (V, database.RouteReference, error) {
 	var value V
 	if !model.IsCanonicalUUID(id) {
-		return value, errNoReference
+		return value, database.RouteReference{}, errNoReference
 	}
-	raw, err := deps.references().load(kind, version, id)
+	ref, err := deps.references().load(kind, version, id)
 	if err != nil && !errors.Is(err, errNoReference) {
 		err = fmt.Errorf("route references: %w", err)
 	}
 	if err != nil {
-		return value, err
+		return value, ref, err
 	}
-	if json.Unmarshal(raw, &value) != nil {
-		return value, errNoReference
+	if json.Unmarshal(ref.Payload, &value) != nil {
+		return value, ref, errNoReference
 	}
-	return value, nil
+	return value, ref, nil
 }
 
 // placeCandidate is a match of a place search that has no reference yet.
@@ -127,14 +127,14 @@ func handOutPlaces(deps *Deps, result map[string]any, candidates []placeCandidat
 	if len(rows) == 0 {
 		return
 	}
-	ids, ok := issueReferences(deps, database.RouteReferencePlace, placeReferenceVersion, places)
+	refs, ok := issueReferences(deps, database.RouteReferencePlace, placeReferenceVersion, places)
 	if !ok {
 		result["refs_unavailable"] = true
 		result["next_action"] = "report_that_places_cannot_be_used_for_routes_now"
 		return
 	}
-	for i, id := range ids {
-		rows[i]["ref"] = routeRefPrefix + id
+	for i, ref := range refs {
+		rows[i]["ref"] = routeRefPrefix + ref.ID
 	}
 }
 

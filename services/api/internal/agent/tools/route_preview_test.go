@@ -108,7 +108,7 @@ func TestRoutePreviewPayloadSize(t *testing.T) {
 		deps := &Deps{services: &readServices{references: kept}}
 		result := syntheticRoutePreviewResult(tc.vertices, tc.segs, tc.tagged, tc.enriched)
 		attachRoutePreview(deps, "user", result, "hiking-mountain", "hiking-mountain", "test:1")
-		size := len(kept.payloads[string(database.RouteReferencePreview)+stringValue(result["route_preview_token"])])
+		size := len(kept.payloads[string(database.RouteReferencePreview)+stringValue(result["route_preview_token"])].Payload)
 		t.Logf("%s: %d vertices take %d KiB", tc.name, tc.vertices, size>>10)
 		if size == 0 || size > tc.maxBytes || budget/size < 100 {
 			t.Errorf("%s: %d bytes, budget holds %d", tc.name, size, budget/max(size, 1))

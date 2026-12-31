@@ -42,7 +42,7 @@ func attachRoutePreview(deps *Deps, userID string, result map[string]any, profil
 	result["route_preview_hash"] = hash
 	result["geometry_geojson"] = geometry
 	result["route_profile_version"] = profileVersion
-	ids, ok := issueReferences(deps, database.RouteReferencePreview, previewReferenceVersion, []routePreviewSnapshot{{
+	refs, ok := issueReferences(deps, database.RouteReferencePreview, previewReferenceVersion, []routePreviewSnapshot{{
 		Hash:            hash,
 		GeometryGeoJSON: geometry,
 		ProfileKey:      profileKey,
@@ -54,12 +54,12 @@ func attachRoutePreview(deps *Deps, userID string, result map[string]any, profil
 		result["route_preview_status"] = "not_saveable_now"
 		return
 	}
-	result["route_preview_token"] = ids[0]
+	result["route_preview_token"] = refs[0].ID
 }
 
 // loadRoutePreview returns the preview a save names, if both match.
 func loadRoutePreview(deps *Deps, args savePlannedRouteArgs) (*routePreviewSnapshot, error) {
-	snapshot, err := loadReference[routePreviewSnapshot](deps, database.RouteReferencePreview, previewReferenceVersion, args.PreviewToken)
+	snapshot, _, err := loadReference[routePreviewSnapshot](deps, database.RouteReferencePreview, previewReferenceVersion, args.PreviewToken)
 	if errors.Is(err, errNoReference) {
 		return nil, agent.ErrRoutePreviewGone
 	}
@@ -72,17 +72,18 @@ func loadRoutePreview(deps *Deps, args savePlannedRouteArgs) (*routePreviewSnaps
 // takeRoutePreview uses up the preview of a save in its transaction. If the
 // route is not saved, the preview stays.
 func takeRoutePreview(ctx context.Context, deps *WriteExecutionDeps, userID string, args savePlannedRouteArgs) error {
-	err := deps.DB.TakeRouteReferenceTx(ctx, deps.Tx, userID, database.RouteReferencePreview, previewReferenceVersion, args.PreviewToken, func(payload []byte) error {
-		var snapshot routePreviewSnapshot
-		if json.Unmarshal(payload, &snapshot) != nil {
-			return errNoReference
-		}
-		return snapshot.checkSaveArgs(args)
-	})
+	payload, err := deps.DB.TakeRouteReferenceTx(ctx, deps.Tx, userID, database.RouteReferencePreview, previewReferenceVersion, args.PreviewToken)
+	var snapshot routePreviewSnapshot
+	if err == nil && json.Unmarshal(payload, &snapshot) != nil {
+		err = errNoReference
+	}
 	if errors.Is(err, errNoReference) {
 		return agent.ErrRoutePreviewGone
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return snapshot.checkSaveArgs(args)
 }
 
 func (s routePreviewSnapshot) checkSaveArgs(args savePlannedRouteArgs) error {

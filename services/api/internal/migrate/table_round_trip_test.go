@@ -10,30 +10,36 @@ import (
 )
 
 func TestMigration_AgentRouteReferences_RoundTrip(t *testing.T) {
-	checkTableRoundTrip(t, "agent_route_references", "agent_route_references")
+	checkTableRoundTrip(t, []string{"agent_route_references", "route_preview_labels"}, "agent_route_references")
 }
 
 func TestMigration_GeoNotices_RoundTrip(t *testing.T) {
-	checkTableRoundTrip(t, "geo_notices", "geo_notices", "geo_notice_areas", "geo_notice_ways", "geo_notice_sources")
+	checkTableRoundTrip(t, []string{"geo_notices"}, "geo_notices", "geo_notice_areas", "geo_notice_ways", "geo_notice_sources")
 }
 
-// checkTableRoundTrip checks a migration that creates tables: going back
-// removes them with their entries in the access register, and going forward
-// again restores the same rights.
-func checkTableRoundTrip(t *testing.T, migration string, tables ...string) {
+// checkTableRoundTrip checks a migration that creates tables, followed by those
+// that change them later: going back removes the tables with their entries in
+// the access register, and going forward again restores the same rights.
+func checkTableRoundTrip(t *testing.T, migrations []string, tables ...string) {
 	t.Helper()
 	ctx := t.Context()
 	files := map[string]string{}
-	for _, way := range []string{"up", "down"} {
-		names, err := filepath.Glob("migrations/*_" + migration + "." + way + ".sql")
-		if err != nil || len(names) != 1 {
-			t.Fatalf("%s migration: %q, %v", way, names, err)
+	for _, migration := range migrations {
+		for _, way := range []string{"up", "down"} {
+			names, err := filepath.Glob("migrations/*_" + migration + "." + way + ".sql")
+			if err != nil || len(names) != 1 {
+				t.Fatalf("%s migration: %q, %v", way, names, err)
+			}
+			raw, err := os.ReadFile(names[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if way == "up" {
+				files[way] += string(raw)
+			} else {
+				files[way] = string(raw) + files[way]
+			}
 		}
-		raw, err := os.ReadFile(names[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		files[way] = string(raw)
 	}
 	shared, err := accesssql.SharedAccountRules()
 	if err != nil {

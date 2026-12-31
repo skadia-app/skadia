@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"slices"
 	"time"
 
@@ -68,13 +69,23 @@ var (
 	ErrRouteReferencesFull = errors.New("no room for route references")
 )
 
+// RouteReference is a reference that was handed out.
+type RouteReference struct {
+	ID string
+	// Label is a short name for the user, unique among the previews of the
+	// account. Places have none. It gives no access.
+	Label     string
+	ExpiresAt time.Time
+	Payload   []byte
+}
+
 // IssueRouteReferences stores the payloads of one answer together, or none of
-// them, and returns their ids in the same order. ctx belongs to the account.
-func (db *DB) IssueRouteReferences(ctx context.Context, userID string, kind RouteReferenceKind, version int, payloads [][]byte) ([]string, error) {
+// them, and returns them in the same order. ctx belongs to the account.
+func (db *DB) IssueRouteReferences(ctx context.Context, userID string, kind RouteReferenceKind, version int, payloads [][]byte) ([]RouteReference, error) {
 	return db.issueRouteReferences(ctx, userID, kind, version, payloads, routeReferenceKinds[kind].limits)
 }
 
-func (db *DB) issueRouteReferences(ctx context.Context, userID string, kind RouteReferenceKind, version int, payloads [][]byte, limits RouteReferenceLimits) ([]string, error) {
+func (db *DB) issueRouteReferences(ctx context.Context, userID string, kind RouteReferenceKind, version int, payloads [][]byte, limits RouteReferenceLimits) ([]RouteReference, error) {
 	known, ok := routeReferenceKinds[kind]
 	if !ok {
 		return nil, fmt.Errorf("unknown kind of route reference")
@@ -89,9 +100,9 @@ func (db *DB) issueRouteReferences(ctx context.Context, userID string, kind Rout
 	if !need.fits(limits.PerAccount, limits.MaxBytes) || !need.fits(limits.Total, limits.MaxBytes) {
 		return nil, ErrRouteReferencesFull
 	}
-	ids := make([]string, len(payloads))
-	for i := range ids {
-		ids[i] = uuid.NewString()
+	refs := make([]RouteReference, len(payloads))
+	for i, payload := range payloads {
+		refs[i] = RouteReference{ID: uuid.NewString(), Payload: payload}
 	}
 	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
 		if err := dbaccount.SetLocal(ctx, tx, "lock_timeout", routeReferenceLockTimeout); err != nil {
@@ -106,21 +117,81 @@ func (db *DB) issueRouteReferences(ctx context.Context, userID string, kind Rout
 		if err := db.makeRouteReferenceRoomTx(ctx, tx, userID, kind, need, limits); err != nil {
 			return err
 		}
-		// The clock is read after every wait.
-		tag, err := tx.Exec(ctx, `
-			INSERT INTO agent_route_references (id, user_id, kind, format_version, issued_at, expires_at, payload, payload_bytes)
-			SELECT new.id, $1, $2, $3, now.at, now.at + $4::bigint * interval '1 microsecond', new.payload, octet_length(new.payload)
-			FROM unnest($5::uuid[], $6::bytea[]) AS new(id, payload), (SELECT clock_timestamp() AS at) AS now`,
-			userID, kind, version, RouteReferenceTTL.Microseconds(), ids, payloads)
-		if err == nil && tag.RowsAffected() != int64(len(ids)) {
-			return errors.New("route references were not stored")
+		if kind == RouteReferencePreview {
+			if err := labelPreviewsTx(ctx, tx, userID, refs); err != nil {
+				return err
+			}
 		}
-		return err
+		return storeRouteReferencesTx(ctx, tx, userID, kind, version, refs)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return ids, nil
+	return refs, nil
+}
+
+// storeRouteReferencesTx writes the references and sets when they expire. The
+// clock is read after every wait.
+func storeRouteReferencesTx(ctx context.Context, tx pgx.Tx, userID string, kind RouteReferenceKind, version int, refs []RouteReference) error {
+	ids, payloads, labels := make([]string, len(refs)), make([][]byte, len(refs)), make([]string, len(refs))
+	for i, ref := range refs {
+		ids[i], payloads[i], labels[i] = ref.ID, ref.Payload, ref.Label
+	}
+	rows, err := tx.Query(ctx, `
+		INSERT INTO agent_route_references (id, user_id, kind, format_version, issued_at, expires_at, payload, payload_bytes, label)
+		SELECT new.id, $1, $2, $3, now.at, now.at + $4::bigint * interval '1 microsecond', new.payload, octet_length(new.payload), NULLIF(new.label, '')
+		FROM unnest($5::uuid[], $6::bytea[], $7::text[]) AS new(id, payload, label), (SELECT clock_timestamp() AS at) AS now
+		RETURNING expires_at`,
+		userID, kind, version, RouteReferenceTTL.Microseconds(), ids, payloads, labels)
+	if err != nil {
+		return err
+	}
+	// All of them expire at the same time.
+	expires, err := pgx.CollectRows(rows, pgx.RowTo[time.Time])
+	if err != nil {
+		return err
+	}
+	if len(expires) != len(refs) {
+		return errors.New("route references were not stored")
+	}
+	for i, at := range expires {
+		refs[i].ExpiresAt = at
+	}
+	return nil
+}
+
+// Letters that are not taken for a digit or for each other.
+const (
+	routeLabelLetters = "ABCDEFGHKLMNPRSTUVWXYZ"
+	routeLabelCount   = len(routeLabelLetters) * 100
+)
+
+// labelPreviewsTx picks a free label for each new preview, at random so that
+// the label of a used one does not soon return for another route. It runs
+// under the lock of the kind.
+func labelPreviewsTx(ctx context.Context, tx pgx.Tx, userID string, refs []RouteReference) error {
+	rows, err := tx.Query(ctx, `SELECT label FROM agent_route_references WHERE user_id = $1 AND label IS NOT NULL`, userID)
+	if err != nil {
+		return err
+	}
+	taken, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	if len(taken)+len(refs) > routeLabelCount {
+		return ErrRouteReferencesFull
+	}
+	for i := range refs {
+		n := rand.IntN(routeLabelCount)
+		for ; ; n = (n + 1) % routeLabelCount {
+			if label := fmt.Sprintf("%c%02d", routeLabelLetters[n/100], n%100); !slices.Contains(taken, label) {
+				refs[i].Label = label
+				taken = append(taken, label)
+				break
+			}
+		}
+	}
+	return nil
 }
 
 // keepActiveAccountTx keeps the account from being deleted until tx ends.
@@ -252,44 +323,41 @@ func SweepRouteReferences(ctx context.Context, pool *pgxpool.Pool) error {
 	return errors.Join(errs...)
 }
 
-// RouteReference returns the payload of a valid reference of the account.
-func (db *DB) RouteReference(ctx context.Context, userID string, kind RouteReferenceKind, version int, id string) ([]byte, error) {
+// RouteReference returns a valid reference of the account.
+func (db *DB) RouteReference(ctx context.Context, userID string, kind RouteReferenceKind, version int, id string) (RouteReference, error) {
 	return readRouteReference(ctx, db.Pool, userID, kind, version, id, "")
 }
 
-// TakeRouteReferenceTx hands the payload of a valid reference to use and
-// removes the reference, both in tx: if tx does not commit, it stays. The
-// first of two takers gets it.
-func (db *DB) TakeRouteReferenceTx(ctx context.Context, tx pgx.Tx, userID string, kind RouteReferenceKind, version int, id string, use func([]byte) error) error {
+// TakeRouteReferenceTx removes a valid reference and returns its payload, both
+// in tx: if tx does not commit, the reference stays. The first of two takers
+// gets it.
+func (db *DB) TakeRouteReferenceTx(ctx context.Context, tx pgx.Tx, userID string, kind RouteReferenceKind, version int, id string) ([]byte, error) {
 	if err := keepActiveAccountTx(ctx, tx, userID); err != nil {
-		return err
+		return nil, err
 	}
 	// The lock can take time. The validity is checked once it is held.
 	if _, err := readRouteReference(ctx, tx, userID, kind, version, id, " FOR UPDATE"); err != nil {
-		return err
+		return nil, err
 	}
-	payload, err := readRouteReference(ctx, tx, userID, kind, version, id, "")
+	ref, err := readRouteReference(ctx, tx, userID, kind, version, id, "")
 	if err != nil {
-		return err
-	}
-	if err := use(payload); err != nil {
-		return err
+		return nil, err
 	}
 	_, err = tx.Exec(ctx, `DELETE FROM agent_route_references WHERE id = $1 AND user_id = $2`, id, userID)
-	return err
+	return ref.Payload, err
 }
 
-func readRouteReference(ctx context.Context, q Querier, userID string, kind RouteReferenceKind, version int, id, lock string) ([]byte, error) {
+func readRouteReference(ctx context.Context, q Querier, userID string, kind RouteReferenceKind, version int, id, lock string) (RouteReference, error) {
+	ref := RouteReference{ID: id}
 	if !model.IsCanonicalUUID(id) {
-		return nil, ErrRouteReferenceGone
+		return ref, ErrRouteReferenceGone
 	}
-	var payload []byte
 	err := q.QueryRow(ctx, `
-		SELECT payload FROM agent_route_references
+		SELECT payload, expires_at, COALESCE(label, '') FROM agent_route_references
 		WHERE id = $1 AND user_id = $2 AND kind = $3 AND format_version = $4 AND expires_at > clock_timestamp()`+lock,
-		id, userID, kind, version).Scan(&payload)
+		id, userID, kind, version).Scan(&ref.Payload, &ref.ExpiresAt, &ref.Label)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrRouteReferenceGone
+		return ref, ErrRouteReferenceGone
 	}
-	return payload, err
+	return ref, err
 }
