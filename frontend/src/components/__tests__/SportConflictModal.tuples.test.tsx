@@ -120,6 +120,28 @@ describe('SportConflictModal source tuples', () => {
     expect(sportList().queryByRole('button', { name: /^Running/ })).not.toBeInTheDocument()
   })
 
+  it('names the parts that the recompute after a changed sport leaves out', async () => {
+    mocks.resolveSportConflict.mockResolvedValue({ status: 'resolved', skipped_scopes: ['summits', 'surfaces'] })
+    const { onResolved } = renderModal(
+      activityWithConflict({
+        platform_sport: 'cycling',
+        platform_sub_type: 'mountain',
+        file_sport: 'cycling',
+        file_sub_type: 'road',
+      }),
+    )
+    fireEvent.click(card('FIT file', label('cycling', 'road')))
+    fireEvent.click(applyButton())
+
+    await waitFor(() => expect(onResolved).toHaveBeenCalled())
+    expect(mocks.addToast).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: 'info',
+        message: 'Not recomputed because not available on this server: Summits & passes and Surface types.',
+      }),
+    )
+  })
+
   it('applies a selectable source with its subtype and modifiers', async () => {
     mocks.resolveSportConflict.mockResolvedValue({ status: 'resolved' })
     const { onResolved } = renderModal(

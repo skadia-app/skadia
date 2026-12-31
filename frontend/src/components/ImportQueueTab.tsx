@@ -44,6 +44,7 @@ import AuthenticatedImage from '@/components/AuthenticatedImage'
 import { ActivityPreviewSummary } from '@/components/ActivityPreviewSummary'
 import ConfirmModal from '@/components/ConfirmModal'
 import DocumentPreviewPanel from '@/components/DocumentPreviewPanel'
+import { skippedScopesToast } from '@/components/ScopeCheckboxList'
 import { SportChoiceCard } from '@/components/SportChoiceCard'
 import SportConflictModal from '@/components/SportConflictModal'
 import { Pill } from '@/components/ui/Pill'
@@ -628,9 +629,13 @@ function SportConflictQuestion({ item, activity }: { item: ImportQueueItem; acti
     // Without a side the conflict is cleared and the imported sport is kept.
     mutationFn: async (side?: SportConflictSide) => {
       const tuple = side ? tuples[side] : null
-      await resolveSportConflict(activity.id, tuple ? sportConflictSourcePayload(tuple) : undefined)
+      return resolveSportConflict(activity.id, tuple ? sportConflictSourcePayload(tuple) : undefined)
     },
-    onSuccess: onAnswered,
+    onSuccess: ({ skipped_scopes }) => {
+      const notice = skippedScopesToast(t('activityActions.recomputeAll'), skipped_scopes)
+      if (notice) addToast(notice)
+      return onAnswered()
+    },
     onError: (err, side) => {
       if (side && isInvalidSportTupleError(err)) {
         // The conflict stays pending; let the user pick a specific sport.

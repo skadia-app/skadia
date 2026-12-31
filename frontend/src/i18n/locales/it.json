@@ -5171,6 +5171,7 @@
   },
   "reprocessScopes": {
     "geoAsync": "Enrichment geografico (asincrono)",
+    "skippedUnavailable": "Non ricalcolato perché non disponibile su questo server: {{scopes}}.",
     "items": {
       "streams": {
         "label": "Streams & track",

@@ -20,6 +20,7 @@ import {
 } from '@/lib/sportConflict'
 import { importSourceLabel } from '@/lib/importSource'
 import { ActivityPreviewSummary } from '@/components/ActivityPreviewSummary'
+import { skippedScopesToast } from '@/components/ScopeCheckboxList'
 import { SportChoiceCard } from '@/components/SportChoiceCard'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { Pill } from '@/components/ui/Pill'
@@ -225,13 +226,18 @@ export default function SportConflictModal({
     if (!selection) return
     setLoading(true)
     try {
-      await resolveSportConflict(activity.id, selection.tuple ? sportConflictSourcePayload(selection.tuple) : undefined)
+      const { skipped_scopes } = await resolveSportConflict(
+        activity.id,
+        selection.tuple ? sportConflictSourcePayload(selection.tuple) : undefined,
+      )
       addToast({
         type: 'success',
         title: selection.tuple
           ? t('activityOperations.sportConflict.toasts.updated')
           : t('activityOperations.sportConflict.toasts.resolved'),
       })
+      const notice = skippedScopesToast(t('activityActions.recomputeAll'), skipped_scopes)
+      if (notice) addToast(notice)
       onResolved()
       onClose()
     } catch (err) {

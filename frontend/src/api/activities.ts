@@ -164,16 +164,25 @@ export async function removeActivityGearAssignment(activityId: string, assignmen
   return apiClient<void>(`/activities/${activityId}/gear-assignments/${assignmentId}`, { method: 'DELETE' })
 }
 
+/** What a request that recomputes everything left out. */
+export interface SkippedScopes {
+  /** Scope keys that are not available on this server; missing when nothing was left out. */
+  skipped_scopes?: string[]
+}
+
+export type ReprocessStart = { job_id: string } & SkippedScopes
+
+/** Recomputes the parts in `scope`; without it, everything the server can serve. */
 export async function reprocessActivity(
   id: string,
   scope?: string[],
   smoothWindow?: number,
-): Promise<Activity | { job_id: string }> {
+): Promise<Activity | ReprocessStart> {
   const parts: string[] = []
   if (scope?.length) parts.push(...scope.map(s => `scope=${s}`))
   if (smoothWindow != null) parts.push(`smooth_window=${smoothWindow}`)
   const qs = parts.length ? '?' + parts.join('&') : ''
-  return apiClient<Activity | { job_id: string }>(`/activities/${id}/recompute${qs}`, { method: 'POST' })
+  return apiClient<Activity | ReprocessStart>(`/activities/${id}/recompute${qs}`, { method: 'POST' })
 }
 
 /** Rectangle `[minLon, minLat, maxLon, maxLat]` in degrees (WGS 84); min below max, no antimeridian crossing. */
@@ -213,7 +222,7 @@ export async function startRecomputeAll(filter?: ReprocessFilter): Promise<Recom
 }
 
 /** Progress of the user's latest recompute (or of the run of `schedule_id`). */
-export interface RecomputeRunStatus {
+export interface RecomputeRunStatus extends SkippedScopes {
   /** `skipped`: the run found nothing to do; its reason is the `message_code` (e.g. `no_matching_scope`). */
   status: 'running' | 'completed' | 'failed' | 'skipped'
   job_id: string

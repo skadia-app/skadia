@@ -5,7 +5,6 @@ import { reprocessActivity, startRecomputeAll, type RecomputeStartResult } from 
 import { ModalShell } from '@/components/ui/ModalShell'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import {
-  ALL_REPROCESS_SCOPE_KEYS,
   availableReprocessScopeKeys,
   DEFAULT_SCOPES,
   toBackendScope,
@@ -13,7 +12,8 @@ import {
   type AnyReprocessKey,
 } from '@/lib/reprocessScopes'
 import { getRecomputeStartErrorText } from '@/lib/taskLabels'
-import { ScopeCheckboxList } from '@/components/ScopeCheckboxList'
+import { ScopeCheckboxList, skippedScopesToast } from '@/components/ScopeCheckboxList'
+import { useOptionalToast } from '@/lib/toast'
 
 interface Props {
   /** IDs to recompute. Pass a single-element array for detail page use. */
@@ -32,18 +32,16 @@ export default function RecomputeModal({ activityIds, onClose, onSuccess }: Prop
   const [state, setState] = useState<'idle' | 'loading' | 'success' | 'busy' | 'error'>('idle')
   const [errorText, setErrorText] = useState<string | null>(null)
   const queryClient = useQueryClient()
+  const toast = useOptionalToast()
   const { data: capabilities } = useCapabilities()
 
-  // What the server can recompute here. Without capabilities the server
-  // decides and answers with the reason it refuses.
+  // What the server can recompute here. Without capabilities it answers with
+  // the reason it refuses.
   const availableKeys = capabilities ? availableReprocessScopeKeys(capabilities) : undefined
 
   function requestedScope(): string[] | undefined {
-    if (mode === 'scoped') return toBackendScope(selected, availableKeys)
-    // "Everything" is the server's full recompute while every scope is
-    // available; otherwise it covers the scopes that are.
-    if (!availableKeys || availableKeys.length === ALL_REPROCESS_SCOPE_KEYS.length) return undefined
-    return [...availableKeys]
+    // Without a scope the server decides what "everything" is.
+    return mode === 'scoped' ? toBackendScope(selected, availableKeys) : undefined
   }
 
   const mutation = useMutation({
@@ -56,7 +54,11 @@ export default function RecomputeModal({ activityIds, onClose, onSuccess }: Prop
     mutationFn: async (): Promise<RecomputeStartResult | { status: 'started' }> => {
       const scope = requestedScope()
       if (activityIds.length === 1) {
-        await reprocessActivity(activityIds[0], scope)
+        const started = await reprocessActivity(activityIds[0], scope)
+        if ('job_id' in started) {
+          const notice = skippedScopesToast(t('activityActions.recomputeAll'), started.skipped_scopes)
+          if (notice) toast?.addToast(notice)
+        }
         return { status: 'started' }
       }
       return startRecomputeAll({ ids: activityIds, scope })

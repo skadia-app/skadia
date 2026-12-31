@@ -30,9 +30,9 @@ import { invalidateAfterCountingChange } from '@/lib/countingInvalidation'
 import { isStaleRevert } from '@/lib/recordingGroupError'
 import { invalidateAfterFusion } from '@/lib/fusionCacheInvalidation'
 import { invalidateAfterSportAnswer } from '@/lib/sportConflictInvalidation'
-import { availableReprocessScopeKeys } from '@/lib/reprocessScopes'
 import ActivityQuickEditModal from '@/components/activity/ActivityQuickEditModal'
 import ReprocessScopeModal from '@/components/activity/ReprocessScopeModal'
+import { skippedScopesToast } from '@/components/ScopeCheckboxList'
 import SportConflictModal from '@/components/SportConflictModal'
 
 interface ActivityActionBarProps {
@@ -65,7 +65,6 @@ export default function ActivityActionBar({ activity, onOpenValueSources }: Acti
   const [routeLoading, setRouteLoading] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
   const { isJobActiveForEntity } = useActiveJobs()
-  const availableScopeKeys = availableReprocessScopeKeys(capabilities)
   const sourceIds = activity.fusion_memberships
     ? Array.from(new Set(activity.fusion_memberships.map(m => m.source_id))).filter(
         id => id !== activity.id && id !== 'fuse',
@@ -128,10 +127,15 @@ export default function ActivityActionBar({ activity, onOpenValueSources }: Acti
   }, [activity.id, hasActiveRecomputeJob, queryClient])
 
   const reprocessMutation = useMutation({
-    mutationFn: (scope?: string[]) => reprocessActivity(activity.id, scope),
+    // Without a scope the server decides what "everything" is.
+    mutationFn: () => reprocessActivity(activity.id),
     onMutate: () => setReprocessState('loading'),
     onSuccess: result => {
-      if (result && 'job_id' in result) return
+      if (result && 'job_id' in result) {
+        const notice = skippedScopesToast(t('activityActions.recomputeAll'), result.skipped_scopes)
+        if (notice) addToast(notice)
+        return
+      }
       queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
       queryClient.invalidateQueries({ queryKey: ['activity-streams', activity.id] })
       queryClient.invalidateQueries({ queryKey: ['activity-track', activity.id] })
@@ -457,7 +461,7 @@ export default function ActivityActionBar({ activity, onOpenValueSources }: Acti
             <button
               onClick={() => {
                 setMenuOpen(false)
-                reprocessMutation.mutate(activity.sport_type === 'multisport' ? undefined : availableScopeKeys)
+                reprocessMutation.mutate()
               }}
               disabled={isReprocessing}
               className="block w-full rounded px-2 py-1.5 text-left text-sm hover:bg-neutral-100 disabled:opacity-50 dark:hover:bg-neutral-800"

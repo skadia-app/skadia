@@ -4,6 +4,8 @@ import { i18n } from '@/i18n/i18n'
 import type { Capabilities } from '@/api/routes'
 import { REPROCESS_SCOPE_KEYS, GEO_SCOPE_KEYS, scopeAvailable, type AnyReprocessKey } from '@/lib/reprocessScopes'
 import { ANALYSIS_MODULES, scopeRequiresML, type EnrichmentModuleName } from '@/lib/enrichmentModuleCatalog'
+import { formatList } from '@/lib/format'
+import type { Toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 
 interface CheckboxItemProps {
@@ -123,6 +125,23 @@ export function analysisModuleLabelKeyForScope(key: string): string {
 export function reprocessScopeLabelKey(key: string): string {
   const scopeKey = `reprocessScopes.items.${key}.label`
   return i18n.exists(scopeKey) ? scopeKey : analysisModuleLabelKeyForScope(key)
+}
+
+/** How long a notice with skippedScopesText stays: long enough to read the list. */
+export const SKIPPED_SCOPES_NOTICE_MS = 15000
+
+/** Names the parts a recompute of everything left out because they are not available on this server; null without any. */
+export function skippedScopesText(scopes: readonly string[] | undefined): string | null {
+  if (!scopes?.length) return null
+  return i18n.t('reprocessScopes.skippedUnavailable', {
+    scopes: formatList(scopes.map(key => i18n.t(reprocessScopeLabelKey(key)))),
+  })
+}
+
+/** The notice about left-out parts as a toast; null when nothing was left out. */
+export function skippedScopesToast(title: string, scopes: readonly string[] | undefined): Omit<Toast, 'id'> | null {
+  const message = skippedScopesText(scopes)
+  return message ? { type: 'info', title, message, duration: SKIPPED_SCOPES_NOTICE_MS } : null
 }
 
 export function analysisModuleDescriptionKeyForScope(key: string): string {

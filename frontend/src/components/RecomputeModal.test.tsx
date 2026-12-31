@@ -6,7 +6,6 @@ import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
 import type { Capabilities } from '@/api/routes'
-import { ALL_REPROCESS_SCOPE_KEYS } from '@/lib/reprocessScopes'
 import RecomputeModal from './RecomputeModal'
 
 const FULL_CAPABILITIES = {
@@ -27,6 +26,7 @@ const CORE_CAPABILITIES = {
 const mocks = vi.hoisted(() => ({
   startRecomputeAll: vi.fn(),
   reprocessActivity: vi.fn(),
+  addToast: vi.fn(),
   capabilities: undefined as Capabilities | undefined,
 }))
 
@@ -34,6 +34,8 @@ vi.mock('@/api/activities', () => ({
   startRecomputeAll: mocks.startRecomputeAll,
   reprocessActivity: mocks.reprocessActivity,
 }))
+
+vi.mock('@/lib/toast', () => ({ useOptionalToast: () => ({ addToast: mocks.addToast }) }))
 
 vi.mock('@/hooks/useCapabilities', () => ({
   useCapabilities: () => ({ data: mocks.capabilities }),
@@ -55,6 +57,7 @@ describe('RecomputeModal', () => {
   beforeEach(() => {
     mocks.startRecomputeAll.mockReset()
     mocks.reprocessActivity.mockReset()
+    mocks.addToast.mockReset()
     mocks.capabilities = FULL_CAPABILITIES
   })
 
@@ -104,19 +107,30 @@ describe('RecomputeModal', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['activity', 'a1'] })
   })
 
-  it('sends only the scopes the server offers when everything is chosen on a core server', async () => {
+  it('leaves it to the server what everything is, also on a core server', async () => {
     mocks.capabilities = CORE_CAPABILITIES
     mocks.startRecomputeAll.mockResolvedValue({ status: 'requested', schedule_id: 'sched-1' })
     renderModal()
 
     await userEvent.click(screen.getByRole('button', { name: 'Berechnen' }))
 
-    await waitFor(() => expect(mocks.startRecomputeAll).toHaveBeenCalled())
-    const { scope } = mocks.startRecomputeAll.mock.calls[0][0] as { scope: string[] }
-    expect(scope.length).toBeGreaterThan(0)
-    expect(scope.length).toBeLessThan(ALL_REPROCESS_SCOPE_KEYS.length)
-    expect(scope).not.toContain('summits')
-    expect(scope).not.toContain('surfaces')
+    await waitFor(() => expect(mocks.startRecomputeAll).toHaveBeenCalledWith({ ids: ['a1', 'a2'], scope: undefined }))
+  })
+
+  it('names the parts that recomputing one activity leaves out', async () => {
+    mocks.reprocessActivity.mockResolvedValue({ job_id: 'job-1', skipped_scopes: ['summits', 'surfaces'] })
+    renderModal(['a1'])
+
+    await userEvent.click(screen.getByRole('button', { name: 'Berechnen' }))
+
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith({
+        type: 'info',
+        title: 'Alles neu berechnen',
+        message: 'Nicht neu berechnet, weil auf diesem Server nicht verfügbar: Gipfel & Pässe und Untergrundtypen.',
+        duration: 15000,
+      }),
+    )
   })
 
   it('offers only the available scopes to choose from', async () => {

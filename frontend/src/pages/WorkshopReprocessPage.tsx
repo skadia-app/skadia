@@ -35,7 +35,7 @@ import {
   WORKSHOP_SCOPE_KEYS,
   type AnyReprocessKey,
 } from '@/lib/reprocessScopes'
-import { reprocessScopeLabelKey, ScopeCheckboxList } from '@/components/ScopeCheckboxList'
+import { reprocessScopeLabelKey, ScopeCheckboxList, skippedScopesText } from '@/components/ScopeCheckboxList'
 import { ValueCheckRunDialog } from '@/components/workshop/ValueCheckRunDialog'
 import { linkButtonXs } from '@/components/activity/valueCheckStyles'
 import { useCapabilities } from '@/hooks/useCapabilities'
@@ -959,6 +959,7 @@ function RecomputeStatusNote({
 
   let state: string
   let partial: string | null = null
+  let leftOut: string | null = null
   let detail: string | null = null
   let tone: 'neutral' | 'failed' = 'neutral'
   if (status.status === 'waiting') {
@@ -985,6 +986,7 @@ function RecomputeStatusNote({
       detail = message
       tone = 'failed'
     }
+    leftOut = skippedScopesText(status.skipped_scopes)
     if (status.partial) {
       partial = t('workshopOperations.reprocess.status.partial', { count: status.partial })
       const stages = Object.keys(status.skipped_stages ?? {})
@@ -1016,6 +1018,7 @@ function RecomputeStatusNote({
         </p>
         {detail && <p className={failed ? undefined : 'text-neutral-500 dark:text-neutral-400'}>{detail}</p>}
         {partial && <p>{partial}</p>}
+        {leftOut && <p>{leftOut}</p>}
         {onWithdraw && (
           <button
             type="button"

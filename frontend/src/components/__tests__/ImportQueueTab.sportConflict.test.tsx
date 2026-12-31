@@ -122,6 +122,24 @@ describe('ImportQueueTab sport conflict tuples', () => {
     mocks.addToast.mockReset()
   })
 
+  it('names the parts that the recompute after the answer leaves out', async () => {
+    mocks.resolveSportConflict.mockResolvedValue({ status: 'resolved', skipped_scopes: ['summits', 'surfaces'] })
+    const platform = { sportType: 'cycling', subType: 'mountain' }
+    const file = { sportType: 'cycling', subType: 'road' }
+    await renderQueue(conflictItem(platform, file))
+
+    fireEvent.click(screen.getByRole('button', { name: `FIT file ${label(file)}` }))
+
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'info',
+          message: 'Not recomputed because not available on this server: Summits & passes and Surface types.',
+        }),
+      ),
+    )
+  })
+
   it('offers both sides when only the subtype differs and submits the chosen subtype', async () => {
     const platform = { sportType: 'cycling', subType: 'mountain' }
     const file = { sportType: 'cycling', subType: 'road' }
