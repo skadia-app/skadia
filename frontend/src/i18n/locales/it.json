@@ -7581,6 +7581,7 @@
         "automatic": "Trasferito automaticamente. I tuoi totali precedenti sono confrontati con quelli della cronologia del Workshop.",
         "explanations": {
           "rotation_double_count_removed": "Rotazione: utilizzo contato due volte rimosso ({{delta}}, {{entries}})",
+          "multisport_double_count_removed": "Multisport: utilizzo contato due volte rimosso ({{delta}}, {{entries}})",
           "recorded_usage_added": "Attività registrate riprese ({{delta}}, {{entries}})",
           "invalid_total_removed": "Totali non validi sostituiti dalle attività registrate ({{delta}}, {{entries}})",
           "time_recounted": "Ore di funzionamento ricalcolate senza le pause ({{delta}}, {{entries}})"

@@ -48,6 +48,11 @@ type LegacyEvidence struct {
 	// gear, whose currency also covered the parts and services listed there,
 	// and on its documents.
 	Currencies []string `json:"currencies,omitempty"`
+	// OpenLegs lists the multisport activities with a leg that has no gear
+	// although another leg of the same sport has. Whether the whole stood for
+	// that leg is unknown. Only the takeover itself needs it, so the stored
+	// evidence does not name these activities.
+	OpenLegs []string `json:"-"`
 }
 
 type LegacyItem struct {
@@ -367,10 +372,85 @@ func ReconcileLegacy(at time.Time, e LegacyEvidence, rows []Assignment) (LegacyR
 	if err != nil {
 		return LegacyReport{}, err
 	}
-	if err = r.reconcileBalances(NewUsageIndex(uses, time.UTC), len(rows)); err != nil {
+	history := legacyUsage{index: NewUsageIndex(uses, time.UTC)}
+	if apart := separateActivities(rows, e.OpenLegs); apart != nil {
+		uses, err := ResolveUsage(apart, timeline.Effective)
+		if err != nil {
+			return LegacyReport{}, err
+		}
+		history.apart = new(NewUsageIndex(uses, time.UTC))
+	}
+	if err = r.reconcileBalances(history, len(rows)); err != nil {
 		return LegacyReport{}, err
 	}
 	return r, nil
+}
+
+// legacyUsage holds the dated history as it counts now and, if the account has
+// multisport activities, as the stored totals counted it before.
+type legacyUsage struct {
+	index UsageIndex
+	// apart counts a multisport activity and each of its legs on its own.
+	apart *UsageIndex
+}
+
+// separateActivities returns the assignments without the link between a leg and
+// its multisport activity, or nil if there is no such link. The legs of open
+// activities stay linked, so that no total which needs them is explained.
+func separateActivities(rows []Assignment, open []string) []Assignment {
+	var openParents map[string]bool
+	if len(open) > 0 {
+		openParents = make(map[string]bool, len(open))
+		for _, parent := range open {
+			openParents[parent] = true
+		}
+	}
+	var apart []Assignment
+	for i, row := range rows {
+		if row.ParentID == "" || openParents[row.ParentID] {
+			continue
+		}
+		if apart == nil {
+			apart = slices.Clone(rows)
+		}
+		apart[i].ParentID = ""
+	}
+	return apart
+}
+
+// legacyItemCounters reuses the item's dated totals and loads the older totals
+// only when a stored reading might have counted the same activity twice.
+type legacyItemCounters struct {
+	counted, apart map[Metric]Counter
+}
+
+// doubleCount returns the part of an item's stored total that counted a use
+// twice, and its source for the reading. The stored total must equal what the
+// earlier rules make of the same activities.
+func (r *LegacyReport) doubleCount(history legacyUsage, item LegacyItem, metric Metric, stored float64, counters *legacyItemCounters) (float64, string, error) {
+	c := counters.counted[metric]
+	if history.apart != nil && c.Complete && stored > c.Value && !sameLegacyTotal(stored, c.Value) {
+		if counters.apart == nil {
+			apart, err := history.apart.Counters(CounterQuery{Target: item.Target, Mode: Lifetime, End: r.At})
+			if err != nil {
+				return 0, "", err
+			}
+			counters.apart = apart
+		}
+		twice := func(m Metric) bool {
+			v := item.Values[m]
+			return v != nil && counters.apart[m].Complete && sameLegacyTotal(counters.apart[m].Value, *v) && !sameLegacyTotal(counters.counted[m].Value, *v)
+		}
+		// A small number such as the uses can agree by chance.
+		if twice(metric) && (twice(DistanceM) || twice(MovingTimeS)) {
+			return stored - c.Value, "multisport", nil
+		}
+	}
+	double, err := r.rotationDoubleCount(history.index, item.Target, metric, stored, c)
+	if err == nil && double == 0 && history.apart != nil {
+		double, err = r.rotationDoubleCount(*history.apart, item.Target, metric, stored, c)
+	}
+	return double, "rotation", err
 }
 
 // rotationDoubleCount returns the part of a rotation member's stored total
@@ -394,15 +474,15 @@ func (r *LegacyReport) rotationDoubleCount(index UsageIndex, target Target, metr
 
 // sameLegacyUses reports whether the item's stored totals cover exactly the
 // uses of the dated history.
-func (r *LegacyReport) sameLegacyUses(index UsageIndex, item LegacyItem, uses Counter) (bool, error) {
+func (r *LegacyReport) sameLegacyUses(history legacyUsage, item LegacyItem, counters *legacyItemCounters) (bool, error) {
 	stored := item.Values[Uses]
 	if stored == nil || !validBalance(Uses, *stored) {
 		return false, nil
 	}
-	if sameLegacyTotal(*stored, uses.Value) {
+	if sameLegacyTotal(*stored, counters.counted[Uses].Value) {
 		return true, nil
 	}
-	double, err := r.rotationDoubleCount(index, item.Target, Uses, *stored, uses)
+	double, _, err := r.doubleCount(history, item, Uses, *stored, counters)
 	return double > 0, err
 }
 
@@ -517,7 +597,7 @@ func (r *LegacyReport) resolveCosts(items map[Target]LegacyItem) {
 	}
 }
 
-func (r *LegacyReport) reconcileBalances(index UsageIndex, assignments int) error {
+func (r *LegacyReport) reconcileBalances(history legacyUsage, assignments int) error {
 	e := r.Evidence
 	counts := LegacyTotals{Assignments: len(e.Locations), ActivityAssignments: assignments, Swaps: len(e.Swaps), Rotations: len(e.Rotations), Members: len(e.Members), Costs: len(e.Costs)}
 	before, err := legacyAmounts(counts, e.Costs)
@@ -551,8 +631,9 @@ func (r *LegacyReport) reconcileBalances(index UsageIndex, assignments int) erro
 	r.Before.GearUsage, r.After.GearUsage = map[Metric]float64{}, map[Metric]float64{}
 	// Legacy totals of a rotation member counted every activity on its gear
 	// since mounting, including those of the other members. Where the swaps
-	// date every window, that double count is explained, and so is time
-	// counted by an earlier rule.
+	// date every window, that double count is explained, and so are a
+	// multisport activity counted next to its legs and time counted by an
+	// earlier rule.
 	explained := map[string]map[Metric]float64{GearTarget: {}, PartTarget: {}}
 	// Before keeps every stored total, as the source sums do. Only the valid
 	// ones must reappear after the takeover; an invalid one stays unknown.
@@ -568,11 +649,12 @@ func (r *LegacyReport) reconcileBalances(index UsageIndex, assignments int) erro
 			r.Before.Parts++
 			r.After.Parts++
 		}
-		counters, err := index.Counters(CounterQuery{Target: item.Target, Mode: Lifetime, End: r.At})
+		counters, err := history.index.Counters(CounterQuery{Target: item.Target, Mode: Lifetime, End: r.At})
 		if err != nil {
 			return err
 		}
-		sameUses, err := r.sameLegacyUses(index, item, counters[Uses])
+		itemCounters := legacyItemCounters{counted: counters}
+		sameUses, err := r.sameLegacyUses(history, item, &itemCounters)
 		if err != nil {
 			return err
 		}
@@ -597,13 +679,13 @@ func (r *LegacyReport) reconcileBalances(index UsageIndex, assignments int) erro
 			} else if stored != nil {
 				known[metric] += *stored
 				reading.Result = stored
-				double, err := r.rotationDoubleCount(index, item.Target, metric, *stored, c)
+				double, source, err := r.doubleCount(history, item, metric, *stored, &itemCounters)
 				if err != nil {
 					return err
 				}
 				if double > 0 {
 					credit[metric] += double
-					reading.Result, reading.Source = new(c.Value), "rotation"
+					reading.Result, reading.Source = new(c.Value), source
 				} else if metric == ElapsedTimeS && sameUses && !sameLegacyTotal(*stored, c.Value) {
 					// The same rides, but their time was summed when it still
 					// included pauses. That is no usage without a ride.

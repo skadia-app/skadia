@@ -7581,6 +7581,7 @@
         "automatic": "Automatisch übernommen. Verglichen werden deine bisherigen Summen mit denen der Werkstatthistorie.",
         "explanations": {
           "rotation_double_count_removed": "Rotation: doppelt gezählte Nutzung entfernt ({{delta}}, {{entries}})",
+          "multisport_double_count_removed": "Multisport: doppelt gezählte Nutzung entfernt ({{delta}}, {{entries}})",
           "recorded_usage_added": "Erfasste Aktivitäten übernommen ({{delta}}, {{entries}})",
           "invalid_total_removed": "Ungültige Gesamtwerte durch erfasste Aktivitäten ersetzt ({{delta}}, {{entries}})",
           "time_recounted": "Betriebsstunden ohne Pausen neu berechnet ({{delta}}, {{entries}})"

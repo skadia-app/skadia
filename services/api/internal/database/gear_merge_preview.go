@@ -143,13 +143,18 @@ func storedCounter[T int64 | float64](v *T) workshop.Counter {
 	return c
 }
 
-// gearUsage counts the recorded activities of one item. An activity with
-// several roles of the item counts once.
+// gearUsage counts the recorded activities of one item.
 func gearUsage(ctx context.Context, q Querier, userID, gearID string) (MergeUsage, error) {
 	rows, err := loadWorkshopAssignments(ctx, q, userID, []string{gearID})
 	if err != nil {
 		return MergeUsage{}, err
 	}
+	return assignedUsage(rows, gearID)
+}
+
+// assignedUsage is gearUsage for the loaded assignments of the item. An
+// activity with several roles of the item counts once.
+func assignedUsage(rows []workshop.Assignment, gearID string) (MergeUsage, error) {
 	uses, err := workshop.ResolveUsage(rows, nil)
 	if err != nil {
 		return MergeUsage{}, fmt.Errorf("resolve gear usage: %w", err)

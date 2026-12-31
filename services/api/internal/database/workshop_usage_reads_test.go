@@ -27,12 +27,13 @@ func TestWorkshopGearSummaryCountsSessionsAndRolesOnce(t *testing.T) {
 	// A further role on the first ride adds nothing.
 	f.exec(t, `INSERT INTO activity_gear_assignments(user_id,activity_id,gear_id,role_key,source) VALUES($1,$2,$3,'secondary','user')`, f.owner, f.activity, shoes)
 
+	whole := GearSummary{TotalDistanceM: 60000, TotalMovingTimeS: 5460, TotalTimeS: 6090, TotalElevationGainM: 325, TotalElevationLossM: 170, ActivityCount: 2, GearCount: 2}
 	recorded, err := db.GetGearSummary(t.Context(), f.owner, GearSummaryFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if recorded.ActivityCount != 5 || recorded.TotalDistanceM != 110000 {
-		t.Fatalf("account without a journal: %+v", recorded)
+	if *recorded != whole {
+		t.Errorf("account without a journal: got %+v, want %+v", *recorded, whole)
 	}
 
 	if r := f.run(t, WorkshopTakeoverOptions{}); r.Outcome != WorkshopTakeoverActivated {
@@ -44,7 +45,7 @@ func TestWorkshopGearSummaryCountsSessionsAndRolesOnce(t *testing.T) {
 		filter GearSummaryFilter
 		want   GearSummary
 	}{
-		{"all", GearSummaryFilter{}, GearSummary{TotalDistanceM: 60000, TotalMovingTimeS: 5460, TotalTimeS: 6090, TotalElevationGainM: 325, TotalElevationLossM: 170, ActivityCount: 2, GearCount: 2}},
+		{"all", GearSummaryFilter{}, whole},
 		{"type", GearSummaryFilter{TypeKey: &bike}, GearSummary{TotalDistanceM: 50000, TotalMovingTimeS: 3660, TotalTimeS: 4090, TotalElevationGainM: 225, TotalElevationLossM: 120, ActivityCount: 2, GearCount: 1}},
 		{"later", GearSummaryFilter{Since: &today}, GearSummary{}},
 	} {

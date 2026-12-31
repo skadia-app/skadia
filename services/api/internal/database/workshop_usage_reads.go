@@ -15,10 +15,17 @@ import (
 // on the same activity would count its distance twice.
 const gearSummaryRole = "primary"
 
-// gearSummary adds up the usage behind the workshop totals. Legs count once
-// per session: the readings and the use counter already follow that rule, and
-// a session on several gear items is still one activity.
-func (s *workshopSnapshot) gearSummary(f GearSummaryFilter, now time.Time) (*GearSummary, error) {
+// gearSummaryCount adds up the usage of equipment. Legs count once per session:
+// the readings and the use counter already follow that rule, and a session on
+// several gear items is still one activity.
+type gearSummaryCount struct {
+	index        workshop.UsageIndex
+	since, until time.Time
+	out          GearSummary
+	sessions     map[string]bool
+}
+
+func newGearSummaryCount(index workshop.UsageIndex, f GearSummaryFilter) (*gearSummaryCount, error) {
 	since, err := summaryDay(f.Since)
 	if err != nil {
 		return nil, err
@@ -27,44 +34,67 @@ func (s *workshopSnapshot) gearSummary(f GearSummaryFilter, now time.Time) (*Gea
 	if err != nil {
 		return nil, err
 	}
-	usage, err := s.usageOf(s.projection, slices.DeleteFunc(slices.Clone(s.assignments), func(a workshop.Assignment) bool {
+	return &gearSummaryCount{index: index, since: since, until: until, sessions: map[string]bool{}}, nil
+}
+
+func (c *gearSummaryCount) add(target workshop.Target, openings map[workshop.Metric]workshop.Opening) error {
+	q := workshop.CounterQuery{Target: target, Mode: workshop.Period, Start: c.since, End: c.until, Openings: openings}
+	counters, err := c.index.Counters(q)
+	if err != nil {
+		return err
+	}
+	totals := counterTotals(counters)
+	c.out.TotalDistanceM += totals.Distance
+	c.out.TotalElevationGainM += totals.Gain
+	c.out.TotalElevationLossM += totals.Loss
+	c.out.TotalMovingTimeS += totals.Moving
+	c.out.TotalTimeS += totals.Elapsed
+	used := false
+	for u := range c.index.Uses(q) {
+		used = true
+		if u.FirstActivityID == u.ActivityID {
+			c.sessions[u.SessionID] = true
+		}
+	}
+	if used {
+		c.out.GearCount++
+	}
+	return nil
+}
+
+func (c *gearSummaryCount) result() *GearSummary {
+	c.out.ActivityCount = int64(len(c.sessions))
+	return &c.out
+}
+
+// summaryAssignments selects the assignments the equipment overview adds up.
+func summaryAssignments(rows []workshop.Assignment) []workshop.Assignment {
+	return slices.DeleteFunc(slices.Clone(rows), func(a workshop.Assignment) bool {
 		return a.RoleKey != gearSummaryRole
-	}))
+	})
+}
+
+// gearSummary adds up the usage behind the workshop totals.
+func (s *workshopSnapshot) gearSummary(f GearSummaryFilter, now time.Time) (*GearSummary, error) {
+	usage, err := s.usageOf(s.projection, summaryAssignments(s.assignments))
 	if err != nil {
 		return nil, err
 	}
-	var out GearSummary
-	sessions := map[string]bool{}
+	summary, err := newGearSummaryCount(usage.index, f)
+	if err != nil {
+		return nil, err
+	}
 	for _, item := range s.items {
 		if item.Target.Kind != workshop.GearTarget ||
 			f.Scope != nil && item.Scope != *f.Scope || f.TypeKey != nil && item.TypeKey != *f.TypeKey ||
 			!f.IncludeRetired && s.projection.Lifecycle.At(item.Target, now).State == workshop.StatusRetired {
 			continue
 		}
-		q := workshop.CounterQuery{Target: item.Target, Mode: workshop.Period, Start: since, End: until, Openings: s.projection.Openings[item.Target]}
-		counters, err := usage.index.Counters(q)
-		if err != nil {
+		if err := summary.add(item.Target, s.projection.Openings[item.Target]); err != nil {
 			return nil, err
 		}
-		totals := counterTotals(counters)
-		out.TotalDistanceM += totals.Distance
-		out.TotalElevationGainM += totals.Gain
-		out.TotalElevationLossM += totals.Loss
-		out.TotalMovingTimeS += totals.Moving
-		out.TotalTimeS += totals.Elapsed
-		used := false
-		for u := range usage.index.Uses(q) {
-			used = true
-			if u.FirstActivityID == u.ActivityID {
-				sessions[u.SessionID] = true
-			}
-		}
-		if used {
-			out.GearCount++
-		}
 	}
-	out.ActivityCount = int64(len(sessions))
-	return &out, nil
+	return summary.result(), nil
 }
 
 // summaryDay is the start of a calendar day in UTC, as in the overview of an
