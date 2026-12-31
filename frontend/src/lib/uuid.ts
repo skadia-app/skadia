@@ -21,6 +21,7 @@ export function canonicalUuid(value: string): string {
  * too. Use this instead of calling `randomUUID` directly.
  */
 export function newUuid(): string {
+  // biome-ignore lint/plugin: the one place that may call it, after checking that it exists.
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
   const bytes = crypto.getRandomValues(new Uint8Array(16))
   bytes[6] = (bytes[6] & 0x0f) | 0x40 // version 4
