@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ComponentProps, ReactNode } from 'react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Activity } from '@/api/types'
 import type { Capabilities } from '@/api/routes'
@@ -14,6 +14,7 @@ import { ToastContainer } from '@/components/Toast'
 const activityDetailMocks = vi.hoisted(() => ({
   chartProps: vi.fn(),
   mapProps: vi.fn(),
+  broken: '' as '' | 'chart' | 'map',
   realLiftSection: false,
   toggleResolved: vi.fn(),
   toggleRejected: vi.fn(),
@@ -104,6 +105,7 @@ vi.mock('@/components/lift/LiftReviewModal', () => ({ default: () => null }))
 vi.mock('@/components/ActivityLocationTagSection', () => ({ default: () => null }))
 vi.mock('@/components/ActivityCharts', () => ({
   default: (props: ComponentProps<typeof import('@/components/ActivityCharts').default>) => {
+    if (activityDetailMocks.broken === 'chart') throw new Error('chart failed')
     activityDetailMocks.chartProps(props)
     return (
       <>
@@ -135,7 +137,7 @@ vi.mock('@/components/SwimLengthTable', () => ({
 vi.mock('@/components/ClimbProChart', () => ({ default: () => null }))
 vi.mock('@/components/IntervalSection', () => ({ default: () => null }))
 vi.mock('@/components/StopsSection', () => ({ default: () => null }))
-vi.mock('@/components/SurfacesSection', () => ({ default: () => null }))
+vi.mock('@/components/SurfacesSection', () => ({ default: () => <div data-testid="surfaces" /> }))
 vi.mock('@/components/EnrichmentStatusSection', () => ({
   default: ({
     hiddenModules,
@@ -153,7 +155,12 @@ vi.mock('@/components/RunningFormCard', () => ({ RunningFormCard: () => null }))
 vi.mock('@/components/activity/MultisportSection', () => ({ default: () => null }))
 vi.mock('@/components/activity/MultisportMap', () => ({ MultisportMap: () => null }))
 vi.mock('@/components/activity/MultisportEnrichments', () => ({ default: () => null }))
-vi.mock('@/components/activity/PiPMap', () => ({ PiPMap: () => null }))
+vi.mock('@/components/activity/PiPMap', () => ({
+  PiPMap: () => {
+    if (activityDetailMocks.broken === 'map') throw new Error('map failed')
+    return null
+  },
+}))
 vi.mock('@/components/activity/ChartTabs', () => ({
   ChartTabs: ({ children }: { children: (tab: string) => ReactNode }) => children('overview'),
 }))
@@ -174,6 +181,7 @@ vi.mock('@/components/activity/RadarDensityChart', () => ({ RadarDensityChart: (
 vi.mock('@/components/activity/SensorList', () => ({ SensorList: () => null }))
 vi.mock('@/components/activity/TrackMap', () => ({
   default: (props: ComponentProps<typeof import('@/components/activity/TrackMap').default>) => {
+    if (activityDetailMocks.broken === 'map') throw new Error('map failed')
     activityDetailMocks.mapProps(props)
     return null
   },
@@ -295,6 +303,11 @@ function wrapper(queryClient: QueryClient, id = 'act-1') {
 }
 
 describe('ActivityDetailPage', () => {
+  afterEach(() => {
+    activityDetailMocks.broken = ''
+    vi.restoreAllMocks()
+  })
+
   beforeEach(async () => {
     activityDetailMocks.realLiftSection = false
     await i18n.changeLanguage('de')
@@ -629,6 +642,24 @@ describe('ActivityDetailPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'show surfaces' }))
     expect(localStorage.getItem('skadia-hidden-modules-act-2')).toBe('[]')
     expect(localStorage.getItem('skadia-hidden-modules-act-1')).toBeNull()
+  })
+
+  it.each(['chart', 'map'] as const)('keeps the rest of the page when the %s cannot be drawn', part => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    activityDetailMocks.broken = part
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    client.setQueryData(['activity', 'act-1'], { ...makeActivity(), has_gps: true })
+    client.setQueryData(['activity-streams', 'act-1'], [{ time: '2026-01-01T10:00:00Z', altitude_m: 50 }])
+    render(<ActivityDetailPage />, { wrapper: wrapper(client) })
+
+    // One notice, also for the map: the small map stays silently away.
+    expect(screen.getByRole('alert')).toHaveTextContent('Fehler beim Laden dieser Ansicht')
+    // The other of the two parts, the track sections and the sections below are still there.
+    expect((part === 'chart' ? activityDetailMocks.mapProps : activityDetailMocks.chartProps).mock.calls).not.toEqual(
+      [],
+    )
+    expect(screen.getByTestId('surfaces')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'toggle lift exclusion' })).toBeInTheDocument()
   })
 
   it('shows the failed lift candidates of an activity without confirmed rides', async () => {

@@ -6,6 +6,7 @@ import { fetchChildActivities, fetchActivityStreams } from '@/api/activities'
 import { useActivityTrackSummaries } from '@/api/trackSummary'
 import type { Activity, StreamPoint } from '@/api/types'
 import ActivityCharts, { type SplitMarker } from '@/components/ActivityCharts'
+import ErrorBoundary from '@/components/ErrorBoundary'
 import MultisportSection from '@/components/MultisportSection'
 import { MultisportMap, type MultisportMapHandle } from '@/components/activity/MultisportMap'
 import MultisportEnrichments from '@/components/activity/MultisportEnrichments'
@@ -160,13 +161,15 @@ export function ActivityMultisportDetail({
   return (
     <div className="space-y-4">
       {/* Combined map */}
-      <MultisportMap
-        ref={multisportMapRef}
-        activityId={activity.id}
-        className="h-80 w-full rounded-xl overflow-hidden border border-neutral-200 dark:border-neutral-800"
-        hoveredActivityId={hoveredChildId}
-        summits={multisportSummits}
-      />
+      <ErrorBoundary resetKey={activity.id}>
+        <MultisportMap
+          ref={multisportMapRef}
+          activityId={activity.id}
+          className="h-80 w-full rounded-xl overflow-hidden border border-neutral-200 dark:border-neutral-800"
+          hoveredActivityId={hoveredChildId}
+          summits={multisportSummits}
+        />
+      </ErrorBoundary>
 
       <div className="grid grid-cols-3 gap-3">
         <ActivityMetricCard label={t('activityDetail.totalDuration')}>
@@ -195,12 +198,14 @@ export function ActivityMultisportDetail({
 
       {/* Combined time-series data streams */}
       {multisportChartData && multisportChartData.merged.length > 0 && (
-        <ActivityCharts
-          streams={multisportChartData.merged}
-          onHover={handleMultisportHover}
-          splitMarkers={multisportChartData.splitMarkers}
-          defaultXMode={childActivities?.some(c => c.has_gps) ? 'distance' : 'time'}
-        />
+        <ErrorBoundary resetKey={activity.id}>
+          <ActivityCharts
+            streams={multisportChartData.merged}
+            onHover={handleMultisportHover}
+            splitMarkers={multisportChartData.splitMarkers}
+            defaultXMode={childActivities?.some(c => c.has_gps) ? 'distance' : 'time'}
+          />
+        </ErrorBoundary>
       )}
 
       {/* Enrichments from child activities */}

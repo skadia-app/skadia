@@ -9,6 +9,7 @@ import { useSportColor } from '@/lib/globalSportSettings'
 import ActivityLocationTagSection from '@/components/ActivityLocationTagSection'
 import MapFullscreen from '@/components/MapFullscreen'
 import SurfacesSection from '@/components/SurfacesSection'
+import ErrorBoundary from '@/components/ErrorBoundary'
 import TrackMap, {
   type HighlightedPoi,
   type HighlightedPoiHoverKind,
@@ -230,25 +231,27 @@ export function ActivityTrackDetail({
           </TrackSummary>
         )}
         <div ref={detail.mapContainerRef}>
-          <TrackMap
-            {...mapActivityProps}
-            streams={streams ?? []}
-            streamsLoading={streamsLoading}
-            hoverIndex={hoverIndex}
-            zoomRange={zoomRange}
-            onMaximize={() => detail.setMapFullscreen(true)}
-            stops={detail.stops}
-            highlightedPois={detail.highlightedPois}
-            highlightedPoiHoverKind={detail.highlightedPoiHoverKind}
-            surfaceHighlight={surfaceHighlight.effective}
-            surfaceRanges={trackSummaryQuery.data?.surface_ranges ?? null}
-            highwayRanges={trackSummaryQuery.data?.highway_ranges ?? null}
-            resampleSpacingM={trackSummaryQuery.data?.resample_spacing_m ?? null}
-            scaleHighlight={scaleEffective}
-            scaleRanges={scaleEffective ? (summary?.[`${scaleEffective}_ranges`] ?? null) : null}
-            hasUnknownVf={(trackSummaryQuery.data?.vf_unknown_ranges?.length ?? 0) > 0}
-            locationPin={detail.locationPin}
-          />
+          <ErrorBoundary resetKey={activity.id}>
+            <TrackMap
+              {...mapActivityProps}
+              streams={streams ?? []}
+              streamsLoading={streamsLoading}
+              hoverIndex={hoverIndex}
+              zoomRange={zoomRange}
+              onMaximize={() => detail.setMapFullscreen(true)}
+              stops={detail.stops}
+              highlightedPois={detail.highlightedPois}
+              highlightedPoiHoverKind={detail.highlightedPoiHoverKind}
+              surfaceHighlight={surfaceHighlight.effective}
+              surfaceRanges={trackSummaryQuery.data?.surface_ranges ?? null}
+              highwayRanges={trackSummaryQuery.data?.highway_ranges ?? null}
+              resampleSpacingM={trackSummaryQuery.data?.resample_spacing_m ?? null}
+              scaleHighlight={scaleEffective}
+              scaleRanges={scaleEffective ? (summary?.[`${scaleEffective}_ranges`] ?? null) : null}
+              hasUnknownVf={(trackSummaryQuery.data?.vf_unknown_ranges?.length ?? 0) > 0}
+              locationPin={detail.locationPin}
+            />
+          </ErrorBoundary>
         </div>
       </section>
 

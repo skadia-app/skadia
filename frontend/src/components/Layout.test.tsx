@@ -96,6 +96,34 @@ describe('Layout navigation', () => {
     expect(screen.queryByRole('menuitem', { name: 'Administration' })).not.toBeInTheDocument()
   })
 
+  it('keeps the navigation when a page cannot be drawn and draws the next one', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    function BrokenPage(): never {
+      throw new Error('internal detail')
+    }
+    render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={['/calendar']}>
+          <Routes>
+            <Route element={<Layout />}>
+              <Route path="/calendar" element={<BrokenPage />} />
+              <Route path="*" element={<div>page</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    )
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Fehler beim Laden dieser Ansicht')
+    expect(screen.queryByText(/internal detail/)).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('link', { name: 'skadia' }))
+    expect(screen.getByText('page')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    vi.mocked(console.error).mockRestore()
+  })
+
   it('opens the measurement dialog outside of the header', async () => {
     const user = userEvent.setup()
     renderLayout('/dashboard')

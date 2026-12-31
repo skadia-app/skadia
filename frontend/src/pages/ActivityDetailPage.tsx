@@ -29,6 +29,7 @@ import ActivityCharts, { type ZoomRange } from '@/components/ActivityCharts'
 import GeoTagsList from '@/components/GeoTagsList'
 import ActivityPhotoSection from '@/components/ActivityPhotoSection'
 import ClimbsSection from '@/components/ClimbsSection'
+import ErrorBoundary from '@/components/ErrorBoundary'
 import IntervalSection from '@/components/IntervalSection'
 import StopsSection from '@/components/StopsSection'
 import EnrichmentStatusSection from '@/components/EnrichmentStatusSection'
@@ -275,15 +276,17 @@ export default function ActivityDetailPage() {
       )}
 
       {activity.sport_type !== 'multisport' && (
-        <ActivityTrackDetail
-          activity={activity}
-          streams={streams}
-          streamsLoading={streamsLoading}
-          hoverIndex={hoverIndex}
-          zoomRange={zoomRange}
-          hiddenModules={effectiveHiddenModules}
-          detail={trackDetail}
-        />
+        <ErrorBoundary resetKey={activity.id}>
+          <ActivityTrackDetail
+            activity={activity}
+            streams={streams}
+            streamsLoading={streamsLoading}
+            hoverIndex={hoverIndex}
+            zoomRange={zoomRange}
+            hiddenModules={effectiveHiddenModules}
+            detail={trackDetail}
+          />
+        </ErrorBoundary>
       )}
 
       {/* Photos */}
@@ -293,25 +296,27 @@ export default function ActivityDetailPage() {
       {streams && streams.length > 0 && (
         <>
           <DerivedValuesNote variant="charts" valueCheck={valueCheck} />
-          <ChartTabs streams={streams}>
-            {activeTab => (
-              <ActivityCharts
-                streams={streams}
-                onHover={setHoverIndex}
-                onZoomChange={setZoomRange}
-                sunriseAt={activity.sunrise_at}
-                sunsetAt={activity.sunset_at}
-                defaultXMode={!activity.has_gps ? 'time' : 'distance'}
-                highlightRange={hoveredClimbRange}
-                speedMode={speedMode}
-                onSpeedModeChange={handleSpeedModeChange}
-                sportType={activity.sport_type}
-                activeTab={activeTab}
-                gearEvents={sportDetail.events}
-                activityId={activity.id}
-              />
-            )}
-          </ChartTabs>
+          <ErrorBoundary resetKey={activity.id}>
+            <ChartTabs streams={streams}>
+              {activeTab => (
+                <ActivityCharts
+                  streams={streams}
+                  onHover={setHoverIndex}
+                  onZoomChange={setZoomRange}
+                  sunriseAt={activity.sunrise_at}
+                  sunsetAt={activity.sunset_at}
+                  defaultXMode={!activity.has_gps ? 'time' : 'distance'}
+                  highlightRange={hoveredClimbRange}
+                  speedMode={speedMode}
+                  onSpeedModeChange={handleSpeedModeChange}
+                  sportType={activity.sport_type}
+                  activeTab={activeTab}
+                  gearEvents={sportDetail.events}
+                  activityId={activity.id}
+                />
+              )}
+            </ChartTabs>
+          </ErrorBoundary>
         </>
       )}
 
@@ -383,7 +388,10 @@ export default function ActivityDetailPage() {
 
       <ActivitySensorMeasurements measurements={measurements} />
 
-      <ActivityTrackPiP activity={activity} streams={streams} hoverIndex={hoverIndex} detail={trackDetail} />
+      {/* The small map only repeats the large one, which reports its own failure. */}
+      <ErrorBoundary resetKey={activity.id} fallback={<></>}>
+        <ActivityTrackPiP activity={activity} streams={streams} hoverIndex={hoverIndex} detail={trackDetail} />
+      </ErrorBoundary>
     </div>
   )
 }
