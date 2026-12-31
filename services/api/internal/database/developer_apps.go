@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -50,10 +51,17 @@ func queueDeveloperApps(batch *pgx.Batch, activityID string, apps []model.Develo
 	}
 }
 
-// LinkDeveloperAppDevice upserts the device and links the app of an activity to it.
-func (db *DB) LinkDeveloperAppDevice(ctx context.Context, activityID string, applicationID []byte, d model.DeviceUpsert) error {
+// LinkDeveloperAppDevice upserts the device of an app that the user's activity
+// used and links the two. The category is its device type, which marks it as an
+// app. A sensor of the same name without manufacturer, serial number and ANT
+// number shares the device. The ID of an export program gets no device.
+func (db *DB) LinkDeveloperAppDevice(ctx context.Context, userID, activityID string, app model.DeveloperAppRecord, seenAt time.Time) error {
+	if model.IsExportApp(app.ApplicationID) {
+		return nil
+	}
+	d := model.DeviceUpsert{UserID: userID, Type: "sensor", ProductName: app.AppName, DeviceTypes: []string{app.AppCategory}, SeenAt: seenAt}
 	return db.linkHWDevice(ctx, activityID, d, func(q rowQuerier, deviceID string) error {
-		link := developerAppDeviceLink(activityID, applicationID, deviceID)
+		link := developerAppDeviceLink(activityID, app.ApplicationID, deviceID)
 		if _, err := q.Exec(ctx, link.SQL, link.Arguments...); err != nil {
 			return fmt.Errorf("link developer app device: %w", err)
 		}

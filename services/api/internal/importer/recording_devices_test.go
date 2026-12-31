@@ -3,6 +3,7 @@ package importer
 import (
 	"context"
 	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -30,7 +31,7 @@ func newAppRecording(t *testing.T) *appRecording {
 	r := &appRecording{
 		setup: testdb.Open(t),
 		db:    &database.DB{Pool: pool, Accounts: accounts},
-		app:   model.DeveloperAppRecord{ApplicationID: []byte{1}, AppName: "Synthetic app"},
+		app:   model.DeveloperAppRecord{ApplicationID: []byte{1}, AppName: "Synthetic app", AppCategory: "app_synthetic"},
 	}
 	name := "device-link-" + uuid.NewString()
 	if err := r.setup.QueryRow(t.Context(), `INSERT INTO users (username, email, registration_source) VALUES ($1, $1 || '@example.test', 'test') RETURNING id`, name).Scan(&r.user); err != nil {
@@ -73,8 +74,29 @@ func TestRegisterRecordingSensorsAddsNewApp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(devices) != 1 || devices[0].ID != device || *devices[0].ProductName != r.app.AppName || devices[0].SourceType != nil || devices[0].ActivityCount != 1 {
+	if len(devices) != 1 || devices[0].ID != device || *devices[0].ProductName != r.app.AppName || devices[0].SourceType != nil || devices[0].ActivityCount != 1 ||
+		!slices.Equal(devices[0].DeviceTypes, []string{r.app.AppCategory}) {
 		t.Errorf("devices: %+v", devices)
+	}
+}
+
+// The program that wrote the file is named with the activity only.
+func TestRegisterRecordingSensorsWithoutExportApp(t *testing.T) {
+	r := newAppRecording(t)
+	r.app.ApplicationID = []byte("SuuntoFitExport1")
+	if _, err := r.setup.Exec(t.Context(), `UPDATE activity_developer_apps SET application_id = $2 WHERE activity_id = $1`, r.activity, r.app.ApplicationID); err != nil {
+		t.Fatal(err)
+	}
+	if !r.register(t.Context()) {
+		t.Error("the sensors of the activity are not complete")
+	}
+	devices, err := r.db.ListHWDevices(dbaccount.As(t.Context(), r.user), r.user, "")
+	if err != nil || len(devices) != 0 || r.linkedDevice(t) != "" {
+		t.Errorf("devices: %+v, %v", devices, err)
+	}
+	sensors, err := r.db.GetSensors(dbaccount.As(t.Context(), r.user), r.activity)
+	if err != nil || len(sensors) != 1 || sensors[0].ProductName != r.app.AppName {
+		t.Errorf("sensors of the activity: %+v, %v", sensors, err)
 	}
 }
 

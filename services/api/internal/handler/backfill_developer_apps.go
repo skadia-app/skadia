@@ -230,12 +230,11 @@ func (h *Handler) recordDeveloperApp(ctx context.Context, row backfillDeveloperA
 	if err != nil {
 		return false, fmt.Errorf("decode application id: %w", err)
 	}
-	apps := []model.DeveloperAppRecord{{ApplicationID: appID, AppName: name, AppCategory: category}}
-	if err := h.DB.InsertDeveloperApps(ctx, row.ActivityID, apps); err != nil {
+	app := model.DeveloperAppRecord{ApplicationID: appID, AppName: name, AppCategory: category}
+	if err := h.DB.InsertDeveloperApps(ctx, row.ActivityID, []model.DeveloperAppRecord{app}); err != nil {
 		return false, fmt.Errorf("insert app: %w", err)
 	}
-	device := model.DeviceUpsert{UserID: row.UserID, Type: "sensor", ProductName: name, SeenAt: seenAt}
-	if err := h.DB.LinkDeveloperAppDevice(ctx, row.ActivityID, appID, device); err != nil {
+	if err := h.DB.LinkDeveloperAppDevice(ctx, row.UserID, row.ActivityID, app, seenAt); err != nil {
 		return true, fmt.Errorf("link device: %w", err)
 	}
 	return true, nil

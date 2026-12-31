@@ -15,7 +15,7 @@ import { modifierKeysForCapability, modifierLabel } from '@/lib/sportModifiers'
 import type { TagFilter, TagFilterState } from '@/components/TagFilterInput'
 import type { GearFilter, GearFilterState, DeviceFilter } from '@/components/GearFilterInput'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
-import { hardwareDeviceName } from '@/lib/deviceUtils'
+import { hardwareDeviceOption } from '@/lib/deviceUtils'
 import { displayTagName } from '@/lib/i18nDisplay'
 import { canonicalUuid, UUID_PATTERN } from '@/lib/uuid'
 
@@ -128,7 +128,7 @@ function useNamedFilters(filters: ActivityFilterState) {
       const device = devices.data?.find(item => item.id === f.id)
       return {
         ...f,
-        name: device ? hardwareDeviceName(device) : missing(devices, t('devicePages.unknownDevice')),
+        name: device ? hardwareDeviceOption(device, t) : missing(devices, t('devicePages.unknownDevice')),
         deviceType: device?.type ?? f.deviceType,
       }
     }),

@@ -36,8 +36,7 @@ func RegisterRecordingSensors(ctx context.Context, db *database.DB, userID, acti
 		linked("sensor", db.LinkSensorDevice(ctx, activityID, sensor, d))
 	}
 	for _, app := range apps {
-		d := model.DeviceUpsert{UserID: userID, Type: "sensor", ProductName: app.AppName, SeenAt: data.StartedAt}
-		linked("developer app", db.LinkDeveloperAppDevice(ctx, activityID, app.ApplicationID, d))
+		linked("developer app", db.LinkDeveloperAppDevice(ctx, userID, activityID, app, data.StartedAt))
 	}
 	return ok
 }

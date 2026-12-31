@@ -86,7 +86,9 @@
     "loading": "Loading...",
     "loadMore": "Load more",
     "noActivitiesForDevice": "No activities for this device.",
+    "appOption": "{{name}} (app)",
     "deviceTypes": {
+      "app": "App",
       "heart_rate": "Heart rate",
       "bike_power": "Power meter",
       "bike_speed": "Speed",

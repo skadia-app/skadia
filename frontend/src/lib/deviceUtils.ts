@@ -8,6 +8,19 @@ export function hardwareDeviceName(device: Device, fallback: string = device.id)
   )
 }
 
+/** Categories of apps have this prefix, those of sensors never do. */
+const isAppType = (type: string) => type.startsWith('app_')
+
+export function isAppDevice(device: Device): boolean {
+  return device.device_types?.some(isAppType) ?? false
+}
+
+/** The name in a list of devices to choose from, where an app can be named like a sensor. */
+export function hardwareDeviceOption(device: Device, t: TFunction, fallback?: string): string {
+  const name = hardwareDeviceName(device, fallback)
+  return isAppDevice(device) ? t('devicePages.appOption', { name }) : name
+}
+
 /** Compose a short device label from source_device / source / original_file_format fields. */
 export function deviceLabel(device?: string | null, source?: string | null, format?: string | null): string | null {
   const devicePart = device || source || null
@@ -68,6 +81,7 @@ const knownDeviceTypes = new Set([
 
 export function deviceTypeBadgeLabel(type: string, t?: TFunction): string {
   if (!t) return 'Unknown'
+  if (isAppType(type)) return t('devicePages.deviceTypes.app')
   return knownDeviceTypes.has(type) ? t(`devicePages.deviceTypes.${type}`) : t('devicePages.deviceTypes.unknown')
 }
 

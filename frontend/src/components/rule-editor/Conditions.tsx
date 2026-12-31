@@ -3,7 +3,7 @@ import type { TFunction } from 'i18next'
 import type { Device } from '@/api/hardware'
 import { fetchSegments, type Segment } from '@/api/segments'
 import { displayTagName } from '@/lib/i18nDisplay'
-import { hardwareDeviceName } from '@/lib/deviceUtils'
+import { hardwareDeviceOption } from '@/lib/deviceUtils'
 import { canonicalUuid, sameId } from '@/lib/uuid'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useInfiniteQuery } from '@tanstack/react-query'
@@ -100,7 +100,7 @@ function ConditionValueEditor({
   const selectedSegment = segmentOptions.find(segment => segment.id === segmentId)
   // Resolve dynamic options for device fields
   function deviceOption(d: Device) {
-    return { value: d.id, label: hardwareDeviceName(d) }
+    return { value: d.id, label: hardwareDeviceOption(d, t) }
   }
   function gearOptions() {
     const options = gearList

@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import '@testing-library/jest-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import RuleEditor from '../RuleEditor'
+import { fetchDevices } from '@/api/hardware'
 import { fetchTags, type Tag } from '@/api/tags'
 import { parseBranches, serializeBranches } from '../rule-editor/normalize'
 import type { AutomationRule, RuleCondition } from '@/api/types'
@@ -336,6 +337,24 @@ describe('Editing saved rules', () => {
     expect(onSave.mock.calls[0][0].conditions).toEqual([
       { field: 'has_sensor_type', op: 'contains_all', value: ['bike_power', 'heart_rate'] },
     ])
+  })
+
+  it('tells a sensor from the app of the same name', async () => {
+    vi.mocked(fetchDevices).mockImplementation(async type =>
+      type === 'sensor'
+        ? ([
+            { id: 'pod', type, product_name: 'Synthetic pod', device_types: ['stride_speed_distance'] },
+            { id: 'app', type, product_name: 'Synthetic pod', device_types: ['app_running_power'] },
+          ] as Awaited<ReturnType<typeof fetchDevices>>)
+        : [],
+    )
+    renderEditor({
+      trigger_event: 'on_enrichment_complete',
+      condition_groups: mainGroup({ field: 'sensor_device_ids', op: 'contains', value: [] }),
+    })
+    expect(await screen.findByText('Synthetic pod (app)')).toBeInTheDocument()
+    expect(screen.getByText('Synthetic pod')).toBeInTheDocument()
+    vi.mocked(fetchDevices).mockResolvedValue([])
   })
 
   it('canonicalizes only import sources and leaves saved values untouched', () => {

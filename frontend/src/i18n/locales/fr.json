@@ -86,7 +86,9 @@
     "loading": "Chargement...",
     "loadMore": "Charger plus",
     "noActivitiesForDevice": "Aucune activité pour cet appareil.",
+    "appOption": "{{name}} (app)",
     "deviceTypes": {
+      "app": "App",
       "heart_rate": "Fréquence cardiaque",
       "bike_power": "Capteur de Power",
       "bike_speed": "Vitesse",
