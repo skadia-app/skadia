@@ -106,6 +106,8 @@ interface SegmentsOverlayProps {
   colorConfig?: Partial<SegmentColorConfig>
   styleVersion?: number
   interactive?: boolean
+  /** False while a tool needs the clicks on the map itself. */
+  clickable?: boolean
 }
 
 export function SegmentsOverlay({
@@ -115,10 +117,13 @@ export function SegmentsOverlay({
   colorConfig,
   styleVersion,
   interactive = true,
+  clickable = interactive,
 }: SegmentsOverlayProps) {
   const navigate = useNavigate()
   const { t } = useTranslation()
   const popupRef = useRef<maplibregl.Popup | null>(null)
+  const clickableRef = useRef(clickable)
+  clickableRef.current = clickable
 
   const mergedFilters: SegmentsOverlayFilters = { ...DEFAULT_SEGMENT_FILTERS, ...filters }
   const colors: SegmentColorConfig = { ...DEFAULT_SEGMENT_COLORS, ...colorConfig }
@@ -563,7 +568,7 @@ export function SegmentsOverlay({
     popupRef.current = popup
 
     const onMouseEnterLine = (e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
-      map.getCanvas().style.cursor = 'pointer'
+      if (clickableRef.current) map.getCanvas().style.cursor = 'pointer'
       const feature = e.features?.[0]
       if (!feature) return
       const name = feature.properties?.name ?? ''
@@ -580,7 +585,7 @@ export function SegmentsOverlay({
     }
 
     const onMouseEnterCheckpoint = (e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
-      map.getCanvas().style.cursor = 'pointer'
+      if (clickableRef.current) map.getCanvas().style.cursor = 'pointer'
       const feature = e.features?.[0]
       if (!feature) return
       const name = feature.properties?.name ?? ''
@@ -593,7 +598,7 @@ export function SegmentsOverlay({
     }
 
     const onMouseEnterDot = (e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
-      map.getCanvas().style.cursor = 'pointer'
+      if (clickableRef.current) map.getCanvas().style.cursor = 'pointer'
       const feature = e.features?.[0]
       if (!feature) return
       const name = feature.properties?.name ?? ''
@@ -602,70 +607,66 @@ export function SegmentsOverlay({
     }
 
     const onMouseLeave = () => {
-      map.getCanvas().style.cursor = ''
+      // A tool that takes the clicks shows a pointer of its own.
+      if (clickableRef.current) map.getCanvas().style.cursor = ''
       popup.remove()
     }
 
-    const onClickLine = (e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
+    const onClick = (e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
       const id = e.features?.[0]?.properties?.id
-      if (id) navigate(`/segments/${id}`)
-    }
-
-    const onClickDot = (e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
-      const id = e.features?.[0]?.properties?.id
-      if (id) navigate(`/segments/${id}`)
+      if (id && clickableRef.current) navigate(`/segments/${id}`)
     }
 
     map.on('mouseenter', lineLayerId, onMouseEnterLine)
     map.on('mouseleave', lineLayerId, onMouseLeave)
-    map.on('click', lineLayerId, onClickLine)
+    map.on('click', lineLayerId, onClick)
     map.on('mouseenter', trailLayerId, onMouseEnterLine)
     map.on('mouseleave', trailLayerId, onMouseLeave)
-    map.on('click', trailLayerId, onClickLine)
+    map.on('click', trailLayerId, onClick)
     map.on('mouseenter', wintersportLayerId, onMouseEnterLine)
     map.on('mouseleave', wintersportLayerId, onMouseLeave)
-    map.on('click', wintersportLayerId, onClickLine)
+    map.on('click', wintersportLayerId, onClick)
     map.on('mouseenter', wassersportLayerId, onMouseEnterLine)
     map.on('mouseleave', wassersportLayerId, onMouseLeave)
-    map.on('click', wassersportLayerId, onClickLine)
+    map.on('click', wassersportLayerId, onClick)
     map.on('mouseenter', favoriteLayerId, onMouseEnterLine)
     map.on('mouseleave', favoriteLayerId, onMouseLeave)
-    map.on('click', favoriteLayerId, onClickLine)
+    map.on('click', favoriteLayerId, onClick)
     map.on('mouseenter', dotLayerId, onMouseEnterDot)
     map.on('mouseleave', dotLayerId, onMouseLeave)
-    map.on('click', dotLayerId, onClickDot)
+    map.on('click', dotLayerId, onClick)
     map.on('mouseenter', checkpointPointLayerId, onMouseEnterCheckpoint)
     map.on('mouseleave', checkpointPointLayerId, onMouseLeave)
-    map.on('click', checkpointPointLayerId, onClickDot)
+    map.on('click', checkpointPointLayerId, onClick)
     map.on('mouseenter', checkpointLineLayerId, onMouseEnterCheckpoint)
     map.on('mouseleave', checkpointLineLayerId, onMouseLeave)
-    map.on('click', checkpointLineLayerId, onClickLine)
+    map.on('click', checkpointLineLayerId, onClick)
 
     return () => {
       map.off('mouseenter', lineLayerId, onMouseEnterLine)
       map.off('mouseleave', lineLayerId, onMouseLeave)
-      map.off('click', lineLayerId, onClickLine)
+      map.off('click', lineLayerId, onClick)
       map.off('mouseenter', trailLayerId, onMouseEnterLine)
       map.off('mouseleave', trailLayerId, onMouseLeave)
-      map.off('click', trailLayerId, onClickLine)
+      map.off('click', trailLayerId, onClick)
       map.off('mouseenter', wintersportLayerId, onMouseEnterLine)
       map.off('mouseleave', wintersportLayerId, onMouseLeave)
-      map.off('click', wintersportLayerId, onClickLine)
+      map.off('click', wintersportLayerId, onClick)
       map.off('mouseenter', wassersportLayerId, onMouseEnterLine)
       map.off('mouseleave', wassersportLayerId, onMouseLeave)
-      map.off('click', wassersportLayerId, onClickLine)
+      map.off('click', wassersportLayerId, onClick)
       map.off('mouseenter', favoriteLayerId, onMouseEnterLine)
       map.off('mouseleave', favoriteLayerId, onMouseLeave)
-      map.off('click', favoriteLayerId, onClickLine)
+      map.off('click', favoriteLayerId, onClick)
       map.off('mouseenter', dotLayerId, onMouseEnterDot)
       map.off('mouseleave', dotLayerId, onMouseLeave)
-      map.off('click', dotLayerId, onClickDot)
+      map.off('click', dotLayerId, onClick)
       map.off('mouseenter', checkpointPointLayerId, onMouseEnterCheckpoint)
       map.off('mouseleave', checkpointPointLayerId, onMouseLeave)
-      map.off('click', checkpointPointLayerId, onClickDot)
+      map.off('click', checkpointPointLayerId, onClick)
       map.off('mouseenter', checkpointLineLayerId, onMouseEnterCheckpoint)
       map.off('mouseleave', checkpointLineLayerId, onMouseLeave)
-      map.off('click', checkpointLineLayerId, onClickLine)
+      map.off('click', checkpointLineLayerId, onClick)
       cleanup()
     }
   }, [map, enabled, segmentData, navigate, styleVersion, filters, colorConfig, t, interactive]) // eslint-disable-line react-hooks/exhaustive-deps

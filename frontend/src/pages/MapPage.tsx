@@ -551,6 +551,7 @@ function LoadedMapPage() {
               map={mapRef.current}
               enabled={overlayState.showSegmentsOverlay}
               interactive={!paused}
+              clickable={mapFree}
               filters={segmentFilters}
               colorConfig={segmentColors}
               styleVersion={styleVersion}

@@ -834,6 +834,21 @@ it('pauses track inspection and segment navigation only while choosing a GPX cou
   expect(screen.getByTestId('segment-page')).toBeTruthy()
 })
 
+it('opens no segment while a tool takes the clicks', async () => {
+  await renderPage({ showSegmentsOverlay: true })
+  map.emit('style.load')
+  const openSegment = () =>
+    map.emit('click:segments-overlay-lines', { features: [{ properties: { id: 'one' } }] })
+  await waitFor(() => expect(map.getLayer('segments-overlay-lines')).toBe(true))
+  const assignment = screen.getByText(i18n.t('map.assignment'), { selector: 'button' })
+  fireEvent.click(assignment)
+  openSegment()
+  expect(screen.queryByTestId('segment-page')).toBeNull()
+  fireEvent.click(assignment)
+  openSegment()
+  expect(screen.getByTestId('segment-page')).toBeTruthy()
+})
+
 it('pauses a draft only after a successful read and resumes with its history and passive lines', async () => {
   await renderPage()
   map.emit('style.load')
