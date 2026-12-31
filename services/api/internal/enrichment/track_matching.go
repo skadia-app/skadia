@@ -61,7 +61,11 @@ func matchTrack(
 			continue
 		}
 		if last >= 0 && g != lastGraph {
-			crossings[i] = crossTiles(lastGraph, candidates[last], pts[last], g)
+			// Keep the tile-change marker even when there is no transition to score.
+			crossings[i] = nil
+			if i-last <= maxTransitionGapPoints {
+				crossings[i] = crossTiles(lastGraph, candidates[last], pts[last], g)
+			}
 		}
 		candidates[i] = near
 		last, lastGraph = i, g

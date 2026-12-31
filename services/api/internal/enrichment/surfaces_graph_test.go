@@ -204,21 +204,21 @@ func TestResampleStreamPoints_NilGPSFiltered(t *testing.T) {
 	}
 }
 
-// --- equirectDistMeters tests ---
+// --- equirectDist tests ---
 
 // TestEquirectDistMeters verifies that two points 0.001° latitude apart
 // (at the same longitude) are approximately 111 m distant.
 func TestEquirectDistMeters(t *testing.T) {
-	d := equirectDistMeters(46.0, 14.0, 46.001, 14.0)
+	d := equirectDist(46.0, 14.0, 46.001, 14.0)
 	if d < 100 || d > 120 {
-		t.Errorf("equirectDistMeters = %.2f m, want 100–120 m", d)
+		t.Errorf("equirectDist = %.2f m, want 100–120 m", d)
 	}
 }
 
 // TestEquirectDistMeters_Zero verifies that identical points have zero distance.
 func TestEquirectDistMeters_Zero(t *testing.T) {
-	d := equirectDistMeters(46.0, 14.0, 46.0, 14.0)
+	d := equirectDist(46.0, 14.0, 46.0, 14.0)
 	if d != 0 {
-		t.Errorf("equirectDistMeters(same point) = %.6f, want 0", d)
+		t.Errorf("equirectDist(same point) = %.6f, want 0", d)
 	}
 }

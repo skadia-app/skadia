@@ -3,7 +3,6 @@ package enrichment
 import (
 	"math"
 
-	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
 
@@ -34,7 +33,7 @@ func resampleStreamPoints(stream []EnrichmentStreamPoint, spacingM float64) []re
 	cumDist := make([]float64, len(raw))
 	cumDist[0] = 0
 	for i := 1; i < len(raw); i++ {
-		cumDist[i] = cumDist[i-1] + equirectDistMeters(raw[i-1].lat, raw[i-1].lng, raw[i].lat, raw[i].lng)
+		cumDist[i] = cumDist[i-1] + equirectDist(raw[i-1].lat, raw[i-1].lng, raw[i].lat, raw[i].lng)
 	}
 	totalDist := cumDist[len(cumDist)-1]
 	if totalDist < 1e-6 {
@@ -70,14 +69,9 @@ func resampleStreamPoints(stream []EnrichmentStreamPoint, spacingM float64) []re
 	return out
 }
 
-// equirectDistMeters returns an equirectangular approximation of the distance
-// in metres between two lat/lng points. Accurate to ~0.1% for distances
-// under 100 km.
-func equirectDistMeters(lat1, lng1, lat2, lng2 float64) float64 {
-	dLat := (lat2 - lat1) * geo.MetersPerDegreeLat
-	dLng := (lng2 - lng1) * math.Cos(lat1*math.Pi/180.0) * geo.MetersPerDegreeLat
-	return math.Sqrt(dLat*dLat + dLng*dLng)
-}
+// maxTransitionGapPoints bounds the number of resampling steps between matched
+// points that still use a transition instead of starting from emissions.
+const maxTransitionGapPoints = 5
 
 // viterbiMatch runs a Viterbi algorithm over the resampled track points and
 // the per-point edge candidate lists, returning one matched EdgeCandidate per
@@ -141,7 +135,7 @@ func viterbiMatch(
 		steps[t] = make([]dpState, len(cands))
 		gapSinceLast := t - lastOnRoad // == t+1 when lastOnRoad==-1
 
-		if lastOnRoad < 0 || gapSinceLast > 5 {
+		if lastOnRoad < 0 || gapSinceLast > maxTransitionGapPoints {
 			// First on-road point or re-init after long offroad gap:
 			// emission-only initialisation.
 			for k, ec := range cands {
@@ -242,7 +236,7 @@ func viterbiMatch(
 		}
 
 		// Check for re-init boundary: gap > 5.
-		if curT-prevT > 5 {
+		if curT-prevT > maxTransitionGapPoints {
 			// Re-init boundary: start a fresh local backtrack at prevT using
 			// the local maximum (emission only is the best choice here).
 			bestLocalK := 0
@@ -288,6 +282,6 @@ func transitionLogProb(
 // are not connected: penalise by great-circle distance between the track
 // positions (approximated with equirectangular).
 func disconnectedLogProb(from, to resampledPoint) float64 {
-	gcDist := equirectDistMeters(from.lat, from.lng, to.lat, to.lng)
+	gcDist := equirectDist(from.lat, from.lng, to.lat, to.lng)
 	return -max(gcDist/10.0, 3.0)
 }

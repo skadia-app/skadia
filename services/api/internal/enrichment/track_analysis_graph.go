@@ -1,6 +1,7 @@
 package enrichment
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -244,18 +245,9 @@ func classifyGraphMatches(matches []trackPointMatch) []matchedPoint {
 		if !ec.OnWay {
 			p.SurfaceClass = "offroad"
 			p.HighwayClass = "offroad"
-		} else if ec.Surface == "" || ec.Surface == "unknown" {
-			p.SurfaceClass = "unknown"
-			p.HighwayClass = ec.Highway
-			if p.HighwayClass == "" {
-				p.HighwayClass = "unknown"
-			}
 		} else {
-			p.SurfaceClass = ec.Surface
-			p.HighwayClass = ec.Highway
-			if p.HighwayClass == "" {
-				p.HighwayClass = "unknown"
-			}
+			p.SurfaceClass = cmp.Or(ec.Surface, "unknown")
+			p.HighwayClass = cmp.Or(ec.Highway, "unknown")
 		}
 		points[i] = p
 	}
