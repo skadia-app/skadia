@@ -18,9 +18,7 @@ function invalidateRoots(qc: QueryClient, roots: Iterable<string>): void {
  * its legs, so all details are stale.
  */
 export function invalidateAfterLiftChange(qc: QueryClient, activityId: string): void {
-  for (const key of ['lift-candidates', 'lift-candidates-inspector']) {
-    qc.invalidateQueries({ queryKey: [key, activityId] })
-  }
+  qc.invalidateQueries({ queryKey: ['lift-candidates', activityId] })
   invalidateValueCheck(qc, activityId)
   invalidateAfterDerivedRecompute(qc, activityId)
   invalidateRoots(qc, ['activity', 'activity-children', 'activity-track-summary', ...ACTIVITY_LIST_QUERY_KEYS])

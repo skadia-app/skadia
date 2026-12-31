@@ -12926,6 +12926,8 @@
     "detectionDisabled": "Lift-Erkennung für diese Aktivität deaktiviert",
     "unconfirmedCount_one": "1 Liftfahrt unbestätigt",
     "unconfirmedCount_other": "{{count}} Liftfahrten unbestätigt",
+    "rejectedCount_one": "{{count}} Liftfahrt abgelehnt",
+    "rejectedCount_other": "{{count}} Liftfahrten abgelehnt",
     "review": "Prüfen",
     "rideCount_one": "1 Liftfahrt",
     "rideCount_other": "{{count}} Liftfahrten",

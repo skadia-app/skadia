@@ -23,7 +23,7 @@ describe('shouldRenderLiftSection', () => {
     expect(shouldRenderLiftSection(makeActivity({ lift_count: 1 }), 0)).toBe(true)
   })
 
-  it('renders for pending candidates before lift_count changes', () => {
+  it('renders for candidates that do not count, pending or rejected', () => {
     expect(shouldRenderLiftSection(makeActivity({ lift_count: 0 }), 2)).toBe(true)
   })
 
@@ -40,7 +40,7 @@ describe('shouldRenderLiftSection', () => {
     ).toBe(true)
   })
 
-  it('stays hidden when neither confirmed lifts nor unreviewed candidates exist', () => {
+  it('stays hidden without any lifts', () => {
     expect(shouldRenderLiftSection(makeActivity({ lift_count: 0 }), 0)).toBe(false)
   })
 })

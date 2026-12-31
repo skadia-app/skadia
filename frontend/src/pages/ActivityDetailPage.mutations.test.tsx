@@ -683,6 +683,32 @@ describe('ActivityDetailPage', () => {
     expect(requests).toBeLessThanOrEqual(2)
   })
 
+  it('keeps the lift section while the activity only has rejected lifts', async () => {
+    activityDetailMocks.realLiftSection = true
+    mockFetchActivity.mockResolvedValue({ ...makeActivity(), lift_count: 0 })
+    mockApiFetch.mockImplementation(async (url: string) => {
+      if (!url.includes('/lifts/candidates')) return new Response('{}', { status: 200 })
+      const rejected = {
+        id: 'lift-1',
+        activity_id: 'act-1',
+        started_at: '2026-01-01T10:00:00Z',
+        ended_at: '2026-01-01T10:05:00Z',
+        duration_s: 300,
+        ascent_m: 200,
+        source: 'heuristic',
+        confidence: 'high',
+        confirmed: false,
+        rejected_by_user: true,
+      }
+      return new Response(JSON.stringify(url.includes('include_rejected=true') ? [rejected] : []))
+    })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<ActivityDetailPage />, { wrapper: wrapper(client) })
+
+    expect(await screen.findByText(i18n.t('liftSection.rejectedCount', { count: 1 }))).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: i18n.t('liftSection.review') })).toBeInTheDocument()
+  })
+
   it('refreshes speed mode for a sport edit of the same activity', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
     const activity = makeActivity()

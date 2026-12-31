@@ -192,17 +192,16 @@ export default function LiftReviewModal({
   const totalDescent = Math.round(unreviewedCandidates.reduce((s, c) => s + (c.descent_m ?? 0), 0))
 
   useEffect(() => {
-    if (open && candidates.length === 0) {
+    if (open && n === 0) {
       setMode('expanded')
     }
-  }, [open, candidates.length])
+  }, [open, n])
 
-  // Fetch all candidates including rejected, for inspector view.
   const {
     data: inspectorCandidates,
     isLoadingError: candidatesFailed,
     refetch: refetchCandidates,
-  } = useLiftCandidates(activityId, { includeRejected: true, enabled: mode === 'expanded' })
+  } = useLiftCandidates(activityId, { enabled: mode === 'expanded' })
 
   const { data: streams = [] } = useQuery<StreamPoint[]>({
     queryKey: ['activity-streams', activityId, 'stored'],
@@ -836,12 +835,14 @@ export default function LiftReviewModal({
                     compact
                     osmSnapAvailable={osmSnapAvailable}
                   />
-                  <button
-                    onClick={() => setMode('compact')}
-                    className="ml-auto cursor-pointer whitespace-nowrap text-sm text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 transition-colors"
-                  >
-                    {t('lift.review.actions.backToOverview')}
-                  </button>
+                  {n > 0 && (
+                    <button
+                      onClick={() => setMode('compact')}
+                      className="ml-auto cursor-pointer whitespace-nowrap text-sm text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 transition-colors"
+                    >
+                      {t('lift.review.actions.backToOverview')}
+                    </button>
+                  )}
                 </div>
                 <div className="flex-[2.5] min-w-0 flex items-center justify-end">{bulkFooter}</div>
               </div>
@@ -911,12 +912,14 @@ export default function LiftReviewModal({
                   osmSnapAvailable={osmSnapAvailable}
                 />
                 {bulkFooter}
-                <button
-                  onClick={() => setMode('compact')}
-                  className="ml-auto cursor-pointer text-sm text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 transition-colors"
-                >
-                  {t('lift.review.actions.backToOverview')}
-                </button>
+                {n > 0 && (
+                  <button
+                    onClick={() => setMode('compact')}
+                    className="ml-auto cursor-pointer text-sm text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 transition-colors"
+                  >
+                    {t('lift.review.actions.backToOverview')}
+                  </button>
+                )}
               </div>
             </>
           )}
