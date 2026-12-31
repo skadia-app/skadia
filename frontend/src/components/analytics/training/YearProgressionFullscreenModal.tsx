@@ -13,6 +13,7 @@ import {
 import { CanvasRenderer } from 'echarts/renderers'
 import { HelpCircle } from 'lucide-react'
 import { ModalShell } from '@/components/ui/ModalShell'
+import { ModalCloseButton } from '@/components/ui/ModalHeader'
 import { useECharts } from '@/hooks/useECharts'
 import { useYearProgression } from '@/hooks/useYearProgression'
 import type { MetricKey, YearProgressionMode } from '@/hooks/useYearProgression'
@@ -432,62 +433,69 @@ function ModalStateContainer({
   ]
 
   return (
-    <ModalShell onClose={onClose} maxWidth="!max-w-[95vw] w-[95vw]">
+    <ModalShell
+      onClose={onClose}
+      maxWidth="!max-w-[95vw] w-[95vw]"
+      className="flex flex-col max-h-[92dvh] overflow-y-auto"
+    >
       {/* ── Header row ── */}
-      <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
-        {/* Left: title + mode toggle */}
-        <div className="flex items-center gap-3">
-          <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-            {t('analyticsTrainingStats.yearProgression.title')}
-          </h2>
-          {/* Mode toggle: Progress | Rolling */}
-          <div
-            className="flex rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-700 text-xs"
-            role="group"
-            aria-label={t('analyticsTrainingStats.yearProgression.viewModeAria')}
-          >
-            {(['progress', 'rolling'] as const).map(m => (
-              <button
-                key={m}
-                type="button"
-                aria-pressed={mode === m}
-                onClick={() => handleModeSwitch(m)}
-                className={`px-3 py-1.5 font-medium cursor-pointer transition-colors
+      <div className="flex items-start gap-3 mb-4">
+        <div className="flex-1 min-w-0 flex items-center justify-between gap-3 flex-wrap">
+          {/* Left: title + mode toggle */}
+          <div className="flex items-center gap-3 flex-wrap">
+            <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+              {t('analyticsTrainingStats.yearProgression.title')}
+            </h2>
+            {/* Mode toggle: Progress | Rolling */}
+            <div
+              className="flex rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-700 text-xs"
+              role="group"
+              aria-label={t('analyticsTrainingStats.yearProgression.viewModeAria')}
+            >
+              {(['progress', 'rolling'] as const).map(m => (
+                <button
+                  key={m}
+                  type="button"
+                  aria-pressed={mode === m}
+                  onClick={() => handleModeSwitch(m)}
+                  className={`px-3 py-1.5 font-medium cursor-pointer transition-colors
                   ${
                     mode === m
                       ? 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900'
                       : 'hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
                   }`}
-              >
-                {m === 'progress'
-                  ? t('analyticsTrainingStats.yearProgression.modeProgress')
-                  : t('analyticsTrainingStats.yearProgression.modeRolling')}
-              </button>
-            ))}
+                >
+                  {m === 'progress'
+                    ? t('analyticsTrainingStats.yearProgression.modeProgress')
+                    : t('analyticsTrainingStats.yearProgression.modeRolling')}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
 
-        {/* Right: metric toggle pills */}
-        <div className="flex items-center gap-1 flex-wrap">
-          {METRIC_TOGGLE_KEYS.map(key => {
-            return (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={metric === key}
-                onClick={() => setMetric(key)}
-                className={`px-3 py-1 rounded-full text-xs font-medium border cursor-pointer transition-colors
+          {/* Right: metric toggle pills */}
+          <div className="flex items-center gap-1 flex-wrap">
+            {METRIC_TOGGLE_KEYS.map(key => {
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={metric === key}
+                  onClick={() => setMetric(key)}
+                  className={`px-3 py-1 rounded-full text-xs font-medium border cursor-pointer transition-colors
                   ${
                     metric === key
                       ? 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 border-transparent'
                       : 'border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800'
                   }`}
-              >
-                {t(METRIC_LABEL_KEYS[key])}
-              </button>
-            )
-          })}
+                >
+                  {t(METRIC_LABEL_KEYS[key])}
+                </button>
+              )
+            })}
+          </div>
         </div>
+        <ModalCloseButton onClose={onClose} />
       </div>
 
       <ShownFilterRow chips={shownFilter.chips} periodLeftOut={shownFilter.periodLeftOut} />
@@ -544,7 +552,8 @@ function ModalStateContainer({
       )}
 
       {/* ── Body: chart area + sidebar ── */}
-      <div className="flex gap-4" style={{ height: 'calc(90vh - 140px)', minHeight: '520px' }}>
+      {/* On a narrow screen the sidebar goes below the chart, beside it there is no room. */}
+      <div className="flex flex-col gap-4 md:flex-row md:shrink md:h-[calc(90vh-140px)] md:min-h-[520px]">
         {/* ── Main chart area ── */}
         <div className="flex-1 min-w-0 flex flex-col gap-3">
           {/* Year-selection pills */}
@@ -563,7 +572,7 @@ function ModalStateContainer({
           )}
 
           {/* Chart */}
-          <div className="flex-1 min-h-0 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-hidden relative">
+          <div className="h-[360px] md:h-auto md:flex-1 md:min-h-0 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-hidden relative">
             {isLoading && (
               <div className="absolute inset-0 flex items-center justify-center text-sm text-neutral-400">
                 {t('analyticsTrainingStats.yearProgression.loading')}
@@ -589,7 +598,7 @@ function ModalStateContainer({
         </div>
 
         {/* ── Sidebar ── */}
-        <div className="w-72 shrink-0 flex flex-col gap-4">
+        <div className="w-full md:w-72 shrink-0 flex flex-col gap-4">
           {/* Sport picker */}
           <div>
             <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-2">

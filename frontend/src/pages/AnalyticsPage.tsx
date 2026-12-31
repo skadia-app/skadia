@@ -501,7 +501,7 @@ function FilterPanel({ filters, period, onFilterChange: setFilters, onReset, onC
               aria-label={t('analyticsPage.filters.from')}
               value={filters.from}
               onChange={e => onFilterChange({ from: e.target.value })}
-              className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
+              className="min-w-0 flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
             />
             <span className="text-xs text-neutral-400">–</span>
@@ -510,7 +510,7 @@ function FilterPanel({ filters, period, onFilterChange: setFilters, onReset, onC
               aria-label={t('analyticsPage.filters.to')}
               value={filters.to}
               onChange={e => onFilterChange({ to: e.target.value })}
-              className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
+              className="min-w-0 flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
             />
           </div>
@@ -532,7 +532,7 @@ function FilterPanel({ filters, period, onFilterChange: setFilters, onReset, onC
               placeholder={t('analyticsPage.filters.from')}
               value={filters.distMin}
               onChange={e => onFilterChange({ distMin: e.target.value })}
-              className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
+              className="min-w-0 flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
             />
             <span className="text-xs text-neutral-400">–</span>
@@ -541,7 +541,7 @@ function FilterPanel({ filters, period, onFilterChange: setFilters, onReset, onC
               placeholder={t('analyticsPage.filters.to')}
               value={filters.distMax}
               onChange={e => onFilterChange({ distMax: e.target.value })}
-              className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
+              className="min-w-0 flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
             />
           </div>
@@ -554,7 +554,7 @@ function FilterPanel({ filters, period, onFilterChange: setFilters, onReset, onC
               placeholder={t('analyticsPage.filters.from')}
               value={filters.elevMin}
               onChange={e => onFilterChange({ elevMin: e.target.value })}
-              className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
+              className="min-w-0 flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
             />
             <span className="text-xs text-neutral-400">–</span>
@@ -563,7 +563,7 @@ function FilterPanel({ filters, period, onFilterChange: setFilters, onReset, onC
               placeholder={t('analyticsPage.filters.to')}
               value={filters.elevMax}
               onChange={e => onFilterChange({ elevMax: e.target.value })}
-              className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
+              className="min-w-0 flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
             />
           </div>
@@ -580,7 +580,7 @@ function FilterPanel({ filters, period, onFilterChange: setFilters, onReset, onC
               placeholder={t('analyticsPage.filters.from')}
               value={filters.hrMin}
               onChange={e => onFilterChange({ hrMin: e.target.value })}
-              className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
+              className="min-w-0 flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
             />
             <span className="text-xs text-neutral-400">–</span>
@@ -589,7 +589,7 @@ function FilterPanel({ filters, period, onFilterChange: setFilters, onReset, onC
               placeholder={t('analyticsPage.filters.to')}
               value={filters.hrMax}
               onChange={e => onFilterChange({ hrMax: e.target.value })}
-              className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
+              className="min-w-0 flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
             />
           </div>
@@ -602,7 +602,7 @@ function FilterPanel({ filters, period, onFilterChange: setFilters, onReset, onC
               placeholder={t('analyticsPage.filters.from')}
               value={filters.powerMin}
               onChange={e => onFilterChange({ powerMin: e.target.value })}
-              className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
+              className="min-w-0 flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
             />
             <span className="text-xs text-neutral-400">–</span>
@@ -611,7 +611,7 @@ function FilterPanel({ filters, period, onFilterChange: setFilters, onReset, onC
               placeholder={t('analyticsPage.filters.to')}
               value={filters.powerMax}
               onChange={e => onFilterChange({ powerMax: e.target.value })}
-              className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
+              className="min-w-0 flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
             />
           </div>
@@ -742,7 +742,7 @@ function FilterPanel({ filters, period, onFilterChange: setFilters, onReset, onC
               value={presetName}
               onChange={e => setPresetName(e.target.value)}
               onKeyDown={e => e.key === 'Enter' && handleSavePreset()}
-              className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
+              className="min-w-0 flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
               autoFocus
             />

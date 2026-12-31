@@ -143,6 +143,15 @@ describe('YearProgressionFullscreenModal', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
+  it('can be closed by a button', async () => {
+    const onClose = vi.fn()
+    wrapper(<YearProgressionFullscreenModal open={true} onClose={onClose} />)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Schließen' }))
+
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
   it('renders modal with heading when open=true', () => {
     wrapper(<YearProgressionFullscreenModal open={true} onClose={vi.fn()} />)
     expect(screen.getByRole('dialog')).toBeInTheDocument()
