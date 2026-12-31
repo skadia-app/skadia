@@ -179,13 +179,13 @@ func importWays(ctx context.Context, q pgx.Tx, stagingSchema string) (inserted, 
 	}
 	enrich := routeDefaultsMatch(columns) && slices.Contains(routeCols, "network")
 	rows, derived := wayRows(stagingSchema, colList, enrich)
-	// A row that replaced none has no xmax.
+	// The old conflict key is present only for a row that was overwritten.
 	err = q.QueryRow(ctx, fmt.Sprintf(`
 			WITH written AS (
 				INSERT INTO public.osm_ways (%s, %s)
 				%s
 				ON CONFLICT (osm_id) DO UPDATE SET %s
-				RETURNING xmax = 0 AS fresh)
+				RETURNING OLD.osm_id IS NULL AS fresh)
 			SELECT count(*) FILTER (WHERE fresh), count(*) FILTER (WHERE NOT fresh) FROM written
 		`, colList, strings.Join(derived, ", "), rows, onConflict)).Scan(&inserted, &overwritten)
 	if err != nil {

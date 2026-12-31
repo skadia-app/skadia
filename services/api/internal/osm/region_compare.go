@@ -71,7 +71,7 @@ func (u *regionUpdate) compareRows(ctx context.Context, tx pgx.Tx, table string)
 		return c, err
 	}
 	if _, err := tx.Exec(ctx, fmt.Sprintf(`CREATE TEMP TABLE %s ON COMMIT DROP AS
-		SELECT image FROM
+		SELECT image, copies FROM
 			(SELECT image, count(*) AS copies FROM (SELECT %s AS image FROM (%s) f) i GROUP BY image) file
 			JOIN (SELECT image, count(*) AS copies FROM %s GROUP BY image) stock USING (image, copies)`,
 		c.same, rowImage("f", cols), sourceRows(u.staging, table, cols, false), c.stock), u.region); err != nil {
@@ -80,7 +80,7 @@ func (u *regionUpdate) compareRows(ctx context.Context, tx pgx.Tx, table string)
 	if _, err := tx.Exec(ctx, "ANALYZE "+c.same); err != nil {
 		return c, err
 	}
-	if err := tx.QueryRow(ctx, "SELECT count(*) FROM "+c.stock+" JOIN "+c.same+" USING (image)").Scan(&c.unchanged); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT COALESCE(sum(copies), 0)::bigint FROM "+c.same).Scan(&c.unchanged); err != nil {
 		return c, err
 	}
 	c.changed = total - c.unchanged
