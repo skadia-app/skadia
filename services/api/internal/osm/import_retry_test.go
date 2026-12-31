@@ -175,7 +175,7 @@ func TestImportRetrySignalsAndErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := limitedImporter(t, tc.script)
 			p := Pipeline{DataDir: dir}
-			result := p.importAttempt(t.Context(), "staging_retry", "raw.pbf", "import.lua", os.Environ(), importMemory{dataLimit: 64 * mib}, &processPhaseRecorder{}, nil)
+			result := p.importAttempt(t.Context(), "staging_retry", "raw.pbf", "import.lua", nil, importMemory{dataLimit: 64 * mib}, &processPhaseRecorder{}, nil)
 			if tc.name == "signal after diagnostic" && result.retryReason() != ReadProcessRetry {
 				t.Fatal("signal alone must not claim memory exhaustion")
 			}
@@ -192,7 +192,7 @@ func TestImportMissingExecutable(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := Pipeline{DataDir: dir}
-	result := p.importAttempt(t.Context(), "staging_retry", "raw.pbf", "import.lua", os.Environ(), importMemory{dataLimit: 64 * mib}, nopProgress{}, nil)
+	result := p.importAttempt(t.Context(), "staging_retry", "raw.pbf", "import.lua", nil, importMemory{dataLimit: 64 * mib}, nopProgress{}, nil)
 	if result.err == nil || result.retryable() {
 		t.Fatalf("missing executable: %+v", result)
 	}

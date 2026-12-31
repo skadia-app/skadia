@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -117,7 +118,7 @@ func TestReadPGSettings(t *testing.T) {
 	}
 }
 
-func TestBuildOSM2PGSQLPGOptionsAndEnvHelpers(t *testing.T) {
+func TestBuildOSM2PGSQLPGOptionsAndEnvironment(t *testing.T) {
 	if got := buildOSM2PGSQLPGOptions("", 512, 4); got != "-c maintenance_work_mem=512MB -c max_parallel_maintenance_workers=4" {
 		t.Errorf("buildOSM2PGSQLPGOptions empty = %q", got)
 	}
@@ -138,22 +139,11 @@ func TestBuildOSM2PGSQLPGOptionsAndEnvHelpers(t *testing.T) {
 		t.Error("expected shouldInjectPGOptions=false when SKADIA_OSM_DISABLE_PGOPTIONS=1")
 	}
 
-	env := []string{"PATH=/usr/bin", "PGOPTIONS=-c work_mem=16MB", "HOME=/root"}
-	if got := getEnvVar(env, "PGOPTIONS"); got != "-c work_mem=16MB" {
-		t.Errorf("getEnvVar = %q", got)
-	}
-	updated := setEnvVar(env, "PGOPTIONS", "-c maintenance_work_mem=256MB -c work_mem=16MB")
-	if got := getEnvVar(updated, "PGOPTIONS"); got != "-c maintenance_work_mem=256MB -c work_mem=16MB" {
-		t.Errorf("setEnvVar replace = %q", got)
-	}
-	count := 0
-	for _, e := range updated {
-		if strings.HasPrefix(e, "PGOPTIONS=") {
-			count++
-		}
-	}
-	if count != 1 {
-		t.Errorf("expected exactly 1 PGOPTIONS entry, got %d in %v", count, updated)
+	t.Setenv("SKADIA_OSM_DISABLE_PGOPTIONS", "")
+	t.Setenv("PGOPTIONS", "-c work_mem=16MB")
+	got := (&Pipeline{DBURL: "test-database"}).importEnvironment(PipelineConfig{Categories: []string{"summits"}}, pgTuningInput{AvailRAMMB: 2560})
+	if want := []string{"SKADIA_IMPORT_PEAKS=1", "PGOPTIONS=-c maintenance_work_mem=256MB -c max_parallel_maintenance_workers=2 -c work_mem=16MB"}; !slices.Equal(got, want) {
+		t.Errorf("importEnvironment = %q, want %q", got, want)
 	}
 }
 

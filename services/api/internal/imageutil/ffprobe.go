@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
-	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/extproc"
 )
 
 // VideoMeta enthält die Metadaten eines Videos aus ffprobe.
@@ -61,14 +61,13 @@ func ProbeMediaContext(ctx context.Context, mediaBytes []byte, ext string) (Vide
 		return VideoMeta{}, fmt.Errorf("ffprobe temp close: %w", err)
 	}
 
-	cmd := exec.CommandContext(ctx,
+	cmd := extproc.Command(ctx,
 		"ffprobe",
 		"-v", "quiet",
 		"-print_format", "json",
 		"-show_streams",
 		tmp.Name(),
 	)
-	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() != nil {

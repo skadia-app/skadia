@@ -18,7 +18,11 @@
 //
 // Every tool gets the highest out-of-memory score (OOMScoreAdj): when the
 // memory limit the tools share with the API process is exhausted, the kernel
-// ends the tool, whose work fails and is retried, instead of the API process.
+// ends the tool instead of the API process. Geodata jobs run again; a photo or
+// video is stored without the preview or fingerprint the tool would have made.
+//
+// environment decides what a tool inherits. A tool that opens the database is
+// started with DatabaseCommand.
 package extproc
 
 import (
@@ -48,7 +52,7 @@ var waitDelay = WaitDelay
 const groupPollInterval = 20 * time.Millisecond
 
 // Cmd is an exec.Cmd whose process runs in its own process group. Callers set
-// Stdout, Stderr, Dir and Env and use StdoutPipe/StderrPipe and Start as with
+// Stdout, Stderr and Dir, append to Env (the last value of a name counts) and use StdoutPipe/StderrPipe and Start as with
 // exec.Cmd; Run, Output, CombinedOutput and Wait are this type's own, so that
 // the group kill never outlives the command. They must not replace
 // SysProcAttr, Cancel or WaitDelay.
@@ -99,6 +103,20 @@ func Command(ctx context.Context, name string, args ...string) *Cmd {
 		return err
 	}
 	c.WaitDelay = delay
+	c.Env = environment(false)
+	return c
+}
+
+// DatabaseCommand is Command for a tool that opens the database itself. It
+// also gets the libpq variables, and appName as the name of its sessions
+// (PGAPPNAME). With the name of the pool (dbutil.ApplicationName) they count
+// as sessions of this server's task worker; "" keeps an inherited name.
+func DatabaseCommand(ctx context.Context, appName, name string, args ...string) *Cmd {
+	c := Command(ctx, name, args...)
+	c.Env = environment(true)
+	if appName != "" {
+		c.Env = append(c.Env, "PGAPPNAME="+appName)
+	}
 	return c
 }
 

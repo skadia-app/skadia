@@ -43,6 +43,9 @@ internal/database/dev_user.go global:app.current_user_id
 internal/database/request_tx.go *DB.withRequestActivityScope:app.current_user_id
 internal/database/request_tx.go *DB.withRequestActivityScope:role
 internal/database/value_totals_reapply.go watchValueCheckInputsOfTx:dbaccount.FollowUp
+internal/extproc/env.go environment:os.Environ
+internal/extproc/extproc.go Command:exec.CommandContext
+internal/extproc/extproc.go global:exec.Cmd
 internal/handler/dem_import.go *Handler.runDEMImportJob:dbaccount.MapStructure
 internal/handler/job_reporter.go *Handler.mapJobReporter:MapPool
 internal/osm/country_boundary_index.go refreshCountryBoundaryIndexRows:temp:country_boundary_copy

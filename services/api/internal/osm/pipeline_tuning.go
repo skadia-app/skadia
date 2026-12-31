@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -97,50 +96,4 @@ func buildOSM2PGSQLPGOptions(existing string, maintWorkMemMB int64, maxParallelM
 		return tuning
 	}
 	return tuning + " " + existing
-}
-
-func getEnvVar(env []string, key string) string {
-	prefix := key + "="
-	for _, kv := range slices.Backward(env) {
-		if value, ok := strings.CutPrefix(kv, prefix); ok {
-			return value
-		}
-	}
-	return ""
-}
-
-// withChildApplicationName gives osm2pgsql's own libpq sessions the
-// application_name of the pool's sessions (PGAPPNAME). A server process opens
-// its pool with the worker's name, so the task engine attributes these
-// sessions to the worker; pools of command-line subcommands set none and
-// their child processes stay unnamed.
-func (p *Pipeline) withChildApplicationName(env []string) []string {
-	if p == nil || p.Pool == nil {
-		return env
-	}
-	name := p.Pool.Config().ConnConfig.RuntimeParams["application_name"]
-	if name == "" {
-		return env
-	}
-	return setEnvVar(env, "PGAPPNAME", name)
-}
-
-func setEnvVar(env []string, key, value string) []string {
-	prefix := key + "="
-	out := make([]string, 0, len(env)+1)
-	replaced := false
-	for _, entry := range env {
-		if strings.HasPrefix(entry, prefix) {
-			if !replaced {
-				out = append(out, prefix+value)
-				replaced = true
-			}
-			continue
-		}
-		out = append(out, entry)
-	}
-	if !replaced {
-		out = append(out, prefix+value)
-	}
-	return out
 }

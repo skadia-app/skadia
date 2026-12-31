@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/extproc"
 )
 
@@ -142,9 +143,11 @@ func canLimitData() bool {
 	return err == nil
 }
 
+// importEnvironment returns the variables osm2pgsql gets in addition to its
+// inherited environment.
 func (p *Pipeline) importEnvironment(config PipelineConfig, pg pgTuningInput) []string {
 	// Environment variables for the Lua script.
-	envVars := os.Environ()
+	var envVars []string
 	for _, cat := range config.Categories {
 		if envVarList, ok := categoryEnvVars[cat]; ok {
 			for _, envVar := range envVarList {
@@ -153,14 +156,12 @@ func (p *Pipeline) importEnvironment(config PipelineConfig, pg pgTuningInput) []
 		}
 	}
 
-	envVars = p.withChildApplicationName(envVars)
-
 	// PostgreSQL import tuning passed to osm2pgsql via PGOPTIONS (applies to
 	// osm2pgsql's own libpq sessions without pinning an unused pgx pool connection).
 	if shouldInjectPGOptions(p.DBURL) {
 		maintWorkMemMB, maxParallelMaintWorkers := computeOSMImportPGTuning(pg)
-		pgOptions := buildOSM2PGSQLPGOptions(getEnvVar(envVars, "PGOPTIONS"), maintWorkMemMB, maxParallelMaintWorkers)
-		envVars = setEnvVar(envVars, "PGOPTIONS", pgOptions)
+		pgOptions := buildOSM2PGSQLPGOptions(os.Getenv("PGOPTIONS"), maintWorkMemMB, maxParallelMaintWorkers)
+		envVars = append(envVars, "PGOPTIONS="+pgOptions)
 		slog.Info("osm import: PGOPTIONS configured for osm2pgsql",
 			"maintenance_work_mem_mb", maintWorkMemMB,
 			"max_parallel_maintenance_workers", maxParallelMaintWorkers)
@@ -178,8 +179,8 @@ func (p *Pipeline) importAttempt(ctx context.Context, stagingSchema, importPBF, 
 		limit := strconv.FormatInt(plan.dataLimit, 10)
 		args = append([]string{"--data=" + limit + ":" + limit, "--", "osm2pgsql"}, args...)
 	}
-	cmd := extproc.Command(ctx, tool, args...)
-	cmd.Env = envVars
+	cmd := extproc.DatabaseCommand(ctx, dbutil.ApplicationName(p.Pool), tool, args...)
+	cmd.Env = append(cmd.Env, envVars...)
 
 	return runImporter(cmd, reporter, ended)
 }
