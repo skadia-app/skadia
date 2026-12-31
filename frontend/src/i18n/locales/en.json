@@ -15130,6 +15130,10 @@
         "label": "Delete expired request keys",
         "description": "Removes the keys that detect duplicate requests once they expire."
       },
+      "maintenance_agent_rate_limits": {
+        "label": "Delete expired assistant limits",
+        "description": "Removes expired counters that limit requests to the assistant."
+      },
       "geodata_osm_update": {
         "label": "Update map data",
         "description": "Updates all imported OSM regions one after another."

@@ -15130,6 +15130,10 @@
         "label": "Elimina le chiavi di richiesta scadute",
         "description": "Rimuove alla scadenza le chiavi che riconoscono le richieste inviate due volte."
       },
+      "maintenance_agent_rate_limits": {
+        "label": "Elimina i limiti scaduti dell'assistente",
+        "description": "Rimuove i contatori scaduti che limitano le richieste all'assistente."
+      },
       "geodata_osm_update": {
         "label": "Aggiorna i dati cartografici",
         "description": "Aggiorna una dopo l'altra tutte le regioni OSM importate."

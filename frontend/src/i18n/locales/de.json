@@ -15130,6 +15130,10 @@
         "label": "Abgelaufene Anfrageschlüssel löschen",
         "description": "Entfernt Schlüssel, die doppelt gesendete Anfragen erkennen, nach ihrem Ablauf."
       },
+      "maintenance_agent_rate_limits": {
+        "label": "Abgelaufene Assistenten-Limits löschen",
+        "description": "Entfernt abgelaufene Zähler, die die Anfragen an den Assistenten begrenzen."
+      },
       "geodata_osm_update": {
         "label": "Kartendaten aktualisieren",
         "description": "Aktualisiert alle importierten OSM-Regionen nacheinander."

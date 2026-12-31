@@ -15130,6 +15130,10 @@
         "label": "Eliminar claves de solicitud caducadas",
         "description": "Elimina al caducar las claves que detectan solicitudes enviadas dos veces."
       },
+      "maintenance_agent_rate_limits": {
+        "label": "Eliminar límites caducados del asistente",
+        "description": "Elimina los contadores caducados que limitan las solicitudes al asistente."
+      },
       "geodata_osm_update": {
         "label": "Actualizar datos cartográficos",
         "description": "Actualiza una tras otra todas las regiones OSM importadas."

@@ -49,6 +49,24 @@ func TestJobKindsHaveNames(t *testing.T) {
 	}
 }
 
+func TestMaintenanceTasksHaveTexts(t *testing.T) {
+	raw, err := os.ReadFile("../../cmd/api/tasks_wiring.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := regexp.MustCompile(`"maintenance\.([a-z_]+)"`).FindAllStringSubmatch(string(raw), -1)
+	if len(keys) == 0 {
+		t.Fatal("no maintenance task keys found")
+	}
+	for _, key := range keys {
+		for _, text := range []string{"label", "description"} {
+			textsInEveryLanguage(t, []string{key[1]}, func(code string) string {
+				return "tasks.catalog.maintenance_" + code + "." + text
+			})
+		}
+	}
+}
+
 func sameCodes(t *testing.T, what string, written, listed []string) {
 	t.Helper()
 	for _, code := range written {

@@ -15130,6 +15130,10 @@
         "label": "Supprimer les clés de requête expirées",
         "description": "Supprime à leur expiration les clés qui détectent les requêtes envoyées en double."
       },
+      "maintenance_agent_rate_limits": {
+        "label": "Supprimer les limites expirées de l'assistant",
+        "description": "Supprime les compteurs expirés qui limitent les requêtes à l'assistant."
+      },
       "geodata_osm_update": {
         "label": "Mettre à jour les données cartographiques",
         "description": "Met à jour toutes les régions OSM importées l'une après l'autre."
