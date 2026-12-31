@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useToast } from '@/lib/toast'
 import { getWeatherSettings, updateWeatherSettings } from '@/api/settings'
 import { apiClient } from '@/api/client'
@@ -17,6 +17,9 @@ interface Edit {
   prefs: WeatherPrefs
   session: typeof authSession
 }
+
+/** The latest preference edit outlives a page instance, just as the query cache does. */
+const latestEdits = new WeakMap<QueryClient, WeatherPrefs>()
 
 function roundWeatherThresholdValue(value: number): number {
   return Number(value.toFixed(3))
@@ -51,14 +54,19 @@ export function WeatherSettings() {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const mutation = useMutation({
+    // One save at a time, so that neither the server nor the answers can swap two edits.
+    scope: { id: 'weather-settings' },
     // An edit of one account must not be sent once another has taken over.
     mutationFn: async ({ prefs, session }: Edit) => (session === authSession ? updateWeatherSettings(prefs) : null),
-    onSuccess: data => {
-      if (!data) return
+    onSuccess: (data, sent) => {
+      // Only the answer to the last edit counts, an earlier one would take a newer edit with it.
+      if (!data || sent.prefs !== latestEdits.get(queryClient)) return
       queryClient.setQueryData(['weatherSettings'], data)
       setDraft(null)
     },
-    onError: () => {
+    onError: (_error, sent) => {
+      if (sent.session !== authSession) return
+      if (sent.prefs === latestEdits.get(queryClient)) queryClient.invalidateQueries({ queryKey: ['weatherSettings'] })
       addToast({
         type: 'error',
         title: t('settings.weather.toasts.errorTitle'),
@@ -74,8 +82,12 @@ export function WeatherSettings() {
     if (!timerRef.current) return
     clearTimeout(timerRef.current)
     timerRef.current = null
-    if (editedRef.current) mutate(editedRef.current)
-  }, [mutate])
+    const edit = editedRef.current
+    if (!edit || edit.session !== authSession) return
+    // Whoever comes back before the answer goes on from this edit, not from the state before it.
+    queryClient.setQueryData(['weatherSettings'], edit.prefs)
+    mutate(edit)
+  }, [mutate, queryClient])
 
   // Leaving the page sends it at once instead of dropping it.
   useEffect(() => flush, [flush])
@@ -104,6 +116,7 @@ export function WeatherSettings() {
     const next = { ...localPrefs, ...patch }
     setDraft(next)
     editedRef.current = { prefs: next, session: authSession }
+    latestEdits.set(queryClient, next)
     if (timerRef.current) clearTimeout(timerRef.current)
     timerRef.current = setTimeout(flush, 800)
   }
