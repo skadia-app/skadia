@@ -23,14 +23,15 @@ var (
 	ErrPrivacyZoneConfirmationRequired = errors.New("privacy zone confirmation required")
 )
 
-// Segment matching and stop detection both look for geometries within
-// trackNearDistanceM of a track (geodesic distance).
+// Stop detection and the import of segments look for geometries within
+// trackNearDistanceM of a track (geodesic distance). For a ride on a course the
+// track must pass the boxes at both ends, see reachesCourseEndsSQL.
 //
 // The geodesic check alone cannot use a GiST index (the indexes are on the
 // geometry columns, not on geography casts), so the queries first narrow the
 // rows with bounding boxes: segmentNearBoxSQL grows a geometry's box by at
-// least trackNearDistanceM in every direction, so a geometry within that
-// distance always overlaps it. North-south the margin is 0.001 degrees (at
+// least trackNearDistanceM in every direction outside the polar cap. North-south
+// the margin is 0.001 degrees (at
 // least 110 m); east-west it is 0.001/cos(latitude) degrees at the box's
 // highest absolute latitude plus the north-south margin, with the latitude
 // capped at 89.99 degrees. A grown box that reaches past longitude +-180 is
@@ -44,6 +45,16 @@ func segmentNearBoxSQL(expr string) string {
 	return fmt.Sprintf(`ST_Expand(%[1]s,
 			0.001 / cos(radians(LEAST(GREATEST(abs(ST_YMin(%[1]s)), abs(ST_YMax(%[1]s))) + 0.001, 89.99))),
 			0.001)`, expr)
+}
+
+// segmentEndNearBoxSQL avoids narrowing the endpoint box with the longitude
+// scale clamp near the poles. Keep the latitude margin but include all longitudes
+// there, since even widely separated longitudes can be within the matching radius.
+func segmentEndNearBoxSQL(point string) string {
+	return fmt.Sprintf(`CASE WHEN abs(ST_Y(%[1]s)) + 0.001 >= 89.99
+			THEN ST_MakeEnvelope(-180, GREATEST(-90, ST_Y(%[1]s) - 0.001),
+				180, LEAST(90, ST_Y(%[1]s) + 0.001), ST_SRID(%[1]s))
+			ELSE %[2]s END`, point, segmentNearBoxSQL(point))
 }
 
 // segmentNearWrappedBoxSQL returns the geometry box shifted by 360 degrees
@@ -69,6 +80,40 @@ func Within100MetersSQL(a, b string) string {
 	return segmentNearBoxesSQL(a, box, segmentNearWrappedBoxSQL(box)) +
 		fmt.Sprintf(`
 		  AND ST_DWithin(%[1]s::geography, %[2]s::geography, %[3]d)`, b, a, trackNearDistanceM)
+}
+
+// intersectsNearBoxSQL checks whether a track passes through a grown box or its
+// copy across the antimeridian. The bounding box of a track alone can cover a
+// wide area the rider never visited.
+func intersectsNearBoxSQL(track, box string) string {
+	wrapped := segmentNearWrappedBoxSQL(box)
+	return "(" + segmentNearBoxesSQL(track, box, wrapped) +
+		" AND (ST_Intersects(" + track + "," + box + ") OR ST_Intersects(" + track + "," + wrapped + ")))"
+}
+
+// reachesCourseEndsSQL checks whether a ride comes near both ends of the course
+// of a segment version, given by its alias. Every match needs that: it has
+// recorded points, which are vertices of the track, within
+// SegmentEndpointProximityM of both ends. A lap only has a finish, where its
+// line starts; the lines of older lap courses need not end there. The grown
+// boxes reach at least trackNearDistanceM, so no match is lost. The track and
+// the course must not be NULL.
+//
+// Do not compare a ride and a course by the geodesic distance of their lines
+// instead. That takes time in proportion to the product of their numbers of
+// points.
+func reachesCourseEndsSQL(track, version string) string {
+	return `NOT EXISTS (
+		SELECT 1
+		FROM (
+			SELECT ` + segmentEndNearBoxSQL("p.point") + ` AS box
+			FROM unnest(ARRAY[
+				ST_StartPoint(` + version + `.track),
+				CASE WHEN ` + version + `.eligibility_segment_type = '` + SegmentTypeLap + `'
+				     THEN ST_StartPoint(` + version + `.track) ELSE ST_EndPoint(` + version + `.track) END
+			]) AS p(point)
+		) course_end
+		WHERE NOT ` + intersectsNearBoxSQL(track, "course_end.box") + `)`
 }
 
 // segmentVersionsNearSQL returns the box test of the geometry column col
@@ -169,7 +214,8 @@ func (search candidateSearch) candidates(ctx context.Context, q Querier, scope S
 	return candidates, rows.Err()
 }
 
-// GetSpatialCandidateSegments checks the boxes before the geodesic distance.
+// GetSpatialCandidateSegments returns the courses whose ends the activity
+// reaches, see reachesCourseEndsSQL. It checks the boxes of the lines before it reads them.
 // Only lift detection stores efforts on lifts imported from map data.
 func GetSpatialCandidateSegments(ctx context.Context, q Querier, scope SegmentMatchScope, activityTraitBucketKey string, activityDate time.Time) ([]CandidateSegment, error) {
 	search := candidateSearch{
@@ -197,9 +243,7 @@ func GetSpatialCandidateSegments(ctx context.Context, q Querier, scope SegmentMa
 		  AND sv.track IS NOT NULL
 		  AND ` + segmentNearBoxesSQL("sv.track", "near.box", "near.wrapped_box"),
 		track: "ST_AsBinary(sv.track)",
-		// The scalar subquery converts the single activity track once, even
-		// when many versions need the exact distance check.
-		exact: fmt.Sprintf(" AND ST_DWithin((SELECT track_full::geography FROM near), sv.track::geography, %d)", trackNearDistanceM),
+		exact: " AND " + reachesCourseEndsSQL("near.track_full", "sv"),
 	}
 	return search.candidates(ctx, q, scope, activityTraitBucketKey, activityDate)
 }

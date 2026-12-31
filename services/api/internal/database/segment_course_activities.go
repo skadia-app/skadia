@@ -51,14 +51,6 @@ func (db *DB) EditableCourse(ctx context.Context, id, user string) (SegmentEndpo
 	return ep, line, err
 }
 
-// Keep the indexable overlap check separate from the planar intersection.
-// A track's bounding box alone can cover a wide area the rider never visited.
-func intersectsCourseEndSQL(box string) string {
-	wrapped := segmentNearWrappedBoxSQL(box)
-	return segmentNearBoxesSQL("t.track_full", box, wrapped) +
-		" AND (ST_Intersects(t.track_full," + box + ") OR ST_Intersects(t.track_full," + wrapped + "))"
-}
-
 // The full track only narrows the search. If it is unavailable, inspect the
 // effective samples directly, just as for every other candidate.
 func (db *DB) CourseCandidates(ctx context.Context, user, cursor string, ep SegmentEndpoints, limit int) ([]CourseActivity, error) {
@@ -80,8 +72,8 @@ func (db *DB) CourseCandidates(ctx context.Context, user, cursor string, ep Segm
  AND (NOT EXISTS (SELECT 1 FROM activity_tracks t WHERE t.activity_id=a.id AND t.track_full IS NOT NULL)
    OR EXISTS (SELECT 1 FROM activity_tracks t CROSS JOIN ends
     WHERE t.activity_id=a.id AND t.track_full IS NOT NULL
-      AND `+intersectsCourseEndSQL("ends.entry_box")+`
-      AND `+intersectsCourseEndSQL("ends.exit_box")+`))
+      AND `+intersectsNearBoxSQL("t.track_full", "ends.entry_box")+`
+      AND `+intersectsNearBoxSQL("t.track_full", "ends.exit_box")+`))
  %s ORDER BY a.started_at DESC, a.id DESC LIMIT $%d`, boundary, len(args)), args...)
 	if err != nil {
 		return nil, err
