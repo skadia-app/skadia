@@ -17,6 +17,7 @@ import { useECharts } from '@/hooks/useECharts'
 import { sliderDay, withDayFormat } from '@/lib/chartCrosshair'
 import { presetToRange, type DateRange } from '@/lib/accountDay'
 import { useAccountToday } from '@/providers/UserProvider'
+import { PanelFilterNote } from '@/components/analytics/filters/FilterNotes'
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { escapeHtml } from '@/lib/html'
 import { fmtNumber } from '@/lib/format'
@@ -259,6 +260,7 @@ export default function RunningFormTrend() {
 
   return (
     <div>
+      <PanelFilterNote tab="training" panel="RunningFormTrend" className="mb-2" />
       {/* Header */}
       <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
         <div>

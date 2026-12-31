@@ -6,6 +6,7 @@ import WarningsPanel from '@/components/analytics/insights/WarningsPanel'
 import FitnessProjection from '@/components/analytics/insights/FitnessProjection'
 import TrainingClusters from '@/components/analytics/insights/TrainingClusters'
 import CorrelationsPanel from '@/components/analytics/insights/CorrelationsPanel'
+import { TabFilterNote } from '@/components/analytics/filters/FilterNotes'
 import ReadinessCardFull from '@/components/analytics/ReadinessCard'
 import { useAccountToday } from '@/providers/UserProvider'
 
@@ -61,6 +62,8 @@ export default function InsightsTab() {
           )}
         </button>
       </div>
+
+      <TabFilterNote tab="insights" />
 
       {refreshMutation.isSuccess && (
         <div className="rounded-lg bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">

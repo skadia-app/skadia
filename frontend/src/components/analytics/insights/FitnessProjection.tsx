@@ -9,7 +9,6 @@ import type { Projection } from '@/api/analytics'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
 import { useECharts } from '@/hooks/useECharts'
 import { dayTooltip, seriesLine } from '@/components/analytics/health/healthChart'
-import FilterActiveBadge from '@/components/analytics/filters/FilterActiveBadge'
 import { fmtDay, fmtNumber } from '@/lib/format'
 
 echarts.use([BarChart, LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
@@ -176,7 +175,6 @@ export default function FitnessProjection() {
           <h3 className="text-sm font-semibold text-neutral-700 dark:text-neutral-200">
             {t('analyticsHealthInsights.projection.title')}
           </h3>
-          <FilterActiveBadge />
         </div>
         <div className="flex flex-col items-center justify-center h-[120px] gap-2 text-neutral-400 text-sm">
           <svg className="w-8 h-8 opacity-40" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -201,7 +199,6 @@ export default function FitnessProjection() {
         <h3 className="text-sm font-semibold text-neutral-700 dark:text-neutral-200">
           {t('analyticsHealthInsights.projection.title')}
         </h3>
-        <FilterActiveBadge />
       </div>
 
       {/* Overview chart */}

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { fetchLifetimeStats } from '@/api/analytics'
 import type { LifetimeStats as LifetimeStatsData } from '@/api/analytics'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
+import { PanelFilterNote } from '@/components/analytics/filters/FilterNotes'
 import { fmtDuration, fmtNumber } from '@/lib/format'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
@@ -196,9 +197,12 @@ export default function LifetimeStats() {
       {/* Streak badges */}
       {(data.current_day_streak > 0 || data.max_day_streak > 0) && (
         <div>
-          <h3 className="text-sm font-semibold text-neutral-600 dark:text-neutral-400 mb-3 uppercase tracking-wide">
-            {t('analyticsTrainingStats.streaks.title')}
-          </h3>
+          <div className="flex flex-wrap items-center gap-2 mb-3">
+            <h3 className="text-sm font-semibold text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">
+              {t('analyticsTrainingStats.streaks.title')}
+            </h3>
+            <PanelFilterNote tab="stats" panel="LifetimeStreaks" />
+          </div>
           <div className="flex flex-wrap gap-2">
             {data.current_day_streak > 0 && (
               <StreakBadge label={t('analyticsTrainingStats.lifetime.currentStreak')} count={data.current_day_streak} />

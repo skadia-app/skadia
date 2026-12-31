@@ -23,6 +23,9 @@ vi.mock('@/lib/analyticsFilters', () => ({
   }),
 }))
 
+// The notes on the filter have their own tests.
+vi.mock('@/components/analytics/filters/FilterNotes', () => ({ PanelFilterNote: () => null }))
+
 // ── API mocks ─────────────────────────────────────────────────────────────────
 
 const mockFetchLifetimeStats = vi.fn()

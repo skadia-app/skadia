@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react'
+import { useCallback } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import * as echarts from 'echarts/core'
 import { ScatterChart } from 'echarts/charts'
@@ -7,12 +7,10 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { useTranslation } from 'react-i18next'
 import { fetchHRVCorrelation } from '@/api/analytics'
 import { escapeHtml } from '@/lib/html'
-import { useAnalyticsFilters } from '@/lib/analyticsFilters'
 import { useHealthRange } from '@/components/analytics/filters/HealthRangeContext'
 import HealthSection from '@/components/analytics/health/HealthSection'
 import { pointTooltip, valueAxis } from '@/components/analytics/health/healthChart'
 import { useECharts } from '@/hooks/useECharts'
-import FilterActiveBadge from '@/components/analytics/filters/FilterActiveBadge'
 import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { fmtNumber } from '@/lib/format'
 
@@ -34,20 +32,14 @@ function interpretLabel(interpretation: string, t: ReturnType<typeof useTranslat
 
 export default function HRVCorrelationChart() {
   const { t, i18n } = useTranslation()
-  const { toQueryString } = useAnalyticsFilters()
   const { from, to } = useHealthRange()
   const locale = i18n.language || FALLBACK_LANGUAGE
   const formatNumber = useCallback((value: number) => fmtNumber(value, 0, locale), [locale])
   const formatOneDecimal = useCallback((value: number) => fmtNumber(value, 1, locale), [locale])
   const formatTwoDecimals = useCallback((value: number) => fmtNumber(value, 2, locale), [locale])
 
-  const queryParams = useMemo(() => {
-    const base = toQueryString()
-    const params = new URLSearchParams(base)
-    params.set('from', from)
-    params.set('to', to)
-    return params.toString()
-  }, [toQueryString, from, to])
+  // The server reads the two days and nothing else.
+  const queryParams = new URLSearchParams({ from, to }).toString()
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ['analytics', 'hrv-correlation', queryParams],
@@ -118,7 +110,6 @@ export default function HRVCorrelationChart() {
     <HealthSection
       title={t('analyticsHealthInsights.hrvCorrelation.title')}
       subtitle={t('analyticsHealthInsights.hrvCorrelation.subtitle')}
-      titleExtra={<FilterActiveBadge />}
       summary={
         data && (
           <div className="flex items-center gap-3 flex-wrap">

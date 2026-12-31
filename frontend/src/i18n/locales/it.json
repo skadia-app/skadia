@@ -6384,6 +6384,8 @@
       "save": "Salva",
       "cancel": "Annulla",
       "saveAsPreset": "+ Salva come preset filtro",
+      "notAppliedHere": "Il filtro non vale qui",
+      "openFilters": "Apri i filtri",
       "triState": {
         "all": "Tutti",
         "only": "Solo",
