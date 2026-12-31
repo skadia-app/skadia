@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -55,59 +54,70 @@ func (h *Handler) DeleteActivity(w http.ResponseWriter, r *http.Request) {
 // deleteActivity deletes an owned activity and answers the request. Its legs or
 // fusion sources are deleted with it or become activities of their own.
 func (h *Handler) deleteActivity(w http.ResponseWriter, r *http.Request, userID, id string, deleteSources bool) {
-	// Snapshot the parent with its legs or sources for row-lock revalidation.
-	// Retained ones are detached in the deletion transaction.
-	lockCtx, cancelLock := context.WithTimeout(r.Context(), 60*time.Second)
-	defer cancelLock()
-	ids, err := h.DB.ActivityDeleteIDs(lockCtx, userID, []string{id})
-	if err != nil {
-		writeDeleteError(w, r, err, []string{id}, "failed to list activity sources")
+	deleted, cleanupPending, ok := h.deleteActivitySelection(w, r, userID, []string{id}, deleteSources)
+	if !ok {
 		return
 	}
-	if !slices.Contains(ids, id) {
+	if deleted == 0 {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
 		return
 	}
-	deletedIDs := []string{id}
-	if deleteSources {
-		deletedIDs = ids
-	}
-	// Stop registered work before waiting for its lock. Keep source work alive
-	// when its activity is retained; the transaction still locks and revalidates
-	// all source rows before detaching them.
-	cancelFusionCleanup(deletedIDs...)
-	unlock, err := h.DB.AcquireActivityPostProcessLocks(lockCtx, append([]string{"!multisport:" + userID}, deletedIDs...))
-	if err != nil {
-		writeDeleteError(w, r, err, []string{id}, "failed to lock activity")
-		return
-	}
-	defer unlock()
-
-	fileIDs, err := h.collectBulkActivityFiles(lockCtx, h.DB.Pool, userID, deletedIDs)
-	if err != nil {
-		writeDeleteError(w, r, err, []string{id}, "failed to list activity files")
-		return
-	}
-	// Finish the row transaction independently of a disconnected client.
-	// File cleanup happens only after commit.
-	deleteCtx, cancelDelete := context.WithTimeout(context.WithoutCancel(r.Context()), 60*time.Second)
-	defer cancelDelete()
-	if err := h.DB.DeleteActivitySelection(deleteCtx, userID, id, ids, deleteSources); err != nil {
-		writeDeleteError(w, r, err, []string{id}, "failed to delete activity")
-		return
-	}
-	if h.cleanupBulkActivityFiles(deleteCtx, userID, fileIDs) {
+	if cleanupPending {
 		// Preserve the existing no-content success contract: rows are already
 		// deleted, and a cleanup failure must not invite another deletion.
 		slog.Warn("delete activity: post-commit file cleanup incomplete", "id", id)
 	}
-	unlock()
-	if !deleteSources {
-		h.refreshReleasedMetaCompanions(r.Context(), userID, slices.DeleteFunc(ids, func(other string) bool { return other == id }))
-	}
-
-	cacheCtx, cacheCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
-	defer cacheCancel()
-	h.DB.InvalidateTerraIncognitaCache(cacheCtx, userID)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// deleteActivitySelection deletes the owned activities among selectedIDs with
+// their files, and with deleteSources also their legs or fusion sources. It
+// answers the request only if it fails.
+func (h *Handler) deleteActivitySelection(w http.ResponseWriter, r *http.Request, userID string, selectedIDs []string, deleteSources bool) (deleted int64, cleanupPending, ok bool) {
+	// Snapshot the selection with its legs or sources for row-lock
+	// revalidation. Retained ones are detached in the deletion transaction.
+	lockCtx, cancelLock := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancelLock()
+	plan, err := h.DB.PlanActivityDeletion(lockCtx, userID, selectedIDs, deleteSources)
+	if err != nil {
+		writeDeleteError(w, r, err, selectedIDs, "failed to list activity sources")
+		return 0, false, false
+	}
+	if len(plan.DeletedIDs) == 0 {
+		return 0, false, true
+	}
+	// Stop registered work before waiting for its lock. Keep source work alive
+	// when its activity is retained; the transaction still locks and revalidates
+	// all source rows before detaching them.
+	cancelFusionCleanup(plan.DeletedIDs...)
+	unlock, err := h.DB.AcquireActivityPostProcessLocks(lockCtx, append([]string{"!multisport:" + userID}, plan.DeletedIDs...))
+	if err != nil {
+		writeDeleteError(w, r, err, selectedIDs, "failed to lock activities")
+		return 0, false, false
+	}
+	defer unlock()
+
+	fileIDs, err := h.collectBulkActivityFiles(lockCtx, h.DB.Pool, userID, plan.DeletedIDs)
+	if err != nil {
+		writeDeleteError(w, r, err, selectedIDs, "failed to list activity files")
+		return 0, false, false
+	}
+	// Finish the destructive phase even if the client disconnects. Files are
+	// touched only after the row transaction commits, so a failed DB write
+	// cannot strand live activities without their original files.
+	deleteCtx, cancelDelete := context.WithTimeout(context.WithoutCancel(r.Context()), 60*time.Second)
+	defer cancelDelete()
+	deleted, err = h.DB.DeletePlannedActivities(deleteCtx, userID, plan)
+	if err != nil {
+		writeDeleteError(w, r, err, selectedIDs, "failed to delete activities")
+		return 0, false, false
+	}
+	cleanupPending = h.cleanupBulkActivityFiles(deleteCtx, userID, fileIDs)
+	unlock()
+	h.refreshReleasedMetaCompanions(r.Context(), userID, plan.ReleasedIDs)
+
+	cacheCtx, cancelCache := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+	defer cancelCache()
+	h.DB.InvalidateTerraIncognitaCache(cacheCtx, userID)
+	return deleted, cleanupPending, true
 }

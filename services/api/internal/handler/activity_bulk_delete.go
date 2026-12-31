@@ -32,46 +32,10 @@ func (h *Handler) DeleteActivities(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "ids must contain between 1 and 500 entries", r.URL.Path)
 		return
 	}
-	lockCtx, cancelLock := context.WithTimeout(r.Context(), 60*time.Second)
-	defer cancelLock()
-	ids, err := h.DB.ActivityDeleteIDs(lockCtx, userID, body.IDs)
-	if err != nil {
-		writeDeleteError(w, r, err, body.IDs, "failed to list activities")
+	deleted, cleanupPending, ok := h.deleteActivitySelection(w, r, userID, body.IDs, true)
+	if !ok {
 		return
 	}
-	if len(ids) == 0 {
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{"deleted": 0})
-		return
-	}
-	cancelFusionCleanup(ids...)
-	lockIDs := append([]string{"!multisport:" + userID}, ids...)
-	unlock, err := h.DB.AcquireActivityPostProcessLocks(lockCtx, lockIDs)
-	if err != nil {
-		writeDeleteError(w, r, err, body.IDs, "failed to lock activities")
-		return
-	}
-	defer unlock()
-
-	fileIDs, err := h.collectBulkActivityFiles(lockCtx, h.DB.Pool, userID, ids)
-	if err != nil {
-		writeDeleteError(w, r, err, body.IDs, "failed to list activity files")
-		return
-	}
-	// Finish the destructive phase even if the client disconnects. Files are
-	// touched only after the row transaction commits, so a failed DB write
-	// cannot strand live activities without their original files.
-	deleteCtx, cancelDelete := context.WithTimeout(context.WithoutCancel(r.Context()), 60*time.Second)
-	defer cancelDelete()
-	deleted, err := h.DB.DeleteSelectedActivities(deleteCtx, userID, body.IDs, ids)
-	if err != nil {
-		writeDeleteError(w, r, err, body.IDs, "failed to delete activities")
-		return
-	}
-	cleanupPending := h.cleanupBulkActivityFiles(deleteCtx, userID, fileIDs)
-	unlock()
-	cacheCtx, cancelCache := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
-	defer cancelCache()
-	h.DB.InvalidateTerraIncognitaCache(cacheCtx, userID)
 	response := map[string]any{"deleted": deleted}
 	if cleanupPending {
 		// The records are gone; do not report the operation as a failed delete.

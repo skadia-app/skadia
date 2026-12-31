@@ -214,8 +214,7 @@ func TestActivityDeleteFileCleanupRenewsExpiredDeadline(t *testing.T) {
 		fileID, f.user).Scan(&path); err != nil {
 		t.Fatal(err)
 	}
-	ids := []string{activityID}
-	if n, err := f.h.DB.DeleteSelectedActivities(ctx, f.user, ids, ids); err != nil || n != 1 {
+	if n, err := f.h.DB.DeleteActivities(ctx, f.user, []string{activityID}); err != nil || n != 1 {
 		t.Fatalf("commit activity delete: count = %d, err = %v", n, err)
 	}
 
@@ -555,14 +554,14 @@ func TestBulkDeleteChangedSelectionLeavesActivitiesIntact(t *testing.T) {
 	parent, _ := f.activity(t, "")
 	child, _ := f.activity(t, parent)
 	ctx := context.Background()
-	ids, err := f.h.DB.ActivityDeleteIDs(ctx, f.user, []string{parent})
+	plan, err := f.h.DB.PlanActivityDeletion(ctx, f.user, []string{parent}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.pool.Exec(ctx, `UPDATE activities SET parent_id = NULL WHERE id = $1`, child); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.h.DB.DeleteSelectedActivities(ctx, f.user, []string{parent}, ids); !errors.Is(err, database.ErrActivityDeleteSelectionChanged) {
+	if _, err := f.h.DB.DeletePlannedActivities(ctx, f.user, plan); !errors.Is(err, database.ErrActivityDeleteSelectionChanged) {
 		t.Fatalf("changed selection error=%v", err)
 	}
 	var count int

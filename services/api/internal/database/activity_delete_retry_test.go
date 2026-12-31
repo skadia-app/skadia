@@ -25,6 +25,10 @@ func TestActivityDeletionDeadlockRetry(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			plan, err := db.PlanActivityDeletion(ctx, user, ids, true)
+			if err != nil {
+				t.Fatal(err)
+			}
 			cfg := db.Pool.Config()
 			cfg.ConnConfig.RuntimeParams["deadlock_timeout"] = "3s"
 			pool, err := pgxpool.NewWithConfig(ctx, cfg)
@@ -60,7 +64,7 @@ func TestActivityDeletionDeadlockRetry(t *testing.T) {
 					_, err := writer.DeleteActivities(ctx, user, ids)
 					done <- err
 				default:
-					_, err := writer.DeleteSelectedActivities(ctx, user, ids, ids)
+					_, err := writer.DeletePlannedActivities(ctx, user, plan)
 					done <- err
 				}
 			}()

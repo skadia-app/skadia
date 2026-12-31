@@ -689,7 +689,7 @@ func TestDeleteActivitySourcesDeleteLocksAllBeforeMutating(t *testing.T) {
 	// A slow query is no conflict, even though it meets the same deadline.
 	reqCtx, cancel = context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
-	slow := hookedTestPool(t, queryHook{text: "SELECT a.id::text FROM activities a", onStart: func() { <-reqCtx.Done() }})
+	slow := hookedTestPool(t, queryHook{text: "SELECT a.id::text, $3 OR", onStart: func() { <-reqCtx.Done() }})
 	if rr := remove(&Handler{DB: &database.DB{Pool: slow}}); rr.Code != http.StatusInternalServerError {
 		t.Fatalf("DeleteActivity with a slow query = %d, want 500", rr.Code)
 	}
