@@ -63,6 +63,44 @@ skadia_runtime_unavailable_message() {
     esac
 }
 
+# skadia_docker_host_kind
+# Prints which kind of Docker daemon runs the containers: desktop, rootless,
+# userns (it maps user numbers), system (an ordinary one on this machine) or
+# unknown. Returns 1 when the daemon does not answer.
+skadia_docker_host_kind() {
+    local system kernel
+    system="$(docker info --format '{{.OperatingSystem}} {{.SecurityOptions}} {{.KernelVersion}}' 2>/dev/null)" || return 1
+    kernel="$(uname -r)"
+    case "${system,,}" in
+        *"docker desktop"*) printf 'desktop\n' ;;
+        *name=rootless*) printf 'rootless\n' ;;
+        *name=userns*) printf 'userns\n' ;;
+        # Another kernel means another machine or a virtual one.
+        *" ["*"] ${kernel,,}") printf 'system\n' ;;
+        *) printf 'unknown\n' ;;
+    esac
+}
+
+# skadia_container_user_numbers RUNTIME
+# Prints how the containers of RUNTIME see the user numbers of this machine:
+# same, unshare ("RUNTIME unshare" shows them as a container does), desktop
+# (Docker Desktop) or unknown, also when the runtime does not answer.
+skadia_container_user_numbers() {
+    local runtime="$1"
+    # Podman also answers this behind the name docker, Docker does not.
+    case "$("$runtime" info --format '{{.Host.ServiceIsRemote}} {{.Host.Security.Rootless}}' 2>/dev/null || true)" in
+        "false true") printf 'unshare\n'; return 0 ;;
+        "false false") printf 'same\n'; return 0 ;;
+    esac
+    if [ "$runtime" = "docker" ]; then
+        case "$(skadia_docker_host_kind || true)" in
+            system) printf 'same\n'; return 0 ;;
+            desktop) printf 'desktop\n'; return 0 ;;
+        esac
+    fi
+    printf 'unknown\n'
+}
+
 # skadia_make_api_writable PATH MODE RUNTIME
 # Gives PATH the MODE that lets the host user and the API/ML containers (keep-id
 # under rootless Podman) write it. A directory owned by a rootless-Podman sub-UID

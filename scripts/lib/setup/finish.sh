@@ -118,6 +118,11 @@ print_summary() {
         echo "  The bundled proxy is no longer used. Stop a running proxy container so it frees ports 80/443:"
         echo "    ./scripts/compose.sh stop proxy"
     fi
+    if $GIT_HOOKS_FAILED; then
+        echo ""
+        echo "  The git hooks are not active. You only need them to contribute changes to Skadia:"
+        echo "  solve the warning in Step 1, then run setup again."
+    fi
     echo ""
     echo -e "${BOLD}${CYAN}===============================================================${NC}"
     echo ""

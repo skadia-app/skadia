@@ -158,6 +158,10 @@ fi
 SH
     chmod +x "$tmp/bin/stat"
 
+    # The result of the tests must not depend on the user who runs them.
+    printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/chown"
+    chmod +x "$tmp/bin/chown"
+
     cat > "$tmp/bin/ss" <<'SH'
 #!/usr/bin/env bash
 exit 1
@@ -1558,6 +1562,298 @@ SH
     assert_not_contains "$tmp/$data_root/postgres" "$tmp/out"
 }
 
+# fake_docker_info DIR ANSWER: "docker info" answers like Docker, or fails
+# without an ANSWER. KERNEL stands for the kernel of this machine.
+fake_docker_info() {
+    local answer="${2//KERNEL/$(uname -r)}"
+    cat > "$1/bin/docker" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+    "compose version"*) echo "Docker Compose version v2.30.0" ;;
+    *.Host.*) exit 1 ;;
+    "info "*) [ -n "$answer" ] && echo "$answer" ;;
+esac
+SH
+    chmod +x "$1/bin/docker"
+}
+
+# stub_postgres_owner DIR USER OWNER: setup runs as user number USER, and the
+# database directory belongs to user number OWNER, as its container sees it.
+# commands.log gets the changes of the owner.
+stub_postgres_owner() {
+    local tmp="$1"
+    cat > "$tmp/bin/id" <<SH
+#!/usr/bin/env bash
+if [ "\${1:-}" = "-u" ]; then echo $2; else exec /usr/bin/id "\$@"; fi
+SH
+    cat > "$tmp/bin/stat" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+    -f*) echo "\${SKADIA_TEST_FS_TYPE:-ext2/ext3}" ;;
+    "-L -c %u "*) echo $3 ;;
+    "-L -c %g "*) echo "$3 \$(/usr/bin/stat -L -c %a "\${@: -1}")" ;;
+    *) exec /usr/bin/stat "\$@" ;;
+esac
+SH
+    cat > "$tmp/bin/chown" <<SH
+#!/usr/bin/env bash
+[ $2 = 0 ] || exit 1
+echo "root chown \$*" >> "\$SKADIA_TEST_COMMAND_LOG"
+SH
+    cat > "$tmp/bin/sudo" <<'SH'
+#!/usr/bin/env bash
+[ -z "${SKADIA_TEST_NO_SUDO:-}" ] || exit 1
+echo "sudo $*" >> "$SKADIA_TEST_COMMAND_LOG"
+SH
+    cat > "$tmp/bin/podman" <<SH
+#!/usr/bin/env bash
+echo "\$*" >> "\$SKADIA_TEST_COMMAND_LOG"
+case "\$*" in
+    "compose version"*) echo "2.30.0" ;;
+    *.Host.ServiceIsRemote*) [ $2 = 0 ] && echo "false false" || echo "false true" ;;
+    *.OperatingSystem*) exit 125 ;;
+    "unshare stat "*|"unshare chmod "*) shift; exec "\$@" ;;
+    "unshare chown "*) [ -z "\${SKADIA_TEST_NO_UNSHARE:-}" ] ;;
+esac
+SH
+    fake_docker_info "$tmp" "Example Linux [name=seccomp,profile=builtin name=cgroupns] KERNEL"
+    chmod +x "$tmp/bin/"*
+}
+
+# postgres_owner_changes DIR — the changes of the owner in commands.log.
+postgres_owner_changes() {
+    grep -E '(^| )chown ' "$1/commands.log" || true
+}
+
+test_empty_postgres_dir_gets_the_owner_of_the_container() {
+    local runtime user owner by want tmp all
+    all="$(mktemp -d)"
+    trap 'rm -rf "$all"' RETURN
+    while read -r runtime user owner by; do
+        tmp="$(TMPDIR="$all" new_fixture)"
+        stub_postgres_owner "$tmp" "$user" "$owner"
+
+        (umask 077 && run_setup_args "$tmp" --quiet --runtime "$runtime" </dev/null) \
+            || fail "$runtime as user $user: $(tail -n 3 "$tmp/out")"
+
+        want=""
+        [ "$by" = nobody ] || want="$by chown 1000:1000 ./data/postgres"
+        [ "$(postgres_owner_changes "$tmp")" = "$want" ] \
+            || fail "$runtime as user $user, owner $owner: '$(postgres_owner_changes "$tmp")', want '$want'"
+        assert_env "$tmp/.env" "SKADIA_SETUP_STATE" "complete"
+        # The next setup has to see whether there is a database.
+        case "$by" in unshare|root) assert_file_mode "$tmp/data/postgres" 755 ;; esac
+    done <<'CASES'
+podman 1000 0 unshare
+podman 1001 1000 nobody
+podman 0 0 root
+docker 0 0 root
+docker 1000 1000 nobody
+docker 1001 1001 sudo -n
+CASES
+}
+
+test_postgres_dir_with_files_keeps_its_owner() {
+    local kind runtime command dir tmp all
+    all="$(mktemp -d)"
+    trap 'chmod -R u+rwx "$all"; rm -rf "$all"' RETURN
+    while read -r kind runtime command; do
+        tmp="$(TMPDIR="$all" new_fixture)"
+        stub_postgres_owner "$tmp" 1001 1001
+        dir="$tmp/data/postgres"
+        case "$kind" in
+            database) mkdir -p "$dir/data/base" ;;
+            file) mkdir -p "$dir" && touch "$dir/.hidden" ;;
+            link)
+                mkdir -p "$tmp/data" "$tmp/disk/data"
+                ln -s ../disk "$dir"
+                dir="$tmp/disk"
+                ;;
+            unreadable) mkdir -p "$dir/data" && chmod 0300 "$dir" ;;
+        esac
+
+        run_setup_args "$tmp" --quiet --runtime "$runtime" </dev/null || fail "$kind: $(tail -n 3 "$tmp/out")"
+
+        [ -z "$(postgres_owner_changes "$tmp")" ] || fail "$kind: setup changed the owner: $(postgres_owner_changes "$tmp")"
+        assert_contains "Only if PostgreSQL does not start" "$tmp/out"
+        assert_contains "$command chown -R 1000:1000 $dir" "$tmp/out"
+    done <<'CASES'
+database docker sudo
+database podman podman unshare
+file docker sudo
+link docker sudo
+unreadable docker sudo
+CASES
+
+    tmp="$(TMPDIR="$all" new_fixture)"
+    stub_postgres_owner "$tmp" 1001 1000
+    mkdir -p "$tmp/data/postgres/data"
+    run_setup_args "$tmp" --quiet --runtime docker || fail "database with the right owner: $(tail -n 3 "$tmp/out")"
+    assert_not_contains "chown" "$tmp/out"
+}
+
+test_postgres_owner_that_cannot_change_stops_setup() {
+    local runtime command tmp all
+    all="$(mktemp -d)"
+    trap 'rm -rf "$all"' RETURN
+    while read -r runtime command; do
+        tmp="$(TMPDIR="$all" new_fixture)"
+        stub_postgres_owner "$tmp" 1001 1001
+
+        mkdir -p "$tmp/data/postgres"
+        chmod 0750 "$tmp/data/postgres"
+
+        if SKADIA_TEST_NO_SUDO=1 SKADIA_TEST_NO_UNSHARE=1 run_setup_args "$tmp" --quiet --runtime "$runtime" </dev/null; then
+            fail "$runtime: setup went on although the database cannot write its directory"
+        fi
+
+        assert_contains "$command chown 1000:1000 $tmp/data/postgres" "$tmp/out"
+        [ ! -e "$tmp/.env" ] || fail "$runtime: setup wrote .env"
+        assert_file_mode "$tmp/data/postgres" 750
+    done <<'CASES'
+docker sudo
+podman podman unshare
+CASES
+
+    # A directory that all users can write works without its owner.
+    tmp="$(TMPDIR="$all" new_fixture)"
+    stub_postgres_owner "$tmp" 1001 1001
+    mkdir -p "$tmp/data/postgres"
+    chmod 0777 "$tmp/data/postgres"
+    SKADIA_TEST_NO_SUDO=1 run_setup_args "$tmp" --quiet --runtime docker || fail "writable directory: $(tail -n 3 "$tmp/out")"
+    assert_contains "The database can write it through its mode" "$tmp/out"
+    assert_file_mode "$tmp/data/postgres" 777
+}
+
+test_link_to_an_empty_postgres_dir_is_checked_at_its_target() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    stub_postgres_owner "$tmp" 1001 1000
+    # Without -L stat names the owner of the link.
+    stub_command "$tmp" stat 'if [ "$1 $2" = "-c %u" ]; then echo 1001; exit; fi'
+    mkdir -p "$tmp/data" "$tmp/disk"
+    ln -s ../disk "$tmp/data/postgres"
+
+    run_setup_args "$tmp" --quiet --runtime docker || fail "$(tail -n 3 "$tmp/out")"
+
+    [ -z "$(postgres_owner_changes "$tmp")" ] || fail "setup changed a target with the right owner"
+    assert_contains "belongs to the user of the database container" "$tmp/out"
+}
+
+test_container_user_numbers_are_known_only_for_certain_hosts() {
+    local runtime want answer got tmp
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' RETURN
+    mkdir "$tmp/bin"
+    while IFS='|' read -r runtime want answer; do
+        if [[ "$answer" == podman:* ]]; then
+            printf '#!/bin/sh\ncase "$*" in *.Host.ServiceIsRemote*) echo "%s" ;; *) exit 125 ;; esac\n' "${answer#podman:}" > "$tmp/bin/$runtime"
+            chmod +x "$tmp/bin/$runtime"
+        else
+            fake_docker_info "$tmp" "$answer"
+        fi
+        got="$(PATH="$tmp/bin:$PATH" bash -c 'source "$1"; skadia_container_user_numbers "$2"' _ "$ROOT/scripts/lib/runtime.sh" "$runtime")"
+        [ "$got" = "$want" ] || fail "$runtime '$answer': '$got', want '$want'"
+    done <<'CASES'
+podman|unshare|podman:false true
+podman|same|podman:false false
+podman|unknown|podman:true true
+podman|unknown|podman:
+docker|unshare|podman:false true
+docker|same|podman:false false
+docker|same|Example Linux [name=seccomp,profile=builtin name=cgroupns] KERNEL
+docker|same|Example Linux [] KERNEL
+docker|desktop|Docker Desktop [name=seccomp] 6.0.0-example
+docker|unknown|Example Linux [name=seccomp name=rootless] KERNEL
+docker|unknown|Example Linux [name=seccomp name=userns] KERNEL
+docker|unknown|Example Linux [name=seccomp] 6.0.0-another-machine
+docker|unknown|Something else
+docker|unknown|
+CASES
+}
+
+test_postgres_owner_stays_where_a_virtual_machine_maps_it() {
+    local system tmp all
+    all="$(mktemp -d)"
+    trap 'rm -rf "$all"' RETURN
+    for system in Darwin MINGW64_NT-10.0-26200; do
+        tmp="$(TMPDIR="$all" new_fixture)"
+        stub_postgres_owner "$tmp" 501 501
+        printf '#!/bin/sh\necho %s\n' "$system" > "$tmp/bin/uname"
+        chmod +x "$tmp/bin/uname"
+
+        run_setup_args "$tmp" --quiet --runtime docker || fail "$system: $(tail -n 3 "$tmp/out")"
+
+        [ -z "$(postgres_owner_changes "$tmp")" ] || fail "$system: setup changed the owner"
+    done
+}
+
+test_postgres_owner_stays_with_an_unknown_docker_host() {
+    local host tmp all
+    all="$(mktemp -d)"
+    trap 'rm -rf "$all"' RETURN
+    for host in "Example Linux [name=seccomp name=userns] KERNEL" "WSL [name=rootless] KERNEL" ""; do
+        tmp="$(TMPDIR="$all" new_fixture)"
+        stub_postgres_owner "$tmp" 1001 1001
+        fake_docker_info "$tmp" "$host"
+        [[ "$host" != WSL* ]] || stub_command "$tmp" grep 'if [[ "$*" == *"microsoft /proc/version" ]]; then exit 0; fi'
+
+        run_setup_args "$tmp" --quiet --runtime docker || fail "$host: $(tail -n 3 "$tmp/out")"
+        [ -z "$(postgres_owner_changes "$tmp")" ] || fail "$host: setup changed the owner"
+        assert_contains "changed nothing" "$tmp/out"
+        if [ -n "$host" ]; then
+            assert_not_contains "Docker does not answer" "$tmp/out"
+        else
+            assert_contains "Docker does not answer" "$tmp/out"
+        fi
+
+        # The owner of a database that runs looks wrong from the host.
+        mkdir -p "$tmp/data/postgres/data"
+        run_setup_args "$tmp" --quiet --runtime docker || fail "$host, second setup: $(tail -n 3 "$tmp/out")"
+        [ -z "$(postgres_owner_changes "$tmp")" ] || fail "$host: setup changed the owner of a database"
+        assert_not_contains "chown" "$tmp/out"
+    done
+}
+
+test_postgres_owner_with_docker_desktop_in_wsl_and_podman_as_docker() {
+    local kind want tmp all
+    all="$(mktemp -d)"
+    trap 'rm -rf "$all"' RETURN
+    for kind in wsl podman; do
+        tmp="$(TMPDIR="$all" new_fixture)"
+        stub_postgres_owner "$tmp" 1001 1001
+        if [ "$kind" = wsl ]; then
+            fake_docker_info "$tmp" "Docker Desktop [] KERNEL"
+            stub_command "$tmp" grep 'if [[ "$*" == *"microsoft /proc/version" ]]; then exit 0; fi'
+            want="sudo -n"
+        else
+            cp "$tmp/bin/podman" "$tmp/bin/docker"
+            want="unshare"
+        fi
+
+        run_setup_args "$tmp" --quiet --runtime docker || fail "$kind: $(tail -n 3 "$tmp/out")"
+
+        [ "$(postgres_owner_changes "$tmp")" = "$want chown 1000:1000 ./data/postgres" ] || fail "$kind: $(postgres_owner_changes "$tmp")"
+    done
+}
+
+test_btrfs_nocow_is_set_before_the_owner_changes() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    stub_postgres_owner "$tmp" 1000 0
+    printf '#!/bin/sh\necho "---------------------- $2"\n' > "$tmp/bin/lsattr"
+    printf '#!/bin/sh\necho "chattr $*" >> "$SKADIA_TEST_COMMAND_LOG"\n' > "$tmp/bin/chattr"
+    chmod +x "$tmp/bin/lsattr" "$tmp/bin/chattr"
+
+    SKADIA_TEST_FS_TYPE=btrfs run_setup_args "$tmp" --quiet --runtime podman
+
+    [ "$(grep -E 'chattr|chown' "$tmp/commands.log")" = "chattr +C ./data/postgres
+chattr +C ./data/nats
+unshare chown 1000:1000 ./data/postgres" ] || fail "order: $(cat "$tmp/commands.log")"
+}
+
 test_smoke_rejects_non_smoke_project_name_before_down() {
     local tmp
     tmp="$(mktemp -d)"
@@ -1776,6 +2072,69 @@ test_hook_activation_supports_git_worktrees() {
     setup_text
     assert_contains "rev-parse --is-inside-work-tree" "$SETUP_TEXT"
     assert_not_contains '[ -d "$PROJECT_ROOT/.git" ]' "$SETUP_TEXT"
+}
+
+# new_hooks_fixture — a setup fixture that is a git checkout with hooks.
+new_hooks_fixture() {
+    local tmp hook
+    tmp="$(new_fixture)"
+    mkdir -p "$tmp/.githooks"
+    for hook in pre-commit public-content-guard commit-msg; do
+        printf '#!/bin/sh\nexit 0\n' > "$tmp/.githooks/$hook"
+        chmod +x "$tmp/.githooks/$hook"
+    done
+    git init -q "$tmp"
+    printf '%s\n' "$tmp"
+}
+
+test_setup_activates_the_git_hooks() {
+    local tmp
+    tmp="$(new_hooks_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+
+    run_setup "$tmp"
+
+    [ "$(git -C "$tmp" config --get core.hooksPath)" = .githooks ] || fail "setup did not activate the git hooks"
+    assert_not_contains "without the git hooks" "$tmp/out"
+}
+
+test_missing_flock_does_not_end_setup() {
+    local tmp
+    tmp="$(new_hooks_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    # All programs of the system except flock.
+    mkdir "$tmp/system"
+    ln -s /usr/bin/* "$tmp/system/"
+    rm "$tmp/system/flock"
+
+    SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:$tmp/system" "$tmp/scripts/setup.sh" --quiet > "$tmp/out" 2>&1 \
+        || fail "setup ended without flock: $(tail -n 3 "$tmp/out")"
+
+    assert_env "$tmp/.env" "SKADIA_SETUP_STATE" "complete"
+    assert_contains "flock not found" "$tmp/out"
+    assert_contains "Setup continues without the git hooks" "$tmp/out"
+    assert_contains "The git hooks are not active" "$tmp/out"
+    [ -z "$(git -C "$tmp" config --get core.hooksPath)" ] || fail "setup changed core.hooksPath without the lock"
+}
+
+test_failed_hook_activation_does_not_end_setup() {
+    local tmp
+    tmp="$(new_hooks_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    cat > "$tmp/bin/git" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+    *--git-common-dir*) exit 3 ;;
+esac
+exec /usr/bin/git "$@"
+SH
+    chmod +x "$tmp/bin/git"
+
+    run_setup "$tmp" || fail "setup ended because of the git hooks: $(tail -n 3 "$tmp/out")"
+
+    assert_env "$tmp/.env" "SKADIA_SETUP_STATE" "complete"
+    assert_contains "cannot read common git directory" "$tmp/out"
+    assert_contains "Setup continues without the git hooks" "$tmp/out"
 }
 
 test_generated_postgres_password_updates_direct_database_url() {

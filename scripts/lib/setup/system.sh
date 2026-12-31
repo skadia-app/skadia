@@ -145,6 +145,11 @@ activate_git_hooks() {
             warn ".githooks/pre-commit, .githooks/public-content-guard, or .githooks/commit-msg not found or not executable — git hooks NOT activated."
             return 0
         fi
+        # Git Bash and macOS do not have it.
+        if ! command -v flock >/dev/null; then
+            warn "git hooks: flock not found. Install the package util-linux on Linux or macOS, then run setup again. Git Bash does not offer it; use WSL there."
+            return 1
+        fi
         if ! common_dir=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir) ||
             [[ $common_dir != /* || ! -f $common_dir/config || ! -r $common_dir/config ]]; then
             warn "git hooks: cannot read common git directory or configuration for $root. Check the checkout and retry."
@@ -208,4 +213,9 @@ activate_git_hooks() {
         fi
     )
 }
-activate_git_hooks "$PROJECT_ROOT"
+# Only contributors need the hooks, so a failure must not end setup.
+GIT_HOOKS_FAILED=false
+if ! activate_git_hooks "$PROJECT_ROOT"; then
+    GIT_HOOKS_FAILED=true
+    warn "Setup continues without the git hooks. They are only needed to contribute changes to Skadia."
+fi

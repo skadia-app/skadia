@@ -269,3 +269,131 @@ case "$FS_TYPE" in
         fi
         ;;
 esac
+
+# ─── Owner of the database directory ──────────────────────────────────────────
+# After the filesystem checks: chattr only works for the owner.
+
+# User and group number of "postgres" in the image of docker-compose.yml. The
+# container starts as this user, so it cannot take over its directory itself.
+POSTGRES_CONTAINER_ID=1000
+
+# postgres_owner_command PATH [OPTION] — the command that repairs the owner by hand.
+postgres_owner_command() {
+    local path option="${2:+$2 }"
+    path="$(printf '%q' "$(canonicalize_path "$1")")"
+    if [ "${#_postgres_unshare[@]}" -gt 0 ]; then
+        # unshare only changes files of this user and its containers.
+        [ -O "$1" ] || printf 'sudo chown %s%s:%s %s && ' "$option" "$(id -u)" "$(id -g)" "$path"
+        printf '%s ' "${_postgres_unshare[@]}"
+    else
+        printf 'sudo '
+    fi
+    printf 'chown %s%s:%s %s\n' "$option" "$POSTGRES_CONTAINER_ID" "$POSTGRES_CONTAINER_ID" "$path"
+}
+
+# set_postgres_owner PATH [COMMAND...] — runs chown through COMMAND. The mode
+# keeps the directory readable for the checks of the next setup; it stays as it
+# is when the owner cannot change.
+set_postgres_owner() {
+    local path="$1"
+    shift
+    "$@" chown "$POSTGRES_CONTAINER_ID:$POSTGRES_CONTAINER_ID" "$path" 2>/dev/null || return 1
+    "$@" chmod 0755 "$path" 2>/dev/null || true
+}
+
+# postgres_dir_is_writable PATH — true if the database can write PATH, which
+# belongs to another user, through the rights of its group or of all users.
+postgres_dir_is_writable() {
+    local group mode
+    read -r group mode < <("${_postgres_unshare[@]}" stat -L -c '%g %a' "$1" 2>/dev/null) || return 1
+    [ "$group" != "$POSTGRES_CONTAINER_ID" ] || mode="${mode%?}"
+    [[ "$mode" == *[37] ]]
+}
+
+# prepare_postgres_owner — lets the database write its directory. Only an empty
+# directory changes; one with files, or one setup cannot look into, never does.
+# Setup acts only if it knows how containers see the user numbers of this
+# machine. A wrong owner would lock the database out.
+prepare_postgres_owner() {
+    local dir="$DATA_ROOT/postgres"
+    local checked="$dir"
+    local empty=true
+    local numbers owner
+
+    # The virtual machine of the container runtime maps the owner there.
+    if [ "$OS" = "Darwin" ] || secure_env_is_windows_bash; then
+        return 0
+    fi
+
+    # The slash looks into the target of a link.
+    if [ ! -r "$dir" ] || [ ! -x "$dir" ] || db_dir_has_existing_files "$dir/"; then
+        empty=false
+    fi
+
+    _postgres_unshare=()
+    numbers="$(skadia_container_user_numbers "$RUNTIME")"
+    # Docker Desktop leaves the user numbers of WSL as they are.
+    if [ "$numbers" = "desktop" ] && $WSL; then
+        numbers="same"
+    fi
+    case "$numbers" in
+        same) ;;
+        unshare) _postgres_unshare=("$RUNTIME" unshare) ;;
+        *)
+            if $empty; then
+                warn "$dir — setup does not know which owner the database needs with this $RUNTIME and changed nothing."
+                if [ "$RUNTIME" = docker ] && ! skadia_docker_host_kind >/dev/null; then
+                    warn "Docker does not answer. Start it, make sure you may use it, then run setup again."
+                fi
+                warn "If PostgreSQL does not start and reports \"Permission denied\", check in its container that user $POSTGRES_CONTAINER_ID can write /home/postgres/pgdata."
+            else
+                info "$dir — owner not checked: setup does not know which one the database needs with this $RUNTIME."
+            fi
+            return 0
+            ;;
+    esac
+
+    if ! $empty; then
+        [ ! -d "$dir/data" ] || checked="$dir/data"
+        owner="$("${_postgres_unshare[@]}" stat -L -c %u "$checked" 2>/dev/null || true)"
+        if [ -n "$owner" ] && [ "$owner" != "$POSTGRES_CONTAINER_ID" ]; then
+            warn "$checked does not belong to the user of the database container. Setup does not change a directory with files."
+            warn "Only if PostgreSQL does not start and reports \"Permission denied\", stop Skadia and run:"
+            warn "  $(postgres_owner_command "$dir" -R)"
+        fi
+        return 0
+    fi
+
+    owner="$("${_postgres_unshare[@]}" stat -L -c %u "$dir" 2>/dev/null || true)"
+    if [ "$owner" = "$POSTGRES_CONTAINER_ID" ]; then
+        ok "$dir — belongs to the user of the database container."
+        return 0
+    fi
+    info "Giving $dir to the user of the database container..."
+    if set_postgres_owner "$dir" "${_postgres_unshare[@]}" || set_postgres_owner_with_sudo "$dir"; then
+        ok "$dir — belongs to the user of the database container."
+        return 0
+    fi
+    if postgres_dir_is_writable "$dir"; then
+        warn "$dir — cannot change the owner. The database can write it through its mode, so setup goes on."
+        return 0
+    fi
+    error "$dir — cannot change the owner, so PostgreSQL could not start. Run manually, then re-run setup:"
+    error "  $(postgres_owner_command "$dir")"
+    exit 1
+}
+
+# set_postgres_owner_with_sudo PATH — the same for a user who is not root and
+# has no unshare. A quiet run never waits for a password.
+set_postgres_owner_with_sudo() {
+    if [ "${#_postgres_unshare[@]}" -gt 0 ] || [ "$(id -u)" = "0" ]; then
+        return 1
+    fi
+    if $QUIET; then
+        set_postgres_owner "$1" sudo -n
+    else
+        info "Only root can do that. sudo may ask for your password."
+        set_postgres_owner "$1" sudo
+    fi
+}
+prepare_postgres_owner
