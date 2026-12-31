@@ -29,6 +29,7 @@ import { ReceiptPicker } from './ReceiptControls'
 import type { CostChange, WorkshopCostsProps } from './types'
 import type { TimeRecords } from '../useTimeRecords'
 import { useLeaveDialog } from '../WorkshopDialog'
+import { newUuid } from '@/lib/uuid'
 
 interface Allocation {
   key: string
@@ -353,7 +354,7 @@ export function SplitEditor({
 }
 
 function makeRow(): Allocation {
-  return { key: crypto.randomUUID(), reference: '', payer: '', amount: '' }
+  return { key: newUuid(), reference: '', payer: '', amount: '' }
 }
 
 function unpack(reference: string): [string, string] {

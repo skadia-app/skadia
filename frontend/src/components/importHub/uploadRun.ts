@@ -10,13 +10,14 @@ import {
 import { importReasonLabel, importRequestReason } from '@/lib/importDiagnostics'
 import { isActivityFile, isMediaFile } from './files'
 import type { UploadState } from './uploadState'
+import { newUuid } from '@/lib/uuid'
 
 async function uploadActivityFile(file: File, signal: AbortSignal): Promise<unknown> {
   const fd = new FormData()
   fd.append('file', file)
   // One key per file lets the client repeat the request once after a token
   // refresh without risking a second import.
-  return apiUpload<unknown>('/activities/upload', fd, { idempotencyKey: crypto.randomUUID(), signal })
+  return apiUpload<unknown>('/activities/upload', fd, { idempotencyKey: newUuid(), signal })
 }
 
 /** Registered import reason of a photo or document that was not accepted. */

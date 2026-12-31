@@ -15,6 +15,7 @@ import { gearSchema } from '@/lib/generatedGearSchema'
 import { createWorkshopServer, fakeRow, type WorkshopFakeServer } from '@/test/workshopFakeServer'
 import { useWorkshopEditors } from './WorkshopEditors'
 import { useWorkshopLinks } from './workshopLinks'
+import { newUuid } from '@/lib/uuid'
 
 const { apiClient } = vi.hoisted(() => ({ apiClient: vi.fn() }))
 vi.mock('@/api/client', async original => ({ ...(await original<typeof import('@/api/client')>()), apiClient }))
@@ -72,7 +73,7 @@ async function saveElsewhere(id: string, change: Partial<WorkshopIdentityInput>,
   const row = server.rows('owner').find(item => item.target.id === id)!
   const { definition: _, ...recorded } = row.identity!
   const body = {
-    requestId: crypto.randomUUID(),
+    requestId: newUuid(),
     revision: server.revision('owner'),
     changes: [
       {

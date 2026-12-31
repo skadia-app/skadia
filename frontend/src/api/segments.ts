@@ -2,6 +2,7 @@ import { ApiError, apiClient, apiDownload } from './client'
 import type { DetectedLap } from './types'
 import type { SportPredicate } from '@/lib/sportPredicates'
 import type { TargetOverlaySummary } from './targetOverlays'
+import { newUuid } from '@/lib/uuid'
 
 export type SegmentVisibility = 'public' | 'private' | 'shared'
 export type CourseKind = 'line' | 'checkpoint_sequence'
@@ -641,7 +642,7 @@ export type SegmentRecalculationRunResponse = {
 export async function recomputeSegment(segmentId: string): Promise<SegmentRecalculationRunResponse> {
   return apiClient<SegmentRecalculationRunResponse>(`/segments/${segmentId}/recompute`, {
     method: 'POST',
-    body: { operation_id: crypto.randomUUID() },
+    body: { operation_id: newUuid() },
   })
 }
 
@@ -654,7 +655,7 @@ export async function publishSegment(
   options: PublishSegmentOptions = {},
 ): Promise<SegmentRecalculationRunResponse> {
   const body: { operation_id: string; privacy_zone_confirmed?: boolean } = {
-    operation_id: crypto.randomUUID(),
+    operation_id: newUuid(),
   }
   if (options.privacyZoneConfirmed) {
     body.privacy_zone_confirmed = true

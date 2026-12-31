@@ -19,6 +19,7 @@ import { isGpxOriginal } from './routeAxis'
 import type { Planner, RoutePlannerState } from './state'
 import { mergeSegmentStatsForState, segmentKey } from './stats'
 import { joinLegs, splitAtWaypoints } from './waypointLegs'
+import { newUuid } from '@/lib/uuid'
 
 export interface EditOriginalOptions {
   /** Must be true when the user explicitly confirmed replacing or removing affected original GPX legs. */
@@ -109,7 +110,7 @@ export function useWaypointEditing({ getState, commit }: Planner) {
   const addWaypoint = useCallback(
     (latlng: [number, number], poi?: { id: number; name: string; type: string }) => {
       const added: RouteWaypoint = {
-        id: crypto.randomUUID(),
+        id: newUuid(),
         latlng,
         type: 'end',
         poi_id: poi?.id,
@@ -188,7 +189,7 @@ export function useWaypointEditing({ getState, commit }: Planner) {
         if (cutIndex !== null) {
           if (!readyForOriginalEdit(s, [leg])) return
           const coord = coords[cutIndex]
-          const added: RouteWaypoint = { id: crypto.randomUUID(), latlng: [coord[1], coord[0]], type: 'via' }
+          const added: RouteWaypoint = { id: newUuid(), latlng: [coord[1], coord[0]], type: 'via' }
           const split = splitAtWaypoints(leg, [before, added, after], [cutIndex])
           commit('insertWaypoint', current => {
             const currentIdx = current.waypoints.findIndex(w => w.id === afterId)
@@ -206,7 +207,7 @@ export function useWaypointEditing({ getState, commit }: Planner) {
         if (!options?.replaceOriginals) return
       }
 
-      const added: RouteWaypoint = { id: crypto.randomUUID(), latlng, type: 'via' }
+      const added: RouteWaypoint = { id: newUuid(), latlng, type: 'via' }
       const next = withWaypoints(s, [...s.waypoints.slice(0, idx + 1), added, ...s.waypoints.slice(idx + 1)])
       commit('insertWaypoint', () => withPendingLegs(next, [legKey(before, added), legKey(added, after)]))
     },

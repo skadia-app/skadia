@@ -1,6 +1,7 @@
 import type { RouteSegment, RouteSuggestion, RouteWaypoint } from '@/api/routes'
 import { buildSegmentFromFeature, extractElevationProfile } from './geometry'
 import { segmentCoordinates, segmentLengthM } from './routeAxis'
+import { newUuid } from '@/lib/uuid'
 
 /**
  * A suggested route as one leg. It includes the approaches to a chosen place
@@ -14,7 +15,7 @@ export function suggestedLeg(
   if (!line || line.length < 2) return null
 
   const waypoint = (type: RouteWaypoint['type'], [lng, lat]: GeoJSON.Position): RouteWaypoint => ({
-    id: crypto.randomUUID(),
+    id: newUuid(),
     latlng: [lat, lng],
     type,
   })

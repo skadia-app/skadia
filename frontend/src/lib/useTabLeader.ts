@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
+import { newUuid } from '@/lib/uuid'
 
 const HEARTBEAT_MS = 1000
 const TIMEOUT_MS = 3000
@@ -20,7 +21,7 @@ interface ChannelMessage {
  */
 export function useTabLeader(channelName: string) {
   const [isLeader, setIsLeader] = useState(false)
-  const tabId = useRef(crypto.randomUUID()).current
+  const tabId = useRef(newUuid()).current
   const channelRef = useRef<BroadcastChannel | null>(null)
   const heartbeatTimer = useRef<ReturnType<typeof setInterval> | null>(null)
   const lastHeartbeat = useRef(0)

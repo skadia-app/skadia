@@ -33,10 +33,7 @@ import { renderAgentCode } from '@/components/chat/agentCodes'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { localeForLanguage } from '@/i18n/languages'
 import { fmtDateNumeric } from '@/lib/format'
-
-function generateId(): string {
-  return crypto.randomUUID()
-}
+import { newUuid } from '@/lib/uuid'
 
 // The stream and stored content already contain the fallback text. Only
 // replace the exact final suffix, preserving all preceding text verbatim.
@@ -270,9 +267,9 @@ export default function ChatPage() {
         }
       }
 
-      const messageId = generateId()
+      const messageId = newUuid()
       const userMsg: StreamMessage = {
-        id: generateId(),
+        id: newUuid(),
         role: 'user',
         content: text,
       }
@@ -284,7 +281,7 @@ export default function ChatPage() {
       }
 
       // Placeholder for streaming assistant message
-      const assistantId = generateId()
+      const assistantId = newUuid()
       const streamSessionId = sessionId
       const controller = new AbortController()
       streamAbortRef.current = controller
