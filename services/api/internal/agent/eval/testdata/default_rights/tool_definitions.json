@@ -1736,7 +1736,7 @@
   },
   "get_analytics": {
     "name": "get_analytics",
-    "description": "Read a stored analysis: activity clusters, metric correlations or readiness.",
+    "description": "Read a stored analysis: activity clusters, metric correlations or readiness. Readiness does not say if it expired. Correlations are not causes.",
     "input_schema": {
       "type": "object",
       "required": [
