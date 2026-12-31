@@ -321,6 +321,8 @@ jobs:
         env:
           GROUP: ${{ matrix.group }}
           SKADIA_REQUIRE_OSM_TOOLS: ${{ matrix.group != 'handler' && '1' || '0' }}
+          # The container of .github/actions/test-postgres.
+          SKADIA_TEST_PG_EXEC: docker exec -i skadia-test-postgres
         run: |
           set -o pipefail
           # Historical migrations touch cluster-wide roles. Finish all
