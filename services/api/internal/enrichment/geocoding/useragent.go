@@ -17,7 +17,7 @@ const SkadiaVersion = "0.1.0-dev"
 // they start tagging releases — the constant is deliberately not
 // admin-configurable today because the opt-in Nominatim fallback on tiny
 // instances never generates enough traffic to warrant per-instance contact.
-const userAgentContact = "https://github.com/skadia"
+const userAgentContact = "https://github.com/skadia-app/skadia"
 
 // CurrentUserAgent returns the User-Agent string for the next outbound
 // request. Stable across the process lifetime — no admin-settings lookup.

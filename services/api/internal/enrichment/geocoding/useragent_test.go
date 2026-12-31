@@ -16,7 +16,8 @@ func TestCurrentUserAgent_Format(t *testing.T) {
 	if !strings.Contains(ua, SkadiaVersion) {
 		t.Errorf("UA missing version: %q", ua)
 	}
-	if !strings.Contains(ua, userAgentContact) {
-		t.Errorf("UA missing contact URL: %q", ua)
+	// The contact has to lead to this project, not only to some address.
+	if !strings.HasSuffix(ua, "(+https://github.com/skadia-app/skadia)") {
+		t.Errorf("UA does not name the project repository: %q", ua)
 	}
 }
