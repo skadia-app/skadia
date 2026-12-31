@@ -350,8 +350,8 @@ func (db *DB) UpdateHWDeviceCustomName(ctx context.Context, id, customName strin
 
 // MergeHWDevices merges sourceID into targetID within a transaction.
 // Both devices must belong to userID. All activity and sensor references are
-// redirected to the target, first_seen_at is updated to the earliest value,
-// and the source device is deleted.
+// redirected to the target, which then covers the time both were seen, and the
+// source device is deleted.
 func (db *DB) MergeHWDevices(ctx context.Context, userID, sourceID, targetID string) error {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
@@ -431,14 +431,16 @@ func (db *DB) MergeHWDevices(ctx context.Context, userID, sourceID, targetID str
 		return fmt.Errorf("merge hw devices (reassign activities): %w", err)
 	}
 
-	// 4. Update target's first_seen_at to the earliest of the two.
+	// 4. The target was seen from the earlier to the later time of the two.
 	if _, err = tx.Exec(ctx,
-		`UPDATE devices SET first_seen_at = LEAST(first_seen_at,
-			(SELECT first_seen_at FROM devices WHERE id = $2))
-		 WHERE id = $1`,
+		`UPDATE devices d
+		    SET first_seen_at = LEAST(d.first_seen_at, source.first_seen_at),
+		        last_seen_at  = GREATEST(d.last_seen_at, source.last_seen_at)
+		   FROM devices source
+		  WHERE d.id = $1 AND source.id = $2`,
 		targetID, sourceID,
 	); err != nil {
-		return fmt.Errorf("merge hw devices (update first_seen_at): %w", err)
+		return fmt.Errorf("merge hw devices (update seen times): %w", err)
 	}
 
 	// 5. Delete source device.

@@ -470,6 +470,32 @@ func TestDeleteOrphanDevicesKeepsUsedDevices(t *testing.T) {
 	}
 }
 
+func TestMergeHWDevicesCoversBothPeriods(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	userID := hwDeviceTestUser(t, db)
+	early, late := time.Date(2024, 5, 1, 8, 0, 0, 0, time.UTC), time.Date(2025, 5, 1, 8, 0, 0, 0, time.UTC)
+	for _, sourceIsLater := range []bool{true, false} {
+		source := upsertHWDeviceForTest(t, db, model.DeviceUpsert{UserID: userID, Type: "sensor", ProductName: "Source", SourceType: "antplus", SeenAt: early})
+		target := upsertHWDeviceForTest(t, db, model.DeviceUpsert{UserID: userID, Type: "sensor", ProductName: "Target", SourceType: "antplus", SeenAt: late})
+		if sourceIsLater {
+			source, target = target, source
+		}
+		if err := db.MergeHWDevices(t.Context(), userID, source, target); err != nil {
+			t.Fatal(err)
+		}
+		merged, err := db.GetHWDevice(t.Context(), target)
+		if err != nil || merged == nil {
+			t.Fatalf("merged device: %+v, %v", merged, err)
+		}
+		if !merged.FirstSeenAt.Equal(early) || !merged.LastSeenAt.Equal(late) {
+			t.Errorf("source later %v: seen from %v to %v, want %v to %v", sourceIsLater, merged.FirstSeenAt, merged.LastSeenAt, early, late)
+		}
+		if _, err := db.DeleteHWDevice(t.Context(), userID, target); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // A device that is deleted after the lookup has found it is created again.
 func TestUpsertHWDeviceWhileItIsDeleted(t *testing.T) {
 	db := &DB{Pool: testdb.Open(t)}
