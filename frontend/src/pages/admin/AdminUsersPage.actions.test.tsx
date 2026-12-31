@@ -59,7 +59,7 @@ const otherUser: AdminUser = {
   is_admin: false,
   is_active: true,
   email_verified: true,
-  registration_source: 'registration',
+  registration_source: 'email',
   last_login_at: null,
   created_at: '2026-01-01T00:00:00Z',
   deleted_at: null,
@@ -252,6 +252,31 @@ describe('AdminUsersPage actions', () => {
     expect(mocks.adminDeactivateUser).not.toHaveBeenCalled()
     await userEvent.click(dialog.getByRole('button', { name: 'Deactivate' }))
     await waitFor(() => expect(mocks.adminDeactivateUser.mock.calls[0]?.[0]).toBe(otherUser.id))
+  })
+
+  it.each([
+    ['email', 'Email registration'],
+    ['admin_invite', 'Invitation'],
+    ['google', 'Google'],
+  ])('names the registration source %s', async (source, label) => {
+    mocks.getAdminUsers.mockResolvedValue({
+      users: [{ ...otherUser, registration_source: source }],
+      total: 1,
+      limit: 50,
+      offset: 0,
+    })
+    renderPage()
+    const row = await screen.findByRole('row', { name: /^mock-user / })
+    expect(within(row).getByText(label)).toBeInTheDocument()
+  })
+
+  it('reports a finished promotion as done, not as a command', async () => {
+    mocks.adminSetUserAdmin.mockResolvedValue({ status: 'ok' })
+    renderPage()
+    await openUserMenu()
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Promote to admin' }))
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Promote to admin' }))
+    await waitFor(() => expect(mocks.addToast).toHaveBeenCalledWith({ type: 'success', title: 'Promoted to admin' }))
   })
 
   it('resets the page offset on a filter change before refetching', async () => {
