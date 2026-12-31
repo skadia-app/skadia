@@ -103,6 +103,9 @@ func (e *ExecutionEnvelope) prepareAction(ctx context.Context, req ConfirmableAc
 	if no != nil {
 		return nil, no.err
 	}
+	if tool.Bound != nil {
+		return e.prepareBoundWrite(ctx, tool, req, interactive)
+	}
 	if finished, err := e.finishedRepeat(ctx, tool, req); err != nil || finished != nil {
 		return finished, err
 	}
@@ -308,6 +311,9 @@ func (e *ExecutionEnvelope) executeLoadedAction(ctx context.Context, actionID st
 	if e == nil || e.Deps == nil || e.Deps.Confirm == nil {
 		return nil, fmt.Errorf("confirmation manager is not configured")
 	}
+	if tool, ok := e.Registry.Get(row.ToolName); ok && tool.Bound != nil {
+		return e.executeBoundWrite(ctx, tool, row, owner, existing)
+	}
 	var confirm agent.ConfirmResponse
 	var args json.RawMessage
 	if owner != nil {
@@ -381,6 +387,14 @@ func (e *ExecutionEnvelope) GetActionStatus(ctx context.Context, actionID, userI
 	if out.Status != ActionStatusPending {
 		return out, nil
 	}
+	if e.boundWrite(row.ToolName) != nil {
+		if row, err = e.settleWrite(ctx, row, settlement{}); err != nil {
+			return nil, err
+		}
+		bound, _ := boundRequestOf(row)
+		out.CompletedAt, out.Status, out.Detail, out.ExpiresAt = row.CompletedAt, ActionStatus(row.ResultStatus), row.ResultDetail, bound.ExpiresAt
+		return out, nil
+	}
 	registration, err := e.Deps.Confirm.ActionRegistration(ctx, actionID)
 	if err != nil {
 		return nil, err
@@ -413,6 +427,10 @@ func (e *ExecutionEnvelope) RecordDeclinedAction(ctx context.Context, actionID, 
 		return nil
 	}
 	if err := checkNonInteractive(row); err != nil {
+		return err
+	}
+	if e.boundWrite(row.ToolName) != nil {
+		_, err := e.settleWrite(ctx, row, declinedSettlement(reason))
 		return err
 	}
 	caller := callerFromDetail(row.ResultDetail)
@@ -594,52 +612,65 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 	req.Args = consumedArgs
 	// The consumed confirmation is authoritative for its source.
 	source = confirmedAuditSource(consumed)
-	// A journal entry of the workshop commits before this transaction and
-	// carries the name of the action. Completing the action can therefore be
-	// repeated: a write in tx was rolled back, and a workshop result from an
-	// earlier attempt of this call (including an unchanged no-op) is preserved.
 	actionCtx := database.WithWorkshopActionState(ctx)
-	complete := func(tx pgx.Tx) (result any, pending savedActions, execErr, err error) {
-		defer tx.Rollback(context.WithoutCancel(ctx))
-		deps := &WriteExecutionDeps{Deps: e.Deps, Tx: tx, AfterCommit: &pending.hooks}
-		execErr = e.Deps.DB.Accounts.InAgent(actionCtx, tx, func(call context.Context) error {
-			pending.call = call
-			var runErr error
-			result, runErr = tool.ExecuteWrite(database.WithWorkshopRequest(call, fmt.Sprintf("assistant-action:%d", row.ID)), deps, row.UserID, req.Args)
-			return runErr
-		})
-		if execErr != nil {
-			return nil, pending, execErr, nil
-		}
-		if execErr = deps.ruleJob.reserve(ctx, e.Deps.DB, tx, row.UserID); execErr != nil {
-			return nil, pending, execErr, nil
-		}
-		// The write is done; a caller that left must not undo its record.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), actionCompletionTimeout)
-		defer cancel()
-		if err = e.Deps.DB.CompletePendingAuditWithSource(ctx, tx, row.ID, string(ActionStatusExecuted), source, actionDetailJSON(caller, "", "", result)); err == nil {
-			err = tx.Commit(ctx)
-		}
-		return result, pending, nil, err
-	}
-	result, pending, execErr, err := complete(tx)
-	for attempt := 1; err != nil && attempt < actionCompletionAttempts && ctx.Err() == nil; attempt++ {
+	done := e.completeWrite(actionCtx, tx, tool, row, req.Args, caller, source)
+	for attempt := 1; done.err != nil && attempt < actionCompletionAttempts && ctx.Err() == nil; attempt++ {
 		if tx, auditRow, err = e.beginPendingAuditTx(ctx, req); err != nil {
+			done.err = err
 			continue
 		}
 		if tx == nil {
 			return existing(auditRow)
 		}
-		result, pending, execErr, err = complete(tx)
+		done = e.completeWrite(actionCtx, tx, tool, row, req.Args, caller, source)
 	}
-	if execErr != nil {
-		_ = e.audit().CompletePendingWithSource(ctx, row.UserID, row.ID, string(ActionStatusError), source, actionDetailJSON(caller, "", execErr.Error(), nil))
-		return nil, execErr
+	if done.execErr != nil {
+		_ = e.audit().CompletePendingWithSource(ctx, row.UserID, row.ID, string(ActionStatusError), source, actionDetailJSON(caller, "", done.execErr.Error(), nil))
+		return nil, done.execErr
 	}
-	if err != nil {
-		return nil, err
+	if done.err != nil {
+		return nil, done.err
 	}
-	return result, pending.start(e.Deps.DB.Accounts, e.launchSaved)
+	return done.result, done.saved.start(e.Deps.DB.Accounts, e.launchSaved)
+}
+
+// completedWrite is one attempt: execErr when the write itself failed, err when
+// its outcome could not be saved. Both undo the write.
+type completedWrite struct {
+	result       any
+	saved        savedActions
+	execErr, err error
+}
+
+// completeWrite runs the write in tx and saves it together with its outcome.
+//
+// A journal entry of the workshop commits before this transaction and
+// carries the name of the action. Completing the action can therefore be
+// repeated: a write in tx was rolled back, and a workshop result from an
+// earlier attempt of this call (including an unchanged no-op) is preserved
+// by the workshop state in ctx.
+func (e *ExecutionEnvelope) completeWrite(ctx context.Context, tx pgx.Tx, tool *Tool, row *database.AgentAuditRow, args json.RawMessage, caller CallerContext, source string) (out completedWrite) {
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	deps := &WriteExecutionDeps{Deps: e.Deps, Tx: tx, AfterCommit: &out.saved.hooks}
+	out.execErr = e.Deps.DB.Accounts.InAgent(ctx, tx, func(call context.Context) error {
+		out.saved.call = call
+		var runErr error
+		out.result, runErr = tool.ExecuteWrite(database.WithWorkshopRequest(call, fmt.Sprintf("assistant-action:%d", row.ID)), deps, row.UserID, args)
+		return runErr
+	})
+	if out.execErr != nil {
+		return out
+	}
+	if out.execErr = deps.ruleJob.reserve(ctx, e.Deps.DB, tx, row.UserID); out.execErr != nil {
+		return out
+	}
+	// The write is done; a caller that left must not undo its record.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), actionCompletionTimeout)
+	defer cancel()
+	if out.err = e.Deps.DB.CompletePendingAuditWithSource(ctx, tx, row.ID, string(ActionStatusExecuted), source, actionDetailJSON(caller, "", "", out.result)); out.err == nil {
+		out.err = tx.Commit(ctx)
+	}
+	return out
 }
 
 type savedActions struct {

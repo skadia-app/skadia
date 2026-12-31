@@ -3,9 +3,11 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -22,6 +24,16 @@ type AgentAuditRow struct {
 	CompletedAt  *time.Time
 }
 
+// CanonicalUUID returns the lower-case hyphenated spelling of a UUID, so that
+// every spelling of one ID names the same lock and the same receiver. Other
+// text is returned as it is.
+func CanonicalUUID(id string) string {
+	if v, err := uuid.Parse(id); err == nil {
+		return v.String()
+	}
+	return id
+}
+
 // BeginAuditSlot opens an account transaction. Callers that arbitrate a
 // claim or a pending decision keep the slot locked until the transaction ends.
 func (db *DB) BeginAuditSlot(ctx context.Context, userID, sessionID, toolCallID string, lock bool) (pgx.Tx, error) {
@@ -30,7 +42,7 @@ func (db *DB) BeginAuditSlot(ctx context.Context, userID, sessionID, toolCallID 
 		return nil, err
 	}
 	if lock {
-		key := userID + ":" + sessionID + ":" + toolCallID
+		key := CanonicalUUID(userID) + ":" + CanonicalUUID(sessionID) + ":" + toolCallID
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", key); err != nil {
 			_ = tx.Rollback(context.WithoutCancel(ctx))
 			return nil, fmt.Errorf("lock audit slot: %w", err)
@@ -64,18 +76,18 @@ func (db *DB) ClaimAuditSlot(ctx context.Context, tx pgx.Tx, row AgentAuditRow) 
 		return false, nil, err
 	}
 
-	existing, err := scanAgentAuditRow(tx.QueryRow(ctx, `
-		SELECT id, user_id::text, session_id::text, tool_call_id, tool_name, args, result_status,
-		       result_detail, requested_at, completed_at
-		FROM agent_audit_log
-		WHERE user_id = $1 AND session_id = $2 AND tool_call_id = $3
-	`, row.UserID, row.SessionID, row.ToolCallID))
+	existing, err := db.AuditSlotRow(ctx, tx, row.UserID, row.SessionID, row.ToolCallID)
+	if err == nil && existing == nil {
+		err = pgx.ErrNoRows
+	}
 	if err != nil {
 		return false, nil, err
 	}
 	return false, existing, nil
 }
 
+// CompleteAudit stores the outcome with the time at which it is saved, not the
+// start of the transaction, which can lie before a wait for a lock.
 func (db *DB) CompleteAudit(ctx context.Context, tx pgx.Tx, id int64, status string, detail json.RawMessage) error {
 	if tx == nil {
 		return fmt.Errorf("CompleteAudit requires tx")
@@ -88,7 +100,7 @@ func (db *DB) CompleteAudit(ctx context.Context, tx pgx.Tx, id int64, status str
 		UPDATE agent_audit_log
 		SET result_status = $2,
 		    result_detail = $3::jsonb,
-		    completed_at = now()
+		    completed_at = clock_timestamp()
 		WHERE id = $1
 		  AND user_id = current_setting('app.current_user_id', true)::uuid
 		  AND result_status = 'pending'
@@ -122,7 +134,7 @@ func (db *DB) CompletePendingAuditWithSource(ctx context.Context, tx pgx.Tx, id 
 		SET result_status = $2,
 		    result_detail = $3::jsonb,
 		    confirmation_source = $4,
-		    completed_at = now()
+		    completed_at = clock_timestamp()
 		WHERE id = $1
 		  AND result_status = 'pending'
 	`, id, status, detailArg, sourceArg)
@@ -133,6 +145,29 @@ func (db *DB) CompletePendingAuditWithSource(ctx context.Context, tx pgx.Tx, id 
 		return pgx.ErrNoRows
 	}
 	return nil
+}
+
+// AuditSlotRow reads the entry of a call, or nil when the slot is free. With
+// the slot locked by BeginAuditSlot the answer holds until tx ends.
+func (db *DB) AuditSlotRow(ctx context.Context, tx pgx.Tx, userID, sessionID, toolCallID string) (*AgentAuditRow, error) {
+	row, err := scanAgentAuditRow(tx.QueryRow(ctx, `
+		SELECT id, user_id::text, session_id::text, tool_call_id, tool_name, args, result_status,
+		       result_detail, requested_at, completed_at
+		FROM agent_audit_log
+		WHERE user_id = $1 AND session_id = $2 AND tool_call_id = $3
+	`, userID, sessionID, toolCallID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return row, err
+}
+
+// Clock reads the current time of the database, also within a transaction
+// that waited for a lock.
+func Clock(ctx context.Context, q Querier) (time.Time, error) {
+	var now time.Time
+	err := q.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now)
+	return now, err
 }
 
 func scanAgentAuditRow(row pgx.Row) (*AgentAuditRow, error) {

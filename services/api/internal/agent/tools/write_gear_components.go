@@ -228,7 +228,22 @@ func BatchSetActivityGearTool() *Tool {
 		SummaryForUser:       summarizeBatchSetActivityGear,
 		SummaryParams:        []string{"count", "gear"},
 		ExecuteWrite:         executeBatchSetActivityGear,
+		// Older entries hold only the recordings, not how they were chosen.
+		Bound: &BoundWrite{Request: batchGearRequest},
 	}
+}
+
+func batchGearRequest(raw json.RawMessage) (json.RawMessage, error) {
+	var in batchSetActivityGearArgs
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return nil, err
+	}
+	_, gearID, ok := parseStrictUUID(in.GearID)
+	if !ok {
+		return nil, agent.ToolInputError("gear_id must be a UUID")
+	}
+	in.GearID = gearID
+	return json.Marshal(in)
 }
 
 type addGearComponentArgs struct {

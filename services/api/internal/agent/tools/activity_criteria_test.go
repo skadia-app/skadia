@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -286,11 +285,13 @@ func TestActivityBulkTagConfirmation(t *testing.T) {
 			if err != nil || first.ActionID != second.ActionID {
 				t.Fatalf("repeat: %v %v", second, err)
 			}
-			checkCriteria(t, second.Preview.(map[string]any), want)
-			// Same request and count, different concrete selection.
+			if second.Status != ActionStatusPending || second.Response != nil {
+				t.Fatalf("the repeat got its own receiver: %+v", second)
+			}
+			// The open request keeps its recordings, whatever a new selection finds.
 			f.exec(t, `UPDATE activities SET started_at=CASE WHEN id=$2 THEN '2020-01-05'::timestamptz ELSE '2020-01-06'::timestamptz END WHERE user_id=$1`, f.userID, b)
-			if _, err := envelope.PrepareAction(ctx, req); err == nil || !strings.Contains(err.Error(), "different arguments") {
-				t.Fatalf("changed IDs: %v", err)
+			if third, err := envelope.PrepareAction(ctx, req); err != nil || third.ActionID != first.ActionID || third.Status != ActionStatusPending {
+				t.Fatalf("changed selection: %v %v", third, err)
 			}
 			confirmEnvelopeTool(t, envelope, req.SessionID, req.ToolCallID)
 			if _, err := envelope.ExecuteConfirmedAction(ctx, first.ActionID, f.userID); err != nil {

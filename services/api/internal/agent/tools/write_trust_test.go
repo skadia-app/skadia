@@ -737,11 +737,11 @@ func TestChatConfirmationAutoFallback(t *testing.T) {
 		}
 	}}
 	decision := agent.AutoConfirmDecision{Auto: true, Source: "invalid"}
-	resp, err := requestWriteDecision(ctx, ctx, sink, owner, agent.SSEEvent{ToolCallID: "call", Tool: "tool"}, decision)
+	resp, err := requestWriteDecision(ctx, ctx, sink, owner, agent.SSEEvent{ToolCallID: "call", Tool: "tool"}, decision, nil)
 	if err != nil || !resp.Confirmed || resp.Source != agent.ConfirmSourceUser {
 		t.Fatalf("manual fallback: %+v %v", resp, err)
 	}
-	if _, err := requestWriteDecision(ctx, ctx, sink, owner, agent.SSEEvent{}, decision); err != errDecisionUnknown {
+	if _, err := requestWriteDecision(ctx, ctx, sink, owner, agent.SSEEvent{}, decision, nil); err != errDecisionUnknown {
 		t.Fatal("asked again after resolution")
 	}
 }

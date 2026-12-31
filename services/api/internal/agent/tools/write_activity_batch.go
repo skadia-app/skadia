@@ -60,7 +60,23 @@ func BulkTagActivitiesTool() *Tool {
 		SummaryForUser:       summarizeBulkTagActivities,
 		SummaryParams:        []string{"action", "count", "tag", "affected", "unchanged"},
 		ExecuteWrite:         executeBulkTagActivities,
+		Bound:                &BoundWrite{Request: bulkTagRequest, StoredRequest: bulkTagRequest},
 	}
+}
+
+// bulkTagRequest is the request of a call that names its selection. It reads
+// the entries of finished calls alike, without what their preparation added.
+func bulkTagRequest(raw json.RawMessage) (json.RawMessage, error) {
+	var in bulkTagActivitiesArgs
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return nil, err
+	}
+	normalized, err := normalizeExplicitActivitySelection(in.Selection, maxBulkTagActivityIDs)
+	if err != nil {
+		return nil, err
+	}
+	in.Selection.ActivityIDs, in.Selection.GearID = normalized.ActivityIDs, normalized.GearID
+	return json.Marshal(bulkTagActivitiesArgs{TagName: strings.TrimSpace(in.TagName), Mode: in.Mode, Selection: in.Selection})
 }
 
 func prepareBulkTagActivities(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (*PreparedWrite, error) {

@@ -121,7 +121,36 @@ func StartRecomputeActivitiesTool() *Tool {
 		SummaryParams:        []string{"count"},
 		PrepareWrite:         prepareStartRecomputeActivities,
 		ExecuteWrite:         executeStartRecomputeActivities,
+		Bound:                &BoundWrite{Request: recomputeRequest, StoredRequest: recomputeRequest},
 	}
+}
+
+// recomputeRequest treats a missing and an empty scope as the default, as the
+// preparation always did.
+func recomputeRequest(raw json.RawMessage) (json.RawMessage, error) {
+	args, err := decodeRecomputeArgs(raw)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(args)
+}
+
+func decodeRecomputeArgs(raw json.RawMessage) (startRecomputeActivitiesArgs, error) {
+	var args startRecomputeActivitiesArgs
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return args, err
+	}
+	args.ActivityIDs = dedupeNonEmpty(args.ActivityIDs)
+	if len(args.ActivityIDs) == 0 {
+		return args, fmt.Errorf("activity_ids required")
+	}
+	if len(args.ActivityIDs) > 5000 {
+		return args, fmt.Errorf("too many activities selected: %d > 5000", len(args.ActivityIDs))
+	}
+	if len(args.Scope) == 0 {
+		args.Scope = []string{"gear_usage", "lift_stats"}
+	}
+	return args, nil
 }
 
 func SavePlannedRouteTool() *Tool {
@@ -339,19 +368,9 @@ func recomputeSummary(count int) WriteSummary {
 }
 
 func prepareStartRecomputeActivities(_ context.Context, _ *Deps, _ string, raw json.RawMessage) (*PreparedWrite, error) {
-	var args startRecomputeActivitiesArgs
-	if err := json.Unmarshal(raw, &args); err != nil {
+	args, err := decodeRecomputeArgs(raw)
+	if err != nil {
 		return nil, err
-	}
-	args.ActivityIDs = dedupeNonEmpty(args.ActivityIDs)
-	if len(args.ActivityIDs) == 0 {
-		return nil, fmt.Errorf("activity_ids required")
-	}
-	if len(args.ActivityIDs) > 5000 {
-		return nil, fmt.Errorf("too many activities selected: %d > 5000", len(args.ActivityIDs))
-	}
-	if len(args.Scope) == 0 {
-		args.Scope = []string{"gear_usage", "lift_stats"}
 	}
 	prepared, err := json.Marshal(args)
 	if err != nil {

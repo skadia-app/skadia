@@ -76,6 +76,8 @@ type Tool struct {
 	// RepeatsFinished lets a finished write answer a repeated call without
 	// preparing it again, when what it was prepared from can be gone.
 	RepeatsFinished func(finished, repeated json.RawMessage) bool
+	// Bound ties a reserved call to its request, card and deadline.
+	Bound *BoundWrite
 
 	Permission           Permission
 	RequiresConfirmation bool

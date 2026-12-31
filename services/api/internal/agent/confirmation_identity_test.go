@@ -468,3 +468,16 @@ func TestChatRegistrationCancelDuringFailedDeletion(t *testing.T) {
 		}
 	}
 }
+
+// An answer and its use count up to the deadline, but not at it.
+func TestConfirmationDeadlineBoundary(t *testing.T) {
+	deadline := time.Date(2026, 5, 13, 10, 0, 0, 0, time.UTC)
+	for op, status := range map[transition]string{checkPending: "pending", decide: "pending", consume: "confirmed"} {
+		for offset, want := range map[time.Duration]bool{-time.Microsecond: true, 0: false, time.Microsecond: false} {
+			c := &confirmationRow{ExpiresAt: deadline, status: status}
+			if got := c.apply(op, ConfirmResponse{Confirmed: true}, deadline.Add(offset)); got != want {
+				t.Errorf("%s at %v: %v", op, offset, got)
+			}
+		}
+	}
+}

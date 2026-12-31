@@ -175,7 +175,7 @@ func (r *AgentToolRuntime) confirmExternalRead(
 	defer owner.Detach()
 	resp, err := askForConfirmation(ctx, sink, owner, agent.SSEEvent{
 		ID: req.MessageID, ToolCallID: req.ToolCallID, Tool: req.ToolName, Summary: summary, Preview: preview,
-	})
+	}, nil)
 	if err == nil && resp.Confirmed {
 		if _, _, ok := owner.Consume(ctx); !ok {
 			cancelConfirmation(ctx, owner)
@@ -265,6 +265,9 @@ func (r *AgentToolRuntime) executeConfirmedWrite(ctx context.Context, req agent.
 				QuestionParams: params,
 			}, nil
 		}
+		if errors.Is(err, errDecisionUnknown) {
+			return unknownDecision(), nil
+		}
 		return refusedCall(err), err
 	}
 	if prepared.ImmediateResult != nil {
@@ -287,7 +290,10 @@ func (r *AgentToolRuntime) executeConfirmedWrite(ctx context.Context, req agent.
 	defer stop()
 	decision := DecideWriteTrust(wait, req, prepared.Impact)
 	event := agent.SSEEvent{ID: req.MessageID, ToolCallID: req.ToolCallID, Tool: req.ToolName, Summary: prepared.Summary, SummaryParams: prepared.SummaryParams, Preview: prepared.Preview, ConfirmationID: owner.ID()}
-	resp, err := requestWriteDecision(ctx, wait, sink, owner, event, decision)
+	if r.boundWrite(req.ToolName) != nil {
+		return r.decideBoundWrite(ctx, wait, sink, prepared, event, decision, req)
+	}
+	resp, err := requestWriteDecision(ctx, wait, sink, owner, event, decision, nil)
 	if errors.Is(err, errDecisionUnknown) {
 		return unknownDecision(), nil
 	}

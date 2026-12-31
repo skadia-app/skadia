@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
@@ -178,6 +179,13 @@ func (e *ExecutionEnvelope) authorize(ctx context.Context, req ToolExecutionRequ
 		return ctx, no
 	}
 	return agent.WithAccessRights(ctx, rights), nil
+}
+
+// recheckRights asks once more for the stored rights of an authorized write,
+// after its last wait. It reads them over the connection the write holds:
+// waiting for another one of the same pool could block forever.
+func (e *ExecutionEnvelope) recheckRights(ctx context.Context, tx pgx.Tx, tool *Tool, userID string, args json.RawMessage) *agent.AccessDeniedError {
+	return e.Registry.checkRights(tool, decision{args: args, rights: e.Deps.Access.Rights(agent.ReadAccessIn(ctx, tx), userID)})
 }
 
 // Authorize reports whether a call is allowed now, without running it.

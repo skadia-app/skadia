@@ -101,6 +101,22 @@ func completedRead(tool *Tool, value any) agent.ToolRuntimeResult {
 	return runtimeResult(value, outcome, reason)
 }
 
+// unknownOutcome says that nothing proves whether a change was saved. It is
+// never reported as a failure, which would invite a second attempt.
+func unknownOutcome() agent.ToolRuntimeResult {
+	return runtimeResult(map[string]string{
+		"status":  "unknown",
+		"message": "It is unknown whether this change was saved. Do not repeat it, not even with a new call. Tell the user to check the recordings.",
+	}, agent.OutcomeUnknown, reasonOutcomeUnknown)
+}
+
+func outcomeUnknown(detail json.RawMessage) bool {
+	var stored struct {
+		Reason string `json:"reason"`
+	}
+	return json.Unmarshal(detail, &stored) == nil && stored.Reason == reasonOutcomeUnknown
+}
+
 // The audit record can contain a caller, internal diagnostics and consent
 // details. Only the original execution status, time and public result travel.
 func priorActionResult(status ActionStatus, detail json.RawMessage, completed *time.Time) agent.ToolRuntimeResult {
@@ -119,6 +135,11 @@ func priorActionResult(status ActionStatus, detail json.RawMessage, completed *t
 			data["result"] = payload.Result
 		}
 	case ActionStatusError:
+		if outcomeUnknown(detail) {
+			result := unknownOutcome()
+			result.Source = agent.SourcePriorAction
+			return result
+		}
 		outcome, reason = agent.OutcomeFailed, "execution_failed"
 	case ActionStatusDeclined:
 		var refusal struct {

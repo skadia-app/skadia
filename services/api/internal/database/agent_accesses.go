@@ -23,16 +23,23 @@ type AgentAccess struct {
 func (db *DB) GetAssistantAccess(ctx context.Context, userID string) (*AgentAccess, error) {
 	var access *AgentAccess
 	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
-		row, err := scanAgentAccess(tx.QueryRow(ctx, `
-			SELECT read_scopes, write_enabled, allowed_write_tools
-			FROM agent_accesses
-			WHERE user_id = $1 AND kind = 'assistant'`, userID))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		access = row
+		var err error
+		access, err = AssistantAccessTx(ctx, tx, userID)
 		return err
 	})
+	return access, err
+}
+
+// AssistantAccessTx reads the stored rights within a transaction of the
+// account. A caller that holds a connection needs no second one that way.
+func AssistantAccessTx(ctx context.Context, tx pgx.Tx, userID string) (*AgentAccess, error) {
+	access, err := scanAgentAccess(tx.QueryRow(ctx, `
+		SELECT read_scopes, write_enabled, allowed_write_tools
+		FROM agent_accesses
+		WHERE user_id = $1 AND kind = 'assistant'`, userID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("get assistant access: %w", err)
 	}

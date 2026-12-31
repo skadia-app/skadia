@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -37,7 +36,11 @@ func newAssignment(t *testing.T) *assignmentFixture {
 }
 
 func (f *assignmentFixture) request(mode string, ids ...string) ConfirmableActionRequest {
-	req := ConfirmableActionRequest{UserID: f.user, SessionID: uuid.NewString(), ToolCallID: "assign", ToolName: "tag_activity"}
+	session, err := f.Deps.DB.CreateSession(context.Background(), f.user)
+	if err != nil {
+		panic(err)
+	}
+	req := ConfirmableActionRequest{UserID: f.user, SessionID: session.ID, ToolCallID: "assign", ToolName: "tag_activity"}
 	if len(ids) == 1 {
 		req.Args = fmt.Appendf(nil, `{"activity_id":%q,"tag_name":"Sample","mode":%q}`, ids[0], mode)
 	} else {
@@ -251,8 +254,9 @@ func TestAssignmentRepeatAfterChange(t *testing.T) {
 					t.Fatal(err)
 				}
 				insertActivityToolTag(t, f.Deps.DB.Pool, f.user, "Sample")
-				if _, err := f.PrepareAction(t.Context(), req); !single && (err == nil || !strings.Contains(err.Error(), "different arguments")) {
-					t.Errorf("accepted a replacement tag: %v", err)
+				if !single {
+					// The stored outcome counts, also when its tag is gone.
+					repeated()
 				}
 			})
 		}

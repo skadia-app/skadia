@@ -195,6 +195,15 @@ func (e *ExecutionEnvelope) RecordDeclined(ctx context.Context, req ToolExecutio
 	if err != nil {
 		return err
 	}
+	if e.boundWrite(req.ToolName) != nil {
+		row, err := e.readAudit(ctx, req.UserID, func(q database.Querier) (*database.AgentAuditRow, error) {
+			return e.loadAuditSlot(ctx, q, req.UserID, req.SessionID, req.ToolCallID)
+		})
+		if err != nil {
+			return err
+		}
+		return e.RecordDeclinedAction(ctx, formatActionID(row.ID), req.UserID, reason)
+	}
 	status := "declined"
 	if reason == "timeout" {
 		status = "timeout"
