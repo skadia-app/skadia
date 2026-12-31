@@ -1,22 +1,39 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { LocationTagFields, DEFAULT_LOCATION_TAG_COLOR } from '@/components/LocationTagFields'
+import { LocationTagFields } from '@/components/LocationTagFields'
 import { TagListStatus } from '@/components/TagListStatus'
+import { CreationErrorNote } from './locationCreation'
 import { NewLocationTagDialog } from './NewLocationTagDialog'
 import type { useLocationTags } from './useLocationTags'
 
 type DialogProps = ReturnType<typeof useLocationTags>['dialogs']
 
 function DropLocationDialog({
-  activityCount,
+  pick,
   confirmDrop,
   cancelDrop,
-}: Pick<DialogProps, 'confirmDrop' | 'cancelDrop'> & { activityCount: number }) {
+}: Pick<DialogProps, 'confirmDrop' | 'cancelDrop'> & { pick: NonNullable<DialogProps['newLocationPick']> }) {
   const { t } = useTranslation()
 
-  const [dropNameInput, setDropNameInput] = useState('')
-  const [dropColorInput, setDropColorInput] = useState(DEFAULT_LOCATION_TAG_COLOR)
-  const handleDropConfirm = () => confirmDrop(dropNameInput, dropColorInput)
+  const [dropNameInput, setDropNameInput] = useState(pick.name)
+  const [dropColorInput, setDropColorInput] = useState(pick.color)
+  const [error, setError] = useState(pick.error ?? null)
+  const [saving, setSaving] = useState(false)
+  // Once the tag exists, name and color are settled and only the assignment is repeated.
+  const created = pick.createdTagID !== undefined
+  const nameRef = useRef<HTMLInputElement>(null)
+  const submitRef = useRef<HTMLButtonElement>(null)
+  // The fields were disabled while saving, which drops the focus.
+  useEffect(() => {
+    if (error && !saving) (created ? submitRef : nameRef).current?.focus()
+  }, [error, saving, created])
+  async function handleDropConfirm() {
+    if (!dropNameInput.trim()) return
+    setSaving(true)
+    setError(null)
+    setError(await confirmDrop(dropNameInput, dropColorInput))
+    setSaving(false)
+  }
   return (
     <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-72 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-sm shadow-xl p-4 space-y-3">
       <div className="flex items-center justify-between">
@@ -25,7 +42,9 @@ function DropLocationDialog({
         </span>
         <button
           onClick={cancelDrop}
-          className="text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200 cursor-pointer"
+          disabled={saving}
+          aria-label={t('common.close')}
+          className="text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <svg className="w-4 h-4" viewBox="0 0 20 20" fill="currentColor">
             <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
@@ -33,23 +52,31 @@ function DropLocationDialog({
         </button>
       </div>
       <p className="text-xs text-neutral-500 dark:text-neutral-400">
-        {t('map.locationTags.assignmentCount', { count: activityCount })}
+        {t('map.locationTags.assignmentCount', { count: pick.activityIDs.length })}
       </p>
       <LocationTagFields
         name={dropNameInput}
         color={dropColorInput}
-        onNameChange={setDropNameInput}
+        onNameChange={value => {
+          setDropNameInput(value)
+          if (error === 'conflict') setError(null)
+        }}
         onColorChange={setDropColorInput}
+        disabled={saving || created}
+        inputRef={nameRef}
+        nameError={error === 'conflict' ? t('map.locationMenu.tagConflict') : undefined}
         placeholder={t('map.locationTags.locationNamePlaceholder')}
         autoFocus
-        onEnter={handleDropConfirm}
+        onEnter={() => void handleDropConfirm()}
       />
+      <CreationErrorNote error={error} count={pick.activityIDs.length} />
       <button
-        onClick={handleDropConfirm}
-        disabled={!dropNameInput.trim()}
+        ref={submitRef}
+        onClick={() => void handleDropConfirm()}
+        disabled={saving || !dropNameInput.trim()}
         className="w-full py-1.5 text-xs font-medium rounded-lg bg-accent-DEFAULT text-white hover:bg-accent-600 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
       >
-        {t('map.locationTags.createAndAssign')}
+        {saving ? t('common.saving') : created ? t('common.retry') : t('map.locationTags.createAndAssign')}
       </button>
     </div>
   )
@@ -77,7 +104,8 @@ export function LocationDialogs({
       )}
       {newLocationPick?.dropLngLat && (
         <DropLocationDialog
-          activityCount={newLocationPick.activityIDs.length}
+          key={newLocationPick.id}
+          pick={newLocationPick}
           confirmDrop={confirmDrop}
           cancelDrop={cancelDrop}
         />

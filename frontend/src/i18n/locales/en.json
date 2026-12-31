@@ -923,6 +923,8 @@
       "tagConflict": "A tag with this name already exists.",
       "tagError": "Could not create the location tag.",
       "tagUncertain": "The location tag may have been saved. Check the tag list before trying again.",
+      "tagUnassigned_one": "The location tag was created, but {{count}} activity may not have been assigned.",
+      "tagUnassigned_other": "The location tag was created, but {{count}} activities may not have been assigned.",
       "coordinateSearchFormat": "Enter latitude and longitude, for example 12.5, -45.25.",
       "coordinateSearchRange": "Latitude is limited to ±85.0511 and longitude to ±180.",
       "mouseCoordinates": "Pointer coordinates",

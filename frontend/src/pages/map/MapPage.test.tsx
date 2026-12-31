@@ -296,7 +296,6 @@ async function renderPage({
     if (path === '/tags' && options?.method === 'POST') return { id: 'new', name: 'New place' } as T
     if (path === '/tags' && withPin) return [pin] as T
     if (/^\/activities\/[^/]+\/value-check$/.test(path)) return { value_check: null } as T
-    if (path === '/activities/four') return { tags: ['existing'] } as T
     return [] as T
   })
   if (retryProfile) vi.mocked(getMe).mockRejectedValueOnce(new Error('temporary error'))
@@ -476,11 +475,8 @@ it('assigns direct and nearby drops exactly once, and asks before creating a dis
     method: 'POST',
     body: expect.objectContaining({ name: 'New place', lng: 3, lat: 4 }),
   })
-  expect(apiClient).toHaveBeenCalledWith('/activities/four', {
-    method: 'PATCH',
-    body: { tags: ['existing', 'New place'] },
-  })
-  expect(assignActivitiesToTag).toHaveBeenCalledTimes(2)
+  expect(assignActivitiesToTag).toHaveBeenCalledTimes(3)
+  expect(assignActivitiesToTag).toHaveBeenLastCalledWith('new', ['four'])
 })
 
 function contextMenu(x = 75, y = 100) {

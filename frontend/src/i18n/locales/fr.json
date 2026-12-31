@@ -923,6 +923,8 @@
       "tagConflict": "Un tag porte déjà ce nom.",
       "tagError": "Impossible de créer le tag de lieu.",
       "tagUncertain": "Le tag de lieu a peut-être été enregistré. Vérifie la liste des tags avant de réessayer.",
+      "tagUnassigned_one": "Le tag de lieu a été créé, mais {{count}} activité n’a peut-être pas été attribuée.",
+      "tagUnassigned_other": "Le tag de lieu a été créé, mais {{count}} activités n’ont peut-être pas été attribuées.",
       "coordinateSearchFormat": "Saisis la latitude et la longitude, par exemple 12.5, -45.25.",
       "coordinateSearchRange": "La latitude est limitée à ±85.0511 et la longitude à ±180.",
       "mouseCoordinates": "Coordonnées du pointeur",
