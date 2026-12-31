@@ -24,7 +24,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	analyticshandler "github.com/skadia-app/skadia/services/api/internal/handler/analytics"
-	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	mlpkg "github.com/skadia-app/skadia/services/api/internal/ml"
 	"github.com/skadia-app/skadia/services/api/internal/observability"
 	"github.com/skadia-app/skadia/services/api/internal/outbound"
@@ -84,32 +83,21 @@ func runServer() {
 	serveWithAccounts(dbaccount.Off, loadServerConfig())
 }
 
+// startServerDatabase sets the database up and opens it for the server. With
+// identities switched on, the setup ends with the first pool; otherwise the
+// server keeps that pool and prepareDatabase finishes the setup once the
+// worker is registered.
 func startServerDatabase(ctx context.Context, cfg *config.Config, workerID string, mode dbaccount.Mode) (*database.DB, *settings.SettingsStore, storageBackends, *shadowfs.UnifiedShadowFS) {
 	db, err := database.NewSetup(ctx, cfg.Database.Setup, workerID, mode)
 	if err != nil {
 		slog.Error("failed to connect to database", "error", err)
 		os.Exit(1)
 	}
-
-	setupCtx := dbaccount.Setup(ctx)
-	exitIfMaintenanceMode(setupCtx, db.Pool, os.Exit)
-
-	if err := migrate.Run(setupCtx, db.Pool); err != nil {
-		slog.Error("failed to run migrations", "error", err)
+	if !setUpSchema(ctx, db) {
 		os.Exit(1)
 	}
 
-	// Settings store — write-through cache over server_settings table.
-	settingsStore := settings.NewSettingsStore(db, cfg.Secrets, cfg.StorageBackend)
-
-	backends := newStorageBackends(cfg)
-	store := backends.store(db.Pool, cfg, cfg.StorageBackend, settingsStore)
-	if err := storageReady(dbaccount.System(ctx, dbaccount.Admin), cfg, store); err != nil {
-		slog.Error("storage check failed, server cannot start", "error", storageFailure(cfg, err, "restart the API service"))
-		os.Exit(1)
-	}
-	slog.Info("shadowfs: unified backend active", "target", cfg.StorageBackend)
-
+	settingsStore, backends, store := openServerStorage(ctx, cfg, db)
 	if db.Accounts.Enabled() {
 		if !prepareInstallation(ctx, db, cfg) {
 			os.Exit(1)
@@ -122,6 +110,23 @@ func startServerDatabase(ctx context.Context, cfg *config.Config, workerID strin
 	}
 
 	return db, settingsStore, backends, store
+}
+
+// openServerStorage opens the settings and the file storage. It ends the
+// process when the storage does not fit the database, before anything but
+// the schema has changed.
+func openServerStorage(ctx context.Context, cfg *config.Config, db *database.DB) (*settings.SettingsStore, storageBackends, *shadowfs.UnifiedShadowFS) {
+	// Settings store — write-through cache over server_settings table.
+	settingsStore := settings.NewSettingsStore(db, cfg.Secrets, cfg.StorageBackend)
+
+	backends := newStorageBackends(cfg)
+	store := backends.store(db.Pool, cfg, cfg.StorageBackend, settingsStore)
+	if err := storageReady(dbaccount.System(ctx, dbaccount.Admin), cfg, store); err != nil {
+		slog.Error("storage check failed, server cannot start", "error", storageFailure(cfg, err, "restart the API service"))
+		os.Exit(1)
+	}
+	slog.Info("shadowfs: unified backend active", "target", cfg.StorageBackend)
+	return settingsStore, backends, store
 }
 
 func serveWithAccounts(mode dbaccount.Mode, cfg *config.Config) {

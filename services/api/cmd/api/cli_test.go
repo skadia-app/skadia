@@ -31,6 +31,9 @@ func TestCommandExitCodesWithoutDatabase(t *testing.T) {
 		{"brouter-segments", []string{"alps", "dach"}, 2},
 		{"brouter-segments", []string{"alps"}, 1},
 		{"import", nil, 1},
+		{"setup", []string{"-help"}, 0},
+		{"setup", []string{"now"}, 2},
+		{"setup", nil, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Both an unknown command and a recognized command with

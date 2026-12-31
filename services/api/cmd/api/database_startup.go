@@ -14,31 +14,62 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
 // exitIfMaintenanceMode stops the startup through exit while the
 // maintenance mode flag is set (or cannot be read).
 func exitIfMaintenanceMode(ctx context.Context, pool *pgxpool.Pool, exit func(int)) {
+	if maintenanceMode(ctx, pool) {
+		exit(1)
+	}
+}
+
+// maintenanceMode logs and reports whether the maintenance mode flag is set
+// or cannot be read.
+func maintenanceMode(ctx context.Context, pool *pgxpool.Pool) bool {
 	var maintenanceValue string
 	var maintenanceSetAt time.Time
 	err := pool.QueryRow(ctx,
 		`SELECT value, set_at FROM system_flags WHERE key = 'maintenance_mode' AND expires_at > NOW()`).Scan(&maintenanceValue, &maintenanceSetAt)
 	if err == nil {
-		slog.Error("maintenance mode active — server cannot start",
+		slog.Error("the database is in maintenance mode",
 			"reason", maintenanceValue,
 			"set_at", maintenanceSetAt,
 			"help", "Complete the storage migration or see docs for recovery steps")
-		exit(1)
+		return true
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		return
+		return false
 	}
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "42P01" {
-		return
+		return false
 	}
 	slog.Error("failed to check maintenance mode", "error", err)
-	exit(1)
+	return true
+}
+
+// setUpSchema applies the migrations, which also create the roles and apply
+// the access rules. It logs the failing step.
+func setUpSchema(ctx context.Context, db *database.DB) bool {
+	ctx = dbaccount.Setup(ctx)
+	if maintenanceMode(ctx, db.Pool) {
+		return false
+	}
+	if err := migrate.Run(ctx, db.Pool); err != nil {
+		slog.Error("failed to run migrations", "error", err)
+		return false
+	}
+	return true
+}
+
+// setUpInstallation is the whole setup of the database for "api setup": the
+// schema and the steps of prepareInstallation. A server starting next to it
+// does the same steps under the same locks. Like a server, it looks for
+// maintenance again after the migrations: it may have waited for their lock.
+func setUpInstallation(ctx context.Context, db *database.DB, cfg *config.Config) bool {
+	return setUpSchema(ctx, db) && !maintenanceMode(dbaccount.Setup(ctx), db.Pool) && prepareInstallation(ctx, db, cfg)
 }
 
 // prepareDatabase runs after worker registration. It logs the failing step
@@ -104,20 +135,23 @@ func prepareRuntime(ctx context.Context, db *database.DB) bool {
 	return true
 }
 
+// prepareReadonly opens the read-only login and sets its password only when
+// the database refuses the configured one.
 func prepareReadonly(ctx, readerCtx context.Context, db *database.DB, cfg *config.Config) bool {
 	if cfg.Database.Readonly != "" {
+		help := "Check READONLY_DATABASE_URL. " + db.ReadonlyAccessHelp()
 		if err := db.OpenReadonly(readerCtx, cfg.Database.Readonly); err != nil {
 			if !database.IsReadonlyAuthError(err) {
-				slog.Error("failed to connect to readonly database", "error", err)
+				slog.Error("failed to connect to readonly database", "error", err, "help", help)
 				return false
 			}
 			slog.Warn("readonly database connection failed; synchronizing the readonly role password and retrying", "error", err)
 			if syncErr := db.EnsureReadonlyRolePassword(ctx, cfg.Database.Readonly); syncErr != nil {
-				slog.Error("failed to synchronize readonly database role", "error", syncErr)
+				slog.Error("failed to synchronize readonly database role", "error", syncErr, "help", help)
 				return false
 			}
 			if retryErr := db.OpenReadonly(readerCtx, cfg.Database.Readonly); retryErr != nil {
-				slog.Error("failed to connect to readonly database", "error", retryErr)
+				slog.Error("failed to connect to readonly database", "error", retryErr, "help", help)
 				return false
 			}
 		}

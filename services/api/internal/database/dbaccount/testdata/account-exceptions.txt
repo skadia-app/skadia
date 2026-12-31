@@ -29,6 +29,7 @@ cmd/api/server.go startInternalMetricsServer:go # HTTP listener of the metrics; 
 cmd/api/server.go startProfiler:go # HTTP listener of the profiler; no database work.
 cmd/api/server.go stopInternalMetricsServer:background # Bounded stop of the metrics listener after the server context ended.
 cmd/api/server.go stopServing:background x3 # Shutdown after the server context ended: the bounded stop of HTTP and the two closing steps of the task engine, which works as the queue.
+cmd/api/setup_cli.go runSetupCLI:background # Command-line mode; there is no request and its pool binds no identity.
 cmd/api/storage_cli.go runMigrateStorageCLI:background # Command-line mode; there is no request and its pool binds no identity.
 cmd/api/storage_cli.go runRepairActivityFormatsCLI:background # Command-line mode; there is no request and its pool binds no identity.
 cmd/api/storage_cli.go runRepairRegistryCLI:background # Command-line mode; there is no request and its pool binds no identity.

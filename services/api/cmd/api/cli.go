@@ -24,6 +24,7 @@ var apiCommands = map[string]func([]string) int{
 	"build-coverage":          runBuildCoverageCLI,
 	"brouter-segments":        runBRouterSegmentsCLI,
 	"import":                  runImportCLI,
+	"setup":                   runSetupCLI,
 }
 
 // Only a bare invocation may start the server and run startup migrations.
@@ -57,7 +58,8 @@ func flagExitCode(err error) int {
 	return 2
 }
 
-// Only commands that own schema upgrades may open the database here.
+// Only commands that own schema upgrades may open the database here
+// ("api setup" does the whole setup, setUpInstallation).
 // Index and format repairs require an already current schema.
 func openMigratedDatabase(ctx context.Context) (*config.Config, *database.DB, error) {
 	cfg, err := config.Load()

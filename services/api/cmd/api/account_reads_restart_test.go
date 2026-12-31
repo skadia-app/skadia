@@ -429,7 +429,7 @@ func (o *accountRestartOutput) failureStage() string {
 			stage = "storage"
 		case "invalid offline map store configuration":
 			stage = "offline-store"
-		case "maintenance mode active — server cannot start", "failed to check maintenance mode", "maintenance wiring failed":
+		case "the database is in maintenance mode", "failed to check maintenance mode", "maintenance wiring failed":
 			stage = "maintenance"
 		case "server failed":
 			stage = "server"

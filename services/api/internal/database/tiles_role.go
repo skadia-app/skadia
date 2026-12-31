@@ -66,10 +66,6 @@ func (db *DB) ensureRestrictedPassword(ctx context.Context, databaseURL, base st
 	if sameSCRAMPassword(password, db.Pool.Config().ConnConfig.Password) {
 		return false, fmt.Errorf("refusing to reuse the database owner password for %s", base)
 	}
-	verifier, err := scramSHA256Verifier(password)
-	if err != nil {
-		return false, err
-	}
 	update := func() error {
 		return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", LockTilesRolePassword); err != nil {
@@ -88,7 +84,7 @@ func (db *DB) ensureRestrictedPassword(ctx context.Context, databaseURL, base st
 			if !allowed || database != config.ConnConfig.Database {
 				return fmt.Errorf("role %q does not belong to this database", config.ConnConfig.User)
 			}
-			return setRolePasswordVerifier(ctx, tx, dbrole.ForDatabase(base, database), verifier)
+			return setRolePassword(ctx, tx, dbrole.ForDatabase(base, database), password)
 		})
 	}
 	err = update()
@@ -104,6 +100,37 @@ func (db *DB) ensureRestrictedPassword(ctx context.Context, databaseURL, base st
 		return false, err
 	}
 	return true, nil
+}
+
+// setRolePassword gives role the password. A password that is in place stays:
+// a verifier with a new salt would change the role on every run.
+func setRolePassword(ctx context.Context, tx pgx.Tx, role, password string) error {
+	stored, err := storedRolePassword(ctx, tx, role)
+	if err != nil {
+		return err
+	}
+	verifier, err := replacementVerifier(stored, password)
+	if err != nil {
+		return fmt.Errorf("password of role %q: %w", role, err)
+	}
+	if verifier == "" {
+		return nil
+	}
+	return setRolePasswordVerifier(ctx, tx, role, verifier)
+}
+
+// storedRolePassword returns what the server keeps as the password of role,
+// "" when there is none or this login may not read it.
+func storedRolePassword(ctx context.Context, tx pgx.Tx, role string) (string, error) {
+	var readable bool
+	if err := tx.QueryRow(ctx, `SELECT has_table_privilege('pg_catalog.pg_authid', 'SELECT')`).Scan(&readable); err != nil || !readable {
+		return "", err
+	}
+	var stored string
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(rolpassword, '') FROM pg_catalog.pg_authid WHERE rolname = $1`, role).Scan(&stored); err != nil {
+		return "", fmt.Errorf("read restricted role password: %w", err)
+	}
+	return stored, nil
 }
 
 // isConcurrentRoleUpdate matches the error PostgreSQL raises when two
@@ -132,10 +159,12 @@ func setRolePasswordVerifier(ctx context.Context, tx pgx.Tx, role, verifier stri
 }
 
 // SCRAM-SHA-256 parameters PostgreSQL uses when it hashes a password itself
-// (scram_iterations default, SCRAM_DEFAULT_SALT_LEN).
+// (scram_iterations default, SCRAM_DEFAULT_SALT_LEN). maxSCRAMIterations
+// bounds the work of comparing with a stored verifier to about a second.
 const (
-	scramIterations = 4096
-	scramSaltLen    = 16
+	scramIterations    = 4096
+	maxSCRAMIterations = 1_000_000
+	scramSaltLen       = 16
 )
 
 // scramSHA256Verifier computes the verifier PostgreSQL would store for
@@ -143,12 +172,48 @@ const (
 // (RFC 5802, RFC 7677). Like PostgreSQL, it normalizes the password with
 // SASLprep and falls back to the raw bytes when SASLprep rejects it, so
 // clients that apply the same rule log in with the original password.
-func scramSHA256Verifier(password string) (string, error) {
+func scramSHA256Verifier(password string, iterations int) (string, error) {
 	salt := make([]byte, scramSaltLen)
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("generate SCRAM salt: %w", err)
 	}
-	return scramSHA256VerifierWithSalt(password, salt, scramIterations)
+	return scramSHA256VerifierWithSalt(password, salt, iterations)
+}
+
+// replacementVerifier returns the verifier that replaces stored to make
+// password valid, "" when stored already stands for it. The new one takes at
+// least as many iterations, so it is never weaker; a count this server does
+// not compute is an error.
+func replacementVerifier(stored, password string) (string, error) {
+	iterations, salt, ok := scramParameters(stored)
+	if !ok {
+		return scramSHA256Verifier(password, scramIterations)
+	}
+	if iterations > maxSCRAMIterations {
+		return "", fmt.Errorf("the stored one takes %d SCRAM iterations, more than %d; set it in the database", iterations, maxSCRAMIterations)
+	}
+	same, err := scramSHA256VerifierWithSalt(password, salt, iterations)
+	if err != nil || hmac.Equal([]byte(same), []byte(stored)) {
+		return "", err
+	}
+	return scramSHA256Verifier(password, max(iterations, scramIterations))
+}
+
+// scramParameters reads the iteration count and the salt of a stored
+// SCRAM-SHA-256 verifier; ok is false for any other password.
+func scramParameters(stored string) (iterations int, salt []byte, ok bool) {
+	parameters, ok := strings.CutPrefix(stored, "SCRAM-SHA-256$")
+	if !ok {
+		return 0, nil, false
+	}
+	parameters, _, _ = strings.Cut(parameters, "$")
+	count, encoded, _ := strings.Cut(parameters, ":")
+	iterations, err := strconv.Atoi(count)
+	if err != nil || iterations < 1 {
+		return 0, nil, false
+	}
+	salt, err = base64.StdEncoding.DecodeString(encoded)
+	return iterations, salt, err == nil && len(salt) > 0
 }
 
 func prepareSCRAMPassword(password string) string {

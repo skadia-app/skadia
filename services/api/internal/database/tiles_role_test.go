@@ -116,11 +116,11 @@ var scramVerifierRe = regexp.MustCompile(`^SCRAM-SHA-256\$4096:([A-Za-z0-9+/=]+)
 
 func TestScramSHA256VerifierFormat(t *testing.T) {
 	const password = "synthetic-tiles-password"
-	first, err := scramSHA256Verifier(password)
+	first, err := scramSHA256Verifier(password, scramIterations)
 	if err != nil {
 		t.Fatalf("scramSHA256Verifier: %v", err)
 	}
-	second, err := scramSHA256Verifier(password)
+	second, err := scramSHA256Verifier(password, scramIterations)
 	if err != nil {
 		t.Fatalf("scramSHA256Verifier: %v", err)
 	}
@@ -138,6 +138,44 @@ func TestScramSHA256VerifierFormat(t *testing.T) {
 	}
 	if first == second {
 		t.Fatal("two verifiers for the same password share a salt")
+	}
+}
+
+func TestReplacementVerifier(t *testing.T) {
+	const password = "synthetic-tiles-password"
+	verifier := func(password string, iterations int) string {
+		t.Helper()
+		v, err := scramSHA256Verifier(password, iterations)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	own := verifier(password, scramIterations)
+	for name, tc := range map[string]struct {
+		stored string
+		want   int // iterations of the replacement, 0: the stored one stays
+	}{
+		"same":                      {own, 0},
+		"same, more iterations":     {verifier(password, 20000), 0},
+		"same, fewer iterations":    {verifier(password, 1000), 0},
+		"another":                   {verifier(password+"x", scramIterations), scramIterations},
+		"another, more iterations":  {verifier(password+"x", 20000), 20000},
+		"another, fewer iterations": {verifier(password+"x", 1000), scramIterations},
+		"none":                      {"", scramIterations},
+		"md5":                       {"md5" + strings.Repeat("0", 32), scramIterations},
+		"no salt":                   {"SCRAM-SHA-256$4096:", scramIterations},
+		"bad salt":                  {"SCRAM-SHA-256$4096:%$a:b", scramIterations},
+		"cut off":                   {own[:len(own)-4], scramIterations},
+	} {
+		got, err := replacementVerifier(tc.stored, password)
+		iterations, _, _ := scramParameters(got)
+		if err != nil || iterations != tc.want || (got == "") != (tc.want == 0) {
+			t.Errorf("%s: %d iterations, %v; want %d", name, iterations, err, tc.want)
+		}
+	}
+	if got, err := replacementVerifier(strings.Replace(own, "4096", "1000001", 1), password); err == nil || got != "" {
+		t.Error("a verifier with too many iterations was replaced")
 	}
 }
 
@@ -220,7 +258,7 @@ func TestSetRolePasswordVerifierLogin(t *testing.T) {
 	}
 
 	for _, password := range []string{"0123456789abcdef0123456789abcdef", "synthetic Pässwörd with 'quotes'"} {
-		verifier, err := scramSHA256Verifier(password)
+		verifier, err := scramSHA256Verifier(password, scramIterations)
 		if err != nil {
 			t.Fatalf("scramSHA256Verifier: %v", err)
 		}

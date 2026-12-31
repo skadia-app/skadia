@@ -1,13 +1,15 @@
 cmd/api/background.go newMaintenanceDeps:MapPool
 cmd/api/cli.go openMigratedDatabase:database.New
 cmd/api/database_startup.go prepareInstallation:dbaccount.Setup
+cmd/api/database_startup.go setUpInstallation:dbaccount.Setup
+cmd/api/database_startup.go setUpSchema:dbaccount.Setup
 cmd/api/geodata_cli.go prepareAdoptionReadOnly:pgx.ConnectConfig
 cmd/api/geodata_wiring.go newGeodataRuntime:MapPool
 cmd/api/main.go serveWithAccounts:MapPool
 cmd/api/main.go startServerDatabase:database.NewSetup
-cmd/api/main.go startServerDatabase:dbaccount.Setup
 cmd/api/osm_cli.go runEnsureOSMIndexesCLI:database.New
 cmd/api/routing_startup.go startGeodataAdoption:MapPool
+cmd/api/setup_cli.go runSetupCLI:database.New
 cmd/api/storage_cli.go runRepairActivityFormatsCLI:database.New
 cmd/lift_detect_db_scan/main.go main:env:DATABASE_URL
 cmd/lift_detect_db_scan/main.go main:pgxpool.New
