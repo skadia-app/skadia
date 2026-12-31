@@ -89,7 +89,7 @@ func (h *Handler) DataImport(w http.ResponseWriter, r *http.Request) {
 			httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "file_required"})
 			return
 		}
-		defer part.Close()
+		// Not closed: that would read the rest of an upload that has already ended.
 		if part.FormName() == "file" {
 			file = part
 			break
@@ -126,7 +126,7 @@ func (h *Handler) DataImport(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
-	if _, err := io.Copy(writer, file); err != nil {
+	if _, err := io.Copy(writer, h.renewImportUpload(ctx, file, jobID, userID)); err != nil {
 		slog.Error("data import: write artifact failed", "error", err)
 		_ = h.markImportJobFailed(ctx, jobID, "artifact_write_failed")
 		h.finishImportCleanup(ctx, jobID, userID)
@@ -287,10 +287,10 @@ func (h *Handler) DataImportMultipartPart(w http.ResponseWriter, r *http.Request
 		return
 	}
 	part := upload.Parts[partIndex]
-	partMarked := false
+	partMarked, lostClaim := false, false
 	defer func() {
 		if !partMarked {
-			_ = h.clearImportUploadPartReceiving(context.WithoutCancel(ctx), jobID, userID, part.Name)
+			_ = h.clearImportUploadPartReceiving(context.WithoutCancel(ctx), jobID, userID, part.Name, part.ReceivingID)
 		}
 	}()
 	role := gdprartifacts.RoleFilesZIP
@@ -316,7 +316,7 @@ func (h *Handler) DataImportMultipartPart(w http.ResponseWriter, r *http.Request
 	}
 	httputil.AcceptUpload(w, r)
 	r.Body = http.MaxBytesReader(w, r.Body, maxPartBytes)
-	if _, err := io.Copy(writer, r.Body); err != nil {
+	if _, err := io.Copy(writer, h.renewImportUploadPart(ctx, r.Body, jobID, userID, partIndex, part.ReceivingID)); err != nil {
 		_ = writer.Abort(context.WithoutCancel(ctx))
 		if writeImportUploadEnded(w, err) {
 			return
@@ -335,7 +335,8 @@ func (h *Handler) DataImportMultipartPart(w http.ResponseWriter, r *http.Request
 		return
 	}
 	defer func() {
-		if partMarked {
+		// Whoever took over the part stores it in the same place.
+		if partMarked || lostClaim {
 			return
 		}
 		if err := h.ArtifactStore.Delete(context.WithoutCancel(ctx), ref); err != nil {
@@ -361,7 +362,10 @@ func (h *Handler) DataImportMultipartPart(w http.ResponseWriter, r *http.Request
 		}
 	}
 	now := time.Now().UTC()
-	if err := h.markImportUploadPartReceived(ctx, jobID, userID, part.Name, ref, now); err != nil {
+	if err := h.markImportUploadPartReceived(ctx, jobID, userID, part.Name, part.ReceivingID, ref, now); err != nil {
+		if lostClaim = writeImportUploadEnded(w, err); lostClaim {
+			return
+		}
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
 		return
 	}

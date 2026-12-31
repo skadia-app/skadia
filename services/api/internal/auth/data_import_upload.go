@@ -25,6 +25,7 @@ type importUploadPartMetadata struct {
 	SizeBytes             int64                    `json:"size_bytes"`
 	Received              bool                     `json:"received"`
 	Receiving             bool                     `json:"receiving,omitempty"`
+	ReceivingID           string                   `json:"receiving_id,omitempty"` // of the request that sends the part
 	ReceivingStartedAt    *time.Time               `json:"receiving_started_at,omitempty"`
 	LegacyChecksumMissing bool                     `json:"legacy_checksum_missing,omitempty"`
 	Artifact              *gdprartifacts.ObjectRef `json:"artifact,omitempty"`
@@ -120,12 +121,16 @@ func artifactFromImportUpload(upload importUploadMetadata) gdprartifacts.Artifac
 	}
 }
 
-// writeImportUploadEnded answers a stalled upload in the form of the account
-// import and reports whether err is one.
+// writeImportUploadEnded answers an upload that stalled or that lost its job or
+// its part, in the form of the account import. It reports whether err is one.
 func writeImportUploadEnded(w http.ResponseWriter, err error) bool {
-	if !errors.Is(err, httputil.ErrUploadStalled) {
+	switch {
+	case errors.Is(err, httputil.ErrUploadStalled):
+		httputil.WriteJSONNoCache(w, httputil.UploadStalledStatus, map[string]string{"error": httputil.UploadStalledCode})
+	case errors.Is(err, errImportUploadExpired):
+		httputil.WriteJSONNoCache(w, http.StatusConflict, map[string]string{"error": "upload_expired"})
+	default:
 		return false
 	}
-	httputil.WriteJSONNoCache(w, httputil.UploadStalledStatus, map[string]string{"error": httputil.UploadStalledCode})
 	return true
 }
