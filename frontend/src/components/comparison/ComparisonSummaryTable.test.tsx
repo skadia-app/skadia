@@ -132,5 +132,10 @@ describe('ComparisonSummaryTable width', () => {
     const labels = [...scroller.querySelectorAll('tr > :first-child')]
     expect(labels).toHaveLength(10)
     for (const cell of labels) expect(cell).toHaveClass('sticky', 'left-0')
+    expect(screen.getAllByRole('columnheader')).toHaveLength(3)
+    const rowHeaders = screen.getAllByRole('rowheader')
+    expect(rowHeaders).toHaveLength(9)
+    expect(rowHeaders).toEqual(labels.slice(1))
+    for (const cell of rowHeaders) expect(cell).toHaveClass('text-left')
   })
 })

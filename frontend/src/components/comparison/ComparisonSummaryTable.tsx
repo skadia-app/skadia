@@ -223,12 +223,13 @@ export default function ComparisonSummaryTable({ metricColumnLabel }: Comparison
           <thead>
             <tr className="border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/50">
               <th
+                scope="col"
                 className={`${labelCell} bg-neutral-50 dark:bg-neutral-950 dark:bg-linear-to-r dark:from-neutral-900/50 dark:to-neutral-900/50 text-left px-2 sm:px-4 py-3 font-medium text-neutral-500 dark:text-neutral-400 sm:w-36`}
               >
                 <div className={labelWidth}>{metricColumnLabel ?? t('comparisonCharts.metric')}</div>
               </th>
               {visibleSources.map(src => (
-                <th key={src.id} className="text-left px-2 sm:px-4 py-3">
+                <th key={src.id} scope="col" className="text-left px-2 sm:px-4 py-3">
                   <div className={`${sourceWidth} flex items-center gap-1.5 sm:gap-2`}>
                     <div className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: src.color }} />
                     <span className="min-w-0 sm:w-max wrap-anywhere font-medium text-neutral-800 dark:text-neutral-200">
@@ -244,11 +245,12 @@ export default function ComparisonSummaryTable({ metricColumnLabel }: Comparison
               const bestIdx = findBestIdx(metrics, key, higherIsBetter)
               return (
                 <tr key={key}>
-                  <td
-                    className={`${labelCell} bg-white dark:bg-neutral-950 px-2 sm:px-4 py-2.5 text-neutral-500 dark:text-neutral-400 font-medium`}
+                  <th
+                    scope="row"
+                    className={`${labelCell} bg-white dark:bg-neutral-950 px-2 sm:px-4 py-2.5 text-left text-neutral-500 dark:text-neutral-400 font-medium`}
                   >
                     {t(`comparisonCharts.summaryMetrics.${labelKey}`)}
-                  </td>
+                  </th>
                   {metrics.map((m, i) => (
                     <td
                       key={visibleSources[i]?.id ?? i}
