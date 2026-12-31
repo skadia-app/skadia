@@ -113,7 +113,9 @@ WITH $ROLES, statements(step, name, statement) AS (
     UNION ALL
     SELECT 3, rolname, format('COMMENT ON ROLE %I IS %L;', rolname, shobj_description(oid, 'pg_authid')) FROM own
     UNION ALL
-    SELECT 3, rolname, format('ALTER ROLE %I SET %I = %L;', rolname, split_part(c, '=', 1), substr(c, strpos(c, '=') + 1))
+    -- A search path is a list of names that are quoted where needed.
+    SELECT 3, rolname, format(CASE WHEN c LIKE 'search_path=%' THEN 'ALTER ROLE %I SET %I = %s;' ELSE 'ALTER ROLE %I SET %I = %L;' END,
+        rolname, split_part(c, '=', 1), substr(c, strpos(c, '=') + 1))
       FROM own, unnest(rolconfig) c
     UNION ALL
     SELECT 4, m.rolname, format('GRANT %I TO %I WITH INHERIT %s, SET %s, ADMIN %s;', g.rolname, m.rolname,
