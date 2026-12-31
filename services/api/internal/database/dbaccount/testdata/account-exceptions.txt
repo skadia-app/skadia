@@ -1,0 +1,199 @@
+# Reviewed places where the program goes past dbaccount.SetLocal, Go,
+# GoManaged, After and Detach, read by TestAccountBoundaries and
+# TestFixedSchemaNames. One line per site: "<file> <function>:<use>", with
+# " xN" for several uses in one function, then " # " and the reason of this
+# site. The reason covers every use that the line counts. A line without a
+# reason of its own fails, and so does a site that no longer exists.
+# Lines that start with "#" are headings.
+
+# Start, command-line modes and shutdown of the process
+cmd/api/agent_wiring.go wireAgent:start # Collector loop of the confirmations for the life of the process; it works as the queue.
+cmd/api/background.go startBackgroundJobs:go x2 # Start steps: one removes temporary directories, the other lists the accounts as upkeep and recalculates each as its account.
+cmd/api/background.go startBackgroundJobs:start x3 # Loop of the segment recalculations (works as the queue) and two start steps that name the rekey and the upkeep purpose themselves.
+cmd/api/background.go startHotfolderWatchers:background # Context of the folder imports for the life of the process; each import binds the account of its folder.
+cmd/api/background.go startHotfolderWatchers:start # Minute loop of the folder watch; it lists the accounts as upkeep and starts each watcher as its account.
+cmd/api/background.go startLocalWorkers:start x2 # Loops of the process: the mail worker works as the queue, the library watcher binds each file to the account of its directory.
+cmd/api/brouter_cli.go runBRouterSegmentsCLI:background # Command-line mode; there is no request and its pool binds no identity.
+cmd/api/coverage_cli.go runBuildCoverageCLI:background # Command-line mode; there is no request and its pool binds no identity.
+cmd/api/geodata_cli.go prepareAdoptionReadOnly:background x2 # Command-line mode: close of its own connection and rollback of its own transaction.
+cmd/api/geodata_cli.go runGeodataAdoptCLI:background # Command-line mode; there is no request and its pool binds no identity.
+cmd/api/import_cli.go runImportCLI:background # Command-line mode; there is no request and its pool binds no identity.
+cmd/api/main.go serveWithAccounts:background x2 # Context of the server process, and the bounded sign-off of the task engine at exit, which works as the queue.
+cmd/api/main.go serveWithAccounts:go x2 # A scan of tile files at start and the HTTP listener; neither reaches the database here.
+cmd/api/osm_cli.go runEnsureOSMIndexesCLI:background # Command-line mode; there is no request and its pool binds no identity.
+cmd/api/routing_startup.go startGeodataAdoption:start x2 # Start steps of a task worker; both name the maps purpose at the call.
+cmd/api/routing_startup.go startSegmentFormat:start # Start step of a task worker; it names the maps purpose at the call.
+cmd/api/routing_startup.go wireRouting:start # Loop that reloads the map data for the life of the process; it reads its version as the settings.
+cmd/api/server.go cancelWorkerQueries:background # Last step of shutdown: it cancels the statements of this process by their sessions, not the data of an account.
+cmd/api/server.go startInternalMetricsServer:go # HTTP listener of the metrics; no database work.
+cmd/api/server.go startProfiler:go # HTTP listener of the profiler; no database work.
+cmd/api/server.go stopInternalMetricsServer:background # Bounded stop of the metrics listener after the server context ended.
+cmd/api/server.go stopServing:background x3 # Shutdown after the server context ended: the bounded stop of HTTP and the two closing steps of the task engine, which works as the queue.
+cmd/api/storage_cli.go runMigrateStorageCLI:background # Command-line mode; there is no request and its pool binds no identity.
+cmd/api/storage_cli.go runRepairActivityFormatsCLI:background # Command-line mode; there is no request and its pool binds no identity.
+cmd/api/storage_cli.go runRepairRegistryCLI:background # Command-line mode; there is no request and its pool binds no identity.
+internal/capabilities/ml_probe.go StartMLProbe:go # Probe loop of an HTTP service; no database work.
+internal/middleware/ratelimit.go NewRateLimiter:go # Cleanup loop of counters in memory; no database work.
+internal/shadowfs/migrate_cmd.go processBatch:start # Command-line mode: workers that the function waits for; its pool binds no identity.
+internal/shadowfs/migrate_cmd.go runMigrateStorage:background # Command-line mode: it clears its maintenance flag at the end; its pool binds no identity.
+
+# Loops and caches of the process
+internal/agent/confirm.go *ConfirmationManager.PendingActionResponse:background # Starts the loops of the confirmations, which belong to the process and work as the queue.
+internal/agent/confirm.go *ConfirmationManager.Register:background # Starts the loops of the confirmations, which belong to the process and work as the queue.
+internal/agent/confirm.go *ConfirmationManager.RunGC:background # Default for a caller without a context; the loops name the queue purpose themselves.
+internal/agent/confirm.go *ConfirmationManager.startLoops:background # Default for a caller without a context; the loop context right below names the queue purpose.
+internal/agent/confirm.go *ConfirmationManager.startLoops:go x2 # The two loops of the confirmations; they run with the loop context, which names the queue purpose.
+internal/agent/confirm.go confirmDBContext:background # Default for a caller without a context; every caller in the program passes one with an identity.
+internal/agent/llmstate/lease.go *Backend.Acquire:go # Keeps the lease of a model alive; it writes the model state as the common caches.
+internal/agent/llmstate/lease.go *Lease.Release:background # Gives the lease back after its run ended; the state query names the common purpose.
+internal/database/activity_import_statistics.go *activityStatistics.close:background # Bounded last refresh of the import statistics at shutdown; the refresh names the upkeep purpose.
+internal/database/activity_import_statistics.go *activityStatistics.schedule:background # Refresh of the import statistics of the process; the refresh names the upkeep purpose.
+internal/database/activity_import_statistics.go *activityStatistics.schedule:timer # Delays the refresh of the import statistics, which names the upkeep purpose.
+internal/database/country_boundary_index.go *DB.startCountryIndexRefresh:background # Refresh of the country index of the process; it names the maps purpose.
+internal/database/country_boundary_index.go *DB.startCountryIndexRefresh:start # Refresh of the country index of the process, awaited at close; it names the maps purpose.
+internal/database/lease_run.go *DB.StartLeaseRun:start # Heartbeat of a claimed job, awaited at its end; it renews the lease as the queue.
+internal/handler/jobs_stream_watch.go *jobStreamWatch.subscribe:background # The watch belongs to all subscribers of the job display, not to the request that started it.
+internal/handler/jobs_stream_watch.go *jobStreamWatch.subscribe:go # The watch reads the queue as the queue and each counter as the account it is for.
+internal/handler/lease_jobs.go *Handler.StartLeaseJobRunner:start # Runner loop for the life of the process; it claims as the queue.
+internal/handler/lease_jobs.go *leaseJobRunner.claimAll:start # A claimed job of the queue; the runner binds it from its kind and its stored owner.
+internal/handler/resume.go *Handler.startSegmentRecalculationRuns:start # Drains the queue of segment recalculations; the worker names the queue purpose.
+internal/settings/store.go NewSettingsStore:background # First load of the settings cache at start; the store reads as the settings.
+internal/settings/store.go *SettingsStore.Get:background # Getter without a context; the read behind it names the settings purpose.
+internal/settings/store.go *SettingsStore.Get:go # Rebuild of the settings cache of the process; the store reads as the settings.
+internal/settings/store.go *SettingsStore.triggerRebuild:background # Rebuild of the settings cache of the process; the store reads as the settings.
+internal/shadowfs/hotfolder_watch.go *Watcher.requestScan:start # Scan of one folder, awaited when its watcher stops; each import binds the account of the folder.
+internal/shadowfs/hotfolder_watch.go newSharedWatch:start # Dispatch loop of file events, awaited at close; no database work.
+internal/shadowfs/legacy_hotfolder.go *WatcherManager.EnableUser:background # Bounded read of the folder mode, which names the settings purpose.
+internal/tasks/complete.go *Engine.completeWithRetry:background # A run is completed after its own context ended; the completion names the queue purpose.
+internal/tasks/engine.go *Engine.RegisterWorker:start x2 # Heartbeat and fence loop of the worker, awaited at shutdown; they work as the queue.
+internal/tasks/engine.go *Engine.Start:start x4 # Loops of the task engine, awaited at shutdown; their context names the queue purpose.
+internal/tasks/engine.go GoJob:background # A caller without an identity; the job binds its own from its kind and owner.
+internal/tasks/engine.go New:background # Context of the heartbeat connection of the engine, which is a session of its own.
+internal/tasks/engine.go defaultSpawner.Go:start # The engine's way into the shutdown manager; a job gets its identity in GoJobContext, a task run names its purpose.
+internal/tasks/jobs.go *Engine.GoJob:background # Context of a local job, cancelled with a cause; its identity comes from GoJobContext.
+internal/tasks/jobs.go *Engine.spawnLocalJob:start # Runs a registered job or task run with the context its caller made for it.
+internal/tasks/jobs.go *runReporter.exec:background # Progress of a run, written also after the run context ended; the statement names the queue purpose.
+internal/tasks/run.go *Engine.startRun:background # Context of a task run, cancelled with a cause; the run names the purpose of its task.
+internal/tasks/run.go *Engine.startRun:go # Disk guard of a task run, joined before the run completes; its context names the queue purpose.
+
+# Jobs that bind their identity from the kind of the job and its stored owner
+internal/handler/admin_best_efforts.go *Handler.RecalcAllUsersBestEfforts:background # The job starter binds the job from its kind and the system owner.
+internal/handler/admin_rename.go *Handler.PostAdminRenameBulk:start # Works for many accounts: it registers each job as the queue and binds it to its account.
+internal/handler/admin_rename.go *Handler.PostAdminRenameUser:background # The job starter binds the job from its kind and the account it renames for.
+internal/handler/admin_rename.go *Handler.renameSnapshots:start # Awaited by its caller; it reads the settings of several accounts, each as that account.
+internal/handler/admin_settings.go *Handler.AdminPutSettings:start x2 # The folder sync lists the accounts as upkeep and starts each watcher as its account; the compression job binds itself from its kind.
+internal/handler/admin_settings.go *Handler.runCompression:background # The job binds itself from its kind; it has no owner.
+internal/handler/admin_storage.go *Handler.BackfillMetaSidecars:background # The job starter binds the job from its kind; it has no owner.
+internal/handler/admin_storage.go *Handler.BackfillThumbnails:background # The job starter binds the job from its kind; it has no owner.
+internal/handler/admin_storage.go *Handler.StartReconciliation:background # The job starter binds the job from its kind; it has no owner.
+internal/handler/admin_stream_dedup.go *Handler.startAdminStreamDedup:start # The job binds itself from its kind; it has no owner.
+internal/handler/backfill_activity_enrichments.go *Handler.startActivityBackfill:background # The job starter binds the job from its kind; it has no owner.
+internal/handler/backfill_dev_columns.go *Handler.BackfillDeveloperFieldColumns:start # Works for many accounts; it binds each one before its part of the work.
+internal/handler/backfill_developer_apps.go *Handler.BackfillDeveloperApps:start # Works for many accounts; it binds each batch to its owner.
+internal/handler/dem_import.go *Handler.ImportDEM:start # The job binds itself from its kind; it has no owner.
+internal/handler/dem_import.go *Handler.runDEMImportJob:background # The job binds itself from its kind; it has no owner and does not end with shutdown.
+internal/handler/osm_admin.go *Handler.RetryOSMEnrichment:background # The job starter binds the job from its kind; it has no owner.
+internal/handler/resume.go *Handler.resumeAllUsersBestEffortsRecalc:background # Takeover at start: the job starter binds the job from its kind and its stored owner.
+internal/handler/resume.go *Handler.resumeBestEffortsRecalc:background # Takeover at start: the job starter binds the job from its kind and its stored owner.
+internal/handler/resume.go *Handler.resumeSegmentCounts:background # Takeover at start: the job starter binds the job from its kind and its stored owner.
+
+# Work that states its identity on the spot
+internal/auth/mail.go *Mailer.SendTestEmail:background # Renders a mail template; the template read names the settings purpose.
+internal/event/consumer.go *Consumer.handleActivityUploaded:background # An event has no request; the recalculation binds the owner stored with the activity.
+internal/handler/osm_admin.go *jobReporter.SetMessageCode:background # Bounded write of a job message after the job context ended; it writes as the queue.
+internal/middleware/auth.go *JWTAuth.touchAPIKeyLastUsedAsync:background # Default without a server context; the account of the key is named on the next line.
+internal/shadowfs/hotfolder_sync.go *WatcherManager.SyncUser:background # Names the account of the folder at the call.
+internal/shadowfs/legacy_hotfolder.go *Watcher.handleEvent:timer # Debounce of a file event; the import that follows binds the account of the folder.
+internal/agent/tools/agent_runtime.go *ToolQuotaLimiter.Allow:background # Kept for callers without a context; the program calls AllowContext.
+
+# Cleanup on a connection or transaction that the function holds
+internal/database/activities_parent.go *DB.AcquireMultisportImportLock:background x2 # Unlock on and close of the connection that holds the lock; neither goes through the pool.
+internal/database/activities_parent.go *DB.CreateMultisportGroup:background # Rollback of its own transaction.
+internal/database/activities_parent.go *DB.beginMultisportGroupTx:background # Rollback of its own transaction.
+internal/database/activity_postprocess_locks.go *DB.AcquireActivityPostProcessLocks:background # Close of the connection that holds the locks.
+internal/database/stream_rewrite.go *DB.AcquireActivityPostProcessLock:background # Unlock on the connection that holds the lock.
+internal/dbutil/session_lock.go *SessionLock.Unlock:background # Unlock on the connection that holds the lock.
+internal/dbutil/session_lock.go DestroyPooledConn:background # Close of a connection that must not return to the pool.
+internal/importer/photo_service_lock.go closePhotoDedupSession:background # Close of the connection that holds the lock.
+internal/osm/country_boundary_index.go buildCountryBoundaryEntry:background # Rollback of its own savepoint.
+internal/osm/country_boundary_index.go copyCountryBoundaryRow:background # Rollback of its own transaction.
+internal/osm/country_boundary_index.go indexCountryBoundaryRow:background # Rollback of its own transaction.
+internal/osm/first_transaction.go finishImport:background # Rollback of the transaction of the import.
+internal/osm/pipeline_staging.go *Pipeline.ClearRegionData:background # Rollback of its own transaction.
+internal/osm/pipeline_staging.go *Pipeline.ImportRegionFromStaging:background # Rollback of its own transaction.
+internal/osm/repair.go execInTx:background # Rollback on the connection of the repair.
+internal/osm/repair.go repairCorruptedTableWith:background x3 # Two session resets and the drop of its work table, all on the connection of the repair.
+internal/osm/required_indexes.go closeConn:background # Close of a connection with changed session settings.
+internal/osm/required_indexes.go prepareIndexSession:background # Reset of the session setting on the connection it changed.
+internal/shadowfs/activity_file_refresh.go RefreshActivityFilePath:background # Unlock on the connection that holds the lock.
+internal/tasks/heartbeat.go *Engine.dropHBLocked:background # Close of the heartbeat connection of the engine.
+
+# The map import discards its staging data also when its run was cancelled
+internal/osm/first_import.go *importBuild.discard:background # The drop names the identity of the map structure itself.
+internal/osm/pipeline.go *Pipeline.RunPerRegion:background # The drop of the staging schema names the identity of the map structure itself.
+
+# Helpers that run with the context of their caller and are joined by it
+internal/agent/eval/execution.go *Runner.execute:start # Reports progress while the run goes on; the function waits for it and it does no database work.
+internal/agent/streaming.go WriteConfirmation:go # Runs the write of its caller, which closes over the caller's context; the function waits for the result.
+internal/agent/streaming.go WriteConfirmation:start # Runs the write of its caller, which closes over the caller's context; the turn waits for it.
+internal/agent/tools/gateway.go runWithTimeout:go # Runs the tool with the context of the call; the function waits for it or for that context.
+internal/automation/webhook_dispatcher.go *WebhookDispatcher.start:start # Workers that the function waits for; they use its context.
+internal/database/notifications.go *DB.SampleAccountCounts:start # Workers that the function waits for; each binds the account it counts for.
+internal/database/value_check_job.go *valueCheckBatch.run:start # Workers that the function waits for; they use the context of the job.
+internal/enrichment/geo_enrich.go RunGeoEnrichment:start # Steps that the function waits for; they use its context.
+internal/enrichment/re_enrich.go ReEnrichBatch:start # Workers that the function waits for; they use its context.
+internal/geodata/steps_osm.go samplePeak:start # Samples disk use while the step runs; the function waits for it and it does no database work.
+internal/handler/admin_storage.go *Handler.runFilePhase:start # Workers that the function waits for; they use the context of the job.
+internal/handler/chat.go *Handler.SendChatMessage:go # Keep-alive of the response stream; no database work, stopped before the handler returns.
+internal/handler/llm_eval.go *evaluationWriter.heartbeat:go # Keep-alive of the response stream; no database work, stopped by its caller.
+internal/handler/recompute_bulk.go *Handler.runBulkRecompute:start # Workers that the function waits for; they use the context of the job.
+internal/handler/route_suggestion.go *Handler.buildRouteCandidates:start # Parallel route search that the function waits for; it uses its context.
+internal/handler/route_suggestion.go *Handler.summitsPerVariant:start # Parallel reads that the function waits for; they use its context.
+internal/handler/route_suggestion.go beginAtStart:start # Parallel route search that the function waits for; it uses its context.
+internal/offlinemap/build.go *CellPlan.copyTiles:start # Workers that the function waits for; files and object storage only.
+internal/offlinemap/manifest.go *ManifestLoader.get:go # Checks the manifest in object storage for a newer version; no database work.
+internal/offlinemap/source.go *Source.fetchLeaves:start # Workers that the function waits for; outgoing requests and object storage only.
+internal/offlinemap/source.go *Source.processBatch:start # Workers that the function waits for; outgoing requests and object storage only.
+internal/osm/brouter_download.go DownloadSegments:start # Downloads that the function waits for; no database work.
+internal/osm/coverage/buildcmd.go RunBuildCoverage:start # Tile builds that the function waits for; they use its context.
+internal/osm/coverage/builder.go buildGridsForTile:start x6 # Six layer builds that the function waits for; they use its context.
+internal/osm/first_build.go *importBuild.populate:start # Workers that the function waits for; they use its context.
+internal/osm/pipeline_process.go runImporter:go x2 # Read the output of the import program; the function waits for both.
+internal/osm/required_indexes.go ensureTableIndexes:start # Workers that the function waits for; they use its context.
+internal/routing/graph/tilebuilder.go BuildAllTilesOpts:start # Tile builds that the function waits for; they use its context.
+internal/routing/landmark_unified.go RunUnifiedLandmarkPreprocessing:start # Computation in memory that the function waits for.
+internal/routing/tilemgr.go *TileManager.PreloadTiles:go # Loads tile files that the function waits for; no database work.
+internal/shadowfs/hotfolder_sync.go *WatcherManager.stopLocked:go # Waits for the imports of a stopped watcher to end; no database work of its own.
+internal/shadowfs/reconcile.go *ReconcileJob.checkS3Dangling:start # Checks that the function waits for; each names the account of its file.
+internal/shadowfs/storage_check.go *UnifiedShadowFS.checkLocations:start # Checks that the function waits for; they use its context.
+internal/shadowfs/storage_sample.go lookupCache.probe:go # Lookups with the context of the caller, which collects every answer.
+
+# No database work: archives, files, object storage and computation in memory
+internal/database/checkpoint_courses.go checkpointBounds:background # Computes bounds in memory; no database work.
+internal/dataimport/inserter_tag_names.go rewriteActivityTags:background # Rewrites tags in memory; it passes no transaction.
+internal/garmin/importer_courses.go *CoursesImporter.Detect:background # Counts entries of an archive.
+internal/garmin/importer_monitoring_fit.go *MonitoringFITImporter.Detect:background # Reads entries of an archive.
+internal/garmin/importer_monitoring_fit.go readZipEntry:background # Reads one entry of an archive.
+internal/garmin/source.go *ExportZIP.probe:background # Reads the index of an archive.
+internal/handler/admin_system_status.go shadowFSSystemStatusProbe.putGetDeleteBucket:background # Removes its probe object from object storage, also after the request ended.
+internal/handler/document_pdf.go extractPDFText:background # Default for a caller without a context; it reads a document file.
+internal/offlinemap/manifest.go *ManifestLoader.check:background # Bounded load of the manifest from object storage.
+internal/offlinemap/relevance.go AreaCover:background x3 # Geometry in memory behind a cache; three calls of the same load.
+internal/offlinemap/relevance.go CellsOf:background x3 # Geometry in memory behind a cache; three calls of the same load.
+internal/offlinemap/store_s3.go *s3Object.ReadAt:background # Read from object storage through an interface without a context.
+internal/shadowfs/backend_s3.go *S3Backend.WriteStream:background # Aborts its upload in object storage after a failure.
+
+# Timers that only cancel a context or release memory
+internal/agent/llmstate/lease.go *Lease.maintain:timer # Watchdog that cancels the run of the lease.
+internal/database/segment_results.go *DB.refreshSegmentResults:timer # Grace period before it cancels its own context.
+internal/offlinemap/upstream.go *resumingBody.open:timer # Cancels a stalled download.
+internal/osm/coverage/diskreader.go *DiskCoverageReader.retire:timer # Releases a replaced reader from memory.
+internal/tasks/lifecycle.go *Engine.runInstanceWithRecorder:timer # Cancels a task that runs longer than allowed.
+
+# Settings of the login before it takes the role of an account, or on a connection that never takes one
+cmd/valuecheck_calibrate/schema.go global:set_config # Command-line tool with a connection of its own; the account role is not involved.
+internal/agent/sql_agent.go *SQLAgent.ExecuteSQL:set_config # Set by the login on the connection of the free queries before it takes the reader role.
+internal/database/database.go openServerPool:set_config # Set by the login when a connection is opened.
+internal/database/dev_user.go global:set_config x6 # Development sign-in on a connection of the login.
+internal/database/request_tx.go *DB.withRequestActivityScope:set_config x4 # Scope of a request, set by the login before the statements of the account.
+internal/tasks/heartbeat.go *Engine.hbConnect:set_config # Heartbeat connection of the engine, which never takes the role of an account.
