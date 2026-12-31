@@ -151,6 +151,8 @@ jobs:
       - name: Run Go tests with the race detector
         env:
           SHARD: ${{ matrix.shard }}
+          # The container of .github/actions/test-postgres.
+          SKADIA_TEST_PG_EXEC: docker exec -i skadia-test-postgres
         run: |
           ./scripts/test_db.sh run -- bash -euo pipefail <<'EOF'
           list="$(scripts/go-test-shard.sh "$SHARD")"

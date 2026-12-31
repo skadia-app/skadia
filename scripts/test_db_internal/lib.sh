@@ -283,6 +283,11 @@ cmd_run() {
   cmd_with_worktree_db_lock cmd_ensure_locked
   local dsn
   dsn="$(worktree_dsn)" || return 1
+  # Tests that need the programs of the server itself, such as pg_dump.
+  if [ "${TEST_DB_USES_SERVER:-0}" = 1 ]; then
+    test_server_load_runtime
+    export SKADIA_TEST_PG_EXEC="${TEST_SERVER_RUNTIME[*]} exec -i $TEST_SERVER_NAME"
+  fi
   TEST_DATABASE_URL="$dsn" DATABASE_URL="$dsn" exec "$@"
 }
 cmd_drop() {

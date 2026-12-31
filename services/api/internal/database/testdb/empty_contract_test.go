@@ -40,7 +40,7 @@ func TestEmptyDSNCleanupContract(t *testing.T) {
 		switch {
 		case selector.Sel.Name == "Query" && strings.Contains(sql, "FROM pg_roles"):
 			roleQueries = append(roleQueries, query{call, sql})
-		case selector.Sel.Name == "Exec" && sql == "DROP DATABASE":
+		case selector.Sel.Name == "Exec" && sql == "DROP DATABASE IF EXISTS":
 			dropDatabase = call.Pos()
 		case selector.Sel.Name == "Exec" && sql == "DROP ROLE":
 			dropRole = call.Pos()

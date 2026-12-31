@@ -58,7 +58,7 @@ rest_seconds='
 internal/migrate 163
 internal/osm 160
 internal/importer 120
-cmd/api 54
+cmd/api 110
 internal/strava 50
 internal/shadowfs 44
 internal/agent/eval 38

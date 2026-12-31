@@ -31,6 +31,19 @@ func EmptyDSN(t testing.TB) string {
 	return dsn
 }
 
+// DropInstallation removes the database of dsn, which EmptyDSN created, and
+// its roles, so that nothing of the installation is left on the server.
+func DropInstallation(t testing.TB, dsn string) {
+	t.Helper()
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal("invalid test URL")
+	}
+	if err := dropDatabase(t.Context(), Open(t), cfg.Database); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // RunInDatabase gives a package its own schema history without modifying
 // the database that the rest of the test suite uses.
 func RunInDatabase(m *testing.M, install func(context.Context, *pgxpool.Pool) error) (code int) {
@@ -104,7 +117,7 @@ func createDatabase(ctx context.Context, admin *pgxpool.Pool, base, name string)
 	return dsn.String(), nil
 }
 
-// dropDatabase drops an existing database and the roles its migrations
+// dropDatabase drops a database, if it still exists, and the roles its migrations
 // created.
 func dropDatabase(ctx context.Context, admin *pgxpool.Pool, name string) error {
 	// Match the shell collector: capture marked, unprivileged role identities
@@ -119,7 +132,7 @@ func dropDatabase(ctx context.Context, admin *pgxpool.Pool, name string) error {
 	if err != nil {
 		return fmt.Errorf("list database role identities: %w", err)
 	}
-	if _, err := admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); err != nil {
+	if _, err := admin.Exec(ctx, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)"); err != nil {
 		return fmt.Errorf("drop database: %w", err)
 	}
 	rows, err = admin.Query(ctx, `SELECT rolname FROM pg_roles
