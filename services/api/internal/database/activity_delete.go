@@ -118,6 +118,10 @@ func deleteActivitiesTx(ctx context.Context, tx pgx.Tx, userID string, ids, rest
 	if err != nil {
 		return deletion, fmt.Errorf("delete activities: lock targets: %w", err)
 	}
+	marks, err := recordingMarksTx(ctx, tx, userID, lockedIDs)
+	if err != nil {
+		return deletion, fmt.Errorf("delete activities: %w", err)
+	}
 	// Resolving the conflict queue belongs to the same transaction as the
 	// deletion. A failed delete must leave the pending work intact.
 	if _, err := tx.Exec(ctx, `UPDATE import_queue SET status = 'resolved', resolved_at = NOW()
@@ -196,6 +200,9 @@ func deleteActivitiesTx(ctx context.Context, tx pgx.Tx, userID string, ids, rest
 		return deletion, fmt.Errorf("delete activities: remove attachments: %w", err)
 	}
 	if err := updateParentsAfterDeleteTx(ctx, tx, deletion.usage.retainedParentIDs); err != nil {
+		return deletion, fmt.Errorf("delete activities: %w", err)
+	}
+	if err := rememberDeletedRecordingsTx(ctx, tx, userID, marks); err != nil {
 		return deletion, fmt.Errorf("delete activities: %w", err)
 	}
 	return deletion, nil

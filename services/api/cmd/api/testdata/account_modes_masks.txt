@@ -59,6 +59,7 @@ target_collections.archived_at time
 target_places.archived_at time
 target_regions.archived_at time
 target_user_content.deleted_at time
+deleted_recordings.deleted_at time
 route_publication_privacy_reviews.owner_approved_at time
 answer.added_at time
 object_access_grants.revoked_at time
