@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sync"
 	"testing"
 	"time"
@@ -174,32 +175,7 @@ func TestRuntimeBudget(t *testing.T) {
 
 func TestStrictServerStartup(t *testing.T) {
 	if os.Getenv("SKADIA_TEST_STRICT_CHILD") == "1" {
-		configureLogging()
-		reports, err := os.OpenFile("identity-reports", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer reports.Close()
-		slog.SetDefault(slog.New(startupReports{slog.Default().Handler(), reports}))
-		t.Setenv("HOTFOLDER_MODE", "admin-only")
-		t.Setenv("HOTFOLDER_PATH", t.TempDir())
-		// The child uses the private test directory for local storage.
-		library, exports, imports := os.Getenv("LIBRARY_BASE_PATH"), os.Getenv("EXPORTS_BASE_PATH"), os.Getenv("IMPORTS_BASE_PATH")
-		for _, key := range []string{"LIBRARY_BASE_PATH", "EXPORTS_BASE_PATH", "IMPORTS_BASE_PATH"} {
-			t.Setenv(key, "")
-		}
-		cfg := loadServerConfig()
-		if testdb.ValidateDSN(cfg.DatabaseURL, "") != nil {
-			t.Fatal("expected isolated test database")
-		}
-		cfg.LibraryBasePath, cfg.ExportsBasePath, cfg.ImportsBasePath = library, exports, imports
-		if cfg.TaskWorker == "all" {
-			// A regular file in place of scratch produces a deterministic probe result.
-			if err := os.WriteFile(offlinemap.ScratchDir(cfg.OfflineMapDir), nil, 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		serveWithAccounts(dbaccount.Strict, cfg)
+		serveAccountChild(t, dbaccount.Strict)
 		return
 	}
 	exe, err := os.Executable()
@@ -238,6 +214,46 @@ func TestStrictServerStartup(t *testing.T) {
 	}
 }
 
+// serveAccountChild runs the server in a child process of a test, on the
+// isolated database and directories of its environment, until it is told to
+// stop. It writes every database identity report and every refusal of the
+// database that the program logs to the file identity-reports in its
+// working directory.
+func serveAccountChild(t *testing.T, mode dbaccount.Mode) {
+	go func(parent int) {
+		for os.Getppid() == parent {
+			time.Sleep(time.Second)
+		}
+		os.Exit(1) // the test that started this server is gone
+	}(os.Getppid())
+	configureLogging()
+	reports, err := os.OpenFile("identity-reports", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reports.Close()
+	slog.SetDefault(slog.New(startupReports{slog.Default().Handler(), reports}))
+	t.Setenv("HOTFOLDER_MODE", "admin-only")
+	t.Setenv("HOTFOLDER_PATH", t.TempDir())
+	// The child uses the private test directory for local storage.
+	library, exports, imports := os.Getenv("LIBRARY_BASE_PATH"), os.Getenv("EXPORTS_BASE_PATH"), os.Getenv("IMPORTS_BASE_PATH")
+	for _, key := range []string{"LIBRARY_BASE_PATH", "EXPORTS_BASE_PATH", "IMPORTS_BASE_PATH"} {
+		t.Setenv(key, "")
+	}
+	cfg := loadServerConfig()
+	if testdb.ValidateDSN(cfg.DatabaseURL, "") != nil {
+		t.Fatal("expected isolated test database")
+	}
+	cfg.LibraryBasePath, cfg.ExportsBasePath, cfg.ImportsBasePath = library, exports, imports
+	if cfg.TaskWorker == "all" {
+		// A regular file in place of scratch produces a deterministic probe result.
+		if err := os.WriteFile(offlinemap.ScratchDir(cfg.OfflineMapDir), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	serveWithAccounts(mode, cfg)
+}
+
 func verifyMapWorker(t *testing.T, dsn string, process *accountRestartProcess) {
 	t.Helper()
 	db, err := database.NewSetup(t.Context(), dsn, "inspect", dbaccount.Strict)
@@ -271,14 +287,24 @@ func verifyMapWorker(t *testing.T, dsn string, process *accountRestartProcess) {
 	}
 }
 
-// Capture identity reports even when the child normally logs only errors.
+// startupRefusal finds a missing right and a rule that read an empty account.
+var startupRefusal = regexp.MustCompile(`SQLSTATE (42501|22P02)`)
+
+// Capture identity reports and refusals of the database at every level, also
+// when the child normally logs only errors.
 type startupReports struct {
 	slog.Handler
 	reports *os.File
 }
 
-func (h startupReports) Enabled(ctx context.Context, level slog.Level) bool {
-	return level == slog.LevelWarn || h.Handler.Enabled(ctx, level)
+func (h startupReports) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h startupReports) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return startupReports{h.Handler.WithAttrs(attrs), h.reports}
+}
+
+func (h startupReports) WithGroup(name string) slog.Handler {
+	return startupReports{h.Handler.WithGroup(name), h.reports}
 }
 
 func (h startupReports) Handle(ctx context.Context, r slog.Record) error {
@@ -296,6 +322,16 @@ func (h startupReports) Handle(ctx context.Context, r slog.Record) error {
 
 		_, err := fmt.Fprintf(h.reports, "%s in %s\n", reason, caller)
 		return err
+	}
+	var refusal string
+	r.Attrs(func(a slog.Attr) bool {
+		refusal = startupRefusal.FindString(a.Value.String())
+		return refusal == ""
+	})
+	if refusal != "" {
+		if _, err := fmt.Fprintf(h.reports, "%s logged as %q\n", refusal, r.Message); err != nil {
+			return err
+		}
 	}
 	if h.Handler.Enabled(ctx, r.Level) {
 		return h.Handler.Handle(ctx, r)
