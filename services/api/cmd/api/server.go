@@ -11,11 +11,25 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
 const metricsAddrEnv = "SKADIA_METRICS_ADDR"
+
+// detachedWorkMetric shows work that outlives the request or job that
+// started it. The number tells whether a server has finished what it was
+// asked to do; shutdown does not look at it and waits for a part of this
+// work only.
+const detachedWorkMetric = "skadia_detached_work"
+
+var _ = promauto.NewGaugeFunc(prometheus.GaugeOpts{
+	Name: detachedWorkMetric,
+	Help: "Pieces of work that were started or scheduled to go on after their request or job and have not ended yet.",
+}, func() float64 { return float64(dbaccount.DetachedWork()) })
 
 func startProfiler() {
 	if os.Getenv("ENABLE_PPROF") == "true" {

@@ -4,12 +4,53 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/observability"
 )
+
+func TestMetricsShowDetachedWork(t *testing.T) {
+	read := func() float64 {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		observability.NewMetricsHandler(prometheus.DefaultGatherer).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		value, ok := metricValue(rec.Body.String(), detachedWorkMetric)
+		if !ok {
+			t.Fatalf("no %s in the metrics", detachedWorkMetric)
+		}
+		return value
+	}
+	before, release := read(), make(chan struct{})
+	dbaccount.Go(t.Context(), func(context.Context) { <-release })
+	if got := read(); got != before+1 {
+		t.Fatalf("%s = %v while work runs, want %v", detachedWorkMetric, got, before+1)
+	}
+	close(release)
+	for deadline := time.Now().Add(5 * time.Second); read() != before; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s did not return to %v", detachedWorkMetric, before)
+		}
+	}
+}
+
+// metricValue reads an unlabelled sample from the text exposition format.
+func metricValue(metrics, name string) (float64, bool) {
+	for line := range strings.SplitSeq(metrics, "\n") {
+		if rest, ok := strings.CutPrefix(line, name+" "); ok {
+			value, err := strconv.ParseFloat(strings.TrimSpace(rest), 64)
+			return value, err == nil
+		}
+	}
+	return 0, false
+}
 
 func TestMountMetricsRouteRequiresAdminContext(t *testing.T) {
 	router := chi.NewRouter()
