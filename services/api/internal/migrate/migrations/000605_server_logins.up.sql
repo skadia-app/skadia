@@ -185,6 +185,23 @@ BEGIN
 END
 $$;
 
+CREATE OR REPLACE FUNCTION public.skadia_server_logins() RETURNS SETOF text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    SELECT current_user::text UNION SELECT session_user::text
+    UNION SELECT l.dbrole::text FROM skadia_rules.logins l JOIN pg_roles r ON r.rolname = l.dbrole
+$$;
+
+-- The writer can be any login of the server. A session whose state this
+-- function may not see can be the one of the writer.
+CREATE OR REPLACE FUNCTION public.skadia_writer_gone(writer_role text, writer_addr inet) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    SELECT writer_role IN (SELECT public.skadia_server_logins()) AND NOT EXISTS (
+        SELECT FROM pg_stat_activity a
+        WHERE a.datname = current_database() AND a.usename = writer_role AND (a.backend_type IS NULL
+          OR a.backend_type = 'client backend' AND a.client_addr IS NOT DISTINCT FROM writer_addr
+          AND NOT starts_with(coalesce(a.application_name, ''), 'skadia-api:')))
+$$;
+
 -- The start check for a server without the login of the owner, and the only
 -- thing its login may do without assuming a role. Such a server cannot set
 -- anything up, so it also learns whether the setup fits its settings.

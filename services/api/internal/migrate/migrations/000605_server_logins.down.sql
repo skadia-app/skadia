@@ -13,6 +13,21 @@ $$;
 DELETE FROM skadia_rules.routine WHERE signature='public.skadia_start_problems(bigint,boolean)';
 DROP FUNCTION public.skadia_start_problems(bigint,boolean);
 
+CREATE OR REPLACE FUNCTION public.skadia_writer_gone(writer_role text, writer_addr inet) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    SELECT writer_role = session_user::text AND NOT EXISTS (
+        SELECT FROM pg_stat_activity a
+        WHERE a.datname = current_database() AND a.backend_type = 'client backend'
+          AND a.usename = session_user
+          AND a.client_addr IS NOT DISTINCT FROM writer_addr
+          AND NOT starts_with(coalesce(a.application_name, ''), 'skadia-api:'))
+$$;
+
+CREATE OR REPLACE FUNCTION public.skadia_server_logins() RETURNS SETOF text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    SELECT current_user::text UNION SELECT session_user::text
+$$;
+
 DROP FUNCTION skadia_rules.install_logins();
 CREATE OR REPLACE VIEW skadia_rules.function_roles AS
 SELECT dbrole FROM skadia_rules.identities
