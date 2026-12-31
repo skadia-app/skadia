@@ -14,6 +14,7 @@ type Table struct {
 	Name         string
 	Region       Region
 	RouteID      string // relation key on rows supplied by a route owner
+	Owned        string // table whose objects a Junction assigns to regions
 	ValidateArea bool
 	TileServer   bool
 	SQLAgent     bool
@@ -42,8 +43,8 @@ func All() []Table {
 		{Name: "osm_piste_areas", RepairReadonly: true, Region: SourceRegion, ValidateArea: true},
 		{Name: "osm_lifts", RepairReadonly: true, Region: SourceRegion},
 		{Name: "osm_routes", RouteID: "osm_id", RepairReadonly: true, Region: SourceRegion, SQLAgent: true},
-		{Name: "osm_way_regions", RepairReadonly: true, Region: Junction},
-		{Name: "osm_route_regions", RepairReadonly: true, Region: Junction},
+		{Name: "osm_way_regions", Owned: "osm_ways", RepairReadonly: true, Region: Junction},
+		{Name: "osm_route_regions", Owned: "osm_routes", RepairReadonly: true, Region: Junction},
 		{Name: "osm_route_members", RouteID: "route_osm_id", RepairReadonly: true, Region: SourceRegion},
 	}
 }

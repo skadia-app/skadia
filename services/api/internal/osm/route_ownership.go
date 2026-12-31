@@ -13,8 +13,8 @@ import (
 
 // A nonempty staging schema has already been checked and locked by the
 // caller. Removal is the same operation with no incoming rows.
-func replaceRegion(ctx context.Context, tx pgx.Tx, region, staging string) error {
-	if region == "" {
+func replaceRegion(ctx context.Context, tx pgx.Tx, u *regionUpdate) error {
+	if u.region == "" {
 		return errors.New("empty region is reserved for unknown route origins")
 	}
 	// Ownership joins can spill a large part of the neighbouring regions
@@ -30,10 +30,10 @@ func replaceRegion(ctx context.Context, tx pgx.Tx, region, staging string) error
 		}
 	}
 	routes := "SELECT osm_id FROM osm_route_regions WHERE region_id = $1"
-	if staging != "" {
-		routes += " UNION SELECT osm_id FROM " + staging + ".osm_routes"
+	if u.staging != "" {
+		routes += " UNION SELECT osm_id FROM " + u.staging + ".osm_routes"
 	}
-	if _, err := tx.Exec(ctx, "CREATE TEMP TABLE _affected_routes ON COMMIT DROP AS "+routes, region); err != nil {
+	if _, err := tx.Exec(ctx, "CREATE TEMP TABLE _affected_routes ON COMMIT DROP AS "+routes, u.region); err != nil {
 		return fmt.Errorf("collect affected routes: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `ANALYZE _affected_routes;
@@ -41,18 +41,13 @@ func replaceRegion(ctx context.Context, tx pgx.Tx, region, staging string) error
 		ANALYZE _previous_route_ways`); err != nil {
 		return fmt.Errorf("collect previous route members: %w", err)
 	}
-	if err := clearRegionData(ctx, tx, region); err != nil {
+	if err := u.write(ctx, tx); err != nil {
 		return err
-	}
-	if staging != "" {
-		if err := importRegionFromStaging(ctx, tx, staging, region); err != nil {
-			return err
-		}
 	}
 	if err := cleanRouteSources(ctx, tx); err != nil {
 		return err
 	}
-	return refreshAffectedWays(ctx, tx, staging)
+	return refreshAffectedWays(ctx, tx, u.staging)
 }
 
 const affectedMembers = `SELECT m.way_osm_id FROM osm_route_members m

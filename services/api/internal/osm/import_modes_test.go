@@ -137,7 +137,7 @@ func checkRectangleMerge(t *testing.T, p Pipeline, schema, id string) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(context.Background())
-	if err := importRegionFromStaging(ctx, tx, schema, id); err != nil {
+	if err := (&regionUpdate{region: id, staging: schema}).load(ctx, tx); err != nil {
 		t.Fatal(err)
 	}
 	var ferry, outline bool

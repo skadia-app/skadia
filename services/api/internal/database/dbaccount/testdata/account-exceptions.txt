@@ -120,7 +120,6 @@ internal/osm/country_boundary_index.go copyCountryBoundaryRow:background # Rollb
 internal/osm/country_boundary_index.go indexCountryBoundaryRow:background # Rollback of its own transaction.
 internal/osm/first_transaction.go finishImport:background # Rollback of the transaction of the import.
 internal/osm/pipeline_staging.go *Pipeline.ClearRegionData:background # Rollback of its own transaction.
-internal/osm/pipeline_staging.go *Pipeline.ImportRegionFromStaging:background # Rollback of its own transaction.
 internal/osm/repair.go execInTx:background # Rollback on the connection of the repair.
 internal/osm/repair.go repairCorruptedTableWith:background x3 # Two session resets and the drop of its work table, all on the connection of the repair.
 internal/osm/required_indexes.go closeConn:background # Close of a connection with changed session settings.

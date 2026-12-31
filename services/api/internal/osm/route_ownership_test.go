@@ -297,7 +297,7 @@ func TestRouteChangesRollback(t *testing.T) {
 	f.exec(t, "TRUNCATE staging_sample.osm_routes,staging_sample.osm_route_members; UPDATE staging_sample.osm_ways SET highway='changed'")
 	ctx := t.Context()
 	err := importTransaction(ctx, f.publisher, func(tx pgx.Tx) error {
-		return mergeRegionRows(ctx, tx, "staging_sample", "a", "", func(context.Context, pgx.Tx) error { return errRecordFailed })
+		return mergeRegionRows(ctx, tx, &regionUpdate{region: "a", staging: "staging_sample"}, "", func(context.Context, pgx.Tx) error { return errRecordFailed })
 	})
 	if err != errRecordFailed {
 		t.Fatal(err)
