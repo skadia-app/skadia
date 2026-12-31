@@ -79,11 +79,11 @@ func parseWeatherRequest(raw json.RawMessage) (weatherRequest, error) {
 		if req.Kind != weatherKindStored {
 			return weatherRequest{}, agent.ToolInputError("limit is only for the list of stored weather")
 		}
-		limit, err := args.Limit.Float64()
-		if err != nil || limit < 1 || limit > 20 {
+		limit, ok := new(big.Rat).SetString(args.Limit.String())
+		if !ok || !limit.IsInt() || limit.Cmp(big.NewRat(1, 1)) < 0 || limit.Cmp(big.NewRat(20, 1)) > 0 {
 			return weatherRequest{}, agent.ToolInputError("limit must be between 1 and 20")
 		}
-		req.Limit = int(limit)
+		req.Limit = int(limit.Num().Int64())
 	}
 	return req, nil
 }

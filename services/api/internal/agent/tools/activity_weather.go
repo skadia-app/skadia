@@ -310,7 +310,7 @@ var weatherHints = map[string]weatherHint{
 	},
 	"no_usable_stored_weather": {
 		[]string{"usable_stored_weather"}, []string{}, "report_no_usable_stored_weather",
-		"The activity has stored weather, but no value of it has a time within the activity.",
+		"The activity has stored weather, but no usable observation within the activity's time range.",
 	},
 	"no_weather_for_time": {
 		[]string{"stored_weather_with_a_matching_time"}, []string{"another_time_of_the_activity"}, "report_no_stored_weather_for_this_time",
