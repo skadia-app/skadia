@@ -2,9 +2,8 @@ import type { MouseEvent } from 'react'
 import { ArrowLeftRight, Check, Pencil, Trash2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { UndoRedoButtons } from '@/components/shared/UndoRedoButtons'
-import { MAX_LINE_POINTS } from '@/lib/catmull-rom'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { cn } from '@/lib/utils'
+import { MAX_LINE_POINTS } from './drawnLine'
 import { BarButton, BarStatus, PointerText, SegmentEditorBar, type SegmentEditorBarActions } from './SegmentEditorBar'
 import type { SegmentDrawing } from './useSegmentDrawing'
 
@@ -23,7 +22,7 @@ export function DrawModeBottomBar({ drawing, distanceKm, ...actions }: DrawModeB
   return (
     <SegmentEditorBar
       {...actions}
-      canSave={drawing.smooth.coords.length >= 2}
+      canSave={drawing.path.coords.length >= 2}
       header={
         <BarStatus
           warning={drawing.full}
@@ -99,35 +98,12 @@ export function DrawingTools({ drawing }: { drawing: SegmentDrawing }) {
 
       <Divider />
 
-      <fieldset className="flex items-center gap-2" disabled={!selected}>
-        <legend className="sr-only">{t('segmentEditor.draw.selectedPoint')}</legend>
-        <div className="flex rounded-md border border-neutral-200 dark:border-neutral-700">
-          {([false, true] as const).map(corner => (
-            <button
-              key={String(corner)}
-              type="button"
-              aria-pressed={selected !== null && selected.corner === corner}
-              title={corner ? t('segmentEditor.draw.cornerTitle') : t('segmentEditor.draw.roundTitle')}
-              onClick={() => selected && drawing.setPointCorner(selected.id, corner)}
-              className={cn(
-                'h-[30px] px-2 text-xs transition-colors first:rounded-l-md last:rounded-r-md disabled:opacity-40',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT',
-                selected?.corner === corner
-                  ? 'bg-neutral-700 text-white dark:bg-neutral-200 dark:text-neutral-900'
-                  : 'bg-white text-neutral-600 enabled:hover:bg-neutral-100 dark:bg-neutral-800 dark:text-neutral-300 dark:enabled:hover:bg-neutral-700',
-              )}
-            >
-              {corner ? t('segmentEditor.draw.corner') : t('segmentEditor.draw.round')}
-            </button>
-          ))}
-        </div>
-        <BarButton
-          icon={<X />}
-          label={t('segmentEditor.draw.deletePoint')}
-          onClick={() => selected && drawing.deletePoint(selected.id)}
-          disabled={!selected}
-        />
-      </fieldset>
+      <BarButton
+        icon={<X />}
+        label={t('segmentEditor.draw.deletePoint')}
+        onClick={() => selected && drawing.deletePoint(selected.id)}
+        disabled={!selected}
+      />
 
       <BarButton
         icon={<Trash2 />}

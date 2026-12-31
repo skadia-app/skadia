@@ -12078,11 +12078,6 @@
       "undoStep": "Annuler : {{step}}",
       "redoStep": "Rétablir : {{step}}",
       "finish": "Terminé",
-      "selectedPoint": "Point sélectionné",
-      "round": "Arrondi",
-      "corner": "Angle",
-      "roundTitle": "Point arrondi : la ligne le traverse en douceur",
-      "cornerTitle": "Point d’angle : la ligne tourne net ici",
       "deletePoint": "Supprimer le point",
       "hints": {
         "empty": "Clique sur la carte pour placer le premier point.",
@@ -12100,8 +12095,6 @@
         "insert": "point inséré",
         "move": "point déplacé",
         "delete": "point supprimé",
-        "round": "point arrondi",
-        "corner": "angle défini",
         "reverse": "sens inversé",
         "clear": "tous les points supprimés"
       },

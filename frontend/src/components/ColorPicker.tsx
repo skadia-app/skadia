@@ -12,6 +12,8 @@ export interface ColorPickerProps {
   onCancel?: () => void
   /** A mixed selection has a display swatch but no initial color to save. */
   mixed?: boolean
+  /** Names the swatch for screen readers. Without it, only the color is read out. */
+  label?: string
   className?: string
 }
 
@@ -62,12 +64,13 @@ const GH = 150 // gradient height
  * - Normal view: only a colored swatch button.
  * - Click: opens a popover with hue/saturation gradient, hue slider and hex input.
  */
-function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }: ColorPickerProps) {
+function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, label, className }: ColorPickerProps) {
   const { t } = useTranslation()
   const confirmMode = !!onConfirm
   const swatchRef = useRef<HTMLButtonElement>(null)
   const popoverRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const keyboardOpen = useRef(false)
   const confirmed = useRef(false)
   const discarding = useRef(false)
   const gradientRef = useRef<HTMLDivElement>(null)
@@ -113,7 +116,11 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }:
     }
   }, [open])
 
-  function openPicker() {
+  useEffect(() => {
+    if (open && keyboardOpen.current) inputRef.current?.focus()
+  }, [open])
+
+  function openPicker(fromKeyboard: boolean) {
     if (open) {
       setOpen(false)
       return
@@ -127,6 +134,7 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }:
     let top = rect.bottom + 4
     if (top + popH > window.innerHeight - 8) top = rect.top - popH - 4
     setPopoverPos({ top, left })
+    keyboardOpen.current = fromKeyboard
     discarding.current = false
     confirmed.current = false
     setTextValue(mixed ? '' : (normalizeHex(value) ?? value))
@@ -172,7 +180,7 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }:
   }
 
   function handleTextBlur() {
-    if (discarding.current) return
+    if (discarding.current || confirmed.current) return
     const norm = normalizeHex(textValue)
     if (!norm && confirmMode) return
     setTextValue(norm ?? normalizeHex(value) ?? value)
@@ -183,11 +191,37 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }:
   }
 
   const draft = normalizeHex(textValue)
+  function closePicker() {
+    setOpen(false)
+    if (popoverRef.current?.contains(document.activeElement)) swatchRef.current?.focus()
+  }
+
   function save() {
     if (!draft) return
     confirmed.current = true
     onConfirm?.(draft)
-    setOpen(false)
+    closePicker()
+  }
+
+  // The dialog's focus trap cannot see controls rendered in this portal.
+  // Move through them locally and return to the swatch at either end.
+  function handleTab(event: React.KeyboardEvent) {
+    if (event.target === swatchRef.current && !event.shiftKey) {
+      event.preventDefault()
+      event.stopPropagation()
+      inputRef.current?.focus()
+      return
+    }
+    const controls = Array.from(
+      popoverRef.current?.querySelectorAll<HTMLElement>('input:not(:disabled),button:not(:disabled)') ?? [],
+    )
+    const index = controls.findIndex(control => control === event.target)
+    if (index < 0) return
+    event.preventDefault()
+    event.stopPropagation()
+    const next = controls[index + (event.shiftKey ? -1 : 1)]
+    if (next) next.focus()
+    else closePicker()
   }
 
   const [h, s, v] = hsv
@@ -197,7 +231,12 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }:
     <div
       className={`inline-flex${className ? ` ${className}` : ''}`}
       onKeyDown={event => {
-        if (!open || event.key !== 'Escape') return
+        if (!open) return
+        if (event.key === 'Tab') {
+          handleTab(event)
+          return
+        }
+        if (event.key !== 'Escape') return
         event.stopPropagation()
         discarding.current = true
         setOpen(false)
@@ -208,10 +247,12 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }:
       <button
         ref={swatchRef}
         type="button"
-        onClick={openPicker}
+        onClick={event => openPicker(event.detail === 0)}
         className="w-7 h-6 rounded border border-neutral-300 dark:border-neutral-600 cursor-pointer flex-shrink-0"
         style={{ backgroundColor: value }}
         title={value}
+        aria-label={label && `${label}: ${value}`}
+        aria-expanded={open}
       />
 
       {open &&
@@ -220,6 +261,10 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }:
             ref={popoverRef}
             style={{ position: 'fixed', top: popoverPos.top, left: popoverPos.left, zIndex: 9999 }}
             className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-xl p-2 space-y-2"
+            // The focus stays where it is, so that Escape closes the picker and not what lies below it.
+            onMouseDown={event => {
+              if (event.target !== inputRef.current) event.preventDefault()
+            }}
           >
             {/* Saturation / Value gradient */}
             <div
@@ -232,6 +277,7 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }:
                 borderRadius: 4,
                 cursor: 'crosshair',
                 userSelect: 'none',
+                touchAction: 'none',
               }}
               onPointerDown={e => {
                 e.currentTarget.setPointerCapture(e.pointerId)
@@ -283,6 +329,7 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }:
                 position: 'relative',
                 cursor: 'pointer',
                 userSelect: 'none',
+                touchAction: 'none',
               }}
               onPointerDown={e => {
                 e.currentTarget.setPointerCapture(e.pointerId)
@@ -313,6 +360,7 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }:
               type="text"
               value={textValue}
               onChange={handleTextChange}
+              aria-label={label ? `${label} (#RRGGBB)` : '#RRGGBB'}
               aria-invalid={textValue.length > 0 && !draft}
               onBlur={handleTextBlur}
               onKeyDown={e => {
@@ -341,7 +389,7 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }:
                 </button>
                 <button
                   type="button"
-                  onClick={() => setOpen(false)}
+                  onClick={closePicker}
                   className="flex-1 py-1 text-xs rounded border border-neutral-300 dark:border-neutral-600 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
                 >
                   {t('common.cancel')}

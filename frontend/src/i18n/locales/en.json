@@ -12078,11 +12078,6 @@
       "undoStep": "Undo: {{step}}",
       "redoStep": "Redo: {{step}}",
       "finish": "Done",
-      "selectedPoint": "Selected point",
-      "round": "Round",
-      "corner": "Corner",
-      "roundTitle": "Round point: the line runs through it smoothly",
-      "cornerTitle": "Corner point: the line bends sharply here",
       "deletePoint": "Delete point",
       "hints": {
         "empty": "Click the map to place the first point.",
@@ -12100,8 +12095,6 @@
         "insert": "point inserted",
         "move": "point moved",
         "delete": "point deleted",
-        "round": "point rounded",
-        "corner": "corner set",
         "reverse": "direction reversed",
         "clear": "all points deleted"
       },

@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_LINE_POINTS } from '@/lib/catmull-rom'
 import {
   appendPoint,
+  connectPoints,
   insertionAtPosition,
   insertPoint,
   isFull,
+  MAX_LINE_POINTS,
   movePoint,
   pointAtPosition,
   removePoint,
   reverseLine,
-  setCorner,
-  smoothDrawnLine,
   type DrawnLine,
   type Position,
   type ScreenPoint,
 } from './drawnLine'
+import { measureCourse } from './measuredCourse'
 
 const toScreen = ({ lng, lat }: Position): ScreenPoint => [lng * 1000, lat * 1000]
 const lineOf = (...positions: [number, number][]): DrawnLine =>
@@ -25,21 +25,59 @@ describe('changing the line', () => {
 
   it('returns the same line when there is nothing to do', () => {
     expect(movePoint(line, 2, { lng: 12.1, lat: 47 })).toBe(line)
-    expect(setCorner(line, 2, false)).toBe(line)
     expect(removePoint(line, 9)).toBe(line)
     expect(reverseLine(lineOf([12, 47])).length).toBe(1)
-    const full = Array.from({ length: MAX_LINE_POINTS }, (_, i) => ({ id: i, lng: i / 100, lat: 0, corner: false }))
+    const full = Array.from({ length: MAX_LINE_POINTS }, (_, i) => ({ id: i, lng: i / 100, lat: 0 }))
     expect(isFull(full)).toBe(true)
     expect(insertPoint(full, 3, 999, { lng: 1, lat: 1 })).toBe(full)
   })
 
-  it('keeps the point with its corner when the line is reversed', () => {
-    const reversed = reverseLine(setCorner(line, 1, true))
-    expect(reversed.map(p => [p.id, p.corner])).toEqual([
-      [3, false],
-      [2, false],
-      [1, true],
+  it('keeps the points when the line is reversed', () => {
+    expect(reverseLine(line)).toEqual([line[2], line[1], line[0]])
+  })
+})
+
+describe('connecting the points', () => {
+  it('runs straight from point to point', () => {
+    const { coords, mapCoords, pointIndex } = connectPoints(lineOf([12, 47], [12.01, 47], [12.02, 47.01]))
+    expect(mapCoords).toEqual([
+      [12, 47],
+      [12.01, 47],
+      [12.02, 47.01],
     ])
+    expect(pointIndex).toEqual([0, 1, 2])
+    const corner = coords.findIndex(([lng]) => lng === 12.01)
+    expect([coords[0], coords[corner], coords.at(-1)]).toEqual(mapCoords)
+    expect(coords.slice(0, corner).every(([, lat]) => lat === 47)).toBe(true)
+    expect(coords.slice(corner).every(([lng, lat]) => Math.abs(lng - 12.01 - (lat - 47)) < 1e-9)).toBe(true)
+  })
+
+  it.each([
+    [0.01, 5],
+    [10, 200],
+  ])('has points close together, but at most 4,000, on a line of %d degrees', (degrees, spacingM) => {
+    const { coords } = connectPoints(lineOf([179.995, 47], [179.995 + degrees, 47], [179.995 + degrees, 47.001]))
+    const gaps = measureCourse(coords).distancesM.map((m, i, all) => m - (all[i - 1] ?? 0))
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(spacingM)
+    expect(coords.length).toBeLessThanOrEqual(4000)
+    expect(coords.every(([lng]) => Math.abs(lng) <= 180)).toBe(true)
+  })
+
+  it('leaves the line as it is when another point follows', () => {
+    const line = lineOf([12, 47], [12.01, 47], [12.02, 47.01])
+    const { coords } = connectPoints(line)
+    const longer = connectPoints(appendPoint(line, 4, { lng: 12, lat: 47.02 }))
+    expect(longer.coords.slice(0, coords.length)).toEqual(coords)
+  })
+
+  it('counts points at the same place once, also in the next copy of the world', () => {
+    const { mapCoords, mapPoints, pointIndex } = connectPoints(lineOf([12, 47], [12, 47], [372, 47], [12.1, 47]))
+    expect(mapCoords).toEqual([
+      [12, 47],
+      [12.1, 47],
+    ])
+    expect(mapPoints.map(p => p.lng)).toEqual([12, 12, 12, 12.1])
+    expect(pointIndex).toEqual([0, 0, 0, 1])
   })
 })
 
@@ -53,33 +91,33 @@ describe('finding points on the screen', () => {
   })
 
   it('finds the place in the line between the right two points', () => {
-    const smooth = smoothDrawnLine(lineOf([0, 0], [0.1, 0], [0.1, 0.1]))
-    expect(insertionAtPosition(smooth, toScreen, [1, 5], 10)?.index).toBe(1)
-    expect(insertionAtPosition(smooth, toScreen, [101, 80], 10)?.index).toBe(2)
-    expect(insertionAtPosition(smooth, toScreen, [50, 60], 10)).toBeNull()
-    expect(insertionAtPosition(smoothDrawnLine(lineOf([0, 0])), toScreen, [0, 0], 10)).toBeNull()
+    const path = connectPoints(lineOf([0, 0], [0.1, 0], [0.1, 0.1]))
+    expect(insertionAtPosition(path, toScreen, [1, 5], 10)?.index).toBe(1)
+    expect(insertionAtPosition(path, toScreen, [101, 80], 10)?.index).toBe(2)
+    expect(insertionAtPosition(path, toScreen, [50, 60], 10)).toBeNull()
+    expect(insertionAtPosition(connectPoints(lineOf([0, 0])), toScreen, [0, 0], 10)).toBeNull()
   })
 })
 
 it('saves longitudes within range but shows a continuous line across the 180th meridian', () => {
-  const { mapCoords, coords } = smoothDrawnLine(lineOf([179.99, 10], [180.01, 10]))
+  const { mapCoords, coords } = connectPoints(lineOf([179.99, 10], [180.01, 10]))
   expect(mapCoords.at(-1)).toEqual([expect.closeTo(180.01, 9), 10])
   expect(coords.at(-1)).toEqual([expect.closeTo(-179.99, 9), 10])
 })
 
 it('keeps placed points on the line when one was placed in the next copy of the world', () => {
-  const smooth = smoothDrawnLine(lineOf([179.99, 10], [-179.99, 10]))
-  expect(smooth.mapPoints.map(p => p.lng)).toEqual([179.99, expect.closeTo(180.01, 9)])
-  expect(pointAtPosition(smooth.mapPoints, toScreen, [180_010, 10_000], 2)?.id).toBe(2)
+  const path = connectPoints(lineOf([179.99, 10], [-179.99, 10]))
+  expect(path.mapPoints.map(p => p.lng)).toEqual([179.99, expect.closeTo(180.01, 9)])
+  expect(pointAtPosition(path.mapPoints, toScreen, [180_010, 10_000], 2)?.id).toBe(2)
 })
 
 it('keeps fixed cuts exact and outside the placed points and insertion indices', () => {
   const from: [number, number] = [179.999987654, 1]
   const to: [number, number] = [-179.999987654, 1]
-  const empty = smoothDrawnLine([], { from, to })
+  const empty = connectPoints([], { from, to })
   expect(empty.coords).toEqual([from, to])
   expect(empty.mapPoints).toEqual([])
-  const piece = smoothDrawnLine(lineOf([180, 1.001]), { from, to })
+  const piece = connectPoints(lineOf([180, 1.001]), { from, to })
   expect(piece.coords[0]).toEqual(from)
   expect(piece.coords.at(-1)).toEqual(to)
   expect(piece.mapPoints).toHaveLength(1)
@@ -87,4 +125,17 @@ it('keeps fixed cuts exact and outside the placed points and insertion indices',
   expect(insertionAtPosition(piece, toScreen, toScreen({ lng: 180, lat: 1.001 }), 1)?.index).toBe(0)
   expect(insertionAtPosition(piece, toScreen, toScreen({ lng: from[0], lat: 1 }), 1)?.index).toBe(0)
   expect(insertionAtPosition(piece, toScreen, toScreen({ lng: to[0] + 360, lat: 1 }), 1)?.index).toBe(1)
+})
+
+it('counts a placed point on a fixed end once and keeps the end exact', () => {
+  const from: [number, number] = [12, 47]
+  const to: [number, number] = [12.001, 47]
+  const { mapCoords, pointIndex, coords } = connectPoints(
+    lineOf([12, 47.00000001], [12.0005, 47.001], [12.00100001, 47]),
+    { from, to },
+  )
+  expect(mapCoords).toEqual([from, [12.0005, 47.001], to])
+  expect(pointIndex).toEqual([0, 1, 2])
+  expect([coords[0], coords.at(-1)]).toEqual([from, to])
+  expect(connectPoints(lineOf(from), { from, to: from }).mapCoords).toEqual([from, from])
 })

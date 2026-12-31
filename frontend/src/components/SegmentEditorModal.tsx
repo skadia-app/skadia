@@ -63,7 +63,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   const { meta, patchMeta, resetMetadata, allSportTypes, metadataDirty } = useSegmentMetadata(mode)
 
   const drawing = useSegmentDrawing()
-  const drawnCoords = drawing.smooth.coords
+  const drawnCoords = drawing.path.coords
 
   const track = useSegmentTrackState(trackPoints)
   const { editedTrackPoints, range, handleRangeReset, handleTrackReset } = track
@@ -98,7 +98,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   })
 
   const editorMap = useSegmentEditorMap({ mode, trackPoints: editedTrackPoints })
-  const { mapContainerRef, mapRef, selectedKey, setMapStyle, supportedBase, heatmapOn, setHeatmapOn } = editorMap
+  const { mapContainerRef, mapRef } = editorMap
 
   const { commitRangeToMap } = useSegmentTrackMap(mode, editorMap, track)
 
@@ -160,15 +160,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
         TOUCH_SIZES,
       )}
     >
-      <SegmentEditorToolbar
-        mode={mode}
-        supportedBase={supportedBase}
-        mapStyle={selectedKey}
-        onSelectStyle={setMapStyle}
-        heatmapOn={heatmapOn}
-        onToggleHeatmap={() => setHeatmapOn(value => !value)}
-        onClose={requestClose}
-      />
+      <SegmentEditorToolbar mode={mode} map={editorMap} onClose={requestClose} />
 
       {/* The details beside map and bar. On a phone they lie above the map, and the bar stays visible:
           below the map, or beside it when the phone lies on its side. */}

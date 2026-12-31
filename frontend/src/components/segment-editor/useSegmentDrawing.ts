@@ -2,20 +2,19 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { useEditHistory } from '@/hooks/useEditHistory'
 import {
   appendPoint,
+  connectPoints,
   insertPoint,
   isFull,
   movePoint,
   removePoint,
   reverseLine,
-  setCorner,
-  smoothDrawnLine,
   type DrawnLine,
   type FixedEnds,
   type Position,
 } from './drawnLine'
 
 /** Names of the steps, translated under `segmentEditor.draw.steps`. */
-export type DrawStep = 'add' | 'insert' | 'move' | 'delete' | 'round' | 'corner' | 'reverse' | 'clear'
+export type DrawStep = 'add' | 'insert' | 'move' | 'delete' | 'reverse' | 'clear'
 
 /** Steps that can be undone. More than the points a line can have. */
 const HISTORY_LIMIT = 1000
@@ -76,11 +75,6 @@ export function useSegmentDrawing(fixed?: FixedEnds) {
 
   const deletePoint = useCallback((id: number) => commit(removePoint(getValue(), id), 'delete'), [commit, getValue])
 
-  const setPointCorner = useCallback(
-    (id: number, corner: boolean) => commit(setCorner(getValue(), id, corner), corner ? 'corner' : 'round'),
-    [commit, getValue],
-  )
-
   const reverse = useCallback(() => commit(reverseLine(getValue()), 'reverse'), [commit, getValue])
 
   const clear = useCallback(() => {
@@ -107,11 +101,11 @@ export function useSegmentDrawing(fixed?: FixedEnds) {
     return true
   }
 
-  const smooth = useMemo(() => smoothDrawnLine(line, fixed), [line, fixed])
+  const path = useMemo(() => connectPoints(line, fixed), [line, fixed])
 
   return {
     line,
-    smooth,
+    path,
     fixed,
     reset: () => {
       history.reset(() => [])
@@ -131,7 +125,6 @@ export function useSegmentDrawing(fixed?: FixedEnds) {
     cancelMove: history.cancel,
     nudgePoint,
     deletePoint,
-    setPointCorner,
     reverse,
     clear,
     finishDrawing,

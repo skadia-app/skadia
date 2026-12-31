@@ -87,6 +87,10 @@ class TestMap {
   getSource = (id: string) => this.sources.get(id)
   getLayer = (id: string) => this.layers.get(id)
   getStyle = () => ({ layers: [...this.layers.values()] })
+  setPaintProperty = (id: string, name: string, value: unknown) => {
+    const layer = this.layers.get(id)!
+    this.layers.set(id, { ...layer, paint: { ...layer.paint, [name]: value } } as LayerSpecification)
+  }
   getCanvas = () => this.canvas
   getCanvasContainer = () => this.canvas
   hasImage = () => false
@@ -418,7 +422,7 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     drawPoints(map, [12, 47], [12.01, 47], [12.01, 46.99])
     const line = mapData(map, 'drawn-line')
     const shownPoints = mapData(map, 'drawn-points')
-    expect(coordinates(line).length).toBeGreaterThan(3)
+    expect(coordinates(line)).toHaveLength(3)
     vi.spyOn(map, 'getCenter').mockReturnValue({ lng: 11, lat: 48 })
     vi.spyOn(map, 'getZoom').mockReturnValue(10)
 
@@ -866,26 +870,25 @@ describe('Drawing a segment', () => {
     expect(pointPositions(map).at(-1)).toEqual([12.02, 47])
   })
 
-  it('makes the selected point a corner, deletes it, and takes both back', () => {
+  it('keeps the drawn part when another point follows', () => {
     const { map } = openWithDeferredStyle('draw')
     drawPoints(map, [12, 47], [12.01, 47], [12.01, 46.99])
-    const smooth = coordinates(mapData(map, 'drawn-line'))
+    const drawn = coordinates(mapData(map, 'drawn-line'))
+    expect(drawn).toEqual(pointPositions(map).map(([lng, lat]) => [expect.closeTo(lng, 6), expect.closeTo(lat, 6)]))
+    drawPoints(map, [12.02, 47.01])
+    expect(coordinates(mapData(map, 'drawn-line')).slice(0, 3)).toEqual(drawn)
+  })
+
+  it('deletes the selected point and takes that back', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47], [12.01, 46.99])
+    const drawn = coordinates(mapData(map, 'drawn-line'))
     fireEvent.click(button('Fertig'))
     act(() => void map.emit('click', 12.01, 47))
-
-    fireEvent.click(button('Ecke'))
-    expect(button('Ecke')).toHaveAttribute('aria-pressed', 'true')
-    const sharp = coordinates(mapData(map, 'drawn-line'))
-    expect(sharp).not.toEqual(smooth)
-    expect(sharp.every(([lng, lat]) => Math.abs(lng - 12.01) < 1e-9 || Math.abs(lat - 47) < 1e-9)).toBe(true)
-
     fireEvent.click(button('Punkt löschen'))
     expect(pointPositions(map)).toHaveLength(2)
     fireEvent.click(button('Rückgängig: Punkt gelöscht'))
-    fireEvent.click(button('Rückgängig: Ecke gesetzt'))
-    expect(coordinates(mapData(map, 'drawn-line'))).toEqual(smooth)
-    fireEvent.click(button('Wiederholen: Ecke gesetzt'))
-    expect(coordinates(mapData(map, 'drawn-line'))).toEqual(sharp)
+    expect(coordinates(mapData(map, 'drawn-line'))).toEqual(drawn)
   })
 
   it('treats a press that hardly moves as a click', () => {
@@ -1011,7 +1014,7 @@ describe('Drawing a segment', () => {
     expect(screen.getByText(/^500 Punkte/)).toBeVisible()
   })
 
-  it('saves the smooth line', async () => {
+  it('saves the drawn line with closely spaced points, because rides are compared only at its points', async () => {
     const onSuccess = vi.fn()
     const { map } = openWithDeferredStyle('draw', { onSuccess })
     drawPoints(map, [12, 47])
@@ -1021,8 +1024,28 @@ describe('Drawing a segment', () => {
     fireEvent.click(save())
 
     await waitFor(() => expect(onSuccess).toHaveBeenCalled())
-    expect(savedLine()).toEqual(coordinates(mapData(map, 'drawn-line')))
-    expect(savedLine().length).toBeGreaterThan(100)
+    const drawn = coordinates(mapData(map, 'drawn-line'))
+    expect(drawn).toHaveLength(3)
+    const saved = savedLine()
+    const corner = saved.findIndex(([lng, lat]) => lng === drawn[1][0] && lat === drawn[1][1])
+    expect([saved[0], saved[corner], saved.at(-1)]).toEqual(drawn)
+    expect(saved.slice(0, corner).every(([, lat]) => Math.abs(lat - 47) < 1e-9)).toBe(true)
+    expect(saved.slice(corner).every(([lng]) => Math.abs(lng - 12.01) < 1e-9)).toBe(true)
+    // 760 m to the east and 1,110 m to the south
+    expect(saved.length).toBeGreaterThan((760 + 1110) / 5)
+  })
+
+  it('asks for map data along the whole line, not only at the placed points', async () => {
+    const request = vi.spyOn(client, 'apiClient').mockResolvedValue({ coverage_pct: 0, reason: 'low_coverage' })
+    onTestFinished(() => request.mockRestore())
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47])
+    fireEvent.click(button(/OSM-Vorschlag/))
+    await waitFor(() => expect(request).toHaveBeenCalledWith('/segments/enrichment-suggest', expect.anything()))
+    const [, options] = request.mock.calls.find(([path]) => path === '/segments/enrichment-suggest')!
+    const { coordinates } = options!.body as { coordinates: [number, number][] }
+    expect(coordinates.length).toBeGreaterThan(150)
+    expect(coordinates.every(([, lat]) => Math.abs(lat - 47) < 1e-9)).toBe(true)
   })
 
   it('draws again when undo empties the finished line', () => {
@@ -1183,6 +1206,36 @@ describe('Drawing a segment', () => {
     drawPoints(map, [12, 47], [12.01, 47])
     changeStyle()
     expect(order()).toEqual(heatmapFirst)
+  })
+
+  it('offers the heatmap color while the heatmap is on, and keeps it for all maps', async () => {
+    onTestFinished(() => localStorage.removeItem('skadia-sport-colors'))
+    localStorage.setItem('skadia-sport-colors', JSON.stringify({ mode: 'per-type', heatmapColor: '#123456' }))
+    const onClose = vi.fn()
+    const { map, queryClient } = openWithDeferredStyle('draw', { onClose })
+    queryClient.setQueryData(['heatmap-settings'], { teleport_filter_map: false })
+    const swatch = () => screen.queryByRole('button', { name: /Heatmap-Farbe/ })
+    const linePaint = () => map.getLayer('heatmap-base')?.paint
+    expect(swatch()).toBeNull()
+
+    fireEvent.click(button('Heatmap'))
+    expect(swatch()).toHaveAccessibleName('Heatmap-Farbe: #123456')
+    expect(linePaint()).toHaveProperty('line-color', '#123456')
+
+    fireEvent.click(swatch()!)
+    fireEvent.change(screen.getByPlaceholderText('#RRGGBB'), { target: { value: '#00AA88' } })
+    expect(linePaint()).toHaveProperty('line-color', '#00AA88')
+    expect(JSON.parse(localStorage.getItem('skadia-sport-colors')!)).toEqual({
+      mode: 'per-type',
+      heatmapColor: '#00AA88',
+    })
+
+    fireEvent.keyDown(screen.getByPlaceholderText('#RRGGBB'), { key: 'Escape' })
+    expect(screen.queryByPlaceholderText('#RRGGBB')).toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.click(button('Heatmap'))
+    expect(swatch()).toBeNull()
   })
 
   it('neither zooms nor ends with a double tap while drawing', () => {
@@ -2098,6 +2151,15 @@ describe('Changing an existing course', () => {
     click('Rückgängig')
     expect(button('Speichern')).toBeDisabled()
     expect(save).toHaveBeenCalledTimes(2)
+  })
+  it('shows the heatmap below all lines of the course', () => {
+    const { map, qc } = openCourse()
+    qc.setQueryData(['heatmap-settings'], { teleport_filter_map: false })
+    const below = map.getStyle().layers.findIndex(({ id }) => id === 'course-current-casing')
+    click('Heatmap')
+    const ids = map.getStyle().layers.map(({ id }) => id)
+    expect(ids.slice(below, below + 5).every(id => id.startsWith('heatmap'))).toBe(true)
+    expect(ids[below + 5]).toBe('course-current-casing')
   })
   it('drags a mark on 100000 points without sending the course back to the map', () => {
     const { map } = openCourse(Array.from({ length: 100000 }, (_, i) => [12 + i * 0.00001, 47]))
