@@ -460,7 +460,10 @@ func TestHighRateTrackFlagAndPrivacyRebuildAndRecomputeAll(t *testing.T) {
 	}
 
 	// 3. Large privacy zone covering the entire track -> RecomputeAllTrackPublic stores
-	// LINESTRING EMPTY and removes heatmap_lines (incl. geom_3857).
+	// an empty track for others. The owner's heatmap keeps the full one.
+	if _, err := pool.Exec(ctx, `UPDATE activities SET has_gps = true WHERE id = $1`, actHighRate); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.RebuildActivityHeatmapAtomic(ctx, userID, actHighRate); err != nil {
 		t.Fatalf("RebuildActivityHeatmapAtomic initial: %v", err)
 	}
@@ -477,8 +480,8 @@ func TestHighRateTrackFlagAndPrivacyRebuildAndRecomputeAll(t *testing.T) {
 	var hmLines int
 	_ = pool.QueryRow(ctx, `SELECT ST_IsEmpty(track_public) FROM activity_tracks WHERE activity_id = $1`, actHighRate).Scan(&isEmpty)
 	_ = pool.QueryRow(ctx, `SELECT count(*) FROM heatmap_lines WHERE activity_id = $1`, actHighRate).Scan(&hmLines)
-	if !isEmpty || hmLines != 0 {
-		t.Fatalf("fully masked track: isEmpty=%v hmLines=%d, want true, 0", isEmpty, hmLines)
+	if !isEmpty || hmLines != 1 {
+		t.Fatalf("fully masked track: isEmpty=%v hmLines=%d, want true, 1", isEmpty, hmLines)
 	}
 }
 
@@ -552,8 +555,7 @@ func TestEditorGPSEdit_PreservesHighRateOutsideEditedIntervals(t *testing.T) {
 				SELECT is_high_rate, point_count, ST_AsEWKB(track_full) = $2,
 					track_public IS NOT NULL AND NOT ST_IsEmpty(track_public)
 					AND ST_YMin(track_public) > 40.0001 AND ST_XMax(track_public) < 10.00001,
-					(SELECT count(*) > 0 AND bool_and(ST_YMin(geom) > 40.0001 AND ST_XMax(geom) < 10.00001)
-					 FROM heatmap_lines WHERE activity_id = $1)
+					(SELECT count(*) = 1 AND bool_and(ST_AsEWKB(geom) = $2) FROM heatmap_lines WHERE activity_id = $1)
 				FROM activity_tracks WHERE activity_id = $1`, id, wkb).Scan(&highRate, &count, &exact, &masked, &heatmapOK); err != nil {
 				t.Fatal(err)
 			}

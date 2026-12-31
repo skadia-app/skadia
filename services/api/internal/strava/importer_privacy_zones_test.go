@@ -115,7 +115,7 @@ func seedUnmaskedActivity(t *testing.T, ctx context.Context, svc *importer.Servi
 	return res.ActivityID
 }
 
-func assertTrackAndHeatmapMasked(t *testing.T, ctx context.Context, db *database.DB, activityID string, lat, startLng, midLng, endLng float64) {
+func assertTrackMaskedOnlyForOthers(t *testing.T, ctx context.Context, db *database.DB, activityID string, lat, startLng, midLng, endLng float64) {
 	t.Helper()
 	var hasPublic, inStartZone, inEndZone, middleKept bool
 	err := db.Pool.QueryRow(ctx, `
@@ -139,25 +139,10 @@ func assertTrackAndHeatmapMasked(t *testing.T, ctx context.Context, db *database
 		t.Fatalf("activity %s: track_public lost unmasked middle section", activityID)
 	}
 
-	var heatmapRows int
-	var heatmapInZone bool
-	err = db.Pool.QueryRow(ctx, `
-		SELECT COUNT(*),
-		       COALESCE(BOOL_OR(
-		           ST_DWithin(geom::geography, ST_SetSRID(ST_MakePoint($2, $1), 4326)::geography, 350) OR
-		           ST_DWithin(geom::geography, ST_SetSRID(ST_MakePoint($3, $1), 4326)::geography, 350)
-		       ), false)
-		FROM heatmap_lines
-		WHERE activity_id = $4`, lat, startLng, endLng, activityID,
-	).Scan(&heatmapRows, &heatmapInZone)
-	if err != nil {
-		t.Fatalf("query heatmap_lines for %s: %v", activityID, err)
-	}
-	if heatmapRows == 0 {
-		t.Fatalf("activity %s: expected heatmap_lines rows, got 0", activityID)
-	}
-	if heatmapInZone {
-		t.Fatalf("activity %s: heatmap_lines still contains segments inside privacy zones", activityID)
+	var full bool
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) = 1 AND bool_and(ST_OrderingEquals(h.geom, t.track_full))
+		FROM heatmap_lines h JOIN activity_tracks t USING (activity_id) WHERE activity_id = $1`, activityID).Scan(&full); err != nil || !full {
+		t.Fatalf("activity %s: the owner's heatmap is not the full track (%v)", activityID, err)
 	}
 }
 
@@ -239,13 +224,13 @@ func TestPrivacyZonesImportRunsBeforeActivitiesAndMasksTracks(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT id::text FROM activities WHERE user_id = $1 AND id <> $2`, userID, existingID).Scan(&importedID); err != nil {
 		t.Fatalf("find imported activity: %v", err)
 	}
-	assertTrackAndHeatmapMasked(t, ctx, db, importedID, 46.0, 8.000, 8.015, 8.030)
+	assertTrackMaskedOnlyForOthers(t, ctx, db, importedID, 46.0, 8.000, 8.015, 8.030)
 
 	// New tracks use the zones at write time. Old tracks follow in the job.
 	if err := db.RecomputeAllTrackPublic(ctx, userID); err != nil {
 		t.Fatal(err)
 	}
-	assertTrackAndHeatmapMasked(t, ctx, db, existingID, 46.0, 8.000, 8.015, 8.030)
+	assertTrackMaskedOnlyForOthers(t, ctx, db, existingID, 46.0, 8.000, 8.015, 8.030)
 
 	// Another user's track must remain untouched (track_public still NULL).
 	var otherPublicIsNull bool

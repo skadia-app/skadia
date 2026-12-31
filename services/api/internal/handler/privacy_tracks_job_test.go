@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -69,7 +70,8 @@ func TestPrivacyTracksJob(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback(ctx) //nolint:errcheck
-			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('skadia_heatmap_activity'),hashtext($1::text))`, id); err != nil {
+			// The job waits for the request after it has committed the masks.
+			if _, err := tx.Exec(ctx, `SELECT FROM privacy_track_refreshes WHERE user_id = $1 FOR UPDATE`, e.userID); err != nil {
 				t.Fatal(err)
 			}
 			job := claimPrivacyTracks(t, e.h, e.userID, "first")
@@ -84,7 +86,10 @@ func TestPrivacyTracksJob(t *testing.T) {
 					t.Fatalf("interrupted worker: %v", err)
 				}
 				e.exec(`UPDATE background_jobs SET lease_until=now()-interval '1 second' WHERE id=$1`, job.ID)
-			} else if err := db.DeletePrivacyZone(ctx, z.ID, e.userID); err != nil {
+			} else if _, err := database.ChangePrivacyZonesTx(ctx, tx, e.userID, func(tx pgx.Tx) error {
+				_, err := tx.Exec(ctx, `DELETE FROM user_privacy_zones WHERE id = $1`, z.ID)
+				return err
+			}); err != nil {
 				t.Fatal(err)
 			}
 			if err := tx.Commit(ctx); err != nil {

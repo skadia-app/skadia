@@ -31,7 +31,7 @@ const trackPreviewItemsSQL = `
 	GROUP BY selected.activity_id`
 
 // GetTrackPreviews returns paginated, user-scoped activity metadata, tags, lead photo,
-// and privacy-safe bounding boxes for the tracks of a batch of activity IDs in up to 4
+// and bounding boxes of the owner's full map lines for the tracks of a batch of activity IDs in up to 4
 // indexed queries. A recording group is one item, whichever of its members are named.
 func (db *DB) GetTrackPreviews(ctx context.Context, userID string, activityIDs []string, limit, offset int) (*model.TrackPreviewsResponse, error) {
 	items := make([]model.TrackPreviewItem, 0)

@@ -270,20 +270,18 @@ func lockTrackRow(ctx context.Context, tx pgx.Tx, activityID string) error {
 }
 
 // RecomputeAllTrackPublic recalculates track_public for all activities of a
-// user (see privacyMaskSQL) and rebuilds their heatmap rows from it.
+// user (see privacyMaskSQL). The owner's own map lines follow the full track
+// and stay as they are.
 //
 // Zone edits start this in the background, so two runs for the same user can
-// overlap. Step 1 holds a per-user advisory lock and reads the zones only
-// after acquiring it, so a run that started with an older zone set can never
-// overwrite tracks masked with a newer one. Each heatmap rebuild reads the
-// track_public committed at that moment, so the last run leaves the heatmap
-// consistent with the latest zones.
+// overlap. It holds a per-user advisory lock and reads the zones only after
+// acquiring it, so a run that started with an older zone set can never
+// overwrite tracks masked with a newer one.
 //
-// Step 1 locks every stored track before it masks: it waits for track writes
-// that may have read the old zones, and the UPDATE then starts with the
-// geometry they committed (counterpart: lockTrackRow).
+// It locks every stored track before it masks: it waits for track writes that
+// may have read the old zones, and the UPDATE then starts with the geometry
+// they committed (counterpart: lockTrackRow).
 func (db *DB) RecomputeAllTrackPublic(ctx context.Context, userID string) error {
-	// Step 1: Recompute track_public for all user activities
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("recompute all track public: begin tx: %w", err)
@@ -326,38 +324,6 @@ func (db *DB) RecomputeAllTrackPublic(ctx context.Context, userID string) error 
 		return fmt.Errorf("recompute all track public: commit: %w", err)
 	}
 
-	// Step 2: Rebuild heatmap_lines (including geom_3857 and teleport splits)
-	// for all tracked activities of this user so privacy changes apply to the
-	// map tiles.
-	rows, err := db.Pool.Query(ctx, `
-		SELECT t.activity_id::text
-		FROM activity_tracks t
-		JOIN activities a ON a.id = t.activity_id
-		WHERE a.user_id = $1
-		  AND t.track_full IS NOT NULL`,
-		userID,
-	)
-	if err != nil {
-		return fmt.Errorf("list activities for heatmap privacy refresh: %w", err)
-	}
-	var actIDs []string
-	for rows.Next() {
-		var id string
-		if scanErr := rows.Scan(&id); scanErr != nil {
-			rows.Close()
-			return fmt.Errorf("scan activity id for heatmap privacy refresh: %w", scanErr)
-		}
-		actIDs = append(actIDs, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate activities for heatmap privacy refresh: %w", err)
-	}
-	for _, actID := range actIDs {
-		if err := db.RebuildActivityHeatmapAtomic(ctx, userID, actID); err != nil {
-			return fmt.Errorf("refresh heatmap for activity %s: %w", actID, err)
-		}
-	}
 	return nil
 }
 

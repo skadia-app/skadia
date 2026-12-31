@@ -22,7 +22,7 @@ type TrackPreviewPhoto struct {
 	PreviewURL string `json:"preview_url"`
 }
 
-// TrackPreviewItem holds activity metadata, tags, lead photo, and privacy-safe bbox for map track inspection.
+// TrackPreviewItem holds activity metadata, tags, lead photo, and the bbox for map track inspection.
 // TrackIDs are the requested activities the item represents and BBox is the
 // extent of their tracks. They differ from ID when the item is the primary
 // recording of a group.

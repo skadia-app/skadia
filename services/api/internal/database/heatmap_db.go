@@ -16,10 +16,11 @@ import (
 var heatmapDrawnSQL = `a.has_gps AND NOT a.is_virtual AND ` + CountedActivitySQL(CountingHeatmap)
 
 // heatmapTrackLinesSQL yields the lines l.geom that the heatmap draws for the
-// track of an activity (skadia_heatmap_track_lines). The public track is used if
-// there is one, so privacy zones are respected.
+// track of an activity (skadia_heatmap_track_lines). Only the owner sees them, so
+// they follow the full track, also inside privacy zones. What is shown to others
+// must not come from here (TestHeatmapLinesReaders).
 const heatmapTrackLinesSQL = `FROM activity_tracks t
-		CROSS JOIN LATERAL skadia_heatmap_track_lines(COALESCE(t.track_public, t.track_full)) AS l(geom)
+		CROSS JOIN LATERAL skadia_heatmap_track_lines(t.track_full) AS l(geom)
 		WHERE t.track_full IS NOT NULL AND l.geom IS NOT NULL`
 
 // StaleHeatmapActivities returns those of the user's activities ids whose
@@ -199,9 +200,8 @@ func (db *DB) rebuildActivityHeatmap(ctx context.Context, userID, activityID str
 }
 
 // insertHeatmapLinesTx inserts the heatmap lines of an activity from its track
-// (heatmapTrackLinesSQL): every part of a masked track is decomposed on its
-// own, and no line bridges a masked gap. A jump of the GPS position starts a
-// new line. The caller removes old rows.
+// (heatmapTrackLinesSQL). A jump of the GPS position starts a new line. The
+// caller removes old rows.
 func insertHeatmapLinesTx(ctx context.Context, tx pgx.Tx, activityID string) error {
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO heatmap_lines (user_id, activity_id, sport_type, sub_type, geom, geom_3857, activity_date)

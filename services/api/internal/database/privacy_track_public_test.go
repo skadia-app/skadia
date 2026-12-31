@@ -120,8 +120,9 @@ func (f ptFixture) clearHeatmap(t *testing.T) {
 // zone boundary do not count as inside.
 const ptZoneCoreSQL = `ST_Buffer(ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography, $4 - 1)::geometry`
 
-// assertSplitAroundZone checks that track_public and the heatmap rows keep
-// both outside parts of the straight track and nothing inside the zone.
+// assertSplitAroundZone checks that track_public keeps both outside parts of
+// the straight track and nothing inside the zone, and that the owner's map
+// still shows all of it.
 func (f ptFixture) assertSplitAroundZone(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
@@ -161,39 +162,26 @@ func (f ptFixture) assertSplitAroundZone(t *testing.T) {
 		t.Fatalf("track_public length = %.1f m, want %.1f m ± 5", publicLenM, want)
 	}
 
-	var (
-		lines, bad3857       int
-		linesHitZone         bool
-		linesStart, linesEnd bool
-		linesLenM            float64
-	)
-	if err := f.pool.QueryRow(ctx, `
-		SELECT COUNT(*),
-		       COUNT(*) FILTER (WHERE h.geom_3857 IS NULL OR NOT ST_Equals(h.geom_3857, ST_Transform(h.geom, 3857))),
-		       COALESCE(bool_or(ST_Intersects(h.geom, `+ptZoneCoreSQL+`)), false),
-		       COALESCE(bool_or(ST_DWithin(h.geom::geography, ST_StartPoint(t.track_full)::geography, 0.5)), false),
-		       COALESCE(bool_or(ST_DWithin(h.geom::geography, ST_EndPoint(t.track_full)::geography, 0.5)), false),
-		       COALESCE(SUM(ST_Length(h.geom::geography)), 0)
+	f.assertFullHeatmap(t)
+}
+
+// assertFullHeatmap checks that the owner's map shows the whole track as one
+// line, also inside the zone.
+func (f ptFixture) assertFullHeatmap(t *testing.T) {
+	t.Helper()
+	var lines int
+	var full bool
+	if err := f.pool.QueryRow(t.Context(), `
+		SELECT COUNT(*), COALESCE(bool_and(ST_OrderingEquals(h.geom, t.track_full)
+		       AND ST_Equals(h.geom_3857, ST_Transform(t.track_full, 3857))), false)
 		FROM heatmap_lines h
 		JOIN activity_tracks t ON t.activity_id = h.activity_id
-		WHERE h.activity_id = $1`, args...,
-	).Scan(&lines, &bad3857, &linesHitZone, &linesStart, &linesEnd, &linesLenM); err != nil {
+		WHERE h.activity_id = $1`, f.activityID,
+	).Scan(&lines, &full); err != nil {
 		t.Fatalf("read heatmap_lines: %v", err)
 	}
-	if lines != 2 {
-		t.Fatalf("heatmap_lines rows = %d, want 2 (one per outside part)", lines)
-	}
-	if bad3857 != 0 {
-		t.Fatalf("%d heatmap_lines rows have a missing or mismatched geom_3857", bad3857)
-	}
-	if linesHitZone {
-		t.Fatal("heatmap_lines bridge or enter the privacy zone")
-	}
-	if !linesStart || !linesEnd {
-		t.Fatalf("heatmap_lines lost an outside part: start=%v end=%v", linesStart, linesEnd)
-	}
-	if math.Abs(linesLenM-publicLenM) > 1 {
-		t.Fatalf("heatmap_lines length = %.1f m, want track_public length %.1f m", linesLenM, publicLenM)
+	if lines != 1 || !full {
+		t.Fatalf("heatmap_lines: %d rows, full track %t; want 1, true", lines, full)
 	}
 }
 
@@ -206,7 +194,7 @@ func TestTrackPublic_MidRouteZoneKeepsBothOutsideParts(t *testing.T) {
 		t.Fatalf("RecomputeAllTrackPublic: %v", err)
 	}
 
-	// Every heatmap write path decomposes the parts without bridging the gap.
+	// No heatmap write path uses the masked track.
 	t.Run("RebuildActivityHeatmapAtomic", func(t *testing.T) {
 		f.clearHeatmap(t)
 		if err := f.db.RebuildActivityHeatmapAtomic(ctx, f.userID, f.activityID); err != nil {
@@ -236,35 +224,24 @@ func TestTrackPublic_RecomputeAllAppliesAndClearsZones(t *testing.T) {
 	}
 	f.assertSplitAroundZone(t)
 
-	// Without an active zone track_public is NULL and the heatmap shows the
-	// whole track again as one line.
+	// Without an active zone track_public is NULL.
 	if _, err := f.pool.Exec(ctx, `UPDATE user_privacy_zones SET is_active = false WHERE id = $1`, zoneID); err != nil {
 		t.Fatalf("deactivate zone: %v", err)
 	}
 	if err := f.db.RecomputeAllTrackPublic(ctx, f.userID); err != nil {
 		t.Fatalf("RecomputeAllTrackPublic after deactivation: %v", err)
 	}
-	var (
-		publicIsNull bool
-		lines        int
-		covers       bool
-	)
-	if err := f.pool.QueryRow(ctx, `
-		SELECT t.track_public IS NULL,
-		       (SELECT COUNT(*) FROM heatmap_lines h WHERE h.activity_id = t.activity_id),
-		       (SELECT ST_Covers(ST_Buffer(h.geom::geography, 0.5)::geometry, t.track_full)
-		          FROM heatmap_lines h WHERE h.activity_id = t.activity_id LIMIT 1)
-		FROM activity_tracks t WHERE t.activity_id = $1`, f.activityID,
-	).Scan(&publicIsNull, &lines, &covers); err != nil {
+	var publicIsNull bool
+	if err := f.pool.QueryRow(ctx, `SELECT track_public IS NULL FROM activity_tracks WHERE activity_id = $1`, f.activityID).Scan(&publicIsNull); err != nil {
 		t.Fatalf("read state after deactivation: %v", err)
 	}
-	if !publicIsNull || lines != 1 || !covers {
-		t.Fatalf("after deactivation: track_public NULL=%v, heatmap_lines=%d, covers track=%v; want true, 1, true",
-			publicIsNull, lines, covers)
+	if !publicIsNull {
+		t.Fatal("track_public is still stored after deactivation")
 	}
+	f.assertFullHeatmap(t)
 }
 
-func TestTrackPublic_FullyMaskedStoresEmptyAndNoHeatmap(t *testing.T) {
+func TestTrackPublic_FullyMaskedStoresEmptyAndFullHeatmap(t *testing.T) {
 	ctx := context.Background()
 	f := privacyTrackTestFixture(t, ptStraightTrackWKT())
 	f.addCircleZone(t, ptZoneLon, 5000)
@@ -275,20 +252,14 @@ func TestTrackPublic_FullyMaskedStoresEmptyAndNoHeatmap(t *testing.T) {
 	if err := f.db.RebuildActivityHeatmapAtomic(ctx, f.userID, f.activityID); err != nil {
 		t.Fatalf("RebuildActivityHeatmapAtomic: %v", err)
 	}
-	var (
-		wkt   string
-		lines int
-	)
-	if err := f.pool.QueryRow(ctx, `
-		SELECT ST_AsText(t.track_public),
-		       (SELECT COUNT(*) FROM heatmap_lines h WHERE h.activity_id = t.activity_id)
-		FROM activity_tracks t WHERE t.activity_id = $1`, f.activityID,
-	).Scan(&wkt, &lines); err != nil {
+	var wkt string
+	if err := f.pool.QueryRow(ctx, `SELECT ST_AsText(track_public) FROM activity_tracks WHERE activity_id = $1`, f.activityID).Scan(&wkt); err != nil {
 		t.Fatalf("read state: %v", err)
 	}
-	if wkt != "MULTILINESTRING EMPTY" || lines != 0 {
-		t.Fatalf("fully masked: track_public=%s lines=%d; want MULTILINESTRING EMPTY, 0", wkt, lines)
+	if wkt != "MULTILINESTRING EMPTY" {
+		t.Fatalf("fully masked: track_public=%s, want MULTILINESTRING EMPTY", wkt)
 	}
+	f.assertFullHeatmap(t)
 }
 
 // An out-and-back ride on the same road keeps both passages: the masked track
@@ -656,6 +627,9 @@ func TestTrackPublic_ZoneChangeWaitingForWriteMasksNewTrack(t *testing.T) {
 			if err := <-done; err != nil {
 				t.Fatal(err)
 			}
+			if err := f.db.RebuildActivityHeatmapAtomic(ctx, f.userID, f.activityID); err != nil {
+				t.Fatal(err)
+			}
 			f.assertSplitAroundZone(t)
 		})
 	}
@@ -704,13 +678,13 @@ func TestTrackPublic_FirstTrackAndZone(t *testing.T) {
 			if err := <-done; err != nil {
 				t.Fatal(err)
 			}
-			if first == "zone" {
-				// Verify the write itself, before the queued job could repair it.
-				err = f.db.RebuildActivityHeatmapAtomic(ctx, f.userID, f.activityID)
-			} else {
-				err = f.db.RecomputeAllTrackPublic(ctx, f.userID)
+			if first == "track" {
+				// With the zone first, the write itself masks the track.
+				if err := f.db.RecomputeAllTrackPublic(ctx, f.userID); err != nil {
+					t.Fatal(err)
+				}
 			}
-			if err != nil {
+			if err := f.db.RebuildActivityHeatmapAtomic(ctx, f.userID, f.activityID); err != nil {
 				t.Fatal(err)
 			}
 			f.assertSplitAroundZone(t)
@@ -718,37 +692,74 @@ func TestTrackPublic_FirstTrackAndZone(t *testing.T) {
 	}
 }
 
-// A backfill selected the unmasked track, then waited while the refresh
-// committed the mask. Stop the refresh before it could repair a stale backfill.
-func TestTrackPublic_BackfillDuringRefresh(t *testing.T) {
+// Creating, moving, switching off and deleting a zone renew what others see.
+// The rows of the owner's map stay the same ones, also those of a second
+// recording that is not drawn again.
+func TestTrackPublic_ZoneChangesKeepHeatmapRows(t *testing.T) {
 	f := privacyTrackTestFixture(t, ptStraightTrackWKT())
 	ctx := t.Context()
-	tx, err := f.pool.Begin(ctx)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := f.pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	second := uuid.NewString()
+	exec(`INSERT INTO activities (id, user_id, sport_type, started_at, has_gps) VALUES ($1, $2, 'cycling', '2026-05-01T08:00:10Z', true)`, second, f.userID)
+	exec(`INSERT INTO activity_tracks (activity_id, track_full) SELECT $1, track_full FROM activity_tracks WHERE activity_id = $2`, second, f.activityID)
+	for _, id := range []string{f.activityID, second} {
+		if err := f.db.RebuildActivityHeatmapAtomic(ctx, f.userID, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.db.CreateRecordingGroup(ctx, f.userID, []string{f.activityID, second}, f.activityID, ""); err != nil {
+		t.Fatal(err)
+	}
+	state := func() (rows, public string) {
+		t.Helper()
+		if err := f.pool.QueryRow(ctx, `
+			SELECT (SELECT string_agg(h::text, '|' ORDER BY h.id) FROM heatmap_lines h WHERE h.user_id = $1),
+			       (SELECT string_agg(COALESCE(ST_AsText(t.track_public), 'none'), '|' ORDER BY t.activity_id)
+			        FROM activity_tracks t JOIN activities a ON a.id = t.activity_id WHERE a.user_id = $1)`, f.userID).Scan(&rows, &public); err != nil {
+			t.Fatal(err)
+		}
+		return rows, public
+	}
+	rows, public := state()
+	if strings.Count(rows, "|") != 1 {
+		t.Fatalf("want one row for each recording: %s", rows)
+	}
+	zone, _, err := f.db.CreatePrivacyZone(ctx, f.userID, "Zone", ptTrackLat, ptZoneLon, ptZoneRadiusM, model.DefaultPrivacyZoneColor, "circle", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('skadia_heatmap_activity'), hashtext($1::text))`, f.activityID); err != nil {
-		t.Fatal(err)
+	update := func(change model.PrivacyZoneUpdate) func() error {
+		return func() error { _, _, err := f.db.UpdatePrivacyZone(ctx, zone.ID, f.userID, &change); return err }
 	}
-	pid := int32(tx.Conn().PgConn().PID())
-	done := make(chan error, 2)
-	go func() { _, err := f.db.BackfillHeatmapAll(ctx, f.userID); done <- err }()
-	f.waitUntilBlocked(t, `$1 = ANY(pg_blocking_pids(pid))`, pid)
-	f.addCircleZone(t, ptZoneLon, ptZoneRadiusM)
-	work, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go func() { done <- f.db.RecomputeAllTrackPublic(work, f.userID) }()
-	f.waitUntilBlocked(t, `$1 = ANY(pg_blocking_pids(pid)) AND EXISTS (SELECT FROM pg_stat_activity other WHERE other.pid <> pg_stat_activity.pid AND $1 = ANY(pg_blocking_pids(other.pid)))`, pid)
-	cancel()
-	if err := <-done; err == nil {
-		t.Fatal("refresh did not stop at the heatmap lock")
+	for _, step := range []struct {
+		name   string
+		change func() error
+	}{
+		{"create", func() error { return nil }},
+		{"move", update(model.PrivacyZoneUpdate{Lat: new(ptTrackLat), Lng: new(ptTrackLonFrom)})},
+		{"cover everything", update(model.PrivacyZoneUpdate{RadiusM: new(5000)})},
+		{"switch off", update(model.PrivacyZoneUpdate{IsActive: new(false)})},
+		{"switch on", update(model.PrivacyZoneUpdate{IsActive: new(true)})},
+		{"delete", func() error { return f.db.DeletePrivacyZone(ctx, zone.ID, f.userID) }},
+	} {
+		if err := step.change(); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		if err := f.db.RecomputeAllTrackPublic(ctx, f.userID); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		nowRows, nowPublic := state()
+		if nowRows != rows {
+			t.Errorf("%s: the owner's rows changed", step.name)
+		}
+		if nowPublic == public {
+			t.Errorf("%s: the masked tracks did not change", step.name)
+		}
+		public = nowPublic
 	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	f.assertSplitAroundZone(t)
 }
