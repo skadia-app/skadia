@@ -63,7 +63,7 @@ type testRoutingSetup struct {
 // For coverage-enabled tests use newTestRoutingHandlerWithCoverage.
 func newTestRoutingHandler(t *testing.T) *testRoutingSetup {
 	t.Helper()
-	return newTestRoutingHandlerOpts(t, false, false, false)
+	return newTestRoutingHandlerOpts(t, false, false, false, false)
 }
 
 // newTestRoutingHandlerWithCoverage is like newTestRoutingHandler but sets
@@ -77,7 +77,7 @@ func newTestRoutingHandler(t *testing.T) *testRoutingSetup {
 // to set the coverageAvailable flag.
 func newTestRoutingHandlerWithCoverage(t *testing.T) *testRoutingSetup {
 	t.Helper()
-	return newTestRoutingHandlerOpts(t, true, false, false)
+	return newTestRoutingHandlerOpts(t, true, false, false, false)
 }
 
 // newTestRoutingHandlerWithOutdoor is like newTestRoutingHandler but injects
@@ -86,18 +86,26 @@ func newTestRoutingHandlerWithCoverage(t *testing.T) *testRoutingSetup {
 // exercised in integration tests.
 func newTestRoutingHandlerWithOutdoor(t *testing.T) *testRoutingSetup {
 	t.Helper()
-	return newTestRoutingHandlerOpts(t, false, true, false)
+	return newTestRoutingHandlerOpts(t, false, true, false, false)
 }
 
 // newTestRoutingHandlerWithSlopes is like newTestRoutingHandler but lets the
 // ways climb and descend evenly by up to 100 m between their nodes.
 func newTestRoutingHandlerWithSlopes(t *testing.T) *testRoutingSetup {
 	t.Helper()
-	return newTestRoutingHandlerOpts(t, false, false, true)
+	return newTestRoutingHandlerOpts(t, false, false, true, false)
+}
+
+// newTestRoutingHandlerWithOwnWays is like newTestRoutingHandler but gives each
+// way between two nodes its own OSM number, the same in both directions.
+// Otherwise all are parts of one way and any two routes overlap completely.
+func newTestRoutingHandlerWithOwnWays(t *testing.T) *testRoutingSetup {
+	t.Helper()
+	return newTestRoutingHandlerOpts(t, false, false, false, true)
 }
 
 // newTestRoutingHandlerOpts is the shared implementation.
-func newTestRoutingHandlerOpts(t *testing.T, withCoverage, withOutdoorTags, withSlopes bool) *testRoutingSetup {
+func newTestRoutingHandlerOpts(t *testing.T, withCoverage, withOutdoorTags, withSlopes, withOwnWays bool) *testRoutingSetup {
 	t.Helper()
 
 	tileDir := t.TempDir()
@@ -234,6 +242,8 @@ func newTestRoutingHandlerOpts(t *testing.T, withCoverage, withOutdoorTags, with
 	edgeTags1 := make([]uint64, edgeCount)
 	edgeTags2 := make([]uint64, edgeCount)
 	edgeOSMIdx := make([]uint32, edgeCount)
+	osmIDPool := []int64{99900} // fake
+	wayIdx := map[[2]int]uint32{}
 	edgeGeomOff := make([]uint32, edgeCount+1) // all-zero = no intermediate geom
 	edgeElevOff := make([]uint32, edgeCount+1)
 
@@ -244,6 +254,14 @@ func newTestRoutingHandlerOpts(t *testing.T, withCoverage, withOutdoorTags, with
 		cursor[e.from]++
 		targets[pos] = uint32(e.to)
 		edgeDist[pos] = uint32(e.distCm)
+		if withOwnWays {
+			way := [2]int{min(e.from, e.to), max(e.from, e.to)}
+			if _, known := wayIdx[way]; !known {
+				wayIdx[way] = uint32(len(osmIDPool))
+				osmIDPool = append(osmIDPool, int64(99900+len(osmIDPool)))
+			}
+			edgeOSMIdx[pos] = wayIdx[way]
+		}
 		edgeTags1[pos] = 16 // highway=path enum
 		// Encode ForestPct into EdgeTags2 bits 0-6.
 		edgeTags2[pos] = uint64(e.forestPct) & 0x7F
@@ -310,12 +328,6 @@ func newTestRoutingHandlerOpts(t *testing.T, withCoverage, withOutdoorTags, with
 				edgeTags2[pos] = (uint64(e.forestPct) & 0x7F) | (uint64(2) << 33)
 			}
 		}
-	}
-
-	// One OSM-ID entry per node (fake, unique to avoid ID collisions).
-	osmIDPool := make([]int64, nNodes)
-	for i := range osmIDPool {
-		osmIDPool[i] = int64(99900 + i)
 	}
 
 	g := &graph.Graph{

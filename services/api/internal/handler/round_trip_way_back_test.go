@@ -63,3 +63,41 @@ func TestSuggestRoundTripVariant_ThereAndBackIsNoLoop(t *testing.T) {
 		}
 	}
 }
+
+// The rating describes the way back that is taken: where the natural one is the
+// way out, another one may be used instead.
+func TestSuggestRoundTripVariant_RatesTheWayBackThatIsTaken(t *testing.T) {
+	router := newTestRoutingHandlerWithOwnWays(t).Router
+	cfg, err := routing.BuildCostConfig(routing.ProfileConfig{Profile: "hiking"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := routing.LatLon{Lat: 48.975, Lon: 12.10}
+	nodes, rs, _, err := router.FindReachableWithCoords(t.Context(), start.Lat, start.Lon, cfg, 1e6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loops := 0
+	for i := range nodes {
+		loop, err := suggestRoundTripVariant(t.Context(), router, rs, start.Lat, start.Lon, &nodes[i], 0, cfg,
+			DefaultRoundTripOptions(), routing.ProfileBaselineAvgFlat("hiking"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, out, err := routing.ReconstructAndBuildRoute(rs, nodes[i].StateSlabIDs[0], router.Reader())
+		if err != nil {
+			t.Fatal(err)
+		}
+		taken := routing.ComputeWayIDOverlap(routing.ExtractWayIDsFromEdges(out, router.Reader()),
+			routing.ExtractWayIDsFromHandles(loop.Leg2.EdgeHandles, router.Reader()))
+		if loop.OverlapPct != taken {
+			t.Errorf("turn %d: overlap %.2f, the way back that is taken shares %.2f", i, loop.OverlapPct, taken)
+		}
+		if loop.LoopQuality == LoopQualityLoop {
+			loops++
+		}
+	}
+	if loops == 0 {
+		t.Error("no turn has a loop")
+	}
+}

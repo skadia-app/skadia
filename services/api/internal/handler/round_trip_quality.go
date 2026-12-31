@@ -41,6 +41,8 @@ type RoundTripResult struct {
 	Leg1        *routing.RouteResult
 	Leg2        *routing.RouteResult
 	LoopQuality LoopQuality
+	// OverlapPct is the share (0 to 1) of the ways of the leg with fewer ways
+	// that the other leg uses too.
 	OverlapPct  float64
 	AvgFlatLeg1 float32
 	AvgFlatLeg2 float32
@@ -153,9 +155,10 @@ func suggestRoundTripVariant(
 			}
 		} else if passesQualityGate(leg1, leg2Penalized, baselineAvgFlat, opts) {
 			leg2Final = leg2Penalized
-			newOverlap := routing.ComputeWayIDOverlap(leg1WayIDs,
+			// The result describes the way back that is taken.
+			overlap = routing.ComputeWayIDOverlap(leg1WayIDs,
 				routing.ExtractWayIDsFromHandles(leg2Penalized.EdgeHandles, router.Reader()))
-			if newOverlap < opts.OverlapCheckThreshold {
+			if overlap < opts.OverlapCheckThreshold {
 				quality = LoopQualityLoop
 			} else {
 				quality = LoopQualityPartialLoop
