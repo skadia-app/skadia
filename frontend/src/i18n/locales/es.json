@@ -7581,6 +7581,7 @@
         "automatic": "Incorporado automáticamente. Se comparan tus totales anteriores con los del historial del taller.",
         "explanations": {
           "rotation_double_count_removed": "Rotación: uso contado dos veces eliminado ({{delta}}, {{entries}})",
+          "multisport_double_count_removed": "Multisport: uso contado dos veces eliminado ({{delta}}, {{entries}})",
           "recorded_usage_added": "Actividades registradas incorporadas ({{delta}}, {{entries}})",
           "invalid_total_removed": "Totales no válidos sustituidos por las actividades registradas ({{delta}}, {{entries}})",
           "time_recounted": "Horas de funcionamiento recalculadas sin pausas ({{delta}}, {{entries}})"

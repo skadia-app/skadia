@@ -7581,6 +7581,7 @@
         "automatic": "Transferred automatically. Your earlier totals are compared with those of the workshop history.",
         "explanations": {
           "rotation_double_count_removed": "Rotation: double-counted usage removed ({{delta}}, {{entries}})",
+          "multisport_double_count_removed": "Multisport: double-counted usage removed ({{delta}}, {{entries}})",
           "recorded_usage_added": "Recorded activities added ({{delta}}, {{entries}})",
           "invalid_total_removed": "Invalid totals replaced by recorded activities ({{delta}}, {{entries}})",
           "time_recounted": "Operating hours recalculated without pauses ({{delta}}, {{entries}})"

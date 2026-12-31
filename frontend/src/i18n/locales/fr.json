@@ -7581,6 +7581,7 @@
         "automatic": "Repris automatiquement. Tes totaux précédents sont comparés à ceux de l’historique de l’atelier.",
         "explanations": {
           "rotation_double_count_removed": "Rotation : utilisation comptée deux fois retirée ({{delta}}, {{entries}})",
+          "multisport_double_count_removed": "Multisport : utilisation comptée deux fois retirée ({{delta}}, {{entries}})",
           "recorded_usage_added": "Activités enregistrées reprises ({{delta}}, {{entries}})",
           "invalid_total_removed": "Totaux invalides remplacés par les activités enregistrées ({{delta}}, {{entries}})",
           "time_recounted": "Heures d’utilisation recalculées sans les pauses ({{delta}}, {{entries}})"

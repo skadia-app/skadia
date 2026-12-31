@@ -11,6 +11,9 @@ const (
 	// LegacyRotationDoubleCount: a rotation member's stored total also
 	// counted the rides of the other members; the dated windows replace it.
 	LegacyRotationDoubleCount = "rotation_double_count_removed"
+	// LegacyMultisportDoubleCount: the stored total counted a multisport
+	// activity in addition to its legs with the same entry.
+	LegacyMultisportDoubleCount = "multisport_double_count_removed"
 	// LegacyRecordedUsage: an entry without a stored total receives the
 	// rides recorded with it.
 	LegacyRecordedUsage = "recorded_usage_added"
@@ -56,6 +59,8 @@ func (r LegacyReport) Explanations() []LegacyExplanation {
 			code, delta = LegacyRecordedUsage, *reading.Result
 		case reading.Source == "rotation":
 			code, delta = LegacyRotationDoubleCount, *reading.Result-*reading.Stored
+		case reading.Source == "multisport":
+			code, delta = LegacyMultisportDoubleCount, *reading.Result-*reading.Stored
 		case reading.Source == "time":
 			code, delta = LegacyTimeRecounted, *reading.Result-*reading.Stored
 		}

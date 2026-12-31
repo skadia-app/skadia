@@ -24,13 +24,8 @@ func loadWorkshopLegacy(ctx context.Context, q Querier, userID, zone string, at 
 		func() error { return legacyRows(ctx, q, userID, legacyRotationsSQL, &e.Rotations) },
 		func() error { return legacyRows(ctx, q, userID, legacyMembersSQL, &e.Members) },
 		func() error { return legacyRows(ctx, q, userID, legacyCostsSQL, &e.Costs, zone) },
-		func() error {
-			rows, err := q.Query(ctx, legacyCurrenciesSQL, userID)
-			if err == nil {
-				e.Currencies, err = pgx.CollectRows(rows, pgx.RowTo[string])
-			}
-			return err
-		},
+		func() error { return legacyStrings(ctx, q, userID, legacyCurrenciesSQL, &e.Currencies) },
+		func() error { return legacyStrings(ctx, q, userID, legacyOpenLegsSQL, &e.OpenLegs) },
 	} {
 		if err := read(); err != nil {
 			return workshop.LegacyReport{}, fmt.Errorf("read takeover evidence: %w", err)
@@ -54,6 +49,15 @@ func legacyRows[T any](ctx context.Context, q Querier, userID, sql string, dst *
 		return err
 	}
 	*dst, err = pgx.CollectRows(rows, pgx.RowToStructByPos[T])
+	return err
+}
+
+func legacyStrings(ctx context.Context, q Querier, userID, sql string, dst *[]string) error {
+	rows, err := q.Query(ctx, sql, userID)
+	if err != nil {
+		return err
+	}
+	*dst, err = pgx.CollectRows(rows, pgx.RowTo[string])
 	return err
 }
 
@@ -149,6 +153,16 @@ const legacyCurrenciesSQL = `
   UNION ALL
   SELECT upper(btrim(document_currency)) FROM gear_documents WHERE user_id=$1 AND document_amount IS NOT NULL
  ) x WHERE c<>'' ORDER BY c`
+
+// legacyOpenLegsSQL finds the evidence for workshop.LegacyEvidence.OpenLegs.
+const legacyOpenLegsSQL = `
+ SELECT DISTINCT open.parent_id::text
+ FROM activity_gear_assignments aga
+ JOIN activities leg ON leg.id=aga.activity_id AND leg.user_id=$1
+ JOIN activities open ON open.parent_id=leg.parent_id AND open.user_id=$1 AND open.sport_type=leg.sport_type
+ WHERE aga.user_id=$1
+   AND NOT EXISTS (SELECT FROM activity_gear_assignments o WHERE o.activity_id=open.id AND o.user_id=$1)
+ ORDER BY 1`
 
 // Count independently of projection joins so a dropped source row, omitted
 // assignment or changed monetary total aborts activation. The columns are

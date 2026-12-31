@@ -627,7 +627,12 @@ export interface WorkshopTakeoverState {
 export interface WorkshopTakeoverExplanation {
   scope: 'gear' | 'part'
   metric: WorkshopMetric
-  code: 'rotation_double_count_removed' | 'recorded_usage_added' | 'invalid_total_removed' | 'time_recounted'
+  code:
+    | 'rotation_double_count_removed'
+    | 'multisport_double_count_removed'
+    | 'recorded_usage_added'
+    | 'invalid_total_removed'
+    | 'time_recounted'
   delta: number
   /** Number of gear or parts behind the delta. */
   count: number

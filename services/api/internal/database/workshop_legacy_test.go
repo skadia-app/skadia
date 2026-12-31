@@ -101,3 +101,37 @@ func TestLoadWorkshopLegacy(t *testing.T) {
 		t.Fatal("accepted mismatched amount")
 	}
 }
+
+// Only a leg of the same sport as one with gear makes its race ambiguous. The
+// swim of a triathlon needs no bike.
+func TestLegacyOpenLegs(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := t.Context()
+	userID := insertTestUser(t, db)
+	gearID := insertGearForUsageTest(t, db, userID, "Race Bike")
+	race := func(sports ...string) string {
+		t.Helper()
+		whole := insertActivityForUsageTest(t, db, userID, gearID, 60000, 9000, 9600, 400, 400)
+		for i, sport := range sports {
+			leg := insertActivityForUsageTest(t, db, userID, gearID, 20000, 3000, 3200, 100, 100)
+			if _, err := db.Pool.Exec(ctx, `UPDATE activities SET parent_id=$2, sport_type=$3 WHERE id=$1`, leg, whole, sport); err != nil {
+				t.Fatal(err)
+			}
+			if i > 0 {
+				if _, err := db.Pool.Exec(ctx, `DELETE FROM activity_gear_assignments WHERE activity_id=$1`, leg); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		return whole
+	}
+	race("cycling", "swimming", "running")
+	stages := race("cycling", "cycling")
+	var open []string
+	if err := legacyStrings(ctx, db.Pool, userID, legacyOpenLegsSQL, &open); err != nil {
+		t.Fatal(err)
+	}
+	if len(open) != 1 || open[0] != stages {
+		t.Errorf("open multisport activities %v, want only %s", open, stages)
+	}
+}
