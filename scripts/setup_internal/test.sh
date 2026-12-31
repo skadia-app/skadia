@@ -4663,6 +4663,28 @@ test_segment_download_rejects_an_unknown_region() {
 
 DATABASE_LOGIN_KEYS='^(API|MAPWORK|ML)_DATABASE_URL=|^SKADIA_ACCOUNT_MODE='
 
+test_new_installation_gets_own_database_logins() {
+    local tmp login
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    run_setup "$tmp"
+    for login in API:api MAPWORK:mapwork ML:ml; do
+        assert_env_matches "$tmp/.env" "${login%:*}_DATABASE_URL" "^postgres://skadia_${login#*:}_skadia:[0-9a-f]{32}@postgres:5432/skadia[?]sslmode=disable\$"
+    done
+    [ "$(grep -E '_DATABASE_URL=postgres://skadia_(api|mapwork|ml)_' "$tmp/.env" | cut -d: -f3 | sort -u | wc -l)" = 3 ] || fail "logins share a password"
+    assert_env "$tmp/.env" "SKADIA_ACCOUNT_MODE" "strict"
+    assert_not_contains "@postgres:5432" "$tmp/out"
+
+    grep -E "$DATABASE_LOGIN_KEYS" "$tmp/.env" > "$tmp/before"
+    run_setup "$tmp"
+    grep -E "$DATABASE_LOGIN_KEYS" "$tmp/.env" | diff "$tmp/before" - || fail "a further setup changed the database logins"
+
+    # An update never changes an installation that has a database already.
+    printf 'POSTGRES_PASSWORD=synthetic\n' > "$tmp/.env"
+    run_setup "$tmp"
+    ! grep -qE "$DATABASE_LOGIN_KEYS" "$tmp/.env" || fail "setup changed the database logins of an existing installation"
+}
+
 test_database_logins_change_and_return() {
     local tmp
     tmp="$(new_fixture)"
