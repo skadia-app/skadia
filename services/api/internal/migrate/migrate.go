@@ -36,6 +36,7 @@ type schemaVersionQuerier interface {
 // connection that holds the migration lock; a pool satisfies it as well.
 type migrationDB interface {
 	schemaVersionQuerier
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
 	BeginTx(ctx context.Context, txOptions pgx.TxOptions) (pgx.Tx, error)
 }
@@ -218,23 +219,29 @@ var runLockWait = dbutil.SessionLockWait{Poll: time.Second, LogEvery: 30 * time.
 // or one could mark a migration dirty that the other has already finished.
 // A process of an earlier version does not take the lock.
 func Run(ctx context.Context, pool *pgxpool.Pool) error {
-	return run(ctx, pool, runLockWait)
+	return run(ctx, pool, runLockWait, false)
+}
+
+// RunWithServerLogins is Run for an installation whose servers use logins of
+// their own. It also creates these logins and hands them the map tables.
+func RunWithServerLogins(ctx context.Context, pool *pgxpool.Pool) error {
+	return run(ctx, pool, runLockWait, true)
 }
 
 // run holds the migration lock while it reads the version and applies the
 // migrations, all on the connection that holds the lock: if that session is
 // lost, the lock is free for the next process and this one cannot write any
 // more.
-func run(ctx context.Context, pool *pgxpool.Pool, wait dbutil.SessionLockWait) error {
+func run(ctx context.Context, pool *pgxpool.Pool, wait dbutil.SessionLockWait, serverLogins bool) error {
 	lock, err := dbutil.WaitSessionLock(ctx, pool, dbutil.SchemaMigrationsLockKey, "schema migrations", wait)
 	if err != nil {
 		return err
 	}
 	defer lock.Unlock()
-	return applyPendingMigrations(ctx, lock.Conn())
+	return applyPendingMigrations(ctx, lock.Conn(), serverLogins)
 }
 
-func applyPendingMigrations(ctx context.Context, db migrationDB) error {
+func applyPendingMigrations(ctx context.Context, db migrationDB, serverLogins bool) error {
 	current, err := currentVersion(ctx, db)
 	if err != nil {
 		return err
@@ -267,7 +274,7 @@ func applyPendingMigrations(ctx context.Context, db migrationDB) error {
 		if len(all) == 0 || current > all[len(all)-1].version {
 			return nil
 		}
-		return registerTables(ctx, db)
+		return finishInstallation(ctx, db, serverLogins)
 	}
 
 	slog.Info("pending migrations", "current", current, "pending", len(pending))
@@ -279,6 +286,17 @@ func applyPendingMigrations(ctx context.Context, db migrationDB) error {
 	}
 
 	slog.Info("all migrations applied", "version", pending[len(pending)-1].version)
+	return finishInstallation(ctx, db, serverLogins)
+}
+
+// finishInstallation hands the map tables over before it applies the rules:
+// a new owner changes the recorded state of a table.
+func finishInstallation(ctx context.Context, db migrationDB, serverLogins bool) error {
+	if serverLogins {
+		if err := installServerLogins(ctx, db); err != nil {
+			return err
+		}
+	}
 	return registerTables(ctx, db)
 }
 
@@ -394,7 +412,7 @@ func runMigration(ctx context.Context, db migrationDB, m embeddedMigration, stat
 		topic == "time_series_read_grants.up.sql" || topic == "osm_route_ownership.up.sql" ||
 		topic == "segment_eligibility_on_read.up.sql" {
 		var applied bool
-		if err := retryAfterDeadlock(ctx, deadlockRetryDelay, func() (err error) {
+		if err := retryAfterDeadlock(ctx, deadlockAttempts, deadlockRetryDelay, func() (err error) {
 			if applied, err = applyMigrationAtomically(ctx, db, m.version, statement); err != nil {
 				return fmt.Errorf("apply migration %d (%s): %w", m.version, m.name, err)
 			}
@@ -438,7 +456,7 @@ func runMigration(ctx context.Context, db migrationDB, m embeddedMigration, stat
 
 // executeMigration runs statement in one transaction.
 func executeMigration(ctx context.Context, db migrationDB, m embeddedMigration, statement string) error {
-	return retryAfterDeadlock(ctx, deadlockRetryDelay, func() error {
+	return retryAfterDeadlock(ctx, deadlockAttempts, deadlockRetryDelay, func() error {
 		tx, err := db.BeginTx(ctx, pgx.TxOptions{})
 		if err != nil {
 			return fmt.Errorf("begin tx for migration %d: %w", m.version, err)
@@ -457,7 +475,7 @@ func executeMigration(ctx context.Context, db migrationDB, m embeddedMigration, 
 const (
 	// deadlockAttempts is how often one migration transaction runs at most.
 	deadlockAttempts = 5
-	// deadlockRetryDelay grows with every attempt.
+	// deadlockRetryDelay grows with every one of these attempts.
 	deadlockRetryDelay = 200 * time.Millisecond
 
 	// SQLSTATE of a transaction the server aborted to resolve a deadlock.
@@ -499,10 +517,10 @@ func lockWaitAdvice(err error) error {
 // next attempt starts with a fresh wait. An automatic vacuum of the table
 // does not give way within that time: then every attempt fails, and the
 // upgrade can be started again.
-func retryAfterDeadlock(ctx context.Context, delay time.Duration, apply func() error) error {
+func retryAfterDeadlock(ctx context.Context, attempts int, delay time.Duration, apply func() error) error {
 	for attempt := 1; ; attempt++ {
 		err := apply()
-		if err == nil || attempt == deadlockAttempts {
+		if err == nil || attempt == attempts {
 			return err
 		}
 		pgErr, ok := errors.AsType[*pgconn.PgError](err)
@@ -517,7 +535,7 @@ func retryAfterDeadlock(ctx context.Context, delay time.Duration, apply func() e
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("%w (not run again: %w)", err, ctx.Err())
-		case <-time.After(time.Duration(attempt) * delay):
+		case <-time.After(time.Duration(min(attempt, deadlockAttempts)) * delay):
 		}
 	}
 }

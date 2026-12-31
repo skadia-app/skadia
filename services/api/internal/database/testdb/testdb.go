@@ -396,7 +396,7 @@ type executor interface {
 // UndoAccountRules removes the dependent routines and directory policies
 // before replaying grants from migrations predating account roles.
 func UndoAccountRules(ctx context.Context, q executor, dir string) error {
-	return undoTopics(ctx, q, dir, []string{"account_start_check", "rule_state_by_name", "free_query_function_rights", "assistant_write_limits", "handoff_and_revision_triggers", "segment_eligibility_on_read", "governance_projection", "finish_account_deletion", "account_directory", "account_management", "account_rules"})
+	return undoTopics(ctx, q, dir, []string{"server_logins", "account_start_check", "rule_state_by_name", "free_query_function_rights", "assistant_write_limits", "handoff_and_revision_triggers", "segment_eligibility_on_read", "governance_projection", "finish_account_deletion", "account_directory", "account_management", "account_rules"})
 }
 
 func undoTopics(ctx context.Context, q executor, dir string, topics []string) error {

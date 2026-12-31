@@ -58,7 +58,7 @@ func TestEmptyDSNDropsTheRolesOfItsDatabase(t *testing.T) {
 		}
 		defer conn.Close(context.Background())
 		// Stand-ins for the roles of the migrations: one per kind of name, the
-		// second one with a privilege inside the database.
+		// second one with privileges inside the database and on the server.
 		roles = []string{"skadia_request_" + name, "skadia_synthetic_owner_" + name}
 		for _, role := range roles {
 			ident := pgx.Identifier{role}.Sanitize()
@@ -70,6 +70,9 @@ func TestEmptyDSNDropsTheRolesOfItsDatabase(t *testing.T) {
 			}
 		}
 		if _, err := conn.Exec(t.Context(), "GRANT USAGE ON SCHEMA public TO "+pgx.Identifier{roles[1]}.Sanitize()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Exec(t.Context(), "GRANT SET ON PARAMETER zero_damaged_pages TO "+pgx.Identifier{roles[1]}.Sanitize()); err != nil {
 			t.Fatal(err)
 		}
 		// The role of a database whose name only starts the same.

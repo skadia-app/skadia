@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -100,7 +101,7 @@ func NewForWorker(ctx context.Context, databaseURL, workerID string) (*DB, error
 }
 
 func newDB(ctx context.Context, databaseURL, workerID string, mode dbaccount.Mode) (*DB, error) {
-	return openServerPool(ctx, databaseURL, workerID, dbaccount.NewSwitch(mode), false)
+	return openServerPool(ctx, databaseURL, databaseURL, workerID, dbaccount.NewSwitch(mode), false)
 }
 
 // NewSetup opens the initial server connection before the schema exists.
@@ -111,10 +112,15 @@ func NewSetup(ctx context.Context, databaseURL, workerID string, mode dbaccount.
 	if strings.TrimSpace(workerID) == "" || len(workerID) > maxWorkerIDLen {
 		return nil, fmt.Errorf("invalid worker id")
 	}
-	return openServerPool(dbaccount.Setup(ctx), databaseURL, workerID, dbaccount.NewSwitch(mode), true)
+	return openServerPool(dbaccount.Setup(ctx), databaseURL, databaseURL, workerID, dbaccount.NewSwitch(mode), true)
 }
 
-func openServerPool(ctx context.Context, databaseURL, workerID string, accounts *dbaccount.Switch, setup bool) (*DB, error) {
+// openServerPool opens the pool for databaseURL and, when work is bound to
+// identities, the map pool with the login of mapsURL.
+func openServerPool(ctx context.Context, databaseURL, mapsURL, workerID string, accounts *dbaccount.Switch, setup bool) (*DB, error) {
+	if databaseURL == "" {
+		return nil, errors.New("the address of the database is missing (DATABASE_URL)")
+	}
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse database config: %w", err)
@@ -124,8 +130,16 @@ func openServerPool(ctx context.Context, databaseURL, workerID string, accounts 
 	if config.MaxConns < 40 {
 		config.MaxConns = 40
 	}
-	if workerID != "" {
+	stampWorker := func(config *pgxpool.Config) {
+		if workerID == "" {
+			return
+		}
 		config.ConnConfig.RuntimeParams["application_name"] = WorkerApplicationName(workerID)
+		if accounts.Enabled() {
+			// A login without rights may not call set_config.
+			config.ConnConfig.RuntimeParams["skadia.worker_id"] = workerID
+			return
+		}
 		config.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
 			if _, err := conn.Exec(ctx, `SELECT set_config('skadia.worker_id', $1, false)`, workerID); err != nil {
 				return fmt.Errorf("set worker id: %w", err)
@@ -133,6 +147,7 @@ func openServerPool(ctx context.Context, databaseURL, workerID string, accounts 
 			return nil
 		}
 	}
+	stampWorker(config)
 	total := config.MaxConns
 	install := accounts.Install
 	var maps *pgxpool.Config
@@ -140,7 +155,12 @@ func openServerPool(ctx context.Context, databaseURL, workerID string, accounts 
 		install = accounts.InstallSetup
 		config.MaxConns, config.MinConns, config.MinIdleConns = 1, 0, 0
 	} else if accounts.Enabled() {
-		maps = config.Copy()
+		if maps = config.Copy(); mapsURL != databaseURL {
+			if maps, err = pgxpool.ParseConfig(mapsURL); err != nil {
+				return nil, fmt.Errorf("parse map database config: %w", err)
+			}
+			stampWorker(maps)
+		}
 		maps.MaxConns, maps.MinConns, maps.MinIdleConns = 8, 0, 0
 		config.MaxConns -= maps.MaxConns
 		config.MinConns = min(config.MinConns, config.MaxConns)
@@ -172,18 +192,25 @@ func openServerPool(ctx context.Context, databaseURL, workerID string, accounts 
 			pool.Close()
 			return nil, err
 		}
+		if mapsURL != databaseURL {
+			if err := db.mapPool.Ping(dbaccount.System(ctx, dbaccount.Maps)); err != nil {
+				db.Close()
+				return nil, fmt.Errorf("ping database with the login for map data: %w", err)
+			}
+		}
 	}
 	return db, nil
 }
 
 // StartRuntime closes the setup pool before opening the two runtime pools.
-// The settings cache retains its DB reference across this transition.
-func (db *DB) StartRuntime(ctx context.Context, databaseURL string) error {
+// The map pool uses the login of mapsURL, which can be the same. The settings
+// cache retains its DB reference across this transition.
+func (db *DB) StartRuntime(ctx context.Context, databaseURL, mapsURL string) error {
 	if !db.Accounts.Enabled() {
 		return nil
 	}
 	db.Pool.Close()
-	next, err := openServerPool(dbaccount.System(ctx, dbaccount.Jobs), databaseURL, db.workerID, db.Accounts, false)
+	next, err := openServerPool(dbaccount.System(ctx, dbaccount.Jobs), databaseURL, mapsURL, db.workerID, db.Accounts, false)
 	if err != nil {
 		return err
 	}

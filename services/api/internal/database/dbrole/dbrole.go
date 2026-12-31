@@ -14,6 +14,8 @@ const (
 	Tiles    = "skadia_tiles"
 	SQLAgent = "skadia_sql_agent"
 	Request  = "skadia_request"
+	API      = "skadia_api"
+	MapWork  = "skadia_mapwork"
 )
 
 var simpleDatabase = regexp.MustCompile(`^[a-z0-9][a-z0-9_]{0,45}$`)

@@ -133,6 +133,10 @@ func dropDatabase(ctx context.Context, admin *pgxpool.Pool, name string) error {
 		return fmt.Errorf("list database roles: %w", err)
 	}
 	for _, role := range roles {
+		// A role can hold rights on the server itself, such as setting a parameter.
+		if _, err := admin.Exec(ctx, "DROP OWNED BY "+pgx.Identifier{role}.Sanitize()); err != nil {
+			return fmt.Errorf("revoke rights of database role: %w", err)
+		}
 		if _, err := admin.Exec(ctx, "DROP ROLE "+pgx.Identifier{role}.Sanitize()); err != nil {
 			return fmt.Errorf("drop database role: %w", err)
 		}

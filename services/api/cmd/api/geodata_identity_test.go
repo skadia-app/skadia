@@ -197,7 +197,7 @@ func openServerPools(t *testing.T, owner *pgxpool.Pool, mode dbaccount.Mode) *da
 			t.Errorf("database identity checks: %v", counts)
 		}
 	})
-	if err := db.StartRuntime(t.Context(), dsn); err != nil {
+	if err := db.StartRuntime(t.Context(), dsn, dsn); err != nil {
 		t.Fatal(err)
 	}
 	if separate := db.MapPool() != db.Pool; separate != (mode != dbaccount.Off) {

@@ -52,12 +52,16 @@ func maintenanceMode(ctx context.Context, pool *pgxpool.Pool) bool {
 
 // setUpSchema applies the migrations, which also create the roles and apply
 // the access rules. It logs the failing step.
-func setUpSchema(ctx context.Context, db *database.DB) bool {
+func setUpSchema(ctx context.Context, db *database.DB, serverLogins bool) bool {
 	ctx = dbaccount.Setup(ctx)
 	if maintenanceMode(ctx, db.Pool) {
 		return false
 	}
-	if err := migrate.Run(ctx, db.Pool); err != nil {
+	run := migrate.Run
+	if serverLogins {
+		run = migrate.RunWithServerLogins
+	}
+	if err := run(ctx, db.Pool); err != nil {
 		slog.Error("failed to run migrations", "error", err)
 		return false
 	}
@@ -73,7 +77,22 @@ func openRuntime(ctx context.Context, db *database.DB, cfg *config.Config) bool 
 			"help", "Resolve the problems, or start with SKADIA_ACCOUNT_MODE=off as before.")
 		return false
 	}
-	if err := db.StartRuntime(ctx, cfg.Database.Server); err != nil {
+	return startRuntime(ctx, db, cfg)
+}
+
+// checkServerLogin is the check of openRuntime for a server with a login of
+// its own, which learns nothing about the database in any other way.
+func checkServerLogin(ctx context.Context, db *database.DB, cfg *config.Config) bool {
+	if err := migrate.CheckServerLogin(dbaccount.Setup(ctx), db.Pool, cfg.DevAuth); err != nil {
+		slog.Error("the database is not ready for this server, server cannot start", "error", err,
+			"help", `The setup prepares the database and its logins. Run "api setup" with the settings of this server.`)
+		return false
+	}
+	return true
+}
+
+func startRuntime(ctx context.Context, db *database.DB, cfg *config.Config) bool {
+	if err := db.StartRuntime(ctx, cfg.Database.Server, cfg.Database.Maps); err != nil {
 		slog.Error("failed to open runtime pools", "error", err)
 		return false
 	}
@@ -85,7 +104,13 @@ func openRuntime(ctx context.Context, db *database.DB, cfg *config.Config) bool 
 // does the same steps under the same locks. Like a server, it looks for
 // maintenance again after the migrations: it may have waited for their lock.
 func setUpInstallation(ctx context.Context, db *database.DB, cfg *config.Config) bool {
-	return setUpSchema(ctx, db) && !maintenanceMode(dbaccount.Setup(ctx), db.Pool) && prepareInstallation(ctx, db, cfg)
+	if cfg.Database.OwnLogins() {
+		if err := database.CheckServerLogins(cfg.Database.Setup, cfg.Database.Server, cfg.Database.Maps); err != nil {
+			slog.Error("the logins of the server are not configured correctly", "error", err)
+			return false
+		}
+	}
+	return setUpSchema(ctx, db, cfg.Database.OwnLogins()) && !maintenanceMode(dbaccount.Setup(ctx), db.Pool) && prepareInstallation(ctx, db, cfg)
 }
 
 // prepareDatabase runs after worker registration. It logs the failing step
@@ -121,6 +146,13 @@ func prepareInstallation(ctx context.Context, db *database.DB, cfg *config.Confi
 		slog.Warn("TILES_DATABASE_URL does not name the tile server role with a password; no role password was changed", "role", db.TilesRoleName())
 	}
 
+	if cfg.Database.OwnLogins() {
+		if err := db.EnsureServerLoginPasswords(ctx, cfg.Database.Server, cfg.Database.Maps); err != nil {
+			slog.Error("the server cannot log in with its own logins", "error", err)
+			return false
+		}
+	}
+
 	if !prepareReadonly(ctx, readerCtx, db, cfg) {
 		return false
 	}
@@ -148,6 +180,18 @@ func prepareRuntime(ctx context.Context, db *database.DB) bool {
 		slog.Warn("failed to clean up expired system_flags", "error", err)
 	}
 
+	return true
+}
+
+// openReadonly opens the read-only login for a server that cannot repair it.
+func openReadonly(ctx context.Context, db *database.DB, cfg *config.Config) bool {
+	if cfg.Database.Readonly == "" {
+		return true
+	}
+	if err := db.OpenReadonly(ctx, cfg.Database.Readonly); err != nil {
+		slog.Error("failed to connect to readonly database", "error", err, "help", "Check READONLY_DATABASE_URL. "+db.ReadonlyAccessHelp())
+		return false
+	}
 	return true
 }
 

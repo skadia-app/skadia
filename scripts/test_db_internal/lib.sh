@@ -170,7 +170,8 @@ SQL
 # dropping. Going by the mark also removes a role the database no longer
 # refers to, and stays complete when a migration adds another role. DROP ROLE
 # fails by itself while another database still uses the role. No role is
-# removed when DROP DATABASE fails.
+# removed when DROP DATABASE fails. DROP OWNED takes back rights on the server
+# itself, such as setting a parameter.
 drop_test_database() {
   local db="$1"
   psql_admin --set=db="$db" --set=VERBOSITY="${2:-default}" <<'SQL'
@@ -179,7 +180,7 @@ FROM pg_roles r
 WHERE shobj_description(r.oid, 'pg_authid') = 'Skadia database role for ' || :'db'
   AND NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls) \gset
 DROP DATABASE IF EXISTS :"db";
-SELECT format('DROP ROLE %I', rolname) FROM pg_roles
+SELECT format('DROP OWNED BY %1$I; DROP ROLE %1$I', rolname) FROM pg_roles
 WHERE oid = ANY(:'scoped_roles'::oid[])
   AND NOT EXISTS (SELECT FROM pg_database WHERE datname = :'db') \gexec
 SQL

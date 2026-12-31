@@ -60,9 +60,14 @@ func TestMigration_AccountStartCheck_RoundTrip(t *testing.T) {
 	checkFunctionUpgrade(t, "_account_start_check.up.sql", nil, true)
 }
 
+func TestMigration_ServerLogins_RoundTrip(t *testing.T) {
+	checkFunctionUpgrade(t, "_server_logins.up.sql", map[string]string{"skadia_start_problems(bigint,boolean)": ""}, true)
+}
+
 // checkFunctionUpgrade checks a migration that adds functions of the owner.
 // callers names the purpose that may run each of them, or none. With rules,
-// it may also add objects to the schema of the rules, which no role may use.
+// it may also add objects to the schema of the rules, which no role may use,
+// and close or register functions there.
 // Nothing else gains a right, and the way back restores rights and
 // definitions.
 func checkFunctionUpgrade(t *testing.T, migration string, callers map[string]string, rules bool) {
@@ -109,8 +114,13 @@ func checkFunctionUpgrade(t *testing.T, migration string, callers map[string]str
 		}
 		for key, value := range after {
 			if _, known := expected[key]; rules && !known && strings.Contains(key, " skadia_rules.") &&
-				(strings.HasPrefix(key, "owner ") || strings.HasSuffix(key, " - EXECUTE")) {
+				(strings.HasPrefix(key, "owner ") || strings.HasPrefix(key, "routine ") || strings.HasSuffix(key, " - EXECUTE")) {
 				expected[key] = value
+			}
+		}
+		for key := range expected {
+			if _, kept := after[key]; rules && !kept && strings.Contains(key, " skadia_rules.") && strings.HasSuffix(key, " - EXECUTE") {
+				delete(expected, key)
 			}
 		}
 		requireSame(t, "upgrade", after, expected)

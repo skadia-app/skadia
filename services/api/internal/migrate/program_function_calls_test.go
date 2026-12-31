@@ -23,6 +23,10 @@ import (
 // are open to no role.
 const installation = "installation"
 
+// ownLogin stands for the login of a server that has one of its own. It runs
+// its function before it assumes a role, so no role has the right.
+const ownLogin = "own login"
+
 // purposeCalls lists the database functions that the program calls and an
 // account may not run. Each names the purpose whose role runs it, the Go
 // functions that call it, as "file: function", and why it is not work of
@@ -43,12 +47,16 @@ var purposeCalls = map[string]struct {
 		"finds the account of a document for a notification that names only the document"},
 	"public.skadia_reap_worker_sessions(double precision)": {"jobs", []string{"internal/tasks/reaper.go: Engine.reapWorkerRows"},
 		"ends the database sessions of workers that stopped reporting"},
+	"public.skadia_start_problems(bigint, boolean)": {ownLogin, []string{"internal/migrate/start_check.go: CheckServerLogin"},
+		"tells a server that may read nothing whether the database is ready for it"},
 	"public.skadia_writer_gone(text, inet)": {"jobs", []string{"internal/tasks/reaper.go: Engine.unstampedWriterGoneSQL"},
 		"tells whether the writer of a job of any account has left the database"},
 	"skadia_rules.apply_rules()": {installation, []string{"internal/migrate/migrate.go: registerTablesWithRules"},
 		"applies the access rules to every table"},
 	"skadia_rules.extras()": {installation, []string{"internal/migrate/migrate.go: registerTables"},
 		"records the rights of registered functions after the limit of the free queries"},
+	"skadia_rules.install_logins()": {installation, []string{"internal/migrate/server_logins.go: installServerLogins"},
+		"creates the logins of the server processes"},
 	"skadia_rules.register_tables(jsonb)": {installation, []string{"internal/migrate/migrate.go: registerTablesWithRules"},
 		"records the visibility conditions of shared tables before the rules are applied"},
 	"skadia_rules.start_problems(bigint)": {installation, []string{"internal/migrate/start_check.go: startProblems"},
@@ -306,9 +314,9 @@ func TestProgramFunctionCalls(t *testing.T) {
 			t.Errorf("%s: remove the entry, an account may run the function", signature)
 		case len(callers[signature]) == 0:
 			t.Errorf("%s: remove the entry, the program does not call the function", signature)
-		case entry.purpose == installation && len(listed[at].Purposes) > 0:
+		case (entry.purpose == installation || entry.purpose == ownLogin) && len(listed[at].Purposes) > 0:
 			t.Errorf("%s: a function of the installation is open to %v", signature, listed[at].Purposes)
-		case entry.purpose != installation && !slices.Contains(listed[at].Purposes, entry.purpose):
+		case entry.purpose != installation && entry.purpose != ownLogin && !slices.Contains(listed[at].Purposes, entry.purpose):
 			t.Errorf("%s: the purpose %s may not run the function, only %v", signature, entry.purpose, listed[at].Purposes)
 		}
 	}

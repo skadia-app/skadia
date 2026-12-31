@@ -96,10 +96,23 @@ func (db *DB) ensureRestrictedPassword(ctx context.Context, databaseURL, base st
 		}
 		err = update()
 	}
+	if errors.Is(err, errSCRAMIterations) && acceptsLogin(ctx, config.ConnConfig) {
+		return true, nil
+	}
 	if err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// acceptsLogin reports whether the database accepts the password of config.
+func acceptsLogin(ctx context.Context, config *pgx.ConnConfig) bool {
+	conn, err := pgx.ConnectConfig(ctx, config)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close(ctx)
+	return true
 }
 
 // setRolePassword gives role the password. A password that is in place stays:
@@ -167,6 +180,10 @@ const (
 	scramSaltLen       = 16
 )
 
+// errSCRAMIterations marks a stored verifier that this server does not
+// compute. Only the database can tell whether it stands for a password.
+var errSCRAMIterations = errors.New("too many SCRAM iterations")
+
 // scramSHA256Verifier computes the verifier PostgreSQL would store for
 // password: "SCRAM-SHA-256$<iterations>:<salt>$<StoredKey>:<ServerKey>"
 // (RFC 5802, RFC 7677). Like PostgreSQL, it normalizes the password with
@@ -190,7 +207,7 @@ func replacementVerifier(stored, password string) (string, error) {
 		return scramSHA256Verifier(password, scramIterations)
 	}
 	if iterations > maxSCRAMIterations {
-		return "", fmt.Errorf("the stored one takes %d SCRAM iterations, more than %d; set it in the database", iterations, maxSCRAMIterations)
+		return "", fmt.Errorf("%w: the stored one takes %d, more than %d; set it in the database", errSCRAMIterations, iterations, maxSCRAMIterations)
 	}
 	same, err := scramSHA256VerifierWithSalt(password, salt, iterations)
 	if err != nil || hmac.Equal([]byte(same), []byte(stored)) {

@@ -9,13 +9,16 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
@@ -283,5 +286,48 @@ func TestSetRolePasswordVerifierLogin(t *testing.T) {
 		if err := connect(password); err != nil {
 			t.Fatalf("login with password %q: %v", password, err)
 		}
+	}
+}
+
+// A stored password with more iterations than this server computes is right
+// when the database accepts it, and is otherwise left to the administrator.
+func TestRestrictedPasswordWithManyIterations(t *testing.T) {
+	dsn := testdb.EmptyDSN(t)
+	db, err := New(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+	database := db.Pool.Config().ConnConfig.Database
+	role, password := pgx.Identifier{dbrole.ForDatabase(dbrole.Tiles, database)}.Sanitize(), uuid.NewString()
+	verifier, err := scramSHA256Verifier(password, maxSCRAMIterations+1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(t.Context(), "CREATE ROLE "+role+" LOGIN; COMMENT ON ROLE "+role+" IS 'Skadia database role for "+database+"'; GRANT CONNECT ON DATABASE "+database+" TO "+role); err != nil {
+		t.Fatal(err)
+	}
+	if err := pgx.BeginFunc(t.Context(), db.Pool, func(tx pgx.Tx) error {
+		return setRolePasswordVerifier(t.Context(), tx, dbrole.ForDatabase(dbrole.Tiles, database), verifier)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ensure := func(ctx context.Context, password string) (bool, error) {
+		u, err := url.Parse(dsn)
+		if err != nil {
+			t.Fatal("invalid test URL")
+		}
+		u.User = url.UserPassword(dbrole.ForDatabase(dbrole.Tiles, database), password)
+		return db.ensureRestrictedPassword(ctx, u.String(), dbrole.Tiles)
+	}
+	if applied, err := ensure(t.Context(), password); err != nil || !applied {
+		t.Errorf("a password that is in place: %t, %v", applied, err)
+	}
+	if applied, err := ensure(t.Context(), uuid.NewString()); !errors.Is(err, errSCRAMIterations) || applied {
+		t.Errorf("another password: %t, %v", applied, err)
+	}
+	var stored string
+	if err := db.Pool.QueryRow(t.Context(), "SELECT rolpassword FROM pg_authid WHERE rolname=$1", dbrole.ForDatabase(dbrole.Tiles, database)).Scan(&stored); err != nil || stored != verifier {
+		t.Errorf("the stored password changed: %v", err)
 	}
 }

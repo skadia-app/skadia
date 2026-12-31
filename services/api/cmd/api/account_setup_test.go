@@ -94,7 +94,7 @@ func TestStrictInstallation(t *testing.T) {
 	if err = setup.QueryRow(owner, `SELECT count(*) FROM users u JOIN tags t ON t.user_id=u.id WHERE u.is_active AND u.username='repurposed' AND t.name='synthetic-account-tag'`).Scan(&n); err != nil || n != 1 {
 		t.Fatal("development data", n, err)
 	}
-	if err = db.StartRuntime(ctx, dsn); err != nil {
+	if err = db.StartRuntime(ctx, dsn, dsn); err != nil {
 		t.Fatal(err)
 	}
 	if setup.Stat().TotalConns() != 0 || db.MapPool() == db.Pool || db.MapPool().Config().MaxConns != 8 || db.ProcessConnections() != db.Pool.Config().MaxConns+8 {
@@ -150,7 +150,7 @@ func TestRuntimeBudget(t *testing.T) {
 			}
 			t.Cleanup(db.Close)
 			setup := db.Pool
-			if err = db.StartRuntime(ctx, dsn); err != nil {
+			if err = db.StartRuntime(ctx, dsn, dsn); err != nil {
 				t.Fatal(err)
 			}
 			if mode == dbaccount.Off && (db.Pool != setup || db.Pool != db.MapPool()) {
@@ -201,10 +201,16 @@ func TestStrictServerStartup(t *testing.T) {
 			t.Errorf("unexpected database report: %s", data)
 		}
 	})
-	for _, mode := range []string{"initial", "restart", "worker"} {
+	for _, mode := range []string{"initial", "restart", "worker", "own logins", "own logins without the owner"} {
 		t.Log(mode)
-		if mode == "worker" {
+		switch mode {
+		case "worker":
 			env = append(env, "SKADIA_TASK_WORKER=all", "LIBRARY_SYNC_ENABLED=true", "WORKSHOP_AUTO_TAKEOVER=true")
+		case "own logins":
+			env = append(env, "SKADIA_ACCOUNT_MODE=strict", "SKADIA_TEST_DATABASE_LOGINS=1",
+				"API_DATABASE_URL="+serverLoginURL(t, dsn, dbrole.API), "MAPWORK_DATABASE_URL="+serverLoginURL(t, dsn, dbrole.MapWork))
+		case "own logins without the owner":
+			env = append(env, "DATABASE_URL=")
 		}
 		process, _ := startAccountRestartAPI(t, exe, root, accountRestartAddress(t), env, "-test.run=^TestStrictServerStartup$")
 		if mode != "worker" {

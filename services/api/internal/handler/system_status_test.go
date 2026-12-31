@@ -708,7 +708,7 @@ func TestReadyzAfterMigrations(t *testing.T) {
 	if err := migrate.Run(dbaccount.Setup(ctx), db.Pool); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.StartRuntime(ctx, dsn); err != nil {
+	if err := db.StartRuntime(ctx, dsn, dsn); err != nil {
 		t.Fatal("runtime pool")
 	}
 	h := &Handler{DB: db}
