@@ -3403,7 +3403,7 @@
       "record": "Record"
     },
     "suspicious": "Suspect",
-    "suspiciousSensorValueTitle": "Valeur de capteur possiblement erronée (Stuck Value)"
+    "suspiciousSensorValueTitle": "Probablement une erreur de mesure. Classé derrière toutes les autres performances."
   },
   "activityStats": {
     "distance": "Distance",

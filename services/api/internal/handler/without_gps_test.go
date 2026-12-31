@@ -110,6 +110,8 @@ func TestWithoutGPS_EveryRecomputeDetectsTheSame(t *testing.T) {
 			if n := e.srCount(`SELECT cardinality(rule_unavailable_sources) FROM activities WHERE id = $1`, id); n != 0 {
 				t.Errorf("rules still wait for %v", e.srRows(`SELECT rule_unavailable_sources::text FROM activities WHERE id = $1`, id))
 			}
+			// The removed lift can have queued the activity again.
+			e.exec(`DELETE FROM activity_derived_recompute_queue WHERE activity_id = $1`, id)
 		})
 	}
 

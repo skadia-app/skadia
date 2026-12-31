@@ -64,6 +64,60 @@ func TestEqualBestEffortsRankInFixedOrder(t *testing.T) {
 	}
 }
 
+func TestSuspiciousEffortsRankBehindAllOthers(t *testing.T) {
+	db, userID, _ := bestEffortsCleanupDB(t)
+	day := time.Date(2020, 5, 1, 8, 0, 0, 0, time.UTC)
+	suspicious, alsoSuspicious, best, second := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	insertRankedEffort(t, db, userID, suspicious, day, 200)
+	insertRankedEffort(t, db, userID, alsoSuspicious, day, 198)
+	if _, err := db.Pool.Exec(t.Context(), `UPDATE best_efforts SET suspicious = true WHERE user_id = $1`, userID); err != nil {
+		t.Fatal(err)
+	}
+	detail := func(activityID string) ActivityBestEffortDetail {
+		t.Helper()
+		got, err := db.GetOwnedActivityBestEffortDetail(t.Context(), userID, activityID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	// A suspicious effort stays visible, but is no record to come close to.
+	if got := detail(suspicious); len(got.Ranked) != 1 || got.Ranked[0].Rank != 2 || !got.Ranked[0].Suspicious || len(got.NearMisses) != 0 {
+		t.Errorf("only suspicious efforts: %+v, want rank 2 and no near miss", got)
+	}
+
+	insertRankedEffort(t, db, userID, best, day, 1200)
+	insertRankedEffort(t, db, userID, second, day, 1210)
+	want := []string{best, second, alsoSuspicious, suspicious}
+	records, err := db.GetBestEffortPersonalRecords(t.Context(), userID, "running", 4, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, err := db.GetPRHistory(t.Context(), userID, "dist_5km", "running")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 4 || len(history) != 4 {
+		t.Fatalf("%d records, %d in the history, want 4", len(records), len(history))
+	}
+	for i, id := range want {
+		if records[i].ActivityID != id {
+			t.Errorf("record %d = %s, want %s", i+1, records[i].ActivityID, id)
+		}
+		if at := slices.IndexFunc(history, func(e PRHistoryEntry) bool { return e.ActivityID == id }); history[at].Rank != i+1 {
+			t.Errorf("history rank of record %d = %d", i+1, history[at].Rank)
+		} else if history[at].Suspicious != (i >= 2) {
+			t.Errorf("record %d in the history: suspicious = %t", i+1, history[at].Suspicious)
+		}
+	}
+	if got := detail(best); got.Ranked[0].Rank != 1 || len(got.NearMisses) != 0 {
+		t.Errorf("best effort: %+v, want rank 1", got)
+	}
+	if got := detail(second); got.Ranked[0].Rank != 2 || len(got.NearMisses) != 1 || got.NearMisses[0].DiffSeconds != 10 {
+		t.Errorf("second effort: %+v, want rank 2, 10 s behind the best", got)
+	}
+}
+
 // The reference queries below state the rules independently of the shared SQL
 // in best_efforts.go: they rank the full history of the account and pick the
 // rows of the activity from it.
@@ -89,7 +143,7 @@ const (
 		ranked AS (
 		    SELECT *, ROW_NUMBER() OVER (
 		        PARTITION BY user_id, sport_group, category
-		        ORDER BY
+		        ORDER BY suspicious,
 		            CASE WHEN elapsed_time_s IS NOT NULL THEN elapsed_time_s END ASC NULLS LAST,
 		            CASE WHEN value_numeric  IS NOT NULL THEN value_numeric  END DESC NULLS LAST,
 		            achieved_at, activity_id
@@ -106,10 +160,10 @@ const (
 		WITH pool AS (` + referenceBestEffortPoolSQL + `),
 		current_prs AS (
 		    SELECT DISTINCT ON (category, sport_group)
-		        category, sport_group, elapsed_time_s AS pr_time_s, value_numeric AS pr_watts
+		        category, sport_group, elapsed_time_s AS pr_time_s, value_numeric AS pr_watts, suspicious
 		    FROM pool
 		    WHERE activity_id <> $1
-		    ORDER BY category, sport_group, elapsed_time_s ASC NULLS LAST, value_numeric DESC NULLS LAST
+		    ORDER BY category, sport_group, suspicious, elapsed_time_s ASC NULLS LAST, value_numeric DESC NULLS LAST
 		),
 		compared AS (
 		    SELECT me.category, me.sport_group, pr.pr_time_s, pr.pr_watts,
@@ -121,7 +175,7 @@ const (
 		             THEN pr.pr_watts - me.value_numeric END AS diff_watts
 		    FROM pool me
 		    JOIN current_prs pr ON pr.category = me.category AND pr.sport_group = me.sport_group
-		    WHERE me.activity_id = $1
+		    WHERE me.activity_id = $1 AND NOT me.suspicious AND NOT pr.suspicious
 		)
 		SELECT category, sport_group, COALESCE(diff_seconds, 0), COALESCE(diff_watts, 0), pr_time_s, pr_watts
 		FROM compared
@@ -136,7 +190,7 @@ const (
 		        COUNT(*) OVER (PARTITION BY category, sport_group) AS cnt,
 		        1.0 - PERCENT_RANK() OVER (
 		            PARTITION BY category, sport_group
-		            ORDER BY elapsed_time_s ASC NULLS LAST, value_numeric DESC NULLS LAST
+		            ORDER BY suspicious, elapsed_time_s ASC NULLS LAST, value_numeric DESC NULLS LAST
 		        ) AS pct_rank
 		    FROM pool
 		)

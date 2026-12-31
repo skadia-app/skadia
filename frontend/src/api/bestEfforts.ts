@@ -106,6 +106,7 @@ export interface PRHistoryEntry {
   elapsed_time_s?: number | null
   value_numeric?: number | null
   rank: number
+  suspicious?: boolean
   activity_name?: string | null
 }
 

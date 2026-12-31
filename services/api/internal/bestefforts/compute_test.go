@@ -36,7 +36,7 @@ func makeStream(n int, speedMs float64) []model.StreamPoint {
 func TestComputeDistanceBestEffort_Basic(t *testing.T) {
 	stream := makeStream(2000, 3.0)
 	cat := Category{Key: "5km", Type: TypeTimeLower, DistanceM: 5000}
-	result := ComputeDistanceBestEffort(stream, cat)
+	result := ComputeDistanceBestEffort(stream, cat, nil)
 	if result == nil {
 		t.Fatal("expected non-nil result for 5 km in 2000-pt stream at 3 m/s")
 	}
@@ -55,7 +55,7 @@ func TestComputeDistanceBestEffort_TooShort(t *testing.T) {
 	// 100 pts at 3 m/s → total 297 m, target 5 km
 	stream := makeStream(100, 3.0)
 	cat := Category{Key: "5km", Type: TypeTimeLower, DistanceM: 5000}
-	result := ComputeDistanceBestEffort(stream, cat)
+	result := ComputeDistanceBestEffort(stream, cat, nil)
 	if result != nil {
 		t.Errorf("expected nil for stream shorter than target, got elapsed=%d", result.ElapsedTimeS)
 	}
@@ -85,7 +85,7 @@ func TestComputeDistanceBestEffort_GPSJump(t *testing.T) {
 	}
 
 	cat := Category{Key: "3km", Type: TypeTimeLower, DistanceM: 3000}
-	result := ComputeDistanceBestEffort(pts, cat)
+	result := ComputeDistanceBestEffort(pts, cat, nil)
 	// The first segment covers only 0–2997 m (< 3 km target), so the best 3 km
 	// effort must come entirely from the second segment (indices >= 1000).
 	if result == nil {
@@ -239,7 +239,7 @@ func TestComputeElevationBestEffort_Basic(t *testing.T) {
 		}
 	}
 	cat := Category{Key: "100m_climb", Type: TypeTimeLower, ElevationM: 100}
-	result := ComputeElevationBestEffort(pts, cat, nil)
+	result := ComputeElevationBestEffort(pts, cat, nil, ownElevation)
 	if result == nil {
 		t.Fatal("expected non-nil result for 100 m gain in 500-pt ramp")
 	}
@@ -260,7 +260,7 @@ func TestComputeElevationBestEffort_TooShort(t *testing.T) {
 		pts[i] = model.StreamPoint{Time: t0.Add(time.Duration(i) * time.Second), AltitudeM: &alt}
 	}
 	cat := Category{Key: "100m_climb", Type: TypeTimeLower, ElevationM: 100}
-	result := ComputeElevationBestEffort(pts, cat, nil)
+	result := ComputeElevationBestEffort(pts, cat, nil, ownElevation)
 	if result != nil {
 		t.Errorf("expected nil for insufficient elevation gain, got elapsed=%d", result.ElapsedTimeS)
 	}
@@ -269,7 +269,7 @@ func TestComputeElevationBestEffort_TooShort(t *testing.T) {
 // TestComputeSuperlative_Basic: values are routed to the correct field.
 func TestComputeSuperlative_Basic(t *testing.T) {
 	cat := Category{Key: "sup_longest_distance", Type: TypeValueSuperlative}
-	r := ComputeSuperlative(cat, 42195.0, 500.0, 300.0, 14400.0)
+	r := ComputeSuperlative(cat, 42195.0, 500.0, 300.0, 14400.0, 0)
 	if r == nil {
 		t.Fatal("expected non-nil result")
 	}
@@ -278,16 +278,31 @@ func TestComputeSuperlative_Basic(t *testing.T) {
 	}
 
 	cat2 := Category{Key: "sup_most_elevation", Type: TypeValueSuperlative}
-	r2 := ComputeSuperlative(cat2, 42195.0, 500.0, 300.0, 14400.0)
+	r2 := ComputeSuperlative(cat2, 42195.0, 500.0, 300.0, 14400.0, 0)
 	if math.Abs(r2.ValueNumeric-500.0) > 0.01 {
 		t.Errorf("ValueNumeric = %.2f, want 500.0", r2.ValueNumeric)
+	}
+}
+
+func TestComputeSuperlativeClimbTime(t *testing.T) {
+	cat := Category{Key: "sup_biggest_climb", Type: TypeValueSuperlative}
+	for _, tc := range []struct{ climb, want int }{{120, 120}, {0, 900}, {-1, 900}} {
+		got := ComputeSuperlative(cat, 1000, 400, 300, 900, tc.climb)
+		if got == nil || got.ValueNumeric != 300 || got.ElapsedTimeS != tc.want {
+			t.Errorf("climb time %d: %+v; want %d seconds", tc.climb, got, tc.want)
+		}
+	}
+	cat.Key = "sup_most_elevation"
+	got := ComputeSuperlative(cat, 1000, 400, 300, 900, 120)
+	if got == nil || got.ElapsedTimeS != 900 {
+		t.Errorf("unrelated superlative time: %+v; want 900 seconds", got)
 	}
 }
 
 // TestComputeSuperlative_ZeroGuard: val<=0 must return nil.
 func TestComputeSuperlative_ZeroGuard(t *testing.T) {
 	cat := Category{Key: "sup_most_elevation", Type: TypeValueSuperlative}
-	r := ComputeSuperlative(cat, 10000.0, 0.0, 300.0, 3600.0)
+	r := ComputeSuperlative(cat, 10000.0, 0.0, 300.0, 3600.0, 0)
 	if r != nil {
 		t.Errorf("expected nil for zero elevGainM, got ValueNumeric=%.2f", r.ValueNumeric)
 	}

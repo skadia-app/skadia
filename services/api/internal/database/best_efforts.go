@@ -276,8 +276,10 @@ func (db *DB) DeleteBestEffortsForActivity(ctx context.Context, userID, activity
 // bestEffortPerformanceOrderSQL sorts the rows of best_efforts "be" within one
 // category and sport group from best to worst: time categories by
 // elapsed_time_s, power by value_numeric at the same duration, superlatives by
-// value_numeric alone. Rows that compare equal are the same performance.
-const bestEffortPerformanceOrderSQL = `be.elapsed_time_s ASC NULLS LAST, ` + bestEffortValueOrderSQL
+// value_numeric alone. Suspicious efforts come after all others, since they are
+// most likely no performance at all. Rows that compare equal are the same
+// performance.
+const bestEffortPerformanceOrderSQL = `be.suspicious ASC, be.elapsed_time_s ASC NULLS LAST, ` + bestEffortValueOrderSQL
 
 const bestEffortValueOrderSQL = `be.value_numeric DESC NULLS LAST`
 
@@ -288,7 +290,7 @@ const bestEffortRankingOrderSQL = bestEffortPerformanceOrderSQL + bestEffortTieO
 const bestEffortTieOrderSQL = `, be.achieved_at ASC, be.activity_id ASC`
 
 // bestEffortUntimedRankingOrderSQL is bestEffortRankingOrderSQL for efforts
-// that all have the same elapsed time or none.
+// that are all suspicious or all not, and have the same elapsed time or none.
 const bestEffortUntimedRankingOrderSQL = bestEffortValueOrderSQL + bestEffortTieOrderSQL
 
 // bestEffortSingleSportSQL limits activities "a" to those that best efforts are
@@ -393,8 +395,9 @@ type placedBestEffort struct {
 	better int
 	// bestOtherTimeS and bestOtherValue belong to the best effort of another
 	// activity. Both are nil if there is none.
-	bestOtherTimeS *int
-	bestOtherValue *float64
+	bestOtherTimeS      *int
+	bestOtherValue      *float64
+	bestOtherSuspicious bool
 }
 
 // placeActivityBestEffortsSQL compares each counting effort of activity $1 with
@@ -402,7 +405,8 @@ type placedBestEffort struct {
 // an activity without such efforts.
 //
 // For each effort only the first $3 rivals matter: they include the best other
-// effort, and an effort behind all of them is not ranked. An index returns
+// effort, and an effort behind all of them is not ranked. They are read
+// separately among the suspicious efforts and the others. An index returns
 // rivals in ranking order as long as elapsed times differ. In power and
 // superlative categories they are all the same or missing, so the index on the
 // value has to serve. "timed" tells the cases apart by the lowest and highest
@@ -419,7 +423,15 @@ func placeActivityBestEffortsSQL() string {
 		        WHERE be.user_id = own.user_id
 		          AND be.category = own.category
 		          AND be.sport_group = own.sport_group
+		          AND be.suspicious = part.suspicious
 		          AND be.activity_id <> own.activity_id`
+	// timedProbe is the first stored elapsed time of a part in an order.
+	timedProbe := func(direction string) string {
+		return `(SELECT probe.elapsed_time_s FROM public.best_efforts probe
+		         WHERE probe.user_id = own.user_id AND probe.category = own.category
+		           AND probe.sport_group = own.sport_group AND probe.suspicious = part.suspicious
+		         ORDER BY probe.elapsed_time_s ` + direction + ` LIMIT 1)`
+	}
 	const countingEfforts = `
 		      AND (be.activity_id IN (SELECT c.id FROM counting c)) IS TRUE` + bestEffortNotExcludedSQL
 	return `WITH counting AS MATERIALIZED (
@@ -427,14 +439,7 @@ func placeActivityBestEffortsSQL() string {
 		    WHERE a.user_id = $2` + bestEffortActivityFilterSQL("$2") + `
 		),
 		own AS MATERIALIZED (
-		    SELECT ` + bestEffortColumnsSQL + `,
-		        (SELECT low.elapsed_time_s FROM public.best_efforts low
-		         WHERE low.user_id = be.user_id AND low.category = be.category AND low.sport_group = be.sport_group
-		         ORDER BY low.elapsed_time_s LIMIT 1)
-		        IS DISTINCT FROM
-		        (SELECT high.elapsed_time_s FROM public.best_efforts high
-		         WHERE high.user_id = be.user_id AND high.category = be.category AND high.sport_group = be.sport_group
-		         ORDER BY high.elapsed_time_s DESC LIMIT 1) AS timed
+		    SELECT ` + bestEffortColumnsSQL + `
 		    FROM public.best_efforts be
 		    WHERE be.activity_id = $1
 		      AND be.user_id = $2` + countingEfforts + `
@@ -442,14 +447,16 @@ func placeActivityBestEffortsSQL() string {
 		rivals AS (
 		    SELECT be.*
 		    FROM own
+		    CROSS JOIN (VALUES (false), (true)) part(suspicious)
+		    CROSS JOIN LATERAL (SELECT ` + timedProbe("ASC") + ` IS DISTINCT FROM ` + timedProbe("DESC") + ` AS timed) times
 		    CROSS JOIN LATERAL (
 		        (SELECT ` + bestEffortColumnsSQL + rivalsOfOwn + `
-		          AND own.timed` + countingEfforts + `
+		          AND times.timed` + countingEfforts + `
 		        ORDER BY ` + bestEffortRankingOrderSQL + `
 		        LIMIT $3)
 		        UNION ALL
 		        (SELECT ` + bestEffortColumnsSQL + rivalsOfOwn + `
-		          AND NOT own.timed` + countingEfforts + `
+		          AND NOT times.timed` + countingEfforts + `
 		        ORDER BY ` + bestEffortUntimedRankingOrderSQL + `
 		        LIMIT $3)
 		    ) be
@@ -471,7 +478,7 @@ func placeActivityBestEffortsSQL() string {
 		    ) be
 		)
 		SELECT ` + bestEffortColumnsSQL + `, be.rank, be.better,
-		    best_other.elapsed_time_s, best_other.value_numeric
+		    best_other.elapsed_time_s, best_other.value_numeric, COALESCE(best_other.suspicious, false)
 		FROM placed be
 		LEFT JOIN placed best_other
 		    ON best_other.category = be.category
@@ -491,7 +498,7 @@ func placeActivityBestEfforts(ctx context.Context, q dbQueryer, activityID, user
 	var placed []placedBestEffort
 	for rows.Next() {
 		var p placedBestEffort
-		if err := rows.Scan(append(p.scanTargets(), &p.better, &p.bestOtherTimeS, &p.bestOtherValue)...); err != nil {
+		if err := rows.Scan(append(p.scanTargets(), &p.better, &p.bestOtherTimeS, &p.bestOtherValue, &p.bestOtherSuspicious)...); err != nil {
 			return nil, fmt.Errorf("scan best effort for activity: %w", err)
 		}
 		placed = append(placed, p)
@@ -679,12 +686,11 @@ func (db *DB) DeleteBestEffortExclusion(ctx context.Context, userID, activityID,
 	})
 }
 
-// GetBestEffortRecalcActivities returns all activities of a user that best
-// efforts are computed for, with full ActivityInfo, in chronological order. It
-// is GetBestEffortActivityInfo for all activities in a single query.
-func (db *DB) GetBestEffortRecalcActivities(ctx context.Context, userID string) ([]bestefforts.ActivityInfo, error) {
-	rows, err := db.bestEffortExecutor(ctx).Query(ctx,
-		`SELECT
+// bestEffortActivityInfoSQL returns the query for the ActivityInfo of the
+// activities "a" that meet the condition where, without the sources of the
+// stream and the lifts. The last column tells whether lifts have to be left out.
+func bestEffortActivityInfoSQL(where string) string {
+	return `SELECT
 		     a.id,
 		     a.user_id,
 		     a.sport_type,
@@ -693,56 +699,65 @@ func (db *DB) GetBestEffortRecalcActivities(ctx context.Context, userID string) 
 		     COALESCE(a.is_virtual, false),
 		     COALESCE(a.is_electric, false),
 		     a.started_at,
-		     COALESCE(a.distance_m, 0),
-		     COALESCE(a.elevation_gain_m, 0),
+		     COALESCE(net.net_distance_m, 0),
+		     COALESCE(net.net_elevation_gain_m, 0),
 		     COALESCE(a.elapsed_time_s, 0),
-		     COALESCE(cl.biggest_climb, 0)
-		 FROM activities a
-		 LEFT JOIN LATERAL (
-		     SELECT MAX(elevation_gain_m) AS biggest_climb
-		     FROM activity_climbs
-		     WHERE activity_id = a.id
-		 ) cl ON true
-		 WHERE a.user_id = $1
-`+bestEffortSingleSportSQL+`
-		 ORDER BY a.started_at ASC, a.id ASC`,
-		userID,
-	)
+		     COALESCE((
+		         SELECT jsonb_agg(jsonb_build_object(
+		             'start', c.start_distance_m, 'end', c.end_distance_m, 'gain', c.elevation_gain_m))
+		         FROM activity_climbs c
+		         WHERE c.activity_id = a.id
+		     ), '[]'),
+		     COALESCE(a.lift_count, 0) > 0 AND ` + keepsLiftsSQL + ` IS NOT TRUE
+		 FROM activities a` + ActivityNetJoinSQL() + `
+		 WHERE ` + where + bestEffortSingleSportSQL
+}
+
+// loadBestEffortActivities runs a query of bestEffortActivityInfoSQL and adds
+// the lifts whose distance and ascent do not count.
+func loadBestEffortActivities(ctx context.Context, q Querier, sql string, args ...any) ([]bestefforts.ActivityInfo, error) {
+	rows, err := q.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	activities := []bestefforts.ActivityInfo{}
+	var info bestefforts.ActivityInfo
+	var leaveOutLifts bool
+	var withLifts []string
+	_, err = pgx.ForEachRow(rows, []any{
+		&info.ID, &info.UserID, &info.SportType, &info.SubType,
+		&info.IsIndoor, &info.IsVirtual, &info.IsElectric, &info.StartedAt,
+		&info.DistanceM, &info.ElevationGainM, &info.ElapsedTimeS, &info.Climbs, &leaveOutLifts,
+	}, func() error {
+		activities = append(activities, info)
+		info.Climbs = nil
+		if leaveOutLifts {
+			withLifts = append(withLifts, info.ID)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	lifts, err := loadCountedLifts(ctx, q, withLifts)
+	if err != nil {
+		return nil, err
+	}
+	for i := range activities {
+		activities[i].Lifts = lifts[activities[i].ID]
+	}
+	return activities, nil
+}
+
+// GetBestEffortRecalcActivities returns all activities of a user that best
+// efforts are computed for, with full ActivityInfo, in chronological order. It
+// is GetBestEffortActivityInfo for all activities in a fixed number of queries.
+func (db *DB) GetBestEffortRecalcActivities(ctx context.Context, userID string) ([]bestefforts.ActivityInfo, error) {
+	activities, err := loadBestEffortActivities(ctx, db.bestEffortExecutor(ctx),
+		bestEffortActivityInfoSQL("a.user_id = $1")+` ORDER BY a.started_at ASC, a.id ASC`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("get best effort recalc activities: %w", err)
 	}
-	defer rows.Close()
-
-	var activities []bestefforts.ActivityInfo
-	for rows.Next() {
-		var info bestefforts.ActivityInfo
-		if err := rows.Scan(
-			&info.ID,
-			&info.UserID,
-			&info.SportType,
-			&info.SubType,
-			&info.IsIndoor,
-			&info.IsVirtual,
-			&info.IsElectric,
-			&info.StartedAt,
-			&info.DistanceM,
-			&info.ElevationGainM,
-			&info.ElapsedTimeS,
-			&info.BiggestClimbM,
-		); err != nil {
-			return nil, fmt.Errorf("scan best effort recalc activity: %w", err)
-		}
-		activities = append(activities, info)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if activities == nil {
-		return []bestefforts.ActivityInfo{}, nil
-	}
-	// One context query for the whole run; the sources are read after the
-	// list rows are closed.
-	rows.Close()
 	ids := make([]string, len(activities))
 	for i := range activities {
 		ids[i] = activities[i].ID
@@ -764,52 +779,15 @@ func (db *DB) GetBestEffortRecalcActivities(ctx context.Context, userID string) 
 // GetBestEffortActivityInfo loads the activity metadata required to compute
 // best efforts for a single activity.
 func (db *DB) GetBestEffortActivityInfo(ctx context.Context, activityID string) (*bestefforts.ActivityInfo, error) {
-	row := db.bestEffortExecutor(ctx).QueryRow(ctx,
-		`SELECT
-		     a.id,
-		     a.user_id,
-		     a.sport_type,
-		     COALESCE(a.sub_type, ''),
-		     COALESCE(a.is_indoor, false),
-		     COALESCE(a.is_virtual, false),
-		     COALESCE(a.is_electric, false),
-		     a.started_at,
-		     COALESCE(a.distance_m, 0),
-		     COALESCE(a.elevation_gain_m, 0),
-		     COALESCE(a.elapsed_time_s, 0),
-		     COALESCE(cl.biggest_climb, 0)
-		 FROM activities a
-		 LEFT JOIN LATERAL (
-		     SELECT MAX(elevation_gain_m) AS biggest_climb
-		     FROM activity_climbs
-		     WHERE activity_id = a.id
-		 ) cl ON true
-		 WHERE a.id = $1
-`+bestEffortSingleSportSQL,
-		activityID,
-	)
-	var info bestefforts.ActivityInfo
-	err := row.Scan(
-		&info.ID,
-		&info.UserID,
-		&info.SportType,
-		&info.SubType,
-		&info.IsIndoor,
-		&info.IsVirtual,
-		&info.IsElectric,
-		&info.StartedAt,
-		&info.DistanceM,
-		&info.ElevationGainM,
-		&info.ElapsedTimeS,
-		&info.BiggestClimbM,
-	)
+	activities, err := loadBestEffortActivities(ctx, db.bestEffortExecutor(ctx),
+		bestEffortActivityInfoSQL("a.id = $1"), activityID)
 	if err != nil {
-		if err == pgx.ErrNoRows {
-			return nil, nil
-		}
 		return nil, fmt.Errorf("get best effort activity info: %w", err)
 	}
-	return &info, nil
+	if len(activities) == 0 {
+		return nil, nil
+	}
+	return &activities[0], nil
 }
 
 // GetBestEffortsForActivityRec returns ranked best efforts as bestefforts.BestEffortRankedRecord
@@ -856,9 +834,14 @@ type NearMiss struct {
 // Near-miss thresholds:
 //   - Time-based: the effort is at most 2 % and at most 30 seconds slower.
 //   - Power-based: the effort is at most 2 % lower.
+//
+// A suspicious effort almost beats nothing, and nothing almost beats it.
 func nearMisses(placed []placedBestEffort) []NearMiss {
 	misses := []NearMiss{}
 	for _, p := range placed {
+		if p.Suspicious || p.bestOtherSuspicious {
+			continue
+		}
 		miss := NearMiss{
 			Category:   p.Category,
 			SportGroup: p.SportGroup,
@@ -952,6 +935,7 @@ type PRHistoryEntry struct {
 	ElapsedTimeS *float64  `json:"elapsed_time_s,omitempty"`
 	ValueNumeric *float64  `json:"value_numeric,omitempty"`
 	Rank         int       `json:"rank"`
+	Suspicious   bool      `json:"suspicious"`
 }
 
 // GetPRHistory returns up to 200 best effort rows for the given
@@ -983,7 +967,8 @@ func getPRHistory(ctx context.Context, q dbQueryer, userID string, category, spo
 		        RANK() OVER (
 		            ORDER BY
 		                `+bestEffortPerformanceOrderSQL+`
-		        ) AS rank
+		        ) AS rank,
+		        be.suspicious
 		 FROM public.best_efforts be
 		 JOIN public.activities a ON a.id = be.activity_id
 		 WHERE be.user_id    = $1
@@ -1008,6 +993,7 @@ func getPRHistory(ctx context.Context, q dbQueryer, userID string, category, spo
 			&e.ElapsedTimeS,
 			&e.ValueNumeric,
 			&e.Rank,
+			&e.Suspicious,
 		); err != nil {
 			return nil, fmt.Errorf("scan pr history entry: %w", err)
 		}

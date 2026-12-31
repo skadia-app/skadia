@@ -29,6 +29,15 @@ function rankColor(rank: number): string {
   return '#6b7280' // rest
 }
 
+/** A probable measurement error gets no medal, even without a better effort. */
+function isMedal(entry: PRHistoryEntry): boolean {
+  return entry.rank <= 3 && !entry.suspicious
+}
+
+function entryColor(entry: PRHistoryEntry): string {
+  return isMedal(entry) ? rankColor(entry.rank) : rankColor(4)
+}
+
 // ── Value formatting ───────────────────────────────────────────────────────
 
 /** Format a y-axis value for display. Power categories use Watts, otherwise mm:ss. */
@@ -111,11 +120,11 @@ export function PRProgressionChart({
           const activityLine = entry.activity_name
             ? `<br/><span style="opacity:0.7">${escapeHtml(entry.activity_name)}</span>`
             : ''
-          const rankBadge =
-            entry.rank <= 3
-              ? `<span style="color:${rankColor(entry.rank)};font-weight:600"> #${entry.rank}</span>`
-              : ` #${entry.rank}`
-          return `${date}${rankBadge}<br/><b>${val}</b>${activityLine}`
+          const rankBadge = isMedal(entry)
+            ? `<span style="color:${entryColor(entry)};font-weight:600"> #${entry.rank}</span>`
+            : ` #${entry.rank}`
+          const suspiciousLine = entry.suspicious ? `<br/>${escapeHtml(t('records.suspicious'))}` : ''
+          return `${date}${rankBadge}<br/><b>${val}</b>${suspiciousLine}${activityLine}`
         },
       },
       grid: { left: 58, right: 16, top: 12, bottom: 36 },
@@ -145,15 +154,15 @@ export function PRProgressionChart({
         {
           type: 'scatter' as const,
           data: scatterData,
-          symbolSize: (data: [number, number, PRHistoryEntry]) => (data[2].rank <= 3 ? 10 : 7),
+          symbolSize: (data: [number, number, PRHistoryEntry]) => (isMedal(data[2]) ? 10 : 7),
           itemStyle: {
-            color: (params: { data: [number, number, PRHistoryEntry] }) => rankColor(params.data[2].rank),
+            color: (params: { data: [number, number, PRHistoryEntry] }) => entryColor(params.data[2]),
             opacity: 0.9,
           },
         },
       ],
     }),
-    [scatterData, category, locale],
+    [scatterData, category, locale, t],
     chart => {
       const handler = (params: ECElementEvent) => {
         const data = params.data as [number, number, PRHistoryEntry] | undefined

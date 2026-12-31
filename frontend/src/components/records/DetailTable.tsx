@@ -7,6 +7,7 @@ import { fmtDateMedium, fmtDuration, fmtNumber } from '@/lib/format'
 import type { BestEffortRanked } from '@/api/bestEfforts'
 import type { SupportedLanguage } from '@/i18n/languages'
 import { pickBestPerCategory } from '@/lib/bestEffortRanking'
+import { SuspiciousBadge } from '@/components/records/SuspiciousBadge'
 import { cn } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { formatPower } from '@/lib/units'
@@ -129,14 +130,7 @@ export function DetailTable({
                 </td>
                 <td className="px-3 font-medium text-neutral-800 dark:text-neutral-200">
                   {categoryLabel(cat, language)}
-                  {rank1.suspicious && (
-                    <span
-                      className="ml-2 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] bg-amber-100 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-300 dark:border-amber-500/20"
-                      title={t('records.suspiciousSensorValueTitle')}
-                    >
-                      {t('records.suspicious')}
-                    </span>
-                  )}
+                  {rank1.suspicious && <SuspiciousBadge className="ml-2" />}
                 </td>
                 <td className="text-right px-4 font-bold tabular-nums">
                   <span className={cn(valueColor)}>{display.primary}</span>

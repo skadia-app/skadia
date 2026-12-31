@@ -155,7 +155,7 @@ func (db *DB) ConfirmLiftCandidate(ctx context.Context, userID, candidateID, act
 	).Scan(&returnedActivityID); err != nil {
 		return err
 	}
-	gearIDs, err := db.recomputeLiftStatsTx(ctx, tx, userID, returnedActivityID)
+	gearIDs, _, err := db.recomputeLiftStatsTx(ctx, tx, userID, returnedActivityID)
 	if err != nil {
 		return err
 	}
@@ -202,7 +202,7 @@ func (db *DB) RejectLiftCandidate(ctx context.Context, userID, candidateID, acti
 	).Scan(&returnedActivityID); err != nil {
 		return err
 	}
-	gearIDs, err := db.recomputeLiftStatsTx(ctx, tx, userID, returnedActivityID)
+	gearIDs, _, err := db.recomputeLiftStatsTx(ctx, tx, userID, returnedActivityID)
 	if err != nil {
 		return err
 	}
@@ -252,7 +252,7 @@ func (db *DB) UnconfirmLiftCandidate(ctx context.Context, userID, candidateID, a
 	).Scan(&returnedActivityID); err != nil {
 		return err
 	}
-	gearIDs, err := db.recomputeLiftStatsTx(ctx, tx, userID, returnedActivityID)
+	gearIDs, _, err := db.recomputeLiftStatsTx(ctx, tx, userID, returnedActivityID)
 	if err != nil {
 		return err
 	}
@@ -309,7 +309,7 @@ func (db *DB) RestoreLiftCandidate(ctx context.Context, userID, candidateID stri
 		return "", err
 	}
 
-	gearIDs, err := db.recomputeLiftStatsTx(ctx, tx, userID, activityID)
+	gearIDs, _, err := db.recomputeLiftStatsTx(ctx, tx, userID, activityID)
 	if err != nil {
 		return "", err
 	}

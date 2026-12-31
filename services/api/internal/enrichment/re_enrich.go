@@ -161,7 +161,7 @@ func reEnrichActivity(ctx context.Context, db *database.DB, userID, activityID s
 				}
 			}
 			if liftSettings != nil {
-				if _, err := detectStreamLifts(ctx, db, userID, activityID, stream, liftRun{segments: segments}, liftSettings); err != nil {
+				if _, err := detectStreamLifts(ctx, db, userID, activityID, stream, liftRun{bulk: true, segments: segments}, liftSettings); err != nil {
 					slog.Warn("re-enrich: lifts failed", "activity_id", activityID, "error", err)
 				}
 				// Failure is already logged inside reevaluateTotalsAfterLifts.

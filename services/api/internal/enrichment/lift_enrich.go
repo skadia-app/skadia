@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/lifts"
@@ -54,9 +55,29 @@ type liftRun struct {
 	// the run removes them also if the sport has no lifts, and it waits for
 	// another run instead of relying on its result.
 	replace bool
+	// derivedFollows says that the caller recomputes the results derived from
+	// the stream afterwards, bulk that it runs over many activities.
+	derivedFollows, bulk bool
 	// segments receives the lifts from map data whose efforts were replaced.
 	// Without it the detection refreshes their stored results itself.
 	segments *database.SegmentCollector
+}
+
+func (r liftRun) recomputeOpts(liftRangesQueued bool) []database.RecomputeOpt {
+	var opts []database.RecomputeOpt
+	if r.skipGearRefresh {
+		opts = append(opts, database.WithSkipGearRefresh())
+	}
+	if r.derivedFollows {
+		opts = append(opts, database.WithDerivedFollows())
+	}
+	if r.bulk {
+		opts = append(opts, database.WithBulk())
+	}
+	if liftRangesQueued {
+		opts = append(opts, database.WithQueuedLiftRangeChange())
+	}
+	return opts
 }
 
 // liftResult says what a run changed. It is valid next to an error, too.
@@ -69,6 +90,8 @@ type liftResult struct {
 	cleared bool
 	// segmentIDs are the lifts from map data whose efforts were replaced.
 	segmentIDs []string
+	// liftRangesQueued records derived work already queued by the replacement.
+	liftRangesQueued bool
 }
 
 // liftLockWait is how long a run that has to replace the lifts waits for another.
@@ -175,7 +198,7 @@ func replaceStreamLifts(
 		if !run.replace {
 			return liftResult{}, nil
 		}
-		return clearStreamLifts(ctx, db, userID, activityID)
+		return clearStreamLifts(ctx, db, userID, activityID, run)
 	}
 
 	// Resolve the effective detection opts for this activity, incorporating
@@ -204,7 +227,7 @@ func replaceStreamLifts(
 	if !opts.Heuristic && !opts.OSMSnap {
 		slog.Debug("enrichStreamLifts: both heuristic and OSM-snap disabled, cleaning up stale candidates",
 			"activity_id", activityID)
-		return clearStreamLifts(ctx, db, userID, activityID)
+		return clearStreamLifts(ctx, db, userID, activityID, run)
 	}
 
 	// empty-OSM fallback: when osm_lifts is empty the snap stages cannot run, but
@@ -237,16 +260,12 @@ func replaceStreamLifts(
 	if err != nil {
 		return liftResult{}, err
 	}
-	result, osmMatches, err := persistStreamLiftPlan(ctx, db, userID, activityID, plan)
+	result, osmMatches, err := persistStreamLiftPlan(ctx, db, userID, activityID, plan, run)
 	if err != nil {
 		return result, err
 	}
 
-	var recomputeOpts []database.RecomputeOpt
-	if run.skipGearRefresh {
-		recomputeOpts = append(recomputeOpts, database.WithSkipGearRefresh())
-	}
-	if err := db.RecomputeLiftStats(ctx, userID, activityID, recomputeOpts...); err != nil {
+	if err := db.RecomputeLiftStats(ctx, userID, activityID, run.recomputeOpts(result.liftRangesQueued)...); err != nil {
 		return result, fmt.Errorf("enrichStreamLifts: recompute lift stats: %w", err)
 	}
 
@@ -261,7 +280,7 @@ func replaceStreamLifts(
 
 // clearStreamLifts removes the detected lifts of an activity for which the
 // detection does not run. The caller holds the lift lock.
-func clearStreamLifts(ctx context.Context, db *database.DB, userID, activityID string) (liftResult, error) {
+func clearStreamLifts(ctx context.Context, db *database.DB, userID, activityID string, run liftRun) (liftResult, error) {
 	var stored bool
 	if err := db.Pool.QueryRow(ctx, `
 		SELECT EXISTS (
@@ -282,16 +301,30 @@ func clearStreamLifts(ctx context.Context, db *database.DB, userID, activityID s
 		return liftResult{}, fmt.Errorf("enrichStreamLifts: both-off begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	var before []bestefforts.TimeRange
+	if !run.derivedFollows {
+		before, err = database.CountedLiftRangesTx(ctx, tx, activityID)
+		if err != nil {
+			return liftResult{}, err
+		}
+	}
 	segmentIDs, err := cleanupLiftDetectionTx(ctx, tx, userID, activityID, true, nil)
 	if err != nil {
 		return liftResult{}, err
 	}
+	result := liftResult{cleared: true, segmentIDs: segmentIDs}
+	if !run.derivedFollows {
+		result.liftRangesQueued, err = database.QueueCountedLiftRangeChangeTx(ctx, tx, userID, activityID, before, run.bulk)
+		if err != nil {
+			return liftResult{}, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return liftResult{}, fmt.Errorf("enrichStreamLifts: both-off commit: %w", err)
 	}
-	result := liftResult{cleared: true, segmentIDs: segmentIDs}
 	// This happens rarely, so the gear follows right away, also in bulk runs.
-	if err := db.RecomputeLiftStats(ctx, userID, activityID); err != nil {
+	run.skipGearRefresh = false
+	if err := db.RecomputeLiftStats(ctx, userID, activityID, run.recomputeOpts(result.liftRangesQueued)...); err != nil {
 		return result, fmt.Errorf("enrichStreamLifts: both-off recompute lift stats: %w", err)
 	}
 	return result, nil

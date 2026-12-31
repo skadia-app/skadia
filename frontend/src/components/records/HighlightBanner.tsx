@@ -18,7 +18,8 @@ export function HighlightBanner({ records, language }: HighlightBannerProps) {
   const { t } = useTranslation()
   const unitFormatters = useUnitFormatters()
   const cards = useMemo(() => {
-    const rank1 = pickBestPerCategory(records)
+    // A value that is probably a measurement error is no highlight.
+    const rank1 = pickBestPerCategory(records).filter(r => !r.suspicious)
     const result: { label: string; value: string; sub: string; activityId: string; gradient: string }[] = []
 
     // 1. Most recent PR

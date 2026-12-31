@@ -2,11 +2,14 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/lifts"
 )
 
@@ -34,7 +37,10 @@ import (
 // sub-select returns zero rows, the predicate is true, the effort is
 // counted normally.
 type recomputeOpts struct {
-	skipGearRefresh bool
+	skipGearRefresh  bool
+	derivedFollows   bool
+	bulk             bool
+	liftRangesQueued bool
 }
 
 type recomputeOpt func(*recomputeOpts)
@@ -49,6 +55,24 @@ func skipGearRefresh() recomputeOpt {
 // affected gear replaces N redundant per-activity refreshes.
 func WithSkipGearRefresh() RecomputeOpt {
 	return func(o *recomputeOpts) { o.skipGearRefresh = true }
+}
+
+// WithDerivedFollows is for callers that recompute the results derived from the
+// stream themselves afterwards, so a change of the lifts queues nothing.
+func WithDerivedFollows() RecomputeOpt {
+	return func(o *recomputeOpts) { o.derivedFollows = true }
+}
+
+// WithQueuedLiftRangeChange starts a derived recompute already queued in the
+// transaction that replaced the counted lift intervals, even if the lift
+// totals are unchanged. Aggregate changes still supersede earlier requests.
+func WithQueuedLiftRangeChange() RecomputeOpt {
+	return func(o *recomputeOpts) { o.liftRangesQueued = true }
+}
+
+// WithBulk marks a run over many activities (TotalsOptions.Bulk).
+func WithBulk() RecomputeOpt {
+	return func(o *recomputeOpts) { o.bulk = true }
 }
 
 // RecomputeOpt is a functional option for RecomputeLiftStats.
@@ -68,7 +92,7 @@ func (db *DB) recomputeLiftStats(ctx context.Context, userID, activityID string,
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // Rollback after Commit is a no-op
 
-	gearIDs, err := db.recomputeLiftStatsTx(ctx, tx, userID, activityID, opts...)
+	gearIDs, queued, err := db.recomputeLiftStatsTx(ctx, tx, userID, activityID, opts...)
 	if err != nil {
 		return err
 	}
@@ -78,11 +102,17 @@ func (db *DB) recomputeLiftStats(ctx context.Context, userID, activityID string,
 	}
 
 	db.afterLiftStatsCommit(ctx, userID, activityID, gearIDs)
+	if queued {
+		db.StartQueuedRecompute(ctx, userID)
+	}
 	return nil
 }
 
 // recomputeLiftStatsTx executes the lift-stats UPDATE plus the dependent
-// gear-stats refresh inside the supplied transaction. It does NOT begin or
+// gear-stats refresh inside the supplied transaction. If the lifts that count
+// changed, it queues the recompute of the derived results, because the best
+// efforts leave these lifts out, and returns queued; the caller starts it after
+// its commit (StartQueuedRecompute). It does NOT begin or
 // commit the transaction — the caller owns the Tx lifecycle. It also does
 // NOT run the post-commit sanity probe (warnIfLiftAggregatesExceedRaw):
 // the probe is a read-only diagnostic that must run after the outer commit,
@@ -109,37 +139,77 @@ func (db *DB) recomputeLiftStatsTx(
 	tx pgx.Tx,
 	userID, activityID string,
 	opts ...recomputeOpt,
-) ([]string, error) {
+) (gearIDs []string, queued bool, err error) {
 	var cfg recomputeOpts
 	for _, opt := range opts {
 		opt(&cfg)
 	}
 
-	tag, err := tx.Exec(ctx, liftStatsUpdateSQL(lifts.AutoConfirmHeuristic), activityID, userID)
-	if err != nil {
-		return nil, fmt.Errorf("recompute lift stats: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
+	var changed bool
+	err = tx.QueryRow(ctx, liftStatsUpdateSQL(lifts.AutoConfirmHeuristic), activityID, userID).Scan(&changed)
+	if errors.Is(err, pgx.ErrNoRows) {
 		// No matching activity (deleted or wrong user) — nothing to refresh.
 		// The caller's outer-Tx candidate UPDATE will independently see
 		// pgx.ErrNoRows on its RETURNING and skip this path entirely.
-		return nil, nil
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("recompute lift stats: %w", err)
 	}
 
-	var gearIDs []string
 	if !cfg.skipGearRefresh {
 		gearIDs, err = db.refreshActivityGearStatsTx(ctx, tx, userID, activityID)
 		if err != nil {
-			return nil, fmt.Errorf("recompute lift stats: refresh gear stats: %w", err)
+			return nil, false, fmt.Errorf("recompute lift stats: refresh gear stats: %w", err)
 		}
 	}
-	return gearIDs, nil
+	queued = cfg.needsDerivedRecompute(changed)
+	if changed && !cfg.derivedFollows {
+		if err := enqueueDerivedRecomputeTx(ctx, tx, activityID, userID, cfg.bulk); err != nil {
+			return nil, false, fmt.Errorf("recompute lift stats: %w", err)
+		}
+	}
+	return gearIDs, queued, nil
 }
 
-// liftStatsUpdateSQL returns the statement that writes the lift totals of
-// activity $1, owned by user $2. countUnconfirmed is lifts.AutoConfirmHeuristic:
-// with it, heuristic candidates count before the user has confirmed them.
-func liftStatsUpdateSQL(countUnconfirmed bool) string {
+func (o recomputeOpts) needsDerivedRecompute(aggregatesChanged bool) bool {
+	return !o.derivedFollows && (aggregatesChanged || o.liftRangesQueued)
+}
+
+// countedSnappedLiftsSQL selects the rides of an activity on imported lifts
+// that count, countedHeuristicLiftsSQL the ones that only the heuristic found.
+// Together they are the lifts that count, each once. activity is an expression
+// for the id of the activity; the caller checks the owner. The totals of the
+// activity and the best efforts both build on them.
+func countedSnappedLiftsSQL(activity string) string {
+	return `
+		SELECT se.started_at, se.started_at + make_interval(secs => se.elapsed_time_s) AS ended_at,
+		       se.elapsed_time_s AS duration_s, se.elevation_gain_m, se.is_reverse, se.distance_m
+		FROM segment_efforts se
+		JOIN segments s ON s.id = se.segment_id
+		WHERE se.activity_id = ` + activity + ` AND ` + ImportedLiftSQL("s") + `
+		  AND se.superseded_at IS NULL
+		  AND NOT EXISTS (
+			SELECT 1 FROM activity_lift_candidates alc
+			WHERE alc.segment_effort_id = se.id AND alc.rejected_by_user = true
+		  )
+		  AND (
+			EXISTS (
+				SELECT 1 FROM activity_lift_candidates alc
+				WHERE alc.segment_effort_id = se.id
+				  AND alc.confirmed = true
+				  AND NOT alc.rejected_by_user
+			)
+			OR NOT EXISTS (
+				SELECT 1 FROM activity_lift_candidates alc
+				WHERE alc.segment_effort_id = se.id
+			)
+		  )`
+}
+
+// With countUnconfirmed, candidates count before the user has confirmed them
+// (lifts.AutoConfirmHeuristic).
+func countedHeuristicLiftsSQL(activity string, countUnconfirmed bool) string {
 	// Confirm-gate. lifts.AutoConfirmHeuristic is a package-level var (not a
 	// const) so this branch stays reachable for static analysis even while the
 	// default is false; flipping it to true would still require recompile +
@@ -152,29 +222,22 @@ func liftStatsUpdateSQL(countUnconfirmed bool) string {
 	if countUnconfirmed {
 		confirmedFilter = ""
 	}
-	segmentEffortReviewFilter := `
-				  AND se.superseded_at IS NULL
-				  AND NOT EXISTS (
-					SELECT 1 FROM activity_lift_candidates alc
-					WHERE alc.segment_effort_id = se.id AND alc.rejected_by_user = true
-				  )
-				  AND (
-					EXISTS (
-						SELECT 1 FROM activity_lift_candidates alc
-						WHERE alc.segment_effort_id = se.id
-						  AND alc.confirmed = true
-						  AND NOT alc.rejected_by_user
-					)
-					OR NOT EXISTS (
-						SELECT 1 FROM activity_lift_candidates alc
-						WHERE alc.segment_effort_id = se.id
-					)
-				  )`
+	return `
+		SELECT started_at, ended_at, duration_s, ascent_m, descent_m, distance_m
+		FROM activity_lift_candidates
+		WHERE activity_id = ` + activity + ` ` + confirmedFilter + ` AND segment_effort_id IS NULL
+		  AND source = 'heuristic'
+		  AND NOT rejected_by_user`
+}
 
+// liftStatsUpdateSQL returns the statement that writes the lift totals of
+// activity $1, owned by user $2, and returns whether they changed. Totals that
+// were never written count as none.
+func liftStatsUpdateSQL(countUnconfirmed bool) string {
 	// Each of the two sources is read once and yields all five totals. One
 	// subquery per column would visit segment_efforts five times, and every
 	// visit is planned for each time partition of that table.
-	return fmt.Sprintf(`
+	return `
 		UPDATE activities SET
 			(lift_count, lift_duration_s, lift_ascent_m, lift_descent_m, lift_distance_m) = (
 				SELECT snapped.n + heuristic.n,
@@ -184,28 +247,85 @@ func liftStatsUpdateSQL(countUnconfirmed bool) string {
 				       snapped.distance_m + heuristic.distance_m
 				FROM (
 					SELECT COUNT(*) AS n,
-					       COALESCE(SUM(se.elapsed_time_s), 0) AS duration_s,
-					       COALESCE(SUM(CASE WHEN NOT se.is_reverse THEN se.elevation_gain_m ELSE 0 END), 0) AS ascent_m,
-					       COALESCE(SUM(CASE WHEN se.is_reverse THEN se.elevation_gain_m ELSE 0 END), 0) AS descent_m,
-					       COALESCE(SUM(se.distance_m), 0) AS distance_m
-					FROM segment_efforts se
-					JOIN segments s ON s.id = se.segment_id
-					WHERE se.activity_id = $1 AND `+ImportedLiftSQL("s")+`
-					  %s
+					       COALESCE(SUM(l.duration_s), 0) AS duration_s,
+					       COALESCE(SUM(CASE WHEN NOT l.is_reverse THEN l.elevation_gain_m ELSE 0 END), 0) AS ascent_m,
+					       COALESCE(SUM(CASE WHEN l.is_reverse THEN l.elevation_gain_m ELSE 0 END), 0) AS descent_m,
+					       COALESCE(SUM(l.distance_m), 0) AS distance_m
+					FROM (` + countedSnappedLiftsSQL("$1") + `) l
 				) snapped, (
 					SELECT COUNT(*) AS n,
-					       COALESCE(SUM(duration_s), 0) AS duration_s,
-					       COALESCE(SUM(ascent_m), 0) AS ascent_m,
-					       COALESCE(SUM(descent_m), 0) AS descent_m,
-					       COALESCE(SUM(distance_m), 0) AS distance_m
-					FROM activity_lift_candidates
-					WHERE activity_id = $1 %s AND segment_effort_id IS NULL
-					  AND source = 'heuristic'
-					  AND NOT rejected_by_user
+					       COALESCE(SUM(l.duration_s), 0) AS duration_s,
+					       COALESCE(SUM(l.ascent_m), 0) AS ascent_m,
+					       COALESCE(SUM(l.descent_m), 0) AS descent_m,
+					       COALESCE(SUM(l.distance_m), 0) AS distance_m
+					FROM (` + countedHeuristicLiftsSQL("$1", countUnconfirmed) + `) l
 				) heuristic
 			)
-		WHERE id = $1 AND user_id = $2`,
-		segmentEffortReviewFilter, confirmedFilter)
+		WHERE id = $1 AND user_id = $2
+		RETURNING (COALESCE(old.lift_count, 0), COALESCE(old.lift_duration_s, 0), COALESCE(old.lift_ascent_m, 0), COALESCE(old.lift_descent_m, 0), COALESCE(old.lift_distance_m, 0))
+		          IS DISTINCT FROM
+		          (new.lift_count, new.lift_duration_s, new.lift_ascent_m, new.lift_descent_m, new.lift_distance_m)`
+}
+
+// loadCountedLifts returns the times of the lifts that count, by activity.
+func loadCountedLifts(ctx context.Context, q Querier, activityIDs []string) (map[string][]bestefforts.TimeRange, error) {
+	rides := make(map[string][]bestefforts.TimeRange, len(activityIDs))
+	if len(activityIDs) == 0 {
+		return rides, nil
+	}
+	rows, err := q.Query(ctx, `
+		SELECT a.id, l.started_at, l.ended_at
+		FROM unnest($1::uuid[]) a(id)
+		CROSS JOIN LATERAL (
+			SELECT started_at, ended_at FROM (`+countedSnappedLiftsSQL("a.id")+`) snapped
+			UNION ALL
+			SELECT started_at, ended_at FROM (`+countedHeuristicLiftsSQL("a.id", lifts.AutoConfirmHeuristic)+`) heuristic
+		) l
+		ORDER BY a.id, l.started_at, l.ended_at`, activityIDs)
+	if err != nil {
+		return nil, fmt.Errorf("load counted lifts: %w", err)
+	}
+	var id string
+	var ride bestefforts.TimeRange
+	_, err = pgx.ForEachRow(rows, []any{&id, &ride.Start, &ride.End}, func() error {
+		rides[id] = append(rides[id], ride)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("load counted lifts: %w", err)
+	}
+	return rides, nil
+}
+
+// CountedLiftRangesTx reads the same ordered lift intervals as best efforts.
+// A lift-row replacement reads them before and after the change in its Tx.
+func CountedLiftRangesTx(ctx context.Context, tx pgx.Tx, activityID string) ([]bestefforts.TimeRange, error) {
+	rides, err := loadCountedLifts(ctx, tx, []string{activityID})
+	return rides[activityID], err
+}
+
+func countedLiftRangesChanged(before, after []bestefforts.TimeRange) bool {
+	return !slices.EqualFunc(before, after, func(a, b bestefforts.TimeRange) bool {
+		return a.Start.Equal(b.Start) && a.End.Equal(b.End)
+	})
+}
+
+// QueueCountedLiftRangeChangeTx records a change of the intervals within the
+// same transaction as the replacement. Equal aggregate sums do not imply
+// equal intervals, so the derived results can need recomputation even then.
+// The caller starts the queued work after refreshing the lift totals.
+func QueueCountedLiftRangeChangeTx(ctx context.Context, tx pgx.Tx, userID, activityID string, before []bestefforts.TimeRange, bulk bool) (bool, error) {
+	after, err := CountedLiftRangesTx(ctx, tx, activityID)
+	if err != nil {
+		return false, err
+	}
+	if !countedLiftRangesChanged(before, after) {
+		return false, nil
+	}
+	if err := enqueueDerivedRecomputeTx(ctx, tx, activityID, userID, bulk); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (db *DB) afterLiftStatsCommit(ctx context.Context, userID, activityID string, gearIDs []string) {

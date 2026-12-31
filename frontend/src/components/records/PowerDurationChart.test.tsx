@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { PowerDurationChart } from './PowerDurationChart'
 import type { BestEffortRanked } from '@/api/bestEfforts'
@@ -50,5 +50,35 @@ describe('PowerDurationChart formatting', () => {
 
     expect(state.option.yAxis.name).toBe('W')
     expect(state.option.tooltip.valueFormatter(1234.6)).toBe(`${expectedWatts} W`)
+  })
+
+  it('prefers a plausible value over a higher probable measurement error', () => {
+    render(
+      <PowerDurationChart
+        records={[
+          { ...record, id: 'faulty', sport_group: 'cycling_virtual', value_numeric: 1900, suspicious: true },
+          { ...record, value_numeric: 280, suspicious: false },
+        ]}
+        series={[{ name: 'Bike', color: '#f97316', sportGroups: ['cycling', 'cycling_virtual'] }]}
+      />,
+    )
+
+    expect(state.option.series[0].data.filter((v: number | null) => v !== null)).toEqual([280])
+    expect(screen.queryByText('records.suspicious')).not.toBeInTheDocument()
+  })
+
+  it('marks a category when its only available value is suspicious', () => {
+    render(
+      <PowerDurationChart
+        records={[{ ...record, value_numeric: 1900, suspicious: true }]}
+        series={[{ name: 'Bike', color: '#f97316', sportGroups: ['cycling'] }]}
+      />,
+    )
+
+    const series = state.option.series[0]
+    const index = series.data.findIndex((v: unknown) => v !== null)
+    expect(series.data[index]).toMatchObject({ value: 1900, symbol: 'diamond', symbolSize: 9 })
+    expect(series.tooltip.valueFormatter(1900, index)).toContain('records.suspicious')
+    expect(screen.getByText('records.suspicious')).toBeInTheDocument()
   })
 })

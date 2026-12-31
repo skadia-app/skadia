@@ -6,10 +6,12 @@ import { GridComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { useECharts } from '@/hooks/useECharts'
 import type { BestEffortRanked } from '@/api/bestEfforts'
+import { pickBestPerCategory } from '@/lib/bestEffortRanking'
 import { POWER_DURATIONS, categoryLabel } from '@/lib/bestEffortLabels'
 import type { SupportedLanguage } from '@/i18n/languages'
 import { localeForLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { formatPower } from '@/lib/units'
+import { SuspiciousBadge } from '@/components/records/SuspiciousBadge'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer])
 
@@ -36,7 +38,6 @@ interface PowerDurationChartProps {
 export function PowerDurationChart({ records, series, height = 220, language }: PowerDurationChartProps) {
   const { t } = useTranslation()
   const locale = localeForLanguage(language ?? FALLBACK_LANGUAGE)
-  const rank1 = useMemo(() => records.filter(r => r.rank === 1), [records])
   const durationLabels = useMemo(
     () =>
       POWER_DURATIONS.map(category =>
@@ -48,16 +49,18 @@ export function PowerDurationChart({ records, series, height = 220, language }: 
   const chartSeries = useMemo(() => {
     return series
       .map(s => {
+        const best = pickBestPerCategory(records.filter(r => s.sportGroups.includes(r.sport_group)))
         const data = POWER_DURATIONS.map(cat => {
-          const matching = rank1
-            .filter(r => r.category === cat && s.sportGroups.includes(r.sport_group))
-            .sort((a, b) => (b.value_numeric ?? 0) - (a.value_numeric ?? 0))
-          return matching[0]?.value_numeric ?? null
+          const record = best.find(r => r.category === cat)
+          const value = record?.value_numeric ?? null
+          return value !== null && record?.suspicious
+            ? { value, symbol: 'diamond', symbolSize: 9, itemStyle: { color: '#d97706' } }
+            : value
         })
         return { ...s, data }
       })
       .filter(s => s.data.some(v => v !== null))
-  }, [rank1, series])
+  }, [records, series])
 
   const containerRef = useECharts(
     theme => ({
@@ -89,6 +92,13 @@ export function PowerDurationChart({ records, series, height = 220, language }: 
         type: 'line' as const,
         smooth: true,
         data: s.data,
+        tooltip: {
+          valueFormatter: (v: number | string, index: number) => {
+            const formatted = typeof v === 'number' ? formatPower(v, { locale }) : v
+            const point = s.data[index]
+            return point !== null && typeof point === 'object' ? `${formatted} (${t('records.suspicious')})` : formatted
+          },
+        },
         lineStyle: { color: s.color, width: 2 },
         itemStyle: { color: s.color },
         areaStyle: { color: hexToRgba(s.color, 0.06) },
@@ -97,7 +107,7 @@ export function PowerDurationChart({ records, series, height = 220, language }: 
         connectNulls: true,
       })),
     }),
-    [chartSeries, durationLabels, locale],
+    [chartSeries, durationLabels, locale, t],
   )
 
   if (chartSeries.length === 0) return null
@@ -114,6 +124,12 @@ export function PowerDurationChart({ records, series, height = 220, language }: 
           </span>
         </div>
         <div className="flex items-center gap-3">
+          {chartSeries.some(s => s.data.some(point => point !== null && typeof point === 'object')) && (
+            <span className="flex items-center gap-1.5">
+              <span className="w-2 h-2 rotate-45 bg-amber-600" aria-hidden="true" />
+              <SuspiciousBadge />
+            </span>
+          )}
           {chartSeries.map(s => (
             <span key={s.name} className="flex items-center gap-1.5 text-[10px] text-neutral-500 dark:text-neutral-400">
               <span className="w-2 h-2 rounded-full" style={{ backgroundColor: s.color }} />

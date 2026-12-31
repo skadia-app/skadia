@@ -132,7 +132,7 @@ func TestEffectiveConsumersAgree(t *testing.T) {
 		if cat.DistanceM <= 0 {
 			continue
 		}
-		want := bestefforts.ComputeDistanceBestEffort(effPts, cat)
+		want := bestefforts.ComputeDistanceBestEffort(effPts, cat, nil)
 		var got *int
 		err := e.pool.QueryRow(e.ctx, `SELECT elapsed_time_s FROM best_efforts WHERE activity_id = $1 AND category = $2 AND sport_group = $3`,
 			id, cat.Key, group).Scan(&got)

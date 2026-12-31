@@ -64,7 +64,7 @@ func TestDurationConsumers(t *testing.T) {
 	if err != nil || info == nil {
 		t.Fatalf("effort input: %v %v", info, err)
 	}
-	best := bestefforts.ComputeSuperlative(bestefforts.Category{Key: "sup_longest_duration"}, 0, 0, 0, float64(info.ElapsedTimeS))
+	best := bestefforts.ComputeSuperlative(bestefforts.Category{Key: "sup_longest_duration"}, 0, 0, 0, float64(info.ElapsedTimeS), 0)
 	if best == nil || best.ValueNumeric != 28800 {
 		t.Fatalf("longest: %+v", best)
 	}
