@@ -202,7 +202,7 @@ func TestUpsertHWDevice_ExportedRecorderUsesNameIndex(t *testing.T) {
 	}
 }
 
-func TestSetSensorDeviceID_SameSerialDifferentFamiliesInOneActivity(t *testing.T) {
+func TestLinkSensorDevice_SameSerialDifferentFamiliesInOneActivity(t *testing.T) {
 	ctx := context.Background()
 	db := &DB{Pool: testdb.Open(t)}
 	userID := hwDeviceTestUser(t, db)
@@ -227,15 +227,15 @@ func TestSetSensorDeviceID_SameSerialDifferentFamiliesInOneActivity(t *testing.T
 
 	want := map[int16]string{}
 	for _, s := range sensors {
-		id := upsertHWDeviceForTest(t, db, model.DeviceUpsert{
+		d := model.DeviceUpsert{
 			UserID: userID, Type: "sensor", SourceType: "antplus",
 			ManufacturerID: int(s.ManufacturerID), ProductName: s.ProductName,
 			SerialNumber: s.SerialNumber, SeenAt: seen,
-		})
-		if err := db.SetSensorDeviceID(ctx, activityID, s, id); err != nil {
-			t.Fatalf("SetSensorDeviceID(mfr=%d): %v", s.ManufacturerID, err)
 		}
-		want[s.DeviceIndex] = id
+		if err := db.LinkSensorDevice(ctx, activityID, s, d); err != nil {
+			t.Fatalf("LinkSensorDevice(mfr=%d): %v", s.ManufacturerID, err)
+		}
+		want[s.DeviceIndex] = upsertHWDeviceForTest(t, db, d)
 	}
 	if want[1] == want[2] {
 		t.Fatalf("both sensors resolved to device %s", want[1])
@@ -467,6 +467,48 @@ func TestDeleteOrphanDevicesKeepsUsedDevices(t *testing.T) {
 	slices.Sort(left)
 	if want := []string{"app", "recorder", "sensor"}; !slices.Equal(left, want) {
 		t.Errorf("devices left: %v, want %v", left, want)
+	}
+}
+
+// A device that is deleted after the lookup has found it is created again.
+func TestUpsertHWDeviceWhileItIsDeleted(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	userID := hwDeviceTestUser(t, db)
+	d := model.DeviceUpsert{UserID: userID, Type: "sensor", ProductName: "Unused", SourceType: "antplus"}
+	old := upsertHWDeviceForTest(t, db, d)
+
+	tx, err := db.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.WithoutCancel(t.Context())) //nolint:errcheck // a no-op after the commit
+	var pid int
+	if err := tx.QueryRow(t.Context(), `DELETE FROM devices WHERE id = $1 RETURNING pg_backend_pid()`, old).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		id  string
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		id, err := db.UpsertHWDevice(t.Context(), d)
+		done <- result{id, err}
+	}()
+	for waiting := false; !waiting; time.Sleep(5 * time.Millisecond) {
+		if err := db.Pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))`, pid).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got := <-done
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if device, err := db.GetHWDevice(t.Context(), got.id); err != nil || device == nil || got.id == old {
+		t.Fatalf("upsert returned %s (deleted %s): %+v, %v", got.id, old, device, err)
 	}
 }
 

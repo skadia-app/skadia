@@ -144,7 +144,7 @@ func upsertHWDevice(ctx context.Context, q rowQuerier, d model.DeviceUpsert) (st
 
 	if existingID != "" {
 		// 2. Update last_seen_at and optionally product_name/device_types/source_type.
-		_, err := q.Exec(ctx,
+		tag, err := q.Exec(ctx,
 			`UPDATE devices SET
 				last_seen_at  = GREATEST(last_seen_at, $2),
 				first_seen_at = LEAST(first_seen_at, $2),
@@ -162,7 +162,10 @@ func upsertHWDevice(ctx context.Context, q rowQuerier, d model.DeviceUpsert) (st
 		if err != nil {
 			return "", fmt.Errorf("upsert hw device (update): %w", err)
 		}
-		return existingID, nil
+		if tag.RowsAffected() > 0 {
+			return existingID, nil
+		}
+		// Deleted since the lookup: insert it again.
 	}
 
 	// 3. INSERT — partial index ON CONFLICT guards against race conditions.
@@ -701,43 +704,69 @@ func (db *DB) ReprocessRecordingDevice(ctx context.Context, activityID string, d
 	return nil
 }
 
-// SetRecordingDeviceID assigns a recording device to an activity.
-func (db *DB) SetRecordingDeviceID(ctx context.Context, activityID, deviceID string) error {
-	_, err := db.Pool.Exec(ctx,
-		`UPDATE activities SET recording_device_id = $1 WHERE id = $2`,
-		deviceID, activityID,
-	)
-	if err != nil {
-		return fmt.Errorf("set recording device id: %w", err)
+// linkHWDevice upserts the device and passes its ID to link in one transaction.
+// The device row stays locked until the commit: DeleteOrphanDevices then finds
+// the device in use, not an unused one whose link is about to be written.
+func (db *DB) linkHWDevice(ctx context.Context, d model.DeviceUpsert, link func(q rowQuerier, deviceID string) error) error {
+	for attempt := 0; ; attempt++ {
+		err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+			deviceID, err := upsertHWDevice(ctx, tx, d)
+			if err != nil {
+				return err
+			}
+			return link(tx, deviceID)
+		})
+		if err == nil || !RetryDeadlock(ctx, err, attempt) {
+			return err
+		}
 	}
-	return nil
 }
 
-// SetSensorDeviceID links an activity_sensors row to a hardware device.
-// Matching priority: serial_number (within the manufacturer family) →
+// LinkRecordingDevice upserts the device and assigns it to an activity as the
+// one that recorded it.
+func (db *DB) LinkRecordingDevice(ctx context.Context, activityID string, d model.DeviceUpsert) error {
+	return db.linkHWDevice(ctx, d, func(q rowQuerier, deviceID string) error {
+		if _, err := q.Exec(ctx,
+			`UPDATE activities SET recording_device_id = $1 WHERE id = $2`,
+			deviceID, activityID,
+		); err != nil {
+			return fmt.Errorf("link recording device: %w", err)
+		}
+		return nil
+	})
+}
+
+// LinkSensorDevice upserts the device and links the activity_sensors row of sr
+// to it. Matching priority: serial_number (within the manufacturer family) →
 // ant_device_number → manufacturer_id+product_name.
 // This intentionally uses field-based matching, NOT array index / device_index.
-func (db *DB) SetSensorDeviceID(ctx context.Context, activityID string, sr model.SensorRecord, deviceID string) error {
+func (db *DB) LinkSensorDevice(ctx context.Context, activityID string, sr model.SensorRecord, d model.DeviceUpsert) error {
+	return db.linkHWDevice(ctx, d, func(q rowQuerier, deviceID string) error {
+		return setSensorDeviceID(ctx, q, activityID, sr, deviceID)
+	})
+}
+
+func setSensorDeviceID(ctx context.Context, q rowQuerier, activityID string, sr model.SensorRecord, deviceID string) error {
 	var err error
 
 	if sr.SerialNumber != nil {
 		// Same identity rule as UpsertHWDevice / idx_devices_serial: one
 		// activity may carry sensors of different manufacturer families that
 		// report the same serial number.
-		_, err = db.Pool.Exec(ctx,
+		_, err = q.Exec(ctx,
 			`UPDATE activity_sensors SET device_id = $1
 			 WHERE activity_id = $2 AND serial_number = $3
 			   AND skadia_device_manufacturer_family(manufacturer_id) = skadia_device_manufacturer_family($4)`,
 			deviceID, activityID, *sr.SerialNumber, int(sr.ManufacturerID),
 		)
 	} else if sr.AntDeviceNumber != nil {
-		_, err = db.Pool.Exec(ctx,
+		_, err = q.Exec(ctx,
 			`UPDATE activity_sensors SET device_id = $1
 			 WHERE activity_id = $2 AND ant_device_number = $3 AND serial_number IS NULL`,
 			deviceID, activityID, *sr.AntDeviceNumber,
 		)
 	} else {
-		_, err = db.Pool.Exec(ctx,
+		_, err = q.Exec(ctx,
 			`UPDATE activity_sensors SET device_id = $1
 			 WHERE activity_id = $2
 			   AND manufacturer_id = $3

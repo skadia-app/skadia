@@ -68,15 +68,10 @@ func (s *Service) persistImportedContents(
 	if data.RecordingDevice != nil {
 		data.RecordingDevice.UserID = userID
 		data.RecordingDevice.SeenAt = data.StartedAt
-		deviceID, err := s.DB.UpsertHWDevice(ctx, *data.RecordingDevice)
-		if err != nil {
-			slog.Error("upsert recording device failed", "activity", activityID, "reason", importdiag.LogReason(err))
-		} else if deviceID != "" {
-			if err := s.DB.SetRecordingDeviceID(ctx, activityID, deviceID); err != nil {
-				slog.Error("set recording device id failed", "activity", activityID, "reason", importdiag.LogReason(err))
-			} else {
-				recorderOK = true
-			}
+		if err := s.DB.LinkRecordingDevice(ctx, activityID, *data.RecordingDevice); err != nil {
+			slog.Error("link recording device failed", "activity", activityID, "reason", importdiag.LogReason(err))
+		} else {
+			recorderOK = true
 		}
 	}
 
