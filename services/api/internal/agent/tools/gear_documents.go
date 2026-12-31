@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -86,9 +85,7 @@ type gearDocumentTotals struct {
 func (t *gearDocumentTotals) add(cents *int64, currency *string) any {
 	code := ""
 	if currency != nil {
-		if c := strings.ToUpper(strings.TrimSpace(*currency)); currencies.Known(c) {
-			code = c
-		}
+		code, _ = currencies.Parse(*currency)
 	}
 	switch {
 	case cents == nil:

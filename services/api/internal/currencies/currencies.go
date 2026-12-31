@@ -3,6 +3,7 @@ package currencies
 
 import (
 	"slices"
+	"strings"
 	"sync"
 
 	"golang.org/x/text/currency"
@@ -27,4 +28,13 @@ var codes = sync.OnceValue(func() []string {
 func Known(code string) bool {
 	_, found := slices.BinarySearch(codes(), code)
 	return found
+}
+
+// Parse reads a code as people write it, in any case and with surrounding
+// space. Without a known currency it returns "" and false.
+func Parse(text string) (string, bool) {
+	if code := strings.ToUpper(strings.TrimSpace(text)); Known(code) {
+		return code, true
+	}
+	return "", false
 }
