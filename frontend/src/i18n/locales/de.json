@@ -1016,6 +1016,22 @@
         }
       }
     },
+    "shippedOverlays": {
+      "names": {
+        "dwd_satellite": "Satellitenbild",
+        "dwd_temperature_forecast": "Temperaturprognose",
+        "dwd_rain_forecast": "Regenprognose",
+        "dwd_rain_radar": "Regenradar",
+        "dwd_wind_forecast": "Windprognose"
+      },
+      "notes": {
+        "dwd_satellite": "Alle drei Stunden eine neue Aufnahme, nachts im Infrarot. Die neueste kann mehrere Stunden alt sein.",
+        "dwd_temperature_forecast": "Modellvorhersage für Europa in 2 m Höhe, Raster rund 7 km. In den Bergen nur eine Tendenz.",
+        "dwd_rain_forecast": "Modellvorhersage für Europa, Regen und Schnee der vorangegangenen Stunde, Raster rund 7 km. Grau heißt hier weniger als 2 mm. In den Bergen nur eine Tendenz.",
+        "dwd_rain_radar": "Messung für Deutschland und Umgebung, dazu eine Vorhersage für etwa 2 Stunden. Grau oder außerhalb heißt: keine Daten, nicht trocken. Hinter Bergen kann Regen fehlen.",
+        "dwd_wind_forecast": "Modellvorhersage in 10 m Höhe, Raster rund 28 km. In den Bergen nur eine Tendenz. Das Ende mit den Querstrichen zeigt dorthin, woher der Wind kommt. Halber Querstrich {{half}}, ganzer {{full}}, Dreieck {{triangle}}; mehrere zählen zusammen. Kreis: fast windstill."
+      }
+    },
     "layers": {
       "title": "Layer",
       "open": "Layer öffnen",
@@ -1085,6 +1101,9 @@
         "unreachable": "Die verfügbaren Zeiten lassen sich gerade nicht laden.",
         "none": "Der Dienst nennt keine Zeiten.",
         "drawing": "Die Karte wird geladen …",
+        "incomplete": "Ein Teil der Karte fehlt, weil der Dienst nicht alle Bilder liefert. Leere Flächen sagen nichts aus.",
+        "uncovered": "In der Kartenmitte hat diese Karte keine Daten.",
+        "forecast": "Vorhersage, keine Messung.",
         "outdated": "Noch kein neuer Stand. Zuletzt geladen: {{time}}.",
         "noData": "Für diese Zeit keine Daten (geprüft in der Kartenmitte).",
         "failed": "Der Dienst liefert die Karte für diese Zeit gerade nicht."

@@ -28,6 +28,10 @@ export function areaFields([west, south, east, north]: MapArea): Record<AreaFiel
 export const areasOverlap = (a: MapArea, b: MapArea): boolean =>
   a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 
+/** Whether a place is in an area. The map can show the world several times, so its longitudes may be beyond 180. */
+export const isInArea = ([west, south, east, north]: MapArea, lng: number, lat: number): boolean =>
+  south <= lat && lat <= north && (((lng - west) % 360) + 360) % 360 <= east - west
+
 export type AreaProblem = 'incomplete' | 'invalid'
 
 /** Reads the four fields of a form, in the order of AREA_FIELDS. All empty means no area. */

@@ -1,20 +1,16 @@
 // Asks the services behind the map templates whether the templates still work
 // in a browser and whether the terms of use are still the ones that were read.
-import { beforeAll, describe, it, vi } from 'vitest'
+import { beforeAll, describe, it } from 'vitest'
 import { MAP_LAYER_TEMPLATES, type MapLayerTemplate } from '@/lib/mapLayerTemplates'
 import { layerArea, tileInMiddle } from '@/lib/mapLayerArea'
-import { loadMapService } from '@/lib/mapService'
 import { addressText, asksForImages, serviceAddress } from '@/lib/mapServiceAddress'
-import type { MapService } from '@/lib/serviceCapabilities'
-import { fillTileTemplate, type TileCoordinate } from '@/lib/tileTemplate'
+import type { TileCoordinate } from '@/lib/tileTemplate'
 import { tileAt } from '@/lib/webMercator'
 import { PRODUCT_LICENSE, SERVICE_TERMS } from './mapLayerTerms'
+import { describedBy, HTTPS_PAGE, imageOf, load, loadAsBrowser } from './mapServices'
 
-const HTTPS_PAGE = 'https://skadia.example'
 const HTTP_PAGE = 'http://skadia.example:8080'
 const PRODUCT_CATALOG = 'https://geodaten.bayern.de/opengeodata/json/opengeodata_datensaetze.json'
-
-const load = globalThis.fetch
 
 /** Where maps show something that are empty in the middle of their area. */
 const SHOWN_AT: Partial<Record<string, [lng: number, lat: number]>> = {
@@ -34,40 +30,7 @@ function product({ source }: MapLayerTemplate): string | null {
   return url.hostname === new URL(PRODUCT_CATALOG).hostname ? url.searchParams.get('pn') : null
 }
 
-/** Loads for a page of the given origin. Node itself does not check whether the page may read the answer. */
-async function loadFor(origin: string, address: string, init?: RequestInit): Promise<Response> {
-  const headers = new Headers(init?.headers)
-  headers.set('Origin', origin)
-  const response = await load(address, { ...init, headers })
-  const allowed = response.headers.get('Access-Control-Allow-Origin')
-  if (allowed !== '*' && allowed !== origin) {
-    throw new TypeError(`${address}: HTTP ${response.status}, readable for ${allowed ?? 'no other origin'}`)
-  }
-  return response
-}
-
-const described = new Map<string, Promise<MapService>>()
-
-/** What a service says about itself, loaded once for all its templates. */
-function describedBy(address: string): Promise<MapService> {
-  const known = described.get(address)
-  if (known) return known
-  const loading = loadMapService(address, new AbortController().signal).then(result => {
-    if (result && 'service' in result) return result.service
-    // The next try asks again.
-    described.delete(address)
-    throw new Error(`${address}: ${JSON.stringify(result?.problem)}`)
-  })
-  described.set(address, loading)
-  return loading
-}
-
-const startsWith = (image: Buffer, ...bytes: number[]) => image.subarray(0, bytes.length).equals(Buffer.from(bytes))
-const isImage = (answer: Buffer) => startsWith(answer, 0x89, 0x50, 0x4e, 0x47) || startsWith(answer, 0xff, 0xd8, 0xff)
-
-beforeAll(() => {
-  vi.stubGlobal('fetch', (address: string, init?: RequestInit) => loadFor(HTTPS_PAGE, address, init))
-})
+beforeAll(loadAsBrowser)
 
 describe.each(MAP_LAYER_TEMPLATES)('$id', template => {
   const { layer } = template
@@ -76,25 +39,17 @@ describe.each(MAP_LAYER_TEMPLATES)('$id', template => {
   const shownAt = SHOWN_AT[template.id]
   const tile = shownAt ? tileAt(shownAt, overview.z) : overview
 
-  async function imageOf(coordinate: TileCoordinate): Promise<Buffer> {
-    const address = fillTileTemplate(layer.url_template, coordinate, layer.tile_size)!
-    const response = await loadFor(template.httpsOnly ? HTTPS_PAGE : HTTP_PAGE, address)
-    const answer = Buffer.from(await response.arrayBuffer())
-    if (!response.ok || !isImage(answer)) {
-      throw new Error(`${address}: HTTP ${response.status}, ${answer.length} bytes that are no image`)
-    }
-    return answer
-  }
+  const image = (coordinate: TileCoordinate) => imageOf(layer, coordinate, template.httpsOnly ? HTTPS_PAGE : HTTP_PAGE)
 
   it('sends images to browsers', async ({ expect }) => {
-    const image = await imageOf(tile)
+    const shown = await image(tile)
     // Far outside of its area a service draws nothing, but still sends an image.
-    if (service !== null) expect(image.equals(await imageOf({ ...tile, x: 0 }))).toBe(false)
+    if (service !== null) expect(shown.equals(await image({ ...tile, x: 0 }))).toBe(false)
   })
 
   it('sends images at the largest zoom level', async () => {
     const steps = 2 ** (layer.max_zoom! - tile.z)
-    await imageOf({ z: layer.max_zoom!, x: (tile.x + 0.5) * steps, y: (tile.y + 0.5) * steps })
+    await image({ z: layer.max_zoom!, x: (tile.x + 0.5) * steps, y: (tile.y + 0.5) * steps })
   })
 
   it.runIf(service !== null)('is offered with all its layers', async ({ expect }) => {

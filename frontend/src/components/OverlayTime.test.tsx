@@ -2,10 +2,12 @@ import { useState } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { UserMapLayer } from '@/api/mapLayers'
+import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
 import { type TimeStep, timeFormatter } from '@/lib/wmsTime'
 import { wms130 } from '@/test/wmsService'
 import OverlayTime from './OverlayTime'
+
+vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'de', units: 'metric' }) }))
 
 const layer = {
   id: 1,
@@ -44,15 +46,17 @@ describe('OverlayTime', () => {
   })
 
   interface RowProps {
-    of?: UserMapLayer
+    of?: MapLayer | UserMapLayer
     slow?: boolean
     /** Whether the map has the images of the chosen time. */
     loaded?: boolean
     /** Whether some of them are missing. */
     incomplete?: boolean
     outdated?: number
+    /** Whether the map shows a place the overlay does not cover. */
+    uncovered?: boolean
   }
-  function Row({ of = layer, slow = false, loaded = true, incomplete = false, outdated }: RowProps) {
+  function Row({ of = layer, slow = false, loaded = true, incomplete = false, outdated, uncovered = false }: RowProps) {
     const [time, setTime] = useState<TimeStep | null>(null)
     const [open, setOpen] = useState(false)
     return (
@@ -67,6 +71,7 @@ describe('OverlayTime', () => {
           inView={loaded ? time?.value : undefined}
           incomplete={incomplete}
           outdated={outdated}
+          uncovered={uncovered}
         />
         <output>{time?.value ?? 'current'}</output>
       </>
@@ -75,13 +80,13 @@ describe('OverlayTime', () => {
   /** The button that says what is shown and folds the choice in and out. */
   const summary = () => screen.getByRole('button', { name: /^Regen (?:Aktuell|\d)/ })
   const fold = () => fireEvent.click(summary())
-  const show = (props: RowProps = {}) => {
+  const show = (props: RowProps = {}, name = 'Regen') => {
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
     )
     const page = render(<Row {...props} />, { wrapper })
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
-    fold()
+    fireEvent.click(screen.getByRole('button', { name: `${name} Aktuell` }))
     return page
   }
   const list = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Zeit für Regen' })
@@ -342,6 +347,62 @@ describe('OverlayTime', () => {
   it('says how old the current state is when it cannot be renewed', () => {
     show({ outdated: Date.UTC(2031, 4, 1, 11, 40, 12) })
     expect(screen.getByText(`Noch kein neuer Stand. Zuletzt geladen: ${at(11, 40)}.`)).toBeInTheDocument()
+  })
+
+  it('says that images are missing or that the place is not covered, so that nobody takes the map for dry', async () => {
+    const missing = /^Ein Teil der Karte fehlt/
+    const { rerender } = show({ incomplete: true })
+    expect(screen.getByText(missing)).toBeInTheDocument()
+    expect(screen.queryByText(/hat diese Karte keine Daten/)).not.toBeInTheDocument()
+    await listed(3)
+    // For a chosen time the check of the middle of the map may explain more.
+    click('Regen: frühere Zeit')
+    expect(await screen.findByText(missing)).toBeInTheDocument()
+    rerender(<Row uncovered />)
+    expect(screen.getByText('In der Kartenmitte hat diese Karte keine Daten.')).toBeInTheDocument()
+    expect(screen.queryByText(missing)).not.toBeInTheDocument()
+  })
+
+  it('has one message when a whole time cannot be loaded', async () => {
+    tile = () => new Response('', { status: 503 })
+    show({ incomplete: true })
+    await listed(3)
+    click('Regen: frühere Zeit')
+    expect(await screen.findByText(/^Der Dienst liefert die Karte/)).toBeInTheDocument()
+    expect(screen.queryByText(/^Ein Teil der Karte fehlt/)).not.toBeInTheDocument()
+  })
+
+  it('uses the translated name of a shipped overlay for the time controls', async () => {
+    const radar = {
+      ...layer,
+      scope: 'instance',
+      is_system: true,
+      key: 'dwd_rain_radar',
+      name: 'Rain radar',
+    } as MapLayer
+    show({ of: radar }, 'Regenradar')
+    const select = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Zeit für Regenradar' })
+    await waitFor(() => expect(select.options).toHaveLength(4))
+    expect(screen.getByRole('slider', { name: 'Regenradar: Zeitleiste' })).toBeInTheDocument()
+  })
+
+  it('tells the forecast of a shipped radar from its measurements and explains the map', async () => {
+    const radar = { ...layer, scope: 'instance', is_system: true, key: 'dwd_rain_radar' } as unknown as MapLayer
+    const { unmount } = show({ of: radar })
+    expect(screen.getByText(/keine Daten, nicht trocken/)).toBeInTheDocument()
+    await listed(3)
+    const forecast = () => screen.queryByText('Vorhersage, keine Messung.')
+    expect(forecast()).not.toBeInTheDocument()
+    click('Regen: spätere Zeit')
+    expect(chosen()).toBe('2031-05-01T12:10:00Z')
+    expect(forecast()).toBeInTheDocument()
+    click('Regen: frühere Zeit')
+    expect(forecast()).not.toBeInTheDocument()
+    unmount()
+    show()
+    await listed(3)
+    click('Regen: spätere Zeit')
+    expect(forecast()).not.toBeInTheDocument()
   })
 
   it('says when there are no times or the service does not answer', async () => {

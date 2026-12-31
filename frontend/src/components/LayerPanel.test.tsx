@@ -9,6 +9,7 @@ import type { CoverageOverlayState } from '@/hooks/useCoverageOverlays'
 import type { MapOverlayState } from '@/lib/mapFilterState'
 import type { OverlayStatus } from '@/lib/vectorOverlay'
 
+vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'de', units: 'metric' }) }))
 vi.mock('@/hooks/useSystemLayerVisibility', () => ({
   useSystemLayerVisibility: () => ({
     isLoading: false,
@@ -66,6 +67,7 @@ function renderPanel(
   overlayStatus: LayerPanelProps['overlayStatus'] = {},
   systemOverlays: MapLayer[] = [],
   tooFarOut: LayerPanelProps['tooFarOut'] = new Set(),
+  systemOverlayEnabled: LayerPanelProps['systemOverlayEnabled'] = {},
 ) {
   return render(
     <BrowserRouter>
@@ -78,7 +80,7 @@ function renderPanel(
         onCoverageUpdate={vi.fn()}
         onCoverageToggleLayer={vi.fn()}
         systemOverlays={systemOverlays}
-        systemOverlayEnabled={{}}
+        systemOverlayEnabled={systemOverlayEnabled}
         systemOverlayOpacity={{}}
         onToggleSystemOverlay={vi.fn()}
         onSetSystemOverlayOpacity={vi.fn()}
@@ -280,6 +282,43 @@ describe('LayerPanel overlays of the installation', () => {
     renderPanel(80, vi.fn(), vi.fn(), {}, {}, [overlay(1, 'Overlay 1', 'weather')])
     expect(screen.getByText('Overlay 1')).toBeInTheDocument()
     expect(groups()).toEqual([])
+  })
+})
+
+describe('LayerPanel shipped weather maps', () => {
+  const wind: MapLayer = {
+    ...userLayer(100),
+    id: 7,
+    key: 'dwd_wind_forecast',
+    name: 'Wind forecast',
+    category: 'weather',
+    scope: 'instance',
+    is_system: true,
+    url_template: 'https://maps.example.test/wms?REQUEST=GetMap&LAYERS=a&BBOX={bbox-epsg-3857}',
+  }
+  const NOTE = /In den Bergen nur eine Tendenz.*Halber Querstrich 9 km\/h, ganzer 19 km\/h, Dreieck 93 km\/h/
+  const show = (map: MapLayer, enabled: boolean) =>
+    renderPanel(80, vi.fn(), vi.fn(), {}, {}, [map], new Set(), { [map.key]: enabled })
+
+  it('say what they show and what they cannot tell once they are on', () => {
+    const { unmount } = show(wind, false)
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument()
+    unmount()
+    show(wind, true)
+    expect(screen.getByRole('checkbox', { name: 'Windprognose' })).toBeInTheDocument()
+    expect(screen.getByText(NOTE)).toBeInTheDocument()
+  })
+
+  it('have no legend button when the service has nothing to show', () => {
+    show(wind, true)
+    for (const button of screen.getAllByRole('button', { name: 'Optionen ausklappen' })) fireEvent.click(button)
+    expect(screen.queryByRole('button', { name: /^Legende/ })).not.toBeInTheDocument()
+  })
+
+  it('are not mixed up with a map of the administrator', () => {
+    show({ ...wind, is_system: false }, true)
+    expect(screen.getByRole('checkbox', { name: 'Wind forecast' })).toBeInTheDocument()
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument()
   })
 })
 

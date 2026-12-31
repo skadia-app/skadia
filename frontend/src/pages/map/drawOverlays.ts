@@ -213,7 +213,7 @@ export interface TimeProgress {
   slow: readonly string[]
   /** The chosen times whose images are all there. */
   inView: Readonly<Record<string, string>>
-  /** Those that lack images because they could not be loaded. */
+  /** Those that lack images because they could not be loaded. While the current state is renewed, the one still shown counts. */
   incomplete: readonly string[]
   /** When the map began to load the current state, where that is long ago. */
   outdated: Readonly<Record<string, number>>
@@ -232,7 +232,7 @@ export function timeProgress(drawn: OverlayStack): TimeProgress {
     inView: Object.fromEntries(
       entries.flatMap(([id, { time, waited }]) => (time !== null && waited === undefined ? [[id, time]] : [])),
     ),
-    incomplete: ids(({ drawing }) => gaps(drawing) > 0),
+    incomplete: ids(({ drawing, former, renewing }) => gaps((renewing && former) || drawing) > 0),
     outdated: Object.fromEntries(
       entries.flatMap(([id, entry]) => {
         const { since } = entry.former ?? entry.drawing

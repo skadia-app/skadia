@@ -45,6 +45,8 @@ func TestMigration_MapLayersShippedFlag_RoundTrip(t *testing.T) {
 	}
 	down, up := readMigrationSQL(t, "*_map_layers_shipped_flag.down.sql"), readMigrationSQL(t, "*_map_layers_shipped_flag.up.sql")
 
+	// Later migrations are undone first.
+	exec(readMigrationSQL(t, "*_map_layers_weather.down.sql"))
 	exec(`DELETE FROM map_layers WHERE NOT is_system OR key = 'local'`)
 	exec(`
 		INSERT INTO map_layers (key, role, name, source_kind, url_template, style_url, is_system) VALUES

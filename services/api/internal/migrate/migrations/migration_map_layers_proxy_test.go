@@ -28,6 +28,8 @@ func TestMigration_MapLayersProxy_ConstraintsAndRoundTrip(t *testing.T) {
 	}
 	down, up := readMigrationSQL(t, "*_map_layers_proxy.down.sql"), readMigrationSQL(t, "*_map_layers_proxy.up.sql")
 
+	// Later migrations are undone first. Maps with a choice of times cannot be loaded through the server.
+	exec(readMigrationSQL(t, "*_map_layers_weather.down.sql"))
 	exec(down)
 	exec(down)
 	if columnExists(t, tx, "user_map_layers", "proxy_through_backend") || !columnExists(t, tx, "map_layers", "proxy_through_backend") {

@@ -22,6 +22,7 @@ import { reconcileMapLayerOrder } from './mapLayerOrder'
 import type { TimeProgress } from './drawOverlays'
 import { useLayersTooFarOut } from './useLayersTooFarOut'
 import { useMapOverlays } from './useMapOverlays'
+import { useUncoveredOverlays } from './useUncoveredOverlays'
 
 const defaultOverlayState: MapOverlayState = {
   showSummits: false,
@@ -38,6 +39,8 @@ export interface OverlayTimesState extends TimeProgress {
   layers: MapLayer[]
   times: Record<string, TimeStep | null>
   onSetTime: (id: string, time: TimeStep | null) => void
+  /** Those that do not cover the middle of the map. */
+  uncovered: readonly string[]
 }
 
 export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
@@ -60,17 +63,28 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
   const [sysOverlayOpacity, setSysOverlayOpacity] = useState<Record<string, number>>({})
   const [overlayTimes, setOverlayTimes] = useState<Record<string, TimeStep | null>>({})
 
+  const overlayVisibility = useMemo(
+    () =>
+      overlayLayers.map(layer => ({ layer, visible: isOwnMapLayer(layer) || Boolean(sysOverlayEnabled[layer.key]) })),
+    [overlayLayers, sysOverlayEnabled],
+  )
   const shownOverlays = useMemo(
     () =>
-      overlayLayers.map(layer => {
+      overlayVisibility.map(({ layer, visible }) => {
         const own = isOwnMapLayer(layer)
         const opacity = (own ? undefined : sysOverlayOpacity[layer.key]) ?? layer.default_opacity ?? 100
-        const visible = own || Boolean(sysOverlayEnabled[layer.key])
         return { layer, opacity, visible, time: overlayTimes[mapLayerId(layer)]?.value ?? null }
       }),
-    [overlayLayers, sysOverlayEnabled, sysOverlayOpacity, overlayTimes],
+    [overlayVisibility, sysOverlayOpacity, overlayTimes],
   )
   const { status: overlayStatus, progress } = useMapOverlays(mapRef, styleVersion, shownOverlays, applyOrderRef)
+
+  const timedOverlays = useMemo(
+    () =>
+      overlayVisibility.filter(({ layer, visible }) => visible && layer.time_mode === 'wms').map(({ layer }) => layer),
+    [overlayVisibility],
+  )
+  const uncovered = useUncoveredOverlays(mapRef, styleVersion, timedOverlays)
 
   // Whether there is data for a chosen time is checked in the middle of the map.
   useEffect(() => {
@@ -197,9 +211,8 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
     onMoveTo: moveLayerTo,
   }
   const times: OverlayTimesState = {
-    layers: shownOverlays
-      .filter(({ layer, visible }) => visible && layer.time_mode === 'wms')
-      .map(({ layer }) => layer),
+    layers: timedOverlays,
+    uncovered,
     times: overlayTimes,
     onSetTime: handleSetOverlayTime,
     ...progress,

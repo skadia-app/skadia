@@ -4,14 +4,18 @@ import { TriangleAlert } from 'lucide-react'
 import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
 import OverlayLegend from '@/components/OverlayLegend'
 import OverlayStatusNote from '@/components/OverlayStatusNote'
+import ShippedOverlayNote from '@/components/ShippedOverlayNote'
 import type { UserMapLayerDisplay } from '@/hooks/useUserMapLayers'
+import { displayMapLayerName } from '@/lib/i18nDisplay'
 import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
-import { hasOverlayService } from '@/lib/overlayService'
+import { hasOverlayLegend } from '@/lib/overlayService'
+import { shippedOverlayNote } from '@/lib/shippedOverlays'
 import type { OverlayStatus } from '@/lib/vectorOverlay'
+import { LayerNote } from './LayerNote'
 import { LayerRow, OpacityRow } from './LayerRow'
 import type { RowDragProps } from './useLayerDrag'
 
-/** Below an overlay: its legend, for maps whose service can be asked, and why it is not shown. */
+/** Below an overlay: what a shipped one shows, its legend, for maps whose service can be asked, and why it is not shown. */
 function OverlayNotes({
   layer,
   status,
@@ -23,9 +27,15 @@ function OverlayNotes({
   enabled: boolean
   expanded: boolean
 }) {
+  const note = shippedOverlayNote(layer)
   return (
     <>
-      {expanded && hasOverlayService(layer) && (
+      {(enabled || expanded) && note && (
+        <LayerNote fixed>
+          <ShippedOverlayNote text={note} />
+        </LayerNote>
+      )}
+      {expanded && hasOverlayLegend(layer) && (
         <div className="pl-7 pr-2 pb-1">
           <OverlayLegend layer={layer} />
         </div>
@@ -147,6 +157,7 @@ export function InstanceOverlayRow({
   onSetOpacity: (key: string, opacity: number) => void
   tooFarOut: boolean
 }) {
+  const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   const opacityId = useId()
 
@@ -156,7 +167,7 @@ export function InstanceOverlayRow({
       <LayerRow
         checked={enabled}
         onChange={v => onToggle(layer.key, v)}
-        label={layer.name}
+        label={displayMapLayerName(layer, t)}
         opacity={opacity}
         expanded={expanded}
         onToggleOptions={() => setExpanded(e => !e)}
