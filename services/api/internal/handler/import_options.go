@@ -17,6 +17,9 @@ type importOptionsRequest struct {
 	Through    *string                   `json:"date_to"`
 	Strategy   importer.ConflictStrategy `json:"conflict_strategy"`
 
+	// IncludeDeleted imports deleted activities of a Garmin export again.
+	IncludeDeleted bool `json:"include_deleted"`
+
 	// Older API clients send inclusive RFC 3339 instants under the Go field names.
 	LegacyFrom     *time.Time                `json:"DateFrom"`
 	LegacyTo       *time.Time                `json:"DateTo"`
@@ -34,7 +37,7 @@ func (h *Handler) resolveImportOptions(w http.ResponseWriter, r *http.Request, u
 	if !model.ValidConflictStrategy(string(strategy)) || (req.LegacyStrategy != "" && req.LegacyStrategy != strategy) {
 		return invalid("invalid conflict strategy")
 	}
-	opts := importer.ImportOptions{Categories: req.Categories, ConflictStrategy: strategy}
+	opts := importer.ImportOptions{Categories: req.Categories, ConflictStrategy: strategy, IncludeDeleted: req.IncludeDeleted}
 	if req.From == nil && req.Through == nil {
 		opts.DateFrom = req.LegacyFrom
 		if req.LegacyTo != nil {

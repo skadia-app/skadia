@@ -107,6 +107,29 @@ describe('ExportImportProgress', () => {
     expect(screen.getByRole('link', { name: /1 activity .* already linked to another/ })).toBeInTheDocument()
   })
 
+  it('names deleted activities that were left out', () => {
+    show({
+      module_results: [
+        {
+          kind: 'activities',
+          created: 0,
+          skipped: 3,
+          open: 0,
+          failed: 0,
+          review: [
+            { reason: 'deleted', count: 2, names: ['2026-01-02', '2026-01-03'] },
+            { reason: 'legs_kept', count: 1, names: ['2026-01-04'] },
+          ],
+        },
+      ],
+    })
+    expect(screen.getByText(/2 .*deleted/)).toBeInTheDocument()
+    expect(screen.getByText('2026-01-02, 2026-01-03')).toBeInTheDocument()
+    expect(screen.getByText(/1 multisport activity .*kept its legs/)).toBeInTheDocument()
+    expect(screen.getByText('2026-01-04')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /deleted/ })).not.toBeInTheDocument()
+  })
+
   it('shows a failed import with its counts', () => {
     show({
       status: 'failed',

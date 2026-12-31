@@ -117,6 +117,22 @@ func (r *ImportResult) ReportActivity(ctx context.Context, tracker *database.Imp
 	}
 }
 
+// SkipDeleted records a recording that is left out because its activity was
+// deleted, and reports whether err says so. name returns what identifies it.
+func (r *ImportResult) SkipDeleted(ctx context.Context, tracker *database.ImportTracker, err error, name func() string) bool {
+	reason := ReviewDeleted
+	switch {
+	case errors.Is(err, importer.ErrLegsKept):
+		reason = ReviewLegsKept
+	case !errors.Is(err, importer.ErrDeletedRecording):
+		return false
+	}
+	r.Skipped++
+	tracker.Skipped(ctx, "deleted", nil)
+	AddReview(&r.Review, reason, name())
+	return true
+}
+
 // CountReplacedLegs runs once per file, even if several source rows
 // describe it. An older recording stored unsplit has just one activity.
 func (r *ImportResult) CountReplacedLegs(m *importer.MultisportResult) {
@@ -129,11 +145,12 @@ func (r *ImportResult) CountReplacedLegs(m *importer.MultisportResult) {
 // The history keeps its one entry for the whole recording.
 func (r *ImportResult) ReportMultisport(ctx context.Context, tracker *database.ImportTracker, m *importer.MultisportResult) {
 	if m.Status == "skipped" {
-		r.Skipped++
+		r.Skipped += max(1, m.DeletedLegs)
 		tracker.Skipped(ctx, "duplicate", &m.ParentID)
 		return
 	}
 	tracker.Completed(ctx, m.ParentID)
+	r.Skipped += m.DeletedLegs
 	if m.RecordingReplaced {
 		r.CountReplacedLegs(m)
 		return
@@ -201,6 +218,8 @@ const (
 	ReviewEditsKept     = "edits_kept"          // the activity is trimmed or split, so another recording did not replace its own
 	ReviewNotTrimmed    = "not_trimmed"         // the period the service lists does not fit the recording, which was stored as a whole
 	ReviewSameRecording = "shared_recording"    // the activity shares its recording with one just created and was not created itself
+	ReviewDeleted       = "deleted"             // the activity was deleted in Skadia and not created again
+	ReviewLegsKept      = "legs_kept"           // the multisport activity was deleted but not its legs, so it was not created again
 	ReviewIDTaken       = "id_taken"            // another activity already has the ID the service gave this one
 	ReviewProfileFTP    = "profile_ftp"         // the FTP of the profile was kept and may not be that for cycling
 )

@@ -44,6 +44,7 @@ const reasonKeys = new Map([
 const skipReasonKeys = new Map([
   ['duplicate', 'alreadyPresent'],
   ['duplicate_corrected', 'alreadyPresentCorrected'],
+  ['deleted', 'deleted'],
   ['edits_kept', 'editsKept'],
   ['shared_recording', 'sharedRecording'],
   ['date_filtered', 'dateFiltered'],

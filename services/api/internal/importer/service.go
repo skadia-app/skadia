@@ -562,6 +562,12 @@ func (s *Service) findOrInsertActivity(ctx context.Context, userID string, data 
 		return match.ExistingActivityID, false, nil
 	}
 
+	// Only after the search for an activity: if it was deleted since, the
+	// deletion is visible now.
+	if err := s.refuseDeleted(ctx, userID, data.FileHash, nil, meta); err != nil {
+		return "", false, err
+	}
+
 	// The initial INSERT and the pending marker must commit together.
 	data.ImportPendingHash = data.FileHash
 	var inserted *model.Activity
@@ -592,6 +598,32 @@ func (s *Service) findOrInsertActivity(ctx context.Context, userID string, data 
 	}
 	slog.Info("concurrent duplicate upload resolved via unique constraint", "existing", existing.ID)
 	return existing.ID, false, nil
+}
+
+// ErrDeletedRecording means that the account deleted the activity of a recording
+// and the import leaves it out.
+var ErrDeletedRecording = errors.New("activity of this recording was deleted")
+
+// refuseDeleted returns ErrDeletedRecording for a recording without an activity
+// if the account deleted it and the import skips such recordings.
+func (s *Service) refuseDeleted(ctx context.Context, userID, fileHash string, legHashes []string, meta *ImportMetadata) error {
+	if !meta.SkipDeleted {
+		return nil
+	}
+	deleted := meta.legDeleted
+	if !deleted {
+		var err error
+		deleted, err = s.DB.IsDeletedRecording(ctx, userID, database.ImportedRecording{
+			FileHash: fileHash, GarminActivityID: meta.GarminActivityID, LegHashes: legHashes, ParentID: meta.ParentID,
+		})
+		if err != nil {
+			return err
+		}
+	}
+	if deleted {
+		return ErrDeletedRecording
+	}
+	return nil
 }
 
 func (s *Service) startActivity(ctx context.Context, userID, id string, data *model.ActivityData, meta ImportMetadata) (*ActivityResult, error) {

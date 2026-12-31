@@ -175,7 +175,7 @@ func (t *ImportTracker) CompletedWithWarning(ctx context.Context, activityID str
 }
 
 // Skipped marks the entry as skipped. reason identifies why (e.g. "duplicate",
-// "date_filtered", "format_unsupported", "not_activity_type").
+// "deleted", "date_filtered", "format_unsupported", "not_activity_type").
 // activityID may be nil; for duplicates pass the existing activity's ID.
 // status, skip_reason, activity_id and duration_ms are written in a single UPDATE.
 func (t *ImportTracker) Skipped(ctx context.Context, reason string, activityID *string) {

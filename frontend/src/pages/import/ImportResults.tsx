@@ -26,6 +26,9 @@ const REVIEW_LINKS: Record<string, string> = {
   id_taken: '/activities',
 }
 
+/** Notes on deleted activities. There is no page to settle them on. */
+const LEFT_OUT = new Set(['deleted', 'legs_kept'])
+
 /** Reasons why items were not imported that have a text. */
 const FAILURES = new Set([
   'file_download_failed',
@@ -60,7 +63,9 @@ export function ImportResults({ results }: { results: ImportKindResult[] }) {
   const numbers = (value: number) => fmtNumber(value, {}, i18n.language)
   // Few kinds of items are corrected by an import, so their column appears only then.
   const counts = COUNTS.filter(count => count !== 'updated' || results.some(row => row.updated))
-  const notes = results.flatMap(row => row.review ?? []).filter(note => note.reason in REVIEW_LINKS)
+  const reviews = results.flatMap(row => row.review ?? [])
+  const notes = reviews.filter(note => note.reason in REVIEW_LINKS)
+  const leftOut = reviews.filter(note => LEFT_OUT.has(note.reason))
   const failures = results.flatMap(row => knownFailures(row).map(note => ({ kind: row.kind, note })))
   return (
     <div className="space-y-4">
@@ -104,6 +109,11 @@ export function ImportResults({ results }: { results: ImportKindResult[] }) {
           </tbody>
         </table>
       </div>
+      {leftOut.map(note => (
+        <div key={note.reason} className="text-sm">
+          <NoteText text={t(`importsPage.results.reasons.${note.reason}`, { count: note.count })} note={note} />
+        </div>
+      ))}
       {failures.length > 0 && (
         <section aria-label={t('importsPage.results.failures.title')}>
           <h3 className="text-sm font-medium text-neutral-900 dark:text-neutral-100">

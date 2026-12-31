@@ -261,6 +261,16 @@ func TestImportOptionBoundaries(t *testing.T) {
 			t.Errorf("%s: got %+v, response %s", tc.options, opts, rec.Body.String())
 		}
 	}
+	for options, want := range map[string]bool{`{}`: false, `{"include_deleted":false}`: false, `{"include_deleted":true}`: true} {
+		var req importOptionsRequest
+		if err := json.Unmarshal([]byte(options), &req); err != nil {
+			t.Fatal(err)
+		}
+		opts, ok := h.resolveImportOptions(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/v1/import/garmin/start", nil), userID, req)
+		if !ok || opts.IncludeDeleted != want {
+			t.Errorf("%s: include deleted = %t, %t", options, opts.IncludeDeleted, ok)
+		}
+	}
 }
 
 func TestImportRejectsInvalidOptions(t *testing.T) {

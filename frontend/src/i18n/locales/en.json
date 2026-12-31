@@ -4767,6 +4767,7 @@
         "alreadyPresent": "Already present",
         "alreadyPresentCorrected": "Already present, details corrected",
         "editsKept": "Activity is trimmed or split, recording not replaced",
+        "deleted": "Activity deleted in Skadia",
         "sharedRecording": "Another activity of the export with the same recording is already in Skadia",
         "dateFiltered": "Outside the selected period",
         "dateUnreadable": "Unreadable date",
@@ -4889,6 +4890,10 @@
     "dateFrom": "Start date",
     "dateTo": "End date",
     "dateRangeOptional": "Date range (optional)",
+    "skipDeleted": {
+      "label": "Skip deleted activities",
+      "desc": "Activities you deleted in Skadia are not created again."
+    },
     "conflict": {
       "title": "For activities that already exist:",
       "enrichMissing": {
@@ -4963,6 +4968,10 @@
         "edits_kept_other": "{{count}} activities are trimmed or split. Their recordings were not replaced by those in the export.",
         "not_trimmed_one": "The period of {{count}} activity in the export does not fit its recording. It shows the whole recording with its values. You can trim it in the editor.",
         "not_trimmed_other": "The periods of {{count}} activities in the export do not fit their recordings. They show the whole recording with its values. You can trim them in the editor.",
+        "deleted_one": "{{count}} deleted activity was skipped. To create it again, start the import once more without “Skip deleted activities”.",
+        "deleted_other": "{{count}} deleted activities were skipped. To create them again, start the import once more without “Skip deleted activities”.",
+        "legs_kept_one": "{{count}} multisport activity was not created again: you deleted it but kept its legs.",
+        "legs_kept_other": "{{count}} multisport activities were not created again: you deleted them but kept their legs.",
         "shared_recording_one": "{{count}} activity in the export comes from the same recording as another one and was not created separately. Their times do not clearly divide the recording.",
         "shared_recording_other": "{{count}} activities in the export come from the same recording as another one and were not created separately. Their times do not clearly divide the recording.",
         "id_taken_one": "{{count}} activity in the export is already linked to another activity and was created without this link. Check whether it is a duplicate.",

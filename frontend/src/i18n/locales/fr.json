@@ -4767,6 +4767,7 @@
         "alreadyPresent": "Déjà présent",
         "alreadyPresentCorrected": "Déjà présent, informations corrigées",
         "editsKept": "L'activité est rognée ou divisée, enregistrement non remplacé",
+        "deleted": "Activité supprimée dans Skadia",
         "sharedRecording": "Une autre activité de l'export avec le même enregistrement est déjà dans Skadia",
         "dateFiltered": "Hors de la période choisie",
         "dateUnreadable": "Date illisible",
@@ -4889,6 +4890,10 @@
     "dateFrom": "Date de début",
     "dateTo": "Date de fin",
     "dateRangeOptional": "Plage de dates (facultatif)",
+    "skipDeleted": {
+      "label": "Ignorer les activités supprimées",
+      "desc": "Les activités que tu as supprimées dans Skadia ne sont pas recréées."
+    },
     "conflict": {
       "title": "Pour les activités déjà présentes :",
       "enrichMissing": {
@@ -4963,6 +4968,10 @@
         "edits_kept_other": "{{count}} activités sont rognées ou divisées. Leurs enregistrements n'ont pas été remplacés par ceux de l'export.",
         "not_trimmed_one": "La période de {{count}} activité dans l'export ne correspond pas à son enregistrement. L'activité montre l'enregistrement entier avec ses valeurs. Tu peux la rogner dans l'éditeur.",
         "not_trimmed_other": "Les périodes de {{count}} activités dans l'export ne correspondent pas à leurs enregistrements. Les activités montrent l'enregistrement entier avec ses valeurs. Tu peux les rogner dans l'éditeur.",
+        "deleted_one": "{{count}} activité supprimée a été ignorée. Pour la recréer, relance l'import sans « Ignorer les activités supprimées ».",
+        "deleted_other": "{{count}} activités supprimées ont été ignorées. Pour les recréer, relance l'import sans « Ignorer les activités supprimées ».",
+        "legs_kept_one": "{{count}} activité multisport n'a pas été recréée : tu l'as supprimée, mais tu as gardé ses parties.",
+        "legs_kept_other": "{{count}} activités multisport n'ont pas été recréées : tu les as supprimées, mais tu as gardé leurs parties.",
         "shared_recording_one": "{{count}} activité de l'export provient du même enregistrement qu'une autre et n'a pas été créée séparément. Leurs heures ne divisent pas clairement l'enregistrement.",
         "shared_recording_other": "{{count}} activités de l'export proviennent du même enregistrement qu'une autre et n'ont pas été créées séparément. Leurs heures ne divisent pas clairement l'enregistrement.",
         "id_taken_one": "{{count}} activité de l'export est déjà liée à une autre activité et a été créée sans ce lien. Vérifie si elle est en double.",

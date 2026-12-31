@@ -91,3 +91,31 @@ func rememberDeletedRecordingsTx(ctx context.Context, tx pgx.Tx, userID string, 
 	}
 	return nil
 }
+
+// ImportedRecording is what an import knows of a recording that no activity
+// stands for.
+type ImportedRecording struct {
+	FileHash         string
+	GarminActivityID int64
+	// LegHashes identify the legs of a multisport recording.
+	LegHashes []string
+	// ParentID is the multisport activity of a leg. Only deletions since its
+	// creation count: an earlier one was undone by importing it again.
+	ParentID string
+}
+
+// IsDeletedRecording reports whether the account deleted the activity of a
+// recording, or one of its legs. One of which a split-off part is left counts as
+// deleted too, even if that happened before deletions were remembered.
+func (db *DB) IsDeletedRecording(ctx context.Context, userID string, r ImportedRecording) (deleted bool, err error) {
+	if err := db.Pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM deleted_recordings
+			WHERE user_id = $1 AND (file_hash = $2 OR file_hash = ANY($4) OR garmin_activity_id = $3)
+			  AND deleted_at > COALESCE((SELECT created_at FROM activities WHERE user_id = $1 AND id = NULLIF($5, '')::uuid), '-infinity')
+		) OR EXISTS (SELECT 1`+recordingPartSQL+`)`,
+		userID, r.FileHash, r.GarminActivityID, r.LegHashes, r.ParentID).Scan(&deleted); err != nil {
+		return false, fmt.Errorf("check deleted recordings: %w", err)
+	}
+	return deleted, nil
+}
