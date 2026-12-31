@@ -3950,9 +3950,13 @@
       "checked": "Checked {{scanned}} of {{total}} activities in the selection.",
       "scanCapped": "Only the newest {{scanned}} of {{total}} activities were checked.",
       "overrideTagRemovals": "Override manual tag removals",
-      "overrideTagRemovalsHint": "Re-applies rule-managed tags even if you previously removed them manually from an activity.",
+      "overrideTagRemovalsHint": "Re-applies rule-managed tags even if you previously removed them manually from an activity. For indoor, e-bike, virtual and commute, use the option below.",
+      "overrideManualValues": "Override values set by hand",
+      "overrideManualValuesHint": "Also replaces the visibility, hidden map, counting and the indoor, e-bike, virtual and commute flags that you set or removed yourself. This includes older activities where it is unknown who set the visibility. They can become more visible.",
       "manualRemovalsSuppressed_one": "1 tag assignment across the checked activities is skipped because the tag was manually removed.",
       "manualRemovalsSuppressed_other": "{{count}} tag assignments across the checked activities are skipped because the tag was manually removed.",
+      "manualValuesKept_one": "1 change across the checked activities is skipped because the value was set by hand or its origin is unknown.",
+      "manualValuesKept_other": "{{count}} changes across the checked activities are skipped because the value was set by hand or its origin is unknown.",
       "manualRemovalsAffectedActivities_one": "1 activity affected.",
       "manualRemovalsAffectedActivities_other": "{{count}} activities affected."
     },
@@ -4186,7 +4190,9 @@
       "suppressed": "Suppressed",
       "simulate": "Simulate",
       "uncertain": "Earlier result is uncertain because the order of segment efforts was undefined.",
-      "warning": "Rules can now match more activities. Applying them includes older activities beyond this preview. A removal action can also remove manually assigned tags."
+      "warning": "Rules can now match more activities. Applying them includes older activities beyond this preview. A removal action can also remove manually assigned tags.",
+      "manualValuesKept": "Values set by hand are kept.",
+      "manualValuesReplaced": "Values set by hand are replaced."
     },
     "delivery": {
       "review": "Review delivery",
@@ -4215,6 +4221,8 @@
       "description_not_empty": "Description already filled in",
       "manual_assignment": "Existing assignment protected",
       "removed_by_user": "Manually removed",
+      "set_by_hand": "Set by hand",
+      "unknown_origin": "Origin unknown, may be set by hand",
       "ineligible_sport": "Not applicable for this sport type",
       "protected_modifier": "Protected by activity modifier",
       "unchanged": "Already set",

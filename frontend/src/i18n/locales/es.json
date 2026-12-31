@@ -3950,9 +3950,13 @@
       "checked": "Se han revisado {{scanned}} de {{total}} actividades de la selección.",
       "scanCapped": "Solo se comprobaron las {{scanned}} actividades más recientes de {{total}}.",
       "overrideTagRemovals": "Anular eliminaciones manuales de tags",
-      "overrideTagRemovalsHint": "Vuelve a aplicar los tags gestionados por reglas aunque los hayas quitado manualmente de una actividad.",
+      "overrideTagRemovalsHint": "Vuelve a aplicar los tags gestionados por reglas aunque los hayas quitado manualmente de una actividad. Para Indoor, E-Bike, Virtual y Desplazamiento, usa la opción de abajo.",
+      "overrideManualValues": "Sobrescribir los valores definidos a mano",
+      "overrideManualValuesHint": "Reemplaza también la visibilidad, el mapa oculto, el recuento y las marcas Indoor, E-Bike, Virtual y Desplazamiento que definiste o quitaste tú. Esto incluye las actividades más antiguas en las que no se sabe quién definió la visibilidad. Pueden volverse más visibles.",
       "manualRemovalsSuppressed_one": "Se omite 1 asignación de tag en las actividades comprobadas porque el tag se quitó manualmente.",
       "manualRemovalsSuppressed_other": "Se omiten {{count}} asignaciones de tags en las actividades comprobadas porque el tag se quitó manualmente.",
+      "manualValuesKept_one": "Se omite 1 cambio en las actividades comprobadas porque el valor se definió a mano o su origen es desconocido.",
+      "manualValuesKept_other": "Se omiten {{count}} cambios en las actividades comprobadas porque el valor se definió a mano o su origen es desconocido.",
       "manualRemovalsAffectedActivities_one": "1 actividad afectada.",
       "manualRemovalsAffectedActivities_other": "{{count}} actividades afectadas."
     },
@@ -4186,7 +4190,9 @@
       "suppressed": "Bloqueada",
       "simulate": "Simular",
       "uncertain": "El resultado anterior es incierto porque no se había definido el orden de los intentos en el segmento.",
-      "warning": "Ahora las reglas pueden coincidir con más actividades. Se aplicarán también a las actividades anteriores que no aparecen aquí. La acción de quitar etiquetas también puede eliminar las asignadas a mano."
+      "warning": "Ahora las reglas pueden coincidir con más actividades. Se aplicarán también a las actividades anteriores que no aparecen aquí. La acción de quitar etiquetas también puede eliminar las asignadas a mano.",
+      "manualValuesKept": "Los valores definidos a mano se conservan.",
+      "manualValuesReplaced": "Los valores definidos a mano se reemplazan."
     },
     "delivery": {
       "review": "Revisar envío",
@@ -4215,6 +4221,8 @@
       "description_not_empty": "Ya hay una descripción",
       "manual_assignment": "Asignación existente protegida",
       "removed_by_user": "Eliminado manualmente",
+      "set_by_hand": "Definido a mano",
+      "unknown_origin": "Origen desconocido, quizá definido a mano",
       "ineligible_sport": "No aplicable a este tipo de deporte",
       "protected_modifier": "Protegido por un atributo de la actividad",
       "unchanged": "Ya establecido",

@@ -61,6 +61,9 @@ function effectLabel(
   return actionLabel(action, t)
 }
 
+// Reasons that one of the two override options lifts.
+const ALLOWED_BY_OPTION = ['removed_by_user', 'set_by_hand', 'unknown_origin']
+
 function Side({ value, title }: { value: ComparisonState; title: string }) {
   const { t } = useTranslation()
   return (
@@ -80,7 +83,7 @@ function Side({ value, title }: { value: ComparisonState; title: string }) {
             className={
               e.executable
                 ? ''
-                : e.reason === 'removed_by_user'
+                : e.reason && ALLOWED_BY_OPTION.includes(e.reason)
                   ? 'text-amber-700 dark:text-amber-300'
                   : 'text-neutral-500 dark:text-neutral-400'
             }
@@ -350,6 +353,56 @@ function previewWrite(
     return { kind: 'delivery', ruleId: selected, body: { enabled: true, definition_digest: result.definition_digest } }
 }
 
+// An option that lets the run replace the user's own changes, with a notice
+// about what the run keeps without it.
+function OverrideOption({
+  option,
+  count = 0,
+  activities = 0,
+  checked,
+  disabled,
+  onChange,
+}: {
+  option: 'overrideTagRemovals' | 'overrideManualValues'
+  count?: number
+  activities?: number
+  checked: boolean
+  disabled: boolean
+  onChange: (checked: boolean) => void
+}) {
+  const { t } = useTranslation()
+  const notice = option === 'overrideTagRemovals' ? 'manualRemovalsSuppressed' : 'manualValuesKept'
+  return (
+    <div className="space-y-1">
+      <label className="flex items-start gap-2 text-sm cursor-pointer select-none">
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={disabled}
+          onChange={e => onChange(e.target.checked)}
+          className="mt-0.5 accent-accent-DEFAULT"
+        />
+        <span>
+          <span className="font-medium">{t(`automationRules.preview.${option}`)}</span>
+          <span className="block text-xs text-neutral-500 dark:text-neutral-400">
+            {t(`automationRules.preview.${option}Hint`)}
+          </span>
+        </span>
+      </label>
+      <p aria-live="polite" className="pl-5 text-xs text-amber-700 dark:text-amber-300">
+        {count > 0 && !checked && (
+          <>
+            {t(`automationRules.preview.${notice}`, { count })}
+            {activities > 0 && (
+              <> {t('automationRules.preview.manualRemovalsAffectedActivities', { count: activities })}</>
+            )}
+          </>
+        )}
+      </p>
+    </div>
+  )
+}
+
 export function RulePreview({
   selected,
   rules,
@@ -365,6 +418,7 @@ export function RulePreview({
   const queryClient = useQueryClient()
   const userId = useCurrentUserId()
   const [overrideTagRemovals, setOverrideTagRemovals] = useState(false)
+  const [overrideManualValues, setOverrideManualValues] = useState(false)
   const target = previewTarget(selected, rules)
   const { rule, gear } = target
   const { data: tags } = useQuery({
@@ -379,12 +433,13 @@ export function RulePreview({
     setFilters(current => ({ ...current, [key]: value }))
   }
   const applyOptions =
-    !gear && (overrideTagRemovals || from || to || sport_type)
+    !gear && (overrideTagRemovals || overrideManualValues || from || to || sport_type)
       ? {
           ...(from && { from }),
           ...(to && { to }),
           ...(sport_type && { sport_type }),
           ...(overrideTagRemovals && { override_tag_removals: true }),
+          ...(overrideManualValues && { override_manual_values: true }),
         }
       : undefined
   const { result, approved, isCurrent, offset, setOffset, checking, failed, isFetching } = usePreviewRequest(
@@ -469,6 +524,26 @@ export function RulePreview({
           </fieldset>
         )}
         {invalidRange && <p role="alert">{t('automationRules.preview.invalidRange')}</p>}
+        {!gear && (
+          <div className="space-y-2">
+            <OverrideOption
+              option="overrideTagRemovals"
+              count={manualRemovalCount}
+              activities={manualRemovalActivityCount}
+              checked={overrideTagRemovals}
+              disabled={pending}
+              onChange={setOverrideTagRemovals}
+            />
+            <OverrideOption
+              option="overrideManualValues"
+              count={result?.kept_manual_values_total}
+              activities={result?.kept_manual_value_activities_total}
+              checked={overrideManualValues}
+              disabled={pending}
+              onChange={setOverrideManualValues}
+            />
+          </div>
+        )}
         {checking && <p>{t('automationRules.actions.checking')}</p>}
         {failed && <p role="alert">{t('automationRules.toasts.previewFailed')}</p>}
         {result &&
@@ -507,39 +582,10 @@ export function RulePreview({
             </>
           ))}
       </div>
-      {!gear && (
-        <div className="space-y-1">
-          {manualRemovalCount > 0 && !overrideTagRemovals && (
-            <p className="text-xs text-amber-700 dark:text-amber-300">
-              {t('automationRules.preview.manualRemovalsSuppressed', { count: manualRemovalCount })}
-              {manualRemovalActivityCount != null && manualRemovalActivityCount > 0 && (
-                <>
-                  {' '}
-                  {t('automationRules.preview.manualRemovalsAffectedActivities', { count: manualRemovalActivityCount })}
-                </>
-              )}
-            </p>
-          )}
-          <label className="flex items-start gap-2 text-sm cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={overrideTagRemovals}
-              disabled={pending}
-              onChange={e => setOverrideTagRemovals(e.target.checked)}
-              className="mt-0.5 accent-accent-DEFAULT"
-            />
-            <span>
-              <span className="font-medium">{t('automationRules.preview.overrideTagRemovals')}</span>
-              <span className="block text-xs text-neutral-500 dark:text-neutral-400">
-                {t('automationRules.preview.overrideTagRemovalsHint')}
-              </span>
-            </span>
-          </label>
-        </div>
-      )}
       {write?.kind === 'apply' && (
         <p className="rounded-lg border px-3 py-2 text-sm bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200">
-          {t('automationRules.comparison.warning')}
+          {t('automationRules.comparison.warning')}{' '}
+          {t(`automationRules.comparison.${overrideManualValues ? 'manualValuesReplaced' : 'manualValuesKept'}`)}
         </p>
       )}
       {mutation.isError && (
