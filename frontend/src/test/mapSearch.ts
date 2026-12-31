@@ -1,3 +1,4 @@
+import { vi } from 'vitest'
 import type { MapSearchDetail, OutingItem, MapSearchPage, OutingTotals, PassageItem } from '@/api/mapSearch'
 
 function item(id: string): OutingItem {
@@ -103,4 +104,21 @@ export function passagePage(items: PassageItem[], overrides: Partial<MapSearchPa
     items,
     ...overrides,
   }
+}
+
+export function searchLayerFixture(initialIds: string[] = []) {
+  const layers = new Set(initialIds)
+  const sources = new Set(initialIds)
+  const map = {
+    getLayer: (id: string) => layers.has(id),
+    getSource: (id: string) => sources.has(id),
+    addLayer: vi.fn(({ id }: { id: string }) => layers.add(id)),
+    removeLayer: vi.fn((id: string) => layers.delete(id)),
+    addSource: vi.fn((id: string) => sources.add(id)),
+    removeSource: vi.fn((id: string) => sources.delete(id)),
+    getLayersOrder: () => Array.from(layers),
+    on: vi.fn(),
+    off: vi.fn(),
+  }
+  return { map, layers, sources }
 }

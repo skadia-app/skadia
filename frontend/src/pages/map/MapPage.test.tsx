@@ -322,6 +322,13 @@ async function renderPage({
   return client
 }
 
+async function renderOpenSearch() {
+  const client = await renderPage({ withSearch: true })
+  map.emit('style.load')
+  fireEvent.click(searchButton())
+  return client
+}
+
 afterEach(() => {
   vi.useRealTimers()
   cleanup()
@@ -1322,9 +1329,7 @@ it('supersedes a pending initial settings read when first opening the search', a
 })
 
 it.each([350, 125])('checks the returning bookmark against a delayed %i m limit after cache eviction', async limit => {
-  const client = await renderPage({ withSearch: true })
-  map.emit('style.load')
-  fireEvent.click(searchButton())
+  const client = await renderOpenSearch()
   const back = await visitActivity()
   const count = listings().length
   expect(listings().at(-1)!.body.filters.teleport_threshold_m).toBe('350')
@@ -1455,9 +1460,7 @@ it.each(['address', 'state'])(
 )
 
 it('removes results immediately on tab suspension and invalidation, and forgets bookmarks after filter changes', async () => {
-  const client = await renderPage({ withSearch: true })
-  map.emit('style.load')
-  fireEvent.click(searchButton())
+  const client = await renderOpenSearch()
   fireEvent.click(await screen.findByText('missing'))
   await screen.findByTestId('track-preview-card')
   const first = listings().at(-1)!
@@ -1533,9 +1536,7 @@ it('excludes the ruler, GPX import and inspection while the search owns map gest
 })
 
 it('holds the viewport through camera and appearance changes and dismisses a draft before a pin', async () => {
-  await renderPage({ withSearch: true })
-  map.emit('style.load')
-  fireEvent.click(searchButton())
+  await renderOpenSearch()
   await screen.findByText('first trip')
   const original = listings().at(-1)!
   for (const mode of ['off', 'terraIncognitaShort', 'heatmap']) {
@@ -1687,9 +1688,7 @@ it.each(['resume', 'revision'])('confirms fresh exclusions and jump settings bef
 })
 
 it.each(['failure', 'cancellation'])('requires a new confirmation after settings %s', async reason => {
-  const client = await renderPage({ withSearch: true })
-  map.emit('style.load')
-  fireEvent.click(searchButton())
+  const client = await renderOpenSearch()
   await pinTripInScrolledList()
   const count = listings().length
   const original = vi.mocked(apiClient).getMockImplementation()!
@@ -1713,9 +1712,7 @@ it.each(['failure', 'cancellation'])('requires a new confirmation after settings
 })
 
 it('waits for the newest jump limit and discards a bookmark only after the search changes', async () => {
-  const client = await renderPage({ withSearch: true })
-  map.emit('style.load')
-  fireEvent.click(searchButton())
+  const client = await renderOpenSearch()
   await pinTripInScrolledList()
   const count = listings().length
   const replies: ((data: unknown) => void)[] = []
@@ -1750,9 +1747,7 @@ it('waits for the newest jump limit and discards a bookmark only after the searc
 
 it('clears both date limits from the keyboard and returns focus to the calendar button', async () => {
   const user = userEvent.setup()
-  await renderPage({ withSearch: true })
-  map.emit('style.load')
-  fireEvent.click(searchButton())
+  await renderOpenSearch()
   await screen.findByText('first trip')
   fireEvent.click(screen.getByText(i18n.t('map.filters.title')))
   const from = screen.getByLabelText(i18n.t('map.compare.from'))
@@ -1816,9 +1811,7 @@ it.each([false, true])('applies only the completed calendar range (area search: 
 })
 
 it('discards the unfinished calendar selection before closing the filters and keeps open date limits', async () => {
-  await renderPage({ withSearch: true })
-  map.emit('style.load')
-  fireEvent.click(searchButton())
+  await renderOpenSearch()
   await screen.findByText('first trip')
   fireEvent.click(screen.getByText(i18n.t('map.filters.title')))
   const choose = screen.getByRole('button', { name: i18n.t('map.filters.chooseDateRange') })
@@ -1906,9 +1899,7 @@ it.each(['style.load', 'styledata', 'projectiontransition', 'terrain'])(
 )
 
 it('keeps area search and its request through compatible style and terrain-source changes', async () => {
-  await renderPage({ withSearch: true })
-  map.emit('style.load')
-  fireEvent.click(searchButton())
+  await renderOpenSearch()
   await screen.findByText('first trip')
   const request = listings().at(-1)!
   map.getProjection.mockReturnValue({ type: 'mercator' })
@@ -1942,9 +1933,7 @@ function placePoint(x: number) {
 }
 
 it('keeps only confirmed controls across modes and restores the exact sorted passage on Back', async () => {
-  await renderPage({ withSearch: true })
-  map.emit('style.load')
-  fireEvent.click(searchButton())
+  await renderOpenSearch()
   await screen.findByText('first trip')
   const original = listings().at(-1)!
   fireEvent.click(await screen.findByText('Zwischen A und B'))

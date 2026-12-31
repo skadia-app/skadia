@@ -49,7 +49,7 @@ function setup(initial?: Selection) {
   )
   const root = render(element())
   const start = (mode: 'circle' | 'rectangle') => act(() => ref.current!.start(mode))
-  return { ...fixture, root, ref, initialSelection, element, committed, invalid, status, start }
+  return { ...fixture, root, ref, element, committed, invalid, status, start }
 }
 
 it('commits only at release, using its actual position, then gives the rest of the map back', () => {
