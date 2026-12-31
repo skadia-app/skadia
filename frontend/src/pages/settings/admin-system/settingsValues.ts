@@ -17,3 +17,8 @@ export function isSmtpDeliveryConfigured(host: string, port: string, username: s
 export function isLocked(settings: SettingsResponse | null, section: string, key: string): boolean {
   return getField(settings, section, key).locked === true
 }
+
+/** Whether a save may name the key: the server knows it and no environment variable locks it. */
+export function canSave(settings: SettingsResponse | null, section: string, key: string): boolean {
+  return settings?.[section]?.[key] !== undefined && !isLocked(settings, section, key)
+}

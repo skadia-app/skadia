@@ -6,7 +6,7 @@ import ConfirmModal from '@/components/ConfirmModal'
 import { useToast } from '@/lib/toast'
 import { AUTH_INPUT_CLASS } from '@/pages/auth/styles'
 import { putAdminSettings, type SettingsResponse } from '@/api/adminSettings'
-import { getField, getValue, isLocked } from './settingsValues'
+import { canSave, getField, getValue, isLocked } from './settingsValues'
 import { LockedHint, LabeledInput, SectionActions } from './controls'
 
 interface RegistrationSectionProps {
@@ -64,22 +64,18 @@ export function RegistrationSection({ settings, smtpConfigured, onSaved }: Regis
     void save()
   }
 
-  function canSave(section: string, key: string) {
-    return settings?.[section]?.[key] !== undefined && !isLocked(settings, section, key)
-  }
-
   async function save() {
     const payload: Record<string, string | null> = {}
-    if (registrationMode !== originalRegistrationMode && canSave('registration', 'mode')) {
+    if (registrationMode !== originalRegistrationMode && canSave(settings, 'registration', 'mode')) {
       payload['registration.mode'] = registrationMode || null
     }
-    if (appName !== originalAppName && canSave('app', 'name')) {
+    if (appName !== originalAppName && canSave(settings, 'app', 'name')) {
       payload['app.name'] = appName || null
     }
-    if (appUrlChanged && canSave('app', 'url')) {
+    if (appUrlChanged && canSave(settings, 'app', 'url')) {
       payload['app.url'] = appUrl || null
     }
-    if (apiKeysEnabled !== originalApiKeysEnabled && canSave('auth', 'api_keys_enabled')) {
+    if (apiKeysEnabled !== originalApiKeysEnabled && canSave(settings, 'auth', 'api_keys_enabled')) {
       payload['auth.api_keys_enabled'] = apiKeysEnabled ? 'true' : 'false'
     }
     if (Object.keys(payload).length === 0) return

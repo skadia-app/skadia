@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { useToast } from '@/lib/toast'
 import { putAdminSettings, sendTestEmail, type SettingsResponse } from '@/api/adminSettings'
-import { getField, getValue, isSmtpDeliveryConfigured, isLocked } from './settingsValues'
+import { canSave, getField, getValue, isSmtpDeliveryConfigured, isLocked } from './settingsValues'
 import {
   LabeledInput,
   LabeledSelect,
@@ -44,16 +44,25 @@ export function SmtpSection({ settings, onSaved }: SmtpSectionProps) {
   const smtpConfigured = isSmtpDeliveryConfigured(host, port, username, password, from)
 
   async function handleSave() {
+    const values: Record<string, string | null> = {
+      host: host || null,
+      port: port || null,
+      username: username || null,
+      password: password === '***' ? '***' : password || null,
+      from: from || null,
+      tls: tlsMode || null,
+    }
+    // The server refuses the whole save when it names a locked field.
+    const payload = Object.fromEntries(
+      Object.entries(values)
+        .filter(([key]) => canSave(settings, 'smtp', key))
+        .map(([key, value]) => [`smtp.${key}`, value]),
+    )
+    if (Object.keys(payload).length === 0) return
+
     setSaving(true)
     try {
-      await putAdminSettings({
-        'smtp.host': host || null,
-        'smtp.port': port || null,
-        'smtp.username': username || null,
-        'smtp.password': password === '***' ? '***' : password || null,
-        'smtp.from': from || null,
-        'smtp.tls': tlsMode || null,
-      })
+      await putAdminSettings(payload)
       addToast({ type: 'success', title: t('settings.adminSystem.toasts.saved') })
       onSaved()
     } catch (err) {
@@ -69,12 +78,12 @@ export function SmtpSection({ settings, onSaved }: SmtpSectionProps) {
   }
 
   function handleReset() {
-    setHost('')
-    setPort('587')
-    setUsername('')
-    setPassword('')
-    setFrom('')
-    setTlsMode('starttls')
+    if (!isLocked(settings, 'smtp', 'host')) setHost('')
+    if (!isLocked(settings, 'smtp', 'port')) setPort('587')
+    if (!isLocked(settings, 'smtp', 'username')) setUsername('')
+    if (!isLocked(settings, 'smtp', 'password')) setPassword('')
+    if (!isLocked(settings, 'smtp', 'from')) setFrom('')
+    if (!isLocked(settings, 'smtp', 'tls')) setTlsMode('starttls')
   }
 
   async function handleTestEmail() {

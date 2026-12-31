@@ -522,6 +522,32 @@ describe('AdminSystemTab', () => {
     )
   })
 
+  it('leaves email fields set by the environment out of the save', async () => {
+    mocks.getAdminSettings.mockResolvedValue({
+      smtp: {
+        host: { value: '', source: 'default' },
+        port: { value: '587', source: 'env', locked: true },
+        username: { value: '', source: 'default' },
+        password: { value: '', source: 'default', has_value: false },
+        from: { value: '', source: 'default' },
+        tls: { value: 'starttls', source: 'env', locked: true },
+      },
+    })
+    render(<AdminSystemTab />, { wrapper })
+
+    const host = await screen.findByPlaceholderText('smtp.example.com')
+    const form = within(host.closest('section')!)
+    await userEvent.type(host, 'mail.example.test')
+    await userEvent.type(form.getByPlaceholderText('noreply@example.com'), 'sender@example.test')
+    await userEvent.click(form.getByRole('button', { name: 'Speichern' }))
+    expect(mocks.putAdminSettings).toHaveBeenCalledWith({
+      'smtp.host': 'mail.example.test',
+      'smtp.username': null,
+      'smtp.password': null,
+      'smtp.from': 'sender@example.test',
+    })
+  })
+
   it('keeps locked social login fields disabled', async () => {
     mocks.getAdminSettings.mockResolvedValue({
       social: {
