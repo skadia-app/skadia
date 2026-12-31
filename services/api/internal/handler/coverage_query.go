@@ -1,8 +1,8 @@
 package handler
 
 import (
+	"context"
 	"crypto/subtle"
-	"fmt"
 	"math"
 	"net/http"
 	"strconv"
@@ -10,6 +10,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
 )
 
 func (h *Handler) QueryCoverage(w http.ResponseWriter, r *http.Request) {
@@ -48,7 +49,7 @@ func (h *Handler) QueryCoverage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	layers, err := parseCoverageQueryLayers(layersStr)
+	layers, err := coverage.ParseQueryLayers(layersStr)
 	if err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Invalid layers", err.Error(), r.URL.Path)
 		return
@@ -58,22 +59,22 @@ func (h *Handler) QueryCoverage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !h.coverageLoaded() {
+	result, loaded := h.CoverageAtPoint(r.Context(), layers, lat, lon)
+	if !loaded {
 		writeFeatureUnavailable(w, r, capabilities.KeyCoverage, capabilities.ReasonMissingArtifacts)
 		return
 	}
 
-	result := make(map[string]int, len(layers))
-	for _, layer := range layers {
-		val, err := h.CoverageReader.SamplePointByLayer(r.Context(), layer, lat, lon)
-		if err != nil {
-			result[layer] = -1
-			continue
-		}
-		result[layer] = int(val)
-	}
-
 	httputil.WriteJSON(w, http.StatusOK, result)
+}
+
+// CoverageAtPoint reads the raw layer codes at a point
+// (coverage.QueryPoint); the bool is false when no coverage grids are loaded.
+func (h *Handler) CoverageAtPoint(ctx context.Context, layers []string, lat, lon float64) (map[string]int, bool) {
+	if !h.coverageLoaded() {
+		return nil, false
+	}
+	return coverage.QueryPoint(ctx, h.CoverageReader, layers, lat, lon), true
 }
 
 func coverageQuerySecret(h *Handler) string {
@@ -88,37 +89,6 @@ func validCoverageCoordinate(lat, lon float64) bool {
 		!math.IsNaN(lon) && !math.IsInf(lon, 0) &&
 		lat >= -90 && lat <= 90 &&
 		lon >= -180 && lon <= 180
-}
-
-func parseCoverageQueryLayers(raw string) ([]string, error) {
-	allowed := map[string]bool{
-		"forest": true, "landuse": true, "water": true, "protected": true,
-		"urbanization": true, "river_proximity": true, "noise": true, "traffic": true,
-		"populate": true, "industrial": true, "mw_density": true, "hw_density": true,
-	}
-	seen := map[string]bool{}
-	layers := make([]string, 0)
-	for part := range strings.SplitSeq(raw, ",") {
-		layer := strings.TrimSpace(part)
-		if layer == "" {
-			continue
-		}
-		if !allowed[layer] {
-			return nil, fmt.Errorf("invalid coverage layer %q", layer)
-		}
-		if seen[layer] {
-			continue
-		}
-		seen[layer] = true
-		layers = append(layers, layer)
-	}
-	if len(layers) == 0 {
-		return nil, fmt.Errorf("at least one coverage layer is required")
-	}
-	if len(layers) > 8 {
-		return nil, fmt.Errorf("too many coverage layers (max 8)")
-	}
-	return layers, nil
 }
 
 // CoverageBuildInfo returns the coverage build timestamp for cache-busting.
