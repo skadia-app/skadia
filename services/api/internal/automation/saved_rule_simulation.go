@@ -51,6 +51,17 @@ func LoadSimulationSources(ctx context.Context, db *database.DB, userID string, 
 // the snapshot of tx, like database.DB.PreviewTagRemovals.
 type TagRemovals func(ctx context.Context, tx pgx.Tx, userID string, ids []string) (map[string][]string, error)
 
+// OwnClimbs corrects the climb fields of rule inputs as of the snapshot of tx,
+// like database.DB.PreviewOwnClimbs.
+type OwnClimbs func(ctx context.Context, tx pgx.Tx, userID string, inputs map[string]map[string]any) error
+
+// PreviewReads answers within a preview transaction what the restricted role
+// cannot read.
+type PreviewReads struct {
+	TagRemovals TagRemovals
+	OwnClimbs   OwnClimbs
+}
+
 // DecisionCounts tallies the final decisions of a preview, whether or not they
 // have an effect.
 type DecisionCounts struct {
@@ -293,9 +304,9 @@ type RuleEffectOptions struct {
 // SimulateRuleEffects evaluates one valid stored rule of the user like the
 // preview of the app, within the caller's preview transaction. It respects tags
 // removed and values set by hand. Gear is read only if the rule depends on it.
-func SimulateRuleEffects(ctx context.Context, tx pgx.Tx, userID string, rule model.AutomationRule, sources SimulationSources, tagRemovals TagRemovals, opts RuleEffectOptions) (RuleEffects, error) {
+func SimulateRuleEffects(ctx context.Context, tx pgx.Tx, userID string, rule model.AutomationRule, sources SimulationSources, reads PreviewReads, opts RuleEffectOptions) (RuleEffects, error) {
 	s := savedRuleSimulation{active: []model.AutomationRule{rule}, blocked: map[string]string{rule.ID: opts.Uncheckable}}
-	if err := s.loadActivities(ctx, tx, userID, sources, tagRemovals, ApplyOptions{Filter: opts.Filter}, rules.NeedsGear(rule)); err != nil {
+	if err := s.loadActivities(ctx, tx, userID, sources, reads, ApplyOptions{Filter: opts.Filter}, rules.NeedsGear(rule)); err != nil {
 		return RuleEffects{}, err
 	}
 	t := s.tally(sources.templates, nil, opts.Offset, opts.Limit)

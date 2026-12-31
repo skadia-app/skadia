@@ -61,13 +61,14 @@ var selectedStreamLoaderNames = map[string]bool{
 // inventoried. TestEveryActivityStreamsConsumerIsClassified requires every
 // declared GetEffective…Stream… function to be listed.
 var effectiveStreamLoaderNames = map[string]bool{
-	"GetEffectiveStreams":                 true,
-	"GetEffectiveStreamPoints":            true,
-	"GetEffectiveStreamPointsFor":         true,
-	"GetEffectiveStreamPointsLightweight": true,
-	"GetEffectiveStreamPointsPMC":         true,
-	"GetEffectiveGPSStream":               true,
-	"GetEffectiveCourseStream":            true,
+	"GetEffectiveStreams":                   true,
+	"GetEffectiveStreamPoints":              true,
+	"GetEffectiveStreamPointsFor":           true,
+	"GetEffectiveStreamPointsLightweight":   true,
+	"GetEffectiveStreamPointsLightweightOn": true,
+	"GetEffectiveStreamPointsPMC":           true,
+	"GetEffectiveGPSStream":                 true,
+	"GetEffectiveCourseStream":              true,
 }
 
 // activityStreamsReadRe matches a SQL read of activity_streams or its
@@ -192,7 +193,9 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/importer/postprocess_phases.go:deriveImportedSummary:GetEffectiveStreamPoints":          {consumerEffective, "best efforts on import"},
 	"internal/pmc/service.go:loadTSSStreams:GetEffectiveStreamPointsPMC":                              {consumerEffective, "training load uses effective speed and grade"},
 
-	"internal/database/effective_streams.go:GetEffectiveStreamPointsLightweight:getWindowStreamPointsLightweight": {consumerEffective, "effective loader for an activity whose values are the stored ones"},
+	"internal/database/effective_streams.go:GetEffectiveStreamPointsLightweight:GetEffectiveStreamPointsLightweightOn": {consumerEffective, "the same loader on the executor of the best efforts"},
+	"internal/database/effective_streams.go:GetEffectiveStreamPointsLightweightOn:getWindowStreamPointsLightweight":    {consumerEffective, "effective loader for an activity whose values are the stored ones"},
+	"internal/database/own_climbs.go:loadOwnClimbs:GetEffectiveStreamPointsLightweightOn":                              {consumerEffective, "climbs are detected in the effective stream; their stretches outside lifts too"},
 
 	// Readers outside the API (collectPythonStreamConsumers), keyed by the
 	// path relative to services.

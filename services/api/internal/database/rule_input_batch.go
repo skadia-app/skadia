@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"fmt"
+	"strconv"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -55,6 +56,63 @@ func getActivitiesAsMapBatch(ctx context.Context, q dbQueryer, userID string, id
 		}
 	}
 	return inputs, nil
+}
+
+// LeaveLiftsOutOfClimbs corrects the climb fields of the rule inputs of
+// activities with lifts: they count the stored climbs, which contain those
+// ridden in a lift. It reads the recording of each of these activities, so only
+// rules that use such a field call it. It reads nothing of another user.
+func LeaveLiftsOutOfClimbs(ctx context.Context, q Querier, userID string, inputs map[string]map[string]any) error {
+	given := activitiesWithLiftsAndClimbs(inputs)
+	if len(given) == 0 {
+		return nil
+	}
+	// The ID of an input can come from a request, in any notation of a UUID.
+	rows, err := q.Query(ctx, `
+		SELECT g.id, a.id::text
+		FROM unnest($2::text[]) g(id)
+		JOIN public.activities a ON a.id = g.id::uuid
+		WHERE a.user_id = $1`, userID, given)
+	if err != nil {
+		return fmt.Errorf("load climbs of rule inputs: %w", err)
+	}
+	stored := make(map[string]string, len(given))
+	ids := make([]string, 0, len(given))
+	var id, storedID string
+	if _, err := pgx.ForEachRow(rows, []any{&id, &storedID}, func() error {
+		stored[id] = storedID
+		ids = append(ids, storedID)
+		return nil
+	}); err != nil {
+		return fmt.Errorf("load climbs of rule inputs: %w", err)
+	}
+	own, err := loadOwnClimbs(ctx, q, ids)
+	if err != nil {
+		return fmt.Errorf("load climbs of rule inputs: %w", err)
+	}
+	for id, storedID := range stored {
+		var highest *int
+		hasHC := false
+		for _, climb := range own[storedID] {
+			hasHC = hasHC || climb.Category == "HC"
+			if category, err := strconv.Atoi(climb.Category); err == nil && (highest == nil || category < *highest) {
+				highest = &category
+			}
+		}
+		inputs[id]["climb_count"] = len(own[storedID])
+		inputs[id]["climb_category_max"] = ruleValue(highest)
+		inputs[id]["has_hc_climb"] = hasHC
+	}
+	return nil
+}
+
+func activitiesWithLiftsAndClimbs(inputs map[string]map[string]any) (ids []string) {
+	for id, input := range inputs {
+		if lifts, _ := input["lift_count"].(int); lifts > 0 && input["climb_count"] != 0 {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // Publish a source only after reading all of its rows. An unavailable source

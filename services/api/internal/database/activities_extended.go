@@ -94,7 +94,7 @@ func (db *DB) ForEachPowerStream(ctx context.Context, userID string, from, to ti
 		return err
 	}
 	for _, src := range sources {
-		stream, err := db.getWindowStreamPointsLightweight(ctx, src)
+		stream, err := getWindowStreamPointsLightweight(ctx, db.bestEffortExecutor(ctx), src)
 		if err != nil {
 			return fmt.Errorf("get power stream: %w", err)
 		}

@@ -19,6 +19,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func (f rulePreviewFixture) effects(id, options string) (map[string]any, error) {
@@ -422,7 +423,43 @@ func TestRuleEffectsOfAnotherAccount(t *testing.T) {
 		t.Fatalf("%v, %v; want %v", out, err, missing)
 	}
 	reads := bindRulePreviewReads(f.gateway.Deps, f.owner)
-	if _, err := reads.tagRemovals(f.account(t.Context()), nil, foreign.owner, []string{foreign.activity}); err == nil {
+	if _, err := reads.previewReads.TagRemovals(f.account(t.Context()), nil, foreign.owner, []string{foreign.activity}); err == nil {
 		t.Error("read the tags of another account")
+	}
+	if err := reads.previewReads.OwnClimbs(f.account(t.Context()), nil, foreign.owner, nil); err == nil {
+		t.Error("read the climbs of another account")
+	}
+}
+
+// Both views of a rule on climbs leave out the climbs ridden in a lift. The
+// restricted role of the preview may not read the lifts.
+func TestRulePreviewLeavesLiftsOutOfClimbs(t *testing.T) {
+	f := newRuleEffectsFixture(t)
+	activity := insertActivityToolActivity(t, f.seed, f.owner, "Lift day")
+	f.exec(`UPDATE activities SET ended_at=started_at+interval '10 minutes',elapsed_time_s=600 WHERE id=$1`, activity)
+	var start time.Time
+	if err := f.seed.QueryRow(t.Context(), `SELECT started_at FROM activities WHERE id=$1`, activity).Scan(&start); err != nil {
+		t.Fatal(err)
+	}
+	points := make([]model.StreamPoint, 121)
+	for i := range points {
+		points[i] = model.StreamPoint{Time: start.Add(time.Duration(i) * 5 * time.Second), DistanceM: new(float64(i) * 15), AltitudeM: new(1000 + float64(i)*3)}
+	}
+	if err := (&database.DB{Pool: f.seed}).InsertStreams(t.Context(), activity, points); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(`INSERT INTO activity_climbs(activity_id,climb_number,start_distance_m,end_distance_m,length_m,elevation_gain_m,avg_gradient_pct,max_gradient_pct,category)
+		VALUES($1,1,0,1800,1800,360,20,20,'2')`, activity)
+	f.exec(`INSERT INTO activity_lift_candidates(activity_id,started_at,ended_at,duration_s,ascent_m,descent_m,distance_m,confidence,confirmed)
+		VALUES($1,$2,$3,600,360,0,1800,'high',true)`, activity, start, start.Add(10*time.Minute))
+	f.exec(`UPDATE activities SET lift_count=1 WHERE id=$1`, activity)
+	rule := f.store(`[{"field":"climb_count","op":"eq","value":0}]`, `[`+tagAction("add_tag", insertActivityToolTag(t, f.seed, f.owner, "No climb"))+`]`, "")
+	f.rule = rule
+	out := f.finish(f.start(t.Context(), f.request(uuid.NewString(), "conditions")))
+	if sample, _ := out.value.(map[string]any); out.err != nil || sample["total_matched"] != 1.0 {
+		t.Errorf("conditions: %v, %v; want one match", out.value, out.err)
+	}
+	if effects, err := f.effects(rule, ""); err != nil || effects["total_matches"] != 1.0 {
+		t.Errorf("effects: %v, %v; want one match", effects, err)
 	}
 }

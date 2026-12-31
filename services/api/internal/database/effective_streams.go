@@ -631,11 +631,16 @@ func (db *DB) GetEffectiveStreamPointsFor(ctx context.Context, src model.Effecti
 // load also reads lat/lng for the derivation; device speed is not read (the
 // cumulative distance does not use it).
 func (db *DB) GetEffectiveStreamPointsLightweight(ctx context.Context, src model.EffectiveStreamSources) ([]model.StreamPointLight, error) {
+	return GetEffectiveStreamPointsLightweightOn(ctx, db.bestEffortExecutor(ctx), src)
+}
+
+// GetEffectiveStreamPointsLightweightOn is GetEffectiveStreamPointsLightweight on q.
+func GetEffectiveStreamPointsLightweightOn(ctx context.Context, q Querier, src model.EffectiveStreamSources) ([]model.StreamPointLight, error) {
 	if !src.Derives() {
-		return db.getWindowStreamPointsLightweight(ctx, src)
+		return getWindowStreamPointsLightweight(ctx, q, src)
 	}
 	pts := make([]model.StreamPoint, 0, src.PointCountHint)
-	unwindowed, err := queryEffectiveRows(ctx, db.bestEffortExecutor(ctx), effectiveLightLoad, src, func() { pts = pts[:0] }, func(rows pgx.Rows) error {
+	unwindowed, err := queryEffectiveRows(ctx, q, effectiveLightLoad, src, func() { pts = pts[:0] }, func(rows pgx.Rows) error {
 		var p model.StreamPoint
 		var developerPower *float64
 		if err := rows.Scan(&p.Time, &p.DistanceM, &p.AltitudeM, &p.PowerW, &developerPower, &p.GpsAccuracyM, &p.Lat, &p.Lng); err != nil {
@@ -650,7 +655,7 @@ func (db *DB) GetEffectiveStreamPointsLightweight(ctx context.Context, src model
 	}
 	activityutil.FillStreamPower(pts, src.RecordingKind)
 	if !unwindowed {
-		d, err := deriveEffectiveWindow(ctx, db.bestEffortExecutor(ctx), src, pts, false)
+		d, err := deriveEffectiveWindow(ctx, q, src, pts, false)
 		if err != nil {
 			return nil, err
 		}
@@ -667,9 +672,9 @@ func (db *DB) GetEffectiveStreamPointsLightweight(ctx context.Context, src model
 // getWindowStreamPointsLightweight is GetEffectiveStreamPointsLightweight with
 // the stored distance: for an activity that derives none, and for readers that
 // use only time and power.
-func (db *DB) getWindowStreamPointsLightweight(ctx context.Context, src model.EffectiveStreamSources) ([]model.StreamPointLight, error) {
+func getWindowStreamPointsLightweight(ctx context.Context, q Querier, src model.EffectiveStreamSources) ([]model.StreamPointLight, error) {
 	out := make([]model.StreamPointLight, 0, src.PointCountHint)
-	_, err := queryEffectiveRows(ctx, db.bestEffortExecutor(ctx), effectiveLightRawLoad, src, func() { out = out[:0] }, func(rows pgx.Rows) error {
+	_, err := queryEffectiveRows(ctx, q, effectiveLightRawLoad, src, func() { out = out[:0] }, func(rows pgx.Rows) error {
 		var p model.StreamPointLight
 		if err := rows.Scan(&p.Time, &p.DistanceM, &p.AltitudeM, &p.PowerW, &p.DeveloperPowerW, &p.GpsAccuracyM); err != nil {
 			return fmt.Errorf("scan effective stream point lightweight: %w", err)

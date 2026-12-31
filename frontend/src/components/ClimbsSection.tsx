@@ -1,14 +1,14 @@
-import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { CircleHelp } from 'lucide-react'
 import { fetchActivityClimbs } from '@/api/enrichment'
-import type { Climb } from '@/api/types'
+import type { Activity, Climb } from '@/api/types'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { fmtNumber } from '@/lib/format'
 
 interface Props {
-  activityId: string
+  activity: Pick<Activity, 'id' | 'lift_count' | 'lift_duration_s' | 'lift_distance_m' | 'exclude_lift_subtraction'>
   onClimbHover?: (range: { startKm: number; endKm: number } | null) => void
 }
 
@@ -80,20 +80,36 @@ function GradientBar({ pct }: { pct: number }) {
   )
 }
 
-export default function ClimbsSection({ activityId, onClimbHover }: Props) {
+export default function ClimbsSection({ activity, onClimbHover }: Props) {
   const { t } = useTranslation()
   const { formatDistanceCompact, formatElevation } = useUnitFormatters()
   const [collapsed, setCollapsed] = useState(false)
   const [pinnedId, setPinnedId] = useState<string | null>(null)
 
-  const {
-    data: climbs = [],
-    isLoading,
-    isError,
-  } = useQuery({
-    queryKey: ['activity-climbs', activityId],
-    queryFn: () => fetchActivityClimbs(activityId),
+  const { data, isLoading, isError } = useQuery({
+    // The server leaves out what was ridden in a lift, so a decision about the lifts changes the list.
+    queryKey: [
+      'activity-climbs',
+      activity.id,
+      activity.lift_count ?? 0,
+      activity.lift_duration_s ?? 0,
+      activity.lift_distance_m ?? 0,
+      activity.exclude_lift_subtraction ?? false,
+    ],
+    queryFn: () => fetchActivityClimbs(activity.id),
+    placeholderData: keepPreviousData,
   })
+
+  const climbs = data ?? []
+
+  // Another list has other climbs: what was marked may be gone.
+  useEffect(
+    () => () => {
+      setPinnedId(null)
+      onClimbHover?.(null)
+    },
+    [data, onClimbHover],
+  )
 
   if (isLoading) return null
   if (isError) return null

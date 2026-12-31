@@ -60,9 +60,9 @@ const previewConnWait = 5 * time.Second
 // rulePreviewReads answers what the restricted role cannot read. Only these
 // answers cross into the tool, never the application pool.
 type rulePreviewReads struct {
-	segments    func(tx pgx.Tx, draft bool) database.SegmentCheck
-	sources     func(ctx context.Context, includeGear bool) (automation.SimulationSources, error)
-	tagRemovals automation.TagRemovals
+	segments     func(tx pgx.Tx, draft bool) database.SegmentCheck
+	sources      func(ctx context.Context, includeGear bool) (automation.SimulationSources, error)
+	previewReads automation.PreviewReads
 }
 
 func bindRulePreviewReads(deps *Deps, owner string) *rulePreviewReads {
@@ -80,11 +80,19 @@ func bindRulePreviewReads(deps *Deps, owner string) *rulePreviewReads {
 		sources: func(ctx context.Context, includeGear bool) (automation.SimulationSources, error) {
 			return automation.LoadSimulationSources(ctx, db, owner, includeGear)
 		},
-		tagRemovals: func(ctx context.Context, tx pgx.Tx, userID string, ids []string) (map[string][]string, error) {
-			if userID != owner {
-				return nil, dbaccount.ErrCrossed
-			}
-			return db.PreviewTagRemovals(ctx, tx, userID, ids)
+		previewReads: automation.PreviewReads{
+			TagRemovals: func(ctx context.Context, tx pgx.Tx, userID string, ids []string) (map[string][]string, error) {
+				if userID != owner {
+					return nil, dbaccount.ErrCrossed
+				}
+				return db.PreviewTagRemovals(ctx, tx, userID, ids)
+			},
+			OwnClimbs: func(ctx context.Context, tx pgx.Tx, userID string, inputs map[string]map[string]any) error {
+				if userID != owner {
+					return dbaccount.ErrCrossed
+				}
+				return db.PreviewOwnClimbs(ctx, tx, userID, inputs)
+			},
 		},
 	}
 }
@@ -153,7 +161,7 @@ func executeDryRunRule(ctx context.Context, deps *PreviewExecutionDeps, userID s
 			return err
 		}
 		if in.View == agent.RuleViewEffects {
-			effects, err := automation.SimulateRuleEffects(ctx, tx, userID, rule, sources, deps.rules.tagRemovals, automation.RuleEffectOptions{
+			effects, err := automation.SimulateRuleEffects(ctx, tx, userID, rule, sources, deps.rules.previewReads, automation.RuleEffectOptions{
 				Filter: filter, Offset: in.Offset, Limit: in.Limit, Uncheckable: reason,
 			})
 			if err != nil {
@@ -162,7 +170,7 @@ func executeDryRunRule(ctx context.Context, deps *PreviewExecutionDeps, userID s
 			return reportRuleEffects(ctx, tx, userID, in, reason, effects, result)
 		}
 		sample := ruleSample{args: in, page: newExampleRows()}
-		return sample.evaluate(ctx, tx, userID, rule, filter, reason, result)
+		return sample.evaluate(ctx, tx, userID, deps.rules.previewReads.OwnClimbs, rule, filter, reason, result)
 	})
 	if err != nil {
 		return nil, err
@@ -170,7 +178,7 @@ func executeDryRunRule(ctx context.Context, deps *PreviewExecutionDeps, userID s
 	return result, nil
 }
 
-func (s *ruleSample) evaluate(ctx context.Context, tx pgx.Tx, userID string, rule model.AutomationRule, filter database.ActivityRuleFilter, reason string, result map[string]any) error {
+func (s *ruleSample) evaluate(ctx context.Context, tx pgx.Tx, userID string, ownClimbs automation.OwnClimbs, rule model.AutomationRule, filter database.ActivityRuleFilter, reason string, result map[string]any) error {
 	ids, total, err := database.ListActivityIDsForUserFiltered(ctx, tx, userID, filter, s.args.SampleSize)
 	if err != nil {
 		return err
@@ -178,7 +186,7 @@ func (s *ruleSample) evaluate(ctx context.Context, tx pgx.Tx, userID string, rul
 	if reason != "" {
 		s.decisions.Skipped = len(ids)
 	} else {
-		if err := automation.WalkRulePreview(ctx, tx, userID, rule, ids, rules.NeedsGear(rule), s.visit); err != nil {
+		if err := automation.WalkRulePreview(ctx, tx, userID, rule, ids, rules.NeedsGear(rule), ownClimbs, s.visit); err != nil {
 			return err
 		}
 		if err := s.page.addTitles(ctx, tx, userID); err != nil {

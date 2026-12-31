@@ -469,7 +469,7 @@ describe('ActivityDetailPage', () => {
       })
       queryClient.setQueryData(['activity-streams', id], [{ time: '2026-01-01T10:00:00Z', altitude_m: 50 }])
       queryClient.setQueryData(
-        ['activity-climbs', id],
+        ['activity-climbs', id, 1, 300, 1000, false],
         [
           {
             id: 'climb-1',

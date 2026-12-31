@@ -92,7 +92,7 @@ func (job RuleApplication) runWithProgress(ctx, control context.Context) (result
 	if err != nil {
 		return err
 	}
-	specs := collectTrackGeofences(job.Rules)
+	reads := collectRecordingReads(job.Rules)
 	done := 0
 	for ids := range slices.Chunk(job.IDs, ruleBatchSize) {
 		if err := ctx.Err(); err != nil {
@@ -117,7 +117,7 @@ func (job RuleApplication) runWithProgress(ctx, control context.Context) (result
 			}
 			targets[rule.ID] = err
 		}
-		if err := injectTrackSpecs(ctx, db.Pool, ids, inputs, specs); err != nil {
+		if err := reads.addTo(ctx, db.Pool, job.UserID, ids, inputs); err != nil {
 			return err
 		}
 		ac := applyContext{
@@ -134,7 +134,7 @@ func (job RuleApplication) runWithProgress(ctx, control context.Context) (result
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if err := job.apply(ctx, id, inputs[id], specs, ac); err != nil {
+			if err := job.apply(ctx, id, inputs[id], reads, ac); err != nil {
 				slog.Warn("apply rules to activity", "activity_id", id, "error", err)
 				if result == nil {
 					result = fmt.Errorf("activity %s: %w", id, err)
@@ -164,7 +164,7 @@ func (job RuleApplication) runWithProgress(ctx, control context.Context) (result
 	return ctx.Err()
 }
 
-func (job RuleApplication) apply(ctx context.Context, id string, input map[string]any, specs []rules.GeofenceTrackSpec, ac applyContext) error {
+func (job RuleApplication) apply(ctx context.Context, id string, input map[string]any, reads recordingReads, ac applyContext) error {
 	db := job.Reconciler.DB
 	before, err := db.GetActivity(ctx, id)
 	if err != nil {
@@ -181,7 +181,7 @@ func (job RuleApplication) apply(ctx context.Context, id string, input map[strin
 		if input == nil {
 			return database.ErrNotFound
 		}
-		if err := injectActivityTrackSpecs(ctx, db.Pool, id, input, specs); err != nil {
+		if err := reads.addTo(ctx, db.Pool, job.UserID, []string{id}, map[string]map[string]any{id: input}); err != nil {
 			return err
 		}
 	}

@@ -11,7 +11,9 @@ import (
 )
 
 // enrichStreamAscents replaces the stored climbs of the activity by those of
-// its stream (climbs.Detect), with the thresholds of the user.
+// its stream (climbs.Detect), with the thresholds of the user. It stores the
+// climbs ridden in a lift as well: which lifts count can change at any time, so
+// the readers leave them out (loadOwnClimbs in the database package).
 func enrichStreamAscents(ctx context.Context, db *database.DB, userID, activityID string, stream []EnrichmentStreamPoint) error {
 	limits, err := database.LoadClimbThresholds(ctx, db.Pool, userID)
 	if err != nil {

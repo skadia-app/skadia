@@ -36,7 +36,7 @@ func PreviewRuleMatches(ctx context.Context, db *database.DB, segments database.
 		if len(activityIDs) > PreviewLimit {
 			activityIDs = activityIDs[:PreviewLimit]
 		}
-		return WalkRulePreview(ctx, tx, userID, rule, activityIDs, true, func(id string, input map[string]any, d rules.Decision) error {
+		return WalkRulePreview(ctx, tx, userID, rule, activityIDs, true, db.PreviewOwnClimbs, func(id string, input map[string]any, d rules.Decision) error {
 			if input == nil {
 				return nil
 			}
@@ -76,11 +76,11 @@ func branchIndex(d rules.Decision) *int {
 // WalkRulePreview visits each requested ID in order, preserving duplicates.
 // A missing row is reported without a decision so callers that selected the
 // IDs in this snapshot can reject an inconsistent read.
-func WalkRulePreview(ctx context.Context, tx pgx.Tx, userID string, rule model.AutomationRule, activityIDs []string, includeGear bool, visit func(string, map[string]any, rules.Decision) error) error {
+func WalkRulePreview(ctx context.Context, tx pgx.Tx, userID string, rule model.AutomationRule, activityIDs []string, includeGear bool, ownClimbs OwnClimbs, visit func(string, map[string]any, rules.Decision) error) error {
 	if rule.TriggerEvent == "on_gear_usage_update" || rule.UserID != userID || userID == "" {
 		return database.ErrNotFound
 	}
-	specs := collectTrackGeofences([]model.AutomationRule{rule})
+	reads := collectRecordingReads([]model.AutomationRule{rule})
 	for chunk := range slices.Chunk(activityIDs, ruleBatchSize) {
 		inputs, err := database.PreviewRuleInputs(ctx, tx, userID, chunk, includeGear)
 		if err != nil {
@@ -92,7 +92,7 @@ func WalkRulePreview(ctx context.Context, tx pgx.Tx, userID string, rule model.A
 				owned = append(owned, id)
 			}
 		}
-		if err := injectTrackSpecs(ctx, tx, owned, inputs, specs); err != nil {
+		if err := reads.addToPreview(ctx, tx, ownClimbs, userID, owned, inputs); err != nil {
 			return err
 		}
 		for _, id := range chunk {

@@ -209,6 +209,12 @@ func TestRuleInputBatchQueryBudget(t *testing.T) {
 	if _, err := db.GetActivitiesAsMapBatch(ctx, "", ids); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("empty owner: %v", err)
 	}
+	// Lifts and climbs must not add a read per activity.
+	if _, err := db.Pool.Exec(ctx, `WITH climbs AS (
+			INSERT INTO activity_climbs (activity_id, climb_number, category) SELECT unnest($1::uuid[]), 1, '4')
+		UPDATE activities SET lift_count = 1 WHERE id = ANY($1)`, ids); err != nil {
+		t.Fatal(err)
+	}
 	maps, err := db.GetActivitiesAsMapBatch(ctx, user, append(slices.Clone(ids), foreign))
 	if err != nil || len(maps) != 200 || maps[foreign] != nil {
 		t.Fatalf("primary pool returned %d rows: %v", len(maps), err)

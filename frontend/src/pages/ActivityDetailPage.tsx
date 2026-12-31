@@ -318,7 +318,7 @@ export default function ActivityDetailPage() {
 
       {/* Climbs (only meaningful for GPS activities) */}
       {activity.has_gps && !hiddenModules.has('ascents') && (
-        <ClimbsSection key={activity.id} activityId={activity.id} onClimbHover={setHoveredClimbRange} />
+        <ClimbsSection key={activity.id} activity={activity} onClimbHover={setHoveredClimbRange} />
       )}
 
       {/* Interval training */}
