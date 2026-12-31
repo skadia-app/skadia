@@ -64,6 +64,9 @@ describe('placeAreaLine', () => {
   it('falls back to the country name the server sent', () => {
     const r: PlaceSearchResult = { ...base, name: 'Place', type: 'settlement', area: { country: 'Exampleland' } }
     expect(placeAreaLine(r, undefined, 'en-US')).toBe('Exampleland')
+    expect(placeAreaLine({ ...r, area: { country_code: '?', country: 'Exampleland' } }, undefined, 'en-US')).toBe(
+      'Exampleland',
+    )
     expect(placeAreaLine({ ...base, name: 'Place', type: 'settlement' }, 'DE', 'en-US')).toBe('')
   })
 })
