@@ -89,18 +89,18 @@ export function connectPoints(line: DrawnLine, fixed?: FixedEnds): DrawnPath {
     if (ends.length > 1 && isSamePoint(ends[ends.length - 1], fixed.to)) ends.pop()
     ends.push(fixed.to)
   }
-  const { mapCoords } = measureCourse(ends)
+  const { mapCoords, lengthM } = measureCourse(ends)
   return {
     mapPoints: line.map((p, i) => ({ ...p, lng: lngNear(p.lng, mapCoords[pointIndex[i]][0]) })),
     pointIndex,
     mapCoords,
     // Without a placed point, `joinPiece` compares the two fixed ends with the course.
-    coords: line.length ? closelySpaced(ends) : ends,
+    coords: line.length ? closelySpaced(ends, lengthM) : ends,
   }
 }
 
-function closelySpaced(coordinates: LngLat[]): LngLat[] {
-  const step = Math.max(SPACING_M, measureCourse(coordinates).lengthM / (MAX_COORDS - coordinates.length))
+function closelySpaced(coordinates: LngLat[], lengthM: number): LngLat[] {
+  const step = Math.max(SPACING_M, lengthM / (MAX_COORDS - coordinates.length))
   return densifyLineString({ type: 'LineString', coordinates }, step).coordinates as LngLat[]
 }
 
