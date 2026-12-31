@@ -6899,6 +6899,23 @@
       "sport": "Sport",
       "direction": "Direction"
     },
+    "selection": {
+      "title": "Selection",
+      "period": "Period",
+      "all": "All time",
+      "thisYear": "This year",
+      "thisMonth": "This month",
+      "yesterday": "Yesterday",
+      "today": "Today",
+      "custom": "From – to",
+      "filters": "Filters",
+      "filtersSet_one": "Filters ({{count}})",
+      "filtersSet_other": "Filters ({{count}})",
+      "gear": "Gear",
+      "noGear": "Without gear",
+      "sportAndDirection": "{{sport}}, {{direction}}",
+      "done": "Done"
+    },
     "versions": {
       "title": "Versions",
       "versionNumber": "Version {{position}}",

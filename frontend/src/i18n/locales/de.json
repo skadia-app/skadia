@@ -6899,6 +6899,23 @@
       "sport": "Sportart",
       "direction": "Richtung"
     },
+    "selection": {
+      "title": "Auswahl",
+      "period": "Zeitraum",
+      "all": "Gesamt",
+      "thisYear": "Dieses Jahr",
+      "thisMonth": "Dieser Monat",
+      "yesterday": "Gestern",
+      "today": "Heute",
+      "custom": "Von – bis",
+      "filters": "Filter",
+      "filtersSet_one": "Filter ({{count}})",
+      "filtersSet_other": "Filter ({{count}})",
+      "gear": "Ausrüstung",
+      "noGear": "Ohne Ausrüstung",
+      "sportAndDirection": "{{sport}}, {{direction}}",
+      "done": "Fertig"
+    },
     "versions": {
       "title": "Versionen",
       "versionNumber": "Version {{position}}",

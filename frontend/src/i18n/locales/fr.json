@@ -6899,6 +6899,23 @@
       "sport": "Sport",
       "direction": "Sens"
     },
+    "selection": {
+      "title": "Sélection",
+      "period": "Période",
+      "all": "Total",
+      "thisYear": "Cette année",
+      "thisMonth": "Ce mois-ci",
+      "yesterday": "Hier",
+      "today": "Aujourd’hui",
+      "custom": "Du – au",
+      "filters": "Filtres",
+      "filtersSet_one": "Filtres ({{count}})",
+      "filtersSet_other": "Filtres ({{count}})",
+      "gear": "Équipement",
+      "noGear": "Sans équipement",
+      "sportAndDirection": "{{sport}}, {{direction}}",
+      "done": "Terminé"
+    },
     "versions": {
       "title": "Versions",
       "versionNumber": "Version {{position}}",
