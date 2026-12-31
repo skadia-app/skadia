@@ -15,13 +15,18 @@ import (
 )
 
 // Deletion can wait for an in-flight change to a recording group. Only a proven
-// lock conflict is retryable. Any other timeout stays a logged error.
-func writeDeleteError(w http.ResponseWriter, r *http.Request, err error, id, detail string) {
+// lock conflict or a changed selection is retryable. Any other timeout stays a
+// logged error.
+func writeDeleteError(w http.ResponseWriter, r *http.Request, err error, selectedIDs []string, detail string) {
+	if errors.Is(err, database.ErrActivityDeleteSelectionChanged) {
+		httputil.WriteError(w, http.StatusConflict, "Conflict", "activity selection changed; retry deletion", r.URL.Path)
+		return
+	}
 	if database.IsRecordingGroupBusy(err) || errors.Is(err, database.ErrActivityLockTimeout) {
 		writeFusionConflict(w, r, fusionCodeBusy, "recordings are being updated")
 		return
 	}
-	slog.Error("delete activity: "+detail, "id", id, "error", err)
+	slog.Error("delete activities: "+detail, "selected", len(selectedIDs), "first_id", selectedIDs[0], "error", err)
 	httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", detail, r.URL.Path)
 }
 
@@ -35,7 +40,7 @@ func (h *Handler) DeleteActivity(w http.ResponseWriter, r *http.Request) {
 	// Verify ownership before deleting.
 	activity, err := h.DB.GetActivity(r.Context(), id)
 	if err != nil {
-		writeDeleteError(w, r, err, id, "failed to load activity")
+		writeDeleteError(w, r, err, []string{id}, "failed to load activity")
 		return
 	}
 	if activity == nil || activity.UserID != userID {
@@ -56,7 +61,7 @@ func (h *Handler) deleteActivity(w http.ResponseWriter, r *http.Request, userID,
 	defer cancelLock()
 	ids, err := h.DB.ActivityDeleteIDs(lockCtx, userID, []string{id})
 	if err != nil {
-		writeDeleteError(w, r, err, id, "failed to list activity sources")
+		writeDeleteError(w, r, err, []string{id}, "failed to list activity sources")
 		return
 	}
 	if !slices.Contains(ids, id) {
@@ -73,14 +78,14 @@ func (h *Handler) deleteActivity(w http.ResponseWriter, r *http.Request, userID,
 	cancelFusionCleanup(deletedIDs...)
 	unlock, err := h.DB.AcquireActivityPostProcessLocks(lockCtx, append([]string{"!multisport:" + userID}, deletedIDs...))
 	if err != nil {
-		writeDeleteError(w, r, err, id, "failed to lock activity")
+		writeDeleteError(w, r, err, []string{id}, "failed to lock activity")
 		return
 	}
 	defer unlock()
 
 	fileIDs, err := h.collectBulkActivityFiles(lockCtx, h.DB.Pool, userID, deletedIDs)
 	if err != nil {
-		writeDeleteError(w, r, err, id, "failed to list activity files")
+		writeDeleteError(w, r, err, []string{id}, "failed to list activity files")
 		return
 	}
 	// Finish the row transaction independently of a disconnected client.
@@ -88,11 +93,7 @@ func (h *Handler) deleteActivity(w http.ResponseWriter, r *http.Request, userID,
 	deleteCtx, cancelDelete := context.WithTimeout(context.WithoutCancel(r.Context()), 60*time.Second)
 	defer cancelDelete()
 	if err := h.DB.DeleteActivitySelection(deleteCtx, userID, id, ids, deleteSources); err != nil {
-		if errors.Is(err, database.ErrActivityDeleteSelectionChanged) {
-			httputil.WriteError(w, http.StatusConflict, "Conflict", "activity selection changed; retry deletion", r.URL.Path)
-			return
-		}
-		writeDeleteError(w, r, err, id, "failed to delete activity")
+		writeDeleteError(w, r, err, []string{id}, "failed to delete activity")
 		return
 	}
 	if h.cleanupBulkActivityFiles(deleteCtx, userID, fileIDs) {

@@ -256,12 +256,10 @@ func TestBulkDeletePreservesRowsWhenChildLockTimesOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	rr := f.request(t, ctx, parent)
-	if rr.Code != http.StatusInternalServerError {
-		t.Fatalf("status=%d, want 500", rr.Code)
-	}
+	assertRecordingConflict(t, rr, fusionCodeBusy)
 	var count int
 	if err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM activities WHERE id = ANY($1::uuid[])`, []string{parent, child}).Scan(&count); err != nil || count != 2 {
 		t.Fatalf("remaining=%d err=%v, want 2", count, err)
