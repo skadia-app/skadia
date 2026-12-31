@@ -576,6 +576,7 @@ required      POST   /api/v1/gear/{id}/documents
 required      POST   /api/v1/gear/{id}/merge
 required      POST   /api/v1/gear/{id}/merge/preview
 required      POST   /api/v1/gear/{id}/setups
+required      POST   /api/v1/geo-notices/route-closures
 required      POST   /api/v1/geodata/requests
 required      POST   /api/v1/governance-scopes
 required      POST   /api/v1/governance-scopes/{id}/bindings
