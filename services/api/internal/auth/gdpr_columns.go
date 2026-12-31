@@ -1,5 +1,26 @@
 package auth
 
+import (
+	"encoding/json"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
+)
+
+// exportWithoutRouteKeys names JSON columns with stored tool data, which can
+// contain the short-lived keys of places and route previews. The export
+// keeps the data and leaves out the keys.
+var exportWithoutRouteKeys = map[string][]string{
+	"chat_messages": {"tool_calls", "metadata"},
+}
+
+func removeRouteKeys(table string, row map[string]any) {
+	for _, column := range exportWithoutRouteKeys[table] {
+		if raw, ok := row[column].(json.RawMessage); ok {
+			row[column] = model.WithoutRouteKeys(raw)
+		}
+	}
+}
+
 // ExportDenyColumns lists security-sensitive columns that must NEVER appear
 // in a GDPR export. All other columns are exported automatically via SELECT *.
 //

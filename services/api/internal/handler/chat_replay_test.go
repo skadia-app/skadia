@@ -90,6 +90,18 @@ func TestClientToolCallsRemovesReplayFields(t *testing.T) {
 	}
 }
 
+// Messages stored before the cards left out the keys still contain them.
+func TestClientToolCallsLeaveOutRouteKeys(t *testing.T) {
+	const id = "0f8b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d"
+	raw, _ := json.Marshal([]persistedToolCall{{
+		ID: "c1", Tool: "plan_route_between", Args: json.RawMessage(`{"from":{"ref":"route-ref:` + id + `"}}`),
+		Result: `{"distance_m":1200,"route_preview_token":"` + id + `"`,
+	}})
+	if got := string(clientToolCalls(raw)); strings.Contains(got, id) || !strings.Contains(got, "1200") {
+		t.Fatalf("client tool calls = %s", got)
+	}
+}
+
 type readTestConfig struct{ fakeAIBrokerConfigStore }
 
 func (readTestConfig) GetLLMRole(context.Context, string) (model.LLMSystemConfig, string, error) {

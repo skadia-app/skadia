@@ -341,3 +341,30 @@ func TestReplayBoundedByFirstFittedRequest(t *testing.T) {
 	}
 	t.Fatal("missing replay")
 }
+
+// The keys of places and route previews are for the model. The card shows
+// neither the arguments nor the result with them.
+func TestCardsLeaveOutRouteKeys(t *testing.T) {
+	const tool, id = "plan_route_between", "0f8b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d"
+	runtime := &fakeToolRuntime{
+		defs:            []llmwire.ToolDefinition{{Name: tool, InputSchema: json.RawMessage(`{"type":"object"}`)}},
+		result:          ToolRuntimeResult{ResultStatus: ResultStatus{Outcome: OutcomeSucceeded}, Summary: `{"preview":true,"distance_m":1200,"route_preview_token":"` + id + `"}`},
+		publicArgsAllow: true,
+	}
+	lm := &loopModel{steps: [][]llmwire.ToolCallDelta{{loopCall("x", tool, `{"from":{"ref":"route-ref:`+id+`"},"profile_key":"synthetic"}`)}}}
+	sink := runLoopTest(t, newLoopTestAgent(`{}`, runtime, lm))
+	var stored []StoredToolCall
+	for _, e := range sink.events {
+		stored = StoreToolEvent(stored, e)
+	}
+	if len(stored) != 1 || len(lm.requests) != 2 {
+		t.Fatalf("stored = %+v, %d requests", stored, len(lm.requests))
+	}
+	card := string(stored[0].Args) + stored[0].Result
+	if strings.Contains(card, id) || !strings.Contains(card, "synthetic") || !strings.Contains(card, "1200") {
+		t.Errorf("card = %s", card)
+	}
+	if !strings.Contains(string(stored[0].ModelArgs), id) || !strings.Contains(stored[0].ModelResult, id) {
+		t.Errorf("the model lost the keys: %s, %s", stored[0].ModelArgs, stored[0].ModelResult)
+	}
+}

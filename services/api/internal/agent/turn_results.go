@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // callSink numbers events independently of the provider's pairing key.
@@ -48,7 +50,7 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 		if call.Name == "dry_run_rule" {
 			start.Args = PublicRulePreviewArgs(args)
 		} else if json.Valid(args) {
-			start.Args = a.publicToolCallArgs(call.Name, args)
+			start.Args = model.WithoutRouteKeys(a.publicToolCallArgs(call.Name, args))
 		}
 		if err := sink.Send(start); err != nil {
 			return conversationMessage{}, "", err
@@ -120,18 +122,18 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 	info, known := exposure.catalog.lookup(call.Name)
 	result.PreviewOnly = result.PreviewOnly || info.Preview || exposure.catalog.PreviewTools[call.Name]
 	p := newProjection(call.Name, result.Summary, result.ResultStatus)
-	model := p.fitBudget(call.Name, turn.limit)
+	seen := p.fitBudget(call.Name, turn.limit)
 	card := p.fitBudget(call.Name, 500)
 	event.Type = EventToolResult
 	event.ResultStatus = card.ResultStatus
 	event.NotExecuted = overLimit || !loaded || skipSQL != ""
-	event.Summary = card.cardText()
+	event.Summary = model.WithoutRouteKeys(card.cardText())
 	if err := sink.Send(event); err != nil {
 		return conversationMessage{}, "", err
 	}
 	msg := conversationMessage{
 		Role: "tool", ToolCallID: call.ID, tool: call.Name,
-		projection: &model, Content: marshalReplay(model), IsError: model.failed(),
+		projection: &seen, Content: marshalReplay(seen), IsError: seen.failed(),
 	}
 	if replay {
 		msg.replayIndex = turn.index
