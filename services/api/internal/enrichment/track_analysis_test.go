@@ -45,14 +45,6 @@ func TestEnrichTrackAnalysis_NilDBWithActiveSettingsReturnsError(t *testing.T) {
 	}
 }
 
-func TestExpandCoalescedStarts_MapsMatchedIndicesToTrackIndices(t *testing.T) {
-	got := expandCoalescedStarts([]int{0, 2, 3}, []int{4, 5, 12, 20})
-	want := []int{4, 12, 20}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("expandCoalescedStarts() = %v, want %v", got, want)
-	}
-}
-
 func TestHasMatchedTrackLength(t *testing.T) {
 	coords := []edgetags.LatLng{
 		{Lat: 47.0, Lng: 11.0}, {Lat: 47.0, Lng: 11.0001}, {Lat: 47.0, Lng: 11.0002},

@@ -163,20 +163,6 @@ func hasMatchedTrackLength(coords []edgetags.LatLng, matchedCoordIdxs []int) boo
 	return false
 }
 
-func expandCoalescedStarts(edgeCoordStart []int, matchedCoordIdxs []int) []int {
-	if len(edgeCoordStart) == 0 {
-		return nil
-	}
-	out := make([]int, 0, len(edgeCoordStart))
-	for _, start := range edgeCoordStart {
-		if start < 0 || start >= len(matchedCoordIdxs) {
-			return nil
-		}
-		out = append(out, matchedCoordIdxs[start])
-	}
-	return out
-}
-
 func computeScalePercentagesByDistance(coords []edgetags.LatLng, edgeCoordStart []int, tags1, tags2 []uint64, lastCoordIdx int) scalePercentages {
 	out := scalePercentages{
 		Sac: make(map[string]float64, len(edgetags.SacLevels)),

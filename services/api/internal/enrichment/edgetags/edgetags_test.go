@@ -91,36 +91,6 @@ func TestAggregateForestProtected_Empty(t *testing.T) {
 	}
 }
 
-func TestCoalesceConsecutive_SpecExample(t *testing.T) {
-	idxs := []uint32{0xA, 0xA, 0xA, 0xB, 0xB, 0xA, 0xA}
-	t1 := []uint64{1, 1, 1, 2, 2, 1, 1}
-	t2 := []uint64{10, 10, 10, 20, 20, 10, 10}
-	starts, ot1, ot2 := CoalesceConsecutive(idxs, t1, t2)
-	wantStarts := []int{0, 3, 5}
-	if len(starts) != len(wantStarts) {
-		t.Fatalf("starts: got %v, want %v", starts, wantStarts)
-	}
-	for i, w := range wantStarts {
-		if starts[i] != w {
-			t.Errorf("starts[%d]: got %d, want %d", i, starts[i], w)
-		}
-	}
-	wantT1 := []uint64{1, 2, 1}
-	wantT2 := []uint64{10, 20, 10}
-	for i := range wantT1 {
-		if ot1[i] != wantT1[i] || ot2[i] != wantT2[i] {
-			t.Errorf("tags[%d]: got (%d, %d), want (%d, %d)", i, ot1[i], ot2[i], wantT1[i], wantT2[i])
-		}
-	}
-}
-
-func TestCoalesceConsecutive_Empty(t *testing.T) {
-	starts, t1, t2 := CoalesceConsecutive(nil, nil, nil)
-	if starts != nil || t1 != nil || t2 != nil {
-		t.Errorf("empty input: got non-nil")
-	}
-}
-
 func TestComputeTypeRangesFromLabels_Basic(t *testing.T) {
 	// 10 labels: asphalt 0-4, gravel 5-7, asphalt 8-9.
 	labels := []string{"asphalt", "asphalt", "asphalt", "asphalt", "asphalt",

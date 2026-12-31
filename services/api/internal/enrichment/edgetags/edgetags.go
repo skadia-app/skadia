@@ -266,25 +266,3 @@ func AggregateForestProtected(coords []LatLng, edgeCoordStart []int, edgeTags2 [
 	}
 	return forestWeighted / totalDist, protectedWeighted / totalDist
 }
-
-func CoalesceConsecutive(edgeIdxs []uint32, tags1, tags2 []uint64) (edgeCoordStart []int, t1Out, t2Out []uint64) {
-	n := len(edgeIdxs)
-	if n == 0 || len(tags1) != n || len(tags2) != n {
-		return nil, nil, nil
-	}
-
-	edgeCoordStart = make([]int, 0, n)
-	t1Out = make([]uint64, 0, n)
-	t2Out = make([]uint64, 0, n)
-	var last uint32
-	for i, edgeIdx := range edgeIdxs {
-		if i > 0 && edgeIdx == last {
-			continue
-		}
-		edgeCoordStart = append(edgeCoordStart, i)
-		t1Out = append(t1Out, tags1[i])
-		t2Out = append(t2Out, tags2[i])
-		last = edgeIdx
-	}
-	return edgeCoordStart, t1Out, t2Out
-}
