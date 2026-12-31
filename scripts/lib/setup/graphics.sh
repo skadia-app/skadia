@@ -44,16 +44,16 @@ configure_graphics() {
     fi
 
     if [ "$RUNTIME" = docker ] && [ "${#choices[@]}" -gt 0 ]; then
-        local system
-        if ! system="$(docker info --format '{{.OperatingSystem}} {{.SecurityOptions}}' 2>/dev/null)"; then
+        local docker_host
+        if ! docker_host="$(skadia_docker_host_kind)"; then
             # An offline daemon says nothing about a saved device. Keep it
             # if present, but do not offer cards until the host is known.
             warn "Cannot check the Docker host. Skipping graphics card selection."
             choices=()
-        elif [[ "${system,,}" == *"docker desktop"* ]]; then
+        elif [ "$docker_host" = desktop ]; then
             choices=()
             brands=()
-        elif [[ "$system" == *name=rootless* ]]; then
+        elif [ "$docker_host" = rootless ]; then
             for i in "${!choices[@]}"; do
                 device="${choices[$i]}"
                 [ -n "${groups[$device]}" ] || continue
