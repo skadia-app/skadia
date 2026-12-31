@@ -737,13 +737,19 @@ func TestUpdateReplacesDamagedValue(t *testing.T) {
 // A page that also stops the plain replacement leads to the repair of the
 // table, and the attempt after it compares again.
 func TestUpdateRepairsDamagedPage(t *testing.T) {
+	for _, name := range []string{"osm_pois", "osm_ways"} {
+		t.Run(name, func(t *testing.T) { checkDamagedPage(t, name) })
+	}
+}
+
+func checkDamagedPage(t *testing.T, name string) {
 	f := newUpdateFixture(t)
 	for _, table := range fileTables() {
 		f.fill(t, table, 1, 3)
 	}
 	f.update(t, "sample")
 	want, before := f.content(t), f.places(t, "sample")["osm_forests"]
-	f.damagePage(t, "osm_pois")
+	f.damagePage(t, name)
 	if err := f.replaceAll(t, "sample"); !isCorruptionError(err) {
 		t.Fatalf("page still readable: %v", err)
 	}
