@@ -221,7 +221,7 @@ func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 
 func applyLoadedRules(ctx context.Context, db *database.DB, activityID, userID string, allRules []model.AutomationRule, actMap map[string]any, ac applyContext) (bool, error) {
 	if len(allRules) > 1 && ac.lookup.tags == nil {
-		lookup, err := loadStateLookup(ctx, db.Pool, userID)
+		lookup, err := loadStateLookup(ctx, db.Pool, userID, true)
 		if err != nil {
 			return false, err
 		}

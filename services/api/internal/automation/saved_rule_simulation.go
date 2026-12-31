@@ -1,9 +1,12 @@
 package automation
 
 import (
+	"context"
 	"slices"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
@@ -25,16 +28,80 @@ type savedRuleSimulation struct {
 	tagNamesByLowerID map[string]string
 }
 
+// SimulationSources holds what a simulation needs but cannot read within the
+// preview transaction, because the restricted role has no access to it.
+type SimulationSources struct {
+	templates rules.TemplateOptions
+	proposals map[database.GearProposal]bool
+}
+
+// LoadSimulationSources runs before the preview transaction begins. Without
+// includeGear it leaves out the open gear proposals.
+func LoadSimulationSources(ctx context.Context, db *database.DB, userID string, includeGear bool) (SimulationSources, error) {
+	var s SimulationSources
+	var err error
+	if s.templates, err = templatePreferences(ctx, db, userID); err != nil || !includeGear {
+		return s, err
+	}
+	s.proposals, err = db.OpenGearProposals(ctx, userID)
+	return s, err
+}
+
+// TagRemovals reads the tags the user removed by hand from the activities as of
+// the snapshot of tx, like database.DB.PreviewTagRemovals.
+type TagRemovals func(ctx context.Context, tx pgx.Tx, userID string, ids []string) (map[string][]string, error)
+
+// DecisionCounts tallies the final decisions of a preview, whether or not they
+// have an effect.
+type DecisionCounts struct {
+	Matched, Otherwise, Missed, Skipped, Invalid int
+}
+
+// Add counts a decision. Matches of an else branch count in both Matched and
+// Otherwise.
+func (c *DecisionCounts) Add(d rules.Decision) {
+	switch d.Status {
+	case "matched":
+		c.Matched++
+		if d.BranchType == "else" {
+			c.Otherwise++
+		}
+	case "no_match":
+		c.Missed++
+	case "skipped":
+		c.Skipped++
+	default:
+		c.Invalid++
+	}
+}
+
+// ruleHit is the part of a rule's effects on an activity that is reported.
+type ruleHit struct {
+	rule     string
+	decision rules.Decision
+	effects  []RuleEffect
+}
+
 type activitySimulation struct {
-	hits                  []map[string]any
-	reported              bool
+	id                    string
+	hits                  []ruleHit // only for the requested page
+	reported, executable  bool
 	suppressedTagRemovals int
+}
+
+// simulationTally covers all evaluated activities. An activity counts once as
+// reported and as executable, however many effects it has.
+type simulationTally struct {
+	decisions                                             DecisionCounts // one for each rule and activity
+	reported, executable                                  int
+	suppressedTagRemovals, suppressedTagRemovalActivities int
+	page                                                  []activitySimulation
 }
 
 // simulateActivity evaluates rules in order, applying each rule's simulated
 // outcomes before evaluating the next one. Comparison uses a separate state
 // and records changes in that same order, even outside the visible page.
-func (s *savedRuleSimulation) simulateActivity(id string, templateOptions rules.TemplateOptions, diff *comparison, visible bool, offset, limit int) activitySimulation {
+func (s *savedRuleSimulation) simulateActivity(id string, templateOptions rules.TemplateOptions, diff *comparison, decisions *DecisionCounts, visible bool, offset, limit int) activitySimulation {
 	input := s.inputs[id]
 	guards := s.guardsByActivity[id]
 	guards.templateOptions = templateOptions
@@ -49,7 +116,7 @@ func (s *savedRuleSimulation) simulateActivity(id string, templateOptions rules.
 		}
 	}
 	newGuards := guards.fork(input)
-	var activity activitySimulation
+	activity := activitySimulation{id: id}
 	stopped, oldStopped := false, false
 	for _, r := range s.active {
 		d := rules.Decide(r, newGuards.values, false)
@@ -59,6 +126,7 @@ func (s *savedRuleSimulation) simulateActivity(id string, templateOptions rules.
 		if stopped {
 			d = rules.Decision{Status: "no_match", BranchIndex: -1, Reason: "stop_on_match"}
 		}
+		decisions.Add(d)
 		var newState previewState
 		if s.compare || d.Status == "matched" || (d.Status == "no_match" && r.IsSystem) {
 			var renderedInput map[string]any
@@ -84,17 +152,22 @@ func (s *savedRuleSimulation) simulateActivity(id string, templateOptions rules.
 			}
 			diff.record(id, r.ID, oldGuards.state(r, before, oldInput), newState, uncertainEfforts(r, oldInput), offset, limit)
 		}
+		hit := ruleHit{rule: r.Name, decision: d}
 		for _, effect := range newState.Effects {
 			if !newState.includesInSummary(effect) {
 				continue
 			}
 			activity.reported = true
+			activity.executable = activity.executable || effect.Executable
 			if effect.Reason == "removed_by_user" {
 				activity.suppressedTagRemovals++
 			}
 			if visible {
-				activity.hits = append(activity.hits, effect.hit(r.Name, s.userTags))
+				hit.effects = append(hit.effects, effect.describe(s.userTags))
 			}
+		}
+		if len(hit.effects) > 0 {
+			activity.hits = append(activity.hits, hit)
 		}
 		if d.Status == "matched" && r.StopOnMatch {
 			stopped = true
@@ -103,29 +176,45 @@ func (s *savedRuleSimulation) simulateActivity(id string, templateOptions rules.
 	return activity
 }
 
-// summarize counts all evaluated activities but only materializes hits for
-// the requested page. The comparison has its own pagination, independent of
-// the activities reported by the current matcher.
-func (s *savedRuleSimulation) summarize(templateOptions rules.TemplateOptions, offset, limit int) map[string]any {
-	matches := []map[string]any{}
-	diff := comparison{Items: []changeItem{}}
-	count := 0
-	suppressedTagRemovalsTotal := 0
-	suppressedTagRemovalActivitiesTotal := 0
+// tally counts all evaluated activities but only describes the effects on the
+// requested page of reported ones. The comparison has its own pagination,
+// independent of the activities reported by the current matcher.
+func (s *savedRuleSimulation) tally(templateOptions rules.TemplateOptions, diff *comparison, offset, limit int) simulationTally {
+	var t simulationTally
 	for _, id := range s.ids {
-		visible := count >= offset && len(matches) < limit
-		activity := s.simulateActivity(id, templateOptions, &diff, visible, offset, limit)
-		suppressedTagRemovalsTotal += activity.suppressedTagRemovals
+		visible := t.reported >= offset && len(t.page) < limit
+		activity := s.simulateActivity(id, templateOptions, diff, &t.decisions, visible, offset, limit)
+		t.suppressedTagRemovals += activity.suppressedTagRemovals
 		if activity.suppressedTagRemovals > 0 {
-			suppressedTagRemovalActivitiesTotal++
+			t.suppressedTagRemovalActivities++
+		}
+		if activity.executable {
+			t.executable++
 		}
 		if !activity.reported {
 			continue
 		}
-		count++
-		if !visible {
-			continue
+		t.reported++
+		if visible {
+			t.page = append(t.page, activity)
 		}
+	}
+	return t
+}
+
+// summarize renders the simulation for the preview of the app.
+func (s *savedRuleSimulation) summarize(templateOptions rules.TemplateOptions, offset, limit int) map[string]any {
+	diff := comparison{Items: []changeItem{}}
+	t := s.tally(templateOptions, &diff, offset, limit)
+	matches := []map[string]any{}
+	for _, activity := range t.page {
+		hits := []map[string]any{}
+		for _, hit := range activity.hits {
+			for _, effect := range hit.effects {
+				hits = append(hits, effect.hit(hit.rule))
+			}
+		}
+		id := activity.id
 		input := s.inputs[id]
 		title, _ := input["title"].(string)
 		sport, _ := input["sport_type"].(string)
@@ -136,17 +225,17 @@ func (s *savedRuleSimulation) summarize(templateOptions rules.TemplateOptions, o
 			}
 		}
 		started, _ := input["started_at"].(time.Time)
-		matches = append(matches, map[string]any{"activity_id": id, "activity_title": title, "rules": activity.hits, "started_at": started.Format("2006-01-02"), "sport_type": sport, "distance_m": rules.ToFloat(input["distance_m"])})
+		matches = append(matches, map[string]any{"activity_id": id, "activity_title": title, "rules": hits, "started_at": started.Format("2006-01-02"), "sport_type": sport, "distance_m": rules.ToFloat(input["distance_m"])})
 	}
 	result := map[string]any{
 		"matches":                       matches,
-		"total_matches":                 count,
-		"truncated":                     count-offset > limit,
+		"total_matches":                 t.reported,
+		"truncated":                     t.reported-offset > limit,
 		"scanned_activities":            len(s.ids),
 		"total_activities":              s.total,
 		"scan_capped":                   len(s.ids) < s.total,
-		"suppressed_tag_removals_total": suppressedTagRemovalsTotal,
-		"suppressed_tag_removal_activities_total": suppressedTagRemovalActivitiesTotal,
+		"suppressed_tag_removals_total": t.suppressedTagRemovals,
+		"suppressed_tag_removal_activities_total": t.suppressedTagRemovalActivities,
 	}
 	if s.compare {
 		result["comparison"] = diff

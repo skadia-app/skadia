@@ -79,7 +79,7 @@ func TestRuleInputBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := db.GetActivitiesAsMapBatchTx(ctx, tx, user, []string{id, empty, id, foreign, uuid.NewString()})
+	got, err := PreviewRuleInputs(ctx, tx, user, []string{id, empty, id, foreign, uuid.NewString()}, true)
 	if err != nil || len(got) != 2 {
 		t.Fatalf("loaded %d inputs: %v", len(got), err)
 	}
@@ -124,7 +124,7 @@ func TestRuleInputBatchOptionalSources(t *testing.T) {
 		CREATE TEMP TABLE segment_efforts(activity_id uuid)`); err != nil {
 		t.Fatal(err)
 	}
-	inputs, err := db.GetActivitiesAsMapBatchTx(ctx, tx, user, ids)
+	inputs, err := PreviewRuleInputs(ctx, tx, user, ids, true)
 	if err != nil || len(inputs) != 1 {
 		t.Fatalf("load inputs: %v", err)
 	}
@@ -200,7 +200,7 @@ func TestRuleInputBatchQueryBudget(t *testing.T) {
 	if err := db.RulePreviewTx(ctx, user, func(tx pgx.Tx) error {
 		trace.total.Store(0)
 		trace.reads.Store(0)
-		got, err := db.GetActivitiesAsMapBatchTx(ctx, tx, user, ids)
+		got, err := PreviewRuleInputs(ctx, tx, user, ids, true)
 		if err != nil {
 			return err
 		}

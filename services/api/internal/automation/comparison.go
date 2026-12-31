@@ -46,27 +46,51 @@ func newPreviewEffect(kind, action, target, reason string, value any) previewEff
 	return e
 }
 
-func (e previewEffect) hit(ruleName string, userTags map[string]tagInfo) map[string]any {
-	label := e.Action
+// RuleEffect is what a preview tells about one effect. It never contains the
+// arguments of the action.
+type RuleEffect struct {
+	Action         string `json:"action"`
+	Tag            string `json:"tag,omitempty"`  // name, if the tag still exists
+	Area           string `json:"area,omitempty"` // what the activity counts in
+	Counts         *bool  `json:"counts,omitempty"`
+	Retraction     bool   `json:"retraction,omitempty"`
+	RetractedField string `json:"retracted_field,omitempty"`
+	Suppressed     bool   `json:"suppressed"`
+	Reason         string `json:"reason,omitempty"`
+}
+
+func (e previewEffect) describe(userTags map[string]tagInfo) RuleEffect {
+	d := RuleEffect{Action: e.Action, Area: e.area, Retraction: e.Type == "retraction", Suppressed: !e.Executable, Reason: e.Reason}
 	if e.Target == "tag" {
 		id, _ := e.value.(string)
-		if name := userTags[id].name; name != "" {
-			label += ": " + name
+		d.Tag = userTags[id].name
+	}
+	if e.area != "" {
+		d.Counts = e.Counts
+	}
+	if d.Retraction {
+		_, known := systemRuleRetractionDefault(e.Target)
+		if e.area != "" || e.Action == "set_field" && known {
+			d.RetractedField = e.Target
 		}
 	}
-	hit := map[string]any{"rule_name": ruleName, "action": label, "suppressed": !e.Executable}
-	if e.area != "" {
-		hit["area"] = e.area
-		if e.Counts != nil {
-			hit["counts"] = *e.Counts
-		}
-		if e.Type == "retraction" {
-			hit["retracted_field"] = e.Target
-		}
-	} else if e.Type == "retraction" && e.Action == "set_field" {
-		if _, ok := systemRuleRetractionDefault(e.Target); ok {
-			hit["retracted_field"] = e.Target
-		}
+	return d
+}
+
+func (e RuleEffect) hit(ruleName string) map[string]any {
+	label := e.Action
+	if e.Tag != "" {
+		label += ": " + e.Tag
+	}
+	hit := map[string]any{"rule_name": ruleName, "action": label, "suppressed": e.Suppressed}
+	if e.Area != "" {
+		hit["area"] = e.Area
+	}
+	if e.Counts != nil {
+		hit["counts"] = *e.Counts
+	}
+	if e.RetractedField != "" {
+		hit["retracted_field"] = e.RetractedField
 	}
 	if e.Reason != "" {
 		hit["reason"] = e.Reason
@@ -104,22 +128,31 @@ type comparison struct {
 	Truncated bool         `json:"truncated"`
 }
 
-func loadComparisonDetails(ctx context.Context, tx pgx.Tx, userID string, ids []string, active []model.AutomationRule, proposals map[database.GearProposal]bool, states map[string]*RuleEvalState) error {
-	var targets []string
-	for _, r := range active {
-		// A rule with a malformed reference is skipped as invalid.
-		if _, gearIDs, _, err := rules.ExtractReferencedActionIDs(r.Actions, r.Branches); err == nil {
-			targets = append(targets, gearIDs...)
+// loadComparisonDetails reads what protects the activities from a rule. Without
+// includeGear it leaves out everything about gear.
+func loadComparisonDetails(ctx context.Context, tx pgx.Tx, userID string, ids []string, active []model.AutomationRule, proposals map[database.GearProposal]bool, states map[string]*RuleEvalState, includeGear bool) error {
+	var gearBlocks map[string]map[string]database.GearBlock
+	if includeGear {
+		var targets []string
+		for _, r := range active {
+			// A rule with a malformed reference is skipped as invalid.
+			if _, gearIDs, _, err := rules.ExtractReferencedActionIDs(r.Actions, r.Branches); err == nil {
+				targets = append(targets, gearIDs...)
+			}
+		}
+		var err error
+		if gearBlocks, err = database.RuleGearBlocks(ctx, tx, userID, ids, targets, proposals); err != nil {
+			return err
 		}
 	}
-	gearBlocks, err := database.RuleGearBlocks(ctx, tx, userID, ids, targets, proposals)
-	if err != nil {
-		return err
+	gear, args := `false,'{}'::text[]`, []any{userID, ids}
+	if includeGear {
+		gear = `EXISTS(SELECT FROM activity_gear_assignments WHERE user_id=a.user_id AND activity_id=a.id AND role_key='primary' AND source = ANY($3::text[])),
+ ARRAY(SELECT gear_id::text FROM activity_gear_assignments WHERE user_id=a.user_id AND activity_id=a.id AND role_key<>'primary' AND source = ANY($3::text[]))`
+		args = append(args, database.ProtectedPrimaryGearSources())
 	}
-	rows, err := tx.Query(ctx, `SELECT a.id::text,COALESCE(a.title_is_manual,false),
- EXISTS(SELECT FROM activity_gear_assignments WHERE user_id=a.user_id AND activity_id=a.id AND role_key='primary' AND source = ANY($3::text[])),
- ARRAY(SELECT gear_id::text FROM activity_gear_assignments WHERE user_id=a.user_id AND activity_id=a.id AND role_key<>'primary' AND source = ANY($3::text[]))
- FROM activities a WHERE a.user_id=$1 AND a.id=ANY($2::uuid[])`, userID, ids, database.ProtectedPrimaryGearSources())
+	rows, err := tx.Query(ctx, `SELECT a.id::text,COALESCE(a.title_is_manual,false),`+gear+`
+ FROM activities a WHERE a.user_id=$1 AND a.id=ANY($2::uuid[])`, args...)
 	if err != nil {
 		return err
 	}
@@ -432,11 +465,7 @@ func SimulateSavedRules(ctx context.Context, db *database.DB, userID, ruleID str
 // explicit ApplyOptions (e.g. OverrideTagRemovals for manual re-run previews).
 func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID, ruleID string, compare bool, offset, limit int, opts ApplyOptions) (map[string]any, error) {
 	var result map[string]any
-	templateOptions, err := templatePreferences(ctx, db, userID)
-	if err != nil {
-		return nil, err
-	}
-	proposals, err := db.OpenGearProposals(ctx, userID)
+	sources, err := LoadSimulationSources(ctx, db, userID, true)
 	if err != nil {
 		return nil, err
 	}
@@ -474,10 +503,10 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 			}
 		}
 		simulation := savedRuleSimulation{active: active, blocked: blocked, compare: compare}
-		if err := simulation.loadActivities(ctx, db, tx, userID, proposals, opts); err != nil {
+		if err := simulation.loadActivities(ctx, tx, userID, sources, db.PreviewTagRemovals, opts, true); err != nil {
 			return err
 		}
-		result = simulation.summarize(templateOptions, offset, limit)
+		result = simulation.summarize(sources.templates, offset, limit)
 		return nil
 	})
 	if err != nil {
@@ -488,9 +517,11 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 
 // loadActivities prepares the activity snapshot used by both simulations. It
 // runs inside the caller's preview transaction, before the in-memory cascade.
-func (s *savedRuleSimulation) loadActivities(ctx context.Context, db *database.DB, tx pgx.Tx, userID string, proposals map[database.GearProposal]bool, opts ApplyOptions) error {
+// Without includeGear, which only rules independent of gear allow, it reads
+// neither gear nor its assignments.
+func (s *savedRuleSimulation) loadActivities(ctx context.Context, tx pgx.Tx, userID string, sources SimulationSources, tagRemovals TagRemovals, opts ApplyOptions, includeGear bool) error {
 	active, compare := s.active, s.compare
-	lookup, err := loadStateLookup(ctx, tx, userID)
+	lookup, err := loadStateLookup(ctx, tx, userID, includeGear)
 	if err != nil {
 		return err
 	}
@@ -504,7 +535,7 @@ func (s *savedRuleSimulation) loadActivities(ctx context.Context, db *database.D
 		guardsByActivity[id] = &RuleEvalState{lookup: lookup, overrideTagRemovals: opts.OverrideTagRemovals}
 	}
 	if len(ids) > 0 {
-		if err := loadComparisonDetails(ctx, tx, userID, ids, active, proposals, guardsByActivity); err != nil {
+		if err := loadComparisonDetails(ctx, tx, userID, ids, active, sources.proposals, guardsByActivity, includeGear); err != nil {
 			return err
 		}
 		assignRows, err := tx.Query(ctx, `
@@ -541,7 +572,7 @@ func (s *savedRuleSimulation) loadActivities(ctx context.Context, db *database.D
 		specs = collectTrackGeofences(active)
 	}
 	for chunk := range slices.Chunk(ids, ruleBatchSize) {
-		batch, err := db.GetActivitiesAsMapBatchTx(ctx, tx, userID, chunk)
+		batch, err := database.PreviewRuleInputs(ctx, tx, userID, chunk, includeGear)
 		if err != nil {
 			return err
 		}
@@ -559,7 +590,7 @@ func (s *savedRuleSimulation) loadActivities(ctx context.Context, db *database.D
 	var oldEfforts map[string][]map[string]any
 	var removed map[string][]string
 	if !opts.OverrideTagRemovals {
-		removed, err = db.PreviewTagRemovals(ctx, tx, userID, ids)
+		removed, err = tagRemovals(ctx, tx, userID, ids)
 		if err != nil {
 			return err
 		}

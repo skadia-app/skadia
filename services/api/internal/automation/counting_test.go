@@ -18,7 +18,7 @@ func TestCountingPreviewAndCommittedState(t *testing.T) {
 	preview, live := RuleEvalState{}.fork(input), RuleEvalState{}.fork(input)
 	effects := preview.state(model.AutomationRule{}, d, nil).Effects
 	if len(effects) != 8 || effects[1].Reason != "unchanged" || !effects[5].Executable ||
-		effects[6].Reason != "protected_modifier" || effects[6].hit("rule", nil)["area"] != "heatmap" || !effects[7].Executable {
+		effects[6].Reason != "protected_modifier" || effects[6].describe(nil).hit("rule")["area"] != "heatmap" || !effects[7].Executable {
 		t.Fatalf("effects: %+v", effects)
 	}
 	data, err := json.Marshal(effects)
@@ -32,7 +32,7 @@ func TestCountingPreviewAndCommittedState(t *testing.T) {
 	for i, effect := range effects {
 		// The legacy action excludes five areas before the next action includes three.
 		want := i >= len(model.LegacyStatsAreas)
-		hit := effect.hit("rule", nil)
+		hit := effect.describe(nil).hit("rule")
 		if hit["counts"] != want || comparison[i]["counts"] != want {
 			t.Errorf("effect %d: hit = %v, comparison = %v, want counts = %t", i, hit, comparison[i], want)
 		}
@@ -65,7 +65,7 @@ func TestCountingPreviewKeepsOtherOperandsPrivate(t *testing.T) {
 			t.Errorf("comparison = %v, want %v", got, want)
 		}
 		want = map[string]any{"rule_name": "rule", "action": effect.Action, "suppressed": false}
-		if hit := effect.hit("rule", nil); !maps.Equal(hit, want) {
+		if hit := effect.describe(nil).hit("rule"); !maps.Equal(hit, want) {
 			t.Errorf("hit = %v, want %v", hit, want)
 		}
 	}
@@ -88,7 +88,7 @@ func TestCountingSystemRetraction(t *testing.T) {
 		}
 		for _, change := range write.Fields() {
 			effect := newPreviewEffect("retraction", tc.action, change.Field, "", change.Value)
-			hit := effect.hit("rule", nil)
+			hit := effect.describe(nil).hit("rule")
 			if hit["retracted_field"] != change.Field || hit["area"] == nil || hit["counts"] != true {
 				t.Errorf("missing retraction details: %+v", hit)
 			}

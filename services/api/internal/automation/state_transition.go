@@ -26,10 +26,14 @@ type StateLookup struct {
 }
 
 // Load display names and modifier identities once per user and batch.
-func loadStateLookup(ctx context.Context, q database.Querier, userID string) (StateLookup, error) {
+func loadStateLookup(ctx context.Context, q database.Querier, userID string, includeGear bool) (StateLookup, error) {
 	lookup := StateLookup{tags: map[string]tagInfo{}, gearNames: map[string]string{}}
-	rows, err := q.Query(ctx, `SELECT id::text,name,is_system,COALESCE(system_code,''),false FROM tags WHERE user_id=$1
- UNION ALL SELECT id::text,name,false,'',true FROM gear WHERE user_id=$1 AND `+workshop.NotConvertedSQL, userID)
+	sql := `SELECT id::text,name,is_system,COALESCE(system_code,''),false FROM tags WHERE user_id=$1`
+	if includeGear {
+		sql += `
+ UNION ALL SELECT id::text,name,false,'',true FROM gear WHERE user_id=$1 AND ` + workshop.NotConvertedSQL
+	}
+	rows, err := q.Query(ctx, sql, userID)
 	if err != nil {
 		return lookup, err
 	}

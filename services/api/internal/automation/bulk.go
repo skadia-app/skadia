@@ -122,7 +122,7 @@ func (job RuleApplication) runWithProgress(ctx, control context.Context) (result
 		}
 		ac := applyContext{templateOptions: templateOptions, trigger: string(Manual), overrideTagRemovals: job.Options.OverrideTagRemovals, totals: stats, targets: targets}
 		if len(job.Rules) > 1 {
-			ac.lookup, err = loadStateLookup(ctx, db.Pool, job.UserID)
+			ac.lookup, err = loadStateLookup(ctx, db.Pool, job.UserID, true)
 			if err != nil {
 				return err
 			}
