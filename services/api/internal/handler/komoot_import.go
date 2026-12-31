@@ -274,19 +274,19 @@ func (h *Handler) startKomootImport(w http.ResponseWriter, r *http.Request, logi
 		defer func() {
 			if rec := recover(); rec != nil {
 				slog.Error("komoot import: panic", "job_id", jobID, "panic", rec)
-				_ = h.DB.FailBackgroundJob(jobs, jobID)
-				// Ensure credentials are deleted even on panic
+				// Credentials first: ending the job can take its retries.
 				if deleteCredentialsAfter {
 					if delErr := h.DB.DeleteKomootCredentials(bgCtx, userID); delErr != nil {
 						slog.Error("komoot import: delete credentials on panic failed", "job_id", jobID, "error", delErr)
 					}
 				}
+				h.failKomootImport(jobID)
 			}
 		}()
 		client, err := login(bgCtx, creds.Email, password)
 		if err != nil {
 			slog.Error("komoot import: login failed", "job_id", jobID, "error", err)
-			_ = h.DB.FailBackgroundJob(jobs, jobID)
+			h.failKomootImport(jobID)
 			return
 		}
 
@@ -351,8 +351,12 @@ func (h *Handler) startKomootImport(w http.ResponseWriter, r *http.Request, logi
 			add("media", photoResult, err)
 		}
 
-		// Update last sync
-		_ = h.DB.UpdateKomootLastSync(bgCtx, userID, client.UserID())
+		// Only a run without errors has synced all it was asked for.
+		if len(report.Errors) == 0 {
+			if err := h.DB.UpdateKomootLastSync(bgCtx, userID, client.UserID()); err != nil {
+				slog.Warn("komoot import: record last sync", "job_id", jobID, "error", err)
+			}
+		}
 
 		// Delete credentials after import if requested
 		if deleteCredentialsAfter {
@@ -363,9 +367,9 @@ func (h *Handler) startKomootImport(w http.ResponseWriter, r *http.Request, logi
 			}
 		}
 
-		if err := h.finishKomootImport(jobs, userID, jobID, report); err != nil {
-			slog.Error("komoot import: record job result", "job_id", jobID, "error", err)
-		}
+		endKomootImport(jobID, func(ctx context.Context) error {
+			return h.finishKomootImport(ctx, userID, jobID, report)
+		})
 
 		slog.Info("komoot import completed",
 			"job_id", jobID,
@@ -375,6 +379,29 @@ func (h *Handler) startKomootImport(w http.ResponseWriter, r *http.Request, logi
 	})
 
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID})
+}
+
+// endKomootImport writes how a run ended, with the retries of retryJobEnd: a
+// job left "running" blocks further imports of the account. An attempt that
+// fails after its write was committed is followed by one that finds the job
+// ended, and then nobody is notified.
+func endKomootImport(jobID string, write func(context.Context) error) {
+	err := retryJobEnd(completeJobPause, func(ctx context.Context) error {
+		err := write(ctx)
+		if errors.Is(err, database.ErrBackgroundJobNotTransitioned) {
+			slog.Warn("komoot import: job had already ended", "job_id", jobID)
+			return nil
+		}
+		return err
+	})
+	if err != nil {
+		slog.Error("komoot import: record job result", "job_id", jobID, "error", err)
+	}
+}
+
+// failKomootImport ends a run without a result. It notifies nobody.
+func (h *Handler) failKomootImport(jobID string) {
+	endKomootImport(jobID, func(ctx context.Context) error { return h.DB.FailBackgroundJob(ctx, jobID) })
 }
 
 // Keep only the public result rows in job metadata. The tour assignment

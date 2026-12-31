@@ -3,10 +3,13 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -94,6 +97,12 @@ func (a komootAccount) serve(handle http.HandlerFunc, body string) *httptest.Res
 	return rec
 }
 
+// failFirst lets the first statement containing text fail.
+func failFirst(text string) queryHook {
+	var failed atomic.Bool
+	return queryHook{text: text, fail: func(string) bool { return failed.CompareAndSwap(false, true) }}
+}
+
 func TestKomootLoginAndScanCountTheSameNewTours(t *testing.T) {
 	useFakeKomoot(t,
 		komoot.Tour{ID: 101, Type: "tour_recorded"},
@@ -152,6 +161,126 @@ func TestKomootTourCountReportsAFailure(t *testing.T) {
 			}
 			if rec := a.serve(a.h.KomootScan, "{}"); rec.Code != http.StatusInternalServerError {
 				t.Fatalf("scan: %d %s, want an error instead of a count", rec.Code, rec.Body)
+			}
+		})
+	}
+}
+
+// One failed write must not leave the run "running": that blocks every further
+// Komoot import of the account.
+func TestKomootImportRecordsItsEndAfterAFailedWrite(t *testing.T) {
+	loginFails := func(context.Context, string, string) (*komoot.Client, error) {
+		return nil, errors.New("komoot login: invalid credentials")
+	}
+	loginPanics := func(context.Context, string, string) (*komoot.Client, error) { panic("login") }
+	for _, tt := range []struct {
+		name, statement, status string
+		login                   func(context.Context, string, string) (*komoot.Client, error)
+	}{
+		{name: "result", statement: "SET status = $4", status: "completed", login: komoot.Login},
+		{name: "login failure", statement: "SET status = 'failed'", status: "failed", login: loginFails},
+		{name: "panic", statement: "SET status = 'failed'", status: "failed", login: loginPanics},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			useFakeKomoot(t)
+			a := newKomootAccount(t, failFirst(tt.statement))
+			rec := a.serve(func(w http.ResponseWriter, r *http.Request) { a.h.startKomootImport(w, r, tt.login) }, "{}")
+			if status := waitForJobEnd(t, a.owner, directJobID(t, rec)); status != tt.status {
+				t.Fatalf("status = %s, want %s", status, tt.status)
+			}
+		})
+	}
+}
+
+func TestKomootImportGivesUpOnAnUnwritableResult(t *testing.T) {
+	useFakeKomoot(t)
+	var attempts atomic.Int32
+	a := newKomootAccount(t, queryHook{text: "SET status = $4", fail: func(string) bool { attempts.Add(1); return true }})
+	jobID := directJobID(t, a.serve(a.h.KomootStartImport, "{}"))
+	for deadline := time.Now().Add(10 * time.Second); attempts.Load() < completeJobAttempts && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	// Longer than the pause before a further attempt.
+	time.Sleep(2 * completeJobPause)
+	var status string
+	if err := a.owner.QueryRow(t.Context(), `SELECT status FROM background_jobs WHERE id = $1`, jobID).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if got := attempts.Load(); got != completeJobAttempts || status != "running" {
+		t.Fatalf("attempts = %d, status = %s, want %d and running", got, status, completeJobAttempts)
+	}
+}
+
+func TestKomootImportKeepsAJobThatHasEnded(t *testing.T) {
+	useFakeKomoot(t)
+	var attempts atomic.Int32
+	var a komootAccount
+	// Something else ends the job just before the run writes its result.
+	a = newKomootAccount(t, queryHook{text: "SET status = $4", fail: func(string) bool {
+		attempts.Add(1)
+		_, err := a.owner.Exec(context.Background(),
+			`UPDATE background_jobs SET status = 'failed', error = 'interrupted' WHERE user_id = $1 AND status = 'running'`, a.userID)
+		if err != nil {
+			t.Error(err)
+		}
+		return false
+	}})
+	jobID := directJobID(t, a.serve(a.h.KomootStartImport, "{}"))
+	for deadline := time.Now().Add(10 * time.Second); attempts.Load() == 0 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(2 * completeJobPause)
+	var status, reason string
+	if err := a.owner.QueryRow(t.Context(), `SELECT status, error FROM background_jobs WHERE id = $1`, jobID).Scan(&status, &reason); err != nil {
+		t.Fatal(err)
+	}
+	if got := attempts.Load(); got != 1 || status != "failed" || reason != "interrupted" {
+		t.Fatalf("attempts = %d, job = %s %q, want one attempt and the job as it was", got, status, reason)
+	}
+}
+
+func TestKomootImportRemovesTemporaryCredentialsBeforeEndingAPanickedJob(t *testing.T) {
+	var a komootAccount
+	stored := -1
+	a = newKomootAccount(t, queryHook{text: "SET status = 'failed'", fail: func(string) bool {
+		if err := a.owner.QueryRow(context.Background(), `SELECT count(*) FROM komoot_credentials WHERE user_id = $1`, a.userID).Scan(&stored); err != nil {
+			t.Error(err)
+		}
+		return false
+	}})
+	rec := a.serve(func(w http.ResponseWriter, r *http.Request) {
+		a.h.startKomootImport(w, r, func(context.Context, string, string) (*komoot.Client, error) { panic("login") })
+	}, `{"delete_credentials_after":true}`)
+	if status := waitForJobEnd(t, a.owner, directJobID(t, rec)); status != "failed" {
+		t.Fatalf("status = %s, want failed", status)
+	}
+	if stored != 0 {
+		t.Fatalf("stored credentials when the job ended = %d, want 0", stored)
+	}
+}
+
+func TestKomootLastSyncMovesOnlyAfterACompleteRun(t *testing.T) {
+	for _, tt := range []struct {
+		name, status string
+		toursStatus  int
+	}{
+		{name: "complete", status: "completed", toursStatus: http.StatusOK},
+		{name: "failed", status: "failed", toursStatus: http.StatusInternalServerError},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			useFakeKomoot(t).toursStatus = tt.toursStatus
+			a := newKomootAccount(t)
+			rec := a.serve(a.h.KomootStartImport, `{"import_recorded":true}`)
+			if status := waitForJobEnd(t, a.owner, directJobID(t, rec)); status != tt.status {
+				t.Fatalf("status = %s, want %s", status, tt.status)
+			}
+			var synced bool
+			if err := a.owner.QueryRow(t.Context(),
+				`SELECT last_sync_at IS NOT NULL FROM komoot_credentials WHERE user_id = $1`, a.userID).Scan(&synced); err != nil {
+				t.Fatal(err)
+			}
+			if synced != (tt.status == "completed") {
+				t.Fatalf("last sync set = %t after a %s run", synced, tt.status)
 			}
 		})
 	}
