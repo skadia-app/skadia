@@ -180,9 +180,10 @@ func (r *ToolRuntimeResult) setFailure(err error) {
 	}
 	_, denied := errors.AsType[*AccessDeniedError](err)
 	_, noReader := errors.AsType[ReaderUnavailableError](err)
+	_, noQueries := errors.AsType[FreeQueriesUnavailableError](err)
 	input, invalid := errors.AsType[ToolInputError](err)
 	switch {
-	case denied, noReader:
+	case denied, noReader, noQueries:
 		r.Outcome, r.ReasonCode = OutcomeBlocked, "unavailable"
 	case errors.Is(err, ErrReadAuditConflict), errors.Is(err, ErrConfirmationConflict):
 		r.Outcome, r.ReasonCode = OutcomeBlocked, "call_conflict"
@@ -210,6 +211,9 @@ func safeToolErrorSummary(err error) string {
 	}
 	if _, ok := errors.AsType[ReaderUnavailableError](err); ok {
 		return readerUnavailableModelMessage
+	}
+	if _, ok := errors.AsType[FreeQueriesUnavailableError](err); ok {
+		return freeQueriesUnavailableModelMessage
 	}
 	lower := strings.ToLower(err.Error())
 	switch {

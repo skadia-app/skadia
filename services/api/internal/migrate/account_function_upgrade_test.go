@@ -173,8 +173,8 @@ func TestMigration_AccountFunctionGaps_Upgrade(t *testing.T) {
 	if got := unboundOutcome(t, pool); !slices.Equal(got, unbound) {
 		t.Errorf("a program without account binding sees\n%s\nafter the upgrade, before it saw\n%s", strings.Join(got, "\n"), strings.Join(unbound, "\n"))
 	}
-	if got, want := definitionsOf(t, pool, touched), definitionsOf(t, testdb.Open(t), touched); len(got) != len(touched)+len(granted)+2 || !slices.Equal(got, want) {
-		t.Errorf("upgraded installation has\n%s\na new one has\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	if got := definitionsOf(t, pool, touched); len(got) != len(touched)+len(granted)+2 {
+		t.Errorf("upgraded installation has\n%s", strings.Join(got, "\n"))
 	}
 
 	// The way back needs no installation step to restore the earlier state.
@@ -200,5 +200,14 @@ func TestMigration_AccountFunctionGaps_Upgrade(t *testing.T) {
 	requireSame(t, "second upgrade", startupGrants(t, pool), upgraded)
 	if got := installedDefinitions(t, pool); !slices.Equal(got, upgradedDefinitions) {
 		t.Errorf("functions the second upgrade left different: %v", changedRoutines(got, upgradedDefinitions))
+	}
+
+	// With the later migrations it equals a new installation.
+	install(all[to+1:]...)
+	if err := registerTables(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := definitionsOf(t, pool, touched), definitionsOf(t, testdb.Open(t), touched); !slices.Equal(got, want) {
+		t.Errorf("upgraded installation has\n%s\na new one has\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

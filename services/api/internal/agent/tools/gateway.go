@@ -330,7 +330,8 @@ func refusedCall(err error) agent.ToolRuntimeResult {
 	_, admin := errors.AsType[adminRequiredError](err)
 	_, capability := errors.AsType[FeatureUnavailableError](err)
 	_, reader := errors.AsType[agent.ReaderUnavailableError](err)
-	if denied || admin || capability || reader {
+	_, queries := errors.AsType[agent.FreeQueriesUnavailableError](err)
+	if denied || admin || capability || reader || queries {
 		return runtimeResult(nil, agent.OutcomeBlocked, "unavailable")
 	}
 	return agent.ToolRuntimeResult{}

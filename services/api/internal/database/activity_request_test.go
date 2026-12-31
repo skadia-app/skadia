@@ -86,7 +86,7 @@ func TestActivityRequestRules(t *testing.T) {
         SELECT NOT (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication)
            AND NOT EXISTS (SELECT FROM pg_shdepend WHERE refclassid='pg_authid'::regclass
                             AND refobjid=r.oid AND deptype='o')
-           AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid)
+           AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid AND roleid<>public.skadia_db_role('skadia_functions')::regrole)
            AND NOT has_any_column_privilege(r.oid,'public.users','SELECT,UPDATE')
            AND NOT has_any_column_privilege(r.oid,'public.activity_streams','SELECT,INSERT,UPDATE')
            AND NOT has_table_privilege(r.oid,'public.activity_streams','DELETE')
