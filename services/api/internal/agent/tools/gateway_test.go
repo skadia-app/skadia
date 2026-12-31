@@ -214,10 +214,13 @@ func TestAreaPerCallFollowsArguments(t *testing.T) {
 
 func TestSavedPlaceReferenceNeedsRoutes(t *testing.T) {
 	const userID, place = "user-saved-place", "Synthetic Depot"
-	ref := encodeRouteResolverRef(userID, routeResolverRef{Kind: "location_tag", Source: routeRefSourceUserLocation, UserID: userID, Name: place, Lat: 48.123, Lng: 11.456})
 	reg := catalogTestRegistry()
 	access := &changingAccess{settings: defaultSettings()}
 	gateway := NewGateway(reg, &Deps{Access: access.load, BRouterSegmentsDir: t.TempDir(), BRouterProfilesDir: directProfilesDir(t, "hiking-mountain")})
+	deps, refs := withReferences(gateway.Deps, userID,
+		routeResolverRef{Kind: "location_tag", Source: routeRefSourceUserLocation, Name: place, Lat: 48.123, Lng: 11.456},
+		routeResolverRef{Kind: "place", Source: "osm", Name: "Synthetic Pass", Lat: 48.1, Lng: 11.1})
+	ref := refs[0]
 	calls := map[string]string{
 		"get_routing_coverage": `{"place_refs":["` + ref + `"]}`,
 		"analyze_route_points": `{"points":[{"ref":"` + ref + `"},{"lat":48.2,"lng":11.2}],"intent":"direct_route"}`,
@@ -232,7 +235,7 @@ func TestSavedPlaceReferenceNeedsRoutes(t *testing.T) {
 		if tool.ExecutePreview != nil {
 			value, err = tool.ExecutePreview(ctx, &PreviewExecutionDeps{}, userID, json.RawMessage(calls[name]))
 		} else {
-			value, err = tool.ExecuteRead(ctx, gateway.Deps, userID, json.RawMessage(calls[name]))
+			value, err = tool.ExecuteRead(ctx, deps, userID, json.RawMessage(calls[name]))
 		}
 		raw, _ := json.Marshal(value)
 		if err != nil {
@@ -254,9 +257,8 @@ func TestSavedPlaceReferenceNeedsRoutes(t *testing.T) {
 			t.Errorf("%s resolves a saved place without the right to it: %s", name, got)
 		}
 	}
-	mapRef := encodeRouteResolverRef(userID, routeResolverRef{Kind: "place", Source: "osm", Name: "Synthetic Pass", Lat: 48.1, Lng: 11.1})
 	ctx := agent.WithAccessRights(t.Context(), gateway.rights(t.Context(), userID))
-	if _, err := decodeRouteResolverRefForUser(ctx, mapRef, userID); err != nil {
+	if _, err := loadReadablePlace(ctx, deps, refs[1]); err != nil {
 		t.Errorf("a reference to a map feature needs no right to saved places: %v", err)
 	}
 }
@@ -448,15 +450,18 @@ func TestOnlyTheGatewayRunsTools(t *testing.T) {
 
 func TestReplayFollowsRightsNow(t *testing.T) {
 	reg := catalogTestRegistry()
-	saved := encodeRouteResolverRef("user", routeResolverRef{Source: routeRefSourceUserLocation, UserID: "user", Name: "Synthetic Depot", Lat: 48.1, Lng: 11.1})
-	public := encodeRouteResolverRef("user", routeResolverRef{Source: "osm", Name: "Synthetic Pass", Lat: 48.1, Lng: 11.1})
+	deps, refs := withReferences(&Deps{}, "user",
+		routeResolverRef{Source: routeRefSourceUserLocation, Name: "Synthetic Depot", Lat: 48.1, Lng: 11.1},
+		routeResolverRef{Source: "osm", Name: "Synthetic Pass", Lat: 48.1, Lng: 11.1})
+	saved, public := refs[0], refs[1]
+	check := savedPlaces(deps)
 	replays := func(t *testing.T, name, args string, revoked ...agent.ReadScope) bool {
 		t.Helper()
 		rights := defaultRights()
 		for _, scope := range revoked {
 			rights = rights.Without(scope)
 		}
-		for _, info := range reg.Catalog(agent.ToolCatalogRequest{SQLEnabled: true}, rights, nil).Visible {
+		for _, info := range reg.catalog(agent.ToolCatalogRequest{SQLEnabled: true}, rights, nil, check).Visible {
 			if info.Name == name {
 				return info.ReplayCall(json.RawMessage(args))
 			}
@@ -488,6 +493,10 @@ func TestReplayFollowsRightsNow(t *testing.T) {
 		if got := replays(t, tc.tool, tc.args, tc.revoked...); got != tc.want {
 			t.Errorf("%s: replay = %t, want %t", tc.name, got, tc.want)
 		}
+	}
+	check = nil
+	if replays(t, "get_routing_coverage", `{"place_refs":["`+public+`"]}`, agent.ScopeRoutes) {
+		t.Error("a reference nobody can look up is replayed without the right to saved places")
 	}
 }
 

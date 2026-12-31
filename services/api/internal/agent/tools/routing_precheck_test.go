@@ -327,7 +327,8 @@ func TestUnusablePointStopsTheCall(t *testing.T) {
 			"geocode":  {executeGeocodePlace, `{"query":"Synthetic","near":` + point + `}`},
 		} {
 			log := routeFileLog{}
-			_, err := call.run(t.Context(), log.deps(t), "user", json.RawMessage(call.args))
+			deps, _ := withReferences(log.deps(t), "user")
+			_, err := call.run(t.Context(), deps, "user", json.RawMessage(call.args))
 			if text := inputError(t, err); strings.Contains(text, "secret") || strings.Contains(text, "0000") {
 				t.Errorf("%s, %s: the message repeats the value: %s", tool, name, text)
 			}
@@ -373,9 +374,10 @@ func TestRoutePointCountIncludesEveryPoint(t *testing.T) {
 		}
 	}
 	// References and points count together.
-	ref := `"` + encodeRouteResolverRef("", coordinatePoint(48, 11)) + `"`
+	deps, places := withReferences((&routeFileLog{}).deps(t), "user", coordinatePoint(48, 11))
+	ref := `"` + places[0] + `"`
 	refs := "[" + strings.TrimSuffix(strings.Repeat(ref+",", 20), ",") + "]"
-	_, err := executeGetRoutingCoverage(t.Context(), (&routeFileLog{}).deps(t), "user", json.RawMessage(`{"place_refs":`+refs+`,"points":`+line(6)+`}`))
+	_, err := executeGetRoutingCoverage(t.Context(), deps, "user", json.RawMessage(`{"place_refs":`+refs+`,"points":`+line(6)+`}`))
 	inputError(t, err)
 }
 
@@ -440,7 +442,7 @@ func TestRoutingCoverageSaysWhatBlocksEachKindOfPlanning(t *testing.T) {
 	suggester := func(context.Context, string, RouteGoalSuggestionRequest) (RouteGoalSuggestionResponse, error) {
 		return RouteGoalSuggestionResponse{}, nil
 	}
-	street := encodeRouteResolverRef("", routeResolverRef{Kind: "street", Source: "osm_ways", GeometryKind: geosearch.GeometryLine, Name: "Synthetic Lane", Lat: 48.5, Lng: 11.5})
+	kept, streets := withReferences(&Deps{}, "user", routeResolverRef{Kind: "street", Source: "osm_ways", GeometryKind: geosearch.GeometryLine, Name: "Synthetic Lane", Lat: 48.5, Lng: 11.5})
 	const point = `"points":[{"lat":48.5,"lng":11.5}]`
 	for _, tc := range []struct {
 		name         string
@@ -455,10 +457,11 @@ func TestRoutingCoverageSaysWhatBlocksEachKindOfPlanning(t *testing.T) {
 		{name: "no suggestion search", noSuggester: true, args: point, direct: "data_present", goal: "suggestion_unavailable"},
 		{name: "unknown profile", args: point + `,"profile_key":"no-such-profile"`, direct: "unknown_profile", goal: "unknown_profile"},
 		{name: "direct profile", args: point + `,"profile_key":"hiking-mountain"`, direct: "data_present", goal: "not_applicable"},
-		{name: "point on a street", args: `"place_refs":["` + street + `"]`, direct: "orientation_point", goal: "orientation_point"},
+		{name: "point on a street", args: `"place_refs":["` + streets[0] + `"]`, direct: "orientation_point", goal: "orientation_point"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			deps := tc.log.deps(t)
+			deps.services = kept.services
 			if !tc.noSuggester {
 				deps.RouteGoalSuggester = suggester
 			}
@@ -579,8 +582,9 @@ func TestRoutingCoverageGeometryIsExclusive(t *testing.T) {
 // A point on a street, a trail or an area shows where it lies. Only the
 // reference carries that, so only references are refused.
 func TestPlanningRefusesOrientationPoints(t *testing.T) {
+	kept, _ := withReferences(&Deps{}, "user")
 	ref := func(geometry string) string {
-		return encodeRouteResolverRef("", routeResolverRef{Kind: "x", Source: "osm_pois", GeometryKind: geometry, Name: "Synthetic", Lat: 48.5, Lng: 11.5})
+		return placeRefs(kept, routeResolverRef{Kind: "x", Source: "osm_pois", GeometryKind: geometry, Name: "Synthetic", Lat: 48.5, Lng: 11.5})[0]
 	}
 	for geometry, want := range map[string]string{
 		geosearch.GeometryLine: "orientation_point", geosearch.GeometryPolygon: "orientation_point", "": "unclear_place",
@@ -590,12 +594,14 @@ func TestPlanningRefusesOrientationPoints(t *testing.T) {
 			2: `{"from":{"lat":48.6,"lng":11.6},"via":[{"ref":"` + ref(geometry) + `"}],"to":{"lat":48.6,"lng":11.6},"profile_key":"hiking-mountain"}`,
 		} {
 			log := routeFileLog{}
-			got, err := executePlanRouteBetween(t.Context(), log.deps(t), "user", json.RawMessage(args))
+			deps := log.deps(t)
+			deps.services = kept.services
+			got, err := executePlanRouteBetween(t.Context(), deps, "user", json.RawMessage(args))
 			if m := got.(map[string]any); err != nil || m["reason"] != want || m["point"] != position || len(log.reads) != 0 {
 				t.Errorf("%q at %d: %v, %v", geometry, position, got, err)
 			}
 		}
-		if got, err := executeSuggestRouteGoal(t.Context(), &Deps{RouteGoalSuggester: func(context.Context, string, RouteGoalSuggestionRequest) (RouteGoalSuggestionResponse, error) {
+		if got, err := executeSuggestRouteGoal(t.Context(), &Deps{services: kept.services, RouteGoalSuggester: func(context.Context, string, RouteGoalSuggestionRequest) (RouteGoalSuggestionResponse, error) {
 			t.Error("the suggestion search was asked")
 			return RouteGoalSuggestionResponse{}, nil
 		}}, "user", json.RawMessage(`{"start":{"ref":"`+ref(geometry)+`"},"profile_key":"mtb"}`)); err != nil || got.(map[string]any)["reason"] != want {

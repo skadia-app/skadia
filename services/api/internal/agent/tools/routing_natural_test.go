@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -48,27 +47,12 @@ func TestNaturalRoutingToolsMetadata(t *testing.T) {
 	}
 }
 
-func TestRouteResolverRefRoundTripAndRejectsForeignRefs(t *testing.T) {
-	ref := routeResolverRef{Kind: "settlement", Source: "osm_pois", Name: "Synthetic Start", Lat: 48.0, Lng: 11.0}
-	encoded := encodeRouteResolverRef("", ref)
-	decoded, err := decodeRouteResolverRef(encoded)
-	if err != nil {
-		t.Fatalf("decodeRouteResolverRef: %v", err)
-	}
-	if decoded.Kind != ref.Kind || decoded.Source != ref.Source || decoded.Name != ref.Name || decoded.Lat != ref.Lat || decoded.Lng != ref.Lng {
-		t.Fatalf("decoded = %#v, want %#v", decoded, ref)
-	}
-	if _, err := decodeRouteResolverRef("not-a-route-ref"); err == nil {
-		t.Fatal("decodeRouteResolverRef accepted a foreign ref")
-	}
-}
-
 func TestPlanRouteBetweenConvertsNamedLatLngToLegacyLonLatPreview(t *testing.T) {
 	segmentsDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(segmentsDir, "E10_N45.rd5"), []byte("x"), 0o644); err != nil {
 		t.Fatalf("write rd5 fixture: %v", err)
 	}
-	startRef := encodeRouteResolverRef("", routeResolverRef{Kind: "settlement", Source: "osm_pois", GeometryKind: geosearch.GeometryPoint, Name: "Synthetic Start", Lat: 48.0, Lng: 11.0})
+	start := routeResolverRef{Kind: "settlement", Source: "osm_pois", GeometryKind: geosearch.GeometryPoint, Name: "Synthetic Start", Lat: 48.0, Lng: 11.0}
 	var gotQuery string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotQuery = r.URL.RawQuery
@@ -76,8 +60,9 @@ func TestPlanRouteBetweenConvertsNamedLatLngToLegacyLonLatPreview(t *testing.T) 
 	}))
 	defer server.Close()
 
-	result, err := executePlanRouteBetween(context.Background(), &Deps{BRouterURL: server.URL, BRouterSegmentsDir: segmentsDir, BRouterProfilesDir: directProfilesDir(t, "hiking-mountain")}, "user-1", json.RawMessage(`{
-		"from": {"ref": "`+startRef+`"},
+	deps, refs := withReferences(&Deps{BRouterURL: server.URL, BRouterSegmentsDir: segmentsDir, BRouterProfilesDir: directProfilesDir(t, "hiking-mountain")}, "user-1", start)
+	result, err := executePlanRouteBetween(t.Context(), deps, "user-1", json.RawMessage(`{
+		"from": {"ref": "`+refs[0]+`"},
 		"to": {"lat": 48.1, "lng": 11.2},
 		"profile_key": "hiking-mountain"
 	}`))
@@ -104,7 +89,7 @@ func TestPlanRouteBetweenCoverageAcceptsOwnedUserLocationRefs(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(segmentsDir, "E10_N45.rd5"), []byte("x"), 0o644); err != nil {
 		t.Fatalf("write rd5 fixture: %v", err)
 	}
-	startRef := encodeRouteResolverRef(userID, routeResolverRef{Kind: "location_tag", Source: "user_location", GeometryKind: geosearch.GeometryPoint, UserID: userID, Name: "Saved Start", Lat: 48.0, Lng: 11.0})
+	start := routeResolverRef{Kind: "location_tag", Source: "user_location", GeometryKind: geosearch.GeometryPoint, Name: "Saved Start", Lat: 48.0, Lng: 11.0}
 	called := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
@@ -112,8 +97,9 @@ func TestPlanRouteBetweenCoverageAcceptsOwnedUserLocationRefs(t *testing.T) {
 	}))
 	defer server.Close()
 
-	result, err := executePlanRouteBetween(reading(t.Context()), &Deps{BRouterURL: server.URL, BRouterSegmentsDir: segmentsDir, BRouterProfilesDir: directProfilesDir(t, "hiking-mountain")}, userID, json.RawMessage(`{
-		"from": {"ref": "`+startRef+`"},
+	deps, refs := withReferences(&Deps{BRouterURL: server.URL, BRouterSegmentsDir: segmentsDir, BRouterProfilesDir: directProfilesDir(t, "hiking-mountain")}, userID, start)
+	result, err := executePlanRouteBetween(reading(t.Context()), deps, userID, json.RawMessage(`{
+		"from": {"ref": "`+refs[0]+`"},
 		"to": {"lat": 48.1, "lng": 11.2},
 		"profile_key": "hiking-mountain"
 	}`))

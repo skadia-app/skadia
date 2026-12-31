@@ -22,7 +22,8 @@ func TestResolveUserLocationOwnerIsolationAndLeakedRefRejected(t *testing.T) {
 	insertRouteLocationTag(t, pool, userA, "Synthetic Depot", "standort", 48.10, 11.10)
 	insertRouteLocationTag(t, pool, userB, "Synthetic Depot", "standort", 49.10, 12.10)
 
-	result, err := executeResolveUserLocation(context.Background(), readerDeps(t, &database.DB{Pool: pool}), userA, json.RawMessage(`{
+	deps := accountDeps(t, pool, userA)
+	result, err := executeResolveUserLocation(t.Context(), deps, userA, json.RawMessage(`{
 		"query": "Synthetic Depot",
 		"category": "standort"
 	}`))
@@ -39,22 +40,23 @@ func TestResolveUserLocationOwnerIsolationAndLeakedRefRejected(t *testing.T) {
 	}
 
 	leakedRef := candidates[0]["ref"].(string)
-	_, err = executeAnalyzeRoutePoints(reading(t.Context()), nil, userB, json.RawMessage(`{
+	foreign := accountDeps(t, pool, userB)
+	_, err = executeAnalyzeRoutePoints(reading(t.Context()), foreign, userB, json.RawMessage(`{
 		"points": [{"ref": "`+leakedRef+`"}, {"lat": 48.2, "lng": 11.2}],
 		"intent": "direct_route"
 	}`))
-	_, unknown := executeAnalyzeRoutePoints(reading(t.Context()), nil, userB, json.RawMessage(`{
+	_, unknown := executeAnalyzeRoutePoints(reading(t.Context()), foreign, userB, json.RawMessage(`{
 		"points": [{"ref": "route-ref:unknown"}, {"lat": 48.2, "lng": 11.2}]
 	}`))
 	if inputError(t, err) != inputError(t, unknown) {
 		t.Fatalf("another account's reference answers %v, an unknown one %v", err, unknown)
 	}
 	// The right may be withdrawn while the reference still lives.
-	_, err = decodeRouteResolverRefForUser(t.Context(), leakedRef, userA)
+	_, err = loadReadablePlace(t.Context(), deps, leakedRef)
 	if !errors.Is(err, errRoutePointRef) {
 		t.Fatalf("reference without the right to read saved places: %v", err)
 	}
-	if _, err := decodeRouteResolverRefForUser(reading(t.Context()), leakedRef, userA); err != nil {
+	if _, err := loadReadablePlace(reading(t.Context()), deps, leakedRef); err != nil {
 		t.Fatalf("reference with the right: %v", err)
 	}
 }
@@ -108,6 +110,7 @@ func TestGeocodePlaceUsesSharedSearchAndReturnsRouteRefs(t *testing.T) {
 		GeoSearchQuota:    geosearch.NewLimiter(10, time.Hour, geocodePlaceFixedClock()),
 	}
 
+	deps, _ = withReferences(deps, "user-a")
 	result, err := executeGeocodePlace(context.Background(), deps, "user-a", json.RawMessage(`{
 		"query": "Synthetic External Place",
 		"sources": "external",
@@ -286,7 +289,8 @@ func TestGeocodePlacePassesTheReferenceOnAndMarksStreets(t *testing.T) {
 		GeoSearchCache:    geosearch.NewCache(time.Minute),
 		GeoSearchQuota:    geosearch.NewLimiter(10, time.Hour, geocodePlaceFixedClock()),
 	}
-	near := encodeRouteResolverRef("user-a", routeResolverRef{Kind: "place", GeometryKind: geosearch.GeometryPoint, Lat: 0, Lng: 7, CreatedAt: time.Now()})
+	deps, refs := withReferences(deps, "user-a", routeResolverRef{Kind: "place", GeometryKind: geosearch.GeometryPoint, Lat: 0, Lng: 7})
+	near := refs[0]
 	result, err := executeGeocodePlace(t.Context(), deps, "user-a", json.RawMessage(`{"query":"Synthetic Lane","sources":"external","near":{"ref":"`+near+`"}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -299,7 +303,7 @@ func TestGeocodePlacePassesTheReferenceOnAndMarksStreets(t *testing.T) {
 	if got["uniqueness"] != "open" || row["orientation_only"] != true || row["object_kind"] != "unknown" {
 		t.Errorf("result = %v, want an open match that only shows the way", got)
 	}
-	ref, err := decodeRouteResolverRef(row["ref"].(string))
+	ref, err := loadPlace(deps, row["ref"].(string))
 	if err != nil || !ref.isOrientation() {
 		t.Errorf("reference = %+v, %v, want the mark kept", ref, err)
 	}
@@ -343,6 +347,7 @@ func TestGeocodePlaceKeepsExternalGeometryForRouting(t *testing.T) {
 				GeoSearchCache:    geosearch.NewCache(time.Minute),
 				GeoSearchQuota:    geosearch.NewLimiter(10, time.Hour, geocodePlaceFixedClock()),
 			}
+			deps, _ = withReferences(deps, "user-a")
 			result, err := executeGeocodePlace(t.Context(), deps, "user-a", json.RawMessage(`{"query":"Synthetic Place","sources":"external"}`))
 			if err != nil {
 				t.Fatal(err)
@@ -351,7 +356,7 @@ func TestGeocodePlaceKeepsExternalGeometryForRouting(t *testing.T) {
 			if row["geometry_kind"] != tt.want || (row["orientation_only"] == true) != (tt.blockReason == "orientation_point") {
 				t.Errorf("candidate = %v, want geometry %q and orientation only for streets and areas", row, tt.want)
 			}
-			ref, err := decodeRouteResolverRef(row["ref"].(string))
+			ref, err := loadPlace(deps, row["ref"].(string))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -365,4 +370,10 @@ func TestGeocodePlaceKeepsExternalGeometryForRouting(t *testing.T) {
 			}
 		})
 	}
+}
+
+// accountDeps binds the reader and the stored references to an account.
+func accountDeps(t *testing.T, pool *pgxpool.Pool, userID string) *Deps {
+	t.Helper()
+	return (&ExecutionEnvelope{Deps: readerDeps(t, &database.DB{Pool: pool})}).withServices(t.Context(), userID).Deps
 }

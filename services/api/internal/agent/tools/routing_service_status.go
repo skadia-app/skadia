@@ -27,7 +27,7 @@ func executeGetAgentServiceStatus(ctx context.Context, deps *Deps, userID string
 		}
 	}
 	// Every argument is checked before any service is asked.
-	area, err := resolveCoverageArea(ctx, getRoutingCoverageArgs{Points: args.Points, BBox: args.BBox}, userID)
+	area, err := resolveCoverageArea(ctx, deps, getRoutingCoverageArgs{Points: args.Points, BBox: args.BBox})
 	if err != nil {
 		return nil, err
 	}

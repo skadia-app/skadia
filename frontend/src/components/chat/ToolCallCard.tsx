@@ -9,6 +9,7 @@ const OUTCOMES = new Set(['succeeded', 'failed', 'blocked', 'declined', 'not_exe
 const REASONS = new Set([
   'execution_failed',
   'invalid_input',
+  'route_preview_gone',
   'call_conflict',
   'timeout',
   'cancelled',

@@ -41,7 +41,7 @@ func executeAnalyzeRoutePoints(ctx context.Context, deps *Deps, userID string, r
 	if len(args.Points) < 2 {
 		return nil, agent.ToolInputError("points must contain at least 2 entries")
 	}
-	points, err := resolveNamedRoutePoints(ctx, namedRoutePoints("points", args.Points), userID)
+	points, err := resolveNamedRoutePoints(ctx, deps, namedRoutePoints("points", args.Points))
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +186,7 @@ func (a coverageArea) frame() routeBBox {
 	return pointsFrame(a.points...)
 }
 
-func resolveCoverageArea(ctx context.Context, args getRoutingCoverageArgs, userID string) (coverageArea, error) {
+func resolveCoverageArea(ctx context.Context, deps *Deps, args getRoutingCoverageArgs) (coverageArea, error) {
 	named := namedRouteRefs("place_refs", args.PlaceRefs)
 	named = append(named, namedRouteRefs("feature_refs", args.FeatureRefs)...)
 	named = append(named, namedRoutePoints("points", args.Points)...)
@@ -196,7 +196,7 @@ func resolveCoverageArea(ctx context.Context, args getRoutingCoverageArgs, userI
 	if err := checkOptionalBBox(args.BBox); err != nil {
 		return coverageArea{}, err
 	}
-	points, err := resolveNamedRoutePoints(ctx, named, userID)
+	points, err := resolveNamedRoutePoints(ctx, deps, named)
 	if err != nil {
 		return coverageArea{}, err
 	}
@@ -208,7 +208,7 @@ func executeGetRoutingCoverage(ctx context.Context, deps *Deps, userID string, r
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode get_routing_coverage args: %w", err)
 	}
-	area, err := resolveCoverageArea(ctx, args, userID)
+	area, err := resolveCoverageArea(ctx, deps, args)
 	if err != nil {
 		return nil, err
 	}

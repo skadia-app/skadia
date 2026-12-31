@@ -119,6 +119,16 @@ func TestReadGateUsesCurrentEvidence(t *testing.T) {
 	}
 }
 
+func TestInputErrorReasons(t *testing.T) {
+	for err, want := range map[ToolInputError]string{"name is required": "invalid_input", ErrRoutePreviewGone: "route_preview_gone"} {
+		var result ToolRuntimeResult
+		result.setFailure(fmt.Errorf("saving: %w", err))
+		if result.Outcome != OutcomeFailed || result.ReasonCode != want || result.Summary != string(err) {
+			t.Errorf("%q: %+v", err, result)
+		}
+	}
+}
+
 func TestSQLFailureBudgetPerMessage(t *testing.T) {
 	q1 := loopCall("a", "run_sql", `{"sql":"SELECT a FROM gear"}`)
 	q2 := loopCall("b", "run_sql", `{"sql":"SELECT b FROM gear"}`)

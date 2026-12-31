@@ -243,7 +243,7 @@ func otherAccount(t *testing.T) gearToolFixture {
 	b.run("update_gear_component_status", q(`{"component_id":"%s","status":"active"}`, tyre), `true`)
 	b.run("record_health_metric", `{"metric_kind":"weight_kg","date_iso":"2026-05-12","kg":70}`, `true`)
 	b.run("record_health_metric", `{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-05-12T06:00:00Z","value_ms":48}`, `true`)
-	b.run("save_planned_route", string(savedRouteExampleArgs(t, other.userID)), `true`)
+	b.run("save_planned_route", string(savedRouteExampleArgs(t, other.db, other.userID)), `true`)
 	useNativeProfiles(t)
 	base := insertOwnRoutingProfile(t, other.db, other.userID, "Other Base", "gravel", `{}`, sport.ModifierFilters{})
 	b.run("create_routing_profile_variant", q(`{"base_profile_key":"%s","changes":{"forest_bonus":0.7},"name":"Other Gravel"}`, base.ID), `true`)
@@ -408,7 +408,7 @@ func TestWriteToolsRunWithListedRights(t *testing.T) {
 			b.run("record_health_metric", "{"+value.args+"}", value.check, fx.userID)
 		}
 
-		b.run("save_planned_route", string(savedRouteExampleArgs(t, fx.userID)),
+		b.run("save_planned_route", string(savedRouteExampleArgs(t, fx.db, fx.userID)),
 			`EXISTS (SELECT FROM planned_routes WHERE user_id=$1 AND name='Summary Route')`, fx.userID)
 		base := insertOwnRoutingProfile(t, fx.db, fx.userID, "Bound Base", "gravel", `{}`, sport.ModifierFilters{})
 		b.run("create_routing_profile_variant", q(`{"base_profile_key":"%s","changes":{"forest_bonus":0.8},"name":"Bound Variant"}`, base.ID),

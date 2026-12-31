@@ -54,7 +54,7 @@ func executePlanRouteBetween(ctx context.Context, deps *Deps, userID string, raw
 	named := []namedRoutePoint{{field: "from", point: args.From}}
 	named = append(named, namedRoutePoints("via", args.Via)...)
 	named = append(named, namedRoutePoint{field: "to", point: args.To})
-	points, err := resolveNamedRoutePoints(ctx, named, userID)
+	points, err := resolveNamedRoutePoints(ctx, deps, named)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +189,7 @@ func previewDirectRoute(ctx context.Context, deps *Deps, userID string, req dire
 	result["profile_key"] = route.profile.key
 	result["routing_profile"] = route.profile.label
 	result["routing_engine"] = "brouter"
-	attachRoutePreviewToken(userID, result, route.profile.key, route.profile.baseProfile, route.profile.version())
+	attachRoutePreview(deps, userID, result, route.profile.key, route.profile.baseProfile, route.profile.version())
 	return result, nil
 }
 

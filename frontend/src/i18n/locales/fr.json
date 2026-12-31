@@ -11434,6 +11434,7 @@
       "reason": {
         "execution_failed": "L’outil n’a pas pu terminer l’opération.",
         "invalid_input": "Les paramètres de l’outil sont absents ou incorrects.",
+        "route_preview_gone": "L’aperçu de l’itinéraire n’est plus disponible. L’itinéraire est peut-être déjà enregistré.",
         "call_conflict": "L’identifiant de l’appel était déjà utilisé.",
         "timeout": "Le délai est dépassé.",
         "cancelled": "L’opération a été annulée.",

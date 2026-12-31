@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/geosearch"
@@ -132,7 +131,7 @@ func searchRouteMap(ctx context.Context, deps *Deps, userID string, s routeMapSe
 	if err := checkOptionalBBox(s.BBox); err != nil {
 		return nil, err
 	}
-	near, err := resolveNearForUser(ctx, s.Near, userID)
+	near, err := resolveNear(ctx, deps, s.Near)
 	if err != nil {
 		return nil, err
 	}
@@ -146,11 +145,10 @@ func searchRouteMap(ctx context.Context, deps *Deps, userID string, s routeMapSe
 	more := len(rows) > limit
 	rows = rows[:min(len(rows), limit)]
 	result := map[string]any{
-		"query":      query,
-		"candidates": addRefsToRouteCandidates(userID, rows),
-		"count":      len(rows),
-		"ambiguous":  more || len(rows) > 1,
+		"query":     query,
+		"ambiguous": more || len(rows) > 1,
 	}
+	handOutPlaces(deps, result, routeCandidates(rows))
 	if more {
 		result["more_matches"] = true
 	}
@@ -253,8 +251,9 @@ ORDER BY ` + rank + `, lat, lng, geom, name, kind, subtype, ele_m, known_length_
 LIMIT ` + limitParam, params
 }
 
-func addRefsToRouteCandidates(userID string, rows []map[string]any) []map[string]any {
-	for _, row := range rows {
+func routeCandidates(rows []map[string]any) []placeCandidate {
+	candidates := make([]placeCandidate, len(rows))
+	for i, row := range rows {
 		ref := routeResolverRef{
 			Kind:         stringValue(row["kind"]),
 			Source:       stringValue(row["source"]),
@@ -265,13 +264,12 @@ func addRefsToRouteCandidates(userID string, rows []map[string]any) []map[string
 			Name:         stringValue(row["name"]),
 			Lat:          numberValue(row["lat"]),
 			Lng:          numberValue(row["lng"]),
-			CreatedAt:    time.Now(),
 		}
-		row["ref"] = encodeRouteResolverRef(userID, ref)
 		markOrientation(row, ref)
 		row["confidence"] = routeResolverConfidence(numberValue(row["similarity"]), numberValue(row["distance_m"]))
+		candidates[i] = placeCandidate{row, ref}
 	}
-	return rows
+	return candidates
 }
 
 // markOrientation says that the coordinates of a line or an area are no

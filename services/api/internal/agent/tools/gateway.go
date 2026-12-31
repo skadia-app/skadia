@@ -133,7 +133,7 @@ func (r *Registry) checkRights(tool *Tool, q decision) *agent.AccessDeniedError 
 // allowed now, so that its stored result may be shown to the model again.
 // Only the arguments are known, not the areas granted back then; what they do
 // not decide is not replayed.
-func (r *Registry) mayReplay(tool *Tool, args json.RawMessage, rights agent.AccessRights) bool {
+func (r *Registry) mayReplay(tool *Tool, args json.RawMessage, rights agent.AccessRights, saved savedPlaceCheck) bool {
 	if tool.Replay == ReplayNever {
 		return false
 	}
@@ -153,7 +153,7 @@ func (r *Registry) mayReplay(tool *Tool, args json.RawMessage, rights agent.Acce
 	if len(tool.Rights.ByValue) > 0 && r.decide(tool.Name, decision{args: args, rights: rights}) != nil {
 		return false
 	}
-	return rights.CanRead(agent.ScopeRoutes) || !namesSavedPlace(args)
+	return rights.CanRead(agent.ScopeRoutes) || !namesSavedPlace(args, saved)
 }
 
 // authorize decides about one call and returns a context that carries the
@@ -216,9 +216,10 @@ func (g *Gateway) Catalog(ctx context.Context, req agent.ToolCatalogRequest) age
 	if err != nil {
 		return agent.ToolCatalog{Unavailable: map[string]string{}}
 	}
-	return g.Registry.Catalog(req, g.rights(ctx, req.UserID), func(tool *Tool) error {
+	deps := g.withServices(ctx, req.UserID).Deps
+	return g.Registry.catalog(req, g.rights(ctx, req.UserID), func(tool *Tool) error {
 		return requireToolCapabilities(ctx, g.Deps, tool)
-	})
+	}, savedPlaces(deps))
 }
 
 // ReadRequest is a call of a read or preview tool.
@@ -432,10 +433,21 @@ func (g *Gateway) auditedRead(ctx context.Context, tool *Tool, req ToolExecution
 	})
 }
 
+// savedPlaceCheck reports whether a reference stands for one of the user's
+// saved places. One that can no longer be resolved counts as such, and
+// without a check every reference does.
+type savedPlaceCheck func(ref string) bool
+
+func savedPlaces(deps *Deps) savedPlaceCheck {
+	return func(ref string) bool {
+		place, err := loadPlace(deps, ref)
+		return err != nil || place.Source == routeRefSourceUserLocation
+	}
+}
+
 // namesSavedPlace reports whether call arguments contain a reference to one
-// of the user's saved places. A reference that can no longer be resolved
-// counts as one, and so do arguments that cannot be read.
-func namesSavedPlace(args json.RawMessage) bool {
+// of the user's saved places. Arguments that cannot be read count as such.
+func namesSavedPlace(args json.RawMessage, saved savedPlaceCheck) bool {
 	if len(args) == 0 {
 		return false
 	}
@@ -444,11 +456,7 @@ func namesSavedPlace(args json.RawMessage) bool {
 		return true
 	}
 	return anyString(decoded, func(value string) bool {
-		if !strings.Contains(value, routeRefPrefix) {
-			return false
-		}
-		ref, err := decodeRouteResolverRef(value)
-		return err != nil || ref.Source == routeRefSourceUserLocation
+		return strings.Contains(value, routeRefPrefix) && (saved == nil || saved(value))
 	})
 }
 
@@ -479,7 +487,5 @@ func (e *ExecutionEnvelope) account(ctx context.Context, userID string) (context
 // Both ordinary and audited reads get the same restricted identity. Services
 // retain the caller's deadline and are bound to this invocation's account.
 func (g *Gateway) executeReadTool(ctx context.Context, tool *Tool, req ToolExecutionRequest) (any, error) {
-	deps := *g.Deps
-	deps.services = bindReadServices(ctx, g.Deps, req.UserID)
-	return tool.ExecuteRead(dbaccount.AsReadOnly(ctx), &deps, req.UserID, req.Args)
+	return tool.ExecuteRead(dbaccount.AsReadOnly(ctx), g.withServices(ctx, req.UserID).Deps, req.UserID, req.Args)
 }

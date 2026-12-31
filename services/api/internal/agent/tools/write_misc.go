@@ -12,6 +12,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -411,12 +412,12 @@ func savePlannedRouteSummary(name string) WriteSummary {
 	}
 }
 
-func prepareSavePlannedRoute(_ context.Context, _ *Deps, userID string, raw json.RawMessage) (*PreparedWrite, error) {
+func prepareSavePlannedRoute(_ context.Context, deps *Deps, _ string, raw json.RawMessage) (*PreparedWrite, error) {
 	args, err := decodeSavePlannedRouteArgs(raw)
 	if err != nil {
 		return nil, err
 	}
-	snapshot, err := verifyRoutePreviewSaveArgs(userID, args)
+	snapshot, err := loadRoutePreview(deps, args)
 	if err != nil {
 		return nil, err
 	}
@@ -445,15 +446,18 @@ func executeSavePlannedRoute(ctx context.Context, deps *WriteExecutionDeps, user
 	if err != nil {
 		return nil, err
 	}
-	if _, err := consumeRoutePreviewSaveArgs(userID, args); err != nil {
-		return nil, err
-	}
 	route, err := args.toPlannedRoute(userID)
 	if err != nil {
 		return nil, err
 	}
 	routeID, err := deps.DB.CreateRouteTx(ctx, deps.Tx, route)
 	if err != nil {
+		return nil, err
+	}
+	// Tools cannot reach the previews; the account uses this one up.
+	if _, err := dbaccount.FollowUp(ctx, deps.Tx, func(ctx context.Context) error {
+		return takeRoutePreview(ctx, deps, userID, args)
+	}); err != nil {
 		return nil, err
 	}
 	return map[string]any{"status": "ok", "route_id": routeID}, nil

@@ -28,6 +28,7 @@ internal/agent/sql_agent.go *SQLAgent.ExecuteSQL:role
 internal/agent/tools/actions.go *ExecutionEnvelope.executeConfirmedAuditRow:InAgent
 internal/agent/tools/actions.go savedActions.start:SavedWork
 internal/agent/tools/execution.go *ExecutionEnvelope.beginPendingAuditTx:BeginAuditSlot
+internal/agent/tools/write_misc.go executeSavePlannedRoute:dbaccount.FollowUp
 internal/config/config.go Load:env:DATABASE_URL
 internal/config/config.go Load:env:READONLY_DATABASE_URL
 internal/config/config.go Load:env:TILES_DATABASE_URL
