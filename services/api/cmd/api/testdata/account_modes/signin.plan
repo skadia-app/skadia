@@ -1,0 +1,50 @@
+# The sign-in and the credentials of an account. The requests around it are
+# limited by address, so two guests share them.
+send admin PUT /api/v1/admin/settings 200 -- {"smtp.host":"127.0.0.1"}
+send admin PUT /api/v1/admin/settings 200 -- {"smtp.from":"post@example.invalid"}
+send admin PUT /api/v1/admin/settings 200 -- {"smtp.tls":"none"}
+send admin PUT /api/v1/admin/settings 200 -- {"registration.mode":"open"}
+
+# An account that signs up itself.
+write guest POST /api/v1/auth/register 201 owner=everyone -- {"email":"c@example.invalid","username":"plan_c","password":"Synthetic-Passw0rd-1234!"}
+rows admin signup.sql
+write guest POST /api/v1/auth/resend-verification-email 200 owner=c -- {"email":"c@example.invalid"}
+mail c@example.invalid proof
+write guest POST /api/v1/auth/verify-email 200 owner=c -- {"token":"$proof$"}
+write guest POST /api/v1/auth/login 200 owner=c -- {"email":"c@example.invalid","password":"Synthetic-Passw0rd-1234!"}
+
+# The password and the address of an account.
+write guest POST /api/v1/auth/forgot-password 200 owner=a -- {"email":"a@example.invalid"}
+mail a@example.invalid reset
+write guest POST /api/v1/auth/reset-password 200 owner=a -- {"token":"$reset$","new_password":"Synthetic-Passw0rd-9012!"}
+write a POST /api/v1/auth/login 200 -- {"email":"a@example.invalid","password":"Synthetic-Passw0rd-9012!"}
+write a POST /api/v1/auth/change-password 200 -- {"current_password":"Synthetic-Passw0rd-9012!","new_password":"Synthetic-Passw0rd-3456!"}
+write a POST /api/v1/auth/login 200 -- {"email":"a@example.invalid","password":"Synthetic-Passw0rd-3456!"}
+write a POST /api/v1/auth/change-email 200 -- {"new_email":"new@example.invalid","password":"Synthetic-Passw0rd-3456!"}
+mail new@example.invalid confirm
+write guest POST /api/v1/auth/confirm-email-change 200 owner=a -- {"token":"$confirm$"}
+rows a unverified.sql
+write a POST /api/v1/auth/resend-verification 200
+
+# An app signs in with a password, and the owner ends a session.
+write visitor POST /api/v1/auth/mobile/login 200 phone=refresh_token owner=a -- {"email":"new@example.invalid","password":"Synthetic-Passw0rd-3456!"}
+write visitor POST /api/v1/auth/mobile/refresh 200 next=refresh_token owner=a -- {"refresh_token":"$phone$"}
+write visitor POST /api/v1/auth/mobile/logout 200 owner=a -- {"refresh_token":"$next$"}
+write a POST /api/v1/auth/login 200 -- {"email":"new@example.invalid","password":"Synthetic-Passw0rd-3456!"}
+read a GET /api/v1/auth/sessions 200 family=sessions.0.family_id has="sessions":[{
+write a POST /api/v1/auth/sessions/$family$/revoke 200 foreign=404
+
+# An account of another service, in the browser and in the app.
+send guest GET /api/v1/auth/social/google 307 state=location?state
+send guest GET /api/v1/auth/social/google/callback?state=$state$&code=synthetic 307 code=location?code
+rows admin social.sql
+write guest POST /api/v1/auth/exchange-code 200 owner=d -- {"code":"$code$"}
+write guest POST /api/v1/auth/refresh 200 owner=d
+write guest POST /api/v1/auth/logout 200 owner=d
+write visitor POST /api/v1/auth/mobile/exchange 200 owner=d -- {"code":"synthetic-code","code_verifier":"synthetic-verifier"}
+
+# An account that leaves and comes back.
+write c POST /api/v1/auth/login 200 -- {"email":"c@example.invalid","password":"Synthetic-Passw0rd-1234!"}
+write c DELETE /api/v1/auth/account 200 -- {"password":"Synthetic-Passw0rd-1234!"}
+mail c@example.invalid stay
+write visitor POST /api/v1/auth/cancel-deletion 200 owner=c -- {"token":"$stay$"}

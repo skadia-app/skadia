@@ -70,6 +70,11 @@ segment_recalculation_run_activities.processed_at time
 segment_recalculation_runs.completed_at time
 segment_recalculation_runs.requested_from_at time
 geo_artifacts.built_at time
+gdpr_artifact_reservations.released_at time
+background_jobs.received_at time
+background_jobs.last_part_received_at time
+/api/v1/auth/data-import/{jobID}.last_part_received_at time
+users.deleted_at time
 activity_gear_removals.removed_at time
 gear_components.removed_at time
 chain_rotation_members.last_swapped_at time
@@ -89,6 +94,8 @@ background_jobs.cancel_requested_at time
 komoot_credentials.last_sync_at time
 garmin_import_jobs.completed_at time
 strava_import_jobs.completed_at time
+email_outbox.next_attempt_at time
+email_outbox.sent_at time
 segment_versions.valid_from_at time
 segment_versions.valid_until_at time
 segment_version_revisions.valid_from_at time
@@ -114,6 +121,9 @@ agent_confirmations.expires_at later 1h
 background_jobs.expires_at later 1m,24h
 /api/v1/auth/data-export/{jobID}/download-session.expires_at later 1m
 gdpr_artifact_reservations.expires_at later 24h
+email_tokens.expires_at later 1h,24h,720h
+email_outbox.expires_at later 1h,24h,720h
+/api/v1/auth/account.purge_at later 720h
 /api/v1/auth/data-export/latest.expires_at later 24h
 /api/v1/auth/data-export/{jobID}.expires_at later 24h
 /api/v1/auth/data-import/multipart.expires_at later 24h
@@ -125,12 +135,15 @@ object_access_grants.link_token_hash secret
 refresh_tokens.token_hash secret
 auth_codes.code_hash secret
 users.password_hash secret
+email_tokens.token_hash secret
 komoot_credentials.encrypted_password secret
 garmin_import_jobs.source_path secret
 strava_import_jobs.source_path secret
 workshop_requests.body_hash secret
 workshop_requests.digest secret
 /api/v1/gear/{id}/chain-rotation/swap.last_swapped_at time
+/api/v1/auth/mobile/exchange.refresh_token secret
+/api/v1/auth/api-keys.key secret
 # The start of an API key, which the owner recognises it by.
 answer.key_prefix secret
 auth_audit_log.key_prefix secret
@@ -225,6 +238,7 @@ background_jobs.duration_ms number
 /api/v1/routes/suggest.pass0_duration_ms number
 /api/v1/routes/suggest.pass1_duration_ms number
 /api/v1/routes/suggest.total_duration_ms number
+auth_audit_log.duration_ms number
 /api/v1/imports.duration_ms number
 /api/v1/ml/status.latency_ms number
 
@@ -235,6 +249,12 @@ background_jobs.size_bytes number
 background_jobs.total_size_bytes number
 background_jobs.secret_hash secret
 gdpr_artifact_reservations.reserved_bytes number
+background_jobs.expected_bytes number
+background_jobs.received_bytes number
+/api/v1/auth/data-import/{jobID}.expected_bytes number
+/api/v1/auth/data-import/{jobID}.received_bytes number
+/api/v1/auth/data-import/{jobID}.size_bytes number
+/api/v1/auth/data-import/{jobID}.sha256 secret
 /api/v1/downloads/gdpr/data-export/{jobID}/manifest.sha256 secret
 /api/v1/downloads/gdpr/data-export/{jobID}/manifest.size_bytes number
 /api/v1/downloads/gdpr/data-export/{jobID}/parts/{partName}.* secret

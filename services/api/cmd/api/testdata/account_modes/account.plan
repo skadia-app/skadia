@@ -1,0 +1,39 @@
+# The way of an account: what a hands out fills the account of b and comes out
+# of it again.
+write a POST /api/v1/gear 201 bike=id -- {"name":"Synthetic bike","type":"bike"}
+write a POST /api/v1/activities/$act$/gear-assignments 201 foreign=404 -- {"gear_id":"$bike$"}
+write a POST /api/v1/tags/$tag$/assign-activities 204 foreign=404 -- {"activity_ids":["$act$"]}
+write a POST /api/v1/health/weight 201 -- {"measured_at_utc":"2026-11-20T07:00:00Z","weight_g":70123}
+write a POST /api/v1/auth/data-export 202 export=job_id -- {}
+write a POST /api/v1/auth/data-export/$export$/download-session 200 session=url?session_id foreign=404 -- {"all":true}
+write a GET /api/v1/downloads/gdpr/data-export/$export$/manifest?session_id=$session$ 200 manifest=* has=metadata.zip foreign=401
+write a GET /api/v1/downloads/gdpr/data-export/$export$/parts/metadata.zip?session_id=$session$ 200 rows=* has=application/zip foreign=401
+write a GET /api/v1/downloads/gdpr/data-export/$export$/parts/files-0001.zip?session_id=$session$ 200 files=* has=application/zip foreign=401
+
+write b POST /api/v1/auth/data-import/multipart 202 import=job_id -- @saved manifest
+write b POST /api/v1/auth/data-import/$import$/parts/metadata.zip 202 foreign=404 -- @saved rows
+write b POST /api/v1/auth/data-import/$import$/parts/files-0001.zip 202 foreign=404 -- @saved files
+write b POST /api/v1/auth/data-import/$import$/start 202 foreign=404
+read b GET /api/v1/auth/data-import/$import$ 200 has=:"completed" foreign=404
+read b GET /api/v1/activities 200 has=2026-11-03T08:00:00Z
+read b GET /api/v1/gear 200 has=:"Synthetic
+write b POST /api/v1/auth/data-export 202 again=job_id -- {}
+read b GET /api/v1/auth/data-export/$again$ 200 has=:"completed" foreign=404
+
+# An upload that is given up, and the one file of an earlier version.
+write a POST /api/v1/auth/data-import/multipart 202 dropped=job_id -- @saved manifest
+write a POST /api/v1/auth/data-import/$dropped$/cancel 200 foreign=404
+write admin POST /api/v1/auth/data-import 202 single=job_id -- @export
+read admin GET /api/v1/auth/data-import/$single$ 200 has=:"completed" foreign=404
+read admin GET /api/v1/gear 200 has=:"Synthetic
+
+# The account of b goes with its rows and files, and a keeps everything.
+read b GET /api/v1/activities 200 copied=activities.0.id has=2026-11-03T08:00:00Z
+write b DELETE /api/v1/auth/account 200 -- {"password":"Synthetic-Passw0rd-5678!"}
+rows b expired.sql
+# Its own rows are the notes of the run; the reads below show what is gone.
+task system maintenance.purge_deleted_users
+send admin GET /api/v1/admin/users 200 lacks=b@example.invalid
+send admin GET /api/v1/activities/$copied$ 404 foreign=404
+read a GET /api/v1/activities/$act$ 200 has=$act$ foreign=401 admin=404
+read a GET /api/v1/auth/data-export/$export$ 200 has=$export$ foreign=401 admin=404

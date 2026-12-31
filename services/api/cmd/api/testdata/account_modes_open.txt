@@ -15,8 +15,7 @@ open route DELETE /api/v1/admin/routing/brouter-profiles/{name}
 open route DELETE /api/v1/admin/task-schedules/{id}
 open route DELETE /api/v1/admin/users/{id}
 open route DELETE /api/v1/admin/users/{id}/api-keys/{keyId}
-open route DELETE /api/v1/auth/account
-open route DELETE /api/v1/auth/link/{provider}
+except route DELETE /api/v1/auth/link/{provider} | The server answers every request with 501, because it has no unlinking yet. | It reads and writes no data of Skadia; TestRequestRoutes checks its role. | The handler has one statement, and an unlinking that is built needs a step here.
 except route GET /api/v1/admin/llm-config/models | It lists the models of a language model server, and the server refuses addresses of its own machine. | It reads and writes no data of Skadia; TestRequestRoutes checks its role. | TestPostLLMModelsRejectsBlockedEndpointAndGetNeverReusesStoredKey and the provider tests of internal/agent/llmwire
 open route PATCH /api/v1/admin/geodata/areas/{id}
 open route PATCH /api/v1/admin/llm-config/{role}/eval-waiver
@@ -83,30 +82,7 @@ open route POST /api/v1/admin/users/{id}/restore
 open route POST /api/v1/admin/users/{id}/revoke-api-keys
 open route POST /api/v1/admin/users/{id}/revoke-sessions
 open route POST /api/v1/admin/users/{id}/set-admin
-open route POST /api/v1/auth/cancel-deletion
-open route POST /api/v1/auth/change-email
-open route POST /api/v1/auth/change-password
-open route POST /api/v1/auth/confirm-email-change
-open route POST /api/v1/auth/data-import
-open route POST /api/v1/auth/data-import/{jobID}/cancel
-open route POST /api/v1/auth/data-import/{jobID}/parts/{partName}
-open route POST /api/v1/auth/data-import/{jobID}/start
-open route POST /api/v1/auth/exchange-code
-open route POST /api/v1/auth/forgot-password
-open route POST /api/v1/auth/link/{provider}
-open route POST /api/v1/auth/login
-open route POST /api/v1/auth/logout
-open route POST /api/v1/auth/mobile/exchange
-open route POST /api/v1/auth/mobile/login
-open route POST /api/v1/auth/mobile/logout
-open route POST /api/v1/auth/mobile/refresh
-open route POST /api/v1/auth/refresh
-open route POST /api/v1/auth/register
-open route POST /api/v1/auth/resend-verification
-open route POST /api/v1/auth/resend-verification-email
-open route POST /api/v1/auth/reset-password
-open route POST /api/v1/auth/sessions/{familyId}/revoke
-open route POST /api/v1/auth/verify-email
+except route POST /api/v1/auth/link/{provider} | The server answers every request with 501, because it has no linking yet. | It reads and writes no data of Skadia; TestRequestRoutes checks its role. | The handler has one statement, and a linking that is built needs a step here.
 open route POST /api/v1/custom-maps/{mapID}/markers
 open route PUT /api/v1/admin/email/templates/{key}
 open route PUT /api/v1/admin/geodata/defaults
@@ -176,7 +152,6 @@ open task maintenance.import_log_stale_cleanup
 open task maintenance.job_retention
 open task maintenance.local_transfer_files
 open task maintenance.osm_required_indexes
-open task maintenance.purge_deleted_users
 open task maintenance.readiness_reconcile
 open task maintenance.shadowfs_reconcile
 open task maintenance.token_cleanup
