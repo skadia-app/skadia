@@ -44,8 +44,8 @@ export function SegmentSection({ personalPRs, effortFilter }: SegmentSectionProp
 
   // An older server returns stored ranks and no number of people per ranking.
   // Its places are not shown, and it is not asked for them.
-  const computed = personalPRs.every(countsInRanking)
-  const personal = effortFilter ? personalPRs.filter(effortFilter) : personalPRs
+  const computed = tab === 'global' && personalPRs.every(countsInRanking)
+  const personal = tab === 'personal' && effortFilter ? personalPRs.filter(effortFilter) : personalPRs
 
   return (
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-hidden">

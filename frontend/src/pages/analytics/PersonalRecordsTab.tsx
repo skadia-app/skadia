@@ -430,7 +430,14 @@ function RecordHeader() {
 }
 
 function useSegmentRecords(mainCategory: MainCategory | null, subFilter: string | null) {
-  const { data: segmentPRsData, isLoading: loadingPersonal } = useQuery({
+  const { t } = useTranslation()
+  const {
+    data: segmentPRsData,
+    isLoading: loadingPersonal,
+    isError,
+    isFetching,
+    refetch,
+  } = useQuery({
     queryKey: ['segment-prs'],
     queryFn: fetchSegmentPRs,
     staleTime: 5 * 60 * 1000,
@@ -446,6 +453,26 @@ function useSegmentRecords(mainCategory: MainCategory | null, subFilter: string 
       : MAIN_CATEGORIES[mainCategory]
     return (effort: { sport_type: string; sub_type?: string }) => groups.some(g => matchesSportGroup(g, effort))
   }, [mainCategory, subFilter])
+
+  if (isError && !segmentPRsData) {
+    return {
+      isLoading: false,
+      section: (
+        <div role="alert" className="rounded-xl border border-neutral-200 dark:border-neutral-800 px-5 py-4 text-sm">
+          <h3 className="font-semibold">{t('records.segments.title')}</h3>
+          <p className="mt-1 text-neutral-600 dark:text-neutral-400">{t('common.viewLoadError')}</p>
+          <button
+            type="button"
+            disabled={isFetching}
+            onClick={() => refetch()}
+            className="mt-2 cursor-pointer text-accent-DEFAULT hover:underline disabled:opacity-50"
+          >
+            {t('common.retry')}
+          </button>
+        </div>
+      ),
+    }
+  }
 
   // The section appears with the first own time, whatever the sport filter:
   // the top places load only when their tab is opened, and a tab says itself

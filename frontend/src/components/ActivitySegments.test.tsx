@@ -5,6 +5,7 @@ import '@testing-library/jest-dom'
 import { act } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import ActivitySegments from './ActivitySegments'
+import { makeSegmentEffort } from '@/test/segmentEffort'
 import { fetchActivitySegmentComparison, fetchActivitySegments } from '@/api/segments'
 import type { SegmentEffort, SegmentEffortComparison } from '@/api/segments'
 
@@ -203,21 +204,7 @@ describe('ActivitySegments', () => {
 })
 
 function effort(id: string, elapsed: number, values: Partial<SegmentEffort> = {}): SegmentEffort {
-  return {
-    id,
-    segment_id: `segment-${id}`,
-    activity_id: 'activity-1',
-    started_at: '2026-05-20T12:00:00Z',
-    elapsed_time_s: elapsed,
-    is_reverse: false,
-    sport_type: 'cycling',
-    is_personal_best: values.personal_rank === 1,
-    is_segment_record: false,
-    segment_name: `Segment ${id}`,
-    segment_type: 'standard',
-    course: { current: true },
-    ...values,
-  }
+  return makeSegmentEffort(id, elapsed, { activity_id: 'activity-1', ...values })
 }
 
 function entry(id: string, best: number, people: number, place?: number): SegmentEffortComparison {

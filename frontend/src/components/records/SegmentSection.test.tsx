@@ -5,6 +5,7 @@ import '@testing-library/jest-dom'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SegmentSection } from './SegmentSection'
+import { makeSegmentEffort } from '@/test/segmentEffort'
 import { fetchGlobalTopSegmentPRs } from '@/api/segments'
 import type { GlobalTopSegmentEffort, SegmentEffort } from '@/api/segments'
 
@@ -15,23 +16,7 @@ vi.mock('@/api/segments', () => ({
 import '@/i18n/i18n'
 
 function effort(id: string, elapsed: number, values: Partial<SegmentEffort> = {}): SegmentEffort {
-  return {
-    id,
-    segment_id: `segment-${id}`,
-    activity_id: `activity-${id}`,
-    started_at: '2026-05-20T12:00:00Z',
-    elapsed_time_s: elapsed,
-    is_reverse: false,
-    sport_type: 'cycling',
-    leaderboard_sport_type: 'cycling',
-    is_personal_best: values.personal_rank === 1,
-    is_segment_record: false,
-    segment_name: `Segment ${id}`,
-    segment_type: 'standard',
-    own_best_time_s: elapsed,
-    course: { current: true },
-    ...values,
-  }
+  return makeSegmentEffort(id, elapsed, { leaderboard_sport_type: 'cycling', own_best_time_s: elapsed, ...values })
 }
 
 function place(id: string, elapsed: number, rank: number, people: number, values: Partial<SegmentEffort> = {}) {

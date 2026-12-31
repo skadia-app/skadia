@@ -70,12 +70,21 @@ export function leaderboardPeriods({ versions, sports }: Pick<SegmentVersions, '
 
 export function leaderboardPeriodLabel(period: Period, t: TFunction, opts?: VersionPeriodFormatOptions): string {
   if (period.id === ALL_VERSIONS) return t('segmentsList.leaderboard.overall')
+  return formatPeriodRanges(period.ranges, period.versionStarts, t, opts)
+}
+
+function formatPeriodRanges(
+  ranges: Range[],
+  versionStarts: (string | null)[],
+  t: TFunction,
+  opts?: VersionPeriodFormatOptions,
+): string {
   // A group can return after another course: name its earlier periods as well.
-  return [...period.ranges]
+  return [...ranges]
     .sort((a, b) => Number(b.current) - Number(a.current))
     .map(range => {
       if (range.current) return t('segmentsList.leaderboard.current')
-      return formatVersionRange(range, period.versionStarts, t, opts)
+      return formatVersionRange(range, versionStarts, t, opts)
     })
     .join(', ')
 }
@@ -95,7 +104,7 @@ export function effortCourseLabel(
     if (from || until) addRange(ranges, { from, until, current: false })
   }
   if (!ranges.length) return t('segmentsList.leaderboard.earlierCourse')
-  return leaderboardPeriodLabel({ id: '', current: false, ranges, versionStarts: course.version_starts ?? [] }, t, opts)
+  return formatPeriodRanges(ranges, course.version_starts ?? [], t, opts)
 }
 
 function availability(sport: SegmentLeaderboardSport, period: string, mine: boolean) {
