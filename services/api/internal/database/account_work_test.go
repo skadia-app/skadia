@@ -51,3 +51,28 @@ func TestAccountWorkSetsLocalSettings(t *testing.T) {
 		}
 	})
 }
+
+// Work of an account reads account-bound data through the views of its
+// search path. A fixed schema name in front of such a name reads past them.
+func TestAccountWorkReadsThroughAccountViews(t *testing.T) {
+	e := newVTEnv(t)
+	db := strictDB(t)
+	ctx := dbaccount.As(t.Context(), e.user)
+	id := e.activity(vtAct{})
+	e.exec(`INSERT INTO health_snapshots (user_id, measured_at_utc, rmssd_ms, source_type) VALUES ($1, '2026-03-04 05:00Z', 52, 'garmin_fit')`, e.user)
+	e.exec(`INSERT INTO activity_lift_candidates (activity_id, started_at, ended_at, duration_s, distance_m, ascent_m, descent_m, confidence, source)
+		VALUES ($1, '2026-03-04 09:00Z', '2026-03-04 09:06Z', 360, 1500, 400, 0, 'high', 'heuristic')`, id)
+
+	if entries, err := db.GetHealthHRV(ctx, e.user, "2026-03-01", "2026-03-07"); err != nil || len(entries) == 0 {
+		t.Errorf("hrv series: %d entries, %v", len(entries), err)
+	}
+	if entry, err := latestHRVEntry(ctx, db, e.user); err != nil || entry == nil {
+		t.Errorf("latest hrv value: %v, %v", entry, err)
+	}
+	if lifts, err := db.GetLiftCandidates(ctx, id, e.user, LiftCandidateFilter{}); err != nil || len(lifts) != 1 {
+		t.Errorf("lift candidates: %d, %v", len(lifts), err)
+	}
+	if _, err := db.GetOwnedActivityZoneDistributionInputs(ctx, e.user, id); err != nil {
+		t.Errorf("zone inputs: %v", err)
+	}
+}

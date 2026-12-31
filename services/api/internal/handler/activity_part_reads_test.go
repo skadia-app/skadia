@@ -192,7 +192,7 @@ func TestActivityPartReadFailures(t *testing.T) {
 	}{
 		{"pO2 statistics", f.dive, "dive", "ORDER BY po2 ASC", "failed to load activity"},
 		{"stored zones", f.dive, "zone-distribution", "FROM public.activity_time_in_zone", "failed to get zone distribution"},
-		{"zone profile", f.dive, "zone-distribution", "FROM public.skadia_activity_zone_profile", "failed to get zone distribution"},
+		{"zone profile", f.dive, "zone-distribution", "FROM skadia_activity_zone_profile", "failed to get zone distribution"},
 		{"heart rate samples", f.dive, "zone-distribution", "SELECT heart_rate", "failed to get zone distribution"},
 		{"percentiles", f.ranked, "best-efforts", "GROUP BY be.category, be.sport_group", "failed to get best efforts"},
 	} {
