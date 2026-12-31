@@ -2233,30 +2233,19 @@
     },
     "notifications": {
       "title": "Notifications",
-      "description": "Choose which events should appear as notifications.",
-      "saveFailed": "Notification setting could not be saved",
+      "description": "Notifications in this browser, and registered devices.",
       "removeDeviceFailed": "Device could not be removed",
       "toggleAria": "Enable {{label}}",
       "registeredDevices": "Registered devices",
       "androidDevice": "Android device",
       "removeDevice": "Remove",
-      "toggles": {
-        "enrichment": {
-          "label": "Enrichment completed",
-          "description": "After each automatic analysis"
-        },
-        "anomaly": {
-          "label": "Anomaly detected",
-          "description": "For unusual training values"
-        },
-        "gear": {
-          "label": "Gear alerts",
-          "description": "Maintenance notes and wear"
-        },
-        "chat": {
-          "label": "Assistant replies",
-          "description": "When the AI assistant replies"
-        }
+      "jobs": {
+        "label": "Finished jobs",
+        "description": "When a background job ends while you are somewhere else",
+        "enabled": "Notifications are on",
+        "blocked": "The browser blocks notifications for this site. Allow them in the site settings of your browser, then switch this on again.",
+        "unavailable": "Notifications are not possible here. They need HTTPS.",
+        "unsupported": "This browser cannot show these notifications."
       }
     },
     "weather": {

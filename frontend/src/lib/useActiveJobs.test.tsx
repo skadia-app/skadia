@@ -386,11 +386,14 @@ describe('useActiveJobs job transitions', () => {
     resetAccountWideInvalidationThrottle()
     countingRefreshInvalidation.reset()
     notification.mockReset()
+    localStorage.setItem('skadia-job-notifications:user-a', 'on')
     vi.stubGlobal('Notification', Object.assign(notification, { permission: 'granted' }))
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
   })
   afterEach(() => {
     vi.unstubAllGlobals()
+    localStorage.clear()
+    Reflect.deleteProperty(navigator, 'locks')
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
   })
 
@@ -428,6 +431,60 @@ describe('useActiveJobs job transitions', () => {
     expect(invalidateSpy).toHaveBeenCalledTimes(1)
   })
 
+  it('names only the kind of job and replaces the same notice of another tab', async () => {
+    const job = makeJob({ job_type: 'gdpr_export', status: 'running', entity_name: 'Morning loop' })
+    const { push } = await setupHook([job])
+
+    await push([{ ...job, status: 'completed' }])
+
+    expect(notification).toHaveBeenCalledExactlyOnceWith(
+      expect.not.stringContaining('Morning loop'),
+      expect.objectContaining({ tag: 'job-1' }),
+    )
+  })
+
+  it.each([
+    [
+      'another tab is visible',
+      () =>
+        Object.defineProperty(navigator, 'locks', {
+          configurable: true,
+          value: {
+            query: async () => ({ held: [{ name: 'skadia-visible-tab' }] }),
+            request: async () => undefined,
+          },
+        }),
+    ],
+    [
+      'only another account switched notices on',
+      () => {
+        localStorage.clear()
+        localStorage.setItem('skadia-job-notifications:user-b', 'on')
+      },
+    ],
+  ])('stays quiet when %s', async (_reason, arrange) => {
+    arrange()
+    const job = makeJob({ job_type: 'gdpr_export', status: 'running' })
+    const { push } = await setupHook([job])
+
+    await push([{ ...job, status: 'completed' }])
+
+    expect(notification).not.toHaveBeenCalled()
+  })
+
+  it('refreshes after a completion although the browser refuses to show the notification', async () => {
+    notification.mockImplementation(() => {
+      throw new TypeError('Illegal constructor')
+    })
+    const job = makeJob({ job_type: 'gdpr_export', status: 'running' })
+    const { invalidateSpy, push } = await setupHook([job])
+
+    await push([{ ...job, status: 'completed' }])
+
+    expect(notification).toHaveBeenCalledTimes(1)
+    expect(invalidateSpy).toHaveBeenCalled()
+  })
+
   it.each([false, true])('handles completion without a profile (session reset: %s)', async resetSession => {
     const profile = vi.spyOn(authApi, 'getMe').mockRejectedValue(new Error('Profile unavailable'))
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -463,7 +520,8 @@ describe('useActiveJobs job transitions', () => {
         queryClient.setQueryData(['active-jobs'], { jobs: [{ ...job, status: 'completed' }] })
         await new Promise(resolve => setTimeout(resolve, 0))
       })
-      expect(notification).toHaveBeenCalledTimes(1)
+      // Without the profile, the account whose switch counts is unknown.
+      expect(notification).not.toHaveBeenCalled()
       expect(invalidateSpy).toHaveBeenCalledExactlyOnceWith({ queryKey: ['data-export-latest'] })
     } finally {
       profile.mockRestore()
@@ -517,6 +575,7 @@ describe('useActiveJobs job transitions', () => {
     await act(async () => {
       resetAuthSession()
       queryClient.setQueryData(['me'], { user_id: 'user-b', locale: 'de', units: 'metric' })
+      localStorage.setItem('skadia-job-notifications:user-b', 'on')
       queryClient.setQueryData(['active-jobs'], { jobs: [{ ...job, status: 'completed' }] })
       await new Promise(resolve => setTimeout(resolve, 0))
     })

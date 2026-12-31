@@ -2233,30 +2233,19 @@
     },
     "notifications": {
       "title": "Notifications",
-      "description": "Choisis les événements à afficher dans les notifications.",
-      "saveFailed": "Le paramètre de notification n'a pas pu être enregistré",
+      "description": "Notifications de ce navigateur et appareils enregistrés.",
       "removeDeviceFailed": "L'appareil n'a pas pu être supprimé",
       "toggleAria": "Activer {{label}}",
       "registeredDevices": "Appareils enregistrés",
       "androidDevice": "Appareil Android",
       "removeDevice": "Supprimer",
-      "toggles": {
-        "enrichment": {
-          "label": "Enrichment terminé",
-          "description": "Après chaque analyse automatique"
-        },
-        "anomaly": {
-          "label": "Anomalie détectée",
-          "description": "Pour les valeurs d'entraînement inhabituelles"
-        },
-        "gear": {
-          "label": "Alertes d'équipement",
-          "description": "Maintenance et usure"
-        },
-        "chat": {
-          "label": "Réponses de l'assistant",
-          "description": "Lorsque l'assistant IA répond"
-        }
+      "jobs": {
+        "label": "Jobs terminés",
+        "description": "Quand un job en arrière-plan se termine pendant que tu es ailleurs",
+        "enabled": "Les notifications sont activées",
+        "blocked": "Le navigateur bloque les notifications pour ce site. Autorise-les dans les paramètres du site de ton navigateur, puis réactive cette option.",
+        "unavailable": "Les notifications ne sont pas possibles ici. Il faut HTTPS.",
+        "unsupported": "Ce navigateur ne peut pas afficher ces notifications."
       }
     },
     "weather": {
