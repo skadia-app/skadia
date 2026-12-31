@@ -71,6 +71,8 @@ export function activeFilterCount(filters: AnalyticsFilterState): number {
   if (filters.to) count++
   if (filters.sportTypes.length > 0) count++
   if (filters.gearId) count++
+  if (filters.timeOfDay.length > 0) count++
+  if (filters.intensity.length > 0) count++
   if (filters.isCommute) count++
   if (filters.isRace) count++
   if (filters.isElectric !== null) count++

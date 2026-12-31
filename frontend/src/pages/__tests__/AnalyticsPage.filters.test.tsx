@@ -7,8 +7,18 @@ import { GlobalSportSettingsProvider } from '@/lib/globalSportSettings'
 import AnalyticsPage from '../AnalyticsPage'
 
 vi.mock('@/api/stats', () => ({ fetchSportTypeStats: vi.fn(async () => []) }))
-vi.mock('@/api/tags', () => ({ fetchTags: vi.fn(async () => []) }))
-vi.mock('@/api/gear', () => ({ fetchGear: vi.fn(async () => []) }))
+vi.mock('@/api/tags', () => ({
+  fetchTags: vi.fn(async () => [
+    { id: 'tag-a', name: 'Alpine', color: '#111111' },
+    { id: 'tag-b', name: 'Commute', color: '#222222' },
+  ]),
+}))
+vi.mock('@/api/gear', () => ({
+  fetchGear: vi.fn(async () => [
+    { id: 'gear-a', name: 'Blue bike', type: 'bike', is_retired: false },
+    { id: 'gear-b', name: 'Old shoes', type: 'shoes', is_retired: true },
+  ]),
+}))
 vi.mock('@/hooks/useCapabilities', () => ({ useCapabilities: () => ({ data: undefined }) }))
 
 function CurrentLocation() {
@@ -56,5 +66,58 @@ describe('Analytics tabs', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Statistiken' }))
 
     expect(location().params.toString()).toBe('sport_type=running')
+  })
+})
+
+/** The chips below the tabs that name the active filters. */
+function summary() {
+  return screen.getByRole('list', { name: 'Aktiv:' })
+}
+
+describe('Analytics filter summary', () => {
+  it('names a country that a chart click filtered', () => {
+    renderPage('/analytics/stats?country=AT')
+    expect(summary()).toHaveTextContent('Österreich')
+  })
+
+  it.each([
+    ['from=2025-01-01', '2025-01-01'],
+    ['sport_type=running%3Atrail', 'Laufen: Trail'],
+    ['sport_type=running%3Atrail%2Ccycling%3Aroad', '2 Sportarten'],
+    ['is_commute=true', 'Pendeln'],
+    ['is_race=false', 'Wettkampf: Ohne'],
+    ['is_electric=false', 'E-Antrieb: Ohne'],
+    ['is_indoor=true', 'Indoor: Nur'],
+    ['is_virtual=true', 'Virtuell: Nur'],
+    ['dist_min=10&dist_max=50', 'Distanz (km): 10–50'],
+    ['elev_min=500', 'Höhenmeter (m): ≥ 500'],
+    ['hr_max=150', 'Herzfrequenz (bpm): ≤ 150'],
+    ['power_min=200', 'Leistung (W): ≥ 200'],
+    ['pace_max=360', 'Tempo (s/km): ≤ 360'],
+    ['season=winter%2Cfruehling', 'Winter, Frühling'],
+    ['weekday=1%2C0', 'Mo, So'],
+    ['tags=alpine', 'alpine'],
+  ])('names %s', (query, chip) => {
+    renderPage(`/analytics/training?${query}`)
+    expect(summary()).toHaveTextContent(chip)
+  })
+
+  it.each([
+    ['include_tags=tag-a', 'Alpine'],
+    ['exclude_tags=tag-b', 'Ohne Commute'],
+    ['gear_id=gear-a', 'Blue bike'],
+    ['include_gear=gear-a', 'Blue bike'],
+    ['exclude_gear=gear-b', 'Ohne Old shoes'],
+    ['include_tags=gone', 'Unbekannter Tag'],
+    ['include_gear=gone', 'Unbekannte Ausrüstung'],
+  ])('names %s by name', async (query, chip) => {
+    renderPage(`/analytics/training?${query}`)
+    expect(await screen.findByText(chip)).toBeInTheDocument()
+    expect(summary()).toHaveTextContent(chip)
+  })
+
+  it('is absent without a filter', () => {
+    renderPage('/analytics/training')
+    expect(screen.queryByRole('list', { name: 'Aktiv:' })).not.toBeInTheDocument()
   })
 })

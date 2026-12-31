@@ -6417,6 +6417,13 @@
     "summary": {
       "active": "Aktiv:",
       "clearAll": "Alles löschen",
+      "valueOf": "{{filter}}: {{value}}",
+      "without": "Ohne {{name}}",
+      "unknownTag": "Unbekannter Tag",
+      "unknownGear": "Unbekannte Ausrüstung",
+      "timeOfDay": "Tageszeit",
+      "intensity": "Intensität",
+      "pace": "Tempo (s/km)",
       "sportTypes": "{{count}} Sportarten"
     }
   },

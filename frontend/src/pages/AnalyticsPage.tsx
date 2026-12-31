@@ -1,5 +1,7 @@
-import { useState, useMemo, useEffect, useLayoutEffect, useRef } from 'react'
+import { useState, useMemo, useEffect, useLayoutEffect, useRef, useId } from 'react'
 import { useTranslation } from 'react-i18next'
+import { SEASON_OPTIONS, WEEKDAY_OPTIONS } from '@/components/analytics/filters/calendarOptions'
+import { useFilterSummary } from '@/components/analytics/filters/useFilterSummary'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAnalyticsFilters, getPresets, savePreset, deletePreset, activeFilterCount } from '@/lib/analyticsFilters'
 import type { AnalyticsFilterState, FilterPreset } from '@/lib/analyticsFilters'
@@ -270,23 +272,6 @@ interface FilterPanelProps {
   onReset: () => void
   onClose: () => void
 }
-
-const SEASON_OPTIONS = [
-  { value: 'fruehling', labelKey: 'spring' },
-  { value: 'sommer', labelKey: 'summer' },
-  { value: 'herbst', labelKey: 'autumn' },
-  { value: 'winter', labelKey: 'winter' },
-]
-
-const WEEKDAY_OPTIONS = [
-  { value: 1, labelKey: 'mon' },
-  { value: 2, labelKey: 'tue' },
-  { value: 3, labelKey: 'wed' },
-  { value: 4, labelKey: 'thu' },
-  { value: 5, labelKey: 'fri' },
-  { value: 6, labelKey: 'sat' },
-  { value: 0, labelKey: 'sun' },
-]
 
 function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: FilterPanelProps) {
   const { t } = useTranslation()
@@ -755,6 +740,7 @@ export default function AnalyticsPage() {
   const { filters, setFilters, toQueryString } = useAnalyticsFilters()
   const [filterOpen, setFilterOpen] = useState(false)
   const location = useLocation()
+  const summaryLabelId = useId()
   const { data: capabilities } = useCapabilities()
 
   useEffect(() => {
@@ -771,6 +757,7 @@ export default function AnalyticsPage() {
   const hideFilterControls = isRecordsTab || isSummitsTab
 
   const filterCount = activeFilterCount(filters)
+  const filterSummary = useFilterSummary(filters)
   // The filter lives in the URL, so every tab link carries it along.
   const tabSearch = toQueryString()
 
@@ -810,24 +797,6 @@ export default function AnalyticsPage() {
       isVirtual: null,
     })
   }
-
-  // Build a short human-readable active filter summary
-  const filterSummary: string[] = []
-  if (filters.from || filters.to) {
-    const parts: string[] = []
-    if (filters.from) parts.push(filters.from)
-    if (filters.to) parts.push(filters.to)
-    filterSummary.push(parts.join(' – '))
-  }
-  if (filters.sportTypes.length > 0) {
-    filterSummary.push(
-      filters.sportTypes.length === 1
-        ? filters.sportTypes[0]
-        : t('analyticsPage.summary.sportTypes', { count: filters.sportTypes.length }),
-    )
-  }
-  if (filters.isCommute === 'true') filterSummary.push(t('analyticsPage.filters.commute'))
-  if (filters.isRace === 'true') filterSummary.push(t('analyticsPage.filters.race'))
 
   const visibleTabs = tabs.filter(
     tab => !tab.requiresCapability || featureAvailable(capabilities, tab.requiresCapability),
@@ -881,15 +850,19 @@ export default function AnalyticsPage() {
       {/* Active filter chips summary — hidden on tabs with their own filter model */}
       {!hideFilterControls && filterCount > 0 && !filterOpen && filterSummary.length > 0 && (
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-xs text-neutral-500 dark:text-neutral-400">{t('analyticsPage.summary.active')}</span>
-          {filterSummary.map((s, i) => (
-            <span
-              key={i}
-              className="text-xs px-2 py-0.5 rounded-full bg-[var(--color-accent-DEFAULT)]/10 text-[var(--color-accent-DEFAULT)] border border-[var(--color-accent-DEFAULT)]/20"
-            >
-              {s}
-            </span>
-          ))}
+          <span id={summaryLabelId} className="text-xs text-neutral-500 dark:text-neutral-400">
+            {t('analyticsPage.summary.active')}
+          </span>
+          <ul aria-labelledby={summaryLabelId} className="flex items-center gap-2 flex-wrap">
+            {filterSummary.map((s, i) => (
+              <li
+                key={i}
+                className="text-xs px-2 py-0.5 rounded-full bg-[var(--color-accent-DEFAULT)]/10 text-[var(--color-accent-DEFAULT)] border border-[var(--color-accent-DEFAULT)]/20"
+              >
+                {s}
+              </li>
+            ))}
+          </ul>
           <button
             onClick={resetFilters}
             className="text-xs text-neutral-400 hover:text-rose-500 cursor-pointer transition-colors"
