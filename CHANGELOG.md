@@ -638,6 +638,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Base maps whose server does not name the image type of its tiles are no longer replaced by the offline map.
 - The settings no longer replace the default map while it is switched off or cannot be loaded.
 - A built-in map that an administrator renamed shows its new name on the main map too.
+- Settings sliders also save changes made by touch or keyboard. Analysis, photo and import settings that cannot be loaded are locked and offer a retry, a failed save is reported, and leaving a threshold field empty no longer stores 0.
 - `GET /api/v1/activities/{id}/streams` applies the same activity time window to effective measurements whether the activity ID uses uppercase or lowercase letters.
 - Statistics count a merged activity once. Totals, yearly overview, active days, streaks, Eddington number, distributions, personal records and training load no longer include the original recordings behind it, and merging or undoing a merge schedules a training load chart refresh (#546). The same applies to the running form baseline, the maximum heart rate estimate and training clusters.
 - Garmin imports now tell apart running and trail running shoes, road, mountain and gravel bikes, skis and electric bikes, however the export spells the type. If the export names no default sports, the type decides which sports the gear is suggested for. Rackets appear as other gear.
