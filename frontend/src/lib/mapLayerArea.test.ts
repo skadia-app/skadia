@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { type MapArea, parseArea, tileInMiddle, tilesInArea } from './mapLayerArea'
+import { isInArea, type MapArea, parseArea, tileInMiddle, tilesInArea } from './mapLayerArea'
 import { tileAt } from './webMercator'
 
 describe('parseArea', () => {
@@ -62,4 +62,20 @@ describe('tileInMiddle', () => {
 it('does not choose an area tile outside an empty quadkey range', () => {
   expect(tileInMiddle([10, 47, 12, 48], 'https://tiles.example.org/{quadkey}.png', 0, 0)).toBeNull()
   expect(tileInMiddle([10, 47, 12, 48], 'https://tiles.example.org/{quadkey}.png', 0, 1)?.z).toBe(1)
+})
+
+it.each<[MapArea, number, number, boolean]>([
+  [[1, 45, 19, 56], 11, 48, true],
+  [[1, 45, 19, 56], 1, 45, true],
+  [[1, 45, 19, 56], 0.9, 48, false],
+  [[1, 45, 19, 56], 19.1, 48, false],
+  [[1, 45, 19, 56], 11, 44.9, false],
+  [[1, 45, 19, 56], 11, 56.1, false],
+  // The next worlds to the east and to the west.
+  [[1, 45, 19, 56], 371, 48, true],
+  [[1, 45, 19, 56], -349, 48, true],
+  [[1, 45, 19, 56], 380, 48, false],
+  [[-180, -85, 180, 85], 179.9, 0, true],
+])('tells whether an area %j has the place %s, %s', (area, lng, lat, expected) => {
+  expect(isInArea(area, lng, lat)).toBe(expected)
 })

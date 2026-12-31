@@ -1085,6 +1085,8 @@
         "unreachable": "Ahora mismo no se pueden cargar las fechas disponibles.",
         "none": "El servicio no indica ninguna fecha.",
         "drawing": "Cargando el mapa…",
+        "incomplete": "Falta una parte del mapa porque el servicio no entrega todas las imágenes. Las zonas vacías no significan nada.",
+        "uncovered": "Este mapa no tiene datos en el centro de la vista.",
         "outdated": "Aún no hay un estado más reciente. Última carga: {{time}}.",
         "noData": "No hay datos para esta fecha (comprobado en el centro del mapa).",
         "failed": "El servicio no entrega ahora mismo el mapa para esta fecha."

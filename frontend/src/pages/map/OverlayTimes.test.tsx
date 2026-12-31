@@ -20,7 +20,7 @@ beforeEach(() => void vi.stubGlobal('fetch', async () => new Response('', { stat
 afterEach(() => void vi.unstubAllGlobals())
 
 it('unfolds one overlay at a time, and none that was switched off meanwhile', () => {
-  const props = { times: {}, onSetTime: () => {}, slow: [], inView: {}, incomplete: [], outdated: {} }
+  const props = { times: {}, onSetTime: () => {}, slow: [], inView: {}, incomplete: [], outdated: {}, uncovered: [] }
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
   )

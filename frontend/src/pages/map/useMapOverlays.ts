@@ -89,19 +89,28 @@ function useOverlayTimes(
       if (document.visibilityState !== 'hidden') look(fillGaps)
     }
     const checkAge = () => check()
+    // Not at once, because the map also sends events while overlays are changed.
+    const lookSoon = () => {
+      if (frame === 0 && document.visibilityState !== 'hidden') frame = requestAnimationFrame(() => look())
+    }
     const fail = (event: ErrorEvent) => {
       const { sourceId, tile } = event as TileErrorEvent
-      if (sourceId && tile) noteFailure(drawnRef.current, sourceId, tile)
+      if (!sourceId || !tile) return
+      noteFailure(drawnRef.current, sourceId, tile)
+      lookSoon()
     }
     // Until its next frame the map takes an overlay that was just switched on for loaded.
     frame = requestAnimationFrame(() => look())
     map.on('error', fail)
+    // After the map was moved, other images may be missing.
+    map.on('idle', lookSoon)
     const timer = setInterval(checkAge, RENEW_CHECK_MS)
     document.addEventListener('visibilitychange', checkAge)
     const unsubscribe = onlineManager.subscribe(check)
     return () => {
       cancelAnimationFrame(frame)
       map.off('error', fail)
+      map.off('idle', lookSoon)
       clearInterval(timer)
       document.removeEventListener('visibilitychange', checkAge)
       unsubscribe()

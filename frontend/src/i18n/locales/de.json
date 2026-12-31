@@ -1085,6 +1085,8 @@
         "unreachable": "Die verfügbaren Zeiten lassen sich gerade nicht laden.",
         "none": "Der Dienst nennt keine Zeiten.",
         "drawing": "Die Karte wird geladen …",
+        "incomplete": "Ein Teil der Karte fehlt, weil der Dienst nicht alle Bilder liefert. Leere Flächen sagen nichts aus.",
+        "uncovered": "In der Kartenmitte hat diese Karte keine Daten.",
         "outdated": "Noch kein neuer Stand. Zuletzt geladen: {{time}}.",
         "noData": "Für diese Zeit keine Daten (geprüft in der Kartenmitte).",
         "failed": "Der Dienst liefert die Karte für diese Zeit gerade nicht."

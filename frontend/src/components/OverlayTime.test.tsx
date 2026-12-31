@@ -51,8 +51,10 @@ describe('OverlayTime', () => {
     /** Whether some of them are missing. */
     incomplete?: boolean
     outdated?: number
+    /** Whether the map shows a place the overlay does not cover. */
+    uncovered?: boolean
   }
-  function Row({ of = layer, slow = false, loaded = true, incomplete = false, outdated }: RowProps) {
+  function Row({ of = layer, slow = false, loaded = true, incomplete = false, outdated, uncovered = false }: RowProps) {
     const [time, setTime] = useState<TimeStep | null>(null)
     const [open, setOpen] = useState(false)
     return (
@@ -67,6 +69,7 @@ describe('OverlayTime', () => {
           inView={loaded ? time?.value : undefined}
           incomplete={incomplete}
           outdated={outdated}
+          uncovered={uncovered}
         />
         <output>{time?.value ?? 'current'}</output>
       </>
@@ -342,6 +345,29 @@ describe('OverlayTime', () => {
   it('says how old the current state is when it cannot be renewed', () => {
     show({ outdated: Date.UTC(2031, 4, 1, 11, 40, 12) })
     expect(screen.getByText(`Noch kein neuer Stand. Zuletzt geladen: ${at(11, 40)}.`)).toBeInTheDocument()
+  })
+
+  it('says that images are missing or that the place is not covered, so that nobody takes the map for dry', async () => {
+    const missing = /^Ein Teil der Karte fehlt/
+    const { rerender } = show({ incomplete: true })
+    expect(screen.getByText(missing)).toBeInTheDocument()
+    expect(screen.queryByText(/hat diese Karte keine Daten/)).not.toBeInTheDocument()
+    await listed(3)
+    // For a chosen time the check of the middle of the map may explain more.
+    click('Regen: frühere Zeit')
+    expect(await screen.findByText(missing)).toBeInTheDocument()
+    rerender(<Row uncovered />)
+    expect(screen.getByText('In der Kartenmitte hat diese Karte keine Daten.')).toBeInTheDocument()
+    expect(screen.queryByText(missing)).not.toBeInTheDocument()
+  })
+
+  it('has one message when a whole time cannot be loaded', async () => {
+    tile = () => new Response('', { status: 503 })
+    show({ incomplete: true })
+    await listed(3)
+    click('Regen: frühere Zeit')
+    expect(await screen.findByText(/^Der Dienst liefert die Karte/)).toBeInTheDocument()
+    expect(screen.queryByText(/^Ein Teil der Karte fehlt/)).not.toBeInTheDocument()
   })
 
   it('says when there are no times or the service does not answer', async () => {

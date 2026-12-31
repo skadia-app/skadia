@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
+import { areaFields } from '@/lib/mapLayerArea'
 import { ModalProvider } from '@/lib/modal'
 import type { FailedTile } from '@/lib/tileRetry'
 import { LONGEST_WAIT_MS, RENEW_MS, RETRY_MS } from './drawOverlays'
@@ -106,6 +107,8 @@ function fakeMap() {
       camera.zoom = zoom
       events.emit('zoomend')
     },
+    /** The map has drawn everything it needs. */
+    rest: () => events.emit('idle'),
     /** A new base map: everything else is gone. */
     reset: (...ids: string[]) => {
       sources.clear()
@@ -313,6 +316,30 @@ describe('overlays on the main map', () => {
     expect(map.addLayer).not.toHaveBeenCalled()
   })
 
+  it('names the overlays with times that have no data in the middle of the map', async () => {
+    const timed = {
+      source_kind: 'raster_tiles',
+      style_url: undefined,
+      url_template: 'https://maps.example.org/wms?LAYERS=rain&BBOX={bbox-epsg-3857}&TIME={time}',
+      time_mode: 'wms',
+    } as const
+    const { times, moveTo, setOwn } = setup({
+      mine: [own(1, { ...timed, ...areaFields([1, 45, 19, 56]) }), own(2, timed)],
+    })
+    await waitFor(() => expect(times().layers).toHaveLength(2))
+    expect(times().uncovered).toEqual([])
+    act(() => moveTo(20))
+    expect(times().uncovered).toEqual(['user-user-overlay-1'])
+    const before = times().uncovered
+    act(() => moveTo(30))
+    expect(times().uncovered).toBe(before)
+    act(() => moveTo(371))
+    expect(times().uncovered).toEqual([])
+    act(() => moveTo(20))
+    await setOwn([own(2, timed)])
+    expect(times().uncovered).toEqual([])
+  })
+
   it('loads an overlay of the instance once it is switched on and keeps it for the session', async () => {
     const { byId, order, panel } = setup({ catalog: [instance(1), instance(2)] })
     expect(fetch).not.toHaveBeenCalled()
@@ -472,6 +499,15 @@ describe('overlays on the main map', () => {
       choose(null)
       await finish(RAIN)
       expect(shown()).toEqual([[RAIN, 0.8]])
+    })
+
+    it('says that images are missing until the map shows another place', async () => {
+      const { fail, rest, times } = await rainMap()
+      const tile = fail(RAIN)
+      await waitFor(() => expect(times().incomplete).toEqual([RAIN]))
+      tile.uses = 0
+      rest()
+      await waitFor(() => expect(times().incomplete).toEqual([]))
     })
 
     it('stops loading a time that was passed', async () => {
@@ -669,6 +705,24 @@ describe('overlays on the main map', () => {
         // One of an overlay without times stays as it is.
         expect(fail('land', { texture: {} }).state).toBe('errored')
         expect(shown()).toEqual([[RAIN, 0.8]])
+      })
+
+      it('and says meanwhile what the images it still shows lack', async () => {
+        const { fail, finish, shown, times } = await rainMap()
+        act(() => onlineManager.setOnline(false))
+        fail(RAIN)
+        // At once, not with the next look for old images.
+        await waitFor(() => expect(times().incomplete).toEqual([RAIN]))
+        act(() => onlineManager.setOnline(true))
+        expect(shown()).toHaveLength(2)
+        expect(times().incomplete).toEqual([RAIN])
+        await finish(AGAIN)
+        await waitFor(() => expect(times().incomplete).toEqual([]))
+        pass(RENEW_MS)
+        fail(RAIN)
+        pass(0)
+        expect(shown()).toHaveLength(2)
+        expect(times().incomplete).toEqual([])
       })
 
       it('at once when images are missing and the network is back', async () => {

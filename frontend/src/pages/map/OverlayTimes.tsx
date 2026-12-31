@@ -7,7 +7,16 @@ import type { OverlayTimesState } from './useLayerPanel'
  * The times of the overlays that are switched on and have a choice of them. One
  * is unfolded at a time, because several would cover the map.
  */
-export function OverlayTimes({ layers, times, onSetTime, slow, inView, incomplete, outdated }: OverlayTimesState) {
+export function OverlayTimes({
+  layers,
+  times,
+  onSetTime,
+  slow,
+  inView,
+  incomplete,
+  outdated,
+  uncovered,
+}: OverlayTimesState) {
   const [open, setOpen] = useState<string | null>(null)
   // One that is switched off is folded in when it is switched on again.
   if (open !== null && !layers.some(layer => mapLayerId(layer) === open)) setOpen(null)
@@ -25,6 +34,7 @@ export function OverlayTimes({ layers, times, onSetTime, slow, inView, incomplet
         inView={inView[id]}
         incomplete={incomplete.includes(id)}
         outdated={outdated[id]}
+        uncovered={uncovered.includes(id)}
       />
     )
   })
