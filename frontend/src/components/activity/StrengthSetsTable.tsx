@@ -1,64 +1,22 @@
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import type { ActivitySet } from '@/api/types'
+import { exerciseCategoryLabel } from '@/lib/exerciseCategories'
 import { fmtDuration } from '@/lib/format'
 import { isSupportedLanguage, localeForLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { formatWeight as formatUnitWeight, type UnitSystem } from '@/lib/units'
 
-const EXERCISE_LABEL_KEYS: Record<number, string> = {
-  0: 'benchPress',
-  1: 'calfRaise',
-  2: 'cardio',
-  3: 'carry',
-  4: 'chopper',
-  5: 'core',
-  6: 'crunches',
-  7: 'curls',
-  8: 'deadlift',
-  9: 'flye',
-  10: 'hipRaise',
-  11: 'hipStability',
-  12: 'hipSwing',
-  13: 'hyperextension',
-  14: 'lateralRaise',
-  15: 'legCurl',
-  16: 'legRaise',
-  17: 'lunge',
-  18: 'olympicLift',
-  19: 'plank',
-  20: 'plyometrics',
-  21: 'pullUp',
-  22: 'pushUp',
-  23: 'rowExercise',
-  24: 'shoulderPress',
-  25: 'shoulderStability',
-  26: 'shrug',
-  27: 'sitUps',
-  28: 'squat',
-  29: 'totalBody',
-  30: 'tricepsPress',
-  31: 'warmUp',
-  32: 'suspension',
-  33: 'kettlebell',
-  34: 'barbell',
-  35: 'dumbbell',
+// FIT `set_type`
+const SET_TYPE_REST = 0
+const SET_TYPE_ACTIVE = 1
+
+function exerciseLabel(categories: number[] | undefined, t: TFunction): string {
+  return exerciseCategoryLabel(categories?.[0], t) ?? t('activityDetail.strengthSets.unknown')
 }
 
-interface StrengthSetTranslator {
-  (key: string): string
-  (key: string, options: Record<string, unknown>): string
-}
-
-function exerciseLabel(categories: number[] | undefined, t: StrengthSetTranslator): string {
-  if (!categories?.length || categories[0] < 0) return t('activityDetail.strengthSets.unknown')
-  const key = EXERCISE_LABEL_KEYS[categories[0]]
-  return key
-    ? t(`activityDetail.strengthSets.exercises.${key}`)
-    : t('activityDetail.strengthSets.exerciseNumber', { number: categories[0] })
-}
-
-function setTypeLabel(type: number | undefined, t: StrengthSetTranslator): string {
-  if (type === 0) return t('activityDetail.strengthSets.workSet')
-  if (type === 1) return t('activityDetail.strengthSets.rest')
+function setTypeLabel(type: number | undefined, t: TFunction): string {
+  if (type === SET_TYPE_ACTIVE) return t('activityDetail.strengthSets.workSet')
+  if (type === SET_TYPE_REST) return t('activityDetail.strengthSets.rest')
   return t('activityDetail.strengthSets.typeNumber', { type: type ?? '?' })
 }
 

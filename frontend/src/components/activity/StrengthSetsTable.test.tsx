@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { ActivitySet } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
@@ -8,7 +8,7 @@ import { StrengthSetsTable } from './StrengthSetsTable'
 function activitySet(overrides: Partial<ActivitySet> = {}): ActivitySet {
   return {
     message_index: 1,
-    set_type: 0,
+    set_type: 1,
     repetitions: 10,
     weight_kg: 100,
     exercise_categories: [0],
@@ -19,6 +19,42 @@ function activitySet(overrides: Partial<ActivitySet> = {}): ActivitySet {
 describe('StrengthSetsTable', () => {
   afterEach(async () => {
     await i18n.changeLanguage('de')
+  })
+
+  it('names work sets and rests by the FIT set type', async () => {
+    await i18n.changeLanguage('en')
+
+    render(<StrengthSetsTable sets={[activitySet({ set_type: 1 }), activitySet({ set_type: 0 })]} />)
+
+    const types = screen
+      .getAllByRole('row')
+      .slice(1)
+      .map(row => within(row).getAllByRole('cell')[1].textContent)
+    expect(types).toEqual(['Work set', 'Rest'])
+  })
+
+  it('names exercise categories by the FIT profile', async () => {
+    await i18n.changeLanguage('en')
+    const categories = [4, 30, 32, 33, 34, 35, 36, 46, 49, 53, 48]
+
+    render(<StrengthSetsTable sets={categories.map(category => activitySet({ exercise_categories: [category] }))} />)
+
+    for (const name of [
+      'Chop',
+      'Triceps extension',
+      'Run',
+      'Bike',
+      'Cardio (sensors)',
+      'Move',
+      'Pose',
+      'Sledgehammer',
+      'Suspension training',
+      'Outdoor bike',
+      // A number the profile does not define stays a number.
+      'Exercise #48',
+    ]) {
+      expect(screen.getByText(name)).toBeInTheDocument()
+    }
   })
 
   it('keeps the first exercise and treats missing positions as unknown', () => {
