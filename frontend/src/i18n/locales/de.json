@@ -11565,6 +11565,7 @@
   },
   "comparisonCharts": {
     "metric": "Metrik",
+    "summaryTable": "Kennzahlen im Vergleich",
     "noTimeSeriesData": "Keine Zeitreihendaten verfügbar",
     "selectedRangeStats": "Statistiken für ausgewählten Zeitbereich",
     "loadingGpsData": "GPS-Daten werden geladen…",

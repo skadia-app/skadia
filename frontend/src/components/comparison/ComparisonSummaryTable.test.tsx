@@ -111,3 +111,26 @@ describe('ComparisonSummaryTable range', () => {
     expect(screen.getByText('85 rpm')).toBeInTheDocument()
   })
 })
+
+describe('ComparisonSummaryTable width', () => {
+  it('scrolls sideways within its frame and keeps the labels in place', () => {
+    render(
+      <SourcesProvider
+        sources={[
+          { id: 'source-a', label: 'Source A', color: '#3b82f6', activity: activity({ id: 'a' }) },
+          { id: 'source-b', label: 'Source B', color: '#ef4444', activity: activity({ id: 'b' }) },
+        ]}
+      >
+        <ComparisonSummaryTable />
+      </SourcesProvider>,
+    )
+
+    const scroller = screen.getByRole('region', { name: 'Kennzahlen im Vergleich' })
+    expect(scroller).toHaveClass('overflow-x-auto')
+    expect(scroller).toHaveAttribute('tabindex', '0')
+    expect(scroller).toContainElement(screen.getByRole('table'))
+    const labels = [...scroller.querySelectorAll('tr > :first-child')]
+    expect(labels).toHaveLength(10)
+    for (const cell of labels) expect(cell).toHaveClass('sticky', 'left-0')
+  })
+})
