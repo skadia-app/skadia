@@ -96,7 +96,8 @@ func mountAdminRoutes(
 		r.Get("/encryption", h.GetAdminEncryption)
 
 		// ShadowFS dashboard & reconciliation
-		r.Get("/storage", h.StorageDashboard)
+		// The overview counts the files of all accounts.
+		manage.Get("/storage", h.StorageDashboard)
 		r.Post("/storage/reconcile", h.StartReconciliation)
 		r.Post("/storage/backfill-thumbnails", h.BackfillThumbnails)
 		r.Post("/storage/backfill-meta", h.BackfillMetaSidecars)
