@@ -225,6 +225,7 @@ func TestRunSQLQueries(t *testing.T) {
 		{"objects as source", `SELECT e FROM jsonb_array_elements('[{"k":1}]') AS e`, nil, `[{"e":{"k":1}}]`},
 		{"series with tables", `SELECT n, a.title FROM generate_series(1, 1) n, activities a JOIN activity_stops s ON s.activity_id = a.id AND s.duration_s > 800`,
 			[]string{"activities", "activity_stops"}, `[{"n":1,"title":"Ride to the copy shop"}]`},
+		{"title with a command word", `SELECT title FROM activities WHERE title ILIKE '%copy shop%'`, []string{"activities"}, `[{"title":"Ride to the copy shop"}]`},
 		{"elevation", `SELECT ag.elevation, ag.name FROM activity_geo_tags ag ORDER BY ag.elevation DESC NULLS LAST`, []string{"activity_geo_tags"},
 			`[{"elevation":1200,"name":"Both"},{"elevation":900,"name":"Second"},{"elevation":null,"name":"None"}]`},
 		{"window", `SELECT title, rank() OVER (ORDER BY elapsed_time_s DESC) AS place FROM activities ORDER BY 2`, []string{"activities"},

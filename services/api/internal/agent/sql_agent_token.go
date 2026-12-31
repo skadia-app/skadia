@@ -664,7 +664,27 @@ type sqlToken struct {
 type sqlScan struct {
 	sql    string
 	tokens []sqlToken
-	multi  bool
+	values [][2]int // contents of '...' values
+	// plain says that every value can only be read as text: in '...' without a
+	// prefix or a backslash, and not joined to the value before it.
+	plain bool
+	multi bool
+}
+
+// commandText is the query with its values blanked out, for the check for
+// command words. The quotes stay, so that no new words arise. If one value is
+// not plain, all of them stay.
+func (s sqlScan) commandText() string {
+	if !s.plain {
+		return s.sql
+	}
+	text := []byte(s.sql)
+	for _, value := range s.values {
+		for i := value[0]; i < value[1]; i++ {
+			text[i] = '.'
+		}
+	}
+	return string(text)
 }
 
 func (s sqlScan) words() []string {
@@ -676,8 +696,9 @@ func (s sqlScan) words() []string {
 }
 
 func scanSQL(sql string) (sqlScan, error) {
-	scan := sqlScan{sql: sql}
+	scan := sqlScan{sql: sql, plain: true}
 	var b strings.Builder
+	valueEnd := -1 // end of the last quoted value
 
 	// flush ends the word that reaches up to end.
 	flush := func(end int) {
@@ -784,7 +805,9 @@ func scanSQL(sql string) (sqlScan, error) {
 			} else {
 				flush(i)
 			}
+			joined := valueEnd >= 0 && strings.TrimSpace(sql[valueEnd:i]) == ""
 			i++
+			contentStart := i
 			closed := false
 			for i < len(sql) {
 				if isEscape && sql[i] == '\\' {
@@ -808,6 +831,11 @@ func scanSQL(sql string) (sqlScan, error) {
 			if !closed {
 				return sqlScan{}, fmt.Errorf("unterminated string literal")
 			}
+			scan.values = append(scan.values, [2]int{contentStart, i - 1})
+			if prefix != "" || joined || strings.ContainsRune(sql[contentStart:i-1], '\\') {
+				scan.plain = false
+			}
+			valueEnd = i
 			continue
 		}
 
@@ -821,6 +849,7 @@ func scanSQL(sql string) (sqlScan, error) {
 					return sqlScan{}, fmt.Errorf("unterminated dollar quote")
 				}
 				i = restStart + endOffset + len(tag)
+				scan.plain = false
 				continue
 			}
 		}

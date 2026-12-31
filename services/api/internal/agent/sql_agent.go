@@ -15,7 +15,11 @@ import (
 )
 
 var sqlCatalogNames = regexp.MustCompile(`(?i)\b(pg_catalog|pg_stat|information_schema|_timescaledb_[a-z0-9_]+)\b`)
-var sqlBlocklist = regexp.MustCompile(`(?i)\b(pg_read_file|lo_import|COPY|DO\s+\$|pg_sleep|set\s+role|set\s+session)\b`)
+var sqlBlocklist = regexp.MustCompile(`(?i)\b(pg_read_file|lo_import|DO\s+\$|pg_sleep)\b`)
+
+// Words of commands that also occur in titles. They are allowed in a plain
+// text value and nowhere else.
+var sqlCommandWords = regexp.MustCompile(`(?i)\b(copy|set\s+role|set\s+session)\b`)
 var sqlPlaceholder = regexp.MustCompile(`\$\d+`)
 var sqlUserIDFilter = regexp.MustCompile(`(?i)\buser_id\s*=`)
 var sqlRoleKeywords = regexp.MustCompile(`(?i)\b(current_user|session_user|current_role)\b`)
@@ -103,7 +107,11 @@ func (q SQLQuery) Validate() error {
 	if sqlCatalogNames.MatchString(sql) {
 		return sqlCatalog
 	}
-	if sqlBlocklist.MatchString(sql) || sqlPlaceholder.MatchString(sql) || sqlUserIDFilter.MatchString(sql) ||
+	commands := sql
+	if q.err == nil {
+		commands = q.scan.commandText()
+	}
+	if sqlBlocklist.MatchString(sql) || sqlCommandWords.MatchString(commands) || sqlPlaceholder.MatchString(sql) || sqlUserIDFilter.MatchString(sql) ||
 		sqlRoleKeywords.MatchString(sql) || sqlWriteKeywords.MatchString(sql) {
 		return sqlOperation
 	}

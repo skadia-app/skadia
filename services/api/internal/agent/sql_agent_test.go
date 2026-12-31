@@ -307,6 +307,41 @@ func TestAutofixSQL(t *testing.T) {
 
 // A command word in a title is text. Everything the database could read
 // differently, and every other blocked word, stays refused.
+func TestValidateSQLCommandWordsInText(t *testing.T) {
+	for sql, want := range map[string]error{
+		`SELECT title FROM activities WHERE title ILIKE '%copy shop%'`:                  nil,
+		`SELECT title FROM activities WHERE title = 'Kay''s copy shop'`:                 nil,
+		`SELECT title FROM activities WHERE title IN ('set session', 'set role', 'b')`:  nil,
+		`COPY activities TO STDOUT`:                                                     sqlOperation,
+		`SELECT copy FROM activities`:                                                   sqlOperation,
+		`SELECT 'copy' AS copy FROM activities`:                                         sqlOperation,
+		`SELECT 1 FROM activities WHERE title = 'a' SET ROLE none`:                      sqlOperation,
+		`SELECT 1 FROM activities WHERE title = E'copy shop'`:                           sqlOperation,
+		`SELECT 1 FROM activities WHERE title = U&'copy shop'`:                          sqlOperation,
+		`SELECT 1 FROM activities WHERE title = $$copy shop$$`:                          sqlOperation,
+		`SELECT 1 FROM activities WHERE title = 'copy \ shop'`:                          sqlOperation,
+		"SELECT 1 FROM activities WHERE title = 'a'\n'copy shop'":                       sqlOperation,
+		`SELECT 1 FROM activities WHERE title IN (E'a', 'copy shop')`:                   sqlOperation,
+		`SELECT 1 FROM activities WHERE title IN ('copy shop', $$a$$)`:                  sqlOperation,
+		`SELECT 1 FROM activities WHERE title IN ('a\b', 'copy shop')`:                  sqlOperation,
+		`SELECT "copy shop" FROM activities`:                                            sqlOperation,
+		`SELECT 1 FROM activities /* copy */`:                                           sqlOperation,
+		`SELECT 1 FROM activities WHERE title = 'copy`:                                  sqlOperation,
+		`SELECT 1 FROM activities WHERE title = 'pg_sleep'`:                             sqlOperation,
+		`SELECT 1 FROM activities WHERE title = 'current_user'`:                         sqlOperation,
+		`SELECT 1 FROM activities WHERE title = 'user_id = 1'`:                          sqlOperation,
+		`SELECT 1 FROM activities WHERE title = 'pg_catalog'`:                           sqlCatalog,
+		`SELECT 1 FROM users WHERE username = 'copy shop'`:                              sqlSource,
+		`SELECT 1 FROM activities WHERE title = 'copy shop'; SELECT 2`:                  sqlStatement,
+		`SELECT 1 FROM activities a JOIN gear g ON g.user_id = a.user_id`:               sqlOperation,
+		`SELECT 1 FROM activities a JOIN gear g ON g.user_id IS NOT DISTINCT FROM a.id`: sqlSource,
+	} {
+		if err := ValidateSQL(sql); err != want {
+			t.Errorf("%s: %v, want %v", sql, err, want)
+		}
+	}
+}
+
 var everyArea = NewAccessRights(DefaultAccessSettings()).ReadableAreas()
 
 func TestSQLAgentExecuteUsesReadonlyPoolAndSlicesRows(t *testing.T) {
