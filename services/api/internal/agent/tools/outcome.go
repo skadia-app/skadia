@@ -62,7 +62,7 @@ func completedRead(tool *Tool, value any) agent.ToolRuntimeResult {
 		delete(job, "error")
 	case "get_routing_coverage", "query_coverage", "plan_route", "plan_route_between", "suggest_route_goal":
 		switch data["status"] {
-		case routeStatusBlocked, "unavailable", "unsupported_constraint", "unsupported_backend_path":
+		case routeStatusBlocked, "unavailable":
 			outcome, reason = agent.OutcomeBlocked, "unavailable"
 		}
 	case "gear_service_events", "get_activity_detail", "get_isochrone", "search_photos_by_content":

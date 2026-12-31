@@ -23,6 +23,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -243,7 +244,9 @@ func otherAccount(t *testing.T) gearToolFixture {
 	b.run("record_health_metric", `{"metric_kind":"weight_kg","date_iso":"2026-05-12","kg":70}`, `true`)
 	b.run("record_health_metric", `{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-05-12T06:00:00Z","value_ms":48}`, `true`)
 	b.run("save_planned_route", string(savedRouteExampleArgs(t, other.userID)), `true`)
-	b.run("create_routing_profile_variant", `{"base_profile_key":"gravel","changes":{"forest_bonus":0.7},"name_hint":"Other Gravel"}`, `true`)
+	useNativeProfiles(t)
+	base := insertOwnRoutingProfile(t, other.db, other.userID, "Other Base", "gravel", `{}`, sport.ModifierFilters{})
+	b.run("create_routing_profile_variant", q(`{"base_profile_key":"%s","changes":{"forest_bonus":0.7},"name":"Other Gravel"}`, base.ID), `true`)
 	// The changed sport leaves a re-check and its job behind.
 	b.run("update_activity_metadata", q(`{"activity_id":"%s","fields":{"sport_type":"running","sub_type":""}}`, ride), `true`)
 	other.maintenanceExec(t, `INSERT INTO activity_tag_removals(activity_id,tag_id) VALUES ($1,$2)`, later, tag)
@@ -407,8 +410,9 @@ func TestWriteToolsRunWithListedRights(t *testing.T) {
 
 		b.run("save_planned_route", string(savedRouteExampleArgs(t, fx.userID)),
 			`EXISTS (SELECT FROM planned_routes WHERE user_id=$1 AND name='Summary Route')`, fx.userID)
-		b.run("create_routing_profile_variant", `{"base_profile_key":"gravel","changes":{"forest_bonus":0.8},"name_hint":"Gravel Wald"}`,
-			`EXISTS (SELECT FROM routing_profiles WHERE user_id=$1 AND base_profile='gravel')`, fx.userID)
+		base := insertOwnRoutingProfile(t, fx.db, fx.userID, "Bound Base", "gravel", `{}`, sport.ModifierFilters{})
+		b.run("create_routing_profile_variant", q(`{"base_profile_key":"%s","changes":{"forest_bonus":0.8},"name":"Bound Variant"}`, base.ID),
+			`EXISTS (SELECT FROM routing_profiles WHERE user_id=$1 AND name='Bound Variant' AND base_profile='gravel')`, fx.userID)
 		for tool, n := range b.ran {
 			ran[tool] += n
 		}

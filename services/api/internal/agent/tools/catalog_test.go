@@ -155,7 +155,7 @@ func TestRoutePreviewRuntimeStatus(t *testing.T) {
 	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{Access: grantedAccess()}))
 	for _, tc := range []struct{ name, args, outcome string }{
 		{"plan_route", `{"waypoints":[[1,2],[3,4]],"profile":"test"}`, agent.OutcomeSucceeded},
-		{"suggest_route_goal", `{"start":{"lat":1,"lng":2}}`, agent.OutcomeBlocked},
+		{"suggest_route_goal", `{"start":{"lat":1,"lng":2},"profile_key":"test"}`, agent.OutcomeBlocked},
 	} {
 		got, err := runtime.Execute(t.Context(), agent.ToolRuntimeRequest{
 			UserID: "test", ToolName: tc.name, Args: json.RawMessage(tc.args),

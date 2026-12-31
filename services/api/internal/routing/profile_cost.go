@@ -25,8 +25,12 @@ type preparedSurfaceCosts struct {
 }
 
 func buildEdgeCostClosure(p ProfileConfig) func(tags1, tags2 uint64) EdgeCostFactors {
+	return newPreparedEdgeCosts(p).edgeCost
+}
+
+func newPreparedEdgeCosts(p ProfileConfig) *preparedEdgeCosts {
 	directional := p.Profile == "hiking" || p.Profile == "mtb"
-	costs := &preparedEdgeCosts{
+	return &preparedEdgeCosts{
 		bike:              isBikeProfile(p.Profile),
 		road:              p.Profile == "road",
 		directional:       directional,
@@ -48,7 +52,6 @@ func buildEdgeCostClosure(p ProfileConfig) func(tags1, tags2 uint64) EdgeCostFac
 		sac:               prepareSacPenalties(derefInt(p.MaxSacScale), derefInt(p.SacPreferred)),
 		surfaces:          prepareSurfaceCosts(p.Profile, derefBool(p.WetWeather), directional),
 	}
-	return costs.edgeCost
 }
 
 func prepareHighwayCosts(p ProfileConfig) (costs [32]float32) {
@@ -137,7 +140,7 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 	if c.blocksReverse(tags1) || access == 3 || (access == 2 && c.bike) {
 		return EdgeCostFactors{Flat: costBlocked}
 	}
-	if hw <= 4 || (hw == 20 && !c.allowSteps) || (hw == 22 && c.blocksViaFerrata(tags2)) {
+	if hw <= 4 || (hw == graph.HighwaySteps && !c.allowSteps) || (hw == graph.HighwayViaFerrata && c.blocksViaFerrata(tags2)) {
 		return EdgeCostFactors{Flat: costBlocked}
 	}
 	sac := graph.DecodeSacScale(tags1)

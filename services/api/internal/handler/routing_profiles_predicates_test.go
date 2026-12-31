@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -56,25 +57,6 @@ func TestRoutingProfileListItemJSONIncludesPredicateFields(t *testing.T) {
 	}
 }
 
-func TestProfileStorageFieldsPreferPredicatesOverLegacySportTypes(t *testing.T) {
-	preds := []sport.Predicate{{Sport: "cycling"}}
-	filters := sport.ModifierFilters{IsElectric: new(true)}
-
-	gotPreds, gotFilters, gotSportTypes, err := normalizeProfileStorageFields(&preds, &filters, []string{"cycling"})
-	if err != nil {
-		t.Fatalf("normalizeProfileStorageFields() error = %v", err)
-	}
-	if len(gotPreds) != 1 || gotPreds[0].Sport != "cycling" || gotPreds[0].SubType != nil {
-		t.Fatalf("predicates = %#v, want explicit cycling wildcard from predicates field", gotPreds)
-	}
-	if gotFilters.IsElectric == nil || !*gotFilters.IsElectric {
-		t.Fatalf("modifier filters = %#v, want is_electric=true", gotFilters)
-	}
-	if len(gotSportTypes) != 1 || gotSportTypes[0] != "cycling" {
-		t.Fatalf("sport_types = %#v, want canonical [cycling]", gotSportTypes)
-	}
-}
-
 func TestValidateLegacySportTypesForProfile(t *testing.T) {
 	got, err := validateLegacySportTypesForProfile([]string{"cycling"})
 	if err != nil {
@@ -105,15 +87,15 @@ func TestBRouterProfilePredicatesUseOfficialProfileNames(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			preds := brouterProfilePredicates(tt.name)
+			preds := routing.BRouterProfilePredicates(tt.name)
 			if !tt.hasMatch {
 				if len(preds) != 0 {
-					t.Fatalf("brouterProfilePredicates(%q) = %#v, want empty", tt.name, preds)
+					t.Fatalf("routing.BRouterProfilePredicates(%q) = %#v, want empty", tt.name, preds)
 				}
 				return
 			}
 			if len(preds) == 0 {
-				t.Fatalf("brouterProfilePredicates(%q) returned no predicates", tt.name)
+				t.Fatalf("routing.BRouterProfilePredicates(%q) returned no predicates", tt.name)
 			}
 			found := false
 			for _, pred := range preds {
@@ -122,7 +104,7 @@ func TestBRouterProfilePredicatesUseOfficialProfileNames(t *testing.T) {
 				}
 			}
 			if !found {
-				t.Fatalf("brouterProfilePredicates(%q) = %#v, want %s/%s", tt.name, preds, tt.sport, tt.subType)
+				t.Fatalf("routing.BRouterProfilePredicates(%q) = %#v, want %s/%s", tt.name, preds, tt.sport, tt.subType)
 			}
 		})
 	}
@@ -130,13 +112,13 @@ func TestBRouterProfilePredicatesUseOfficialProfileNames(t *testing.T) {
 
 func TestVisibleBRouterProfileExcludesBuildHelperProfiles(t *testing.T) {
 	for _, name := range []string{"all", "softaccess", "cycling-gravel", "cycling-mountain", "cycling-road", "hiking-sac2", "running", "walking", "bad name"} {
-		if isVisibleBRouterProfile(name) {
-			t.Fatalf("isVisibleBRouterProfile(%q) = true, want false", name)
+		if routing.IsSelectableBRouterProfile(name) {
+			t.Fatalf("routing.IsSelectableBRouterProfile(%q) = true, want false", name)
 		}
 	}
 	for _, name := range []string{"fastbike", "gravel", "hiking-mountain", "mtb", "shortest", "trekking", "custom-trail"} {
-		if !isVisibleBRouterProfile(name) {
-			t.Fatalf("isVisibleBRouterProfile(%q) = false, want true", name)
+		if !routing.IsSelectableBRouterProfile(name) {
+			t.Fatalf("routing.IsSelectableBRouterProfile(%q) = false, want true", name)
 		}
 	}
 }

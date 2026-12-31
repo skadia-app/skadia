@@ -1,36 +1,12 @@
 package tools
 
 import (
-	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 )
-
-type suggestRouteGoalArgs struct {
-	Start              routePoint     `json:"start"`
-	End                *routePoint    `json:"end,omitempty"`
-	RoundTrip          *bool          `json:"round_trip,omitempty"`
-	TargetDistanceM    *float64       `json:"target_distance_m,omitempty"`
-	TargetAscentM      *float64       `json:"target_ascent_m,omitempty"`
-	AscentTolerancePct *float64       `json:"ascent_tolerance_pct,omitempty"`
-	ElevationMode      string         `json:"elevation_mode,omitempty"`
-	SportQuery         string         `json:"sport_query,omitempty"`
-	ProfileKey         string         `json:"profile_key,omitempty"`
-	Preferences        map[string]any `json:"preferences,omitempty"`
-	Difficulty         map[string]any `json:"difficulty,omitempty"`
-	AlongFeatureRefs   []string       `json:"along_feature_refs,omitempty"`
-	AvoidFeatureRefs   []string       `json:"avoid_feature_refs,omitempty"`
-	NearFeatureRefs    []string       `json:"near_feature_refs,omitempty"`
-	TargetFeatureRefs  []string       `json:"target_feature_refs,omitempty"`
-	LandscapePrefs     map[string]any `json:"landscape_prefs,omitempty"`
-	SurfaceTendency    string         `json:"surface_tendency,omitempty"`
-	Modifiers          map[string]any `json:"modifiers,omitempty"`
-	MaxVariants        *int           `json:"max_variants,omitempty"`
-}
 
 func ResolveRoutePlaceTool() *Tool {
 	return &Tool{
@@ -128,96 +104,6 @@ func PlanRouteBetweenTool() *Tool {
 	}
 }
 
-func SuggestRouteGoalTool() *Tool {
-	return &Tool{
-		Name:             "suggest_route_goal",
-		Description:      "Explain whether Skadia can suggest a goal-based or round-trip route from a start point. Returns structured unsupported details when route-suggestion coverage is missing.",
-		InputSchema:      json.RawMessage(`{"type":"object","required":["start"],"properties":{"start":{"type":"object","properties":{"ref":{"type":"string"},"lat":{"type":"number"},"lng":{"type":"number"}},"additionalProperties":false},"end":{"type":"object","properties":{"ref":{"type":"string"},"lat":{"type":"number"},"lng":{"type":"number"}},"additionalProperties":false},"round_trip":{"type":"boolean"},"target_distance_m":{"type":"number","minimum":1},"target_ascent_m":{"type":"number","minimum":0},"ascent_tolerance_pct":{"type":"number","minimum":0},"elevation_mode":{"type":"string","enum":["flat","moderate","climby","avoid_steep","custom"]},"sport_query":{"type":"string"},"profile_key":{"type":"string"},"preferences":{"type":"object"},"difficulty":{"type":"object","properties":{"max_sac_scale":{"oneOf":[{"type":"string","enum":["T1","T2","T3","T4","T5","T6"]},{"type":"integer","minimum":0,"maximum":6}]},"max_mtb_scale":{"oneOf":[{"type":"string","enum":["S0","S1","S2","S3","S4","S5"]},{"type":"integer","minimum":0,"maximum":5}]},"max_via_ferrata":{"oneOf":[{"type":"string","enum":["K1","K2","K3","K4","K5","K6"]},{"type":"integer","minimum":1,"maximum":6}]},"climbing_grade":{"type":"string"},"difficulty_intent":{"type":"string","enum":["avoid","allow","seek"]}},"additionalProperties":false},"target_feature_refs":{"type":"array","items":{"type":"string"}},"near_feature_refs":{"type":"array","items":{"type":"string"}},"along_feature_refs":{"type":"array","items":{"type":"string"}},"avoid_feature_refs":{"type":"array","items":{"type":"string"}},"landscape_prefs":{"type":"object"},"surface_tendency":{"type":"string"},"modifiers":{"type":"object"},"max_variants":{"type":"integer","minimum":1,"maximum":10}},"additionalProperties":false}`),
-		Permission:       PermissionRead,
-		RateLimitPerHour: 30,
-		Timeout:          75 * time.Second,
-		IsUserOwned:      false,
-		ExecuteRead:      executeSuggestRouteGoal,
-		RequiredCapabilities: []string{
-			capabilities.KeyRouteSuggestion,
-		},
-	}
-}
-
-func executeSuggestRouteGoal(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
-	if rawHasJSONKey(raw, "target_duration_min") {
-		return map[string]any{
-			"status":                  "unsupported_constraint",
-			"unsupported_constraints": []string{"target_duration_min"},
-			"unsupported_reason":      "duration is not a supported route-planning input; use distance, ascent, difficulty, route type, or profile constraints",
-			"clarification_question":  "Which distance, ascent, difficulty or profile should the route have?",
-			"variants":                []any{},
-			"applied_constraints":     []string{},
-			"post_validation":         map[string]any{"status": "not_run"},
-		}, nil
-	}
-	var args suggestRouteGoalArgs
-	if err := json.Unmarshal(raw, &args); err != nil {
-		return nil, fmt.Errorf("decode suggest_route_goal args: %w", err)
-	}
-	points, err := resolveNamedRoutePoints(ctx, []namedRoutePoint{{field: "start", point: args.Start}}, userID)
-	if err != nil {
-		return nil, err
-	}
-	start := points[0]
-	unsupported := suggestRouteGoalUnsupportedConstraints(args)
-	status := "unsupported_backend_path"
-	if len(unsupported) > 0 {
-		status = "unsupported_constraint"
-	}
-	if status == "unsupported_constraint" || deps == nil || deps.RouteGoalSuggester == nil {
-		return map[string]any{
-			"start":                   routeLegPoint(start),
-			"profile_key":             args.ProfileKey,
-			"round_trip":              valueOrDefaultBool(args.RoundTrip, true),
-			"target_distance_m":       args.TargetDistanceM,
-			"target_ascent_m":         args.TargetAscentM,
-			"status":                  status,
-			"unsupported_constraints": unsupported,
-			"applied_constraints":     []string{},
-			"unsupported_reason":      suggestRouteGoalUnsupportedReason(status),
-			"variants":                []any{},
-			"coverage":                map[string]any{"status": "not_checked"},
-			"post_validation":         map[string]any{"status": "not_run"},
-		}, nil
-	}
-	block, err := goalBlock(ctx, deps, points, []routeBBox{pointsFrame(points...)})
-	if err != nil {
-		return nil, err
-	}
-	if block != nil {
-		return block.result(), nil
-	}
-	req, err := buildRouteGoalSuggestionRequest(ctx, deps, userID, start, args)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := deps.RouteGoalSuggester(ctx, userID, req)
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{
-		"start":                   routeLegPoint(start),
-		"profile_key":             args.ProfileKey,
-		"round_trip":              req.RoundTrip,
-		"target_distance_m":       args.TargetDistanceM,
-		"target_ascent_m":         args.TargetAscentM,
-		"status":                  "ok",
-		"unsupported_constraints": unsupported,
-		"applied_constraints":     routeGoalAppliedConstraints(req),
-		"saveable":                false,
-		"save_note":               "goal suggestions are read-only previews here; saving a route requires a separate route save action",
-		"variants":                resp.Variants,
-		"coverage":                map[string]any{"available": resp.CoverageAvailable, "partial_search": resp.PartialSearch},
-		"post_validation":         map[string]any{"status": "backend_validated"},
-	}, nil
-}
-
 func routeResolverConfidence(similarity, distanceM float64) string {
 	if similarity >= 0.8 && (distanceM == 0 || distanceM < 5000) {
 		return "high"
@@ -240,11 +126,4 @@ func defaultString(value, fallback string) string {
 		return fallback
 	}
 	return value
-}
-
-func valueOrDefaultBool(value *bool, fallback bool) bool {
-	if value == nil {
-		return fallback
-	}
-	return *value
 }

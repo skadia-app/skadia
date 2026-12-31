@@ -25,36 +25,12 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/routing/brouterenrich"
 )
 
-// validBRouterProfiles is the allowlist of built-in BRouter routing profiles.
-// Legacy names are canonicalized below; unknown names are rejected unless a
-// matching safe custom .brf exists in the configured BRouter profile directory.
-var validBRouterProfiles = map[string]bool{
-	"fastbike":        true,
-	"gravel":          true,
-	"hiking-mountain": true,
-	"mtb":             true,
-	"shortest":        true,
-	"trekking":        true,
-}
-
-var legacyBRouterProfileAliases = map[string]string{
-	"cycling-gravel":   "gravel",
-	"cycling-mountain": "mtb",
-	"cycling-road":     "fastbike",
-	"hiking-sac2":      "hiking-mountain",
-	"running":          "hiking-mountain",
-	"walking":          "hiking-mountain",
-}
-
 func (h *Handler) canonicalBRouterProfile(profile string) (string, bool, bool) {
 	if profile == "" {
 		return "hiking-mountain", true, false
 	}
-	if validBRouterProfiles[profile] {
-		return profile, true, false
-	}
-	if alias, ok := legacyBRouterProfileAliases[profile]; ok {
-		return alias, true, false
+	if name, ok := routing.CanonicalBRouterProfile(profile); ok {
+		return name, true, false
 	}
 	if h.hasCustomBRouterProfile(profile) {
 		return profile, true, true
@@ -63,7 +39,7 @@ func (h *Handler) canonicalBRouterProfile(profile string) (string, bool, bool) {
 }
 
 func (h *Handler) hasCustomBRouterProfile(profile string) bool {
-	if !isSafeBRouterProfileName(profile) || h == nil || h.Config == nil || h.Config.BRouterProfilesDir == "" {
+	if !routing.IsSafeBRouterProfileName(profile) || h == nil || h.Config == nil || h.Config.BRouterProfilesDir == "" {
 		return false
 	}
 	root, err := os.OpenRoot(h.Config.BRouterProfilesDir)
@@ -73,19 +49,6 @@ func (h *Handler) hasCustomBRouterProfile(profile string) bool {
 	defer root.Close()
 	info, err := root.Stat(profile + ".brf")
 	return err == nil && !info.IsDir()
-}
-
-func isSafeBRouterProfileName(name string) bool {
-	if len(name) == 0 || len(name) > 50 {
-		return false
-	}
-	for _, c := range name {
-		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') &&
-			(c < '0' || c > '9') && c != '_' && c != '-' {
-			return false
-		}
-	}
-	return true
 }
 
 // brouterRequestTimeout bounds one request to the BRouter service.

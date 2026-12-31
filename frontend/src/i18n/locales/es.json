@@ -11152,6 +11152,14 @@
       "sendFailed": "No se pudo enviar la confirmación",
       "preview": {
         "type": "Tipo",
+        "routingProfile": {
+          "ownBase": "Base: {{name}} ({{kind}}, perfil propio)",
+          "sharedBase": "Base: {{name}} ({{kind}}, perfil compartido)",
+          "changes": "Cambios",
+          "snapThreshold": "Distancia máxima de un punto a un camino (m)",
+          "noLimit": "sin límite",
+          "notDefault": "La base no cambia. La variante no pasa a ser el perfil predeterminado."
+        },
         "tagLocation": {
           "assignmentWeather": "Si el tag tiene una ubicación, según la configuración de tu cuenta un servicio meteorológico externo puede recibir las coordenadas redondeadas a cuatro decimales y la fecha UTC de la grabación.",
           "links": "Grabaciones vinculadas directamente: {{assignments}}",

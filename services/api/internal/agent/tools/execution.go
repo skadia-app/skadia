@@ -290,10 +290,12 @@ func decodeAuditResult(row *database.AgentAuditRow) (any, error) {
 	return out, nil
 }
 
+var errNoAuditSlot = errors.New("pending audit row not found")
+
 func (e *ExecutionEnvelope) loadAuditSlot(ctx context.Context, q database.Querier, userID, sessionID, toolCallID string) (*database.AgentAuditRow, error) {
 	row, err := e.scanActionAuditRow(q.QueryRow(ctx, actionAuditSelect+" WHERE user_id=$1 AND session_id=$2 AND tool_call_id=$3", userID, sessionID, toolCallID))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, fmt.Errorf("pending audit row not found")
+		return nil, errNoAuditSlot
 	}
 	return row, err
 }
@@ -399,7 +401,7 @@ func validateToolInput(toolName string, compiled *jsonschema.Schema, args json.R
 			"tag_activity", "bulk_tag_activities", "batch_set_activity_gear", "update_gear_metadata", "record_health_metric",
 			"list_automation_rules", "list_tags", weatherToolName,
 			"resolve_route_place", "resolve_route_feature", "resolve_user_location", "geocode_place", "get_routing_coverage", "analyze_route_points",
-			"get_agent_service_status", "plan_route", "plan_route_between", "query_coverage":
+			"get_agent_service_status", "plan_route", "plan_route_between", "query_coverage", "list_routing_profiles", "suggest_route_goal", "create_routing_profile_variant":
 			return schemaInputError(compiled, invalid)
 		}
 	}
@@ -468,6 +470,12 @@ func resolveSchemaInputPath(schema *jsonschema.Schema, location []string) ([]str
 			cur = item
 			continue
 		}
+		// The caller made up the name of an entry, so it is not repeated.
+		if entry, ok := cur.AdditionalProperties.(*jsonschema.Schema); ok && entry != nil {
+			inArray = true
+			cur = entry
+			continue
+		}
 		return nil, false, false
 	}
 	return path, inArray, len(path) > 0
@@ -499,10 +507,11 @@ func translateFieldSchemaInputError(path []string, inArray bool, errorKind jsons
 	}
 	switch rule := errorKind.(type) {
 	case *kind.Type:
+		want := strings.Join(slices.Sorted(slices.Values(rule.Want)), " or ")
 		if inArray {
-			return agent.ToolInputError(field + " entries must be " + rule.Want[0])
+			return agent.ToolInputError(field + " entries must be " + want)
 		}
-		return agent.ToolInputError(field + " must be " + rule.Want[0])
+		return agent.ToolInputError(field + " must be " + want)
 	case *kind.Enum:
 		return agent.ToolInputError(field + " must be a listed value")
 	case *kind.Minimum:

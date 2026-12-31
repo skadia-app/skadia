@@ -156,6 +156,51 @@ describe('ChatToolConfirm', () => {
     expect(container).toHaveTextContent(/2 ausgewählt.*Wetterdienst.*vier Nachkommastellen.*UTC/)
   })
 
+  it('shows the base, the sports and every change of a routing profile variant', async () => {
+    const preview = {
+      kind: 'routing_profile_variant',
+      name: 'Waldrunde',
+      base: { key: 'synthetic', name: 'Sample', base_profile: 'gravel', own: true },
+      predicates: [{ sport: 'cycling', sub_type: 'gravel_cycling' }],
+      modifier_filters: { is_electric: true },
+      changes: [
+        { field: 'forest_bonus', old: 0.3, new: 0.85 },
+        { field: 'primary_cost', old: 3, new: null },
+        { field: 'max_mtb_scale', old: 2, new: 0 },
+        { field: 'max_trail_visibility', old: 3, new: 0 },
+        { field: 'max_via_ferrata', old: 4, new: 0 },
+        { field: 'allow_steps', old: false, new: true },
+        { field: 'allow_unscaled_via_ferrata', old: false, new: true },
+        { field: 'snap_threshold_m', old: 50, new: 80 },
+      ],
+    }
+    const { container, rerender } = render(
+      <ChatToolConfirm request={request({ preview })} onConfirmed={vi.fn()} onDeclined={vi.fn()} />,
+    )
+    const text = container.querySelector('pre')?.textContent ?? ''
+    for (const line of [
+      'Name: Waldrunde',
+      'Basis: Sample (Gravel, eigenes Profil)',
+      'E-Antrieb: ja',
+      'Primärstraße: 3 → gesperrt',
+      '2 → keine Grenze',
+      '3 → keine Grenze',
+      '4 → 0',
+      'nein → ja',
+      '50 → 80',
+      'Die Variante wird nicht zum Standardprofil.',
+    ]) {
+      expect(text).toContain(line)
+    }
+    expect(text).toMatch(/0,3 → 0,85/)
+    expect(text).not.toMatch(/_cost|_scale|allow_|snap_|routePlanner|chatPage/)
+
+    const shared = { ...preview, base: { ...preview.base, own: false }, modifier_filters: {} }
+    rerender(<ChatToolConfirm request={request({ preview: shared })} onConfirmed={vi.fn()} onDeclined={vi.fn()} />)
+    expect(container.querySelector('pre')).toHaveTextContent('gemeinsames Profil')
+    expect(container.querySelector('pre')).not.toHaveTextContent('E-Antrieb')
+  })
+
   it('renders compact activity sample fields from backend previews', () => {
     render(
       <ChatToolConfirm

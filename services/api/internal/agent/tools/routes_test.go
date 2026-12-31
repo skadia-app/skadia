@@ -15,9 +15,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
-	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
-	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 func TestRegisterRouteToolsOwnershipSplit(t *testing.T) {
@@ -49,9 +46,11 @@ func TestRegisterRouteToolsOwnershipSplit(t *testing.T) {
 	}
 }
 
-// previewDeps has every routing segment.
-func previewDeps(url string) *Deps {
-	return &Deps{BRouterURL: url, routeFiles: (&routeFileLog{}).files()}
+// previewDeps has every routing segment and the hiking profile.
+func previewDeps(t *testing.T, url string) *Deps {
+	deps := (&routeFileLog{}).deps(t)
+	deps.BRouterURL = url
+	return deps
 }
 
 func TestPlanRouteUsesSharedHTTPClientWithThirtySecondTimeout(t *testing.T) {
@@ -72,7 +71,7 @@ func TestExecutePlanRouteHTTP(t *testing.T) {
 	}))
 	defer server.Close()
 
-	result, err := executePlanRoute(context.Background(), previewDeps(server.URL), "", json.RawMessage(`{
+	result, err := executePlanRoute(context.Background(), previewDeps(t, server.URL), "", json.RawMessage(`{
 		"waypoints": [[11.394,47.259],[11.450,47.280]],
 		"profile": "hiking-mountain",
 		"profile_params": {"SAC_scale_limit": "2"}
@@ -126,7 +125,7 @@ func TestExecutePlanRouteAddsWayTagMetadata(t *testing.T) {
 	}))
 	defer server.Close()
 
-	result, err := executePlanRoute(context.Background(), previewDeps(server.URL), "", json.RawMessage(`{
+	result, err := executePlanRoute(context.Background(), previewDeps(t, server.URL), "", json.RawMessage(`{
 		"waypoints": [[11.576124,48.137154],[11.576413,48.137263]],
 		"profile": "hiking-mountain"
 	}`))
@@ -172,7 +171,7 @@ func TestExecutePlanRouteCapsResponseSize(t *testing.T) {
 	}))
 	defer server.Close()
 
-	_, err := executePlanRoute(context.Background(), previewDeps(server.URL), "", json.RawMessage(`{
+	_, err := executePlanRoute(context.Background(), previewDeps(t, server.URL), "", json.RawMessage(`{
 		"waypoints": [[11.394,47.259],[11.450,47.280]],
 		"profile": "hiking-mountain"
 	}`))
@@ -199,7 +198,7 @@ func TestExecutePlanRouteReportsServiceFailures(t *testing.T) {
 		{server.URL, "[[3,2],[3.1,2.1]]", "unreadable"},
 		{closed.URL, "[[1,2],[1.1,2.1]]", "routing service"},
 	} {
-		_, err := executePlanRoute(t.Context(), previewDeps(tc.url), "", json.RawMessage(`{"waypoints":`+tc.waypoints+`,"profile":"hiking-mountain"}`))
+		_, err := executePlanRoute(t.Context(), previewDeps(t, tc.url), "", json.RawMessage(`{"waypoints":`+tc.waypoints+`,"profile":"hiking-mountain"}`))
 		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "lonlats") {
 			t.Errorf("%s: %v, want %q", tc.waypoints, err, tc.want)
 		}
@@ -214,7 +213,7 @@ func TestExecutePlanRoutePreviewDoesNotUseSaveMethod(t *testing.T) {
 	}))
 	defer server.Close()
 
-	_, err := executePlanRoute(context.Background(), previewDeps(server.URL), "", json.RawMessage(`{
+	_, err := executePlanRoute(context.Background(), previewDeps(t, server.URL), "", json.RawMessage(`{
 		"waypoints": [[11.394,47.259],[11.450,47.280]],
 		"profile": "hiking-mountain"
 	}`))
@@ -223,132 +222,6 @@ func TestExecutePlanRoutePreviewDoesNotUseSaveMethod(t *testing.T) {
 	}
 	if gotMethod != http.MethodGet {
 		t.Fatalf("method = %q, want GET preview/no-save request", gotMethod)
-	}
-}
-
-func TestExecutePlanRouteMergesRoutingProfileDefaults(t *testing.T) {
-	pool := testdb.Open(t)
-	db := &database.DB{Pool: pool}
-	userID := insertRouteToolUser(t, pool, "defaults")
-	profileName := "agent-defaults-" + uuid.NewString()
-	profile, err := db.CreateRoutingProfile(context.Background(), userID, profileName, "hiking", []sport.Predicate{{Sport: "hiking"}}, sport.ModifierFilters{}, []byte(`{
-		"profile_params": {
-			"consider_elevation": true,
-			"SAC_scale_limit": "2"
-		}
-	}`))
-	if err != nil {
-		t.Fatalf("CreateRoutingProfile: %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM routing_profiles WHERE id = $1`, profile.ID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
-	})
-
-	var gotQuery string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotQuery = r.URL.RawQuery
-		_ = json.NewEncoder(w).Encode(map[string]any{"type": "FeatureCollection", "features": []any{}})
-	}))
-	defer server.Close()
-
-	result, err := executePlanRoute(context.Background(), &Deps{DB: db, BRouterURL: server.URL, routeFiles: (&routeFileLog{}).files()}, userID, json.RawMessage(`{
-		"waypoints": [[11.394,47.259],[11.450,47.280]],
-		"profile": "`+profile.ID+`",
-		"profile_params": {"SAC_scale_limit": "3"}
-	}`))
-	if err != nil {
-		t.Fatalf("executePlanRoute returned error: %v", err)
-	}
-	got := result.(map[string]any)
-	if got["profile_key"] != profile.ID || got["routing_profile"] != profileName {
-		t.Fatalf("unexpected routing profile metadata: %#v", got)
-	}
-	for _, want := range []string{
-		"profile=hiking-mountain",
-		"profile%3Aconsider_elevation=true",
-		"profile%3ASAC_scale_limit=3",
-	} {
-		if !strings.Contains(gotQuery, want) {
-			t.Fatalf("query missing %q in %q", want, gotQuery)
-		}
-	}
-}
-
-func TestExecuteListRoutingProfilesVisibleToUser(t *testing.T) {
-	pool := testdb.Open(t)
-	db := &database.DB{Pool: pool}
-	userID := insertRouteToolUser(t, pool, "owner")
-	foreignUserID := insertRouteToolUser(t, pool, "foreign")
-	ownName := "agent-own-" + uuid.NewString()
-	foreignName := "agent-foreign-" + uuid.NewString()
-	globalName := "agent-global-" + uuid.NewString()
-	preds := []sport.Predicate{{Sport: "hiking"}}
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM routing_profiles WHERE name = ANY($1)`, []string{ownName, foreignName, globalName})
-		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = ANY($1)`, []string{userID, foreignUserID})
-	})
-
-	if _, err := db.CreateRoutingProfile(context.Background(), userID, ownName, "hiking", preds, sport.ModifierFilters{}, []byte(`{"profile":"hiking","name":"Owner Hiking"}`)); err != nil {
-		t.Fatalf("CreateRoutingProfile owner: %v", err)
-	}
-	if _, err := db.CreateRoutingProfile(context.Background(), foreignUserID, foreignName, "hiking", preds, sport.ModifierFilters{}, []byte(`{"profile":"hiking","name":"Foreign Hiking"}`)); err != nil {
-		t.Fatalf("CreateRoutingProfile foreign: %v", err)
-	}
-	if _, err := db.UpsertGlobalProfile(context.Background(), globalName, "hiking", preds, sport.ModifierFilters{}, []byte(`{"profile":"hiking","name":"Global Hiking"}`), "system"); err != nil {
-		t.Fatalf("UpsertGlobalProfile: %v", err)
-	}
-
-	result, err := executeListRoutingProfiles(context.Background(), &Deps{DB: db}, userID, nil)
-	if err != nil {
-		t.Fatalf("executeListRoutingProfiles: %v", err)
-	}
-	profiles := result.(map[string]any)["profiles"].([]routingProfileToolItem)
-	if !hasRoutingProfileToolName(profiles, ownName) {
-		t.Fatalf("own profile %q missing from %#v", ownName, profiles)
-	}
-	if !hasRoutingProfileToolName(profiles, globalName) {
-		t.Fatalf("global profile %q missing from %#v", globalName, profiles)
-	}
-	if hasRoutingProfileToolName(profiles, foreignName) {
-		t.Fatalf("foreign profile %q leaked into %#v", foreignName, profiles)
-	}
-	for _, profile := range profiles {
-		if profile.Supports == nil || !profile.Supports["direct_route_preview"] {
-			t.Fatalf("profile %q missing direct route support metadata: %#v", profile.Label, profile)
-		}
-		if len(profile.SemanticPreferences) == 0 || len(profile.ElevationSemantics) == 0 {
-			t.Fatalf("profile %q missing semantic/elevation metadata: %#v", profile.Label, profile)
-		}
-		if profile.ProfileVersion == "" {
-			t.Fatalf("profile %q missing profile version/fingerprint metadata: %#v", profile.Label, profile)
-		}
-	}
-}
-
-func TestRoutingProfileToolItemFromDBDoesNotAdvertiseUnsupportedPreview(t *testing.T) {
-	item := routingProfileToolItemFromDB(database.RoutingProfile{
-		ID:          uuid.NewString(),
-		Name:        "Unsupported Preview",
-		BaseProfile: "ski",
-		Source:      "custom",
-		Config:      []byte(`{"profile":"ski"}`),
-	}, true)
-
-	if item.Supports["direct_route_preview"] {
-		t.Fatalf("direct_route_preview = true for unsupported preview profile: %#v", item)
-	}
-	for _, key := range []string{
-		"direct_preview_way_type_metadata",
-		"direct_preview_surface_metadata",
-		"direct_preview_sac_mtb_ranges",
-	} {
-		if item.Supports[key] {
-			t.Fatalf("%s = true for unsupported preview profile: %#v", key, item)
-		}
-	}
-	if got := item.Constraints["route_preview_profile"]; got != "" {
-		t.Fatalf("route_preview_profile = %#v, want empty", got)
 	}
 }
 
@@ -391,15 +264,6 @@ func TestBuildIsochroneQueryCapsReachablePoints(t *testing.T) {
 	if !strings.Contains(distanceSQL, "LIMIT 1000") {
 		t.Fatalf("distance SQL missing point cap:\n%s", distanceSQL)
 	}
-}
-
-func hasRoutingProfileToolName(profiles []routingProfileToolItem, name string) bool {
-	for _, p := range profiles {
-		if p.Label == name || p.Key == name {
-			return true
-		}
-	}
-	return false
 }
 
 func insertRouteToolUser(t *testing.T, pool *pgxpool.Pool, prefix string) string {

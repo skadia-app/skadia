@@ -45,7 +45,7 @@ func TestRuntimeRouteObstacles(t *testing.T) {
 	reg := NewRegistry()
 	RegisterRouteTools(reg)
 	log := routeFileLog{absent: named("E0_N0")}
-	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{routeFiles: log.files(), Access: grantedAccess()}))
+	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{routeFiles: log.files(), BRouterProfilesDir: directProfilesDir(t, "hiking-mountain"), Access: grantedAccess()}))
 	for _, tc := range []struct {
 		name, tool, args string
 		outcome          string
@@ -73,7 +73,7 @@ func TestRuntimeRouteObstacles(t *testing.T) {
 		},
 		{
 			"invalid start", "suggest_route_goal",
-			`{"start":{"ref":"private"}}`,
+			`{"start":{"ref":"private"},"profile_key":"x"}`,
 			agent.OutcomeFailed, "start has a reference that is unknown or expired",
 		},
 	} {

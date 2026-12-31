@@ -6,10 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"math"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -20,8 +18,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
-	"github.com/skadia-app/skadia/services/api/internal/routing"
-	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 var routeHTTPClient = &http.Client{Timeout: 30 * time.Second}
@@ -71,31 +67,6 @@ type queryCoverageArgs struct {
 	Layers string  `json:"layers"`
 }
 
-type listRoutingProfilesArgs struct {
-	SportQuery string `json:"sport_query,omitempty"`
-	Intent     string `json:"intent,omitempty"`
-	IsElectric *bool  `json:"is_electric,omitempty"`
-	IsIndoor   *bool  `json:"is_indoor,omitempty"`
-	IsVirtual  *bool  `json:"is_virtual,omitempty"`
-	IsCommute  *bool  `json:"is_commute,omitempty"`
-}
-
-type routingProfileToolItem struct {
-	ID                  string          `json:"id,omitempty"`
-	Key                 string          `json:"key"`
-	Label               string          `json:"label"`
-	Engine              string          `json:"engine"`
-	BaseProfile         string          `json:"base_profile"`
-	SportTypes          []string        `json:"sport_types,omitempty"`
-	DefaultParams       map[string]any  `json:"default_params,omitempty"`
-	Constraints         map[string]any  `json:"constraints"`
-	Supports            map[string]bool `json:"supports"`
-	SemanticPreferences []string        `json:"semantic_preferences"`
-	ElevationSemantics  []string        `json:"elevation_semantics"`
-	ProfileVersion      string          `json:"profile_version"`
-	Source              string          `json:"source"`
-}
-
 func RegisterRouteTools(reg *Registry) {
 	for _, tool := range RouteTools() {
 		reg.Register(tool)
@@ -112,17 +83,7 @@ func RouteTools() []*Tool {
 			IsUserOwned: true,
 			ExecuteRead: executeSearchRoutes,
 		},
-		{
-			Name:        "list_routing_profiles",
-			Description: "List real Skadia routing profiles visible to the user, including profile keys for route preview selection and allowed override parameters.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{"sport_query":{"type":"string"},"intent":{"type":"string","enum":["direct","round_trip","goal","commute","unknown"]},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"}},"additionalProperties":false}`),
-			Permission:  PermissionRead,
-			IsUserOwned: false,
-			ExecuteRead: executeListRoutingProfiles,
-			RequiredCapabilities: []string{
-				capabilities.KeyRouting,
-			},
-		},
+		ListRoutingProfilesTool(),
 		{
 			Name:        "plan_route",
 			Description: "Preview a route between [lng,lat] waypoints via the configured routing service. Never pass the coordinates of a candidate marked orientation_only: ask for an access point. The profile must be a key from list_routing_profiles. This is read-only and never saves a route. BRouter previews may include segments, way types, surfaces, SAC/MTB ranges, and trail visibility when the segment response contains those tags; coverage percentages remain unavailable on this path.",
@@ -177,21 +138,6 @@ func RouteTools() []*Tool {
 		PlanRouteBetweenTool(),
 		SuggestRouteGoalTool(),
 	}
-}
-
-func executeListRoutingProfiles(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
-	var args listRoutingProfilesArgs
-	if len(raw) != 0 {
-		if err := json.Unmarshal(raw, &args); err != nil {
-			return nil, fmt.Errorf("decode list_routing_profiles args: %w", err)
-		}
-	}
-	profiles, err := listRoutingProfilesForTool(ctx, deps, userID)
-	if err != nil {
-		return nil, err
-	}
-	profiles = filterRoutingProfilesForTool(profiles, args)
-	return map[string]any{"profiles": profiles, "count": len(profiles)}, nil
 }
 
 func executeSearchRoutes(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
@@ -524,220 +470,6 @@ SELECT ST_AsGeoJSON(ST_ConvexHull(ST_Collect(
 ))) AS geojson
 FROM unnest($1::float8[], $2::float8[]) AS t(lng, lat)`
 	return nearestSQL, distanceSQL, hullSQL
-}
-
-func listRoutingProfilesForTool(ctx context.Context, deps *Deps, userID string) ([]routingProfileToolItem, error) {
-	profiles := make([]routingProfileToolItem, 0)
-	if deps != nil && deps.DB != nil {
-		dbProfiles, err := deps.DB.ListRoutingProfiles(ctx, userID)
-		if err != nil {
-			return nil, fmt.Errorf("list routing profiles: %w", err)
-		}
-		for _, p := range dbProfiles {
-			profiles = append(profiles, routingProfileToolItemFromDB(p, deps.RouteGoalSuggester != nil))
-		}
-	}
-	for _, name := range routing.BRouterProfileNames() {
-		profiles = append(profiles, routingProfileToolItem{
-			Key:                 name,
-			Label:               name,
-			Engine:              "brouter",
-			BaseProfile:         name,
-			Constraints:         map[string]any{"profile_params": routing.BRouterProfileParamKeys(name)},
-			Supports:            routingProfileSupports("brouter", routing.SourceFilesystem, deps != nil && deps.RouteGoalSuggester != nil, name, true),
-			SemanticPreferences: routingProfileSemanticPreferences(),
-			ElevationSemantics:  routingProfileElevationSemantics(),
-			ProfileVersion:      "filesystem:" + name,
-			Source:              routing.SourceFilesystem,
-		})
-	}
-	return profiles, nil
-}
-
-func routingProfileToolItemFromDB(p database.RoutingProfile, routeSuggesterAvailable bool) routingProfileToolItem {
-	defaultParams := map[string]any{}
-	if len(p.Config) > 0 {
-		_ = json.Unmarshal(p.Config, &defaultParams)
-	}
-	previewProfile := mapBadRouterBaseProfileToBRouter(p.BaseProfile)
-	previewParamKeys := []string{}
-	if previewProfile != "" {
-		previewParamKeys = routing.BRouterProfileParamKeys(previewProfile)
-	}
-	return routingProfileToolItem{
-		ID:            p.ID,
-		Key:           p.ID,
-		Label:         p.Name,
-		Engine:        "badrouter",
-		BaseProfile:   p.BaseProfile,
-		SportTypes:    p.SportTypes,
-		DefaultParams: defaultParams,
-		Constraints: map[string]any{
-			"profile_params":          previewParamKeys,
-			"native_profile_params":   routing.ProfileConfigOverrideParamKeys(),
-			"route_preview_engine":    "brouter",
-			"route_preview_profile":   previewProfile,
-			"route_preview_no_save":   true,
-			"route_preview_read_only": true,
-		},
-		Supports:            routingProfileSupports("badrouter", p.Source, routeSuggesterAvailable, p.BaseProfile, previewProfile != ""),
-		SemanticPreferences: routingProfileSemanticPreferences(),
-		ElevationSemantics:  routingProfileElevationSemantics(),
-		ProfileVersion:      routingProfileVersion(p),
-		Source:              p.Source,
-	}
-}
-
-func routingProfileSupports(engine, source string, routeSuggesterAvailable bool, profileKey string, directPreview bool) map[string]bool {
-	routeSuggestion := routeSuggesterAvailable && routeSuggestionProfileSupported(profileKey)
-	return map[string]bool{
-		"direct_route_preview":                  directPreview,
-		"route_suggestion":                      routeSuggestion,
-		"round_trip":                            routeSuggestion,
-		"direct_preview_way_type_metadata":      directPreview,
-		"direct_preview_surface_metadata":       directPreview,
-		"direct_preview_sac_mtb_ranges":         directPreview,
-		"direct_preview_coverage_percentages":   false,
-		"route_suggestion_coverage_percentages": engine == "badrouter" && routeSuggestion,
-		"imported_custom":                       source != routing.SourceFilesystem && source != "system",
-	}
-}
-
-func routeSuggestionProfileSupported(profileKey string) bool {
-	switch strings.TrimSpace(profileKey) {
-	case "hiking", "hiking-mountain", "trekking", "mtb", "gravel", "road", "fastbike":
-		return true
-	default:
-		return false
-	}
-}
-
-func routingProfileSemanticPreferences() []string {
-	return []string{
-		"surface_groups",
-		"highway_groups",
-		"forest_share",
-		"water_or_river_proximity",
-		"protected_area",
-		"traffic",
-		"noise",
-		"sac_scale",
-		"mtb_scale",
-	}
-}
-
-func routingProfileElevationSemantics() []string {
-	return []string{
-		"target_ascent_m",
-		"ascent_tolerance_pct",
-		"elevation_profile",
-		"highest_point",
-		"lowest_point",
-		"max_grade",
-		"ascent_per_km",
-	}
-}
-
-func routingProfileVersion(p database.RoutingProfile) string {
-	if strings.TrimSpace(p.ID) != "" {
-		return p.Source + ":" + p.ID + ":" + p.UpdatedAt.UTC().Format(time.RFC3339Nano)
-	}
-	return p.Source + ":" + p.Name + ":" + p.BaseProfile
-}
-
-func filterRoutingProfilesForTool(profiles []routingProfileToolItem, args listRoutingProfilesArgs) []routingProfileToolItem {
-	if strings.TrimSpace(args.SportQuery) == "" && strings.TrimSpace(args.Intent) == "" &&
-		args.IsElectric == nil && args.IsIndoor == nil && args.IsVirtual == nil && args.IsCommute == nil {
-		return profiles
-	}
-	sportType := ""
-	if strings.TrimSpace(args.SportQuery) != "" {
-		tuple, _, err := sport.NormalizeSportTuple(args.SportQuery, "")
-		if err == nil {
-			sportType = tuple.SportType
-		}
-	}
-	out := make([]routingProfileToolItem, 0, len(profiles))
-	for _, profile := range profiles {
-		if sportType != "" && len(profile.SportTypes) > 0 && !routingProfileSupportsSport(profile, sportType) {
-			continue
-		}
-		if strings.TrimSpace(args.Intent) == "goal" || strings.TrimSpace(args.Intent) == "round_trip" {
-			if !profile.Supports["route_suggestion"] {
-				profile.Constraints["unsupported_reason"] = "agent route-suggestion tool is not wired to the backend yet"
-			}
-		}
-		out = append(out, profile)
-	}
-	return out
-}
-
-func routingProfileSupportsSport(profile routingProfileToolItem, sportType string) bool {
-	return slices.Contains(profile.SportTypes, sportType)
-}
-
-// errRoutingProfileUnusable covers unknown profiles and ones the direct tools
-// cannot use.
-var errRoutingProfileUnusable = errors.New("unknown or unusable routing profile")
-
-func resolveRoutingProfileForPreview(ctx context.Context, deps *Deps, userID, key string) (routingProfileToolItem, error) {
-	key = strings.TrimSpace(key)
-	if key == "" {
-		return routingProfileToolItem{}, errRoutingProfileUnusable
-	}
-	profiles, err := listRoutingProfilesForTool(ctx, deps, userID)
-	if err != nil {
-		return routingProfileToolItem{}, err
-	}
-	for _, profile := range profiles {
-		if profile.Key == key || profile.ID == key || profile.Label == key {
-			if profile.Engine == "brouter" {
-				return profile, nil
-			}
-			mapped := mapBadRouterBaseProfileToBRouter(profile.BaseProfile)
-			if mapped == "" {
-				return routingProfileToolItem{}, errRoutingProfileUnusable
-			}
-			profile.BaseProfile = mapped
-			return profile, nil
-		}
-	}
-	return routingProfileToolItem{}, errRoutingProfileUnusable
-}
-
-func routingProfileDefaultParams(profile routingProfileToolItem) map[string]any {
-	out := map[string]any{}
-	if nested, ok := profile.DefaultParams["profile_params"].(map[string]any); ok {
-		maps.Copy(out, nested)
-		return out
-	}
-	allowed := map[string]bool{}
-	for _, key := range routing.BRouterProfileParamKeys(profile.BaseProfile) {
-		allowed[key] = true
-	}
-	for key, value := range profile.DefaultParams {
-		if allowed[key] {
-			out[key] = value
-		}
-	}
-	return out
-}
-
-func mapBadRouterBaseProfileToBRouter(profile string) string {
-	switch profile {
-	case "hiking":
-		return "hiking-mountain"
-	case "mtb":
-		return "mtb"
-	case "gravel":
-		return "gravel"
-	case "road":
-		return "fastbike"
-	case "trekking":
-		return "trekking"
-	default:
-		return ""
-	}
 }
 
 func stringifyProfileParams(params map[string]any) (map[string]string, error) {

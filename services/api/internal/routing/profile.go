@@ -821,7 +821,13 @@ func ProfileDefaults(name string) (*ProfileDefaultsResponse, error) {
 	if err != nil {
 		return nil, err
 	}
+	base.Profile = name
+	return describeProfile(base), nil
+}
 
+// describeProfile returns the values the router uses for a complete profile.
+func describeProfile(base ProfileConfig) *ProfileDefaultsResponse {
+	name := base.Profile
 	r := &ProfileDefaultsResponse{
 		Profile:           name,
 		UphillCost:        base.UphillCost,
@@ -882,7 +888,7 @@ func ProfileDefaults(name string) (*ProfileDefaultsResponse, error) {
 	setIfPassable(&r.SecondaryCost, base.SecondaryCost, 7, 0)
 	setIfPassable(&r.PrimaryCost, base.PrimaryCost, 5, 0)
 
-	return r, nil
+	return r
 }
 
 // ApplySurfaceTendency applies highway-cost multipliers for a surface tendency preset.

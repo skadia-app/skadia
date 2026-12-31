@@ -11,7 +11,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
-	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 func wireAgent(h *handler.Handler, cfg *config.Config) {
@@ -77,39 +76,7 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 
 func routeGoalSuggester(h *handler.Handler) agenttools.RouteGoalSuggester {
 	return func(ctx context.Context, userID string, req agenttools.RouteGoalSuggestionRequest) (agenttools.RouteGoalSuggestionResponse, error) {
-		routeReq := handler.RouteSuggestionRequest{
-			Start:                [2]float64{req.StartLng, req.StartLat},
-			RoundTrip:            req.RoundTrip,
-			TargetDistanceM:      req.TargetDistanceM,
-			SportType:            req.SportType,
-			SubType:              req.SubType,
-			Profile:              req.Profile,
-			ProfileSportOverride: req.ProfileSportOverride,
-			SurfaceTendency:      req.SurfaceTendency,
-			MaxSacScale:          req.MaxSacScale,
-			MaxMtbScale:          req.MaxMtbScale,
-			TargetAscentM:        req.TargetAscentM,
-			AscentTolerancePct:   req.AscentTolerancePct,
-			MaxVariants:          req.MaxVariants,
-		}
-		if req.Modifiers.IsElectric != nil || req.Modifiers.IsIndoor != nil || req.Modifiers.IsVirtual != nil || req.Modifiers.IsCommute != nil {
-			routeReq.Modifiers = &sport.ModifierFilters{
-				IsElectric: req.Modifiers.IsElectric,
-				IsIndoor:   req.Modifiers.IsIndoor,
-				IsVirtual:  req.Modifiers.IsVirtual,
-				IsCommute:  req.Modifiers.IsCommute,
-			}
-		}
-		if len(req.LandscapePrefs) > 0 {
-			routeReq.LandscapePrefs = &handler.LandscapePreferences{
-				Forest:     req.LandscapePrefs["forest"],
-				Water:      req.LandscapePrefs["water"],
-				Protected:  req.LandscapePrefs["protected"],
-				LowNoise:   req.LandscapePrefs["low_noise"],
-				LowTraffic: req.LandscapePrefs["low_traffic"],
-			}
-		}
-		resp, err := h.SuggestRoutesForUser(ctx, userID, routeReq)
+		resp, err := h.SuggestRoutesForUser(ctx, userID, routeGoalRequest(req))
 		if err != nil {
 			return agenttools.RouteGoalSuggestionResponse{}, err
 		}
@@ -122,6 +89,26 @@ func routeGoalSuggester(h *handler.Handler) agenttools.RouteGoalSuggester {
 			CoverageAvailable: resp.CoverageAvailable,
 			PartialSearch:     resp.PartialSearch,
 		}, nil
+	}
+}
+
+// routeGoalRequest passes the chosen profile on as it is. The assistant asks
+// only for round trips.
+func routeGoalRequest(req agenttools.RouteGoalSuggestionRequest) handler.RouteSuggestionRequest {
+	return handler.RouteSuggestionRequest{
+		Start:              [2]float64{req.StartLng, req.StartLat},
+		RoundTrip:          true,
+		TargetDistanceM:    req.TargetDistanceM,
+		SportType:          req.SportType,
+		SubType:            req.SubType,
+		Modifiers:          &req.Modifiers,
+		StoredProfile:      req.Profile,
+		SurfaceTendency:    req.SurfaceTendency,
+		MaxSacScale:        req.MaxSacScale,
+		MaxMtbScale:        req.MaxMtbScale,
+		TargetAscentM:      req.TargetAscentM,
+		AscentTolerancePct: req.AscentTolerancePct,
+		MaxVariants:        &req.MaxVariants,
 	}
 }
 
@@ -148,6 +135,7 @@ func routeGoalVariant(suggestion handler.RouteSuggestion) map[string]any {
 		"geojson":                  suggestion.GeoJSON,
 		"elevation_profile":        suggestion.ElevationProfile,
 		"is_fallback":              suggestion.IsFallback,
+		"same_way_back":            suggestion.SameWayBack,
 		"saveable":                 false,
 		"preview_token":            nil,
 	}

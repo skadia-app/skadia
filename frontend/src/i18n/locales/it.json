@@ -11152,6 +11152,14 @@
       "sendFailed": "Impossibile inviare la conferma",
       "preview": {
         "type": "Tipo",
+        "routingProfile": {
+          "ownBase": "Base: {{name}} ({{kind}}, profilo personale)",
+          "sharedBase": "Base: {{name}} ({{kind}}, profilo condiviso)",
+          "changes": "Modifiche",
+          "snapThreshold": "Distanza massima di un punto da un percorso (m)",
+          "noLimit": "nessun limite",
+          "notDefault": "La base resta invariata. La variante non diventa il profilo predefinito."
+        },
         "tagLocation": {
           "assignmentWeather": "Se il tag ha un luogo, in base alle impostazioni del tuo account un servizio meteo esterno può ricevere le coordinate arrotondate a quattro decimali e la data UTC della registrazione.",
           "links": "Registrazioni collegate direttamente: {{assignments}}",

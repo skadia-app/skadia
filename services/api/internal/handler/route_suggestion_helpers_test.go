@@ -278,3 +278,16 @@ func TestDeriveCandidateMetrics_PreservesDistanceAscentAvgFlatNodeID(t *testing.
 		t.Errorf("NodeID: want 42, got %v", m.NodeID)
 	}
 }
+
+func TestBuildCandidatePool_StartIsNoTurningPoint(t *testing.T) {
+	at := func(id uint64, distanceM float32) routing.ReachableNode {
+		return routing.ReachableNode{NodeID: id, States: []routing.NodePareto{{DistanceM: distanceM}}, StateSlabIDs: []uint32{0}}
+	}
+	if _, pool := buildCandidatePool([]routing.ReachableNode{at(1, 0)}, 0, 0, 10000, 3); len(pool) != 0 {
+		t.Errorf("only the start: %+v", pool)
+	}
+	filtered, _ := buildCandidatePool([]routing.ReachableNode{at(1, 0), at(2, 100)}, 0, 0, 10000, 3)
+	if len(filtered) != 1 || filtered[0].NodeID != 2 {
+		t.Errorf("start and a way: %+v", filtered)
+	}
+}

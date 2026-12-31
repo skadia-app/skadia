@@ -1,6 +1,8 @@
 package sport
 
 import (
+	"errors"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -18,6 +20,7 @@ type NaturalSportMatch struct {
 var (
 	naturalSportOnce  sync.Once
 	naturalSportTerms []naturalSportTerm
+	sportNameReadings map[string]*sportNameReading
 )
 
 type naturalSportTerm struct {
@@ -47,6 +50,72 @@ func ResolveNaturalSportQuery(query string) (NaturalSportMatch, bool) {
 	return NaturalSportMatch{}, false
 }
 
+// Why ResolveSportName cannot name one sport.
+var (
+	ErrSportNameUnknown   = errors.New("unknown sport")
+	ErrSportNameAmbiguous = errors.New("the name fits several sports")
+)
+
+// ResolveSportName returns the sport a complete name stands for. Unlike
+// ResolveNaturalSportQuery it does not look for a sport inside a longer text
+// and does not choose between several sports of the same name. The patch holds
+// every modifier the name settles, including those of the subtype.
+func ResolveSportName(name string) (NaturalSportMatch, error) {
+	term := normalizeSportSearchText(name)
+	naturalSportOnce.Do(buildNaturalSportTerms)
+	reading := sportNameReadings[term]
+	// Devices also number their sports; a bare number is no name.
+	if reading == nil || !strings.ContainsFunc(term, unicode.IsLetter) {
+		return NaturalSportMatch{}, ErrSportNameUnknown
+	}
+	match := NaturalSportMatch{Query: name, MatchedTerm: term}
+	switch {
+	case reading.sportID != "":
+		match.Tuple = Tuple{SportType: reading.sportID}
+	case len(reading.taxonomy) > 0:
+		tuple, ok := unambiguousOwner(reading.taxonomy)
+		if !ok {
+			return NaturalSportMatch{}, ErrSportNameAmbiguous
+		}
+		match.Tuple = tuple
+	case len(reading.aliases) == 1:
+		match.Tuple, match.Patch, match.AliasMatched = reading.aliases[0].tuple, reading.aliases[0].patch, true
+	default:
+		return NaturalSportMatch{}, ErrSportNameAmbiguous
+	}
+	match.Patch = mergeModifierPatch(modifierDefaultsToPatch(ModifierDefaultsForTuple(match.Tuple.SportType, match.Tuple.SubType)), match.Patch)
+	return match, nil
+}
+
+// sportNameReading collects everything a name can stand for. The ID of a
+// sport comes first, then the names of the taxonomy, then those of devices.
+type sportNameReading struct {
+	sportID  string
+	taxonomy map[Tuple]bool
+	aliases  []naturalSportTerm
+}
+
+func recordSportName(term string, tuple Tuple, patch ModifierPatch, alias bool) {
+	reading := sportNameReadings[term]
+	if reading == nil {
+		reading = &sportNameReading{taxonomy: map[Tuple]bool{}}
+		sportNameReadings[term] = reading
+	}
+	if !alias {
+		reading.taxonomy[tuple] = true
+		if tuple.SubType == "" && term == normalizeSportSearchText(tuple.SportType) {
+			reading.sportID = tuple.SportType
+		}
+		return
+	}
+	for _, known := range reading.aliases {
+		if known.tuple == tuple && reflect.DeepEqual(known.patch, patch) {
+			return
+		}
+	}
+	reading.aliases = append(reading.aliases, naturalSportTerm{term: term, tuple: tuple, patch: patch})
+}
+
 func QueryContainsKnownSport(query string) bool {
 	_, ok := ResolveNaturalSportQuery(query)
 	return ok
@@ -54,9 +123,14 @@ func QueryContainsKnownSport(query string) bool {
 
 func buildNaturalSportTerms() {
 	seen := map[string]bool{}
+	sportNameReadings = map[string]*sportNameReading{}
 	add := func(raw string, tuple Tuple, patch ModifierPatch, aliasMatched bool) {
 		term := normalizeSportSearchText(raw)
-		if term == "" || seen[term] {
+		if term == "" {
+			return
+		}
+		recordSportName(term, tuple, patch, aliasMatched)
+		if seen[term] {
 			return
 		}
 		seen[term] = true
@@ -77,6 +151,8 @@ func buildNaturalSportTerms() {
 			st := def.SubTypes[subType]
 			subTuple := Tuple{SportType: def.SportType, SubType: st.SubType}
 			add(st.SubType, subTuple, ModifierPatch{}, false)
+			// The pair as other tools write it, such as "cycling/mountain".
+			recordSportName(normalizeSportSearchText(def.SportType+" "+st.SubType), subTuple, ModifierPatch{}, false)
 			add(st.LabelDE, subTuple, ModifierPatch{}, false)
 			add(st.DetailDE, subTuple, ModifierPatch{}, false)
 			add(st.AutoTitleDE, subTuple, ModifierPatch{}, false)
@@ -115,7 +191,11 @@ func addLocalizedSportTerms(add func(string, Tuple, ModifierPatch, bool), seen m
 			for _, texts := range texts {
 				raw := texts[locale]
 				term := normalizeSportSearchText(raw)
-				if term == "" || seen[term] {
+				if term == "" {
+					continue
+				}
+				recordSportName(term, tuple, ModifierPatch{}, false)
+				if seen[term] {
 					continue
 				}
 				if owners[term] == nil {

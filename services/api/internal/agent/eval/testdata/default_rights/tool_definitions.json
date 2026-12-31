@@ -1183,11 +1183,12 @@
   },
   "create_routing_profile_variant": {
     "name": "create_routing_profile_variant",
-    "description": "Prepare and create a new user-owned routing profile variant after confirmation. Existing profiles are never overwritten.",
+    "description": "Save a changed copy of a routing profile under a new name, after the user confirms it. base_profile_key is a key from list_routing_profiles suited for variant_base; with that intent the list also names the settings changes can hold. Ask the user for the name. The base stays as it is and the copy is not made a default.",
     "input_schema": {
       "type": "object",
       "required": [
         "base_profile_key",
+        "name",
         "changes"
       ],
       "properties": {
@@ -1195,25 +1196,24 @@
           "type": "string",
           "minLength": 1
         },
-        "intent": {
-          "type": "string"
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The name the user chose"
         },
         "changes": {
           "type": "object",
           "minProperties": 1,
           "additionalProperties": {
             "type": [
-              "string",
               "number",
               "boolean"
             ]
           }
         },
-        "name_hint": {
-          "type": "string"
-        },
-        "activate_for": {
-          "type": "string"
+        "prepared_base_version": {
+          "type": "string",
+          "description": "Set by the server. Omit this field."
         }
       },
       "additionalProperties": false
@@ -1984,21 +1984,21 @@
   },
   "list_routing_profiles": {
     "name": "list_routing_profiles",
-    "description": "List real Skadia routing profiles visible to the user, including profile keys for route preview selection and allowed override parameters.",
+    "description": "List the routing profiles the user can choose and what each suits. suited_for direct is for plan_route and plan_route_between, round_trip for suggest_route_goal, variant_base for a new variant; with that intent the result also names the settings a variant can change. Pass the key on, a label can stand for several profiles. needs_clarification names what to ask the user before using the profile.",
     "input_schema": {
       "type": "object",
       "properties": {
         "sport_query": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1,
+          "description": "Complete name of one sport"
         },
         "intent": {
           "type": "string",
           "enum": [
             "direct",
             "round_trip",
-            "goal",
-            "commute",
-            "unknown"
+            "variant_base"
           ]
         },
         "is_electric": {
@@ -3641,11 +3641,12 @@
   },
   "suggest_route_goal": {
     "name": "suggest_route_goal",
-    "description": "Explain whether Skadia can suggest a goal-based or round-trip route from a start point. Returns structured unsupported details when route-suggestion coverage is missing.",
+    "description": "Suggest round trips from a start point with a chosen routing profile. profile_key is a key from list_routing_profiles suited for round_trip. Distance and ascent are wishes: report what each variant achieves. Difficulty limits only cover ways with a known grade and promise no safety. Without a sport_query promise no sport. Suggestions cannot be saved.",
     "input_schema": {
       "type": "object",
       "required": [
-        "start"
+        "start",
+        "profile_key"
       ],
       "properties": {
         "start": {
@@ -3663,27 +3664,18 @@
           },
           "additionalProperties": false
         },
-        "end": {
-          "type": "object",
-          "properties": {
-            "ref": {
-              "type": "string"
-            },
-            "lat": {
-              "type": "number"
-            },
-            "lng": {
-              "type": "number"
-            }
-          },
-          "additionalProperties": false
+        "profile_key": {
+          "type": "string",
+          "minLength": 1
         },
         "round_trip": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Always true"
         },
         "target_distance_m": {
           "type": "number",
-          "minimum": 1
+          "minimum": 1,
+          "description": "Default 10000"
         },
         "target_ascent_m": {
           "type": "number",
@@ -3691,26 +3683,13 @@
         },
         "ascent_tolerance_pct": {
           "type": "number",
-          "minimum": 0
-        },
-        "elevation_mode": {
-          "type": "string",
-          "enum": [
-            "flat",
-            "moderate",
-            "climby",
-            "avoid_steep",
-            "custom"
-          ]
+          "minimum": 0,
+          "description": "Only with target_ascent_m, default 20"
         },
         "sport_query": {
-          "type": "string"
-        },
-        "profile_key": {
-          "type": "string"
-        },
-        "preferences": {
-          "type": "object"
+          "type": "string",
+          "minLength": 1,
+          "description": "Complete name of one sport"
         },
         "difficulty": {
           "type": "object",
@@ -3730,7 +3709,7 @@
                 },
                 {
                   "type": "integer",
-                  "minimum": 0,
+                  "minimum": 1,
                   "maximum": 6
                 }
               ]
@@ -3740,7 +3719,6 @@
                 {
                   "type": "string",
                   "enum": [
-                    "S0",
                     "S1",
                     "S2",
                     "S3",
@@ -3750,82 +3728,46 @@
                 },
                 {
                   "type": "integer",
-                  "minimum": 0,
+                  "minimum": 1,
                   "maximum": 5
                 }
-              ]
-            },
-            "max_via_ferrata": {
-              "oneOf": [
-                {
-                  "type": "string",
-                  "enum": [
-                    "K1",
-                    "K2",
-                    "K3",
-                    "K4",
-                    "K5",
-                    "K6"
-                  ]
-                },
-                {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 6
-                }
-              ]
-            },
-            "climbing_grade": {
-              "type": "string"
-            },
-            "difficulty_intent": {
-              "type": "string",
-              "enum": [
-                "avoid",
-                "allow",
-                "seek"
               ]
             }
           },
           "additionalProperties": false
         },
-        "target_feature_refs": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "near_feature_refs": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "along_feature_refs": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "avoid_feature_refs": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "landscape_prefs": {
-          "type": "object"
-        },
         "surface_tendency": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "trails",
+            "forest_roads",
+            "mixed",
+            "paved"
+          ]
         },
         "modifiers": {
-          "type": "object"
+          "type": "object",
+          "properties": {
+            "is_electric": {
+              "type": "boolean"
+            },
+            "is_indoor": {
+              "type": "boolean"
+            },
+            "is_virtual": {
+              "type": "boolean"
+            },
+            "is_commute": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
         },
         "max_variants": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 10
+          "maximum": 5,
+          "description": "Default 3"
         }
       },
       "additionalProperties": false
