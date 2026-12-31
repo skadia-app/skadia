@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -66,7 +67,10 @@ func (db *DB) finishSegmentTimelineChangeTx(ctx context.Context, tx pgx.Tx, inpu
 		return nil, err
 	}
 	if input.RemovedVersionID != "" {
-		if err := supersedeRemovedVersionEffortsTx(ctx, tx, input.SegmentID, input.RemovedVersionID, recalcRunID); err != nil {
+		// The version goes for everybody, with the efforts of all accounts.
+		if err := dbaccount.InSystem(ctx, tx, dbaccount.Compare, func(part context.Context) error {
+			return supersedeRemovedVersionEffortsTx(part, tx, input.SegmentID, input.RemovedVersionID, recalcRunID)
+		}); err != nil {
 			return nil, err
 		}
 	}
@@ -75,10 +79,12 @@ func (db *DB) finishSegmentTimelineChangeTx(ctx context.Context, tx pgx.Tx, inpu
 	}
 	if input.RemovedVersionID != "" {
 		// A run can be empty. Retire stale observations even then.
-		if err := lockSegmentEffortObservationsTx(ctx, tx, input.SegmentID); err != nil {
-			return nil, err
-		}
-		if err := retireStaleSegmentEffortObservations(ctx, tx, input.SegmentID); err != nil {
+		if err := dbaccount.InSystem(ctx, tx, dbaccount.Compare, func(part context.Context) error {
+			if err := lockSegmentEffortObservationsTx(part, tx, input.SegmentID); err != nil {
+				return err
+			}
+			return retireStaleSegmentEffortObservations(part, tx, input.SegmentID)
+		}); err != nil {
 			return nil, err
 		}
 	}

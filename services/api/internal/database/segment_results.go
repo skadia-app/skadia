@@ -30,11 +30,13 @@ func (db *DB) RefreshSegmentResults(ctx context.Context, segmentIDs ...string) e
 // RefreshSegmentResultsFully does the same after the efforts of many activities
 // have changed, and adds all missing target observations.
 func (db *DB) RefreshSegmentResultsFully(ctx context.Context, segmentIDs ...string) error {
-	return db.refreshSegmentResults(dbaccount.System(ctx, dbaccount.Compare), true, segmentIDs...)
+	return db.refreshSegmentResults(ctx, true, segmentIDs...)
 }
 
 func (db *DB) refreshSegmentResults(ctx context.Context, allObservations bool, segmentIDs ...string) error {
-	work, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	// The results of a segment come from the efforts of everybody. An account
+	// alone does not see them all and may not write the notes of the others.
+	work, cancel := context.WithCancel(dbaccount.System(context.WithoutCancel(ctx), dbaccount.Compare))
 	defer cancel()
 	defer context.AfterFunc(ctx, func() { time.AfterFunc(segmentRefreshGrace, cancel) })()
 
