@@ -14,6 +14,12 @@ export const TOUCH_RADIUS_PX = 22
 /** A finger that rests on a point for this long and then leaves it means its menu. */
 export const LONG_PRESS_MS = 500
 
+/**
+ * Why a drag ended before the pointer was released: the editor asked for it, a second finger came down on the map, the
+ * browser, the device or another button cut it short, or the dragging itself was taken off the map.
+ */
+export type DragCancelReason = 'cancelled' | 'second-finger' | 'interrupted' | 'detached'
+
 export interface PointDragOptions<Id> {
   /** The point at a position of the map in pixels, and where that point is. */
   pointAt: (at: maplibregl.Point, touch: boolean) => { id: Id; lngLat: maplibregl.LngLatLike } | null
@@ -24,7 +30,7 @@ export interface PointDragOptions<Id> {
   onDrag: (id: Id, lngLat: maplibregl.LngLat) => void
   onDragEnd: (id: Id) => void
   /** The drag was interrupted; the point belongs where it was before. */
-  onDragCancel: (id: Id) => void
+  onDragCancel: (id: Id, reason: DragCancelReason) => void
   /** A click or tap anywhere on the map, with the point below it. Not the second one of a double click. */
   onClick?: (event: maplibregl.MapMouseEvent, id: Id | null, touch: boolean) => void
   /**
@@ -72,7 +78,7 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
     options.onPressChange?.(false)
     window.removeEventListener('mousemove', onMouseMove)
     window.removeEventListener('mouseup', onMouseUp)
-    window.removeEventListener('blur', cancel)
+    window.removeEventListener('blur', interrupt)
   }
 
   const start = (at: maplibregl.Point, time: number, touch: number | null) => {
@@ -80,7 +86,7 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
     if (!hit) return false
     press = { id: hit.id, touch, start: at, time, offset: map.project(hit.lngLat).sub(at), dragging: false }
     options.onPressChange?.(true)
-    window.addEventListener('blur', cancel)
+    window.addEventListener('blur', interrupt)
     return true
   }
 
@@ -104,13 +110,16 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
   }
 
   /** Tells whether a point was pressed, moved or not. The click that may follow does not count. */
-  function cancel() {
+  function cancel(reason: DragCancelReason) {
     if (!press) return false
     const { id, dragging } = press
     release()
     ignoreClick = true
-    if (dragging) options.onDragCancel(id)
+    if (dragging) options.onDragCancel(id, reason)
     return true
+  }
+  function interrupt() {
+    return cancel('interrupted')
   }
 
   const positionOf = (e: { clientX: number; clientY: number }) => {
@@ -120,7 +129,7 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
   // The mouse is followed on the window, so a drag may leave the map.
   function onMouseMove(e: MouseEvent) {
     // The button was released where the page could not see it.
-    if (e.buttons === 0) cancel()
+    if (e.buttons === 0) interrupt()
     else move(positionOf(e))
   }
   function onMouseUp(e: MouseEvent) {
@@ -129,7 +138,7 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
 
   const onMouseDown = (e: maplibregl.MapMouseEvent) => {
     // Another button interrupts a drag, and the click of the first one is still to come.
-    ignoreMenu = cancel()
+    ignoreMenu = interrupt()
     if (e.originalEvent.button !== 0) return
     ignoreClick = false
     // Together with Ctrl the map rotates.
@@ -143,7 +152,7 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
 
   const onTouchStart = (e: maplibregl.MapTouchEvent) => {
     // A second finger means zooming or moving the map.
-    if (cancel()) return
+    if (cancel('second-finger')) return
     ignoreClick = false
     ignoreMenu = false
     const [finger, second] = e.originalEvent.targetTouches
@@ -177,7 +186,7 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
     // With Ctrl the left button itself opens the menu. Otherwise it belongs to something else.
     const isLeftHeld = (buttons & 1) !== 0 && !(ctrlKey && buttons === 1)
     if (ignoreMenu || isLeftHeld || press?.dragging) return false
-    cancel()
+    interrupt()
     // A finger is still on the map, and its release would close the menu.
     ignoreClick = true
     return true
@@ -187,22 +196,22 @@ export function attachPointDrag<Id>(map: maplibregl.Map, options: PointDragOptio
   map.on('touchstart', onTouchStart)
   map.on('touchmove', onTouchMove)
   map.on('touchend', onTouchEnd)
-  map.on('touchcancel', cancel)
+  map.on('touchcancel', interrupt)
   const clicks = attachClicks(map, onClick)
 
   return {
     isPressed: () => press !== null,
     isDragging: () => press?.dragging ?? false,
     isFromTouch: clicks.isFromTouch,
-    cancel,
+    cancel: () => cancel('cancelled'),
     opensMenu,
     detach: () => {
-      cancel()
+      cancel('detached')
       map.off('mousedown', onMouseDown)
       map.off('touchstart', onTouchStart)
       map.off('touchmove', onTouchMove)
       map.off('touchend', onTouchEnd)
-      map.off('touchcancel', cancel)
+      map.off('touchcancel', interrupt)
       clicks.detach()
     },
   }
