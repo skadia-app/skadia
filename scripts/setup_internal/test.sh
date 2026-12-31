@@ -1778,6 +1778,69 @@ test_hook_activation_supports_git_worktrees() {
     assert_not_contains '[ -d "$PROJECT_ROOT/.git" ]' "$SETUP_TEXT"
 }
 
+# new_hooks_fixture — a setup fixture that is a git checkout with hooks.
+new_hooks_fixture() {
+    local tmp hook
+    tmp="$(new_fixture)"
+    mkdir -p "$tmp/.githooks"
+    for hook in pre-commit public-content-guard commit-msg; do
+        printf '#!/bin/sh\nexit 0\n' > "$tmp/.githooks/$hook"
+        chmod +x "$tmp/.githooks/$hook"
+    done
+    git init -q "$tmp"
+    printf '%s\n' "$tmp"
+}
+
+test_setup_activates_the_git_hooks() {
+    local tmp
+    tmp="$(new_hooks_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+
+    run_setup "$tmp"
+
+    [ "$(git -C "$tmp" config --get core.hooksPath)" = .githooks ] || fail "setup did not activate the git hooks"
+    assert_not_contains "without the git hooks" "$tmp/out"
+}
+
+test_missing_flock_does_not_end_setup() {
+    local tmp
+    tmp="$(new_hooks_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    # All programs of the system except flock.
+    mkdir "$tmp/system"
+    ln -s /usr/bin/* "$tmp/system/"
+    rm "$tmp/system/flock"
+
+    SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:$tmp/system" "$tmp/scripts/setup.sh" --quiet > "$tmp/out" 2>&1 \
+        || fail "setup ended without flock: $(tail -n 3 "$tmp/out")"
+
+    assert_env "$tmp/.env" "SKADIA_SETUP_STATE" "complete"
+    assert_contains "flock not found" "$tmp/out"
+    assert_contains "Setup continues without the git hooks" "$tmp/out"
+    assert_contains "The git hooks are not active" "$tmp/out"
+    [ -z "$(git -C "$tmp" config --get core.hooksPath)" ] || fail "setup changed core.hooksPath without the lock"
+}
+
+test_failed_hook_activation_does_not_end_setup() {
+    local tmp
+    tmp="$(new_hooks_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    cat > "$tmp/bin/git" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+    *--git-common-dir*) exit 3 ;;
+esac
+exec /usr/bin/git "$@"
+SH
+    chmod +x "$tmp/bin/git"
+
+    run_setup "$tmp" || fail "setup ended because of the git hooks: $(tail -n 3 "$tmp/out")"
+
+    assert_env "$tmp/.env" "SKADIA_SETUP_STATE" "complete"
+    assert_contains "cannot read common git directory" "$tmp/out"
+    assert_contains "Setup continues without the git hooks" "$tmp/out"
+}
+
 test_generated_postgres_password_updates_direct_database_url() {
     local tmp
     tmp="$(new_fixture)"
