@@ -144,7 +144,7 @@ func (r *AgentToolRuntime) releaseDeclaredExternalRead(ctx context.Context, req 
 	case !confirmed:
 		return nil, declinedRead(declinedExternalRead(reason, purpose)), nil
 	}
-	return withExternalReadApproval(ctx, tool.Name, purpose), agent.ToolRuntimeResult{}, nil
+	return withExternalReadApproval(ctx, tool.Name, purpose, nil), agent.ToolRuntimeResult{}, nil
 }
 
 func unansweredExternalRead(ctx context.Context, err error) (agent.ToolRuntimeResult, error) {

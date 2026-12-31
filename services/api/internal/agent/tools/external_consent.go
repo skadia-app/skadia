@@ -41,6 +41,9 @@ type errExternalReadConfirmNeeded struct {
 	Purpose  string
 	Summary  string
 	Preview  map[string]any
+	// Plan is what the user is asked to release, as a comparable value.
+	// It lives in memory for this one question and reaches nobody else.
+	Plan any
 }
 
 func (e *errExternalReadConfirmNeeded) Error() string {
@@ -52,6 +55,7 @@ type interactiveExternalConfirmCtxKey struct{}
 type externalReadApproval struct {
 	ToolName string
 	Purpose  string
+	Plan     any
 }
 
 type externalReadApprovalCtxKey struct{}
@@ -68,22 +72,30 @@ func hasInteractiveExternalConfirm(ctx context.Context) bool {
 	return v
 }
 
-func withExternalReadApproval(ctx context.Context, toolName, purpose string) context.Context {
+func withExternalReadApproval(ctx context.Context, toolName, purpose string, plan any) context.Context {
 	return context.WithValue(ctx, externalReadApprovalCtxKey{}, externalReadApproval{
 		ToolName: toolName,
 		Purpose:  purpose,
+		Plan:     plan,
 	})
 }
 
 func hasExternalReadApproval(ctx context.Context, toolName, purpose string) bool {
+	_, ok := approvedExternalRead(ctx, toolName, purpose)
+	return ok
+}
+
+// approvedExternalRead returns the plan the user released. A tool that asked
+// with a plan compares it with what it is about to send.
+func approvedExternalRead(ctx context.Context, toolName, purpose string) (any, bool) {
 	if ctx == nil {
-		return false
+		return nil, false
 	}
 	approval, ok := ctx.Value(externalReadApprovalCtxKey{}).(externalReadApproval)
-	if !ok {
-		return false
+	if !ok || approval.ToolName != toolName || (purpose != "" && approval.Purpose != purpose) {
+		return nil, false
 	}
-	return approval.ToolName == toolName && (purpose == "" || approval.Purpose == purpose)
+	return approval.Plan, true
 }
 
 // ExternalReadConsentManager is the non-SSE single-process fallback for

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"math"
+	"strconv"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
@@ -22,8 +23,8 @@ const (
 
 // Replaced in tests.
 var (
-	weatherNow             = time.Now
-	fetchWeatherReadingsFn = enrichment.FetchWeatherReadings
+	weatherNow         = time.Now
+	fetchWeatherHourFn = enrichment.FetchWeatherHour
 )
 
 func QueryWeatherAtPointTimeTool() *Tool {
@@ -51,6 +52,11 @@ func executeQueryWeatherAtPointTime(ctx context.Context, deps *Deps, userID stri
 		return nil, err
 	}
 	call := weatherCall{deps: deps, userID: userID, req: req, now: weatherNow().UTC(), quota: liveWeatherQuotaNotConsumed()}
+	if released, ok := approvedExternalRead(ctx, weatherToolName, liveWeatherPurpose); ok {
+		if plan, ok := released.(weatherPlan); ok {
+			call.now = plan.Now
+		}
+	}
 	if req.At.After(call.now) {
 		return nil, agent.ToolInputError("the requested time must not be in the future")
 	}
@@ -117,59 +123,98 @@ func (c *weatherCall) placeTarget() enrichment.WeatherRequest {
 	return enrichment.WeatherRequest{Lat: c.req.Lat, Lng: c.req.Lng, At: at}
 }
 
+// weatherPlan is one lookup as the user releases it. Now is the time of the
+// call, so a place asked about now keeps it while the question is open.
+type weatherPlan struct {
+	UserID, ActivityID string
+	Kind, Mode         string
+	Now                time.Time
+	TargetMicros       int64
+	Lookup             enrichment.WeatherLookup
+}
+
 func (c *weatherCall) lookUp(ctx context.Context, target enrichment.WeatherRequest) (any, error) {
 	cfg := liveWeatherConfigFromEnv()
 	if reason := liveWeatherBlocked(cfg); reason != "" {
 		return c.answer("unavailable", reason, nil), nil
 	}
-	now := time.Now().UTC()
-	if cfg.Policy == "manual_confirm" && !hasExternalReadApproval(ctx, weatherToolName, liveWeatherPurpose) {
-		c.quota = peekLiveWeatherQuota(ctx, c.deps, c.userID, cfg, now)
-		if c.quota["status"] == "rate_limited" {
+	// The service that has the data depends on the age of the target, so the
+	// current clock counts here. What is resolved now is what is sent.
+	lookup := enrichment.ResolveWeatherLookup(target, weatherNow())
+	released, asked := approvedExternalRead(ctx, weatherToolName, liveWeatherPurpose)
+	if asked || cfg.Policy == "manual_confirm" {
+		plan := weatherPlan{
+			UserID: c.userID, ActivityID: c.req.ActivityID, Kind: c.req.Kind, Mode: c.req.Mode,
+			Now: c.now, TargetMicros: target.At.UnixMicro(), Lookup: lookup,
+		}
+		c.quota = peekLiveWeatherQuota(ctx, c.deps, c.userID, cfg, time.Now().UTC())
+		switch {
+		case c.quota["status"] == "rate_limited":
 			return c.answer("rate_limited", "rate_limited", nil), nil
+		case asked && released != any(plan):
+			return c.answer("unavailable", "confirmation_outdated", nil), nil
+		case asked:
+		case hasInteractiveExternalConfirm(ctx):
+			return nil, weatherQuestion(plan, target.At)
+		default:
+			return c.answer("unavailable", "requires_user_confirmation", nil), nil
 		}
-		if hasInteractiveExternalConfirm(ctx) {
-			return nil, &errExternalReadConfirmNeeded{
-				ToolName: weatherToolName,
-				Purpose:  liveWeatherPurpose,
-				Summary:  "Query live weather from an external service?",
-				Preview: map[string]any{
-					"kind":       "external_read",
-					"purpose":    liveWeatherPurpose,
-					"provider":   liveWeatherProvider,
-					"lat":        target.Lat,
-					"lng":        target.Lng,
-					"time":       target.At.UTC().Format(time.RFC3339),
-					"query_kind": c.req.Kind,
-				},
-			}
-		}
-		return c.answer("unavailable", "requires_user_confirmation", nil), nil
 	}
-	c.quota = consumeLiveWeatherQuota(ctx, c.deps, c.userID, cfg, now)
+	c.quota = consumeLiveWeatherQuota(ctx, c.deps, c.userID, cfg, time.Now().UTC())
 	if c.quota["status"] == "rate_limited" {
 		return c.answer("rate_limited", "rate_limited", nil), nil
 	}
-	readings, err := fetchWeatherReadingsFn(ctx, []enrichment.WeatherRequest{target})
-	if err != nil || len(readings) == 0 {
+	reading, hour, err := fetchWeatherHourFn(ctx, lookup, target.At, c.now)
+	if err != nil || reading == nil {
 		return c.answer("unavailable", "live_weather_unreachable", nil), nil
 	}
-	row := externalWeatherRow(readings[0], target)
 	return c.answer("ok", "ok", map[string]any{
-		"source": weatherSourceExternal, "weather": []map[string]any{row}, "count": 1, "total": 1,
+		"source": weatherSourceExternal, "weather": []map[string]any{externalWeatherRow(reading, lookup, hour, target.At)}, "count": 1, "total": 1,
 	}), nil
 }
 
-func externalWeatherRow(r model.WeatherReading, target enrichment.WeatherRequest) map[string]any {
-	return map[string]any{
+// weatherQuestion shows exactly what would be sent.
+func weatherQuestion(plan weatherPlan, at time.Time) error {
+	summary := "Look up past weather with an external service?"
+	if plan.Kind == weatherKindCurrent {
+		summary = "Look up the current weather with an external service?"
+	}
+	preview := sentPlace(plan.Lookup)
+	maps.Copy(preview, map[string]any{
+		"kind":       "external_read",
+		"purpose":    liveWeatherPurpose,
+		"provider":   liveWeatherProvider,
+		"model":      plan.Lookup.Model,
+		"time":       at.UTC().Format(time.RFC3339),
+		"query_kind": plan.Kind,
+	})
+	return &errExternalReadConfirmNeeded{
+		ToolName: weatherToolName, Purpose: liveWeatherPurpose, Summary: summary, Preview: preview, Plan: plan,
+	}
+}
+
+// sentPlace returns the place of a lookup as rounded for the service. The
+// altitude is part of it only when it is sent.
+func sentPlace(lookup enrichment.WeatherLookup) map[string]any {
+	out := map[string]any{}
+	for key, sent := range map[string]string{"lat": lookup.Lat, "lng": lookup.Lng, "elevation_m": lookup.Elevation} {
+		if value, err := strconv.ParseFloat(sent, 64); err == nil {
+			out[key] = value
+		}
+	}
+	return out
+}
+
+// externalWeatherRow names the full hour the model value is for. It is no
+// measurement, so it has no record_time.
+func externalWeatherRow(r *model.WeatherReading, lookup enrichment.WeatherLookup, hour, target time.Time) map[string]any {
+	row := sentPlace(lookup)
+	maps.Copy(row, map[string]any{
 		"source":              weatherSourceExternal,
 		"provider":            liveWeatherProvider,
-		"model":               r.Model,
-		"record_time":         r.RecordedAt.UTC(),
-		"seconds_from_target": r.RecordedAt.Sub(target.At).Abs().Seconds(),
-		"lat":                 target.Lat,
-		"lng":                 target.Lng,
-		"elevation_m":         r.ElevationM,
+		"model":               lookup.Model,
+		"model_hour":          hour.UTC(),
+		"seconds_from_target": hour.Sub(target).Abs().Seconds(),
 		"temp_c":              r.TempC,
 		"apparent_temp_c":     r.ApparentTempC,
 		"precipitation_mm":    r.PrecipitationMM,
@@ -180,7 +225,8 @@ func externalWeatherRow(r model.WeatherReading, target enrichment.WeatherRequest
 		"freezing_level_m":    r.FreezingLevelM,
 		"condition":           r.Condition,
 		"tags":                r.Tags,
-	}
+	})
+	return row
 }
 
 // answer builds the result. It names the times the values belong to: the
@@ -204,7 +250,7 @@ func (c *weatherCall) answer(status, detail string, extra map[string]any) map[st
 	case "rate_limited":
 		out["blocking_reason"] = "rate_limited"
 	case "unavailable":
-		if detail == "requires_user_confirmation" {
+		if detail == "requires_user_confirmation" || detail == "confirmation_outdated" {
 			out["blocking_reason"] = detail
 		}
 	}
@@ -293,6 +339,10 @@ var weatherHints = map[string]weatherHint{
 	"requires_user_confirmation": {
 		[]string{"user_confirmation"}, []string{"user_confirmation"}, "request_user_confirmation_for_live_weather",
 		"The live weather lookup needs a manual confirmation.",
+	},
+	"confirmation_outdated": {
+		[]string{"user_confirmation"}, []string{"user_confirmation"}, "repeat_the_call_for_a_new_confirmation",
+		"The lookup changed while the confirmation was open, so nothing was sent. It needs a new confirmation.",
 	},
 	"rate_limited": {
 		[]string{}, []string{"wait_for_weather_rate_limit"}, "report_weather_rate_limit",

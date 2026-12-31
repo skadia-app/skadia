@@ -26,6 +26,7 @@ func TestReadOutcomeAdapters(t *testing.T) {
 		{"search_photos_by_content", map[string]any{"reason": "not_indexed"}, agent.OutcomeBlocked},
 		{"query_weather_at_point_time", map[string]any{"status": "not_found", "detail_status": "no_stored_weather"}, agent.OutcomeSucceeded},
 		{"query_weather_at_point_time", map[string]any{"status": "unavailable", "detail_status": "live_weather_unreachable"}, agent.OutcomeFailed},
+		{"query_weather_at_point_time", map[string]any{"status": "unavailable", "detail_status": "confirmation_outdated"}, agent.OutcomeBlocked},
 		{"geocode_place", map[string]any{"status": "not_found"}, agent.OutcomeSucceeded},
 		{"suggest_route_goal", map[string]any{"status": "unexpected"}, agent.OutcomeUnknown},
 		{"plan_route_between", map[string]any{"fallback": true}, agent.OutcomeBlocked},

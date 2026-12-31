@@ -8,6 +8,14 @@ import (
 	"unicode/utf8"
 )
 
+func sampleExternalWeather() map[string]any {
+	out := sampleWeather(1, true)
+	row := out["weather"].([]any)[0].(map[string]any)
+	delete(row, "record_time")
+	row["source"], row["model_hour"] = "external_estimate", "2031-02-01T14:00:00Z"
+	return out
+}
+
 func sampleWeather(rows int, targeted bool) map[string]any {
 	weather := make([]any, rows)
 	for i := range weather {
@@ -66,6 +74,10 @@ func TestWeatherProjectionBudgets(t *testing.T) {
 				}
 			}
 		}
+	}
+	external := newProjection(weatherTool, marshalReplay(sampleExternalWeather()), ResultStatus{Outcome: OutcomeSucceeded}).fitBudget(weatherTool, 400)
+	if visible := external.Data.(map[string]any)["weather"].([]any); len(visible) != 1 || visible[0].(map[string]any)["model_hour"] == nil {
+		t.Errorf("a model value lost its hour: %v", external.Data)
 	}
 	missing := map[string]any{"status": "not_found", "detail_status": "no_stored_weather", "weather": []any{}, "count": 0, "next_action": "report", "user_message": strings.Repeat("x", 300)}
 	p := newProjection(weatherTool, marshalReplay(missing), ResultStatus{Outcome: OutcomeSucceeded}).fitBudget(weatherTool, 250)

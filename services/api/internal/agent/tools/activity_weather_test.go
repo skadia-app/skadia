@@ -20,8 +20,8 @@ import (
 
 // No test of this package reaches the weather service, also not by accident.
 func init() {
-	fetchWeatherReadingsFn = func(context.Context, []enrichment.WeatherRequest) ([]model.WeatherReading, error) {
-		return nil, errors.New("tests must not look up weather")
+	fetchWeatherHourFn = func(context.Context, enrichment.WeatherLookup, time.Time, time.Time) (*model.WeatherReading, time.Time, error) {
+		return nil, time.Time{}, errors.New("tests must not look up weather")
 	}
 }
 
@@ -113,16 +113,27 @@ func equalTemps(a, b []float64) bool {
 	return true
 }
 
-func countWeatherFetches(t *testing.T) *[]enrichment.WeatherRequest {
+// weatherSend is one lookup that would have left the installation.
+type weatherSend struct {
+	Lookup       enrichment.WeatherLookup
+	At, NotAfter time.Time
+}
+
+func countWeatherFetches(t *testing.T) *[]weatherSend {
 	t.Helper()
-	original := fetchWeatherReadingsFn
-	t.Cleanup(func() { fetchWeatherReadingsFn = original })
-	sent := &[]enrichment.WeatherRequest{}
-	fetchWeatherReadingsFn = func(_ context.Context, reqs []enrichment.WeatherRequest) ([]model.WeatherReading, error) {
-		*sent = append(*sent, reqs...)
-		return []model.WeatherReading{{RecordedAt: reqs[0].At, TempC: new(21.5)}}, nil
-	}
+	sent := &[]weatherSend{}
+	replaceWeatherFetch(t, func(_ context.Context, lookup enrichment.WeatherLookup, at, notAfter time.Time) (*model.WeatherReading, time.Time, error) {
+		*sent = append(*sent, weatherSend{lookup, at, notAfter})
+		return &model.WeatherReading{TempC: new(21.5)}, at.Truncate(time.Hour), nil
+	})
 	return sent
+}
+
+func replaceWeatherFetch(t *testing.T, fetch func(context.Context, enrichment.WeatherLookup, time.Time, time.Time) (*model.WeatherReading, time.Time, error)) {
+	t.Helper()
+	original := fetchWeatherHourFn
+	t.Cleanup(func() { fetchWeatherHourFn = original })
+	fetchWeatherHourFn = fetch
 }
 
 func allowLiveWeather(t *testing.T) {
@@ -310,7 +321,7 @@ func TestWeatherModesAndTrackPoint(t *testing.T) {
 			// The place of the earlier of two equally close points, at the
 			// requested time.
 			got := (*sent)[0]
-			if got.Lat != 47.1 || got.Lng != 11.2 || got.ElevationM != 650 || !got.At.Equal(weatherTestStart.Add(20*time.Second)) {
+			if got.Lookup.Lat != "47.1000" || got.Lookup.Lng != "11.2000" || got.Lookup.Elevation != "650" || got.Lookup.Date != "2026-05-12" || !got.At.Equal(weatherTestStart.Add(20*time.Second)) {
 				t.Errorf("lookup = %+v", got)
 			}
 		})
@@ -320,7 +331,7 @@ func TestWeatherModesAndTrackPoint(t *testing.T) {
 	sent := countWeatherFetches(t)
 	id := f.activity(t, [][4]any{{1790, 47.1, 11.2, 1}, {2400, 47.2, 11.3, 1}})
 	f.exec(t, `UPDATE activities SET started_at = started_at + interval '30 minutes' WHERE id = $1`, id)
-	if _, _, err := f.read(t, f.user, `{"activity_id":"`+id+`","offset_s":0,"mode":"fetch_only"}`); err != nil || len(*sent) != 1 || (*sent)[0].Lat != 47.2 {
+	if _, _, err := f.read(t, f.user, `{"activity_id":"`+id+`","offset_s":0,"mode":"fetch_only"}`); err != nil || len(*sent) != 1 || (*sent)[0].Lookup.Lat != "47.2000" {
 		t.Errorf("point of the cut activity: %+v, %v", *sent, err)
 	}
 	f.exec(t, `UPDATE activities SET has_gps = false WHERE id = $1`, id)

@@ -26,7 +26,7 @@ func (p *toolProjection) describeWeather(data map[string]any) {
 }
 
 func placedWeatherRow(row map[string]any, targeted bool) bool {
-	return row["source"] != nil && row["record_time"] != nil && (!targeted || row["seconds_from_target"] != nil)
+	return row["source"] != nil && (row["record_time"] != nil || row["model_hour"] != nil) && (!targeted || row["seconds_from_target"] != nil)
 }
 
 // describePastWeather prepares a result for a later turn. What was "now" then
@@ -131,7 +131,7 @@ func compactWeatherRow(item any, measurements int) any {
 	if !ok {
 		return item
 	}
-	out := pickFields(row, "source", "reading_type", "record_time", "seconds_from_target")
+	out := pickFields(row, "source", "reading_type", "record_time", "model_hour", "seconds_from_target")
 	for _, key := range weatherMeasurements {
 		if measurements > 0 && row[key] != nil {
 			out[key] = row[key]

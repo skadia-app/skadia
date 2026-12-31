@@ -30,6 +30,12 @@ function formatConfirmSummary(
   if (isRecord(preview) && textValue(preview.kind) === 'external_read') {
     const purpose = textValue(preview.purpose)
     if (purpose === 'live_weather') {
+      switch (weatherLookup(preview.query_kind)) {
+        case 'current':
+          return t('chatPage.confirm.preview.externalRead.summaries.current_weather')
+        case 'past':
+          return t('chatPage.confirm.preview.externalRead.summaries.past_weather')
+      }
       return t('chatPage.confirm.preview.externalRead.summaries.live_weather')
     }
     if (purpose === 'external_geocoding') {
@@ -67,10 +73,18 @@ function formatHealthSummary(text: string, input: Record<string, unknown>, t: TF
   return details.join(' · ')
 }
 
-function formatLocalizedTimestamp(raw: string, locale: string): string {
+// The day that is sent is the UTC day, so the card shows the time in UTC.
+function formatUTCTimestamp(raw: string, locale: string): string {
   const parsed = new Date(raw)
   if (Number.isNaN(parsed.getTime())) return raw
-  return fmtDateTimeSeconds(parsed, undefined, locale)
+  return `${fmtDateTimeSeconds(parsed, 'UTC', locale)} UTC`
+}
+
+// Older questions do not say which weather they are about.
+function weatherLookup(kind: unknown): 'current' | 'past' | undefined {
+  if (kind === 'current_place') return 'current'
+  if (kind === 'dated_place' || kind === 'activity_point_time') return 'past'
+  return undefined
 }
 
 // Recognised by the count of linked recordings, which only a prepared location
@@ -103,6 +117,42 @@ function formatTagLocationPreview(args: unknown, t: TFunction): string | undefin
   return lines.join('\n')
 }
 
+function formatExternalReadPreview(preview: Record<string, unknown>, t: TFunction, locale: string): string {
+  const lines: string[] = []
+  const purpose = textValue(preview.purpose)
+  if (purpose) {
+    const purposeLabel = formatExternalReadPurpose(purpose, preview.query_kind, t)
+    lines.push(`${t('chatPage.confirm.preview.externalRead.purpose')}: ${purposeLabel}`)
+  }
+  const provider = textValue(preview.provider)
+  if (provider) {
+    const model = textValue(preview.model)
+    lines.push(`${t('chatPage.confirm.preview.externalRead.provider')}: ${provider}${model ? ` (${model})` : ''}`)
+  }
+  const query = textValue(preview.query)
+  if (query) {
+    lines.push(`${t('chatPage.confirm.preview.externalRead.query')}: ${query}`)
+  }
+  if (typeof preview.lat === 'number' && typeof preview.lng === 'number') {
+    lines.push(
+      `${t('chatPage.confirm.preview.externalRead.coordinates')}: ${preview.lat.toFixed(4)}, ${preview.lng.toFixed(4)}`,
+    )
+  } else if (isRecord(preview.near) && typeof preview.near.lat === 'number' && typeof preview.near.lng === 'number') {
+    lines.push(
+      `${t('chatPage.confirm.preview.externalRead.coordinates')}: ${preview.near.lat.toFixed(4)}, ${preview.near.lng.toFixed(4)}`,
+    )
+  }
+  if (typeof preview.elevation_m === 'number') {
+    // Always in meters, as it is sent.
+    lines.push(`${t('chatPage.confirm.preview.externalRead.elevation')}: ${fmtNumber(preview.elevation_m)} m`)
+  }
+  const timeStr = textValue(preview.time)
+  if (timeStr) {
+    lines.push(`${t('chatPage.confirm.preview.externalRead.time')}: ${formatUTCTimestamp(timeStr, locale)}`)
+  }
+  return lines.join('\n')
+}
+
 function formatPreview(
   preview: unknown,
   t: TFunction,
@@ -118,37 +168,8 @@ function formatPreview(
     const lines: string[] = []
     const kind = textValue(preview.kind)
     if (kind === 'external_read') {
-      const purpose = textValue(preview.purpose)
-      if (purpose) {
-        const purposeLabel = formatExternalReadPurpose(purpose, t)
-        lines.push(`${t('chatPage.confirm.preview.externalRead.purpose')}: ${purposeLabel}`)
-      }
-      const provider = textValue(preview.provider)
-      if (provider) {
-        lines.push(`${t('chatPage.confirm.preview.externalRead.provider')}: ${provider}`)
-      }
-      const query = textValue(preview.query)
-      if (query) {
-        lines.push(`${t('chatPage.confirm.preview.externalRead.query')}: ${query}`)
-      }
-      if (typeof preview.lat === 'number' && typeof preview.lng === 'number') {
-        lines.push(
-          `${t('chatPage.confirm.preview.externalRead.coordinates')}: ${preview.lat.toFixed(4)}, ${preview.lng.toFixed(4)}`,
-        )
-      } else if (
-        isRecord(preview.near) &&
-        typeof preview.near.lat === 'number' &&
-        typeof preview.near.lng === 'number'
-      ) {
-        lines.push(
-          `${t('chatPage.confirm.preview.externalRead.coordinates')}: ${preview.near.lat.toFixed(4)}, ${preview.near.lng.toFixed(4)}`,
-        )
-      }
-      const timeStr = textValue(preview.time)
-      if (timeStr) {
-        lines.push(`${t('chatPage.confirm.preview.externalRead.time')}: ${formatLocalizedTimestamp(timeStr, locale)}`)
-      }
-      if (lines.length > 0) return lines.join('\n')
+      const text = formatExternalReadPreview(preview, t, locale)
+      if (text) return text
     }
     const count = preview.activity_count ?? preview.count ?? preview.affected_count
     if (kind) lines.push(`${t('chatPage.confirm.preview.type')}: ${kind}`)
@@ -203,8 +224,16 @@ function formatMode(mode: string, t: TFunction): string {
   return mode
 }
 
-function formatExternalReadPurpose(purpose: string, t: TFunction): string {
-  if (purpose === 'live_weather') return t('chatPage.confirm.preview.externalRead.purposes.live_weather')
+function formatExternalReadPurpose(purpose: string, kind: unknown, t: TFunction): string {
+  if (purpose === 'live_weather') {
+    switch (weatherLookup(kind)) {
+      case 'current':
+        return t('chatPage.confirm.preview.externalRead.purposes.current_weather')
+      case 'past':
+        return t('chatPage.confirm.preview.externalRead.purposes.past_weather')
+    }
+    return t('chatPage.confirm.preview.externalRead.purposes.live_weather')
+  }
   if (purpose === 'external_geocoding') return t('chatPage.confirm.preview.externalRead.purposes.external_geocoding')
   return purpose
 }
