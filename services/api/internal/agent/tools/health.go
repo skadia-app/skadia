@@ -54,8 +54,8 @@ func HealthTools() []*Tool {
 		},
 		{
 			Name:        "get_analytics",
-			Description: "Retrieve cached analytics results such as anomaly detection, clustering, readiness, correlations, DFA alpha1, and route similarity.",
-			InputSchema: json.RawMessage(`{"type":"object","required":["analysis"],"properties":{"analysis":{"type":"string","enum":["anomaly","clustering","readiness","correlations","dfa_alpha1","route_similarity"]}},"additionalProperties":false}`),
+			Description: "Read a stored analysis: activity clusters, metric correlations or readiness.",
+			InputSchema: json.RawMessage(`{"type":"object","required":["analysis"],"properties":{"analysis":{"type":"string","enum":["clustering","correlations","readiness"]}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: true,
 			ExecuteRead: executeGetAnalytics,

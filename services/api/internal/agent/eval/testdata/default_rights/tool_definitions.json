@@ -1736,7 +1736,7 @@
   },
   "get_analytics": {
     "name": "get_analytics",
-    "description": "Retrieve cached analytics results such as anomaly detection, clustering, readiness, correlations, DFA alpha1, and route similarity.",
+    "description": "Read a stored analysis: activity clusters, metric correlations or readiness.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -1746,12 +1746,9 @@
         "analysis": {
           "type": "string",
           "enum": [
-            "anomaly",
             "clustering",
-            "readiness",
             "correlations",
-            "dfa_alpha1",
-            "route_similarity"
+            "readiness"
           ]
         }
       },

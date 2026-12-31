@@ -190,7 +190,7 @@
     },
     "get_analytics": {
       "area": "health_training",
-      "summary": "Retrieve cached analytics results such as anomaly detection, clustering, readiness…"
+      "summary": "Read a stored analysis: activity clusters, metric correlations or readiness."
     },
     "get_background_job_status": {
       "area": "activities",
