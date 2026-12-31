@@ -51,14 +51,43 @@ func lockImportJob(ctx context.Context, tx pgx.Tx, job, region string, mode jobL
 		}
 	}
 	var ok bool
-	err := tx.QueryRow(ctx, `SELECT true FROM background_jobs WHERE id=$1::uuid
+	err := withRowRules(ctx, tx, func() error {
+		return tx.QueryRow(ctx, `SELECT true FROM background_jobs WHERE id=$1::uuid
 		AND worker_id=nullif(current_setting('skadia.worker_id',true),'')
 		AND status='running' AND cancel_requested_at IS NULL`+clause, job).Scan(&ok)
+	})
 	if err == nil {
 		err = tx.QueryRow(ctx, `SELECT true FROM geo_areas WHERE working_job_id=$1::uuid AND id=$2`+clause, job, region).Scan(&ok)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errJobLost
+	}
+	return err
+}
+
+// withRowRules runs one query with the row rules of its tables. The
+// publication turns them off for its transaction, and the server then
+// refuses a role with a purpose any table that has rules for it, such as
+// the jobs. The setting is as before afterwards, also when the query finds
+// nothing. A failed statement ends the part or the transaction, which takes
+// the setting back.
+func withRowRules(ctx context.Context, tx pgx.Tx, query func() error) error {
+	if !dbaccount.Bound(tx) {
+		return query()
+	}
+	var before string
+	if err := tx.QueryRow(ctx, "SELECT current_setting('row_security')").Scan(&before); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "SET LOCAL row_security=on"); err != nil {
+		return err
+	}
+	err := query()
+	if tx.Conn().PgConn().TxStatus() != 'T' {
+		return err
+	}
+	if _, back := tx.Exec(ctx, "SET LOCAL row_security="+before); back != nil {
+		return errors.Join(back, err)
 	}
 	return err
 }
@@ -187,7 +216,7 @@ func (b *importBuild) lockSwap(ctx context.Context, tx pgx.Tx, job string, deadl
 		return err
 	}
 	if err := checkImportJob(ctx, tx, job, b.region, publishJob); err != nil {
-		return fmt.Errorf("job or area: %w", err)
+		return fmt.Errorf("job or area: %w", jobCheckError(err))
 	}
 	var found bool
 	if err := dbaccount.InSystem(ctx, tx, dbaccount.Maps, func(ctx context.Context) error {

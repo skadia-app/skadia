@@ -545,6 +545,38 @@ func TestCountryIndexReusesCleanSession(t *testing.T) {
 	}
 }
 
+// A refresh leaves fresh planner statistics of its three tables, also when
+// the session has only the rights of the map work, which owns none of them.
+func TestRefreshCountryBoundaryIndex_RefreshesStatistics(t *testing.T) {
+	for _, mode := range []dbaccount.Mode{dbaccount.Off, dbaccount.Strict} {
+		t.Run([]string{"off", "report", "strict"}[mode], func(t *testing.T) {
+			_, owner := countryIndexTestPool(t)
+			pool, _ := strict.OpenProbe(t, mode, nil)
+			ctx := dbaccount.System(t.Context(), dbaccount.Maps)
+			var before time.Time
+			if err := owner.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&before); err != nil {
+				t.Fatal(err)
+			}
+			if stats := refreshCountryIndex(t, ctx, pool); stats.Added == 0 {
+				t.Fatal("the refresh added no row")
+			}
+			for _, table := range []string{"sources", "edges", "cells"} {
+				// Automatic runs have a time of their own.
+				var analyzed *time.Time
+				var planned, rows int
+				if err := owner.QueryRow(ctx, `SELECT pg_stat_get_last_analyze_time(oid), reltuples::int,
+					(SELECT count(*) FROM public.osm_country_boundary_`+table+`) FROM pg_class
+					WHERE oid='public.osm_country_boundary_`+table+`'::regclass`).Scan(&analyzed, &planned, &rows); err != nil {
+					t.Fatal(err)
+				}
+				if analyzed == nil || analyzed.Before(before) || rows == 0 || planned != rows {
+					t.Errorf("%s: analyzed %v, refresh from %v; planned with %d of %d rows", table, analyzed, before, planned, rows)
+				}
+			}
+		})
+	}
+}
+
 func TestRefreshCountryBoundaryIndex_InterruptedRefreshKeepsFinishedRows(t *testing.T) {
 	ctx, pool := countryIndexTestPool(t)
 	cctx, cancel := context.WithCancel(ctx)

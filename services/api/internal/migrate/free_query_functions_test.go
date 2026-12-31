@@ -31,6 +31,23 @@ func functionRights(t *testing.T, pool *pgxpool.Pool, operator string) map[strin
 			AND has_function_privilege(r.rolname, p.oid, 'EXECUTE')`)
 }
 
+// keepFunctions leaves out the functions that later migrations have added.
+func keepFunctions(rights, functions map[string]string) map[string]string {
+	rights = maps.Clone(rights)
+	maps.DeleteFunc(rights, func(key, _ string) bool {
+		_, function, _ := strings.Cut(key, " ")
+		_, known := functions[function]
+		return !known
+	})
+	return rights
+}
+
+func installedFunctions(t *testing.T, pool *pgxpool.Pool) map[string]string {
+	t.Helper()
+	return textRows(t, pool, `SELECT concat_ws(' ', n.nspname, p.oid::regprocedure), ''
+		FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace`)
+}
+
 // otherRoles leaves out the role of the free queries.
 func otherRoles(t *testing.T, pool *pgxpool.Pool, rights map[string]string) map[string]string {
 	t.Helper()
@@ -98,7 +115,7 @@ func TestFreeQueryFunctions_UpgradeAndRollback(t *testing.T) {
 	operator := database + "_operator"
 	execRuleSQL(t, pool, `CREATE ROLE `+operator+`; COMMENT ON ROLE `+operator+` IS 'Skadia database role for `+database+`';
 		GRANT CONNECT ON DATABASE `+database+` TO `+operator)
-	before := functionRights(t, pool, operator)
+	before, functions := functionRights(t, pool, operator), installedFunctions(t, pool)
 	grants := startupGrants(t, pool)
 	if err := checkFreeQueries(t, pool); !errors.Is(err, queryrights.ErrOpen) {
 		t.Fatalf("check before the upgrade = %v, want ErrOpen", err)
@@ -116,7 +133,7 @@ func TestFreeQueryFunctions_UpgradeAndRollback(t *testing.T) {
 	if err := checkFreeQueries(t, pool); err != nil {
 		t.Fatal(err)
 	}
-	after := functionRights(t, pool, operator)
+	after := keepFunctions(functionRights(t, pool, operator), functions)
 	requireSame(t, "functions of the other roles", otherRoles(t, pool, after), otherRoles(t, pool, before))
 	if len(after) == len(otherRoles(t, pool, after)) {
 		t.Error("free queries have no functions")
@@ -239,7 +256,7 @@ func TestFreeQueryFunctions_LoginWithoutExtensions(t *testing.T) {
 			END LOOP;
 		END $$`)
 	defer execRuleSQL(t, pool, `REASSIGN OWNED BY `+owner+` TO CURRENT_USER; DROP OWNED BY `+owner+`; DROP ROLE `+owner)
-	before := functionRights(t, pool, owner)
+	before, functions := functionRights(t, pool, owner), installedFunctions(t, pool)
 
 	config := pool.Config().Copy()
 	config.ConnConfig.RuntimeParams["role"] = owner
@@ -256,7 +273,7 @@ func TestFreeQueryFunctions_LoginWithoutExtensions(t *testing.T) {
 			t.Fatalf("check = %v, want ErrOpen", err)
 		}
 	}
-	requireSame(t, "functions of the other roles", otherRoles(t, pool, functionRights(t, pool, owner)), otherRoles(t, pool, before))
+	requireSame(t, "functions of the other roles", otherRoles(t, pool, keepFunctions(functionRights(t, pool, owner), functions)), otherRoles(t, pool, before))
 }
 
 // The tile service keeps the functions its tiles need.

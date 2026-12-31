@@ -24,7 +24,6 @@ cmd/api/osm_cli.go runEnsureOSMIndexesCLI:background # Command-line mode; there 
 cmd/api/routing_startup.go startGeodataAdoption:start x2 # Start steps of a task worker; both name the maps purpose at the call.
 cmd/api/routing_startup.go startSegmentFormat:start # Start step of a task worker; it names the maps purpose at the call.
 cmd/api/routing_startup.go wireRouting:start # Loop that reloads the map data for the life of the process; it reads its version as map work.
-cmd/api/server.go cancelWorkerQueries:background # Last step of shutdown: it cancels the statements of this process by their sessions, not the data of an account.
 cmd/api/server.go startInternalMetricsServer:go # HTTP listener of the metrics; no database work.
 cmd/api/server.go startProfiler:go # HTTP listener of the profiler; no database work.
 cmd/api/server.go stopInternalMetricsServer:background # Bounded stop of the metrics listener after the server context ended.

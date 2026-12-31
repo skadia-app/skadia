@@ -250,22 +250,29 @@ func TestMapMergeScopesStagingAccess(t *testing.T) {
 	}
 }
 
+// boundMaps opens the map pool of a server that binds its sessions.
+func (f *firstFixture) boundMaps(t *testing.T, conns int32) (*pgxpool.Pool, *dbaccount.Switch) {
+	t.Helper()
+	sw := dbaccount.NewSwitch(dbaccount.Strict)
+	cfg := f.Pool.Config()
+	cfg.MaxConns = conns
+	if err := sw.InstallMaps(cfg); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := pgxpool.NewWithConfig(dbaccount.MapStructure(t.Context()), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool, sw
+}
+
 func checkMapMergeAccess(t *testing.T, existing, fail bool) {
 	t.Helper()
 	f := newFirstFixture(t)
 	f.stage(t)
-	sw := dbaccount.NewSwitch(dbaccount.Strict)
-	cfg := f.Pool.Config()
-	cfg.MaxConns = 1
-	if err := sw.InstallMaps(cfg); err != nil {
-		t.Fatal(err)
-	}
+	pool, sw := f.boundMaps(t, 1)
 	ctx := dbaccount.MapStructure(t.Context())
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
 	if existing {
 		f.exec(t, `DO $$ BEGIN
  EXECUTE format('GRANT USAGE ON SCHEMA staging_sample TO %I',public.skadia_db_role('sk_task_maps'));

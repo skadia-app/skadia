@@ -11,13 +11,13 @@ func TestBuildReadonlyDSNRewritesCredentialsAndStripsQueryCreds(t *testing.T) {
 		role     = "skadia_test_ro_aaaaaaaaaaaa"
 		password = "testpassword"
 	)
-	got, err := buildReadonlyDSN(
+	got, err := dsnWithLogin(
 		"postgres://skadia:dev@localhost:5432/skadia_test_aaaaaaaaaaaa?sslmode=disable&user=old&password=old",
 		role,
 		password,
 	)
 	if err != nil {
-		t.Fatalf("buildReadonlyDSN: %v", err)
+		t.Fatalf("dsnWithLogin: %v", err)
 	}
 	if !strings.HasPrefix(got, "postgres://"+role+":"+password+"@localhost:5432/skadia_test_aaaaaaaaaaaa?") {
 		t.Fatalf("unexpected rewritten DSN: %q", got)
@@ -31,7 +31,7 @@ func TestBuildReadonlyDSNRewritesCredentialsAndStripsQueryCreds(t *testing.T) {
 }
 
 func TestBuildReadonlyDSNRejectsNonURIDSN(t *testing.T) {
-	_, err := buildReadonlyDSN(
+	_, err := dsnWithLogin(
 		"host=localhost port=5432 user=skadia dbname=skadia_test_aaaaaaaaaaaa",
 		"skadia_test_ro_aaaaaaaaaaaa",
 		"testpassword",

@@ -45,7 +45,7 @@ func (p *Pipeline) firstImport(ctx context.Context, conn *pgxpool.Conn, b *impor
 			return err
 		}
 		if err := checkImportJob(ctx, tx, job, b.region, readJob); err != nil {
-			return err
+			return jobCheckError(err)
 		}
 		return b.build(ctx, p.Pool, progress)
 	})
@@ -105,7 +105,7 @@ func (b *importBuild) prepareImport(ctx context.Context, conn *pgxpool.Conn, job
 	probe, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := checkImportJob(probe, tx, job, b.region, readJob); err != nil {
-		return finishImport(probe, tx, err)
+		return finishImport(probe, tx, jobCheckError(err))
 	}
 	checkBy := time.Now().Add(2 * time.Second)
 	err = b.prepare(probe, tx)

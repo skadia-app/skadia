@@ -322,8 +322,7 @@ func refreshCountryBoundaryIndexRows(ctx context.Context, pool *pgxpool.Pool, wa
 	}
 
 	if stats.changed() {
-		if _, err := conn.Exec(ctx, `ANALYZE public.osm_country_boundary_sources, public.osm_country_boundary_edges,
-			public.osm_country_boundary_cells`); err != nil {
+		if _, err := conn.Exec(ctx, "SELECT public.skadia_analyze_country_boundaries()"); err != nil {
 			slog.Warn("country boundary index: analyze failed", "error", err)
 		}
 		slog.Info("country boundary index refreshed",
