@@ -474,6 +474,62 @@ func TestLoadToolsKeepsToolsOfTheSameCall(t *testing.T) {
 	}
 }
 
+// TestLoadAnswerAgreesWithFittedOffer checks that a tool which gives way to the
+// conversation is not reported as loaded. Only the newest answers may change.
+func TestLoadAnswerAgreesWithFittedOffer(t *testing.T) {
+	catalog := testCatalog(1200)
+	profile := testProfile(8)
+	profile.ToolExposure = ExposureIndex
+	const window = 12000
+	for _, used := range []int{0, 14000, 16000, 18000, 20000, 22000} {
+		state, err := selectExposure(catalog, nil, profile, window, "rules", TurnContext{}, FirstStepTool)
+		if err != nil || state.mode != ExposureIndex {
+			t.Fatalf("mode %v err %v, want index", state, err)
+		}
+		load := func(id string, names ...string) conversationMessage {
+			args, _ := json.Marshal(map[string]any{"names": names})
+			content, _, _ := state.handleMetaCall(pendingToolCall{ID: id, Name: MetaToolLoadTools, Args: string(args)})
+			return conversationMessage{Role: "tool", ToolCallID: id, Content: content, IsMeta: true}
+		}
+		call := conversationMessage{Role: "assistant", ToolCalls: []pendingToolCall{{ID: "a", Name: MetaToolLoadTools}, {ID: "b", Name: MetaToolLoadTools}}}
+		earlier := conversationMessage{Role: "tool", ToolCallID: "a", Content: `{"loaded":["gear_read_7"]}`, IsMeta: true}
+		messages := []conversationMessage{
+			state.systemMessage(), {Role: "user", Content: strings.Repeat("q", used)}, call, earlier,
+			call, load("a", "gear_read_0", "gear_read_1"), load("a", "gear_read_2", "nope"),
+		}
+		fit, ok := fitRequest(messages, profile, window, state.activeDefs, state)
+		if !ok {
+			t.Fatalf("%d: request does not fit", used)
+		}
+		offered := toolDefinitionNames(fit.Tools)
+		if fit.Messages[3].Content != earlier.Content {
+			t.Errorf("%d: earlier answer changed: %s", used, fit.Messages[3].Content)
+		}
+		refused := 0
+		for i, names := range [][]string{{"gear_read_0", "gear_read_1"}, {"gear_read_2"}} {
+			var result loadToolsResult
+			if err := json.Unmarshal([]byte(fit.Messages[5+i].Content), &result); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range names {
+				available := slices.Contains(offered, name)
+				if slices.Contains(result.Loaded, name) != available || slices.Contains(result.NotLoadedForBudget, name) == available {
+					t.Errorf("%d: %s offered %t, answer %+v", used, name, available, result)
+				}
+				if !available {
+					refused++
+				}
+			}
+			if i == 1 && (len(result.Unavailable) != 1 || result.Unavailable[0].Name != "nope") {
+				t.Errorf("%d: unknown tool lost: %+v", used, result)
+			}
+		}
+		if used == 0 && refused != 0 || used == 22000 && refused == 0 {
+			t.Errorf("%d: %d tools gave way", used, refused)
+		}
+	}
+}
+
 // TestLoadToolsGroupMayExceedMaxTools checks that a tool whose Requires make
 // the group larger than max_tools still loads when the token budget allows.
 func TestLoadToolsGroupMayExceedMaxTools(t *testing.T) {

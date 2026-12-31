@@ -1039,6 +1039,41 @@ func (s *exposureState) loadTools(rawArgs string) loadToolsResult {
 	return result
 }
 
+// correctLoadAnswers makes the new load_tools results agree with the offer.
+// loadTools cannot know how much room the conversation leaves, so fitting the
+// request may evict a tool it has just reported as loaded. The model must learn
+// that instead of relying on a tool it does not have.
+func (s *exposureState) correctLoadAnswers(messages []conversationMessage) ([]conversationMessage, bool) {
+	corrected := false
+	// Only the results of the last step are new. Earlier answers were true.
+	for i, msg := range slices.Backward(messages) {
+		if msg.Role == "assistant" {
+			break
+		}
+		var result loadToolsResult
+		if !msg.IsMeta || json.Unmarshal([]byte(msg.Content), &result) != nil {
+			continue
+		}
+		loaded := []string{}
+		for _, name := range result.Loaded {
+			if slices.Contains(s.loaded, name) {
+				loaded = append(loaded, name)
+			} else if !slices.Contains(result.NotLoadedForBudget, name) {
+				result.NotLoadedForBudget = append(result.NotLoadedForBudget, name)
+			}
+		}
+		if len(loaded) == len(result.Loaded) {
+			continue
+		}
+		if !corrected {
+			messages, corrected = slices.Clone(messages), true
+		}
+		result.Loaded = loaded
+		messages[i].Content = marshalResult(result)
+	}
+	return messages, corrected
+}
+
 // loadForEntity loads the read tools for the entity type of a resolve_entity
 // call (rawArgs are its arguments, result its result text) when the call
 // found something. They only take the place of the core fill; tools that do
