@@ -206,7 +206,10 @@ export default function TargetCollectionDetailPage() {
       />
 
       {canManageMembers && (
-        <CollectionMemberPicker onAdd={member => addMemberMutation.mutate(member)} busy={addMemberMutation.isPending} />
+        <CollectionMemberPicker
+          onAdd={member => addMemberMutation.mutateAsync(member)}
+          busy={addMemberMutation.isPending}
+        />
       )}
 
       <section className="space-y-3">

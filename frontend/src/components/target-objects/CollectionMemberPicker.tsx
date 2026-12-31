@@ -14,12 +14,13 @@ import {
 import { memberKindLabel } from './targetLabels'
 
 interface CollectionMemberPickerProps {
+  /** Rejects when the member was not added; reporting that is the caller's job. */
   onAdd: (member: {
     member_kind: TargetCollectionMemberKind
     member_id?: string
     member_ref?: string
     role: string
-  }) => void
+  }) => Promise<unknown>
   busy?: boolean
 }
 
@@ -109,16 +110,21 @@ export default function CollectionMemberPicker({ onAdd, busy = false }: Collecti
   return (
     <form
       className="grid gap-3 rounded-lg border border-neutral-200 p-4 dark:border-neutral-800 md:grid-cols-[180px_minmax(0,1fr)_140px_auto]"
-      onSubmit={event => {
+      onSubmit={async event => {
         event.preventDefault()
-        onAdd({
-          member_kind: memberKind,
-          member_id: isExternal ? undefined : memberID,
-          member_ref: isExternal ? memberRef : undefined,
-          role,
-        })
-        setMemberID('')
-        setMemberRef('')
+        try {
+          await onAdd({
+            member_kind: memberKind,
+            member_id: isExternal ? undefined : memberID,
+            member_ref: isExternal ? memberRef : undefined,
+            role,
+          })
+        } catch {
+          return
+        }
+        // Clear what was added, not what has been chosen or typed since.
+        setMemberID(current => (current === memberID ? '' : current))
+        setMemberRef(current => (current === memberRef ? '' : current))
       }}
     >
       <select
