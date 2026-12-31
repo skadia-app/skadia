@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -24,6 +23,7 @@ import (
 
 type assignmentFixture struct {
 	*AgentToolRuntime
+	t               *testing.T
 	user, tag, a, b string
 }
 
@@ -32,18 +32,22 @@ func newAssignment(t *testing.T) *assignmentFixture {
 	pool := testdb.Open(t)
 	u := insertActivityToolUser(t, pool)
 	env := activityWriteEnvelope(t, pool, u, "tag_activity", "bulk_tag_activities")
-	return &assignmentFixture{NewAgentToolRuntime(NewGateway(env.Registry, env.Deps)), u,
+	return &assignmentFixture{NewAgentToolRuntime(NewGateway(env.Registry, env.Deps)), t, u,
 		insertActivityToolTag(t, pool, u, "Sample"), insertActivityToolActivity(t, pool, u, "private-title-marker"), insertActivityToolActivity(t, pool, u, "Second")}
 }
 
 func (f *assignmentFixture) request(mode string, ids ...string) ConfirmableActionRequest {
-	req := ConfirmableActionRequest{UserID: f.user, SessionID: uuid.NewString(), ToolCallID: "assign", ToolName: "tag_activity"}
+	session, err := f.Deps.DB.CreateSession(context.Background(), f.user)
+	if err != nil {
+		panic(err)
+	}
+	req := ConfirmableActionRequest{UserID: f.user, SessionID: session.ID, ToolCallID: "assign", ToolName: "tag_activity"}
 	if len(ids) == 1 {
 		req.Args = fmt.Appendf(nil, `{"activity_id":%q,"tag_name":"Sample","mode":%q}`, ids[0], mode)
 	} else {
-		raw, _ := json.Marshal(ids)
 		req.ToolName = "bulk_tag_activities"
-		req.Args = fmt.Appendf(nil, `{"selection":{"activity_ids":%s},"tag_name":"Sample","mode":%q}`, raw, mode)
+		ref := previewRef(f.t, f.Deps, f.user, req.SessionID, fmt.Sprintf(`{"activity_ids":%s}`, idList(ids...)))
+		req.Args = fmt.Appendf(nil, `{"selection_ref":%q,"tag_name":"Sample","mode":%q}`, ref, mode)
 	}
 	return req
 }
@@ -243,7 +247,10 @@ func TestAssignmentRepeatAfterChange(t *testing.T) {
 					repeated()
 				}
 				other := req
-				other.Args = json.RawMessage(strings.Replace(string(req.Args), f.a, f.b, 1))
+				other.Args = f.request(mode, append(slices.Clone(ids[1:]), f.b)...).Args
+				if !single {
+					other.Args = f.request(mode, f.b, f.b).Args
+				}
 				if _, err := f.PrepareAction(t.Context(), other); err == nil || !strings.Contains(err.Error(), "different arguments") {
 					t.Errorf("accepted another recording: %v", err)
 				}
@@ -251,8 +258,9 @@ func TestAssignmentRepeatAfterChange(t *testing.T) {
 					t.Fatal(err)
 				}
 				insertActivityToolTag(t, f.Deps.DB.Pool, f.user, "Sample")
-				if _, err := f.PrepareAction(t.Context(), req); !single && (err == nil || !strings.Contains(err.Error(), "different arguments")) {
-					t.Errorf("accepted a replacement tag: %v", err)
+				if !single {
+					// The stored outcome counts, also when its tag is gone.
+					repeated()
 				}
 			})
 		}

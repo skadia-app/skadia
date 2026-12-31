@@ -11,6 +11,7 @@ const REASONS = new Set([
   'invalid_input',
   'route_preview_gone',
   'call_conflict',
+  'outcome_unknown',
   'timeout',
   'cancelled',
   'declined',

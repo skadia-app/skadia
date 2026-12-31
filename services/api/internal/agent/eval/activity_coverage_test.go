@@ -145,7 +145,8 @@ func TestActivityTitleReplyBudgets(t *testing.T) {
 			runtime := productionRuntime(newFixtureRegistry(), agent.DefaultAccessSettings())
 			runtime.Deps.Readonly = testdb.OpenReadonly(t)
 			if tc.name == "preview_activity_selection" {
-				runtime.Deps.Audit = agent.NewAuditWriter(&database.DB{Pool: pool})
+				runtime.Deps.DB = &database.DB{Pool: pool}
+				runtime.Deps.Audit = agent.NewAuditWriter(runtime.Deps.DB)
 			}
 			views := activityViews(t, runtime, seed.UserID, tc.name, tc.args)
 			full := views[10000].Data
@@ -169,7 +170,9 @@ func TestActivityTitleReplyBudgets(t *testing.T) {
 				if len(part) < len(rows) && !p.DetailsLimited {
 					t.Errorf("%d: missing truncation notice", budget)
 				}
-				if p.Data != nil && (len(part) == 0 || len(part) > len(rows) || !reflect.DeepEqual(part, rows[:len(part)]) || !reflect.DeepEqual(p.Data["criteria"], full["criteria"])) {
+				// The size and the reference of a selection count without examples.
+				bare := tc.name == "preview_activity_selection" && p.Data["selection_ref"] != nil && p.Data["sample_count"] == float64(len(part))
+				if p.Data != nil && (len(part) == 0 && !bare || len(part) > len(rows) || len(part) > 0 && !reflect.DeepEqual(part, rows[:len(part)]) || !reflect.DeepEqual(p.Data["criteria"], full["criteria"])) {
 					t.Errorf("%d: incomplete rows or criteria: %v", budget, p)
 				}
 			}
@@ -370,7 +373,8 @@ func TestActivityLiftReplyBudgets(t *testing.T) {
 	}
 	runtime := productionRuntime(newFixtureRegistry(), agent.DefaultAccessSettings())
 	runtime.Deps.Readonly = testdb.OpenReadonly(t)
-	runtime.Deps.Audit = agent.NewAuditWriter(&database.DB{Pool: pool})
+	runtime.Deps.DB = &database.DB{Pool: pool}
+	runtime.Deps.Audit = agent.NewAuditWriter(runtime.Deps.DB)
 	const day = `{"date_from":"2026-02-14","date_to":"2026-02-14"}`
 	const stats = `{"metric":"total_distance","date_from":"2026-02-14","date_to":"2026-02-14"}`
 	for _, tc := range []struct{ name, key, args, fields string }{
@@ -389,7 +393,13 @@ func TestActivityLiftReplyBudgets(t *testing.T) {
 			views := activityViews(t, runtime, seed.UserID, tc.name, tc.args)
 			for _, budget := range []int{10000, 1000, 500, 400, 200} {
 				p := views[budget]
-				if p.Data == nil && p.DetailsLimited && budget < 10000 {
+				if tc.name == "preview_activity_selection" && p.Data != nil {
+					if p.Data["selection_ref"] == nil {
+						t.Errorf("%d: no reference: %v", budget, p)
+					}
+					p.Data["selection_ref"] = "own" // Every call has its own.
+				}
+				if p.DetailsLimited && budget < 10000 && (p.Data == nil || p.Data["selection_ref"] != nil && p.Data["sample_count"] == 0.0) {
 					continue
 				}
 				item := p.Data[tc.key]

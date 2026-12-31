@@ -29,18 +29,20 @@ type activityJob struct {
 	scope   map[string]bool
 }
 
-func scheduleActivityJob(ctx context.Context, deps *WriteExecutionDeps, userID string, work activityJob) (any, error) {
+// scheduleActivityJob starts the work after the commit and returns the ID meant
+// for its job.
+func scheduleActivityJob(ctx context.Context, deps *WriteExecutionDeps, userID string, work activityJob) (string, error) {
 	jobID := uuid.NewString()
 	if rule := work.rule; rule != nil {
 		if deps.ruleJob != nil {
-			return nil, errors.New("rule application already scheduled")
+			return "", errors.New("rule application already scheduled")
 		}
 		deps.ruleJob = &ruleReservation{id: jobID, ruleID: work.ruleRef, name: fmt.Sprintf("Apply rule '%s'", rule.Name), total: int64(len(work.ids))}
 	} else {
-		if running, err := deps.DB.HasRunningJob(ctx, userID, derivedRefreshJobType); err != nil {
-			return nil, err
+		if running, err := database.HasRunningJobIn(ctx, deps.Tx, userID, derivedRefreshJobType); err != nil {
+			return "", err
 		} else if running {
-			return nil, errors.New("an activity refresh is already running; try again after it has finished")
+			return "", errors.New("an activity refresh is already running; try again after it has finished")
 		}
 	}
 	db, sync := deps.DB, deps.ActivitySync
@@ -55,9 +57,9 @@ func scheduleActivityJob(ctx context.Context, deps *WriteExecutionDeps, userID s
 		}
 		work.refreshDerivedActivities(jobCtx, db, jobID, userID)
 	}); err != nil {
-		return nil, err
+		return "", err
 	}
-	return map[string]any{"status": "started", "job_id": jobID, "activity_count": len(work.ids)}, nil
+	return jobID, nil
 }
 
 func (work activityJob) refreshDerivedActivities(jobCtx context.Context, db *database.DB, jobID, userID string) {

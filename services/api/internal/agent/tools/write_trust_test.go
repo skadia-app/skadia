@@ -56,10 +56,10 @@ func TestWriteTrustAutoSingleFollowsTheImpactRule(t *testing.T) {
 		auto bool
 	}{
 		{"rename_activity", `{"activity_id":"` + a + `","title":"Morning loop"}`, true},
-		{"bulk_tag_activities", `{"tag_name":"Sample","mode":"add","prepared":true,"prepared_tag_id":"` + b + `","prepared_activity_ids":["` + a + `"]}`, true},
-		{"bulk_tag_activities", `{"tag_name":"Sample","mode":"add","prepared":true,"prepared_tag_id":"` + b + `","prepared_activity_ids":["` + a + `","` + b + `"]}`, false},
-		{"bulk_tag_activities", `{"tag_name":"Sample","mode":"add","prepared":true,"prepared_tag_id":"` + b + `","prepared_activity_ids":[]}`, false},
-		{"bulk_tag_activities", `{"tag_name":"Sample","mode":"add","selection":{"days":7}}`, false},
+		{"bulk_tag_activities", `{"tag_id":"` + b + `","tag_name":"Sample","mode":"add","activity_ids":["` + a + `"]}`, true},
+		{"bulk_tag_activities", `{"tag_id":"` + b + `","tag_name":"Sample","mode":"add","activity_ids":["` + a + `","` + b + `"]}`, false},
+		{"bulk_tag_activities", `{"tag_id":"` + b + `","tag_name":"Sample","mode":"add","activity_ids":[]}`, false},
+		{"bulk_tag_activities", `{"tag_name":"Sample","mode":"add","selection_ref":"s1:1"}`, false},
 		{"delete_tag", `{"tag_id":"` + a + `"}`, false},
 		{"create_automation_rule", `{}`, false},
 		{"start_recompute_activities", `{"activity_ids":["` + a + `"]}`, false},
@@ -737,11 +737,11 @@ func TestChatConfirmationAutoFallback(t *testing.T) {
 		}
 	}}
 	decision := agent.AutoConfirmDecision{Auto: true, Source: "invalid"}
-	resp, err := requestWriteDecision(ctx, ctx, sink, owner, agent.SSEEvent{ToolCallID: "call", Tool: "tool"}, decision)
+	resp, err := requestWriteDecision(ctx, ctx, sink, owner, agent.SSEEvent{ToolCallID: "call", Tool: "tool"}, decision, nil)
 	if err != nil || !resp.Confirmed || resp.Source != agent.ConfirmSourceUser {
 		t.Fatalf("manual fallback: %+v %v", resp, err)
 	}
-	if _, err := requestWriteDecision(ctx, ctx, sink, owner, agent.SSEEvent{}, decision); err != errDecisionUnknown {
+	if _, err := requestWriteDecision(ctx, ctx, sink, owner, agent.SSEEvent{}, decision, nil); err != errDecisionUnknown {
 		t.Fatal("asked again after resolution")
 	}
 }

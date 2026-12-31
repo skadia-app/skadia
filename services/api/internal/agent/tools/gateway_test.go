@@ -90,6 +90,9 @@ func recordingRegistry() (*Registry, map[string]int) {
 			}
 		} else {
 			tool.AuditMode = AuditWrite
+			if tool.Bound != nil {
+				tool.Bound = &BoundWrite{Request: func(args json.RawMessage) (json.RawMessage, error) { return args, nil }}
+			}
 			tool.ExecuteWrite = func(context.Context, *WriteExecutionDeps, string, json.RawMessage) (any, error) {
 				calls[name]++
 				return map[string]any{"status": "ok"}, nil

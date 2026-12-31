@@ -217,12 +217,7 @@ func (r *ChatRegistration) WaitUntil() time.Time { return r.waitUntil }
 
 func (r *ChatRegistration) Response() <-chan ConfirmResponse { return r.p.respCh }
 
-func CanonicalConfirmationID(id string) string {
-	if v, err := uuid.Parse(id); err == nil {
-		return v.String()
-	}
-	return id
-}
+func CanonicalConfirmationID(id string) string { return database.CanonicalUUID(id) }
 
 func (m *ConfirmationManager) RegisterChat(ctx context.Context, p PendingConfirm) (*ChatRegistration, error) {
 	start := time.Now()
@@ -249,7 +244,10 @@ func (m *ConfirmationManager) Register(ctx context.Context, p *PendingConfirm) (
 	if p.Kind == "" {
 		p.Kind = ConfirmKindWriteTool
 	}
-	p.ConfirmationID = uuid.NewString()
+	// A bound write chose its ID and deadline when it was reserved.
+	if p.ConfirmationID == "" {
+		p.ConfirmationID = uuid.NewString()
+	}
 	if p.interactive {
 		// Use the longer answer and the browser's JSON escaping rules.
 		var body bytes.Buffer
@@ -328,6 +326,7 @@ func (m *ConfirmationManager) insert(ctx context.Context, p *PendingConfirm, ttl
 				return err
 			}
 		}
+		var open bool
 		var limit any
 		if !p.ExpiresAt.IsZero() {
 			limit = p.ExpiresAt
@@ -344,9 +343,12 @@ func (m *ConfirmationManager) insert(ctx context.Context, p *PendingConfirm, ttl
  expires_at=least(clock_timestamp()+$10::bigint*interval '1 microsecond',$11::timestamptz)
  WHERE c.user_id=excluded.user_id AND
  ((c.status<>'pending' AND (c.status<>'confirmed' OR c.consumed_at IS NOT NULL)) OR c.expires_at<=clock_timestamp())
- RETURNING expires_at`, p.SessionID, p.ToolCallID, p.UserID, p.ActionID, string(p.Kind), p.Tool, p.Args, p.Summary, p.Metadata, ttl.Microseconds(), limit).Scan(&p.ExpiresAt)
+ RETURNING expires_at, expires_at>clock_timestamp()`, p.SessionID, p.ToolCallID, p.UserID, p.ActionID, string(p.Kind), p.Tool, p.Args, p.Summary, p.Metadata, ttl.Microseconds(), limit).Scan(&p.ExpiresAt, &open)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrConfirmationConflict
+		}
+		if err == nil && !open {
+			return errors.New("confirmation expired")
 		}
 		return err
 	})
@@ -518,20 +520,12 @@ func (m *ConfirmationManager) changeDB(ctx context.Context, t target, op transit
 		expectedArgs = t.owner.Args
 	}
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		if t.interactive {
-			if err := database.LockChatSession(ctx, tx, t.session, t.user); err != nil {
-				return err
-			}
-		}
-		c, err := scanConfirmation(tx.QueryRow(ctx, "SELECT "+confirmationColumns+`
-            FROM agent_confirmations
-            WHERE session_id = $1 AND tool_call_id = $2 AND ($3::jsonb IS NULL OR args = $3)
-            FOR UPDATE`, t.session, t.call, expectedArgs))
+		c, err := t.lock(ctx, tx, expectedArgs)
 		if err != nil {
 			return err
 		}
-		var now time.Time
-		if err = tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
+		now, err := database.Clock(ctx, tx)
+		if err != nil {
 			return err
 		}
 		if !apply(c, now) {
@@ -550,6 +544,20 @@ func (m *ConfirmationManager) changeDB(ctx context.Context, t target, op transit
 		m.deliver(current)
 	}
 	return true
+}
+
+// lock reads the row of the slot and keeps it, and the session of a chat card,
+// until tx ends. The caller samples the time afterwards.
+func (t target) lock(ctx context.Context, tx pgx.Tx, args json.RawMessage) (*confirmationRow, error) {
+	if t.interactive {
+		if err := database.LockChatSession(ctx, tx, t.session, t.user); err != nil {
+			return nil, err
+		}
+	}
+	return scanConfirmation(tx.QueryRow(ctx, "SELECT "+confirmationColumns+`
+        FROM agent_confirmations
+        WHERE session_id = $1 AND tool_call_id = $2 AND ($3::jsonb IS NULL OR args = $3)
+        FOR UPDATE`, t.session, t.call, args))
 }
 
 func (t target) save(ctx context.Context, tx pgx.Tx, c *confirmationRow, op transition, now time.Time) error {

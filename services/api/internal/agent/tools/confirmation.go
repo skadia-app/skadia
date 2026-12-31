@@ -30,7 +30,10 @@ func cancelConfirmation(ctx context.Context, owner *agent.ChatRegistration) (age
 
 // The local timer bounds waiting. Only the authoritative state can prove
 // expiry or a decision. A failed final read leaves the outcome unknown.
-func askForConfirmation(ctx context.Context, sink agent.SSESink, owner *agent.ChatRegistration, event agent.SSEEvent) (agent.ConfirmResponse, error) {
+//
+// settle, when set, turns an answer that is no yes into the saved outcome
+// before it is announced.
+func askForConfirmation(ctx context.Context, sink agent.SSESink, owner *agent.ChatRegistration, event agent.SSEEvent, settle settleAnswer) (agent.ConfirmResponse, error) {
 	wait, stop := context.WithDeadline(ctx, owner.WaitUntil())
 	defer stop()
 	expires := owner.ExpiresAt()
@@ -44,6 +47,9 @@ func askForConfirmation(ctx context.Context, sink agent.SSESink, owner *agent.Ch
 	if err != nil {
 		return resp, err
 	}
+	if settle != nil && !resp.Confirmed {
+		resp = settle(resp)
+	}
 	if resp.Source == "unknown" || resp.Source == agent.ConfirmSourceCancelled {
 		return resp, errDecisionUnknown
 	}
@@ -56,6 +62,8 @@ func askForConfirmation(ctx context.Context, sink agent.SSESink, owner *agent.Ch
 	defer cancel()
 	return resp, agent.WriteConfirmation(output, func() error { return sink.Send(result) })
 }
+
+type settleAnswer func(agent.ConfirmResponse) agent.ConfirmResponse
 
 func waitForDecision(ctx, wait context.Context, sink agent.SSESink, owner *agent.ChatRegistration) (agent.ConfirmResponse, error) {
 	ticker := time.NewTicker(15 * time.Second)
@@ -79,7 +87,7 @@ func waitForDecision(ctx, wait context.Context, sink agent.SSESink, owner *agent
 	}
 }
 
-func requestWriteDecision(ctx, wait context.Context, sink agent.SSESink, owner *agent.ChatRegistration, event agent.SSEEvent, decision agent.AutoConfirmDecision) (agent.ConfirmResponse, error) {
+func requestWriteDecision(ctx, wait context.Context, sink agent.SSESink, owner *agent.ChatRegistration, event agent.SSEEvent, decision agent.AutoConfirmDecision, settle settleAnswer) (agent.ConfirmResponse, error) {
 	if decision.Auto {
 		if owner.AutoConfirm(wait, decision.Source) {
 			event.Type = agent.EventToolAutoConfirmed
@@ -98,5 +106,5 @@ func requestWriteDecision(ctx, wait context.Context, sink agent.SSESink, owner *
 	event.AutoConfirmReason = decision.Reason
 	event.SessionAutoConfirmOffer = decision.SessionGrantOffer
 	event.ModelIdentityHash = decision.ModelIdentityHash
-	return askForConfirmation(ctx, sink, owner, event)
+	return askForConfirmation(ctx, sink, owner, event, settle)
 }

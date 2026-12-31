@@ -201,6 +201,30 @@ describe('ChatToolConfirm', () => {
     expect(container.querySelector('pre')).not.toHaveTextContent('E-Antrieb')
   })
 
+  it('shows the agreed selection when confirming by hand and automatically', () => {
+    const sample = '44444444-4444-4444-8444-000000000001'
+    const recompute = request({
+      tool: 'start_recompute_activities',
+      summaryParams: { count: 12 },
+      preview: {
+        criteria: { sport_type: 'cycling', date_from: '2026-03-01', date_to: '2026-03-31', country_codes: ['CH'] },
+        sample_ids: [sample],
+        activity_count: 12,
+        scope: ['lift_stats'],
+        gear_usage_may_change: true,
+      },
+    })
+    const { container, rerender } = render(
+      <ChatToolConfirm request={recompute} onConfirmed={vi.fn()} onDeclined={vi.fn()} />,
+    )
+    const shown =
+      /Aktivitäten: 12.*Lift-Werte.*Gear-Nutzung ändern.*Radfahren.*Von: 1. März 2026.*Bis: 31. März 2026.*Schweiz.*0001/s
+    expect(container).toHaveTextContent(shown)
+    rerender(<ChatToolAutoConfirmed request={{ ...recompute, source: 'auto_all', status: 'confirmed' }} />)
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    expect(container).toHaveTextContent(shown)
+  })
+
   it('renders compact activity sample fields from backend previews', () => {
     render(
       <ChatToolConfirm

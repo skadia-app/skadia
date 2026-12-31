@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
@@ -218,11 +219,26 @@ func joinScopes(scopes []ReadScope) string {
 	return strings.Join(names, ", ")
 }
 
+type accessTxKey struct{}
+
+// ReadAccessIn lets the rights of a call be read within tx. It is for the
+// last check of a write that already holds a connection: waiting for a second
+// one of the same pool could block forever.
+func ReadAccessIn(ctx context.Context, tx pgx.Tx) context.Context {
+	return context.WithValue(ctx, accessTxKey{}, tx)
+}
+
 // AssistantAccess loads the rights of the assistant the user talks to in the
 // app. Without stored rights the defaults apply.
 func AssistantAccess(db *database.DB) AccessLoader {
 	return func(ctx context.Context, userID string) (*AccessSettings, error) {
-		stored, err := db.GetAssistantAccess(ctx, userID)
+		var stored *database.AgentAccess
+		var err error
+		if tx, ok := ctx.Value(accessTxKey{}).(pgx.Tx); ok {
+			stored, err = database.AssistantAccessTx(ctx, tx, userID)
+		} else {
+			stored, err = db.GetAssistantAccess(ctx, userID)
+		}
 		if err != nil {
 			return nil, err
 		}

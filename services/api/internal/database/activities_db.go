@@ -260,6 +260,24 @@ func (db *DB) GetActivityWithWeather(ctx context.Context, id string) (*model.Act
 	return a, nil
 }
 
+// HoldOwnedActivitiesTx keeps all named activities of the user from being
+// deleted until tx ends. It fails with ErrActivityNotFound if one is missing.
+// The IDs must be distinct.
+func HoldOwnedActivitiesTx(ctx context.Context, tx pgx.Tx, userID string, ids []string) error {
+	rows, err := tx.Query(ctx, `SELECT id FROM activities WHERE user_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR KEY SHARE`, userID, ids)
+	if err != nil {
+		return fmt.Errorf("hold activities: %w", err)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("hold activities: %w", err)
+	}
+	if rows.CommandTag().RowsAffected() != int64(len(ids)) {
+		return ErrActivityNotFound
+	}
+	return nil
+}
+
 func (db *DB) ActivityOwnedBy(ctx context.Context, activityID, userID string) (bool, error) {
 	if strings.TrimSpace(userID) == "" {
 		return false, fmt.Errorf("userID must not be empty")

@@ -414,13 +414,7 @@ func (args queryActivitiesArgs) query(userID string, w activityWindow, cal datab
 	if sortCol == "" {
 		sortCol = "started_at"
 	}
-	conditions, params := []string{"a.user_id = $1"}, []any{userID}
-	for _, bound := range []struct{ op, day string }{{">=", w.dates.From}, {"<=", w.dates.To}} {
-		if bound.day != "" {
-			params = append(params, bound.day)
-			conditions = append(conditions, fmt.Sprintf("local_day %s $%d::date", bound.op, len(params)))
-		}
-	}
+	conditions, params := w.dayConditions([]string{"a.user_id = $1"}, []any{userID})
 	plan := recordingFilters(w.filters, wholeOuting, conditions, params)
 	otherTag := ""
 	if plan.OwnTag != "" {

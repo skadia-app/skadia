@@ -11227,6 +11227,30 @@
             "external_geocoding": "Cercare il luogo tramite un servizio esterno?",
             "default": "Eseguire la richiesta esterna?"
           }
+        },
+        "criteria": {
+          "activityIds": "Attività selezionate singolarmente",
+          "allHistory": "Tutta la cronologia",
+          "countries": "Paesi",
+          "from": "Dal",
+          "to": "Al",
+          "days": "Ultimi giorni",
+          "gearId": "ID del Gear",
+          "commute": "Pendolarismo",
+          "electric": "E-Bike",
+          "indoor": "Indoor",
+          "virtual": "Virtuale",
+          "maxDistance": "Distanza massima",
+          "minDistance": "Distanza minima",
+          "sport": "Sport",
+          "subType": "Sottotipo",
+          "title": "Il titolo contiene"
+        },
+        "recompute": {
+          "scope": "Ricalcolo",
+          "gearUsage": "Uso del Gear",
+          "liftStats": "Valori Lift",
+          "gearUsageMayChange": "Può cambiare anche l’uso del Gear."
         }
       },
       "unknown": "Decisione sconosciuta",
@@ -11436,6 +11460,7 @@
         "invalid_input": "I parametri dello strumento mancano o non sono validi.",
         "route_preview_gone": "L’anteprima del percorso non è più disponibile. Il percorso potrebbe essere già salvato.",
         "call_conflict": "L’identificativo della chiamata era già in uso.",
+        "outcome_unknown": "Non è chiaro se la modifica sia stata salvata. Controlla prima di richiederla di nuovo.",
         "timeout": "Il tempo a disposizione è scaduto.",
         "cancelled": "L’operazione è stata annullata.",
         "declined": "Hai rifiutato l’operazione.",

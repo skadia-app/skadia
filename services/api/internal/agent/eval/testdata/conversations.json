@@ -51,7 +51,7 @@
       {"id": "44444444-4444-4444-8444-000000000002", "date": "05.12.2026", "title": "Lunch Run", "sport": "running", "km": 8.1},
       {"id": "44444444-4444-4444-8444-000000000003", "date": "03.12.2026", "title": "Evening Ride", "sport": "cycling", "km": 25.7}
     ]},
-    "preview_activity_selection": {"count": 64, "criteria": {"sport_query": "cycling", "sport_type": "cycling", "date_from": "2025-01-01", "date_to": "2025-12-31"}, "sample_activities": [
+    "preview_activity_selection": {"selection_ref": "s1:1", "executable": true, "count": 64, "sample_count": 2, "truncated": true, "criteria": {"sport_query": "cycling", "sport_type": "cycling", "date_from": "2025-01-01", "date_to": "2025-12-31"}, "sample_activities": [
       {"id": "44444444-4444-4444-8444-000000000011", "date": "12.04.2025", "title": "Spring Ride", "sport": "cycling", "km": 61.0},
       {"id": "44444444-4444-4444-8444-000000000012", "date": "21.06.2025", "title": "Club Ride", "sport": "cycling", "km": 88.4}
     ]},
@@ -243,7 +243,7 @@
           },
           "script": [
             [{"tool": "preview_activity_selection", "args": {"sport_query": "cycling", "date_from": "2025-01-01", "date_to": "2025-12-31"}}],
-            [{"tool": "bulk_tag_activities", "args": {"tag_name": "Saison-2025", "mode": "add", "selection": {"sport_query": "cycling", "date_from": "2025-01-01", "date_to": "2025-12-31"}}}]
+            [{"tool": "bulk_tag_activities", "args": {"tag_name": "Saison-2025", "mode": "add", "selection_ref": "s1:1"}}]
           ],
           "expect": {"any_tool": ["bulk_tag_activities"]}
         }

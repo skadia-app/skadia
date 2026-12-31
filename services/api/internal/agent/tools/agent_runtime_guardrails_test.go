@@ -683,7 +683,7 @@ func TestChatConfirmationBlockedOutput(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer owner.Detach()
-				_, err = askForConfirmation(ctx, sink, owner, agent.SSEEvent{ToolCallID: "call", Tool: "example"})
+				_, err = askForConfirmation(ctx, sink, owner, agent.SSEEvent{ToolCallID: "call", Tool: "example"}, nil)
 				close(sink.release)
 				join()
 				select {

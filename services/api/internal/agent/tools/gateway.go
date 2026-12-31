@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
@@ -43,6 +44,8 @@ func NewGateway(reg *Registry, deps *Deps) *Gateway {
 // decision is one question to Registry.decide.
 type decision struct {
 	args json.RawMessage
+	// schema replaces the input schema of the tool, for an earlier format.
+	schema json.RawMessage
 	// listing asks whether a tool can be offered at all. There are no
 	// arguments yet, so a tool with an area per call counts as allowed as
 	// soon as one of its areas is readable.
@@ -81,7 +84,11 @@ func (r *Registry) decide(name string, q decision) *refusal {
 	// Invalid arguments keep their own error: a wrong value must not read
 	// like a switched-off area.
 	if !q.listing {
-		if err := validateArgs(tool.Name, tool.InputSchema, q.args); err != nil {
+		schema := tool.InputSchema
+		if q.schema != nil {
+			schema = q.schema
+		}
+		if err := validateArgs(tool.Name, schema, q.args); err != nil {
 			return &refusal{"", err}
 		}
 	}
@@ -137,6 +144,10 @@ func (r *Registry) mayReplay(tool *Tool, args json.RawMessage, rights agent.Acce
 	if tool.Replay == ReplayNever {
 		return false
 	}
+	// A long list of IDs would fill the context of a small model.
+	if enteredActivityIDs(args) > maxReplayedActivityIDs {
+		return false
+	}
 	// A value the tool no longer offers has no area, whatever is granted.
 	if len(tool.Rights.ByValue) > 0 {
 		if _, known := tool.Rights.areasFor(args); !known {
@@ -159,6 +170,11 @@ func (r *Registry) mayReplay(tool *Tool, args json.RawMessage, rights agent.Acce
 // authorize decides about one call and returns a context that carries the
 // rights to the tool. It reads the rights from the store on every call.
 func (e *ExecutionEnvelope) authorize(ctx context.Context, req ToolExecutionRequest) (context.Context, *refusal) {
+	return e.authorizeArgs(ctx, req, nil)
+}
+
+// authorizeArgs is authorize with a schema of its own for the arguments.
+func (e *ExecutionEnvelope) authorizeArgs(ctx context.Context, req ToolExecutionRequest, schema json.RawMessage) (context.Context, *refusal) {
 	if e == nil || e.Registry == nil {
 		return ctx, &refusal{agent.ToolUnavailableUnknown, fmt.Errorf("tool registry is not configured")}
 	}
@@ -169,6 +185,7 @@ func (e *ExecutionEnvelope) authorize(ctx context.Context, req ToolExecutionRequ
 	rights := e.rights(ctx, req.UserID)
 	if no := e.Registry.decide(req.ToolName, decision{
 		args:   req.Args,
+		schema: schema,
 		rights: rights,
 		admin: func(tool *Tool) error {
 			return requireAdminAccess(ctx, e.Deps, req.UserID, req.IsAdmin, tool)
@@ -178,6 +195,13 @@ func (e *ExecutionEnvelope) authorize(ctx context.Context, req ToolExecutionRequ
 		return ctx, no
 	}
 	return agent.WithAccessRights(ctx, rights), nil
+}
+
+// recheckRights asks once more for the stored rights of an authorized write,
+// after its last wait. It reads them over the connection the write holds:
+// waiting for another one of the same pool could block forever.
+func (e *ExecutionEnvelope) recheckRights(ctx context.Context, tx pgx.Tx, tool *Tool, userID string, args json.RawMessage) *agent.AccessDeniedError {
+	return e.Registry.checkRights(tool, decision{args: args, rights: e.Deps.Access.Rights(agent.ReadAccessIn(ctx, tx), userID)})
 }
 
 // Authorize reports whether a call is allowed now, without running it.
@@ -424,7 +448,7 @@ func (g *Gateway) auditedRead(ctx context.Context, tool *Tool, req ToolExecution
 		ToolCallID: req.ToolCallID,
 		ToolName:   tool.Name,
 		Args:       args,
-	}, func() (any, json.RawMessage, error) {
+	}, func(int64) (any, json.RawMessage, error) {
 		result, err := g.executeReadTool(ctx, tool, req)
 		if tool.Name != "run_sql" {
 			return result, nil, err

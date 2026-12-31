@@ -25,8 +25,9 @@ cmd/valuecheck_calibrate/main.go main:env:DATABASE_URL
 cmd/valuecheck_calibrate/main.go run:pgxpool.NewWithConfig
 internal/agent/audit.go *AuditWriter.beginAuditTx:BeginAuditSlot
 internal/agent/sql_agent.go *SQLAgent.ExecuteSQL:role
-internal/agent/tools/actions.go *ExecutionEnvelope.executeConfirmedAuditRow:InAgent
+internal/agent/tools/actions.go *ExecutionEnvelope.completeWrite:InAgent
 internal/agent/tools/actions.go savedActions.start:SavedWork
+internal/agent/tools/bound_write.go *ExecutionEnvelope.inWriteSlot:BeginAuditSlot
 internal/agent/tools/execution.go *ExecutionEnvelope.beginPendingAuditTx:BeginAuditSlot
 internal/agent/tools/write_misc.go executeSavePlannedRoute:dbaccount.FollowUp
 internal/config/config.go Load:env:DATABASE_URL

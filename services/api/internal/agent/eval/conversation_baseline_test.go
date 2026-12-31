@@ -42,13 +42,9 @@ func checkReachabilityV1(t *testing.T, outcomes []scenarioOutcome) {
 			where := fmt.Sprintf("%s turn %d", key, i)
 			partial := false
 			if outcome.Profile == "tiny" {
-				switch outcome.Scenario {
-				case "S5":
+				if outcome.Scenario == "S5" {
 					partial = true
 					want = want[:2]
-				case "S7":
-					partial = true
-					want = want[:1]
 				}
 			}
 			var got []string

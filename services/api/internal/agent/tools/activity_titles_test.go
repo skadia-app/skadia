@@ -2,14 +2,12 @@ package tools
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/calendar"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -127,20 +125,22 @@ func TestAssistantTitleScopes(t *testing.T) {
 		if err != nil || len(compared) != 1 || compared[0]["count"] != int64(1) {
 			t.Errorf("period count %s: %v %v", query, compared, err)
 		}
-		sample, err := previewActivitySelection(ctx, f.Deps.Readonly, f.user, activitySelectionCriteria{TitleSearch: query}, time.Now(), 10)
+		preview := previewSelection(t, f.Deps, f.user, uuid.NewString(), string(raw))
+		if id == f.a {
+			if preview["count"] != 0.0 || preview["selection_ref"] != nil {
+				t.Errorf("group: %v", preview)
+			}
+			continue
+		}
+		p, err := prepareBulkTagActivities(ctx, f.Deps, f.user, json.RawMessage(`{"tag_name":"Sample","mode":"add"}`), referenceTo(t, f.Deps, f.user, string(raw)))
 		if err != nil {
 			t.Fatal(err)
 		}
-		p, err := prepareBulkTagActivities(ctx, f.Deps, f.user, fmt.Appendf(nil, `{"tag_name":"Sample","mode":"add","selection":%s}`, raw))
-		if id == f.a {
-			if _, ok := errors.AsType[agent.ToolInputError](err); !ok || sample.Count != 0 {
-				t.Errorf("group: %v %v", sample, err)
-			}
-		} else {
-			var bound bulkTagActivitiesArgs
-			if err != nil || json.Unmarshal(p.Args, &bound) != nil || !slices.Equal(bound.PreparedActivityIDs, []string{leg}) || sample.Count != 1 || sample.Sample[0]["id"] != leg || sample.Sample[0]["matched_title"] != query {
-				t.Errorf("leg: %v %v", sample, err)
-			}
+		var bound preparedBulkTag
+		sample := preview["sample_activities"].([]any)
+		if json.Unmarshal(p.Args, &bound) != nil || !slices.Equal(bound.ActivityIDs, []string{leg}) || len(sample) != 1 ||
+			sample[0].(map[string]any)["id"] != leg || sample[0].(map[string]any)["matched_title"] != query {
+			t.Errorf("leg: %v %v", preview, bound)
 		}
 	}
 	for _, tc := range []struct{ tool, args string }{

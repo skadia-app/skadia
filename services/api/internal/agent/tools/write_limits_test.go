@@ -133,10 +133,19 @@ func newBoundTools(t *testing.T, fx gearToolFixture) *boundTools {
 // whether the call had its effect. The result is what the tool returned.
 func (b *boundTools) run(tool, args, check string, values ...any) map[string]any {
 	b.t.Helper()
+	return b.runOn(nil, tool, args, check, values...)
+}
+
+// runOn is run for a change that refers to a preview of the selected activities.
+func (b *boundTools) runOn(selected []string, tool, args, check string, values ...any) map[string]any {
+	b.t.Helper()
 	b.ran[tool]++
 	ctx := dbaccount.Authenticated(b.t.Context(), b.fx.userID, false, false)
 	req := ToolExecutionRequest{UserID: b.fx.userID, SessionID: uuid.NewString(), ToolName: tool,
 		ToolCallID: fmt.Sprintf("%s-%d", tool, b.ran[tool]), Args: json.RawMessage(args)}
+	if len(selected) > 0 {
+		req.Args = json.RawMessage(strings.Replace(args, "{", fmt.Sprintf(`{"selection_ref":%q,`, previewRef(b.t, b.gateway.Deps, req.UserID, req.SessionID, `{"activity_ids":`+idList(selected...)+`}`)), 1))
+	}
 	if _, err := b.gateway.PrepareConfirmation(ctx, req); err != nil {
 		b.t.Fatalf("%s: prepare %s: %v", tool, args, err)
 	}
@@ -325,9 +334,9 @@ func TestWriteToolsRunWithListedRights(t *testing.T) {
 		b.run("tag_activity", q(`{"activity_id":"%s","tag_name":"Bound Tag","mode":"add"}`, named),
 			`'Bound Tag'=ANY(tags) AND EXISTS (SELECT FROM activity_tags WHERE activity_id=a.id AND tag_id=$2)
                 FROM activities a WHERE id=$1`, named, tag)
-		b.run("bulk_tag_activities", q(`{"tag_name":"Bound Tag","mode":"add","selection":{"activity_ids":["%s","%s","%s"]}}`, named, second, ride),
+		b.runOn([]string{named, second, ride}, "bulk_tag_activities", `{"tag_name":"Bound Tag","mode":"add"}`,
 			`count(*)=3 FROM activity_tags WHERE tag_id=$1`, tag)
-		b.run("bulk_tag_activities", q(`{"tag_name":"Bound Tag","mode":"remove","selection":{"activity_ids":["%s"]}}`, second),
+		b.runOn([]string{second}, "bulk_tag_activities", `{"tag_name":"Bound Tag","mode":"remove"}`,
 			`count(*)=2 FROM activity_tags WHERE tag_id=$1`, tag)
 		b.run("tag_activity", q(`{"activity_id":"%s","tag_name":"Bound Tag","mode":"remove"}`, ride),
 			`count(*)=1 FROM activity_tags WHERE tag_id=$1`, tag)
@@ -362,7 +371,7 @@ func TestWriteToolsRunWithListedRights(t *testing.T) {
 		// its end: the rule changed the matching activity.
 		applied := b.run("apply_automation_rule_retroactively", q(`{"rule_id":"%s"}`, rule.ID), `NOT is_indoor FROM activities WHERE id=$1`, second)
 		b.finished(applied, database.JobTypeApplyRule, rule.ID)
-		b.finished(b.run("start_recompute_activities", q(`{"activity_ids":["%s"]}`, ride), `true`), derivedRefreshJobType, "")
+		b.finished(b.runOn([]string{ride}, "start_recompute_activities", `{"scope":["gear_usage","lift_stats"]}`, `true`), derivedRefreshJobType, "")
 		// An ordinary target takes over the activities of the source.
 		b.run("merge_tags", q(`{"source_tag_id":"%s","target_tag_id":"%s"}`, tag, target),
 			`'Bound Target'=ANY(tags) AND NOT 'Bound Tag'=ANY(tags) AND NOT EXISTS (SELECT FROM tags WHERE id=$2)
@@ -491,7 +500,7 @@ func TestWriteToolsRunWithListedRights(t *testing.T) {
 			// keeps the usage values of both.
 			fx.maintenanceExec(t, `INSERT INTO activity_gear_assignments(user_id,activity_id,gear_id,role_key,source,distance_m_override,moving_time_s_override)
                 VALUES ($1,$2,$3,'additional','user',20000,NULL), ($1,$2,$3,'carried','user',NULL,600)`, fx.userID, later, fx.gearID)
-			b.run("batch_set_activity_gear", q(`{"gear_id":"%s","role_key":"primary","activity_ids":["%s","%s"]}`, fx.gearID, ride, later),
+			b.runOn([]string{ride, later}, "batch_set_activity_gear", q(`{"gear_id":"%s","role_key":"primary"}`, fx.gearID),
 				`count(*)=2 AND bool_and(role_key='primary') AND sum(distance_m_override)=20000 AND sum(moving_time_s_override)=600
                     FROM activity_gear_assignments WHERE gear_id=$1`, fx.gearID)
 			rotation := `EXISTS (SELECT FROM chain_rotation_groups g JOIN chain_rotation_members m ON m.group_id=g.id WHERE g.gear_id=$1)`

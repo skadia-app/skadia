@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -449,5 +450,59 @@ func TestRecordingTagProjection(t *testing.T) {
 		if n == 0 || resultCount(data["count"]) != n || resultCount(data["next_offset"]) != 10+n || resultCount(data["total"]) != 14 {
 			t.Error(data)
 		}
+	}
+}
+
+func TestSelectionPreviewBudget(t *testing.T) {
+	const tool = "preview_activity_selection"
+	samples := make([]any, 10)
+	for i := range samples {
+		samples[i] = map[string]any{"id": "10000000-0000-4000-8000-00000000000" + strconv.Itoa(i), "title": strings.Repeat("T", 40), "km": 12.5}
+	}
+	data := map[string]any{
+		"count": 42, "executable": true, "selection_ref": "s1:123456", "sample_count": 10, "truncated": true, "sample_activities": samples, "note": strings.Repeat("n", 160),
+		"criteria": map[string]any{"days": 30, "default_days_applied": true, "country_codes": []string{"DE"}}, "effective_range": map[string]string{"from": "2026-05-01", "to": "2026-05-30"},
+	}
+	p := newProjection(tool, marshalReplay(data), ResultStatus{Outcome: OutcomeSucceeded, Source: SourceLive})
+	last := len(samples)
+	for _, budget := range []int{2400, 1400, 1000, 700, 500, 400, 100} {
+		p = p.fitBudget(tool, budget)
+		raw := marshalReplay(p)
+		if utf8.RuneCountInString(raw) > budget {
+			t.Fatalf("%d: %s", budget, raw)
+		}
+		if budget == 100 {
+			if p.Data != nil || p.Coverage != "unknown" {
+				t.Errorf("no room for the core: %s", raw)
+			}
+			continue
+		}
+		var seen struct {
+			Coverage string
+			Data     struct {
+				Count      int
+				Executable bool
+				Ref        string `json:"selection_ref"`
+				Samples    []any  `json:"sample_activities"`
+				Visible    int    `json:"sample_count"`
+				Truncated  bool
+				Criteria   map[string]any
+				Range      map[string]any `json:"effective_range"`
+			}
+		}
+		if err := json.Unmarshal([]byte(raw), &seen); err != nil {
+			t.Fatal(err)
+		}
+		d := seen.Data
+		if seen.Coverage != "complete" || d.Count != 42 || !d.Executable || d.Ref != "s1:123456" || !d.Truncated || d.Criteria["days"] != 30.0 || d.Range["from"] != "2026-05-01" {
+			t.Errorf("%d: lost the core: %s", budget, raw)
+		}
+		if d.Visible != len(d.Samples) || d.Visible > last || slices.ContainsFunc(d.Samples, func(s any) bool { return len(s.(map[string]any)) != 3 }) {
+			t.Errorf("%d: %d examples announced: %s", budget, d.Visible, raw)
+		}
+		last = d.Visible
+	}
+	if last != 0 {
+		t.Errorf("the smallest size still had %d examples", last)
 	}
 }

@@ -4,14 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/calendar"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
@@ -22,43 +24,32 @@ const (
 	defaultActivitySampleLimit   = 10
 	maxActivitySampleLimit       = 50
 	maxBulkTagActivityIDs        = 5000
+	// maxShownActivityIDs limits the IDs shown on cards and in criteria.
+	maxShownActivityIDs = 5
 )
 
-// The preview and both bulk writes accept the same recording filters.
-// Only the preview exposes country codes and the sample size.
-const activitySelectionFilters = `"sport_type": {"type": "string"},
+// Property descriptions are left out: they would cost a model with a small
+// context the room for the result.
+var previewActivitySelectionInputSchema = json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "activity_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "minItems": 1, "maxItems": 5000},
+    "sport_query": {"type": "string"},
+    "sport_type": {"type": "string"},
     "sub_type": {"type": "string"},
     "days": {"type": "integer", "minimum": 1},
     "date_from": {"type": "string", "format": "date"},
     "date_to": {"type": "string", "format": "date"},
     "min_distance_km": {"type": "number", "minimum": 0},
     "max_distance_km": {"type": "number", "minimum": 0},
-    "title_search": {"type": "string", "description": "Own titles only"},
+    "title_search": {"type": "string"},
     "gear_id": {"type": "string", "format": "uuid"},
     "tag_name": {"type": "string"},
     "is_electric": {"type": "boolean"},
     "is_indoor": {"type": "boolean"},
     "is_virtual": {"type": "boolean"},
-    "is_commute": {"type": "boolean"}`
-
-const bulkActivitySelectionSchema = `{
-      "type": "object",
-      "properties": {
-        "activity_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "maxItems": 5000},
-        "sport_query": {"type": "string"},
-        ` + activitySelectionFilters + `,
-        "all_history": {"type": "boolean"}
-      },
-      "additionalProperties": false
-    }`
-
-var previewActivitySelectionInputSchema = json.RawMessage(`{
-  "type": "object",
-  "properties": {
-    "activity_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "maxItems": 5000},
-    "sport_query": {"type": "string", "description": "Sport, preferably as canonical key (e.g. cycling, running, hiking, swimming); the user's wording also works"},
-    ` + activitySelectionFilters + `,
-    "country_codes": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z]{2}$"}, "description": "ISO-3166-1 alpha-2 country codes matched against all countries detected for an activity"},
+    "is_commute": {"type": "boolean"},
+    "country_codes": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z]{2}$"}, "minItems": 1},
     "all_history": {"type": "boolean"},
     "sample_size": {"type": "integer", "minimum": 1, "maximum": 50}
   },
@@ -105,20 +96,10 @@ type activitySelectionPlan struct {
 	TitlePattern string
 }
 
-type activitySelectionResult struct {
-	Count      int
-	IDs        []string
-	Sample     []map[string]any
-	Truncated  bool
-	Cap        int
-	SampleSize int
-	Criteria   map[string]any
-}
-
 func PreviewActivitySelectionTool() *Tool {
 	return &Tool{
 		Name:           "preview_activity_selection",
-		Description:    "Preview matching activities (default 30 days). Distance/ascent exclude lifts, filters include them.",
+		Description:    "Preview an activity selection for a change.",
 		InputSchema:    previewActivitySelectionInputSchema,
 		Permission:     PermissionRead,
 		AuditMode:      AuditPreview,
@@ -128,142 +109,171 @@ func PreviewActivitySelectionTool() *Tool {
 }
 
 func executePreviewActivitySelection(ctx context.Context, deps *PreviewExecutionDeps, userID string, raw json.RawMessage) (any, error) {
-	var args previewActivitySelectionArgs
-	if len(raw) == 0 {
-		raw = json.RawMessage(`{}`)
-	}
-	if err := json.Unmarshal(raw, &args); err != nil {
-		return nil, fmt.Errorf("decode preview_activity_selection args: %w", err)
+	args, err := decodePreviewSelection(raw)
+	if err != nil {
+		return nil, err
 	}
 	if deps == nil || deps.Readonly == nil {
 		return nil, agent.ReaderUnavailableError{}
 	}
-	// The preview counts what a bulk write with the same criteria selects.
-	args.matchEmptySubtype = true
+	today := deps.today
+	if today == nil {
+		today = func() (time.Time, error) { return statisticsToday(ctx, nil, userID) }
+	}
+	selection, err := prepareActivitySelection(args.activitySelectionCriteria, today)
+	if err != nil {
+		return nil, err
+	}
 	sampleSize := defaultActivitySampleLimit
 	if args.SampleSize != nil {
 		sampleSize = min(max(*args.SampleSize, 1), maxActivitySampleLimit)
 	}
-	result, err := previewActivitySelection(ctx, deps.Readonly, userID, args.activitySelectionCriteria, time.Now().UTC(), sampleSize)
-	if err != nil {
-		return nil, err
-	}
-	return activitySelectionPreviewResponse(result), nil
-}
-
-func previewActivitySelection(ctx context.Context, pool *pgxpool.Pool, userID string, criteria activitySelectionCriteria, now time.Time, sampleSize int) (*activitySelectionResult, error) {
-	plan, err := buildActivitySelectionPlan(userID, criteria, now, ownRecording)
-	if err != nil {
-		return nil, err
-	}
-	countSQL := "SELECT COUNT(*) FROM activities a WHERE " + strings.Join(plan.Conditions, " AND ")
-	sampleSQL := activitySelectionSelectSQL(plan, sampleSize)
-	var count int
-	var rawSample []map[string]any
-	if err := withReadonlyPoolUserTx(ctx, pool, userID, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, countSQL, plan.Params...).Scan(&count); err != nil {
-			return fmt.Errorf("count activity selection: %w", err)
+	preview := selectionPreview{selection: selection, sampleLimit: sampleSize}
+	// Count, IDs, calendar and samples come from one snapshot.
+	err = withStatistics(ctx, &Deps{Readonly: deps.Readonly}, userID, func(tx pgx.Tx, cal database.OutingCalendar) error {
+		if preview.found, err = selection.read(ctx, tx, userID, cal); err != nil {
+			return err
 		}
-		rows, err := tx.Query(ctx, sampleSQL, plan.Params...)
-		if err != nil {
-			return fmt.Errorf("sample activity selection: %w", err)
-		}
-		defer rows.Close()
-		rawSample, err = collectToolRows(rows)
+		preview.samples, err = selection.samples(ctx, tx, userID, cal, sampleStrings(preview.found.IDs, sampleSize))
 		return err
-	}); err != nil {
-		return nil, err
-	}
-	sample := make([]map[string]any, 0, len(rawSample))
-	for _, row := range rawSample {
-		sample = append(sample, formatActivityCompact(row))
-	}
-	return &activitySelectionResult{
-		Count:      count,
-		Sample:     sample,
-		Truncated:  count > sampleSize,
-		Cap:        sampleSize,
-		SampleSize: len(sample),
-		Criteria:   plan.CriteriaForResponse,
-	}, nil
-}
-
-func resolveActivitySelectionIDs(ctx context.Context, pool *pgxpool.Pool, userID string, criteria activitySelectionCriteria, now time.Time, cap int) (*activitySelectionResult, error) {
-	normalized, err := normalizeExplicitActivitySelection(criteria, cap)
+	})
 	if err != nil {
 		return nil, err
 	}
-	return resolveNormalizedActivitySelectionIDs(ctx, pool, userID, normalized, now, cap)
+	return preview.response(), nil
 }
 
-func resolveNormalizedActivitySelectionIDs(ctx context.Context, pool *pgxpool.Pool, userID string, normalized activitySelectionCriteria, now time.Time, cap int) (*activitySelectionResult, error) {
-	var result *activitySelectionResult
-	if err := withReadonlyPoolUserRepeatableReadTx(ctx, pool, userID, func(tx pgx.Tx) error {
-		var err error
-		result, err = resolveActivitySelectionIDsTx(ctx, tx, userID, normalized, now, cap)
-		return err
-	}); err != nil {
-		return nil, err
+func decodePreviewSelection(raw json.RawMessage) (previewActivitySelectionArgs, error) {
+	var args previewActivitySelectionArgs
+	if len(raw) == 0 {
+		raw = json.RawMessage(`{}`)
 	}
-	return result, nil
+	if err := decodeAggregate(raw, &args); err != nil {
+		return args, fmt.Errorf("decode preview_activity_selection args: %w", err)
+	}
+	return args, nil
 }
 
-// resolveActivitySelectionIDsTx resolves normalized explicit criteria inside
-// the caller's repeatable-read transaction so follow-up queries can inspect the
-// same snapshot without re-running the selection.
-func resolveActivitySelectionIDsTx(ctx context.Context, tx pgx.Tx, userID string, normalized activitySelectionCriteria, now time.Time, cap int) (*activitySelectionResult, error) {
-	plan := buildActivitySelectionPlanFromNormalized(userID, normalized, now, ownRecording)
-	countSQL := "SELECT COUNT(*) FROM activities a WHERE " + strings.Join(plan.Conditions, " AND ")
-	idSQL := "SELECT a.id::text FROM activities a WHERE " + strings.Join(plan.Conditions, " AND ") +
-		fmt.Sprintf(" ORDER BY a.started_at DESC NULLS LAST, a.id LIMIT %d", cap+1)
-	if len(normalized.ActivityIDs) > 0 {
-		var availableCount int
-		if err := tx.QueryRow(ctx,
-			`SELECT COUNT(*) FROM activities a WHERE a.user_id = $1 AND a.id = ANY($2::uuid[])`,
-			userID, normalized.ActivityIDs,
-		).Scan(&availableCount); err != nil {
-			return nil, fmt.Errorf("check activity availability: %w", err)
-		}
-		if availableCount < len(normalized.ActivityIDs) {
-			return nil, agent.ToolInputError("activity_ids contains an unknown or unavailable activity")
-		}
-	}
-	var count int
-	if err := tx.QueryRow(ctx, countSQL, plan.Params...).Scan(&count); err != nil {
-		return nil, fmt.Errorf("count activity selection: %w", err)
-	}
-	if len(normalized.ActivityIDs) > 0 && count < len(normalized.ActivityIDs) {
-		return nil, agent.ToolInputError("activity_ids contains an activity excluded by the selection filters")
-	}
-	if count == 0 {
-		return nil, agent.ToolInputError("selection matched no activities")
-	}
-	if cap > 0 && count > cap {
-		return nil, agent.ToolInputError(fmt.Sprintf("selection matches more than %d activities; narrow the filters", cap))
-	}
-	rows, err := tx.Query(ctx, idSQL, plan.Params...)
+// activitySelection is a checked selection of single recordings whose days are
+// fixed. A preview and the change that refers to it read the same one.
+type activitySelection struct {
+	activityWindow
+	// explicit says that the request itself named recordings, a criterion or
+	// the whole history, before any default period. Only then may it be changed.
+	explicit bool
+}
+
+func prepareActivitySelection(criteria activitySelectionCriteria, today func() (time.Time, error)) (activitySelection, error) {
+	c, err := normalizeSelectionInput(criteria)
 	if err != nil {
-		return nil, fmt.Errorf("resolve activity selection: %w", err)
+		return activitySelection{}, err
 	}
-	defer rows.Close()
-	ids := make([]string, 0, min(count, cap))
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan activity selection id: %w", err)
+	if c, err = normalizeActivityFilters(c); err != nil {
+		return activitySelection{}, err
+	}
+	w, err := prepareWindow(c, defaultActivitySelectionDays, today)
+	if err != nil {
+		return activitySelection{}, err
+	}
+	w.filters.matchEmptySubtype = true
+	return activitySelection{w, hasExplicitActivitySelection(c)}, nil
+}
+
+// selectedRecordings are all matches, newest first. IDs ends at the first one
+// over the limit of a change, Count does not.
+type selectedRecordings struct {
+	Count int
+	IDs   []string
+}
+
+func (s activitySelection) read(ctx context.Context, tx pgx.Tx, userID string, cal database.OutingCalendar) (selectedRecordings, error) {
+	var found selectedRecordings
+	if named := s.filters.ActivityIDs; len(named) > 0 {
+		var available int
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM activities a WHERE a.user_id = $1 AND a.id = ANY($2::uuid[])`, userID, named).Scan(&available); err != nil {
+			return found, fmt.Errorf("check activity availability: %w", err)
 		}
-		ids = append(ids, id)
+		if available < len(named) {
+			return found, agent.ToolInputError("activity_ids contains an unknown or unavailable activity")
+		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	plan := s.plan(userID)
+	from := "activities a"
+	if s.dates != (calendar.Range{}) {
+		from += cal.RecordingDaySQL(&plan.Params)
 	}
-	return &activitySelectionResult{
-		Count:     count,
-		IDs:       ids,
-		Truncated: false,
-		Cap:       cap,
-		Criteria:  plan.CriteriaForResponse,
-	}, nil
+	rows, err := tx.Query(ctx, "SELECT a.id::text, COUNT(*) OVER () FROM "+from+" WHERE "+strings.Join(plan.Conditions, " AND ")+
+		fmt.Sprintf(" ORDER BY a.started_at DESC NULLS LAST, a.id LIMIT %d", maxBulkTagActivityIDs+1), plan.Params...)
+	if err != nil {
+		return found, fmt.Errorf("resolve activity selection: %w", err)
+	}
+	var id string
+	if _, err = pgx.ForEachRow(rows, []any{&id, &found.Count}, func() error {
+		found.IDs = append(found.IDs, id)
+		return nil
+	}); err != nil {
+		return found, fmt.Errorf("resolve activity selection: %w", err)
+	}
+	if found.Count < len(s.filters.ActivityIDs) {
+		return found, agent.ToolInputError("activity_ids contains an activity excluded by the selection filters")
+	}
+	return found, nil
+}
+
+func (s activitySelection) plan(userID string) *activitySelectionPlan {
+	conditions, params := []string{"a.user_id = $1"}, []any{userID}
+	if len(s.filters.ActivityIDs) > 0 {
+		params = append(params, s.filters.ActivityIDs)
+		conditions = append(conditions, fmt.Sprintf("a.id = ANY($%d::uuid[])", len(params)))
+	}
+	conditions, params = s.dayConditions(conditions, params)
+	return recordingFilters(s.filters, ownRecording, conditions, params)
+}
+
+// samples reads the details of the first matches.
+func (s activitySelection) samples(ctx context.Context, tx pgx.Tx, userID string, cal database.OutingCalendar, ids []string) ([]map[string]any, error) {
+	if len(ids) == 0 {
+		return []map[string]any{}, nil
+	}
+	params, pattern := []any{userID, ids}, ""
+	if title := s.filters.TitleSearch; title != "" {
+		params, pattern = append(params, "%"+database.EscapeLike(title)+"%"), "$3"
+	}
+	rows, err := statisticsRows(ctx, tx, "SELECT "+activityRowColumns(pattern, "")+", a.sport_type, a.sub_type, a.started_at, local_day, "+
+		activityMeasures+", a.elapsed_time_s, a.avg_heart_rate, "+
+		"a.avg_speed_ms, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute "+
+		"FROM activities a "+activityNetJoin+cal.RecordingDayJoinSQL(&params)+
+		" WHERE a.user_id = $1 AND a.id = ANY($2::uuid[]) ORDER BY a.started_at DESC NULLS LAST, a.id", params)
+	if err != nil {
+		return nil, fmt.Errorf("sample activity selection: %w", err)
+	}
+	samples := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		samples = append(samples, formatRecording(row))
+	}
+	return samples, nil
+}
+
+type selectionPreview struct {
+	selection   activitySelection
+	found       selectedRecordings
+	samples     []map[string]any
+	sampleLimit int
+}
+
+// response keeps what a change needs under storedSelectionKey. It never leaves
+// the audit entry (see publicSelectionPreview).
+func (p selectionPreview) response() map[string]any {
+	stored := p.selection.stored(p.found)
+	return p.selection.withWindowCriteria(map[string]any{
+		"count":             p.found.Count,
+		"executable":        stored.Executable,
+		"sample_count":      len(p.samples),
+		"sample_activities": p.samples,
+		"cap":               map[string]any{"sample_limit": p.sampleLimit, "write_limit": maxBulkTagActivityIDs},
+		"truncated":         p.found.Count > len(p.samples),
+		storedSelectionKey:  stored,
+	})
 }
 
 // parseStrictUUID accepts only a 36-character hyphenated UUID (case-insensitive,
@@ -304,9 +314,9 @@ func normalizeStrictActivityIDs(rawIDs []string, cap int) ([]string, error) {
 	return out, nil
 }
 
-// normalizeExplicitActivitySelection validates selection criteria for bulk
-// write tools before any default period is applied.
-func normalizeExplicitActivitySelection(criteria activitySelectionCriteria, cap int) (activitySelectionCriteria, error) {
+// normalizeSelectionInput checks what a selection of single recordings demands
+// beyond the filters of the statistics, before anything is cleaned away.
+func normalizeSelectionInput(criteria activitySelectionCriteria) (activitySelectionCriteria, error) {
 	if criteria.SubType != nil {
 		trimmed := strings.TrimSpace(*criteria.SubType)
 		if trimmed == "" && *criteria.SubType != "" {
@@ -315,29 +325,33 @@ func normalizeExplicitActivitySelection(criteria activitySelectionCriteria, cap 
 		criteria.SubType = &trimmed
 	}
 	if criteria.ActivityIDs != nil {
-		strictIDs, err := normalizeStrictActivityIDs(criteria.ActivityIDs, cap)
+		ids, err := normalizeStrictActivityIDs(criteria.ActivityIDs, maxBulkTagActivityIDs)
 		if err != nil {
 			return criteria, err
 		}
-		criteria.ActivityIDs = strictIDs
+		criteria.ActivityIDs = ids
 	}
 	if strings.TrimSpace(criteria.GearID) != "" {
-		_, canonicalGearID, ok := parseStrictUUID(criteria.GearID)
+		_, gear, ok := parseStrictUUID(criteria.GearID)
 		if !ok {
 			return criteria, agent.ToolInputError("gear_id must be a UUID")
 		}
-		criteria.GearID = canonicalGearID
+		criteria.GearID = gear
 	}
-	normalized, err := normalizeActivitySelectionCriteria(criteria)
-	if err != nil {
-		return normalized, err
+	if criteria.CountryCodes != nil {
+		if len(criteria.CountryCodes) == 0 {
+			return criteria, agent.ToolInputError("country_codes must not be empty")
+		}
+		if slices.ContainsFunc(criteria.CountryCodes, func(code string) bool { return !twoLetters.MatchString(code) }) {
+			return criteria, agent.ToolInputError("country_codes must contain two-letter codes")
+		}
+		criteria.CountryCodes = normalizeAgentCountryCodes(criteria.CountryCodes)
+		slices.Sort(criteria.CountryCodes)
 	}
-	if !hasExplicitActivitySelection(normalized) {
-		return normalized, agent.ToolInputError("selection requires a filter, activity_ids, or all_history: true")
-	}
-	normalized.matchEmptySubtype = true
-	return normalized, nil
+	return criteria, nil
 }
+
+var twoLetters = regexp.MustCompile(`^[A-Za-z]{2}$`)
 
 func hasExplicitActivitySelection(criteria activitySelectionCriteria) bool {
 	return len(criteria.ActivityIDs) > 0 ||
@@ -372,19 +386,15 @@ const (
 	wholeOuting
 )
 
-// buildActivitySelectionPlan selects the activities a search finds and a write
-// tool changes: every visible one, also those left out of the statistics, a
-// multisport activity and each of its legs on their own. For sums see
-// activityOutingFilter.
+// buildActivitySelectionPlan selects the activities a search finds: every
+// visible one, also those left out of the statistics, a multisport activity and
+// each of its legs on their own. For sums see activityOutingFilter, for the
+// recordings of a change activitySelection.
 func buildActivitySelectionPlan(userID string, criteria activitySelectionCriteria, now time.Time, scope recordingScope) (*activitySelectionPlan, error) {
 	normalized, err := normalizeActivitySelectionCriteria(criteria)
 	if err != nil {
 		return nil, err
 	}
-	return buildActivitySelectionPlanFromNormalized(userID, normalized, now, scope), nil
-}
-
-func buildActivitySelectionPlanFromNormalized(userID string, normalized activitySelectionCriteria, now time.Time, scope recordingScope) *activitySelectionPlan {
 	conditions := []string{"a.user_id = $1"}
 	params := []any{userID}
 
@@ -400,7 +410,7 @@ func buildActivitySelectionPlanFromNormalized(userID string, normalized activity
 
 	plan := recordingFilters(normalized, scope, conditions, params)
 	plan.CriteriaForResponse = activitySelectionCriteriaResponse(normalized, defaultDaysApplied)
-	return plan
+	return plan, nil
 }
 
 func recordingFilters(normalized activitySelectionCriteria, scope recordingScope, conditions []string, params []any) *activitySelectionPlan {
@@ -637,32 +647,50 @@ func resolveSelectionSport(criteria *activitySelectionCriteria) error {
 	return nil
 }
 
-func activitySelectionSelectSQL(plan *activitySelectionPlan, limit int) string {
-	return "SELECT " + activityRowColumns(plan.TitlePattern, "") + ", a.sport_type, a.sub_type, a.started_at, " +
-		activityMeasures + ", a.elapsed_time_s, a.avg_heart_rate, " +
-		"a.avg_speed_ms, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute " +
-		"FROM activities a " + activityNetJoin + " WHERE " + strings.Join(plan.Conditions, " AND ") + " " +
-		fmt.Sprintf("ORDER BY a.started_at DESC NULLS LAST, a.id LIMIT %d", limit)
+// maxReplayedActivityIDs is the longest list of IDs a later request repeats.
+const maxReplayedActivityIDs = 50
+
+// enteredActivityIDs counts the IDs a call named, also in the format of
+// earlier bulk changes.
+func enteredActivityIDs(args json.RawMessage) int {
+	type named struct {
+		ActivityIDs []json.RawMessage `json:"activity_ids"`
+	}
+	var in struct {
+		named
+		Selection named `json:"selection"`
+	}
+	// A field of another type leaves the rest readable.
+	_ = json.Unmarshal(args, &in)
+	return max(len(in.ActivityIDs), len(in.Selection.ActivityIDs))
 }
 
-func activitySelectionPreviewResponse(result *activitySelectionResult) map[string]any {
-	return map[string]any{
-		"count":             result.Count,
-		"sample_activities": result.Sample,
-		"criteria":          result.Criteria,
-		"cap": map[string]any{
-			"sample_limit": result.Cap,
-			"write_limit":  maxBulkTagActivityIDs,
-		},
-		"truncated": result.Truncated,
+// limitEnteredActivityIDs is limitActivityIDs for the shown arguments of a call.
+func limitEnteredActivityIDs(args any) {
+	fields, _ := args.(map[string]any)
+	ids, _ := fields["activity_ids"].([]any)
+	if len(ids) <= maxShownActivityIDs {
+		return
+	}
+	delete(fields, "activity_ids")
+	fields["activity_id_count"], fields["activity_id_examples"] = len(ids), ids[:maxShownActivityIDs]
+}
+
+// limitActivityIDs shows a short list of named recordings and only the size of
+// a long one with some examples.
+func limitActivityIDs(out map[string]any, ids []string) {
+	switch {
+	case len(ids) == 0:
+	case len(ids) <= maxShownActivityIDs:
+		out["activity_ids"] = ids
+	default:
+		out["activity_id_count"], out["activity_id_examples"] = len(ids), sampleStrings(ids, maxShownActivityIDs)
 	}
 }
 
 func activitySelectionCriteriaResponse(criteria activitySelectionCriteria, defaultDaysApplied bool) map[string]any {
 	out := map[string]any{}
-	if len(criteria.ActivityIDs) > 0 {
-		out["activity_ids"] = criteria.ActivityIDs
-	}
+	limitActivityIDs(out, criteria.ActivityIDs)
 	if criteria.SportQuery != "" {
 		out["sport_query"] = criteria.SportQuery
 	}

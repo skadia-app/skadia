@@ -73,7 +73,7 @@
     },
     "batch_set_activity_gear": {
       "area": "gear",
-      "summary": "Assign an owned gear item as primary gear for a prepared list of owned activities after…",
+      "summary": "Set primary gear on a previewed selection.",
       "write": true,
       "requires": [
         "preview_activity_selection"
@@ -81,7 +81,7 @@
     },
     "bulk_tag_activities": {
       "area": "automation_tags",
-      "summary": "Add or remove an existing tag on a prepared activity selection after user confirmation.",
+      "summary": "Add or remove a tag on a previewed selection.",
       "write": true,
       "requires": [
         "preview_activity_selection"
@@ -272,7 +272,7 @@
     },
     "preview_activity_selection": {
       "area": "activities",
-      "summary": "Preview matching activities (default 30 days).",
+      "summary": "Preview an activity selection for a change.",
       "preview": true
     },
     "query_activities": {
@@ -394,7 +394,7 @@
     },
     "start_recompute_activities": {
       "area": "activities",
-      "summary": "Start a background recompute for concrete activity IDs.",
+      "summary": "Recompute gear/lift data of previewed IDs.",
       "write": true,
       "requires": [
         "preview_activity_selection"

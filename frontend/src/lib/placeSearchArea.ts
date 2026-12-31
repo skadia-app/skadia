@@ -14,16 +14,24 @@ export function placeSearchLocale(language: string): string {
   return localeForLanguage(isSupportedLanguage(code) ? code : FALLBACK_LANGUAGE)
 }
 
-function countryName(code: string | undefined, fallback: string | undefined, locale: string): string {
-  if (code) {
-    try {
-      const name = new Intl.DisplayNames([locale], { type: 'region' }).of(code)
-      if (name && name !== code) return name
-    } catch {
-      // Not a region code: use the name the server sent.
+/** Localized country names, with a caller-provided fallback for unknown codes. */
+export function countryNameFormatter(locale: string) {
+  let names: Intl.DisplayNames | null | undefined
+  return (code: string | undefined, fallback: string | undefined): string => {
+    if (code) {
+      try {
+        if (names === undefined) {
+          names = null // Remember an unavailable formatter if construction throws.
+          names = new Intl.DisplayNames([locale], { type: 'region' })
+        }
+        const name = names?.of(code)
+        if (name && name !== code) return name
+      } catch {
+        // Invalid region code: use the fallback.
+      }
     }
+    return fallback ?? ''
   }
-  return fallback ?? ''
 }
 
 /**
@@ -45,7 +53,7 @@ export function placeAreaLine(
     !!referenceCountryCode &&
     !!area.country_code &&
     area.country_code.toUpperCase() === referenceCountryCode.toUpperCase()
-  const country = sameCountry ? '' : countryName(area.country_code, area.country, locale)
+  const country = sameCountry ? '' : countryNameFormatter(locale)(area.country_code, area.country)
 
   const parts: string[] = []
   // The last place part without its postcode, to drop a repeat of it.

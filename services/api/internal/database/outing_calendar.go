@@ -161,6 +161,12 @@ func (c OutingCalendar) zoneSQL(bind func(any) string) func(zone string) string 
 	return func(zone string) string { return "NULLIF(" + f.knownZoneSQL(zone) + ", '')" }
 }
 
+// RecordingDaySQL joins local_day to activity a, together with the parent that
+// RecordingDayJoinSQL expects.
+func (c OutingCalendar) RecordingDaySQL(args *[]any) string {
+	return outingParentJoinSQL + c.RecordingDayJoinSQL(args)
+}
+
 // RecordingDayJoinSQL supplies local_day for activity a with its real parent
 // whole (from ActivityNetJoinSQL or a ranked outing). Only a leg can borrow a
 // zone. Its siblings include legs excluded by any of the caller's filters.

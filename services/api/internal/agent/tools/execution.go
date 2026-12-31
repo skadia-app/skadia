@@ -76,37 +76,24 @@ func (e *ExecutionEnvelope) PrepareConfirmation(ctx context.Context, req ToolExe
 	return &PreparedConfirmation{Summary: prepared.Summary, SummaryParams: prepared.SummaryParams, ExpiresAt: prepared.ExpiresAt, Response: prepared.Response}, nil
 }
 
-// executePreview runs an authorized call of a preview tool.
+// executePreview runs an authorized call of a preview tool. A calculation can
+// need both pools, so the connection of the audit entry is free meanwhile.
 func (e *ExecutionEnvelope) executePreview(ctx context.Context, tool *Tool, req ToolExecutionRequest) (any, error) {
-	if tool.Name == "dry_run_rule" {
-		return e.previewRule(ctx, tool, req)
+	args, deps := req.Args, &PreviewExecutionDeps{Readonly: e.Deps.Readonly, SQLAgent: e.Deps.SQLAgent}
+	finish := func(detail json.RawMessage, _ int64) (any, error) { return decodePreview(detail) }
+	switch tool.Name {
+	case "dry_run_rule":
+		args, deps.rules = agent.PublicRulePreviewArgs(args), bindRulePreviewReads(e.Deps, req.UserID)
+	case previewSelectionTool:
+		// The reference names the entry, which is completed before it gets out.
+		deps.today, finish = bindReadServices(ctx, e.Deps, req.UserID).day, publicSelectionPreview
 	}
-	detail, executed, err := e.audit().WithAuditSlot(ctx, previewAuditRow(tool, req, req.Args), func(ctx context.Context, _ pgx.Tx) (json.RawMessage, error) {
-		return e.preview(ctx, tool, req, &PreviewExecutionDeps{Readonly: e.Deps.Readonly, SQLAgent: e.Deps.SQLAgent})
-	})
-	// A preview must describe this request, even when a provider reuses
-	// an ID belonging to a different tool or a finished operation.
-	if errors.Is(err, agent.ErrAuditInFlight) || (err == nil && !executed) {
-		return nil, agent.ErrReadAuditConflict
-	}
-	if err != nil {
-		return nil, err
-	}
-	return decodePreview(detail)
-}
-
-// previewRule needs both pools for the calculation, so unlike other previews
-// it must not keep the connection of the audit entry until it is done.
-func (e *ExecutionEnvelope) previewRule(ctx context.Context, tool *Tool, req ToolExecutionRequest) (any, error) {
-	return e.runReserved(ctx, previewAuditRow(tool, req, agent.PublicRulePreviewArgs(req.Args)), func() (any, json.RawMessage, error) {
-		detail, err := e.preview(ctx, tool, req, &PreviewExecutionDeps{
-			Readonly: e.Deps.Readonly,
-			rules:    bindRulePreviewReads(e.Deps, req.UserID),
-		})
+	return e.runReserved(ctx, previewAuditRow(tool, req, args), func(id int64) (any, json.RawMessage, error) {
+		detail, err := e.preview(ctx, tool, req, deps)
 		if err != nil {
 			return nil, detail, err
 		}
-		out, err := decodePreview(detail)
+		out, err := finish(detail, id)
 		return out, detail, err
 	})
 }
@@ -144,7 +131,7 @@ func decodePreview(detail json.RawMessage) (any, error) {
 // runReserved commits the audit entry before the call runs and its outcome
 // afterwards. No connection stays checked out in between. The result is only
 // returned once its outcome is recorded.
-func (e *ExecutionEnvelope) runReserved(ctx context.Context, entry database.AgentAuditRow, run func() (any, json.RawMessage, error)) (any, error) {
+func (e *ExecutionEnvelope) runReserved(ctx context.Context, entry database.AgentAuditRow, run func(id int64) (any, json.RawMessage, error)) (any, error) {
 	if e.Deps.DB == nil || e.Deps.Audit == nil {
 		return nil, fmt.Errorf("audited read tool requires audit storage")
 	}
@@ -156,7 +143,7 @@ func (e *ExecutionEnvelope) runReserved(ctx context.Context, entry database.Agen
 	if !claimed || row == nil || row.ResultStatus != "pending" {
 		return nil, agent.ErrReadAuditConflict
 	}
-	result, detail, execErr := run()
+	result, detail, execErr := run(row.ID)
 	status := "executed"
 	if execErr != nil {
 		status = "error"
@@ -194,6 +181,15 @@ func (e *ExecutionEnvelope) RecordDeclined(ctx context.Context, req ToolExecutio
 	ctx, err := e.account(ctx, req.UserID)
 	if err != nil {
 		return err
+	}
+	if e.boundWrite(req.ToolName) != nil {
+		row, err := e.readAudit(ctx, req.UserID, func(q database.Querier) (*database.AgentAuditRow, error) {
+			return e.loadAuditSlot(ctx, q, req.UserID, req.SessionID, req.ToolCallID)
+		})
+		if err != nil {
+			return err
+		}
+		return e.RecordDeclinedAction(ctx, formatActionID(row.ID), req.UserID, reason)
 	}
 	status := "declined"
 	if reason == "timeout" {
@@ -336,11 +332,11 @@ func hasExtremeExponent(value any) bool {
 	return false
 }
 
-// Only identify known distance bounds in aggregate calls. Other arguments
+// Only identify the distance bounds of tools that take them at the top level. Other arguments
 // may contain arbitrary keys, including inside nested selections.
 func exponentInputError(toolName string, instance any) agent.ToolInputError {
 	switch toolName {
-	case "aggregate_stats", "aggregate_time_series", "compare_periods":
+	case "aggregate_stats", "aggregate_time_series", "compare_periods", previewSelectionTool:
 		fields, _ := instance.(map[string]any)
 		for _, field := range aggregateDistanceBounds {
 			if n, ok := fields[field].(json.Number); ok && hasExtremeExponent(n) {
@@ -398,7 +394,7 @@ func validateToolInput(toolName string, compiled *jsonschema.Schema, args json.R
 		}
 		switch toolName {
 		case "get_activity_detail", "get_activity_tags", "query_activities", "aggregate_stats", "aggregate_time_series", "query_records", "compare_periods", "search_routes",
-			"tag_activity", "bulk_tag_activities", "batch_set_activity_gear", "update_gear_metadata", "record_health_metric",
+			"tag_activity", previewSelectionTool, "bulk_tag_activities", "batch_set_activity_gear", "start_recompute_activities", "update_gear_metadata", "record_health_metric",
 			"list_automation_rules", "list_tags", "get_isochrone", weatherToolName,
 			"resolve_route_place", "resolve_route_feature", "resolve_user_location", "geocode_place", "get_routing_coverage", "analyze_route_points",
 			"get_agent_service_status", "plan_route", "plan_route_between", "query_coverage", "list_routing_profiles", "suggest_route_goal", "create_routing_profile_variant":
@@ -524,11 +520,12 @@ func translateFieldSchemaInputError(path []string, inArray bool, errorKind jsons
 		return agent.ToolInputError(field + " must be positive")
 	case *kind.Maximum:
 		return agent.ToolInputError(field + " must be at most " + rule.Want.RatString())
-	case *kind.MinLength:
-		return agent.ToolInputError(field + " must not be empty")
-	case *kind.MinProperties:
+	case *kind.MinLength, *kind.MinProperties:
 		return agent.ToolInputError(field + " must not be empty")
 	case *kind.MinItems:
+		if rule.Want == 1 {
+			return agent.ToolInputError(field + " must not be empty")
+		}
 		return agent.ToolInputError(fmt.Sprintf("%s must contain at least %d entries", field, rule.Want))
 	case *kind.MaxItems:
 		return agent.ToolInputError(fmt.Sprintf("%s must contain at most %d entries", field, rule.Want))

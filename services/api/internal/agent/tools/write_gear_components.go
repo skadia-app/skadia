@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -126,16 +125,22 @@ var createChainRotationInputSchema = withRotationMetrics(`{
 var batchSetActivityGearInputSchema = json.RawMessage(`{
   "type": "object",
   "properties": {
+    "selection_ref": {"type": "string"},
+    "gear_id": {"type": "string", "format": "uuid"},
+    "role_key": {"type": "string", "enum": ["primary"]}
+  },
+  "required": ["selection_ref", "gear_id", "role_key"],
+  "additionalProperties": false
+}`)
+
+var preparedBatchGearSchema = json.RawMessage(`{
+  "type": "object",
+  "properties": {
     "gear_id": {"type": "string", "format": "uuid"},
     "role_key": {"type": "string", "enum": ["primary"]},
-    "activity_ids": {
-      "type": "array",
-      "items": {"type": "string", "format": "uuid"},
-      "maxItems": 5000
-    },
-    "selection": ` + bulkActivitySelectionSchema + `
+    "activity_ids": ` + boundActivityIDsSchema + `
   },
-  "required": ["gear_id", "role_key"],
+  "required": ["gear_id", "role_key", "activity_ids"],
   "additionalProperties": false
 }`)
 
@@ -218,17 +223,42 @@ func UpdateGearDefaultPredicatesTool() *Tool {
 func BatchSetActivityGearTool() *Tool {
 	return &Tool{
 		Name:                 "batch_set_activity_gear",
-		Description:          "Assign an owned gear item as primary gear for a prepared list of owned activities after user confirmation.",
+		Description:          "Set primary gear on a previewed selection.",
 		InputSchema:          batchSetActivityGearInputSchema,
 		Permission:           PermissionWriteSafe,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
-		PrepareWrite:         prepareBatchSetActivityGear,
 		SummaryForUser:       summarizeBatchSetActivityGear,
 		SummaryParams:        []string{"count", "gear"},
 		ExecuteWrite:         executeBatchSetActivityGear,
+		Bound: &BoundWrite{
+			Request: batchGearRequest, Prepare: prepareBatchSetActivityGear, PreparedSchema: preparedBatchGearSchema,
+			// Earlier entries hold only the recordings, not how they were chosen.
+			Earlier: &earlierInput{Schema: earlierBatchGearSchema},
+		},
 	}
+}
+
+func batchGearRequest(raw json.RawMessage) (json.RawMessage, error) {
+	in, err := decodeBatchSetActivityGearArgs(raw)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(in)
+}
+
+func decodeBatchSetActivityGearArgs(raw json.RawMessage) (batchSetActivityGearArgs, error) {
+	var in batchSetActivityGearArgs
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return in, err
+	}
+	_, gearID, ok := parseStrictUUID(in.GearID)
+	if !ok {
+		return in, agent.ToolInputError("gear_id must be a UUID")
+	}
+	in.GearID = gearID
+	return in, nil
 }
 
 type addGearComponentArgs struct {
@@ -277,10 +307,15 @@ type updateGearDefaultPredicatesArgs struct {
 }
 
 type batchSetActivityGearArgs struct {
-	GearID      string          `json:"gear_id"`
-	RoleKey     string          `json:"role_key"`
-	ActivityIDs []string        `json:"activity_ids,omitempty"`
-	Selection   json.RawMessage `json:"selection,omitempty"`
+	SelectionRef string `json:"selection_ref"`
+	GearID       string `json:"gear_id"`
+	RoleKey      string `json:"role_key"`
+}
+
+type preparedBatchGear struct {
+	GearID      string   `json:"gear_id"`
+	RoleKey     string   `json:"role_key"`
+	ActivityIDs []string `json:"activity_ids"`
 }
 
 func executeAddGearComponent(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
@@ -482,96 +517,26 @@ func executeUpdateGearDefaultPredicates(ctx context.Context, deps *WriteExecutio
 }
 
 func executeBatchSetActivityGear(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	if err := validateArgs("batch_set_activity_gear", batchSetActivityGearInputSchema, args); err != nil {
+	var in preparedBatchGear
+	if err := decodePrepared("batch_set_activity_gear", preparedBatchGearSchema, args, &in); err != nil {
 		return nil, err
 	}
-	var in batchSetActivityGearArgs
-	if err := json.Unmarshal(args, &in); err != nil {
-		return nil, err
-	}
-	_, canonicalGearID, ok := parseStrictUUID(in.GearID)
-	if !ok || in.RoleKey != "primary" {
+	_, gearID, ok := parseStrictUUID(in.GearID)
+	if !ok {
 		return nil, fmt.Errorf("INVALID_ARGUMENT")
 	}
-	in.GearID = canonicalGearID
-	if len(in.ActivityIDs) == 0 {
-		return nil, fmt.Errorf("UNSAFE_SELECTION: batch_set_activity_gear requires prepared concrete activity_ids")
-	}
-	if len(in.Selection) > 0 && string(in.Selection) != "null" && string(in.Selection) != "{}" {
-		return nil, fmt.Errorf("UNSAFE_SELECTION: ExecuteWrite rejects unresolved activity selections")
-	}
-	activityIDs, err := normalizeStrictActivityIDs(in.ActivityIDs, 0)
-	if err != nil {
+	ids, err := normalizeStrictActivityIDs(in.ActivityIDs, maxBulkTagActivityIDs)
+	if err != nil || len(ids) != len(in.ActivityIDs) {
 		return nil, fmt.Errorf("INVALID_ARGUMENT")
 	}
-	if len(activityIDs) != len(in.ActivityIDs) {
-		return nil, fmt.Errorf("INVALID_ARGUMENT: duplicate activity_id")
-	}
-	if err := assignPrimaryGear(ctx, deps, userID, in.GearID, activityIDs); err != nil {
+	if err := assignPrimaryGear(ctx, deps, userID, gearID, ids); err != nil {
 		return nil, err
 	}
-	return map[string]any{"affected_count": len(activityIDs), "gear_id": in.GearID, "role_key": in.RoleKey, "status": "ok"}, nil
+	return map[string]any{"affected_count": len(ids), "gear_id": gearID, "role_key": in.RoleKey, "status": "ok"}, nil
 }
 
-func prepareBatchSetActivityGear(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (*PreparedWrite, error) {
-	var in batchSetActivityGearArgs
-	if err := json.Unmarshal(raw, &in); err != nil {
-		return nil, err
-	}
-	in.GearID = strings.TrimSpace(in.GearID)
-	if in.GearID == "" {
-		return nil, agent.ToolInputError("gear_id is required")
-	}
-	_, canonicalGearID, ok := parseStrictUUID(in.GearID)
-	if !ok {
-		return nil, agent.ToolInputError("gear_id must be a UUID")
-	}
-	in.GearID = canonicalGearID
-	if in.RoleKey != "primary" {
-		return nil, agent.ToolInputError("role_key must be primary")
-	}
-	trimmedSelection := bytes.TrimSpace(in.Selection)
-	hasSelection := len(trimmedSelection) > 0 && !bytes.Equal(trimmedSelection, []byte("null"))
-	hasDirectIDs := in.ActivityIDs != nil
-	if hasDirectIDs && hasSelection {
-		return nil, agent.ToolInputError("use either activity_ids or selection, not both")
-	}
-	if !hasDirectIDs && !hasSelection {
-		return nil, agent.ToolInputError("selection or activity_ids is required")
-	}
-	var criteria activitySelectionCriteria
-	if hasSelection {
-		if err := json.Unmarshal(trimmedSelection, &criteria); err != nil {
-			return nil, agent.ToolInputError("selection must be an object")
-		}
-	} else {
-		criteria.ActivityIDs = in.ActivityIDs
-	}
-	normalized, err := normalizeExplicitActivitySelection(criteria, maxBulkTagActivityIDs)
-	if err != nil {
-		return nil, err
-	}
-	owned, err := deps.DB.GearOwnedBy(ctx, in.GearID, userID)
-	if err != nil {
-		return nil, err
-	}
-	if !owned {
-		return nil, fmt.Errorf("FORBIDDEN")
-	}
-	pool, err := readonlyPool(deps)
-	if err != nil {
-		return nil, err
-	}
-	selection, err := resolveNormalizedActivitySelectionIDs(ctx, pool, userID, normalized, time.Now().UTC(), maxBulkTagActivityIDs)
-	if err != nil {
-		return nil, err
-	}
-	prepared := batchSetActivityGearArgs{
-		GearID:      in.GearID,
-		RoleKey:     in.RoleKey,
-		ActivityIDs: selection.IDs,
-	}
-	preparedRaw, err := json.Marshal(prepared)
+func prepareBatchSetActivityGear(ctx context.Context, deps *Deps, userID string, raw json.RawMessage, selection *selectionReference) (*PreparedWrite, error) {
+	in, err := decodeBatchSetActivityGearArgs(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -579,22 +544,18 @@ func prepareBatchSetActivityGear(ctx context.Context, deps *Deps, userID string,
 	if err != nil {
 		return nil, err
 	}
+	ids, err := selection.readBound(ctx, deps, userID)
+	if err != nil {
+		return nil, err
+	}
+	args, err := json.Marshal(preparedBatchGear{GearID: in.GearID, RoleKey: in.RoleKey, ActivityIDs: ids})
+	if err != nil {
+		return nil, err
+	}
+	summary := batchSetGearSummary(gearName, len(ids))
 	return &PreparedWrite{
-		Summary:       batchSetGearSummary(gearName, selection.Count).Text,
-		SummaryParams: batchSetGearSummary(gearName, selection.Count).Params,
-		Preview: map[string]any{
-			"kind":           "batch_set_activity_gear",
-			"gear_id":        in.GearID,
-			"gear_name":      gearName,
-			"role_key":       in.RoleKey,
-			"activity_count": selection.Count,
-			"criteria":       selection.Criteria,
-			"sample_ids":     sampleStrings(selection.IDs, 10),
-			"cap": map[string]any{
-				"activity_id_limit": maxBulkTagActivityIDs,
-			},
-		},
-		Args: preparedRaw,
+		Args: args, Summary: summary.Text, SummaryParams: summary.Params,
+		Preview: selection.describe(map[string]any{"gear_id": in.GearID, "gear_name": gearName, "role_key": in.RoleKey, "activity_count": len(ids)}, ids),
 	}, nil
 }
 
@@ -683,8 +644,8 @@ func summarizeUpdateGearDefaultPredicates(ctx context.Context, deps *Deps, userI
 }
 
 func summarizeBatchSetActivityGear(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
-	var in batchSetActivityGearArgs
-	if err := json.Unmarshal(args, &in); err != nil {
+	var in preparedBatchGear
+	if err := decodePrepared("batch_set_activity_gear", preparedBatchGearSchema, args, &in); err != nil {
 		return WriteSummary{}, err
 	}
 	gearName, err := ownedGearName(ctx, deps, in.GearID, userID)

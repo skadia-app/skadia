@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -33,8 +34,13 @@ type applyAutomationRuleRetroArgs struct {
 }
 
 type startRecomputeActivitiesArgs struct {
+	SelectionRef string   `json:"selection_ref"`
+	Scope        []string `json:"scope,omitempty"`
+}
+
+type preparedRecompute struct {
 	ActivityIDs []string `json:"activity_ids"`
-	Scope       []string `json:"scope,omitempty"`
+	Scope       []string `json:"scope"`
 }
 
 type savePlannedRouteArgs struct {
@@ -108,20 +114,54 @@ func ApplyAutomationRuleRetroactivelyTool() *Tool {
 	}
 }
 
+const recomputeScopeSchema = `{"type": "array", "items": {"type": "string", "enum": ["gear_usage", "lift_stats"]}}`
+
+var preparedRecomputeSchema = json.RawMessage(`{
+  "type": "object",
+  "properties": {"activity_ids": ` + boundActivityIDsSchema + `, "scope": ` + recomputeScopeSchema + `},
+  "required": ["activity_ids", "scope"],
+  "additionalProperties": false
+}`)
+
 func StartRecomputeActivitiesTool() *Tool {
 	return &Tool{
 		Name:                 "start_recompute_activities",
-		Description:          "Start a background recompute for concrete activity IDs. This recomputes derived gear/lift data only; it does not re-import original files.",
-		InputSchema:          json.RawMessage(`{"type":"object","required":["activity_ids"],"properties":{"activity_ids":{"type":"array","minItems":1,"maxItems":5000,"items":{"type":"string","format":"uuid"}},"scope":{"type":"array","items":{"type":"string","enum":["gear_usage","lift_stats"]}}},"additionalProperties":false}`),
+		Description:          "Recompute gear/lift data of previewed IDs.",
+		InputSchema:          json.RawMessage(`{"type":"object","required":["selection_ref"],"properties":{"selection_ref":{"type":"string"},"scope":` + recomputeScopeSchema + `},"additionalProperties":false}`),
 		Permission:           PermissionWriteSafe,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeStartRecomputeActivities,
 		SummaryParams:        []string{"count"},
-		PrepareWrite:         prepareStartRecomputeActivities,
 		ExecuteWrite:         executeStartRecomputeActivities,
+		Bound: &BoundWrite{
+			Request: recomputeRequest, Prepare: prepareStartRecomputeActivities, PreparedSchema: preparedRecomputeSchema,
+			Earlier: &earlierInput{Schema: earlierRecomputeSchema, Request: earlierRecomputeRequest},
+		},
 	}
+}
+
+func recomputeRequest(raw json.RawMessage) (json.RawMessage, error) {
+	args, err := decodeRecomputeArgs(raw)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(args)
+}
+
+func decodeRecomputeArgs(raw json.RawMessage) (args startRecomputeActivitiesArgs, err error) {
+	err = json.Unmarshal(raw, &args)
+	args.Scope = recomputeScope(args.Scope)
+	return args, err
+}
+
+// recomputeScope treats a missing and an empty scope as the default.
+func recomputeScope(scope []string) []string {
+	if len(scope) == 0 {
+		return []string{"gear_usage", "lift_stats"}
+	}
+	return scope
 }
 
 func SavePlannedRouteTool() *Tool {
@@ -320,80 +360,79 @@ func executeApplyAutomationRuleRetroactively(ctx context.Context, deps *WriteExe
 	if err != nil {
 		return nil, err
 	}
-	return scheduleActivityJob(ctx, deps, userID, activityJob{ids: activityIDs, rule: rule, ruleRef: args.RuleID})
+	jobID, err := scheduleActivityJob(ctx, deps, userID, activityJob{ids: activityIDs, rule: rule, ruleRef: args.RuleID})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"status": "started", "job_id": jobID, "activity_count": len(activityIDs)}, nil
 }
 
 func summarizeStartRecomputeActivities(_ context.Context, _ *Deps, _ string, raw json.RawMessage) (WriteSummary, error) {
-	var args startRecomputeActivitiesArgs
-	if err := json.Unmarshal(raw, &args); err != nil {
+	var args preparedRecompute
+	if err := decodePrepared("start_recompute_activities", preparedRecomputeSchema, raw, &args); err != nil {
 		return WriteSummary{}, err
 	}
-	return recomputeSummary(len(args.ActivityIDs)), nil
+	return recomputeSummary(args), nil
 }
 
-func recomputeSummary(count int) WriteSummary {
+func recomputeSummary(args preparedRecompute) WriteSummary {
 	return WriteSummary{
-		Text:   fmt.Sprintf("Recompute %d activities", count),
-		Params: map[string]any{"count": count},
+		Text:   fmt.Sprintf("Recompute %d activities (%s)", len(args.ActivityIDs), strings.Join(args.Scope, ", ")),
+		Params: map[string]any{"count": len(args.ActivityIDs)},
 	}
 }
 
-func prepareStartRecomputeActivities(_ context.Context, _ *Deps, _ string, raw json.RawMessage) (*PreparedWrite, error) {
-	var args startRecomputeActivitiesArgs
-	if err := json.Unmarshal(raw, &args); err != nil {
-		return nil, err
-	}
-	args.ActivityIDs = dedupeNonEmpty(args.ActivityIDs)
-	if len(args.ActivityIDs) == 0 {
-		return nil, fmt.Errorf("activity_ids required")
-	}
-	if len(args.ActivityIDs) > 5000 {
-		return nil, fmt.Errorf("too many activities selected: %d > 5000", len(args.ActivityIDs))
-	}
-	if len(args.Scope) == 0 {
-		args.Scope = []string{"gear_usage", "lift_stats"}
-	}
-	prepared, err := json.Marshal(args)
+func prepareStartRecomputeActivities(ctx context.Context, deps *Deps, userID string, raw json.RawMessage, selection *selectionReference) (*PreparedWrite, error) {
+	in, err := decodeRecomputeArgs(raw)
 	if err != nil {
 		return nil, err
 	}
-	return &PreparedWrite{
-		Summary:       recomputeSummary(len(args.ActivityIDs)).Text,
-		SummaryParams: recomputeSummary(len(args.ActivityIDs)).Params,
-		Preview: map[string]any{
-			"kind":           "activity_recompute",
-			"activity_count": len(args.ActivityIDs),
-			"scope":          args.Scope,
-			"sample_ids":     sampleStrings(args.ActivityIDs, 10),
-		},
-		Args: prepared,
-	}, nil
+	if !selection.stored.ByID {
+		return nil, agent.ToolInputError("a recompute needs a preview with explicit activity_ids")
+	}
+	ids, err := selection.readBound(ctx, deps, userID)
+	if err != nil {
+		return nil, err
+	}
+	bound := preparedRecompute{ActivityIDs: ids, Scope: in.Scope}
+	args, err := json.Marshal(bound)
+	if err != nil {
+		return nil, err
+	}
+	preview := selection.describe(map[string]any{"activity_count": len(ids), "scope": in.Scope}, ids)
+	if slices.Contains(in.Scope, "lift_stats") {
+		// New lift values change the distance that counts for the gear.
+		preview["gear_usage_may_change"] = true
+	}
+	summary := recomputeSummary(bound)
+	return &PreparedWrite{Args: args, Summary: summary.Text, SummaryParams: summary.Params, Preview: preview}, nil
 }
 
 func executeStartRecomputeActivities(ctx context.Context, deps *WriteExecutionDeps, userID string, raw json.RawMessage) (any, error) {
-	var args startRecomputeActivitiesArgs
-	if err := json.Unmarshal(raw, &args); err != nil {
+	var args preparedRecompute
+	if err := decodePrepared("start_recompute_activities", preparedRecomputeSchema, raw, &args); err != nil {
 		return nil, err
 	}
-	ids, err := checkedRefreshIDs(ctx, deps, userID, args.ActivityIDs)
+	ids, err := normalizeStrictActivityIDs(args.ActivityIDs, maxBulkTagActivityIDs)
 	if err != nil {
 		return nil, err
 	}
-	return scheduleActivityJob(ctx, deps, userID, activityJob{ids: ids, scope: recomputeScopeSet(args.Scope)})
+	// Nobody can delete one of them until the acceptance is saved.
+	if err := database.HoldOwnedActivitiesTx(ctx, deps.Tx, userID, ids); err != nil {
+		return nil, err
+	}
+	jobID, err := scheduleActivityJob(ctx, deps, userID, activityJob{ids: ids, scope: recomputeScopeSet(args.Scope)})
+	if err != nil {
+		return nil, err
+	}
+	return recomputeAccepted(jobID, len(ids)), nil
 }
 
-func checkedRefreshIDs(ctx context.Context, deps *WriteExecutionDeps, userID string, selection []string) ([]string, error) {
-	if len(selection) == 0 || len(selection) > 5000 {
-		return nil, fmt.Errorf("invalid activity selection")
-	}
-	ids := make([]string, 0, len(selection))
-	for _, id := range selection {
-		if err := requireOwnedActivity(ctx, deps, id, userID); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, nil
+// recomputeAccepted says only what is saved with the change. Whether the work
+// starts shows after the commit, and it can still be lost with the process. The
+// ID was only assigned: a job with it may never exist.
+func recomputeAccepted(jobID string, count int) map[string]any {
+	return map[string]any{"status": "accepted", "job_id": jobID, "activity_count": count, "message": "Accepted for an attempt to start. This does not prove that the recompute started."}
 }
 
 func summarizeSavePlannedRoute(_ context.Context, _ *Deps, _ string, raw json.RawMessage) (WriteSummary, error) {

@@ -11227,6 +11227,30 @@
             "external_geocoding": "Ort über externen Dienst suchen?",
             "default": "Externe Abfrage ausführen?"
           }
+        },
+        "criteria": {
+          "activityIds": "Einzeln ausgewählte Aktivitäten",
+          "allHistory": "Gesamter Verlauf",
+          "countries": "Länder",
+          "from": "Von",
+          "to": "Bis",
+          "days": "Letzte Tage",
+          "gearId": "Gear-ID",
+          "commute": "Pendeln",
+          "electric": "E-Bike",
+          "indoor": "Indoor",
+          "virtual": "Virtuell",
+          "maxDistance": "Distanz höchstens",
+          "minDistance": "Distanz mindestens",
+          "sport": "Sportart",
+          "subType": "Unterart",
+          "title": "Titel enthält"
+        },
+        "recompute": {
+          "scope": "Neuberechnung",
+          "gearUsage": "Gear-Nutzung",
+          "liftStats": "Lift-Werte",
+          "gearUsageMayChange": "Dabei kann sich auch die Gear-Nutzung ändern."
         }
       },
       "unknown": "Entscheidung unbekannt",
@@ -11436,6 +11460,7 @@
         "invalid_input": "Die Angaben für das Tool sind ungültig oder fehlen.",
         "route_preview_gone": "Die Routenvorschau ist nicht mehr verfügbar. Vielleicht ist die Route schon gespeichert.",
         "call_conflict": "Die Aufrufkennung war bereits vergeben.",
+        "outcome_unknown": "Ob die Änderung gespeichert wurde, ist unklar. Prüfe es, bevor du sie erneut anforderst.",
         "timeout": "Das Zeitlimit wurde erreicht.",
         "cancelled": "Der Vorgang wurde abgebrochen.",
         "declined": "Du hast den Vorgang abgelehnt.",

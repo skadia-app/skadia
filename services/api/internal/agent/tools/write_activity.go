@@ -194,16 +194,6 @@ func writeActivityMetadata(ctx context.Context, deps *WriteExecutionDeps, userID
 	return map[string]any{"affected_id": activity.ID, "activity_id": activity.ID, "status": "ok"}, nil
 }
 
-func prepareTagActivity(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (*PreparedWrite, error) {
-	var in tagActivityArgs
-	if err := json.Unmarshal(raw, &in); err != nil {
-		return nil, err
-	}
-	return prepareAssignment(ctx, deps, userID, bulkTagActivitiesArgs{
-		TagName: strings.TrimSpace(in.TagName), Mode: in.Mode, Selection: activitySelectionCriteria{ActivityIDs: []string{in.ActivityID}},
-	}, true)
-}
-
 func executeTagActivity(ctx context.Context, deps *WriteExecutionDeps, userID string, raw json.RawMessage) (any, error) {
 	var in tagActivityArgs
 	if err := json.Unmarshal(raw, &in); err != nil {

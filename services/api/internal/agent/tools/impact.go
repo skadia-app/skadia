@@ -90,11 +90,11 @@ var toolImpacts = map[string]Impact{
 	"enable_automation_rule":              impactBroadSingle,
 	"update_gear_default_predicates":      impactBroadSingle,
 	"apply_automation_rule_retroactively": {Broad: true, Objects: ObjectsMany},
-	"start_recompute_activities":          {Broad: true, Objects: ObjectsDynamic, CountObjects: countStartRecomputeActivities},
+	"start_recompute_activities":          {Broad: true, Objects: ObjectsDynamic, CountObjects: countBoundActivities},
 
 	// Multiple objects.
-	"bulk_tag_activities":     {Objects: ObjectsDynamic, CountObjects: countBulkTagActivities},
-	"batch_set_activity_gear": {Objects: ObjectsDynamic, CountObjects: countBatchSetActivityGear},
+	"bulk_tag_activities":     {Objects: ObjectsDynamic, CountObjects: countBoundActivities},
+	"batch_set_activity_gear": {Objects: ObjectsDynamic, CountObjects: countBoundActivities},
 	// Broad for a call that sets applicable_sport_predicates: the gear then
 	// becomes the default for future activities of those sports.
 	"create_gear":           {Objects: ObjectsDynamic, CountObjects: countCreateGear, BroadWhen: createGearSetsDefaults},
@@ -118,28 +118,17 @@ var toolImpacts = map[string]Impact{
 	"save_planned_route":             impactSingle,
 }
 
-// countBulkTagActivities counts the prepared activity IDs that the write
-// executes. Unprepared arguments (a bare selection) have no known count.
-func countBulkTagActivities(args json.RawMessage) (int, error) {
-	in, err := decodeBulkTagActivitiesArgs(args)
-	if err != nil {
-		return 0, err
+// countBoundActivities counts the recordings of a prepared change. The request
+// of a caller names only a preview and has no known count.
+func countBoundActivities(args json.RawMessage) (int, error) {
+	var in struct {
+		ActivityIDs []string `json:"activity_ids"`
 	}
-	if !in.Prepared {
-		return 0, fmt.Errorf("bulk_tag_activities count requires prepared arguments")
-	}
-	return len(in.PreparedActivityIDs), nil
-}
-
-// countBatchSetActivityGear counts the distinct activity IDs of the prepared
-// arguments. Arguments that still carry a selection have no known count.
-func countBatchSetActivityGear(args json.RawMessage) (int, error) {
-	var in batchSetActivityGearArgs
 	if err := json.Unmarshal(args, &in); err != nil {
 		return 0, err
 	}
-	if sel := strings.TrimSpace(string(in.Selection)); sel != "" && sel != "null" && sel != "{}" {
-		return 0, fmt.Errorf("batch_set_activity_gear count requires prepared activity_ids")
+	if len(in.ActivityIDs) == 0 {
+		return 0, fmt.Errorf("count requires prepared activity_ids")
 	}
 	return countDistinctNonEmpty(in.ActivityIDs), nil
 }
@@ -170,14 +159,6 @@ func countCreateChainRotation(args json.RawMessage) (int, error) {
 		return 0, err
 	}
 	return 1 + countDistinctNonEmpty(in.ComponentIDs), nil
-}
-
-func countStartRecomputeActivities(args json.RawMessage) (int, error) {
-	var in startRecomputeActivitiesArgs
-	if err := json.Unmarshal(args, &in); err != nil {
-		return 0, err
-	}
-	return countDistinctNonEmpty(in.ActivityIDs), nil
 }
 
 func countDistinctNonEmpty(values []string) int {

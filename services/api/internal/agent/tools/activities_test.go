@@ -336,9 +336,9 @@ func TestActivityToolsCountMergedRecordingsOnce(t *testing.T) {
 	if rows, err := queryRowsForUser(ctx, deps, userID, routesSQL, params...); err != nil || len(rows) != 1 {
 		t.Fatalf("routes = %v, err = %v; want one activity", rows, err)
 	}
-	found, err := resolveActivitySelectionIDs(ctx, pool, userID, activitySelectionCriteria{Days: new(30)}, now, 10)
-	if err != nil || found.Count != 1 {
-		t.Fatalf("activity search = %+v, err = %v; want one activity", found, err)
+	found := selectRecordings(t, deps, userID, `{"days":30}`)
+	if found.Count != 1 {
+		t.Fatalf("activity search = %+v; want one activity", found)
 	}
 	for query, want := range map[string]int{"Merged": 1, "Original": 0, "Group": 0} {
 		raw, err := json.Marshal(resolveEntityArgs{EntityType: "activity", Query: query})
@@ -353,9 +353,9 @@ func TestActivityToolsCountMergedRecordingsOnce(t *testing.T) {
 			t.Errorf("activities named %q = %v, want %d", query, n, want)
 		}
 	}
-	named, err := resolveActivitySelectionIDs(ctx, pool, userID, activitySelectionCriteria{ActivityIDs: []string{source}}, now, 10)
-	if err != nil || named.Count != 1 {
-		t.Fatalf("activity named by ID = %+v, err = %v; want it reachable", named, err)
+	named := selectRecordings(t, deps, userID, `{"activity_ids":`+idList(source)+`}`)
+	if named.Count != 1 {
+		t.Fatalf("activity named by ID = %+v; want it reachable", named)
 	}
 }
 
@@ -606,32 +606,29 @@ func TestBulkTagActivitiesPrepareAndExecuteUsesPreparedIDsOnly(t *testing.T) {
 	}
 
 	db := &database.DB{Pool: pool}
-	prepared, err := prepareBulkTagActivities(ctx, &Deps{DB: db, Readonly: pool}, userA, json.RawMessage(`{
-		"tag_name":"Bulk",
-		"mode":"add",
-		"selection":{"sport_type":"running","min_distance_km":10,"days":30}
-	}`))
+	deps := &Deps{DB: db, Readonly: testdb.OpenReadonly(t)}
+	prepared, err := prepareBulkTagActivities(ctx, deps, userA, json.RawMessage(`{"tag_name":"Bulk","mode":"add"}`),
+		referenceTo(t, deps, userA, `{"sport_type":"running","min_distance_km":10,"days":30}`))
 	if err != nil {
 		t.Fatalf("prepareBulkTagActivities: %v", err)
 	}
-	var preparedArgs bulkTagActivitiesArgs
+	var preparedArgs preparedBulkTag
 	if err := json.Unmarshal(prepared.Args, &preparedArgs); err != nil {
 		t.Fatalf("decode prepared args: %v", err)
 	}
-	if !reflect.DeepEqual(preparedArgs.PreparedActivityIDs, []string{ownMatch}) {
-		t.Fatalf("prepared ids = %#v, want only %s", preparedArgs.PreparedActivityIDs, ownMatch)
+	if !reflect.DeepEqual(preparedArgs.ActivityIDs, []string{ownMatch}) {
+		t.Fatalf("prepared ids = %#v, want only %s", preparedArgs.ActivityIDs, ownMatch)
 	}
-
-	preparedArgs.Selection = activitySelectionCriteria{ActivityIDs: []string{otherUserActivity, ownNonMatch}, AllHistory: true}
-	executeRaw, err := json.Marshal(preparedArgs)
-	if err != nil {
-		t.Fatalf("marshal execute args: %v", err)
+	// A request next to the prepared arguments is refused, not selected again.
+	mixed := json.RawMessage(strings.Replace(string(prepared.Args), "{", `{"selection_ref":"s1:1",`, 1))
+	if _, err := executeBulkTagActivities(ctx, &WriteExecutionDeps{Deps: &Deps{DB: db}}, userA, mixed); err == nil {
+		t.Fatal("accepted a request as prepared arguments")
 	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatalf("begin tx: %v", err)
 	}
-	result, execErr := executeBulkTagActivities(ctx, &WriteExecutionDeps{Deps: &Deps{DB: db}, Tx: tx}, userA, executeRaw)
+	result, execErr := executeBulkTagActivities(ctx, &WriteExecutionDeps{Deps: &Deps{DB: db}, Tx: tx}, userA, prepared.Args)
 	if execErr != nil {
 		_ = tx.Rollback(ctx)
 		t.Fatalf("executeBulkTagActivities: %v", execErr)
@@ -660,25 +657,11 @@ func TestBulkTagActivitiesConcurrentWithSingleActivityWriterNoDeadlock(t *testin
 	}
 	tagID := insertActivityToolTag(t, pool, userID, "BatchRaceTag")
 
-	addRaw, err := json.Marshal(bulkTagActivitiesArgs{
-		TagName:             "BatchRaceTag",
-		Mode:                "add",
-		Prepared:            true,
-		PreparedTagID:       tagID,
-		PreparedActivityIDs: actIDs,
-		PreparedCount:       len(actIDs),
-	})
+	addRaw, err := json.Marshal(preparedBulkTag{TagID: tagID, TagName: "BatchRaceTag", Mode: "add", ActivityIDs: actIDs})
 	if err != nil {
 		t.Fatalf("marshal add args: %v", err)
 	}
-	remRaw, err := json.Marshal(bulkTagActivitiesArgs{
-		TagName:             "BatchRaceTag",
-		Mode:                "remove",
-		Prepared:            true,
-		PreparedTagID:       tagID,
-		PreparedActivityIDs: actIDs,
-		PreparedCount:       len(actIDs),
-	})
+	remRaw, err := json.Marshal(preparedBulkTag{TagID: tagID, TagName: "BatchRaceTag", Mode: "remove", ActivityIDs: actIDs})
 	if err != nil {
 		t.Fatalf("marshal remove args: %v", err)
 	}
@@ -855,14 +838,9 @@ func TestDurationAndBatchSelectionKeepParentAndLeg(t *testing.T) {
 	if err := pool.QueryRow(ctx, query, args...).Scan(&hours, &count); err != nil || count != 1 || hours != 0.5 {
 		t.Fatalf("hours %v count %v error %v", hours, count, err)
 	}
-	criteria := activitySelectionCriteria{AllHistory: true}
-	preview, err := previewActivitySelection(ctx, pool, user, criteria, now, 5)
-	if err != nil || preview.Count != 2 {
-		t.Fatalf("preview: %+v %v", preview, err)
-	}
-	selection, err := resolveActivitySelectionIDs(ctx, pool, user, criteria, now, 5)
-	if err != nil || len(selection.IDs) != 2 || !slices.Contains(selection.IDs, parent) || !slices.Contains(selection.IDs, leg) {
-		t.Fatalf("batch: %+v %v", selection, err)
+	selection := selectRecordings(t, &Deps{Readonly: testdb.OpenReadonly(t)}, user, `{"all_history":true}`)
+	if selection.Count != 2 || len(selection.IDs) != 2 || !slices.Contains(selection.IDs, parent) || !slices.Contains(selection.IDs, leg) {
+		t.Fatalf("batch: %+v", selection)
 	}
 }
 
