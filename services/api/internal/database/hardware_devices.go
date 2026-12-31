@@ -243,6 +243,34 @@ var deviceUses = []struct{ deviceType, table, activity, device string }{
 	{"sensor", "activity_developer_apps", "activity_id", "device_id"},
 }
 
+// sensorUsesSQL lists the activities (activity_id) with the devices (device_id)
+// they use as a sensor or app.
+func sensorUsesSQL() string {
+	var uses []string
+	for _, use := range deviceUses {
+		if use.deviceType == "sensor" {
+			uses = append(uses, `SELECT `+use.activity+` AS activity_id, `+use.device+` AS device_id
+			FROM `+use.table+` WHERE `+use.device+` IS NOT NULL`)
+		}
+	}
+	return strings.Join(uses, `
+			UNION ALL `)
+}
+
+// usesDeviceSQL says whether an activity, aliased as a, uses one of the devices
+// in the array devices.
+func usesDeviceSQL(devices string) string {
+	uses := make([]string, len(deviceUses))
+	for i, use := range deviceUses {
+		if use.table == "activities" {
+			uses[i] = `COALESCE(a.` + use.device + ` = ANY(` + devices + `), FALSE)`
+			continue
+		}
+		uses[i] = `a.id IN (SELECT u.` + use.activity + ` FROM ` + use.table + ` u WHERE u.` + use.device + ` = ANY(` + devices + `))`
+	}
+	return `(` + strings.Join(uses, ` OR `) + `)`
+}
+
 // deviceOutingsSQL lists the activities (outing_id) each device (device_id)
 // recorded or was worn in, once per device. The legs of a multisport activity
 // stand for the whole. Every recording counts, also one left out of the

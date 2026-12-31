@@ -62,14 +62,12 @@ func getActivitiesAsMapBatch(ctx context.Context, q dbQueryer, userID string, id
 func loadRuleInputMetadata(ctx context.Context, q dbQueryer, userID string, ids []string, inputs map[string]map[string]any) error {
 	if err := withOptionalSavepoint(ctx, q, func(sq dbQueryer) error {
 		rows, err := sq.Query(ctx, `
-			SELECT s.activity_id,
-			       COALESCE(array_agg(DISTINCT kind ORDER BY kind) FILTER (WHERE kind IS NOT NULL), '{}'),
-			       COALESCE(array_agg(DISTINCT s.device_id::text ORDER BY s.device_id::text)
-			           FILTER (WHERE s.device_id IS NOT NULL), '{}')
-			FROM activity_sensors s
-			LEFT JOIN LATERAL unnest(s.all_device_types) AS sensor(kind) ON true
-			WHERE s.activity_id = ANY($1::uuid[])
-			GROUP BY s.activity_id`, ids)
+			SELECT a.id::text,
+			       ARRAY(SELECT DISTINCT kind FROM activity_sensors s, unnest(s.all_device_types) kind
+			             WHERE s.activity_id = a.id AND kind IS NOT NULL ORDER BY kind),
+			       ARRAY(SELECT DISTINCT used.device_id::text FROM (`+sensorUsesSQL()+`) used
+			             WHERE used.activity_id = a.id ORDER BY used.device_id::text)
+			FROM unnest($1::uuid[]) AS a(id)`, ids)
 		if err != nil {
 			return err
 		}
@@ -88,10 +86,7 @@ func loadRuleInputMetadata(ctx context.Context, q dbQueryer, userID string, ids 
 			return err
 		}
 		for id, input := range inputs {
-			s, ok := byActivity[id]
-			if !ok {
-				s = sensors{[]string{}, []string{}}
-			}
+			s := byActivity[id]
 			input["has_sensor_type"] = s.types
 			input["sensor_types"] = s.types
 			input["sensor_device_ids"] = s.devices

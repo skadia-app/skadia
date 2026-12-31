@@ -15,6 +15,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
 
 func insertRuleInputActivities(t testing.TB, q dbQueryer, userID string, count int) []string {
@@ -106,6 +108,33 @@ func TestRuleInputBatch(t *testing.T) {
 	}
 }
 
+// A rule can name an app that an activity used, like a sensor.
+func TestRulesFindDevicesOfApps(t *testing.T) {
+	db, user := activitiesParentTestDB(t)
+	ids := insertRuleInputActivities(t, db.Pool, user, 2)
+	with, without := ids[0], ids[1]
+	app := upsertHWDeviceForTest(t, db, model.DeviceUpsert{UserID: user, Type: "sensor", ProductName: "Synthetic app"})
+	if _, err := db.Pool.Exec(t.Context(), `
+		INSERT INTO activity_developer_apps (activity_id, application_id, device_id) VALUES ($1, '\x01', $2)`, with, app); err != nil {
+		t.Fatal(err)
+	}
+	inputs, err := db.GetActivitiesAsMapBatch(t.Context(), user, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for op, want := range map[string]map[string]bool{
+		"contains":     {with: true, without: false},
+		"not_contains": {with: false, without: true},
+	} {
+		groups := []rules.ConditionGroup{{Logic: "and", Conditions: []rules.Condition{{Field: "sensor_device_ids", Op: op, Value: []any{app}}}}}
+		for id, matches := range want {
+			if got := rules.EvaluateGroups(groups, inputs[id]); got != matches {
+				t.Errorf("%s the app: %v for the activity with %v, want %v", op, got, inputs[id]["sensor_device_ids"], matches)
+			}
+		}
+	}
+}
+
 func TestRuleInputBatchOptionalSources(t *testing.T) {
 	_, user := activitiesParentTestDB(t)
 	ctx := t.Context()
@@ -173,6 +202,10 @@ func TestRuleInputBatchQueryBudget(t *testing.T) {
 		VALUES ($1, $2, $3, 'gps')`, user, ids[2], ids[3]); err != nil {
 		t.Fatal(err)
 	}
+	app := upsertHWDeviceForTest(t, db, model.DeviceUpsert{UserID: user, Type: "sensor", ProductName: "Synthetic app"})
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO activity_developer_apps (activity_id, application_id, device_id) VALUES ($1, '\x01', $2)`, ids[0], app); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.GetActivitiesAsMapBatch(ctx, "", ids); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("empty owner: %v", err)
 	}
@@ -181,7 +214,7 @@ func TestRuleInputBatchQueryBudget(t *testing.T) {
 		t.Fatalf("primary pool returned %d rows: %v", len(maps), err)
 	}
 
-	assertRuleInputFields(t, maps[ids[0]], map[string]any{"is_group_primary": true, "is_group_secondary": false})
+	assertRuleInputFields(t, maps[ids[0]], map[string]any{"is_group_primary": true, "is_group_secondary": false, "sensor_device_ids": []string{app}})
 	assertRuleInputFields(t, maps[ids[1]], map[string]any{"is_group_primary": false, "is_group_secondary": true})
 	assertRuleInputFields(t, maps[ids[2]], map[string]any{"is_fused": true})
 	assertRuleInputFields(t, maps[ids[3]], map[string]any{"is_fused": false})
