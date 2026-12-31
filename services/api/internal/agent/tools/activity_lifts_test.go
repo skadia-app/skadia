@@ -164,3 +164,45 @@ func TestActivityLiftMissingDistance(t *testing.T) {
 		}
 	}
 }
+
+// An unknown distance or ascent stays apart from a known zero in every single activity.
+func TestActivityUnknownValues(t *testing.T) {
+	f := newActivityFixture(t)
+	for _, tc := range []struct {
+		name   string
+		stored any
+		want   any
+	}{{"unknown", nil, nil}, {"known zero", 0, 0.0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.exec(t, `DELETE FROM activities WHERE user_id=$1`, f.userID)
+			id := insertActivityToolActivity(t, f.pool, f.userID, "Strength")
+			f.exec(t, `UPDATE activities SET distance_m=$2,elevation_gain_m=$2 WHERE id=$1`, id, tc.stored)
+			check := func(tool string, row map[string]any, fields ...string) {
+				t.Helper()
+				for _, field := range fields {
+					value, ok := row[field]
+					if n, isNumber := value.(float32); isNumber {
+						value = float64(n)
+					}
+					if !ok || value != tc.want {
+						t.Errorf("%s %s = %#v, want %v", tool, field, row[field], tc.want)
+					}
+				}
+			}
+			for tool, key := range map[string]string{"query_activities": "activities", "query_records": "records"} {
+				rows := f.read(t, tool, `{}`)[key].([]map[string]any)
+				if len(rows) != 1 {
+					t.Fatalf("%s: %v", tool, rows)
+				}
+				check(tool, rows[0], "km", "elevation_m")
+			}
+			detail := f.read(t, "get_activity_detail", fmt.Sprintf(`{"activity_id":%q}`, id))["activity"].(map[string]any)
+			check("get_activity_detail", detail, "distance_km", "elevation_gain_m")
+			preview, err := executePreviewActivitySelection(t.Context(), &PreviewExecutionDeps{Readonly: f.deps.Readonly, today: selectionToday}, f.userID, fmt.Appendf(nil, `{"activity_ids":[%q]}`, id))
+			if err != nil {
+				t.Fatal(err)
+			}
+			check("preview_activity_selection", preview.(map[string]any)["sample_activities"].([]map[string]any)[0], "km", "elevation_m")
+		})
+	}
+}

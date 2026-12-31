@@ -269,6 +269,13 @@ func statisticsRows(ctx context.Context, tx pgx.Tx, sql string, args []any) ([]m
 	return collectToolRows(rows)
 }
 
+// Units hold 0 for the net value of an unknown measurement, because sums need
+// it. A single record has to keep it unknown.
+const (
+	unitNetDistance = "CASE WHEN distance_m IS NOT NULL THEN net_distance_m END"
+	unitNetAscent   = "CASE WHEN elevation_gain_m IS NOT NULL THEN net_elevation_gain_m END"
+)
+
 func (args queryRecordsArgs) query(userID string, w activityWindow, cal database.OutingCalendar) (string, []any) {
 	filter, pattern := activityOutingFilter(database.CountingRecords, w.filters)
 	filter.LocalDates(w.dates)
@@ -282,7 +289,7 @@ func (args queryRecordsArgs) query(userID string, w activityWindow, cal database
 		prefix = outingTitleMatches(pattern, true) + ", "
 	}
 	sql := "WITH " + prefix + database.CountedOutingsSQL(database.CountingRecords, filter) + ", ranked AS (" +
-		fmt.Sprintf("SELECT id, outing_id, outing_day, net_distance_m, net_elevation_gain_m, row_number() OVER (ORDER BY %s) AS position FROM units u WHERE %s ORDER BY %s LIMIT %d", order, filter.UnitWithSportSQL(), order, args.limit()) + ") " +
+		fmt.Sprintf("SELECT id, outing_id, outing_day, "+unitNetDistance+" AS net_distance_m, "+unitNetAscent+" AS net_elevation_gain_m, row_number() OVER (ORDER BY %s) AS position FROM units u WHERE %s ORDER BY %s LIMIT %d", order, filter.UnitWithSportSQL(), order, args.limit()) + ") " +
 		"SELECT " + activityRowColumns(pattern, "net.outing_id") + ", a.sport_type, a.sub_type, a.started_at, local_day, net.outing_day, " +
 		activityMeasures + ", a.elapsed_time_s, a.avg_heart_rate, a.max_heart_rate, " +
 		"a.avg_speed_ms, a.avg_power_w, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, " + excludedFromStatsSQL + ", " +
