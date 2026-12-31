@@ -154,8 +154,10 @@ func (c *Client) doJSON(ctx context.Context, url string, target any) error {
 	return json.NewDecoder(resp.Body).Decode(target)
 }
 
-// ListTours fetches all tours (paginated, 30 per page), stops early if all tours on a page
-// are already known (knownIDs set for incremental sync). Returns newest-first.
+// ListTours fetches all tours (paginated, 30 per page), newest first. From the
+// second page on it leaves out the tours in knownIDs (incremental sync). It
+// reads every page: a tour that failed to import can lie behind known ones. On
+// an error it returns the tours listed so far.
 func (c *Client) ListTours(ctx context.Context, knownIDs map[int64]bool) ([]Tour, error) {
 	var all []Tour
 	for page := 0; ; page++ {
@@ -166,17 +168,10 @@ func (c *Client) ListTours(ctx context.Context, knownIDs map[int64]bool) ([]Tour
 			return all, fmt.Errorf("list tours page %d: %w", page, err)
 		}
 
-		allKnown := true
 		for _, t := range resp.Embedded.Tours {
-			if !knownIDs[t.ID] {
-				allKnown = false
+			if page == 0 || !knownIDs[t.ID] {
+				all = append(all, t)
 			}
-			all = append(all, t)
-		}
-
-		// Stop if page had only known tours (incremental sync optimization)
-		if allKnown && len(resp.Embedded.Tours) > 0 {
-			break
 		}
 		if page+1 >= resp.Page.TotalPages {
 			break

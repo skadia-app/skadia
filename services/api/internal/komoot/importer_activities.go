@@ -68,10 +68,8 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 		TourActivityMap: make(map[int64]string),
 	}
 
-	tours, err := i.listActivityTours(ctx, p)
-	if err != nil {
-		return result, fmt.Errorf("komoot activities: list tours: %w", err)
-	}
+	// A later page can fail. What is listed by then is imported all the same.
+	tours, listErr := i.listActivityTours(ctx, p)
 
 	// Filter to tour_recorded only, and optionally to specific TourIDs
 	var recorded []Tour
@@ -209,6 +207,9 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 		"skipped", result.Skipped,
 		"errors", len(result.Errors),
 	)
+	if listErr != nil {
+		return result, fmt.Errorf("komoot activities: list tours: %w", listErr)
+	}
 	return result, nil
 }
 
@@ -315,8 +316,8 @@ func reportedSport(mapping SportMapping) *importer.PlatformSport {
 	}}
 }
 
-// A replacement or an explicit selection can need tours beyond a page
-// of known recordings. Only an ordinary sync can stop at that page.
+// A replacement or an explicit selection needs known tours too. Only an
+// ordinary sync leaves them out after the first page.
 func (i *ActivitiesImporter) listActivityTours(ctx context.Context, p KomootImportParams) ([]Tour, error) {
 	if p.Options.ConflictStrategy == importer.StrategyReplaceAll || p.Options.DateFrom != nil || p.Options.DateUntil != nil || len(p.TourIDs) > 0 {
 		return i.Client.ListTours(ctx, nil)
@@ -332,10 +333,9 @@ func (i *ActivitiesImporter) listActivityTours(ctx context.Context, p KomootImpo
 // buildKnownKomootIDs fetches all known komoot_tour_ids for a user (for incremental sync).
 func buildKnownKomootIDs(ctx context.Context, db *database.DB, userID string) (map[int64]bool, error) {
 	rows, err := db.Pool.Query(ctx,
-		// Do not stop at an all-known page if an interrupted tour may be on
-		// a later page. A completed retry restores incremental pagination.
-		`SELECT komoot_tour_id FROM activities WHERE user_id = $1 AND komoot_tour_id IS NOT NULL
-    AND NOT EXISTS (SELECT 1 FROM activities WHERE user_id = $1 AND komoot_tour_id IS NOT NULL AND import_pending_hash IS NOT NULL)`,
+		// An interrupted import already has its activity. Its tour counts as
+		// known only once a retry has completed it.
+		`SELECT komoot_tour_id FROM activities WHERE user_id = $1 AND komoot_tour_id IS NOT NULL AND import_pending_hash IS NULL`,
 		userID,
 	)
 	if err != nil {
