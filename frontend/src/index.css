@@ -160,3 +160,8 @@ body {
     object-fit: contain;
   }
 }
+
+/* The credits lie on a light strip in both modes, but inherit the text color of the page. */
+.maplibregl-ctrl-attrib {
+  color: #000;
+}
