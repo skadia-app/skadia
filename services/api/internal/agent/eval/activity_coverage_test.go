@@ -337,6 +337,16 @@ func TestActivityTitleRelatedReplyBudgets(t *testing.T) {
 				if part == nil && p.DetailsLimited {
 					continue
 				}
+				if tc.name == "query_weather_at_point_time" && p.DetailsLimited {
+					// Texts go first; a value stays with its source and time.
+					for _, item := range part.([]any) {
+						visible := item.(map[string]any)
+						if visible[tc.field] != nil || visible["temp_c"] != row["temp_c"] || visible["record_time"] != row["record_time"] || visible["source"] != row["source"] {
+							t.Errorf("%d: weather row = %v", budget, visible)
+						}
+					}
+					continue
+				}
 				want := full
 				if tc.name == "get_activity_detail" && p.DetailsLimited {
 					known := maps.Clone(row)

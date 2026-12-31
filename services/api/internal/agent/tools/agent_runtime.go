@@ -81,7 +81,7 @@ func (r *AgentToolRuntime) executeRead(ctx context.Context, req agent.ToolRuntim
 		CanAsk:               sink != nil && r.Deps.Confirm != nil,
 	}
 	switch tool.Name {
-	case "dry_run_rule", "get_activity_detail", "get_activity_tags":
+	case "dry_run_rule", "get_activity_detail", "get_activity_tags", weatherToolName:
 		// Validate the original keys and numbers before any consent stripping or rounding.
 	default:
 		call.Args = stripExternalReadConsentArgs(req.Args)
@@ -144,7 +144,7 @@ func (r *AgentToolRuntime) releaseDeclaredExternalRead(ctx context.Context, req 
 	case !confirmed:
 		return nil, declinedRead(declinedExternalRead(reason, purpose)), nil
 	}
-	return withExternalReadApproval(ctx, tool.Name, purpose), agent.ToolRuntimeResult{}, nil
+	return withExternalReadApproval(ctx, tool.Name, purpose, nil), agent.ToolRuntimeResult{}, nil
 }
 
 func unansweredExternalRead(ctx context.Context, err error) (agent.ToolRuntimeResult, error) {

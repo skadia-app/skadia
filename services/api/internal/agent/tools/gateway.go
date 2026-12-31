@@ -264,7 +264,7 @@ func (g *Gateway) Read(ctx context.Context, req ReadRequest) (ReadOutcome, error
 	if needed, ok := errors.AsType[*errExternalReadConfirmNeeded](err); ok && needed != nil {
 		return ReadOutcome{Question: &ReadQuestion{
 			Purpose: needed.Purpose, Summary: needed.Summary, Preview: needed.Preview,
-			gateway: g, req: req.ToolExecutionRequest, quota: quota,
+			gateway: g, req: req.ToolExecutionRequest, quota: quota, plan: needed.Plan,
 		}}, nil
 	}
 	return finishRead(ctx, tool, value, quota, err)
@@ -280,6 +280,7 @@ type ReadQuestion struct {
 	gateway  *Gateway
 	req      ToolExecutionRequest
 	quota    *ToolQuotaState
+	plan     any
 	answered atomic.Bool
 }
 
@@ -296,7 +297,7 @@ func (q *ReadQuestion) Approve(ctx context.Context) (ReadOutcome, error) {
 		return ReadOutcome{Result: refusedCall(no.err)}, no.err
 	}
 	tool, _ := q.gateway.Registry.Get(q.req.ToolName)
-	value, err := q.gateway.runRead(withExternalReadApproval(callCtx, tool.Name, q.Purpose), tool, q.req)
+	value, err := q.gateway.runRead(withExternalReadApproval(callCtx, tool.Name, q.Purpose, q.plan), tool, q.req)
 	return finishRead(ctx, tool, value, q.quota, err)
 }
 

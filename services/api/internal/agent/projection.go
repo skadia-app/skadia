@@ -115,6 +115,8 @@ func newProjection(tool, raw string, status ResultStatus) toolProjection {
 		p.describeRuleSample(data)
 	case "get_gear_documents":
 		p.Coverage = "complete" // Every linked document was read.
+	case weatherTool:
+		p.describeWeather(data)
 	case "run_sql":
 		p.DetailsLimited = p.DetailsLimited || data["has_more"] == true
 	case "get_analytics":
@@ -176,6 +178,8 @@ func fitToolResult(tool string, status ResultStatus, original any, try func(any)
 		return fitResultPage(obj, "tags", try)
 	case tool == "get_gear_documents" && obj["basis"] != nil:
 		return fitGearDocuments(obj, try)
+	case tool == weatherTool && obj != nil:
+		return fitWeather(obj, try)
 	case tool == "query_records" && obj["records"] != nil:
 		return fitCountedRows(obj, "records", "count", 1, try)
 	default:

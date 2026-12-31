@@ -95,8 +95,7 @@ func completedRead(tool *Tool, value any) agent.ToolRuntimeResult {
 			outcome, reason = agent.OutcomeBlocked, "rate_limited"
 		case "unavailable":
 			switch data["detail_status"] {
-			case "no_stored_weather":
-			case "requires_user_confirmation":
+			case "requires_user_confirmation", "confirmation_outdated":
 				outcome, reason = agent.OutcomeBlocked, "confirmation_required"
 			case "live_weather_unreachable":
 				outcome, reason = agent.OutcomeFailed, "execution_failed"

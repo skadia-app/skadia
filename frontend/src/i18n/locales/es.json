@@ -11204,12 +11204,17 @@
           "query": "Búsqueda",
           "coordinates": "Coordenadas",
           "time": "Hora",
+          "elevation": "Altitud",
           "purposes": {
             "live_weather": "Consulta meteorológica en vivo",
+            "current_weather": "Consulta meteorológica actual",
+            "past_weather": "Consulta meteorológica del pasado",
             "external_geocoding": "Búsqueda externa de lugares"
           },
           "summaries": {
             "live_weather": "¿Obtener el tiempo en vivo de un servicio externo?",
+            "current_weather": "¿Consultar la meteorología actual en un servicio externo?",
+            "past_weather": "¿Consultar la meteorología pasada en un servicio externo?",
             "external_geocoding": "¿Buscar el lugar mediante un servicio externo?",
             "default": "¿Ejecutar consulta externa?"
           }

@@ -309,7 +309,7 @@
     },
     "query_weather_at_point_time": {
       "area": "routing",
-      "summary": "Return stored or explicitly enabled live weather for an owned activity or explicit…",
+      "summary": "Stored weather of an activity, or an external estimate for a track point or a place.",
       "requires": [
         "get_agent_service_status"
       ]

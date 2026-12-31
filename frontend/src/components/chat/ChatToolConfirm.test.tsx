@@ -232,6 +232,41 @@ describe('ChatToolConfirm', () => {
     expect(screen.getByText(/Anbieter: Open-Meteo/)).toBeInTheDocument()
     expect(screen.getByText(/Koordinaten: 47\.1234, 11\.5678/)).toBeInTheDocument()
 
+    // Each lookup says whether it is about now or the past, and in UTC when.
+    for (const [kind, summary, purpose] of [
+      ['current_place', 'Aktuelles Wetter über externen Dienst abrufen?', /Zweck: Aktuelles Wetter abfragen/],
+      ['dated_place', 'Vergangenes Wetter über externen Dienst abrufen?', /Zweck: Vergangenes Wetter abfragen/],
+      ['activity_point_time', 'Vergangenes Wetter über externen Dienst abrufen?', /Zweck: Vergangenes Wetter abfragen/],
+    ] as const) {
+      rerender(
+        <ChatToolConfirm
+          request={request({
+            toolCallID: `call-${kind}`,
+            tool: 'query_weather_at_point_time',
+            preview: {
+              kind: 'external_read',
+              purpose: 'live_weather',
+              provider: 'Open-Meteo',
+              model: 'dwd_icon_d2',
+              lat: 47.1235,
+              lng: 11.2,
+              elevation_m: 1650,
+              time: '2031-02-01T23:30:00Z',
+              query_kind: kind,
+            },
+          })}
+          onConfirmed={vi.fn()}
+          onDeclined={vi.fn()}
+        />,
+      )
+      expect(screen.getByText(summary)).toBeInTheDocument()
+      const preview = screen.getByText(purpose)
+      expect(preview).toHaveTextContent('Anbieter: Open-Meteo (dwd_icon_d2)')
+      expect(preview).toHaveTextContent('Koordinaten: 47.1235, 11.2000')
+      expect(preview).toHaveTextContent('Höhe: 1.650 m')
+      expect(preview).toHaveTextContent('Zeitpunkt: 1.2.2031, 23:30:00 UTC')
+    }
+
     rerender(
       <ChatToolConfirm
         request={request({

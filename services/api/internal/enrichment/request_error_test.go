@@ -21,8 +21,8 @@ func TestFailedRequestsDoNotNameCoordinates(t *testing.T) {
 	http.DefaultClient.Transport = failingTransport{refused}
 	t.Cleanup(func() { http.DefaultClient.Transport = previous })
 
-	_, weather := fetchSingle(t.Context(), &http.Client{Transport: failingTransport{refused}},
-		archiveEndpoint, "era5", WeatherRequest{Lat: 12.3456, Lng: 65.4321, At: time.Now()})
+	req := WeatherRequest{Lat: 12.3456, Lng: 65.4321, At: time.Now()}
+	_, weather := fetchSingle(t.Context(), &http.Client{Transport: failingTransport{refused}}, newWeatherLookup(archiveEndpoint, "era5", req), req)
 	_, elevation := fetchDEMBatch(context.Background(), []float64{12.3456}, []float64{65.4321})
 
 	for name, err := range map[string]error{"weather": weather, "elevation": elevation} {

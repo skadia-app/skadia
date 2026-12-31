@@ -11204,12 +11204,17 @@
           "query": "Ricerca",
           "coordinates": "Coordinate",
           "time": "Orario",
+          "elevation": "Altitudine",
           "purposes": {
             "live_weather": "Meteo in tempo reale",
+            "current_weather": "Meteo attuale",
+            "past_weather": "Meteo passato",
             "external_geocoding": "Ricerca località esterna"
           },
           "summaries": {
             "live_weather": "Recuperare il meteo in tempo reale da un servizio esterno?",
+            "current_weather": "Recuperare il meteo attuale da un servizio esterno?",
+            "past_weather": "Recuperare il meteo passato da un servizio esterno?",
             "external_geocoding": "Cercare il luogo tramite un servizio esterno?",
             "default": "Eseguire la richiesta esterna?"
           }

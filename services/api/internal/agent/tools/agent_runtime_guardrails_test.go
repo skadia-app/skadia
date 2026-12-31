@@ -292,24 +292,11 @@ func TestExternalReadManualConfirmWeatherConfirmedAndDeclined(t *testing.T) {
 	t.Setenv("SKADIA_AGENT_LIVE_WEATHER_PROVIDER_ENABLED", "true")
 	t.Setenv("SKADIA_AGENT_LIVE_WEATHER_LIMIT_PER_HOUR", "10")
 
-	origFetch := fetchWeatherReadingsFn
 	fetchCalls := 0
-	fetchWeatherReadingsFn = func(_ context.Context, reqs []enrichment.WeatherRequest) ([]model.WeatherReading, error) {
+	replaceWeatherFetch(t, func(_ context.Context, _ enrichment.WeatherLookup, at, _ time.Time) (*model.WeatherReading, time.Time, error) {
 		fetchCalls++
-		lat := reqs[0].Lat
-		lng := reqs[0].Lng
-		temp := 14.5
-		cond := "clear"
-		return []model.WeatherReading{{
-			ReadingType: "single",
-			Lat:         &lat,
-			Lng:         &lng,
-			RecordedAt:  reqs[0].At,
-			TempC:       &temp,
-			Condition:   &cond,
-		}}, nil
-	}
-	t.Cleanup(func() { fetchWeatherReadingsFn = origFetch })
+		return &model.WeatherReading{TempC: new(14.5), Condition: new("clear")}, at.Truncate(time.Hour), nil
+	})
 
 	reg := NewRegistry()
 	reg.Register(QueryWeatherAtPointTimeTool())
@@ -354,7 +341,7 @@ func TestExternalReadManualConfirmWeatherConfirmedAndDeclined(t *testing.T) {
 		t.Fatalf("confirmed Execute: %v", err)
 	}
 	gotMap := toolResultMap(t, res)
-	if gotMap["status"] != "ok" || gotMap["source"] != "live_provider" || fetchCalls != 1 {
+	if gotMap["status"] != "ok" || gotMap["source"] != weatherSourceExternal || fetchCalls != 1 {
 		t.Fatalf("confirmed result = %#v, fetchCalls=%d", gotMap, fetchCalls)
 	}
 	// Provider rate_limit preserved AND runtime tool_rate_limit burned exactly once (120 -> 119).
@@ -585,13 +572,11 @@ func TestExternalReadManualConfirmTimeoutCancelAndSinkSendFailureCleanup(t *test
 	t.Setenv("SKADIA_AGENT_LIVE_WEATHER_PROVIDER_ENABLED", "true")
 	t.Setenv("SKADIA_AGENT_LIVE_WEATHER_LIMIT_PER_HOUR", "10")
 
-	origFetch := fetchWeatherReadingsFn
 	fetchCalls := 0
-	fetchWeatherReadingsFn = func(_ context.Context, _ []enrichment.WeatherRequest) ([]model.WeatherReading, error) {
+	replaceWeatherFetch(t, func(context.Context, enrichment.WeatherLookup, time.Time, time.Time) (*model.WeatherReading, time.Time, error) {
 		fetchCalls++
-		return nil, nil
-	}
-	t.Cleanup(func() { fetchWeatherReadingsFn = origFetch })
+		return nil, time.Time{}, nil
+	})
 
 	reg := NewRegistry()
 	reg.Register(QueryWeatherAtPointTimeTool())

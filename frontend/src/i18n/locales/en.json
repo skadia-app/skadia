@@ -11204,12 +11204,17 @@
           "query": "Query",
           "coordinates": "Coordinates",
           "time": "Time",
+          "elevation": "Elevation",
           "purposes": {
             "live_weather": "Live weather lookup",
+            "current_weather": "Current weather lookup",
+            "past_weather": "Past weather lookup",
             "external_geocoding": "External place search"
           },
           "summaries": {
             "live_weather": "Fetch live weather from external service?",
+            "current_weather": "Fetch the current weather from an external service?",
+            "past_weather": "Fetch past weather from an external service?",
             "external_geocoding": "Search place via external service?",
             "default": "Run external lookup?"
           }

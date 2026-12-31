@@ -46,17 +46,46 @@ type openMeteoResponse struct {
 	Hourly openMeteoHourly `json:"hourly"`
 }
 
+// WeatherLookup is one resolved request to the weather service: the source is
+// chosen and every value has the form it is sent in. Two equal lookups send
+// the same request.
+type WeatherLookup struct {
+	Endpoint, Model string
+	Lat, Lng        string
+	Date            string // UTC day
+	Elevation       string // whole meters, empty when it is not sent
+}
+
+// ResolveWeatherLookup chooses the source for req as of now.
+func ResolveWeatherLookup(req WeatherRequest, now time.Time) WeatherLookup {
+	endpoint, modelID := selectWeatherModel(req.Lat, req.Lng, req.At, now)
+	return newWeatherLookup(endpoint, modelID, req)
+}
+
+func newWeatherLookup(endpoint, modelID string, req WeatherRequest) WeatherLookup {
+	l := WeatherLookup{
+		Endpoint: endpoint,
+		Model:    modelID,
+		Lat:      strconv.FormatFloat(req.Lat, 'f', 4, 64),
+		Lng:      strconv.FormatFloat(req.Lng, 'f', 4, 64),
+		Date:     req.At.UTC().Format("2006-01-02"),
+	}
+	if req.ElevationM > 0 {
+		l.Elevation = strconv.FormatFloat(req.ElevationM, 'f', 0, 64)
+	}
+	return l
+}
+
 // FetchWeatherReadings fetches 1–2 weather readings for an activity.
 func FetchWeatherReadings(ctx context.Context, reqs []WeatherRequest) ([]model.WeatherReading, error) {
 	if len(reqs) == 0 {
 		return nil, nil
 	}
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := newWeatherClient()
 	var readings []model.WeatherReading
 
 	for _, req := range reqs {
-		endpoint, modelID := selectWeatherModel(req.Lat, req.Lng, req.At)
-		r, err := fetchSingle(ctx, client, endpoint, modelID, req)
+		r, err := fetchSingle(ctx, client, ResolveWeatherLookup(req, time.Now()), req)
 		if err != nil {
 			return nil, fmt.Errorf("fetch weather (%s): %w", req.ReadingType, err)
 		}
@@ -65,50 +94,92 @@ func FetchWeatherReadings(ctx context.Context, reqs []WeatherRequest) ([]model.W
 	return readings, nil
 }
 
-func fetchSingle(ctx context.Context, client *http.Client, endpoint, modelID string, req WeatherRequest) (*model.WeatherReading, error) {
-	date := req.At.UTC().Format("2006-01-02")
+func newWeatherClient() *http.Client {
+	return &http.Client{Timeout: 15 * time.Second}
+}
 
+func fetchSingle(ctx context.Context, client *http.Client, lookup WeatherLookup, req WeatherRequest) (*model.WeatherReading, error) {
+	h, err := lookup.fetch(ctx, client)
+	if err != nil {
+		return nil, err
+	}
+	idx := closestHourIndex(h.Time, req.At, nil)
+	if idx < 0 {
+		return nil, fmt.Errorf("no hourly data (model=%s)", lookup.Model)
+	}
+	return h.reading(idx, lookup.Model, req)
+}
+
+// FetchWeatherHour sends lookup and returns the reading of the full hour next
+// to at together with that hour. Only the full hours directly before and after
+// at count, on the same UTC day and not after notAfter. Without one of them
+// there is no reading, also if the answer holds other hours.
+func FetchWeatherHour(ctx context.Context, lookup WeatherLookup, at, notAfter time.Time) (*model.WeatherReading, time.Time, error) {
+	h, err := lookup.fetch(ctx, newWeatherClient())
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	at = at.UTC()
+	before := at.Truncate(time.Hour)
+	after := before
+	if !before.Equal(at) {
+		after = before.Add(time.Hour)
+	}
+	idx := closestHourIndex(h.Time, at, func(hour time.Time) bool {
+		return (hour.Equal(before) || hour.Equal(after)) && hour.YearDay() == at.YearDay() && !hour.After(notAfter)
+	})
+	if idx < 0 {
+		return nil, time.Time{}, fmt.Errorf("no data for the hour (model=%s)", lookup.Model)
+	}
+	hour, _ := parseWeatherHour(h.Time[idx])
+	reading, err := h.reading(idx, lookup.Model, WeatherRequest{ReadingType: "single", At: hour})
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	reading.Lat, reading.Lng = nil, nil // The caller knows the place it asked for.
+	return reading, hour, nil
+}
+
+func (l WeatherLookup) fetch(ctx context.Context, client *http.Client) (openMeteoHourly, error) {
 	params := url.Values{}
-	params.Set("latitude", strconv.FormatFloat(req.Lat, 'f', 4, 64))
-	params.Set("longitude", strconv.FormatFloat(req.Lng, 'f', 4, 64))
-	params.Set("start_date", date)
-	params.Set("end_date", date)
+	params.Set("latitude", l.Lat)
+	params.Set("longitude", l.Lng)
+	params.Set("start_date", l.Date)
+	params.Set("end_date", l.Date)
 	params.Set("hourly", weatherParams)
-	if endpoint == forecastEndpoint {
-		params.Set("model", modelID)
+	if l.Endpoint == forecastEndpoint {
+		params.Set("model", l.Model)
 	}
 	params.Set("wind_speed_unit", "ms")
 	params.Set("timezone", "UTC")
-	if req.ElevationM > 0 {
-		params.Set("elevation", strconv.FormatFloat(req.ElevationM, 'f', 0, 64))
+	if l.Elevation != "" {
+		params.Set("elevation", l.Elevation)
 	}
 
-	apiURL := endpoint + "?" + params.Encode()
+	apiURL := l.Endpoint + "?" + params.Encode()
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
-		return nil, outbound.WithoutURL(err)
+		return openMeteoHourly{}, outbound.WithoutURL(err)
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		// The error repeats the address with the coordinates, and callers log it.
-		return nil, outbound.WithoutURL(err)
+		return openMeteoHourly{}, outbound.WithoutURL(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("open-meteo status %d (model=%s)", resp.StatusCode, modelID)
+		return openMeteoHourly{}, fmt.Errorf("open-meteo status %d (model=%s)", resp.StatusCode, l.Model)
 	}
 
 	var data openMeteoResponse
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&data); err != nil {
-		return nil, fmt.Errorf("decode response: %w", outbound.WithoutURL(err))
+		return openMeteoHourly{}, fmt.Errorf("decode response: %w", outbound.WithoutURL(err))
 	}
+	return data.Hourly, nil
+}
 
-	h := data.Hourly
-	idx := closestHourIndex(h.Time, req.At)
-	if idx < 0 {
-		return nil, fmt.Errorf("no hourly data (model=%s)", modelID)
-	}
-
+// reading returns the values at idx, and never one of another hour.
+func (h openMeteoHourly) reading(idx int, modelID string, req WeatherRequest) (*model.WeatherReading, error) {
 	reading := model.WeatherReading{
 		ReadingType:     req.ReadingType,
 		Label:           req.Label,
@@ -150,13 +221,15 @@ func fetchSingle(ctx context.Context, client *http.Client, endpoint, modelID str
 	return &reading, nil
 }
 
-// closestHourIndex finds the index in hourly time strings closest to t.
-func closestHourIndex(times []string, t time.Time) int {
+// closestHourIndex finds the index in hourly time strings closest to t. With
+// allowed, only the hours it accepts count. The first of two equally close
+// hours wins.
+func closestHourIndex(times []string, t time.Time, allowed func(time.Time) bool) int {
 	target := t.UTC()
 	best, bestDiff := -1, time.Duration(math.MaxInt64)
 	for i, ts := range times {
-		parsed, err := time.Parse("2006-01-02T15:04", ts)
-		if err != nil {
+		parsed, err := parseWeatherHour(ts)
+		if err != nil || (allowed != nil && !allowed(parsed)) {
 			continue
 		}
 		d := target.Sub(parsed)
@@ -169,6 +242,10 @@ func closestHourIndex(times []string, t time.Time) int {
 		}
 	}
 	return best
+}
+
+func parseWeatherHour(raw string) (time.Time, error) {
+	return time.Parse("2006-01-02T15:04", raw)
 }
 
 func hourlyValue[T any](arr []*T, idx int) *T {

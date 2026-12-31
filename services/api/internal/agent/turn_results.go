@@ -180,6 +180,9 @@ func (m conversationMessage) usable() bool {
 	}
 	switch d := p.Data.(type) {
 	case map[string]any:
+		if m.tool == weatherTool && weatherValuesOmitted(d) {
+			return false
+		}
 		return len(d) > 0
 	case string:
 		return strings.TrimSpace(d) != ""
