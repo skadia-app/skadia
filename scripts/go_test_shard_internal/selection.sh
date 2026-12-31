@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Checks with the Go toolchain on PATH that the two parts of a split package
 # (scripts/go-test-shard.sh --test-flags) run every test exactly once between
-# them, and so do the shard of a single test and the shard with the rest of
-# its package. Builds a throwaway package whose test names cover every first
+# them, and so do the shards of a single test and the shard with the rest of
+# their package. Builds a throwaway package whose test names cover every first
 # letter and runs it once per part with the flags the script prints. Needs
 # Go and no database.
 set -euo pipefail
@@ -21,10 +21,14 @@ fail() {
   exit 1
 }
 
-single="$("$SCRIPT_UNDER_TEST" --test-flags account-modes | sed -n 2p)"
-single="${single#^}"
-single="${single%\$}"
-[[ "$single" =~ ^Test[A-Za-z0-9]+$ ]] || fail "account-modes names no single test: $single"
+singles=()
+for shard in account-modes server-takeover; do
+  single="$("$SCRIPT_UNDER_TEST" --test-flags "$shard" | sed -n 2p)"
+  single="${single#^}"
+  single="${single%\$}"
+  [[ "$single" =~ ^Test[A-Za-z0-9]+$ ]] || fail "$shard names no single test: $single"
+  singles+=("$single")
+done
 
 cat > "$TEST_ROOT/go.mod" <<'MOD'
 module example.invalid/selection
@@ -64,8 +68,10 @@ GO
   for letter in {A..Z}; do
     printf 'func Test%sletter(t *testing.T) {}\n' "$letter"
   done
-  # The test with a shard of its own, and one whose name only starts like it.
-  printf 'func %s(t *testing.T) {}\nfunc %sMore(t *testing.T) {}\n' "$single" "$single"
+  # The tests with a shard of their own, and one each whose name only starts like it.
+  for single in "${singles[@]}"; do
+    printf 'func %s(t *testing.T) {}\nfunc %sMore(t *testing.T) {}\n' "$single" "$single"
+  done
 } > "$TEST_ROOT/selection_test.go"
 
 # Names of everything a run started, subtests included, sorted.
@@ -78,28 +84,30 @@ all="$(started)"
 
 for pkg in handler database single; do
   parts=("$pkg-1" "$pkg-2")
-  if [[ "$pkg" == single ]]; then parts=(account-modes rest-1); fi
-  mapfile -t first < <("$SCRIPT_UNDER_TEST" --test-flags "${parts[0]}")
-  mapfile -t second < <("$SCRIPT_UNDER_TEST" --test-flags "${parts[1]}")
-  [[ "${#first[@]}" -eq 2 && "${#second[@]}" -eq 2 ]] || fail "$pkg: each part needs two flags"
-  part1="$(started "${first[@]}")"
-  part2="$(started "${second[@]}")"
-  [[ -n "$part1" ]] || fail "${parts[0]} ran nothing (${first[*]})"
-  [[ -n "$part2" ]] || fail "${parts[1]} ran nothing (${second[*]})"
-  both="$(comm -12 <(printf '%s\n' "$part1") <(printf '%s\n' "$part2"))"
-  [[ -z "$both" ]] || fail "$pkg: ran in both parts: $both"
-  union="$(printf '%s\n%s\n' "$part1" "$part2" | sort)"
+  if [[ "$pkg" == single ]]; then parts=(account-modes server-takeover rest-1); fi
+  union="" counts=""
+  for i in "${!parts[@]}"; do
+    mapfile -t flags < <("$SCRIPT_UNDER_TEST" --test-flags "${parts[i]}")
+    [[ "${#flags[@]}" -eq 2 ]] || fail "${parts[i]}: needs two flags"
+    part="$(started "${flags[@]}")"
+    [[ -n "$part" ]] || fail "${parts[i]} ran nothing (${flags[*]})"
+    if [[ "$pkg" == single && -n "${singles[i]:-}" ]]; then
+      [[ "$part" == "${singles[i]}" ]] || fail "${parts[i]} ran something else than ${singles[i]}: $part"
+    fi
+    # A subtest follows its parent, whatever its own name.
+    case "${parts[i]}" in
+      handler-1 | database-1) grep -qxF "TestAaSubtests/TestZulu" <<<"$part" || fail "${parts[i]} did not run the subtest of its test" ;;
+      handler-2 | database-2) grep -qxF "TestZzSubtests/TestAlpha" <<<"$part" || fail "${parts[i]} did not run the subtest of its test" ;;
+    esac
+    union+="$part"$'\n'
+    counts+="${counts:+ + }$(wc -l <<<"$part")"
+  done
+  # A name that ran in two parts is twice in the union.
+  union="$(printf '%s' "$union" | sort)"
   if [[ "$union" != "$all" ]]; then
     diff <(printf '%s\n' "$all") <(printf '%s\n' "$union") >&2 || true
-    fail "$pkg: the two parts together do not run every test once (${first[*]} / ${second[*]})"
+    fail "$pkg: the parts together do not run every test once"
   fi
-  if [[ "$pkg" == single ]]; then
-    [[ "$part1" == "$single" ]] || fail "account-modes ran something else than $single: $part1"
-  else
-    # A subtest follows its parent, whatever its own name.
-    grep -qxF "TestAaSubtests/TestZulu" <<<"$part1" || fail "$pkg-1 did not run the subtest of its test"
-    grep -qxF "TestZzSubtests/TestAlpha" <<<"$part2" || fail "$pkg-2 did not run the subtest of its test"
-  fi
-  echo "$pkg: $(printf '%s\n' "$part1" | wc -l) + $(printf '%s\n' "$part2" | wc -l) of $(printf '%s\n' "$all" | wc -l) started names"
+  echo "$pkg: $counts of $(wc -l <<<"$all") started names"
 done
 echo "go-test-shard selection: passed"

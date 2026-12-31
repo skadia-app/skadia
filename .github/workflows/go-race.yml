@@ -1,6 +1,6 @@
 name: Go race detector
 
-# Runs the Go tests with the race detector, in seven shards. Like the test
+# Runs the Go tests with the race detector, in eight shards. Like the test
 # workflow it splits the handler package in two; it runs the database
 # package whole. Too slow for every pull request; it runs nightly, on
 # demand, on pull requests that change this workflow, the shard script or
@@ -85,13 +85,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [handler-1, handler-2, database, rest-1, rest-2, rest-3, account-modes]
+        shard: [handler-1, handler-2, database, rest-1, rest-2, rest-3, account-modes, server-takeover]
     steps:
       - name: Check out repository
         # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          # TestServerTakeover also builds the first parent, the state before
+          # this one.
+          fetch-depth: 2
 
       - name: Start the test database
         # Not a service container, which the runner would start before the

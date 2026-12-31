@@ -14,8 +14,8 @@ trap 'rm -rf -- "$TEST_ROOT"' EXIT
 
 # The shards each workflow must run; the workflow tests below compare the
 # matrix of each workflow with its list.
-TEST_SHARDS="handler-1 handler-2 account-modes database-1 database-2 rest-3 rest-1 rest-2"
-RACE_SHARDS="handler-1 handler-2 database rest-1 rest-2 rest-3 account-modes"
+TEST_SHARDS="handler-1 handler-2 account-modes database-1 database-2 rest-3 rest-1 rest-2 server-takeover"
+RACE_SHARDS="handler-1 handler-2 database rest-1 rest-2 rest-3 account-modes server-takeover"
 
 MODULE="example.invalid/api"
 PACKAGES="$MODULE/cmd/api
@@ -185,26 +185,27 @@ test_whole_shards_have_no_flags() {
   assert_eq "" "$out" "database prints no test flags"
 }
 
-# The test with a shard of its own: that shard runs it alone in its package,
-# every rest shard skips it by the same expression, and the expression names
-# exactly one test function of that package.
-test_single_test_shard_and_rest_are_complements() {
-  local name own other expr package
-  mapfile -t own < <(PATH="$FAKE_BIN:$PATH" FAKE_GO_FAIL=1 "$SCRIPT_UNDER_TEST" --test-flags account-modes)
-  assert_eq "-run" "${own[0]}" "account-modes selects with -run"
-  expr="${own[1]}"
-  [[ "$expr" =~ ^\^Test[A-Za-z0-9]+\$$ ]] || fail "the expression of account-modes does not name one test: $expr"
+# The tests with a shard of their own: each shard runs its test alone in the
+# package, every rest shard skips exactly these tests, and each expression
+# names one test function of the package.
+test_single_test_shards_and_rest_are_complements() {
+  local name own other names="" package
+  for name in account-modes server-takeover; do
+    mapfile -t own < <(PATH="$FAKE_BIN:$PATH" FAKE_GO_FAIL=1 "$SCRIPT_UNDER_TEST" --test-flags "$name")
+    assert_eq "-run" "${own[0]}" "$name selects with -run"
+    [[ "${own[1]}" =~ ^\^(Test[A-Za-z0-9]+)\$$ ]] || fail "the expression of $name does not name one test: ${own[1]}"
+    names+="${names:+|}${BASH_REMATCH[1]}"
+    package="$(shard "$name")"
+    assert_eq "$MODULE/cmd/api" "$package" "$name packages"
+    assert_eq 1 "$(cat "$REPO_ROOT/services/api/${package#"$MODULE/"}"/*_test.go | grep -cE "^func ${BASH_REMATCH[1]}\(")" \
+      "test functions of $name in services/api/${package#"$MODULE/"}"
+  done
   for name in rest-1 rest-2 rest-3; do
     mapfile -t other < <(PATH="$FAKE_BIN:$PATH" FAKE_GO_FAIL=1 "$SCRIPT_UNDER_TEST" --test-flags "$name")
-    assert_eq "-skip $expr" "${other[*]}" "$name skips the test of account-modes"
+    assert_eq "-skip ^($names)\$" "${other[*]}" "$name skips the tests with a shard of their own"
   done
-  package="$(shard account-modes)"
-  assert_eq "$MODULE/cmd/api" "$package" "account-modes packages"
   [[ "$(for name in rest-1 rest-2 rest-3; do shard "$name"; done | grep -cFx "$package")" -eq 1 ]] \
     || fail "no rest shard runs the other tests of $package"
-  expr="${expr#^}"
-  assert_eq 1 "$(cat "$REPO_ROOT/services/api/${package#"$MODULE/"}"/*_test.go | grep -cE "^func ${expr%\$}\(")" \
-    "test functions of account-modes in services/api/${package#"$MODULE/"}"
 }
 
 test_usage_errors() {
@@ -377,9 +378,10 @@ EOF
 
 # A shard missing from the workflows would silently drop its tests. The test
 # workflow runs the shards of a group in one job, each with its own
-# database and with the flags of its part ahead of the packages.
+# database and with the flags of its part ahead of the packages. Only the
+# takeover test has a longer time limit.
 test_workflows_run_every_shard() {
-  local group name names packages flags shards="" expected
+  local group name names packages flags limit shards="" expected
   for group in $(matrix_names "$REPO_ROOT/.github/workflows/tests.yml" group); do
     run_test_step "$group" >/dev/null || fail "the test step fails for the group $group"
     names="$(shard --shards "$group")"
@@ -387,7 +389,9 @@ test_workflows_run_every_shard() {
       shards="$shards$name "
       packages="$(shard "$name" | paste -sd' ' -)"
       flags="$(shard --test-flags "$name" | paste -sd' ' -)"
-      expected="$name on database $name: go test -p 1 -count=1 -cover -coverpkg=./... ${flags:+$flags }$packages -args -test.gocoverdir=$TEST_ROOT/step/go-coverage"
+      limit=""
+      if [[ "$name" == server-takeover ]]; then limit="-timeout 18m "; fi
+      expected="$name on database $name: go test -p 1 -count=1 $limit-cover -coverpkg=./... ${flags:+$flags }$packages -args -test.gocoverdir=$TEST_ROOT/step/go-coverage"
       assert_eq "$expected" "$(grep "^$name " "$TEST_ROOT/step/log")" "test run of the shard $name"
     done
     assert_eq "$(printf '%s\n' "$names" | wc -l)" "$(wc -l < "$TEST_ROOT/step/log")" "number of test runs for the group $group"

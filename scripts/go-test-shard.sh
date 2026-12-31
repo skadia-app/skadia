@@ -12,9 +12,10 @@
 # side, one per line. The groups and their shards:
 #   handler   handler-1 handler-2 account-modes
 #   database  database-1 database-2 rest-3
-#   rest      rest-1 rest-2
+#   rest      rest-1 rest-2 server-takeover
 # Shards of the race detector workflow, one in each job:
 #   handler-1 handler-2 database rest-1 rest-2 rest-3 account-modes
+#   server-takeover
 #
 # Both workflows split handler. Only the test workflow splits database.
 # Each split uses one expression on the test name: part 1 runs the tests that
@@ -28,9 +29,10 @@
 # entry moves only packages that take no time worth mentioning. The
 # migrations package is left out: it has its own job.
 #
-# account-modes runs one test of cmd/api alone: the comparison of the account
-# modes, which starts three servers with a database each. The rest shards
-# skip that test in their packages.
+# account-modes and server-takeover each run one test of cmd/api alone: the
+# comparison of the account modes and the takeover between two servers. Both
+# start several servers and take minutes. The rest shards skip these tests in
+# their packages.
 # Every test in services/api outside the migrations package lands in exactly
 # one shard of each workflow.
 
@@ -44,9 +46,10 @@ set -euo pipefail
 handler_split='^Test[A-FTV]'
 database_split='^Test[A-K]'
 
-# The test with a shard of its own and its package.
-modes_test='^TestAccountModes$'
-modes_package=cmd/api
+# The tests with a shard of their own and their package.
+modes_test=TestAccountModes
+takeover_test=TestServerTakeover
+single_package=cmd/api
 
 # Seconds in the test workflow of the other packages that take five or more,
 # longest first. A package without an entry counts as one second. Update the
@@ -75,7 +78,7 @@ internal/valuecheck 6
 '
 
 usage() {
-    echo "usage: $0 [--test-flags] <handler-1|handler-2|database[-1|-2]|rest-1|rest-2|rest-3|account-modes>" >&2
+    echo "usage: $0 [--test-flags] <handler-1|handler-2|database[-1|-2]|rest-1|rest-2|rest-3|account-modes|server-takeover>" >&2
     echo "       $0 --shards <handler|database|rest>" >&2
     exit 2
 }
@@ -87,7 +90,7 @@ if [ "${1:-}" = "--shards" ]; then
         handler) printf '%s\n' handler-1 handler-2 account-modes ;;
         # The database tests are short enough for a third shard next to them.
         database) printf '%s\n' database-1 database-2 rest-3 ;;
-        rest) printf '%s\n' rest-1 rest-2 ;;
+        rest) printf '%s\n' rest-1 rest-2 server-takeover ;;
         *) usage ;;
     esac
     exit 0
@@ -106,11 +109,15 @@ case "$shard" in
     database) packages=database ;;
     rest-1 | rest-2 | rest-3)
         packages="$shard"
-        select=(-skip "$modes_test")
+        select=(-skip "^($modes_test|$takeover_test)\$")
         ;;
     account-modes)
-        packages=modes
-        select=(-run "$modes_test")
+        packages=single
+        select=(-run "^$modes_test\$")
+        ;;
+    server-takeover)
+        packages=single
+        select=(-run "^$takeover_test\$")
         ;;
     handler-1)
         packages=handler
@@ -156,7 +163,7 @@ while IFS= read -r pkg; do
             ;;
         *)
             rest+=("$pkg")
-            if [ "$packages" = modes ] && [ "$pkg" = "$module/$modes_package" ]; then selected+=("$pkg"); fi
+            if [ "$packages" = single ] && [ "$pkg" = "$module/$single_package" ]; then selected+=("$pkg"); fi
             ;;
     esac
 done <<<"$list"
