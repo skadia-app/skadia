@@ -24,8 +24,12 @@ import { FILTER_SUPPORT, supportedQuery } from '@/components/analytics/filters/f
 import { useFilterSummary } from '@/components/analytics/filters/useFilterSummary'
 import { readFilters } from '@/lib/analyticsFilters'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { yearOf } from '@/lib/accountDay'
+import { useAccountToday } from '@/providers/UserProvider'
 import { getMetricDisplay } from './trainingMetricDisplay'
 import { yearProgressionOption } from './yearProgressionOption'
+import { yearLineStyle } from './yearColor'
+import { YearButton } from './YearMark'
 import { bindLineXBrushZoom } from './chartBrushZoom'
 
 echarts.use([
@@ -38,9 +42,6 @@ echarts.use([
   BrushComponent,
   CanvasRenderer,
 ])
-
-// ECharts palette: must be identical to YearProgressionChart and YearComparisonTable.
-const YEAR_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#84cc16']
 
 const MONTH_LABEL_KEYS = [
   'analyticsTrainingStats.months.short.jan',
@@ -201,6 +202,7 @@ function ModalStateContainer({
 }: Omit<YearProgressionFullscreenModalProps, 'open'>) {
   const { t } = useTranslation()
   const unitFormatters = useUnitFormatters()
+  const currentYear = yearOf(useAccountToday())
   // ── Core state ──────────────────────────────────────────────────────────────
   const [mode, setMode] = useState<YearProgressionMode>('progress')
   const [metric, setMetric] = useState<MetricKey>(initialMetric ?? 'distance_m')
@@ -298,28 +300,19 @@ function ModalStateContainer({
     return progressResult.data.years.filter(y => sel.has(y.year))
   }, [progressResult.data?.years, selectedYears])
 
-  const yearColorIndex = useMemo(() => {
-    const map = new Map<number, number>()
-    progressResult.data?.years?.forEach((yd, idx) => map.set(yd.year, idx))
-    return map
-  }, [progressResult.data?.years])
-
   const metricDisplay = useMemo(() => getMetricDisplay(metric, unitFormatters), [metric, unitFormatters])
   const monthLabels = useMemo(() => MONTH_LABEL_KEYS.map(key => t(key)), [t])
 
   // ── Progress-mode chart option ────────────────────────────────────────────────
   const progressChartOption = useMemo(() => {
     if (!displayProgressYears.length) return null
-    const series = displayProgressYears.map((yd, idx) => {
-      const colorIdx = yearColorIndex.get(yd.year) ?? idx
-      const color = YEAR_COLORS[colorIdx % YEAR_COLORS.length]
+    const series = displayProgressYears.map(yd => {
       return {
         name: String(yd.year),
         type: 'line' as const,
         data: yd.cumulative,
         showSymbol: false,
-        lineStyle: { width: 2, color },
-        itemStyle: { color },
+        ...yearLineStyle(yd.year, currentYear),
         connectNulls: false,
       }
     })
@@ -333,7 +326,7 @@ function ModalStateContainer({
       grid: { left: 56, right: 24, top: 36, bottom: 48 },
       series,
     }
-  }, [displayProgressYears, yearColorIndex, metricDisplay, monthLabels, t])
+  }, [displayProgressYears, metricDisplay, monthLabels, currentYear, t])
 
   // ── Rolling-mode chart option ─────────────────────────────────────────────────
   const rollingChartOption = useMemo(() => {
@@ -348,16 +341,13 @@ function ModalStateContainer({
     const maxLen = Math.max(...selected.map(y => y.points.length))
     const xData = Array.from({ length: maxLen }, (_, i) => String(i + 1))
 
-    const series = selected.map((yd, idx) => {
-      const colorIdx = yearColorIndex.get(yd.year) ?? idx
-      const color = YEAR_COLORS[colorIdx % YEAR_COLORS.length]
+    const series = selected.map(yd => {
       return {
         name: String(yd.year),
         type: 'line' as const,
         data: yd.points.map(p => p.value),
         showSymbol: false,
-        lineStyle: { width: 2, color },
-        itemStyle: { color },
+        ...yearLineStyle(yd.year, currentYear),
         connectNulls: false,
       }
     })
@@ -380,7 +370,7 @@ function ModalStateContainer({
       },
       series,
     }
-  }, [rollingResult.data?.years, selectedYears, yearColorIndex, metricDisplay, t])
+  }, [rollingResult.data?.years, selectedYears, metricDisplay, currentYear, t])
 
   const activeOption = mode === 'progress' ? progressChartOption : rollingChartOption
 
@@ -560,30 +550,15 @@ function ModalStateContainer({
           {/* Year-selection pills */}
           {availableYears.length > 0 && (
             <div className="flex items-center gap-1.5 flex-wrap" data-testid="year-pills">
-              {availableYears.map((year, idx) => {
-                const color = YEAR_COLORS[idx % YEAR_COLORS.length]
-                const active = selectedYears.includes(year)
-                return (
-                  <button
-                    key={year}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => toggleYear(year)}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border cursor-pointer transition-all
-                      ${
-                        active
-                          ? 'border-transparent text-white'
-                          : 'border-neutral-200 dark:border-neutral-700 text-neutral-500 dark:text-neutral-400 bg-transparent'
-                      }`}
-                    style={active ? { backgroundColor: color } : {}}
-                  >
-                    {!active && (
-                      <span className="w-2 h-2 rounded-full inline-block" style={{ backgroundColor: color }} />
-                    )}
-                    {year}
-                  </button>
-                )
-              })}
+              {availableYears.map(year => (
+                <YearButton
+                  key={year}
+                  year={year}
+                  currentYear={currentYear}
+                  active={selectedYears.includes(year)}
+                  onClick={() => toggleYear(year)}
+                />
+              ))}
             </div>
           )}
 
@@ -632,7 +607,6 @@ function ModalStateContainer({
             <div>
               <YearComparisonTable
                 years={displayProgressYears}
-                yearColorIndex={yearColorIndex}
                 metric={metric}
                 lockedDate={lockedDate}
                 onLockedDateChange={setLockedDate}

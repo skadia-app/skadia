@@ -7,15 +7,13 @@ import { yearOf } from '@/lib/accountDay'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useAccountToday } from '@/providers/UserProvider'
 import { fmtNumber } from '@/lib/format'
+import { yearColor } from './yearColor'
 
 const FIXED_METRIC_META: Partial<Record<MetricKey, { unit: string; factor: number; decimals: number }>> = {
   moving_time_s: { unit: 'h', factor: 1 / 3600, decimals: 1 },
   tss: { unit: 'TSS', factor: 1, decimals: 0 },
   total_calories: { unit: 'kcal', factor: 1, decimals: 0 },
 }
-
-// ECharts palette, same order as YearProgressionChart so pills match lines.
-const YEAR_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#84cc16']
 
 const MONTH_NAME_KEYS = [
   'analyticsTrainingStats.months.long.january',
@@ -100,8 +98,6 @@ function buildHeaderLabel(
 
 export interface YearComparisonTableProps {
   years: YearProgressionYearData[]
-  // Color index matches the year's position in the full dataset (not selectedYears subset).
-  yearColorIndex: Map<number, number>
   metric: MetricKey
   // null = no lock (show full year total). Otherwise: date clicked in chart.
   lockedDate: Date | null
@@ -114,7 +110,6 @@ export interface YearComparisonTableProps {
 
 export default function YearComparisonTable({
   years,
-  yearColorIndex,
   metric,
   lockedDate,
   onLockedDateChange,
@@ -209,9 +204,8 @@ export default function YearComparisonTable({
             </tr>
           </thead>
           <tbody>
-            {rows.map((row, idx) => {
-              const colorIdx = yearColorIndex.get(row.year) ?? idx
-              const color = YEAR_COLORS[colorIdx % YEAR_COLORS.length]
+            {rows.map(row => {
+              const color = yearColor(row.year)
 
               // Δ prev year: compare to the chronologically prior year (year - 1).
               // Null when no data exists for that year (gap in history).
@@ -229,7 +223,7 @@ export default function YearComparisonTable({
                   {/* Year pill */}
                   <td className="py-1.5 pr-2">
                     <span
-                      className="inline-flex items-center px-2 py-0.5 rounded-full text-white font-medium text-[10px]"
+                      className="inline-flex items-center px-2 py-0.5 rounded-full text-neutral-950 font-medium text-[10px]"
                       style={{ backgroundColor: color }}
                     >
                       {row.year}

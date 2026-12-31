@@ -19,8 +19,12 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import YearProgressionFullscreenModal from './YearProgressionFullscreenModal'
 import { getMetricDisplay } from './trainingMetricDisplay'
 import { yearProgressionOption } from './yearProgressionOption'
+import { yearBarStyle, yearLineStyle } from './yearColor'
+import { YearButton } from './YearMark'
 import { bindLineXBrushZoom } from './chartBrushZoom'
 import { withAxisFormats } from '@/lib/chartCrosshair'
+import { yearOf } from '@/lib/accountDay'
+import { useAccountToday } from '@/providers/UserProvider'
 
 echarts.use([
   LineChart,
@@ -43,8 +47,6 @@ const METRIC_OPTIONS: { value: MetricKey; labelKey: string }[] = [
   { value: 'total_calories', labelKey: 'analyticsTrainingStats.metrics.calories' },
 ]
 
-const YEAR_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#84cc16']
-
 const MONTH_LABEL_KEYS = [
   'analyticsTrainingStats.months.short.jan',
   'analyticsTrainingStats.months.short.feb',
@@ -66,6 +68,7 @@ const CONNECT_GROUP = 'year-progression'
 export default function YearProgressionChart() {
   const { t } = useTranslation()
   const unitFormatters = useUnitFormatters()
+  const currentYear = yearOf(useAccountToday())
   const { toQueryString } = useAnalyticsFilters()
   const [metric, setMetric] = useState<MetricKey>('distance_m')
   const [selectedYears, setSelectedYears] = useState<Set<number>>(new Set())
@@ -146,25 +149,23 @@ export default function YearProgressionChart() {
     }
 
     // Monthly chart
-    const monthlySeries = selectedYearData.map((yearData, idx) => {
+    const monthlySeries = selectedYearData.map(yearData => {
       // monthly is a 12-element array; replace 0 with null for missing months
       const monthValues = yearData.monthly.map(v => (v > 0 ? v : null))
-      const color = YEAR_COLORS[idx % YEAR_COLORS.length]
       return chartType === 'line'
         ? {
             name: String(yearData.year),
             type: 'line' as const,
             data: monthValues,
             showSymbol: false,
-            lineStyle: { width: 2, color },
-            itemStyle: { color },
+            ...yearLineStyle(yearData.year, currentYear),
             connectNulls: false,
           }
         : {
             name: String(yearData.year),
             type: 'bar' as const,
             data: monthValues,
-            itemStyle: { color },
+            ...yearBarStyle(yearData.year, currentYear),
           }
     })
 
@@ -174,16 +175,14 @@ export default function YearProgressionChart() {
     }
 
     // Cumulative chart
-    const cumulSeries = selectedYearData.map((yearData, idx) => {
+    const cumulSeries = selectedYearData.map(yearData => {
       const cumValues = yearData.cumulative
-      const color = YEAR_COLORS[idx % YEAR_COLORS.length]
       return {
         name: String(yearData.year),
         type: 'line' as const,
         data: cumValues,
         showSymbol: false,
-        lineStyle: { width: 2, color },
-        itemStyle: { color },
+        ...yearLineStyle(yearData.year, currentYear),
         connectNulls: false,
       }
     })
@@ -204,7 +203,7 @@ export default function YearProgressionChart() {
       cleanupMonthlyBrush()
       cleanupCumulBrush()
     }
-  }, [data, selectedYears, chartType, metric, monthLabels, metricDisplay, t])
+  }, [data, selectedYears, chartType, metric, monthLabels, metricDisplay, currentYear, t])
 
   const toggleYear = (year: number) => {
     setSelectedYears(prev => {
@@ -292,27 +291,19 @@ export default function YearProgressionChart() {
       {/* Year toggles */}
       {hasData && (
         <div className="flex items-center gap-1.5 flex-wrap">
-          {yearNumbers.map((year, idx) => {
-            const color = YEAR_COLORS[idx % YEAR_COLORS.length]
+          {yearNumbers.map(year => {
             const active = selectedYears.has(year)
             const isLastActive = active && selectedYears.size === 1
             return (
-              <button
+              <YearButton
                 key={year}
+                year={year}
+                currentYear={currentYear}
+                active={active}
                 onClick={() => toggleYear(year)}
                 title={isLastActive ? t('analyticsTrainingStats.yearProgression.requireOneYear') : undefined}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border cursor-pointer transition-all
-                  ${
-                    active
-                      ? 'border-transparent text-white'
-                      : 'border-neutral-200 dark:border-neutral-700 text-neutral-500 dark:text-neutral-400 bg-transparent'
-                  }
-                  ${isLastActive ? 'opacity-75' : ''}`}
-                style={active ? { backgroundColor: color } : {}}
-              >
-                {!active && <span className="w-2 h-2 rounded-full inline-block" style={{ backgroundColor: color }} />}
-                {year}
-              </button>
+                className={isLastActive ? 'cursor-not-allowed' : undefined}
+              />
             )
           })}
         </div>
