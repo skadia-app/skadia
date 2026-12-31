@@ -43,6 +43,7 @@ var purgeSeedValues = map[string]map[string]string{
 	"fusion_candidates":                    {"activity_id_b": "{second activities}"},
 	"fusion_pair_checks":                   {"activity_id_a": "LEAST({activities}, {second activities})", "activity_id_b": "GREATEST({activities}, {second activities})"},
 	"gear_distinct_pairs":                  {"gear_a": "LEAST({gear}, {second gear})", "gear_b": "GREATEST({gear}, {second gear})"},
+	"garmin_entries":                       {"wanted_since": "now()"},
 	"geo_area_requests":                    {"features": "ARRAY['trails']", "kind": "'catalog'", "region_id": "'example-region'"},
 	"governance_actor_target_projection":   {"actor_type": "'user'", "actor_user_id": "{users}"},
 	"route_course_profile_projection":      {"visibility": "'private'", "subject_version_key": "'00000000-0000-0000-0000-000000000000'"},

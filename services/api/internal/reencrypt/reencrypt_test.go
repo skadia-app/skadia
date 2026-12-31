@@ -100,6 +100,7 @@ func newFixture(t *testing.T) *fixture {
 		VALUES ($1, 'Synthetic', 'https://tiles.example.com/{z}/{x}/{y}.png', true, 'X-Api-Key', 'x', '{https://tiles.example.com:443}') RETURNING id::text`, user)
 	insert(`UPDATE llm_system_config SET backend_type = 'openai', api_base = $1, api_key_enc = 'x' WHERE role = 'tool_agent' RETURNING role`, address)
 	insert(`INSERT INTO komoot_credentials (user_id, email, encrypted_password) VALUES ($1, 'someone@example.com', 'x') RETURNING user_id::text`, user)
+	insert(`INSERT INTO garmin_connections (user_id, api_key_enc, since) VALUES ($1, 'x', '2026-05-01') RETURNING user_id::text`, user)
 	insert(`INSERT INTO email_outbox (id, template_key, locale, recipient, payload, recipient_ciphertext, payload_ciphertext, expires_at)
 		VALUES ($1, 'password_reset', 'en', '', '{}', 'x', 'x', now() + interval '1 hour') RETURNING id::text`, mail)
 	insert(`INSERT INTO email_outbox (template_key, locale, recipient, payload, recipient_ciphertext, payload_ciphertext, expires_at, status)
@@ -110,6 +111,7 @@ func newFixture(t *testing.T) *fixture {
 		{"user_map_layers", "auth_secret_enc", "id", own, secretstore.UserMapLayer(user, []string{"https://tiles.example.com:443"})},
 		{"llm_system_config", "api_key_enc", "role", "tool_agent", secretstore.ModelRole("tool_agent", "openai", address+"/v1")},
 		{"komoot_credentials", "encrypted_password", "user_id", user, secretstore.KomootPassword(user)},
+		{"garmin_connections", "api_key_enc", "user_id", user, secretstore.GarminKey(user)},
 		{"email_outbox", "recipient_ciphertext", "id", mail, secretstore.MailRecipient(mail)},
 		{"email_outbox", "payload_ciphertext", "id", mail, secretstore.MailPayload(mail)},
 	}
@@ -231,7 +233,7 @@ func TestRun_Unusable(t *testing.T) {
 	f.set(f.stored[0], seal(t, strings.Repeat("0d", 32), f.stored[0], "secret"))
 	f.set(f.stored[1], "damaged")
 	f.set(f.stored[4], elsewhere)
-	f.set(f.stored[5], "v2:0000000000000000:AAAA")
+	f.set(f.stored[6], "v2:0000000000000000:AAAA")
 	before := make([]string, len(f.stored))
 	for i, c := range f.stored {
 		before[i] = f.get(c)
@@ -243,7 +245,7 @@ func TestRun_Unusable(t *testing.T) {
 		{Store: "server_settings", NoKey: 1}, {Store: "map_layers", NoKey: 1}, {Store: "llm_system_config", NoAddress: 1},
 		{Store: "komoot_credentials", Misplaced: 1}, {Store: "email_outbox", NoKey: 1},
 	}
-	for i, want := range []struct{ earlier, outdated int }{{2, 2}, {0, 0}} {
+	for i, want := range []struct{ earlier, outdated int }{{3, 3}, {0, 0}} {
 		usage := f.usage(ring)
 		if !slices.Equal(usage.Unusable, unusable) || usage.Outdated != want.outdated || !usage.CanStore || usage.Settled {
 			t.Errorf("run %d: %+v", i, usage)
@@ -255,7 +257,7 @@ func TestRun_Unusable(t *testing.T) {
 		f.run(ring)
 	}
 	for i, c := range f.stored {
-		shouldChange := c.table == "user_map_layers" || c.column == "payload_ciphertext"
+		shouldChange := c.table == "user_map_layers" || c.table == "garmin_connections" || c.column == "payload_ciphertext"
 		if (f.get(c) != before[i]) != shouldChange {
 			t.Errorf("%s.%s: changed or kept wrongly", c.table, c.column)
 		}
@@ -266,7 +268,7 @@ func TestRun_Unusable(t *testing.T) {
 func TestRun_KeepsNewerValue(t *testing.T) {
 	f := newFixture(t)
 	f.setAll(oldKey)
-	komoot, last := f.stored[4], f.stored[6]
+	komoot, last := f.stored[4], f.stored[7]
 	tx, err := f.pool.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)

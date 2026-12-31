@@ -45,6 +45,7 @@ var columns = []column{
 			return binding, nil
 		}},
 	{table: "komoot_credentials", name: "encrypted_password", id: "user_id", binding: byID(secretstore.KomootPassword)},
+	{table: "garmin_connections", name: "api_key_enc", id: "user_id", binding: byID(secretstore.GarminKey)},
 	{table: "email_outbox", name: "recipient_ciphertext", id: "id", binding: byID(secretstore.MailRecipient)},
 	{table: "email_outbox", name: "payload_ciphertext", id: "id", binding: byID(secretstore.MailPayload)},
 }

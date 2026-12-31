@@ -20,52 +20,90 @@ type recordingMarks struct {
 	starts, ends []time.Time
 }
 
-// recordingMarksTx reads the marks of activities that the caller has locked.
+// StoredRecording is what an activity tells about the recording it stands for.
+type StoredRecording struct {
+	ActivityID string
+	FileHash   string // empty without a file of its own
+	GarminID   int64  // 0 if unknown
+	// Unfinished means that the first import of the file was interrupted.
+	Unfinished bool
+	// Start and End are zero if unknown. Of a trimmed or split activity they are
+	// those of the whole recording, of a multisport activity those of the legs
+	// that are left.
+	Start, End time.Time
+}
+
+// storedRecordings reads the recordings of the activities a that meet the
+// condition. Remembered deletions are compared with what this returns, so both
+// come from here.
 //
 // Times are read only of an activity with a file hash. The result of a fusion,
 // a later part of a split recording and an activity entered by hand in Skadia
 // have none, so their times say nothing about a recording.
-func recordingMarksTx(ctx context.Context, tx pgx.Tx, userID string, ids []string) (recordingMarks, error) {
+func storedRecordings(ctx context.Context, q Querier, condition string, args ...any) ([]StoredRecording, error) {
 	var (
-		marks         recordingMarks
-		trimmed       []string
-		id, hash      string
-		garminID      int64
+		r             StoredRecording
+		list          []StoredRecording
 		start         time.Time
-		end           *time.Time
+		end, from, to *time.Time
 		shownPartOnly bool
+		unknown       []int
 	)
-	rows, err := tx.Query(ctx, `
-		SELECT a.id::text, COALESCE(a.file_hash, ''), COALESCE(a.garmin_activity_id, 0),
-		       a.started_at, `+knownEndSQL("a")+`, `+WindowEditedSQL(`a.id`)+`
-		FROM activities a WHERE a.user_id = $1 AND a.id = ANY($2::uuid[])`, userID, ids)
+	rows, err := q.Query(ctx, `
+		SELECT a.id::text, COALESCE(a.file_hash, ''), COALESCE(a.garmin_activity_id, 0), COALESCE(a.import_pending_hash = a.file_hash, false),
+		       a.started_at, `+knownEndSQL("a")+`, `+WindowEditedSQL(`a.id`)+`,
+		       CASE WHEN a.stream_time_rev = a.streams_rev THEN a.stream_time_min END,
+		       CASE WHEN a.stream_time_rev = a.streams_rev THEN a.stream_time_max END
+		FROM activities a WHERE `+condition, args...)
 	if err != nil {
-		return marks, fmt.Errorf("read deleted recordings: %w", err)
+		return nil, fmt.Errorf("read recordings: %w", err)
 	}
-	if _, err := pgx.ForEachRow(rows, []any{&id, &hash, &garminID, &start, &end, &shownPartOnly}, func() error {
-		if garminID != 0 {
-			marks.garminIDs = append(marks.garminIDs, garminID)
+	if _, err := pgx.ForEachRow(rows, []any{&r.ActivityID, &r.FileHash, &r.GarminID, &r.Unfinished, &start, &end, &shownPartOnly, &from, &to}, func() error {
+		r.Start, r.End = time.Time{}, time.Time{}
+		switch {
+		case r.FileHash == "":
+		case !shownPartOnly:
+			if end != nil {
+				r.Start, r.End = start, *end
+			}
+		case from != nil && to != nil:
+			r.Start, r.End = *from, *to
+		default:
+			unknown = append(unknown, len(list))
 		}
-		if hash == "" {
-			return nil
-		}
-		marks.hashes = append(marks.hashes, hash)
-		if shownPartOnly {
-			trimmed = append(trimmed, id)
-		} else if end != nil {
-			marks.starts, marks.ends = append(marks.starts, start), append(marks.ends, *end)
-		}
+		list = append(list, r)
 		return nil
 	}); err != nil {
-		return marks, fmt.Errorf("read deleted recordings: %w", err)
+		return nil, fmt.Errorf("read recordings: %w", err)
 	}
-	for _, id := range trimmed {
-		from, to, found, err := storedRecordingTimes(ctx, tx, id)
+	for _, i := range unknown {
+		from, to, found, err := storedRecordingTimes(ctx, q, list[i].ActivityID)
 		if err != nil {
-			return marks, err
+			return nil, err
 		}
 		if found {
-			marks.starts, marks.ends = append(marks.starts, from), append(marks.ends, to)
+			list[i].Start, list[i].End = from, to
+		}
+	}
+	return list, nil
+}
+
+// recordingMarksTx reads the marks of activities that the caller has locked.
+func recordingMarksTx(ctx context.Context, tx pgx.Tx, userID string, ids []string) (recordingMarks, error) {
+	var marks recordingMarks
+	list, err := storedRecordings(ctx, tx, `a.user_id = $1 AND a.id = ANY($2::uuid[])`, userID, ids)
+	if err != nil {
+		return marks, err
+	}
+	for _, r := range list {
+		if r.GarminID != 0 {
+			marks.garminIDs = append(marks.garminIDs, r.GarminID)
+		}
+		if r.FileHash != "" {
+			marks.hashes = append(marks.hashes, r.FileHash)
+		}
+		if !r.Start.IsZero() {
+			marks.starts, marks.ends = append(marks.starts, r.Start), append(marks.ends, r.End)
 		}
 	}
 	return marks, nil
