@@ -363,8 +363,11 @@ export async function splitActivity(id: string, req: SplitRequest): Promise<Spli
 
 // ── Delete ────────────────────────────────────────────────────────────────────
 
+/** What happens to the legs and sources of a deleted activity; without a choice they stay. */
+export type DeleteSourcesMode = 'restore' | 'delete'
+
 /** Delete a single activity. */
-export async function deleteActivity(id: string, sources?: 'restore' | 'delete'): Promise<void> {
+export async function deleteActivity(id: string, sources?: DeleteSourcesMode): Promise<void> {
   const url = sources ? `/activities/${id}?sources=${sources}` : `/activities/${id}`
   await apiClient<void>(url, { method: 'DELETE' })
 }
@@ -375,10 +378,10 @@ export interface BulkDeleteResult {
 }
 
 /** Bulk-delete multiple activities, reporting any incomplete file cleanup. */
-export async function deleteActivities(ids: string[]): Promise<BulkDeleteResult> {
+export async function deleteActivities(ids: string[], sources?: DeleteSourcesMode): Promise<BulkDeleteResult> {
   return apiClient<BulkDeleteResult>('/activities', {
     method: 'DELETE',
-    body: { ids },
+    body: { ids, sources },
   })
 }
 

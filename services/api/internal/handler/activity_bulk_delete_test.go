@@ -78,7 +78,12 @@ func (f bulkDeleteFixture) activity(t *testing.T, parent string) (string, string
 
 func (f bulkDeleteFixture) request(t *testing.T, ctx context.Context, ids ...string) *httptest.ResponseRecorder {
 	t.Helper()
-	body, err := json.Marshal(map[string]any{"ids": ids})
+	return f.requestSources(t, ctx, "", ids...)
+}
+
+func (f bulkDeleteFixture) requestSources(t *testing.T, ctx context.Context, sources string, ids ...string) *httptest.ResponseRecorder {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"ids": ids, "sources": sources})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +198,7 @@ func TestBulkDeleteCommitsBeforeFileCleanup(t *testing.T) {
 			t.Errorf("cleanup inherited request cancellation: %v", err)
 		}
 	}}
-	rr := f.request(t, ctx, parent, parent)
+	rr := f.requestSources(t, ctx, "delete", parent, parent)
 	if rr.Code != http.StatusOK || cleaned != 2 {
 		t.Fatalf("status=%d cleaned=%d body=%s", rr.Code, cleaned, rr.Body.String())
 	}
@@ -257,7 +262,7 @@ func TestBulkDeletePreservesRowsWhenChildLockTimesOut(t *testing.T) {
 	defer unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	rr := f.request(t, ctx, parent)
+	rr := f.requestSources(t, ctx, "delete", parent)
 	assertRecordingConflict(t, rr, fusionCodeBusy)
 	var count int
 	if err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM activities WHERE id = ANY($1::uuid[])`, []string{parent, child}).Scan(&count); err != nil || count != 2 {

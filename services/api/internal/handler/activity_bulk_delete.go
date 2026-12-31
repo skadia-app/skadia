@@ -14,15 +14,17 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
 
-// DeleteActivities bulk-deletes owned activities and their children.
-// DELETE /api/v1/activities — body: {"ids": ["uuid1", "uuid2", ...]}.
+// DeleteActivities bulk-deletes owned activities, and everything they consist
+// of if sources is "delete", as in DeleteActivity.
+// DELETE /api/v1/activities — body: {"ids": ["uuid1", "uuid2", ...], "sources": "delete"}.
 func (h *Handler) DeleteActivities(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
 		return
 	}
 	var body struct {
-		IDs []string `json:"ids"`
+		IDs     []string `json:"ids"`
+		Sources string   `json:"sources"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
@@ -32,7 +34,7 @@ func (h *Handler) DeleteActivities(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "ids must contain between 1 and 500 entries", r.URL.Path)
 		return
 	}
-	deleted, cleanupPending, ok := h.deleteActivitySelection(w, r, userID, body.IDs, true)
+	deleted, cleanupPending, ok := h.deleteActivitySelection(w, r, userID, body.IDs, body.Sources == "delete")
 	if !ok {
 		return
 	}

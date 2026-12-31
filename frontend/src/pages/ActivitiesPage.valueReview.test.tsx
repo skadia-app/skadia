@@ -175,6 +175,53 @@ it.each([true, false])(
   },
 )
 
+it.each([
+  ['a fusion result', { fusion_memberships: [{ field_key: 'gps', source_id: 'source' }] }, true],
+  ['a multisport activity', { sport_type: 'multisport' }, true],
+  ['no originals', {}, false],
+])('asks about the originals of a selection with %s', async (_, fields, asks) => {
+  const third = { ...activity('third', 'Synthetic third trip'), ...fields }
+  mocks.apiClient.mockImplementation((path: string) =>
+    path.startsWith('/activities?')
+      ? Promise.resolve({ activities: [...ACTIVITIES, third], next_cursor: null, total: 3 })
+      : route(path),
+  )
+  renderPage('')
+  await screen.findByText('Synthetic ride one')
+  selectRow('Synthetic ride one')
+  selectRow('Synthetic third trip')
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('activities.selectionBar.delete') }))
+  const question = within(screen.getByRole('dialog')).queryByText(
+    i18n.t('activities.deleteConfirm.sourcesQuestionBulk'),
+  )
+  expect(question !== null).toBe(asks)
+})
+
+it('asks about the originals of a selected fusion result that a reload moved off the page', async () => {
+  const merged = {
+    ...activity('merged', 'Combined trip'),
+    fusion_memberships: [{ field_key: 'gps', source_id: 'source' }],
+  }
+  let page = [...ACTIVITIES, merged]
+  mocks.apiClient.mockImplementation((path: string) =>
+    path.startsWith('/activities?') ? Promise.resolve({ activities: page, next_cursor: null, total: 4 }) : route(path),
+  )
+  const { qc } = renderPage('')
+  await screen.findByText('Combined trip')
+  selectRow('Synthetic ride one')
+  selectRow('Combined trip')
+  page = [activity('new', 'Synthetic new ride'), ...ACTIVITIES]
+  await act(() => qc.invalidateQueries({ queryKey: ['activities'] }))
+  await screen.findByText('Synthetic new ride')
+  expect(screen.queryByText('Combined trip')).not.toBeInTheDocument()
+
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('activities.selectionBar.delete') }))
+
+  expect(
+    within(screen.getByRole('dialog')).getByText(i18n.t('activities.deleteConfirm.sourcesQuestionBulk')),
+  ).toBeInTheDocument()
+})
+
 describe('ActivitiesPage value review bulk bar', () => {
   it('shows no bulk bar without the open-review filter', async () => {
     renderPage('')

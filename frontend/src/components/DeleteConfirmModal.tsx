@@ -1,10 +1,27 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { deleteActivity, deleteActivities } from '@/api/activities'
+import { deleteActivity, deleteActivities, type DeleteSourcesMode } from '@/api/activities'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { invalidateAfterCountingChange } from '@/lib/countingInvalidation'
 import { useToast } from '@/lib/toast'
+
+const SINGLE_TEXTS = {
+  question: 'activities.deleteConfirm.sourcesQuestion',
+  restoreHint: 'activities.deleteConfirm.restoreOriginalsHint',
+  restoreWarning: 'activities.deleteConfirm.restoreWarning',
+  deleteHint: 'activities.deleteConfirm.deleteAllHint',
+  deleteWarning: 'activities.deleteConfirm.deleteSourcesWarning',
+  warning: 'activities.deleteConfirm.singleWarning',
+}
+const BULK_TEXTS = {
+  question: 'activities.deleteConfirm.sourcesQuestionBulk',
+  restoreHint: 'activities.deleteConfirm.restoreOriginalsHintBulk',
+  restoreWarning: 'activities.deleteConfirm.restoreWarningBulk',
+  deleteHint: 'activities.deleteConfirm.deleteAllHintBulk',
+  deleteWarning: 'activities.deleteConfirm.deleteSourcesWarningBulk',
+  warning: 'activities.deleteConfirm.bulkWarning',
+}
 
 interface Props {
   /** Single ID or array for bulk delete. */
@@ -13,7 +30,7 @@ interface Props {
   activityTitle?: string | null
   onClose: () => void
   onDeleted: () => void
-  /** When set, the activity has child/source activities and needs a choice dialog. */
+  /** At least one activity has legs or sources, so the dialog asks what happens to them. */
   hasChildren?: boolean
 }
 
@@ -21,14 +38,17 @@ export default function DeleteConfirmModal({ activityIds, activityTitle, onClose
   const { t } = useTranslation()
   const { addToast } = useToast()
   const [state, setState] = useState<'idle' | 'loading' | 'error'>('idle')
-  const [sourcesMode, setSourcesMode] = useState<'restore' | 'delete' | null>(null)
+  const [sourcesMode, setSourcesMode] = useState<DeleteSourcesMode | null>(null)
   const queryClient = useQueryClient()
 
   const isSingle = activityIds.length === 1
+  const texts = isSingle ? SINGLE_TEXTS : BULK_TEXTS
 
   const mutation = useMutation({
-    mutationFn: async () =>
-      isSingle ? deleteActivity(activityIds[0], sourcesMode ?? undefined) : deleteActivities(activityIds),
+    mutationFn: async () => {
+      const sources = sourcesMode ?? undefined
+      return isSingle ? deleteActivity(activityIds[0], sources) : deleteActivities(activityIds, sources)
+    },
     onMutate: () => setState('loading'),
     onSuccess: result => {
       if (result?.cleanup_pending) {
@@ -56,13 +76,7 @@ export default function DeleteConfirmModal({ activityIds, activityTitle, onClose
     ? (activityTitle ?? t('activities.deleteConfirm.thisActivity'))
     : t('activities.deleteConfirm.activityCount', { count: activityIds.length })
 
-  // Warning text varies based on sourcesMode
-  const warningText =
-    sourcesMode === 'restore'
-      ? t('activities.deleteConfirm.restoreWarning')
-      : isSingle
-        ? t('activities.deleteConfirm.singleWarning')
-        : t('activities.deleteConfirm.bulkWarning')
+  const warningText = t(sourcesMode === 'restore' ? texts.restoreWarning : texts.warning)
 
   return (
     <ModalShell
@@ -82,23 +96,21 @@ export default function DeleteConfirmModal({ activityIds, activityTitle, onClose
 
       {hasChildren && sourcesMode === null ? (
         <div className="space-y-3">
-          <p className="text-sm text-neutral-700 dark:text-neutral-300">
-            {t('activities.deleteConfirm.sourcesQuestion')}
-          </p>
+          <p className="text-sm text-neutral-700 dark:text-neutral-300">{t(texts.question)}</p>
           <div className="flex flex-col gap-2">
             <button
               onClick={() => setSourcesMode('restore')}
               className="w-full px-4 py-2.5 text-sm rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 text-left cursor-pointer"
             >
               <span className="font-medium block">{t('activities.deleteConfirm.restoreOriginals')}</span>
-              <span className="text-xs text-neutral-500">{t('activities.deleteConfirm.restoreOriginalsHint')}</span>
+              <span className="text-xs text-neutral-500">{t(texts.restoreHint)}</span>
             </button>
             <button
               onClick={() => setSourcesMode('delete')}
               className="w-full px-4 py-2.5 text-sm rounded-lg border border-red-200 dark:border-red-900 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 text-left cursor-pointer"
             >
               <span className="font-medium block">{t('activities.deleteConfirm.deleteAll')}</span>
-              <span className="text-xs text-red-500">{t('activities.deleteConfirm.deleteAllHint')}</span>
+              <span className="text-xs text-red-500">{t(texts.deleteHint)}</span>
             </button>
           </div>
           <button
@@ -128,9 +140,7 @@ export default function DeleteConfirmModal({ activityIds, activityTitle, onClose
           </div>
 
           {sourcesMode === 'delete' && (
-            <p className="text-xs font-medium text-red-700 dark:text-red-400">
-              {t('activities.deleteConfirm.deleteSourcesWarning')}
-            </p>
+            <p className="text-xs font-medium text-red-700 dark:text-red-400">{t(texts.deleteWarning)}</p>
           )}
 
           {state === 'error' && <p className="text-sm text-red-500">{t('activities.deleteConfirm.error')}</p>}
