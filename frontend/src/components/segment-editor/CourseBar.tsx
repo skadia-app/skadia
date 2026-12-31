@@ -5,10 +5,10 @@ import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { CourseRide } from './CourseRide'
 import type { CourseDraft } from './CourseEditor'
-import { DrawingTools } from './DrawModeBottomBar'
-import { MAX_LINE_POINTS } from './drawnLine'
+import type { PieceKind } from './courseDraft'
+import { DrawingHint, DrawingTools } from './DrawModeBottomBar'
 import { DualRangeSlider } from './DualRangeSlider'
-import { BarButton } from './SegmentEditorBar'
+import { BarButton, PointerText } from './SegmentEditorBar'
 import type { useCourseSave } from './useCourseSave'
 
 interface Props {
@@ -104,17 +104,24 @@ function CourseTools({ draft, request }: Pick<Props, 'draft' | 'request'>) {
   )
 }
 
-function DrawingHint({ draft: { drawing, piece } }: Pick<Props, 'draft'>) {
+function PieceHint({ drawing, kind }: { drawing: CourseDraft['drawing']; kind: PieceKind }) {
   const { t } = useTranslation()
-  if (!piece) return null
-  const hint = drawing.full
-    ? t('segmentEditor.draw.hints.full', { max: MAX_LINE_POINTS })
-    : drawing.drawing
-      ? t(`segmentEditor.course.${piece.kind}Hint`)
-      : t('segmentEditor.draw.hints.editing')
   return (
     <p className="text-xs" role="status">
-      {hint}
+      <DrawingHint
+        drawing={drawing}
+        whileDrawing={
+          <>
+            {t(`segmentEditor.course.${kind}Hint`)}{' '}
+            {drawing.tool === 'freehand' && (
+              <PointerText
+                mouse={t('segmentEditor.course.freehandHint')}
+                touch={t('segmentEditor.course.freehandTouchHint')}
+              />
+            )}
+          </>
+        }
+      />
     </p>
   )
 }
@@ -188,7 +195,7 @@ export function CourseBar({ draft, request, addCenter, children }: Props) {
           />
         ) : (
           <>
-            {piece ? <DrawingHint draft={draft} /> : <Selection draft={draft} />}
+            {piece ? <PieceHint drawing={drawing} kind={piece.kind} /> : <Selection draft={draft} />}
             <div className="flex flex-wrap items-center gap-2">
               {piece ? (
                 <>

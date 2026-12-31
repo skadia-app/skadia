@@ -10,8 +10,8 @@ export const POINTS_SOURCE = 'drawn-points'
 /** What the next click would do: the line to the pointer, or the point it would insert. */
 export const NEXT_SOURCE = 'drawn-next'
 /**
- * A point while it is being dragged, with the lines beside it. The rest of the line stays as it is meanwhile, so that a
- * long one does not slow the pointer down.
+ * A freehand stroke while it is being drawn, or a point while it is being dragged with the lines beside it. The rest of
+ * the line stays as it is meanwhile, so that a long one does not slow the pointer down.
  */
 export const CHANGE_SOURCE = 'drawn-change'
 

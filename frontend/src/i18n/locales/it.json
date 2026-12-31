@@ -12304,6 +12304,8 @@
       "redrawHint": "Disegna dal primo indicatore al secondo. Senza punti aggiunti il tratto resta rettilineo.",
       "startHint": "Disegna a ritroso dalla partenza.",
       "endHint": "Continua a disegnare dall’arrivo.",
+      "freehandHint": "Tieni premuto il pulsante del mouse per seguire il sentiero. Tieni premuta la barra spaziatrice e trascina per spostare la mappa.",
+      "freehandTouchHint": "Segui il sentiero con un dito. Due dita spostano la mappa.",
       "review": "Verifica se il fondo, la difficoltà e il profilo altimetrico corrispondono ancora al tracciato.",
       "conflict": "La bozza è conservata. Sotto vedi il tracciato attuale in tono chiaro. Verificalo e salva di nuovo.",
       "reversed": "Il tracciato è esattamente invertito. Usa «Inverti» in «Modifica».",
@@ -12450,22 +12452,39 @@
         "empty": "Fai clic sulla mappa per inserire il primo punto.",
         "drawing": "Fai clic per aggiungere altri punti. Invio, un doppio clic o «Fine» conclude il disegno.",
         "editing": "Trascina i punti o spostali con i tasti freccia. Un clic sulla linea inserisce un punto.",
-        "full": "Non sono possibili più di {{max}} punti."
+        "full": "Non sono possibili più di {{max}} punti.",
+        "shortened": "Il tratto è stato accorciato. Non sono possibili più di {{max}} punti.",
+        "freehand": {
+          "empty": "Tieni premuto il pulsante del mouse e segui il sentiero. Un clic inserisce un punto. Tieni premuta la barra spaziatrice e trascina per spostare la mappa.",
+          "drawing": "Continua a disegnare o fai clic per aggiungere singoli punti. Tieni premuta la barra spaziatrice e trascina per spostare la mappa. Invio, un doppio clic o «Fine» conclude il disegno.",
+          "editing": "Fai clic su un punto per selezionarlo o sulla linea per inserirne uno. Trascinando si sposta la mappa. Per trascinare i punti scegli «Punti»."
+        }
       },
       "touchHints": {
         "empty": "Tocca la mappa per inserire il primo punto.",
         "drawing": "Tocca per aggiungere altri punti. «Fine» conclude il disegno.",
-        "editing": "I punti si possono trascinare. Tocca la linea per inserire un punto."
+        "editing": "I punti si possono trascinare. Tocca la linea per inserire un punto.",
+        "freehand": {
+          "empty": "Segui il sentiero con un dito. Un tocco inserisce un punto. Due dita spostano la mappa.",
+          "drawing": "Continua a disegnare o tocca per aggiungere singoli punti. Due dita spostano la mappa. «Fine» conclude il disegno.",
+          "editing": "Tocca un punto per selezionarlo o la linea per inserirne uno. Trascinando si sposta la mappa. Per trascinare i punti scegli «Punti»."
+        }
       },
       "steps": {
         "add": "punto aggiunto",
+        "stroke": "tratto disegnato",
         "insert": "punto inserito",
         "move": "punto spostato",
         "delete": "punto eliminato",
         "reverse": "direzione invertita",
         "clear": "tutti i punti eliminati"
       },
-      "continue": "Continua a disegnare"
+      "continue": "Continua a disegnare",
+      "tool": {
+        "label": "Modalità di disegno",
+        "points": "Punti",
+        "freehand": "Mano libera"
+      }
     },
     "track": {
       "brushHint": "Spostare la selezione: trascina nel profilo. Inizio e fine: con il cursore.",

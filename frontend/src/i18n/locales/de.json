@@ -12304,6 +12304,8 @@
       "redrawHint": "Zeichne von der ersten zur zweiten Marke. Ohne Punkt bleibt die Verbindung gerade.",
       "startHint": "Zeichne vom Start aus zurück.",
       "endHint": "Zeichne ab dem Ziel weiter.",
+      "freehandHint": "Halte die Maustaste, um den Weg nachzufahren. Leertaste halten und ziehen verschiebt die Karte.",
+      "freehandTouchHint": "Fahre den Weg mit einem Finger nach. Zwei Finger verschieben die Karte.",
       "review": "Prüfe, ob Belag, Schwierigkeit und Höhenprofil noch stimmen.",
       "conflict": "Dein Entwurf bleibt erhalten. Der aktuelle Verlauf liegt blass darunter. Prüfe ihn und speichere noch einmal.",
       "reversed": "Dieser Verlauf ist genau umgekehrt. Nutze dafür „Umkehren“ unter „Bearbeiten“.",
@@ -12450,22 +12452,39 @@
         "empty": "Klicke auf die Karte, um den ersten Punkt zu setzen.",
         "drawing": "Klicke für weitere Punkte. Enter, Doppelklick oder „Fertig“ beendet das Zeichnen.",
         "editing": "Punkte ziehen oder mit den Pfeiltasten verschieben. Ein Klick auf die Linie fügt einen Punkt ein.",
-        "full": "Mehr als {{max}} Punkte sind nicht möglich."
+        "full": "Mehr als {{max}} Punkte sind nicht möglich.",
+        "shortened": "Der Strich wurde gekürzt. Mehr als {{max}} Punkte sind nicht möglich.",
+        "freehand": {
+          "empty": "Halte die Maustaste und fahre den Weg nach. Ein Klick setzt einen Punkt. Leertaste halten und ziehen verschiebt die Karte.",
+          "drawing": "Zeichne weiter oder klicke für einzelne Punkte. Leertaste halten und ziehen verschiebt die Karte. Enter, Doppelklick oder „Fertig“ beendet das Zeichnen.",
+          "editing": "Klicke auf einen Punkt, um ihn auszuwählen, oder auf die Linie, um einen einzufügen. Ziehen verschiebt die Karte. Punkte ziehst du mit „Punkte“."
+        }
       },
       "touchHints": {
         "empty": "Tippe auf die Karte, um den ersten Punkt zu setzen.",
         "drawing": "Tippe für weitere Punkte. „Fertig“ beendet das Zeichnen.",
-        "editing": "Punkte lassen sich ziehen. Tippe auf die Linie, um einen Punkt einzufügen."
+        "editing": "Punkte lassen sich ziehen. Tippe auf die Linie, um einen Punkt einzufügen.",
+        "freehand": {
+          "empty": "Fahre den Weg mit einem Finger nach. Antippen setzt einen Punkt. Zwei Finger verschieben die Karte.",
+          "drawing": "Zeichne weiter oder tippe für einzelne Punkte. Zwei Finger verschieben die Karte. „Fertig“ beendet das Zeichnen.",
+          "editing": "Tippe auf einen Punkt, um ihn auszuwählen, oder auf die Linie, um einen einzufügen. Ziehen verschiebt die Karte. Punkte ziehst du mit „Punkte“."
+        }
       },
       "steps": {
         "add": "Punkt gesetzt",
+        "stroke": "Strich gezeichnet",
         "insert": "Punkt eingefügt",
         "move": "Punkt verschoben",
         "delete": "Punkt gelöscht",
         "reverse": "Richtung umgekehrt",
         "clear": "Alle Punkte gelöscht"
       },
-      "continue": "Weiterzeichnen"
+      "continue": "Weiterzeichnen",
+      "tool": {
+        "label": "Zeichenart",
+        "points": "Punkte",
+        "freehand": "Freihand"
+      }
     },
     "track": {
       "brushHint": "Auswahl verschieben: im Profil ziehen. Start und Ende: am Regler.",

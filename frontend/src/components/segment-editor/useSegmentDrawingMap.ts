@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
-import { isPressable } from '@/lib/heldSpace'
+import { attachHeldSpace, isPressable, type HeldSpace } from '@/lib/heldSpace'
 import { useNoDoubleTapZoom } from '@/lib/mapClicks'
 import { attachPointDrag, type PointDrag } from '@/lib/mapPointDrag'
 import { lngNear } from '@/lib/catmull-rom'
 import { hasOwnUndo } from '@/hooks/useUndoShortcuts'
-import { createHitTest, type HitTest, type LatestDrawing } from './drawingHits'
+import { createHitTest, lineEnd, pointsOnMap, type HitTest, type LatestDrawing } from './drawingHits'
 import {
   addDrawingLayers,
   CHANGE_SOURCE,
@@ -22,7 +22,9 @@ import {
   showLines,
   type EndLabels,
 } from './drawingLayers'
+import type { DrawnPoint } from './drawnLine'
 import { createMoveTool } from './movedPoint'
+import { createStrokeTool, holdControlsBack, holdKeysBack } from './strokeOnMap'
 import type { SegmentDrawing } from './useSegmentDrawing'
 import type { useSegmentEditorMap } from './useSegmentEditorMap'
 
@@ -37,49 +39,135 @@ const ARROW_KEYS: Partial<Record<string, [x: number, y: number]>> = {
 /** With Shift, an arrow key moves a point by this many pixels instead of one. */
 const FAST_NUDGE_PX = 10
 
-/** Clicks add, select or insert points; presses that move drag them. */
+const STROKE = 'stroke'
+
+/**
+ * Clicks add, select or insert points; presses that move drag them. With the freehand tool, a press that moves draws
+ * a stroke instead while the line is being drawn, and moves the map afterwards.
+ */
 function attachPoints(
   map: maplibregl.Map,
   latest: LatestDrawing,
   labels: RefObject<EndLabels>,
-  { pointAt, insertionAt }: HitTest,
+  hits: HitTest,
+  space: HeldSpace,
 ): PointDrag {
   const canvas = map.getCanvas()
+  const { pointAt, insertionAt } = hits
+  const stroke = createStrokeTool(map, latest, hits)
   const move = createMoveTool(map, latest, labels)
-  return attachPointDrag<number>(map, {
+  let releaseActions: (() => void) | null = null
+  // The press moves the map, and the click after it means nothing.
+  let isForMap = false
+
+  const holdActionsBack = () => {
+    const releaseControls = holdControlsBack(map)
+    // A point that is being dragged leaves the keys alone: undo and Escape take it back.
+    const releaseKeys = latest.current.tool === 'freehand' ? holdKeysBack(() => drag.cancel()) : null
+    return () => {
+      releaseControls()
+      releaseKeys?.()
+    }
+  }
+
+  const drag = attachPointDrag<number | typeof STROKE>(map, {
     pointAt: (at, touch) => {
+      const { tool, drawing, full } = latest.current
+      if (tool === 'freehand') {
+        if (!drawing || full) return null
+        stroke.press(at, touch)
+        return { id: STROKE, lngLat: map.unproject(at).toArray() }
+      }
       const point = pointAt(at, touch)
       return point && { id: point.id, lngLat: [point.lng, point.lat] }
     },
+    canStartMouseDrag: ({ originalEvent: { shiftKey } }) => {
+      isForMap = space.isHeld() || (shiftKey && latest.current.tool === 'freehand')
+      return !isForMap
+    },
+    onPressChange: isPressed => {
+      releaseActions?.()
+      releaseActions = isPressed ? holdActionsBack() : null
+    },
     onDragStart: id => {
+      if (id === STROKE) {
+        stroke.start()
+        return
+      }
       canvas.style.cursor = 'grabbing'
       move.start(id)
     },
-    onDrag: (_, at) => move.follow(at),
-    onDragEnd: () => {
+    onDrag: (id, at) => {
+      if (id === STROKE) stroke.follow(at)
+      else move.follow(at)
+    },
+    onDragEnd: id => {
+      if (id === STROKE) {
+        stroke.finish()
+        drag.startClicksOver()
+        return
+      }
       canvas.style.cursor = 'grab'
       move.finish()
     },
-    onDragCancel: () => {
+    onDragCancel: (id, reason) => {
+      if (id === STROKE) {
+        stroke.interrupt(reason)
+        drag.startClicksOver()
+        return
+      }
       canvas.style.cursor = ''
       move.cancel()
     },
-    onClick: (e, id, touch) => {
+    onClick: (e, _, touch) => {
+      if (isForMap && !touch) {
+        isForMap = false
+        drag.startClicksOver()
+        return
+      }
       const { drawing, addPoint, insertPoint, selectPoint } = latest.current
-      const insertion = drawing || id !== null ? null : insertionAt(e.point, touch)
-      if (drawing) addPoint(e.lngLat)
-      else if (id !== null) selectPoint(id)
+      if (drawing) {
+        addPoint(e.lngLat)
+        return
+      }
+      const point = pointAt(e.point, touch)
+      const insertion = point ? null : insertionAt(e.point, touch)
+      if (point) selectPoint(point.id)
       else if (insertion) insertPoint(insertion.index, insertion.lngLat)
     },
+    onDoubleClick: (_, touch) => {
+      // Two quick taps are too easily meant as two points.
+      if (!touch && !isForMap) latest.current.finishDrawing()
+    },
   })
+  return drag
 }
 
-/** Shows what a click would do, and ends drawing with a double click. */
+/** What a click there would do, and the cursor that says so. */
+function nextClick(
+  { point, lngLat }: maplibregl.MapMouseEvent,
+  current: SegmentDrawing,
+  { pointAt, insertionAt }: HitTest,
+): [next: GeoJSON.GeoJSON | null, cursor: string] {
+  const { drawing, full, tool } = current
+  if (drawing) {
+    const last = lineEnd(current)
+    const next = last && !full ? lineFeature([[lngNear(last.lng, lngLat.lng), last.lat], lngLat.toArray()]) : null
+    const canGrab = tool === 'points' && pointAt(point) !== null
+    return [next, canGrab ? 'grab' : full ? '' : 'crosshair']
+  }
+  if (pointAt(point)) return [null, tool === 'points' ? 'grab' : 'pointer']
+  const insertion = insertionAt(point)
+  return insertion ? [pointFeature(insertion.lngLat.toArray()), 'copy'] : [null, '']
+}
+
+/** Shows what a click would do. */
 function attachHover(
   map: maplibregl.Map,
   latest: LatestDrawing,
-  { pointAt, insertionAt }: HitTest,
+  hits: HitTest,
   drag: PointDrag,
+  space: HeldSpace,
 ): () => void {
   const canvas = map.getCanvas()
   const showNext = (next: GeoJSON.GeoJSON | null, cursor: string) => {
@@ -89,44 +177,66 @@ function attachHover(
 
   const onMouseMove = (e: maplibregl.MapMouseEvent) => {
     if (drag.isDragging()) return
-    const { drawing, full, path } = latest.current
-    const overPoint = pointAt(e.point) !== null
-    if (drawing) {
-      const first = latest.current.fixed?.from
-      const last = path.mapPoints.at(-1) ?? (first && { lng: first[0], lat: first[1] })
-      const next = last && !full ? lineFeature([[lngNear(last.lng, e.lngLat.lng), last.lat], e.lngLat.toArray()]) : null
-      showNext(next, overPoint ? 'grab' : full ? '' : 'crosshair')
+    if (space.isHeld()) {
+      showNext(null, e.originalEvent.buttons ? 'grabbing' : 'grab')
       return
     }
-    const insertion = overPoint ? null : insertionAt(e.point)
-    if (insertion) showNext(pointFeature(insertion.lngLat.toArray()), 'copy')
-    else showNext(null, overPoint ? 'grab' : '')
+    showNext(...nextClick(e, latest.current, hits))
   }
   const onMouseOut = () => setData(map, NEXT_SOURCE, NOTHING)
+  // A new press answers the message about the stroke before it.
+  let wasDrawing = false
+  const onPress = () => {
+    wasDrawing = latest.current.drawing
+    // A press that ends a stroke brings the message only now.
+    if (latest.current.shortened) latest.current.forgetShortened()
+  }
   const onDoubleClick = (e: maplibregl.MapMouseEvent) => {
-    const { drawing, finishDrawing } = latest.current
     const touch = drag.isFromTouch(e)
-    // Zooms only where the click did nothing else.
-    if (drawing || pointAt(e.point, touch) || insertionAt(e.point, touch)) e.preventDefault()
-    // Two quick taps are too easily meant as two points.
-    if (drawing && !touch) finishDrawing()
+    // Zooms only where the click did nothing else, such as ending drawing.
+    const isDrawing = wasDrawing || latest.current.drawing
+    if (isDrawing || hits.pointAt(e.point, touch) || hits.insertionAt(e.point, touch)) e.preventDefault()
   }
 
   map.on('mousemove', onMouseMove)
   map.on('mouseout', onMouseOut)
+  map.on('mousedown', onPress)
+  map.on('touchstart', onPress)
   map.on('dblclick', onDoubleClick)
   return () => {
     map.off('mousemove', onMouseMove)
     map.off('mouseout', onMouseOut)
+    map.off('mousedown', onPress)
+    map.off('touchstart', onPress)
     map.off('dblclick', onDoubleClick)
   }
+}
+
+/** Shows the points of the line, and more of them once zooming in makes room. */
+function showPoints(
+  map: maplibregl.Map,
+  drawing: Pick<SegmentDrawing, 'path' | 'selected' | 'moving' | 'fixed' | 'tool'>,
+  labels: EndLabels,
+): (() => void) | undefined {
+  const { path, tool, moving } = drawing
+  let shown: DrawnPoint[] | null = null
+  const show = () => {
+    const next = pointsOnMap(map, drawing).filter(p => p !== moving?.point)
+    if (shown && next.length === shown.length && next.every((p, i) => p === shown![i])) return
+    shown = next
+    setData(map, POINTS_SOURCE, collection(pointFeatures(shown, drawing, labels)))
+  }
+  show()
+  if (tool !== 'points' || path.mapPoints.every(p => !p.freehand)) return
+  map.on('move', show)
+  return () => void map.off('move', show)
 }
 
 /** Shows the drawn line on the map and turns clicks and drags into steps of `useSegmentDrawing`. */
 export function useSegmentDrawingMap(enabled: boolean, map: DrawingMap, drawing: SegmentDrawing) {
   const { mapRef, hasStyle, styleVersion } = map
   const { t } = useTranslation()
-  const { path, selected, fixed, moving } = drawing
+  const { path, selected, fixed, tool, moving } = drawing
   const isDrawing = drawing.drawing
   const dragRef = useRef<PointDrag | null>(null)
   const labels = useMemo(
@@ -157,22 +267,32 @@ export function useSegmentDrawingMap(enabled: boolean, map: DrawingMap, drawing:
     addDrawingLayers(map)
     // The course editor shows the line as a part of its course.
     showLines(map, LINE_SOURCE, fixed ? [] : (moving?.rest ?? [path.mapCoords]))
-    const points = path.mapPoints.filter(p => p !== moving?.point)
-    setData(map, POINTS_SOURCE, collection(pointFeatures(points, { path, selected }, labels)))
     setData(map, NEXT_SOURCE, NOTHING)
     if (!moving) setData(map, CHANGE_SOURCE, NOTHING)
-  }, [enabled, mapRef, styleVersion, path, selected, moving, fixed, isDrawing, labels])
+
+    return showPoints(map, { path, selected, moving, fixed, tool }, labels)
+  }, [enabled, mapRef, styleVersion, path, selected, moving, fixed, tool, isDrawing, labels])
 
   useEffect(() => {
     const map = mapRef.current
     if (!enabled || !hasStyle || !map) return
     const hits = createHitTest(map, latest)
-    const drag = attachPoints(map, latest, latestLabels, hits)
+    let drag: PointDrag | null = null
+    const space = attachHeldSpace({
+      enabled: () => latest.current.tool === 'freehand' && !drag?.isPressed(),
+      isPointerOverMap: () => map.getCanvasContainer().matches(':hover'),
+      onChange: held => {
+        map.getCanvas().style.cursor = held ? 'grab' : latest.current.drawing ? 'crosshair' : ''
+        if (held) setData(map, NEXT_SOURCE, NOTHING)
+      },
+    })
+    drag = attachPoints(map, latest, latestLabels, hits, space)
     dragRef.current = drag
-    const detachHover = attachHover(map, latest, hits, drag)
+    const detachHover = attachHover(map, latest, hits, drag, space)
     return () => {
       detachHover()
       drag.detach()
+      space.detach()
       dragRef.current = null
     }
   }, [enabled, hasStyle, mapRef])
