@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -114,29 +115,30 @@ func (h *Handler) GetZoneDistribution(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, resp)
 }
 
-// computeHRZones calculates the 5-zone distribution from recorded HR samples.
-// Missing samples are filtered by the stream query.
-func computeHRZones(samples []int16, maxHR int) []model.TimeInZone {
+// computeHRZones calculates the 5-zone distribution from recorded HR samples in
+// time order. A sample counts for the time it stands for in the timeline of the
+// recording, so pauses and dropouts are left out.
+func computeHRZones(samples []database.HeartRateSample, maxHR int) []model.TimeInZone {
 	if maxHR <= 0 {
 		return nil
 	}
-	zones := [5]int{} // seconds per zone
+	var zones [5]int64 // milliseconds per zone
 	boundaries := [5]float64{0.60, 0.70, 0.80, 0.90, 1.01}
-	for _, sample := range samples {
-		if sample <= 0 {
+	for _, held := range activityutil.NewTimeline(samples, recordedHeartRate) {
+		if held.Gap {
 			continue
 		}
-		ratio := float64(sample) / float64(maxHR)
+		ratio := held.Value / float64(maxHR)
 		for i, b := range boundaries {
 			if ratio < b {
-				zones[i]++
+				zones[i] += held.EndMs - held.StartMs
 				break
 			}
 		}
 	}
 	var result []model.TimeInZone
-	for i, secs := range zones {
-		if secs > 0 {
+	for i, ms := range zones {
+		if secs := int((ms + 500) / 1000); secs > 0 {
 			high := float64(maxHR) * boundaries[i]
 			result = append(result, model.TimeInZone{
 				ZoneType:  "hr",
@@ -147,4 +149,13 @@ func computeHRZones(samples []int16, maxHR int) []model.TimeInZone {
 		}
 	}
 	return result
+}
+
+// recordedHeartRate returns time and heart rate of a sample, nil for the
+// invalid 0.
+func recordedHeartRate(s *database.HeartRateSample) (time.Time, *int16) {
+	if s.BPM == 0 {
+		return s.Time, nil
+	}
+	return s.Time, &s.BPM
 }
