@@ -160,6 +160,7 @@ func TestSQLAgentDoesNotReadStoredRanks(t *testing.T) {
 		"SELECT se.* FROM segment_efforts se",
 		"SELECT se::text AS effort FROM segment_efforts se",
 		"SELECT to_jsonb(se) AS effort FROM segment_efforts se",
+		"SELECT SUBSTRING(se::text FROM 1) AS effort FROM segment_efforts se",
 		"SELECT row_to_json(se) AS effort FROM segment_efforts AS se",
 		"SELECT to_jsonb(segment_efforts) AS effort FROM segment_efforts",
 		"SELECT jsonb_agg(q) AS efforts FROM (SELECT * FROM segment_efforts) q",
@@ -168,7 +169,7 @@ func TestSQLAgentDoesNotReadStoredRanks(t *testing.T) {
 		`SELECT * FROM "segment_efforts"`,
 		"WITH segment_efforts AS (SELECT * FROM segment_efforts) SELECT * FROM segment_efforts",
 		"WITH mine AS MATERIALIZED (SELECT * FROM segment_efforts) SELECT to_json(mine) AS effort FROM mine",
-		"SELECT a.*, b.* FROM segment_efforts a JOIN segment_efforts b ON b.id = a.id",
+		"SELECT a.*, to_jsonb(b) AS same FROM segment_efforts a JOIN segment_efforts b ON b.id = a.id",
 		"SELECT (SELECT to_jsonb(se) FROM segment_efforts se ORDER BY se.id LIMIT 1) AS effort",
 		"SELECT * FROM segment_efforts ORDER BY 15, 16, 17 -- the positions of the table",
 	} {
@@ -190,6 +191,7 @@ func TestSQLAgentDoesNotReadStoredRanks(t *testing.T) {
 			"SELECT id FROM segment_efforts ORDER BY %s",
 			"SELECT max(v) AS v FROM (SELECT %s::text AS v FROM segment_efforts) q",
 			"SELECT (SELECT max(%s::text) FROM segment_efforts) AS v",
+			"SELECT TRIM('x' FROM %s::text) AS v FROM segment_efforts",
 			"SELECT a.id FROM activities a WHERE EXISTS (SELECT FROM segment_efforts se WHERE se.activity_id = a.id AND se.%s IS NOT NULL)",
 			"WITH mine AS (SELECT * FROM segment_efforts) SELECT %s FROM mine",
 			"SELECT %s FROM ONLY segment_efforts",
@@ -238,12 +240,11 @@ func TestSQLAgentDoesNotReadStoredRanks(t *testing.T) {
 		t.Errorf("complete GROUP BY: %v, %v", rows, err)
 	}
 
-	// Order, row limit, the cap of the tool and equal column names stay as the
-	// query has them.
+	// Order, row limit and the cap of the tool stay as the query has them.
 	rows, more, err := sqlAgent.ExecuteSQL(ctx, `
-		SELECT g.n, se.elapsed_time_s AS n FROM segment_efforts se CROSS JOIN (SELECT generate_series(1, 60) AS n) g
+		SELECT g.n, se.elapsed_time_s AS seconds FROM segment_efforts se CROSS JOIN (SELECT generate_series(1, 60) AS n) g
 		ORDER BY se.elapsed_time_s DESC, 1 DESC LIMIT 150`, userID, everyArea, 100)
-	if err != nil || len(rows) != 100 || !more || fmt.Sprint(rows[0]["n"], rows[59]["n"], rows[60]["n"]) != "70 70 69" {
+	if err != nil || len(rows) != 100 || !more || fmt.Sprint(rows[0]["seconds"], rows[59]["seconds"], rows[60]["seconds"]) != "70 70 69" {
 		t.Errorf("ordered rows: %d, more %t, %v", len(rows), more, err)
 	}
 	rows, more, err = sqlAgent.ExecuteSQL(ctx, `SELECT elapsed_time_s FROM segment_efforts ORDER BY elapsed_time_s LIMIT 2`, userID, everyArea, 100)

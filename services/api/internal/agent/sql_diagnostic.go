@@ -20,6 +20,8 @@ const (
 	sqlOperation    sqlFailure = "sql_operation"
 	sqlStatement    sqlFailure = "sql_statement"
 	sqlTimeout      sqlFailure = "timeout"
+	// sqlColumnNames is reported as sql_field with a hint of its own.
+	sqlColumnNames sqlFailure = "sql_column_names"
 )
 
 func (e sqlFailure) Error() string {
@@ -34,6 +36,8 @@ func (e sqlFailure) Error() string {
 		return "Invalid column. Check the field name and its table."
 	case sqlGrouping:
 		return "Invalid grouping. Name every column that is not inside an aggregate in GROUP BY, also next to an id, and use aggregates only in SELECT, HAVING and ORDER BY."
+	case sqlColumnNames:
+		return "Choose a unique name for every result column."
 	case sqlOperation:
 		return "Operation not allowed. Use a read-only SELECT on permitted data."
 	case sqlStatement:
@@ -55,7 +59,11 @@ func SQLDiagnostic(err error) (code, hint string, deterministic bool) {
 	if !ok {
 		return "", "", false
 	}
-	return string(failure), failure.Error(), failure != sqlTimeout
+	reason := failure
+	if failure == sqlColumnNames {
+		reason = sqlField
+	}
+	return string(reason), failure.Error(), failure != sqlTimeout
 }
 
 // Classify only errors from executing the supplied query. The same SQLSTATE

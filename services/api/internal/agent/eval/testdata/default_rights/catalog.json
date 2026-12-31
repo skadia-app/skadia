@@ -38,7 +38,7 @@
     },
     {
       "Name": "other",
-      "Description": "Other registered tools."
+      "Description": "Read-only SQL queries and other registered tools."
     }
   ],
   "tools": {

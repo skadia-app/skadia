@@ -18,26 +18,48 @@ func SQLArgument(args json.RawMessage) string {
 	return sql
 }
 
-func sqlHash(sql string) string {
-	if sql == "" {
+// SQLQuery is a free query in the one form that is checked, run and audited.
+type SQLQuery struct {
+	// Text is the supplied query after the corrections of autofixSQL.
+	Text     string
+	scan     sqlScan
+	analysis SQLAnalysis
+	err      error
+}
+
+// NewSQLQuery gives the same result for a query and for its own Text.
+func NewSQLQuery(sql string) SQLQuery {
+	q := SQLQuery{Text: autofixSQL(sql)}
+	if q.scan, q.err = scanSQL(q.Text); q.err == nil {
+		q.analysis, q.err = q.scan.analyze()
+	}
+	return q
+}
+
+// Tables lists the stored tables the query reads. It is empty for a query
+// that cannot be read or that only computes values.
+func (q SQLQuery) Tables() []string { return q.analysis.Tables }
+
+// Hash identifies the query in the audit log and among failed attempts.
+// It is empty when there is no query.
+func (q SQLQuery) Hash() string {
+	if q.Text == "" {
 		return ""
 	}
-	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(sql)))
+	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(q.Text)))
 }
 
 func SQLInputHash(args json.RawMessage) string {
-	return sqlHash(AutofixSQL(SQLArgument(args)))
+	return NewSQLQuery(SQLArgument(args)).Hash()
 }
 
-// SQLInputMetadata binds both audit fields to the query seen by ValidateSQL.
+// SQLInputMetadata binds both audit fields to the query that Validate sees.
 func SQLInputMetadata(args json.RawMessage) (hash string, tables []string) {
-	sql := AutofixSQL(SQLArgument(args))
-	analysis, _ := AnalyzeSQL(sql)
-	return sqlHash(sql), analysis.Tables
+	query := NewSQLQuery(SQLArgument(args))
+	return query.Hash(), query.Tables()
 }
 
 // SQLHasTables distinguishes successful data reads from constant expressions.
 func SQLHasTables(args json.RawMessage) bool {
-	_, tables := SQLInputMetadata(args)
-	return len(tables) != 0
+	return len(NewSQLQuery(SQLArgument(args)).Tables()) != 0
 }

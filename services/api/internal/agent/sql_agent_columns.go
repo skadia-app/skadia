@@ -58,14 +58,14 @@ var sqlLimitedTables = map[string]sqlTableColumns{
 // row limit and the column names of a subquery that the outer query selects
 // from unchanged. The line break ends a comment in its last line.
 func limitSQLColumns(sql string) (string, error) {
-	tokens, _, err := tokenizeSQL(sql)
+	scan, err := scanSQL(sql)
 	if err != nil {
 		return "", sqlStatement
 	}
 	var covers []string
 	for _, table := range slices.Sorted(maps.Keys(sqlLimitedTables)) {
 		// Any mention counts, also where AnalyzeSQL sees no table.
-		if !slices.ContainsFunc(tokens, func(token string) bool { return pgNormalizeIdentifier(token) == table }) {
+		if !slices.ContainsFunc(scan.tokens, func(token sqlToken) bool { return pgNormalizeIdentifier(token.text) == table }) {
 			continue
 		}
 		covers = append(covers, table+" AS NOT MATERIALIZED (SELECT "+

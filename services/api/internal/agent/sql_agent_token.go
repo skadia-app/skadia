@@ -18,17 +18,22 @@ type SQLAnalysis struct {
 }
 
 func AnalyzeSQL(sql string) (SQLAnalysis, error) {
-	tokens, multi, err := tokenizeSQL(sql)
+	scan, err := scanSQL(sql)
 	if err != nil {
 		return SQLAnalysis{}, err
 	}
+	return scan.analyze()
+}
+
+func (s sqlScan) analyze() (SQLAnalysis, error) {
+	tokens, multi := s.words(), s.multi
 	unsafe := unsafeSQLKeywords(tokens)
 
-	tables, ctes, cteColParenIdx, err := extractTablesAndCTEs(tokens)
+	sources, err := extractTablesAndCTEs(tokens)
 	if err != nil {
 		return SQLAnalysis{}, err
 	}
-	unsafeFunctions := disallowedSQLFunctions(tokens, cteColParenIdx)
+	unsafeFunctions := disallowedSQLFunctions(tokens, sources.cteColParenIdx)
 
 	firstToken := ""
 	if len(tokens) > 0 {
@@ -36,8 +41,8 @@ func AnalyzeSQL(sql string) (SQLAnalysis, error) {
 	}
 
 	return SQLAnalysis{
-		Tables:          tables,
-		CTENames:        ctes,
+		Tables:          sources.tables,
+		CTENames:        sources.ctes,
 		FirstToken:      firstToken,
 		MultiStatement:  multi,
 		UnsafeKeywords:  unsafe,
@@ -51,21 +56,77 @@ type sqlTableCollector struct {
 	seenTables     map[string]bool
 	ctes           []string
 	cteColParenIdx map[int]bool
+	// argumentFrom holds the FROM keywords that separate the arguments of a
+	// function and therefore name no source.
+	argumentFrom map[int]bool
+	// tableIdx holds the position of every mention of a stored table.
+	tableIdx map[int]bool
 }
 
-func extractTablesAndCTEs(tokens []string) ([]string, []string, map[int]bool, error) {
+func extractTablesAndCTEs(tokens []string) (*sqlTableCollector, error) {
 	if err := validateBalancedParens(tokens); err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
 	c := &sqlTableCollector{
 		tokens:         tokens,
 		seenTables:     map[string]bool{},
 		cteColParenIdx: map[int]bool{},
+		argumentFrom:   argumentFromKeywords(tokens),
+		tableIdx:       map[int]bool{},
 	}
 	if err := c.scanQuery(0, len(tokens), nil, false); err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
-	return c.tables, c.ctes, c.cteColParenIdx, nil
+	return c, nil
+}
+
+// argumentFromKeywords finds the FROM of EXTRACT(a FROM b), SUBSTRING(a FROM b),
+// TRIM(a FROM b) and OVERLAY(a PLACING b FROM c): the first one directly inside
+// the parentheses of such a call. Parentheses that hold a query of their own
+// keep the ordinary meaning, and so does every further FROM. IS DISTINCT FROM
+// stays refused, because it could compare user_id.
+func argumentFromKeywords(tokens []string) map[int]bool {
+	found := map[int]bool{}
+	for open := 1; open < len(tokens); open++ {
+		if tokens[open] != "(" || open > 1 && strings.HasSuffix(tokens[open-2], ".") {
+			continue
+		}
+		switch pgFoldASCII(tokens[open-1]) {
+		case "extract", "substring", "trim", "overlay":
+		default:
+			continue
+		}
+		from, depth := -1, 1
+		for i := open + 1; i < len(tokens) && depth > 0; i++ {
+			switch tok := pgFoldASCII(tokens[i]); {
+			case tok == "(":
+				depth++
+			case tok == ")":
+				depth--
+			case depth > 1:
+			case tok == "from" && from < 0:
+				from = i
+			case tok == "select" || tok == "values" || tok == "table" || tok == "distinct":
+				from = len(tokens)
+			}
+		}
+		if from >= 0 && from < len(tokens) {
+			found[from] = true
+		}
+	}
+	return found
+}
+
+// tableFunctions are the allowed functions that may stand in place of a table.
+// The function check still covers the call itself.
+var tableFunctions = map[string]bool{"generate_series": true, "unnest": true, "jsonb_array_elements": true}
+
+// addSource adds what stands after FROM, JOIN or a comma between sources.
+func (c *sqlTableCollector) addSource(index, end int, visibleCTEs map[string]bool) {
+	if index+1 < end && c.tokens[index+1] == "(" && tableFunctions[pgFoldASCII(c.tokens[index])] {
+		return
+	}
+	c.addTableIfNotCTE(index, visibleCTEs)
 }
 
 func validateBalancedParens(tokens []string) error {
@@ -98,6 +159,7 @@ func (c *sqlTableCollector) addTableIfNotCTE(index int, visibleCTEs map[string]b
 	if visibleCTEs[name] {
 		return
 	}
+	c.tableIdx[index] = true
 	if c.seenTables[name] {
 		return
 	}
@@ -145,6 +207,10 @@ func (c *sqlTableCollector) scanQuery(start, end int, outerCTEs map[string]bool,
 			continue
 		}
 
+		if c.argumentFrom[i] {
+			continue
+		}
+
 		if isKeyword(tok, "from") || isKeyword(tok, "join") || (tok == "," && inFrom) {
 			if isKeyword(tok, "from") {
 				inFrom = true
@@ -170,7 +236,7 @@ func (c *sqlTableCollector) scanQuery(start, end int, outerCTEs map[string]bool,
 				i = closeIdx
 				continue
 			}
-			c.addTableIfNotCTE(next, visibleCTEs)
+			c.addSource(next, end, visibleCTEs)
 		}
 	}
 	return nil
@@ -199,7 +265,7 @@ func (c *sqlTableCollector) scanParenthesizedFrom(start, end int, visibleCTEs ma
 		}
 		return c.scanQuery(closeIdx+1, end, visibleCTEs, true)
 	}
-	c.addTableIfNotCTE(next, visibleCTEs)
+	c.addSource(next, end, visibleCTEs)
 	return c.scanQuery(next+1, end, visibleCTEs, true)
 }
 
@@ -588,16 +654,58 @@ func disallowedSQLFunctions(tokens []string, cteColParenIdx map[int]bool) []stri
 	return out
 }
 
-func tokenizeSQL(sql string) ([]string, bool, error) {
-	var tokens []string
-	var b strings.Builder
-	multi := false
+// sqlToken is a word, quoted name or punctuation mark with its position in the
+// query. Comments and values in quotes are no tokens.
+type sqlToken struct {
+	text       string
+	start, end int
+}
 
-	flush := func() {
+type sqlScan struct {
+	sql    string
+	tokens []sqlToken
+	values [][2]int // contents of '...' values
+	// plain says that every value can only be read as text: in '...' without a
+	// prefix or a backslash, and not joined to the value before it.
+	plain bool
+	multi bool
+}
+
+// commandText is the query with its values blanked out, for the check for
+// command words. The quotes stay, so that no new words arise. If one value is
+// not plain, all of them stay.
+func (s sqlScan) commandText() string {
+	if !s.plain {
+		return s.sql
+	}
+	text := []byte(s.sql)
+	for _, value := range s.values {
+		for i := value[0]; i < value[1]; i++ {
+			text[i] = '.'
+		}
+	}
+	return string(text)
+}
+
+func (s sqlScan) words() []string {
+	var out []string
+	for _, token := range s.tokens {
+		out = append(out, token.text)
+	}
+	return out
+}
+
+func scanSQL(sql string) (sqlScan, error) {
+	scan := sqlScan{sql: sql, plain: true}
+	var b strings.Builder
+	valueEnd := -1 // end of the last quoted value
+
+	// flush ends the word that reaches up to end.
+	flush := func(end int) {
 		if b.Len() == 0 {
 			return
 		}
-		tokens = append(tokens, b.String())
+		scan.tokens = append(scan.tokens, sqlToken{b.String(), end - b.Len(), end})
 		b.Reset()
 	}
 
@@ -606,7 +714,7 @@ func tokenizeSQL(sql string) ([]string, bool, error) {
 
 		// Line comment: -- ... (\n or \r; PostgreSQL terminates line comments on CR too).
 		if ch == '-' && i+1 < len(sql) && sql[i+1] == '-' {
-			flush()
+			flush(i)
 			i += 2
 			for i < len(sql) && sql[i] != '\n' && sql[i] != '\r' {
 				i++
@@ -616,7 +724,7 @@ func tokenizeSQL(sql string) ([]string, bool, error) {
 
 		// Block comment (PostgreSQL supports nesting): /* ... /* ... */ ... */
 		if ch == '/' && i+1 < len(sql) && sql[i+1] == '*' {
-			flush()
+			flush(i)
 			i += 2
 			commentDepth := 1
 			for i < len(sql) && commentDepth > 0 {
@@ -633,7 +741,7 @@ func tokenizeSQL(sql string) ([]string, bool, error) {
 				i++
 			}
 			if commentDepth != 0 {
-				return nil, false, fmt.Errorf("unterminated block comment")
+				return sqlScan{}, fmt.Errorf("unterminated block comment")
 			}
 			continue
 		}
@@ -642,7 +750,7 @@ func tokenizeSQL(sql string) ([]string, bool, error) {
 		// and preserve U&'...' unicode string literal prefix before operator handling.
 		if ch == '&' && b.Len() == 1 && (b.String() == "U" || b.String() == "u") && i+1 < len(sql) {
 			if sql[i+1] == '"' {
-				return nil, false, fmt.Errorf("unicode-escaped quoted identifiers are not allowed")
+				return sqlScan{}, fmt.Errorf("unicode-escaped quoted identifiers are not allowed")
 			}
 			if sql[i+1] == '\'' {
 				b.WriteByte('&')
@@ -656,7 +764,7 @@ func tokenizeSQL(sql string) ([]string, bool, error) {
 		if ch == '"' {
 			keepAttached := b.Len() > 0 && b.String()[b.Len()-1] == '.'
 			if !keepAttached {
-				flush()
+				flush(i)
 			}
 			b.WriteByte('"')
 			i++
@@ -677,10 +785,10 @@ func tokenizeSQL(sql string) ([]string, bool, error) {
 				i++
 			}
 			if !closed {
-				return nil, false, fmt.Errorf("unterminated quoted identifier")
+				return sqlScan{}, fmt.Errorf("unterminated quoted identifier")
 			}
 			if i >= len(sql) || sql[i] != '.' {
-				flush()
+				flush(i)
 			}
 			continue
 		}
@@ -695,14 +803,16 @@ func tokenizeSQL(sql string) ([]string, bool, error) {
 			if isTypedPrefix {
 				b.Reset()
 			} else {
-				flush()
+				flush(i)
 			}
+			joined := valueEnd >= 0 && strings.TrimSpace(sql[valueEnd:i]) == ""
 			i++
+			contentStart := i
 			closed := false
 			for i < len(sql) {
 				if isEscape && sql[i] == '\\' {
 					if i+1 >= len(sql) {
-						return nil, false, fmt.Errorf("unterminated string literal")
+						return sqlScan{}, fmt.Errorf("unterminated string literal")
 					}
 					i += 2
 					continue
@@ -719,8 +829,13 @@ func tokenizeSQL(sql string) ([]string, bool, error) {
 				i++
 			}
 			if !closed {
-				return nil, false, fmt.Errorf("unterminated string literal")
+				return sqlScan{}, fmt.Errorf("unterminated string literal")
 			}
+			scan.values = append(scan.values, [2]int{contentStart, i - 1})
+			if prefix != "" || joined || strings.ContainsRune(sql[contentStart:i-1], '\\') {
+				scan.plain = false
+			}
+			valueEnd = i
 			continue
 		}
 
@@ -731,37 +846,38 @@ func tokenizeSQL(sql string) ([]string, bool, error) {
 				restStart := i + len(tag)
 				endOffset := strings.Index(sql[restStart:], tag)
 				if endOffset < 0 {
-					return nil, false, fmt.Errorf("unterminated dollar quote")
+					return sqlScan{}, fmt.Errorf("unterminated dollar quote")
 				}
 				i = restStart + endOffset + len(tag)
+				scan.plain = false
 				continue
 			}
 		}
 
 		if ch == ';' {
-			flush()
-			multi = true
+			flush(i)
+			scan.multi = true
 			i++
 			continue
 		}
 
 		if ch == '(' || ch == ')' || ch == ',' {
-			flush()
-			tokens = append(tokens, string(ch))
+			flush(i)
+			scan.tokens = append(scan.tokens, sqlToken{string(ch), i, i + 1})
 			i++
 			continue
 		}
 
 		if isSQLOperatorPunct(ch) {
-			flush()
-			tokens = append(tokens, string(ch))
+			flush(i)
+			scan.tokens = append(scan.tokens, sqlToken{string(ch), i, i + 1})
 			i++
 			continue
 		}
 
 		r, width := utf8.DecodeRuneInString(sql[i:])
 		if unicode.IsSpace(r) {
-			flush()
+			flush(i)
 			i += width
 			continue
 		}
@@ -769,8 +885,8 @@ func tokenizeSQL(sql string) ([]string, bool, error) {
 		b.WriteString(sql[i : i+width])
 		i += width
 	}
-	flush()
-	return tokens, multi, nil
+	flush(len(sql))
+	return scan, nil
 }
 
 func parseDollarQuoteTag(sql string, pos int) (string, bool) {

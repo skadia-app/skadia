@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -95,6 +96,22 @@ func TestValidateSQLRejectsUnsafeQueries(t *testing.T) {
 		`WITH "USERS" AS (SELECT 1) SELECT * FROM users`,
 		"WITH activity_trac\u212As AS (SELECT 1) SELECT * FROM activity_tracks",
 		`SELECT * FROM "ACTIVITIES"`,
+		// Arguments and table functions must not hide a source.
+		`SELECT EXTRACT(YEAR FROM (SELECT created_at FROM users LIMIT 1))`,
+		`SELECT TRIM(a FROM b FROM users)`,
+		`SELECT EXTRACT(SELECT 1 FROM users)`,
+		`SELECT x. trim FROM users`,
+		`SELECT * FROM generate_series(1, 2) n, users`,
+		`SELECT * FROM unnest(ARRAY(SELECT id FROM users)) u`,
+		`SELECT * FROM (unnest(ARRAY[1]) u CROSS JOIN activity_streams)`,
+		`SELECT * FROM unnest(ARRAY[1]) WITH ORDINALITY AS u JOIN users ON true`,
+		`SELECT * FROM ROWS FROM (generate_series(1, 2), unnest(ARRAY[1]))`,
+		`SELECT * FROM generate_series`,
+		`SELECT * FROM "generate_series"(1, 2)`,
+		`SELECT * FROM public.generate_series(1, 2)`,
+		`SELECT * FROM json_array_elements('[1]')`,
+		`SELECT * FROM generate_subscripts(ARRAY[1], 1)`,
+		`SELECT * FROM generate_series(1, (SELECT count(*) FROM pg_ls_dir('.')))`,
 	}
 	for _, sql := range tests {
 		t.Run(sql, func(t *testing.T) {
@@ -246,15 +263,83 @@ func TestValidateSQLAllowsWhitelistedCTEAndUnion(t *testing.T) {
 }
 
 func TestAutofixSQL(t *testing.T) {
-	got := AutofixSQL(`SELECT ROUND(SUM(duration_s)/3600.0, 1), agt.elevation FROM activity_geo_tags agt`)
-	if !strings.Contains(got, "elapsed_time_s") {
-		t.Fatalf("autofix did not rewrite duration_s: %s", got)
+	for _, tc := range []struct{ name, sql, want string }{
+		{"duration stays", `SELECT duration_s, activity_stops.duration_s AS "duration_s", 'duration_s' FROM activity_stops -- duration_s`, ""},
+		{"rounded sum", `SELECT ROUND(SUM(duration_s)/3600.0, 1) FROM activity_stops`, `SELECT ROUND((SUM(duration_s)/3600.0)::numeric, 1) FROM activity_stops`},
+		{"nested rounding", `SELECT round(avg(ROUND(x, 2)) + 1, 0) FROM t`, `SELECT round((avg(ROUND((x)::numeric, 2)) + 1)::numeric, 0) FROM t`},
+		{"rounding with two commas", `SELECT ROUND(COALESCE(x, 0) * 2, 1)`, `SELECT ROUND((COALESCE(x, 0) * 2)::numeric, 1)`},
+		{"rounding around a comment", "SELECT ROUND(x -- , 2)\n, 1)", "SELECT ROUND((x -- , 2)\n)::numeric, 1)"},
+		{"already numeric", `SELECT ROUND(x::NUMERIC / 3, 1), ROUND(x), ROUND(x, y), "ROUND"(x, 1)`, ""},
+		{"rounding inside a value", `SELECT 'ROUND(x, 1)', "ROUND(x, 1)", $$ROUND(x, 1)$$ /* ROUND(x, 1) */`, ""},
+		{"elevation with name", `SELECT ag.elevation AS top, ag.elevation::int FROM activity_geo_tags ag WHERE ag.elevation > 2000`,
+			`SELECT COALESCE(ag.ele, ag.ele_m) AS top, COALESCE(ag.ele, ag.ele_m)::int FROM activity_geo_tags ag WHERE COALESCE(ag.ele, ag.ele_m) > 2000`},
+		{"elevation keeps its result name", `SELECT DISTINCT ON (agt.name) agt.elevation, agt.name, agt.elevation FROM activities a JOIN activity_geo_tags AS agt ON true ORDER BY agt.name, agt.elevation`,
+			`SELECT DISTINCT ON (agt.name) COALESCE(agt.ele, agt.ele_m) AS elevation, agt.name, COALESCE(agt.ele, agt.ele_m) AS elevation FROM activities a JOIN activity_geo_tags AS agt ON true ORDER BY agt.name, COALESCE(agt.ele, agt.ele_m)`},
+		{"elevation in subqueries", `SELECT max(x.elevation) FROM (SELECT gt.elevation FROM activity_geo_tags gt) x, (SELECT 1 FROM activity_geo_tags gt) y`,
+			`SELECT max(x.elevation) FROM (SELECT COALESCE(gt.ele, gt.ele_m) AS elevation FROM activity_geo_tags gt) x, (SELECT 1 FROM activity_geo_tags gt) y`},
+		{"rounded elevation", `SELECT ROUND(ag.elevation, 1) FROM activity_geo_tags ag`, `SELECT ROUND((COALESCE(ag.ele, ag.ele_m))::numeric, 1) FROM activity_geo_tags ag`},
+		{"elevation of another table", `SELECT ag.elevation FROM osm_pois ag`, ""},
+		{"alias used twice", `SELECT ag.elevation FROM activity_geo_tags ag UNION SELECT ag.elevation FROM osm_pois ag`, ""},
+		{"alias of a subquery", `SELECT ag.elevation FROM (SELECT 5 AS elevation FROM activity_geo_tags) ag`, ""},
+		{"alias of a named query", `WITH ag AS (SELECT 5 AS elevation) SELECT ag.elevation FROM ag, activity_geo_tags`, ""},
+		{"named query hides the table", `WITH activity_geo_tags AS (SELECT 5 AS elevation) SELECT ag.elevation FROM activity_geo_tags ag`, ""},
+		{"alias with column names", `SELECT ag.elevation FROM activity_geo_tags ag(a, elevation)`, ""},
+		{"alias is also a result name", `SELECT ag.elevation, 1 AS ag FROM activity_geo_tags ag`, ""},
+		{"table listed as a value", `SELECT ag.elevation, activity_geo_tags ag FROM activity_geo_tags`, ""},
+		{"alias missing", `SELECT ag.elevation FROM activity_geo_tags`, ""},
+		{"other names", `SELECT g.elevation, ag."elevation", "ag".elevation, 'ag.elevation', ag.ele, ag.ele_m FROM activity_geo_tags ag, activity_geo_tags g -- ag.elevation`, ""},
+		{"unreadable", `SELECT ROUND(x, 1), 'open`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := tc.want
+			if want == "" {
+				want = tc.sql
+			}
+			got := autofixSQL(tc.sql)
+			if got != want {
+				t.Errorf("got  %s\nwant %s", got, want)
+			}
+			if again := autofixSQL(got); again != got {
+				t.Errorf("a second pass changed it to %s", again)
+			}
+		})
 	}
-	if !strings.Contains(got, "agt.ele") {
-		t.Fatalf("autofix did not rewrite agt.elevation: %s", got)
-	}
-	if !strings.Contains(strings.ToLower(got), "::numeric") {
-		t.Fatalf("autofix did not cast ROUND arg to numeric: %s", got)
+}
+
+// A command word in a title is text. Everything the database could read
+// differently, and every other blocked word, stays refused.
+func TestValidateSQLCommandWordsInText(t *testing.T) {
+	for sql, want := range map[string]error{
+		`SELECT title FROM activities WHERE title ILIKE '%copy shop%'`:                  nil,
+		`SELECT title FROM activities WHERE title = 'Kay''s copy shop'`:                 nil,
+		`SELECT title FROM activities WHERE title IN ('set session', 'set role', 'b')`:  nil,
+		`COPY activities TO STDOUT`:                                                     sqlOperation,
+		`SELECT copy FROM activities`:                                                   sqlOperation,
+		`SELECT 'copy' AS copy FROM activities`:                                         sqlOperation,
+		`SELECT 1 FROM activities WHERE title = 'a' SET ROLE none`:                      sqlOperation,
+		`SELECT 1 FROM activities WHERE title = E'copy shop'`:                           sqlOperation,
+		`SELECT 1 FROM activities WHERE title = U&'copy shop'`:                          sqlOperation,
+		`SELECT 1 FROM activities WHERE title = $$copy shop$$`:                          sqlOperation,
+		`SELECT 1 FROM activities WHERE title = 'copy \ shop'`:                          sqlOperation,
+		"SELECT 1 FROM activities WHERE title = 'a'\n'copy shop'":                       sqlOperation,
+		`SELECT 1 FROM activities WHERE title IN (E'a', 'copy shop')`:                   sqlOperation,
+		`SELECT 1 FROM activities WHERE title IN ('copy shop', $$a$$)`:                  sqlOperation,
+		`SELECT 1 FROM activities WHERE title IN ('a\b', 'copy shop')`:                  sqlOperation,
+		`SELECT "copy shop" FROM activities`:                                            sqlOperation,
+		`SELECT 1 FROM activities /* copy */`:                                           sqlOperation,
+		`SELECT 1 FROM activities WHERE title = 'copy`:                                  sqlOperation,
+		`SELECT 1 FROM activities WHERE title = 'pg_sleep'`:                             sqlOperation,
+		`SELECT 1 FROM activities WHERE title = 'current_user'`:                         sqlOperation,
+		`SELECT 1 FROM activities WHERE title = 'user_id = 1'`:                          sqlOperation,
+		`SELECT 1 FROM activities WHERE title = 'pg_catalog'`:                           sqlCatalog,
+		`SELECT 1 FROM users WHERE username = 'copy shop'`:                              sqlSource,
+		`SELECT 1 FROM activities WHERE title = 'copy shop'; SELECT 2`:                  sqlStatement,
+		`SELECT 1 FROM activities a JOIN gear g ON g.user_id = a.user_id`:               sqlOperation,
+		`SELECT 1 FROM activities a JOIN gear g ON g.user_id IS NOT DISTINCT FROM a.id`: sqlSource,
+	} {
+		if err := ValidateSQL(sql); err != want {
+			t.Errorf("%s: %v, want %v", sql, err, want)
+		}
 	}
 }
 
@@ -410,6 +495,70 @@ func TestCollectRowsStopsAtRequestedLimit(t *testing.T) {
 	}
 	if !rows.closed {
 		t.Fatal("rows were not closed after reaching the collection limit")
+	}
+}
+
+// The driver delivers ids as 16 bytes. Reading them as text or binary must
+// give the same rows, and only typed ids may change.
+func TestCollectRowsShowsIDsAsText(t *testing.T) {
+	const id = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+	pool := testdb.Open(t)
+	for _, tc := range []struct{ name, columns, want string }{
+		{"id", `'` + strings.ToUpper(id) + `'::uuid AS id`, `{"id":"` + id + `"}`},
+		{"other name", `'` + id + `'::uuid AS "Tour"`, `{"Tour":"` + id + `"}`},
+		{"no id", `NULL::uuid AS id, NULL::uuid[] AS ids`, `{"id":null,"ids":null}`},
+		{"list", `ARRAY['` + id + `', NULL]::uuid[] AS ids, ARRAY[]::uuid[] AS none`, `{"ids":["` + id + `",null],"none":[]}`},
+		{"nested list", `ARRAY[['` + id + `'], [NULL]]::uuid[] AS ids`, `{"ids":["` + id + `",null]}`},
+		{"text and JSON", `upper('` + id + `') AS id, jsonb_build_object('id', '` + strings.ToUpper(id) + `'::text) AS doc`, `{"doc":{"id":"` + strings.ToUpper(id) + `"},"id":"` + strings.ToUpper(id) + `"}`},
+		{"other bytes and numbers", `decode('000102030405060708090a0b0c0d0e0f', 'hex') AS id, ARRAY[1, 2] AS ids`, `{"id":"AAECAwQFBgcICQoLDA0ODw==","ids":[1,2]}`},
+	} {
+		for name, mode := range map[string]pgx.QueryExecMode{"binary": pgx.QueryExecModeCacheStatement, "text": pgx.QueryExecModeSimpleProtocol} {
+			t.Run(tc.name+"/"+name, func(t *testing.T) {
+				rows, err := pool.Query(t.Context(), "SELECT "+tc.columns, mode)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer rows.Close()
+				got, err := collectRows(rows, 10)
+				if err != nil || len(got) != 1 {
+					t.Fatalf("rows = %v, %v", got, err)
+				}
+				if raw, err := json.Marshal(got[0]); err != nil || string(raw) != tc.want {
+					t.Errorf("row = %s, %v; want %s", raw, err, tc.want)
+				}
+			})
+		}
+	}
+	for typeOID, value := range map[uint32]any{pgtype.UUIDOID: "text", pgtype.UUIDArrayOID: []any{int64(1)}} {
+		if got, err := readableID(typeOID, value); err == nil {
+			t.Errorf("unexpected driver value became %v", got)
+		}
+	}
+}
+
+func TestCollectRowsRequiresUniqueNames(t *testing.T) {
+	pool := testdb.Open(t)
+	for columns, unique := range map[string]bool{
+		`1 AS id, 2 AS id`:     false,
+		`1 AS id, 2 AS ID`:     false,
+		`1, 2`:                 false,
+		`1 AS id, 2 AS "ID"`:   true,
+		`1 AS id, 2 AS id_two`: true,
+	} {
+		for _, where := range []string{"", " WHERE false"} {
+			for _, mode := range []pgx.QueryExecMode{pgx.QueryExecModeCacheStatement, pgx.QueryExecModeSimpleProtocol} {
+				rows, err := pool.Query(t.Context(), "SELECT "+columns+where, mode)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = collectRows(rows, 10)
+				rows.Close()
+				code, hint, counts := SQLDiagnostic(err)
+				if unique && err != nil || !unique && (code != "sql_field" || !counts || hint != "Choose a unique name for every result column.") {
+					t.Errorf("%s%s: %v (%s, %t)", columns, where, err, code, counts)
+				}
+			}
+		}
 	}
 }
 

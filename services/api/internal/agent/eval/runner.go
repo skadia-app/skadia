@@ -414,7 +414,7 @@ func validateCase(tc Case, transcript Transcript) CaseResult {
 		if err != nil {
 			result.Passed = false
 			result.Failures = append(result.Failures, "invalid_sql")
-		} else if err := agent.ValidateSQL(agent.AutofixSQL(sql)); err != nil {
+		} else if err := agent.ValidateSQL(sql); err != nil {
 			result.Passed = false
 			result.Failures = append(result.Failures, "rejected_sql")
 		}

@@ -513,6 +513,10 @@ func capabilityAreaForToolName(name string) string {
 	}
 }
 
+// queryAreaDescription replaces the description of the area that holds the
+// query tool while that tool is available.
+const queryAreaDescription = "Read-only SQL queries and other registered tools."
+
 func capabilityAreaDescription(area string) string {
 	switch area {
 	case "activities":

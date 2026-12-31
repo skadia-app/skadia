@@ -156,5 +156,20 @@ func (r *Registry) Catalog(req agent.ToolCatalogRequest, rights agent.AccessRigh
 			Definition: tool.definition(),
 		})
 	}
+	nameQueryArea(catalog)
 	return catalog
+}
+
+// nameQueryArea says in the area text that queries are possible. In the
+// domains mode the model sees areas, not tool names.
+func nameQueryArea(catalog agent.ToolCatalog) {
+	i := slices.IndexFunc(catalog.Visible, func(info agent.ToolInfo) bool { return info.Name == "run_sql" })
+	if i < 0 {
+		return
+	}
+	for j := range catalog.Areas {
+		if catalog.Areas[j].Name == catalog.Visible[i].Area {
+			catalog.Areas[j].Description = queryAreaDescription
+		}
+	}
 }

@@ -2,12 +2,15 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
@@ -15,14 +18,15 @@ import (
 )
 
 var sqlCatalogNames = regexp.MustCompile(`(?i)\b(pg_catalog|pg_stat|information_schema|_timescaledb_[a-z0-9_]+)\b`)
-var sqlBlocklist = regexp.MustCompile(`(?i)\b(pg_read_file|lo_import|COPY|DO\s+\$|pg_sleep|set\s+role|set\s+session)\b`)
+var sqlBlocklist = regexp.MustCompile(`(?i)\b(pg_read_file|lo_import|DO\s+\$|pg_sleep)\b`)
+
+// Words of commands that also occur in titles. They are allowed in a plain
+// text value and nowhere else.
+var sqlCommandWords = regexp.MustCompile(`(?i)\b(copy|set\s+role|set\s+session)\b`)
 var sqlPlaceholder = regexp.MustCompile(`\$\d+`)
 var sqlUserIDFilter = regexp.MustCompile(`(?i)\buser_id\s*=`)
 var sqlRoleKeywords = regexp.MustCompile(`(?i)\b(current_user|session_user|current_role)\b`)
 var sqlWriteKeywords = regexp.MustCompile(`(?i)^\s*(insert|update|delete|drop|alter|create)\b`)
-var sqlRoundCall = regexp.MustCompile(`(?i)ROUND\(([^()]+(?:\([^()]*\))?[^()]*),\s*(\d+)\)`)
-var sqlGeoElevation = regexp.MustCompile(`\b(agt?|gt)\.elevation\b`)
-var sqlDuration = regexp.MustCompile(`\bduration_s\b`)
 
 // TableWhitelist defines the exact 41 tables accessible to the SQL Agent.
 // Must remain 1:1 synchronized with the SELECT grants of the dedicated
@@ -86,6 +90,8 @@ var TableWhitelist = map[string]bool{
 	"osm_import_regions": true,
 }
 
+var errSQLIDFormat = errors.New("unexpected format of an id column")
+
 type SQLAgent struct {
 	db *database.DB
 }
@@ -94,17 +100,29 @@ func NewSQLAgent(db *database.DB) *SQLAgent {
 	return &SQLAgent{db: db}
 }
 
+// ValidateSQL checks a query in the form ExecuteSQL would run.
 func ValidateSQL(sql string) error {
+	return NewSQLQuery(sql).Validate()
+}
+
+// Validate decides whether the query may run at all. The data areas and the
+// account's rows are separate checks.
+func (q SQLQuery) Validate() error {
+	sql := q.Text
 	if sqlCatalogNames.MatchString(sql) {
 		return sqlCatalog
 	}
-	if sqlBlocklist.MatchString(sql) || sqlPlaceholder.MatchString(sql) || sqlUserIDFilter.MatchString(sql) ||
+	commands := sql
+	if q.err == nil {
+		commands = q.scan.commandText()
+	}
+	if sqlBlocklist.MatchString(sql) || sqlCommandWords.MatchString(commands) || sqlPlaceholder.MatchString(sql) || sqlUserIDFilter.MatchString(sql) ||
 		sqlRoleKeywords.MatchString(sql) || sqlWriteKeywords.MatchString(sql) {
 		return sqlOperation
 	}
 
-	analysis, err := AnalyzeSQL(sql)
-	if err != nil || analysis.MultiStatement || analysis.FirstToken == "" {
+	analysis := q.analysis
+	if q.err != nil || analysis.MultiStatement || analysis.FirstToken == "" {
 		return sqlStatement
 	}
 	if (!isKeyword(analysis.FirstToken, "select") && !isKeyword(analysis.FirstToken, "with")) ||
@@ -117,24 +135,6 @@ func ValidateSQL(sql string) error {
 		}
 	}
 	return nil
-}
-
-func AutofixSQL(sql string) string {
-	fixed := sql
-	prev := ""
-	for fixed != prev {
-		prev = fixed
-		fixed = sqlRoundCall.ReplaceAllStringFunc(fixed, func(match string) string {
-			parts := sqlRoundCall.FindStringSubmatch(match)
-			if len(parts) != 3 || strings.Contains(strings.ToLower(parts[1]), "::numeric") {
-				return match
-			}
-			return fmt.Sprintf("ROUND((%s)::numeric, %s)", strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2]))
-		})
-	}
-	fixed = sqlDuration.ReplaceAllString(fixed, "elapsed_time_s")
-	fixed = sqlGeoElevation.ReplaceAllString(fixed, "$1.ele")
-	return fixed
 }
 
 // ExecuteSQL reports overflow of the tool's row cap, not of a LIMIT in the SQL.
@@ -151,14 +151,14 @@ func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, areas []R
 		maxRows = 100
 	}
 
-	sql = AutofixSQL(sql)
-	if err := ValidateSQL(sql); err != nil {
+	query := NewSQLQuery(sql)
+	if err := query.Validate(); err != nil {
 		return nil, false, fmt.Errorf("SQL validation failed: %w", err)
 	}
 	if err := a.db.Accounts.CheckAccount(ctx, userID); err != nil {
 		return nil, false, err
 	}
-	if err := a.checkCurrentSources(ctx, sql, userID); err != nil {
+	if err := a.checkCurrentSources(ctx, query, userID); err != nil {
 		return nil, false, err
 	}
 
@@ -194,7 +194,7 @@ func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, areas []R
 	}
 
 	// The checks above have read the query as it was sent.
-	limited, err := limitSQLColumns(sql)
+	limited, err := limitSQLColumns(query.Text)
 	if err != nil {
 		return nil, false, err
 	}
@@ -229,16 +229,12 @@ func sqlAreaSetting(areas []ReadScope) string {
 	return strings.Join(names, ",")
 }
 
-// SQLClosedAreas returns the data areas of the tables a query names that
+// ClosedAreas returns the data areas of the tables a query names that
 // rights does not open, in display order. It exists for a clear message;
 // a table AnalyzeSQL misses yields no rows.
-func SQLClosedAreas(sql string, rights AccessRights) []ReadScope {
-	analysis, err := AnalyzeSQL(sql)
-	if err != nil {
-		return nil
-	}
+func (q SQLQuery) ClosedAreas(rights AccessRights) []ReadScope {
 	closed := map[ReadScope]bool{}
-	for _, table := range analysis.Tables {
+	for _, table := range q.Tables() {
 		if area, ok := SQLTableArea(table); ok && !rights.CanRead(area) {
 			closed[area] = true
 		}
@@ -251,12 +247,8 @@ func SQLClosedAreas(sql string, rights AccessRights) []ReadScope {
 // answer from the journal.
 var journalKept = []string{"gear_service_events", "gear_service_intervals"}
 
-func (a *SQLAgent) checkCurrentSources(ctx context.Context, sql, userID string) error {
-	analysis, err := AnalyzeSQL(sql)
-	if err != nil {
-		return sqlStatement
-	}
-	if !slices.ContainsFunc(analysis.Tables, func(table string) bool { return slices.Contains(journalKept, table) }) {
+func (a *SQLAgent) checkCurrentSources(ctx context.Context, query SQLQuery, userID string) error {
+	if !slices.ContainsFunc(query.Tables(), func(table string) bool { return slices.Contains(journalKept, table) }) {
 		return nil
 	}
 	switched, err := a.db.WorkshopTakenOver(ctx, userID)
@@ -282,6 +274,13 @@ func verifyReadonlyRole(ctx context.Context, tx pgx.Tx) (string, error) {
 
 func collectRows(rows pgx.Rows, maxRows int) ([]map[string]any, error) {
 	fields := rows.FieldDescriptions()
+	names := make(map[string]bool, len(fields))
+	for _, field := range fields {
+		if names[field.Name] {
+			return nil, sqlColumnNames
+		}
+		names[field.Name] = true
+	}
 	result := make([]map[string]any, 0)
 	for rows.Next() {
 		values, err := rows.Values()
@@ -290,7 +289,9 @@ func collectRows(rows pgx.Rows, maxRows int) ([]map[string]any, error) {
 		}
 		row := make(map[string]any, len(fields))
 		for i, field := range fields {
-			row[field.Name] = values[i]
+			if row[field.Name], err = readableID(field.DataTypeOID, values[i]); err != nil {
+				return nil, err
+			}
 		}
 		result = append(result, row)
 		if maxRows > 0 && len(result) >= maxRows {
@@ -299,4 +300,35 @@ func collectRows(rows pgx.Rows, maxRows int) ([]map[string]any, error) {
 		}
 	}
 	return result, rows.Err()
+}
+
+// readableID turns the driver's bytes for a column of type uuid or uuid[] into
+// text that a later query accepts. Values of every other type stay as they are.
+func readableID(typeOID uint32, value any) (any, error) {
+	if value == nil {
+		return nil, nil
+	}
+	switch typeOID {
+	case pgtype.UUIDOID:
+		id, ok := value.([16]byte)
+		if !ok {
+			return nil, errSQLIDFormat
+		}
+		return uuid.UUID(id).String(), nil
+	case pgtype.UUIDArrayOID:
+		elements, ok := value.([]any)
+		if !ok {
+			return nil, errSQLIDFormat
+		}
+		ids := make([]any, len(elements))
+		for i, element := range elements {
+			var err error
+			if ids[i], err = readableID(pgtype.UUIDOID, element); err != nil {
+				return nil, err
+			}
+		}
+		return ids, nil
+	default:
+		return value, nil
+	}
 }

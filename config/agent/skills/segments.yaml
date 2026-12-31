@@ -2,14 +2,14 @@ name: segments
 description: "Segments, best times, PRs, leaderboard, laps"
 schema_excerpt: |
   segments: id UUID, name TEXT, sport_group TEXT, distance_m REAL,
-    elevation_gain_m REAL, allowed_predicates JSONB, start_point GEOMETRY, end_point GEOMETRY
+    elevation_gain_m REAL, allowed_predicates JSONB
   segment_efforts: id, segment_id, activity_id, started_at TIMESTAMPTZ,
-    elapsed_time_s REAL, moving_time_s REAL, sport_type TEXT, sub_type TEXT,
-    avg_hr SMALLINT, distance_m REAL, elevation_gain_m REAL, in_leaderboard BOOL
-  activity_detected_laps: activity_id, lap_number, distance_m, duration_s, avg_hr
+    elapsed_time_s INTEGER, sport_type TEXT, sub_type TEXT,
+    avg_heart_rate DOUBLE PRECISION, distance_m REAL, elevation_gain_m REAL, in_leaderboard BOOL
+  activity_detected_laps: activity_id, lap_number, distance_m, elapsed_time_s, avg_heart_rate
 domain_knowledge: |
   - PR (Personal Record) = fastest effort per segment
-  - segment_efforts.elapsed_time_s is the total time, moving_time_s excludes pauses
+  - segment_efforts.elapsed_time_s is the total time including pauses
   - sport_group: bike, foot, swim, ski, paddle, generic
   - allowed_predicates beschreibt allowed sport tuples; NULL = all, [] = none
   - query_segments can filter by sport_type/sub_type and modifiers such as is_electric/is_indoor/is_virtual/is_commute
