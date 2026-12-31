@@ -2,6 +2,8 @@ import type { ReactNode } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { Spinner } from '@/components/ui/Spinner'
 import { fmtDuration } from '@/lib/format'
+import { fmtTimeGap } from '@/lib/segmentEffortPlaces'
+import { cn } from '@/lib/utils'
 
 export interface SegmentStandingProps {
   /** Own place on the leaderboard; missing without an entry. */
@@ -16,7 +18,9 @@ export interface SegmentStandingProps {
   gap?: number
   /** All own times on the selected course, unranked ones included. */
   ownTimes: number
-  /** The leaderboard is being read for the first time. */
+  /** The figures still belong to the course chosen before. */
+  isOutdated?: boolean
+  /** The leaderboard is being read for this selection. */
   isLoading?: boolean
   /** The leaderboard could not be read. */
   isError?: boolean
@@ -26,10 +30,16 @@ export interface SegmentStandingProps {
 /** The own figures in the header of a segment, for the selected sport, direction and course. */
 export function SegmentStanding(props: SegmentStandingProps) {
   const { t } = useTranslation()
-  const { bestTime, ownTimes } = props
+  const { bestTime, ownTimes, isOutdated } = props
   if (ownTimes === 0) return null
   return (
-    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:flex sm:flex-wrap sm:gap-x-9">
+    <dl
+      aria-busy={isOutdated}
+      className={cn(
+        'grid grid-cols-2 gap-x-4 gap-y-3 transition-opacity sm:flex sm:flex-wrap sm:gap-x-9',
+        isOutdated && 'opacity-50',
+      )}
+    >
       <Place {...props} />
       {bestTime != null && <Figure label={t('segmentDetail.standing.best')}>{fmtDuration(bestTime)}</Figure>}
       <Gap {...props} />
@@ -73,7 +83,7 @@ function Gap({ place, people, gap, isLoading }: SegmentStandingProps) {
   const label = t('segmentDetail.standing.gap')
   if (place == null) return isLoading ? <LoadingFigure label={label} /> : null
   if (place < 2 || gap == null || !people || people < 2) return null
-  return <Figure label={label}>{`+${fmtDuration(gap)}`}</Figure>
+  return <Figure label={label}>{fmtTimeGap(gap)}</Figure>
 }
 
 const VALUE_CLASS = 'text-xl font-semibold tabular-nums text-neutral-900 dark:text-neutral-100'

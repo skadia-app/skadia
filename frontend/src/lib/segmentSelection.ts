@@ -398,6 +398,12 @@ export function anchoredDirection(
 
 // Requests
 
+/** The same sport, direction and course without period and filters. */
+export function withoutFilters(resolved: ResolvedSelection): ResolvedSelection {
+  const { selection } = resolved
+  return { ...resolved, days: {}, selection: { ...selection, ...NO_FILTERS, course: selection.course } }
+}
+
 function courseQuery(course: string): Pick<SegmentLeaderboardQuery, 'scope' | 'leaderboard_equivalence_group_id'> {
   return course === ALL_VERSIONS
     ? { scope: 'sport_overall' }

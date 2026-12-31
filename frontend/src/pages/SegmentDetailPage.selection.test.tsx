@@ -223,6 +223,10 @@ const people = () =>
   [...document.querySelectorAll<HTMLTableRowElement>('tbody tr')].map(
     ({ cells: [place, name] }) => `${place.textContent} ${name.textContent}`,
   )
+const figures = () =>
+  [...document.querySelectorAll('header dl > div')].map(
+    figure => `${figure.querySelector('dt')?.textContent}: ${figure.querySelector('dd')?.textContent}`,
+  )
 const tab = (name: string) => screen.getByRole('tab', { name: new RegExp(name) })
 const tabs = () => screen.getAllByRole('tab').map(({ textContent }) => textContent)
 const show = (name: string) => fireEvent.mouseDown(tab(name))
@@ -276,7 +280,7 @@ describe('one selection for chart and both lists', () => {
     await waitFor(() => expect(ownRows()).toEqual(['neu']))
     expect(chart()).toBe('neu')
     expect(address()).toBe('?tab=mine&sport=cycling&direction=forward&period=thisYear')
-    expect(tabs()).toEqual(['Meine Zeiten1', 'Bestenliste'])
+    await waitFor(() => expect(tabs()).toEqual(['Meine Zeiten1', 'Bestenliste2']))
     show('Bestenliste')
     await waitFor(() => expect(people()).toEqual(['1 Jonas', '2 Ich']))
     expect(tabs()).toEqual(['Meine Zeiten1', 'Bestenliste2'])
@@ -333,7 +337,7 @@ describe('one selection for chart and both lists', () => {
     expect(screen.getByRole('row', { name: /heute/ })).toHaveTextContent('Andere Version')
     show('Bestenliste')
     await waitFor(() => expect(people()).toEqual(['1 Ich']))
-    expect(screen.getByText('1:00')).toBeInTheDocument()
+    expect(within(screen.getByRole('tabpanel')).getByText('1:00')).toBeInTheDocument()
     choose('Strecke', 'all')
     expect(screen.getByText(/nur bedingt vergleichbar/)).toBeInTheDocument()
   })
@@ -515,6 +519,108 @@ describe('order and length of the leaderboard', () => {
   })
 })
 
+describe('own figures in the header', () => {
+  /** Two ways to ride the course, a run and an earlier course. */
+  const mixed: Ride[] = [
+    { id: 'a', time: 50, gear: 'Kiesrad', day: '2025-06-01' },
+    { id: 'b', time: 60, gear: 'Bergrad', subType: 'gravel_cycling' },
+    { id: 'zurück', time: 80, reverse: true },
+    { id: 'lauf', time: 90, sport: 'running' },
+    { id: 'damals', time: 70, course: 'before', day: '2026-03-01' },
+    { id: 'x', time: 40, person: 'Mira' },
+    { id: 'y', time: 55, person: 'Jonas', subType: 'gravel_cycling' },
+    { id: 'z', time: 85, person: 'Mira', reverse: true },
+    { id: 'v', time: 65, person: 'Mira', course: 'before', day: '2026-03-01' },
+  ]
+  const total = [
+    'Dein Platz: 2 von 3 Personen',
+    'Deine Bestzeit: 0:50',
+    'Rückstand auf Platz 1: +0:10',
+    'Deine Zeiten: 2',
+  ]
+
+  it('do not change with period, subtype, gear, order or tab', async () => {
+    rides = mixed
+    open()
+    await waitFor(() => expect(figures()).toEqual(total))
+    // The leaderboard without filters is the one of the header.
+    expect(api.fetchSegmentLeaderboard).toHaveBeenCalledOnce()
+    press('Dieses Jahr')
+    await waitFor(() => expect(ownRows()).not.toContain('a'))
+    expect(figures()).toEqual(total)
+    press('Gesamt')
+    choose('Unterart', 'gravel_cycling')
+    await waitFor(() => expect(ownRows()).toEqual(['b']))
+    expect(figures()).toEqual(total)
+    choose('Unterart', '')
+    choose('Ausrüstung', 'Bergrad')
+    await waitFor(() => expect(ownRows()).toEqual(['b']))
+    expect(figures()).toEqual(total)
+    show('Bestenliste')
+    fireEvent.click(await screen.findByRole('button', { name: /^Zeit/ }))
+    await waitFor(() => expect(address()).toContain('sort='))
+    expect(figures()).toEqual(total)
+  })
+
+  it('change with sport, direction and course', async () => {
+    rides = mixed
+    open()
+    await waitFor(() => expect(figures()).toEqual(total))
+    choose('Richtung', 'reverse')
+    await waitFor(() =>
+      expect(figures()).toEqual(['Dein Platz: 1 von 2 Personen', 'Deine Bestzeit: 1:20', 'Deine Zeiten: 1']),
+    )
+    choose('Richtung', 'forward')
+    choose('Strecke', 'before')
+    await waitFor(() =>
+      expect(figures()).toEqual([
+        'Dein Platz: 2 von 2 Personen',
+        'Deine Bestzeit: 1:10',
+        'Rückstand auf Platz 1: +0:05',
+        'Deine Zeiten: 1',
+      ]),
+    )
+    choose('Strecke', 'now')
+    choose('Sportart', 'running')
+    await waitFor(() => expect(figures()).toEqual(['Deine Bestzeit: 1:30', 'Deine Zeiten: 1']))
+  })
+
+  it('name a leaderboard that failed and load it again', async () => {
+    rides = mixed
+    api.fetchSegmentLeaderboard.mockRejectedValueOnce(new Error('offline'))
+    open()
+    const header = within(await screen.findByRole('banner'))
+    expect(await header.findByRole('alert')).toHaveTextContent('Die Bestenliste konnte nicht geladen werden.')
+    expect(header.getByText('0:50')).toBeInTheDocument()
+    fireEvent.click(header.getByText('Erneut versuchen'))
+    await waitFor(() => expect(figures()).toEqual(total))
+  })
+
+  it('are missing for a visitor and without own times', async () => {
+    rides = mixed
+    api.getMe.mockResolvedValue(null)
+    open()
+    await waitFor(() => expect(people()).toEqual(['1 Mira', '2 Ich', '3 Jonas']))
+    expect(figures()).toEqual([])
+    expect(api.fetchSegmentLeaderboard).toHaveBeenCalledOnce()
+  })
+
+  it('are missing without own times', async () => {
+    rides = mixed.filter(ride => ride.person)
+    open()
+    await waitFor(() => expect(people()).toEqual(['1 Mira', '2 Jonas']))
+    expect(figures()).toEqual([])
+  })
+
+  it('name no place on a private segment', async () => {
+    rides = mixed.filter(isOwn).map(ride => ({ ...ride, hidden: true }))
+    segment = { visibility: 'private', created_by: 'me' }
+    open()
+    await waitFor(() => expect(figures()).toEqual(['Deine Bestzeit: 0:50', 'Deine Zeiten: 2']))
+    expect(api.fetchSegmentLeaderboard).not.toHaveBeenCalled()
+  })
+})
+
 describe('answers that come late, fail or ignore the filters', () => {
   it('shows only the last of several choices and cancels the others', async () => {
     rides = [
@@ -542,9 +648,10 @@ describe('answers that come late, fail or ignore the filters', () => {
     rides = [{ id: 'a', time: 40 }]
     api.fetchSegmentLeaderboard.mockRejectedValueOnce(new Error('offline'))
     open('?tab=leaderboard')
-    expect(await screen.findByRole('alert')).toHaveTextContent('Die Bestenliste konnte nicht geladen werden.')
+    const list = within(await loaded())
+    expect(await list.findByRole('alert')).toHaveTextContent('Die Bestenliste konnte nicht geladen werden.')
     expect(screen.queryByText('Noch keine Einträge')).toBeNull()
-    press('Erneut versuchen')
+    fireEvent.click(list.getByText('Erneut versuchen', { selector: 'button' }))
     await waitFor(() => expect(people()).toEqual(['1 Ich']))
     expect(screen.queryByRole('alert')).toBeNull()
   })

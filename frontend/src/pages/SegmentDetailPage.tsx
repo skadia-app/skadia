@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { getMe } from '@/api/auth'
 import { fetchSegment, isImportedLift, type Segment } from '@/api/segments'
 import { useSegmentRecalculation } from '@/hooks/useSegmentRecalculation'
+import { SegmentStanding } from '@/components/SegmentDetail/SegmentStanding'
 import { SegmentMinimap } from '@/components/SegmentDetail/SegmentMinimap'
 import { EmptyTimes } from '@/components/SegmentDetail/EmptyTimes'
 import { OwnTimesList } from '@/components/SegmentDetail/OwnTimesList'
@@ -54,11 +55,18 @@ export default function SegmentDetailPage() {
   if (isLoading)
     return <div className="flex items-center justify-center h-64 text-neutral-400">{t('segmentDetail.loading')}</div>
   if (!segment) return <div className="p-6 text-neutral-400">{t('segmentDetail.notFound')}</div>
+  const { standing } = results
   const segmentPermissions = new Set(segment.effective_permissions ?? [])
 
   return (
     <div className="flex flex-col gap-6">
-      <SegmentHeader segment={segment} viewer={me} onEdit={setShowEdit} onEditCourse={() => setCourse(segment)} />
+      <SegmentHeader
+        segment={segment}
+        viewer={me}
+        onEdit={setShowEdit}
+        onEditCourse={() => setCourse(segment)}
+        standing={standing.figures && <SegmentStanding {...standing.figures} />}
+      />
 
       <SegmentResults
         minimap={<SegmentMinimap segment={segment} overlay={history.overlay} onHide={history.hide} />}
@@ -109,11 +117,11 @@ function SegmentResults({
   ownRun: boolean
 }) {
   const { t } = useTranslation()
-  const { loaded, selection, own, trend, leaderboard } = results
+  const { loaded, selection, own, trend, leaderboard, standing } = results
   const { resolved, sources, change, reset } = selection
   const tab = resolved?.selection.tab
   const isOutdated = trend.isOutdated || (tab === 'mine' && own.isOutdated)
-  const isError = loaded.isError || own.isError || trend.isError
+  const isError = loaded.isError || own.isError || trend.isError || standing.isError
   // Times of the selection before stay until the new ones are here, but must not pass for them.
   const outdated = (state: { isOutdated: boolean }) =>
     state.isOutdated ? 'opacity-50 transition-opacity' : 'transition-opacity'
@@ -136,9 +144,9 @@ function SegmentResults({
         <SegmentLoadError
           message={viewerId ? t('segmentDetail.ownTimes.failed') : t('segmentsList.leaderboard.failed')}
           onRetry={() => {
-            for (const part of [loaded, own, trend]) part.retry()
+            for (const part of [loaded, own, trend, standing]) part.retry()
           }}
-          busy={loaded.isFetching || own.isFetching || trend.isFetching}
+          busy={loaded.isFetching || own.isFetching || trend.isFetching || standing.isFetching}
         />
       ) : (
         (!resolved || isOutdated) && (

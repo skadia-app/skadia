@@ -701,14 +701,13 @@ describe('SegmentDetailPage publish privacy gate', () => {
       mocks.fetchSegment.mockResolvedValue(segmentFixture(open))
     })
 
-    it('opens own times first and loads the leaderboard only in its tab, with the versions of the page', async () => {
+    it('opens own times first and reads leaderboard and versions once for the whole page', async () => {
       own(ride)
       mocks.fetchSegmentVersions.mockResolvedValue(offer(true))
       renderPage('?note=1')
       const mine = await screen.findByRole('tab', { name: /^Meine Zeiten/ })
       await waitFor(() => expect(screen.getByTestId('own-times')).toHaveTextContent('ride'))
       expect(mine).toHaveAttribute('aria-selected', 'true')
-      expect(mocks.fetchSegmentLeaderboard).not.toHaveBeenCalled()
       expect(screen.getByTestId('address')).toHaveTextContent(/^\?note=1$/)
 
       fireEvent.mouseDown(screen.getByRole('tab', { name: /^Bestenliste/ }))
