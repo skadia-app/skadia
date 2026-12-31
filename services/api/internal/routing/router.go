@@ -608,7 +608,7 @@ func (r *UnifiedRouter) FindReachable(ctx context.Context,
 
 	src, _, ok := r.snapToNode(lat, lon, cfg)
 	if !ok {
-		return nil, false, fmt.Errorf("no graph node within 5km of coordinate")
+		return nil, false, ErrNoStartNode
 	}
 
 	rs, err := findReachable(ctx, r.reader, src, cfg, maxBudget)

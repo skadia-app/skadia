@@ -2,11 +2,12 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
-	"sort"
+	"slices"
 
 	"github.com/paulmach/orb"
 	"github.com/paulmach/orb/encoding/wkb"
@@ -64,7 +65,7 @@ type IsochroneResponse struct {
 // ---------------------------------------------------------------------------
 
 // Isochrone computes reachable areas from a start point using
-// UnifiedRouter.FindReachableWithCoords (Dijkstra with cost budget).
+// routing.GraphManager.Isochrone (one search with a cost budget).
 // One concave (alpha-shape) polygon is returned for each requested time band.
 // POIs within the outermost band are optionally returned when poi_types is set.
 //
@@ -99,62 +100,24 @@ func (h *Handler) Isochrone(w http.ResponseWriter, r *http.Request) {
 		req.Profile = "hiking"
 	}
 
-	// ----- Router availability -----
-	if h.GraphManager == nil {
+	iso, err := h.GraphManager.Isochrone(r.Context(), routing.IsochroneRequest{
+		Lat: req.Start[1], Lon: req.Start[0], Profile: req.Profile, Minutes: req.Minutes,
+	})
+	switch {
+	case errors.Is(err, routing.ErrNoRouter):
 		writeFeatureUnavailable(w, r, capabilities.KeyIsochrone, capabilities.ReasonMissingArtifacts)
 		return
-	}
-	router := h.GraphManager.UnifiedRouter()
-	if router == nil {
-		writeFeatureUnavailable(w, r, capabilities.KeyIsochrone, capabilities.ReasonMissingArtifacts)
-		return
-	}
-
-	// ----- Build cost config -----
-	cfg, err := routing.BuildCostConfig(routing.ProfileConfig{Profile: req.Profile})
-	if err != nil {
+	case errors.Is(err, routing.ErrUnknownProfile):
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request",
 			fmt.Sprintf("unknown profile %q", req.Profile), r.URL.Path)
 		return
-	}
-
-	// ----- Compute budget -----
-	// Sort minutes descending so we can iterate largest-first.
-	sortedMinutes := make([]int, len(req.Minutes))
-	copy(sortedMinutes, req.Minutes)
-	sort.Sort(sort.Reverse(sort.IntSlice(sortedMinutes)))
-
-	maxMinutes := sortedMinutes[0]
-	speedKmh := isochroneSpeed(req.Profile)
-	radiusKm := (float64(maxMinutes) / 60.0) * speedKmh
-
-	budget := float32(radiusKm) * cfg.AvgCostPerKm
-
-	// ----- Dijkstra expansion -----
-	startLat := req.Start[1]
-	startLon := req.Start[0]
-
-	reachable, _, truncated, err := router.FindReachableWithCoords(
-		r.Context(), startLat, startLon, cfg, budget,
-	)
-	if err != nil {
-		slog.Warn("isochrone: FindReachableWithCoords failed",
-			"error", err, "user_id", userID)
+	case err != nil:
+		slog.Warn("isochrone: search failed", "error", err, "user_id", userID)
 		httputil.WriteError(w, http.StatusServiceUnavailable, "No Trail Network",
 			"no routing graph nodes near the start point", r.URL.Path)
 		return
 	}
-
-	if len(reachable) == 0 {
-		httputil.WriteJSON(w, http.StatusOK, IsochroneResponse{
-			Polygons:  []IsochronePolygon{},
-			POIs:      []IsochronePOI{},
-			Truncated: truncated,
-		})
-		return
-	}
-
-	polygons, hullRing := isochroneBands(reachable, sortedMinutes, budget)
+	polygons, hullRing := isochronePolygons(iso.Bands)
 
 	// ----- POI search -----
 	pois := make([]IsochronePOI, 0)
@@ -167,11 +130,11 @@ func (h *Handler) Isochrone(w http.ResponseWriter, r *http.Request) {
 		} else {
 			// Build spatial grid once; then estimate minutes per POI via
 			// 3×3 cell neighbourhood lookup instead of O(N) linear scan.
-			grid := buildReachableGrid(reachable)
+			grid := buildReachableGrid(iso.Reachable)
 			for i := range found {
 				found[i].Minutes = estimatePOIMinutes(
 					found[i].Lat, found[i].Lng,
-					reachable, grid, budget, float64(maxMinutes),
+					iso.Reachable, grid, iso.Budget, float64(iso.MaxMinutes),
 				)
 			}
 			pois = found
@@ -181,7 +144,7 @@ func (h *Handler) Isochrone(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, IsochroneResponse{
 		Polygons:  polygons,
 		POIs:      pois,
-		Truncated: truncated,
+		Truncated: iso.Truncated,
 	})
 }
 
@@ -189,87 +152,28 @@ func (h *Handler) Isochrone(w http.ResponseWriter, r *http.Request) {
 // Helpers
 // ---------------------------------------------------------------------------
 
-// isochroneBands uses the displayed outer ring for the POI query, including any indentations.
-func isochroneBands(reachable []routing.ReachableNode, sortedMinutes []int, budget float32) ([]IsochronePolygon, orb.Ring) {
-	maxMinutes := sortedMinutes[0]
-	// ----- Build polygons per time band -----
-	polygons := make([]IsochronePolygon, 0, len(sortedMinutes))
+// isochronePolygons returns the bands from the shortest to the longest time
+// limit, with a null geometry for a band without an outline. The ring is the
+// displayed outline of the longest band, for the POI query.
+func isochronePolygons(bands []routing.IsochroneBand) ([]IsochronePolygon, orb.Ring) {
+	polygons := make([]IsochronePolygon, 0, len(bands))
 	var outer orb.Ring
-
-	for i, mins := range sortedMinutes {
-		// Proportional cost threshold for this band.
-		bandBudget := budget * (float32(mins) / float32(maxMinutes))
-
-		points := make([]orb.Point, 0, len(reachable)/2)
-		for _, rn := range reachable {
-			if rn.States[0].Cost <= bandBudget {
-				points = append(points, orb.Point{rn.Lon, rn.Lat})
+	for i, band := range slices.Backward(bands) {
+		polygon := IsochronePolygon{Minutes: band.Minutes, Geometry: json.RawMessage(`null`)}
+		if band.Ring != nil {
+			geometry, err := geojson.NewGeometry(orb.Polygon{band.Ring}).MarshalJSON()
+			if err != nil {
+				slog.Warn("isochrone: GeoJSON marshal failed", "error", err, "minutes", band.Minutes)
+			} else {
+				polygon.Geometry = geometry
+				if i == 0 {
+					outer = band.Ring
+				}
 			}
 		}
-
-		if len(points) < 3 {
-			// Not enough points for a polygon; emit an empty geometry.
-			polygons = append(polygons, IsochronePolygon{
-				Minutes:  mins,
-				Geometry: json.RawMessage(`null`),
-			})
-			continue
-		}
-
-		ring := routing.AlphaShape(points, 0) // auto-alpha
-		if ring == nil {
-			// Fallback to convex hull.
-			ring = routing.ConvexHull(points)
-		}
-		if ring == nil {
-			polygons = append(polygons, IsochronePolygon{
-				Minutes:  mins,
-				Geometry: json.RawMessage(`null`),
-			})
-			continue
-		}
-
-		poly := orb.Polygon{ring}
-		geom := geojson.NewGeometry(poly)
-		gjBytes, err := geom.MarshalJSON()
-		if err != nil {
-			slog.Warn("isochrone: GeoJSON marshal failed", "error", err, "minutes", mins)
-			polygons = append(polygons, IsochronePolygon{
-				Minutes:  mins,
-				Geometry: json.RawMessage(`null`),
-			})
-			continue
-		}
-
-		if i == 0 {
-			outer = ring
-		}
-		polygons = append(polygons, IsochronePolygon{
-			Minutes:  mins,
-			Geometry: gjBytes,
-		})
+		polygons = append(polygons, polygon)
 	}
-
-	// Reverse polygons so they go from smallest to largest minutes in the response.
-	for i, j := 0, len(polygons)-1; i < j; i, j = i+1, j-1 {
-		polygons[i], polygons[j] = polygons[j], polygons[i]
-	}
-
 	return polygons, outer
-}
-
-// isochroneSpeed returns the expected average speed (km/h) for a profile.
-func isochroneSpeed(profile string) float64 {
-	switch profile {
-	case "road":
-		return 25.0
-	case "gravel", "trekking":
-		return 20.0
-	case "mtb":
-		return 12.0
-	default: // hiking
-		return 5.0
-	}
 }
 
 // queryPOIsInHull finds places of the requested categories whose markers
