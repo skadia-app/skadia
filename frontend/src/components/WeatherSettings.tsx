@@ -1,15 +1,22 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useToast } from '@/lib/toast'
 import { getWeatherSettings, updateWeatherSettings } from '@/api/settings'
 import { apiClient } from '@/api/client'
 import type { WeatherPrefs } from '@/api/types'
+import { authSession } from '@/lib/authSession'
 import { WEATHER_DISPLAY_FIELD_OPTIONS } from '@/api/types'
 import Toggle from '@/components/Toggle'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { elevationFromDisplayValue, elevationInputUnit, elevationToDisplayValue, type UnitSystem } from '@/lib/units'
+
+/** An edit and the sign-in it was made under. */
+interface Edit {
+  prefs: WeatherPrefs
+  session: typeof authSession
+}
 
 function roundWeatherThresholdValue(value: number): number {
   return Number(value.toFixed(3))
@@ -36,28 +43,20 @@ export function WeatherSettings() {
     queryFn: getWeatherSettings,
   })
 
-  const [localPrefs, setLocalPrefs] = useState<WeatherPrefs | null>(null)
+  // Unsaved edits; without any, the stored preferences show.
+  const [draft, setDraft] = useState<WeatherPrefs | null>(null)
+  const localPrefs = draft ?? prefs
 
-  useEffect(() => {
-    if (prefs && !localPrefs) {
-      setLocalPrefs(prefs)
-    }
-  }, [prefs, localPrefs])
-
+  const editedRef = useRef<Edit | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  useEffect(
-    () => () => {
-      if (timerRef.current) clearTimeout(timerRef.current)
-    },
-    [],
-  )
-
   const mutation = useMutation({
-    mutationFn: updateWeatherSettings,
+    // An edit of one account must not be sent once another has taken over.
+    mutationFn: async ({ prefs, session }: Edit) => (session === authSession ? updateWeatherSettings(prefs) : null),
     onSuccess: data => {
+      if (!data) return
       queryClient.setQueryData(['weatherSettings'], data)
-      setLocalPrefs(null)
+      setDraft(null)
     },
     onError: () => {
       addToast({
@@ -68,6 +67,18 @@ export function WeatherSettings() {
       })
     },
   })
+
+  // Sends the edit that is still waiting for its delay.
+  const { mutate } = mutation
+  const flush = useCallback(() => {
+    if (!timerRef.current) return
+    clearTimeout(timerRef.current)
+    timerRef.current = null
+    if (editedRef.current) mutate(editedRef.current)
+  }, [mutate])
+
+  // Leaving the page sends it at once instead of dropping it.
+  useEffect(() => flush, [flush])
 
   const backfillMutation = useMutation({
     mutationFn: () => apiClient<void>('/admin/backfill-weather', { method: 'POST' }),
@@ -91,9 +102,10 @@ export function WeatherSettings() {
   const update = (patch: Partial<WeatherPrefs>) => {
     if (!localPrefs) return
     const next = { ...localPrefs, ...patch }
-    setLocalPrefs(next)
+    setDraft(next)
+    editedRef.current = { prefs: next, session: authSession }
     if (timerRef.current) clearTimeout(timerRef.current)
-    timerRef.current = setTimeout(() => mutation.mutate(next), 800)
+    timerRef.current = setTimeout(flush, 800)
   }
   const elevationUnit = elevationInputUnit(unitOptions.units)
   const elevationUnitText = t('settings.weather.thresholds.elevationUnit').replace(/^m\b/, elevationUnit)

@@ -346,6 +346,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Lift candidates that cannot be loaded are now reported on the activity and in the review window. Before, the section stayed empty or the review window failed.
 - An error in one part of a page no longer takes away the whole interface. The navigation stays, and a failed map or chart leaves the rest of the activity usable. The technical error message is now only written to the browser console.
 - A chat message that could not be sent returns to the input, unless something new has been typed there.
+- A weather setting changed right before going to another page in the app is now saved. Reloading or closing the tab right after a change can still lose it.
 - The summary table of a recording group scrolls sideways within its card when the recordings do not fit, and the metric names stay in view. Before, the right columns were cut off and could not be reached. On narrow screens long device names now wrap, and the next recording shows at the edge of the table.
 - In the color picker, Escape after choosing a color closes only the picker and no longer the dialog below it. Colors can also be dragged with a finger.
 - “Delete all” on a merged activity also deletes its originals if you merged them within a recording group. Before, they appeared in the activity list again. The same goes for everything below the originals, for example when one of them is a merged or multisport activity itself. A recording that another merged or multisport activity still needs is kept.
