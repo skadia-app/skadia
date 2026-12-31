@@ -213,24 +213,24 @@ func accountDigest(t *testing.T, fx gearToolFixture, account string) (string, []
 	return digest.String(), empty
 }
 
-// otherAccount is a second account with rows in every compared table: its
-// own tools wrote most of them, first on the plain inventory and then
-// after the workshop took the account over.
-func otherAccount(t *testing.T) gearToolFixture {
+// filledAccount is an account with rows in every compared table, whose names
+// begin with the given one: its own tools wrote most of them, first on the
+// plain inventory and then after the workshop took the account over.
+func filledAccount(t *testing.T, name string) gearToolFixture {
 	t.Helper()
 	other := newGearToolFixture(t)
 	ctx := t.Context()
 	q := func(format string, a ...any) string { return fmt.Sprintf(format, a...) }
 	ride := other.insertActivity(t, 1500, 700, 12, 12, 0, 0, 0)
 	later := other.insertActivity(t, 2500, 900, 22, 22, 0, 0, 0)
-	tag := insertActivityToolTag(t, other.pool, other.userID, "Other Tag")
+	tag := insertActivityToolTag(t, other.pool, other.userID, name+" Tag")
 	if _, err := other.db.AssignActivitiesToTag(ctx, tag, other.userID, []string{ride}); err != nil {
 		t.Fatal(err)
 	}
-	chain, spare := other.insertComponent(t, "Other Chain", "bike.chain"), other.insertComponent(t, "Other Spare", "bike.chain")
-	tyre := other.insertComponent(t, "Other Tyre", "bike.tire")
-	old := other.insertGear(t, "Other Old Bike", "bike", "bike", false)
-	insertAutomationRuleToolRule(t, other.db, other.userID, "Other Rule")
+	chain, spare := other.insertComponent(t, name+" Chain", "bike.chain"), other.insertComponent(t, name+" Spare", "bike.chain")
+	tyre := other.insertComponent(t, name+" Tyre", "bike.tire")
+	old := other.insertGear(t, name+" Old Bike", "bike", "bike", false)
+	insertAutomationRuleToolRule(t, other.db, other.userID, name+" Rule")
 	var interval string
 	if err := other.pool.QueryRow(ctx, `INSERT INTO gear_service_intervals(component_id,name,metric_key,interval_type,interval_value)
         VALUES ($1,'Wax','distance_m','distance_m',300000) RETURNING id`, chain).Scan(&interval); err != nil {
@@ -246,7 +246,7 @@ func otherAccount(t *testing.T) gearToolFixture {
 	b := newBoundTools(t, other)
 	b.run("set_activity_gear", q(`{"activity_id":"%s","gear_id":"%s","role_key":"primary"}`, ride, other.gearID), `true`)
 	b.run("set_activity_gear", q(`{"activity_id":"%s","gear_id":"%s","role_key":"primary"}`, ride, old), `true`)
-	b.run("create_chain_rotation", q(`{"gear_id":"%s","name":"Other Rotation","component_ids":["%s","%s"]}`, other.gearID, chain, spare), `true`)
+	b.run("create_chain_rotation", q(`{"gear_id":"%s","name":"%s Rotation","component_ids":["%s","%s"]}`, other.gearID, name, chain, spare), `true`)
 	b.run("record_gear_service_event", q(`{"component_id":"%s","interval_id":"%s","performed_at":"2026-05-13","description":"Waxed"}`, chain, interval), `true`)
 	b.run("update_gear_component_status", q(`{"component_id":"%s","status":"stored"}`, tyre), `true`)
 	b.run("update_gear_component_status", q(`{"component_id":"%s","status":"active"}`, tyre), `true`)
@@ -254,8 +254,8 @@ func otherAccount(t *testing.T) gearToolFixture {
 	b.run("record_health_metric", `{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-05-12T06:00:00Z","value_ms":48}`, `true`)
 	b.run("save_planned_route", string(savedRouteExampleArgs(t, other.db, other.userID)), `true`)
 	useNativeProfiles(t)
-	base := insertOwnRoutingProfile(t, other.db, other.userID, "Other Base", "gravel", `{}`, sport.ModifierFilters{})
-	b.run("create_routing_profile_variant", q(`{"base_profile_key":"%s","changes":{"forest_bonus":0.7},"name":"Other Gravel"}`, base.ID), `true`)
+	base := insertOwnRoutingProfile(t, other.db, other.userID, name+" Base", "gravel", `{}`, sport.ModifierFilters{})
+	b.run("create_routing_profile_variant", q(`{"base_profile_key":"%s","changes":{"forest_bonus":0.7},"name":"%s Gravel"}`, base.ID, name), `true`)
 	// The changed sport leaves a re-check and its job behind.
 	b.run("update_activity_metadata", q(`{"activity_id":"%s","fields":{"sport_type":"running","sub_type":""}}`, ride), `true`)
 	other.maintenanceExec(t, `INSERT INTO activity_tag_removals(activity_id,tag_id) VALUES ($1,$2)`, later, tag)
@@ -263,16 +263,16 @@ func otherAccount(t *testing.T) gearToolFixture {
 	other.maintenanceExec(t, `INSERT INTO route_tags(route_id,tag_id) SELECT id,$2 FROM planned_routes WHERE user_id=$1`, other.userID, tag)
 	other.maintenanceExec(t, `INSERT INTO activity_sport_changes(activity_id,moving_time) VALUES ($1,true)`, later)
 	if res, err := other.db.RunWorkshopTakeover(ctx, other.userID, database.WorkshopTakeoverOptions{}); err != nil || res.Outcome != database.WorkshopTakeoverActivated {
-		t.Fatalf("takeover of the second account: %+v %v", res, err)
+		t.Fatalf("takeover of the account: %+v %v", res, err)
 	}
-	b.run("add_gear_component", q(`{"gear_id":"%s","name":"Other Cassette","type":"cassette"}`, other.gearID), `true`)
+	b.run("add_gear_component", q(`{"gear_id":"%s","name":"%s Cassette","type":"cassette"}`, other.gearID, name), `true`)
 	other.maintenanceExec(t, `INSERT INTO workshop_assignment_reviews(user_id,activity_id,gear_id,started_at,source) VALUES ($1,$2,$3,now(),'import')`,
 		other.userID, later, other.gearID)
 	return other
 }
 
 func TestWriteToolsRunWithListedRights(t *testing.T) {
-	other := otherAccount(t)
+	other := filledAccount(t, "Other")
 	before, empty := accountDigest(t, other, other.userID)
 	if len(empty) != 0 {
 		t.Fatalf("the second account has no row in %v", empty)
@@ -349,6 +349,9 @@ func TestWriteToolsRunWithListedRights(t *testing.T) {
 			`EXISTS (SELECT FROM tags WHERE user_id=$1 AND name='Fresh Tag' AND NOT is_system)`, fx.userID)
 		b.run("update_tag", q(`{"tag_id":"%s","fields":{"color":"#334455","description":"changed"}}`, tag),
 			`color='#334455' AND description='changed' FROM tags WHERE id=$1`, tag)
+		// The new name reaches the activities of the tag.
+		b.run("update_tag", q(`{"tag_id":"%s","fields":{"name":"Bound Name"}}`, tag),
+			`'Bound Name'=ANY(tags) AND NOT 'Bound Tag'=ANY(tags) FROM activities WHERE id=$1`, named)
 		// A new place of a tag with activities starts the refresh of their
 		// assignments. The test only notes that start.
 		b.run("update_tag", q(`{"tag_id":"%s","fields":{"lat":47.2,"lng":11.4}}`, tag), `lat=47.2 AND lng=11.4 FROM tags WHERE id=$1`, tag)
@@ -374,7 +377,7 @@ func TestWriteToolsRunWithListedRights(t *testing.T) {
 		b.finished(b.runOn([]string{ride}, "start_recompute_activities", `{"scope":["gear_usage","lift_stats"]}`, `true`), derivedRefreshJobType, "")
 		// An ordinary target takes over the activities of the source.
 		b.run("merge_tags", q(`{"source_tag_id":"%s","target_tag_id":"%s"}`, tag, target),
-			`'Bound Target'=ANY(tags) AND NOT 'Bound Tag'=ANY(tags) AND NOT EXISTS (SELECT FROM tags WHERE id=$2)
+			`'Bound Target'=ANY(tags) AND NOT 'Bound Name'=ANY(tags) AND NOT EXISTS (SELECT FROM tags WHERE id=$2)
                 AND EXISTS (SELECT FROM activity_tags WHERE activity_id=a.id AND tag_id=$3)
                 FROM activities a WHERE id=$1`, named, tag, target)
 		tag = target
@@ -555,6 +558,8 @@ func TestWriteToolsRunWithListedRights(t *testing.T) {
                 AND (SELECT last_part_number FROM workshop_accounts WHERE user_id=$2)=1`, fx.gearID, fx.userID)
 	})
 
+	t.Run("objects of the other account", func(t *testing.T) { refusedObjects(t, other) })
+
 	reg := NewRegistry()
 	RegisterAll(reg)
 	for _, tool := range writeToolNames(reg) {
@@ -564,6 +569,87 @@ func TestWriteToolsRunWithListedRights(t *testing.T) {
 	}
 	if after, _ := accountDigest(t, other, other.userID); after != before {
 		t.Fatalf("the other account changed:\n%s\n%s", before, after)
+	}
+}
+
+// refusedObjects calls every write tool with an object of another account.
+// The tool refuses it before or while it runs.
+func refusedObjects(t *testing.T, other gearToolFixture) {
+	t.Helper()
+	fx := newGearToolFixture(t)
+	b := newBoundTools(t, fx)
+	id := func(sql string) (id string) {
+		t.Helper()
+		if err := other.pool.QueryRow(t.Context(), sql, other.userID).Scan(&id); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+		return id
+	}
+	ride := id(`SELECT activity_id FROM activity_tags l JOIN activities a ON a.id=l.activity_id WHERE a.user_id=$1 LIMIT 1`)
+	tag := id(`SELECT id FROM tags WHERE user_id=$1 AND name='Other Tag'`)
+	rule := id(`SELECT id FROM automation_rules WHERE user_id=$1 AND name='Other Rule'`)
+	part := id(`SELECT id FROM gear_components WHERE user_id=$1 AND name='Other Chain'`)
+	spare := id(`SELECT id FROM gear_components WHERE user_id=$1 AND name='Other Spare'`)
+	profile := id(`SELECT id FROM routing_profiles WHERE user_id=$1 AND name='Other Base'`)
+	own := fx.insertActivity(t, 1200, 600, 10, 10, 0, 0, 0)
+	ownTag := insertActivityToolTag(t, fx.pool, fx.userID, "Bound Tag")
+	q := func(format string, a ...any) string { return fmt.Sprintf(format, a...) }
+	// A change to several activities names a preview instead of them.
+	session := uuid.NewString()
+	theirs := previewRef(t, b.gateway.Deps, other.userID, session, q(`{"activity_ids":["%s"]}`, ride))
+	mine := previewRef(t, b.gateway.Deps, fx.userID, session, q(`{"activity_ids":["%s"]}`, own))
+	calls := map[string][]string{
+		"rename_activity":                     {q(`{"activity_id":"%s","title":"Taken"}`, ride)},
+		"update_activity_metadata":            {q(`{"activity_id":"%s","fields":{"title":"Taken"}}`, ride)},
+		"tag_activity":                        {q(`{"activity_id":"%s","tag_name":"Bound Tag","mode":"add"}`, ride)},
+		"bulk_tag_activities":                 {q(`{"selection_ref":"%s","tag_name":"Bound Tag","mode":"add"}`, theirs)},
+		"update_tag":                          {q(`{"tag_id":"%s","fields":{"name":"Taken"}}`, tag)},
+		"delete_tag":                          {q(`{"tag_id":"%s"}`, tag)},
+		"merge_tags":                          {q(`{"source_tag_id":"%s","target_tag_id":"%s"}`, tag, ownTag), q(`{"source_tag_id":"%s","target_tag_id":"%s"}`, ownTag, tag)},
+		"create_automation_rule":              {q(`{"name":"Taken","trigger_event":"on_import","conditions":[{"field":"has_gps","op":"eq","value":true}],"actions":[{"action":"add_tag","params":{"tag_id":"%s"}}]}`, tag)},
+		"update_automation_rule":              {q(`{"rule_id":"%s","fields":{"name":"Taken"}}`, rule)},
+		"enable_automation_rule":              {q(`{"rule_id":"%s"}`, rule)},
+		"disable_automation_rule":             {q(`{"rule_id":"%s"}`, rule)},
+		"delete_automation_rule":              {q(`{"rule_id":"%s"}`, rule)},
+		"apply_automation_rule_retroactively": {q(`{"rule_id":"%s"}`, rule)},
+		"start_recompute_activities":          {q(`{"selection_ref":"%s","scope":["gear_usage"]}`, theirs)},
+		"save_planned_route":                  {string(savedRouteExampleArgs(t, other.db, other.userID))},
+		"create_routing_profile_variant":      {q(`{"base_profile_key":"%s","changes":{"forest_bonus":0.8},"name":"Taken"}`, profile)},
+		"update_gear_metadata":                {q(`{"gear_id":"%s","fields":{"notes":"Taken"}}`, other.gearID)},
+		"update_gear_default_predicates":      {q(`{"gear_id":"%s","predicates":[{"sport_type":"cycling"}]}`, other.gearID)},
+		"retire_gear":                         {q(`{"gear_id":"%s"}`, other.gearID)},
+		"add_gear_component":                  {q(`{"gear_id":"%s","name":"Taken","type":"cassette"}`, other.gearID)},
+		"update_gear_component_status":        {q(`{"component_id":"%s","status":"stored"}`, part)},
+		"record_gear_service_event":           {q(`{"component_id":"%s","performed_at":"2026-05-13","description":"Taken"}`, part)},
+		"create_chain_rotation":               {q(`{"gear_id":"%s","name":"Taken","component_ids":["%s","%s"]}`, fx.gearID, part, spare)},
+		"set_activity_gear": {q(`{"activity_id":"%s","gear_id":"%s","role_key":"primary"}`, ride, fx.gearID),
+			q(`{"activity_id":"%s","gear_id":"%s","role_key":"primary"}`, own, other.gearID)},
+		"batch_set_activity_gear": {q(`{"selection_ref":"%s","gear_id":"%s","role_key":"primary"}`, theirs, fx.gearID),
+			q(`{"selection_ref":"%s","gear_id":"%s","role_key":"primary"}`, mine, other.gearID)},
+		// These name no object.
+		"create_tag": nil, "create_gear": nil, "record_health_metric": nil,
+	}
+	ctx := dbaccount.Authenticated(t.Context(), fx.userID, false, false)
+	before, _ := accountDigest(t, fx, fx.userID)
+	for _, tool := range writeToolNames(b.gateway.Registry) {
+		if _, ok := calls[tool]; !ok {
+			t.Errorf("%s: add a call with an object of another account", tool)
+		}
+		for i, args := range calls[tool] {
+			req := ToolExecutionRequest{UserID: fx.userID, SessionID: session, ToolName: tool,
+				ToolCallID: fmt.Sprintf("%s-%d", tool, i), Args: json.RawMessage(args)}
+			_, err := b.gateway.PrepareConfirmation(ctx, req)
+			if err == nil {
+				confirmEnvelopeTool(t, b.gateway.ExecutionEnvelope, req.SessionID, req.ToolCallID)
+				_, err = b.gateway.ExecuteConfirmed(ctx, req)
+			}
+			if err == nil {
+				t.Errorf("%s: %s was accepted", tool, args)
+			}
+		}
+	}
+	if after, _ := accountDigest(t, fx, fx.userID); after != before {
+		t.Errorf("a refused call changed the account of the caller:\n%s\n%s", before, after)
 	}
 }
 
