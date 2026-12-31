@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   appendPoint,
+  aroundPoint,
   connectPoints,
   insertionAtPosition,
   insertPoint,
@@ -11,6 +12,7 @@ import {
   removePoint,
   reverseLine,
   type DrawnLine,
+  type FixedEnds,
   type Position,
   type ScreenPoint,
 } from './drawnLine'
@@ -78,6 +80,36 @@ describe('connecting the points', () => {
     ])
     expect(mapPoints.map(p => p.lng)).toEqual([12, 12, 12, 12.1])
     expect(pointIndex).toEqual([0, 0, 0, 1])
+  })
+})
+
+describe('leaving out the lines beside a point', () => {
+  const [a, b, c]: [number, number][] = [
+    [12, 47],
+    [12.01, 47],
+    [12.02, 47.01],
+  ]
+  const restOf = (line: DrawnLine, id: number, fixed?: FixedEnds) =>
+    aroundPoint(connectPoints(line, fixed), id, fixed)?.rest
+
+  it('keeps nothing beyond an open end', () => {
+    expect(restOf(lineOf(a, b, c), 1)).toEqual([[], [b, c]])
+    expect(restOf(lineOf(a, b, c), 2)).toEqual([[a], [c]])
+    expect(restOf(lineOf(a, b, c), 3)).toEqual([[a, b], []])
+    expect(restOf(lineOf(a), 1)).toEqual([[], []])
+    expect(restOf(lineOf(a), 9)).toBeUndefined()
+  })
+
+  it('keeps the fixed ends', () => {
+    expect(restOf(lineOf(b), 1, { from: a, to: c })).toEqual([[a], [c]])
+    expect(restOf(lineOf(b), 1, { from: a })).toEqual([[a], []])
+  })
+
+  it('keeps the other point at the same place', () => {
+    expect(restOf(lineOf(a, b, b, c), 2)).toEqual([[a], [b, c]])
+    expect(restOf(lineOf(a, b, b, c), 3)).toEqual([[a, b], [c]])
+    expect(restOf(lineOf(a), 1, { from: a, to: c })).toEqual([[a], [c]])
+    expect(restOf(lineOf(c), 1, { from: a, to: c })).toEqual([[a], [c]])
   })
 })
 

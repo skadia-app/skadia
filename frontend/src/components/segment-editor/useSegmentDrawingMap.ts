@@ -1,36 +1,31 @@
-import { useCallback, useEffect, useRef, type RefObject } from 'react'
+import { useCallback, useEffect, useMemo, useRef, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
 import { useNoDoubleTapZoom } from '@/lib/mapClicks'
-import { attachPointDrag, TOUCH_RADIUS_PX, type PointDrag } from '@/lib/mapPointDrag'
+import { attachPointDrag, type PointDrag } from '@/lib/mapPointDrag'
 import { lngNear } from '@/lib/catmull-rom'
 import { hasOwnUndo } from '@/hooks/useUndoShortcuts'
+import { createHitTest, type HitTest, type LatestDrawing } from './drawingHits'
 import {
-  insertionAtPosition,
-  pointAtPosition,
-  shiftToCopyNear,
-  type DrawnPoint,
-  type Position,
-  type ScreenPoint,
-} from './drawnLine'
-import { EDIT_COLOR, EDIT_LABEL_COLOR, EDIT_POINT_COLOR } from './editorColors'
-import { editLineLayers } from './editorLayers'
+  addDrawingLayers,
+  CHANGE_SOURCE,
+  collection,
+  LINE_SOURCE,
+  lineFeature,
+  NEXT_SOURCE,
+  NOTHING,
+  pointFeature,
+  pointFeatures,
+  POINTS_SOURCE,
+  setData,
+  showLines,
+  type EndLabels,
+} from './drawingLayers'
+import { createMoveTool } from './movedPoint'
 import type { SegmentDrawing } from './useSegmentDrawing'
 import type { useSegmentEditorMap } from './useSegmentEditorMap'
 
 type DrawingMap = Pick<ReturnType<typeof useSegmentEditorMap>, 'mapRef' | 'hasStyle' | 'styleVersion'>
-
-const LINE_SOURCE = 'drawn-line'
-const POINTS_SOURCE = 'drawn-points'
-/** What the next click would do: the line to the pointer, or the point it would insert. */
-const NEXT_SOURCE = 'drawn-next'
-
-/** The lowest of the layers. */
-export const DRAWN_LINE_CASING_LAYER = 'drawn-line-casing'
-
-/** How far from a point or the line the pointer still hits it. */
-const MOUSE_RADIUS_PX = 10
-const hitRadius = (touch: boolean) => (touch ? TOUCH_RADIUS_PX : MOUSE_RADIUS_PX)
 
 const ARROW_KEYS: Partial<Record<string, [x: number, y: number]>> = {
   ArrowLeft: [-1, 0],
@@ -41,150 +36,15 @@ const ARROW_KEYS: Partial<Record<string, [x: number, y: number]>> = {
 /** With Shift, an arrow key moves a point by this many pixels instead of one. */
 const FAST_NUDGE_PX = 10
 
-const NOTHING: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] }
-
-const pointFeature = (coordinates: GeoJSON.Position, properties: GeoJSON.GeoJsonProperties = {}): GeoJSON.Feature => ({
-  type: 'Feature',
-  properties,
-  geometry: { type: 'Point', coordinates },
-})
-const lineFeature = (coordinates: GeoJSON.Position[]): GeoJSON.Feature => ({
-  type: 'Feature',
-  properties: {},
-  geometry: { type: 'LineString', coordinates },
-})
-
-/** One letter each. */
-interface EndLabels {
-  start: string
-  finish: string
-}
-
-function pointFeatures(
-  { path: { mapPoints }, selected }: Pick<SegmentDrawing, 'path' | 'selected'>,
-  labels: EndLabels,
-): GeoJSON.FeatureCollection {
-  return {
-    type: 'FeatureCollection',
-    features: mapPoints.map((p, i) =>
-      pointFeature([p.lng, p.lat], {
-        order: p.id,
-        // Letters, so that start and finish differ without colours too.
-        end: !labels.start ? '' : i === 0 ? labels.start : i === mapPoints.length - 1 ? labels.finish : '',
-        finish: !!labels.finish && i > 0 && i === mapPoints.length - 1,
-        selected: p.id === selected?.id,
-      }),
-    ),
-  }
-}
-
-function setData(map: maplibregl.Map, source: string, data: GeoJSON.GeoJSON) {
-  ;(map.getSource(source) as maplibregl.GeoJSONSource | undefined)?.setData(data)
-}
-
-/** Adds sources and layers unless the current style already has them. */
-function addDrawingLayers(map: maplibregl.Map) {
-  if (map.getSource(LINE_SOURCE)) return
-  for (const source of [LINE_SOURCE, NEXT_SOURCE, POINTS_SOURCE]) {
-    map.addSource(source, { type: 'geojson', data: NOTHING })
-  }
-  const isEnd: maplibregl.ExpressionSpecification = ['!=', ['get', 'end'], '']
-  for (const layer of editLineLayers('drawn-line', LINE_SOURCE)) map.addLayer(layer)
-  map.addLayer({
-    id: 'drawn-next-line',
-    type: 'line',
-    source: NEXT_SOURCE,
-    filter: ['==', ['geometry-type'], 'LineString'],
-    paint: { 'line-color': EDIT_COLOR, 'line-width': 3, 'line-dasharray': [2, 2], 'line-opacity': 0.8 },
-  })
-  map.addLayer({
-    id: 'drawn-next-point',
-    type: 'circle',
-    source: NEXT_SOURCE,
-    filter: ['==', ['geometry-type'], 'Point'],
-    paint: {
-      'circle-radius': 6,
-      'circle-color': EDIT_POINT_COLOR,
-      'circle-opacity': 0.6,
-      'circle-stroke-width': 2,
-      'circle-stroke-color': EDIT_COLOR,
-      'circle-stroke-opacity': 0.6,
-    },
-  })
-  map.addLayer({
-    id: 'drawn-point-selection',
-    type: 'circle',
-    source: POINTS_SOURCE,
-    filter: ['get', 'selected'],
-    paint: { 'circle-radius': 16, 'circle-color': EDIT_COLOR, 'circle-opacity': 0.35 },
-  })
-  map.addLayer({
-    id: 'drawn-point',
-    type: 'circle',
-    source: POINTS_SOURCE,
-    // The point on top is the one a press takes.
-    layout: { 'circle-sort-key': ['get', 'order'] },
-    paint: {
-      'circle-radius': ['case', isEnd, 10, 6],
-      'circle-color': EDIT_POINT_COLOR,
-      // The finish has a thicker ring, for maps without the font of the letters.
-      'circle-stroke-width': ['case', ['get', 'finish'], 4, 2],
-      'circle-stroke-color': EDIT_COLOR,
-    },
-  })
-  map.addLayer({
-    id: 'drawn-point-label',
-    type: 'symbol',
-    source: POINTS_SOURCE,
-    filter: isEnd,
-    layout: {
-      'text-field': ['get', 'end'],
-      'text-font': ['Noto Sans Regular'],
-      'text-size': 12,
-      'text-allow-overlap': true,
-      'text-ignore-placement': true,
-    },
-    paint: { 'text-color': EDIT_LABEL_COLOR },
-  })
-}
-
-/** The drawing of the last render, for listeners that stay attached while it changes. */
-type LatestDrawing = RefObject<SegmentDrawing>
-type HitTest = ReturnType<typeof createHitTest>
-
-/** What of the line lies below the pointer. */
-function createHitTest(map: maplibregl.Map, latest: LatestDrawing) {
-  /** For the copy of the line that lies near the pointer. */
-  const nearPointer = (pointer: maplibregl.Point) => {
-    const shift = shiftToCopyNear(latest.current.path, map.unproject(pointer).lng)
-    const toScreen = (at: Position): ScreenPoint => {
-      const { x, y } = map.project([at.lng + shift, at.lat])
-      return [x, y]
-    }
-    return { shift, toScreen }
-  }
-  return {
-    /** The point as it lies near the pointer. */
-    pointAt: (pointer: maplibregl.Point, touch = false): DrawnPoint | null => {
-      const { shift, toScreen } = nearPointer(pointer)
-      const at: ScreenPoint = [pointer.x, pointer.y]
-      const point = pointAtPosition(latest.current.path.mapPoints, toScreen, at, hitRadius(touch))
-      return point && { ...point, lng: point.lng + shift }
-    },
-    /** Where a click would insert a point into the line. */
-    insertionAt: (pointer: maplibregl.Point, touch = false) => {
-      const { full, path } = latest.current
-      if (full) return null
-      const { toScreen } = nearPointer(pointer)
-      const hit = insertionAtPosition(path, toScreen, [pointer.x, pointer.y], hitRadius(touch))
-      return hit && { index: hit.index, lngLat: map.unproject(hit.screen) }
-    },
-  }
-}
-
 /** Clicks add, select or insert points; presses that move drag them. */
-function attachPoints(map: maplibregl.Map, latest: LatestDrawing, { pointAt, insertionAt }: HitTest): PointDrag {
+function attachPoints(
+  map: maplibregl.Map,
+  latest: LatestDrawing,
+  labels: RefObject<EndLabels>,
+  { pointAt, insertionAt }: HitTest,
+): PointDrag {
   const canvas = map.getCanvas()
+  const move = createMoveTool(map, latest, labels)
   return attachPointDrag<number>(map, {
     pointAt: (at, touch) => {
       const point = pointAt(at, touch)
@@ -192,16 +52,16 @@ function attachPoints(map: maplibregl.Map, latest: LatestDrawing, { pointAt, ins
     },
     onDragStart: id => {
       canvas.style.cursor = 'grabbing'
-      latest.current.startMove(id)
+      move.start(id)
     },
-    onDrag: (id, at) => latest.current.moveTo(id, at),
+    onDrag: (_, at) => move.follow(at),
     onDragEnd: () => {
       canvas.style.cursor = 'grab'
-      latest.current.finishMove()
+      move.finish()
     },
     onDragCancel: () => {
       canvas.style.cursor = ''
-      latest.current.cancelMove()
+      move.cancel()
     },
     onClick: (e, id, touch) => {
       const { drawing, addPoint, insertPoint, selectPoint } = latest.current
@@ -265,39 +125,48 @@ function attachHover(
 export function useSegmentDrawingMap(enabled: boolean, map: DrawingMap, drawing: SegmentDrawing) {
   const { mapRef, hasStyle, styleVersion } = map
   const { t } = useTranslation()
-  const { path, selected, fixed } = drawing
+  const { path, selected, fixed, moving } = drawing
   const isDrawing = drawing.drawing
   const dragRef = useRef<PointDrag | null>(null)
+  const labels = useMemo(
+    () =>
+      fixed
+        ? { start: '', finish: '' }
+        : {
+            start: t('segmentEditor.checkpoint.startShort'),
+            finish: t('segmentEditor.checkpoint.finishShort'),
+          },
+    [fixed, t],
+  )
   // The map listeners stay attached while the line changes.
   const latest = useRef(drawing)
+  const latestLabels = useRef(labels)
   useEffect(() => {
     latest.current = drawing
+    latestLabels.current = labels
   })
 
   useEffect(() => {
     const map = mapRef.current
     if (!map || styleVersion === 0) return
     if (!enabled) {
-      for (const id of [LINE_SOURCE, POINTS_SOURCE, NEXT_SOURCE]) setData(map, id, NOTHING)
+      for (const id of [LINE_SOURCE, POINTS_SOURCE, NEXT_SOURCE, CHANGE_SOURCE]) setData(map, id, NOTHING)
       return
     }
     addDrawingLayers(map)
-    setData(map, LINE_SOURCE, fixed || path.mapCoords.length < 2 ? NOTHING : lineFeature(path.mapCoords))
-    const labels = fixed
-      ? { start: '', finish: '' }
-      : {
-          start: t('segmentEditor.checkpoint.startShort'),
-          finish: t('segmentEditor.checkpoint.finishShort'),
-        }
-    setData(map, POINTS_SOURCE, pointFeatures({ path, selected }, labels))
+    // The course editor shows the line as a part of its course.
+    showLines(map, LINE_SOURCE, fixed ? [] : (moving?.rest ?? [path.mapCoords]))
+    const points = path.mapPoints.filter(p => p !== moving?.point)
+    setData(map, POINTS_SOURCE, collection(pointFeatures(points, { path, selected }, labels)))
     setData(map, NEXT_SOURCE, NOTHING)
-  }, [enabled, mapRef, styleVersion, path, selected, fixed, isDrawing, t])
+    if (!moving) setData(map, CHANGE_SOURCE, NOTHING)
+  }, [enabled, mapRef, styleVersion, path, selected, moving, fixed, isDrawing, labels])
 
   useEffect(() => {
     const map = mapRef.current
     if (!enabled || !hasStyle || !map) return
     const hits = createHitTest(map, latest)
-    const drag = attachPoints(map, latest, hits)
+    const drag = attachPoints(map, latest, latestLabels, hits)
     dragRef.current = drag
     const detachHover = attachHover(map, latest, hits, drag)
     return () => {

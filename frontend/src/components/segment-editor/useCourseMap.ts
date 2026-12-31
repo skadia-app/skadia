@@ -226,6 +226,8 @@ export function useCourseMap(
   selection: Selection | null,
   fixed?: FixedEnds,
   ride?: RideTool,
+  /** The preview without the lines beside a point that is being dragged. */
+  aroundMoving?: CoursePoint[][],
 ) {
   const { t } = useTranslation()
   const cancel = useRef<() => boolean>(null)
@@ -275,14 +277,11 @@ export function useCourseMap(
   useEffect(() => {
     const map = mapRef.current
     if (!map || !styleVersion) return
-    put(
-      map,
-      'course-preview',
-      preview.coords.length > 1
-        ? line(unwrapSegmentLine(preview.coords, anchor))
-        : { type: 'FeatureCollection', features: [] },
-    )
-  }, [mapRef, styleVersion, preview, anchor])
+    const parts = (aroundMoving ?? [preview.coords])
+      .filter(part => part.length > 1)
+      .map(part => line(unwrapSegmentLine(part, anchor)))
+    put(map, 'course-preview', parts.length === 1 ? parts[0] : { type: 'FeatureCollection', features: parts })
+  }, [mapRef, styleVersion, preview, aroundMoving, anchor])
 
   const visits = extension?.visits
   useEffect(() => {
@@ -302,14 +301,14 @@ export function useCourseMap(
     const map = mapRef.current
     if (!map || !styleVersion) return
     const { start, end } = showExtension(map, preview, extension, anchor)
-    put(map, 'course-ends', {
-      type: 'FeatureCollection',
-      features: [
-        dot([lngNear(start[0], anchor), start[1]], { label: t('segmentEditor.checkpoint.startShort') }),
-        dot([lngNear(end[0], anchor), end[1]], { label: t('segmentEditor.checkpoint.finishShort') }),
-      ],
-    })
-  }, [mapRef, styleVersion, preview, t, extension, anchor])
+    const ends = [
+      dot([lngNear(start[0], anchor), start[1]], { label: t('segmentEditor.checkpoint.startShort') }),
+      dot([lngNear(end[0], anchor), end[1]], { label: t('segmentEditor.checkpoint.finishShort') }),
+    ]
+    // While an end itself is being dragged, its letter would stay behind.
+    const features = ends.filter((_, i) => aroundMoving?.[i].length !== 0)
+    put(map, 'course-ends', { type: 'FeatureCollection', features })
+  }, [mapRef, styleVersion, preview, aroundMoving, t, extension, anchor])
 
   useEffect(() => {
     const map = mapRef.current

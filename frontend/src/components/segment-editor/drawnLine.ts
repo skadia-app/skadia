@@ -99,6 +99,25 @@ export function connectPoints(line: DrawnLine, fixed?: FixedEnds): DrawnPath {
   }
 }
 
+/** What changes while a point is dragged, and what does not. */
+export interface MovingPoint {
+  point: DrawnPoint
+  /** The line up to the point before it and from the point after it on, like `mapCoords`. Empty at an open end. */
+  rest: [before: LngLat[], after: LngLat[]]
+}
+
+export function aroundPoint(
+  { mapPoints, pointIndex, mapCoords }: DrawnPath,
+  id: number,
+  fixed?: FixedEnds,
+): MovingPoint | null {
+  const i = mapPoints.findIndex(p => p.id === id)
+  if (i < 0) return null
+  const before = i > 0 ? pointIndex[i - 1] : fixed ? 0 : -1
+  const after = i < mapPoints.length - 1 ? pointIndex[i + 1] : mapCoords.length - (fixed?.to ? 1 : 0)
+  return { point: mapPoints[i], rest: [mapCoords.slice(0, before + 1), mapCoords.slice(after)] }
+}
+
 function closelySpaced(coordinates: LngLat[], lengthM: number): LngLat[] {
   const step = Math.max(SPACING_M, lengthM / (MAX_COORDS - coordinates.length))
   return densifyLineString({ type: 'LineString', coordinates }, step).coordinates as LngLat[]

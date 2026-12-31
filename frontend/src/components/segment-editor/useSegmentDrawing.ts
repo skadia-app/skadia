@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { useEditHistory } from '@/hooks/useEditHistory'
 import {
   appendPoint,
+  aroundPoint,
   connectPoints,
   insertPoint,
   isFull,
@@ -102,6 +103,8 @@ export function useSegmentDrawing(fixed?: FixedEnds) {
   }
 
   const path = useMemo(() => connectPoints(line, fixed), [line, fixed])
+  const movingId = history.stepOpen ? selectedId : null
+  const moving = useMemo(() => (movingId === null ? null : aroundPoint(path, movingId, fixed)), [movingId, path, fixed])
 
   return {
     line,
@@ -119,6 +122,9 @@ export function useSegmentDrawing(fixed?: FixedEnds) {
     addPoint,
     insertPoint: insertPointAt,
     selectPoint: setSelectedId,
+    /** The point being dragged. It is where it was until the drag ends. */
+    moving,
+    isMoving: history.hasOpenStep,
     startMove,
     moveTo,
     finishMove: history.finish,

@@ -269,6 +269,13 @@ function pointPositions(map: TestMap) {
   )
 }
 
+/** Where the point is that is being dragged. */
+function draggedPosition(map: TestMap) {
+  const data = mapData(map, 'drawn-change')
+  const point = data?.type === 'FeatureCollection' ? data.features.find(f => f.geometry.type === 'Point') : null
+  return point ? (point.geometry as GeoJSON.Point).coordinates.map(value => Number(value.toFixed(6))) : null
+}
+
 function drawPoints(map: TestMap, ...positions: [number, number][]) {
   for (const [lng, lat] of positions) act(() => void map.emit('click', lng, lat))
 }
@@ -919,7 +926,7 @@ describe('Drawing a segment', () => {
     drawPoints(map, [12, 47], [12.01, 47])
 
     startDrag(map, [12.01, 47], [12.02, 46.98])
-    expect(pointPositions(map)[1]).toEqual([12.02, 46.98])
+    expect(draggedPosition(map)).toEqual([12.02, 46.98])
     pressEscape()
     expect(pointPositions(map)[1]).toEqual([12.01, 47])
     expect(isDrawing()).toBe(true)
@@ -1084,12 +1091,47 @@ describe('Drawing a segment', () => {
     drawPoints(map, [12, 47], [12.01, 47])
     startDrag(map, [12.01, 47], [12.02, 46.98])
     fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })
+    expect(draggedPosition(map)).toBeNull()
     fireEvent.mouseMove(window, { clientX: 300, clientY: 300, buttons: 1 })
+    expect(draggedPosition(map)).toBeNull()
     fireEvent.mouseUp(window)
     expect(pointPositions(map)).toEqual([
       [12, 47],
       [12.01, 47],
     ])
+  })
+
+  it('changes only the point and the lines beside it while it is being dragged', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47], [12.02, 47], [12.03, 47], [12.04, 47])
+    startDrag(map, [12.02, 47], [12.02, 46.98])
+    const beside = () => {
+      const data = mapData(map, 'drawn-change')
+      const line = data?.type === 'FeatureCollection' && data.features.find(f => f.geometry.type === 'LineString')
+      return line ? (line.geometry as GeoJSON.LineString).coordinates.map(at => at.map(v => Number(v.toFixed(6)))) : []
+    }
+    expect(beside()).toEqual([
+      [12.01, 47],
+      [12.02, 46.98],
+      [12.03, 47],
+    ])
+    const rest = mapData(map, 'drawn-line')
+    const points = mapData(map, 'drawn-points')
+    expect(rest).toMatchObject({
+      features: [{ geometry: { type: 'LineString' } }, { geometry: { type: 'LineString' } }],
+    })
+    expect(pointPositions(map)).toHaveLength(4)
+
+    const { x, y } = project([12.025, 46.97])
+    fireEvent.mouseMove(window, { clientX: x, clientY: y, buttons: 1 })
+    expect(beside()[1]).toEqual([12.025, 46.97])
+    expect(mapData(map, 'drawn-line')).toBe(rest)
+    expect(mapData(map, 'drawn-points')).toBe(points)
+
+    fireEvent.mouseUp(window)
+    expect(draggedPosition(map)).toBeNull()
+    expect(pointPositions(map)[2]).toEqual([12.025, 46.97])
+    expect(coordinates(mapData(map, 'drawn-line'))).toHaveLength(5)
   })
 
   it('keeps the arrow keys away from a point that is being dragged', () => {
@@ -1098,7 +1140,7 @@ describe('Drawing a segment', () => {
     startDrag(map, [12.01, 47], [12.02, 46.98])
     // The map must not get the key either, or it would move below the point.
     expect(fireEvent.keyDown(document.body, { key: 'ArrowDown' })).toBe(false)
-    expect(pointPositions(map)[1]).toEqual([12.02, 46.98])
+    expect(draggedPosition(map)).toEqual([12.02, 46.98])
     fireEvent.mouseUp(window)
     expect(pointPositions(map)[1]).toEqual([12.02, 46.98])
   })
@@ -1200,7 +1242,7 @@ describe('Drawing a segment', () => {
     const { map, changeStyle, queryClient } = openWithDeferredStyle('draw')
     queryClient.setQueryData(['heatmap-settings'], { teleport_filter_map: false })
     const order = () => map.getStyle().layers.map(layer => layer.id.replace(/-.*/, ''))
-    const heatmapFirst = [...Array(5).fill('heatmap'), ...Array(7).fill('drawn')]
+    const heatmapFirst = [...Array(5).fill('heatmap'), ...Array(12).fill('drawn')]
     fireEvent.click(button('Heatmap'))
     expect(order()).toEqual(heatmapFirst)
     drawPoints(map, [12, 47], [12.01, 47])
@@ -2194,6 +2236,32 @@ describe('Changing an existing course', () => {
     expect(button('Speichern')).toBeDisabled()
     expect(mapData(map, 'course-preview')).toEqual(draft)
   })
+  it('hides the letter of an end while that end is being dragged', () => {
+    const { map } = openCourse()
+    const letters = () => {
+      const data = mapData(map, 'course-ends')
+      return data?.type === 'FeatureCollection' ? data.features.map(f => f.properties?.label) : []
+    }
+    for (const [side, other] of [
+      ['Ziel', 'S'],
+      ['Start', 'Z'],
+    ]) {
+      click('Verlängern')
+      click(side)
+      click('Zeichnen')
+      act(() => void map.emit('click', 12.1, 46.99))
+      act(() => void map.emit('click', 12.11, 46.99))
+      startDrag(map, [12.11, 46.99], [12.11, 46.98])
+      expect(letters()).toEqual([other])
+      fireEvent.mouseUp(window)
+      expect(letters()).toEqual(['S', 'Z'])
+      startDrag(map, [12.1, 46.99], [12.1, 46.98])
+      expect(letters()).toEqual(['S', 'Z'])
+      fireEvent.mouseUp(window)
+      click('Abbrechen')
+    }
+  })
+
   it('supports keyboard drawing, undo and dismissal with an open piece', () => {
     const { onClose } = openCourse()
     click('Verlängern')

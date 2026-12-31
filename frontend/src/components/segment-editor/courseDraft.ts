@@ -1,6 +1,6 @@
 import { locateDistance } from '@/hooks/routePlanner/routeAxis'
 import { validateSegmentCourse } from '@/lib/segmentCourse'
-import type { FixedEnds } from './drawnLine'
+import type { FixedEnds, MovingPoint } from './drawnLine'
 import { courseSlice, pointAtMetres, type CoursePoint, type CourseRange, type MeasuredCourse } from './measuredCourse'
 
 export type PieceKind = 'redraw' | 'start' | 'end'
@@ -31,6 +31,20 @@ export function joinPiece(
   // A straight replacement inside one edge did not actually cut it.
   if (piece.length === 2 && courseSlice(line, [a, b]).length <= 2) return line.coords
   return [...before, ...piece.slice(1, -1), ...after]
+}
+
+/** Like `joinPiece`, in two parts: without the lines beside a point of the piece that is being dragged. */
+export function joinAround(
+  line: MeasuredCourse,
+  { kind, range: [a, b] }: CoursePiece,
+  [before, after]: MovingPoint['rest'],
+): CoursePoint[][] {
+  if (kind === 'start') return [[...after].reverse(), [...before.slice(1).reverse(), ...line.coords]]
+  if (kind === 'end') return [[...line.coords, ...before.slice(1)], after]
+  return [
+    [...courseSlice(line, [0, a]), ...before.slice(1)],
+    [...after.slice(0, -1), ...courseSlice(line, [b, line.lengthM])],
+  ]
 }
 
 /** Read both boundaries from the joined line, avoiding a second sum of rounded distances. */
