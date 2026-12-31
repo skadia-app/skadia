@@ -204,8 +204,9 @@ func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, 
 		documentAmountPtr = &amount
 	}
 	var documentCurrencyPtr *string
-	if currency := strings.ToUpper(strings.TrimSpace(r.FormValue("document_currency"))); currency != "" {
-		if !currencies.Known(currency) {
+	if text := strings.TrimSpace(r.FormValue("document_currency")); text != "" {
+		currency, known := currencies.Parse(text)
+		if !known {
 			err := fmt.Errorf("document_currency must be an ISO 4217 currency code")
 			tracker.Error(r.Context(), err)
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)

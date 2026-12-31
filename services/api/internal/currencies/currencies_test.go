@@ -20,6 +20,14 @@ func TestKnown(t *testing.T) {
 	}
 }
 
+func TestParse(t *testing.T) {
+	for text, want := range map[string]string{"EUR": "EUR", " chf\t": "CHF", "Dem": "DEM", "": "", " ": "", "abc": "", "E UR": "", "xau": ""} {
+		if code, ok := Parse(text); code != want || ok != (want != "") {
+			t.Errorf("%q: %q, %t, want %q", text, code, ok, want)
+		}
+	}
+}
+
 // The selection in the browser offers exactly what the API accepts.
 func TestFrontendOffersTheSameCodes(t *testing.T) {
 	const path = "../../../../frontend/src/lib/currencyCodes.ts"
