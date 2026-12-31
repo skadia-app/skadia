@@ -115,6 +115,8 @@ func TestLoggerLeavesOutThePositionOfTiles(t *testing.T) {
 		"/api/v1/coverage/tiles/hiking/+14/8647/5.png/x":  "/api/v1/coverage/tiles/hiking/{z}/{x}/{y}",
 		"/api/v1/map-layers/7/tiles/14/8647/5761":         "/api/v1/map-layers/7/tiles/{z}/{x}/{y}",
 		"/api/v1/map-layers/user/7/tiles/14/-1/123456789": "/api/v1/map-layers/user/7/tiles/{z}/{x}/{y}",
+		"/api/v1/geo-notices/tiles/14/8647/5761":          "/api/v1/geo-notices/tiles/{z}/{x}/{y}",
+		"/api/v1/geo-notices/7":                           "/api/v1/geo-notices/7",
 		"/api/v1/tiles/heatmap_lines":                     "/api/v1/tiles/heatmap_lines",
 		"/api/v1/map-layers/user/7":                       "/api/v1/map-layers/user/7",
 		"/reports/2026/12/24":                             "/reports/2026/12/24",

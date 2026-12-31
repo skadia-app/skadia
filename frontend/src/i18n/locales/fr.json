@@ -1795,6 +1795,7 @@
       "geodataChangeArea": "Modification de zone planifiée",
       "activityDerivedRefresh": "Mettre à jour les données d'équipement et de remontées",
       "geodataOfflineMap": "Carte hors ligne",
+      "trailClosures": "Fermetures de chemins",
       "valueCheck": "Vérification des valeurs",
       "streamRecompute": "Recalcul des données de parcours",
       "activitySportChanges": "Mettre à jour les valeurs après un changement de sport",
@@ -14886,6 +14887,7 @@
       "panic": "Erreur interne",
       "insufficient_disk": "Espace disque insuffisant",
       "owner_not_permitted": "Désactivée, car le propriétaire n'est plus autorisé à exécuter cette tâche",
+      "geo_notices_left_out": "Non repris : avis dont la licence n'est pas vérifiée ({{unlicensed}}), entrées inutilisables ({{skipped}}).",
       "failedWithoutReason": "L’exécution a échoué. Le message technique figure ci-dessous."
     },
     "catalog": {
@@ -14975,6 +14977,10 @@
       "geodata_offline_map": {
         "label": "Construire la carte hors ligne",
         "description": "Télécharge les tuiles des zones avec carte hors ligne, les passe à un état plus récent si nécessaire et supprime ce qui est obsolète. S’exécute chaque jour et démarre aussitôt quand la carte hors ligne d’une zone est modifiée dans l’onglet Données."
+      },
+      "geo_notices_digitize_the_planet": {
+        "label": "Récupérer les fermetures de chemins",
+        "description": "Charge toutes les heures les chemins et rochers d'escalade fermés depuis Digitize the Planet. Sans changement, quelques requêtes suffisent ; une fois par jour et au lancement manuel, tout est chargé. Si tu désactives la tâche, le dernier état reste visible et est considéré comme obsolète après 26 heures."
       }
     },
     "errors": {

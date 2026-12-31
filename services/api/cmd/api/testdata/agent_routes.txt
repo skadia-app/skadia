@@ -311,6 +311,11 @@ none only the person decides what an agent may do
   PUT /api/v1/chat/sessions/{id}/write-trust
   PUT /api/v1/chat/write-trust
 
+none the texts of notices about closed trails come from strangers
+  GET /api/v1/geo-notices/status
+  GET /api/v1/geo-notices/tiles/{z}/{x}/{y}
+  GET /api/v1/geo-notices/{id}
+
 none the conversation with the built-in assistant, which is an agent itself
   POST /api/v1/chat/sessions
   POST /api/v1/chat/sessions/{id}/confirm

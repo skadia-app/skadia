@@ -519,6 +519,9 @@ func modeKnownKeys(routes modeRoutes) map[string]string {
 	registerMaintenanceTasks(task, fullMaintenanceDeps())
 	registerGeodataTasks(task, new(geodata.Reconciler), new(geodata.Refresher), new(geodata.DerivedRebuilder),
 		new(geodata.SegmentFormatter), new(geodata.AreaChanger), new(geodata.OfflineBuilder), new(geodata.AdoptionGate))
+	for _, def := range geoNoticeTasks(nil) {
+		task(def)
+	}
 	task(tasks.Definition{Key: handler.RecomputeTaskKey})
 	return known
 }

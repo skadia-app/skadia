@@ -332,3 +332,9 @@ background_jobs.last_activity_id any
 background_jobs.last_user_id any
 # This job stores its progress every two seconds only.
 background_jobs:admin_stream_dedup.progress_current number
+
+# When the notices about places were loaded, and the state of their tiles.
+geo_notice_sources.last_success_at time
+answer.last_success time
+/api/v1/geo-notices/status.server_time time
+/api/v1/geo-notices/status.tile_state secret

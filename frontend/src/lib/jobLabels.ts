@@ -68,6 +68,7 @@ export const JOB_TYPE_LABEL_KEYS: Record<string, string> = {
   'geodata.segment_format': 'geodataSegmentFormat',
   'geodata.change_area': 'geodataChangeArea',
   'geodata.offline_map': 'geodataOfflineMap',
+  'geo_notices.digitize_the_planet': 'trailClosures',
   'maintenance.purge_deleted_users': 'maintenancePurgeDeletedUsers',
   value_check: 'valueCheck',
   stream_recompute: 'streamRecompute',

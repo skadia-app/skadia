@@ -307,6 +307,7 @@ func serveWithAccounts(mode dbaccount.Mode, cfg *config.Config) {
 	}
 	registerMaintenanceTasks(tasks.Register, maintenance)
 	registerGeodataTasks(tasks.Register, geo.reconciler, geo.refresher, geo.rebuilder, geo.formatter, geo.changer, geo.offline, geo.gate)
+	registerGeoNotices(tasks.Register, h, db)
 	// The bulk recompute users start, plan or let follow map updates.
 	tasks.Register(h.RecomputeTaskDefinition())
 	startGeodataAdoption(cfg, db, taskCfg, geo)

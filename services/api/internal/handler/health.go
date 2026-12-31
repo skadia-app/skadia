@@ -17,6 +17,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
+	"github.com/skadia-app/skadia/services/api/internal/geonotice"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/mapproxy"
@@ -100,6 +101,9 @@ type Handler struct {
 	// MapProxy loads the tiles of map layers for the browser; nil: no layer
 	// can be loaded through the Skadia server.
 	MapProxy *mapproxy.Proxy
+
+	// GeoNotices reads the notices about places, such as closed trails.
+	GeoNotices geonotice.Reader
 
 	// Geodata serves the geodata areas (admin API and the user list); nil
 	// answers 503 on those routes.

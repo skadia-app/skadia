@@ -406,6 +406,15 @@ describe('getFailure', () => {
     expect(getTaskDescription('geodata.offline_map')).toMatch(/^Lädt die Kartenkacheln/)
   })
 
+  it('labels the fetch of trail closures and what it left out', () => {
+    expect(getTaskLabel('geo_notices.digitize_the_planet')).toBe('Wegsperrungen abrufen')
+    const params = { skipped: 1, unlicensed: 12, detail: 'House rules (Sample valley): 12' }
+    expect(getRunMessage({ message_code: 'geo_notices_left_out', params })).toEqual({
+      text: 'Nicht übernommen: Meldungen mit ungeprüfter Lizenz (12), unbrauchbare Einträge (1).',
+      detail: 'House rules (Sample valley): 12',
+    })
+  })
+
   it('names the area and the reason of a refused planned change', () => {
     const failure = getFailure({
       message_code: 'geodata.errors.planned_change_refused',
