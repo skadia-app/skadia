@@ -11,7 +11,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 )
 
 // insertTransferWorker inserts a task_workers row whose heartbeat is age old.
@@ -193,8 +195,9 @@ func TestLocalTransferFileCleanup_OwnRowsAndTempSweep(t *testing.T) {
 	recentJob := insertTransferJob(t, pool, "gdpr_export", "completed", time.Hour, "", meta(ownRecent, me))
 	foreignJob := insertTransferJob(t, pool, "gdpr_export", "completed", 26*time.Hour, "", meta(foreign, other))
 
-	h := &Handler{DB: &database.DB{Pool: pool}}
-	if err := h.RunLocalTransferFileCleanup(ctx, me); err != nil {
+	checked, _ := strict.Open(t)
+	h := &Handler{DB: &database.DB{Pool: checked}}
+	if err := h.RunLocalTransferFileCleanup(dbaccount.System(ctx, dbaccount.Jobs), me); err != nil {
 		t.Fatalf("RunLocalTransferFileCleanup: %v", err)
 	}
 

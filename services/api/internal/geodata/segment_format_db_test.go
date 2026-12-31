@@ -13,7 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/httpfetch"
+	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/osm/osmtest"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -354,6 +357,31 @@ func TestSegmentFormat_UnassignedFileItCannotReadKeepsItsRow(t *testing.T) {
 	}
 	if err := e.runFormat(); err == nil || fileGone(t, tile) || len(e.segRows()) != 1 {
 		t.Fatalf("err = %v, gone %v, rows %+v", err, fileGone(t, tile), e.segRows())
+	}
+}
+
+// The purpose of the map data may set a segment outside every area aside.
+func TestSegmentFormat_WorksForTheMapPurpose(t *testing.T) {
+	pool, _ := strict.OpenFresh(t, migrate.Run)
+	ctx, dir := dbaccount.System(t.Context(), dbaccount.Maps), t.TempDir()
+	if size, err := DatabaseSizeFunc(pool)(ctx); err != nil || size <= 0 {
+		t.Errorf("size %d: %v", size, err)
+	}
+	tile := filepath.Join(dir, "E10_N45.rd5")
+	if err := os.WriteFile(tile, osmtest.SegmentBody(10, segmentTestBytes, 'o'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO geo_artifacts (kind,cell,state,origin) VALUES ($1,'E10_N45','present','download')`, KindBRouterSegment); err != nil {
+		t.Fatal(err)
+	}
+	f := NewSegmentFormatter(SegmentFormatConfig{DB: pool, VersionChanged: func(context.Context, int64) {},
+		Steps: NewSteps(StepsConfig{DB: pool, Dirs: Dirs{BRouter: dir}, Segments: SegmentStepConfig{ProfilesDir: osmtest.ProfilesDir(t, 11)}})})
+	if err := f.Run(ctx, tasks.RunContext{}); err != nil {
+		t.Fatal(err)
+	}
+	var rows int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM geo_artifacts WHERE kind=$1`, KindBRouterSegment).Scan(&rows); err != nil || rows != 0 || !fileGone(t, tile) {
+		t.Errorf("rows %d, segment gone %v: %v", rows, fileGone(t, tile), err)
 	}
 }
 
