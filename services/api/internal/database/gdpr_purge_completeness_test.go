@@ -34,6 +34,7 @@ var purgeSeedValues = map[string]map[string]string{
 	"activity_fusion_memberships":          {"source_id": "{second activities}"},
 	"activity_value_transitions":           {"metric": "'elevation'", "target_source": "'dem'", "split_at": "now()"},
 	"agent_accesses":                       {"kind": "'assistant'", "read_scopes": "'[]'"},
+	"agent_route_references":               {"expires_at": "timestamptz '2026-05-01 08:30Z'"},
 	"api_idempotency_keys":                 {"request_hash": "repeat('b', 64)"},
 	"best_effort_exclusions":               {"category": "'dist_5km'"}, // The default __all__ moves to the activity on insert.
 	"chat_write_trust":                     {"identity_hash": "repeat('a', 64)"},

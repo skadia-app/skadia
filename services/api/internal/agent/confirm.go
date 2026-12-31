@@ -841,6 +841,7 @@ func (m *ConfirmationManager) gcLoop(ctx context.Context) {
 			return
 		case now := <-gcTicker.C:
 			m.resolveExpired(ctx, now)
+			m.sweepRouteReferences(ctx)
 		case <-pollCh:
 			if m.hasPendingLocal() {
 				m.syncPendingFromDB(ctx)
@@ -1076,6 +1077,18 @@ func (m *ConfirmationManager) resolveExpired(ctx context.Context, now time.Time)
 	pruneCtx, pruneCancel := confirmDBContext(ctx)
 	_, _ = m.pool.Exec(pruneCtx, `DELETE FROM agent_confirmations WHERE expires_at < now() - interval '1 hour'`)
 	pruneCancel()
+}
+
+// sweepRouteReferences removes the expired references to places and previews.
+func (m *ConfirmationManager) sweepRouteReferences(ctx context.Context) {
+	if m.pool == nil {
+		return
+	}
+	ctx, cancel := confirmDBContext(ctx)
+	defer cancel()
+	if err := database.SweepRouteReferences(ctx, m.pool); err != nil && !errors.Is(err, context.Canceled) {
+		slog.Warn("route reference cleanup failed", "error", err)
+	}
 }
 
 func confirmDBContext(ctx context.Context) (context.Context, context.CancelFunc) {

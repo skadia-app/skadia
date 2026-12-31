@@ -54,14 +54,15 @@ var ExportDenyColumns = map[string][]string{
 		"fusion_invalidated_at",
 	},
 	// Only the individual counting areas describe the current settings.
-	"activities":           {"exclude_from_stats", "rule_pending_gear_ids", "rule_unavailable_sources", "rule_gear_handoff_until"},
-	"automation_rules":     {"gear_delivery_digest", "version"},
-	"agent_audit_log":      {"args", "result_detail"},
-	"agent_confirmations":  {"args", "metadata"},
-	"object_access_grants": {"link_token_hash"},
-	"user_api_keys":        {"key_hash"},
-	"tags":                 {"activity_count"}, // not maintained, the number is calculated
-	"user_map_layers":      {"auth_secret_enc"},
+	"activities":             {"exclude_from_stats", "rule_pending_gear_ids", "rule_unavailable_sources", "rule_gear_handoff_until"},
+	"automation_rules":       {"gear_delivery_digest", "version"},
+	"agent_audit_log":        {"args", "result_detail"},
+	"agent_confirmations":    {"args", "metadata"},
+	"agent_route_references": {"id", "payload"},
+	"object_access_grants":   {"link_token_hash"},
+	"user_api_keys":          {"key_hash"},
+	"tags":                   {"activity_count"}, // not maintained, the number is calculated
+	"user_map_layers":        {"auth_secret_enc"},
 	// Terminal embedding markers bind a source server's work attempt and
 	// registry revision; portable photo and embedding data are still exported.
 	"activity_photos": {"clip_embedding_error", "clip_embedding_error_file_id", "clip_embedding_error_file_updated_at"},

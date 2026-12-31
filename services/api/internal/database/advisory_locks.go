@@ -61,6 +61,12 @@ const (
 	// are rebuilt (lockGovernanceDerivationTx).
 	LockGovernanceDerivation int64 = 0x6669747069705f08
 
+	// LockRoutePlaceReferences and LockRoutePreviewReferences make handing out
+	// the references of one kind and removing expired ones take turns
+	// (IssueRouteReferences, SweepRouteReferences).
+	LockRoutePlaceReferences   int64 = 0x6669747069705f09
+	LockRoutePreviewReferences int64 = 0x6669747069705f0a
+
 	// LockSchemaMigrations lets only one process at a time apply migrations
 	// (session-level lock, held by the migrate package; see the constant in
 	// dbutil for why it is defined there).
