@@ -48,6 +48,9 @@ type DB struct {
 	// workers (SetValueCheckExtraWorkers); nil runs every value_check job
 	// sequentially.
 	valueCheckExtra atomic.Pointer[chan struct{}]
+	// previewWait is the time one rule preview may still wait for application
+	// connections (ForRulePreview); nil does not limit it.
+	previewWait *time.Duration
 }
 
 // WorkerID returns the worker identity of the pool, or "" for an unstamped pool.

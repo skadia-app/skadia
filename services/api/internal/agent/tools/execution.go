@@ -78,29 +78,11 @@ func (e *ExecutionEnvelope) PrepareConfirmation(ctx context.Context, req ToolExe
 
 // executePreview runs an authorized call of a preview tool.
 func (e *ExecutionEnvelope) executePreview(ctx context.Context, tool *Tool, req ToolExecutionRequest) (any, error) {
-	auditArgs := req.Args
 	if tool.Name == "dry_run_rule" {
-		auditArgs = agent.PublicRulePreviewArgs(req.Args)
+		return e.previewRule(ctx, tool, req)
 	}
-	detail, executed, err := e.audit().WithAuditSlot(ctx, database.AgentAuditRow{
-		UserID:     req.UserID,
-		SessionID:  req.SessionID,
-		ToolCallID: req.ToolCallID,
-		ToolName:   tool.Name,
-		Args:       auditArgsJSON(auditArgs),
-	}, func(ctx context.Context, tx pgx.Tx) (json.RawMessage, error) {
-		deps := &PreviewExecutionDeps{
-			Readonly:          e.Deps.Readonly,
-			SQLAgent:          e.Deps.SQLAgent,
-			StoredRuleSegment: inSavepoint(ctx, tx, req.UserID, database.StoredRuleSegment),
-			NewRuleSegment:    inSavepoint(ctx, tx, req.UserID, database.NewRuleSegment),
-		}
-		result, err := tool.ExecutePreview(dbaccount.AsReadOnly(ctx), deps, req.UserID, req.Args)
-		if err != nil {
-			detail, _ := json.Marshal(map[string]string{"error": sanitizeAuditError(err.Error())})
-			return detail, err
-		}
-		return json.Marshal(sanitizeAuditValue(result))
+	detail, executed, err := e.audit().WithAuditSlot(ctx, previewAuditRow(tool, req, req.Args), func(ctx context.Context, _ pgx.Tx) (json.RawMessage, error) {
+		return e.preview(ctx, tool, req, &PreviewExecutionDeps{Readonly: e.Deps.Readonly, SQLAgent: e.Deps.SQLAgent})
 	})
 	// A preview must describe this request, even when a provider reuses
 	// an ID belonging to a different tool or a finished operation.
@@ -110,6 +92,46 @@ func (e *ExecutionEnvelope) executePreview(ctx context.Context, tool *Tool, req 
 	if err != nil {
 		return nil, err
 	}
+	return decodePreview(detail)
+}
+
+// previewRule needs both pools for the calculation, so unlike other previews
+// it must not keep the connection of the audit entry until it is done.
+func (e *ExecutionEnvelope) previewRule(ctx context.Context, tool *Tool, req ToolExecutionRequest) (any, error) {
+	return e.runReserved(ctx, previewAuditRow(tool, req, agent.PublicRulePreviewArgs(req.Args)), func() (any, json.RawMessage, error) {
+		detail, err := e.preview(ctx, tool, req, &PreviewExecutionDeps{
+			Readonly: e.Deps.Readonly,
+			rules:    bindRulePreviewReads(e.Deps, req.UserID),
+		})
+		if err != nil {
+			return nil, detail, err
+		}
+		out, err := decodePreview(detail)
+		return out, detail, err
+	})
+}
+
+func previewAuditRow(tool *Tool, req ToolExecutionRequest, args json.RawMessage) database.AgentAuditRow {
+	return database.AgentAuditRow{
+		UserID:     req.UserID,
+		SessionID:  req.SessionID,
+		ToolCallID: req.ToolCallID,
+		ToolName:   tool.Name,
+		Args:       auditArgsJSON(args),
+	}
+}
+
+// preview returns the detail for the audit entry, also for an error.
+func (e *ExecutionEnvelope) preview(ctx context.Context, tool *Tool, req ToolExecutionRequest, deps *PreviewExecutionDeps) (json.RawMessage, error) {
+	result, err := tool.ExecutePreview(dbaccount.AsReadOnly(ctx), deps, req.UserID, req.Args)
+	if err != nil {
+		detail, _ := json.Marshal(map[string]string{"error": sanitizeAuditError(err.Error())})
+		return detail, err
+	}
+	return json.Marshal(sanitizeAuditValue(result))
+}
+
+func decodePreview(detail json.RawMessage) (any, error) {
 	var out any
 	if len(detail) > 0 {
 		if err := json.Unmarshal(detail, &out); err != nil {
@@ -119,19 +141,33 @@ func (e *ExecutionEnvelope) executePreview(ctx context.Context, tool *Tool, req 
 	return out, nil
 }
 
-// inSavepoint runs the check on the connection that already holds the audit
-// entry. If the check fails, the entry can still be written.
-func inSavepoint(ctx context.Context, tx pgx.Tx, owner string, check func(database.Querier) database.SegmentCheck) database.SegmentCheck {
-	return func(_ context.Context, userID, segmentID string) (ok bool, err error) {
-		if userID != owner {
-			return false, dbaccount.ErrCrossed
-		}
-		err = pgx.BeginFunc(ctx, tx, func(savepoint pgx.Tx) error {
-			ok, err = check(savepoint)(ctx, userID, segmentID)
-			return err
-		})
-		return ok, err
+// runReserved commits the audit entry before the call runs and its outcome
+// afterwards. No connection stays checked out in between. The result is only
+// returned once its outcome is recorded.
+func (e *ExecutionEnvelope) runReserved(ctx context.Context, entry database.AgentAuditRow, run func() (any, json.RawMessage, error)) (any, error) {
+	if e.Deps.DB == nil || e.Deps.Audit == nil {
+		return nil, fmt.Errorf("audited read tool requires audit storage")
 	}
+	claimed, row, err := e.Deps.Audit.ClaimPending(ctx, entry)
+	if err != nil {
+		return nil, err
+	}
+	// Reads and previews never reuse an earlier call, even with identical arguments.
+	if !claimed || row == nil || row.ResultStatus != "pending" {
+		return nil, agent.ErrReadAuditConflict
+	}
+	result, detail, execErr := run()
+	status := "executed"
+	if execErr != nil {
+		status = "error"
+	}
+	// The reservation is already committed, even if the read was cancelled.
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := e.Deps.Audit.CompleteRead(auditCtx, entry.UserID, row.ID, status, detail); err != nil {
+		return nil, err
+	}
+	return result, execErr
 }
 
 func (e *ExecutionEnvelope) ExecuteConfirmed(ctx context.Context, req ToolExecutionRequest) (any, error) {
@@ -143,7 +179,7 @@ func (e *ExecutionEnvelope) ExecuteConfirmed(ctx context.Context, req ToolExecut
 		return nil, fmt.Errorf("database is not configured")
 	}
 	row, err := e.readAudit(ctx, req.UserID, func(q database.Querier) (*database.AgentAuditRow, error) {
-		return loadAuditSlot(ctx, q, req.UserID, req.SessionID, req.ToolCallID)
+		return e.loadAuditSlot(ctx, q, req.UserID, req.SessionID, req.ToolCallID)
 	})
 	if err != nil {
 		return nil, err
@@ -219,7 +255,7 @@ func (e *ExecutionEnvelope) beginPendingAuditTx(ctx context.Context, req ToolExe
 	if err != nil {
 		return nil, nil, err
 	}
-	row, err := loadAuditSlot(ctx, tx, req.UserID, req.SessionID, req.ToolCallID)
+	row, err := e.loadAuditSlot(ctx, tx, req.UserID, req.SessionID, req.ToolCallID)
 	if err != nil {
 		_ = tx.Rollback(ctx)
 		return nil, nil, err
@@ -254,8 +290,8 @@ func decodeAuditResult(row *database.AgentAuditRow) (any, error) {
 	return out, nil
 }
 
-func loadAuditSlot(ctx context.Context, q database.Querier, userID, sessionID, toolCallID string) (*database.AgentAuditRow, error) {
-	row, err := scanActionAuditRow(q.QueryRow(ctx, actionAuditSelect+" WHERE user_id=$1 AND session_id=$2 AND tool_call_id=$3", userID, sessionID, toolCallID))
+func (e *ExecutionEnvelope) loadAuditSlot(ctx context.Context, q database.Querier, userID, sessionID, toolCallID string) (*database.AgentAuditRow, error) {
+	row, err := e.scanActionAuditRow(q.QueryRow(ctx, actionAuditSelect+" WHERE user_id=$1 AND session_id=$2 AND tool_call_id=$3", userID, sessionID, toolCallID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("pending audit row not found")
 	}

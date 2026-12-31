@@ -427,7 +427,7 @@ func (e *ExecutionEnvelope) loadActionAuditRow(ctx context.Context, id int64, us
 		return nil, fmt.Errorf("database is not configured")
 	}
 	return e.readAudit(ctx, userID, func(q database.Querier) (*database.AgentAuditRow, error) {
-		return scanActionAuditRow(q.QueryRow(ctx, actionAuditSelect+" WHERE id=$1 AND user_id=$2", id, userID))
+		return e.scanActionAuditRow(q.QueryRow(ctx, actionAuditSelect+" WHERE id=$1 AND user_id=$2", id, userID))
 	})
 }
 
@@ -450,7 +450,10 @@ func (e *ExecutionEnvelope) readAudit(ctx context.Context, userID string, read f
 	return row, err
 }
 
-func scanActionAuditRow(row pgx.Row) (*database.AgentAuditRow, error) {
+// scanActionAuditRow treats the entries of reads and previews as missing. They
+// are not write requests: nobody may confirm, decline or expire them, or learn
+// their content through an action.
+func (e *ExecutionEnvelope) scanActionAuditRow(row pgx.Row) (*database.AgentAuditRow, error) {
 	var r database.AgentAuditRow
 	if err := row.Scan(
 		&r.ID,
@@ -466,7 +469,21 @@ func scanActionAuditRow(row pgx.Row) (*database.AgentAuditRow, error) {
 	); err != nil {
 		return nil, err
 	}
+	if e.readsOnly(r.ToolName) {
+		return nil, pgx.ErrNoRows
+	}
 	return &r, nil
+}
+
+func (e *ExecutionEnvelope) readsOnly(toolName string) bool {
+	if toolName == "dry_run_rule" {
+		return true
+	}
+	if e.Registry == nil {
+		return false
+	}
+	tool, known := e.Registry.Get(toolName)
+	return known && tool.Permission == PermissionRead
 }
 
 const (

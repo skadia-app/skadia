@@ -33,7 +33,7 @@ func TestPreviewRuleOnSegment(t *testing.T) {
 
 	check := func(when string, matched bool) {
 		t.Helper()
-		matches, err := PreviewRuleMatches(ctx, &database.DB{Pool: db.ReadonlyPool}, db.PreviewSegments(), f.rider, *rule, []string{activity})
+		matches, err := PreviewRuleMatches(ctx, &database.DB{Pool: db.ReadonlyPool}, db.PreviewSegments(nil, false), f.rider, *rule, []string{activity})
 		if matched && (err != nil || len(matches) != 1) {
 			t.Errorf("%s: preview %+v, error %v; want one match", when, matches, err)
 		}

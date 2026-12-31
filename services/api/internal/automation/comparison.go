@@ -462,7 +462,7 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 				continue
 			}
 			active = append(active, r)
-			if err := database.ValidatePreviewRuleTargets(ctx, tx, db.PreviewSegments(), userID, r); err != nil {
+			if err := database.ValidatePreviewRuleTargets(ctx, tx, db.PreviewSegments(tx, false), userID, r); err != nil {
 				if errors.Is(err, database.ErrRuleReference) {
 					blocked[r.ID] = "invalid_reference"
 					if e, ok := errors.AsType[*rules.ValidationError](err); ok {

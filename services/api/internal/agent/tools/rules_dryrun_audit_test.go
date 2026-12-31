@@ -1,0 +1,314 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/automation"
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+)
+
+// rulePreviewFixture has a stored rule on a segment and an activity whose tag
+// was removed by hand, so the app and the chat need both pools for it. Each
+// pool has a single connection.
+type rulePreviewFixture struct {
+	t              *testing.T
+	seed           *pgxpool.Pool
+	db             *database.DB
+	gateway        *Gateway
+	owner          string
+	activity, rule string
+}
+
+func newRulePreviewFixture(t *testing.T) rulePreviewFixture {
+	seed := testdb.Open(t)
+	f := rulePreviewFixture{t: t, seed: seed, db: singleToolDB(t), owner: insertActivityToolUser(t, seed)}
+	f.activity = insertActivityToolActivity(t, seed, f.owner, "Test run")
+	tag := insertActivityToolTag(t, seed, f.owner, "Preview")
+	segment := insertRiddenSegment(t, seed, insertActivityToolUser(t, seed), f.owner, f.activity)
+	if _, err := seed.Exec(t.Context(), `INSERT INTO activity_tag_removals(activity_id,tag_id) VALUES($1,$2)`, f.activity, tag); err != nil {
+		t.Fatal(err)
+	}
+	rule, err := f.db.CreateRule(f.account(t.Context()), f.owner, &model.AutomationRuleCreate{
+		Name: "Segment rule", TriggerEvent: "on_enrichment_complete",
+		Conditions: json.RawMessage(`[{"field":"has_segment_effort","op":"eq","value":"` + segment + `"}]`),
+		Actions:    json.RawMessage(`[{"action":"add_tag","params":{"tag_id":"` + tag + `"}}]`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.rule = rule.ID
+	reg := NewRegistry()
+	RegisterRulePreviewTools(reg)
+	deps := actionDeps(t, f.db, f.owner)
+	deps.Readonly = f.db.ReadonlyPool
+	f.gateway = NewGateway(reg, deps)
+	return f
+}
+
+func (f rulePreviewFixture) account(ctx context.Context) context.Context {
+	return dbaccount.As(ctx, f.owner)
+}
+
+func (f rulePreviewFixture) request(session, call string) ToolExecutionRequest {
+	return ToolExecutionRequest{UserID: f.owner, SessionID: session, ToolCallID: call, ToolName: "dry_run_rule", Args: json.RawMessage(`{"rule_id":"` + f.rule + `"}`)}
+}
+
+func (f rulePreviewFixture) entry(req ToolExecutionRequest) (status, row string) {
+	f.t.Helper()
+	_ = f.seed.QueryRow(context.Background(), `SELECT result_status, to_jsonb(a)::text FROM agent_audit_log a
+		WHERE user_id=$1 AND session_id=$2 AND tool_call_id=$3`, req.UserID, req.SessionID, req.ToolCallID).Scan(&status, &row)
+	return status, row
+}
+
+func (f rulePreviewFixture) waitFor(what string, done func() bool) {
+	f.t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !done(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			f.t.Fatal("timed out waiting for " + what)
+		}
+	}
+}
+
+func (f rulePreviewFixture) hold(pool *pgxpool.Pool) *pgxpool.Conn {
+	f.t.Helper()
+	ctx, cancel := context.WithTimeout(f.account(f.t.Context()), 5*time.Second)
+	defer cancel()
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(conn.Release) // before the pool closes, also after a failure
+	return conn
+}
+
+type previewOutcome struct {
+	value any
+	err   error
+}
+
+func (f rulePreviewFixture) start(ctx context.Context, req ToolExecutionRequest) <-chan previewOutcome {
+	done := make(chan previewOutcome, 1)
+	go func() {
+		value, err := readPreview(ctx, f.gateway, req)
+		done <- previewOutcome{value, err}
+	}()
+	return done
+}
+
+func (f rulePreviewFixture) finish(done <-chan previewOutcome) previewOutcome {
+	f.t.Helper()
+	select {
+	case out := <-done:
+		return out
+	case <-time.After(20 * time.Second):
+		f.t.Fatal("the rule preview did not finish")
+		return previewOutcome{}
+	}
+}
+
+// While a rule preview waits for its reader, its audit entry is committed and
+// the application connection is free for whoever holds the reader.
+func TestRulePreviewReleasesAuditConnection(t *testing.T) {
+	f := newRulePreviewFixture(t)
+	reader := f.hold(f.db.ReadonlyPool)
+	req := f.request(uuid.NewString(), "waiting")
+	done := f.start(t.Context(), req)
+	f.waitFor("the committed audit entry", func() bool { status, _ := f.entry(req); return status == "pending" })
+	f.hold(f.db.Pool).Release()
+	reader.Release()
+	out := f.finish(done)
+	if out.err != nil || out.value.(map[string]any)["total_matched"] != float64(1) {
+		t.Fatalf("preview %v, error %v", out.value, out.err)
+	}
+	if status, _ := f.entry(req); status != "executed" {
+		t.Fatalf("audit status %q", status)
+	}
+}
+
+func TestRulePreviewAlongsideApp(t *testing.T) {
+	f := newRulePreviewFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for range 5 {
+				if out, err := readPreview(ctx, f.gateway, f.request(uuid.NewString(), "chat")); err != nil || out.(map[string]any)["total_matched"] != float64(1) {
+					t.Errorf("chat: %v, %v", out, err)
+				}
+			}
+		})
+		wg.Go(func() {
+			for range 5 {
+				if out, err := automation.SimulateSavedRules(f.account(ctx), f.db, f.owner, f.rule, false, 0, 10); err != nil || out["suppressed_tag_removals_total"] != 1 {
+					t.Errorf("app: %v, %v", out, err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// An activity selection preview keeps an application connection and then asks
+// for the reader. The rule preview holds the reader and needs an application
+// connection. It gives up, and both pools work again.
+func TestRulePreviewYieldsToSelectionPreview(t *testing.T) {
+	f := newRulePreviewFixture(t)
+	started, proceed := make(chan struct{}), make(chan struct{})
+	f.gateway.Registry.Register(&Tool{
+		Name: "test_selection", Rights: rightsIn(agent.ScopePublic), Permission: PermissionRead, AuditMode: AuditPreview,
+		InputSchema: json.RawMessage(`{"type":"object"}`),
+		ExecutePreview: func(ctx context.Context, deps *PreviewExecutionDeps, _ string, _ json.RawMessage) (any, error) {
+			close(started)
+			<-proceed
+			conn, err := deps.Readonly.Acquire(ctx)
+			if err != nil {
+				return nil, err
+			}
+			conn.Release()
+			return map[string]any{"ok": true}, nil
+		},
+	})
+	reader := f.hold(f.db.ReadonlyPool)
+	req := f.request(uuid.NewString(), "rule")
+	rule := f.start(t.Context(), req)
+	f.waitFor("the committed audit entry", func() bool { status, _ := f.entry(req); return status == "pending" })
+	selection := f.start(t.Context(), ToolExecutionRequest{UserID: f.owner, SessionID: uuid.NewString(), ToolCallID: "selection", ToolName: "test_selection", Args: json.RawMessage(`{}`)})
+	<-started
+	acquired := f.db.ReadonlyPool.Stat().AcquireCount()
+	reader.Release()
+	f.waitFor("the rule preview to hold the reader", func() bool { return f.db.ReadonlyPool.Stat().AcquireCount() > acquired })
+	begun := time.Now()
+	close(proceed)
+	if out := f.finish(selection); out.err != nil {
+		t.Fatalf("selection preview: %v", out.err)
+	}
+	out := f.finish(rule)
+	if !errors.Is(out.err, database.ErrPreviewBusy) || out.value != nil {
+		t.Fatalf("rule preview %v, error %v; want no result and no free connection", out.value, out.err)
+	}
+	if waited := time.Since(begun); waited > previewConnWait+3*time.Second {
+		t.Errorf("gave up after %v", waited)
+	}
+	if status, _ := f.entry(req); status != "error" {
+		t.Errorf("audit status %q, want an error", status)
+	}
+	if out := f.finish(f.start(t.Context(), f.request(uuid.NewString(), "again"))); out.err != nil {
+		t.Errorf("new preview: %v", out.err)
+	}
+}
+
+func TestRulePreviewCancellationCompletesEntry(t *testing.T) {
+	f := newRulePreviewFixture(t)
+	reader := f.hold(f.db.ReadonlyPool)
+	ctx, cancel := context.WithCancel(t.Context())
+	req := f.request(uuid.NewString(), "cancelled")
+	done := f.start(ctx, req)
+	f.waitFor("the committed audit entry", func() bool { status, _ := f.entry(req); return status == "pending" })
+	cancel()
+	if out := f.finish(done); out.err == nil && out.value.(map[string]any)["status"] != "cancelled" {
+		t.Fatalf("got %v, want the cancellation", out.value)
+	}
+	f.waitFor("the completed audit entry", func() bool { status, _ := f.entry(req); return status == "error" })
+	reader.Release()
+	if out := f.finish(f.start(t.Context(), f.request(uuid.NewString(), "next"))); out.err != nil {
+		t.Fatal(out.err)
+	}
+}
+
+// Nothing runs again and nothing old is returned under a call ID that is in
+// use, no matter how the first call ended.
+func TestRulePreviewNeverRepeats(t *testing.T) {
+	f := newRulePreviewFixture(t)
+	req := f.request(uuid.NewString(), "repeated")
+	if out := f.finish(f.start(t.Context(), req)); out.err != nil {
+		t.Fatal(out.err)
+	}
+	_, before := f.entry(req)
+	if _, err := f.seed.Exec(t.Context(), `UPDATE automation_rules SET name='Changed' WHERE id=$1`, f.rule); err != nil {
+		t.Fatal(err)
+	}
+	out := f.finish(f.start(t.Context(), req))
+	if _, after := f.entry(req); !errors.Is(out.err, agent.ErrReadAuditConflict) || out.value != nil || after != before {
+		t.Fatalf("repeated call: %v, %v", out.value, out.err)
+	}
+}
+
+// A process that ended between the reservation and its completion leaves an
+// open entry. It is not a write request: nothing may answer for it, end it or
+// take it over.
+func TestAbandonedRulePreviewIsNoAction(t *testing.T) {
+	f := newRulePreviewFixture(t)
+	executed := false
+	f.gateway.Registry.Register(testWriteTool("update_activity_title", func(context.Context, *WriteExecutionDeps, string, json.RawMessage) (any, error) {
+		executed = true
+		return nil, nil
+	}))
+	ctx := t.Context()
+	req := f.request(uuid.NewString(), "abandoned")
+	claimed, row, err := f.gateway.Deps.Audit.ClaimPending(f.account(ctx), previewAuditRow(DryRunRuleTool(), req, req.Args))
+	if err != nil || !claimed {
+		t.Fatalf("claimed %v: %v", claimed, err)
+	}
+	// Long enough ago for an open write request to expire.
+	if _, err := f.seed.Exec(ctx, `UPDATE agent_audit_log SET requested_at=now()-interval '1 hour', result_detail='{"caller":{"transport":"mcp"}}' WHERE id=$1`, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, before := f.entry(req)
+	write := req
+	write.ToolName, write.Args = "update_activity_title", json.RawMessage(`{"id":"a"}`)
+	action, g := formatActionID(row.ID), f.gateway
+	for name, call := range map[string]func() (any, error){
+		"preview": func() (any, error) { return readPreview(ctx, g, req) },
+		"status": func() (any, error) {
+			status, err := g.GetActionStatus(ctx, action, f.owner)
+			if status == nil {
+				return nil, err
+			}
+			return status, err
+		},
+		"execute action":  func() (any, error) { return g.ExecuteConfirmedAction(ctx, action, f.owner) },
+		"decline action":  func() (any, error) { return nil, g.RecordDeclinedAction(ctx, action, f.owner, "timeout") },
+		"execute call":    func() (any, error) { return g.ExecuteConfirmed(ctx, req) },
+		"decline call":    func() (any, error) { return nil, g.RecordDeclined(ctx, req, "declined") },
+		"decline write":   func() (any, error) { return nil, g.RecordDeclined(ctx, write, "timeout") },
+		"execute write":   func() (any, error) { return g.ExecuteConfirmed(ctx, write) },
+		"colliding write": func() (any, error) { _, err := g.PrepareConfirmation(ctx, write); return nil, err },
+	} {
+		if value, err := call(); err == nil || value != nil {
+			t.Errorf("%s: %v, error %v; want a refusal", name, value, err)
+		}
+		if _, after := f.entry(req); after != before {
+			t.Fatalf("%s changed the entry: %s", name, after)
+		}
+	}
+	if executed {
+		t.Error("the write ran")
+	}
+	req.ToolCallID = "fresh"
+	if out := f.finish(f.start(ctx, req)); out.err != nil {
+		t.Error(out.err)
+	}
+}
+
+func TestRulePreviewReadsOnlyItsAccount(t *testing.T) {
+	f := newRulePreviewFixture(t)
+	reads := bindRulePreviewReads(f.gateway.Deps, f.owner)
+	for _, draft := range []bool{false, true} {
+		if ok, err := reads.segments(nil, draft)(f.account(t.Context()), uuid.NewString(), uuid.NewString()); ok || !errors.Is(err, dbaccount.ErrCrossed) {
+			t.Errorf("draft=%v: %v, %v", draft, ok, err)
+		}
+	}
+}

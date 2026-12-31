@@ -2,8 +2,10 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -93,13 +95,59 @@ func (db *DB) RulePreviewTx(ctx context.Context, userID string, fn func(pgx.Tx) 
 	return withUserTx(ctx, pool, userID, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead}, fn)
 }
 
-// PreviewSegments answers for the segments of stored rules within RulePreviewTx.
-// It is nil if that transaction already has the rights of the application.
-func (db *DB) PreviewSegments() SegmentCheck {
-	if !db.previewsRestricted() {
-		return nil
+// ErrPreviewBusy reports that no application connection became free in time.
+var ErrPreviewBusy = errors.New("no connection became free for the rule preview")
+
+// ForRulePreview returns a database for a single preview that reads through
+// readonly. While it holds that connection it waits for application connections
+// no longer than wait in total. A caller that takes the pools in the opposite
+// order can therefore delay it, but not block it for good.
+func (db *DB) ForRulePreview(readonly *pgxpool.Pool, wait time.Duration) *DB {
+	return &DB{Pool: db.Pool, ReadonlyPool: readonly, Accounts: db.Accounts, previewWait: &wait}
+}
+
+// withPreviewConn runs fn on an application connection while the caller holds
+// the reader. The time fn takes does not count as waiting.
+func (db *DB) withPreviewConn(ctx context.Context, fn func(*pgxpool.Conn) error) error {
+	acquire := ctx
+	if db.previewWait != nil {
+		var cancel context.CancelFunc
+		acquire, cancel = context.WithTimeout(ctx, *db.previewWait)
+		defer cancel()
 	}
-	return StoredRuleSegment(db.Pool)
+	start := time.Now()
+	conn, err := db.Pool.Acquire(acquire)
+	if db.previewWait != nil {
+		*db.previewWait -= time.Since(start)
+	}
+	if err != nil {
+		if ctx.Err() == nil && acquire.Err() != nil {
+			return ErrPreviewBusy
+		}
+		return err
+	}
+	defer conn.Release()
+	return fn(conn)
+}
+
+// PreviewSegments answers for the segments a stored rule or a draft names
+// within RulePreviewTx. It asks in tx if that has the rights of the
+// application, and otherwise on a connection of its own.
+func (db *DB) PreviewSegments(tx pgx.Tx, draft bool) SegmentCheck {
+	check := StoredRuleSegment
+	if draft {
+		check = NewRuleSegment
+	}
+	if !db.previewsRestricted() {
+		return check(tx)
+	}
+	return func(ctx context.Context, userID, segmentID string) (ok bool, err error) {
+		err = db.withPreviewConn(ctx, func(conn *pgxpool.Conn) error {
+			ok, err = check(conn)(ctx, userID, segmentID)
+			return err
+		})
+		return ok, err
+	}
 }
 
 // previewsRestricted reports whether RulePreviewTx uses a pool of its own, which
@@ -147,33 +195,40 @@ func RuleGearMaps(ctx context.Context, tx pgx.Tx, userID string) ([]map[string]a
 // application pool, without granting new privileges or changing the connection
 // used for rule evaluation.
 func (db *DB) PreviewTagRemovals(ctx context.Context, tx pgx.Tx, userID string, ids []string) (map[string][]string, error) {
-	out := make(map[string][]string)
 	if len(ids) == 0 {
-		return out, nil
+		return map[string][]string{}, nil
 	}
-	q := tx
-	if db.previewsRestricted() {
-		var snapshot string
-		if err := tx.QueryRow(ctx, "SELECT pg_export_snapshot()").Scan(&snapshot); err != nil {
-			return nil, err
-		}
-		// SET TRANSACTION SNAPSHOT requires a literal, never a bind parameter.
-		if !validPreviewSnapshot.MatchString(snapshot) {
-			return nil, fmt.Errorf("unexpected preview snapshot identifier")
-		}
-		aux, err := db.Pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead})
+	if !db.previewsRestricted() {
+		return readTagRemovals(ctx, tx, userID, ids)
+	}
+	var snapshot string
+	if err := tx.QueryRow(ctx, "SELECT pg_export_snapshot()").Scan(&snapshot); err != nil {
+		return nil, err
+	}
+	// SET TRANSACTION SNAPSHOT requires a literal, never a bind parameter.
+	if !validPreviewSnapshot.MatchString(snapshot) {
+		return nil, fmt.Errorf("unexpected preview snapshot identifier")
+	}
+	var removals map[string][]string
+	err := db.withPreviewConn(ctx, func(conn *pgxpool.Conn) error {
+		aux, err := conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead})
 		if err != nil {
-			return nil, err
+			return err
 		}
 		defer aux.Rollback(ctx)
 		if _, err = aux.Exec(ctx, "SET TRANSACTION SNAPSHOT '"+snapshot+"'"); err != nil {
-			return nil, err
+			return err
 		}
 		if err = dbaccount.SetAccount(ctx, aux, userID); err != nil {
-			return nil, err
+			return err
 		}
-		q = aux
-	}
+		removals, err = readTagRemovals(ctx, aux, userID, ids)
+		return err
+	})
+	return removals, err
+}
+
+func readTagRemovals(ctx context.Context, q Querier, userID string, ids []string) (map[string][]string, error) {
 	rows, err := q.Query(ctx, `SELECT r.activity_id::text,r.tag_id::text
  FROM activity_tag_removals r JOIN activities a ON a.id=r.activity_id
  JOIN tags t ON t.id=r.tag_id AND t.user_id=a.user_id
@@ -182,6 +237,7 @@ func (db *DB) PreviewTagRemovals(ctx context.Context, tx pgx.Tx, userID string, 
 		return nil, err
 	}
 	defer rows.Close()
+	out := make(map[string][]string)
 	for rows.Next() {
 		var id, tag string
 		if err := rows.Scan(&id, &tag); err != nil {

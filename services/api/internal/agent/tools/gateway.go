@@ -411,44 +411,24 @@ func contextBlockStatus(parent context.Context, err error) string {
 
 // auditedRead records the call before it runs and its outcome afterwards.
 func (g *Gateway) auditedRead(ctx context.Context, tool *Tool, req ToolExecutionRequest) (any, error) {
-	if g.Deps.DB == nil || g.Deps.Audit == nil {
-		return nil, fmt.Errorf("audited read tool requires audit storage")
-	}
 	args := req.Args
 	var tables []string
 	if tool.Name == "run_sql" {
 		args, tables = runSQLAuditArgs(req.Args)
 	}
-	claimed, row, err := g.Deps.Audit.ClaimPending(ctx, database.AgentAuditRow{
+	return g.runReserved(ctx, database.AgentAuditRow{
 		UserID:     req.UserID,
 		SessionID:  req.SessionID,
 		ToolCallID: req.ToolCallID,
 		ToolName:   tool.Name,
 		Args:       args,
+	}, func() (any, json.RawMessage, error) {
+		result, err := g.executeReadTool(ctx, tool, req)
+		if tool.Name != "run_sql" {
+			return result, nil, err
+		}
+		return result, runSQLAuditDetail(tables, runSQLResultRowCount(result), err), err
 	})
-	if err != nil {
-		return nil, err
-	}
-	// Audited reads never reuse an earlier call, even with identical arguments.
-	if !claimed || row == nil || row.ResultStatus != "pending" {
-		return nil, agent.ErrReadAuditConflict
-	}
-	result, execErr := g.executeReadTool(ctx, tool, req)
-	status := "executed"
-	if execErr != nil {
-		status = "error"
-	}
-	detail := json.RawMessage(nil)
-	if tool.Name == "run_sql" {
-		detail = runSQLAuditDetail(tables, runSQLResultRowCount(result), execErr)
-	}
-	// The reservation is already committed, even if the read was cancelled.
-	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	if err := g.Deps.Audit.CompleteRead(auditCtx, req.UserID, row.ID, status, detail); err != nil {
-		return nil, err
-	}
-	return result, execErr
 }
 
 // namesSavedPlace reports whether call arguments contain a reference to one

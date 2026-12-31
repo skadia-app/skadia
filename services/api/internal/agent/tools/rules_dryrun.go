@@ -10,6 +10,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
@@ -44,6 +45,32 @@ func DryRunRuleTool() *Tool {
 
 func RegisterRulePreviewTools(reg *Registry) { reg.Register(DryRunRuleTool()) }
 
+// previewConnWait limits how long one rule preview waits for application
+// connections while it holds its reader. An activity selection preview takes
+// the two pools in the opposite order.
+const previewConnWait = 5 * time.Second
+
+// rulePreviewReads answers what the restricted role cannot read. Only these
+// answers cross into the tool, never the application pool.
+type rulePreviewReads struct {
+	segments func(tx pgx.Tx, draft bool) database.SegmentCheck
+}
+
+func bindRulePreviewReads(deps *Deps, owner string) *rulePreviewReads {
+	db := deps.DB.ForRulePreview(deps.Readonly, previewConnWait)
+	return &rulePreviewReads{
+		segments: func(tx pgx.Tx, draft bool) database.SegmentCheck {
+			check := db.PreviewSegments(tx, draft)
+			return func(ctx context.Context, userID, segmentID string) (bool, error) {
+				if userID != owner {
+					return false, dbaccount.ErrCrossed
+				}
+				return check(ctx, userID, segmentID)
+			}
+		},
+	}
+}
+
 const invalidDraft = agent.ToolInputError("invalid rule_body or invalid_reference")
 
 func decodeDryRunRuleArgs(args json.RawMessage) (agent.RulePreviewArgs, database.ActivityRuleFilter, error) {
@@ -64,7 +91,7 @@ func decodeDryRunRuleArgs(args json.RawMessage) (agent.RulePreviewArgs, database
 }
 
 func executeDryRunRule(ctx context.Context, deps *PreviewExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	if deps == nil || deps.Readonly == nil {
+	if deps == nil || deps.Readonly == nil || deps.rules == nil {
 		return nil, agent.ReaderUnavailableError{}
 	}
 	in, filter, err := decodeDryRunRuleArgs(args)
@@ -89,11 +116,7 @@ func executeDryRunRule(ctx context.Context, deps *PreviewExecutionDeps, userID s
 			result["reason"] = "not_manual"
 			return nil
 		}
-		segments := deps.StoredRuleSegment
-		if draft {
-			segments = deps.NewRuleSegment
-		}
-		reason, err := checkSampleTargets(ctx, tx, segments, userID, rule, draft)
+		reason, err := checkSampleTargets(ctx, tx, deps.rules.segments(tx, draft), userID, rule, draft)
 		if err != nil {
 			return err
 		}
