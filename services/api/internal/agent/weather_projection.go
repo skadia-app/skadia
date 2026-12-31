@@ -91,12 +91,15 @@ func fitWeather(data map[string]any, try func(any) bool) bool {
 	if try(page(short, withoutWeatherTexts(rows))) {
 		return true
 	}
-	for n := len(weatherMeasurements); n > 0; n-- {
+	for n := len(weatherMeasurements); n > 1; n-- {
 		if try(page(base, compact(n))) {
 			return true
 		}
 	}
 	least := compact(1)
+	if try(page(base, least)) {
+		return true
+	}
 	fitRows := func() bool {
 		return fitPrefix(len(least), 1, func(n int) bool { return try(page(base, least[:n])) })
 	}

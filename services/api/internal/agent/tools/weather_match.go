@@ -237,12 +237,14 @@ func (w *activityWeather) assign(rows []map[string]any, within func(time.Time) b
 	w.Total = len(w.Rows)
 	limit := req.Limit
 	if req.targeted() {
-		slices.SortStableFunc(w.Rows, func(a, b map[string]any) int {
-			return cmp.Or(
-				cmp.Compare(a["seconds_from_target"].(float64), b["seconds_from_target"].(float64)),
-				cmp.Compare(distanceOrLast(a), distanceOrLast(b)),
-			)
-		})
+		if len(w.Rows) > 1 {
+			w.Rows[0] = slices.MinFunc(w.Rows, func(a, b map[string]any) int {
+				return cmp.Or(
+					cmp.Compare(a["seconds_from_target"].(float64), b["seconds_from_target"].(float64)),
+					cmp.Compare(distanceOrLast(a), distanceOrLast(b)),
+				)
+			})
+		}
 		w.Total, limit = min(w.Total, 1), 1
 	}
 	w.Rows = w.Rows[:min(limit, len(w.Rows))]
