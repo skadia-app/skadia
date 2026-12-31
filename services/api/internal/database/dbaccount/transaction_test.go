@@ -315,3 +315,29 @@ func TestSettingErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestOnSystem(t *testing.T) {
+	pool, _ := switchPool(t, Strict, 1, 0)
+	db := pool.Config().ConnConfig.Database
+	own := As(t.Context(), a)
+	purpose := stamp{role: roleSystem + "compare", path: "skadia_task, public, pg_temp"}
+	if err := OnSystem(own, pool, Compare, func(c context.Context) error {
+		return checkSession(c, pool, db, purpose)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	if err := OnSystem(own, tx, Compare, func(c context.Context) error {
+		return checkSession(c, tx, db, purpose)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The rest of the transaction is the work of the account again.
+	if err := checkSession(own, tx, db, accountStamp(a)); err != nil {
+		t.Fatal(err)
+	}
+}

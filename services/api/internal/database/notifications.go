@@ -78,19 +78,14 @@ func NotifyAdminsKeyed(ctx context.Context, q notificationExecer, category, titl
 		return 0, fmt.Errorf("marshal notification data: %w", err)
 	}
 	var tag pgconn.CommandTag
-	insert := func(part context.Context) error {
+	err = dbaccount.OnSystem(ctx, q, dbaccount.Admin, func(part context.Context) error {
 		var execErr error
 		tag, execErr = q.Exec(part, `
 		INSERT INTO notifications (user_id, category, title, body, data)
 		SELECT id, $1, $2, $3, $4 FROM users WHERE is_admin AND deleted_at IS NULL`,
 			category, title, body, payload)
 		return execErr
-	}
-	if tx, ok := q.(pgx.Tx); ok {
-		err = dbaccount.InSystem(ctx, tx, dbaccount.Admin, insert)
-	} else {
-		err = insert(dbaccount.System(ctx, dbaccount.Admin))
-	}
+	})
 	if err != nil {
 		return 0, fmt.Errorf("notify admins: %w", err)
 	}
