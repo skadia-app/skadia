@@ -16,8 +16,8 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 )
 
-// applyDraftScope stands in for the editor's full recompute, whose geo
-// scopes need map data the test database does not have.
+// applyDraftScope limits the editor's full recompute to the parts these tests
+// check.
 var applyDraftScope = map[string]bool{"streams": true, "metrics": true, "details": true}
 
 // putDraft saves an edit draft through the editor endpoint.
@@ -61,7 +61,7 @@ func (f sportFlowFixture) applyDraft(t *testing.T, activityID string) error {
 			t.Fatalf("decode draft: %v", err)
 		}
 	}
-	return f.h.applyEditDraft(ctx, activityID, f.userID, draft, applyDraftScope)
+	return f.h.applyEditDraft(ctx, activityID, f.userID, draft, planForTest(t, f.h, applyDraftScope))
 }
 
 func (f sportFlowFixture) trimRecords(t *testing.T, activityID string) int {

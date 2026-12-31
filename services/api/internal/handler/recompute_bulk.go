@@ -28,12 +28,12 @@ import (
 // more than 10 % of the activities failed, a tasks.PermanentError with the
 // first failures (message …run.tooManyFailures). Without activities nothing
 // is reported but the total 0.
-func (h *Handler) runBulkRecompute(ctx context.Context, userID string, filter database.ReprocessFilter, scope map[string]bool, r tasks.Reporter) (processed, failed int, err error) {
+func (h *Handler) runBulkRecompute(ctx context.Context, userID string, filter database.ReprocessFilter, plan recomputePlan, r tasks.Reporter) (processed, failed int, err error) {
 	ids, err := h.DB.ListActivityIDsFiltered(ctx, userID, &filter)
 	if err != nil {
 		return 0, 0, fmt.Errorf("list activities: %w", err)
 	}
-	if recomputeDevicesOnly(scope) && len(ids) != 0 {
+	if recomputeDevicesOnly(plan.scope) && len(ids) != 0 {
 		ids, err = h.DB.RecorderActivityIDs(ctx, userID, ids)
 		if err != nil {
 			return 0, 0, fmt.Errorf("list recording activities: %w", err)
@@ -53,6 +53,7 @@ func (h *Handler) runBulkRecompute(ctx context.Context, userID string, filter da
 	)
 	var (
 		partial     partialRecomputes
+		leftOut     []string   // the same parts for every activity with GPS
 		mu          sync.Mutex // guards the counts, errTexts and lastMessage
 		reportMu    sync.Mutex // one progress write at a time, outside mu
 		errTexts    []string
@@ -61,6 +62,9 @@ func (h *Handler) runBulkRecompute(ctx context.Context, userID string, filter da
 	counts := func() map[string]any {
 		params := map[string]any{"processed": processed, "failed": failed, "total": total}
 		partial.addTo(params)
+		if len(leftOut) > 0 {
+			params["skipped_scopes"] = leftOut
+		}
 		return params
 	}
 
@@ -80,7 +84,7 @@ dispatch:
 		wg.Go(func() {
 			defer func() { <-sem }()
 			run := activityRecompute{h: h, activityID: id, userID: userID, bulk: true, segments: &segments}
-			rerr := run.execute(ctx, scope, 0)
+			rerr := run.execute(ctx, plan, 0)
 			if rerr != nil {
 				slog.Error("reprocess-all: activity failed", "id", id, "error", rerr)
 			}
@@ -93,6 +97,9 @@ dispatch:
 			} else {
 				processed++
 				partial.add(run.skipped)
+				if len(run.leftOut) > 0 {
+					leftOut = run.leftOut
+				}
 			}
 			mu.Unlock()
 			// The reporter writes to the database: write outside mu, so the

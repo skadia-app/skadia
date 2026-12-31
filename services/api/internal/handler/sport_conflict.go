@@ -45,11 +45,19 @@ func (h *Handler) ResolveSportConflict(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var plan recomputePlan
 	var resolution *database.SportConflictResolution
 	if req.SportType != "" || req.IsElectric != nil || req.IsIndoor != nil || req.IsVirtual != nil {
 		resolution = &database.SportConflictResolution{
 			SportType: req.SportType, SubType: req.SubType,
 			IsElectric: req.IsElectric, IsIndoor: req.IsIndoor, IsVirtual: req.IsVirtual,
+		}
+		// Before the question is answered: another sport needs a recompute.
+		var err error
+		if plan, err = h.planRecompute(r.Context(), nil); err != nil {
+			slog.Error("sport conflict resolve: refused", "id", activityID, "error", err)
+			writeRecomputePlanError(w, r, err)
+			return
 		}
 	}
 	result, err := h.DB.ResolveSportConflictWithResult(r.Context(), activityID, userID, resolution)
@@ -67,8 +75,13 @@ func (h *Handler) ResolveSportConflict(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	response := struct {
+		Status        string   `json:"status"`
+		SkippedScopes []string `json:"skipped_scopes,omitempty"` // of the recompute
+	}{Status: "resolved"}
 	// Reprocess the activity if its sport changed.
 	if result.Changed {
+		response.SkippedScopes = plan.leftOutFor(activity.HasGPS)
 		// Create background_jobs entry so ActiveJobsIndicator shows progress
 		entityID := activityID
 		activityTitle := activityID
@@ -94,12 +107,13 @@ func (h *Handler) ResolveSportConflict(w http.ResponseWriter, r *http.Request) {
 					_ = h.DB.CompleteBackgroundJob(dbaccount.System(ctx, dbaccount.Jobs), jobID, failed, "")
 				}
 			}()
-			if reErr := h.reprocessActivity(ctx, activityID, userID, nil, 0, false, nil); reErr != nil {
+			run := activityRecompute{h: h, activityID: activityID, userID: userID}
+			if reErr := run.execute(ctx, plan, 0); reErr != nil {
 				slog.Warn("sport conflict resolve: recompute failed", "id", activityID, "error", reErr)
 				failed = true
 			}
 		})
 	}
 
-	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "resolved"})
+	httputil.WriteJSON(w, http.StatusOK, response)
 }

@@ -334,44 +334,34 @@ func TestRunRecomputeTask_ScopeUnavailableFailsPermanently(t *testing.T) {
 // Params that name no scope mean every scope the server can serve: scopes
 // whose feature is unavailable are left out instead of failing the run,
 // for a run that follows a map update too. Named scopes stay as named.
-func TestRecomputeRunScope(t *testing.T) {
+func TestRecomputeRunPlan(t *testing.T) {
 	h := &Handler{Config: &HandlerConfig{DeploymentProfile: "core"}}
-	ctx := context.Background()
-	unavailable := []string{"summits", "settlements", "forests", "water", "borders", "surfaces", "stops"}
+	ctx := t.Context()
 
-	// No scope named: the scopes the server can serve.
-	scope, ok, key, _ := h.recomputeRunScope(ctx, nil, false)
-	if !ok || key != "" || len(scope) == 0 {
-		t.Fatalf("all scopes on core = %v %v %q", scope, ok, key)
-	}
-	want := expandRecomputeScopeLeaves(nil)
-	for _, leaf := range unavailable {
-		delete(want, leaf)
-	}
-	if !maps.Equal(scope, want) {
-		t.Fatalf("all scopes on core = %v, want %v", scope, want)
-	}
-	if key, _ := h.recomputeScopeUnavailableReason(ctx, scope); key != "" {
-		t.Fatalf("the kept scopes still need %s", key)
+	// No scope named: the full recompute without what the server cannot serve.
+	plan, ok, err := h.recomputeRunPlan(ctx, nil, false)
+	if !ok || err != nil || !plan.flags.allScope || !slices.Equal(plan.leftOut, mapDataScopes) {
+		t.Fatalf("all scopes on core = %+v %v %v", plan, ok, err)
 	}
 	// A map update: the map-data scopes the server can serve (lifts need
 	// no feature of their own).
-	scope, ok, key, _ = h.recomputeRunScope(ctx, nil, true)
-	if !ok || key != "" || !maps.Equal(scope, map[string]bool{"lifts": true}) {
-		t.Fatalf("event, all scopes on core = %v %v %q", scope, ok, key)
+	plan, ok, err = h.recomputeRunPlan(ctx, nil, true)
+	if !ok || err != nil || !maps.Equal(plan.scope, map[string]bool{"lifts": true}) {
+		t.Fatalf("event, all scopes on core = %+v %v %v", plan, ok, err)
 	}
 
 	// Named scopes: an unavailable one fails, others pass as named.
-	if _, ok, key, reason := h.recomputeRunScope(ctx, map[string]bool{"streams": true, "surfaces": true}, false); ok ||
-		key != capabilities.KeySurfaceEnrichment || reason != capabilities.ReasonCoreProfile {
-		t.Fatalf("named surfaces on core = %v %q %q", ok, key, reason)
+	_, ok, err = h.recomputeRunPlan(ctx, map[string]bool{"streams": true, "surfaces": true}, false)
+	if e, unavailable := errors.AsType[*featureUnavailableError](err); ok || !unavailable ||
+		e.key != capabilities.KeySurfaceEnrichment || e.reason != capabilities.ReasonCoreProfile {
+		t.Fatalf("named surfaces on core = %v %v", ok, err)
 	}
-	if scope, ok, key, _ := h.recomputeRunScope(ctx, map[string]bool{"streams": true, "lifts": true}, true); !ok || key != "" ||
-		!maps.Equal(scope, map[string]bool{"lifts": true}) {
-		t.Fatalf("event, named lifts = %v %v %q", scope, ok, key)
+	if plan, ok, err := h.recomputeRunPlan(ctx, map[string]bool{"streams": true, "lifts": true}, true); !ok || err != nil ||
+		!maps.Equal(plan.scope, map[string]bool{"lifts": true}) {
+		t.Fatalf("event, named lifts = %+v %v %v", plan, ok, err)
 	}
-	if _, ok, key, _ := h.recomputeRunScope(ctx, map[string]bool{"streams": true}, true); ok || key != "" {
-		t.Fatalf("event without a named map-data scope = %v %q, want nothing left", ok, key)
+	if _, ok, err := h.recomputeRunPlan(ctx, map[string]bool{"streams": true}, true); ok || err != nil {
+		t.Fatalf("event without a named map-data scope = %v %v, want nothing left", ok, err)
 	}
 }
 

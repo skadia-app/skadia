@@ -26,42 +26,47 @@ type activityRecompute struct {
 	userID         string
 	scope          recomputeScopeFlags
 	bulk           bool
-	skipped        []string
+	mapData        bool     // recomputePlan.mapData
+	skipped        []string // stages that need the missing original recording
+	leftOut        []string // parts this server cannot serve (recomputePlan.leftOutFor)
 	recordingWrite database.RecordingWrite
 	// segments defers the refresh of segments to the end of a bulk run.
 	segments *database.SegmentCollector
 }
 
 // reprocessActivity refreshes the selected parts of an activity. An empty
-// scope selects all normal stages. Speed smoothing is always opt-in.
+// scope selects all normal stages this server can serve (planRecompute, which
+// callers that report what is left out use themselves). Speed smoothing is
+// always opt-in.
 // Bulk runs suppress per-activity analytics and can defer the
 // refresh of segments by supplying a collector shared by their workers.
 func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID string, scope map[string]bool, smoothWindow int, skipAnalyticsEvent bool, segments *database.SegmentCollector) error {
+	plan, err := h.planRecompute(ctx, scope)
+	if err != nil {
+		return err
+	}
 	run := activityRecompute{h: h, activityID: activityID, userID: userID, bulk: skipAnalyticsEvent, segments: segments}
-	return run.execute(ctx, scope, smoothWindow)
+	return run.execute(ctx, plan, smoothWindow)
 }
 
-func (run *activityRecompute) execute(ctx context.Context, scope map[string]bool, smoothWindow int) error {
+func (run *activityRecompute) execute(ctx context.Context, plan recomputePlan, smoothWindow int) error {
 	h, activityID, userID := run.h, run.activityID, run.userID
-	flags := buildRecomputeScopeFlags(scope)
+	flags := plan.flags
 	if flags.autoTitleOnly() {
 		return h.recomputeTitleOnly(ctx, activityID, userID)
 	}
 
 	original, err := h.loadRecomputeOriginal(ctx, activityID, userID)
 	if flags.doMetrics && (errors.Is(err, errNoOriginalFile) || errors.Is(err, errMultisportParentOriginal)) {
-		return run.replayStored(ctx, scope)
+		return run.replayStored(ctx, plan.scope)
 	}
 	if err != nil {
 		return err
 	}
-	if key, reason := h.recomputeScopeUnavailableReason(ctx, scope); key != "" {
-		return fmt.Errorf("feature %s unavailable: %s", key, reason)
-	}
 	if original.sidecar != nil {
 		flags = flags.forSidecar()
 	}
-	run.scope = flags
+	run.scope, run.mapData = flags, plan.mapData
 
 	// Parsing can overlap an import. Recheck both the child and parent
 	// identities under the writer lock and keep it through reconciliation.
@@ -77,7 +82,7 @@ func (run *activityRecompute) execute(ctx context.Context, scope map[string]bool
 		return err
 	}
 
-	devicesOnly := recomputeDevicesOnly(scope)
+	devicesOnly := recomputeDevicesOnly(plan.scope)
 	if flags.doDevices {
 		if err := run.assignRecorder(ctx, original.data, devicesOnly); err != nil {
 			return err
@@ -91,6 +96,7 @@ func (run *activityRecompute) execute(ctx context.Context, scope map[string]bool
 	if err != nil {
 		return err
 	}
+	run.leftOut = plan.leftOutFor(finalData.HasGPS)
 	if err := run.enrichActivity(ctx, finalData, smoothWindow); err != nil {
 		return err
 	}

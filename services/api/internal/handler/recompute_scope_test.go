@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -170,7 +171,6 @@ func TestRecomputeScopeUnavailableReason_CoreBlocksFullOnlyScopes(t *testing.T) 
 		scope []string
 		want  string
 	}{
-		{name: "all", scope: nil, want: capabilities.KeyGeoPOIEnrichment},
 		{name: "geo", scope: []string{"geo"}, want: capabilities.KeyGeoPOIEnrichment},
 		{name: "summits", scope: []string{"summits"}, want: capabilities.KeyGeoPOIEnrichment},
 		{name: "forests", scope: []string{"forests"}, want: capabilities.KeyGeoPOIEnrichment},
@@ -185,7 +185,7 @@ func TestRecomputeScopeUnavailableReason_CoreBlocksFullOnlyScopes(t *testing.T) 
 			if err != nil {
 				t.Fatalf("parseRecomputeScopeValues: %v", err)
 			}
-			key, reason := h.recomputeScopeUnavailableReason(t.Context(), scope)
+			key, reason := scopeUnavailableReason(h.RuntimeCapabilities(t.Context()), scope)
 			if key != tc.want || reason != capabilities.ReasonCoreProfile {
 				t.Fatalf("unavailable = (%q,%q), want (%q,%q)", key, reason, tc.want, capabilities.ReasonCoreProfile)
 			}
@@ -207,7 +207,7 @@ func TestRecomputeScopeUnavailableReason_CoreAllowsSafeScopes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("parseRecomputeScopeValues(%v): %v", scopeValues, err)
 		}
-		if key, reason := h.recomputeScopeUnavailableReason(t.Context(), scope); key != "" || reason != "" {
+		if key, reason := scopeUnavailableReason(h.RuntimeCapabilities(t.Context()), scope); key != "" || reason != "" {
 			t.Fatalf("scope %v unavailable = (%q,%q), want allowed", scopeValues, key, reason)
 		}
 	}
@@ -221,7 +221,6 @@ func TestRecomputeScopeUnavailableReason_FullBlocksUnavailableGeodataScopes(t *t
 		scope []string
 		want  string
 	}{
-		{name: "all", scope: nil, want: capabilities.KeyGeoPOIEnrichment},
 		{name: "geo", scope: []string{"geo"}, want: capabilities.KeyGeoPOIEnrichment},
 		{name: "stops", scope: []string{"stops"}, want: capabilities.KeyGeoPOIEnrichment},
 		{name: "surfaces", scope: []string{"surfaces"}, want: capabilities.KeySurfaceEnrichment},
@@ -231,12 +230,58 @@ func TestRecomputeScopeUnavailableReason_FullBlocksUnavailableGeodataScopes(t *t
 			if err != nil {
 				t.Fatalf("parseRecomputeScopeValues: %v", err)
 			}
-			key, reason := h.recomputeScopeUnavailableReason(t.Context(), scope)
+			key, reason := scopeUnavailableReason(h.RuntimeCapabilities(t.Context()), scope)
 			if key != tc.want || reason != capabilities.ReasonMissingArtifacts {
 				t.Fatalf("unavailable = (%q,%q), want (%q,%q)", key, reason, tc.want, capabilities.ReasonMissingArtifacts)
 			}
 		})
 	}
+}
+
+// Without a named scope a recompute does everything the server can serve: only
+// the parts without their feature are left out, and what belongs to a full
+// recompute alone (weather, load, place names) still runs. A named scope is
+// refused instead.
+func TestPlanRecompute(t *testing.T) {
+	for _, profile := range []string{"core", "full"} {
+		t.Run(profile, func(t *testing.T) {
+			h := &Handler{Config: &HandlerConfig{DeploymentProfile: profile}}
+			plan := planForTest(t, h, nil)
+			want := buildRecomputeScopeFlags(nil)
+			want.doSummits, want.doSettlements, want.doForests, want.doWater, want.doBorders = false, false, false, false, false
+			want.doSurfaces, want.doStops, want.doGeoData = false, false, false
+			if plan.flags != want || plan.mapData {
+				t.Fatalf("plan = %+v, want the flags %+v without map data", plan, want)
+			}
+			if got := plan.leftOutFor(true); !slices.Equal(got, mapDataScopes) {
+				t.Fatalf("left out = %v, want %v", got, mapDataScopes)
+			}
+			if got := plan.leftOutFor(false); got != nil {
+				t.Fatalf("left out without GPS = %v, want nothing", got)
+			}
+			if pending := plan.flags.pendingRuleSources(); !slices.Contains(pending, "geo") || !slices.Contains(pending, "weather") ||
+				slices.Contains(pending, "summits") || slices.Contains(pending, "stops") {
+				t.Fatalf("pending rule sources = %v", pending)
+			}
+
+			if _, err := h.planRecompute(t.Context(), map[string]bool{"streams": true, "surfaces": true}); err == nil {
+				t.Fatal("a named scope without its feature is accepted")
+			}
+			if got := planForTest(t, h, map[string]bool{"streams": true}).leftOutFor(true); got != nil {
+				t.Fatalf("a named scope leaves out %v", got)
+			}
+		})
+	}
+}
+
+// planForTest plans a recompute with the given scope on the server of h.
+func planForTest(t *testing.T, h *Handler, scope map[string]bool) recomputePlan {
+	t.Helper()
+	plan, err := h.planRecompute(t.Context(), scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plan
 }
 
 func TestGoNativeModulesAreCoveredByRecomputeScopes(t *testing.T) {
