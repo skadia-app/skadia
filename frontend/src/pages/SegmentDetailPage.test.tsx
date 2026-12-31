@@ -644,15 +644,12 @@ describe('SegmentDetailPage publish privacy gate', () => {
       mocks.getMe.mockResolvedValue({ user_id: 'user-1', is_admin: true })
       renderPage()
       await screen.findByRole('button', { name: 'Bearbeiten' })
-      expect(screen.queryByText('Zeiten werden gerade neu ausgewertet')).toBeNull()
+      expect(screen.queryByText('Wird neu berechnet')).toBeNull()
       cleanup()
       mocks.jobs.mockReturnValue([own])
       renderPage()
-      await waitFor(() => {
-        const notices = screen.getAllByText('Zeiten werden gerade neu ausgewertet')
-        expect(notices.length).toBeGreaterThanOrEqual(1)
-        for (const notice of notices) expect(notice).toHaveAttribute('role', 'status')
-      })
+      expect(await screen.findByText('Wird neu berechnet')).toHaveAttribute('role', 'status')
+      expect(await screen.findByText('Zeiten werden gerade neu ausgewertet')).toHaveAttribute('role', 'status')
     },
   )
 

@@ -63,7 +63,8 @@ export function SegmentActionMenus(props: SegmentActionMenusProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const roomy = useMediaQuery('(min-width: 40rem)', true)
-  const edit = useEditEntries(props)
+  const recalculation = useSegmentRecalculation(props.viewer?.user_id)
+  const edit = useEditEntries(props, recalculation)
   const exports = useExportEntries(segment)
   const openMap: Entry = {
     key: 'map',
@@ -72,10 +73,14 @@ export function SegmentActionMenus(props: SegmentActionMenusProps) {
     run: () => navigate('/map', { state: { activateSegmentsOverlay: true } }),
   }
 
+  // A single entry is a button that shows the running calculation itself.
+  const showsRun = (entries: Entry[]) =>
+    recalculation.isRecomputing(segment.id) && !(entries.length === 1 && entries[0].busy)
+
   if (!roomy) {
     const all = [openMap, ...edit, ...exports]
     return (
-      <Row hidden={all}>
+      <Row isRecalculating={showsRun(all)}>
         <FavoriteButton segmentId={segment.id} iconOnly />
         <ActionMenu
           label={t('segmentDetail.header.more')}
@@ -87,7 +92,7 @@ export function SegmentActionMenus(props: SegmentActionMenusProps) {
     )
   }
   return (
-    <Row hidden={edit}>
+    <Row isRecalculating={showsRun(edit)}>
       <FavoriteButton segmentId={segment.id} />
       <ActionButton entry={openMap} />
       <ActionMenu label={t('segmentDetail.actions.edit')} icon={Pencil} entries={edit} />
@@ -96,12 +101,12 @@ export function SegmentActionMenus(props: SegmentActionMenusProps) {
   )
 }
 
-/** Shows a running recalculation in front of the buttons when its own entry is inside a menu. */
-function Row({ hidden, children }: { hidden: Entry[]; children: React.ReactNode }) {
+/** Says in front of the buttons that the times are being recalculated. */
+function Row({ isRecalculating, children }: { isRecalculating: boolean; children: React.ReactNode }) {
   const { t } = useTranslation()
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
-      {hidden.length > 1 && hidden.some(entry => entry.busy) && (
+      {isRecalculating && (
         <span role="status" className="flex items-center gap-1.5 text-xs text-accent-DEFAULT">
           <Spinner className="h-3.5 w-3.5" />
           {t('segmentDetail.header.recalculating')}
@@ -198,10 +203,12 @@ function MenuEntry({ entry, onChoose }: { entry: Entry; onChoose: () => void }) 
   )
 }
 
-function useEditEntries({ segment, viewer, onEditDetails, onEditCourse }: SegmentActionMenusProps): Entry[] {
+function useEditEntries(
+  { segment, viewer, onEditDetails, onEditCourse }: SegmentActionMenusProps,
+  recalculation: ReturnType<typeof useSegmentRecalculation>,
+): Entry[] {
   const { t } = useTranslation()
   const { data: capabilities } = useCapabilities()
-  const recalculation = useSegmentRecalculation(viewer?.user_id)
   const { askToPublish, canPublish, isPublishing } = usePublishSegment()
   const askToDelete = useDeleteSegment(segment.id)
   const imported = isImportedLift(segment)

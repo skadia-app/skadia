@@ -68,7 +68,7 @@ export default function SegmentDetailPage() {
         ownRun={ownRun}
       />
 
-      <SegmentVersionsSection segment={segment} history={history} ownRun={ownRun} />
+      <SegmentVersionsSection segment={segment} history={history} />
 
       <TargetOverlayTabs
         subjectKind="course"

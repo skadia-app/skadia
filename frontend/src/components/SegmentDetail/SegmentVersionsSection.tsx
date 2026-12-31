@@ -395,10 +395,9 @@ function VersionListContent({
 interface SegmentVersionsSectionProps {
   segment: Segment
   history: SegmentVersionHistory
-  ownRun: boolean
 }
 
-export function SegmentVersionsSection({ segment, history, ownRun }: SegmentVersionsSectionProps) {
+export function SegmentVersionsSection({ segment, history }: SegmentVersionsSectionProps) {
   const { t } = useTranslation()
   const { unsupported, isOwner, versionsQuery, versions, periodOpts, allStarts, controls } = history
   const [editingVersionId, setEditingVersionId] = useState<string | null>(null)
@@ -459,12 +458,6 @@ export function SegmentVersionsSection({ segment, history, ownRun }: SegmentVers
       </div>
 
       <div className="p-4 space-y-3">
-        {ownRun && (
-          <p role="status" className="text-sm text-neutral-600 dark:text-neutral-300">
-            {t('segmentDetail.comparison.recalculating')}
-          </p>
-        )}
-
         <VersionListContent
           isLoading={versionsQuery.isLoading}
           isError={versionsQuery.isError || history.geometryError}
