@@ -1,5 +1,7 @@
 -- Both map readers supply a candidates(activity_id) CTE, $1 owner and
 -- $2 tile parameters. Details restrict the resulting outing before clipping.
+-- Only the owner searches here, so neither privacy zones nor a hidden map
+-- limit the result.
 legs AS MATERIALIZED (
     SELECT a.parent_id, a.id, a.sport_type <> {{transition}} AS has_sport, a.started_at
     FROM candidates c JOIN activities a ON a.parent_id = c.activity_id AND a.user_id IS NOT DISTINCT FROM $1
@@ -12,7 +14,7 @@ legs AS MATERIALIZED (
     SELECT a.id, a.parent_id, c.outing_id, a.is_electric, a.num_sessions
     FROM needed n
     CROSS JOIN LATERAL (
-        SELECT id, parent_id, is_electric, num_sessions, has_gps, is_virtual, hide_map, import_pending_hash
+        SELECT id, parent_id, is_electric, num_sessions, has_gps, is_virtual, import_pending_hash
         FROM activities WHERE id = n.activity_id AND user_id IS NOT DISTINCT FROM $1
           {{currentSport}}
         OFFSET 0
@@ -26,7 +28,7 @@ legs AS MATERIALIZED (
         WHERE activity_id = a.id AND user_id IS NOT DISTINCT FROM $1 OFFSET 0
     ) c
     CROSS JOIN LATERAL (
-        SELECT id, has_gps, is_virtual, hide_map
+        SELECT id, has_gps, is_virtual
         FROM activities WHERE id = c.outing_id AND user_id IS NOT DISTINCT FROM $1 OFFSET 0
     ) main
     LEFT JOIN LATERAL (
@@ -34,9 +36,8 @@ legs AS MATERIALIZED (
         WHERE r.is_secondary AND activity_id = main.id AND user_id IS NOT DISTINCT FROM $1 OFFSET 0
     ) m ON true
     WHERE ({{outing}}::uuid IS NULL OR c.outing_id = {{outing}})
-      AND a.has_gps AND NOT a.is_virtual AND NOT r.excluded_heatmap AND a.hide_map IS NOT TRUE
+      AND a.has_gps AND NOT a.is_virtual AND NOT r.excluded_heatmap
       AND a.import_pending_hash IS NULL AND (a.parent_id IS NULL OR a.parent_id = r.top_id)
-      AND main.hide_map IS NOT TRUE
       AND ((NOT r.is_secondary AND c.outing_id = c.top_id) OR (r.is_secondary AND main.has_gps AND NOT main.is_virtual AND NOT m.excluded_heatmap
           AND NOT m.is_secondary AND c.outing_id <> c.top_id))
       AND NOT EXISTS (
@@ -50,11 +51,11 @@ legs AS MATERIALIZED (
           WHERE q.activity_id = a.id AND q.user_id IS NOT DISTINCT FROM $1 AND q.rebuild_track_at IS NOT NULL
       )
 ), settings AS MATERIALIZED (
-    SELECT skadia_privacy_zones_geom($1) AS zones, skadia_map_jump_limit($2) AS gap
+    SELECT skadia_map_jump_limit($2) AS gap
 ), recordings AS MATERIALIZED (
     -- Clip all stored lines of a recording against its current track once.
     -- The ordinal returned by the function refers to the same saved row in
-    -- both arrays, even when a jump or a zone splits it into several lines.
+    -- both arrays, even when a jump splits it into several lines.
     SELECT a.*, visible.geom, visible.sports
     FROM permitted a CROSS JOIN settings f
     JOIN activity_tracks t ON t.activity_id = a.id AND t.track_full IS NOT NULL
@@ -67,13 +68,13 @@ legs AS MATERIALIZED (
     CROSS JOIN LATERAL (
         SELECT ST_Collect(v.geom ORDER BY v.ord) AS geom,
                jsonb_agg(DISTINCT saved.sports[v.line_no] ORDER BY saved.sports[v.line_no]) AS sports
-        FROM skadia_visible_map_lines(saved.lines, COALESCE(t.track_public, t.track_full), f.zones, f.gap)
+        FROM skadia_visible_map_lines(saved.lines, t.track_full, NULL, f.gap)
              WITH ORDINALITY v(line_no, geom, ord)
     ) visible
     WHERE visible.geom IS NOT NULL
 ), boundaries AS (
     -- Only visible endpoints can witness a connection. Clipped
-    -- endpoints at a privacy boundary or gap cannot stand in for them.
+    -- endpoints at a gap cannot stand in for them.
     SELECT l.parent_id, l.started_at, v.outing_id, v.geom,
            CASE WHEN ST_StartPoint(t.track_full) = ST_StartPoint(ST_GeometryN(v.geom, 1))
                 THEN ST_StartPoint(t.track_full) END AS first_pt,

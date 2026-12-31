@@ -110,7 +110,7 @@ func visitMapPassageSources(ctx context.Context, tx pgx.Tx, userID string, filte
 		var batch pgx.Batch
 		for _, in := range inputs {
 			w := in.window
-			batch.Queue(mapPassageEdgesSQL, w.ActivityID, w.StartedAt, w.EndedAt, userID, in.zoned, in.gap).Query(func(rows pgx.Rows) error {
+			batch.Queue(mapPassageEdgesSQL, w.ActivityID, w.StartedAt, w.EndedAt, in.gap).Query(func(rows pgx.Rows) error {
 				return in.read(ctx, rows, available, visit)
 			})
 		}
@@ -126,7 +126,6 @@ type mapPassageInput struct {
 	reader         checkpointReader
 	track, visible []byte
 	gap            float64
-	zoned          bool
 }
 
 func scanMapPassageInput(row pgx.CollectableRow, available *int) (mapPassageInput, error) {
@@ -149,7 +148,7 @@ func scanMapPassageInput(row pgx.CollectableRow, available *int) (mapPassageInpu
 	var events []model.EventRecord
 	if err := row.Scan(&s.OutingID, &s.DeviceID, &s.ActivityID, &s.DeviceStart,
 		&s.Title, &s.DisplayTitle, &s.Timezone, &s.SubType, &s.SportType, &s.IsElectric,
-		&start, &end, &elapsed, &timer, &edits, &events, &in.track, &in.visible, &in.gap, &in.zoned); err != nil {
+		&start, &end, &elapsed, &timer, &edits, &events, &in.track, &in.visible, &in.gap); err != nil {
 		return in, err
 	}
 	cut, _, err := editor.ResolveWindow(edits)
