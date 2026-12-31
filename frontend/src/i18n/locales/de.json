@@ -6891,7 +6891,7 @@
       "otherVersion": "Andere Version",
       "change": "Neue Version ab {{date}}",
       "empty": "Noch keine vergleichbaren Zeiten",
-      "emptyInRange": "Keine vergleichbaren Zeiten im gewählten Zeitraum",
+      "emptySelection": "Keine vergleichbaren Zeiten in dieser Auswahl",
       "recalculating": "Zeiten werden gerade neu ausgewertet",
       "notCounted": "Nicht gewertet"
     },
@@ -6914,7 +6914,8 @@
       "gear": "Ausrüstung",
       "noGear": "Ohne Ausrüstung",
       "sportAndDirection": "{{sport}}, {{direction}}",
-      "done": "Fertig"
+      "done": "Fertig",
+      "noMatch": "Keine Zeit passt zu Zeitraum und Filtern."
     },
     "versions": {
       "title": "Versionen",
@@ -6980,9 +6981,11 @@
     "ownTimes": {
       "loading": "Eigene Zeiten werden geladen…",
       "none": "Noch keine eigenen Fahrten",
-      "emptyInRange": "Keine Fahrten im gewählten Zeitraum",
+      "noneInDirection": "In dieser Richtung hast du keine eigenen Zeiten.",
+      "noneInSport": "In dieser Sportart hast du hier keine eigenen Zeiten.",
+      "showLeaderboard": "Bestenliste öffnen",
       "failed": "Deine Zeiten konnten nicht geladen werden.",
-      "outdated": "Zeiten für den gewählten Zeitraum werden geladen…",
+      "outdated": "Zeiten für diese Auswahl werden geladen…",
       "count_one": "{{count}} Zeit",
       "count_other": "{{count}} Zeiten",
       "countWithRank": "{{times}}, {{ranked}} mit Rang",
@@ -12019,7 +12022,6 @@
       "loading": "Lade Bestenliste...",
       "empty": "Noch keine Einträge",
       "period": "Strecke",
-      "dateRange": "Zeitraum",
       "subType": "Unterart",
       "noSubType": "Ohne Angabe",
       "electric": "E-Bike",
@@ -12029,7 +12031,6 @@
       "people_other": "{{count}} Personen",
       "placeOfPeople_one": "Platz {{place}} von {{count}} Person",
       "placeOfPeople_other": "Platz {{place}} von {{count}} Personen",
-      "noMatch": "Keine Zeit passt zu diesen Filtern.",
       "current": "Aktuell",
       "overall": "Alle Versionen",
       "earlierCourse": "Frühere Strecke",
@@ -12038,6 +12039,8 @@
       "range": "{{start}} – {{end}}",
       "caution": "Zeiten auf verschiedenen Versionen der Strecke sind nur bedingt vergleichbar.",
       "emptyPeriod": "Auf dieser Strecke noch keine Zeiten",
+      "emptyDirection": "In dieser Richtung noch keine Zeiten",
+      "emptySport": "In dieser Sportart noch keine Zeiten",
       "privateOnly": "Deine Zeiten zählen hier nicht öffentlich. Du findest sie unter „Meine Zeiten“.",
       "showMine": "Meine Zeiten öffnen",
       "failed": "Die Bestenliste konnte nicht geladen werden.",

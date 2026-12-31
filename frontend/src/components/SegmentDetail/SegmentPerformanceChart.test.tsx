@@ -75,7 +75,7 @@ describe('SegmentPerformanceChart formatting', () => {
   it('formats tooltip and axis dates with the active i18n locale', async () => {
     await i18n.changeLanguage('en')
 
-    render(<SegmentPerformanceChart dateFiltered={false} versionChanges={[]} performances={basePerformances} />)
+    render(<SegmentPerformanceChart isFiltered={false} versionChanges={[]} performances={basePerformances} />)
 
     const timestamp = new Date('2026-05-31T12:00:00Z').getTime()
     const tooltip = state.option.tooltip.formatter({
@@ -94,7 +94,7 @@ describe('SegmentPerformanceChart formatting', () => {
 
     render(
       <SegmentPerformanceChart
-        dateFiltered={false}
+        isFiltered={false}
         versionChanges={[]}
         performances={[{ ...basePerformances[0], started_at: '2025-05-31T12:00:00Z' }, basePerformances[1]]}
       />,
@@ -104,7 +104,7 @@ describe('SegmentPerformanceChart formatting', () => {
   })
 
   it('draws the grid in the color of the theme', () => {
-    render(<SegmentPerformanceChart dateFiltered={false} versionChanges={[]} performances={basePerformances} />)
+    render(<SegmentPerformanceChart isFiltered={false} versionChanges={[]} performances={basePerformances} />)
     expect(state.option.yAxis.splitLine.lineStyle.color).toBe('#333')
   })
 
@@ -113,7 +113,7 @@ describe('SegmentPerformanceChart formatting', () => {
 
     render(
       <SegmentPerformanceChart
-        dateFiltered={false}
+        isFiltered={false}
         versionChanges={[]}
         performances={[{ ...basePerformances[0], started_at: '2026-05-31T22:30:00Z', timezone: 'Asia/Tokyo' }]}
       />,
@@ -137,7 +137,7 @@ describe('SegmentPerformanceChart formatting', () => {
     const change = Date.parse(basePerformances[1].started_at)
     render(
       <SegmentPerformanceChart
-        dateFiltered={false}
+        isFiltered={false}
         versionChanges={[0, change, change + 10 * 86400000]}
         performances={[old, ...basePerformances]}
       />,
@@ -165,7 +165,7 @@ describe('SegmentPerformanceChart formatting', () => {
     const [first, second, third] = basePerformances
     render(
       <SegmentPerformanceChart
-        dateFiltered={false}
+        isFiltered={false}
         versionChanges={[]}
         performances={[
           { ...first, elapsed_time_s: 100, counts: false, unranked: 'notCounted' },
@@ -185,12 +185,12 @@ describe('SegmentPerformanceChart formatting', () => {
 
   it.each([
     [false, 'Noch keine vergleichbaren Zeiten'],
-    [true, 'Keine vergleichbaren Zeiten im gewählten Zeitraum'],
-  ])('says why there are no statistics without comparable times (date filter: %s)', async (dateFiltered, text) => {
+    [true, 'Keine vergleichbaren Zeiten in dieser Auswahl'],
+  ])('says why there are no statistics without comparable times (filtered: %s)', async (isFiltered, text) => {
     await i18n.changeLanguage('de')
     render(
       <SegmentPerformanceChart
-        dateFiltered={dateFiltered}
+        isFiltered={isFiltered}
         versionChanges={[]}
         performances={basePerformances.map(p => ({ ...p, counts: false, unranked: 'otherVersion' as const }))}
       />,
@@ -205,22 +205,22 @@ describe('SegmentPerformanceChart formatting', () => {
 
   it('explains nothing below the chart while all times compare', async () => {
     await i18n.changeLanguage('en')
-    render(<SegmentPerformanceChart dateFiltered={false} versionChanges={[]} performances={basePerformances} />)
+    render(<SegmentPerformanceChart isFiltered={false} versionChanges={[]} performances={basePerformances} />)
     expect(screen.queryByText(/Different version|New version/)).toBeNull()
   })
 
   it('names no trend for equal times', async () => {
     await i18n.changeLanguage('de')
     const same = basePerformances.map(p => ({ ...p, elapsed_time_s: 180 }))
-    render(<SegmentPerformanceChart dateFiltered={false} versionChanges={[]} performances={same} />)
+    render(<SegmentPerformanceChart isFiltered={false} versionChanges={[]} performances={same} />)
     expect(screen.queryByText(/Verbesserung|Verschlechterung/)).toBeNull()
   })
 
   it('keeps the heading and says why when the date range has no rides', async () => {
     await i18n.changeLanguage('de')
-    render(<SegmentPerformanceChart dateFiltered versionChanges={[0]} performances={[]} />)
+    render(<SegmentPerformanceChart isFiltered versionChanges={[0]} performances={[]} />)
     expect(screen.getByText('Leistungsverlauf')).toBeInTheDocument()
-    expect(screen.getByText('Keine vergleichbaren Zeiten im gewählten Zeitraum')).toBeInTheDocument()
+    expect(screen.getByText('Keine vergleichbaren Zeiten in dieser Auswahl')).toBeInTheDocument()
   })
 
   it('shows date only for a unique local midnight change and adds time when another version starts the same day', async () => {
@@ -230,7 +230,7 @@ describe('SegmentPerformanceChart formatting', () => {
 
     const { rerender } = render(
       <SegmentPerformanceChart
-        dateFiltered={false}
+        isFiltered={false}
         versionChanges={[localMidnight]}
         versionStarts={[localMidnight]}
         performances={basePerformances}
@@ -240,7 +240,7 @@ describe('SegmentPerformanceChart formatting', () => {
 
     rerender(
       <SegmentPerformanceChart
-        dateFiltered={false}
+        isFiltered={false}
         versionChanges={[localMidnight]}
         versionStarts={[localMidnight, sameDayLater]}
         performances={basePerformances}
@@ -256,7 +256,7 @@ describe('SegmentPerformanceChart tooltip text', () => {
 
     render(
       <SegmentPerformanceChart
-        dateFiltered={false}
+        isFiltered={false}
         versionChanges={[]}
         performances={[{ ...basePerformances[0], title: MARKUP_NAME }]}
       />,

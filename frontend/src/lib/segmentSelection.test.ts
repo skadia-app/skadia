@@ -119,6 +119,22 @@ describe('preselection', () => {
     expect(resolve(sources([], offer), { sport: 'cycling' }).selection.direction).toBe('forward')
   })
 
+  it('takes the sport ridden last if two were ridden equally often, and the course direction', () => {
+    const own = [
+      time({ started_at: '2026-01-10T10:00:00Z' }),
+      time({ leaderboard_sport_type: 'running', is_reverse: true }),
+      time({ started_at: '2026-01-11T10:00:00Z' }),
+      time({ leaderboard_sport_type: 'running' }),
+    ]
+    expect(resolve(sources(own, versions())).selection).toMatchObject({ sport: 'running', direction: 'forward' })
+  })
+
+  it('reaches times without a listed course through all versions', () => {
+    const offer = versions(sport('cycling', choices(), undefined, 'lost'))
+    offer.versions = [{ ...offer.versions[1], leaderboard_group_id: '' }]
+    expect(leaderboardQuery(resolve(sources([], offer)))?.scope).toBe('sport_overall')
+  })
+
   it('keeps the last valid course when none is valid today', () => {
     const offer = versions(sport('cycling', choices(), undefined, 'before'))
     offer.versions[1] = { ...offer.versions[1], is_current: false, valid_until_at: '2026-06-01T00:00:00Z' }

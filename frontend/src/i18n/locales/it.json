@@ -6891,7 +6891,7 @@
       "otherVersion": "Altra versione",
       "change": "Nuova versione dal {{date}}",
       "empty": "Ancora nessun tempo confrontabile",
-      "emptyInRange": "Nessun tempo confrontabile nel periodo selezionato",
+      "emptySelection": "Nessun tempo confrontabile in questa selezione",
       "recalculating": "Ricalcolo dei tempi in corso",
       "notCounted": "Non in classifica"
     },
@@ -6914,7 +6914,8 @@
       "gear": "Attrezzatura",
       "noGear": "Senza attrezzatura",
       "sportAndDirection": "{{sport}}, {{direction}}",
-      "done": "Fine"
+      "done": "Fine",
+      "noMatch": "Nessun tempo corrisponde al periodo e ai filtri."
     },
     "versions": {
       "title": "Versioni",
@@ -6980,9 +6981,11 @@
     "ownTimes": {
       "loading": "Caricamento dei tuoi tempi…",
       "none": "Ancora nessuna tua uscita",
-      "emptyInRange": "Nessuna uscita nel periodo selezionato",
+      "noneInDirection": "Non hai tempi tuoi in questa direzione.",
+      "noneInSport": "Non hai tempi tuoi qui in questo sport.",
+      "showLeaderboard": "Apri la classifica",
       "failed": "Impossibile caricare i tuoi tempi.",
-      "outdated": "Caricamento dei tempi del periodo selezionato…",
+      "outdated": "Caricamento dei tempi di questa selezione…",
       "count_one": "{{count}} tempo",
       "count_other": "{{count}} tempi",
       "countWithRank": "{{times}}, {{ranked}} con posizione",
@@ -12019,7 +12022,6 @@
       "loading": "Caricamento classifica...",
       "empty": "Ancora nessuna voce",
       "period": "Percorso",
-      "dateRange": "Periodo",
       "subType": "Sottotipo",
       "noSubType": "Non indicato",
       "electric": "E-Bike",
@@ -12029,7 +12031,6 @@
       "people_other": "{{count}} persone",
       "placeOfPeople_one": "Posto {{place}} su {{count}} persona",
       "placeOfPeople_other": "Posto {{place}} su {{count}} persone",
-      "noMatch": "Nessun tempo corrisponde a questi filtri.",
       "current": "Attuale",
       "overall": "Tutte le versioni",
       "earlierCourse": "Percorso precedente",
@@ -12038,6 +12039,8 @@
       "range": "dal {{start}} al {{end}}",
       "caution": "I tempi su versioni diverse del percorso sono solo in parte confrontabili.",
       "emptyPeriod": "Ancora nessun tempo su questo percorso",
+      "emptyDirection": "Ancora nessun tempo in questa direzione",
+      "emptySport": "Ancora nessun tempo in questo sport",
       "privateOnly": "Qui i tuoi tempi non contano pubblicamente. Li trovi in «I miei tempi».",
       "showMine": "Apri i miei tempi",
       "failed": "Impossibile caricare la classifica.",

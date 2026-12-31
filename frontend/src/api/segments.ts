@@ -313,7 +313,6 @@ export type SegmentLeaderboardQuery = {
   from?: string
   to?: string
   gear_id?: string
-  only_mine?: boolean
   version_id?: string
   leaderboard_equivalence_group_id?: string
 }
@@ -503,24 +502,21 @@ export interface UpdateSegmentPayload {
   privacy_zone_confirmed?: boolean
 }
 
+function searchOf(query: SegmentLeaderboardQuery): string {
+  const params = new URLSearchParams()
+  for (const [name, value] of Object.entries(query)) {
+    if (value !== undefined && value !== '') params.set(name, String(value))
+  }
+  const search = params.toString()
+  return search && `?${search}`
+}
+
 export async function fetchSegmentLeaderboard(
   segmentId: string,
-  isReverseOrQuery?: boolean | SegmentLeaderboardQuery,
-  onlyMine?: boolean,
+  query: SegmentLeaderboardQuery = {},
+  signal?: AbortSignal,
 ): Promise<LeaderboardEntry[]> {
-  const qs = new URLSearchParams()
-  if (typeof isReverseOrQuery === 'object' && isReverseOrQuery !== null) {
-    const { only_mine, ...params } = isReverseOrQuery
-    for (const [name, value] of Object.entries(params)) {
-      if (value !== undefined && value !== '') qs.set(name, String(value))
-    }
-    if (only_mine) qs.set('only_mine', 'true')
-  } else {
-    if (isReverseOrQuery !== undefined) qs.set('is_reverse', String(isReverseOrQuery))
-    if (onlyMine) qs.set('only_mine', 'true')
-  }
-  const q = qs.toString()
-  return apiClient<LeaderboardEntry[]>(`/segments/${segmentId}/leaderboard${q ? `?${q}` : ''}`)
+  return apiClient<LeaderboardEntry[]>(`/segments/${segmentId}/leaderboard${searchOf(query)}`, { signal })
 }
 
 export async function fetchSegment(
@@ -546,13 +542,9 @@ export async function fetchSegmentVersions(
 export async function fetchSegmentPerformances(
   segmentId: string,
   query: SegmentPerformancesQuery = {},
+  signal?: AbortSignal,
 ): Promise<SegmentPerformancesResponse> {
-  const params = new URLSearchParams()
-  for (const [name, value] of Object.entries(query)) {
-    if (value) params.set(name, value)
-  }
-  const search = params.toString()
-  return apiClient<SegmentPerformancesResponse>(`/segments/${segmentId}/performances${search ? `?${search}` : ''}`)
+  return apiClient<SegmentPerformancesResponse>(`/segments/${segmentId}/performances${searchOf(query)}`, { signal })
 }
 
 export async function updateSegment(id: string, payload: UpdateSegmentPayload): Promise<UpdatedSegment> {

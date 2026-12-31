@@ -11,7 +11,7 @@ import {
 import { addDays, presetToRange } from '@/lib/accountDay'
 import { isCalendarDay } from '@/lib/dateUtils'
 import { segmentHasDirection } from '@/lib/segmentDirection'
-import { ALL_VERSIONS, leaderboardPeriods, type ElectricChoice } from '@/lib/segmentLeaderboard'
+import { ALL_VERSIONS, leaderboardPeriods } from '@/lib/segmentLeaderboard'
 import { activeSegmentTab, SEGMENT_TAB_PARAM, type SegmentTab, segmentTabs } from '@/lib/segmentTabs'
 
 // The one selection of the segment page. The address holds what somebody asked
@@ -45,7 +45,7 @@ export interface SelectionWishes {
 export interface SegmentSelection extends SelectionWishes {
   tab: SegmentTab
   direction: Direction
-  electric?: ElectricChoice
+  electric?: 'exclude_electric' | 'only_electric'
 }
 
 /** What the selection reads of an own time. */
@@ -174,7 +174,8 @@ function preferredDirection(times: SportTimes): Direction {
   return times.public.forward ? 'forward' : 'reverse'
 }
 
-function isSelected({ segment }: SelectionSources, { sport, direction }: SegmentSelection) {
+/** Whether an own time belongs to the sport and direction of a selection. */
+export function isSelected({ segment }: SelectionSources, { sport, direction }: SegmentSelection) {
   const directed = segmentHasDirection(segment)
   return (time: OwnTime) => sportOf(time) === sport && (!directed || directionOf(time) === direction)
 }

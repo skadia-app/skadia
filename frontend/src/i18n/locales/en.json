@@ -6891,7 +6891,7 @@
       "otherVersion": "Different version",
       "change": "New version from {{date}}",
       "empty": "No comparable times yet",
-      "emptyInRange": "No comparable times in the selected period",
+      "emptySelection": "No comparable times in this selection",
       "recalculating": "Times are being recalculated",
       "notCounted": "Not counted"
     },
@@ -6914,7 +6914,8 @@
       "gear": "Gear",
       "noGear": "Without gear",
       "sportAndDirection": "{{sport}}, {{direction}}",
-      "done": "Done"
+      "done": "Done",
+      "noMatch": "No time matches the period and filters."
     },
     "versions": {
       "title": "Versions",
@@ -6980,9 +6981,11 @@
     "ownTimes": {
       "loading": "Loading your times…",
       "none": "No rides of your own yet",
-      "emptyInRange": "No rides in the selected period",
+      "noneInDirection": "You have no times of your own in this direction.",
+      "noneInSport": "You have no times of your own here in this sport.",
+      "showLeaderboard": "Open the leaderboard",
       "failed": "Could not load your times.",
-      "outdated": "Loading times for the selected period…",
+      "outdated": "Loading times for this selection…",
       "count_one": "{{count}} time",
       "count_other": "{{count}} times",
       "countWithRank": "{{times}}, {{ranked}} ranked",
@@ -12019,7 +12022,6 @@
       "loading": "Loading leaderboard...",
       "empty": "No entries yet",
       "period": "Course",
-      "dateRange": "Period",
       "subType": "Subtype",
       "noSubType": "Not specified",
       "electric": "E-Bike",
@@ -12029,7 +12031,6 @@
       "people_other": "{{count}} people",
       "placeOfPeople_one": "Place {{place}} of {{count}} person",
       "placeOfPeople_other": "Place {{place}} of {{count}} people",
-      "noMatch": "No time matches these filters.",
       "current": "Current",
       "overall": "All versions",
       "earlierCourse": "Earlier course",
@@ -12038,6 +12039,8 @@
       "range": "{{start}} – {{end}}",
       "caution": "Times on different versions of the course are only partly comparable.",
       "emptyPeriod": "No times on this course yet",
+      "emptyDirection": "No times in this direction yet",
+      "emptySport": "No times in this sport yet",
       "privateOnly": "Your times do not count publicly here. You can find them under “My times”.",
       "showMine": "Open my times",
       "failed": "Could not load the leaderboard.",

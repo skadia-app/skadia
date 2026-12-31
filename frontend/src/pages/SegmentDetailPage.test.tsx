@@ -59,6 +59,7 @@ vi.mock('@/lib/toast', () => ({
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => mockUserPrefs,
+  useAccountToday: () => '2026-08-14',
 }))
 
 vi.mock('@/lib/useActiveJobs', () => ({
@@ -143,17 +144,7 @@ vi.mock('@/components/SegmentDetail/OwnTimesList', () => ({
   ),
 }))
 vi.mock('@/components/SegmentDetail/SegmentPerformanceChart', () => ({
-  SegmentPerformanceChart: ({
-    performances,
-    dateFiltered,
-  }: {
-    performances: { id: string }[]
-    dateFiltered: boolean
-  }) => (
-    <div data-testid="segment-performance-chart" data-date-filtered={dateFiltered}>
-      {performances.map(p => p.id).join(' ')}
-    </div>
-  ),
+  SegmentPerformanceChart: () => <div data-testid="segment-performance-chart" />,
 }))
 vi.mock('@/components/SegmentDetail/FavoriteButton', () => ({
   FavoriteButton: () => <button type="button">Favorit</button>,
@@ -169,14 +160,6 @@ vi.mock('@/components/SegmentEditModal', () => ({
 vi.mock('@/components/DifficultyBadge', () => ({
   default: () => <span data-testid="difficulty-badge" />,
 }))
-vi.mock('@/components/DateRangePicker', () => ({
-  default: ({ onChange }: { onChange: (from: string, to: string) => void }) => (
-    <button type="button" data-testid="date-range-picker" onClick={() => onChange('2026-01-01', '2026-12-31')}>
-      2026
-    </button>
-  ),
-}))
-
 function segmentFixture(overrides: Record<string, unknown> = {}) {
   return {
     id: 'seg-1',
@@ -341,7 +324,7 @@ describe('SegmentDetailPage publish privacy gate', () => {
     expect(mapEvents.fit).toHaveBeenCalledTimes(1)
     mapEvents.style = 'dark'
     // Make the next render resolve a different base style while the line stays selected.
-    fireEvent.click(screen.getByTestId('date-range-picker'))
+    fireEvent.click(screen.getByRole('button', { name: 'Bearbeiten' }))
     expect(mapSources.get('previous-segment')?.data.geometry).toEqual(JSON.parse(old))
     expect(mapEvents.setStyle).toHaveBeenCalledTimes(1)
     expect(mapLayers.has('previous-segment-outline')).toBe(true)
@@ -670,42 +653,6 @@ describe('SegmentDetailPage publish privacy gate', () => {
     expect(screen.queryByRole('button', { name: /GPX|GeoJSON/ })).toBeNull()
   })
 
-  it('tells the trend whether a date range is selected', async () => {
-    mocks.fetchSegmentPerformances.mockResolvedValue({
-      performances: [
-        {
-          id: 'ride',
-          activity_id: 'a',
-          started_at: '2026-05-10T10:00:00Z',
-          sport_type: 'cycling',
-          leaderboard_sport_type: 'cycling',
-          comparable: false,
-        },
-      ],
-      count: 1,
-    })
-    renderPage()
-    expect(await screen.findByTestId('segment-performance-chart')).toHaveAttribute('data-date-filtered', 'false')
-    fireEvent.click(screen.getByTestId('date-range-picker'))
-    expect(screen.getByTestId('segment-performance-chart')).toHaveAttribute('data-date-filtered', 'true')
-    expect(screen.getByTestId('own-times')).toHaveTextContent('ride')
-  })
-
-  it('applies one selection to the ride list and the trend', async () => {
-    const ride = { started_at: '2026-05-10T10:00:00Z', sport_type: 'cycling', leaderboard_sport_type: 'cycling' }
-    mocks.fetchSegmentPerformances.mockResolvedValue({
-      performances: [
-        { ...ride, id: 'there', activity_id: 'a', is_reverse: false },
-        { ...ride, id: 'back', activity_id: 'b', is_reverse: true },
-      ],
-      count: 2,
-    })
-    renderPage()
-    fireEvent.click(await screen.findByRole('radio', { name: 'Gegenrichtung (1)' }))
-    expect(screen.getByTestId('own-times')).toHaveTextContent(/^back$/)
-    expect(screen.getByTestId('segment-performance-chart')).toHaveTextContent(/^back$/)
-  })
-
   describe('lists of times', () => {
     const ride = {
       id: 'ride',
@@ -760,7 +707,7 @@ describe('SegmentDetailPage publish privacy gate', () => {
       fireEvent.mouseDown(screen.getByRole('tab', { name: 'Bestenliste' }))
       await waitFor(() => expect(mocks.fetchSegmentLeaderboard).toHaveBeenCalledTimes(1))
       expect(screen.getByRole('tab', { name: 'Bestenliste' })).toHaveAttribute('aria-selected', 'true')
-      expect(screen.getByTestId('address')).toHaveTextContent('?note=1&tab=leaderboard')
+      expect(screen.getByTestId('address')).toHaveTextContent('?note=1&tab=leaderboard&sport=cycling&direction=forward')
       expect(screen.getByTestId('segment-performance-chart')).toBeInTheDocument()
       expect(mocks.fetchSegmentVersions).toHaveBeenCalledTimes(1)
     })
@@ -803,16 +750,6 @@ describe('SegmentDetailPage publish privacy gate', () => {
       expect(mocks.fetchSegmentPerformances).not.toHaveBeenCalled()
     })
 
-    it('leads from the leaderboard to the more frequent own direction of the sport', async () => {
-      own({ ...ride, id: 'up' }, { ...ride, id: 'down1', is_reverse: true }, { ...ride, id: 'down2', is_reverse: true })
-      mocks.fetchSegmentVersions.mockResolvedValue(offer(false))
-      renderPage('?tab=leaderboard')
-      fireEvent.click(await screen.findByRole('radio', { name: 'Streckenrichtung (1)' }))
-      fireEvent.click(await screen.findByRole('button', { name: 'Meine Zeiten öffnen' }))
-      expect(await screen.findByTestId('own-times')).toHaveTextContent('down1 down2')
-      expect(screen.getByTestId('address')).toHaveTextContent('?tab=mine')
-    })
-
     it('says that own times failed to load and tries again', async () => {
       mocks.fetchSegmentPerformances.mockRejectedValueOnce(new Error('offline'))
       renderPage()
@@ -822,19 +759,6 @@ describe('SegmentDetailPage publish privacy gate', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
       await waitFor(() => expect(screen.getByTestId('own-times')).toHaveTextContent('ride'))
       expect(screen.queryByRole('alert')).toBeNull()
-    })
-
-    it('keeps tab and list while a period without rides applies', async () => {
-      mocks.fetchSegmentPerformances.mockImplementation(async (_id: string, query?: { from?: string }) =>
-        query?.from ? { performances: [], count: 0 } : { performances: [ride], count: 1 },
-      )
-      renderPage()
-      await waitFor(() => expect(screen.getByTestId('own-times')).toHaveTextContent('ride'))
-      fireEvent.click(screen.getByTestId('date-range-picker'))
-      expect(screen.getByText('Zeiten für den gewählten Zeitraum werden geladen…')).toBeInTheDocument()
-      await waitFor(() => expect(screen.getByTestId('own-times')).toBeEmptyDOMElement())
-      expect(screen.getByRole('tab', { name: 'Meine Zeiten' })).toHaveAttribute('aria-selected', 'true')
-      expect(screen.getByTestId('segment-performance-chart')).toHaveAttribute('data-date-filtered', 'true')
     })
   })
 })

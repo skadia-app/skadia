@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import type { SegmentVersions } from '@/api/segments'
 import {
@@ -89,12 +89,14 @@ export function useSegmentSelection({ segment, signedIn, answers }: SegmentSelec
     if (next) setAnchored({ segmentId, anchor: next })
   }, [segmentId, sources, resolved, requested, direction, turned, anchor])
 
+  const dropFilters = useCallback(() => setUnfilteredId(segmentId), [segmentId])
+
   return {
     resolved,
     sources,
     change: write,
     reset: () => write(NO_FILTERS),
-    dropFilters: () => setUnfilteredId(segmentId),
+    dropFilters,
   }
 }
 
