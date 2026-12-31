@@ -503,8 +503,15 @@ func accountRestartAddress(t *testing.T) string {
 
 func startAccountRestartAPI(t *testing.T, binary, root, addr string, env []string, args ...string) (*accountRestartProcess, string) {
 	t.Helper()
+	return startAPIChild(t, 3*time.Minute, binary, root, addr, env, args...)
+}
+
+// startAPIChild starts the API and waits until it is ready. The process is
+// stopped when the test ends and killed when it lives longer than lifetime.
+func startAPIChild(t *testing.T, lifetime time.Duration, binary, root, addr string, env []string, args ...string) (*accountRestartProcess, string) {
+	t.Helper()
 	baseURL := "http://" + addr
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), lifetime)
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Dir = root

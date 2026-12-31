@@ -1,0 +1,40 @@
+# Fields whose values differ between two runs of the same program, read by
+# the comparison of the account modes: "<table>.<field> <kind>", with
+# "answer" for the answers of the server and "*" for every table. A field
+# of a JSON value inside a column or an answer counts like the column.
+#   time    a time during the run
+#   later   a time during the run plus the duration that follows
+#   secret  a text that is not empty
+#   number  a number that is not negative
+
+# When a row or an object was written.
+*.created_at time
+*.updated_at time
+answer.created_at time
+answer.updated_at time
+automation_rules.last_evaluated_at time
+activity_enrichment_meta.computed_at time
+activity_value_check_cache.computed_at time
+background_jobs.continues_since time
+background_jobs.started_at time
+background_jobs.finished_at time
+geo_offline_state.at time
+users.fusion_invalidated_at time
+users.last_login_at time
+answer.last_login_at time
+users.password_changed_at time
+workshop_takeover_checks.checked_at time
+# The settings that hold a time as their text; every other value is compared.
+server_settings.value time
+
+# Deadlines counted from the time of writing.
+refresh_tokens.expires_at later 168h
+
+# Random secrets and what is derived from them.
+answer.token secret
+object_access_grants.link_token_hash secret
+refresh_tokens.token_hash secret
+users.password_hash secret
+
+# How long the work took.
+import_log.duration_ms number

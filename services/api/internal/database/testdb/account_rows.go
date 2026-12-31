@@ -52,6 +52,26 @@ func AccountTables(t testing.TB, pool *pgxpool.Pool, only string) []AccountTable
 	return tables
 }
 
+// SharedTables returns the tables of the register whose rows several accounts
+// can reach, sorted by name. AccountRows returns all of their rows.
+func SharedTables(t testing.TB, pool *pgxpool.Pool) []AccountTable {
+	t.Helper()
+	rows, err := pool.Query(t.Context(), `SELECT rel FROM skadia_rules.class WHERE kind='shared' ORDER BY rel`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables := make([]AccountTable, len(found))
+	for i, rel := range found {
+		tables[i] = AccountTable{rel, fmt.Sprintf("SELECT %s, to_jsonb(t)::text FROM %s t WHERE $1::text[] IS NOT NULL",
+			pgQuoteLiteral(rel), pgx.Identifier{rel}.Sanitize())}
+	}
+	return tables
+}
+
 // AccountRows returns the rows that the accounts have in the tables, as
 // sorted JSON texts by table. A table without such a row has no entry.
 func AccountRows(t testing.TB, pool *pgxpool.Pool, tables []AccountTable, accounts ...string) map[string][]string {
