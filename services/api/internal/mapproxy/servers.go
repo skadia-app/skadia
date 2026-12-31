@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/gate"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -14,14 +15,14 @@ const maxConnsPerServer = 8
 // arrive. The second says nothing about the server, because the address of one
 // layer can be at fault while others load from the same server.
 type serverPool struct {
-	gate        *gate[model.TileServer]
+	gate        *gate.Gate[model.TileServer]
 	unreachable *pauses[model.TileServer]
 	unanswered  *pauses[string]
 }
 
 func newServerPool() *serverPool {
 	return &serverPool{
-		gate:        newGate[model.TileServer](maxConnsPerServer),
+		gate:        gate.New[model.TileServer](maxConnsPerServer, gate.Unlimited),
 		unreachable: newPauses[model.TileServer](),
 		unanswered:  newPauses[string](),
 	}
@@ -45,7 +46,7 @@ func (p *serverPool) acquire(ctx context.Context, server model.TileServer, layer
 	if err := p.paused(server, layer); err != nil {
 		return nil, err
 	}
-	leave, err := p.gate.enter(ctx, server)
+	leave, err := p.gate.Enter(ctx, server)
 	if err != nil {
 		return nil, err
 	}

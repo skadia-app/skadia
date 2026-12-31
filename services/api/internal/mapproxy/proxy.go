@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/gate"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/outbound"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore"
@@ -63,7 +64,7 @@ type Proxy struct {
 	lookup     outbound.LookupFunc
 	versionKey []byte
 	secrets    *secretstore.Ring
-	users      *gate[string]
+	users      *gate.Gate[string]
 	servers    *serverPool
 	failures   *failureLog
 	// A connection is reused without checking its address again, so requests
@@ -78,7 +79,7 @@ func New(cfg Config) *Proxy {
 		lookup:     cfg.Lookup,
 		versionKey: versionKey(cfg.Secret),
 		secrets:    cfg.Secrets,
-		users:      newGate[string](maxTilesPerUser),
+		users:      gate.New[string](maxTilesPerUser, gate.Unlimited),
 		servers:    newServerPool(),
 		failures:   newFailureLog(),
 	}

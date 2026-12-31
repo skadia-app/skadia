@@ -427,7 +427,7 @@ func TestServerPool(t *testing.T) {
 		acquire(t.Context())(result)
 	}
 	acquire(t.Context())(answered)
-	if len(p.unreachable.failing) != 0 || len(p.unanswered.failing) != 0 || len(p.gate.entries) != 0 {
+	if len(p.unreachable.failing) != 0 || len(p.unanswered.failing) != 0 || p.gate.Keys() != 0 {
 		t.Error("server without news is remembered")
 	}
 
@@ -450,8 +450,8 @@ func TestServerPool(t *testing.T) {
 	for _, release := range releases {
 		release(unknown)
 	}
-	if len(p.gate.entries) != 0 {
-		t.Errorf("%d servers remembered", len(p.gate.entries))
+	if p.gate.Keys() != 0 {
+		t.Errorf("%d servers remembered", p.gate.Keys())
 	}
 }
 
@@ -591,8 +591,8 @@ func TestAdmit(t *testing.T) {
 		for _, done := range all {
 			done()
 		}
-		if len(p.users.entries) != 0 {
-			t.Errorf("%d users remembered", len(p.users.entries))
+		if p.users.Keys() != 0 {
+			t.Errorf("%d users remembered", p.users.Keys())
 		}
 	})
 }
