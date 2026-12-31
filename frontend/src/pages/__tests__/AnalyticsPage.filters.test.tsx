@@ -121,3 +121,31 @@ describe('Analytics filter summary', () => {
     expect(screen.queryByRole('list', { name: 'Aktiv:' })).not.toBeInTheDocument()
   })
 })
+
+describe('Analytics filter reset', () => {
+  function openPanel(query: string) {
+    renderPage(`/analytics/training?${query}`)
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+  }
+
+  it('does not bring back the old tags with the next click', async () => {
+    openPanel('include_tags=tag-a')
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Zurücksetzen' })[0])
+    fireEvent.focus(screen.getByPlaceholderText('Tags filtern...'))
+    fireEvent.click(await screen.findByRole('button', { name: /Commute/ }))
+
+    expect(location().params.get('include_tags')).toBe('tag-b')
+  })
+
+  it('does not bring back the old gear with the next click', async () => {
+    openPanel('include_gear=gear-c&exclude_gear=gear-d')
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Zurücksetzen' })[0])
+    fireEvent.focus(screen.getByPlaceholderText('Ausrüstung suchen...'))
+    fireEvent.click(await screen.findByRole('button', { name: /Blue bike/ }))
+
+    expect(location().params.get('include_gear')).toBe('gear-a')
+    expect(location().params.get('exclude_gear')).toBeNull()
+  })
+})

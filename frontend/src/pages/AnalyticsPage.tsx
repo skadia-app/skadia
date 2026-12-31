@@ -301,18 +301,18 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
     setFilters(updates)
   }
 
-  // Local state for tri-state tag/gear filters (name+color are resolved by the child components)
-  const [tagFilters, setTagFilters] = useState<TagFilter[]>(() => [
+  // Both inputs show the filter itself, so that a reset or a saved filter reaches them.
+  // They read the ids and states; names and colors come from their own lists.
+  const tagFilters: TagFilter[] = [
     ...filters.includeTags.map(id => ({ id, name: id, color: '#9ca3af', state: 'include' as const })),
     ...filters.excludeTags.map(id => ({ id, name: id, color: '#9ca3af', state: 'exclude' as const })),
-  ])
-  const [gearFilters, setGearFilters] = useState<GearFilter[]>(() => [
+  ]
+  const gearFilters: GearFilter[] = [
     ...filters.includeGear.map(id => ({ id, name: id, type: '', state: 'include' as const })),
     ...filters.excludeGear.map(id => ({ id, name: id, type: '', state: 'exclude' as const })),
-  ])
+  ]
 
   function handleTagFiltersChange(newFilters: TagFilter[]) {
-    setTagFilters(newFilters)
     onFilterChange({
       includeTags: newFilters.filter(f => f.state === 'include').map(f => f.id),
       excludeTags: newFilters.filter(f => f.state === 'exclude').map(f => f.id),
@@ -320,7 +320,6 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
   }
 
   function handleGearFiltersChange(newFilters: GearFilter[]) {
-    setGearFilters(newFilters)
     onFilterChange({
       includeGear: newFilters.filter(f => f.state === 'include').map(f => f.id),
       excludeGear: newFilters.filter(f => f.state === 'exclude').map(f => f.id),
