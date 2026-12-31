@@ -143,3 +143,36 @@ func TestShortenedEmptyAndUnreadableAnalyses(t *testing.T) {
 		}
 	}
 }
+
+func TestStoredAnalysisKeepsEmptyCountAcrossFits(t *testing.T) {
+	for _, tc := range []struct{ analysis, key string }{
+		{"clustering", "groups"},
+		{"correlations", "pairs"},
+	} {
+		t.Run(tc.analysis, func(t *testing.T) {
+			raw := marshalReplay(map[string]any{
+				"analysis": tc.analysis, "version": StoredAnalysisVersion, "state": "no_expiry",
+				"note": "An empty stored analysis.", "total": 0, tc.key: []any{},
+				"as_of": "2026-04-10T12:00:00.123456Z", "computed_at": "2026-04-09T12:00:00.123456Z",
+			})
+			p := newProjection("get_analytics", raw, ResultStatus{Outcome: OutcomeSucceeded})
+			for _, budget := range []int{220, 200} {
+				p = p.fitBudget("get_analytics", budget)
+				text := marshalReplay(p)
+				if utf8.RuneCountInString(text) > budget {
+					t.Fatalf("%d: %s", budget, text)
+				}
+				data, ok := p.Data.(map[string]any)
+				if !ok || data["analysis"] != tc.analysis || data["state"] != "no_expiry" || data["total"] != json.Number("0") {
+					t.Fatalf("%d: known empty result lost: %s", budget, text)
+				}
+				if _, present := data[tc.key]; present || !p.DetailsLimited {
+					t.Fatalf("%d: expected the shortened result without its list: %s", budget, text)
+				}
+				if _, present := data["computed_at"]; present != (budget == 220) {
+					t.Fatalf("%d: unexpected computation time: %s", budget, text)
+				}
+			}
+		})
+	}
+}

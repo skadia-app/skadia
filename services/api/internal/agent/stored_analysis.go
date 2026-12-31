@@ -35,7 +35,8 @@ func fitStoredAnalysis(data map[string]any, try func(any) bool) bool {
 	if try(page) {
 		return true
 	}
-	if key, rows := storedAnalysisRows(data); fitPrefix(len(rows), 1, func(n int) bool {
+	key, rows := storedAnalysisRows(data)
+	if fitPrefix(len(rows), 1, func(n int) bool {
 		page[key] = rows[:n]
 		return try(page)
 	}) {
@@ -43,7 +44,8 @@ func fitStoredAnalysis(data map[string]any, try func(any) bool) bool {
 	}
 	short := pickFields(data, "analysis", "version", "state", "computed_at")
 	// Without its count an empty result would read like a cut one.
-	if _, rows := storedAnalysisRows(data); rows != nil && len(rows) == 0 {
+	// The decoded zero may remain after an earlier fit removed the list.
+	if len(rows) == 0 && (rows != nil || data["total"] == json.Number("0")) {
 		short["total"] = data["total"]
 	}
 	if try(short) {
