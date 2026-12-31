@@ -14,23 +14,35 @@ import (
 // LoadActivityWindowTx reads the current recording under the caller's lock.
 // Old recordings may only carry an elapsed total.
 func LoadActivityWindowTx(ctx context.Context, tx pgx.Tx, userID, activityID string) (activitytime.Window, []model.EventRecord, error) {
-	var window activitytime.Window
-	err := tx.QueryRow(ctx, `SELECT a.started_at, `+activitytime.StoredEndSQL+`, a.timer_time_s
- FROM activities a WHERE a.user_id = $1 AND a.id = $2`, userID, activityID).Scan(&window.Start, &window.End, &window.Timer)
+	window, _, events, err := loadRecordingWindowTx(ctx, tx, userID, activityID, false)
+	return window, events, err
+}
+
+// Keep the original bounds and the complete timer history together. A trim
+// may start in a pause whose stop precedes every visible position.
+func loadRecordingWindowTx(ctx context.Context, tx pgx.Tx, userID, activityID string, requireAccount bool) (activitytime.Window, bool, []model.EventRecord, error) {
+	var start time.Time
+	var end *time.Time
+	var elapsed, timer *int
+	err := tx.QueryRow(ctx, `SELECT started_at, ended_at, elapsed_time_s, timer_time_s
+ FROM activities WHERE user_id = $1 AND id = $2
+ AND (NOT $3 OR user_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid)`,
+		userID, activityID, requireAccount).Scan(&start, &end, &elapsed, &timer)
 	if err != nil {
-		return window, nil, err
+		return activitytime.Window{}, false, nil, err
 	}
+	window, known := activitytime.Stored(start, end, elapsed, timer)
 	rows, err := tx.Query(ctx, `SELECT timestamp, event_type FROM activity_events
  WHERE activity_id = $1 AND event = $2 ORDER BY timestamp, event_type DESC`, activityID, valueCheckEventTimer)
 	if err != nil {
-		return window, nil, err
+		return window, known, nil, err
 	}
 	events, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (model.EventRecord, error) {
 		var event model.EventRecord
 		err := row.Scan(&event.Timestamp, &event.EventType)
 		return event, err
 	})
-	return window, events, err
+	return window, known, events, err
 }
 
 func insertActivityEvents(ctx context.Context, q Querier, activityID string, events []model.EventRecord) error {

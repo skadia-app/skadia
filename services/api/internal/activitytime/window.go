@@ -88,7 +88,26 @@ func (w Window) active(events []model.EventRecord) ([]span, bool) {
 	if w.Elapsed() == *w.Timer {
 		return []span{{w.Start, w.End}}, true
 	}
-	transitions := Transitions(events)
+	return w.activeTransitions(Transitions(events))
+}
+
+// TimerHistory returns ordered transitions and the state before the first
+// one. Without transitions or a usable summary, the recording supplies the
+// initial movement evidence. A contradictory partial summary cannot prove
+// movement before the first transition.
+func (w Window) TimerHistory(events []model.EventRecord) (transitions []model.EventRecord, stopped bool) {
+	transitions = Transitions(events)
+	if len(transitions) == 0 || !w.Known() {
+		return transitions, false
+	}
+	if *w.Timer == 0 || *w.Timer == w.Elapsed() {
+		return transitions, *w.Timer == 0
+	}
+	spans, ok := w.activeTransitions(transitions)
+	return transitions, !ok || !spans[0].Start.Equal(w.Start)
+}
+
+func (w Window) activeTransitions(transitions []model.EventRecord) ([]span, bool) {
 	if len(transitions) == 0 {
 		return nil, false
 	}
