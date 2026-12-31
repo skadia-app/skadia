@@ -9,6 +9,7 @@ import (
 	"github.com/paulmach/orb"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -146,17 +147,21 @@ func OfflineAreaSpec(id, kind string, bbox BBox, maxZoom int) (offlinemap.AreaSp
 // task worker lists the volume offline_map (rows dead for a day are removed
 // by the reaper), else OfflineStoreUnwritable when a live task worker
 // recorded a failed write probe of the store
-// (geo_offline_state.store_probe_errors), else OfflineNoWorker.
+// (geo_offline_state.store_probe_errors), else OfflineNoWorker. It reads
+// the workers for the maps, whoever asks: the callers that work as an
+// account get only this verdict.
 func OfflineWorkerState(ctx context.Context, q Querier) (string, error) {
 	var listed, unwritable bool
-	err := q.QueryRow(ctx, `
+	err := dbaccount.OnSystem(ctx, q, dbaccount.Maps, func(ctx context.Context) error {
+		return q.QueryRow(ctx, `
 		SELECT EXISTS (SELECT 1 FROM task_workers WHERE runs_tasks AND $1 = ANY (volumes)),
 		       EXISTS (SELECT 1
 		                 FROM geo_offline_state s
 		                 CROSS JOIN LATERAL jsonb_object_keys(s.store_probe_errors) AS e(worker_id)
 		                 JOIN task_workers w ON w.worker_id = e.worker_id
 		                WHERE w.runs_tasks AND w.heartbeat_at > now() - make_interval(secs => $2))`,
-		tasks.VolumeOfflineMap, database.WorkerAliveLease.Seconds()).Scan(&listed, &unwritable)
+			tasks.VolumeOfflineMap, database.WorkerAliveLease.Seconds()).Scan(&listed, &unwritable)
+	})
 	if err != nil {
 		return "", fmt.Errorf("read offline map workers: %w", err)
 	}

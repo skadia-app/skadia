@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 )
 
@@ -407,14 +408,16 @@ func checkFeaturesMissing(ctx context.Context, q Querier, regionID string, fs []
 // DecidedAreaRequestRetention. CreateAreaRequest and every reconcile run
 // call it.
 func pruneAreaRequests(ctx context.Context, q Querier) error {
-	if _, err := q.Exec(ctx, `
-		DELETE FROM geo_area_requests
-		 WHERE (status = 'withdrawn' AND created_at <= now() - make_interval(secs => $1))
-		    OR (status IN ('approved', 'declined') AND decided_at <= now() - make_interval(secs => $2))`,
-		AreaRequestWindow.Seconds(), DecidedAreaRequestRetention.Seconds()); err != nil {
-		return fmt.Errorf("prune area requests: %w", err)
-	}
-	return nil
+	return dbaccount.OnSystem(ctx, q, dbaccount.Maps, func(ctx context.Context) error {
+		if _, err := q.Exec(ctx, `
+			DELETE FROM geo_area_requests
+			 WHERE (status = 'withdrawn' AND created_at <= now() - make_interval(secs => $1))
+			    OR (status IN ('approved', 'declined') AND decided_at <= now() - make_interval(secs => $2))`,
+			AreaRequestWindow.Seconds(), DecidedAreaRequestRetention.Seconds()); err != nil {
+			return fmt.Errorf("prune area requests: %w", err)
+		}
+		return nil
+	})
 }
 
 // requestParams returns the notification params that name request r:

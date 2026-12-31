@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // ---------------------------------------------------------------------------
@@ -114,7 +115,8 @@ func (p *InventoryPass) RunIfDue(ctx context.Context) (bool, error) {
 }
 
 func (p *InventoryPass) run(ctx context.Context, checkSlot bool) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), inventoryPassTimeout)
+	ctx = dbaccount.System(context.WithoutCancel(ctx), dbaccount.Maps)
+	ctx, cancel := context.WithTimeout(ctx, inventoryPassTimeout)
 	defer cancel()
 	started := time.Now()
 	ready, since, err := p.ready(ctx, checkSlot)
@@ -137,8 +139,11 @@ func (p *InventoryPass) run(ctx context.Context, checkSlot bool) (bool, error) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if checkSlot {
-		quiet, err := geodataSlotQuietSince(ctx, tx, since)
-		if err != nil {
+		var quiet bool
+		if err := dbaccount.InSystem(ctx, tx, dbaccount.Jobs, func(ctx context.Context) (err error) {
+			quiet, err = geodataSlotQuietSince(ctx, tx, since)
+			return err
+		}); err != nil {
 			return true, fmt.Errorf("inventory pass: %w", err)
 		}
 		if !quiet {
@@ -170,7 +175,11 @@ func (p *InventoryPass) ready(ctx context.Context, checkSlot bool) (ok bool, sin
 			return err
 		}
 		if checkSlot {
-			free, err := geodataSlotFree(ctx, tx)
+			var free bool
+			err := dbaccount.InSystem(ctx, tx, dbaccount.Jobs, func(ctx context.Context) (err error) {
+				free, err = geodataSlotFree(ctx, tx)
+				return err
+			})
 			if err != nil || !free {
 				if err == nil {
 					slog.Debug("geodata: inventory pass skipped, a geodata job holds the slot")
@@ -190,7 +199,8 @@ func (p *InventoryPass) ready(ctx context.Context, checkSlot bool) (ok bool, sin
 // geodataSlotFree takes the lock of the geodata slot for the transaction
 // tx without waiting (the lock the task engine takes to claim a geodata
 // job) and reports whether no geodata job runs. False when another process
-// holds the lock.
+// holds the lock. The slot belongs to the jobs of every account, so ctx
+// works as the queue (dbaccount.Jobs).
 func geodataSlotFree(ctx context.Context, tx pgx.Tx) (bool, error) {
 	var locked bool
 	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtext($1))`,
