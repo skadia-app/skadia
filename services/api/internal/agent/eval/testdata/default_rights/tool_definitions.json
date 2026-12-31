@@ -1787,7 +1787,7 @@
   },
   "get_training_load": {
     "name": "get_training_load",
-    "description": "Fetch Performance Management Chart data: CTL, ATL, TSB, TSS, and current ACWR.",
+    "description": "Fetch Performance Management Chart data: CTL, ATL, TSB, TSS, and current ACWR. A null ACWR means too little training in the 28 days before or none in the last 7 days.",
     "input_schema": {
       "type": "object",
       "properties": {

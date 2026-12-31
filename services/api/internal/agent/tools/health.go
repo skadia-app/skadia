@@ -53,7 +53,7 @@ func HealthTools() []*Tool {
 			Group:       GroupHealthTraining,
 			Rights:      rightsIn(agent.ScopeHealth),
 			ForeignText: ForeignTextNone,
-			Description: "Fetch Performance Management Chart data: CTL, ATL, TSB, TSS, and current ACWR.",
+			Description: "Fetch Performance Management Chart data: CTL, ATL, TSB, TSS, and current ACWR. A null ACWR means too little training in the 28 days before or none in the last 7 days.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"days":{"type":"integer","minimum":1,"default":30}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: true,
@@ -87,13 +87,19 @@ func executeGetHealthStatus(ctx context.Context, deps *Deps, userID string, raw 
 	if err != nil {
 		return nil, err
 	}
-	zone := "UTC"
-	if deps.DB != nil && deps.DB.Pool != nil {
-		if zone, err = deps.DB.AccountTimeZone(ctx, userID); err != nil {
-			return nil, err
-		}
+	zone, err := healthZone(ctx, deps, userID)
+	if err != nil {
+		return nil, err
 	}
 	return getHealthStatus(ctx, pool, userID, zone, args)
+}
+
+// healthZone returns the zone of the account, UTC without a main pool.
+func healthZone(ctx context.Context, deps *Deps, userID string) (string, error) {
+	if deps.DB == nil || deps.DB.Pool == nil {
+		return "UTC", nil
+	}
+	return deps.DB.AccountTimeZone(ctx, userID)
 }
 
 func executeGetTrainingLoad(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
@@ -105,7 +111,11 @@ func executeGetTrainingLoad(ctx context.Context, deps *Deps, userID string, raw 
 	if err != nil {
 		return nil, err
 	}
-	return getTrainingLoad(ctx, pool, userID, args)
+	zone, err := healthZone(ctx, deps, userID)
+	if err != nil {
+		return nil, err
+	}
+	return getTrainingLoad(ctx, pool, userID, zone, args)
 }
 
 func executeGetAnalytics(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
@@ -270,12 +280,14 @@ func averageOf(rows []map[string]any, column string, unit float64) any {
 	return math.Round(total/unit/count*10) / 10
 }
 
-func getTrainingLoad(ctx context.Context, pool *pgxpool.Pool, userID string, args getTrainingLoadArgs) (map[string]any, error) {
+// getTrainingLoad returns the load up to today, the latest day as the current
+// one. The ratio is the stored one of the last 7 against the 28 days before. It
+// is stored as 0 when there is too little training in the 28 days or none in
+// the last 7, and reported as no value.
+func getTrainingLoad(ctx context.Context, pool *pgxpool.Pool, userID, zone string, args getTrainingLoadArgs) (map[string]any, error) {
 	rows, err := queryRowsFromPoolForUser(ctx, pool, userID, `
-		SELECT date, tss, ctl, atl, tsb
-		FROM pmc_daily
-		WHERE user_id = $1::uuid AND date >= $2 AND sport_group = '__combined__'
-		ORDER BY date`, userID, sinceDate(time.Now().UTC(), args.days()))
+		SELECT date, tss, ctl, atl, tsb, NULLIF(acwr_ra, 0) AS acwr`+database.CombinedLoadSQL+`
+		ORDER BY date`, userID, args.days()+1, zone)
 	if err != nil {
 		return nil, err
 	}
@@ -284,10 +296,8 @@ func getTrainingLoad(ctx context.Context, pool *pgxpool.Pool, userID string, arg
 		return map[string]any{"pmc_data": []map[string]any{}, "current": nil}, nil
 	}
 	latest := copyMap(rows[len(rows)-1])
-	if ctl := numberValue(latest["ctl"]); ctl > 0 {
-		latest["acwr"] = math.Round((numberValue(latest["atl"])/ctl)*100) / 100
-	} else {
-		latest["acwr"] = nil
+	for _, row := range rows {
+		delete(row, "acwr")
 	}
 	return map[string]any{"pmc_data": rows, "current": latest}, nil
 }
