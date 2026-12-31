@@ -31,6 +31,9 @@ func TestCommandExitCodesWithoutDatabase(t *testing.T) {
 		{"brouter-segments", []string{"alps", "dach"}, 2},
 		{"brouter-segments", []string{"alps"}, 1},
 		{"import", nil, 1},
+		{"setup", []string{"-help"}, 0},
+		{"setup", []string{"now"}, 2},
+		{"setup", nil, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Both an unknown command and a recognized command with
@@ -89,10 +92,13 @@ func TestStorageBackendsKeepOptionalStorageAndBucketRouting(t *testing.T) {
 
 func TestStorageReconcileOverride(t *testing.T) {
 	for _, allow := range []bool{false, true} {
-		cfg := &config.Config{LibraryBasePath: t.TempDir(), S3ExportsPrefix: "outgoing/files", S3ImportsPrefix: "incoming/files", AllowStorageMismatch: allow, StorageBackend: "local", MLCallbackSecret: "test"}
+		cfg := &config.Config{LibraryBasePath: t.TempDir(), S3ExportsPrefix: "outgoing/files", S3ImportsPrefix: "incoming/files", AllowStorageMismatch: allow, StorageBackend: "local", MLCallbackSecret: "test", Database: config.DatabaseLogins{Maps: "postgres://maps"}}
 		backends := newStorageBackends(cfg)
 		store := backends.store(nil, cfg, "local", nil)
 		h := &handler.Handler{DB: &database.DB{}, Config: newHandlerConfig(cfg, backends, store)}
+		if h.Config.MapDatabaseURL != cfg.Database.Maps {
+			t.Fatal("the map tools did not get their login")
+		}
 		if !store.LibraryDirs.Reserved("outgoing") || !store.LibraryDirs.Reserved("incoming") || store.AllowStorageMismatch != allow {
 			t.Fatal("library cleanup did not inherit storage settings")
 		}

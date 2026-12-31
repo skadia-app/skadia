@@ -51,11 +51,9 @@ func lockImportJob(ctx context.Context, tx pgx.Tx, job, region string, mode jobL
 		}
 	}
 	var ok bool
-	err := dbaccount.InSystem(ctx, tx, dbaccount.Jobs, func(ctx context.Context) error {
-		return tx.QueryRow(ctx, `SELECT true FROM background_jobs WHERE id=$1::uuid
+	err := tx.QueryRow(ctx, `SELECT true FROM background_jobs WHERE id=$1::uuid
 		AND worker_id=nullif(current_setting('skadia.worker_id',true),'')
 		AND status='running' AND cancel_requested_at IS NULL`+clause, job).Scan(&ok)
-	})
 	if err == nil {
 		err = tx.QueryRow(ctx, `SELECT true FROM geo_areas WHERE working_job_id=$1::uuid AND id=$2`+clause, job, region).Scan(&ok)
 	}

@@ -6,12 +6,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
-	"os/exec"
-	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
+	"github.com/skadia-app/skadia/services/api/internal/extproc"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
@@ -81,8 +80,8 @@ func (h *Handler) runDEMImportJob(jobID, source string) {
 	if !ok {
 		return
 	}
-	reporter := h.mapJobReporter(ctx, jobID)
-	pool := reporter.db.Pool
+	reporter := &jobReporter{db: h.DB, jobID: jobID, stop: ctx}
+	pool := h.DB.MapPool()
 	structure := dbaccount.MapStructure(ctx)
 	defer func() {
 		if rec := recover(); rec != nil {
@@ -119,7 +118,7 @@ func (h *Handler) runDEMImportJob(jobID, source string) {
 	if h.DB.Accounts.Enabled() {
 		_, err = pool.Exec(structure, "VACUUM ANALYZE dem.raster_tiles")
 	} else {
-		err = runVacuumAnalyzeDEM(ctx, h.childApplicationName())
+		err = runVacuumAnalyzeDEM(ctx, h.Config.MapDatabaseURL, dbutil.ApplicationName(pool))
 	}
 	if err != nil {
 		slog.Warn("dem import: VACUUM ANALYZE skipped", "error", err, "job_id", jobID)
@@ -130,48 +129,16 @@ func (h *Handler) runDEMImportJob(jobID, source string) {
 	reporter.Complete()
 }
 
-// childApplicationName is the application_name of the pool's sessions; a
-// server process opens its pool with its task worker's name. Child
-// processes that open their own database sessions pass it on (PGAPPNAME),
-// so that their sessions count as this worker's. "" when the pool sets none.
-func (h *Handler) childApplicationName() string {
-	if h == nil || h.DB == nil || h.DB.Pool == nil {
-		return ""
-	}
-	return h.DB.Pool.Config().ConnConfig.RuntimeParams["application_name"]
-}
-
 // runVacuumAnalyzeDEM runs VACUUM ANALYZE through a psql child process,
 // since VACUUM cannot run inside a pgx transaction. appName, when set,
-// becomes the child's application_name (PGAPPNAME).
-func runVacuumAnalyzeDEM(ctx context.Context, appName string) error {
-	// DATABASE_URL aus Umgebung lesen (wird beim API-Start gesetzt).
-	// Fallback: leerer String → psql nutzt PGDATABASE etc.
-	dbURL := os.Getenv("DATABASE_URL")
-
+// becomes the child's application_name.
+func runVacuumAnalyzeDEM(ctx context.Context, dbURL, appName string) error {
 	args := []string{"-c", "VACUUM ANALYZE dem.raster_tiles;"}
 	if dbURL != "" {
 		args = append([]string{dbURL}, args...)
 	}
-	cmd := exec.CommandContext(ctx, "psql", args...)
-	cmd.Env = psqlChildEnv(os.Environ(), appName)
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := extproc.DatabaseCommand(ctx, appName, "psql", args...).CombinedOutput(); err != nil {
 		return fmt.Errorf("psql VACUUM ANALYZE: %w (output: %s)", err, string(out))
 	}
 	return nil
-}
-
-// psqlChildEnv returns env with PGAPPNAME set to appName (replacing any
-// inherited value); env unchanged when appName is empty.
-func psqlChildEnv(env []string, appName string) []string {
-	if appName == "" {
-		return env
-	}
-	out := make([]string, 0, len(env)+1)
-	for _, entry := range env {
-		if !strings.HasPrefix(entry, "PGAPPNAME=") {
-			out = append(out, entry)
-		}
-	}
-	return append(out, "PGAPPNAME="+appName)
 }

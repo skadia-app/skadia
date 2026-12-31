@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -66,6 +67,14 @@ func IsReadonlyAuthError(err error) bool {
 		return pgErr.Code == "28P01"
 	}
 	return false
+}
+
+// ReadonlyAccessHelp tells an administrator how to give the readonly role its
+// access to this database back. Backups of a database do not contain it.
+func (db *DB) ReadonlyAccessHelp() string {
+	database := db.Pool.Config().ConnConfig.Database
+	return fmt.Sprintf("After a restore the login may lack its access to the database; as the database owner run: GRANT CONNECT ON DATABASE %s TO %s",
+		pgx.Identifier{database}.Sanitize(), pgx.Identifier{dbrole.ForDatabase(dbrole.Readonly, database)}.Sanitize())
 }
 
 func (db *DB) EnsureReadonlyRolePassword(ctx context.Context, databaseURL string) error {

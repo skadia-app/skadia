@@ -182,6 +182,7 @@ type HandlerConfig struct {
 	// instance turned online search off (config.Config.GeosearchOnlineURL).
 	GeosearchOnlineURL string
 	OSMDataDir         string // directory for OSM PBF files (default /data/osm)
+	MapDatabaseURL     string // login of the tools that write map data (config.DatabaseLogins.Maps)
 	DEMDataDir         string // directory for DEM/HGT files (default /data/dem)
 	BRouterSegmentsDir string // directory for BRouter segment files (default /data/brouter/segments)
 	BRouterProfilesDir string // directory for BRouter profile files (default /data/brouter/profiles)

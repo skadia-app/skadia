@@ -86,11 +86,13 @@ func (g *AdoptionGate) Enabled() (bool, string) {
 	return false, "existing geodata not adopted yet"
 }
 
+// areaVolumeLookup reads the volumes in the transaction of a claim, or on db
+// as map work.
 func areaVolumeLookup(ctx context.Context, tx pgx.Tx, db Querier) ([]string, error) {
 	if tx != nil {
-		db = tx
+		return AreaVolumes(ctx, tx)
 	}
-	return AreaVolumes(ctx, db)
+	return AreaVolumes(dbaccount.System(ctx, dbaccount.Maps), db)
 }
 
 // ReconcileDefinition returns the catalogue entry of geodata.reconcile: it

@@ -271,7 +271,7 @@ func TestValidateMaintenanceDeps(t *testing.T) {
 
 func TestTaskEngineConfig(t *testing.T) {
 	cfg := &config.Config{
-		DatabaseURL:        "postgres://example/db",
+		Database:           config.DatabaseLogins{Server: "postgres://example/db"},
 		OSMDataDir:         "/data/osm",
 		DEMDataDir:         "/data/dem",
 		BRouterSegmentsDir: "/data/brouter/segments",
@@ -288,7 +288,7 @@ func TestTaskEngineConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("taskEngineConfig: %v", err)
 	}
-	if tc.WorkerID != "worker-1" || tc.RunsTasks || tc.DatabaseURL != cfg.DatabaseURL {
+	if tc.WorkerID != "worker-1" || tc.RunsTasks || tc.DatabaseURL != cfg.Database.Server {
 		t.Errorf("config = %+v", tc)
 	}
 	if !slices.Equal(tc.Volumes, []string{"osm", "library"}) {

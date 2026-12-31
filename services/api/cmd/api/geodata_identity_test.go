@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -172,18 +173,47 @@ type geoInstance struct {
 	t      *testing.T
 	owner  *pgxpool.Pool
 	router chi.Router
-	tokens map[string]string
+	// runtime and tasks are the geodata work of the server outside requests.
+	runtime geodataRuntime
+	tasks   *tasks.Catalog
+	tokens  map[string]string
 	// ids are the names of the ids of this instance, and names the reverse.
 	ids, names map[string]string
 }
 
+// openServerPools opens the pools of a server on the database of owner: in
+// the strict mode the map pool is one of its own and refuses other work. The
+// test fails on every refusal, also where the server hides it.
+func openServerPools(t *testing.T, owner *pgxpool.Pool, mode dbaccount.Mode) *database.DB {
+	t.Helper()
+	dsn := owner.Config().ConnString()
+	db, err := database.NewSetup(t.Context(), dsn, "synthetic-server", mode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		db.Close()
+		if counts := db.Accounts.ReportCounts(); len(counts) != 0 {
+			t.Errorf("database identity checks: %v", counts)
+		}
+	})
+	if err := db.StartRuntime(t.Context(), dsn); err != nil {
+		t.Fatal(err)
+	}
+	if separate := db.MapPool() != db.Pool; separate != (mode != dbaccount.Off) {
+		t.Fatalf("map pool of its own: %v", separate)
+	}
+	return db
+}
+
 func newGeoInstance(t *testing.T, mode dbaccount.Mode) *geoInstance {
 	t.Helper()
-	pool, sw, owner := strict.OpenPrepared(t, installation, mode)
+	_, _, owner := strict.OpenPrepared(t, installation, mode)
+	db := openServerPools(t, owner, mode)
 	ctx := t.Context()
 	g := &geoInstance{t: t, owner: owner, tokens: map[string]string{}, ids: map[string]string{}, names: map[string]string{}}
 	cfg := &config.Config{JWTSecretBytes: []byte(strings.Repeat("x", 32)), JWTSecret: strings.Repeat("ab", 32),
-		OSMDataDir: t.TempDir(), DEMDataDir: t.TempDir(), OfflineMapUpstreamURL: "https://example.invalid"}
+		OSMDataDir: t.TempDir(), DEMDataDir: t.TempDir(), OfflineMapDir: t.TempDir(), OfflineMapUpstreamURL: "https://example.invalid"}
 	for i, name := range []string{"admin", "member", "other", "third", "hidden"} {
 		id := uuid.NewString()
 		g.name(name, id)
@@ -223,11 +253,14 @@ func newGeoInstance(t *testing.T, mode dbaccount.Mode) *geoInstance {
 		}
 	}
 
-	db := &database.DB{Pool: pool, Accounts: sw}
+	store, err := offlinemap.NewLocalStore(cfg.OfflineMapDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	st := settings.NewSettingsStore(db, secretstoretest.Ring(1), "local")
 	// A manually placed archive is replaced once an admin confirms it.
 	legacy := func(context.Context) (offlinemap.LegacyInfo, bool) { return offlinemap.LegacyInfo{}, true }
-	rt := newGeodataRuntime(geodataDeps{cfg: cfg, db: db, settings: st, offlineLegacy: legacy})
+	rt := newGeodataRuntime(geodataDeps{cfg: cfg, db: db, settings: st, offlineStore: store, offlineLegacy: legacy})
 	rt.inventory.Interval = time.Nanosecond
 	geo := rt.handler
 	geo.Configured, geo.Policy = nil, nil
@@ -237,8 +270,11 @@ func newGeoInstance(t *testing.T, mode dbaccount.Mode) *geoInstance {
 
 	cat := tasks.NewCatalog()
 	registerGeodataTasks(cat.Register, rt.reconciler, rt.refresher, rt.rebuilder, rt.formatter, rt.changer, rt.offline, rt.gate)
-	rt.gate.SetAdopted()
-	engine, err := tasks.New(pool, tasks.Config{Catalog: cat, Settings: st, Metrics: observability.NewTaskMetrics(prometheus.NewRegistry())}, tasks.Hooks{})
+	if ok, reason := rt.gate.Enabled(); !ok {
+		t.Fatalf("adopted installation: %s", reason)
+	}
+	g.runtime, g.tasks = rt, cat
+	engine, err := tasks.New(db.Pool, tasks.Config{Catalog: cat, Settings: st, Metrics: observability.NewTaskMetrics(prometheus.NewRegistry())}, tasks.Hooks{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,5 +488,91 @@ func TestGeodataRoutes_SameInEveryMode(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// quietReporter takes the progress of a run without recording it.
+type quietReporter struct{}
+
+func (quietReporter) SetPhase(string)                   {}
+func (quietReporter) SetTotal(int64)                    {}
+func (quietReporter) SetProgress(int64)                 {}
+func (quietReporter) SetMessage(string, map[string]any) {}
+func (quietReporter) BeginUnit(string, time.Duration)   {}
+func (quietReporter) PauseDiskGuard(bool)               {}
+
+// The work of the server outside requests keeps to its pools too: map work
+// on the map pool, everything else on the main pool. openServerPools fails
+// the test on a statement that takes the other one.
+func TestGeodataTasksKeepToTheirPools(t *testing.T) {
+	g := newGeoInstance(t, dbaccount.Strict)
+	maps := dbaccount.System(t.Context(), dbaccount.Maps)
+	job := func(key string) string {
+		t.Helper()
+		var id string
+		if err := g.owner.QueryRow(maps, `INSERT INTO background_jobs (user_id, job_type, task_key, status, worker_id)
+			VALUES ('system', $1, $1, 'running', 'synthetic-server') RETURNING id`, key).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	run := func(key, id string, params any) error {
+		t.Helper()
+		def, ok := g.tasks.Lookup(key)
+		if !ok {
+			t.Fatalf("%s is not registered", key)
+		}
+		if def.VolumesFn != nil {
+			if _, err := def.VolumesFn(dbaccount.System(t.Context(), dbaccount.Settings), nil); err != nil {
+				t.Errorf("%s: volumes: %v", key, err)
+			}
+		}
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = def.Run(maps, tasks.RunContext{JobID: id, UserID: "system", Params: raw, Reporter: quietReporter{}, TriggeredBy: tasks.TriggerManual})
+		g.exec(`UPDATE background_jobs SET status = 'completed' WHERE id = $1`, id)
+		return err
+	}
+
+	if _, err := g.runtime.reloader.CheckVersion(maps); err != nil {
+		t.Errorf("version: %v", err)
+	}
+	for _, key := range []string{geodata.ReconcileKey, geodata.RefreshKey, geodata.RebuildDerivedKey, geodata.SegmentFormatKey} {
+		if err := run(key, job(key), map[string]any{}); err != nil {
+			t.Errorf("%s: %v", key, err)
+		}
+	}
+
+	offline := job(geodata.OfflineMapKey)
+	if err := run(geodata.OfflineMapKey, offline, map[string]any{}); err != nil {
+		t.Errorf("offline map: %v", err)
+	}
+	var recorded bool
+	if err := g.owner.QueryRow(maps, `SELECT metadata ? 'cells_built' FROM background_jobs WHERE id = $1`, offline).Scan(&recorded); err != nil || !recorded {
+		t.Errorf("figures of the offline map run recorded: %v, %v", recorded, err)
+	}
+
+	rec := g.send("admin", http.MethodPost, geoAdminPath+"/areas", `{"kind":"catalog","region_id":"malta","features":["osm_data"]}`)
+	var created time.Time
+	if err := g.owner.QueryRow(maps, `SELECT created_at FROM geo_areas WHERE id = 'malta'`).Scan(&created); err != nil {
+		t.Fatalf("add an area: %d %.300s, %v", rec.Code, rec.Body, err)
+	}
+	change := func(id string) (string, error) {
+		job := job(geodata.ChangeAreaKey)
+		return job, run(geodata.ChangeAreaKey, job, geodata.ChangeAreaParams{AreaID: id, AreaCreatedAt: created, AutoUpdate: new(bool)})
+	}
+	applied, err := change("malta")
+	if err != nil {
+		t.Errorf("planned change: %v", err)
+	}
+	var marked bool
+	if err := g.owner.QueryRow(maps, `SELECT COALESCE(metadata, '{}') <> '{}' FROM background_jobs WHERE id = $1`, applied).Scan(&marked); err != nil || !marked {
+		t.Errorf("planned change marked as applied: %v, %v", marked, err)
+	}
+	_, err = change("missing")
+	if skipped, ok := errors.AsType[*tasks.SkippedError](err); !ok || skipped.Reason != geodata.SkipAreaGone {
+		t.Errorf("planned change of a missing area: %v", err)
 	}
 }

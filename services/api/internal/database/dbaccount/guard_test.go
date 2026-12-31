@@ -24,6 +24,10 @@ var sessionSQL = regexp.MustCompile(`(?i)(?:\bset_config\s*\(\s*'|(?:^|;|\bbegin
 var sessionSchema = regexp.MustCompile(`(?i)\bset\s+(?:(?:local|session)\s+)?schema\s+'`)
 var tempSQL = regexp.MustCompile(`(?i)\bcreate\s+temp(?:orary)?\s+table\s+(?:if\s+not\s+exists\s+)?([^\s(;]*)[^;]*`)
 var dropOnCommit = regexp.MustCompile(`(?i)\bon\s+commit\s+drop\b`)
+
+// loginVariable matches the names of the environment variables that hold a
+// database login.
+var loginVariable = regexp.MustCompile(`^(?:[A-Z0-9_]+_)?DATABASE_URL$`)
 var chunkSQL = regexp.MustCompile(`(?i)\b(?:_timescaledb_internal|_hyper_|_compressed_hypertable_|compress_hyper_)`)
 
 // purposes are the names of the declared purposes.
@@ -52,7 +56,7 @@ func sourceUses(path string, src []byte) (string, error) {
 	for _, imp := range file.Imports {
 		name, _ := strconv.Unquote(imp.Path.Value)
 		switch name {
-		case "database/sql", "github.com/jackc/pgx/v5/stdlib", "github.com/skadia-app/skadia/services/api/internal/database", "github.com/skadia-app/skadia/services/api/internal/database/dbaccount", "github.com/jackc/pgx/v5/pgxpool", "github.com/jackc/pgx/v5/pgconn":
+		case "database/sql", "github.com/jackc/pgx/v5/stdlib", "github.com/skadia-app/skadia/services/api/internal/database", "github.com/skadia-app/skadia/services/api/internal/database/dbaccount", "github.com/jackc/pgx/v5/pgxpool", "github.com/jackc/pgx/v5/pgconn", "os", "os/exec", "syscall":
 			name = filepath.Base(name)
 		case "github.com/jackc/pgx/v5":
 			name = "pgx"
@@ -111,6 +115,11 @@ func sourceUses(path string, src []byte) (string, error) {
 						"database.New", "database.NewForWorker", "database.NewSetup", "dbaccount.Setup", "dbaccount.MapStructure", "dbaccount.FreeSQL", "dbaccount.InstallMaps", "dbaccount.InstallReadonly", "dbaccount.InstallSetup",
 						"dbaccount.FollowUp":
 						add(op)
+					// A child process gets its environment from extproc,
+					// which keeps the logins back.
+					case "exec.Command", "exec.CommandContext", "exec.Cmd", "os.StartProcess", "os.Environ",
+						"syscall.StartProcess", "syscall.ForkExec", "syscall.Exec", "syscall.Environ":
+						add(op)
 					}
 					// A tool works with the rights of its account. One that
 					// switches to a purpose, or names one to pass it on, is
@@ -122,6 +131,10 @@ func sourceUses(path string, src []byte) (string, error) {
 			case *ast.BasicLit:
 				if e.Kind == token.STRING {
 					sql, _ := strconv.Unquote(e.Value)
+					// The program takes its logins from config.DatabaseLogins.
+					if loginVariable.MatchString(sql) {
+						add("env:" + sql)
+					}
 					sql = sqlComment.ReplaceAllString(sql, " ")
 					for _, m := range sessionSQL.FindAllStringSubmatch(sql, -1) {
 						add(strings.ToLower(m[1]))
@@ -179,8 +192,10 @@ func TestSessionBoundaries(t *testing.T) {
 		if uses != "" {
 			for op := range strings.SplitSeq(uses, "\n") {
 				site := path + " " + op
-				if !allowed[site] {
-					t.Errorf("%s: use the shared database pool and dbaccount helpers. Review any necessary exception in testdata/session-uses.txt", site)
+				if !allowed[site] && strings.HasSuffix(op, ":MapPool") {
+					t.Errorf("%s: only code that works on the map data alone, as dbaccount.Maps or dbaccount.MapStructure, may use the map pool; requests, jobs and settings use the main pool. List such code in testdata/session-uses.txt", site)
+				} else if !allowed[site] {
+					t.Errorf("%s: use the shared database pool, the logins of config.DatabaseLogins, the dbaccount helpers and extproc for other programs. Review any necessary exception in testdata/session-uses.txt", site)
 				}
 				delete(allowed, site)
 			}
@@ -199,6 +214,8 @@ func TestSourceUses(t *testing.T) {
 	src := []byte(`package sample
  import p "github.com/jackc/pgx/v5/pgxpool"
  import "github.com/jackc/pgx/v5/stdlib"
+ import "os/exec"
+ import system "os"
  func (a A) f(){ _=p.NewWithConfig; _=x.PgConn()
  _="/* setup */ SET LOCAL ROLE example; reset search_path; select set_config ('app.current_user_id','value',true)"
  _="SELECT 1 FROM _timescaledb_internal._hyper_1_2_chunk" }
@@ -206,7 +223,9 @@ func TestSourceUses(t *testing.T) {
  _="DO $$ BEGIN SET ROLE example; END $$"; _="-- setup\nSET SCHEMA 'abc'" }
  func staging(){ _="CREATE TEMPORARY TABLE IF NOT EXISTS old(i int); CREATE TEMP TABLE tmp(i int) ON COMMIT DROP" }
  func move(){_="ALTER TABLE "+table+" SET SCHEMA public"}
- func ordinary(){_=x.PgConn(); _="UPDATE t SET role = $1"; _="SELECT set_config('skadia.worker_id',$1,true)" }`)
+ func login(){_=os.Getenv("OTHER_DATABASE_URL"); const name = "DATABASE_URL"}
+ func child(){_=exec.CommandContext; _=system.Environ}
+ func ordinary(){_=x.PgConn(); _=os.Getenv; _=exec.LookPath; _="DATABASE_URL is required"; _="UPDATE t SET role = $1"; _="SELECT set_config('skadia.worker_id',$1,true)" }`)
 	got, err := sourceUses("sample.go", src)
 	if err != nil || got != `A.f:app.current_user_id
 A.f:chunk
@@ -216,6 +235,10 @@ A.f:search_path
 B.f:role
 B.f:schema
 B.f:stdlib.OpenDB
+child:exec.CommandContext
+child:os.Environ
+login:env:DATABASE_URL
+login:env:OTHER_DATABASE_URL
 staging:temp:old` {
 		t.Fatalf("got %q: %v", got, err)
 	}

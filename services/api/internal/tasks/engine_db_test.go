@@ -15,7 +15,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/observability"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
@@ -1277,44 +1276,5 @@ func TestEngine_LocalOwnershipLossMarksCompletion(t *testing.T) {
 	row := env.runs(id)[0]
 	if row.err == nil || *row.err != CodeInterrupted || row.meta["ownership_lost"] != true {
 		t.Fatalf("live worker did not distinguish its own stop: %+v", row)
-	}
-}
-
-func TestProgressWithOccupiedMainPool(t *testing.T) {
-	env := newEngineTestEnv(t)
-	e := env.engine("progress", func(c *Config) { c.Timing.StatementTO = 2 * time.Second })
-	id := env.insertStampedJob(e.WorkerID(), env.key("progress"), false)
-	sw := dbaccount.NewSwitch(dbaccount.Strict)
-	reserve := func(size int32, install func(*pgxpool.Config) error, ctx context.Context) *pgxpool.Pool {
-		t.Helper()
-		cfg := env.pool.Config()
-		cfg.MaxConns = size
-		cfg.MinConns = 0
-		if err := install(cfg); err != nil {
-			t.Fatal(err)
-		}
-		pool, err := pgxpool.NewWithConfig(ctx, cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(pool.Close)
-		conn, err := pool.Acquire(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(conn.Release)
-		return pool
-	}
-	main := reserve(1, sw.Install, dbaccount.System(t.Context(), dbaccount.Jobs))
-	maps := reserve(2, sw.InstallMaps, dbaccount.MapStructure(t.Context()))
-	previous := e.pool
-	e.pool = main
-	defer func() { e.pool = previous }()
-	e.cfg.MapPool = maps
-	r := &runReporter{e: e.Engine, jobID: id, mapProgress: true}
-	r.SetProgress(12)
-	var n int
-	if err := env.pool.QueryRow(t.Context(), "SELECT progress_current FROM background_jobs WHERE id=$1", id).Scan(&n); err != nil || n != 12 || sw.Reports() != 0 {
-		t.Fatal(n, err, sw.ReportCounts())
 	}
 }

@@ -70,6 +70,9 @@ func (s *Switch) part(ctx context.Context, tx pgx.Tx, change func(context.Contex
 		s.report("invalid identity")
 		return want.err
 	}
+	if err := s.refuseOtherWork(state, want); err != nil {
+		return err
+	}
 	if want.readOnly && !want.system() {
 		var readOnly bool
 		if err := tx.QueryRow(ctx, "SELECT current_setting('transaction_read_only')::boolean").Scan(&readOnly); err != nil {

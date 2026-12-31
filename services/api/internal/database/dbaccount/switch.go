@@ -160,6 +160,7 @@ type session struct {
 	bound, current      identity
 	ready, initializing bool
 	reader              bool // Dedicated login, with the caller identity retained for statement checks.
+	maps                bool // Session of the map pool; see refuseOtherWork.
 	lent                *agentPart
 }
 

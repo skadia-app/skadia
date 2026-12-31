@@ -34,7 +34,7 @@ func (e *Engine) startRun(cr claimedRun) {
 	j.beginUnit("", 0, e.now())
 	e.addJob(j)
 	e.spawnLocalJob(j, ctx, func(ctx context.Context) {
-		rep := &runReporter{e: e, mapProgress: cr.def.MapProgress, jobID: cr.jobID, job: j}
+		rep := &runReporter{e: e, jobID: cr.jobID, job: j}
 		var peak int64
 		guardDone := make(chan struct{})
 		guardCtx, guardCancel := context.WithCancel(dbaccount.System(ctx, dbaccount.Jobs))

@@ -1,0 +1,53 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/skadia-app/skadia/services/api/internal/config"
+	"github.com/skadia-app/skadia/services/api/internal/database"
+)
+
+// Usage: api setup
+// Sets up the database without starting a server: migrations, roles and
+// access rules, the passwords of the read-only and the tile server login, and
+// the development account. Idempotent, also next to running servers and other
+// setups. It takes the same environment as the server.
+// Exit codes: 0 done, 1 failure (see the log), 2 usage.
+func runSetupCLI(args []string) int {
+	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
+	fs.Usage = func() {
+		fmt.Fprintln(fs.Output(), "Usage: api setup")
+		fmt.Fprintln(fs.Output(), "Applies the migrations, access rules and login passwords to the database and exits. The server does the same when it starts.")
+	}
+	if err := fs.Parse(args); err != nil {
+		return flagExitCode(err)
+	}
+	if fs.NArg() > 0 {
+		fs.Usage()
+		return 2
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		slog.Error("failed to load config", "error", err)
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	db, err := database.New(ctx, cfg.Database.Setup)
+	if err != nil {
+		slog.Error("failed to connect to database", "error", err)
+		return 1
+	}
+	defer db.Close()
+	if !setUpInstallation(ctx, db, cfg) {
+		return 1
+	}
+	slog.Info("database setup finished")
+	return 0
+}

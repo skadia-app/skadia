@@ -159,7 +159,6 @@ type Config struct {
 	// DatabaseURL is used for the dedicated heartbeat connection.
 	DatabaseURL string
 	Accounts    *dbaccount.Switch
-	MapPool     *pgxpool.Pool
 	// Catalog nil = the default catalogue (Register).
 	Catalog *Catalog
 	// Settings reads the tasks.* settings; *settings.SettingsStore. It must

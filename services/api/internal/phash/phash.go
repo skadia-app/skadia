@@ -15,15 +15,15 @@ import (
 	"io"
 	"math/bits"
 	"os"
-	"os/exec"
 	"strings"
-	"time"
 
 	"github.com/bep/imagemeta"
 	"github.com/corona10/goimagehash"
 	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/tiff"
 	_ "golang.org/x/image/webp"
+
+	"github.com/skadia-app/skadia/services/api/internal/extproc"
 )
 
 const (
@@ -252,7 +252,7 @@ func computeVideoFrameContext(ctx context.Context, videoData []byte, atSeconds f
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	cmd := exec.CommandContext(ctx, "ffmpeg",
+	cmd := extproc.Command(ctx, "ffmpeg",
 		"-hide_banner", "-loglevel", "error",
 		"-ss", fmt.Sprintf("%.2f", atSeconds),
 		"-i", "pipe:0",
@@ -261,7 +261,6 @@ func computeVideoFrameContext(ctx context.Context, videoData []byte, atSeconds f
 		"-vcodec", "png",
 		"pipe:1",
 	)
-	cmd.WaitDelay = 5 * time.Second
 	cmd.Stdin = bytes.NewReader(videoData)
 	var out bytes.Buffer
 	cmd.Stdout = &out
@@ -353,7 +352,7 @@ func decodeViaFFmpeg(ctx context.Context, data []byte, ext string) (image.Image,
 		defer cleanup()
 	}
 
-	cmd := exec.CommandContext(ctx, "ffmpeg",
+	cmd := extproc.Command(ctx, "ffmpeg",
 		"-hide_banner", "-loglevel", "error",
 		"-i", input,
 		"-frames:v", "1",
@@ -361,7 +360,6 @@ func decodeViaFFmpeg(ctx context.Context, data []byte, ext string) (image.Image,
 		"-vcodec", "png",
 		"pipe:1",
 	)
-	cmd.WaitDelay = 5 * time.Second
 	if ext == "" {
 		cmd.Stdin = bytes.NewReader(data)
 	}

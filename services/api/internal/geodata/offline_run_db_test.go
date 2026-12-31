@@ -1532,7 +1532,7 @@ func TestMapJobMetadataAccess(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	run := offlineRun{db: pool, jobID: id, cellsBuilt: 2}
+	run := offlineRun{b: NewOfflineBuilder(OfflineConfig{DB: pool}), db: pool, jobID: id, cellsBuilt: 2}
 	run.recordMetadata(ctx)
 	tx, err := pool.Begin(ctx)
 	if err != nil {

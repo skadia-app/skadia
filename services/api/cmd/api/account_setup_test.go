@@ -64,7 +64,7 @@ func TestStrictInstallation(t *testing.T) {
 		t.Fatal("invalid test URL")
 	}
 	reader.User = url.UserPassword(dbrole.Readonly, uuid.NewString())
-	if !prepareInstallation(ctx, db, &config.Config{DatabaseURL: dsn, ReadonlyDatabaseURL: reader.String()}) {
+	if !prepareInstallation(ctx, db, &config.Config{Database: config.DatabaseLogins{Setup: dsn, Readonly: reader.String()}}) {
 		t.Fatal("initial setup")
 	}
 	if err = setup.QueryRow(owner, "SELECT count(*) FROM users").Scan(&n); err != nil || n != 0 {
@@ -241,7 +241,7 @@ func serveAccountChild(t *testing.T, mode dbaccount.Mode) {
 		t.Setenv(key, "")
 	}
 	cfg := loadServerConfig()
-	if testdb.ValidateDSN(cfg.DatabaseURL, "") != nil {
+	if testdb.ValidateDSN(cfg.Database.Server, "") != nil {
 		t.Fatal("expected isolated test database")
 	}
 	cfg.LibraryBasePath, cfg.ExportsBasePath, cfg.ImportsBasePath = library, exports, imports

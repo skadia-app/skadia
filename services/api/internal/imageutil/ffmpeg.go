@@ -5,9 +5,9 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
-	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/extproc"
 )
 
 // GenerateThumbnailFFmpeg extrahiert einen Frame aus einem Video oder dekodiert ein
@@ -62,8 +62,7 @@ func GenerateThumbnailFFmpegContext(ctx context.Context, inputBytes []byte, ext 
 		"-vcodec", "mjpeg",
 		"pipe:1",
 	)
-	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
-	cmd.WaitDelay = 5 * time.Second
+	cmd := extproc.Command(ctx, "ffmpeg", args...)
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

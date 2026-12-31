@@ -3,8 +3,10 @@ package osm
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -200,6 +202,46 @@ func TestFirstImportBuildPool(t *testing.T) {
 		t.Fatal(dropped, err)
 	}
 	f.check(t, "NOT EXISTS(TABLE osm_ways) AND to_regnamespace('"+b.schema+"') IS NULL")
+}
+
+// blockedProgress holds up the first report until release is closed.
+type blockedProgress struct {
+	phaseRecorder
+	release chan struct{}
+	values  []int64
+}
+
+func (r *blockedProgress) SetProgress(n int64) {
+	if r.values = append(r.values, n); len(r.values) == 1 {
+		<-r.release
+	}
+}
+
+func TestFirstImportSlowProgress(t *testing.T) {
+	f := newFirstFixture(t)
+	f.stage(t)
+	b := f.prepare(t)
+	b.tuning = tuneBuild(2 * gib)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	progress := &blockedProgress{release: make(chan struct{})}
+	done := make(chan error, 1)
+	go func() { done <- b.build(ctx, f.Pool, progress) }()
+	built := 0
+	for built < len(b.tables) {
+		if err := f.Pool.QueryRow(ctx, "SELECT count(*) FROM pg_tables WHERE schemaname=$1", b.schema).Scan(&built); err != nil {
+			t.Errorf("%d of %d tables built while the report waits: %v", built, len(b.tables), err)
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	close(progress.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !slices.IsSorted(progress.values) || progress.values[len(progress.values)-1] != int64(len(b.tables)) {
+		t.Fatalf("progress %v of %d tables", progress.values, len(b.tables))
+	}
 }
 
 func TestMapMergeScopesStagingAccess(t *testing.T) {
