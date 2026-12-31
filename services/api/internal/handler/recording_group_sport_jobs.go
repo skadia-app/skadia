@@ -26,7 +26,7 @@ func (h *Handler) runRecordingSportJob(ctx context.Context, job *database.LeaseJ
 		}
 		if err := db.DelayRecordingSportGroup(run.Ctx(), user, job.Item); err != nil && !errors.Is(err, database.ErrNotFound) {
 			if database.IsRecordingGroupBusy(err) {
-				return run.RetryLater(leaseJobTick)
+				return run.RetryLater(LeaseJobTick)
 			}
 			return run.Error(err, silentLeaseJob)
 		}
