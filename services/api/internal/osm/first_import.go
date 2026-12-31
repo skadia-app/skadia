@@ -11,6 +11,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // EnrichWays is the category gate shared with the following enrichment step.
@@ -24,7 +26,10 @@ func (p *Pipeline) firstImport(ctx context.Context, conn *pgxpool.Conn, b *impor
 		slog.Info("osm import: using region merge", "region", b.region, "job_missing", job == "", "schema_check_missing", p.CheckSchema == nil)
 		return false, nil
 	}
-	b.checkSchema = p.CheckSchema
+	// The login that builds the tables may not read the schema version itself.
+	b.checkSchema = func(ctx context.Context, tx pgx.Tx) error {
+		return dbaccount.InSystem(ctx, tx, dbaccount.Maps, func(ctx context.Context) error { return p.CheckSchema(ctx, tx) })
+	}
 	if err := b.prepareImport(ctx, conn, job); err != nil {
 		if canMerge(ctx, err) {
 			slog.Info("osm import: using region merge", "region", b.region, "reason", err)

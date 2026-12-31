@@ -24,8 +24,12 @@ type firstFixture struct {
 
 func newFirstFixture(t *testing.T) *firstFixture {
 	t.Helper()
+	return newFirstFixtureAt(t, installation.DSN(t))
+}
+
+func newFirstFixtureAt(t *testing.T, url string) *firstFixture {
+	t.Helper()
 	ctx := t.Context()
-	url := installation.DSN(t)
 	pool, job := osmtest.ImportWorker(t, url)
 	publisher, err := pool.Acquire(ctx)
 	if err != nil {
@@ -253,8 +257,12 @@ func TestMapMergeScopesStagingAccess(t *testing.T) {
 // boundMaps opens the map pool of a server that binds its sessions.
 func (f *firstFixture) boundMaps(t *testing.T, conns int32) (*pgxpool.Pool, *dbaccount.Switch) {
 	t.Helper()
+	return bindMaps(t, f.Pool.Config(), conns)
+}
+
+func bindMaps(t *testing.T, cfg *pgxpool.Config, conns int32) (*pgxpool.Pool, *dbaccount.Switch) {
+	t.Helper()
 	sw := dbaccount.NewSwitch(dbaccount.Strict)
-	cfg := f.Pool.Config()
 	cfg.MaxConns = conns
 	if err := sw.InstallMaps(cfg); err != nil {
 		t.Fatal(err)
