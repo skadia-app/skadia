@@ -29,6 +29,7 @@ import nats_photo_state
 from db import ACTIVE_FILE_SQL
 from nats_runtime import MAX_RETRIES, get_metrics
 from tests.conftest import seed_user
+from tests.service_login import SETTINGS, ServiceConnection
 
 
 class Message:
@@ -214,6 +215,19 @@ def synthetic_embeddings(monkeypatch):
     monkeypatch.setattr(
         nats_photo, "image_model", types.SimpleNamespace(photo=nullcontext, accepting=True, request=lambda: None)
     )
+
+
+@pytest.mark.asyncio
+async def test_login_of_the_service_writes_an_embedding_on_a_fresh_connection(photo_users, service_url):
+    """The driver changes a setting when a new connection first meets the vector type."""
+    pool, users = photo_users
+    photo = await add_photo(pool, users[0])
+    async with asyncpg.create_pool(service_url, min_size=1, max_size=1) as fresh:
+        assert (await process(fresh, photo, successful_download)).acked == 1
+    async with pool.acquire() as conn:
+        assert await conn.fetchval(
+            "SELECT clip_embedding IS NOT NULL FROM activity_photos WHERE id=$1", photo["photo_id"]
+        )
 
 
 @pytest.mark.asyncio
@@ -416,7 +430,16 @@ async def photo_jobs(pool: asyncpg.Pool, user: str) -> list[tuple]:
 async def test_workers_starting_together_share_one_job(photo_users, monkeypatch):
     pool, users = photo_users
     await add_photo(pool, users[0])
-    starting = [await asyncpg.create_pool(os.environ["TEST_DATABASE_URL"], min_size=1, max_size=1) for _ in range(2)]
+    starting = [
+        await asyncpg.create_pool(
+            os.environ["TEST_DATABASE_URL"],
+            min_size=1,
+            max_size=1,
+            connection_class=ServiceConnection,
+            server_settings=SETTINGS,
+        )
+        for _ in range(2)
+    ]
     try:
         await start_workers(starting, monkeypatch)
         [(job, *state)] = await photo_jobs(pool, users[0])
@@ -442,7 +465,16 @@ async def test_starting_workers_keep_the_running_job_of_another_worker(photo_use
         return b"synthetic-image"
 
     worker = asyncio.create_task(process(pool, photo, slow_download))
-    starting = [await asyncpg.create_pool(os.environ["TEST_DATABASE_URL"], min_size=1, max_size=1) for _ in range(2)]
+    starting = [
+        await asyncpg.create_pool(
+            os.environ["TEST_DATABASE_URL"],
+            min_size=1,
+            max_size=1,
+            connection_class=ServiceConnection,
+            server_settings=SETTINGS,
+        )
+        for _ in range(2)
+    ]
     try:
         await asyncio.wait_for(started.wait(), 5)
         [(job, *state)] = await photo_jobs(pool, users[0])
@@ -461,7 +493,13 @@ async def test_starting_workers_keep_the_running_job_of_another_worker(photo_use
 
 
 @pytest.mark.asyncio
-async def test_next_catch_up_continues_the_job_of_a_lost_worker(photo_users, monkeypatch):
+@pytest.mark.parametrize(
+    ("lost_login", "next_login"), [("service", "service"), ("owner", "service"), ("service", "owner")]
+)
+async def test_next_catch_up_continues_the_job_of_a_lost_worker(
+    photo_users, service_url, monkeypatch, lost_login, next_login
+):
+    """Two workers share the photos, also while only one of them has the login of the service."""
     pool, users = photo_users
     photo = await add_photo(pool, users[0])
     started = asyncio.Event()
@@ -471,33 +509,44 @@ async def test_next_catch_up_continues_the_job_of_a_lost_worker(photo_users, mon
         await asyncio.Event().wait()
         return b"unreachable"
 
+    def of_another_process(patch) -> None:
+        patch.setattr(nats_photo, "_photo_embed_semaphore", asyncio.Semaphore(1))
+
+    logins = {"service": service_url, "owner": os.environ["TEST_DATABASE_URL"]}
     lost = await asyncpg.create_pool(
-        os.environ["TEST_DATABASE_URL"],
-        min_size=1,
-        max_size=1,
-        server_settings={"application_name": "lost-photo-worker"},
+        logins[lost_login], min_size=1, max_size=1, server_settings={"application_name": "lost-photo-worker"}
     )
+    successor = await asyncpg.create_pool(logins[next_login], min_size=1, max_size=2)
     worker = asyncio.create_task(process(lost, photo, endless_download))
     try:
         await asyncio.wait_for(started.wait(), 5)
         [(job, *_)] = await photo_jobs(pool, users[0])
-        # A killed process never runs its cleanup: only its connection ends.
+        with monkeypatch.context() as other:
+            of_another_process(other)
+            assert (await asyncio.wait_for(process(successor, photo, failing_download), 5)).naked == 0
         async with pool.acquire() as conn:
+            # What the API does about lost servers leaves this worker alone.
+            await conn.execute(
+                "SELECT skadia_cancel_worker_queries('skadia-api:synthetic', '0'::interval), skadia_reap_worker_sessions(0)"
+            )
+            assert await photo_jobs(pool, users[0]) == [(job, "running", 0, 0)]
+            # A killed process never runs its cleanup: only its connection ends.
             assert await conn.fetchval(
                 "SELECT bool_and(pg_terminate_backend(pid, 5000)) FROM pg_stat_activity "
                 "WHERE application_name='lost-photo-worker' AND datname=current_database()"
             )
-        selected = await scan(pool, monkeypatch)
+        selected = await scan(successor, monkeypatch)
         assert photo["photo_id"] in [row["photo_id"] for row in selected]
         assert await photo_jobs(pool, users[0]) == [(job, "running", 0, 1)]
         with monkeypatch.context() as other:
-            other.setattr(nats_photo, "_photo_embed_semaphore", asyncio.Semaphore(1))
-            assert (await asyncio.wait_for(process(pool, photo, successful_download, delivery=2), 5)).acked == 1
+            of_another_process(other)
+            assert (await asyncio.wait_for(process(successor, photo, successful_download, delivery=2), 5)).acked == 1
+        await scan(successor, monkeypatch)
     finally:
         worker.cancel()
         await asyncio.gather(worker, return_exceptions=True)
         lost.terminate()
-    await scan(pool, monkeypatch)
+        await successor.close()
     assert await photo_jobs(pool, users[0]) == [(job, "completed", 1, 1)]
 
 
