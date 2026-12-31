@@ -17,6 +17,9 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
+// TestServerTakeover also starts the previous version of the program with this
+// variable and the name of this test. Rename them in two steps: the new name
+// first has to be in the version before.
 const settingChildEnv = "SKADIA_TEST_SETTING_CHILD"
 
 // The setting alone decides how a server binds its work. Every change is a
