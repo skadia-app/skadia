@@ -31,6 +31,10 @@ function courseGeometry(raw: string) {
   return geometry
 }
 
+/** Beside the chart the map is as high as the chart, but not lower than this. */
+const HEIGHT_CLASS = 'h-48 sm:h-72 lg:h-auto lg:min-h-[350px]'
+
+/** The map of a segment. It has no border, as it fills the place it is put in. */
 export function SegmentMinimap({ segment, overlay, onHide }: SegmentMinimapProps) {
   const { t } = useTranslation()
   const previousTrack = overlay?.track
@@ -110,20 +114,14 @@ export function SegmentMinimap({ segment, overlay, onHide }: SegmentMinimapProps
 
   if (!segment.track_geojson) {
     return (
-      <div
-        className="border border-neutral-200 dark:border-neutral-800 rounded-lg overflow-hidden bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center"
-        style={{ height: '350px' }}
-      >
-        <span className="text-neutral-400 text-sm">{t('segmentDetail.minimap.noMapData')}</span>
+      <div className={`flex items-center justify-center bg-neutral-100 dark:bg-neutral-800 lg:h-full ${HEIGHT_CLASS}`}>
+        <span className="text-sm text-neutral-500 dark:text-neutral-400">{t('segmentDetail.minimap.noMapData')}</span>
       </div>
     )
   }
 
   return (
-    <div
-      id="segment-map"
-      className="min-w-0 border border-neutral-200 dark:border-neutral-800 rounded-lg overflow-hidden"
-    >
+    <div id="segment-map" className="flex h-full min-w-0 flex-col">
       {overlay && (
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-white dark:bg-neutral-900 text-sm text-neutral-800 dark:text-neutral-100">
           <div className="min-w-0 space-y-1">
@@ -150,7 +148,7 @@ export function SegmentMinimap({ segment, overlay, onHide }: SegmentMinimapProps
           </button>
         </div>
       )}
-      <div ref={mapContainer} style={{ height: '350px', width: '100%' }} />
+      <div ref={mapContainer} className={`w-full lg:flex-1 ${HEIGHT_CLASS}`} />
     </div>
   )
 }

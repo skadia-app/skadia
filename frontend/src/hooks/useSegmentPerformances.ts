@@ -59,6 +59,8 @@ export interface SegmentAnswersState {
   answers: SegmentAnswers | undefined
   isFetching: boolean
   isError: boolean
+  /** The own times failed to load. */
+  timesFailed: boolean
   /** There is no public offer: it failed to load, or an older server does not say what there are times for. */
   versionsFailed: boolean
   /** Loads again what failed. */
@@ -98,6 +100,7 @@ export function useSegmentAnswers(segmentId: string, viewerId?: string): Segment
     answers: last.current?.answers,
     isFetching,
     isError,
+    timesFailed: !!viewerId && times.isError,
     versionsFailed,
     retry: () => {
       if (times.isError) void times.refetch()

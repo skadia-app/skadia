@@ -19,7 +19,7 @@ export function SegmentResultTabs({ tabs, active, counts, onSelect, children }: 
   const { t } = useTranslation()
   if (tabs.length < 2) {
     return (
-      <section className="space-y-3">
+      <section className="space-y-4">
         <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
           {t(`segmentDetail.tabs.${active}`)}
         </h2>
@@ -37,7 +37,7 @@ export function SegmentResultTabs({ tabs, active, counts, onSelect, children }: 
           <TabsTrigger
             key={tab}
             value={tab}
-            className="-mb-px cursor-pointer rounded-none border-b-2 border-transparent px-1 py-2.5 text-base text-neutral-500 hover:text-neutral-900 focus-visible:ring-accent-DEFAULT focus-visible:ring-offset-0 data-[state=active]:border-accent-DEFAULT data-[state=active]:bg-transparent data-[state=active]:text-neutral-900 data-[state=active]:shadow-none max-sm:flex-1 dark:text-neutral-400 dark:hover:text-neutral-100 dark:focus-visible:ring-accent-DEFAULT dark:data-[state=active]:bg-transparent dark:data-[state=active]:text-neutral-100"
+            className="-mb-px cursor-pointer rounded-none border-b-2 border-transparent px-1 py-2.5 text-base text-neutral-500 hover:text-neutral-900 focus-visible:ring-accent-DEFAULT focus-visible:ring-offset-0 data-[state=active]:border-accent-DEFAULT data-[state=active]:bg-transparent data-[state=active]:text-neutral-900 data-[state=active]:shadow-none max-lg:flex-1 dark:text-neutral-400 dark:hover:text-neutral-100 dark:focus-visible:ring-accent-DEFAULT dark:data-[state=active]:bg-transparent dark:data-[state=active]:text-neutral-100"
           >
             {t(`segmentDetail.tabs.${tab}`)}
             {counts[tab] !== undefined && (
@@ -50,7 +50,7 @@ export function SegmentResultTabs({ tabs, active, counts, onSelect, children }: 
       </TabsList>
       <TabsContent
         value={active}
-        className="mt-4 focus-visible:ring-accent-DEFAULT dark:focus-visible:ring-accent-DEFAULT"
+        className="mt-4 space-y-4 focus-visible:ring-accent-DEFAULT dark:focus-visible:ring-accent-DEFAULT"
       >
         {children}
       </TabsContent>

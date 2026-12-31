@@ -33,6 +33,7 @@ const answered: SegmentAnswersState = {
   answers: {},
   isFetching: false,
   isError: false,
+  timesFailed: false,
   versionsFailed: false,
   retry: vi.fn(),
 }

@@ -1,11 +1,12 @@
 import '@testing-library/jest-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Segment } from '@/api/segments'
 import { i18n } from '@/i18n/i18n'
-import { SegmentHeader, type SegmentHeaderProps } from './SegmentHeader'
+import { SegmentHeader, SegmentTopBar } from './SegmentHeader'
 
 const mocks = vi.hoisted(() => ({
   roomy: true,
@@ -42,32 +43,30 @@ vi.mock('@/api/segments', async original => ({
   exportSegment: mocks.exportSegment,
 }))
 
-function renderHeader(segment: Partial<Segment> = {}, props: Partial<SegmentHeaderProps> = {}) {
-  const handlers = { onEdit: vi.fn(), onEditCourse: vi.fn() }
+function renderHeader(
+  segment: Partial<Segment> = {},
+  { standing, ...props }: { standing?: ReactNode; onEditDetails?: () => void } = {},
+) {
+  const handlers = { onEditDetails: vi.fn(), onEditCourse: vi.fn() }
+  const shown = {
+    id: 'seg-1',
+    name: 'Testanstieg',
+    sport_group: 'bike',
+    segment_type: 'standard',
+    effort_count: 214,
+    athlete_count: 31,
+    ridden_count: 38,
+    visibility: 'private',
+    created_by: 'owner',
+    course_editable: true,
+    track_geojson: '{}',
+    ...segment,
+  } as Segment
   render(
     <MemoryRouter>
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <SegmentHeader
-          segment={
-            {
-              id: 'seg-1',
-              name: 'Testanstieg',
-              sport_group: 'bike',
-              segment_type: 'standard',
-              effort_count: 214,
-              athlete_count: 31,
-              ridden_count: 38,
-              visibility: 'private',
-              created_by: 'owner',
-              course_editable: true,
-              track_geojson: '{}',
-              ...segment,
-            } as Segment
-          }
-          viewer={mocks.viewer}
-          {...handlers}
-          {...props}
-        />
+        <SegmentTopBar segment={shown} viewer={mocks.viewer} {...handlers} {...props} />
+        <SegmentHeader segment={shown} onShare={vi.fn()} standing={standing} />
       </QueryClientProvider>
     </MemoryRouter>,
   )
@@ -109,11 +108,11 @@ describe('SegmentHeader', () => {
 
   it('runs a choice once the menu is closed and the focus is back on its button', async () => {
     let focused: Element | null = null
-    const onEdit = vi.fn(() => queueMicrotask(() => (focused = document.activeElement)))
-    renderHeader({}, { onEdit })
+    const onEditDetails = vi.fn(() => queueMicrotask(() => (focused = document.activeElement)))
+    renderHeader({}, { onEditDetails })
     open('Bearbeiten')
     fireEvent.click(screen.getByRole('menuitem', { name: 'Angaben ändern' }))
-    await waitFor(() => expect(onEdit).toHaveBeenCalledExactlyOnceWith('all'))
+    await waitFor(() => expect(onEditDetails).toHaveBeenCalledOnce())
     expect(screen.queryByRole('menu')).toBeNull()
     expect(focused).toBe(screen.getByRole('button', { name: 'Bearbeiten' }))
   })

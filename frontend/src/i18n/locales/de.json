@@ -6878,7 +6878,6 @@
       "deleteTitle": "Segment löschen?",
       "deleteMessage": "Löschen ist nicht rückgängig zu machen."
     },
-    "fallbackName": "Segment",
     "activityList": {
       "directions": {
         "liftUp": "Bergfahrt",

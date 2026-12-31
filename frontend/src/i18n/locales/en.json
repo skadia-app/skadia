@@ -6878,7 +6878,6 @@
       "deleteTitle": "Delete segment?",
       "deleteMessage": "Deleting cannot be undone."
     },
-    "fallbackName": "Segment",
     "activityList": {
       "directions": {
         "liftUp": "Uphill ride",

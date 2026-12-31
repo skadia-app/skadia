@@ -6878,7 +6878,6 @@
       "deleteTitle": "Eliminare il segmento?",
       "deleteMessage": "L'eliminazione non può essere annullata."
     },
-    "fallbackName": "Segmento",
     "activityList": {
       "directions": {
         "liftUp": "Salita",

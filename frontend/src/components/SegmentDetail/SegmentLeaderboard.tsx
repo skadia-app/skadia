@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Spinner } from '@/components/ui/Spinner'
-import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { MAX_ROWS, type SegmentLeaderboardState } from '@/hooks/useSegmentLeaderboard'
 import type { SegmentAnswersState } from '@/hooks/useSegmentPerformances'
 import type { SegmentSort } from '@/lib/segmentSort'
@@ -10,6 +9,7 @@ import { LeaderboardTable } from './LeaderboardTable'
 import { MoreRowsButton } from './MoreRowsButton'
 import { SegmentLoadError } from './SegmentLoadError'
 import { SegmentSortSelect } from './SegmentSortSelect'
+import { useWidePage } from './useWidePage'
 
 interface SegmentLeaderboardProps {
   leaderboard: SegmentLeaderboardState
@@ -24,7 +24,7 @@ interface SegmentLeaderboardProps {
 /** The best time of every person in the selection of the page. */
 export function SegmentLeaderboard({ leaderboard, viewerId, loaded, onSort, empty }: SegmentLeaderboardProps) {
   const { t } = useTranslation()
-  const wide = useMediaQuery('(min-width: 64rem)', true)
+  const wide = useWidePage()
   const { rows, listed, sort, sortable, people, remaining, isOutdated, isLoading, isFetching, isError } = leaderboard
   const failed = isError || loaded.versionsFailed
   const error = failed && (
@@ -50,7 +50,7 @@ export function SegmentLeaderboard({ leaderboard, viewerId, loaded, onSort, empt
     <div className="space-y-3 text-sm [overflow-wrap:anywhere]">
       {loading}
       <div className={cn('space-y-2', isOutdated && 'opacity-50 transition-opacity')} aria-busy={isOutdated}>
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-neutral-500 dark:text-neutral-400">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-neutral-500 dark:text-neutral-400">
           {people !== undefined && <p>{t('segmentsList.leaderboard.people', { count: people })}</p>}
           {sortable && !wide && <SegmentSortSelect sort={sort} onSort={onSort} />}
         </div>

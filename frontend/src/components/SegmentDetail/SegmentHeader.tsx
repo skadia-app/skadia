@@ -14,45 +14,48 @@ const CLIMB_TYPES = ['standard', 'bergauf', 'bergab']
 
 const known = (values: string[], value: string) => (values.includes(value) ? value : 'unknown')
 
-export interface SegmentHeaderProps {
+interface SegmentTopBarProps {
   segment: Segment
   viewer?: SegmentViewer | null
-  onEdit: (focus: 'all' | 'visibility') => void
+  onEditDetails: () => void
   onEditCourse: () => void
+}
+
+/** The way back to all segments and the actions of this one. */
+export function SegmentTopBar(props: SegmentTopBarProps) {
+  const { t } = useTranslation()
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <Link
+        to="/segments"
+        className="flex items-center gap-2 text-sm text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300"
+      >
+        <ArrowLeft size={16} aria-hidden="true" /> {t('navigation.segments')}
+      </Link>
+      <div className="ml-auto">
+        <SegmentActionMenus {...props} />
+      </div>
+    </div>
+  )
+}
+
+interface SegmentHeaderProps {
+  segment: Segment
+  /** Opens the choice who may see the segment. */
+  onShare: () => void
   /** The own figures, shown at the end. */
   standing?: ReactNode
 }
 
-export function SegmentHeader({ segment, viewer, onEdit, onEditCourse, standing }: SegmentHeaderProps) {
-  const { t } = useTranslation()
+export function SegmentHeader({ segment, onShare, standing }: SegmentHeaderProps) {
   return (
-    <header className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Link
-          to="/segments"
-          className="flex items-center gap-2 text-sm text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300"
-        >
-          <ArrowLeft size={16} aria-hidden="true" /> {t('navigation.segments')}
-        </Link>
-        <div className="ml-auto">
-          <SegmentActionMenus
-            segment={segment}
-            viewer={viewer}
-            onEditDetails={() => onEdit('all')}
-            onEditCourse={onEditCourse}
-          />
-        </div>
-      </div>
-      <div className="flex min-w-0 flex-col gap-3 [overflow-wrap:anywhere]">
-        <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{segment.name}</h1>
-        <Facts segment={segment} />
-        <Notes segment={segment} />
-        {segment.zone_hidden_at && (
-          <ZoneHiddenNotice segmentId={segment.id} state={segment.state} onShare={() => onEdit('visibility')} />
-        )}
-        {segment.description && <p className="text-sm text-neutral-600 dark:text-neutral-400">{segment.description}</p>}
-        {standing}
-      </div>
+    <header className="flex min-w-0 flex-col gap-3 [overflow-wrap:anywhere]">
+      <h1 className="text-xl font-semibold text-neutral-900 lg:text-2xl dark:text-neutral-100">{segment.name}</h1>
+      <Facts segment={segment} />
+      <Notes segment={segment} />
+      {segment.zone_hidden_at && <ZoneHiddenNotice segmentId={segment.id} state={segment.state} onShare={onShare} />}
+      {segment.description && <p className="text-sm text-neutral-600 dark:text-neutral-400">{segment.description}</p>}
+      <div className="mt-2 empty:hidden">{standing}</div>
     </header>
   )
 }
