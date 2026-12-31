@@ -318,3 +318,12 @@ geo_offline_cells.built_at time
 geo_offline_cells.fingerprint secret
 geo_offline_state.latest_checked_at time
 task_schedules.area_created_at time
+
+activity_photos.clip_embedding_error_file_updated_at time
+
+# A job over all accounts takes them in the order of their random ids.
+background_jobs.done_user_ids any
+background_jobs.last_activity_id any
+background_jobs.last_user_id any
+# This job stores its progress every two seconds only.
+background_jobs:admin_stream_dedup.progress_current number

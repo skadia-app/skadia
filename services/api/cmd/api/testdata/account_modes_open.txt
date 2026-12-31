@@ -4,69 +4,26 @@
 # reason, its limit and what proves it instead:
 #   except <key> | <reason> | <limit> | <proof instead>
 
-open route DELETE /api/v1/admin/routing/brouter-profiles/{name}
 except route DELETE /api/v1/auth/link/{provider} | The server answers every request with 501, because it has no unlinking yet. | It reads and writes no data of Skadia; TestRequestRoutes checks its role. | The handler has one statement, and an unlinking that is built needs a step here.
-open route POST /api/v1/admin/activities/recompute-all
-open route POST /api/v1/admin/backfill-activity-countries
-open route POST /api/v1/admin/backfill-activity-enrichments
-open route POST /api/v1/admin/backfill-developer-apps
-open route POST /api/v1/admin/backfill-developer-field-columns
-open route POST /api/v1/admin/backfill-enrichment
-open route POST /api/v1/admin/backfill-heatmap
-open route POST /api/v1/admin/backfill-heatmap-points
-open route POST /api/v1/admin/backfill-sunrise-sunset
-open route POST /api/v1/admin/backfill-timezones
-open route POST /api/v1/admin/backfill-weather
-open route POST /api/v1/admin/best-efforts/recalc-all
-open route POST /api/v1/admin/dem/import
-open route POST /api/v1/admin/detect-max-hr
-open route POST /api/v1/admin/osm-import/retry-enrichment
-open route POST /api/v1/admin/phash-backfill
-open route POST /api/v1/admin/photos/recompute-embeddings
-open route POST /api/v1/admin/photos/recompute-previews
-open route POST /api/v1/admin/photos/recompute-thumbnails
-open route POST /api/v1/admin/recompute-tss
-open route POST /api/v1/admin/rename-execute-bulk
-open route POST /api/v1/admin/routing/brouter-profiles
-open route POST /api/v1/admin/storage/backfill-meta
-open route POST /api/v1/admin/storage/backfill-thumbnails
-open route POST /api/v1/admin/storage/reconcile
-open route POST /api/v1/admin/streams/dedup/apply
-open route POST /api/v1/admin/streams/dedup/dry-run
-open route POST /api/v1/admin/users/{id}/files/{type}/rename-execute
 except route POST /api/v1/auth/link/{provider} | The server answers every request with 501, because it has no linking yet. | It reads and writes no data of Skadia; TestRequestRoutes checks its role. | The handler has one statement, and a linking that is built needs a step here.
 open route POST /api/v1/custom-maps/{mapID}/markers
-open route PUT /api/v1/admin/routing/cache-budget
 open job activity_derived_refresh
 open job activity_re_enrich
 open job activity_recompute
 open job activity_sport_changes
-open job admin_stream_dedup
 open job apply_rules
-open job backfill_activity_countries
-open job backfill_activity_enrichments
 open job best_efforts_recalc
 open job compression_toggle
 open job data_import
 open job data_import_enrichment
-open job dem_import
-open job enrichment_backfill
 open job garmin_import
 open job geocoding_backfill
 open job heatmap_rebuild
 open job komoot_import
 open job lift_recompute
-open job meta_backfill
-open job osm_enrichment
-open job phash_backfill
-open job photo_embed_backfill
-open job photo_preview_recompute
-open job photo_thumb_recompute
 open job pmc_recalc
 open job privacy_tracks
 open job recalc_best_efforts
-open job recalc_best_efforts_all
-open job recompute_all_tss
 open job recompute_multisport
 open job recording_group_sports
 open job rule_apply
@@ -74,23 +31,11 @@ open job segment_effort_zones
 open job segment_matching
 open job segment_recalculation
 open job segment_recompute
-open job shadowfs_reconcile
-open job shadowfs_rename
 open job strava_import
 open job stream_recompute
-open job thumbnail_backfill
 open job value_bulk
 open job value_transition
-open job weather_backfill
 open job workshop_takeover
-open task activities.recompute
-open task maintenance.device_orphan_cleanup
-open task maintenance.gdpr_artifacts
-open task maintenance.idempotency_keys
-open task maintenance.import_log_stale_cleanup
-open task maintenance.job_retention
-open task maintenance.local_transfer_files
-open task maintenance.osm_required_indexes
-open task maintenance.readiness_reconcile
-open task maintenance.shadowfs_reconcile
-open task maintenance.token_cleanup
+except route DELETE /api/v1/admin/routing/brouter-profiles/{name} | A profile is a file of the server, and the second of two equal requests does not find it. | There are no rows to compare, only the answer. | A send step in upkeep.plan removes the profile of the step ahead of it in both modes
+except task maintenance.local_transfer_files | Every server runs it for the files of its own temporary directory, without a schedule. | An administrator cannot start it, and it runs every five minutes. | TestLocalTransferFileCleanup_OwnRowsAndTempSweep of internal/auth runs it in the strict mode
+except task maintenance.readiness_reconcile | The server registers it only with a message broker, which this test does not have. | It fills the cache of the readiness values and changes no other data. | The tests of ReconcileReadiness in internal/analytics run it in the strict mode

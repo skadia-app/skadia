@@ -1,0 +1,74 @@
+# What an administrator has the server do again. Some of it is for the own
+# recordings and some for those of every account, so each has one.
+send admin POST /api/v1/activities/upload 201 own=activity.id -- @gpx 2026-11-04T08:00
+send b POST /api/v1/activities/upload 201 his=activity.id -- @gpx 2026-11-05T08:00 120
+send admin POST /api/v1/activities/$own$/photos 201 foreign=404 -- @png photo 2100
+send a POST /api/v1/activities/$act$/photos 201 foreign=404 -- @png photo 2100
+send b POST /api/v1/activities/$his$/photos 201 foreign=404 -- @png photo 2100
+rows admin upkeep.sql
+
+# The recordings of the administrator alone.
+write admin POST /api/v1/admin/backfill-heatmap 200 owner=each
+# This is the same work under another name, and it is done.
+read admin POST /api/v1/admin/backfill-heatmap-points 200 has="processed":0
+write admin POST /api/v1/admin/backfill-sunrise-sunset 200 owner=each
+write admin POST /api/v1/admin/backfill-timezones 200 owner=each
+write admin POST /api/v1/admin/detect-max-hr 200 owner=each
+rows admin upkeep_own.sql
+write admin POST /api/v1/admin/backfill-weather 202 owner=each
+job admin weather_backfill changes=admin:activity_weather
+write admin POST /api/v1/admin/recompute-tss 202 owner=each
+job admin recompute_all_tss changes=admin:activities
+write admin POST /api/v1/admin/backfill-enrichment 202 owner=each
+job admin enrichment_backfill changes=admin:activity_enrichments
+write admin POST /api/v1/admin/activities/recompute-all 202 owner=each -- {}
+task admin activities.recompute changes=admin:activities
+write admin POST /api/v1/admin/phash-backfill 202 owner=each
+job admin phash_backfill changes=admin:activity_photos
+write admin POST /api/v1/admin/photos/recompute-embeddings 202 owner=each
+# The job clears the failures of before and hands the pictures to a service
+# that does not run here.
+job admin photo_embed_backfill changes=admin:activity_photos
+write admin POST /api/v1/admin/photos/recompute-previews 202 owner=each
+job admin photo_preview_recompute changes=admin:user_files
+write admin POST /api/v1/admin/photos/recompute-thumbnails 202 owner=each
+job admin photo_thumb_recompute changes=admin:user_files
+
+# The recordings and files of every account.
+write admin POST /api/v1/admin/backfill-activity-enrichments?force=true 202 owner=each
+job admin backfill_activity_enrichments changes=a:activity_enrichments,b:activity_enrichments
+write admin POST /api/v1/admin/backfill-activity-countries?force=true 202 owner=each
+job admin backfill_activity_countries changes=a:activities,b:activities
+write admin POST /api/v1/admin/best-efforts/recalc-all 202 owner=each
+job system recalc_best_efforts_all changes=a:best_efforts,b:best_efforts
+# Its background part changes no row today.
+read admin POST /api/v1/admin/backfill-developer-apps 202 has="queued":2
+write admin POST /api/v1/admin/backfill-developer-field-columns 202 owner=each
+write admin POST /api/v1/admin/storage/backfill-thumbnails 202 owner=each
+job admin thumbnail_backfill changes=a:user_files,b:user_files
+write admin POST /api/v1/admin/storage/backfill-meta 202 owner=each
+job admin meta_backfill changes=a:user_files,b:user_files
+write admin POST /api/v1/admin/storage/reconcile 200 owner=each
+job admin shadowfs_reconcile changes=a:user_files,b:user_files
+write admin POST /api/v1/admin/streams/dedup/dry-run 202 owner=each foreign=403 -- {"user_id":"$a$"}
+write admin POST /api/v1/admin/streams/dedup/apply 202 owner=each foreign=403 -- {"user_id":"$a$"}
+job system admin_stream_dedup changes=a:activity_streams
+
+# The names of the files, for one account and for all.
+send admin PUT /api/v1/admin/library-settings 200 -- {"user_can_edit_dir_name":true,"user_can_edit_schemas":false,"default_schemas":{"activity":"{title}/{year}","media":"{year}/{title}","document":"{year}/{title}","health":"{year}/{type}","route":"{sport}/{title}"}}
+write admin POST /api/v1/admin/users/$b$/files/activity/rename-execute 200 owner=each foreign=403
+job b shadowfs_rename changes=b:user_files
+write admin POST /api/v1/admin/rename-execute-bulk 200 owner=each -- {"file_type":"activity"}
+job a shadowfs_rename changes=a:user_files
+
+# The map data and the routing.
+write admin POST /api/v1/admin/osm-import/retry-enrichment 202 -- {"regions":["synthetic"]}
+job admin osm_enrichment changes=osm_ways
+write admin POST /api/v1/admin/dem/import 202 -- {"source":"synthetic"}
+job admin dem_import changes=background_jobs
+# A profile is a file of the server and nothing in the database.
+read admin POST /api/v1/admin/routing/brouter-profiles 201 has=synthetic.brf -- @brf
+send admin DELETE /api/v1/admin/routing/brouter-profiles/synthetic 204
+# The size counts in the memory of the server only.
+read admin PUT /api/v1/admin/routing/cache-budget 200 has="budget_bytes":4194304 -- {"bytes":4194304}
+rows admin upkeep_done.sql
