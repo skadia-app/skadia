@@ -549,6 +549,13 @@ services:
       - --entrypoints.web.address=:80
       - --entrypoints.websecure.address=:443
       - --entrypoints.traefik.address=:8082
+      # These limits cover the whole request with its body, 60 seconds by default,
+      # which cuts off large uploads on slow lines. The API ends stalled uploads
+      # itself, after MaxUploadTime at the latest (internal/httputil/upload.go).
+      # A longer time here leaves that decision to the API. Over HTTP/1.1 the proxy
+      # does not pass on the answer while it still waits for the client's data.
+      - --entrypoints.web.transport.respondingtimeouts.readtimeout=12h10m
+      - --entrypoints.websecure.transport.respondingtimeouts.readtimeout=12h10m
       - --providers.docker.exposedbydefault=false
       - --providers.docker.network=skadia_default
       - --providers.file.directory=/etc/traefik/dynamic
