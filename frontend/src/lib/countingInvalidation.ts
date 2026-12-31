@@ -57,8 +57,8 @@ const COUNTED_ACTIVITY_KEYS: readonly string[] = [
 
 /**
  * After a change of what counts. Call it when the change is saved: results
- * computed on read are new at once. The stored ones (training load, segment
- * ranks, gear totals) follow with the `counting_refresh` job, whose end
+ * computed on read, such as places on segments, are new at once. The stored
+ * ones (training load, segment counts, gear totals) follow with the `counting_refresh` job, whose end
  * invalidates the same list again.
  */
 export function invalidateAfterCountingChange(qc: QueryClient, regroupedIds: readonly string[] | 'all' = []): void {
@@ -87,7 +87,7 @@ type CountingFields = Pick<Activity, 'counting' | 'visibility'> & Partial<Pick<A
 /** Segment results are ranked by sport and can be filtered by subtype and motor. */
 const SPORT_FIELDS = ['sport_type', 'sub_type', 'is_electric'] as const satisfies readonly (keyof SportFields)[]
 
-/** The visibility decides whether the activity counts for public segment ranks. */
+/** The visibility decides whether the activity counts for the places everyone sees on segments. */
 export function invalidateAfterCountingEdit(qc: QueryClient, before: CountingFields, after: CountingFields): void {
   if (
     before.visibility !== after.visibility ||

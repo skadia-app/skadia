@@ -3394,9 +3394,12 @@
       "title": "Segmentos",
       "personal": "Personal",
       "globalTop10": "Top 10 global",
-      "empty": "No hay datos de segmento",
+      "emptyFilter": "No hay tiempos de segmento para esta selección",
+      "emptyGlobal": "Aún no tienes ningún puesto entre los diez primeros. Aquí aparecen los segmentos en los que otras personas también tienen un tiempo.",
+      "comparisonUnavailable": "La comparación con los demás no está disponible en este momento.",
+      "globalFailed": "No se han podido cargar los puestos.",
+      "globalLoading": "Cargando los puestos",
       "unknown": "Segmento desconocido",
-      "globalMeta": "{{duration}} · #{{rank}} de {{count}} atletas",
       "record": "Récord"
     },
     "suspicious": "Sospechoso",
@@ -11825,9 +11828,12 @@
       "onlyElectric": "Solo E-Bikes",
       "people_one": "{{count}} persona",
       "people_other": "{{count}} personas",
+      "placeOfPeople_one": "Puesto {{place}} de {{count}} persona",
+      "placeOfPeople_other": "Puesto {{place}} de {{count}} personas",
       "noMatch": "Ningún tiempo coincide con estos filtros.",
       "current": "Actual",
       "overall": "Todas las versiones",
+      "earlierCourse": "Recorrido anterior",
       "from": "desde el {{date}}",
       "until": "hasta el {{date}}",
       "range": "del {{start}} al {{end}}",
@@ -13652,9 +13658,18 @@
     "table": {
       "segment": "Segmento",
       "time": "Tiempo",
-      "rank": "Puesto",
+      "ownBest": "Mejor tiempo propio",
+      "overallBest": "Mejor tiempo general",
       "direction": "Dirección"
     },
+    "ownRank": {
+      "best": "Tu mejor tiempo",
+      "second": "Tu 2.º tiempo",
+      "third": "Tu 3.er tiempo"
+    },
+    "record": "Récord",
+    "comparisonFailed": "No se ha podido cargar la comparación con los demás.",
+    "comparisonLoading": "Cargando la comparación con los demás",
     "title": "Segmentos"
   },
   "climbs": {

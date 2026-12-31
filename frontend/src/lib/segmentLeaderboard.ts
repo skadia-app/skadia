@@ -1,5 +1,10 @@
 import type { TFunction } from 'i18next'
-import type { SegmentLeaderboardQuery, SegmentLeaderboardSport, SegmentVersions } from '@/api/segments'
+import type {
+  SegmentEffortCourse,
+  SegmentLeaderboardQuery,
+  SegmentLeaderboardSport,
+  SegmentVersions,
+} from '@/api/segments'
 import { formatVersionRange, type VersionPeriodFormatOptions } from '@/lib/segmentVersionPeriod'
 
 export const ALL_VERSIONS = 'all'
@@ -33,6 +38,15 @@ export function hasLeaderboardFilters(choice: LeaderboardChoice): boolean {
   return !!(choice.from || choice.to || choice.subType || choice.electric)
 }
 
+/** Versions that follow each other without a gap are one range. */
+function addRange(ranges: Range[], next: Range) {
+  const last = ranges.at(-1)
+  if (last?.until && last.until === next.from) {
+    last.until = next.until
+    last.current ||= next.current
+  } else ranges.push(next)
+}
+
 export function leaderboardPeriods({ versions, sports }: Pick<SegmentVersions, 'versions' | 'sports'>): Period[] {
   // The endpoint returns chronological order. Reinsert on every occurrence
   // so the last appearance determines the position of a recurring group.
@@ -43,11 +57,7 @@ export function leaderboardPeriods({ versions, sports }: Pick<SegmentVersions, '
     if (!id) continue
     const period: Period = groups.get(id) ?? { id, current: false, ranges: [], versionStarts }
     period.current ||= v.is_current
-    const last = period.ranges.at(-1)
-    if (last?.until && last.until === v.valid_from_at) {
-      last.until = v.valid_until_at
-      last.current ||= v.is_current
-    } else period.ranges.push({ from: v.valid_from_at, until: v.valid_until_at, current: v.is_current })
+    addRange(period.ranges, { from: v.valid_from_at, until: v.valid_until_at, current: v.is_current })
     groups.delete(id)
     groups.set(id, period)
   }
@@ -68,6 +78,24 @@ export function leaderboardPeriodLabel(period: Period, t: TFunction, opts?: Vers
       return formatVersionRange(range, period.versionStarts, t, opts)
     })
     .join(', ')
+}
+
+/**
+ * The course a ranking belongs to where rankings of several segments are
+ * listed, named as on the leaderboard. Undefined for the course of today.
+ */
+export function effortCourseLabel(
+  course: SegmentEffortCourse | undefined,
+  t: TFunction,
+  opts?: VersionPeriodFormatOptions,
+): string | undefined {
+  if (!course || course.current) return undefined
+  const ranges: Range[] = []
+  for (const { from, until } of course.periods ?? []) {
+    if (from || until) addRange(ranges, { from, until, current: false })
+  }
+  if (!ranges.length) return t('segmentsList.leaderboard.earlierCourse')
+  return leaderboardPeriodLabel({ id: '', current: false, ranges, versionStarts: course.version_starts ?? [] }, t, opts)
 }
 
 function availability(sport: SegmentLeaderboardSport, period: string, mine: boolean) {

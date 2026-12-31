@@ -13,7 +13,7 @@ import {
   recalcBestEfforts,
   type BestEffortExclusion,
 } from '@/api/bestEfforts'
-import { fetchSegmentPRs, fetchGlobalTopSegmentPRs } from '@/api/segments'
+import { fetchSegmentPRs } from '@/api/segments'
 import { categoryLabel as getCategoryLabel } from '@/lib/bestEffortLabels'
 import { useToast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
@@ -437,13 +437,6 @@ function useSegmentRecords(mainCategory: MainCategory | null, subFilter: string 
   })
   const segmentPRs = segmentPRsData?.efforts ?? []
 
-  const { data: globalTopData, isLoading: loadingGlobal } = useQuery({
-    queryKey: ['segment-prs-global-top'],
-    queryFn: fetchGlobalTopSegmentPRs,
-    staleTime: 5 * 60 * 1000,
-  })
-  const globalTopEfforts = globalTopData?.efforts ?? []
-
   // Segment effort filter for detail mode — predicate based on (sport_type, sub_type)
   // so the (running, trail) pattern routes to running_trail without false positives.
   const segmentEffortFilter = useMemo(() => {
@@ -454,14 +447,13 @@ function useSegmentRecords(mainCategory: MainCategory | null, subFilter: string 
     return (effort: { sport_type: string; sub_type?: string }) => groups.some(g => matchesSportGroup(g, effort))
   }, [mainCategory, subFilter])
 
-  const hasEfforts = segmentEffortFilter
-    ? segmentPRs.some(segmentEffortFilter) || globalTopEfforts.some(segmentEffortFilter)
-    : segmentPRs.length > 0 || globalTopEfforts.length > 0
+  // The section appears with the first own time, whatever the sport filter:
+  // the top places load only when their tab is opened, and a tab says itself
+  // that nothing matches the filter.
   return {
-    isLoading: !hasEfforts && (loadingPersonal || loadingGlobal),
-    section: hasEfforts ? (
-      <SegmentSection personalPRs={segmentPRs} globalTop={globalTopEfforts} effortFilter={segmentEffortFilter} />
-    ) : null,
+    isLoading: loadingPersonal,
+    section:
+      segmentPRs.length > 0 ? <SegmentSection personalPRs={segmentPRs} effortFilter={segmentEffortFilter} /> : null,
   }
 }
 

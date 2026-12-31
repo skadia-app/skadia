@@ -3394,9 +3394,12 @@
       "title": "Segments",
       "personal": "Personal",
       "globalTop10": "Global top 10",
-      "empty": "No segment data",
+      "emptyFilter": "No segment times for this selection",
+      "emptyGlobal": "No place among the first ten yet. Segments on which others have a time as well appear here.",
+      "comparisonUnavailable": "The comparison with others is not available right now.",
+      "globalFailed": "Could not load the places.",
+      "globalLoading": "Loading places",
       "unknown": "Unknown segment",
-      "globalMeta": "{{duration}} · #{{rank}} of {{count}} athletes",
       "record": "Record"
     },
     "suspicious": "Suspicious",
@@ -11825,9 +11828,12 @@
       "onlyElectric": "Only e-bikes",
       "people_one": "{{count}} person",
       "people_other": "{{count}} people",
+      "placeOfPeople_one": "Place {{place}} of {{count}} person",
+      "placeOfPeople_other": "Place {{place}} of {{count}} people",
       "noMatch": "No time matches these filters.",
       "current": "Current",
       "overall": "All versions",
+      "earlierCourse": "Earlier course",
       "from": "from {{date}}",
       "until": "through {{date}}",
       "range": "{{start}} – {{end}}",
@@ -13652,9 +13658,18 @@
     "table": {
       "segment": "Segment",
       "time": "Time",
-      "rank": "Rank",
+      "ownBest": "Own best time",
+      "overallBest": "Overall best time",
       "direction": "Direction"
     },
+    "ownRank": {
+      "best": "Own best",
+      "second": "Own second best",
+      "third": "Own third best"
+    },
+    "record": "Record",
+    "comparisonFailed": "Could not load the comparison with others.",
+    "comparisonLoading": "Loading the comparison with others",
     "title": "Segments"
   },
   "climbs": {

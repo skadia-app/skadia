@@ -51,7 +51,7 @@
 - Duplicate activities on import — enrich_missing = Fill gaps, use the better recording, replace_all = Replace everything, skip = Skip.
 - Segment course = the line a segment follows on the map.
 - Direction on segments: course direction (as the segment runs today), opposite direction (never “reverse” or “normal”); with an elevation profile uphill / downhill, on lifts uphill ride / downhill ride.
-- Segment leaderboard: course (choice of the version), period (calendar days only), subtype, not specified, people (each person has one place; never “participants”).
+- Segment leaderboard: course (choice of the version), period (calendar days only), subtype, not specified, people (each person has one place; never “participants”), place (“Place 3 of 14 people”; never “rank”), own best time (the fastest own time of the ranking, private ones included), overall best time (the time in first place), record, earlier course (a version that does not compare and has no period).
 - Analysis — totals = Totals and charts, load = Training load, records = Personal records and maximum heart rate, segments = Segment leaderboards, places = Summits and places, heatmap = Heatmap, gear = Equipment distance.
 - Metric origins — open recording, combined, selected at merge, saved GPS source.
 - Location menu — location tag = location tag, pointer coordinates = Pointer coordinates, map scale = Map scale.

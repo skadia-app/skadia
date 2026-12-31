@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { SegmentLeaderboardSport, SegmentVersions } from '@/api/segments'
 import { i18n } from '@/i18n/i18n'
-import { ALL_VERSIONS, leaderboardPeriodLabel, leaderboardPeriods, resolveLeaderboard } from './segmentLeaderboard'
+import {
+  ALL_VERSIONS,
+  effortCourseLabel,
+  leaderboardPeriodLabel,
+  leaderboardPeriods,
+  resolveLeaderboard,
+} from './segmentLeaderboard'
 
 function version(id: string, group: string, from: string | null, until: string | null, current = false) {
   return {
@@ -203,5 +209,36 @@ describe('leaderboard choices', () => {
     const oldPeriod = periods.find(p => p.id === 'old')
     expect(oldPeriod).toBeDefined()
     expect(leaderboardPeriodLabel(oldPeriod!, i18n.t)).toBe('bis 30.11.2026')
+  })
+})
+
+describe('course of a ranking in a list of several segments', () => {
+  it('has no label for the course of today or a time without a ranking', () => {
+    expect(effortCourseLabel({ current: true }, i18n.t)).toBeUndefined()
+    expect(effortCourseLabel(undefined, i18n.t)).toBeUndefined()
+  })
+  it('names the periods as the leaderboard does, joining versions that follow each other', () => {
+    const course = {
+      current: false,
+      periods: [
+        { from: null, until: '2026-11-10T00:00:00' },
+        { from: '2026-11-10T00:00:00', until: '2026-12-01T00:00:00' },
+        { from: '2026-12-05T00:00:00', until: '2026-12-08T00:00:00' },
+      ],
+      version_starts: [
+        null,
+        '2026-11-10T00:00:00',
+        '2026-12-01T00:00:00',
+        '2026-12-05T00:00:00',
+        '2026-12-08T00:00:00',
+      ],
+    }
+    expect(effortCourseLabel(course, i18n.t)).toBe('bis 30.11.2026, 05.12.2026 – 07.12.2026')
+  })
+  it('calls a course without a listed period an earlier course', () => {
+    expect(effortCourseLabel({ current: false }, i18n.t)).toBe('Frühere Strecke')
+    expect(effortCourseLabel({ current: false, periods: [{ from: null, until: null }] }, i18n.t)).toBe(
+      'Frühere Strecke',
+    )
   })
 })
