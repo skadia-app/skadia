@@ -177,6 +177,26 @@ describe('WorkoutDetailPage unit preferences', () => {
     await i18n.changeLanguage('en')
   })
 
+  it('rounds short imperial steps without adding distance and keeps the one-mile step', async () => {
+    vi.mocked(fetchWorkout).mockResolvedValue({
+      id: 'workout-1',
+      name: 'Distance rounding',
+      num_valid_steps: 2,
+      steps: [
+        { message_index: 0, duration_type: 1, duration_value: 9921 },
+        { message_index: 1, duration_type: 1, duration_value: 160934 },
+      ],
+    })
+
+    renderWorkoutDetail()
+
+    expect(await screen.findByText('Distance rounding')).toBeInTheDocument()
+    expect(stepCells()).toEqual([
+      ['325 ft', '—'],
+      ['1.00 mi', '—'],
+    ])
+  })
+
   it('formats workout step and completed activity distances with selected user units', async () => {
     vi.mocked(fetchWorkout).mockResolvedValue(workout())
 

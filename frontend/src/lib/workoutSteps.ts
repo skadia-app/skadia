@@ -1,7 +1,7 @@
 import type { TFunction } from 'i18next'
 import type { WorkoutStep } from '@/api/types'
 import { fmtDuration } from '@/lib/format'
-import { formatDistanceCompact, type UnitFormatOptions } from '@/lib/units'
+import { distanceFromDisplayValue, formatDistanceCompact, type UnitFormatOptions } from '@/lib/units'
 
 /**
  * The meaning of the raw values of a FIT workout step. The server stores them as the file has them, so every view reads
@@ -90,8 +90,10 @@ export function stepDuration(step: WorkoutStep): StepDuration {
 
 /** Metres or feet below a kilometre or a mile, two decimals above: 1250 m is 1.25 km. */
 function formatStepDistance(meters: number, options: UnitFormatOptions): string {
-  // FIT stores whole centimetres, so a mile arrives as 1609.34 m. Half a centimetre keeps it a mile.
-  return formatDistanceCompact(meters + 0.005, options, 2)
+  // A mile arrives rounded to whole centimetres in FIT. Only that value needs the unit threshold adjusted.
+  const mile = distanceFromDisplayValue(1, 'imperial')
+  const distance = options.units === 'imperial' && meters === Math.round(mile * 100) / 100 ? mile : meters
+  return formatDistanceCompact(distance, options, 2)
 }
 
 /** Undefined for a duration without a value or one that is not put into words, such as a heart rate or calorie goal. */
