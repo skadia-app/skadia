@@ -1,11 +1,14 @@
 package handler
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 type jobReporterDB interface {
@@ -26,6 +29,8 @@ type jobReporter struct {
 	// (shutdown, cancelled, interrupted) instead of the pipeline's message,
 	// so that a cancel or an orderly shutdown is not reported as a failure.
 	stop context.Context
+	// limit replaces tasks.StatementTimeout in tests.
+	limit time.Duration
 }
 
 // stopCode returns the stop code of the job's context, or "" while it runs.
@@ -43,20 +48,33 @@ func (r *jobReporter) reporterOps() jobReporterDB {
 	return r.db
 }
 
-func (r *jobReporter) SetPhase(phase string) {
-	if err := r.reporterOps().UpdateBackgroundJobPhase(dbaccount.System(context.Background(), dbaccount.Jobs), r.jobID, phase); err != nil {
-		slog.Warn("job reporter: failed to update phase", "error", err, "job_id", r.jobID)
+// write updates the running row of the job. An update that does not get
+// through in time is dropped, so a report holds the job up for at most the
+// limit.
+func (r *jobReporter) write(what string, update func(ctx context.Context) error) {
+	ctx, cancel := context.WithTimeout(dbaccount.System(context.Background(), dbaccount.Jobs), cmp.Or(r.limit, tasks.StatementTimeout))
+	defer cancel()
+	if err := update(ctx); err != nil {
+		slog.Warn("job reporter: failed to update "+what, "error", err, "job_id", r.jobID)
 	}
+}
+
+func (r *jobReporter) SetPhase(phase string) {
+	r.write("phase", func(ctx context.Context) error {
+		return r.reporterOps().UpdateBackgroundJobPhase(ctx, r.jobID, phase)
+	})
 }
 
 func (r *jobReporter) SetTotal(total int64) {
-	_ = r.reporterOps().UpdateBackgroundJobTotal(dbaccount.System(context.Background(), dbaccount.Jobs), r.jobID, total)
+	r.write("total", func(ctx context.Context) error {
+		return r.reporterOps().UpdateBackgroundJobTotal(ctx, r.jobID, total)
+	})
 }
 
 func (r *jobReporter) SetProgress(current int64) {
-	if err := r.reporterOps().UpdateBackgroundJobProgress(dbaccount.System(context.Background(), dbaccount.Jobs), r.jobID, current); err != nil {
-		slog.Warn("job reporter: failed to update progress", "error", err, "job_id", r.jobID)
-	}
+	r.write("progress", func(ctx context.Context) error {
+		return r.reporterOps().UpdateBackgroundJobProgress(ctx, r.jobID, current)
+	})
 }
 
 func (r *jobReporter) Fail(errMsg string) {

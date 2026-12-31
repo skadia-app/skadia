@@ -90,13 +90,18 @@ type EngineTiming struct {
 	StartJitter     time.Duration // 2 min: RunAtStart jitter
 	StartRecent     time.Duration // 10 min: RunAtStart skipped when the last run is younger
 	ProgressEvery   time.Duration // 1 s: progress write throttle
-	StatementTO     time.Duration // 15 s: timeout of single engine statements
+	StatementTO     time.Duration // StatementTimeout: timeout of single engine statements
 	VolumeProbe     time.Duration // 1 min: retry of a failed volume write probe
 	// ReapSettle is how long the reaper waits after this worker's
 	// heartbeat (re)started before it judges other workers: default
 	// Heartbeat + StatementTO + 0.5 s; negative = no wait (tests).
 	ReapSettle time.Duration
 }
+
+// StatementTimeout limits a single statement that keeps the state of a job,
+// including the wait for a free connection. Such a statement does not end
+// with the job, so without a limit a full pool would hold the job up.
+const StatementTimeout = 15 * time.Second
 
 func (t *EngineTiming) applyDefaults() {
 	def := func(p *time.Duration, d time.Duration) {
@@ -125,7 +130,7 @@ func (t *EngineTiming) applyDefaults() {
 	}
 	def(&t.StartRecent, 10*time.Minute)
 	def(&t.ProgressEvery, time.Second)
-	def(&t.StatementTO, 15*time.Second)
+	def(&t.StatementTO, StatementTimeout)
 	def(&t.VolumeProbe, time.Minute)
 	// A peer's heartbeat attempt that started while the database was
 	// unreachable can take up to StatementTO to fail, and the peer then

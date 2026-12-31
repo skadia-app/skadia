@@ -5,8 +5,14 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -157,5 +163,64 @@ func TestJobReporterCompleteWithError_PreservesPartialWarning(t *testing.T) {
 	}
 	if fake.errorText != "1/2 Regionen importiert. Fehlgeschlagen: test-b" {
 		t.Fatalf("errorText = %q", fake.errorText)
+	}
+}
+
+// A report waits for a free connection only for a limited time, so it does
+// not hold the job up while the pool is full.
+func TestJobReporterDoesNotWaitForAFullPool(t *testing.T) {
+	setup := testdb.Open(t)
+	var jobID string
+	if err := setup.QueryRow(t.Context(), `INSERT INTO background_jobs (user_id, job_type, status, phase)
+		VALUES ('synthetic-reporter', 'synthetic_report', 'running', 'before') RETURNING id::text`).Scan(&jobID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = setup.Exec(context.Background(), `DELETE FROM background_jobs WHERE id = $1`, jobID)
+	})
+	pool, sw := strict.Open(t)
+	jobs := dbaccount.System(t.Context(), dbaccount.Jobs)
+	var held []*pgxpool.Conn
+	for range pool.Config().MaxConns {
+		conn, err := pool.Acquire(jobs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, conn)
+	}
+	reports := func(r *jobReporter) {
+		r.SetPhase("after")
+		r.SetTotal(7)
+		r.SetProgress(3)
+	}
+	r := &jobReporter{db: &database.DB{Pool: pool, Accounts: sw}, jobID: jobID, limit: 20 * time.Millisecond}
+	done := make(chan struct{})
+	go func() { defer close(done); reports(r) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Error("the reports wait for a connection")
+	}
+	for _, conn := range held {
+		conn.Release()
+	}
+	<-done
+
+	var phase string
+	var total, current int64
+	read := func() {
+		t.Helper()
+		if err := setup.QueryRow(t.Context(), `SELECT phase, COALESCE(progress_total, 0), COALESCE(progress_current, 0)
+			FROM background_jobs WHERE id = $1`, jobID).Scan(&phase, &total, &current); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if read(); phase != "before" {
+		t.Fatalf("phase %q was written without a connection", phase)
+	}
+	r.limit = 0
+	reports(r)
+	if read(); phase != "after" || total != 7 || current != 3 {
+		t.Fatalf("job shows %q %d/%d, want after 3/7", phase, current, total)
 	}
 }
