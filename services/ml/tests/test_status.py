@@ -1,8 +1,10 @@
 import importlib
+import os
 
 from fastapi.testclient import TestClient
 
 import config
+import db
 import main
 
 
@@ -29,6 +31,7 @@ def test_status_returns_build_metadata(monkeypatch):
     assert resp.status_code == 200
     body = resp.json()
     assert body["service"] == "ml"
+    assert body["database_superuser"] is False
     assert body["image_model"] == {"state": "idle"}
     assert body["text_model"] == {"state": "unused"}
     assert body["git_commit"] == "abc123"
@@ -113,3 +116,13 @@ async def test_model_failures_do_not_fail_service_probes(monkeypatch, concurrent
     assert body["text_model"] == {"state": "failed", "reason": "connection"}
     assert (await app_main.readyz())["status"] == "ready"
     assert (await app_main.livez())["status"] == "ok"
+
+
+async def test_superuser_login_is_known(monkeypatch, service_url):
+    for url, superuser in ((os.environ["TEST_DATABASE_URL"], True), (service_url, False)):
+        monkeypatch.setenv("DATABASE_URL", url)
+        monkeypatch.setattr(db, "_pool", None)
+        try:
+            assert await db.is_superuser() is superuser
+        finally:
+            await db.close_pool()

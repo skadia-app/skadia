@@ -98,7 +98,9 @@ func (h *Handler) collectAdminSystemStatus(ctx context.Context) systemstatus.Sys
 		Build: buildMap,
 		ComponentCollectors: []systemstatus.ComponentCollector{
 			h.collectAPIComponent,
-			h.collectDBComponent,
+			func(ctx context.Context) systemstatus.ComponentStatus {
+				return h.collectDBComponent(ctx, mlSnap.Superuser)
+			},
 			h.collectTimescaleCompressionComponent,
 			h.collectStorageComponent,
 			h.collectJobsComponent,
@@ -140,7 +142,7 @@ func (h *Handler) collectAPIComponent(ctx context.Context) systemstatus.Componen
 	}
 }
 
-func (h *Handler) collectDBComponent(ctx context.Context) systemstatus.ComponentStatus {
+func (h *Handler) collectDBComponent(ctx context.Context, mlSuperuser bool) systemstatus.ComponentStatus {
 	if h.DB == nil || h.DB.Pool == nil {
 		return systemstatus.ComponentStatus{
 			Key:        "db",
@@ -157,6 +159,12 @@ func (h *Handler) collectDBComponent(ctx context.Context) systemstatus.Component
 		OptionalExtensions: []string{"vectorscale"},
 		Extensions:         map[string]systemstatus.ExtensionSnapshot{},
 		CheckedAt:          time.Now().UTC(),
+	}
+	if h.Config != nil && h.Config.OwnerDatabaseLogin {
+		snap.OwnerLogins = append(snap.OwnerLogins, "api")
+	}
+	if mlSuperuser {
+		snap.OwnerLogins = append(snap.OwnerLogins, "ml")
 	}
 	if err := h.DB.Ping(ctx); err != nil {
 		snap.PingOK = false

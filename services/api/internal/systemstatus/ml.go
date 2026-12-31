@@ -41,6 +41,7 @@ type MLSnapshot struct {
 	RoleStatuses     map[string]string
 	MissingRoles     []string
 	StorageReady     bool
+	Superuser        bool // the service works as a superuser of the database
 	CheckedAt        time.Time
 }
 

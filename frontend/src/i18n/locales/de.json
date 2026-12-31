@@ -2788,6 +2788,7 @@
         "core_profile": "Im Core-Profil deaktiviert.",
         "coverage_corrupt_cells": "Umgebungsdaten enthalten beschädigte Zellen.",
         "coverage_missing": "Umgebungsdaten fehlen.",
+        "db_owner_login": "Die API oder der ML-Dienst arbeitet noch als Eigentümer der Datenbank. Halte beide an und führe ./scripts/setup.sh --database-logins own aus. Ohne Compose setzt du API_DATABASE_URL, MAPWORK_DATABASE_URL, ML_DATABASE_URL und SKADIA_ACCOUNT_MODE=strict und führst vor dem Start der Server api setup aus.",
         "db_extension_missing": "Eine erforderliche Datenbankerweiterung fehlt.",
         "db_not_configured": "Datenbank ist nicht konfiguriert.",
         "db_unreachable": "Datenbank ist nicht erreichbar.",
@@ -2884,6 +2885,7 @@
         "extension_fuzzystrmatch": "Erweiterung fuzzystrmatch",
         "extension_pg_trgm": "Erweiterung pg_trgm",
         "extension_pgcrypto": "Erweiterung pgcrypto",
+        "owner_login_services": "Dienste mit Eigentümer-Anmeldung",
         "unknown": "Unbekanntes Detail"
       }
     }

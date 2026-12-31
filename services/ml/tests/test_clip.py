@@ -482,6 +482,9 @@ async def test_service_start_checks_only_accessible_text_files(tmp_path, monkeyp
     async def no_consumers(_):
         return []
 
+    async def not_superuser():
+        return False
+
     def denied(*args, **kwargs):
         raise PermissionError("synthetic")
 
@@ -495,6 +498,7 @@ async def test_service_start_checks_only_accessible_text_files(tmp_path, monkeyp
     monkeypatch.setattr(main, "text_files", files)
     monkeypatch.setattr(main, "get_pool", nothing)
     monkeypatch.setattr(main, "close_pool", nothing)
+    monkeypatch.setattr(main, "is_superuser", not_superuser)
     monkeypatch.setattr(main.nats, "connect", nothing)
     monkeypatch.setattr(main, "start_consumers", no_consumers)
     if state == "denied":
@@ -512,6 +516,9 @@ async def test_service_shutdown_joins_active_process(worker, monkeypatch, concur
 
     async def pool():
         return concurrent_pool
+
+    async def not_superuser():
+        return False
 
     async def connect(*args, **kwargs):
         return types.SimpleNamespace(is_closed=True)
@@ -539,6 +546,7 @@ async def test_service_shutdown_joins_active_process(worker, monkeypatch, concur
 
     monkeypatch.setattr(main, "image_model", worker)
     monkeypatch.setattr(main, "get_pool", pool)
+    monkeypatch.setattr(main, "is_superuser", not_superuser)
     monkeypatch.setattr(main.nats, "connect", connect)
     monkeypatch.setattr(main, "start_consumers", start)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)

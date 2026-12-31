@@ -97,6 +97,9 @@ func startServerDatabase(ctx context.Context, cfg *config.Config, workerID strin
 	if cfg.Database.OwnLogins() {
 		return startWithOwnLogins(ctx, cfg, workerID, mode)
 	}
+	slog.Warn("the server works as the owner of the database, with more rights than it needs",
+		"help", "With Compose, stop the services and run ./scripts/setup.sh --database-logins own. "+
+			`Elsewhere set API_DATABASE_URL, MAPWORK_DATABASE_URL, ML_DATABASE_URL and SKADIA_ACCOUNT_MODE=strict, see .env.example, and run "api setup" before the servers.`)
 	db, err := database.NewSetup(ctx, cfg.Database.Setup, workerID, mode)
 	if err != nil {
 		slog.Error("failed to connect to database", "error", err)

@@ -376,7 +376,7 @@ func TestCollectMLSnapshotUsesInternalStatusForBuildAndRoles(t *testing.T) {
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"service":"ml","git_commit":"abc123","commit_time":"2026-05-17T09:58:00Z","build_time":"2026-05-17T10:00:00Z","config_version":"1","metrics":{"processed":2},"image_model":{"state":"gpu","name":"Intel Example"},"text_model":{"state":"ready"},"llm_broker":{"status":"degraded","roles":{"document_extract":"configured","vision":"not_configured"}}}`))
+			_, _ = w.Write([]byte(`{"service":"ml","git_commit":"abc123","commit_time":"2026-05-17T09:58:00Z","build_time":"2026-05-17T10:00:00Z","config_version":"1","metrics":{"processed":2},"database_superuser":true,"image_model":{"state":"gpu","name":"Intel Example"},"text_model":{"state":"ready"},"llm_broker":{"status":"degraded","roles":{"document_extract":"configured","vision":"not_configured"}}}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -389,6 +389,9 @@ func TestCollectMLSnapshotUsesInternalStatusForBuildAndRoles(t *testing.T) {
 
 	if build == nil || build.GitCommit != "abc123" || snap.MissingRoles == nil {
 		t.Fatalf("ML snapshot/build incomplete: snap=%+v build=%+v", snap, build)
+	}
+	if !snap.Superuser {
+		t.Error("the snapshot does not say that the service works as a superuser")
 	}
 	if got.Details["image_model"] != "gpu" || got.Details["image_model_name"] != "Intel Example" || got.Details["text_model"] != "ready" {
 		t.Errorf("ML snapshot missing model states: %+v", got)

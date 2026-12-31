@@ -15,6 +15,12 @@ async def get_pool() -> asyncpg.Pool:
     return _pool
 
 
+async def is_superuser() -> bool:
+    """Report whether the service works with the login of a database superuser."""
+    async with (await get_pool()).acquire() as conn:
+        return conn.get_settings().is_superuser == "on"
+
+
 async def close_pool() -> None:
     global _pool
     pool, _pool = _pool, None

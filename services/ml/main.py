@@ -18,7 +18,7 @@ from config import (
     get_storage_readiness_async,
     storage_readiness_degraded,
 )
-from db import close_pool, get_pool
+from db import close_pool, get_pool, is_superuser
 from models.clip import text_status
 from models.image_process import image_model
 from models.model_files import image_files, text_files
@@ -39,11 +39,12 @@ logger = logging.getLogger(__name__)
 
 _nc: nats.NATS | None = None
 _consumer_tasks: list = []
+_database_superuser = False
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global _nc, _consumer_tasks
+    global _nc, _consumer_tasks, _database_superuser
 
     # Startup
     logger.info("ML service starting up")
@@ -51,6 +52,13 @@ async def lifespan(app: FastAPI):
         # Initialize database pool
         await get_pool()
         logger.info("Database pool initialized")
+        _database_superuser = await is_superuser()
+        if _database_superuser:
+            logger.warning(
+                "The service works as a superuser of the database, with more rights than it needs. "
+                "With Compose, stop the services and run ./scripts/setup.sh --database-logins own. "
+                "Elsewhere set DATABASE_URL to the address in ML_DATABASE_URL of the database setup."
+            )
 
         # Connect to NATS with resilience callbacks
         nats_url = os.environ.get("NATS_URL", "nats://nats:4222")
@@ -203,6 +211,7 @@ async def status(x_ml_callback_secret: str | None = Header(default=None, alias="
         "image_digest": os.getenv("SKADIA_IMAGE_DIGEST", ""),
         "config_version": os.getenv("SKADIA_CONFIG_VERSION", "1") or "1",
         "metrics": get_metrics(),
+        "database_superuser": _database_superuser,
         "image_model": image_model.status(),
         "text_model": text_status(),
         "llm_broker": llm_broker,

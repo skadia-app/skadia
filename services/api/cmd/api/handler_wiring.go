@@ -49,6 +49,7 @@ func newHandlerConfig(cfg *config.Config, backends storageBackends, store *shado
 		ImportAllowedDirs:       cfg.ImportAllowedDirs,
 		OSMDataDir:              cfg.OSMDataDir,
 		MapDatabaseURL:          cfg.Database.Maps,
+		OwnerDatabaseLogin:      !cfg.Database.OwnLogins(),
 		GeosearchOnlineURL:      cfg.GeosearchOnlineURL,
 		DEMDataDir:              cfg.DEMDataDir,
 		BRouterSegmentsDir:      cfg.BRouterSegmentsDir,
