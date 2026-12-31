@@ -1285,6 +1285,23 @@
       "pinned": "Sélection épinglée",
       "photoCounter": "1/{{count}}"
     },
+    "routeClosures": {
+      "title": "Fermetures sur l’itinéraire",
+      "range": "{{unit}} {{from}} à {{to}}",
+      "at": "au {{unit}} {{at}}",
+      "more_one": "et {{count}} autre endroit",
+      "more_other": "et {{count}} autres endroits",
+      "only": "{{activities}} uniquement",
+      "showAll": "Tout afficher ({{count}})",
+      "showLess": "Afficher moins",
+      "found_one": "Fermeture sur l’itinéraire : {{names}}",
+      "found_other": "{{count}} fermetures sur l’itinéraire : {{names}}",
+      "checking": "Vérification des fermetures",
+      "failed": "Fermetures non vérifiées sur cet itinéraire",
+      "partial": "Seule la partie calculée a été vérifiée pour les fermetures",
+      "neverLoaded": "Aucune fermeture chargée pour l’instant",
+      "stale": "Fermetures obsolètes, dernière mise à jour : {{date}}"
+    },
     "closures": {
       "startsOn": "dès le {{date}}",
       "climbing": "Aussi les rochers d’escalade fermés",

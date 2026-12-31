@@ -13,6 +13,7 @@ import {
   CLOSURE_SYMBOL_LAYERS,
   closureAttribution,
   closureLayers,
+  closurePhase,
   closureSource,
   TRAIL_CLOSURES,
 } from './trailClosures'
@@ -104,6 +105,25 @@ describe('closed trails on the map', () => {
       layers: closureLayers({ now: NOW, climbing: false, startLabel: String }),
     }
     expect(validateStyleMin(style as StyleSpecification)).toEqual([])
+  })
+})
+
+describe('a single notice', () => {
+  it.each([
+    ['2030-01-01T00:00:00Z', '2030-02-01T00:00:00Z', false, 'applies'],
+    ['2030-01-10T12:00:00Z', '2030-02-01T00:00:00Z', false, 'applies'],
+    ['2030-01-01T00:00:00Z', '2030-01-10T12:00:01Z', false, 'applies'],
+    ['2030-01-01T00:00:00Z', '2030-01-10T12:00:00Z', false, null],
+    ['2030-01-01T00:00:00Z', '2030-01-05T00:00:00Z', true, 'applies'],
+    ['2030-01-10T12:00:01Z', '2030-02-01T00:00:00Z', false, 'soon'],
+    ['2030-01-24T12:00:00Z', '2030-02-01T00:00:00Z', false, 'soon'],
+    ['2030-01-24T12:00:01Z', '2030-02-01T00:00:00Z', false, null],
+  ])('from %s until %s (provisional: %s) counts as on the layer', (from, until, end_provisional, phase) => {
+    expect(closurePhase({ from, until, end_provisional }, NOW)).toBe(phase)
+    // The tiles leave out a provisional end.
+    const properties = notice(from, end_provisional ? undefined : until)
+    expect(draws(LINES, properties)).toBe(phase === 'applies')
+    expect(draws(SOON, properties)).toBe(phase === 'soon')
   })
 })
 

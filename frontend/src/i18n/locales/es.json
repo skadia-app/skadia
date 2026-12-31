@@ -1285,6 +1285,23 @@
       "pinned": "Selección fijada",
       "photoCounter": "1/{{count}}"
     },
+    "routeClosures": {
+      "title": "Cierres en la ruta",
+      "range": "{{unit}} {{from}} a {{to}}",
+      "at": "en el {{unit}} {{at}}",
+      "more_one": "y {{count}} lugar más",
+      "more_other": "y {{count}} lugares más",
+      "only": "solo: {{activities}}",
+      "showAll": "Mostrar todos ({{count}})",
+      "showLess": "Mostrar menos",
+      "found_one": "Cierre en la ruta: {{names}}",
+      "found_other": "{{count}} cierres en la ruta: {{names}}",
+      "checking": "Comprobando los cierres",
+      "failed": "No se han comprobado los cierres en esta ruta",
+      "partial": "Solo se ha comprobado si hay cierres en la parte calculada",
+      "neverLoaded": "Aún no se ha cargado ningún cierre",
+      "stale": "Cierres desactualizados, último estado: {{date}}"
+    },
     "closures": {
       "startsOn": "desde el {{date}}",
       "climbing": "También las zonas de escalada cerradas",

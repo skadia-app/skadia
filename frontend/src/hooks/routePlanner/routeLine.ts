@@ -9,6 +9,7 @@ import {
   segmentCoordinates,
   vertexDistancesM,
   type PlacedSegment,
+  hasLine,
 } from './routeAxis'
 
 /** The line of a route with the distance of every point on the axis of its elevation chart. */
@@ -29,16 +30,68 @@ export function routeLineOf(
 ): RouteLine | null {
   if (!profile?.length) return null
   const placed = placeSegments(segmentsInWaypointOrder(segments, waypoints))
-  const endM = profile.at(-1)!.dist_m
-  // A profile that came with a saved route can differ slightly in length, and it
-  // can cover approaches that the lengths of old segments leave out.
-  const lines = [placedLine(placed), wholeLine(placed)].filter(({ coords }) => coords.length > 1)
-  if (lines.length === 0) return null
-  const { coords, distancesM, lengthM } = lines.reduce((best, line) =>
-    Math.abs(line.lengthM - endM) < Math.abs(best.lengthM - endM) ? line : best,
-  )
-  const scale = lengthM > 0 && endM > 0 ? endM / lengthM : 1
+  const line = placedLine(placed)
+  const whole = wholeLine(placed)
+  const { useWhole, scale } = axisOf(line.coords.length > 1 ? line.lengthM : Infinity, whole.lengthM, profile)
+  const { coords, distancesM } = useWhole ? whole : line
+  if (coords.length < 2) return null
   return { coords: drawingLine(coords), distancesM: distancesM.map(distM => distM * scale) }
+}
+
+/** The parts of the route that have a line. A leg without one keeps the parts on both sides apart. */
+export function routePartsOf(
+  segments: RouteSegment[],
+  waypoints: RouteWaypoint[],
+  profile: RouteElevationPoint[] | null,
+): RouteLine[] {
+  const placed = placeSegments(segmentsInWaypointOrder(segments, waypoints))
+  const whole = wholeLine(placed)
+  const { useWhole, scale } = axisOf(placedLine(placed).lengthM, whole.lengthM, profile)
+  const parts: RouteLine[] = []
+  let first = 0 // point of the whole line
+  let end: string | null = null // waypoint
+  for (const place of placed) {
+    const { segment } = place
+    const coords = segmentCoordinates(segment)
+    const distancesM = useWhole ? whole.distancesM.slice(first, first + coords.length) : pointDistancesM(place)
+    first += coords.length
+    if (!hasLine(segment)) {
+      end = null
+      continue
+    }
+    if (end !== segment.from_waypoint) parts.push({ coords: [], distancesM: [] })
+    const part = parts.at(-1)!
+    for (let i = 0; i < coords.length; i++) {
+      part.coords.push(coords[i])
+      part.distancesM.push(distancesM[i] * scale)
+    }
+    end = segment.to_waypoint
+  }
+  return parts.filter(({ coords }) => coords.length > 1)
+}
+
+/**
+ * Which line fits the chart, and how much its axis differs. A profile that came
+ * with a saved route can differ slightly in length, and it can cover approaches
+ * that the lengths of old segments leave out.
+ */
+function axisOf(placedM: number, wholeM: number, profile: RouteElevationPoint[] | null) {
+  const endM = profile?.at(-1)?.dist_m ?? 0
+  const useWhole = endM > 0 && Math.abs(wholeM - endM) < Math.abs(placedM - endM)
+  const lengthM = useWhole ? wholeM : placedM
+  return { useWhole, scale: lengthM > 0 && endM > 0 ? endM / lengthM : 1 }
+}
+
+/** Distances of the points of `segmentCoordinates`. Approaches that the axis leaves out lie at its ends. */
+function pointDistancesM(place: PlacedSegment): number[] {
+  const { segment, startM, lengthM, lineStartM, lineLengthM, coversApproaches, gpx } = place
+  if (gpx) return distancesOnAxis(segmentCoordinates(segment), startM, lengthM)
+  const from = segment.approach_from ?? []
+  const to = segment.approach_to ?? []
+  const lineEndM = lineStartM + lineLengthM
+  const before = coversApproaches ? cumulativeDistancesM(from).map(distM => startM + distM) : from.map(() => lineStartM)
+  const after = coversApproaches ? cumulativeDistancesM(to).map(distM => lineEndM + distM) : to.map(() => lineEndM)
+  return [...before.slice(0, -1), ...vertexDistancesM(place), ...after.slice(1)]
 }
 
 /** The line as the segments are placed on the axis. It has no place for approaches that their lengths leave out. */

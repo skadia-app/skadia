@@ -1285,6 +1285,23 @@
       "pinned": "Auswahl fixiert",
       "photoCounter": "1/{{count}}"
     },
+    "routeClosures": {
+      "title": "Sperrungen auf der Route",
+      "range": "{{unit}} {{from}} bis {{to}}",
+      "at": "bei {{unit}} {{at}}",
+      "more_one": "und {{count}} weitere Stelle",
+      "more_other": "und {{count}} weitere Stellen",
+      "only": "nur {{activities}}",
+      "showAll": "Alle {{count}} anzeigen",
+      "showLess": "Weniger anzeigen",
+      "found_one": "Sperrung auf der Route: {{names}}",
+      "found_other": "{{count}} Sperrungen auf der Route: {{names}}",
+      "checking": "Sperrungen werden geprüft",
+      "failed": "Sperrungen auf dieser Strecke nicht geprüft",
+      "partial": "Nur der berechnete Teil ist auf Sperrungen geprüft",
+      "neverLoaded": "Noch keine Sperrungen abgerufen",
+      "stale": "Sperrungen veraltet, letzter Stand: {{date}}"
+    },
     "closures": {
       "startsOn": "ab {{date}}",
       "climbing": "Auch gesperrte Kletterfelsen",

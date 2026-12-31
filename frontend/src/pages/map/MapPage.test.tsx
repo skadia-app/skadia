@@ -32,6 +32,7 @@ import { refreshHeatmapTiles } from '@/lib/heatmapRevision'
 import ActivityDetailPage from '../ActivityDetailPage'
 import { MapActivityRoutes } from './tourSearch/MapActivityRoutes'
 import { page, detail, passage, passagePage } from '@/test/mapSearch'
+import { makeRouteClosure, makeRouteClosures } from '@/test-utils/closureFixtures'
 import type { MapSearch } from '@/api/mapSearch'
 import MapPage from '../MapPage'
 
@@ -289,6 +290,7 @@ async function renderPage({
       return { segments: [{ id: 'one', name: 'Course', track_geojson }], has_more: false } as T
     }
     if (path === '/routing/profiles') return { profiles: [] } as T
+    if (path === '/geo-notices/route-closures') return makeRouteClosures() as T
     if (path === '/routes/example') return { ...sampleRoute().draft, id: 'example' } as T
     if (path === '/me') return profile as T
     if (path === '/tags' && options?.method === 'POST') return { id: 'new', name: 'New place' } as T
@@ -1524,6 +1526,40 @@ it.each(['address', 'state'])(
     expect(vi.mocked(apiClient).mock.calls.filter(([url]) => url === '/routes/example')).toHaveLength(1)
   },
 )
+
+it('warns of a closed trail on a saved route, marks it without the layer and opens its details', async () => {
+  const path: [number, number][] = [
+    [11.002, 47.002],
+    [11.004, 47.004],
+  ]
+  const closure = makeRouteClosure({
+    from: '2020-01-01T00:00:00Z',
+    end_provisional: true,
+    stretches: [{ line: 0, from_m: 300, to_m: 600, path }],
+  })
+  await renderPage({ withSearch: true, initialState: { editRouteId: 'example' } })
+  const original = vi.mocked(apiClient).getMockImplementation()!
+  vi.mocked(apiClient).mockImplementation((url, options) =>
+    url === '/geo-notices/route-closures' ? Promise.resolve(makeRouteClosures([closure])) : original(url, options),
+  )
+  map.emit('style.load')
+  const strip = within(
+    await screen.findByRole('region', { name: i18n.t('map.routeClosures.title') }, { timeout: 4000 }),
+  )
+  await waitFor(() => expect(map.getLayer('route-closures-lines')).toBe(true))
+  expect(map.getLayer('trail-closure-symbols')).toBe(false)
+  expect(map.addSource).toHaveBeenCalledWith('route-closures', expect.objectContaining({ type: 'geojson' }))
+  expect(waypointsOnMap()).toHaveLength(2)
+
+  fireEvent.click(strip.getByRole('button', { name: /Erfundener Steig/ }))
+  expect(map.fitBounds.mock.calls.at(-1)![0]).toEqual([11.002, 47.002, 11.004, 47.004])
+  expect(screen.getByRole('dialog', { name: i18n.t('map.closures.card') })).toBeTruthy()
+
+  // The style of another base map has none of it.
+  map.setStyle()
+  map.emit('style.load')
+  await waitFor(() => expect(map.getLayer('route-closures-lines')).toBe(true))
+})
 
 it('removes results immediately on tab suspension and invalidation, and forgets bookmarks after filter changes', async () => {
   const client = await renderOpenSearch()

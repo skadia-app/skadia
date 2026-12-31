@@ -2,39 +2,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
-import { fetchGeoNotice, type GeoNotice } from '@/api/geoNotices'
+import { fetchGeoNotice } from '@/api/geoNotices'
 import { i18n } from '@/i18n/i18n'
+import { makeNotice as notice } from '@/test-utils/closureFixtures'
 import { TrailClosureCard } from './TrailClosureCard'
 
 vi.mock('@/api/geoNotices', () => ({ fetchGeoNotice: vi.fn() }))
-
-const notice = (more: Partial<GeoNotice> = {}): GeoNotice => ({
-  id: 1,
-  kind: 'closure',
-  reason: 'logging',
-  activities: ['access', 'dogs'],
-  names: { de: 'Erfundener Steig' },
-  descriptions: { de: '<b>Bitte</b> meiden' },
-  url: 'https://example.test/notice',
-  from: '2030-01-01T00:00:00Z',
-  until: '2030-02-01T00:00:00Z',
-  end_provisional: false,
-  first_day: '2030-01-01',
-  last_day: '2030-01-31',
-  one_way: false,
-  organization: { name: 'Erfundenes Amt' },
-  publisher: { name: 'Erfundener Park', url: 'https://example.test/park' },
-  credit: {
-    author: { name: 'Erfundener Park' },
-    license: { name: 'Lizenz 1', uri: 'https://example.test/license' },
-    required: true,
-    datasets: [{ title: 'Erfundene Daten', url: 'https://example.test/data' }],
-  },
-  source: { name: 'Quelle', url: 'https://example.test' },
-  last_success: '2030-01-05T10:00:00Z',
-  stale: false,
-  ...more,
-})
 
 function renderCard(ids = [1], onClose = vi.fn()) {
   render(

@@ -1285,6 +1285,23 @@
       "pinned": "Selezione fissata",
       "photoCounter": "1/{{count}}"
     },
+    "routeClosures": {
+      "title": "Chiusure sul percorso",
+      "range": "{{unit}} {{from}}–{{to}}",
+      "at": "al {{unit}} {{at}}",
+      "more_one": "e {{count}} altro punto",
+      "more_other": "e altri {{count}} punti",
+      "only": "solo: {{activities}}",
+      "showAll": "Mostra tutte ({{count}})",
+      "showLess": "Mostra meno",
+      "found_one": "Chiusura sul percorso: {{names}}",
+      "found_other": "{{count}} chiusure sul percorso: {{names}}",
+      "checking": "Controllo delle chiusure",
+      "failed": "Chiusure non controllate su questo percorso",
+      "partial": "Solo la parte calcolata è stata controllata per le chiusure",
+      "neverLoaded": "Nessuna chiusura ancora caricata",
+      "stale": "Chiusure non aggiornate, ultimo stato: {{date}}"
+    },
     "closures": {
       "startsOn": "dal {{date}}",
       "climbing": "Anche le falesie chiuse",

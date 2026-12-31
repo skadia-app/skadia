@@ -9,14 +9,15 @@
 // Deliberate order:
 //   Casing < Routed < Offroad < Approach < Hit-Area < Calculating-Glow <
 //   Calculating < CP-Circle < VF-Unknown < Scale-Base < Range-Highlight <
-//   Summit-Markers < Highlight-Overlay (yellow) < Closure symbols < WP-Name < WP-Circle <
-//   WP-Label
+//   Summit-Markers < Highlight-Overlay (yellow) < Closure symbols < Closures on the route <
+//   WP-Name < WP-Circle < WP-Label
 // Waypoint markers and labels stay at the very top (symbol layers A/B), with
 // lines and polygon overlays below them. These IDs duplicate constants from
 // useRouteEditor.ts and MapPage.tsx intentionally: the strings are stable, and
 // importing them here would introduce a cycle between MapPage/useRouteEditor
 // and this shared helper.
 import type * as maplibregl from 'maplibre-gl'
+import { ROUTE_CLOSURE_LAYERS } from '@/lib/routeClosures'
 import { CLOSURE_SYMBOL_LAYERS } from '@/lib/trailClosures'
 
 // Local comparison lines stay above activity data and below the editable draft.
@@ -38,6 +39,7 @@ const ROUTE_LAYERS_BOTTOM_TO_TOP = [
   'route-summit-markers-layer',
   'route-planner-highlight',
   ...CLOSURE_SYMBOL_LAYERS,
+  ...ROUTE_CLOSURE_LAYERS,
   'route-planner-waypoints-name',
   'route-planner-waypoints',
   'route-planner-waypoints-label',
