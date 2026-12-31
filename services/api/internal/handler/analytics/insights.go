@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	goanalytics "github.com/skadia-app/skadia/services/api/internal/analytics"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
 
@@ -348,14 +349,12 @@ func (h *Handler) RefreshInsights(w http.ResponseWriter, r *http.Request) {
 
 	if !alreadyRunning {
 		db := h.DB
-		go func() {
+		dbaccount.Go(r.Context(), func(ctx context.Context) {
 			defer func() {
 				refreshMu.Lock()
 				delete(refreshLock, userID)
 				refreshMu.Unlock()
 			}()
-
-			ctx := context.Background()
 
 			if err := goanalytics.DetectAnomalies(ctx, db, userID); err != nil {
 				slog.Error("RefreshInsights: DetectAnomalies failed", "user_id", userID, "err", err)
@@ -366,7 +365,7 @@ func (h *Handler) RefreshInsights(w http.ResponseWriter, r *http.Request) {
 			if err := goanalytics.ComputeCorrelations(ctx, db, userID); err != nil {
 				slog.Error("RefreshInsights: ComputeCorrelations failed", "user_id", userID, "err", err)
 			}
-		}()
+		})
 	}
 
 	w.WriteHeader(http.StatusAccepted)

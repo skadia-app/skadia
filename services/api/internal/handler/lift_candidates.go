@@ -524,7 +524,7 @@ func (h *Handler) RecalculateActivityLifts(w http.ResponseWriter, r *http.Reques
 	}
 
 	dispatched = true
-	go func() {
+	dbaccount.Go(jobCtx, func(jobCtx context.Context) {
 		err := h.dispatchLiftReEnrichmentBackground(jobCtx, userID, activityID, segments)
 		refreshSegments()
 		if err != nil {
@@ -535,7 +535,7 @@ func (h *Handler) RecalculateActivityLifts(w http.ResponseWriter, r *http.Reques
 		}
 		_ = h.DB.UpdateBackgroundJobProgress(jobs, jobID, 1)
 		_ = h.DB.CompleteBackgroundJob(jobs, jobID, false, "")
-	}()
+	})
 
 	w.WriteHeader(http.StatusNoContent)
 }

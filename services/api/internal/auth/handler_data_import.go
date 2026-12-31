@@ -181,7 +181,7 @@ func (h *Handler) DataImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go h.runImportJob(ctx, jobID, userID, "")
+	h.later(func() { h.runImportJob(ctx, jobID, userID, "") })
 
 	httputil.WriteJSONNoCache(w, http.StatusAccepted, map[string]any{
 		"job_id": jobID,

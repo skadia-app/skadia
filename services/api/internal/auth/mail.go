@@ -236,11 +236,11 @@ func (m *Mailer) sendOrEnqueue(userID, to string, locale EmailLocale, templateKe
 		}
 		return
 	}
-	go func() {
+	dbaccount.Go(ctx, func(ctx context.Context) {
 		if err := m.sendTemplate(ctx, to, templateKey, locale, payload); err != nil {
 			slog.Error("send email failed", "to", to, "template", templateKey, "error", err)
 		}
-	}()
+	})
 }
 
 func (m *Mailer) sendTemplate(ctx context.Context, to string, templateKey EmailTemplateKey, locale EmailLocale, payload map[string]string) error {

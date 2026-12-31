@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
@@ -74,5 +75,21 @@ func TestAccountWorkReadsThroughAccountViews(t *testing.T) {
 	}
 	if _, err := db.GetOwnedActivityZoneDistributionInputs(ctx, e.user, id); err != nil {
 		t.Errorf("zone inputs: %v", err)
+	}
+}
+
+// The exploration area is computed and stored after its request has gone,
+// as the account of that request.
+func TestAccountWorkOutlivesItsRequest(t *testing.T) {
+	e := newVTEnv(t)
+	db := strictDB(t)
+	ctx, cancel := context.WithCancel(dbaccount.As(t.Context(), e.user))
+	cancel()
+	if _, _, err := db.GetTerraIncognitaCoverageCached(ctx, e.user, 100); err != nil {
+		t.Fatal(err)
+	}
+	var stored bool
+	if err := e.pool.QueryRow(e.ctx, `SELECT EXISTS (SELECT 1 FROM terra_incognita_cache WHERE user_id = $1)`, e.user).Scan(&stored); err != nil || !stored {
+		t.Fatalf("stored area: %t, %v", stored, err)
 	}
 }

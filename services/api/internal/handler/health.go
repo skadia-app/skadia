@@ -138,7 +138,7 @@ type Handler struct {
 	// a negative value disables debouncing (useful in tests).
 	FusionQueueDebounce time.Duration
 	fusionQueueMu       sync.Mutex
-	fusionQueueTimers   map[string]*time.Timer
+	fusionQueueTimers   map[string]*dbaccount.Delayed
 	fusionQueueClosed   bool
 	// fusionCompare and fusionRetryDelay replace the route comparison and the
 	// waits (fusionRetryDelay) of fusion_queue_compute in tests.

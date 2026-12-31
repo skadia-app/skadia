@@ -45,9 +45,26 @@ func (m *Manager) currentWG() *sync.WaitGroup {
 	return m.wg.Load()
 }
 
+// work counts what Go started and Track announced until it ends, in every
+// Manager of the process.
+var work atomic.Int64
+
+// Work is the number of pieces of work that a request, a job or a timer
+// began and that have not ended yet. Shutdown does not look at it; the
+// number is for tests that have to see the work of a request finished.
+func Work() int64 { return work.Load() }
+
+// Track counts one piece of work that runs outside a Manager until done is
+// called. done may be called more than once.
+func Track() (done func()) {
+	work.Add(1)
+	var once sync.Once
+	return func() { once.Do(func() { work.Add(-1) }) }
+}
+
 // Go registers and launches fn as a background goroutine tracked by the
 // Manager. The context passed to fn is cancelled when Cancel(id), Shutdown,
-// or Reset is called.
+// or Reset is called. fn counts as work (Work) until it returns.
 //
 // If the Manager is shut down, fn still runs but receives an already-cancelled
 // context. The goroutine is NOT added to the WaitGroup in this case — Shutdown
@@ -64,6 +81,17 @@ func (m *Manager) currentWG() *sync.WaitGroup {
 //     see closed=true, cancel immediately, and skip wg.Add — no race with
 //     the ongoing wg.Wait.
 func (m *Manager) Go(id string, fn func(ctx context.Context)) {
+	done := Track()
+	m.Service(id, func(ctx context.Context) {
+		defer done()
+		fn(ctx)
+	})
+}
+
+// Service is Go for what belongs to the process and not to a request: a
+// loop that runs until shutdown, or a step of the start. It is cancelled and
+// awaited like the work of Go, and it does not count as work.
+func (m *Manager) Service(id string, fn func(ctx context.Context)) {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	// RLock covers the entire closed-check + cancels.Store + wg.Add
@@ -191,6 +219,11 @@ var defaultManager = NewManager()
 // Go launches fn as a background goroutine in the default Manager.
 func Go(id string, fn func(ctx context.Context)) {
 	defaultManager.Go(id, fn)
+}
+
+// Service launches fn in the default Manager without counting it as work.
+func Service(id string, fn func(ctx context.Context)) {
+	defaultManager.Service(id, fn)
 }
 
 // Cancel cancels the goroutine registered under id in the default Manager.

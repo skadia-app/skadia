@@ -61,6 +61,17 @@ func NewHandler(db *database.DB, cfg *config.Config, st *settings.SettingsStore,
 	}
 }
 
+// later runs work of a request after its response. The work ends with the
+// server and names the rights it needs itself.
+func (h *Handler) later(run func()) {
+	dbaccount.Go(h.shutdownCtx, func(context.Context) { run() })
+}
+
+// logEvent records an audit event without delaying the response.
+func (h *Handler) logEvent(userID, eventType, ip, userAgent string, details map[string]string) {
+	h.later(func() { h.DB.LogAuthEvent(h.shutdownCtx, userID, eventType, ip, userAgent, details) })
+}
+
 // Login handles POST /auth/login.
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	limitBody(w, r)
@@ -165,7 +176,7 @@ func (h *Handler) authenticateUser(w http.ResponseWriter, r *http.Request, email
 	match, err := argon2id.ComparePasswordAndHash(password, *user.PasswordHash)
 	if err != nil || !match {
 		_ = h.DB.UpdateLoginFailure(r.Context(), user.ID)
-		go h.DB.LogAuthEvent(h.shutdownCtx, user.ID, "login_failure", middleware.ClientIP(r), r.UserAgent(), nil)
+		h.logEvent(user.ID, "login_failure", middleware.ClientIP(r), r.UserAgent(), nil)
 		httputil.WriteJSONNoCache(w, http.StatusUnauthorized, map[string]string{"error": "invalid_credentials"})
 		return nil
 	}
@@ -186,7 +197,7 @@ func (h *Handler) authenticateUser(w http.ResponseWriter, r *http.Request, email
 	}
 
 	slog.Info("auth.login_success", "user_id", user.ID, "method", "email")
-	go h.DB.LogAuthEvent(h.shutdownCtx, user.ID, "login_success", middleware.ClientIP(r), r.UserAgent(), map[string]string{"method": "email"})
+	h.logEvent(user.ID, "login_success", middleware.ClientIP(r), r.UserAgent(), map[string]string{"method": "email"})
 
 	return user
 }

@@ -51,7 +51,7 @@ func (h *Handler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "ok"})
 
 	// Background: lookup user, generate token, send email.
-	go func() {
+	h.later(func() {
 		// Derive from shutdownCtx (not request context) because the HTTP response
 		// has already been sent. The 30s timeout limits goroutine lifetime, and
 		// shutdownCtx ensures cancellation on server shutdown.
@@ -89,7 +89,7 @@ func (h *Handler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 		if user.Email != nil {
 			linkMail.SendResetEmail(user.ID, *user.Email, ResolveEmailLocale(user.Locale), user.Username, token) // raw token, not hash
 		}
-	}()
+	})
 }
 
 // ResetPassword handles POST /auth/reset-password.
@@ -164,7 +164,7 @@ func (h *Handler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	}
 
 	slog.Info("auth.password_reset", "user_id", userID.String())
-	go h.DB.LogAuthEvent(h.shutdownCtx, userID.String(), "password_reset", middleware.ClientIP(r), r.UserAgent(), nil)
+	h.logEvent(userID.String(), "password_reset", middleware.ClientIP(r), r.UserAgent(), nil)
 
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "password_reset"})
 }

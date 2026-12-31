@@ -261,13 +261,13 @@ func (h *Handler) scheduleFusionQueueCompute(parent context.Context, userID stri
 		return
 	}
 	if h.fusionQueueTimers == nil {
-		h.fusionQueueTimers = make(map[string]*time.Timer)
+		h.fusionQueueTimers = make(map[string]*dbaccount.Delayed)
 	}
 	if existing := h.fusionQueueTimers[userID]; existing != nil {
 		existing.Stop()
 	}
-	var timer *time.Timer
-	timer = time.AfterFunc(delay, func() {
+	var timer *dbaccount.Delayed
+	timer = dbaccount.After(work, delay, func(work context.Context) {
 		h.fusionQueueMu.Lock()
 		if h.fusionQueueClosed || h.fusionQueueTimers[userID] != timer {
 			h.fusionQueueMu.Unlock()

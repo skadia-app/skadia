@@ -8,7 +8,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
@@ -299,4 +301,50 @@ func insertActivityRefreshUser(t *testing.T, pool *pgxpool.Pool) string {
 		t.Fatalf("insert user: %v", err)
 	}
 	return userID
+}
+
+// A rename that fails must leave the file usable: the reset of the marker is
+// the work of the account that owns the file, also after its request ended.
+func TestRefreshActivityFilePathResetsTheMarkerAsItsAccount(t *testing.T) {
+	fixture := activityRefreshTestPool(t)
+	pool, _ := strict.Open(t)
+	userID := insertActivityRefreshUser(t, fixture)
+	activityID, fileID := uuid.NewString(), uuid.NewString()
+	// No file on disk: the move fails after the marker was set.
+	oldRel := filepath.Join(userID, DirForType("activity"), "2024", "missing.fit")
+	if _, err := fixture.Exec(t.Context(), `
+		INSERT INTO activities (id, user_id, sport_type, started_at, title, start_city, distance_m, elapsed_time_s,
+		                        elevation_gain_m, original_file_format, source, file_hash)
+		VALUES ($1, $2, 'running', '2024-03-15 14:30:00+00', 'Lunch Run', 'Berlin', 10000, 3600, 120, 'fit', 'upload', $3)`,
+		activityID, userID, uuid.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.Exec(t.Context(), `
+		INSERT INTO user_files (id, user_id, file_type, file_name, content_type, storage_backend, storage_path,
+		                        size_bytes, file_hash, parent_type, parent_id, status)
+		VALUES ($1, $2, 'activity', 'missing.fit', 'application/octet-stream', 'local', $3, 8, $4, 'activity', $5, 'active')`,
+		fileID, userID, oldRel, uuid.NewString(), activityID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.Exec(t.Context(), `UPDATE activities SET file_id = $1 WHERE id = $2`, fileID, activityID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = fixture.Exec(context.Background(), `DELETE FROM activities WHERE id = $1`, activityID)
+		_, _ = fixture.Exec(context.Background(), `DELETE FROM user_files WHERE id = $1`, fileID)
+		_, _ = fixture.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
+	})
+
+	_, err := RefreshActivityFilePath(dbaccount.As(t.Context(), userID), ActivityFileRefreshRequest{
+		Pool:     pool,
+		Settings: settings.NewStoreForTest(map[string]string{"library.user_can_edit_schemas": "false", "library.default_schema.activity": "{year}/{city}_{sport}_{modifiers}"}),
+		Renderer: NewSchemaRenderer(), BasePath: t.TempDir(), UserID: userID, ActivityID: activityID,
+	})
+	if err == nil {
+		t.Fatal("the rename of a missing file succeeded")
+	}
+	var renaming bool
+	if err := fixture.QueryRow(t.Context(), `SELECT is_renaming FROM user_files WHERE id = $1`, fileID).Scan(&renaming); err != nil || renaming {
+		t.Fatalf("is_renaming = %v after the failed rename, want false (%v)", renaming, err)
+	}
 }

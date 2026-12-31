@@ -747,12 +747,11 @@ func GoJob(jobID string, fn func(ctx context.Context)) {
 // GoJobContext keeps the initiating identity with or without a local engine.
 // Only the worker controls cancellation after registration.
 func GoJobContext(parent context.Context, jobID string, fn func(context.Context)) {
-	run := func(worker context.Context) { fn(dbaccount.InheritWork(worker, parent)) }
 	if e := defaultEngine.Load(); e != nil {
-		e.GoJob(jobID, run)
+		e.GoJob(jobID, func(worker context.Context) { fn(dbaccount.InheritWork(worker, parent)) })
 		return
 	}
-	shutdown.Go(jobID, run)
+	dbaccount.GoManaged(parent, jobID, fn)
 }
 
 // RequestRun requests a run of the built-in schedule builtinKey through the

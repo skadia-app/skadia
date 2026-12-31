@@ -133,9 +133,10 @@ func (h *Handler) DataExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go h.runExportJob(dbaccount.InheritWork(h.shutdownCtx, ctx), jobID, userID)
+	work := dbaccount.InheritWork(h.shutdownCtx, ctx)
+	h.later(func() { h.runExportJob(work, jobID, userID) })
 
-	go h.DB.LogAuthEvent(h.shutdownCtx, userID, "data_export_requested",
+	h.logEvent(userID, "data_export_requested",
 		middleware.ClientIP(r), r.UserAgent(), nil)
 
 	httputil.WriteJSONNoCache(w, http.StatusAccepted, map[string]any{

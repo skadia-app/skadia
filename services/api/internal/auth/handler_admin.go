@@ -150,7 +150,7 @@ func (h *Handler) AdminActivateUser(w http.ResponseWriter, r *http.Request) {
 
 	adminID := middleware.GetUserID(r.Context())
 	h.WatcherManager.SyncUser(h.DB, userID)
-	go h.DB.LogAuthEvent(h.shutdownCtx, adminID, "admin_activate_user", middleware.ClientIP(r), r.UserAgent(), map[string]string{"target_user_id": userID})
+	h.logEvent(adminID, "admin_activate_user", middleware.ClientIP(r), r.UserAgent(), map[string]string{"target_user_id": userID})
 	slog.Info("admin activated user", "user_id", userID, "admin_id", adminID)
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "activated"})
 }
@@ -180,7 +180,7 @@ func (h *Handler) AdminDeactivateUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.WatcherManager.SyncUser(h.DB, userID)
-	go h.DB.LogAuthEvent(h.shutdownCtx, adminID, "admin_deactivate_user", middleware.ClientIP(r), r.UserAgent(), map[string]string{"target_user_id": userID})
+	h.logEvent(adminID, "admin_deactivate_user", middleware.ClientIP(r), r.UserAgent(), map[string]string{"target_user_id": userID})
 	slog.Info("admin deactivated user", "user_id", userID, "admin_id", adminID)
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "deactivated"})
 }
@@ -260,7 +260,7 @@ func (h *Handler) AdminRevokeUserSessions(w http.ResponseWriter, r *http.Request
 	}
 
 	adminID := middleware.GetUserID(r.Context())
-	go h.DB.LogAuthEvent(h.shutdownCtx, adminID, "admin_revoke_sessions", middleware.ClientIP(r), r.UserAgent(), map[string]string{"target_user_id": userID})
+	h.logEvent(adminID, "admin_revoke_sessions", middleware.ClientIP(r), r.UserAgent(), map[string]string{"target_user_id": userID})
 	slog.Info("admin revoked all sessions", "user_id", userID, "admin_id", adminID)
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "sessions_revoked"})
 }
@@ -328,7 +328,7 @@ func (h *Handler) AdminResetPassword(w http.ResponseWriter, r *http.Request) {
 			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 			return
 		}
-		go h.DB.LogAuthEvent(h.shutdownCtx, adminID, "admin_reset_password", ip, r.UserAgent(),
+		h.logEvent(adminID, "admin_reset_password", ip, r.UserAgent(),
 			map[string]string{"target_user_id": targetID, "method": "password"})
 		slog.Info("admin reset password (direct)", "target_user_id", targetID, "admin_id", adminID)
 		httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "password_reset"})
@@ -370,8 +370,10 @@ func (h *Handler) AdminResetPassword(w http.ResponseWriter, r *http.Request) {
 			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 			return
 		}
-		go linkMail.SendResetEmail(targetID, *targetUser.Email, ResolveEmailLocale(targetUser.Locale), targetUser.Username, token)
-		go h.DB.LogAuthEvent(h.shutdownCtx, adminID, "admin_reset_password", ip, r.UserAgent(),
+		h.later(func() {
+			linkMail.SendResetEmail(targetID, *targetUser.Email, ResolveEmailLocale(targetUser.Locale), targetUser.Username, token)
+		})
+		h.logEvent(adminID, "admin_reset_password", ip, r.UserAgent(),
 			map[string]string{"target_user_id": targetID, "method": "email"})
 		slog.Info("admin reset password (email)", "target_user_id", targetID, "admin_id", adminID)
 		httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "reset_email_sent"})
@@ -532,7 +534,7 @@ func (h *Handler) AdminSetUserAdmin(w http.ResponseWriter, r *http.Request) {
 	if !req.IsAdmin {
 		event = "admin_demote_user"
 	}
-	go h.DB.LogAuthEvent(h.shutdownCtx, adminID, event, middleware.ClientIP(r), r.UserAgent(),
+	h.logEvent(adminID, event, middleware.ClientIP(r), r.UserAgent(),
 		map[string]string{"target_user_id": targetID})
 	slog.Info("admin set-admin", "target_user_id", targetID, "is_admin", req.IsAdmin, "admin_id", adminID)
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -621,7 +623,7 @@ func (h *Handler) AdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.WatcherManager.SyncUser(h.DB, targetID)
-	go h.DB.LogAuthEvent(h.shutdownCtx, adminID, "admin_delete_user", middleware.ClientIP(r), r.UserAgent(),
+	h.logEvent(adminID, "admin_delete_user", middleware.ClientIP(r), r.UserAgent(),
 		map[string]string{"target_user_id": targetID})
 	slog.Info("admin deleted user", "target_user_id", targetID, "admin_id", adminID)
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "deleted"})

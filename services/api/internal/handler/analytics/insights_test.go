@@ -7,7 +7,14 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
@@ -140,5 +147,45 @@ func TestRefreshInsights_NilInvalidatorOK(t *testing.T) {
 
 	if rr.Code != http.StatusAccepted {
 		t.Fatalf("status %d, want 202; body: %s", rr.Code, rr.Body.String())
+	}
+}
+
+// The analyses go on after the response and work as the account that asked.
+func TestRefreshInsightsWorksAsItsAccount(t *testing.T) {
+	fixture := testdb.Open(t)
+	uid := uuid.NewString()
+	if _, err := fixture.Exec(t.Context(), `INSERT INTO users (id, username, registration_source) VALUES ($1, $1::uuid::text, 'test')`, uid); err != nil {
+		t.Fatal(err)
+	}
+	testdb.CleanupAccountsWithoutStreams(t, fixture, uid)
+	pool, accounts := strict.Open(t)
+	h := &Handler{DB: &database.DB{Pool: pool, Accounts: accounts}}
+
+	before := dbaccount.DetachedWork()
+	r := httptest.NewRequest(http.MethodPost, "/analytics/insights/refresh", nil)
+	ctx, cancel := context.WithCancel(dbaccount.As(context.WithValue(r.Context(), middleware.UserIDKey, uid), uid))
+	rr := httptest.NewRecorder()
+	h.RefreshInsights(rr, r.WithContext(ctx))
+	cancel()
+	if rr.Code != http.StatusAccepted {
+		t.Fatalf("status %d, want 202", rr.Code)
+	}
+	// Other work of this test program may come and go: the analyses of this
+	// account are over when their lock is gone and their start is no longer counted.
+	running := func() bool {
+		refreshMu.Lock()
+		defer refreshMu.Unlock()
+		_, ok := refreshLock[uid]
+		return ok || dbaccount.DetachedWork() > before
+	}
+	for deadline := time.Now().Add(30 * time.Second); running(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the analyses did not end")
+		}
+	}
+	// An account without data gets an empty projection, stored as that account.
+	var stored int
+	if err := fixture.QueryRow(t.Context(), `SELECT count(*) FROM analytics_cache WHERE user_id = $1`, uid).Scan(&stored); err != nil || stored == 0 {
+		t.Fatalf("stored analyses of the account: %d, %v", stored, err)
 	}
 }

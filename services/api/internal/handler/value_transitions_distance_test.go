@@ -186,7 +186,7 @@ func TestValueDecisionPathsStartNoGoroutines(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(b), "shutdown.Go") || strings.Contains(string(b), "startResetJob") {
+		if strings.Contains(string(b), "shutdown.Go") || strings.Contains(string(b), "GoManaged") || strings.Contains(string(b), "startResetJob") {
 			t.Errorf("%s still starts a request-bound job", f)
 		}
 	}

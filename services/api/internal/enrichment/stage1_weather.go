@@ -9,7 +9,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
 func runStage1Weather(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, asyncWeather bool, weatherFetcher WeatherFetcher) {
@@ -21,8 +20,8 @@ func runStage1Weather(ctx context.Context, db *database.DB, userID, activityID s
 		if asyncWeather {
 			// Import path: tracked by shutdown supervisor so graceful shutdown
 			// cancels in-flight weather fetches and waits for clean exit.
-			shutdown.Go("weather-enrichment:"+activityID, func(bgCtx context.Context) {
-				work, err := db.ActivityWork(dbaccount.InheritWork(bgCtx, ctx), activityID, userID)
+			dbaccount.GoManaged(ctx, "weather-enrichment:"+activityID, func(bgCtx context.Context) {
+				work, err := db.ActivityWork(bgCtx, activityID, userID)
 				if err != nil {
 					slog.Warn("stage1: resolve weather activity", "activity_id", activityID, "error", err)
 					return

@@ -159,7 +159,7 @@ func (h *Handler) DataExportDownloadSession(w http.ResponseWriter, r *http.Reque
 			Name: ref.Name, Role: ref.Role, URL: dataExportDownloadURL(jobID, ref.Name, sessionID), SHA256: ref.SHA256, SizeBytes: ref.SizeBytes,
 		})
 	}
-	go h.DB.LogAuthEvent(h.shutdownCtx, userID, "data_export_download_session_issued",
+	h.logEvent(userID, "data_export_download_session_issued",
 		middleware.ClientIP(r), r.UserAgent(), map[string]string{"job_id": jobID})
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]any{
 		"url":        downloadURL,

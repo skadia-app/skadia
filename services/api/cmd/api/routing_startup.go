@@ -113,7 +113,7 @@ func wireRouting(h *handler.Handler, cfg *config.Config, settingsStore *settings
 	})
 	h.Geodata = geo.handler
 	h.GeodataReloader = geo.reloader
-	shutdown.Go("geodata-reloader", geo.reloader.Run)
+	shutdown.Service("geodata-reloader", geo.reloader.Run)
 	return geo
 }
 
@@ -121,11 +121,11 @@ func startGeodataAdoption(cfg *config.Config, db *database.DB, taskCfg tasks.Con
 	if adoptsGeodata(taskCfg.RunsTasks, taskCfg.Volumes) {
 		// Every worker that runs the geodata work tells every process
 		// whether it can build segments.
-		shutdown.Go("geodata-segment-build", func(ctx context.Context) {
+		shutdown.Service("geodata-segment-build", func(ctx context.Context) {
 			recordGeodataSegmentBuild(dbaccount.System(ctx, dbaccount.Maps), newSegmentBuildRecorder(db.MapPool(), taskCfg.WorkerID), capabilityConfiguredFunc(cfg),
 				geodataSegmentBuildRetry)
 		})
-		shutdown.Go("geodata-adoption", func(ctx context.Context) {
+		shutdown.Service("geodata-adoption", func(ctx context.Context) {
 			runGeodataAdoption(dbaccount.System(ctx, dbaccount.Maps), db.MapPool(), geo.adoptEnv, geo.gate, geodataAdoptionRetry)
 		})
 	} else {
@@ -140,7 +140,7 @@ func startSegmentFormat(taskCfg tasks.Config, geo geodataRuntime) {
 	if !adoptsGeodata(taskCfg.RunsTasks, taskCfg.Volumes) {
 		return
 	}
-	shutdown.Go("geodata-segment-format", func(ctx context.Context) {
+	shutdown.Service("geodata-segment-format", func(ctx context.Context) {
 		requestSegmentFormat(dbaccount.System(ctx, dbaccount.Maps), segmentFormatRuns{
 			due: geo.formatter.Due, state: geo.formatter.RunState,
 			request: func(ctx context.Context) error {

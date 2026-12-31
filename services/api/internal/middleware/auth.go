@@ -443,14 +443,16 @@ func (j *JWTAuth) touchAPIKeyLastUsedAsync(userID, keyID, rawIP string) {
 	sem := j.getTouchSem()
 	select {
 	case sem <- struct{}{}:
-		go func() {
+		baseCtx := j.shutdownCtx
+		if baseCtx == nil {
+			baseCtx = context.Background()
+		}
+		dbaccount.Go(dbaccount.As(baseCtx, userID), func(work context.Context) {
 			defer func() { <-sem }()
-			baseCtx := j.shutdownCtx
-			if baseCtx == nil {
-				baseCtx = context.Background()
-			}
-			touchCtx, cancel := context.WithTimeout(dbaccount.As(baseCtx, userID), 3*time.Second)
+			touchCtx, cancel := context.WithTimeout(work, 3*time.Second)
 			defer cancel()
+			// The touch still ends with the server.
+			defer context.AfterFunc(baseCtx, cancel)()
 			if _, err := j.db.Pool.Exec(touchCtx, `
 				UPDATE user_api_keys
 				   SET last_used_at = NOW(), last_used_ip = $2::inet
@@ -461,7 +463,7 @@ func (j *JWTAuth) touchAPIKeyLastUsedAsync(userID, keyID, rawIP string) {
 					slog.Warn("api key last_used touch failed", "key_id", keyID, "error", err)
 				}
 			}
-		}()
+		})
 	default:
 		// Best-effort metadata update dropped under semaphore saturation.
 	}

@@ -100,11 +100,13 @@ func (h *Handler) ChangeEmail(w http.ResponseWriter, r *http.Request) {
 
 	if !exists {
 		// Send verification to the NEW email address.
-		go linkMail.SendChangeEmailVerification(userID, req.NewEmail, ResolveEmailLocale(user.Locale), user.Username, token)
+		h.later(func() {
+			linkMail.SendChangeEmailVerification(userID, req.NewEmail, ResolveEmailLocale(user.Locale), user.Username, token)
+		})
 	}
 	// Silent drop if email collision — timing equalized, token expires in 24h.
 
-	go h.DB.LogAuthEvent(h.shutdownCtx, userID, "email_change_requested",
+	h.logEvent(userID, "email_change_requested",
 		middleware.ClientIP(r), r.UserAgent(), nil)
 
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "verification_email_sent"})
@@ -140,7 +142,7 @@ func (h *Handler) ConfirmEmailChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go h.DB.LogAuthEvent(h.shutdownCtx, userID.String(), "email_changed",
+	h.logEvent(userID.String(), "email_changed",
 		middleware.ClientIP(r), r.UserAgent(), nil)
 
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "email_changed"})

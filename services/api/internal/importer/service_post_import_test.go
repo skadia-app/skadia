@@ -4,6 +4,11 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 )
 
 func TestSchedulePostImportHookDebouncesSameUser(t *testing.T) {
@@ -63,5 +68,26 @@ func TestServiceCloseStopsPendingPostImportTimers(t *testing.T) {
 	case got := <-called:
 		t.Fatalf("hook fired after Close for %s", got)
 	case <-time.After(80 * time.Millisecond):
+	}
+}
+
+// The hook runs after the import has returned. It works as the account of
+// that import, also when the import's context has ended.
+func TestPostImportHookKeepsTheImportIdentity(t *testing.T) {
+	pool, _ := strict.Open(t)
+	user := uuid.NewString()
+	owner := make(chan string, 1)
+	svc := &Service{PostImportDebounce: time.Millisecond, PostImportHook: func(ctx context.Context, _ string) {
+		var got string
+		if err := pool.QueryRow(ctx, "SELECT current_setting('app.current_user_id')").Scan(&got); err != nil {
+			got = err.Error()
+		}
+		owner <- got
+	}}
+	ctx, cancel := context.WithCancel(dbaccount.As(t.Context(), user))
+	svc.schedulePostImportHook(ctx, user)
+	cancel()
+	if got := <-owner; got != user {
+		t.Fatalf("hook ran as %q, want the importing account", got)
 	}
 }

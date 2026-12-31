@@ -32,10 +32,6 @@ func (h *Handler) requireFeatureConfigured(w http.ResponseWriter, r *http.Reques
 	return false
 }
 
-func (h *Handler) featureUnavailableReason(key string) string {
-	return h.featureUnavailableReasonWithContext(context.Background(), key)
-}
-
 func (h *Handler) featureUnavailableReasonWithContext(ctx context.Context, key string) string {
 	return h.featureNotAvailableReasonWithContext(ctx, key)
 }

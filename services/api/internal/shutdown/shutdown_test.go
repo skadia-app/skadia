@@ -144,3 +144,35 @@ func TestManager_GoDuringShutdown_NotLeaked(t *testing.T) {
 		}
 	}
 }
+
+// Work counts what a request or a job began, in any manager and also after
+// shutdown, and leaves out the loops and start steps of the process.
+func TestWork_CountsWhatGoStartedUntilItEnds(t *testing.T) {
+	m := NewManager()
+	before := Work()
+	release := make(chan struct{})
+	wait := func(context.Context) { <-release }
+	m.Go("counted", wait)
+	m.Service("loop", wait)
+	done := Track()
+	if got := Work() - before; got != 2 {
+		t.Fatalf("%d pieces of work counted, want 2", got)
+	}
+	done()
+	done()
+	close(release)
+	if !m.Shutdown(2 * time.Second) {
+		t.Fatal("shutdown timed out")
+	}
+	if got := Work() - before; got != 0 {
+		t.Fatalf("%d pieces of work counted after their end", got)
+	}
+	ran := make(chan struct{})
+	m.Go("late", func(context.Context) { close(ran) })
+	<-ran
+	for deadline := time.Now().Add(2 * time.Second); Work() != before; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d pieces of work counted after a start past shutdown", Work()-before)
+		}
+	}
+}
