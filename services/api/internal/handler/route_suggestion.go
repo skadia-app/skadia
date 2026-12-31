@@ -742,7 +742,10 @@ func buildCandidatePool(
 	targetHalfDistM := targetDistanceM / 2.0
 	filtered = filterByDistanceBand(reachable, targetHalfDistM, 0.5, 1.5)
 	if len(filtered) == 0 {
-		filtered = reachable
+		// The start itself is no turning point: the loop would have no length.
+		filtered = slices.DeleteFunc(slices.Clone(reachable), func(n routing.ReachableNode) bool {
+			return !slices.ContainsFunc(n.States, func(s routing.NodePareto) bool { return s.DistanceM > 0 })
+		})
 	}
 
 	// Sort filtered nodes by NodeID for deterministic variant selection across calls.
