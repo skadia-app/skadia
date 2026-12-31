@@ -578,16 +578,15 @@ var sizeHints = map[string]int{
 // stay unnoticed.
 func applySizes(cat []catalogEntry, sizes map[string]int) error {
 	used := make(map[string]bool, len(cat))
+	var problems []string
 	for i := range cat {
 		id := cat[i].ID
-		cat[i].SizeMB = sizes[id]
-		used[id] = true
-	}
-	var problems []string
-	for id := range used {
-		if _, ok := sizes[id]; !ok {
+		mb, ok := sizes[id]
+		cat[i].SizeMB = mb
+		if !ok && !used[id] {
 			problems = append(problems, fmt.Sprintf("%s: no size hint", id))
 		}
+		used[id] = true
 	}
 	for id, mb := range sizes {
 		switch {

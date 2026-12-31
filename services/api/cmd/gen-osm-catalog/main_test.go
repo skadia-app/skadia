@@ -549,12 +549,7 @@ func TestGenerate(t *testing.T) {
 
 	// kosovo vanishes upstream: the entry stays, with the size of the list
 	// and not the one of the previous files.
-	var without []testEntry
-	for _, e := range baseEntries() {
-		if e.id != "kosovo" {
-			without = append(without, e)
-		}
-	}
+	without := slices.DeleteFunc(baseEntries(), func(e testEntry) bool { return e.id == "kosovo" })
 	sizes["kosovo"] = 4
 	cat, _, _, err := generate(testIndex(t, without...), legacyList, sizes, previous, date)
 	if err != nil {

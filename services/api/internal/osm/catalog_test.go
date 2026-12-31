@@ -139,16 +139,12 @@ func TestCatalogLegacyIDsResolve(t *testing.T) {
 		t.Fatalf("legacy list has %d ids", len(legacyRegionIDs))
 	}
 	for i, id := range legacyRegionIDs {
-		r, ok := RegionByID(id)
-		if !ok {
+		if _, ok := RegionByID(id); !ok {
 			t.Errorf("legacy id %q does not resolve", id)
 			continue
 		}
 		if Regions[i].ID != id {
 			t.Errorf("Regions[%d] = %q, want legacy order %q", i, Regions[i].ID, id)
-		}
-		if r.SizeMB <= 0 {
-			t.Errorf("%s: no size hint", id)
 		}
 	}
 	// Former labels and bboxes are kept.
