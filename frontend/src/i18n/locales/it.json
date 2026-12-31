@@ -3950,9 +3950,13 @@
       "checked": "Attività verificate nella selezione: {{scanned}} su {{total}}.",
       "scanCapped": "Sono state controllate solo le {{scanned}} attività più recenti su {{total}}.",
       "overrideTagRemovals": "Sovrascrivi le rimozioni manuali dei tag",
-      "overrideTagRemovalsHint": "Riapplica i tag gestiti dalle regole anche se li hai rimossi manualmente da un'attività.",
+      "overrideTagRemovalsHint": "Riapplica i tag gestiti dalle regole anche se li hai rimossi manualmente da un'attività. Per Indoor, E-Bike, Virtuale e Pendolarismo vale l’opzione qui sotto.",
+      "overrideManualValues": "Sovrascrivi i valori impostati a mano",
+      "overrideManualValuesHint": "Sostituisce anche visibilità, mappa nascosta, conteggio e i contrassegni Indoor, E-Bike, Virtuale e Pendolarismo che hai impostato o rimosso tu. Vale anche per le attività meno recenti per cui non si sa chi ha impostato la visibilità. Possono così diventare più visibili.",
       "manualRemovalsSuppressed_one": "1 assegnazione di tag viene saltata nelle attività controllate perché il tag è stato rimosso manualmente.",
       "manualRemovalsSuppressed_other": "{{count}} assegnazioni di tag vengono saltate nelle attività controllate perché il tag è stato rimosso manualmente.",
+      "manualValuesKept_one": "1 modifica viene saltata nelle attività controllate perché il valore è stato impostato a mano o la sua origine è sconosciuta.",
+      "manualValuesKept_other": "{{count}} modifiche vengono saltate nelle attività controllate perché il valore è stato impostato a mano o la sua origine è sconosciuta.",
       "manualRemovalsAffectedActivities_one": "1 attività interessata.",
       "manualRemovalsAffectedActivities_other": "{{count}} attività interessate."
     },
@@ -4186,7 +4190,9 @@
       "suppressed": "Bloccata",
       "simulate": "Simula",
       "uncertain": "Il risultato precedente è incerto perché l’ordine dei passaggi sul segmento non era definito.",
-      "warning": "Le regole possono ora corrispondere a più attività. Si applicano anche alle attività precedenti non mostrate qui. La rimozione può eliminare anche i tag assegnati a mano."
+      "warning": "Le regole possono ora corrispondere a più attività. Si applicano anche alle attività precedenti non mostrate qui. La rimozione può eliminare anche i tag assegnati a mano.",
+      "manualValuesKept": "I valori impostati a mano restano invariati.",
+      "manualValuesReplaced": "I valori impostati a mano vengono sostituiti."
     },
     "delivery": {
       "review": "Verifica invio",
@@ -4215,6 +4221,8 @@
       "description_not_empty": "Descrizione già presente",
       "manual_assignment": "Assegnazione esistente protetta",
       "removed_by_user": "Rimosso a mano",
+      "set_by_hand": "Impostato a mano",
+      "unknown_origin": "Origine sconosciuta, forse impostato a mano",
       "ineligible_sport": "Non applicabile a questo tipo di sport",
       "protected_modifier": "Protetto da un attributo dell'attività",
       "unchanged": "Già impostato",

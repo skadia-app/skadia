@@ -94,9 +94,10 @@ func TestRuleEffectsMatchApp(t *testing.T) {
 	have := 0
 	for _, n := range []int{0, 50, 500, 501} {
 		// The odd ones are not matched. Some already carry a tag, some lost it by
-		// hand, some have a title of their own.
-		f.exec(`WITH a AS (INSERT INTO activities(user_id,title,sport_type,started_at,title_is_manual)
-				SELECT $1,'Ride '||i,CASE WHEN i%2=0 THEN 'running' ELSE 'cycling' END,'2026-03-01Z'::timestamptz+i*interval '1 hour',i%4=0
+		// hand, some have a title or a counting area of their own.
+		f.exec(`WITH a AS (INSERT INTO activities(user_id,title,sport_type,started_at,title_is_manual,manual_fields)
+				SELECT $1,'Ride '||i,CASE WHEN i%2=0 THEN 'running' ELSE 'cycling' END,'2026-03-01Z'::timestamptz+i*interval '1 hour',i%4=0,
+					CASE WHEN i%3=0 THEN '{exclude_from_records}'::text[] ELSE '{}' END
 				FROM generate_series($2::int,$3::int) i RETURNING id,extract(hour FROM started_at)::int h),
 			t AS (INSERT INTO activity_tags(activity_id,tag_id,assigned_by) SELECT id,$4::uuid,'manual' FROM a WHERE h%5=0
 				UNION ALL SELECT id,$6::uuid,CASE WHEN h%3=0 THEN 'manual' ELSE 'system' END FROM a WHERE h%6<4)
@@ -169,7 +170,8 @@ func (f rulePreviewFixture) compareWithApp(t *testing.T, id, options string, fil
 		want := app(offset, 10)
 		got := f.mustEffects(id, fmt.Sprintf(`,"limit":10,"offset":%d`, offset)+options)
 		for key, appKey := range map[string]string{"total_activities": "total_activities", "total_evaluated": "scanned_activities", "total_matches": "total_matches",
-			"suppressed_tag_removals_total": "suppressed_tag_removals_total", "suppressed_tag_removal_activities_total": "suppressed_tag_removal_activities_total"} {
+			"suppressed_tag_removals_total": "suppressed_tag_removals_total", "suppressed_tag_removal_activities_total": "suppressed_tag_removal_activities_total",
+			"kept_manual_values_total": "kept_manual_values_total"} {
 			if number(got[key]) != want[appKey].(int) {
 				t.Errorf("%s = %v, app has %v", key, got[key], want[appKey])
 			}
@@ -235,6 +237,11 @@ func TestRuleEffectsTotals(t *testing.T) {
 	f.exec(`INSERT INTO activity_tag_removals(activity_id,tag_id) VALUES($1,$2)`, activity, tag)
 	check(tagAction("add_tag", tag), 1, 0, 1, "add_tag For est true removed_by_user")
 	check(tagAction("add_tag", tag)+`,{"action":"set_name","params":{"template":"private-text"}}`, 1, 1, 1, "add_tag For est true removed_by_user", "set_name <nil> false <nil>")
+	f.exec(`UPDATE activities SET manual_fields='{exclude_from_records}' WHERE id=$1`, activity)
+	kept := check(`{"action":"set_counting","params":{"areas":["records","load"],"counts":false}}`, 1, 1, 0, "set_counting <nil> false <nil>", "set_counting <nil> true set_by_hand")
+	if kept["kept_manual_values_total"] != float64(1) {
+		t.Fatal(kept)
+	}
 	check(tagAction("add_tag", uuid.NewString()), 1, 0, 0, "add_tag <nil> true missing_target")
 	out := check(`{"action":"webhook","params":{"url":"https://private-text.example/x"}}`, 1, 0, 0, "webhook <nil> true external_suppressed")
 	if raw, _ := json.Marshal(out); strings.Contains(string(raw), "private-text") || strings.Contains(string(raw), "Private name") {

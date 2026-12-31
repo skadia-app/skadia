@@ -3950,9 +3950,13 @@
       "checked": "{{scanned}} activités vérifiées sur les {{total}} de la sélection.",
       "scanCapped": "Seules les {{scanned}} activités les plus récentes sur {{total}} ont été vérifiées.",
       "overrideTagRemovals": "Ignorer les suppressions manuelles de tags",
-      "overrideTagRemovalsHint": "Réapplique les tags gérés par des règles même si tu les as retirés manuellement d'une activité.",
+      "overrideTagRemovalsHint": "Réapplique les tags gérés par des règles même si tu les as retirés manuellement d'une activité. Pour Indoor, E-Bike, Virtuel et Trajet domicile-travail, utilise l’option ci-dessous.",
+      "overrideManualValues": "Remplacer les valeurs définies à la main",
+      "overrideManualValuesHint": "Remplace aussi la visibilité, la carte masquée, la prise en compte et les indications Indoor, E-Bike, Virtuel et Trajet domicile-travail que tu as définies ou retirées toi-même. Cela vaut aussi pour les anciennes activités dont on ignore qui a défini la visibilité. Elles peuvent ainsi devenir plus visibles.",
       "manualRemovalsSuppressed_one": "1 attribution de tag est ignorée dans les activités vérifiées car le tag a été retiré manuellement.",
       "manualRemovalsSuppressed_other": "{{count}} attributions de tags sont ignorées dans les activités vérifiées car le tag a été retiré manuellement.",
+      "manualValuesKept_one": "1 modification est ignorée dans les activités vérifiées car la valeur a été définie à la main ou son origine est inconnue.",
+      "manualValuesKept_other": "{{count}} modifications sont ignorées dans les activités vérifiées car la valeur a été définie à la main ou son origine est inconnue.",
       "manualRemovalsAffectedActivities_one": "1 activité concernée.",
       "manualRemovalsAffectedActivities_other": "{{count}} activités concernées."
     },
@@ -4186,7 +4190,9 @@
       "suppressed": "Bloqué",
       "simulate": "Simuler",
       "uncertain": "Le résultat précédent est incertain car l’ordre des passages sur le segment était indéfini.",
-      "warning": "Les règles peuvent désormais concerner plus d’activités. Elles s’appliqueront aussi aux anciennes activités en dehors de cet aperçu. Le retrait d’un tag peut aussi supprimer des tags attribués à la main."
+      "warning": "Les règles peuvent désormais concerner plus d’activités. Elles s’appliqueront aussi aux anciennes activités en dehors de cet aperçu. Le retrait d’un tag peut aussi supprimer des tags attribués à la main.",
+      "manualValuesKept": "Les valeurs définies à la main sont conservées.",
+      "manualValuesReplaced": "Les valeurs définies à la main sont remplacées."
     },
     "delivery": {
       "review": "Vérifier l’envoi",
@@ -4215,6 +4221,8 @@
       "description_not_empty": "Description déjà renseignée",
       "manual_assignment": "Attribution existante protégée",
       "removed_by_user": "Retiré à la main",
+      "set_by_hand": "Défini à la main",
+      "unknown_origin": "Origine inconnue, peut-être défini à la main",
       "ineligible_sport": "Non applicable à ce type de sport",
       "protected_modifier": "Protégé par un attribut d'activité",
       "unchanged": "Déjà défini",

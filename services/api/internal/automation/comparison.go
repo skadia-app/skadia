@@ -151,7 +151,7 @@ func loadComparisonDetails(ctx context.Context, tx pgx.Tx, userID string, ids []
  ARRAY(SELECT gear_id::text FROM activity_gear_assignments WHERE user_id=a.user_id AND activity_id=a.id AND role_key<>'primary' AND source = ANY($3::text[]))`
 		args = append(args, database.ProtectedPrimaryGearSources())
 	}
-	rows, err := tx.Query(ctx, `SELECT a.id::text,COALESCE(a.title_is_manual,false),`+gear+`
+	rows, err := tx.Query(ctx, `SELECT a.id::text,COALESCE(a.title_is_manual,false),a.manual_fields,`+gear+`
  FROM activities a WHERE a.user_id=$1 AND a.id=ANY($2::uuid[])`, args...)
 	if err != nil {
 		return err
@@ -160,12 +160,12 @@ func loadComparisonDetails(ctx context.Context, tx pgx.Tx, userID string, ids []
 	for rows.Next() {
 		var id string
 		var titleManual, gearProtected bool
-		var gearKept []string
-		if err := rows.Scan(&id, &titleManual, &gearProtected, &gearKept); err != nil {
+		var manual, gearKept []string
+		if err := rows.Scan(&id, &titleManual, &manual, &gearProtected, &gearKept); err != nil {
 			return err
 		}
 		g := states[id]
-		g.titleManual, g.gearProtected, g.gearKept, g.gearBlocks = titleManual, gearProtected, gearKept, gearBlocks[id]
+		g.titleManual, g.manual, g.gearProtected, g.gearKept, g.gearBlocks = titleManual, manual, gearProtected, gearKept, gearBlocks[id]
 	}
 	return rows.Err()
 }
@@ -195,6 +195,44 @@ func (g RuleEvalState) fieldReason(field string, value any) string {
 	default:
 		return ""
 	}
+}
+
+// Reasons for an action that the option to replace values set by hand allows.
+const (
+	reasonSetByHand     = "set_by_hand"
+	reasonUnknownOrigin = "unknown_origin" // it might have been set by hand
+)
+
+// manualReason tells why the run keeps the value of field.
+func (g RuleEvalState) manualReason(field string, value any) string {
+	if g.overrideManual {
+		return ""
+	}
+	visibility, _ := g.values["visibility"].(string)
+	write, ok := database.KeepManualValues(rules.ActivityChange{Field: field, Value: value}, g.manual, visibility)
+	switch {
+	case !ok:
+		return reasonSetByHand
+	case field == "visibility" && write.Value != value:
+		return reasonUnknownOrigin
+	}
+	return ""
+}
+
+// valueReason is the reason why a rule does not change field to value, if any.
+func (g RuleEvalState) valueReason(field string, value any) string {
+	if reason := g.fieldReason(field, value); reason != "" {
+		return reason
+	}
+	return g.manualReason(field, value)
+}
+
+// modifierTagReason protects the flag of a modifier tag that is set by hand.
+func (g RuleEvalState) modifierTagReason(tag tagInfo, present bool) string {
+	if !tag.system {
+		return ""
+	}
+	return g.manualReason(tag.systemCode, present)
 }
 
 func (g *RuleEvalState) state(r model.AutomationRule, d rules.Decision, input map[string]any) previewState {
@@ -307,6 +345,8 @@ func (g *RuleEvalState) previewChange(change rules.ActivityChange, reason string
 			reason = "unchanged"
 		case change.Field == "add_tag" && !g.overrideTagRemovals && slices.Contains(g.removed, id):
 			reason = "removed_by_user"
+		case reason == "":
+			reason = g.modifierTagReason(tag, change.Field == "add_tag")
 		}
 	case "gear_id":
 		target = "gear"
@@ -339,7 +379,7 @@ func (g *RuleEvalState) previewChange(change rules.ActivityChange, reason string
 		}
 	default:
 		if reason == "" {
-			reason = g.fieldReason(change.Field, value)
+			reason = g.valueReason(change.Field, value)
 		}
 	}
 	return target, reason, value
@@ -532,7 +572,7 @@ func (s *savedRuleSimulation) loadActivities(ctx context.Context, tx pgx.Tx, use
 	}
 	guardsByActivity := make(map[string]*RuleEvalState, len(ids))
 	for _, id := range ids {
-		guardsByActivity[id] = &RuleEvalState{lookup: lookup, overrideTagRemovals: opts.OverrideTagRemovals}
+		guardsByActivity[id] = &RuleEvalState{lookup: lookup, overrideTagRemovals: opts.OverrideTagRemovals, overrideManual: opts.OverrideManualValues}
 	}
 	if len(ids) > 0 {
 		if err := loadComparisonDetails(ctx, tx, userID, ids, active, sources.proposals, guardsByActivity, includeGear); err != nil {
@@ -656,6 +696,8 @@ func simulateGear(ctx context.Context, tx pgx.Tx, r model.AutomationRule, offset
 	result["scanned_gear"], result["total_gear"], result["scan_capped"] = len(items), total, len(items) < total
 	result["suppressed_tag_removals_total"] = 0
 	result["suppressed_tag_removal_activities_total"] = 0
+	result["kept_manual_values_total"] = 0
+	result["kept_manual_value_activities_total"] = 0
 	result["total_matches"], result["truncated"] = count, count-offset > limit
 	return nil
 }

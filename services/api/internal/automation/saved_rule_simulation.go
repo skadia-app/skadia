@@ -87,6 +87,7 @@ type activitySimulation struct {
 	hits                  []ruleHit // only for the requested page
 	reported, executable  bool
 	suppressedTagRemovals int
+	keptManualValues      int
 }
 
 // simulationTally covers all evaluated activities. An activity counts once as
@@ -95,6 +96,7 @@ type simulationTally struct {
 	decisions                                             DecisionCounts // one for each rule and activity
 	reported, executable                                  int
 	suppressedTagRemovals, suppressedTagRemovalActivities int
+	keptManualValues, keptManualValueActivities           int
 	page                                                  []activitySimulation
 }
 
@@ -159,8 +161,11 @@ func (s *savedRuleSimulation) simulateActivity(id string, templateOptions rules.
 			}
 			activity.reported = true
 			activity.executable = activity.executable || effect.Executable
-			if effect.Reason == "removed_by_user" {
+			switch effect.Reason {
+			case "removed_by_user":
 				activity.suppressedTagRemovals++
+			case reasonSetByHand, reasonUnknownOrigin:
+				activity.keptManualValues++
 			}
 			if visible {
 				hit.effects = append(hit.effects, effect.describe(s.userTags))
@@ -187,6 +192,10 @@ func (s *savedRuleSimulation) tally(templateOptions rules.TemplateOptions, diff 
 		t.suppressedTagRemovals += activity.suppressedTagRemovals
 		if activity.suppressedTagRemovals > 0 {
 			t.suppressedTagRemovalActivities++
+		}
+		t.keptManualValues += activity.keptManualValues
+		if activity.keptManualValues > 0 {
+			t.keptManualValueActivities++
 		}
 		if activity.executable {
 			t.executable++
@@ -236,6 +245,8 @@ func (s *savedRuleSimulation) summarize(templateOptions rules.TemplateOptions, o
 		"scan_capped":                   len(s.ids) < s.total,
 		"suppressed_tag_removals_total": t.suppressedTagRemovals,
 		"suppressed_tag_removal_activities_total": t.suppressedTagRemovalActivities,
+		"kept_manual_values_total":                t.keptManualValues,
+		"kept_manual_value_activities_total":      t.keptManualValueActivities,
 	}
 	if s.compare {
 		result["comparison"] = diff
@@ -250,6 +261,7 @@ type RuleEffects struct {
 	Selected, Evaluated                                   int // all activities that pass the filter, and those evaluated
 	Reported, Executable                                  int // activities with such an effect
 	SuppressedTagRemovals, SuppressedTagRemovalActivities int
+	KeptManualValues                                      int
 	Examples                                              []RuleEffectExample
 }
 
@@ -280,7 +292,7 @@ type RuleEffectOptions struct {
 
 // SimulateRuleEffects evaluates one valid stored rule of the user like the
 // preview of the app, within the caller's preview transaction. It respects tags
-// removed by hand. Gear is read only if the rule depends on it.
+// removed and values set by hand. Gear is read only if the rule depends on it.
 func SimulateRuleEffects(ctx context.Context, tx pgx.Tx, userID string, rule model.AutomationRule, sources SimulationSources, tagRemovals TagRemovals, opts RuleEffectOptions) (RuleEffects, error) {
 	s := savedRuleSimulation{active: []model.AutomationRule{rule}, blocked: map[string]string{rule.ID: opts.Uncheckable}}
 	if err := s.loadActivities(ctx, tx, userID, sources, tagRemovals, ApplyOptions{Filter: opts.Filter}, rules.NeedsGear(rule)); err != nil {
@@ -290,6 +302,7 @@ func SimulateRuleEffects(ctx context.Context, tx pgx.Tx, userID string, rule mod
 	out := RuleEffects{
 		Decisions: t.decisions, Selected: s.total, Evaluated: len(s.ids), Reported: t.reported, Executable: t.executable,
 		SuppressedTagRemovals: t.suppressedTagRemovals, SuppressedTagRemovalActivities: t.suppressedTagRemovalActivities,
+		KeptManualValues: t.keptManualValues,
 	}
 	for _, activity := range t.page {
 		started, _ := s.inputs[activity.id]["started_at"].(time.Time)

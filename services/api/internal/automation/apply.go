@@ -116,7 +116,9 @@ type ApplyOptions struct {
 	AllowExternal bool
 	// OverrideTagRemovals is honored only for explicit manual runs.
 	OverrideTagRemovals bool
-	Changes             *database.RuleChanges
+	// OverrideManualValues lets an explicit manual run replace values set by hand.
+	OverrideManualValues bool
+	Changes              *database.RuleChanges
 	// Unavailable are rule sources that this run must not read, in addition to
 	// those stored with the activity (rule_unavailable_sources).
 	Unavailable []string
@@ -130,6 +132,7 @@ type applyContext struct {
 	targets             map[string]error
 	stats               *ruleStats
 	overrideTagRemovals bool
+	overrideManual      bool
 	changes             *database.RuleChanges
 	trigger             string
 	allowExternal       bool
@@ -143,8 +146,7 @@ func (ac applyContext) record(mutated bool, field string, value any) {
 	}
 }
 
-// byUser reports the user's own request to apply the rules. It also replaces
-// values set by hand.
+// byUser reports the user's own request to apply the rules.
 func (ac applyContext) byUser() bool {
 	return Occasion(ac.trigger) == Manual || ac.trigger == "on_manual_apply"
 }
@@ -176,6 +178,7 @@ func ApplyRulesToActivityWithOptions(ctx context.Context, db *database.DB, activ
 		allowExternal:       opts.AllowExternal,
 		changes:             opts.Changes,
 		overrideTagRemovals: occasion == Manual && opts.OverrideTagRemovals,
+		overrideManual:      occasion == Manual && opts.OverrideManualValues,
 		unavailable:         opts.Unavailable,
 	})
 }
@@ -335,7 +338,7 @@ func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID 
 	}
 	mutated := false
 	if canonicalTagID != "" {
-		applied, changed, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, "remove_tag_retract", canonicalTagID, database.RuleChangeOptions{Changes: ac.changes, OverrideManual: ac.byUser()})
+		applied, changed, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, "remove_tag_retract", canonicalTagID, database.RuleChangeOptions{Changes: ac.changes, OverrideManual: ac.overrideManual})
 		ac.record(changed, applied.Field, applied.Value)
 		mutated = mutated || changed
 		if err != nil {
@@ -356,7 +359,7 @@ func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID 
 				continue
 			}
 		}
-		applied, changed, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, write.Field, write.Value, database.RuleChangeOptions{Changes: ac.changes, OverrideManual: ac.byUser()})
+		applied, changed, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, write.Field, write.Value, database.RuleChangeOptions{Changes: ac.changes, OverrideManual: ac.overrideManual})
 		ac.record(changed, applied.Field, applied.Value)
 		mutated = mutated || changed
 		if err != nil {
@@ -520,7 +523,7 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 		write, mutated, err := db.ApplyRuleChangeWithOptions(ctx, userID, activityID, change.Field, val, database.RuleChangeOptions{
 			Changes:             ac.changes,
 			OverrideTagRemovals: ac.overrideTagRemovals,
-			OverrideManual:      ac.byUser(),
+			OverrideManual:      ac.overrideManual,
 		})
 		ac.record(mutated, write.Field, write.Value)
 		anyMutated = anyMutated || mutated

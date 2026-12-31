@@ -39,6 +39,7 @@ export interface ApplyRuleOptions {
   to?: string
   sport_type?: string
   override_tag_removals?: boolean
+  override_manual_values?: boolean
 }
 
 export async function applyRules(options?: ApplyRuleOptions): Promise<ApplyResult> {
@@ -71,6 +72,8 @@ export interface DryRunAllMatch extends DryRunSingleMatch {
 
 export type ComparisonEffectReason =
   | 'removed_by_user'
+  | 'set_by_hand'
+  | 'unknown_origin'
   | 'ineligible_sport'
   | 'protected_modifier'
   | 'manual_assignment'
@@ -127,6 +130,8 @@ export interface DryRunAllResult {
   scan_capped?: boolean
   suppressed_tag_removals_total?: number
   suppressed_tag_removal_activities_total?: number
+  kept_manual_values_total?: number
+  kept_manual_value_activities_total?: number
 }
 
 export interface DryRunSingleResult {
@@ -145,6 +150,8 @@ export interface DryRunSingleResult {
   scan_capped?: boolean
   suppressed_tag_removals_total?: number
   suppressed_tag_removal_activities_total?: number
+  kept_manual_values_total?: number
+  kept_manual_value_activities_total?: number
 }
 
 function applyQuery(options?: ApplyRuleOptions, preview?: { compare: boolean; offset: number }) {
@@ -156,6 +163,7 @@ function applyQuery(options?: ApplyRuleOptions, preview?: { compare: boolean; of
     if (preview.compare) params.set('compare', 'true')
   }
   if (options?.override_tag_removals) params.set('override_tag_removals', 'true')
+  if (options?.override_manual_values) params.set('override_manual_values', 'true')
   if (options?.from) params.set('from', options.from)
   if (options?.to) params.set('to', options.to)
   if (options?.sport_type) params.set('sport_type', options.sport_type)

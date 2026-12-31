@@ -110,6 +110,10 @@ func (s *RuleEvalState) projectModifier(field string, value bool) {
 		s.values["commute_detected"] = value
 	case "is_virtual":
 		if value {
+			if s.values["exclude_from_heatmap"] != true {
+				// The heatmap value comes from the rule now, as in a real run.
+				s.manual = slices.DeleteFunc(slices.Clone(s.manual), func(v string) bool { return v == "exclude_from_heatmap" })
+			}
 			s.values["exclude_from_heatmap"] = true
 			if previous != true {
 				s.sunBeforeVirtual = s.values["sun_elevation"]
@@ -204,7 +208,8 @@ type RuleEvalState struct {
 	lookup                                  StateLookup
 	assigned                                map[string]string
 	removed                                 []string
-	overrideTagRemovals                     bool
+	manual                                  []string // columns set by hand
+	overrideTagRemovals, overrideManual     bool
 	values                                  map[string]any
 	gearBlocks                              map[string]database.GearBlock // by gear that rules assign
 	gearKept                                []string                      // gear the user assigned in another role

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,7 +35,12 @@ func newRuleValueFixture(t *testing.T) ruleValueFixture {
 // request sends one of the user's own requests through its handler.
 func (f ruleValueFixture) request(t *testing.T, handle http.HandlerFunc, id, body string) []byte {
 	t.Helper()
-	req := ruleSafetyRequest(http.MethodPost, "/", f.user, id, body)
+	return f.requestURL(t, handle, "/", id, body)
+}
+
+func (f ruleValueFixture) requestURL(t *testing.T, handle http.HandlerFunc, url, id, body string) []byte {
+	t.Helper()
+	req := ruleSafetyRequest(http.MethodPost, url, f.user, id, body)
 	w := httptest.NewRecorder()
 	handle(w, req.WithContext(dbaccount.As(req.Context(), f.user)))
 	if w.Code < 200 || w.Code > 299 {
@@ -59,13 +66,54 @@ func (f ruleValueFixture) recompute(t *testing.T, id string) {
 	}
 }
 
+// Options of the user's "apply rules" action.
+const (
+	overrideValues = "override_manual_values=true"
+	overrideTags   = "override_tag_removals=true"
+)
+
+// apply calls "apply rules" for one rule, or for all without an ID.
+func (f ruleValueFixture) apply(t *testing.T, ruleID, query string) []byte {
+	t.Helper()
+	handle := f.h.ApplyRules
+	if ruleID != "" {
+		handle = f.h.ApplySingleRule
+	}
+	return f.requestURL(t, handle, "/?"+query, ruleID, "")
+}
+
+// preview shows what "apply rules" would do, as "action area or tag" with the
+// reason that holds it back, and how many values set by hand it keeps.
+func (f ruleValueFixture) preview(t *testing.T, ruleID, options string) (effects []string, kept int) {
+	t.Helper()
+	var result struct {
+		Matches []struct {
+			Rules []struct{ Action, Area, Reason string }
+		}
+		Kept       int `json:"kept_manual_values_total"`
+		Activities int `json:"kept_manual_value_activities_total"`
+	}
+	if err := json.Unmarshal(f.apply(t, ruleID, "dry_run=true&compare=true&"+options), &result); err != nil {
+		t.Fatal(err)
+	}
+	for _, match := range result.Matches {
+		for _, hit := range match.Rules {
+			effects = append(effects, strings.Join(strings.Fields(hit.Action+" "+hit.Area+" "+hit.Reason), " "))
+		}
+	}
+	if result.Activities != min(result.Kept, 1) {
+		t.Errorf("%d activities keep %d values", result.Activities, result.Kept)
+	}
+	return effects, result.Kept
+}
+
 // applyRules runs the user's "apply rules" action and waits for its job.
-func (f ruleValueFixture) applyRules(t *testing.T) {
+func (f ruleValueFixture) applyRules(t *testing.T, ruleID, options string) {
 	t.Helper()
 	var job struct {
 		ID string `json:"job_id"`
 	}
-	if err := json.Unmarshal(f.request(t, f.h.ApplyRules, "", ""), &job); err != nil {
+	if err := json.Unmarshal(f.apply(t, ruleID, options), &job); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
@@ -94,8 +142,9 @@ func (f ruleValueFixture) wantValues(t *testing.T, id, when, want string) {
 	}
 }
 
-// Rules that run by themselves leave every value the user set by hand alone
-// and still write the others. Applying the rules is the user's own action.
+// Rules leave every value the user set by hand alone and still write the
+// others, also when the user applies them. Only the option of that action
+// replaces the values.
 func TestAutomaticRulesKeepHandSetValues(t *testing.T) {
 	f := newRuleValueFixture(t)
 	electric := ruleSafetyTag(t, f.fixture, f.user, "E-Bike", true)
@@ -126,8 +175,10 @@ func TestAutomaticRulesKeepHandSetValues(t *testing.T) {
 	f.recompute(t, id)
 	f.wantValues(t, id, "recomputed after edits", "bekannte map f totals f load t records f indoor f electric f commute f")
 
-	f.applyRules(t)
-	f.wantValues(t, id, "rules applied by the user", byRules)
+	f.applyRules(t, "", "")
+	f.wantValues(t, id, "rules applied by the user", "bekannte map f totals f load t records f indoor f electric f commute f")
+	f.applyRules(t, "", overrideValues)
+	f.wantValues(t, id, "values set by hand replaced", byRules)
 
 	// The values now come from rules again.
 	f.setActions(t, `[{"action":"set_visibility","params":{"visibility":"private"}},
@@ -148,21 +199,23 @@ func TestAutomaticRulesKeepModifierTagsOfAnEdit(t *testing.T) {
 }
 
 // Nobody recorded who set the visibility of an activity stored before the
-// marks existed. A rule that runs by itself may narrow it but not widen it.
+// marks existed. A rule may narrow it. To widen it takes the option.
 func TestAutomaticRulesDoNotWidenAnUnknownVisibility(t *testing.T) {
 	f := newRuleValueFixture(t)
 	ruleID := ruleSafetyRule(t, f.fixture, f.user, true, nil, `[]`)
 	id := f.activity(t, "visibility, hide_map, manual_fields", "'bekannte', true, '{unknown_visibility}'")
 	for _, step := range []struct {
-		rule   string
-		byUser bool
-		want   string
+		rule, options string
+		byUser        bool
+		want          string
 	}{
-		{"public", false, "bekannte"},
-		{"private", false, "private"},
-		{"instanz", false, "private"},
-		{"instanz", true, "instanz"},
-		{"public", false, "public"},
+		{"public", "", false, "bekannte"},
+		{"public", "", true, "bekannte"},
+		{"private", "", true, "private"},
+		{"instanz", "", false, "private"},
+		{"instanz", "", true, "private"},
+		{"instanz", overrideValues, true, "instanz"},
+		{"public", "", false, "public"},
 	} {
 		if _, err := f.fixture.Exec(t.Context(), `UPDATE automation_rules SET actions = jsonb_build_array(
 			jsonb_build_object('action', 'set_visibility', 'params', jsonb_build_object('visibility', $2::text)),
@@ -170,7 +223,7 @@ func TestAutomaticRulesDoNotWidenAnUnknownVisibility(t *testing.T) {
 			t.Fatal(err)
 		}
 		if step.byUser {
-			f.applyRules(t)
+			f.applyRules(t, "", step.options)
 		} else {
 			f.recompute(t, id)
 		}
@@ -238,5 +291,103 @@ func TestAutomaticRulesReleaseTheHeatmapOfAVirtualActivity(t *testing.T) {
 		if want := step.virtual + " " + step.counts + " true"; got != want {
 			t.Errorf("virtual, heatmap, totals = %s, want %s", got, want)
 		}
+	}
+}
+
+// The preview of "apply rules" names each value it keeps, and the run then does
+// the same. Each of the two options covers its own cases.
+func TestApplyRulesPreviewsValuesSetByHand(t *testing.T) {
+	f := newRuleValueFixture(t)
+	electric := ruleSafetyTag(t, f.fixture, f.user, "E-Bike", true)
+	commute := ruleSafetyTag(t, f.fixture, f.user, "Pendeln", true)
+	tour := ruleSafetyTag(t, f.fixture, f.user, "Tour", false)
+	ruleID := ruleSafetyRule(t, f.fixture, f.user, true, nil, `[
+		{"action":"set_visibility","params":{"visibility":"public"}},
+		{"action":"set_counting","params":{"areas":["totals","load"],"counts":false}},
+		{"action":"add_tag","params":{"tag_id":"`+electric+`"}},
+		{"action":"add_tag","params":{"tag_id":"`+commute+`"}},
+		{"action":"add_tag","params":{"tag_id":"`+tour+`"}}]`)
+	const before = "private map t totals t load t records t indoor f electric f commute f"
+	for i, tc := range []struct {
+		options string
+		kept    int
+		effects []string // reasons of visibility, totals, load, e-bike, commute, tour
+		want    string
+		tour    bool
+	}{
+		{"", 4, []string{"unknown_origin", "set_by_hand", "", "set_by_hand", "set_by_hand", "removed_by_user"},
+			"private map t totals t load f records t indoor f electric f commute f", false},
+		{overrideTags, 4, []string{"unknown_origin", "set_by_hand", "", "set_by_hand", "set_by_hand", ""},
+			"private map t totals t load f records t indoor f electric f commute f", true},
+		{overrideValues, 0, []string{"", "", "", "", "", "removed_by_user"},
+			"public map t totals f load f records t indoor f electric t commute t", false},
+		{overrideTags + "&" + overrideValues, 0, []string{"", "", "", "", "", ""},
+			"public map t totals f load f records t indoor f electric t commute t", true},
+	} {
+		id := f.activity(t, "manual_fields", "'{unknown_visibility}'")
+		f.request(t, f.h.UpdateActivity, id, `{"counting":{"totals":true},"is_electric":false}`)
+		if _, err := f.fixture.Exec(t.Context(), `INSERT INTO activity_tags (activity_id, tag_id, assigned_by) VALUES ($1, $2, 'rule')`, id, tour); err != nil {
+			t.Fatal(err)
+		}
+		for _, tag := range []string{commute, tour} {
+			f.request(t, f.h.UnassignActivitiesFromTag, tag, `{"activity_ids":["`+id+`"]}`)
+		}
+		f.wantValues(t, id, "before", before)
+
+		want := []string{"set_visibility", "set_counting totals", "set_counting load", "add_tag: E-Bike", "add_tag: Pendeln", "add_tag: Tour"}
+		for n, reason := range tc.effects {
+			want[n] = strings.TrimSpace(want[n] + " " + reason)
+		}
+		for _, rule := range []string{"", ruleID} {
+			if effects, kept := f.preview(t, rule, tc.options); !slices.Equal(effects, want) || kept != tc.kept {
+				t.Errorf("preview of rule %q with %q keeps %d values, want %d:\n got %q\nwant %q", rule, tc.options, kept, tc.kept, effects, want)
+			}
+		}
+		f.wantValues(t, id, "previewed", before)
+		f.applyRules(t, []string{"", ruleID}[i%2], tc.options) // both endpoints take turns
+		f.wantValues(t, id, "applied with "+tc.options, tc.want)
+		var tagged bool
+		if err := f.fixture.QueryRow(t.Context(), `SELECT EXISTS (SELECT FROM activity_tags WHERE activity_id = $1 AND tag_id = $2)`, id, tour).Scan(&tagged); err != nil {
+			t.Fatal(err)
+		}
+		if tagged != tc.tour {
+			t.Errorf("applied with %q: removed tag present = %t, want %t", tc.options, tagged, tc.tour)
+		}
+		if _, err := f.fixture.Exec(t.Context(), `DELETE FROM activities WHERE id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Rules also keep a modifier tag that the user assigned. A rule that makes an
+// activity virtual takes over its place on the heatmap, for the actions after it.
+func TestApplyRulesPreviewsModifierTagsSetByHand(t *testing.T) {
+	f := newRuleValueFixture(t)
+	electric := ruleSafetyTag(t, f.fixture, f.user, "E-Bike", true)
+	ruleSafetyRule(t, f.fixture, f.user, true, nil, `[
+		{"action":"remove_tag","params":{"tag_id":"`+electric+`"}},
+		{"action":"set_field","params":{"field":"is_virtual","value":true}}]`)
+	later := ruleSafetyRule(t, f.fixture, f.user, true, nil, `[
+		{"action":"set_field","params":{"field":"is_virtual","value":false}},
+		{"action":"set_counting","params":{"areas":["heatmap"],"counts":true}}]`)
+	if _, err := f.fixture.Exec(t.Context(), `UPDATE automation_rules SET priority = 1 WHERE id = $1`, later); err != nil {
+		t.Fatal(err)
+	}
+	id := f.activity(t, "manual_fields", "'{}'")
+	f.request(t, f.h.AssignActivitiesToTag, electric, `{"activity_ids":["`+id+`"]}`)
+	f.request(t, f.h.UpdateActivity, id, `{"counting":{"heatmap":true}}`)
+
+	want := []string{"remove_tag: E-Bike set_by_hand", "set_field", "set_field", "set_counting heatmap"}
+	if effects, kept := f.preview(t, "", ""); !slices.Equal(effects, want) || kept != 1 {
+		t.Errorf("preview keeps %d values:\n got %q\nwant %q", kept, effects, want)
+	}
+	f.applyRules(t, "", "")
+	var got string
+	if err := f.fixture.QueryRow(t.Context(), `SELECT concat_ws(' ', 'electric', is_electric, 'virtual', is_virtual, 'heatmap', NOT exclude_from_heatmap)
+		FROM activities WHERE id = $1`, id).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "electric t virtual f heatmap t" {
+		t.Errorf("applied: %s", got)
 	}
 }

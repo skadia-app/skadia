@@ -120,6 +120,8 @@ func TestSavedRuleSimulationEmptySummary(t *testing.T) {
 			"scan_capped":                   false,
 			"suppressed_tag_removals_total": 0,
 			"suppressed_tag_removal_activities_total": 0,
+			"kept_manual_values_total":                0,
+			"kept_manual_value_activities_total":      0,
 		}
 		if compare {
 			want["comparison"] = comparison{Items: []changeItem{}}

@@ -242,15 +242,20 @@ func TestCommuteRuleAppliesOnlySavedRouteAfterUnlock(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	for i, reason := range []string{"", "", "unchanged", "rule_inactive"} {
+	for i, reason := range []string{"", "", "unchanged", "unchanged", "rule_inactive"} {
 		var id string
 		if err := db.Pool.QueryRow(ctx, `INSERT INTO activities(user_id, sport_type, started_at, start_location, end_location, has_gps, distance_m)
 			VALUES ($1,'cycling',now(),ST_SetSRID(ST_Point(12,11),4326),ST_SetSRID(ST_Point($2,14),4326),true,5500)
 			RETURNING id`, user, float64(13+i)).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
-		if reason == "unchanged" {
+		switch i {
+		case 2:
 			if err := db.RecordTagRemoval(ctx, id, tag); err != nil {
+				t.Fatal(err)
+			}
+		case 3: // the user switched the flag off
+			if _, err := db.Pool.Exec(ctx, `UPDATE activities SET manual_fields='{is_commute}' WHERE id=$1`, id); err != nil {
 				t.Fatal(err)
 			}
 		}

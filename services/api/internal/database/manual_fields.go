@@ -12,11 +12,11 @@ import (
 )
 
 // activities.manual_fields names the columns whose value the user set by hand.
-// Rules that run by themselves keep these values, and a recording group keeps
-// the two modifiers it would otherwise complete. Title, sport and gear have
-// their own marks (title_is_manual, sport_type_is_manual, the source of the
-// assignment). The write that sets a value by hand also marks it, with
-// MarkManualFieldsTx.
+// Rules keep these values unless the user lets a run replace them, and a
+// recording group keeps the two modifiers it would otherwise complete. Title,
+// sport and gear have their own marks (title_is_manual, sport_type_is_manual,
+// the source of the assignment). The write that sets a value by hand also marks
+// it, with MarkManualFieldsTx.
 
 // MarkManualFieldsTx records that the user set these columns by hand. The
 // caller holds the row locks and has checked the values.

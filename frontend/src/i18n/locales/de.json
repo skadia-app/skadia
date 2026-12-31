@@ -3950,9 +3950,13 @@
       "checked": "{{scanned}} von {{total}} Aktivitäten in der Auswahl geprüft.",
       "scanCapped": "Nur die neuesten {{scanned}} von {{total}} Aktivitäten wurden geprüft.",
       "overrideTagRemovals": "Manuelle Tag-Entfernungen überschreiben",
-      "overrideTagRemovalsHint": "Weist regelbasierte Tags erneut zu, auch wenn du sie zuvor manuell von einer Aktivität entfernt hast.",
+      "overrideTagRemovalsHint": "Weist regelbasierte Tags erneut zu, auch wenn du sie zuvor manuell von einer Aktivität entfernt hast. Für Indoor, E-Bike, Virtuell und Pendeln gilt die Option darunter.",
+      "overrideManualValues": "Von Hand festgelegte Werte überschreiben",
+      "overrideManualValuesHint": "Ersetzt auch Sichtbarkeit, verborgene Karte, Zählung und die Kennzeichen Indoor, E-Bike, Virtuell und Pendeln, die du selbst gesetzt oder entfernt hast. Das gilt auch für ältere Aktivitäten, bei denen unbekannt ist, wer die Sichtbarkeit festgelegt hat. Sie können dadurch sichtbarer werden.",
       "manualRemovalsSuppressed_one": "1 Tag-Zuweisung wird in den geprüften Aktivitäten übersprungen, weil der Tag manuell entfernt wurde.",
       "manualRemovalsSuppressed_other": "{{count}} Tag-Zuweisungen werden in den geprüften Aktivitäten übersprungen, weil der Tag manuell entfernt wurde.",
+      "manualValuesKept_one": "1 Änderung wird in den geprüften Aktivitäten übersprungen, weil der Wert von Hand festgelegt wurde oder seine Herkunft unbekannt ist.",
+      "manualValuesKept_other": "{{count}} Änderungen werden in den geprüften Aktivitäten übersprungen, weil der Wert von Hand festgelegt wurde oder seine Herkunft unbekannt ist.",
       "manualRemovalsAffectedActivities_one": "1 Aktivität betroffen.",
       "manualRemovalsAffectedActivities_other": "{{count}} Aktivitäten betroffen."
     },
@@ -4186,7 +4190,9 @@
       "suppressed": "Unterdrückt",
       "simulate": "Simulieren",
       "uncertain": "Das frühere Ergebnis ist unsicher, weil die Reihenfolge der Segmentzeiten nicht feststand.",
-      "warning": "Regeln können jetzt mehr Aktivitäten treffen. Die Anwendung umfasst auch ältere Aktivitäten außerhalb der Vorschau. Die Aktion „Tag entfernen“ kann auch manuell vergebene Tags entfernen."
+      "warning": "Regeln können jetzt mehr Aktivitäten treffen. Die Anwendung umfasst auch ältere Aktivitäten außerhalb der Vorschau. Die Aktion „Tag entfernen“ kann auch manuell vergebene Tags entfernen.",
+      "manualValuesKept": "Von Hand festgelegte Werte bleiben erhalten.",
+      "manualValuesReplaced": "Von Hand festgelegte Werte werden ersetzt."
     },
     "delivery": {
       "review": "Versand prüfen",
@@ -4215,6 +4221,8 @@
       "description_not_empty": "Beschreibung bereits vorhanden",
       "manual_assignment": "Bestehende Zuordnung geschützt",
       "removed_by_user": "Manuell entfernt",
+      "set_by_hand": "Von Hand festgelegt",
+      "unknown_origin": "Herkunft unbekannt, evtl. von Hand festgelegt",
       "ineligible_sport": "Für diese Sportart nicht zulässig",
       "protected_modifier": "Durch Aktivitätsmerkmal geschützt",
       "unchanged": "Bereits gesetzt",

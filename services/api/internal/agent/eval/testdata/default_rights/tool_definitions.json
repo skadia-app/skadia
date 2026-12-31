@@ -282,7 +282,7 @@
   },
   "apply_automation_rule_retroactively": {
     "name": "apply_automation_rule_retroactively",
-    "description": "Apply one existing automation rule to the current user's activities in a background job after confirmation. Optionally filter by sport_type, from and to (date or RFC3339).",
+    "description": "Apply one existing automation rule to the current user's activities in a background job after confirmation. Values set by hand and removed tags stay as they are. Optionally filter by sport_type, from and to (date or RFC3339).",
     "input_schema": {
       "type": "object",
       "required": [

@@ -424,6 +424,82 @@ describe('RulePreview', () => {
     await waitFor(() => expect(applyRules).toHaveBeenCalledWith({ override_tag_removals: true }))
   })
 
+  it('keeps values set by hand unless their own option is chosen', async () => {
+    const skipped = (reason: string) => ({
+      type: 'action' as const,
+      action: 'set_visibility',
+      target: 'visibility',
+      executable: false,
+      reason,
+    })
+    const state = {
+      status: 'matched' as const,
+      branch_index: null,
+      reasons: [],
+    }
+    const response = {
+      matches: [],
+      total_matches: 0,
+      truncated: false,
+      suppressed_tag_removals_total: 0,
+      suppressed_tag_removal_activities_total: 0,
+      comparison: { added_count: 0, removed_count: 0, changed_count: 0, skipped_count: 0, truncated: false, items: [] },
+    }
+    vi.mocked(dryRunAllRules)
+      .mockResolvedValue(response)
+      .mockResolvedValueOnce({
+        ...response,
+        kept_manual_values_total: 3,
+        kept_manual_value_activities_total: 2,
+        comparison: {
+          ...response.comparison,
+          items: [
+            {
+              activity_id: 'activity-1',
+              rule_id: 'rule-1',
+              kind: 'skipped',
+              before: { ...state, effects: [] },
+              after: {
+                ...state,
+                effects: [skipped('set_by_hand'), skipped('unknown_origin')],
+              },
+            },
+          ],
+        },
+      })
+    vi.mocked(applyRules).mockResolvedValue({ job_id: 'job-2' })
+    renderPreview('all')
+
+    const notice = /3 changes across the checked activities are skipped.*2 activities affected/
+    expect(await screen.findByText(notice)).toBeInTheDocument()
+    expect(screen.getByText(/Set by hand$/)).toHaveClass('text-amber-700')
+    expect(screen.getByText(/Origin unknown, may be set by hand$/)).toHaveClass('text-amber-700')
+    expect(screen.getByText(/Values set by hand are kept\./)).toBeInTheDocument()
+    const values = screen.getByRole('checkbox', {
+      name: /Override values set by hand/,
+    })
+    const tags = screen.getByRole('checkbox', {
+      name: /Override manual tag removals/,
+    })
+    expect(values).not.toBeChecked()
+
+    fireEvent.click(values)
+    await waitFor(() =>
+      expect(dryRunAllRules).toHaveBeenLastCalledWith(0, { override_manual_values: true }, expect.any(AbortSignal)),
+    )
+    expect(tags).not.toBeChecked()
+    expect(screen.queryByText(notice)).not.toBeInTheDocument()
+    expect(await screen.findByText(/Values set by hand are replaced\./)).toBeInTheDocument()
+
+    fireEvent.click(tags)
+    const both = { override_tag_removals: true, override_manual_values: true }
+    await waitFor(() => expect(dryRunAllRules).toHaveBeenLastCalledWith(0, both, expect.any(AbortSignal)))
+    const apply = await screen.findByRole('button', { name: 'Apply now' })
+    await waitFor(() => expect(apply).toBeEnabled())
+    fireEvent.click(apply)
+    await waitFor(() => expect(applyRules).toHaveBeenCalledWith(both))
+  })
+
   it.each(['all', 'rule-1'])('restarts pagination and applies the previewed range and sport for %s', async selected => {
     const response = {
       matches: [],
@@ -460,7 +536,7 @@ describe('RulePreview', () => {
     }
   })
 
-  it('hides override_tag_removals checkbox on gear rules', async () => {
+  it('hides both override checkboxes on gear rules', async () => {
     const gearRule = makeRule({
       id: 'gear-rule',
       trigger_event: 'on_gear_usage_update',
@@ -482,7 +558,7 @@ describe('RulePreview', () => {
     expect(await screen.findByText(/Service due/)).toBeInTheDocument()
     expect(screen.queryByLabelText('From (UTC)')).not.toBeInTheDocument()
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
-    expect(screen.queryByRole('checkbox', { name: /Override manual tag removals/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
   })
 
   it('displays localized labels for ineligible_sport, protected_modifier, and removed_by_user reasons plus system tag summaries', async () => {
