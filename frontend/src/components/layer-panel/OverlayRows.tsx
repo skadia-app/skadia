@@ -6,6 +6,7 @@ import OverlayLegend from '@/components/OverlayLegend'
 import OverlayStatusNote from '@/components/OverlayStatusNote'
 import ShippedOverlayNote from '@/components/ShippedOverlayNote'
 import type { UserMapLayerDisplay } from '@/hooks/useUserMapLayers'
+import { displayMapLayerName } from '@/lib/i18nDisplay'
 import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
 import { hasOverlayLegend } from '@/lib/overlayService'
 import { shippedOverlayNote } from '@/lib/shippedOverlays'
@@ -26,11 +27,12 @@ function OverlayNotes({
   enabled: boolean
   expanded: boolean
 }) {
+  const note = shippedOverlayNote(layer)
   return (
     <>
-      {(enabled || expanded) && shippedOverlayNote(layer) && (
+      {(enabled || expanded) && note && (
         <LayerNote fixed>
-          <ShippedOverlayNote layer={layer} />
+          <ShippedOverlayNote text={note} />
         </LayerNote>
       )}
       {expanded && hasOverlayLegend(layer) && (
@@ -155,6 +157,7 @@ export function InstanceOverlayRow({
   onSetOpacity: (key: string, opacity: number) => void
   tooFarOut: boolean
 }) {
+  const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   const opacityId = useId()
 
@@ -164,7 +167,7 @@ export function InstanceOverlayRow({
       <LayerRow
         checked={enabled}
         onChange={v => onToggle(layer.key, v)}
-        label={layer.name}
+        label={displayMapLayerName(layer, t)}
         opacity={opacity}
         expanded={expanded}
         onToggleOptions={() => setExpanded(e => !e)}

@@ -340,7 +340,7 @@ describe('overlays on the main map', () => {
     expect(times().uncovered).toEqual([])
   })
 
-  it('shows a shipped weather map under its translated name, and only once it is switched on', async () => {
+  it('keeps canonical weather map names and only shows times for visible overlays', async () => {
     const radar = instance(1, {
       key: 'dwd_rain_radar',
       name: 'Rain radar',
@@ -351,14 +351,20 @@ describe('overlays on the main map', () => {
       time_mode: 'wms',
     })
     const { byId, panel, times } = setup({ catalog: [radar] })
-    expect(panel().systemOverlays.map(({ name }) => name)).toEqual(['Regenradar'])
+    expect(panel().systemOverlays.map(({ name }) => name)).toEqual(['Rain radar'])
     // The map loads nothing for a hidden layer.
     const visible = () => byId('instance-dwd_rain_radar')?.layout.visibility
     expect(visible()).toBe('none')
     expect(times().layers).toEqual([])
     act(() => panel().onToggleSystemOverlay('dwd_rain_radar', true))
     await waitFor(() => expect(visible()).toBe('visible'))
-    expect(times().layers.map(({ name }) => name)).toEqual(['Regenradar'])
+    expect(times().layers.map(({ name }) => name)).toEqual(['Rain radar'])
+    const timed = times().layers
+    act(() => panel().onSetSystemOverlayOpacity('dwd_rain_radar', 80))
+    expect(times().layers).toBe(timed)
+    act(() => times().onSetTime('instance-dwd_rain_radar', { value: '2031-05-01T12:10:00Z', at: 0, precision: 'time' }))
+    expect(times().layers).toBe(timed)
+    act(() => times().onSetTime('instance-dwd_rain_radar', null))
     act(() => panel().onToggleSystemOverlay('dwd_rain_radar', false))
     expect([visible(), times().layers]).toEqual(['none', []])
     expect(fetch).not.toHaveBeenCalled()

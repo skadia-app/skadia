@@ -1,9 +1,7 @@
 import { useRef, useEffect, useState, useCallback, useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { useTranslation } from 'react-i18next'
 import { useLocation } from 'react-router-dom'
 import { COVERAGE_GROUPS, coverageDrawingOrder, coverageLayerId } from '@/lib/coverageLayers'
-import { displayMapLayerName } from '@/lib/i18nDisplay'
 import { onCameraMoved } from '@/lib/mapCamera'
 import { mapLayerId } from '@/lib/mapLayerSource'
 import { isOwnMapLayer, isUserLayerEntryKey, userLayerEntryKey, userMapLayerId } from '@/lib/userMapLayer'
@@ -50,12 +48,7 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
   const queryClient = useQueryClient()
   const { data: caps } = useCapabilities()
   // Enabled overlays of the instance and of the user, as drawn on the map.
-  const { overlay } = useMapLayersMerged()
-  const { t } = useTranslation()
-  const overlayLayers = useMemo(
-    () => overlay.map(layer => ({ ...layer, name: displayMapLayerName(layer, t) })),
-    [overlay, t],
-  )
+  const { overlay: overlayLayers } = useMapLayersMerged()
   // The panel also lists the user's overlays that are switched off.
   const { data: userLayersData } = useUserMapLayers()
 
@@ -70,21 +63,26 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
   const [sysOverlayOpacity, setSysOverlayOpacity] = useState<Record<string, number>>({})
   const [overlayTimes, setOverlayTimes] = useState<Record<string, TimeStep | null>>({})
 
+  const overlayVisibility = useMemo(
+    () =>
+      overlayLayers.map(layer => ({ layer, visible: isOwnMapLayer(layer) || Boolean(sysOverlayEnabled[layer.key]) })),
+    [overlayLayers, sysOverlayEnabled],
+  )
   const shownOverlays = useMemo(
     () =>
-      overlayLayers.map(layer => {
+      overlayVisibility.map(({ layer, visible }) => {
         const own = isOwnMapLayer(layer)
         const opacity = (own ? undefined : sysOverlayOpacity[layer.key]) ?? layer.default_opacity ?? 100
-        const visible = own || Boolean(sysOverlayEnabled[layer.key])
         return { layer, opacity, visible, time: overlayTimes[mapLayerId(layer)]?.value ?? null }
       }),
-    [overlayLayers, sysOverlayEnabled, sysOverlayOpacity, overlayTimes],
+    [overlayVisibility, sysOverlayOpacity, overlayTimes],
   )
   const { status: overlayStatus, progress } = useMapOverlays(mapRef, styleVersion, shownOverlays, applyOrderRef)
 
   const timedOverlays = useMemo(
-    () => shownOverlays.filter(({ layer, visible }) => visible && layer.time_mode === 'wms').map(({ layer }) => layer),
-    [shownOverlays],
+    () =>
+      overlayVisibility.filter(({ layer, visible }) => visible && layer.time_mode === 'wms').map(({ layer }) => layer),
+    [overlayVisibility],
   )
   const uncovered = useUncoveredOverlays(mapRef, styleVersion, timedOverlays)
 

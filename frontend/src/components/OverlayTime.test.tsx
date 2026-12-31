@@ -80,13 +80,13 @@ describe('OverlayTime', () => {
   /** The button that says what is shown and folds the choice in and out. */
   const summary = () => screen.getByRole('button', { name: /^Regen (?:Aktuell|\d)/ })
   const fold = () => fireEvent.click(summary())
-  const show = (props: RowProps = {}) => {
+  const show = (props: RowProps = {}, name = 'Regen') => {
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
     )
     const page = render(<Row {...props} />, { wrapper })
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
-    fold()
+    fireEvent.click(screen.getByRole('button', { name: `${name} Aktuell` }))
     return page
   }
   const list = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Zeit für Regen' })
@@ -370,6 +370,20 @@ describe('OverlayTime', () => {
     click('Regen: frühere Zeit')
     expect(await screen.findByText(/^Der Dienst liefert die Karte/)).toBeInTheDocument()
     expect(screen.queryByText(/^Ein Teil der Karte fehlt/)).not.toBeInTheDocument()
+  })
+
+  it('uses the translated name of a shipped overlay for the time controls', async () => {
+    const radar = {
+      ...layer,
+      scope: 'instance',
+      is_system: true,
+      key: 'dwd_rain_radar',
+      name: 'Rain radar',
+    } as MapLayer
+    show({ of: radar }, 'Regenradar')
+    const select = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Zeit für Regenradar' })
+    await waitFor(() => expect(select.options).toHaveLength(4))
+    expect(screen.getByRole('slider', { name: 'Regenradar: Zeitleiste' })).toBeInTheDocument()
   })
 
   it('tells the forecast of a shipped radar from its measurements and explains the map', async () => {

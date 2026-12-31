@@ -290,7 +290,7 @@ describe('LayerPanel shipped weather maps', () => {
     ...userLayer(100),
     id: 7,
     key: 'dwd_wind_forecast',
-    name: 'Windprognose',
+    name: 'Wind forecast',
     category: 'weather',
     scope: 'instance',
     is_system: true,
@@ -305,6 +305,7 @@ describe('LayerPanel shipped weather maps', () => {
     expect(screen.queryByText(NOTE)).not.toBeInTheDocument()
     unmount()
     show(wind, true)
+    expect(screen.getByRole('checkbox', { name: 'Windprognose' })).toBeInTheDocument()
     expect(screen.getByText(NOTE)).toBeInTheDocument()
   })
 
@@ -316,6 +317,7 @@ describe('LayerPanel shipped weather maps', () => {
 
   it('are not mixed up with a map of the administrator', () => {
     show({ ...wind, is_system: false }, true)
+    expect(screen.getByRole('checkbox', { name: 'Wind forecast' })).toBeInTheDocument()
     expect(screen.queryByText(NOTE)).not.toBeInTheDocument()
   })
 })

@@ -2,10 +2,12 @@ import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
 import { useOverlayService } from '@/hooks/useOverlayService'
+import { displayMapLayerName } from '@/lib/i18nDisplay'
 
 /** The images with which the service of an overlay explains its colours, loaded on request. */
 export default function OverlayLegend({ layer }: { layer: MapLayer | UserMapLayer }) {
   const { t } = useTranslation()
+  const name = displayMapLayerName(layer, t)
   const [open, setOpen] = useState(false)
   /** Addresses of images that cannot be loaded. */
   const [failed, setFailed] = useState<readonly string[]>([])
@@ -35,7 +37,7 @@ export default function OverlayLegend({ layer }: { layer: MapLayer | UserMapLaye
         onClick={toggle}
         aria-expanded={open}
         aria-controls={contentId}
-        aria-label={t('map.layers.legend.of', { name: layer.name })}
+        aria-label={t('map.layers.legend.of', { name })}
         className="min-h-6 text-accent-DEFAULT hover:underline cursor-pointer"
       >
         {t('map.layers.legend.show')}
@@ -45,7 +47,7 @@ export default function OverlayLegend({ layer }: { layer: MapLayer | UserMapLaye
           <div
             ref={contentRef}
             role="group"
-            aria-label={t('map.layers.legend.of', { name: layer.name })}
+            aria-label={t('map.layers.legend.of', { name })}
             // For the keyboard, which scrolls what has the focus.
             tabIndex={0}
             className="max-h-[min(12rem,30dvh)] space-y-1 overflow-auto rounded focus-visible:outline-2 focus-visible:outline-accent-DEFAULT"

@@ -2,7 +2,8 @@ import { useId, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronLeft, ChevronRight, Clock } from 'lucide-react'
 import { type OverlayTimeState, useTimeChoice } from '@/hooks/useTimeChoice'
-import { isForecastOf } from '@/lib/shippedOverlays'
+import { displayMapLayerName } from '@/lib/i18nDisplay'
+import { isForecastOf, shippedOverlayNote } from '@/lib/shippedOverlays'
 import { neighbours, type TimeStep, timeFormatter } from '@/lib/wmsTime'
 import OverlayLegend from './OverlayLegend'
 import OverlayTimeSlider from './OverlayTimeSlider'
@@ -139,6 +140,8 @@ interface OverlayTimeProps extends OverlayTimeState, Pick<TimeStatusProps, 'open
 export default function OverlayTime({ open, onToggle, slow, outdated, uncovered, ...state }: OverlayTimeProps) {
   const { t, i18n } = useTranslation()
   const { layer } = state
+  const name = displayMapLayerName(layer, t)
+  const note = shippedOverlayNote(layer)
   const contentId = useId()
   const format = useMemo(() => timeFormatter(i18n.language), [i18n.language])
   const choice = useTimeChoice(state, open)
@@ -159,7 +162,7 @@ export default function OverlayTime({ open, onToggle, slow, outdated, uncovered,
         ) : (
           <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         )}
-        <span className="min-w-0 truncate">{layer.name}</span>{' '}
+        <span className="min-w-0 truncate">{name}</span>{' '}
         <span className="shrink-0 tabular-nums text-neutral-900 dark:text-neutral-100">
           {named ? format(named) : t('map.layers.time.current')}
         </span>
@@ -172,7 +175,7 @@ export default function OverlayTime({ open, onToggle, slow, outdated, uncovered,
         {open && (
           <>
             <TimeSelect
-              name={layer.name}
+              name={name}
               time={named}
               onChange={choice.choose}
               onStep={choice.step}
@@ -181,7 +184,7 @@ export default function OverlayTime({ open, onToggle, slow, outdated, uncovered,
             />
             {section.length > 1 && (
               <OverlayTimeSlider
-                name={layer.name}
+                name={name}
                 times={section}
                 time={named}
                 onChange={choice.slide}
@@ -197,9 +200,11 @@ export default function OverlayTime({ open, onToggle, slow, outdated, uncovered,
                 <OverlayLegend layer={layer} />
               </div>
             )}
-            <div className="mt-1 px-1 text-[11px] empty:hidden">
-              <ShippedOverlayNote layer={layer} />
-            </div>
+            {note && (
+              <div className="mt-1 px-1 text-[11px]">
+                <ShippedOverlayNote text={note} />
+              </div>
+            )}
           </>
         )}
       </div>

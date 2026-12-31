@@ -178,11 +178,8 @@ export function formatElevation(meters: number, options: UnitFormatOptions): str
   return `${formatInteger(meters, options.locale)} m`
 }
 
-export function formatSpeed(metersPerSecond: number, options: UnitFormatOptions): string {
-  if (options.units === 'imperial') {
-    return `${formatNumber((metersPerSecond * 3600) / METERS_PER_MILE, options.locale, 1)} mph`
-  }
-  return `${formatNumber(metersPerSecond * 3.6, options.locale, 1)} km/h`
+export function formatSpeed(metersPerSecond: number, options: UnitFormatOptions, digits = 1): string {
+  return `${formatNumber(speedToDisplayValue(metersPerSecond, options.units), options.locale, digits)} ${speedDisplayUnit(options.units)}`
 }
 
 export function formatPace(secondsPerKm: number, options: UnitFormatOptions): string {

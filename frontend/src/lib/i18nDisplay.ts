@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next'
-import type { MapLayer } from '@/api/mapLayers'
+import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
 import { shippedOverlay } from '@/lib/shippedOverlays'
 import { isOwnMapLayer } from '@/lib/userMapLayer'
 
@@ -215,7 +215,8 @@ const SHIPPED_MAP_LAYER_NAMES: ReadonlyMap<string, string> = new Map([
 ])
 
 /** Translates the name of a built-in map unless an administrator renamed it. */
-export function displayMapLayerName(layer: MapLayer, t: TFunction): string {
+export function displayMapLayerName(layer: MapLayer | UserMapLayer, t: TFunction): string {
+  if (!('is_system' in layer)) return layer.name
   if (shippedOverlay(layer)?.name === layer.name) {
     return translatedOrFallback(t, `map.shippedOverlays.names.${layer.key}`, layer.name)
   }

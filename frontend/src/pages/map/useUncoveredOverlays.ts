@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
 import type { MapLayer } from '@/api/mapLayers'
 import { onCameraMoved } from '@/lib/mapCamera'
 import { isInArea, layerArea } from '@/lib/mapLayerArea'
@@ -12,20 +12,26 @@ export function useUncoveredOverlays(
   overlays: readonly MapLayer[],
 ): readonly string[] {
   const [uncovered, setUncovered] = useState<readonly string[]>([])
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || styleVersion === 0) return
-    const look = () => {
-      const { lng, lat } = map.getCenter()
-      const now = overlays.filter(layer => {
+  const look = useEffectEvent(({ lng, lat }: { lng: number; lat: number }) => {
+    const ids = overlays
+      .filter(layer => {
         const area = layerArea(layer)
         return area !== null && !isInArea(area, lng, lat)
       })
-      const ids = now.map(mapLayerId)
-      setUncovered(last => (ids.length === last.length && ids.every((id, i) => id === last[i]) ? last : ids))
-    }
-    look()
-    if (overlays.length > 0) return onCameraMoved(map, look)
+      .map(mapLayerId)
+    setUncovered(last => (ids.length === last.length && ids.every((id, i) => id === last[i]) ? last : ids))
+  })
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || styleVersion === 0) return
+    look(map.getCenter())
   }, [mapRef, styleVersion, overlays])
+
+  const hasOverlays = overlays.length > 0
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || styleVersion === 0 || !hasOverlays) return
+    return onCameraMoved(map, camera => look(camera))
+  }, [mapRef, styleVersion, hasOverlays])
   return uncovered
 }
