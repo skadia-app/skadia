@@ -93,7 +93,7 @@ const (
 	modeFastCheck = "go test ./cmd/api -run TestAccountModesPlan"
 	// modeOpenLimit is the number of routes, job kinds and tasks that have
 	// neither a step nor an exception yet.
-	modeOpenLimit = 388
+	modeOpenLimit = 291
 )
 
 type modeStep struct {
