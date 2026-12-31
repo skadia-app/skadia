@@ -522,3 +522,67 @@ func TestOutcomeUnknownIsNoFailure(t *testing.T) {
 		}
 	}
 }
+
+// The key of a request is masked in its entry, which still tells two requests
+// apart. What the change uses up is taken before it, and the rights are read
+// after that once more.
+func TestBoundWriteWithKeyAndTake(t *testing.T) {
+	const keyed, one, other = "keyed_sample", "10000000-0000-4000-8000-000000000001", "10000000-0000-4000-8000-000000000002"
+	p := newBoundProcesses(t)
+	var during func()
+	var taken []string
+	tool := testWriteTool(keyed, func(_ context.Context, deps *WriteExecutionDeps, _ string, _ json.RawMessage) (any, error) {
+		*p.writes++
+		taken = append(taken, string(deps.Taken))
+		return map[string]any{"status": "ok"}, nil
+	})
+	tool.InputSchema = json.RawMessage(`{"type":"object","properties":{"preview_token":{"type":"string","format":"uuid"}},"required":["preview_token"],"additionalProperties":false}`)
+	tool.Impact = Impact{Objects: ObjectsOne}
+	tool.Bound = &BoundWrite{
+		Request: func(args json.RawMessage) (json.RawMessage, error) { return args, nil },
+		Take: func(ctx context.Context, _ *database.DB, tx pgx.Tx, _ string, _ json.RawMessage) ([]byte, error) {
+			if during != nil {
+				during()
+			}
+			var account string
+			err := tx.QueryRow(ctx, `SELECT current_setting('app.current_user_id')`).Scan(&account)
+			return []byte(account), err
+		},
+	}
+	p.a.Registry.Register(tool)
+	p.allow(t, keyed)
+	call := func(id, key string) agent.ToolRuntimeRequest {
+		req := p.call(id)
+		req.ToolName, req.Args = keyed, json.RawMessage(`{ "preview_token": "`+key+`" }`)
+		return req
+	}
+
+	event, _, done := p.runCall(t, t.Context(), call("call", one))
+	if _, err := p.b.Execute(t.Context(), call("call", other), &toolsCaptureSink{}); !errors.Is(err, agent.ErrConfirmationConflict) {
+		t.Errorf("other key under the same ID: %v", err)
+	}
+	p.confirm(t, "call", event)
+	if got := <-done; got.Outcome != agent.OutcomeSucceeded || *p.writes != 1 || taken[0] != p.user {
+		t.Fatalf("result %+v, taken %q", got, taken)
+	}
+	if got, err := p.b.Execute(t.Context(), call("call", one), &toolsCaptureSink{}); err != nil || got.Outcome != agent.OutcomeSucceeded || got.Source != agent.SourcePriorAction {
+		t.Errorf("repeat: %+v %v", got, err)
+	}
+	if _, err := p.b.Execute(t.Context(), call("call", other), &toolsCaptureSink{}); !errors.Is(err, agent.ErrConfirmationConflict) {
+		t.Errorf("other key after the change: %v", err)
+	}
+	var stored string
+	if err := p.setup.QueryRow(t.Context(), `SELECT args::text FROM agent_audit_log WHERE session_id=$1`, p.session).Scan(&stored); err != nil || strings.Contains(stored, one) {
+		t.Errorf("stored request %s, %v", stored, err)
+	}
+
+	during = func() { p.allow(t) }
+	event, _, done = p.runCall(t, t.Context(), call("refused", one))
+	p.confirm(t, "refused", event)
+	if got := <-done; got.Outcome != agent.OutcomeBlocked || *p.writes != 1 {
+		t.Errorf("without the right: %+v, %d writes", got, *p.writes)
+	}
+	if status, _ := p.entry(t, "refused"); status != "error" {
+		t.Errorf("stored %s", status)
+	}
+}

@@ -106,7 +106,7 @@ func completedRead(tool *Tool, value any) agent.ToolRuntimeResult {
 func unknownOutcome() agent.ToolRuntimeResult {
 	return runtimeResult(map[string]string{
 		"status":  "unknown",
-		"message": "It is unknown whether this change was saved. Do not repeat it, not even with a new call. Tell the user to check the recordings.",
+		"message": "It is unknown whether this change was saved. Do not repeat it, not even with a new call. Tell the user to check it in Skadia.",
 	}, agent.OutcomeUnknown, reasonOutcomeUnknown)
 }
 

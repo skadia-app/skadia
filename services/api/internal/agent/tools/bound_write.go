@@ -1,7 +1,10 @@
 package tools
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
@@ -32,7 +36,11 @@ type BoundWrite struct {
 	// PreparedSchema describes the arguments that are executed. No caller can
 	// send them: they are only made by Prepare and read back from the entry.
 	PreparedSchema json.RawMessage
-	Earlier        *earlierInput
+	// Take locks and removes what the change uses up, as the account and before
+	// the change itself, which finds it in WriteExecutionDeps.Taken. If the
+	// change is not saved, nothing is used up.
+	Take    func(ctx context.Context, db *database.DB, tx pgx.Tx, userID string, args json.RawMessage) ([]byte, error)
+	Earlier *earlierInput
 }
 
 // earlierInput is the request format of a tool before selection_ref. It only
@@ -52,10 +60,13 @@ const (
 )
 
 type boundRequest struct {
-	Version        int             `json:"version"`
-	Args           json.RawMessage `json:"args"`
-	ConfirmationID string          `json:"confirmation_id,omitempty"`
-	ExpiresAt      time.Time       `json:"expires_at,omitzero"`
+	Version int             `json:"version"`
+	Args    json.RawMessage `json:"args"`
+	// Fingerprint tells requests apart that look the same once their keys are
+	// masked. Entries without it are compared by their arguments.
+	Fingerprint    string    `json:"fingerprint,omitempty"`
+	ConfirmationID string    `json:"confirmation_id,omitempty"`
+	ExpiresAt      time.Time `json:"expires_at,omitzero"`
 }
 
 func boundRequestOf(row *database.AgentAuditRow) (boundRequest, bool) {
@@ -64,6 +75,18 @@ func boundRequestOf(row *database.AgentAuditRow) (boundRequest, bool) {
 	}
 	ok := json.Unmarshal(row.Args, &stored) == nil && stored.Request.Version == boundRequestVersion && len(stored.Request.Args) > 0
 	return stored.Request, ok
+}
+
+// requestFingerprint covers the tool and its request before it is masked,
+// however the request is spelled.
+func requestFingerprint(tool string, request json.RawMessage) string {
+	if value, err := jsonschema.UnmarshalJSON(bytes.NewReader(request)); err == nil && !hasExtremeExponent(value) {
+		if canonical, err := json.Marshal(exactJSONNumbers(value)); err == nil {
+			request = canonical
+		}
+	}
+	sum := sha256.Sum256(append([]byte(tool+"\x00"), request...))
+	return hex.EncodeToString(sum[:])
 }
 
 // boundAuditArgs keeps the request apart from the arguments that are executed.
@@ -244,6 +267,9 @@ func (e *ExecutionEnvelope) repeatedWrite(ctx context.Context, tx pgx.Tx, tool *
 
 func sameRequest(tool *Tool, row *database.AgentAuditRow, request json.RawMessage) bool {
 	if stored, ok := boundRequestOf(row); ok {
+		if stored.Fingerprint != "" {
+			return stored.Fingerprint == requestFingerprint(tool.Name, request)
+		}
 		return jsonEqualRaw(stored.Args, request)
 	}
 	if tool.Bound.Earlier == nil || tool.Bound.Earlier.Request == nil {
@@ -277,7 +303,7 @@ func (e *ExecutionEnvelope) reserveBoundWrite(ctx context.Context, tool *Tool, r
 		if !expires.IsZero() && !now.Before(expires) {
 			return errNewPreviewNeeded
 		}
-		bound := boundRequest{Version: boundRequestVersion, Args: request}
+		bound := boundRequest{Version: boundRequestVersion, Args: request, Fingerprint: requestFingerprint(tool.Name, request)}
 		if payload.ImmediateResult == nil {
 			if e.Deps.Confirm == nil {
 				return errNoConfirmation
@@ -452,6 +478,9 @@ func (e *ExecutionEnvelope) settleCleanup(ctx context.Context, row *database.Age
 	return e.settleWrite(cleanup, row, how)
 }
 
+// The request was checked before it was stored, where its keys are masked.
+var storedRequestSchema = json.RawMessage(`{"type":"object"}`)
+
 // executeBoundWrite runs a confirmed write. The card is used up in the
 // transaction of the write itself, so a write that was rolled back leaves an
 // unused card and a saved one an outcome.
@@ -469,7 +498,7 @@ func (e *ExecutionEnvelope) executeBoundWrite(ctx context.Context, tool *Tool, r
 		return nil, err
 	}
 	caller := callerFromDetail(row.ResultDetail)
-	ctx, no := e.authorize(ctx, ToolExecutionRequest{UserID: row.UserID, ToolName: tool.Name, Args: bound.Args, IsAdmin: caller.IsAdmin})
+	ctx, no := e.authorizeArgs(ctx, ToolExecutionRequest{UserID: row.UserID, ToolName: tool.Name, Args: bound.Args, IsAdmin: caller.IsAdmin}, storedRequestSchema)
 	if no != nil {
 		return nil, e.closeNotStarted(ctx, row, no.err)
 	}
@@ -492,7 +521,7 @@ func (e *ExecutionEnvelope) executeBoundWrite(ctx context.Context, tool *Tool, r
 		if unclear == nil {
 			return result, err
 		}
-		slog.Warn("bulk change: the outcome could not be saved", "action", row.ID, "error", unclear)
+		slog.Warn("assistant change: the outcome could not be saved", "action", row.ID, "error", unclear)
 		if ctx.Err() != nil {
 			break
 		}
@@ -542,13 +571,14 @@ func (w *boundExecution) writeOnce(ctx, admission context.Context) (result any, 
 		result, err = w.existing(current)
 		return result, err, nil
 	}
-	answer, args, err := e.Deps.Confirm.ConsumeCard(admission, tx, w.card, func() error {
-		// The user can take a right back until here.
+	// The user can take a right back until the change starts.
+	allowed := func() error {
 		if denied := e.recheckRights(admission, tx, w.tool, row.UserID, w.args); denied != nil {
 			return refusedWriteError{denied}
 		}
 		return nil
-	})
+	}
+	answer, args, err := e.Deps.Confirm.ConsumeCard(admission, tx, w.card, allowed)
 	if err != nil {
 		_ = tx.Rollback(context.WithoutCancel(ctx))
 		return nil, w.cardRefused(ctx, err), nil
@@ -557,7 +587,21 @@ func (w *boundExecution) writeOnce(ctx, admission context.Context) (result any, 
 		_ = tx.Rollback(context.WithoutCancel(ctx))
 		return nil, e.closeNotStarted(ctx, row, err), nil
 	}
-	done := e.completeWrite(ctx, tx, w.tool, row, args, w.caller, confirmedAuditSource(answer))
+	var taken []byte
+	if take := w.tool.Bound.Take; take != nil {
+		// Taking can wait for another change, so the rights are read once more.
+		if taken, err = take(admission, e.Deps.DB, tx, row.UserID, args); err == nil {
+			err = allowed()
+		}
+		if err != nil {
+			_ = tx.Rollback(context.WithoutCancel(ctx))
+			if refused, ok := errors.AsType[refusedWriteError](err); ok {
+				err = refused.error
+			}
+			return nil, e.closeNotStarted(ctx, row, err), nil
+		}
+	}
+	done := e.completeWrite(ctx, tx, w.tool, row, args, taken, w.caller, confirmedAuditSource(answer))
 	if done.execErr != nil {
 		return nil, e.closeNotStarted(ctx, row, done.execErr), nil
 	}
@@ -585,7 +629,7 @@ type refusedWriteError struct{ error }
 // closeNotStarted records a write that was refused or rolled back as a whole.
 func (e *ExecutionEnvelope) closeNotStarted(ctx context.Context, row *database.AgentAuditRow, cause error) error {
 	if _, err := e.settleCleanup(ctx, row, settlement{notStarted: cause}); err != nil {
-		slog.Warn("bulk change: a refused write could not be closed", "action", row.ID, "error", err)
+		slog.Warn("assistant change: a refused write could not be closed", "action", row.ID, "error", err)
 	}
 	return cause
 }
