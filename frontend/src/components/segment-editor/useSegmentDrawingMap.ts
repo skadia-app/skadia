@@ -13,7 +13,7 @@ import {
   type Position,
   type ScreenPoint,
 } from './drawnLine'
-import { EDIT_CASING_COLOR, EDIT_COLOR, EDIT_LABEL_COLOR } from './editorColors'
+import { EDIT_COLOR, EDIT_LABEL_COLOR, EDIT_POINT_COLOR } from './editorColors'
 import { editLineLayers } from './editorLayers'
 import type { SegmentDrawing } from './useSegmentDrawing'
 import type { useSegmentEditorMap } from './useSegmentEditorMap'
@@ -104,7 +104,7 @@ function addDrawingLayers(map: maplibregl.Map) {
     filter: ['==', ['geometry-type'], 'Point'],
     paint: {
       'circle-radius': 6,
-      'circle-color': EDIT_CASING_COLOR,
+      'circle-color': EDIT_POINT_COLOR,
       'circle-opacity': 0.6,
       'circle-stroke-width': 2,
       'circle-stroke-color': EDIT_COLOR,
@@ -126,7 +126,7 @@ function addDrawingLayers(map: maplibregl.Map) {
     layout: { 'circle-sort-key': ['get', 'order'] },
     paint: {
       'circle-radius': ['case', isEnd, 10, 6],
-      'circle-color': EDIT_CASING_COLOR,
+      'circle-color': EDIT_POINT_COLOR,
       // The finish has a thicker ring, for maps without the font of the letters.
       'circle-stroke-width': ['case', ['get', 'finish'], 4, 2],
       'circle-stroke-color': EDIT_COLOR,

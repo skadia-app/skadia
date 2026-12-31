@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import * as maplibregl from '@/lib/maplibre'
 import { moveRangeEnd } from '@/hooks/useRangeBrush'
 import type { SegmentEditorModalProps } from '../SegmentEditorModal'
-import { EDIT_COLOR } from './editorColors'
+import { EDIT_CASING_COLOR, EDIT_COLOR } from './editorColors'
 import { editLineLayers } from './editorLayers'
 import { clickedTrackPoint } from './trackClicks'
 import type { TrackPoint } from './TrackModeBottomBar'
@@ -144,7 +144,7 @@ export function useSegmentTrackMap(
           paint: {
             'circle-radius': 8,
             'circle-color': EDIT_COLOR,
-            'circle-stroke-color': '#ffffff',
+            'circle-stroke-color': EDIT_CASING_COLOR,
             'circle-stroke-width': 2,
             'circle-opacity': 0.95,
           },

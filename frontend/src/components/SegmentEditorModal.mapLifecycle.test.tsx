@@ -2118,6 +2118,15 @@ describe('Changing an existing course', () => {
     expect(button('Speichern')).toBeDisabled()
     expect(save).toHaveBeenCalledTimes(2)
   })
+  it('shows the heatmap below all lines of the course', () => {
+    const { map, qc } = openCourse()
+    qc.setQueryData(['heatmap-settings'], { teleport_filter_map: false })
+    const below = map.getStyle().layers.findIndex(({ id }) => id === 'course-current-casing')
+    click('Heatmap')
+    const ids = map.getStyle().layers.map(({ id }) => id)
+    expect(ids.slice(below, below + 5).every(id => id.startsWith('heatmap'))).toBe(true)
+    expect(ids[below + 5]).toBe('course-current-casing')
+  })
   it('drags a mark on 100000 points without sending the course back to the map', () => {
     const { map } = openCourse(Array.from({ length: 100000 }, (_, i) => [12 + i * 0.00001, 47]))
     const draft = mapData(map, 'course-preview')

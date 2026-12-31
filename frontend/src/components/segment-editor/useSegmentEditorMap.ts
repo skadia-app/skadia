@@ -22,7 +22,12 @@ export const LAP_FINISH_LAYER = 'editor:lap-finish'
 const TRACK_POINT_LAYERS = ['course-ends', 'hover-point-marker', LAP_FINISH_LAYER]
 
 /** The lowest layer of each mode. */
-const OVERLAY_LAYERS = ['course-current', 'activity-track-line', DRAWN_LINE_CASING_LAYER, 'checkpoint-display-line']
+const OVERLAY_LAYERS = [
+  'course-current-casing',
+  'activity-track-line',
+  DRAWN_LINE_CASING_LAYER,
+  'checkpoint-display-line',
+]
 
 interface SegmentEditorMapOptions {
   mode: SegmentEditorModalProps['mode'] | 'course'

@@ -5,7 +5,7 @@ import { lngNear } from '@/lib/catmull-rom'
 import { attachPointDrag, TOUCH_RADIUS_PX } from '@/lib/mapPointDrag'
 import type * as maplibregl from '@/lib/maplibre'
 import { unwrapSegmentLine } from '@/lib/segmentCourse'
-import { EDIT_COLOR, EDIT_COLOR_ALTERNATE, EDIT_CASING_COLOR } from './editorColors'
+import { EDIT_CASING_COLOR, EDIT_COLOR, EDIT_COLOR_ALTERNATE, EDIT_POINT_COLOR } from './editorColors'
 import { shiftToCopyNear, type FixedEnds } from './drawnLine'
 import { editLineLayers, editPointLayers } from './editorLayers'
 import {
@@ -46,12 +46,7 @@ function dot(coordinates: CoursePoint, properties: GeoJSON.GeoJsonProperties): G
 
 function layers(map: maplibregl.Map) {
   if (map.getLayer('course-current')) return
-  map.addLayer({
-    id: 'course-current',
-    source: 'course-current',
-    type: 'line',
-    paint: { 'line-color': EDIT_COLOR_ALTERNATE, 'line-opacity': 0.4, 'line-width': 6 },
-  })
+  for (const layer of editLineLayers('course-current', 'course-current', EDIT_COLOR_ALTERNATE, 0.7)) map.addLayer(layer)
   map.addLayer({
     id: 'ride-background',
     source: 'ride-background',
@@ -82,13 +77,25 @@ function layers(map: maplibregl.Map) {
   const [ends, labels] = editPointLayers('course-ends', 'course-labels', 'course-ends')
   map.addLayer(ends)
   map.addLayer({ ...labels, layout: { ...labels.layout, 'text-allow-overlap': true, 'text-ignore-placement': true } })
+  // A border for the rings below, a little wider than they are.
+  map.addLayer({
+    id: 'course-marks-casing',
+    source: 'course-marks',
+    type: 'circle',
+    paint: {
+      'circle-radius': 15.5,
+      'circle-opacity': 0,
+      'circle-stroke-width': ['case', ['get', 'active'], 5.5, 3.5],
+      'circle-stroke-color': EDIT_CASING_COLOR,
+    },
+  })
   map.addLayer({
     id: 'course-marks',
     source: 'course-marks',
     type: 'circle',
     paint: {
       'circle-radius': 16,
-      'circle-color': EDIT_CASING_COLOR,
+      'circle-color': EDIT_POINT_COLOR,
       'circle-opacity': 0.12,
       'circle-stroke-width': ['case', ['get', 'active'], 4, 2],
       'circle-stroke-color': ['case', ['get', 'active'], EDIT_COLOR_ALTERNATE, EDIT_COLOR],
