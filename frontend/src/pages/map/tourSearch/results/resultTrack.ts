@@ -1,10 +1,11 @@
 import type { MapSearchDetail } from '@/api/mapSearch'
-import { drawingLine, lngNear } from '@/lib/catmull-rom'
+import { drawingLine } from '@/lib/catmull-rom'
 import { drawingBounds, pickMaxZoomForBounds } from '@/lib/geoUtils'
 import type { MapArea } from '@/lib/mapLayerArea'
 import type { Map as MapLibreMap, PaddingOptions } from '@/lib/maplibre'
 import { searchTrackLayers, watchToolLayers } from '../../mapLayerOrder'
 import { fitSearchBounds } from '../projection'
+import { boundsNear } from '../selection'
 
 const [halo, source] = searchTrackLayers
 
@@ -98,9 +99,7 @@ export type ZoomToResult = (bounds: MapArea, padding: PaddingOptions) => void
 
 export function zoomToResult(map: MapLibreMap, bounds: MapArea, padding: PaddingOptions, zoom?: ZoomToResult) {
   const [west, south, east, north] = bounds
-  const center = (west + east) / 2
-  const shift = lngNear(center, map.getCenter().lng) - center
-  const nearby: MapArea = [west + shift, south, east + shift, north]
+  const nearby = boundsNear(bounds, map.getCenter().lng)
   if (zoom) zoom(nearby, padding)
   else fitSearchBounds(map, nearby, padding, pickMaxZoomForBounds(south, west, north, east))
 }

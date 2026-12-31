@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createRef } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { page, detail, passage, passagePage } from '@/test/mapSearch'
+import { page, detail, passage, passagePage, searchLayerFixture } from '@/test/mapSearch'
 import { authSession } from '@/lib/authSession'
 import { defaultMapFilters } from '@/lib/mapFilterState'
 import type { Map as MapLibreMap } from '@/lib/maplibre'
@@ -23,24 +23,14 @@ afterEach(() => {
 })
 
 function mapFixture() {
-  const layers = new Set<string>()
-  const sources = new Set<string>()
   const canvas = document.createElement('div')
   canvas.getBoundingClientRect = () => new DOMRect(0, 0, 1200, 800)
   return {
+    ...searchLayerFixture().map,
     getCenter: () => ({ lng: 180 }),
     getCanvas: () => canvas,
     fitBounds: vi.fn(),
-    getLayer: (id: string) => layers.has(id),
-    getSource: (id: string) => sources.has(id),
-    addLayer: vi.fn(({ id }) => layers.add(id)),
-    removeLayer: vi.fn((id: string) => layers.delete(id)),
-    addSource: vi.fn((id: string) => sources.add(id)),
-    removeSource: vi.fn((id: string) => sources.delete(id)),
-    getLayersOrder: () => Array.from(layers),
     moveLayer: vi.fn(),
-    on: vi.fn(),
-    off: vi.fn(),
   }
 }
 

@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import type { Map as MapLibreMap } from '@/lib/maplibre'
+import { searchLayerFixture } from '@/test/mapSearch'
 import { attachRulerLayers } from '../../ruler/rulerMapLayers'
 import { highlightTrack, panelPadding, zoomToResult } from './resultTrack'
 
@@ -49,24 +50,14 @@ it('reserves the occupied side or bottom, including a wide preview, and delegate
 })
 
 it.each([false, true])('settles above late layers with a resting ruler mounted first: %s', rulerFirst => {
-  const layers = new Set(['base'])
-  const sources = new Set(['base'])
-  const on = vi.fn()
-  const off = vi.fn()
+  const { map: layerMap, layers, sources } = searchLayerFixture(['base'])
+  const { on, off } = layerMap
   const map = {
-    addLayer: ({ id }: { id: string }) => layers.add(id),
-    getLayer: (id: string) => layers.has(id),
+    ...layerMap,
     moveLayer: (id: string) => {
       layers.delete(id)
       layers.add(id)
     },
-    removeLayer: (id: string) => layers.delete(id),
-    getLayersOrder: () => Array.from(layers),
-    addSource: (id: string) => sources.add(id),
-    getSource: (id: string) => sources.has(id),
-    removeSource: (id: string) => sources.delete(id),
-    on,
-    off,
   } as unknown as MapLibreMap
   const ruler = () => attachRulerLayers(map, '#123456')
   const first = rulerFirst && ruler()

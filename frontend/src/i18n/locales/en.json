@@ -1177,7 +1177,6 @@
       "invalidView": "The map view is unclear. Adjust the tilt or zoom.",
       "invalidShape": "Choose two distinct points on the map below the horizon.",
       "noSports": "No sports selected",
-      "sports": "{{number}} sports",
       "range": "{{from}} – {{to}}",
       "only": "Only {{value}}",
       "without": "Without {{value}}",

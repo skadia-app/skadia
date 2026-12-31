@@ -1,5 +1,5 @@
 import { lngNear, normalizeLng } from '@/lib/catmull-rom'
-import { EARTH_RADIUS_M } from '@/lib/geoUtils'
+import { drawingBounds, EARTH_RADIUS_M } from '@/lib/geoUtils'
 import type { MapArea } from '@/lib/mapLayerArea'
 import { distance } from '../ruler/geometry'
 import {
@@ -74,6 +74,14 @@ export function draw(mode: DrawingMode, view: View, start: XY, target: XY) {
   return end && rectangle(view, [start, end])
 }
 
+function rectangleCenter({ view, bounds: [a, b] }: Rectangle) {
+  return unproject(view, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })!
+}
+
+function rectangleCorners({ view, bounds: [a, b] }: Rectangle) {
+  return corners(a, b).map(p => unproject(view, p)!)
+}
+
 export function handles(selection: Selection): { id: Handle; point: XY }[] {
   if (selection.kind === 'viewport') return []
   if (selection.kind === 'circle') {
@@ -88,13 +96,10 @@ export function handles(selection: Selection): { id: Handle; point: XY }[] {
       { id: 'radius', point: edge },
     ]
   }
-  const {
-    view,
-    bounds: [a, b],
-  } = selection
-  const points = corners(a, b).map(p => unproject(view, p)!)
-  const center = unproject(view, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })!
-  return [{ id: 'center', point: center }, ...points.map((point, i) => ({ id: i as Handle, point }))]
+  return [
+    { id: 'center', point: rectangleCenter(selection) },
+    ...rectangleCorners(selection).map((point, i) => ({ id: i as Handle, point })),
+  ]
 }
 
 export function adjust(selection: Circle, handle: Handle, target: XY): Circle | null
@@ -108,7 +113,7 @@ export function adjust(selection: Selection, handle: Handle, target: XY) {
   }
   const { view, bounds } = selection
   if (handle === 'center') {
-    const center = handles(selection)[0].point
+    const center = rectangleCenter(selection)
     const origin = { x: view.origin.x + (target.x - center.x), y: view.origin.y + (target.y - center.y) }
     return rectangle({ ...view, origin }, bounds)
   }
@@ -138,10 +143,14 @@ function sideLength(a: XY, b: XY) {
 }
 
 export function sideLengths(selection: Rectangle) {
-  const points = handles(selection)
-    .slice(1)
-    .map(h => h.point)
+  const points = rectangleCorners(selection)
   return points.map((p, i) => sideLength(p, points[(i + 1) % 4]))
+}
+
+export function boundsNear([west, south, east, north]: MapArea, near: number): MapArea {
+  const center = (west + east) / 2
+  const offset = lngNear(center, near) - center
+  return [west + offset, south, east + offset, north]
 }
 
 // Fit the same geographic selection in the world nearest the current camera.
@@ -155,11 +164,5 @@ export function selectionBounds({ area }: Selection, near: number): MapArea {
     const limit = position({ x: 0, y: 0 })[1]
     return [center - span, Math.max(-limit, lat - angle / rad), center + span, Math.min(limit, lat + angle / rad)]
   }
-  const lng = area.points.map(p => p[0]),
-    lat = area.points.map(p => p[1])
-  const west = Math.min(...lng),
-    east = Math.max(...lng)
-  const center = (west + east) / 2
-  const offset = lngNear(center, near) - center
-  return [west + offset, Math.min(...lat), east + offset, Math.max(...lat)]
+  return boundsNear(drawingBounds(area.points) ?? [Infinity, Infinity, -Infinity, -Infinity], near)
 }

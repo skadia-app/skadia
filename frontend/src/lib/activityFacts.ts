@@ -15,6 +15,17 @@ export function activityPlaceText(activity: ActivityPlace): string | null {
   return region ? `${place} · ${region}` : place
 }
 
+export function trackMeasurements(
+  item: Pick<ActivitySummary, 'distance_m' | 'elevation_gain_m' | 'moving_time_s' | 'elapsed_time_s'>,
+  units: UnitFormatters,
+) {
+  return [
+    units.formatDistance(item.distance_m),
+    item.elevation_gain_m === 0 ? units.formatElevation(0) : units.formatElevationGain(item.elevation_gain_m),
+    fmtDuration(item.moving_time_s ?? item.elapsed_time_s, 'human'),
+  ].filter((value): value is string => value !== null)
+}
+
 export interface ActivityFacts {
   /** Distance, elevation gain and duration. */
   main: string[]

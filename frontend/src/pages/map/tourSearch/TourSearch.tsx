@@ -2,13 +2,12 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 're
 import { useTranslation } from 'react-i18next'
 import { Circle, Frame, LocateFixed, RectangleHorizontal, RefreshCw, SlidersHorizontal, X } from 'lucide-react'
 import { ModalShell } from '@/components/ui/ModalShell'
-import { hasOwnUndo } from '@/hooks/useUndoShortcuts'
 import type { Map as MapLibreMap } from '@/lib/maplibre'
 import type { DrawingControls } from './drawing'
 import { PassageEditor } from './passages/PassageEditor'
 import { PassageOrdering, SearchMode, usePassageSearch } from './passages/PassageSearch'
 import type { TourReturn } from './useTourSearch'
-import { blocked } from './pointers'
+import { isSearchEscape } from './pointers'
 import { TourSearchDrawing, type DrawingLabels, type DrawingStatus } from './TourSearchDrawing'
 import { TourSearchResults, type ResultsControls, type TourSearchResultsProps } from './results/TourSearchResults'
 import { handles, type Selection } from './selection'
@@ -197,8 +196,7 @@ export function TourSearch({ map, selection, settings, close, commit, filterPane
   useEffect(() => {
     // The drawing takes Escape in capture and nested menus on document.
     function handleEscape(event: KeyboardEvent) {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || blocked() || hasOwnUndo(event.target))
-        return
+      if (!isSearchEscape(event)) return
       event.preventDefault()
       if (!results.current?.dismissPreview()) close()
     }

@@ -1,5 +1,5 @@
 import { distance } from '../../ruler/geometry'
-import { visibleHandles } from '../outline'
+import { visibleHandles, visibleWorldSpan } from '../outline'
 import { ground, type Position, type View } from '../projection'
 import type { Circle } from '../selection'
 
@@ -49,8 +49,9 @@ export function validSequence(points: Circle[]) {
 }
 
 export function grips(view: View, points: Circle[]) {
+  const visible = points.length ? visibleWorldSpan(view) : null
   return points.flatMap((circle, index) => {
-    const handles = visibleHandles(view, circle)
+    const handles = visibleHandles(view, circle, visible)
     // Keep the label and center draggable when the entire circle fits
     // inside its marker. Precise radius edits remain available in the list.
     return handles

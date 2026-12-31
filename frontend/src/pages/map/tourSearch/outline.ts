@@ -31,8 +31,8 @@ function planes({ width, height }: View) {
   ]
 }
 
-function edge(view: View, a: Ray, b: Ray, segments: Segment[]) {
-  for (const distance of planes(view)) {
+function edge(bounds: ReturnType<typeof planes>, a: Ray, b: Ray, segments: Segment[]) {
+  for (const distance of bounds) {
     const start = distance(a),
       end = distance(b)
     if (start < 0 && end < 0) return
@@ -60,12 +60,11 @@ function breaks(area: CircleArea) {
   return stop.sort((a, b) => a - b)
 }
 
-function circleOutline(view: View, area: CircleArea, segments: Segment[]) {
+function circleOutline(view: View, area: CircleArea, bounds: ReturnType<typeof planes>, segments: Segment[]) {
   const stops = breaks(area)
   const sinRadius = Math.sin(area.radiusM / EARTH_RADIUS_M)
   const magnification = view.scale * (1 + Math.hypot(view.width, view.height) * view.perspective)
   const sample = (angle: number) => ground(circlePoint(area, angle))
-  const bounds = planes(view)
 
   function refine(start: number, end: number, a: XY, b: XY) {
     const box = corners(a, b).map(p => screenRay(view, p))
@@ -80,7 +79,7 @@ function circleOutline(view: View, area: CircleArea, segments: Segment[]) {
     const error = (speed * (1 + 2 * speed) * (end - start) ** 2) / (16 * Math.PI)
     const mid = (start + end) / 2
     if (error * magnification <= 0.75 * depth || mid === start || mid === end) {
-      edge(view, box[0], box[2], segments)
+      edge(bounds, box[0], box[2], segments)
       return
     }
     const p = sample(mid)
@@ -98,12 +97,16 @@ function circleOutline(view: View, area: CircleArea, segments: Segment[]) {
   }
 }
 
-function copies(view: View, west: number, east: number) {
+export function visibleWorldSpan(view: View): [number, number] | null {
   const visible = footprint(view)?.map(p => ground(p).x)
+  return visible ? [Math.min(...visible), Math.max(...visible)] : null
+}
+
+function copies(view: View, visible: [number, number] | null, west: number, east: number) {
   const nearest = Math.round(view.origin.x - (west + east) / 2)
   if (!visible) return [nearest]
-  const first = Math.ceil(Math.min(...visible) - east),
-    last = Math.floor(Math.max(...visible) - west)
+  const first = Math.ceil(visible[0] - east),
+    last = Math.floor(visible[1] - west)
   // At grazing angles an entire world can occupy less than one pixel.
   if (last - first > view.width + view.height) return [nearest]
   return Array.from({ length: Math.max(0, last - first + 1) }, (_, i) => first + i)
@@ -111,18 +114,20 @@ function copies(view: View, west: number, east: number) {
 
 export function outline(view: View, selection: Selection) {
   const segments: Segment[] = []
+  const bounds = planes(view)
+  const visible = visibleWorldSpan(view)
   const { area } = selection
   if (area.kind === 'circle') {
     const { x } = ground(area.center)
-    for (const offset of copies(view, x - 0.5, x + 0.5)) {
-      circleOutline({ ...view, origin: { ...view.origin, x: view.origin.x - offset } }, area, segments)
+    for (const offset of copies(view, visible, x - 0.5, x + 0.5)) {
+      circleOutline({ ...view, origin: { ...view.origin, x: view.origin.x - offset } }, area, bounds, segments)
     }
   } else {
     const points = area.points.map(ground)
     const xs = points.map(p => p.x)
-    for (const offset of copies(view, Math.min(...xs), Math.max(...xs))) {
+    for (const offset of copies(view, visible, Math.min(...xs), Math.max(...xs))) {
       const rays = points.map(({ x, y }) => screenRay(view, { x: x + offset, y }))
-      rays.forEach((p, i) => edge(view, p, rays[(i + 1) % rays.length], segments))
+      rays.forEach((p, i) => edge(bounds, p, rays[(i + 1) % rays.length], segments))
     }
   }
   return segments
@@ -132,21 +137,27 @@ export function outline(view: View, selection: Selection) {
 // chord across the map when the shortest link crosses a world boundary.
 export function links(view: View, centers: Position[]) {
   const segments: Segment[] = []
+  const bounds = planes(view)
+  const visible = visibleWorldSpan(view)
   const points = drawingLine(centers).map(ground)
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1],
       b = points[i]
-    for (const offset of copies(view, Math.min(a.x, b.x), Math.max(a.x, b.x))) {
-      edge(view, screenRay(view, { x: a.x + offset, y: a.y }), screenRay(view, { x: b.x + offset, y: b.y }), segments)
+    for (const offset of copies(view, visible, Math.min(a.x, b.x), Math.max(a.x, b.x))) {
+      edge(bounds, screenRay(view, { x: a.x + offset, y: a.y }), screenRay(view, { x: b.x + offset, y: b.y }), segments)
     }
   }
   return segments
 }
 
-export function visibleHandles(view: View, selection: Selection) {
+export function visibleHandles(
+  view: View,
+  selection: Selection,
+  visible = selection.kind === 'viewport' ? null : visibleWorldSpan(view),
+) {
   return handles(selection).flatMap(({ id, point }) => {
     if (point.y < 0 || point.y > 1) return []
-    return copies(view, point.x, point.x).flatMap(offset => {
+    return copies(view, visible, point.x, point.x).flatMap(offset => {
       const pixel = project(view, { x: point.x + offset, y: point.y })
       if (!pixel || pixel.x < 0 || pixel.y < 0 || pixel.x > view.width || pixel.y > view.height) return []
       return [{ id, pixel, offset }]

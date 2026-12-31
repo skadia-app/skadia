@@ -1177,7 +1177,6 @@
       "invalidView": "Vue imprécise. Modifie l’inclinaison ou le zoom.",
       "invalidShape": "Choisis deux points distincts sur la carte sous l’horizon.",
       "noSports": "Aucun sport sélectionné",
-      "sports": "{{number}} sports",
       "range": "{{from}} – {{to}}",
       "only": "Seulement {{value}}",
       "without": "Sans {{value}}",

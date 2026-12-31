@@ -3,9 +3,10 @@ import { useTranslation } from 'react-i18next'
 import { Pin } from 'lucide-react'
 import type { TrackPreviewItem } from '@/api/heatmap'
 import { SportIcon } from '@/components/SportIcon'
+import { activityPlaceText, trackMeasurements } from '@/lib/activityFacts'
 import { displayActivityTitle } from '@/lib/activityTitle'
-import { fmtDateCompact, fmtDuration } from '@/lib/format'
-import { useUnitFormatters, type UnitFormatters } from '@/lib/useUnitFormatters'
+import { fmtDateCompact } from '@/lib/format'
+import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 // A timed section has the same header and sport as a track, without the
 // recording metadata, tags or photos of a whole activity.
@@ -13,14 +14,6 @@ export type PreviewData = Omit<
   TrackPreviewItem,
   'is_indoor' | 'is_virtual' | 'has_gps' | 'track_ids' | 'tags' | 'photo_count'
 >
-
-export function trackMeasurements(item: PreviewData, units: UnitFormatters) {
-  return [
-    units.formatDistance(item.distance_m),
-    item.elevation_gain_m === 0 ? units.formatElevation(0) : units.formatElevationGain(item.elevation_gain_m),
-    fmtDuration(item.moving_time_s ?? item.elapsed_time_s, 'human'),
-  ].filter((value): value is string => value !== null)
-}
 
 interface Props extends ComponentPropsWithRef<'button'> {
   item: PreviewData
@@ -36,11 +29,7 @@ export function TrackPreviewRow({ item, color, pinned, hovered, subtitle, measur
   const unitFormatters = useUnitFormatters()
   const title = displayActivityTitle(item, t('activities.row.noTitle'))
   const dateLabel = fmtDateCompact(item.started_at, item.timezone, unitFormatters.options.locale)
-  const cityLabel = item.start_city
-    ? item.end_city && item.end_city !== item.start_city
-      ? `${item.start_city} → ${item.end_city}`
-      : item.start_city
-    : null
+  const cityLabel = activityPlaceText({ start_city: item.start_city, end_city: item.end_city })
 
   return (
     <button

@@ -1,4 +1,5 @@
 import type { SearchFailure } from './useSearchPages'
+import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AlertCircle, CalendarDays, Clock3, Info, Mountain, Route, SearchX } from 'lucide-react'
 import type { MapSearchItem, MapSearchPage, MapSum, PassageItem, OutingTotals } from '@/api/mapSearch'
@@ -57,7 +58,7 @@ export function PassageMeasurements({ item }: { item: PassageItem }) {
   )
 }
 
-export function ResultSummary({ page }: { page: MapSearchPage }) {
+export const ResultSummary = memo(function ResultSummary({ page }: { page: MapSearchPage }) {
   const { t } = useTranslation()
   const { total, totals } = page
   if (totals) return <AreaSummary total={total} totals={totals} />
@@ -70,7 +71,7 @@ export function ResultSummary({ page }: { page: MapSearchPage }) {
       <p className="pb-2 text-xs text-neutral-600 dark:text-neutral-300">{t('map.tourSearch.passages.timing')}</p>
     </details>
   )
-}
+})
 
 function AreaSummary({ total, totals }: { total: number; totals: OutingTotals }) {
   const { t } = useTranslation()
@@ -85,7 +86,7 @@ function AreaSummary({ total, totals }: { total: number; totals: OutingTotals })
         <Icon className="size-3.5 shrink-0" aria-hidden="true" />
         {label}
       </dt>
-      <dd className="font-semibold tabular-nums text-sm wrap-anywhere">{measure.sum == null ? '—' : value}</dd>
+      <dd className="font-semibold tabular-nums text-sm wrap-anywhere">{value}</dd>
       {measure.count < total && (
         <dd className="text-[11px] text-neutral-500 dark:text-neutral-400">
           {t('map.tourSearch.results.measured', { measured: fmtNumber(measure.count), total: fmtNumber(total) })}
