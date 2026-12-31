@@ -191,18 +191,18 @@ func countedSnappedLiftsSQL(activity string) string {
 		  AND se.superseded_at IS NULL
 		  AND NOT EXISTS (
 			SELECT 1 FROM activity_lift_candidates alc
-			WHERE alc.segment_effort_id = se.id AND alc.rejected_by_user = true
+			WHERE alc.segment_effort_id = se.id AND alc.activity_id = se.activity_id AND alc.rejected_by_user = true
 		  )
 		  AND (
 			EXISTS (
 				SELECT 1 FROM activity_lift_candidates alc
-				WHERE alc.segment_effort_id = se.id
+				WHERE alc.segment_effort_id = se.id AND alc.activity_id = se.activity_id
 				  AND alc.confirmed = true
 				  AND NOT alc.rejected_by_user
 			)
 			OR NOT EXISTS (
 				SELECT 1 FROM activity_lift_candidates alc
-				WHERE alc.segment_effort_id = se.id
+				WHERE alc.segment_effort_id = se.id AND alc.activity_id = se.activity_id
 			)
 		  )`
 }
