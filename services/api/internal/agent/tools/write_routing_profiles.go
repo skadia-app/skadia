@@ -2,12 +2,19 @@ package tools
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
+	"reflect"
 	"slices"
-	"sort"
 	"strings"
 
+	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
@@ -15,22 +22,15 @@ import (
 )
 
 type createRoutingProfileVariantArgs struct {
-	BaseProfileKey string         `json:"base_profile_key"`
-	Intent         string         `json:"intent,omitempty"`
-	Changes        map[string]any `json:"changes"`
-	NameHint       string         `json:"name_hint,omitempty"`
-	ActivateFor    string         `json:"activate_for,omitempty"`
+	BaseProfileKey string                     `json:"base_profile_key"`
+	Name           string                     `json:"name"`
+	Changes        map[string]json.RawMessage `json:"changes"`
+	// PreparedBaseVersion is the content of the base the user confirms. Only
+	// the server sets it.
+	PreparedBaseVersion string `json:"prepared_base_version,omitempty"`
 }
 
-type preparedRoutingProfileVariant struct {
-	Name            string                `json:"name"`
-	BaseProfile     string                `json:"base_profile"`
-	Config          map[string]any        `json:"config"`
-	Changes         map[string]any        `json:"changes"`
-	Diff            []map[string]any      `json:"profile_diff"`
-	Predicates      []sport.Predicate     `json:"-"`
-	ModifierFilters sport.ModifierFilters `json:"-"`
-}
+var createRoutingProfileVariantInputSchema = json.RawMessage(`{"type":"object","required":["base_profile_key","name","changes"],"properties":{"base_profile_key":{"type":"string","minLength":1},"name":{"type":"string","minLength":1,"description":"The name the user chose"},"changes":{"type":"object","minProperties":1,"additionalProperties":{"type":["number","boolean"]}},"prepared_base_version":{"type":"string","description":"Set by the server. Omit this field."}},"additionalProperties":false}`)
 
 func RegisterRoutingProfileWriteTools(reg *Registry) {
 	reg.Register(CreateRoutingProfileVariantTool())
@@ -38,9 +38,10 @@ func RegisterRoutingProfileWriteTools(reg *Registry) {
 
 func CreateRoutingProfileVariantTool() *Tool {
 	return &Tool{
-		Name:                 "create_routing_profile_variant",
-		Description:          "Prepare and create a new user-owned routing profile variant after confirmation. Existing profiles are never overwritten.",
-		InputSchema:          json.RawMessage(`{"type":"object","required":["base_profile_key","changes"],"properties":{"base_profile_key":{"type":"string","minLength":1},"intent":{"type":"string"},"changes":{"type":"object","minProperties":1,"additionalProperties":{"type":["string","number","boolean"]}},"name_hint":{"type":"string"},"activate_for":{"type":"string"}},"additionalProperties":false}`),
+		Name: "create_routing_profile_variant",
+		Description: "Save a changed copy of a routing profile under a new name, after the user confirms it. base_profile_key is a key from list_routing_profiles suited for variant_base; " +
+			"with that intent the list also names the settings changes can hold. Ask the user for the name. The base stays as it is and the copy is not made a default.",
+		InputSchema:          createRoutingProfileVariantInputSchema,
 		Permission:           PermissionWriteSafe,
 		RequiredCapabilities: []string{capabilities.KeyBadRouter},
 		RequiresConfirmation: true,
@@ -50,287 +51,268 @@ func CreateRoutingProfileVariantTool() *Tool {
 		SummaryParams:        []string{"base", "profile"},
 		PrepareWrite:         prepareCreateRoutingProfileVariant,
 		ExecuteWrite:         executeCreateRoutingProfileVariant,
+		RepeatsFinished:      repeatsFinishedVariant,
 	}
 }
 
 func summarizeCreateRoutingProfileVariant(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (WriteSummary, error) {
-	prepared, err := buildRoutingProfileVariant(ctx, deps, userID, raw)
+	prepared, err := prepareCreateRoutingProfileVariant(ctx, deps, userID, raw)
 	if err != nil {
 		return WriteSummary{}, err
 	}
-	return routingProfileVariantSummary(prepared.Name, prepared.BaseProfile), nil
+	return WriteSummary{Text: prepared.Summary, Params: prepared.SummaryParams}, nil
 }
 
-func routingProfileVariantSummary(name, base string) WriteSummary {
-	return WriteSummary{
-		Text:   fmt.Sprintf("Create routing profile variant '%s' from '%s'", name, base),
-		Params: map[string]any{"profile": name, "base": base},
-	}
-}
-
+// prepareCreateRoutingProfileVariant binds the confirmation to the base as it
+// is now: its ID and its content.
 func prepareCreateRoutingProfileVariant(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (*PreparedWrite, error) {
-	prepared, err := buildRoutingProfileVariant(ctx, deps, userID, raw)
+	args, err := parseVariantArgs(raw)
 	if err != nil {
 		return nil, err
 	}
-	normalized, err := json.Marshal(createRoutingProfileVariantArgs{
-		BaseProfileKey: prepared.BaseProfile,
-		Changes:        prepared.Changes,
-		NameHint:       prepared.Name,
-	})
+	profiles, err := loadRoutingProfiles(ctx, deps, userID)
+	if err != nil {
+		return nil, err
+	}
+	base, block := profiles.choose(args.BaseProfileKey, profileUseVariantBase)
+	if block != nil {
+		return nil, variantBaseError(block)
+	}
+	for _, p := range profiles.all {
+		if p.editable && p.label == args.Name {
+			return nil, errVariantNameTaken
+		}
+	}
+	variant, err := buildRoutingProfileVariant(*base.row, args)
+	if err != nil {
+		return nil, err
+	}
+	args.BaseProfileKey, args.PreparedBaseVersion = base.key, variant.baseVersion
+	bound, err := json.Marshal(args)
 	if err != nil {
 		return nil, err
 	}
 	return &PreparedWrite{
-		Summary:       routingProfileVariantSummary(prepared.Name, prepared.BaseProfile).Text,
-		SummaryParams: routingProfileVariantSummary(prepared.Name, prepared.BaseProfile).Params,
+		// A profile shapes every later route, so a person decides each time.
+		RequireManualConfirm: true,
+		Summary:              fmt.Sprintf("Create routing profile variant '%s' from '%s'", args.Name, base.label),
+		SummaryParams:        map[string]any{"profile": args.Name, "base": base.label},
 		Preview: map[string]any{
-			"name":         prepared.Name,
-			"base_profile": prepared.BaseProfile,
-			"profile_diff": prepared.Diff,
-			"note":         "The variant is created as a new profile; existing profiles are not overwritten.",
+			"kind": "routing_profile_variant", "name": args.Name,
+			"base":       map[string]any{"key": base.key, "name": base.label, "base_profile": base.baseProfile, "own": base.editable},
+			"predicates": variant.config.Predicates, "modifier_filters": variant.config.ModifierFilters,
+			"changes": variant.changes,
 		},
-		Args: normalized,
+		Args: bound,
 	}, nil
 }
 
 func executeCreateRoutingProfileVariant(ctx context.Context, deps *WriteExecutionDeps, userID string, raw json.RawMessage) (any, error) {
 	if deps == nil || deps.Tx == nil {
-		return nil, fmt.Errorf("transaction is required")
+		return nil, errors.New("transaction is required")
 	}
-	prepared, err := buildRoutingProfileVariant(ctx, deps.Deps, userID, raw)
+	// A confirmation without the bound base is from before the binding.
+	args, err := parseVariantArgs(raw)
+	if err != nil || uuid.Validate(args.BaseProfileKey) != nil || args.PreparedBaseVersion == "" {
+		return nil, errVariantUnbound
+	}
+	base, err := database.LockVisibleRoutingProfileTx(ctx, deps.Tx, userID, args.BaseProfileKey)
 	if err != nil {
 		return nil, err
 	}
-	configJSON, err := json.Marshal(prepared.Config)
+	if base == nil {
+		return nil, errVariantBaseChanged
+	}
+	variant, err := buildRoutingProfileVariant(*base, args)
+	if err != nil || variant.baseVersion != args.PreparedBaseVersion {
+		return nil, errVariantBaseChanged
+	}
+	config, err := json.Marshal(variant.config)
 	if err != nil {
 		return nil, err
 	}
-	if prepared.Predicates == nil {
-		prepared.Predicates = []sport.Predicate{}
+	created, err := database.CreateRoutingProfileTx(ctx, deps.Tx, userID, args.Name, base.BaseProfile, variant.config.Predicates, variant.config.ModifierFilters, config)
+	if errors.Is(err, database.ErrRoutingProfileNameTaken) {
+		return nil, errVariantNameTaken
 	}
-	predicatesJSON, _ := json.Marshal(prepared.Predicates)
-	modifierFiltersJSON, _ := json.Marshal(prepared.ModifierFilters)
-	sportTypes := sport.SportTypesFromPredicates(prepared.Predicates)
-	var id string
-	err = deps.Tx.QueryRow(ctx, `
-INSERT INTO routing_profiles (user_id, name, base_profile, sport_types, predicates, modifier_filters, config, source)
-VALUES ($1, $2, $3, $4, $5, $6, $7, 'user')
-RETURNING id::text`,
-		userID, prepared.Name, prepared.BaseProfile, sportTypes, predicatesJSON, modifierFiltersJSON, configJSON,
-	).Scan(&id)
 	if err != nil {
-		return nil, fmt.Errorf("create routing profile variant: %w", err)
+		return nil, err
 	}
 	return map[string]any{
-		"status":        "ok",
-		"profile_id":    id,
-		"name":          prepared.Name,
-		"base_profile":  prepared.BaseProfile,
-		"profile_diff":  prepared.Diff,
-		"activate_note": "Activation as the default profile is intentionally not part of this action.",
+		"status": "ok", "profile_key": created.ID, "name": created.Name, "base_profile": created.BaseProfile,
+		"changes": variant.changes, "active_as_default": false,
 	}, nil
 }
 
-func buildRoutingProfileVariant(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (preparedRoutingProfileVariant, error) {
+const (
+	errVariantNameTaken   = agent.ToolInputError("the user already has a routing profile of that name; ask for another name")
+	errVariantBaseChanged = agent.ToolInputError("the base profile has changed or is gone; prepare the variant again")
+	errVariantUnbound     = agent.ToolInputError("this confirmation is out of date; prepare the variant again")
+	errVariantInvalid     = agent.ToolInputError("the changed profile would not be valid; check the changes and the base")
+)
+
+// variantBaseError words a block for a write tool, which has no blocked
+// result.
+func variantBaseError(block *routeBlock) error {
+	switch block.reason {
+	case "ambiguous_profile":
+		return agent.ToolInputError("base_profile_key fits several profiles; list_routing_profiles names their keys, ask the user which one")
+	case "unknown_profile":
+		return agent.ToolInputError("base_profile_key is unknown; use a key from list_routing_profiles")
+	default:
+		return agent.ToolInputError("base_profile_key must name a profile suited for variant_base")
+	}
+}
+
+func parseVariantArgs(raw json.RawMessage) (createRoutingProfileVariantArgs, error) {
 	var args createRoutingProfileVariantArgs
+	if err := validateArgs("create_routing_profile_variant", createRoutingProfileVariantInputSchema, raw); err != nil {
+		return args, err
+	}
 	if err := json.Unmarshal(raw, &args); err != nil {
-		return preparedRoutingProfileVariant{}, fmt.Errorf("decode create_routing_profile_variant args: %w", err)
+		return args, fmt.Errorf("decode create_routing_profile_variant args: %w", err)
 	}
-	if strings.TrimSpace(args.BaseProfileKey) == "" {
-		return preparedRoutingProfileVariant{}, fmt.Errorf("base_profile_key is required")
+	if args.Name = strings.TrimSpace(args.Name); args.Name == "" {
+		return args, agent.ToolInputError("name must not be empty; ask the user for it")
 	}
-	if len(args.Changes) == 0 {
-		return preparedRoutingProfileVariant{}, fmt.Errorf("at least one profile change is required")
+	return args, nil
+}
+
+// repeatsFinishedVariant reports whether a call repeats a finished one. It
+// goes by the call alone, because the base may have changed or be gone since,
+// and the finished call itself has taken the name. Older calls gave the name as
+// a hint and stored the kind of the base in place of its ID.
+func repeatsFinishedVariant(finished, repeated json.RawMessage) bool {
+	type call struct {
+		createRoutingProfileVariantArgs
+		NameHint string `json:"name_hint"`
 	}
-	base, err := resolveVariantBaseProfile(ctx, deps, userID, args.BaseProfileKey)
+	var a, b call
+	if json.Unmarshal(finished, &a) != nil || json.Unmarshal(repeated, &b) != nil {
+		return false
+	}
+	// A key other than an ID may be a label; which profile it stood for then
+	// cannot be told any more.
+	if a.BaseProfileKey != b.BaseProfileKey && uuid.Validate(b.BaseProfileKey) == nil {
+		return false
+	}
+	name := func(c call) string { return strings.TrimSpace(c.Name + c.NameHint) }
+	return name(a) == name(b) && maps.EqualFunc(a.Changes, b.Changes, func(x, y json.RawMessage) bool { return jsonEqualRaw(x, y) })
+}
+
+// routingProfileVariant is a base with the changes of a call.
+type routingProfileVariant struct {
+	config      routing.ProfileConfig
+	changes     []map[string]any
+	baseVersion string
+}
+
+// buildRoutingProfileVariant applies the changes to the complete base and runs
+// the checks of the profile editor. Every change has to matter for a route.
+func buildRoutingProfileVariant(base database.RoutingProfile, args createRoutingProfileVariantArgs) (routingProfileVariant, error) {
+	before, err := routing.StoredProfile(base.BaseProfile, base.Config)
+	if err == nil {
+		before, err = routing.CompleteProfile(before)
+	}
 	if err != nil {
-		return preparedRoutingProfileVariant{}, err
+		return routingProfileVariant{}, err
 	}
-	allowed := routingProfileOverrideKeySet()
-	config := base.Config
-	if config == nil {
-		config = map[string]any{}
+	predicates, err := base.SportPredicates()
+	if err != nil {
+		return routingProfileVariant{}, errVariantInvalid
 	}
-	config["profile"] = base.BaseProfile
-	config["name"] = routeProfileVariantName(args.NameHint, args.Intent, base.BaseProfile)
-	diff := make([]map[string]any, 0, len(args.Changes))
-	changes := make(map[string]any, len(args.Changes))
-	keys := make([]string, 0, len(args.Changes))
-	for key := range args.Changes {
-		keys = append(keys, key)
+	keys := slices.Sorted(maps.Keys(args.Changes))
+	after, err := changedProfile(before, args.Changes, keys, "")
+	if err != nil {
+		return routingProfileVariant{}, err
 	}
-	sort.Strings(keys)
 	for _, key := range keys {
-		if !allowed[key] {
-			return preparedRoutingProfileVariant{}, fmt.Errorf("unsupported profile override %q; call list_routing_profiles first", key)
-		}
-		value := args.Changes[key]
-		old := config[key]
-		config[key] = value
-		changes[key] = value
-		diff = append(diff, map[string]any{"field": key, "old": defaultIfNil(old, "profile default"), "new": value})
-	}
-	cfgBytes, _ := json.Marshal(config)
-	var cfg routing.ProfileConfig
-	if err := json.Unmarshal(cfgBytes, &cfg); err != nil {
-		return preparedRoutingProfileVariant{}, fmt.Errorf("invalid profile changes: %w", err)
-	}
-	if err := routing.ValidateProfileConfig(cfg); err != nil {
-		return preparedRoutingProfileVariant{}, err
-	}
-	if strings.TrimSpace(args.ActivateFor) != "" {
-		diff = append(diff, map[string]any{"field": "activate_for", "old": "unchanged", "new": "not applied", "reason": "default activation is a separate confirmed action"})
-	}
-	return preparedRoutingProfileVariant{
-		Name:            config["name"].(string),
-		BaseProfile:     base.BaseProfile,
-		Config:          config,
-		Changes:         changes,
-		Diff:            diff,
-		Predicates:      base.Predicates,
-		ModifierFilters: base.ModifierFilters,
-	}, nil
-}
-
-type routingProfileVariantBase struct {
-	BaseProfile     string
-	Config          map[string]any
-	Predicates      []sport.Predicate
-	ModifierFilters sport.ModifierFilters
-}
-
-func resolveVariantBaseProfile(ctx context.Context, deps *Deps, userID, key string) (routingProfileVariantBase, error) {
-	if deps != nil && deps.DB != nil {
-		profiles, err := loadRoutingProfiles(ctx, deps, userID)
+		without, err := changedProfile(before, args.Changes, keys, key)
 		if err != nil {
-			return routingProfileVariantBase{}, err
+			return routingProfileVariant{}, err
 		}
-		for _, profile := range profiles.all {
-			if profile.row != nil && (profile.key == key || profile.label == key) {
-				return routingProfileVariantBaseFromProfile(ctx, deps.DB, profile.key, profile.baseProfile)
-			}
+		same, err := routing.SameRouting(after, without)
+		if err != nil {
+			return routingProfileVariant{}, errVariantInvalid
+		}
+		if same {
+			return routingProfileVariant{}, agent.ToolInputError("changes." + key + " would change nothing in this profile; leave it out")
 		}
 	}
-	if isValidBadRouterProfile(key) {
-		return routingProfileVariantBase{BaseProfile: key, Config: map[string]any{"profile": key}, Predicates: defaultRoutingProfilePredicates(key)}, nil
-	}
-	baseProfile, err := brouterPreviewProfileToBadRouter(key)
+	after.Name = args.Name
+	after, err = routing.CheckedProfile(after, &predicates, &base.ModifierFilters, nil)
 	if err != nil {
-		return routingProfileVariantBase{}, err
+		return routingProfileVariant{}, errVariantInvalid
 	}
-	return routingProfileVariantBase{BaseProfile: baseProfile, Config: map[string]any{"profile": baseProfile}, Predicates: defaultRoutingProfilePredicates(baseProfile)}, nil
+	out := routingProfileVariant{config: after}
+	if out.changes, err = effectiveChanges(before, after); err != nil {
+		return routingProfileVariant{}, err
+	}
+	out.baseVersion, err = baseProfileVersion(base, before, after.Predicates)
+	return out, err
 }
 
-func routingProfileVariantBaseFromProfile(ctx context.Context, db *database.DB, profileID, baseProfile string) (routingProfileVariantBase, error) {
-	out := routingProfileVariantBase{
-		BaseProfile: baseProfile,
-		Config:      map[string]any{"profile": baseProfile},
-		Predicates:  defaultRoutingProfilePredicates(baseProfile),
-	}
-	if db == nil || strings.TrimSpace(profileID) == "" {
-		return out, nil
-	}
-	profile, err := db.GetRoutingProfile(ctx, profileID)
+// changedProfile returns a copy of the profile with the changes, except the
+// left out one.
+func changedProfile(base routing.ProfileConfig, changes map[string]json.RawMessage, keys []string, leftOut string) (routing.ProfileConfig, error) {
+	allowed := routing.ProfileConfigOverrideParamKeys()
+	raw, err := json.Marshal(base)
 	if err != nil {
-		return routingProfileVariantBase{}, err
+		return routing.ProfileConfig{}, err
 	}
-	if profile == nil {
-		return out, nil
+	var out routing.ProfileConfig
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return routing.ProfileConfig{}, err
 	}
-	if len(profile.Config) > 0 {
-		if err := json.Unmarshal(profile.Config, &out.Config); err != nil {
-			return routingProfileVariantBase{}, fmt.Errorf("unmarshal base routing profile config: %w", err)
+	for _, key := range keys {
+		if key == leftOut {
+			continue
+		}
+		if !slices.Contains(allowed, key) {
+			return routing.ProfileConfig{}, agent.ToolInputError("changes holds an unknown setting; list_routing_profiles names them")
+		}
+		one, _ := json.Marshal(map[string]json.RawMessage{key: changes[key]})
+		if err := json.Unmarshal(one, &out); err != nil {
+			return routing.ProfileConfig{}, agent.ToolInputError("changes." + key + " has the wrong type")
+		}
+		if err := routing.ValidateProfileConfig(out); err != nil {
+			return routing.ProfileConfig{}, agent.ToolInputError("changes." + key + " is out of range")
 		}
 	}
-	if out.Config == nil {
-		out.Config = map[string]any{}
-	}
-	out.BaseProfile = baseProfile
-	out.Config["profile"] = baseProfile
-	if len(profile.Predicates) > 0 {
-		out.Predicates = append([]sport.Predicate(nil), profile.Predicates...)
-	}
-	out.ModifierFilters = profile.ModifierFilters
 	return out, nil
 }
 
-func brouterPreviewProfileToBadRouter(profile string) (string, error) {
-	switch profile {
-	case "hiking-mountain":
-		return "hiking", nil
-	case "mtb":
-		return "mtb", nil
-	case "gravel":
-		return "gravel", nil
-	case "fastbike":
-		return "road", nil
-	case "trekking":
-		return "trekking", nil
-	default:
-		return "", fmt.Errorf("routing profile %q cannot be used as a variant base", profile)
+// effectiveChanges lists the settings the router uses differently. Nil stands
+// for a kind of way the profile blocks or a setting that is off.
+func effectiveChanges(before, after routing.ProfileConfig) ([]map[string]any, error) {
+	old, err := routing.EffectiveValues(before)
+	if err != nil {
+		return nil, err
 	}
-}
-
-func isValidBadRouterProfile(profile string) bool {
-	return slices.Contains(routing.ValidProfileNames, profile)
-}
-
-func defaultRoutingProfilePredicates(baseProfile string) []sport.Predicate {
-	switch baseProfile {
-	case "mtb":
-		sub := "mountain"
-		return []sport.Predicate{{Sport: "cycling", SubType: &sub}}
-	case "gravel":
-		sub := "gravel_cycling"
-		return []sport.Predicate{{Sport: "cycling", SubType: &sub}}
-	case "road", "trekking":
-		return []sport.Predicate{{Sport: "cycling"}}
-	case "hiking":
-		return []sport.Predicate{{Sport: "hiking"}}
-	default:
-		return []sport.Predicate{{Sport: "generic"}}
+	now, err := routing.EffectiveValues(after)
+	if err != nil {
+		return nil, err
 	}
-}
-
-func routingProfileOverrideKeySet() map[string]bool {
-	out := map[string]bool{}
-	for _, key := range routing.ProfileConfigOverrideParamKeys() {
-		out[key] = true
-	}
-	return out
-}
-
-func routeProfileVariantName(nameHint, intent, baseProfile string) string {
-	name := strings.TrimSpace(nameHint)
-	if name != "" {
-		return name
-	}
-	intent = strings.TrimSpace(intent)
-	if intent != "" {
-		return fmt.Sprintf("%s Variante - %s", routeProfileTitle(baseProfile), intent)
-	}
-	return routeProfileTitle(baseProfile) + " Variante"
-}
-
-func routeProfileTitle(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return ""
-	}
-	words := strings.FieldsFunc(value, func(r rune) bool { return r == '-' || r == '_' || r == ' ' })
-	for i, word := range words {
-		if word == "" {
-			continue
+	changes := []map[string]any{}
+	for _, key := range slices.Sorted(maps.Keys(now)) {
+		if !reflect.DeepEqual(old[key], now[key]) {
+			changes = append(changes, map[string]any{"field": key, "old": old[key], "new": now[key]})
 		}
-		words[i] = strings.ToUpper(word[:1]) + strings.ToLower(word[1:])
 	}
-	return strings.Join(words, " ")
+	return changes, nil
 }
 
-func defaultIfNil(value any, fallback any) any {
-	if value == nil {
-		return fallback
+// baseProfileVersion identifies the complete content of a base, with the
+// values of its built-in profile.
+func baseProfileVersion(base database.RoutingProfile, complete routing.ProfileConfig, predicates []sport.Predicate) (string, error) {
+	complete.Name, complete.SportTypes, complete.Predicates, complete.ModifierFilters = base.Name, nil, predicates, base.ModifierFilters
+	raw, err := json.Marshal(struct {
+		ID, Source string
+		Profile    routing.ProfileConfig
+	}{base.ID, base.Source, complete})
+	if err != nil {
+		return "", err
 	}
-	return value
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
 }

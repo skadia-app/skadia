@@ -111,7 +111,7 @@
     },
     "create_routing_profile_variant": {
       "area": "routing",
-      "summary": "Prepare and create a new user-owned routing profile variant after confirmation.",
+      "summary": "Save a changed copy of a routing profile under a new name, after the user confirms it.",
       "write": true
     },
     "create_tag": {

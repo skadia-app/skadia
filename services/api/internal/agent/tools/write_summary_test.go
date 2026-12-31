@@ -14,6 +14,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 // writeSummaryParamNames maps every confirmable write tool to the sorted
@@ -146,6 +147,8 @@ func TestWriteSummaryParamsMatchDeclaration(t *testing.T) {
 	componentID := fx.insertComponent(t, "Chain A", "bike.chain")
 	componentB := fx.insertComponent(t, "Chain B", "bike.chain")
 	rule := insertAutomationRuleToolRule(t, fx.db, fx.userID, "Summary Rule")
+	useNativeProfiles(t)
+	profile := insertOwnRoutingProfile(t, fx.db, fx.userID, "Summary Base", "gravel", `{}`, sport.ModifierFilters{})
 
 	routeArgs := savedRouteExampleArgs(t, fx.userID)
 
@@ -178,7 +181,7 @@ func TestWriteSummaryParamsMatchDeclaration(t *testing.T) {
 		"update_gear_default_predicates":      q(`{"gear_id":"%s","predicates":[{"sport_type":"cycling"}]}`, fx.gearID),
 		"batch_set_activity_gear":             q(`{"gear_id":"%s","role_key":"primary","activity_ids":["%s"]}`, fx.gearID, activityID),
 		"record_health_metric":                q(`{"metric_kind":"weight_kg","date_iso":"2026-05-12","kg":82.4}`),
-		"create_routing_profile_variant":      q(`{"base_profile_key":"gravel","changes":{"forest_bonus":0.8},"name_hint":"Gravel Wald"}`),
+		"create_routing_profile_variant":      q(`{"base_profile_key":"%s","changes":{"forest_bonus":0.8},"name":"Summary Variant"}`, profile.ID),
 	}
 
 	reg := NewRegistry()

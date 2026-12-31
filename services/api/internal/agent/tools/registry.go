@@ -72,6 +72,9 @@ type Tool struct {
 	ExecutePreview func(ctx context.Context, deps *PreviewExecutionDeps, userID string, args json.RawMessage) (any, error)
 	PrepareWrite   func(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (*PreparedWrite, error)
 	ExecuteWrite   func(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error)
+	// RepeatsFinished lets a finished write answer a repeated call without
+	// preparing it again, when what it was prepared from can be gone.
+	RepeatsFinished func(finished, repeated json.RawMessage) bool
 
 	Permission           Permission
 	RequiresConfirmation bool

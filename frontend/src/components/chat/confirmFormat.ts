@@ -3,8 +3,10 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { renderWriteSummary } from './writeSummary'
+import { formatRoutingVariantPreview } from './routingVariantPreview'
 import type { ToolConfirmRequest } from './ChatToolConfirm'
 import { isRecord } from '@/lib/isRecord'
+import { textValue } from '@/lib/textValue'
 import { fmtDateTimeSeconds, fmtNumber } from '@/lib/format'
 
 // Localized summary and preview text of a confirmation card.
@@ -167,6 +169,7 @@ function formatPreview(
 
     const lines: string[] = []
     const kind = textValue(preview.kind)
+    if (kind === 'routing_profile_variant') return formatRoutingVariantPreview(preview, t, locale)
     if (kind === 'external_read') {
       const text = formatExternalReadPreview(preview, t, locale)
       if (text) return text
@@ -236,10 +239,6 @@ function formatExternalReadPurpose(purpose: string, kind: unknown, t: TFunction)
   }
   if (purpose === 'external_geocoding') return t('chatPage.confirm.preview.externalRead.purposes.external_geocoding')
   return purpose
-}
-
-export function textValue(value: unknown): string {
-  return typeof value === 'string' && value.trim() ? value : ''
 }
 
 function uniqueStrings(...lists: unknown[]): string[] {

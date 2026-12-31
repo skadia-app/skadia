@@ -23,6 +23,7 @@ func TestRouteResultsAtSmallBudgets(t *testing.T) {
 	}
 	loop := map[string]any{"variant": 1, "distance_m": 14321, "distance_target_achieved": false, "ascent_m": 640, "ascent_target_achieved": true, "substitute": "out_and_back", "geojson": long}
 	loops := map[string]any{"status": "ok", "start": long, "applied": map[string]any{"target_distance_m": 10000}, "variants": []any{loop, loop}, "count": 2, "partial_search": true, "saveable": false, "profile_key": profileKey}
+	created := map[string]any{"status": "ok", "profile_key": profileKey, "name": "Sample", "changes": []any{long}, "active_as_default": false}
 	for _, tc := range []struct {
 		name, tool, outcome string
 		data                map[string]any
@@ -73,6 +74,14 @@ func TestRouteResultsAtSmallBudgets(t *testing.T) {
 			500: {`"distance_m":14321`, `"distance_target_achieved":false`, `"substitute":"out_and_back"`, `"partial_search":true`, `"saveable":false`},
 			200: {`"partial_search":true`},
 		}, []string{`"variants":[]`}},
+		{"new profile", "create_routing_profile_variant", OutcomeSucceeded, created, map[int][]string{
+			500: {`"profile_key":"` + profileKey + `"`, `"active_as_default":false`},
+			200: {`"profile_key":"` + profileKey + `"`},
+		}, nil},
+		{"new profile again", "create_routing_profile_variant", OutcomeSucceeded, map[string]any{"completed_at": "2026-01-02T03:04:05Z", "result": created}, map[int][]string{
+			500: {`"profile_key":"` + profileKey + `"`},
+			200: {`"result":{`, `"profile_key":"` + profileKey + `"`},
+		}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newProjection(tc.tool, marshalReplay(tc.data), ResultStatus{Outcome: tc.outcome})

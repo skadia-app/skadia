@@ -210,9 +210,10 @@ func resolveNearForUser(ctx context.Context, point *routePoint, userID string) (
 // longer offered. A call that still names one is told so. A dot leads into an
 // object.
 var retiredRouteInputs = map[string][]string{
-	"geocode_place":         {"bbox"},
-	"plan_route_between":    {"constraints"},
-	"resolve_route_feature": {"relation"},
+	"geocode_place":                  {"bbox"},
+	"plan_route_between":             {"constraints"},
+	"resolve_route_feature":          {"relation"},
+	"create_routing_profile_variant": {"activate_for", "intent", "name_hint"},
 	"suggest_route_goal": {
 		"end", "target_duration_min", "elevation_mode", "preferences", "landscape_prefs",
 		"target_feature_refs", "near_feature_refs", "along_feature_refs", "avoid_feature_refs",

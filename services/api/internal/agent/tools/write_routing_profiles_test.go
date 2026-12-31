@@ -1,220 +1,300 @@
 package tools
 
 import (
-	"context"
 	"encoding/json"
+	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
-func TestCreateRoutingProfileVariantToolMetadataAndWritePrefs(t *testing.T) {
+const variantTool = "create_routing_profile_variant"
+
+func TestRoutingProfileVariantIsAlwaysConfirmable(t *testing.T) {
 	reg := NewRegistry()
 	RegisterAll(reg)
-
-	tool := reg.tools["create_routing_profile_variant"]
-	if tool == nil {
-		t.Fatal("create_routing_profile_variant was not registered")
-	}
-	if tool.Permission != PermissionWriteSafe || !tool.RequiresConfirmation || !tool.IsUserOwned {
-		t.Fatalf("unexpected metadata: permission=%s confirmation=%v userOwned=%v", tool.Permission, tool.RequiresConfirmation, tool.IsUserOwned)
-	}
-	if tool.PrepareWrite == nil || tool.ExecuteWrite == nil {
-		t.Fatal("create_routing_profile_variant must prepare and execute through confirmable write flow")
+	tool := reg.tools[variantTool]
+	if tool == nil || tool.Permission != PermissionWriteSafe || !tool.RequiresConfirmation || !tool.IsUserOwned || tool.PrepareWrite == nil || tool.ExecuteWrite == nil {
+		t.Fatalf("tool = %+v", tool)
 	}
 	if err := validateSchema(tool.Name, tool.InputSchema); err != nil {
-		t.Fatalf("schema invalid: %v", err)
+		t.Fatal(err)
 	}
-
 	request := agent.ToolCatalogRequest{}
 	if offers(reg.Catalog(request, defaultRights(), nil), tool.Name) || !offers(reg.Catalog(request, defaultRights(tool.Name), nil), tool.Name) {
-		t.Fatal("create_routing_profile_variant must be offered exactly when the user enabled it")
+		t.Error("the tool must be offered exactly when the user enabled it")
 	}
 }
 
-func TestPrepareCreateRoutingProfileVariantNormalizesAndPreviews(t *testing.T) {
-	prepared, err := prepareCreateRoutingProfileVariant(context.Background(), nil, "user-1", json.RawMessage(`{
-		"base_profile_key": "gravel",
-		"intent": "mehr Wald",
-		"changes": {"forest_bonus": 0.8, "traffic_penalty": 0.4},
-		"name_hint": "Gravel Wald",
-		"activate_for": "Gravel"
-	}`))
+func TestRoutingProfileVariantArguments(t *testing.T) {
+	const id = "00000000-0000-4000-8000-000000000001"
+	for args, want := range map[string]string{
+		`"changes":{"forest_bonus":0.8}`:                                            "name",
+		`"name":"Synthetic"`:                                                        "changes",
+		`"name":"Synthetic","changes":{}`:                                           "changes",
+		`"name":"  ","changes":{"forest_bonus":0.8}`:                                "name must not be empty",
+		`"name":"Synthetic","changes":{"forest_bonus":"synthetic-secret"}`:          "changes entries must be boolean or number",
+		`"name":"Synthetic","changes":{"forest_bonus":0.8},"activate_for":"secret"`: "activate_for",
+		`"name_hint":"secret","changes":{"forest_bonus":0.8}`:                       "name_hint",
+		`"name":"Synthetic","changes":{"forest_bonus":0.8},"intent":"secret"`:       "intent",
+	} {
+		_, err := parseVariantArgs(json.RawMessage(`{"base_profile_key":"` + id + `",` + args + `}`))
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s: %v, want %q", args, err, want)
+		}
+	}
+}
+
+func TestBuildRoutingProfileVariant(t *testing.T) {
+	useNativeProfiles(t)
+	base := func(config string) database.RoutingProfile {
+		return database.RoutingProfile{
+			ID: "00000000-0000-4000-8000-000000000001", Name: "Synthetic Base", BaseProfile: "mtb", Source: "user",
+			Predicates: mountainBiking, ModifierFilters: sport.ModifierFilters{IsElectric: new(true)}, Config: json.RawMessage(config),
+		}
+	}
+	build := func(config, changes string) (routingProfileVariant, error) {
+		t.Helper()
+		args := createRoutingProfileVariantArgs{Name: "Synthetic Copy"}
+		if err := json.Unmarshal([]byte(changes), &args.Changes); err != nil {
+			t.Fatal(err)
+		}
+		return buildRoutingProfileVariant(base(config), args)
+	}
+
+	got, err := build(`{"path_cost":2}`, `{"forest_bonus":0.9,"max_mtb_scale":4}`)
 	if err != nil {
-		t.Fatalf("prepareCreateRoutingProfileVariant: %v", err)
+		t.Fatal(err)
 	}
-	if prepared.Summary != "Create routing profile variant 'Gravel Wald' from 'gravel'" {
-		t.Fatalf("summary = %q", prepared.Summary)
-	}
-	preview := prepared.Preview.(map[string]any)
-	if preview["base_profile"] != "gravel" {
-		t.Fatalf("base_profile = %#v, want gravel", preview["base_profile"])
-	}
-	diff := preview["profile_diff"].([]map[string]any)
-	if len(diff) != 3 {
-		t.Fatalf("diff len = %d, want 3 including activation note", len(diff))
-	}
-	if !strings.Contains(string(prepared.Args), `"base_profile_key":"gravel"`) {
-		t.Fatalf("prepared args not normalized to badrouter base profile: %s", prepared.Args)
-	}
-}
-
-func TestPrepareCreateRoutingProfileVariantRejectsUnsupportedOverride(t *testing.T) {
-	_, err := prepareCreateRoutingProfileVariant(context.Background(), nil, "user-1", json.RawMessage(`{
-		"base_profile_key": "gravel",
-		"changes": {"invented_weight": 0.8}
-	}`))
-	if err == nil || !strings.Contains(err.Error(), "unsupported profile override") {
-		t.Fatalf("err = %v, want unsupported override", err)
-	}
-}
-
-func TestExecuteCreateRoutingProfileVariantCreatesNewUserProfile(t *testing.T) {
-	pool := testdb.Open(t)
-	db := &database.DB{Pool: pool}
-	userID := insertRouteToolUser(t, pool, "route-profile-variant")
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM routing_profiles WHERE user_id = $1`, userID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
-	})
-
-	tx, err := pool.Begin(context.Background())
+	// The whole variant differs from its base in the two named settings only.
+	stored, err := routing.StoredProfile("mtb", []byte(`{"path_cost":2,"forest_bonus":0.9,"max_mtb_scale":4}`))
 	if err != nil {
-		t.Fatalf("Begin: %v", err)
+		t.Fatal(err)
 	}
-	defer tx.Rollback(context.Background())
-
-	result, err := executeCreateRoutingProfileVariant(context.Background(), &WriteExecutionDeps{
-		Deps: &Deps{DB: db},
-		Tx:   tx,
-	}, userID, json.RawMessage(`{
-		"base_profile_key": "mtb",
-		"changes": {"max_mtb_scale": 2},
-		"name_hint": "MTB S2 Test"
-	}`))
-	if err != nil {
-		t.Fatalf("executeCreateRoutingProfileVariant: %v", err)
+	if same, err := routing.SameRouting(got.config, stored); err != nil || !same {
+		t.Errorf("costs of the variant: %+v, %v", got.config, err)
 	}
-	if err := tx.Commit(context.Background()); err != nil {
-		t.Fatalf("Commit: %v", err)
+	if got.config.Name != "Synthetic Copy" || got.config.ModifierFilters.IsElectric == nil || !reflect.DeepEqual(got.config.Predicates, mountainBiking) {
+		t.Errorf("name, sports or filters of the variant: %+v", got.config)
 	}
-	got := result.(map[string]any)
-	if got["status"] != "ok" || got["base_profile"] != "mtb" {
-		t.Fatalf("unexpected result: %#v", got)
+	if raw := mustRouteJSON(t, got.changes); raw != `[{"field":"forest_bonus","new":0.9,"old":0.3},{"field":"max_mtb_scale","new":4,"old":2}]` {
+		t.Errorf("changes = %s", raw)
 	}
 
-	var sportTypes []string
-	var predicatesRaw []byte
-	var config map[string]any
-	if err := pool.QueryRow(context.Background(), `SELECT sport_types, predicates, config FROM routing_profiles WHERE user_id = $1 AND name = 'MTB S2 Test'`, userID).Scan(&sportTypes, &predicatesRaw, &config); err != nil {
-		t.Fatalf("select profile: %v", err)
+	for name, tc := range map[string]struct{ config, changes, want string }{
+		"unknown setting":       {`{}`, `{"synthetic_secret":1}`, "unknown setting"},
+		"same value":            {`{}`, `{"forest_bonus":0.3}`, "changes.forest_bonus would change nothing"},
+		"own value again":       {`{"forest_bonus":0.9}`, `{"forest_bonus":0.9}`, "changes.forest_bonus would change nothing"},
+		"one of two has no use": {`{}`, `{"forest_bonus":0.9,"path_cost":0.8}`, "changes.path_cost would change nothing"},
+		"wrong type":            {`{}`, `{"allow_steps":3}`, "changes.allow_steps has the wrong type"},
+		"broken number":         {`{}`, `{"max_mtb_scale":2.5}`, "changes.max_mtb_scale has the wrong type"},
+		"out of range":          {`{}`, `{"max_mtb_scale":99}`, "changes.max_mtb_scale is out of range"},
+	} {
+		_, err := build(tc.config, tc.changes)
+		if text := inputError(t, err); !strings.Contains(text, tc.want) || strings.Contains(text, "secret") {
+			t.Errorf("%s: %q, want %q", name, text, tc.want)
+		}
 	}
-	if len(sportTypes) != 1 || sportTypes[0] != "cycling" {
-		t.Fatalf("sport_types = %#v, want [cycling]", sportTypes)
+
+	// Every setting that decides a route counts for the version of the base,
+	// the order of the stored keys does not.
+	version := func(row database.RoutingProfile) string {
+		t.Helper()
+		v, err := buildRoutingProfileVariant(row, createRoutingProfileVariantArgs{Name: "x", Changes: map[string]json.RawMessage{"forest_bonus": json.RawMessage(`0.9`)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.baseVersion
 	}
-	var predicates []sport.Predicate
-	if err := json.Unmarshal(predicatesRaw, &predicates); err != nil {
-		t.Fatalf("unmarshal predicates: %v", err)
+	first := version(base(`{"path_cost":2,"turn_cost":40}`))
+	if first != version(base(`{"turn_cost":40,"path_cost":2}`)) {
+		t.Error("the order of the settings changes the version")
 	}
-	if len(predicates) != 1 || predicates[0].Sport != "cycling" || predicates[0].SubType == nil || *predicates[0].SubType != "mountain" {
-		t.Fatalf("predicates = %#v, want cycling/mountain", predicates)
-	}
-	if config["profile"] != "mtb" || config["max_mtb_scale"].(float64) != 2 {
-		t.Fatalf("config = %#v", config)
+	renamed, sports, filters := base(`{"path_cost":2,"turn_cost":40}`), base(`{"path_cost":2,"turn_cost":40}`), base(`{"path_cost":2,"turn_cost":40}`)
+	renamed.Name, sports.Predicates, filters.ModifierFilters = "Other", []sport.Predicate{{Sport: "hiking"}}, sport.ModifierFilters{}
+	for name, row := range map[string]database.RoutingProfile{
+		"cost": base(`{"path_cost":2,"turn_cost":41}`), "name": renamed, "sports": sports, "filters": filters,
+	} {
+		if version(row) == first {
+			t.Errorf("another %s keeps the version", name)
+		}
 	}
 }
 
-func TestRoutingProfileVariantBaseFromProfileDefaultsWithoutDBProfile(t *testing.T) {
-	cases := []struct {
-		baseProfile string
-		wantSport   string
-		wantSubType string
+// Every setting the assistant may change can be shown with its old and new
+// value.
+func TestVariantSettingsHaveEffectiveValues(t *testing.T) {
+	useNativeProfiles(t)
+	values, err := routing.EffectiveValues(routing.ProfileConfig{Profile: "mtb"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range routing.ProfileConfigOverrideParamKeys() {
+		if _, ok := values[key]; !ok {
+			t.Errorf("%s has no effective value", key)
+		}
+	}
+}
+
+func TestRepeatsFinishedVariant(t *testing.T) {
+	const id, other = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
+	finished := `{"base_profile_key":"` + id + `","name":"Synthetic","changes":{"forest_bonus":0.8},"prepared_base_version":"x"}`
+	for _, tc := range []struct {
+		name, finished, repeated string
+		want                     bool
 	}{
-		{baseProfile: "mtb", wantSport: "cycling", wantSubType: "mountain"},
-		{baseProfile: "gravel", wantSport: "cycling", wantSubType: "gravel_cycling"},
-		{baseProfile: "road", wantSport: "cycling"},
-		{baseProfile: "trekking", wantSport: "cycling"},
-		{baseProfile: "hiking", wantSport: "hiking"},
-		{baseProfile: "unknown", wantSport: "generic"},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.baseProfile, func(t *testing.T) {
-			got, err := routingProfileVariantBaseFromProfile(context.Background(), nil, "", tc.baseProfile)
-			if err != nil {
-				t.Fatalf("routingProfileVariantBaseFromProfile: %v", err)
-			}
-			if got.BaseProfile != tc.baseProfile {
-				t.Fatalf("BaseProfile = %q, want %q", got.BaseProfile, tc.baseProfile)
-			}
-			if got.Config["profile"] != tc.baseProfile {
-				t.Fatalf("Config[profile] = %#v, want %q", got.Config["profile"], tc.baseProfile)
-			}
-			if len(got.Predicates) != 1 {
-				t.Fatalf("Predicates = %#v, want 1 predicate", got.Predicates)
-			}
-			if got.Predicates[0].Sport != tc.wantSport {
-				t.Fatalf("Predicates[0].Sport = %q, want %q", got.Predicates[0].Sport, tc.wantSport)
-			}
-			gotSub := ""
-			if got.Predicates[0].SubType != nil {
-				gotSub = *got.Predicates[0].SubType
-			}
-			if gotSub != tc.wantSubType {
-				t.Fatalf("Predicates[0].SubType = %q, want %q", gotSub, tc.wantSubType)
-			}
-		})
+		{"by ID", finished, `{"base_profile_key":"` + id + `","name":" Synthetic ","changes":{"forest_bonus":0.80}}`, true},
+		{"by label", finished, `{"base_profile_key":"Synthetic Base","name":"Synthetic","changes":{"forest_bonus":0.8}}`, true},
+		{"older call", `{"base_profile_key":"gravel","name_hint":"Synthetic","changes":{"forest_bonus":0.8}}`, `{"base_profile_key":"gravel","name_hint":"Synthetic","changes":{"forest_bonus":0.8}}`, true},
+		{"another base", finished, `{"base_profile_key":"` + other + `","name":"Synthetic","changes":{"forest_bonus":0.8}}`, false},
+		{"another name", finished, `{"base_profile_key":"` + id + `","name":"Other","changes":{"forest_bonus":0.8}}`, false},
+		{"another change", finished, `{"base_profile_key":"` + id + `","name":"Synthetic","changes":{"forest_bonus":0.7}}`, false},
+		{"one more change", finished, `{"base_profile_key":"` + id + `","name":"Synthetic","changes":{"forest_bonus":0.8,"turn_cost":1}}`, false},
+	} {
+		if got := repeatsFinishedVariant(json.RawMessage(tc.finished), json.RawMessage(tc.repeated)); got != tc.want {
+			t.Errorf("%s: %t", tc.name, got)
+		}
 	}
 }
 
-func TestExecuteCreateRoutingProfileVariantPreservesBaseProfileScopeAndConfig(t *testing.T) {
-	pool := testdb.Open(t)
-	db := &database.DB{Pool: pool}
-	userID := insertRouteToolUser(t, pool, "route-profile-variant-scope")
-	preds := []sport.Predicate{{Sport: "cycling", SubType: new("gravel_cycling")}}
-	base, err := db.CreateRoutingProfile(context.Background(), userID, "Base Gravel "+userID[:8], "gravel", preds, sport.ModifierFilters{}, []byte(`{"profile":"gravel","name":"Base Gravel","traffic_penalty":0.2}`))
-	if err != nil {
-		t.Fatalf("CreateRoutingProfile base: %v", err)
+// A variant is a copy of the base the user confirmed, or nothing.
+func TestRoutingProfileVariantIsBoundToItsBase(t *testing.T) {
+	useNativeProfiles(t)
+	fx := newGearToolFixture(t)
+	b := newBoundTools(t, fx)
+	name := "Synthetic " + uuid.NewString()
+	shared := insertSharedRoutingProfile(t, fx.db, name, "gravel", `{"turn_cost":44}`)
+	own := insertOwnRoutingProfile(t, fx.db, fx.userID, name, "gravel", `{"path_cost":2}`, sport.ModifierFilters{IsElectric: new(true)})
+	ctx := dbaccount.Authenticated(t.Context(), fx.userID, false, false)
+	request := func(base, copyName string) ToolExecutionRequest {
+		return ToolExecutionRequest{UserID: fx.userID, SessionID: uuid.NewString(), ToolName: variantTool, ToolCallID: "variant",
+			Args: json.RawMessage(`{"base_profile_key":"` + base + `","name":"` + copyName + `","changes":{"forest_bonus":0.8}}`)}
 	}
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM routing_profiles WHERE user_id = $1`, userID)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
-	})
+	count := func() (n int) {
+		t.Helper()
+		if err := fx.pool.QueryRow(t.Context(), `SELECT count(*) FROM routing_profiles WHERE user_id=$1`, fx.userID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	prepare := func(req ToolExecutionRequest) *PreparedAction {
+		t.Helper()
+		action, err := b.gateway.PrepareAction(ctx, ConfirmableActionRequest{
+			UserID: req.UserID, SessionID: req.SessionID, ToolCallID: req.ToolCallID, ToolName: req.ToolName, Args: req.Args,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return action
+	}
+	refuse := func(req ToolExecutionRequest, want string) {
+		t.Helper()
+		if _, err := b.gateway.PrepareConfirmation(ctx, req); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("prepare: %v, want %q", err, want)
+		}
+	}
 
-	tx, err := pool.Begin(context.Background())
-	if err != nil {
-		t.Fatalf("Begin: %v", err)
-	}
-	defer tx.Rollback(context.Background())
+	refuse(request(name, "Copy"), "fits several profiles")
+	refuse(request("no-such-profile", "Copy"), "is unknown")
+	refuse(request("hiking-mountain", "Copy"), "base_profile_key")
+	refuse(request(own.ID, name), "already has a routing profile of that name")
 
-	_, err = executeCreateRoutingProfileVariant(context.Background(), &WriteExecutionDeps{
-		Deps: &Deps{DB: db},
-		Tx:   tx,
-	}, userID, json.RawMessage(`{
-		"base_profile_key": "`+base.ID+`",
-		"changes": {"forest_bonus": 0.7},
-		"name_hint": "Scoped Gravel Variant"
-	}`))
-	if err != nil {
-		t.Fatalf("executeCreateRoutingProfileVariant: %v", err)
+	// The person sees what changes, and decides each time.
+	req := request(own.ID, "Copy of mine")
+	action := prepare(req)
+	preview := action.Preview.(map[string]any)
+	base := preview["base"].(map[string]any)
+	if !action.Impact.RequireManualConfirm || preview["kind"] != "routing_profile_variant" || preview["name"] != "Copy of mine" ||
+		base["key"] != own.ID || base["own"] != true || len(preview["changes"].([]map[string]any)) != 1 || preview["modifier_filters"].(sport.ModifierFilters).IsElectric == nil {
+		t.Errorf("preview = %v, impact %+v", preview, action.Impact)
 	}
-	if err := tx.Commit(context.Background()); err != nil {
-		t.Fatalf("Commit: %v", err)
+	// Another profile of the same name does not matter to the bound base.
+	if _, err := fx.db.UpsertGlobalProfile(dbaccount.System(t.Context(), dbaccount.Maps), name, "gravel", routing.DefaultPredicates("gravel"), sport.ModifierFilters{}, []byte(`{"turn_cost":45}`), "system"); err != nil {
+		t.Fatal(err)
+	}
+	confirmEnvelopeTool(t, b.gateway.ExecutionEnvelope, req.SessionID, req.ToolCallID)
+	result, err := b.gateway.ExecuteConfirmed(ctx, req)
+	if err != nil {
+		t.Fatalf("%v; refused %v", err, b.refused.list())
+	}
+	created := result.(map[string]any)
+	row, err := fx.db.GetRoutingProfile(dbaccount.Authenticated(t.Context(), fx.userID, false, false), created["profile_key"].(string))
+	if err != nil || row == nil {
+		t.Fatalf("the created profile: %v, %v", row, err)
+	}
+	stored, err := routing.StoredProfile(row.BaseProfile, row.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := routing.StoredProfile("gravel", []byte(`{"path_cost":2,"forest_bonus":0.8}`))
+	if same, err := routing.SameRouting(stored, want); err != nil || !same || row.ModifierFilters.IsElectric == nil || created["active_as_default"] != false {
+		t.Errorf("created %s, %v", row.Config, err)
 	}
 
-	var sportTypes []string
-	var config map[string]any
-	if err := pool.QueryRow(context.Background(), `SELECT sport_types, config FROM routing_profiles WHERE user_id = $1 AND name = 'Scoped Gravel Variant'`, userID).Scan(&sportTypes, &config); err != nil {
-		t.Fatalf("select variant: %v", err)
+	// The base may change or go afterwards: the finished call answers with
+	// what it did.
+	if _, err := fx.pool.Exec(t.Context(), `DELETE FROM routing_profiles WHERE id=$1`, own.ID); err != nil {
+		t.Fatal(err)
 	}
-	if len(sportTypes) != 1 || sportTypes[0] != "cycling" {
-		t.Fatalf("sport_types = %#v, want inherited cycling", sportTypes)
+	if again := prepare(req); again.Status != ActionStatusExecuted || again.ActionID != action.ActionID {
+		t.Errorf("repeated call: %+v", again)
 	}
-	if config["traffic_penalty"].(float64) != 0.2 || config["forest_bonus"].(float64) != 0.7 {
-		t.Fatalf("config = %#v, want inherited and changed values", config)
+	other := request(shared.ID, "Another")
+	other.SessionID = req.SessionID
+	if _, err := b.gateway.PrepareConfirmation(ctx, other); err == nil {
+		t.Error("a different call took over the finished one")
+	}
+
+	// Between preview and confirmation the base changes, goes, or the name is
+	// taken. Nothing is saved then.
+	for _, tc := range []struct{ name, sql, want string }{
+		{"changed base", `UPDATE routing_profiles SET config='{"turn_cost":46}' WHERE id=$1`, "has changed or is gone"},
+		{"name taken", `INSERT INTO routing_profiles(user_id,name,base_profile,predicates,config) SELECT '` + fx.userID + `','name taken',base_profile,predicates,config FROM routing_profiles WHERE id=$1`, "already has a routing profile"},
+		{"deleted base", `DELETE FROM routing_profiles WHERE id=$1`, "has changed or is gone"},
+	} {
+		req := request(shared.ID, tc.name)
+		prepare(req)
+		if _, err := fx.pool.Exec(t.Context(), tc.sql, shared.ID); err != nil {
+			t.Fatal(err)
+		}
+		before := count()
+		confirmEnvelopeTool(t, b.gateway.ExecutionEnvelope, req.SessionID, req.ToolCallID)
+		if _, err := b.gateway.ExecuteConfirmed(ctx, req); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
+		}
+		if count() != before {
+			t.Errorf("%s: a profile was saved", tc.name)
+		}
+	}
+}
+
+// A confirmation from before the binding, or with something else in place of
+// the ID, is refused before the database is asked.
+func TestRoutingProfileVariantNeedsTheBoundBase(t *testing.T) {
+	fx := newGearToolFixture(t)
+	tx, err := fx.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range []string{
+		`{"base_profile_key":"gravel","name_hint":"Synthetic","changes":{"forest_bonus":0.8}}`,
+		`{"base_profile_key":"gravel","name":"Synthetic","changes":{"forest_bonus":0.8},"prepared_base_version":"x"}`,
+		`{"base_profile_key":"00000000-0000-4000-8000-000000000001","name":"Synthetic","changes":{"forest_bonus":0.8}}`,
+	} {
+		_, err := executeCreateRoutingProfileVariant(t.Context(), &WriteExecutionDeps{Deps: &Deps{DB: fx.db}, Tx: tx}, fx.userID, json.RawMessage(args))
+		if !errors.Is(err, errVariantUnbound) {
+			t.Errorf("%s: %v", args, err)
+		}
 	}
 }

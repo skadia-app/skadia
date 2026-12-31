@@ -103,6 +103,9 @@ func (e *ExecutionEnvelope) prepareAction(ctx context.Context, req ConfirmableAc
 	if no != nil {
 		return nil, no.err
 	}
+	if finished, err := e.finishedRepeat(ctx, tool, req); err != nil || finished != nil {
+		return finished, err
+	}
 	preparedPayload, err := e.prepareWritePayload(dbaccount.AsReadOnly(ctx), tool, req)
 	if err != nil {
 		return nil, err
@@ -181,6 +184,28 @@ func (e *ExecutionEnvelope) prepareAction(ctx context.Context, req ConfirmableAc
 		Caller:        req.Caller,
 		Response:      response,
 		Impact:        impact,
+	}, nil
+}
+
+// finishedRepeat returns the finished action a call repeats, nil if there is
+// none.
+func (e *ExecutionEnvelope) finishedRepeat(ctx context.Context, tool *Tool, req ConfirmableActionRequest) (*PreparedAction, error) {
+	if tool.RepeatsFinished == nil || e.Deps == nil || e.Deps.DB == nil {
+		return nil, nil
+	}
+	row, err := e.readAudit(ctx, req.UserID, func(q database.Querier) (*database.AgentAuditRow, error) {
+		row, err := e.loadAuditSlot(ctx, q, req.UserID, req.SessionID, req.ToolCallID)
+		if errors.Is(err, errNoAuditSlot) {
+			return nil, nil
+		}
+		return row, err
+	})
+	if err != nil || row == nil || row.ResultStatus == string(ActionStatusPending) || row.ToolName != tool.Name || !tool.RepeatsFinished(row.Args, req.Args) {
+		return nil, err
+	}
+	return &PreparedAction{
+		ActionID: formatActionID(row.ID), ToolName: row.ToolName, Status: ActionStatus(row.ResultStatus),
+		Caller: callerFromDetail(row.ResultDetail),
 	}, nil
 }
 

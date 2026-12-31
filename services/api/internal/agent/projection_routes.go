@@ -19,7 +19,7 @@ func fitRouteResult(tool string, status ResultStatus, obj map[string]any, try fu
 	}
 	switch tool {
 	case "plan_route", "plan_route_between", "get_routing_coverage", "analyze_route_points", "query_coverage", "get_agent_service_status",
-		"list_routing_profiles", "suggest_route_goal":
+		"list_routing_profiles", "suggest_route_goal", "create_routing_profile_variant":
 	default:
 		return false, false
 	}
@@ -40,6 +40,8 @@ func fitRouteResult(tool string, status ResultStatus, obj map[string]any, try fu
 		return fitRoutingProfiles(obj, try), true
 	case "suggest_route_goal":
 		return fitRoundTrips(obj, try), true
+	case "create_routing_profile_variant":
+		return fitCreatedProfile(obj, try), true
 	default:
 		return fitServiceStatus(obj, try), true
 	}
@@ -99,6 +101,22 @@ func fitRoundTrips(obj map[string]any, try func(any) bool) bool {
 		return try(pickFields(obj, "count", "partial_search"))
 	}
 	return fitCountedRows(page, "variants", "shown", 1, try) || try(pickFields(obj, "count", "partial_search"))
+}
+
+// fitCreatedProfile keeps which profile was created. A repeated call wraps the
+// result.
+func fitCreatedProfile(obj map[string]any, try func(any) bool) bool {
+	created, repeated := obj["result"].(map[string]any)
+	if !repeated {
+		created = obj
+	}
+	fit := func(keys ...string) bool {
+		if repeated {
+			return try(map[string]any{"result": pickFields(created, keys...)})
+		}
+		return try(pickFields(created, keys...))
+	}
+	return fit("profile_key", "name", "active_as_default") || fit("profile_key", "active_as_default") || fit("profile_key")
 }
 
 // fitRoutePreview leaves out the geometry, then everything but the measures.

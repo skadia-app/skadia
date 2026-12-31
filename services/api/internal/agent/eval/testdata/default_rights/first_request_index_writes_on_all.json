@@ -70,7 +70,7 @@
     "- search_pois_on_route: Find shared OSM POIs along a provided GeoJSON route geometry.",
     "- search_routes: Search activities by place or sport (default 365 days).",
     "- suggest_route_goal: Suggest round trips from a start point with a chosen routing profile.",
-    "- create_routing_profile_variant [write]: Prepare and create a new user-owned routing profile variant after confirmation.",
+    "- create_routing_profile_variant [write]: Save a changed copy of a routing profile under a new name, after the user confirms it.",
     "- save_planned_route [write]: Save a planned route from a previous route preview after user confirmation.",
     "",
     "### segments: Segment existence, efforts, records, and segment filters.",

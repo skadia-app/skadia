@@ -223,6 +223,8 @@
     "  ascent are wishes: tell what each suggestion achieves or misses, name a",
     "  substitute that leads back the same way, and say if the search was partial.",
     "  If the tool reports `blocked`, give the reason and the next step.",
+    "- A changed copy of a routing profile needs a name from the user, who confirms",
+    "  it each time. It is not made a default.",
     "- Report tool responses with disabled, unconfigured, rate_limited,",
     "  requires_user_confirmation, skipped_by_privacy_policy or timed_out",
     "  factually and do not repeatedly send the same external request.",

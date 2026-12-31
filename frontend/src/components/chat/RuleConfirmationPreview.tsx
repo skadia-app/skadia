@@ -15,7 +15,7 @@ import {
 import { countingAreaLabels, legacyCountingAreas } from '../rule-editor/counting'
 import { effectiveBranches, validGeofence } from '../rule-editor/normalize'
 import { isRecord } from '@/lib/isRecord'
-import { textValue } from './confirmFormat'
+import { textValue } from '@/lib/textValue'
 import { fmtNumber } from '@/lib/format'
 
 const labels: Record<string, string> = {

@@ -11152,6 +11152,14 @@
       "sendFailed": "Bestätigung konnte nicht gesendet werden",
       "preview": {
         "type": "Typ",
+        "routingProfile": {
+          "ownBase": "Basis: {{name}} ({{kind}}, eigenes Profil)",
+          "sharedBase": "Basis: {{name}} ({{kind}}, gemeinsames Profil)",
+          "changes": "Änderungen",
+          "snapThreshold": "Größter Abstand eines Punktes zum Weg (m)",
+          "noLimit": "keine Grenze",
+          "notDefault": "Die Basis bleibt unverändert. Die Variante wird nicht zum Standardprofil."
+        },
         "tagLocation": {
           "assignmentWeather": "Hat das Tag einen Ort, kann ein externer Wetterdienst je nach deinen Kontoeinstellungen die auf vier Nachkommastellen gerundeten Koordinaten und das UTC-Datum der Aufnahme erhalten.",
           "links": "Direkt verknüpfte Aufnahmen: {{assignments}}",

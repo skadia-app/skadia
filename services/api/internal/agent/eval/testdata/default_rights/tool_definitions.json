@@ -1183,11 +1183,12 @@
   },
   "create_routing_profile_variant": {
     "name": "create_routing_profile_variant",
-    "description": "Prepare and create a new user-owned routing profile variant after confirmation. Existing profiles are never overwritten.",
+    "description": "Save a changed copy of a routing profile under a new name, after the user confirms it. base_profile_key is a key from list_routing_profiles suited for variant_base; with that intent the list also names the settings changes can hold. Ask the user for the name. The base stays as it is and the copy is not made a default.",
     "input_schema": {
       "type": "object",
       "required": [
         "base_profile_key",
+        "name",
         "changes"
       ],
       "properties": {
@@ -1195,25 +1196,24 @@
           "type": "string",
           "minLength": 1
         },
-        "intent": {
-          "type": "string"
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The name the user chose"
         },
         "changes": {
           "type": "object",
           "minProperties": 1,
           "additionalProperties": {
             "type": [
-              "string",
               "number",
               "boolean"
             ]
           }
         },
-        "name_hint": {
-          "type": "string"
-        },
-        "activate_for": {
-          "type": "string"
+        "prepared_base_version": {
+          "type": "string",
+          "description": "Set by the server. Omit this field."
         }
       },
       "additionalProperties": false

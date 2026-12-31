@@ -11152,6 +11152,14 @@
       "sendFailed": "Could not send confirmation",
       "preview": {
         "type": "Type",
+        "routingProfile": {
+          "ownBase": "Based on: {{name}} ({{kind}}, your profile)",
+          "sharedBase": "Based on: {{name}} ({{kind}}, shared profile)",
+          "changes": "Changes",
+          "snapThreshold": "Largest distance from a point to a way (m)",
+          "noLimit": "no limit",
+          "notDefault": "The base stays unchanged. The variant does not become the default profile."
+        },
         "tagLocation": {
           "assignmentWeather": "If the tag has a location, an external weather service may receive the coordinates rounded to four decimal places and the UTC date of the recording, depending on your account settings.",
           "links": "Directly linked recordings: {{assignments}}",
