@@ -896,6 +896,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The timeline and the history of the workshop show the position of a part only from the time it was recorded, and leave out a total if the usage of a section is unknown.
 - The timeline of the workshop starts its last day at midnight in the time zone of your account and keeps the hourly scale for two days when the clocks go back.
 - Removing a push device with a malformed ID answers “not found” like an unknown ID. Before, it was a server error.
+- Changing a map or a marker that no longer exists returns `404 Not Found`. Before, it was a server error.
 
 ### Security
 

@@ -97,3 +97,21 @@ func TestCreateCustomMapMarkerWaitsForMapDeletion(t *testing.T) {
 		}
 	})
 }
+
+func TestUpdateReportsAMissingMapOrMarker(t *testing.T) {
+	eachMarkerDB(t, func(t *testing.T, _, db *database.DB, owner, mapID string) {
+		h := &Handler{DB: db}
+		for name, c := range map[string]struct {
+			update http.HandlerFunc
+			params map[string]string
+		}{
+			"map":    {h.UpdateCustomMap, map[string]string{"mapID": uuid.NewString()}},
+			"marker": {h.UpdateCustomMapMarker, map[string]string{"mapID": mapID, "markerID": uuid.NewString()}},
+		} {
+			w := callColorHandler(t, func(w http.ResponseWriter, r *http.Request) {
+				c.update(w, r.WithContext(dbaccount.As(r.Context(), owner)))
+			}, owner, c.params, map[string]any{"name": "Renamed"})
+			expectStatus(t, w, http.StatusNotFound, "update a missing "+name)
+		}
+	})
+}

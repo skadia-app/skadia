@@ -68,9 +68,7 @@ func (h *Handler) UpdateCustomMap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m, err := h.DB.UpdateCustomMap(r.Context(), mapID, userID, req)
-	if err != nil {
-		slog.Error("update custom map failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to update custom map", r.URL.Path)
+	if httputil.HandleDBErr(w, r, err, "custom map not found") {
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, m)
@@ -153,9 +151,7 @@ func (h *Handler) UpdateCustomMapMarker(w http.ResponseWriter, r *http.Request) 
 		req.Color = model.Optional[string]{Set: color != nil, Value: color}
 	}
 	mk, err := h.DB.UpdateCustomMapMarker(r.Context(), markerID, mapID, userID, req)
-	if err != nil {
-		slog.Error("update custom map marker failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to update marker", r.URL.Path)
+	if httputil.HandleDBErr(w, r, err, "marker not found") {
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, mk)
