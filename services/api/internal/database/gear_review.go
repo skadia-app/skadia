@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
@@ -317,7 +318,7 @@ func (db *DB) runGearMerge(ctx context.Context, userID, primaryID, secondaryID s
 }
 
 func (db *DB) mergeGearTx(ctx context.Context, tx pgx.Tx, userID, primaryID, secondaryID string, preview *GearMergePreview) error {
-	if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, gearMergeLockTimeout); err != nil {
+	if err := dbaccount.SetLocal(ctx, tx, "lock_timeout", gearMergeLockTimeout); err != nil {
 		return fmt.Errorf("merge gear: lock timeout: %w", err)
 	}
 	if err := lockWorkshop(ctx, tx, userID); err != nil {
