@@ -6836,6 +6836,15 @@
       "times_one": "{{count}} tiempo",
       "times_other": "{{count}} tiempos"
     },
+    "standing": {
+      "place": "Tu puesto",
+      "placeWithTime": "Tu puesto con {{time}}",
+      "ofPeople_one": "{{place}} <people>de {{count}} persona</people>",
+      "ofPeople_other": "{{place}} <people>de {{count}} personas</people>",
+      "best": "Tu mejor tiempo",
+      "gap": "Diferencia con el primer puesto",
+      "ownTimes": "Tus tiempos"
+    },
     "overlay": {
       "openReports_one": "{{count}} aviso abierto",
       "openReports_other": "{{count}} avisos abiertos",
