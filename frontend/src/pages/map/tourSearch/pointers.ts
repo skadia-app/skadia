@@ -5,6 +5,10 @@ import type { XY } from './projection'
 
 export const blocked = () => document.querySelector('[aria-modal="true"]') !== null
 
+export function isSearchEscape(event: KeyboardEvent) {
+  return event.key === 'Escape' && !event.defaultPrevented && !event.repeat && !hasOwnUndo(event.target) && !blocked()
+}
+
 interface Callbacks {
   // Observe taps without capturing the drag that could turn into a map pan.
   begin(point: XY, touch: boolean): boolean | 'tap'
@@ -222,7 +226,7 @@ export function bindDrawingCanvas(map: MapLibreMap, actions: CanvasActions) {
   document.addEventListener(
     'keydown',
     e => {
-      if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || hasOwnUndo(e.target) || blocked()) return
+      if (!isSearchEscape(e)) return
       if (actions.cancel()) e.preventDefault()
     },
     { signal, capture: true },
