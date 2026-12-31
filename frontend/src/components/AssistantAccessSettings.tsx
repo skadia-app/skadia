@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { type AgentRights, getAgentRightsCatalog, getAssistantAccess, updateAssistantAccess } from '@/api/agentAccess'
+import { type AgentRights, getAssistantAccess, updateAssistantAccess } from '@/api/agentAccess'
 import AgentRightsEditor from '@/components/AgentRightsEditor'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { Spinner } from '@/components/ui/Spinner'
+import { useAgentRightsCatalog } from '@/hooks/useAgentRightsCatalog'
 import { useToast } from '@/lib/toast'
 
 const ACCESS_KEY = ['agent-access', 'assistant'] as const
@@ -27,7 +28,7 @@ export default function AssistantAccessSettings() {
   const queryClient = useQueryClient()
   const { addToast } = useToast()
   const [draft, setDraft] = useState<AgentRights | null>(null)
-  const catalog = useQuery({ queryKey: ['agent-rights-catalog'], queryFn: getAgentRightsCatalog })
+  const catalog = useAgentRightsCatalog()
   const access = useQuery({ queryKey: ACCESS_KEY, queryFn: getAssistantAccess })
 
   const mutation = useMutation({
