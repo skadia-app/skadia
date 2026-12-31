@@ -1134,6 +1134,17 @@ describe('Drawing a segment', () => {
     expect(coordinates(mapData(map, 'drawn-line'))).toHaveLength(5)
   })
 
+  it('does one thing while Escape is held down', () => {
+    const onClose = vi.fn()
+    const { map } = openWithDeferredStyle('draw', { onClose })
+    drawPoints(map, [12, 47], [12.01, 47])
+    startDrag(map, [12.01, 47], [12.02, 46.98])
+    pressEscape()
+    for (let i = 0; i < 4; i++) fireEvent.keyDown(window, { key: 'Escape', repeat: true })
+    expect(isDrawing()).toBe(true)
+    expect(discardDialog()).toBeNull()
+  })
+
   it('keeps the arrow keys away from a point that is being dragged', () => {
     const { map } = openWithDeferredStyle('draw')
     drawPoints(map, [12, 47], [12.01, 47])

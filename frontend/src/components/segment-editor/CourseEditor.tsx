@@ -166,6 +166,8 @@ function Editor({ segment, points, onClose }: Props & { points: CoursePoint[] })
         ref={focus.panelRef}
         tabIndex={-1}
         onKeyDown={event => {
+          // A key held down is still the same press.
+          if (event.key === 'Escape' && event.repeat) return
           // A drag leaves the focus in the search field.
           if (event.key === 'Escape' && isTextField(event.target)) cancelDrag()
           else focus.handleKeyDown(event)
