@@ -34,7 +34,7 @@ function rectangle(view: View, bounds: [XY, XY]): Rectangle | null {
   return points && { kind: 'rectangle', view, bounds, area: { kind: 'polygon', points } }
 }
 
-function circleCenter(point: XY): Position | null {
+export function circleCenter(point: XY): Position | null {
   if (point.y < 0 || point.y > 1) return null
   const [lng, lat] = position(point)
   return [normalizeLng(lng), lat]
@@ -97,6 +97,8 @@ export function handles(selection: Selection): { id: Handle; point: XY }[] {
   return [{ id: 'center', point: center }, ...points.map((point, i) => ({ id: i as Handle, point }))]
 }
 
+export function adjust(selection: Circle, handle: Handle, target: XY): Circle | null
+export function adjust(selection: Selection, handle: Handle, target: XY): Circle | Rectangle | null
 export function adjust(selection: Selection, handle: Handle, target: XY) {
   if (selection.kind === 'viewport') return null
   if (selection.kind === 'circle') {

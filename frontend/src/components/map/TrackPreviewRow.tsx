@@ -7,7 +7,14 @@ import { displayActivityTitle } from '@/lib/activityTitle'
 import { fmtDateCompact, fmtDuration } from '@/lib/format'
 import { useUnitFormatters, type UnitFormatters } from '@/lib/useUnitFormatters'
 
-export function trackMeasurements(item: TrackPreviewItem, units: UnitFormatters) {
+// A timed section has the same header and sport as a track, without the
+// recording metadata, tags or photos of a whole activity.
+export type PreviewData = Omit<
+  TrackPreviewItem,
+  'is_indoor' | 'is_virtual' | 'has_gps' | 'track_ids' | 'tags' | 'photo_count'
+>
+
+export function trackMeasurements(item: PreviewData, units: UnitFormatters) {
   return [
     units.formatDistance(item.distance_m),
     item.elevation_gain_m === 0 ? units.formatElevation(0) : units.formatElevationGain(item.elevation_gain_m),
@@ -16,19 +23,19 @@ export function trackMeasurements(item: TrackPreviewItem, units: UnitFormatters)
 }
 
 interface Props extends ComponentPropsWithRef<'button'> {
-  item: TrackPreviewItem
+  item: PreviewData
+  measurements?: ReactNode
   color: string
   pinned: boolean
   hovered: boolean
   subtitle?: ReactNode
 }
 
-export function TrackPreviewRow({ item, color, pinned, hovered, subtitle, ...button }: Props) {
+export function TrackPreviewRow({ item, color, pinned, hovered, subtitle, measurements, ...button }: Props) {
   const { t } = useTranslation()
   const unitFormatters = useUnitFormatters()
   const title = displayActivityTitle(item, t('activities.row.noTitle'))
   const dateLabel = fmtDateCompact(item.started_at, item.timezone, unitFormatters.options.locale)
-  const sublineParts = trackMeasurements(item, unitFormatters)
   const cityLabel = item.start_city
     ? item.end_city && item.end_city !== item.start_city
       ? `${item.start_city} → ${item.end_city}`
@@ -70,10 +77,12 @@ export function TrackPreviewRow({ item, color, pinned, hovered, subtitle, ...but
             <span>{dateLabel}</span>
           </span>
         </span>
-        <span className="block text-[11px] text-neutral-500 dark:text-neutral-400 truncate tabular-nums">
-          {sublineParts.join(' · ')}
-          {cityLabel ? ` · ${cityLabel}` : ''}
-        </span>
+        {measurements ?? (
+          <span className="block text-[11px] text-neutral-500 dark:text-neutral-400 truncate tabular-nums">
+            {trackMeasurements(item, unitFormatters).join(' · ')}
+            {cityLabel ? ` · ${cityLabel}` : ''}
+          </span>
+        )}
         {subtitle}
       </span>
     </button>

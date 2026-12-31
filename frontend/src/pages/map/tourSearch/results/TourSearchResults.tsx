@@ -1,7 +1,7 @@
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronUp, ListFilter } from 'lucide-react'
-import type { MapSearch, MapSearchArea } from '@/api/mapSearch'
+import type { MapSearch, MapSearchTarget, PassageCounts } from '@/api/mapSearch'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useAuthSessionRevision } from '@/lib/authSession'
 import type { MapFilterState } from '@/lib/mapFilterState'
@@ -30,7 +30,7 @@ export interface TourSearchResultsProps {
   ref?: Ref<ResultsControls>
   map: MapLibreMap | null
   styleVersion: number
-  area: MapSearchArea | null
+  target: MapSearchTarget
   status: 'waiting' | 'ready' | 'invalid'
   userId: string
   filters: MapFilterState
@@ -40,7 +40,7 @@ export interface TourSearchResultsProps {
   headerActions?: ReactNode
   areaRevision?: number
   retryFilters?: () => void
-  toolbar: ReactNode
+  toolbar: (counts?: PassageCounts) => ReactNode
   restore?: ResultsReturn
   getSportColor?: (sport: SportRef) => string
   onOpenActivity: (id: string, position: ResultsReturn) => void
@@ -53,6 +53,7 @@ export interface ResultView extends Pick<TourSearchResultsProps, 'map' | 'styleV
   preview: RefObject<HTMLDivElement | null>
   dismiss: RefObject<(() => boolean) | null>
   padding: ResultsControls['padding']
+  setCounts: (counts?: PassageCounts) => void
   open: (id: string, position: ResultPosition) => void
 }
 
@@ -71,17 +72,40 @@ export function TourSearchResults(props: TourSearchResultsProps) {
   return <ResultsPanel {...props} sessionRevision={sessionRevision} />
 }
 
+function usePanelLayout({ target, drawing }: TourSearchResultsProps, folded: boolean) {
+  const narrow = useMediaQuery('(max-width: 899px)')
+  const landscape = useMediaQuery('(min-width: 640px) and (orientation: landscape)')
+  if (!narrow) return { narrow, bottom: false, placement: 'right-3 top-3 bottom-10 w-[22rem] rounded-xl' }
+  const sheet = 'inset-x-0 bottom-0 rounded-t-xl pb-[env(safe-area-inset-bottom)]'
+  if (folded) return { narrow, bottom: true, placement: sheet }
+  if (target.mode === 'area') return { narrow, bottom: true, placement: sheet + ' h-[48%]' }
+  if (landscape)
+    return {
+      narrow,
+      bottom: false,
+      placement: 'inset-y-0 right-0 w-[23rem] max-w-[48%] rounded-l-xl pb-[env(safe-area-inset-bottom)]',
+    }
+  // The keyboard places points at the canvas center.
+  const height = drawing || target.controls.length < 2 ? ' h-[48%]' : ' h-[max(54%,min(64%,21rem))]'
+  return { narrow, bottom: true, placement: sheet + height }
+}
+
 function ResultsPanel(props: TourSearchResultsProps & { sessionRevision: number }) {
   const { t } = useTranslation()
   const { ref, map, userId, toolbar } = props
   const { sessionRevision } = props
-  const narrow = useMediaQuery('(max-width: 899px)')
+  const title = t(props.target.mode === 'passages' ? 'map.tourSearch.passages.title' : 'map.tourSearch.results.title')
   const [folded, setFolded] = useState(false)
+  const [counts, setCounts] = useState<PassageCounts>()
+  const { narrow, bottom, placement } = usePanelLayout(props, folded)
   const collapsed = narrow && folded
   const panel = useRef<HTMLElement>(null)
   const preview = useRef<HTMLDivElement>(null)
   const dismiss = useRef<(() => boolean) | null>(null)
-  const padding = () => (map && panel.current ? panelPadding(map, panel.current, preview.current, narrow) : undefined)
+  const padding = () =>
+    map && panel.current
+      ? panelPadding(map, panel.current, preview.current, bottom, props.target.mode === 'passages')
+      : undefined
   useImperativeHandle(ref, () => ({
     dismissPreview: () => dismiss.current?.() ?? false,
     focus: () => {
@@ -100,6 +124,7 @@ function ResultsPanel(props: TourSearchResultsProps & { sessionRevision: number 
     preview,
     dismiss,
     padding,
+    setCounts,
     open: (id, position) =>
       props.onOpenActivity(id, { ...position, userId, sessionRevision, teleportThresholdM: props.teleportThresholdM }),
   }
@@ -108,9 +133,10 @@ function ResultsPanel(props: TourSearchResultsProps & { sessionRevision: number 
     <section
       ref={panel}
       data-search-sheet={narrow && !collapsed ? 'expanded' : undefined}
+      data-passage-sheet={narrow && props.target.mode === 'passages' && !props.drawing ? '' : undefined}
       tabIndex={-1}
-      aria-label={t('map.tourSearch.results.title')}
-      className={`absolute z-30 flex flex-col border border-neutral-200 bg-white text-neutral-900 shadow-xl dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 focus-visible:ring-2 focus-visible:ring-accent-DEFAULT ${narrow ? 'inset-x-0 bottom-0 rounded-t-xl pb-[env(safe-area-inset-bottom)]' : 'right-3 top-3 bottom-10 w-[22rem] rounded-xl'} ${narrow && !collapsed ? 'h-[48%]' : ''}`}
+      aria-label={title}
+      className={`absolute z-30 flex flex-col border border-neutral-200 bg-white text-neutral-900 shadow-xl dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 focus-visible:ring-2 focus-visible:ring-accent-DEFAULT ${placement}`}
     >
       <div className="shrink-0 flex items-center gap-1 px-2 pt-1 text-xs font-medium">
         {narrow ? (
@@ -121,7 +147,7 @@ function ResultsPanel(props: TourSearchResultsProps & { sessionRevision: number 
             onClick={() => setFolded(!folded)}
           >
             <ListFilter className="size-4 text-accent-DEFAULT" />
-            {t('map.tourSearch.results.title')}
+            {title}
             {collapsed ? <ChevronUp className="size-4 ml-auto" /> : <ChevronDown className="size-4 ml-auto" />}
           </button>
         ) : (
@@ -131,15 +157,19 @@ function ResultsPanel(props: TourSearchResultsProps & { sessionRevision: number 
       </div>
       <div
         hidden={collapsed}
-        className="max-h-[45%] shrink-0 overflow-y-auto overscroll-contain border-b border-neutral-200 dark:border-neutral-700"
+        className="search-toolbar max-h-[45%] shrink-0 overflow-y-auto overscroll-contain border-b border-neutral-200 dark:border-neutral-700"
       >
-        {toolbar}
+        {toolbar(counts)}
       </div>
       <div hidden={collapsed} className="relative min-h-0 flex-1 flex flex-col">
         <SearchBody props={props} view={view} />
       </div>
     </section>
   )
+}
+
+function locallyEmpty(search: MapSearch) {
+  return search.filters.sport_type === '' && (search.mode === 'area' || search.controls.length >= 2)
 }
 
 function SearchBody({
@@ -149,10 +179,17 @@ function SearchBody({
   props: TourSearchResultsProps & { sessionRevision: number }
   view: ResultView
 }) {
-  const { userId, filters, area, teleportThresholdM, restore, sessionRevision, status } = props
+  const { userId, filters, target, teleportThresholdM, restore, sessionRevision, status } = props
   function searchForLimit(limit: number) {
-    const search = area && { area, filters: Object.fromEntries(heatmapFilterParams(filters, limit)) }
-    return { search, key: JSON.stringify([userId, sessionRevision, search, props.areaRevision]) }
+    const predicates = Object.fromEntries(heatmapFilterParams(filters, limit))
+    // Both directions share counts. A pin belongs to only one direction.
+    const scope = target.mode === 'area' ? target : target.controls
+    const countKey = JSON.stringify([userId, sessionRevision, scope, predicates, props.areaRevision])
+    return {
+      search: { ...target, filters: predicates },
+      countKey,
+      key: target.mode === 'area' ? countKey : countKey + target.direction,
+    }
   }
 
   // The settings cache can expire during an activity visit. Keep the bookmark
@@ -162,18 +199,23 @@ function SearchBody({
       ? { position: restore, key: searchForLimit(restore.teleportThresholdM).key }
       : undefined,
   )
-  const { search, key } = searchForLimit(
+  const { search, key, countKey } = searchForLimit(
     bookmark && status !== 'ready' ? bookmark.position.teleportThresholdM : teleportThresholdM,
   )
   useLayoutEffect(() => {
     if (bookmark && (status === 'ready' || key !== bookmark.key)) setBookmark(undefined)
   }, [bookmark, key, status])
+  const { setCounts } = view
+  const zeroCounts = search.mode === 'passages' && status === 'ready' && locallyEmpty(search)
+  useLayoutEffect(() => {
+    setCounts(zeroCounts ? { forward: 0, reverse: 0 } : undefined)
+  }, [setCounts, countKey, props.revision, status, zeroCounts])
   const initial = bookmark?.key === key ? bookmark.position : undefined
   return <SearchSession key={key} search={search} props={props} initial={initial} view={view} />
 }
 
 interface SessionProps {
-  search: MapSearch | null
+  search: MapSearch
   props: TourSearchResultsProps
   initial?: ResultsReturn
   view: ResultView
@@ -184,36 +226,69 @@ function SearchSession({ search, props, initial, view }: SessionProps) {
   const { userId, status, revision, retryFilters } = props
   // Keep only the bookmark across validation. A changed predicate or area
   // replaces this session, while a revision only replaces its checked pages.
-  const position = useRef<ResultPosition>({ anchor: initial?.anchor ?? null, selectedId: initial?.selectedId ?? null })
+  const passages = search.mode === 'passages'
+  const ordering = passages ? search.sort + search.order : ''
+  const position = useRef({ anchor: initial?.anchor ?? null, selectedId: initial?.selectedId ?? null, ordering })
   const [generation, setGeneration] = useState(0)
-  const reload = () => setGeneration(n => n + 1)
-  if (search?.filters.sport_type === '') return <EmptyResults />
-  if (status === 'waiting') return <ResultProgress />
+  const reload = () => {
+    view.setCounts(undefined)
+    setGeneration(n => n + 1)
+  }
+  if (passages && search.controls.length < 2)
+    return <p className="p-3 text-xs">{t('map.tourSearch.passages.timing')}</p>
+  if (locallyEmpty(search)) return <EmptyResults passages={passages} />
+  if (status === 'waiting') return <ResultProgress passages={passages} />
   if (retryFilters) return <ResultProgress retry={retryFilters} />
-  if (!userId || status !== 'ready' || !search)
+  if (!userId || status !== 'ready')
     return (
       <p role="status" className="p-3 text-sm">
-        {t('map.tourSearch.results.invalid')}
+        {t(passages ? 'map.tourSearch.passages.invalid' : 'map.tourSearch.results.invalid')}
       </p>
     )
   return (
-    <CheckedResults key={`${revision}:${generation}`} search={search} position={position} reload={reload} view={view} />
+    <CheckedResults
+      key={`${revision}:${generation}:${ordering}`}
+      ordering={ordering}
+      search={search}
+      position={position}
+      reload={reload}
+      view={view}
+    />
   )
 }
 
 function CheckedResults(props: {
   search: MapSearch
-  position: RefObject<ResultPosition>
+  ordering: string
+  position: RefObject<ResultPosition & { ordering: string }>
   reload: () => void
   view: ResultView
 }) {
-  const { position, reload, view } = props
+  const { position, ordering, reload, view } = props
   const [search] = useState(props.search)
+  useLayoutEffect(() => {
+    // A new sort starts at the top. The pin is rechecked independently.
+    if (position.current.ordering !== ordering) {
+      position.current.ordering = ordering
+      position.current.anchor = null
+    }
+  }, [ordering, position])
   const pages = useSearchPages(search, position, reload)
+  const { setCounts } = view
+  useLayoutEffect(() => {
+    // A failed adjacent page leaves the confirmed window and its counts intact.
+    if (search.mode !== 'passages') return
+    if (pages.result) setCounts(pages.result.page.counts)
+    else if (pages.error) setCounts(undefined)
+  }, [setCounts, search.mode, pages.error, pages.result])
   if (!pages.result)
     return (
       <div hidden={view.collapsed}>
-        <ResultProgress retry={pages.error ? reload : undefined} />
+        <ResultProgress
+          passages={search.mode === 'passages'}
+          reason={pages.error?.reason}
+          retry={pages.error ? reload : undefined}
+        />
       </div>
     )
   return <ResultsList {...pages} {...pages.result} view={view} search={search} position={position} reload={reload} />

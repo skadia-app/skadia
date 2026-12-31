@@ -8,7 +8,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
+	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -26,6 +28,8 @@ type CheckpointPosition struct {
 	Lat, Lng float64
 }
 
+const checkpointMaxEdgeM = 2000.0
+
 type checkpointFix struct {
 	CheckpointPosition
 	altitude *float64
@@ -42,21 +46,11 @@ func LoadCheckpointRecordingTx(ctx context.Context, tx pgx.Tx, userID, activityI
 	if err != nil {
 		return CheckpointRecording{}, fmt.Errorf("checkpoint activity: %w", err)
 	}
-	src := model.EffectiveStreamSources{ActivityID: activityID, StartedAt: window.Start}
-	if known {
-		src.EndedAt = &window.End
-	}
 	w, _, err := ActivityEditWindow(ctx, tx, activityID, userID)
 	if err != nil {
 		return CheckpointRecording{}, err
 	}
-	if w.From != nil && w.From.After(src.StartedAt) {
-		// A sub-microsecond lower cut must never include the row just before it.
-		src.StartedAt = w.From.Add(time.Microsecond - time.Nanosecond).Truncate(time.Microsecond)
-	}
-	if w.To != nil && (src.EndedAt == nil || w.To.Before(*src.EndedAt)) {
-		src.EndedAt = new(w.To.Truncate(time.Microsecond))
-	}
+	src := checkpointStreamWindow(activityID, window, known, w)
 	if src.WindowDegenerate() {
 		return CheckpointRecording{}, nil
 	}
@@ -69,17 +63,31 @@ func LoadCheckpointRecordingTx(ctx context.Context, tx pgx.Tx, userID, activityI
 	var reader checkpointReader
 	reader.timer, reader.stopped = window.TimerHistory(events)
 	for rows.Next() {
-		var at time.Time
-		var lat, lng, altitude *float64
-		if err := rows.Scan(&at, &lat, &lng, &altitude); err != nil {
+		if err := reader.scan(rows); err != nil {
 			return CheckpointRecording{}, fmt.Errorf("checkpoint fix: %w", err)
 		}
-		reader.add(at.UTC(), lat, lng, altitude)
 	}
 	if err := rows.Err(); err != nil {
 		return CheckpointRecording{}, fmt.Errorf("checkpoint positions: %w", err)
 	}
 	return reader.finish(), nil
+}
+
+// Keep checkpoint row indices identical for single and batched reads, even
+// when a trim carries more precision than a stored timestamp.
+func checkpointStreamWindow(activityID string, window activitytime.Window, known bool, w editor.Window) model.EffectiveStreamSources {
+	src := model.EffectiveStreamSources{ActivityID: activityID, StartedAt: window.Start}
+	if known {
+		src.EndedAt = &window.End
+	}
+	if w.From != nil && w.From.After(src.StartedAt) {
+		// A sub-microsecond lower cut must never include the row just before it.
+		src.StartedAt = w.From.Add(time.Microsecond - time.Nanosecond).Truncate(time.Microsecond)
+	}
+	if w.To != nil && (src.EndedAt == nil || w.To.Before(*src.EndedAt)) {
+		src.EndedAt = new(w.To.Truncate(time.Microsecond))
+	}
+	return src
 }
 
 // checkpointReader consumes rows in stored time order. Delay accepting a
@@ -92,6 +100,18 @@ type checkpointReader struct {
 	gap       bool
 	timer     []model.EventRecord
 	stopped   bool
+}
+
+// A map read also returns visibility of the incoming edge. Always consume
+// the original position, including hidden rows, to preserve indices and gaps.
+func (r *checkpointReader) scan(row pgx.Row, extra ...any) error {
+	var at time.Time
+	var lat, lng, altitude *float64
+	if err := row.Scan(append([]any{&at, &lat, &lng, &altitude}, extra...)...); err != nil {
+		return err
+	}
+	r.add(at.UTC(), lat, lng, altitude)
+	return nil
 }
 
 func (r *checkpointReader) add(at time.Time, lat, lng, altitude *float64) {
@@ -138,7 +158,7 @@ func (r *checkpointReader) flush() {
 		prev := r.recording.points[len(r.recording.points)-1]
 		p.meters = checkpointDistanceM(prev.Lat, prev.Lng, p.Lat, p.Lng)
 		p.gap = p.Time.Sub(prev.Time) > 300*time.Second || math.Abs(prev.Lng-p.Lng) > 180 ||
-			!checkpointFinite(p.meters) || p.meters > 2000+checkpointMeterEpsilon
+			!checkpointFinite(p.meters) || p.meters > checkpointMaxEdgeM+checkpointMeterEpsilon
 	}
 	r.recording.points = append(r.recording.points, p)
 }

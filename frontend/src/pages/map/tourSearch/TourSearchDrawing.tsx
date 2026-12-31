@@ -48,7 +48,16 @@ function path(view: View, shape: Selection) {
   return d
 }
 
-function Contour({ view, shape, preview = false }: { view: View; shape: Selection; preview?: boolean }) {
+export function Crosshair({ view }: { view: View }) {
+  return (
+    <g transform={`translate(${view.width / 2} ${view.height / 2})`} strokeLinecap="round">
+      <path d="M-14 0h9M5 0h9M0 -14v9M0 5v9M0 0h0" stroke="white" strokeWidth={5} />
+      <path d="M-14 0h9M5 0h9M0 -14v9M0 5v9M0 0h0" stroke="#18181B" strokeWidth={2} />
+    </g>
+  )
+}
+
+export function Contour({ view, shape, preview = false }: { view: View; shape: Selection; preview?: boolean }) {
   const d = useMemo(() => path(view, shape), [view, shape])
   return (
     <g fill="none" strokeLinecap="round" strokeLinejoin="round" strokeDasharray={preview ? '6 6' : undefined}>
@@ -115,12 +124,7 @@ export function TourSearchDrawing({ ref, map, initialSelection, labels, onCommit
           <circle key={offset} cx={pixel.x} cy={pixel.y} r={6} fill="currentColor" stroke="white" strokeWidth={2} />
         ))}
         {anchor && <circle cx={anchor.x} cy={anchor.y} r={5} fill="currentColor" stroke="white" strokeWidth={2} />}
-        {crosshair && (
-          <g transform={`translate(${view.width / 2} ${view.height / 2})`} strokeLinecap="round">
-            <path d="M-14 0h9M5 0h9M0 -14v9M0 5v9M0 0h0" stroke="white" strokeWidth={5} />
-            <path d="M-14 0h9M5 0h9M0 -14v9M0 5v9M0 0h0" stroke="#18181B" strokeWidth={2} />
-          </g>
-        )}
+        {crosshair && <Crosshair view={view} />}
       </svg>
       {grips.map(({ id, pixel, offset }) => (
         <button

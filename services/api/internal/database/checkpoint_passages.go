@@ -101,6 +101,14 @@ func (v *checkpointVisit) observe(events []checkpointEvent, control int, edge ch
 // same recording. An optional filter can only remove complete edges, e.g.
 // for a stricter jump limit or a masked section of a map.
 func MeasureCheckpointPassages(ctx context.Context, recording CheckpointRecording, controls []model.CheckpointControl, allowEdge func(from, to CheckpointPosition) bool) ([]CheckpointPassage, error) {
+	return measureCheckpointPassages(ctx, recording, controls, allowEdge, nil)
+}
+
+// Optional for callers with a working memory limit. The sweep can emit
+// multiple events per edge, while only complete attempts retain their hits.
+type checkpointPassageLimit func(events, passages int) error
+
+func measureCheckpointPassages(ctx context.Context, recording CheckpointRecording, controls []model.CheckpointControl, allowEdge func(from, to CheckpointPosition) bool, limit checkpointPassageLimit) ([]CheckpointPassage, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -113,11 +121,11 @@ func MeasureCheckpointPassages(ctx context.Context, recording CheckpointRecordin
 			return nil, fmt.Errorf("%w: non-finite checkpoint radius", ErrSegmentValidation)
 		}
 	}
-	events, err := recording.events(ctx, geometries, allowEdge)
+	events, err := recording.events(ctx, geometries, allowEdge, limit)
 	if err != nil {
 		return nil, err
 	}
-	return recording.passages(ctx, controls, events)
+	return recording.passages(ctx, controls, events, limit)
 }
 
 type checkpointSweep struct {
@@ -162,7 +170,13 @@ func (s *checkpointSweep) observe(ctx context.Context, events []checkpointEvent,
 	return events, nil
 }
 
-func (r CheckpointRecording) events(ctx context.Context, geometries []checkpointEffectiveGeometry, allowEdge func(CheckpointPosition, CheckpointPosition) bool) ([]checkpointEvent, error) {
+// A restart splits the path but still allows the outgoing edge.
+func checkpointEdgeBreak(a, b checkpointFix, allowEdge func(CheckpointPosition, CheckpointPosition) bool) (gap, split bool) {
+	gap = b.gap || allowEdge != nil && !allowEdge(a.CheckpointPosition, b.CheckpointPosition)
+	return gap, gap || a.restart
+}
+
+func (r CheckpointRecording) events(ctx context.Context, geometries []checkpointEffectiveGeometry, allowEdge func(CheckpointPosition, CheckpointPosition) bool, limit checkpointPassageLimit) ([]checkpointEvent, error) {
 	sweep := checkpointSweep{geometries: geometries, areas: make([]checkpointArea, len(geometries)), visits: make([]checkpointVisit, len(geometries))}
 	for j, g := range geometries {
 		area, err := prepareCheckpointArea(ctx, g)
@@ -178,8 +192,8 @@ func (r CheckpointRecording) events(ctx context.Context, geometries []checkpoint
 			return nil, err
 		}
 		a, b := r.points[i-1], r.points[i]
-		gap := b.gap || allowEdge != nil && !allowEdge(a.CheckpointPosition, b.CheckpointPosition)
-		if gap || a.restart {
+		gap, split := checkpointEdgeBreak(a, b, allowEdge)
+		if split {
 			clear(sweep.visits)
 			piece++
 			if gap {
@@ -192,6 +206,11 @@ func (r CheckpointRecording) events(ctx context.Context, geometries []checkpoint
 		if err != nil {
 			return nil, err
 		}
+		if limit != nil {
+			if err := limit(len(events), 0); err != nil {
+				return nil, err
+			}
+		}
 	}
 	// Entries can be confirmed after a stretch on the boundary. Replay at
 	// the original crossing, in path order even within a single edge.
@@ -201,7 +220,7 @@ func (r CheckpointRecording) events(ctx context.Context, geometries []checkpoint
 	return events, nil
 }
 
-func (r CheckpointRecording) passages(ctx context.Context, controls []model.CheckpointControl, events []checkpointEvent) ([]CheckpointPassage, error) {
+func (r CheckpointRecording) passages(ctx context.Context, controls []model.CheckpointControl, events []checkpointEvent, limit checkpointPassageLimit) ([]CheckpointPassage, error) {
 	var out []CheckpointPassage
 	var start checkpointMark
 	var last time.Time
@@ -220,6 +239,11 @@ func (r CheckpointRecording) passages(ctx context.Context, controls []model.Chec
 		hits = append(hits, e.hit(controls[e.control], boundary, r.points))
 		last = boundary.At
 		if len(hits) == len(controls) {
+			if limit != nil {
+				if err := limit(len(events), len(out)+1); err != nil {
+					return nil, err
+				}
+			}
 			out = append(out, r.passage(start, e.mark, hits))
 			hits = nil
 		}
@@ -275,19 +299,24 @@ func (r CheckpointRecording) passage(start, end checkpointMark, hits []Checkpoin
 	return result
 }
 
+func checkpointEdgeFractions(i int, start, end checkpointMark) (from, to float64) {
+	from, to = 0, 1
+	if i == start.right {
+		from = start.fraction
+	}
+	if i == end.right {
+		to = end.fraction
+	}
+	return from, to
+}
+
 // Completed attempts in one direction do not overlap. Sum each measured
 // portion directly to avoid subtracting large cumulative totals.
 func (r CheckpointRecording) metrics(start, end checkpointMark) (*float64, *float64) {
 	var distance, gain float64
 	known := true
 	for i := start.right; i <= end.right; i++ {
-		from, to := 0.0, 1.0
-		if i == start.right {
-			from = start.fraction
-		}
-		if i == end.right {
-			to = end.fraction
-		}
+		from, to := checkpointEdgeFractions(i, start, end)
 		a, b := r.points[i-1], r.points[i]
 		distance += b.meters * (to - from)
 		if a.altitude == nil || b.altitude == nil {

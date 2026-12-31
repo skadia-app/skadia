@@ -1,10 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createRef } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { page, detail } from '@/test/mapSearch'
+import { page, detail, passage, passagePage } from '@/test/mapSearch'
 import { authSession } from '@/lib/authSession'
 import { defaultMapFilters } from '@/lib/mapFilterState'
 import type { Map as MapLibreMap } from '@/lib/maplibre'
+import { PassageOrdering } from '../passages/PassageSearch'
 import {
   TourSearchResults,
   type ResultsControls,
@@ -16,6 +17,7 @@ vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'de', uni
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -56,7 +58,14 @@ function mount(overrides: Partial<TourSearchResultsProps> = {}) {
           body: JSON.parse(String(init.body)),
           signal: init.signal!,
           respond: async (data, status = 200) => {
-            await act(async () => resolve(Response.json(data, { status })))
+            await act(async () =>
+              resolve(
+                Response.json(data, {
+                  status,
+                  headers: { 'Content-Type': status >= 400 ? 'application/problem+json' : 'application/json' },
+                }),
+              ),
+            )
           },
         })
       }),
@@ -67,13 +76,13 @@ function mount(overrides: Partial<TourSearchResultsProps> = {}) {
   const props: TourSearchResultsProps = {
     map: map as unknown as MapLibreMap,
     styleVersion: 1,
-    area: { center: [12, 42], radius_m: 30 },
+    target: { mode: 'area', area: { center: [12, 42], radius_m: 30 } },
     userId: 'one',
     status: 'ready',
     revision: 1,
     teleportThresholdM: 300,
     filters: defaultMapFilters,
-    toolbar: <button type="button">Werkzeuge</button>,
+    toolbar: () => <button type="button">Werkzeuge</button>,
     onOpenActivity: vi.fn(),
     ...overrides,
   }
@@ -102,7 +111,7 @@ it('waits for filters, sends the area and data predicates only, and drops late r
     '/api/v1/activities/map-search',
     expect.objectContaining({ method: 'POST', cache: 'no-store' }),
   )
-  expect(calls[0].body).toEqual({ mode: 'area', area: props.area, filters: { teleport_threshold_m: '300' } })
+  expect(calls[0].body).toEqual({ ...props.target, filters: { teleport_threshold_m: '300' } })
   update({ styleVersion: 2, filters: { ...defaultMapFilters, opacity: 1, heatmapColor: '#000000' } })
   expect(calls).toHaveLength(1)
   update({ filters: { ...defaultMapFilters, dateTo: '2025-12-01' } })
@@ -334,7 +343,7 @@ it('uses the committed polygon, previews keyboard focus and clears selection whe
     [1, 2],
     [2, 2],
   ]
-  const { calls, update, map } = mount({ area: { polygon } })
+  const { calls, update, map } = mount({ target: { mode: 'area', area: { polygon } } })
   expect(calls[0].body.area).toEqual({ polygon })
   await calls[0].respond(page(['Main', 'Second']))
   fireEvent.focus(row('Main'))
@@ -345,7 +354,7 @@ it('uses the committed polygon, previews keyboard focus and clears selection whe
   fireEvent.click(row('Second'), { detail: 0 })
   expect(row('Second')).toHaveAttribute('aria-pressed', 'true')
   await calls[2].respond(detail('Second'))
-  update({ area: { center: [10, 20], radius_m: 55 } })
+  update({ target: { mode: 'area', area: { center: [10, 20], radius_m: 55 } } })
   expect(map.removeSource).toHaveBeenCalledTimes(1)
   expect(calls[3].body.area).toEqual({ center: [10, 20], radius_m: 55 })
   await calls[3].respond(page([]))
@@ -396,4 +405,309 @@ it.each(['hover', 'focus'])('dismisses the %s preview before the pin and only bo
   expect(row('Main')).toHaveFocus()
   expect(row('Main')).toHaveAttribute('aria-pressed', 'false')
   expect(ref.current?.dismissPreview()).toBe(false)
+})
+
+const connection = {
+  mode: 'passages' as const,
+  controls: [12, 13].map(lng => ({ center: [lng, 42] as [number, number], radius_m: 30 })),
+  direction: 'forward' as const,
+  sort: 'date' as const,
+  order: 'desc' as const,
+}
+
+const ordering: TourSearchResultsProps['toolbar'] = counts => (
+  <PassageOrdering state={{ ...connection, active: true, controls: [] }} update={vi.fn()} counts={counts} />
+)
+
+it('keeps both counts through paging, sorting and direction changes, including an empty list', async () => {
+  const { calls, update } = mount({ target: connection, toolbar: ordering })
+  const counts = { forward: 2, reverse: 0 }
+  const check = () => {
+    expect(row('A → B 2')).toBeVisible()
+    expect(row('B → A 0')).toBeVisible()
+  }
+  await calls[0].respond(passagePage([passage(1)], { total: 2, limit: 1, next_offset: 1, counts }))
+  check()
+  fireEvent.click(row('Weitere Durchfahrten'))
+  await calls[1].respond(passagePage([passage(2)], { total: 2, limit: 1, offset: 1, counts }))
+  check()
+  update({ target: { ...connection, sort: 'duration' } })
+  check()
+  await calls[2].respond(passagePage([passage(2), passage(1)], { counts }))
+  update({ target: { ...connection, direction: 'reverse' } })
+  check()
+  await calls[3].respond(passagePage([], { counts }))
+  expect(screen.getByText(/Keine Durchfahrten/)).toBeVisible()
+  check()
+})
+
+it('reports zero in both directions locally only for a complete search without sports', async () => {
+  const { calls, update } = mount({ target: connection, toolbar: ordering })
+  await calls[0].respond(passagePage([passage(1)]))
+  update({ filters: { ...defaultMapFilters, sportTypes: new Set() } })
+  expect(screen.getByText(/Keine Durchfahrten/)).toBeVisible()
+  expect(row('A → B 0')).toBeVisible()
+  expect(row('B → A 0')).toBeVisible()
+  update({ target: { ...connection, controls: connection.controls.slice(0, 1) } })
+  expect(row('^A → B$')).toBeVisible()
+  expect(row('^B → A$')).toBeVisible()
+  expect(calls).toHaveLength(1)
+})
+
+it.each([
+  [422, 'map_passages_limit', 'Eine einzelne sehr lange Aufzeichnung'],
+  [504, 'map_passages_timeout', 'Zeitlimit'],
+  [500, 'server_error', 'Durchfahrten konnten nicht geladen werden.'],
+  [504, 'gateway_error', 'Durchfahrten konnten nicht geladen werden.'],
+] as const)('explains passage failure %s (%s) and offers retry', async (status, code, message) => {
+  const { calls } = mount({ target: connection })
+  await calls[0].respond({ code }, status)
+  const alert = screen.getByRole('alert')
+  expect(alert).toHaveTextContent(message)
+  if (code.startsWith('map_passages_')) expect(alert).toHaveTextContent('Filter')
+  else expect(alert).not.toHaveTextContent('Filter')
+  fireEvent.click(row('Erneut versuchen'))
+  await calls[1].respond(passagePage([passage(1)]))
+  fireEvent.click(row('Durchfahrt 1'))
+  await calls[2].respond({ code }, status)
+  expect(screen.getByRole('alert')).toHaveTextContent(message)
+})
+
+it('clears filter advice after a network failure on retry', async () => {
+  const { calls, fetch } = mount({ target: connection })
+  await calls[0].respond({ code: 'map_passages_limit' }, 422)
+  expect(screen.getByRole('alert')).toHaveTextContent('Filter')
+  fetch.mockRejectedValueOnce(new TypeError('Network failure'))
+  fireEvent.click(row('Erneut versuchen'))
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('Durchfahrten konnten nicht geladen werden.')
+  expect(alert).not.toHaveTextContent('Filter')
+})
+
+it('keeps confirmed counts during a page retry until a conflict invalidates the list', async () => {
+  const { calls } = mount({ target: connection, toolbar: ordering })
+  await calls[0].respond(passagePage([passage(1)], { total: 2, limit: 1, next_offset: 1 }))
+  fireEvent.click(row('Weitere Durchfahrten'))
+  expect(row('A → B 2')).toBeVisible()
+  await calls[1].respond({ code: 'map_passages_timeout' }, 504)
+  expect(screen.getByRole('alert')).toHaveTextContent('Zeitlimit')
+  expect(row('Durchfahrt 1')).toBeVisible()
+  expect(row('A → B 2')).toBeVisible()
+  expect(row('B → A 0')).toBeVisible()
+  fireEvent.click(row('Erneut versuchen'))
+  expect(row('A → B 2')).toBeVisible()
+  expect(row('B → A 0')).toBeVisible()
+  await calls[2].respond({}, 409)
+  expect(row('^A → B$')).toBeVisible()
+  expect(row('^B → A$')).toBeVisible()
+  await calls[3].respond(passagePage([passage(1)]))
+  expect(row('A → B 1')).toBeVisible()
+})
+
+it('discards counts on filter, control, revision and account changes and ignores superseded replies', async () => {
+  const { calls, update } = mount({ target: connection, toolbar: ordering })
+  const empty = () => {
+    expect(row('^A → B$')).toBeVisible()
+    expect(row('^B → A$')).toBeVisible()
+  }
+  const original = passagePage([passage(1)], { counts: { forward: 1, reverse: 3 } })
+  await calls[0].respond(original)
+  expect(row('B → A 3')).toBeVisible()
+  update({ filters: { ...defaultMapFilters, dateTo: '2025-12-01' } })
+  empty()
+  await calls[1].respond(passagePage([]))
+  expect(row('A → B 0')).toBeVisible()
+  const adjusted = { ...connection, controls: connection.controls.map(c => ({ ...c, radius_m: 45 })) }
+  update({ target: adjusted })
+  empty()
+  update({ revision: 2 })
+  await calls[3].respond(original)
+  await calls[2].respond(passagePage([]))
+  expect(row('B → A 3')).toBeVisible()
+  update({ revision: 3 })
+  empty()
+  await calls[4].respond(original)
+  update({ target: { ...adjusted, sort: 'distance' } })
+  await calls[5].respond({}, 500)
+  empty()
+  fireEvent.click(row('Erneut versuchen'))
+  update({ userId: 'two' })
+  await calls[6].respond(original)
+  expect(screen.queryByRole('button', { name: /B → A/ })).toBeNull()
+})
+
+it('uses passage identity for paging and preview but opens the full trip', async () => {
+  const { calls, map, props, update } = mount({ target: connection })
+  const a = passage(1),
+    b = passage(2)
+  expect(calls[0].body).toEqual({ ...connection, filters: { teleport_threshold_m: '300' } })
+  await calls[0].respond(passagePage([b], { total: 2, limit: 1, next_offset: 1 }))
+  expect(row('Durchfahrt 2')).toHaveTextContent('21.03.2026')
+  expect(row('Durchfahrt 2')).toHaveTextContent('00:02:30')
+  expect(row('Durchfahrt 2')).toHaveTextContent('1:15')
+  expect(row('Durchfahrt 2')).toHaveTextContent('456 m')
+  expect(row('Durchfahrt 2')).toHaveTextContent('0 m')
+  fireEvent.click(row('Weitere Durchfahrten'))
+  expect(calls[1].body).toEqual({ ...calls[0].body, offset: 1, revision: 'checked' })
+  await calls[1].respond(passagePage([a], { total: 2, limit: 1, offset: 1 }))
+  expect(row('Durchfahrt 1')).toHaveTextContent(/Distanz—.*Aufstieg—/)
+  fireEvent.click(row('Durchfahrt 2'))
+  expect(calls[2].body).toEqual({
+    ...calls[0].body,
+    passage_id: b.id,
+    outing_id: b.outing_id,
+    passage_revision: b.passage_revision,
+  })
+  await calls[2].respond(detail(b.id))
+  expect(map.fitBounds).not.toHaveBeenCalled()
+  fireEvent.click(row('Abschnitt zeigen'))
+  expect(map.fitBounds).toHaveBeenCalledOnce()
+  fireEvent.click(row('Aktivität öffnen'))
+  expect(props.onOpenActivity).toHaveBeenCalledWith(b.outing_id, expect.objectContaining({ selectedId: b.id }))
+  update({ target: { ...connection, direction: 'reverse' } })
+  expect(map.removeSource).toHaveBeenCalledOnce()
+  expect(screen.queryByTestId('track-preview-card')).toBeNull()
+  expect(calls[3].body).toEqual({ ...calls[0].body, direction: 'reverse' })
+  await calls[3].respond(passagePage([]))
+  expect(screen.getByText(/Keine Durchfahrten/)).toBeVisible()
+})
+
+it('never substitutes the first passage of the same trip for a missing second passage', async () => {
+  const { calls, map } = mount({
+    target: connection,
+    restore: { ...restore, anchor: { id: passage(2).id, offset: -7 }, selectedId: passage(2).id },
+  })
+  expect(calls[0].body.anchor_id).toBe(passage(2).id)
+  await calls[0].respond(passagePage([passage(1)]))
+  expect(row('Durchfahrt 1')).toHaveAttribute('aria-pressed', 'false')
+  expect(calls).toHaveLength(1)
+  expect(map.addSource).not.toHaveBeenCalled()
+})
+
+it('starts a new sort at the top and rechecks the pin without letting stale details through', async () => {
+  const a = passage(1),
+    b = passage(2)
+  const { calls, map, update } = mount({
+    target: connection,
+    restore: { ...restore, anchor: { id: a.id, offset: -9 }, selectedId: b.id },
+  })
+  await calls[0].respond(passagePage([a, b]))
+  expect(calls[1].body.passage_id).toBe(b.id)
+  update({ target: { ...connection, sort: 'duration', order: 'asc' } })
+  expect(calls[1].signal.aborted).toBe(true)
+  expect(calls[2].body.anchor_id).toBeUndefined()
+  await calls[1].respond(detail(b.id))
+  expect(map.addSource).not.toHaveBeenCalled()
+  await calls[2].respond(passagePage([b, a]))
+  expect(calls[3].body).toEqual({
+    ...calls[2].body,
+    passage_id: b.id,
+    outing_id: b.outing_id,
+    passage_revision: b.passage_revision,
+  })
+  await calls[3].respond(detail(b.id))
+  expect(map.addSource).toHaveBeenCalledOnce()
+})
+
+it.each(['hover', 'focus'])('delays temporary passage %s, cancels it and pins immediately', async mode => {
+  const { calls, map } = mount({ target: connection })
+  const a = passage(1)
+  await calls[0].respond(passagePage([a, passage(2)]))
+  vi.useFakeTimers()
+  const first = row('Durchfahrt 1')
+  const second = row('Durchfahrt 2')
+  const enter = (item: HTMLElement) =>
+    mode === 'hover' ? fireEvent.pointerEnter(item, { pointerType: 'mouse' }) : fireEvent.focus(item)
+  enter(first)
+  act(() => vi.advanceTimersByTime(80))
+  if (mode === 'hover') fireEvent.pointerLeave(first)
+  else fireEvent.blur(first)
+  act(() => vi.advanceTimersByTime(300))
+  expect(calls).toHaveLength(1)
+  enter(first)
+  act(() => vi.advanceTimersByTime(300))
+  expect(calls[1].body.passage_id).toBe(a.id)
+  if (mode === 'hover') fireEvent.pointerLeave(first)
+  else fireEvent.blur(first)
+  enter(second)
+  expect(calls[1].signal.aborted).toBe(true)
+  fireEvent.click(second)
+  expect(calls[2].body.passage_id).toBe(passage(2).id)
+  act(() => vi.advanceTimersByTime(300))
+  vi.useRealTimers()
+  await calls[1].respond(detail(a.id))
+  expect(map.addSource).not.toHaveBeenCalled()
+  expect(calls).toHaveLength(3)
+})
+
+it.each([404, 409])('rechecks the anchored passage and its zoom against a changed row after %i', async status => {
+  const a = passage(1)
+  const b = passage(2)
+  const { calls, map, props } = mount({
+    target: connection,
+    toolbar: ordering,
+    restore: { ...restore, anchor: { id: a.id, offset: -9 }, selectedId: b.id },
+  })
+  await calls[0].respond(passagePage([a, b]))
+  await calls[1].respond(status === 409 ? { code: 'map_search_changed' } : {}, status)
+  expect(calls[2].body.anchor_id).toBe(a.id)
+  expect(row('^A → B$')).toBeVisible()
+  expect(screen.queryByText('456 m')).toBeNull()
+  const updated = {
+    ...b,
+    distance_m: 890,
+    outing_id: '00000000-0000-4000-8000-000000000002',
+    passage_revision: 'f'.repeat(64),
+  }
+  await calls[2].respond(passagePage([a, updated], { revision: 'new' }))
+  expect(calls[3].body).toMatchObject({
+    passage_id: b.id,
+    outing_id: updated.outing_id,
+    passage_revision: updated.passage_revision,
+  })
+  expect(screen.queryByText('Abschnitt zeigen')).toBeNull()
+  expect(map.addSource).not.toHaveBeenCalled()
+  await calls[3].respond({
+    ...detail(b.id),
+    lines: [
+      {
+        track_id: 'new',
+        geometry: {
+          type: 'LineString',
+          coordinates: [
+            [11, 42],
+            [12, 43],
+          ],
+        },
+      },
+    ],
+  })
+  const card = within(screen.getByTestId('track-preview-card'))
+  expect(card.getByText('890 m')).toBeVisible()
+  fireEvent.click(card.getByText('Abschnitt zeigen'))
+  expect(map.fitBounds).toHaveBeenCalledWith([11, 42, 12, 43], expect.anything())
+  fireEvent.click(card.getByText('Aktivität öffnen'))
+  expect(props.onOpenActivity).toHaveBeenCalledWith(updated.outing_id, expect.objectContaining({ selectedId: b.id }))
+})
+
+it('stops automatic retries if the same pin keeps changing', async () => {
+  const { calls, map } = mount({ target: connection })
+  const data = passagePage([passage(1)])
+  await calls[0].respond(data)
+  fireEvent.click(row('Durchfahrt 1'))
+  await calls[1].respond({ code: 'map_search_changed' }, 409)
+  await calls[2].respond(data)
+  await calls[3].respond({}, 404)
+  await calls[4].respond(data)
+  expect(calls).toHaveLength(5)
+  expect(row('Durchfahrt 1')).toHaveAttribute('aria-pressed', 'false')
+  expect(map.addSource).not.toHaveBeenCalled()
+})
+
+it('never sends a passage detail without a valid row revision', async () => {
+  const { calls } = mount({ target: connection })
+  await calls[0].respond(passagePage([{ ...passage(1), passage_revision: 'A'.repeat(64) }]))
+  fireEvent.click(row('Durchfahrt 1'))
+  await screen.findByText('Erneut versuchen')
+  expect(calls).toHaveLength(1)
 })

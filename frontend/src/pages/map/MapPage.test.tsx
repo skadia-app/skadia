@@ -31,7 +31,7 @@ import { UserProvider } from '@/providers/UserProvider'
 import { refreshHeatmapTiles } from '@/lib/heatmapRevision'
 import ActivityDetailPage from '../ActivityDetailPage'
 import { MapActivityRoutes } from './tourSearch/MapActivityRoutes'
-import { page, detail } from '@/test/mapSearch'
+import { page, detail, passage, passagePage } from '@/test/mapSearch'
 import type { MapSearch } from '@/api/mapSearch'
 import MapPage from '../MapPage'
 
@@ -87,7 +87,7 @@ function makeMap() {
     emit(event: string, data = {}) {
       act(() => handlers.get(event)?.forEach(handler => handler(data)))
     },
-    doubleClickZoom: { enable: vi.fn(), disable: vi.fn() },
+    doubleClickZoom: { isEnabled: () => true, enable: vi.fn(), disable: vi.fn() },
     addControl: vi.fn(),
     setMissingStyleImageResolver: vi.fn(),
     isStyleLoaded: () => true,
@@ -186,12 +186,21 @@ const profile = { user_id: 'example', locale: 'de', units: 'metric' }
 const pin = { id: 'place', name: 'Place', lat: 2, lng: 1, color: '#ff0000', activity_count: 0 }
 const searchButton = () => screen.getByText(i18n.t('map.tourSearch.title'), { selector: 'button' })
 const exitSearch = () => screen.getByRole('button', { name: i18n.t('map.tourSearch.close') })
+type SearchBody = MapSearch & {
+  outing_id?: string
+  passage_id?: string
+  anchor_id?: string
+}
+const searchCalls = () =>
+  vi
+    .mocked(apiClient)
+    .mock.calls.flatMap(([path, options]) =>
+      path === '/activities/map-search' ? [{ body: options!.body as SearchBody, signal: options!.signal! }] : [],
+    )
 const listings = () =>
-  vi.mocked(apiClient).mock.calls.flatMap(([path, options]) => {
-    if (path !== '/activities/map-search') return []
-    const body = options!.body as MapSearch & { anchor_id?: string; outing_id?: string }
-    return body.outing_id ? [] : [{ body, signal: options!.signal! }]
-  })
+  searchCalls().flatMap(({ body, signal }) => (body.mode === 'area' && !body.outing_id ? [{ body, signal }] : []))
+const searchBodies = () => searchCalls().map(({ body }) => body)
+const passageRequests = () => searchBodies().filter(body => body.mode === 'passages' && !body.passage_id)
 
 async function renderPage({
   withSearch = false,
@@ -240,7 +249,18 @@ async function renderPage({
   vi.mocked(apiClient).mockImplementation(async <T,>(path: string, options?: { method?: string; body?: unknown }) => {
     if (path === '/settings/heatmap') return { teleport_filter_map: true, teleport_threshold_m: 350 } as T
     if (path === '/activities/map-search') {
-      const { outing_id } = options!.body as { outing_id?: string }
+      const { mode, outing_id, passage_id, direction } = options!.body as {
+        mode: string
+        outing_id?: string
+        passage_id?: string
+        direction?: 'forward' | 'reverse'
+      }
+      if (mode === 'passages')
+        return (
+          passage_id
+            ? detail(passage_id)
+            : passagePage([passage(1, direction), passage(2, direction)], { counts: { forward: 2, reverse: 2 } })
+        ) as T
       return (outing_id ? detail(outing_id) : page(['first trip', 'missing'])) as T
     }
     if (path === '/settings/map-viewport') {
@@ -262,7 +282,7 @@ async function renderPage({
     if (path === '/me') return profile as T
     if (path === '/tags' && options?.method === 'POST') return { id: 'new', name: 'New place' } as T
     if (path === '/tags' && withPin) return [pin] as T
-    if (path === '/activities/missing/value-check') return { value_check: null } as T
+    if (/^\/activities\/[^/]+\/value-check$/.test(path)) return { value_check: null } as T
     if (path === '/activities/four') return { tags: ['existing'] } as T
     return [] as T
   })
@@ -1243,8 +1263,8 @@ it('keeps an unsaved custom map name through comparison', async () => {
   expect(name().value).toBe('Draft')
 })
 
-async function pinTripInScrolledList() {
-  const row = (await screen.findByText('missing')).closest('button')!
+async function pinTripInScrolledList(label: string | RegExp = 'missing') {
+  const row = (await screen.findByText(label)).closest('button')!
   const list = row.parentElement!.parentElement!
   list.getBoundingClientRect = () => new DOMRect(0, 100, 300, 120)
   row.previousElementSibling!.getBoundingClientRect = () => new DOMRect(0, 88, 300, 60)
@@ -1253,14 +1273,14 @@ async function pinTripInScrolledList() {
   await screen.findByTestId('track-preview-card')
 }
 
-async function visitActivity() {
+async function visitActivity(label: string | RegExp = 'missing', id = 'missing') {
   const before = map
-  await pinTripInScrolledList()
+  await pinTripInScrolledList(label)
   const open = screen.getByText(i18n.t('map.trackInspector.openActivity'))
   expect(before.getLayer('tour-search-track')).toBe(true)
   fireEvent.click(open)
   await screen.findByText(i18n.t('activityDetail.notFound'))
-  expect(location.pathname + location.search + location.hash).toBe('/activities/missing')
+  expect(location.pathname + location.search + location.hash).toBe('/activities/' + id)
   expect(history.state.usr).toBeNull()
   expect(before.remove).toHaveBeenCalledOnce()
   expect(screen.queryByText('first trip')).toBeNull()
@@ -1911,3 +1931,117 @@ it('rechecks the map projection when opening area search before a style event ar
   expect(listings()).toHaveLength(0)
   expect(screen.queryByRole('button', { name: i18n.t('map.tourSearch.close') })).toBeNull()
 })
+
+function placePoint(x: number) {
+  map.emit('mousedown', {
+    point: { x, y: 150 },
+    preventDefault: vi.fn(),
+    originalEvent: { button: 0, target: map.getCanvas() },
+  })
+  fireEvent.mouseUp(window, { clientX: x + 10, clientY: 170 })
+}
+
+it('keeps only confirmed controls across modes and restores the exact sorted passage on Back', async () => {
+  await renderPage({ withSearch: true })
+  map.emit('style.load')
+  fireEvent.click(searchButton())
+  await screen.findByText('first trip')
+  const original = listings().at(-1)!
+  fireEvent.click(await screen.findByText('Zwischen A und B'))
+  expect(original.signal.aborted).toBe(true)
+  expect(screen.queryByText('first trip')).toBeNull()
+  placePoint(140)
+  expect(passageRequests()).toHaveLength(0)
+  placePoint(340)
+  await screen.findByText('2 Durchfahrten')
+  const initial = passageRequests().at(-1)!
+  expect(screen.getByRole('button', { name: 'A → B 2' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('button', { name: 'B → A 2' })).toHaveAttribute('aria-pressed', 'false')
+  expect(initial).toEqual({
+    mode: 'passages',
+    controls: [140, 340].map(() => ({ center: expect.any(Array), radius_m: 30 })),
+    direction: 'forward',
+    sort: 'date',
+    order: 'desc',
+    filters: original.body.filters,
+  })
+  const count = passageRequests().length
+  map.emit('move')
+  expect(passageRequests()).toHaveLength(count)
+  fireEvent.click(screen.getByText('Punkte 2/20'))
+  const radius = screen.getByLabelText('Radius von A in Metern')
+  fireEvent.change(radius, { target: { value: '45' } })
+  fireEvent.click(screen.getByText(i18n.t('map.filters.title')))
+  fireEvent.change(screen.getByPlaceholderText('CH, IT'), { target: { value: 'IT' } })
+  fireEvent.click(screen.getByText(i18n.t('map.compare.done')))
+  expect(screen.getByLabelText('Radius von A in Metern')).toBe(radius)
+  expect(radius).toHaveValue(45)
+  expect(passageRequests().at(-1)).toEqual({ ...initial, filters: { ...original.body.filters, country_codes: 'IT' } })
+  fireEvent.click(screen.getByText('Fläche'))
+  await screen.findByText('first trip')
+  expect(listings().at(-1)!.body.area).toEqual(original.body.area)
+  fireEvent.click(screen.getByText('Zwischen A und B'))
+  await screen.findByText('2 Durchfahrten')
+  fireEvent.click(screen.getByText('B → A'))
+  const sort = screen.getByLabelText('Sortieren nach')
+  fireEvent.change(sort, { target: { value: 'duration' } })
+  expect(passageRequests().at(-1)).toMatchObject({ direction: 'reverse', sort: 'duration', order: 'asc' })
+  fireEvent.click(screen.getByLabelText('Absteigend sortieren'))
+  expect(passageRequests().at(-1)).toMatchObject({ sort: 'duration', order: 'desc' })
+  fireEvent.change(sort, { target: { value: 'distance' } })
+  const sorted = passageRequests().at(-1)!
+  expect(sorted).toEqual({
+    ...initial,
+    direction: 'reverse',
+    sort: 'distance',
+    order: 'asc',
+    filters: { ...original.body.filters, country_codes: 'IT' },
+  })
+  const back = await visitActivity(/Durchfahrt 2 ·/, passage(2).outing_id)
+  const previous = searchBodies().length
+  await back()
+  await screen.findByTestId('track-preview-card')
+  const reads = searchBodies().slice(previous)
+  expect(reads[0]).toEqual({ ...sorted, anchor_id: passage(1, 'reverse').id })
+  const { id, outing_id, passage_revision } = passage(2, 'reverse')
+  expect(reads.at(-1)).toEqual({ ...sorted, passage_id: id, outing_id, passage_revision })
+  expect(screen.getByRole('button', { name: 'B → A 2' })).toHaveAttribute('aria-pressed', 'true')
+  expect(map.fitBounds).not.toHaveBeenCalled()
+})
+
+it.each(['projectiontransition', 'terrain'])(
+  'keeps a pending passage comparison across compatible styles and cancels it on incompatible %s',
+  async event => {
+    await renderPage({ withSearch: true })
+    map.emit('style.load')
+    fireEvent.click(searchButton())
+    await screen.findByText('first trip')
+    fireEvent.click(screen.getByText('Zwischen A und B'))
+    const original = vi.mocked(apiClient).getMockImplementation()!
+    vi.mocked(apiClient).mockImplementation((path, options) =>
+      path === '/activities/map-search' ? new Promise(() => {}) : original(path, options),
+    )
+    placePoint(140)
+    placePoint(340)
+    const pending = () => searchCalls().filter(({ body, signal }) => body.mode === 'passages' && !signal.aborted)
+    await waitFor(() => expect(pending()).toHaveLength(1))
+    const [request] = pending()
+    const count = passageRequests().length
+
+    map.getProjection.mockReturnValue({ type: 'mercator' })
+    map.emit('style.load')
+    expect(screen.getByText('Punkte 2/20')).toBeVisible()
+    expect(request.signal.aborted).toBe(false)
+    expect(passageRequests()).toHaveLength(count)
+
+    if (event === 'terrain') map.getTerrain.mockReturnValue({ source: 'elevation' })
+    else map.getProjection.mockReturnValue({ type: 'globe' })
+    map.emit(event)
+    expect(request.signal.aborted).toBe(true)
+    expect(screen.queryByRole('button', { name: i18n.t('map.tourSearch.close') })).toBeNull()
+    expect(searchButton()).toBeDisabled()
+    expect(searchButton()).toHaveAttribute('title', i18n.t('map.tourSearch.unsupportedMap'))
+    expect(map.getCanvas()).toHaveFocus()
+    vi.mocked(apiClient).mockImplementation(original)
+  },
+)

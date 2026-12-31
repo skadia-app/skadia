@@ -1,3 +1,4 @@
+import { drawingLine } from '@/lib/catmull-rom'
 import { EARTH_RADIUS_M } from '@/lib/geoUtils'
 import {
   between,
@@ -9,6 +10,7 @@ import {
   project,
   rad,
   screenRay,
+  type Position,
   type View,
   type XY,
 } from './projection'
@@ -121,6 +123,21 @@ export function outline(view: View, selection: Selection) {
     for (const offset of copies(view, Math.min(...xs), Math.max(...xs))) {
       const rays = points.map(({ x, y }) => screenRay(view, { x: x + offset, y }))
       rays.forEach((p, i) => edge(view, p, rays[(i + 1) % rays.length], segments))
+    }
+  }
+  return segments
+}
+
+// Connect consecutive controls without closing the path or drawing a long
+// chord across the map when the shortest link crosses a world boundary.
+export function links(view: View, centers: Position[]) {
+  const segments: Segment[] = []
+  const points = drawingLine(centers).map(ground)
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1],
+      b = points[i]
+    for (const offset of copies(view, Math.min(a.x, b.x), Math.max(a.x, b.x))) {
+      edge(view, screenRay(view, { x: a.x + offset, y: a.y }), screenRay(view, { x: b.x + offset, y: b.y }), segments)
     }
   }
   return segments

@@ -18,6 +18,9 @@ import (
 //go:embed map_search.sql
 var mapSearchTemplate string
 
+//go:embed map_search_allowed.sql
+var mapAllowedTemplate string
+
 // Only detail requests enumerate the selected outing's devices before
 // looking up lines. Both paths verify membership and geometry below.
 var mapSearchSQL = mapQuery("")
@@ -31,9 +34,18 @@ var mapSelectedSQL = mapQuery(`AND h.activity_id = ANY(ARRAY(
 func mapQuery(selection string) string {
 	return strings.NewReplacer(
 		"{{selection}}", selection,
+		"{{allowed}}", mapAllowedSQL("$8", "$9", ""),
+	).Replace(mapSearchTemplate)
+}
+
+func mapAllowedSQL(outing, transition, currentSport string) string {
+	return strings.NewReplacer(
+		"{{outing}}", outing,
+		"{{currentSport}}", currentSport,
+		"{{transition}}", transition,
 		"{{parent}}", multisportParentIDSQL,
 		"{{windowEdited}}", WindowEditedSQL("l.id"),
-	).Replace(mapSearchTemplate)
+	).Replace(mapAllowedTemplate)
 }
 
 // ErrMapSearchChanged means the next page no longer belongs to the same result.
@@ -47,8 +59,11 @@ const mapIncompleteSQL = `
  OR EXISTS (SELECT FROM counting_changes WHERE user_id = $1 AND activity_id IS NOT NULL)
  OR EXISTS (SELECT FROM counting_companion_changes WHERE user_id = $1 AND activity_id IS NOT NULL)`
 
-// SearchMap returns a page of outings or the selected outing's current lines.
+// SearchMap dispatches area and passage searches.
 func (db *DB) SearchMap(ctx context.Context, userID string, req model.MapSearch) (any, error) {
+	if req.Mode == "passages" {
+		return db.searchMapPassages(ctx, userID, req)
+	}
 	area, err := makeSearchArea(req.Area)
 	if err != nil {
 		return nil, err

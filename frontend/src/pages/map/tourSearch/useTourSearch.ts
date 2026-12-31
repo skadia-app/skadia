@@ -6,10 +6,15 @@ import { holdCamera } from '@/lib/mapCamera'
 import type { Map as MapLibreMap } from '@/lib/maplibre'
 import { OpenTourActivity } from './MapActivityRoutes'
 import type { ResultsReturn } from './results/TourSearchResults'
+import type { PassageState } from './passages/PassageSearch'
 import { captureViewport, type Selection } from './selection'
 
-function supportsAreaSearch(map: MapLibreMap) {
+function supportsTourSearch(map: MapLibreMap) {
   return (map.getProjection()?.type ?? 'mercator') === 'mercator' && !map.getTerrain()
+}
+
+export interface TourReturn extends ResultsReturn {
+  passages: PassageState
 }
 
 // The map route keeps the editor, filters and camera. Only the geographic
@@ -17,7 +22,7 @@ function supportsAreaSearch(map: MapLibreMap) {
 export function useTourSearch(map: MapLibreMap | null, ready: boolean, beforeLeave: (map: MapLibreMap) => void) {
   const visit = useContext(OpenTourActivity)
   const [selection, setSelection] = useState<Selection | null>(null)
-  const [restore, setRestore] = useState<ResultsReturn>()
+  const [restore, setRestore] = useState<TourReturn>()
   const { t } = useTranslation()
   const { addToast } = useToast()
   const [flatMap, setFlatMap] = useState(false)
@@ -34,7 +39,7 @@ export function useTourSearch(map: MapLibreMap | null, ready: boolean, beforeLea
 
   useLayoutEffect(() => {
     if (!map) return
-    const check = () => setFlatMap(supportsAreaSearch(map))
+    const check = () => setFlatMap(supportsTourSearch(map))
     check()
     map.on('style.load', check)
     map.on('styledata', check)
@@ -72,7 +77,7 @@ export function useTourSearch(map: MapLibreMap | null, ready: boolean, beforeLea
   }, [active, close])
 
   function open() {
-    if (!available || active || !supportsAreaSearch(map)) return false
+    if (!available || active || !supportsTourSearch(map)) return false
     const initial = captureViewport(map)
     if (!initial) {
       addToast({ type: 'warning', title: t('map.tourSearch.invalidView') })
@@ -82,7 +87,7 @@ export function useTourSearch(map: MapLibreMap | null, ready: boolean, beforeLea
     return true
   }
 
-  function onOpenActivity(id: string, position: ResultsReturn) {
+  function onOpenActivity(id: string, position: TourReturn) {
     if (!map || !visit || !id || !active) return
     // Unmount the reader before the route is hidden. Otherwise Activity
     // would retain its previous pages and highlights for the return render.

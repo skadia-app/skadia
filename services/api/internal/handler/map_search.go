@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -19,7 +20,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-// SearchMap always rechecks a selected outing using the complete search.
+// SearchMap rechecks a selected outing or passage using the complete search.
 func (h *Handler) SearchMap(w http.ResponseWriter, r *http.Request) {
 	httpcache.Set(w.Header(), httpcache.NoStore)
 	userID, ok := httputil.RequireUserID(w, r)
@@ -34,12 +35,20 @@ func (h *Handler) SearchMap(w http.ResponseWriter, r *http.Request) {
 	req := model.MapSearch{Limit: defaultTrackPreviewLimit}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	if err != nil || !json.Valid(data) || !mapFieldsValid(data) || dec.Decode(&req) != nil || !validMapSearch(&req) {
+	if err != nil || !json.Valid(data) || dec.Decode(&req) != nil || !mapFieldsValid(data, &req) {
 		httputil.WriteError(w, 400, "Bad Request", "invalid map search", r.URL.Path)
 		return
 	}
 	result, err := h.DB.SearchMap(r.Context(), userID, req)
 	switch {
+	case req.Mode == "passages" && errors.Is(r.Context().Err(), context.Canceled):
+		return
+	case errors.Is(err, database.ErrMapPassageLimit):
+		httputil.WriteProblem(w, 422, "Unprocessable Entity", "passage search exceeded its memory budget", "map_passages_limit", r.URL.Path)
+	case req.Mode == "passages" && errors.Is(err, context.DeadlineExceeded):
+		httputil.WriteProblem(w, 504, "Gateway Timeout", "narrow the map filters", "map_passages_timeout", r.URL.Path)
+	case errors.Is(err, database.ErrSegmentValidation):
+		httputil.WriteError(w, 400, "Bad Request", "invalid map controls", r.URL.Path)
 	case errors.Is(err, database.ErrMapArea):
 		httputil.WriteError(w, 400, "Bad Request", "invalid search area", r.URL.Path)
 	case errors.Is(err, database.ErrMapSearchChanged):
@@ -49,43 +58,52 @@ func (h *Handler) SearchMap(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Reject nulls, repeated keys and case aliases before decoding into Go
-// values. A dropped or silently overwritten filter would broaden the search.
-func mapFieldsValid(data []byte) bool {
+// Check the original keys as well as decoded values. Nulls, repeated keys
+// and case aliases can silently drop or overwrite a filter.
+func mapFieldsValid(data []byte, req *model.MapSearch) bool {
+	var root map[string]bool
 	d := json.NewDecoder(bytes.NewReader(data))
 	var objects []map[string]bool
 	for {
 		tok, err := d.Token()
 		if err != nil {
-			return errors.Is(err, io.EOF)
+			return errors.Is(err, io.EOF) && validMapSearch(req, root)
 		}
-		switch v := tok.(type) {
+		switch tok {
 		case nil:
 			return false
-		case json.Delim:
-			switch v {
-			case '{':
-				objects = append(objects, map[string]bool{})
-			case '}':
-				objects = objects[:len(objects)-1]
+		case json.Delim('{'):
+			objects = append(objects, map[string]bool{})
+			if len(objects) == 1 {
+				root = objects[0]
 			}
-		case string:
-			if len(objects) > 0 && bytes.HasPrefix(bytes.TrimLeft(data[d.InputOffset():], " \r\n\t"), []byte(":")) {
-				seen := objects[len(objects)-1]
-				if seen[v] || v != strings.ToLower(v) {
-					return false
-				}
-				seen[v] = true
+		case json.Delim('}'):
+			objects = objects[:len(objects)-1]
+		default:
+			key, ok := tok.(string)
+			if !ok || len(objects) == 0 || !bytes.HasPrefix(bytes.TrimLeft(data[d.InputOffset():], " \r\n\t"), []byte(":")) {
+				continue
 			}
+			seen := objects[len(objects)-1]
+			if seen[key] || !mapFieldKey.MatchString(key) {
+				return false
+			}
+			seen[key] = true
 		}
 	}
 }
 
-func validMapSearch(q *model.MapSearch) bool {
-	if q.Mode != "area" || q.Limit < 1 || q.Limit > maxTrackPreviewLimit || q.Offset < 0 || !validMapFilters(q.Filters) {
+func validMapSearch(q *model.MapSearch, fields map[string]bool) bool {
+	if q.Limit < 1 || q.Limit > maxTrackPreviewLimit || q.Offset < 0 || !validMapFilters(q.Filters) {
 		return false
 	}
 	if q.Offset > 0 && q.Revision == "" {
+		return false
+	}
+	if q.Mode == "passages" {
+		return validPassageSearch(q, fields)
+	}
+	if q.Mode != "area" || fields["controls"] || fields["direction"] || fields["sort"] || fields["order"] || fields["passage_id"] || fields["passage_revision"] {
 		return false
 	}
 	if q.AnchorID != "" && (q.Offset != 0 || q.Revision != "" || q.OutingID != "") {
@@ -106,7 +124,33 @@ func validMapSearch(q *model.MapSearch) bool {
 	return true
 }
 
+func validPassageSearch(q *model.MapSearch, fields map[string]bool) bool {
+	if fields["area"] ||
+		q.Direction != "forward" && q.Direction != "reverse" ||
+		q.Sort != "date" && q.Sort != "duration" && q.Sort != "distance" ||
+		q.Order != "asc" && q.Order != "desc" {
+		return false
+	}
+	if fields["passage_id"] || fields["passage_revision"] || fields["outing_id"] {
+		return validPassageDetail(q, fields)
+	}
+	if fields["anchor_id"] {
+		return mapDigest.MatchString(q.AnchorID) && !fields["offset"] && !fields["revision"]
+	}
+	return !fields["revision"] || mapDigest.MatchString(q.Revision)
+}
+
+func validPassageDetail(q *model.MapSearch, fields map[string]bool) bool {
+	if !httputil.IsDatabaseUUID(q.OutingID) || !mapDigest.MatchString(q.PassageID) || !mapDigest.MatchString(q.PassageRevision) {
+		return false
+	}
+	q.OutingID = uuid.MustParse(q.OutingID).String()
+	return !fields["limit"] && !fields["offset"] && !fields["revision"] && !fields["anchor_id"]
+}
+
 var (
+	mapFieldKey    = regexp.MustCompile(`^[a-z_]+$`)
+	mapDigest      = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	mapSportKey    = regexp.MustCompile(`^[a-z0-9_]+(:[a-z0-9_]*)?$`)
 	mapCountryCode = regexp.MustCompile(`^[a-zA-Z]{2}$`)
 )

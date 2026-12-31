@@ -13,12 +13,15 @@ import { defaultSportColor, type SportRef } from '@/lib/sportColors'
 import { sportDetailLabel } from '@/lib/sportTaxonomy'
 import { getTagBadgeStyle } from '@/lib/tagUtils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import type { PreviewData } from './TrackPreviewRow'
 
 export interface TrackPreviewCardProps {
-  item: TrackPreviewItem
+  item: PreviewData & Partial<Pick<TrackPreviewItem, 'tags' | 'photo_count'>>
+  zoomLabel?: string
   onOpenActivity?: () => void
+  metadata?: React.ReactNode
   subtitle?: React.ReactNode
-  measurements?: string[]
+  measurements?: string[] | React.ReactElement
   getSportColor?: (sport: SportRef) => string
   standalone?: boolean
   onDragStart?: (e: React.PointerEvent<HTMLElement>) => void
@@ -84,7 +87,7 @@ function PreviewPhoto({ item }: Pick<TrackPreviewCardProps, 'item'>) {
           <Play className="w-3.5 h-3.5 fill-current" />
         </span>
       )}
-      {item.photo_count > 1 && (
+      {item.photo_count != null && item.photo_count > 1 && (
         <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-full bg-black/65 text-white text-[11px] font-medium tabular-nums">
           {t('map.trackInspector.photoCounter', { count: item.photo_count })}
         </span>
@@ -103,8 +106,10 @@ const MAX_VISIBLE_TAGS = 5
 export function TrackPreviewCard({
   item,
   onOpenActivity,
+  metadata,
   subtitle,
   measurements,
+  zoomLabel,
   getSportColor = defaultSportColor,
   standalone = false,
   onDragStart,
@@ -124,8 +129,10 @@ export function TrackPreviewCard({
   const place = activityPlaceText(item)
   const facts = activityFacts(item, unitFormatters)
 
-  const visibleTags = item.tags.slice(0, MAX_VISIBLE_TAGS)
-  const overflowTagCount = item.tags.length - visibleTags.length
+  const metrics = measurements ?? facts.main
+  const tags = item.tags ?? []
+  const visibleTags = tags.slice(0, MAX_VISIBLE_TAGS)
+  const overflowTagCount = tags.length - visibleTags.length
   const embeddedBackAction = !standalone && onBackToList
 
   const containerClass = embeddedBackAction
@@ -196,9 +203,11 @@ export function TrackPreviewCard({
             >
               {title}
             </ActivityLink>
-            <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400 truncate">
-              {sportLabel} · {dateTimeLabel}
-            </p>
+            {metadata ?? (
+              <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400 truncate">
+                {sportLabel} · {dateTimeLabel}
+              </p>
+            )}
             {subtitle}
           </div>
         </div>
@@ -212,9 +221,9 @@ export function TrackPreviewCard({
 
         <div className="pt-1.5 border-t border-neutral-100 dark:border-neutral-800 space-y-1.5">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm font-semibold text-neutral-900 dark:text-neutral-100 tabular-nums">
-            {(measurements ?? facts.main).map((fact, index) => (
-              <span key={`${index}-${fact}`}>{fact}</span>
-            ))}
+            {Array.isArray(metrics)
+              ? metrics.map((fact, index) => <span key={`${index}-${fact}`}>{fact}</span>)
+              : metrics}
           </div>
 
           {facts.averages.length > 0 && (
@@ -248,29 +257,47 @@ export function TrackPreviewCard({
           </div>
         )}
 
-        <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-between gap-2">
-          {item.bbox ? (
-            <button
-              type="button"
-              onClick={() => item.bbox && onZoomToTrack?.(item.bbox)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-neutral-700 dark:text-neutral-200 bg-neutral-100 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700 cursor-pointer transition-colors"
-            >
-              <Maximize2 className="w-3.5 h-3.5" />
-              <span>{t('map.trackInspector.zoomToTrack')}</span>
-            </button>
-          ) : (
-            <span />
-          )}
-          <ActivityLink
-            item={item}
-            onOpenActivity={onOpenActivity}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-accent-DEFAULT hover:bg-accent-DEFAULT/10 transition-colors"
-          >
-            <span>{t('map.trackInspector.openActivity')}</span>
-            <ArrowUpRight className="w-3.5 h-3.5" />
-          </ActivityLink>
-        </div>
+        <PreviewActions
+          item={item}
+          onZoomToTrack={onZoomToTrack}
+          onOpenActivity={onOpenActivity}
+          zoomLabel={zoomLabel}
+        />
       </div>
+    </div>
+  )
+}
+
+function PreviewActions({
+  item,
+  onZoomToTrack,
+  onOpenActivity,
+  zoomLabel,
+}: Pick<TrackPreviewCardProps, 'item' | 'onZoomToTrack' | 'onOpenActivity' | 'zoomLabel'>) {
+  const { t } = useTranslation()
+  const { bbox } = item
+  return (
+    <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-between gap-2">
+      {bbox ? (
+        <button
+          type="button"
+          onClick={() => onZoomToTrack?.(bbox)}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-neutral-700 dark:text-neutral-200 bg-neutral-100 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700 cursor-pointer transition-colors"
+        >
+          <Maximize2 className="w-3.5 h-3.5" />
+          <span>{zoomLabel ?? t('map.trackInspector.zoomToTrack')}</span>
+        </button>
+      ) : (
+        <span />
+      )}
+      <ActivityLink
+        item={item}
+        onOpenActivity={onOpenActivity}
+        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-accent-DEFAULT hover:bg-accent-DEFAULT/10 transition-colors"
+      >
+        <span>{t('map.trackInspector.openActivity')}</span>
+        <ArrowUpRight className="w-3.5 h-3.5" />
+      </ActivityLink>
     </div>
   )
 }

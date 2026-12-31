@@ -5,6 +5,9 @@ import { ModalShell } from '@/components/ui/ModalShell'
 import { hasOwnUndo } from '@/hooks/useUndoShortcuts'
 import type { Map as MapLibreMap } from '@/lib/maplibre'
 import type { DrawingControls } from './drawing'
+import { PassageEditor } from './passages/PassageEditor'
+import { PassageOrdering, SearchMode, usePassageSearch } from './passages/PassageSearch'
+import type { TourReturn } from './useTourSearch'
 import { blocked } from './pointers'
 import { TourSearchDrawing, type DrawingLabels, type DrawingStatus } from './TourSearchDrawing'
 import { TourSearchResults, type ResultsControls, type TourSearchResultsProps } from './results/TourSearchResults'
@@ -12,11 +15,10 @@ import { handles, type Selection } from './selection'
 import { type SearchSettings, useSearchFilters } from './searchFilters'
 
 interface Props
-  extends Pick<
-    TourSearchResultsProps,
-    'filters' | 'userId' | 'teleportThresholdM' | 'styleVersion' | 'restore' | 'getSportColor' | 'onOpenActivity'
-  > {
+  extends Pick<TourSearchResultsProps, 'filters' | 'userId' | 'teleportThresholdM' | 'styleVersion' | 'getSportColor'> {
   map: MapLibreMap
+  restore?: TourReturn
+  onOpenActivity: (id: string, position: TourReturn) => void
   selection: Selection
   settings: SearchSettings
   commit: (next: Selection) => void
@@ -85,52 +87,45 @@ function FilterSummary({ active, invalid }: ReturnType<typeof useSearchFilters>)
   )
 }
 
-export function TourSearch({ map, selection, settings, close, commit, filterPanel, ...reader }: Props) {
+function AreaEditor({
+  map,
+  selection,
+  commit,
+  onDraftChange,
+  padding,
+}: Pick<Props, 'map' | 'selection' | 'commit'> & {
+  onDraftChange: (editing: boolean) => void
+  padding: ResultsControls['padding']
+}) {
   const { t } = useTranslation()
-  const [filtersOpen, setFiltersOpen] = useState(false)
-  const closeFilters = () => setFiltersOpen(false)
   const drawing = useRef<DrawingControls>(null)
-  const results = useRef<ResultsControls>(null)
   const labels = useDrawingLabels()
-  const [areaRevision, setAreaRevision] = useState(0)
   const [draft, setDraft] = useState<DrawingStatus>(null)
   const [error, setError] = useState<Selection['kind'] | null>(null)
-  const filters = useSearchFilters(reader.filters, settings)
   const mode = draft?.kind === 'draw' ? draft.mode : selection.kind
-
-  useLayoutEffect(() => results.current?.focus(), [])
-  useEffect(() => {
-    // The drawing takes Escape in capture and nested menus on document.
-    function handleEscape(event: KeyboardEvent) {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || blocked() || hasOwnUndo(event.target))
-        return
-      event.preventDefault()
-      if (!results.current?.dismissPreview()) close()
-    }
-    window.addEventListener('keydown', handleEscape)
-    return () => window.removeEventListener('keydown', handleEscape)
-  }, [close])
-
   function choose(kind: Selection['kind']) {
     setError(null)
     if (kind === 'viewport') drawing.current?.capture()
     else drawing.current?.start(kind)
   }
 
-  const headerActions = (
+  return (
     <>
-      <button type="button" className={action} aria-haspopup="dialog" onClick={() => setFiltersOpen(true)}>
-        <SlidersHorizontal size={15} aria-hidden />
-        {t('map.filters.title')}
-      </button>
-      <button type="button" className={action} aria-label={t('map.tourSearch.close')} onClick={close}>
-        <X size={18} aria-hidden />
-      </button>
-    </>
-  )
-  const toolbar = (
-    <div className="p-2 text-xs font-medium space-y-1">
-      <FilterSummary {...filters} />
+      <TourSearchDrawing
+        ref={drawing}
+        map={map}
+        initialSelection={selection}
+        labels={labels}
+        onCommit={next => {
+          setError(null)
+          commit(next)
+        }}
+        onInvalid={setError}
+        onStatus={next => {
+          setDraft(next)
+          onDraftChange(!!next)
+        }}
+      />
       <ShapePicker mode={mode} choose={choose} />
       {error && (
         <p role="alert" className="px-1 text-red-700 dark:text-red-300">
@@ -178,11 +173,84 @@ export function TourSearch({ map, selection, settings, close, commit, filterPane
               ))}
             </details>
           )}
-          <button type="button" className={action} onClick={() => drawing.current?.fit(results.current?.padding())}>
+          <button type="button" className={action} onClick={() => drawing.current?.fit(padding())}>
             <LocateFixed size={15} aria-hidden />
             {t('map.tourSearch.showArea')}
           </button>
         </div>
+      )}
+    </>
+  )
+}
+
+export function TourSearch({ map, selection, settings, close, commit, filterPanel, onOpenActivity, ...reader }: Props) {
+  const { t } = useTranslation()
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const closeFilters = () => setFiltersOpen(false)
+  const results = useRef<ResultsControls>(null)
+  const [areaRevision, setAreaRevision] = useState(0)
+  const filters = useSearchFilters(reader.filters, settings)
+  const passages = usePassageSearch(reader.restore?.passages)
+  const [editing, setEditing] = useState(false)
+
+  useLayoutEffect(() => results.current?.focus(), [])
+  useEffect(() => {
+    // The drawing takes Escape in capture and nested menus on document.
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || blocked() || hasOwnUndo(event.target))
+        return
+      event.preventDefault()
+      if (!results.current?.dismissPreview()) close()
+    }
+    window.addEventListener('keydown', handleEscape)
+    return () => window.removeEventListener('keydown', handleEscape)
+  }, [close])
+
+  const headerActions = (
+    <>
+      <button type="button" className={action} aria-haspopup="dialog" onClick={() => setFiltersOpen(true)}>
+        <SlidersHorizontal size={15} aria-hidden />
+        {t('map.filters.title')}
+      </button>
+      <button type="button" className={action} aria-label={t('map.tourSearch.close')} onClick={close}>
+        <X size={18} aria-hidden />
+      </button>
+    </>
+  )
+  const toolbar: TourSearchResultsProps['toolbar'] = counts => (
+    <div className="p-2 text-xs font-medium space-y-1">
+      <div className="space-y-1" data-search-editor>
+        <FilterSummary {...filters} />
+        <SearchMode
+          active={passages.state.active}
+          choose={active => {
+            if (active === passages.state.active) return
+            setEditing(false)
+            passages.update({ active })
+          }}
+        />
+        {passages.target ? (
+          <PassageEditor
+            map={map}
+            initialControls={passages.state.controls}
+            onCommit={controls => passages.update({ controls })}
+            onDraftChange={setEditing}
+          />
+        ) : (
+          <AreaEditor
+            map={map}
+            selection={selection}
+            onDraftChange={setEditing}
+            padding={() => results.current?.padding()}
+            commit={next => {
+              setAreaRevision(n => n + 1)
+              commit(next)
+            }}
+          />
+        )}
+      </div>
+      {!!passages.target?.controls.length && (
+        <PassageOrdering state={passages.state} update={passages.update} counts={counts} />
       )}
     </div>
   )
@@ -208,26 +276,19 @@ export function TourSearch({ map, selection, settings, close, commit, filterPane
           </div>
         </ModalShell>
       )}
-      <TourSearchDrawing
-        ref={drawing}
-        map={map}
-        initialSelection={selection}
-        labels={labels}
-        onCommit={next => {
-          setError(null)
-          setAreaRevision(n => n + 1)
-          commit(next)
-        }}
-        onInvalid={setError}
-        onStatus={setDraft}
-      />
       <TourSearchResults
         {...reader}
         ref={results}
         map={map}
         revision={settings.revision}
-        area={area.kind === 'circle' ? { center: area.center, radius_m: area.radiusM } : { polygon: area.points }}
-        drawing={!!draft}
+        onOpenActivity={(id, position) => onOpenActivity(id, { ...position, passages: passages.state })}
+        target={
+          passages.target ?? {
+            mode: 'area',
+            area: area.kind === 'circle' ? { center: area.center, radius_m: area.radiusM } : { polygon: area.points },
+          }
+        }
+        drawing={editing}
         areaRevision={areaRevision}
         headerActions={headerActions}
         status={filters.status}

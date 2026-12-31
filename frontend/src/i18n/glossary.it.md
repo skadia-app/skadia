@@ -64,3 +64,6 @@
 - Separa le altre registrazioni — escono dal gruppo solo le registrazioni che non sono né il risultato né la fonte di una fusione interna al gruppo.
 - Ricerca di uscite — outing = uscita, match = corrispondenza, moving time = tempo in movimento, elapsed time = tempo trascorso. find trips = Trova uscite, map view = Vista, circle = Cerchio, rectangle = Rettangolo, show search area = Mostra zona di ricerca.
 - Area-search map requirements — mappa piana (Mercator), terreno 3D.
+- Ricerca di uscite — intermediate point = punto intermedio, radius = raggio, control circle = cerchio di controllo.
+- Ricerca di uscite — passage = passaggio, between A and B = Tra A e B, show section = Mostra tratto.
+- Saved checkpoint course = Percorso a checkpoint salvato.

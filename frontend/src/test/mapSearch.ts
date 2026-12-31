@@ -1,6 +1,6 @@
-import type { MapSearchDetail, MapSearchItem, MapSearchPage } from '@/api/mapSearch'
+import type { MapSearchDetail, OutingItem, MapSearchPage, OutingTotals, PassageItem } from '@/api/mapSearch'
 
-function item(id: string): MapSearchItem {
+function item(id: string): OutingItem {
   return {
     id,
     title: id,
@@ -21,7 +21,9 @@ function item(id: string): MapSearchItem {
   }
 }
 
-export function page(ids: string[], overrides: Partial<MapSearchPage> = {}): MapSearchPage {
+type AreaPage = MapSearchPage & { totals: OutingTotals; items: OutingItem[] }
+
+export function page(ids: string[], overrides: Partial<AreaPage> = {}): AreaPage {
   return {
     revision: 'current',
     total: ids.length,
@@ -65,5 +67,40 @@ export function detail(id: string): MapSearchDetail {
         },
       },
     ],
+  }
+}
+
+export function passage(occurrence: number, direction: PassageItem['direction'] = 'forward'): PassageItem {
+  return {
+    id: (direction === 'forward' ? 'a' : 'b') + String(occurrence).padStart(63, '0'),
+    passage_revision: String(occurrence).padStart(64, 'c'),
+    outing_id: '00000000-0000-4000-8000-000000000001',
+    title: null,
+    display_title: 'Morning loop',
+    started_at: `2026-03-20T23:0${occurrence}:30Z`,
+    ended_at: `2026-03-20T23:0${occurrence + 1}:45Z`,
+    timezone: 'Europe/Berlin',
+    sport_type: 'cycling',
+    is_electric: true,
+    duration_s: 75,
+    distance_m: occurrence === 1 ? null : 456,
+    elevation_gain_m: occurrence === 1 ? null : 0,
+    occurrence,
+    direction,
+  }
+}
+
+export function passagePage(items: PassageItem[], overrides: Partial<MapSearchPage> = {}): MapSearchPage {
+  const total = overrides.total ?? items.length
+  return {
+    revision: 'checked',
+    total,
+    counts: items[0]?.direction === 'reverse' ? { forward: 0, reverse: total } : { forward: total, reverse: 0 },
+    limit: 50,
+    offset: 0,
+    next_offset: null,
+    incomplete: false,
+    items,
+    ...overrides,
   }
 }

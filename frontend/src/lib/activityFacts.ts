@@ -28,7 +28,21 @@ const positive = (value: number | null | undefined): value is number => value !=
  * Key figures the activity has a value for, so an indoor session shows its
  * duration and heart rate instead of an empty distance.
  */
-export function activityFacts(activity: ActivitySummary, units: UnitFormatters): ActivityFacts {
+export function activityFacts(
+  activity: Pick<
+    ActivitySummary,
+    | 'distance_m'
+    | 'elevation_gain_m'
+    | 'moving_time_s'
+    | 'elapsed_time_s'
+    | 'timer_time_s'
+    | 'avg_speed_ms'
+    | 'avg_heart_rate'
+    | 'avg_power_w'
+    | 'sport_type'
+  >,
+  units: UnitFormatters,
+): ActivityFacts {
   const { distance_m, avg_speed_ms, avg_heart_rate, avg_power_w } = activity
   const duration = [activity.moving_time_s, activity.elapsed_time_s, activity.timer_time_s].find(positive)
   const elevationGain = units.formatElevationGain(activity.elevation_gain_m)

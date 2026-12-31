@@ -1,11 +1,13 @@
 import type { Map as MapLibreMap, MapMouseEvent, MapTouchEvent } from '@/lib/maplibre'
-import { DRAG_TOLERANCE_PX } from '@/lib/mapPointDrag'
+import { hasOwnUndo } from '@/hooks/useUndoShortcuts'
+import { DRAG_TOLERANCE_PX, TOUCH_RADIUS_PX } from '@/lib/mapPointDrag'
 import type { XY } from './projection'
 
 export const blocked = () => document.querySelector('[aria-modal="true"]') !== null
 
 interface Callbacks {
-  begin(point: XY, touch: boolean): boolean
+  // Observe taps without capturing the drag that could turn into a map pan.
+  begin(point: XY, touch: boolean): boolean | 'tap'
   move(point: XY): void
   end(point: XY, dragged: boolean): void
   hover(point: XY | null): void
@@ -18,7 +20,7 @@ export function bindPointers(map: MapLibreMap, input: Callbacks) {
   const canvas = map.getCanvas()
   const controller = new AbortController()
   const { signal } = controller
-  let press: { start: XY; finger: number | null; dragged: boolean } | null = null
+  let press: { start: XY; finger: number | null; dragged: boolean; tapOnly: boolean } | null = null
   let ownedClick = false
   let claimedTouch: number | null = null
 
@@ -36,6 +38,7 @@ export function bindPointers(map: MapLibreMap, input: Callbacks) {
     if (!press || blocked()) return cancel()
     const { start } = press
     press.dragged ||= Math.hypot(point.x - start.x, point.y - start.y) >= DRAG_TOLERANCE_PX
+    if (press.tapOnly && press.dragged) return cancel()
     if (release) {
       const { dragged } = press
       press = null
@@ -62,10 +65,11 @@ export function bindPointers(map: MapLibreMap, input: Callbacks) {
       (event.sourceCapabilities as { firesTouchEvents?: boolean } | null)?.firesTouchEvents
     )
       return
-    if (!input.begin(e.point, false)) return
+    const claim = input.begin(e.point, false)
+    if (!claim) return
     ownedClick = true
-    e.preventDefault()
-    press = { start: e.point, finger: null, dragged: false }
+    if (claim !== 'tap') e.preventDefault()
+    press = { start: e.point, finger: null, dragged: false, tapOnly: claim === 'tap' }
   }
   function mouseMove(e: MapMouseEvent) {
     if (!press && !e.originalEvent.buttons && !blocked()) input.hover(e.point)
@@ -78,10 +82,11 @@ export function bindPointers(map: MapLibreMap, input: Callbacks) {
     if (cancel() || target !== canvas || touches.length !== 1 || blocked()) return
     const finger = touches[0]
     const start = pixel(finger)
-    if (!input.begin(start, true)) return
-    e.preventDefault()
+    const claim = input.begin(start, true)
+    if (!claim) return
+    if (claim !== 'tap') e.preventDefault()
     claimedTouch = finger.identifier
-    press = { start, finger: finger.identifier, dragged: false }
+    press = { start, finger: finger.identifier, dragged: false, tapOnly: claim === 'tap' }
   }
 
   window.addEventListener(
@@ -173,5 +178,62 @@ export function bindPointers(map: MapLibreMap, input: Callbacks) {
       map.off('dblclick', doubleClick)
       map.off('touchstart', touchStart)
     },
+  }
+}
+
+export function nearestHandle<T extends { pixel: XY }>(handles: T[], pixel: XY, touch: boolean) {
+  let nearest = touch ? TOUCH_RADIUS_PX : 10
+  let hit: T | null = null
+  for (const handle of handles) {
+    const d = Math.hypot(pixel.x - handle.pixel.x, pixel.y - handle.pixel.y)
+    if (d > nearest) continue
+    hit = handle
+    nearest = d
+  }
+  return hit
+}
+
+interface CanvasActions {
+  cameraMove(): void
+  aiming(): boolean
+  showCenter(): void
+  confirmCenter(): void
+  cancel(): boolean
+}
+
+export function bindDrawingCanvas(map: MapLibreMap, actions: CanvasActions) {
+  const canvas = map.getCanvas()
+  const previousCursor = canvas.style.cursor
+  const controller = new AbortController()
+  const { signal } = controller
+  canvas.classList.add('tour-search-active')
+  canvas.addEventListener(
+    'keydown',
+    e => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || blocked() || !actions.aiming()) return
+      if (e.key.startsWith('Arrow')) actions.showCenter()
+      else if (e.key === 'Enter') {
+        e.preventDefault()
+        if (!e.repeat) actions.confirmCenter()
+      }
+    },
+    { signal },
+  )
+  document.addEventListener(
+    'keydown',
+    e => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || hasOwnUndo(e.target) || blocked()) return
+      if (actions.cancel()) e.preventDefault()
+    },
+    { signal, capture: true },
+  )
+  map.on('move', actions.cameraMove)
+  map.on('resize', actions.cameraMove)
+  return () => {
+    controller.abort()
+    map.off('move', actions.cameraMove)
+    map.off('resize', actions.cameraMove)
+    canvas.classList.remove('tour-search-active')
+    canvas.style.cursor = previousCursor
   }
 }
