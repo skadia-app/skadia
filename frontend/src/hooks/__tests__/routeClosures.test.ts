@@ -33,6 +33,22 @@ it('measures the stretches like the elevation chart', () => {
   ])
 })
 
+it('keeps the distance at repeated coordinates and clamps the ends of the route', () => {
+  const parts = [{ coords: [coords[0], coords[1], coords[1], coords[2]], distancesM: [0, 1000, 1500, 3000] }]
+  const stretch = { line: 0, path: [[11, 47] as [number, number]] }
+  const closure = makeRouteClosure({
+    stretches: [
+      { ...stretch, from_m: 0, to_m: half },
+      { ...stretch, from_m: (half + whole) / 2, to_m: whole + 5 },
+    ],
+  })
+  const [found] = closuresOnRoute(makeRouteClosures([closure]), parts, NOW)
+  expect(found.stretches.map(({ fromM, toM }) => [Math.round(fromM), Math.round(toM)])).toEqual([
+    [0, 1000],
+    [2250, 3000],
+  ])
+})
+
 it('keeps the closures that apply now or soon', () => {
   const closures = [
     makeRouteClosure({ id: 1 }),

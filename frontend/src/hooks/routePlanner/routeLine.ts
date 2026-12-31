@@ -45,15 +45,15 @@ export function routePartsOf(
   profile: RouteElevationPoint[] | null,
 ): RouteLine[] {
   const placed = placeSegments(segmentsInWaypointOrder(segments, waypoints))
-  const whole = wholeLine(placed)
-  const { useWhole, scale } = axisOf(placedLine(placed).lengthM, whole.lengthM, profile)
+  const whole = (profile?.at(-1)?.dist_m ?? 0) > 0 ? wholeLine(placed) : null
+  const { useWhole, scale } = axisOf(placedLengthM(placed), whole?.lengthM ?? 0, profile)
   const parts: RouteLine[] = []
   let first = 0 // point of the whole line
   let end: string | null = null // waypoint
   for (const place of placed) {
     const { segment } = place
     const coords = segmentCoordinates(segment)
-    const distancesM = useWhole ? whole.distancesM.slice(first, first + coords.length) : pointDistancesM(place)
+    const distancesM = useWhole && whole ? whole.distancesM.slice(first, first + coords.length) : pointDistancesM(place)
     first += coords.length
     if (!hasLine(segment)) {
       end = null
@@ -111,12 +111,16 @@ function placedLine(placed: PlacedSegment[]): RouteLine & { lengthM: number } {
       { line: to, distancesM: cumulativeDistancesM(to).map(distM => lineStartM + lineLengthM + distM) },
     ]
   })
-  const last = placed.at(-1)
   return {
     coords: parts.flatMap(({ line }) => line),
     distancesM: parts.flatMap(({ distancesM }) => distancesM),
-    lengthM: last ? last.startM + last.lengthM : 0,
+    lengthM: placedLengthM(placed),
   }
+}
+
+function placedLengthM(placed: PlacedSegment[]): number {
+  const last = placed.at(-1)
+  return last ? last.startM + last.lengthM : 0
 }
 
 /** The line with all approaches, by its own length. */

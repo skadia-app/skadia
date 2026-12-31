@@ -156,6 +156,16 @@ describe('routePartsOf', () => {
     expect(rounded(onlyWay)).toEqual([0, 0, 1000, 1000])
   })
 
+  it('uses the placed axis with a missing, empty or zero-length profile', () => {
+    const approaches = { approach_from: line(0, 500), approach_to: line(1500, 1700) }
+    const segments = [leg('a', 'b', [500, 1500], { ...approaches, total_distance_m: 1000 })]
+    const waypoints = makeWpList('a', 'b')
+    const withoutProfile = routePartsOf(segments, waypoints, null)
+    expect(rounded(withoutProfile[0])).toEqual([0, 0, 1000, 1000])
+    expect(routePartsOf(segments, waypoints, [])).toEqual(withoutProfile)
+    expect(routePartsOf(segments, waypoints, flat(0, 0))).toEqual(withoutProfile)
+  })
+
   it('has none without a line', () => {
     expect(routePartsOf([], makeWpList('a'), null)).toEqual([])
   })

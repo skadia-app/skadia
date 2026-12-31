@@ -1,6 +1,7 @@
 import type { RouteClosure, RouteClosures } from '@/api/geoNotices'
 import { cumulativeDistancesM } from '@/lib/geoUtils'
 import { closurePhase } from '@/lib/trailClosures'
+import { locateDistance } from './routeAxis'
 import { positionAtDistance, type RouteLine } from './routeLine'
 
 /** A part of the route on a closure, by the distance of the elevation chart. */
@@ -22,20 +23,25 @@ export interface ClosureOnRoute {
  * got; `parts` are the same lines with the distances of the elevation chart.
  */
 export function closuresOnRoute({ closures }: RouteClosures, parts: RouteLine[], now: number): ClosureOnRoute[] {
-  const measured = new Map<number, RouteLine>()
+  const measured = new Map<number, number[]>()
   const chartDistance = (line: number, metres: number) => {
     const { coords, distancesM } = parts[line]
-    if (!measured.has(line)) {
-      measured.set(line, { coords: distancesM.map(distM => [distM, 0]), distancesM: cumulativeDistancesM(coords) })
+    let measuredDistances = measured.get(line)
+    if (!measuredDistances) {
+      measuredDistances = cumulativeDistancesM(coords)
+      measured.set(line, measuredDistances)
     }
-    return positionAtDistance(measured.get(line)!, metres)[0]
+    const { index, t } = locateDistance(measuredDistances, metres)
+    const from = distancesM[index]
+    return t === 0 ? from : from + (distancesM[index + 1] - from) * t
   }
   return closures.flatMap(closure => {
     const phase = closurePhase(closure, now)
+    if (!phase) return []
     const stretches = closure.stretches.flatMap(({ line, from_m, to_m, path }) =>
       parts[line] ? [{ fromM: chartDistance(line, from_m), toM: chartDistance(line, to_m), path }] : [],
     )
-    return phase && stretches.length > 0 ? [{ closure, soon: phase === 'soon', stretches }] : []
+    return stretches.length > 0 ? [{ closure, soon: phase === 'soon', stretches }] : []
   })
 }
 
