@@ -117,9 +117,11 @@ func notificationProbePool(t *testing.T, fixture *pgxpool.Pool, restricted bool,
 	cfg.MaxConns = maxConns
 	cfg.ConnConfig.Tracer = a
 	if restricted {
+		// The idle session reads no notifications. The nil account lets it count
+		// pending activities, of which it finds none.
 		cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
 			role := dbrole.ForDatabase(dbrole.Readonly, conn.Config().Database)
-			_, err := conn.Exec(ctx, "SET ROLE "+pgx.Identifier{role}.Sanitize())
+			_, err := conn.Exec(ctx, "SET ROLE "+pgx.Identifier{role}.Sanitize()+"; SET app.current_user_id = '"+uuid.Nil.String()+"'")
 			return err
 		}
 	}
@@ -166,6 +168,19 @@ func notificationProbePolicy(t *testing.T, pool *pgxpool.Pool, using string) fun
 	return drop
 }
 
+// sampledUnread returns the notification counters of a sample of the job
+// display. An account without that counter is missing, never zero.
+func sampledUnread(ctx context.Context, db *database.DB, accounts []string) (map[string]int, error) {
+	sampled, err := db.SampleAccountCounts(ctx, accounts)
+	counts := map[string]int{}
+	for account, c := range sampled {
+		if c.UnreadNotifications != nil {
+			counts[account] = *c.UnreadNotifications
+		}
+	}
+	return counts, err
+}
+
 func TestNotificationProbeUsesBoundCountsAndReleasesConnections(t *testing.T) {
 	fixture := testdb.Open(t)
 	a, b := insertTestUser(t, fixture), insertTestUser(t, fixture)
@@ -181,12 +196,12 @@ func TestNotificationProbeUsesBoundCountsAndReleasesConnections(t *testing.T) {
 		if user == b {
 			want = 0
 		}
-		got, err := db.UnreadCounts(t.Context(), []string{user, user})
+		got, err := sampledUnread(t.Context(), db, []string{user, user})
 		if err != nil || len(got) != 1 || got[user] != want {
 			t.Fatalf("bound sample: %v, %v", got, err)
 		}
 		var binding string
-		if err := pool.QueryRow(t.Context(), `SELECT COALESCE(current_setting('app.current_user_id',true),'')`).Scan(&binding); err != nil || binding != "" {
+		if err := pool.QueryRow(t.Context(), `SELECT COALESCE(current_setting('app.current_user_id',true),'')`).Scan(&binding); err != nil || binding != uuid.Nil.String() {
 			t.Fatalf("released connection retained binding: %q/%v", binding, err)
 		}
 	}
@@ -215,6 +230,9 @@ func TestNotificationProbeUsesBoundCountsAndReleasesConnections(t *testing.T) {
 	if _, err = tx.Exec(t.Context(), "SET LOCAL ROLE "+pgx.Identifier{role}.Sanitize()); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = tx.Exec(t.Context(), "SET LOCAL app.current_user_id = ''"); err != nil {
+		t.Fatal(err)
+	}
 	var missing int
 	if err = tx.QueryRow(t.Context(), "SELECT COUNT(*) FROM public.notifications").Scan(&missing); err != nil || missing != 0 {
 		t.Fatalf("missing binding exposed data: %d/%v", missing, err)
@@ -238,15 +256,15 @@ func TestNotificationProbeUsesBoundCountsAndReleasesConnections(t *testing.T) {
 	}
 	conn.Release()
 	// Empty, invalid and canceled callers cannot trigger a privileged fallback.
-	if got, err := db.UnreadCounts(t.Context(), nil); err != nil || len(got) != 0 {
+	if got, err := sampledUnread(t.Context(), db, nil); err != nil || len(got) != 0 {
 		t.Fatalf("empty sample: %v/%v", got, err)
 	}
-	if got, err := db.UnreadCounts(t.Context(), []string{"invalid", a}); err == nil || len(got) != 1 || got[a] != 2 {
+	if got, err := sampledUnread(t.Context(), db, []string{"invalid", a}); err == nil || len(got) != 1 || got[a] != 2 {
 		t.Fatalf("invalid account spoiled valid one: %v/%v", got, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if got, err := db.UnreadCounts(ctx, []string{a, b}); !errors.Is(err, context.Canceled) || len(got) != 0 {
+	if got, err := sampledUnread(ctx, db, []string{a, b}); !errors.Is(err, context.Canceled) || len(got) != 0 {
 		t.Fatalf("canceled sample: %v/%v", got, err)
 	}
 }
@@ -284,8 +302,8 @@ func TestNotificationProbeFansOutOnlyAuthorizedCounts(t *testing.T) {
 	if after[a]-before[a] != 1 || after[b]-before[b] != 1 {
 		t.Fatalf("one sample per account, not per tab: before=%v after=%v", before, after)
 	}
-	if audit.counter.count("probe")-probes != 1 || audit.counter.count("count")-pending != 3 {
-		t.Fatal("job probe/pending batching or notification dedup changed")
+	if audit.counter.count("probe")-probes != 1 || audit.counter.count("count")-pending != 4 {
+		t.Fatal("job probe batching or the dedup of the counts per account changed")
 	}
 
 	notificationProbeRows(t, fixture, a, 1) // Ensure A has a visible unread row that evaluates the error.
@@ -333,7 +351,7 @@ func TestNotificationProbeBoundsOneAccountWithoutLosingOthers(t *testing.T) {
 	db := &database.DB{Pool: pool}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	counts, err := db.UnreadCounts(ctx, []string{a, b, a})
+	counts, err := sampledUnread(ctx, db, []string{a, b, a})
 	if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
 		t.Fatalf("individual timeout was not bounded separately: %v/%v", err, ctx.Err())
 	}
@@ -348,7 +366,7 @@ func TestNotificationProbeBoundsOneAccountWithoutLosingOthers(t *testing.T) {
 	if !timedOut {
 		t.Fatal("the slow count did not receive its deadline")
 	}
-	if got, err := db.UnreadCounts(t.Context(), []string{a, b}); err != nil || got[a] != 1 || got[b] != 2 {
+	if got, err := sampledUnread(t.Context(), db, []string{a, b}); err != nil || got[a] != 1 || got[b] != 2 {
 		t.Fatalf("count pool did not recover: %v/%v", got, err)
 	}
 }
@@ -361,7 +379,7 @@ func TestNotificationProbeContainsPanicsPerAccount(t *testing.T) {
 	pool, audit := notificationProbePool(t, fixture, true, 2)
 	audit.panicAccount = a
 	db := &database.DB{Pool: pool}
-	counts, err := db.UnreadCounts(t.Context(), []string{a, b})
+	counts, err := sampledUnread(t.Context(), db, []string{a, b})
 	if err == nil || !strings.Contains(err.Error(), "synthetic notification count panic") {
 		t.Fatalf("sample panic did not become a failed count: %v", err)
 	}
@@ -372,7 +390,7 @@ func TestNotificationProbeContainsPanicsPerAccount(t *testing.T) {
 	audit.mu.Lock()
 	audit.panicAccount = ""
 	audit.mu.Unlock()
-	if got, err := db.UnreadCounts(t.Context(), []string{a, b}); err != nil || got[a] != 1 || got[b] != 2 {
+	if got, err := sampledUnread(t.Context(), db, []string{a, b}); err != nil || got[a] != 1 || got[b] != 2 {
 		t.Fatalf("count pool did not recover after panic: %v/%v", got, err)
 	}
 }
@@ -394,7 +412,7 @@ func TestNotificationProbeLimitsConcurrentAccountSamples(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	started := time.Now()
-	counts, err := db.UnreadCounts(ctx, accounts)
+	counts, err := sampledUnread(ctx, db, accounts)
 	elapsed := time.Since(started)
 	if err != nil || len(counts) != len(accounts) {
 		t.Fatalf("bounded complete sample: %v/%v", counts, err)

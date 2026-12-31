@@ -2,9 +2,15 @@ package database
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
@@ -91,5 +97,51 @@ func TestAccountWorkOutlivesItsRequest(t *testing.T) {
 	var stored bool
 	if err := e.pool.QueryRow(e.ctx, `SELECT EXISTS (SELECT 1 FROM terra_incognita_cache WHERE user_id = $1)`, e.user).Scan(&stored); err != nil || !stored {
 		t.Fatalf("stored area: %t, %v", stored, err)
+	}
+}
+
+// slowCounts delays the pending count of one account and the notification
+// count of another beyond the limit of the notification count.
+type slowCounts struct{ pending, unread string }
+
+func (s slowCounts) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if len(data.Args) != 1 {
+		return ctx
+	}
+	account := fmt.Sprint(data.Args[0])
+	if (strings.Contains(data.SQL, "enrichment_status") && account == s.pending) ||
+		(strings.Contains(data.SQL, "FROM notifications") && account == s.unread) {
+		time.Sleep(unreadCountTimeout + 200*time.Millisecond)
+	}
+	return ctx
+}
+
+func (slowCounts) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// The job display reads both counters of an account in one pass on one
+// connection of that account. The pending count has the time of its caller;
+// only the notification count has a short limit of its own, and its failure
+// leaves the other counter.
+func TestAccountCountsShareOnePass(t *testing.T) {
+	e := newVTEnv(t)
+	other := insertTestUser(t, e.db)
+	for _, account := range []string{e.user, other} {
+		e.exec(`INSERT INTO activities (user_id, sport_type, started_at, enrichment_status) VALUES ($1, 'cycling', now(), 'pending')`, account)
+		e.exec(`INSERT INTO notifications (user_id, category, title) VALUES ($1, 'system', 'sample')`, account)
+	}
+	pool, sw := strict.Open(t, slowCounts{pending: e.user, unread: other})
+	db := &DB{Pool: pool, Accounts: sw}
+
+	before := pool.Stat().AcquireCount()
+	counts, err := db.SampleAccountCounts(t.Context(), []string{e.user, other, e.user})
+	if got := pool.Stat().AcquireCount() - before; got != 2 {
+		t.Errorf("%d connections taken for two accounts, want one each", got)
+	}
+	slow, cut := counts[e.user], counts[other]
+	if slow.PendingEnrichments == nil || *slow.PendingEnrichments != 1 || slow.UnreadNotifications == nil || *slow.UnreadNotifications != 1 {
+		t.Errorf("counters after a slow pending count: %+v", slow)
+	}
+	if cut.PendingEnrichments == nil || *cut.PendingEnrichments != 1 || cut.UnreadNotifications != nil || err == nil {
+		t.Errorf("counters after a notification count beyond its limit: %+v, %v", cut, err)
 	}
 }

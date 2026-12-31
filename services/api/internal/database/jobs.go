@@ -805,35 +805,14 @@ func (db *DB) HasRunningJobGlobal(ctx context.Context, jobType string) (bool, er
 	return exists, err
 }
 
+// pendingEnrichmentsSQL counts the activities of $1 that still wait for
+// their enrichment.
+const pendingEnrichmentsSQL = `SELECT COUNT(*) FROM activities WHERE user_id = $1::uuid AND enrichment_status = 'pending'`
+
 // CountPendingEnrichments counts the user's activities that still wait for
 // their enrichment.
 func (db *DB) CountPendingEnrichments(ctx context.Context, userID string) (int, error) {
-	counts, err := db.PendingEnrichmentCounts(ctx, []string{userID})
-	return counts[userID], err
-}
-
-// PendingEnrichmentCounts returns CountPendingEnrichments of several users.
-// Users without such activities are missing from the result.
-func (db *DB) PendingEnrichmentCounts(ctx context.Context, userIDs []string) (map[string]int, error) {
-	return db.countByUser(ctx,
-		`SELECT user_id::text, COUNT(*) FROM activities
-		 WHERE user_id = ANY($1::uuid[]) AND enrichment_status = 'pending' GROUP BY user_id`, userIDs)
-}
-
-// countByUser runs a query that returns user IDs with a count each.
-func (db *DB) countByUser(ctx context.Context, query string, userIDs []string) (map[string]int, error) {
-	rows, err := db.Pool.Query(ctx, query, userIDs)
-	if err != nil {
-		return nil, err
-	}
-	counts := map[string]int{}
-	var userID string
 	var count int
-	if _, err := pgx.ForEachRow(rows, []any{&userID, &count}, func() error {
-		counts[userID] = count
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	return counts, nil
+	err := db.Pool.QueryRow(ctx, pendingEnrichmentsSQL, userID).Scan(&count)
+	return count, err
 }

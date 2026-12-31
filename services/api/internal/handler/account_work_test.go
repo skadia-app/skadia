@@ -2,8 +2,10 @@ package handler
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
@@ -12,6 +14,48 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 )
+
+// One probe serves the streams of an administrator and of another account.
+// It reads the queue once and each counter as its account: every stream
+// gets the marks of its own lists and its own counts.
+func TestJobStreamWatchKeepsAccountsApart(t *testing.T) {
+	fixture := testdb.Open(t)
+	unbound := &database.DB{Pool: fixture}
+	admin, user := insertTestUser(t, fixture, WithIsAdmin(true)), insertTestUser(t, fixture)
+	seedStreamJob(t, fixture, admin, "osm_import")
+	seedStreamJob(t, fixture, user, "photo_clip_embed")
+	seedStreamJob(t, fixture, database.SystemJobUserID, "osm_import")
+	notificationProbeRows(t, fixture, admin, 2)
+	notificationProbeRows(t, fixture, user, 1)
+	execStreamSQL(t, fixture, `INSERT INTO activities (user_id, sport_type, started_at, enrichment_status) VALUES ($1, 'cycling', NOW(), 'pending')`, user)
+
+	pool, sw := strict.Open(t)
+	db := &database.DB{Pool: pool, Accounts: sw}
+	subs := map[string]*jobStreamSubscription{}
+	var w jobStreamWatch
+	w.streams = map[*jobStreamSubscription]struct{}{}
+	for _, id := range []string{admin, user} {
+		subs[id] = &jobStreamSubscription{userID: id, isAdmin: id == admin, ready: make(chan struct{}, 1)}
+		w.streams[subs[id]] = struct{}{}
+	}
+	w.probe(t.Context(), db, true)
+
+	for id, want := range map[string][2]int{admin: {0, 2}, user: {1, 1}} {
+		got := subs[id].take()
+		listed, err := unbound.ListedJobMarks(t.Context(), []string{id}, id == admin, hiddenTaskKeys())
+		if err != nil {
+			t.Fatal(err)
+		}
+		marks := listed.For(id, id == admin)
+		if !maps.Equal(got.marks, marks) || strings.Contains(marks[database.JobSourceBackground], "/") != (id == admin) {
+			t.Errorf("marks of %s: %v, want %v", id, got.marks, marks)
+		}
+		c := got.counts
+		if c.pendingEnrichments == nil || c.unreadNotifications == nil || *c.pendingEnrichments != want[0] || *c.unreadNotifications != want[1] {
+			t.Errorf("counts of %s: %v, want %v", id, c, want)
+		}
+	}
+}
 
 // The reply of the assistant is stored after the stream has ended, as the
 // account of the request.

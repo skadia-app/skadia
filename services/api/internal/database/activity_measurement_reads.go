@@ -34,7 +34,7 @@ func (db *DB) withOwnedActivityMeasurementTx(ctx context.Context, userID, activi
 		return fmt.Errorf("unsupported activity measurement scope")
 	}
 	scope := requestActivityScope{measurementID: activityID, measurementMode: mode}
-	return db.withRequestActivityScope(ctx, userID, requestReadSnapshot, scope, func(tx pgx.Tx, accountID string) error {
+	return db.withRequestActivityScope(ctx, db.Pool, userID, requestReadSnapshot, scope, func(tx pgx.Tx, accountID string) error {
 		var rootID string
 		err := tx.QueryRow(ctx, `SELECT id::text FROM public.activities
             WHERE id = $1 AND user_id = $2`, activityID, accountID).Scan(&rootID)
