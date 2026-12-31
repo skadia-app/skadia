@@ -2,9 +2,9 @@
 # Checks with the Go toolchain on PATH that the two parts of a split package
 # (scripts/go-test-shard.sh --test-flags) run every test exactly once between
 # them, and so do the shards of a single test and the shard with the rest of
-# their package. Builds a throwaway package whose test names cover every first
-# letter and runs it once per part with the flags the script prints. Needs
-# Go and no database.
+# their package. The two parts of account-modes share its subtests. Builds a
+# throwaway package whose test names cover every first letter and runs it once
+# per part with the flags the script prints. Needs Go and no database.
 set -euo pipefail
 
 # sort and comm must agree on the order, whatever the locale is.
@@ -69,8 +69,19 @@ GO
     printf 'func Test%sletter(t *testing.T) {}\n' "$letter"
   done
   # The tests with a shard of their own, and one each whose name only starts like it.
+  # Their subtests start with every letter and have subtests of their own.
   for single in "${singles[@]}"; do
-    printf 'func %s(t *testing.T) {}\nfunc %sMore(t *testing.T) {}\n' "$single" "$single"
+    cat <<GO
+func ${single}More(t *testing.T) {}
+func ${single}(t *testing.T) {
+	for area := 'a'; area <= 'z'; area++ {
+		t.Run(string(area)+"rea", func(t *testing.T) {
+			t.Run("zulu", func(t *testing.T) {})
+			t.Run("alpha", func(t *testing.T) {})
+		})
+	}
+}
+GO
   done
 } > "$TEST_ROOT/selection_test.go"
 
@@ -92,7 +103,7 @@ for pkg in handler database single; do
     part="$(started "${flags[@]}")"
     [[ -n "$part" ]] || fail "${parts[i]} ran nothing (${flags[*]})"
     if [[ "$pkg" == single && -n "${singles[i]:-}" ]]; then
-      [[ "$part" == "${singles[i]}" ]] || fail "${parts[i]} ran something else than ${singles[i]}: $part"
+      ! grep -qvE "^${singles[i]}(/|$)" <<<"$part" || fail "${parts[i]} ran something else than ${singles[i]}: $part"
     fi
     # A subtest follows its parent, whatever its own name.
     case "${parts[i]}" in
@@ -110,4 +121,13 @@ for pkg in handler database single; do
   fi
   echo "$pkg: $counts of $(wc -l <<<"$all") started names"
 done
+
+# The test itself starts in both of its parts, each subtest in one of them.
+areas=""
+for part in account-modes-1 account-modes-2; do
+  mapfile -t flags < <("$SCRIPT_UNDER_TEST" --test-flags "$part")
+  names="$(started "${flags[@]}" | grep -vxF "${singles[0]}")" || fail "$part ran no subtest of ${singles[0]}"
+  areas+="$names"$'\n'
+done
+[[ "$(printf '%s' "$areas" | sort)" == "$(grep "^${singles[0]}/" <<<"$all")" ]] || fail "the parts of account-modes do not run every subtest once"
 echo "go-test-shard selection: passed"

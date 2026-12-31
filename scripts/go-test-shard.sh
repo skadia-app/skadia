@@ -10,14 +10,15 @@
 #
 # --shards prints the shards that one job of the test workflow runs side by
 # side, one per line. The groups and their shards:
-#   handler   handler-1 handler-2 account-modes
-#   database  database-1 database-2 rest-3
+#   handler   handler-1 handler-2 account-modes-1
+#   database  database-1 database-2 rest-3 account-modes-2
 #   rest      rest-1 rest-2 server-takeover
 # Shards of the race detector workflow, one in each job:
 #   handler-1 handler-2 database rest-1 rest-2 rest-3 account-modes
 #   server-takeover
 #
-# Both workflows split handler. Only the test workflow splits database.
+# Both workflows split handler. Only the test workflow splits database and
+# account-modes.
 # Each split uses one expression on the test name: part 1 runs the tests that
 # match it (-run), part 2 those that do not (-skip). A test matches or it
 # does not, so every test runs in exactly one part, also one added later,
@@ -32,7 +33,9 @@
 # account-modes and server-takeover each run one test of cmd/api alone: the
 # comparison of the account modes and the takeover between two servers. Both
 # start several servers and take minutes. The rest shards skip these tests in
-# their packages.
+# their packages. The two parts of account-modes share the areas, which are
+# the subtests of its test, by their first letter, and a new area falls into
+# one of them. Only the undivided run notices a mask that no area uses.
 # Every test in services/api outside the migrations package lands in exactly
 # one shard of each workflow.
 
@@ -50,6 +53,7 @@ database_split='^Test[A-K]'
 modes_test=TestAccountModes
 takeover_test=TestServerTakeover
 single_package=cmd/api
+modes_split="^$modes_test\$/^[a-j]"
 
 # Seconds in the test workflow of the other packages that take five or more,
 # longest first. A package without an entry counts as one second. Update the
@@ -78,7 +82,7 @@ internal/valuecheck 6
 '
 
 usage() {
-    echo "usage: $0 [--test-flags] <handler-1|handler-2|database[-1|-2]|rest-1|rest-2|rest-3|account-modes|server-takeover>" >&2
+    echo "usage: $0 [--test-flags] <handler-1|handler-2|database[-1|-2]|rest-1|rest-2|rest-3|account-modes[-1|-2]|server-takeover>" >&2
     echo "       $0 --shards <handler|database|rest>" >&2
     exit 2
 }
@@ -86,10 +90,10 @@ usage() {
 if [ "${1:-}" = "--shards" ]; then
     [ "$#" -eq 2 ] || usage
     case "$2" in
-        # The job with the shortest tests also runs the test with its own shard.
-        handler) printf '%s\n' handler-1 handler-2 account-modes ;;
+        # The two jobs with the shortest tests also share account-modes.
+        handler) printf '%s\n' handler-1 handler-2 account-modes-1 ;;
         # The database tests are short enough for a third shard next to them.
-        database) printf '%s\n' database-1 database-2 rest-3 ;;
+        database) printf '%s\n' database-1 database-2 rest-3 account-modes-2 ;;
         rest) printf '%s\n' rest-1 rest-2 server-takeover ;;
         *) usage ;;
     esac
@@ -114,6 +118,14 @@ case "$shard" in
     account-modes)
         packages=single
         select=(-run "^$modes_test\$")
+        ;;
+    account-modes-1)
+        packages=single
+        select=(-run "$modes_split")
+        ;;
+    account-modes-2)
+        packages=single
+        select=(-run "^$modes_test\$" -skip "$modes_split")
         ;;
     server-takeover)
         packages=single
