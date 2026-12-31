@@ -146,7 +146,7 @@ async def service(monkeypatch):
 
     class Pool:
         @contextlib.asynccontextmanager
-        async def acquire(self):
+        async def acquire(self, timeout=None):
             yield Connection()
 
     async def get_pool():
@@ -437,3 +437,20 @@ async def test_shutdown_returns_the_slots_of_waiting_analytics_jobs(service):
     assert [(msg.acked, msg.naked, msg.delay) for msg in messages] == [(0, 1, 30), (0, 1, 30), (1, 0, None)]
     await assert_all_slots_free()
     await asyncio.wait_for(nats_analytics._analytics_semaphores[FIRST_USER].acquire(), 1)
+
+
+async def test_stuck_analytics_job_gives_its_slots_to_the_next(service, monkeypatch):
+    monkeypatch.setattr(nats_analytics, "ANALYTICS_WORK_TIMEOUT_SECONDS", 0.1)
+    service.finish_analytics.clear()
+    stuck, last, waiting = (message(user_id=FIRST_USER) for _ in range(3))
+    last.metadata.num_delivered = nats_runtime.MAX_RETRIES
+    service.add("analytics", stuck, last, waiting)
+
+    await wait_until(lambda: stuck.naked == 1)
+    await wait_until(lambda: last.acked == 1)
+    # Its wait was longer than the limit, which only counts the computation.
+    assert not waiting.is_acked
+    service.finish_analytics.set()
+    await wait_until(lambda: waiting.acked == 1)
+    await service.stop()
+    await assert_all_slots_free()

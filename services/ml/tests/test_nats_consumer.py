@@ -170,7 +170,7 @@ class _FakePool:
     def __init__(self, conn):
         self._conn = conn
 
-    def acquire(self):
+    def acquire(self, timeout=None):
         conn = self._conn
 
         @contextlib.asynccontextmanager

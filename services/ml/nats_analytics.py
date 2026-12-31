@@ -24,6 +24,14 @@ logger = logging.getLogger("nats_consumer")
 MAX_CONCURRENT_ANALYTICS_PER_USER = 1
 ANALYTICS_HEARTBEAT_SECONDS = 60
 
+# The heartbeat would renew the delivery of a stuck job forever. A computation
+# normally takes seconds; allow as long as a delivery lasts without renewal
+# (ack_wait in nats_consumer.py). A clustering thread cannot be cancelled. It
+# ends by itself and its result is dropped, as only the task writes to the
+# database, but until then it uses the CPU without holding a slot.
+ANALYTICS_WORK_TIMEOUT_SECONDS = 300
+ANALYTICS_CONNECTION_TIMEOUT_SECONDS = 30
+
 # Per-user analytics semaphores (bounded: max _SEM_MAP_CAP entries).
 # Single asyncio event-loop required; do not access from multiple loops.
 _analytics_semaphores = _BoundedSemaphoreMap(MAX_CONCURRENT_ANALYTICS_PER_USER)
@@ -97,7 +105,10 @@ async def _process_analytics_message(
 
                 # Acquire a single connection for all analytics modules
                 # to avoid exhausting the pool (previously up to 9 connections)
-                async with pool.acquire() as conn:
+                async with (
+                    asyncio.timeout(ANALYTICS_WORK_TIMEOUT_SECONDS),
+                    pool.acquire(timeout=ANALYTICS_CONNECTION_TIMEOUT_SECONDS) as conn,
+                ):
                     # Each tuple: (cache_key, module_fn, self_writes)
                     # self_writes=True means the module wrote analytics_cache
                     # itself (in its own transaction); caller MUST NOT
@@ -161,7 +172,7 @@ async def _process_analytics_message(
                 _metrics["processed_total"] += 1
                 logger.info("analytics: recomputed all modules for user %s", user_id)
             except Exception as e:
-                logger.error("analytics: fatal error for user %s: %s", user_id, e)
+                logger.error("analytics: fatal error for user %s: %r", user_id, e)
                 _metrics["errors_total"] += 1
 
                 if _should_give_up(msg):
