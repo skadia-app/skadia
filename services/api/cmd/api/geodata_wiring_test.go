@@ -348,6 +348,15 @@ func TestEmitTaskEvent_ReachesTheRecomputeEventSchedule(t *testing.T) {
 // as the legacy file of tilesDir.
 func writeLegacyArchive(t *testing.T, tilesDir string) {
 	t.Helper()
+	if err := os.WriteFile(offlinemap.LegacyPath(tilesDir), syntheticArchive(t, map[string]any{"name": "synthetic"}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// syntheticArchive returns a minimal servable vector archive (one tile) with
+// the given metadata.
+func syntheticArchive(t *testing.T, metadata map[string]any) []byte {
+	t.Helper()
 	var tile bytes.Buffer
 	zw := gzip.NewWriter(&tile)
 	_, _ = zw.Write([]byte("synthetic tile"))
@@ -358,7 +367,7 @@ func writeLegacyArchive(t *testing.T, tilesDir string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	meta, err := pmtiles.SerializeMetadata(map[string]any{"name": "synthetic"}, pmtiles.Gzip)
+	meta, err := pmtiles.SerializeMetadata(metadata, pmtiles.Gzip)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,9 +383,7 @@ func writeLegacyArchive(t *testing.T, tilesDir string) {
 	out.Write(root)
 	out.Write(meta)
 	out.Write(tile.Bytes())
-	if err := os.WriteFile(offlinemap.LegacyPath(tilesDir), out.Bytes(), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	return out.Bytes()
 }
 
 // The offline gate of the planned area changes reads the worker state and

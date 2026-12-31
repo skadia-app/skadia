@@ -313,6 +313,9 @@ func suggestionsFrom(ctx context.Context, db DB, adminID string, areas []Area, c
 		return []Suggestion{}, nil
 	}
 
+	// The start points of every account are compared; the asking admin gets
+	// the aggregates only.
+	ctx = dbaccount.System(ctx, dbaccount.Compare)
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("suggestions: %w", err)

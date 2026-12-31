@@ -110,6 +110,13 @@ func checkGrantRange(t *testing.T, pool *pgxpool.Pool, first, last string, verif
 	if !slices.Equal(ruleSnapshot(t, pool), rules) {
 		t.Error("account rules changed after rollback")
 	}
+	for _, m := range all[start : end+1] {
+		if err := applyPendingMigration(ctx, pool, m); err != nil {
+			t.Fatal(err)
+		}
+		install()
+	}
+	requireSame(t, "upgrade after rollback", startupGrants(t, pool), after)
 }
 
 func checkStartupGrants(t *testing.T, pool *pgxpool.Pool) {
@@ -258,5 +265,48 @@ func TestMigration_WorkerSessions_Grants(t *testing.T) {
 			expected["column task_workers."+col+" "+roles["maps"]+" SELECT"] = owner + " f"
 		}
 		requireSame(t, "worker grants", after, expected)
+	})
+}
+
+func TestMigration_GeodataAdministration_Grants(t *testing.T) {
+	pool, err := pgxpool.New(t.Context(), testdb.EmptyDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	checkGrantRange(t, pool, "_geodata_administration.up.sql", "_geodata_administration.up.sql", func(_, expected, after, roles map[string]string, owner string) {
+		role := roles["admin"]
+		// The administration reads the areas, their files and the requests, and
+		// creates whole areas. On existing areas it writes only the columns of a
+		// request or a decision, not what a run records. It deletes nothing.
+		for rel, columns := range map[string]struct{ insert, update string }{
+			"geo_areas": {"*", "label,features,categories,auto_update,desired_rev,refresh_requested_at,requested_ops," +
+				"manual_requested_at,manual_ignore_disk,last_error,next_attempt_at,offline_max_zoom,offline_refresh_requested_at,updated_at"},
+			"geo_sources":       {"id,pbf_url,state", "size_bytes,size_checked_at,updated_at"},
+			"geo_artifacts":     {"", "cleanup_requested_at,updated_at"},
+			"geo_offline_state": {"move_requested_at,legacy_replace_confirmed_at", "move_requested_at,legacy_replace_confirmed_at,updated_at"},
+			"geo_offline_cells": {"", "error,next_attempt_at,updated_at"},
+			"geo_area_requests": {"", "status,decided_by,decided_at,decision_note,area_id"},
+		} {
+			rights := "SELECT"
+			expected["relation "+rel+" "+role+" SELECT"] = owner + " f"
+			for _, op := range []struct{ name, columns string }{{"INSERT", columns.insert}, {"UPDATE", columns.update}} {
+				switch op.columns {
+				case "":
+				case "*":
+					rights += ", " + op.name
+					expected["relation "+rel+" "+role+" "+op.name] = owner + " f"
+				default:
+					rights += ", " + op.name + " (" + op.columns + ")"
+					for col := range strings.SplitSeq(op.columns, ",") {
+						expected["column "+rel+"."+col+" "+role+" "+op.name] = owner + " f"
+					}
+				}
+			}
+			expected["purpose admin "+rel] = `{"rel": "` + rel + `", "task": "admin", "locks": false, "rights": "` + rights + `", "rows_only": null}`
+		}
+		// Only the requests have an owner.
+		expected["policy public.geo_area_requests.sk_rule_admin"] = "{" + role + "}|ALL|PERMISSIVE|true|true"
+		requireSame(t, "upgrade", after, expected)
 	})
 }

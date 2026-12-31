@@ -60,6 +60,14 @@ var adminPurposeRoutes = []struct {
 		"DELETE /llm-config/{role}/model-evals", "GET /llm-config/models", "POST /llm-config/models", "POST /llm-config/test",
 		"GET /llm-config/max-auto-confirm-level", "PUT /llm-config/max-auto-confirm-level",
 	}},
+	{"The map areas, their files and the area requests of all users belong to the instance; an account reads the areas and its own requests only.", []string{
+		"GET /geodata/catalog", "GET /geodata/areas", "POST /geodata/areas", "PATCH /geodata/areas/{id}", "DELETE /geodata/areas/{id}",
+		"POST /geodata/areas/{id}/{action}", "POST /geodata/areas/{id}/planned-changes", "DELETE /geodata/planned-changes/{id}",
+		"POST /geodata/plan", "GET /geodata/suggestions", "GET /geodata/storage", "GET /geodata/defaults", "PUT /geodata/defaults",
+		"POST /geodata/offline/update", "POST /geodata/offline/retry", "POST /geodata/cleanup", "DELETE /geodata/cleanup",
+		"POST /geodata/cleanup-intermediate", "DELETE /geodata/cleanup-intermediate",
+		"GET /geodata/requests", "POST /geodata/requests/{id}/approve", "POST /geodata/requests/{id}/decline",
+	}},
 }
 
 type passwordCheckTransport struct{}

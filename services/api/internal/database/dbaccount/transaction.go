@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func policyOf(tx pgx.Tx) *Switch {
@@ -20,6 +21,22 @@ func policyOf(tx pgx.Tx) *Switch {
 // only the transaction. Its owning pool supplies the binding policy.
 func InSystem(ctx context.Context, tx pgx.Tx, p Purpose, fn func(context.Context) error) error {
 	return policyOf(tx).InSystem(ctx, tx, p, fn)
+}
+
+// Execer is what a component gets that works on a pool or in the
+// transaction of its caller.
+type Execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+// OnSystem runs fn with the rights of p on q: as a part of the transaction
+// when q is one (InSystem), otherwise each statement on its own. Use the
+// supplied context for every statement of fn.
+func OnSystem(ctx context.Context, q Execer, p Purpose, fn func(context.Context) error) error {
+	if tx, ok := q.(pgx.Tx); ok {
+		return InSystem(ctx, tx, p, fn)
+	}
+	return fn(System(ctx, p))
 }
 
 // InSystem gives one part of an open transaction the rights of p. Use

@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/osm/osmtables"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -186,7 +187,12 @@ func Storage(ctx context.Context, q Querier, v Volumes) (StorageSummary, error) 
 		Scan(&out.Database.OSMBytes); err != nil {
 		return StorageSummary{}, fmt.Errorf("storage: osm tables: %w", err)
 	}
-	if out.UnassignedOSMRows, err = countUnassignedOSMRows(ctx, q); err != nil {
+	// The catalog lists only the tables a role has rights on, so the count
+	// works for the maps, which have rights on all registered ones.
+	if err := dbaccount.OnSystem(ctx, q, dbaccount.Maps, func(ctx context.Context) (err error) {
+		out.UnassignedOSMRows, err = countUnassignedOSMRows(ctx, q)
+		return err
+	}); err != nil {
 		return StorageSummary{}, err
 	}
 	areas, err := ListAreas(ctx, q)
