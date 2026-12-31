@@ -246,7 +246,7 @@ func TestValidateSQLAllowsWhitelistedCTEAndUnion(t *testing.T) {
 }
 
 func TestAutofixSQL(t *testing.T) {
-	got := AutofixSQL(`SELECT ROUND(SUM(duration_s)/3600.0, 1), agt.elevation FROM activity_geo_tags agt`)
+	got := autofixSQL(`SELECT ROUND(SUM(duration_s)/3600.0, 1), agt.elevation FROM activity_geo_tags agt`)
 	if !strings.Contains(got, "elapsed_time_s") {
 		t.Fatalf("autofix did not rewrite duration_s: %s", got)
 	}

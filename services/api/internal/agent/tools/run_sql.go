@@ -45,7 +45,7 @@ func executeRunSQL(ctx context.Context, deps *Deps, userID string, args json.Raw
 		return nil, agent.ErrSQLArguments
 	}
 	rights := agent.AccessRightsFrom(ctx)
-	if closed := agent.SQLClosedAreas(sql, rights); len(closed) > 0 {
+	if closed := agent.NewSQLQuery(sql).ClosedAreas(rights); len(closed) > 0 {
 		return nil, &agent.AccessDeniedError{Tool: "run_sql", Reason: agent.ToolUnavailableDisabledByUser, Areas: closed}
 	}
 	rows, more, err := deps.SQLAgent.ExecuteSQL(ctx, sql, userID, rights.ReadableAreas(), 100)

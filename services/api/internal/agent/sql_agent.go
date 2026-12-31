@@ -94,7 +94,15 @@ func NewSQLAgent(db *database.DB) *SQLAgent {
 	return &SQLAgent{db: db}
 }
 
+// ValidateSQL checks a query in the form ExecuteSQL would run.
 func ValidateSQL(sql string) error {
+	return NewSQLQuery(sql).Validate()
+}
+
+// Validate decides whether the query may run at all. The data areas and the
+// account's rows are separate checks.
+func (q SQLQuery) Validate() error {
+	sql := q.Text
 	if sqlCatalogNames.MatchString(sql) {
 		return sqlCatalog
 	}
@@ -103,8 +111,8 @@ func ValidateSQL(sql string) error {
 		return sqlOperation
 	}
 
-	analysis, err := AnalyzeSQL(sql)
-	if err != nil || analysis.MultiStatement || analysis.FirstToken == "" {
+	analysis := q.analysis
+	if q.err != nil || analysis.MultiStatement || analysis.FirstToken == "" {
 		return sqlStatement
 	}
 	if (!isKeyword(analysis.FirstToken, "select") && !isKeyword(analysis.FirstToken, "with")) ||
@@ -119,7 +127,7 @@ func ValidateSQL(sql string) error {
 	return nil
 }
 
-func AutofixSQL(sql string) string {
+func autofixSQL(sql string) string {
 	fixed := sql
 	prev := ""
 	for fixed != prev {
@@ -151,14 +159,14 @@ func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, areas []R
 		maxRows = 100
 	}
 
-	sql = AutofixSQL(sql)
-	if err := ValidateSQL(sql); err != nil {
+	query := NewSQLQuery(sql)
+	if err := query.Validate(); err != nil {
 		return nil, false, fmt.Errorf("SQL validation failed: %w", err)
 	}
 	if err := a.db.Accounts.CheckAccount(ctx, userID); err != nil {
 		return nil, false, err
 	}
-	if err := a.checkCurrentSources(ctx, sql, userID); err != nil {
+	if err := a.checkCurrentSources(ctx, query, userID); err != nil {
 		return nil, false, err
 	}
 
@@ -194,7 +202,7 @@ func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, areas []R
 	}
 
 	// The checks above have read the query as it was sent.
-	limited, err := limitSQLColumns(sql)
+	limited, err := limitSQLColumns(query.Text)
 	if err != nil {
 		return nil, false, err
 	}
@@ -229,16 +237,12 @@ func sqlAreaSetting(areas []ReadScope) string {
 	return strings.Join(names, ",")
 }
 
-// SQLClosedAreas returns the data areas of the tables a query names that
+// ClosedAreas returns the data areas of the tables a query names that
 // rights does not open, in display order. It exists for a clear message;
 // a table AnalyzeSQL misses yields no rows.
-func SQLClosedAreas(sql string, rights AccessRights) []ReadScope {
-	analysis, err := AnalyzeSQL(sql)
-	if err != nil {
-		return nil
-	}
+func (q SQLQuery) ClosedAreas(rights AccessRights) []ReadScope {
 	closed := map[ReadScope]bool{}
-	for _, table := range analysis.Tables {
+	for _, table := range q.Tables() {
 		if area, ok := SQLTableArea(table); ok && !rights.CanRead(area) {
 			closed[area] = true
 		}
@@ -251,12 +255,8 @@ func SQLClosedAreas(sql string, rights AccessRights) []ReadScope {
 // answer from the journal.
 var journalKept = []string{"gear_service_events", "gear_service_intervals"}
 
-func (a *SQLAgent) checkCurrentSources(ctx context.Context, sql, userID string) error {
-	analysis, err := AnalyzeSQL(sql)
-	if err != nil {
-		return sqlStatement
-	}
-	if !slices.ContainsFunc(analysis.Tables, func(table string) bool { return slices.Contains(journalKept, table) }) {
+func (a *SQLAgent) checkCurrentSources(ctx context.Context, query SQLQuery, userID string) error {
+	if !slices.ContainsFunc(query.Tables(), func(table string) bool { return slices.Contains(journalKept, table) }) {
 		return nil
 	}
 	switched, err := a.db.WorkshopTakenOver(ctx, userID)
