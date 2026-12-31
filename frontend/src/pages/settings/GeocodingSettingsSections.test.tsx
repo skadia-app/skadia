@@ -6,12 +6,18 @@ import { fetchActiveJobs } from '@/api/jobs'
 import { i18n } from '@/i18n/i18n'
 import { GeocodingFallbackSection } from './GeocodingSettingsSections'
 
+const enrichment = vi.hoisted(() => ({ provider: 'photon', url: null as string | null, mutate: vi.fn() }))
+
 vi.mock('@/lib/useEnrichmentSettings', () => ({
   useEnrichmentSettings: () => ({
-    settings: { geocode_fallback_provider: 'photon', geocode_fallback_url: null, geocode_fallback_timeout_s: 5 },
+    settings: {
+      geocode_fallback_provider: enrichment.provider,
+      geocode_fallback_url: enrichment.url,
+      geocode_fallback_timeout_s: 5,
+    },
     isLoading: false,
     isError: false,
-    mutation: { mutate: vi.fn(), isPending: false },
+    mutation: { mutate: enrichment.mutate, isPending: false },
   }),
 }))
 
@@ -63,4 +69,26 @@ describe('starting a geocoding run', () => {
     const known = { jobs: [{ id: 'job-1', progress_current: 2 }], pending_enrichments: 0 }
     expect(await startBackfill(known)).toEqual(known)
   })
+})
+
+function renderSection(provider: string, url: string | null) {
+  enrichment.provider = provider
+  enrichment.url = url
+  enrichment.mutate.mockClear()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <GeocodingFallbackSection />
+    </QueryClientProvider>,
+  )
+}
+
+describe('server address of the place detection', () => {
+  it.each([
+    ['nominatim', 'https://nominatim.openstreetmap.org/reverse'],
+    ['photon', 'https://photon.komoot.io/reverse'],
+  ])('shows the full address of %s as the example', (provider, example) => {
+    renderSection(provider, null)
+    expect(screen.getByLabelText(i18n.t('settingsPage.geocoding.urlLabel'))).toHaveAttribute('placeholder', example)
+  })
+
 })

@@ -94,7 +94,11 @@ func (p *PhotonSearch) ForwardSearch(ctx context.Context, opts geosearch.SearchO
 		params.Set("lat", fmt.Sprintf("%.1f", pt.Lat))
 		params.Set("lon", fmt.Sprintf("%.1f", pt.Lng))
 	}
-	fullURL, err := buildProviderURL(base, params)
+	endpoint, err := completeEndpoint(base, "api", false)
+	if err != nil {
+		return nil, fmt.Errorf("photon search build url: %w", err)
+	}
+	fullURL, err := buildProviderURL(endpoint, params)
 	if err != nil {
 		return nil, fmt.Errorf("photon search build url: %w", err)
 	}

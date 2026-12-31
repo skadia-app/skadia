@@ -194,3 +194,35 @@ func TestNominatimReverse_BaseURLWithFragment(t *testing.T) {
 		t.Errorf("format param missing or wrong: %q", receivedQuery.Get("format"))
 	}
 }
+
+// Only an address without any path gets /reverse; other paths belong to the
+// service and stay as entered.
+func TestNominatimReverse_AddsReversePathToABareAddress(t *testing.T) {
+	var path, key string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, key = r.URL.Path, r.URL.Query().Get("key")
+		_, _ = w.Write([]byte(`{"address":{}}`))
+	}))
+	defer srv.Close()
+	base := publicEndpoint(t, srv)
+	withRelaxedLimiters(t)
+	for _, tt := range []struct{ entered, path, key string }{
+		{"", "/reverse", ""},
+		{"/", "/reverse", ""},
+		{"?key=abc", "/reverse", "abc"},
+		{"/reverse", "/reverse", ""},
+		{"/reverse.php", "/reverse.php", ""},
+		{"/nominatim", "/nominatim", ""},
+	} {
+		n := &Nominatim{BaseURL: base + tt.entered, Timeout: 2 * time.Second}
+		if _, err := n.Reverse(context.Background(), 47.2, 11.4, "de"); err != nil {
+			t.Fatalf("entered %q: %v", tt.entered, err)
+		}
+		if path != tt.path || key != tt.key {
+			t.Errorf("entered %q: path %q key %q, want %q %q", tt.entered, path, key, tt.path, tt.key)
+		}
+		if n.Endpoint() != base+tt.entered {
+			t.Errorf("entered %q: endpoint %q changed", tt.entered, n.Endpoint())
+		}
+	}
+}

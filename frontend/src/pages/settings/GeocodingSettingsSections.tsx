@@ -13,8 +13,8 @@ const GEOCODE_PROVIDER_OPTIONS = [{ value: 'off' }, { value: 'nominatim' }, { va
 type GeocodeProvider = (typeof GEOCODE_PROVIDER_OPTIONS)[number]['value']
 
 const GEOCODE_PLACEHOLDERS: Record<Exclude<GeocodeProvider, 'off'>, string> = {
-  nominatim: 'https://nominatim.openstreetmap.org',
-  photon: 'https://photon.komoot.io',
+  nominatim: 'https://nominatim.openstreetmap.org/reverse',
+  photon: 'https://photon.komoot.io/reverse',
 }
 
 export function GeocodingFallbackSection() {

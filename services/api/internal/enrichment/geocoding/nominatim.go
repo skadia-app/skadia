@@ -92,7 +92,11 @@ func (n *Nominatim) Reverse(ctx context.Context, lat, lng float64, lang string) 
 	extra.Set("zoom", "14")
 	extra.Set("accept-language", lang)
 
-	fullURL, err := buildProviderURL(base, extra)
+	endpoint, err := completeEndpoint(base, "reverse", false)
+	if err != nil {
+		return nil, fmt.Errorf("nominatim build url: %w", err)
+	}
+	fullURL, err := buildProviderURL(endpoint, extra)
 	if err != nil {
 		return nil, fmt.Errorf("nominatim build url: %w", err)
 	}

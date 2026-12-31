@@ -190,3 +190,43 @@ func TestPhotonReverse_AsksForLanguagesInTheHeader(t *testing.T) {
 		}
 	}
 }
+
+// Photon answers reverse lookups under /reverse only. An address entered
+// without it gets it added, one that has it stays as entered.
+func TestPhotonReverse_AddsReversePath(t *testing.T) {
+	var path, key string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, key = r.URL.Path, r.URL.Query().Get("key")
+		_, _ = w.Write([]byte(`{"features":[]}`))
+	}))
+	defer srv.Close()
+	base := publicEndpoint(t, srv)
+	withRelaxedLimiters(t)
+	for _, tt := range []struct{ entered, path, key string }{
+		{"", "/reverse", ""},
+		{"/", "/reverse", ""},
+		{"/reverse", "/reverse", ""},
+		{"/reverse/", "/reverse/", ""},
+		{"/photon", "/photon/reverse", ""},
+		{"/photon/", "/photon/reverse", ""},
+		{"/photon/reverse", "/photon/reverse", ""},
+		// The search address of the same server.
+		{"/api", "/reverse", ""},
+		{"/photon/api/", "/photon/reverse", ""},
+		{"/api/reverse", "/api/reverse", ""},
+		{"?key=abc", "/reverse", "abc"},
+		{"/reverse?key=abc", "/reverse", "abc"},
+	} {
+		p := &Photon{BaseURL: base + tt.entered, Timeout: 2 * time.Second}
+		if _, err := p.Reverse(context.Background(), 47.2, 11.4, "de"); err != nil {
+			t.Fatalf("entered %q: %v", tt.entered, err)
+		}
+		if path != tt.path || key != tt.key {
+			t.Errorf("entered %q: path %q key %q, want %q %q", tt.entered, path, key, tt.path, tt.key)
+		}
+		// The cache tells services apart by the address as entered.
+		if p.Endpoint() != base+tt.entered {
+			t.Errorf("entered %q: endpoint %q changed", tt.entered, p.Endpoint())
+		}
+	}
+}

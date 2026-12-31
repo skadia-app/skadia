@@ -101,6 +101,25 @@ func TestPhotonSearchAsksForTheInterfaceLanguage(t *testing.T) {
 	}
 }
 
+// The operator may give only the server; a path that is there stays.
+func TestPhotonSearchAddsTheSearchPathToABareAddress(t *testing.T) {
+	withRelaxedSearchLimiter(t)
+	var path string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		_, _ = w.Write([]byte(`{"features":[]}`))
+	}))
+	defer srv.Close()
+	for entered, want := range map[string]string{"": "/api", "/": "/api", "/api": "/api", "/photon": "/photon", "/search": "/search"} {
+		if _, err := (&PhotonSearch{BaseURL: srv.URL + entered}).ForwardSearch(context.Background(), geosearch.SearchOptions{Query: "x"}); err != nil {
+			t.Fatal(err)
+		}
+		if path != want {
+			t.Errorf("entered %q: path %q, want %q", entered, path, want)
+		}
+	}
+}
+
 // O5: errors, slow and oversized responses fail the search, so the service
 // reports the online search as unreachable.
 func TestPhotonSearchFailures(t *testing.T) {

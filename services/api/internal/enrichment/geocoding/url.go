@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"path"
+	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
@@ -38,5 +40,29 @@ func buildProviderURL(base string, extra url.Values) (string, error) {
 	// extra always sets single values in this package; replace wins.
 	maps.Copy(q, extra)
 	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+// completeEndpoint adds the path of an operation, such as "reverse", to a
+// service address entered without it. An address without any path always gets
+// it. With underPrefix, a path not ending in the operation is taken as the
+// prefix the service runs under, and a search path "api" at its end is
+// replaced.
+func completeEndpoint(base, operation string, underPrefix bool) (string, error) {
+	u, err := url.Parse(base)
+	if err != nil {
+		return "", fmt.Errorf("parse base: %w", outbound.WithoutURL(err))
+	}
+	last := path.Base(u.Path)
+	switch {
+	case strings.Trim(u.Path, "/") == "":
+		u = u.JoinPath(operation)
+	case !underPrefix || last == operation:
+		return base, nil
+	case last == "api":
+		u = u.JoinPath("..", operation)
+	default:
+		u = u.JoinPath(operation)
+	}
 	return u.String(), nil
 }

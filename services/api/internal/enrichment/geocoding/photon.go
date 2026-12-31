@@ -81,7 +81,11 @@ func (p *Photon) Reverse(ctx context.Context, lat, lng float64, lang string) (*R
 	// larger town across a valley, producing misleading "near X" results).
 	extra.Set("radius", "1")
 
-	fullURL, err := buildProviderURL(base, extra)
+	endpoint, err := completeEndpoint(base, "reverse", true)
+	if err != nil {
+		return nil, fmt.Errorf("photon build url: %w", err)
+	}
+	fullURL, err := buildProviderURL(endpoint, extra)
 	if err != nil {
 		return nil, fmt.Errorf("photon build url: %w", err)
 	}
