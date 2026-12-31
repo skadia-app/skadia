@@ -133,7 +133,7 @@ func TestRetryAfterDeadlock(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			calls := 0
-			err := retryAfterDeadlock(t.Context(), time.Nanosecond, func() error {
+			err := retryAfterDeadlock(t.Context(), deadlockAttempts, time.Nanosecond, func() error {
 				calls++
 				return tc.results[calls-1]
 			})
@@ -146,7 +146,7 @@ func TestRetryAfterDeadlock(t *testing.T) {
 	t.Run("cancelled while waiting", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		calls := 0
-		err := retryAfterDeadlock(ctx, time.Hour, func() error {
+		err := retryAfterDeadlock(ctx, deadlockAttempts, time.Hour, func() error {
 			calls++
 			cancel()
 			return deadlock

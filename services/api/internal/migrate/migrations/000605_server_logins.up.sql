@@ -24,6 +24,11 @@ ALTER FUNCTION public.skadia_lift_osm_metadata(bigint) SET search_path=pg_catalo
 CREATE VIEW skadia_rules.logins AS
 SELECT id,public.skadia_db_role('skadia_'||id) AS dbrole FROM unnest(ARRAY['api','mapwork']) id;
 
+-- Imports and repairs replace these tables, so the map login owns them.
+ALTER TABLE skadia_rules.map_data ADD COLUMN owned boolean NOT NULL DEFAULT false;
+UPDATE skadia_rules.map_data SET owned=true WHERE rel='dem.raster_tiles'
+    OR starts_with(rel,'osm_') AND rel NOT IN ('osm_country_boundary_sources','osm_import_regions');
+
 -- The rights a login has besides its roles. Reading damaged pages belongs to
 -- the repair of map tables and needs a setup login that may pass it on.
 CREATE VIEW skadia_rules.login_rights AS
@@ -75,7 +80,7 @@ $$;
 
 -- What a login lacks, as the statement that grants it. The owner of the
 -- rules needs the rights of a login to see and end its sessions and to
--- change what it owns.
+-- change the tables it owns.
 CREATE VIEW skadia_rules.login_gaps AS
 SELECT format('GRANT %I TO %I WITH INHERIT FALSE, SET TRUE',w.assumes,w.dbrole) AS command,true AS needed
 FROM skadia_rules.login_roles w WHERE NOT EXISTS (SELECT FROM pg_auth_members m
@@ -110,8 +115,28 @@ WHERE r.oid IS NULL OR NOT r.rolcanlogin
                     WHERE a.grantee=r.oid AND (a.is_grantable OR NOT EXISTS (SELECT FROM skadia_rules.login_rights g
                         WHERE g.dbrole=l.dbrole AND g.classid=d.classid AND g.objid=d.objid AND g.privilege=a.privilege_type)))
             WHEN 'o' THEN l.id='api' OR d.classid='pg_class'::regclass AND EXISTS (SELECT FROM skadia_rules.class c
-                WHERE to_regclass(c.rel)=d.objid)
+                LEFT JOIN skadia_rules.map_data m USING (rel) WHERE to_regclass(c.rel)=d.objid AND m.owned IS NOT TRUE)
             ELSE false END);
+
+-- What still has to change hands: the map tables, and what interrupted
+-- imports and repairs left behind, that is a copy of a map table or a schema
+-- with one. Schemas come first, because the new owner of a table needs its
+-- schema.
+CREATE VIEW skadia_rules.map_handover AS
+WITH work AS (
+    SELECT n.oid FROM pg_namespace n WHERE starts_with(n.nspname,'staging_') AND EXISTS (
+        SELECT FROM pg_class c JOIN skadia_rules.map_data m ON m.rel=c.relname WHERE m.owned AND c.relnamespace=n.oid AND c.relkind IN ('r','p'))
+)
+SELECT format('ALTER TABLE %s OWNER TO %I',c.oid::regclass,l.dbrole) AS command,m.rel,m.owned IS TRUE AS needed
+FROM skadia_rules.logins l CROSS JOIN pg_class c LEFT JOIN skadia_rules.map_data m ON to_regclass(m.rel)=c.oid
+WHERE l.id='mapwork' AND c.relkind IN ('r','p') AND c.relowner IS DISTINCT FROM to_regrole(l.dbrole)
+    AND (m.owned OR c.relnamespace IN (SELECT oid FROM work) OR c.relname ~ '_repair$' AND EXISTS (
+        SELECT FROM skadia_rules.map_data copy WHERE copy.owned AND to_regclass(copy.rel||'_repair')=c.oid))
+UNION ALL
+SELECT format('ALTER SCHEMA %I OWNER TO %I',n.nspname,l.dbrole),NULL,false
+FROM skadia_rules.logins l CROSS JOIN pg_namespace n WHERE l.id='mapwork' AND n.oid IN (SELECT oid FROM work)
+    AND n.nspowner IS DISTINCT FROM to_regrole(l.dbrole)
+ORDER BY 1;
 
 -- Functions of the application with the rights of their owner that another
 -- login has created. Some belong to a role of this installation on purpose.

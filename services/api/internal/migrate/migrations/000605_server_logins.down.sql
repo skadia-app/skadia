@@ -20,8 +20,9 @@ BEGIN
         ' AND g.rolname NOT IN (SELECT dbrole FROM logins)','');
 END
 $$;
-DROP VIEW skadia_rules.foreign_functions, skadia_rules.login_issues, skadia_rules.login_gaps,
+DROP VIEW skadia_rules.foreign_functions, skadia_rules.map_handover, skadia_rules.login_issues, skadia_rules.login_gaps,
     skadia_rules.login_roles, skadia_rules.login_rights, skadia_rules.logins;
+ALTER TABLE skadia_rules.map_data DROP COLUMN owned;
 
 ALTER FUNCTION public.skadia_lift_osm_metadata(bigint) SET search_path=pg_catalog;
 DO $$
