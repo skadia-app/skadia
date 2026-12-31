@@ -3,55 +3,16 @@ import { useTranslation } from 'react-i18next'
 import { useParams, Link } from 'react-router-dom'
 import { fetchWorkout } from '@/api/workouts'
 import { WorkoutOverview } from '@/components/activity/WorkoutOverview'
-import type { WorkoutStep } from '@/api/types'
+import { exerciseCategoryLabel } from '@/lib/exerciseCategories'
 import { fmtDuration, fmtDateCompact } from '@/lib/format'
 import type { WorkoutActivityRef } from '@/api/types'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-
-const INTENSITY_LABEL_KEYS: Record<number, string> = {
-  0: 'workoutDetail.intensities.interval',
-  1: 'workoutDetail.intensities.warmup',
-  2: 'workoutDetail.intensities.cooldown',
-  3: 'workoutDetail.intensities.rest',
-}
-
-const INTENSITY_BADGE: Record<number, string> = {
-  0: 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400',
-  1: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400',
-  2: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
-  3: 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400',
-}
-
-function formatStepDuration(
-  step: WorkoutStep,
-  t: ReturnType<typeof useTranslation>['t'],
-  formatDistance: (meters: number | null | undefined) => string,
-): string {
-  const dt = step.duration_type
-  const dv = step.duration_value
-
-  if (dt === 0 || dt == null) {
-    // Time-based: value in ms
-    if (dv != null) return fmtDuration(dv / 1000, 'short')
-    return '—'
-  }
-  if (dt === 1) {
-    // Distance-based: value in m
-    if (dv != null) return formatDistance(dv)
-    return '—'
-  }
-  if (dt >= 14 && dt <= 19) {
-    // Repeat step
-    if (dv != null) return t('workoutDetail.repeatTimes', { count: dv })
-    return t('workoutDetail.repeat')
-  }
-  return '—'
-}
+import { formatStepDuration, intensityLabel, workoutIntensity } from '@/lib/workoutSteps'
 
 export default function WorkoutDetailPage() {
   const { t } = useTranslation()
-  const { formatDistance, formatDistanceCompact } = useUnitFormatters()
+  const { formatDistance, formatDistanceCompact, options: unitOptions } = useUnitFormatters()
   const { id } = useParams<{ id: string }>()
   const {
     data: workout,
@@ -121,17 +82,8 @@ export default function WorkoutDetailPage() {
               </thead>
               <tbody>
                 {workout.steps.map((step, i) => {
-                  const intensityLabel =
-                    step.intensity != null
-                      ? INTENSITY_LABEL_KEYS[step.intensity]
-                        ? t(INTENSITY_LABEL_KEYS[step.intensity])
-                        : String(step.intensity)
-                      : '—'
-                  const badgeClass =
-                    step.intensity != null
-                      ? (INTENSITY_BADGE[step.intensity] ??
-                        'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400')
-                      : ''
+                  const intensity = intensityLabel(step.intensity, t)
+                  const exercise = exerciseCategoryLabel(step.exercise_category, t)
 
                   return (
                     <tr
@@ -140,18 +92,21 @@ export default function WorkoutDetailPage() {
                     >
                       <td className="px-4 py-2 text-neutral-400">{i + 1}</td>
                       <td className="px-4 py-2 font-medium">
-                        {step.step_name || '—'}
+                        {step.step_name || exercise || '—'}
+                        {step.step_name && exercise && exercise !== step.step_name && (
+                          <div className="text-xs text-neutral-400 font-normal">{exercise}</div>
+                        )}
                         {step.notes && <div className="text-xs text-neutral-400 font-normal">{step.notes}</div>}
                       </td>
                       <td className="px-4 py-2 tabular-nums text-neutral-600 dark:text-neutral-400">
-                        {formatStepDuration(step, t, formatDistance)}
+                        {formatStepDuration(step, t, unitOptions) ?? '—'}
                       </td>
                       <td className="px-4 py-2">
-                        {step.intensity != null ? (
+                        {intensity ? (
                           <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${badgeClass}`}
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${workoutIntensity(step.intensity).badgeClass}`}
                           >
-                            {intensityLabel}
+                            {intensity}
                           </span>
                         ) : (
                           <span className="text-neutral-400">—</span>

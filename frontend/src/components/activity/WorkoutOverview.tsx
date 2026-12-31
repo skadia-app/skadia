@@ -1,51 +1,34 @@
 import { useTranslation } from 'react-i18next'
 import type { Workout, WorkoutStep } from '@/api/types'
-import { fmtDuration } from '@/lib/format'
+import { exerciseCategoryLabel } from '@/lib/exerciseCategories'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-
-const INTENSITY_COLORS: Record<number, string> = {
-  0: 'bg-orange-400',
-  1: 'bg-green-400',
-  2: 'bg-green-300',
-  3: 'bg-blue-400',
-}
-
-const INTENSITY_LABEL_KEYS: Record<number, string> = {
-  0: 'interval',
-  1: 'warmup',
-  2: 'cooldown',
-  3: 'rest',
-}
+import { formatStepDuration, intensityLabel, stepDuration, workoutIntensity } from '@/lib/workoutSteps'
 
 interface Props {
   workout: Workout
 }
 
-function isRepeatStep(durationType?: number): boolean {
-  return durationType != null && durationType >= 14 && durationType <= 19
-}
-
-function isTimeBasedStep(durationType?: number): boolean {
-  return durationType === 0 || durationType == null
-}
-
+/** Width of a bar: its time in seconds, and the same share for every step without a known time. */
 function stepWeight(step: WorkoutStep): number {
-  if (isRepeatStep(step.duration_type)) return 0
-  if (isTimeBasedStep(step.duration_type)) return step.duration_value ?? 0
-  return 30000
+  const duration = stepDuration(step)
+  return (duration.kind === 'time' ? duration.seconds : null) ?? 30
 }
 
 export function WorkoutOverview({ workout }: Props) {
   const { t } = useTranslation()
-  const { formatDistance } = useUnitFormatters()
+  const { options: unitOptions } = useUnitFormatters()
   if (!workout.steps?.length) return null
 
-  const renderSteps = workout.steps.filter(s => !isRepeatStep(s.duration_type))
-  const totalWeight = renderSteps.reduce((acc, s) => acc + stepWeight(s), 0)
-  if (totalWeight === 0) return null
+  const renderSteps = workout.steps.filter(s => stepDuration(s).kind !== 'repeat')
+  if (renderSteps.length === 0) return null
+  // Every step may last zero seconds; the bars then have their smallest width.
+  const totalWeight = renderSteps.reduce((acc, s) => acc + stepWeight(s), 0) || 1
 
   const repeatTargets = new Set(
-    workout.steps.filter(s => isRepeatStep(s.duration_type)).map(s => s.duration_value ?? -1),
+    workout.steps.flatMap(s => {
+      const duration = stepDuration(s)
+      return duration.kind === 'repeat' && duration.fromStep != null ? [duration.fromStep] : []
+    }),
   )
 
   return (
@@ -57,28 +40,24 @@ export function WorkoutOverview({ workout }: Props) {
         </h3>
       </div>
       <div className="px-4 py-3">
-        <div className="flex h-20 gap-0.5 rounded-lg overflow-hidden">
+        <div className="flex h-20 gap-0.5 rounded-lg overflow-x-auto">
           {renderSteps.map((step, i) => {
-            const w = stepWeight(step)
-            const pct = (w / totalWeight) * 100
-            if (pct < 0.5) return null
-            const color = INTENSITY_COLORS[step.intensity ?? 0] ?? 'bg-neutral-400'
-            const intensityKey = INTENSITY_LABEL_KEYS[step.intensity ?? 0]
-            const label = step.step_name ?? (intensityKey ? t(`activityDetail.workout.intensity.${intensityKey}`) : '')
-            const dur =
-              isTimeBasedStep(step.duration_type) && step.duration_value != null
-                ? fmtDuration(step.duration_value / 1000, 'short')
-                : step.duration_type === 1 && step.duration_value != null
-                  ? formatDistance(step.duration_value)
-                  : ''
+            const pct = (stepWeight(step) / totalWeight) * 100
+            const color = workoutIntensity(step.intensity).barClass
+            const label =
+              step.step_name ||
+              exerciseCategoryLabel(step.exercise_category, t) ||
+              intensityLabel(step.intensity, t) ||
+              ''
+            const dur = formatStepDuration(step, t, unitOptions) ?? ''
             const isLoopStart = repeatTargets.has(step.message_index)
 
             return (
               <div
                 key={i}
                 className={`${color} flex flex-col items-center justify-center text-white text-[10px] leading-tight overflow-hidden relative`}
-                style={{ width: `${pct}%`, minWidth: pct > 3 ? undefined : '4px' }}
-                title={`${label}${dur ? ` — ${dur}` : ''}`}
+                style={{ width: `${pct}%`, minWidth: '4px' }}
+                title={[label, dur].filter(Boolean).join(' — ')}
               >
                 {pct > 8 && <span className="font-medium truncate px-1">{label}</span>}
                 {pct > 12 && dur && <span className="opacity-80">{dur}</span>}

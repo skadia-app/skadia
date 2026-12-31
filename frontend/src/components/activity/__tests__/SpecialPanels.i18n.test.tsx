@@ -211,7 +211,7 @@ describe('special activity panels i18n and units', () => {
           message_index: 0,
           intensity: 0,
           duration_type: 1,
-          duration_value: 1609.344,
+          duration_value: 160934,
         },
       ],
     } as Workout
@@ -219,6 +219,63 @@ describe('special activity panels i18n and units', () => {
     render(<WorkoutOverview workout={workout} />)
 
     expect(screen.getByText('Workout: Tempo')).toBeInTheDocument()
-    expect(screen.getByText('1.0 mi')).toBeInTheDocument()
+    expect(screen.getByText('1.00 mi')).toBeInTheDocument()
+  })
+
+  it('draws workout steps with the meaning of their FIT values', async () => {
+    await i18n.changeLanguage('en')
+    mockUserPrefs.locale = 'en'
+
+    const workout = {
+      id: 'workout-1',
+      steps: [
+        { message_index: 0, duration_type: 0, duration_value: 60_000, intensity: 2 },
+        { message_index: 1, duration_type: 1, duration_value: 100_000, intensity: 0 },
+        { message_index: 2, duration_type: 0, duration_value: 60_000, intensity: 1 },
+        { message_index: 3, duration_type: 6, duration_value: 1, target_value: 5 },
+        { message_index: 4, duration_type: 0, duration_value: 60_000, intensity: 3 },
+      ],
+    } as Workout
+
+    render(<WorkoutOverview workout={workout} />)
+
+    // The repeat step has no bar of its own; it marks the step it returns to.
+    expect(screen.getAllByTitle(/ — /).map(bar => bar.title)).toEqual([
+      'Warm-up — 1 min',
+      'Active — 1.00 km',
+      'Rest — 1 min',
+      'Cool-down — 1 min',
+    ])
+    expect(screen.getByTitle('Repeat from here').parentElement?.title).toBe('Active — 1.00 km')
+  })
+
+  it('draws every step, also a very short one and one without time or intensity', async () => {
+    await i18n.changeLanguage('en')
+    mockUserPrefs.locale = 'en'
+
+    const workout = {
+      id: 'workout-1',
+      steps: [
+        { message_index: 0, duration_type: 0, duration_value: 3_600_000, intensity: 0 },
+        { message_index: 1, duration_type: 0, duration_value: 1_000, intensity: 1 },
+        { message_index: 2, duration_type: 0 },
+        { message_index: 3, duration_type: 29, duration_value: 8, exercise_category: 28 },
+        { message_index: 4, duration_type: 5, step_name: 'Stretch' },
+        { message_index: 5, duration_type: 6, duration_value: 1, target_value: 3 },
+        { message_index: 6, duration_type: 6, duration_value: 0, target_value: 2 },
+      ],
+    } as Workout
+
+    const { container } = render(<WorkoutOverview workout={workout} />)
+
+    const bars = Array.from(container.querySelectorAll<HTMLElement>('.h-20 > div'))
+    expect(bars.map(bar => bar.title)).toEqual(['Active — 1h', 'Rest — 1s', '', 'Squat — 8 reps', 'Stretch — Open'])
+    expect(bars.every(bar => bar.style.minWidth === '4px')).toBe(true)
+    // Without an intensity a bar is neutral, not drawn as work.
+    expect(bars[3]).toHaveClass('bg-neutral-400')
+    expect(screen.getAllByTitle('Repeat from here').map(mark => mark.parentElement?.title)).toEqual([
+      'Active — 1h',
+      'Rest — 1s',
+    ])
   })
 })

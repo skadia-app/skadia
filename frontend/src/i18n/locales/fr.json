@@ -5553,13 +5553,7 @@
     },
     "workout": {
       "title": "Entraînement",
-      "repeatFromHere": "Répéter à partir d'ici",
-      "intensity": {
-        "interval": "Intervalle",
-        "warmup": "Échauffement",
-        "cooldown": "Retour au calme",
-        "rest": "Pause"
-      }
+      "repeatFromHere": "Répéter à partir d'ici"
     }
   },
   "trackMap": {
@@ -12673,16 +12667,22 @@
     "notCompletedYet": "Entraînement pas encore effectué.",
     "repeatTimes": "Répéter {{count}} fois",
     "repeat": "Répétition",
+    "reps_one": "{{count}} répétition",
+    "reps_other": "{{count}} répétitions",
+    "openEnd": "Libre",
     "table": {
       "name": "Nom",
       "durationDistance": "Durée / distance",
       "intensity": "Intensité"
     },
     "intensities": {
-      "interval": "Intervalle",
+      "active": "Actif",
+      "rest": "Pause",
       "warmup": "Échauffement",
       "cooldown": "Retour au calme",
-      "rest": "Pause"
+      "recovery": "Récupération",
+      "interval": "Intervalle",
+      "other": "Autre"
     }
   },
   "activityMiniCard": {
