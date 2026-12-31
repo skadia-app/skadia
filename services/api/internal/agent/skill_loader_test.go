@@ -102,6 +102,7 @@ func TestSkillGearContextStringMatchesPythonFormatting(t *testing.T) {
 		"- gear_summary aggregates km/elevation gain across several gear items.",
 		"- gear_component_detail shows components (chain, tires, …) with their mileage.",
 		"- gear_service_events shows the maintenance history per component or gear item.",
+		"- get_gear_documents: partial=true means the total leaves documents out. currencies above 0 without a total field means the totals did not fit, not that there are none. Never add amounts from extracted text.",
 	}, "\n")
 
 	if got := skills["gear"].ToContextString(); got != want {
@@ -121,7 +122,7 @@ func TestSkillGearFewShotsMatchPythonFormattingWithMultiStepExamples(t *testing.
 		"→ get_gear_stats({})",
 		"→ 3 active running shoes: Nike Pegasus 41 (623 km), Hoka Mach 6 (234 km), Brooks Ghost 16 (89 km).",
 		"",
-		"Question: \"What did my running shoes cost?\"",
+		"Question: \"What do the documents for my running shoes add up to?\"",
 		"→ gear_list({'scope': 'shoes', 'status': 'active'})",
 		"→ get_gear_documents({'gear_id': '<id from previous step>'})",
 		"",

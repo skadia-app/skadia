@@ -198,7 +198,7 @@
     },
     "get_gear_documents": {
       "area": "gear",
-      "summary": "Retrieve documents for a specific gear item, including parsed extracted_data when…",
+      "summary": "Retrieve one gear item's documents and the sum of their stored amounts.",
       "no_replay": true
     },
     "get_gear_for_activity": {
