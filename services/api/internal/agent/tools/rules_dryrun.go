@@ -284,7 +284,7 @@ func effectsHeader(rule model.AutomationRule, in agent.RulePreviewArgs) map[stri
 		"check": agent.RuleEffectsCheck, "target": "activity",
 		"rule_id": rule.ID, "rule_version": rule.Version, "is_active": rule.IsActive,
 		"filter": in.Filter, "keeps_removed_tags": true,
-		"note": "total_matches includes held-back and unchanged actions; something could run only in total_executable activities. suppressed_tag_removals_total counts actions. Actions may undo each other.",
+		"note": "total_matches includes held-back and unchanged actions; total_executable: something could run. Removals and kept values count actions. Actions may undo each other.",
 	}
 	if !rule.IsActive {
 		out["assumes_active"] = true
@@ -314,6 +314,7 @@ func reportRuleEffects(ctx context.Context, tx pgx.Tx, userID string, in agent.R
 	out["total_matches"], out["total_executable"] = e.Reported, e.Executable
 	out["suppressed_tag_removals_total"] = e.SuppressedTagRemovals
 	out["suppressed_tag_removal_activities_total"] = e.SuppressedTagRemovalActivities
+	out["kept_manual_values_total"] = e.KeptManualValues
 	page.report(out, in.Offset, e.Reported)
 	return nil
 }

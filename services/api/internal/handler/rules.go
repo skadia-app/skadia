@@ -241,7 +241,7 @@ func (h *Handler) DeleteRule(w http.ResponseWriter, r *http.Request) {
 }
 
 // ApplyRules evaluates all manually applicable automation rules across the user's activities.
-// POST /api/v1/automation-rules/apply?dry_run=true|false&compare=true|false&override_tag_removals=true|false
+// POST /api/v1/automation-rules/apply?dry_run=true|false&compare=true|false&override_tag_removals=true|false&override_manual_values=true|false
 func (h *Handler) ApplyRules(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -295,7 +295,11 @@ func ruleApplicationOptions(w http.ResponseWriter, r *http.Request) (automation.
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 		return automation.ApplyOptions{}, false
 	}
-	return automation.ApplyOptions{Filter: filter, OverrideTagRemovals: q.Get("override_tag_removals") == "true"}, true
+	return automation.ApplyOptions{
+		Filter:               filter,
+		OverrideTagRemovals:  q.Get("override_tag_removals") == "true",
+		OverrideManualValues: q.Get("override_manual_values") == "true",
+	}, true
 }
 
 func (h *Handler) startRuleApplication(w http.ResponseWriter, r *http.Request, userID string, active []model.AutomationRule, ruleID *string, opts automation.ApplyOptions) {
@@ -416,7 +420,7 @@ func (h *Handler) previewRules(w http.ResponseWriter, r *http.Request, userID, i
 }
 
 // ApplySingleRule evaluates a single rule against all activities for the user.
-// POST /api/v1/automation-rules/{id}/apply?dry_run=true|false&compare=true|false&override_tag_removals=true|false
+// POST /api/v1/automation-rules/{id}/apply?dry_run=true|false&compare=true|false&override_tag_removals=true|false&override_manual_values=true|false
 func (h *Handler) ApplySingleRule(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {

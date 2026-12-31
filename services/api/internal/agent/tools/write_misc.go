@@ -101,7 +101,7 @@ func MergeTagsTool() *Tool {
 func ApplyAutomationRuleRetroactivelyTool() *Tool {
 	return &Tool{
 		Name:                 "apply_automation_rule_retroactively",
-		Description:          "Apply one existing automation rule to the current user's activities in a background job after confirmation. Optionally filter by sport_type, from and to (date or RFC3339).",
+		Description:          "Apply one existing automation rule to the current user's activities in a background job after confirmation. Values set by hand and removed tags stay as they are. Optionally filter by sport_type, from and to (date or RFC3339).",
 		InputSchema:          json.RawMessage(`{"type":"object","required":["rule_id"],"properties":{"rule_id":{"type":"string","format":"uuid"},"expected_version":{"type":"integer","minimum":1},"from":{"type":"string"},"to":{"type":"string"},"sport_type":{"type":"string"}},"additionalProperties":false}`),
 		Permission:           PermissionWriteSafe,
 		RequiresConfirmation: true,

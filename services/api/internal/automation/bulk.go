@@ -120,7 +120,10 @@ func (job RuleApplication) runWithProgress(ctx, control context.Context) (result
 		if err := injectTrackSpecs(ctx, db.Pool, ids, inputs, specs); err != nil {
 			return err
 		}
-		ac := applyContext{templateOptions: templateOptions, trigger: string(Manual), overrideTagRemovals: job.Options.OverrideTagRemovals, totals: stats, targets: targets}
+		ac := applyContext{
+			templateOptions: templateOptions, trigger: string(Manual), totals: stats, targets: targets,
+			overrideTagRemovals: job.Options.OverrideTagRemovals, overrideManual: job.Options.OverrideManualValues,
+		}
 		if len(job.Rules) > 1 {
 			ac.lookup, err = loadStateLookup(ctx, db.Pool, job.UserID, true)
 			if err != nil {

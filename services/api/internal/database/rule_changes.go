@@ -46,7 +46,7 @@ func (c *RuleChanges) record(field string, before, after activityWriteInputs) {
 type RuleChangeOptions struct {
 	// OverrideTagRemovals allows a manual run to restore a removed assignment.
 	OverrideTagRemovals bool
-	// OverrideManual lets the user's own rule run replace values set by hand.
+	// OverrideManual allows a manual run to replace values set by hand.
 	OverrideManual bool
 	Changes        *RuleChanges
 }

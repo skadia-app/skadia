@@ -322,7 +322,8 @@ func TestRuleEffectsProjection(t *testing.T) {
 	data := map[string]any{"check": RuleEffectsCheck, "target": "activity", "rule_id": "10000000-0000-4000-8000-000000000001", "rule_version": 3, "is_active": false, "assumes_active": true,
 		"filter": map[string]string{"since": "2026-01-01"}, "keeps_removed_tags": true, "note": "Counts activities.", "total_activities": 40, "total_evaluated": 40, "scan_capped": false,
 		"total_matched": 9, "condition_matched": 9, "else_matched": 0, "no_match": 31, "skipped": 0, "invalid": 0, "total_matches": 12, "total_executable": 7,
-		"suppressed_tag_removals_total": 5, "suppressed_tag_removal_activities_total": 4}
+		"suppressed_tag_removals_total": 5, "suppressed_tag_removal_activities_total": 4,
+		"kept_manual_values_total": 3}
 	rows := []any{}
 	for i := range 10 {
 		rows = append(rows, map[string]any{"activity_id": i, "title": strings.Repeat("ü", 60), "effects": []any{
