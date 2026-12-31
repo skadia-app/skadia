@@ -628,7 +628,11 @@
       "total": "{{total}} totali",
       "fusionCandidates_one": "1 gruppo da decidere",
       "fusionCandidates_other": "{{displayCount}} gruppi da decidere",
-      "workouts": "Allenamenti"
+      "workouts": "Allenamenti",
+      "loadFailed": "Impossibile caricare le attività.",
+      "empty": "Ancora nessuna attività.",
+      "importLink": "Importa attività",
+      "noMatches": "Nessuna attività corrisponde alla ricerca e ai filtri."
     },
     "search": {
       "placeholder": "Cerca..."

@@ -1,0 +1,179 @@
+import '@testing-library/jest-dom/vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { I18nextProvider } from 'react-i18next'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { ActivitiesResponse, Activity } from '@/api/types'
+import { i18n } from '@/i18n/i18n'
+
+const mocks = vi.hoisted(() => ({ apiClient: vi.fn(), apiFetch: vi.fn() }))
+
+vi.mock('@/api/client', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/client')>()),
+  apiClient: mocks.apiClient,
+}))
+vi.mock('@/lib/auth', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/auth')>()),
+  apiFetch: mocks.apiFetch,
+}))
+vi.mock('@/lib/toast', () => ({
+  useToast: () => ({ addToast: vi.fn(), removeToast: vi.fn(), clearGroup: vi.fn() }),
+}))
+vi.mock('@/providers/UserProvider', () => ({
+  useCurrentUserId: () => 'user-1',
+  useUser: () => ({ locale: 'de', units: 'metric' }),
+}))
+
+import ActivitiesPage from './ActivitiesPage'
+
+const ride = {
+  id: 'act-1',
+  title: 'Synthetic ride one',
+  sport_type: 'cycling',
+  started_at: '2026-01-02T08:00:00Z',
+  elapsed_time_s: 3600,
+  distance_m: 20000,
+  tags: [],
+  has_gps: true,
+} as unknown as Activity
+
+const page = (activities: Activity[], next: string | null = null): ActivitiesResponse =>
+  ({ activities, next_cursor: next, total: activities.length }) as ActivitiesResponse
+
+let answer: (params: URLSearchParams) => Promise<ActivitiesResponse>
+
+const listRequests = () =>
+  mocks.apiClient.mock.calls
+    .map(([path]) => path as string)
+    .filter(path => path.startsWith('/activities?'))
+    .map(path => new URLSearchParams(path.slice(path.indexOf('?') + 1)))
+
+function renderPage(search = '') {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={qc}>
+      <I18nextProvider i18n={i18n}>
+        <MemoryRouter initialEntries={[`/activities${search}`]}>
+          <ActivitiesPage />
+        </MemoryRouter>
+      </I18nextProvider>
+    </QueryClientProvider>,
+  )
+}
+
+// Effects run when act ends, so a single long wait would allow only one more round of a loop.
+async function settle() {
+  for (let round = 0; round < 8; round++) {
+    await act(() => new Promise<void>(resolve => setTimeout(resolve, 20)))
+  }
+}
+
+beforeEach(async () => {
+  await i18n.changeLanguage('de')
+  vi.clearAllMocks()
+  sessionStorage.clear()
+  answer = () => Promise.resolve(page([ride]))
+  mocks.apiClient.mockImplementation((path: string) => {
+    if (path.startsWith('/activities?')) return answer(new URLSearchParams(path.slice(path.indexOf('?') + 1)))
+    if (path.startsWith('/fusion-queue')) return Promise.resolve({ cases: [], total: 0, computing: false })
+    return Promise.resolve([])
+  })
+  mocks.apiFetch.mockImplementation(() => Promise.resolve(new Response('[]', { status: 200 })))
+})
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('ActivitiesPage list states', () => {
+  it('says that the list is loading', async () => {
+    answer = () => new Promise(() => {})
+    renderPage()
+    expect(await screen.findByRole('status')).toHaveTextContent(i18n.t('activities.page.loading'))
+  })
+
+  it('shows a failed load and reads the list again on request', async () => {
+    answer = () => Promise.reject(new Error('boom'))
+    renderPage()
+    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('activities.page.loadFailed'))
+
+    answer = () => Promise.resolve(page([ride]))
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
+    expect(await screen.findByText('Synthetic ride one')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('points a new account to the import', async () => {
+    answer = () => Promise.resolve(page([]))
+    renderPage()
+    expect(await screen.findByText(i18n.t('activities.page.empty'))).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: i18n.t('activities.page.importLink') })).toHaveAttribute(
+      'href',
+      '/imports?view=import',
+    )
+  })
+
+  it('offers to reset filters and search when nothing matches', async () => {
+    answer = params => Promise.resolve(page(params.has('has_gps') || params.has('search') ? [] : [ride]))
+    renderPage('?gps=true&q=nothing')
+    expect(await screen.findByText(i18n.t('activities.page.noMatches'))).toBeInTheDocument()
+    expect(screen.queryByText(i18n.t('activities.page.empty'))).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('activityOperations.filters.reset') }))
+    expect(await screen.findByText('Synthetic ride one')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText(i18n.t('activities.search.placeholder'))).toHaveValue('')
+    expect(listRequests().at(-1)?.has('has_gps')).toBe(false)
+    expect(listRequests().at(-1)?.has('search')).toBe(false)
+  })
+
+  it('does not call the account empty while the reset list is still loading', async () => {
+    answer = params => (params.has('has_gps') ? Promise.resolve(page([])) : new Promise(() => {}))
+    renderPage('?gps=true')
+    fireEvent.click(await screen.findByRole('button', { name: i18n.t('activityOperations.filters.reset') }))
+    await settle()
+    expect(screen.getByRole('status')).toHaveTextContent(i18n.t('activities.page.loading'))
+    expect(screen.queryByText(i18n.t('activities.page.empty'))).not.toBeInTheDocument()
+  })
+
+  it('loads a failed next page again only on request', async () => {
+    // As in a browser, a new observer reports right away that the end of the list is in view.
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        private connected = true
+        constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+        observe() {
+          setTimeout(() => this.connected && this.callback([{ isIntersecting: true }]))
+        }
+        disconnect() {
+          this.connected = false
+        }
+      },
+    )
+    // The answer takes a moment, so that the list is seen as loading before it fails.
+    const failLater = () =>
+      new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error('boom')), 5)
+      })
+    answer = params => (params.has('cursor') ? failLater() : Promise.resolve(page([ride], 'next')))
+    renderPage()
+    await screen.findByText('Synthetic ride one')
+    fireEvent.click(screen.getByTitle(i18n.t('activities.pageSize.infinite')))
+
+    const nextPageRequests = () => listRequests().filter(params => params.has('cursor')).length
+    await settle()
+    expect(nextPageRequests()).toBe(1)
+    expect(screen.getByRole('alert')).toHaveTextContent(i18n.t('activities.page.loadFailed'))
+    expect(screen.getByText('Synthetic ride one')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
+    await settle()
+    expect(nextPageRequests()).toBe(2)
+
+    answer = params =>
+      Promise.resolve(page(params.has('cursor') ? [{ ...ride, id: 'act-2', title: 'Synthetic ride two' }] : [ride]))
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
+    expect(await screen.findByText('Synthetic ride two')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+})

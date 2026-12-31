@@ -628,7 +628,11 @@
       "total": "{{total}} en total",
       "fusionCandidates_one": "1 grupo por decidir",
       "fusionCandidates_other": "{{displayCount}} grupos por decidir",
-      "workouts": "Entrenamientos"
+      "workouts": "Entrenamientos",
+      "loadFailed": "No se pudieron cargar las actividades.",
+      "empty": "Todavía no hay actividades.",
+      "importLink": "Importar actividades",
+      "noMatches": "Ninguna actividad coincide con tu búsqueda y tus filtros."
     },
     "search": {
       "placeholder": "Buscar..."

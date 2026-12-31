@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import type { Activity } from '@/api/types'
@@ -16,6 +15,7 @@ import { ActivitySelectionBar } from './activities/ActivitySelectionBar'
 import { useActivityDownloads } from './activities/useActivityDownloads'
 import { ActivityContextMenu, type ContextMenuState } from './activities/ActivityContextMenu'
 import { ActivityListHeader, ActivityListPagination, ActivityListSentinel } from './activities/ActivityListControls'
+import { ActivityListState } from './activities/ActivityListState'
 import { ActivityTable } from './activities/ActivityTable'
 import { useActivityExpansions } from './activities/useActivityExpansions'
 import { useActivitySelection } from './activities/useActivitySelection'
@@ -30,7 +30,6 @@ export default function ActivitiesPage() {
 }
 
 function ActivitiesList({ userId }: { userId: string | undefined }) {
-  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   // Context menu state.
@@ -40,18 +39,7 @@ function ActivitiesList({ userId }: { userId: string | undefined }) {
   const { selected, selectedIds, clearSelection } = selection
 
   const listing = useActivitiesListing(clearSelection, userId)
-  const {
-    activities,
-    filters,
-    sortBy,
-    sortIndicator,
-    toggleSort,
-    isLoading,
-    isFetching,
-    jumpDate,
-    lastActivityId,
-    visitActivity,
-  } = listing
+  const { activities, filters, sortBy, sortIndicator, toggleSort, jumpDate, lastActivityId, visitActivity } = listing
 
   const expansions = useActivityExpansions()
 
@@ -77,12 +65,6 @@ function ActivitiesList({ userId }: { userId: string | undefined }) {
         return activity?.sport_type === 'multisport' || !!activity?.fusion_memberships?.length
       }),
     )
-  }
-
-  // Render. Only show the full-page loading indicator on the initial load.
-  // During search/filter changes, keepPreviousData keeps existing rows visible.
-  if (isLoading && activities.length === 0 && !isFetching) {
-    return <div className="flex items-center justify-center h-64 text-neutral-400">{t('activities.page.loading')}</div>
   }
 
   return (
@@ -180,6 +162,7 @@ function ActivitiesList({ userId }: { userId: string | undefined }) {
         onOpenMenu={setContextMenu}
         onQuickEdit={setQuickEditActivity}
         onConflictClick={setConflictActivity}
+        emptyContent={listing.emptyState && <ActivityListState listing={listing} />}
       />
 
       {listing.isInfinite && <ActivityListSentinel listing={listing} />}

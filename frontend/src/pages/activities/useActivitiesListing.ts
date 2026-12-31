@@ -3,6 +3,7 @@ import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@t
 import { useSearchParams } from 'react-router-dom'
 import { fetchActivities } from '@/api/activities'
 import {
+  EMPTY_FILTERS,
   filtersToApiParams,
   filtersToParams,
   paramsToFilters,
@@ -12,6 +13,9 @@ import { useOpenCaseCount } from '@/lib/useOpenCaseCount'
 
 // A size of 0 enables infinite scrolling.
 export type PageSize = 20 | 50 | 100 | 0
+
+/** Why there are no rows: still reading, not readable, nothing matches, or the account has no activity. */
+type EmptyState = 'loading' | 'error' | 'noMatch' | 'none'
 
 export type SortColumn = 'started_at' | 'distance_m' | 'elevation_gain_m' | 'elapsed_time_s'
 type SortDir = 'asc' | 'desc'
@@ -270,9 +274,11 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
   // Page-based list.
   const {
     data: pageData,
-    isLoading: pageLoading,
+    isPending: pagePending,
     isFetching: pageFetching,
+    isError: pageFailed,
     isPlaceholderData,
+    refetch: refetchPage,
   } = useQuery({
     queryKey: ['activities', cursor, pageSize, effectiveSortBy, effectiveSortDir, filterKey],
     queryFn: () => fetchActivities(cursor, pageSize as number, effectiveSortBy, effectiveSortDir, apiFilters),
@@ -307,8 +313,12 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
-    isLoading: infiniteLoading,
+    isPending: infinitePending,
     isFetching: infiniteFetching,
+    isError: infiniteFailed,
+    isFetchNextPageError,
+    isPlaceholderData: infinitePlaceholder,
+    refetch: refetchInfinite,
   } = useInfiniteQuery({
     queryKey: ['activities-infinite', infiniteKey, effectiveSortBy, effectiveSortDir, filterKey],
     queryFn: ({ pageParam }) =>
@@ -326,7 +336,9 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
   // Infinite-scroll sentinel
   const sentinelRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (!isInfinite || !sentinelRef.current) return
+    // A new observer reports a visible end of the list at once. After a failure
+    // that would ask again without end, so only the retry button goes on.
+    if (!isInfinite || infiniteFailed || !sentinelRef.current) return
     const el = sentinelRef.current
     const observer = new IntersectionObserver(
       entries => {
@@ -338,7 +350,7 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
     )
     observer.observe(el)
     return () => observer.disconnect()
-  }, [isInfinite, hasNextPage, isFetchingNextPage, fetchNextPage])
+  }, [isInfinite, infiniteFailed, hasNextPage, isFetchingNextPage, fetchNextPage])
 
   // Pagination navigation.
   function goToPage(idx: number) {
@@ -491,10 +503,33 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
 
   // Data.
   const activities = isInfinite ? (infiniteData?.pages.flatMap(p => p.activities) ?? []) : (pageData?.activities ?? [])
-  const isLoading = isInfinite ? infiniteLoading : pageLoading
   const isFetching = isInfinite ? infiniteFetching : pageFetching
   const totalPages = total != null && pageSize > 0 ? Math.ceil(total / pageSize) : null
   const maxNavigablePage = cursors.length
+  const loadFailed = isInfinite ? infiniteFailed : pageFailed
+
+  function emptyState(): EmptyState | null {
+    if (activities.length > 0) return null
+    // Rows kept from the previous list say nothing about the one being read.
+    if (isInfinite ? infinitePending || infinitePlaceholder : pagePending || isPlaceholderData) return 'loading'
+    if (loadFailed) return 'error'
+    if (jumpDate || filtersToParams(filters).toString()) return 'noMatch'
+    // A page past the end of a list has no rows either, but the list is not empty.
+    return (isInfinite ? infiniteData?.pages[0]?.total : pageData?.total) === 0 ? 'none' : null
+  }
+
+  function retryLoad() {
+    if (!isInfinite) void refetchPage()
+    else if (isFetchNextPageError) void fetchNextPage()
+    else void refetchInfinite()
+  }
+
+  function resetListFilters() {
+    clearTimeout(searchTimerRef.current)
+    setSearchInput('')
+    setFiltersRaw(EMPTY_FILTERS)
+    resetDateJump()
+  }
 
   function visitActivity(id: string) {
     saveLastActivity(lastActivityStorageKey, id)
@@ -513,7 +548,10 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
     pageSize,
     onPageSizeChange,
     isInfinite,
-    isLoading,
+    emptyState: emptyState(),
+    loadFailed,
+    retryLoad,
+    resetListFilters,
     isFetching,
     isFetchingNextPage,
     hasNextPage,

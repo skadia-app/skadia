@@ -628,7 +628,11 @@
       "total": "{{total}} total",
       "fusionCandidates_one": "1 group open",
       "fusionCandidates_other": "{{displayCount}} groups open",
-      "workouts": "Workouts"
+      "workouts": "Workouts",
+      "loadFailed": "Activities could not be loaded.",
+      "empty": "No activities yet.",
+      "importLink": "Import activities",
+      "noMatches": "No activity matches your search and filters."
     },
     "search": {
       "placeholder": "Search..."
