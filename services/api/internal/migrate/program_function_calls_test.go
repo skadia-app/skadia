@@ -33,6 +33,8 @@ var purposeCalls = map[string]struct {
 	callers []string
 	reason  string
 }{
+	"public.skadia_analyze_country_boundaries()": {"maps", []string{"internal/osm/country_boundary_index.go: refreshCountryBoundaryIndexRows"},
+		"refreshes the planner statistics of the country boundary index after its rows changed"},
 	"public.skadia_analyze_imports()": {"upkeep", []string{"internal/database/activity_import_statistics.go: refreshActivityStatisticsTx"},
 		"refreshes the planner statistics of whole tables after imports"},
 	"public.skadia_cancel_worker_queries(text, interval)": {"jobs", []string{"cmd/api/server.go: cancelWorkerQueries"},

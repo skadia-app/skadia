@@ -47,6 +47,10 @@ func TestMigration_WorkerQueryCancel_Grants(t *testing.T) {
 	}
 }
 
+func TestMigration_CountryBoundaryStatistics_Grants(t *testing.T) {
+	checkFunctionUpgrade(t, "_country_boundary_statistics.up.sql", map[string]string{"skadia_analyze_country_boundaries()": "maps"})
+}
+
 // checkFunctionUpgrade checks a migration that adds functions of the owner.
 // callers names the purpose that may run each of them, or none. Nothing
 // else gains a right, and the way back restores rights and definitions.
