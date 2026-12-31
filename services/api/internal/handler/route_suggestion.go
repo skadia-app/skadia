@@ -121,9 +121,6 @@ type RouteSuggestionRequest struct {
 	Profile string `json:"profile"`
 	// ProfileSportOverride bypasses profile-vs-sport tuple matching after an explicit frontend warning.
 	ProfileSportOverride bool `json:"profile_sport_override"`
-	// PreferUnknown, when true, weights the via-point selection toward
-	// trail segments the user has not visited yet (Terra Incognita).
-	PreferUnknown bool `json:"prefer_unknown"`
 	// LandscapePrefs holds per-dimension landscape preference weights (0–10).
 	LandscapePrefs *LandscapePreferences `json:"landscape_prefs,omitempty"`
 	// SurfaceTendency selects a surface-type preset: "trails", "forest_roads", "paved", or "mixed".
@@ -284,15 +281,9 @@ func (h *Handler) SuggestRoutesForUser(ctx context.Context, userID string, req R
 	halfDistKm := (req.TargetDistanceM / 1000.0) / 2.0
 	halfBudgetCost := float32(halfDistKm) * cfg.AvgCostPerKm * 1.5
 
-	// Terra Incognita: the ways the user knows.
-	var visitedWayIDs map[int64]bool
-	if req.PreferUnknown {
-		visitedWayIDs = h.visitedWayIDs(ctx, userID)
-	}
-
 	// Step 1: Pareto findReachable
 	reachable, rs, truncated, err := router.FindReachableWithCoords(
-		ctx, start.Lat, start.Lon, cfg, halfBudgetCost, visitedWayIDs)
+		ctx, start.Lat, start.Lon, cfg, halfBudgetCost)
 	if err != nil {
 		slog.Error("suggest routes: FindReachableWithCoords failed", "error", err, "user_id", userID)
 		return RouteSuggestionResponse{}, routeSuggestionFailed("reachability query failed")
@@ -431,26 +422,6 @@ func (h *Handler) suggestionProfile(ctx context.Context, userID string, req Rout
 	_ = json.Unmarshal(custom.Config, &profileCfg)
 	profileCfg.Profile = custom.BaseProfile
 	return profileCfg, nil
-}
-
-// visitedWayIDs returns the ways the user has been on, or nil if they cannot be
-// read.
-func (h *Handler) visitedWayIDs(ctx context.Context, userID string) map[int64]bool {
-	rows, err := h.DB.Pool.Query(ctx,
-		`SELECT DISTINCT way_id FROM heatmap_trail_matches WHERE user_id = $1`, userID)
-	if err != nil {
-		slog.Warn("suggest routes: could not load visited trail IDs", "error", err)
-		return nil
-	}
-	defer rows.Close()
-	visited := make(map[int64]bool)
-	for rows.Next() {
-		var wayID int64
-		if err := rows.Scan(&wayID); err == nil {
-			visited[wayID] = true
-		}
-	}
-	return visited
 }
 
 // buildRouteCandidates builds the loops of the pool in parallel and returns

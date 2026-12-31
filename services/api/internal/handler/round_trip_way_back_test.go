@@ -41,7 +41,7 @@ func TestSuggestRoundTripVariant_ThereAndBackIsNoLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := routing.LatLon{Lat: 48.975, Lon: 12.10}
-	nodes, rs, _, err := router.FindReachableWithCoords(t.Context(), start.Lat, start.Lon, cfg, 1e6, nil)
+	nodes, rs, _, err := router.FindReachableWithCoords(t.Context(), start.Lat, start.Lon, cfg, 1e6)
 	if err != nil {
 		t.Fatal(err)
 	}

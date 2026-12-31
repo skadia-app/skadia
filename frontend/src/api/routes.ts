@@ -272,7 +272,6 @@ export interface RouteSuggestionParams {
   modifiers?: ModifierFilters
   profile_sport_override?: boolean
   profile: string
-  prefer_unknown?: boolean // Terra Incognita bias
   landscape_prefs?: LandscapePreferences
   surface_tendency?: 'trails' | 'forest_roads' | 'mixed' | 'paved'
   max_sac_scale?: number

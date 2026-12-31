@@ -2782,8 +2782,6 @@
       },
       "targetDistance": "Distancia objetivo",
       "targetDistanceSlider": "Control de distancia objetivo",
-      "preferUnknown": "Preferir Terra Incognita",
-      "preferUnknownDescription": "Los caminos y áreas desconocidos tienen más peso",
       "landscape": "Paisaje",
       "noCoverageEffect": "(sin datos del entorno, las preferencias de paisaje no tienen efecto)",
       "landscapePrefs": {

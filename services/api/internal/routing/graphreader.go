@@ -60,7 +60,6 @@ type GraphReader interface {
 	EdgeGeometry(handle uint64) (lats, lons []int32)
 
 	// EdgeOSMID returns the OSM way ID for an edge identified by its handle.
-	// Used for Terra Incognita matching in SuggestRoutes.
 	// Returns 0 if not available.
 	EdgeOSMID(handle uint64) int64
 

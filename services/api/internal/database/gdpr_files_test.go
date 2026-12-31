@@ -203,3 +203,53 @@ func TestPurgeStopsWhenSegmentVersionsCannotBeTransferred(t *testing.T) {
 		t.Fatalf("err=%v, recorded phases=%v", err, phases)
 	}
 }
+
+// Nothing fills or reads heatmap_trail_matches. The purge removes rows left in
+// it and goes on in a database that no longer has the table. Any other failure
+// of the delete ends the purge.
+func TestPurgeHandlesTrailMatchesWithAndWithoutTheTable(t *testing.T) {
+	pool := testdb.Open(t)
+	userID := gdprResumeFixture(t, pool, false)
+	const failed = "phase2_heatmap_trail_matches"
+	for name, tc := range map[string]struct {
+		prepare string
+		phases  []string
+	}{
+		"rows left":    {prepare: `INSERT INTO heatmap_trail_matches (user_id, way_id) VALUES ($1, 1)`},
+		"table gone":   {prepare: `DROP TABLE heatmap_trail_matches`},
+		"delete fails": {prepare: `ALTER TABLE heatmap_trail_matches RENAME COLUMN user_id TO account_id`, phases: []string{failed}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tx, err := pool.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(t.Context())
+			var args []any
+			if strings.Contains(tc.prepare, "$1") {
+				args = []any{userID}
+			}
+			if _, err := tx.Exec(t.Context(), tc.prepare, args...); err != nil {
+				t.Fatal(err)
+			}
+			var phases []string
+			err = deleteUserDependentsTx(t.Context(), tx, userID, func(phase, _ string) { phases = append(phases, phase) })
+			if (err != nil) != (tc.phases != nil) || !slices.Equal(phases, tc.phases) {
+				t.Fatalf("error %v, recorded phases %v, want %v", err, phases, tc.phases)
+			}
+			// The account row is deleted after this step, in the same transaction.
+			// A statement that failed outside a savepoint would have aborted it.
+			var usable bool
+			if err := tx.QueryRow(t.Context(), `SELECT true`).Scan(&usable); err != nil {
+				t.Fatalf("transaction after the step: %v", err)
+			}
+			if name != "rows left" {
+				return
+			}
+			var left int
+			if err := tx.QueryRow(t.Context(), `SELECT count(*) FROM heatmap_trail_matches WHERE user_id = $1`, userID).Scan(&left); err != nil || left != 0 {
+				t.Errorf("%d rows of the account left, error %v", left, err)
+			}
+		})
+	}
+}

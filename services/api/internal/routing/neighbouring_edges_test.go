@@ -88,7 +88,7 @@ func TestReconstruct_ClimbMatchesTheProfile(t *testing.T) {
 	)
 	addSlopes(g, 300)
 	r := newTestRouter(g)
-	nodes, rs, _, err := r.FindReachableWithCoords(context.Background(), 47.01, 11.0, simpleCostConfig(), 1e6, nil)
+	nodes, rs, _, err := r.FindReachableWithCoords(context.Background(), 47.01, 11.0, simpleCostConfig(), 1e6)
 	if err != nil {
 		t.Fatal(err)
 	}

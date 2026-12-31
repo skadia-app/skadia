@@ -294,27 +294,37 @@ func TestSuggestRoutesForUser_StoredProfiles(t *testing.T) {
 	}))
 }
 
-// The ways that count as visited are those of the user who asks.
-func TestSuggestRoutesForUser_VisitedWaysOfUser(t *testing.T) {
-	const read = "SELECT DISTINCT way_id FROM heatmap_trail_matches WHERE user_id = $1"
+// A client that still sends the removed prefer_unknown option gets the answer
+// of a request without it, and nothing looks up visited ways.
+func TestSuggestRoutes_IgnoresRemovedPreferUnknown(t *testing.T) {
 	log := &statementLog{}
-	pool := tracedTestPool(t, log)
 	h := newTestRoutingHandler(t).Handler
-	h.DB = &database.DB{Pool: pool}
-	userID := insertTestUser(t, pool)
-
-	mustSuggest(t, h, userID, suggestionRequest(nil))
-	if got := log.containing(read); len(got) != 0 {
-		t.Errorf("visited ways read without need: %v", got)
+	h.DB = &database.DB{Pool: tracedTestPool(t, log)}
+	answer := func(body string) string {
+		t.Helper()
+		w := postSuggestRoutes(h, body)
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d for %s: %s", w.Code, body, w.Body.String())
+		}
+		if len(decodeRouteSuggestionResponse(t, w).Suggestions) == 0 {
+			t.Fatalf("no suggestions for %s", body)
+		}
+		return searchTimes.ReplaceAllString(w.Body.String(), "")
 	}
-	mustSuggest(t, h, userID, suggestionRequest(func(r *RouteSuggestionRequest) { r.PreferUnknown = true }))
-	if got := log.containing(read); len(got) != 1 || !slices.Equal(got[0].args, []any{userID}) {
-		t.Errorf("visited ways read with %v, want once for the user", got)
-	}
 
-	// Without the visited ways there are suggestions as well.
-	h.DB = &database.DB{Pool: hookedTestPool(t, queryHook{text: read, fail: func(string) bool { return true }})}
-	mustSuggest(t, h, userID, suggestionRequest(func(r *RouteSuggestionRequest) { r.PreferUnknown = true }))
+	const request = `{"start":[12.10,48.99],"target_distance_m":10000,"profile":"hiking"`
+	want := answer(request + `}`)
+	for _, value := range []string{"true", "false"} {
+		if got := answer(request + `,"prefer_unknown":` + value + `}`); got != want {
+			t.Errorf("prefer_unknown=%s: other suggestions than without the option", value)
+		}
+	}
+	if len(log.statements()) == 0 {
+		t.Fatal("no statement recorded, the log proves nothing")
+	}
+	if got := log.containing("heatmap_trail_matches"); len(got) != 0 {
+		t.Errorf("visited ways read: %v", got)
+	}
 }
 
 func setSummitRadius(t *testing.T, h *Handler, userID string, radiusM float64) {

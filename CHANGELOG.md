@@ -260,6 +260,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Removed
 
+- The route suggestion dialog no longer shows the switch “Prefer Terra Incognita”. It had no effect on the suggestions. `POST /api/v1/routes/suggest` ignores `prefer_unknown`; a request that still sends it gets the same suggestions as before.
 - The environment variable `SKADIA_WRITE_COVERAGE_TO_DB` no longer has an effect. Map imports do not write landscape values such as forest share, noise or traffic into `osm_ways` any more; routing tiles take them from the coverage files as before. The seven columns stay in the table for now and are no longer read.
 - The standalone OSM import script has been removed. Use the map data import in the administration area to update regions.
 - `GET` and `PUT /api/v1/chat/preferences` are gone. `GET` and `PUT /api/v1/agent/accesses/assistant` replace them. Account exports contain `agent_accesses.json` instead of `chat_user_preferences.json`; an import still reads the old file, but only for an account without saved assistant rights.
