@@ -14,6 +14,7 @@ import { ToastContainer } from '@/components/Toast'
 const activityDetailMocks = vi.hoisted(() => ({
   chartProps: vi.fn(),
   mapProps: vi.fn(),
+  realLiftSection: false,
   toggleResolved: vi.fn(),
   toggleRejected: vi.fn(),
   capabilities: {
@@ -79,18 +80,23 @@ vi.mock('@/hooks/useStickyHighlight', () => ({
 
 vi.mock('@/components/LiftSection', async () => {
   const React = await vi.importActual<typeof import('react')>('react')
+  const actual = await vi.importActual<typeof import('@/components/LiftSection')>('@/components/LiftSection')
   return {
-    default: ({ onToggleExclude }: { onToggleExclude: (v: boolean) => Promise<void> }) =>
-      React.createElement(
-        'button',
-        {
-          type: 'button',
-          onClick: () => {
-            void onToggleExclude(true).then(activityDetailMocks.toggleResolved, activityDetailMocks.toggleRejected)
-          },
-        },
-        'toggle lift exclusion',
-      ),
+    default: (props: ComponentProps<typeof actual.default>) =>
+      activityDetailMocks.realLiftSection
+        ? React.createElement(actual.default, props)
+        : React.createElement(
+            'button',
+            {
+              type: 'button',
+              onClick: () => {
+                void props
+                  .onToggleExclude(true)
+                  .then(activityDetailMocks.toggleResolved, activityDetailMocks.toggleRejected)
+              },
+            },
+            'toggle lift exclusion',
+          ),
   }
 })
 
@@ -290,6 +296,7 @@ function wrapper(queryClient: QueryClient, id = 'act-1') {
 
 describe('ActivityDetailPage', () => {
   beforeEach(async () => {
+    activityDetailMocks.realLiftSection = false
     await i18n.changeLanguage('de')
     vi.clearAllMocks()
     localStorage.clear()
@@ -622,6 +629,27 @@ describe('ActivityDetailPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'show surfaces' }))
     expect(localStorage.getItem('skadia-hidden-modules-act-2')).toBe('[]')
     expect(localStorage.getItem('skadia-hidden-modules-act-1')).toBeNull()
+  })
+
+  it('shows the failed lift candidates of an activity without confirmed rides', async () => {
+    activityDetailMocks.realLiftSection = true
+    mockFetchActivity.mockResolvedValue({ ...makeActivity(), lift_count: 0 })
+    let requests = 0
+    mockApiFetch.mockImplementation(async (url: string) => {
+      if (!url.includes('/lifts/candidates')) return new Response('{}', { status: 200 })
+      requests++
+      // Latency, so that each state reaches the screen.
+      await new Promise(resolve => setTimeout(resolve, 5))
+      return new Response('broken', { status: 500, headers: { 'Content-Type': 'text/plain' } })
+    })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<ActivityDetailPage />, { wrapper: wrapper(client) })
+
+    expect(await screen.findByText(i18n.t('liftSection.loadFailed'))).toBeInTheDocument()
+    for (let round = 0; round < 8; round++) await act(() => new Promise(resolve => setTimeout(resolve, 20)))
+    expect(screen.getByText(i18n.t('liftSection.loadFailed'))).toBeInTheDocument()
+    // The page and the section each ask once; neither keeps asking.
+    expect(requests).toBeLessThanOrEqual(2)
   })
 
   it('refreshes speed mode for a sport edit of the same activity', async () => {

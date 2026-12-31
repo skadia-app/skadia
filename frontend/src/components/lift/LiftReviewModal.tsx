@@ -14,6 +14,8 @@ import LiftInspectorMap, { splitTrackAtGaps, getConfidenceKey } from './LiftInsp
 import LiftHelpModal from './LiftHelpModal'
 import { liftDisplayLabel } from './liftLabel'
 import LiftDetectionHeader from './LiftDetectionHeader'
+import { useLiftCandidates } from './useLiftCandidates'
+import { LoadFailed } from '@/components/gear/workshop/readState'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 
 // Matches PAUSE_GAP_THRESHOLD_S in LiftInspectorMap — must stay in sync with
@@ -196,12 +198,11 @@ export default function LiftReviewModal({
   }, [open, candidates.length])
 
   // Fetch all candidates including rejected, for inspector view.
-  const { data: inspectorCandidates } = useQuery<LiftCandidate[]>({
-    queryKey: ['lift-candidates-inspector', activityId],
-    queryFn: () =>
-      apiFetch(`/api/v1/activities/${activityId}/lifts/candidates?include_rejected=true`).then(r => r.json()),
-    enabled: mode === 'expanded',
-  })
+  const {
+    data: inspectorCandidates,
+    isLoadingError: candidatesFailed,
+    refetch: refetchCandidates,
+  } = useLiftCandidates(activityId, { includeRejected: true, enabled: mode === 'expanded' })
 
   const { data: streams = [] } = useQuery<StreamPoint[]>({
     queryKey: ['activity-streams', activityId, 'stored'],
@@ -482,6 +483,9 @@ export default function LiftReviewModal({
   // ── Expanded mode ─────────────────────────────────────────────────────────────
   const listPanel = (
     <div className="flex h-full flex-col overflow-hidden">
+      {candidatesFailed && (
+        <LoadFailed onRetry={refetchCandidates} text={t('liftSection.loadFailed')} className="shrink-0 px-3 py-2" />
+      )}
       <ul className="flex-1 overflow-y-auto divide-y divide-neutral-100 dark:divide-neutral-800">
         {displayedCandidates.map((c, idx) => {
           const isHighlighted = c.id === highlightedId
@@ -623,7 +627,7 @@ export default function LiftReviewModal({
             </li>
           )
         })}
-        {displayedCandidates.length === 0 && (
+        {displayedCandidates.length === 0 && !candidatesFailed && (
           <li className="px-3 py-6 text-sm text-neutral-400 dark:text-neutral-500 text-center">
             {t('lift.review.empty')}
           </li>

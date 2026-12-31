@@ -12871,7 +12871,8 @@
     "undoTitle": "Bestätigte Liftfahrten zählen in den Aktivitäts- und Gesamtstatistiken. Rückgängig macht die Bestätigung zurück; der Kandidat bleibt erhalten und kann erneut bestätigt werden.",
     "undo": "Rückgängig",
     "detectedPrompt": "{{count}} erkannte Fahrten - bitte bestätigen:",
-    "liftElevation": "Lift ↑ / ↓"
+    "liftElevation": "Lift ↑ / ↓",
+    "loadFailed": "Die erkannten Liftfahrten konnten nicht geladen werden."
   },
   "activityEditor": {
     "loading": "Lade Aktivität...",

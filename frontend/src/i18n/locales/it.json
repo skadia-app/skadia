@@ -12871,7 +12871,8 @@
     "undoTitle": "Le corse in impianto confermate contano nelle statistiche dell’attività e totali. Annulla rimuove la conferma; il candidato resta disponibile e può essere confermato di nuovo.",
     "undo": "Annulla",
     "detectedPrompt": "{{count}} corse rilevate - conferma:",
-    "liftElevation": "Impianto ↑ / ↓"
+    "liftElevation": "Impianto ↑ / ↓",
+    "loadFailed": "Impossibile caricare le corse in impianto rilevate."
   },
   "activityEditor": {
     "loading": "Caricamento dell’attività...",

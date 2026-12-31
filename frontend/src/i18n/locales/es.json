@@ -12871,7 +12871,8 @@
     "undoTitle": "Los trayectos en remonte confirmados cuentan en las estadísticas de la actividad y totales. Deshacer retira la confirmación; el candidato permanece y se puede confirmar de nuevo.",
     "undo": "Deshacer",
     "detectedPrompt": "{{count}} trayectos detectados - confirma:",
-    "liftElevation": "Remonte ↑ / ↓"
+    "liftElevation": "Remonte ↑ / ↓",
+    "loadFailed": "No se pudieron cargar los trayectos en remonte detectados."
   },
   "activityEditor": {
     "loading": "Cargando actividad...",

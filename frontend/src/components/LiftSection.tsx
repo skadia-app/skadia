@@ -1,7 +1,9 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import '@/i18n/i18n'
-import type { Activity, LiftCandidate } from '@/api/types'
+import type { Activity } from '@/api/types'
+import { LoadFailed } from '@/components/gear/workshop/readState'
+import { useLiftCandidates } from '@/components/lift/useLiftCandidates'
 import { invalidateAfterLiftChange } from '@/lib/activityEditInvalidation'
 import { apiFetch } from '@/lib/auth'
 import { getNetActivityTotals } from '@/lib/netActivityTotals'
@@ -54,13 +56,8 @@ export default function LiftSection({ activity, onToggleExclude, onOpenReview }:
 
   const qc = useQueryClient()
 
-  const { data: candidates = [] } = useQuery<LiftCandidate[]>({
-    queryKey: ['lift-candidates', activityId],
-    queryFn: async () => {
-      const data = await apiFetch(`/api/v1/activities/${activityId}/lifts/candidates`).then(r => r.json())
-      return Array.isArray(data) ? data : []
-    },
-  })
+  // The page only shows this section after its own request, so a failure is not requested again at once.
+  const { data: candidates = [], isLoadingError, refetch } = useLiftCandidates(activityId, { retryOnMount: false })
 
   const confirm = useMutation({
     mutationFn: (id: string) =>
@@ -93,11 +90,13 @@ export default function LiftSection({ activity, onToggleExclude, onOpenReview }:
     activity.lift_detection_osm_override === false && activity.lift_detection_heuristic_override === false
   const showReviewBanner = detectionDisabledForActivity || unreviewedCandidateCount > 0
 
-  if (liftCount === 0 && unconfirmed.length === 0 && !showReviewBanner) return null
+  if (liftCount === 0 && unconfirmed.length === 0 && !showReviewBanner && !isLoadingError) return null
 
   return (
     <section className="space-y-3">
       <h3 className="font-semibold text-sm">{t('liftSection.title')}</h3>
+
+      {isLoadingError && <LoadFailed onRetry={refetch} text={t('liftSection.loadFailed')} />}
 
       {showReviewBanner && (
         <div className="rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950 px-3 py-2 flex items-center justify-between text-sm">

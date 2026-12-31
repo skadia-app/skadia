@@ -12871,7 +12871,8 @@
     "undoTitle": "Confirmed lift rides count in activity and total statistics. Undo reverts the confirmation; the candidate remains and can be confirmed again.",
     "undo": "Undo",
     "detectedPrompt": "{{count}} detected rides - please confirm:",
-    "liftElevation": "Lift ↑ / ↓"
+    "liftElevation": "Lift ↑ / ↓",
+    "loadFailed": "The detected lift rides could not be loaded."
   },
   "activityEditor": {
     "loading": "Loading activity...",
