@@ -62,6 +62,13 @@ func persistStreamLiftPlan(
 		return liftResult{}, 0, err
 	}
 
+	if run.discardDecisions {
+		if err := discardLiftDecisionsTx(ctx, tx, userID, activityID); err != nil {
+			return liftResult{}, 0, err
+		}
+		known = nil
+	}
+
 	eligibility, err := liftCandidateEligibility(ctx, tx, userID, activityID, osmCandidates)
 	if err != nil {
 		return liftResult{}, 0, err

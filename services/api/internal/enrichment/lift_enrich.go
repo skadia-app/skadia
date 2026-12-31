@@ -55,6 +55,13 @@ type liftRun struct {
 	// the run removes them also if the sport has no lifts, and it waits for
 	// another run instead of relying on its result.
 	replace bool
+	// require says that the user asked for this detection: it waits for another
+	// run, too, but if it cannot detect any lifts, it fails with ErrNoLiftDetection
+	// and leaves the stored ones alone.
+	require bool
+	// discardDecisions forgets which lifts the user confirmed or rejected. That
+	// happens together with storing the lifts found, never without them.
+	discardDecisions bool
 	// derivedFollows says that the caller recomputes the results derived from
 	// the stream afterwards, bulk that it runs over many activities.
 	derivedFollows, bulk bool
@@ -93,6 +100,11 @@ type liftResult struct {
 	// liftRangesQueued records derived work already queued by the replacement.
 	liftRangesQueued bool
 }
+
+// ErrNoLiftDetection is the result of a required detection (liftRun.require) that
+// cannot run: it is switched off for the activity, or there is nothing to detect
+// lifts in or with.
+var ErrNoLiftDetection = errors.New("lift detection cannot run for the activity")
 
 // liftLockWait is how long a run that has to replace the lifts waits for another.
 const liftLockWait = time.Minute
@@ -165,14 +177,14 @@ func replaceStreamLifts(
 	// if the stored lifts have to be replaced: the other worker can have read
 	// the earlier recording.
 	var wait time.Duration
-	if run.replace {
+	if run.replace || run.require {
 		wait = liftLockWait
 	}
 	lock, err := db.TryLiftLock(ctx, activityID, wait)
 	if err != nil {
 		return liftResult{}, fmt.Errorf("enrichStreamLifts: %w", err)
 	}
-	if lock == nil && run.replace {
+	if lock == nil && wait > 0 {
 		return liftResult{}, errors.New("enrichStreamLifts: another run still holds the lifts of the activity")
 	}
 	if lock == nil {
@@ -194,6 +206,9 @@ func replaceStreamLifts(
 		subType = *act.SubType
 	}
 	if !lifts.IsLiftRelevant(act.SportType, subType, act.IsIndoor, act.IsElectric, act.IsVirtual) {
+		if run.require {
+			return liftResult{}, ErrNoLiftDetection
+		}
 		if !run.replace {
 			return liftResult{}, nil
 		}
@@ -224,6 +239,9 @@ func replaceStreamLifts(
 	// Cleanup must run before returning, so stale candidates cannot reappear
 	// when detection is enabled again.
 	if !opts.Heuristic && !opts.OSMSnap {
+		if run.require {
+			return liftResult{}, ErrNoLiftDetection
+		}
 		slog.Debug("enrichStreamLifts: both heuristic and OSM-snap disabled, cleaning up stale candidates",
 			"activity_id", activityID)
 		return clearStreamLifts(ctx, db, userID, activityID, run)
@@ -240,6 +258,10 @@ func replaceStreamLifts(
 		slog.Info("enrichStreamLifts: osm_lifts is empty — running heuristic detector without snap pipeline",
 			"activity_id", activityID)
 	}
+	canDetect := opts.Heuristic || hasOSM
+	if run.require && !canDetect {
+		return liftResult{}, ErrNoLiftDetection
+	}
 
 	// Verify track exists (user_id guard prevents cross-user reads).
 	var trackExists bool
@@ -252,6 +274,9 @@ func replaceStreamLifts(
 		return liftResult{}, fmt.Errorf("enrichStreamLifts: check track: %w", err)
 	}
 	if !trackExists {
+		if run.require {
+			return liftResult{}, ErrNoLiftDetection
+		}
 		return liftResult{}, nil
 	}
 
@@ -273,7 +298,7 @@ func replaceStreamLifts(
 		"osm_matches", osmMatches,
 		"heuristic_rides", len(plan.rides),
 	)
-	result.detected = opts.Heuristic || (opts.OSMSnap && hasOSM)
+	result.detected = canDetect
 	return result, nil
 }
 
@@ -403,6 +428,21 @@ func keepLiftReviewTx(ctx context.Context, tx pgx.Tx, activityID string, known [
 			  AND NOT `+isKnown+` AND k.confirmed IS NOT NULL))`,
 		activityID, starts, ends, confirmed); err != nil {
 		return fmt.Errorf("ask for a review of new lifts: %w", err)
+	}
+	return nil
+}
+
+// discardLiftDecisionsTx removes the rejected lifts that cleanupLiftDetectionTx
+// leaves, and asks for a new review of the activity.
+func discardLiftDecisionsTx(ctx context.Context, tx pgx.Tx, userID, activityID string) error {
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM activity_lift_candidates alc
+		USING activities a
+		WHERE alc.activity_id = $1 AND a.id = alc.activity_id AND a.user_id = $2`, activityID, userID); err != nil {
+		return fmt.Errorf("discard rejected lifts: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE activities SET lifts_acknowledged_at = NULL WHERE id = $1 AND user_id = $2`, activityID, userID); err != nil {
+		return fmt.Errorf("discard the lift review: %w", err)
 	}
 	return nil
 }

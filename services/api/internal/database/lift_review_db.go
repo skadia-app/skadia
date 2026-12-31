@@ -109,6 +109,9 @@ func (db *DB) ConfirmAllLiftCandidates(ctx context.Context, userID, activityID s
 	`, activityID, userID).Scan(&ownedID); err != nil {
 		return err
 	}
+	if err := refuseDuringLiftDetectionTx(ctx, tx, userID, activityID); err != nil {
+		return err
+	}
 
 	if _, err := tx.Exec(ctx, `
 		UPDATE activity_lift_candidates
@@ -159,6 +162,9 @@ func (db *DB) RejectAllLiftCandidates(ctx context.Context, userID, activityID st
 	`, activityID, userID).Scan(&ownedID); err != nil {
 		return err
 	}
+	if err := refuseDuringLiftDetectionTx(ctx, tx, userID, activityID); err != nil {
+		return err
+	}
 
 	if _, err := tx.Exec(ctx, `
 		UPDATE activity_lift_candidates
@@ -194,14 +200,26 @@ func (db *DB) RejectAllLiftCandidates(ctx context.Context, userID, activityID st
 //
 // lift review workflow
 func (db *DB) AcknowledgeLifts(ctx context.Context, userID, activityID string) error {
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("acknowledge lifts: begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // Rollback after Commit is a no-op
 	var ownedID string
-	if err := db.Pool.QueryRow(ctx, `
+	if err := tx.QueryRow(ctx, `
 		UPDATE activities
 		SET    lifts_acknowledged_at = NOW()
 		WHERE  id = $1 AND user_id = $2
 		RETURNING id
 	`, activityID, userID).Scan(&ownedID); err != nil {
 		return err
+	}
+	// The user has not seen the lifts that the running detection stores.
+	if err := refuseDuringLiftDetectionTx(ctx, tx, userID, activityID); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("acknowledge lifts: commit: %w", err)
 	}
 	return nil
 }
@@ -218,16 +236,16 @@ func (db *DB) AcknowledgeLifts(ctx context.Context, userID, activityID string) e
 //     see migration 000357 comment), so the DELETE is explicit.
 //   - SET activities.lifts_acknowledged_at = NULL.
 //
-// The transaction commits these mutations atomically. Re-enrichment is
-// triggered AFTER commit by the caller (handler) — running it inside the
-// Tx would introduce a deadlock risk against the lift advisory lock used
-// by enrichStreamLifts.
+// The transaction commits these mutations atomically. It is for an activity
+// whose detection the user has switched off. To detect the lifts again, the
+// detection discards them itself, together with storing the new ones
+// (enrichment.StreamEnrichmentSettings.DiscardLiftDecisions).
 //
 // Owner check is enforced via the activities UPDATE (RETURNING);
 // 0-row UPDATE → pgx.ErrNoRows → handler maps to 404.
 //
 // lift review workflow
-func (db *DB) RecalculateActivityLifts(ctx context.Context, userID, activityID string, segments *SegmentCollector) error {
+func (db *DB) RecalculateActivityLifts(ctx context.Context, userID, activityID string) error {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("recalculate activity lifts: begin tx: %w", err)
@@ -261,8 +279,7 @@ func (db *DB) RecalculateActivityLifts(ctx context.Context, userID, activityID s
 	}
 
 	// Hard-DELETE coupled lift segment_efforts. Mirrors the join shape used
-	// in enrichStreamLifts (lift_enrich.go) so re-enrichment runs against
-	// an empty slate.
+	// in enrichStreamLifts (lift_enrich.go).
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM segment_efforts se
 		USING segments s
@@ -285,8 +302,7 @@ func (db *DB) RecalculateActivityLifts(ctx context.Context, userID, activityID s
 	if queued {
 		db.StartQueuedRecompute(ctx, userID)
 	}
-	// The next detection only sees the lifts it finds, not the ones removed here.
-	if err := db.SegmentEffortsChanged(ctx, segments, liftIDs...); err != nil {
+	if err := db.SegmentEffortsChanged(ctx, nil, liftIDs...); err != nil {
 		slog.Warn("recalculate activity lifts: refresh of the segments failed", "activity_id", activityID, "error", err)
 	}
 	return nil

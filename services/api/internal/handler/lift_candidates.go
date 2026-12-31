@@ -20,6 +20,17 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
+// refuseDuringDetection answers 409 if the decision about a lift came while the
+// lifts are being detected again. It returns false for every other error.
+func refuseDuringDetection(w http.ResponseWriter, r *http.Request, err error) bool {
+	if !errors.Is(err, database.ErrLiftDetectionRunning) {
+		return false
+	}
+	httputil.WriteProblem(w, http.StatusConflict, "Lift detection running",
+		"the lifts of this activity are being detected again", "LIFT_RECOMPUTE_RUNNING", r.URL.Path)
+	return true
+}
+
 // These follow-up writes happen after the candidate transaction commits.
 // Keep that distinction visible to clients when a repair is needed.
 func (h *Handler) finishLiftChange(w http.ResponseWriter, r *http.Request, activityID, userID string) {
@@ -141,6 +152,9 @@ func (h *Handler) ConfirmLiftCandidate(w http.ResponseWriter, r *http.Request) {
 
 	candID := chi.URLParam(r, "cid")
 	if err := h.DB.ConfirmLiftCandidate(r.Context(), userID, candID, activityID); err != nil {
+		if refuseDuringDetection(w, r, err) {
+			return
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			httputil.WriteProblem(w, http.StatusNotFound, "Cannot confirm",
 				"lift candidate not found", "NOT_FOUND", r.URL.Path)
@@ -214,6 +228,9 @@ func (h *Handler) UnconfirmLiftCandidate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if err := h.DB.UnconfirmLiftCandidate(r.Context(), userID, candID, activityID); err != nil {
+		if refuseDuringDetection(w, r, err) {
+			return
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			// Race: candidate was modified between probe and update — treat as NOT_FOUND.
 			httputil.WriteProblem(w, http.StatusNotFound, "Cannot unconfirm",
@@ -248,6 +265,9 @@ func (h *Handler) RejectLiftCandidate(w http.ResponseWriter, r *http.Request) {
 
 	candID := chi.URLParam(r, "cid")
 	if err := h.DB.RejectLiftCandidate(r.Context(), userID, candID, activityID); err != nil {
+		if refuseDuringDetection(w, r, err) {
+			return
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			httputil.WriteProblem(w, http.StatusNotFound, "Cannot reject",
 				"lift candidate not found", "NOT_FOUND", r.URL.Path)
@@ -284,6 +304,9 @@ func (h *Handler) ConfirmAllLiftCandidates(w http.ResponseWriter, r *http.Reques
 	}
 
 	if err := h.DB.ConfirmAllLiftCandidates(r.Context(), userID, activityID); err != nil {
+		if refuseDuringDetection(w, r, err) {
+			return
+		}
 		// 0-row UPDATE on activities (race against deletion) → ErrNoRows → 404.
 		if errors.Is(err, pgx.ErrNoRows) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
@@ -321,6 +344,9 @@ func (h *Handler) RejectAllLiftCandidates(w http.ResponseWriter, r *http.Request
 	}
 
 	if err := h.DB.RejectAllLiftCandidates(r.Context(), userID, activityID); err != nil {
+		if refuseDuringDetection(w, r, err) {
+			return
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
 			return
@@ -357,6 +383,9 @@ func (h *Handler) AcknowledgeLifts(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.DB.AcknowledgeLifts(r.Context(), userID, activityID); err != nil {
+		if refuseDuringDetection(w, r, err) {
+			return
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
 			return
@@ -371,26 +400,19 @@ func (h *Handler) AcknowledgeLifts(w http.ResponseWriter, r *http.Request) {
 // RecalculateActivityLifts handles
 // POST /api/v1/activities/{id}/lifts/recalculate-all.
 //
-// Hard-resets lift detection state for one activity (User-Quote 2026-05-08
-// #5): DELETE all candidates (including rejected), DELETE coupled lift
-// segment_efforts, clear lifts_acknowledged_at, then trigger re-enrichment
-// from a pre-created background job (F2 fix: async
-// dispatch prevents client-disconnect from leaving the activity in a
-// half-reset state and avoids blocking long enrichment runs).
+// Detects the lifts of one activity again, without the earlier decisions of the
+// user, in a background job. The stored lifts, including the rejected ones, and
+// lifts_acknowledged_at stay until the new ones replace them: if the detection
+// fails, nothing is lost.
 //
-// F25 fix: non-lift-eligible sports (running, cycling indoor, etc.) are
-// rejected with 400 NOT_LIFT_ELIGIBLE before any DELETE — the reset would be
-// a no-op anyway, and returning early avoids unnecessary DB churn.
-//
-// The post-commit re-enrichment respects
-// user_enrichment_settings.enable_lift_detection — a user who has lift
-// detection disabled gets the reset only, no re-detection.
+// If the detection is switched off for this activity, there is nothing to
+// detect and the lifts are removed right away. If it is switched off in the
+// settings of the user, the answer is 409 LIFT_DETECTION_OFF and nothing
+// changes. A sport without lifts gives 400 NOT_LIFT_ELIGIBLE.
 //
 // Disjoint from the user-wide POST /api/v1/lifts/recalculate-all
 // (RecalculateLifts) which only clears the rejected_by_user flag across all
 // of the user's activities and does not delete or re-enrich.
-//
-// Phase 6.3.1.2 bullet 4.
 func (h *Handler) RecalculateActivityLifts(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -422,11 +444,36 @@ func (h *Handler) RecalculateActivityLifts(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// F1: 409 guard MUST run BEFORE the destructive RecalculateActivityLifts
-	// (DELETE + clear lifts_acknowledged_at). Previously the check ran after,
-	// which meant a duplicate request would wipe candidates the still-running
-	// job had just produced — exactly the data-loss the 409 was meant to
-	// prevent. Reorder: check, then recalc.
+	settings, err := h.DB.GetOwnedActivityLiftSettings(r.Context(), userID, activityID)
+	if err != nil {
+		slog.Error("recalculate lifts: get lift settings failed", "activity_id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "", r.URL.Path)
+		return
+	}
+	chosen, effective := h.liftDetectionOpts(r.Context(), settings)
+	if effective.OSMSnap && !effective.Heuristic {
+		if effective.OSMSnap, err = h.DB.HasOSMLifts(r.Context()); err != nil {
+			slog.Error("recalculate lifts: check map data failed", "activity_id", activityID, "error", err)
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "", r.URL.Path)
+			return
+		}
+	}
+	detects := effective.OSMSnap || effective.Heuristic
+	offForActivity := settings.Enabled && (settings.OSMOverride != nil || settings.HeuristicOverride != nil)
+	switch {
+	case detects:
+	case chosen.OSMSnap:
+		httputil.WriteProblem(w, http.StatusConflict, "Cannot recalculate",
+			"lifts are only detected from map data, and there is none", "LIFT_MAP_DATA_MISSING", r.URL.Path)
+		return
+	case !offForActivity:
+		httputil.WriteProblem(w, http.StatusConflict, "Cannot recalculate",
+			"lift detection is switched off", "LIFT_DETECTION_OFF", r.URL.Path)
+		return
+	}
+
+	// F1: the 409 guard runs before anything is removed, so that a duplicate
+	// request does not wipe the lifts a running job has just stored.
 	if running, existingJobID, checkErr := h.DB.HasRunningLiftRecomputeJob(r.Context(), userID, activityID); checkErr != nil {
 		slog.Warn("recalculate lifts: could not check for running job", "activity_id", activityID, "error", checkErr)
 	} else if running && existingJobID != nil {
@@ -437,7 +484,7 @@ func (h *Handler) RecalculateActivityLifts(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Create the tracked job before the destructive reset. If the INSERT cannot
+	// Create the tracked job before the lifts are touched. If the INSERT cannot
 	// be guaranteed, the existing candidates and lift aggregates must remain
 	// untouched so the user can retry without data loss.
 	jobID, jobErr := h.registerJob(r.Context(), userID, "lift_recompute", &activityID, nil, 1)
@@ -469,65 +516,26 @@ func (h *Handler) RecalculateActivityLifts(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	jobs := dbaccount.System(jobCtx, dbaccount.Jobs)
-	// The detection usually finds the same lifts again, so their segments are
-	// refreshed after it, at every end of the job.
-	segments := &database.SegmentCollector{}
-	refreshSegments := func() {
-		if err := segments.Refresh(jobCtx, h.DB); err != nil {
-			slog.Warn("recalculate lifts: refresh of the segments failed", "activity_id", activityID, "error", err)
-		}
-	}
-	dispatched := false
-	defer func() {
-		if !dispatched {
-			refreshSegments()
-		}
-	}()
-	if err := h.DB.RecalculateActivityLifts(jobCtx, userID, activityID, segments); err != nil {
-		_ = h.DB.CompleteBackgroundJob(jobs, jobID, true, publicerr.Text(err))
-		if errors.Is(err, pgx.ErrNoRows) {
-			httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+	if !detects {
+		if err := h.DB.RecalculateActivityLifts(jobCtx, userID, activityID); err != nil {
+			_ = h.DB.CompleteBackgroundJob(jobs, jobID, true, publicerr.Text(err))
+			if errors.Is(err, pgx.ErrNoRows) {
+				httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+				return
+			}
+			slog.Error("recalculate activity lifts failed", "error", err)
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "", r.URL.Path)
 			return
 		}
-		slog.Error("recalculate activity lifts failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "", r.URL.Path)
-		return
-	}
-
-	settings, settingsErr := h.DB.GetEnrichmentSettings(jobCtx, userID)
-	if settingsErr != nil {
-		_ = h.DB.CompleteBackgroundJob(jobs, jobID, true, publicerr.Text(settingsErr))
-		slog.Error("recalculate lifts: get enrichment settings failed", "activity_id", activityID, "error", settingsErr)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "", r.URL.Path)
-		return
-	}
-	overrideOSM, overrideHeuristic, overrideErr := h.DB.GetLiftDetectionOverride(jobCtx, activityID)
-	if overrideErr != nil {
-		_ = h.DB.CompleteBackgroundJob(jobs, jobID, true, publicerr.Text(overrideErr))
-		slog.Error("recalculate lifts: get lift override failed", "activity_id", activityID, "error", overrideErr)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "", r.URL.Path)
-		return
-	}
-	effective := lifts.EffectiveLiftDetectionOpts(
-		settings.EnableLiftDetection,
-		settings.EnableLiftDetectionOSM,
-		settings.EnableLiftDetectionHeuristic,
-		overrideOSM,
-		overrideHeuristic,
-	)
-	if !effective.OSMSnap && !effective.Heuristic {
 		_ = h.DB.UpdateBackgroundJobProgress(jobs, jobID, 1)
 		_ = h.DB.CompleteBackgroundJob(jobs, jobID, false, "")
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 
-	dispatched = true
 	dbaccount.Go(jobCtx, func(jobCtx context.Context) {
-		err := h.dispatchLiftReEnrichmentBackground(jobCtx, userID, activityID, segments)
-		refreshSegments()
-		if err != nil {
-			slog.Warn("recalculate lifts: background re-enrichment failed (non-fatal)",
+		if err := h.detectLiftsAgain(jobCtx, userID, activityID, true); err != nil {
+			slog.Warn("recalculate lifts: detection failed, the stored lifts stay",
 				"activity_id", activityID, "error", err)
 			_ = h.DB.CompleteBackgroundJob(jobs, jobID, true, publicerr.Text(err))
 			return
@@ -549,43 +557,33 @@ func isLiftRecomputeUniqueViolation(err error) bool {
 	return pgErr.Code == "23505" && pgErr.ConstraintName == "idx_bg_jobs_one_lift_recompute"
 }
 
-// dispatchLiftReEnrichmentBackground fires lift-only stream enrichment for the
-// activity. Errors are returned so the background goroutine can update job
-// status. No-op when EnableLiftDetection is false for the user.
+// detectLiftsAgain runs the lift detection alone, because the user asked for it.
+// With discardDecisions it forgets which lifts were confirmed or rejected. If it
+// cannot run, it changes nothing and returns enrichment.ErrNoLiftDetection.
 //
 // It holds the lock of imports and recalculations, so that it neither reads a
-// recording that is being replaced nor stores lifts of the earlier one. The
-// lifts were reset before, so it replaces them instead of relying on another run.
-func (h *Handler) dispatchLiftReEnrichmentBackground(ctx context.Context, userID, activityID string, segments *database.SegmentCollector) error {
+// recording that is being replaced nor stores lifts of the earlier one.
+func (h *Handler) detectLiftsAgain(ctx context.Context, userID, activityID string, discardDecisions bool) error {
 	release, err := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
 	if err != nil {
-		return fmt.Errorf("recalculate lifts: %w", err)
+		return fmt.Errorf("detect lifts again: %w", err)
 	}
 	defer release()
 	settings, err := h.DB.GetEnrichmentSettings(ctx, userID)
-	if err != nil || settings == nil {
-		if err == nil {
-			err = errors.New("enrichment settings not found")
-		}
-		return fmt.Errorf("recalculate lifts: load enrichment settings: %w", err)
-	}
-	if !settings.EnableLiftDetection {
-		slog.Info("recalculate lifts: lift detection disabled for user; skipping re-enrichment",
-			"activity_id", activityID, "user_id", userID)
-		return nil
+	if err != nil {
+		return fmt.Errorf("detect lifts again: load enrichment settings: %w", err)
 	}
 	mapData, err := h.hasMapData(ctx)
 	if err != nil {
-		return fmt.Errorf("recalculate lifts: %w", err)
+		return fmt.Errorf("detect lifts again: %w", err)
 	}
-	streamSettings := enrichment.StreamEnrichmentSettings{
-		EnableLiftDetection: true,
-		ReplaceLifts:        true,
-		Segments:            segments,
-		FailOnModuleError:   true,
-		ForceDisableOSMSnap: !mapData,
-	}
-	return enrichment.RunStreamEnrichment(ctx, h.DB, userID, activityID, streamSettings)
+	return enrichment.RunStreamEnrichment(ctx, h.DB, userID, activityID, enrichment.StreamEnrichmentSettings{
+		EnableLiftDetection:  settings.EnableLiftDetection,
+		RequireLifts:         true,
+		DiscardLiftDecisions: discardDecisions,
+		FailOnModuleError:    true,
+		ForceDisableOSMSnap:  !mapData,
+	})
 }
 
 // RestoreLiftCandidate handles POST /api/v1/lift-candidates/{id}/restore.
@@ -605,6 +603,9 @@ func (h *Handler) RestoreLiftCandidate(w http.ResponseWriter, r *http.Request) {
 	candID := chi.URLParam(r, "id")
 	activityID, err := h.DB.RestoreLiftCandidate(r.Context(), userID, candID)
 	if err != nil {
+		if refuseDuringDetection(w, r, err) {
+			return
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found",
 				"candidate not found, not rejected, or owned by another user", r.URL.Path)
