@@ -11428,6 +11428,7 @@
         "sql_source": "The data source is unknown or unavailable.",
         "sql_catalog": "Access to system catalogs is blocked.",
         "sql_field": "The query contains an invalid field.",
+        "sql_grouping": "The query groups its columns incorrectly.",
         "sql_operation": "This type of query is not allowed.",
         "sql_statement": "The query format is invalid.",
         "sql_limit": "SQL queries are paused for this message after two errors.",

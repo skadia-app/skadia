@@ -20,6 +20,7 @@ const REASONS = new Set([
   'sql_source',
   'sql_catalog',
   'sql_field',
+  'sql_grouping',
   'sql_operation',
   'sql_statement',
   'sql_limit',

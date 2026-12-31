@@ -16,6 +16,7 @@ const (
 	sqlSource       sqlFailure = "sql_source"
 	sqlCatalog      sqlFailure = "sql_catalog"
 	sqlField        sqlFailure = "sql_field"
+	sqlGrouping     sqlFailure = "sql_grouping"
 	sqlOperation    sqlFailure = "sql_operation"
 	sqlStatement    sqlFailure = "sql_statement"
 	sqlTimeout      sqlFailure = "timeout"
@@ -31,6 +32,8 @@ func (e sqlFailure) Error() string {
 		return "System catalogs are unavailable. Use the supplied schema."
 	case sqlField:
 		return "Invalid column. Check the field name and its table."
+	case sqlGrouping:
+		return "Invalid grouping. Name every column that is not inside an aggregate in GROUP BY, also next to an id, and use aggregates only in SELECT, HAVING and ORDER BY."
 	case sqlOperation:
 		return "Operation not allowed. Use a read-only SELECT on permitted data."
 	case sqlStatement:
@@ -62,6 +65,8 @@ func sqlQueryError(err error) error {
 		switch pgErr.Code {
 		case "42703", "42702": // undefined or ambiguous column
 			return sqlField
+		case "42803": // ungrouped column or misplaced aggregate
+			return sqlGrouping
 		case "42P01": // undefined table
 			return sqlSource
 		case "42601": // syntax error

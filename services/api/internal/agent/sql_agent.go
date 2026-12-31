@@ -193,7 +193,12 @@ func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, areas []R
 		return nil, false, fmt.Errorf("sql agent role must not have EXECUTE privilege on pg_catalog.set_config")
 	}
 
-	rows, err := tx.Query(ctx, sql)
+	// The checks above have read the query as it was sent.
+	limited, err := limitSQLColumns(sql)
+	if err != nil {
+		return nil, false, err
+	}
+	rows, err := tx.Query(ctx, limited)
 	if err != nil {
 		return nil, false, sqlQueryError(err)
 	}

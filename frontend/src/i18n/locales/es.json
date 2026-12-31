@@ -11428,6 +11428,7 @@
         "sql_source": "La fuente de datos es desconocida o no está disponible.",
         "sql_catalog": "El acceso a los catálogos del sistema está bloqueado.",
         "sql_field": "La consulta contiene un campo no válido.",
+        "sql_grouping": "La consulta agrupa mal sus columnas.",
         "sql_operation": "Este tipo de consulta no está permitido.",
         "sql_statement": "El formato de la consulta no es válido.",
         "sql_limit": "Tras dos errores, se han suspendido las consultas SQL para este mensaje.",

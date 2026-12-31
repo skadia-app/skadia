@@ -128,6 +128,7 @@ func TestSQLDiagnostic(t *testing.T) {
 		{ValidateSQL("SELECT current_setting('private')"), "sql_operation", true},
 		{sqlQueryError(&pgconn.PgError{Code: "42P01", Message: "private"}), "sql_source", true},
 		{sqlQueryError(&pgconn.PgError{Code: "42703", Message: "private"}), "sql_field", true},
+		{sqlQueryError(&pgconn.PgError{Code: "42803", Message: "private"}), "sql_grouping", true},
 		{sqlQueryError(&pgconn.PgError{Code: "42601", Message: "private"}), "sql_statement", true},
 		{sqlQueryError(&pgconn.PgError{Code: "57014"}), "timeout", false},
 		{context.DeadlineExceeded, "timeout", false},

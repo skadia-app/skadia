@@ -11428,6 +11428,7 @@
         "sql_source": "La source de données est inconnue ou indisponible.",
         "sql_catalog": "L’accès aux catalogues système est bloqué.",
         "sql_field": "La requête contient un champ incorrect.",
+        "sql_grouping": "La requête regroupe mal ses colonnes.",
         "sql_operation": "Ce type de requête n’est pas autorisé.",
         "sql_statement": "Le format de la requête est incorrect.",
         "sql_limit": "Après deux erreurs, les requêtes SQL sont suspendues pour ce message.",

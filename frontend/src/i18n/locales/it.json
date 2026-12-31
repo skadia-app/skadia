@@ -11428,6 +11428,7 @@
         "sql_source": "La fonte dei dati è sconosciuta o non disponibile.",
         "sql_catalog": "L’accesso ai cataloghi di sistema è bloccato.",
         "sql_field": "La richiesta contiene un campo non valido.",
+        "sql_grouping": "La richiesta raggruppa le colonne in modo errato.",
         "sql_operation": "Questo tipo di richiesta non è consentito.",
         "sql_statement": "Il formato della richiesta non è valido.",
         "sql_limit": "Dopo due errori, le query SQL sono sospese per questo messaggio.",

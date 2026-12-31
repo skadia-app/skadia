@@ -11428,6 +11428,7 @@
         "sql_source": "Die Datenquelle ist unbekannt oder nicht verfügbar.",
         "sql_catalog": "Der Zugriff auf Systemkataloge ist gesperrt.",
         "sql_field": "Die Abfrage enthält ein ungültiges Feld.",
+        "sql_grouping": "Die Abfrage gruppiert ihre Spalten falsch.",
         "sql_operation": "Diese Art von Abfrage ist nicht erlaubt.",
         "sql_statement": "Die Abfrage hat eine ungültige Form.",
         "sql_limit": "Nach zwei Fehlern sind weitere SQL-Abfragen für diese Nachricht ausgesetzt.",
