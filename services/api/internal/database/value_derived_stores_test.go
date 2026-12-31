@@ -99,7 +99,7 @@ var activityStores = map[string]struct {
 	"import_log":                           {notDerived, "import bookkeeping"},
 	"recording_group_members":              {valueCheckInput, "recording-group siblings"},
 	"recording_groups":                     {valueCheckInput, "recording groups (the primary activity)"},
-	"segment_efforts":                      {derivedByQueue, "segment matching (MatchActivitySegments), ranks per batch"},
+	"segment_efforts":                      {derivedByQueue, "segment matching (MatchActivitySegments), counts of the segment per batch"},
 	"segment_recalculation_run_activities": {notDerived, "segment recalculation bookkeeping"},
 	"segments":                             {notDerived, "a segment created from the activity's route"},
 	"target_activity_observations":         {derivedByQueue, "rebuilt from the segment efforts"},

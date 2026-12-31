@@ -483,7 +483,7 @@ func TestOwnEffortsOnSegmentOfDeletedAccount(t *testing.T) {
 			rides[rider] = f.activity(rider, "public", effortTestStart)
 			f.effortOn(segmentID, versionID, rides[rider], effortTestStart, 60)
 		}
-		if err := f.db.UpdateSegmentEffortRanks(ctx, segmentID); err != nil {
+		if err := f.db.UpdateSegmentCounts(ctx, segmentID); err != nil {
 			t.Fatal(err)
 		}
 		f.whileDeleted(func(when string, deleted bool) {

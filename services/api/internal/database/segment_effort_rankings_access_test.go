@@ -228,6 +228,11 @@ func TestRiderPagesIgnoreStoredRanks(t *testing.T) {
 	f.want("leaderboard", filter(nil), "B 47 1/2", "A 48 2/2")
 	f.viewer = f.a
 	f.want("own leaderboard", filter(onlyOwn), "A 48 2/2 own 1", "A 50 -/2 own 2", "A 51 -/2 own 3", "A 52 -/2")
+	history, err := f.bound.GetActivitySegmentEffortHistory(f.request(f.a), rides[0], f.segmentID)
+	if err != nil || len(history) != 1 || history[0].RankOverall != nil || history[0].PersonalRank != nil ||
+		history[0].IsPersonalBest || history[0].IsSegmentRecord {
+		t.Errorf("history %+v, %v; want one effort without ranks", history, err)
+	}
 }
 
 // Random times on several segments, in two sports, both directions and on

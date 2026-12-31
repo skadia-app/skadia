@@ -109,7 +109,7 @@ func (f *effortCountingFixture) effortOn(segmentID, versionID, activityID string
 
 func (f *effortCountingFixture) rank() {
 	f.t.Helper()
-	if err := f.db.UpdateSegmentEffortRanks(context.Background(), f.segmentID); err != nil {
+	if err := f.db.UpdateSegmentCounts(context.Background(), f.segmentID); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -230,18 +230,16 @@ func TestPrimaryDecidesWhoSeesOtherRecordings(t *testing.T) {
 	}
 }
 
-// Leaderboard and stored ranks agree with counting by hand, per direction. The
-// stored ranks give each public effort a place, the leaderboard only the best of
-// each rider. A rider's personal ranks cover all their own efforts.
+// The leaderboard agrees with counting by hand, per direction: each rider has a
+// place for their best effort that everyone may see, and a rider's own ranks
+// cover all their efforts. The run in the background stores the counts of the
+// segment and leaves alone what an earlier version stored with the efforts.
 func TestEffortRanks(t *testing.T) {
 	type effort struct {
-		id, rider             string
-		reverse, public       bool
-		elapsed               int
-		publicRank, ownRank   int
-		place                 int
-		storedRank, storedOwn *int
-		record, best          bool
+		id, rider       string
+		reverse, public bool
+		elapsed         int
+		ownRank, place  int
 	}
 	f := newEffortCountingFixture(t)
 	riders := []string{f.user(), f.user(), f.user()}
@@ -259,11 +257,11 @@ func TestEffortRanks(t *testing.T) {
 	}
 	// Several have the same time. The earlier ones come first.
 	slices.SortStableFunc(efforts, func(a, b *effort) int { return cmp.Compare(a.elapsed, b.elapsed) })
-	public, own, people := map[bool]int{}, map[string]int{}, map[bool][]string{}
+	public, own, people, seen := 0, map[string]int{}, map[bool][]string{}, map[string]bool{}
 	for _, e := range efforts {
 		if e.public {
-			public[e.reverse]++
-			e.publicRank = public[e.reverse]
+			public++
+			seen[e.rider] = true
 			if !slices.Contains(people[e.reverse], e.rider) {
 				people[e.reverse] = append(people[e.reverse], e.rider)
 				e.place = len(people[e.reverse])
@@ -274,7 +272,23 @@ func TestEffortRanks(t *testing.T) {
 		e.ownRank = own[direction]
 	}
 
+	f.exec(`UPDATE segment_efforts SET rank_overall = 77, personal_rank = 2, is_personal_best = true, is_segment_record = true
+		WHERE segment_id = $1`, f.segmentID)
 	f.rank()
+	var kept, effortCount, athleteCount int
+	if err := f.db.Pool.QueryRow(t.Context(), `
+		SELECT (SELECT count(*) FROM segment_efforts WHERE segment_id = s.id
+		        AND rank_overall = 77 AND personal_rank = 2 AND is_personal_best AND is_segment_record),
+		       s.effort_count, s.athlete_count
+		FROM segments s WHERE s.id = $1`, f.segmentID).Scan(&kept, &effortCount, &athleteCount); err != nil {
+		t.Fatal(err)
+	}
+	if kept != len(efforts) {
+		t.Errorf("the run changed what is stored with %d of %d efforts", len(efforts)-kept, len(efforts))
+	}
+	if effortCount != public || athleteCount != len(seen) {
+		t.Errorf("stored counts: %d efforts of %d people, want %d of %d", effortCount, athleteCount, public, len(seen))
+	}
 	rank := func(value *int) int {
 		if value == nil {
 			return 0
@@ -286,16 +300,6 @@ func TestEffortRanks(t *testing.T) {
 			return 0
 		}
 		return ownRank
-	}
-	for _, e := range efforts {
-		if err := f.db.Pool.QueryRow(t.Context(), `
-			SELECT rank_overall, personal_rank, is_segment_record, is_personal_best FROM segment_efforts WHERE id = $1`, e.id).
-			Scan(&e.storedRank, &e.storedOwn, &e.record, &e.best); err != nil {
-			t.Fatal(err)
-		}
-		if rank(e.storedRank) != e.publicRank || rank(e.storedOwn) != podium(e.ownRank) || e.record != (e.publicRank == 1) || e.best != (e.ownRank == 1) {
-			t.Errorf("stored for %+v: rank %d, own %d", *e, rank(e.storedRank), rank(e.storedOwn))
-		}
 	}
 	for _, viewer := range append([]string{""}, riders...) {
 		var want []*effort

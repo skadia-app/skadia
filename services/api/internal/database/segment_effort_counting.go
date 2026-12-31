@@ -110,17 +110,16 @@ func effortOutsideZonesSQL(effort string) string {
 	return `NOT ` + effort + `.in_privacy_zone`
 }
 
-// effortCountsPubliclySQL decides which efforts the leaderboards, the stored
-// ranks and the counts for everyone include. It expects effortCountingJoin.
-// When an account is deleted or restored, a trigger queues the segments it rode
-// for new ranks and counts.
+// effortCountsPubliclySQL decides which efforts the leaderboards and the counts
+// for everyone include. It expects effortCountingJoin. When an account is
+// deleted or restored, a trigger queues the segments it rode for new counts.
 func effortCountsPubliclySQL(effort, activity string) string {
 	return `(` + activity + `.visibility = 'public' AND counting.shown_to_others IS TRUE AND ` + effortOutsideZonesSQL(effort) + ` AND ` + accesssql.AccountNotDeletedSQL(effort+".user_id") + `)`
 }
 
 // effortNotHeldSQL holds unless the efforts of the rider wait for a check
-// against a new zone. The stored ranks ignore this: they would all have to
-// change twice for every new zone.
+// against a new zone. The counts stored with a segment ignore this: they would
+// have to change twice for every new zone.
 func effortNotHeldSQL(effort string) string {
 	return effort + `.user_id <> ALL (ARRAY(SELECT DISTINCT user_id FROM segment_effort_zone_checks WHERE hold))`
 }
@@ -205,7 +204,7 @@ func (sel effortSelection) countsPerKindSQL(kind string) string {
 
 // segmentEffortsSQL selects the current efforts of one or several segments for
 // everything that ranks, offers or counts them. Its columns are those a ranking
-// consists of (personPlacesSQL, effortRanksSQL), is_reverse and, for each effort,
+// consists of (personPlacesSQL), is_reverse and, for each effort,
 // whether it counts and whether others may see it. The columns and conditions of
 // a reader can use the efforts as se, their activities as act, the segment as s,
 // their versions as sv, the reference version as ref_sv and the live group
@@ -291,23 +290,6 @@ func personPlacesSQL(efforts, ranking string) string {
 			)
 		) efforts_of_people`
 }
-
-// effortRanksSQL ranks every effort of a segment by itself, so that a person can
-// have several places. Only the stored ranks still use it, and with them the
-// pages that show them. New readers use personPlacesSQL, which is to replace it.
-//
-// public_rank covers the efforts everyone may see, own_rank all efforts of one
-// rider. Efforts that do not count have no rank. It expects the columns of
-// personPlacesSQL and equivalence_group_id.
-const effortRanksSQL = `
-	CASE WHEN counts AND counts_publicly THEN ROW_NUMBER() OVER (
-		PARTITION BY equivalence_group_id, leaderboard_sport_type, leaderboard_direction, counts AND counts_publicly
-		ORDER BY ` + effortOrderSQL + `
-	) END AS public_rank,
-	CASE WHEN counts THEN ROW_NUMBER() OVER (
-		PARTITION BY equivalence_group_id, leaderboard_sport_type, leaderboard_direction, counts, user_id
-		ORDER BY ` + effortOrderSQL + `
-	) END AS own_rank`
 
 // ownEffortCountsSQL is a lateral subquery with the efforts of one user on one
 // segment that count: ridden_count is their number, private_ridden_count the

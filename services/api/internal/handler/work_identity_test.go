@@ -100,7 +100,7 @@ func TestSegmentWorkIdentity(t *testing.T) {
 
 func TestResumeRankWorkIdentity(t *testing.T) {
 	env := newResumeTestEnv(t)
-	id, _ := env.insertRankRefreshJob(t)
+	id, _ := env.insertCountsRefreshJob(t)
 	pool, sw := strict.Open(t)
 	h := &Handler{DB: &database.DB{Pool: pool, Accounts: sw}}
 	h.ResumeJob(tasks.LegacyJob{ID: id, UserID: env.userID, JobType: "segment_recompute"})

@@ -43,14 +43,15 @@ func decodeSegmentOperationID(r *http.Request, fallbackPrefix string) (string, e
 const segmentRecomputeKindKey = "segment_recompute_kind"
 
 // segmentRecomputeEffortRanks is the kind of a row that only refreshes the
-// ranks and counts of a segment (public→private switch).
+// counts of a segment (public→private switch). The stored name is that of what
+// the refresh wrote at first.
 const segmentRecomputeEffortRanks = "effort_ranks"
 
-// insertSegmentRanksJob inserts the running segment_recompute row of a
-// rank refresh, marked so that a takeover can tell it from the older rows of
-// this type. The insert does not end with the context of the caller, see
-// jobInsertContext.
-func (h *Handler) insertSegmentRanksJob(parent context.Context, userID, segmentID, name string) (string, error) {
+// insertSegmentCountsJob inserts the running segment_recompute row of a
+// refresh of the counts, marked so that a takeover can tell it from the older
+// rows of this type. The insert does not end with the context of the caller,
+// see jobInsertContext.
+func (h *Handler) insertSegmentCountsJob(parent context.Context, userID, segmentID, name string) (string, error) {
 	ctx, cancel := jobInsertContext(parent)
 	defer cancel()
 	tx, err := h.DB.Pool.Begin(ctx)
@@ -74,11 +75,11 @@ func (h *Handler) insertSegmentRanksJob(parent context.Context, userID, segmentI
 	return jobID, nil
 }
 
-// runSegmentToPrivateRecompute refreshes ranks and counts of a segment that
+// runSegmentToPrivateRecompute refreshes the counts of a segment that
 // became private. Its job type segment_recompute is resumable: when the
 // process stops or loses the row, the row stays running for the takeover.
 func (h *Handler) runSegmentToPrivateRecompute(ctx context.Context, jobID, segmentID string) {
-	err := h.DB.UpdateSegmentEffortRanks(ctx, segmentID)
+	err := h.DB.UpdateSegmentCounts(ctx, segmentID)
 	if keepRowForHandOver(ctx) {
 		slog.Info("update segment: recompute stopped, left for resume", "job_id", jobID, "segment_id", segmentID)
 		return
@@ -90,7 +91,7 @@ func (h *Handler) runSegmentToPrivateRecompute(ctx context.Context, jobID, segme
 }
 
 // recomputeSegmentEffortsForActivity matches an activity against a single
-// segment and refreshes the ranks there. The refresh is idempotent and may
+// segment and refreshes the counts there. The refresh is idempotent and may
 // fail without harm to the efforts. Lifts imported from map data keep their
 // efforts; the lift detection replaces them.
 func (h *Handler) recomputeSegmentEffortsForActivity(ctx context.Context, segmentID, activityID, userID string) error {
@@ -98,8 +99,8 @@ func (h *Handler) recomputeSegmentEffortsForActivity(ctx context.Context, segmen
 	if _, err := replaceSegmentEfforts(ctx, h.DB, scope, nil); err != nil {
 		return err
 	}
-	if err := h.DB.UpdateSegmentEffortRanks(ctx, segmentID); err != nil {
-		slog.Warn("segment recompute: update ranks failed",
+	if err := h.DB.UpdateSegmentCounts(ctx, segmentID); err != nil {
+		slog.Warn("segment recompute: update counts failed",
 			"segment_id", segmentID, "activity_id", activityID, "error", err)
 	}
 	return nil

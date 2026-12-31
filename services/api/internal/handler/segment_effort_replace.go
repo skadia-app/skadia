@@ -22,7 +22,7 @@ const segmentEffortTimeout = 120 * time.Second
 // Matching takes a while and holds no locks. If the activity or a segment
 // changed meanwhile, nothing is stored and the match starts over, so that no
 // effort is ever based on outdated data. The old efforts stay after an error.
-// It returns the segments whose efforts were replaced; their ranks and target
+// It returns the segments whose efforts were replaced; their counts and target
 // observations are up to the caller.
 func replaceSegmentEfforts(ctx context.Context, db *database.DB, scope database.SegmentMatchScope, claim *database.SegmentRecalculationActivityClaim) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, segmentEffortTimeout)

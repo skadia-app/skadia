@@ -44,7 +44,7 @@ import (
 // the whole recompute succeeded, and what the lifts queue does not renew it.
 
 // streamRecomputeBatch is the number of queue rows a job claims at once;
-// segment ranks, the PMC and the analytics cache are refreshed once per
+// segment counts, the PMC and the analytics cache are refreshed once per
 // batch.
 const streamRecomputeBatch = 20
 
@@ -108,7 +108,7 @@ func (c *streamRecomputeCounts) record(failed, dropped, bulk bool) {
 // re-checks the totals of each activity that asks for it
 // (database.RecheckQueuedTotals), recomputes each activity whose derived
 // results are due (recomputeStreamDerived), refreshes segment
-// ranks, the PMC and the analytics cache once per batch, and records each
+// counts, the PMC and the analytics cache once per batch, and records each
 // row's outcome. A row that fails is retried by a later run, up to the
 // queue's attempt limit; a panic in a row counts as its failure, and a row
 // the workers' process died on repeatedly (LeaseJob.Crashed) is dropped.
@@ -370,13 +370,13 @@ func (h *Handler) restartQueuedLeaseJob(ctx context.Context, jobType, userID str
 }
 
 // refreshCrossActivityResults refreshes the stored results that span
-// activities: the ranks of the segments, the training load curve (with curve)
+// activities: the counts of the segments, the training load curve (with curve)
 // and the analytics cache. A failed one does not hold back the others.
 func (h *Handler) refreshCrossActivityResults(ctx context.Context, userID string, segmentIDs []string, curve bool) []error {
 	var errs []error
 	for _, id := range segmentIDs {
-		if err := h.DB.UpdateSegmentEffortRanks(ctx, id); err != nil {
-			errs = append(errs, fmt.Errorf("segment ranks %s: %w", id, err))
+		if err := h.DB.UpdateSegmentCounts(ctx, id); err != nil {
+			errs = append(errs, fmt.Errorf("segment counts %s: %w", id, err))
 		}
 	}
 	if h.PMC != nil && curve {

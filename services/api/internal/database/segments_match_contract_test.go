@@ -430,8 +430,8 @@ func TestSegmentEffortCurrentReadsIgnoreSupersededRows(t *testing.T) {
 	if len(performances) != 1 {
 		t.Fatalf("performances = %d, want 1", len(performances))
 	}
-	if err := db.UpdateSegmentEffortRanks(ctx, segmentID); err != nil {
-		t.Fatalf("UpdateSegmentEffortRanks: %v", err)
+	if err := db.UpdateSegmentCounts(ctx, segmentID); err != nil {
+		t.Fatalf("UpdateSegmentCounts: %v", err)
 	}
 	var effortCount, athleteCount int
 	if err := db.Pool.QueryRow(ctx,
@@ -480,8 +480,8 @@ func TestSegmentEffortCountsIncludeCompletedNonLeaderboardRows(t *testing.T) {
 	if err := db.InsertSegmentEffort(ctx, effort); err != nil {
 		t.Fatalf("insert non-leaderboard effort: %v", err)
 	}
-	if err := db.UpdateSegmentEffortRanks(ctx, segmentID); err != nil {
-		t.Fatalf("UpdateSegmentEffortRanks: %v", err)
+	if err := db.UpdateSegmentCounts(ctx, segmentID); err != nil {
+		t.Fatalf("UpdateSegmentCounts: %v", err)
 	}
 
 	var effortCount, athleteCount int
@@ -494,17 +494,9 @@ func TestSegmentEffortCountsIncludeCompletedNonLeaderboardRows(t *testing.T) {
 		t.Fatalf("segment counts = %d/%d, want completed traversal counts 1/1", effortCount, athleteCount)
 	}
 
-	var rankOverall *int
-	var isPersonalBest, isSegmentRecord bool
-	if err := db.Pool.QueryRow(ctx, `
-		SELECT rank_overall, is_personal_best, is_segment_record
-		FROM segment_efforts
-		WHERE segment_id = $1 AND activity_id = $2
-	`, segmentID, activityID).Scan(&rankOverall, &isPersonalBest, &isSegmentRecord); err != nil {
-		t.Fatalf("query effort rank flags: %v", err)
-	}
-	if rankOverall != nil || isPersonalBest || isSegmentRecord {
-		t.Fatalf("non-leaderboard effort was ranked: rank=%v pb=%t record=%t", rankOverall, isPersonalBest, isSegmentRecord)
+	ranked, err := db.GetSegmentLeaderboard(ctx, segmentID, "", nil, "", "")
+	if err != nil || len(ranked) != 0 {
+		t.Fatalf("non-leaderboard effort was ranked: %+v, %v", ranked, err)
 	}
 }
 
@@ -519,8 +511,8 @@ func TestSegmentLeaderboardAggregatesOnlyWithinEquivalenceGroup(t *testing.T) {
 	insertPreparedLeaderboardEffort(t, db, userID, segmentID, v1ID, activity1ID, started1, 80, false)
 	insertPreparedLeaderboardEffort(t, db, userID, segmentID, v2ID, activity2ID, started2, 70, false)
 
-	if err := db.UpdateSegmentEffortRanks(ctx, segmentID); err != nil {
-		t.Fatalf("UpdateSegmentEffortRanks: %v", err)
+	if err := db.UpdateSegmentCounts(ctx, segmentID); err != nil {
+		t.Fatalf("UpdateSegmentCounts: %v", err)
 	}
 
 	current, err := db.GetSegmentLeaderboard(ctx, segmentID, "cycling", nil, "", "")

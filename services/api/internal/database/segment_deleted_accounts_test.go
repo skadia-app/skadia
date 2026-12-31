@@ -30,16 +30,16 @@ func (f *effortCountingFixture) restoreAccount(userID string) {
 	f.exec(`UPDATE users SET deleted_at = NULL, is_active = true WHERE id = $1`, userID)
 }
 
-// refreshRanks does what the counting refresh of the account does for ranks and
-// returns the segments it covered.
-func (f *effortCountingFixture) refreshRanks(userID string) []string {
+// refreshCounts does what the counting refresh of the account does for the
+// counts of segments and returns the segments it covered.
+func (f *effortCountingFixture) refreshCounts(userID string) []string {
 	f.t.Helper()
 	batch, err := f.db.LoadCountingBatch(f.t.Context(), userID, 1000)
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	for _, id := range batch.SegmentIDs {
-		if err := f.db.UpdateSegmentEffortRanks(f.t.Context(), id); err != nil {
+		if err := f.db.UpdateSegmentCounts(f.t.Context(), id); err != nil {
 			f.t.Fatal(err)
 		}
 	}
@@ -49,51 +49,21 @@ func (f *effortCountingFixture) refreshRanks(userID string) []string {
 	return batch.SegmentIDs
 }
 
-type storedEffortRank struct {
-	rank         int
-	record       bool
-	personalRank int
-	best         bool
-}
-
-func (f *effortCountingFixture) stored(effortID string) (s storedEffortRank) {
-	f.t.Helper()
-	if err := f.db.Pool.QueryRow(f.t.Context(), `
-		SELECT COALESCE(rank_overall, 0), is_segment_record, COALESCE(personal_rank, 0), is_personal_best
-		FROM segment_efforts WHERE id = $1`, effortID).Scan(&s.rank, &s.record, &s.personalRank, &s.best); err != nil {
-		f.t.Fatal(err)
-	}
-	return s
-}
-
-func (f *effortCountingFixture) wantStored(when string, want map[string]storedEffortRank) {
-	f.t.Helper()
-	for id, w := range want {
-		if got := f.stored(id); got != w {
-			f.t.Errorf("%s: stored %+v, want %+v", when, got, w)
-		}
-	}
-}
-
 // A deleted account disappears from the leaderboard at once, and the stored
-// ranks, the record and the counts follow with the refresh. Restoring the
-// account brings everything back. The ranks among its own efforts stay.
+// counts follow with the refresh. Restoring the account brings everything back.
 func TestDeletedAccountLeavesTheLeaderboard(t *testing.T) {
 	f := newEffortCountingFixture(t)
 	fastID, middleID, slowID := f.user(), f.user(), f.user()
 	fast := f.activity(fastID, "public", effortTestStart)
 	middle := f.activity(middleID, "public", effortTestStart)
 	slow := f.activity(slowID, "public", effortTestStart)
-	fastEffort := f.effort(fast, effortTestStart, 60)
-	middleEffort := f.effort(middle, effortTestStart, 70)
-	slowEffort := f.effort(slow, effortTestStart, 80)
+	f.effort(fast, effortTestStart, 60)
+	f.effort(middle, effortTestStart, 70)
+	f.effort(slow, effortTestStart, 80)
 	f.rank()
 	f.observe()
-	all := map[string]storedEffortRank{
-		fastEffort: {1, true, 1, true}, middleEffort: {2, false, 1, true}, slowEffort: {3, false, 1, true},
-	}
 	f.wantLeaderboard("before", fast, middle, slow)
-	f.wantStored("before", all)
+	f.wantCounts(f.ownerID, 3, 3, 0)
 
 	f.deleteAccount(fastID)
 	f.wantLeaderboard("fastest deleted", middle, slow)
@@ -101,37 +71,30 @@ func TestDeletedAccountLeavesTheLeaderboard(t *testing.T) {
 	if err != nil || len(own) != 1 || own[0].RankOverall == nil || *own[0].RankOverall != 2 {
 		t.Fatalf("own efforts %+v, error %v; want rank 2", own, err)
 	}
-	if got := f.refreshRanks(fastID); !slices.Equal(got, []string{f.segmentID}) {
+	if got := f.refreshCounts(fastID); !slices.Equal(got, []string{f.segmentID}) {
 		t.Fatalf("refreshed segments %v, want %s", got, f.segmentID)
 	}
-	f.wantStored("fastest deleted", map[string]storedEffortRank{
-		fastEffort: {0, false, 1, true}, middleEffort: {1, true, 1, true}, slowEffort: {2, false, 1, true},
-	})
 	f.wantCounts(f.ownerID, 2, 2, 0)
 	f.wantCounts(slowID, 2, 2, 1)
 
 	f.restoreAccount(fastID)
 	f.wantLeaderboard("restored", fast, middle, slow)
-	f.refreshRanks(fastID)
-	f.wantStored("restored", all)
+	f.refreshCounts(fastID)
 	f.wantCounts(f.ownerID, 3, 3, 0)
 
 	// No gap in the middle.
 	f.deleteAccount(middleID)
 	f.wantLeaderboard("middle deleted", fast, slow)
-	f.refreshRanks(middleID)
-	f.wantStored("middle deleted", map[string]storedEffortRank{
-		fastEffort: {1, true, 1, true}, middleEffort: {0, false, 1, true}, slowEffort: {2, false, 1, true},
-	})
+	f.refreshCounts(middleID)
 	f.wantCounts(f.ownerID, 2, 2, 0)
 }
 
-// An effort that is stored and ranked while the account is being marked still
+// An effort that is stored and counted while the account is being marked still
 // counts it in. The refresh has to cover its segment, too.
 func TestEffortStoredWhileTheAccountIsDeleted(t *testing.T) {
 	f := newEffortCountingFixture(t)
 	goneID, riderID := f.user(), f.user()
-	stays := f.effort(f.activity(riderID, "public", effortTestStart), effortTestStart, 70)
+	f.effort(f.activity(riderID, "public", effortTestStart), effortTestStart, 70)
 	gone := f.activity(goneID, "public", effortTestStart)
 
 	tx, err := f.db.Pool.Begin(t.Context())
@@ -144,15 +107,14 @@ func TestEffortStoredWhileTheAccountIsDeleted(t *testing.T) {
 	}
 	f.effort(gone, effortTestStart, 60)
 	f.rank()
-	f.wantStored("before the commit", map[string]storedEffortRank{stays: {2, false, 1, true}})
+	f.wantCounts(f.ownerID, 2, 2, 0)
 	if err := tx.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
-	if got := f.refreshRanks(goneID); !slices.Equal(got, []string{f.segmentID}) {
+	if got := f.refreshCounts(goneID); !slices.Equal(got, []string{f.segmentID}) {
 		t.Fatalf("refreshed segments %v, want %s", got, f.segmentID)
 	}
-	f.wantStored("after the refresh", map[string]storedEffortRank{stays: {1, true, 1, true}})
 	f.wantCounts(f.ownerID, 1, 1, 0)
 }
 
@@ -316,10 +278,10 @@ func TestDeletedAccountWasTheOnlyRider(t *testing.T) {
 	f.rank()
 	f.wantCounts(f.ownerID, 1, 1, 0)
 	f.deleteAccount(goneID)
-	f.refreshRanks(goneID)
+	f.refreshCounts(goneID)
 	f.wantCounts(f.ownerID, 0, 0, 0)
 	f.restoreAccount(goneID)
-	f.refreshRanks(goneID)
+	f.refreshCounts(goneID)
 	f.wantCounts(f.ownerID, 1, 1, 0)
 }
 
@@ -343,7 +305,7 @@ func TestDeletedAccountWithRecordingsAndZones(t *testing.T) {
 	f.wantLeaderboard("while the zone is checked", stays)
 	f.runChecks(goneID)
 	f.wantLeaderboard("after the check", stays)
-	f.refreshRanks(goneID)
+	f.refreshCounts(goneID)
 	f.wantCounts(f.ownerID, 1, 1, 0)
 }
 
@@ -398,7 +360,6 @@ const (
 // effortReaders lists every function outside internal/migrate whose SQL reads
 // segment_efforts. Keys are "<path relative to services/api>:<function>".
 var effortReaders = map[string]effortReaderClass{
-	"internal/database/segments_leaderboard.go:updateSegmentEffortRanksTx":             effortsOfOthers,
 	"internal/database/segment_effort_counting.go:segmentEffortsSQL":                   effortsOfOthers,
 	"internal/database/target_overlay_observations.go:observedEffortSQL":               effortsOfOthers,
 	"internal/database/lift_stats_db.go:liftStatsUpdateSQL":                            effortsOwn,

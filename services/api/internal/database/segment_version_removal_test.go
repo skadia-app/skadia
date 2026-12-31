@@ -129,7 +129,9 @@ type deadlockPauseKey struct{}
 // segments FOR UPDATE, waiting on segment_efforts FOR NO KEY UPDATE) and a
 // concurrent transaction (holding segment_efforts FOR NO KEY UPDATE, waiting on
 // segments FOR KEY SHARE). Verifies that without retry (attempts=1) the call
-// fails with IsDeadlock, and with the shared retry it succeeds.
+// fails with IsDeadlock, and with the shared retry it succeeds. A change that
+// retires no efforts (patch, dated) locks none of them, so it meets no deadlock
+// and has nothing to retry.
 func TestRemoveSegmentVersionDeadlockRetryAndCounterCheck(t *testing.T) {
 	runScenario := func(t *testing.T, attempts int, op string) error {
 		t.Helper()
@@ -268,18 +270,18 @@ func TestRemoveSegmentVersionDeadlockRetryAndCounterCheck(t *testing.T) {
 			t.Fatalf("concurrent tx B failed: %v", errB)
 		}
 
-		if attempts > 1 && removeErr == nil {
+		if removeErr == nil {
 			if op == "patch" {
 				var saved bool
 				if err := adminDB.Pool.QueryRow(ctx, `
 					SELECT change_note = 'Moved' AND valid_from_at = $2::date AT TIME ZONE 'UTC'
 					FROM segment_versions WHERE id = $1`, v2ID, patchDay).Scan(&saved); err != nil || !saved {
-					t.Fatalf("retry did not save version start and note: %v", err)
+					t.Fatalf("version start and note not saved: %v", err)
 				}
 				return nil
 			}
 			if op != "remove" && zones.confirmedVersion(t, segID) == nil {
-				t.Fatal("missing zone consent after retry")
+				t.Fatal("missing zone consent")
 			}
 			var basis string
 			if err := adminDB.Pool.QueryRow(ctx, `SELECT validity_basis FROM segment_versions WHERE id = $1`, v2ID).Scan(&basis); err != nil {
@@ -288,32 +290,39 @@ func TestRemoveSegmentVersionDeadlockRetryAndCounterCheck(t *testing.T) {
 			if op == "dated" {
 				var count int
 				if err := adminDB.Pool.QueryRow(ctx, `SELECT count(*) FROM segment_versions WHERE segment_id=$1 AND validity_basis <> 'rollback_retired'`, segID).Scan(&count); err != nil || count != 3 || basis == "rollback_retired" {
-					t.Fatalf("dated retry: count=%d basis=%s: %v", count, basis, err)
+					t.Fatalf("dated change: count=%d basis=%s: %v", count, basis, err)
 				}
 				return nil
 			}
 			if basis != "rollback_retired" {
-				t.Fatalf("after retry: v2 validity_basis = %q, want rollback_retired", basis)
+				t.Fatalf("v2 validity_basis = %q, want rollback_retired", basis)
 			}
 			var activeCount int
 			if err := adminDB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM segment_efforts WHERE segment_version_id = $1 AND superseded_at IS NULL`, v2ID).Scan(&activeCount); err != nil {
 				t.Fatal(err)
 			}
 			if activeCount != 0 {
-				t.Fatalf("after retry: active efforts on removed v2 = %d, want 0", activeCount)
+				t.Fatalf("active efforts on removed v2 = %d, want 0", activeCount)
 			}
 		}
 		return removeErr
 	}
 
 	for _, op := range []string{"remove", "patch", "restore", "correction", "dated"} {
+		if op == "patch" || op == "dated" {
+			t.Run(op+" without retry locks no efforts", func(t *testing.T) {
+				if err := runScenario(t, 1, op); err != nil {
+					t.Fatalf("attempts=1 error = %v, want none", err)
+				}
+			})
+			continue
+		}
 		t.Run(op+" counter-check without retry fails with deadlock", func(t *testing.T) {
 			err := runScenario(t, 1, op)
 			if !IsDeadlock(err) {
 				t.Fatalf("attempts=1 error = %v, want PostgreSQL deadlock (40P01)", err)
 			}
 		})
-
 		t.Run(op+" with retry recovers from deadlock and commits cleanly", func(t *testing.T) {
 			if err := runScenario(t, SegmentEffortAttempts, op); err != nil {
 				t.Fatalf("timeline writer with retry failed: %v", err)

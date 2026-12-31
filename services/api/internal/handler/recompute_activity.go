@@ -34,8 +34,8 @@ type activityRecompute struct {
 
 // reprocessActivity refreshes the selected parts of an activity. An empty
 // scope selects all normal stages. Speed smoothing is always opt-in.
-// Bulk runs suppress per-activity analytics and can defer segment ranking
-// by supplying a collector shared by their workers.
+// Bulk runs suppress per-activity analytics and can defer the
+// refresh of segments by supplying a collector shared by their workers.
 func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID string, scope map[string]bool, smoothWindow int, skipAnalyticsEvent bool, segments *database.SegmentCollector) error {
 	run := activityRecompute{h: h, activityID: activityID, userID: userID, bulk: skipAnalyticsEvent, segments: segments}
 	return run.execute(ctx, scope, smoothWindow)

@@ -276,16 +276,7 @@ func TestEffortDirectionRelativeToReferenceVersionAcrossAllReaders(t *testing.T)
 		t.Fatalf("history for v1 activity = %+v, want 1 row with stored is_reverse=false", history)
 	}
 
-	t.Run("overall ranks cross groups but stored ranks stay local", func(t *testing.T) {
-		if err := db.UpdateSegmentEffortRanks(ctx, segID); err != nil {
-			t.Fatal(err)
-		}
-		for _, id := range []string{effortBefore, effortAfter} {
-			var rank int
-			if err := db.Pool.QueryRow(ctx, `SELECT rank_overall FROM segment_efforts WHERE id=$1`, id).Scan(&rank); err != nil || rank != 1 {
-				t.Fatalf("stored group rank = %d, want 1: %v", rank, err)
-			}
-		}
+	t.Run("overall ranks cross groups", func(t *testing.T) {
 		// Only the best of the rider's times has a place.
 		check := func(e model.SegmentEffort, id string, rank int) {
 			t.Helper()

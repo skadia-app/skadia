@@ -14,7 +14,7 @@ const (
 	// CountingRecords covers best efforts, records and the detected maximum
 	// heart rate.
 	CountingRecords
-	// CountingSegments covers segment ranks and counters. Queries over efforts
+	// CountingSegments covers the places and counters of segments. Queries over efforts
 	// use effortCountingJoin instead: a time only another recording of a group
 	// has counts as well.
 	CountingSegments

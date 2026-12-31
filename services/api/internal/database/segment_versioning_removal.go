@@ -219,7 +219,7 @@ func restoreSegmentSettingsFromVersionTx(ctx context.Context, tx pgx.Tx, segment
 
 // RemoveSegmentVersion retires the newest version of a segment owned by userID,
 // reopens the previous version, restores its settings on the segment, supersedes
-// active efforts on the removed version, updates ranks and queues recalculation.
+// active efforts on the removed version, updates the counts and queues recalculation.
 func (db *DB) RemoveSegmentVersion(ctx context.Context, segmentID, versionID, userID string, request model.SegmentVersionRemovalRequest) (*model.UpdatedSegment, error) {
 	return db.removeSegmentVersion(ctx, segmentID, versionID, userID, request, SegmentEffortAttempts)
 }
@@ -302,8 +302,8 @@ func retireAndReopenSegmentVersionTx(ctx context.Context, tx pgx.Tx, segmentID, 
 }
 
 func supersedeRemovedVersionEffortsTx(ctx context.Context, tx pgx.Tx, segmentID, targetID string, runID *string) error {
-	// Lock all active efforts of the segment once in ID order before
-	// superseding the removed version's efforts and updating ranks.
+	// Lock the active efforts of the segment in ID order before superseding
+	// those of the removed version.
 	if err := lockCurrentEffortsTx(ctx, tx, "se.segment_id = $1", segmentID); err != nil {
 		return err
 	}

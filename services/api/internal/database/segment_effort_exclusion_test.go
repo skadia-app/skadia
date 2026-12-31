@@ -337,7 +337,7 @@ func TestCountedEffortsWithoutStatistics(t *testing.T) {
 		}
 	}
 	check("owner")
-	if err := UpdateSegmentEffortRanksTx(t.Context(), tx, f.segmentID); err != nil {
+	if err := UpdateSegmentCountsTx(t.Context(), tx, f.segmentID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tx.Exec(t.Context(), `SELECT set_config('app.current_user_id', $1, true)`, riderID); err != nil {

@@ -123,15 +123,6 @@ func TestEffortInPrivacyZoneIsNotShownToOthers(t *testing.T) {
 	f.wantCounts(f.ownerID, 2, 2, 0)
 	f.wantCounts(riderID, 3, 2, 2)
 
-	var rank *int
-	var personalBest bool
-	if err := f.db.Pool.QueryRow(t.Context(), `SELECT rank_overall, is_personal_best FROM segment_efforts WHERE id = $1`, inside).
-		Scan(&rank, &personalBest); err != nil {
-		t.Fatal(err)
-	}
-	if rank != nil || !personalBest {
-		t.Errorf("stored rank %v, personal best %t; want no rank and the personal best", rank, personalBest)
-	}
 	own, err := f.db.GetSegmentLeaderboard(t.Context(), f.segmentID, "", nil, "", riderID)
 	if err != nil {
 		t.Fatal(err)

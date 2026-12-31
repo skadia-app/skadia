@@ -52,7 +52,7 @@ func TestAccountRunAndRanks(t *testing.T) {
 	}
 	for _, want := range []int{2, 1, 2} {
 		f.exec("UPDATE users SET deleted_at=CASE WHEN $2 THEN now() END WHERE id=$1", other, want == 1)
-		if err := db.UpdateSegmentEffortRanks(ctx, f.segmentID); err != nil {
+		if err := db.UpdateSegmentCounts(ctx, f.segmentID); err != nil {
 			t.Fatal(err)
 		}
 		efforts, err := db.GetSegmentLeaderboard(ctx, f.segmentID, "", nil, "", "")

@@ -90,8 +90,9 @@ func (db *DB) GetActivitySegmentComparison(ctx context.Context, userID, activity
 }
 
 // GetActivitySegmentEffortHistory returns the match history of an activity on a
-// segment. Because each row names its own segment_version_id, is_reverse stays
-// relative to that stored version rather than the segment's reference version.
+// segment, without ranks. Because each row names its own segment_version_id,
+// is_reverse stays relative to that stored version rather than the segment's
+// reference version.
 func (db *DB) GetActivitySegmentEffortHistory(ctx context.Context, activityID, segmentID string) ([]model.SegmentEffort, error) {
 	rows, err := db.Pool.Query(ctx, `
 		SELECT se.id, se.segment_id, se.segment_version_id, sv.version_number, se.activity_id,
@@ -102,7 +103,6 @@ func (db *DB) GetActivitySegmentEffortHistory(ctx context.Context, activityID, s
 		       COALESCE(a.is_electric, false) AS is_electric,
 		       se.gear_id,
 		       se.avg_power_w, se.avg_heart_rate, se.avg_speed_ms,
-		       se.rank_overall, se.is_personal_best, se.personal_rank, se.is_segment_record,
 		       se.in_leaderboard, se.created_at,
 		       se.superseded_by_effort_id, se.superseded_at, se.superseded_reason,
 		       se.superseded_by_recalculation_run_id, se.created_by_recalculation_run_id,
@@ -134,7 +134,6 @@ func (db *DB) GetActivitySegmentEffortHistory(ctx context.Context, activityID, s
 			&e.IsIndoor, &e.IsVirtual, &e.IsElectric,
 			&e.GearID,
 			&e.AvgPowerW, &e.AvgHeartRate, &e.AvgSpeedMs,
-			&e.RankOverall, &e.IsPersonalBest, &e.PersonalRank, &e.IsSegmentRecord,
 			&e.InLeaderboard, &e.CreatedAt,
 			&e.SupersededByEffortID, &e.SupersededAt, &e.SupersededReason,
 			&e.SupersededByRecalculationRunID, &e.CreatedByRecalculationRunID,

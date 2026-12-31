@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -129,26 +128,17 @@ func (e *countingEnv) cached() bool {
 	return e.count(`SELECT count(*) FROM analytics_cache WHERE user_id = $1`, e.user) > 0
 }
 
-// ranks returns the public rank per activity.
-func (e *countingEnv) ranks() map[string]int {
+// wantSegment expects that the activity leads the leaderboard of the segment
+// and that the segment stores this number of efforts that everyone sees.
+func (e *countingEnv) wantSegment(leader string, efforts int) {
 	e.Helper()
-	rows, err := e.db.Pool.Query(e.Context(), `SELECT activity_id::text, COALESCE(rank_overall, 0) FROM segment_efforts WHERE segment_id = $1`, e.segment)
+	board, err := e.db.GetSegmentLeaderboard(e.Context(), e.segment, "", nil, "", "")
 	if err != nil {
 		e.Fatal(err)
 	}
-	got := map[string]int{}
-	var id string
-	var rank int
-	if _, err := pgx.ForEachRow(rows, []any{&id, &rank}, func() error { got[id] = rank; return nil }); err != nil {
-		e.Fatal(err)
-	}
-	return got
-}
-
-func (e *countingEnv) wantRanks(want map[string]int) {
-	e.Helper()
-	if got := e.ranks(); !maps.Equal(got, want) {
-		e.Fatalf("ranks = %v, want %v", got, want)
+	stored := e.count(`SELECT effort_count FROM segments WHERE id = $1`, e.segment)
+	if len(board) == 0 || board[0].ActivityID != leader || stored != efforts {
+		e.Fatalf("%d rows on the leaderboard and %d stored efforts, want %s in front and %d", len(board), stored, leader, efforts)
 	}
 }
 
@@ -211,7 +201,7 @@ func TestCountingRefresh_Delete(t *testing.T) {
 	e := newCountingEnv(t)
 	oldest, record, latest := e.activity(30, 10, 120), e.activity(10, 20, 80), e.activity(1, 40, 100)
 	e.settle()
-	e.wantRanks(map[string]int{record: 1, latest: 2, oldest: 3})
+	e.wantSegment(record, 3)
 
 	remove := func(ids ...string) {
 		t.Helper()
@@ -221,7 +211,7 @@ func TestCountingRefresh_Delete(t *testing.T) {
 		drainCountingRefresh(t, e.h, e.user)
 	}
 	remove(record)
-	e.wantRanks(map[string]int{latest: 1, oldest: 2})
+	e.wantSegment(latest, 2)
 	if e.load() != 50 {
 		t.Fatalf("load %v, want 50", e.load())
 	}
@@ -442,7 +432,7 @@ func TestCountingRefresh_GearOfDeletedActivity(t *testing.T) {
 
 func TestCountingRefreshState_RetryAfter(t *testing.T) {
 	broken := errors.New("broken rows")
-	deadlock := fmt.Errorf("segment ranks: %w", &pgconn.PgError{Code: "40P01"})
+	deadlock := fmt.Errorf("segment counts: %w", &pgconn.PgError{Code: "40P01"})
 	busy := fmt.Errorf("recalculate PMC: %w", pmc.ErrRecalcLockTimeout)
 	for _, tc := range []struct {
 		name     string
@@ -563,14 +553,15 @@ func TestCountingRefresh_RemovesOrphans(t *testing.T) {
 // An account that is removed for good leaves no gap in the ranks of others.
 func TestCountingRefresh_PurgedAccount(t *testing.T) {
 	e := newCountingEnv(t)
-	first, second := e.activity(2, 40, 100), e.activity(1, 60, 110)
+	first := e.activity(2, 40, 100)
+	e.activity(1, 60, 110)
 	gone := insertTestUser(t, e.db.Pool)
 	record := insertTestActivityAt(t, e.db.Pool, gone, time.Now().UTC().AddDate(0, 0, -3))
 	effort := insertTestEffortForActivity(t, e.db.Pool, e.segment, lookupLatestTestSegmentVersion(t, e.db.Pool, e.segment), record, gone, false)
 	e.exec(`UPDATE activities SET visibility = 'public' WHERE id = $1`, record)
 	e.exec(`UPDATE segment_efforts SET elapsed_time_s = 50, sport_type = 'running' WHERE id = $1`, effort)
 	e.settle()
-	e.wantRanks(map[string]int{record: 1, first: 2, second: 3})
+	e.wantSegment(record, 3)
 
 	e.exec(`UPDATE users SET deleted_at = now() - interval '31 days' WHERE id = $1`, gone)
 	if err := e.db.DeleteUserData(t.Context(), gone, nil); err != nil {
@@ -583,7 +574,7 @@ func TestCountingRefresh_PurgedAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	drainCountingRefresh(t, e.h, e.user)
-	e.wantRanks(map[string]int{first: 1, second: 2})
+	e.wantSegment(first, 2)
 	if e.load() != 100 || !e.heat(first) {
 		t.Fatalf("own results changed: load %v, heat %v", e.load(), e.heat(first))
 	}
@@ -597,13 +588,13 @@ func TestCountingRefresh_DeletedAccount(t *testing.T) {
 	alone := insertTestSegment(t, e.db.Pool, owner, TestSegmentOpts{})
 	shared := e.segment
 	gone := e.activity(2, 40, 50)
-	effort := insertTestEffortForActivity(t, e.db.Pool, alone, lookupLatestTestSegmentVersion(t, e.db.Pool, alone), gone, e.user, false)
+	insertTestEffortForActivity(t, e.db.Pool, alone, lookupLatestTestSegmentVersion(t, e.db.Pool, alone), gone, e.user, false)
 	other := insertTestActivityAt(t, e.db.Pool, owner, time.Now().UTC().AddDate(0, 0, -3))
 	e.exec(`UPDATE activities SET visibility = 'public' WHERE id = $1`, other)
 	insertTestEffortForActivity(t, e.db.Pool, shared, lookupLatestTestSegmentVersion(t, e.db.Pool, shared), other, owner, false)
 	e.exec(`UPDATE segment_efforts SET sport_type = 'running', sub_type = 'generic' WHERE segment_id = $1`, shared)
 	for _, id := range []string{shared, alone} {
-		if err := e.db.UpdateSegmentEffortRanks(t.Context(), id); err != nil {
+		if err := e.db.UpdateSegmentCounts(t.Context(), id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -633,21 +624,18 @@ func TestCountingRefresh_DeletedAccount(t *testing.T) {
 			t.Fatalf("%d failed jobs", n)
 		}
 	}
-	e.wantRanks(map[string]int{gone: 1, other: 2})
+	e.wantSegment(gone, 2)
 
 	e.exec(`UPDATE users SET deleted_at = now(), is_active = false WHERE id = $1`, e.user)
 	refresh()
-	e.wantRanks(map[string]int{gone: 0, other: 1})
+	e.wantSegment(other, 1)
 	if counts(shared) != 1 || counts(alone) != 0 {
 		t.Fatalf("deleted: %d and %d efforts, want 1 and 0", counts(shared), counts(alone))
-	}
-	if n := e.count(`SELECT count(*) FROM segment_efforts WHERE id = $1 AND is_personal_best`, effort); n != 1 {
-		t.Error("the efforts of the account have to keep their own ranks")
 	}
 
 	e.exec(`UPDATE users SET deleted_at = NULL, is_active = true WHERE id = $1`, e.user)
 	refresh()
-	e.wantRanks(map[string]int{gone: 1, other: 2})
+	e.wantSegment(gone, 2)
 	if counts(shared) != 2 || counts(alone) != 1 || e.load() != 40 || !e.heat(gone) {
 		t.Fatalf("restored: %d and %d efforts, load %v, heat %v", counts(shared), counts(alone), e.load(), e.heat(gone))
 	}
@@ -711,7 +699,7 @@ func TestCountingRefresh_PurgeBeforeRefresh(t *testing.T) {
 	activity := insertTestActivityAt(t, e.db.Pool, gone, time.Now().UTC().AddDate(0, 0, -3))
 	e.exec(`UPDATE activities SET visibility = 'public' WHERE id = $1`, activity)
 	insertTestEffortForActivity(t, e.db.Pool, e.segment, lookupLatestTestSegmentVersion(t, e.db.Pool, e.segment), activity, gone, false)
-	if err := e.db.UpdateSegmentEffortRanks(t.Context(), e.segment); err != nil {
+	if err := e.db.UpdateSegmentCounts(t.Context(), e.segment); err != nil {
 		t.Fatal(err)
 	}
 	e.settle()
@@ -731,19 +719,20 @@ func TestCountingRefresh_PurgeBeforeRefresh(t *testing.T) {
 	}
 }
 
-// Ranks and counts of segments follow the exclusions and the visibility of the
+// Places and counts of segments follow the exclusions and the visibility of the
 // activities, also for the other recordings of a group.
-func TestCountingRefresh_SegmentRanks(t *testing.T) {
+func TestCountingRefresh_SegmentCounts(t *testing.T) {
 	e := newCountingEnv(t)
-	best, next, last := e.activity(1, 60, 90), e.activity(2, 40, 100), e.activity(3, 40, 110)
+	best, next := e.activity(1, 60, 90), e.activity(2, 40, 100)
+	e.activity(3, 40, 110)
 	e.settle()
-	efforts := func() int { return e.count(`SELECT effort_count FROM segments WHERE id = $1`, e.segment) }
-	want := func(step string, ranks map[string]int, count int) {
+	// leader is the activity with the rider's place on the leaderboard.
+	want := func(step, leader string, count int) {
 		t.Helper()
 		drainCountingRefresh(t, e.h, e.user)
-		e.wantRanks(ranks)
-		if n := efforts(); n != count || e.pending() != 0 {
-			t.Fatalf("%s: %d efforts, want %d; %d changes left", step, n, count, e.pending())
+		e.wantSegment(leader, count)
+		if e.pending() != 0 {
+			t.Fatalf("%s: %d changes left", step, e.pending())
 		}
 	}
 	update := func(id string, u *model.ActivityUpdate) {
@@ -752,16 +741,15 @@ func TestCountingRefresh_SegmentRanks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	all := map[string]int{best: 1, next: 2, last: 3}
-	want("fixture", all, 3)
+	want("fixture", best, 3)
 	update(best, &model.ActivityUpdate{Counting: model.Counting{"segments": false}})
-	want("excluded", map[string]int{best: 0, next: 1, last: 2}, 2)
+	want("excluded", next, 2)
 	update(best, &model.ActivityUpdate{Counting: model.Counting{"segments": true}})
-	want("counted again", all, 3)
+	want("counted again", best, 3)
 	update(best, &model.ActivityUpdate{Visibility: new("private")})
-	want("private", map[string]int{best: 0, next: 1, last: 2}, 2)
+	want("private", next, 2)
 	update(best, &model.ActivityUpdate{Visibility: new("public")})
-	want("public again", all, 3)
+	want("public again", best, 3)
 
 	// The primary has no time on the segment. Whether it counts still decides
 	// for the group.
@@ -774,19 +762,19 @@ func TestCountingRefresh_SegmentRanks(t *testing.T) {
 	if err := e.db.SetRecordingGroupPrimary(t.Context(), e.user, group.ID, primary); err != nil {
 		t.Fatal(err)
 	}
-	want("grouped", all, 3)
+	want("grouped", best, 3)
 	update(primary, &model.ActivityUpdate{Counting: model.Counting{"segments": false}})
-	want("primary excluded", map[string]int{best: 0, next: 1, last: 2}, 2)
+	want("primary excluded", next, 2)
 	update(primary, &model.ActivityUpdate{Counting: model.Counting{"segments": true}})
-	want("primary counted again", all, 3)
+	want("primary counted again", best, 3)
 	update(primary, &model.ActivityUpdate{Visibility: new("private")})
-	want("primary private", map[string]int{best: 0, next: 1, last: 2}, 2)
+	want("primary private", next, 2)
 
 	// Two devices with a time each: the primary counts.
 	if err := e.db.DissolveRecordingGroup(t.Context(), e.user, group.ID); err != nil {
 		t.Fatal(err)
 	}
-	want("group dissolved", all, 3)
+	want("group dissolved", best, 3)
 	group, err = e.db.GroupRecordings(t.Context(), e.user, []string{best, next})
 	if err != nil {
 		t.Fatal(err)
@@ -795,14 +783,12 @@ func TestCountingRefresh_SegmentRanks(t *testing.T) {
 		if err := e.db.SetRecordingGroupPrimary(t.Context(), e.user, group.ID, primary); err != nil {
 			t.Fatal(err)
 		}
-		ranks := map[string]int{best: 0, next: 0, last: 2}
-		ranks[primary] = 1
-		want("primary with a time", ranks, 2)
+		want("primary with a time", primary, 2)
 	}
 	if err := e.db.DissolveRecordingGroup(t.Context(), e.user, group.ID); err != nil {
 		t.Fatal(err)
 	}
-	want("two devices dissolved", all, 3)
+	want("two devices dissolved", best, 3)
 }
 
 func TestCountingRefresh_AreasOfGroup(t *testing.T) {

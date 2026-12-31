@@ -214,8 +214,8 @@ func TestStoringEffortsDoesNotDeadlock(t *testing.T) {
 			_, _, err := db.CreatePrivacyZone(ctx, e.userID, "Zone", 10, 20, 100, model.DefaultPrivacyZoneColor, "circle", nil)
 			return err
 		},
-		"ranks": func(ctx context.Context, e *importedLiftEnv, db *database.DB) error {
-			return db.UpdateSegmentEffortRanks(ctx, e.drawn)
+		"counts": func(ctx context.Context, e *importedLiftEnv, db *database.DB) error {
+			return db.UpdateSegmentCounts(ctx, e.drawn)
 		},
 		"deletion of the activity": func(ctx context.Context, e *importedLiftEnv, db *database.DB) error {
 			return db.DeleteActivity(ctx, e.userID, e.activityID)
