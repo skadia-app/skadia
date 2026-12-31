@@ -59,6 +59,52 @@ describe('ColorPicker', () => {
     expect(below).not.toHaveBeenCalled()
   })
 
+  it('opens the hex field with the keyboard and keeps Tab inside the picker until dismissal', async () => {
+    const { user, swatch, change } = renderPicker(false)
+    const below = vi.fn()
+    window.addEventListener('keydown', below)
+    onTestFinished(() => window.removeEventListener('keydown', below))
+    swatch.focus()
+    await user.keyboard('{Enter}')
+    const input = screen.getByRole('textbox')
+    expect(input).toHaveFocus()
+    await user.clear(input)
+    await user.keyboard('#abcdef')
+    expect(change).toHaveBeenLastCalledWith('#ABCDEF')
+    below.mockClear()
+    await user.tab()
+    expect(swatch).toHaveFocus()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(below).not.toHaveBeenCalled()
+  })
+
+  it('enters a pointer-opened picker with Tab and returns with Shift+Tab', async () => {
+    const { user, swatch } = renderPicker(false)
+    await user.click(swatch)
+    expect(swatch).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('textbox')).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(swatch).toHaveFocus()
+    expect(screen.queryByRole('textbox')).toBeNull()
+  })
+
+  it('can reach and activate save from the portalled hex field by keyboard', async () => {
+    const { user, swatch, save } = renderPicker()
+    swatch.focus()
+    await user.keyboard('{Enter}')
+    const input = screen.getByRole('textbox')
+    expect(input).toHaveFocus()
+    await user.clear(input)
+    await user.keyboard('#abcdef')
+    await user.tab()
+    expect(screen.getByRole('button', { name: i18n.t('common.save') })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(save).toHaveBeenCalledExactlyOnceWith('#ABCDEF')
+    expect(swatch).toHaveFocus()
+    expect(screen.queryByRole('textbox')).toBeNull()
+  })
+
   it('lets a controlled preview accept all six digits before saving', async () => {
     const { user, save, cancel, typeColor, unmount } = renderPicker()
     await typeColor('#abcdef')
@@ -110,10 +156,12 @@ describe('ColorPicker', () => {
   })
 
   it.each(['#abc', 'abc'])('expands %s when submitted with Enter', async color => {
-    const { user, save, typeColor } = renderPicker()
+    const { user, change, save, swatch, typeColor } = renderPicker()
     await typeColor(color)
     await user.keyboard('{Enter}')
+    expect(change).toHaveBeenCalledExactlyOnceWith('#AABBCC')
     expect(save).toHaveBeenCalledExactlyOnceWith('#AABBCC')
+    expect(swatch).toHaveFocus()
   })
 
   it('never applies an intermediate shorthand color in immediate mode', async () => {
