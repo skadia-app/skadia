@@ -137,6 +137,10 @@ func serveWithAccounts(mode dbaccount.Mode, cfg *config.Config) {
 	workerID := newTaskWorkerID()
 	db, settingsStore, backends, store := startServerDatabase(ctx, cfg, workerID, mode)
 	defer db.Close()
+	if db.Accounts.Enabled() {
+		prometheus.MustRegister(accountMetrics{db.Accounts})
+		slog.Info("database work is bound to accounts and purposes", "mode", mode.String())
+	}
 
 	// Register the worker before any job can reference its ID. Claims
 	// start only after all task definitions and resume hooks are installed.
