@@ -58,11 +58,21 @@ export const WEATHER_LICENSE = [
 ]
 
 /**
+ * The data policy of the operator of the satellites, as amended on 2025-11-25:
+ * articles 4 to 6 also give the hourly images away under CC BY 4.0 and want the
+ * operator to be named. `page` has to link to `document`, which shows the
+ * current file. Read on 2026-12-31.
+ */
+export const SATELLITE_POLICY = {
+  page: 'https://www.eumetsat.int/legal-framework/data-policy',
+  document: 'https://www.eumetsat.int/media/45173',
+  sha256: 'fa605bead16ae2c9ca4c821085978acc613bc1e9f52799048b2d85420ccda117',
+}
+
+/**
  * How the service describes the maps, by their key. The provider marks content
  * with rights of others, and the notes of the maps name the grid and the times.
- * The satellite image is given away as open data. The operator of the satellites
- * also gives the hourly images away under CC BY 4.0 and wants to be named
- * (EUMETSAT Data Policy, articles 4 to 6, as amended on 2025-11-25).
+ * The satellite image is given away as open data, see also SATELLITE_POLICY.
  */
 export const WEATHER_DESCRIPTIONS: Record<string, string> = {
   dwd_satellite:

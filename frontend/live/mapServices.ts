@@ -63,11 +63,15 @@ export async function imageOf(
 /** Only letters and digits, so that a new layout of a page does not count as a new text. */
 export const wording = (text: string) => text.normalize('NFC').replace(/[^\p{L}\p{N}]/gu, '')
 
-/** The wording of a web page. */
-async function pageText(address: string): Promise<string> {
+export async function htmlOf(address: string): Promise<Document> {
   const response = await load(address)
   if (!response.ok) throw new Error(`${address}: HTTP ${response.status}`)
-  const { body } = new DOMParser().parseFromString(await response.text(), 'text/html')
+  return new DOMParser().parseFromString(await response.text(), 'text/html')
+}
+
+/** The wording of a web page. */
+async function pageText(address: string): Promise<string> {
+  const { body } = await htmlOf(address)
   for (const element of body.querySelectorAll('script, style')) element.remove()
   return wording(body.textContent ?? '')
 }

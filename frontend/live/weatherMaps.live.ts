@@ -1,5 +1,6 @@
 // Asks the service behind the weather maps that every installation starts with
 // whether the maps still work in a browser and may still be used freely.
+import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { beforeAll, describe, it } from 'vitest'
@@ -8,8 +9,8 @@ import { addressText, serviceAddress } from '@/lib/mapServiceAddress'
 import { loadOverlayService } from '@/lib/overlayService'
 import { withTime } from '@/lib/tileTemplate'
 import { tileAt } from '@/lib/webMercator'
-import { WEATHER_DESCRIPTIONS, WEATHER_LICENSE, WEATHER_TERMS } from './mapLayerTerms'
-import { describedBy, imageOf, load, loadAsBrowser, passageOf, wording } from './mapServices'
+import { SATELLITE_POLICY, WEATHER_DESCRIPTIONS, WEATHER_LICENSE, WEATHER_TERMS } from './mapLayerTerms'
+import { describedBy, htmlOf, imageOf, load, loadAsBrowser, passageOf, wording } from './mapServices'
 
 const MIGRATIONS = path.resolve(import.meta.dirname, '../../services/api/internal/migrate/migrations')
 const migration = readdirSync(MIGRATIONS).find(name => name.endsWith('_map_layers_weather.up.sql'))!
@@ -83,4 +84,15 @@ describe.each(MAPS)('$key', ({ key, url_template, max_zoom }) => {
 
 it.for(WEATHER_LICENSE)('the terms on $page are those that were read', async ({ page, text }, { expect }) => {
   expect(await passageOf(page, text)).toBe(wording(text))
+})
+
+it('the data policy for the satellite images is the one that was read', async ({ expect }) => {
+  const { page, document, sha256 } = SATELLITE_POLICY
+  const links = [...(await htmlOf(page)).querySelectorAll('a')].map(link => link.getAttribute('href'))
+  expect(links, `the links on ${page}`).toContain(document)
+  const file = (await htmlOf(document)).querySelector('[data-file-url]')?.getAttribute('data-file-url')
+  expect(file, `the file on ${document}`).toBeTruthy()
+  const answer = await load(file!)
+  const content = await answer.bytes()
+  expect(createHash('sha256').update(content).digest('hex'), `${file}, HTTP ${answer.status}`).toBe(sha256)
 })
