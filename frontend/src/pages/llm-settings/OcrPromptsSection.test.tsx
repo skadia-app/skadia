@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchEnrichmentSettings, updateEnrichmentSettings } from '@/api/enrichment'
@@ -8,13 +8,18 @@ import { i18n } from '@/i18n/i18n'
 import { SUPPORTED_LANGUAGES } from '@/i18n/languages'
 import OcrPromptsSection from './OcrPromptsSection'
 
+const { addToast } = vi.hoisted(() => ({ addToast: vi.fn() }))
+
+vi.mock('@/lib/toast', () => ({
+  useToast: () => ({ addToast }),
+}))
+
 vi.mock('@/api/enrichment', () => ({
   fetchEnrichmentSettings: vi.fn(),
   updateEnrichmentSettings: vi.fn(),
 }))
 
-function renderSection() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function renderSection(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return render(
     <QueryClientProvider client={client}>
       <OcrPromptsSection />
@@ -68,6 +73,105 @@ describe('OcrPromptsSection', () => {
       }),
     ).not.toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: 'Rechnungen' })).toHaveValue('Invoice instruction')
+  })
+
+  it('keeps the typed instruction when saving it fails and saves it on the next try', async () => {
+    const user = userEvent.setup()
+    vi.mocked(updateEnrichmentSettings).mockRejectedValueOnce(new Error('offline'))
+    renderSection()
+    const invoice = await screen.findByRole('textbox', { name: 'Rechnungen' })
+    await user.clear(invoice)
+    await user.type(invoice, 'A long instruction')
+    await user.tab()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('offline')
+    expect(addToast).not.toHaveBeenCalled()
+    expect(invoice).toHaveValue('A long instruction')
+
+    await user.click(invoice)
+    await user.tab()
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    expect(updateEnrichmentSettings).toHaveBeenLastCalledWith({ ocr_invoice_prompt: 'A long instruction' })
+    expect(invoice).toHaveValue('A long instruction')
+  })
+
+  it.each([
+    { next: 'Invoice instruction', reopen: false },
+    { next: 'Newer instruction', reopen: false },
+    { next: 'Invoice instruction', reopen: true },
+  ])('saves $next after the preceding edit (reopen: $reopen)', async ({ next, reopen }) => {
+    const user = userEvent.setup()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    let finishFirst!: (settings: EnrichmentSettings) => void
+    let finishSecond!: (settings: EnrichmentSettings) => void
+    vi.mocked(updateEnrichmentSettings)
+      .mockReturnValueOnce(
+        new Promise(resolve => {
+          finishFirst = resolve
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise(resolve => {
+          finishSecond = resolve
+        }),
+      )
+    const settings = (invoice: string) =>
+      ({
+        ocr_invoice_prompt: invoice,
+        ocr_gear_prompt: 'Gear instruction',
+      }) as EnrichmentSettings
+
+    const view = renderSection(client)
+    let invoice = await screen.findByRole('textbox', { name: 'Rechnungen' })
+    await user.clear(invoice)
+    await user.type(invoice, 'First edit')
+    await user.tab()
+    await waitFor(() =>
+      expect(updateEnrichmentSettings).toHaveBeenCalledExactlyOnceWith({ ocr_invoice_prompt: 'First edit' }),
+    )
+
+    if (reopen) {
+      view.unmount()
+      renderSection(client)
+      invoice = await screen.findByRole('textbox', { name: 'Rechnungen' })
+      expect(invoice).toHaveValue('First edit')
+    }
+
+    await user.clear(invoice)
+    await user.type(invoice, next)
+    await user.tab()
+    expect(updateEnrichmentSettings).toHaveBeenCalledTimes(1)
+    expect(invoice).toHaveValue(next)
+
+    await act(async () => finishFirst(settings('First edit')))
+    await waitFor(() => expect(updateEnrichmentSettings).toHaveBeenNthCalledWith(2, { ocr_invoice_prompt: next }))
+    expect(invoice).toHaveValue(next)
+    await act(async () => finishSecond(settings(next)))
+    expect(invoice).toHaveValue(next)
+    await user.click(invoice)
+    await user.tab()
+    expect(updateEnrichmentSettings).toHaveBeenCalledTimes(2)
+  })
+
+  it('still reports a save that fails after the section was left', async () => {
+    const user = userEvent.setup()
+    let fail!: (reason: Error) => void
+    vi.mocked(updateEnrichmentSettings).mockReturnValue(
+      new Promise((_resolve, reject) => {
+        fail = reject
+      }),
+    )
+    const view = renderSection()
+    const invoice = await screen.findByRole('textbox', { name: 'Rechnungen' })
+    await user.type(invoice, ' extra')
+    await user.tab()
+
+    view.unmount()
+    await act(async () => fail(new Error('offline')))
+
+    expect(addToast).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ type: 'error', message: i18n.t('llmSettings.saveFailed', { error: 'offline' }) }),
+    )
   })
 
   it.each(SUPPORTED_LANGUAGES)('names each prompt by its visible heading in %s', async language => {

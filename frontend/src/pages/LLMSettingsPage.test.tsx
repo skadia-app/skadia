@@ -16,6 +16,7 @@ import {
   waiveLLMEval,
 } from '@/api/llmSettings'
 import { i18n } from '@/i18n/i18n'
+import { ToastProvider } from '@/lib/toast'
 
 const mockState = vi.hoisted(() => ({
   configs: [
@@ -70,7 +71,9 @@ function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <LLMSettingsPage />
+      <ToastProvider>
+        <LLMSettingsPage />
+      </ToastProvider>
     </QueryClientProvider>,
   )
 }
