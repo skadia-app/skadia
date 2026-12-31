@@ -8,12 +8,14 @@ import (
 	"encoding/json"
 	"io"
 	"math"
+	mathrand "math/rand/v2"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -433,6 +435,8 @@ func (o *accountRestartOutput) failureStage() string {
 			stage = "maintenance"
 		case "server failed":
 			stage = "server"
+		case "internal metrics server failed":
+			stage = "metrics"
 		case "server forced to shutdown":
 			stage = "shutdown"
 		}
@@ -446,6 +450,7 @@ func TestAccountRestartOutputReportsOnlySafeStages(t *testing.T) {
 	}{
 		{"config", `{"msg":"failed to load config","error":"postgres://synthetic-secret@example.test/db","jwt":"synthetic-secret"}`, "config"},
 		{"database", `{"msg":"failed to connect to database","error":"synthetic-secret"}`, "database-connect"},
+		{"metrics", `{"msg":"internal metrics server failed","error":"synthetic-secret"}`, "metrics"},
 		{"unknown message", `{"msg":"synthetic-secret","error":"failed to run migrations"}`, "unknown"},
 		{"message suffix", `{"msg":"failed to load config synthetic-secret"}`, "unknown"},
 		{"invalid JSON", "synthetic-secret", "unknown"},
@@ -488,17 +493,28 @@ type accountRestartProcess struct {
 	output *accountRestartOutput
 }
 
+// accountRestartAddresses holds what accountRestartAddress has given away.
+var accountRestartAddresses sync.Map
+
+// accountRestartAddress returns a loopback address for a server that starts
+// later. Its port lies below those that the system hands out by itself, so
+// that no other listener or connection gets it until then.
 func accountRestartAddress(t *testing.T) string {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal("could not reserve a loopback address")
+	for range 100 {
+		addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(20000+mathrand.IntN(12000)))
+		if _, given := accountRestartAddresses.LoadOrStore(addr, true); given {
+			continue
+		}
+		if listener, err := net.Listen("tcp", addr); err == nil {
+			if err := listener.Close(); err != nil {
+				t.Fatal("could not release loopback reservation")
+			}
+			return addr
+		}
 	}
-	addr := listener.Addr().String()
-	if err := listener.Close(); err != nil {
-		t.Fatal("could not release loopback reservation")
-	}
-	return addr
+	t.Fatal("could not reserve a loopback address")
+	return ""
 }
 
 func startAccountRestartAPI(t *testing.T, binary, root, addr string, env []string, args ...string) (*accountRestartProcess, string) {
