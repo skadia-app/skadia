@@ -79,9 +79,17 @@ function deltaColor(diff: number): string {
 
 // Header date range: "1. Januar → 30. April" (German, day-granular names).
 // A lock with upToMonth=null has no completed month yet.
-function buildHeaderLabel(upToMonth: number | null, lockedDate: Date | null, t: TFunction): string {
+function buildHeaderLabel(
+  upToMonth: number | null,
+  lockedDate: Date | null,
+  filteredDays: boolean,
+  t: TFunction,
+): string {
   if (lockedDate === null) {
-    return t('analyticsTrainingStats.yearComparison.fullYearRange')
+    // A filtered year is not the whole one.
+    return filteredDays
+      ? t('analyticsTrainingStats.yearComparison.filteredDaysOnly')
+      : t('analyticsTrainingStats.yearComparison.fullYearRange')
   }
   if (upToMonth === null) {
     return t('analyticsTrainingStats.yearComparison.noCompletedMonth')
@@ -98,6 +106,8 @@ export interface YearComparisonTableProps {
   // null = no lock (show full year total). Otherwise: date clicked in chart.
   lockedDate: Date | null
   onLockedDateChange: (date: Date | null) => void
+  // The filter leaves days out, so the values do not cover the whole range named.
+  filteredDays?: boolean
   // The current calendar year — its own Δ-with-current-year is shown as 'Ø'.
   currentYear?: number
 }
@@ -108,6 +118,7 @@ export default function YearComparisonTable({
   metric,
   lockedDate,
   onLockedDateChange,
+  filteredDays = false,
   currentYear: givenYear,
 }: YearComparisonTableProps) {
   const { t } = useTranslation()
@@ -151,7 +162,7 @@ export default function YearComparisonTable({
   const rowByYear = new Map(rows.map(r => [r.year, r.value]))
   const currentYearValue = rowByYear.get(currentYear) ?? 0
 
-  const headerLabel = buildHeaderLabel(upToMonth, lockedDate, t)
+  const headerLabel = buildHeaderLabel(upToMonth, lockedDate, filteredDays, t)
 
   return (
     <div className="flex flex-col gap-2">
@@ -170,6 +181,12 @@ export default function YearComparisonTable({
           </button>
         )}
       </div>
+
+      {lockedDate !== null && filteredDays && (
+        <p className="text-[10px] text-neutral-500 dark:text-neutral-400">
+          {t('analyticsTrainingStats.yearComparison.filteredDaysOnly')}
+        </p>
+      )}
 
       {/* Hint when no lock is active */}
       {lockedDate === null && (

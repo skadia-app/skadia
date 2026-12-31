@@ -163,7 +163,7 @@ const PARAM_MAP: Record<string, string> = {
   isVirtual: 'is_virtual',
 }
 
-function readFilters(params: URLSearchParams): AnalyticsFilterState {
+export function readFilters(params: URLSearchParams): AnalyticsFilterState {
   const get = (key: keyof AnalyticsFilterState) => params.get(PARAM_MAP[key])
   const text = (key: keyof AnalyticsFilterState) => get(key) || ''
   const list = (key: keyof AnalyticsFilterState) => get(key)?.split(',').filter(Boolean) || []

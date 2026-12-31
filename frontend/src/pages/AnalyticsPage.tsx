@@ -1,8 +1,9 @@
-import { useState, useMemo, useEffect, useLayoutEffect, useRef, useId } from 'react'
+import { useState, useMemo, useEffect, useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 import { SEASON_OPTIONS, WEEKDAY_OPTIONS } from '@/components/analytics/filters/calendarOptions'
 import { useFilterSummary } from '@/components/analytics/filters/useFilterSummary'
+import FilterSummaryChips from '@/components/analytics/filters/FilterSummaryChips'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAnalyticsFilters, getPresets, savePreset, deletePreset, activeFilterCount } from '@/lib/analyticsFilters'
 import type { AnalyticsFilterState, FilterPreset, RelativePeriod } from '@/lib/analyticsFilters'
@@ -778,7 +779,6 @@ export default function AnalyticsPage() {
   const { filters, period, setFilters, toLinkSearch } = useAnalyticsFilters()
   const [filterOpen, setFilterOpen] = useState(false)
   const location = useLocation()
-  const summaryLabelId = useId()
   const { data: capabilities } = useCapabilities()
 
   useEffect(() => {
@@ -888,19 +888,7 @@ export default function AnalyticsPage() {
       {/* Active filter chips summary — hidden on tabs with their own filter model */}
       {!hideFilterControls && filterCount > 0 && !filterOpen && filterSummary.length > 0 && (
         <div className="flex items-center gap-2 flex-wrap">
-          <span id={summaryLabelId} className="text-xs text-neutral-500 dark:text-neutral-400">
-            {t('analyticsPage.summary.active')}
-          </span>
-          <ul aria-labelledby={summaryLabelId} className="flex items-center gap-2 flex-wrap">
-            {filterSummary.map((s, i) => (
-              <li
-                key={i}
-                className="text-xs px-2 py-0.5 rounded-full bg-[var(--color-accent-DEFAULT)]/10 text-[var(--color-accent-DEFAULT)] border border-[var(--color-accent-DEFAULT)]/20"
-              >
-                {s}
-              </li>
-            ))}
-          </ul>
+          <FilterSummaryChips chips={filterSummary} />
           <button
             onClick={resetFilters}
             className="text-xs text-neutral-400 hover:text-rose-500 cursor-pointer transition-colors"

@@ -17,6 +17,6 @@ export function PanelFilterNote<Tab extends FilterTab>({
   className,
 }: NoteProps & { tab: Tab; panel: keyof (typeof FILTER_SUPPORT)[Tab] & string }) {
   const support = (FILTER_SUPPORT[tab] as Record<string, FilterSupport>)[panel]
-  if (support === 'all' || isUnfilteredTab(tab)) return null
+  if (support !== 'none' || isUnfilteredTab(tab)) return null
   return <FilterNotAppliedBadge className={className} />
 }

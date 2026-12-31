@@ -6385,6 +6385,7 @@
       "cancel": "Abbrechen",
       "saveAsPreset": "+ Als Filter-Preset speichern",
       "notAppliedHere": "Filter gilt hier nicht",
+      "periodNotApplied": "Zeitraum gilt hier nicht",
       "openFilters": "Filter öffnen",
       "savesRelativePeriod": "Der Zeitraum wird als „{{period}}“ gespeichert, nicht als feste Tage.",
       "triState": {
@@ -13861,6 +13862,7 @@
     },
     "yearComparison": {
       "deltaPreviousYear": "Δ Vorjahr",
+      "filteredDaysOnly": "Nur gefilterte Tage",
       "fullYearRange": "1. Januar → 31. Dezember",
       "lockHint": "Klicke auf einen Punkt im Diagramm, um einen Monatsstand zu sperren",
       "lockedRange": "1. Januar → {{day}}. {{month}}",

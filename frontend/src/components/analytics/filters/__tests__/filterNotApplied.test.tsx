@@ -70,7 +70,7 @@ type Tab = keyof typeof FILTER_SUPPORT
 
 const notApplied = /^Filter does not apply here/
 // Analyses that sit inside another one.
-const NESTED = ['LifetimeStreaks']
+const NESTED = ['LifetimeStreaks', 'YearProgressionRolling']
 // Analyses that place their note themselves, since they can show nothing.
 const SELF_NOTED = ['RunningFormTrend']
 

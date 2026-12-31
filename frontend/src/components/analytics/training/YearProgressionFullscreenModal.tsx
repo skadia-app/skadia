@@ -19,6 +19,10 @@ import type { MetricKey, YearProgressionMode } from '@/hooks/useYearProgression'
 import YearComparisonTable from './YearComparisonTable'
 import SportHierarchyPicker from './SportHierarchyPicker'
 import { expandSportSelection } from '@/components/analytics/filters/SportOnlyFilterBar'
+import FilterSummaryChips from '@/components/analytics/filters/FilterSummaryChips'
+import { FILTER_SUPPORT, supportedQuery } from '@/components/analytics/filters/filterSupport'
+import { useFilterSummary } from '@/components/analytics/filters/useFilterSummary'
+import { readFilters } from '@/lib/analyticsFilters'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { getMetricDisplay } from './trainingMetricDisplay'
 import { yearProgressionOption } from './yearProgressionOption'
@@ -99,6 +103,59 @@ function periodToDays(multiplier: number, unit: PeriodUnit): number {
   }
 }
 
+/** The filter of the page with the sports chosen in the large view in place of its own. */
+function useLargeViewQuery(
+  pageQuery: string | undefined,
+  metric: MetricKey,
+  selectedSports: string[] | null | undefined,
+) {
+  return useMemo(() => {
+    const params = new URLSearchParams(pageQuery)
+    params.set('metric', metric)
+    if (selectedSports !== undefined) {
+      params.delete('sport_type')
+      if (selectedSports !== null && selectedSports.length > 0) {
+        // WORKAROUND until sport-taxonomy-rework: bare-sport tokens collapse subtype
+        // filter in backend (filter.go:165-218). We expand client-side.
+        params.set('sport_type', expandSportSelection(selectedSports).join(','))
+      }
+    }
+    return params.toString()
+  }, [pageQuery, metric, selectedSports])
+}
+
+/** What the shown view applies, to name it and to say what it leaves out. */
+function useShownFilter(
+  mode: YearProgressionMode,
+  queryParams: string,
+  rollingQueryParams: string,
+  pageQuery: string | undefined,
+) {
+  const applied = readFilters(new URLSearchParams(mode === 'progress' ? queryParams : rollingQueryParams))
+  const chips = useFilterSummary(applied)
+  const page = readFilters(new URLSearchParams(pageQuery))
+  return {
+    chips,
+    periodLeftOut: mode === 'rolling' && Boolean(page.from || page.to),
+    filteredDays: Boolean(applied.from || applied.to) || applied.seasons.length > 0 || applied.weekdays.length > 0,
+  }
+}
+
+function ShownFilterRow({ chips, periodLeftOut }: { chips: string[]; periodLeftOut: boolean }) {
+  const { t } = useTranslation()
+  if (chips.length === 0 && !periodLeftOut) return null
+  return (
+    <div className="flex items-center gap-2 flex-wrap mb-3">
+      {chips.length > 0 && <FilterSummaryChips chips={chips} />}
+      {periodLeftOut && (
+        <span className="px-2 py-0.5 rounded-lg border text-xs font-medium bg-neutral-50 dark:bg-neutral-800/50 border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300">
+          {t('analyticsPage.filters.periodNotApplied')}
+        </span>
+      )}
+    </div>
+  )
+}
+
 // F007: all state is local; modal-close discards it. Next open re-initialises
 // from props + defaults.
 
@@ -107,6 +164,11 @@ interface YearProgressionFullscreenModalProps {
   onClose: () => void
   initialYears?: number[]
   initialMetric?: MetricKey
+  /**
+   * The filter of the page. A sport chosen here replaces the one of the page, and
+   * the rolling view leaves out its period.
+   */
+  pageQuery?: string
 }
 
 export default function YearProgressionFullscreenModal({
@@ -114,6 +176,7 @@ export default function YearProgressionFullscreenModal({
   onClose,
   initialYears,
   initialMetric,
+  pageQuery,
 }: YearProgressionFullscreenModalProps) {
   // Inner component is remounted on each open cycle → all useState resets to
   // initial values, satisfying F007 without manual reset logic.
@@ -125,6 +188,7 @@ export default function YearProgressionFullscreenModal({
       onClose={onClose}
       initialYears={initialYears}
       initialMetric={initialMetric}
+      pageQuery={pageQuery}
     />
   )
 }
@@ -133,6 +197,7 @@ function ModalStateContainer({
   onClose,
   initialYears,
   initialMetric,
+  pageQuery,
 }: Omit<YearProgressionFullscreenModalProps, 'open'>) {
   const { t } = useTranslation()
   const unitFormatters = useUnitFormatters()
@@ -145,10 +210,12 @@ function ModalStateContainer({
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const [granularity, _setGranularity] = useState<'day' | 'week'>('day')
   const [selectedYears, setSelectedYears] = useState<number[]>(initialYears ?? [])
-  // null  = all sports (no filter), default
-  // []    = explicitly none selected (after 'Alle abwählen') — chart stays empty
-  // [...] = specific subset (already category-expanded)
-  const [selectedSports, setSelectedSports] = useState<string[] | null>(null)
+  // undefined = nothing chosen here, the sports of the page apply (default)
+  // null      = all sports
+  // []        = explicitly none selected (after 'Alle abwählen') — chart stays empty
+  // [...]     = specific subset (already category-expanded)
+  const [selectedSports, setSelectedSports] = useState<string[] | null | undefined>(undefined)
+  const pageSports = new URLSearchParams(pageQuery).get('sport_type')?.split(',') ?? null
   const [lockedDate, setLockedDate] = useState<Date | null>(null)
 
   // ── Rolling-mode period state ────────────────────────────────────────────────
@@ -171,17 +238,10 @@ function ModalStateContainer({
   const sportsExplicitlyEmpty = Array.isArray(selectedSports) && selectedSports.length === 0
 
   // ── Query params ─────────────────────────────────────────────────────────────
-  const queryParams = useMemo(() => {
-    const params = new URLSearchParams()
-    params.set('metric', metric)
-    if (Array.isArray(selectedSports) && selectedSports.length > 0) {
-      // WORKAROUND until sport-taxonomy-rework: bare-sport tokens collapse subtype
-      // filter in backend (filter.go:165-218). We expand client-side.
-      const expanded = expandSportSelection(selectedSports)
-      params.set('sport_type', expanded.join(','))
-    }
-    return params.toString()
-  }, [metric, selectedSports])
+  const queryParams = useLargeViewQuery(pageQuery, metric, selectedSports)
+  const rollingQueryParams = supportedQuery(FILTER_SUPPORT.training.YearProgressionRolling, queryParams)
+
+  const shownFilter = useShownFilter(mode, queryParams, rollingQueryParams, pageQuery)
 
   // ── Data fetching ────────────────────────────────────────────────────────────
   const progressResult = useYearProgression({ mode: 'progress', metric, queryParams })
@@ -190,7 +250,7 @@ function ModalStateContainer({
     metric,
     periodDays,
     granularity,
-    queryParams,
+    queryParams: rollingQueryParams,
   })
 
   const activeResult = mode === 'progress' ? progressResult : rollingResult
@@ -214,7 +274,8 @@ function ModalStateContainer({
     const available = new Set(availableYears)
     const filtered = selectedYears.filter(y => available.has(y))
     if (filtered.length !== selectedYears.length) {
-      setSelectedYears(filtered)
+      // None of the chosen years has figures in this view: show all it has.
+      setSelectedYears(filtered.length > 0 ? filtered : availableYears)
     }
   }, [availableYears.join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -439,6 +500,8 @@ function ModalStateContainer({
         </div>
       </div>
 
+      <ShownFilterRow chips={shownFilter.chips} periodLeftOut={shownFilter.periodLeftOut} />
+
       {/* ── Rolling period selector (only in rolling mode) ── */}
       {mode === 'rolling' && (
         <div className="flex items-center gap-3 mb-3 flex-wrap text-xs" data-testid="period-selector">
@@ -557,7 +620,11 @@ function ModalStateContainer({
             <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-2">
               {t('analyticsTrainingStats.yearProgression.sports')}
             </p>
-            <SportHierarchyPicker value={selectedSports} onChange={setSelectedSports} dateRange={pickerDateRange} />
+            <SportHierarchyPicker
+              value={selectedSports === undefined ? pageSports : selectedSports}
+              onChange={setSelectedSports}
+              dateRange={pickerDateRange}
+            />
           </div>
 
           {/* Year comparison table (progress mode only — rolling has no cumulative data) */}
@@ -569,6 +636,7 @@ function ModalStateContainer({
                 metric={metric}
                 lockedDate={lockedDate}
                 onLockedDateChange={setLockedDate}
+                filteredDays={shownFilter.filteredDays}
               />
             </div>
           )}
