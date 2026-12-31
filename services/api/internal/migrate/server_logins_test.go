@@ -432,7 +432,8 @@ func checkServerLoginObjects(t *testing.T, pool, server, mapPool *pgxpool.Pool) 
 }
 
 // checkServerLoginSessions lets the API login look after the work of every
-// login of the server: whether a writer has left, and ending its statements.
+// login of the server: whether a writer has left, ending its statements, and
+// ending the sessions of a server that has failed.
 func checkServerLoginSessions(t *testing.T, owner, server, mapPool *pgxpool.Pool) {
 	ctx := t.Context()
 	jobs, err := server.Acquire(ctx)
@@ -482,7 +483,7 @@ func checkServerLoginSessions(t *testing.T, owner, server, mapPool *pgxpool.Pool
 		_, err := conn.Exec(ctx, "SELECT pg_sleep(60)")
 		done <- err
 	}()
-	for {
+	for cancelled := false; !cancelled; {
 		if _, err := jobs.Exec(ctx, "SELECT skadia_cancel_worker_queries($1,'0'::interval)", worker); err != nil {
 			t.Fatal(err)
 		}
@@ -491,8 +492,52 @@ func checkServerLoginSessions(t *testing.T, owner, server, mapPool *pgxpool.Pool
 			if pg, ok := errors.AsType[*pgconn.PgError](err); !ok || pg.Code != "57014" {
 				t.Fatalf("statement of the map login: %v", err)
 			}
-			return
+			cancelled = true
 		case <-time.After(20 * time.Millisecond):
+		}
+	}
+
+	execRuleSQL(t, owner, "INSERT INTO task_workers(worker_id,hostname,runs_tasks,heartbeat_at) VALUES('synthetic','synthetic',true,now()-interval '200 seconds')")
+	defer execRuleSQL(t, owner, "DELETE FROM task_workers WHERE worker_id='synthetic'")
+	ended := map[string]chan error{}
+	for _, pool := range []*pgxpool.Pool{owner, server, mapPool} {
+		conn, err := pool.Acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Release()
+		if _, err := conn.Exec(ctx, "SET application_name='"+worker+"'"); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		ended[pool.Config().ConnConfig.User] = done
+		go func() {
+			_, err := conn.Exec(ctx, "SELECT pg_sleep(60)")
+			done <- err
+		}()
+	}
+	for sleeping, deadline := 0, time.Now().Add(10*time.Second); sleeping < len(ended); time.Sleep(20 * time.Millisecond) {
+		if err := owner.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE application_name=$1 AND wait_event='PgSleep'", worker).Scan(&sleeping); err != nil {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d sessions run their statement", sleeping, len(ended))
+		}
+	}
+	if _, err := jobs.Exec(ctx, "SET skadia.worker_id='synthetic_other'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := jobs.Exec(ctx, "SELECT skadia_reap_worker_sessions(90)"); err != nil {
+		t.Fatal(err)
+	}
+	for login, done := range ended {
+		select {
+		case err := <-done:
+			if pg, ok := errors.AsType[*pgconn.PgError](err); !ok || pg.Code != "57P01" {
+				t.Errorf("%s: its session of the failed server ended with %v", login, err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Errorf("%s: its session of the failed server is still open", login)
 		}
 	}
 }
