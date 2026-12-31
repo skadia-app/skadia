@@ -1,5 +1,26 @@
 package auth
 
+import (
+	"encoding/json"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
+)
+
+// exportWithoutRouteKeys names JSON columns with stored tool data, which can
+// contain the short-lived keys of places and route previews. The export
+// keeps the data and leaves out the keys.
+var exportWithoutRouteKeys = map[string][]string{
+	"chat_messages": {"tool_calls", "metadata"},
+}
+
+func removeRouteKeys(table string, row map[string]any) {
+	for _, column := range exportWithoutRouteKeys[table] {
+		if raw, ok := row[column].(json.RawMessage); ok {
+			row[column] = model.WithoutRouteKeys(raw)
+		}
+	}
+}
+
 // ExportDenyColumns lists security-sensitive columns that must NEVER appear
 // in a GDPR export. All other columns are exported automatically via SELECT *.
 //
@@ -33,14 +54,15 @@ var ExportDenyColumns = map[string][]string{
 		"fusion_invalidated_at",
 	},
 	// Only the individual counting areas describe the current settings.
-	"activities":           {"exclude_from_stats", "rule_pending_gear_ids", "rule_unavailable_sources", "rule_gear_handoff_until"},
-	"automation_rules":     {"gear_delivery_digest", "version"},
-	"agent_audit_log":      {"args", "result_detail"},
-	"agent_confirmations":  {"args", "metadata"},
-	"object_access_grants": {"link_token_hash"},
-	"user_api_keys":        {"key_hash"},
-	"tags":                 {"activity_count"}, // not maintained, the number is calculated
-	"user_map_layers":      {"auth_secret_enc"},
+	"activities":             {"exclude_from_stats", "rule_pending_gear_ids", "rule_unavailable_sources", "rule_gear_handoff_until"},
+	"automation_rules":       {"gear_delivery_digest", "version"},
+	"agent_audit_log":        {"args", "result_detail"},
+	"agent_confirmations":    {"args", "metadata"},
+	"agent_route_references": {"id", "payload"},
+	"object_access_grants":   {"link_token_hash"},
+	"user_api_keys":          {"key_hash"},
+	"tags":                   {"activity_count"}, // not maintained, the number is calculated
+	"user_map_layers":        {"auth_secret_enc"},
 	// Terminal embedding markers bind a source server's work attempt and
 	// registry revision; portable photo and embedding data are still exported.
 	"activity_photos": {"clip_embedding_error", "clip_embedding_error_file_id", "clip_embedding_error_file_updated_at"},

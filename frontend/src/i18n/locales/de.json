@@ -11434,6 +11434,7 @@
       "reason": {
         "execution_failed": "Das Tool konnte den Vorgang nicht abschließen.",
         "invalid_input": "Die Angaben für das Tool sind ungültig oder fehlen.",
+        "route_preview_gone": "Die Routenvorschau ist nicht mehr verfügbar. Vielleicht ist die Route schon gespeichert.",
         "call_conflict": "Die Aufrufkennung war bereits vergeben.",
         "timeout": "Das Zeitlimit wurde erreicht.",
         "cancelled": "Der Vorgang wurde abgebrochen.",

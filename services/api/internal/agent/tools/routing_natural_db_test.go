@@ -54,7 +54,7 @@ func checkRouteResolvers(t *testing.T, layout string) {
 	`+layout); err != nil {
 		t.Fatal(err)
 	}
-	deps := &Deps{Readonly: pool}
+	deps, _ := withReferences(&Deps{Readonly: pool}, "resolver-test")
 	lat, lng := 12.0, 34.0
 	near := &routePoint{Lat: &lat, Lng: &lng}
 	box := &routeBBox{MinLat: 11.9, MinLng: 33.9, MaxLat: 12.1, MaxLng: 34.1}
@@ -103,7 +103,7 @@ func checkRouteSearch(t *testing.T, deps *Deps, tool *Tool, args any, key string
 	var sources []string
 	for _, row := range out.(map[string]any)[key].([]map[string]any) {
 		sources = append(sources, stringValue(row["source"]))
-		checkRouteCandidate(t, row, near)
+		checkRouteCandidate(t, deps, row, near)
 	}
 	slices.Sort(sources)
 	if !slices.Equal(sources, want) {
@@ -111,7 +111,7 @@ func checkRouteSearch(t *testing.T, deps *Deps, tool *Tool, args any, key string
 	}
 }
 
-func checkRouteCandidate(t *testing.T, row map[string]any, near bool) {
+func checkRouteCandidate(t *testing.T, deps *Deps, row map[string]any, near bool) {
 	t.Helper()
 	source := stringValue(row["source"])
 	osmID := map[string]string{"osm_ways": "8100000001", "osm_routes": "8200000002", "osm_pois": "8300000003"}[source]
@@ -122,9 +122,7 @@ func checkRouteCandidate(t *testing.T, row map[string]any, near bool) {
 	if row["source_id"] != id || row["source_osm_id"] != osmID {
 		t.Errorf("%s: IDs = %v, %v, want %s, %s", source, row["source_id"], row["source_osm_id"], id, osmID)
 	}
-	token := stringValue(row["ref"])
-	ref, err := decodeRouteResolverRef(token)
-	routeResolverRefCache.Delete(strings.TrimPrefix(token, routeRefPrefix))
+	ref, err := loadPlace(deps, stringValue(row["ref"]))
 	if err != nil || ref.Source != source || ref.SourceID != id || ref.SourceOSMID != osmID {
 		t.Errorf("%s: unexpected reference %+v, %v", source, ref, err)
 	}

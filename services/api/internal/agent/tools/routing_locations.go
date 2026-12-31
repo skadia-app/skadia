@@ -45,7 +45,7 @@ func executeResolveUserLocation(ctx context.Context, deps *Deps, userID string, 
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode resolve_user_location args: %w", err)
 	}
-	near, err := resolveNearForUser(ctx, args.Near, userID)
+	near, err := resolveNear(ctx, deps, args.Near)
 	if err != nil {
 		return nil, err
 	}
@@ -66,8 +66,6 @@ func executeResolveUserLocation(ctx context.Context, deps *Deps, userID string, 
 	result := map[string]any{
 		"query":                       search.query,
 		"category":                    search.category,
-		"candidates":                  candidates,
-		"count":                       len(candidates),
 		"ambiguous":                   more || len(candidates) > 1,
 		"skipped_missing_coordinates": missing,
 		"not_found_reason":            notFoundReason(len(candidates), "no matching user location with coordinates"),
@@ -75,6 +73,7 @@ func executeResolveUserLocation(ctx context.Context, deps *Deps, userID string, 
 	if more {
 		result["more_matches"] = true
 	}
+	handOutPlaces(deps, result, candidates)
 	return result, nil
 }
 
@@ -87,7 +86,7 @@ type userLocationSearch struct {
 
 // findUserLocations returns the best matches among the saved places and
 // whether there are more than the limit.
-func findUserLocations(ctx context.Context, deps *Deps, userID string, s userLocationSearch) ([]map[string]any, bool, error) {
+func findUserLocations(ctx context.Context, deps *Deps, userID string, s userLocationSearch) ([]placeCandidate, bool, error) {
 	limit := s.limit
 	s.limit++
 	sql, params := buildResolveUserLocationSQL(userID, s)
@@ -97,18 +96,17 @@ func findUserLocations(ctx context.Context, deps *Deps, userID string, s userLoc
 	}
 	more := len(rows) > limit
 	rows = rows[:min(len(rows), limit)]
-	for _, row := range rows {
-		row["ref"] = encodeRouteResolverRef(userID, routeResolverRef{
+	candidates := make([]placeCandidate, len(rows))
+	for i, row := range rows {
+		candidates[i] = placeCandidate{row, routeResolverRef{
 			Kind:         "location_tag",
 			Source:       routeRefSourceUserLocation,
 			SourceID:     stringValue(row["source_id"]),
 			GeometryKind: geosearch.GeometryPoint,
-			UserID:       userID,
 			Name:         stringValue(row["name"]),
 			Lat:          numberValue(row["lat"]),
 			Lng:          numberValue(row["lng"]),
-			CreatedAt:    time.Now(),
-		})
+		}}
 		row["confidence"] = routeResolverConfidence(1, numberValue(row["distance_m"]))
 		row["source"] = routeRefSourceUserLocation
 		delete(row, "source_id")
@@ -116,7 +114,7 @@ func findUserLocations(ctx context.Context, deps *Deps, userID string, s userLoc
 			delete(row, "distance_m")
 		}
 	}
-	return rows, more, nil
+	return candidates, more, nil
 }
 
 func GeocodePlaceTool() *Tool {
@@ -143,12 +141,12 @@ func executeGeocodePlace(ctx context.Context, deps *Deps, userID string, raw jso
 	}
 	sources := normalizeGeocodePlaceSources(args.Sources)
 	limit := clampIntPtr(args.Limit, 5, 1, 10)
-	near, err := resolveNearForUser(ctx, args.Near, userID)
+	near, err := resolveNear(ctx, deps, args.Near)
 	if err != nil {
 		return nil, err
 	}
 
-	candidates := []map[string]any{}
+	candidates := []placeCandidate{}
 	more := false
 	if sources["user_locations"] && strings.TrimSpace(userID) != "" {
 		candidates, more, err = findUserLocations(ctx, deps, userID, userLocationSearch{query: query, category: "standort", near: near, limit: limit})
@@ -231,7 +229,7 @@ func executeGeocodePlace(ctx context.Context, deps *Deps, userID string, raw jso
 	// and how prominent a place matches. Sorting them by distance again would
 	// put a near hamlet before a far city of the same name.
 	for _, result := range searchResult.Results {
-		candidates = append(candidates, geocodePlaceCandidate(userID, result))
+		candidates = append(candidates, geocodePlaceCandidate(result))
 	}
 	if len(candidates) > limit {
 		candidates, more = candidates[:limit], true
@@ -240,8 +238,6 @@ func executeGeocodePlace(ctx context.Context, deps *Deps, userID string, raw jso
 	out := map[string]any{
 		"query":             query,
 		"sources":           sourcesForGeocodeResult(sources),
-		"candidates":        candidates,
-		"count":             len(candidates),
 		"ambiguous":         more || len(candidates) > 1,
 		"status":            geocodePlaceStatus(len(candidates), sources, searchResult),
 		"not_found_reason":  notFoundReason(len(candidates), "no matching place"),
@@ -272,6 +268,7 @@ func executeGeocodePlace(ctx context.Context, deps *Deps, userID string, raw jso
 	if searchResult.ReferenceCountryCode != "" {
 		out["reference_country_code"] = searchResult.ReferenceCountryCode
 	}
+	handOutPlaces(deps, out, candidates)
 	return out, nil
 }
 
@@ -474,7 +471,7 @@ func geosearchQuotaFromRateLimit(res database.RateLimitResult, used bool) geosea
 	return state
 }
 
-func geocodePlaceCandidate(userID string, result geosearch.Result) map[string]any {
+func geocodePlaceCandidate(result geosearch.Result) placeCandidate {
 	ref := routeResolverRef{
 		Kind:         result.Type,
 		Source:       string(result.Source),
@@ -483,7 +480,6 @@ func geocodePlaceCandidate(userID string, result geosearch.Result) map[string]an
 		Name:         result.Name,
 		Lat:          result.Lat,
 		Lng:          result.Lng,
-		CreatedAt:    time.Now(),
 	}
 	if result.Object.OsmID != 0 {
 		ref.SourceOSMID = strconv.FormatInt(result.Object.OsmID, 10)
@@ -498,7 +494,6 @@ func geocodePlaceCandidate(userID string, result geosearch.Result) map[string]an
 		}
 	}
 	row := map[string]any{
-		"ref":             encodeRouteResolverRef(userID, ref),
 		"name":            result.Name,
 		"kind":            result.Type,
 		"subtype":         result.Subtype,
@@ -519,7 +514,7 @@ func geocodePlaceCandidate(userID string, result geosearch.Result) map[string]an
 		// Where the place lies, to tell places of the same name apart.
 		row["area"] = result.Area
 	}
-	return row
+	return placeCandidate{row, ref}
 }
 
 func optionalDistance(value *float64) float64 {

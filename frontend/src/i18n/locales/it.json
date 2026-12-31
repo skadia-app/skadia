@@ -11434,6 +11434,7 @@
       "reason": {
         "execution_failed": "Lo strumento non ha potuto completare l’operazione.",
         "invalid_input": "I parametri dello strumento mancano o non sono validi.",
+        "route_preview_gone": "L’anteprima del percorso non è più disponibile. Il percorso potrebbe essere già salvato.",
         "call_conflict": "L’identificativo della chiamata era già in uso.",
         "timeout": "Il tempo a disposizione è scaduto.",
         "cancelled": "L’operazione è stata annullata.",

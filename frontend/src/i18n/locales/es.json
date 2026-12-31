@@ -11434,6 +11434,7 @@
       "reason": {
         "execution_failed": "La herramienta no ha podido completar la operación.",
         "invalid_input": "Faltan parámetros de la herramienta o no son válidos.",
+        "route_preview_gone": "La vista previa de la ruta ya no está disponible. Es posible que la ruta ya esté guardada.",
         "call_conflict": "El identificador de la llamada ya estaba en uso.",
         "timeout": "Se ha agotado el tiempo.",
         "cancelled": "La operación se ha cancelado.",

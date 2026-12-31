@@ -172,6 +172,11 @@ type ToolInputError string
 
 func (e ToolInputError) Error() string { return string(e) }
 
+// ErrRoutePreviewGone is the one answer for every route preview that cannot
+// be used. The preview may be gone because it was saved, so it does not ask
+// for a new route right away.
+const ErrRoutePreviewGone = ToolInputError("the route preview is no longer available; look whether the route is already saved before planning it again")
+
 func (r *ToolRuntimeResult) setFailure(err error) {
 	r.Summary = safeToolErrorSummary(err)
 	if r.Outcome != OutcomeBlocked {
@@ -193,6 +198,9 @@ func (r *ToolRuntimeResult) setFailure(err error) {
 		r.ReasonCode = "cancelled"
 	case invalid && r.Outcome == OutcomeFailed:
 		r.ReasonCode, r.Summary = "invalid_input", input.Error()
+		if input == ErrRoutePreviewGone {
+			r.ReasonCode = "route_preview_gone"
+		}
 	}
 }
 

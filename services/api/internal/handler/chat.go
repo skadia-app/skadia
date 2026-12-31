@@ -809,7 +809,8 @@ func historyToolSteps(raw json.RawMessage) [][]agent.HistoryToolCall {
 
 // clientToolCalls removes the fields kept only for replay and the
 // write-trust check (model_args, model_result, step, not_executed) from
-// stored tool calls before they are sent to the browser.
+// stored tool calls before they are sent to the browser, and the keys of
+// places and route previews from what stays.
 func clientToolCalls(raw json.RawMessage) json.RawMessage {
 	if len(raw) == 0 {
 		return raw
@@ -822,6 +823,8 @@ func clientToolCalls(raw json.RawMessage) json.RawMessage {
 		if calls[i].Tool == "dry_run_rule" {
 			calls[i].Args = agent.PublicRulePreviewArgs(calls[i].Args)
 		}
+		calls[i].Args = model.WithoutRouteKeys(calls[i].Args)
+		calls[i].Result = model.WithoutRouteKeys(calls[i].Result)
 		calls[i].Step = 0
 		calls[i].ModelArgs = nil
 		calls[i].ModelResult = ""

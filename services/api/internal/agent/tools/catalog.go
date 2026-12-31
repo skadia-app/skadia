@@ -100,8 +100,13 @@ func (t *Tool) isPreview() bool {
 
 // Catalog returns the view of the registry that rights allow. capability
 // reports what the installation lacks for a tool; nil treats every capability
-// as available.
+// as available. Without an account to resolve places for, every reference to
+// a place counts as a saved one.
 func (r *Registry) Catalog(req agent.ToolCatalogRequest, rights agent.AccessRights, capability func(*Tool) error) agent.ToolCatalog {
+	return r.catalog(req, rights, capability, nil)
+}
+
+func (r *Registry) catalog(req agent.ToolCatalogRequest, rights agent.AccessRights, capability func(*Tool) error, saved savedPlaceCheck) agent.ToolCatalog {
 	catalog := agent.ToolCatalog{
 		ReadTools: map[string]bool{}, PreviewTools: map[string]bool{},
 		Unavailable: map[string]string{}, Areas: CapabilityAreas(),
@@ -151,7 +156,7 @@ func (r *Registry) Catalog(req agent.ToolCatalogRequest, rights agent.AccessRigh
 			Requires: r.RequiresClosure(name),
 			NoReplay: tool.Replay == ReplayNever,
 			ReplayCall: func(args json.RawMessage) bool {
-				return r.mayReplay(tool, args, rights)
+				return r.mayReplay(tool, args, rights, saved)
 			},
 			Definition: tool.definition(),
 		})

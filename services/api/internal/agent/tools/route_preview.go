@@ -1,169 +1,102 @@
 package tools
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"time"
 
-	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
-const routePreviewTTL = 30 * time.Minute
-
-// Route preview snapshots are process-local and bounded three ways: at most
-// routePreviewMaxPerUser per user (that user's oldest is evicted first), at
-// most routePreviewMaxEntries overall, and at most routePreviewMaxBytes of
-// approximate snapshot size overall.
-//
-// Size estimate, measured by TestRoutePreviewSnapshotSizeEstimate from
-// synthetic router-shaped results: validateRouteGeometry caps geometry at
-// 2000 vertices (about 36 bytes per vertex); the elevation profile adds about
-// 42 bytes per vertex and segment metadata about 290 bytes per fully tagged
-// segment. A typical preview (500 vertices, one segment per 10 vertices, no
-// enrichment) holds about 47 KB; the worst case within the geometry limits
-// (2000 vertices, one fully tagged segment per vertex, all enrichment
-// ranges) about 745 KB. The elevation profile and segment lists are not
-// capped by the geometry check, so the byte budget, not the entry count, is
-// the hard memory bound: 128 MiB fits about 180 worst-case previews, while
-// for typical previews the 2048-entry cap (about 96 MB) applies first.
-const (
-	routePreviewMaxEntries = 2048
-	routePreviewMaxPerUser = 32
-	routePreviewMaxBytes   = 128 << 20
-)
-
+// routePreviewSnapshot is what a preview leaves behind for saving it. A
+// typical one (500 vertices) takes about 50 KB, the largest one the geometry
+// check allows about 750 KB.
 type routePreviewSnapshot struct {
-	UserID          string
-	Token           string
-	Hash            string
-	GeometryGeoJSON string
-	ProfileKey      string
-	BaseProfile     string
-	ProfileVersion  string
-	Metadata        routePreviewMetadata
-	CreatedAt       time.Time
-}
-
-var routePreviewCache = newExpiringTokenStore(expiringTokenStoreLimits[routePreviewSnapshot]{
-	TTL:         routePreviewTTL,
-	MaxEntries:  routePreviewMaxEntries,
-	MaxPerOwner: routePreviewMaxPerUser,
-	MaxBytes:    routePreviewMaxBytes,
-	SizeOf:      routePreviewSnapshotBytes,
-})
-
-// routePreviewSnapshotBytes approximates the memory a snapshot holds: its
-// strings and JSON payloads plus a fixed allowance for headers and the
-// store's bookkeeping.
-func routePreviewSnapshotBytes(s routePreviewSnapshot) int64 {
-	const overhead = 512
-	return int64(overhead + len(s.UserID) + len(s.Token) + len(s.Hash) + len(s.GeometryGeoJSON) +
-		len(s.ProfileKey) + len(s.BaseProfile) + len(s.ProfileVersion) +
-		len(s.Metadata.SubSegments) + len(s.Metadata.ElevationProfile) + len(s.Metadata.Enrichment) +
-		len(s.Metadata.RoutingEngine))
+	Hash            string               `json:"hash"`
+	GeometryGeoJSON string               `json:"geometry_geojson"`
+	ProfileKey      string               `json:"profile_key"`
+	BaseProfile     string               `json:"base_profile"`
+	ProfileVersion  string               `json:"profile_version"`
+	Metadata        routePreviewMetadata `json:"metadata"`
 }
 
 type routePreviewMetadata struct {
-	SubSegments      json.RawMessage
-	ElevationProfile json.RawMessage
-	Enrichment       json.RawMessage
-	RoutingEngine    string
+	SubSegments      json.RawMessage `json:"sub_segments,omitempty"`
+	ElevationProfile json.RawMessage `json:"elevation_profile,omitempty"`
+	Enrichment       json.RawMessage `json:"enrichment,omitempty"`
+	RoutingEngine    string          `json:"routing_engine,omitempty"`
 }
 
-func attachRoutePreviewToken(userID string, result map[string]any, profileKey, baseProfile, profileVersion string) {
+// attachRoutePreview keeps the shown route for saving and names it in the
+// result. If it cannot be kept, the route is shown all the same.
+func attachRoutePreview(deps *Deps, userID string, result map[string]any, profileKey, baseProfile, profileVersion string) {
 	geometry, err := routeGeometryGeoJSON(result)
 	if err != nil {
 		return
 	}
-	metadata := routePreviewMetadataFromResult(result)
 	hash := routePreviewHash(userID, geometry, profileKey, baseProfile, profileVersion)
-	token := uuid.NewString()
-	routePreviewCache.Store(token, userID, routePreviewSnapshot{
-		UserID:          userID,
-		Token:           token,
+	result["route_preview_hash"] = hash
+	result["geometry_geojson"] = geometry
+	result["route_profile_version"] = profileVersion
+	ids, ok := issueReferences(deps, database.RouteReferencePreview, previewReferenceVersion, []routePreviewSnapshot{{
 		Hash:            hash,
 		GeometryGeoJSON: geometry,
 		ProfileKey:      profileKey,
 		BaseProfile:     baseProfile,
 		ProfileVersion:  profileVersion,
-		Metadata:        metadata,
-		CreatedAt:       time.Now(),
-	})
-	result["route_preview_token"] = token
-	result["route_preview_hash"] = hash
-	result["geometry_geojson"] = geometry
-	result["route_profile_version"] = profileVersion
-}
-
-func verifyRoutePreviewToken(userID, token, geometry, profile string) (*routePreviewSnapshot, error) {
-	snapshot, ok := routePreviewCache.Load(token)
-	if !ok || snapshot.UserID != userID {
-		return nil, fmt.Errorf("route preview token not found or expired")
-	}
-	if time.Since(snapshot.CreatedAt) > routePreviewTTL {
-		routePreviewCache.Delete(token)
-		return nil, fmt.Errorf("route preview token expired")
-	}
-	normalizedGeometry, err := normalizeRouteGeometryGeoJSON(geometry)
-	if err != nil {
-		return nil, err
-	}
-	if snapshot.GeometryGeoJSON != normalizedGeometry {
-		return nil, fmt.Errorf("route geometry does not match preview")
-	}
-	if snapshot.ProfileKey != profile && snapshot.BaseProfile != profile {
-		return nil, fmt.Errorf("route profile does not match preview")
-	}
-	return &snapshot, nil
-}
-
-func consumeRoutePreviewToken(userID, token, geometry, profile string) (*routePreviewSnapshot, error) {
-	// Only the owner consumes (and thereby removes) a token; a foreign
-	// user's attempt leaves it in place.
-	snapshot, ok := routePreviewCache.LoadAndDeleteIf(token, func(s routePreviewSnapshot) bool {
-		return s.UserID == userID
-	})
+		Metadata:        routePreviewMetadataFromResult(result),
+	}})
 	if !ok {
-		return nil, fmt.Errorf("route preview token not found or expired")
+		result["route_preview_status"] = "not_saveable_now"
+		return
 	}
-	if time.Since(snapshot.CreatedAt) > routePreviewTTL {
-		return nil, fmt.Errorf("route preview token expired")
-	}
-	normalizedGeometry, err := normalizeRouteGeometryGeoJSON(geometry)
-	if err != nil {
-		return nil, err
-	}
-	if snapshot.GeometryGeoJSON != normalizedGeometry {
-		return nil, fmt.Errorf("route geometry does not match preview")
-	}
-	if snapshot.ProfileKey != profile && snapshot.BaseProfile != profile {
-		return nil, fmt.Errorf("route profile does not match preview")
-	}
-	return &snapshot, nil
+	result["route_preview_token"] = ids[0]
 }
 
-func verifyRoutePreviewSaveArgs(userID string, args savePlannedRouteArgs) (*routePreviewSnapshot, error) {
-	snapshot, err := verifyRoutePreviewToken(userID, args.PreviewToken, args.GeometryGeoJSON, args.Profile)
+// loadRoutePreview returns the preview a save names, if both match.
+func loadRoutePreview(deps *Deps, args savePlannedRouteArgs) (*routePreviewSnapshot, error) {
+	snapshot, err := loadReference[routePreviewSnapshot](deps, database.RouteReferencePreview, previewReferenceVersion, args.PreviewToken)
+	if errors.Is(err, errNoReference) {
+		return nil, agent.ErrRoutePreviewGone
+	}
 	if err != nil {
 		return nil, err
 	}
-	if err := snapshot.Metadata.validateSaveArgs(args); err != nil {
-		return nil, err
-	}
-	return snapshot, nil
+	return &snapshot, snapshot.checkSaveArgs(args)
 }
 
-func consumeRoutePreviewSaveArgs(userID string, args savePlannedRouteArgs) (*routePreviewSnapshot, error) {
-	if _, err := verifyRoutePreviewSaveArgs(userID, args); err != nil {
-		return nil, err
+// takeRoutePreview uses up the preview of a save in its transaction. If the
+// route is not saved, the preview stays.
+func takeRoutePreview(ctx context.Context, deps *WriteExecutionDeps, userID string, args savePlannedRouteArgs) error {
+	err := deps.DB.TakeRouteReferenceTx(ctx, deps.Tx, userID, database.RouteReferencePreview, previewReferenceVersion, args.PreviewToken, func(payload []byte) error {
+		var snapshot routePreviewSnapshot
+		if json.Unmarshal(payload, &snapshot) != nil {
+			return errNoReference
+		}
+		return snapshot.checkSaveArgs(args)
+	})
+	if errors.Is(err, errNoReference) {
+		return agent.ErrRoutePreviewGone
 	}
-	snapshot, err := consumeRoutePreviewToken(userID, args.PreviewToken, args.GeometryGeoJSON, args.Profile)
+	return err
+}
+
+func (s routePreviewSnapshot) checkSaveArgs(args savePlannedRouteArgs) error {
+	geometry, err := normalizeRouteGeometryGeoJSON(args.GeometryGeoJSON)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return snapshot, nil
+	if s.GeometryGeoJSON != geometry {
+		return fmt.Errorf("route geometry does not match preview")
+	}
+	if s.ProfileKey != args.Profile && s.BaseProfile != args.Profile {
+		return fmt.Errorf("route profile does not match preview")
+	}
+	return s.Metadata.validateSaveArgs(args)
 }
 
 func routePreviewHash(userID, geometry, profileKey, baseProfile, profileVersion string) string {

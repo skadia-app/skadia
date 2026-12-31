@@ -129,7 +129,7 @@ func fitRoutePreview(obj map[string]any, try func(any) bool) bool {
 	}
 	rest["geometry_omitted"] = true
 	return try(rest) ||
-		try(pickFields(obj, "preview", "segment_version_check", "distance_m", "ascent_m", "profile_key", "route_preview_token")) ||
+		try(pickFields(obj, "preview", "segment_version_check", "distance_m", "ascent_m", "profile_key", "route_preview_token", "route_preview_status")) ||
 		try(pickFields(obj, "preview", "segment_version_check", "distance_m"))
 }
 

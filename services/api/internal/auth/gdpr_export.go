@@ -262,6 +262,8 @@ func exportTable(ctx context.Context, zw *zip.Writer, q querier, zipPath, table,
 			row[col.Name] = val
 		}
 
+		removeRouteKeys(table, row)
+
 		if count > 0 {
 			zipWrite([]byte(","))
 		}

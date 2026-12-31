@@ -13,6 +13,7 @@ type readServices struct {
 	day                         func() (time.Time, error)
 	peekWeather, consumeWeather func() map[string]any
 	places                      placeQuota
+	references                  routeReferences
 }
 
 type placeQuota struct {
@@ -35,5 +36,6 @@ func bindReadServices(ctx context.Context, deps *Deps, userID string) *readServi
 			check: func() geosearch.QuotaState { return geocodePlaceQuota(deps).Check(ctx, userID) },
 			allow: func() geosearch.QuotaState { return geocodePlaceQuota(deps).Allow(ctx, userID) },
 		},
+		references: accountReferences{ctx: ctx, db: deps.DB, userID: userID},
 	}
 }

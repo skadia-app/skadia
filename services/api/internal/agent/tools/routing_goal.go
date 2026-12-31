@@ -90,7 +90,7 @@ func executeSuggestRouteGoal(ctx context.Context, deps *Deps, userID string, raw
 	if args.AscentTolerancePct != nil && args.TargetAscentM == nil {
 		return nil, agent.ToolInputError("ascent_tolerance_pct needs target_ascent_m")
 	}
-	points, err := resolveNamedRoutePoints(ctx, []namedRoutePoint{{field: "start", point: args.Start}}, userID)
+	points, err := resolveNamedRoutePoints(ctx, deps, []namedRoutePoint{{field: "start", point: args.Start}})
 	if err != nil {
 		return nil, err
 	}

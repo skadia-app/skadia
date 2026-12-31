@@ -106,7 +106,7 @@ func (e *ExecutionEnvelope) prepareAction(ctx context.Context, req ConfirmableAc
 	if finished, err := e.finishedRepeat(ctx, tool, req); err != nil || finished != nil {
 		return finished, err
 	}
-	preparedPayload, err := e.prepareWritePayload(dbaccount.AsReadOnly(ctx), tool, req)
+	preparedPayload, err := e.withServices(ctx, req.UserID).prepareWritePayload(dbaccount.AsReadOnly(ctx), tool, req)
 	if err != nil {
 		return nil, err
 	}

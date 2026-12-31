@@ -150,7 +150,7 @@ func TestWriteSummaryParamsMatchDeclaration(t *testing.T) {
 	useNativeProfiles(t)
 	profile := insertOwnRoutingProfile(t, fx.db, fx.userID, "Summary Base", "gravel", `{}`, sport.ModifierFilters{})
 
-	routeArgs := savedRouteExampleArgs(t, fx.userID)
+	routeArgs := savedRouteExampleArgs(t, fx.db, fx.userID)
 
 	q := func(format string, a ...any) json.RawMessage { return json.RawMessage(fmt.Sprintf(format, a...)) }
 	examples := map[string]json.RawMessage{
@@ -187,7 +187,8 @@ func TestWriteSummaryParamsMatchDeclaration(t *testing.T) {
 	reg := NewRegistry()
 	RegisterAll(reg)
 	deps := &Deps{DB: fx.db, Readonly: fx.pool, Access: grantedAccess(writeToolNames(reg)...)}
-	envelope := NewExecutionEnvelope(reg, deps)
+	envelope := NewExecutionEnvelope(reg, deps).withServices(ctx, fx.userID)
+	deps = envelope.Deps
 	for _, tool := range writeToolsSorted(reg) {
 		t.Run(tool.Name, func(t *testing.T) {
 			args, ok := examples[tool.Name]
@@ -244,8 +245,9 @@ func TestWriteSummaryParamsMatchDeclaration(t *testing.T) {
 	}
 }
 
-func savedRouteExampleArgs(t *testing.T, userID string) json.RawMessage {
+func savedRouteExampleArgs(t *testing.T, db *database.DB, userID string) json.RawMessage {
 	t.Helper()
+	deps := (&ExecutionEnvelope{Deps: &Deps{DB: db}}).withServices(t.Context(), userID).Deps
 	geometry := `{"type":"LineString","coordinates":[[7,47],[7.1,47.1]]}`
 	result := map[string]any{
 		"type": "FeatureCollection",
@@ -258,12 +260,11 @@ func savedRouteExampleArgs(t *testing.T, userID string) json.RawMessage {
 			"properties": map[string]any{},
 		}},
 	}
-	attachRoutePreviewToken(userID, result, "hiking-mountain", "hiking-mountain", "test:1")
+	attachRoutePreview(deps, userID, result, "hiking-mountain", "hiking-mountain", "test:1")
 	token, _ := result["route_preview_token"].(string)
 	if token == "" {
 		t.Fatal("route preview token missing")
 	}
-	t.Cleanup(func() { routePreviewCache.Delete(token) })
 	raw, err := json.Marshal(map[string]any{
 		"preview_token":    token,
 		"name":             "Summary Route",

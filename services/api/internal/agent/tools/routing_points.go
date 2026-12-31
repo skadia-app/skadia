@@ -7,12 +7,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
-
-	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/geosearch"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // routePoint is a point the model names: a reference from a place search or
@@ -33,12 +32,10 @@ type routeResolverRef struct {
 	ObjectKind string `json:"object_kind,omitempty"`
 	// GeometryKind is the geometry of the map object (geosearch.Geometry*).
 	// The coordinates of a line or an area are one point on it, not a way in.
-	GeometryKind string    `json:"geometry_kind,omitempty"`
-	UserID       string    `json:"user_id,omitempty"`
-	Name         string    `json:"name"`
-	Lat          float64   `json:"lat"`
-	Lng          float64   `json:"lng"`
-	CreatedAt    time.Time `json:"created_at"`
+	GeometryKind string  `json:"geometry_kind,omitempty"`
+	Name         string  `json:"name"`
+	Lat          float64 `json:"lat"`
+	Lng          float64 `json:"lng"`
 }
 
 // isOrientation reports whether the coordinates only show where a line or an
@@ -49,96 +46,73 @@ func (r routeResolverRef) isOrientation() bool {
 
 const (
 	// routeRefPrefix starts every reference a tool hands out for a place.
-	routeRefPrefix = "route-ref:"
+	routeRefPrefix = model.RouteRefPrefix
 	// routeRefSourceUserLocation marks a reference to a saved place.
 	routeRefSourceUserLocation = "user_location"
 	// routeRefSourceUser marks coordinates given in the call.
 	routeRefSourceUser = "user"
 )
 
-const routeResolverRefTTL = 30 * time.Minute
-
-// Route resolver refs are process-local and small (a few hundred bytes).
-// One search hands out up to maxRouteResolverCandidates refs, so a user may
-// hold routeResolverRefMaxPerUser refs (that user's oldest is evicted first)
-// and all users together routeResolverRefMaxEntries.
-const (
-	routeResolverRefMaxEntries = 16384
-	routeResolverRefMaxPerUser = 256
-)
-
-var routeResolverRefCache = newExpiringTokenStore(expiringTokenStoreLimits[routeResolverRef]{
-	TTL:         routeResolverRefTTL,
-	MaxEntries:  routeResolverRefMaxEntries,
-	MaxPerOwner: routeResolverRefMaxPerUser,
-})
-
 // Why a named point cannot be used. The texts reach the model, so they hold
 // no value of the call.
-var (
-	errRoutePointForm  = errors.New("needs either one ref or both lat and lng")
-	errRoutePointRange = errors.New("has coordinates out of range")
+type routePointError string
+
+func (e routePointError) Error() string { return string(e) }
+
+const (
+	errRoutePointForm  = routePointError("needs either one ref or both lat and lng")
+	errRoutePointRange = routePointError("has coordinates out of range")
 	// errRoutePointRef covers unknown, expired and foreign references and
 	// ones without the right to read them alike.
-	errRoutePointRef = errors.New("has a reference that is unknown or expired; resolve the place again")
+	errRoutePointRef = routePointError("has a reference that is unknown or expired; resolve the place again")
 )
 
-// encodeRouteResolverRef stores ref and returns its opaque token. ownerID is
-// the user the ref is handed to; it only bounds how many refs one user holds
-// and is not checked on decode (user_location refs carry their own UserID).
-func encodeRouteResolverRef(ownerID string, ref routeResolverRef) string {
-	token := uuid.NewString()
-	if ref.CreatedAt.IsZero() {
-		ref.CreatedAt = time.Now()
+// inField names the argument of a point that cannot be used. Everything else
+// is a failed call and tells the model nothing.
+func inField(field string, err error) error {
+	if refused, ok := errors.AsType[routePointError](err); ok {
+		return agent.ToolInputError(field + " " + refused.Error())
 	}
-	routeResolverRefCache.Store(token, ownerID, ref)
-	return routeRefPrefix + token
+	return err
 }
 
-func decodeRouteResolverRef(raw string) (routeResolverRef, error) {
-	token, ok := strings.CutPrefix(raw, routeRefPrefix)
+// loadPlace returns the place of a reference of the account.
+func loadPlace(deps *Deps, raw string) (routeResolverRef, error) {
+	id, ok := strings.CutPrefix(raw, routeRefPrefix)
 	if !ok {
 		return routeResolverRef{}, errRoutePointRef
 	}
-	parsedToken, err := uuid.Parse(token)
-	if err != nil || parsedToken.String() != token {
+	place, err := loadReference[routeResolverRef](deps, database.RouteReferencePlace, placeReferenceVersion, id)
+	switch {
+	case errors.Is(err, errNoReference), err == nil && !validLatLng(place.Lat, place.Lng):
 		return routeResolverRef{}, errRoutePointRef
+	case err != nil:
+		return routeResolverRef{}, err
 	}
-	ref, ok := routeResolverRefCache.Load(token)
-	if !ok {
-		return routeResolverRef{}, errRoutePointRef
-	}
-	if time.Since(ref.CreatedAt) > routeResolverRefTTL {
-		routeResolverRefCache.Delete(token)
-		return routeResolverRef{}, errRoutePointRef
-	}
-	if !validLatLng(ref.Lat, ref.Lng) {
-		return routeResolverRef{}, errRoutePointRef
-	}
-	return ref, nil
+	return place, nil
 }
 
-func decodeRouteResolverRefForUser(ctx context.Context, raw, userID string) (routeResolverRef, error) {
-	ref, err := decodeRouteResolverRef(raw)
+// loadReadablePlace also asks for the rights the call has now. A reference to
+// a saved place carries its name and position. Without the right to saved
+// places it is as unknown as one of another user.
+func loadReadablePlace(ctx context.Context, deps *Deps, raw string) (routeResolverRef, error) {
+	place, err := loadPlace(deps, raw)
 	if err != nil {
 		return routeResolverRef{}, err
 	}
-	// A reference to a saved place carries its name and position. Without the
-	// right to saved places it is as unknown as one of another user.
-	if ref.Source == routeRefSourceUserLocation &&
-		(userID == "" || ref.UserID != userID || !agent.AccessRightsFrom(ctx).CanRead(agent.ScopeRoutes)) {
+	if place.Source == routeRefSourceUserLocation && !agent.AccessRightsFrom(ctx).CanRead(agent.ScopeRoutes) {
 		return routeResolverRef{}, errRoutePointRef
 	}
-	return ref, nil
+	return place, nil
 }
 
-// resolveRoutePointForUser returns the place of a named point: exactly one
+// resolveRoutePoint returns the place of a named point: exactly one
 // non-empty reference or both coordinates.
-func resolveRoutePointForUser(ctx context.Context, point routePoint, userID string) (routeResolverRef, error) {
+func resolveRoutePoint(ctx context.Context, deps *Deps, point routePoint) (routeResolverRef, error) {
 	ref := strings.TrimSpace(point.Ref)
 	switch {
 	case ref != "" && point.Lat == nil && point.Lng == nil:
-		return decodeRouteResolverRefForUser(ctx, ref, userID)
+		return loadReadablePlace(ctx, deps, ref)
 	case ref != "" || point.Lat == nil || point.Lng == nil:
 		return routeResolverRef{}, errRoutePointForm
 	case !validLatLng(*point.Lat, *point.Lng):
@@ -178,30 +152,30 @@ func namedRouteRefs(field string, refs []string) []namedRoutePoint {
 
 // resolveNamedRoutePoints resolves all points of a call. One that cannot be
 // used stops the call, it is never skipped.
-func resolveNamedRoutePoints(ctx context.Context, points []namedRoutePoint, userID string) ([]routeResolverRef, error) {
+func resolveNamedRoutePoints(ctx context.Context, deps *Deps, points []namedRoutePoint) ([]routeResolverRef, error) {
 	if len(points) > maxRoutePoints {
 		return nil, agent.ToolInputError(fmt.Sprintf("use at most %d points in total", maxRoutePoints))
 	}
 	out := make([]routeResolverRef, len(points))
 	for i, p := range points {
-		resolved, err := resolveRoutePointForUser(ctx, p.point, userID)
+		resolved, err := resolveRoutePoint(ctx, deps, p.point)
 		if err != nil {
-			return nil, agent.ToolInputError(p.field + " " + err.Error())
+			return nil, inField(p.field, err)
 		}
 		out[i] = resolved
 	}
 	return out, nil
 }
 
-// resolveNearForUser returns the reference point of a place search, nil
+// resolveNear returns the reference point of a place search, nil
 // without one. A point that cannot be used stops the search.
-func resolveNearForUser(ctx context.Context, point *routePoint, userID string) (*geosearch.Point, error) {
+func resolveNear(ctx context.Context, deps *Deps, point *routePoint) (*geosearch.Point, error) {
 	if point == nil {
 		return nil, nil
 	}
-	resolved, err := resolveRoutePointForUser(ctx, *point, userID)
+	resolved, err := resolveRoutePoint(ctx, deps, *point)
 	if err != nil {
-		return nil, agent.ToolInputError("near " + err.Error())
+		return nil, inField("near", err)
 	}
 	return &geosearch.Point{Lat: resolved.Lat, Lng: resolved.Lng}, nil
 }
