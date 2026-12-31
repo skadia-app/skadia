@@ -153,6 +153,7 @@ type ActivityData struct {
 	AvgStressLevel               int
 	WorkoutRpe                   int
 	WorkoutFeel                  int
+	WorkoutFeelValid             bool // 0 is an entered value
 	SessionRmssdMs               int
 	AvgCoreTemperatureC          float64
 	ThresholdPowerW              int

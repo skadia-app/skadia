@@ -89,6 +89,14 @@ func buildEditWindowTCX() []byte {
 // metrics through a reprocess.
 func (f sportFlowFixture) importedFile(t *testing.T, format string, raw []byte) string {
 	t.Helper()
+	id := f.storedFile(t, format, raw)
+	f.reprocess(t, id, "streams", "metrics")
+	return id
+}
+
+// storedFile stores an original cycling file and an activity row for it.
+func (f sportFlowFixture) storedFile(t *testing.T, format string, raw []byte) string {
+	t.Helper()
 	ctx := context.Background()
 	fileID := uuid.NewString()
 	name := "synthetic." + format
@@ -112,7 +120,6 @@ func (f sportFlowFixture) importedFile(t *testing.T, format string, raw []byte) 
 		id, f.userID, editWindowBase, fileID, format, name); err != nil {
 		t.Fatalf("insert activity: %v", err)
 	}
-	f.reprocess(t, id, "streams", "metrics")
 	return id
 }
 

@@ -376,10 +376,11 @@ func setParserPhysiologyMetrics(b *setBuilder, data *model.ActivityData) {
 }
 
 func setParserWorkoutMetadata(b *setBuilder, data *model.ActivityData) {
-	// Manual entry / Workout feel & RPE
+	// Manual entry / Workout feel & RPE. The user can enter feel and effort,
+	// so the file only adds missing ones.
 	b.Set("is_manual_entry", data.IsManualEntry)
-	b.Set("workout_feel", nilIfZeroInt(data.WorkoutFeel))
-	b.Set("workout_rpe", nilIfZeroInt(data.WorkoutRpe))
+	b.SetIfNull("workout_feel", sessionIntMetric(data.WorkoutFeel, data.WorkoutFeelValid))
+	b.SetIfNull("workout_rpe", nilIfZeroInt(data.WorkoutRpe))
 
 	// FIT SDK — GPS quality
 	b.Set("gps_accuracy_m", nilIfZeroInt(data.GpsAccuracyM))

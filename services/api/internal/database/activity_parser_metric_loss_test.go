@@ -29,10 +29,14 @@ func TestParserMetricNullColumnsUsesReplayValidity(t *testing.T) {
 	}
 	// Cover every writer group, including untyped NULLs, nil pointers and
 	// nil slices, and a scalar whose existing replay policy treats zero as NULL.
-	for _, column := range []string{"training_load_peak", "total_work_j", "avg_power_position_w", "avg_depth_m", "vo2max_ml_kg_min", "workout_rpe"} {
+	for _, column := range []string{"training_load_peak", "total_work_j", "avg_power_position_w", "avg_depth_m", "vo2max_ml_kg_min", "gps_accuracy_m"} {
 		if !slices.Contains(columns, column) {
 			t.Errorf("missing replay NULL column %s", column)
 		}
+	}
+	// Only added when missing, so a replay cannot lose them.
+	if slices.Contains(columns, "workout_feel") || slices.Contains(columns, "workout_rpe") {
+		t.Error("replay clears the feel or effort")
 	}
 	if slices.Contains(columns, "is_indoor") {
 		t.Fatal("false boolean treated as NULL")
