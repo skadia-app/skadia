@@ -434,7 +434,12 @@ function SegmentResults({
       </div>
 
       {resolved && sources && tab && (
-        <SegmentResultTabs tabs={resolved.offer.tabs} active={tab} onSelect={next => change({ tab: next })}>
+        <SegmentResultTabs
+          tabs={resolved.offer.tabs}
+          active={tab}
+          counts={{ mine: own.isOutdated ? undefined : own.times?.length, leaderboard: leaderboard.people }}
+          onSelect={next => change({ tab: next })}
+        >
           {tab === 'mine' ? (
             <div className={outdated(own)} aria-busy={own.isOutdated}>
               <OwnTimesList

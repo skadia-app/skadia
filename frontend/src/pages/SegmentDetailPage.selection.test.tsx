@@ -224,6 +224,7 @@ const people = () =>
     ({ cells: [place, name] }) => `${place.textContent} ${name.textContent}`,
   )
 const tab = (name: string) => screen.getByRole('tab', { name: new RegExp(name) })
+const tabs = () => screen.getAllByRole('tab').map(({ textContent }) => textContent)
 const show = (name: string) => fireEvent.mouseDown(tab(name))
 const field = (name: string) => screen.queryByRole('combobox', { name })
 const choose = (name: string, value: string) =>
@@ -275,8 +276,10 @@ describe('one selection for chart and both lists', () => {
     await waitFor(() => expect(ownRows()).toEqual(['neu']))
     expect(chart()).toBe('neu')
     expect(address()).toBe('?tab=mine&sport=cycling&direction=forward&period=thisYear')
+    expect(tabs()).toEqual(['Meine Zeiten1', 'Bestenliste'])
     show('Bestenliste')
     await waitFor(() => expect(people()).toEqual(['1 Jonas', '2 Ich']))
+    expect(tabs()).toEqual(['Meine Zeiten1', 'Bestenliste2'])
     expect(chart()).toBe('neu')
   })
 
@@ -305,6 +308,8 @@ describe('one selection for chart and both lists', () => {
     expect(field('Ausrüstung')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Zurücksetzen' })).toBeNull()
     expect(chart()).toBe('a b')
+    // The number of the list that opens there, with the gear.
+    expect(tabs()).toEqual(['Meine Zeiten1', 'Bestenliste1'])
     expect(api.fetchSegmentLeaderboard.mock.lastCall?.[1]).not.toHaveProperty('gear_id')
     show('Meine Zeiten')
     await waitFor(() => expect(ownRows()).toEqual(['a']))

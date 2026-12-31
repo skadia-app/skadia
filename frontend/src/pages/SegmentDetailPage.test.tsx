@@ -698,15 +698,15 @@ describe('SegmentDetailPage publish privacy gate', () => {
       own(ride)
       mocks.fetchSegmentVersions.mockResolvedValue(offer(true))
       renderPage('?note=1')
-      const mine = await screen.findByRole('tab', { name: 'Meine Zeiten' })
+      const mine = await screen.findByRole('tab', { name: /^Meine Zeiten/ })
       await waitFor(() => expect(screen.getByTestId('own-times')).toHaveTextContent('ride'))
       expect(mine).toHaveAttribute('aria-selected', 'true')
       expect(mocks.fetchSegmentLeaderboard).not.toHaveBeenCalled()
       expect(screen.getByTestId('address')).toHaveTextContent(/^\?note=1$/)
 
-      fireEvent.mouseDown(screen.getByRole('tab', { name: 'Bestenliste' }))
+      fireEvent.mouseDown(screen.getByRole('tab', { name: /^Bestenliste/ }))
       await waitFor(() => expect(mocks.fetchSegmentLeaderboard).toHaveBeenCalledTimes(1))
-      expect(screen.getByRole('tab', { name: 'Bestenliste' })).toHaveAttribute('aria-selected', 'true')
+      expect(screen.getByRole('tab', { name: /^Bestenliste/ })).toHaveAttribute('aria-selected', 'true')
       expect(screen.getByTestId('address')).toHaveTextContent('?note=1&tab=leaderboard&sport=cycling&direction=forward')
       expect(screen.getByTestId('segment-performance-chart')).toBeInTheDocument()
       expect(mocks.fetchSegmentVersions).toHaveBeenCalledTimes(1)
@@ -715,11 +715,11 @@ describe('SegmentDetailPage publish privacy gate', () => {
     it('opens the leaderboard for someone who never rode here, own times on request', async () => {
       renderPage()
       await waitFor(() =>
-        expect(screen.getByRole('tab', { name: 'Bestenliste' })).toHaveAttribute('aria-selected', 'true'),
+        expect(screen.getByRole('tab', { name: /^Bestenliste/ })).toHaveAttribute('aria-selected', 'true'),
       )
       expect(await screen.findByText('Noch keine Einträge')).toBeInTheDocument()
       expect(screen.queryByTestId('segment-performance-chart')).toBeNull()
-      fireEvent.mouseDown(screen.getByRole('tab', { name: 'Meine Zeiten' }))
+      fireEvent.mouseDown(screen.getByRole('tab', { name: /^Meine Zeiten/ }))
       expect(await screen.findByTestId('own-times')).toBeInTheDocument()
       expect(screen.getByTestId('address')).toHaveTextContent('?tab=mine')
     })
@@ -727,7 +727,7 @@ describe('SegmentDetailPage publish privacy gate', () => {
     it('opens the tab from the address', async () => {
       own(ride)
       renderPage('?tab=leaderboard')
-      expect(await screen.findByRole('tab', { name: 'Bestenliste' })).toHaveAttribute('aria-selected', 'true')
+      expect(await screen.findByRole('tab', { name: /^Bestenliste/ })).toHaveAttribute('aria-selected', 'true')
     })
 
     it.each([
@@ -737,7 +737,7 @@ describe('SegmentDetailPage publish privacy gate', () => {
       own(ride)
       mocks.fetchSegment.mockResolvedValue(segmentFixture(overrides))
       renderPage('?tab=leaderboard')
-      expect(await screen.findByRole('heading', { name: 'Meine Zeiten' })).toBeInTheDocument()
+      expect(await screen.findByRole('heading', { name: /^Meine Zeiten/ })).toBeInTheDocument()
       expect(screen.getByTestId('own-times')).toHaveAttribute('data-ranking', ranking)
       expect(screen.queryByRole('tab')).toBeNull()
       expect(mocks.fetchSegmentLeaderboard).not.toHaveBeenCalled()
@@ -754,7 +754,7 @@ describe('SegmentDetailPage publish privacy gate', () => {
       mocks.fetchSegmentPerformances.mockRejectedValueOnce(new Error('offline'))
       renderPage()
       expect(await screen.findByRole('alert')).toHaveTextContent('Deine Zeiten konnten nicht geladen werden.')
-      expect(screen.getByRole('tab', { name: 'Meine Zeiten' })).toHaveAttribute('aria-selected', 'true')
+      expect(screen.getByRole('tab', { name: /^Meine Zeiten/ })).toHaveAttribute('aria-selected', 'true')
       own(ride)
       fireEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
       await waitFor(() => expect(screen.getByTestId('own-times')).toHaveTextContent('ride'))
