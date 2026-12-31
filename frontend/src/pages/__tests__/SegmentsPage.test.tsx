@@ -6,11 +6,13 @@ import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import type { SegmentEditorModalProps } from '@/components/SegmentEditorModal'
 import SegmentsPage, { shouldFetchNextSegmentPage } from '../SegmentsPage'
+import { cacheSegmentResults, expectSegmentResultsOutdated } from '@/test/segmentResults'
 
 const mocks = vi.hoisted(() => ({
   fetchSegments: vi.fn(),
   recompute: vi.fn(),
   jobs: vi.fn(),
+  openModal: vi.fn(),
   editorProps: null as SegmentEditorModalProps | null,
   hideUnused: false,
   capabilities: {
@@ -77,7 +79,7 @@ vi.mock('@/hooks/useBaseMapStyle', () => ({
 }))
 
 vi.mock('@/lib/modal', () => ({
-  useModal: () => ({ openModal: vi.fn() }),
+  useModal: () => ({ openModal: mocks.openModal }),
 }))
 
 vi.mock('@/lib/toast', () => ({
@@ -640,11 +642,23 @@ describe('SegmentsPage filters', () => {
       has_more: false,
     })
 
-    renderSegmentsPage('/segments?checkpoint_courses=true')
+    const { queryClient } = renderSegmentsPage('/segments?checkpoint_courses=true')
 
     expect(await screen.findByText('Checkpoint-Aktionen')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Bearbeiten' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Löschen' })).toBeInTheDocument()
+
+    // Everything that shows its times loads again, whether one or several are deleted.
+    cacheSegmentResults(queryClient)
+    fireEvent.click(screen.getByRole('button', { name: 'Löschen' }))
+    await act(async () => mocks.openModal.mock.calls.at(-1)?.[0].buttons[1].onClick())
+    await waitFor(() => expectSegmentResultsOutdated(queryClient))
+
+    cacheSegmentResults(queryClient)
+    fireEvent.click(screen.getByRole('button', { name: 'Auswählen' }))
+    fireEvent.click(screen.getByText('Checkpoint-Aktionen'))
+    fireEvent.click(screen.getByText('Löschen'))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Endgültig löschen' }))
+    await waitFor(() => expectSegmentResultsOutdated(queryClient))
   })
 
   it('offers edit, recompute and delete for a drawn lift but not for an imported one', async () => {

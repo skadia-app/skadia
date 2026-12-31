@@ -24,6 +24,7 @@ import { useToast } from '@/lib/toast'
 import { useModal } from '@/lib/modal'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { DEFAULT_PRIVACY_ZONE_COLOR, safeCssColor } from '@/lib/cssColor'
+import { invalidateSegmentResults } from '@/lib/valueCheckInvalidation'
 
 // Zone list item
 function ZoneListItem({
@@ -339,7 +340,7 @@ export default function PrivacySettingsPage() {
 
   const deleteMutation = useMutation({
     mutationFn: deletePrivacyZone,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['privacy-zones'] }),
+    onSuccess: refreshZones,
   })
 
   const toggleMutation = useMutation({
@@ -354,19 +355,17 @@ export default function PrivacySettingsPage() {
     },
   })
 
-  function handleZoneSaved(zone: SavedPrivacyZone) {
+  /** A zone decides which times others see, so the places on segments change with it. */
+  function refreshZones() {
     queryClient.invalidateQueries({ queryKey: ['privacy-zones'] })
+    invalidateSegmentResults(queryClient)
+  }
+
+  function handleZoneSaved(zone: SavedPrivacyZone) {
+    refreshZones()
     const { hidden_segments: segments, hidden_places: places, hidden_regions: regions } = zone
     if (segments.length + places.length + regions.length === 0) return
-    for (const key of [
-      'segments',
-      'segment',
-      'target-places',
-      'target-regions',
-      'target-object',
-      'target-collections',
-      'target-collection',
-    ]) {
+    for (const key of ['target-places', 'target-regions', 'target-object', 'target-collections', 'target-collection']) {
       queryClient.invalidateQueries({ queryKey: [key] })
     }
     // The answer to a second change may arrive while the dialog still names the first ones.

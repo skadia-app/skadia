@@ -275,6 +275,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Best times, leaderboards and the segment times of an activity are up to date at once after you delete or publish a segment, or add, change or delete a privacy zone. Before, they could show the earlier state for up to five minutes.
 - The calendar in the map filters applies a date range only after the second day is chosen, and Escape closes it without changing the filters. Before, the first chosen day already filtered the map.
 - A run that applies a map area discards the removal of the area's map data, and the enrichment of its ways, when the run was cancelled, has ended or no longer belongs to this server. Before, a server that had lost its run, for example after it stalled, could still complete such a change while the next run was already working on the map data. Map imports already stopped in that case.
 - A map import leaves a file named `import-ready.osm.pbf` in the map data directory (`OSM_DATA_DIR`) alone. Before, an import that filtered its source deleted a file of that name when it finished, although it never creates one.
