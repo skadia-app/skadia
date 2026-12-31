@@ -281,7 +281,7 @@ func (r *AgentToolRuntime) executeConfirmedWrite(ctx context.Context, req agent.
 		if err != nil {
 			return agent.ToolRuntimeResult{}, err
 		}
-		return priorActionResult(status.Status, status.Detail, status.CompletedAt), nil
+		return priorActionResult(status.ToolName, status.Status, status.Detail, status.CompletedAt), nil
 	}
 
 	owner := prepared.registration

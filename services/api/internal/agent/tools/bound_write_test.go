@@ -279,10 +279,15 @@ func TestBoundWriteDeadlineCountsAfterTheLock(t *testing.T) {
 // run starts a chat call in the first process and returns its question.
 func (p *boundProcesses) run(t *testing.T, ctx context.Context, id string) (agent.SSEEvent, *toolsCaptureSink, <-chan agent.ToolRuntimeResult) {
 	t.Helper()
+	return p.runCall(t, ctx, p.call(id))
+}
+
+func (p *boundProcesses) runCall(t *testing.T, ctx context.Context, call agent.ToolRuntimeRequest) (agent.SSEEvent, *toolsCaptureSink, <-chan agent.ToolRuntimeResult) {
+	t.Helper()
 	sink := &toolsCaptureSink{eventsCh: make(chan agent.SSEEvent, 8)}
 	done := make(chan agent.ToolRuntimeResult, 1)
 	go func() {
-		got, err := p.a.Execute(ctx, p.call(id), sink)
+		got, err := p.a.Execute(ctx, call, sink)
 		if err != nil {
 			got.Summary = err.Error()
 		}
@@ -507,7 +512,7 @@ func TestBoundWriteNeedsOneConnection(t *testing.T) {
 
 func TestOutcomeUnknownIsNoFailure(t *testing.T) {
 	for _, detail := range []string{`{"reason":"outcome_unknown","error":"operation failed"}`, `{"reason":"other"}`} {
-		got := priorActionResult(ActionStatusError, json.RawMessage(detail), new(time.Now()))
+		got := priorActionResult(boundSample, ActionStatusError, json.RawMessage(detail), new(time.Now()))
 		want := "failed execution_failed"
 		if strings.Contains(detail, reasonOutcomeUnknown) {
 			want = "unknown outcome_unknown"

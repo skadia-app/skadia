@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/calendar"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -20,6 +21,91 @@ import (
 )
 
 const bulkTag, bulkGear, bulkRecompute = "bulk_tag_activities", "batch_set_activity_gear", "start_recompute_activities"
+
+// selectionProcesses are two API processes whose user has a tag and a gear for
+// changes to many recordings.
+type selectionProcesses struct {
+	*boundProcesses
+	t         *testing.T
+	tag, gear string
+}
+
+func newSelectionProcesses(t *testing.T) *selectionProcesses {
+	t.Helper()
+	p := newBoundProcesses(t)
+	RegisterActivityTools(p.a.Registry)
+	for _, tool := range []*Tool{BatchSetActivityGearTool(), StartRecomputeActivitiesTool()} {
+		if _, ok := p.a.Registry.Get(tool.Name); !ok {
+			p.a.Registry.Register(tool)
+		}
+	}
+	cfg, err := pgxpool.ParseConfig(testdb.ReadonlyDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.accounts.InstallReadonly(cfg); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(reader.Close)
+	p.a.Deps.Readonly, p.b.Deps.Readonly = reader, reader
+	f := &selectionProcesses{boundProcesses: p, t: t, tag: insertActivityToolTag(t, p.setup, p.user, "Sample")}
+	f.gear = gearToolFixture{pool: p.setup, userID: p.user}.insertGear(t, "Bike", "bike", "bike", false)
+	f.allowWrites(bulkTag, bulkGear, bulkRecompute)
+	return f
+}
+
+func (f *selectionProcesses) allowWrites(tools ...string) {
+	f.t.Helper()
+	access := database.AgentAccess{ReadScopes: []string{"activities", "gear"}, WriteEnabled: true, AllowedWriteTools: tools}
+	if err := (&database.DB{Pool: f.setup}).SaveAssistantAccess(f.t.Context(), f.user, access); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// many inserts n recordings, one minute apart, newest first.
+func (f *selectionProcesses) many(n int) (ids []string) {
+	f.t.Helper()
+	rows, err := f.setup.Query(f.t.Context(), `INSERT INTO activities(user_id,sport_type,started_at,distance_m)
+		SELECT $1,'cycling',now()-i*interval '1 minute',10000 FROM generate_series(1,$2) i RETURNING id::text`, f.user, n)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var id string
+	for rows.Next() {
+		if err := rows.Scan(&id); err != nil {
+			f.t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		f.t.Fatal(err)
+	}
+	if n >= 1000 {
+		// Without current statistics the planner still expects an empty table.
+		f.exec(f.t, `ANALYZE activities`)
+	}
+	return ids
+}
+
+func (f *selectionProcesses) change(id, tool, args string) agent.ToolRuntimeRequest {
+	return agent.ToolRuntimeRequest{UserID: f.user, SessionID: f.session, ToolCallID: id, ToolName: tool, Args: json.RawMessage(args)}
+}
+
+// saved runs a change that the user confirms.
+func (f *selectionProcesses) saved(call agent.ToolRuntimeRequest) agent.ToolRuntimeResult {
+	f.t.Helper()
+	event, _, done := f.runCall(f.t, f.t.Context(), call)
+	f.confirm(f.t, call.ToolCallID, event)
+	got := <-done
+	if got.Outcome != agent.OutcomeSucceeded {
+		f.t.Fatalf("%s: %+v", call.ToolName, got)
+	}
+	return got
+}
 
 func TestBulkSelectionRequiresExplicitEffectiveCriteria(t *testing.T) {
 	f := newActivityFixture(t)
@@ -604,6 +690,38 @@ func TestLongIDListsStayInside(t *testing.T) {
 	for n, want := range map[int]string{5: `{"activity_ids":` + idList(ids[:5]...) + `}`, 6: `{"activity_id_count":6,"activity_id_examples":` + idList(ids[:5]...) + `}`} {
 		if got, ok := runtime.PublicToolCallArgs(previewSelectionTool, json.RawMessage(`{"activity_ids":`+idList(ids[:n]...)+`}`)); !ok || !jsonEqualRaw(got, json.RawMessage(want)) {
 			t.Errorf("shown arguments for %d IDs: %s", n, got)
+		}
+	}
+}
+
+// All recordings of an accepted recompute stay until the acceptance is saved.
+func TestRecomputeHoldsItsRecordings(t *testing.T) {
+	f := newSelectionProcesses(t)
+	ids := f.many(3)
+	tool, _ := f.a.Registry.Get(bulkRecompute)
+	execute := tool.ExecuteWrite
+	tool.ExecuteWrite = func(ctx context.Context, d *WriteExecutionDeps, user string, args json.RawMessage) (any, error) {
+		result, err := execute(ctx, d, user, args)
+		for _, id := range ids {
+			tx, beginErr := f.setup.Begin(ctx)
+			if beginErr != nil {
+				return nil, beginErr
+			}
+			_, _ = tx.Exec(ctx, `SET LOCAL lock_timeout='50ms'`)
+			if _, held := tx.Exec(ctx, `DELETE FROM activities WHERE id=$1`, id); held == nil || !strings.Contains(held.Error(), "55P03") {
+				t.Errorf("could delete a recording: %v", held)
+			}
+			_ = tx.Rollback(ctx)
+		}
+		*d.AfterCommit = nil // The process stops after the commit.
+		return result, err
+	}
+	call := f.change("call", bulkRecompute, `{"activity_ids":`+idList(ids...)+`,"scope":["lift_stats"]}`)
+	got := f.saved(call)
+	repeat, err := f.b.Execute(t.Context(), call, &toolsCaptureSink{})
+	for _, summary := range []string{got.Summary, repeat.Summary} {
+		if err != nil || !strings.Contains(summary, `"status":"accepted"`) || !strings.Contains(summary, "does not prove") || strings.Contains(summary, `"started"`) {
+			t.Errorf("claims a start: %s %v", summary, err)
 		}
 	}
 }

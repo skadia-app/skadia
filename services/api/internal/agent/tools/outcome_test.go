@@ -104,7 +104,7 @@ func TestPriorActionOnlyReturnsPublicExecutionResult(t *testing.T) {
 		ActionStatusExecuted: agent.OutcomeSucceeded, ActionStatusError: agent.OutcomeFailed,
 		ActionStatusTimeout: agent.OutcomeFailed, ActionStatusDeclined: agent.OutcomeDeclined,
 	} {
-		got := priorActionResult(status, detail, &completed)
+		got := priorActionResult("rename_activity", status, detail, &completed)
 		if got.Source != agent.SourcePriorAction || got.Outcome != want || !strings.Contains(got.Summary, completed.Format(time.RFC3339)) || strings.Contains(got.Summary, "private") || strings.Contains(got.Summary, "original") != (status == ActionStatusExecuted) {
 			t.Errorf("%s: %+v", status, got)
 		}
@@ -118,7 +118,7 @@ func TestPriorDeclinedActionDistinguishesCancellation(t *testing.T) {
 		{"private", agent.OutcomeDeclined, "declined"},
 	} {
 		detail := actionDetailJSON(CallerContext{RequestID: "private"}, tc.reason, "private", "private")
-		got := priorActionResult(ActionStatusDeclined, detail, &completed)
+		got := priorActionResult("rename_activity", ActionStatusDeclined, detail, &completed)
 		if got.Source != agent.SourcePriorAction || got.Outcome != tc.outcome || got.ReasonCode != tc.code ||
 			got.Summary != `{"completed_at":"2026-01-01T08:00:00Z"}` {
 			t.Errorf("%s: %+v", tc.reason, got)

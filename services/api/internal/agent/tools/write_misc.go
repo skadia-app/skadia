@@ -349,7 +349,11 @@ func executeApplyAutomationRuleRetroactively(ctx context.Context, deps *WriteExe
 	if err != nil {
 		return nil, err
 	}
-	return scheduleActivityJob(ctx, deps, userID, activityJob{ids: activityIDs, rule: rule, ruleRef: args.RuleID})
+	jobID, err := scheduleActivityJob(ctx, deps, userID, activityJob{ids: activityIDs, rule: rule, ruleRef: args.RuleID})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"status": "started", "job_id": jobID, "activity_count": len(activityIDs)}, nil
 }
 
 func summarizeStartRecomputeActivities(_ context.Context, _ *Deps, _ string, raw json.RawMessage) (WriteSummary, error) {
@@ -394,25 +398,26 @@ func executeStartRecomputeActivities(ctx context.Context, deps *WriteExecutionDe
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, err
 	}
-	ids, err := checkedRefreshIDs(ctx, deps, userID, args.ActivityIDs)
+	ids, err := normalizeStrictActivityIDs(args.ActivityIDs, maxBulkTagActivityIDs)
 	if err != nil {
 		return nil, err
 	}
-	return scheduleActivityJob(ctx, deps, userID, activityJob{ids: ids, scope: recomputeScopeSet(args.Scope)})
+	// Nobody can delete one of them until the acceptance is saved.
+	if err := database.HoldOwnedActivitiesTx(ctx, deps.Tx, userID, ids); err != nil {
+		return nil, err
+	}
+	jobID, err := scheduleActivityJob(ctx, deps, userID, activityJob{ids: ids, scope: recomputeScopeSet(args.Scope)})
+	if err != nil {
+		return nil, err
+	}
+	return recomputeAccepted(jobID, len(ids)), nil
 }
 
-func checkedRefreshIDs(ctx context.Context, deps *WriteExecutionDeps, userID string, selection []string) ([]string, error) {
-	if len(selection) == 0 || len(selection) > 5000 {
-		return nil, fmt.Errorf("invalid activity selection")
-	}
-	ids := make([]string, 0, len(selection))
-	for _, id := range selection {
-		if err := requireOwnedActivity(ctx, deps, id, userID); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, nil
+// recomputeAccepted says only what is saved with the change. Whether the work
+// starts shows after the commit, and it can still be lost with the process. The
+// ID was only assigned: a job with it may never exist.
+func recomputeAccepted(jobID string, count int) map[string]any {
+	return map[string]any{"status": "accepted", "job_id": jobID, "activity_count": count, "message": "Accepted for an attempt to start. This does not prove that the recompute started."}
 }
 
 func summarizeSavePlannedRoute(_ context.Context, _ *Deps, _ string, raw json.RawMessage) (WriteSummary, error) {

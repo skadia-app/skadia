@@ -155,7 +155,7 @@ func TestRefreshReservationOutcomes(t *testing.T) {
 			if kind != "busy" {
 				value, _ := result.(map[string]any)
 				jobID, _ := value["job_id"].(string)
-				if value["status"] != "started" || uuid.Validate(jobID) != nil || jobID == other {
+				if value["status"] != "accepted" || value["activity_count"] != 1 || uuid.Validate(jobID) != nil || jobID == other {
 					t.Fatalf("refresh result: %#v", result)
 				}
 				var status string

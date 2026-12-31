@@ -119,7 +119,7 @@ func outcomeUnknown(detail json.RawMessage) bool {
 
 // The audit record can contain a caller, internal diagnostics and consent
 // details. Only the original execution status, time and public result travel.
-func priorActionResult(status ActionStatus, detail json.RawMessage, completed *time.Time) agent.ToolRuntimeResult {
+func priorActionResult(tool string, status ActionStatus, detail json.RawMessage, completed *time.Time) agent.ToolRuntimeResult {
 	var payload struct {
 		Result json.RawMessage `json:"result"`
 	}
@@ -133,6 +133,15 @@ func priorActionResult(status ActionStatus, detail json.RawMessage, completed *t
 		outcome = agent.OutcomeSucceeded
 		if json.Unmarshal(detail, &payload) == nil && len(payload.Result) > 0 {
 			data["result"] = payload.Result
+			// Some entries claim a start that nothing proves.
+			if tool == "start_recompute_activities" {
+				var old struct {
+					JobID string `json:"job_id"`
+					Count int    `json:"activity_count"`
+				}
+				_ = json.Unmarshal(payload.Result, &old)
+				data["result"] = recomputeAccepted(old.JobID, old.Count)
+			}
 		}
 	case ActionStatusError:
 		if outcomeUnknown(detail) {
@@ -170,7 +179,7 @@ func (r *AgentToolRuntime) executeOwnedWrite(ctx context.Context, id, user strin
 		return agent.ToolRuntimeResult{}, err
 	}
 	if prior != nil {
-		return priorActionResult(ActionStatus(prior.ResultStatus), prior.ResultDetail, prior.CompletedAt), nil
+		return priorActionResult(prior.ToolName, ActionStatus(prior.ResultStatus), prior.ResultDetail, prior.CompletedAt), nil
 	}
 	return runtimeResult(result, agent.OutcomeSucceeded, ""), nil
 }

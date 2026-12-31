@@ -799,8 +799,13 @@ func (db *DB) CancelRunningJobsForEntity(ctx context.Context, userID, entityID s
 
 // HasRunningJob checks whether a job of the given type is currently running for the user.
 func (db *DB) HasRunningJob(ctx context.Context, userID, jobType string) (bool, error) {
+	return HasRunningJobIn(ctx, db.Pool, userID, jobType)
+}
+
+// HasRunningJobIn is HasRunningJob over a connection the caller already holds.
+func HasRunningJobIn(ctx context.Context, q Querier, userID, jobType string) (bool, error) {
 	var exists bool
-	err := db.Pool.QueryRow(ctx,
+	err := q.QueryRow(ctx,
 		"SELECT EXISTS(SELECT 1 FROM background_jobs WHERE user_id = $1 AND job_type = $2 AND status = 'running')",
 		userID, jobType).Scan(&exists)
 	return exists, err

@@ -77,5 +77,5 @@ func boundOutcome(ctx context.Context, row *database.AgentAuditRow, cause error)
 			return refusedCall(cause), cause
 		}
 	}
-	return priorActionResult(ActionStatus(row.ResultStatus), row.ResultDetail, row.CompletedAt), nil
+	return priorActionResult(row.ToolName, ActionStatus(row.ResultStatus), row.ResultDetail, row.CompletedAt), nil
 }
