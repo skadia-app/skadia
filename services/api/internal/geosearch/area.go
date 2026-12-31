@@ -34,6 +34,7 @@ type LocalityCandidate struct {
 	Population int64
 	OsmID      int64
 	DistanceM  *float64 // from the original search reference to the settlement geometry
+	Object     MapObject
 }
 
 // LocalityCandidates are the settlements found for a locality name.

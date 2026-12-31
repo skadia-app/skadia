@@ -262,6 +262,7 @@ func (l *localSearch) resolveLocality(ctx context.Context, name string, near *Po
 		r := Result{
 			Name: c.Name, Type: "settlement", Subtype: c.Subtype, Lat: c.Lat, Lng: c.Lng,
 			Similarity: 1, Source: SourceLocal, match: match, population: c.Population, osmID: c.OsmID,
+			Object: c.Object,
 		}
 		r.DistanceM, r.referenceDistanceM = c.DistanceM, c.DistanceM
 		places = append(places, r)
@@ -430,11 +431,13 @@ func (l *localSearch) readSegments(ctx context.Context, q builtQuery, optional b
 	ran, err = l.query(ctx, q, optional, func(rows pgx.Rows) error {
 		seg := streetSegment{result: Result{Type: "street", Source: SourceLocal}}
 		r := &seg.result
+		r.Object = MapObject{Kind: "way", Geometry: GeometryLine}
 		b := &seg.box
 		if err := rows.Scan(&r.Name, &r.Subtype, &r.Lat, &r.Lng, &r.Similarity, &r.DistanceM, &r.match,
 			&seg.osmID, &seg.lengthM, &b.minLng, &b.minLat, &b.maxLng, &b.maxLat, &seg.near); err != nil {
 			return err
 		}
+		r.Object.OsmID = seg.osmID
 		segments = append(segments, seg)
 		return nil
 	})
@@ -477,9 +480,10 @@ func (l *localSearch) queryPlaces(ctx context.Context, q builtQuery, similar boo
 	ran, err := l.query(ctx, q, similar, func(rows pgx.Rows) error {
 		r := Result{Source: SourceLocal}
 		if err := rows.Scan(&r.Name, &r.Type, &r.Subtype, &r.Lat, &r.Lng, &r.Similarity, &r.DistanceM,
-			&r.match, &r.population, &r.osmID, &r.referenceDistanceM); err != nil {
+			&r.match, &r.population, &r.osmID, &r.referenceDistanceM, &r.Object.Kind, &r.Object.Geometry); err != nil {
 			return err
 		}
+		r.Object.OsmID = r.osmID
 		results = append(results, r)
 		return nil
 	})

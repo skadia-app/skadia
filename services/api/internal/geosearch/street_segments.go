@@ -145,6 +145,7 @@ func collapseStreetSegments(segments []streetSegment) []Result {
 		if seg.lengthM > longest[k] {
 			longest[k] = seg.lengthM
 			r.Subtype, r.Lat, r.Lng = seg.result.Subtype, seg.result.Lat, seg.result.Lng
+			r.Object = seg.result.Object
 		}
 		if d := seg.result.DistanceM; d != nil && (r.DistanceM == nil || *d < *r.DistanceM) {
 			r.DistanceM = d

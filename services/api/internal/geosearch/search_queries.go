@@ -304,11 +304,11 @@ func streetSegmentsSQL(names, lateral, pt string) string {
 }
 
 // placeRowsSQL selects the place rows of cond with the ranking columns
-// (category, subtype, lat, lng, dist_m, pop, prom, major, big, osm_id). A
-// place imported with two overlapping regions is stored twice; it is read
-// once.
+// (category, subtype, lat, lng, dist_m, pop, prom, major, big, osm_id) and
+// the kinds of the map object (object_kind, geometry_kind). A place imported
+// with two overlapping regions is stored twice; it is read once.
 func placeRowsSQL(pt, ref, cond string) string {
-	return `SELECT name, category, subtype, lat, lng, dist_m, pop, osm_id, ref_dist_m,
+	return `SELECT name, category, subtype, lat, lng, dist_m, pop, osm_id, ref_dist_m, object_kind, geometry_kind,
 	               ` + prominenceSQL("pop") + ` AS prom,
 	               ` + majorPlaceSQL("pop") + ` AS major,
 	               ` + bigCitySQL("pop") + ` AS big
@@ -316,7 +316,9 @@ func placeRowsSQL(pt, ref, cond string) string {
 	                     ` + pois.CoordinatesSQL + `,
 	                     ` + distanceSQL(pt) + ` AS dist_m,
 	                     ` + distanceSQL(ref) + ` AS ref_dist_m,
-	                     ` + populationSQL + ` AS pop
+	                     ` + populationSQL + ` AS pop,
+	                     ` + ObjectKindSQL + ` AS object_kind,
+	                     ` + GeometryKindSQL + ` AS geometry_kind
 	              FROM osm_pois p
 	              WHERE name IS NOT NULL AND ` + placeCategories + cond + `) rows`
 }
@@ -346,9 +348,9 @@ func buildPlaceNameQuery(in queryInput) builtQuery {
 	// The names of the best major places by rank (big cities, then score
 	// with distance), read from their rows in the prefix range.
 	majorNames := `(SELECT lname, name, match_kind, sim
-	        FROM (SELECT lower(name) COLLATE "C" AS lname, name, match_kind, sim, big, pop, dist_m, osm_id,
+	        FROM (SELECT lower(name) COLLATE "C" AS lname, name, match_kind, sim, big, pop, dist_m, osm_id, object_kind,
 	                     ` + scoreSQL + ` AS score
-	              FROM (SELECT name, big, pop, prom, dist_m, osm_id,
+	              FROM (SELECT name, big, pop, prom, dist_m, osm_id, object_kind,
 	                           similarity(name, $1) AS sim,
 	                           CASE WHEN lower(name) = lower($1) THEN ` + matchExact.sql() + ` ELSE ` + matchPrefix.sql() + ` END AS match_kind
 	                    FROM (` + placeRowsSQL(pt, "", ` AND `+namePrefixRange+` AND `+majorPlaceSQL(populationSQL)+area) + `) r
@@ -362,14 +364,14 @@ func buildPlaceNameQuery(in queryInput) builtQuery {
 			    UNION
 			    ` + majorNames + `
 			)
-			SELECT name, category, subtype, lat, lng, sim, dist_m, match_kind, pop, osm_id, ref_dist_m
+			SELECT name, category, subtype, lat, lng, sim, dist_m, match_kind, pop, osm_id, ref_dist_m, object_kind, geometry_kind
 			FROM (
 			    SELECT n.name, p.category, p.subtype, p.lat, p.lng, p.sim, p.dist_m, p.match_kind,
-			           p.pop, p.osm_id, p.ref_dist_m, p.big, p.score
+			           p.pop, p.osm_id, p.ref_dist_m, p.object_kind, p.geometry_kind, p.big, p.score
 			    FROM names n
 			    CROSS JOIN LATERAL (
 			        SELECT *, ` + scoreSQL + ` AS score
-			        FROM (SELECT category, subtype, lat, lng, dist_m, pop, osm_id, ref_dist_m, prom, big,
+			        FROM (SELECT category, subtype, lat, lng, dist_m, pop, osm_id, ref_dist_m, object_kind, geometry_kind, prom, big,
 			                     n.sim AS sim,
 			                     CASE WHEN n.match_kind = ` + matchPrefix.sql() + ` AND major
 			                          THEN ` + matchMajorPlace.sql() + ` ELSE n.match_kind END AS match_kind
@@ -394,10 +396,10 @@ func buildPlaceSearchQuery(in queryInput) builtQuery {
 	area := a.areaCond(in, true)
 	pt, ref := a.point(in.near), a.point(in.reference)
 	return builtQuery{sql: `
-			SELECT name, category, subtype, lat, lng, sim, dist_m, match_kind, pop, osm_id, ref_dist_m
+			SELECT name, category, subtype, lat, lng, sim, dist_m, match_kind, pop, osm_id, ref_dist_m, object_kind, geometry_kind
 			FROM (
 			    SELECT *, ` + scoreSQL + ` AS score
-			    FROM (SELECT name, category, subtype, lat, lng, dist_m, pop, osm_id, ref_dist_m, prom, big,
+			    FROM (SELECT name, category, subtype, lat, lng, dist_m, pop, osm_id, ref_dist_m, object_kind, geometry_kind, prom, big,
 			                 similarity(name, $1) AS sim,
 			                 CASE WHEN strict_word_similarity($1, name) < 1 THEN ` + matchSimilar.sql() + `
 			                      WHEN major THEN ` + matchMajorPlace.sql() + `

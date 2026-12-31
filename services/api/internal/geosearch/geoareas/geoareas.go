@@ -53,7 +53,8 @@ var localitySettlements = `
 	SELECT name, COALESCE(subtype, ''),
 	       ` + pois.CoordinatesSQL + `,
 	       ` + geosearch.PopulationSQL + `, osm_id,
-	       ST_Distance(geom::geography, ST_Point($3::float8,$4::float8,4326)::geography)
+	       ST_Distance(geom::geography, ST_Point($3::float8,$4::float8,4326)::geography),
+	       ` + geosearch.ObjectKindSQL + `, ` + geosearch.GeometryKindSQL + `
 	FROM osm_pois p
 	WHERE name IS NOT NULL AND ` + geosearch.PlaceCategoriesSQL + ` AND category = 'settlement'
 	  AND lower(name) COLLATE "C" = lower($1) AND name = $2
@@ -108,7 +109,8 @@ func (r *Resolver) LocalityCandidates(ctx context.Context, name string, near *ge
 			return geosearch.LocalityCandidates{}, fmt.Errorf("locality settlements: %w", err)
 		}
 		var c geosearch.LocalityCandidate
-		if _, err := pgx.ForEachRow(rows, []any{&c.Name, &c.Subtype, &c.Lat, &c.Lng, &c.Population, &c.OsmID, &c.DistanceM}, func() error {
+		if _, err := pgx.ForEachRow(rows, []any{&c.Name, &c.Subtype, &c.Lat, &c.Lng, &c.Population, &c.OsmID, &c.DistanceM, &c.Object.Kind, &c.Object.Geometry}, func() error {
+			c.Object.OsmID = c.OsmID
 			out.Places = append(out.Places, c)
 			return nil
 		}); err != nil {
