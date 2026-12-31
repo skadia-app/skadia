@@ -1,0 +1,73 @@
+# Routes, routing profiles, targets and who may look after them.
+write a POST /api/v1/routes 201 route=id -- {"name":"Synthetic route","sport_type":"cycling","profile":"bike-road","geometry_geojson":"{\"type\":\"LineString\",\"coordinates\":[[1.0,1.0,500],[1.002,1.004,510],[1.005,1.010,520]]}","waypoints":[{"id":"w1","latlng":[1.0,1.0],"type":"start"},{"id":"w2","latlng":[1.010,1.005],"type":"end"}],"segments":[],"total_distance_m":1200}
+read a GET /api/v1/routes 200 has=$route$
+read a GET /api/v1/routes/$route$ 200 has=$route$ foreign=404
+read a GET /api/v1/routes/$route$/gpx 200 has=<gpx foreign=404
+read a GET /api/v1/routes/from-activity/$act$/draft 200 has=1.0 foreign=404
+read a GET /api/v1/routes/from-activity/$act$/waypoints 200 has=1.0 foreign=404
+write a POST /api/v1/routes/$route$/photos 201 photo=id foreign=404 -- @png photo
+read a GET /api/v1/routes/$route$/photos/$photo$/thumb 200 has=image/ foreign=404
+read a GET /api/v1/routes/$route$/photos/$photo$/preview 200 has=image/ foreign=404
+read a GET /api/v1/routes/$route$/photos/$photo$/full 200 has=image/png foreign=404
+# An own route with the photo of another account.
+write b POST /api/v1/routes 201 other=id -- {"name":"Synthetic other","sport_type":"cycling","profile":"bike-road","geometry_geojson":"{\"type\":\"LineString\",\"coordinates\":[[1.0,1.0,500],[1.002,1.004,510]]}","waypoints":[],"segments":[],"total_distance_m":600}
+send b GET /api/v1/routes/$other$/photos/$photo$/thumb 404 owner=a foreign=404
+send b GET /api/v1/routes/$other$/photos/$photo$/preview 404 owner=a foreign=404
+send b GET /api/v1/routes/$other$/photos/$photo$/full 404 owner=a foreign=404
+write a POST /api/v1/routes/$route$/snapshots 201 snapshot=snapshot_id foreign=404 -- {"source_route_version":1,"operation_id":"synthetic-1","reason":"publish"}
+write a POST /api/v1/routes/$route$/publish-course 201 publication=publication_id foreign=404 -- {"route_snapshot_id":"$snapshot$","source_route_version":1,"visibility":"private","operation_id":"synthetic-2"}
+read a GET /api/v1/route-publications 200 has=$publication$ guest=401
+
+read a GET /api/v1/routing/status 200 has="routing_available":true
+read a GET /api/v1/routing/profiles/defaults/trekking 200 has=:"trekking"
+write a POST /api/v1/routing/profiles/ 201 profile=id -- {"name":"Synthetic profile","base_profile":"trekking","sport_types":["cycling"],"config":{"profile":"trekking","uphill_cost":1,"downhill_cost":60,"allow_ferries":true,"uphill_cutoff_pct":1.5,"downhill_cutoff_pct":1.5,"elev_penalty_buffer_m":5,"elev_max_buffer_m":10,"elev_buffer_reduce":0,"allow_steps":true,"turn_cost":90,"pass0_coefficient":3}}
+read a GET /api/v1/routing/profiles/ 200 has=$profile$
+read a GET /api/v1/routing/profiles/$profile$/export 200 has="allow_ferries":true foreign=403/404
+
+# Targets that their owner shares by link. The second link is revoked.
+write a POST /api/v1/access-scopes 201 scope=scope.id link=link_tokens.0.token revoked=link_tokens.1.token grant=link_tokens.1.grant_id -- {"scope_kind":"manual","grants":[{"principal_kind":"link_token","permission":"view"},{"principal_kind":"link_token","permission":"view"}]}
+write a PATCH /api/v1/access-scopes/$scope$ 200 foreign=404 -- {"revoke_grant_ids":["$grant$"]}
+read a GET /api/v1/access-scopes 200 has=$scope$
+write a POST /api/v1/target-places 201 place=place.id foreign=400 -- {"name":"Synthetic place","place_kind":"custom","geometry":"{\"type\":\"Point\",\"coordinates\":[1,1]}","visibility":"shared","access_scope_id":"$scope$","origin_key":"manual"}
+write a POST /api/v1/target-regions 201 region=region.id foreign=400 -- {"name":"Synthetic region","region_kind":"custom","geometry":"{\"type\":\"Polygon\",\"coordinates\":[[[1,1],[1.1,1],[1.1,1.1],[1,1]]]}","visibility":"shared","access_scope_id":"$scope$","origin_key":"manual"}
+write a POST /api/v1/target-collections 201 collection=collection.id foreign=400 -- {"name":"Synthetic collection","collection_kind":"custom","visibility":"shared","access_scope_id":"$scope$","origin_key":"manual"}
+write a POST /api/v1/target-collections/$collection$/members 201 foreign=404 -- {"member_kind":"place","member_id":"$place$","origin_key":"manual"}
+write a POST /api/v1/target-overlays/reports 201 report=report.id foreign=404 -- {"subject_kind":"place","subject_id":"$place$","report_type":"condition","visibility":"shared","access_scope_id":"$scope$","description":"Synthetic report","observed_at":"2026-11-03T08:00:00Z"}
+write a POST /api/v1/target-overlays/content 201 content=content.id foreign=404 -- {"subject_kind":"place","subject_id":"$place$","content_kind":"comment","payload":{"text":"Synthetic note"},"visibility":"private"}
+rows a planning.sql
+read a GET /api/v1/target-places 200 has=$place$
+read a GET /api/v1/target-regions 200 has=$region$
+read a GET /api/v1/target-collections 200 has=$collection$
+read a GET /api/v1/target-places/$place$ 200 has=$place$ foreign=404 admin=same
+read a GET /api/v1/target-regions/$region$ 200 has=$region$ foreign=404 admin=same
+read a GET /api/v1/target-collections/$collection$ 200 has=$collection$ foreign=404 admin=same
+read link GET /api/v1/target-places/$place$ 200 has=$place$ owner=a foreign=404
+read link GET /api/v1/target-regions/$region$ 200 has=$region$ owner=a foreign=404
+read link GET /api/v1/target-collections/$collection$ 200 has=$collection$ owner=a foreign=404
+read link GET /api/v1/target-overlays/reports/$report$ 200 has=$report$ owner=a foreign=404
+read a GET /api/v1/target-overlays/reports?subject_kind=place&subject_id=$place$ 200 has=$report$ foreign=200
+read a GET /api/v1/target-overlays/content?subject_kind=place&subject_id=$place$ 200 has=$content$ foreign=200
+read a GET /api/v1/target-overlays/observations?subject_kind=place&subject_id=$place$ 200 has=$act$ foreign=200
+read a GET /api/v1/target-overlays/summary?subject_kind=place&subject_id=$place$ 200 has=$place$ foreign=404
+
+# The steward: b looks after the place of a until a takes the role back.
+write a POST /api/v1/governance-scopes 201 area=scope.id -- {"kind":"user_space","owner_scope":"user","visibility":"private","origin_key":"manual"}
+write a POST /api/v1/governance-scopes/$area$/bindings 201 foreign=404 -- {"target_kind":"place","target_id":"$place$","binding_reason":"manual_delegation","permissions_scope":"full","source":"owner_assignment"}
+read a GET /api/v1/governance-scopes 200 has=$area$
+read a GET /api/v1/governance-scopes/$area$ 200 has=$area$ foreign=404 admin=same
+send b GET /api/v1/governance/effective-targets 200 lacks=$place$
+send b GET /api/v1/target-places/$place$ 404 owner=a foreign=200
+write a POST /api/v1/governance-scopes/$area$/roles 201 role=role.id foreign=404 -- {"actor_type":"user","actor_user_id":"$b$","role":"region_admin","permissions":["edit_metadata","manage_reports"]}
+read b GET /api/v1/governance/effective-targets 200 has=$place$
+read b GET /api/v1/governance-scopes 200 has=$area$
+send b GET /api/v1/target-places/$place$ 200 has=$place$ owner=a foreign=same
+read b GET /api/v1/target-places 200 has=$place$
+send b GET /api/v1/target-overlays/summary?subject_kind=place&subject_id=$place$ 200 has=$place$ owner=a foreign=same
+send b GET /api/v1/governance-scopes/$area$ 200 has=$area$ owner=a foreign=same
+write a PATCH /api/v1/governance-scopes/$area$/roles/$role$ 200 foreign=404 -- {"revoked_at":"2100-01-01T10:00:00Z"}
+send b GET /api/v1/governance/effective-targets 200 lacks=$place$
+send b GET /api/v1/governance-scopes 200 lacks=$area$
+send b GET /api/v1/target-places/$place$ 404 owner=a foreign=200
+send b GET /api/v1/target-places 200 lacks=$place$
+send b GET /api/v1/target-overlays/summary?subject_kind=place&subject_id=$place$ 404 owner=a foreign=200
+send b GET /api/v1/governance-scopes/$area$ 404 owner=a foreign=200

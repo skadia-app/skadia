@@ -1,13 +1,15 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
-	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -25,6 +27,10 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
+// modeDay is when the test program started: one day for all servers, and the
+// databases they start from are younger.
+var modeDay = time.Now().UTC()
+
 const (
 	modeChildEnv = "SKADIA_TEST_ACCOUNT_MODE_CHILD"
 	// modePassword is the password of the first administrator; the plan
@@ -32,25 +38,53 @@ const (
 	modePassword = "Synthetic-Passw0rd-1234!"
 )
 
-// TestAccountModes runs the plan against three servers, each a child process
-// with task workers on a database of its own: two with the account switch
-// off and one in the strict mode. Every answer, the rows of the account
-// after every step that writes and the content of every table at the end
-// have to be the same. The two servers without the switch show that the
-// masks hide exactly what differs between two runs of the same program.
+// TestAccountModes runs every area of the plan against three servers, each a
+// child process with task workers on a database of its own: two with the
+// account switch off and one in the strict mode. Every answer, the rows of
+// the account after every step that writes and the content of every table at
+// the end have to be the same. The two servers without the switch show that
+// the masks hide exactly what differs between two runs of the same program.
+// One area alone: -run 'TestAccountModes/^gear$'.
 func TestAccountModes(t *testing.T) {
 	if mode := os.Getenv(modeChildEnv); mode != "" {
+		replaceModeServices()
 		serveAccountChild(t, map[string]dbaccount.Mode{"off": dbaccount.Off, "strict": dbaccount.Strict}[mode])
 		return
 	}
 	testdb.RequireSafeDSN(t)
 	routes := readModeRoutes(t)
-	plan, problems := parseModePlan(readModeFile(t, modePlanPath), routes)
+	parts, plan, problems := readModePlan(t, routes)
 	rest, more := parseModeRest(readModeFile(t, modeOpenPath))
 	masks, last := parseModeMasks(readModeFile(t, modeMaskPath))
-	if problems = slices.Concat(problems, more, last); len(problems) > 0 {
+	known := modeKnownKeys(routes)
+	if problems = slices.Concat(problems, more, last, modeCoverage(plan, rest, known)); len(problems) > 0 {
 		t.Fatal(strings.Join(problems, "\n"))
 	}
+	used, ran := map[string]bool{}, 0
+	for _, part := range parts {
+		t.Run(part.area, func(t *testing.T) {
+			off, strict := compareModes(t, part.steps, masks, known)
+			for _, run := range []*modeRun{off, strict} {
+				maps.Copy(used, run.form.used)
+			}
+			ran++
+			if ran == 1 {
+				checkModeChecks(t, part.steps, off, strict)
+			}
+		})
+	}
+	if ran == len(parts) && !t.Failed() {
+		for name := range masks {
+			if !used[name] {
+				t.Errorf("%s: no row and no answer has %s, remove the mask", modeMaskPath, name)
+			}
+		}
+	}
+}
+
+// compareModes runs one area and returns a server without the switch and the
+// strict one.
+func compareModes(t *testing.T, plan []modeStep, masks modeMasks, known map[string]string) (off, strict *modeRun) {
 	runs := make([]*modeRun, 3)
 	t.Run("servers", func(t *testing.T) {
 		for i, label := range []string{"off", "off again", "strict"} {
@@ -63,15 +97,16 @@ func TestAccountModes(t *testing.T) {
 	if t.Failed() {
 		t.FailNow()
 	}
-	off, again, strict := runs[0], runs[1], runs[2]
-	known := modeKnownKeys(routes)
+	off, strict = runs[0], runs[2]
+	t.Logf("%d steps that cover %d routes, job kinds and tasks; %d rows in %d tables; servers ready after %s, plan run in %s, of that %s waiting for the server to finish and %s reading rows",
+		len(plan), len(modeCounted(plan)), modeRowCount(off.raw), len(off.raw), off.ready.Round(time.Second), off.took.Round(time.Second),
+		off.waited.Round(time.Second), off.read.Round(time.Second))
 	report := func(what string, problems []string) {
 		t.Helper()
 		if len(problems) > 0 {
 			t.Errorf("%s:\n%s", what, strings.Join(problems, "\n"))
 		}
 	}
-	report("the plan does not cover the server", modeCoverage(plan, rest, known))
 	for _, task := range off.tasks {
 		if known["task "+task] == "" {
 			t.Errorf("modeKnownKeys lacks the scheduled task %s", task)
@@ -80,28 +115,17 @@ func TestAccountModes(t *testing.T) {
 	for _, run := range runs {
 		report("server "+run.label, run.check(plan, run != strict))
 	}
-	report("two servers without the switch differ: correct the masks or the plan", off.differences(plan, again))
+	report("two servers without the switch differ: correct the masks or the plan", off.differences(plan, runs[1]))
 	report("the strict server differs from the one without the switch", off.differences(plan, strict))
 	if t.Failed() {
-		return
+		t.FailNow()
 	}
-	t.Logf("%d steps that cover %d routes, job kinds and tasks; %d rows in %d tables; servers ready after %s, plan run in %s, of that %s waiting for the server to finish and %s reading rows",
-		len(plan), len(modeCounted(plan)), modeRowCount(off.raw), len(off.raw), off.ready.Round(time.Second), off.took.Round(time.Second),
-		off.waited.Round(time.Second), off.read.Round(time.Second))
+	return off, strict
+}
 
-	// The checks themselves: each of these faults has to be noticed.
-	t.Run("a removed step is missed", func(t *testing.T) {
-		counted := modeCounted(plan)
-		for i, step := range plan {
-			if step.key != "" && counted[step.key] == 1 {
-				if len(modeCoverage(slices.Delete(slices.Clone(plan), i, i+1), rest, known)) == 0 {
-					t.Errorf("nothing misses the step of line %d", step.line)
-				}
-				return
-			}
-		}
-		t.Error("no step covers its key alone")
-	})
+// checkModeChecks shows on the runs of one area that the checks notice a
+// fault.
+func checkModeChecks(t *testing.T, plan []modeStep, off, strict *modeRun) {
 	t.Run("a run that broke off is refused", func(t *testing.T) {
 		broken := *off
 		broken.steps, broken.stopped = off.steps[:len(off.steps)/2], false
@@ -112,6 +136,28 @@ func TestAccountModes(t *testing.T) {
 	t.Run("a server in the other mode is refused", func(t *testing.T) {
 		if len(off.check(plan, false)) == 0 || len(strict.check(plan, true)) == 0 {
 			t.Error("a server passes for one in the other mode")
+		}
+	})
+	t.Run("a role that gets another answer is refused", func(t *testing.T) {
+		seen := 0
+		for i, step := range plan {
+			for k, role := range step.roles {
+				other := *off
+				other.steps = slices.Clone(off.steps)
+				other.steps[i].roles = slices.Clone(off.steps[i].roles)
+				other.steps[i].roles[k].has = !role.shown
+				if len(other.check(plan, true)) == 0 {
+					t.Errorf("%s: %s may see another object unnoticed", step.at, role.who)
+				}
+				other.steps[i].roles[k].answer += "x"
+				if len(off.differences(plan, &other)) == 0 {
+					t.Errorf("%s: another answer to %s goes unnoticed", step.at, role.who)
+				}
+				seen++
+			}
+		}
+		if seen == 0 {
+			t.Error("no step is repeated in another role")
 		}
 	})
 	t.Run("a changed value behind a mask shows", func(t *testing.T) {
@@ -161,8 +207,17 @@ type modeAnswer struct {
 	answer, foreignAnswer string
 	has, foreignHas       bool
 	foreignChanged        bool
+	touched               []string // rows that a read step before it changed
+	lacked                bool     // the answer does not contain lacks=
 	changed               bool
+	roles                 []modeRoleAnswer
 	rows                  map[string][]string
+}
+
+type modeRoleAnswer struct {
+	status int
+	answer string
+	has    bool
 }
 
 type modeServer struct {
@@ -172,11 +227,13 @@ type modeServer struct {
 	db            *pgxpool.Pool
 	tables        []testdb.AccountTable
 	tokens        map[string]string
+	cookies       map[string][]*http.Cookie
 	client        *http.Client
-	// The rows of one account as last read, as long as no request went out
-	// since: the next step starts from them.
-	printed map[string][]string
-	printOf string
+	// The rows by account as last read, as long as no request went out since
+	// that may change them: the next step starts from them. looked says that
+	// requests went out that must not.
+	printed map[string]map[string][]string
+	looked  bool
 	// The rows from before the last step that writes.
 	before map[string][]string
 }
@@ -191,24 +248,47 @@ func runModePlan(t *testing.T, label, mode string, plan []modeStep, masks modeMa
 		t.Fatal(err)
 	}
 	began := time.Now()
-	dsn, root, metrics := testdb.EmptyDSN(t), t.TempDir(), accountRestartAddress(t)
-	env := append(accountRestartEnvironment(t, root, dsn), "BADROUTER_PROFILE_DIR="+profiles, modeChildEnv+"="+mode,
+	dsn, root, metrics := modeDatabases[label].DSN(t), t.TempDir(), accountRestartAddress(t)
+	// A database session holds up to 100 MB once it has seen most tables. Three
+	// servers that keep all their idle ones are too much for a test database.
+	server, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := server.Query()
+	query.Set("pool_max_conn_idle_time", "2s")
+	query.Set("pool_health_check_period", "1s")
+	server.RawQuery = query.Encode()
+	env := append(accountRestartEnvironment(t, root, server.String()), "BADROUTER_PROFILE_DIR="+profiles, modeChildEnv+"="+mode,
 		"BOOTSTRAP_ADMIN_USER=test_first", "BOOTSTRAP_ADMIN_EMAIL=first@example.invalid", "BOOTSTRAP_ADMIN_PASSWORD="+modePassword,
-		"SKADIA_TASK_WORKER=all", "LIBRARY_SYNC_ENABLED=true", metricsAddrEnv+"="+metrics)
+		"SKADIA_TASK_WORKER=all", "LIBRARY_SYNC_ENABLED=true", metricsAddrEnv+"="+metrics, "SKADIA_DEPLOYMENT_PROFILE=full",
+		"HOTFOLDER_PATH="+filepath.Join(root, "hotfolder"))
+	env = append(env, modeServices(t)...)
+	writeModeFiles(t, root)
 	lifetime := time.Hour
 	if deadline, ok := t.Deadline(); ok {
 		lifetime = time.Until(deadline) - 30*time.Second
 	}
 	process, base := startAPIChild(t, lifetime, exe, root, accountRestartAddress(t), env, "-test.run=^TestAccountModes$")
-	db, err := pgxpool.New(t.Context(), dsn)
+	config, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// To plan the query over every table takes longer than to run it.
+	config.ConnConfig.RuntimeParams["plan_cache_mode"] = "force_generic_plan"
+	config.MaxConns = 1
+	db, err := pgxpool.NewWithConfig(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
 	run := &modeRun{label: label, done: map[string]bool{}, ready: time.Since(began),
-		form: &modeForm{masks: masks, begun: began, values: map[string]string{}, names: map[string]string{}}}
-	s := &modeServer{t: t, run: run, base: base, metrics: "http://" + metrics + "/metrics", db: db, tokens: map[string]string{},
-		client: &http.Client{Timeout: time.Minute},
+		form: newModeForm(masks, modeDay)}
+	for name, value := range map[string]string{"base": base, "root": root, "day": modeDay.Format(time.DateOnly), "from": modeDay.AddDate(0, 0, -14).Format(time.DateOnly)} {
+		run.form.capture(name, value)
+	}
+	s := &modeServer{t: t, run: run, base: base, metrics: "http://" + metrics + "/metrics", db: db, tokens: map[string]string{}, printed: map[string]map[string][]string{}, cookies: map[string][]*http.Cookie{},
+		client: &http.Client{Timeout: time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		tables: slices.Concat(testdb.AccountTables(t, db, ""), testdb.SharedTables(t, db))}
 	if len(s.tables) < 150 {
 		t.Fatalf("only %d tables in the register", len(s.tables))
@@ -220,6 +300,7 @@ func runModePlan(t *testing.T, label, mode string, plan []modeStep, masks modeMa
 		run.steps = append(run.steps, s.step(step))
 	}
 	s.idle()
+	run.steps[len(plan)-1].touched = append(run.steps[len(plan)-1].touched, s.touched()...)
 	for _, step := range plan {
 		if kind, name, _ := strings.Cut(step.key, " "); kind != "route" && step.key != "" {
 			column := map[string]string{"job": "job_type", "task": "task_key"}[kind]
@@ -256,7 +337,7 @@ func runModePlan(t *testing.T, label, mode string, plan []modeStep, masks modeMa
 		t.Fatal(err)
 	}
 	run.reports = string(reports)
-	run.raw = modeWithoutOwnRuns(t, s.everyTable())
+	run.raw = modeWithoutOwnRuns(t, modeCountedRequests(t, s.everyTable()))
 	run.content = run.form.rows(run.raw)
 	return run
 }
@@ -274,9 +355,10 @@ const modeWitness = `CREATE SCHEMA mode_witness;
 // scheduler did unasked for the installation. A maintenance task that runs
 // at start begins at a random moment of the first two minutes, and one with
 // a time of day when the clock says so: whether such a run fell into the
-// plan is chance. Left out are the job rows of these runs that completed
-// without an error and, in the built-in schedules, the fields that a run
-// changes. A run that failed and the runs of an account stay and show.
+// plan is chance, and so is whether the stop of the server cut it off. Left
+// out are the job rows of these runs that completed without an error or were
+// cut off and, in the built-in schedules, the fields that a run changes. A
+// run that failed and the runs of an account stay and show.
 func modeWithoutOwnRuns(t *testing.T, tables map[string][]string) map[string][]string {
 	t.Helper()
 	text := func(raw json.RawMessage) string {
@@ -300,7 +382,8 @@ func modeWithoutOwnRuns(t *testing.T, tables map[string][]string) map[string][]s
 	}
 	change("background_jobs", func(row map[string]json.RawMessage) bool {
 		own := text(row["user_id"]) == tasks.SystemUserID && slices.Contains([]string{tasks.TriggerStart, tasks.TriggerSchedule}, text(row["triggered_by"]))
-		return !own || text(row["status"]) != "completed" || text(row["error"]) != ""
+		outcome := [2]string{text(row["status"]), text(row["error"])}
+		return !own || outcome != [2]string{"completed", ""} && outcome != [2]string{"failed", tasks.ErrCauseShutdown.Error()}
 	})
 	change("task_schedules", func(row map[string]json.RawMessage) bool {
 		if text(row["builtin_key"]) != "" {
@@ -320,23 +403,45 @@ func modeWithoutOwnRuns(t *testing.T, tables map[string][]string) map[string][]s
 // another account first.
 func (s *modeServer) step(step modeStep) (r modeAnswer) {
 	if step.byHand() {
+		r.touched = s.touched()
 		s.before = s.rows(step)
 		key := strings.TrimPrefix(step.key, "task ")
 		var schedule string
 		if err := s.db.QueryRow(s.t.Context(), `SELECT id::text FROM task_schedules WHERE builtin_key=$1`, key).Scan(&schedule); err != nil {
-			s.t.Fatalf("%s:%d: the built-in schedule of %s: %v", modePlanPath, step.line, key, err)
+			s.t.Fatalf("%s: the built-in schedule of %s: %v", step.at, key, err)
 		}
 		if status, _ := s.send("admin", http.MethodPost, "/api/v1/admin/task-schedules/"+schedule+"/run-now", ""); status != http.StatusAccepted {
-			s.t.Fatalf("%s:%d: status %d for starting %s by hand", modePlanPath, step.line, status, key)
+			s.t.Fatalf("%s: status %d for starting %s by hand", step.at, status, key)
 		}
+		clear(s.printed)
+	}
+	if step.file != "" {
+		r.touched = s.touched()
+		s.load(step)
+		return r
 	}
 	if step.method == "" {
+		s.idle()
 		r.changed = step.table != "" && !slices.Equal(s.before[step.table], s.rows(step)[step.table])
 		return r
 	}
-	values := s.run.form.values
+	form := func(raw string) string { return s.run.form.answer(step.route, raw) }
+	contains := func(raw, text string) bool {
+		var line bytes.Buffer
+		if json.Compact(&line, []byte(raw)) == nil {
+			raw = line.String()
+		}
+		return strings.Contains(raw, s.filled(text))
+	}
+	has := func(raw string) bool { return step.has != "" && contains(raw, step.has) }
+	// What a request to read changes shows at the next step of another kind,
+	// against the rows from before the first one.
+	look := step.kind == "read" && !step.print
+	if !look {
+		r.touched = s.touched()
+	}
 	var before map[string][]string
-	if step.names || step.print {
+	if s.run.form.values[step.owner] != "" && (look || step.names || step.print) {
 		before = s.rows(step)
 	}
 	if step.names {
@@ -347,31 +452,59 @@ func (s *modeServer) step(step modeStep) (r modeAnswer) {
 		var raw string
 		r.foreign, raw = s.send(other, step.method, step.path, step.body)
 		// A refusal repeats the path that was asked for.
-		r.foreignHas = r.foreign/100 == 2 && step.has != "" && strings.Contains(raw, s.filled(step.has))
-		r.foreignAnswer = s.run.form.answer(raw)
+		r.foreignHas = r.foreign/100 == 2 && has(raw)
+		r.foreignAnswer = form(raw)
+	}
+	for _, role := range step.roles {
+		status, raw := s.send(role.who, step.method, step.path, step.body)
+		r.roles = append(r.roles, modeRoleAnswer{status, form(raw), status/100 == 2 && has(raw)})
+	}
+	if step.names && !look {
+		clear(s.printed)
 		after := s.rows(step)
 		r.foreignChanged, before = !reflect.DeepEqual(before, after), after
+	}
+	if look {
+		s.looked = true
+	} else {
+		clear(s.printed)
 	}
 	status, raw := s.send(step.who, step.method, step.path, step.body)
 	if status != step.status {
 		// The steps after it build on this one.
-		s.t.Fatalf("%s:%d: %s %s: status %d, want %d: %.300s", modePlanPath, step.line, step.method, step.path, status, step.status, s.run.form.answer(raw))
+		also := ""
+		if step.names {
+			also = fmt.Sprintf("; another account gets status %d, want %d", r.foreign, step.foreign.in(s.run.label != "strict"))
+		}
+		s.t.Fatalf("%s: %s %s: status %d, want %d: %.300s%s", step.at, step.method, step.path, status, step.status, form(raw), also)
 	}
-	var doc any
-	if json.Unmarshal([]byte(raw), &doc) == nil {
+	doc := any(nil)
+	if json.Unmarshal([]byte(raw), &doc) != nil {
+		// The first line of another answer ends with the target of a redirect.
+		line, _, _ := strings.Cut(raw, "\n")
+		doc = map[string]any{"location": line[strings.LastIndex(line, " ")+1:]}
+	}
+	if doc != nil {
 		if token, _ := modeValue(doc, "token").(string); token != "" {
 			s.tokens[step.who] = token
 		}
 		for _, capture := range step.capture {
-			if value, _ := modeValue(doc, capture[1]).(string); value != "" {
-				values[capture[0]] = value
-			} else {
-				s.t.Fatalf("%s:%d: the answer has no %s", modePlanPath, step.line, capture[1])
+			field, parameter, _ := strings.Cut(capture[1], "?")
+			value, _ := modeValue(doc, field).(string)
+			if number, ok := modeValue(doc, field).(float64); ok {
+				value = strconv.FormatFloat(number, 'f', -1, 64)
+			} else if parameter != "" {
+				link, _ := url.Parse(value)
+				value = link.Query().Get(parameter)
 			}
+			if value == "" {
+				s.t.Fatalf("%s: the answer has no %s", step.at, capture[1])
+			}
+			s.run.form.capture(capture[0], value)
 		}
 	}
-	r.has = step.has != "" && strings.Contains(raw, s.filled(step.has))
-	r.answer = s.run.form.answer(raw)
+	r.has, r.lacked = has(raw), step.lacks == "" || !contains(raw, step.lacks)
+	r.answer = form(raw)
 	if step.print {
 		s.before, r.rows = before, s.rows(step)
 		r.changed = !reflect.DeepEqual(before, r.rows)
@@ -379,20 +512,93 @@ func (s *modeServer) step(step modeStep) (r modeAnswer) {
 	return r
 }
 
+// load runs the SQL of a step as the owner of the database and captures the
+// names and values that its last statement returns.
+func (s *modeServer) load(step modeStep) {
+	s.idle()
+	clear(s.printed)
+	conn, err := s.db.Acquire(s.t.Context())
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer conn.Release()
+	results, err := conn.Conn().PgConn().Exec(s.t.Context(), s.filled(readModeFile(s.t, step.file))).ReadAll()
+	if err != nil {
+		s.t.Fatalf("%s: %s: %v", step.at, step.file, err)
+	}
+	for _, row := range results[len(results)-1].Rows {
+		s.run.form.capture(string(row[0]), string(row[1]))
+	}
+}
+
 // rows returns the rows of the owner of the step in their form, once the
-// server is idle.
+// server is idle. What a step captures changes the form, not the rows.
 func (s *modeServer) rows(step modeStep) map[string][]string {
 	s.t.Helper()
 	account := s.run.form.values[step.owner]
 	if account == "" {
-		s.t.Fatalf("%s:%d: no step before it captured the id of %s", modePlanPath, step.line, step.owner)
+		s.t.Fatalf("%s: no step before it captured the id of %s", step.at, step.owner)
 	}
-	if s.printed == nil || s.printOf != step.owner {
-		s.idle()
-		defer func(began time.Time) { s.run.read += time.Since(began) }(time.Now())
-		s.printed, s.printOf = s.run.form.rows(testdb.AccountRows(s.t, s.db, s.tables, account)), step.owner
+	if s.printed[account] == nil {
+		s.printed[account] = s.read(account)
 	}
-	return s.printed
+	return s.form(s.printed[account])
+}
+
+func (s *modeServer) read(account string) map[string][]string {
+	s.idle()
+	defer func(began time.Time) { s.run.read += time.Since(began) }(time.Now())
+	return modeCountedRequests(s.t, testdb.AccountRows(s.t, s.db, s.tables, account))
+}
+
+// modeCountedRequests turns each counter of requests into one row for every
+// request, with the length of its window in place of the window. A counter
+// belongs to a minute of the clock, so that the same two requests are one row
+// or two.
+func modeCountedRequests(t *testing.T, tables map[string][]string) map[string][]string {
+	t.Helper()
+	var requests []string
+	for _, raw := range tables["agent_rate_limits"] {
+		var row map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(raw), &row); err != nil {
+			t.Fatalf("a row of agent_rate_limits: %v", err)
+		}
+		count, err := strconv.Atoi(string(row["count"]))
+		if err != nil {
+			t.Fatalf("the count of agent_rate_limits: %v", err)
+		}
+		var begin, end time.Time
+		if err := errors.Join(json.Unmarshal(row["window_start"], &begin), json.Unmarshal(row["expires_at"], &end)); err != nil {
+			t.Fatalf("the window of agent_rate_limits: %v", err)
+		}
+		row["count"], row["window_start"] = json.RawMessage("1"), json.RawMessage(`"<window>"`)
+		row["expires_at"], _ = json.Marshal(end.Sub(begin).String())
+		out, _ := json.Marshal(row)
+		requests = append(requests, slices.Repeat([]string{string(out)}, count)...)
+	}
+	if requests != nil {
+		tables["agent_rate_limits"] = requests
+	}
+	return tables
+}
+
+func (s *modeServer) form(rows map[string][]string) map[string][]string {
+	defer func(began time.Time) { s.run.read += time.Since(began) }(time.Now())
+	return s.run.form.rows(rows)
+}
+
+// touched names the rows that the read steps since the last look changed.
+func (s *modeServer) touched() (differences []string) {
+	for account, before := range s.printed {
+		if s.looked {
+			s.printed[account] = s.read(account)
+			if !reflect.DeepEqual(before, s.printed[account]) {
+				differences = append(differences, modeRowDifferences(s.form(before), s.form(s.printed[account]), map[string]bool{})...)
+			}
+		}
+	}
+	s.looked = false
+	return differences
 }
 
 // modeValue follows a path of keys and list positions, separated by dots.
@@ -424,16 +630,12 @@ func (s *modeServer) filled(text string) string {
 	})
 }
 
+// send returns the status and the answer. A body "@<file> [<start>]" is an
+// upload of a synthetic file, see modeUpload.
 func (s *modeServer) send(who, method, path, body string) (int, string) {
-	s.printed = nil
 	content, payload := "application/json", []byte(s.filled(body))
-	if body == "@gpx" {
-		var form bytes.Buffer
-		writer := multipart.NewWriter(&form)
-		part, _ := writer.CreateFormFile("file", "synthetic-ride.gpx")
-		_, _ = part.Write(modeTrack())
-		_ = writer.Close()
-		content, payload = writer.FormDataContentType(), form.Bytes()
+	if strings.HasPrefix(body, "@") {
+		content, payload = modeUpload(s.t, string(payload[1:]))
 	}
 	req, err := http.NewRequestWithContext(s.t.Context(), method, s.base+s.filled(path), bytes.NewReader(payload))
 	if err != nil {
@@ -445,11 +647,20 @@ func (s *modeServer) send(who, method, path, body string) (int, string) {
 	req.Header.Set("Origin", s.base)
 	switch who {
 	case "guest":
-	case "link":
-		req.Header.Set("X-Skadia-Link-Token", s.filled("$link$"))
+	case "link", "revoked":
+		req.Header.Set("X-Skadia-Link-Token", s.filled("$"+who+"$"))
+	case "key", "adminkey":
+		req.Header.Set("X-API-Key", s.filled("$"+who+"$"))
+	case "service":
+		req.Header.Set("X-ML-Callback-Secret", modeServiceToken)
 	default:
 		if s.tokens[who] != "" {
 			req.Header.Set("Authorization", "Bearer "+s.tokens[who])
+		}
+	}
+	for _, cookie := range s.cookies[who] {
+		if strings.HasPrefix(req.URL.Path, cookie.Path) {
+			req.AddCookie(cookie)
 		}
 	}
 	res, err := s.client.Do(req)
@@ -457,24 +668,26 @@ func (s *modeServer) send(who, method, path, body string) (int, string) {
 		s.t.Fatalf("%s %s: no answer within a minute", method, path)
 	}
 	defer res.Body.Close()
+	if path != "/api/v1/auth/login" { // the plan signs in with the token
+		s.cookies[who] = append(s.cookies[who], res.Cookies()...)
+	}
+	kind := res.Header.Get("Content-Type")
+	if strings.HasPrefix(kind, "text/event-stream") {
+		for lines := bufio.NewScanner(res.Body); lines.Scan(); {
+			if data, ok := strings.CutPrefix(lines.Text(), "data: "); ok {
+				return res.StatusCode, data
+			}
+		}
+		s.t.Fatalf("%s %s: the stream ended without an event", method, path)
+	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
 	if err != nil {
 		s.t.Fatalf("%s %s: the answer broke off", method, path)
 	}
-	return res.StatusCode, string(raw)
-}
-
-// modeTrack is a synthetic recording of twenty minutes on a straight line.
-func modeTrack() []byte {
-	var b strings.Builder
-	b.WriteString(`<?xml version="1.0"?><gpx version="1.1" creator="synthetic" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>Synthetic ride</name><type>cycling</type><trkseg>`)
-	start := time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)
-	for i := range 240 {
-		fmt.Fprintf(&b, `<trkpt lat="%.6f" lon="%.6f"><ele>%d</ele><time>%s</time></trkpt>`,
-			1+float64(i)*0.0002, 1+float64(i)*0.0001, 500+i%40, start.Add(time.Duration(i)*5*time.Second).Format(time.RFC3339))
+	if json.Valid(raw) || len(raw) == 0 && res.Header.Get("Location") == "" {
+		return res.StatusCode, string(raw)
 	}
-	b.WriteString(`</trkseg></trk></gpx>`)
-	return []byte(b.String())
+	return res.StatusCode, kind + " " + res.Header.Get("Location") + "\n" + string(raw)
 }
 
 // modeWaiting names what still waits or runs in the queues of the server.
@@ -563,7 +776,7 @@ func (r *modeRun) check(plan []modeStep, off bool) []string {
 		problems = append(problems, "the server did not stop cleanly")
 	}
 	if r.reports != "" {
-		problems = append(problems, "database work without a valid identity or refused: "+r.reports)
+		problems = append(problems, "database work without a valid identity or refused, or a way out of this machine: "+r.reports)
 	}
 	if len(r.roles) == 0 || off != slices.Contains(r.roles, "none") || off && len(r.roles) > 1 {
 		problems = append(problems, fmt.Sprintf("the server did not run in its mode: tags were written as %q", r.roles))
@@ -571,9 +784,14 @@ func (r *modeRun) check(plan []modeStep, off bool) []string {
 	for i, got := range r.steps {
 		step := plan[i]
 		bad := func(format string, a ...any) {
-			problems = append(problems, fmt.Sprintf("%s:%d: %s", modePlanPath, step.line, fmt.Sprintf(format, a...)))
+			problems = append(problems, step.at+": "+fmt.Sprintf(format, a...))
+		}
+		for _, difference := range got.touched {
+			bad("a read step between the last other step and this one changed rows: %s", difference)
 		}
 		switch {
+		case step.file != "":
+			continue
 		case step.method == "":
 			if !r.done[step.key] {
 				bad("no completed %s for %s", step.key, step.who)
@@ -588,14 +806,22 @@ func (r *modeRun) check(plan []modeStep, off bool) []string {
 		case step.print && !step.changes && got.changed:
 			bad("the step changed rows of %s, which only a write step may", step.owner)
 		}
-		if step.names && got.foreign != step.foreign {
-			bad("another account gets status %d, want %d: %.300s", got.foreign, step.foreign, got.foreignAnswer)
+		if !got.lacked {
+			bad("the answer contains %s: %.300s", step.lacks, got.answer)
 		}
-		if got.foreignHas {
-			bad("the answer to another account contains %s: %.300s", step.has, got.foreignAnswer)
+		for i, role := range step.roles {
+			if answer := got.roles[i]; answer.status != role.status.in(off) || answer.has != role.shown {
+				bad("%s gets status %d and the object %t, want %d and %t: %.300s", role.who, answer.status, answer.has, role.status.in(off), role.shown, answer.answer)
+			}
+		}
+		if step.names && got.foreign != step.foreign.in(off) {
+			bad("another account gets status %d, want %d: %.300s", got.foreign, step.foreign.in(off), got.foreignAnswer)
+		}
+		if got.foreignHas != step.shared {
+			bad("%s in the answer to another account is %t, want %t: %.300s", step.has, got.foreignHas, step.shared, got.foreignAnswer)
 		}
 		if got.foreignChanged {
-			bad("the request of another account changed rows of %s", step.owner)
+			bad("the request of another sender changed rows of %s", step.owner)
 		}
 	}
 	return problems
@@ -609,13 +835,24 @@ func (r *modeRun) differences(plan []modeStep, other *modeRun) []string {
 	for i := range min(len(r.steps), len(other.steps)) {
 		a, b := r.steps[i], other.steps[i]
 		bad := func(format string, args ...any) {
-			problems = append(problems, fmt.Sprintf("%s:%d: %s", modePlanPath, plan[i].line, fmt.Sprintf(format, args...)))
+			problems = append(problems, plan[i].at+": "+fmt.Sprintf(format, args...))
 		}
 		if a.answer != b.answer {
 			bad("answer: %s", modeFieldDifferences(a.answer, b.answer))
 		}
-		if a.foreign != b.foreign || a.foreignAnswer != b.foreignAnswer {
+		// Where the statuses are meant to differ, check compares each of them.
+		meant := plan[i].foreign.off != plan[i].foreign.strict && a.foreign != b.foreign
+		if !meant && (a.foreign != b.foreign || a.foreignAnswer != b.foreignAnswer) {
 			bad("answer to another account %d | %d: %s", a.foreign, b.foreign, modeFieldDifferences(a.foreignAnswer, b.foreignAnswer))
+		}
+		for k := range min(len(a.roles), len(b.roles)) {
+			role := plan[i].roles[k]
+			if role.status.off != role.status.strict && a.roles[k].status != b.roles[k].status {
+				continue
+			}
+			if a.roles[k] != b.roles[k] {
+				bad("answer to %s %d | %d: %s", role.who, a.roles[k].status, b.roles[k].status, modeFieldDifferences(a.roles[k].answer, b.roles[k].answer))
+			}
 		}
 		for _, difference := range modeRowDifferences(a.rows, b.rows, seen) {
 			bad("rows of %s afterwards: %s", plan[i].owner, difference)

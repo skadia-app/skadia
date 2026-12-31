@@ -1,0 +1,38 @@
+# Gear, its components and the workshop.
+write a POST /api/v1/gear 201 bike=id -- {"name":"Synthetic bike","type":"bike"}
+write a POST /api/v1/gear/$bike$/components 201 part=id foreign=404 -- {"name":"Synthetic chain","type":"chain","purchase_price":17,"weight_g":250}
+write a POST /api/v1/gear/$bike$/components 201 second=id foreign=404 -- {"name":"Synthetic chain two","type":"chain"}
+write a POST /api/v1/gear/components/$part$/services 201 service=id foreign=404 -- {"performed_at":"2026-11-02T10:00:00Z","description":"Synthetic service","cost":12}
+# The ride counts for the chain that is on the bike when it is assigned.
+write a POST /api/v1/gear/$bike$/components/swap 201 worn=new_component_id foreign=404 -- {"slot_key":"chain","existing_component_lookup_by_name":"Synthetic chain","new_component_payload":{"name":"Synthetic chain three","type":"chain"}}
+write a POST /api/v1/gear/components/$worn$/service-intervals 201 interval=id foreign=404 -- {"name":"Synthetic interval","metric_key":"distance_m","interval_value":1000}
+write a POST /api/v1/activities/$act$/gear-assignments 201 foreign=404 -- {"gear_id":"$bike$"}
+write a POST /api/v1/gear/$bike$/setups 201 setup=id foreign=404 -- {"name":"Synthetic setup","is_active":true}
+write a POST /api/v1/gear/$bike$/chain-rotation 201 foreign=404 -- {"name":"Synthetic rotation","swap_interval_km":300,"component_ids":["$part$","$second$"]}
+write a POST /api/v1/gear/$bike$/documents 201 receipt=id foreign=404 -- @png file
+write a POST /api/v1/gear/components/$part$/documents 201 manual=id foreign=404 -- @png file
+write a POST /api/v1/gear 201 twin=id -- {"name":"Synthetic bike","type":"bike"}
+write a POST /api/v1/gear 201 third=id -- {"name":"Synthetic bike","type":"bike"}
+read a GET /api/v1/gear/duplicate-candidates 200 has=$twin$
+write a PUT /api/v1/gear/$bike$/distinct-from/$twin$ 204 foreign=404
+write a POST /api/v1/gear/components/$second$/transfer 204 foreign=404 -- {"to_gear_id":"$twin$"}
+rows a gear.sql
+
+read a GET /api/v1/gear 200 has=$bike$
+read a GET /api/v1/gear/component-presets 200 has=:"braking"
+read a GET /api/v1/gear/schema 200 has=:"Fahrrad"
+read a GET /api/v1/gear/summary 200 has="activity_count":1
+read a GET /api/v1/gear/workshop 200 has=$part$
+read a GET /api/v1/gear/distinct-pairs 200 has=$twin$
+read a GET /api/v1/gear/maintenance-alerts 200 has=$worn$
+read a GET /api/v1/gear/pending-review 200 has=$third$
+read a GET /api/v1/gear/$bike$ 200 has=$part$ foreign=404
+read a GET /api/v1/gear/$bike$/costs 200 has=:29 foreign=404
+read a GET /api/v1/gear/$bike$/documents 200 has=$receipt$ foreign=404
+read a GET /api/v1/gear/$bike$/setups 200 has=$setup$ foreign=404
+read a GET /api/v1/gear/$bike$/chain-rotation 200 has=$part$ foreign=404
+read a GET /api/v1/gear/documents/$receipt$/download 200 has=image/png foreign=404
+read a GET /api/v1/gear/components/$part$/documents 200 has=$manual$ foreign=404
+read a GET /api/v1/gear/components/$second$/history 200 has=$twin$ foreign=404
+read a GET /api/v1/gear/components/$part$/services 200 has=$service$ foreign=404
+read a GET /api/v1/gear/components/$worn$/service-intervals 200 has=$interval$ foreign=404

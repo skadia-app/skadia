@@ -1,10 +1,13 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/http"
 	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -12,61 +15,94 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
-// The files of the comparison of the account modes. Its steps are in the
-// plan, one per line:
+// The files of the comparison of the account modes are in modeDir. Each
+// <area>.plan runs against servers of its own, after the steps of
+// accounts.plan. A plan has one step per line:
 //
 //	<kind> <who> <METHOD> <path> <status> [<option>=<value> ...] [-- <body>]
 //	job <who> <kind> [changes=<table>]    a job of this kind has completed
 //	task <who> <key> [changes=<table>]    a run of this task has completed
+//	rows <who> <file>                     the SQL of the file has run
 //
 // who is admin, a or b (the accounts of the plan, each with its id captured
 // under this name), guest (no credentials), link (no credentials, the link
-// token named "link") or, for a job or task of the installation, system.
-// $name$ in a path or body stands for a value that an earlier step captured.
+// token named "link"), key (the limited API key of a, named "key"), service
+// (the token that the services of the installation share) or, for a job or
+// task of the installation, system. $name$ in a path, body or SQL stands for
+// a value that an earlier step captured, $day$ for the day of the run and
+// $from$ for a day two weeks before it.
 //
 //	write  counts when the rows of its account change in the off mode
 //	read   counts when the answer contains has=<text>; with another method
-//	       than GET the comment above the step says why it changes nothing
+//	       than GET the comment above the step says why it changes nothing.
+//	       A GET that changes rows shows at the next step of another kind,
+//	       and is a write step
 //	send   is sent and compared, and counts for nothing; with owner=<who> it
 //	       must leave the rows of that account alone
 //	job    counts when it changed rows of the table, seen from before the
 //	task   write step ahead of it; without changes= the comment above says
 //	       why there is nothing to see. A task of system is started by hand
 //	       through its built-in schedule, and only that run counts
+//	rows   stands for what the plan cannot send, such as the data of a
+//	       device or of another service. The last SELECT of the file returns
+//	       the names and values to capture
 //
-// Options: <name>=<path> captures a value from the JSON answer, has=<text>
-// is a captured value or another value, not the name of a field,
-// owner=<who> names another account than the sender, and
+// Options: <name>=<path> captures a value from the JSON answer, and
+// <name>=<path>?<parameter> that parameter of an address in it; the target of
+// a redirect counts as its field "location". has=<text>
+// is a captured value or another value, not the name of a field, and
+// lacks=<text> must not be in the answer. An answer without JSON is searched
+// with its content type and, for a redirect, its target ahead of it. Of a
+// stream of events the first one counts as the answer. owner=<who> names
+// another account than the sender.
+//
 // foreign=<status>: a step that names an object is sent before as another
 // account, which gets this status and leaves the rows of the owner alone. If
-// it succeeds, its answer must not contain has=<text>.
+// it succeeds, its answer must not contain has=<text>. foreign=<status>/404
+// stands for the one difference between the modes that is meant: the strict
+// mode does not find the object of another account where the off mode refuses
+// it or answers without it. foreign=same stands for an object that everyone
+// may see: the answer contains has=<text>.
+//
+// Every read step is repeated in the roles that its route distinguishes, see
+// modeRoles. Where a role gets something else than stated there, guest= or
+// admin= names its status, or "same" for the answer of the sender.
 const (
-	modePlanPath  = "testdata/account_modes.plan"
+	modeDir       = "testdata/account_modes"
+	modeAccounts  = "accounts"
 	modeOpenPath  = "testdata/account_modes_open.txt"
 	modeMaskPath  = "testdata/account_modes_masks.txt"
 	modeFastCheck = "go test ./cmd/api -run TestAccountModesPlan"
 	// modeOpenLimit is the number of routes, job kinds and tasks that have
 	// neither a step nor an exception yet.
-	modeOpenLimit = 751
+	modeOpenLimit = 551
 )
 
 type modeStep struct {
-	line                   int
+	at                     string // file and line
 	kind, who              string
 	method, path, body     string
-	status, foreign        int
-	has, owner, reason     string
+	status                 int
+	foreign                modeStatus
+	has, lacks             string
+	owner, reason          string
+	file                   string      // the SQL of a rows step
+	roles                  []modeRole  // who repeats the step
 	capture                [][2]string // name and JSON path
 	key                    string      // what the step covers, "" for nothing
+	route                  string      // the path of the route with its parameters
 	table                  string      // what a job or task changes
 	names                  bool        // the request names a captured value
+	shared                 bool        // the other account gets the object
 	counts, print, changes bool
 }
 
@@ -76,12 +112,132 @@ func (s modeStep) byHand() bool { return s.who == "system" && strings.HasPrefix(
 var (
 	modeReference = regexp.MustCompile(`\$[a-z_]+\$`)
 	modeFieldName = regexp.MustCompile(`^"?[A-Za-z_]+"?:?$`)
-	modeAccounts  = []string{"admin", "a", "b"}
+	modePeople    = []string{"admin", "a", "b"}
 )
 
-// parseModePlan reads the plan. routes resolves a method and path to the
-// route of the router.
-func parseModePlan(text string, routes modeRoutes) ([]modeStep, []string) {
+// modeStatus is what a sender has to get in the off and in the strict mode.
+type modeStatus struct{ off, strict int }
+
+func (s modeStatus) in(off bool) int {
+	if off {
+		return s.off
+	}
+	return s.strict
+}
+
+// parseModeStatus reads "<status>" or "<status>/404".
+func parseModeStatus(text string) (modeStatus, bool) {
+	off, strict, apart := strings.Cut(text, "/")
+	status, err := strconv.Atoi(off)
+	if apart {
+		return modeStatus{status, http.StatusNotFound}, err == nil && strict == "404" && status != http.StatusNotFound
+	}
+	return modeStatus{status, status}, err == nil
+}
+
+// modeRole is one more sender of a step. shown says whether it gets the
+// object, that is has=<text>, as well.
+type modeRole struct {
+	who    string
+	status modeStatus
+	shown  bool
+}
+
+// modeKeyScopes are the scopes of the API keys of the plan: one that reads
+// some areas of its account and one for a part of the administration.
+var modeKeyScopes = map[string][]string{
+	"key":      {middleware.ScopeActivitiesRead, middleware.ScopeGearRead, middleware.ScopeRoutesRead},
+	"adminkey": {middleware.ScopeAdminOps},
+}
+
+// modeRoles returns who else sends a read step, and what each has to get. A
+// guest gets in only where the route lets everyone in, and there no private
+// object. A revoked link opens nothing. An API key gets what its scopes
+// cover. An administrator is another account for the objects of a user, and
+// a user gets no administration. special holds guest= and admin= of the step.
+func modeRoles(s modeStep, route, access string, special map[string]string) ([]modeRole, error) {
+	same := func(status int) modeStatus { return modeStatus{status, status} }
+	refused, open := s.foreign, access == "none" || access == "optional"
+	if refused.off == 0 {
+		refused = same(s.status)
+	}
+	var roles []modeRole
+	var wrong error
+	add := func(who string, status modeStatus, shown bool) {
+		if text, ok := special[who]; ok {
+			delete(special, who)
+			if shown = text == "same"; shown {
+				status = same(s.status)
+			} else if status, ok = parseModeStatus(text); !ok {
+				wrong = fmt.Errorf("%s=%s: want a status or \"same\"", who, text)
+			}
+		}
+		roles = append(roles, modeRole{who, status, shown})
+	}
+	switch {
+	case s.who == "guest":
+	case open:
+		add("guest", refused, access == "none" || s.shared)
+	default:
+		add("guest", same(http.StatusUnauthorized), false)
+	}
+	if s.who == "link" {
+		add("revoked", refused, false)
+	}
+	method, pattern, _ := strings.Cut(route, " ")
+	rule, ruled := middleware.DefaultAPIScopePolicy()[middleware.RouteKey{Method: method, Pattern: middleware.NormalizeChiPattern(pattern)}]
+	for _, key := range [][2]string{{"key", "a"}, {"adminkey", "admin"}} {
+		if s.who == key[1] && access != "none" {
+			if ruled && rule.SatisfiedBy(modeKeyScopes[key[0]]) {
+				add(key[0], same(s.status), true)
+			} else {
+				add(key[0], same(http.StatusForbidden), false)
+			}
+		}
+	}
+	switch {
+	case s.who == "admin" && strings.HasPrefix(access, "admin"):
+		add("a", same(http.StatusForbidden), false)
+	case s.who == "a" && s.names:
+		add("admin", refused, s.shared)
+	}
+	for who := range special {
+		wrong = fmt.Errorf("%s= says nothing here", who)
+	}
+	return roles, wrong
+}
+
+// modePart is one area of the plan: its steps, those of accounts.plan first.
+type modePart struct {
+	area  string
+	steps []modeStep
+}
+
+// readModePlan reads every area. all holds each step once.
+func readModePlan(t *testing.T, routes modeRoutes) (parts []modePart, all []modeStep, problems []string) {
+	t.Helper()
+	files, err := filepath.Glob(modeDir + "/*.plan")
+	if err != nil || len(files) < 2 {
+		t.Fatalf("%d plans in %s: %v", len(files), modeDir, err)
+	}
+	read := func(file string) []modeStep {
+		steps, more := parseModePlan(file, readModeFile(t, file), routes)
+		all, problems = append(all, steps...), append(problems, more...)
+		return steps
+	}
+	first := modeDir + "/" + modeAccounts + ".plan"
+	accounts := read(first)
+	for _, file := range files {
+		if file != first {
+			parts = append(parts, modePart{strings.TrimSuffix(filepath.Base(file), ".plan"), slices.Concat(accounts, read(file))})
+		}
+	}
+	return parts, all, problems
+}
+
+// parseModePlan reads one file of the plan. routes resolves a method and
+// path to the route of the router.
+func parseModePlan(file, text string, routes modeRoutes) ([]modeStep, []string) {
 	var steps []modeStep
 	var problems []string
 	reason, last := "", modeStep{} // the last step that is a request
@@ -91,12 +247,13 @@ func parseModePlan(text string, routes modeRoutes) ([]modeStep, []string) {
 			reason = strings.TrimSpace(strings.TrimPrefix(line, "#"))
 			continue
 		}
+		at := fmt.Sprintf("%s:%d", file, n+1)
 		bad := func(format string, a ...any) {
-			problems = append(problems, fmt.Sprintf("%s:%d: %s", modePlanPath, n+1, fmt.Sprintf(format, a...)))
+			problems = append(problems, at+": "+fmt.Sprintf(format, a...))
 		}
 		head, body, _ := strings.Cut(line, " -- ")
 		f := strings.Fields(head)
-		s := modeStep{line: n + 1, kind: f[0], body: body, reason: reason}
+		s := modeStep{at: at, kind: f[0], body: body, reason: reason}
 		reason = ""
 		switch {
 		case (s.kind == "job" || s.kind == "task") && (len(f) == 3 || len(f) == 4 && strings.HasPrefix(f[3], "changes=")):
@@ -108,34 +265,47 @@ func parseModePlan(text string, routes modeRoutes) ([]modeStep, []string) {
 				s.table = strings.TrimPrefix(f[3], "changes=")
 			}
 			switch {
-			case s.who != "system" && !slices.Contains(modeAccounts, s.who):
+			case s.who != "system" && !slices.Contains(modePeople, s.who):
 				bad("%s has no jobs", s.who)
 			case s.table == "" && len(s.reason) < 20:
 				bad("a %s names the table it changes, changes=<table>, or says in the comment above why there is nothing to see", s.kind)
 			case s.table != "" && !s.byHand() && (!last.print || s.who != "system" && s.who != last.owner):
 				bad("changes=<table> needs the write step of the same account right ahead of it")
 			}
+		case s.kind == "rows" && len(f) == 3:
+			s.who, s.owner, s.file = f[1], f[1], modeDir+"/"+f[2]
 		case slices.Contains([]string{"write", "read", "send"}, s.kind) && len(f) >= 5:
+			special := map[string]string{}
 			s.who, s.method, s.path = f[1], f[2], f[3]
 			s.status, _ = strconv.Atoi(f[4])
 			for _, option := range f[5:] {
 				name, value, _ := strings.Cut(option, "=")
-				switch name {
-				case "has":
+				switch {
+				case name == "has":
 					s.has = value
-				case "owner":
+				case name == "lacks":
+					s.lacks = value
+				case s.kind == "read" && (name == "guest" || name == "admin"):
+					special[name] = value
+				case name == "owner":
 					s.owner = value
-				case "foreign":
-					s.foreign, _ = strconv.Atoi(value)
+				case name == "foreign":
+					ok := value == "same"
+					if s.shared = ok; ok {
+						s.foreign = modeStatus{s.status, s.status}
+					} else if s.foreign, ok = parseModeStatus(value); !ok {
+						bad("foreign=%s: want a status, one other than 404 with \"/404\", or \"same\"", value)
+					}
 				default:
 					s.capture = append(s.capture, [2]string{name, value})
 				}
 			}
 			route, ok := routes.find(s.method, s.path)
-			s.names = s.who != "guest" && modeReference.MatchString(s.path+s.body)
+			_, s.route, _ = strings.Cut(route, " ")
+			s.names = s.who != "guest" && modeReference.MatchString(strings.NewReplacer("$day$", "", "$from$", "").Replace(s.path+s.body))
 			s.changes = s.kind == "write"
 			s.print = s.changes || s.kind == "read" && s.method != "GET" || s.kind == "send" && s.owner != ""
-			s.counts = s.kind != "send" && s.status/100 == 2
+			s.counts = s.kind != "send" && (s.status/100 == 2 || s.kind == "read" && s.status/100 == 3)
 			if s.owner == "" {
 				s.owner = s.who
 			}
@@ -152,13 +322,19 @@ func parseModePlan(text string, routes modeRoutes) ([]modeStep, []string) {
 				bad("has=%s fits the name of a field: name a captured or another value", s.has)
 			case s.kind == "read" && s.print && len(s.reason) < 20:
 				bad("a read step with %s says in the comment above why it changes nothing", s.method)
-			case s.names != (s.foreign != 0):
+			case s.names != (s.foreign.off != 0):
 				bad("foreign=<status> belongs to exactly the steps that name an object")
-			case (s.print || s.names) && !slices.Contains(modeAccounts, s.owner):
+			case (s.print || s.names) && !slices.Contains(modePeople, s.owner):
 				bad("%s has no rows to compare; name the account with owner=", s.owner)
 			}
 			if s.counts {
 				s.key = "route " + route
+			}
+			if s.kind == "read" && ok {
+				var err error
+				if s.roles, err = modeRoles(s, route, routes[route], special); err != nil {
+					bad("%v", err)
+				}
 			}
 			last = s
 		default:
@@ -202,12 +378,14 @@ func (r modeRoutes) find(method, path string) (string, bool) {
 	for route := range r {
 		m, pattern, _ := strings.Cut(route, " ")
 		have := strings.Split(pattern, "/")
-		if m != method || len(have) != len(want) {
+		rest := strings.HasSuffix(pattern, "/*") && len(want) >= len(have)
+		if m != method || len(have) != len(want) && !rest {
 			continue
 		}
 		n := 0
 		for i, segment := range have {
 			switch {
+			case rest && i == len(have)-1 && want[i] != "":
 			case strings.HasPrefix(segment, "{") && want[i] != "":
 			case segment == want[i]:
 				n++
@@ -269,7 +447,7 @@ func modeCoverage(steps []modeStep, rest modeRest, known map[string]string) []st
 	var problems []string
 	for _, key := range slices.Sorted(maps.Keys(covered)) {
 		if _, ok := known[key]; !ok {
-			problems = append(problems, fmt.Sprintf("%s: the server knows no %q", modePlanPath, key))
+			problems = append(problems, fmt.Sprintf("%s: the server knows no %q", modeDir, key))
 		}
 	}
 	for _, key := range slices.Concat(rest.open, rest.except) {
@@ -277,7 +455,7 @@ func modeCoverage(steps []modeStep, rest modeRest, known map[string]string) []st
 		if _, ok := known[key]; !ok {
 			problems = append(problems, fmt.Sprintf("%s: %q no longer exists, remove the entry", modeOpenPath, key))
 		} else if covered[key] {
-			problems = append(problems, fmt.Sprintf("%s: %q has a step in %s, remove the entry", modeOpenPath, key, modePlanPath))
+			problems = append(problems, fmt.Sprintf("%s: %q has a step in %s, remove the entry", modeOpenPath, key, modeDir))
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(known)) {
@@ -290,8 +468,8 @@ func modeCoverage(steps []modeStep, rest modeRest, known map[string]string) []st
 			method, path, _ := strings.Cut(name, " ")
 			example = fmt.Sprintf("read a %s %s 200 has=<text of the created object>", method, path)
 		}
-		problems = append(problems, fmt.Sprintf("%q (%s) has no step that succeeds in both account modes. Add a line to %s, for example %q, and check with: %s",
-			key, known[key], modePlanPath, example, modeFastCheck))
+		problems = append(problems, fmt.Sprintf("%q (%s) has no step that succeeds in both account modes. Add a line to a plan in %s, for example %q, and check with: %s",
+			key, known[key], modeDir, example, modeFastCheck))
 	}
 	return problems
 }
@@ -316,12 +494,30 @@ func modeKnownKeys(routes modeRoutes) map[string]string {
 
 // modeMasks names the fields whose values differ between two runs of the
 // same program: "<table>.<field> <kind>", with "answer" for the answers of
-// the server and "*" for every table.
+// the server, the path of a route for its answers alone and "*" for every
+// table. "<path>.* set" stands for every list in the answers of a route, and
+// "<path>.* pair" for every object whose fields end in _a and _b: chance
+// decides which of the two sides is which, for all these fields alike. Of an
+// answer without JSON, "<path>.* secret" keeps the content type.
 type modeMasks map[string]modeMask
+
+// find returns the name and the mask of a field, the narrowest first.
+func (m modeMasks) find(scope, key string) (string, modeMask) {
+	wide := "*."
+	if scope == "answer" || strings.HasPrefix(scope, "/") {
+		wide = "answer."
+	}
+	for _, name := range []string{scope + "." + key, wide + key} {
+		if mask, ok := m[name]; ok {
+			return name, mask
+		}
+	}
+	return "", modeMask{}
+}
 
 type modeMask struct {
 	kind  string
-	after time.Duration // how far ahead a "later" lies
+	after []time.Duration // how far ahead a "later" lies
 }
 
 func parseModeMasks(text string) (modeMasks, []string) {
@@ -335,15 +531,20 @@ func parseModeMasks(text string) (modeMasks, []string) {
 		}
 		var mask modeMask
 		switch {
-		case len(f) == 2 && slices.Contains([]string{"time", "secret", "number"}, f[1]):
+		case len(f) == 2 && slices.Contains([]string{"time", "secret", "number", "set", "pair", "id", "any"}, f[1]):
 			mask.kind = f[1]
 		case len(f) == 3 && f[1] == "later":
-			if after, err := time.ParseDuration(f[2]); err == nil && after > 0 {
-				mask = modeMask{f[1], after}
+			mask.kind = f[1]
+			for text := range strings.SplitSeq(f[2], ",") {
+				after, err := time.ParseDuration(text)
+				if err != nil || after <= 0 {
+					mask.kind = ""
+				}
+				mask.after = append(mask.after, after)
 			}
 		}
 		if mask.kind == "" || !strings.Contains(f[0], ".") || masks[f[0]].kind != "" {
-			problems = append(problems, fmt.Sprintf("%s:%d: want one \"<table>.<field> time|secret|number|later <duration>\" per field", modeMaskPath, n+1))
+			problems = append(problems, fmt.Sprintf("%s:%d: want one \"<table>.<field> time|secret|number|set|pair|id|any|later <duration>[,<duration>]\" per field", modeMaskPath, n+1))
 			continue
 		}
 		masks[f[0]] = mask
@@ -361,7 +562,18 @@ type modeForm struct {
 	begun  time.Time
 	values map[string]string // captured name -> value
 	names  map[string]string // id -> name
+	used   map[string]bool   // the masks that hid something
+	// Most rows stay as they are from step to step, so their masked texts and
+	// the replacement of the captured values are kept.
+	masked   map[string]string
+	replacer *strings.Replacer
 }
+
+func newModeForm(masks modeMasks, begun time.Time) *modeForm {
+	return &modeForm{masks: masks, begun: begun, values: map[string]string{}, names: map[string]string{}, used: map[string]bool{}, masked: map[string]string{}}
+}
+
+func (f *modeForm) capture(name, value string) { f.values[name], f.replacer = value, nil }
 
 var modeID = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 
@@ -371,34 +583,81 @@ func (f *modeForm) mask(scope string, v any) any {
 		for i := range v {
 			v[i] = f.mask(scope, v[i])
 		}
+		if len(v) > 1 && f.whole(scope, "set") {
+			slices.SortStableFunc(v, f.compare)
+		}
 	case map[string]any:
-		for key, value := range v {
-			mask := f.masks[scope+"."+key]
-			if mask.kind == "" && scope != "answer" {
-				mask = f.masks["*."+key]
+		var one, two []any
+		keys := slices.Sorted(maps.Keys(v))
+		for _, key := range keys {
+			if name, ok := strings.CutSuffix(key, "_a"); ok {
+				one, two = append(one, v[key]), append(two, v[name+"_b"])
 			}
+		}
+		if len(one) > 0 && f.whole(scope, "pair") && f.compare(one, two) > 0 {
+			for _, key := range keys {
+				if name, ok := strings.CutSuffix(key, "_a"); ok {
+					v[key], v[name+"_b"] = v[name+"_b"], v[key]
+				}
+			}
+		}
+		for key, value := range v {
+			name, mask := f.masks.find(scope, key)
 			text, _ := value.(string)
+			list, _ := value.([]any)
+			number, positive := value.(float64)
+			positive = positive && number >= 0
+			hid := true
 			switch kind := mask.kind; {
-			case (kind == "time" || kind == "later") && f.duringRun(text, mask.after):
+			case kind == "time" && f.duringRun(text, 0),
+				kind == "later" && slices.ContainsFunc(mask.after, func(after time.Duration) bool { return f.duringRun(text, after) }):
 				v[key] = "<" + kind + ">"
 			case kind == "secret" && text != "":
 				v[key] = "<secret>"
-			case kind == "number":
-				if n, ok := value.(float64); ok && n >= 0 {
-					v[key] = "<number>"
-				}
+			case kind == "number" && positive:
+				v[key] = "<number>"
+			case kind == "set" && len(list) > 1:
+				slices.SortStableFunc(f.mask(scope, list).([]any), f.compare)
+			case kind == "any":
+				delete(v, key)
+			case kind == "id" && modeID.MatchString(text):
+				v[key] = "<id>"
 			default:
-				v[key] = f.mask(scope, value)
+				v[key], hid = f.mask(scope, value), false
+			}
+			if hid {
+				f.used[name] = true
 			}
 		}
 	}
 	return v
 }
 
+// whole reports whether the mask "<scope>.*" is of this kind.
+func (f *modeForm) whole(scope, kind string) bool {
+	name := scope + ".*"
+	if f.masks[name].kind != kind {
+		return false
+	}
+	f.used[name] = true
+	return true
+}
+
+// compare orders two values by their texts without the ids that the plan did
+// not capture.
+func (f *modeForm) compare(a, b any) int {
+	texts := [2]string{}
+	for i, v := range []any{a, b} {
+		raw, _ := json.Marshal(v)
+		texts[i] = f.named(f.captured(string(raw)), func(string) string { return "<id>" })
+	}
+	return strings.Compare(texts[0], texts[1])
+}
+
 // duringRun reports whether text is a time that lies after a moment between
 // the start of the run and now, give or take a minute.
 func (f *modeForm) duringRun(text string, after time.Duration) bool {
-	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999999"} {
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999999", "2006-01-02 15:04:05.999999999-07"} {
 		if at, err := time.Parse(layout, text); err == nil {
 			at = at.Add(-after)
 			return at.After(f.begun.Add(-time.Minute)) && at.Before(time.Now().Add(time.Minute))
@@ -411,15 +670,39 @@ func (f *modeForm) duringRun(text string, after time.Duration) bool {
 func (f *modeForm) text(scope, raw string) string {
 	var doc any
 	if json.Unmarshal([]byte(raw), &doc) == nil {
-		masked, _ := json.Marshal(f.mask(scope, doc))
-		raw = string(masked)
+		text, _ := json.Marshal(f.mask(scope, doc))
+		raw = string(text)
 	}
-	for _, name := range slices.Sorted(maps.Keys(f.values)) {
-		if value := f.values[name]; len(value) >= 8 {
-			raw = strings.ReplaceAll(raw, value, "$"+name)
+	return f.captured(raw)
+}
+
+// row is the text of a row. An order that depends on the captured values is
+// not kept.
+func (f *modeForm) row(table, raw string) string {
+	if kind := f.masks[table+".*"].kind; kind != "" {
+		return f.text(table, raw)
+	}
+	masked, ok := f.masked[table+raw]
+	if !ok {
+		captured := f.replacer
+		f.replacer = strings.NewReplacer()
+		masked = f.text(table, raw)
+		f.masked[table+raw], f.replacer = masked, captured
+	}
+	return f.captured(masked)
+}
+
+func (f *modeForm) captured(text string) string {
+	if f.replacer == nil {
+		var pairs []string
+		for _, name := range slices.Sorted(maps.Keys(f.values)) {
+			if value := f.values[name]; len(value) >= 8 {
+				pairs = append(pairs, value, "$"+name)
+			}
 		}
+		f.replacer = strings.NewReplacer(pairs...)
 	}
-	return raw
+	return f.replacer.Replace(text)
 }
 
 func (f *modeForm) named(text string, missing func(id string) string) string {
@@ -436,8 +719,17 @@ func (f *modeForm) name(id string) string {
 	return f.names[id]
 }
 
-// answer is the form of an answer of the server.
-func (f *modeForm) answer(raw string) string { return f.named(f.text("answer", raw), f.name) }
+// answer is the form of an answer of the route that serves path.
+func (f *modeForm) answer(path, raw string) string {
+	if !json.Valid([]byte(raw)) && f.whole(path, "secret") {
+		kind, _, _ := strings.Cut(raw, " ")
+		return kind + " <secret>"
+	}
+	if !utf8.ValidString(raw) {
+		return fmt.Sprintf("%.60q and %d bytes with the hash %x", raw, len(raw), sha256.Sum256([]byte(raw)))
+	}
+	return f.named(f.text(path, raw), f.name)
+}
 
 // rows is the form of rows by table. Ids get their numbers row by row in
 // the order of the texts without the unnamed ids. Rows that are equal up to
@@ -449,7 +741,7 @@ func (f *modeForm) rows(tables map[string][]string) map[string][]string {
 	for table, list := range tables {
 		out[table] = nil
 		for _, raw := range list {
-			waiting = append(waiting, row{table: table, text: f.text(table, raw)})
+			waiting = append(waiting, row{table: table, text: f.row(table, raw)})
 		}
 	}
 	for len(waiting) > 0 {
@@ -489,15 +781,21 @@ func (f *modeForm) rows(tables map[string][]string) map[string][]string {
 // left over.
 func TestAccountModesPlan(t *testing.T) {
 	routes := readModeRoutes(t)
-	plan, problems := parseModePlan(readModeFile(t, modePlanPath), routes)
+	_, plan, problems := readModePlan(t, routes)
 	rest, more := parseModeRest(readModeFile(t, modeOpenPath))
-	_, last := parseModeMasks(readModeFile(t, modeMaskPath))
+	masks, last := parseModeMasks(readModeFile(t, modeMaskPath))
+	for name := range masks {
+		path := name[:strings.LastIndex(name, ".")]
+		if strings.HasPrefix(path, "/") && !slices.ContainsFunc(slices.Collect(maps.Keys(routes)), func(route string) bool { return strings.HasSuffix(route, " "+path) }) {
+			last = append(last, fmt.Sprintf("%s: the mask %s names no route", modeMaskPath, name))
+		}
+	}
 	known := modeKnownKeys(routes)
 	problems = slices.Concat(problems, more, last, modeCoverage(plan, rest, known))
 	switch open := len(rest.open); {
 	case open > modeOpenLimit:
 		problems = append(problems, fmt.Sprintf("%s has %d open entries, modeOpenLimit is %d: the list must not grow, a new route, job kind or task gets a step in %s",
-			modeOpenPath, open, modeOpenLimit, modePlanPath))
+			modeOpenPath, open, modeOpenLimit, modeDir))
 	case open < modeOpenLimit:
 		problems = append(problems, fmt.Sprintf("%s has %d open entries: lower modeOpenLimit to that", modeOpenPath, open))
 	}
@@ -518,7 +816,7 @@ func TestAccountModesPlan(t *testing.T) {
 	step := slices.IndexFunc(plan, func(s modeStep) bool { return s.kind == "read" && s.method == "GET" })
 	method, path, _ := strings.Cut(strings.TrimPrefix(plan[step].key, "route "), " ")
 	named("a route without a step", modeCoverage(slices.Delete(slices.Clone(plan), step, step+1), rest, known),
-		plan[step].key, known[plan[step].key], modePlanPath, "read a "+method+" "+path+" 200 has=", modeFastCheck)
+		plan[step].key, known[plan[step].key], modeDir, "read a "+method+" "+path+" 200 has=", modeFastCheck)
 	named("a job kind without a step", modeCoverage(plan, modeRest{}, map[string]string{"job synthetic": "job kind"}), "job a synthetic")
 	named("a task that only another configuration registers", modeCoverage(plan, modeRest{}, known), taskReadinessReconcile, "scheduled task")
 	with := func(key string) modeRest {
@@ -550,11 +848,45 @@ func TestAccountModesPlan(t *testing.T) {
 		"job a counting_refresh":                        "changes=<table>",
 		"job a counting_refresh changes=gear":           "right ahead",
 		"# short\nread a POST /api/v1/tags 201 has=$x$": "why it changes nothing",
+		"read a GET /api/v1/gear/$gear$ 200 has=$gear$ foreign=404/404":           "foreign=404/404",
+		"read a GET /api/v1/gear/$gear$ 200 has=$gear$ foreign=403/200":           "foreign=403/200",
+		"read a GET /api/v1/gear/$gear$ 200 has=$gear$ foreign=404 guest=nobody":  "guest=nobody",
+		"read a GET /api/v1/tags 200 has=$tag$ admin=404":                         "says nothing here",
+		"read guest GET /api/v1/gear/$gear$ 200 has=$gear$ foreign=404 guest=200": "foreign=<status>",
 	} {
-		_, problems := parseModePlan(line, routes)
-		named("the plan line "+line, problems, modePlanPath, part)
+		_, problems := parseModePlan("synthetic.plan", line, routes)
+		named("the plan line "+line, problems, "synthetic.plan:", part)
 	}
-	for _, text := range []string{"tags.name", "tags.name text", "name time", "tags.name later", "tags.name later soon", "tags.name time\ntags.name secret"} {
+	// Who repeats a read step, with the statuses in the two modes and whether
+	// the object is in the answer.
+	synthetic := modeRoutes{"GET /none/{id}": "none", "GET /optional/{id}": "optional", "GET /user/{id}": "user", "GET /admin/list": "admin", "GET /files/*": "user"}
+	for line, want := range map[string]string{
+		"read a GET /user/$x$ 200 has=$x$ foreign=404":                "guest 401 401 false, key 403 403 false, admin 404 404 false",
+		"read a GET /user/$x$ 200 has=$x$ foreign=403/404":            "guest 401 401 false, key 403 403 false, admin 403 404 false",
+		"read a GET /user/$x$ 200 has=$x$ foreign=same":               "guest 401 401 false, key 403 403 false, admin 200 200 true",
+		"read a GET /user/$x$ 200 has=$x$ foreign=404 admin=same":     "guest 401 401 false, key 403 403 false, admin 200 200 true",
+		"read a GET /files/one/two 302 has=item-1":                    "guest 401 401 false, key 403 403 false",
+		"read a GET /optional/$x$ 200 has=$x$ foreign=404":            "guest 404 404 false, key 403 403 false, admin 404 404 false",
+		"read a GET /optional/$x$ 200 has=$x$ foreign=404 guest=401":  "guest 401 401 false, key 403 403 false, admin 404 404 false",
+		"read link GET /optional/$x$ 200 has=$x$ owner=a foreign=404": "guest 404 404 false, revoked 404 404 false",
+		"read guest GET /none/one 200 has=item-1":                     "",
+		"read a GET /none/one 200 has=item-1":                         "guest 200 200 true",
+		"read admin GET /admin/list 200 has=item-1":                   "guest 401 401 false, adminkey 403 403 false, a 403 403 false",
+	} {
+		steps, problems := parseModePlan("synthetic.plan", line, synthetic)
+		if len(problems) > 0 || len(steps) != 1 {
+			t.Errorf("the plan line %s is refused: %q", line, problems)
+			continue
+		}
+		var roles []string
+		for _, role := range steps[0].roles {
+			roles = append(roles, fmt.Sprintf("%s %d %d %t", role.who, role.status.off, role.status.strict, role.shown))
+		}
+		if got := strings.Join(roles, ", "); got != want {
+			t.Errorf("the plan line %s is repeated by %q, want %q", line, got, want)
+		}
+	}
+	for _, text := range []string{"tags.name", "tags.name text", "name time", "tags.name later", "tags.name later soon", "tags.name later 1h,soon", "tags.name time\ntags.name secret"} {
 		if _, problems := parseModeMasks(text); len(problems) != 1 {
 			t.Errorf("the mask %q gives %d problems", text, len(problems))
 		}
@@ -579,7 +911,8 @@ func TestAccountModeForm(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	form := func(r run) map[string][]string {
-		f := &modeForm{masks: masks, begun: now.Add(-time.Second), values: map[string]string{"act": id(r.first)}, names: map[string]string{}}
+		f := newModeForm(masks, now.Add(-time.Second))
+		f.capture("act", id(r.first))
 		names := []string{"one", "two"}
 		if r.same {
 			names[1] = "one"
@@ -629,16 +962,78 @@ func TestAccountModeForm(t *testing.T) {
 	}
 }
 
-// TestAccountModeOwnRuns checks that only completed runs that the scheduler
-// started for the installation are left out of the comparison.
-func TestAccountModeOwnRuns(t *testing.T) {
-	row := func(account, trigger, status string) string {
-		return fmt.Sprintf(`{"error":null,"status":%q,"triggered_by":%q,"user_id":%q}`, status, trigger, account)
+// TestAccountModeMasks checks each kind of mask that covers more than one
+// value: what it hides gives one form, and what it must not hide shows.
+func TestAccountModeMasks(t *testing.T) {
+	now := time.Now().UTC()
+	in := func(after time.Duration) string { return now.Add(after).Format(time.RFC3339Nano) }
+	const one, two = "00000001-0000-4000-8000-000000000001", "00000002-0000-4000-8000-000000000002"
+	for _, test := range []struct{ masks, base, alike, other string }{
+		{"/x.list set", `{"list":["p","q"],"rest":[1,2]}`, `{"list":["q","p"],"rest":[1,2]}`, `{"list":["p","q"],"rest":[2,1]}`},
+		{"/x.* set", `{"list":["p","q"]}`, `{"list":["q","p"]}`, `{"list":["p","p"]}`},
+		{"/x.* pair", `{"n_a":1,"n_b":2,"m_a":3,"m_b":4}`, `{"n_a":2,"n_b":1,"m_a":4,"m_b":3}`, `{"n_a":2,"n_b":1,"m_a":3,"m_b":4}`},
+		{"/x.ref id", `{"ref":"` + one + `"}`, `{"ref":"` + two + `"}`, `{"ref":""}`},
+		{"/x.state any", `{"state":"p","kept":1}`, `{"kept":1}`, `{"state":"p","kept":2}`},
+		{"/x.due later 1h,2h", `{"due":"` + in(time.Hour) + `"}`, `{"due":"` + in(2*time.Hour) + `"}`, `{"due":"` + in(3*time.Hour) + `"}`},
+		{"/x.* secret", "text/csv \nbody", "text/csv \nanother", "text/html \nbody"},
+		{"answer.key secret", `{"key":"p"}`, `{"key":"q"}`, `{"key":""}`},
+		{"/y.key secret", `{"key":"p"}`, `{"key":"p"}`, `{"key":"q"}`},
+	} {
+		masks, problems := parseModeMasks(test.masks)
+		if len(problems) > 0 {
+			t.Fatal(problems)
+		}
+		form := func(raw string) string { return newModeForm(masks, now).answer("/x", raw) }
+		if form(test.base) != form(test.alike) {
+			t.Errorf("%s: %s and %s differ", test.masks, form(test.base), form(test.alike))
+		}
+		if form(test.base) == form(test.other) {
+			t.Errorf("%s hides the difference between %s and %s", test.masks, test.base, test.other)
+		}
 	}
-	shown := []string{row("a", "schedule", "completed"), row("system", "manual", "completed"), row("system", "start", "failed")}
+	// A mask that hides nothing is one to remove.
+	for name, idle := range map[string]string{
+		"/x.at time": `{"at":"2001-02-03T04:05:06Z"}`, "/x.key secret": `{"key":""}`, "/x.took number": `{"took":-1}`,
+		"/x.list set": `{"list":["p"]}`, "/x.* pair": `{"n":1}`, "/x.ref id": `{"ref":null}`, "/x.state any": `{"kept":1}`,
+	} {
+		masks, _ := parseModeMasks(name)
+		f := newModeForm(masks, now)
+		if f.answer("/x", idle); len(f.used) > 0 {
+			t.Errorf("%s counts as used by %s", name, idle)
+		}
+	}
+}
+
+// TestAccountModeOwnRuns checks that only runs that the scheduler started
+// for the installation are left out of the comparison, and only those that
+// completed or that the stop of the server cut off.
+func TestAccountModeOwnRuns(t *testing.T) {
+	row := func(account, trigger, status, error string) string {
+		return fmt.Sprintf(`{"error":%q,"status":%q,"triggered_by":%q,"user_id":%q}`, error, status, trigger, account)
+	}
+	shown := []string{row("a", "schedule", "completed", ""), row("a", "schedule", "failed", "shutdown"), row("system", "manual", "completed", ""),
+		row("system", "manual", "failed", "shutdown"), row("system", "start", "failed", "boom")}
 	got := modeWithoutOwnRuns(t, map[string][]string{"background_jobs": append([]string{
-		row("system", "start", "completed"), row("system", "schedule", "completed")}, shown...)})
+		row("system", "start", "completed", ""), row("system", "schedule", "completed", ""), row("system", "start", "failed", "shutdown")}, shown...)})
 	if !slices.Equal(got["background_jobs"], shown) {
 		t.Errorf("the comparison keeps %q, want %q", got["background_jobs"], shown)
+	}
+}
+
+// TestAccountModeCountedRequests checks that two requests look the same in
+// one window and in two, and that a third one shows.
+func TestAccountModeCountedRequests(t *testing.T) {
+	rows := func(counts ...int) []string {
+		var rows []string
+		for minute, count := range counts {
+			rows = append(rows, fmt.Sprintf(`{"count":%d,"window_start":"2026-01-02T03:%02d:00+00:00","expires_at":"2026-01-02T03:%02d:00+00:00"}`, count, minute, minute+1))
+		}
+		return modeCountedRequests(t, map[string][]string{"agent_rate_limits": rows})["agent_rate_limits"]
+	}
+	if one, two := rows(2), rows(1, 1); !slices.Equal(one, two) {
+		t.Errorf("two requests are %q in one window and %q in two", one, two)
+	}
+	if slices.Equal(rows(2), rows(2, 1)) {
+		t.Error("another request goes unnoticed")
 	}
 }

@@ -4,6 +4,54 @@
 # reason, its limit and what proves it instead:
 #   except <key> | <reason> | <limit> | <proof instead>
 
+except route GET /api/v1/admin/llm-config/models | It lists the models of a language model server, and the server refuses addresses of its own machine. | It reads and writes no data of Skadia; TestRequestRoutes checks its role. | TestPostLLMModelsRejectsBlockedEndpointAndGetNeverReusesStoredKey and the provider tests of internal/agent/llmwire
+open job activity_derived_refresh
+open job activity_re_enrich
+open job activity_recompute
+open job activity_sport_changes
+open job admin_stream_dedup
+open job apply_rules
+open job backfill_activity_countries
+open job backfill_activity_enrichments
+open job best_efforts_recalc
+open job compression_toggle
+open job data_import
+open job data_import_enrichment
+open job dem_import
+open job enrichment_backfill
+open job garmin_import
+open job gdpr_export
+open job geocoding_backfill
+open job heatmap_rebuild
+open job komoot_import
+open job lift_recompute
+open job meta_backfill
+open job osm_enrichment
+open job phash_backfill
+open job photo_embed_backfill
+open job photo_preview_recompute
+open job photo_thumb_recompute
+open job pmc_recalc
+open job privacy_tracks
+open job recalc_best_efforts
+open job recalc_best_efforts_all
+open job recompute_all_tss
+open job recompute_multisport
+open job recording_group_sports
+open job rule_apply
+open job segment_effort_zones
+open job segment_matching
+open job segment_recalculation
+open job segment_recompute
+open job shadowfs_reconcile
+open job shadowfs_rename
+open job strava_import
+open job stream_recompute
+open job thumbnail_backfill
+open job value_bulk
+open job value_transition
+open job weather_backfill
+open job workshop_takeover
 open route DELETE /api/v1/activities
 open route DELETE /api/v1/activities/{id}
 open route DELETE /api/v1/activities/{id}/edits
@@ -71,82 +119,11 @@ open route DELETE /api/v1/target-overlays/content/{id}
 open route DELETE /api/v1/target-places/{id}
 open route DELETE /api/v1/target-regions/{id}
 open route DELETE /api/v1/task-schedules/{id}
-open route GET /api/v1/access-scopes
 open route GET /api/v1/activities/recompute-status
-open route GET /api/v1/activities/sport-type-stats
-open route GET /api/v1/activities/{id}/best-efforts
-open route GET /api/v1/activities/{id}/children
-open route GET /api/v1/activities/{id}/climb-pro
-open route GET /api/v1/activities/{id}/climbs
-open route GET /api/v1/activities/{id}/combined-track
-open route GET /api/v1/activities/{id}/detected-laps
-open route GET /api/v1/activities/{id}/developer-fields
-open route GET /api/v1/activities/{id}/dive
-open route GET /api/v1/activities/{id}/edits
-open route GET /api/v1/activities/{id}/enrichment-status
-open route GET /api/v1/activities/{id}/events
-open route GET /api/v1/activities/{id}/export
-open route GET /api/v1/activities/{id}/fusion-candidates
-open route GET /api/v1/activities/{id}/geo-tags
-open route GET /api/v1/activities/{id}/health-context
-open route GET /api/v1/activities/{id}/hr-data
-open route GET /api/v1/activities/{id}/intervals
-open route GET /api/v1/activities/{id}/jumps
-open route GET /api/v1/activities/{id}/laps
-open route GET /api/v1/activities/{id}/lengths
-open route GET /api/v1/activities/{id}/lift-candidates
-open route GET /api/v1/activities/{id}/lifts/candidates
-open route GET /api/v1/activities/{id}/lifts/detection-config
 open route GET /api/v1/activities/{id}/photos
-open route GET /api/v1/activities/{id}/segment-laps
 open route GET /api/v1/activities/{id}/segments
 open route GET /api/v1/activities/{id}/segments/comparison
-open route GET /api/v1/activities/{id}/sensors
-open route GET /api/v1/activities/{id}/sets
-open route GET /api/v1/activities/{id}/splits
-open route GET /api/v1/activities/{id}/stops
-open route GET /api/v1/activities/{id}/track-summary
-open route GET /api/v1/activities/{id}/value-check
-open route GET /api/v1/activities/{id}/value-check/open-parts
-open route GET /api/v1/activities/{id}/value-check/status
-open route GET /api/v1/activities/{id}/zone-distribution
 open route GET /api/v1/admin/activities/recompute-status
-open route GET /api/v1/admin/audit-log
-open route GET /api/v1/admin/dem-status
-open route GET /api/v1/admin/dem/status
-open route GET /api/v1/admin/email/templates
-open route GET /api/v1/admin/email/templates/{key}
-open route GET /api/v1/admin/encryption
-open route GET /api/v1/admin/geodata/areas
-open route GET /api/v1/admin/geodata/catalog
-open route GET /api/v1/admin/geodata/defaults
-open route GET /api/v1/admin/geodata/requests
-open route GET /api/v1/admin/geodata/storage
-open route GET /api/v1/admin/geodata/suggestions
-open route GET /api/v1/admin/library-settings
-open route GET /api/v1/admin/llm-config
-open route GET /api/v1/admin/llm-config/max-auto-confirm-level
-open route GET /api/v1/admin/llm-config/models
-open route GET /api/v1/admin/map-layers
-open route GET /api/v1/admin/osm-disk-usage
-open route GET /api/v1/admin/osm-regions/status
-open route GET /api/v1/admin/osm-status
-open route GET /api/v1/admin/routing/vf-encoding-coverage
-open route GET /api/v1/admin/settings
-open route GET /api/v1/admin/storage
-open route GET /api/v1/admin/streams/dedup/latest
-open route GET /api/v1/admin/streams/dedup/{jobID}
-open route GET /api/v1/admin/system-status
-open route GET /api/v1/admin/system-status/export
-open route GET /api/v1/admin/task-db-jobs
-open route GET /api/v1/admin/task-runs
-open route GET /api/v1/admin/task-schedules
-open route GET /api/v1/admin/task-settings
-open route GET /api/v1/admin/task-workers
-open route GET /api/v1/admin/tasks
-open route GET /api/v1/admin/users/{id}/api-keys
-open route GET /api/v1/admin/users/{id}/library-dir
-open route GET /api/v1/admin/users/{id}/sessions
 open route GET /api/v1/agent/accesses/assistant
 open route GET /api/v1/agent/rights-catalog
 open route GET /api/v1/analytics/activity-glucose
@@ -179,64 +156,21 @@ open route GET /api/v1/analytics/year-progression-rolling
 open route GET /api/v1/analytics/yearly-overview
 open route GET /api/v1/analytics/zone-distribution
 open route GET /api/v1/auth/api-keys
-open route GET /api/v1/auth/config
 open route GET /api/v1/auth/data-export/latest
 open route GET /api/v1/auth/data-export/{jobID}
 open route GET /api/v1/auth/data-export/{jobID}/download
 open route GET /api/v1/auth/data-import/{jobID}
 open route GET /api/v1/auth/sessions
-open route GET /api/v1/auth/social/{provider}
-open route GET /api/v1/auth/social/{provider}/callback
-open route GET /api/v1/automation-rules
-open route GET /api/v1/automation-rules/{id}
-open route GET /api/v1/best-effort-exclusions
-open route GET /api/v1/capabilities
 open route GET /api/v1/chat/sessions
 open route GET /api/v1/chat/sessions/{id}/messages
 open route GET /api/v1/chat/write-trust
-open route GET /api/v1/coverage/info
-open route GET /api/v1/coverage/tiles/*
 open route GET /api/v1/custom-maps
 open route GET /api/v1/custom-maps/{mapID}/markers
 open route GET /api/v1/custom-maps/{mapID}/markers/{markerID}/image
 open route GET /api/v1/devices
 open route GET /api/v1/downloads/gdpr/data-export/{jobID}/manifest
 open route GET /api/v1/downloads/gdpr/data-export/{jobID}/parts/{partName}
-open route GET /api/v1/enrichment/geocoding-gap
 open route GET /api/v1/files/{fileID}
-open route GET /api/v1/fusion-queue
-open route GET /api/v1/fusion-queue/cases
-open route GET /api/v1/gear
-open route GET /api/v1/gear/component-presets
-open route GET /api/v1/gear/components/{id}/documents
-open route GET /api/v1/gear/components/{id}/history
-open route GET /api/v1/gear/components/{id}/service-intervals
-open route GET /api/v1/gear/components/{id}/services
-open route GET /api/v1/gear/distinct-pairs
-open route GET /api/v1/gear/documents/{docId}/download
-open route GET /api/v1/gear/duplicate-candidates
-open route GET /api/v1/gear/maintenance-alerts
-open route GET /api/v1/gear/pending-review
-open route GET /api/v1/gear/schema
-open route GET /api/v1/gear/summary
-open route GET /api/v1/gear/workshop
-open route GET /api/v1/gear/{id}
-open route GET /api/v1/gear/{id}/chain-rotation
-open route GET /api/v1/gear/{id}/costs
-open route GET /api/v1/gear/{id}/documents
-open route GET /api/v1/gear/{id}/setups
-open route GET /api/v1/geo/search
-open route GET /api/v1/geo/visited-pois
-open route GET /api/v1/geodata/areas
-open route GET /api/v1/geodata/catalog
-open route GET /api/v1/geodata/requests
-open route GET /api/v1/governance-scopes
-open route GET /api/v1/governance-scopes/{id}
-open route GET /api/v1/governance/effective-targets
-open route GET /api/v1/hardware
-open route GET /api/v1/hardware/{id}
-open route GET /api/v1/hardware/{id}/activities
-open route GET /api/v1/hardware/{id}/value-rules
 open route GET /api/v1/health/blood-pressure
 open route GET /api/v1/health/daily-summary
 open route GET /api/v1/health/fitness-age
@@ -260,8 +194,6 @@ open route GET /api/v1/import/komoot/credentials
 open route GET /api/v1/import/komoot/jobs/{id}
 open route GET /api/v1/import/strava/jobs/{id}
 open route GET /api/v1/imports
-open route GET /api/v1/jobs/active
-open route GET /api/v1/jobs/stream
 open route GET /api/v1/map-layers
 open route GET /api/v1/map-layers/user/
 open route GET /api/v1/map-layers/user/{id}/tiles/{z}/{x}/{y}
@@ -269,7 +201,6 @@ open route GET /api/v1/map-layers/{id}/tiles/{z}/{x}/{y}
 open route GET /api/v1/map/photos
 open route GET /api/v1/me
 open route GET /api/v1/media/{bucket}/*
-open route GET /api/v1/ml/status
 open route GET /api/v1/notifications
 open route GET /api/v1/notifications/unread-count
 open route GET /api/v1/personal-records
@@ -280,26 +211,8 @@ open route GET /api/v1/photos/{photoID}/full
 open route GET /api/v1/photos/{photoID}/preview
 open route GET /api/v1/photos/{photoID}/thumb
 open route GET /api/v1/privacy-zones
-open route GET /api/v1/recording-groups
-open route GET /api/v1/recording-groups/overview
-open route GET /api/v1/recording-groups/{id}
-open route GET /api/v1/recording-groups/{id}/members
-open route GET /api/v1/route-publications
-open route GET /api/v1/routes
-open route GET /api/v1/routes/from-activity/{activityId}/draft
-open route GET /api/v1/routes/from-activity/{activityId}/waypoints
-open route GET /api/v1/routes/{id}
-open route GET /api/v1/routes/{id}/gpx
-open route GET /api/v1/routes/{id}/photos/{photoId}/full
-open route GET /api/v1/routes/{id}/photos/{photoId}/preview
-open route GET /api/v1/routes/{id}/photos/{photoId}/thumb
-open route GET /api/v1/routing/profiles/
-open route GET /api/v1/routing/profiles/defaults/{name}
-open route GET /api/v1/routing/profiles/{id}/export
-open route GET /api/v1/routing/status
 open route GET /api/v1/running-form/baseline
 open route GET /api/v1/running-form/trend
-open route GET /api/v1/search/pois
 open route GET /api/v1/segment-prs
 open route GET /api/v1/segment-prs/global-top
 open route GET /api/v1/segments
@@ -327,47 +240,18 @@ open route GET /api/v1/settings/profile
 open route GET /api/v1/settings/shadow-fs
 open route GET /api/v1/settings/sport-colors
 open route GET /api/v1/settings/weather
-open route GET /api/v1/sports/taxonomy
 open route GET /api/v1/stats/pmc
 open route GET /api/v1/stats/power-curve
-open route GET /api/v1/summits/by-name/activities
-open route GET /api/v1/summits/collection
-open route GET /api/v1/summits/tile-version
-open route GET /api/v1/summits/{osm_id}/activities
-open route GET /api/v1/system-layers/keys
-open route GET /api/v1/tag-zones/{tagId}
 open route GET /api/v1/tags/{id}/cover
-open route GET /api/v1/tags/{id}/merge-preview
-open route GET /api/v1/target-collections
-open route GET /api/v1/target-collections/{id}
-open route GET /api/v1/target-overlays/content
-open route GET /api/v1/target-overlays/observations
-open route GET /api/v1/target-overlays/reports
-open route GET /api/v1/target-overlays/reports/{id}
-open route GET /api/v1/target-overlays/summary
-open route GET /api/v1/target-places
-open route GET /api/v1/target-regions
-open route GET /api/v1/target-regions/{id}
 open route GET /api/v1/task-runs
 open route GET /api/v1/task-schedules
 open route GET /api/v1/tasks
-open route GET /api/v1/terra-incognita/coverage
-open route GET /api/v1/tiles/*
 open route GET /api/v1/training-zones
 open route GET /api/v1/user/llm-config
 open route GET /api/v1/user/llm-config/options
 open route GET /api/v1/user/readiness-preferences
-open route GET /api/v1/value-jobs/{id}
 open route GET /api/v1/workouts
 open route GET /api/v1/workouts/{id}
-open route GET /health
-open route GET /healthz
-open route GET /internal/ai-broker/roles
-open route GET /internal/coverage/query
-open route GET /livez
-open route GET /metrics
-open route GET /readyz
-open route PATCH /api/v1/access-scopes/{id}
 open route PATCH /api/v1/activities/{id}/lift-candidates/{cid}/unconfirm
 open route PATCH /api/v1/activities/{id}/photos/{photoID}
 open route PATCH /api/v1/activities/{id}/resolve-sport-conflict
@@ -382,7 +266,6 @@ open route PATCH /api/v1/gear/{id}/review
 open route PATCH /api/v1/gear/{id}/status
 open route PATCH /api/v1/governance-scopes/{id}
 open route PATCH /api/v1/governance-scopes/{id}/bindings/{binding_id}
-open route PATCH /api/v1/governance-scopes/{id}/roles/{role_id}
 open route PATCH /api/v1/hardware/{id}
 open route PATCH /api/v1/import-queue/{id}
 open route PATCH /api/v1/map-layers/user/{id}
@@ -401,12 +284,10 @@ open route PATCH /api/v1/target-regions/{id}
 open route PATCH /api/v1/task-schedules/{id}
 open route PATCH /api/v1/user/llm-config
 open route POST /api/v1/activities/export-zip
-open route POST /api/v1/activities/group
 open route POST /api/v1/activities/manual
 open route POST /api/v1/activities/map-search
 open route POST /api/v1/activities/re-enrich
 open route POST /api/v1/activities/recompute-all
-open route POST /api/v1/activities/value-check
 open route POST /api/v1/activities/value-decisions/bulk
 open route POST /api/v1/activities/{id}/correct-distance
 open route POST /api/v1/activities/{id}/correct-elevation
@@ -488,7 +369,6 @@ open route POST /api/v1/admin/users/{id}/revoke-api-keys
 open route POST /api/v1/admin/users/{id}/revoke-sessions
 open route POST /api/v1/admin/users/{id}/set-admin
 open route POST /api/v1/analytics/insights/refresh
-open route POST /api/v1/auth/api-keys
 open route POST /api/v1/auth/cancel-deletion
 open route POST /api/v1/auth/change-email
 open route POST /api/v1/auth/change-password
@@ -516,11 +396,9 @@ open route POST /api/v1/auth/resend-verification-email
 open route POST /api/v1/auth/reset-password
 open route POST /api/v1/auth/sessions/{familyId}/revoke
 open route POST /api/v1/auth/verify-email
-open route POST /api/v1/automation-rules
 open route POST /api/v1/automation-rules/apply
 open route POST /api/v1/automation-rules/commute
 open route POST /api/v1/automation-rules/{id}/apply
-open route POST /api/v1/best-effort-exclusions
 open route POST /api/v1/best-efforts/recalc
 open route POST /api/v1/chat/sessions
 open route POST /api/v1/chat/sessions/{id}/confirm
@@ -536,27 +414,14 @@ open route POST /api/v1/fusion-candidates/dismiss
 open route POST /api/v1/fusion-candidates/restore
 open route POST /api/v1/fusion-merge
 open route POST /api/v1/fusion-queue/rescan
-open route POST /api/v1/gear/components/{id}/documents
 open route POST /api/v1/gear/components/{id}/remove
-open route POST /api/v1/gear/components/{id}/service-intervals
-open route POST /api/v1/gear/components/{id}/services
-open route POST /api/v1/gear/components/{id}/transfer
 open route POST /api/v1/gear/setups/{id}/activate
 open route POST /api/v1/gear/workshop/commit
 open route POST /api/v1/gear/workshop/preview
 open route POST /api/v1/gear/workshop/restore-notices/{id}/dismiss
-open route POST /api/v1/gear/{id}/chain-rotation
 open route POST /api/v1/gear/{id}/chain-rotation/swap
-open route POST /api/v1/gear/{id}/components
-open route POST /api/v1/gear/{id}/components/swap
-open route POST /api/v1/gear/{id}/documents
 open route POST /api/v1/gear/{id}/merge
 open route POST /api/v1/gear/{id}/merge/preview
-open route POST /api/v1/gear/{id}/setups
-open route POST /api/v1/geodata/requests
-open route POST /api/v1/governance-scopes
-open route POST /api/v1/governance-scopes/{id}/bindings
-open route POST /api/v1/governance-scopes/{id}/roles
 open route POST /api/v1/hardware/merge
 open route POST /api/v1/hardware/{id}/value-rules/apply
 open route POST /api/v1/health/blood-pressure
@@ -589,27 +454,21 @@ open route POST /api/v1/map-layers/user/sort
 open route POST /api/v1/notifications/read-all
 open route POST /api/v1/notifications/{id}/read
 open route POST /api/v1/privacy-zones
-open route POST /api/v1/recording-groups
 open route POST /api/v1/recording-groups/{id}/dissolve
 open route POST /api/v1/recording-groups/{id}/keep-sports
 open route POST /api/v1/recording-groups/{id}/members
 open route POST /api/v1/recording-groups/{id}/merge
 open route POST /api/v1/recording-groups/{id}/release
 open route POST /api/v1/route-publications/{id}/relationships
-open route POST /api/v1/routes
 open route POST /api/v1/routes/from-activity/{activityId}
 open route POST /api/v1/routes/gpx
 open route POST /api/v1/routes/sport-assignments
 open route POST /api/v1/routes/suggest
 open route POST /api/v1/routes/{id}/duplicate
 open route POST /api/v1/routes/{id}/fork
-open route POST /api/v1/routes/{id}/photos
 open route POST /api/v1/routes/{id}/publication-privacy-review
-open route POST /api/v1/routes/{id}/publish-course
 open route POST /api/v1/routes/{id}/relationships
-open route POST /api/v1/routes/{id}/snapshots
 open route POST /api/v1/routes/{id}/tags/{tagId}
-open route POST /api/v1/routing/profiles/
 open route POST /api/v1/routing/profiles/import
 open route POST /api/v1/routing/route
 open route POST /api/v1/routing/route-internal
@@ -631,12 +490,7 @@ open route POST /api/v1/tags/seed-defaults
 open route POST /api/v1/tags/{id}/cover-image
 open route POST /api/v1/tags/{id}/merge
 open route POST /api/v1/tags/{id}/sync-location
-open route POST /api/v1/target-collections
-open route POST /api/v1/target-collections/{id}/members
-open route POST /api/v1/target-overlays/content
-open route POST /api/v1/target-overlays/reports
 open route POST /api/v1/target-overlays/reports/{id}/status
-open route POST /api/v1/target-regions
 open route POST /api/v1/task-runs/{id}/cancel
 open route POST /api/v1/task-schedules
 open route POST /api/v1/task-schedules/preview
@@ -653,7 +507,6 @@ open route PUT /api/v1/admin/library-settings
 open route PUT /api/v1/admin/llm-config/max-auto-confirm-level
 open route PUT /api/v1/admin/llm-config/{role}
 open route PUT /api/v1/admin/routing/cache-budget
-open route PUT /api/v1/admin/settings
 open route PUT /api/v1/admin/task-settings
 open route PUT /api/v1/admin/users/{id}/library-dir
 open route PUT /api/v1/agent/accesses/assistant
@@ -668,8 +521,6 @@ open route PUT /api/v1/gear/components/{id}
 open route PUT /api/v1/gear/service-intervals/{id}
 open route PUT /api/v1/gear/setups/{id}
 open route PUT /api/v1/gear/{id}
-open route PUT /api/v1/gear/{id}/distinct-from/{otherId}
-open route PUT /api/v1/hardware/{id}/value-rules/{metric}
 open route PUT /api/v1/privacy-zones/{id}
 open route PUT /api/v1/routes/{id}/photos/reorder
 open route PUT /api/v1/routes/{id}/tags
@@ -685,58 +536,8 @@ open route PUT /api/v1/settings/library-dir
 open route PUT /api/v1/settings/map-viewport
 open route PUT /api/v1/settings/ml/user/{key}
 open route PUT /api/v1/settings/shadow-fs
-open route PUT /api/v1/tag-zones/{tagId}
 open route PUT /api/v1/training-zones
 open route PUT /api/v1/user/readiness-preferences
-open job activity_derived_refresh
-open job activity_re_enrich
-open job activity_recompute
-open job activity_sport_changes
-open job admin_stream_dedup
-open job apply_rules
-open job backfill_activity_countries
-open job backfill_activity_enrichments
-open job best_efforts_recalc
-open job compression_toggle
-open job data_import
-open job data_import_enrichment
-open job dem_import
-open job enrichment_backfill
-open job fusion_queue_compute
-open job garmin_import
-open job gdpr_export
-open job geocoding_backfill
-open job heatmap_rebuild
-open job komoot_import
-open job lift_recompute
-open job meta_backfill
-open job osm_enrichment
-open job phash_backfill
-open job photo_embed_backfill
-open job photo_preview_recompute
-open job photo_thumb_recompute
-open job pmc_recalc
-open job privacy_tracks
-open job recalc_best_efforts
-open job recalc_best_efforts_all
-open job recompute_all_tss
-open job recompute_multisport
-open job recording_group_sports
-open job rule_apply
-open job segment_effort_zones
-open job segment_matching
-open job segment_recalculation
-open job segment_recompute
-open job shadowfs_reconcile
-open job shadowfs_rename
-open job strava_import
-open job stream_recompute
-open job thumbnail_backfill
-open job value_bulk
-open job value_check
-open job value_transition
-open job weather_backfill
-open job workshop_takeover
 open task activities.recompute
 open task geodata.change_area
 open task geodata.offline_map
