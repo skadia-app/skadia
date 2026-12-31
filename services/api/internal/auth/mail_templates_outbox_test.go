@@ -97,6 +97,57 @@ func TestEmailTemplateStoreRejectsDisablingMandatoryTemplates(t *testing.T) {
 	}
 }
 
+// Saving asks for the link the recipient needs, in both bodies. What was stored
+// without it is still sent.
+func TestEmailTemplateSaveRequiresActionLink(t *testing.T) {
+	db := testMailDB(t)
+	cleanupMailTables(t, db)
+	t.Cleanup(func() { cleanupMailTables(t, db) })
+	store := NewEmailTemplateStore(db)
+	ctx := t.Context()
+	const htmlLink, textLink = `<a href="{{.ActionURL}}">Open</a>`, "{{ .ActionURL }}"
+
+	for _, tc := range []struct {
+		name, html, text string
+		accepted         bool
+	}{
+		{"link in both", htmlLink, textLink, true},
+		{"link as HTML text", "<p>{{.ActionURL}}</p>", textLink, true},
+		{"not in HTML", "<p>{{.Username}}</p>", textLink, false},
+		{"only in an HTML comment", "<p>Hello</p><!-- {{.ActionURL}} -->", textLink, false},
+		{"not in text", htmlLink, "{{.Username}}", false},
+	} {
+		err := store.SaveOverride(ctx, EmailTemplatePasswordReset, "en", EmailTemplateOverride{Subject: "Reset", HTML: tc.html, Text: tc.text, Enabled: true}, "")
+		if tc.accepted && err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+		if !tc.accepted && (!errors.Is(err, ErrEmailTemplateValidation) || !strings.Contains(err.Error(), "{{.ActionURL}}")) {
+			t.Errorf("%s: error = %v, want a refusal that names the link", tc.name, err)
+		}
+	}
+
+	// The built-in texts pass, and templates that know no such link need none.
+	for _, key := range EmailTemplateKeys() {
+		for _, locale := range EmailLocales() {
+			tpl, err := defaultEmailTemplate(templateFS, emailTemplateRegistry[key], locale)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := requireActionLink(key, EmailTemplateOverride{Subject: tpl.Subject, HTML: tpl.HTML, Text: tpl.Text}); err != nil {
+				t.Errorf("%s/%s: %v", key, locale, err)
+			}
+		}
+	}
+
+	if _, err := db.Pool.Exec(ctx, `UPDATE email_templates SET html_body = '<p>old</p>', text_body = 'old' WHERE key = $1 AND locale = 'en'`, string(EmailTemplatePasswordReset)); err != nil {
+		t.Fatal(err)
+	}
+	payload := map[string]string{"AppName": "Skadia", "AppURL": "https://fit.example.test", "Username": "ada", "ActionURL": "https://fit.example.test/reset-password?token=raw"}
+	if rendered, err := store.Render(ctx, EmailTemplatePasswordReset, "en", payload); err != nil || rendered.TextBody != "old" {
+		t.Errorf("stored template without the link: %+v, %v", rendered, err)
+	}
+}
+
 func TestEmailOutboxClaimPreventsDoubleDelivery(t *testing.T) {
 	db := testMailDB(t)
 	cleanupMailTables(t, db)

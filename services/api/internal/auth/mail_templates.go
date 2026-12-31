@@ -367,6 +367,9 @@ func (s *EmailTemplateStore) SaveOverride(ctx context.Context, key EmailTemplate
 	if err := validateEmailTemplateOverride(key, input); err != nil {
 		return err
 	}
+	if err := requireActionLink(key, input); err != nil {
+		return err
+	}
 	locale, err := ParseEmailLocale(string(locale))
 	if err != nil {
 		return err
@@ -486,6 +489,30 @@ func validateEmailTemplateOverride(key EmailTemplateKey, input EmailTemplateOver
 		return fmt.Errorf("%w: mandatory auth email templates cannot be disabled", ErrEmailTemplateValidation)
 	}
 	return validateEmailTemplate(key, input.Subject, input.HTML, input.Text)
+}
+
+// requireActionLink refuses a template without the link its recipients need. It
+// looks at the rendered bodies, because an HTML comment, for example, is dropped.
+// Only saving asks for the link: a template stored without it is still sent.
+func requireActionLink(key EmailTemplateKey, input EmailTemplateOverride) error {
+	if !slices.Contains(emailTemplateRegistry[key].Variables, "ActionURL") {
+		return nil
+	}
+	const link = "https://example.invalid/action-link"
+	payload := EmailTemplateSamplePayload(key, "sample", "https://example.invalid")
+	payload["ActionURL"] = link
+	htmlBody, err := renderHTMLTemplate(string(key)+".html", input.HTML, payload)
+	if err != nil {
+		return fmt.Errorf("%w: html: %v", ErrEmailTemplateValidation, err)
+	}
+	textBody, err := renderTextTemplate(string(key)+".txt", input.Text, payload)
+	if err != nil {
+		return fmt.Errorf("%w: text: %v", ErrEmailTemplateValidation, err)
+	}
+	if !strings.Contains(htmlBody, link) || !strings.Contains(textBody, link) {
+		return fmt.Errorf("%w: html and text must both contain the link {{.ActionURL}}", ErrEmailTemplateValidation)
+	}
+	return nil
 }
 
 func renderTextTemplate(name, body string, payload map[string]string) (string, error) {
