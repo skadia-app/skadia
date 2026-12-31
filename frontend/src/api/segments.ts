@@ -161,6 +161,9 @@ export interface SegmentEffortComparison {
 /** The value of `sub_type` that stands for activities without a subtype. */
 export const NO_SUB_TYPE = 'generic'
 
+/** The value of `gear_id` that stands for activities without equipment. */
+export const NO_GEAR = 'none'
+
 /** What there are times for in one direction. */
 interface SegmentLeaderboardChoices {
   sub_types: string[]
@@ -258,17 +261,22 @@ export interface SegmentPerformance {
   is_electric?: boolean
   avg_heart_rate?: number
   avg_power_w?: number
+  /** What other recordings of the same pass have. Missing if none of them differs. */
+  other_copies?: SegmentPerformanceCopy[]
 }
 
-/** First and last day as YYYY-MM-DD, both included */
-export interface SegmentPerformanceQuery {
-  from?: string
-  to?: string
+interface SegmentPerformanceCopy {
+  sub_type?: string | null
+  is_electric?: boolean
+  gear_id?: string | null
+  gear_name?: string | null
 }
 
 export interface SegmentPerformancesResponse {
   performances: SegmentPerformance[]
   count: number
+  /** The server applies subtype, e-bike, gear and course. An older server leaves it out and ignores them. */
+  filterable?: boolean
 }
 
 export interface LeaderboardEntry {
@@ -309,6 +317,12 @@ export type SegmentLeaderboardQuery = {
   version_id?: string
   leaderboard_equivalence_group_id?: string
 }
+
+/** Without a scope, the times are ranked on the course of today. */
+export type SegmentPerformancesQuery = Pick<
+  SegmentLeaderboardQuery,
+  'from' | 'to' | 'sub_type' | 'electric_mode' | 'gear_id' | 'scope' | 'leaderboard_equivalence_group_id'
+>
 
 export type SegmentVersionRevision = {
   id: string
@@ -531,7 +545,7 @@ export async function fetchSegmentVersions(
 
 export async function fetchSegmentPerformances(
   segmentId: string,
-  query: SegmentPerformanceQuery = {},
+  query: SegmentPerformancesQuery = {},
 ): Promise<SegmentPerformancesResponse> {
   const params = new URLSearchParams()
   for (const [name, value] of Object.entries(query)) {

@@ -24,7 +24,7 @@ export function comparisonTab(segment: Parameters<typeof segmentTabs>[0]): Segme
 /** The tab from the address if it exists here, else the own times if there may be any. */
 export function activeSegmentTab(
   tabs: readonly SegmentTab[],
-  requested: string | null,
+  requested: string | null | undefined,
   hasOwnTimes: boolean | undefined,
 ): SegmentTab | undefined {
   return tabs.find(tab => tab === requested) ?? (hasOwnTimes === false ? tabs.at(-1) : tabs[0])
