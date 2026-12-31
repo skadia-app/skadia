@@ -16,7 +16,8 @@ import { triggerBlobDownload } from '@/lib/utils'
 import { invalidateSegmentResults } from '@/lib/valueCheckInvalidation'
 import { LeaderboardModal } from '@/components/LeaderboardModal'
 import { SegmentMinimap } from '@/components/SegmentDetail/SegmentMinimap'
-import { SegmentActivityList } from '@/components/SegmentDetail/SegmentActivityList'
+import { OwnTimesList } from '@/components/SegmentDetail/OwnTimesList'
+import { SegmentLoadError } from '@/components/SegmentDetail/SegmentLoadError'
 import { SegmentPerformanceChart } from '@/components/SegmentDetail/SegmentPerformanceChart'
 import { SegmentPerformanceFilters } from '@/components/SegmentDetail/SegmentPerformanceFilters'
 import { ZoneHiddenNotice } from '@/components/SegmentDetail/ZoneHiddenNotice'
@@ -28,6 +29,8 @@ import { CourseEditor } from '@/components/segment-editor/CourseEditor'
 import SegmentEditModal from '@/components/SegmentEditModal'
 import DifficultyBadge from '@/components/DifficultyBadge'
 import DateRangePicker from '@/components/DateRangePicker'
+import { Spinner } from '@/components/ui/Spinner'
+import { FASTEST_FIRST, type SegmentSort } from '@/lib/segmentSort'
 import { useSegmentPerformances, type UseSegmentPerformancesResult } from '@/hooks/useSegmentPerformances'
 
 const SPORT_GROUPS = ['bike', 'foot', 'swim', 'ski', 'paddle', 'generic'] as const
@@ -409,6 +412,10 @@ function SegmentResults({
   dateFiltered: boolean
 }) {
   const { t } = useTranslation()
+  const [sort, setSort] = useState<SegmentSort>(FASTEST_FIRST)
+  const { selectedSport, selectedDirection, hasOwnTimes, isOutdated } = perfState
+  // Results of the period chosen before stay until the new ones are here, but must not pass for them.
+  const outdated = isOutdated ? 'opacity-50 transition-opacity' : 'transition-opacity'
   return (
     <>
       {ownRun && (
@@ -417,42 +424,60 @@ function SegmentResults({
         </p>
       )}
 
-      {/* Shared sport & direction selection for activity list and performance chart */}
+      {/* Shared sport & direction selection for the own times and the performance chart */}
       {!perfState.isLoading && (
         <SegmentPerformanceFilters
           segment={segment}
           sportOptions={perfState.sportOptions}
-          selectedSport={perfState.selectedSport}
+          selectedSport={selectedSport}
           onSelectSport={perfState.selectSport}
           directionOptions={perfState.directionOptions}
-          selectedDirection={perfState.selectedDirection}
+          selectedDirection={selectedDirection}
           onSelectDirection={perfState.selectDirection}
         />
       )}
 
-      {/* Minimap + Activity List */}
+      {perfState.isError ? (
+        <SegmentLoadError
+          message={t('segmentDetail.ownTimes.failed')}
+          onRetry={perfState.refetch}
+          busy={perfState.isFetching}
+        />
+      ) : (
+        isOutdated && (
+          <p role="status" className="flex items-center gap-2 text-sm text-neutral-600 dark:text-neutral-300">
+            <Spinner />
+            {t('segmentDetail.ownTimes.outdated')}
+          </p>
+        )
+      )}
+
+      {/* Minimap + Performance Chart */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {minimap}
-        <SegmentActivityList
-          performances={perfState.visiblePerformances}
-          totalActivitiesInSelection={perfState.totalActivitiesInSelection}
-          hasAnyPerformances={perfState.allPerformances.length > 0}
-          isLoading={perfState.isLoading}
-          isFetching={perfState.isFetching}
-          isError={perfState.isError}
-          onRetry={perfState.refetch}
-        />
+        {hasOwnTimes && perfState.hasResults && (
+          <div className={`min-w-0 ${outdated}`} aria-busy={isOutdated}>
+            <SegmentPerformanceChart
+              performances={perfState.visiblePerformances}
+              versionChanges={perfState.versionChanges}
+              versionStarts={perfState.versionStarts}
+              dateFiltered={dateFiltered}
+            />
+          </div>
+        )}
       </div>
 
-      {/* Performance Chart */}
-      {perfState.allPerformances.length > 0 && (
-        <SegmentPerformanceChart
-          performances={perfState.visiblePerformances}
-          versionChanges={perfState.versionChanges}
-          versionStarts={perfState.versionStarts}
-          dateFiltered={dateFiltered}
+      <div className={outdated} aria-busy={isOutdated}>
+        <OwnTimesList
+          key={`${segment.id}/${selectedSport}/${selectedDirection}`}
+          times={perfState.hasResults ? perfState.visiblePerformances : undefined}
+          hasOwnTimes={!!hasOwnTimes}
+          hasRanking={!isImportedLift(segment)}
+          sort={sort}
+          onSort={setSort}
+          isLoading={perfState.isLoading}
         />
-      )}
+      </div>
     </>
   )
 }

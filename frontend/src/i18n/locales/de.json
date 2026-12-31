@@ -6871,20 +6871,12 @@
     },
     "fallbackName": "Segment",
     "activityList": {
-      "loading": "Lädt...",
-      "count_one": "{{count}} Aktivität",
-      "count_other": "{{count}} Aktivitäten",
-      "filteredCount_one": "{{filtered}} von {{total}} Aktivität",
-      "filteredCount_other": "{{filtered}} von {{total}} Aktivitäten",
       "directions": {
         "liftUp": "Bergfahrt",
         "liftDown": "Talfahrt",
         "standard": "Streckenrichtung",
         "reverse": "Gegenrichtung"
-      },
-      "noOwnRides": "Noch keine eigenen Fahrten",
-      "emptyInRange": "Keine Fahrten im gewählten Zeitraum.",
-      "loadError": "Eigene Fahrten konnten nicht geladen werden."
+      }
     },
     "minimap": {
       "noMapData": "Keine Kartendaten verfügbar"
@@ -6900,7 +6892,8 @@
       "change": "Neue Version ab {{date}}",
       "empty": "Noch keine vergleichbaren Zeiten",
       "emptyInRange": "Keine vergleichbaren Zeiten im gewählten Zeitraum",
-      "recalculating": "Zeiten werden gerade neu ausgewertet"
+      "recalculating": "Zeiten werden gerade neu ausgewertet",
+      "notCounted": "Nicht gewertet"
     },
     "performanceFilters": {
       "sport": "Sportart",
@@ -6965,6 +6958,36 @@
           "onlyVersion": "Die einzige Version lässt sich nicht entfernen.",
           "notNewest": "Nur die neueste Version lässt sich entfernen."
         }
+      }
+    },
+    "ownTimes": {
+      "loading": "Eigene Zeiten werden geladen…",
+      "none": "Noch keine eigenen Fahrten",
+      "emptyInRange": "Keine Fahrten im gewählten Zeitraum",
+      "failed": "Deine Zeiten konnten nicht geladen werden.",
+      "outdated": "Zeiten für den gewählten Zeitraum werden geladen…",
+      "count_one": "{{count}} Zeit",
+      "count_other": "{{count}} Zeiten",
+      "countWithRank": "{{times}}, {{ranked}} mit Rang",
+      "more": "{{count}} weitere anzeigen",
+      "heartRate": "Puls {{value}}",
+      "columns": {
+        "rank": "Rang",
+        "time": "Zeit",
+        "gap": "Abstand",
+        "date": "Datum",
+        "activity": "Aktivität",
+        "subType": "Unterart",
+        "heartRate": "Puls",
+        "power": "Watt",
+        "gear": "Ausrüstung"
+      },
+      "sort": {
+        "label": "Sortierung",
+        "time-asc": "Schnellste zuerst",
+        "time-desc": "Langsamste zuerst",
+        "date-desc": "Neueste zuerst",
+        "date-asc": "Älteste zuerst"
       }
     }
   },

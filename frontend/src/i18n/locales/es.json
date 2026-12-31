@@ -6871,20 +6871,12 @@
     },
     "fallbackName": "Segmento",
     "activityList": {
-      "loading": "Cargando...",
-      "count_one": "{{count}} actividad",
-      "count_other": "{{count}} actividades",
-      "filteredCount_one": "{{filtered}} de {{total}} actividad",
-      "filteredCount_other": "{{filtered}} de {{total}} actividades",
       "directions": {
         "liftUp": "Subida",
         "liftDown": "Bajada",
         "standard": "Sentido del recorrido",
         "reverse": "Sentido contrario"
-      },
-      "noOwnRides": "Todavía no tienes salidas propias",
-      "emptyInRange": "No hay salidas en el período seleccionado.",
-      "loadError": "No se pudieron cargar tus salidas."
+      }
     },
     "minimap": {
       "noMapData": "No hay datos de mapa disponibles"
@@ -6900,7 +6892,8 @@
       "change": "Nueva versión desde el {{date}}",
       "empty": "Todavía no hay tiempos comparables",
       "emptyInRange": "No hay tiempos comparables en el periodo seleccionado",
-      "recalculating": "Se están recalculando los tiempos"
+      "recalculating": "Se están recalculando los tiempos",
+      "notCounted": "No clasificado"
     },
     "performanceFilters": {
       "sport": "Deporte",
@@ -6965,6 +6958,36 @@
           "onlyVersion": "No se puede eliminar la única versión.",
           "notNewest": "Solo se puede eliminar la versión más reciente."
         }
+      }
+    },
+    "ownTimes": {
+      "loading": "Cargando tus tiempos…",
+      "none": "Todavía no tienes salidas propias",
+      "emptyInRange": "No hay salidas en el período seleccionado",
+      "failed": "No se han podido cargar tus tiempos.",
+      "outdated": "Cargando los tiempos del período seleccionado…",
+      "count_one": "{{count}} tiempo",
+      "count_other": "{{count}} tiempos",
+      "countWithRank": "{{times}}, {{ranked}} con puesto",
+      "more": "Mostrar {{count}} más",
+      "heartRate": "FC {{value}}",
+      "columns": {
+        "rank": "Puesto",
+        "time": "Tiempo",
+        "gap": "Diferencia",
+        "date": "Fecha",
+        "activity": "Actividad",
+        "subType": "Subtipo",
+        "heartRate": "FC",
+        "power": "Vatios",
+        "gear": "Equipamiento"
+      },
+      "sort": {
+        "label": "Orden",
+        "time-asc": "Más rápidos primero",
+        "time-desc": "Más lentos primero",
+        "date-desc": "Más recientes primero",
+        "date-asc": "Más antiguos primero"
       }
     }
   },

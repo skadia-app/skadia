@@ -133,9 +133,9 @@ vi.mock('@/lib/maplibre', () => ({
     }
   },
 }))
-vi.mock('@/components/SegmentDetail/SegmentActivityList', () => ({
-  SegmentActivityList: ({ performances }: { performances: { id: string }[] }) => (
-    <div data-testid="segment-activity-list">{performances.map(p => p.id).join(' ')}</div>
+vi.mock('@/components/SegmentDetail/OwnTimesList', () => ({
+  OwnTimesList: ({ times }: { times?: { id: string }[] }) => (
+    <div data-testid="own-times">{times?.map(p => p.id).join(' ')}</div>
   ),
 }))
 vi.mock('@/components/SegmentDetail/SegmentPerformanceChart', () => ({
@@ -680,7 +680,7 @@ describe('SegmentDetailPage publish privacy gate', () => {
     expect(await screen.findByTestId('segment-performance-chart')).toHaveAttribute('data-date-filtered', 'false')
     fireEvent.click(screen.getByTestId('date-range-picker'))
     expect(screen.getByTestId('segment-performance-chart')).toHaveAttribute('data-date-filtered', 'true')
-    expect(screen.getByTestId('segment-activity-list')).toHaveTextContent('ride')
+    expect(screen.getByTestId('own-times')).toHaveTextContent('ride')
   })
 
   it('applies one selection to the ride list and the trend', async () => {
@@ -694,7 +694,7 @@ describe('SegmentDetailPage publish privacy gate', () => {
     })
     renderPage()
     fireEvent.click(await screen.findByRole('radio', { name: 'Gegenrichtung (1)' }))
-    expect(screen.getByTestId('segment-activity-list')).toHaveTextContent(/^back$/)
+    expect(screen.getByTestId('own-times')).toHaveTextContent(/^back$/)
     expect(screen.getByTestId('segment-performance-chart')).toHaveTextContent(/^back$/)
   })
 })

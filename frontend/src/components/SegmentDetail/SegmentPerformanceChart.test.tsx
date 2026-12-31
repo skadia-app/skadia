@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { i18n } from '@/i18n/i18n'
-import type { ComparedPerformance } from '@/hooks/useSegmentPerformances'
+import type { ComparedPerformance } from '@/lib/segmentOwnTimes'
 import { SegmentPerformanceChart } from './SegmentPerformanceChart'
 import { expectMarkupNameAsText, MARKUP_NAME } from '@/test/markupText'
 
@@ -37,7 +37,7 @@ const basePerformances: ComparedPerformance[] = [
     moving_time_s: 180,
     sport_type: 'running',
     leaderboard_sport_type: 'running',
-    comparable: true,
+    counts: true,
     title: 'Morning run',
     is_reverse: false,
   },
@@ -49,7 +49,7 @@ const basePerformances: ComparedPerformance[] = [
     moving_time_s: 170,
     sport_type: 'running',
     leaderboard_sport_type: 'running',
-    comparable: true,
+    counts: true,
     title: 'Lunch run',
     is_reverse: false,
   },
@@ -61,7 +61,7 @@ const basePerformances: ComparedPerformance[] = [
     moving_time_s: 160,
     sport_type: 'running',
     leaderboard_sport_type: 'running',
-    comparable: true,
+    counts: true,
     title: 'Evening run',
     is_reverse: false,
   },
@@ -126,7 +126,14 @@ describe('SegmentPerformanceChart formatting', () => {
 
   it('limits best, mean, trend and tooltips to comparable points and marks only visible changes', async () => {
     await i18n.changeLanguage('de')
-    const old = { ...basePerformances[0], id: 'old', comparable: false, elapsed_time_s: 30, title: 'Other ride' }
+    const old = {
+      ...basePerformances[0],
+      id: 'old',
+      counts: false,
+      unranked: 'otherVersion' as const,
+      elapsed_time_s: 30,
+      title: 'Other ride',
+    }
     const change = Date.parse(basePerformances[1].started_at)
     render(
       <SegmentPerformanceChart
@@ -153,6 +160,29 @@ describe('SegmentPerformanceChart formatting', () => {
     expect(tooltip(3)).toContain('Beste')
   })
 
+  it('takes the best time from the ranking and names times that do not count', async () => {
+    await i18n.changeLanguage('de')
+    const [first, second, third] = basePerformances
+    render(
+      <SegmentPerformanceChart
+        dateFiltered={false}
+        versionChanges={[]}
+        performances={[
+          { ...first, elapsed_time_s: 100, counts: false, unranked: 'notCounted' },
+          { ...second, own_rank: 2, own_best_time_s: 160 },
+          { ...third, own_rank: 1, own_best_time_s: 160 },
+        ]}
+      />,
+    )
+    expect(screen.getByText('2:40')).toBeTruthy()
+    expect(screen.getByText('Nicht gewertet')).toBeTruthy()
+    expect(screen.queryByText('Andere Version')).toBeNull()
+    const [points] = state.option.series
+    expect(points.data[0].itemStyle.color).toBe('transparent')
+    expect(points.data[2].itemStyle.color).toBe('#FFD700')
+    expect(state.option.tooltip.formatter({ seriesIndex: 0, dataIndex: 0 })).toContain('Nicht gewertet')
+  })
+
   it.each([
     [false, 'Noch keine vergleichbaren Zeiten'],
     [true, 'Keine vergleichbaren Zeiten im gewählten Zeitraum'],
@@ -162,7 +192,7 @@ describe('SegmentPerformanceChart formatting', () => {
       <SegmentPerformanceChart
         dateFiltered={dateFiltered}
         versionChanges={[]}
-        performances={basePerformances.map(p => ({ ...p, comparable: false }))}
+        performances={basePerformances.map(p => ({ ...p, counts: false, unranked: 'otherVersion' as const }))}
       />,
     )
     expect(screen.getByText(text)).toBeInTheDocument()
