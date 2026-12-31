@@ -51,6 +51,12 @@ read a GET /api/v1/summits/tile-version 200 has=:"v5-1-
 read a GET /api/v1/search/pois?q=synthetic 200 has=:"Synthetic
 read a GET /api/v1/geo/search?q=synthetic 200 has=:"Synthetic
 read a GET /api/v1/enrichment/geocoding-gap 200 has=:1
+# The answers come from the map data and are stored nowhere.
+read a POST /api/v1/elevation/query 200 has=500 -- {"points":[[1.01,1.02]]}
+# The same along a line.
+read a POST /api/v1/elevation/profile 200 has=500 -- {"geometry":{"type":"LineString","coordinates":[[1.01,1.02],[1.02,1.03]]},"num_points":3}
+# How far one gets on the ways of the routing tile.
+read a POST /api/v1/isochrone 200 has=:"Polygon" -- {"start":[1.51,1.51],"minutes":[10],"profile":"hiking"}
 # The answer is stored for the next request.
 write a GET /api/v1/terra-incognita/coverage 200
 read a GET /api/v1/coverage/info 200 has=:""
@@ -86,3 +92,4 @@ read admin GET /api/v1/admin/geodata/suggestions 200 has=:"australia"
 read a GET /api/v1/geodata/areas 200 has=:"Synthetic
 read a GET /api/v1/geodata/catalog 200 has=:"liechtenstein"
 read a GET /api/v1/geodata/requests 200 has=$request$
+write a DELETE /api/v1/geodata/requests/$request$ 204 foreign=404

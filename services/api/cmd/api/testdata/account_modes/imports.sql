@@ -1,5 +1,7 @@
 -- Imports from other services, whose files the plan cannot fetch.
 INSERT INTO import_log (user_id, source_platform, filename, status, activity_id, duration_ms) VALUES ('$a$', 'synthetic', 'synthetic-import.fit', 'completed', '$act$', 12);
+INSERT INTO import_queue (user_id, queue_type, original_filename, content_type, metadata, created_at)
+VALUES ('$a$', 'sport_conflict', '', '', '{"activity_id": "$act$", "file_sport": "cycling", "file_source": "synthetic", "platform_sport": "cycling", "platform_source": "synthetic"}', '2026-11-20T08:00:00Z');
 INSERT INTO import_ignored_photos (user_id, file_hash) VALUES ('$a$', 'synthetic');
 WITH garmin AS (
 	INSERT INTO garmin_import_jobs (user_id, status, source_path, total_modules, completed_modules)

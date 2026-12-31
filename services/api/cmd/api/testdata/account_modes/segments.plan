@@ -27,3 +27,32 @@ write a POST /api/v1/segments/$segment$/publish 202 foreign=404 -- {}
 read a GET /api/v1/segments/$segment$/leaderboard 200 has=$b$ foreign=same
 read a GET /api/v1/segment-prs/global-top 200 has=$segment$
 read a GET /api/v1/activities/$act$/segments/comparison 200 has="participant_count":2 foreign=404
+
+# What the owner changes, each with the own segment of another account that
+# names an object of this one.
+write a POST /api/v1/access-scopes 201 scope=scope.id -- {"scope_kind":"manual","grants":[{"principal_kind":"link_token","permission":"view"}]}
+write a POST /api/v1/segments 201 next=id -- {"name":"Synthetic next","sport_group":"bike","visibility":"private","elevation_kind":"uphill","geojson_track":"{\"type\":\"LineString\",\"coordinates\":[[1.000500,1.001000],[1.002000,1.004000],[1.005000,1.010000]]}"}
+write a DELETE /api/v1/segments/$segment$/favorite 200 foreign=200
+read a GET /api/v1/segments/$next$ 200 first=state has=$next$ foreign=404 admin=same
+read b GET /api/v1/segments/$foreignsegment$ 200 theirs=state has=$foreignsegment$ foreign=404
+write a PUT /api/v1/segments/$next$/course 200 foreign=404 -- {"state":"$first$","version_change":{"kind":"changed_since","valid_from_day":"2026-11-10","time_zone":"UTC","comparable":false},"geojson_track":"{\"type\":\"LineString\",\"coordinates\":[[1.000500,1.001000],[1.002000,1.004000],[1.004000,1.008000]]}"}
+read a GET /api/v1/segments/$next$/versions 200 second=state version=versions.1.id has="is_current":true foreign=404 admin=same
+send b PATCH /api/v1/segments/$foreignsegment$/versions/$version$ 404 owner=a foreign=404 -- {"state":"$theirs$","note":"Synthetic theft"}
+send b DELETE /api/v1/segments/$foreignsegment$/versions/$version$ 404 owner=a foreign=404 -- {"state":"$theirs$"}
+send b PUT /api/v1/segments/$foreignsegment$ 422 owner=a foreign=404 -- {"state":"$theirs$","visibility":"shared","access_scope_id":"$scope$"}
+write a PATCH /api/v1/segments/$next$/versions/$version$ 200 third=state foreign=404 -- {"state":"$second$","note":"Synthetic note"}
+write a DELETE /api/v1/segments/$next$/versions/$version$ 200 fourth=state foreign=404 -- {"state":"$third$"}
+write a POST /api/v1/segments/$next$/reverse 200 foreign=404 -- {"state":"$fourth$"}
+read a GET /api/v1/segments/$next$/versions 200 fifth=state has="is_current":true foreign=404 admin=same
+write a PUT /api/v1/segments/$next$ 200 foreign=404 -- {"state":"$fifth$","name":"Synthetic segment renamed","visibility":"shared","access_scope_id":"$scope$"}
+write a POST /api/v1/segments/$next$/recompute 202 foreign=404 -- {}
+# The answer is an archive, which is empty for a segment that nobody sees.
+read a POST /api/v1/segments/export 200 has=renamed.gpx foreign=200 admin=same -- {"ids":["$next$"],"format":"gpx"}
+# The answer names the laps of a ride; nothing is stored.
+read a POST /api/v1/segments/lap-preview 200 has="laps":[] foreign=404 -- {"activity_id":"$act$","lat":1.01,"lng":1.005,"sport_group":"bike"}
+# The answer comes from the map data and is stored nowhere.
+read a POST /api/v1/segments/enrichment-suggest 200 has="coverage_pct":0.5 -- {"coordinates":[[1.0,1.0],[1.01,1.02]],"seg_type":"trail"}
+write a POST /api/v1/segments/import 201 course=id -- {"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Synthetic import","sport_group":"bike","course_kind":"checkpoint_sequence","matching_contract_key":"checkpoint_sequence_v1","matching_contract_version":1,"sequence_index":0,"role":"start","primitive":"point","geometry_shape":"point","hit_radius_m":30,"required":true},"geometry":{"type":"Point","coordinates":[1.001,1.002]}},{"type":"Feature","properties":{"name":"Synthetic import","sport_group":"bike","course_kind":"checkpoint_sequence","matching_contract_key":"checkpoint_sequence_v1","matching_contract_version":1,"sequence_index":1,"role":"finish","primitive":"point","geometry_shape":"point","hit_radius_m":30,"required":true},"geometry":{"type":"Point","coordinates":[1.01,1.02]}}]}
+write a POST /api/v1/segments/import-lifts 200
+write a DELETE /api/v1/segments/$next$ 204 foreign=404
+write a DELETE /api/v1/segments 200 foreign=200 -- {"ids":["$course$"]}

@@ -18,20 +18,64 @@ write a POST /api/v1/routes/$route$/snapshots 201 snapshot=snapshot_id foreign=4
 write a POST /api/v1/routes/$route$/publish-course 201 publication=publication_id foreign=404 -- {"route_snapshot_id":"$snapshot$","source_route_version":1,"visibility":"private","operation_id":"synthetic-2"}
 read a GET /api/v1/route-publications 200 has=$publication$ guest=401
 
+# What the owner changes, each with the own route of another account that
+# names an object of this one.
+write a PATCH /api/v1/routes/$route$ 200 foreign=404 -- {"name":"Synthetic route renamed"}
+write a POST /api/v1/routes/$route$/duplicate 201 copy=id foreign=404
+write a POST /api/v1/routes/$route$/fork 201 foreign=404 -- {"name":"Synthetic fork","source_route_version":2,"operation_id":"synthetic-3"}
+write a POST /api/v1/routes/from-activity/$act$ 201 foreign=404
+write a POST /api/v1/routes/gpx 201 drawn=id foreign=400 -- {"operation_id":"11111111-1111-4111-8111-111111111111","tag_ids":["$tag$"],"route":{"name":"Synthetic gpx","sport_type":"hiking","profile":"hiking","geometry_geojson":"{\"type\":\"LineString\",\"coordinates\":[[0,0],[0.001,0]]}","waypoints":[{"id":"a","latlng":[0,0],"type":"start"},{"id":"b","latlng":[0,0.001],"type":"end"}],"segments":[{"from_waypoint":"a","to_waypoint":"b","mode":"routed","gpx_original":true,"distance_m":111.1949266,"elevation_gain":1,"elevation_loss":0,"geometry":{"type":"LineString","coordinates":[[0,0],[0.001,0]]},"elevation_profile":[{"dist_m":0,"ele_m":0},{"dist_m":111.1949266,"ele_m":1}]}],"total_distance_m":111.1949266,"elevation_profile":[{"dist_m":0,"ele_m":0},{"dist_m":111.1949266,"ele_m":1}]}}
+rows a routes.sql
+write a POST /api/v1/routes/sport-assignments 200 foreign=200 -- {"assignments":[{"route_id":"$drawn$","sport_type":"running"}]}
+write a PUT /api/v1/routes/$route$/tags 200 foreign=404 -- {"tag_ids":["$tag$"]}
+send b PUT /api/v1/routes/$other$/tags 200 owner=a foreign=404 lacks=$tag$ -- {"tag_ids":["$tag$"]}
+write a DELETE /api/v1/routes/$route$/tags/$tag$ 204 foreign=404
+write a POST /api/v1/routes/$route$/tags/$tag$ 204 foreign=404
+send b POST /api/v1/routes/$other$/tags/$tag$ 204 owner=a foreign=404
+send b DELETE /api/v1/routes/$other$/tags/$tag$ 204 owner=a foreign=404
+write a PUT /api/v1/routes/$route$/photos/reorder 200 foreign=404 -- {"photo_ids":["$photo$"]}
+send b PUT /api/v1/routes/$other$/photos/reorder 500 owner=a foreign=404 -- {"photo_ids":["$photo$"]}
+send b DELETE /api/v1/routes/$other$/photos/$photo$ 404 owner=a foreign=404
+write a DELETE /api/v1/routes/$route$/photos/$photo$ 204 foreign=404
+write a POST /api/v1/routes/$route$/relationships 201 foreign=400 -- {"target_route_id":"$copy$","relation_type":"variant_of","operation_id":"synthetic-4"}
+send b POST /api/v1/routes/$other$/relationships 400 owner=a foreign=400 -- {"target_route_id":"$route$","relation_type":"variant_of","operation_id":"synthetic-5"}
+write a POST /api/v1/routes/$route$/publication-privacy-review 201 foreign=400/404 -- {"route_snapshot_id":"$snapshot$","source_route_version":1,"audience_class":"public","owner_confirmed":true}
+send b POST /api/v1/routes/$other$/publication-privacy-review 400/404 owner=a foreign=400 -- {"route_snapshot_id":"$snapshot$","source_route_version":1,"audience_class":"public","owner_confirmed":true}
+send b POST /api/v1/routes/$other$/publish-course 404 owner=a foreign=400 -- {"route_snapshot_id":"$snapshot$","source_route_version":1,"visibility":"private","operation_id":"synthetic-6"}
+write a POST /api/v1/routes/$copy$/snapshots 201 draft=snapshot_id foreign=404 -- {"source_route_version":1,"operation_id":"synthetic-7","reason":"publish"}
+write a POST /api/v1/routes/$copy$/publish-course 201 course=publication_id foreign=404 -- {"route_snapshot_id":"$draft$","source_route_version":1,"visibility":"private","operation_id":"synthetic-8"}
+send b POST /api/v1/routes/$other$/snapshots 201 theirdraft=snapshot_id foreign=404 -- {"source_route_version":1,"operation_id":"synthetic-10","reason":"publish"}
+send b POST /api/v1/routes/$other$/publish-course 201 theircourse=publication_id foreign=404 -- {"route_snapshot_id":"$theirdraft$","source_route_version":1,"visibility":"private","operation_id":"synthetic-11"}
+send b POST /api/v1/route-publications/$theircourse$/relationships 400/404 owner=a foreign=400/404 -- {"target_publication_id":"$course$","relation_type":"variant_of","operation_id":"synthetic-12"}
+write a POST /api/v1/route-publications/$publication$/relationships 201 foreign=400/404 -- {"target_publication_id":"$course$","relation_type":"variant_of","operation_id":"synthetic-9"}
+write a DELETE /api/v1/routes/$copy$ 204 foreign=404
+
+# The answer comes from the map data and is stored nowhere.
+read a POST /api/v1/routing/route 200 has=1.005 -- {"waypoints":[[1.0,1.0],[1.01,1.005]],"profile":"trekking"}
+# The same from the own routing tiles.
+read a POST /api/v1/routing/route-internal 200 has=:"LineString -- {"from":[1.5,1.5],"to":[1.52,1.52],"config":{"profile":"trekking"}}
+# Suggestions of round trips, which are not stored either.
+read a POST /api/v1/routes/suggest 200 has=:"LineString -- {"start":[1.515,1.515],"round_trip":true,"target_distance_m":3000,"sport_type":"cycling","profile":"trekking"}
+
 read a GET /api/v1/routing/status 200 has="routing_available":true
 read a GET /api/v1/routing/profiles/defaults/trekking 200 has=:"trekking"
 write a POST /api/v1/routing/profiles/ 201 profile=id -- {"name":"Synthetic profile","base_profile":"trekking","sport_types":["cycling"],"config":{"profile":"trekking","uphill_cost":1,"downhill_cost":60,"allow_ferries":true,"uphill_cutoff_pct":1.5,"downhill_cutoff_pct":1.5,"elev_penalty_buffer_m":5,"elev_max_buffer_m":10,"elev_buffer_reduce":0,"allow_steps":true,"turn_cost":90,"pass0_coefficient":3}}
 read a GET /api/v1/routing/profiles/ 200 has=$profile$
 read a GET /api/v1/routing/profiles/$profile$/export 200 has="allow_ferries":true foreign=403/404
+write a POST /api/v1/routing/profiles/import 200 -- @profile
+write a PUT /api/v1/routing/profiles/$profile$ 200 foreign=403/404 -- {"name":"Synthetic profile renamed","base_profile":"trekking","sport_types":["cycling"],"config":{"profile":"trekking","uphill_cost":1,"downhill_cost":60,"allow_ferries":true,"uphill_cutoff_pct":1.5,"downhill_cutoff_pct":1.5,"elev_penalty_buffer_m":5,"elev_max_buffer_m":10,"elev_buffer_reduce":0,"allow_steps":true,"turn_cost":90,"pass0_coefficient":3}}
+write a DELETE /api/v1/routing/profiles/$profile$ 204 foreign=404
 
 # Targets that their owner shares by link. The second link is revoked.
 write a POST /api/v1/access-scopes 201 scope=scope.id link=link_tokens.0.token revoked=link_tokens.1.token grant=link_tokens.1.grant_id -- {"scope_kind":"manual","grants":[{"principal_kind":"link_token","permission":"view"},{"principal_kind":"link_token","permission":"view"}]}
+send b POST /api/v1/access-scopes 201 theirscope=scope.id -- {"scope_kind":"manual","grants":[{"principal_kind":"link_token","permission":"view"}]}
+send b PATCH /api/v1/access-scopes/$theirscope$ 404 owner=a foreign=404 -- {"revoke_grant_ids":["$grant$"]}
 write a PATCH /api/v1/access-scopes/$scope$ 200 foreign=404 -- {"revoke_grant_ids":["$grant$"]}
 read a GET /api/v1/access-scopes 200 has=$scope$
 write a POST /api/v1/target-places 201 place=place.id foreign=400 -- {"name":"Synthetic place","place_kind":"custom","geometry":"{\"type\":\"Point\",\"coordinates\":[1,1]}","visibility":"shared","access_scope_id":"$scope$","origin_key":"manual"}
 write a POST /api/v1/target-regions 201 region=region.id foreign=400 -- {"name":"Synthetic region","region_kind":"custom","geometry":"{\"type\":\"Polygon\",\"coordinates\":[[[1,1],[1.1,1],[1.1,1.1],[1,1]]]}","visibility":"shared","access_scope_id":"$scope$","origin_key":"manual"}
 write a POST /api/v1/target-collections 201 collection=collection.id foreign=400 -- {"name":"Synthetic collection","collection_kind":"custom","visibility":"shared","access_scope_id":"$scope$","origin_key":"manual"}
-write a POST /api/v1/target-collections/$collection$/members 201 foreign=404 -- {"member_kind":"place","member_id":"$place$","origin_key":"manual"}
+write a POST /api/v1/target-collections/$collection$/members 201 member=member.id foreign=404 -- {"member_kind":"place","member_id":"$place$","origin_key":"manual"}
 write a POST /api/v1/target-overlays/reports 201 report=report.id foreign=404 -- {"subject_kind":"place","subject_id":"$place$","report_type":"condition","visibility":"shared","access_scope_id":"$scope$","description":"Synthetic report","observed_at":"2026-11-03T08:00:00Z"}
 write a POST /api/v1/target-overlays/content 201 content=content.id foreign=404 -- {"subject_kind":"place","subject_id":"$place$","content_kind":"comment","payload":{"text":"Synthetic note"},"visibility":"private"}
 rows a planning.sql
@@ -52,7 +96,7 @@ read a GET /api/v1/target-overlays/summary?subject_kind=place&subject_id=$place$
 
 # The steward: b looks after the place of a until a takes the role back.
 write a POST /api/v1/governance-scopes 201 area=scope.id -- {"kind":"user_space","owner_scope":"user","visibility":"private","origin_key":"manual"}
-write a POST /api/v1/governance-scopes/$area$/bindings 201 foreign=404 -- {"target_kind":"place","target_id":"$place$","binding_reason":"manual_delegation","permissions_scope":"full","source":"owner_assignment"}
+write a POST /api/v1/governance-scopes/$area$/bindings 201 binding=binding.id foreign=404 -- {"target_kind":"place","target_id":"$place$","binding_reason":"manual_delegation","permissions_scope":"full","source":"owner_assignment"}
 read a GET /api/v1/governance-scopes 200 has=$area$
 read a GET /api/v1/governance-scopes/$area$ 200 has=$area$ foreign=404 admin=same
 send b GET /api/v1/governance/effective-targets 200 lacks=$place$
@@ -71,3 +115,32 @@ send b GET /api/v1/target-places/$place$ 404 owner=a foreign=200
 send b GET /api/v1/target-places 200 lacks=$place$
 send b GET /api/v1/target-overlays/summary?subject_kind=place&subject_id=$place$ 404 owner=a foreign=200
 send b GET /api/v1/governance-scopes/$area$ 404 owner=a foreign=200
+
+# What the owner changes and deletes at last, each with the own list or area
+# of another account that names an object of this one.
+write b POST /api/v1/target-collections 201 list=collection.id -- {"name":"Synthetic other","collection_kind":"custom","visibility":"private","origin_key":"manual"}
+write b POST /api/v1/governance-scopes 201 space=scope.id -- {"kind":"user_space","owner_scope":"user","visibility":"private","origin_key":"manual"}
+send b POST /api/v1/target-collections/$list$/members 404 owner=a foreign=404 -- {"member_kind":"place","member_id":"$place$","origin_key":"manual"}
+send b PATCH /api/v1/target-collections/$list$/members/$member$ 404 owner=a foreign=404 -- {"sort_order":3}
+send b DELETE /api/v1/target-collections/$list$/members/$member$ 404 owner=a foreign=404
+send b PATCH /api/v1/target-collections/$list$ 400 owner=a foreign=404 -- {"visibility":"shared","access_scope_id":"$scope$"}
+write b POST /api/v1/target-places 201 spot=place.id -- {"name":"Synthetic other","place_kind":"custom","geometry":"{\"type\":\"Point\",\"coordinates\":[1,1]}","visibility":"private","origin_key":"manual"}
+write b POST /api/v1/target-regions 201 land=region.id -- {"name":"Synthetic other","region_kind":"custom","geometry":"{\"type\":\"Polygon\",\"coordinates\":[[[1,1],[1.1,1],[1.1,1.1],[1,1]]]}","visibility":"private","origin_key":"manual"}
+send b PATCH /api/v1/target-places/$spot$ 400 owner=a foreign=404 -- {"visibility":"shared","access_scope_id":"$scope$"}
+send b PATCH /api/v1/target-regions/$land$ 400 owner=a foreign=404 -- {"visibility":"shared","access_scope_id":"$scope$"}
+send b PATCH /api/v1/routes/$other$ 200 owner=a foreign=404 -- {"visibility":"shared","access_scope_id":"$scope$"}
+send b POST /api/v1/governance-scopes/$space$/bindings 404 owner=a foreign=404 -- {"target_kind":"place","target_id":"$place$","binding_reason":"manual_delegation","permissions_scope":"full","source":"owner_assignment"}
+send b PATCH /api/v1/governance-scopes/$space$/bindings/$binding$ 404 owner=a foreign=404 -- {"revoked_at":"2100-01-01T10:00:00Z"}
+send b PATCH /api/v1/governance-scopes/$space$/roles/$role$ 404 owner=a foreign=404 -- {"revoked_at":"2100-01-01T10:00:00Z"}
+write a PATCH /api/v1/target-places/$place$ 200 foreign=404 -- {"name":"Synthetic place renamed"}
+write a PATCH /api/v1/target-regions/$region$ 200 foreign=404 -- {"name":"Synthetic region renamed"}
+write a PATCH /api/v1/target-collections/$collection$ 200 foreign=404 -- {"name":"Synthetic collection renamed"}
+write a PATCH /api/v1/target-collections/$collection$/members/$member$ 200 foreign=404 -- {"sort_order":2}
+write a DELETE /api/v1/target-collections/$collection$/members/$member$ 200 foreign=404
+write a POST /api/v1/target-overlays/reports/$report$/status 201 foreign=404 -- {"status":"resolved","reason":"Synthetic"}
+write a DELETE /api/v1/target-overlays/content/$content$ 200 foreign=404
+write a PATCH /api/v1/governance-scopes/$area$ 200 foreign=404 -- {"visibility":"shared"}
+write a PATCH /api/v1/governance-scopes/$area$/bindings/$binding$ 200 foreign=404 -- {"revoked_at":"2100-01-01T10:00:00Z"}
+write a DELETE /api/v1/target-places/$place$ 200 foreign=404
+write a DELETE /api/v1/target-regions/$region$ 200 foreign=404
+write a DELETE /api/v1/target-collections/$collection$ 200 foreign=404
