@@ -225,15 +225,7 @@ func (r *SingleGraphReader) EdgeGeometry(handle uint64) ([]int32, []int32) {
 
 func (r *SingleGraphReader) EdgeOSMID(handle uint64) int64 {
 	_, edgeIdx := SplitGlobalNodeID(handle)
-	g := r.G
-	if len(g.EdgeOSMIdx) == 0 || len(g.OSMIDPool) == 0 {
-		return 0
-	}
-	osmIdx := g.EdgeOSMIdx[edgeIdx]
-	if int(osmIdx) >= len(g.OSMIDPool) {
-		return 0
-	}
-	return g.OSMIDPool[osmIdx]
+	return r.G.EdgeOSMID(edgeIdx)
 }
 
 func (r *SingleGraphReader) EdgeTags2(handle uint64) uint64 {

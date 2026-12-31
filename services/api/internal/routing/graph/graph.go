@@ -91,6 +91,19 @@ type Graph struct {
 	mmapFile *os.File // underlying file; closed after Munmap
 }
 
+// EdgeOSMID returns the OSM way of an edge, or 0 when the graph holds no
+// way IDs.
+func (g *Graph) EdgeOSMID(edge uint32) int64 {
+	if len(g.EdgeOSMIdx) == 0 || len(g.OSMIDPool) == 0 {
+		return 0
+	}
+	osmIdx := g.EdgeOSMIdx[edge]
+	if int(osmIdx) >= len(g.OSMIDPool) {
+		return 0
+	}
+	return g.OSMIDPool[osmIdx]
+}
+
 // SpatialGrid is a flat grid index for O(1) cell lookup.
 // Nodes are grouped by row-major cell index (r*Cols+c).
 type SpatialGrid struct {
