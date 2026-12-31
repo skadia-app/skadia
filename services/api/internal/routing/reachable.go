@@ -4,6 +4,7 @@
 package routing
 
 import (
+	"cmp"
 	"context"
 	"math"
 	"slices"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/fogleman/delaunay"
 	"github.com/paulmach/orb"
+	"github.com/paulmach/orb/planar"
 	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
 
@@ -195,148 +197,119 @@ func findReachable(ctx context.Context, reader GraphReader, src uint64,
 const reachableCheckCancel = 4096
 
 // AlphaShape computes a concave boundary using Delaunay triangulation.
-// Triangles with circumradius > alpha are removed. Boundary edges of remaining
-// triangles form the alpha shape. If alpha <= 0, auto-calculate from avg edge length.
-// Falls back to ConvexHull (via fogleman/delaunay) if too few points.
+// Triangles with circumradius > alpha are removed. The result is the largest
+// simple ring around the remaining triangles, counter-clockwise. If
+// alpha <= 0, it is twice the average edge length. Returns nil if there are
+// too few points or no triangle remains. The order of points has no effect.
 func AlphaShape(points []orb.Point, alpha float64) orb.Ring {
+	points = slices.Clone(points)
+	slices.SortFunc(points, func(a, b orb.Point) int {
+		return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]))
+	})
+	points = slices.Compact(points)
 	if len(points) < 3 {
 		return nil
 	}
 
-	// Convert to delaunay.Point
 	dPoints := make([]delaunay.Point, len(points))
 	for i, p := range points {
 		dPoints[i] = delaunay.Point{X: p[0], Y: p[1]}
 	}
-
 	tri, err := delaunay.Triangulate(dPoints)
 	if err != nil || len(tri.Triangles) < 3 {
 		return nil
 	}
-
-	// Auto-alpha: average edge length x 2
 	if alpha <= 0 {
-		totalLen := 0.0
-		numEdges := 0
-		for i := 0; i < len(tri.Triangles); i += 3 {
-			for j := range 3 {
-				a := dPoints[tri.Triangles[i+j]]
-				b := dPoints[tri.Triangles[i+(j+1)%3]]
-				dx := a.X - b.X
-				dy := a.Y - b.Y
-				totalLen += math.Sqrt(dx*dx + dy*dy)
-				numEdges++
+		alpha = averageEdgeLength(tri) * 2
+	}
+	kept := make([]bool, len(tri.Triangles)/3)
+	for i := range kept {
+		corners := tri.Triangles[3*i : 3*i+3]
+		kept[i] = circumradius(dPoints[corners[0]], dPoints[corners[1]], dPoints[corners[2]]) <= alpha
+	}
+
+	var best orb.Ring
+	bestArea := 0.0
+	for _, loop := range boundaryLoops(tri, kept) {
+		for _, simple := range splitAtRepeats(loop) {
+			ring := make(orb.Ring, 0, len(simple)+1)
+			for _, corner := range simple {
+				ring = append(ring, points[corner])
+			}
+			ring = append(ring, ring[0])
+			if area := math.Abs(planar.Area(ring)); area > bestArea {
+				best, bestArea = ring, area
 			}
 		}
-		alpha = (totalLen / float64(numEdges)) * 2.0
 	}
-
-	// Filter triangles by circumradius
-	type edge struct{ a, b int }
-	edgeCount := make(map[edge]int)
-
-	for i := 0; i < len(tri.Triangles); i += 3 {
-		ia, ib, ic := tri.Triangles[i], tri.Triangles[i+1], tri.Triangles[i+2]
-		pa, pb, pc := dPoints[ia], dPoints[ib], dPoints[ic]
-
-		// Circumradius
-		cr := circumradius(pa, pb, pc)
-		if cr > alpha {
-			continue // remove this triangle
-		}
-
-		// Count boundary edges (edges appearing in only 1 kept triangle)
-		edges := [3]edge{
-			{min(ia, ib), max(ia, ib)},
-			{min(ib, ic), max(ib, ic)},
-			{min(ic, ia), max(ic, ia)},
-		}
-		for _, e := range edges {
-			edgeCount[e]++
-		}
+	if best != nil && best.Orientation() == orb.CW {
+		best.Reverse()
 	}
+	return best
+}
 
-	// Boundary edges: count == 1
-	boundaryEdges := make(map[int][]int) // node -> connected boundary nodes
-	for e, cnt := range edgeCount {
-		if cnt == 1 {
-			boundaryEdges[e.a] = append(boundaryEdges[e.a], e.b)
-			boundaryEdges[e.b] = append(boundaryEdges[e.b], e.a)
-		}
+func averageEdgeLength(tri *delaunay.Triangulation) float64 {
+	total := 0.0
+	for edge, corner := range tri.Triangles {
+		a, b := tri.Points[corner], tri.Points[tri.Triangles[nextInTriangle(edge)]]
+		total += math.Hypot(a.X-b.X, a.Y-b.Y)
 	}
+	return total / float64(len(tri.Triangles))
+}
 
-	if len(boundaryEdges) < 3 {
-		return nil
+// nextInTriangle returns the edge that follows in the same triangle. Edge i
+// starts at corner i of the triangulation and belongs to triangle i/3.
+func nextInTriangle(edge int) int {
+	if edge%3 == 2 {
+		return edge - 2
 	}
+	return edge + 1
+}
 
-	// Walk boundary to form ring (take the largest connected component)
-	visited := make(map[int]bool)
-	var bestRing orb.Ring
-
-	for startNode := range boundaryEdges {
-		if visited[startNode] {
+// boundaryLoops walks along the edges between kept and removed triangles. At
+// each corner it turns through the neighbouring kept triangles, so a walk
+// neither ends early nor crosses itself. A loop can pass a corner twice.
+func boundaryLoops(tri *delaunay.Triangulation, kept []bool) [][]int {
+	inside := func(edge int) bool { return edge >= 0 && kept[edge/3] }
+	walked := make([]bool, len(tri.Triangles))
+	var loops [][]int
+	for start := range tri.Triangles {
+		if !inside(start) || inside(tri.Halfedges[start]) || walked[start] {
 			continue
 		}
-		var ring orb.Ring
-		cur := startNode
-		prev := -1
-		for {
-			visited[cur] = true
-			ring = append(ring, orb.Point{dPoints[cur].X, dPoints[cur].Y})
-			neighbors := boundaryEdges[cur]
-			next := -1
-			if prev >= 0 && len(neighbors) > 1 {
-				// Angle-based selection: pick neighbor with smallest CW turn
-				// (right-hand rule traces outer boundary correctly at degree>2 nodes)
-				inAngle := math.Atan2(dPoints[cur].Y-dPoints[prev].Y, dPoints[cur].X-dPoints[prev].X)
-				reverseAngle := inAngle + math.Pi
-				bestAngle := 4 * math.Pi // larger than any possible
-				for _, n := range neighbors {
-					if n == prev || visited[n] {
-						continue
-					}
-					outAngle := math.Atan2(dPoints[n].Y-dPoints[cur].Y, dPoints[n].X-dPoints[cur].X)
-					// CCW angle from reverse incoming to outgoing, normalized to [0, 2π)
-					angle := outAngle - reverseAngle
-					for angle < 0 {
-						angle += 2 * math.Pi
-					}
-					for angle >= 2*math.Pi {
-						angle -= 2 * math.Pi
-					}
-					if angle < bestAngle {
-						bestAngle = angle
-						next = n
-					}
-				}
-			} else {
-				// First node or single neighbor: pick any unvisited
-				for _, n := range neighbors {
-					if n != prev && !visited[n] {
-						next = n
-						break
-					}
-				}
+		var loop []int
+		for edge := start; !walked[edge]; {
+			walked[edge] = true
+			loop = append(loop, tri.Triangles[edge])
+			edge = nextInTriangle(edge)
+			for inside(tri.Halfedges[edge]) {
+				edge = nextInTriangle(tri.Halfedges[edge])
 			}
-			if next == -1 {
-				break
-			}
-			prev = cur
-			cur = next
 		}
-		// Close ring
-		if len(ring) > 2 {
-			ring = append(ring, ring[0])
-		}
-		if len(ring) > len(bestRing) {
-			bestRing = ring
-		}
+		loops = append(loops, loop)
 	}
+	return loops
+}
 
-	if len(bestRing) < 4 {
-		return nil
+// splitAtRepeats cuts a loop that passes a corner more than once into loops
+// that pass every corner once.
+func splitAtRepeats(loop []int) [][]int {
+	var parts [][]int
+	var open []int
+	place := make(map[int]int, len(loop))
+	for _, corner := range loop {
+		if at, ok := place[corner]; ok {
+			parts = append(parts, slices.Clone(open[at:]))
+			for _, closed := range open[at+1:] {
+				delete(place, closed)
+			}
+			open = open[:at+1]
+			continue
+		}
+		place[corner] = len(open)
+		open = append(open, corner)
 	}
-	return bestRing
+	return append(parts, open)
 }
 
 func circumradius(a, b, c delaunay.Point) float64 {
