@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -96,6 +96,7 @@ vi.mock('@/lib/globalSportSettings', () => ({
 
 // ── Subject ───────────────────────────────────────────────────────────────────
 
+import { fetchSportTypeStats } from '@/api/stats'
 import YearProgressionFullscreenModal from '../YearProgressionFullscreenModal'
 
 function wrapper(ui: React.ReactElement) {
@@ -421,6 +422,70 @@ describe('YearProgressionFullscreenModal — page filter', () => {
     expect(lastParams(mockFetchYearProgression).country).toBe('AT')
   })
 
+  describe('with activities that all have a sub type', () => {
+    beforeEach(() => {
+      vi.mocked(fetchSportTypeStats).mockResolvedValue([
+        { sport_type: 'cycling', sub_type: 'road', count: 3 },
+        { sport_type: 'cycling', sub_type: 'mountain', count: 2 },
+        { sport_type: 'running', sub_type: 'trail', count: 1 },
+        // Stays unchecked, so that a choice never amounts to all sports.
+        { sport_type: 'swimming', sub_type: 'open_water', count: 1 },
+      ])
+    })
+    afterEach(() => {
+      vi.mocked(fetchSportTypeStats).mockResolvedValue([])
+    })
+
+    const box = (name: RegExp) => screen.getByRole('checkbox', { name })
+    const road = /Rennrad/
+    const mountain = /MTB$/
+    const sent = () => lastParams(mockFetchYearProgression).sport_type.split(',')
+
+    /** The page shows all cycling; the picker hides what has no activity. */
+    async function openCycling() {
+      open('sport_type=cycling')
+      await userEvent.click(screen.getByRole('button', { name: 'Radfahrten' }))
+      await waitFor(() => expect(screen.queryByRole('checkbox', { name: /Cyclocross/ })).not.toBeInTheDocument())
+    }
+
+    it('shows a sport of the page without a sub type as its sub types', async () => {
+      await openCycling()
+
+      expect(box(road)).toBeChecked()
+      expect(box(mountain)).toBeChecked()
+    })
+
+    it('can leave one sub type out', async () => {
+      await openCycling()
+
+      await userEvent.click(box(mountain))
+
+      expect(sent()).toContain('cycling:road')
+      expect(sent()).not.toContain('cycling:mountain')
+      expect(sent()).not.toContain('cycling')
+    })
+
+    it('keeps every sub type when another sport is added', async () => {
+      await openCycling()
+      await userEvent.click(screen.getByRole('button', { name: 'Läufe' }))
+
+      await userEvent.click(box(/Trail/))
+
+      expect(sent()).toEqual(expect.arrayContaining(['cycling:road', 'cycling:mountain', 'running:trail']))
+    })
+  })
+
+  it('checks every running entry of a page filtered to running, and no other sport of the group', async () => {
+    open('sport_type=running')
+    await userEvent.click(screen.getByRole('button', { name: 'Läufe' }))
+
+    const running = screen.getAllByRole('checkbox', { name: /^Laufen/ })
+    expect(running.length).toBeGreaterThan(1)
+    for (const entry of running) expect(entry).toBeChecked()
+    // The group holds walking and hiking too.
+    expect(screen.getByRole('checkbox', { name: 'Wandern' })).not.toBeChecked()
+  })
+
   it('selects all years of the rolling view when none of the chosen ones has figures there', async () => {
     const figures = (year: number) => ({
       year,
@@ -444,6 +509,17 @@ describe('YearProgressionFullscreenModal — page filter', () => {
     for (const name of ['2024', '2025']) {
       expect(await screen.findByRole('button', { name })).toHaveAttribute('aria-pressed', 'true')
     }
+  })
+
+  it('keeps a sport of the page that has no sub type when another one is added', async () => {
+    open('sport_type=cycling')
+    await userEvent.click(screen.getByRole('button', { name: 'Läufe' }))
+
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Laufen: Trail' }))
+
+    // All of cycling stays: its sub types and what has none.
+    const sports = lastParams(mockFetchYearProgression).sport_type.split(',')
+    expect(sports).toEqual(expect.arrayContaining(['cycling:', 'cycling:road', 'cycling:bmx', 'running:trail']))
   })
 
   it('drops the sport filter of the page when all sports are chosen here', async () => {

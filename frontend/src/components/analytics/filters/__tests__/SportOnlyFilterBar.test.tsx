@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import SportOnlyFilterBar, { expandSportSelection } from '../SportOnlyFilterBar'
 import type { SportOnlyFilterValue } from '../SportOnlyFilterBar'
+import { generateActivityFilterOptions, getOptionKey } from '@/lib/sportOptions'
 
 // Mock child components that have complex dependencies.
 vi.mock('@/components/sport/SportFilter', () => ({
@@ -157,13 +158,22 @@ describe('expandSportSelection', () => {
     warnSpy.mockRestore()
   })
 
-  it('handles mixed category expansion and sport:subtype without bare-token drift', () => {
+  it('keeps every entry of the picker that has no sub type', () => {
+    const bare = generateActivityFilterOptions('en')
+      .flatMap(group => (group.children ?? [group]).map(getOptionKey))
+      .filter(key => !key.includes(':'))
+    expect(bare).toContain('running')
+
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const result = expandSportSelection(['cycling', 'cycling:road'])
-    // 'cycling' is not a category key — it should be dropped
-    expect(result).not.toContain('cycling')
-    // 'cycling:road' passes through unchanged
-    expect(result).toContain('cycling:road')
+    expect(expandSportSelection(bare)).toEqual(bare)
+    expect(warnSpy).not.toHaveBeenCalled()
     warnSpy.mockRestore()
+  })
+
+  it('means only the entries without a sub type once sub types of the sport are chosen too', () => {
+    // The bare token would take in the sub types that are not chosen.
+    const result = expandSportSelection(['running', 'running:trail', 'hiking'])
+    expect(result).toEqual(['running:', 'running:trail', 'hiking'])
+    expect(expandSportSelection(result)).toEqual(result)
   })
 })
