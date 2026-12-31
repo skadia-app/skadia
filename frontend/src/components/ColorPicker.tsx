@@ -12,6 +12,8 @@ export interface ColorPickerProps {
   onCancel?: () => void
   /** A mixed selection has a display swatch but no initial color to save. */
   mixed?: boolean
+  /** Names the swatch for screen readers. Without it, only the color is read out. */
+  label?: string
   className?: string
 }
 
@@ -62,7 +64,7 @@ const GH = 150 // gradient height
  * - Normal view: only a colored swatch button.
  * - Click: opens a popover with hue/saturation gradient, hue slider and hex input.
  */
-function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }: ColorPickerProps) {
+function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, label, className }: ColorPickerProps) {
   const { t } = useTranslation()
   const confirmMode = !!onConfirm
   const swatchRef = useRef<HTMLButtonElement>(null)
@@ -212,6 +214,8 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }:
         className="w-7 h-6 rounded border border-neutral-300 dark:border-neutral-600 cursor-pointer flex-shrink-0"
         style={{ backgroundColor: value }}
         title={value}
+        aria-label={label && `${label}: ${value}`}
+        aria-expanded={open}
       />
 
       {open &&
@@ -220,6 +224,10 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }:
             ref={popoverRef}
             style={{ position: 'fixed', top: popoverPos.top, left: popoverPos.left, zIndex: 9999 }}
             className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-xl p-2 space-y-2"
+            // The focus stays where it is, so that Escape closes the picker and not what lies below it.
+            onMouseDown={event => {
+              if (event.target !== inputRef.current) event.preventDefault()
+            }}
           >
             {/* Saturation / Value gradient */}
             <div
@@ -232,6 +240,7 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }:
                 borderRadius: 4,
                 cursor: 'crosshair',
                 userSelect: 'none',
+                touchAction: 'none',
               }}
               onPointerDown={e => {
                 e.currentTarget.setPointerCapture(e.pointerId)
@@ -283,6 +292,7 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, className }:
                 position: 'relative',
                 cursor: 'pointer',
                 userSelect: 'none',
+                touchAction: 'none',
               }}
               onPointerDown={e => {
                 e.currentTarget.setPointerCapture(e.pointerId)

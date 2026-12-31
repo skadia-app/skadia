@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { i18n } from '@/i18n/i18n'
 import ColorPicker from '../ColorPicker'
 
@@ -42,6 +42,21 @@ describe('ColorPicker', () => {
     await user.keyboard('{Escape}')
     expect(swatch).toHaveFocus()
     expect(change).not.toHaveBeenCalled()
+  })
+
+  it('keeps the focus while a color is picked, so that Escape closes only the picker', async () => {
+    const { user, swatch } = renderPicker(false)
+    const below = vi.fn()
+    window.addEventListener('keydown', below)
+    onTestFinished(() => window.removeEventListener('keydown', below))
+    await user.click(swatch)
+    const hue = screen.getByRole('textbox').previousElementSibling as HTMLElement
+    hue.setPointerCapture = vi.fn()
+    await user.click(hue)
+    expect(swatch).toHaveFocus()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(below).not.toHaveBeenCalled()
   })
 
   it('lets a controlled preview accept all six digits before saving', async () => {
