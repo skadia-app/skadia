@@ -1,8 +1,9 @@
 name: Map templates
 
 # Asks the services behind the map templates (frontend/src/lib/mapLayerTemplates.ts)
-# whether they still send images to browsers, still offer the layers and still
-# name the terms of use that were checked. A failed scheduled run opens an issue.
+# and the shipped weather maps (migration map_layers_weather) whether they still
+# send images to browsers, still offer the layers and still name the terms of use
+# that were checked. A failed scheduled run opens an issue.
 
 on:
   schedule:
@@ -12,9 +13,19 @@ on:
     paths:
       - .github/workflows/map-templates.yml
       - frontend/live/**
+      - frontend/src/lib/limitedLoad.ts
       - frontend/src/lib/mapLayerTemplates.ts
+      - frontend/src/lib/mapService.ts
+      - frontend/src/lib/mapServiceAddress.ts
+      - frontend/src/lib/overlayService.ts
+      - frontend/src/lib/serviceCapabilities.ts
+      - frontend/src/lib/shippedOverlays.ts
+      - frontend/src/lib/tileTemplate.ts
       - frontend/src/lib/wmsAddress.ts
+      - frontend/src/lib/wmsCapabilities.ts
+      - frontend/src/lib/wmsTime.ts
       - frontend/vitest.live.config.ts
+      - services/api/internal/migrate/migrations/*_map_layers_weather.up.sql
 
 permissions:
   contents: read
