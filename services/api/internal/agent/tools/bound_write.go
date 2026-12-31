@@ -197,7 +197,7 @@ func (e *ExecutionEnvelope) boundPayload(ctx context.Context, tool *Tool, req Co
 			return tool.Bound.Prepare(ctx, deps, userID, args, selection)
 		}
 	}
-	payload, err = e.preparePayload(dbaccount.AsReadOnly(ctx), tool, prepare, req)
+	payload, err = e.withServices(ctx, req.UserID).preparePayload(dbaccount.AsReadOnly(ctx), tool, prepare, req)
 	return payload, expires, err
 }
 

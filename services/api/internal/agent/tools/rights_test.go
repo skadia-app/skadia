@@ -60,7 +60,8 @@ func TestEveryToolDeclaresRights(t *testing.T) {
 			continue
 		}
 		writes[entry.Areas[0]]++
-		if public || len(entry.Areas) != 1 {
+		// The route to save was planned with the user's profiles.
+		if public || len(entry.Areas) != 1 && name != "save_planned_route" {
 			t.Errorf("write tool %s: areas %v, want one data area", name, entry.Areas)
 		}
 	}

@@ -56,7 +56,7 @@ func TestPlanRouteBetweenConvertsNamedLatLngToLegacyLonLatPreview(t *testing.T) 
 	var gotQuery string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotQuery = r.URL.RawQuery
-		_ = json.NewEncoder(w).Encode(map[string]any{"type": "FeatureCollection", "features": []any{}})
+		_, _ = w.Write([]byte(serviceLine(shortLine, shortSums)))
 	}))
 	defer server.Close()
 
@@ -77,9 +77,8 @@ func TestPlanRouteBetweenConvertsNamedLatLngToLegacyLonLatPreview(t *testing.T) 
 			t.Fatalf("query missing %q in %q", want, gotQuery)
 		}
 	}
-	got := result.(map[string]any)
-	if got["agent_tool"] != "plan_route_between" {
-		t.Fatalf("agent_tool = %#v, want plan_route_between", got["agent_tool"])
+	if answer := result.(*routeAnswer); !slices.Equal(answer.ResolvedPoints, []string{"Synthetic Start", "coordinate"}) || answer.EndOffsetM == 0 {
+		t.Fatalf("answer = %+v", answer)
 	}
 }
 
@@ -93,7 +92,7 @@ func TestPlanRouteBetweenCoverageAcceptsOwnedUserLocationRefs(t *testing.T) {
 	called := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
-		_ = json.NewEncoder(w).Encode(map[string]any{"type": "FeatureCollection", "features": []any{}})
+		_, _ = w.Write([]byte(serviceLine(shortLine, shortSums)))
 	}))
 	defer server.Close()
 

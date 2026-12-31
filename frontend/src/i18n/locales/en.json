@@ -11350,6 +11350,11 @@
           "gearUsage": "Gear usage",
           "liftStats": "Lift values",
           "gearUsageMayChange": "This may also change gear usage."
+        },
+        "plannedRoute": {
+          "label": "Short label",
+          "waypoints": "Waypoints ({{count}})",
+          "validUntil": "Preview valid until"
         }
       },
       "unknown": "Decision unknown",
@@ -11558,6 +11563,16 @@
         "execution_failed": "The tool could not complete the operation.",
         "invalid_input": "The tool arguments are missing or invalid.",
         "route_preview_gone": "The route preview is no longer available. The route may already be saved.",
+        "route_too_many_points": "The route was calculated but has too many points to be saved.",
+        "route_too_long": "The route was calculated but is too long to be saved.",
+        "route_too_large": "The route was calculated but its line is too large to be saved.",
+        "route_several_lines": "The route consists of several parts and cannot be saved like this.",
+        "route_via_unmatched": "The route does not pass exactly through every stop, so it cannot be saved.",
+        "route_via_ambiguous": "The route passes a stop more than once. It cannot be saved without a clear match.",
+        "route_unknown_elevation": "The ascent or descent of the route is unknown, so it cannot be saved.",
+        "route_unclear_distance": "The lengths given for the route contradict each other, so it cannot be saved.",
+        "route_incomplete_details": "The details of the route’s sections do not match, so it cannot be saved.",
+        "route_preview_unavailable": "The route was calculated but cannot be kept for saving right now.",
         "call_conflict": "The call ID was already in use.",
         "outcome_unknown": "It is unclear whether the change was saved. Check before asking for it again.",
         "timeout": "The time limit was reached.",

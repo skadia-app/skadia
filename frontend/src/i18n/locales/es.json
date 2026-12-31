@@ -11350,6 +11350,11 @@
           "gearUsage": "Uso del equipamiento",
           "liftStats": "Valores de Lift",
           "gearUsageMayChange": "También puede cambiar el uso del equipamiento."
+        },
+        "plannedRoute": {
+          "label": "Etiqueta corta",
+          "waypoints": "Puntos de paso ({{count}})",
+          "validUntil": "Vista previa válida hasta las"
         }
       },
       "unknown": "Decisión desconocida",
@@ -11558,6 +11563,16 @@
         "execution_failed": "La herramienta no ha podido completar la operación.",
         "invalid_input": "Faltan parámetros de la herramienta o no son válidos.",
         "route_preview_gone": "La vista previa de la ruta ya no está disponible. Es posible que la ruta ya esté guardada.",
+        "route_too_many_points": "La ruta está calculada, pero tiene demasiados puntos para guardarla.",
+        "route_too_long": "La ruta está calculada, pero es demasiado larga para guardarla.",
+        "route_too_large": "La ruta está calculada, pero su trazado es demasiado grande para guardarlo.",
+        "route_several_lines": "La ruta consta de varias partes y no se puede guardar así.",
+        "route_via_unmatched": "La ruta no pasa exactamente por todas las paradas, por lo que no se puede guardar.",
+        "route_via_ambiguous": "La ruta pasa varias veces por una parada. Sin una correspondencia clara no se puede guardar.",
+        "route_unknown_elevation": "Se desconoce la subida o la bajada de la ruta, por lo que no se puede guardar.",
+        "route_unclear_distance": "Las longitudes indicadas para la ruta se contradicen, por lo que no se puede guardar.",
+        "route_incomplete_details": "Los datos de los tramos de la ruta no coinciden, por lo que no se puede guardar.",
+        "route_preview_unavailable": "La ruta está calculada, pero ahora mismo no se puede conservar para guardarla.",
         "call_conflict": "El identificador de la llamada ya estaba en uso.",
         "outcome_unknown": "No está claro si el cambio se ha guardado. Compruébalo antes de volver a pedirlo.",
         "timeout": "Se ha agotado el tiempo.",

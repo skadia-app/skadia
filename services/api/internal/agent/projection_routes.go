@@ -119,18 +119,36 @@ func fitCreatedProfile(obj map[string]any, try func(any) bool) bool {
 	return fit("profile_key", "name", "active_as_default") || fit("profile_key", "active_as_default") || fit("profile_key")
 }
 
-// fitRoutePreview leaves out the geometry, then everything but the measures.
+// fitRoutePreview leaves out names and lists, then everything but the measures
+// and whether the route can be saved. A token stays whole or goes.
 func fitRoutePreview(obj map[string]any, try func(any) bool) bool {
 	rest := maps.Clone(obj)
 	for key, value := range rest {
-		if _, list := value.([]any); list || key == "geometry_geojson" {
+		if _, list := value.([]any); list && key != "computed_from_line" || key == "geometry_geojson" || key == "name_hint" {
 			delete(rest, key)
 		}
 	}
-	rest["geometry_omitted"] = true
+	// Results of earlier versions hold the line itself.
+	if obj["features"] != nil || obj["geometry_geojson"] != nil {
+		rest["geometry_omitted"] = true
+	}
+	saving := []string{"saveable", "was_saveable", "save_obstacle", "route_preview_token", "route_preview_status"}
+	measures := []string{"segment_version_check", "distance_m"}
 	return try(rest) ||
-		try(pickFields(obj, "preview", "segment_version_check", "distance_m", "ascent_m", "profile_key", "route_preview_token", "route_preview_status")) ||
-		try(pickFields(obj, "preview", "segment_version_check", "distance_m"))
+		try(pickFields(obj, slices.Concat(measures, saving, []string{"status", "preview", "ascent_m", "descent_m", "computed_from_line", "profile_key", "save_limit", "route_label", "expires_at"})...)) ||
+		try(pickFields(obj, slices.Concat(measures, saving, []string{"route_label"})...)) ||
+		try(pickFields(obj, slices.Concat(measures, saving)...)) ||
+		try(pickFields(obj, saving...)) ||
+		try(pickFields(obj, measures...))
+}
+
+// describePastRoute keeps a stored answer from promising that the route can
+// still be saved. Its token may be used up or expired by now.
+func describePastRoute(data map[string]any) {
+	if data["saveable"] == true {
+		delete(data, "saveable")
+		data["was_saveable"] = true
+	}
 }
 
 func fitRouteDiagnosis(obj map[string]any, try func(any) bool) bool {

@@ -48,6 +48,10 @@ func refusalStatus(reason string) (string, string) {
 // Only interpret fields for readers with a documented non-error return
 // path for refusals or failures. In particular, SQL rows are opaque.
 func completedRead(tool *Tool, value any) agent.ToolRuntimeResult {
+	if route, ok := value.(*routeAnswer); ok {
+		// The route was calculated, also if it can only be shown.
+		return runtimeResult(route, agent.OutcomeSucceeded, string(route.SaveObstacle))
+	}
 	data, _ := value.(map[string]any)
 	outcome, reason := agent.OutcomeSucceeded, ""
 	switch tool.Name {

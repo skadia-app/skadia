@@ -57,7 +57,7 @@ var refusedWithout = map[agent.ReadScope][]string{
 	agent.ScopePhotos:        {"search_photos_by_content"},
 	agent.ScopePlanning: {
 		"analyze_route_points", "create_routing_profile_variant", "list_routing_profiles", "plan_route",
-		"plan_route_between", "suggest_route_goal",
+		"plan_route_between", "save_planned_route", "suggest_route_goal",
 	},
 	agent.ScopeRoutes: {"geocode_place", "resolve_user_location", "save_planned_route"},
 	agent.ScopeTags: {

@@ -84,7 +84,7 @@ func RouteTools() []*Tool {
 		ListRoutingProfilesTool(),
 		{
 			Name:        "plan_route",
-			Description: "Preview a route between [lng,lat] waypoints via the configured routing service. Never pass the coordinates of a candidate marked orientation_only: ask for an access point. The profile must be a key from list_routing_profiles. This is read-only and never saves a route. BRouter previews may include segments, way types, surfaces, SAC/MTB ranges, and trail visibility when the segment response contains those tags; coverage percentages remain unavailable on this path.",
+			Description: "Preview a route between [lng,lat] waypoints via the configured routing service. Never pass the coordinates of a candidate marked orientation_only: ask for an access point. The profile must be a key from list_routing_profiles. This is read-only and never saves a route. The answer has the measures, whether the route can be saved, or why not, and a route_label that tells routes apart. It has no line and no way types; coverage percentages remain unavailable on this path.",
 			InputSchema: json.RawMessage(`{"type":"object","required":["waypoints","profile"],"properties":{"waypoints":{"type":"array","minItems":2,"maxItems":25,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}}},"profile":{"type":"string"},"profile_params":{"type":"object","additionalProperties":{"type":["string","number","boolean"]}}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: false,

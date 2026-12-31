@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { renderWriteSummary } from './writeSummary'
+import { formatPlannedRoutePreview } from './plannedRoutePreview'
 import { formatRoutingVariantPreview } from './routingVariantPreview'
 import { recomputeLines, selectionLines } from './selectionPreview'
 import type { ToolConfirmRequest } from './ChatToolConfirm'
@@ -171,6 +172,7 @@ function formatPreview(
     const lines: string[] = []
     const kind = textValue(preview.kind)
     if (kind === 'routing_profile_variant') return formatRoutingVariantPreview(preview, t, locale)
+    if (kind === 'planned_route') return formatPlannedRoutePreview(preview, t, formatDistance, locale)
     if (kind === 'external_read') {
       const text = formatExternalReadPreview(preview, t, locale)
       if (text) return text
@@ -192,11 +194,6 @@ function formatPreview(
     }
     const routeName = textValue(preview.name)
     if (routeName) lines.push(`${t('chatPage.confirm.preview.name')}: ${routeName}`)
-    const profile = textValue(preview.profile)
-    if (profile) lines.push(`${t('chatPage.confirm.preview.profile')}: ${profile}`)
-    if (typeof preview.total_distance_m === 'number') {
-      lines.push(`${t('chatPage.confirm.preview.distance')}: ${formatDistance(preview.total_distance_m)}`)
-    }
     if (isRecord(preview.criteria)) {
       lines.push(`${t('chatPage.confirm.preview.selection')}:`)
       lines.push(...selectionLines(preview.criteria, t, formatDistance, locale).map(line => `  ${line}`))

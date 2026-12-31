@@ -75,9 +75,11 @@ func TestPlaceReferenceRoundTrip(t *testing.T) {
 	if got, err := loadPlace(deps, refs[0]); err != nil || got != place {
 		t.Fatalf("place = %+v, %v", got, err)
 	}
-	preview := syntheticRoutePreviewResult(3, 1, false, false)
-	attachRoutePreview(deps, "user", preview, "p", "p", "1")
-	for _, raw := range []string{"", "not-a-route-ref", routeRefPrefix, routeRefPrefix + uuid.NewString(), refs[1], refs[0][len(routeRefPrefix):], routeRefPrefix + preview["route_preview_token"].(string)} {
+	preview, err := calculate(t, deps, serviceLine(shortLine, shortSums), positionsAt([2]float64{11, 48}, [2]float64{11, 48.003}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{"", "not-a-route-ref", routeRefPrefix, routeRefPrefix + uuid.NewString(), refs[1], refs[0][len(routeRefPrefix):], routeRefPrefix + preview.PreviewToken} {
 		if _, err := loadPlace(deps, raw); err != errRoutePointRef {
 			t.Errorf("%q: %v", raw, err)
 		}

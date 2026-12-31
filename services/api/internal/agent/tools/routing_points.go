@@ -92,6 +92,15 @@ func loadPlace(deps *Deps, raw string) (routeResolverRef, error) {
 	return place, nil
 }
 
+// placeAreas are the areas somebody must be able to read to use a place of a
+// source. Public places and coordinates from the call need none.
+var placeAreas = map[string]agent.ReadScope{routeRefSourceUserLocation: agent.ScopeRoutes}
+
+func placeReadable(rights agent.AccessRights, source string) bool {
+	area, own := placeAreas[source]
+	return !own || rights.CanRead(area)
+}
+
 // loadReadablePlace also asks for the rights the call has now. A reference to
 // a saved place carries its name and position. Without the right to saved
 // places it is as unknown as one of another user.
@@ -100,7 +109,7 @@ func loadReadablePlace(ctx context.Context, deps *Deps, raw string) (routeResolv
 	if err != nil {
 		return routeResolverRef{}, err
 	}
-	if place.Source == routeRefSourceUserLocation && !agent.AccessRightsFrom(ctx).CanRead(agent.ScopeRoutes) {
+	if !placeReadable(agent.AccessRightsFrom(ctx), place.Source) {
 		return routeResolverRef{}, errRoutePointRef
 	}
 	return place, nil

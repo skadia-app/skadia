@@ -71,7 +71,7 @@
     "- search_routes: Search activities by place or sport (default 365 days).",
     "- suggest_route_goal: Suggest round trips from a start point with a chosen routing profile.",
     "- create_routing_profile_variant [write]: Save a changed copy of a routing profile under a new name, after the user confirms it.",
-    "- save_planned_route [write]: Save a planned route from a previous route preview after user confirmation.",
+    "- save_planned_route [write]: Save the calculated route of a route_preview_token after user confirmation.",
     "",
     "### segments: Segment existence, efforts, records, and segment filters.",
     "- query_segments: Search segments and user-owned effort history, including personal record and recent…",

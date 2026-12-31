@@ -63,7 +63,7 @@ func TestExecutePlanRouteHTTP(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
 		gotQuery = r.URL.RawQuery
-		_ = json.NewEncoder(w).Encode(map[string]any{"type": "FeatureCollection", "features": []any{}})
+		_, _ = w.Write([]byte(serviceLine(shortLine, shortSums)))
 	}))
 	defer server.Close()
 
@@ -88,7 +88,7 @@ func TestExecutePlanRouteHTTP(t *testing.T) {
 			t.Fatalf("query missing %q in %q", want, gotQuery)
 		}
 	}
-	if result.(map[string]any)["type"] != "FeatureCollection" {
+	if answer := result.(*routeAnswer); answer.Status != routeStatusCalculated || answer.ProfileKey != "hiking-mountain" || answer.Engine != "brouter" {
 		t.Fatalf("unexpected result: %#v", result)
 	}
 }
@@ -121,7 +121,10 @@ func TestExecutePlanRouteAddsWayTagMetadata(t *testing.T) {
 	}))
 	defer server.Close()
 
-	result, err := executePlanRoute(context.Background(), previewDeps(t, server.URL), "", json.RawMessage(`{
+	kept := &memoryReferences{}
+	deps := previewDeps(t, server.URL)
+	deps.services = &readServices{references: kept}
+	result, err := executePlanRoute(context.Background(), deps, "", json.RawMessage(`{
 		"waypoints": [[11.576124,48.137154],[11.576413,48.137263]],
 		"profile": "hiking-mountain"
 	}`))
@@ -131,21 +134,10 @@ func TestExecutePlanRouteAddsWayTagMetadata(t *testing.T) {
 	if !strings.Contains(gotQuery, "profile%3AprocessUnusedTags=1") {
 		t.Fatalf("query missing processUnusedTags=1 in %q", gotQuery)
 	}
-
-	got := result.(map[string]any)
-	if got["routing_engine"] != "brouter" {
-		t.Fatalf("routing_engine = %#v, want brouter", got["routing_engine"])
-	}
-	if got["route_preview_token"] == "" || got["geometry_geojson"] == "" {
-		t.Fatalf("route preview token/geometry missing from %#v", got)
-	}
-	props := got["features"].([]any)[0].(map[string]any)["properties"].(map[string]any)
-	segments, ok := props["segments"].([]map[string]any)
-	if !ok {
-		t.Fatalf("segments type = %T, want []map[string]any", props["segments"])
-	}
-	if len(segments) != 2 {
-		t.Fatalf("segments len = %d, want 2", len(segments))
+	preview := storedPreview(t, kept, result.(*routeAnswer).PreviewToken)
+	var segments []map[string]any
+	if err := json.Unmarshal(preview.Route.Segments[0].SubSegments, &segments); err != nil || len(segments) != 2 {
+		t.Fatalf("segments = %v, %v; want 2", segments, err)
 	}
 	if segments[0]["highway"] != "footway" || segments[0]["surface"] != "paving_stones" || segments[0]["sac_scale"] != "T2" {
 		t.Fatalf("first segment tags = %#v", segments[0])
@@ -153,11 +145,8 @@ func TestExecutePlanRouteAddsWayTagMetadata(t *testing.T) {
 	if segments[1]["highway"] != "path" || segments[1]["surface"] != "ground" || segments[1]["mtb_scale"] != "S2" || segments[1]["trail_visibility"] != "good" {
 		t.Fatalf("second segment tags = %#v", segments[1])
 	}
-	if _, ok := props["sac_ranges"]; !ok {
-		t.Fatalf("sac_ranges missing from %#v", props)
-	}
-	if _, ok := props["mtb_ranges"]; !ok {
-		t.Fatalf("mtb_ranges missing from %#v", props)
+	if enrichment := string(preview.Route.Enrichment); !strings.Contains(enrichment, `"sac_ranges"`) || !strings.Contains(enrichment, `"mtb_ranges"`) || !strings.Contains(enrichment, `"enrichment_version":1`) {
+		t.Fatalf("enrichment = %s", enrichment)
 	}
 }
 
@@ -205,7 +194,7 @@ func TestExecutePlanRoutePreviewDoesNotUseSaveMethod(t *testing.T) {
 	var gotMethod string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotMethod = r.Method
-		_ = json.NewEncoder(w).Encode(map[string]any{"type": "FeatureCollection", "features": []any{}})
+		_, _ = w.Write([]byte(serviceLine(shortLine, shortSums)))
 	}))
 	defer server.Close()
 

@@ -359,7 +359,7 @@
     },
     "save_planned_route": {
       "area": "routing",
-      "summary": "Save a planned route from a previous route preview after user confirmation.",
+      "summary": "Save the calculated route of a route_preview_token after user confirmation.",
       "write": true
     },
     "search_documents": {

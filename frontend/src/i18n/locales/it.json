@@ -11350,6 +11350,11 @@
           "gearUsage": "Uso del Gear",
           "liftStats": "Valori Lift",
           "gearUsageMayChange": "Può cambiare anche l’uso del Gear."
+        },
+        "plannedRoute": {
+          "label": "Sigla",
+          "waypoints": "Punti di passaggio ({{count}})",
+          "validUntil": "Anteprima valida fino alle"
         }
       },
       "unknown": "Decisione sconosciuta",
@@ -11558,6 +11563,16 @@
         "execution_failed": "Lo strumento non ha potuto completare l’operazione.",
         "invalid_input": "I parametri dello strumento mancano o non sono validi.",
         "route_preview_gone": "L’anteprima del percorso non è più disponibile. Il percorso potrebbe essere già salvato.",
+        "route_too_many_points": "Il percorso è stato calcolato, ma ha troppi punti per essere salvato.",
+        "route_too_long": "Il percorso è stato calcolato, ma è troppo lungo per essere salvato.",
+        "route_too_large": "Il percorso è stato calcolato, ma il suo tracciato è troppo grande per essere salvato.",
+        "route_several_lines": "Il percorso è composto da più parti e non può essere salvato così.",
+        "route_via_unmatched": "Il percorso non passa esattamente per tutte le tappe, quindi non può essere salvato.",
+        "route_via_ambiguous": "Il percorso passa più volte per una tappa. Senza una corrispondenza chiara non può essere salvato.",
+        "route_unknown_elevation": "La salita o la discesa del percorso non è nota, quindi non può essere salvato.",
+        "route_unclear_distance": "Le lunghezze indicate per il percorso si contraddicono, quindi non può essere salvato.",
+        "route_incomplete_details": "I dettagli dei tratti del percorso non corrispondono, quindi non può essere salvato.",
+        "route_preview_unavailable": "Il percorso è stato calcolato, ma al momento non può essere conservato per il salvataggio.",
         "call_conflict": "L’identificativo della chiamata era già in uso.",
         "outcome_unknown": "Non è chiaro se la modifica sia stata salvata. Controlla prima di richiederla di nuovo.",
         "timeout": "Il tempo a disposizione è scaduto.",

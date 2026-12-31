@@ -16,6 +16,9 @@ func TestRouteResultsAtSmallBudgets(t *testing.T) {
 	blockedPlan := map[string]any{"status": "blocked", "reason": "missing_route_graph", "next_step": "ask_admin_for_map_data", "missing": cells}
 	block := map[string]any{"status": "blocked", "reason": "orientation_point", "next_step": "ask_for_an_access_point", "point": 3, "fields": []any{long}}
 	preview := map[string]any{"preview": true, "segment_version_check": "open", "distance_m": 1200.5, "ascent_m": 34, "features": []any{long}, "resolved_points": []any{long}, "profile_key": "synthetic", "name_hint": long}
+	const token = "00000000-0000-4000-8000-0000000000aa"
+	saveable := map[string]any{"status": "calculated", "segment_version_check": "open", "profile_key": "synthetic", "routing_profile": long, "routing_engine": "synthetic", "waypoint_count": 25, "line_point_count": 1999, "distance_m": 199999.9, "ascent_m": 1234.5, "descent_m": 1234.5, "computed_from_line": []any{"ascent_m", "descent_m"}, "start_offset_m": 12.3, "saveable": true, "route_label": "K47", "route_preview_token": token, "expires_at": "2026-05-01T08:30:00Z", "resolved_points": []any{long}, "name_hint": long}
+	tooLong := map[string]any{"status": "calculated", "segment_version_check": "open", "profile_key": "synthetic", "routing_profile": long, "distance_m": 234567.8, "ascent_m": 1234.5, "descent_m": 1234.5, "saveable": false, "save_obstacle": "route_too_long", "save_limit": map[string]any{"length_m": 234000, "max_length_m": 200000}, "resolved_points": []any{long}}
 	const profileKey = "00000000-0000-4000-8000-000000000001"
 	profiles := []any{
 		map[string]any{"key": profileKey, "label": "Sample", "suited_for": []any{"round_trip"}, "needs_clarification": []any{"is_electric"}, "own_values": long},
@@ -37,6 +40,14 @@ func TestRouteResultsAtSmallBudgets(t *testing.T) {
 		{"preview", "plan_route_between", OutcomeSucceeded, preview, map[int][]string{
 			500: {`"preview":true`, `"segment_version_check":"open"`, `"distance_m":1200.5`, `"details_limited":true`},
 			200: {`"preview":true`, `"segment_version_check":"open"`, `"distance_m":1200.5`, `"details_limited":true`},
+		}, nil},
+		{"route", "plan_route_between", OutcomeSucceeded, saveable, map[int][]string{
+			500: {`"distance_m":199999.9`, `"saveable":true`, `"route_preview_token":"` + token + `"`, `"route_label":"K47"`, `"expires_at"`, `"computed_from_line"`, `"details_limited":true`},
+			200: {`"saveable":true`, `"route_preview_token":"` + token + `"`, `"details_limited":true`},
+		}, nil},
+		{"route that is too long", "plan_route", OutcomeSucceeded, tooLong, map[int][]string{
+			500: {`"distance_m":234567.8`, `"saveable":false`, `"save_obstacle":"route_too_long"`, `"max_length_m":200000`},
+			200: {`"saveable":false`, `"save_obstacle":"route_too_long"`},
 		}, nil},
 		{"diagnosis", "get_routing_coverage", OutcomeSucceeded, map[string]any{"segments": cells, "route_graph": cells, "elevation": cells, "coverage_layers": cells, "place_search": cells, "legs": []any{long}, "direct_planning": free, "goal_planning": blockedPlan}, map[int][]string{
 			500: {`"reason":"missing_route_graph"`, `"next_step":"ask_admin_for_map_data"`, `"route_guaranteed":false`},
@@ -112,5 +123,20 @@ func TestRouteResultsAtSmallBudgets(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A stored answer keeps its token and the reason why a route could not be
+// saved, but promises nothing about today.
+func TestPastRouteIsNotCalledSaveable(t *testing.T) {
+	for _, tc := range []struct{ data, reason, want string }{
+		{`{"distance_m":1200,"saveable":true,"route_preview_token":"00000000-0000-4000-8000-0000000000aa"}`, "", `"route_preview_token":"00000000-0000-4000-8000-0000000000aa","was_saveable":true`},
+		{`{"distance_m":1200,"saveable":false,"save_obstacle":"route_too_long"}`, "route_too_long", `"reason_code":"route_too_long"`},
+	} {
+		stored := marshalReplay(newProjection("plan_route", tc.data, ResultStatus{Outcome: OutcomeSucceeded, ReasonCode: tc.reason}))
+		got := marshalReplay(historicalProjection(HistoryToolCall{Tool: "plan_route", Result: stored, Structured: true}))
+		if !strings.Contains(got, tc.want) || strings.Contains(got, `"saveable":true`) {
+			t.Errorf("replayed as %s", got)
+		}
 	}
 }

@@ -15,7 +15,7 @@ import (
 // The formats of the stored payloads. An instance reads only its own format.
 const (
 	placeReferenceVersion   = 1
-	previewReferenceVersion = 1
+	previewReferenceVersion = 2
 )
 
 // routeReferences hands out and reads the references of one account. A reader

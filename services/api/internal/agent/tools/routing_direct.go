@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
@@ -59,19 +58,13 @@ func executePlanRouteBetween(ctx context.Context, deps *Deps, userID string, raw
 		return nil, err
 	}
 	result, err := previewDirectRoute(ctx, deps, userID, directRouteRequest{points: points, profileKey: args.ProfileKey, params: args.ProfileParams})
-	if err != nil || result["status"] == routeStatusBlocked {
-		return result, err
+	if answer, ok := result.(*routeAnswer); ok {
+		for _, p := range points {
+			answer.ResolvedPoints = append(answer.ResolvedPoints, p.Name)
+		}
+		answer.NameHint = args.NameHint
 	}
-	names := make([]string, len(points))
-	for i, p := range points {
-		names[i] = p.Name
-	}
-	result["resolved_points"] = names
-	if args.NameHint != "" {
-		result["name_hint"] = args.NameHint
-	}
-	result["agent_tool"] = "plan_route_between"
-	return result, nil
+	return result, err
 }
 
 // directRouteRequest is what both direct tools ask for.
@@ -85,6 +78,7 @@ type directRouteRequest struct {
 type directRoute struct {
 	url          string
 	profile      routingProfile
+	params       map[string]string
 	versionCheck string
 }
 
@@ -125,7 +119,7 @@ func checkDirectRoute(ctx context.Context, deps *Deps, userID string, req direct
 	if err != nil || block != nil {
 		return directRoute{}, block, err
 	}
-	return directRoute{url: requestURL, profile: profile, versionCheck: segments.versionCheck()}, nil, nil
+	return directRoute{url: requestURL, profile: profile, params: params, versionCheck: segments.versionCheck()}, nil, nil
 }
 
 // checkDirectSegments checks the segments under the frames.
@@ -152,7 +146,8 @@ func routingServiceURL(deps *Deps) string {
 	return "http://brouter:17777"
 }
 
-func previewDirectRoute(ctx context.Context, deps *Deps, userID string, req directRouteRequest) (map[string]any, error) {
+// previewDirectRoute returns a block or a *routeAnswer.
+func previewDirectRoute(ctx context.Context, deps *Deps, userID string, req directRouteRequest) (any, error) {
 	route, block, err := checkDirectRoute(ctx, deps, userID, req)
 	if err != nil {
 		return nil, err
@@ -181,32 +176,11 @@ func previewDirectRoute(ctx context.Context, deps *Deps, userID string, req dire
 		return nil, errors.New("routing service sent an unreadable answer")
 	}
 	brouterenrich.InjectWayTagEnrichment(result)
-	// The service must not set the field a block is told apart by.
-	delete(result, "status")
-	result["preview"] = true
-	result["segment_version_check"] = route.versionCheck
-	addPreviewMeasures(result)
-	result["profile_key"] = route.profile.key
-	result["routing_profile"] = route.profile.label
-	result["routing_engine"] = "brouter"
-	attachRoutePreview(deps, userID, result, route.profile.key, route.profile.baseProfile, route.profile.version())
-	return result, nil
-}
-
-// addPreviewMeasures lifts length and ascent out of the geometry, so that they
-// remain when the geometry does not fit.
-func addPreviewMeasures(result map[string]any) {
-	features, _ := result["features"].([]any)
-	if len(features) == 0 {
-		return
+	calculated, err := readServiceRoute(result)
+	if err != nil {
+		return nil, err
 	}
-	feature, _ := features[0].(map[string]any)
-	properties, _ := feature["properties"].(map[string]any)
-	for from, to := range map[string]string{"track-length": "distance_m", "filtered ascend": "ascent_m"} {
-		if v, err := strconv.ParseFloat(fmt.Sprint(properties[from]), 64); err == nil {
-			result[to] = v
-		}
-	}
+	return answerRoute(deps, route, req.points, calculated)
 }
 
 var errPlanRouteURLTooLong = errors.New("routing request URL too large")
@@ -218,7 +192,7 @@ func buildPlanRouteURL(baseURL string, points []routeResolverRef, profile string
 	}
 	lonlats := make([]string, len(points))
 	for i, p := range points {
-		lonlats[i] = fmt.Sprintf("%.6f,%.6f", p.Lng, p.Lat)
+		lonlats[i] = routeCoordinate(p.Lng, p.Lat)
 	}
 	q := u.Query()
 	q.Set("lonlats", strings.Join(lonlats, "|"))

@@ -183,7 +183,7 @@ func TestDirectToolsShareTheirChecks(t *testing.T) {
 	called := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		called++
-		_, _ = w.Write([]byte(`{"type":"FeatureCollection","status":"blocked","features":[{"properties":{"track-length":"1200","filtered ascend":"34"}}]}`))
+		_, _ = w.Write([]byte(strings.Replace(serviceLine(flatLine, `{"track-length":"334","filtered ascend":"34"}`), `{`, `{"status":"blocked",`, 1)))
 	}))
 	defer server.Close()
 	for _, tc := range []struct {
@@ -272,9 +272,9 @@ func TestDirectToolsShareTheirChecks(t *testing.T) {
 		if noLookup {
 			want = versionCheckOpen
 		}
-		m := got.(map[string]any)
-		if m["segment_version_check"] != want || m["preview"] != true || m["distance_m"] != 1200.0 || m["ascent_m"] != 34.0 || m["status"] != nil {
-			t.Errorf("no lookup %t: %v", noLookup, m)
+		m := got.(*routeAnswer)
+		if m.VersionCheck != want || m.DistanceM != 334 || *m.AscentM != 34 || m.Status != routeStatusCalculated {
+			t.Errorf("no lookup %t: %+v", noLookup, m)
 		}
 	}
 	if called != 2 {
