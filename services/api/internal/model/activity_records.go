@@ -558,6 +558,9 @@ type WorkoutActivityRef struct {
 
 // WorkoutStepRecord holds structured workout step data from FIT workout_step messages.
 // Maps to workout_steps table (Spec 4.5).
+//
+// The stored identity of a workout is a hash of the JSON of this struct and of
+// WorkoutRecord. Give new fields omitempty, and never rename or reorder any.
 type WorkoutStepRecord struct {
 	MessageIndex              int16    `json:"message_index"`
 	StepName                  *string  `json:"step_name,omitempty"`

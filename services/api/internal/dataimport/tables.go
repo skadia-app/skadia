@@ -84,9 +84,8 @@ func allTables() []tableSpec {
 			Deferred: []string{"primary_activity_id"},
 		},
 		{
-			// UNIQUE (user_id, source_hash): a workout from the same source
-			// file merges even when it was renamed; name is the fallback for
-			// workouts without a source hash.
+			// UNIQUE (user_id, source_hash): a workout with the same content
+			// merges. Name is the fallback for workouts without a source hash.
 			Name:       "workouts",
 			Phase:      2,
 			PKField:    "id",

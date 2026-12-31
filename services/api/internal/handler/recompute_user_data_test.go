@@ -179,6 +179,27 @@ func (f userDataFixture) workout(t *testing.T, activityID string) (id string, ta
 	return id, *steps[0].TargetValue
 }
 
+// A changed target gives the later ride a workout of its own. The earlier one
+// keeps the targets it was ridden with.
+func TestChangedWorkoutLeavesEarlierActivities(t *testing.T) {
+	f := newUserDataFixture(t)
+	first := f.storedFile(t, "fit", intervalFIT(t, 200))
+	f.recompute(t, first, "metrics", "details")
+	changed := f.storedFile(t, "fit", intervalFIT(t, 250))
+	f.recompute(t, changed, "metrics", "details")
+	repeated := f.storedFile(t, "fit", intervalFIT(t, 200))
+	f.recompute(t, repeated, "metrics", "details")
+
+	firstID, firstTarget := f.workout(t, first)
+	changedID, changedTarget := f.workout(t, changed)
+	if firstTarget != 200 || changedTarget != 250 {
+		t.Errorf("targets %d and %d, want 200 and 250", firstTarget, changedTarget)
+	}
+	if repeatedID, _ := f.workout(t, repeated); repeatedID != firstID || firstID == changedID {
+		t.Errorf("workouts %s, %s, %s: want the first and the last to be the same", firstID, changedID, repeatedID)
+	}
+}
+
 // Metrics alone do not read the workout, so they must not remove it.
 func TestRecomputeOfMetricsKeepsTheWorkout(t *testing.T) {
 	f := newUserDataFixture(t)

@@ -1,10 +1,6 @@
 package fitimport
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
-
 	"github.com/muktihari/fit/profile/basetype"
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
@@ -64,11 +60,6 @@ func ExtractWorkout(workout *mesgdef.Workout) *model.WorkoutRecord {
 		v := workout.PoolLengthUnit.String()
 		rec.PoolLengthUnit = &v
 	}
-
-	// SourceHash: SHA256 of key fields
-	hash := sha256.Sum256(fmt.Appendf(nil, "%s|%d|%d|%d",
-		workout.WktName, workout.Sport, workout.SubSport, workout.NumValidSteps))
-	rec.SourceHash = hex.EncodeToString(hash[:])
 
 	return &rec
 }
