@@ -52,12 +52,16 @@ func maintenanceMode(ctx context.Context, pool *pgxpool.Pool) bool {
 
 // setUpSchema applies the migrations, which also create the roles and apply
 // the access rules. It logs the failing step.
-func setUpSchema(ctx context.Context, db *database.DB) bool {
+func setUpSchema(ctx context.Context, db *database.DB, serverLogins bool) bool {
 	ctx = dbaccount.Setup(ctx)
 	if maintenanceMode(ctx, db.Pool) {
 		return false
 	}
-	if err := migrate.Run(ctx, db.Pool); err != nil {
+	run := migrate.Run
+	if serverLogins {
+		run = migrate.RunWithServerLogins
+	}
+	if err := run(ctx, db.Pool); err != nil {
 		slog.Error("failed to run migrations", "error", err)
 		return false
 	}
@@ -85,7 +89,13 @@ func openRuntime(ctx context.Context, db *database.DB, cfg *config.Config) bool 
 // does the same steps under the same locks. Like a server, it looks for
 // maintenance again after the migrations: it may have waited for their lock.
 func setUpInstallation(ctx context.Context, db *database.DB, cfg *config.Config) bool {
-	return setUpSchema(ctx, db) && !maintenanceMode(dbaccount.Setup(ctx), db.Pool) && prepareInstallation(ctx, db, cfg)
+	if cfg.Database.OwnLogins() {
+		if err := database.CheckServerLogins(cfg.Database.Setup, cfg.Database.Server, cfg.Database.Maps); err != nil {
+			slog.Error("the logins of the server are not configured correctly", "error", err)
+			return false
+		}
+	}
+	return setUpSchema(ctx, db, cfg.Database.OwnLogins()) && !maintenanceMode(dbaccount.Setup(ctx), db.Pool) && prepareInstallation(ctx, db, cfg)
 }
 
 // prepareDatabase runs after worker registration. It logs the failing step
@@ -119,6 +129,13 @@ func prepareInstallation(ctx context.Context, db *database.DB, cfg *config.Confi
 		slog.Error("failed to set the tile server role password; the tile server cannot log in", "role", db.TilesRoleName(), "error", err)
 	} else if !applied {
 		slog.Warn("TILES_DATABASE_URL does not name the tile server role with a password; no role password was changed", "role", db.TilesRoleName())
+	}
+
+	if cfg.Database.OwnLogins() {
+		if err := db.EnsureServerLoginPasswords(ctx, cfg.Database.Server, cfg.Database.Maps); err != nil {
+			slog.Error("the server cannot log in with its own logins", "error", err)
+			return false
+		}
 	}
 
 	if !prepareReadonly(ctx, readerCtx, db, cfg) {

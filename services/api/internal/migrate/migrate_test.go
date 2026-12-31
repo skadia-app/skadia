@@ -218,7 +218,7 @@ func TestRunWaitsForAnotherProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait := testLockWait
-	if err := run(ctx, pool, wait); err != nil {
+	if err := run(ctx, pool, wait, false); err != nil {
 		t.Fatalf("Run without another process: %v", err)
 	}
 	requireRunLockFree(t, shared)
@@ -231,18 +231,18 @@ func TestRunWaitsForAnotherProcess(t *testing.T) {
 
 	limited := wait
 	limited.Limit = 100 * time.Millisecond
-	if err := run(ctx, pool, limited); err == nil || !strings.Contains(err.Error(), "lock not acquired within") {
+	if err := run(ctx, pool, limited, false); err == nil || !strings.Contains(err.Error(), "lock not acquired within") {
 		t.Fatalf("Run at the wait limit: %v, want it to give up", err)
 	}
 	cancelled, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	err = run(cancelled, pool, wait)
+	err = run(cancelled, pool, wait, false)
 	cancel()
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Run with an ending context: %v, want it to stop waiting", err)
 	}
 
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, pool, wait) }()
+	go func() { done <- run(ctx, pool, wait, false) }()
 	select {
 	case err := <-done:
 		t.Fatalf("Run finished while another process held the lock: %v", err)

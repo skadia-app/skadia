@@ -30,6 +30,8 @@ internal/agent/tools/actions.go savedActions.start:SavedWork
 internal/agent/tools/bound_write.go *ExecutionEnvelope.inWriteSlot:BeginAuditSlot
 internal/agent/tools/execution.go *ExecutionEnvelope.beginPendingAuditTx:BeginAuditSlot
 internal/agent/tools/write_misc.go executeSavePlannedRoute:dbaccount.FollowUp
+internal/config/config.go *Config.takeServerLogins:env:API_DATABASE_URL
+internal/config/config.go *Config.takeServerLogins:env:MAPWORK_DATABASE_URL
 internal/config/config.go Load:env:DATABASE_URL
 internal/config/config.go Load:env:READONLY_DATABASE_URL
 internal/config/config.go Load:env:TILES_DATABASE_URL
@@ -45,6 +47,9 @@ internal/database/database.go openServerPool:pgxpool.NewWithConfig
 internal/database/dev_user.go global:app.current_user_id
 internal/database/request_tx.go *DB.withRequestActivityScope:app.current_user_id
 internal/database/request_tx.go *DB.withRequestActivityScope:role
+internal/database/server_logins.go CheckServerLogins:env:API_DATABASE_URL
+internal/database/server_logins.go CheckServerLogins:env:DATABASE_URL
+internal/database/server_logins.go CheckServerLogins:env:MAPWORK_DATABASE_URL
 internal/database/tags_merge.go mergeTagActivitiesTx:dbaccount.FollowUp
 internal/database/tiles_role.go acceptsLogin:pgx.ConnectConfig
 internal/database/value_totals_reapply.go watchValueCheckInputsOfTx:dbaccount.FollowUp

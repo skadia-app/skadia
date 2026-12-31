@@ -218,23 +218,29 @@ var runLockWait = dbutil.SessionLockWait{Poll: time.Second, LogEvery: 30 * time.
 // or one could mark a migration dirty that the other has already finished.
 // A process of an earlier version does not take the lock.
 func Run(ctx context.Context, pool *pgxpool.Pool) error {
-	return run(ctx, pool, runLockWait)
+	return run(ctx, pool, runLockWait, false)
+}
+
+// RunWithServerLogins is Run for an installation whose servers use logins of
+// their own. It also creates these logins.
+func RunWithServerLogins(ctx context.Context, pool *pgxpool.Pool) error {
+	return run(ctx, pool, runLockWait, true)
 }
 
 // run holds the migration lock while it reads the version and applies the
 // migrations, all on the connection that holds the lock: if that session is
 // lost, the lock is free for the next process and this one cannot write any
 // more.
-func run(ctx context.Context, pool *pgxpool.Pool, wait dbutil.SessionLockWait) error {
+func run(ctx context.Context, pool *pgxpool.Pool, wait dbutil.SessionLockWait, serverLogins bool) error {
 	lock, err := dbutil.WaitSessionLock(ctx, pool, dbutil.SchemaMigrationsLockKey, "schema migrations", wait)
 	if err != nil {
 		return err
 	}
 	defer lock.Unlock()
-	return applyPendingMigrations(ctx, lock.Conn())
+	return applyPendingMigrations(ctx, lock.Conn(), serverLogins)
 }
 
-func applyPendingMigrations(ctx context.Context, db migrationDB) error {
+func applyPendingMigrations(ctx context.Context, db migrationDB, serverLogins bool) error {
 	current, err := currentVersion(ctx, db)
 	if err != nil {
 		return err
@@ -267,7 +273,7 @@ func applyPendingMigrations(ctx context.Context, db migrationDB) error {
 		if len(all) == 0 || current > all[len(all)-1].version {
 			return nil
 		}
-		return registerTables(ctx, db)
+		return finishInstallation(ctx, db, serverLogins)
 	}
 
 	slog.Info("pending migrations", "current", current, "pending", len(pending))
@@ -279,6 +285,16 @@ func applyPendingMigrations(ctx context.Context, db migrationDB) error {
 	}
 
 	slog.Info("all migrations applied", "version", pending[len(pending)-1].version)
+	return finishInstallation(ctx, db, serverLogins)
+}
+
+// finishInstallation creates the logins before it applies the rules.
+func finishInstallation(ctx context.Context, db migrationDB, serverLogins bool) error {
+	if serverLogins {
+		if err := installServerLogins(ctx, db); err != nil {
+			return err
+		}
+	}
 	return registerTables(ctx, db)
 }
 

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/netip"
@@ -20,13 +21,45 @@ import (
 // DatabaseLogins are the database connection strings of the program, by what
 // the login is for. Load is the only place that reads them from the
 // environment, and every caller takes the entry of its own work. Setup,
-// Server and Maps hold the same login (DATABASE_URL).
+// Server and Maps hold the same login (DATABASE_URL), unless the server
+// processes have logins of their own.
 type DatabaseLogins struct {
 	Setup    string // migrations, roles, login passwords, and the commands an operator starts
 	Server   string // requests, jobs and heartbeat of a server process
 	Maps     string // tools that write map data (osm2pgsql, psql)
 	Readonly string // free SQL of the assistant; empty: not set up
 	Tiles    string // tile server; only its password is applied during setup
+}
+
+// OwnLogins reports whether the server processes work with logins of their
+// own. Setup is then empty in a server that somebody else sets up.
+func (d DatabaseLogins) OwnLogins() bool { return d.Server != "" && d.Server != d.Setup }
+
+// ownLoginsTestEnv allows the logins of the server processes while no
+// installation can switch to them.
+const ownLoginsTestEnv = "SKADIA_TEST_DATABASE_LOGINS"
+
+// takeServerLogins reads the logins of the server processes. Without them
+// the server works with the login of the setup, which is then required.
+func (cfg *Config) takeServerLogins() error {
+	server, maps := os.Getenv("API_DATABASE_URL"), os.Getenv("MAPWORK_DATABASE_URL")
+	switch {
+	case server == "" && maps == "":
+		if cfg.Database.Setup == "" {
+			return errors.New("DATABASE_URL is required")
+		}
+		return nil
+	case server == "" || maps == "":
+		return errors.New("API_DATABASE_URL and MAPWORK_DATABASE_URL have to be set together")
+	case os.Getenv(ownLoginsTestEnv) != "1":
+		return errors.New("API_DATABASE_URL and MAPWORK_DATABASE_URL are not supported yet; remove them")
+	case cfg.AccountMode != dbaccount.Strict:
+		return errors.New("API_DATABASE_URL and MAPWORK_DATABASE_URL need SKADIA_ACCOUNT_MODE=strict")
+	case server == cfg.Database.Setup:
+		return errors.New("DATABASE_URL and API_DATABASE_URL have to name different logins")
+	}
+	cfg.Database.Server, cfg.Database.Maps = server, maps
+	return nil
 }
 
 type Config struct {
@@ -365,9 +398,6 @@ func Load() (*Config, error) {
 		}
 	}
 
-	if owner == "" {
-		return nil, fmt.Errorf("DATABASE_URL is required")
-	}
 	if cfg.Database.Readonly == "" {
 		slog.Warn("READONLY_DATABASE_URL not set — most assistant tools that read account data, and the changes that need such a read first, will be unavailable until configured")
 	}
@@ -438,6 +468,9 @@ func Load() (*Config, error) {
 	}
 	if cfg.AccountMode, err = dbaccount.ParseMode(strings.ToLower(strings.TrimSpace(os.Getenv("SKADIA_ACCOUNT_MODE")))); err != nil {
 		return nil, fmt.Errorf("SKADIA_ACCOUNT_MODE %w", err)
+	}
+	if err := cfg.takeServerLogins(); err != nil {
+		return nil, err
 	}
 	cfg.TaskWorker = strings.TrimSpace(os.Getenv("SKADIA_TASK_WORKER"))
 	cfg.TaskVolumes = strings.TrimSpace(os.Getenv("SKADIA_TASK_VOLUMES"))

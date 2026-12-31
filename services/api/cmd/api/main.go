@@ -94,7 +94,7 @@ func startServerDatabase(ctx context.Context, cfg *config.Config, workerID strin
 		slog.Error("failed to connect to database", "error", err)
 		os.Exit(1)
 	}
-	if !setUpSchema(ctx, db) {
+	if !setUpSchema(ctx, db, false) {
 		os.Exit(1)
 	}
 

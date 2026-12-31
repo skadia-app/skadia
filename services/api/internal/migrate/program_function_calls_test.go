@@ -49,6 +49,8 @@ var purposeCalls = map[string]struct {
 		"applies the access rules to every table"},
 	"skadia_rules.extras()": {installation, []string{"internal/migrate/migrate.go: registerTables"},
 		"records the rights of registered functions after the limit of the free queries"},
+	"skadia_rules.install_logins()": {installation, []string{"internal/migrate/server_logins.go: installServerLogins"},
+		"creates the logins of the server processes"},
 	"skadia_rules.register_tables(jsonb)": {installation, []string{"internal/migrate/migrate.go: registerTablesWithRules"},
 		"records the visibility conditions of shared tables before the rules are applied"},
 	"skadia_rules.start_problems(bigint)": {installation, []string{"internal/migrate/start_check.go: startProblems"},
