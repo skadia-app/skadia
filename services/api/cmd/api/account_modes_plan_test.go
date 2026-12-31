@@ -62,7 +62,7 @@ import (
 // is a captured value or another value, not the name of a field, and
 // lacks=<text> must not be in the answer. An answer without JSON is searched
 // with its content type and, for a redirect, its target ahead of it. Of a
-// stream of events the first one counts as the answer. owner=<who> names
+// stream of events that a GET opens the first one counts as the answer. owner=<who> names
 // another account than the sender.
 //
 // foreign=<status>: a step that names an object is sent before as another
@@ -70,12 +70,16 @@ import (
 // it succeeds, its answer must not contain has=<text>. foreign=<status>/404
 // stands for the one difference between the modes that is meant: the strict
 // mode does not find the object of another account where the off mode refuses
-// it or answers without it. foreign=same stands for an object that everyone
+// it or answers without it. The status of a send step, such as one that puts
+// the object of another account into an own one, may have the same form.
+// foreign=same stands for an object that everyone
 // may see: the answer contains has=<text>.
 //
 // Every read step is repeated in the roles that its route distinguishes, see
 // modeRoles. Where a role gets something else than stated there, guest= or
-// admin= names its status, or "same" for the answer of the sender.
+// admin= names its status, or "same" for the answer of the sender. A write
+// step is sent before as a guest and with the limited API key; both are
+// refused and leave the rows of the owner alone.
 const (
 	modeDir       = "testdata/account_modes"
 	modeAccounts  = "accounts"
@@ -91,7 +95,7 @@ type modeStep struct {
 	at                     string // file and line
 	kind, who              string
 	method, path, body     string
-	status                 int
+	status, strict         int // expected in the off and in the strict mode
 	foreign                modeStatus
 	has, lacks             string
 	owner, reason          string
@@ -150,11 +154,13 @@ var modeKeyScopes = map[string][]string{
 	"adminkey": {middleware.ScopeAdminOps},
 }
 
-// modeRoles returns who else sends a read step, and what each has to get. A
+// modeRoles returns who else sends a step, and what each has to get. A
 // guest gets in only where the route lets everyone in, and there no private
 // object. A revoked link opens nothing. An API key gets what its scopes
 // cover. An administrator is another account for the objects of a user, and
-// a user gets no administration. special holds guest= and admin= of the step.
+// a user gets no administration. A write step has only the roles that are
+// refused, so that it is left to its sender. special holds guest= and admin=
+// of the step.
 func modeRoles(s modeStep, route, access string, special map[string]string) ([]modeRole, error) {
 	same := func(status int) modeStatus { return modeStatus{status, status} }
 	refused, open := s.foreign, access == "none" || access == "optional"
@@ -175,7 +181,7 @@ func modeRoles(s modeStep, route, access string, special map[string]string) ([]m
 		roles = append(roles, modeRole{who, status, shown})
 	}
 	switch {
-	case s.who == "guest":
+	case s.who == "guest", open && s.changes:
 	case open:
 		add("guest", refused, access == "none" || s.shared)
 	default:
@@ -189,7 +195,9 @@ func modeRoles(s modeStep, route, access string, special map[string]string) ([]m
 	for _, key := range [][2]string{{"key", "a"}, {"adminkey", "admin"}} {
 		if s.who == key[1] && access != "none" {
 			if ruled && rule.SatisfiedBy(modeKeyScopes[key[0]]) {
-				add(key[0], same(s.status), true)
+				if !s.changes {
+					add(key[0], same(s.status), true)
+				}
 			} else {
 				add(key[0], same(http.StatusForbidden), false)
 			}
@@ -198,7 +206,7 @@ func modeRoles(s modeStep, route, access string, special map[string]string) ([]m
 	switch {
 	case s.who == "admin" && strings.HasPrefix(access, "admin"):
 		add("a", same(http.StatusForbidden), false)
-	case s.who == "a" && s.names:
+	case s.who == "a" && s.names && !s.changes:
 		add("admin", refused, s.shared)
 	}
 	for who := range special {
@@ -277,7 +285,8 @@ func parseModePlan(file, text string, routes modeRoutes) ([]modeStep, []string) 
 		case slices.Contains([]string{"write", "read", "send"}, s.kind) && len(f) >= 5:
 			special := map[string]string{}
 			s.who, s.method, s.path = f[1], f[2], f[3]
-			s.status, _ = strconv.Atoi(f[4])
+			want, _ := parseModeStatus(f[4])
+			s.status, s.strict = want.off, want.strict
 			for _, option := range f[5:] {
 				name, value, _ := strings.Cut(option, "=")
 				switch {
@@ -312,8 +321,8 @@ func parseModePlan(file, text string, routes modeRoutes) ([]modeStep, []string) 
 			switch {
 			case !ok:
 				bad("%s %s is no route of testdata/routes.txt", s.method, s.path)
-			case s.status == 0:
-				bad("no expected status")
+			case s.status == 0 || s.status != s.strict && s.kind != "send":
+				bad("no expected status, or a second one for a step that succeeds")
 			case s.kind != "send" && !s.counts:
 				bad("a %s step succeeds, status %d does not", s.kind, s.status)
 			case s.kind == "read" && s.has == "":
@@ -330,7 +339,7 @@ func parseModePlan(file, text string, routes modeRoutes) ([]modeStep, []string) 
 			if s.counts {
 				s.key = "route " + route
 			}
-			if s.kind == "read" && ok {
+			if s.kind != "send" && ok {
 				var err error
 				if s.roles, err = modeRoles(s, route, routes[route], special); err != nil {
 					bad("%v", err)
@@ -849,6 +858,7 @@ func TestAccountModesPlan(t *testing.T) {
 		"job a counting_refresh changes=gear":           "right ahead",
 		"# short\nread a POST /api/v1/tags 201 has=$x$": "why it changes nothing",
 		"read a GET /api/v1/gear/$gear$ 200 has=$gear$ foreign=404/404":           "foreign=404/404",
+		"write a PATCH /api/v1/tags/$tag$ 200/404 foreign=404":                    "a second one",
 		"read a GET /api/v1/gear/$gear$ 200 has=$gear$ foreign=403/200":           "foreign=403/200",
 		"read a GET /api/v1/gear/$gear$ 200 has=$gear$ foreign=404 guest=nobody":  "guest=nobody",
 		"read a GET /api/v1/tags 200 has=$tag$ admin=404":                         "says nothing here",
@@ -872,6 +882,8 @@ func TestAccountModesPlan(t *testing.T) {
 		"read guest GET /none/one 200 has=item-1":                     "",
 		"read a GET /none/one 200 has=item-1":                         "guest 200 200 true",
 		"read admin GET /admin/list 200 has=item-1":                   "guest 401 401 false, adminkey 403 403 false, a 403 403 false",
+		"write a GET /user/$x$ 200 foreign=404":                       "guest 401 401 false, key 403 403 false",
+		"write a GET /none/one 200":                                   "",
 	} {
 		steps, problems := parseModePlan("synthetic.plan", line, synthetic)
 		if len(problems) > 0 || len(steps) != 1 {

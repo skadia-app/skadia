@@ -14,8 +14,8 @@ send b POST /api/v1/auth/login 200 -- {"email":"b@example.invalid","password":"S
 
 # The API keys of the roles, with the scopes of modeKeyScopes. The first use
 # of a key is noted at the key, so it happens here.
-write a POST /api/v1/auth/api-keys 201 keyid=api_key.id key=key -- {"name":"Synthetic key","scopes":["activities:read","gear:read","routes:read"]}
-write admin POST /api/v1/auth/api-keys 201 adminkey=key -- {"name":"Synthetic admin key","scopes":["admin:ops"]}
+send a POST /api/v1/auth/api-keys 201 keyid=api_key.id key=key -- {"name":"Synthetic key","scopes":["activities:read","gear:read","routes:read"]}
+send admin POST /api/v1/auth/api-keys 201 adminkey=key -- {"name":"Synthetic admin key","scopes":["admin:ops"]}
 send key GET /api/v1/gear/component-presets 200
 send adminkey GET /api/v1/admin/tasks 200
 

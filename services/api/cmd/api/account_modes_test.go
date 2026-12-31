@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -228,7 +229,8 @@ type modeServer struct {
 	tables        []testdb.AccountTable
 	tokens        map[string]string
 	cookies       map[string][]*http.Cookie
-	client        *http.Client
+	client        *http.Client            // for the metrics
+	clients       map[string]*http.Client // by sender
 	// The rows by account as last read, as long as no request went out since
 	// that may change them: the next step starts from them. looked says that
 	// requests went out that must not.
@@ -288,7 +290,7 @@ func runModePlan(t *testing.T, label, mode string, plan []modeStep, masks modeMa
 		run.form.capture(name, value)
 	}
 	s := &modeServer{t: t, run: run, base: base, metrics: "http://" + metrics + "/metrics", db: db, tokens: map[string]string{}, printed: map[string]map[string][]string{}, cookies: map[string][]*http.Cookie{},
-		client: &http.Client{Timeout: time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		client: &http.Client{Timeout: time.Minute}, clients: map[string]*http.Client{},
 		tables: slices.Concat(testdb.AccountTables(t, db, ""), testdb.SharedTables(t, db))}
 	if len(s.tables) < 150 {
 		t.Fatalf("only %d tables in the register", len(s.tables))
@@ -459,7 +461,7 @@ func (s *modeServer) step(step modeStep) (r modeAnswer) {
 		status, raw := s.send(role.who, step.method, step.path, step.body)
 		r.roles = append(r.roles, modeRoleAnswer{status, form(raw), status/100 == 2 && has(raw)})
 	}
-	if step.names && !look {
+	if (step.names || step.changes && len(step.roles) > 0) && !look {
 		clear(s.printed)
 		after := s.rows(step)
 		r.foreignChanged, before = !reflect.DeepEqual(before, after), after
@@ -470,13 +472,13 @@ func (s *modeServer) step(step modeStep) (r modeAnswer) {
 		clear(s.printed)
 	}
 	status, raw := s.send(step.who, step.method, step.path, step.body)
-	if status != step.status {
+	if want := (modeStatus{step.status, step.strict}).in(s.run.label != "strict"); status != want {
 		// The steps after it build on this one.
 		also := ""
 		if step.names {
 			also = fmt.Sprintf("; another account gets status %d, want %d", r.foreign, step.foreign.in(s.run.label != "strict"))
 		}
-		s.t.Fatalf("%s: %s %s: status %d, want %d: %.300s%s", step.at, step.method, step.path, status, step.status, form(raw), also)
+		s.t.Fatalf("%s: %s %s: status %d, want %d: %.300s%s", step.at, step.method, step.path, status, want, form(raw), also)
 	}
 	doc := any(nil)
 	if json.Unmarshal([]byte(raw), &doc) != nil {
@@ -663,7 +665,7 @@ func (s *modeServer) send(who, method, path, body string) (int, string) {
 			req.AddCookie(cookie)
 		}
 	}
-	res, err := s.client.Do(req)
+	res, err := s.from(who).Do(req)
 	if err != nil {
 		s.t.Fatalf("%s %s: no answer within a minute", method, path)
 	}
@@ -672,7 +674,7 @@ func (s *modeServer) send(who, method, path, body string) (int, string) {
 		s.cookies[who] = append(s.cookies[who], res.Cookies()...)
 	}
 	kind := res.Header.Get("Content-Type")
-	if strings.HasPrefix(kind, "text/event-stream") {
+	if strings.HasPrefix(kind, "text/event-stream") && method == http.MethodGet {
 		for lines := bufio.NewScanner(res.Body); lines.Scan(); {
 			if data, ok := strings.CutPrefix(lines.Text(), "data: "); ok {
 				return res.StatusCode, data
@@ -688,6 +690,18 @@ func (s *modeServer) send(who, method, path, body string) (int, string) {
 		return res.StatusCode, string(raw)
 	}
 	return res.StatusCode, kind + " " + res.Header.Get("Location") + "\n" + string(raw)
+}
+
+// from returns the client of a sender. Each has an address of its own, because
+// the server limits the requests around the sign-in by address.
+func (s *modeServer) from(who string) *http.Client {
+	if s.clients[who] == nil {
+		dialer := &net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 1, byte(len(s.clients)+1))}}
+		s.clients[who] = &http.Client{Timeout: time.Minute, Transport: &http.Transport{DialContext: dialer.DialContext},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		s.t.Cleanup(s.clients[who].CloseIdleConnections)
+	}
+	return s.clients[who]
 }
 
 // modeWaiting names what still waits or runs in the queues of the server.
@@ -837,7 +851,7 @@ func (r *modeRun) differences(plan []modeStep, other *modeRun) []string {
 		bad := func(format string, args ...any) {
 			problems = append(problems, plan[i].at+": "+fmt.Sprintf(format, args...))
 		}
-		if a.answer != b.answer {
+		if plan[i].status == plan[i].strict && a.answer != b.answer {
 			bad("answer: %s", modeFieldDifferences(a.answer, b.answer))
 		}
 		// Where the statuses are meant to differ, check compares each of them.
