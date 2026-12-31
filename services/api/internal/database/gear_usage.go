@@ -15,10 +15,7 @@ import (
 // of an activity includes its pauses, up to a night between two stages; gear
 // does not wear then. The device timer excludes them. Recordings without a
 // timer count their moving time, and their duration only if that is unknown.
-const (
-	gearOperatingTimeSQL    = `COALESCE(a.timer_time_s, a.moving_time_s, a.elapsed_time_s)`
-	gearOperatingSecondsSQL = `COALESCE(` + gearOperatingTimeSQL + `, 0)`
-)
+const gearOperatingTimeSQL = `COALESCE(a.timer_time_s, a.moving_time_s, a.elapsed_time_s)`
 
 // UpdateGearStatsOwnerVerified refreshes the aggregate counters on the gear row
 // for gearID (total_distance_m, total_time_s, total_moving_time_s,
@@ -31,8 +28,28 @@ func (db *DB) UpdateGearStatsOwnerVerified(ctx context.Context, gearID string) e
 	return db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, gearID)
 }
 
-func (db *DB) updateGearStatsOwnerVerifiedOn(ctx context.Context, q Querier, userID, gearID string) error {
-	usage, err := gearUsage(ctx, q, userID, gearID)
+// gearAssignments holds the assignments of gear items by their id, so that a
+// refresh of an item and its parts loads them once.
+type gearAssignments map[string][]workshop.Assignment
+
+func (g gearAssignments) load(ctx context.Context, q Querier, userID, gearID string) ([]workshop.Assignment, error) {
+	rows, ok := g[gearID]
+	if !ok {
+		var err error
+		if rows, err = loadWorkshopAssignments(ctx, q, userID, []string{gearID}); err != nil {
+			return nil, err
+		}
+		g[gearID] = rows
+	}
+	return rows, nil
+}
+
+func (db *DB) updateGearStatsOwnerVerifiedOn(ctx context.Context, q Querier, userID, gearID string, loaded gearAssignments) error {
+	rows, err := loaded.load(ctx, q, userID, gearID)
+	if err != nil {
+		return err
+	}
+	usage, err := assignedUsage(rows, gearID)
 	if err != nil {
 		return err
 	}
@@ -59,69 +76,86 @@ func (db *DB) updateGearStatsOwnerVerifiedOn(ctx context.Context, q Querier, use
 // or via an upstream RLS-scoped query) before invoking this function.
 // This function trusts the caller — it does not re-check user_id ownership.
 func (db *DB) UpdateComponentUsageStatsOwnerVerified(ctx context.Context, componentID string) error {
-	return db.updateComponentUsageStatsOwnerVerifiedOn(ctx, db.Pool, componentID)
+	return db.updateComponentUsageStatsOwnerVerifiedOn(ctx, db.Pool, componentID, gearAssignments{})
 }
 
-func (db *DB) updateComponentUsageStatsOwnerVerifiedOn(ctx context.Context, q Querier, componentID string) error {
-	_, err := q.Exec(ctx, `
-		WITH usage AS (
-			SELECT
-					gc.id AS component_id,
-					ca.id AS assignment_id,
-					COALESCE(SUM(CASE WHEN a.id IS NULL THEN 0 ELSE COALESCE(
-						aga.distance_m_override,
-						GREATEST(0,
-							COALESCE(a.distance_m, 0) -
-							CASE WHEN a.exclude_lift_subtraction THEN 0
-							     ELSE COALESCE(a.lift_distance_m, 0) END),
-						0) END), 0) AS distance_m,
-					COALESCE(SUM(CASE WHEN a.id IS NULL THEN 0 ELSE COALESCE(aga.moving_time_s_override, a.moving_time_s, 0) END), 0) AS moving_time_s,
-					COALESCE(SUM(CASE WHEN a.id IS NULL THEN 0 ELSE `+gearOperatingSecondsSQL+` END), 0) AS time_s,
-					COALESCE(SUM(CASE WHEN a.id IS NULL THEN 0 ELSE GREATEST(0,
-						COALESCE(a.elevation_gain_m, 0) -
-						CASE WHEN a.exclude_lift_subtraction THEN 0
-						     ELSE COALESCE(a.lift_ascent_m, 0) END) END), 0) AS elevation_gain_m,
-					COALESCE(SUM(CASE WHEN a.id IS NULL THEN 0 ELSE GREATEST(0,
-						COALESCE(a.elevation_loss_m, 0) -
-						CASE WHEN a.exclude_lift_subtraction THEN 0
-						     ELSE COALESCE(a.lift_descent_m, 0) END) END), 0) AS elevation_loss_m,
-					COUNT(a.id) AS activities_count
-				FROM gear_components gc
-			LEFT JOIN component_assignments ca ON ca.component_id = gc.id AND ca.removed_at IS NULL
-			LEFT JOIN activity_gear_assignments aga ON aga.gear_id = gc.gear_id
-			LEFT JOIN activities a ON a.id = aga.activity_id
-				AND `+CountedActivitySQL(CountingGear)+`
-				AND a.started_at >= COALESCE(ca.installed_at, gc.installed_at, '-infinity'::timestamptz)
-				AND a.started_at < COALESCE(ca.removed_at, gc.removed_at, 'infinity'::timestamptz)
-			WHERE gc.id = $1
-                AND NOT `+workshopActiveSQL("gc.user_id")+`
-			GROUP BY gc.id, ca.id
-		),
-		update_component AS (
-			UPDATE gear_components gc
-			SET total_distance_m = usage.distance_m,
-			    total_moving_time_s = usage.moving_time_s,
-			    total_time_s = usage.time_s,
-			    total_elevation_gain_m = usage.elevation_gain_m,
-			    total_elevation_loss_m = usage.elevation_loss_m,
-			    total_activities = usage.activities_count
-			FROM usage
-			WHERE gc.id = usage.component_id
-			RETURNING usage.*
-		)
-		UPDATE component_assignments ca
-		SET distance_m = update_component.distance_m,
-		    moving_time_s = update_component.moving_time_s,
-		    time_s = update_component.time_s,
-		    elevation_gain_m = update_component.elevation_gain_m,
-		    elevation_loss_m = update_component.elevation_loss_m,
-		    activities_count = update_component.activities_count
-		FROM update_component
-		WHERE ca.id = update_component.assignment_id`, componentID)
+func (db *DB) updateComponentUsageStatsOwnerVerifiedOn(ctx context.Context, q Querier, componentID string, loaded gearAssignments) error {
+	var owner string
+	var gearID, assignmentID *string
+	var window mountWindow
+	err := q.QueryRow(ctx, `
+		SELECT gc.user_id::text, gc.gear_id::text, ca.id::text,
+		       `+mountWindowSQL("COALESCE(ca.installed_at, gc.installed_at)", "gc.removed_at")+`
+		FROM gear_components gc
+		LEFT JOIN component_assignments ca ON ca.component_id = gc.id AND ca.removed_at IS NULL
+		WHERE gc.id = $1 AND NOT `+workshopActiveSQL("gc.user_id")+`
+		ORDER BY ca.installed_at DESC NULLS LAST
+		LIMIT 1`, componentID).Scan(append([]any{&owner, &gearID, &assignmentID}, window.scanTargets()...)...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("update component usage stats: %w", err)
 	}
+	totals, err := mountedUsage(ctx, q, loaded, owner, gearID, window)
+	if err != nil {
+		return fmt.Errorf("update component usage stats: %w", err)
+	}
+	if _, err := q.Exec(ctx, `
+		WITH mounted AS (
+			UPDATE component_assignments
+			SET distance_m=$3, moving_time_s=$4, time_s=$5, elevation_gain_m=$6, elevation_loss_m=$7, activities_count=$8
+			WHERE id = $2
+		)
+		UPDATE gear_components
+		SET total_distance_m=$3, total_moving_time_s=$4, total_time_s=$5,
+		    total_elevation_gain_m=$6, total_elevation_loss_m=$7, total_activities=$8
+		WHERE id = $1`, componentID, assignmentID,
+		totals.Distance, totals.Moving, totals.Elapsed, totals.Gain, totals.Loss, totals.Uses); err != nil {
+		return fmt.Errorf("update component usage stats: %w", err)
+	}
 	return nil
+}
+
+// mountWindow is the time a part was mounted; a zero side is open. A window
+// that starts after or ends before every date a calendar knows is empty.
+type mountWindow struct {
+	from, to time.Time
+	empty    bool
+}
+
+// mountWindowSQL selects a mountWindow. Stored times can be infinite.
+func mountWindowSQL(from, to string) string {
+	return knownTimeSQL(from) + ", " + knownTimeSQL(to) + ", COALESCE(" + from + " >= '9999-12-31 00:00:00+00', false) OR COALESCE(" + to + " < '0001-01-02 00:00:00+00', false)"
+}
+
+func (w *mountWindow) scanTargets() []any { return []any{&w.from, &w.to, &w.empty} }
+
+// mountedUsage is what the gear item passed on to a part that was mounted on it
+// during the window. It counts like the totals of the gear item itself.
+func mountedUsage(ctx context.Context, q Querier, loaded gearAssignments, userID string, gearID *string, w mountWindow) (storedTotals, error) {
+	if gearID == nil || w.empty || !w.to.IsZero() && !w.to.After(w.from) {
+		return storedTotals{}, nil
+	}
+	rows, err := loaded.load(ctx, q, userID, *gearID)
+	if err != nil {
+		return storedTotals{}, err
+	}
+	const part = "mounted"
+	// A mount needs a start; this one is before every activity.
+	mount := workshop.Span{PartID: part, GearID: *gearID, Start: w.from, End: w.to}
+	if mount.Start.IsZero() {
+		mount.Start = time.Time{}.Add(1)
+	}
+	uses, err := workshop.ResolveUsage(rows, []workshop.Span{mount})
+	if err != nil {
+		return storedTotals{}, fmt.Errorf("resolve usage of a part: %w", err)
+	}
+	totals, err := workshop.NewUsageIndex(uses, time.UTC).Counters(workshop.CounterQuery{Target: workshopPart(part), Mode: workshop.Lifetime})
+	if err != nil {
+		return storedTotals{}, fmt.Errorf("calculate totals of a part: %w", err)
+	}
+	return counterTotals(totals), nil
 }
 
 // UpdateChainRotationMemberStatsOwnerVerified refreshes per-member usage
@@ -135,68 +169,38 @@ func (db *DB) updateComponentUsageStatsOwnerVerifiedOn(ctx context.Context, q Qu
 // or via an upstream RLS-scoped query) before invoking this function.
 // This function trusts the caller — it does not re-check user_id ownership.
 func (db *DB) UpdateChainRotationMemberStatsOwnerVerified(ctx context.Context, memberID string) error {
-	return db.updateChainRotationMemberStatsOwnerVerifiedOn(ctx, db.Pool, memberID)
+	return db.updateChainRotationMemberStatsOwnerVerifiedOn(ctx, db.Pool, memberID, gearAssignments{})
 }
 
-func (db *DB) updateChainRotationMemberStatsOwnerVerifiedOn(ctx context.Context, q Querier, memberID string) error {
-	tag, err := q.Exec(ctx, `
-		UPDATE chain_rotation_members cm
-		SET total_distance_m = COALESCE(src.distance_m, 0),
-		    total_moving_time_s = COALESCE(src.moving_time_s, 0),
-		    total_time_s = COALESCE(src.time_s, 0),
-		    total_elevation_gain_m = COALESCE(src.elevation_gain_m, 0),
-		    total_elevation_loss_m = COALESCE(src.elevation_loss_m, 0),
-		    total_activities = COALESCE(src.activities_count, 0)
-		FROM (
-			SELECT
-					cm.id AS member_id,
-					SUM(COALESCE(
-						aga.distance_m_override,
-						GREATEST(0,
-							COALESCE(a.distance_m, 0) -
-							CASE WHEN a.exclude_lift_subtraction THEN 0
-							     ELSE COALESCE(a.lift_distance_m, 0) END),
-						0)) AS distance_m,
-					SUM(COALESCE(aga.moving_time_s_override, a.moving_time_s, 0)) AS moving_time_s,
-					SUM(`+gearOperatingSecondsSQL+`) AS time_s,
-					SUM(GREATEST(0,
-						COALESCE(a.elevation_gain_m, 0) -
-						CASE WHEN a.exclude_lift_subtraction THEN 0
-						     ELSE COALESCE(a.lift_ascent_m, 0) END)) AS elevation_gain_m,
-					SUM(GREATEST(0,
-						COALESCE(a.elevation_loss_m, 0) -
-						CASE WHEN a.exclude_lift_subtraction THEN 0
-						     ELSE COALESCE(a.lift_descent_m, 0) END)) AS elevation_loss_m,
-					COUNT(a.id) AS activities_count
-			FROM chain_rotation_members cm
-			JOIN chain_rotation_groups crg ON crg.id = cm.group_id
-			JOIN gear_components gc ON gc.id = cm.component_id
-			JOIN activity_gear_assignments aga ON aga.gear_id = crg.gear_id
-			JOIN activities a ON a.id = aga.activity_id
-			WHERE cm.id = $1
-			  AND `+CountedActivitySQL(CountingGear)+`
-			  AND a.started_at >= COALESCE(cm.last_swapped_at, crg.created_at)
-			  AND a.started_at >= COALESCE(gc.installed_at, '-infinity'::timestamptz)
-			  AND a.started_at < COALESCE(gc.removed_at, 'infinity'::timestamptz)
-			GROUP BY cm.id
-		) src
-		WHERE cm.id = $1 AND cm.id = src.member_id`, memberID)
+func (db *DB) updateChainRotationMemberStatsOwnerVerifiedOn(ctx context.Context, q Querier, memberID string, loaded gearAssignments) error {
+	var owner string
+	var gearID *string
+	var window mountWindow
+	err := q.QueryRow(ctx, `
+		SELECT g.user_id::text, g.id::text,
+		       `+mountWindowSQL("GREATEST(COALESCE(cm.last_swapped_at, crg.created_at), gc.installed_at)", "gc.removed_at")+`
+		FROM chain_rotation_members cm
+		JOIN chain_rotation_groups crg ON crg.id = cm.group_id
+		JOIN gear g ON g.id = crg.gear_id
+		JOIN gear_components gc ON gc.id = cm.component_id
+		WHERE cm.id = $1`, memberID).Scan(append([]any{&owner, &gearID}, window.scanTargets()...)...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("update chain rotation member stats: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		_, err = q.Exec(ctx, `
-			UPDATE chain_rotation_members
-			SET total_distance_m = 0,
-			    total_moving_time_s = 0,
-			    total_time_s = 0,
-			    total_elevation_gain_m = 0,
-			    total_elevation_loss_m = 0,
-			    total_activities = 0
-			WHERE id = $1`, memberID)
-		if err != nil {
-			return fmt.Errorf("reset chain rotation member stats: %w", err)
-		}
+	totals, err := mountedUsage(ctx, q, loaded, owner, gearID, window)
+	if err != nil {
+		return fmt.Errorf("update chain rotation member stats: %w", err)
+	}
+	if _, err := q.Exec(ctx, `
+		UPDATE chain_rotation_members
+		SET total_distance_m=$2, total_moving_time_s=$3, total_time_s=$4,
+		    total_elevation_gain_m=$5, total_elevation_loss_m=$6, total_activities=$7
+		WHERE id = $1`, memberID,
+		totals.Distance, totals.Moving, totals.Elapsed, totals.Gain, totals.Loss, totals.Uses); err != nil {
+		return fmt.Errorf("update chain rotation member stats: %w", err)
 	}
 	return nil
 }
@@ -334,7 +338,8 @@ func (db *DB) refreshGearAndDependentUsageStatsOwnerVerifiedOn(ctx context.Conte
 }
 
 func (db *DB) refreshLegacyGearUsageOn(ctx context.Context, q Querier, owner, gearID string) error {
-	if err := db.updateGearStatsOwnerVerifiedOn(ctx, q, owner, gearID); err != nil {
+	loaded := gearAssignments{}
+	if err := db.updateGearStatsOwnerVerifiedOn(ctx, q, owner, gearID, loaded); err != nil {
 		return err
 	}
 	componentIDs, err := db.listActiveComponentIDsForGearOwnerVerifiedOn(ctx, q, gearID)
@@ -342,7 +347,7 @@ func (db *DB) refreshLegacyGearUsageOn(ctx context.Context, q Querier, owner, ge
 		return err
 	}
 	for _, componentID := range componentIDs {
-		if err := db.updateComponentUsageStatsOwnerVerifiedOn(ctx, q, componentID); err != nil {
+		if err := db.updateComponentUsageStatsOwnerVerifiedOn(ctx, q, componentID, loaded); err != nil {
 			return err
 		}
 	}
@@ -351,7 +356,7 @@ func (db *DB) refreshLegacyGearUsageOn(ctx context.Context, q Querier, owner, ge
 		return err
 	}
 	for _, memberID := range memberIDs {
-		if err := db.updateChainRotationMemberStatsOwnerVerifiedOn(ctx, q, memberID); err != nil {
+		if err := db.updateChainRotationMemberStatsOwnerVerifiedOn(ctx, q, memberID, loaded); err != nil {
 			return err
 		}
 	}
@@ -444,55 +449,38 @@ func (db *DB) GetGearSummary(ctx context.Context, userID string, filter GearSumm
 	return summary, err
 }
 
+// readGearSummary is gearSummary for an account without a workshop journal.
 func readGearSummary(ctx context.Context, q Querier, userID string, filter GearSummaryFilter) (*GearSummary, error) {
-	var summary GearSummary
-	err := q.QueryRow(ctx, `
-		SELECT
-		  COALESCE(SUM(COALESCE(
-		    aga.distance_m_override,
-		    GREATEST(0,
-		      COALESCE(a.distance_m, 0) -
-		      CASE WHEN a.exclude_lift_subtraction THEN 0 ELSE COALESCE(a.lift_distance_m, 0) END),
-		    0)), 0)                                                                  AS total_distance_m,
-		  COALESCE(SUM(COALESCE(aga.moving_time_s_override, a.moving_time_s, 0)), 0)  AS total_moving_time_s,
-		  COALESCE(SUM(`+gearOperatingSecondsSQL+`), 0)                              AS total_time_s,
-		  COALESCE(SUM(GREATEST(0,
-		    COALESCE(a.elevation_gain_m, 0) -
-		    CASE WHEN a.exclude_lift_subtraction THEN 0 ELSE COALESCE(a.lift_ascent_m, 0) END)), 0)
-		                                                                                 AS total_elevation_gain_m,
-		  COALESCE(SUM(GREATEST(0,
-		    COALESCE(a.elevation_loss_m, 0) -
-		    CASE WHEN a.exclude_lift_subtraction THEN 0 ELSE COALESCE(a.lift_descent_m, 0) END)), 0)
-		                                                                                 AS total_elevation_loss_m,
-		  COUNT(DISTINCT a.id)                                                          AS activity_count,
-		  COUNT(DISTINCT aga.gear_id)                                                   AS gear_count
-		FROM activities a
-		JOIN activity_gear_assignments aga ON aga.activity_id = a.id AND aga.role_key = 'primary' AND aga.user_id = $1
-		JOIN gear g ON g.id = aga.gear_id AND g.user_id = a.user_id
-		WHERE a.user_id = $1
-		  AND `+CountedActivitySQL(CountingGear)+`
-		  AND ($2::text IS NULL OR g.scope = $2)
-		  AND ($3::text IS NULL OR g.type = $3)
-		  AND ($4::date IS NULL OR a.started_at >= $4)
-		  AND ($5::date IS NULL OR a.started_at <  $5)
-		  AND ($6::bool OR g.is_retired = false)`,
-		userID,
-		filter.Scope,
-		filter.TypeKey,
-		filter.Since,
-		filter.Until,
-		filter.IncludeRetired,
-	).Scan(
-		&summary.TotalDistanceM,
-		&summary.TotalMovingTimeS,
-		&summary.TotalTimeS,
-		&summary.TotalElevationGainM,
-		&summary.TotalElevationLossM,
-		&summary.ActivityCount,
-		&summary.GearCount,
-	)
+	rows, err := q.Query(ctx, `
+		SELECT id::text FROM gear
+		WHERE user_id = $1
+		  AND ($2::text IS NULL OR scope = $2)
+		  AND ($3::text IS NULL OR type = $3)
+		  AND ($4::bool OR is_retired = false)
+		ORDER BY id`, userID, filter.Scope, filter.TypeKey, filter.IncludeRetired)
 	if err != nil {
 		return nil, fmt.Errorf("get gear summary: %w", err)
 	}
-	return &summary, nil
+	gearIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("get gear summary: %w", err)
+	}
+	assignments, err := loadWorkshopAssignments(ctx, q, userID, gearIDs)
+	if err != nil {
+		return nil, fmt.Errorf("get gear summary: %w", err)
+	}
+	uses, err := workshop.ResolveUsage(summaryAssignments(assignments), nil)
+	if err != nil {
+		return nil, fmt.Errorf("get gear summary: %w", err)
+	}
+	summary, err := newGearSummaryCount(workshop.NewUsageIndex(uses, time.UTC), filter)
+	if err != nil {
+		return nil, err
+	}
+	for _, gearID := range gearIDs {
+		if err := summary.add(workshopGear(gearID), nil); err != nil {
+			return nil, fmt.Errorf("get gear summary: %w", err)
+		}
+	}
+	return summary.result(), nil
 }

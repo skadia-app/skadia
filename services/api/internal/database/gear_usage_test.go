@@ -1805,6 +1805,116 @@ func TestGearUsageExcludesOnlyHiddenFusionSources(t *testing.T) {
 	}
 }
 
+// Gear assigned to a multisport activity and to one of its legs counts the leg.
+// Parts, rotation members and the overview follow the totals of the gear.
+func TestAssignedLegReplacesWholeInAllGearTotals(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := t.Context()
+	userID := insertTestUser(t, db)
+	gearID := insertGearForUsageTest(t, db, userID, "Race Bike")
+	componentA := insertComponentForUsageTest(t, db, gearID, "Chain A")
+	componentB := insertComponentForUsageTest(t, db, gearID, "Chain B")
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`UPDATE gear_components SET installed_at = NOW() - INTERVAL '3 days' WHERE id IN ($1, $2)`, componentA, componentB)
+	exec(`INSERT INTO component_assignments (component_id, gear_id, installed_at) VALUES ($1, $2, NOW() - INTERVAL '3 days')
+		ON CONFLICT DO NOTHING`, componentA, gearID)
+	km := 500.0
+	rotation, err := db.CreateChainRotation(ctx, userID, gearID, &ChainRotationGroupCreate{
+		Name: "Rotation", SwapIntervalKM: &km, ComponentIDs: []string{componentA, componentB},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE chain_rotation_groups SET created_at = NOW() - INTERVAL '3 days' WHERE id = $1`, rotation.ID)
+	exec(`UPDATE chain_rotation_members SET last_swapped_at = NULL WHERE group_id = $1`, rotation.ID)
+
+	// A race of 51.5 km with 40 km on the bike, and an ordinary ride on which
+	// the same bike has two roles.
+	whole := insertActivityForUsageTest(t, db, userID, gearID, 51500, 9000, 9600, 400, 400)
+	leg := insertActivityForUsageTest(t, db, userID, gearID, 40000, 4000, 4000, 300, 300)
+	ride := insertActivityForUsageTest(t, db, userID, gearID, 25000, 3000, 3600, 200, 200)
+	exec(`UPDATE activities SET num_sessions = 3 WHERE id = $1`, whole)
+	exec(`UPDATE activities SET parent_id = $2 WHERE id = $1`, leg, whole)
+	exec(`INSERT INTO activity_gear_assignments (user_id, activity_id, gear_id, role_key, source) VALUES ($1, $2, $3, 'secondary', 'user')`,
+		userID, ride, gearID)
+
+	if err := db.UpdateGearStatsOwnerVerified(ctx, gearID); err != nil {
+		t.Fatal(err)
+	}
+	member := rotation.Members[0]
+	if err := db.UpdateChainRotationMemberStatsOwnerVerified(ctx, member.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, read := range []struct{ name, query, id string }{
+		{"gear", `SELECT total_activities, total_distance_m, total_moving_time_s, total_elevation_gain_m FROM gear WHERE id = $1`, gearID},
+		{"component", `SELECT total_activities, total_distance_m, total_moving_time_s, total_elevation_gain_m FROM gear_components WHERE id = $1`, componentA},
+		{"mount", `SELECT activities_count, distance_m, moving_time_s, elevation_gain_m FROM component_assignments WHERE component_id = $1 AND removed_at IS NULL`, componentA},
+		{"rotation", `SELECT total_activities, total_distance_m, total_moving_time_s, total_elevation_gain_m FROM chain_rotation_members WHERE id = $1`, member.ID},
+	} {
+		var uses, moving int64
+		var distance, gain float64
+		if err := db.Pool.QueryRow(ctx, read.query, read.id).Scan(&uses, &distance, &moving, &gain); err != nil {
+			t.Fatalf("%s: %v", read.name, err)
+		}
+		if uses != 2 || distance != 65000 || moving != 7000 || gain != 500 {
+			t.Errorf("%s: %d uses, %.0f m, %d s, %.0f m of ascent; want 2, 65000, 7000, 500", read.name, uses, distance, moving, gain)
+		}
+	}
+	summary, err := db.GetGearSummary(ctx, userID, GearSummaryFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.ActivityCount != 2 || summary.GearCount != 1 || summary.TotalDistanceM != 65000 || summary.TotalMovingTimeS != 7000 {
+		t.Errorf("summary = %+v, want 2 activities on 1 gear item, 65000 m, 7000 s", summary)
+	}
+}
+
+// Earlier versions stored the mount dates a request stated, also infinite ones.
+func TestComponentUsageWithInfiniteMountDates(t *testing.T) {
+	db := mapLayerTestDB(t)
+	ctx := t.Context()
+	userID := insertTestUser(t, db)
+	gearID := insertGearForUsageTest(t, db, userID, "Old Bike")
+	insertActivityForUsageTest(t, db, userID, gearID, 25000, 3000, 3600, 200, 200)
+	for _, tc := range []struct {
+		installed, removed any
+		want               float64
+	}{
+		{nil, nil, 25000},
+		{"-infinity", nil, 25000},
+		{"0001-01-01 00:00:00+00", nil, 25000},
+		{"-infinity", "infinity", 25000},
+		{"infinity", nil, 0},
+		{"-infinity", "-infinity", 0},
+		{nil, "0001-01-01 00:00:00+00", 0},
+	} {
+		component := insertComponentForUsageTest(t, db, gearID, "Chain")
+		if _, err := db.Pool.Exec(ctx, `DELETE FROM component_assignments WHERE component_id = $1`, component); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Pool.Exec(ctx, `UPDATE gear_components SET installed_at = $2::text::timestamptz, removed_at = $3::text::timestamptz WHERE id = $1`,
+			component, tc.installed, tc.removed); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.UpdateComponentUsageStatsOwnerVerified(ctx, component); err != nil {
+			t.Errorf("mounted from %v to %v: %v", tc.installed, tc.removed, err)
+			continue
+		}
+		var distance float64
+		if err := db.Pool.QueryRow(ctx, `SELECT total_distance_m FROM gear_components WHERE id = $1`, component).Scan(&distance); err != nil {
+			t.Fatal(err)
+		}
+		if distance != tc.want {
+			t.Errorf("mounted from %v to %v: %.0f m, want %.0f", tc.installed, tc.removed, distance, tc.want)
+		}
+	}
+}
+
 // A fusion membership can commit while delete is waiting on the result row.
 // Discover the affected sources only after the lock, not from stale state.
 func TestDeleteActivitiesSnapshotsFusionGearAfterResultLock(t *testing.T) {
