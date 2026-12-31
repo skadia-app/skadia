@@ -206,6 +206,17 @@ func prepareWindow(criteria activitySelectionCriteria, defaultDays int, today fu
 	return activityWindow{c, activitySelectionCriteriaResponse(c, applied), dates}, nil
 }
 
+// dayConditions bounds the local start day of single recordings.
+func (w activityWindow) dayConditions(conditions []string, params []any) ([]string, []any) {
+	for _, bound := range []struct{ op, day string }{{">=", w.dates.From}, {"<=", w.dates.To}} {
+		if bound.day != "" {
+			params = append(params, bound.day)
+			conditions = append(conditions, fmt.Sprintf("local_day %s $%d::date", bound.op, len(params)))
+		}
+	}
+	return conditions, params
+}
+
 func (w activityWindow) withWindowCriteria(result map[string]any) map[string]any {
 	result["criteria"] = w.criteria
 	if w.filters.Days != nil {
