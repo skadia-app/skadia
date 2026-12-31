@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { createHistory, commit, undo, redo } from '@/lib/editHistory'
 import { checkDraft, joinPiece, startPiece } from './courseDraft'
-import { smoothDrawnLine } from './drawnLine'
+import { connectPoints } from './drawnLine'
 import { courseSlice, measureCourse, type CoursePoint } from './measuredCourse'
 
 const points: CoursePoint[] = [
@@ -18,26 +18,26 @@ it.each([
   [0, 3],
   [1, 3],
   [1, 4],
-])('redraws between vertices %i and %i without smoothing across either cut', (a, b) => {
+])('redraws between vertices %i and %i and leaves both cuts exact', (a, b) => {
   const piece = startPiece(line, [d[a], d[b]], 'redraw')
-  const curve = smoothDrawnLine([{ id: 1, corner: false, lng: 180.001, lat: 10.0002 }], piece.fixed)
-  const result = joinPiece(line, piece, curve.coords)
+  const drawn = connectPoints([{ id: 1, lng: 180.001, lat: 10.0002 }], piece.fixed)
+  const result = joinPiece(line, piece, drawn.coords)
   expect(result.slice(0, a + 1)).toEqual(points.slice(0, a + 1))
-  expect(result.slice(a + curve.coords.length - 1)).toEqual(points.slice(b))
+  expect(result.slice(a + drawn.coords.length - 1)).toEqual(points.slice(b))
   expect(result.every(([x]) => Math.abs(x) <= 180)).toBe(true)
-  expect(result.slice(a, a + curve.coords.length)).toEqual(curve.coords)
+  expect(result.slice(a, a + drawn.coords.length)).toEqual(drawn.coords)
 })
 
 it('introduces only real cuts for a straight redraw between vertices', () => {
   const piece = startPiece(line, [(d[0] + d[1]) / 2, (d[2] + d[3]) / 2], 'redraw')
-  expect(joinPiece(line, piece, smoothDrawnLine([], piece.fixed).coords)).toEqual([
+  expect(joinPiece(line, piece, connectPoints([], piece.fixed).coords)).toEqual([
     points[0],
     piece.fixed.from,
     piece.fixed.to,
     ...points.slice(3),
   ])
   const noChange = startPiece(line, [1, 5], 'redraw')
-  expect(joinPiece(line, noChange, smoothDrawnLine([], noChange.fixed).coords)).toBe(points)
+  expect(joinPiece(line, noChange, connectPoints([], noChange.fixed).coords)).toBe(points)
 })
 
 it('prepends in riding order and appends without a duplicate or a direction guess', () => {
@@ -56,7 +56,7 @@ it('prepends in riding order and appends without a duplicate or a direction gues
 it('undoes and redoes three whole edits in order', () => {
   let h = createHistory<CoursePoint[], string>(() => points, 100)
   const piece = startPiece(line, [0, d[2]], 'redraw')
-  const straight = joinPiece(line, piece, smoothDrawnLine([], piece.fixed).coords)
+  const straight = joinPiece(line, piece, connectPoints([], piece.fixed).coords)
   const cut = courseSlice(measureCourse(straight), [10, 100])
   const longer = joinPiece(measureCourse(cut), startPiece(measureCourse(cut), [0, 90], 'end'), [cut[1], [179.996, 10]])
   const steps = [straight, cut, longer]

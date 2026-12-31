@@ -61,8 +61,8 @@ function useDraft(points: CoursePoint[], segmentID: string) {
   const [extending, setExtending] = useState<boolean | Mark>(false)
   const drawing = useSegmentDrawing(piece?.fixed)
   const preview = useMemo(
-    () => (piece ? measureCourse(joinPiece(line, piece, drawing.smooth.coords)) : line),
-    [piece, line, drawing.smooth],
+    () => (piece ? measureCourse(joinPiece(line, piece, drawing.path.coords)) : line),
+    [piece, line, drawing.path],
   )
   function move(mark: Mark, m: number) {
     const next = moveMark(range, mark, m, line.lengthM)
@@ -75,12 +75,12 @@ function useDraft(points: CoursePoint[], segmentID: string) {
     setExtending(false)
     setPiece(startPiece(line, range, kind))
   }
-  const canApply = piece?.kind === 'redraw' || drawing.smooth.coords.length > 1
+  const canApply = piece?.kind === 'redraw' || drawing.path.coords.length > 1
   function apply() {
     if (!piece || !canApply) return
     if (preview.coords !== line.coords) {
       history.commit(
-        { coords: preview.coords, range: pieceRange(line, piece, drawing.smooth.coords.length, preview) },
+        { coords: preview.coords, range: pieceRange(line, piece, drawing.path.coords.length, preview) },
         piece.kind,
       )
     }

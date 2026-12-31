@@ -63,7 +63,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   const { meta, patchMeta, resetMetadata, allSportTypes, metadataDirty } = useSegmentMetadata(mode)
 
   const drawing = useSegmentDrawing()
-  const drawnCoords = drawing.smooth.coords
+  const drawnCoords = drawing.path.coords
 
   const track = useSegmentTrackState(trackPoints)
   const { editedTrackPoints, range, handleRangeReset, handleTrackReset } = track

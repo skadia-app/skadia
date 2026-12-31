@@ -418,7 +418,7 @@ describe('SegmentEditorModal with a deferred basemap', () => {
     drawPoints(map, [12, 47], [12.01, 47], [12.01, 46.99])
     const line = mapData(map, 'drawn-line')
     const shownPoints = mapData(map, 'drawn-points')
-    expect(coordinates(line).length).toBeGreaterThan(3)
+    expect(coordinates(line)).toHaveLength(3)
     vi.spyOn(map, 'getCenter').mockReturnValue({ lng: 11, lat: 48 })
     vi.spyOn(map, 'getZoom').mockReturnValue(10)
 
@@ -866,26 +866,25 @@ describe('Drawing a segment', () => {
     expect(pointPositions(map).at(-1)).toEqual([12.02, 47])
   })
 
-  it('makes the selected point a corner, deletes it, and takes both back', () => {
+  it('keeps the drawn part when another point follows', () => {
     const { map } = openWithDeferredStyle('draw')
     drawPoints(map, [12, 47], [12.01, 47], [12.01, 46.99])
-    const smooth = coordinates(mapData(map, 'drawn-line'))
+    const drawn = coordinates(mapData(map, 'drawn-line'))
+    expect(drawn).toEqual(pointPositions(map).map(([lng, lat]) => [expect.closeTo(lng, 6), expect.closeTo(lat, 6)]))
+    drawPoints(map, [12.02, 47.01])
+    expect(coordinates(mapData(map, 'drawn-line')).slice(0, 3)).toEqual(drawn)
+  })
+
+  it('deletes the selected point and takes that back', () => {
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47], [12.01, 46.99])
+    const drawn = coordinates(mapData(map, 'drawn-line'))
     fireEvent.click(button('Fertig'))
     act(() => void map.emit('click', 12.01, 47))
-
-    fireEvent.click(button('Ecke'))
-    expect(button('Ecke')).toHaveAttribute('aria-pressed', 'true')
-    const sharp = coordinates(mapData(map, 'drawn-line'))
-    expect(sharp).not.toEqual(smooth)
-    expect(sharp.every(([lng, lat]) => Math.abs(lng - 12.01) < 1e-9 || Math.abs(lat - 47) < 1e-9)).toBe(true)
-
     fireEvent.click(button('Punkt löschen'))
     expect(pointPositions(map)).toHaveLength(2)
     fireEvent.click(button('Rückgängig: Punkt gelöscht'))
-    fireEvent.click(button('Rückgängig: Ecke gesetzt'))
-    expect(coordinates(mapData(map, 'drawn-line'))).toEqual(smooth)
-    fireEvent.click(button('Wiederholen: Ecke gesetzt'))
-    expect(coordinates(mapData(map, 'drawn-line'))).toEqual(sharp)
+    expect(coordinates(mapData(map, 'drawn-line'))).toEqual(drawn)
   })
 
   it('treats a press that hardly moves as a click', () => {
@@ -1011,7 +1010,7 @@ describe('Drawing a segment', () => {
     expect(screen.getByText(/^500 Punkte/)).toBeVisible()
   })
 
-  it('saves the smooth line', async () => {
+  it('saves the drawn line with closely spaced points, because rides are compared only at its points', async () => {
     const onSuccess = vi.fn()
     const { map } = openWithDeferredStyle('draw', { onSuccess })
     drawPoints(map, [12, 47])
@@ -1021,8 +1020,28 @@ describe('Drawing a segment', () => {
     fireEvent.click(save())
 
     await waitFor(() => expect(onSuccess).toHaveBeenCalled())
-    expect(savedLine()).toEqual(coordinates(mapData(map, 'drawn-line')))
-    expect(savedLine().length).toBeGreaterThan(100)
+    const drawn = coordinates(mapData(map, 'drawn-line'))
+    expect(drawn).toHaveLength(3)
+    const saved = savedLine()
+    const corner = saved.findIndex(([lng, lat]) => lng === drawn[1][0] && lat === drawn[1][1])
+    expect([saved[0], saved[corner], saved.at(-1)]).toEqual(drawn)
+    expect(saved.slice(0, corner).every(([, lat]) => Math.abs(lat - 47) < 1e-9)).toBe(true)
+    expect(saved.slice(corner).every(([lng]) => Math.abs(lng - 12.01) < 1e-9)).toBe(true)
+    // 760 m to the east and 1,110 m to the south
+    expect(saved.length).toBeGreaterThan((760 + 1110) / 5)
+  })
+
+  it('asks for map data along the whole line, not only at the placed points', async () => {
+    const request = vi.spyOn(client, 'apiClient').mockResolvedValue({ coverage_pct: 0, reason: 'low_coverage' })
+    onTestFinished(() => request.mockRestore())
+    const { map } = openWithDeferredStyle('draw')
+    drawPoints(map, [12, 47], [12.01, 47])
+    fireEvent.click(button(/OSM-Vorschlag/))
+    await waitFor(() => expect(request).toHaveBeenCalledWith('/segments/enrichment-suggest', expect.anything()))
+    const [, options] = request.mock.calls.find(([path]) => path === '/segments/enrichment-suggest')!
+    const { coordinates } = options!.body as { coordinates: [number, number][] }
+    expect(coordinates.length).toBeGreaterThan(150)
+    expect(coordinates.every(([, lat]) => Math.abs(lat - 47) < 1e-9)).toBe(true)
   })
 
   it('draws again when undo empties the finished line', () => {

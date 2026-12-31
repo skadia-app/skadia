@@ -12078,11 +12078,6 @@
       "undoStep": "Annulla: {{step}}",
       "redoStep": "Ripristina: {{step}}",
       "finish": "Fine",
-      "selectedPoint": "Punto selezionato",
-      "round": "Curvo",
-      "corner": "Angolo",
-      "roundTitle": "Punto curvo: la linea lo attraversa in modo morbido",
-      "cornerTitle": "Punto ad angolo: qui la linea piega in modo netto",
       "deletePoint": "Elimina punto",
       "hints": {
         "empty": "Fai clic sulla mappa per inserire il primo punto.",
@@ -12100,8 +12095,6 @@
         "insert": "punto inserito",
         "move": "punto spostato",
         "delete": "punto eliminato",
-        "round": "punto arrotondato",
-        "corner": "angolo impostato",
         "reverse": "direzione invertita",
         "clear": "tutti i punti eliminati"
       },

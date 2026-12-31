@@ -1,15 +1,23 @@
-import {
-  lngNear,
-  MAX_LINE_POINTS,
-  nearestPointOnPolyline,
-  normalizeLng,
-  type LatLng,
-  smoothLine,
-  type SmoothLine,
-} from '@/lib/catmull-rom'
+import { densifyLineString } from '@/hooks/routePlanner/geometry'
+import { lngNear, nearestPointOnPolyline, normalizeLng } from '@/lib/catmull-rom'
+import { haversineM } from '@/lib/geoUtils'
+import { measureCourse } from './measuredCourse'
 
-/** The order of the map and of GeoJSON. `catmull-rom.ts` uses the opposite one; only `smoothDrawnLine` converts. */
+/** The order of the map and of GeoJSON. */
 type LngLat = [lng: number, lat: number]
+
+/** How many points a line may be given. */
+export const MAX_LINE_POINTS = 500
+
+/** Closer points count as one. */
+const SAME_POINT_M = 0.01
+
+/**
+ * The server compares a segment with a ride, and with the map data, only at the
+ * points of its line. Along a straight stretch they must therefore not be far apart.
+ */
+const SPACING_M = 5
+const MAX_COORDS = 4000
 
 export interface Position {
   lng: number
@@ -19,7 +27,6 @@ export interface Position {
 export interface DrawnPoint extends Position {
   /** Stays with the point wherever it moves in the line. A point placed later has a higher one. */
   readonly id: number
-  readonly corner: boolean
 }
 
 /** The placed points from start to finish. Functions that have nothing to do return the line they were given. */
@@ -33,19 +40,11 @@ export function appendPoint(line: DrawnLine, id: number, at: Position): DrawnLin
 
 export function insertPoint(line: DrawnLine, index: number, id: number, { lng, lat }: Position): DrawnLine {
   if (isFull(line)) return line
-  return [...line.slice(0, index), { id, lng, lat, corner: false }, ...line.slice(index)]
+  return [...line.slice(0, index), { id, lng, lat }, ...line.slice(index)]
 }
 
 export function movePoint(line: DrawnLine, id: number, { lng, lat }: Position): DrawnLine {
-  return updatePoint(line, id, p => (p.lng === lng && p.lat === lat ? p : { ...p, lng, lat }))
-}
-
-export function setCorner(line: DrawnLine, id: number, corner: boolean): DrawnLine {
-  return updatePoint(line, id, p => (p.corner === corner ? p : { ...p, corner }))
-}
-
-function updatePoint(line: DrawnLine, id: number, update: (point: DrawnPoint) => DrawnPoint): DrawnLine {
-  const next = line.map(p => (p.id === id ? update(p) : p))
+  const next = line.map(p => (p.id !== id || (p.lng === lng && p.lat === lat) ? p : { ...p, lng, lat }))
   return next.every((p, i) => p === line[i]) ? line : next
 }
 
@@ -57,12 +56,15 @@ export function reverseLine(line: DrawnLine): DrawnLine {
   return line.length < 2 ? line : [...line].reverse()
 }
 
-export interface SmoothDrawnLine extends Pick<SmoothLine, 'pointIndex'> {
+/** The straight lines from one placed point to the next. */
+export interface DrawnPath {
   /** The placed points, next to each other on the map like `mapCoords`. */
   mapPoints: DrawnPoint[]
-  /** For the map: longitudes continue across the 180th meridian. */
+  /** For each placed point its position in `mapCoords`. Never decreases. */
+  pointIndex: number[]
+  /** For the map: only the ends of the straight lines. Longitudes continue across the 180th meridian. */
   mapCoords: LngLat[]
-  /** For saving and measuring: longitudes between -180 and 180. */
+  /** For saving and measuring: also points on the straight lines. Longitudes between -180 and 180. */
   coords: LngLat[]
 }
 
@@ -72,32 +74,34 @@ export interface FixedEnds {
   to?: LngLat
 }
 
-export function smoothDrawnLine(line: DrawnLine, fixed?: FixedEnds): SmoothDrawnLine {
-  const anchors = line.map(p => ({ latLng: [p.lat, p.lng] as LatLng, corner: p.corner }))
-  const corner = ([lng, lat]: LngLat) => ({ latLng: [lat, lng] as LatLng, corner: true })
-  if (fixed) anchors.unshift(corner(fixed.from))
-  if (fixed?.to) anchors.push(corner(fixed.to))
-  const smooth = smoothLine(anchors)
-  const pointIndex = smooth.pointIndex.slice(fixed ? 1 : 0, line.length + Number(!!fixed))
-  const mapCoords: LngLat[] = smooth.line.map(([lat, lng]) => [lng, lat])
-  const coords: LngLat[] = mapCoords.map(([lng, lat]) => [normalizeLng(lng), lat])
-  // A straight replacement needs just the two cuts. Smoothing may merge
-  // points less than a centimetre apart or shift a longitude by a full turn.
+const isSamePoint = (a: LngLat, b: LngLat) => haversineM(a[1], a[0], b[1], b[0]) < SAME_POINT_M
+
+export function connectPoints(line: DrawnLine, fixed?: FixedEnds): DrawnPath {
+  const ends: LngLat[] = fixed ? [fixed.from] : []
+  const pointIndex = line.map(({ lng, lat }) => {
+    const at: LngLat = [normalizeLng(lng), lat]
+    const last = ends.at(-1)
+    if (!last || !isSamePoint(last, at)) ends.push(at)
+    return ends.length - 1
+  })
   if (fixed?.to) {
-    if (!line.length || coords.length === 1) {
-      coords.splice(0, coords.length, fixed.from, fixed.to)
-      mapCoords.splice(0, mapCoords.length, fixed.from, [lngNear(fixed.to[0], fixed.from[0]), fixed.to[1]])
-    } else {
-      coords[coords.length - 1] = fixed.to
-      mapCoords[mapCoords.length - 1] = [lngNear(fixed.to[0], mapCoords.at(-1)![0]), fixed.to[1]]
-    }
+    // The fixed end stays exact, also with a placed point on it.
+    if (ends.length > 1 && isSamePoint(ends[ends.length - 1], fixed.to)) ends.pop()
+    ends.push(fixed.to)
   }
+  const { mapCoords } = measureCourse(ends)
   return {
-    pointIndex,
     mapPoints: line.map((p, i) => ({ ...p, lng: lngNear(p.lng, mapCoords[pointIndex[i]][0]) })),
+    pointIndex,
     mapCoords,
-    coords,
+    // Without a placed point, `joinPiece` compares the two fixed ends with the course.
+    coords: line.length ? closelySpaced(ends) : ends,
   }
+}
+
+function closelySpaced(coordinates: LngLat[]): LngLat[] {
+  const step = Math.max(SPACING_M, measureCourse(coordinates).lengthM / (MAX_COORDS - coordinates.length))
+  return densifyLineString({ type: 'LineString', coordinates }, step).coordinates as LngLat[]
 }
 
 /**
@@ -105,7 +109,7 @@ export function smoothDrawnLine(line: DrawnLine, fixed?: FixedEnds): SmoothDrawn
  * the copy of the line near `lng`. A map repeats the world, and its own
  * longitudes start again at the 180th meridian.
  */
-export function shiftToCopyNear({ mapCoords }: Pick<SmoothDrawnLine, 'mapCoords'>, lng: number): number {
+export function shiftToCopyNear({ mapCoords }: Pick<DrawnPath, 'mapCoords'>, lng: number): number {
   let [west, east] = [Infinity, -Infinity]
   for (const [at] of mapCoords) {
     west = Math.min(west, at)
@@ -143,7 +147,7 @@ export function pointAtPosition(
 
 /** Where a new point would go into the line for a position on the screen, or null farther away than `radius`. */
 export function insertionAtPosition(
-  { mapCoords, pointIndex }: SmoothDrawnLine,
+  { mapCoords, pointIndex }: DrawnPath,
   toScreen: (at: Position) => ScreenPoint,
   at: ScreenPoint,
   radius: number,

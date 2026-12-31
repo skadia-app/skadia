@@ -12078,11 +12078,6 @@
       "undoStep": "Deshacer: {{step}}",
       "redoStep": "Rehacer: {{step}}",
       "finish": "Listo",
-      "selectedPoint": "Punto seleccionado",
-      "round": "Redondo",
-      "corner": "Esquina",
-      "roundTitle": "Punto redondo: la línea pasa por él con suavidad",
-      "cornerTitle": "Punto de esquina: la línea gira aquí en seco",
       "deletePoint": "Eliminar punto",
       "hints": {
         "empty": "Haz clic en el mapa para colocar el primer punto.",
@@ -12100,8 +12095,6 @@
         "insert": "punto insertado",
         "move": "punto movido",
         "delete": "punto eliminado",
-        "round": "punto redondeado",
-        "corner": "esquina definida",
         "reverse": "dirección invertida",
         "clear": "todos los puntos eliminados"
       },

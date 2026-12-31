@@ -12078,11 +12078,6 @@
       "undoStep": "Rückgängig: {{step}}",
       "redoStep": "Wiederholen: {{step}}",
       "finish": "Fertig",
-      "selectedPoint": "Ausgewählter Punkt",
-      "round": "Rund",
-      "corner": "Ecke",
-      "roundTitle": "Punkt rund: Die Linie läuft weich hindurch",
-      "cornerTitle": "Punkt als Ecke: Die Linie knickt hier ab",
       "deletePoint": "Punkt löschen",
       "hints": {
         "empty": "Klicke auf die Karte, um den ersten Punkt zu setzen.",
@@ -12100,8 +12095,6 @@
         "insert": "Punkt eingefügt",
         "move": "Punkt verschoben",
         "delete": "Punkt gelöscht",
-        "round": "Punkt abgerundet",
-        "corner": "Ecke gesetzt",
         "reverse": "Richtung umgekehrt",
         "clear": "Alle Punkte gelöscht"
       },
