@@ -11409,6 +11409,7 @@
       "limited": "Detalles abreviados",
       "complete": "El recuento incluye toda la selección.",
       "changesUnchecked": "Cambios sin comprobar",
+      "changesSimulated": "Cambios simulados",
       "unknownScope": "Se desconoce si el resultado está completo.",
       "status": {
         "succeeded": "Ejecutado",

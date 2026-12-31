@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"testing"
@@ -309,6 +310,53 @@ func TestRuleSampleProjection(t *testing.T) {
 		p = project().fitBudget(name, 200)
 		if p.Data != nil || p.ReasonCode != reason || p.Coverage != "unknown" || !p.DetailsLimited || utf8.RuneCountInString(marshalReplay(p)) > 200 {
 			t.Fatal(marshalReplay(p))
+		}
+	}
+}
+
+// The effects view pages by its reported activities. Without room for a complete
+// example it keeps the totals, and without room for those it claims nothing.
+func TestRuleEffectsProjection(t *testing.T) {
+	const name = "dry_run_rule"
+	data := map[string]any{"check": RuleEffectsCheck, "target": "activity", "rule_id": "10000000-0000-4000-8000-000000000001", "rule_version": 3, "is_active": false, "assumes_active": true,
+		"filter": map[string]string{"since": "2026-01-01"}, "keeps_removed_tags": true, "note": "Counts activities.", "total_activities": 40, "total_evaluated": 40, "scan_capped": false,
+		"total_matched": 9, "condition_matched": 9, "else_matched": 0, "no_match": 31, "skipped": 0, "invalid": 0, "total_matches": 12, "total_executable": 7,
+		"suppressed_tag_removals_total": 5, "suppressed_tag_removal_activities_total": 4}
+	rows := []any{}
+	for i := range 10 {
+		rows = append(rows, map[string]any{"activity_id": i, "title": strings.Repeat("ü", 60), "effects": []any{
+			map[string]any{"action": "add_tag", "tag": strings.Repeat("ß", 40), "suppressed": true, "reason": "removed_by_user"},
+			map[string]any{"action": "set_name", "suppressed": false},
+		}})
+	}
+	data["examples"] = rows
+	RuleSamplePage(data, 1, len(rows), 12)
+	p := newProjection(name, marshalReplay(data), ResultStatus{Outcome: OutcomeSucceeded, PreviewOnly: true})
+	for _, budget := range []int{2400, 1000, 500, 200} {
+		p = p.fitBudget(name, budget)
+		if utf8.RuneCountInString(marshalReplay(p)) > budget || !p.DetailsLimited {
+			t.Fatal(budget, marshalReplay(p))
+		}
+		if budget <= 500 {
+			if p.Data != nil || p.Coverage != "unknown" {
+				t.Fatal(budget, marshalReplay(p))
+			}
+			continue
+		}
+		page := p.Data.(map[string]any)
+		visible, _ := page["examples"].([]any)
+		if p.Coverage != "complete" || resultCount(page["total_matches"]) != 12 || resultCount(page["total_matched"]) != 9 || resultCount(page["total_executable"]) != 7 || page["check"] != RuleEffectsCheck {
+			t.Fatal(budget, marshalReplay(p))
+		}
+		if len(visible) == 0 || resultCount(page["next_offset"]) != 1+len(visible) || page["truncated"] != true || len(visible[0].(map[string]any)["effects"].([]any)) != 2 {
+			t.Fatal(budget, marshalReplay(p))
+		}
+	}
+	for _, change := range []map[string]any{{"scan_capped": true}, {"skipped": 1}, {"reason": "legacy_time_of_day"}} {
+		changed := maps.Clone(data)
+		maps.Copy(changed, change)
+		if p := newProjection(name, marshalReplay(changed), ResultStatus{Outcome: OutcomeSucceeded}); p.Coverage != "unknown" {
+			t.Errorf("%v: coverage %s", change, p.Coverage)
 		}
 	}
 }

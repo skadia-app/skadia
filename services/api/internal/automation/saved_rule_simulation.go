@@ -242,3 +242,59 @@ func (s *savedRuleSimulation) summarize(templateOptions rules.TemplateOptions, o
 	}
 	return result
 }
+
+// RuleEffects tells what applying one stored rule by hand would do to the
+// newest activities that pass a filter.
+type RuleEffects struct {
+	Decisions                                             DecisionCounts
+	Selected, Evaluated                                   int // all activities that pass the filter, and those evaluated
+	Reported, Executable                                  int // activities with such an effect
+	SuppressedTagRemovals, SuppressedTagRemovalActivities int
+	Examples                                              []RuleEffectExample
+}
+
+// RuleEffectExample is a reported activity with all its reported effects.
+type RuleEffectExample struct {
+	ActivityID string
+	StartedAt  time.Time // zero if unknown
+	Decision   rules.Decision
+	Effects    []RuleEffect
+}
+
+// Executable counts the effects that are not held back.
+func (e RuleEffectExample) Executable() (n int) {
+	for _, effect := range e.Effects {
+		if !effect.Suppressed {
+			n++
+		}
+	}
+	return n
+}
+
+// RuleEffectOptions selects the activities, and the examples among them.
+type RuleEffectOptions struct {
+	Filter        database.ActivityRuleFilter
+	Offset, Limit int
+	Uncheckable   string // why the conditions cannot be checked: skips every activity
+}
+
+// SimulateRuleEffects evaluates one valid stored rule of the user like the
+// preview of the app, within the caller's preview transaction. It respects tags
+// removed by hand. Gear is read only if the rule depends on it.
+func SimulateRuleEffects(ctx context.Context, tx pgx.Tx, userID string, rule model.AutomationRule, sources SimulationSources, tagRemovals TagRemovals, opts RuleEffectOptions) (RuleEffects, error) {
+	s := savedRuleSimulation{active: []model.AutomationRule{rule}, blocked: map[string]string{rule.ID: opts.Uncheckable}}
+	if err := s.loadActivities(ctx, tx, userID, sources, tagRemovals, ApplyOptions{Filter: opts.Filter}, rules.NeedsGear(rule)); err != nil {
+		return RuleEffects{}, err
+	}
+	t := s.tally(sources.templates, nil, opts.Offset, opts.Limit)
+	out := RuleEffects{
+		Decisions: t.decisions, Selected: s.total, Evaluated: len(s.ids), Reported: t.reported, Executable: t.executable,
+		SuppressedTagRemovals: t.suppressedTagRemovals, SuppressedTagRemovalActivities: t.suppressedTagRemovalActivities,
+	}
+	for _, activity := range t.page {
+		started, _ := s.inputs[activity.id]["started_at"].(time.Time)
+		hit := activity.hits[0]
+		out.Examples = append(out.Examples, RuleEffectExample{ActivityID: activity.id, StartedAt: started, Decision: hit.decision, Effects: hit.effects})
+	}
+	return out, nil
+}

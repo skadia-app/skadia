@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronRight, Wrench } from 'lucide-react'
+import { isRecord } from '@/lib/isRecord'
 import { cn } from '@/lib/utils'
 import type { StreamToolCall } from './toolEvents'
 
@@ -64,6 +65,8 @@ export default function ToolCallCard({ call, active, waiting }: ToolCallCardProp
         : call.call_index || outcome
           ? 'unknown'
           : undefined
+  // Reasons other than a missing source stop the simulation before it starts.
+  const simulated = isRecord(args) && args.view === 'effects' && (!reason_code || reason_code === 'source_unavailable')
   const labels = [
     source === 'prior_action' && t('chatPage.toolCard.priorAction'),
     source === 'replay' && t('chatPage.toolCard.replay'),
@@ -71,7 +74,9 @@ export default function ToolCallCard({ call, active, waiting }: ToolCallCardProp
     status &&
       t(`chatPage.toolCard.status.${status === 'unknown' && reason_code === 'in_progress' ? 'in_progress' : status}`),
     coverage === 'partial' && t('chatPage.toolCard.partial'),
-    tool === 'dry_run_rule' && outcome === 'succeeded' && t('chatPage.toolCard.changesUnchecked'),
+    tool === 'dry_run_rule' &&
+      outcome === 'succeeded' &&
+      t(simulated ? 'chatPage.toolCard.changesSimulated' : 'chatPage.toolCard.changesUnchecked'),
     call.details_limited && t('chatPage.toolCard.limited'),
   ].filter(Boolean)
   const scope =

@@ -136,7 +136,7 @@
     },
     "dry_run_rule": {
       "area": "automation_tags",
-      "summary": "Test rule conditions only.",
+      "summary": "Test rule conditions, or a stored rule's effects if asked.",
       "preview": true,
       "no_replay": true
     },

@@ -108,7 +108,7 @@
     "- record_health_metric [write]: Record one health measurement.",
     "",
     "### automation_tags: Tag and automation-rule management with previewed writes.",
-    "- dry_run_rule: Test rule conditions only.",
+    "- dry_run_rule: Test rule conditions, or a stored rule's effects if asked.",
     "- get_activity_tags: List tags for one recording.",
     "- list_automation_rules: Page own rules (2 by default).",
     "- list_tags: Page selectable tags by stored name (5 by default), most outings first with activity…",

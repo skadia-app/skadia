@@ -65,6 +65,11 @@ func (f rulePreviewFixture) request(session, call string) ToolExecutionRequest {
 	return ToolExecutionRequest{UserID: f.owner, SessionID: session, ToolCallID: call, ToolName: "dry_run_rule", Args: json.RawMessage(`{"rule_id":"` + f.rule + `"}`)}
 }
 
+func (f rulePreviewFixture) view(req ToolExecutionRequest, view string) ToolExecutionRequest {
+	req.Args = json.RawMessage(`{"rule_id":"` + f.rule + `","view":"` + view + `"}`)
+	return req
+}
+
 func (f rulePreviewFixture) entry(req ToolExecutionRequest) (status, row string) {
 	f.t.Helper()
 	_ = f.seed.QueryRow(context.Background(), `SELECT result_status, to_jsonb(a)::text FROM agent_audit_log a
@@ -143,13 +148,15 @@ func TestRulePreviewAlongsideApp(t *testing.T) {
 	defer cancel()
 	var wg sync.WaitGroup
 	for range 4 {
-		wg.Go(func() {
-			for range 5 {
-				if out, err := readPreview(ctx, f.gateway, f.request(uuid.NewString(), "chat")); err != nil || out.(map[string]any)["total_matched"] != float64(1) {
-					t.Errorf("chat: %v, %v", out, err)
+		for _, view := range []string{agent.RuleViewConditions, agent.RuleViewEffects} {
+			wg.Go(func() {
+				for range 5 {
+					if out, err := readPreview(ctx, f.gateway, f.view(f.request(uuid.NewString(), "chat"), view)); err != nil || out.(map[string]any)["total_matched"] != float64(1) {
+						t.Errorf("chat %s: %v, %v", view, out, err)
+					}
 				}
-			}
-		})
+			})
+		}
 		wg.Go(func() {
 			for range 5 {
 				if out, err := automation.SimulateSavedRules(f.account(ctx), f.db, f.owner, f.rule, false, 0, 10); err != nil || out["suppressed_tag_removals_total"] != 1 {
@@ -165,6 +172,16 @@ func TestRulePreviewAlongsideApp(t *testing.T) {
 // for the reader. The rule preview holds the reader and needs an application
 // connection. It gives up, and both pools work again.
 func TestRulePreviewYieldsToSelectionPreview(t *testing.T) {
+	for view, before := range acquiredBeforeReader {
+		t.Run(view, func(t *testing.T) { yieldToSelectionPreview(t, view, before) })
+	}
+}
+
+// Both views reserve the entry first. The effects view also reads the template
+// settings and gear proposals before it needs the reader.
+var acquiredBeforeReader = map[string]int64{agent.RuleViewConditions: 1, agent.RuleViewEffects: 3}
+
+func yieldToSelectionPreview(t *testing.T, view string, before int64) {
 	f := newRulePreviewFixture(t)
 	started, proceed := make(chan struct{}), make(chan struct{})
 	f.gateway.Registry.Register(&Tool{
@@ -182,9 +199,16 @@ func TestRulePreviewYieldsToSelectionPreview(t *testing.T) {
 		},
 	})
 	reader := f.hold(f.db.ReadonlyPool)
-	req := f.request(uuid.NewString(), "rule")
+	req := f.view(f.request(uuid.NewString(), "rule"), view)
+	used := f.db.Pool.Stat().AcquireCount()
 	rule := f.start(t.Context(), req)
-	f.waitFor("the committed audit entry", func() bool { status, _ := f.entry(req); return status == "pending" })
+	f.waitFor("the rule preview to need the reader", func() bool {
+		stat := f.db.Pool.Stat()
+		return stat.AcquireCount() >= used+before && stat.AcquiredConns() == 0
+	})
+	if status, _ := f.entry(req); status != "pending" {
+		t.Fatalf("audit status %q", status)
+	}
 	selection := f.start(t.Context(), ToolExecutionRequest{UserID: f.owner, SessionID: uuid.NewString(), ToolCallID: "selection", ToolName: "test_selection", Args: json.RawMessage(`{}`)})
 	<-started
 	acquired := f.db.ReadonlyPool.Stat().AcquireCount()
@@ -205,7 +229,7 @@ func TestRulePreviewYieldsToSelectionPreview(t *testing.T) {
 	if status, _ := f.entry(req); status != "error" {
 		t.Errorf("audit status %q, want an error", status)
 	}
-	if out := f.finish(f.start(t.Context(), f.request(uuid.NewString(), "again"))); out.err != nil {
+	if out := f.finish(f.start(t.Context(), f.view(f.request(uuid.NewString(), "again"), view))); out.err != nil {
 		t.Errorf("new preview: %v", out.err)
 	}
 }
@@ -225,6 +249,40 @@ func TestRulePreviewCancellationCompletesEntry(t *testing.T) {
 	reader.Release()
 	if out := f.finish(f.start(t.Context(), f.request(uuid.NewString(), "next"))); out.err != nil {
 		t.Fatal(out.err)
+	}
+}
+
+// Cancelled while it holds the reader and waits for an application connection,
+// the preview releases the reader and still completes its entry.
+func TestRulePreviewCancellationReleasesReader(t *testing.T) {
+	for _, view := range []string{agent.RuleViewConditions, agent.RuleViewEffects} {
+		t.Run(view, func(t *testing.T) {
+			f := newRulePreviewFixture(t)
+			reader := f.hold(f.db.ReadonlyPool)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			req := f.view(f.request(uuid.NewString(), "cancelled"), view)
+			used := f.db.Pool.Stat().AcquireCount()
+			done := f.start(ctx, req)
+			f.waitFor("the rule preview to need the reader", func() bool {
+				stat := f.db.Pool.Stat()
+				return stat.AcquireCount() >= used+acquiredBeforeReader[view] && stat.AcquiredConns() == 0
+			})
+			app := f.hold(f.db.Pool)
+			reader.Release()
+			f.waitFor("the rule preview to hold the reader", func() bool { return f.db.ReadonlyPool.Stat().AcquiredConns() == 1 })
+			time.Sleep(100 * time.Millisecond) // reaches the wait for the held connection
+			if f.db.ReadonlyPool.Stat().AcquiredConns() != 1 {
+				t.Fatal("the rule preview does not wait")
+			}
+			cancel()
+			f.waitFor("the reader", func() bool { return f.db.ReadonlyPool.Stat().AcquiredConns() == 0 })
+			app.Release()
+			if out := f.finish(done); out.err == nil && out.value.(map[string]any)["status"] != "cancelled" {
+				t.Fatalf("got %v, want the cancellation", out.value)
+			}
+			f.waitFor("the completed audit entry", func() bool { status, _ := f.entry(req); return status == "error" })
+		})
 	}
 }
 

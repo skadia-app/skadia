@@ -11409,6 +11409,7 @@
       "limited": "Details gekürzt",
       "complete": "Vollständige Zählung für die Abfrage.",
       "changesUnchecked": "Änderungen nicht geprüft",
+      "changesSimulated": "Änderungen simuliert",
       "unknownScope": "Es ist unklar, ob das Ergebnis vollständig ist.",
       "status": {
         "succeeded": "Ausgeführt",
