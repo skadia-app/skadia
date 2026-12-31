@@ -6793,7 +6793,6 @@
     "actions": {
       "edit": "Bearbeiten",
       "recomputeTitle": "Matching neu berechnen",
-      "recomputing": "Läuft...",
       "recompute": "Neu berechnen",
       "exportAs": "{{format}} exportieren",
       "openMap": "Auf Karte",
@@ -6828,13 +6827,14 @@
       "checkpointCourse": "Checkpoint-Kurs",
       "private": "Privat"
     },
-    "stats": {
-      "efforts_one": "{{count}} Effort gesamt",
-      "efforts_other": "{{count}} Efforts gesamt",
-      "ownEfforts_one": "{{count}} eigener",
-      "ownEfforts_other": "{{count}} eigene",
-      "athletes_one": "{{count}} Athlet",
-      "athletes_other": "{{count}} Athleten"
+    "header": {
+      "favorite": "Favorit",
+      "details": "Angaben ändern",
+      "export": "Exportieren",
+      "more": "Weitere Aktionen",
+      "recalculating": "Wird neu berechnet",
+      "times_one": "{{count}} Zeit",
+      "times_other": "{{count}} Zeiten"
     },
     "overlay": {
       "openReports_one": "{{count}} offene Meldung",
@@ -12008,7 +12008,7 @@
       "zoneHidden": "Kein Segment ist wegen einer privaten Zone verborgen."
     },
     "cards": {
-      "ownEfforts_one": "{{count}} eigener",
+      "ownEfforts_one": "{{count}} eigene",
       "ownEfforts_other": "{{count}} eigene",
       "zoneHidden": "Wegen privater Zone verborgen"
     },

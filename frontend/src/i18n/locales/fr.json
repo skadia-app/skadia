@@ -6793,7 +6793,6 @@
     "actions": {
       "edit": "Modifier",
       "recomputeTitle": "Recalculer le matching",
-      "recomputing": "En cours...",
       "recompute": "Recalculer",
       "exportAs": "Exporter {{format}}",
       "openMap": "Sur la carte",
@@ -6828,13 +6827,14 @@
       "checkpointCourse": "Parcours à checkpoints",
       "private": "Privé"
     },
-    "stats": {
-      "efforts_one": "{{count}} effort au total",
-      "efforts_other": "{{count}} efforts au total",
-      "ownEfforts_one": "{{count}} personnel",
-      "ownEfforts_other": "{{count}} personnels",
-      "athletes_one": "{{count}} athlète",
-      "athletes_other": "{{count}} athlètes"
+    "header": {
+      "favorite": "Favori",
+      "details": "Modifier les détails",
+      "export": "Exporter",
+      "more": "Autres actions",
+      "recalculating": "Recalcul en cours",
+      "times_one": "{{count}} temps",
+      "times_other": "{{count}} temps"
     },
     "overlay": {
       "openReports_one": "{{count}} signalement ouvert",

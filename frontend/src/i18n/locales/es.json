@@ -6793,7 +6793,6 @@
     "actions": {
       "edit": "Editar",
       "recomputeTitle": "Recalcular coincidencias",
-      "recomputing": "En curso...",
       "recompute": "Recalcular",
       "exportAs": "Exportar {{format}}",
       "openMap": "En el mapa",
@@ -6828,13 +6827,14 @@
       "checkpointCourse": "Recorrido con checkpoints",
       "private": "Privado"
     },
-    "stats": {
-      "efforts_one": "{{count}} intento en total",
-      "efforts_other": "{{count}} intentos en total",
-      "ownEfforts_one": "{{count}} propio",
-      "ownEfforts_other": "{{count}} propios",
-      "athletes_one": "{{count}} atleta",
-      "athletes_other": "{{count}} atletas"
+    "header": {
+      "favorite": "Favorito",
+      "details": "Editar detalles",
+      "export": "Exportar",
+      "more": "Más acciones",
+      "recalculating": "Recalculando",
+      "times_one": "{{count}} tiempo",
+      "times_other": "{{count}} tiempos"
     },
     "overlay": {
       "openReports_one": "{{count}} aviso abierto",
