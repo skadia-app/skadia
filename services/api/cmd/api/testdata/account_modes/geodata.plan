@@ -1,0 +1,47 @@
+# The map data of the installation: its areas, what users ask for and the
+# tasks that keep it up to date.
+rows admin areas.sql
+
+# Files that no area needs, and the requests to delete them.
+rows admin cleanup.sql
+write admin DELETE /api/v1/admin/geodata/cleanup 200 -- {"kind":"coverage_tile","cells":["1_1"]}
+write admin DELETE /api/v1/admin/geodata/cleanup-intermediate 200 -- {"kind":"filtered"}
+write admin POST /api/v1/admin/geodata/cleanup 202 -- {"kind":"coverage_tile","cells":["1_1"],"confirm":true}
+write admin POST /api/v1/admin/geodata/cleanup-intermediate 202 -- {"kind":"filtered","confirm":true}
+
+# The plan is the estimate of a change that nobody has asked for yet.
+read admin POST /api/v1/admin/geodata/plan 200 foreign=403 has=$area$ -- {"changes":[{"op":"refresh","id":"$area$"}]}
+write admin PUT /api/v1/admin/geodata/defaults 200 -- {"auto_update":false}
+write admin POST /api/v1/admin/geodata/areas 201 map=id -- {"kind":"bbox","label":"Synthetic rectangle","bbox":{"min_lon":9.5,"min_lat":47.1,"max_lon":9.55,"max_lat":47.15},"features":["offline_map"],"offline_detail":7}
+write admin PATCH /api/v1/admin/geodata/areas/$map$ 200 foreign=403 -- {"label":"Synthetic label"}
+write admin POST /api/v1/admin/geodata/areas/$area$/reimport 202 foreign=403 -- {}
+write admin POST /api/v1/admin/geodata/areas/$map$/planned-changes 201 change=id foreign=403 -- {"date":"2100-01-01","offline_detail":8}
+write admin DELETE /api/v1/admin/geodata/planned-changes/$change$ 204 foreign=403
+
+# What users ask for, once the administrator lets them.
+send admin PUT /api/v1/admin/settings 200 -- {"geodata.requests_enabled":"true"}
+send a POST /api/v1/geodata/requests 201 wish=id owner=a -- {"kind":"catalog","region_id":"liechtenstein","features":["osm_data"]}
+write admin POST /api/v1/admin/geodata/requests/$wish$/approve 200 owner=a foreign=403 -- {"area_id":"$area$"}
+send b POST /api/v1/geodata/requests 201 other=id owner=b -- {"kind":"catalog","region_id":"liechtenstein","features":["osm_data"]}
+write admin POST /api/v1/admin/geodata/requests/$other$/decline 200 owner=b foreign=403 -- {"note":"Synthetic note"}
+
+# The offline map, which one synthetic archive feeds.
+write admin POST /api/v1/admin/geodata/offline/update 202 -- {}
+rows admin offline.sql
+write admin POST /api/v1/admin/geodata/offline/retry 202 -- {}
+
+# The tasks, each with something to do.
+send admin POST /api/v1/admin/geodata/areas/$map$/planned-changes 201 foreign=403 owner=each -- {"date":"2100-01-01","offline_detail":9}
+task system geodata.change_area changes=admin:geo_areas
+rows admin offline.sql
+task system geodata.offline_map changes=admin:geo_offline_cells
+rows admin refresh.sql
+task system geodata.refresh changes=admin:geo_areas
+rows admin rebuild.sql
+task system geodata.rebuild_derived changes=admin:geo_areas
+write admin DELETE /api/v1/admin/geodata/areas/$map$?confirm=true 202 foreign=403
+rows admin remove.sql
+task system geodata.reconcile changes=admin:geo_areas
+# It works on routing files that the server found unreadable at its start, and
+# this one has none; TestSegmentFormat_WorksForTheMapPurpose replaces one.
+task system geodata.segment_format

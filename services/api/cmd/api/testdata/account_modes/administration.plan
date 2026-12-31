@@ -1,0 +1,64 @@
+# What an administrator changes at the accounts and the settings.
+
+# Accounts, their keys and sessions. The account b is the one that suffers.
+write b POST /api/v1/auth/api-keys 201 spare=api_key.id -- {"name":"Synthetic spare key","scopes":["activities:read"]}
+send b POST /api/v1/auth/api-keys 201 -- {"name":"Synthetic last key","scopes":["activities:read"]}
+write admin POST /api/v1/admin/users 201 owner=each -- {"email":"c@example.invalid","username":"plan_c","password":"Synthetic-Passw0rd-1234!"}
+write admin DELETE /api/v1/admin/users/$b$/api-keys/$spare$ 200 owner=b foreign=403
+write admin POST /api/v1/admin/users/$b$/revoke-api-keys 200 owner=b foreign=403 -- {}
+write admin POST /api/v1/admin/users/$b$/set-admin 200 owner=b foreign=403 -- {"is_admin":true}
+send admin POST /api/v1/admin/users/$b$/set-admin 200 foreign=403 -- {"is_admin":false}
+write admin POST /api/v1/admin/users/$b$/hotfolder 200 owner=b foreign=403 -- {"enabled":false}
+write admin PUT /api/v1/admin/users/$b$/library-dir 200 owner=b foreign=403 -- {"library_dir_name":"synthetic_dir"}
+write admin POST /api/v1/admin/users/$b$/reset-password 200 owner=b foreign=403 -- {"password":"Synthetic-Passw0rd-9012!"}
+send b POST /api/v1/auth/login 200 -- {"email":"b@example.invalid","password":"Synthetic-Passw0rd-9012!"}
+write admin POST /api/v1/admin/users/$b$/revoke-sessions 200 owner=b foreign=403 -- {}
+write admin POST /api/v1/admin/users/$b$/deactivate 200 owner=b foreign=403 -- {}
+write admin POST /api/v1/admin/users/$b$/activate 200 owner=b foreign=403 -- {}
+write admin DELETE /api/v1/admin/users/$b$ 200 owner=b foreign=403 -- {"confirm":"plan_b"}
+write admin POST /api/v1/admin/users/$b$/restore 200 owner=b foreign=403 -- {}
+
+# The settings, and the mails that they allow to send.
+send admin PUT /api/v1/admin/settings 200 -- {"smtp.host":"127.0.0.1","smtp.from":"synthetic@example.invalid","smtp.tls":"none"}
+write admin POST /api/v1/admin/settings/test-email 200 -- {}
+# The server reads its settings again; what they hold stays.
+read admin POST /api/v1/admin/settings/reload 200 has=:"cache_reloaded"
+write admin PUT /api/v1/admin/email/templates/verify_email 200 -- {"subject":"Synthetic subject","html":"<p>{{.ActionURL}}</p>","text":"{{.ActionURL}}","enabled":true}
+# The preview renders the text of the request and stores nothing.
+read admin POST /api/v1/admin/email/templates/verify_email/preview 200 has=:"Synthetic -- {"subject":"Synthetic preview","html":"<p>{{.ActionURL}}</p>","text":"{{.ActionURL}}","enabled":true}
+rows admin mail.sql
+write admin POST /api/v1/admin/email/templates/verify_email/test 200 -- {}
+write admin DELETE /api/v1/admin/email/templates/verify_email 200
+write admin PUT /api/v1/admin/library-settings 200 -- {"user_can_edit_dir_name":true,"user_can_edit_schemas":false,"default_schemas":{"activity":"{year}/{title}","media":"{year}/{title}","document":"{year}/{title}","health":"{year}/{type}","route":"{sport}/{title}"}}
+
+# The map layers of the installation.
+write admin POST /api/v1/admin/map-layers 201 layer=id -- {"name":"Synthetic layer","role":"overlay","source_kind":"raster_tiles","url_template":"https://203.0.113.9/{z}/{x}/{y}.png"}
+write admin POST /api/v1/admin/map-layers/sort 204 foreign=403 -- [{"id":$layer$,"sort_order":7}]
+write admin PATCH /api/v1/admin/map-layers/$layer$ 204 foreign=403 -- {"min_zoom":4}
+write admin DELETE /api/v1/admin/map-layers/$layer$ 204 foreign=403
+write admin PATCH /api/v1/admin/system-layer-visibility/summits 204 -- {"label_override":"Synthetic summits"}
+
+# The language models. The answers of the synthetic one fail the examination,
+# which takes the lease on the model for its duration.
+write admin PUT /api/v1/admin/llm-config/document_extract 200 -- {"backend_type":"llama_server","api_base":"http://10.20.30.41:80/v1","model_name":"synthetic-model","context_window":32768,"enabled":true,"api_key_state":"clear"}
+# The question goes to the model server and is stored nowhere.
+read admin POST /api/v1/admin/llm-config/models 200 has=synthetic-model -- {"backend_type":"llama_server","api_base":"http://10.20.30.41:80/v1"}
+# The question goes to the model server and is stored nowhere.
+read admin POST /api/v1/admin/llm-config/test 200 has="success":true -- {"backend_type":"llama_server","api_base":"http://10.20.30.41:80/v1","model_name":"synthetic-model"}
+read admin GET /api/v1/admin/llm-config/models?backend=llama_server&api_base=http://10.20.30.41:80/v1 200 has=synthetic-model
+write admin POST /api/v1/admin/llm-config/document_extract/eval 200 -- {}
+write admin PATCH /api/v1/admin/llm-config/document_extract/eval-waiver 200 -- {"admin_reason":"Synthetic reason"}
+write admin POST /api/v1/admin/llm-config/document_extract/eval 200 -- {"model_name":"synthetic-other"}
+write admin DELETE /api/v1/admin/llm-config/document_extract/model-evals?model_name=synthetic-other 200
+write admin PUT /api/v1/admin/llm-config/max-auto-confirm-level 200 -- {"max_auto_confirm_level":"ask"}
+
+# The schedules of the installation, their runs and their settings.
+write admin PUT /api/v1/admin/task-settings 200 -- {"tasks.timezone":"UTC","tasks.maintenance_window":{"start":"02:00","end":"05:00"},"tasks.min_free_disk_gb":7,"tasks.database_on_data_volume":true,"tasks.geodata_max_runtime_hours":24}
+# The preview only counts forward from now.
+read admin POST /api/v1/admin/task-schedules/preview 200 has=T03:00:00Z -- {"timing":{"kind":"calendar","frequency":"daily","time":"03:00","timezone":"UTC"}}
+write admin POST /api/v1/admin/task-schedules 201 schedule=id -- {"task_key":"geodata.refresh","label":"Synthetic schedule","params":{"redownload":"never"},"timing":{"kind":"calendar","frequency":"monthly","day":1,"time":"03:00","timezone":"UTC"}}
+write admin PATCH /api/v1/admin/task-schedules/$schedule$ 200 foreign=403 -- {"label":"Synthetic label"}
+write admin POST /api/v1/admin/task-schedules/$schedule$/run-now 202 foreign=403 -- {}
+write admin DELETE /api/v1/admin/task-schedules/$schedule$ 204 foreign=403
+rows admin left.sql
+write admin POST /api/v1/admin/task-runs/$run$/cancel 202 owner=b foreign=403 -- {}

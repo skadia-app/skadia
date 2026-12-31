@@ -14,7 +14,7 @@ trap 'rm -rf -- "$TEST_ROOT"' EXIT
 
 # The shards each workflow must run; the workflow tests below compare the
 # matrix of each workflow with its list.
-TEST_SHARDS="handler-1 handler-2 account-modes database-1 database-2 rest-3 rest-1 rest-2 server-takeover"
+TEST_SHARDS="handler-1 handler-2 account-modes-1 database-1 database-2 rest-3 account-modes-2 rest-1 rest-2 server-takeover"
 RACE_SHARDS="handler-1 handler-2 database rest-1 rest-2 rest-3 account-modes server-takeover"
 
 MODULE="example.invalid/api"
@@ -206,6 +206,17 @@ test_single_test_shards_and_rest_are_complements() {
   done
   [[ "$(for name in rest-1 rest-2 rest-3; do shard "$name"; done | grep -cFx "$package")" -eq 1 ]] \
     || fail "no rest shard runs the other tests of $package"
+}
+
+# The two parts of account-modes carry the same expression on the subtests.
+test_parts_of_account_modes_are_complements() {
+  local expr name
+  expr="$(shard --test-flags account-modes | sed -n 2p)"
+  assert_eq "-run $expr/^[a-j]" "$(shard --test-flags account-modes-1 | paste -sd' ' -)" "account-modes-1 selects areas"
+  assert_eq "-run $expr -skip $expr/^[a-j]" "$(shard --test-flags account-modes-2 | paste -sd' ' -)" "account-modes-2 runs the other areas"
+  for name in account-modes-1 account-modes-2; do
+    assert_eq "$(shard account-modes)" "$(shard "$name")" "$name packages"
+  done
 }
 
 test_usage_errors() {
@@ -402,25 +413,27 @@ test_workflows_run_every_shard() {
 # Run the actual workflow step: schema preparation is ordered, while a
 # rendezvous in the go stubs proves that all test workers still overlap.
 test_step_prepares_databases_before_parallel_tests() {
-  FAKE_PARALLEL_BARRIER="database-1 database-2 rest-3" run_test_step database >/dev/null \
+  FAKE_PARALLEL_BARRIER="database-1 database-2 rest-3 account-modes-2" run_test_step database >/dev/null \
     || fail "ordered preparation and parallel test workers"
   assert_eq "start database-1
 ready database-1
 start database-2
 ready database-2
 start rest-3
-ready rest-3" "$(cat "$TEST_ROOT/step/db-state/provision.log")" "ordered database preparation"
-  assert_eq 3 "$(wc -l < "$TEST_ROOT/step/log")" "all parallel workers finished"
+ready rest-3
+start account-modes-2
+ready account-modes-2" "$(cat "$TEST_ROOT/step/db-state/provision.log")" "ordered database preparation"
+  assert_eq 4 "$(wc -l < "$TEST_ROOT/step/log")" "all parallel workers finished"
 }
 
 # A failed schema replay fails the job but the healthy shards still run.
 # The failed instance is not handed to run, which would retry its replay.
 test_step_runs_healthy_shards_after_one_prepare_fails() {
   local failing name rc others expected
-  for failing in database-1 database-2 rest-3; do
+  for failing in database-1 database-2 rest-3 account-modes-2; do
     others=""
     expected=""
-    for name in database-1 database-2 rest-3; do
+    for name in database-1 database-2 rest-3 account-modes-2; do
       if [[ "$name" == "$failing" ]]; then
         expected+="start $name"$'\n'"failed $name"$'\n'
       else
@@ -428,11 +441,12 @@ test_step_runs_healthy_shards_after_one_prepare_fails() {
         others+="$name"$'\n'
       fi
     done
+    others="$(printf '%s' "$others" | sort)"
     rc=0
     FAKE_FAILING_ENSURE="$failing" run_test_step database >/dev/null || rc=$?
     [[ "$rc" -ne 0 ]] || fail "the test step passes although $failing preparation failed"
-    assert_eq "${others%$'\n'}" "$(sort "$TEST_ROOT/step/db-state/run.log")" "only the healthy shards are handed to run"
-    assert_eq "${others%$'\n'}" "$(cut -d' ' -f1 "$TEST_ROOT/step/log" | sort)" "the healthy shards finish after a failed preparation"
+    assert_eq "$others" "$(sort "$TEST_ROOT/step/db-state/run.log")" "only the healthy shards are handed to run"
+    assert_eq "$others" "$(cut -d' ' -f1 "$TEST_ROOT/step/log" | sort)" "the healthy shards finish after a failed preparation"
     assert_eq "${expected%$'\n'}" "$(cat "$TEST_ROOT/step/db-state/provision.log")" "all preparations are attempted once in order"
   done
 }
@@ -448,7 +462,9 @@ failed database-1
 start database-2
 failed database-2
 start rest-3
-failed rest-3" "$(cat "$TEST_ROOT/step/db-state/provision.log")" "all failed preparations are attempted once"
+failed rest-3
+start account-modes-2
+failed account-modes-2" "$(cat "$TEST_ROOT/step/db-state/provision.log")" "all failed preparations are attempted once"
 }
 
 # A failed shard fails the job, whichever it is, and the others still run to

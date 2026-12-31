@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"cmp"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -34,6 +35,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	"github.com/skadia-app/skadia/services/api/internal/ml"
+	"github.com/skadia-app/skadia/services/api/internal/offlinemap/pmtiles"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
 	"github.com/skadia-app/skadia/services/api/internal/outbound"
 	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
@@ -63,7 +65,7 @@ func modeServices(t *testing.T, mail *modeMail) []string {
 	})
 	mux.HandleFunc("GET /map/{z}/{x}/{y}", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "image/png")
-		_, _ = w.Write(modeImage())
+		_, _ = w.Write(modeImage(16))
 	})
 	mux.HandleFunc("POST /token", func(w http.ResponseWriter, _ *http.Request) {
 		answer(w, map[string]any{"access_token": "synthetic", "token_type": "Bearer"})
@@ -116,13 +118,23 @@ func modeServices(t *testing.T, mail *modeMail) []string {
 	mux.HandleFunc("GET /brouter", func(w http.ResponseWriter, _ *http.Request) {
 		answer(w, json.RawMessage(`{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"track-length":"1200","messages":[]},"geometry":{"type":"LineString","coordinates":[[1,1,500],[1.005,1.01,520]]}}]}`))
 	})
+	// Two services share this path; each finds its own field.
 	mux.HandleFunc("GET /reverse", func(w http.ResponseWriter, _ *http.Request) {
-		answer(w, json.RawMessage(`{"features":[{"properties":{"city":"Synthetic city","countrycode":"XX"}}]}`))
+		answer(w, json.RawMessage(`{"features":[{"properties":{"city":"Synthetic city","countrycode":"XX"}}],
+            "address":{"town":"Synthetic town","country":"Synthetic country","country_code":"xa"}}`))
+	})
+	mux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, _ *http.Request) {
+		answer(w, map[string]any{"data": []map[string]string{{"id": "synthetic-model"}}})
+	})
+	archive := modeMapArchive(t)
+	mux.HandleFunc("GET /build/{name}", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(archive))
 	})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
-	// An archive in several parts has a manifest.
-	return []string{"SMTP_PORT=" + mail.listen(t), "BROUTER_URL=" + server.URL, "HOTFOLDER_MODE=self-service", "MAP_PROXY_ALLOWED_ENDPOINTS=" + modeMapServer, "GOOGLE_CLIENT_ID=synthetic-client", "GOOGLE_CLIENT_SECRET=synthetic-secret", "GDPR_EXPORT_MULTIPART_THRESHOLD_BYTES=1", "ENCRYPTION_KEY=" + strings.Repeat("ab", 32), "MARTIN_URL=" + server.URL, "ML_SERVICE_URL=" + server.URL, "ML_CALLBACK_SECRET=" + modeServiceToken}
+	// An archive in several parts has a manifest. The takeover of the workshop
+	// is a setting that the plan changes.
+	return []string{"SMTP_PORT=" + mail.listen(t), "BROUTER_URL=" + server.URL, "HOTFOLDER_MODE=self-service", "WORKSHOP_AUTO_TAKEOVER=", "MAP_PROXY_ALLOWED_ENDPOINTS=" + modeMapServer, "LLM_ALLOWED_ENDPOINTS=" + modeModelServer, "GOOGLE_CLIENT_ID=synthetic-client", "GOOGLE_CLIENT_SECRET=synthetic-secret", "GDPR_EXPORT_MULTIPART_THRESHOLD_BYTES=1", "ENCRYPTION_KEY=" + strings.Repeat("ab", 32), "MARTIN_URL=" + server.URL, "OFFLINE_MAP_UPSTREAM_URL=" + server.URL + "/build", "ML_SERVICE_URL=" + server.URL, "ML_CALLBACK_SECRET=" + modeServiceToken}
 }
 
 // modeMail receives the mail of one server and keeps the token of the last
@@ -193,10 +205,13 @@ func (m *modeMail) token(to string) string {
 // administrator allows it.
 const modeMapServer = "10.20.30.40:80"
 
+// modeModelServer is where an administrator runs a language model.
+const modeModelServer = "10.20.30.41:80"
+
 // modeOutside are the services outside the installation that modeServices
 // stands in for.
 var modeOutside = []string{"api.komoot.de", "api.pwnedpasswords.com", "archive-api.open-meteo.com", "historical-forecast-api.open-meteo.com",
-	"oauth2.googleapis.com", "photon.komoot.io", "www.googleapis.com", "www.komoot.com"}
+	"nominatim.openstreetmap.org", "oauth2.googleapis.com", "photon.komoot.io", "www.googleapis.com", "www.komoot.com"}
 
 // replaceModeServices runs in the program of the server. It leads what goes
 // to a map server or to a service of modeOutside to modeServices, and
@@ -244,7 +259,8 @@ func refuseOutside(address string) error {
 // writeModeFiles puts the smallest map data into the directory of the
 // routing graph that lets the server answer: forest on one square degree,
 // and the routing tile of the ways in maps.sql on flat land. The archive is
-// one that an older version left for media.sql.
+// one that an older version left for media.sql, and the map file one that an
+// import left.
 func writeModeFiles(t *testing.T, root string, db *pgxpool.Pool) {
 	t.Helper()
 	core := orb.Bound{Min: orb.Point{1, 1}, Max: orb.Point{2, 2}}
@@ -268,16 +284,40 @@ func writeModeFiles(t *testing.T, root string, db *pgxpool.Pool) {
 	if _, err := graph.BuildTile(t.Context(), db, graph.TileIDFromCoord(1, 1), tiles, []string{heights}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "tmpdir", "skadia-export-synthetic.zip"), []byte("synthetic"), 0o600); err != nil {
-		t.Fatal(err)
+	for _, file := range []string{"tmpdir/skadia-export-synthetic.zip", "osm_data_dir/synthetic-filtered.osm.pbf"} {
+		if err := os.WriteFile(filepath.Join(root, file), []byte("synthetic"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
-// modeImage is a small picture of one colour.
-func modeImage() []byte {
+// modeImage is a square picture of one colour.
+func modeImage(side int) []byte {
 	var b bytes.Buffer
-	_ = png.Encode(&b, image.NewGray(image.Rect(0, 0, 16, 16)))
+	_ = png.Encode(&b, image.NewGray(image.Rect(0, 0, side, side)))
 	return b.Bytes()
+}
+
+// modeMapArchive is a map of the world in which every tile is the same.
+func modeMapArchive(t *testing.T) []byte {
+	t.Helper()
+	var tile bytes.Buffer
+	packed := gzip.NewWriter(&tile)
+	_, _ = packed.Write([]byte("synthetic tile"))
+	_ = packed.Close()
+	const tiles = (1<<32 - 1) / 3 // of the zoom levels 0 to 15
+	root, wrong := pmtiles.SerializeEntries([]pmtiles.EntryV3{{Length: uint32(tile.Len()), RunLength: tiles}}, pmtiles.Gzip)
+	meta, err := pmtiles.SerializeMetadata(map[string]any{"name": "synthetic", "version": "4.0.0", "vector_layers": []any{}}, pmtiles.Gzip)
+	if err = errors.Join(err, wrong); err != nil {
+		t.Fatal(err)
+	}
+	h := pmtiles.HeaderV3{SpecVersion: 3, Clustered: true, InternalCompression: pmtiles.Gzip, TileCompression: pmtiles.Gzip, TileType: pmtiles.Mvt,
+		MaxZoom: 15, AddressedTilesCount: tiles, TileEntriesCount: 1, TileContentsCount: 1,
+		RootOffset: pmtiles.HeaderV3LenBytes, RootLength: uint64(len(root)), MetadataLength: uint64(len(meta)), TileDataLength: uint64(tile.Len())}
+	h.MetadataOffset = h.RootOffset + h.RootLength
+	h.LeafDirectoryOffset = h.MetadataOffset + h.MetadataLength
+	h.TileDataOffset = h.LeafDirectoryOffset
+	return slices.Concat(pmtiles.SerializeHeader(h), root, meta, tile.Bytes())
 }
 
 // modeDatabases are the databases of the servers that run at the same time.
@@ -314,26 +354,28 @@ func prepareModeDatabase(ctx context.Context, pool *pgxpool.Pool) error {
 //
 //	gpx [<start> [<points>]]   a recording on a straight line, twenty
 //	                           minutes unless it has fewer points than 240
-//	png <field>                a small picture in the form field
+//	png <field> [<side>]       a picture in the form field, small unless it
+//	                           has more pixels a side than 16
 //	pdf <field>                an empty document in the form field
 //	profile                    a routing profile
+//	brf                        a routing profile of another kind
 //	export                     the export whose manifest and rows earlier steps
 //	                           kept, as one file of an earlier version
 //	zip                        what another service hands out of an account
+//	zip copy                   a copy of an account with one bicycle
 func modeUpload(t *testing.T, what string, saved map[string][]byte) (string, []byte) {
 	t.Helper()
 	kind, detail, _ := strings.Cut(what, " ")
-	field, name, content, data := detail, "synthetic.png", "image/png", modeImage()
-	if kind == "gpx" {
-		begin, count, _ := strings.Cut(cmp.Or(detail, "2026-11-03T08:00"), " ")
-		start, err := time.Parse("2006-01-02T15:04", begin)
-		points, wrong := strconv.Atoi(cmp.Or(count, "240"))
-		if err = errors.Join(err, wrong); err != nil {
+	field, name, content, data := detail, "synthetic.png", "image/png", []byte(nil)
+	switch kind {
+	case "png":
+		var side string
+		field, side, _ = strings.Cut(detail, " ")
+		pixels, err := strconv.Atoi(cmp.Or(side, "16"))
+		if err != nil {
 			t.Fatal(err)
 		}
-		field, name, content, data = "file", "synthetic-ride.gpx", "application/octet-stream", modeTrack(start, points)
-	}
-	switch kind {
+		data = modeImage(pixels)
 	case "pdf":
 		name, content, data = "synthetic.pdf", "application/pdf", []byte("%PDF-1.4\n%%EOF\n")
 	case "profile":
@@ -341,8 +383,18 @@ func modeUpload(t *testing.T, what string, saved map[string][]byte) (string, []b
 		data = []byte(`{"name":"Synthetic import","profile":"trekking","sport_types":["cycling"],"uphill_cost":1,"downhill_cost":60,"allow_ferries":true,"uphill_cutoff_pct":1.5,"downhill_cutoff_pct":1.5,"elev_penalty_buffer_m":5,"elev_max_buffer_m":10,"elev_buffer_reduce":0,"allow_steps":true,"turn_cost":90,"pass0_coefficient":3}`)
 	case "export":
 		field, name, content, data = "file", "synthetic.zip", "application/zip", modeOlderExport(t, saved["manifest"], saved["rows"])
+	case "brf":
+		field, name, content, data = "file", "synthetic.brf", "application/octet-stream", []byte("---context:global\n")
 	case "zip":
-		field, name, content, data = "file", "synthetic.zip", "application/zip", modeArchive()
+		field, name, content, data = "file", "synthetic.zip", "application/zip", modeArchive(detail)
+	case "gpx":
+		begin, count, _ := strings.Cut(cmp.Or(detail, "2026-11-03T08:00"), " ")
+		start, err := time.Parse("2006-01-02T15:04", begin)
+		points, wrong := strconv.Atoi(cmp.Or(count, "240"))
+		if err = errors.Join(err, wrong); err != nil {
+			t.Fatal(err)
+		}
+		field, name, content, data = "file", "synthetic-ride.gpx", "application/octet-stream", modeTrack(start, points)
 	}
 	var form bytes.Buffer
 	writer := multipart.NewWriter(&form)
@@ -357,15 +409,22 @@ func modeUpload(t *testing.T, what string, saved map[string][]byte) (string, []b
 }
 
 // modeArchive is what other services hand out: a profile and a list with one
-// recording.
-func modeArchive() []byte {
+// recording. A copy is what this service hands out.
+func modeArchive(kind string) []byte {
 	var b bytes.Buffer
 	archive := zip.NewWriter(&b)
-	for name, data := range map[string][]byte{
+	files := map[string][]byte{
 		"DI_CONNECT/DI-Connect-User/user_profile.json": []byte(`{"gender":"FEMALE","birthDate":"1990-02-03"}`),
 		"activities.csv": []byte("Activity ID,Activity Date,Activity Name,Activity Type,Filename,Elapsed Time\n701,\"Sep 14, 2026, 8:00:00 AM\",Synthetic ride,Ride,701.gpx,1195\n"),
 		"701.gpx":        modeTrack(time.Date(2026, 9, 14, 8, 0, 0, 0, time.UTC), 240),
-	} {
+	}
+	if kind == "copy" {
+		files = map[string][]byte{
+			"manifest.json":  []byte(`{"format_version":1,"schema_migration":444,"user_id":"00000000-0000-4000-8000-000000000001"}`),
+			"data/gear.json": []byte(`[{"id":"00000000-0000-4000-8000-000000000002","user_id":"00000000-0000-4000-8000-000000000001","name":"Synthetic archived","type":"bike","scope":"bike"}]`),
+		}
+	}
+	for name, data := range files {
 		file, _ := archive.Create(name)
 		_, _ = file.Write(data)
 	}

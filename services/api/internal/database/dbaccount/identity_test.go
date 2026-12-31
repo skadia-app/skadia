@@ -91,3 +91,31 @@ func TestAgentRestrictions(t *testing.T) {
 		})
 	}
 }
+
+func TestAdminWorkNeedsTheAdministratorOfTheRequest(t *testing.T) {
+	ctx := t.Context()
+	own, manage := Authenticated(ctx, a, true, true), Administration(ctx, true, true)
+	if i := wanted(manage); i != (identity{base: roleSystem + "admin", purpose: Admin, adminWork: true}) {
+		t.Errorf("administration: %+v", i)
+	}
+	for name, c := range map[string]struct {
+		ctx  context.Context
+		want bool
+	}{
+		"administrator":                {own, true},
+		"administration":               {manage, true},
+		"restricted":                   {Authenticated(ctx, a, true, false), false},
+		"restricted administration":    {Administration(ctx, true, false), false},
+		"administration of an account": {Administration(ctx, false, true), false},
+		"administration of an agent":   {Administration(AsAgent(own), true, true), false},
+		"account of administration":    {As(manage, b), false},
+		"other purpose":                {System(manage, Jobs), false},
+		"admin purpose alone":          {System(own, Admin), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := NewSwitch(Strict).AllowsAdminWork(c.ctx); got != c.want {
+				t.Errorf("allowed %v, want %v", got, c.want)
+			}
+		})
+	}
+}

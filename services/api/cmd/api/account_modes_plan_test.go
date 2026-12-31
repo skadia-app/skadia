@@ -66,9 +66,14 @@ import (
 // value, not the name of a field, and lacks=<text> must not be in the answer.
 // An answer without JSON is searched with its content type and, for a
 // redirect, its target ahead of it. Of a stream of events that a GET opens
-// the first one counts as the answer.
-// owner=<who> names another account than the sender, or "everyone" for the
-// rows of all tables.
+// the first one counts as the answer. changes= may name several tables,
+// separated by commas, and each of them has to change.
+//
+// owner=<who> names another account than the sender. The rows of admin include
+// those of the installation: its settings, its map data and its jobs.
+// owner=each stands for the rows of each account of modePeople, a table with
+// its account as in a:activities; the tasks of system are seen that way.
+// owner=everyone stands for the rows of all tables, whoever they belong to.
 //
 // foreign=<status>: a step that names an object is sent before as another
 // account, which gets this status and leaves the rows of the owner alone. If
@@ -93,7 +98,7 @@ const (
 	modeFastCheck = "go test ./cmd/api -run TestAccountModesPlan"
 	// modeOpenLimit is the number of routes, job kinds and tasks that have
 	// neither a step nor an exception yet.
-	modeOpenLimit = 148
+	modeOpenLimit = 1
 )
 
 type modeStep struct {
@@ -124,11 +129,15 @@ var (
 	modePeople    = []string{"admin", "a", "b"}
 	modeGuests    = []string{"guest", "visitor"}
 	// The owners whose rows a step can compare: c and d sign up themselves.
-	modeOwners = slices.Concat(modePeople, []string{"c", "d", modeEveryone})
+	modeOwners = slices.Concat(modePeople, []string{"c", "d", modeEach, modeEveryone})
 )
 
-// modeEveryone is the owner of the rows of every table.
-const modeEveryone = "everyone"
+// modeEach as the owner of a step stands for modePeople one by one, and
+// modeEveryone for the rows of every table.
+const (
+	modeEach     = "each"
+	modeEveryone = "everyone"
+)
 
 // modeStatus is what a sender has to get in the off and in the strict mode.
 type modeStatus struct{ off, strict int }
@@ -278,7 +287,7 @@ func parseModePlan(file, text string, routes modeRoutes) ([]modeStep, []string) 
 		case (s.kind == "job" || s.kind == "task") && (len(f) == 3 || len(f) == 4 && strings.HasPrefix(f[3], "changes=")):
 			s.who, s.key, s.counts, s.owner = f[1], s.kind+" "+f[2], true, last.owner
 			if s.byHand() {
-				s.owner = "admin"
+				s.owner = modeEach
 			}
 			if len(f) == 4 {
 				s.table = strings.TrimPrefix(f[3], "changes=")
@@ -288,7 +297,7 @@ func parseModePlan(file, text string, routes modeRoutes) ([]modeStep, []string) 
 				bad("%s has no jobs", s.who)
 			case s.table == "" && len(s.reason) < 20:
 				bad("a %s names the table it changes, changes=<table>, or says in the comment above why there is nothing to see", s.kind)
-			case s.table != "" && !s.byHand() && (!last.print || s.who != "system" && s.who != last.owner):
+			case s.table != "" && !s.byHand() && (!last.print || s.who != "system" && last.owner != modeEach && s.who != last.owner):
 				bad("changes=<table> needs the write step of the same account right ahead of it")
 			}
 		case s.kind == "mail" && len(f) == 3:
@@ -520,7 +529,8 @@ func modeKnownKeys(routes modeRoutes) map[string]string {
 // table. "<path>.* set" stands for every list in the answers of a route, and
 // "<path>.* pair" for every object whose fields end in _a and _b: chance
 // decides which of the two sides is which, for all these fields alike. Of an
-// answer without JSON, "<path>.* secret" keeps the content type.
+// answer without JSON, "<path>.* secret" keeps the content type. The jobs of
+// one kind have the table "background_jobs:<kind>".
 type modeMasks map[string]modeMask
 
 // find returns the name and the mask of a field, the narrowest first.
@@ -529,7 +539,8 @@ func (m modeMasks) find(scope, key string) (string, modeMask) {
 	if scope == "answer" || strings.HasPrefix(scope, "/") {
 		wide = "answer."
 	}
-	for _, name := range []string{scope + "." + key, wide + key} {
+	table, _, _ := strings.Cut(scope, ":")
+	for _, name := range []string{scope + "." + key, table + "." + key, wide + key} {
 		if mask, ok := m[name]; ok {
 			return name, mask
 		}
@@ -601,6 +612,12 @@ var modeID = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}
 
 func (f *modeForm) mask(scope string, v any) any {
 	switch v := v.(type) {
+	case string:
+		var doc map[string]any
+		if strings.HasPrefix(v, "{") && json.Unmarshal([]byte(v), &doc) == nil {
+			text, _ := json.Marshal(f.mask(scope, doc))
+			return string(text)
+		}
 	case []any:
 		for i := range v {
 			v[i] = f.mask(scope, v[i])
@@ -609,6 +626,9 @@ func (f *modeForm) mask(scope string, v any) any {
 			slices.SortStableFunc(v, f.compare)
 		}
 	case map[string]any:
+		if kind, _ := v["job_type"].(string); scope == "background_jobs" && kind != "" {
+			scope += ":" + kind
+		}
 		var one, two []any
 		keys := slices.Sorted(maps.Keys(v))
 		for _, key := range keys {
@@ -830,12 +850,8 @@ func TestAccountModesPlan(t *testing.T) {
 	}
 	known := modeKnownKeys(routes)
 	problems = slices.Concat(problems, more, last, modeCoverage(plan, rest, known))
-	switch open := len(rest.open); {
-	case open > modeOpenLimit:
-		problems = append(problems, fmt.Sprintf("%s has %d open entries, modeOpenLimit is %d: the list must not grow, a new route, job kind or task gets a step in %s",
-			modeOpenPath, open, modeOpenLimit, modeDir))
-	case open < modeOpenLimit:
-		problems = append(problems, fmt.Sprintf("%s has %d open entries: lower modeOpenLimit to that", modeOpenPath, open))
+	if open := len(rest.open); open != modeOpenLimit {
+		problems = append(problems, fmt.Sprintf("%s has %d open entries, want %d: a new route, job kind or task gets a step in %s", modeOpenPath, open, modeOpenLimit, modeDir))
 	}
 	if len(problems) > 0 {
 		t.Fatal(strings.Join(problems, "\n"))

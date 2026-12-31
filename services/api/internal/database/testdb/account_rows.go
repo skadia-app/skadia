@@ -43,7 +43,7 @@ func AccountTables(t testing.TB, pool *pgxpool.Pool, only string) []AccountTable
 	tables := make([]AccountTable, len(found))
 	for i, table := range found {
 		col := pgx.Identifier{table.Col}.Sanitize()
-		own := "t." + col + "::text = ANY($1)"
+		own := "coalesce(t." + col + "::text, '') = ANY($1)"
 		if table.Parent != "" {
 			if table.ParentCol == "" {
 				t.Fatalf("%s: parent %s has no account column", table.Rel, table.Parent)
@@ -57,11 +57,14 @@ func AccountTables(t testing.TB, pool *pgxpool.Pool, only string) []AccountTable
 	return tables
 }
 
-// SharedTables returns the tables of the register whose rows several accounts
-// can reach, sorted by name. AccountRows returns all of their rows.
-func SharedTables(t testing.TB, pool *pgxpool.Pool) []AccountTable {
+// WholeTables returns the tables of these kinds in the register, sorted by
+// name: "shared" for rows that several accounts can reach, "catalog" and
+// "system" for the data and the settings of the installation. AccountRows
+// returns all of their rows. Tables of an extension are left out.
+func WholeTables(t testing.TB, pool *pgxpool.Pool, kinds ...string) []AccountTable {
 	t.Helper()
-	rows, err := pool.Query(t.Context(), `SELECT c.rel, `+rowColumns+` FROM skadia_rules.class c WHERE c.kind='shared' ORDER BY c.rel`)
+	rows, err := pool.Query(t.Context(), `SELECT c.rel, `+rowColumns+` FROM skadia_rules.class c JOIN pg_class p ON p.oid=to_regclass(c.rel) AND p.relkind IN ('r','p')
+        WHERE c.kind=ANY($1) AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid='pg_class'::regclass AND d.objid=p.oid AND d.deptype='e') ORDER BY c.rel`, kinds)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,13 +75,14 @@ func SharedTables(t testing.TB, pool *pgxpool.Pool) []AccountTable {
 	tables := make([]AccountTable, len(found))
 	for i, table := range found {
 		tables[i] = AccountTable{table.Rel, fmt.Sprintf("SELECT %s, to_jsonb(t)::text FROM (SELECT %s FROM %s) t WHERE $1::text[] IS NOT NULL",
-			pgQuoteLiteral(table.Rel), table.Columns, pgx.Identifier{table.Rel}.Sanitize())}
+			pgQuoteLiteral(table.Rel), table.Columns, pgx.Identifier(strings.Split(table.Rel, ".")).Sanitize())}
 	}
 	return tables
 }
 
 // AccountRows returns the rows that the accounts have in the tables, as
-// sorted JSON texts by table. A table without such a row has no entry.
+// sorted JSON texts by table. A table without such a row has no entry. The
+// account "" stands for the rows that name none.
 func AccountRows(t testing.TB, pool *pgxpool.Pool, tables []AccountTable, accounts ...string) map[string][]string {
 	t.Helper()
 	selects := make([]string, len(tables))

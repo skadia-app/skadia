@@ -113,7 +113,7 @@ const (
 	defaultTileWorkers     = 2
 	defaultCoverageWorkers = 4
 	// dbSampleInterval is how often the import samples the database size
-	// for its peak (pg_database_size is cheap). At 30 s a measured import
+	// for its peak (reading the size is cheap). At 30 s a measured import
 	// reported a peak about 15 % below the one a 10 s sampler saw.
 	dbSampleInterval = 10 * time.Second
 )
@@ -181,7 +181,7 @@ type StepsConfig struct {
 func DatabaseSizeFunc(q Querier) func(ctx context.Context) (int64, error) {
 	return func(ctx context.Context) (int64, error) {
 		var n int64
-		err := q.QueryRow(ctx, `SELECT pg_database_size(current_database())`).Scan(&n)
+		err := q.QueryRow(ctx, `SELECT skadia_task.database_size()`).Scan(&n)
 		return n, err
 	}
 }

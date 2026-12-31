@@ -48,6 +48,7 @@ type identity struct {
 	base, account, link, origin string
 	purpose                     Purpose
 	admin, agent, readOnly      bool
+	adminWork                   bool // the admin purpose of a request that RequireAdmin let through
 	err                         error
 }
 
@@ -160,6 +161,15 @@ func System(ctx context.Context, p Purpose) context.Context {
 	return i.replace(ctx)
 }
 
+// Administration is the admin purpose for the request of an administrator.
+// Like Authenticated it takes both decisions of the route, so that the request
+// may still start admin work.
+func Administration(ctx context.Context, isAdmin, allowed bool) context.Context {
+	i := wanted(System(ctx, Admin))
+	i.adminWork = isAdmin && allowed && !i.agent && !i.readOnly
+	return i.replace(ctx)
+}
+
 // Viewer returns the account that asks, or an empty string for a guest.
 // It is false for work that has no viewer.
 func Viewer(ctx context.Context) (string, bool) {
@@ -170,5 +180,6 @@ func Viewer(ctx context.Context) (string, bool) {
 // AllowsAdminWork checks the route's authorization before a worker can take
 // over a selection. Restricted accounts cannot inherit this permission.
 func (s *Switch) AllowsAdminWork(ctx context.Context) bool {
-	return !s.Enabled() || wanted(ctx).admin
+	i := wanted(ctx)
+	return !s.Enabled() || i.admin || i.adminWork
 }

@@ -1,0 +1,15 @@
+# What the server does on its own schedule for every account at once: a and b
+# each have something for every task.
+send b POST /api/v1/activities/upload 201 -- @gpx 2026-11-05T08:00 120
+rows admin maintenance.sql
+task system maintenance.import_log_stale_cleanup changes=a:import_log,b:import_log
+task system maintenance.gdpr_artifacts changes=a:background_jobs,b:background_jobs
+task system maintenance.token_cleanup changes=a:email_tokens,b:email_tokens
+task system maintenance.idempotency_keys changes=a:gear_idempotency_keys,b:gear_idempotency_keys
+task system maintenance.device_orphan_cleanup changes=a:devices,b:devices
+task system maintenance.job_retention changes=a:background_jobs,b:background_jobs
+task system maintenance.shadowfs_reconcile changes=a:user_files,b:user_files
+# The index is no row of a table; maintenance_done.sql looks for it.
+task system maintenance.osm_required_indexes
+rows admin maintenance_done.sql
+task system maintenance.purge_deleted_users changes=b:activities,b:users

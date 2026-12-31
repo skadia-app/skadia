@@ -15,7 +15,9 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/auth"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
@@ -182,6 +184,28 @@ func TestAdminTemplateTestEmailUsesSharedCooldown(t *testing.T) {
 	h.AdminTestEmailTemplate(rr, req)
 	if rr.Code != http.StatusTooManyRequests {
 		t.Fatalf("second test status=%d body=%s", rr.Code, rr.Body.String())
+	}
+}
+
+// The routes work for the instance, and the address of the administrator is
+// read as the account it belongs to.
+func TestAdminTestMailsReachTheAdministrator(t *testing.T) {
+	fixture := testdb.Open(t)
+	pool, accounts := strict.Open(t)
+	h := &Handler{DB: &database.DB{Pool: pool, Accounts: accounts}, Settings: localizedEmailTemplateSettings()}
+	h.Mailer = auth.NewMailerWithDB(h.DB, h.Settings, nil)
+	sent := ""
+	h.Mailer.SetDeliverRawForTest(func(to, _, _, _, _ string) error { sent = to; return nil })
+	for name, run := range map[string]http.HandlerFunc{"settings": h.AdminTestEmail, "template": h.AdminTestEmailTemplate} {
+		adminID, want := insertEmailTemplateAdmin(t, fixture, "en"), ""
+		if err := fixture.QueryRow(t.Context(), `SELECT email FROM users WHERE id=$1`, adminID).Scan(&want); err != nil {
+			t.Fatal(err)
+		}
+		req, rr := emailTemplateTestRequest(http.MethodPost, "/api/v1/admin/email/templates/test_email/test", "test_email", "", adminID)
+		run(rr, req.WithContext(dbaccount.System(req.Context(), dbaccount.Admin)))
+		if rr.Code != http.StatusOK || sent != want {
+			t.Errorf("%s: status %d %s, sent to %q, want %q", name, rr.Code, rr.Body, sent, want)
+		}
 	}
 }
 

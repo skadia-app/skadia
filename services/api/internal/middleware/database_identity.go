@@ -33,7 +33,8 @@ func DatabaseIdentity(next http.Handler) http.Handler {
 // Other admin routes retain the caller's account.
 func DatabaseAdministration(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r.WithContext(dbaccount.System(r.Context(), dbaccount.Admin)))
+		ctx := r.Context()
+		next.ServeHTTP(w, r.WithContext(dbaccount.Administration(ctx, GetUserIsAdmin(ctx), GetIsAdmin(ctx))))
 	})
 }
 

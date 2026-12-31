@@ -310,3 +310,20 @@ func TestMigration_GeodataAdministration_Grants(t *testing.T) {
 		requireSame(t, "upgrade", after, expected)
 	})
 }
+
+func TestMigration_DatabaseSize_Grants(t *testing.T) {
+	pool, err := pgxpool.New(t.Context(), testdb.EmptyDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	checkGrantRange(t, pool, "_database_size.up.sql", "_database_size.up.sql", func(_, expected, after, roles map[string]string, owner string) {
+		const size = "skadia_task.database_size()"
+		expected["owner function "+size] = owner
+		expected["routine "+size] = "{jobs,maps}"
+		for _, purpose := range []string{"jobs", "maps"} {
+			expected["function "+size+" "+roles[purpose]+" EXECUTE"] = owner + " f"
+		}
+		requireSame(t, "upgrade", after, expected)
+	})
+}

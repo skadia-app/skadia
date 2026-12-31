@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/offlinemap"
 )
 
@@ -397,6 +398,12 @@ func Detect(ctx context.Context, pool *pgxpool.Pool, input DetectInput) Capabili
 
 func probeRuntime(ctx context.Context, pool *pgxpool.Pool, input DetectInput) RuntimeProbeState {
 	var runtime RuntimeProbeState
+	// Everyone gets the cached result, so it must not depend on who asks first.
+	// An account and a guest read the map data themselves; work for a purpose
+	// of the instance may lack that right.
+	if _, viewer := dbaccount.Viewer(ctx); !viewer {
+		ctx = dbaccount.System(ctx, dbaccount.Maps)
+	}
 	if pool != nil {
 		var hasWays bool
 		if err := pool.QueryRow(ctx,

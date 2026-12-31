@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -77,8 +78,9 @@ func TestAccountModes(t *testing.T) {
 		})
 	}
 	if ran == len(parts) && !t.Failed() {
-		for name := range masks {
-			if !used[name] {
+		for name, mask := range masks {
+			// A field that chance leaves out has the kind "any".
+			if !used[name] && mask.kind != "any" {
 				t.Errorf("%s: no row and no answer has %s, remove the mask", modeMaskPath, name)
 			}
 		}
@@ -191,7 +193,7 @@ type modeRun struct {
 	label   string
 	form    *modeForm
 	steps   []modeAnswer
-	done    map[string]bool     // job and task steps whose run completed
+	missed  map[string]string   // the runs of job and task steps, unless one completed
 	tasks   []string            // scheduled tasks the server registered
 	raw     map[string][]string // rows of every table after the server stopped
 	content map[string][]string // their form
@@ -223,6 +225,9 @@ type modeRoleAnswer struct {
 	has    bool
 }
 
+// modeInstallation are the owners of the jobs that belong to no account.
+var modeInstallation = []string{tasks.SystemUserID, uuid.Nil.String()}
+
 type modeServer struct {
 	t             *testing.T
 	run           *modeRun
@@ -231,11 +236,12 @@ type modeServer struct {
 	mail          *modeMail
 	saved         map[string][]byte
 	tables        []testdb.AccountTable
+	installation  []testdb.AccountTable // what belongs to no account
 	tokens        map[string]string
 	cookies       map[string][]*http.Cookie
 	client        *http.Client            // for the metrics
 	clients       map[string]*http.Client // by sender
-	// The rows by account as last read, as long as no request went out since
+	// The rows by owner as last read, as long as no request went out since
 	// that may change them: the next step starts from them. looked says that
 	// requests went out that must not.
 	printed map[string]map[string][]string
@@ -289,20 +295,22 @@ func runModePlan(t *testing.T, label, mode string, plan []modeStep, masks modeMa
 		lifetime = time.Until(deadline) - 30*time.Second
 	}
 	process, base := startAPIChild(t, lifetime, exe, root, accountRestartAddress(t), env, "-test.run=^TestAccountModes$")
-	run := &modeRun{label: label, done: map[string]bool{}, ready: time.Since(began),
+	run := &modeRun{label: label, missed: map[string]string{}, ready: time.Since(began),
 		form: newModeForm(masks, modeDay)}
 	for name, value := range map[string]string{"base": base, "root": root, "day": modeDay.Format(time.DateOnly), "from": modeDay.AddDate(0, 0, -14).Format(time.DateOnly)} {
 		run.form.capture(name, value)
 	}
 	s := &modeServer{t: t, run: run, base: base, metrics: "http://" + metrics + "/metrics", db: db, mail: mail, saved: map[string][]byte{}, tokens: map[string]string{}, printed: map[string]map[string][]string{}, cookies: map[string][]*http.Cookie{},
 		client: &http.Client{Timeout: time.Minute}, clients: map[string]*http.Client{},
-		tables: slices.Concat(testdb.AccountTables(t, db, ""), testdb.SharedTables(t, db))}
+		tables:       slices.Concat(testdb.AccountTables(t, db, ""), testdb.WholeTables(t, db, "shared")),
+		installation: testdb.WholeTables(t, db, "catalog", "system")}
 	if len(s.tables) < 150 {
 		t.Fatalf("only %d tables in the register", len(s.tables))
 	}
 	if _, err := db.Exec(t.Context(), modeWitness); err != nil {
 		t.Fatal(err)
 	}
+	s.idle()
 	for _, step := range plan {
 		run.steps = append(run.steps, s.step(step))
 	}
@@ -311,19 +319,27 @@ func runModePlan(t *testing.T, label, mode string, plan []modeStep, masks modeMa
 	for _, step := range plan {
 		if kind, name, _ := strings.Cut(step.key, " "); kind != "route" && step.key != "" {
 			column := map[string]string{"job": "job_type", "task": "task_key"}[kind]
-			account, trigger := run.form.values[step.who], ""
+			accounts, trigger := []string{run.form.values[step.who]}, ""
 			if step.who == "system" {
-				account = tasks.SystemUserID
+				accounts = modeInstallation
 			}
 			if step.byHand() {
 				trigger = tasks.TriggerManual // the others start when they like
 			}
-			var done bool
-			if err := db.QueryRow(t.Context(), `SELECT EXISTS (SELECT FROM background_jobs WHERE user_id=$1 AND `+column+`=$2
-                AND status='completed' AND coalesce(error,'')='' AND $3 IN ('', triggered_by))`, account, name, trigger).Scan(&done); err != nil {
+			// A frequent task leaves the end of its run in the schedule only,
+			// and three kinds of jobs have tables of their own.
+			missed := ""
+			if err := db.QueryRow(t.Context(), `SELECT CASE WHEN bool_or(status='completed' AND coalesce(error,'')='' AND $3 IN ('', triggered_by) AND user_id=ANY($1))
+                THEN '' ELSE coalesce(string_agg(concat_ws(' ', status, triggered_by, error, user_id), '; '), 'none') END FROM (
+                SELECT user_id::text, status, error, triggered_by FROM background_jobs WHERE `+column+`=$2
+                UNION ALL SELECT ($1::text[])[1], last_status, last_error, $3 FROM task_schedules WHERE last_job_id IS NULL AND 'task_key'=$4 AND task_key=$2
+                UNION ALL SELECT user_id::text, status, NULL, $3 FROM garmin_import_jobs WHERE $2='garmin_import'
+                UNION ALL SELECT user_id::text, status, NULL, $3 FROM strava_import_jobs WHERE $2='strava_import'
+                UNION ALL SELECT actor_user_id::text, status, NULL, $3 FROM segment_recalculation_runs WHERE $2='segment_recalculation') runs`,
+				accounts, name, trigger, column).Scan(&missed); err != nil {
 				t.Fatal(err)
 			}
-			run.done[step.key] = done
+			run.missed[step.key] = missed
 		}
 	}
 	var listed []struct{ Key string }
@@ -350,11 +366,13 @@ func runModePlan(t *testing.T, label, mode string, plan []modeStep, masks modeMa
 	return run
 }
 
-// modeFiles returns the paths of the files a server left behind.
+// modeFiles returns the paths of the files a server left behind. The watcher of
+// the library writes its state for the first time a minute after the start, and
+// whether a plan takes that long is chance.
 func modeFiles(t *testing.T, root string) (paths []string) {
 	t.Helper()
 	if err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err == nil && !entry.IsDir() {
+		if err == nil && !entry.IsDir() && path != filepath.Join(root, "library_base_path", "_cache", "watcher_state.json") {
 			paths = append(paths, strings.TrimPrefix(path, root))
 		}
 		return err
@@ -373,7 +391,13 @@ const modeWitness = `CREATE SCHEMA mode_witness;
         $$BEGIN INSERT INTO mode_witness.seen VALUES (current_setting('role')); RETURN NULL; END$$;
     CREATE TRIGGER mode_witness AFTER INSERT OR UPDATE OR DELETE ON public.tags FOR EACH STATEMENT EXECUTE FUNCTION mode_witness.note()`
 
-// modeWithoutOwnRuns takes out of the rows of a stopped server what its
+// modeNoOwnRuns puts off what the scheduler would start unasked: a task that
+// runs at start begins at a random moment of the first two minutes, and one
+// with a short interval in the middle of the plan.
+const modeNoOwnRuns = `UPDATE task_schedules SET next_run_at = now() + interval '1 day'
+    WHERE next_run_at < now() + interval '1 hour' AND coalesce(next_trigger, 'start') = 'start'`
+
+// modeWithoutOwnRuns takes out of the rows of a server what its
 // scheduler did unasked for the installation. A maintenance task that runs
 // at start begins at a random moment of the first two minutes, and one with
 // a time of day when the clock says so: whether such a run fell into the
@@ -400,7 +424,9 @@ func modeWithoutOwnRuns(t *testing.T, tables map[string][]string) map[string][]s
 				kept = append(kept, string(out))
 			}
 		}
-		tables[table] = kept
+		if tables[table] = kept; kept == nil {
+			delete(tables, table)
+		}
 	}
 	change("background_jobs", func(row map[string]json.RawMessage) bool {
 		own := text(row["user_id"]) == tasks.SystemUserID && slices.Contains([]string{tasks.TriggerStart, tasks.TriggerSchedule}, text(row["triggered_by"]))
@@ -429,8 +455,8 @@ func (s *modeServer) step(step modeStep) (r modeAnswer) {
 		s.before = s.rows(step)
 		key := strings.TrimPrefix(step.key, "task ")
 		var schedule string
-		if err := s.db.QueryRow(s.t.Context(), `SELECT id::text FROM task_schedules WHERE builtin_key=$1`, key).Scan(&schedule); err != nil {
-			s.t.Fatalf("%s: the built-in schedule of %s: %v", step.at, key, err)
+		if err := s.db.QueryRow(s.t.Context(), `SELECT id::text FROM task_schedules WHERE $1 IN (builtin_key, task_key) ORDER BY builtin_key LIMIT 1`, key).Scan(&schedule); err != nil {
+			s.t.Fatalf("%s: the schedule of %s: %v", step.at, key, err)
 		}
 		if status, _ := s.send("admin", http.MethodPost, "/api/v1/admin/task-schedules/"+schedule+"/run-now", ""); status != http.StatusAccepted {
 			s.t.Fatalf("%s: status %d for starting %s by hand", step.at, status, key)
@@ -453,7 +479,8 @@ func (s *modeServer) step(step modeStep) (r modeAnswer) {
 	}
 	if step.method == "" {
 		s.idle()
-		r.changed = step.table != "" && !slices.Equal(s.before[step.table], s.rows(step)[step.table])
+		after := s.rows(step)
+		r.changed = step.table != "" && !slices.ContainsFunc(strings.Split(step.table, ","), func(table string) bool { return slices.Equal(s.before[table], after[table]) })
 		return r
 	}
 	form := func(raw string) string { return s.run.form.answer(step.route, raw) }
@@ -472,7 +499,7 @@ func (s *modeServer) step(step modeStep) (r modeAnswer) {
 		r.touched = s.touched()
 	}
 	var before map[string][]string
-	if (s.run.form.values[step.owner] != "" || step.owner == modeEveryone) && (look || step.names || step.print) {
+	if (step.owner == modeEach || step.owner == modeEveryone || s.run.form.values[step.owner] != "") && (look || step.names || step.print) {
 		before = s.rows(step)
 	}
 	if step.names {
@@ -575,29 +602,43 @@ func (s *modeServer) load(step modeStep) {
 // server is idle. What a step captures changes the form, not the rows.
 func (s *modeServer) rows(step modeStep) map[string][]string {
 	s.t.Helper()
-	account := s.run.form.values[step.owner]
-	if step.owner == modeEveryone {
-		account = modeEveryone
+	of := func(owner string) map[string][]string {
+		if owner != modeEveryone && s.run.form.values[owner] == "" {
+			s.t.Fatalf("%s: no step before it captured the id of %s", step.at, owner)
+		}
+		if s.printed[owner] == nil {
+			s.printed[owner] = s.read(owner)
+		}
+		return s.form(s.printed[owner])
 	}
-	if account == "" {
-		s.t.Fatalf("%s: no step before it captured the id of %s", step.at, step.owner)
+	if step.owner != modeEach {
+		return of(step.owner)
 	}
-	if s.printed[account] == nil {
-		s.printed[account] = s.read(account)
+	all := map[string][]string{}
+	for _, owner := range modePeople {
+		for table, rows := range of(owner) {
+			all[owner+":"+table] = rows
+		}
 	}
-	return s.form(s.printed[account])
+	return all
 }
 
-func (s *modeServer) read(account string) map[string][]string {
+// read returns the rows of an account. The administrator stands for the
+// installation as well: its settings, its map data and its own jobs.
+func (s *modeServer) read(owner string) map[string][]string {
 	s.idle()
 	defer func(began time.Time) { s.run.read += time.Since(began) }(time.Now())
-	if account == modeEveryone {
+	if owner == modeEveryone {
 		tables := modeWithoutOwnRuns(s.t, modeCountedRequests(s.t, s.everyTable()))
 		delete(tables, "server_settings") // what the running server
 		delete(tables, "task_workers")    // tells about itself
 		return tables
 	}
-	return modeCountedRequests(s.t, testdb.AccountRows(s.t, s.db, s.tables, account))
+	tables, accounts := s.tables, []string{s.run.form.values[owner]}
+	if owner == "admin" {
+		tables, accounts = slices.Concat(tables, s.installation), slices.Concat(accounts, modeInstallation, []string{""})
+	}
+	return modeWithoutOwnRuns(s.t, modeCountedRequests(s.t, testdb.AccountRows(s.t, s.db, tables, accounts...)))
 }
 
 // modeCountedRequests turns each counter of requests into one row for every
@@ -641,7 +682,12 @@ var modeQueueKinds = []string{database.JobTypeCountingRefresh, database.JobTypeR
 // queue, what the jobs wrote and a job that failed stay and show.
 func modeQueueRuns(t *testing.T, tables map[string][]string) map[string][]string {
 	t.Helper()
-	tables["background_jobs"] = slices.DeleteFunc(slices.Clone(tables["background_jobs"]), func(raw string) bool { return modeQueueRun(t, raw) })
+	for table := range tables {
+		// The rows of modeEach have the account ahead of the table.
+		if table == "background_jobs" || strings.HasSuffix(table, ":background_jobs") {
+			tables[table] = slices.DeleteFunc(slices.Clone(tables[table]), func(raw string) bool { return modeQueueRun(t, raw) })
+		}
+	}
 	return tables
 }
 
@@ -674,11 +720,11 @@ func (s *modeServer) form(rows map[string][]string) map[string][]string {
 
 // touched names the rows that the read steps since the last look changed.
 func (s *modeServer) touched() (differences []string) {
-	for account, before := range s.printed {
+	for owner, before := range s.printed {
 		if s.looked {
-			s.printed[account] = s.read(account)
-			if !reflect.DeepEqual(before, s.printed[account]) {
-				differences = append(differences, modeRowDifferences(s.form(before), s.form(s.printed[account]), map[string]bool{})...)
+			s.printed[owner] = s.read(owner)
+			if !reflect.DeepEqual(before, s.printed[owner]) {
+				differences = append(differences, modeRowDifferences(s.form(before), s.form(s.printed[owner]), map[string]bool{})...)
 			}
 		}
 	}
@@ -801,9 +847,9 @@ func (s *modeServer) from(who string) *http.Client {
 // import of an account only lists five kinds of work, which nothing runs, and
 // a rows step may leave work to a worker named synthetic.
 const modeWaiting = `SELECT coalesce(string_agg(format('%s %s', n, queue), ', '), '') FROM (
-          SELECT 'background_jobs '||job_type||' '||status queue, count(*) n FROM background_jobs WHERE status IN ('pending','queued','running','importing')
+          SELECT concat_ws(' ', 'background_jobs', job_type, task_key, status) queue, count(*) n FROM background_jobs WHERE status IN ('pending','queued','running','importing')
           AND NOT (status='queued' AND job_type IN ('best_efforts_recalc','data_import_enrichment','heatmap_rebuild','pmc_recalc','segment_matching'))
-          AND 'synthetic' NOT IN (coalesce(locked_by, ''), coalesce(worker_id, '')) GROUP BY job_type, status
+          AND 'synthetic' NOT IN (coalesce(locked_by, ''), coalesce(worker_id, '')) GROUP BY 1
 UNION ALL SELECT 'task_schedules', count(*) FROM task_schedules WHERE next_trigger='manual' OR rerun_requested
 UNION ALL SELECT 'activity_derived_recompute_queue', count(*) FROM activity_derived_recompute_queue
 UNION ALL SELECT 'activity_value_transitions', count(*) FROM activity_value_transitions WHERE failed_code IS NULL
@@ -822,6 +868,9 @@ UNION ALL SELECT 'email_outbox', count(*) FROM email_outbox WHERE status='runnin
 func (s *modeServer) idle() {
 	s.t.Helper()
 	defer func(began time.Time) { s.run.waited += time.Since(began) }(time.Now())
+	if _, err := s.db.Exec(s.t.Context(), modeNoOwnRuns); err != nil {
+		s.t.Fatal(err)
+	}
 	calm, left := 0, ""
 	for deadline := time.Now().Add(2 * time.Minute); calm < 2; time.Sleep(25 * time.Millisecond) {
 		if time.Now().After(deadline) {
@@ -905,8 +954,8 @@ func (r *modeRun) check(plan []modeStep, off bool) []string {
 		case step.file != "", step.kind == "mail":
 			continue
 		case step.method == "":
-			if !r.done[step.key] {
-				bad("no completed %s for %s", step.key, step.who)
+			if missed := r.missed[step.key]; missed != "" {
+				bad("no completed %s for %s, but %s", step.key, step.who, missed)
 			} else if step.table != "" && !got.changed {
 				bad("the %s changed no row of %s", step.key, step.table)
 			}
@@ -915,7 +964,7 @@ func (r *modeRun) check(plan []modeStep, off bool) []string {
 			bad("the answer does not contain %s: %.300s", step.has, got.answer)
 		case step.changes && off && !got.changed:
 			bad("the step changed no row of %s; a step without effect is a read step with a reason", step.owner)
-		case step.print && !step.changes && got.changed:
+		case step.print && step.kind == "read" && got.changed:
 			bad("the step changed rows of %s, which only a write step may", step.owner)
 		}
 		if !got.lacked {
