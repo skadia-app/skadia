@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 
+	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -100,11 +101,10 @@ func SameRouting(a, b ProfileConfig) (bool, error) {
 // that allows any.
 func comparableEdgeCosts(p ProfileConfig) preparedEdgeCosts {
 	c := newPreparedEdgeCosts(p)
-	const steps, viaFerrata = 20, 22
-	if c.highway[steps] >= costBlocked {
+	if c.highway[graph.HighwaySteps] >= costBlocked {
 		c.allowSteps = false
 	}
-	if c.highway[viaFerrata] >= costBlocked {
+	if c.highway[graph.HighwayViaFerrata] >= costBlocked {
 		c.maxVF = 0
 	}
 	if c.maxVF == 0 {
@@ -159,6 +159,9 @@ func SurfaceTendencyConflicts(cfg ProfileConfig, tendency string) ([]string, err
 	deviations, err := ProfileDeviations(cfg)
 	if err != nil {
 		return nil, err
+	}
+	if len(deviations) == 0 {
+		return []string{}, nil
 	}
 	changed := cfg
 	ApplySurfaceTendency(&changed, tendency)

@@ -70,7 +70,7 @@ func ResolveSportName(name string) (NaturalSportMatch, error) {
 	}
 	match := NaturalSportMatch{Query: name, MatchedTerm: term}
 	switch {
-	case reading.isSportID:
+	case reading.sportID != "":
 		match.Tuple = Tuple{SportType: reading.sportID}
 	case len(reading.taxonomy) > 0:
 		tuple, ok := unambiguousOwner(reading.taxonomy)
@@ -90,10 +90,9 @@ func ResolveSportName(name string) (NaturalSportMatch, error) {
 // sportNameReading collects everything a name can stand for. The ID of a
 // sport comes first, then the names of the taxonomy, then those of devices.
 type sportNameReading struct {
-	isSportID bool
-	sportID   string
-	taxonomy  map[Tuple]bool
-	aliases   []naturalSportTerm
+	sportID  string
+	taxonomy map[Tuple]bool
+	aliases  []naturalSportTerm
 }
 
 func recordSportName(term string, tuple Tuple, patch ModifierPatch, alias bool) {
@@ -105,7 +104,7 @@ func recordSportName(term string, tuple Tuple, patch ModifierPatch, alias bool) 
 	if !alias {
 		reading.taxonomy[tuple] = true
 		if tuple.SubType == "" && term == normalizeSportSearchText(tuple.SportType) {
-			reading.isSportID, reading.sportID = true, tuple.SportType
+			reading.sportID = tuple.SportType
 		}
 		return
 	}

@@ -140,7 +140,7 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 	if c.blocksReverse(tags1) || access == 3 || (access == 2 && c.bike) {
 		return EdgeCostFactors{Flat: costBlocked}
 	}
-	if hw <= 4 || (hw == 20 && !c.allowSteps) || (hw == 22 && c.blocksViaFerrata(tags2)) {
+	if hw <= 4 || (hw == graph.HighwaySteps && !c.allowSteps) || (hw == graph.HighwayViaFerrata && c.blocksViaFerrata(tags2)) {
 		return EdgeCostFactors{Flat: costBlocked}
 	}
 	sac := graph.DecodeSacScale(tags1)

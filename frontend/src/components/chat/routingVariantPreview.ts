@@ -1,11 +1,11 @@
 import type { TFunction } from 'i18next'
+import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { fmtNumber } from '@/lib/format'
 import { isRecord } from '@/lib/isRecord'
 import { getRouteModifierLabels, type RouteModifierKey } from '@/lib/routeModifierLabels'
 import { FIELD_METADATA } from '@/lib/routingProfiles'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { textValue } from '@/lib/textValue'
-import { currentLanguage } from '../rule-editor/catalog'
 
 const texts = 'chatPage.confirm.preview.routingProfile'
 const editor = 'routePlanner.profileEditor'
@@ -42,7 +42,7 @@ export function formatRoutingVariantPreview(preview: Record<string, unknown>, t:
       }),
     )
   }
-  const language = currentLanguage(locale)
+  const language = supportedLanguageFrom(locale)
   const sports = (Array.isArray(preview.predicates) ? preview.predicates.filter(isRecord) : []).map(predicate =>
     sportLabel(textValue(predicate.sport), textValue(predicate.sub_type), { mode: 'withParent', language }),
   )

@@ -1,6 +1,7 @@
 package routing
 
 import (
+	"math"
 	"slices"
 	"testing"
 
@@ -50,9 +51,20 @@ func TestSurfaceTendencyConflictsNameOwnValuesOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, tendency := range []string{"trails", "forest_roads", "paved"} {
-			if got, err := SurfaceTendencyConflicts(complete, tendency); err != nil || len(got) != 0 {
+			if got, err := SurfaceTendencyConflicts(complete, tendency); err != nil || got == nil || len(got) != 0 {
 				t.Errorf("%s without own values, %q = %v, %v", name, tendency, got, err)
 			}
+		}
+	}
+}
+
+func TestSurfaceTendencyConflictsPreservesProfileErrors(t *testing.T) {
+	for _, cfg := range []ProfileConfig{
+		{Profile: "unknown"},
+		{Profile: "hiking", TurnCost: new(float32(math.NaN()))},
+	} {
+		if got, err := SurfaceTendencyConflicts(cfg, "trails"); err == nil || got != nil {
+			t.Errorf("invalid profile conflicts = %v, %v; want nil and error", got, err)
 		}
 	}
 }
