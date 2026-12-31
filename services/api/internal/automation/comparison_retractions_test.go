@@ -67,7 +67,7 @@ func TestPreviewSummaryNamesOnlyWhitelistedRetractedFields(t *testing.T) {
 			if tc.retractedField != "" {
 				want["retracted_field"] = tc.retractedField
 			}
-			if got := effect.hit("Test rule", nil); !maps.Equal(got, want) {
+			if got := effect.describe(nil).hit("Test rule"); !maps.Equal(got, want) {
 				t.Fatalf("summary = %v, want %v", got, want)
 			}
 		})

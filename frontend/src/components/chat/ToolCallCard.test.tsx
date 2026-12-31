@@ -67,6 +67,38 @@ describe('ToolCallCard', () => {
     },
   )
 
+  it.each(Object.entries({ de, en, es, fr, it: itLocale }))(
+    'tells a simulated rule from a condition check in %s',
+    async (language, locale) => {
+      const previous = i18n.language
+      const { changesSimulated, changesUnchecked } = locale.chatPage.toolCard
+      try {
+        await i18n.changeLanguage(language)
+        for (const [view, reason, label] of [
+          ['effects', undefined, changesSimulated],
+          ['effects', 'source_unavailable', changesSimulated],
+          ['effects', 'invalid_reference', changesUnchecked],
+          ['effects', 'legacy_time_of_day', changesUnchecked],
+          ['effects', 'not_manual', changesUnchecked],
+          ['conditions', undefined, changesUnchecked],
+          [undefined, undefined, changesUnchecked],
+        ] as const) {
+          const card = render(
+            <ToolCallCard
+              call={{ tool: 'dry_run_rule', args: { view }, outcome: 'succeeded', reason_code: reason }}
+              active={false}
+              waiting={false}
+            />,
+          )
+          expect(screen.getByRole('button')).toHaveTextContent(label)
+          card.unmount()
+        }
+      } finally {
+        await i18n.changeLanguage(previous)
+      }
+    },
+  )
+
   it('keeps the previous display when no reason_code is stored', () => {
     render(
       <ToolCallCard

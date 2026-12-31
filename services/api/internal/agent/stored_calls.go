@@ -129,10 +129,20 @@ func sanitizePersistedToolSummary(value string) string {
 	return value
 }
 
+// The views of a rule preview. An omitted view checks the conditions.
+const (
+	RuleViewConditions = "conditions"
+	RuleViewEffects    = "effects"
+)
+
+// RuleEffectsCheck marks a result of the effects view.
+const RuleEffectsCheck = "saved_rule_effects"
+
 // RulePreviewArgs carries a raw draft only until the creation schema is checked.
 type RulePreviewArgs struct {
 	RuleID     string          `json:"rule_id,omitempty"`
 	RuleBody   json.RawMessage `json:"rule_body,omitempty"`
+	View       string          `json:"view,omitempty"`
 	SampleSize int             `json:"sample_size,omitempty"`
 	Limit      int             `json:"limit,omitempty"`
 	Offset     int             `json:"offset,omitempty"`
@@ -155,6 +165,12 @@ func ParseRulePreviewArgs(raw json.RawMessage) (RulePreviewArgs, database.Activi
 	}
 	if (in.RuleID == "") == (in.RuleBody == nil) || in.RuleID != "" && !model.IsCanonicalUUID(in.RuleID) {
 		return in, filter, ToolInputError("exactly one rule_id UUID or rule_body is required")
+	}
+	if in.View != "" && in.View != RuleViewConditions && in.View != RuleViewEffects {
+		return in, filter, invalid
+	}
+	if in.View == RuleViewEffects && (in.RuleBody != nil || in.SampleSize != 0) {
+		return in, filter, ToolInputError("view effects needs a stored rule_id without rule_body or sample_size")
 	}
 	if in.SampleSize < 0 || in.SampleSize > 500 || in.Limit < 0 || in.Limit > 10 || in.Offset < 0 {
 		return in, filter, invalid

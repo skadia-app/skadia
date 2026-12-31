@@ -126,7 +126,7 @@ func newProjection(tool, raw string, status ResultStatus) toolProjection {
 }
 
 func (p *toolProjection) describeRuleSample(data map[string]any) {
-	if data["check"] == "conditions_only" {
+	if data["check"] == "conditions_only" || data["check"] == RuleEffectsCheck {
 		p.Coverage = "unknown"
 		if data["reason"] == nil && data["scan_capped"] == false && resultCount(data["skipped"]) == 0 && resultCount(data["invalid"]) == 0 {
 			p.Coverage = "complete"
@@ -537,6 +537,10 @@ func fitRuleSample(data map[string]any, try func(any) bool) bool {
 	}
 	page := maps.Clone(data)
 	offset, total := resultCount(data["offset"]), resultCount(data["total_matched"])
+	if data["check"] == RuleEffectsCheck {
+		// Its examples are the activities with reported effects.
+		total = resultCount(data["total_matches"])
+	}
 	// At most ten examples. The last next_offset can disappear, so test
 	// actual sizes instead of assuming they increase monotonically.
 	for n := max(len(rows)-1, 0); n >= 0; n-- {

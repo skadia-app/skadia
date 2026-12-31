@@ -11409,6 +11409,7 @@
       "limited": "Details shortened",
       "complete": "The count covers the entire selection.",
       "changesUnchecked": "Changes not checked",
+      "changesSimulated": "Changes simulated",
       "unknownScope": "It is unclear whether the result is complete.",
       "status": {
         "succeeded": "Executed",

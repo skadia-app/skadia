@@ -44,6 +44,7 @@ func TestRuleSampleDialog(t *testing.T) {
 	draft := `{"rule_body":{"name":"Draft","conditions":` + conditions + `,"actions":` + actions + `},"sample_size":500}`
 	variants := map[string]string{
 		"saved": saved, "draft": draft,
+		"effects": `{"rule_id":"` + rule.ID + `","view":"effects","limit":10}`,
 		"invalid": `{"rule_body":{"sample-private":1},"confirmed":true}`,
 	}
 	for _, window := range []int{4096, 12000} {
@@ -97,7 +98,7 @@ func checkSampleDialog(t *testing.T, runtime *tools.AgentToolRuntime, userID str
 				for _, call := range msg.ToolCalls {
 					if call.Name == name {
 						pair = call.ID
-						savedCall := variant == "saved" || (variant == "skipped" && strings.Contains(call.Args, "rule_id"))
+						savedCall := variant == "saved" || variant == "effects" || (variant == "skipped" && strings.Contains(call.Args, "rule_id"))
 						if !savedCall && !strings.Contains(call.Args, "[draft]") {
 							t.Fatal(call.Args)
 						}
@@ -123,6 +124,10 @@ func checkSampleDialog(t *testing.T, runtime *tools.AgentToolRuntime, userID str
 		}
 	} else if variant == "invalid" {
 		if !strings.Contains(reply, "invalid_input") {
+			t.Fatal(reply)
+		}
+	} else if variant == "effects" {
+		if !strings.Contains(reply, agent.RuleEffectsCheck) || !strings.Contains(reply, `"total_executable"`) || !strings.Contains(reply, `"effects"`) {
 			t.Fatal(reply)
 		}
 	} else if !strings.Contains(reply, "total_evaluated") || !strings.Contains(reply, "conditions_only") {

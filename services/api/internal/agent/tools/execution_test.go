@@ -181,7 +181,7 @@ func TestExecutionEnvelopeRecordDeclined(t *testing.T) {
 		t.Fatalf("RecordDeclined: %v", err)
 	}
 	err := db.WithUserTx(dbaccount.As(t.Context(), userID), userID, func(tx pgx.Tx) error {
-		row, err := loadAuditSlot(context.Background(), tx, userID, req.SessionID, req.ToolCallID)
+		row, err := envelope.loadAuditSlot(context.Background(), tx, userID, req.SessionID, req.ToolCallID)
 		if err != nil {
 			return err
 		}

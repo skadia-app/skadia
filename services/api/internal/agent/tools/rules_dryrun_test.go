@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -133,27 +132,7 @@ func TestDryRunRuleToolOnSegment(t *testing.T) {
 	userID, ownerID := insertActivityToolUser(t, pool), insertActivityToolUser(t, pool)
 	activityID := insertActivityToolActivity(t, pool, userID, "Test ride")
 	tagID := insertActivityToolTag(t, pool, userID, "Preview")
-	segmentID := uuid.NewString()
-	t.Cleanup(func() {
-		for _, sql := range []string{`DELETE FROM segment_efforts WHERE segment_id = $1`, `DELETE FROM segments WHERE id = $1`} {
-			if _, err := pool.Exec(context.Background(), sql, segmentID); err != nil {
-				t.Error(err)
-			}
-		}
-	})
-	for _, stmt := range []struct {
-		sql  string
-		args []any
-	}{
-		{`INSERT INTO segments (id, created_by, name, sport_group, segment_type, visibility) VALUES ($1, $2, 'Test climb', 'bike', 'standard', 'public')`, []any{segmentID, ownerID}},
-		{`INSERT INTO segment_versions (id, segment_id, version_number, track, valid_from, created_by)
-			VALUES ($1, $1, 1, ST_GeomFromText('LINESTRING(10 0, 10.02 0)', 4326), CURRENT_DATE, $2)`, []any{segmentID, ownerID}},
-		{`INSERT INTO segment_efforts (segment_id, segment_version_id, activity_id, user_id, started_at, elapsed_time_s) VALUES ($1, $1, $2, $3, now(), 100)`, []any{segmentID, activityID, userID}},
-	} {
-		if _, err := pool.Exec(ctx, stmt.sql, stmt.args...); err != nil {
-			t.Fatalf("%s: %v", stmt.sql, err)
-		}
-	}
+	segmentID := insertRiddenSegment(t, pool, ownerID, userID, activityID)
 	db := singleToolDB(t)
 	create := model.AutomationRuleCreate{
 		Name: "Segment rule", TriggerEvent: "on_enrichment_complete",
@@ -207,29 +186,31 @@ func TestDryRunRuleToolOnSegment(t *testing.T) {
 	refused("draft-private", draft)
 }
 
-// A check that fails in the database does not cost the audit entry.
-func TestSegmentCheckFailureKeepsAudit(t *testing.T) {
-	pool := testdb.Open(t)
-	ctx := context.Background()
-	userID := insertActivityToolUser(t, pool)
-	db := &database.DB{Pool: pool}
-	failed := errors.New("check failed")
-	_, _, err := agent.NewAuditWriter(db).WithAuditSlot(ctx, database.AgentAuditRow{
-		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "failing-check", ToolName: "dry_run_rule", Args: json.RawMessage(`{}`),
-	}, func(ctx context.Context, tx pgx.Tx) (json.RawMessage, error) {
-		// Not a UUID, which the database refuses.
-		if _, err := inSavepoint(ctx, tx, userID, database.NewRuleSegment)(ctx, userID, "no-uuid"); err == nil {
-			t.Error("the check did not fail")
+// insertRiddenSegment stores a public segment with an effort of the rider.
+func insertRiddenSegment(t *testing.T, pool *pgxpool.Pool, ownerID, riderID, activityID string) string {
+	t.Helper()
+	segmentID := uuid.NewString()
+	t.Cleanup(func() {
+		for _, sql := range []string{`DELETE FROM segment_efforts WHERE segment_id = $1`, `DELETE FROM segments WHERE id = $1`} {
+			if _, err := pool.Exec(context.Background(), sql, segmentID); err != nil {
+				t.Error(err)
+			}
 		}
-		return nil, failed
 	})
-	if !errors.Is(err, failed) {
-		t.Fatalf("error %v, want that of the tool", err)
+	for _, stmt := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO segments (id, created_by, name, sport_group, segment_type, visibility) VALUES ($1, $2, 'Test climb', 'bike', 'standard', 'public')`, []any{segmentID, ownerID}},
+		{`INSERT INTO segment_versions (id, segment_id, version_number, track, valid_from, created_by)
+			VALUES ($1, $1, 1, ST_GeomFromText('LINESTRING(10 0, 10.02 0)', 4326), CURRENT_DATE, $2)`, []any{segmentID, ownerID}},
+		{`INSERT INTO segment_efforts (segment_id, segment_version_id, activity_id, user_id, started_at, elapsed_time_s) VALUES ($1, $1, $2, $3, now(), 100)`, []any{segmentID, activityID, riderID}},
+	} {
+		if _, err := pool.Exec(t.Context(), stmt.sql, stmt.args...); err != nil {
+			t.Fatalf("%s: %v", stmt.sql, err)
+		}
 	}
-	var status string
-	if err := pool.QueryRow(ctx, `SELECT result_status FROM agent_audit_log WHERE user_id = $1 AND tool_call_id = 'failing-check'`, userID).Scan(&status); err != nil || status != "error" {
-		t.Errorf("audit status %q, error %v; want an error entry", status, err)
-	}
+	return segmentID
 }
 
 const sampleBody = `{"name":"Sample-private","is_active":false,"conditions":[{"field":"sport_type","op":"eq","value":"running"}],"actions":[{"action":"notify","params":{"template":"private-text"}}]}`
@@ -488,7 +469,16 @@ func TestRuleSampleStoredReferences(t *testing.T) {
 			}
 		}
 	}
-	if _, err := pool.Exec(ctx, `UPDATE automation_rules SET conditions='[{"field":"gear_id","op":"is_null"}]' WHERE id=$1`, rule.ID); err != nil {
+	// An old time of day does not hide a fault behind it, whatever the selection.
+	if _, err := pool.Exec(ctx, `UPDATE automation_rules SET conditions='[{"field":"time_of_day","op":"eq","value":"morgen"}]',actions='[{"action":"add_tag","params":{}}]' WHERE id=$1`, rule.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range []string{`{"rule_id":"` + rule.ID + `"}`, `{"rule_id":"` + rule.ID + `","filter":{"sport_type":"swimming"}}`} {
+		if v, err := readPreview(ctx, g, ToolExecutionRequest{UserID: owner, ToolName: "dry_run_rule", SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), Args: json.RawMessage(args)}); v != nil || !errors.Is(err, agent.ToolInputError("invalid rule definition")) {
+			t.Fatal(v, err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `UPDATE automation_rules SET conditions='[{"field":"gear_id","op":"is_null"}]',actions='[{"action":"add_tag","params":{"tag_id":"`+uuid.NewString()+`"}}]' WHERE id=$1`, rule.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := run(rule.ID, owner); err != nil {

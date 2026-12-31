@@ -10,6 +10,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
@@ -18,6 +19,7 @@ var dryRunRuleInputSchema = json.RawMessage(`{
   "type":"object","properties":{
     "rule_id":{"type":"string","format":"uuid"},
     "rule_body":{"type":"object","description":"create_automation_rule"},
+    "view":{"type":"string","enum":["conditions","effects"]},
     "sample_size":{"type":"integer","minimum":1,"maximum":500},
     "limit":{"type":"integer","minimum":1,"maximum":10},
     "offset":{"type":"integer","minimum":0},
@@ -32,7 +34,7 @@ var dryRunRuleInputSchema = json.RawMessage(`{
 func DryRunRuleTool() *Tool {
 	return &Tool{
 		Name:           "dry_run_rule",
-		Description:    "Test rule conditions only. ID or draft. Latest 50 (500 for counts) by default. Inclusive UTC. Explain local-day differences. Give scope, skips, else. No estimates or effects. Branch +1. Fresh pages: reset on change, never sum.",
+		Description:    "Test rule conditions, or a stored rule's effects if asked. Conditions: latest 50 (500 for counts). Inclusive UTC. Note local-day differences. Give scope, skips, else. No estimates. Branch +1. Pages: reset on change, never sum.",
 		InputSchema:    dryRunRuleInputSchema,
 		Permission:     PermissionRead,
 		AuditMode:      AuditPreview,
@@ -44,12 +46,52 @@ func DryRunRuleTool() *Tool {
 
 func RegisterRulePreviewTools(reg *Registry) { reg.Register(DryRunRuleTool()) }
 
+// previewConnWait limits how long one rule preview waits for application
+// connections while it holds its reader. An activity selection preview takes
+// the two pools in the opposite order.
+const previewConnWait = 5 * time.Second
+
+// rulePreviewReads answers what the restricted role cannot read. Only these
+// answers cross into the tool, never the application pool.
+type rulePreviewReads struct {
+	segments    func(tx pgx.Tx, draft bool) database.SegmentCheck
+	sources     func(ctx context.Context, includeGear bool) (automation.SimulationSources, error)
+	tagRemovals automation.TagRemovals
+}
+
+func bindRulePreviewReads(deps *Deps, owner string) *rulePreviewReads {
+	db := deps.DB.ForRulePreview(deps.Readonly, previewConnWait)
+	return &rulePreviewReads{
+		segments: func(tx pgx.Tx, draft bool) database.SegmentCheck {
+			check := db.PreviewSegments(tx, draft)
+			return func(ctx context.Context, userID, segmentID string) (bool, error) {
+				if userID != owner {
+					return false, dbaccount.ErrCrossed
+				}
+				return check(ctx, userID, segmentID)
+			}
+		},
+		sources: func(ctx context.Context, includeGear bool) (automation.SimulationSources, error) {
+			return automation.LoadSimulationSources(ctx, db, owner, includeGear)
+		},
+		tagRemovals: func(ctx context.Context, tx pgx.Tx, userID string, ids []string) (map[string][]string, error) {
+			if userID != owner {
+				return nil, dbaccount.ErrCrossed
+			}
+			return db.PreviewTagRemovals(ctx, tx, userID, ids)
+		},
+	}
+}
+
 const invalidDraft = agent.ToolInputError("invalid rule_body or invalid_reference")
 
 func decodeDryRunRuleArgs(args json.RawMessage) (agent.RulePreviewArgs, database.ActivityRuleFilter, error) {
 	in, filter, err := agent.ParseRulePreviewArgs(args)
 	if err != nil {
 		return in, filter, err
+	}
+	if in.View == agent.RuleViewEffects {
+		in.SampleSize = automation.PreviewLimit
 	}
 	if in.SampleSize == 0 {
 		in.SampleSize = 50
@@ -64,12 +106,20 @@ func decodeDryRunRuleArgs(args json.RawMessage) (agent.RulePreviewArgs, database
 }
 
 func executeDryRunRule(ctx context.Context, deps *PreviewExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	if deps == nil || deps.Readonly == nil {
+	if deps == nil || deps.Readonly == nil || deps.rules == nil {
 		return nil, agent.ReaderUnavailableError{}
 	}
 	in, filter, err := decodeDryRunRuleArgs(args)
 	if err != nil {
 		return nil, err
+	}
+	var sources automation.SimulationSources
+	if in.View == agent.RuleViewEffects {
+		// Runs before the reader is held. A rule that depends on gear is
+		// refused below if the right is missing.
+		if sources, err = deps.rules.sources(ctx, agent.AccessRightsFrom(ctx).CanRead(agent.ScopeGear)); err != nil {
+			return nil, err
+		}
 	}
 	db := &database.DB{ReadonlyPool: deps.Readonly}
 	var result map[string]any
@@ -84,25 +134,29 @@ func executeDryRunRule(ctx context.Context, deps *PreviewExecutionDeps, userID s
 			"rule_id": rule.ID, "is_active": rule.IsActive,
 			"filter": in.Filter, "sample_size": in.SampleSize,
 		}
+		if in.View == agent.RuleViewEffects {
+			result = effectsHeader(rule, in)
+		}
 		rule.IsActive = true
 		if !automation.CanApplyManually(rule) {
 			result["reason"] = "not_manual"
 			return nil
 		}
-		segments := deps.StoredRuleSegment
-		if draft {
-			segments = deps.NewRuleSegment
-		}
-		reason, err := checkSampleTargets(ctx, tx, segments, userID, rule, draft)
+		reason, err := checkSampleTargets(ctx, tx, deps.rules.segments(tx, draft), userID, rule, draft)
 		if err != nil {
 			return err
 		}
-		ids, total, err := database.ListActivityIDsForUserFiltered(ctx, tx, userID, filter, in.SampleSize)
-		if err != nil {
-			return err
+		if in.View == agent.RuleViewEffects {
+			effects, err := automation.SimulateRuleEffects(ctx, tx, userID, rule, sources, deps.rules.tagRemovals, automation.RuleEffectOptions{
+				Filter: filter, Offset: in.Offset, Limit: in.Limit, Uncheckable: reason,
+			})
+			if err != nil {
+				return err
+			}
+			return reportRuleEffects(ctx, tx, userID, in, reason, effects, result)
 		}
-		sample := ruleSample{args: in, examples: []map[string]any{}}
-		return sample.evaluate(ctx, tx, userID, rule, ids, total, reason, result)
+		sample := ruleSample{args: in, page: newExampleRows()}
+		return sample.evaluate(ctx, tx, userID, rule, filter, reason, result)
 	})
 	if err != nil {
 		return nil, err
@@ -110,19 +164,23 @@ func executeDryRunRule(ctx context.Context, deps *PreviewExecutionDeps, userID s
 	return result, nil
 }
 
-func (s *ruleSample) evaluate(ctx context.Context, tx pgx.Tx, userID string, rule model.AutomationRule, ids []string, total int, reason string, result map[string]any) error {
+func (s *ruleSample) evaluate(ctx context.Context, tx pgx.Tx, userID string, rule model.AutomationRule, filter database.ActivityRuleFilter, reason string, result map[string]any) error {
+	ids, total, err := database.ListActivityIDsForUserFiltered(ctx, tx, userID, filter, s.args.SampleSize)
+	if err != nil {
+		return err
+	}
 	if reason != "" {
-		result["reason"] = reason
-		s.skipped = len(ids)
+		s.decisions.Skipped = len(ids)
 	} else {
 		if err := automation.WalkRulePreview(ctx, tx, userID, rule, ids, rules.NeedsGear(rule), s.visit); err != nil {
 			return err
 		}
-		if err := s.addTitles(ctx, tx, userID); err != nil {
+		if err := s.page.addTitles(ctx, tx, userID); err != nil {
 			return err
 		}
 	}
-	s.report(result, total, len(ids))
+	reportRuleDecisions(result, reason, s.decisions, total, len(ids))
+	s.page.report(result, s.args.Offset, s.decisions.Matched)
 	return nil
 }
 
@@ -174,7 +232,7 @@ func checkSampleTargets(ctx context.Context, tx pgx.Tx, segments database.Segmen
 	if err == nil {
 		return "", nil
 	}
-	validation, bad := errors.AsType[*rules.ValidationError](err)
+	_, bad := errors.AsType[*rules.ValidationError](err)
 	missing := errors.Is(err, database.ErrRuleReference) || errors.Is(err, database.ErrInvalidRuleReference)
 	if draft && (missing || bad) {
 		return "", invalidDraft
@@ -183,7 +241,7 @@ func checkSampleTargets(ctx context.Context, tx pgx.Tx, segments database.Segmen
 		return "invalid_reference", nil
 	}
 	if bad {
-		if validation.Code == "legacy_time_of_day" {
+		if rules.OnlyLegacyTimes(r) {
 			return "legacy_time_of_day", nil
 		}
 		return "", agent.ToolInputError("invalid rule definition")
@@ -192,60 +250,122 @@ func checkSampleTargets(ctx context.Context, tx pgx.Tx, segments database.Segmen
 }
 
 type ruleSample struct {
-	limited                                      bool
-	args                                         agent.RulePreviewArgs
-	matched, otherwise, missed, skipped, invalid int
-	examples                                     []map[string]any
-	ids                                          []string
+	args      agent.RulePreviewArgs
+	decisions automation.DecisionCounts
+	page      exampleRows
 }
 
 func (s *ruleSample) visit(id string, input map[string]any, d rules.Decision) error {
 	if input == nil {
 		return database.ErrNotFound
 	}
-	switch d.Status {
-	case "matched":
-		s.matched++
-		if d.BranchType == "else" {
-			s.otherwise++
-		}
-		if s.matched <= s.args.Offset || len(s.examples) >= s.args.Limit {
-			return nil
-		}
-		started, ok := input["started_at"].(time.Time)
-		if !ok {
-			return errors.New("missing activity start")
-		}
-		row := map[string]any{"activity_id": id, "day_utc": started.UTC().Format(time.DateOnly), "branch_type": d.BranchType}
-		if d.BranchIndex >= 0 {
-			row["branch_index"] = d.BranchIndex
-		}
-		const maxActions = 10
-		actions := automation.PreviewActions(d, maxActions)
-		if len(actions) < len(d.Actions) {
-			row["actions_truncated"] = true
-			s.limited = true
-		}
-		row["actions"] = actions
-		s.examples = append(s.examples, row)
-		s.ids = append(s.ids, id)
-	case "no_match":
-		s.missed++
-	case "skipped":
-		s.skipped++
-	case "invalid":
-		s.invalid++
-	default:
-		return errors.New("unexpected rule decision")
+	s.decisions.Add(d)
+	if d.Status != "matched" || s.decisions.Matched <= s.args.Offset || len(s.page.examples) >= s.args.Limit {
+		return nil
 	}
+	started, ok := input["started_at"].(time.Time)
+	if !ok {
+		return errors.New("missing activity start")
+	}
+	row := s.page.add(id, started, d)
+	actions := automation.PreviewActions(d, maxExampleActions)
+	if len(actions) < len(d.Actions) {
+		row["actions_truncated"] = true
+		s.page.limited = true
+	}
+	row["actions"] = actions
 	return nil
 }
 
-func (s *ruleSample) addTitles(ctx context.Context, tx pgx.Tx, userID string) error {
-	if len(s.ids) == 0 {
+// effectsHeader names the rule as it is stored. The simulation treats an
+// inactive one as if it were switched on.
+func effectsHeader(rule model.AutomationRule, in agent.RulePreviewArgs) map[string]any {
+	out := map[string]any{
+		"check": agent.RuleEffectsCheck, "target": "activity",
+		"rule_id": rule.ID, "rule_version": rule.Version, "is_active": rule.IsActive,
+		"filter": in.Filter, "keeps_removed_tags": true,
+		"note": "total_matches includes held-back and unchanged actions; something could run only in total_executable activities. suppressed_tag_removals_total counts actions. Actions may undo each other.",
+	}
+	if !rule.IsActive {
+		out["assumes_active"] = true
+	}
+	return out
+}
+
+func reportRuleEffects(ctx context.Context, tx pgx.Tx, userID string, in agent.RulePreviewArgs, reason string, e automation.RuleEffects, out map[string]any) error {
+	page := newExampleRows()
+	for _, x := range e.Examples {
+		row := page.add(x.ActivityID, x.StartedAt, x.Decision)
+		if len(x.Effects) > maxExampleActions {
+			// A part of the list could hide the one action that can run.
+			row["effects_truncated"], row["effects_total"], row["effects_executable"] = true, len(x.Effects), x.Executable()
+			page.limited = true
+			continue
+		}
+		for i := range x.Effects {
+			x.Effects[i].Tag = singleLineName(x.Effects[i].Tag)
+		}
+		row["effects"] = x.Effects
+	}
+	if err := page.addTitles(ctx, tx, userID); err != nil {
+		return err
+	}
+	reportRuleDecisions(out, reason, e.Decisions, e.Selected, e.Evaluated)
+	out["total_matches"], out["total_executable"] = e.Reported, e.Executable
+	out["suppressed_tag_removals_total"] = e.SuppressedTagRemovals
+	out["suppressed_tag_removal_activities_total"] = e.SuppressedTagRemovalActivities
+	page.report(out, in.Offset, e.Reported)
+	return nil
+}
+
+// reportRuleDecisions covers all evaluated activities, not only the examples.
+func reportRuleDecisions(out map[string]any, reason string, d automation.DecisionCounts, total, evaluated int) {
+	out["total_activities"], out["total_evaluated"], out["scan_capped"] = total, evaluated, total > evaluated
+	out["total_matched"], out["condition_matched"], out["else_matched"] = d.Matched, d.Matched-d.Otherwise, d.Otherwise
+	out["no_match"], out["skipped"], out["invalid"] = d.Missed, d.Skipped, d.Invalid
+	if reason == "" && d.Skipped > 0 {
+		reason = "source_unavailable"
+	}
+	if reason != "" {
+		out["reason"] = reason
+	}
+	if d.Invalid > 0 {
+		out["invalid_reason"] = "invalid_definition"
+	}
+}
+
+const maxExampleActions = 10
+
+// exampleRows holds the activities a rule preview names.
+type exampleRows struct {
+	limited  bool // an example leaves something out
+	examples []map[string]any
+	ids      []string
+}
+
+func newExampleRows() exampleRows { return exampleRows{examples: []map[string]any{}} }
+
+func (p *exampleRows) add(id string, started time.Time, d rules.Decision) map[string]any {
+	row := map[string]any{"activity_id": id}
+	if !started.IsZero() {
+		row["day_utc"] = started.UTC().Format(time.DateOnly)
+	}
+	if d.BranchType != "" {
+		row["branch_type"] = d.BranchType
+	}
+	if d.BranchIndex >= 0 {
+		row["branch_index"] = d.BranchIndex
+	}
+	p.examples = append(p.examples, row)
+	p.ids = append(p.ids, id)
+	return row
+}
+
+func (p *exampleRows) addTitles(ctx context.Context, tx pgx.Tx, userID string) error {
+	if len(p.ids) == 0 {
 		return nil
 	}
-	rows, err := tx.Query(ctx, `SELECT a.id::text,`+activityTitleSQL("a")+`,a.sport_type FROM activities a WHERE a.user_id=$1 AND a.id=ANY($2::uuid[])`, userID, s.ids)
+	rows, err := tx.Query(ctx, `SELECT a.id::text,`+activityTitleSQL("a")+`,a.sport_type FROM activities a WHERE a.user_id=$1 AND a.id=ANY($2::uuid[])`, userID, p.ids)
 	if err != nil {
 		return err
 	}
@@ -266,29 +386,20 @@ func (s *ruleSample) addTitles(ctx context.Context, tx pgx.Tx, userID string) er
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	for i, id := range s.ids {
+	for i, id := range p.ids {
 		title, ok := names[id]
 		if !ok {
 			return database.ErrNotFound
 		}
-		s.examples[i]["title"] = title
+		p.examples[i]["title"] = title
 	}
 	return nil
 }
 
-func (s *ruleSample) report(out map[string]any, total, n int) {
-	out["total_activities"], out["total_evaluated"], out["scan_capped"] = total, n, total > n
-	out["total_matched"], out["condition_matched"], out["else_matched"] = s.matched, s.matched-s.otherwise, s.otherwise
-	out["no_match"], out["skipped"], out["invalid"] = s.missed, s.skipped, s.invalid
-	if s.skipped > 0 && out["reason"] == nil {
-		out["reason"] = "source_unavailable"
-	}
-	if s.invalid > 0 {
-		out["invalid_reason"] = "invalid_definition"
-	}
-	out["examples"] = s.examples
-	agent.RuleSamplePage(out, s.args.Offset, len(s.examples), s.matched)
-	if s.limited || s.args.Offset > 0 || out["truncated"] == true {
+func (p *exampleRows) report(out map[string]any, offset, total int) {
+	out["examples"] = p.examples
+	agent.RuleSamplePage(out, offset, len(p.examples), total)
+	if p.limited || offset > 0 || out["truncated"] == true {
 		out["details_limited"] = true
 	}
 }

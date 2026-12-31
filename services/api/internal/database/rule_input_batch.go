@@ -13,12 +13,8 @@ func (db *DB) GetActivitiesAsMapBatch(ctx context.Context, userID string, activi
 	return getActivitiesAsMapBatch(ctx, db.Pool, userID, activityIDs, true)
 }
 
-// GetActivitiesAsMapBatchTx uses the caller's transaction and RLS context.
-func (db *DB) GetActivitiesAsMapBatchTx(ctx context.Context, tx pgx.Tx, userID string, activityIDs []string) (map[string]map[string]any, error) {
-	return getActivitiesAsMapBatch(ctx, tx, userID, activityIDs, true)
-}
-
-// PreviewRuleInputs reads only activity data for a gear-independent rule.
+// PreviewRuleInputs uses the caller's transaction and RLS context. Without
+// includeGear it reads only activity data, for rules independent of gear.
 func PreviewRuleInputs(ctx context.Context, tx pgx.Tx, userID string, ids []string, includeGear bool) (map[string]map[string]any, error) {
 	return getActivitiesAsMapBatch(ctx, tx, userID, ids, includeGear)
 }

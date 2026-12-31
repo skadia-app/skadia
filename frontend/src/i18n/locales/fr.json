@@ -11409,6 +11409,7 @@
       "limited": "Détails abrégés",
       "complete": "Le décompte porte sur toute la sélection.",
       "changesUnchecked": "Modifications non vérifiées",
+      "changesSimulated": "Modifications simulées",
       "unknownScope": "On ignore si le résultat est complet.",
       "status": {
         "succeeded": "Exécuté",

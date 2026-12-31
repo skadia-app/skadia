@@ -1327,7 +1327,7 @@
   },
   "dry_run_rule": {
     "name": "dry_run_rule",
-    "description": "Test rule conditions only. ID or draft. Latest 50 (500 for counts) by default. Inclusive UTC. Explain local-day differences. Give scope, skips, else. No estimates or effects. Branch +1. Fresh pages: reset on change, never sum.",
+    "description": "Test rule conditions, or a stored rule's effects if asked. Conditions: latest 50 (500 for counts). Inclusive UTC. Note local-day differences. Give scope, skips, else. No estimates. Branch +1. Pages: reset on change, never sum.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -1338,6 +1338,13 @@
         "rule_body": {
           "type": "object",
           "description": "create_automation_rule"
+        },
+        "view": {
+          "type": "string",
+          "enum": [
+            "conditions",
+            "effects"
+          ]
         },
         "sample_size": {
           "type": "integer",
