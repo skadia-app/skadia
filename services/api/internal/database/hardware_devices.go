@@ -381,19 +381,30 @@ func (db *DB) UpdateHWDeviceCustomName(ctx context.Context, id, customName strin
 // redirected to the target, which then covers the time both were seen, and the
 // source device is deleted.
 func (db *DB) MergeHWDevices(ctx context.Context, userID, sourceID, targetID string) error {
+	for attempt := 0; ; attempt++ {
+		err := db.mergeHWDevices(ctx, userID, sourceID, targetID)
+		if err == nil {
+			db.StartQueuedRecompute(ctx, userID)
+			return nil
+		}
+		if !RetryDeadlock(ctx, err, attempt) {
+			return err
+		}
+	}
+}
+
+func (db *DB) mergeHWDevices(ctx context.Context, userID, sourceID, targetID string) error {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
-	// 1. Ownership check — both devices must belong to the user.
-	var count int
-	if err = tx.QueryRow(ctx,
-		`SELECT COUNT(*) FROM devices WHERE id = ANY($1::uuid[]) AND user_id = $2`,
-		[]string{sourceID, targetID}, userID,
-	).Scan(&count); err != nil {
-		return fmt.Errorf("merge hw devices (ownership check): %w", err)
+	// 1. Ownership check — both devices must belong to the user. Until the
+	// commit no import can link the source, which would lose that link.
+	count, err := lockHWDevicesTx(ctx, tx, userID, sourceID, targetID)
+	if err != nil {
+		return fmt.Errorf("merge hw devices: %w", err)
 	}
 	if count != 2 {
 		return fmt.Errorf("merge hw devices: one or both devices not found or not owned by user")
@@ -479,11 +490,58 @@ func (db *DB) MergeHWDevices(ctx context.Context, userID, sourceID, targetID str
 		return fmt.Errorf("merge hw devices (delete source): %w", err)
 	}
 
-	if err = tx.Commit(ctx); err != nil {
-		return err
+	return tx.Commit(ctx)
+}
+
+// lockHWDevicesTx locks the user's devices for a change that also moves or
+// clears the references to them, and returns how many exist.
+//
+// Writers that name, move or delete devices lock in this order:
+//  1. activity_value_decisions
+//  2. activities
+//  3. devices, by ID
+//  4. activity_sensors, activity_developer_apps, device_value_rules and the
+//     queue of re-checks
+//
+// Writing a reference to a device locks that device too (FOR KEY SHARE, by the
+// foreign key). So a transaction that changes an activity and then names a
+// device keeps the order; one that is about a device must lock the rows of 1
+// and 2 first, as this function does.
+//
+// Two writers lock in another order:
+//   - Deleting activities, also with their account, locks the activities and
+//     then the value decisions, which go with them.
+//   - DeleteOrphanDevices locks the devices first, because it has to find out
+//     which ones are unused. It then locks the activities whose value decisions
+//     still name them as rule device, and these decisions.
+//
+// They can therefore cause a deadlock, and so can a row that names the device
+// only after this function has run. PostgreSQL then rolls one side back
+// completely. MergeHWDevices, DeleteHWDevice, DeleteActivities and the links of
+// an import repeat themselves. Reverting a fusion, which deletes its result,
+// reports the error and can be repeated by the user. The purge of an account and
+// the cleanup of its devices fail until their next scheduled run.
+func lockHWDevicesTx(ctx context.Context, tx pgx.Tx, userID string, ids ...string) (int, error) {
+	if _, err := tx.Exec(ctx, `
+		SELECT FROM activity_value_decisions
+		WHERE user_id = $2 AND rule_device_id = ANY($1::uuid[])
+		ORDER BY activity_id, metric FOR NO KEY UPDATE`, ids, userID); err != nil {
+		return 0, fmt.Errorf("lock value decisions: %w", err)
 	}
-	db.StartQueuedRecompute(ctx, userID)
-	return nil
+	if _, err := tx.Exec(ctx, `
+		SELECT FROM activities
+		WHERE user_id = $2 AND recording_device_id = ANY($1::uuid[])
+		ORDER BY id FOR NO KEY UPDATE`, ids, userID); err != nil {
+		return 0, fmt.Errorf("lock activities: %w", err)
+	}
+	tag, err := tx.Exec(ctx, `
+		SELECT FROM devices
+		WHERE user_id = $2 AND id = ANY($1::uuid[])
+		ORDER BY id FOR UPDATE`, ids, userID)
+	if err != nil {
+		return 0, fmt.Errorf("lock devices: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
 }
 
 // DeleteHWDevice deletes the user's device; false when the user has no such
@@ -494,20 +552,27 @@ func (db *DB) MergeHWDevices(ctx context.Context, userID, sourceID, targetID str
 // policy falls back to none) and those with a decision citing it as rule
 // device.
 func (db *DB) DeleteHWDevice(ctx context.Context, userID, id string) (bool, error) {
+	for attempt := 0; ; attempt++ {
+		deleted, err := db.deleteHWDevice(ctx, userID, id)
+		if err == nil || !RetryDeadlock(ctx, err, attempt) {
+			return deleted, err
+		}
+	}
+}
+
+func (db *DB) deleteHWDevice(ctx context.Context, userID, id string) (bool, error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return false, fmt.Errorf("delete hw device: begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	var one int
-	err = tx.QueryRow(ctx,
-		`SELECT 1 FROM devices WHERE id = $1 AND user_id = $2 FOR UPDATE`, id, userID).Scan(&one)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
+	count, err := lockHWDevicesTx(ctx, tx, userID, id)
 	if err != nil {
 		return false, fmt.Errorf("delete hw device: %w", err)
+	}
+	if count == 0 {
+		return false, nil
 	}
 	recheckUsers, err := enqueueValueRecheckTx(ctx, tx, true, `
 		SELECT a.id
@@ -737,9 +802,15 @@ func (db *DB) ReprocessRecordingDevice(ctx context.Context, activityID string, d
 // linkHWDevice upserts the device and passes its ID to link in one transaction.
 // The device row stays locked until the commit: DeleteOrphanDevices then finds
 // the device in use, not an unused one whose link is about to be written.
-func (db *DB) linkHWDevice(ctx context.Context, d model.DeviceUpsert, link func(q rowQuerier, deviceID string) error) error {
+func (db *DB) linkHWDevice(ctx context.Context, activityID string, d model.DeviceUpsert, link func(q rowQuerier, deviceID string) error) error {
 	for attempt := 0; ; attempt++ {
 		err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+			// The activity names its recorder itself (lock order: lockHWDevicesTx).
+			if d.Type == "recorder" {
+				if _, err := tx.Exec(ctx, `SELECT FROM activities WHERE id = $1 FOR NO KEY UPDATE`, activityID); err != nil {
+					return fmt.Errorf("lock activity: %w", err)
+				}
+			}
 			deviceID, err := upsertHWDevice(ctx, tx, d)
 			if err != nil {
 				return err
@@ -755,7 +826,7 @@ func (db *DB) linkHWDevice(ctx context.Context, d model.DeviceUpsert, link func(
 // LinkRecordingDevice upserts the device and assigns it to an activity as the
 // one that recorded it.
 func (db *DB) LinkRecordingDevice(ctx context.Context, activityID string, d model.DeviceUpsert) error {
-	return db.linkHWDevice(ctx, d, func(q rowQuerier, deviceID string) error {
+	return db.linkHWDevice(ctx, activityID, d, func(q rowQuerier, deviceID string) error {
 		if _, err := q.Exec(ctx,
 			`UPDATE activities SET recording_device_id = $1 WHERE id = $2`,
 			deviceID, activityID,
@@ -771,7 +842,7 @@ func (db *DB) LinkRecordingDevice(ctx context.Context, activityID string, d mode
 // ant_device_number → manufacturer_id+product_name.
 // This intentionally uses field-based matching, NOT array index / device_index.
 func (db *DB) LinkSensorDevice(ctx context.Context, activityID string, sr model.SensorRecord, d model.DeviceUpsert) error {
-	return db.linkHWDevice(ctx, d, func(q rowQuerier, deviceID string) error {
+	return db.linkHWDevice(ctx, activityID, d, func(q rowQuerier, deviceID string) error {
 		return setSensorDeviceID(ctx, q, activityID, sr, deviceID)
 	})
 }

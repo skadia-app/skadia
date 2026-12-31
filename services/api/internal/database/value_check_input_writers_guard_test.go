@@ -917,7 +917,7 @@ func TestEveryValueCheckInputWriterRechecks(t *testing.T) {
 		"internal/database/recording_groups.go:insertMemberTx":          false,
 		"internal/database/device_value_rules.go:DeleteDeviceValueRule": true,
 		"internal/activityedit/window.go:applyWindowColumns":            false,
-		"internal/database/hardware_devices.go:DeleteHWDevice":          true,
+		"internal/database/hardware_devices.go:deleteHWDevice":          true,
 	} {
 		f := g.funcs[want]
 		if f == nil || len(f.writes) == 0 {

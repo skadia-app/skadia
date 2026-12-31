@@ -538,6 +538,193 @@ func TestUpsertHWDeviceWhileItIsDeleted(t *testing.T) {
 	}
 }
 
+// While two devices are merged, an import uses the one that goes away. Neither
+// ends the other with a deadlock, and no sensor is left without a device.
+func TestLinkSensorsWhileTheirDeviceIsMerged(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	serial := int64(515151)
+	sensor := model.SensorRecord{DeviceIndex: 1, SerialNumber: &serial, SourceType: "antplus", ManufacturerID: 1, ProductName: "Source"}
+	for _, tt := range []struct {
+		name   string
+		linked bool // before the merge
+		run    func(user, activity string, d model.DeviceUpsert) error
+	}{
+		{"link again", true, func(_, activity string, d model.DeviceUpsert) error {
+			return db.LinkSensorDevice(t.Context(), activity, sensor, d)
+		}},
+		{"first link", false, func(_, activity string, d model.DeviceUpsert) error {
+			return db.LinkSensorDevice(t.Context(), activity, sensor, d)
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			userID := hwDeviceTestUser(t, db)
+			d := model.DeviceUpsert{UserID: userID, Type: "sensor", SourceType: "antplus", ManufacturerID: 1, ProductName: "Source", SerialNumber: &serial}
+			source := upsertHWDeviceForTest(t, db, d)
+			target := upsertHWDeviceForTest(t, db, model.DeviceUpsert{UserID: userID, Type: "sensor", SourceType: "antplus", ProductName: "Target"})
+			ids := insertRuleInputActivities(t, db.Pool, userID, 2)
+			activity, other := ids[0], ids[1]
+			var link *string
+			if tt.linked {
+				link = &source
+			}
+			if _, err := db.Pool.Exec(t.Context(), `
+				INSERT INTO activity_sensors (activity_id, device_index, source_type, serial_number, manufacturer_id, product_name, device_id)
+				VALUES ($1, 1, 'antplus', $2, 1, 'Source', $3)`, activity, serial, link); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Pool.Exec(t.Context(), `
+				INSERT INTO activity_developer_apps (activity_id, application_id, device_id) VALUES ($1, '\x01', $2)`, other, source); err != nil {
+				t.Fatal(err)
+			}
+
+			// Holding a row the merge has to move stops it in the middle.
+			tx, err := db.Pool.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(context.WithoutCancel(t.Context())) //nolint:errcheck // a no-op after the commit
+			if _, err := tx.Exec(t.Context(), `SELECT FROM activity_developer_apps WHERE activity_id = $1 FOR UPDATE`, other); err != nil {
+				t.Fatal(err)
+			}
+			merged, imported := make(chan error, 1), make(chan error, 1)
+			go func() { merged <- db.mergeHWDevices(t.Context(), userID, source, target) }()
+			waitForBlockedBackend(t, db, tx.Conn().PgConn().PID())
+			go func() { imported <- tt.run(userID, activity, d) }()
+			// PostgreSQL looks for a deadlock once, a second after a transaction
+			// began to wait. After that, only the merge can find one.
+			select {
+			case err := <-imported:
+				imported <- err
+			case <-time.After(1200 * time.Millisecond):
+			}
+			if err := tx.Commit(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-merged; err != nil {
+				t.Errorf("merge: %v", err)
+			}
+			if err := <-imported; err != nil {
+				t.Errorf("import: %v", err)
+			}
+
+			var got string
+			if err := db.Pool.QueryRow(t.Context(), `SELECT COALESCE(device_id::text, '') FROM activity_sensors WHERE activity_id = $1`, activity).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got == "" || got == source {
+				t.Errorf("the sensor is linked to %q; source %s, target %s", got, source, target)
+			}
+		})
+	}
+}
+
+// A transaction that has locked an activity can still name the recorder of that
+// activity, also while the recorder is being merged or deleted.
+func TestDeviceChangesLockActivitiesFirst(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	for name, change := range map[string]func(user, device, other string) error{
+		"merge": func(user, device, other string) error { return db.mergeHWDevices(t.Context(), user, device, other) },
+		"delete": func(user, device, _ string) error {
+			_, err := db.deleteHWDevice(t.Context(), user, device)
+			return err
+		},
+	} {
+		for _, first := range []string{"activities", "activity_value_decisions"} {
+			t.Run(name+" after "+first, func(t *testing.T) {
+				userID := hwDeviceTestUser(t, db)
+				device := upsertHWDeviceForTest(t, db, model.DeviceUpsert{UserID: userID, Type: "recorder", ProductName: "Used"})
+				other := upsertHWDeviceForTest(t, db, model.DeviceUpsert{UserID: userID, Type: "recorder", ProductName: "Other"})
+				activity := insertRuleInputActivities(t, db.Pool, userID, 1)[0]
+				if _, err := db.Pool.Exec(t.Context(), `UPDATE activities SET recording_device_id = $2 WHERE id = $1`, activity, device); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Pool.Exec(t.Context(), `
+					INSERT INTO activity_value_decisions (activity_id, user_id, metric, rule_device_id) VALUES ($1, $2, 'distance', $3)`, activity, userID, device); err != nil {
+					t.Fatal(err)
+				}
+
+				tx, err := db.Pool.Begin(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer tx.Rollback(context.WithoutCancel(t.Context())) //nolint:errcheck // a no-op after the commit
+				column := map[string]string{"activities": "id", "activity_value_decisions": "activity_id"}[first]
+				if _, err := tx.Exec(t.Context(), `SELECT FROM `+first+` WHERE `+column+` = $1 FOR UPDATE`, activity); err != nil {
+					t.Fatal(err)
+				}
+				done := make(chan error, 1)
+				go func() { done <- change(userID, device, other) }()
+				waitForBlockedBackend(t, db, tx.Conn().PgConn().PID())
+				for _, query := range []string{
+					`SELECT FROM activities WHERE id = $1 FOR UPDATE NOWAIT`,
+					`SELECT FROM devices WHERE id = (SELECT recording_device_id FROM activities WHERE id = $1) FOR KEY SHARE NOWAIT`,
+				} {
+					if _, err := tx.Exec(t.Context(), query, activity); err != nil {
+						t.Fatalf("%s: %v", query, err)
+					}
+				}
+				if err := tx.Commit(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
+	}
+}
+
+// Deleting an activity locks it before its value decisions, deleting a device
+// the other way round. The device goes all the same.
+func TestDeleteHWDeviceWhileAnActivityIsDeleted(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	userID := hwDeviceTestUser(t, db)
+	device := upsertHWDeviceForTest(t, db, model.DeviceUpsert{UserID: userID, Type: "recorder", ProductName: "Used"})
+	activity := insertRuleInputActivities(t, db.Pool, userID, 1)[0]
+	if _, err := db.Pool.Exec(t.Context(), `UPDATE activities SET recording_device_id = $2 WHERE id = $1`, activity, device); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(t.Context(), `
+		INSERT INTO activity_value_decisions (activity_id, user_id, metric, rule_device_id) VALUES ($1, $2, 'distance', $3)`, activity, userID, device); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := db.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.WithoutCancel(t.Context())) //nolint:errcheck // a no-op after the commit
+	// The deletion of the activity must not be the side that PostgreSQL ends.
+	if _, err := tx.Exec(t.Context(), `SET LOCAL deadlock_timeout = '1min'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(t.Context(), `SELECT FROM activities WHERE id = $1 FOR UPDATE`, activity); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		deleted bool
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		deleted, err := db.DeleteHWDevice(t.Context(), userID, device)
+		done <- result{deleted, err}
+	}()
+	waitForBlockedBackend(t, db, tx.Conn().PgConn().PID())
+	if _, err := tx.Exec(t.Context(), `DELETE FROM activities WHERE id = $1`, activity); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-done; got.err != nil || !got.deleted {
+		t.Fatalf("delete the device: %v, %v", got.deleted, got.err)
+	}
+	if left, err := db.GetHWDevice(t.Context(), device); err != nil || left != nil {
+		t.Errorf("the device is still there: %+v, %v", left, err)
+	}
+}
+
 // Every column that names a device either keeps it in the list (deviceUses) or
 // is a reason to look at it here again.
 func TestEveryDeviceReferenceIsKnown(t *testing.T) {

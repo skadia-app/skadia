@@ -52,7 +52,7 @@ func queueDeveloperApps(batch *pgx.Batch, activityID string, apps []model.Develo
 
 // LinkDeveloperAppDevice upserts the device and links the app of an activity to it.
 func (db *DB) LinkDeveloperAppDevice(ctx context.Context, activityID string, applicationID []byte, d model.DeviceUpsert) error {
-	return db.linkHWDevice(ctx, d, func(q rowQuerier, deviceID string) error {
+	return db.linkHWDevice(ctx, activityID, d, func(q rowQuerier, deviceID string) error {
 		if _, err := q.Exec(ctx,
 			`UPDATE activity_developer_apps SET device_id = $1 WHERE activity_id = $2 AND application_id = $3`,
 			deviceID, activityID, applicationID,
