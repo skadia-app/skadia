@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { ApiError } from '@/api/client'
 import { mergeGear, previewGearMerge, type GearMergeRuleRef } from '@/api/gearMerge'
-import { workshopCommitReads } from '@/api/workshop'
+import { invalidateAfterGearChange } from '@/lib/gearInvalidation'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { Spinner } from '@/components/ui/Spinner'
 import { mutedClass, PrimaryAction, primaryClass, secondaryClass } from '../workshop/controls'
@@ -89,7 +89,8 @@ export function DirectMergeDialog({
     try {
       const result = await merge.mutateAsync(digest)
       // The merge also points rules at the remaining item.
-      for (const key of [...workshopCommitReads, 'automation-rules']) void client.invalidateQueries({ queryKey: [key] })
+      void invalidateAfterGearChange(client)
+      void client.invalidateQueries({ queryKey: ['automation-rules'] })
       onMerged(result.revoked_delivery_rules)
     } catch {
       // The items may have changed; the message stays above the new preview.

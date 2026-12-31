@@ -12,6 +12,7 @@ import { downloadGearDocumentFile } from '@/api/gear'
 import { formatMoney } from '@/lib/currency'
 import { weightText } from '@/lib/technicalUnits'
 import { useUser } from '@/providers/UserProvider'
+import { invalidateAfterGearChange } from '@/lib/gearInvalidation'
 import { useToast } from '@/lib/toast'
 import { triggerBlobDownload } from '@/lib/utils'
 
@@ -58,7 +59,7 @@ export default function DocumentReviewPage() {
 
   const updateConfirmMutation = useMutation({
     mutationFn: ({ id, data }: { id: string; data: Record<string, unknown> }) => updateAndConfirmGear(id, data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['pending-review-gear'] }),
+    onSuccess: () => invalidateAfterGearChange(qc),
   })
 
   // One object URL per document shown in a tab, kept until the page closes so

@@ -14,6 +14,7 @@ import { getJobNotificationTitle, isRuleApplyJob, isSegmentRecalculationJob, sel
 import {
   ACTIVITY_LIST_QUERY_KEYS,
   invalidateForFinishedValueJob,
+  invalidateSegmentGearResults,
   invalidateSegmentResults,
   invalidateValueCheck,
 } from '@/lib/valueCheckInvalidation'
@@ -213,11 +214,11 @@ export function invalidateQueriesForCompletedJob(
     queryClient.invalidateQueries({ queryKey: ['summit-tile-version'] })
     if (job.job_type === 'enrichment_backfill') {
       queryClient.invalidateQueries({ queryKey: ['activity'] })
-      invalidateGearReads(queryClient)
     }
-    if (job.job_type === 'activity_derived_refresh') {
-      // Gear assignments are among the derived data this refresh rewrites.
+    if (job.job_type === 'enrichment_backfill' || job.job_type === 'activity_derived_refresh') {
+      // Gear assignments are among the derived data these jobs rewrite.
       invalidateGearReads(queryClient)
+      invalidateSegmentGearResults(queryClient)
     }
     if (job.entity_id) {
       invalidateActivityRecomputeQueries(queryClient, job.entity_id)

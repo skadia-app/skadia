@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useParams, Link, Navigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { invalidateAfterGearChange } from '@/lib/gearInvalidation'
 import { getActiveSchema } from '@/lib/gearSchema'
 import { gearTypeScope } from '@/lib/gearSchemaHelpers'
 import { fetchActivity } from '@/api/activities'
@@ -123,6 +124,7 @@ function GearDetail({ id }: { id?: string }) {
     mutationFn: (data: Partial<Gear>) => updateGear(id!, data),
     onSuccess: updated => {
       cacheGear(updated)
+      void invalidateAfterGearChange(queryClient)
       setEditing(false)
     },
   })
