@@ -102,8 +102,7 @@ func startServerDatabase(ctx context.Context, cfg *config.Config, workerID strin
 		if !prepareInstallation(ctx, db, cfg) {
 			os.Exit(1)
 		}
-		if err := db.StartRuntime(ctx, cfg.Database.Server); err != nil {
-			slog.Error("failed to open runtime pools", "error", err)
+		if !openRuntime(ctx, db, cfg) {
 			os.Exit(1)
 		}
 		store = backends.store(db.Pool, cfg, cfg.StorageBackend, settingsStore)

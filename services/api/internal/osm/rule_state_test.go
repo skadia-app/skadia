@@ -2,12 +2,14 @@ package osm
 
 import (
 	"maps"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/migrate"
 )
 
 // ruleStates reads the state of the rights of every import table as the
@@ -58,6 +60,9 @@ func TestReplacedTablesKeepTheRecordedRights(t *testing.T) {
 			}
 		}
 		ids = now
+		if err := migrate.CheckStart(t.Context(), f.Pool); err != nil {
+			t.Errorf("a server does not start after %s: %v", step, err)
+		}
 	}
 
 	pool, _ := f.boundMaps(t, 4)
@@ -86,4 +91,7 @@ func TestReplacedTablesKeepTheRecordedRights(t *testing.T) {
 
 	f.exec(t, `DO $$ BEGIN EXECUTE format('REVOKE SELECT ON osm_ways FROM %I', public.skadia_db_role('skadia_account')); END $$`)
 	f.check(t, "(SELECT a.actual<>skadia_rules.actual(c) FROM skadia_rules.class c JOIN skadia_rules.applied a USING (rel) WHERE rel='osm_ways')")
+	if err := migrate.CheckStart(t.Context(), f.Pool); err == nil || !strings.Contains(err.Error(), "installed ones: osm_ways") {
+		t.Errorf("start without a right: %v", err)
+	}
 }

@@ -1,5 +1,6 @@
 cmd/api/background.go newMaintenanceDeps:MapPool
 cmd/api/cli.go openMigratedDatabase:database.New
+cmd/api/database_startup.go openRuntime:dbaccount.Setup
 cmd/api/database_startup.go prepareInstallation:dbaccount.Setup
 cmd/api/database_startup.go setUpInstallation:dbaccount.Setup
 cmd/api/database_startup.go setUpSchema:dbaccount.Setup

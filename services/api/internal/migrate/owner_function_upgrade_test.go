@@ -51,9 +51,13 @@ func TestMigration_CountryBoundaryStatistics_Grants(t *testing.T) {
 	checkFunctionUpgrade(t, "_country_boundary_statistics.up.sql", map[string]string{"skadia_analyze_country_boundaries()": "maps"}, false)
 }
 
-// The state of the rules changes no right of a role.
+// The state of the rules and the start check change no right of a role.
 func TestMigration_RuleState_RoundTrip(t *testing.T) {
 	checkFunctionUpgrade(t, "_rule_state_by_name.up.sql", nil, true)
+}
+
+func TestMigration_AccountStartCheck_RoundTrip(t *testing.T) {
+	checkFunctionUpgrade(t, "_account_start_check.up.sql", nil, true)
 }
 
 // checkFunctionUpgrade checks a migration that adds functions of the owner.

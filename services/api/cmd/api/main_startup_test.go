@@ -10,7 +10,8 @@ func TestStorageCheckBeforeWorkerAndDatabasePreparation(t *testing.T) {
 	inOrder(t, "database_startup.go", "setUpSchema", "maintenanceMode(ctx, db.Pool)", "migrate.Run(ctx, db.Pool)")
 	inOrder(t, "main.go", "openServerStorage", "settings.NewSettingsStore(", "storageReady(dbaccount.System(ctx, dbaccount.Admin), cfg, store)")
 	inOrder(t, "main.go", "startServerDatabase", "database.NewSetup(ctx, cfg.Database.Setup", "setUpSchema(ctx, db)", "openServerStorage(ctx, cfg, db)",
-		"db.Accounts.Enabled()", "prepareInstallation(ctx, db, cfg)", "db.StartRuntime(ctx, cfg.Database.Server)")
+		"db.Accounts.Enabled()", "prepareInstallation(ctx, db, cfg)", "openRuntime(ctx, db, cfg)")
+	inOrder(t, "database_startup.go", "openRuntime", "migrate.CheckStart(dbaccount.Setup(ctx), db.Pool)", "db.StartRuntime(ctx, cfg.Database.Server)")
 	inOrder(t, "main.go", "serveWithAccounts", "startServerDatabase(", "taskEngine.RegisterWorker(ctx)", "prepareDatabase(ctx, db, cfg)", "exitIfMaintenanceMode(")
 }
 

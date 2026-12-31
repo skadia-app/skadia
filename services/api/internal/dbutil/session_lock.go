@@ -251,6 +251,16 @@ type SessionLockWait struct {
 // whole wait, and other sessions, such as an index build that waits for older
 // snapshots to end, would have to wait for the waiting process in turn.
 func WaitSessionLock(ctx context.Context, pool *pgxpool.Pool, key int64, name string, wait SessionLockWait) (*SessionLock, error) {
+	return waitSessionLock(ctx, pool, key, name, wait, false)
+}
+
+// WaitSharedSessionLock is WaitSessionLock for work that may run next to
+// other holders of the shared lock, but not next to an exclusive one.
+func WaitSharedSessionLock(ctx context.Context, pool *pgxpool.Pool, key int64, name string, wait SessionLockWait) (*SessionLock, error) {
+	return waitSessionLock(ctx, pool, key, name, wait, true)
+}
+
+func waitSessionLock(ctx context.Context, pool *pgxpool.Pool, key int64, name string, wait SessionLockWait, shared bool) (*SessionLock, error) {
 	limited, cancel := context.WithTimeout(ctx, wait.Limit)
 	defer cancel()
 	gaveUp := func() error {
@@ -262,7 +272,7 @@ func WaitSessionLock(ctx context.Context, pool *pgxpool.Pool, key int64, name st
 	start := time.Now()
 	var lastLog time.Time
 	for {
-		lock, err := TrySessionLock(limited, pool, key, name)
+		lock, err := trySessionLock(limited, pool, key, name, shared)
 		if lock != nil {
 			return lock, nil
 		}
