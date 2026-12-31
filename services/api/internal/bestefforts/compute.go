@@ -184,9 +184,10 @@ func fastestWindow[T model.BestEffortPoint](stream []T, points []windowPoint, ca
 
 // ComputeElevationBestEffort finds the fastest elapsed time to accumulate
 // cat.ElevationM of positive elevation gain using a two-pointer scan.
-// The ascent in a lift (assistedSteps) does not count, its time does.
+// The ascent in a lift (assistedSteps) does not count, its time does. A single
+// step beyond limit is a measurement error and does not count either.
 // Returns nil when the stream never reaches the target gain.
-func ComputeElevationBestEffort[T model.BestEffortPoint](stream []T, cat Category, assisted []bool) *EffortResult {
+func ComputeElevationBestEffort[T model.BestEffortPoint](stream []T, cat Category, assisted []bool, limit paceLimit) *EffortResult {
 	target := cat.ElevationM
 	n := len(stream)
 	if n == 0 || target <= 0 {
@@ -204,7 +205,7 @@ func ComputeElevationBestEffort[T model.BestEffortPoint](stream []T, cat Categor
 		gpsOK := (accI == nil || *accI <= 50) && (accPrev == nil || *accPrev <= 50)
 		if prev != nil && curr != nil && gpsOK && (assisted == nil || !assisted[i]) {
 			d := *curr - *prev
-			if d > 0 {
+			if d > 0 && !limit.exceeded(d, stream[i].BETime().Sub(stream[i-1].BETime()).Seconds()) {
 				delta = d
 			}
 		}

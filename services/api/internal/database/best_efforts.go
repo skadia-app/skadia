@@ -276,8 +276,10 @@ func (db *DB) DeleteBestEffortsForActivity(ctx context.Context, userID, activity
 // bestEffortPerformanceOrderSQL sorts the rows of best_efforts "be" within one
 // category and sport group from best to worst: time categories by
 // elapsed_time_s, power by value_numeric at the same duration, superlatives by
-// value_numeric alone. Rows that compare equal are the same performance.
-const bestEffortPerformanceOrderSQL = `be.elapsed_time_s ASC NULLS LAST, ` + bestEffortValueOrderSQL
+// value_numeric alone. Suspicious efforts come after all others, since they are
+// most likely no performance at all. Rows that compare equal are the same
+// performance.
+const bestEffortPerformanceOrderSQL = `be.suspicious ASC, be.elapsed_time_s ASC NULLS LAST, ` + bestEffortValueOrderSQL
 
 const bestEffortValueOrderSQL = `be.value_numeric DESC NULLS LAST`
 
@@ -288,7 +290,7 @@ const bestEffortRankingOrderSQL = bestEffortPerformanceOrderSQL + bestEffortTieO
 const bestEffortTieOrderSQL = `, be.achieved_at ASC, be.activity_id ASC`
 
 // bestEffortUntimedRankingOrderSQL is bestEffortRankingOrderSQL for efforts
-// that all have the same elapsed time or none.
+// that are all suspicious or all not, and have the same elapsed time or none.
 const bestEffortUntimedRankingOrderSQL = bestEffortValueOrderSQL + bestEffortTieOrderSQL
 
 // bestEffortSingleSportSQL limits activities "a" to those that best efforts are
@@ -393,8 +395,9 @@ type placedBestEffort struct {
 	better int
 	// bestOtherTimeS and bestOtherValue belong to the best effort of another
 	// activity. Both are nil if there is none.
-	bestOtherTimeS *int
-	bestOtherValue *float64
+	bestOtherTimeS      *int
+	bestOtherValue      *float64
+	bestOtherSuspicious bool
 }
 
 // placeActivityBestEffortsSQL compares each counting effort of activity $1 with
@@ -402,7 +405,8 @@ type placedBestEffort struct {
 // an activity without such efforts.
 //
 // For each effort only the first $3 rivals matter: they include the best other
-// effort, and an effort behind all of them is not ranked. An index returns
+// effort, and an effort behind all of them is not ranked. They are read
+// separately among the suspicious efforts and the others. An index returns
 // rivals in ranking order as long as elapsed times differ. In power and
 // superlative categories they are all the same or missing, so the index on the
 // value has to serve. "timed" tells the cases apart by the lowest and highest
@@ -419,7 +423,15 @@ func placeActivityBestEffortsSQL() string {
 		        WHERE be.user_id = own.user_id
 		          AND be.category = own.category
 		          AND be.sport_group = own.sport_group
+		          AND be.suspicious = part.suspicious
 		          AND be.activity_id <> own.activity_id`
+	// timedProbe is the first stored elapsed time of a part in an order.
+	timedProbe := func(direction string) string {
+		return `(SELECT probe.elapsed_time_s FROM public.best_efforts probe
+		         WHERE probe.user_id = own.user_id AND probe.category = own.category
+		           AND probe.sport_group = own.sport_group AND probe.suspicious = part.suspicious
+		         ORDER BY probe.elapsed_time_s ` + direction + ` LIMIT 1)`
+	}
 	const countingEfforts = `
 		      AND (be.activity_id IN (SELECT c.id FROM counting c)) IS TRUE` + bestEffortNotExcludedSQL
 	return `WITH counting AS MATERIALIZED (
@@ -427,14 +439,7 @@ func placeActivityBestEffortsSQL() string {
 		    WHERE a.user_id = $2` + bestEffortActivityFilterSQL("$2") + `
 		),
 		own AS MATERIALIZED (
-		    SELECT ` + bestEffortColumnsSQL + `,
-		        (SELECT low.elapsed_time_s FROM public.best_efforts low
-		         WHERE low.user_id = be.user_id AND low.category = be.category AND low.sport_group = be.sport_group
-		         ORDER BY low.elapsed_time_s LIMIT 1)
-		        IS DISTINCT FROM
-		        (SELECT high.elapsed_time_s FROM public.best_efforts high
-		         WHERE high.user_id = be.user_id AND high.category = be.category AND high.sport_group = be.sport_group
-		         ORDER BY high.elapsed_time_s DESC LIMIT 1) AS timed
+		    SELECT ` + bestEffortColumnsSQL + `
 		    FROM public.best_efforts be
 		    WHERE be.activity_id = $1
 		      AND be.user_id = $2` + countingEfforts + `
@@ -442,14 +447,16 @@ func placeActivityBestEffortsSQL() string {
 		rivals AS (
 		    SELECT be.*
 		    FROM own
+		    CROSS JOIN (VALUES (false), (true)) part(suspicious)
+		    CROSS JOIN LATERAL (SELECT ` + timedProbe("ASC") + ` IS DISTINCT FROM ` + timedProbe("DESC") + ` AS timed) times
 		    CROSS JOIN LATERAL (
 		        (SELECT ` + bestEffortColumnsSQL + rivalsOfOwn + `
-		          AND own.timed` + countingEfforts + `
+		          AND times.timed` + countingEfforts + `
 		        ORDER BY ` + bestEffortRankingOrderSQL + `
 		        LIMIT $3)
 		        UNION ALL
 		        (SELECT ` + bestEffortColumnsSQL + rivalsOfOwn + `
-		          AND NOT own.timed` + countingEfforts + `
+		          AND NOT times.timed` + countingEfforts + `
 		        ORDER BY ` + bestEffortUntimedRankingOrderSQL + `
 		        LIMIT $3)
 		    ) be
@@ -471,7 +478,7 @@ func placeActivityBestEffortsSQL() string {
 		    ) be
 		)
 		SELECT ` + bestEffortColumnsSQL + `, be.rank, be.better,
-		    best_other.elapsed_time_s, best_other.value_numeric
+		    best_other.elapsed_time_s, best_other.value_numeric, COALESCE(best_other.suspicious, false)
 		FROM placed be
 		LEFT JOIN placed best_other
 		    ON best_other.category = be.category
@@ -491,7 +498,7 @@ func placeActivityBestEfforts(ctx context.Context, q dbQueryer, activityID, user
 	var placed []placedBestEffort
 	for rows.Next() {
 		var p placedBestEffort
-		if err := rows.Scan(append(p.scanTargets(), &p.better, &p.bestOtherTimeS, &p.bestOtherValue)...); err != nil {
+		if err := rows.Scan(append(p.scanTargets(), &p.better, &p.bestOtherTimeS, &p.bestOtherValue, &p.bestOtherSuspicious)...); err != nil {
 			return nil, fmt.Errorf("scan best effort for activity: %w", err)
 		}
 		placed = append(placed, p)
@@ -827,9 +834,14 @@ type NearMiss struct {
 // Near-miss thresholds:
 //   - Time-based: the effort is at most 2 % and at most 30 seconds slower.
 //   - Power-based: the effort is at most 2 % lower.
+//
+// A suspicious effort almost beats nothing, and nothing almost beats it.
 func nearMisses(placed []placedBestEffort) []NearMiss {
 	misses := []NearMiss{}
 	for _, p := range placed {
+		if p.Suspicious || p.bestOtherSuspicious {
+			continue
+		}
 		miss := NearMiss{
 			Category:   p.Category,
 			SportGroup: p.SportGroup,

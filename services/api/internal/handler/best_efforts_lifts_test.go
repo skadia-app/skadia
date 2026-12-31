@@ -61,16 +61,16 @@ func TestConfirmedLiftLeavesBestEfforts(t *testing.T) {
 	}
 	e.h.DB.StartQueuedRecompute(e.ctx, e.userID)
 	e.srDrain()
-	if got := e.bestEffort(id, "elev_500hm"); *got.ElapsedTimeS != 250 {
-		t.Errorf("before the review: %d s, want the 250 s of the cable car", *got.ElapsedTimeS)
+	if got := e.bestEffort(id, "elev_500hm"); *got.ElapsedTimeS != 250 || !got.Suspicious {
+		t.Errorf("before the review: %d s, suspicious %t; want the 250 s of the cable car, marked", *got.ElapsedTimeS, got.Suspicious)
 	}
 
 	if rec := callBulkLifts(t, e.h, e.userID, id, "confirm-all"); rec.Code >= 300 {
 		t.Fatalf("confirm lifts: %d %s", rec.Code, rec.Body)
 	}
 	e.srDrain()
-	if got := e.bestEffort(id, "elev_500hm"); *got.ElapsedTimeS != 2500 {
-		t.Errorf("confirmed lift: %d s, want 2500 s on foot", *got.ElapsedTimeS)
+	if got := e.bestEffort(id, "elev_500hm"); *got.ElapsedTimeS != 2500 || got.Suspicious {
+		t.Errorf("confirmed lift: %d s, suspicious %t; want 2500 s on foot", *got.ElapsedTimeS, got.Suspicious)
 	}
 
 	if rec := e.callActivity(e.h.UpdateActivity, http.MethodPut, id, `{"exclude_lift_subtraction": true}`); rec.Code != http.StatusOK {

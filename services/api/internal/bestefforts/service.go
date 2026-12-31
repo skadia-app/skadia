@@ -111,6 +111,7 @@ func computeBestEffortRecords[T model.BestEffortPoint](info ActivityInfo, stream
 
 func computeBestEffortRecordsForSportGroup[T model.BestEffortPoint](info ActivityInfo, stream []T, sportGroup string) []BestEffortRecord {
 	categories := CategoriesFor(sportGroup)
+	limits := effortLimits[sportGroup]
 	assisted := assistedSteps(stream, info.Lifts)
 
 	// Compute stuck-power regions once for the whole stream so that every power
@@ -119,7 +120,7 @@ func computeBestEffortRecordsForSportGroup[T model.BestEffortPoint](info Activit
 	power := NewPowerTimeline(stream)
 	stuckRegions := findStuckPowerRegions(stream, medianPower, 120.0, 2.0)
 
-	climbM := biggestClimb(stream, info.Climbs, assisted)
+	climbM, climbSeconds := biggestClimb(stream, info.Climbs, assisted)
 
 	var efforts []BestEffortRecord
 	for _, cat := range categories {
@@ -129,11 +130,14 @@ func computeBestEffortRecordsForSportGroup[T model.BestEffortPoint](info Activit
 		case cat.DistanceM > 0:
 			result = ComputeDistanceBestEffort(stream, cat, assisted)
 		case cat.ElevationM > 0:
-			result = ComputeElevationBestEffort(stream, cat, assisted)
+			result = ComputeElevationBestEffort(stream, cat, assisted, limits.elevation)
 		case cat.DurationS > 0:
 			result = ComputePowerBestEffort(power, cat, stuckRegions)
 		case cat.Type == TypeValueSuperlative:
 			result = ComputeSuperlative(cat, info.DistanceM, info.ElevationGainM, climbM, float64(info.ElapsedTimeS))
+			if result != nil && cat.Key == "sup_biggest_climb" && climbSeconds > 0 {
+				result.ElapsedTimeS = climbSeconds
+			}
 		}
 
 		if result == nil {
@@ -150,7 +154,7 @@ func computeBestEffortRecordsForSportGroup[T model.BestEffortPoint](info Activit
 			AchievedAt:     info.StartedAt,
 			StreamStartIdx: new(result.StreamStartIdx),
 			StreamEndIdx:   new(result.StreamEndIdx),
-			Suspicious:     result.Suspicious,
+			Suspicious:     result.Suspicious || limits.implausible(cat, result),
 		}
 		// Superlatives are ranked purely by value_numeric DESC. ComputeSuperlative
 		// fills ElapsedTimeS with the activity's total duration, which has no meaning

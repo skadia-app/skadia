@@ -35,14 +35,42 @@ func assistedSteps[T model.BestEffortPoint](stream []T, lifts []TimeRange) []boo
 	return assisted
 }
 
-// biggestClimb returns the largest gain of a climb. Of a climb that contains a
-// lift, only the share of the ascent outside the lift counts.
-func biggestClimb[T model.BestEffortPoint](stream []T, climbs []Climb, assisted []bool) float64 {
-	var biggest float64
+// biggestClimb returns the largest gain of a climb and the seconds it took, or
+// 0 s if the stream does not show them. Of a climb that contains a lift, only
+// the share of the ascent outside the lift counts.
+func biggestClimb[T model.BestEffortPoint](stream []T, climbs []Climb, assisted []bool) (gainM float64, seconds int) {
+	var biggest Climb
 	for _, climb := range climbs {
-		biggest = max(biggest, climb.GainM*ownAscentShare(stream, climb, assisted))
+		if gain := climb.GainM * ownAscentShare(stream, climb, assisted); gain > gainM {
+			gainM, biggest = gain, climb
+		}
 	}
-	return biggest
+	if gainM == 0 {
+		return 0, 0
+	}
+	return gainM, climbSeconds(stream, biggest)
+}
+
+// climbSeconds leaves out a rest at either end: it measures from the last point
+// at the start of the climb to the first one at its end.
+func climbSeconds[T model.BestEffortPoint](stream []T, climb Climb) int {
+	var start, end time.Time
+	var reached float64
+	for _, p := range stream {
+		d := p.BEDistanceM()
+		if d == nil {
+			continue
+		}
+		if start.IsZero() || *d <= climb.StartDistanceM {
+			start, end, reached = p.BETime(), p.BETime(), *d
+		} else if *d > reached {
+			end, reached = p.BETime(), *d
+		}
+		if reached >= climb.EndDistanceM {
+			break
+		}
+	}
+	return int(end.Sub(start).Seconds())
 }
 
 // ownAscentShare returns the share of the ascent between the ends of the climb

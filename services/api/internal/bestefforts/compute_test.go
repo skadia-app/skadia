@@ -239,7 +239,7 @@ func TestComputeElevationBestEffort_Basic(t *testing.T) {
 		}
 	}
 	cat := Category{Key: "100m_climb", Type: TypeTimeLower, ElevationM: 100}
-	result := ComputeElevationBestEffort(pts, cat, nil)
+	result := ComputeElevationBestEffort(pts, cat, nil, ownElevation)
 	if result == nil {
 		t.Fatal("expected non-nil result for 100 m gain in 500-pt ramp")
 	}
@@ -260,7 +260,7 @@ func TestComputeElevationBestEffort_TooShort(t *testing.T) {
 		pts[i] = model.StreamPoint{Time: t0.Add(time.Duration(i) * time.Second), AltitudeM: &alt}
 	}
 	cat := Category{Key: "100m_climb", Type: TypeTimeLower, ElevationM: 100}
-	result := ComputeElevationBestEffort(pts, cat, nil)
+	result := ComputeElevationBestEffort(pts, cat, nil, ownElevation)
 	if result != nil {
 		t.Errorf("expected nil for insufficient elevation gain, got elapsed=%d", result.ElapsedTimeS)
 	}
