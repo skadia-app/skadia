@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
@@ -223,13 +224,13 @@ func storeValueCheckBestEffort(ctx context.Context, tx pgx.Tx, cache ValueCheckC
 	var prevTimeout string
 	err = sp.QueryRow(ctx, `SELECT current_setting('lock_timeout')`).Scan(&prevTimeout)
 	if err == nil {
-		_, err = sp.Exec(ctx, `SELECT set_config('lock_timeout', '200ms', true)`)
+		err = dbaccount.SetLocal(ctx, sp, "lock_timeout", "200ms")
 	}
 	if err == nil {
 		err = cache.Put(ctx, sp, activityID, userID, hash, res)
 	}
 	if err == nil {
-		_, err = sp.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, prevTimeout)
+		err = dbaccount.SetLocal(ctx, sp, "lock_timeout", prevTimeout)
 	}
 	if err != nil {
 		slog.Debug("value check cache: read-path store skipped", "activity_id", activityID, "error", err)

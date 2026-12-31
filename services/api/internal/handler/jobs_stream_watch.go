@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // jobStreamTiming holds the intervals of the job stream.
@@ -167,7 +168,9 @@ func (w *jobStreamWatch) probe(ctx context.Context, db *database.DB, withCounts 
 	}
 	userIDs := slices.Collect(maps.Keys(users))
 
-	marks, err := db.ListedJobMarks(ctx, userIDs, anyAdmin, hiddenTaskKeys())
+	// The lists of all streams are one read of the queue. What a stream may
+	// see of it is decided by For, the counters are read as each account.
+	marks, err := db.ListedJobMarks(dbaccount.System(ctx, dbaccount.Jobs), userIDs, anyAdmin, hiddenTaskKeys())
 	if err != nil {
 		warnUnlessCanceled(ctx, "SSE: job list probe failed", err)
 		return
@@ -181,26 +184,16 @@ func (w *jobStreamWatch) probe(ctx context.Context, db *database.DB, withCounts 
 	}
 }
 
-// readJobStreamCounts reads the counters of several users. A counter that
-// cannot be read stays nil.
+// readJobStreamCounts reads the counters of several users, each account in
+// one pass. A counter that cannot be read stays nil.
 func readJobStreamCounts(ctx context.Context, db *database.DB, userIDs []string) func(userID string) jobStreamCounts {
-	pending, pendingErr := db.PendingEnrichmentCounts(ctx, userIDs)
-	if pendingErr != nil {
-		warnUnlessCanceled(ctx, "SSE: count pending enrichments failed", pendingErr)
-	}
-	unread, unreadErr := db.UnreadCounts(ctx, userIDs)
-	if unreadErr != nil {
-		warnUnlessCanceled(ctx, "SSE: get unread notification count failed", unreadErr)
+	sampled, err := db.SampleAccountCounts(ctx, userIDs)
+	if err != nil {
+		warnUnlessCanceled(ctx, "SSE: reading the counters of the job display failed", err)
 	}
 	return func(userID string) jobStreamCounts {
-		var counts jobStreamCounts
-		if pendingErr == nil {
-			counts.pendingEnrichments = new(pending[userID])
-		}
-		if unreadCount, ok := unread[userID]; ok {
-			counts.unreadNotifications = new(unreadCount)
-		}
-		return counts
+		c := sampled[userID]
+		return jobStreamCounts{pendingEnrichments: c.PendingEnrichments, unreadNotifications: c.UnreadNotifications}
 	}
 }
 

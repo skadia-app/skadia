@@ -117,8 +117,8 @@ func (r *Reconciler) ReconcileAfterChange(
 			errs = append(errs, err)
 		} else {
 			shutdown.Cancel("best-efforts-sport-edit:" + actID)
-			shutdown.Go("best-efforts-sport-edit:"+actID, func(runCtx context.Context) {
-				if err := r.ReconcileBestEffortsAndRunningForm(dbaccount.InheritWork(runCtx, work), userID, actID, sportType, true, false); err != nil {
+			dbaccount.GoManaged(work, "best-efforts-sport-edit:"+actID, func(runCtx context.Context) {
+				if err := r.ReconcileBestEffortsAndRunningForm(runCtx, userID, actID, sportType, true, false); err != nil {
 					slog.Warn("activitysync: async best efforts recompute failed", "activity_id", actID, "error", err)
 				}
 			})

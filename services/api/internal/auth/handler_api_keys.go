@@ -182,7 +182,7 @@ func (h *Handler) CreateMyAPIKey(w http.ResponseWriter, r *http.Request) {
 	if entry.ExpiresAt != nil {
 		expiresAtStr = entry.ExpiresAt.UTC().Format(time.RFC3339)
 	}
-	go h.DB.LogAuthEvent(h.shutdownCtx, userID, "api_key_created", middleware.ClientIP(r), r.UserAgent(), map[string]string{
+	h.logEvent(userID, "api_key_created", middleware.ClientIP(r), r.UserAgent(), map[string]string{
 		"key_id":     entry.ID,
 		"key_prefix": entry.KeyPrefix,
 		"name":       entry.Name,
@@ -218,7 +218,7 @@ func (h *Handler) RevokeMyAPIKey(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !alreadyRevoked {
-		go h.DB.LogAuthEvent(h.shutdownCtx, userID, "api_key_revoked", middleware.ClientIP(r), r.UserAgent(), map[string]string{
+		h.logEvent(userID, "api_key_revoked", middleware.ClientIP(r), r.UserAgent(), map[string]string{
 			"key_id":     keyID,
 			"key_prefix": prefix,
 			"name":       name,
@@ -302,7 +302,7 @@ func (h *Handler) AdminRevokeUserAPIKey(w http.ResponseWriter, r *http.Request) 
 	}
 
 	if !alreadyRevoked {
-		go h.DB.LogAuthEvent(h.shutdownCtx, adminID, "admin_revoke_api_key", middleware.ClientIP(r), r.UserAgent(), map[string]string{
+		h.logEvent(adminID, "admin_revoke_api_key", middleware.ClientIP(r), r.UserAgent(), map[string]string{
 			"target_user_id": targetID,
 			"key_id":         keyID,
 			"key_prefix":     prefix,
@@ -340,7 +340,7 @@ func (h *Handler) AdminRevokeAllUserAPIKeys(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	go h.DB.LogAuthEvent(h.shutdownCtx, adminID, "admin_revoke_all_api_keys", middleware.ClientIP(r), r.UserAgent(), map[string]string{
+	h.logEvent(adminID, "admin_revoke_all_api_keys", middleware.ClientIP(r), r.UserAgent(), map[string]string{
 		"target_user_id": targetID,
 		"revoked_count":  strconv.FormatInt(count, 10),
 	})

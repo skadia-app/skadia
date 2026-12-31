@@ -39,10 +39,16 @@ type requestActivityScope struct {
 }
 
 func (db *DB) withRequestTxOptions(ctx context.Context, userID string, opts pgx.TxOptions, activityDetailID string, fn func(pgx.Tx, string) error) error {
-	return db.withRequestActivityScope(ctx, userID, opts, requestActivityScope{detailID: activityDetailID}, fn)
+	return db.withRequestActivityScope(ctx, db.Pool, userID, opts, requestActivityScope{detailID: activityDetailID}, fn)
 }
 
-func (db *DB) withRequestActivityScope(ctx context.Context, userID string, opts pgx.TxOptions, scope requestActivityScope, fn func(pgx.Tx, string) error) error {
+// requestConn begins the transaction of a request: the pool, or a connection
+// that the caller holds for more than this transaction.
+type requestConn interface {
+	BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error)
+}
+
+func (db *DB) withRequestActivityScope(ctx context.Context, on requestConn, userID string, opts pgx.TxOptions, scope requestActivityScope, fn func(pgx.Tx, string) error) error {
 	if scope.detailID != "" && scope.measurementID != "" {
 		return fmt.Errorf("request transaction must select only one activity read scope")
 	}
@@ -51,7 +57,7 @@ func (db *DB) withRequestActivityScope(ctx context.Context, userID string, opts 
 	if err != nil || account == uuid.Nil || !strings.EqualFold(userID, accountID) {
 		return fmt.Errorf("request account must be a nonzero canonical UUID")
 	}
-	return pgx.BeginTxFunc(ctx, db.Pool, opts, func(tx pgx.Tx) error {
+	return pgx.BeginTxFunc(ctx, on, opts, func(tx pgx.Tx) error {
 		bound, err := db.Accounts.AccountBound(ctx, tx, accountID)
 		if err != nil {
 			return err

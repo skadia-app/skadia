@@ -56,7 +56,7 @@ func getZoneProfileMaxHR(ctx context.Context, tx pgx.Tx) (maxHR int, found bool,
 	var profile model.UserProfile
 	var birthYear *int
 	err = tx.QueryRow(ctx, `SELECT max_hr_bpm, max_hr_detected_bpm, birth_year
-        FROM public.skadia_activity_zone_profile`).Scan(&profile.MaxHrBpm, &profile.MaxHrDetectedBpm, &birthYear)
+        FROM skadia_activity_zone_profile`).Scan(&profile.MaxHrBpm, &profile.MaxHrDetectedBpm, &birthYear)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, false, nil
 	}

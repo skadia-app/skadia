@@ -92,7 +92,10 @@ func bootstrapAdminFromEnv(ctx context.Context, db *database.DB, cfg *config.Con
 	}
 	slog.Info("bootstrap admin created — sign in with the configured email address",
 		"user_id", created.ID)
-	go db.LogAuthEvent(ctx, created.ID, "bootstrap_admin_created", "127.0.0.1", "setup.sh", nil)
+	// The entry is written with the context of the start: it ends with the server.
+	dbaccount.Go(ctx, func(context.Context) {
+		db.LogAuthEvent(ctx, created.ID, "bootstrap_admin_created", "127.0.0.1", "setup.sh", nil)
+	})
 	return nil
 }
 

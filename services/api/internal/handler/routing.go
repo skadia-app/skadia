@@ -20,7 +20,7 @@ import (
 
 // RoutingGraphStatus returns the current routing status based on tile availability.
 func (h *Handler) RoutingGraphStatus(w http.ResponseWriter, r *http.Request) {
-	if reason := h.featureUnavailableReason(capabilities.KeyBadRouter); reason != "" {
+	if reason := h.featureUnavailableReasonWithContext(r.Context(), capabilities.KeyBadRouter); reason != "" {
 		httputil.WriteJSON(w, http.StatusOK, map[string]any{
 			"routing_available": false,
 			"configured":        false,

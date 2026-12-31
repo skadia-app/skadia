@@ -120,7 +120,7 @@ func (h *Handler) streamDataExportArtifact(w http.ResponseWriter, r *http.Reques
 		slog.Warn("gdpr export download stream failed", "job_id", jobID, "object", objectName, "error", err)
 		return
 	}
-	go h.DB.LogAuthEvent(h.shutdownCtx, ref.UserID, "data_export_download_started",
+	h.logEvent(ref.UserID, "data_export_download_started",
 		middleware.ClientIP(r), r.UserAgent(), map[string]string{"job_id": jobID, "part_name": objectName})
 }
 
@@ -244,6 +244,6 @@ func (h *Handler) DataExportDownload(w http.ResponseWriter, r *http.Request) {
 
 	http.ServeFile(w, r, filePath)
 
-	go h.DB.LogAuthEvent(h.shutdownCtx, userID, "data_export_download",
+	h.logEvent(userID, "data_export_download",
 		middleware.ClientIP(r), r.UserAgent(), map[string]string{"job_id": jobID})
 }

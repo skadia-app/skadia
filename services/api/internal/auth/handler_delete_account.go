@@ -134,14 +134,16 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 				time.Now().Add(30*24*time.Hour)); err != nil {
 				slog.Error("delete account: create cancel token failed", "error", err)
 			} else {
-				go linkMail.SendDeletionEmail(userID, *user.Email, ResolveEmailLocale(user.Locale), user.Username, cancelToken)
+				h.later(func() {
+					linkMail.SendDeletionEmail(userID, *user.Email, ResolveEmailLocale(user.Locale), user.Username, cancelToken)
+				})
 			}
 		}
 	}
 
 	ip := middleware.ClientIP(r)
 	h.WatcherManager.SyncUser(h.DB, userID)
-	go h.DB.LogAuthEvent(h.shutdownCtx, userID, "account_deletion_requested", ip, r.UserAgent(), nil)
+	h.logEvent(userID, "account_deletion_requested", ip, r.UserAgent(), nil)
 	slog.Info("account deletion requested", "user_id", userID)
 
 	purgeAt := time.Now().Add(30 * 24 * time.Hour)
@@ -190,7 +192,7 @@ func (h *Handler) CancelDeletion(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.WatcherManager.SyncUser(h.DB, userID.String())
-	go h.DB.LogAuthEvent(h.shutdownCtx, userID.String(), "account_deletion_cancelled",
+	h.logEvent(userID.String(), "account_deletion_cancelled",
 		middleware.ClientIP(r), r.UserAgent(), nil)
 	slog.Info("account deletion cancelled", "user_id", userID)
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "deletion_cancelled"})

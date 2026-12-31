@@ -100,7 +100,7 @@ func (h *Handler) RevokeSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go h.DB.LogAuthEvent(h.shutdownCtx, userID, "session_revoke", middleware.ClientIP(r), r.UserAgent(), map[string]string{"family_id": familyID})
+	h.logEvent(userID, "session_revoke", middleware.ClientIP(r), r.UserAgent(), map[string]string{"family_id": familyID})
 	slog.Info("session revoked", "user_id", userID, "family_id", familyID)
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "session_revoked"})
 }

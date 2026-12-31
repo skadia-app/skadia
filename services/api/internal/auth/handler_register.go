@@ -203,13 +203,13 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	}
 
 	slog.Info("auth.register", "user_id", user.ID, "mode", mode)
-	go h.DB.LogAuthEvent(h.shutdownCtx, user.ID, "register", middleware.ClientIP(r), r.UserAgent(), map[string]string{"mode": mode})
+	h.logEvent(user.ID, "register", middleware.ClientIP(r), r.UserAgent(), map[string]string{"mode": mode})
 
 	if !isBootstrap {
 		// In approval mode, notify admins about the pending registration.
 		if mode == "approval" {
 			if smtpConfigured {
-				go h.notifyAdminsNewRegistration(user)
+				h.later(func() { h.notifyAdminsNewRegistration(user) })
 			}
 		}
 
@@ -265,7 +265,9 @@ func (h *Handler) ResendVerification(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}
-	go linkMail.SendVerificationEmail(userID, *user.Email, ResolveEmailLocale(user.Locale), user.Username, token)
+	h.later(func() {
+		linkMail.SendVerificationEmail(userID, *user.Email, ResolveEmailLocale(user.Locale), user.Username, token)
+	})
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "verification_email_sent"})
 }
 
@@ -295,7 +297,7 @@ func (h *Handler) ResendVerificationByEmail(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	go func() {
+	h.later(func() {
 		ctx, cancel := context.WithTimeout(h.shutdownCtx, 30*time.Second)
 		defer cancel()
 
@@ -326,7 +328,7 @@ func (h *Handler) ResendVerificationByEmail(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		linkMail.SendVerificationEmail(user.ID, *user.Email, ResolveEmailLocale(user.Locale), user.Username, token)
-	}()
+	})
 }
 
 // VerifyEmail handles POST /auth/verify-email.

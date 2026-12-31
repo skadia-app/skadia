@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
@@ -399,7 +400,8 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 			Metadata:  metadataJSON,
 			IsError:   snap.isError,
 		}
-		persistCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		// The reply is stored even if the client has gone, as its account.
+		persistCtx, cancel := context.WithTimeout(dbaccount.Detach(r.Context()), 10*time.Second)
 		defer cancel()
 		if _, err := h.DB.CreateMessage(persistCtx, assistantMsg); err != nil {
 			slog.Warn("persist assistant chat message failed", "error", err)

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/osm/pois"
 )
@@ -479,20 +480,33 @@ const GeodataVersionKey = "geodata.version"
 // summitTileContentVersion is bumped. The map appends it to the summit tile
 // URL so tiles cached with an older state are not reused.
 func (db *DB) GetSummitTileVersion(ctx context.Context, userID string) (string, error) {
-	var count, geodataVersion int64
+	geodataVersion, err := db.geodataVersion(ctx)
+	if err != nil {
+		return "", fmt.Errorf("summit tile version query: %w", err)
+	}
+	var count int64
 	var newest time.Time
 	var activities string
-	err := db.Pool.QueryRow(ctx, `
+	err = db.Pool.QueryRow(ctx, `
 		WITH `+PlaceVisitsSQL("$1", summitTagSQL)+`
 		SELECT COUNT(*), COALESCE(MAX(g.created_at), 'epoch'::timestamptz),
-		       left(md5(COALESCE(string_agg(DISTINCT g.activity_id::text, ','), '')), 12),
-		       COALESCE((SELECT value::bigint FROM server_settings WHERE key = $2), 0)
+		       left(md5(COALESCE(string_agg(DISTINCT g.activity_id::text, ','), '')), 12)
 		FROM place_visits g
-	`, userID, GeodataVersionKey).Scan(&count, &newest, &activities, &geodataVersion)
+	`, userID).Scan(&count, &newest, &activities)
 	if err != nil {
 		return "", fmt.Errorf("summit tile version query: %w", err)
 	}
 	return summitTileVersionToken(count, newest, activities, geodataVersion), nil
+}
+
+// geodataVersion reads the version of the map data, 0 while none is stored.
+// It is a setting of the instance: the read runs under the settings purpose,
+// apart from the account data of its caller.
+func (db *DB) geodataVersion(ctx context.Context) (int64, error) {
+	var v int64
+	err := db.Pool.QueryRow(dbaccount.System(ctx, dbaccount.Settings),
+		`SELECT COALESCE((SELECT value::bigint FROM server_settings WHERE key = $1), 0)`, GeodataVersionKey).Scan(&v)
+	return v, err
 }
 
 // summitTileVersionToken builds the token of GetSummitTileVersion from the

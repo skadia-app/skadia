@@ -2,8 +2,11 @@ package tasks
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
@@ -168,5 +171,40 @@ func TestReapOnlyExpiredPeerSessions(t *testing.T) {
 	waitFor(t, "expired peer disconnect", func() bool { return conn.Ping(ctx) != nil })
 	if err := own.Ping(ctx); err != nil {
 		t.Fatalf("own connection: %v", err)
+	}
+}
+
+// The administration of the engine works on the schedules and workers of the
+// instance. The admin purpose reaches them; the account of the calling admin
+// finds neither.
+func TestAdminPurposeReachesInstanceSchedules(t *testing.T) {
+	env := newEngineTestEnv(t)
+	def := env.register("upkeep", func(context.Context, RunContext) error { return nil })
+	id := env.insertSchedule(def.Key, Timing{}, new(time.Now().Add(time.Hour)))
+	e := env.checkedEngine(dbaccount.Strict)
+	caller := uuid.NewString()
+	admin := dbaccount.System(t.Context(), dbaccount.Admin)
+
+	listed := func(ctx context.Context) bool {
+		schedules, err := e.ListSchedules(ctx, ScopeSystem)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(schedules, func(s Schedule) bool { return s.ID == id })
+	}
+	if !listed(admin) || listed(dbaccount.As(t.Context(), caller)) {
+		t.Fatal("the system schedule is listed for the admin purpose only")
+	}
+	if _, err := e.AdminRunNow(dbaccount.As(t.Context(), caller), id, caller); err == nil {
+		t.Fatal("an account requested a run of a system schedule")
+	}
+	if res, err := e.AdminRunNow(admin, id, caller); err != nil || res.Status != StatusRequested {
+		t.Fatalf("run now = %+v, %v", res, err)
+	}
+	if workers, err := e.ListWorkers(admin); err != nil || len(workers) == 0 {
+		t.Fatalf("workers = %d, %v", len(workers), err)
+	}
+	if runs, err := e.ListRuns(admin, RunFilter{ScheduleID: id}); err != nil {
+		t.Fatalf("runs = %d, %v", len(runs), err)
 	}
 }

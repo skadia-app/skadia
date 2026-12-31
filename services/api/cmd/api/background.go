@@ -52,13 +52,13 @@ func startLocalWorkers(cfg *config.Config, db *database.DB, authMailer *auth.Mai
 			hostname = "api"
 		}
 		emailWorker := auth.NewEmailWorker("email-worker-"+hostname, authMailer, 10)
-		shutdown.Go("email-worker", func(ctx context.Context) { emailWorker.Run(ctx, 10*time.Second) })
+		shutdown.Service("email-worker", func(ctx context.Context) { emailWorker.Run(ctx, 10*time.Second) })
 	}
 
 	// Library watcher (polling, local backend only)
 	if cfg.StorageBackend == "local" && cfg.LibrarySyncEnabled {
 		watcher := shadowfs.NewLibraryWatcher(db, cfg.LibraryBasePath, cfg.LibrarySyncAutoImport)
-		shutdown.Go("library-watcher", watcher.Run)
+		shutdown.Service("library-watcher", watcher.Run)
 	}
 }
 
@@ -131,7 +131,7 @@ func newMaintenanceDeps(cfg *config.Config, h *handler.Handler, authHandler *aut
 
 func startBackgroundJobs(ctx context.Context, cfg *config.Config, h *handler.Handler, authHandler *auth.Handler) func() {
 	// Segment recalculations left behind by this or another process.
-	shutdown.Go("segment-recalculations", h.RunSegmentRecalculations)
+	shutdown.Service("segment-recalculations", h.RunSegmentRecalculations)
 
 	// Run lease jobs (resumable, multi-process safe): claims jobs whose lease
 	// is absent or expired, including ones a dead process left behind.
@@ -144,11 +144,11 @@ func startBackgroundJobs(ctx context.Context, cfg *config.Config, h *handler.Han
 	go recalculatePMC(ctx, h.DB, h.PMC)
 	stopWatchers := startHotfolderWatchers(ctx, cfg, h, authHandler)
 
-	shutdown.Go("reencrypt-credentials", h.Reencrypt.Run)
+	shutdown.Service("reencrypt-credentials", h.Reencrypt.Run)
 
 	// One-off: re-read developer field values of earlier imports from their
 	// original FIT files (recorded as done in server_settings once complete).
-	shutdown.Go("developer-field-reimport", func(ctx context.Context) {
+	shutdown.Service("developer-field-reimport", func(ctx context.Context) {
 		if err := h.RunDeveloperFieldReimport(ctx); err != nil {
 			slog.Error("developer field reimport failed", "error", err)
 		}
@@ -228,7 +228,7 @@ func startHotfolderWatchers(ctx context.Context, cfg *config.Config, h *handler.
 	h.WatcherManager = wm
 	authHandler.WatcherManager = wm
 	wm.SyncUsers(dbaccount.System(ctx, dbaccount.Upkeep), db)
-	shutdown.Go("hotfolder-watchers", func(ctx context.Context) {
+	shutdown.Service("hotfolder-watchers", func(ctx context.Context) {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
 		for {

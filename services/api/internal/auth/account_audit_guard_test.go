@@ -29,15 +29,22 @@ func TestAccountAuditDetailKeys(t *testing.T) {
 			found := false
 			for node := range ast.Preorder(file) {
 				call, ok := node.(*ast.CallExpr)
-				if !ok || len(call.Args) != 6 || mailPreflightCallName(call) != "LogAuthEvent" {
+				if !ok {
 					continue
 				}
-				event, ok := call.Args[2].(*ast.BasicLit)
+				// logEvent is LogAuthEvent without the context.
+				args := call.Args
+				if mailPreflightCallName(call) == "LogAuthEvent" && len(args) == 6 {
+					args = args[1:]
+				} else if mailPreflightCallName(call) != "logEvent" || len(args) != 5 {
+					continue
+				}
+				event, ok := args[1].(*ast.BasicLit)
 				if !ok || event.Value != strconv.Quote(tc.event) {
 					continue
 				}
 				found = true
-				if got := accountAuditKeys(t, call.Args[5]); !slices.Equal(got, tc.keys) {
+				if got := accountAuditKeys(t, args[4]); !slices.Equal(got, tc.keys) {
 					t.Errorf("detail keys = %v, want %v", got, tc.keys)
 				}
 			}

@@ -13,7 +13,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
 // ErrAlreadyFused is returned when a FusionMerge attempt includes a source
@@ -298,8 +297,8 @@ func (h *Handler) finishCommittedFusion(ctx context.Context, fp fusionFinalizePa
 	h.DB.StartQueuedRecompute(ctx, userID)
 
 	// After commit, the supervisor owns cleanup independently of the request.
-	shutdown.Go(fusionCleanupTask(merged.ID), func(bgCtx context.Context) {
-		h.postCommitFusionCleanup(dbaccount.InheritWork(bgCtx, dbaccount.As(ctx, userID)), fp)
+	dbaccount.GoManaged(dbaccount.As(ctx, userID), fusionCleanupTask(merged.ID), func(bgCtx context.Context) {
+		h.postCommitFusionCleanup(bgCtx, fp)
 	})
 
 	h.DB.StartCountingRefresh(ctx, userID)

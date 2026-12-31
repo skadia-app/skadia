@@ -157,8 +157,8 @@ func TestPublicLinkMailPreflightPreservesNeutralResponse(t *testing.T) {
 			fn := mailPreflightFunction(t, tc.file, tc.handler)
 			var response, work token.Pos
 			ast.Inspect(fn, func(n ast.Node) bool {
-				if g, ok := n.(*ast.GoStmt); ok {
-					work = g.Pos()
+				if call, ok := n.(*ast.CallExpr); ok && mailPreflightCallName(call) == "later" {
+					work = call.Pos()
 				}
 				if call, ok := n.(*ast.CallExpr); ok && mailPreflightCallName(call) == "WriteJSONNoCache" {
 					text := mailPreflightSource(t, call)
@@ -172,8 +172,8 @@ func TestPublicLinkMailPreflightPreservesNeutralResponse(t *testing.T) {
 				t.Error("neutral response must precede background work")
 			}
 			ast.Inspect(fn, func(n ast.Node) bool {
-				g, ok := n.(*ast.GoStmt)
-				if !ok {
+				g, ok := n.(*ast.CallExpr)
+				if !ok || mailPreflightCallName(g) != "later" {
 					return true
 				}
 				if strings.Contains(mailPreflightSource(t, g), "WriteJSON") {
@@ -234,13 +234,14 @@ func TestRegistrationMailChecksUseSingleSnapshot(t *testing.T) {
 	for _, tc := range []struct{ condition, operation string }{
 		{`mode == "open" && !smtpConfigured`, `"smtp_not_configured"`},
 		{"!isBootstrap && smtpConfigured", "prepareLinkEmail()"},
-		{"smtpConfigured", "go h.notifyAdminsNewRegistration(user)"},
+		{"smtpConfigured", "h.later(func() { h.notifyAdminsNewRegistration(user) })"},
 	} {
 		t.Run(tc.operation, func(t *testing.T) {
 			matched := false
 			ast.Inspect(fn, func(n ast.Node) bool {
 				if branch, ok := n.(*ast.IfStmt); ok && branch.Pos() > snapshot && mailPreflightSource(t, branch.Cond) == tc.condition {
-					matched = matched || strings.Contains(mailPreflightSource(t, branch.Body), tc.operation)
+					body := strings.Join(strings.Fields(mailPreflightSource(t, branch.Body)), " ")
+					matched = matched || strings.Contains(body, tc.operation)
 				}
 				return true
 			})

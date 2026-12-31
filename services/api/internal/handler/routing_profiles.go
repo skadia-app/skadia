@@ -169,7 +169,7 @@ func (h *Handler) HandleListProfiles(w http.ResponseWriter, r *http.Request) {
 
 	var profiles []profileListItem
 
-	if h.featureUnavailableReason(capabilities.KeyBadRouter) == "" {
+	if h.featureUnavailableReasonWithContext(r.Context(), capabilities.KeyBadRouter) == "" {
 		// 1. All BadRouter profiles from DB (system, filesystem, user)
 		dbProfiles, err := h.DB.ListRoutingProfiles(r.Context(), userID)
 		if err != nil {

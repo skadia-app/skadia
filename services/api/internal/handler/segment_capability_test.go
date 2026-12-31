@@ -35,7 +35,7 @@ func TestRecomputeAndPublishSegmentWithoutMapData_DB(t *testing.T) {
 			e.h.Config = &HandlerConfig{DeploymentProfile: profile}
 			capabilities.InvalidateCache()
 			t.Cleanup(capabilities.InvalidateCache)
-			if e.h.featureUnavailableReason(capabilities.KeySurfaceEnrichment) == "" {
+			if e.h.featureUnavailableReasonWithContext(t.Context(), capabilities.KeySurfaceEnrichment) == "" {
 				t.Fatal("the test database has map data")
 			}
 			// The requests queue runs; the test processes them itself.

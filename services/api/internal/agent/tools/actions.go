@@ -614,7 +614,7 @@ func (a savedActions) start(accounts *dbaccount.Switch, launch func(func())) err
 		return err
 	}
 	if launch == nil {
-		launch = func(callback func()) { go callback() }
+		launch = func(callback func()) { dbaccount.Go(work, func(context.Context) { callback() }) }
 	}
 	for _, hook := range a.hooks {
 		if hook != nil {

@@ -3,6 +3,8 @@ package database
 import (
 	"context"
 	"fmt"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 // terraResult is the shared return type for singleflight.
@@ -135,20 +137,21 @@ func (db *DB) GetTerraIncognitaCoverageCached(ctx context.Context, userID string
 	// If a computation is already in-flight for this user, all callers block and share
 	// the single result — avoiding parallel 30 s PostGIS queries.
 	//
-	// context.Background() is used inside the lambda so that if the first caller
-	// disconnects mid-way through the ~30 s PostGIS query, the computation
-	// continues and the result is shared with all other waiting callers.
-	// The request context is only used for the cheap cache-read above and the
-	// cache-write below, not for the heavy computation.
+	// The computation is detached from the request: if the first caller
+	// disconnects mid-way through the ~30 s PostGIS query, it continues and
+	// the result is shared with all other waiting callers. It keeps the
+	// identity of that caller. The request context is only used for the
+	// cheap cache-read above.
+	work := dbaccount.Detach(ctx)
 	v, err, _ := db.terraInflight.Do(userID, func() (any, error) {
-		rings, areaKm2, err := db.GetTerraIncognitaCoverage(context.Background(), userID, radiusM)
+		rings, areaKm2, err := db.GetTerraIncognitaCoverage(work, userID, radiusM)
 		if err != nil {
 			return nil, err
 		}
 		// Persist result (UPSERT — one row per user).
-		// Use context.Background() here too: the heavy work is done; we must
-		// still write the cache even if the triggering request has gone away.
-		_, _ = db.Pool.Exec(context.Background(), `
+		// The heavy work is done; write the cache even if the triggering
+		// request has gone away.
+		_, _ = db.Pool.Exec(work, `
 			INSERT INTO terra_incognita_cache (user_id, radius_m, rings, area_km2, heatmap_count, computed_at)
 			VALUES ($1, $2, $3, $4, $5, NOW())
 			ON CONFLICT (user_id) DO UPDATE SET

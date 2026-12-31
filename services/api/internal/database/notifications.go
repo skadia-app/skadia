@@ -155,8 +155,12 @@ func (db *DB) ListNotifications(ctx context.Context, userID string, limit int) (
 
 // GetUnreadCount returns the number of unread notifications for a user.
 func (db *DB) GetUnreadCount(ctx context.Context, userID string) (int, error) {
+	return db.unreadCountOn(ctx, db.Pool, userID)
+}
+
+func (db *DB) unreadCountOn(ctx context.Context, on requestConn, userID string) (int, error) {
 	var count int
-	err := db.withRequestTxOptions(ctx, userID, pgx.TxOptions{AccessMode: pgx.ReadOnly}, "", func(tx pgx.Tx, accountID string) error {
+	err := db.withRequestActivityScope(ctx, on, userID, pgx.TxOptions{AccessMode: pgx.ReadOnly}, requestActivityScope{}, func(tx pgx.Tx, accountID string) error {
 		return tx.QueryRow(ctx,
 			"SELECT COUNT(*) FROM notifications WHERE user_id = $1 AND NOT read",
 			accountID,
@@ -168,15 +172,24 @@ func (db *DB) GetUnreadCount(ctx context.Context, userID string) (int, error) {
 	return count, nil
 }
 
-// notificationCountWorkers bounds the pool usage of a shared stream probe.
+// accountCountWorkers bounds the pool usage of a shared stream probe.
 // Counts stay account-bound; multiple tabs for an account share one result.
-const notificationCountWorkers = 4
-const notificationCountTimeout = 2 * time.Second
+const accountCountWorkers = 4
 
-// UnreadCounts samples each distinct account in its own short Request
-// transaction. Successful zero counts are explicit; missing keys are failed or
-// canceled reads, never zero. A partial failure preserves other accounts' results.
-func (db *DB) UnreadCounts(ctx context.Context, userIDs []string) (map[string]int, error) {
+// unreadCountTimeout bounds the count of the notifications of one account.
+const unreadCountTimeout = 2 * time.Second
+
+// AccountCounts are the counters that the job display shows for one account.
+// A counter that could not be read is nil.
+type AccountCounts struct {
+	UnreadNotifications, PendingEnrichments *int
+}
+
+// SampleAccountCounts reads the counters of each distinct account in one
+// pass, on one connection with the rights of that account. ctx belongs to no
+// account. An account of which nothing could be read is missing from the
+// result; a failure keeps the counters of the other accounts.
+func (db *DB) SampleAccountCounts(ctx context.Context, userIDs []string) (map[string]AccountCounts, error) {
 	unique := make(map[string]struct{}, len(userIDs))
 	for _, userID := range userIDs {
 		unique[userID] = struct{}{}
@@ -186,22 +199,23 @@ func (db *DB) UnreadCounts(ctx context.Context, userIDs []string) (map[string]in
 		jobs <- userID
 	}
 	close(jobs)
-	counts := make(map[string]int, len(unique))
+	counts := make(map[string]AccountCounts, len(unique))
 	var mu sync.Mutex
 	var failures []error
 	var workers sync.WaitGroup
-	for range min(notificationCountWorkers, len(unique)) {
+	for range min(accountCountWorkers, len(unique)) {
 		workers.Go(func() {
 			for userID := range jobs {
 				if ctx.Err() != nil {
 					return
 				}
-				count, err := db.sampleUnreadCount(ctx, userID)
+				c, err := db.sampleAccountCounts(ctx, userID)
 				mu.Lock()
 				if err != nil {
 					failures = append(failures, err)
-				} else {
-					counts[userID] = count
+				}
+				if c != (AccountCounts{}) {
+					counts[userID] = c
 				}
 				mu.Unlock()
 			}
@@ -214,17 +228,39 @@ func (db *DB) UnreadCounts(ctx context.Context, userIDs []string) (map[string]in
 	return counts, errors.Join(failures...)
 }
 
-// sampleUnreadCount bounds one account attempt and isolates its panic from
-// the shared watch. Worker goroutines are outside the watch's recover frame.
-func (db *DB) sampleUnreadCount(ctx context.Context, userID string) (count int, err error) {
-	readCtx, cancel := context.WithTimeout(ctx, notificationCountTimeout)
-	defer cancel()
+// sampleAccountCounts reads the counters of one account and isolates its
+// panic from the shared watch: worker goroutines are outside the watch's
+// recover frame. The pending count has the time of ctx; only the count of the
+// notifications has a short limit of its own.
+func (db *DB) sampleAccountCounts(ctx context.Context, userID string) (c AccountCounts, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			err = fmt.Errorf("notification count panicked: %v", recovered)
+			c, err = AccountCounts{}, fmt.Errorf("account count panicked: %v", recovered)
 		}
 	}()
-	return db.GetUnreadCount(readCtx, userID)
+	account, err := db.Accounts.WorkAccount(ctx, userID)
+	if err != nil {
+		return c, err
+	}
+	conn, err := db.Pool.Acquire(account)
+	if err != nil {
+		return c, err
+	}
+	defer conn.Release()
+	var pending int
+	pendingErr := conn.QueryRow(account, pendingEnrichmentsSQL, userID).Scan(&pending)
+	if pendingErr != nil {
+		pendingErr = fmt.Errorf("count pending enrichments: %w", pendingErr)
+	} else {
+		c.PendingEnrichments = &pending
+	}
+	unreadCtx, cancel := context.WithTimeout(account, unreadCountTimeout)
+	defer cancel()
+	unread, unreadErr := db.unreadCountOn(unreadCtx, conn, userID)
+	if unreadErr == nil {
+		c.UnreadNotifications = &unread
+	}
+	return c, errors.Join(pendingErr, unreadErr)
 }
 
 // MarkRead marks a single notification as read, checking ownership.

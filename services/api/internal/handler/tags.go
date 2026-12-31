@@ -26,7 +26,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
 type tagResponse struct {
@@ -737,8 +736,8 @@ func (h *Handler) backfillTagForAccount(parent context.Context, userID, tagID st
 }
 
 func (h *Handler) queueLocationBackfill(work context.Context, userID, tagID string, ids []string, recompute bool, metadata map[string]bool) {
-	shutdown.Go("location-backfill:"+userID+":"+tagID+":"+uuid.NewString(), func(parent context.Context) {
-		ctx, cancel := context.WithTimeout(dbaccount.InheritWork(parent, work), 5*time.Minute)
+	dbaccount.GoManaged(work, "location-backfill:"+userID+":"+tagID+":"+uuid.NewString(), func(parent context.Context) {
+		ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
 		defer cancel()
 		if err := h.runLocationBackfill(ctx, userID, tagID, ids, recompute, metadata); err != nil {
 			slog.Warn("location backfill failed", "tag_id", tagID, "error", err)

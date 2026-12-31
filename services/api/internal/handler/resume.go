@@ -399,12 +399,12 @@ func (h *Handler) jobContext(parent context.Context, id, kind, owner string) (co
 // run independent of the request and of shutdown registration.
 func (h *Handler) detachedJob(parent context.Context, id, kind, owner string) (context.Context, bool) {
 	work, ok := h.jobContext(parent, id, kind, owner)
-	return dbaccount.InheritWork(context.Background(), work), ok
+	return dbaccount.Detach(work), ok
 }
 
 func (h *Handler) goDetachedJob(parent context.Context, id, kind, owner string, run func(context.Context)) {
 	if ctx, ok := h.detachedJob(parent, id, kind, owner); ok {
-		go run(ctx)
+		dbaccount.Go(ctx, run)
 	}
 }
 
@@ -416,7 +416,7 @@ func (h *Handler) goLegacyJob(parent context.Context, id, kind, owner string, ru
 
 func (h *Handler) goLocalJob(parent context.Context, name, id, kind, owner string, run func(context.Context)) {
 	if work, ok := h.jobContext(parent, id, kind, owner); ok {
-		shutdown.Go(name, func(ctx context.Context) { run(dbaccount.InheritWork(ctx, work)) })
+		dbaccount.GoManaged(work, name, run)
 	}
 }
 

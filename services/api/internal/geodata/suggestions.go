@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 )
 
@@ -439,7 +440,7 @@ func (c *SuggestionCache) Suggestions(ctx context.Context, db DB, adminID string
 	if !ok {
 		e = &suggestionEntry{done: make(chan struct{})}
 		c.entries[key] = e
-		go c.fill(context.WithoutCancel(ctx), db, adminID, areas, key, e)
+		dbaccount.Go(ctx, func(ctx context.Context) { c.fill(ctx, db, adminID, areas, key, e) })
 	}
 	c.mu.Unlock()
 	select {

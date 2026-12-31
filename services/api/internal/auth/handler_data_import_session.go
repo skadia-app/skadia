@@ -176,7 +176,7 @@ func (h *Handler) DataImportMultipartStart(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	_ = h.DB.LogAuthEventStrict(ctx, userID, "data_import_multipart_started", middleware.ClientIP(r), r.UserAgent(), map[string]string{"job_id": jobID})
-	go h.runAcceptedImport(ctx, jobID, userID, "", "running")
+	h.later(func() { h.runAcceptedImport(ctx, jobID, userID, "", "running") })
 	httputil.WriteJSONNoCache(w, http.StatusAccepted, map[string]any{"job_id": jobID, "status": "running"})
 }
 

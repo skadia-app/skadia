@@ -27,8 +27,10 @@ func DatabaseIdentity(next http.Handler) http.Handler {
 	})
 }
 
-// DatabaseAdministration applies only to account and settings management
-// after RequireAdmin. Other admin routes retain the caller's account.
+// DatabaseAdministration applies only to admin routes that manage accounts
+// or that read or write data of the instance, after RequireAdmin. The route
+// test of the server lists each of them with its reason (adminPurposeRoutes).
+// Other admin routes retain the caller's account.
 func DatabaseAdministration(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		next.ServeHTTP(w, r.WithContext(dbaccount.System(r.Context(), dbaccount.Admin)))

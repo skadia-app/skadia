@@ -17,6 +17,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/activityedit"
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
@@ -123,7 +124,7 @@ type Service struct {
 	Stage1Deps *enrichment.Stage1Deps
 
 	postImportMu     sync.Mutex
-	postImportTimers map[string]*time.Timer
+	postImportTimers map[string]*dbaccount.Delayed
 	postImportClosed bool
 }
 
@@ -160,7 +161,7 @@ func (s *Service) Close() {
 	s.postImportMu.Unlock()
 }
 
-func (s *Service) schedulePostImportHook(_ context.Context, userID string) {
+func (s *Service) schedulePostImportHook(ctx context.Context, userID string) {
 	if s.PostImportHook == nil || userID == "" {
 		return
 	}
@@ -175,13 +176,14 @@ func (s *Service) schedulePostImportHook(_ context.Context, userID string) {
 		return
 	}
 	if s.postImportTimers == nil {
-		s.postImportTimers = make(map[string]*time.Timer)
+		s.postImportTimers = make(map[string]*dbaccount.Delayed)
 	}
 	if existing := s.postImportTimers[userID]; existing != nil {
 		existing.Stop()
 	}
-	var timer *time.Timer
-	timer = time.AfterFunc(delay, func() {
+	// The hook runs after the import has returned, with the import's identity.
+	var timer *dbaccount.Delayed
+	timer = dbaccount.After(ctx, delay, func(work context.Context) {
 		s.postImportMu.Lock()
 		if s.postImportClosed || s.postImportTimers[userID] != timer {
 			s.postImportMu.Unlock()
@@ -190,7 +192,7 @@ func (s *Service) schedulePostImportHook(_ context.Context, userID string) {
 		delete(s.postImportTimers, userID)
 		s.postImportMu.Unlock()
 
-		hookCtx, cancel := context.WithTimeout(context.Background(), postImportHookTimeout)
+		hookCtx, cancel := context.WithTimeout(work, postImportHookTimeout)
 		defer cancel()
 		s.PostImportHook(hookCtx, userID)
 	})

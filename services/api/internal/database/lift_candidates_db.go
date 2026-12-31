@@ -79,8 +79,8 @@ func getLiftCandidates(ctx context.Context, tx pgx.Tx, activityID string, filter
 			alc.segment_effort_id::text,
 			label.osm_name,
 			label.osm_aerialway
-		FROM public.activity_lift_candidates alc
-		LEFT JOIN public.skadia_activity_lift_labels AS label ON label.candidate_id = alc.id
+		FROM activity_lift_candidates alc
+		LEFT JOIN skadia_activity_lift_labels AS label ON label.candidate_id = alc.id
 		WHERE alc.activity_id = $1
 	`
 	args := []any{activityID}

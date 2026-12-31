@@ -70,10 +70,10 @@ func (h *Handler) startImportAsync(
 		return
 	}
 
-	go func() {
+	dbaccount.Go(ctx, func(ctx context.Context) {
 		defer finish()
 		runFn(ctx, jobID, source)
-	}()
+	})
 
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID})
 }

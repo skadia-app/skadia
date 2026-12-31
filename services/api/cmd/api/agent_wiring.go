@@ -17,7 +17,7 @@ import (
 func wireAgent(h *handler.Handler, cfg *config.Config) {
 	db := h.DB
 	confirmMgr := agent.NewConfirmationManagerWithPool(db.Pool, 5*time.Minute)
-	shutdown.Go("agent-confirmation-gc", confirmMgr.RunGC)
+	shutdown.Service("agent-confirmation-gc", confirmMgr.RunGC)
 	llmResolver := agent.NewLLMResolver(db, agent.LLMResolverConfig{
 		Pool:           db.Pool,
 		Secrets:        cfg.Secrets,

@@ -281,7 +281,7 @@ func (h *Handler) StartLeaseJobRunner() {
 		h.DB.SetValueCheckExtraWorkers(leaseJobExtraConns(maxConns, cap(r.slots)))
 		h.DB.SetLeaseJobWake(func(string) { r.wake() })
 		h.DB.SetValueTotalsChangedHook(h.refreshActivityMetaCompanion)
-		shutdown.Go("lease-job-runner", r.loop)
+		shutdown.Service("lease-job-runner", r.loop)
 	})
 }
 

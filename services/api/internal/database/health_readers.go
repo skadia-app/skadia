@@ -91,8 +91,8 @@ func heightJoin(position int) string {
 // between returns the rows from..to in ascending order. profile holds the
 // zone and the height of the account; the caller has read them in the
 // transaction of q.
-func (h healthRows[T]) between(ctx context.Context, q healthReader, prefix string, profile requestAccountProfile, userID, from, to string) ([]T, error) {
-	source, args := prefix+h.table, []any{userID, from, to}
+func (h healthRows[T]) between(ctx context.Context, q healthReader, profile requestAccountProfile, userID, from, to string) ([]T, error) {
+	source, args := h.table, []any{userID, from, to}
 	if h.window.localDay != "" {
 		args = append(args, profile.TimeZone)
 	}
@@ -113,7 +113,7 @@ func (h healthRows[T]) between(ctx context.Context, q healthReader, prefix strin
 
 // latest returns the last row, nil if there is none.
 func (h healthRows[T]) latest(ctx context.Context, q pgx.Tx, profile requestAccountProfile, userID string) (*T, error) {
-	source, args := requestPrefix(q)+h.table, []any{userID}
+	source, args := h.table, []any{userID}
 	if h.window.localDay != "" {
 		source += " CROSS JOIN (SELECT $2::text AS tz) account" + h.window.localDay
 		args = append(args, profile.TimeZone)
@@ -179,7 +179,7 @@ func (db *DB) StoredHealthDailySummary(ctx context.Context, userID, day string) 
 		return nil, err
 	}
 	defer conn.Release()
-	rows, err := dailySummaryRecords.between(ctx, conn, requestPrefix(conn), requestAccountProfile{}, userID, day, day)
+	rows, err := dailySummaryRecords.between(ctx, conn, requestAccountProfile{}, userID, day, day)
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}

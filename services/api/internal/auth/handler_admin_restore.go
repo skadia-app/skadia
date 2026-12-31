@@ -61,7 +61,7 @@ func (h *Handler) AdminRestoreUser(w http.ResponseWriter, r *http.Request) {
 
 	adminID := middleware.GetUserID(r.Context())
 	h.WatcherManager.SyncUser(h.DB, targetID)
-	go h.DB.LogAuthEvent(h.shutdownCtx, adminID, "admin_restore_user",
+	h.logEvent(adminID, "admin_restore_user",
 		middleware.ClientIP(r), r.UserAgent(),
 		map[string]string{"target_user_id": targetID})
 	slog.Info("admin restored user", "target_user_id", targetID, "admin_id", adminID)

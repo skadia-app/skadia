@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/activitytitle"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
@@ -92,7 +93,9 @@ func RefreshActivityFilePath(ctx context.Context, req ActivityFileRefreshRequest
 	clearRenaming := true
 	defer func() {
 		if clearRenaming {
-			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			// The reset outlives a cancelled request and stays the work of
+			// the account that owns the file.
+			cleanupCtx, cancel := context.WithTimeout(dbaccount.Detach(ctx), 5*time.Second)
 			defer cancel()
 			if _, err := req.Pool.Exec(cleanupCtx,
 				`UPDATE user_files SET is_renaming = false, updated_at = NOW()
