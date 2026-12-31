@@ -257,8 +257,9 @@ func serveAccountChild(t *testing.T, mode dbaccount.Mode) {
 		t.Fatal("expected isolated test database")
 	}
 	cfg.LibraryBasePath, cfg.ExportsBasePath, cfg.ImportsBasePath = library, exports, imports
-	if cfg.TaskWorker == "all" {
-		// A regular file in place of scratch produces a deterministic probe result.
+	if cfg.TaskWorker == "all" && os.Getenv(modeChildEnv) == "" {
+		// A regular file in place of scratch produces a deterministic probe
+		// result. The comparison of the account modes builds an offline map.
 		if err := os.WriteFile(offlinemap.ScratchDir(cfg.OfflineMapDir), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
