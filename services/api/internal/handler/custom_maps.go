@@ -125,9 +125,7 @@ func (h *Handler) CreateCustomMapMarker(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	mk, err := h.DB.CreateCustomMapMarker(r.Context(), mapID, userID, req)
-	if err != nil {
-		slog.Error("create custom map marker failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create marker", r.URL.Path)
+	if httputil.HandleDBErr(w, r, err, "custom map not found") {
 		return
 	}
 	httputil.WriteJSON(w, http.StatusCreated, mk)

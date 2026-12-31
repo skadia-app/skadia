@@ -2,6 +2,7 @@
 write a POST /api/v1/activities/$act$/photos 201 photo=id foreign=404 -- @png photo
 write a PATCH /api/v1/activities/$act$/photos/$photo$ 200 foreign=404 -- {"lat":1.01,"lng":1.005}
 write a POST /api/v1/custom-maps 201 map=id -- {"name":"Synthetic map"}
+write a POST /api/v1/custom-maps/$map$/markers 201 marker=id foreign=404 -- {"name":"Synthetic marker","lat":1.01,"lng":1.01}
 rows a media.sql
 read a GET /api/v1/activities/$act$/photos 200 has=$photo$ foreign=404
 read a GET /api/v1/photos 200 has=$photo$

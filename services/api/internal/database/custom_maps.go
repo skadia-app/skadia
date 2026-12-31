@@ -14,7 +14,7 @@ func (db *DB) ListCustomMaps(ctx context.Context, userID string) ([]model.Custom
 		       cm.created_at, cm.updated_at,
 		       COUNT(cmm.id) AS marker_count
 		FROM custom_maps cm
-		LEFT JOIN custom_map_markers cmm ON cmm.map_id = cm.id
+		LEFT JOIN custom_map_markers cmm ON cmm.map_id = cm.id AND cmm.user_id = cm.user_id
 		WHERE cm.user_id = $1
 		GROUP BY cm.id
 		ORDER BY cm.sort_order, cm.created_at
@@ -147,11 +147,17 @@ func (db *DB) GetCustomMapMarker(ctx context.Context, id, mapID, userID string) 
 	return mk, err
 }
 
+// CreateCustomMapMarker adds a marker to a map of the user, or returns
+// pgx.ErrNoRows. The lock on the map waits for a running DeleteCustomMap, so
+// that the marker is stored before the deletion or finds no map.
 func (db *DB) CreateCustomMapMarker(ctx context.Context, mapID, userID string, req model.CreateMarkerRequest) (model.CustomMapMarker, error) {
 	var mk model.CustomMapMarker
 	err := scanCustomMapMarker(db.Pool.QueryRow(ctx, `
 		INSERT INTO custom_map_markers (map_id, user_id, name, description, lat, lng, color)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		SELECT cm.id, cm.user_id, $3, $4, $5, $6, $7
+		FROM custom_maps cm
+		WHERE cm.id = $1 AND cm.user_id = $2
+		FOR KEY SHARE
 		RETURNING `+customMapMarkerColumns+`
 	`, mapID, userID, req.Name, req.Description, req.Lat, req.Lng, req.Color), &mk)
 	return mk, err
