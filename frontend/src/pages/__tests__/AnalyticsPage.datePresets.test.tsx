@@ -228,7 +228,7 @@ describe('Analytics date presets', () => {
     await act(async () => pending.resolve(Response.json(profile)))
 
     expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(true)
-    expect(screen.getByTestId('search-params').textContent).toBe('')
+    expectRange(existingFrom, existingTo)
     expect(screen.queryByRole('alert')).toBeNull()
   })
 })

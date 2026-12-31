@@ -771,6 +771,8 @@ export default function AnalyticsPage() {
   const hideFilterControls = isRecordsTab || isSummitsTab
 
   const filterCount = activeFilterCount(filters)
+  // The filter lives in the URL, so every tab link carries it along.
+  const tabSearch = toQueryString()
 
   const resetFilters = () => {
     setFilters({
@@ -827,7 +829,6 @@ export default function AnalyticsPage() {
   if (filters.isCommute === 'true') filterSummary.push(t('analyticsPage.filters.commute'))
   if (filters.isRace === 'true') filterSummary.push(t('analyticsPage.filters.race'))
 
-  void toQueryString // used by child components via the hook
   const visibleTabs = tabs.filter(
     tab => !tab.requiresCapability || featureAvailable(capabilities, tab.requiresCapability),
   )
@@ -840,7 +841,7 @@ export default function AnalyticsPage() {
           {visibleTabs.map(tab => (
             <NavLink
               key={tab.to}
-              to={tab.to}
+              to={{ pathname: tab.to, search: tabSearch }}
               className={({ isActive }) =>
                 `px-4 py-2 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
                   isActive
