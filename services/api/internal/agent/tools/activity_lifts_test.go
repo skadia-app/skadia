@@ -49,7 +49,7 @@ func TestActivityLiftValues(t *testing.T) {
 				checkLiftPair(t, row, tc.gain, 200, 2100)
 			}
 			if tc.name == "query_records" {
-				checkMetricNumber(t, row["record_value"], 40)
+				checkMetricNumber(t, row["record_value"], 32)
 			}
 			if tc.name == "query_activity_terrain_summary" {
 				checkLiftPair(t, row, "elevation_loss_m", 2100, 2200)
@@ -81,11 +81,27 @@ func TestActivityLiftValues(t *testing.T) {
 		}
 	}
 	f.exec(t, `INSERT INTO activities(user_id,started_at,sport_type,distance_m,elevation_gain_m) VALUES($1,now(),'cycling',37000,800)`, f.userID)
-	for _, sort := range []string{"distance", "elevation"} {
+	f.exec(t, `INSERT INTO activities(user_id,started_at,sport_type) VALUES($1,now(),'strength_training')`, f.userID)
+	info, err := f.db.GetBestEffortActivityInfo(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The ride with more recorded distance and ascent comes second without its
+	// lifts, as in the records of the app. Unknown values come last.
+	for sort, record := range map[string]string{"distance": "longest_distance", "elevation": "most_elevation"} {
 		rows := f.read(t, "query_activities", fmt.Sprintf(`{"sort_by":%q}`, sort))["activities"].([]map[string]any)
-		if rows[0]["id"] != id {
+		if len(rows) != 3 || rows[1]["id"] != id || rows[0]["sport"] != "cycling" {
 			t.Errorf("sort %s: %v", sort, rows)
 		}
+		records := f.read(t, "query_records", fmt.Sprintf(`{"record_type":%q}`, record))["records"].([]map[string]any)
+		if len(records) != 3 || records[1]["id"] != id || records[0]["sport"] != "cycling" || records[2]["record_value"] != nil {
+			t.Fatalf("record %s: %v", record, records)
+		}
+		want := info.DistanceM / 1000
+		if sort == "elevation" {
+			want = info.ElevationGainM
+		}
+		checkMetricNumber(t, records[1]["record_value"], want)
 	}
 	f.exec(t, `UPDATE activities SET exclude_lift_subtraction=true WHERE id=$1`, id)
 	rows := f.read(t, "query_activities", `{"sort_by":"distance"}`)["activities"].([]map[string]any)

@@ -101,7 +101,7 @@ func TestBuildQueryActivitiesSQLFiltersByUserFirst(t *testing.T) {
 		"a.distance_m >= $7",
 		"a.title ILIKE $8",
 		"aga.activity_id = a.id AND aga.user_id = a.user_id AND aga.role_key = 'primary' AND aga.gear_id = $9",
-		"ORDER BY a.distance_m DESC NULLS LAST LIMIT 50",
+		"ORDER BY net.net_distance_m DESC NULLS LAST LIMIT 50",
 	} {
 		if !strings.Contains(sql, want) {
 			t.Fatalf("query SQL missing %q:\n%s", want, sql)
