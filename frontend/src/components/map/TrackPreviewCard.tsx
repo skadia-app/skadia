@@ -51,18 +51,24 @@ function ActivityLink({
   )
 }
 
-export function PreviewBack({ onClick }: { onClick: () => void }) {
+function BackToListButton({ onClick }: { onClick: () => void }) {
   const { t } = useTranslation()
   return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex items-center gap-1 text-xs font-medium text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white cursor-pointer"
+    >
+      <ArrowLeft className="w-3.5 h-3.5" />
+      <span>{t('map.trackInspector.backToList')}</span>
+    </button>
+  )
+}
+
+export function PreviewBack({ onClick }: { onClick: () => void }) {
+  return (
     <div className="px-3 py-1.5 border-b border-neutral-200/80 dark:border-neutral-800 bg-neutral-50/60 dark:bg-neutral-900/60">
-      <button
-        type="button"
-        onClick={onClick}
-        className="inline-flex items-center gap-1 text-xs font-medium text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white cursor-pointer"
-      >
-        <ArrowLeft className="w-3.5 h-3.5" />
-        <span>{t('map.trackInspector.backToList')}</span>
-      </button>
+      <BackToListButton onClick={onClick} />
     </div>
   )
 }
@@ -153,16 +159,7 @@ export function TrackPreviewCard({
             >
               <GripHorizontal className="w-4 h-4" />
             </button>
-            {onBackToList && (
-              <button
-                type="button"
-                onClick={onBackToList}
-                className="inline-flex items-center gap-1 text-xs font-medium text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>{t('map.trackInspector.backToList')}</span>
-              </button>
-            )}
+            {onBackToList && <BackToListButton onClick={onBackToList} />}
           </div>
           {onClose && (
             <button

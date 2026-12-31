@@ -1177,7 +1177,6 @@
       "invalidView": "Kein eindeutiger Ausschnitt. Ändere die Neigung oder den Zoom.",
       "invalidShape": "Wähle zwei verschiedene Punkte auf der Karte, unterhalb des Horizonts.",
       "noSports": "Keine Sportart ausgewählt",
-      "sports": "{{number}} Sportarten",
       "range": "{{from}} – {{to}}",
       "only": "Nur {{value}}",
       "without": "Ohne {{value}}",

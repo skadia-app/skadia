@@ -13,7 +13,7 @@ import { ChevronDown, ChevronUp } from 'lucide-react'
 import type { MapSearch, MapSearchItem, MapSearchPage } from '@/api/mapSearch'
 import { TrackPreviewRow } from '@/components/map/TrackPreviewRow'
 import { Spinner } from '@/components/ui/Spinner'
-import { defaultSportColor } from '@/lib/sportColors'
+import { defaultSportColor, type SportRef } from '@/lib/sportColors'
 import { isKeyboardActivation } from '../activation'
 import { ResultPreview } from './ResultPreview'
 import {
@@ -77,13 +77,13 @@ interface RowActions {
 // Moving between two rows should not reformat every trip on every loaded page.
 const ResultRow = memo(function ResultRow({
   item,
-  color,
+  getSportColor,
   pinned,
   hovered,
   actions,
 }: {
   item: MapSearchItem
-  color: string
+  getSportColor: (sport: SportRef) => string
   pinned: boolean
   hovered: boolean
   actions: RowActions
@@ -92,7 +92,7 @@ const ResultRow = memo(function ResultRow({
     <TrackPreviewRow
       data-outing={item.id}
       item={item}
-      color={color}
+      color={getSportColor(item)}
       measurements={'duration_s' in item ? <PassageMeasurements item={item} /> : undefined}
       subtitle={<MatchSport item={item} />}
       pinned={pinned}
@@ -248,7 +248,7 @@ export function ResultsList({ view, search, position, page, selected, reload, ..
                 <ResultRow
                   key={item.id}
                   item={item}
-                  color={getSportColor(item)}
+                  getSportColor={getSportColor}
                   pinned={pinned?.id === item.id}
                   hovered={active?.id === item.id}
                   actions={actions}

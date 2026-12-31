@@ -1177,7 +1177,6 @@
       "invalidView": "Vista non definita. Modifica l’inclinazione o lo zoom.",
       "invalidShape": "Scegli due punti distinti sulla mappa sotto l’orizzonte.",
       "noSports": "Nessuno sport selezionato",
-      "sports": "{{number}} sport",
       "range": "{{from}} – {{to}}",
       "only": "Solo {{value}}",
       "without": "Senza {{value}}",

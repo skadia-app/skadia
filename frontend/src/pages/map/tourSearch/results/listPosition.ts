@@ -21,9 +21,10 @@ export function readAnchor(list: HTMLElement): ListAnchor | null {
 }
 
 export function outingRow(list: HTMLElement | null, id: string) {
-  return Array.from(list?.querySelectorAll<HTMLButtonElement>('[data-outing]') ?? []).find(
-    row => row.dataset.outing === id,
-  )
+  if (!list) return
+  for (const row of list.querySelectorAll<HTMLButtonElement>('[data-outing]')) {
+    if (row.dataset.outing === id) return row
+  }
 }
 
 export function restoreAnchor(list: HTMLElement, anchor: ListAnchor | null) {

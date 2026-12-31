@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -132,7 +132,9 @@ function useFilterSummary(filters: MapFilterState) {
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
   const { tagFilters, gearFilters, sportTypes, dateFrom, dateTo, countryCodes, isElectric, isCommute } = filters
-  const { active, invalid } = useSportSummary(sportTypes)
+  const sports = useSportSummary(sportTypes)
+  const active = [...sports.active]
+  const invalid = [...sports.invalid]
   if (dateFrom || dateTo) {
     active.push(t('map.tourSearch.range', { from: dateFrom || '…', to: dateTo || '…' }))
     if (!validMapDates(filters)) invalid.push(t('map.filters.dateRange'))
@@ -151,19 +153,23 @@ function useFilterSummary(filters: MapFilterState) {
 function useSportSummary(sportTypes: MapFilterState['sportTypes']) {
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
-  const active: string[] = []
-  const invalid: string[] = []
-  if (sportTypes) {
-    const options = generateMapFilterOptions(language).flatMap(group => group.children ?? [group])
-    const names = new Map(options.map(option => [getOptionKey(option), option.label]))
-    const sports = [...sportTypes].map(key => {
-      if (!names.has(key)) invalid.push(key)
-      return names.get(key) ?? key
-    })
-    if (!sports.length) active.push(t('map.tourSearch.noSports'))
-    else if (sports.length < names.size || invalid.length) {
-      active.push(sports.length <= 3 ? sports.join(', ') : t('map.tourSearch.sports', { number: sports.length }))
+  return useMemo(() => {
+    const active: string[] = []
+    const invalid: string[] = []
+    if (sportTypes) {
+      const options = generateMapFilterOptions(language).flatMap(group => group.children ?? [group])
+      const names = new Map(options.map(option => [getOptionKey(option), option.label]))
+      const sports = [...sportTypes].map(key => {
+        if (!names.has(key)) invalid.push(key)
+        return names.get(key) ?? key
+      })
+      if (!sports.length) active.push(t('map.tourSearch.noSports'))
+      else if (sports.length < names.size || invalid.length) {
+        active.push(
+          sports.length <= 3 ? sports.join(', ') : t('activityOperations.filters.sportCount', { count: sports.length }),
+        )
+      }
     }
-  }
-  return { active, invalid }
+    return { active, invalid }
+  }, [sportTypes, language, t])
 }
