@@ -9,8 +9,6 @@ rows admin upkeep.sql
 
 # The recordings of the administrator alone.
 write admin POST /api/v1/admin/backfill-heatmap 200 owner=each
-# This is the same work under another name, and it is done.
-read admin POST /api/v1/admin/backfill-heatmap-points 200 has="processed":0
 write admin POST /api/v1/admin/backfill-sunrise-sunset 200 owner=each
 write admin POST /api/v1/admin/backfill-timezones 200 owner=each
 write admin POST /api/v1/admin/detect-max-hr 200 owner=each

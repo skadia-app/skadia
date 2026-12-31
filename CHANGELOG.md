@@ -270,6 +270,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Removed
 
 - Skadia no longer stores single heatmap points next to the lines. No map showed them. The tile source `heatmap_points` is gone; the heatmap looks the same as before.
+- `POST /api/v1/admin/backfill-heatmap-points` is gone. It did the same as `POST /api/v1/admin/backfill-heatmap`, which stays.
 - The chat assistant no longer offers a search for lakes, rivers, water and forests as route targets. It never found any. Give coordinates or a named place instead.
 - The route suggestion dialog no longer shows the switch “Prefer Terra Incognita”. It had no effect on the suggestions. `POST /api/v1/routes/suggest` ignores `prefer_unknown`; a request that still sends it gets the same suggestions as before.
 - The environment variable `SKADIA_WRITE_COVERAGE_TO_DB` no longer has an effect. Map imports do not write landscape values such as forest share, noise or traffic into `osm_ways` any more; routing tiles take them from the coverage files as before. The seven columns stay in the table for now and are no longer read.

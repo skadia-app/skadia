@@ -445,7 +445,6 @@ admin         POST   /api/v1/admin/backfill-developer-apps
 admin         POST   /api/v1/admin/backfill-developer-field-columns
 admin         POST   /api/v1/admin/backfill-enrichment
 admin         POST   /api/v1/admin/backfill-heatmap
-admin         POST   /api/v1/admin/backfill-heatmap-points
 admin         POST   /api/v1/admin/backfill-sunrise-sunset
 admin         POST   /api/v1/admin/backfill-timezones
 admin         POST   /api/v1/admin/backfill-weather
