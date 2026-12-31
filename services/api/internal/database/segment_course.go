@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/paulmach/orb"
 
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -25,6 +26,7 @@ const maxSegmentCoursePoints = 100_000
 
 type segmentCourse struct {
 	track      string
+	line       orb.LineString
 	points     int
 	distinct   bool
 	outOfRange bool
@@ -53,7 +55,8 @@ func decodeSegmentCourse(raw string) (segmentCourse, error) {
 		first := line.Coordinates[0]
 		c.distinct = c.distinct || *p[0] != *first[0] || *p[1] != *first[1]
 	}
-	track, err := geo.MarshalGeoJSON(geo.LineStringFromLatLng(line.Coordinates, func(p []*float64) (float64, float64) { return *p[1], *p[0] }))
+	c.line = geo.LineStringFromLatLng(line.Coordinates, func(p []*float64) (float64, float64) { return *p[1], *p[0] })
+	track, err := geo.MarshalGeoJSON(c.line)
 	c.track = string(track)
 	return c, err
 }

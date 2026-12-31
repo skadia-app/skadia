@@ -704,6 +704,43 @@ func TestImportSegmentComparesActiveVersion(t *testing.T) {
 	}
 }
 
+// Both courses pass the same points. Only one of them takes the long straight
+// way back.
+func TestImportSegmentComparesLongEdges(t *testing.T) {
+	db, userID := segmentPRTestDB(t)
+	var fixtureIDs []string
+	t.Cleanup(func() {
+		if _, err := db.Pool.Exec(context.Background(), `DELETE FROM segments WHERE id = ANY($1::uuid[])`, fixtureIDs); err != nil {
+			t.Error(err)
+		}
+	})
+	// Away from other public segment fixtures, distances are about 200 to 800 m.
+	const start, hill, ridge, far = "[35,-15]", "[35.002,-14.997]", "[35.006,-14.997]", "[35.008,-15]"
+	loop := []string{start, hill, ridge, far, start}
+	for _, tc := range []struct {
+		name    string
+		course  []string
+		created bool
+	}{
+		{"loop", loop, true},
+		{"same loop", loop, false},
+		{"there and back without the straight edge", []string{start, hill, ridge, far, ridge, hill, start}, true},
+	} {
+		hash := "segment-long-edge-import-" + uuid.NewString()
+		id, created, err := db.ImportSegment(t.Context(), userID, &model.SegmentCreate{
+			Name: "Long edges", SportGroup: "bike", SegmentType: "standard",
+			TerrainType: "standard", ClimbType: "standard", Visibility: "private",
+			GeoJSONTrack: `{"type":"LineString","coordinates":[` + strings.Join(tc.course, ",") + `]}`, RouteHash: &hash,
+		})
+		if id != "" {
+			fixtureIDs = append(fixtureIDs, id)
+		}
+		if err != nil || created != tc.created {
+			t.Fatalf("%s: ImportSegment = %q, %v, %v; want created %v", tc.name, id, created, err, tc.created)
+		}
+	}
+}
+
 func TestSegmentCourseRevisionFormats(t *testing.T) {
 	db, user := segmentPRTestDB(t)
 	id, _ := insertVersioningTestSegment(t, db, user, "Revision formats")

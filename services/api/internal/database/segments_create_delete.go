@@ -8,8 +8,10 @@ import (
 	"log/slog"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/paulmach/orb"
 
 	"github.com/skadia-app/skadia/services/api/internal/accesssql"
+	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -207,7 +209,7 @@ func (db *DB) ImportSegment(ctx context.Context, userID string, create *model.Se
 	if err != nil {
 		return "", false, err
 	}
-	similar, err := similarSegmentExistsTx(ctx, tx, userID, create.SportGroup, course.track)
+	similar, err := similarSegmentExistsTx(ctx, tx, userID, create.SportGroup, course)
 	if err != nil {
 		return "", false, fmt.Errorf("find similar segment: %w", err)
 	}
@@ -228,35 +230,67 @@ func (db *DB) ImportSegment(ctx context.Context, userID string, create *model.Se
 // covers the track in its direction for every sport of the group. A closed
 // course starts and ends at the same place either way, so the direction also
 // follows from the points between: they must be closer to those of the other
-// track than to those of its reverse.
-func similarSegmentExistsTx(ctx context.Context, tx pgx.Tx, userID, sportGroup, trackGeoJSON string) (bool, error) {
-	var exists bool
-	err := tx.QueryRow(ctx, `
+// track than to those of its reverse. ST_HausdorffDistance measures at the
+// points of the tracks, so tracks with long edges are compared once more along
+// the edges.
+func similarSegmentExistsTx(ctx context.Context, tx pgx.Tx, userID, sportGroup string, course segmentCourse) (bool, error) {
+	rows, err := tx.Query(ctx, `
 		WITH imported AS MATERIALIZED (
 			SELECT track, ST_Length(track::geography) AS length_m,
 			       -- Web Mercator stretches distances with the latitude.
 			       $4 / cos(radians(ST_Y(ST_StartPoint(track)))) AS mercator_distance
 			FROM (SELECT ST_SetSRID(ST_GeomFromGeoJSON($3), 4326) AS track) t
 		)
-		SELECT EXISTS (
-			SELECT 1
-			FROM imported
-			JOIN segment_versions candidate ON `+Within100MetersSQL("candidate.track", "imported.track")+`
-			JOIN segments s ON s.id = candidate.segment_id
-			`+activeCourseGPSV1VersionLateral("JOIN", "s.id", "CURRENT_TIMESTAMP", "id, track")+`
-			WHERE `+visibleSegmentAccessSQL("s", "$1", "false")+`
-			  AND s.segment_type = 'standard' AND s.sport_group = $2 AND s.allowed_predicates IS NULL
-			  AND candidate.id = sv.id
-			  AND abs(ST_Length(sv.track::geography) - imported.length_m) <= $5 * imported.length_m
-			  AND ST_HausdorffDistance(ST_Transform(sv.track, 3857), ST_Transform(imported.track, 3857)) < imported.mercator_distance
-			  AND (s.bidirectional OR (
-				ST_DistanceSphere(ST_StartPoint(sv.track), ST_StartPoint(imported.track)) < $4
-				AND ST_DistanceSphere(ST_EndPoint(sv.track), ST_EndPoint(imported.track)) < $4
-				AND (SELECT sum(ST_DistanceSphere(ST_LineInterpolatePoint(sv.track, part), ST_LineInterpolatePoint(imported.track, part)))
-				         <= sum(ST_DistanceSphere(ST_LineInterpolatePoint(sv.track, part), ST_LineInterpolatePoint(imported.track, 1 - part)))
-				     FROM unnest(ARRAY[0.1, 0.2, 0.3, 0.4, 0.6, 0.7, 0.8, 0.9]::float8[]) AS part)))
-		)`, userID, sportGroup, trackGeoJSON, float64(similarSegmentDistanceM), similarSegmentLengthDiff).Scan(&exists)
-	return exists, err
+		SELECT ST_AsBinary(sv.track), imported.mercator_distance
+		FROM imported
+		JOIN segment_versions candidate ON `+Within100MetersSQL("candidate.track", "imported.track")+`
+		JOIN segments s ON s.id = candidate.segment_id
+		`+activeCourseGPSV1VersionLateral("JOIN", "s.id", "CURRENT_TIMESTAMP", "id, track")+`
+		WHERE `+visibleSegmentAccessSQL("s", "$1", "false")+`
+		  AND s.segment_type = 'standard' AND s.sport_group = $2 AND s.allowed_predicates IS NULL
+		  AND candidate.id = sv.id
+		  AND abs(ST_Length(sv.track::geography) - imported.length_m) <= $5 * imported.length_m
+		  AND ST_HausdorffDistance(ST_Transform(sv.track, 3857), ST_Transform(imported.track, 3857)) < imported.mercator_distance
+		  AND (s.bidirectional OR (
+			ST_DistanceSphere(ST_StartPoint(sv.track), ST_StartPoint(imported.track)) < $4
+			AND ST_DistanceSphere(ST_EndPoint(sv.track), ST_EndPoint(imported.track)) < $4
+			AND (SELECT sum(ST_DistanceSphere(ST_LineInterpolatePoint(sv.track, part), ST_LineInterpolatePoint(imported.track, part)))
+			         <= sum(ST_DistanceSphere(ST_LineInterpolatePoint(sv.track, part), ST_LineInterpolatePoint(imported.track, 1 - part)))
+			     FROM unnest(ARRAY[0.1, 0.2, 0.3, 0.4, 0.6, 0.7, 0.8, 0.9]::float8[]) AS part)))`,
+		userID, sportGroup, course.track, float64(similarSegmentDistanceM), similarSegmentLengthDiff)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	imported := geo.LineStringToMercator(course.line)
+	for rows.Next() {
+		var wkb []byte
+		var limit float64
+		if err := rows.Scan(&wkb, &limit); err != nil {
+			return false, err
+		}
+		existing, err := storedLine(wkb)
+		if err != nil {
+			return false, err
+		}
+		existing = geo.LineStringToMercator(existing)
+		if geo.LineCoveredPlanar(existing, imported, limit) && geo.LineCoveredPlanar(imported, existing, limit) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+func storedLine(wkb []byte) (orb.LineString, error) {
+	geometry, err := geo.UnmarshalWKB(wkb)
+	if err != nil {
+		return nil, fmt.Errorf("decode line: %w", err)
+	}
+	line, ok := geometry.(orb.LineString)
+	if !ok {
+		return nil, fmt.Errorf("unexpected line %T", geometry)
+	}
+	return line, nil
 }
 
 // ImportedLiftSQL matches lifts imported from map data.

@@ -288,6 +288,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Fixed
 
 - A ride no longer counts for a segment if it leaves out a long straight part, for example the straight road back of a loop. Times already found stay until the segment is recalculated or the activity is processed again.
+- Importing a segment no longer skips it because of an existing one that passes the same points but takes a different way between them.
 - The summary table of a recording group scrolls sideways within its card when the recordings do not fit, and the metric names stay in view. Before, the right columns were cut off and could not be reached. On narrow screens long device names now wrap, and the next recording shows at the edge of the table.
 - In the color picker, Escape after choosing a color closes only the picker and no longer the dialog below it. Colors can also be dragged with a finger.
 - Confirmed lift and cable car rides no longer set best efforts. Their distance and ascent are left out of the best efforts over distance and ascent and of the longest distance, most ascent and biggest climb, as they already are in the totals of the activity. Confirming or rejecting a lift updates the best efforts. If you count lifts for an activity, they still count here.
