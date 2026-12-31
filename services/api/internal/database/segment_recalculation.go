@@ -355,12 +355,12 @@ candidate_activity AS MATERIALIZED (
     SELECT DISTINCT ea.id, ea.user_id
     FROM eligible_activity ea
     JOIN activity_tracks at ON at.activity_id = ea.id
-    ` + activeCourseGPSV1VersionLateral("JOIN", "$2", "ea.started_at", "id, track") + `
+    ` + activeCourseGPSV1VersionLateral("JOIN", "$2", "ea.started_at", "id, track, eligibility_segment_type") + `
     JOIN eligible_sport es ON es.version = sv.id AND es.sport = ea.sport_type AND es.sub = ea.sub_type
     WHERE at.track_full IS NOT NULL
       AND sv.track IS NOT NULL
       AND ` + segmentVersionsNearSQL("at.track_full", "$2") + `
-      AND ` + Within100MetersSQL("at.track_full", "sv.track") + `
+      AND ` + reachesCourseEndsSQL("at.track_full", "sv") + `
 
     UNION
 
