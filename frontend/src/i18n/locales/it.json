@@ -6577,7 +6577,7 @@
       "description": "Servizio esterno di reverse geocoding come fallback quando i dati OSM locali non forniscono un nome luogo.",
       "loadFailed": "Impossibile caricare le impostazioni.",
       "providerLabel": "Servizio",
-      "privacyNotice": "Se attivo, le coordinate di partenza (arrotondate a circa 75-110 m) vengono trasmesse al servizio esterno. Solo per attività in cui i dati OSM locali non forniscono una città.",
+      "privacyNotice": "Se attivo, i punti di partenza e di arrivo e i luoghi impostati a mano (arrotondati a circa 75-110 m) vengono trasmessi al servizio esterno quando i dati OSM locali non vi forniscono la città o il paese.",
       "urlLabel": "URL server (opzionale)",
       "urlHelp": "Lascia vuoto per il servizio pubblico. Un valore personalizzato serve solo per reverse proxy o self-hosting. Il server deve essere raggiungibile a un indirizzo pubblico.",
       "timeoutLabel": "Timeout",

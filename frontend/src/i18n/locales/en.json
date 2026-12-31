@@ -6577,7 +6577,7 @@
       "description": "External reverse-geocoding service as a fallback when local OSM data does not provide a place name.",
       "loadFailed": "Settings could not be loaded.",
       "providerLabel": "Service",
-      "privacyNotice": "When enabled, start coordinates (rounded to about 75-110 m) are sent to the external service. Only for activities where local OSM data does not provide a city.",
+      "privacyNotice": "When enabled, start and end points and manually set locations (rounded to about 75-110 m) are sent to the external service whenever local OSM data lacks the city or the country there.",
       "urlLabel": "Server URL (optional)",
       "urlHelp": "Leave empty for the public service. Use a custom value only for reverse proxy or self-hosting. The server must be reachable at a public address.",
       "timeoutLabel": "Timeout",
