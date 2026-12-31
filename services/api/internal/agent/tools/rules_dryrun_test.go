@@ -469,7 +469,16 @@ func TestRuleSampleStoredReferences(t *testing.T) {
 			}
 		}
 	}
-	if _, err := pool.Exec(ctx, `UPDATE automation_rules SET conditions='[{"field":"gear_id","op":"is_null"}]' WHERE id=$1`, rule.ID); err != nil {
+	// An old time of day does not hide a fault behind it, whatever the selection.
+	if _, err := pool.Exec(ctx, `UPDATE automation_rules SET conditions='[{"field":"time_of_day","op":"eq","value":"morgen"}]',actions='[{"action":"add_tag","params":{}}]' WHERE id=$1`, rule.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range []string{`{"rule_id":"` + rule.ID + `"}`, `{"rule_id":"` + rule.ID + `","filter":{"sport_type":"swimming"}}`} {
+		if v, err := readPreview(ctx, g, ToolExecutionRequest{UserID: owner, ToolName: "dry_run_rule", SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), Args: json.RawMessage(args)}); v != nil || !errors.Is(err, agent.ToolInputError("invalid rule definition")) {
+			t.Fatal(v, err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `UPDATE automation_rules SET conditions='[{"field":"gear_id","op":"is_null"}]',actions='[{"action":"add_tag","params":{"tag_id":"`+uuid.NewString()+`"}}]' WHERE id=$1`, rule.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := run(rule.ID, owner); err != nil {

@@ -51,6 +51,8 @@ type parsedRule struct {
 	actions  []Action
 	branches []ruleBranch
 	refs     []Reference
+
+	acceptLegacyTimes bool // read on past times of day that no longer exist
 }
 
 // ValidateConditionGroupUpdate prevents clearing the last group from
@@ -99,6 +101,14 @@ func NormalizeRule(r *model.AutomationRule, tagNameByID map[string]string) error
 func ValidateRule(r model.AutomationRule) error {
 	_, err := parseRule(r, nil, true)
 	return err
+}
+
+// OnlyLegacyTimes reports whether times of day that no longer exist are the
+// only thing wrong with a stored rule. ValidateRule stops at the first problem,
+// so its error alone does not tell.
+func OnlyLegacyTimes(r model.AutomationRule) bool {
+	_, err := parsedRule{acceptLegacyTimes: true}.parse(r, nil, true)
+	return err == nil && ValidateRule(r) != nil
 }
 
 func ConditionReferences(r model.AutomationRule) ([]Reference, error) {
@@ -257,7 +267,11 @@ func actionNeedsGear(a Action) bool {
 }
 
 func parseRule(r model.AutomationRule, tagNameByID map[string]string, stored bool) (parsedRule, error) {
-	p := parsedRule{trigger: r.TriggerEvent, logic: normalizedLogic(r.ConditionsLogic)}
+	return parsedRule{}.parse(r, tagNameByID, stored)
+}
+
+func (p parsedRule) parse(r model.AutomationRule, tagNameByID map[string]string, stored bool) (parsedRule, error) {
+	p.trigger, p.logic = r.TriggerEvent, normalizedLogic(r.ConditionsLogic)
 	if !slices.Contains(Triggers, p.trigger) {
 		return p, &ValidationError{"trigger_event", "invalid_trigger"}
 	}
@@ -347,7 +361,7 @@ func (p *parsedRule) conditions(list []Condition, path string) error {
 		if !slices.Contains(f.Operators, c.Op) {
 			return &ValidationError{item + ".op", "invalid_operator"}
 		}
-		if code := normalizeOperand(f, c); code != "" {
+		if code := normalizeOperand(f, c, p.acceptLegacyTimes); code != "" {
 			return &ValidationError{item + ".value", code}
 		}
 		if zone, ok := c.Value.(map[string]any); c.Field == "geofence" && ok && zone["shape"] == "polygon" {
@@ -374,7 +388,7 @@ func (p *parsedRule) conditions(list []Condition, path string) error {
 	return nil
 }
 
-func normalizeOperand(f FieldDefinition, c *Condition) string {
+func normalizeOperand(f FieldDefinition, c *Condition, acceptLegacyTimes bool) string {
 	const invalid = "invalid_operand"
 	shape := f.ValueTypes[c.Op]
 	if shape == "none" {
@@ -463,10 +477,12 @@ func normalizeOperand(f FieldDefinition, c *Condition) string {
 				return invalid
 			}
 			if len(f.Options) > 0 && f.InputType != "text" && !slices.Contains(f.Options, value) && (f.Field != "intensity" || value != "intensiv") {
-				if f.Field == "time_of_day" && slices.Contains([]string{"frueh", "morgen", "mittag", "nachmittag", "abend"}, value) {
+				if f.Field != "time_of_day" || !slices.Contains([]string{"frueh", "morgen", "mittag", "nachmittag", "abend"}, value) {
+					return invalid
+				}
+				if !acceptLegacyTimes {
 					return "legacy_time_of_day"
 				}
-				return invalid
 			}
 			if !seen[value] {
 				normalized = append(normalized, value)

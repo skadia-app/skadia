@@ -197,7 +197,7 @@ func checkSampleTargets(ctx context.Context, tx pgx.Tx, segments database.Segmen
 	if err == nil {
 		return "", nil
 	}
-	validation, bad := errors.AsType[*rules.ValidationError](err)
+	_, bad := errors.AsType[*rules.ValidationError](err)
 	missing := errors.Is(err, database.ErrRuleReference) || errors.Is(err, database.ErrInvalidRuleReference)
 	if draft && (missing || bad) {
 		return "", invalidDraft
@@ -206,7 +206,7 @@ func checkSampleTargets(ctx context.Context, tx pgx.Tx, segments database.Segmen
 		return "invalid_reference", nil
 	}
 	if bad {
-		if validation.Code == "legacy_time_of_day" {
+		if rules.OnlyLegacyTimes(r) {
 			return "legacy_time_of_day", nil
 		}
 		return "", agent.ToolInputError("invalid rule definition")
