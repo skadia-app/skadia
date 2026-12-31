@@ -569,6 +569,12 @@ func TestGenerate(t *testing.T) {
 	if _, _, _, err := generate(index, legacyList, sizes, nil, date); err == nil || !strings.Contains(err.Error(), "elsewhere: not in the catalogue") {
 		t.Errorf("unknown id: err = %v", err)
 	}
+	// So does an entry without a size, like a new upstream entry.
+	delete(sizes, "elsewhere")
+	delete(sizes, "dach")
+	if _, _, _, err := generate(index, legacyList, sizes, nil, date); err == nil || !strings.Contains(err.Error(), "dach: no size hint") {
+		t.Errorf("entry without a size: err = %v", err)
+	}
 }
 
 // The committed catalogue reads as the previous one of the next run, and
@@ -629,14 +635,25 @@ func TestApplySizes(t *testing.T) {
 		return []catalogEntry{{ID: "testland"}, {ID: "testland-north", SizeMB: 3}, {ID: "oldland", SourceMissing: true}}
 	}
 	cat := list()
-	if err := applySizes(cat, map[string]int{"testland": 40, "oldland": 7}); err != nil {
+	if err := applySizes(cat, map[string]int{"testland": 40, "testland-north": 12, "oldland": 7}); err != nil {
 		t.Fatal(err)
 	}
-	// The list is the only source: a size the entry carried is dropped.
-	if cat[0].SizeMB != 40 || cat[1].SizeMB != 0 || cat[2].SizeMB != 7 {
-		t.Errorf("sizes = %d %d %d, want 40 0 7", cat[0].SizeMB, cat[1].SizeMB, cat[2].SizeMB)
+	// The list is the only source: a size the entry carried is replaced.
+	if cat[0].SizeMB != 40 || cat[1].SizeMB != 12 || cat[2].SizeMB != 7 {
+		t.Errorf("sizes = %d %d %d, want 40 12 7", cat[0].SizeMB, cat[1].SizeMB, cat[2].SizeMB)
 	}
-	err := applySizes(list(), map[string]int{"testland": 0, "testland-north": -2, "elsewhere": 5})
+	// An entry without a hint fails, also one that carried a size and one
+	// without a source.
+	err := applySizes(list(), map[string]int{"testland": 40})
+	if err == nil {
+		t.Fatal("want an error for entries without a size hint")
+	}
+	for _, want := range []string{"testland-north: no size hint", "oldland: no size hint"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q: %v", want, err)
+		}
+	}
+	err = applySizes(list(), map[string]int{"testland": 0, "testland-north": -2, "oldland": 7, "elsewhere": 5})
 	if err == nil {
 		t.Fatal("want an error for unknown ids and sizes that are not positive")
 	}

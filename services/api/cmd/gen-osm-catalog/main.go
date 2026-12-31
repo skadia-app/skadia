@@ -19,10 +19,11 @@
 // already in -out that vanished upstream stays as source-missing with its
 // old values (no polygon, no updates URL), so installed areas keep their id.
 // The size hints come from the list in sizes.go, not from the index or the
-// network.
+// network; every entry needs one there.
 //
-// It fails on an entry no class rule matches, a size hint that is not
-// positive or whose id the catalogue lacks, an id that does not match
+// It fails on an entry no class rule matches, an entry without a size hint,
+// a size hint that is not positive or whose id the catalogue lacks, an id
+// that does not match
 // ^[a-z0-9-]+$ or starts with "area-", an id collision, a subdivision that
 // covers 95 % or more of a sibling subdivision unless the pair is a listed
 // enclave, a ring that stays non-simple, rings of an entry that touch or
