@@ -563,7 +563,7 @@ func (s *SettingsStore) Update(ctx context.Context, adminID string,
 			w.After[key] = *valPtr
 		}
 	}
-	if err := s.validateCrossField(w.After, updates); err != nil {
+	if err := s.validateCrossField(w, updates); err != nil {
 		return nil, err
 	}
 	if err := CheckWrite(ctx, tx, w); err != nil {
@@ -707,17 +707,20 @@ func validateKeys(updates map[string]*string, current map[string]CachedSetting, 
 }
 
 // validateCrossField checks the rules over several keys of this package on
-// the values after a write (effective) and the updates it makes.
-func (s *SettingsStore) validateCrossField(effective map[string]string, updates map[string]*string) error {
-	if effective["registration.mode"] == "open" {
-		if err := validateSMTPDeliverySettings(effective); err != nil {
+// the values after a write (w.After) and the updates it makes. A rule applies
+// when the write changes one of its values: a combination that exists already,
+// for example through environment variables, does not block other settings.
+func (s *SettingsStore) validateCrossField(w Write, updates map[string]*string) error {
+	if w.After["registration.mode"] == "open" && (w.changes("registration.mode") || w.changes(smtpDeliveryKeys...)) {
+		if err := validateSMTPDeliverySettings(w.After); err != nil {
 			return fmt.Errorf("registration.mode=open requires complete SMTP delivery settings: %w", err)
 		}
 	}
-	if effective["library.sync_auto_import"] == "true" && effective["library.sync_enabled"] != "true" {
+	if w.After["library.sync_auto_import"] == "true" && w.After["library.sync_enabled"] != "true" &&
+		w.changes("library.sync_auto_import", "library.sync_enabled") {
 		return fmt.Errorf("library.sync_auto_import=true requires library.sync_enabled=true: %w", ErrValidation)
 	}
-	if effective["hotfolder.mode"] != "disabled" && os.Getenv("HOTFOLDER_PATH") == "" {
+	if w.After["hotfolder.mode"] != "disabled" && w.changes("hotfolder.mode") && os.Getenv("HOTFOLDER_PATH") == "" {
 		return fmt.Errorf("hotfolder.mode requires the HOTFOLDER_PATH environment variable to be set: %w", ErrValidation)
 	}
 	if s.storageBackend == "s3" {

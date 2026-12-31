@@ -306,6 +306,74 @@ func TestSettingsStoreOpenRegistrationRequiresCompleteSMTP(t *testing.T) {
 	}
 }
 
+// A rule over several settings applies to a write that changes one of them.
+// A combination that exists already, here through the environment, does not
+// block other settings.
+func TestSettingsStoreCrossFieldRulesApplyToChangedValues(t *testing.T) {
+	pool := settingsTestPool(t)
+	clearWriteTestKeys(t, pool)
+	ctx := t.Context()
+	keys := []string{"registration.mode", "smtp.host", "smtp.port", "smtp.username", "smtp.password", "smtp.from", "smtp.tls",
+		"library.sync_enabled", "library.sync_auto_import", "hotfolder.mode"}
+	for _, key := range keys {
+		t.Setenv(KeysByKey[key].EnvVar, "")
+		t.Setenv(KeysByKey[key].EnvVar+"_FILE", "")
+	}
+	t.Setenv("HOTFOLDER_PATH", "")
+	clean := func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM server_settings WHERE key = ANY($1)`, keys)
+	}
+	clean()
+	t.Cleanup(clean)
+
+	values := func(pairs ...string) map[string]*string {
+		out := map[string]*string{}
+		for i := 0; i < len(pairs); i += 2 {
+			out[pairs[i]] = &pairs[i+1]
+			if pairs[i+1] == "" {
+				out[pairs[i]] = nil // removes the stored value
+			}
+		}
+		return out
+	}
+	completeMail := []string{"smtp.host", "smtp.example.test", "smtp.from", "noreply@example.test"}
+	for _, tc := range []struct {
+		name    string
+		env     map[string]string
+		stored  []string
+		updates []string
+		refused string // part of the message, "" when the write is accepted
+	}{
+		{"open registration without mail, other setting", map[string]string{"REGISTRATION_MODE": "open"}, nil, []string{writeTestKeyA, "7"}, ""},
+		{"open registration without mail, unchanged mail value named too", map[string]string{"REGISTRATION_MODE": "open"}, nil, []string{writeTestKeyA, "7", "smtp.port", "587"}, ""},
+		{"open registration without mail, incomplete mail", map[string]string{"REGISTRATION_MODE": "open"}, nil, []string{"smtp.host", "smtp.example.test"}, "smtp.from"},
+		{"open registration without mail, complete mail", map[string]string{"REGISTRATION_MODE": "open"}, nil, completeMail, ""},
+		{"open registration, mail value removed", map[string]string{"REGISTRATION_MODE": "open"}, completeMail, []string{"smtp.from", ""}, "smtp.from"},
+		{"registration opened without mail", nil, nil, []string{"registration.mode", "open"}, "smtp.host"},
+		{"auto-import without sync, other setting", map[string]string{"LIBRARY_SYNC_AUTO_IMPORT": "true"}, nil, []string{writeTestKeyA, "7"}, ""},
+		{"sync switched off under auto-import", nil, []string{"library.sync_enabled", "true", "library.sync_auto_import", "true"}, []string{"library.sync_enabled", "false"}, "library.sync_auto_import"},
+		{"hot folder without path, other setting", map[string]string{"HOTFOLDER_MODE": "admin-only"}, nil, []string{writeTestKeyA, "7"}, ""},
+		{"hot folder switched on without path", nil, nil, []string{"hotfolder.mode", "admin-only"}, "HOTFOLDER_PATH"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clean()
+			for name, value := range tc.env {
+				t.Setenv(name, value)
+			}
+			for i := 0; i < len(tc.stored); i += 2 {
+				setSetting(t, pool, tc.stored[i], tc.stored[i+1])
+			}
+			_, err := newTestSettingsStore(t, pool).Put(ctx, values(tc.updates...), "")
+			if tc.refused == "" && err != nil {
+				t.Errorf("refused: %v", err)
+			}
+			if tc.refused != "" && (!errors.Is(err, ErrValidation) || !strings.Contains(err.Error(), tc.refused)) {
+				t.Errorf("error = %v, want a refusal that names %s", err, tc.refused)
+			}
+		})
+	}
+}
+
 func TestSettingsStoreTTLRefresh(t *testing.T) {
 	pool := settingsTestPool(t)
 	ctx := context.Background()
