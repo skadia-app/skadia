@@ -202,7 +202,8 @@ func writeZIPProblem(w http.ResponseWriter, path string, err error) {
 func parseUploadedZIP(w http.ResponseWriter, r *http.Request, userID, path string) (string, bool) {
 	httputil.AcceptUpload(w, r)
 	r.Body = http.MaxBytesReader(w, r.Body, maxZIPUploadBytes+1<<20)
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
+	defer removeFormFiles(r)
+	if err := r.ParseMultipartForm(maxFormMemory); err != nil {
 		if httputil.WriteUploadStalled(w, r, err) {
 			return "", false
 		}

@@ -83,6 +83,7 @@ func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, 
 	httputil.AcceptUpload(w, r)
 	// The form around the file must not take from the size allowed for the file.
 	r.Body = http.MaxBytesReader(w, r.Body, maxDocumentBytes+1<<20)
+	defer removeFormFiles(r)
 	if err := r.ParseMultipartForm(maxDocumentBytes); err != nil {
 		if httputil.WriteUploadStalled(w, r, err) {
 			return

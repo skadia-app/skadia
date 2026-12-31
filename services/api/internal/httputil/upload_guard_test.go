@@ -70,6 +70,7 @@ type uploadCalls struct {
 	read     token.Pos // the first call that reads a file, or token.NoPos
 	accepted token.Pos // the first AcceptUpload, or token.NoPos
 	answered bool      // it knows the answer to a stalled upload
+	removed  token.Pos // the first removeFormFiles, or token.NoPos
 }
 
 func findUploadCalls(fn *ast.FuncDecl) uploadCalls {
@@ -90,6 +91,8 @@ func findUploadCalls(fn *ast.FuncDecl) uploadCalls {
 			first(&calls.read, call)
 		case "AcceptUpload":
 			first(&calls.accepted, call)
+		case "removeFormFiles":
+			first(&calls.removed, call)
 		case "WriteUploadStalled", "writeImportUploadEnded":
 			calls.answered = true
 		default:
@@ -132,6 +135,9 @@ func TestEveryFileUploadIsAccepted(t *testing.T) {
 				}
 				if calls.accepted == token.NoPos || calls.accepted > calls.read {
 					t.Errorf("%s: %s reads a file without httputil.AcceptUpload before it", files.Position(calls.read), fn.Name.Name)
+				}
+				if calls.removed > calls.read {
+					t.Errorf("%s: %s must defer removeFormFiles before it reads the form", files.Position(calls.removed), fn.Name.Name)
 				}
 				if !calls.answered {
 					t.Errorf("%s: %s does not answer a stalled upload with httputil.WriteUploadStalled", files.Position(calls.read), fn.Name.Name)

@@ -7,6 +7,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -123,3 +124,66 @@ func TestStalledUploadsAreAnsweredAsSuch(t *testing.T) {
 		})
 	}
 }
+
+// Files above maxFormMemory are kept on disk. The handler has to remove them
+// itself, because the router passes on a copy of the request of the server.
+func TestUploadsLeaveNoTemporaryFiles(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	var buf bytes.Buffer
+	form := multipart.NewWriter(&buf)
+	file, err := form.CreateFormFile("other", "large.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.CopyN(file, zeros{}, maxFormMemory+1); err != nil {
+		t.Fatal(err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{}
+	for name, handler := range map[string]http.HandlerFunc{
+		"activity file": h.Upload,
+		"photos":        h.UploadMedia,
+		"archive": func(w http.ResponseWriter, r *http.Request) {
+			parseUploadedZIP(w, r, uploadTestUser, r.URL.Path)
+		},
+	} {
+		// The second address is reported as an error after the form has been read.
+		for _, address := range []string{"/", "/?a=%zz"} {
+			t.Run(name+" "+address, func(t *testing.T) {
+				spooled := false
+				body := io.MultiReader(bytes.NewReader(buf.Bytes()[:buf.Len()-10]), readerFunc(func([]byte) (int, error) {
+					files, err := os.ReadDir(dir)
+					spooled = err == nil && len(files) > 0
+					return 0, io.EOF
+				}), bytes.NewReader(buf.Bytes()[buf.Len()-10:]))
+				r := httptest.NewRequest(http.MethodPost, address, body)
+				r.Header.Set("Content-Type", form.FormDataContentType())
+				w := httptest.NewRecorder()
+				handler(w, r.WithContext(context.WithValue(r.Context(), middleware.UserIDKey, uploadTestUser)))
+				if w.Code != http.StatusBadRequest {
+					t.Errorf("answer %d %s, want 400 for a form without the expected file", w.Code, w.Body)
+				}
+				if !spooled {
+					t.Error("the file was held in memory")
+				}
+				if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+					t.Errorf("%d temporary files are left (%v)", len(files), err)
+				}
+			})
+		}
+	}
+}
+
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
