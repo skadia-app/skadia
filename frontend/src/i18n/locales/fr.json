@@ -2749,6 +2749,7 @@
         "brouter_segments_not_checked": "Les formats des segments BRouter n’ont pas été vérifiés car le dossier des profils est indisponible.",
         "brouter_segments_missing": "Les segments BRouter manquent.",
         "brouter_unreachable": "BRouter est inaccessible.",
+        "check_failed": "La disponibilité n’a pas pu être vérifiée.",
         "consumer_lag": "Le traitement des queues prend du retard.",
         "core_profile": "Désactivé dans le profil core.",
         "coverage_corrupt_cells": "Les données d’environnement contiennent des cellules corrompues.",

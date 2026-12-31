@@ -2749,6 +2749,7 @@
         "brouter_segments_not_checked": "BRouter segment formats were not checked because the profiles directory is unavailable.",
         "brouter_segments_missing": "BRouter segments are missing.",
         "brouter_unreachable": "BRouter is unreachable.",
+        "check_failed": "Availability could not be checked.",
         "consumer_lag": "Queue processing is lagging.",
         "core_profile": "Disabled in the core profile.",
         "coverage_corrupt_cells": "Surroundings data contains corrupt cells.",
