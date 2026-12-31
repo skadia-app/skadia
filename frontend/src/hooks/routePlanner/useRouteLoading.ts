@@ -15,11 +15,11 @@ import { routeWithGeometryFallback, sampleViaPointsFromGeometry } from './legacy
 import { isGpxOriginal, needsElevationFill, savedProfileOf } from './legElevations'
 import { openLegs, withMissingElevations, withReplacedSegments } from './legWork'
 import { placeOnRecalculatedLine, splitAtWaypoints } from './waypointLegs'
-import { profileNameForRoute } from './profileNames'
+import { profileNameForRoute, writeStoredProfile } from './profileNames'
 import { routingFailureOf, savedLineError, type RoutingFailure } from './routingErrors'
 import { emptyRoute, routeProfiles, savedRouteState, sportOf, type Planner, type RoutePlannerState } from './state'
 import { ROUTE_TOASTS } from './useRouteSaving'
-import { suggestedLeg } from './suggestion'
+import { suggestedLeg, suggestedProfile } from './suggestion'
 import { extractRouteStatsFromFeature, routeStatsForLoadedRoute, segmentKey, statsFromSuggestion } from './stats'
 import type { EditOriginalOptions } from './useWaypointEditing'
 
@@ -181,6 +181,7 @@ export function useRouteLoading(
       const stats = statsFromSuggestion(s, segment.geometry!.coordinates)
       const load = (st: RoutePlannerState): RoutePlannerState => ({
         ...emptyRoute(st),
+        ...suggestedProfile(s, st),
         waypoints,
         segments: [segment],
         statsCache: { [segmentKey(segment)]: stats },
@@ -189,6 +190,7 @@ export function useRouteLoading(
         dirtyEngines: { ...st.dirtyEngines, badrouter: false },
       })
       commit('applySuggestion', st => withMissingElevations(load(st)))
+      writeStoredProfile(getState().profileConfig.profile)
     },
     [getState, commit, patchCurrent, resetScalePin, t],
   )

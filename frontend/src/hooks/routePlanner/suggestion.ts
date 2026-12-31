@@ -1,5 +1,7 @@
 import type { RouteSegment, RouteSuggestion, RouteWaypoint } from '@/api/routes'
+import type { ProfileConfig } from '@/lib/routingProfiles'
 import { buildSegmentFromFeature, extractElevationProfile } from './geometry'
+import { isRoutingProfile } from './profileNames'
 import { segmentCoordinates, segmentLengthM } from './routeAxis'
 import { newUuid } from '@/lib/uuid'
 
@@ -34,6 +36,17 @@ export function suggestedLeg(
       elevation_profile: segment.elevation_profile ?? extractElevationProfile(s.elevation_profile),
     },
   }
+}
+
+/**
+ * The routing profile of a suggested route, so that further legs and the saved
+ * route match it. Changed values stay if it is the profile chosen already.
+ */
+export function suggestedProfile(
+  { profile }: Pick<RouteSuggestion, 'profile'>,
+  { profileConfig }: { profileConfig: ProfileConfig },
+): { profileConfig: ProfileConfig } {
+  return { profileConfig: isRoutingProfile(profile) && profile !== profileConfig.profile ? { profile } : profileConfig }
 }
 
 /** Length of a suggested route as the planner shows it once it is accepted. */

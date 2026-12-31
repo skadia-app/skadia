@@ -315,6 +315,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - A ride may deviate from the line of a segment by 30 m at every latitude. The limit used to shrink with the distance from the equator, to about 20 m in the Alps, so rides with less exact GPS were missing. Recalculate a segment to find earlier rides.
 - A ride no longer counts for a segment if it leaves out a long straight part, for example the straight road back of a loop. Times already found stay until the segment is recalculated or the activity is processed again.
 - Importing a segment no longer skips it because of an existing one that passes the same points but takes a different way between them.
+- Accepting a suggested route also switches the route planner to its routing profile, for example Mountain bike. Further legs are planned to match and the route is saved with the right profile. Undo brings the previous profile back.
 - The credits at the edge of the map stay readable in dark mode.
 - Clicking a segment on the map no longer opens its page while you plan a route or choose a point for a marker or place.
 - Imports find the segments of long recordings again. The search for segments near a recording could take minutes when a long segment lay on it, and gave up. It now takes a fraction of a second. Recalculate the segment or process the activity again to get missing times. A recalculation also skips activities that only cross a segment or reach one end.
