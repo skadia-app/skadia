@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/config"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 )
 
@@ -70,6 +71,9 @@ func runGeodataAdoptCLI(args []string) int {
 // prepareAdoptionReadOnly runs PrepareAdoption on one connection whose
 // session and transaction are read-only.
 func prepareAdoptionReadOnly(ctx context.Context, url string, env geodata.AdoptEnv) (geodata.Adoption, error) {
+	if url == "" {
+		return geodata.Adoption{}, database.ErrNoSetupLogin
+	}
 	connCfg, err := pgx.ParseConfig(url)
 	if err != nil {
 		return geodata.Adoption{}, fmt.Errorf("database url: %w", err)

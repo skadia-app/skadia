@@ -60,7 +60,17 @@ func TestSetupCommandServerLogins(t *testing.T) {
 		t.Errorf("no advice for a short name: %s", &log)
 	}
 	t.Setenv("API_DATABASE_URL", logins.Server)
+	t.Setenv("ML_DATABASE_URL", "")
 	setup(0)
+	const warning = "ML_DATABASE_URL is not set"
+	if !strings.Contains(log.String(), warning) {
+		t.Error("nothing says that the ML service has no login of its own")
+	}
+	t.Setenv("ML_DATABASE_URL", logins.ML)
+	setup(0)
+	if strings.Count(log.String(), warning) != 1 {
+		t.Error("a complete setup warns too")
+	}
 	admin, err := pgxpool.New(t.Context(), dsn)
 	if err != nil {
 		t.Fatal(err)

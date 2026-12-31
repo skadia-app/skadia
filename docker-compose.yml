@@ -145,7 +145,34 @@ services:
       nats:
         condition: service_healthy
 
+  # Prepares the database before the API starts, when the API and the ML service
+  # have database logins of their own (API_DATABASE_URL, see .env.example). Only
+  # this container then gets the login of the database owner. Without such
+  # logins it ends at once and the API prepares the database itself.
+  api-setup:
+    image: ${COMPOSE_PROJECT_NAME:-skadia}-api
+    # The image that the api service builds.
+    pull_policy: never
+    restart: "no"
+    healthcheck:
+      disable: true
+    command: ["sh", "-c", "[ -z \"$$API_DATABASE_URL$$MAPWORK_DATABASE_URL$$ML_DATABASE_URL\" ] || exec /api setup"]
+    environment:
+      DATABASE_URL: postgres://skadia:${POSTGRES_PASSWORD}@postgres:5432/skadia?sslmode=disable
+      API_DATABASE_URL: ${API_DATABASE_URL:-}
+      MAPWORK_DATABASE_URL: ${MAPWORK_DATABASE_URL:-}
+      ML_DATABASE_URL: ${ML_DATABASE_URL:-}
+      READONLY_DATABASE_URL: postgres://skadia_readonly_skadia:${READONLY_PASSWORD:-skadia_readonly_password}@postgres:5432/skadia?sslmode=disable
+      TILES_DATABASE_URL: postgres://skadia_tiles_skadia:${TILES_DB_PASSWORD:?Run scripts/setup.sh to generate TILES_DB_PASSWORD}@postgres:5432/skadia?sslmode=disable
+      SKADIA_ACCOUNT_MODE: ${SKADIA_ACCOUNT_MODE:-}
+      APP_URL: ${APP_URL:-http://localhost:8080}
+      DEV_AUTH: ${DEV_AUTH:-false}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   api:
+    image: ${COMPOSE_PROJECT_NAME:-skadia}-api
     build:
       context: .
       dockerfile: services/api/Dockerfile
@@ -176,7 +203,12 @@ services:
       - "traefik.http.services.app.loadbalancer.server.port=8080"
     environment:
       GOMEMLIMIT: 8GiB
-      DATABASE_URL: postgres://skadia:${POSTGRES_PASSWORD}@postgres:5432/skadia?sslmode=disable
+      # The login of the database owner, until API_DATABASE_URL names the one of
+      # the API. A command for an operator needs the owner: start it with
+      # ./scripts/compose.sh run --rm api /api ..., which leaves these two out.
+      DATABASE_URL: ${API_DATABASE_URL:-postgres://skadia:${POSTGRES_PASSWORD}@postgres:5432/skadia?sslmode=disable}
+      API_DATABASE_URL: ${API_DATABASE_URL:-}
+      MAPWORK_DATABASE_URL: ${MAPWORK_DATABASE_URL:-}
       READONLY_DATABASE_URL: postgres://skadia_readonly_skadia:${READONLY_PASSWORD:-skadia_readonly_password}@postgres:5432/skadia?sslmode=disable
       # Same value as the tile server's DATABASE_URL: the API applies this
       # password to this database's tile role at startup.
@@ -340,6 +372,8 @@ services:
         condition: service_healthy
       brouter-profile-init:
         condition: service_completed_successfully
+      api-setup:
+        condition: service_completed_successfully
 
   brouter-profile-init:
     image: ghcr.io/abrensch/brouter:v1.7.11@sha256:6e069a87b82d51d464538a048e3e9228a3b028f9e28b7d4332212db425319720
@@ -446,7 +480,8 @@ services:
       - "${SKADIA_ML_GPU_GROUP:-10001}"
     user: ${SKADIA_CONTAINER_USER:-}
     environment:
-      DATABASE_URL: postgres://skadia:${POSTGRES_PASSWORD}@postgres:5432/skadia?sslmode=disable
+      # The login of the database owner, until ML_DATABASE_URL names the one of this service.
+      DATABASE_URL: ${ML_DATABASE_URL:-postgres://skadia:${POSTGRES_PASSWORD}@postgres:5432/skadia?sslmode=disable}
       NATS_URL: nats://nats:4222
       SKADIA_DEPLOYMENT_PROFILE: ${SKADIA_DEPLOYMENT_PROFILE:-}
       ML_LLM_BROKER_URL: http://api:8080/internal/ai-broker

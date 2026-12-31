@@ -29,11 +29,12 @@ func TestEnvVarSync_ComposeVarsInEnvExample(t *testing.T) {
 	// variants (documented generically in .env.example), or internal feature flags.
 	composeOnlyVars := map[string]bool{
 		// Docker/Traefik infrastructure — not user-facing .env knobs
-		"DOCKER_SOCKET":      true,
-		"READONLY_PASSWORD":  true,
-		"COMPOSE_PROFILES":   true,
-		"TRAEFIK_ENTRYPOINT": true,
-		"ACME_EMAIL":         true,
+		"DOCKER_SOCKET":        true,
+		"READONLY_PASSWORD":    true,
+		"COMPOSE_PROFILES":     true,
+		"COMPOSE_PROJECT_NAME": true,
+		"TRAEFIK_ENTRYPOINT":   true,
+		"ACME_EMAIL":           true,
 		// Host bind-mount path overrides (documented as comments in .env.example)
 		"SHADOW_FS_HOST_PATH":   true,
 		"HOTFOLDER_HOST_PATH":   true,

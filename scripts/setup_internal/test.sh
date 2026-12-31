@@ -4661,6 +4661,30 @@ test_segment_download_rejects_an_unknown_region() {
     [ ! -e "$dir/calls" ] || fail "compose called for an unknown region"
 }
 
+test_compose_gives_the_owner_login_only_to_the_setup() {
+    local file="$ROOT/docker-compose.yml" owner='postgres://skadia:${POSTGRES_PASSWORD}@'
+    [ "$(grep -cF "$owner" "$file")" = 3 ] || fail "unexpected use of the login of the database owner"
+    assert_contains "DATABASE_URL: \${API_DATABASE_URL:-$owner" "$file"
+    assert_contains "DATABASE_URL: \${ML_DATABASE_URL:-$owner" "$file"
+    grep -qF "      DATABASE_URL: $owner" < <(awk '/^  api-setup:/{on=1;next} /^  [a-z]/{on=0} on' "$file") || fail "the setup has no login of the owner"
+}
+
+test_compose_wrapper_runs_operator_commands_as_owner() {
+    local tmp
+    tmp="$(new_compose_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf 'SKADIA_CONTAINER_RUNTIME=podman\nAPI_DATABASE_URL=postgres://api\nMAPWORK_DATABASE_URL=postgres://mapwork\nML_DATABASE_URL=postgres://ml\n' > "$tmp/.env"
+    chmod 0600 "$tmp/.env"
+    printf '#!/bin/sh\necho "${API_DATABASE_URL-unset} ${MAPWORK_DATABASE_URL-unset} ${ML_DATABASE_URL-unset} $*" >> "%s/seen"\n' "$tmp" > "$tmp/bin/podman"
+    for args in "run --rm api /api import" "run --rm api-setup" "up -d"; do
+        # shellcheck disable=SC2086
+        PATH="$tmp/bin:$PATH" "$tmp/scripts/compose.sh" $args > "$tmp/out" 2>&1
+    done
+    assert_contains "   compose run --rm api /api import" "$tmp/seen"
+    assert_contains "unset unset unset compose run --rm api-setup" "$tmp/seen"
+    assert_contains "unset unset unset compose up -d" "$tmp/seen"
+}
+
 # Runs one test and prints its output unless it passes, also when the run is
 # interrupted while the test is still going.
 run_test() {

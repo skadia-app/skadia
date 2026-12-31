@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -61,6 +62,7 @@ func CheckServerLogins(owner, server, maps, ml string) error {
 func (db *DB) EnsureServerLoginPasswords(ctx context.Context, server, maps, ml string) error {
 	for _, login := range []struct{ url, base string }{{server, dbrole.API}, {maps, dbrole.MapWork}, {ml, dbrole.ML}} {
 		if login.url == "" && login.base == dbrole.ML {
+			slog.Warn("ML_DATABASE_URL is not set, so an ML service still works as the owner of the database")
 			continue
 		}
 		applied, err := db.ensureRestrictedPassword(ctx, login.url, login.base)

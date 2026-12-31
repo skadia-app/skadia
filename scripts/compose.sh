@@ -145,4 +145,12 @@ case "$SUBCOMMAND" in
         export MSYS2_ARG_CONV_EXCL='*'
         ;;
 esac
+
+# A command that an operator runs in the api service (migrate-storage, import)
+# works on the whole installation and needs the login of the database owner.
+# The environment wins over .env, so the service gets no login of its own here,
+# and api-setup, which starts before it, has nothing to set up.
+if [ "$SUBCOMMAND" = "run" ] && [[ " $* " == *" api "* ]]; then
+    export API_DATABASE_URL="" MAPWORK_DATABASE_URL="" ML_DATABASE_URL=""
+fi
 exec "$runtime" compose "$@"

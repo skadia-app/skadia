@@ -2,12 +2,16 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/buildinfo"
 	"github.com/skadia-app/skadia/services/api/internal/config"
@@ -77,7 +81,7 @@ func runSetupCLI(args []string) int {
 }
 
 func checkSwitch(ctx context.Context, cfg *config.Config) int {
-	db, err := database.New(ctx, cfg.Database.Setup)
+	db, err := openForSetup(ctx, cfg.Database.Setup)
 	if err == nil {
 		defer db.Close()
 		err = migrate.CheckSwitch(ctx, db.Pool)
@@ -89,10 +93,30 @@ func checkSwitch(ctx context.Context, cfg *config.Config) int {
 	return 0
 }
 
+// openForSetup waits up to a minute for a database that is still starting. A
+// new one restarts after its own initialization, and nothing repeats the setup.
+func openForSetup(ctx context.Context, databaseURL string) (*database.DB, error) {
+	deadline := time.Now().Add(time.Minute)
+	for {
+		db, err := database.New(ctx, databaseURL)
+		var answer *pgconn.PgError
+		starting := errors.Is(err, syscall.ECONNREFUSED) || errors.As(err, &answer) && answer.Code == "57P03"
+		if !starting || time.Now().After(deadline) {
+			return db, err
+		}
+		slog.Info("waiting for the database to start")
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
 // setUpDatabase runs the whole setup on a connection of its own and returns
 // the exit code.
 func setUpDatabase(ctx context.Context, cfg *config.Config) int {
-	db, err := database.New(ctx, cfg.Database.Setup)
+	db, err := openForSetup(ctx, cfg.Database.Setup)
 	if err != nil {
 		slog.Error("failed to connect to database", "error", err)
 		return 1

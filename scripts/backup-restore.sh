@@ -16,7 +16,8 @@
 # afterwards. The database keeps its name. The restore works on a database
 # with a name of its own and renames it at the end, so an interrupted restore
 # never looks like an installation: run the same command again. At last
-# "api setup" sets the passwords of .env and completes logins and rights.
+# "api setup" sets the passwords of .env and completes logins and rights. The
+# service api-setup sets those of the own logins of the services at the start.
 #
 # The backup holds private data and the password hashes of the accounts. Keep
 # it in protected storage. What it does not hold is listed at the end.

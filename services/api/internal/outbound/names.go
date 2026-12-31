@@ -10,6 +10,7 @@ import (
 // here, so that no request a user configures reaches it.
 var serviceNames = map[string]struct{}{
 	"api":                  {},
+	"api-setup":            {},
 	"brouter":              {},
 	"brouter-profile-init": {},
 	"garage":               {},
