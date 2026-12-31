@@ -195,6 +195,7 @@ var streamConsumers = map[string]streamConsumer{
 
 	"internal/database/effective_streams.go:GetEffectiveStreamPointsLightweight:GetEffectiveStreamPointsLightweightOn": {consumerEffective, "the same loader on the executor of the best efforts"},
 	"internal/database/effective_streams.go:GetEffectiveStreamPointsLightweightOn:getWindowStreamPointsLightweight":    {consumerEffective, "effective loader for an activity whose values are the stored ones"},
+	"internal/database/lift_moving_time.go:loadRidePoints:sql":                                                         {consumerRaw, "moving time of a part, measured like the stored one"},
 	"internal/database/own_climbs.go:loadOwnClimbs:GetEffectiveStreamPointsLightweightOn":                              {consumerEffective, "climbs are detected in the effective stream; their stretches outside lifts too"},
 
 	// Readers outside the API (collectPythonStreamConsumers), keyed by the

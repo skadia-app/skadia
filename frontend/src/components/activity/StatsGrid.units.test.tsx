@@ -331,6 +331,24 @@ describe('StatsGrid value check markers', () => {
     expect(tile('Distance').className).not.toMatch(/bg-/)
   })
 
+  it('shows the average speed that belongs to the distance without lifts', () => {
+    const skiDay = {
+      sport_type: 'alpine_skiing',
+      distance_m: 30 * 1609.344,
+      moving_time_s: 7200,
+      avg_speed_ms: (15 * 1609.344) / 3600,
+      lift_count: 4,
+      lift_distance_m: 10 * 1609.344,
+      lift_moving_time_s: 3600,
+    }
+    const { rerender } = render(<StatsGrid activity={activity(skiDay)} />)
+    expect(within(tile('Distance')).getByText('20.0 mi')).toBeInTheDocument()
+    expect(within(tile('Avg speed')).getByText('20.0 mph')).toBeInTheDocument()
+
+    rerender(<StatsGrid activity={activity({ ...skiDay, exclude_lift_subtraction: true })} />)
+    expect(within(tile('Avg speed')).getByText('15.0 mph')).toBeInTheDocument()
+  })
+
   it('puts the elevation marker at the descent when there is no ascent tile', () => {
     const vc = valueCheck({})
     vc.elevation = { ...vc.elevation, verdict: 'notable', review_state: 'open' }

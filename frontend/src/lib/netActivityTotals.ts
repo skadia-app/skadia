@@ -27,3 +27,20 @@ export function getNetActivityTotals(activity: Activity): NetTotals {
     elevationLossM: Math.max(0, elevationLossM),
   }
 }
+
+/**
+ * Average speed that belongs to the net distance: over the moving time outside
+ * lifts. It is unknown (null) when only that time is missing, because the average
+ * of the whole recording would not match the distance shown next to it, and when
+ * it exceeds the maximum speed, because then too much time counts as lift.
+ */
+export function getNetAverageSpeedMs(activity: Activity): number | null {
+  const average = activity.avg_speed_ms ?? null
+  if (average == null || activity.exclude_lift_subtraction || !activity.lift_count) return average
+  if (activity.moving_time_s == null || activity.lift_moving_time_s == null) return null
+  const movingS = activity.moving_time_s - activity.lift_moving_time_s
+  const { distanceM } = getNetActivityTotals(activity)
+  if (movingS <= 0 || distanceM <= 0) return null
+  const netAverage = distanceM / movingS
+  return activity.max_speed_ms != null && netAverage > activity.max_speed_ms ? null : netAverage
+}

@@ -211,6 +211,8 @@ export interface Activity {
   lift_ascent_m?: number | null
   lift_descent_m?: number | null
   lift_duration_s?: number | null
+  /** Seconds of the moving time spent in lifts that count; only in the detail of an activity with lifts. */
+  lift_moving_time_s?: number | null
   exclude_lift_subtraction?: boolean | null
   lift_detection_osm_override?: boolean | null
   lift_detection_heuristic_override?: boolean | null

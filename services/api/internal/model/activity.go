@@ -359,6 +359,9 @@ type Activity struct {
 	// one lacks. Only GET and PATCH of a single activity return them, as an array
 	// that can be empty; nil means not read.
 	GroupTags []GroupTag `json:"group_tags,omitzero"`
+	// LiftMovingTimeS is the part of the moving time spent in lifts that count.
+	// Only GET and PATCH of a single activity return it, for an activity with lifts.
+	LiftMovingTimeS *int `json:"lift_moving_time_s,omitempty"`
 }
 
 // SameSport compares the sport and the modifiers used by activity refreshes.
