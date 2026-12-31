@@ -201,6 +201,10 @@ func (db *DB) applyModifierFlagToActivities(
 	if len(accepted) == 0 {
 		return nil, recheckUsers, nil, nil
 	}
+	// Only the user's own tag assignments come here.
+	if err := MarkManualFieldsTx(ctx, tx, userID, accepted, []string{column}); err != nil {
+		return nil, nil, nil, err
+	}
 
 	var counts modifierResyncCounts
 	if err := tx.QueryRow(ctx,

@@ -262,6 +262,7 @@ func SidecarInputChanged(before, after *model.Activity) bool {
 		!samePtr(before.GearID, after.GearID) ||
 		before.Visibility != after.Visibility ||
 		before.HideMap != after.HideMap ||
+		!slices.Equal(before.ManualFields, after.ManualFields) ||
 		!maps.EqualFunc(before.DataVisibility, after.DataVisibility, func(a, b any) bool { return reflect.DeepEqual(a, b) }) ||
 		!samePtr(before.WorkoutFeel, after.WorkoutFeel) ||
 		!samePtr(before.WorkoutRpe, after.WorkoutRpe) ||

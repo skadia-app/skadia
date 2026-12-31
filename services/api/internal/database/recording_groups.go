@@ -9,6 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // fieldRichnessExpr counts the present optional summary fields of the
@@ -948,6 +950,12 @@ func writeMemberSportTx(ctx context.Context, tx pgx.Tx, userID, id string, tuple
 	}
 	if tag.RowsAffected() != 1 {
 		return false, ErrRecordingGroupsChanged
+	}
+	if chosen {
+		manual := manualEditFields(&model.ActivityUpdate{IsElectric: tuple.IsElectric, IsIndoor: tuple.IsIndoor})
+		if err := MarkManualFieldsTx(ctx, tx, userID, []string{id}, manual); err != nil {
+			return false, err
+		}
 	}
 	after, err := getActivity(ctx, tx, id)
 	if err != nil {

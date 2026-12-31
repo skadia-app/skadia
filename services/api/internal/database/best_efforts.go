@@ -591,7 +591,7 @@ func (db *DB) setRecordsExcluded(ctx context.Context, userID, activityID string,
 		if tag.RowsAffected() == 0 {
 			return ErrActivityNotFound
 		}
-		return nil
+		return MarkManualFieldsTx(ctx, tx, accountID, []string{activityID}, []string{"exclude_from_records"})
 	})
 	if err == nil {
 		db.StartCountingRefresh(ctx, userID)

@@ -227,7 +227,7 @@ func (h *Handler) createManualActivityInner(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	// Set title, description via enrichment fields (not in ActivityData/InsertActivity).
+	// Set title, description and the ticked flags via enrichment fields (not in ActivityData/InsertActivity).
 	enrichFields := make(map[string]any)
 	if req.Title != "" {
 		enrichFields["title"] = req.Title
@@ -236,9 +236,18 @@ func (h *Handler) createManualActivityInner(w http.ResponseWriter, r *http.Reque
 	if req.Description != "" {
 		enrichFields["description"] = req.Description
 	}
+	var manual []string
+	for flag, set := range map[string]bool{"is_electric": req.IsElectric, "is_indoor": req.IsIndoor, "is_virtual": req.IsVirtual} {
+		if set {
+			manual = append(manual, flag)
+		}
+	}
+	if len(manual) > 0 {
+		enrichFields["manual_fields"] = manual
+	}
 	if len(enrichFields) > 0 {
 		if err := h.DB.UpdateEnrichmentFields(r.Context(), activity.ID, enrichFields); err != nil {
-			slog.Warn("manual activity: set title/description failed", "id", activity.ID, "error", err)
+			slog.Warn("manual activity: set title, description and values set by hand failed", "id", activity.ID, "error", err)
 		}
 	}
 

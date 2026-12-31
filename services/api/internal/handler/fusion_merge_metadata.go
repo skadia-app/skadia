@@ -457,13 +457,13 @@ func (m *fusionMergeInput) applySport(ctx context.Context, tx pgx.Tx, db *databa
 	if m.inheritedSport != nil {
 		return nil, writeFusionSport(ctx, tx, mergedID, m.inheritedSport.RecordingGroupSportTuple)
 	}
-	return applyFusionSportSelection(ctx, tx, db, mergedID, m.req.Sport, m.req.GroupID)
+	return applyFusionSportSelection(ctx, tx, db, m.userID, mergedID, m.req.Sport, m.req.GroupID)
 }
 
 // applyFusionSportSelection applies an explicit choice to the result and the
 // recordings of its group. It returns the IDs queued for refresh. The choice
 // does not include the virtual status, which belongs to each recording.
-func applyFusionSportSelection(ctx context.Context, tx pgx.Tx, db *database.DB, mergedID string, selection *FusionSportSelection, groupID string) ([]string, error) {
+func applyFusionSportSelection(ctx context.Context, tx pgx.Tx, db *database.DB, userID, mergedID string, selection *FusionSportSelection, groupID string) ([]string, error) {
 	if selection == nil {
 		return nil, nil
 	}
@@ -483,6 +483,9 @@ func applyFusionSportSelection(ctx context.Context, tx pgx.Tx, db *database.DB, 
 		chosen.SubType = &tuple.SubType
 	}
 	if err := writeFusionSport(ctx, tx, mergedID, chosen); err != nil {
+		return nil, err
+	}
+	if err := database.MarkManualFieldsTx(ctx, tx, userID, []string{mergedID}, []string{"is_electric", "is_indoor"}); err != nil {
 		return nil, err
 	}
 	return db.SetRecordingGroupSportTypeTx(ctx, tx, groupID, chosen)

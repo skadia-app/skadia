@@ -124,7 +124,8 @@ func loadAndLockTagSnapshotsTx(ctx context.Context, tx pgx.Tx, userID, sourceNam
 			a.distance_m,
 			a.elevation_gain_m,
 			a.parent_id::text,
-			a.file_id::text
+			a.file_id::text,
+			a.manual_fields
 		FROM activities a
 		WHERE a.user_id = $1
 		  AND (a.id = ANY($4::uuid[]) OR ($4::uuid[] IS NULL AND (
@@ -174,6 +175,7 @@ func loadAndLockTagSnapshotsTx(ctx context.Context, tx pgx.Tx, userID, sourceNam
 			&a.ElevationGainM,
 			&a.ParentID,
 			&a.FileID,
+			&a.ManualFields,
 		); err != nil {
 			return nil, nil, fmt.Errorf("merge tags: scan affected activity: %w", err)
 		}

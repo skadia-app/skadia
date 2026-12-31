@@ -147,6 +147,12 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The tags of the sources and the group can still change values.
+	if err := database.CarryManualFieldsTx(ctx, tx, input.userID, merged.ID, ids); err != nil {
+		writeFusionTxError(w, r, err, "failed to take over values set by hand")
+		return
+	}
+
 	totalsChange, ok := h.commitFusionResult(w, r, tx, input, &fp, mergedTotals)
 	if !ok {
 		return
