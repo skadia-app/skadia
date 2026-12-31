@@ -3,7 +3,6 @@ package tools
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,10 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/skadia-app/skadia/services/api/internal/agent"
 )
 
 func TestRegisterRouteToolsOwnershipSplit(t *testing.T) {
@@ -225,18 +221,6 @@ func TestExecutePlanRoutePreviewDoesNotUseSaveMethod(t *testing.T) {
 	}
 }
 
-func TestGetIsochroneSchemaDoesNotAcceptProfile(t *testing.T) {
-	reg := NewRegistry()
-	RegisterRouteTools(reg)
-	tool := reg.tools["get_isochrone"]
-	if tool == nil {
-		t.Fatal("get_isochrone not registered")
-	}
-	if err := validateArgs("get_isochrone", tool.InputSchema, json.RawMessage(`{"lat":47.2,"lng":11.4,"profile":"mtb"}`)); err == nil {
-		t.Fatal("get_isochrone schema accepted ignored profile")
-	}
-}
-
 func TestBuildSearchPOIsOnRouteRejectsInvalidAndOversizedGeometry(t *testing.T) {
 	if _, _, _, err := buildSearchPOIsOnRouteSQL(searchPOIsOnRouteArgs{
 		RouteGeometry: `{"type":"Point","coordinates":[11.4,47.2]}`,
@@ -256,13 +240,6 @@ func TestBuildSearchPOIsOnRouteRejectsInvalidAndOversizedGeometry(t *testing.T) 
 		RouteGeometry: `{"type":"LineString","coordinates":[` + strings.Join(coords, ",") + `]}`,
 	}); err == nil {
 		t.Fatal("buildSearchPOIsOnRouteSQL accepted too many vertices")
-	}
-}
-
-func TestBuildIsochroneQueryCapsReachablePoints(t *testing.T) {
-	_, distanceSQL, _ := buildIsochroneSQL()
-	if !strings.Contains(distanceSQL, "LIMIT 1000") {
-		t.Fatalf("distance SQL missing point cap:\n%s", distanceSQL)
 	}
 }
 
@@ -341,39 +318,5 @@ func TestBuildSearchPOIsOnRouteSQLIsRouteScopedAndUserOwnedByMetadata(t *testing
 	}
 	if len(params) != 4 {
 		t.Fatalf("params len = %d, want 4", len(params))
-	}
-}
-
-func TestBuildIsochroneQueriesUsePgRoutingOnly(t *testing.T) {
-	nearestSQL, distanceSQL, hullSQL := buildIsochroneSQL()
-	for name, sql := range map[string]string{"nearest": nearestSQL, "distance": distanceSQL, "hull": hullSQL} {
-		if strings.Contains(strings.ToLower(sql), "http") || strings.Contains(strings.ToLower(sql), "coverage") {
-			t.Fatalf("%s SQL must be pure DB work, got:\n%s", name, sql)
-		}
-	}
-	if !strings.Contains(distanceSQL, "pgr_drivingDistance") {
-		t.Fatalf("distance SQL must use pgr_drivingDistance:\n%s", distanceSQL)
-	}
-}
-
-// Only an absent or empty vertex table means that the topology is missing;
-// a refused or failed read stays an error of the call.
-func TestIsMissingTopology(t *testing.T) {
-	cases := []struct {
-		name string
-		err  error
-		want bool
-	}{
-		{"no vertex", pgx.ErrNoRows, true},
-		{"no vertex table", &pgconn.PgError{Code: "42P01"}, true},
-		{"read refused", &pgconn.PgError{Code: "42501"}, false},
-		{"no read access", agent.ReaderUnavailableError{}, false},
-		{"connection lost", errors.New("unexpected EOF"), false},
-		{"no error", nil, false},
-	}
-	for _, tc := range cases {
-		if got := isMissingTopology(tc.err); got != tc.want {
-			t.Errorf("%s: isMissingTopology = %v, want %v", tc.name, got, tc.want)
-		}
 	}
 }

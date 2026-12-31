@@ -54,7 +54,7 @@
     "- analyze_route_points: Measure the straight-line legs between 2 to 25 points and tell where waypoints are needed.",
     "- geocode_place: Resolve user locations, imported map places, or optional external place names into…",
     "- get_agent_service_status: Return cheap status for agent geocoding, weather, routing, coverage, long-distance…",
-    "- get_isochrone: Calculate a reachability area from a coordinate using the pgRouting topology.",
+    "- get_isochrone: Estimate the area a one-way hike can reach from a coordinate, in km².",
     "- get_routing_coverage: Check which local map and routing data lies under route points or a bbox.",
     "- list_routing_profiles: List the routing profiles the user can choose and what each suits.",
     "- plan_route: Preview a route between [lng,lat] waypoints via the configured routing service.",

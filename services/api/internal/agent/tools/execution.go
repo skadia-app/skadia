@@ -399,7 +399,7 @@ func validateToolInput(toolName string, compiled *jsonschema.Schema, args json.R
 		switch toolName {
 		case "get_activity_detail", "get_activity_tags", "query_activities", "aggregate_stats", "aggregate_time_series", "query_records", "compare_periods", "search_routes",
 			"tag_activity", "bulk_tag_activities", "batch_set_activity_gear", "update_gear_metadata", "record_health_metric",
-			"list_automation_rules", "list_tags", weatherToolName,
+			"list_automation_rules", "list_tags", "get_isochrone", weatherToolName,
 			"resolve_route_place", "resolve_route_feature", "resolve_user_location", "geocode_place", "get_routing_coverage", "analyze_route_points",
 			"get_agent_service_status", "plan_route", "plan_route_between", "query_coverage", "list_routing_profiles", "suggest_route_goal", "create_routing_profile_variant":
 			return schemaInputError(compiled, invalid)

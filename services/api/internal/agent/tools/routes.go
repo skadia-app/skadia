@@ -12,12 +12,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
+	"github.com/skadia-app/skadia/services/api/internal/routing"
 )
 
 var routeHTTPClient = &http.Client{Timeout: 30 * time.Second}
@@ -29,8 +28,6 @@ const (
 	maxRouteGeometryVertices  = 2_000
 	maxRouteGeometryLengthM   = 200_000
 	maxRoutePOIBufferM        = 5_000
-	maxIsochroneMinutes       = 180
-	maxIsochronePoints        = 1_000
 )
 
 type searchRoutesArgs struct {
@@ -56,9 +53,10 @@ type searchPOIsOnRouteArgs struct {
 }
 
 type getIsochroneArgs struct {
-	Lat         float64 `json:"lat"`
-	Lng         float64 `json:"lng"`
-	TimeMinutes *int    `json:"time_minutes,omitempty"`
+	Lat float64 `json:"lat"`
+	Lng float64 `json:"lng"`
+	// The schema allows whole numbers only, also written as 30.0.
+	TimeMinutes float64 `json:"time_minutes"`
 }
 
 type queryCoverageArgs struct {
@@ -108,8 +106,8 @@ func RouteTools() []*Tool {
 		},
 		{
 			Name:        "get_isochrone",
-			Description: "Calculate a reachability area from a coordinate using the pgRouting topology.",
-			InputSchema: json.RawMessage(`{"type":"object","required":["lat","lng"],"properties":{"lat":{"type":"number"},"lng":{"type":"number"},"time_minutes":{"type":"integer","minimum":1}},"additionalProperties":false}`),
+			Description: "Estimate the area a one-way hike can reach from a coordinate, in km². 1 to 180 minutes, default 30. Hiking only, never cycling time. With each area, state the hiking profile and that time starts at the nearest network node, not counting the way there. The outline includes ground between paths and proves neither reachability of each point nor a return in time. Only the largest connected part counts: the area can be too small, miss the start or shrink with more time. truncated=true: only part was calculated; claim neither completeness nor a minimum. no_area and not_measurable have no size; never fill in one from earlier results.",
+			InputSchema: json.RawMessage(`{"type":"object","required":["lat","lng"],"properties":{"lat":{"type":"number","minimum":-90,"maximum":90},"lng":{"type":"number","minimum":-180,"maximum":180},"time_minutes":{"type":"integer","minimum":1,"maximum":180}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: false,
 			ExecuteRead: executeGetIsochrone,
@@ -176,55 +174,56 @@ func executeSearchPOIsOnRoute(ctx context.Context, deps *Deps, _ string, raw jso
 }
 
 func executeGetIsochrone(ctx context.Context, deps *Deps, _ string, raw json.RawMessage) (any, error) {
-	var args getIsochroneArgs
+	const profile = "hiking"
+	args := getIsochroneArgs{TimeMinutes: 30}
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode get_isochrone args: %w", err)
 	}
 	if !validLatLng(args.Lat, args.Lng) {
-		return map[string]any{"error": "coordinates out of range"}, nil
+		return nil, agent.ToolInputError("lat or lng is out of range")
 	}
-	nearestSQL, distanceSQL, hullSQL := buildIsochroneSQL()
-	var nearestID int64
-	if err := withReadonlyUserTx(ctx, deps, "", func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, nearestSQL, args.Lng, args.Lat).Scan(&nearestID)
-	}); isMissingTopology(err) {
-		return map[string]any{"error": "No topology available - an OSM import with trail topology is required"}, nil
-	} else if err != nil {
+	if math.Abs(args.Lat) == 90 {
+		return nil, agent.ToolInputError("lat at a pole is not supported")
+	}
+	if args.Lng == 180 {
+		args.Lng = -180 // The network tiles know this meridian only as -180.
+	}
+	noRouter := FeatureUnavailableError{Tool: "get_isochrone", Capability: capabilities.KeyIsochrone, Reason: capabilities.ReasonMissingArtifacts}
+	if deps == nil || deps.Isochrone == nil {
+		return nil, noRouter
+	}
+	minutes := int(args.TimeMinutes)
+	iso, err := deps.Isochrone(ctx, routing.IsochroneRequest{Lat: args.Lat, Lon: args.Lng, Profile: profile, Minutes: []int{minutes}})
+	switch {
+	case errors.Is(err, routing.ErrNoRouter):
+		return nil, noRouter
+	case errors.Is(err, routing.ErrNoStartNode):
+		return map[string]any{"status": isochroneNoNetwork}, nil
+	case err != nil:
 		return nil, err
 	}
-	timeMinutes := clampIntPtr(args.TimeMinutes, 30, 1, maxIsochroneMinutes)
-	rows, err := queryRows(ctx, deps, distanceSQL, nearestID, float64(timeMinutes))
-	if err != nil {
-		return nil, err
-	}
-	points := make([]map[string]any, 0, len(rows))
-	lngs := make([]float64, 0, len(rows))
-	lats := make([]float64, 0, len(rows))
-	for _, row := range rows {
-		point := map[string]any{"lat": row["lat"], "lng": row["lng"], "minutes": row["agg_cost"]}
-		points = append(points, point)
-		lngs = append(lngs, numberValue(row["lng"]))
-		lats = append(lats, numberValue(row["lat"]))
-	}
-	var hull any
-	if len(points) >= 3 {
-		var hullString *string
-		if err := withReadonlyUserTx(ctx, deps, "", func(tx pgx.Tx) error {
-			return tx.QueryRow(ctx, hullSQL, lngs, lats).Scan(&hullString)
-		}); err != nil {
+	result := map[string]any{"profile": profile, "time_minutes": minutes, "status": "no_area", "truncated": iso.Truncated, "area_km2": nil}
+	if len(iso.Bands) > 0 {
+		km2, state, err := iso.Bands[0].MeasureArea()
+		if err != nil {
 			return nil, err
 		}
-		if hullString != nil {
-			hull = *hullString
+		switch state {
+		case routing.RingMeasured:
+			result["status"], result["area_km2"] = "ok", km2
+		case routing.RingNotMeasurable:
+			result["status"] = "not_measurable"
 		}
 	}
-	return map[string]any{
-		"points":       points,
-		"hull_geojson": hull,
-		"count":        len(points),
-		"center":       map[string]any{"lat": args.Lat, "lng": args.Lng},
-	}, nil
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
+
+// isochroneNoNetwork says that no network node was found at the start. The
+// reason is unknown: missing tiles and missing ways look the same.
+const isochroneNoNetwork = "network_unavailable_at_start"
 
 func executeQueryCoverage(ctx context.Context, deps *Deps, _ string, raw json.RawMessage) (any, error) {
 	var args queryCoverageArgs
@@ -435,41 +434,6 @@ func haversineMeters(lat1, lng1, lat2, lng2 float64) float64 {
 	a := math.Sin(dPhi/2)*math.Sin(dPhi/2) +
 		math.Cos(phi1)*math.Cos(phi2)*math.Sin(dLambda/2)*math.Sin(dLambda/2)
 	return earthRadiusM * 2 * math.Atan2(math.Sqrt(a), math.Sqrt(1-a))
-}
-
-// isMissingTopology reports whether the nearest-vertex query failed because
-// the installation holds no trail topology: the vertex table is absent or
-// empty. Every other error is a failed call.
-func isMissingTopology(err error) bool {
-	if errors.Is(err, pgx.ErrNoRows) {
-		return true
-	}
-	pgErr, ok := errors.AsType[*pgconn.PgError](err)
-	return ok && pgErr.Code == "42P01" // undefined_table
-}
-
-func buildIsochroneSQL() (string, string, string) {
-	nearestSQL := `
-SELECT id FROM osm_ways_vertices_pgr
-ORDER BY the_geom <-> ST_SetSRID(ST_Point($1, $2), 4326)
-LIMIT 1`
-	distanceSQL := `
-SELECT DISTINCT ON (node)
-       node, agg_cost,
-       ST_Y(v.the_geom) AS lat, ST_X(v.the_geom) AS lng
-FROM pgr_drivingDistance(
-    'SELECT id, source, target, cost, reverse_cost FROM osm_ways WHERE cost >= 0',
-    $1, $2, false
-) dd
-JOIN osm_ways_vertices_pgr v ON dd.node = v.id
-ORDER BY agg_cost
-LIMIT ` + fmt.Sprint(maxIsochronePoints)
-	hullSQL := `
-SELECT ST_AsGeoJSON(ST_ConvexHull(ST_Collect(
-    ST_SetSRID(ST_Point(lng, lat), 4326)
-))) AS geojson
-FROM unnest($1::float8[], $2::float8[]) AS t(lng, lat)`
-	return nearestSQL, distanceSQL, hullSQL
 }
 
 func stringifyProfileParams(params map[string]any) (map[string]string, error) {
