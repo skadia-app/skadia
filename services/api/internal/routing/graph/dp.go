@@ -6,6 +6,11 @@ import "math"
 const dpDegToRad = math.Pi / 180.0 / 1e7 // int32 fixed-point → radians
 const dpEarthR = 6_371_000.0             // meters
 
+// EdgeSimplifyToleranceM is how far the stored line of an edge may lie from
+// the line of its OSM way, in metres. Every edge is simplified on its own: two
+// tiles that split a way at different nodes store slightly different lines.
+const EdgeSimplifyToleranceM = 0.4
+
 // DouglasPeucker returns a keep-mask for geometry points.
 // Start and end points always kept. Uses equirectangular perpendicular
 // distance (cosLat-corrected). Threshold in meters.

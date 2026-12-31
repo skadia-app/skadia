@@ -257,11 +257,11 @@ func Build(ctx context.Context, pool *pgxpool.Pool, outputPath string,
 		}
 	}
 
-	// Douglas-Peucker on EdgeGeom (2D, 0.4m threshold).
+	// Douglas-Peucker on EdgeGeom (2D).
 	report("douglas_peucker", 0)
 	newGeomOff, newGeomLat, newGeomLon := ApplyDPToEdgeGeometry(
 		g.EdgeCount, g.EdgeGeomOff, g.EdgeGeomLat, g.EdgeGeomLon,
-		cosLat, 0.4)
+		cosLat, EdgeSimplifyToleranceM)
 
 	savedGeomPts := len(g.EdgeGeomLat)
 	g.EdgeGeomOff = newGeomOff

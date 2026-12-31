@@ -362,14 +362,10 @@ func (r *TiledGraphReader) EdgeGeometry(handle uint64) ([]int32, []int32) {
 func (r *TiledGraphReader) EdgeOSMID(handle uint64) int64 {
 	tileID, edgeIdx := SplitGlobalNodeID(handle)
 	g := r.tile(tileID)
-	if g == nil || len(g.EdgeOSMIdx) == 0 || len(g.OSMIDPool) == 0 {
+	if g == nil {
 		return 0
 	}
-	osmIdx := g.EdgeOSMIdx[edgeIdx]
-	if int(osmIdx) >= len(g.OSMIDPool) {
-		return 0
-	}
-	return g.OSMIDPool[osmIdx]
+	return g.EdgeOSMID(edgeIdx)
 }
 
 func (r *TiledGraphReader) EdgeTags2(handle uint64) uint64 {

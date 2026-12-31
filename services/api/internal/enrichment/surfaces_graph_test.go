@@ -38,7 +38,7 @@ func TestViterbiMatch_AllOffroad(t *testing.T) {
 	candidates := make([][]graph.EdgeCandidate, len(pts))
 	// All nil — every point is offroad.
 
-	result := viterbiMatch(pts, candidates)
+	result := viterbiMatch(pts, candidates, nil)
 
 	if len(result) != len(pts) {
 		t.Fatalf("result length = %d, want %d", len(result), len(pts))
@@ -61,7 +61,7 @@ func TestViterbiMatch_SingleEdge(t *testing.T) {
 		{ec},
 	}
 
-	result := viterbiMatch(pts, candidates)
+	result := viterbiMatch(pts, candidates, nil)
 
 	if len(result) != 3 {
 		t.Fatalf("result length = %d, want 3", len(result))
@@ -92,7 +92,7 @@ func TestViterbiMatch_OffroadGapReinit(t *testing.T) {
 		candidates[i] = []graph.EdgeCandidate{onRoadEC}
 	}
 
-	result := viterbiMatch(pts, candidates)
+	result := viterbiMatch(pts, candidates, nil)
 
 	if len(result) != n {
 		t.Fatalf("result length = %d, want %d", len(result), n)
@@ -142,7 +142,7 @@ func TestViterbiMatch_MultiSegmentBacktrack(t *testing.T) {
 		candidates[i] = []graph.EdgeCandidate{edge3}
 	}
 
-	result := viterbiMatch(pts, candidates)
+	result := viterbiMatch(pts, candidates, nil)
 
 	// Segment A (0-4) must be matched to edge1 (asphalt), NOT offroad
 	if result[2].Surface != "asphalt" {
@@ -204,21 +204,21 @@ func TestResampleStreamPoints_NilGPSFiltered(t *testing.T) {
 	}
 }
 
-// --- equirectDistMeters tests ---
+// --- equirectDist tests ---
 
 // TestEquirectDistMeters verifies that two points 0.001° latitude apart
 // (at the same longitude) are approximately 111 m distant.
 func TestEquirectDistMeters(t *testing.T) {
-	d := equirectDistMeters(46.0, 14.0, 46.001, 14.0)
+	d := equirectDist(46.0, 14.0, 46.001, 14.0)
 	if d < 100 || d > 120 {
-		t.Errorf("equirectDistMeters = %.2f m, want 100–120 m", d)
+		t.Errorf("equirectDist = %.2f m, want 100–120 m", d)
 	}
 }
 
 // TestEquirectDistMeters_Zero verifies that identical points have zero distance.
 func TestEquirectDistMeters_Zero(t *testing.T) {
-	d := equirectDistMeters(46.0, 14.0, 46.0, 14.0)
+	d := equirectDist(46.0, 14.0, 46.0, 14.0)
 	if d != 0 {
-		t.Errorf("equirectDistMeters(same point) = %.6f, want 0", d)
+		t.Errorf("equirectDist(same point) = %.6f, want 0", d)
 	}
 }

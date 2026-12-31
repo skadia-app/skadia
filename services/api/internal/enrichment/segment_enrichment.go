@@ -104,9 +104,8 @@ func SuggestSegmentEnrichment(
 	return resp, nil
 }
 
-// matchEdgesViaGraph runs Viterbi against graphReader and extracts edge-level
-// sample data (surface, sac, mtb, length). Mirrors track-analysis graph
-// control flow: per-point FindNearEdges → Viterbi → edge-tag extraction.
+// matchEdgesViaGraph matches the coordinates against graphReader with
+// matchTrack and extracts edge-level sample data (surface, sac, mtb, length).
 // Returns (edges, graphAvailable, coverage_pct, err).
 //
 // graphAvailable is true if at least one tile was successfully loaded during
@@ -123,60 +122,31 @@ func matchEdgesViaGraph(
 		return nil, false, 0, fmt.Errorf("need at least 2 coordinates")
 	}
 
-	// Convert orb.Point{lng, lat} → {lat, lng} structs used by Viterbi/FindNearEdges.
-	pts := make([]struct{ lat, lng float64 }, len(coords))
+	// Convert orb.Point{lng, lat} to the {lat, lng} structs of the matcher.
+	pts := make([]resampledPoint, len(coords))
 	for i, c := range coords {
-		pts[i] = struct{ lat, lng float64 }{lat: c[1], lng: c[0]}
+		pts[i] = resampledPoint{lat: c[1], lng: c[0]}
 	}
 
-	// Gather edge candidates per point.  tileGraphs[i] is the tile graph that
-	// produced candidates[i] — needed after Viterbi to re-read Tags1/EdgeDist.
-	candidates := make([][]graph.EdgeCandidate, len(pts))
-	tileGraphs := make([]*graph.Graph, len(pts))
-	var graphAvailable bool
-	for i, pt := range pts {
-		// Context check: abort early if the caller timed out.
-		if err := ctx.Err(); err != nil {
-			return nil, graphAvailable, 0, err
-		}
-		g := graphReader.GraphAt(pt.lat, pt.lng)
-		if g == nil {
-			continue // offroad / no tile loaded for this location
-		}
-		graphAvailable = true // at least one tile responded
-		cands := graph.FindNearEdges(g, pt.lat, pt.lng)
-		if len(cands) > 0 {
-			candidates[i] = cands
-			tileGraphs[i] = g
-		}
+	matches, graphAvailable, err := matchTrack(ctx, graphReader.GraphAt, pts)
+	if err != nil {
+		return nil, graphAvailable, 0, err
 	}
 
-	matched := viterbiMatch(pts, candidates)
-
-	// Extract per-edge samples from the Viterbi path.
 	var samples []edgeSample
-	var matchedCount int
-	for i, ec := range matched {
-		if len(candidates[i]) == 0 {
-			// Offroad point — no tile data.
+	for _, m := range matches {
+		if !m.OnWay {
 			continue
 		}
-		matchedCount++
-		g := tileGraphs[i]
-		if g == nil || int(ec.EdgeIdx) >= len(g.EdgeTags1) {
-			continue
-		}
-		tags1 := g.EdgeTags1[ec.EdgeIdx]
-		distCm := g.EdgeDist[ec.EdgeIdx]
 		samples = append(samples, edgeSample{
-			surfaceID: graph.DecodeSurface(tags1),
-			sacID:     graph.DecodeSacScale(tags1),
-			mtbID:     graph.DecodeMtbScale(tags1),
-			lengthM:   float64(distCm) / 100.0,
+			surfaceID: graph.DecodeSurface(m.Tags1),
+			sacID:     graph.DecodeSacScale(m.Tags1),
+			mtbID:     graph.DecodeMtbScale(m.Tags1),
+			lengthM:   float64(m.LengthCm) / 100.0,
 		})
 	}
 
-	coverage := float64(matchedCount) / float64(len(pts))
+	coverage := float64(len(samples)) / float64(len(pts))
 	return samples, graphAvailable, coverage, nil
 }
 

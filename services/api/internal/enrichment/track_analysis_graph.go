@@ -1,9 +1,11 @@
 package enrichment
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -31,33 +33,19 @@ func enrichTrackAnalysisGraph(
 	// An empty resampled track must still replace any previous analysis.
 	pts := resampleStreamPoints(stream, surfaceResampleM)
 
-	candidates := make([][]graph.EdgeCandidate, len(pts))
-	for i, pt := range pts {
-		g := graphGetter(pt.lat, pt.lng)
-		if g == nil {
-			continue
-		}
-		candidates[i] = graph.FindNearEdges(g, pt.lat, pt.lng)
+	matches, _, err := matchTrack(ctx, graphGetter, pts)
+	if err != nil {
+		return fmt.Errorf("track_analysis_graph: match track: %w", err)
 	}
-
-	matched := viterbiMatch(pts, candidates)
-
-	var edgeIdxs []uint32
-	var tags1 []uint64
-	var tags2 []uint64
 	var matchedCoordIdxs []int
-	for i, ec := range matched {
-		if len(candidates[i]) == 0 {
-			continue
+	for i, m := range matches {
+		if m.OnWay {
+			matchedCoordIdxs = append(matchedCoordIdxs, i)
 		}
-		matchedCoordIdxs = append(matchedCoordIdxs, i)
-		edgeIdxs = append(edgeIdxs, ec.EdgeIdx)
-		tags1 = append(tags1, ec.Tags1)
-		tags2 = append(tags2, ec.Tags2)
 	}
 
 	lastCoordIdx := len(pts) - 1
-	edgeCoordStart, coalescedTags1, coalescedTags2 := buildMatchedEdgeRanges(edgeIdxs, tags1, tags2, matchedCoordIdxs, lastCoordIdx)
+	edgeCoordStart, coalescedTags1, coalescedTags2 := buildMatchedEdgeRanges(matches)
 
 	coords := make([]edgetags.LatLng, len(pts))
 	for i, pt := range pts {
@@ -88,7 +76,7 @@ func enrichTrackAnalysisGraph(
 	}
 
 	if settings.EnableSurfaceDetection {
-		points := classifyGraphMatches(matched, candidates)
+		points := classifyGraphMatches(matches)
 		// withRanges=true: graph path has full per-point index alignment, so ranges are reliable.
 		surfaceBreakdowns := aggregateByField(points, func(p matchedPoint) string { return p.SurfaceClass }, true)
 		highwayBreakdowns := aggregateByField(points, func(p matchedPoint) string { return p.HighwayClass }, true)
@@ -133,50 +121,30 @@ func enrichTrackAnalysisGraph(
 	return nil
 }
 
-func buildMatchedEdgeRanges(edgeIdxs []uint32, tags1, tags2 []uint64, matchedCoordIdxs []int, lastCoordIdx int) (edgeCoordStart []int, t1Out, t2Out []uint64) {
-	n := len(edgeIdxs)
-	if n == 0 || len(tags1) != n || len(tags2) != n || len(matchedCoordIdxs) != n || lastCoordIdx < 0 {
+// buildMatchedEdgeRanges cuts the track into stretches. A stretch starts at
+// track point edgeCoordStart[k], reaches up to the start of the next one and
+// has the tags t1Out[k] and t2Out[k]. Consecutive points on one edge form one
+// stretch, consecutive points near no way form one without tags. A change of
+// tiles always starts a stretch: edge numbers count within one tile, and two
+// tiles may carry different tags for one way. Shares and ranges computed from
+// the stretches do not depend on where a stretch with equal tags is cut.
+func buildMatchedEdgeRanges(matches []trackPointMatch) (edgeCoordStart []int, t1Out, t2Out []uint64) {
+	if !slices.ContainsFunc(matches, func(m trackPointMatch) bool { return m.OnWay }) {
 		return nil, nil, nil
 	}
-
-	appendRange := func(start int, t1, t2 uint64) {
-		if len(edgeCoordStart) > 0 && edgeCoordStart[len(edgeCoordStart)-1] == start {
-			t1Out[len(t1Out)-1] = t1
-			t2Out[len(t2Out)-1] = t2
-			return
-		}
-		edgeCoordStart = append(edgeCoordStart, start)
-		t1Out = append(t1Out, t1)
-		t2Out = append(t2Out, t2)
-	}
-
-	prevCoord := -1
-	var prevEdge uint32
-	for i, coordIdx := range matchedCoordIdxs {
-		if coordIdx < 0 || coordIdx > lastCoordIdx {
-			return nil, nil, nil
-		}
-
-		if i == 0 {
-			if coordIdx > 0 {
-				appendRange(0, 0, 0)
+	for i := range matches {
+		m := &matches[i]
+		if i > 0 {
+			prev := &matches[i-1]
+			if m.OnWay == prev.OnWay && (!m.OnWay || !m.NewTile && m.EdgeIdx == prev.EdgeIdx) {
+				continue
 			}
-			appendRange(coordIdx, tags1[i], tags2[i])
-		} else if coordIdx > prevCoord+1 {
-			appendRange(prevCoord+1, 0, 0)
-			appendRange(coordIdx, tags1[i], tags2[i])
-		} else if coordIdx == prevCoord+1 && edgeIdxs[i] != prevEdge {
-			appendRange(coordIdx, tags1[i], tags2[i])
 		}
-
-		prevCoord = coordIdx
-		prevEdge = edgeIdxs[i]
+		// Off the ways the tags of m are zero.
+		edgeCoordStart = append(edgeCoordStart, i)
+		t1Out = append(t1Out, m.Tags1)
+		t2Out = append(t2Out, m.Tags2)
 	}
-
-	if prevCoord >= 0 && prevCoord < lastCoordIdx {
-		appendRange(prevCoord+1, 0, 0)
-	}
-
 	return edgeCoordStart, t1Out, t2Out
 }
 
@@ -194,20 +162,6 @@ func hasMatchedTrackLength(coords []edgetags.LatLng, matchedCoordIdxs []int) boo
 		}
 	}
 	return false
-}
-
-func expandCoalescedStarts(edgeCoordStart []int, matchedCoordIdxs []int) []int {
-	if len(edgeCoordStart) == 0 {
-		return nil
-	}
-	out := make([]int, 0, len(edgeCoordStart))
-	for _, start := range edgeCoordStart {
-		if start < 0 || start >= len(matchedCoordIdxs) {
-			return nil
-		}
-		out = append(out, matchedCoordIdxs[start])
-	}
-	return out
 }
 
 func computeScalePercentagesByDistance(coords []edgetags.LatLng, edgeCoordStart []int, tags1, tags2 []uint64, lastCoordIdx int) scalePercentages {
@@ -284,25 +238,16 @@ func computeScalePercentagesByDistance(coords []edgetags.LatLng, edgeCoordStart 
 	return out
 }
 
-func classifyGraphMatches(matched []graph.EdgeCandidate, candidates [][]graph.EdgeCandidate) []matchedPoint {
-	points := make([]matchedPoint, len(matched))
-	for i, ec := range matched {
+func classifyGraphMatches(matches []trackPointMatch) []matchedPoint {
+	points := make([]matchedPoint, len(matches))
+	for i, ec := range matches {
 		p := matchedPoint{Idx: i}
-		if len(candidates[i]) == 0 {
+		if !ec.OnWay {
 			p.SurfaceClass = "offroad"
 			p.HighwayClass = "offroad"
-		} else if ec.Surface == "" || ec.Surface == "unknown" {
-			p.SurfaceClass = "unknown"
-			p.HighwayClass = ec.Highway
-			if p.HighwayClass == "" {
-				p.HighwayClass = "unknown"
-			}
 		} else {
-			p.SurfaceClass = ec.Surface
-			p.HighwayClass = ec.Highway
-			if p.HighwayClass == "" {
-				p.HighwayClass = "unknown"
-			}
+			p.SurfaceClass = cmp.Or(ec.Surface, "unknown")
+			p.HighwayClass = cmp.Or(ec.Highway, "unknown")
 		}
 		points[i] = p
 	}

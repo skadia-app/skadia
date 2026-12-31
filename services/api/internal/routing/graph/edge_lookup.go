@@ -13,7 +13,8 @@ type EdgeCandidate struct {
 	EdgeIdx  uint32
 	NodeFrom uint32
 	NodeTo   uint32
-	DistM    float64
+	LengthCm uint32  // length of the whole edge
+	DistM    float64 // distance from the query point
 	ProjLat  float64
 	ProjLng  float64
 	Tags1    uint64
@@ -85,6 +86,7 @@ func FindNearEdges(g *Graph, lat, lng float64) []EdgeCandidate {
 						EdgeIdx:  eIdx,
 						NodeFrom: node,
 						NodeTo:   toNode,
+						LengthCm: g.EdgeDist[eIdx],
 						DistM:    distM,
 						ProjLat:  projLat,
 						ProjLng:  projLng,
@@ -108,6 +110,14 @@ func FindNearEdges(g *Graph, lat, lng float64) []EdgeCandidate {
 		return 0
 	})
 	return candidates
+}
+
+// DistanceToEdge returns the distance in metres from a point to the line of an
+// edge that FindNearEdges returned for g.
+func DistanceToEdge(g *Graph, edge EdgeCandidate, lat, lng float64) float64 {
+	line := getEdgeGeometry(g, edge.EdgeIdx, edge.NodeFrom, edge.NodeTo)
+	_, _, distM := closestPointOnPolyline(lat, lng, line, math.Cos(lat*math.Pi/180))
+	return distM
 }
 
 // getEdgeGeometry assembles the full polyline for an edge:
