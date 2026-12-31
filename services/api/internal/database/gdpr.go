@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
@@ -533,9 +534,9 @@ func deleteUserDependentsTx(ctx context.Context, tx pgx.Tx, userID string, recor
 	if err := deleteUserRouteDependentsTx(ctx, tx, userID, recordPurgeFailure); err != nil {
 		return err
 	}
-	// heatmap_trail_matches: user_id REFERENCES users(id) — NO ACTION.
-	if _, err := tx.Exec(ctx, `DELETE FROM heatmap_trail_matches WHERE user_id = $1`, userID); err != nil {
-		slog.Warn("GDPR: delete heatmap_trail_matches failed", "user_id", userID, "reason", importdiag.LogReason(err))
+	if err := deleteTrailMatchesTx(ctx, tx, userID); err != nil {
+		recordPurgeFailure("phase2_heatmap_trail_matches", err.Error())
+		return fmt.Errorf("GDPR: delete heatmap_trail_matches: %w", err)
 	}
 
 	// terra_incognita_cache: user_id TEXT, no FK constraint.
@@ -544,6 +545,26 @@ func deleteUserDependentsTx(ctx context.Context, tx pgx.Tx, userID string, recor
 	}
 
 	return nil
+}
+
+// deleteTrailMatchesTx deletes the account's rows of heatmap_trail_matches,
+// whose user_id references users(id) without a delete rule. Nothing fills or
+// reads the table, and a later version drops it. The savepoint lets this
+// version go on without the table: a statement that names a missing table
+// would abort the transaction otherwise. Any other failure is returned and
+// ends the purge.
+func deleteTrailMatchesTx(ctx context.Context, tx pgx.Tx, userID string) error {
+	stepErr, txErr := RunOptionalStep(ctx, tx, func(sp pgx.Tx) error {
+		_, err := sp.Exec(ctx, `DELETE FROM heatmap_trail_matches WHERE user_id = $1`, userID)
+		return err
+	})
+	if txErr != nil {
+		return txErr
+	}
+	if pgErr, ok := errors.AsType[*pgconn.PgError](stepErr); ok && pgErr.Code == "42P01" { // undefined_table
+		return nil
+	}
+	return stepErr
 }
 
 // purgeTargetIDs reads the IDs whose dependent rows phase 1 deletes. The purge
