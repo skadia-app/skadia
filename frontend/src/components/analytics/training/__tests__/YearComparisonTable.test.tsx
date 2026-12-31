@@ -61,6 +61,20 @@ describe('lockedMonthIndex', () => {
   it('returns 0 (January) for February 2nd', () => {
     expect(lockedMonthIndex(new Date(2024, 1, 2))).toBe(0)
   })
+
+  it.each([
+    ['January 31st', new Date(2025, 0, 31), 0],
+    ['April 30th', new Date(2025, 3, 30), 3],
+    ['February 28th', new Date(2025, 1, 28), 1],
+    ['February 29th', new Date(2024, 1, 29), 1],
+    ['December 31st', new Date(2025, 11, 31), 11],
+  ])('counts the month itself on its last day, %s', (_day, date, month) => {
+    expect(lockedMonthIndex(date)).toBe(month)
+  })
+
+  it('leaves February out on the 28th of a leap year', () => {
+    expect(lockedMonthIndex(new Date(2024, 1, 28))).toBe(0)
+  })
 })
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -262,5 +276,20 @@ describe('YearComparisonTable — locked-date behaviour', () => {
     )
     // cumulative[3] = 400000 m = 400 km
     expect(screen.getByText('400,0 km')).toBeInTheDocument()
+  })
+})
+
+describe('YearComparisonTable — locked at a month end', () => {
+  const years = [makeYear(2025, [1000, 2000, 4000, 8000, 0, 0, 0, 0, 0, 0, 0, 16000])]
+
+  it.each([
+    ['January', new Date(2025, 0, 31), '31. Januar', '1,0 km'],
+    ['April', new Date(2025, 3, 30), '30. April', '15,0 km'],
+    ['December', new Date(2025, 11, 31), '31. Dezember', '31,0 km'],
+    ['February of a leap year', new Date(2024, 1, 29), '29. Februar', '3,0 km'],
+  ])('shows the state at the end of %s', (_month, lockedDate, end, value) => {
+    render(<YearComparisonTable {...defaultProps({ years, lockedDate })} />)
+    expect(screen.getByText(`1. Januar → ${end}`)).toBeInTheDocument()
+    expect(screen.getByText(value)).toBeInTheDocument()
   })
 })

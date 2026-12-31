@@ -33,27 +33,16 @@ const MONTH_NAME_KEYS = [
 ]
 
 // Months are 0-indexed throughout (Jan = 0).
-const MONTH_LAST_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+function lastDayOfMonth(year: number, month: number): number {
+  return new Date(year, month + 1, 0).getDate()
+}
 
-// Returns month index (0-based) of the last fully completed month before `date`,
-// or null when no fully completed month exists (January with day <= 1 wraps into
-// the previous year which is outside the current year's data range).
+// Returns the month index of the last month that is complete at the end of `date`,
+// or null when no month of that year is.
 export function lockedMonthIndex(date: Date): number | null {
-  const day = date.getDate()
   const month = date.getMonth()
-  if (month === 0 && day <= 1) {
-    // January 1st: no month of the current year is fully completed yet.
-    return null
-  }
-  if (day <= 1) {
-    // First day of any other month: step back one month.
-    return month - 1
-  }
-  // After the first day: the previous month is fully completed.
-  // January (month === 0): wraps to December (11) of the prior year, but that is
-  // outside the current year's cumulative data — treat as "no lock" (null).
-  if (month === 0) return null
-  return month - 1
+  if (date.getDate() === lastDayOfMonth(date.getFullYear(), month)) return month
+  return month === 0 ? null : month - 1
 }
 
 // Cumulative sum up to and including `upToMonth` (0-based, inclusive).
@@ -89,15 +78,15 @@ function deltaColor(diff: number): string {
 }
 
 // Header date range: "1. Januar → 30. April" (German, day-granular names).
-// locked=true with upToMonth=null means January edge case: no completed month yet.
-function buildHeaderLabel(upToMonth: number | null, locked: boolean, t: TFunction): string {
-  if (!locked) {
+// A lock with upToMonth=null has no completed month yet.
+function buildHeaderLabel(upToMonth: number | null, lockedDate: Date | null, t: TFunction): string {
+  if (lockedDate === null) {
     return t('analyticsTrainingStats.yearComparison.fullYearRange')
   }
   if (upToMonth === null) {
     return t('analyticsTrainingStats.yearComparison.noCompletedMonth')
   }
-  const lastDay = MONTH_LAST_DAYS[upToMonth]
+  const lastDay = lastDayOfMonth(lockedDate.getFullYear(), upToMonth)
   return t('analyticsTrainingStats.yearComparison.lockedRange', { day: lastDay, month: t(MONTH_NAME_KEYS[upToMonth]) })
 }
 
@@ -162,7 +151,7 @@ export default function YearComparisonTable({
   const rowByYear = new Map(rows.map(r => [r.year, r.value]))
   const currentYearValue = rowByYear.get(currentYear) ?? 0
 
-  const headerLabel = buildHeaderLabel(upToMonth, lockedDate !== null, t)
+  const headerLabel = buildHeaderLabel(upToMonth, lockedDate, t)
 
   return (
     <div className="flex flex-col gap-2">
