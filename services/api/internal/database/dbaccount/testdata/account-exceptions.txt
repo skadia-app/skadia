@@ -197,3 +197,15 @@ internal/database/database.go openServerPool:set_config # Set by the login when 
 internal/database/dev_user.go global:set_config x6 # Development sign-in on a connection of the login.
 internal/database/request_tx.go *DB.withRequestActivityScope:set_config x4 # Scope of a request, set by the login before the statements of the account.
 internal/tasks/heartbeat.go *Engine.hbConnect:set_config # Heartbeat connection of the engine, which never takes the role of an account.
+
+# Free queries run as the reader role of the assistant, which has no views
+internal/agent/sql_agent_columns.go limitSQLColumns:schema:(appended name) # Covers a table with a selection of the same name; the reader role of free queries reads the table itself, under its row rules.
+
+# The map import names the schema: it builds map tables, which hold no account data, next to the live ones and swaps them
+internal/osm/first_build.go *buildTable.finishSQL:schema:(appended name) # Rewrites the index definition of the live table for the new one.
+internal/osm/first_build.go *importBuild.planLoad:schema:(appended name) # Checks the types of the load against the live table.
+internal/osm/first_catalog.go readBuildTable:schema:(appended name) # Copies the grants of the live table to the new one.
+internal/osm/first_catalog.go readImportCatalog:schema:(appended name) # Compares index definitions as if both tables were live.
+internal/osm/first_swap.go *importBuild.lockSwap:schema:(appended name) x2 # Renames a sequence of the live table and back to lock it.
+internal/osm/first_swap.go *importBuild.swapSQL:schema:(appended name) x2 # Moves the sequence of the live table to its successor.
+internal/osm/first_transaction.go readImportSequence:schema:(appended name) x2 # Reads the counter of the sequence that the live table owns.

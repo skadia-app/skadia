@@ -339,7 +339,7 @@ func healthMetricsFromDailySummary(ctx context.Context, r *healthRead, from, to 
 			total_steps::float,
 			stress_avg::float,
 			body_battery_max::float
-		FROM `+requestPrefix(r.tx)+`health_daily_summary
+		FROM health_daily_summary
 		WHERE user_id = $1
 		  AND (resting_heart_rate IS NOT NULL OR total_steps IS NOT NULL OR stress_avg IS NOT NULL OR body_battery_max IS NOT NULL)
 		  AND calendar_date BETWEEN $2::date AND $3::date

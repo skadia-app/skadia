@@ -93,7 +93,7 @@ func listHealth[T any](ctx context.Context, r *healthRead, h healthRows[T], from
 	if err != nil {
 		return nil, err
 	}
-	return h.between(ctx, r.tx, requestPrefix(r.tx), profile, r.userID, from, to)
+	return h.between(ctx, r.tx, profile, r.userID, from, to)
 }
 
 // latestHealth returns the last row of one health table, nil if there is none.

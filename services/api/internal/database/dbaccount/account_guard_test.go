@@ -23,6 +23,10 @@ import (
 var sqlString = regexp.MustCompile(`'(?:[^']|'')*'`)
 var setConfigCall = regexp.MustCompile(`(?i)\bset_config\s*\(`)
 
+// A constant that ends with the schema puts it in front of a name that the
+// program appends.
+var schemaPrefix = regexp.MustCompile(`(?i)\bpublic\s*\.\s*"?$`)
+
 // databasePackages are the imports that make a package one with database access.
 var databasePackages = regexp.MustCompile(`^"(?:database/sql|github\.com/jackc/pgx/v5(?:/.*)?|github\.com/skadia-app/skadia/services/api/internal/database(?:/dbaccount)?)"$`)
 
@@ -81,6 +85,9 @@ func accountUses(path string, src []byte, work bool, views *regexp.Regexp) ([]st
 				if views != nil {
 					for _, m := range views.FindAllStringSubmatch(sql, -1) {
 						counts[owner+":schema:"+strings.ToLower(m[1])]++
+					}
+					if schemaPrefix.MatchString(sql) {
+						counts[owner+":schema:(appended name)"]++
 					}
 				}
 			}
@@ -210,7 +217,9 @@ func TestAccountBoundaries(t *testing.T) {
 }
 
 // A statement that names the schema of a table reads past the view that the
-// bound search path puts in front of it, and is refused for an account.
+// bound search path puts in front of it, and is refused for an account. That
+// holds for every session, bound or not: a name without a schema resolves to
+// the same table where no view stands in front of it.
 func TestFixedSchemaNames(t *testing.T) {
 	rows, err := testdb.Open(t).Query(t.Context(), `SELECT DISTINCT c.relname::text FROM pg_class c
 		WHERE c.relnamespace IN ('skadia_account'::regnamespace, 'skadia_task'::regnamespace) AND c.relkind = 'v'`)
@@ -251,10 +260,11 @@ func TestAccountUses(t *testing.T) {
  func settings(){ _ = "SELECT set_config('lock_timeout', $1, true)"; _ = "PERFORM set_config ('a','b',true) -- set_config("
  _ = "SELECT has_function_privilege('pg_catalog.set_config(text,text,boolean)', 'EXECUTE')" }
  func schema(){ _ = "SELECT 1 FROM public.health_snapshots JOIN Public.Segments s ON true JOIN public.activities a ON true"
- _ = "SELECT to_regclass('public.segments'), show_chunks('public.health_snapshots')" }`)
+ _ = "SELECT to_regclass('public.segments'), show_chunks('public.health_snapshots')" }
+ func prefix(tx T) string { if bound(tx) { return "" }; return "public." }`)
 	views := regexp.MustCompile(`(?i)\bpublic\s*\.\s*"?(health_snapshots|segments)\b`)
 	got, err := accountUses("sample.go", src, true, views)
-	want := "A.f:background, A.f:go x2, A.f:start x2, A.f:timer, schema:schema:health_snapshots, schema:schema:segments, settings:set_config x2"
+	want := "A.f:background, A.f:go x2, A.f:start x2, A.f:timer, prefix:schema:(appended name), schema:schema:health_snapshots, schema:schema:segments, settings:set_config x2"
 	if err != nil || strings.Join(got, ", ") != want {
 		t.Fatalf("got %q: %v", strings.Join(got, ", "), err)
 	}

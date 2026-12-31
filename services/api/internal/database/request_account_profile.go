@@ -7,18 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-
-	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
-
-// requestPrefix keeps legacy reads explicitly in public. Managed sessions
-// resolve through their protected views before reaching public.
-func requestPrefix(tx interface{ Conn() *pgx.Conn }) string {
-	if dbaccount.Bound(tx) {
-		return ""
-	}
-	return "public."
-}
 
 // requestAccountProfile holds the fields of its own account that a reader
 // under the request role may see. The role has no privilege on users.
@@ -48,7 +37,7 @@ type requestAccountProfile struct {
 func readRequestAccountProfile(ctx context.Context, tx pgx.Tx) (requestAccountProfile, error) {
 	var zone *string
 	var height *int
-	err := tx.QueryRow(ctx, `SELECT timezone, height_cm FROM `+requestPrefix(tx)+`skadia_account_profile`).Scan(&zone, &height)
+	err := tx.QueryRow(ctx, `SELECT timezone, height_cm FROM skadia_account_profile`).Scan(&zone, &height)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return requestAccountProfile{}, fmt.Errorf("read request account profile: %w", err)
 	}
