@@ -3,7 +3,8 @@
 import asyncio
 import logging
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
+from typing import Any
 
 import nats
 from nats.js.api import AckPolicy, ConsumerConfig, DeliverPolicy
@@ -25,14 +26,25 @@ from enrichment.user_files import download_user_file
 from models.image_process import image_model
 from nats_analytics import _process_analytics_message as _dispatch_analytics_message
 from nats_document import _process_document_message as _dispatch_document_message
+from nats_document import _return_document_message
 from nats_photo import MAX_CONCURRENT_PHOTO_EMBED, PHOTO_ACK_WAIT_SECONDS
 from nats_photo import _catchup_missing_embeddings as _run_photo_catchup
 from nats_photo import _process_photo_embed as _dispatch_photo_embed
-from nats_runtime import MAX_RETRIES, run_with_in_progress_heartbeat
+from nats_runtime import MAX_RETRIES, is_settled
 
 logger = logging.getLogger(__name__)
 
 MAX_GLOBAL_CONCURRENT = 5
+
+# Fetched messages of a consumer whose handler takes its own slot, running or
+# waiting. The loop has to look past the waiting jobs of one user to find those
+# of others. Every fetch uses up one of MAX_RETRIES deliveries, even if a
+# restart ends the wait, so this stays bounded.
+MAX_FETCHED_MESSAGES = 20
+
+# Returning messages shares the stop_grace_period of the container (30 seconds)
+# with the rest of the shutdown.
+SHUTDOWN_RETURN_TIMEOUT_SECONDS = 5
 
 # Global semaphore to prevent resource exhaustion under burst load
 _global_semaphore = asyncio.Semaphore(MAX_GLOBAL_CONCURRENT)
@@ -78,10 +90,6 @@ async def _stop_if_full_processing_unavailable(msg, label: str) -> bool:
     return False
 
 
-async def _run_with_in_progress_heartbeat(msg, awaitable, timeout_seconds: float):
-    return await run_with_in_progress_heartbeat(msg, awaitable, timeout_seconds, DOCUMENT_IN_PROGRESS_INTERVAL_SECONDS)
-
-
 async def _process_document_message(msg, nc: nats.NATS) -> None:
     await _dispatch_document_message(
         msg,
@@ -91,7 +99,8 @@ async def _process_document_message(msg, nc: nats.NATS) -> None:
         process_document=process_document,
         _full_only_processing_disabled=_full_only_processing_disabled,
         _stop_if_full_processing_unavailable=_stop_if_full_processing_unavailable,
-        _run_with_in_progress_heartbeat=_run_with_in_progress_heartbeat,
+        shared_semaphore=_global_semaphore,
+        heartbeat_seconds=DOCUMENT_IN_PROGRESS_INTERVAL_SECONDS,
         markdown_timeout_seconds=DOCUMENT_MARKDOWN_TIMEOUT_SECONDS,
         process_timeout_seconds=DOCUMENT_PROCESS_TIMEOUT_SECONDS,
     )
@@ -149,6 +158,21 @@ async def _photo_ready(subscription) -> bool:
     return await image_model.before_fetch()
 
 
+async def _return_messages(
+    name: str, messages: Iterable[Any], return_message: Callable[[Any], Awaitable[None]]
+) -> None:
+    """Return the messages that cancelled handlers left behind, so that no restart waits for ack_wait."""
+    tasks = [asyncio.create_task(return_message(msg)) for msg in messages if not is_settled(msg)]
+    if not tasks:
+        return
+    done, late = await asyncio.wait(tasks, timeout=SHUTDOWN_RETURN_TIMEOUT_SECONDS)
+    for task in late:
+        task.cancel()
+    failed = len(late) + sum(task.cancelled() or task.exception() is not None for task in done)
+    if failed:
+        logger.warning("Pull consumer %s could not return %d of %d messages", name, failed, len(tasks))
+
+
 async def _pull_loop(
     sub,
     handler,
@@ -156,6 +180,8 @@ async def _pull_loop(
     *,
     max_inflight: int | None = None,
     before_fetch: Callable[[], Awaitable[bool]] | None = None,
+    handler_takes_slot: bool = False,
+    return_message: Callable[[Any], Awaitable[None]] | None = None,
 ) -> None:
     """Generic pull-consumer loop: fetch one message at a time, dispatch to handler.
 
@@ -164,14 +190,23 @@ async def _pull_loop(
 
     Shutdown cancels and joins owned handlers before the caller closes NATS
     and the database pool. Each completed handler releases its own permit.
+
+    With *handler_takes_slot* the loop leaves the shared semaphore to the
+    handler, which may first have to wait for something else. Such a loop needs
+    *max_inflight* to bound the messages it holds.
+
+    After a shutdown, *return_message* gets each message that its handler did
+    not settle. The loop does this because a task that is cancelled before its
+    first step never runs any code of the handler.
     """
     logger.info("Pull consumer %s started", name)
-    handlers: set[asyncio.Task] = set()
+    handlers: dict[asyncio.Task, Any] = {}
     semaphore = _global_semaphore
 
     def handler_finished(task: asyncio.Task) -> None:
-        handlers.discard(task)
-        semaphore.release()
+        handlers.pop(task, None)
+        if not handler_takes_slot:
+            semaphore.release()
         if not task.cancelled() and (error := task.exception()) is not None:
             logger.error("Pull consumer %s handler failed: %s", name, error, exc_info=error)
 
@@ -189,17 +224,18 @@ async def _pull_loop(
                         if before_fetch is not None and not await before_fetch():
                             await asyncio.sleep(2)
                             continue
-                        await semaphore.acquire()
-                        reserved = True
+                        if not handler_takes_slot:
+                            await semaphore.acquire()
+                            reserved = True
 
                     msgs = await sub.fetch(batch=1, timeout=5)
                     for msg in msgs:
-                        if not reserved:
+                        if not reserved and not handler_takes_slot:
                             # A cancelled acquire owns no permit to release.
                             await semaphore.acquire()
                             reserved = True
                         task = asyncio.create_task(handler(msg))
-                        handlers.add(task)
+                        handlers[task] = msg
                         task.add_done_callback(handler_finished)
                         # After handoff, only the handler's callback releases it.
                         reserved = False
@@ -216,11 +252,13 @@ async def _pull_loop(
     except asyncio.CancelledError:
         logger.info("Pull consumer %s shutting down", name)
     finally:
-        pending = tuple(handlers)
+        pending = dict(handlers)
         for task in pending:
             task.cancel()
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
+            if return_message is not None:
+                await _return_messages(name, pending.values(), return_message)
 
 
 async def start_consumers(nc: nats.NATS) -> list[asyncio.Task]:
@@ -281,7 +319,16 @@ async def start_consumers(nc: nats.NATS) -> list[asyncio.Task]:
     # Do not detach tasks until all awaited startup steps have succeeded.
     # The caller only receives (and can shut down) this list on success.
     tasks = [
-        asyncio.create_task(_pull_loop(sub_doc, lambda msg: _process_document_message(msg, nc), "document")),
+        asyncio.create_task(
+            _pull_loop(
+                sub_doc,
+                lambda msg: _process_document_message(msg, nc),
+                "document",
+                max_inflight=MAX_FETCHED_MESSAGES,
+                handler_takes_slot=True,
+                return_message=lambda msg: _return_document_message(msg, get_pool=get_pool),
+            )
+        ),
         asyncio.create_task(_pull_loop(sub_analytics, lambda msg: _process_analytics_message(msg, nc), "analytics")),
         asyncio.create_task(
             _pull_loop(

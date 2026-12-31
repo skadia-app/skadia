@@ -7,12 +7,16 @@ import logging
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import Awaitable
+from collections.abc import AsyncIterator, Awaitable
 from typing import Any
 
 logger = logging.getLogger("nats_consumer")
 
 MAX_RETRIES = 3
+
+# Pause before a message returned at shutdown is delivered again. Without it,
+# a few quick restarts would use up MAX_RETRIES within seconds.
+RETURN_DELAY_SECONDS = 30
 
 # Soft cap and idle TTL for per-user semaphore maps.
 # On insertion, prune idle entries while retaining active holders and waiters.
@@ -163,6 +167,11 @@ def _should_give_up(msg) -> bool:
     return delivery_count(msg) >= MAX_RETRIES
 
 
+def is_settled(msg: Any) -> bool:
+    """Return whether the message was acknowledged or returned."""
+    return getattr(msg, "is_acked", False)
+
+
 async def _decode_or_ack(msg, label: str) -> "dict | None":
     """Decode JSON from a NATS message. On failure, ack and return None."""
     try:
@@ -173,16 +182,16 @@ async def _decode_or_ack(msg, label: str) -> "dict | None":
         return None
 
 
-async def run_with_in_progress_heartbeat(
-    msg: Any,
-    awaitable: Awaitable[Any],
-    timeout_seconds: float | None,
-    interval_seconds: float,
-) -> Any:
-    """Renew JetStream delivery; None delegates deadlines to the work itself."""
+@contextlib.asynccontextmanager
+async def _in_progress_heartbeat(msg: Any, interval_seconds: float) -> AsyncIterator[None]:
+    """Renew the JetStream delivery until the message is settled or the block ends.
+
+    Renewing a returned message would replace the delay of its return.
+    """
     heartbeat = getattr(msg, "in_progress", None)
     if heartbeat is None:
-        return await asyncio.wait_for(awaitable, timeout=timeout_seconds)
+        yield
+        return
     done = asyncio.Event()
 
     async def pulse() -> None:
@@ -190,6 +199,8 @@ async def run_with_in_progress_heartbeat(
             try:
                 await asyncio.wait_for(done.wait(), timeout=interval_seconds)
             except TimeoutError:
+                if is_settled(msg):
+                    return
                 try:
                     await heartbeat()
                 except Exception as exc:
@@ -197,9 +208,44 @@ async def run_with_in_progress_heartbeat(
 
     task = asyncio.create_task(pulse())
     try:
-        return await asyncio.wait_for(awaitable, timeout=timeout_seconds)
+        yield
     finally:
         done.set()
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
+
+
+async def run_with_in_progress_heartbeat(
+    msg: Any,
+    awaitable: Awaitable[Any],
+    timeout_seconds: float | None,
+    interval_seconds: float,
+) -> Any:
+    """Renew JetStream delivery; None delegates deadlines to the work itself."""
+    async with _in_progress_heartbeat(msg, interval_seconds):
+        return await asyncio.wait_for(awaitable, timeout=timeout_seconds)
+
+
+@contextlib.asynccontextmanager
+async def job_slots(
+    msg: Any,
+    heartbeat_seconds: float,
+    user_semaphores: _BoundedSemaphoreMap,
+    user_id: str,
+    *others: asyncio.Semaphore,
+) -> AsyncIterator[None]:
+    """Wait for the slot of the user, then for the *others* in order.
+
+    Pass the semaphore shared by all consumers last, so that a waiting job
+    never holds one of its slots. As long as every consumer keeps this order,
+    waiting jobs cannot deadlock.
+
+    The heartbeat covers the wait as well. Otherwise the message would be
+    delivered again while it waits and run out of deliveries.
+    """
+    async with _in_progress_heartbeat(msg, heartbeat_seconds), contextlib.AsyncExitStack() as held:
+        await held.enter_async_context(user_semaphores[user_id])
+        for semaphore in others:
+            await held.enter_async_context(semaphore)
+        yield

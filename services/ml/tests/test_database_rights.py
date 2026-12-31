@@ -5,11 +5,14 @@ from __future__ import annotations
 import ast
 import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import asyncpg
 import pytest
 
 import nats_document
+import nats_runtime
 from analytics.clustering import cluster_activities
 from analytics.feature_store import compute_activity_features
 from analytics.hrv_extended import compute_hrv_extended
@@ -117,6 +120,41 @@ async def test_document_suggests_gear_and_closes_its_import(conn, monkeypatch):
     assert await conn.fetchval("SELECT processing_status FROM gear_documents WHERE id = $1", document) == "processed"
     states = [await conn.fetchval("SELECT status FROM import_log WHERE id = $1", entry) for entry in imports]
     assert states[0] != "processing" and states[1] == "processing"
+
+
+async def test_shutdown_during_the_last_delivery_fails_the_document(conn):
+    user = await seed_user(conn)
+    file = await conn.fetchval(
+        """INSERT INTO user_files (user_id, file_type, storage_backend, storage_path, content_type, file_name, size_bytes)
+           VALUES ($1, 'document', 'local', 'synthetic document', 'application/pdf', 'synthetic document', 4) RETURNING id""",
+        user,
+    )
+    document = await conn.fetchval(
+        """INSERT INTO gear_documents (user_id, doc_type, original_filename, content_type, file_size_bytes, file_id, processing_status)
+           VALUES ($1, 'invoice', 'synthetic document', 'application/pdf', 4, $2, 'pending') RETURNING id""",
+        user,
+        file,
+    )
+    ids = {"file_id": str(file)}
+    entry = await conn.fetchval(
+        """INSERT INTO import_log (user_id, import_type, filename, source_platform, status, metadata)
+           VALUES ($1, 'document', 'synthetic document', 'upload', 'processing', $2::jsonb) RETURNING id""",
+        user,
+        json.dumps({"target_id": str(document), **ids}),
+    )
+    msg = SimpleNamespace(
+        data=json.dumps({"doc_id": str(document), "user_id": str(user), **ids}).encode(),
+        metadata=SimpleNamespace(num_delivered=nats_runtime.MAX_RETRIES),
+        ack=AsyncMock(),
+        nak=AsyncMock(),
+    )
+
+    await nats_document._return_document_message(msg, get_pool=AsyncMock(return_value=OneConnection(conn)))
+
+    msg.ack.assert_awaited_once_with()
+    msg.nak.assert_not_awaited()
+    assert await conn.fetchval("SELECT processing_status FROM gear_documents WHERE id = $1", document) == "failed"
+    assert await conn.fetchval("SELECT status FROM import_log WHERE id = $1", entry) == "error"
 
 
 async def test_login_sees_only_its_part(concurrent_pool, service_url):

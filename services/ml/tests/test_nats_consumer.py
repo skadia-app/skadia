@@ -1190,15 +1190,14 @@ async def test_process_document_message_marks_failed_before_final_ack(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_document_processing_sends_in_progress_heartbeat(monkeypatch):
-    monkeypatch.setattr(nats_consumer, "DOCUMENT_IN_PROGRESS_INTERVAL_SECONDS", 0.001)
+async def test_work_sends_in_progress_heartbeat():
     msg = _FakeMsg({})
 
     async def slow_work():
         await asyncio.sleep(0.01)
         return "done"
 
-    assert await nats_consumer._run_with_in_progress_heartbeat(msg, slow_work(), 1.0) == "done"
+    assert await nats_runtime.run_with_in_progress_heartbeat(msg, slow_work(), 1.0, 0.001) == "done"
     assert msg.in_progress_calls > 0
 
 
@@ -1605,8 +1604,7 @@ async def test_analytics_dispatch_retries_pool_failure_until_terminal_delivery(m
 
 
 @pytest.mark.asyncio
-async def test_document_heartbeat_timeout_cancels_work_and_stops_heartbeats(monkeypatch):
-    monkeypatch.setattr(nats_consumer, "DOCUMENT_IN_PROGRESS_INTERVAL_SECONDS", 0.001)
+async def test_heartbeat_timeout_cancels_work_and_stops_heartbeats():
     cancelled = asyncio.Event()
     msg = _FakeMsg({})
 
@@ -1617,7 +1615,7 @@ async def test_document_heartbeat_timeout_cancels_work_and_stops_heartbeats(monk
             cancelled.set()
 
     with pytest.raises(TimeoutError):
-        await nats_consumer._run_with_in_progress_heartbeat(msg, work(), 0.02)
+        await nats_runtime.run_with_in_progress_heartbeat(msg, work(), 0.02, 0.001)
 
     assert cancelled.is_set()
     heartbeat_count = msg.in_progress_calls
@@ -1626,11 +1624,11 @@ async def test_document_heartbeat_timeout_cancels_work_and_stops_heartbeats(monk
 
 
 @pytest.mark.asyncio
-async def test_document_heartbeat_wrapper_supports_messages_without_heartbeat():
+async def test_heartbeat_supports_messages_without_renewal():
     async def work():
         return "synthetic result"
 
-    assert await nats_consumer._run_with_in_progress_heartbeat(object(), work(), 1.0) == "synthetic result"
+    assert await nats_runtime.run_with_in_progress_heartbeat(object(), work(), 1.0, 0.001) == "synthetic result"
 
 
 async def test_crashing_container_leaves_the_returned_photo_to_another(monkeypatch):
