@@ -2,10 +2,12 @@ import { useState } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { UserMapLayer } from '@/api/mapLayers'
+import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
 import { type TimeStep, timeFormatter } from '@/lib/wmsTime'
 import { wms130 } from '@/test/wmsService'
 import OverlayTime from './OverlayTime'
+
+vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'de', units: 'metric' }) }))
 
 const layer = {
   id: 1,
@@ -44,7 +46,7 @@ describe('OverlayTime', () => {
   })
 
   interface RowProps {
-    of?: UserMapLayer
+    of?: MapLayer | UserMapLayer
     slow?: boolean
     /** Whether the map has the images of the chosen time. */
     loaded?: boolean
@@ -368,6 +370,25 @@ describe('OverlayTime', () => {
     click('Regen: frühere Zeit')
     expect(await screen.findByText(/^Der Dienst liefert die Karte/)).toBeInTheDocument()
     expect(screen.queryByText(/^Ein Teil der Karte fehlt/)).not.toBeInTheDocument()
+  })
+
+  it('tells the forecast of a shipped radar from its measurements and explains the map', async () => {
+    const radar = { ...layer, scope: 'instance', is_system: true, key: 'dwd_rain_radar' } as unknown as MapLayer
+    const { unmount } = show({ of: radar })
+    expect(screen.getByText(/keine Daten, nicht trocken/)).toBeInTheDocument()
+    await listed(3)
+    const forecast = () => screen.queryByText('Vorhersage, keine Messung.')
+    expect(forecast()).not.toBeInTheDocument()
+    click('Regen: spätere Zeit')
+    expect(chosen()).toBe('2031-05-01T12:10:00Z')
+    expect(forecast()).toBeInTheDocument()
+    click('Regen: frühere Zeit')
+    expect(forecast()).not.toBeInTheDocument()
+    unmount()
+    show()
+    await listed(3)
+    click('Regen: spätere Zeit')
+    expect(forecast()).not.toBeInTheDocument()
   })
 
   it('says when there are no times or the service does not answer', async () => {

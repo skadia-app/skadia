@@ -1016,6 +1016,22 @@
         }
       }
     },
+    "shippedOverlays": {
+      "names": {
+        "dwd_satellite": "Satellite image",
+        "dwd_temperature_forecast": "Temperature forecast",
+        "dwd_rain_forecast": "Rain forecast",
+        "dwd_rain_radar": "Rain radar",
+        "dwd_wind_forecast": "Wind forecast"
+      },
+      "notes": {
+        "dwd_satellite": "A new image every three hours, in infrared at night. The latest one can be several hours old.",
+        "dwd_temperature_forecast": "Model forecast for Europe at a height of 2 m, grid of about 7 km. In the mountains it is only a rough guide.",
+        "dwd_rain_forecast": "Model forecast for Europe, rain and snow of the preceding hour, grid of about 7 km. Grey means less than 2 mm here. In the mountains it is only a rough guide.",
+        "dwd_rain_radar": "Measurement for Germany and its surroundings, plus a forecast for about 2 hours. Grey or outside means no data, not dry. Rain can be missing behind mountains.",
+        "dwd_wind_forecast": "Model forecast at a height of 10 m, grid of about 28 km. In the mountains it is only a rough guide. The end with the barbs points to where the wind comes from. Half a barb is {{half}}, a full one {{full}}, a triangle {{triangle}}; several add up. Circle: almost calm."
+      }
+    },
     "layers": {
       "title": "Layers",
       "open": "Open layers",
@@ -1087,6 +1103,7 @@
         "drawing": "Loading the map …",
         "incomplete": "Part of the map is missing because the service does not deliver all images. Empty areas say nothing.",
         "uncovered": "This map has no data in the middle of the view.",
+        "forecast": "Forecast, not a measurement.",
         "outdated": "No newer state yet. Last loaded: {{time}}.",
         "noData": "No data for this time (checked in the middle of the map).",
         "failed": "The service does not deliver the map for this time at the moment."

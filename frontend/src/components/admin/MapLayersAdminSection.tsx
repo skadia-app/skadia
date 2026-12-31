@@ -36,6 +36,7 @@ import MapServiceField from '@/components/MapServiceField'
 import MapTemplateField from '@/components/MapTemplateField'
 import MapTileFields from '@/components/MapTileFields'
 import MapZoomFields from '@/components/MapZoomFields'
+import { displayMapLayerName } from '@/lib/i18nDisplay'
 import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
 import {
   changedValues,
@@ -445,7 +446,7 @@ export function MapLayersAdminSection() {
               <div className="flex-1 basis-40 min-w-0 space-y-0.5">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="max-w-full text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">
-                    {layer.name}
+                    {displayMapLayerName(layer, t)}
                   </span>
                   {layer.is_system && (
                     <span className="text-xs px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-500">

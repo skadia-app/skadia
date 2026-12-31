@@ -4,14 +4,17 @@ import { TriangleAlert } from 'lucide-react'
 import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
 import OverlayLegend from '@/components/OverlayLegend'
 import OverlayStatusNote from '@/components/OverlayStatusNote'
+import ShippedOverlayNote from '@/components/ShippedOverlayNote'
 import type { UserMapLayerDisplay } from '@/hooks/useUserMapLayers'
 import { layerNeedsHttpsAddress } from '@/lib/mapLayerAddress'
-import { hasOverlayService } from '@/lib/overlayService'
+import { hasOverlayLegend } from '@/lib/overlayService'
+import { shippedOverlayNote } from '@/lib/shippedOverlays'
 import type { OverlayStatus } from '@/lib/vectorOverlay'
+import { LayerNote } from './LayerNote'
 import { LayerRow, OpacityRow } from './LayerRow'
 import type { RowDragProps } from './useLayerDrag'
 
-/** Below an overlay: its legend, for maps whose service can be asked, and why it is not shown. */
+/** Below an overlay: what a shipped one shows, its legend, for maps whose service can be asked, and why it is not shown. */
 function OverlayNotes({
   layer,
   status,
@@ -25,7 +28,12 @@ function OverlayNotes({
 }) {
   return (
     <>
-      {expanded && hasOverlayService(layer) && (
+      {(enabled || expanded) && shippedOverlayNote(layer) && (
+        <LayerNote fixed>
+          <ShippedOverlayNote layer={layer} />
+        </LayerNote>
+      )}
+      {expanded && hasOverlayLegend(layer) && (
         <div className="pl-7 pr-2 pb-1">
           <OverlayLegend layer={layer} />
         </div>

@@ -3,6 +3,7 @@ import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
 import { loadMapService } from '@/lib/mapService'
 import { asksForImages, legendAddress, requestedLayers, requestedStyles } from '@/lib/mapServiceAddress'
 import type { MapServiceLayer } from '@/lib/serviceCapabilities'
+import { shippedOverlay } from '@/lib/shippedOverlays'
 import { expandSwitch } from '@/lib/tileTemplate'
 import { parseTimes, type TimeStep } from '@/lib/wmsTime'
 
@@ -26,6 +27,10 @@ const serviceOf = (layer: MapLayer | UserMapLayer): string => expandSwitch(layer
 /** Whether the browser can ask the service of a map. Of one that Skadia loads it may not even know the server. */
 export const hasOverlayService = (layer: MapLayer | UserMapLayer): boolean =>
   layer.source_kind === 'raster_tiles' && !layer.proxy_through_backend && asksForImages(serviceOf(layer))
+
+/** Whether its service may have a legend for a map. */
+export const hasOverlayLegend = (layer: MapLayer | UserMapLayer): boolean =>
+  hasOverlayService(layer) && !shippedOverlay(layer)?.withoutLegend
 
 /** The legends of the layers a map shows, each once. */
 function legendsOf(address: string, layers: MapServiceLayer[], names: string[]): Legend[] {
@@ -57,5 +62,8 @@ export async function loadOverlayService(layer: MapLayer | UserMapLayer, signal:
     layers.flatMap(({ name }) => name ?? []),
   )
   const listed = layers.find(({ name, times }) => times !== null && names.includes(name))?.times
-  return { times: listed ? parseTimes(listed, Date.now()) : [], legends: legendsOf(address, layers, names) }
+  return {
+    times: listed ? parseTimes(listed, Date.now()) : [],
+    legends: shippedOverlay(layer)?.withoutLegend ? [] : legendsOf(address, layers, names),
+  }
 }

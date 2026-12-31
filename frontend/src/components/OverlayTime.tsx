@@ -2,9 +2,11 @@ import { useId, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronLeft, ChevronRight, Clock } from 'lucide-react'
 import { type OverlayTimeState, useTimeChoice } from '@/hooks/useTimeChoice'
+import { isForecastOf } from '@/lib/shippedOverlays'
 import { neighbours, type TimeStep, timeFormatter } from '@/lib/wmsTime'
 import OverlayLegend from './OverlayLegend'
 import OverlayTimeSlider from './OverlayTimeSlider'
+import ShippedOverlayNote from './ShippedOverlayNote'
 import { Spinner } from './ui/Spinner'
 
 const STEP_CLASS =
@@ -80,11 +82,13 @@ interface TimeStatusProps {
   incomplete: boolean
   /** The overlay does not cover the middle of the map. */
   uncovered: boolean
+  /** The chosen time lies ahead, and the overlay shows measurements otherwise. */
+  forecast: boolean
   format: (step: TimeStep) => string
 }
 
 /** Says what is loading and what the map or the list of times lacks. */
-function TimeStatus({ choice, open, slow, outdated, incomplete, uncovered, format }: TimeStatusProps) {
+function TimeStatus({ choice, open, slow, outdated, incomplete, uncovered, forecast, format }: TimeStatusProps) {
   const { t } = useTranslation()
   const { service, playing } = choice
   const problems = [
@@ -109,6 +113,7 @@ function TimeStatus({ choice, open, slow, outdated, incomplete, uncovered, forma
   }
   return (
     <div role="status" className="px-2.5 text-[11px] [&>p]:pb-1.5">
+      {forecast && <p>{t('map.layers.time.forecast')}</p>}
       {choice.loading && <p>{t('map.layers.time.loading')}</p>}
       {slow && !playing && <p>{t('map.layers.time.drawing')}</p>}
       {problems
@@ -192,6 +197,9 @@ export default function OverlayTime({ open, onToggle, slow, outdated, uncovered,
                 <OverlayLegend layer={layer} />
               </div>
             )}
+            <div className="mt-1 px-1 text-[11px] empty:hidden">
+              <ShippedOverlayNote layer={layer} />
+            </div>
           </>
         )}
       </div>
@@ -202,6 +210,7 @@ export default function OverlayTime({ open, onToggle, slow, outdated, uncovered,
         outdated={outdated}
         incomplete={state.incomplete}
         uncovered={uncovered}
+        forecast={named !== null && isForecastOf(layer, named.at)}
         format={format}
       />
     </div>

@@ -69,6 +69,13 @@ describe('the legends of an overlay', () => {
     ])
   })
 
+  it('are left out for a shipped map whose service has none that explains anything', async () => {
+    vi.stubGlobal('fetch', async () => answer(named('a', style('one', '/legend/a.png')))(''))
+    const map = { ...mapOf('LAYERS=a'), key: 'dwd_satellite' }
+    expect((await load(map)).legends).toHaveLength(1)
+    expect((await load({ ...map, is_system: true })).legends).toEqual([])
+  })
+
   it('are shown once for layers that share one', async () => {
     const same = style('one', '/legend/roads.png')
     vi.stubGlobal('fetch', answer(named('a', same) + named('b', style('one', '/b.png')) + named('c', same)))

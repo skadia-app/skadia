@@ -340,6 +340,30 @@ describe('overlays on the main map', () => {
     expect(times().uncovered).toEqual([])
   })
 
+  it('shows a shipped weather map under its translated name, and only once it is switched on', async () => {
+    const radar = instance(1, {
+      key: 'dwd_rain_radar',
+      name: 'Rain radar',
+      is_system: true,
+      source_kind: 'raster_tiles',
+      style_url: undefined,
+      url_template: 'https://maps.example.org/wms?LAYERS=rain&BBOX={bbox-epsg-3857}&TIME={time}',
+      time_mode: 'wms',
+    })
+    const { byId, panel, times } = setup({ catalog: [radar] })
+    expect(panel().systemOverlays.map(({ name }) => name)).toEqual(['Regenradar'])
+    // The map loads nothing for a hidden layer.
+    const visible = () => byId('instance-dwd_rain_radar')?.layout.visibility
+    expect(visible()).toBe('none')
+    expect(times().layers).toEqual([])
+    act(() => panel().onToggleSystemOverlay('dwd_rain_radar', true))
+    await waitFor(() => expect(visible()).toBe('visible'))
+    expect(times().layers.map(({ name }) => name)).toEqual(['Regenradar'])
+    act(() => panel().onToggleSystemOverlay('dwd_rain_radar', false))
+    expect([visible(), times().layers]).toEqual(['none', []])
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it('loads an overlay of the instance once it is switched on and keeps it for the session', async () => {
     const { byId, order, panel } = setup({ catalog: [instance(1), instance(2)] })
     expect(fetch).not.toHaveBeenCalled()

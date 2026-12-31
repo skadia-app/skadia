@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next'
 import type { MapLayer } from '@/api/mapLayers'
+import { shippedOverlay } from '@/lib/shippedOverlays'
 import { isOwnMapLayer } from '@/lib/userMapLayer'
 
 type TagLike = {
@@ -202,7 +203,7 @@ export function displayServiceIntervalName(name: string, t: TFunction): string {
   return translatedOrFallback(t, SERVICE_INTERVAL_KEYS[name], name)
 }
 
-/** Names the built-in maps are installed with (migrations 000333 and 000335). */
+/** Names the built-in base maps are installed with (migrations 000333 and 000335). */
 const SHIPPED_MAP_LAYER_NAMES: ReadonlyMap<string, string> = new Map([
   ['osm', 'OSM'],
   ['topo', 'Topo'],
@@ -215,6 +216,9 @@ const SHIPPED_MAP_LAYER_NAMES: ReadonlyMap<string, string> = new Map([
 
 /** Translates the name of a built-in map unless an administrator renamed it. */
 export function displayMapLayerName(layer: MapLayer, t: TFunction): string {
+  if (shippedOverlay(layer)?.name === layer.name) {
+    return translatedOrFallback(t, `map.shippedOverlays.names.${layer.key}`, layer.name)
+  }
   if (!layer.is_system || SHIPPED_MAP_LAYER_NAMES.get(layer.key) !== layer.name) return layer.name
   return translatedOrFallback(t, `map.baseLayers.${layer.key}`, layer.name)
 }

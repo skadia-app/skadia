@@ -1016,6 +1016,22 @@
         }
       }
     },
+    "shippedOverlays": {
+      "names": {
+        "dwd_satellite": "Image satellite",
+        "dwd_temperature_forecast": "Prévision de température",
+        "dwd_rain_forecast": "Prévision de pluie",
+        "dwd_rain_radar": "Radar de pluie",
+        "dwd_wind_forecast": "Prévision de vent"
+      },
+      "notes": {
+        "dwd_satellite": "Une nouvelle image toutes les trois heures, en infrarouge la nuit. La plus récente peut dater de plusieurs heures.",
+        "dwd_temperature_forecast": "Prévision d’un modèle pour l’Europe à 2 m de hauteur, grille d’environ 7 km. En montagne, seulement une tendance.",
+        "dwd_rain_forecast": "Prévision d’un modèle pour l’Europe, pluie et neige de l’heure précédente, grille d’environ 7 km. Ici, le gris indique moins de 2 mm. En montagne, seulement une tendance.",
+        "dwd_rain_radar": "Mesure pour l’Allemagne et ses environs, avec une prévision d’environ 2 heures. En gris ou au-delà : aucune donnée, pas « temps sec ». Derrière les montagnes, de la pluie peut manquer.",
+        "dwd_wind_forecast": "Prévision d’un modèle à 10 m de hauteur, grille d’environ 28 km. En montagne, seulement une tendance. L’extrémité avec les barbules pointe vers l’origine du vent. Demi-barbule {{half}}, barbule entière {{full}}, triangle {{triangle}} ; les valeurs s’additionnent. Cercle : vent presque nul."
+      }
+    },
     "layers": {
       "title": "Couches",
       "open": "Ouvrir les couches",
@@ -1087,6 +1103,7 @@
         "drawing": "Chargement de la carte…",
         "incomplete": "Une partie de la carte manque, car le service ne fournit pas toutes les images. Les zones vides ne veulent rien dire.",
         "uncovered": "Cette carte n’a pas de données au centre de la vue.",
+        "forecast": "Prévision, pas une mesure.",
         "outdated": "Pas encore d’état plus récent. Dernier chargement : {{time}}.",
         "noData": "Aucune donnée pour cette date (vérifié au centre de la carte).",
         "failed": "Le service ne fournit pas la carte pour cette date pour le moment."
