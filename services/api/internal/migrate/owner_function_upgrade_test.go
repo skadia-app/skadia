@@ -60,6 +60,10 @@ func TestMigration_AccountStartCheck_RoundTrip(t *testing.T) {
 	checkFunctionUpgrade(t, "_account_start_check.up.sql", nil, true)
 }
 
+func TestMigration_ServerLogins_RoundTrip(t *testing.T) {
+	checkFunctionUpgrade(t, "_server_logins.up.sql", nil, true)
+}
+
 // checkFunctionUpgrade checks a migration that adds functions of the owner.
 // callers names the purpose that may run each of them, or none. With rules,
 // it may also add objects to the schema of the rules, which no role may use.

@@ -11,7 +11,9 @@ import (
 )
 
 // Account objects in application schemas have to be classified before
-// installation can give the new roles any rights on them.
+// installation can give the new roles any rights on them. A function with the
+// rights of its owner names its search path and searches temporary objects
+// last; a function of the rules searches their schema before the shared one.
 func TestMigration_AccountRegister_Coverage(t *testing.T) {
 	pool := testdb.Open(t)
 	var missing []string
@@ -38,9 +40,15 @@ func TestMigration_AccountRegister_Coverage(t *testing.T) {
             AND NOT EXISTS (SELECT FROM skadia_rules.routine WHERE to_regprocedure(signature)=p.oid)
 			AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.deptype='e')
 		    UNION ALL
+            SELECT 'search path of '||p.oid::regprocedure FROM pg_proc p JOIN skadia_rules.application_schemas app ON app.oid=p.pronamespace
+            LEFT JOIN LATERAL (SELECT c FROM unnest(p.proconfig) c WHERE starts_with(c,'search_path=')) path ON true
+            WHERE (p.prosecdef OR p.pronamespace='skadia_rules'::regnamespace AND c IS NOT NULL)
+            AND (c !~ '[=, ]pg_temp$' OR c ~ 'public.*skadia_rules' OR c IS NULL)
+            AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid='pg_proc'::regclass AND d.objid=p.oid AND d.deptype='e')
+		    UNION ALL
             SELECT rel FROM skadia_rules.class WHERE kind NOT IN ('catalog','system') AND rel<>ALL($1::text[])
         )`, slices.Sorted(maps.Keys(auth.GDPRRegistry))).Scan(&missing)
 	if err != nil || len(missing) != 0 {
-		t.Fatalf("register each table class, view or privileged function and update the data export inventory for %v: %v", missing, err)
+		t.Fatalf("register each table class, view or privileged function, order its search path and update the data export inventory for %v: %v", missing, err)
 	}
 }
