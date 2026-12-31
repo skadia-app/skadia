@@ -206,6 +206,7 @@ required      GET    /api/v1/custom-maps/{mapID}/markers/{markerID}/image
 required      GET    /api/v1/devices
 none          GET    /api/v1/downloads/gdpr/data-export/{jobID}/manifest
 none          GET    /api/v1/downloads/gdpr/data-export/{jobID}/parts/{partName}
+required      GET    /api/v1/elevation/relief
 required      GET    /api/v1/enrichment/geocoding-gap
 required      GET    /api/v1/files/{fileID}
 required      GET    /api/v1/fusion-queue

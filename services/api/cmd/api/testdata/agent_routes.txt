@@ -330,6 +330,9 @@ none connecting a Garmin account and choosing what it brings stays with the pers
   POST /api/v1/import/garmin/connection/selection
   PUT /api/v1/import/garmin/connection/key
 
+none a picture of the terrain for a page, without data to read
+  GET /api/v1/elevation/relief
+
 none the conversation with the built-in assistant, which is an agent itself
   POST /api/v1/chat/sessions
   POST /api/v1/chat/sessions/{id}/confirm

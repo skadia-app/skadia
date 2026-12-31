@@ -32,6 +32,7 @@ var policyWriters = map[string]allowance{
 	"internal/handler/chat.go":                           {1, "chat events"},
 	"internal/handler/coverage_tiles.go":                 {1, "coverage rasters"},
 	"internal/handler/custom_maps.go":                    {1, "marker images"},
+	"internal/handler/elevation_relief.go":               {1, "terrain pictures"},
 	"internal/handler/gear.go":                           {1, "gear redirect"},
 	"internal/handler/gear_documents.go":                 {1, "gear documents"},
 	"internal/handler/gear_schema.go":                    {1, "gear schema validator"},
@@ -57,12 +58,13 @@ var policyWriters = map[string]allowance{
 // does not belong here: it uses NoStore, or PrivateRevalidate with a
 // validator.
 var lifetimeUsers = map[string]allowance{
-	"cmd/api/frontend_static.go":          {1, "files of the web application, the same for everyone, under versioned addresses"},
-	"internal/handler/offline_basemap.go": {1, "basemap tiles, the same for every account; the address changes with each revision"},
-	"internal/handler/coverage_tiles.go":  {1, "coverage rasters built from public geodata, the same for every account"},
-	"internal/handler/geo_notices.go":     {1, "notices about places, the same for every account; the address changes with their content"},
-	"internal/mapproxy/cache.go":          {1, "map tiles of other servers, for as long as that server states and at most a day; the tiles of an account's own layers vary by its credentials"},
-	"internal/handler/tile_proxy.go":      {1, "map tiles drawn per account, an hour; they vary by its credentials"},
+	"cmd/api/frontend_static.go":           {1, "files of the web application, the same for everyone, under versioned addresses"},
+	"internal/handler/offline_basemap.go":  {1, "basemap tiles, the same for every account; the address changes with each revision"},
+	"internal/handler/coverage_tiles.go":   {1, "coverage rasters built from public geodata, the same for every account"},
+	"internal/handler/elevation_relief.go": {1, "terrain pictures from a public elevation model, the same for every account, a day"},
+	"internal/handler/geo_notices.go":      {1, "notices about places, the same for every account; the address changes with their content"},
+	"internal/mapproxy/cache.go":           {1, "map tiles of other servers, for as long as that server states and at most a day; the tiles of an account's own layers vary by its credentials"},
+	"internal/handler/tile_proxy.go":       {1, "map tiles drawn per account, an hour; they vary by its credentials"},
 }
 
 // fileServers lists the files that hand a file to net/http, which adds

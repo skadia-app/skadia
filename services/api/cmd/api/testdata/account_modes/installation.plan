@@ -61,6 +61,7 @@ read a POST /api/v1/isochrone 200 has=:"Polygon" -- {"start":[1.51,1.51],"minute
 write a GET /api/v1/terra-incognita/coverage 200
 read a GET /api/v1/coverage/info 200 has=:""
 read a GET /api/v1/coverage/tiles/forest/10/515/509.png 200 has=image/png
+read a GET /api/v1/elevation/relief?bbox=1,1,1.1,1.05&width=200&height=100&theme=light 200 has=image/jpeg
 read a GET /api/v1/tiles/catalog 200 has=:"application/x-protobuf"
 read a GET /api/v1/tiles/synthetic/1/1/1 200 has=$a$
 

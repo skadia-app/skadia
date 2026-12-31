@@ -30,6 +30,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/outbound"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/reencrypt"
+	"github.com/skadia-app/skadia/services/api/internal/relief"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
@@ -260,6 +261,7 @@ func serveWithAccounts(mode dbaccount.Mode, cfg *config.Config) {
 		ShadowFS:       store,
 		ShadowFSConfig: shadowFSCfg,
 		DEMSvc:         demSvc,
+		Relief:         relief.NewRenderer(demSvc),
 		Config:         handlerCfg,
 		Reencrypt:      reencrypt.New(db.Pool, cfg.Secrets),
 		ML:             mlpkg.NewClient(cfg.MLServiceURL),

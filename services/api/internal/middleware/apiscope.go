@@ -254,6 +254,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 		"/api/v1/summits/{osm_id}/activities",
 		"/api/v1/terra-incognita/coverage",
 		"/api/v1/geo/visited-pois",
+		"/api/v1/elevation/relief",
 		// Analytics training / stats / insights read endpoints
 		"/api/v1/analytics/pmc",
 		"/api/v1/analytics/year-progression",
