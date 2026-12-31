@@ -398,40 +398,48 @@ type legacyUsage struct {
 // its multisport activity, or nil if there is no such link. The legs of open
 // activities stay linked, so that no total which needs them is explained.
 func separateActivities(rows []Assignment, open []string) []Assignment {
-	apart := slices.Clone(rows)
-	separated := false
-	for i := range apart {
-		if parent := apart[i].ParentID; parent != "" && !slices.Contains(open, parent) {
-			apart[i].ParentID = ""
-			separated = true
+	var openParents map[string]bool
+	if len(open) > 0 {
+		openParents = make(map[string]bool, len(open))
+		for _, parent := range open {
+			openParents[parent] = true
 		}
 	}
-	if !separated {
-		return nil
+	var apart []Assignment
+	for i, row := range rows {
+		if row.ParentID == "" || openParents[row.ParentID] {
+			continue
+		}
+		if apart == nil {
+			apart = slices.Clone(rows)
+		}
+		apart[i].ParentID = ""
 	}
 	return apart
+}
+
+// legacyItemCounters reuses the item's dated totals and loads the older totals
+// only when a stored reading might have counted the same activity twice.
+type legacyItemCounters struct {
+	counted, apart map[Metric]Counter
 }
 
 // doubleCount returns the part of an item's stored total that counted a use
 // twice, and its source for the reading. The stored total must equal what the
 // earlier rules make of the same activities.
-func (r *LegacyReport) doubleCount(history legacyUsage, item LegacyItem, metric Metric, stored float64, c Counter) (float64, string, error) {
-	if history.apart == nil {
-		double, err := r.rotationDoubleCount(history.index, item.Target, metric, stored, c)
-		return double, "rotation", err
-	}
-	if c.Complete && stored > c.Value && !sameLegacyTotal(stored, c.Value) {
-		apart, err := history.apart.Counters(CounterQuery{Target: item.Target, Mode: Lifetime, End: r.At})
-		if err != nil {
-			return 0, "", err
-		}
-		counted, err := history.index.Counters(CounterQuery{Target: item.Target, Mode: Lifetime, End: r.At})
-		if err != nil {
-			return 0, "", err
+func (r *LegacyReport) doubleCount(history legacyUsage, item LegacyItem, metric Metric, stored float64, counters *legacyItemCounters) (float64, string, error) {
+	c := counters.counted[metric]
+	if history.apart != nil && c.Complete && stored > c.Value && !sameLegacyTotal(stored, c.Value) {
+		if counters.apart == nil {
+			apart, err := history.apart.Counters(CounterQuery{Target: item.Target, Mode: Lifetime, End: r.At})
+			if err != nil {
+				return 0, "", err
+			}
+			counters.apart = apart
 		}
 		twice := func(m Metric) bool {
 			v := item.Values[m]
-			return v != nil && apart[m].Complete && sameLegacyTotal(apart[m].Value, *v) && !sameLegacyTotal(counted[m].Value, *v)
+			return v != nil && counters.apart[m].Complete && sameLegacyTotal(counters.apart[m].Value, *v) && !sameLegacyTotal(counters.counted[m].Value, *v)
 		}
 		// A small number such as the uses can agree by chance.
 		if twice(metric) && (twice(DistanceM) || twice(MovingTimeS)) {
@@ -439,7 +447,7 @@ func (r *LegacyReport) doubleCount(history legacyUsage, item LegacyItem, metric 
 		}
 	}
 	double, err := r.rotationDoubleCount(history.index, item.Target, metric, stored, c)
-	if err == nil && double == 0 {
+	if err == nil && double == 0 && history.apart != nil {
 		double, err = r.rotationDoubleCount(*history.apart, item.Target, metric, stored, c)
 	}
 	return double, "rotation", err
@@ -466,15 +474,15 @@ func (r *LegacyReport) rotationDoubleCount(index UsageIndex, target Target, metr
 
 // sameLegacyUses reports whether the item's stored totals cover exactly the
 // uses of the dated history.
-func (r *LegacyReport) sameLegacyUses(history legacyUsage, item LegacyItem, uses Counter) (bool, error) {
+func (r *LegacyReport) sameLegacyUses(history legacyUsage, item LegacyItem, counters *legacyItemCounters) (bool, error) {
 	stored := item.Values[Uses]
 	if stored == nil || !validBalance(Uses, *stored) {
 		return false, nil
 	}
-	if sameLegacyTotal(*stored, uses.Value) {
+	if sameLegacyTotal(*stored, counters.counted[Uses].Value) {
 		return true, nil
 	}
-	double, _, err := r.doubleCount(history, item, Uses, *stored, uses)
+	double, _, err := r.doubleCount(history, item, Uses, *stored, counters)
 	return double > 0, err
 }
 
@@ -645,7 +653,8 @@ func (r *LegacyReport) reconcileBalances(history legacyUsage, assignments int) e
 		if err != nil {
 			return err
 		}
-		sameUses, err := r.sameLegacyUses(history, item, counters[Uses])
+		itemCounters := legacyItemCounters{counted: counters}
+		sameUses, err := r.sameLegacyUses(history, item, &itemCounters)
 		if err != nil {
 			return err
 		}
@@ -670,7 +679,7 @@ func (r *LegacyReport) reconcileBalances(history legacyUsage, assignments int) e
 			} else if stored != nil {
 				known[metric] += *stored
 				reading.Result = stored
-				double, source, err := r.doubleCount(history, item, metric, *stored, c)
+				double, source, err := r.doubleCount(history, item, metric, *stored, &itemCounters)
 				if err != nil {
 					return err
 				}

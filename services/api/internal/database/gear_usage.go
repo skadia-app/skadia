@@ -126,7 +126,7 @@ type mountWindow struct {
 
 // mountWindowSQL selects a mountWindow. Stored times can be infinite.
 func mountWindowSQL(from, to string) string {
-	return knownTimeSQL(from) + ", " + knownTimeSQL(to) + ", COALESCE(" + from + " >= '9999-12-31 00:00:00+00', false) OR COALESCE(" + to + " < '0001-01-02 00:00:00+00', false)"
+	return knownTimeSQL(from) + ", " + knownTimeSQL(to) + ", COALESCE(" + from + " >= " + legacyTimeUpperSQL + ", false) OR COALESCE(" + to + " < " + legacyTimeLowerSQL + ", false)"
 }
 
 func (w *mountWindow) scanTargets() []any { return []any{&w.from, &w.to, &w.empty} }

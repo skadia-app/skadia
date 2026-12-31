@@ -1,8 +1,10 @@
 package workshop
 
 import (
+	"math"
 	"slices"
 	"testing"
+	"time"
 )
 
 // Stored totals from before the leg rule counted a multisport activity and its
@@ -104,5 +106,50 @@ func checkUsesAlone(t *testing.T, whole, leg, stored float64) {
 	}
 	if r.After.GearUsage[Uses] != 2 || r.After.GearUsage[DistanceM] != stored {
 		t.Errorf("after the takeover: %v, want the stored totals", r.After.GearUsage)
+	}
+}
+
+func TestSeparateActivitiesKeepsOpenLegsAndInput(t *testing.T) {
+	rows := []Assignment{
+		{ActivityID: "ride"},
+		{ActivityID: "first", ParentID: "open"},
+		{ActivityID: "second", ParentID: "closed"},
+		{ActivityID: "third", ParentID: "closed"},
+	}
+	if got := separateActivities(rows, []string{"open", "closed"}); got != nil {
+		t.Fatalf("no legs to separate: %v", got)
+	}
+	if got := separateActivities(rows[:1], nil); got != nil {
+		t.Fatalf("no linked leg: %v", got)
+	}
+	original, want := slices.Clone(rows), slices.Clone(rows)
+	want[2].ParentID, want[3].ParentID = "", ""
+	got := separateActivities(rows, []string{"open", "open"})
+	if !slices.Equal(got, want) || !slices.Equal(rows, original) {
+		t.Fatalf("separated = %v; input = %v", got, rows)
+	}
+}
+
+func TestLegacyApartCountersAreOnlyReadForEligibleMetrics(t *testing.T) {
+	target := Target{GearTarget, "bike"}
+	// The older history is numerically unusable. It must not be queried
+	// until a complete, larger stored value needs an explanation.
+	uses := []Use{
+		{Target: target, ActivityUsage: &ActivityUsage{ActivityID: "one", StartedAt: legacyAt(5), distance: Reading{math.MaxFloat64, Recorded}}},
+		{Target: target, ActivityUsage: &ActivityUsage{ActivityID: "two", StartedAt: legacyAt(6), distance: Reading{math.MaxFloat64, Recorded}}},
+	}
+	history := legacyUsage{apart: new(NewUsageIndex(uses, time.UTC))}
+	counters := legacyItemCounters{counted: map[Metric]Counter{Uses: {Value: 1, Complete: true}, DistanceM: {Value: 1, Complete: true}}}
+	item := LegacyItem{Target: target, Values: map[Metric]*float64{Uses: new(1.0), DistanceM: new(1.0)}}
+	r := LegacyReport{At: legacyAt(10)}
+	if same, err := r.sameLegacyUses(history, item, &counters); err != nil || !same {
+		t.Fatalf("same uses = %v, %v", same, err)
+	}
+	if double, source, err := r.doubleCount(history, item, DistanceM, *item.Values[DistanceM], &counters); err != nil || double != 0 || source != "rotation" || counters.apart != nil {
+		t.Fatalf("ineligible reading = %v, %q, %v", double, source, err)
+	}
+	item.Values[DistanceM] = new(2.0)
+	if _, _, err := r.doubleCount(history, item, DistanceM, *item.Values[DistanceM], &counters); err == nil || err.Error() != "overflow in distance_m counter" {
+		t.Fatalf("eligible reading should report the original counter error, got %v", err)
 	}
 }

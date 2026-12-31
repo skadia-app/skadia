@@ -69,8 +69,13 @@ var legacyTotalsSQL = metricObjectSQL(gearTotalColumns, "", false)
 // 'infinity' and years beyond 9999, and earlier versions stored what a
 // request stated.
 func knownTimeSQL(column string) string {
-	return "CASE WHEN " + column + " >= '0001-01-02 00:00:00+00' AND " + column + " < '9999-12-31 00:00:00+00' THEN " + column + " ELSE " + legacyZeroTime + " END"
+	return "CASE WHEN " + column + " >= " + legacyTimeLowerSQL + " AND " + column + " < " + legacyTimeUpperSQL + " THEN " + column + " ELSE " + legacyZeroTime + " END"
 }
+
+const (
+	legacyTimeLowerSQL = "'0001-01-02 00:00:00+00'"
+	legacyTimeUpperSQL = "'9999-12-31 00:00:00+00'"
+)
 
 // knownDateSQL reads a stored calendar date within the same years, or NULL.
 // It has to come before a cast: a date can lie beyond every timestamp.
