@@ -208,6 +208,7 @@ export async function getAuditLog(params: {
   sp.set('limit', String(params.limit ?? 50))
   sp.set('offset', String(params.offset ?? 0))
   const res = await apiFetch(`/api/v1/admin/audit-log?${sp}`)
+  if (!res.ok) throw new Error('Failed to fetch audit log')
   return res.json() as Promise<AuditLogResponse>
 }
 

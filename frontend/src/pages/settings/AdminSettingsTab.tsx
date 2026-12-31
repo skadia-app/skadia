@@ -1,5 +1,5 @@
 import { useCallback, useEffect } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import AdminStorageDashboard from '@/components/AdminStorageDashboard'
 import { AdminLibrarySettingsTab } from '@/components/AdminLibrarySettingsTab'
@@ -71,7 +71,16 @@ export default function AdminSettingsTab({ hideSubTabBar = false }: { hideSubTab
         </div>
       )}
 
-      {activeSubTab === 'users' && <AdminUsersPage />}
+      {activeSubTab === 'users' && (
+        <div className="space-y-4">
+          <div className="flex justify-end">
+            <Link to="/admin/audit-log" className="text-sm text-accent-DEFAULT hover:underline">
+              {t('adminAuditLog.title')}
+            </Link>
+          </div>
+          <AdminUsersPage />
+        </div>
+      )}
       {activeSubTab === 'status' && <AdminSystemStatusTab />}
       {activeSubTab === 'storage' && <AdminStorageDashboard />}
       {activeSubTab === 'system' && <AdminSystemTab />}
