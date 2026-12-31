@@ -1,0 +1,62 @@
+# What an account corrects in its recordings: values, edits, lifts, exclusions.
+write a POST /api/v1/activities/upload 201 ride=activity.id -- @gpx 2026-11-20T08:00
+write b POST /api/v1/activities/upload 201 other=activity.id -- @gpx 2026-11-21T08:00
+write a PUT /api/v1/activities/$ride$/value-decisions/distance 200 foreign=404 -- {"source":"gps"}
+write a DELETE /api/v1/activities/$ride$/value-decisions/distance 200 foreign=404
+write a POST /api/v1/activities/$ride$/correct-elevation 202 foreign=404
+write a POST /api/v1/activities/$ride$/reset-elevation 200 foreign=404
+write a POST /api/v1/activities/$ride$/correct-distance 202 foreign=404
+write a POST /api/v1/activities/$ride$/reset-distance 200 foreign=404
+rows a decisions.sql
+write a PATCH /api/v1/activities/$ride$/splits/$split$ 204 foreign=404 -- {"climbing_grade":"6a"}
+send b PATCH /api/v1/activities/$other$/splits/$split$ 404 owner=a foreign=404 -- {"climbing_grade":"6a"}
+write a DELETE /api/v1/activities/$ride$/value-decisions/elevation/transition 200 foreign=404
+write a POST /api/v1/activities/$ride$/value-decisions/elevation/acknowledge 200 foreign=404
+write a POST /api/v1/activities/value-decisions/bulk 202 foreign=400 -- {"action":"acknowledge","activity_ids":["$ride$"]}
+write a POST /api/v1/activities/$ride$/value-decisions/distance/revert 200 foreign=404
+write a PATCH /api/v1/activities/$ride$/resolve-sport-conflict 200 foreign=404 -- {"sport_type":"running"}
+
+# Edits. A point has a heart rate and another one a position nobody reaches.
+rows a outliers.sql
+# This search only names the points that the owner may remove.
+read a POST /api/v1/activities/$ride$/edits/detect-hr-spikes 200 has=2026-11-20T08:03:00Z foreign=404 -- {"threshold":30}
+# This search names points as well.
+read a POST /api/v1/activities/$ride$/edits/detect-gps-outliers 200 has=2026-11-20T08:06:00Z foreign=404
+write a PUT /api/v1/activities/$ride$/edits 200 foreign=404 -- {"version":1,"edits":[{"type":"trim_start","timestamp":"2026-11-20T08:02:00Z"}]}
+write a DELETE /api/v1/activities/$ride$/edits 204 foreign=404
+write a PUT /api/v1/activities/$ride$/edits 200 foreign=404 -- {"version":1,"edits":[{"type":"trim_start","timestamp":"2026-11-20T08:02:00Z"}]}
+write a POST /api/v1/activities/$ride$/edits/apply 200 foreign=404
+write a POST /api/v1/activities/$ride$/trim 200 foreign=404 -- {"trim_end":"2026-11-20T08:18:00Z"}
+write a POST /api/v1/activities/$ride$/split 201 half=new_activity_id foreign=404 -- {"split_at":"2026-11-20T08:10:00Z"}
+
+# Lifts.
+read a GET /api/v1/activities/$act$/lift-candidates 200 lift=0.id has=$act$ foreign=404
+send b POST /api/v1/activities/$other$/lift-candidates/$lift$/confirm 404 owner=a foreign=404
+send b PATCH /api/v1/activities/$other$/lift-candidates/$lift$/unconfirm 404 owner=a foreign=404
+send b DELETE /api/v1/activities/$other$/lift-candidates/$lift$ 404 owner=a foreign=404
+write a POST /api/v1/activities/$act$/lifts/acknowledge 204 foreign=404
+write a POST /api/v1/activities/$act$/lift-candidates/$lift$/confirm 204 foreign=404
+write a PATCH /api/v1/activities/$act$/lift-candidates/$lift$/unconfirm 204 foreign=404
+write a POST /api/v1/activities/$act$/lifts/reject-all 204 foreign=404
+write a POST /api/v1/lifts/recalculate-all 200
+write a DELETE /api/v1/activities/$act$/lift-candidates/$lift$ 204 foreign=404
+write a POST /api/v1/lift-candidates/$lift$/restore 204 foreign=404
+write a POST /api/v1/activities/$act$/lifts/confirm-all 204 foreign=404
+write a PUT /api/v1/activities/$act$/lifts/detection-config 204 foreign=404 -- {"osm":false}
+write a DELETE /api/v1/activities/$act$/lifts/detection-config 204 foreign=404
+write a POST /api/v1/activities/$act$/lifts/recalculate-all 204 foreign=404
+
+# What the server derives again, and the values that count.
+write a POST /api/v1/activities/$ride$/recompute 202 foreign=404
+write a POST /api/v1/activities/recompute-all 202
+write a POST /api/v1/activities/re-enrich 202 foreign=200 -- {"modules":["surfaces"],"ids":["$ride$"]}
+write a POST /api/v1/best-effort-exclusions 204 foreign=404 -- {"activity_id":"$act$","category":"sup_longest_distance"}
+write a DELETE /api/v1/best-effort-exclusions/$act$/sup_longest_distance 204 foreign=204
+write a POST /api/v1/best-efforts/recalc 202
+write a POST /api/v1/analytics/insights/refresh 202
+write a POST /api/v1/gear 201 bike=id -- {"name":"Synthetic bike","type":"bike"}
+write a POST /api/v1/activities/manual 201 foreign=404 -- {"sport_type":"cycling","gear_id":"$bike$","title":"Synthetic manual","started_at":"2026-11-21T08:00:00Z","elapsed_time_s":600,"distance_m":2000}
+# The search only reads; the area is in the body.
+read a POST /api/v1/activities/map-search 200 has=$act$ -- {"mode":"area","area":{"center":[1.01,1.02],"radius_m":3000}}
+# The answer is an archive of the files; nothing is stored.
+read a POST /api/v1/activities/export-zip 200 has=activity-2026-11-03 foreign=200 -- {"ids":["$act$"]}

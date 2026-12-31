@@ -240,7 +240,9 @@ func serveAccountChild(t *testing.T, mode dbaccount.Mode) {
 	}
 	defer reports.Close()
 	slog.SetDefault(slog.New(startupReports{slog.Default().Handler(), reports}))
-	t.Setenv("HOTFOLDER_MODE", "admin-only")
+	if os.Getenv("HOTFOLDER_MODE") == "disabled" {
+		t.Setenv("HOTFOLDER_MODE", "admin-only")
+	}
 	t.Setenv("HOTFOLDER_PATH", cmp.Or(os.Getenv("HOTFOLDER_PATH"), t.TempDir()))
 	// The child uses the private test directory for local storage.
 	library, exports, imports := os.Getenv("LIBRARY_BASE_PATH"), os.Getenv("EXPORTS_BASE_PATH"), os.Getenv("IMPORTS_BASE_PATH")

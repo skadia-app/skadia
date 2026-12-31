@@ -104,3 +104,46 @@ read a GET /api/v1/automation-rules 200 has=$rule$
 read a GET /api/v1/automation-rules/$rule$ 200 has=$rule$ foreign=404
 write a POST /api/v1/best-effort-exclusions 204 foreign=404 -- {"activity_id":"$act$","category":"sup_longest_distance"}
 read a GET /api/v1/best-effort-exclusions 200 has=$act$
+
+# What the owner changes in rules, each with the own rule of another account
+# that names an object of this one.
+write a PUT /api/v1/automation-rules/$rule$ 200 foreign=404 -- {"name":"Synthetic rule changed"}
+write a POST /api/v1/automation-rules/$rule$/apply 202 foreign=404
+write a POST /api/v1/automation-rules/apply 202
+write b POST /api/v1/automation-rules 201 theirs=id foreign=400 -- {"name":"Synthetic other","conditions":[{"field":"distance_m","op":"gt","value":1000}],"conditions_logic":"and","actions":[{"action":"add_tag","params":{"tag_id":"$other$"}}],"trigger_event":"on_import"}
+send b PUT /api/v1/automation-rules/$theirs$ 400 owner=a foreign=404 -- {"actions":[{"action":"add_tag","params":{"tag_id":"$tag$"}}]}
+write a POST /api/v1/automation-rules/commute 201 foreign=404 -- {"activity_id":"$act$"}
+send b POST /api/v1/automation-rules/commute 404 owner=a foreign=404 -- {"start_zone_id":"$tag$","end_zone_id":"$tag$"}
+write a POST /api/v1/automation-rules 201 usage=id foreign=400 -- {"name":"Synthetic usage","conditions":[{"field":"gear_id","op":"eq","value":"$bike$"}],"conditions_logic":"and","actions":[{"action":"notify","params":{"template":"Synthetic"}}],"trigger_event":"on_gear_usage_update"}
+# The dry run only tells what the rule would do.
+read a POST /api/v1/automation-rules/$usage$/apply?dry_run=true 200 digest=definition_digest has="definition_digest":" foreign=404
+write a PUT /api/v1/automation-rules/$usage$/gear-delivery 200 foreign=404 -- {"enabled":true,"definition_digest":"$digest$"}
+write a DELETE /api/v1/automation-rules/$rule$ 204 foreign=404
+
+# The same with tags and their zones.
+send b PUT /api/v1/tag-zones/$tag$ 404 owner=a foreign=200 -- {"zone_type":"circle","center":[1.0,1.0],"radius_m":123}
+write a DELETE /api/v1/tag-zones/$tag$ 204 foreign=404
+write a PATCH /api/v1/tags/$tag$ 200 foreign=404 -- {"lat":1.01,"lng":1.02}
+write a POST /api/v1/tags/$tag$/sync-location 200 foreign=404
+write a POST /api/v1/tags/$tag$/cover-image 200 foreign=404 -- @png image
+write a DELETE /api/v1/tags/$tag$/cover-image 200 foreign=404
+write a POST /api/v1/tags 201 source=id -- {"name":"Synthetic source"}
+write a POST /api/v1/tags/$tag$/merge 200 foreign=404 -- {"source_tag_id":"$source$"}
+send b POST /api/v1/tags/$other$/merge 404 owner=a foreign=404 -- {"source_tag_id":"$tag$"}
+write a POST /api/v1/tags/seed-defaults 200
+
+# Devices, the gear of an activity and a check that no worker finishes.
+rows a devices.sql
+write a DELETE /api/v1/tags/orphan 200 -- {"name":"Synthetic orphan"}
+write a PATCH /api/v1/hardware/$device$ 200 foreign=404 -- {"custom_name":"Synthetic name"}
+write a POST /api/v1/hardware/$device$/value-rules/apply 202 foreign=404 -- {"dry_run":false}
+write a DELETE /api/v1/hardware/$device$/value-rules/distance 204 foreign=404
+write a POST /api/v1/hardware/merge 200 foreign=500 -- {"source_id":"$gone$","target_id":"$device$"}
+write a DELETE /api/v1/hardware/$device$ 204 foreign=404
+write b POST /api/v1/activities/upload 201 bact=activity.id -- @gpx 2026-11-14T08:00 60
+send b PATCH /api/v1/activities/$bact$ 404 owner=a foreign=404 -- {"gear_id":"$bike$"}
+send b POST /api/v1/activities/$bact$/gear-assignments 404 owner=a foreign=404 -- {"gear_id":"$bike$"}
+send b DELETE /api/v1/activities/$bact$/gear-assignments/$assignment$ 404 owner=a foreign=404
+write a DELETE /api/v1/activities/$act$/gear-assignments/$assignment$ 204 foreign=404
+rows a check.sql
+write a POST /api/v1/value-jobs/$check$/cancel 200 foreign=404

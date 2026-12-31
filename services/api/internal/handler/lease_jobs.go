@@ -57,9 +57,6 @@ const (
 	// leaseJobTTL is the lease length; workers renew it at least every
 	// third of it.
 	leaseJobTTL = 5 * time.Minute
-	// leaseJobTick is how often a process looks for claimable jobs and
-	// restores the jobs pending queue rows lack.
-	leaseJobTick = time.Minute
 	// leaseJobConnsPerSlot is the share of the connection pool one lease
 	// job slot may take: a stream_recompute item holds a pinned connection
 	// for the post-process lock and opens its transactions on another, and
@@ -67,6 +64,10 @@ const (
 	// bounded to a quarter of the pool (half of it in use at most).
 	leaseJobConnsPerSlot = 4
 )
+
+// LeaseJobTick is how often a process looks for claimable jobs and restores
+// the jobs pending queue rows lack. A test that runs a server may shorten it.
+var LeaseJobTick = time.Minute
 
 // leaseShortRunTime and leaseShortRunItems bound one run of a short lease
 // job (leaseJobShortTypes): after either the job yields.
@@ -323,7 +324,7 @@ func (r *leaseJobRunner) wake() {
 // claims on a wake-up: a wake-up follows a job insert or a freed slot,
 // which the account-wide sweeps of ensureJobs do not need to see.
 func (r *leaseJobRunner) loop(ctx context.Context) {
-	t := time.NewTicker(leaseJobTick)
+	t := time.NewTicker(LeaseJobTick)
 	defer t.Stop()
 	sweep := true
 	for {

@@ -35,6 +35,7 @@ answer.started_at time
 answer.finished_at time
 /api/v1/admin/task-workers.heartbeat_at time
 /api/v1/task-schedules.last_run_at time
+/api/v1/task-schedules/{id}.last_run_at time
 /api/v1/downloads/gdpr/data-export/{jobID}/manifest.exported_at time
 *.last_used_at time
 users.fusion_invalidated_at time
@@ -50,6 +51,12 @@ route_course_profile_projection.generated_at time
 segment_versions.published_at time
 /api/v1/route-publications.published_at time
 target_collection_members.added_at time
+target_collection_members.removed_at time
+target_collections.archived_at time
+target_places.archived_at time
+target_regions.archived_at time
+target_user_content.deleted_at time
+route_publication_privacy_reviews.owner_approved_at time
 answer.added_at time
 object_access_grants.revoked_at time
 /api/v1/access-scopes.revoked_at time
@@ -57,8 +64,46 @@ segment_leaderboard_equivalence_group_versions.joined_at time
 *.retired_at time
 *.superseded_at time
 *.claimed_at time
+*.dismissed_at time
+/api/v1/fusion-candidates/dismiss.dismissed_at time
 segment_recalculation_run_activities.processed_at time
 segment_recalculation_runs.completed_at time
+segment_recalculation_runs.requested_from_at time
+geo_artifacts.built_at time
+gdpr_artifact_reservations.released_at time
+background_jobs.received_at time
+background_jobs.last_part_received_at time
+/api/v1/auth/data-import/{jobID}.last_part_received_at time
+users.deleted_at time
+activity_gear_removals.removed_at time
+gear_components.removed_at time
+chain_rotation_members.last_swapped_at time
+workshop_restore_notices.recorded_at time
+workshop_requests.recorded_at time
+import_queue.resolved_at time
+activity_value_transitions.requested_at time
+activity_value_decisions.acknowledged_at time
+answer.acknowledged_at time
+activities.edits_applied_at time
+activities.lifts_acknowledged_at time
+task_schedules.run_at time
+agent_confirmations.resolved_at time
+user_api_keys.revoked_at time
+reverse_geocode_cache.fetched_at time
+background_jobs.cancel_requested_at time
+komoot_credentials.last_sync_at time
+garmin_import_jobs.completed_at time
+strava_import_jobs.completed_at time
+email_outbox.next_attempt_at time
+email_outbox.sent_at time
+segment_versions.valid_from_at time
+segment_versions.valid_until_at time
+segment_version_revisions.valid_from_at time
+segment_version_revisions.valid_until_at time
+segment_version_revisions.affected_from_at time
+/api/v1/segments/{id}/versions.valid_from_at time
+/api/v1/segments/{id}/versions.valid_until_at time
+/api/v1/segments/{id}.current_version_valid_from_at time
 /api/v1/segments/{id}/versions/revisions/{revision_id}.retired_at time
 # A part that changes its place without a stated day does so now.
 gear_component_swap_events.swap_date time
@@ -70,11 +115,15 @@ server_settings.value time
 # Deadlines counted from the time of writing.
 refresh_tokens.expires_at later 168h
 auth_codes.expires_at later 30s
+agent_confirmations.expires_at later 1h
 /api/v1/auth/sessions.expires_at later 168h
 /api/v1/admin/users/{id}/sessions.expires_at later 168h
 background_jobs.expires_at later 1m,24h
 /api/v1/auth/data-export/{jobID}/download-session.expires_at later 1m
 gdpr_artifact_reservations.expires_at later 24h
+email_tokens.expires_at later 1h,24h,720h
+email_outbox.expires_at later 1h,24h,720h
+/api/v1/auth/account.purge_at later 720h
 /api/v1/auth/data-export/latest.expires_at later 24h
 /api/v1/auth/data-export/{jobID}.expires_at later 24h
 /api/v1/auth/data-import/multipart.expires_at later 24h
@@ -86,7 +135,15 @@ object_access_grants.link_token_hash secret
 refresh_tokens.token_hash secret
 auth_codes.code_hash secret
 users.password_hash secret
-
+email_tokens.token_hash secret
+komoot_credentials.encrypted_password secret
+garmin_import_jobs.source_path secret
+strava_import_jobs.source_path secret
+workshop_requests.body_hash secret
+workshop_requests.digest secret
+/api/v1/gear/{id}/chain-rotation/swap.last_swapped_at time
+/api/v1/auth/mobile/exchange.refresh_token secret
+/api/v1/auth/api-keys.key secret
 # The start of an API key, which the owner recognises it by.
 answer.key_prefix secret
 auth_audit_log.key_prefix secret
@@ -94,14 +151,26 @@ user_api_keys.key_prefix secret
 user_api_keys.key_hash secret
 
 # What the server sorts by random ids, and the sums of data with such ids.
+/api/v1/activities/map-search.revision secret
+/api/v1/activities/{id}/edits/detect-gps-outliers.timestamps set
 activity_value_check_cache.input_hash secret
 background_jobs.cursor_activity_id id
 route_publication_events.operation_input_hash secret
+route_publication_events.after_snapshot_hash secret
+route_relationships.operation_input_hash secret
+route_course_relationships.operation_input_hash secret
+route_publication_privacy_reviews.review_hash secret
+/api/v1/routes/{id}/publication-privacy-review.review_hash secret
+planned_routes.source_id secret
 route_course_publications.operation_input_hash secret
 target_revision_snapshots.snapshot_hash secret
 segment_efforts.eligibility_source_hash secret
 segment_recalculation_runs.operation_key_hash secret
 segment_recalculation_runs.idempotency_key secret
+segment_leaderboard_equivalence_groups.change_key secret
+segment_leaderboard_equivalence_groups.operation_id_hash secret
+segment_version_revisions.change_key secret
+segment_version_revisions.operation_id_hash secret
 segment_version_revisions.before_snapshot_sha256 secret
 segment_version_revisions.after_snapshot_sha256 secret
 segment_version_revisions.equivalence_groups set
@@ -112,6 +181,13 @@ segment_version_revisions.equivalence_groups set
 /api/v1/segments/{id}/versions.state secret
 /api/v1/segments/{id}/course.state secret
 /api/v1/access-scopes.grants set
+/api/v1/recording-groups/{id}/merge.* set
+/api/v1/recording-groups/{id}/release.* set
+# Which of several overlapping recordings the upload names.
+/api/v1/activities/upload.overlap_activity_id id
+# The cache may keep a result of older recordings. The answer of value-check
+# in activities.plan compares the values.
+activity_value_check_cache.candidates any
 fusion_candidates.* pair
 fusion_pair_checks.* pair
 fusion_pair_checks.fingerprint secret
@@ -155,15 +231,30 @@ gear_distinct_pairs.* pair
 
 # How long the work took.
 import_log.duration_ms number
+background_jobs.duration_ms number
+/api/v1/routing/route-internal.pass0_duration_ms number
+/api/v1/routing/route-internal.pass1_duration_ms number
+/api/v1/routing/route-internal.total_duration_ms number
+/api/v1/routes/suggest.pass0_duration_ms number
+/api/v1/routes/suggest.pass1_duration_ms number
+/api/v1/routes/suggest.total_duration_ms number
+auth_audit_log.duration_ms number
 /api/v1/imports.duration_ms number
 /api/v1/ml/status.latency_ms number
 
 # An archive holds times and random ids, compressed.
 background_jobs.sha256 secret
+/api/v1/activities/export-zip.* secret
 background_jobs.size_bytes number
 background_jobs.total_size_bytes number
 background_jobs.secret_hash secret
 gdpr_artifact_reservations.reserved_bytes number
+background_jobs.expected_bytes number
+background_jobs.received_bytes number
+/api/v1/auth/data-import/{jobID}.expected_bytes number
+/api/v1/auth/data-import/{jobID}.received_bytes number
+/api/v1/auth/data-import/{jobID}.size_bytes number
+/api/v1/auth/data-import/{jobID}.sha256 secret
 /api/v1/downloads/gdpr/data-export/{jobID}/manifest.sha256 secret
 /api/v1/downloads/gdpr/data-export/{jobID}/manifest.size_bytes number
 /api/v1/downloads/gdpr/data-export/{jobID}/parts/{partName}.* secret
@@ -175,3 +266,23 @@ gdpr_artifact_reservations.committed_bytes number
 /api/v1/auth/data-export/{jobID}/download-session.sha256 secret
 /api/v1/auth/data-export/{jobID}/download-session.size_bytes number
 
+# The moment of a health value in microseconds.
+health_weight_entries.at number
+health_blood_pressure.at number
+health_daily_summary.at number
+
+# The port of the mail server, which each server has for itself.
+/api/v1/admin/settings.port any
+
+# The refusal says which of two lookups found nothing.
+/api/v1/target-overlays/reports/{id}/status.detail secret
+
+# How often the server replaced the lines and points of a ride before.
+heatmap_lines.id number
+heatmap_points.id number
+
+# The files of the edits and of an entered activity hold the times at which they
+# were made.
+activities.file_hash secret
+user_files.file_hash secret
+user_files.size_bytes number

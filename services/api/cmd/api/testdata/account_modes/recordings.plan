@@ -1,0 +1,44 @@
+# Several recordings of one ride: groups, their sport, fusion and the way back.
+write a POST /api/v1/activities/upload 201 first=activity.id -- @gpx 2026-11-10T08:00
+write a POST /api/v1/activities/upload 201 second=activity.id -- @gpx 2026-11-10T08:01 100
+write a POST /api/v1/activities/upload 201 third=activity.id -- @gpx 2026-11-10T08:05 40
+write a POST /api/v1/activities/upload 201 fourth=activity.id -- @gpx 2026-11-10T08:06 150
+write a POST /api/v1/activities/upload 201 fifth=activity.id -- @gpx 2026-11-10T08:08 70
+write a POST /api/v1/fusion-queue/rescan 202
+write a POST /api/v1/fusion-candidates/dismiss 200 stamp=dismissed_at foreign=204 -- {"activity_id_a":"$first$","activity_id_b":"$second$"}
+write a POST /api/v1/fusion-candidates/restore 204 foreign=404 -- {"activity_id_a":"$first$","activity_id_b":"$second$","dismissed_at":"$stamp$"}
+write a POST /api/v1/recording-groups 201 group=id foreign=404 -- {"activity_ids":["$first$","$second$"]}
+write a POST /api/v1/recording-groups/$group$/members 200 foreign=403/404 -- {"activity_id":"$third$"}
+write a PATCH /api/v1/recording-groups/$group$/primary 200 foreign=403/404 -- {"activity_id":"$second$"}
+write a POST /api/v1/recording-groups 201 pair=id foreign=404 -- {"activity_ids":["$fourth$","$fifth$"]}
+write a POST /api/v1/recording-groups/$group$/merge 200 foreign=404 -- {"group_id":"$pair$","activity_ids":["$first$","$second$","$third$","$fourth$","$fifth$"]}
+
+# The own group of another account with a recording and the group of this one.
+write b POST /api/v1/activities/upload 201 other=activity.id -- @gpx 2026-11-10T08:00
+write b POST /api/v1/activities/upload 201 twin=activity.id -- @gpx 2026-11-10T08:01 100
+write b POST /api/v1/recording-groups 201 own=id foreign=404 -- {"activity_ids":["$other$","$twin$"]}
+send b POST /api/v1/recording-groups 404 owner=a foreign=404 -- {"activity_ids":["$other$","$first$"]}
+send b POST /api/v1/recording-groups/$own$/members 403/404 owner=a foreign=403/404 -- {"activity_id":"$first$"}
+send b PATCH /api/v1/recording-groups/$own$/primary 400 owner=a foreign=403/404 -- {"activity_id":"$first$"}
+send b POST /api/v1/recording-groups/$own$/merge 404 owner=a foreign=404 -- {"group_id":"$group$","activity_ids":["$other$","$twin$","$first$"]}
+send b POST /api/v1/recording-groups/$own$/release 409 owner=a foreign=404 -- {"activity_ids":["$other$","$twin$","$first$"],"release_ids":["$first$"]}
+send b POST /api/v1/fusion-merge 403/404 owner=a foreign=403/404 -- {"group_id":"$own$","sources":["$other$","$first$"],"field_map":{"gps":"$first$"}}
+send b POST /api/v1/fusion-candidates/dismiss 204 owner=a foreign=204 -- {"activity_id_a":"$other$","activity_id_b":"$first$"}
+
+# Fusion binds two recordings; the others leave the group.
+write a POST /api/v1/fusion-merge 201 fused=id foreign=403/404 -- {"group_id":"$group$","sources":["$first$","$third$"],"field_map":{"gps":"$first$"}}
+write a POST /api/v1/recording-groups/$group$/release 200 foreign=404 -- {"activity_ids":["$fused$","$first$","$second$","$third$","$fourth$","$fifth$"],"release_ids":["$second$","$fourth$","$fifth$"]}
+write a POST /api/v1/activities/$fused$/revert-fusion 204 foreign=404
+write a PATCH /api/v1/recording-groups/$group$/sport-type 200 foreign=403/404 -- {"sport_type":"running"}
+write a POST /api/v1/recording-groups/$group$/dissolve 200 foreign=403/404
+
+# Two recordings with different sports.
+write a PATCH /api/v1/activities/$fifth$ 200 foreign=404 -- {"sport_type":"rowing"}
+write a POST /api/v1/recording-groups 201 mixed=id foreign=404 -- {"activity_ids":["$fourth$","$fifth$"]}
+write a POST /api/v1/recording-groups/$mixed$/keep-sports 200 foreign=404 -- {"choices":[{"sport_type":"cycling"},{"sport_type":"rowing"}]}
+
+# One activity of several parts.
+write a POST /api/v1/activities/group 201 foreign=400 parent=id -- {"activity_ids":["$act$","$third$"],"title":"Synthetic parts"}
+write a DELETE /api/v1/activities/$parent$/group 204 foreign=404
+write a DELETE /api/v1/activities/$third$ 204 foreign=404
+write a DELETE /api/v1/activities 200 foreign=200 -- {"ids":["$first$","$second$"]}

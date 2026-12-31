@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"cmp"
 	"context"
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -17,9 +19,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,9 +31,12 @@ import (
 	"github.com/paulmach/orb"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/handler"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	"github.com/skadia-app/skadia/services/api/internal/ml"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
+	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
 
 // modeServiceToken is the secret between the server and its ML service. The
@@ -37,10 +44,10 @@ import (
 const modeServiceToken = "synthetic-service-token"
 
 // modeServices stands in for the services the server asks for its answers:
-// the tile server, which tells the account it was asked for, the ML service
-// and those of modeOutside. It returns the environment that points a server
-// to them, with a key for the secrets among its settings.
-func modeServices(t *testing.T) []string {
+// the tile server, which tells the account it was asked for, the ML service, a
+// language model and those of modeOutside. It returns the environment that
+// points a server to them, with a key for the secrets among its settings.
+func modeServices(t *testing.T, mail *modeMail) []string {
 	t.Helper()
 	answer := func(w http.ResponseWriter, v any) {
 		w.Header().Set("Content-Type", "application/json")
@@ -84,10 +91,102 @@ func modeServices(t *testing.T) []string {
 			answer(w, map[string]any{"hourly": hourly})
 		})
 	}
+	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		var ask struct{ Stream bool }
+		if _ = json.NewDecoder(r.Body).Decode(&ask); !ask.Stream {
+			answer(w, map[string]any{"choices": []any{map[string]any{"message": map[string]string{"role": "assistant", "content": "Synthetic answer"}, "finish_reason": "stop"}}})
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(`data: {"choices":[{"index":0,"delta":{"content":"Synthetic answer"},"finish_reason":"stop"}]}` + "\n\ndata: [DONE]\n\n"))
+	})
+	track := func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(modeTrack(time.Date(2026, 9, 7, 8, 0, 0, 0, time.UTC), 240))
+	}
+	mux.HandleFunc("GET /synthetic-ride.gpx", track)
+	mux.HandleFunc("GET /v007/tours/77.gpx", track)
+	tour := map[string]any{"id": 77, "name": "Synthetic tour", "type": "tour_recorded", "sport": "touringbicycle", "date": "2026-09-07T08:00:00Z", "distance": 5948, "duration": 1195}
+	mux.HandleFunc("GET /v007/tours/77", func(w http.ResponseWriter, _ *http.Request) { answer(w, tour) })
+	mux.HandleFunc("GET /v007/users/synthetic/tours/", func(w http.ResponseWriter, _ *http.Request) {
+		answer(w, map[string]any{"_embedded": map[string]any{"tours": []any{tour}}, "page": map[string]int{"totalPages": 1}})
+	})
+	mux.HandleFunc("GET /v006/account/email/{email}/", func(w http.ResponseWriter, _ *http.Request) {
+		answer(w, map[string]string{"username": "synthetic", "password": "synthetic"})
+	})
+	mux.HandleFunc("GET /brouter", func(w http.ResponseWriter, _ *http.Request) {
+		answer(w, json.RawMessage(`{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"track-length":"1200","messages":[]},"geometry":{"type":"LineString","coordinates":[[1,1,500],[1.005,1.01,520]]}}]}`))
+	})
+	mux.HandleFunc("GET /reverse", func(w http.ResponseWriter, _ *http.Request) {
+		answer(w, json.RawMessage(`{"features":[{"properties":{"city":"Synthetic city","countrycode":"XX"}}]}`))
+	})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	// An archive in several parts has a manifest.
-	return []string{"MAP_PROXY_ALLOWED_ENDPOINTS=" + modeMapServer, "GOOGLE_CLIENT_ID=synthetic-client", "GOOGLE_CLIENT_SECRET=synthetic-secret", "GDPR_EXPORT_MULTIPART_THRESHOLD_BYTES=1", "ENCRYPTION_KEY=" + strings.Repeat("ab", 32), "MARTIN_URL=" + server.URL, "ML_SERVICE_URL=" + server.URL, "ML_CALLBACK_SECRET=" + modeServiceToken}
+	return []string{"SMTP_PORT=" + mail.listen(t), "BROUTER_URL=" + server.URL, "HOTFOLDER_MODE=self-service", "MAP_PROXY_ALLOWED_ENDPOINTS=" + modeMapServer, "GOOGLE_CLIENT_ID=synthetic-client", "GOOGLE_CLIENT_SECRET=synthetic-secret", "GDPR_EXPORT_MULTIPART_THRESHOLD_BYTES=1", "ENCRYPTION_KEY=" + strings.Repeat("ab", 32), "MARTIN_URL=" + server.URL, "ML_SERVICE_URL=" + server.URL, "ML_CALLBACK_SECRET=" + modeServiceToken}
+}
+
+// modeMail receives the mail of one server and keeps the token of the last
+// link that went to each address. The server sends no mail before a plan sets
+// smtp.host.
+type modeMail struct {
+	mu     sync.Mutex
+	tokens map[string]string
+}
+
+var modeMailToken = regexp.MustCompile(`[?&]token=([\w-]+)`)
+
+func (m *modeMail) listen(t *testing.T) (port string) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go m.receive(textproto.NewConn(conn))
+		}
+	}()
+	return strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+}
+
+func (m *modeMail) receive(conn *textproto.Conn) {
+	defer conn.Close()
+	to, reply := "", "220 synthetic"
+	for {
+		_ = conn.PrintfLine("%s", reply)
+		line, err := conn.ReadLine()
+		if err != nil {
+			return
+		}
+		reply = "250 synthetic"
+		switch verb, rest, _ := strings.Cut(line, ":"); strings.ToUpper(verb) {
+		case "RCPT TO":
+			to = strings.Trim(rest, "<> ")
+		case "QUIT":
+			reply = "221 synthetic"
+		case "DATA":
+			_ = conn.PrintfLine("354 synthetic")
+			raw, _ := io.ReadAll(conn.DotReader())
+			// The text is quoted-printable.
+			text := strings.NewReplacer("=\n", "", "=3D", "=").Replace(string(raw))
+			if found := modeMailToken.FindStringSubmatch(text); found != nil {
+				m.mu.Lock()
+				m.tokens[to] = found[1]
+				m.mu.Unlock()
+			}
+		}
+	}
+}
+
+func (m *modeMail) token(to string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.tokens[to]
 }
 
 // modeMapServer is a map server in the network of the installation, as an
@@ -96,8 +195,8 @@ const modeMapServer = "10.20.30.40:80"
 
 // modeOutside are the services outside the installation that modeServices
 // stands in for.
-var modeOutside = []string{"api.pwnedpasswords.com", "archive-api.open-meteo.com", "historical-forecast-api.open-meteo.com",
-	"oauth2.googleapis.com", "www.googleapis.com"}
+var modeOutside = []string{"api.komoot.de", "api.pwnedpasswords.com", "archive-api.open-meteo.com", "historical-forecast-api.open-meteo.com",
+	"oauth2.googleapis.com", "photon.komoot.io", "www.googleapis.com", "www.komoot.com"}
 
 // replaceModeServices runs in the program of the server. It leads what goes
 // to a map server or to a service of modeOutside to modeServices, and
@@ -106,9 +205,10 @@ var modeOutside = []string{"api.pwnedpasswords.com", "archive-api.open-meteo.com
 // differs between two servers. What does not use the default transport is
 // noticed when it resolves a name.
 func replaceModeServices() {
-	uploadDebounce = 100 * time.Millisecond
+	uploadDebounce, mailInterval = 100*time.Millisecond, 200*time.Millisecond
+	handler.LeaseJobTick = 5 * time.Second
 	services, _ := url.Parse(os.Getenv("MARTIN_URL"))
-	mapProxyDial = func(ctx context.Context, network, _ string) (net.Conn, error) {
+	outbound.DefaultDial = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return new(net.Dialer).DialContext(ctx, network, services.Host)
 	}
 	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -143,9 +243,9 @@ func refuseOutside(address string) error {
 
 // writeModeFiles puts the smallest map data into the directory of the
 // routing graph that lets the server answer: forest on one square degree,
-// and a routing tile, which only has to be there. The archive is one that an
-// older version left for media.sql.
-func writeModeFiles(t *testing.T, root string) {
+// and the routing tile of the ways in maps.sql on flat land. The archive is
+// one that an older version left for media.sql.
+func writeModeFiles(t *testing.T, root string, db *pgxpool.Pool) {
 	t.Helper()
 	core := orb.Bound{Min: orb.Point{1, 1}, Max: orb.Point{2, 2}}
 	forest := coverage.NewGrid(core, 1000)
@@ -156,15 +256,20 @@ func writeModeFiles(t *testing.T, root string) {
 		t.Fatal(err)
 	}
 	tiles := filepath.Join(root, "routing", "tiles")
+	heights := t.TempDir()
 	for _, dir := range []string{tiles, filepath.Join(root, "hotfolder")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, file := range []string{filepath.Join(tiles, "tile_synthetic.bin"), filepath.Join(root, "tmpdir", "skadia-export-synthetic.zip")} {
-		if err := os.WriteFile(file, []byte("synthetic"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.WriteFile(filepath.Join(heights, "N01E001.hgt"), make([]byte, 2*1201*1201), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := graph.BuildTile(t.Context(), db, graph.TileIDFromCoord(1, 1), tiles, []string{heights}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "tmpdir", "skadia-export-synthetic.zip"), []byte("synthetic"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -210,7 +315,12 @@ func prepareModeDatabase(ctx context.Context, pool *pgxpool.Pool) error {
 //	gpx [<start> [<points>]]   a recording on a straight line, twenty
 //	                           minutes unless it has fewer points than 240
 //	png <field>                a small picture in the form field
-func modeUpload(t *testing.T, what string) (string, []byte) {
+//	pdf <field>                an empty document in the form field
+//	profile                    a routing profile
+//	export                     the export whose manifest and rows earlier steps
+//	                           kept, as one file of an earlier version
+//	zip                        what another service hands out of an account
+func modeUpload(t *testing.T, what string, saved map[string][]byte) (string, []byte) {
 	t.Helper()
 	kind, detail, _ := strings.Cut(what, " ")
 	field, name, content, data := detail, "synthetic.png", "image/png", modeImage()
@@ -223,6 +333,17 @@ func modeUpload(t *testing.T, what string) (string, []byte) {
 		}
 		field, name, content, data = "file", "synthetic-ride.gpx", "application/octet-stream", modeTrack(start, points)
 	}
+	switch kind {
+	case "pdf":
+		name, content, data = "synthetic.pdf", "application/pdf", []byte("%PDF-1.4\n%%EOF\n")
+	case "profile":
+		field, name, content = "files", "synthetic.json", "application/json"
+		data = []byte(`{"name":"Synthetic import","profile":"trekking","sport_types":["cycling"],"uphill_cost":1,"downhill_cost":60,"allow_ferries":true,"uphill_cutoff_pct":1.5,"downhill_cutoff_pct":1.5,"elev_penalty_buffer_m":5,"elev_max_buffer_m":10,"elev_buffer_reduce":0,"allow_steps":true,"turn_cost":90,"pass0_coefficient":3}`)
+	case "export":
+		field, name, content, data = "file", "synthetic.zip", "application/zip", modeOlderExport(t, saved["manifest"], saved["rows"])
+	case "zip":
+		field, name, content, data = "file", "synthetic.zip", "application/zip", modeArchive()
+	}
 	var form bytes.Buffer
 	writer := multipart.NewWriter(&form)
 	part, err := writer.CreatePart(textproto.MIMEHeader{
@@ -233,6 +354,49 @@ func modeUpload(t *testing.T, what string) (string, []byte) {
 	_, _ = part.Write(data)
 	_ = writer.Close()
 	return writer.FormDataContentType(), form.Bytes()
+}
+
+// modeArchive is what other services hand out: a profile and a list with one
+// recording.
+func modeArchive() []byte {
+	var b bytes.Buffer
+	archive := zip.NewWriter(&b)
+	for name, data := range map[string][]byte{
+		"DI_CONNECT/DI-Connect-User/user_profile.json": []byte(`{"gender":"FEMALE","birthDate":"1990-02-03"}`),
+		"activities.csv": []byte("Activity ID,Activity Date,Activity Name,Activity Type,Filename,Elapsed Time\n701,\"Sep 14, 2026, 8:00:00 AM\",Synthetic ride,Ride,701.gpx,1195\n"),
+		"701.gpx":        modeTrack(time.Date(2026, 9, 14, 8, 0, 0, 0, time.UTC), 240),
+	} {
+		file, _ := archive.Create(name)
+		_, _ = file.Write(data)
+	}
+	_ = archive.Close()
+	return b.Bytes()
+}
+
+// modeOlderExport is the export of an account as one file, as an earlier
+// version of the program wrote it.
+func modeOlderExport(t *testing.T, manifest, rows []byte) []byte {
+	t.Helper()
+	var about map[string]any
+	parts, err := zip.NewReader(bytes.NewReader(rows), int64(len(rows)))
+	err = errors.Join(err, json.Unmarshal(manifest, &about))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	archive := zip.NewWriter(&b)
+	delete(about, "multipart")
+	delete(about, "parts")
+	about["schema_migration"] = 500
+	file, _ := archive.Create("manifest.json")
+	_ = json.NewEncoder(file).Encode(about)
+	for _, file := range parts.File {
+		if err := archive.Copy(file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = archive.Close()
+	return b.Bytes()
 }
 
 func modeTrack(start time.Time, points int) []byte {

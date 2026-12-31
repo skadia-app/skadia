@@ -18,7 +18,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/mapproxy"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/outbound"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
@@ -92,17 +91,13 @@ func newShadowFSConfig(cfg *config.Config) *shadowfs.ShadowFSConfig {
 	return shadowFSCfg
 }
 
-// mapProxyDial replaces the network of the map proxy in tests that run the
-// whole server.
-var mapProxyDial outbound.DialFunc
-
 func newMapProxy(cfg *config.Config) (*mapproxy.Proxy, error) {
 	allowlist, err := mapproxy.ParseAllowedEndpoints(cfg.MapProxyAllowedEndpoints)
 	if err != nil {
 		return nil, err
 	}
 	return mapproxy.New(mapproxy.Config{
-		Allowlist: allowlist, Secret: cfg.JWTSecretBytes, Secrets: cfg.Secrets, Dial: mapProxyDial,
+		Allowlist: allowlist, Secret: cfg.JWTSecretBytes, Secrets: cfg.Secrets,
 	}), nil
 }
 

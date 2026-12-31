@@ -52,3 +52,9 @@ read a GET /api/v1/analytics/yearly-overview 200 has="count":1
 read a GET /api/v1/analytics/zone-distribution 200 has="zone_1":240
 read a GET /api/v1/personal-records 200 has=$ride$
 read a GET /api/v1/personal-records/history?category=sup_longest_distance&sport_group=cycling 200 has=$ride$
+
+# What an account enters or its phone sends.
+write a POST /api/v1/health/weight 201 -- {"measured_at_utc":"2026-11-20T07:00:00Z","weight_g":70123}
+write a POST /api/v1/health/blood-pressure 201 -- {"measured_at":"2026-11-20T07:00:00Z","systolic":123,"diastolic":81}
+write a POST /api/v1/health/resting-heart-rate 201 -- {"measured_at":"2026-11-20T07:00:00Z","resting_heart_rate":52}
+write a POST /api/v1/import/health-data 200 -- {"type":"weight","date":"2026-11-21T08:00:00Z","data":{"weight_g":70321}}

@@ -30,9 +30,55 @@ read a GET /api/v1/gear/$bike$ 200 has=$part$ foreign=404
 read a GET /api/v1/gear/$bike$/costs 200 has=:29 foreign=404
 read a GET /api/v1/gear/$bike$/documents 200 has=$receipt$ foreign=404
 read a GET /api/v1/gear/$bike$/setups 200 has=$setup$ foreign=404
-read a GET /api/v1/gear/$bike$/chain-rotation 200 has=$part$ foreign=404
+read a GET /api/v1/gear/$bike$/chain-rotation 200 rotation=id has=$part$ foreign=404
 read a GET /api/v1/gear/documents/$receipt$/download 200 has=image/png foreign=404
 read a GET /api/v1/gear/components/$part$/documents 200 has=$manual$ foreign=404
 read a GET /api/v1/gear/components/$second$/history 200 has=$twin$ foreign=404
 read a GET /api/v1/gear/components/$part$/services 200 has=$service$ foreign=404
 read a GET /api/v1/gear/components/$worn$/service-intervals 200 has=$interval$ foreign=404
+
+# Changes.
+write a PUT /api/v1/gear/$bike$ 200 foreign=404 -- {"name":"Synthetic bike renamed"}
+write a PATCH /api/v1/gear/$bike$/status 200 foreign=404 -- {"status":"stored"}
+write a PATCH /api/v1/gear/$third$/review 200 foreign=404 -- {"review_status":"confirmed"}
+write a PUT /api/v1/gear/components/$part$ 200 foreign=404 -- {"name":"Synthetic chain renamed"}
+write a PATCH /api/v1/gear/components/$worn$/status 204 foreign=404 -- {"status":"retired"}
+write a PUT /api/v1/gear/service-intervals/$interval$ 200 foreign=404 -- {"interval_value":2000}
+write a PUT /api/v1/gear/setups/$setup$ 200 foreign=404 -- {"name":"Synthetic setup renamed"}
+write a POST /api/v1/gear/$bike$/setups 201 spare=id foreign=404 -- {"name":"Synthetic spare"}
+write a POST /api/v1/gear/setups/$spare$/activate 200 foreign=404
+write a PUT /api/v1/gear/chain-rotation/$rotation$ 204 foreign=404 -- {"name":"Synthetic rotation renamed"}
+write a POST /api/v1/gear/$bike$/chain-rotation/swap 200 foreign=404
+# The own bike of another account with the bike and the chain of this one.
+write b POST /api/v1/gear 201 other=id -- {"name":"Synthetic other","type":"bike"}
+send b PUT /api/v1/gear/$other$/distinct-from/$twin$ 404 owner=a foreign=404
+send b DELETE /api/v1/gear/$other$/distinct-from/$twin$ 404 owner=a foreign=404
+send b POST /api/v1/gear/$other$/merge/preview 404 owner=a foreign=404 -- {"merge_from_id":"$twin$"}
+send b POST /api/v1/gear/$other$/merge 404 owner=a foreign=404 -- {"merge_from_id":"$twin$","digest":"synthetic"}
+send b POST /api/v1/gear/$other$/chain-rotation 400 owner=a foreign=404 -- {"name":"Synthetic theft","swap_interval_km":300,"component_ids":["$part$","$second$"]}
+send b PUT /api/v1/gear/$other$ 400 owner=a foreign=404 -- {"components":[{"id":"$part$","name":"Synthetic theft","type":"chain"}]}
+send b POST /api/v1/activities/$act$/gear-assignments 404 owner=a foreign=404 -- {"gear_id":"$other$"}
+write b POST /api/v1/gear/$other$/components 201 link=id foreign=404 -- {"name":"Synthetic link","type":"chain"}
+send b POST /api/v1/gear/components/$link$/transfer 404 owner=a foreign=404 -- {"to_gear_id":"$twin$"}
+
+rows b workshop.sql
+send b POST /api/v1/gear/workshop/preview 404 owner=a foreign=409 -- {"requestId":"00000002-0000-4000-8000-000000000002","revision":"$revision$","changes":[{"kind":"retype","at":"2026-11-02T10:00:00Z","order":1,"target":{"kind":"part","id":"$part$"},"data":{"typeKey":"bike.cassette"}}]}
+# The preview calculates the change and takes it back.
+read b POST /api/v1/gear/workshop/preview 200 digest=digest has=$digest$ foreign=409 -- {"requestId":"00000001-0000-4000-8000-000000000001","revision":"$revision$","changes":[{"kind":"create","at":"2026-11-01T10:00:00Z","order":1,"target":{"kind":"part","localRef":"wheel"},"data":{"identity":{"name":"Synthetic wheel","typeKey":"bike.wheel"}}}]}
+write b POST /api/v1/gear/workshop/commit 200 foreign=409 -- {"requestId":"00000001-0000-4000-8000-000000000001","digest":"$digest$","revision":"$revision$","changes":[{"kind":"create","at":"2026-11-01T10:00:00Z","order":1,"target":{"kind":"part","localRef":"wheel"},"data":{"identity":{"name":"Synthetic wheel","typeKey":"bike.wheel"}}}]}
+write b POST /api/v1/gear/workshop/restore-notices/$notice$/dismiss 200 foreign=404
+
+# Removals.
+write a DELETE /api/v1/gear/setups/$setup$ 204 foreign=404
+write a DELETE /api/v1/gear/chain-rotation/$rotation$ 204 foreign=404
+write a DELETE /api/v1/gear/documents/$manual$ 204 foreign=404
+write a DELETE /api/v1/gear/services/$service$ 204 foreign=404
+write a DELETE /api/v1/gear/service-intervals/$interval$ 204 foreign=404
+write a POST /api/v1/gear/$bike$/components 201 spent=id foreign=404 -- {"name":"Synthetic lock","type":"lock"}
+write a POST /api/v1/gear/components/$spent$/remove 204 foreign=404
+write a DELETE /api/v1/gear/components/$second$ 204 foreign=404
+write a DELETE /api/v1/gear/$bike$/distinct-from/$twin$ 204 foreign=404
+# The preview merges the two bikes and takes it back.
+read a POST /api/v1/gear/$bike$/merge/preview 200 digest=digest has=$twin$ foreign=404 -- {"merge_from_id":"$twin$"}
+write a POST /api/v1/gear/$bike$/merge 200 foreign=404 -- {"merge_from_id":"$twin$","digest":"$digest$"}
+write a DELETE /api/v1/gear/$third$ 204 foreign=404

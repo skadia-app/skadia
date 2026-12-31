@@ -26,7 +26,7 @@ send b GET /api/v1/custom-maps/$other$/markers/$marker$/image 404 owner=a foreig
 write a POST /api/v1/upload/media 200 -- @png files
 rows a imports.sql
 read a GET /api/v1/import-queue 200 queued=0.id has=synthetic.png
-read a GET /api/v1/import-queue/count 200 has=:1
+read a GET /api/v1/import-queue/count 200 has=:2
 read a GET /api/v1/import-queue/ignored-photos 200 has=:1
 read a GET /api/v1/import-queue/$queued$/thumb 200 has=image/ foreign=404
 read a GET /api/v1/import-queue/$queued$/preview 200 has=image/ foreign=404
@@ -50,3 +50,58 @@ write a GET /api/v1/downloads/gdpr/data-export/$export$/manifest?session_id=$ses
 write a GET /api/v1/downloads/gdpr/data-export/$export$/parts/$copy$?session_id=$session$ 200 has=application/zip foreign=401
 write a POST /api/v1/auth/data-import/multipart 202 import=job_id -- {"format_version":1,"multipart":true,"parts":[{"name":"metadata.zip","role":"metadata","sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","size_bytes":0}]}
 read a GET /api/v1/auth/data-import/$import$ 200 has=$import$ foreign=404
+
+# Changes and removals of maps and photos.
+write a PUT /api/v1/custom-maps/$map$ 200 foreign=500 -- {"name":"Synthetic map renamed"}
+write a PUT /api/v1/custom-maps/$map$/markers/$marker$ 200 foreign=500 -- {"name":"Synthetic marker renamed"}
+send b PUT /api/v1/custom-maps/$other$/markers/$marker$ 500 owner=a foreign=500 -- {"name":"Synthetic theft"}
+send b POST /api/v1/custom-maps/$other$/markers/$marker$/image 404 owner=a foreign=404 -- @png file
+send b DELETE /api/v1/custom-maps/$other$/markers/$marker$/image 404 owner=a foreign=404
+send b DELETE /api/v1/custom-maps/$other$/markers/$marker$ 404 owner=a foreign=404
+write a DELETE /api/v1/custom-maps/$map$/markers/$marker$/image 200 foreign=404
+write a DELETE /api/v1/custom-maps/$map$/markers/$marker$ 204 foreign=404
+write a DELETE /api/v1/custom-maps/$map$ 204 foreign=404
+write b POST /api/v1/activities/upload 201 ride=activity.id -- @gpx 2026-11-21T08:00
+# The path of another ride does not keep a from its own photo. So the other
+# account is asked first, with its own ride and the photo of a.
+write a PATCH /api/v1/activities/$ride$/photos/$photo$ 200 foreign=404 -- {"lat":1.01,"lng":1.006}
+write a DELETE /api/v1/activities/$ride$/photos/$photo$ 204 foreign=404
+
+# What waits for a decision after an upload.
+write b POST /api/v1/upload/media 200 -- @png files
+read b GET /api/v1/import-queue 200 waiting=0.id has=synthetic.png
+send b POST /api/v1/import-queue/$waiting$/assign 404 owner=a foreign=500 -- {"activity_id":"$act$"}
+write a POST /api/v1/import-queue/$queued$/assign 201 foreign=404 -- {"activity_id":"$act$"}
+write a PATCH /api/v1/import-queue/$queued$ 204 foreign=204 -- {"status":"pending"}
+write a DELETE /api/v1/import-queue/$queued$ 204 foreign=204
+write a DELETE /api/v1/import-queue/ignored-photos 204
+write a POST /api/v1/import-queue/resolve-settled 200
+write a POST /api/v1/gear 201 bike=id -- {"name":"Synthetic bike","type":"bike"}
+write a POST /api/v1/upload/media 200 paper=results.0.queue_id -- @pdf files
+write b POST /api/v1/upload/media 200 sheet=results.0.queue_id -- @pdf files
+send b POST /api/v1/import-queue/$sheet$/resolve-pdf 404 owner=a foreign=404 -- {"doc_type":"receipt","gear_id":"$bike$"}
+write a POST /api/v1/import-queue/$paper$/resolve-pdf 201 foreign=404 -- {"doc_type":"receipt","gear_id":"$bike$"}
+
+# Recordings that the server fetches, or that come in the archive of another
+# service. An archive that was only looked at waits for the import.
+write a POST /api/v1/import/from-url 201 -- {"url":"http://203.0.113.7/synthetic-ride.gpx"}
+write a POST /api/v1/import/komoot/login 200 -- {"email":"route@example.invalid","password":"synthetic","save_credentials":true}
+# The scan counts what the other service has and stores nothing.
+read a POST /api/v1/import/komoot/scan 200 has="tour_count":1
+write a POST /api/v1/import/komoot/start 202 -- {"import_recorded":true}
+write a POST /api/v1/import/garmin/upload-zip 202 -- @zip
+# The scan only counts what the archive holds.
+read a POST /api/v1/import/garmin/upload-zip-scan 200 path=source_path has="found":1 -- @zip
+# Names the parts of the archive.
+read a POST /api/v1/import/garmin/detect 200 has="item_count":1 foreign=400 -- {"source_path":"$path$"}
+# Counts the parts of the archive.
+read a POST /api/v1/import/garmin/scan 200 has="found":1 foreign=400 -- {"source_path":"$path$"}
+write a POST /api/v1/import/garmin/start 202 foreign=400 -- {"source_path":"$path$","modules":["profile"]}
+write a POST /api/v1/import/strava/upload-zip 202 -- @zip
+# The scan only counts what the archive holds.
+read a POST /api/v1/import/strava/upload-zip-scan 200 path=source_path has="found":1 -- @zip
+# Names the parts of the archive.
+read a POST /api/v1/import/strava/detect 200 has="item_count":1 foreign=400 -- {"source_path":"$path$"}
+# Counts the parts of the archive.
+read a POST /api/v1/import/strava/scan 200 has="found":1 foreign=400 -- {"source_path":"$path$"}
+write a POST /api/v1/import/strava/start 202 foreign=400 -- {"source_path":"$path$","modules":["activities"]}

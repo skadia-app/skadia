@@ -45,6 +45,10 @@ func startEvents(url string, pmcService *pmc.Service) (*event.Publisher, func())
 	}
 }
 
+// mailInterval is how often a process looks for mails to send. The tests that
+// run the whole server shorten it.
+var mailInterval = 10 * time.Second
+
 func startLocalWorkers(cfg *config.Config, db *database.DB, authMailer *auth.Mailer) {
 	if authMailer.HasOutbox() {
 		hostname, _ := os.Hostname()
@@ -52,7 +56,7 @@ func startLocalWorkers(cfg *config.Config, db *database.DB, authMailer *auth.Mai
 			hostname = "api"
 		}
 		emailWorker := auth.NewEmailWorker("email-worker-"+hostname, authMailer, 10)
-		shutdown.Service("email-worker", func(ctx context.Context) { emailWorker.Run(ctx, 10*time.Second) })
+		shutdown.Service("email-worker", func(ctx context.Context) { emailWorker.Run(ctx, mailInterval) })
 	}
 
 	// Library watcher (polling, local backend only)

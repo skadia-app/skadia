@@ -192,6 +192,26 @@ func TestLeaseJob_ClaimAdvanceComplete(t *testing.T) {
 	e.exec(`DELETE FROM background_jobs WHERE user_id = $1`, e.user)
 }
 
+// A finished job keeps no count of the attempts it was put off for.
+func TestLeaseJob_CompletionDropsTheRetryCount(t *testing.T) {
+	e := newVTEnv(t)
+	id := e.valueCheckJob(ValueCheckJobParams{})
+	e.claim("w-a", time.Minute)
+	if err := e.db.RetryLeaseJobLater(e.ctx, id, "w-a", 2, 0); err != nil {
+		t.Fatalf("retry later: %v", err)
+	}
+	e.expireLease(id)
+	if b := e.claim("w-b", time.Minute); b == nil || LeaseJobRetries(b.Metadata) != 2 {
+		t.Fatalf("claim after the retry: %+v", b)
+	}
+	if err := e.db.CompleteLeaseJob(e.ctx, id, "w-b", LeaseJobCompletion{}); err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+	if r := e.jobRow(id); r.Status != "completed" || strings.Contains(string(r.Metadata), leaseRetriesKey) {
+		t.Fatalf("after complete: %+v %s", r, r.Metadata)
+	}
+}
+
 // Two workers race for the same job: exactly one gets it, and a full run
 // by concurrent workers processes every activity exactly once.
 func TestLeaseJob_TwoWorkersNeverShareAJob(t *testing.T) {

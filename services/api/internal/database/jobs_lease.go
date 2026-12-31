@@ -467,7 +467,7 @@ func (db *DB) CompleteLeaseJob(ctx context.Context, jobID, workerID string, c Le
 		SET status = $3,
 		    finished_at = NOW(),
 		    error = NULLIF($4, ''),
-		    metadata = COALESCE($5::jsonb, metadata),
+		    metadata = COALESCE($5::jsonb, metadata) - '`+leaseRetriesKey+`',
 		    lease_until = NULL,
 		    updated_at = NOW()
 		WHERE id = $1

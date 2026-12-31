@@ -313,7 +313,7 @@ func (s *takeover) load(server *takeoverServer) {
 	}
 	repeat(time.Second, func() {
 		start := time.Date(2020, 1, 1, 8, 0, 0, 0, time.UTC).AddDate(0, 0, int(s.day.Add(1)))
-		content, payload := modeUpload(s.t, "gpx "+start.Format("2006-01-02T15:04")+" 60")
+		content, payload := modeUpload(s.t, "gpx "+start.Format("2006-01-02T15:04")+" 60", nil)
 		write(start.Format(time.RFC3339), "/api/v1/activities/upload", content, payload)
 	})
 	s.t.Cleanup(func() { cancel(); s.writers.Wait() })
