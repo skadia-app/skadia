@@ -23,7 +23,10 @@ vi.mock('@/api/health', () => ({
 vi.mock('@/components/calendar/useCalendarMaintenance', () => ({
   useCalendarMaintenance: () => ({ active: false, shown: false, entries: [], toggle: vi.fn() }),
 }))
-vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'de', units: 'metric' }) }))
+vi.mock('@/providers/UserProvider', () => ({
+  useUser: () => ({ locale: 'de', units: 'metric' }),
+  useAccountToday: () => '2028-03-08',
+}))
 vi.mock('@/lib/theme', () => ({ useTheme: () => ({ theme: 'light' }) }))
 vi.mock('react-router-dom', async importOriginal => ({
   ...(await importOriginal<typeof import('react-router-dom')>()),
