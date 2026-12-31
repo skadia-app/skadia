@@ -15,6 +15,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
+	"github.com/skadia-app/skadia/services/api/internal/database/queryrights"
 )
 
 var sqlCatalogNames = regexp.MustCompile(`(?i)\b(pg_catalog|pg_stat|information_schema|_timescaledb_[a-z0-9_]+)\b`)
@@ -182,15 +183,11 @@ func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, areas []R
 	if _, err := tx.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{agentRole}.Sanitize()); err != nil {
 		return nil, false, fmt.Errorf("switch to sql agent role: %w", err)
 	}
-	// Fail-closed defense-in-depth: on managed PostgreSQL without superuser
-	// privileges, migration 000411's REVOKE on pg_catalog.set_config may have
-	// been skipped. Refuse execution if skadia_sql_agent can still call set_config.
-	var canSetConfig bool
-	if err := tx.QueryRow(ctx, "SELECT has_function_privilege('pg_catalog.set_config(text,text,boolean)', 'EXECUTE')").Scan(&canSetConfig); err != nil {
-		return nil, false, fmt.Errorf("verify sql agent set_config restriction: %w", err)
-	}
-	if canSetConfig {
-		return nil, false, fmt.Errorf("sql agent role must not have EXECUTE privilege on pg_catalog.set_config")
+	// Setting the rights needs a superuser login and a start of the program.
+	if err := queryrights.Check(ctx, tx); errors.Is(err, queryrights.ErrOpen) {
+		return nil, false, FreeQueriesUnavailableError{}
+	} else if err != nil {
+		return nil, false, err
 	}
 
 	// The checks above have read the query as it was sent.

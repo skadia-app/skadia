@@ -160,6 +160,18 @@ func (ReaderUnavailableError) Error() string {
 // operator has to act and that another try changes nothing.
 const readerUnavailableModelMessage = "Error: this tool cannot read the user's data, because the assistant's read access to the database is not set up in this installation. Trying again does not help; whoever runs the installation has to set it up."
 
+// FreeQueriesUnavailableError says that the database role of the free queries
+// is not set up completely, so they stay off. All other tools work.
+type FreeQueriesUnavailableError struct{}
+
+func (FreeQueriesUnavailableError) Error() string {
+	return "free_queries_unavailable: the database role of the free queries is not set up completely; the program does this when it starts, if its database login is a superuser"
+}
+
+// freeQueriesUnavailableModelMessage tells the model about a
+// FreeQueriesUnavailableError in fixed words.
+const freeQueriesUnavailableModelMessage = "Error: free database queries are not set up in this installation. Trying again does not help; whoever runs the installation finds the reason in the log of the last start. The other tools still work, so answer with them where possible."
+
 // AccessDeniedError is the refusal of a call the rights do not allow.
 type AccessDeniedError struct {
 	Tool string

@@ -842,6 +842,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Security
 
+- The database role for the chat assistant's own queries can now call only the functions these queries need. This requires a database login with superuser rights, as in the supplied Compose setup. Without them, the assistant's own queries are switched off and the startup log explains why. All other chat tools still work. After updating a database extension, restart the API to use these queries again. When restoring on another server, create the new role `skadia_functions_<database>` with its comment before loading the dump.
 - The audit log uses account IDs for administrator actions that create or delete accounts. The upgrade also minimizes account details in existing entries.
 - Account deletion now removes files waiting in the account’s watched folder and clears its export and import files from the configured storage. If cleanup fails, the next scheduled run retries.
 - Before upgrading, check local export and import paths for symbolic links and shared S3 buckets for overlapping account paths. Either condition can prevent startup. Mount the watched folder on each worker, keep local transfer paths separate from the library and allow object listing in both S3 transfer stores.

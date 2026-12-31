@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/accesssql"
+	"github.com/skadia-app/skadia/services/api/internal/database/queryrights"
 	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
@@ -288,7 +289,22 @@ func registerTables(ctx context.Context, db migrationDB) error {
 	if err != nil {
 		return fmt.Errorf("encode shared table predicates: %w", err)
 	}
-	return registerTablesWithRules(ctx, db, shared)
+	if err := registerTablesWithRules(ctx, db, shared); err != nil {
+		return err
+	}
+	limitFreeQueries(ctx, db)
+	return nil
+}
+
+// limitFreeQueries does not stop the start. Free queries check the rights again
+// before each run and stay off while they do not fit.
+func limitFreeQueries(ctx context.Context, db migrationDB) {
+	switch err := queryrights.Limit(ctx, db); {
+	case errors.Is(err, queryrights.ErrOpen):
+		slog.Warn("Free database queries of the assistant stay off. The database login of the program has to be a superuser, so that it can limit the functions these queries may call.", "error", err)
+	case err != nil:
+		slog.Warn("The functions of the assistant's free database queries could not be limited. The queries stay off unless the rights already fit. The next start tries again.", "error", err)
+	}
 }
 
 func registerTablesWithRules(ctx context.Context, db migrationDB, shared []byte) error {
