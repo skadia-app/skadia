@@ -47,6 +47,8 @@ var purposeCalls = map[string]struct {
 		"finds the account of a document for a notification that names only the document"},
 	"public.skadia_reap_worker_sessions(double precision)": {"jobs", []string{"internal/tasks/reaper.go: Engine.reapWorkerRows"},
 		"ends the database sessions of workers that stopped reporting"},
+	"public.skadia_server_logins()": {installation, []string{"internal/migrate/switch_check.go: CheckSwitch"},
+		"finds running services before an installation changes to its own logins"},
 	"public.skadia_start_problems(bigint, boolean)": {ownLogin, []string{"internal/migrate/start_check.go: CheckServerLogin"},
 		"tells a server that may read nothing whether the database is ready for it"},
 	"public.skadia_writer_gone(text, inet)": {"jobs", []string{"internal/tasks/reaper.go: Engine.unstampedWriterGoneSQL"},

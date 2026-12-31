@@ -412,9 +412,6 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !cfg.Secrets.CanSeal() {
-		slog.Warn("ENCRYPTION_KEY is not set, so passwords and keys cannot be stored. Generate: openssl rand -hex 32")
-	}
 
 	// L29: Validate STORAGE_BACKEND.
 	if cfg.StorageBackend != "local" && cfg.StorageBackend != "s3" {

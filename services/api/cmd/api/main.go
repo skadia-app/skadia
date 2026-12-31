@@ -70,6 +70,9 @@ func loadServerConfig() *config.Config {
 		os.Exit(1)
 	}
 	auth.ValidateConfig(cfg)
+	if !cfg.Secrets.CanSeal() {
+		slog.Warn("ENCRYPTION_KEY is not set, so passwords and keys cannot be stored. Generate: openssl rand -hex 32")
+	}
 
 	webhookPolicy, err := automation.ParseWebhookEndpointPolicy(cfg.WebhookAllowedEndpoints)
 	if err != nil {

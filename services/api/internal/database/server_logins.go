@@ -56,8 +56,8 @@ func CheckServerLogins(owner, server, maps, ml string) error {
 }
 
 // EnsureServerLoginPasswords gives the logins of the server processes the
-// passwords of their addresses. The setup has created them without one, and
-// the login of the ML service gets none without an address.
+// passwords of their addresses and tries each. The setup has created them without one, and
+// the login of the ML service keeps none without an address.
 func (db *DB) EnsureServerLoginPasswords(ctx context.Context, server, maps, ml string) error {
 	for _, login := range []struct{ url, base string }{{server, dbrole.API}, {maps, dbrole.MapWork}, {ml, dbrole.ML}} {
 		if login.url == "" && login.base == dbrole.ML {
@@ -66,6 +66,12 @@ func (db *DB) EnsureServerLoginPasswords(ctx context.Context, server, maps, ml s
 		applied, err := db.ensureRestrictedPassword(ctx, login.url, login.base)
 		if err == nil && !applied {
 			err = errors.New("the address does not name this login with a password")
+		}
+		if err == nil {
+			var config *pgxpool.Config
+			if config, err = pgxpool.ParseConfig(login.url); err == nil && !acceptsLogin(ctx, config.ConnConfig) {
+				err = errors.New("the database refuses the login with its new password")
+			}
 		}
 		if err != nil {
 			return fmt.Errorf("set the password of %s: %w", login.base, err)

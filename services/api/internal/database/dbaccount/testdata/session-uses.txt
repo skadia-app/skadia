@@ -13,6 +13,8 @@ cmd/api/main.go startWithOwnLogins:database.NewSetup
 cmd/api/notices_wiring.go registerGeoNotices:MapPool
 cmd/api/osm_cli.go runEnsureOSMIndexesCLI:database.New
 cmd/api/routing_startup.go startGeodataAdoption:MapPool
+cmd/api/setup_cli.go checkSwitch:database.New
+cmd/api/setup_cli.go runSetupCLI:database.NewSetup
 cmd/api/setup_cli.go setUpDatabase:database.New
 cmd/api/storage_cli.go runRepairActivityFormatsCLI:database.New
 cmd/lift_detect_db_scan/main.go main:env:DATABASE_URL
