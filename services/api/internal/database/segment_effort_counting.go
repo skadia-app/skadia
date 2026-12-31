@@ -2,6 +2,8 @@ package database
 
 import (
 	"cmp"
+	"fmt"
+	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/accesssql"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -165,6 +167,37 @@ func effortGearJoinSQL(efforts string) string {
 		) used_gear ON true`
 }
 
+// checkEffortFilter fills in the defaults of a filter and checks its values.
+// Gear is not checked: a filter by the gear of somebody else or by an id that
+// does not exist finds nothing.
+func checkEffortFilter(f *model.SegmentEffortFilter, sportType string) error {
+	f.ElectricMode = cmp.Or(strings.TrimSpace(f.ElectricMode), "all")
+	if f.ElectricMode != "all" && f.ElectricMode != "exclude_electric" && f.ElectricMode != "only_electric" {
+		return fmt.Errorf("%w: invalid leaderboard electric mode", ErrSegmentValidation)
+	}
+	f.SubType = strings.TrimSpace(f.SubType)
+	return validateLeaderboardSubType(sportType, f.SubType)
+}
+
+// validateLeaderboardSubType accepts the subtypes of the sport, or of any sport
+// if none is given.
+func validateLeaderboardSubType(sportType, subType string) error {
+	if subType == "" || subType == sport.ParentOnlySubTypeSentinel {
+		return nil
+	}
+	sports := sport.AllSports()
+	if sportType != "" {
+		def, _ := sport.GetSportDef(sportType)
+		sports = []sport.SportDef{def}
+	}
+	for _, def := range sports {
+		if _, ok := def.SubTypes[subType]; ok {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: unknown leaderboard subtype", ErrSegmentValidation)
+}
+
 // effortFilterSQL returns the conditions of a filter on the efforts of
 // segmentEffortsSQL and the join they need. The conditions belong into
 // effortSelection.condition: which recording of an outing counts is decided
@@ -175,7 +208,11 @@ func effortFilterSQL(f model.SegmentEffortFilter, day string, args *segmentQuery
 	}
 	if f.GearID != "" {
 		join = effortGearJoinSQL("se")
-		conditions = append(conditions, "used_gear.gear_id::text = lower("+args.bind(f.GearID)+")")
+		if f.GearID == model.NoGear {
+			conditions = append(conditions, "used_gear.gear_id IS NULL")
+		} else {
+			conditions = append(conditions, "used_gear.gear_id::text = lower("+args.bind(f.GearID)+")")
+		}
 	}
 	switch f.ElectricMode {
 	case "exclude_electric":

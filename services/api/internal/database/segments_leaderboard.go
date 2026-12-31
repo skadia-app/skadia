@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 func (db *DB) GetSegmentLeaderboard(ctx context.Context, segmentID, sportType string, isReverse *bool, gearID string, onlyUserID string) ([]model.SegmentEffort, error) {
@@ -36,15 +36,8 @@ func (db *DB) GetSegmentLeaderboardWithQuery(ctx context.Context, q model.Segmen
 	if q.Scope == "" {
 		q.Scope = "current_version"
 	}
-	q.ElectricMode = strings.TrimSpace(q.ElectricMode)
-	if q.ElectricMode == "" {
-		q.ElectricMode = "all"
-	}
-	if q.ElectricMode != "all" && q.ElectricMode != "exclude_electric" && q.ElectricMode != "only_electric" {
-		return nil, fmt.Errorf("%w: invalid leaderboard electric mode", ErrSegmentValidation)
-	}
-	q.SportType, q.SubType = strings.TrimSpace(q.SportType), strings.TrimSpace(q.SubType)
-	if err := validateLeaderboardSubType(q.SportType, q.SubType); err != nil {
+	q.SportType = strings.TrimSpace(q.SportType)
+	if err := checkEffortFilter(&q.SegmentEffortFilter, q.SportType); err != nil {
 		return nil, err
 	}
 	scope, err := db.segmentLeaderboardScope(ctx, q)
@@ -83,25 +76,6 @@ func (db *DB) GetSegmentLeaderboardWithQuery(ctx context.Context, q model.Segmen
 		return nil, fmt.Errorf("get leaderboard: %w", err)
 	}
 	return efforts, nil
-}
-
-// validateLeaderboardSubType accepts the subtypes of the sport, or of any sport
-// if none is given.
-func validateLeaderboardSubType(sportType, subType string) error {
-	if subType == "" || subType == sport.ParentOnlySubTypeSentinel {
-		return nil
-	}
-	sports := sport.AllSports()
-	if sportType != "" {
-		def, _ := sport.GetSportDef(sportType)
-		sports = []sport.SportDef{def}
-	}
-	for _, def := range sports {
-		if _, ok := def.SubTypes[subType]; ok {
-			return nil
-		}
-	}
-	return fmt.Errorf("%w: unknown leaderboard subtype", ErrSegmentValidation)
 }
 
 // Line courses rank equivalent versions together. Checkpoint courses use
@@ -308,6 +282,11 @@ func (db *DB) resolveSegmentLeaderboardGroup(ctx context.Context, segmentID, sco
 		if groupID == "" {
 			return "", fmt.Errorf("%w: equivalence_group leaderboard scope requires group id", ErrSegmentValidation)
 		}
+		parsed, err := uuid.Parse(groupID)
+		if err != nil {
+			return "", fmt.Errorf("%w: invalid leaderboard group id", ErrSegmentValidation)
+		}
+		groupID = parsed.String()
 		var exists bool
 		if err := db.Pool.QueryRow(ctx, `
 			SELECT EXISTS (

@@ -100,7 +100,10 @@ func TestSegmentLeaderboardResponse_DB(t *testing.T) {
 				t.Errorf("%s: %d %s", query, rec.Code, rec.Body)
 			}
 		}
-		for _, query := range []string{"from=2026-02-30", "to=tomorrow", "from=2026-05-15&to=2026-05-14", "sub_type=no_such_subtype"} {
+		for _, query := range []string{
+			"from=2026-02-30", "to=tomorrow", "from=2026-05-15&to=2026-05-14", "sub_type=no_such_subtype",
+			"scope=equivalence_group&leaderboard_equivalence_group_id=unknown",
+		} {
 			if rec := get(fast, board+"&"+query); rec.Code != http.StatusUnprocessableEntity {
 				t.Errorf("%s: %d %s", query, rec.Code, rec.Body)
 			}
@@ -124,7 +127,7 @@ func TestSegmentLeaderboardResponse_DB(t *testing.T) {
 		}
 		exec(`UPDATE segment_efforts SET in_leaderboard = false WHERE user_id = $1 AND elapsed_time_s = 45`, fast)
 		code, body := times(fast, "")
-		if code != http.StatusOK || body["count"] != 2.0 {
+		if code != http.StatusOK || body["count"] != 2.0 || body["filterable"] != true {
 			t.Fatalf("%d %v", code, body)
 		}
 		got := body["performances"].([]any)
@@ -135,7 +138,7 @@ func TestSegmentLeaderboardResponse_DB(t *testing.T) {
 		}
 		for field, want := range map[string]any{
 			"elapsed_time_s": 48.0, "ranked": true, "own_rank": 1.0, "own_best_time_s": 48.0, "is_electric": false,
-			"day": "2026-05-14", "traversal_started_at": "2026-05-14T11:30:00Z", "avg_heart_rate": 150.0, "avg_power_w": nil,
+			"day": "2026-05-14", "traversal_started_at": "2026-05-14T11:30:00Z", "avg_heart_rate": 150.0, "avg_power_w": nil, "other_copies": nil,
 		} {
 			if ranked[field] != want {
 				t.Errorf("%s = %v, want %v", field, ranked[field], want)
@@ -144,14 +147,19 @@ func TestSegmentLeaderboardResponse_DB(t *testing.T) {
 		if other["ranked"] != false || other["own_rank"] != nil || other["own_best_time_s"] != nil {
 			t.Errorf("time without a rank: %v", other)
 		}
-		for query, want := range map[string]float64{"from=2026-05-14": 2, "from=2026-05-15": 0, "is_reverse=true": 0} {
+		for query, want := range map[string]float64{"from=2026-05-14": 2, "from=2026-05-15": 0, "sub_type=generic": 0, "gear_id=none": 2, "gear_id=unknown": 0, "scope=sport_overall": 2} {
 			if code, body := times(fast, query); code != http.StatusOK || body["count"] != want {
 				t.Errorf("%s: %d %v", query, code, body)
 			}
 		}
-		for _, query := range []string{"from=2026-02-30", "to=tomorrow", "from=2026-05-15&to=2026-05-14"} {
-			if code, _ := times(fast, query); code != http.StatusUnprocessableEntity {
-				t.Errorf("%s: %d", query, code)
+		for query, want := range map[string]int{
+			"from=2026-02-30": 422, "from=2026-05-15&to=2026-05-14": 422, "sub_type=no_such_subtype": 422, "electric_mode=maybe": 422,
+			"scope=current_version": 422, "scope=equivalence_group": 422,
+			"scope=equivalence_group&leaderboard_equivalence_group_id=" + uuid.NewString():          404,
+			"scope=equivalence_group&leaderboard_equivalence_group_id=urn:uuid:" + uuid.NewString(): 404,
+		} {
+			if code, _ := times(fast, query); code != want {
+				t.Errorf("%s: %d, want %d", query, code, want)
 			}
 		}
 	})

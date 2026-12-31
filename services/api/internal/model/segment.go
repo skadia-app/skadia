@@ -458,13 +458,19 @@ type CheckpointMatchedEffort struct {
 	ControlHits []CheckpointControlHit `json:"-"`
 }
 
+// NoGear as SegmentEffortFilter.GearID asks for activities without gear.
+const NoGear = "none"
+
 // SegmentEffortFilter limits which times of a segment belong to a ranking, on
 // the leaderboard and among one's own times.
 type SegmentEffortFilter struct {
 	// IsReverse is relative to the segment's reference version. nil means both
 	// directions.
-	IsReverse    *bool
-	GearID       string
+	IsReverse *bool
+	// GearID is the primary gear of the activity, or NoGear for activities
+	// without one. Empty means any.
+	GearID string
+	// ElectricMode is all, exclude_electric or only_electric.
 	ElectricMode string
 	// SubType is the subtype of the activity, or sport.ParentOnlySubTypeSentinel
 	// for activities without one. Empty means any.
@@ -491,6 +497,11 @@ type SegmentPerformanceQuery struct {
 	SegmentEffortFilter
 	SegmentID string
 	UserID    string
+	// Scope chooses the course whose times are comparable and have ranks:
+	// equivalence_group with LeaderboardEquivalenceGroupID, sport_overall for all
+	// versions together, or empty for the course of the reference version.
+	Scope                         string
+	LeaderboardEquivalenceGroupID string
 }
 
 // SegmentVersionPeriod is the public part of a version used to compare times
@@ -571,8 +582,8 @@ type SegmentVersions struct {
 
 // SegmentPerformance represents a single effort on a segment with associated activity metadata.
 // IsReverse is relative to the segment's reference version. Comparable says that
-// the effort's version shares today's leaderboard group with that version, and
-// Ranked that the segment lets the time into its rankings. A time with both has
+// the effort belongs to the course asked for, today's unless the query names
+// another, and Ranked that the segment lets the time into its rankings. A time with both has
 // OwnRank and OwnBestTimeS: its rank among the user's own times in the same sport
 // and direction and the fastest of them. Ranked is always present: a client
 // recognizes by it that the server computes the ranks.
@@ -601,6 +612,24 @@ type SegmentPerformance struct {
 	GearName             *string  `json:"gear_name,omitempty"`
 	GearType             *string  `json:"gear_type,omitempty"`
 	Timezone             *string  `json:"timezone,omitempty"`
+	// OtherCopies are further stored copies of the traversal that match the
+	// filter as well and differ from this one in subtype, motor or gear.
+	OtherCopies []SegmentPerformanceCopy `json:"other_copies,omitempty"`
+}
+
+// SegmentPerformanceCopy is what a stored copy of a traversal can be filtered
+// by. SubType is sport.ParentOnlySubTypeSentinel for an activity without one.
+type SegmentPerformanceCopy struct {
+	SubType    string  `json:"sub_type"`
+	IsElectric bool    `json:"is_electric"`
+	GearID     *string `json:"gear_id,omitempty"`
+	GearName   *string `json:"gear_name,omitempty"`
+}
+
+// SameTraits compares what a filter can tell apart.
+func (c SegmentPerformanceCopy) SameTraits(other SegmentPerformanceCopy) bool {
+	sameGear := c.GearID == nil && other.GearID == nil || c.GearID != nil && other.GearID != nil && *c.GearID == *other.GearID
+	return sameGear && c.SubType == other.SubType && c.IsElectric == other.IsElectric
 }
 
 // DetectedLap represents an automatically detected lap/round within an activity.
