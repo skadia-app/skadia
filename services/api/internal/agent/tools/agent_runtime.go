@@ -129,8 +129,7 @@ func (r *AgentToolRuntime) releaseDeclaredExternalRead(ctx context.Context, req 
 	}
 	var args any
 	if len(call.Args) > 0 {
-		var parsed any
-		if json.Unmarshal(call.Args, &parsed) == nil {
+		if parsed, err := decodeReadArgs(call.Args); err == nil {
 			args = sanitizeAuditValue(parsed)
 		}
 	}
@@ -235,8 +234,7 @@ func (r *AgentToolRuntime) PublicToolCallArgs(toolName string, args json.RawMess
 			return agent.PublicRulePreviewArgs(args), true
 		}
 		clean := stripExternalReadConsentArgs(args)
-		var parsed any
-		if err := json.Unmarshal(clean, &parsed); err == nil {
+		if parsed, err := decodeReadArgs(clean); err == nil {
 			if toolName == previewSelectionTool {
 				limitEnteredActivityIDs(parsed)
 			}
