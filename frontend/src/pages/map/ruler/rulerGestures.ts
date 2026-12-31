@@ -99,7 +99,7 @@ export function attachRulerGestures(map: MapLibreMap, current: () => RulerGestur
   function refresh(crosshair = current().crosshair) {
     if (drag.isPressed()) return
     const { placement, onTarget, onPointer } = current()
-    onPointer(panned ? null : mouse)
+    onPointer(placement && !crosshair && !panned ? mouse : null)
     const hit = !crosshair && mouse ? hitAtPointer(mouse) : null
     canvas.style.cursor = pointerCursor(hit, placement)
     if (!placement || hit) onTarget(null)

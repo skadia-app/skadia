@@ -417,6 +417,21 @@ it('places the readout beside the pointer, inside the map and only for mouse pla
   }
 })
 
+it('withholds hidden pointer updates and restores the stationary pointer when placement resumes', () => {
+  const { emit, update, onPointer, onTarget } = setup()
+  update({ placement: null })
+  emit('mousemove', 60, 40)
+  expect(onPointer).toHaveBeenLastCalledWith(null)
+  expect(onTarget).toHaveBeenLastCalledWith(null)
+
+  update({ placement: { kind: 'append' } })
+  expect(onPointer).toHaveBeenLastCalledWith(expect.objectContaining({ x: 60, y: 40 }))
+  expect(onTarget).toHaveBeenLastCalledWith({ lng: 60, lat: 40 })
+
+  update({ crosshair: true })
+  expect(onPointer).toHaveBeenLastCalledWith(null)
+})
+
 it('reports the pointer over points too, follows a dragged point and withholds it during a pan', () => {
   const { canvas, emit, update, onPointer } = setup()
   emit('mousemove', 60, 40)

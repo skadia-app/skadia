@@ -4,7 +4,7 @@ import type { UnitFormatOptions } from '@/lib/units'
 import { measureArea } from './area'
 import { arc } from './geometry'
 import { pathDistances } from './paths'
-import type { Leg, Measurement, Point, Sample, Span } from './types'
+import type { Leg, Measurement, Point, Problem, Sample, Span } from './types'
 
 export function totals(legs: Leg[], closed: boolean) {
   const error = legs.find(leg => leg.error)?.error
@@ -28,7 +28,7 @@ export function shownTotal(
 export function pointerTotal(
   value: Pick<Measurement, 'mode' | 'closed'>,
   confirmed: number | null,
-  preview: { problem: string | null; reading: { total: number; closed: boolean } | null } | null,
+  preview: { problem: Problem | null; reading: { total: number; closed: boolean } | null } | null,
 ) {
   if (preview?.problem && preview.problem !== 'duplicate') return null
   return shownTotal(value, confirmed, preview?.reading).length
