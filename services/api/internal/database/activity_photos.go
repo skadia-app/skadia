@@ -128,9 +128,12 @@ func (db *DB) MoveImportedPhotoToLeg(ctx context.Context, userID, photoID, legID
 	return tag.RowsAffected() > 0, nil
 }
 
+// activityPhotoReturnTie lists the equally close holders of a photo, each with
+// the hidden recording it would remember as the photo's origin, if any.
 type activityPhotoReturnTie struct {
 	PhotoID   string
 	HolderIDs []string
+	OriginIDs []*string
 }
 
 // returnActivityPhotosTx hands the photos of activities that are about to be
@@ -138,14 +141,18 @@ type activityPhotoReturnTie struct {
 // activity or the sources of a merged one. A photo goes back to the recording
 // it came from. One added to the whole goes to the recording closest to the
 // time it was taken. Among equally close ones the primary of their group comes
-// first, then the earliest. Photos stay with the deleted activity, and are
-// deleted with it, when nothing remains or their recording goes too.
+// first, then the earliest. If the recording a photo came from is deleted too,
+// the photo goes to what remains of that recording in the same way, or else to
+// what remains of the activity it is on. Photos are deleted with their activity
+// only when nothing remains of it.
 //
 // A recording that is still merged into another result is not shown itself, so
-// that result gets the photo and remembers where it came from.
+// that result gets the photo. A photo with a known origin remembers the
+// recording it was given to. If the result hides several that fit, the photo
+// keeps no origin, so that its time decides once that result is removed.
 //
 // restoredSourceIDs are the sources of deletedIDs[0] whose links have already
-// been removed. Equal-time candidates for photos without a recorded origin
+// been removed. Equal-time candidates for photos whose origin does not remain
 // are retained so the final group primary can decide after the deletion.
 func returnActivityPhotosTx(ctx context.Context, tx pgx.Tx, userID string, deletedIDs, restoredSourceIDs []string) ([]activityPhotoReturnTie, error) {
 	if len(deletedIDs) == 0 {
@@ -176,29 +183,40 @@ func returnActivityPhotosTx(ctx context.Context, tx pgx.Tx, userID string, delet
 			FROM part JOIN holder ON holder.part_id = part.id
 			JOIN recording_group_members member ON member.activity_id = holder.id
 			GROUP BY part.whole_id
+		), photo AS (
+			SELECT id, activity_id, source_activity_id, taken_at,
+				(source_activity_id <> ALL($2::uuid[])) IS TRUE AS origin_remains
+			FROM activity_photos WHERE user_id = $1 AND activity_id = ANY($2::uuid[])
+		), choice AS (
+			SELECT id AS photo_id, NULL::uuid AS whole_id, source_activity_id AS part_id FROM photo WHERE origin_remains
+			UNION ALL
+			SELECT photo.id, part.whole_id, part.id FROM photo
+			JOIN part ON part.whole_id IN (photo.source_activity_id, photo.activity_id)
+			WHERE NOT photo.origin_remains
 		), candidate AS (
-			SELECT p.id AS photo_id, p.source_activity_id, h.id AS activity_id,
+			SELECT DISTINCT ON (p.id, c.whole_id, h.id) p.id AS photo_id, c.whole_id, h.id AS activity_id,
+				CASE WHEN p.source_activity_id IS NOT NULL AND COUNT(*) OVER (PARTITION BY p.id, c.whole_id, h.id) = 1
+					THEN NULLIF(c.part_id, h.id) END AS origin_id,
+				(c.whole_id <> COALESCE(p.source_activity_id, p.activity_id)) IS TRUE AS is_fallback,
 				GREATEST(h.started_at - p.taken_at, p.taken_at - h.ended_at, interval '0') AS distance,
 				h.is_group_secondary, (h.id = lead.id) IS TRUE AS is_lead, h.started_at
-			FROM activity_photos p
-			LEFT JOIN part ON part.whole_id = p.activity_id AND p.source_activity_id IS NULL
-			JOIN holder h ON h.part_id = COALESCE(p.source_activity_id, part.id)
-			LEFT JOIN lead ON lead.whole_id = p.activity_id
-			WHERE p.user_id = $1 AND p.activity_id = ANY($2::uuid[])
+			FROM photo p JOIN choice c ON c.photo_id = p.id
+			JOIN holder h ON h.part_id = c.part_id
+			LEFT JOIN lead ON lead.whole_id = c.whole_id
+			ORDER BY p.id, c.whole_id, h.id
 		), target AS (
-			SELECT DISTINCT ON (photo_id) photo_id, activity_id, distance FROM candidate
-			ORDER BY photo_id, distance, is_group_secondary, is_lead DESC, started_at, activity_id
+			SELECT DISTINCT ON (photo_id) photo_id, whole_id, activity_id, origin_id, distance FROM candidate
+			ORDER BY photo_id, is_fallback, distance, is_group_secondary, is_lead DESC, started_at, activity_id
 		), moved AS (
 			UPDATE activity_photos p
-			SET activity_id = target.activity_id, source_activity_id = NULLIF(p.source_activity_id, target.activity_id)
+			SET activity_id = target.activity_id, source_activity_id = target.origin_id
 			FROM target WHERE p.id = target.photo_id
 			RETURNING p.id
 		)
-		SELECT c.photo_id::text, array_agg(DISTINCT c.activity_id::text)
-		FROM candidate c JOIN target t ON t.photo_id = c.photo_id AND t.distance = c.distance
+		SELECT c.photo_id::text, array_agg(c.activity_id::text ORDER BY c.activity_id), array_agg(c.origin_id::text ORDER BY c.activity_id)
+		FROM candidate c JOIN target t ON t.photo_id = c.photo_id AND t.whole_id = c.whole_id AND t.distance = c.distance
 		JOIN moved ON moved.id = c.photo_id
-		WHERE c.source_activity_id IS NULL
-		GROUP BY c.photo_id HAVING COUNT(DISTINCT c.activity_id) > 1`,
+		GROUP BY c.photo_id HAVING COUNT(*) > 1`,
 		userID, deletedIDs, restoredSourceIDs)
 	if err != nil {
 		return nil, fmt.Errorf("return photos to the remaining recordings: %w", err)
@@ -212,32 +230,34 @@ func returnActivityPhotosTx(ctx context.Context, tx pgx.Tx, userID string, delet
 
 // retargetActivityPhotoTiesTx resolves only the equal-time choices captured
 // before deletion. The group triggers have now selected the primary using the
-// surviving fusion topology; a photo's recorded origin and distance rule
+// surviving fusion topology; an origin that remains and the distance rule
 // were already resolved and never enter this second choice.
 func retargetActivityPhotoTiesTx(ctx context.Context, tx pgx.Tx, userID string, ties []activityPhotoReturnTie) error {
 	if len(ties) == 0 {
 		return nil
 	}
 	var photoIDs, holderIDs []string
+	var originIDs []*string
 	for _, tie := range ties {
-		for _, holderID := range tie.HolderIDs {
+		for i, holderID := range tie.HolderIDs {
 			photoIDs = append(photoIDs, tie.PhotoID)
 			holderIDs = append(holderIDs, holderID)
+			originIDs = append(originIDs, tie.OriginIDs[i])
 		}
 	}
 	if _, err := tx.Exec(ctx, `WITH target AS (
-			SELECT DISTINCT ON (p.id) p.id AS photo_id, a.id AS activity_id
-			FROM unnest($2::uuid[], $3::uuid[]) c(photo_id, holder_id)
+			SELECT DISTINCT ON (p.id) p.id AS photo_id, a.id AS activity_id, c.origin_id
+			FROM unnest($2::uuid[], $3::uuid[], $4::uuid[]) c(photo_id, holder_id, origin_id)
 			JOIN activity_photos p ON p.id = c.photo_id
 			JOIN activities a ON a.id = c.holder_id
 			LEFT JOIN recording_group_members m ON m.activity_id = a.id
 			LEFT JOIN recording_groups g ON g.id = m.group_id
-			WHERE p.user_id = $1 AND a.user_id = $1 AND p.source_activity_id IS NULL
+			WHERE p.user_id = $1 AND a.user_id = $1
 			ORDER BY p.id, a.is_group_secondary, (g.primary_activity_id = a.id) IS TRUE DESC, a.started_at, a.id
 		)
-		UPDATE activity_photos p SET activity_id = target.activity_id
+		UPDATE activity_photos p SET activity_id = target.activity_id, source_activity_id = target.origin_id
 		FROM target WHERE p.id = target.photo_id AND p.activity_id IS DISTINCT FROM target.activity_id`,
-		userID, photoIDs, holderIDs); err != nil {
+		userID, photoIDs, holderIDs, originIDs); err != nil {
 		return fmt.Errorf("retarget equal-time photos: %w", err)
 	}
 	return nil
