@@ -134,6 +134,7 @@ func TestServerLogins(t *testing.T) {
 	setup(t)
 	server := serverLoginPool(t, asLogin(t, pool, dbrole.API))
 	mapPool := serverLoginPool(t, asLogin(t, pool, dbrole.MapWork))
+	mlPool := serverLoginPool(t, asLogin(t, pool, dbrole.ML))
 	startCheck(t, server)
 
 	t.Run("owned tables", func(t *testing.T) {
@@ -166,6 +167,19 @@ func TestServerLogins(t *testing.T) {
 			work["own "+sequence] = "SELECT UPDATE USAGE"
 		}
 		requireSame(t, "map login", textRows(t, pool, effectiveRights, dbrole.MapWork), work)
+
+		// The test suite of the service compares the columns with its statements.
+		ml := map[string]string{"database": "CONNECT TEMPORARY", "schema public": "USAGE", "schema skadia_task": "USAGE",
+			"function set_config(text,text,boolean)": "EXECUTE", "role ml": "INHERIT", "relation skadia_counted_activities": "SELECT", "relation skadia_activity_recordings": "SELECT",
+			"relation activity_photos": "SELECT UPDATE", "relation analytics_cache": "INSERT SELECT UPDATE", "relation background_jobs": "INSERT SELECT UPDATE",
+			"relation gear": "INSERT SELECT", "relation gear_documents": "SELECT UPDATE", "relation import_log": "SELECT UPDATE",
+			"relation user_daily_features": "INSERT SELECT UPDATE", "relation user_files": "SELECT UPDATE"}
+		for name := range strings.FieldsSeq(`activities activity_fusion_memberships activity_rr_intervals health_readiness_scores health_sleep pmc_daily
+			recording_group_members user_enrichment_settings user_readiness_preferences users
+			skadia_task.activity_streams skadia_task.health_daily_summary skadia_task.health_hrv_night_values skadia_task.health_snapshots`) {
+			ml["relation "+name] = "SELECT"
+		}
+		requireSame(t, "login of the ML service", textRows(t, pool, effectiveRights, dbrole.ML), ml)
 		if open := textRows(t, pool, `SELECT p.oid::regprocedure::text,'' FROM pg_proc p,aclexplode(p.proacl) a
             WHERE p.prosecdef AND a.grantee=skadia_db_role('skadia_functions')::regrole`); len(open) != 0 {
 			t.Errorf("the group opens functions with the rights of their owner: %v", open)
@@ -235,12 +249,13 @@ func TestServerLogins(t *testing.T) {
 		startCheck(t, server)
 	})
 
-	t.Run("sessions", func(t *testing.T) { checkServerLoginSessions(t, pool, server, mapPool) })
+	t.Run("sessions", func(t *testing.T) { checkServerLoginSessions(t, pool, server, mapPool, mlPool) })
 
 	// The way back returns the tables and removes the logins.
 	t.Run("back and forward", func(t *testing.T) {
 		server.Close()
 		mapPool.Close()
+		mlPool.Close()
 		at := slices.IndexFunc(all, func(m embeddedMigration) bool { return strings.HasSuffix(m.name, "_server_logins.up.sql") })
 		if at < 1 {
 			t.Fatal("no migration")
@@ -308,6 +323,12 @@ func checkServerLoginProblems(t *testing.T, pool *pgxpool.Pool) {
 		{"right to create in a schema", login("GRANT CREATE ON SCHEMA public TO %I", "skadia_api"), true, []string{"Login skadia_api_", "has additional rights"}},
 		{"right to create a schema", login("GRANT CREATE ON DATABASE "+pool.Config().ConnConfig.Database+" TO %I", "skadia_api"), true, []string{"Login skadia_api_", "has additional rights"}},
 		{"right to pass on", login("GRANT USAGE ON SCHEMA dem TO %I WITH GRANT OPTION", "skadia_mapwork"), true, []string{"Login skadia_mapwork_", "has additional rights"}},
+		{"rights of the ML service", login("REVOKE sk_task_ml_%s FROM %%I", "skadia_ml"), true, []string{"A right is missing: GRANT sk_task_ml_", "WITH INHERIT TRUE, SET FALSE"}},
+		{"assumed role of the ML service", login("GRANT sk_task_ml_%s TO %%I WITH INHERIT TRUE, SET TRUE", "skadia_ml"), true, []string{"Login skadia_ml_", "has additional rights"}},
+		{"additional role of the ML service", login("GRANT sk_task_jobs_%s TO %%I WITH INHERIT TRUE, SET FALSE", "skadia_ml"), true, []string{"Login skadia_ml_", "has additional rights"}},
+		{"path of the ML service", login("ALTER ROLE %I RESET search_path", "skadia_ml"), true, []string{"A right is missing: ALTER ROLE skadia_ml_", "SET search_path=skadia_task, public"}},
+		{"additional right of the ML service", login("GRANT SELECT (password_hash) ON users TO %I", "skadia_ml"), true, []string{"Login skadia_ml_", "has additional rights"}},
+		{"object of the ML service", login("CREATE SCHEMA synthetic AUTHORIZATION %I", "skadia_ml"), true, []string{"Login skadia_ml_", "has additional rights"}},
 		{"missing rule for objects", "DROP EVENT TRIGGER skadia_map_ddl", true, []string{"skadia_map_ddl differs"}},
 		{"inactive rule for objects", "ALTER EVENT TRIGGER skadia_map_ddl DISABLE", true, []string{"skadia_map_ddl differs"}},
 		{"changed rule for objects", "ALTER FUNCTION skadia_rules.map_ddl() SECURITY INVOKER", true, []string{"skadia_map_ddl differs"}},
@@ -436,7 +457,7 @@ func checkServerLoginObjects(t *testing.T, pool, server, mapPool *pgxpool.Pool) 
 // checkServerLoginSessions lets the API login look after the work of every
 // login of the server: whether a writer has left, ending its statements, and
 // ending the sessions of a server that has failed.
-func checkServerLoginSessions(t *testing.T, owner, server, mapPool *pgxpool.Pool) {
+func checkServerLoginSessions(t *testing.T, owner, server, mapPool, mlPool *pgxpool.Pool) {
 	ctx := t.Context()
 	jobs, err := server.Acquire(ctx)
 	if err != nil {
@@ -456,7 +477,7 @@ func checkServerLoginSessions(t *testing.T, owner, server, mapPool *pgxpool.Pool
 		}
 		return gone
 	}
-	for _, pool := range []*pgxpool.Pool{owner, server, mapPool} {
+	for _, pool := range []*pgxpool.Pool{owner, server, mapPool, mlPool} {
 		login := pool.Config().ConnConfig.User
 		conn, err := pool.Acquire(ctx)
 		if err != nil {
@@ -593,11 +614,26 @@ func TestServerLoginsWithoutSuperuser(t *testing.T) {
 	if problems := textRows(t, api, "SELECT problem,advice FROM skadia_start_problems($1,true)", program); len(problems) != 0 {
 		t.Fatalf("problems after the setup: %v", problems)
 	}
-	checkServerLoginSessions(t, pool, api, maps)
+	checkServerLoginSessions(t, pool, api, maps, serverLoginPool(t, asLogin(t, pool, dbrole.ML)))
 
 	execRuleSQL(t, admin, "REVOKE "+dbrole.ForDatabase(dbrole.API, database)+" FROM "+owner+" GRANTED BY "+owner)
 	var warned bool
 	if err := api.QueryRow(ctx, "SELECT bool_or(problem LIKE 'The sessions of these logins cannot be read%') AND NOT bool_or(stops) FROM skadia_start_problems($1,true)", program).Scan(&warned); err != nil || !warned {
 		t.Fatalf("no warning about unreadable sessions: %v", err)
+	}
+
+	paths, err := filepath.Glob("migrations/*_ml_login.down.sql")
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("way back of the login for the ML service: %v, %v", paths, err)
+	}
+	down, err := os.ReadFile(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Where the setup never ran, the owner does not have the rights of this role.
+	execRuleSQL(t, pool, "REVOKE "+dbrole.ForDatabase("sk_task_ml", database)+" FROM "+dbrole.ForDatabase(dbrole.ML, database))
+	execRuleSQL(t, pool, string(down))
+	if left := textRows(t, admin, "SELECT rolname::text,'' FROM pg_roles WHERE rolname IN (skadia_db_role('skadia_ml'),skadia_db_role('sk_task_ml'))"); len(left) != 0 {
+		t.Errorf("roles left on the way back: %v", left)
 	}
 }

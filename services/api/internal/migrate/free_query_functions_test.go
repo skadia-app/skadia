@@ -31,13 +31,14 @@ func functionRights(t *testing.T, pool *pgxpool.Pool, operator string) map[strin
 			AND has_function_privilege(r.rolname, p.oid, 'EXECUTE')`)
 }
 
-// keepFunctions leaves out the functions that later migrations have added.
+// keepFunctions leaves out the functions that later migrations have added, and
+// the role of the ML service, which is newer as well.
 func keepFunctions(rights, functions map[string]string) map[string]string {
 	rights = maps.Clone(rights)
 	maps.DeleteFunc(rights, func(key, _ string) bool {
-		_, function, _ := strings.Cut(key, " ")
+		role, function, _ := strings.Cut(key, " ")
 		_, known := functions[function]
-		return !known
+		return !known || strings.HasPrefix(role, "sk_task_ml_")
 	})
 	return rights
 }

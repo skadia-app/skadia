@@ -64,10 +64,15 @@ func TestMigration_ServerLogins_RoundTrip(t *testing.T) {
 	checkFunctionUpgrade(t, "_server_logins.up.sql", map[string]string{"skadia_start_problems(bigint,boolean)": ""}, true)
 }
 
+func TestMigration_MLLogin_RoundTrip(t *testing.T) {
+	checkFunctionUpgrade(t, "_ml_login.up.sql", nil, true)
+}
+
 // checkFunctionUpgrade checks a migration that adds functions of the owner.
 // callers names the purpose that may run each of them, or none. With rules,
 // it may also add objects to the schema of the rules, which no role may use,
-// and close or register functions there.
+// and close or register functions there. A purpose it adds may bring rights
+// of its own role.
 // Nothing else gains a right, and the way back restores rights and
 // definitions.
 func checkFunctionUpgrade(t *testing.T, migration string, callers map[string]string, rules bool) {
@@ -98,7 +103,7 @@ func checkFunctionUpgrade(t *testing.T, migration string, callers map[string]str
 		t.Fatal(err)
 	}
 	definitions := installedDefinitions(t, pool)
-	checkGrantRange(t, pool, migration, migration, func(_, expected, after, roles map[string]string, owner string) {
+	checkGrantRange(t, pool, migration, migration, func(before, expected, after, roles map[string]string, owner string) {
 		for signature, caller := range callers {
 			expected["owner function "+signature] = owner
 			expected["routine public."+signature] = "{" + caller + "}"
@@ -109,6 +114,17 @@ func checkFunctionUpgrade(t *testing.T, migration string, callers map[string]str
 				var may bool
 				if err := pool.QueryRow(ctx, "SELECT has_function_privilege($1,$2,'EXECUTE')", role, "public."+signature).Scan(&may); err != nil || may != (id == caller) {
 					t.Errorf("%s may execute %s: %t, %v", id, signature, may, err)
+				}
+			}
+		}
+		for id, role := range roles {
+			if _, known := before["role "+role]; known {
+				continue
+			}
+			for key, value := range after {
+				if strings.Contains(key, role) || strings.HasPrefix(key, "purpose "+id+" ") || strings.HasSuffix(key, ".sk_rule_"+id) ||
+					value == strings.TrimSuffix(expected[key], "}")+","+id+"}" {
+					expected[key] = value
 				}
 			}
 		}
