@@ -40,6 +40,13 @@ func routeDefaultsMatch(columns []importColumn) bool {
 	return len(expected) == 0
 }
 
+// chosenWays selects one row for each way of the file: the ferry before the
+// road, otherwise the row read last. columns can refer to the row as s.
+func chosenWays(schema, columns string) string {
+	return fmt.Sprintf(`SELECT DISTINCT ON (osm_id) %s FROM %s.osm_ways s
+		ORDER BY osm_id, (highway = 'ferry') DESC, ctid DESC`, columns, schema)
+}
+
 // Keep the target column order with the SELECT used by both load paths.
 func wayRows(schema, cols string, enrich bool) (string, []string) {
 	derived := []string{"length_m"}
@@ -51,9 +58,8 @@ func wayRows(schema, cols string, enrich bool) (string, []string) {
 		join = " LEFT JOIN (" + routeFlags(schema, "") + ") f ON f.way_osm_id = latest.osm_id"
 	}
 	return fmt.Sprintf(`SELECT latest.*, ST_Length(latest.geom::geography) AS length_m%s
-		FROM (SELECT DISTINCT ON (osm_id) %s FROM %s.osm_ways
-		      ORDER BY osm_id, (highway = 'ferry') DESC, ctid DESC) latest%s
-		ORDER BY latest.geom`, flags, cols, schema, join), derived
+		FROM (%s) latest%s
+		ORDER BY latest.geom`, flags, chosenWays(schema, cols), join), derived
 }
 
 func regionRows(schema, table string) string {
