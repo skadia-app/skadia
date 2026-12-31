@@ -18,7 +18,8 @@ func TestRestoredLiftsCountWithoutTheirEfforts(t *testing.T) {
 	userID := createTestUser(t, pool)
 	now := time.Now().UTC().Truncate(time.Second)
 	sourceUser, oldActivity := uuid.NewString(), uuid.NewString()
-	confirmedPair, reviewedPair, rejectedPair := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	confirmedPair, reviewedPair, partlyRejectedPair := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	openPair, rejectedPair := uuid.NewString(), uuid.NewString()
 	lifts := []struct {
 		effort              any
 		source              string
@@ -34,13 +35,19 @@ func TestRestoredLiftsCountWithoutTheirEfforts(t *testing.T) {
 		5: {confirmedPair, "osm", true, false, "osm"},
 		6: {reviewedPair, "osm", false, false, "osm"},
 		7: {reviewedPair, "osm", true, false, "heuristic"},
-		8: {rejectedPair, "osm", true, false, "osm"},
-		9: {rejectedPair, "osm", false, true, "heuristic"},
+		// It counts as long as one lift is confirmed and not rejected, whichever.
+		8: {partlyRejectedPair, "osm", true, true, "osm"},
+		9: {partlyRejectedPair, "osm", true, false, "heuristic"},
 		// Without an effort in the export the lift did not count before.
 		10: {nil, "osm", true, false, "osm"},
+		// A confirmation of the open one would count the ride.
+		11: {openPair, "osm", false, true, "osm"},
+		12: {openPair, "osm", false, false, "heuristic"},
+		13: {rejectedPair, "osm", true, true, "heuristic"},
+		14: {rejectedPair, "osm", false, true, "osm"},
 	}
-	// The rides 0, 1, 4 and 7. A review of 2 adds one.
-	const wantCount, unreviewed = 4, 2
+	// The rides 0, 1, 4, 7 and 9. A review of 2 or 12 adds one.
+	const wantCount = 5
 
 	start := func(i int) time.Time { return now.Add(time.Duration(i) * 10 * time.Minute) }
 	stamp := func(at time.Time) string { return at.Format(time.RFC3339) }
@@ -122,15 +129,17 @@ func TestRestoredLiftsCountWithoutTheirEfforts(t *testing.T) {
 	}
 	expectCount("recounted", wantCount)
 
-	var candidateID string
-	if err := pool.QueryRow(ctx, `SELECT id FROM activity_lift_candidates WHERE activity_id = $1 AND started_at = $2`,
-		activityID, start(unreviewed)).Scan(&candidateID); err != nil {
-		t.Fatal(err)
+	for i, unreviewed := range []int{2, 12} {
+		var candidateID string
+		if err := pool.QueryRow(ctx, `SELECT id FROM activity_lift_candidates WHERE activity_id = $1 AND started_at = $2`,
+			activityID, start(unreviewed)).Scan(&candidateID); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.ConfirmLiftCandidate(ctx, userID, candidateID, activityID); err != nil {
+			t.Fatal(err)
+		}
+		expectCount("confirmed another lift", wantCount+1+i)
 	}
-	if err := db.ConfirmLiftCandidate(ctx, userID, candidateID, activityID); err != nil {
-		t.Fatal(err)
-	}
-	expectCount("confirmed another lift", wantCount+1)
 }
 
 // A lift whose effort is stored with its activity keeps both, also if the

@@ -385,7 +385,6 @@ var effortReaders = map[string]effortReaderClass{
 	"internal/database/target_overlay_efforts.go:retireStaleSegmentEffortObservations": effortsUpkeep,
 	"internal/database/target_overlay_efforts.go:addSegmentEffortObservations":         effortsUpkeep,
 	"internal/enrichment/lift_enrich.go:clearStreamLifts":                              effortsUpkeep,
-	"internal/enrichment/lift_enrich.go:lookupCanonicalSegmentEffortIDTx":              effortsUpkeep,
 }
 
 var (

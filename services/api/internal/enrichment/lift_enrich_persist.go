@@ -38,11 +38,8 @@ func persistStreamLiftPlan(
 	// enrichment recovers stale activities.lift_* values).
 	//
 	// All write helpers here have *Tx variants that route via tx.Exec.
-	// Read helpers that touch only pre-existing rejected rows
-	// (IsRejectedAnySourceInWindow) keep using db.Pool: those rows are
-	// preserved by the Tx's `NOT alc.rejected_by_user` DELETE filter, so a
-	// separate-connection read returns correct results regardless of
-	// READ COMMITTED visibility.
+	// The check for rejected rows (IsRejectedAnySourceInWindow) runs on it, too:
+	// only the Tx knows if it has discarded the decisions of the user.
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return liftResult{}, 0, fmt.Errorf("enrichStreamLifts: begin tx: %w", err)
@@ -70,7 +67,7 @@ func persistStreamLiftPlan(
 		return liftResult{}, 0, err
 	}
 
-	osmMatches, err := persistSnappedLiftResults(ctx, db, tx, userID, activityID, eligibility, plan)
+	osmMatches, err := persistSnappedLiftResults(ctx, tx, userID, activityID, eligibility, plan)
 	if err != nil {
 		return liftResult{}, 0, err
 	}
@@ -126,7 +123,7 @@ func persistStreamLiftPlan(
 }
 
 func persistSnappedLiftResults(
-	ctx context.Context, db *database.DB, tx pgx.Tx, userID, activityID string,
+	ctx context.Context, tx pgx.Tx, userID, activityID string,
 	eligibility database.LiftEligibility, plan streamLiftPlan,
 ) (int, error) {
 	rides, osmCandidates, stage2 := plan.rides, plan.osmCandidates, plan.stage2
@@ -150,34 +147,41 @@ func persistSnappedLiftResults(
 	// rejected audit row pointing at it → it gets counted), bypassing the
 	// user's reject. The symmetric guard at the early-exit shuts that gap.
 	osmMatches := 0
+	mergedEfforts := map[int]string{} // by the first ride of the merge
 	for _, res := range stage2 {
 		ride := rides[res.RideIdx]
 		switch res.Action {
 		case lifts.SnapActionSnap:
+			if res.SuppressedByMerge {
+				// Only a candidate, which references the ride stored for the first of
+				// the merge. Without one all lifts of the merge are rejected.
+				effortID, stored := mergedEfforts[res.MergedRideIndices[0]]
+				if !stored {
+					continue
+				}
+				if err := insertAuditCandidateTx(ctx, tx, userID, activityID, ride.Ride, effortID); err != nil {
+					return 0, fmt.Errorf("enrichStreamLifts: insert suppressed audit candidate: %w", err)
+				}
+				continue
+			}
 			osm := osmCandidates[res.OSMCandidateIdx]
 			// Pre-check the per-ride window — the audit-row writes
 			// ride.Ride.StartedAt/EndedAt, so that is the window the
 			// rejected-window predicate is evaluated against.
-			suppressed, err := db.IsRejectedAnySourceInWindow(ctx, activityID, ride.Ride.StartedAt, ride.Ride.EndedAt)
-			if err != nil {
-				return 0, fmt.Errorf("enrichStreamLifts: check rejected window: %w", err)
+			// A merge is only gone if all its rides are rejected.
+			members := []int{res.RideIdx}
+			if res.IsCableHoldMerge {
+				members = res.MergedRideIndices
+			}
+			suppressed := true
+			for _, idx := range members {
+				rejected, err := database.IsRejectedAnySourceInWindow(ctx, tx, activityID, rides[idx].Ride.StartedAt, rides[idx].Ride.EndedAt)
+				if err != nil {
+					return 0, fmt.Errorf("enrichStreamLifts: check rejected window: %w", err)
+				}
+				suppressed = suppressed && rejected
 			}
 			if suppressed {
-				continue
-			}
-			if res.SuppressedByMerge {
-				// Audit-only candidate referencing the canonical merge's
-				// segment_effort_id. The canonical row creates the
-				// segment_effort itself; we look it up by the merged
-				// (activity, started_at) key. The lookup runs inside the
-				// Tx so the just-inserted canonical row is visible.
-				canonicalEffortID, err := lookupCanonicalSegmentEffortIDTx(ctx, tx, activityID, rides[res.MergedRideIndices[0]].Ride.StartedAt)
-				if err != nil {
-					return 0, fmt.Errorf("enrichStreamLifts: lookup canonical merge id: %w", err)
-				}
-				if err := insertAuditCandidateTx(ctx, db, tx, userID, activityID, ride.Ride, canonicalEffortID); err != nil {
-					return 0, fmt.Errorf("enrichStreamLifts: insert suppressed audit candidate: %w", err)
-				}
 				continue
 			}
 			// Canonical Stage-1 snap or canonical Stage-2 merge.
@@ -188,7 +192,9 @@ func persistSnappedLiftResults(
 			if err != nil {
 				return 0, fmt.Errorf("enrichStreamLifts: insert segment_effort: %w", err)
 			}
-			if err := insertAuditCandidateTx(ctx, db, tx, userID, activityID, ride.Ride, effortID); err != nil {
+			mergedEfforts[res.RideIdx] = effortID
+			// Only links the rejected row if this ride of a merge is rejected.
+			if err := insertAuditCandidateTx(ctx, tx, userID, activityID, ride.Ride, effortID); err != nil {
 				return 0, fmt.Errorf("enrichStreamLifts: insert audit candidate: %w", err)
 			}
 			osmMatches++
