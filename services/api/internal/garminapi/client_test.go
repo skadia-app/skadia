@@ -40,7 +40,7 @@ func open(t *testing.T, handle http.HandlerFunc) *Session {
 		_, _ = io.WriteString(w, testToken+"\n")
 	}))
 	t.Cleanup(server.Close)
-	s, err := newClient(server.URL, server.Client().Transport).Open(t.Context(), " "+testKey+"\n")
+	s, err := At(server.URL, server.Client().Transport).Open(t.Context(), " "+testKey+"\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -456,7 +456,7 @@ func TestOpenFailures(t *testing.T) {
 				_, _ = io.WriteString(w, tc.answer)
 			}))
 			defer server.Close()
-			s, err := newClient(server.URL, server.Client().Transport).Open(t.Context(), tc.key)
+			s, err := At(server.URL, server.Client().Transport).Open(t.Context(), tc.key)
 			if s != nil || !errors.Is(err, tc.want) {
 				t.Fatalf("%v, %v, want %v", s, err, tc.want)
 			}
@@ -482,7 +482,7 @@ func TestTimeoutAndCancellation(t *testing.T) {
 			return &http.Response{StatusCode: http.StatusOK, Body: body, ContentLength: -1}, nil
 		})
 		for name, transport := range map[string]http.RoundTripper{"silent": silent, "stalled": stalled} {
-			s := &Session{client: newClient(baseURL, transport), authorize: authorization("Bearer", testToken)}
+			s := &Session{client: At(baseURL, transport), authorize: authorization("Bearer", testToken)}
 			start := time.Now()
 			if _, err := s.Activity(t.Context(), 1); !errors.Is(err, ErrTimeout) || time.Since(start) != answerTimeout {
 				t.Errorf("%s: %v after %v", name, err, time.Since(start))
@@ -505,7 +505,7 @@ func TestTimeoutAndCancellation(t *testing.T) {
 
 func TestOnlyGarminOverHTTPS(t *testing.T) {
 	var asked *url.URL
-	c := newClient(New().base, transportFunc(func(r *http.Request) (*http.Response, error) {
+	c := At(New().base, transportFunc(func(r *http.Request) (*http.Response, error) {
 		asked = r.URL
 		return nil, errors.New("closed")
 	}))
