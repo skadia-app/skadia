@@ -207,7 +207,7 @@ func TestStrictServerStartup(t *testing.T) {
 		case "worker":
 			env = append(env, "SKADIA_TASK_WORKER=all", "LIBRARY_SYNC_ENABLED=true", "WORKSHOP_AUTO_TAKEOVER=true")
 		case "own logins":
-			env = append(env, "SKADIA_ACCOUNT_MODE=strict", "SKADIA_TEST_DATABASE_LOGINS=1",
+			env = append(env, "SKADIA_ACCOUNT_MODE=strict",
 				"API_DATABASE_URL="+serverLoginURL(t, dsn, dbrole.API), "MAPWORK_DATABASE_URL="+serverLoginURL(t, dsn, dbrole.MapWork))
 		case "own logins without the owner":
 			env = append(env, "DATABASE_URL=")

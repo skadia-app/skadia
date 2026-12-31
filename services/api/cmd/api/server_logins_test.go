@@ -37,7 +37,7 @@ func TestSetupCommandServerLogins(t *testing.T) {
 	logins := config.DatabaseLogins{Server: serverLoginURL(t, dsn, dbrole.API), Maps: serverLoginURL(t, dsn, dbrole.MapWork), ML: serverLoginURL(t, dsn, dbrole.ML), Readonly: loginURL(t, dsn, dbrole.Readonly)}
 	for key, value := range map[string]string{
 		"DATABASE_URL": dsn, "API_DATABASE_URL": logins.Server, "MAPWORK_DATABASE_URL": logins.Maps, "ML_DATABASE_URL": logins.ML, "READONLY_DATABASE_URL": logins.Readonly,
-		"TILES_DATABASE_URL": "", "DEV_AUTH": "false", "SKADIA_ACCOUNT_MODE": "strict", "SKADIA_TEST_DATABASE_LOGINS": "1",
+		"TILES_DATABASE_URL": "", "DEV_AUTH": "false", "SKADIA_ACCOUNT_MODE": "strict",
 	} {
 		t.Setenv(key, value)
 	}

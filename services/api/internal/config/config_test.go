@@ -91,24 +91,23 @@ func TestLoadServerLogins(t *testing.T) {
 	const owner, server, maps = "postgres://owner:c-secret@localhost/synthetic", "postgres://api:a-secret@localhost/synthetic", "postgres://maps:b-secret@localhost/synthetic"
 	const ml = "postgres://ml:d-secret@localhost/synthetic"
 	for _, tc := range []struct {
-		name, owner, server, maps, ml, allowed, mode string
-		want                                         string
+		name, owner, server, maps, ml, mode string
+		want                                string
 	}{
 		{name: "none", owner: owner},
 		{name: "nothing", want: "DATABASE_URL is required"},
-		{name: "both", owner: owner, server: server, maps: maps, allowed: "1", mode: "strict"},
-		{name: "with the ML service", owner: owner, server: server, maps: maps, ml: ml, allowed: "1", mode: "strict"},
-		{name: "only the ML service", owner: owner, ml: ml, allowed: "1", mode: "strict", want: "have to be set together"},
-		{name: "without the setup", server: server, maps: maps, allowed: "1", mode: "strict"},
-		{name: "no maps", owner: owner, server: server, allowed: "1", mode: "strict", want: "have to be set together"},
-		{name: "no server", owner: owner, maps: maps, allowed: "1", mode: "strict", want: "have to be set together"},
-		{name: "not released", owner: owner, server: server, maps: maps, mode: "strict", want: "not supported yet"},
-		{name: "unbound", owner: owner, server: server, maps: maps, allowed: "1", mode: "report", want: "need SKADIA_ACCOUNT_MODE=strict"},
-		{name: "owner", owner: owner, server: owner, maps: maps, allowed: "1", mode: "strict", want: "different logins"},
+		{name: "both", owner: owner, server: server, maps: maps, mode: "strict"},
+		{name: "with the ML service", owner: owner, server: server, maps: maps, ml: ml, mode: "strict"},
+		{name: "only the ML service", owner: owner, ml: ml, mode: "strict", want: "have to be set together"},
+		{name: "without the setup", server: server, maps: maps, mode: "strict"},
+		{name: "no maps", owner: owner, server: server, mode: "strict", want: "have to be set together"},
+		{name: "no server", owner: owner, maps: maps, mode: "strict", want: "have to be set together"},
+		{name: "unbound", owner: owner, server: server, maps: maps, mode: "report", want: "need SKADIA_ACCOUNT_MODE=strict"},
+		{name: "no other login for the setup", owner: server, server: server, maps: maps, mode: "strict"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for key, value := range map[string]string{"DATABASE_URL": tc.owner, "API_DATABASE_URL": tc.server, "MAPWORK_DATABASE_URL": tc.maps, "ML_DATABASE_URL": tc.ml,
-				ownLoginsTestEnv: tc.allowed, "SKADIA_ACCOUNT_MODE": tc.mode} {
+				"SKADIA_ACCOUNT_MODE": tc.mode} {
 				t.Setenv(key, value)
 			}
 			cfg, err := Load()
@@ -122,8 +121,11 @@ func TestLoadServerLogins(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := DatabaseLogins{Setup: tc.owner, Server: tc.server, Maps: tc.maps, ML: tc.ml, Readonly: cfg.Database.Readonly, Tiles: cfg.Database.Tiles}
-			if tc.server == "" {
+			switch tc.server {
+			case "":
 				want.Server, want.Maps = owner, owner
+			case tc.owner:
+				want.Setup = ""
 			}
 			if cfg.Database != want || cfg.Database.OwnLogins() != (tc.server != "") {
 				t.Error("unexpected logins")

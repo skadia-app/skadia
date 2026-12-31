@@ -229,7 +229,7 @@ func newBackupInstallation(t *testing.T, tools []string, own bool) *backupInstal
 	logins := []string{"READONLY_DATABASE_URL=" + loginURL(t, b.dsn, dbrole.Readonly), "TILES_DATABASE_URL=" + loginURL(t, b.dsn, dbrole.Tiles)}
 	b.serverEnv = append(accountRestartEnvironment(t, b.root, b.dsn), "BADROUTER_PROFILE_DIR="+profiles, settingChildEnv+"=1", backupChildEnv+"=server")
 	if own {
-		logins = append(logins, "SKADIA_ACCOUNT_MODE=strict", "SKADIA_TEST_DATABASE_LOGINS=1",
+		logins = append(logins, "SKADIA_ACCOUNT_MODE=strict",
 			"API_DATABASE_URL="+serverLoginURL(t, b.dsn, dbrole.API), "MAPWORK_DATABASE_URL="+serverLoginURL(t, b.dsn, dbrole.MapWork))
 		b.serverEnv = append(b.serverEnv, "DATABASE_URL=")
 	}

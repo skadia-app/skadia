@@ -36,12 +36,9 @@ type DatabaseLogins struct {
 // own. Setup is then empty in a server that somebody else sets up.
 func (d DatabaseLogins) OwnLogins() bool { return d.Server != "" && d.Server != d.Setup }
 
-// ownLoginsTestEnv allows the logins of the server processes while no
-// installation can switch to them.
-const ownLoginsTestEnv = "SKADIA_TEST_DATABASE_LOGINS"
-
 // takeServerLogins reads the logins of the server processes. Without them
-// the server works with the login of the setup, which is then required.
+// the server works with the login of the setup, which is then required. A
+// DATABASE_URL that repeats API_DATABASE_URL is no login for a setup.
 func (cfg *Config) takeServerLogins() error {
 	server, maps, ml := os.Getenv("API_DATABASE_URL"), os.Getenv("MAPWORK_DATABASE_URL"), os.Getenv("ML_DATABASE_URL")
 	switch {
@@ -52,12 +49,10 @@ func (cfg *Config) takeServerLogins() error {
 		return nil
 	case server == "" || maps == "":
 		return errors.New("API_DATABASE_URL and MAPWORK_DATABASE_URL have to be set together, also for ML_DATABASE_URL")
-	case os.Getenv(ownLoginsTestEnv) != "1":
-		return errors.New("API_DATABASE_URL and MAPWORK_DATABASE_URL are not supported yet; remove them")
 	case cfg.AccountMode != dbaccount.Strict:
 		return errors.New("API_DATABASE_URL and MAPWORK_DATABASE_URL need SKADIA_ACCOUNT_MODE=strict")
 	case server == cfg.Database.Setup:
-		return errors.New("DATABASE_URL and API_DATABASE_URL have to name different logins")
+		cfg.Database.Setup = ""
 	}
 	cfg.Database.Server, cfg.Database.Maps, cfg.Database.ML = server, maps, ml
 	return nil
