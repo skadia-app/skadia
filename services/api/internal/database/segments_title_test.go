@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func segmentTitleTestDB(t *testing.T) (*DB, string) {
@@ -90,7 +91,7 @@ func TestGetSegmentPerformancesWithoutMovingTime(t *testing.T) {
 		t.Fatalf("clear moving time: %v", err)
 	}
 
-	performances, err := db.GetSegmentPerformances(ctx, segmentID, userID, nil)
+	performances, err := db.GetSegmentPerformances(ctx, model.SegmentPerformanceQuery{SegmentID: segmentID, UserID: userID})
 	if err != nil {
 		t.Fatalf("GetSegmentPerformances: %v", err)
 	}
@@ -110,7 +111,7 @@ func TestGetSegmentPerformancesUseAutoTitleForEmptySourceUnlessManual(t *testing
 	db, userID := segmentTitleTestDB(t)
 	segmentID := insertSegmentTitleFixture(t, db, userID)
 
-	performances, err := db.GetSegmentPerformances(ctx, segmentID, userID, nil)
+	performances, err := db.GetSegmentPerformances(ctx, model.SegmentPerformanceQuery{SegmentID: segmentID, UserID: userID})
 	if err != nil {
 		t.Fatalf("GetSegmentPerformances: %v", err)
 	}

@@ -458,24 +458,39 @@ type CheckpointMatchedEffort struct {
 	ControlHits []CheckpointControlHit `json:"-"`
 }
 
-type SegmentLeaderboardQuery struct {
-	SegmentID string
-	SportType string
-	IsReverse *bool
-	GearID    string
-	// ViewerID is the signed-in account, or empty for a guest. OnlyOwn limits
-	// the rows to its efforts and includes those that others do not see.
-	ViewerID     string
-	OnlyOwn      bool
-	Scope        string
+// SegmentEffortFilter limits which times of a segment belong to a ranking, on
+// the leaderboard and among one's own times.
+type SegmentEffortFilter struct {
+	// IsReverse is relative to the segment's reference version. nil means both
+	// directions.
+	IsReverse    *bool
+	GearID       string
 	ElectricMode string
 	// SubType is the subtype of the activity, or sport.ParentOnlySubTypeSentinel
 	// for activities without one. Empty means any.
 	SubType string
 	// Days limits the day on which the activity began, where it began.
-	Days                          calendar.Range
+	Days calendar.Range
+}
+
+type SegmentLeaderboardQuery struct {
+	SegmentEffortFilter
+	SegmentID string
+	SportType string
+	// ViewerID is the signed-in account, or empty for a guest. OnlyOwn limits
+	// the rows to its efforts and includes those that others do not see.
+	ViewerID                      string
+	OnlyOwn                       bool
+	Scope                         string
 	VersionID                     string
 	LeaderboardEquivalenceGroupID string
+}
+
+// SegmentPerformanceQuery asks for the times of a user on a segment.
+type SegmentPerformanceQuery struct {
+	SegmentEffortFilter
+	SegmentID string
+	UserID    string
 }
 
 // SegmentVersionPeriod is the public part of a version used to compare times

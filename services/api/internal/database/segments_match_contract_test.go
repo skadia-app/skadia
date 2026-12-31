@@ -423,7 +423,7 @@ func TestSegmentEffortCurrentReadsIgnoreSupersededRows(t *testing.T) {
 	if len(leaderboard) != 1 {
 		t.Fatalf("leaderboard efforts = %d, want 1", len(leaderboard))
 	}
-	performances, err := db.GetSegmentPerformances(ctx, segmentID, userID, nil)
+	performances, err := db.GetSegmentPerformances(ctx, model.SegmentPerformanceQuery{SegmentID: segmentID, UserID: userID})
 	if err != nil {
 		t.Fatalf("GetSegmentPerformances: %v", err)
 	}
@@ -841,7 +841,7 @@ func TestSegmentVersionsAndPerformancesUseLiveMembership(t *testing.T) {
 	}
 	check := func(want bool) {
 		t.Helper()
-		rows, err := db.GetSegmentPerformances(ctx, id, user, nil)
+		rows, err := db.GetSegmentPerformances(ctx, model.SegmentPerformanceQuery{SegmentID: id, UserID: user})
 		if err != nil || len(rows) != 1 || rows[0].Comparable != want {
 			t.Fatalf("performances: %+v, %v, want comparable %t", rows, err, want)
 		}

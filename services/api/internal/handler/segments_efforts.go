@@ -95,17 +95,17 @@ func (h *Handler) GetSegmentLeaderboard(w http.ResponseWriter, r *http.Request) 
 	}
 
 	efforts, err := h.DB.GetSegmentLeaderboardWithQuery(r.Context(), model.SegmentLeaderboardQuery{
-		SegmentID: id,
-		SportType: sportType,
-		IsReverse: isReverse,
-		GearID:    gearID,
-		ViewerID:  userID,
+		SegmentID:    id,
+		SportType:    sportType,
+		IsReverse:    isReverse,
+		GearID:       gearID,
+		ElectricMode: electricMode,
+		SubType:      r.URL.Query().Get("sub_type"),
+		Days:         days,
+		ViewerID:     userID,
 		// Includes efforts from private activities.
 		OnlyOwn:                       userID != "" && r.URL.Query().Get("only_mine") == "true",
 		Scope:                         scope,
-		ElectricMode:                  electricMode,
-		SubType:                       r.URL.Query().Get("sub_type"),
-		Days:                          days,
 		VersionID:                     versionID,
 		LeaderboardEquivalenceGroupID: leaderboardEquivalenceGroupID,
 	})
@@ -202,7 +202,9 @@ func (h *Handler) GetSegmentPerformances(w http.ResponseWriter, r *http.Request)
 		isReverse = &b
 	}
 
-	performances, err := h.DB.GetSegmentPerformances(r.Context(), segmentID, userID, isReverse)
+	performances, err := h.DB.GetSegmentPerformances(r.Context(), model.SegmentPerformanceQuery{
+		SegmentID: segmentID, UserID: userID, IsReverse: isReverse,
+	})
 	if err != nil {
 		slog.Error("get segment performances failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to fetch performances", r.URL.Path)

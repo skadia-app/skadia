@@ -4,6 +4,7 @@ import (
 	"cmp"
 
 	"github.com/skadia-app/skadia/services/api/internal/accesssql"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -149,6 +150,36 @@ func rankedEffortSQL() string {
 // rankingCopiesSQL lets a traversal that is stored more than once count once in
 // each ranking (effortSelection.copies).
 const rankingCopiesSQL = leaderboardGroupSQL + ", se.leaderboard_sport_type"
+
+// effortFilterSQL returns the conditions of a filter on the efforts of
+// segmentEffortsSQL. They belong into effortSelection.condition: which recording
+// of an outing counts is decided first. day is the SQL for the day an activity
+// began.
+func effortFilterSQL(f model.SegmentEffortFilter, day string, args *segmentQueryArgs) []string {
+	conditions := []string{}
+	if f.IsReverse != nil {
+		conditions = append(conditions, effectiveEffortIsReverseSQL("se", "sv", "ref_sv")+" = "+args.bind(*f.IsReverse))
+	}
+	if f.GearID != "" {
+		conditions = append(conditions, "se.gear_id = "+args.bind(f.GearID))
+	}
+	switch f.ElectricMode {
+	case "exclude_electric":
+		conditions = append(conditions, "NOT "+activityElectricSQL("act"))
+	case "only_electric":
+		conditions = append(conditions, activityElectricSQL("act"))
+	}
+	if f.SubType != "" {
+		conditions = append(conditions, activitySubTypeSQL("act")+" = "+args.bind(f.SubType))
+	}
+	if f.Days.From != "" {
+		conditions = append(conditions, day+" >= "+args.bind(f.Days.From)+"::date")
+	}
+	if f.Days.To != "" {
+		conditions = append(conditions, day+" <= "+args.bind(f.Days.To)+"::date")
+	}
+	return conditions
+}
 
 // effortSelection says which efforts a reader takes. What every reader shares
 // is in segmentEffortsSQL; the fields are the intended differences.

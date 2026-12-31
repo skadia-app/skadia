@@ -19,10 +19,10 @@ func (db *DB) GetSegmentLeaderboard(ctx context.Context, segmentID, sportType st
 		SportType:    sportType,
 		IsReverse:    isReverse,
 		GearID:       gearID,
+		ElectricMode: "all",
 		ViewerID:     onlyUserID,
 		OnlyOwn:      onlyUserID != "",
 		Scope:        "current_version",
-		ElectricMode: "all",
 	})
 }
 
@@ -172,27 +172,7 @@ func (scope segmentLeaderboardScope) conditions(q model.SegmentLeaderboardQuery,
 	if q.SportType != "" {
 		conditions = append(conditions, "se.leaderboard_sport_type = "+args.bind(q.SportType))
 	}
-	if q.IsReverse != nil {
-		conditions = append(conditions, effectiveEffortIsReverseSQL("se", "sv", "ref_sv")+" = "+args.bind(*q.IsReverse))
-	}
-	if q.GearID != "" {
-		conditions = append(conditions, "se.gear_id = "+args.bind(q.GearID))
-	}
-	switch q.ElectricMode {
-	case "exclude_electric":
-		conditions = append(conditions, "NOT "+activityElectricSQL("act"))
-	case "only_electric":
-		conditions = append(conditions, activityElectricSQL("act"))
-	}
-	if q.SubType != "" {
-		conditions = append(conditions, activitySubTypeSQL("act")+" = "+args.bind(q.SubType))
-	}
-	if q.Days.From != "" {
-		conditions = append(conditions, day+" >= "+args.bind(q.Days.From)+"::date")
-	}
-	if q.Days.To != "" {
-		conditions = append(conditions, day+" <= "+args.bind(q.Days.To)+"::date")
-	}
+	conditions = append(conditions, effortFilterSQL(q.SegmentEffortFilter, day, args)...)
 	return strings.Join(conditions, " AND ")
 }
 
