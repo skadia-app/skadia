@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -64,6 +65,56 @@ func TestSQLProjectionKeepsRowCount(t *testing.T) {
 		d := p.Data.(map[string]any)
 		if resultCount(d["count"]) != len(rows) || resultCount(d["visible_count"]) != 0 || len(d["rows"].([]any)) != 0 || p.DetailsLimited == empty || p.Outcome != OutcomeSucceeded {
 			t.Fatal(marshalReplay(p))
+		}
+	}
+}
+
+// Every later reduction drops whole rows, so an id is complete or absent, and
+// the counts tell hidden rows from an empty result.
+func TestSQLProjectionKeepsIDsWhole(t *testing.T) {
+	const total = 100
+	rows, ids := []any{}, map[string]bool{}
+	for i := range total {
+		id := fmt.Sprintf("10000000-0000-4000-8000-%012d", i)
+		ids[id] = true
+		rows = append(rows, map[string]any{"id": id, "tags": []any{id, nil}})
+	}
+	for _, more := range []bool{false, true} {
+		p := newProjection("run_sql", marshalReplay(map[string]any{"rows": rows, "count": total, "has_more": more, "visible_count": total}), ResultStatus{Outcome: OutcomeSucceeded})
+		if p.DetailsLimited != more {
+			t.Fatalf("limited = %t before any reduction, want %t", p.DetailsLimited, more)
+		}
+		visibleBefore := total
+		for _, budget := range []int{4096, 500, 400, 200, 150} {
+			p = p.fitBudget("run_sql", budget)
+			raw := marshalReplay(p)
+			if utf8.RuneCountInString(raw) > budget && p.Data != nil || !p.DetailsLimited {
+				t.Fatalf("%d: %s", budget, raw)
+			}
+			if p.Data == nil {
+				if p.Coverage != "unknown" {
+					t.Errorf("%d: %s", budget, raw)
+				}
+				continue
+			}
+			page := p.Data.(map[string]any)
+			visible := page["rows"].([]any)
+			if resultCount(page["count"]) != total || page["has_more"] != more || resultCount(page["visible_count"]) != len(visible) || len(visible) > visibleBefore {
+				t.Errorf("%d: %s", budget, raw)
+			}
+			if budget >= 400 && len(visible) == 0 {
+				t.Errorf("%d: no row fits: %s", budget, raw)
+			}
+			visibleBefore = len(visible)
+			for _, row := range visible {
+				row := row.(map[string]any)
+				if id := row["id"].(string); !ids[id] || row["tags"].([]any)[0] != id {
+					t.Errorf("%d: damaged row %v", budget, row)
+				}
+			}
+			if len(visible) == 0 && usableSQL(p.Data) {
+				t.Errorf("%d: hidden rows count as an empty result: %s", budget, raw)
+			}
 		}
 	}
 }

@@ -2,12 +2,15 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
@@ -86,6 +89,8 @@ var TableWhitelist = map[string]bool{
 	"osm_routes":         true,
 	"osm_import_regions": true,
 }
+
+var errSQLIDFormat = errors.New("unexpected format of an id column")
 
 type SQLAgent struct {
 	db *database.DB
@@ -269,6 +274,13 @@ func verifyReadonlyRole(ctx context.Context, tx pgx.Tx) (string, error) {
 
 func collectRows(rows pgx.Rows, maxRows int) ([]map[string]any, error) {
 	fields := rows.FieldDescriptions()
+	names := make(map[string]bool, len(fields))
+	for _, field := range fields {
+		if names[field.Name] {
+			return nil, sqlColumnNames
+		}
+		names[field.Name] = true
+	}
 	result := make([]map[string]any, 0)
 	for rows.Next() {
 		values, err := rows.Values()
@@ -277,7 +289,9 @@ func collectRows(rows pgx.Rows, maxRows int) ([]map[string]any, error) {
 		}
 		row := make(map[string]any, len(fields))
 		for i, field := range fields {
-			row[field.Name] = values[i]
+			if row[field.Name], err = readableID(field.DataTypeOID, values[i]); err != nil {
+				return nil, err
+			}
 		}
 		result = append(result, row)
 		if maxRows > 0 && len(result) >= maxRows {
@@ -286,4 +300,35 @@ func collectRows(rows pgx.Rows, maxRows int) ([]map[string]any, error) {
 		}
 	}
 	return result, rows.Err()
+}
+
+// readableID turns the driver's bytes for a column of type uuid or uuid[] into
+// text that a later query accepts. Values of every other type stay as they are.
+func readableID(typeOID uint32, value any) (any, error) {
+	if value == nil {
+		return nil, nil
+	}
+	switch typeOID {
+	case pgtype.UUIDOID:
+		id, ok := value.([16]byte)
+		if !ok {
+			return nil, errSQLIDFormat
+		}
+		return uuid.UUID(id).String(), nil
+	case pgtype.UUIDArrayOID:
+		elements, ok := value.([]any)
+		if !ok {
+			return nil, errSQLIDFormat
+		}
+		ids := make([]any, len(elements))
+		for i, element := range elements {
+			var err error
+			if ids[i], err = readableID(pgtype.UUIDOID, element); err != nil {
+				return nil, err
+			}
+		}
+		return ids, nil
+	default:
+		return value, nil
+	}
 }

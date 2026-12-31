@@ -267,6 +267,38 @@ func TestRunSQLQueries(t *testing.T) {
 	}
 }
 
+// An id from one answer finds the same row in the next query.
+func TestRunSQLIDsCanBeReused(t *testing.T) {
+	runtime, userID := newRunSQLTestRuntime(t)
+	ride, tag := seedQuerySamples(t, userID)
+	read := func(sql string) string {
+		t.Helper()
+		result, _, err := runQuery(t, runtime, userID, sql)
+		if err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+		raw, _ := json.Marshal(result.Result.(map[string]any)["rows"])
+		return string(raw)
+	}
+	if got, want := read(`SELECT activity_id AS tour, tag_id, ARRAY[tag_id, NULL] AS list FROM activity_tags`),
+		`[{"list":["`+tag+`",null],"tag_id":"`+tag+`","tour":"`+ride+`"}]`; got != want {
+		t.Fatalf("ids = %s, want %s", got, want)
+	}
+	if got := read(`SELECT title FROM activities WHERE id = '` + ride + `'`); got != `[{"title":"Ride to the copy shop"}]` {
+		t.Errorf("reused id = %s", got)
+	}
+	for _, sql := range []string{
+		`SELECT a.id, t.id FROM activities a JOIN activity_tags x ON x.activity_id = a.id JOIN tags t ON t.id = x.tag_id`,
+		`SELECT id, id FROM activities WHERE false`,
+	} {
+		result, audit, err := runQuery(t, runtime, userID, sql)
+		code, hint, counts := agent.SQLDiagnostic(err)
+		if code != "sql_field" || !counts || !strings.Contains(hint, "unique name") || result.Result != nil || audit.status != "error" || audit.rows != 0 {
+			t.Errorf("%s: %+v, %v, audit %+v", sql, result, err, audit)
+		}
+	}
+}
+
 // The words around an argument must not hide a table of a closed area, and
 // the message still names the area.
 func TestRunSQLClosedAreaBesideArgumentsAndFunctions(t *testing.T) {

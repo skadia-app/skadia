@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -494,6 +495,70 @@ func TestCollectRowsStopsAtRequestedLimit(t *testing.T) {
 	}
 	if !rows.closed {
 		t.Fatal("rows were not closed after reaching the collection limit")
+	}
+}
+
+// The driver delivers ids as 16 bytes. Reading them as text or binary must
+// give the same rows, and only typed ids may change.
+func TestCollectRowsShowsIDsAsText(t *testing.T) {
+	const id = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+	pool := testdb.Open(t)
+	for _, tc := range []struct{ name, columns, want string }{
+		{"id", `'` + strings.ToUpper(id) + `'::uuid AS id`, `{"id":"` + id + `"}`},
+		{"other name", `'` + id + `'::uuid AS "Tour"`, `{"Tour":"` + id + `"}`},
+		{"no id", `NULL::uuid AS id, NULL::uuid[] AS ids`, `{"id":null,"ids":null}`},
+		{"list", `ARRAY['` + id + `', NULL]::uuid[] AS ids, ARRAY[]::uuid[] AS none`, `{"ids":["` + id + `",null],"none":[]}`},
+		{"nested list", `ARRAY[['` + id + `'], [NULL]]::uuid[] AS ids`, `{"ids":["` + id + `",null]}`},
+		{"text and JSON", `upper('` + id + `') AS id, jsonb_build_object('id', '` + strings.ToUpper(id) + `'::text) AS doc`, `{"doc":{"id":"` + strings.ToUpper(id) + `"},"id":"` + strings.ToUpper(id) + `"}`},
+		{"other bytes and numbers", `decode('000102030405060708090a0b0c0d0e0f', 'hex') AS id, ARRAY[1, 2] AS ids`, `{"id":"AAECAwQFBgcICQoLDA0ODw==","ids":[1,2]}`},
+	} {
+		for name, mode := range map[string]pgx.QueryExecMode{"binary": pgx.QueryExecModeCacheStatement, "text": pgx.QueryExecModeSimpleProtocol} {
+			t.Run(tc.name+"/"+name, func(t *testing.T) {
+				rows, err := pool.Query(t.Context(), "SELECT "+tc.columns, mode)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer rows.Close()
+				got, err := collectRows(rows, 10)
+				if err != nil || len(got) != 1 {
+					t.Fatalf("rows = %v, %v", got, err)
+				}
+				if raw, err := json.Marshal(got[0]); err != nil || string(raw) != tc.want {
+					t.Errorf("row = %s, %v; want %s", raw, err, tc.want)
+				}
+			})
+		}
+	}
+	for typeOID, value := range map[uint32]any{pgtype.UUIDOID: "text", pgtype.UUIDArrayOID: []any{int64(1)}} {
+		if got, err := readableID(typeOID, value); err == nil {
+			t.Errorf("unexpected driver value became %v", got)
+		}
+	}
+}
+
+func TestCollectRowsRequiresUniqueNames(t *testing.T) {
+	pool := testdb.Open(t)
+	for columns, unique := range map[string]bool{
+		`1 AS id, 2 AS id`:     false,
+		`1 AS id, 2 AS ID`:     false,
+		`1, 2`:                 false,
+		`1 AS id, 2 AS "ID"`:   true,
+		`1 AS id, 2 AS id_two`: true,
+	} {
+		for _, where := range []string{"", " WHERE false"} {
+			for _, mode := range []pgx.QueryExecMode{pgx.QueryExecModeCacheStatement, pgx.QueryExecModeSimpleProtocol} {
+				rows, err := pool.Query(t.Context(), "SELECT "+columns+where, mode)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = collectRows(rows, 10)
+				rows.Close()
+				code, hint, counts := SQLDiagnostic(err)
+				if unique && err != nil || !unique && (code != "sql_field" || !counts || hint != "Choose a unique name for every result column.") {
+					t.Errorf("%s%s: %v (%s, %t)", columns, where, err, code, counts)
+				}
+			}
+		}
 	}
 }
 
