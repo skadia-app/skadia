@@ -66,9 +66,13 @@ type Dialer struct {
 	// together; every address but the last gets at most dialWait. Without it, a slow name server can hold up a lookup longer than
 	// the timeout of the HTTP client, which does not reach this far.
 	Timeout time.Duration
-	// Dial opens the connection instead of a net.Dialer, for tests.
+	// Dial opens the connection instead of DefaultDial, for tests.
 	Dial DialFunc
 }
+
+// DefaultDial opens the connections of every Dialer without a Dial of its
+// own. Only tests that run the whole server replace it.
+var DefaultDial DialFunc = new(net.Dialer).DialContext
 
 // Transport returns a transport that opens all its connections through the
 // dialer. It ignores the HTTP proxy of the environment, which would resolve
@@ -125,7 +129,7 @@ const dialWait = 2 * time.Second
 func (d *Dialer) dialFirst(ctx context.Context, network string, addrs []netip.Addr, port string) (net.Conn, error) {
 	dial := d.Dial
 	if dial == nil {
-		dial = new(net.Dialer).DialContext
+		dial = DefaultDial
 	}
 	var firstErr error
 	for i, addr := range addrs {

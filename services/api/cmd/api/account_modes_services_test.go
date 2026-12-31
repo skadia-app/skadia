@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"cmp"
 	"context"
@@ -30,6 +31,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	"github.com/skadia-app/skadia/services/api/internal/ml"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
+	"github.com/skadia-app/skadia/services/api/internal/outbound"
 )
 
 // modeServiceToken is the secret between the server and its ML service. The
@@ -37,9 +39,9 @@ import (
 const modeServiceToken = "synthetic-service-token"
 
 // modeServices stands in for the services the server asks for its answers:
-// the tile server, which tells the account it was asked for, the ML service
-// and those of modeOutside. It returns the environment that points a server
-// to them, with a key for the secrets among its settings.
+// the tile server, which tells the account it was asked for, the ML service, a
+// language model and those of modeOutside. It returns the environment that
+// points a server to them, with a key for the secrets among its settings.
 func modeServices(t *testing.T) []string {
 	t.Helper()
 	answer := func(w http.ResponseWriter, v any) {
@@ -84,10 +86,32 @@ func modeServices(t *testing.T) []string {
 			answer(w, map[string]any{"hourly": hourly})
 		})
 	}
+	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		var ask struct{ Stream bool }
+		if _ = json.NewDecoder(r.Body).Decode(&ask); !ask.Stream {
+			answer(w, map[string]any{"choices": []any{map[string]any{"message": map[string]string{"role": "assistant", "content": "Synthetic answer"}, "finish_reason": "stop"}}})
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(`data: {"choices":[{"index":0,"delta":{"content":"Synthetic answer"},"finish_reason":"stop"}]}` + "\n\ndata: [DONE]\n\n"))
+	})
+	track := func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(modeTrack(time.Date(2026, 9, 7, 8, 0, 0, 0, time.UTC), 240))
+	}
+	mux.HandleFunc("GET /synthetic-ride.gpx", track)
+	mux.HandleFunc("GET /v007/tours/77.gpx", track)
+	tour := map[string]any{"id": 77, "name": "Synthetic tour", "type": "tour_recorded", "sport": "touringbicycle", "date": "2026-09-07T08:00:00Z", "distance": 5948, "duration": 1195}
+	mux.HandleFunc("GET /v007/tours/77", func(w http.ResponseWriter, _ *http.Request) { answer(w, tour) })
+	mux.HandleFunc("GET /v007/users/synthetic/tours/", func(w http.ResponseWriter, _ *http.Request) {
+		answer(w, map[string]any{"_embedded": map[string]any{"tours": []any{tour}}, "page": map[string]int{"totalPages": 1}})
+	})
+	mux.HandleFunc("GET /v006/account/email/{email}/", func(w http.ResponseWriter, _ *http.Request) {
+		answer(w, map[string]string{"username": "synthetic", "password": "synthetic"})
+	})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	// An archive in several parts has a manifest.
-	return []string{"MAP_PROXY_ALLOWED_ENDPOINTS=" + modeMapServer, "GOOGLE_CLIENT_ID=synthetic-client", "GOOGLE_CLIENT_SECRET=synthetic-secret", "GDPR_EXPORT_MULTIPART_THRESHOLD_BYTES=1", "ENCRYPTION_KEY=" + strings.Repeat("ab", 32), "MARTIN_URL=" + server.URL, "ML_SERVICE_URL=" + server.URL, "ML_CALLBACK_SECRET=" + modeServiceToken}
+	return []string{"HOTFOLDER_MODE=self-service", "MAP_PROXY_ALLOWED_ENDPOINTS=" + modeMapServer, "GOOGLE_CLIENT_ID=synthetic-client", "GOOGLE_CLIENT_SECRET=synthetic-secret", "GDPR_EXPORT_MULTIPART_THRESHOLD_BYTES=1", "ENCRYPTION_KEY=" + strings.Repeat("ab", 32), "MARTIN_URL=" + server.URL, "ML_SERVICE_URL=" + server.URL, "ML_CALLBACK_SECRET=" + modeServiceToken}
 }
 
 // modeMapServer is a map server in the network of the installation, as an
@@ -108,7 +132,7 @@ var modeOutside = []string{"api.pwnedpasswords.com", "archive-api.open-meteo.com
 func replaceModeServices() {
 	uploadDebounce = 100 * time.Millisecond
 	services, _ := url.Parse(os.Getenv("MARTIN_URL"))
-	mapProxyDial = func(ctx context.Context, network, _ string) (net.Conn, error) {
+	outbound.DefaultDial = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return new(net.Dialer).DialContext(ctx, network, services.Host)
 	}
 	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -210,6 +234,7 @@ func prepareModeDatabase(ctx context.Context, pool *pgxpool.Pool) error {
 //	gpx [<start> [<points>]]   a recording on a straight line, twenty
 //	                           minutes unless it has fewer points than 240
 //	png <field>                a small picture in the form field
+//	zip                        what another service hands out of an account
 func modeUpload(t *testing.T, what string) (string, []byte) {
 	t.Helper()
 	kind, detail, _ := strings.Cut(what, " ")
@@ -223,6 +248,9 @@ func modeUpload(t *testing.T, what string) (string, []byte) {
 		}
 		field, name, content, data = "file", "synthetic-ride.gpx", "application/octet-stream", modeTrack(start, points)
 	}
+	if kind == "zip" {
+		field, name, content, data = "file", "synthetic.zip", "application/zip", modeArchive()
+	}
 	var form bytes.Buffer
 	writer := multipart.NewWriter(&form)
 	part, err := writer.CreatePart(textproto.MIMEHeader{
@@ -233,6 +261,23 @@ func modeUpload(t *testing.T, what string) (string, []byte) {
 	_, _ = part.Write(data)
 	_ = writer.Close()
 	return writer.FormDataContentType(), form.Bytes()
+}
+
+// modeArchive is what other services hand out: a profile and a list with one
+// recording.
+func modeArchive() []byte {
+	var b bytes.Buffer
+	archive := zip.NewWriter(&b)
+	for name, data := range map[string][]byte{
+		"DI_CONNECT/DI-Connect-User/user_profile.json": []byte(`{"gender":"FEMALE","birthDate":"1990-02-03"}`),
+		"activities.csv": []byte("Activity ID,Activity Date,Activity Name,Activity Type,Filename,Elapsed Time\n701,\"Sep 14, 2026, 8:00:00 AM\",Synthetic ride,Ride,701.gpx,1195\n"),
+		"701.gpx":        modeTrack(time.Date(2026, 9, 14, 8, 0, 0, 0, time.UTC), 240),
+	} {
+		file, _ := archive.Create(name)
+		_, _ = file.Write(data)
+	}
+	_ = archive.Close()
+	return b.Bytes()
 }
 
 func modeTrack(start time.Time, points int) []byte {
