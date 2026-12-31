@@ -25,6 +25,8 @@ const (
 	defaultActivitySampleLimit   = 10
 	maxActivitySampleLimit       = 50
 	maxBulkTagActivityIDs        = 5000
+	// maxShownActivityIDs limits the IDs shown on cards and in criteria.
+	maxShownActivityIDs = 5
 )
 
 // Both bulk writes that name their recordings themselves accept these filters.
@@ -800,11 +802,50 @@ func resolveSelectionSport(criteria *activitySelectionCriteria) error {
 	return nil
 }
 
+// maxReplayedActivityIDs is the longest list of IDs a later request repeats.
+const maxReplayedActivityIDs = 50
+
+// enteredActivityIDs counts the IDs a call named, also in the format of
+// earlier bulk changes.
+func enteredActivityIDs(args json.RawMessage) int {
+	type named struct {
+		ActivityIDs []json.RawMessage `json:"activity_ids"`
+	}
+	var in struct {
+		named
+		Selection named `json:"selection"`
+	}
+	// A field of another type leaves the rest readable.
+	_ = json.Unmarshal(args, &in)
+	return max(len(in.ActivityIDs), len(in.Selection.ActivityIDs))
+}
+
+// limitEnteredActivityIDs is limitActivityIDs for the shown arguments of a call.
+func limitEnteredActivityIDs(args any) {
+	fields, _ := args.(map[string]any)
+	ids, _ := fields["activity_ids"].([]any)
+	if len(ids) <= maxShownActivityIDs {
+		return
+	}
+	delete(fields, "activity_ids")
+	fields["activity_id_count"], fields["activity_id_examples"] = len(ids), ids[:maxShownActivityIDs]
+}
+
+// limitActivityIDs shows a short list of named recordings and only the size of
+// a long one with some examples.
+func limitActivityIDs(out map[string]any, ids []string) {
+	switch {
+	case len(ids) == 0:
+	case len(ids) <= maxShownActivityIDs:
+		out["activity_ids"] = ids
+	default:
+		out["activity_id_count"], out["activity_id_examples"] = len(ids), sampleStrings(ids, maxShownActivityIDs)
+	}
+}
+
 func activitySelectionCriteriaResponse(criteria activitySelectionCriteria, defaultDaysApplied bool) map[string]any {
 	out := map[string]any{}
-	if len(criteria.ActivityIDs) > 0 {
-		out["activity_ids"] = criteria.ActivityIDs
-	}
+	limitActivityIDs(out, criteria.ActivityIDs)
 	if criteria.SportQuery != "" {
 		out["sport_query"] = criteria.SportQuery
 	}

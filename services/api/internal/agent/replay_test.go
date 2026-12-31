@@ -95,11 +95,15 @@ func TestBuildConversationReplaysCompleteStepsOfLastTurns(t *testing.T) {
 			step("gear_list", ""),                 // no result: user question or abort
 			step("get_gear_documents", `{"d":1}`), // not allowed
 			{{Tool: "gear_list", Result: `{"g":1}`}, {Tool: "find_gear", Result: `{"f":1}`}},
+			// One long call takes the whole step along.
+			{{Tool: "gear_list", Result: `{"g":2}`}, {Tool: "preview_activity_selection", Args: json.RawMessage(`{"long":true}`), Result: `{"count":60}`}},
 		}},
 		{Role: "user", Content: "u3"},
 		{Role: "assistant", Content: "a3", ToolSteps: [][]HistoryToolCall{step("aggregate_stats", `{"s":3}`)}},
 	}
-	allowed := func(name string, _ json.RawMessage) bool { return name != "get_gear_documents" }
+	allowed := func(name string, args json.RawMessage) bool {
+		return name != "get_gear_documents" && !strings.Contains(string(args), "long")
+	}
 	msgs := buildConversation("sys", history, "now", 20, replayOptions{Turns: 2, Allowed: allowed})
 
 	var got []string

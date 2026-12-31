@@ -138,6 +138,10 @@ func (r *Registry) mayReplay(tool *Tool, args json.RawMessage, rights agent.Acce
 	if tool.Replay == ReplayNever {
 		return false
 	}
+	// A long list of IDs would fill the context of a small model.
+	if enteredActivityIDs(args) > maxReplayedActivityIDs {
+		return false
+	}
 	// A value the tool no longer offers has no area, whatever is granted.
 	if len(tool.Rights.ByValue) > 0 {
 		if _, known := tool.Rights.areasFor(args); !known {

@@ -19,6 +19,8 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
+const bulkTag, bulkGear, bulkRecompute = "bulk_tag_activities", "batch_set_activity_gear", "start_recompute_activities"
+
 func TestBulkSelectionRequiresExplicitEffectiveCriteria(t *testing.T) {
 	f := newActivityFixture(t)
 	ctx := t.Context()
@@ -571,6 +573,37 @@ func TestSelectionPreviewCriteria(t *testing.T) {
 		}
 		if _, ref := got["selection_ref"]; ref != tc.ref || got["executable"] != tc.ref || (got["note"] == noteNoCriteria) != (!tc.ref && got["count"] != 0.0) || got["selection"] != nil {
 			t.Errorf("%s: reference %v, executable %v, internal part %v", tc.args, got["selection_ref"], got["executable"], got["selection"])
+		}
+	}
+}
+
+func TestLongIDListsStayInside(t *testing.T) {
+	reg := NewRegistry()
+	RegisterAll(reg)
+	ids := make([]string, maxReplayedActivityIDs+1)
+	for i := range ids {
+		ids[i] = uuid.NewString()
+	}
+	everything := agent.DefaultAccessSettings()
+	everything.WriteEnabled, everything.AllowedWriteTools = true, writeToolNames(reg)
+	rights := agent.NewAccessRights(everything)
+	for tool, format := range map[string]string{
+		previewSelectionTool: `{"activity_ids":%s}`,
+		bulkTag:              `{"tag_name":"Sample","mode":"add","selection":{"activity_ids":%s}}`,
+		bulkGear:             `{"gear_id":"` + ids[0] + `","role_key":"primary","activity_ids":%s}`,
+		bulkRecompute:        `{"activity_ids":%s}`,
+	} {
+		registered, _ := reg.Get(tool)
+		for n, want := range map[int]bool{maxReplayedActivityIDs: true, maxReplayedActivityIDs + 1: false} {
+			if got := reg.mayReplay(registered, fmt.Appendf(nil, format, idList(ids[:n]...)), rights, nil); got != want {
+				t.Errorf("%s with %d IDs: replay %v", tool, n, got)
+			}
+		}
+	}
+	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{Access: grantedAccess()}))
+	for n, want := range map[int]string{5: `{"activity_ids":` + idList(ids[:5]...) + `}`, 6: `{"activity_id_count":6,"activity_id_examples":` + idList(ids[:5]...) + `}`} {
+		if got, ok := runtime.PublicToolCallArgs(previewSelectionTool, json.RawMessage(`{"activity_ids":`+idList(ids[:n]...)+`}`)); !ok || !jsonEqualRaw(got, json.RawMessage(want)) {
+			t.Errorf("shown arguments for %d IDs: %s", n, got)
 		}
 	}
 }

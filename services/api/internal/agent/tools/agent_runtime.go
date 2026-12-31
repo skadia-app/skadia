@@ -237,6 +237,9 @@ func (r *AgentToolRuntime) PublicToolCallArgs(toolName string, args json.RawMess
 		clean := stripExternalReadConsentArgs(args)
 		var parsed any
 		if err := json.Unmarshal(clean, &parsed); err == nil {
+			if toolName == previewSelectionTool {
+				limitEnteredActivityIDs(parsed)
+			}
 			if sanitized, err := json.Marshal(sanitizeAuditValue(parsed)); err == nil {
 				return sanitized, true
 			}
