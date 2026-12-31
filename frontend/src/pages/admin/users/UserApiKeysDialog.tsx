@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Ban, Loader2 } from 'lucide-react'
+import { KeyStatusBadge } from '@/components/apiKeys/KeyStatusBadge'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { useToast } from '@/lib/toast'
 import { useState } from 'react'
@@ -158,17 +159,7 @@ export function UserApiKeysDialog({ user, onClose }: { user: AdminUser; onClose:
                       {entry.expires_at ? fmtTs(entry.expires_at) : t('account.apiKeys.neverExpires')}
                     </td>
                     <td className="px-3 py-2">
-                      <span
-                        className={`inline-flex items-center rounded px-2 py-0.5 text-xs font-medium ${
-                          entry.status === 'active'
-                            ? 'bg-green-500/10 text-green-600 dark:text-green-400'
-                            : entry.status === 'revoked'
-                              ? 'bg-red-500/10 text-red-600 dark:text-red-400'
-                              : 'bg-neutral-500/10 text-neutral-600 dark:text-neutral-400'
-                        }`}
-                      >
-                        {t(`account.apiKeys.status.${entry.status}`)}
-                      </span>
+                      <KeyStatusBadge status={entry.status} />
                     </td>
                     <td className="whitespace-nowrap px-3 py-2 text-right">
                       {entry.status !== 'revoked' && (

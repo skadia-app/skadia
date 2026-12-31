@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Copy, KeyRound, Plus, Trash2 } from 'lucide-react'
+import { AlertTriangle, ChevronDown, ChevronRight, KeyRound, Plus, Trash2 } from 'lucide-react'
 import { createMyAPIKey, getMyAPIKeys, revokeMyAPIKey, type APIKeyEntry, type CreateAPIKeyPayload } from '@/api/auth'
 import { useUser } from '@/providers/UserProvider'
 import { useToast } from '@/lib/toast'
@@ -10,10 +10,13 @@ import { AUTH_INPUT_CLASS } from '@/pages/auth/styles'
 import { getAuthErrorMessage } from '@/pages/auth/errorMessages'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { ModalShell } from '@/components/ui/ModalShell'
+import { KeyExpiryField } from '@/components/apiKeys/KeyExpiryField'
+import { KeyRevealDialog } from '@/components/apiKeys/KeyRevealDialog'
+import { KeyStatusBadge } from '@/components/apiKeys/KeyStatusBadge'
+import { dateInputInDays, defaultKeyExpiry, type KeyExpiry, MAX_KEY_DAYS } from '@/components/apiKeys/keyExpiry'
 import ConfirmModal from '@/components/ConfirmModal'
 
 type PresetKey = 'uploadOnly' | 'readOnly' | 'uploadAndHealth' | 'custom'
-type ExpiryOption = '30' | '90' | '365' | 'custom' | 'never'
 
 const PRESET_SCOPES: Record<Exclude<PresetKey, 'custom'>, string[]> = {
   uploadOnly: ['activities:upload'],
@@ -30,6 +33,7 @@ const USER_SCOPE_GROUPS: ReadonlyArray<{ groupKey: string; scopes: string[] }> =
 ]
 
 const ADMIN_SCOPES: readonly string[] = ['admin:ops', 'admin:full']
+const ADMIN_FULL_MAX_DAYS = 90
 
 function scopeTranslationKey(scope: string): string {
   return scope.replace(':', '_')
@@ -38,14 +42,6 @@ function scopeTranslationKey(scope: string): string {
 function getAPIKeyErrorMessage(err: unknown): string {
   const code = err instanceof Error ? err.message.trim() : ''
   return getAuthErrorMessage(code && !code.includes(' ') ? code : 'internal_error')
-}
-
-function formatDateInputLocal(daysFromNow: number): string {
-  const d = new Date(Date.now() + daysFromNow * 24 * 60 * 60 * 1000)
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
 }
 
 function buildCurlExample(key: string): string {
@@ -57,20 +53,6 @@ function buildCurlExample(key: string): string {
     `  -H "Idempotency-Key: upload-$(date +%s)" \\`,
     `  -F "file=@example-activity.fit"`,
   ].join('\n')
-}
-
-function StatusBadge({ status }: { status: APIKeyEntry['status'] }) {
-  const { t } = useTranslation()
-  const classes: Record<APIKeyEntry['status'], string> = {
-    active: 'bg-green-500/10 text-green-600 dark:text-green-400',
-    expired: 'bg-neutral-500/10 text-neutral-600 dark:text-neutral-400',
-    revoked: 'bg-red-500/10 text-red-600 dark:text-red-400',
-  }
-  return (
-    <span className={`inline-flex items-center rounded px-2 py-0.5 text-xs font-medium ${classes[status]}`}>
-      {t(`account.apiKeys.status.${status}`)}
-    </span>
-  )
 }
 
 export default function ApiKeysSection() {
@@ -95,23 +77,20 @@ export default function ApiKeysSection() {
   const [name, setName] = useState('')
   const [preset, setPreset] = useState<PresetKey>('uploadOnly')
   const [selectedScopes, setSelectedScopes] = useState<string[]>(PRESET_SCOPES.uploadOnly)
-  const [expiryOption, setExpiryOption] = useState<ExpiryOption>('90')
-  const [customDate, setCustomDate] = useState(() => formatDateInputLocal(30))
+  const [expiry, setExpiry] = useState<KeyExpiry>(defaultKeyExpiry)
   const [adminFullConfirmed, setAdminFullConfirmed] = useState(false)
 
   // One-time reveal modal state
   const [revealedKey, setRevealedKey] = useState<string | null>(null)
   const [revealedName, setRevealedName] = useState('')
-  const [copied, setCopied] = useState(false)
   const [curlExpanded, setCurlExpanded] = useState(false)
-  const [revealAcknowledged, setRevealAcknowledged] = useState(false)
 
   // Revoke confirmation modal state
   const [revokeTarget, setRevokeTarget] = useState<APIKeyEntry | null>(null)
 
   const hasAdminFull = selectedScopes.includes('admin:full')
-  const minCustomDate = useMemo(() => formatDateInputLocal(1), [])
-  const maxCustomDate = useMemo(() => formatDateInputLocal(hasAdminFull ? 90 : 3650), [hasAdminFull])
+  const maxDays = hasAdminFull ? ADMIN_FULL_MAX_DAYS : MAX_KEY_DAYS
+  const customDateValid = expiry.customDate >= dateInputInDays(1) && expiry.customDate <= dateInputInDays(maxDays)
 
   const createMutation = useMutation({
     mutationFn: (payload: CreateAPIKeyPayload) => createMyAPIKey(payload),
@@ -120,9 +99,7 @@ export default function ApiKeysSection() {
       setCreateOpen(false)
       setRevealedKey(res.key)
       setRevealedName(res.api_key.name)
-      setCopied(false)
       setCurlExpanded(false)
-      setRevealAcknowledged(false)
       addToast({ type: 'success', title: t('account.apiKeys.toasts.created') })
     },
     onError: err => {
@@ -146,8 +123,7 @@ export default function ApiKeysSection() {
     setName('')
     setPreset('uploadOnly')
     setSelectedScopes([...PRESET_SCOPES.uploadOnly])
-    setExpiryOption('90')
-    setCustomDate(formatDateInputLocal(30))
+    setExpiry(defaultKeyExpiry())
     setAdminFullConfirmed(false)
     setCreateOpen(true)
   }
@@ -167,13 +143,11 @@ export default function ApiKeysSection() {
     setSelectedScopes(next)
     if (!exists && scope === 'admin:full') {
       setAdminFullConfirmed(false)
-      if (expiryOption === 'never' || expiryOption === '365') {
-        setExpiryOption('90')
-      }
-      const max90 = formatDateInputLocal(90)
-      if (customDate > max90) {
-        setCustomDate(max90)
-      }
+      const latest = dateInputInDays(ADMIN_FULL_MAX_DAYS)
+      setExpiry(({ option, customDate }) => ({
+        option: option === 'never' || option === '365' ? '90' : option,
+        customDate: customDate > latest ? latest : customDate,
+      }))
     }
     if (exists && scope === 'admin:full') {
       setAdminFullConfirmed(false)
@@ -191,48 +165,34 @@ export default function ApiKeysSection() {
       scopes: selectedScopes,
     }
 
-    if (expiryOption === '30' || expiryOption === '90' || expiryOption === '365') {
-      payload.expires_in_days = Number(expiryOption)
-    } else if (expiryOption === 'custom') {
-      if (!customDate || customDate < minCustomDate || customDate > maxCustomDate) return
-      const target = new Date(`${customDate}T23:59:59Z`)
+    if (expiry.option === 'custom') {
+      if (!customDateValid) return
+      const target = new Date(`${expiry.customDate}T23:59:59Z`)
       if (Number.isNaN(target.getTime())) return
       const nowMs = Date.now()
       const minMs = nowMs + 61 * 60 * 1000
-      const maxMs = nowMs + (hasAdminFull ? 90 : 3650) * 24 * 60 * 60 * 1000 - 60 * 1000
+      const maxMs = nowMs + maxDays * 24 * 60 * 60 * 1000 - 60 * 1000
       const clampedMs = Math.min(Math.max(target.getTime(), minMs), maxMs)
       payload.expires_at = new Date(clampedMs).toISOString()
+    } else if (expiry.option !== 'never') {
+      payload.expires_in_days = Number(expiry.option)
     }
 
     createMutation.mutate(payload)
   }
 
-  async function handleCopyKey() {
-    if (!revealedKey) return
-    try {
-      await navigator.clipboard.writeText(revealedKey)
-      setCopied(true)
-    } catch {
-      addToast({ type: 'error', title: t('account.apiKeys.reveal.copyFailed'), duration: 0 })
-    }
-  }
-
   function handleCloseReveal() {
-    if (!revealAcknowledged) return
     setRevealedKey(null)
     setRevealedName('')
-    setCopied(false)
     setCurlExpanded(false)
-    setRevealAcknowledged(false)
   }
 
   const canSubmitCreate =
     name.trim().length >= 1 &&
     name.trim().length <= 100 &&
     selectedScopes.length > 0 &&
-    (!hasAdminFull || (adminFullConfirmed && expiryOption !== 'never' && expiryOption !== '365')) &&
-    (expiryOption !== 'custom' ||
-      (customDate.length > 0 && customDate >= minCustomDate && customDate <= maxCustomDate)) &&
+    (!hasAdminFull || (adminFullConfirmed && expiry.option !== 'never' && expiry.option !== '365')) &&
+    (expiry.option !== 'custom' || customDateValid) &&
     !createMutation.isPending
 
   const curlExample = revealedKey ? buildCurlExample(revealedKey) : ''
@@ -323,7 +283,7 @@ export default function ApiKeysSection() {
                     </div>
                   </td>
                   <td className="whitespace-nowrap px-3 py-2">
-                    <StatusBadge status={entry.status} />
+                    <KeyStatusBadge status={entry.status} />
                   </td>
                   <td className="whitespace-nowrap px-3 py-2 text-xs text-neutral-600 dark:text-neutral-400">
                     {fmtDateTime(entry.created_at)}
@@ -508,41 +468,13 @@ export default function ApiKeysSection() {
             )}
 
             {/* Expiry Selector */}
-            <div className="space-y-2">
-              <label htmlFor="api-key-expiry" className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
-                {t('account.apiKeys.create.expiryLabel')}
-              </label>
-              <select
-                id="api-key-expiry"
-                value={expiryOption}
-                onChange={e => setExpiryOption(e.target.value as ExpiryOption)}
-                className={AUTH_INPUT_CLASS}
-              >
-                <option value="30">{t('account.apiKeys.expiry.days30')}</option>
-                <option value="90">{t('account.apiKeys.expiry.days90')}</option>
-                {!hasAdminFull && <option value="365">{t('account.apiKeys.expiry.days365')}</option>}
-                <option value="custom">{t('account.apiKeys.expiry.custom')}</option>
-                {!hasAdminFull && <option value="never">{t('account.apiKeys.expiry.never')}</option>}
-              </select>
-
-              {expiryOption === 'custom' && (
-                <input
-                  type="date"
-                  value={customDate}
-                  min={minCustomDate}
-                  max={maxCustomDate}
-                  onChange={e => setCustomDate(e.target.value)}
-                  aria-label={t('account.apiKeys.expiry.customDateLabel')}
-                  required
-                  className={AUTH_INPUT_CLASS}
-                />
-              )}
+            <KeyExpiryField id="api-key-expiry" value={expiry} onChange={setExpiry} maxDays={maxDays}>
               {hasAdminFull && (
                 <p className="text-xs text-neutral-500 dark:text-neutral-400">
                   {t('account.apiKeys.expiry.adminFullCapHint')}
                 </p>
               )}
-            </div>
+            </KeyExpiryField>
 
             <div className="flex justify-end gap-2 pt-2 border-t border-neutral-100 dark:border-neutral-800">
               <button
@@ -567,81 +499,32 @@ export default function ApiKeysSection() {
 
       {/* One-Time Reveal Modal */}
       {revealedKey && (
-        <ModalShell onClose={revealAcknowledged ? handleCloseReveal : () => {}} maxWidth="max-w-xl">
-          <div className="space-y-4">
-            <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-              {t('account.apiKeys.reveal.title', { name: revealedName })}
-            </h2>
-            <p className="text-sm text-amber-700 dark:text-amber-300 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 dark:border-amber-700 dark:bg-amber-950/40">
-              {t('account.apiKeys.reveal.oneTimeNotice')}
-            </p>
-
-            <div className="flex items-center gap-2 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 p-3">
-              <code
-                data-testid="revealed-api-key"
-                className="flex-1 break-all font-mono text-xs text-neutral-900 dark:text-neutral-100 select-all"
-              >
-                {revealedKey}
-              </code>
-              <button
-                type="button"
-                onClick={() => {
-                  void handleCopyKey()
-                }}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-neutral-300 dark:border-neutral-600 px-3 py-1.5 text-xs font-medium text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
-              >
-                {copied ? (
-                  <Check className="h-3.5 w-3.5 text-green-600" aria-hidden="true" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                {copied ? t('account.apiKeys.reveal.copied') : t('account.apiKeys.reveal.copy')}
-              </button>
-            </div>
-
-            {/* Collapsible curl upload example */}
-            <div className="rounded-lg border border-neutral-200 dark:border-neutral-700">
-              <button
-                type="button"
-                onClick={() => setCurlExpanded(v => !v)}
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800/40 cursor-pointer"
-              >
-                {curlExpanded ? (
-                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                {t('account.apiKeys.reveal.curlExampleToggle')}
-              </button>
-              {curlExpanded && (
-                <pre className="overflow-x-auto border-t border-neutral-200 dark:border-neutral-700 bg-neutral-950 p-3 text-[11px] text-neutral-100 font-mono">
-                  {curlExample}
-                </pre>
+        <KeyRevealDialog
+          title={t('account.apiKeys.reveal.title', { name: revealedName })}
+          secret={revealedKey}
+          onClose={handleCloseReveal}
+        >
+          {/* Collapsible curl upload example */}
+          <div className="rounded-lg border border-neutral-200 dark:border-neutral-700">
+            <button
+              type="button"
+              onClick={() => setCurlExpanded(v => !v)}
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800/40 cursor-pointer"
+            >
+              {curlExpanded ? (
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-            </div>
-
-            <label className="flex items-start gap-2 text-xs text-neutral-700 dark:text-neutral-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={revealAcknowledged}
-                onChange={e => setRevealAcknowledged(e.target.checked)}
-                className="mt-0.5 accent-accent-DEFAULT"
-              />
-              <span>{t('account.apiKeys.reveal.acknowledgeLabel')}</span>
-            </label>
-
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={handleCloseReveal}
-                disabled={!revealAcknowledged}
-                className="cursor-pointer rounded-lg bg-accent-DEFAULT px-4 py-2 text-sm font-medium text-white hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {t('common.close')}
-              </button>
-            </div>
+              {t('account.apiKeys.reveal.curlExampleToggle')}
+            </button>
+            {curlExpanded && (
+              <pre className="overflow-x-auto border-t border-neutral-200 dark:border-neutral-700 bg-neutral-950 p-3 text-[11px] text-neutral-100 font-mono">
+                {curlExample}
+              </pre>
+            )}
           </div>
-        </ModalShell>
+        </KeyRevealDialog>
       )}
 
       {/* Revoke Confirmation Modal */}
