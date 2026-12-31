@@ -26,7 +26,8 @@ const photonSearchMaxLimit = 20
 
 // photonSearchLimiter is the process-wide rate limiter of the interactive
 // place search, separate from photonLimiter so background reverse geocoding
-// never delays a search. Each user is limited further by the search quota.
+// never delays a search; on the public server both share one limit, see
+// waitPhoton. Each user is limited further by the search quota.
 var photonSearchLimiter = rate.NewLimiter(rate.Limit(2), 2)
 
 // PhotonSearch is a forward search (geosearch.ForwardSearcher) on a
@@ -78,10 +79,7 @@ func (p *PhotonSearch) ForwardSearch(ctx context.Context, opts geosearch.SearchO
 	}
 	ctx, cancel := context.WithTimeout(ctx, photonSearchTimeout)
 	defer cancel()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if err := photonSearchLimiter.Wait(ctx); err != nil {
+	if err := waitPhoton(ctx, base, photonSearchLimiter); err != nil {
 		return nil, fmt.Errorf("photon search rate-limit wait: %w", err)
 	}
 

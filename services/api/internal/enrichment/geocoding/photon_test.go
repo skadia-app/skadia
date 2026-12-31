@@ -3,6 +3,7 @@ package geocoding
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/time/rate"
+
+	"github.com/skadia-app/skadia/services/api/internal/geosearch"
 )
 
 func TestPhotonReverse_FirstFeature(t *testing.T) {
@@ -253,6 +256,44 @@ func TestPhotonReverse_TakesTheNameOfATownHit(t *testing.T) {
 		}
 		if got == nil || got.City != want {
 			t.Errorf("%s: result = %+v, want city %q", properties, got, want)
+		}
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The public server allows one request a second, for lookups and search
+// together; other servers keep their own limits. No request leaves the test.
+func TestPublicPhotonIsAskedOnceASecond(t *testing.T) {
+	withRelaxedLimiters(t)
+	withRelaxedSearchLimiter(t)
+	before := photonPublicLimiter
+	photonPublicLimiter = rate.NewLimiter(before.Limit(), before.Burst())
+	t.Cleanup(func() { photonPublicLimiter = before })
+	client := &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"features":[]}`))}, nil
+	})}
+	// Too short to wait for the next token.
+	search := func(base string) error {
+		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		defer cancel()
+		_, err := (&PhotonSearch{BaseURL: base, Client: client}).ForwardSearch(ctx, geosearch.SearchOptions{Query: "x"})
+		return err
+	}
+
+	if _, err := (&Photon{Client: client}).Reverse(t.Context(), 47.2, 11.4, "de"); err != nil {
+		t.Fatal(err)
+	}
+	for _, base := range []string{"", "https://Photon.Komoot.IO./api"} {
+		if err := search(base); err == nil {
+			t.Errorf("search at %q did not wait behind the lookup", base)
+		}
+	}
+	for range 3 {
+		if err := search("https://photon.example.org/api"); err != nil {
+			t.Errorf("own server: %v", err)
 		}
 	}
 }

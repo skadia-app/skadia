@@ -14,12 +14,8 @@ import (
 const defaultPhotonURL = "https://photon.komoot.io/reverse"
 
 // Photon is a reverse-geocode Provider backed by the public Photon instance at
-// photon.komoot.io (or any compatible endpoint). Photon publishes no absolute
-// rate limit, only a fair-use expectation; we therefore gate every outbound
-// call through photonLimiter (5 req/s) — generous enough to feel instant on
-// interactive single-activity enrichment, restrained enough that a wide
-// backfill on cache misses stays inside fair-use and doesn't trigger manual
-// operator intervention.
+// photon.komoot.io (or any compatible endpoint). Every outbound call is rate
+// limited, the public instance much more strictly; see waitPhoton.
 type Photon struct {
 	BaseURL string // empty → default public endpoint
 	Timeout time.Duration
@@ -71,7 +67,7 @@ func (p *Photon) Reverse(ctx context.Context, lat, lng float64, lang string) (*R
 		lang = "de,en"
 	}
 
-	if err := waitPhoton(ctx); err != nil {
+	if err := waitPhoton(ctx, base, photonLimiter); err != nil {
 		return nil, fmt.Errorf("photon rate-limit wait: %w", err)
 	}
 
