@@ -10797,6 +10797,86 @@
         "create_routing_profile_variant": "Créer une variante de profil de routage"
       }
     },
+    "externalAgents": {
+      "title": "Agents externes",
+      "description": "Connecte ton propre programme d’agent à Skadia. Chaque accès a sa propre clé et ne lit que ce que tu autorises. Il ne peut rien modifier.",
+      "loadError": "Impossible de charger les accès.",
+      "keysDisabled": "Les clés API sont désactivées dans cette installation. Les accès existants ne peuvent pas se connecter, mais tu peux toujours les modifier et y mettre fin.",
+      "empty": "Aucun accès pour l’instant. Crée-en un, puis saisis l’adresse et la clé dans ton programme d’agent.",
+      "used": "{{used}} accès sur {{max}}",
+      "limitReached": "{{used}} accès sur {{max}}. Mets fin à l’un d’eux pour en créer un nouveau.",
+      "dataNotice": "Ce que l’agent lit est transmis à ton programme d’agent et à son fournisseur de modèle.",
+      "actions": {
+        "create": "Créer un accès",
+        "edit": "Modifier",
+        "renew": "Nouvelle clé",
+        "end": "Mettre fin"
+      },
+      "list": {
+        "reads": "Lit : {{areas}}",
+        "readsPublicOnly": "Lit seulement les données cartographiques publiques et l’état du service",
+        "areaUnavailable": "{{area}} (non disponible)",
+        "lastUsed": "Dernière utilisation : {{date}}",
+        "neverUsed": "Jamais utilisé",
+        "expiresOn": "Valable jusqu’au {{date}}",
+        "expiredOn": "Expiré le {{date}}",
+        "noExpiry": "Sans expiration",
+        "expiredHint": "La clé a expiré. Crée une nouvelle clé pour continuer à utiliser cet accès.",
+        "revokedHint": "La clé a été révoquée. Crée une nouvelle clé pour continuer à utiliser cet accès."
+      },
+      "form": {
+        "createTitle": "Créer un accès",
+        "editTitle": "Modifier l’accès",
+        "name": "Nom",
+        "namePlaceholder": "ex. Agent sur mon portable",
+        "creating": "Création…"
+      },
+      "scopeDescriptions": {
+        "documents_text": "Texte reconnu dans tes documents. Il peut contenir des adresses, des noms ou des montants.",
+        "sql": "Requêtes SQL écrites par l’agent. Elles n’atteignent que les domaines que tu autorises ici."
+      },
+      "connect": {
+        "created": "Accès créé : {{name}}",
+        "renewed": "Nouvelle clé : {{name}}",
+        "address": "Adresse",
+        "addressHint": "Saisis l’adresse et la clé dans ton programme d’agent, ou utilise la configuration ci-dessous. L’adresse doit être accessible depuis l’appareil sur lequel le programme s’exécute.",
+        "configuration": "Configuration",
+        "configurationHint": "Pour les programmes avec un fichier JSON pour les serveurs MCP. Contient la clé.",
+        "copied": "Copié",
+        "copyFailed": "La copie n’a pas fonctionné. Sélectionne le texte et copie-le à la main."
+      },
+      "renew": {
+        "title": "Créer une nouvelle clé",
+        "message": "La clé actuelle de « {{name}} » cesse aussitôt de fonctionner. Saisis la nouvelle dans ton programme d’agent.",
+        "messageInactive": "Saisis ensuite la nouvelle clé de « {{name}} » dans ton programme d’agent.",
+        "confirm": "Créer la clé"
+      },
+      "end": {
+        "title": "Mettre fin à l’accès",
+        "message": "Mettre fin à « {{name}} » ? Le programme d’agent perd aussitôt l’accès. Cette action est irréversible.",
+        "confirm": "Mettre fin"
+      },
+      "toasts": {
+        "saved": "Accès enregistré",
+        "ended": "Accès terminé"
+      },
+      "errors": {
+        "invalid_name": "Saisis un nom de 100 caractères au maximum.",
+        "invalid_read_scopes": "Les domaines choisis ne correspondent plus à cette installation. Recharge la page et réessaie.",
+        "invalid_expiry": "Choisis une durée entre 1 jour et 10 ans, ou sans expiration.",
+        "session_expired": "Ta session est terminée. Reconnecte-toi.",
+        "api_keys_disabled": "Les clés API sont désactivées dans cette installation.",
+        "access_not_found": "Cet accès n’existe plus.",
+        "max_accesses_reached": "Le nombre maximal d’accès est atteint. Mets fin à l’un d’eux pour en créer un nouveau.",
+        "feature_unavailable": "Un domaine choisi n’est pas disponible actuellement dans cette installation. Vérifie ta sélection.",
+        "too_many_requests": "Trop de tentatives. Attends un instant et réessaie.",
+        "other": "Cela n’a pas fonctionné. Réessaie.",
+        "noAnswer": {
+          "create": "La réponse n’est pas arrivée. Ferme cette fenêtre et regarde la liste : si l’accès y figure, crée une nouvelle clé pour lui.",
+          "renew": "La réponse n’est pas arrivée. La clé actuelle ne fonctionne peut-être plus. Crée encore une fois une nouvelle clé."
+        }
+      }
+    },
     "mapFullscreen": {
       "heatmap": "Carte de chaleur",
       "showHeatmap": "Afficher la carte de chaleur",

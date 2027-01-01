@@ -10797,6 +10797,86 @@
         "create_routing_profile_variant": "Routing-Profilvariante erstellen"
       }
     },
+    "externalAgents": {
+      "title": "Externe Agenten",
+      "description": "Verbinde dein eigenes Agentenprogramm mit Skadia. Jeder Zugang hat einen eigenen Schlüssel und liest nur, was du freigibst. Ändern kann er nichts.",
+      "loadError": "Zugänge konnten nicht geladen werden.",
+      "keysDisabled": "API-Schlüssel sind in dieser Installation abgeschaltet. Vorhandene Zugänge können sich nicht verbinden, du kannst sie aber weiter bearbeiten und beenden.",
+      "empty": "Noch kein Zugang. Lege einen an und trage danach Adresse und Schlüssel in deinem Agentenprogramm ein.",
+      "used": "{{used}} von {{max}} Zugängen",
+      "limitReached": "{{used}} von {{max}} Zugängen. Beende einen, um einen neuen anzulegen.",
+      "dataNotice": "Was der Agent liest, geht an dein Agentenprogramm und dessen Modellanbieter.",
+      "actions": {
+        "create": "Zugang anlegen",
+        "edit": "Bearbeiten",
+        "renew": "Neuer Schlüssel",
+        "end": "Beenden"
+      },
+      "list": {
+        "reads": "Liest: {{areas}}",
+        "readsPublicOnly": "Liest nur öffentliche Kartendaten und den Dienststatus",
+        "areaUnavailable": "{{area}} (nicht verfügbar)",
+        "lastUsed": "Zuletzt verwendet: {{date}}",
+        "neverUsed": "Noch nie verwendet",
+        "expiresOn": "Gültig bis {{date}}",
+        "expiredOn": "Abgelaufen am {{date}}",
+        "noExpiry": "Ohne Ablauf",
+        "expiredHint": "Der Schlüssel ist abgelaufen. Mit einem neuen Schlüssel kannst du den Zugang weiterverwenden.",
+        "revokedHint": "Der Schlüssel wurde widerrufen. Mit einem neuen Schlüssel kannst du den Zugang weiterverwenden."
+      },
+      "form": {
+        "createTitle": "Zugang anlegen",
+        "editTitle": "Zugang bearbeiten",
+        "name": "Name",
+        "namePlaceholder": "z. B. Agent auf dem Laptop",
+        "creating": "Wird angelegt…"
+      },
+      "scopeDescriptions": {
+        "documents_text": "Erkannter Text aus deinen Dokumenten. Er kann Adressen, Namen oder Beträge enthalten.",
+        "sql": "Eigene SQL-Abfragen des Agenten. Sie erreichen nur die Bereiche, die du hier freigibst."
+      },
+      "connect": {
+        "created": "Zugang angelegt: {{name}}",
+        "renewed": "Neuer Schlüssel: {{name}}",
+        "address": "Adresse",
+        "addressHint": "Trage Adresse und Schlüssel in deinem Agentenprogramm ein oder nimm die Konfiguration unten. Die Adresse muss von dem Gerät aus erreichbar sein, auf dem das Programm läuft.",
+        "configuration": "Konfiguration",
+        "configurationHint": "Für Programme mit einer JSON-Datei für MCP-Server. Enthält den Schlüssel.",
+        "copied": "Kopiert",
+        "copyFailed": "Kopieren hat nicht geklappt. Markiere den Text und kopiere ihn von Hand."
+      },
+      "renew": {
+        "title": "Neuen Schlüssel erstellen",
+        "message": "Der bisherige Schlüssel von „{{name}}“ gilt danach sofort nicht mehr. Trage den neuen in deinem Agentenprogramm ein.",
+        "messageInactive": "Trage den neuen Schlüssel für „{{name}}“ danach in deinem Agentenprogramm ein.",
+        "confirm": "Schlüssel erstellen"
+      },
+      "end": {
+        "title": "Zugang beenden",
+        "message": "„{{name}}“ beenden? Das Agentenprogramm verliert sofort den Zugriff. Das lässt sich nicht rückgängig machen.",
+        "confirm": "Beenden"
+      },
+      "toasts": {
+        "saved": "Zugang gespeichert",
+        "ended": "Zugang beendet"
+      },
+      "errors": {
+        "invalid_name": "Gib einen Namen mit höchstens 100 Zeichen ein.",
+        "invalid_read_scopes": "Die gewählten Bereiche passen nicht mehr zu dieser Installation. Lade die Seite neu und versuche es noch einmal.",
+        "invalid_expiry": "Wähle eine Gültigkeit zwischen 1 Tag und 10 Jahren oder ohne Ablauf.",
+        "session_expired": "Deine Sitzung ist beendet. Melde dich neu an.",
+        "api_keys_disabled": "API-Schlüssel sind in dieser Installation abgeschaltet.",
+        "access_not_found": "Diesen Zugang gibt es nicht mehr.",
+        "max_accesses_reached": "Die Höchstzahl an Zugängen ist erreicht. Beende einen, um einen neuen anzulegen.",
+        "feature_unavailable": "Ein gewählter Bereich ist in dieser Installation gerade nicht verfügbar. Prüfe die Auswahl.",
+        "too_many_requests": "Zu viele Versuche. Warte kurz und versuche es noch einmal.",
+        "other": "Das hat nicht geklappt. Versuche es noch einmal.",
+        "noAnswer": {
+          "create": "Die Antwort ist nicht angekommen. Schließe das Fenster und sieh in der Liste nach: Ist der Zugang da, erstelle für ihn einen neuen Schlüssel.",
+          "renew": "Die Antwort ist nicht angekommen. Der bisherige Schlüssel gilt möglicherweise nicht mehr. Erstelle den neuen Schlüssel noch einmal."
+        }
+      }
+    },
     "mapFullscreen": {
       "heatmap": "Heatmap",
       "showHeatmap": "Heatmap einblenden",

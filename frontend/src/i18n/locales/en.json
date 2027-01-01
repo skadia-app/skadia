@@ -10797,6 +10797,86 @@
         "create_routing_profile_variant": "Create routing profile variant"
       }
     },
+    "externalAgents": {
+      "title": "External agents",
+      "description": "Connect your own agent program to Skadia. Each access has its own key and reads only what you allow. It cannot change anything.",
+      "loadError": "Accesses could not be loaded.",
+      "keysDisabled": "API keys are switched off in this installation. Existing accesses cannot connect, but you can still edit and end them.",
+      "empty": "No access yet. Create one, then enter the address and key in your agent program.",
+      "used": "{{used}} of {{max}} accesses",
+      "limitReached": "{{used}} of {{max}} accesses. End one to create a new one.",
+      "dataNotice": "What the agent reads is sent to your agent program and its model provider.",
+      "actions": {
+        "create": "Create access",
+        "edit": "Edit",
+        "renew": "New key",
+        "end": "End"
+      },
+      "list": {
+        "reads": "Reads: {{areas}}",
+        "readsPublicOnly": "Reads only public map data and the service status",
+        "areaUnavailable": "{{area}} (not available)",
+        "lastUsed": "Last used: {{date}}",
+        "neverUsed": "Never used",
+        "expiresOn": "Valid until {{date}}",
+        "expiredOn": "Expired on {{date}}",
+        "noExpiry": "No expiry",
+        "expiredHint": "The key has expired. Create a new key to keep using this access.",
+        "revokedHint": "The key was revoked. Create a new key to keep using this access."
+      },
+      "form": {
+        "createTitle": "Create access",
+        "editTitle": "Edit access",
+        "name": "Name",
+        "namePlaceholder": "e.g. Agent on my laptop",
+        "creating": "Creating…"
+      },
+      "scopeDescriptions": {
+        "documents_text": "Recognized text from your documents. It can contain addresses, names, or amounts.",
+        "sql": "SQL queries written by the agent. They only reach the areas you allow here."
+      },
+      "connect": {
+        "created": "Access created: {{name}}",
+        "renewed": "New key: {{name}}",
+        "address": "Address",
+        "addressHint": "Enter the address and key in your agent program, or use the configuration below. The address must be reachable from the device the program runs on.",
+        "configuration": "Configuration",
+        "configurationHint": "For programs with a JSON file for MCP servers. Contains the key.",
+        "copied": "Copied",
+        "copyFailed": "Copying did not work. Select the text and copy it by hand."
+      },
+      "renew": {
+        "title": "Create new key",
+        "message": "The current key of “{{name}}” stops working immediately. Enter the new one in your agent program.",
+        "messageInactive": "After that, enter the new key for “{{name}}” in your agent program.",
+        "confirm": "Create key"
+      },
+      "end": {
+        "title": "End access",
+        "message": "End “{{name}}”? The agent program loses access immediately. This cannot be undone.",
+        "confirm": "End"
+      },
+      "toasts": {
+        "saved": "Access saved",
+        "ended": "Access ended"
+      },
+      "errors": {
+        "invalid_name": "Enter a name with at most 100 characters.",
+        "invalid_read_scopes": "The selected areas no longer match this installation. Reload the page and try again.",
+        "invalid_expiry": "Choose a lifetime between 1 day and 10 years, or no expiry.",
+        "session_expired": "Your session has ended. Log in again.",
+        "api_keys_disabled": "API keys are switched off in this installation.",
+        "access_not_found": "This access no longer exists.",
+        "max_accesses_reached": "The maximum number of accesses is reached. End one to create a new one.",
+        "feature_unavailable": "A selected area is currently not available in this installation. Check your selection.",
+        "too_many_requests": "Too many attempts. Wait a moment and try again.",
+        "other": "That did not work. Try again.",
+        "noAnswer": {
+          "create": "The answer did not arrive. Close this window and check the list: if the access is there, create a new key for it.",
+          "renew": "The answer did not arrive. The current key may no longer work. Create the new key again."
+        }
+      }
+    },
     "mapFullscreen": {
       "heatmap": "Heatmap",
       "showHeatmap": "Show heatmap",

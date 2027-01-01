@@ -49,6 +49,58 @@ function SwitchRow({ label, description, checked, disabled, className = '', onCh
   )
 }
 
+interface AgentReadScopesEditorProps {
+  scopes: CatalogReadScope[]
+  value: string[]
+  onChange: (next: string[]) => void
+  disabled?: boolean
+  /** Replaces the description of single scopes where the general one does not fit. */
+  descriptions?: Readonly<Record<string, string>>
+}
+
+/** Sets what an agent may read. */
+export function AgentReadScopesEditor({
+  scopes,
+  value,
+  onChange,
+  disabled = false,
+  descriptions = {},
+}: AgentReadScopesEditorProps) {
+  const { t } = useTranslation()
+  const readable = new Set(value)
+
+  const scopeRow = (scope: CatalogReadScope) => (
+    <SwitchRow
+      key={scope.id}
+      label={t(`${KEY}.scopes.${scope.id}.label`)}
+      description={descriptions[scope.id] ?? t(`${KEY}.scopes.${scope.id}.description`)}
+      checked={readable.has(scope.id)}
+      disabled={disabled || (scope.parent !== undefined && !readable.has(scope.parent))}
+      className={scope.parent === undefined ? 'px-4 py-3' : 'pb-3 pl-9 pr-4'}
+      onChange={checked => onChange(withName(value, scope.id, checked))}
+    />
+  )
+
+  return (
+    <div className="space-y-3">
+      <div>
+        <h3 className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{t(`${KEY}.read.title`)}</h3>
+        <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">{t(`${KEY}.read.description`)}</p>
+      </div>
+      <div className={BOX}>
+        {scopes
+          .filter(scope => scope.parent === undefined && scope.available)
+          .map(scope => (
+            <div key={scope.id}>
+              {scopeRow(scope)}
+              {scopes.filter(option => option.parent === scope.id && option.available).map(scopeRow)}
+            </div>
+          ))}
+      </div>
+    </div>
+  )
+}
+
 /**
  * Sets what an agent may read and change. Scopes and tools come from the
  * catalog of the server; this component knows neither of them by name.
@@ -59,18 +111,6 @@ export default function AgentRightsEditor({ catalog, value, onChange, disabled =
   const readable = new Set(value.read_scopes)
   const allowed = new Set(value.allowed_write_tools)
   const scopeLabel = (id: string) => t(`${KEY}.scopes.${id}.label`)
-
-  const scopeRow = (scope: CatalogReadScope) => (
-    <SwitchRow
-      key={scope.id}
-      label={scopeLabel(scope.id)}
-      description={t(`${KEY}.scopes.${scope.id}.description`)}
-      checked={readable.has(scope.id)}
-      disabled={disabled || (scope.parent !== undefined && !readable.has(scope.parent))}
-      className={scope.parent === undefined ? 'px-4 py-3' : 'pb-3 pl-9 pr-4'}
-      onChange={checked => onChange({ ...value, read_scopes: withName(value.read_scopes, scope.id, checked) })}
-    />
-  )
 
   const groups = catalog.read_scopes
     .map(scope => ({
@@ -92,22 +132,12 @@ export default function AgentRightsEditor({ catalog, value, onChange, disabled =
 
   return (
     <>
-      <div className="space-y-3">
-        <div>
-          <h3 className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{t(`${KEY}.read.title`)}</h3>
-          <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">{t(`${KEY}.read.description`)}</p>
-        </div>
-        <div className={BOX}>
-          {catalog.read_scopes
-            .filter(scope => scope.parent === undefined && scope.available)
-            .map(scope => (
-              <div key={scope.id}>
-                {scopeRow(scope)}
-                {catalog.read_scopes.filter(option => option.parent === scope.id && option.available).map(scopeRow)}
-              </div>
-            ))}
-        </div>
-      </div>
+      <AgentReadScopesEditor
+        scopes={catalog.read_scopes}
+        value={value.read_scopes}
+        onChange={read_scopes => onChange({ ...value, read_scopes })}
+        disabled={disabled}
+      />
 
       <div className="space-y-3">
         <h3 className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{t(`${KEY}.write.title`)}</h3>
