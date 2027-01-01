@@ -98,7 +98,7 @@ func (h *Handler) deleteActivitySelection(w http.ResponseWriter, r *http.Request
 	}
 	defer unlock()
 
-	fileIDs, err := h.collectBulkActivityFiles(lockCtx, h.DB.Pool, userID, plan.DeletedIDs)
+	files, err := h.collectBulkActivityFiles(lockCtx, h.DB.Pool, userID, plan.DeletedIDs)
 	if err != nil {
 		writeDeleteError(w, r, err, selectedIDs, "failed to list activity files")
 		return 0, false, false
@@ -113,7 +113,7 @@ func (h *Handler) deleteActivitySelection(w http.ResponseWriter, r *http.Request
 		writeDeleteError(w, r, err, selectedIDs, "failed to delete activities")
 		return 0, false, false
 	}
-	cleanupPending = h.cleanupBulkActivityFiles(deleteCtx, userID, fileIDs)
+	cleanupPending = h.cleanupBulkActivityFiles(deleteCtx, userID, files)
 	unlock()
 	h.refreshReleasedMetaCompanions(r.Context(), userID, plan.ReleasedIDs)
 

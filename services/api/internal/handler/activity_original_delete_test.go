@@ -572,9 +572,9 @@ func TestActivityDeleteRechecksFileUnderLock(t *testing.T) {
 	survivingAct := f.insertActivity(t, f.user, "", "cycling", "")
 	orig := f.importOriginalVersion(t, f.user, deletedAct, "", "race.fit", []byte("synthetic-recheck-"+uuid.NewString()))
 
-	fileIDs, err := f.h.collectBulkActivityFiles(ctx, f.pool, f.user, []string{deletedAct})
-	if err != nil || len(fileIDs) != 1 || fileIDs[0] != orig.ID {
-		t.Fatalf("collectBulkActivityFiles = %v, %v; want [%s]", fileIDs, err, orig.ID)
+	files, err := f.h.collectBulkActivityFiles(ctx, f.pool, f.user, []string{deletedAct})
+	if err != nil || len(files.ids) != 1 || files.ids[0] != orig.ID {
+		t.Fatalf("collectBulkActivityFiles = %v, %v; want [%s]", files, err, orig.ID)
 	}
 	if _, err := f.db.DeleteActivities(ctx, f.user, []string{deletedAct}); err != nil {
 		t.Fatalf("delete selected activity: %v", err)
@@ -597,7 +597,7 @@ func TestActivityDeleteRechecksFileUnderLock(t *testing.T) {
 		},
 	}
 
-	pending := f.h.cleanupBulkActivityFiles(ctx, f.user, fileIDs)
+	pending := f.h.cleanupBulkActivityFiles(ctx, f.user, files)
 	if pending {
 		t.Errorf("cleanupPending = true, want false when re-referenced file is retained")
 	}

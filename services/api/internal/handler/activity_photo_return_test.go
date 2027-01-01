@@ -363,3 +363,30 @@ func TestDeletingAFusionWithItsSourcesDeletesThePhotos(t *testing.T) {
 	f.wantPhoto(t, "added to the result", added, "")
 	f.wantPhoto(t, "of another activity", unrelated, other)
 }
+
+// Recreating can store a copy after the deletion listed the files and before
+// the photo is gone. Nobody else would remove it.
+func TestDeletingAnActivityRemovesCopiesMadeMeanwhile(t *testing.T) {
+	f := newPhotoReturnFixture(t)
+	activity := f.recorded(t, "cycling", "", 0)
+	kept := f.recorded(t, "cycling", "", 2*time.Hour)
+	photo, other := f.photo(t, activity, "", nil), f.photo(t, kept, "", nil)
+
+	files, err := f.h.collectBulkActivityFiles(f.ctx(t), f.h.DB.Pool, f.user, []string{activity})
+	if err != nil {
+		t.Fatal(err)
+	}
+	late, err := f.h.ShadowFS.Put(f.ctx(t), shadowfs.PhotoDerivative(f.user, photo.id, "late", "thumb", []byte("late")), bytes.NewBufferString("late"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.h.DB.DeleteActivities(f.ctx(t), f.user, []string{activity}); err != nil {
+		t.Fatal(err)
+	}
+	if f.h.cleanupBulkActivityFiles(f.ctx(t), f.user, files) {
+		t.Fatal("cleanup incomplete")
+	}
+	photo.files = append(photo.files, late.ID)
+	f.wantPhoto(t, "deleted", photo, "")
+	f.wantPhoto(t, "kept", other, kept)
+}
