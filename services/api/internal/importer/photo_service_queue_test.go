@@ -9,16 +9,17 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/photofile"
 )
 
 func TestPhotoQueueMetadataRoundTrip(t *testing.T) {
 	takenAt := time.Date(2024, 2, 3, 10, 11, 12, 123456789, time.FixedZone("test", 3600))
 	lat, lng := 0.0, -0.5
-	meta := PhotoMetadata{
-		OriginalFilename: "sample.png", ContentType: "image/png",
-		TakenAt: &takenAt, Lat: &lat, Lng: &lng, LocationSource: "exif",
+	file := photoFile{
+		source: PhotoMetadata{OriginalFilename: "sample.png", ContentType: "image/png"},
+		own:    photofile.Metadata{Lat: &lat, Lng: &lng},
 	}
-	queued := photoMetadataQueueMap(meta)
+	queued := photoQueueMetadata(file, &takenAt)
 	if got := queued["taken_at"]; got != "2024-02-03T09:11:12.123456789Z" {
 		t.Fatalf("queued timestamp = %v", got)
 	}
@@ -26,19 +27,25 @@ func TestPhotoQueueMetadataRoundTrip(t *testing.T) {
 		t.Fatalf("queued metadata = %#v", queued)
 	}
 	decoded := photoMetadataFromQueueItem(&database.ImportQueueItem{
-		OriginalFilename: meta.OriginalFilename, ContentType: meta.ContentType, Metadata: queued,
+		OriginalFilename: "sample.png", ContentType: "image/png", Metadata: queued,
 	})
 	if decoded.TakenAt == nil || !decoded.TakenAt.Equal(takenAt) {
 		t.Fatalf("decoded timestamp = %v", decoded.TakenAt)
 	}
-	decoded.TakenAt = meta.TakenAt
-	if !reflect.DeepEqual(decoded, meta) {
-		t.Fatalf("decoded metadata = %#v, want %#v", decoded, meta)
+	decoded.TakenAt = nil
+	want := file.source
+	want.Lat, want.Lng = &lat, &lng
+	if !reflect.DeepEqual(decoded, want) {
+		t.Fatalf("decoded metadata = %#v, want %#v", decoded, want)
+	}
+	file = photoFile{source: want}
+	if queued = photoQueueMetadata(file, nil); queued["lat"] != lat || queued["location_source"] != nil || queued["taken_at"] != nil {
+		t.Fatalf("metadata with a place the source names = %#v", queued)
 	}
 }
 
 func TestPhotoQueueMetadataMissingAndInvalidValues(t *testing.T) {
-	if got := photoMetadataQueueMap(PhotoMetadata{OriginalFilename: "sample.jpg"}); !reflect.DeepEqual(got, map[string]any{"filename": "sample.jpg"}) {
+	if got := photoQueueMetadata(photoFile{source: PhotoMetadata{OriginalFilename: "sample.jpg"}}, nil); !reflect.DeepEqual(got, map[string]any{"filename": "sample.jpg"}) {
 		t.Fatalf("empty metadata = %#v", got)
 	}
 	want := PhotoMetadata{OriginalFilename: "sample.jpg", ContentType: "image/jpeg"}

@@ -6,14 +6,15 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/phash"
 )
 
 func (s *Service) findActivityPhotoNearDuplicate(ctx context.Context, req activityPhotoImport) (*PhotoResult, error) {
-	userID, activityID, photoBytes, meta := req.userID, req.activityID, req.photoBytes, req.meta
-	fileHash, locSrc, media, enrichSettings := req.fileHash, req.locationSource, req.media, req.settings
+	userID, photoBytes := req.userID, req.file.data
+	fileHash, media, enrichSettings := req.fileHash, req.media, req.settings
 	// 4. pHash duplicate check against existing photos for this user.
 	if media.pHashOK {
 		existing, err := s.DB.GetUserActivityPhotoHashes(ctx, userID)
@@ -31,6 +32,15 @@ func (s *Service) findActivityPhotoNearDuplicate(ctx context.Context, req activi
 			bestIdx, _ := phash.FindBestMatch(uint64(media.pHash), hashes, pHashThreshold)
 			if bestIdx >= 0 {
 				matchedPhoto := existing[bestIdx]
+				// A photo on another activity only looks similar.
+				holder := req.target
+				if holder != nil && holder.id != matchedPhoto.ActivityID {
+					holder = nil
+				}
+				details, err := s.photoDetails(ctx, userID, holder, req.file, matchedPhoto)
+				if err != nil {
+					return nil, err
+				}
 				// Resolution check: replace if new image is strictly larger
 				newW, newH := decodePhotoDimensions(ctx, photoBytes, media.ext)
 				if err := ctx.Err(); err != nil {
@@ -50,31 +60,26 @@ func (s *Service) findActivityPhotoNearDuplicate(ctx context.Context, req activi
 
 					return s.replaceActivityPhotoOriginal(ctx, replaceActivityPhotoOriginalRequest{
 						userID:       userID,
-						activityID:   activityIDForStoredPhoto(matchedPhoto.ActivityID, activityID),
+						activityID:   matchedPhoto.ActivityID,
 						photoID:      matchedPhoto.ID,
 						photoBytes:   photoBytes,
-						meta:         meta,
+						meta:         req.file.source,
 						contentType:  media.contentType,
 						fileHash:     fileHash,
 						pHash:        media.pHash,
 						width:        newW,
 						height:       newH,
-						locationSrc:  locSrc,
+						details:      details,
 						previousFile: matchedPhoto.FileID,
 						videoMeta:    media.videoMeta,
 						settings:     enrichSettings,
 						opts:         req.opts,
 					})
 				}
-				// EXIF enrichment: new photo has timestamp or GPS that the existing photo lacks.
-				// Returns "duplicate_phash" so callers do not treat this as a new file import.
-				if canEnrichActivityPhotoMetadata(matchedPhoto, meta, locSrc) {
-					slog.Info("importer: phash duplicate, enriching with EXIF metadata", "photo", matchedPhoto.ID)
-					if err := s.enrichActivityPhotoMetadata(ctx, matchedPhoto.ID, userID, meta, locSrc); err != nil {
-						return nil, err
-					}
-					return &PhotoResult{PhotoID: matchedPhoto.ID, ActivityID: matchedPhoto.ActivityID, Status: "duplicate_phash", PHash: media.pHash}, nil
+				if err := fillPhotoDetails(ctx, s.DB.Pool, userID, matchedPhoto.ID, details); err != nil {
+					return nil, err
 				}
+				// Returns "duplicate_phash" so callers do not treat this as a new file import.
 				return &PhotoResult{PhotoID: matchedPhoto.ID, ActivityID: matchedPhoto.ActivityID, Status: "duplicate_phash", PHash: media.pHash}, nil
 			}
 		}
@@ -83,48 +88,78 @@ func (s *Service) findActivityPhotoNearDuplicate(ctx context.Context, req activi
 	return nil, nil
 }
 
-func activityIDForStoredPhoto(existingActivityID, fallbackActivityID string) string {
-	if existingActivityID != "" {
-		return existingActivityID
+// finalizeExactActivityPhotoDuplicate adds what the file and its source say to
+// the photo the user already has of it. The photo stays on its activity unless
+// it has none or the service lists it for another leg of its recording.
+func (s *Service) finalizeExactActivityPhotoDuplicate(ctx context.Context, existing *database.PhotoHashRow, userID string, target *photoHolder, file photoFile, opts PhotoProcessOptions) (*PhotoResult, error) {
+	if existing.ActivityID == "" && target != nil {
+		return s.reattachActivityPhoto(ctx, existing, userID, target, file, opts)
 	}
-	return fallbackActivityID
-}
-
-func (s *Service) finalizeExactActivityPhotoDuplicate(ctx context.Context, existing *database.PhotoHashRow, userID, targetActivityID string, meta PhotoMetadata, locSrc string, opts PhotoProcessOptions) (*PhotoResult, error) {
-	activityID := existing.ActivityID
-	if activityID == "" && targetActivityID != "" {
-		var releaseCreateGuard func()
-		if opts.EnforceActivityPhotoLimit && s.ActivityPhotoCreateGuard != nil {
-			var guardErr error
-			releaseCreateGuard, guardErr = s.ActivityPhotoCreateGuard(ctx, userID, targetActivityID)
-			if guardErr != nil {
-				return nil, guardErr
-			}
-			if releaseCreateGuard != nil {
-				defer releaseCreateGuard()
+	holder, moved := target, false
+	if target == nil || target.id != existing.ActivityID {
+		if target != nil && opts.ListedByService {
+			var err error
+			if moved, err = s.DB.MoveImportedPhotoToLeg(ctx, userID, existing.ID, target.id, file.source.OriginalFilename); err != nil {
+				return nil, err
 			}
 		}
-		// Persist the attachment and metadata together, so failed enrichment
-		// cannot leave a legacy photo attached after the import returns an error.
-		if err := s.DB.Pool.QueryRow(ctx,
-			`UPDATE activity_photos
-			 SET activity_id = $1,
-			     taken_at = COALESCE(taken_at, $4::timestamptz),
-			     lat = COALESCE(lat, $5::double precision),
-			     lng = COALESCE(lng, $6::double precision),
-			     location_source = COALESCE(location_source, NULLIF($7, ''))
-			 WHERE id = $2 AND user_id = $3 AND activity_id IS NULL
-			 RETURNING activity_id::text`,
-			targetActivityID, existing.ID, userID, meta.TakenAt, meta.Lat, meta.Lng, locSrc,
-		).Scan(&activityID); err != nil {
-			return nil, fmt.Errorf("reattach legacy exact photo duplicate: %w", err)
+		if !moved {
+			var err error
+			if holder, err = s.photoHolder(ctx, userID, existing.ActivityID); err != nil {
+				return nil, err
+			}
 		}
-		return &PhotoResult{PhotoID: existing.ID, ActivityID: activityID, Status: "duplicate_exact"}, nil
 	}
-	if err := s.enrichActivityPhotoMetadata(ctx, existing.ID, userID, meta, locSrc); err != nil {
+	if holder != nil {
+		// The time zone of its activity counts, however the file got here.
+		holder.foundByTime = false
+	}
+	details, err := s.photoDetails(ctx, userID, holder, file, *existing)
+	if err != nil {
 		return nil, err
 	}
-	return &PhotoResult{PhotoID: existing.ID, ActivityID: activityID, Status: "duplicate_exact"}, nil
+	if err := fillPhotoDetails(ctx, s.DB.Pool, userID, existing.ID, details); err != nil {
+		return nil, err
+	}
+	result := &PhotoResult{PhotoID: existing.ID, Status: "duplicate_exact", Moved: moved}
+	if holder != nil {
+		result.ActivityID = holder.id
+	}
+	return result, nil
+}
+
+// reattachActivityPhoto puts a photo that lost its activity on the target.
+func (s *Service) reattachActivityPhoto(ctx context.Context, existing *database.PhotoHashRow, userID string, target *photoHolder, file photoFile, opts PhotoProcessOptions) (*PhotoResult, error) {
+	if opts.EnforceActivityPhotoLimit && s.ActivityPhotoCreateGuard != nil {
+		releaseCreateGuard, err := s.ActivityPhotoCreateGuard(ctx, userID, target.id)
+		if err != nil {
+			return nil, err
+		}
+		if releaseCreateGuard != nil {
+			defer releaseCreateGuard()
+		}
+	}
+	details, err := s.photoDetails(ctx, userID, target, file, *existing)
+	if err != nil {
+		return nil, err
+	}
+	// Persist the attachment and metadata together, so failed enrichment
+	// cannot leave a legacy photo attached after the import returns an error.
+	if err := pgx.BeginFunc(ctx, s.DB.Pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`UPDATE activity_photos SET activity_id = $1 WHERE id = $2 AND user_id = $3 AND activity_id IS NULL`,
+			target.id, existing.ID, userID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return pgx.ErrNoRows
+		}
+		return fillPhotoDetails(ctx, tx, userID, existing.ID, details)
+	}); err != nil {
+		return nil, fmt.Errorf("reattach legacy exact photo duplicate: %w", err)
+	}
+	return &PhotoResult{PhotoID: existing.ID, ActivityID: target.id, Status: "duplicate_exact"}, nil
 }
 
 func isActivityPhotoUniqueHashViolation(err error) bool {

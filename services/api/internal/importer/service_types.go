@@ -107,14 +107,14 @@ func (r *ActivityResult) Origin() PostProcessOption {
 	return repeatImport
 }
 
-// PhotoMetadata carries information about a photo being imported.
+// PhotoMetadata is what the source of a photo knows about it. The import reads
+// the file itself, which counts before TakenAt, Lat and Lng.
 type PhotoMetadata struct {
 	OriginalFilename string
-	ContentType      string
+	ContentType      string // detected from the file and its name if empty
 	TakenAt          *time.Time
-	Lat              *float64
+	Lat              *float64 // only counts together with Lng
 	Lng              *float64
-	LocationSource   string // "exif" | "activity_track" | "manual"
 	SourcePlatform   string
 	IsVideo          bool
 	DurationS        *float64
@@ -128,11 +128,12 @@ type PhotoResult struct {
 	ActivityID string `json:"-"`
 	Status     string // "created" | "replaced" | "duplicate_exact" | "duplicate_phash"
 	PHash      int64  // 0 if computation failed (non-pointer, matches spec section 3.3)
+	Moved      bool   `json:"-"` // see PhotoProcessOptions.ListedByService
 }
 
 // OrphanResult is returned by ProcessOrphanPhoto.
 type OrphanResult struct {
-	Status       string // "matched" | "queued"
+	Status       string // "matched" | "queued" | "duplicate"
 	ActivityID   string // only if "matched"
 	QueueEntryID string // only if "queued"
 }

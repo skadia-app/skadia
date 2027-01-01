@@ -23,7 +23,7 @@ type replaceActivityPhotoOriginalRequest struct {
 	pHash        int64
 	width        int
 	height       int
-	locationSrc  string
+	details      photoDetails
 	previousFile string
 	videoMeta    *imageutil.VideoMeta
 	settings     *model.EnrichmentSettings
@@ -82,17 +82,8 @@ func (s *Service) replaceActivityPhotoOriginal(ctx context.Context, req replaceA
 	}
 	newPixels := req.width * req.height
 	if currentPixels > 0 && newPixels <= currentPixels {
-		if _, err := tx.Exec(ctx,
-			`UPDATE activity_photos
-			 SET taken_at        = COALESCE(taken_at, $1::timestamptz),
-			     lat             = COALESCE(lat, $2::double precision),
-			     lng             = COALESCE(lng, $3::double precision),
-			     location_source = COALESCE(location_source, NULLIF($4, ''))
-			 WHERE id = $5 AND user_id = $6`,
-			req.meta.TakenAt, req.meta.Lat, req.meta.Lng, req.locationSrc,
-			req.photoID, req.userID,
-		); err != nil {
-			return nil, fmt.Errorf("replace photo fallback EXIF update: %w", err)
+		if err := fillPhotoDetails(ctx, tx, req.userID, req.photoID, req.details); err != nil {
+			return nil, err
 		}
 		if err := tx.Commit(ctx); err != nil {
 			return nil, fmt.Errorf("replace photo fallback commit: %w", err)
@@ -141,19 +132,17 @@ func (s *Service) replaceActivityPhotoOriginal(ctx context.Context, req replaceA
 			     clip_embedding = NULL,
 			     clip_embedding_error = NULL,
 			     clip_embedding_error_file_id = NULL,
-			     clip_embedding_error_file_updated_at = NULL,
-			     taken_at        = COALESCE(taken_at, $13::timestamptz),
-			     lat             = COALESCE(lat, $14::double precision),
-			     lng             = COALESCE(lng, $15::double precision),
-			     location_source = COALESCE(location_source, NULLIF($16, ''))
-			 WHERE id = $17 AND user_id = $18`,
+			     clip_embedding_error_file_updated_at = NULL
+			 WHERE id = $13 AND user_id = $14`,
 		newFileID, int64(len(req.photoBytes)), req.fileHash, req.width, req.height, req.pHash,
 		req.meta.OriginalFilename, req.contentType, strings.HasPrefix(req.contentType, "video/"),
 		durationS, videoWidth, videoHeight,
-		req.meta.TakenAt, req.meta.Lat, req.meta.Lng, req.locationSrc,
 		req.photoID, req.userID,
 	); err != nil {
 		return nil, fmt.Errorf("replace photo metadata in DB: %w", err)
+	}
+	if err := fillPhotoDetails(ctx, tx, req.userID, req.photoID, req.details); err != nil {
+		return nil, err
 	}
 
 	if err := tx.Commit(ctx); err != nil {

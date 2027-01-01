@@ -6,16 +6,15 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/photofile"
 )
 
 // MediaImporter imports photos from the Strava export's media/ directory.
@@ -77,10 +76,9 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 		data, err := params.Source.ReadFile(relPath)
 		// Keep failed reads visible in the owner's history. If reading fails,
 		// the extension still distinguishes a video from a photo.
-		contentType := detectMediaContentType(data, relPath)
-		isVideo := isVideoContentType(contentType)
+		contentType, _ := photofile.DetectMediaType(data, relPath)
 		importType := model.ImportTypePhoto
-		if isVideo {
+		if isVideoContentType(contentType) {
 			importType = model.ImportTypeVideo
 		}
 		tracker := params.DB.NewImportTracker(ctx, params.UserID, "strava", "", nil, batchIDPtr, importType)
@@ -93,53 +91,17 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 		}
 		tracker.Processing(ctx)
 
-		// EXIF: extract taken_at and GPS coords (only for images, not videos).
-		var takenAt *time.Time
-		var lat, lng *float64
-		if !isVideo {
-			takenAt, lat, lng = importutil.ExtractEXIF(data, contentType)
-		}
-
-		// Primary: look up activity via activities.csv Medien mapping
-		var activityID string
-		uuid := mediaUUID(relPath)
-		if actID, ok := uuidToActivityID[uuid]; ok {
-			activityID = actID
-		}
-
-		// Fallback: match by EXIF timestamp if no direct mapping found
-		if activityID == "" && takenAt != nil && params.DB != nil {
-			if actID, err := params.DB.FindActivityIDAtTime(ctx, params.UserID, *takenAt); err == nil && actID != "" {
-				activityID = actID
-			}
-		}
-
-		// Determine location source
-		locationSource := ""
-		if lat != nil {
-			locationSource = "exif"
-		} else if activityID != "" {
-			locationSource = "activity_track"
-		}
-
+		// Without an activity from the "Medien" column of activities.csv, the
+		// import looks for one by the time of the photo.
+		activityID := uuidToActivityID[mediaUUID(relPath)]
 		photoMeta := importer.PhotoMetadata{
 			OriginalFilename: filepath.Base(relPath),
 			ContentType:      contentType,
-			TakenAt:          takenAt,
-			Lat:              lat,
-			Lng:              lng,
-			LocationSource:   locationSource,
 			SourcePlatform:   "strava",
 		}
 
 		if activityID != "" {
-			photoResult, processErr := params.ImportService.ProcessPhoto(ctx, params.UserID, activityID, data, photoMeta)
-			moved := false
-			// Without links to the legs, photos came to the recording or, by
-			// their time, to any leg.
-			if processErr == nil && photoResult.Status == "duplicate_exact" && uuidToActivityID[uuid] != "" {
-				moved, processErr = params.DB.MoveImportedPhotoToLeg(ctx, params.UserID, photoResult.PhotoID, activityID, photoMeta.OriginalFilename)
-			}
+			photoResult, processErr := params.ImportService.ProcessPhotoWithOptions(ctx, params.UserID, activityID, data, photoMeta, importer.PhotoProcessOptions{ListedByService: true})
 			if processErr != nil {
 				reason := importutil.SafeErrorReason(processErr)
 				slog.Warn("strava media: ProcessPhoto failed", "module", "media", "row", i+1, "format", mediaFmt, "reason", importutil.LogReason(processErr))
@@ -150,7 +112,7 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 			switch photoResult.Status {
 			case "duplicate_exact", "duplicate_phash":
 				result.Skipped++
-				if moved {
+				if photoResult.Moved {
 					tracker.Completed(ctx, activityID)
 				} else {
 					tracker.Skipped(ctx, "duplicate", nil)
@@ -255,40 +217,6 @@ func mediaUUID(relPath string) string {
 	base := filepath.Base(relPath)
 	ext := filepath.Ext(base)
 	return strings.TrimSuffix(base, ext)
-}
-
-// detectMediaContentType determines the MIME type from file bytes, falling back to
-// extension-based detection for formats that http.DetectContentType cannot identify
-// (HEIC, JXL, some video containers).
-func detectMediaContentType(data []byte, filename string) string {
-	// Use at most 512 bytes for sniffing (http.DetectContentType requirement).
-	sniff := data
-	if len(sniff) > 512 {
-		sniff = sniff[:512]
-	}
-	ct := http.DetectContentType(sniff)
-
-	if ct == "application/octet-stream" || ct == "text/plain; charset=utf-8" {
-		switch strings.ToLower(filepath.Ext(filename)) {
-		case ".heic", ".heif":
-			return "image/heic"
-		case ".jxl":
-			return "image/jxl"
-		case ".avif":
-			return "image/avif"
-		case ".mp4", ".m4v":
-			return "video/mp4"
-		case ".mov":
-			return "video/quicktime"
-		case ".avi":
-			return "video/x-msvideo"
-		case ".mkv":
-			return "video/x-matroska"
-		case ".webm":
-			return "video/webm"
-		}
-	}
-	return ct
 }
 
 // isVideoContentType reports whether the given MIME type represents a video.

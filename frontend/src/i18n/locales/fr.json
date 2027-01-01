@@ -7205,6 +7205,7 @@
     "editPositions": "Modifier les positions",
     "previous": "Photo précédente",
     "next": "Photo suivante",
+    "placedByHand": "placée à la main",
     "media": {
       "photo": "photo",
       "video": "vidéo"

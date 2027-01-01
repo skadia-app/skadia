@@ -18,6 +18,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/photofile"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
@@ -86,7 +87,7 @@ func (h *Handler) UploadMedia(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		ct := detectUploadedMediaContentType(fileHeader.Filename, data)
+		ct := uploadedMediaType(data, fileHeader.Filename)
 
 		var res mediaUploadResult
 		switch {
@@ -132,14 +133,16 @@ func (h *Handler) processMediaImage(r *http.Request, userID, filename, ct string
 		return res
 	}
 
-	takenAt, lat, lng, locationSource := extractExifData(data, ct)
-
-	if takenAt == nil {
+	own := photofile.ReadMetadata(data, ct)
+	if own.TakenAt == nil {
 		return finaliseQueued(h.queueMediaFile(r, userID, filename, ct, data, "image_no_exif", nil))
 	}
-	queueMeta := mediaPhotoQueueMetadata(takenAt, lat, lng, locationSource, nil)
-
-	matches, err := h.DB.FindActivitiesCoveringTime(r.Context(), userID, *takenAt)
+	takenAt, err := importer.PhotoSearchTime(r.Context(), h.DB, userID, own.TakenAt)
+	queueMeta := mediaPhotoQueueMetadata(takenAt, own.Lat, own.Lng, nil)
+	var matches []database.ActivityTimeMatch
+	if err == nil {
+		matches, err = h.DB.FindActivitiesCoveringTime(r.Context(), userID, *takenAt)
+	}
 	if err != nil {
 		slog.Error("upload media: find activities by time failed", "reason", importdiag.LogReason(err))
 		return finaliseQueued(h.queueMediaFile(r, userID, filename, ct, data, "image_ambiguous", queueMeta))
@@ -147,7 +150,7 @@ func (h *Handler) processMediaImage(r *http.Request, userID, filename, ct string
 
 	switch len(matches) {
 	case 1:
-		result := h.autoAssignPhoto(r, userID, filename, ct, data, matches[0], takenAt, lat, lng, locationSource)
+		result := h.autoAssignPhoto(r, userID, filename, ct, data, matches[0])
 		switch result.Status {
 		case "assigned":
 			if result.ActivityID != nil {
@@ -170,7 +173,7 @@ func (h *Handler) processMediaImage(r *http.Request, userID, filename, ct string
 		for i, m := range matches {
 			candidateIDs[i] = m.ID
 		}
-		meta := mediaPhotoQueueMetadata(takenAt, lat, lng, locationSource, map[string]any{"candidate_ids": candidateIDs})
+		meta := mediaPhotoQueueMetadata(takenAt, own.Lat, own.Lng, map[string]any{"candidate_ids": candidateIDs})
 		return finaliseQueued(h.queueMediaFile(r, userID, filename, ct, data, "image_ambiguous", meta))
 	}
 }
@@ -195,43 +198,25 @@ func (h *Handler) processMediaPDF(r *http.Request, userID, filename, ct string, 
 	return res
 }
 
-// autoAssignPhoto assigns a photo through the shared activity-photo import pipeline.
+// autoAssignPhoto assigns a photo to the activity that its time led to,
+// through the shared activity-photo import pipeline.
 func (h *Handler) autoAssignPhoto(
 	r *http.Request,
 	userID, filename, ct string,
 	data []byte,
 	match database.ActivityTimeMatch,
-	takenAt *time.Time,
-	lat, lng *float64,
-	locationSource *string,
 ) mediaUploadResult {
-	// Try track interpolation if no GPS in EXIF
-	if lat == nil && takenAt != nil {
-		lat, lng = h.interpolateFromTrack(r.Context(), match.ID, userID, *takenAt)
-		if lat != nil {
-			ls := "activity_track"
-			locationSource = &ls
-		}
-	}
-
 	if h.ImportService == nil {
 		errMsg := "processing failed"
 		return mediaUploadResult{Status: "error", Error: &errMsg}
 	}
 
-	locSrc := ""
-	if locationSource != nil {
-		locSrc = *locationSource
-	}
 	result, err := h.ImportService.ProcessPhotoWithOptions(r.Context(), userID, match.ID, data, importer.PhotoMetadata{
 		OriginalFilename: filename,
 		ContentType:      ct,
-		TakenAt:          takenAt,
-		Lat:              lat,
-		Lng:              lng,
-		LocationSource:   locSrc,
 	}, importer.PhotoProcessOptions{
 		EnforceActivityPhotoLimit: true,
+		FoundByTime:               true,
 	})
 	if err != nil {
 		if errors.Is(err, importer.ErrActivityPhotoLimitExceeded) {
@@ -270,7 +255,7 @@ func (h *Handler) autoAssignPhoto(
 	}
 }
 
-func mediaPhotoQueueMetadata(takenAt *time.Time, lat, lng *float64, locationSource *string, extra map[string]any) map[string]any {
+func mediaPhotoQueueMetadata(takenAt *time.Time, lat, lng *float64, extra map[string]any) map[string]any {
 	meta := map[string]any{}
 	if extra != nil {
 		maps.Copy(meta, extra)
@@ -278,28 +263,10 @@ func mediaPhotoQueueMetadata(takenAt *time.Time, lat, lng *float64, locationSour
 	if takenAt != nil {
 		meta["taken_at"] = takenAt.UTC().Format(time.RFC3339Nano)
 	}
-	if lat != nil {
-		meta["lat"] = *lat
-	}
-	if lng != nil {
-		meta["lng"] = *lng
-	}
-	if locationSource != nil && *locationSource != "" {
-		meta["location_source"] = *locationSource
+	if lat != nil && lng != nil {
+		meta["lat"], meta["lng"], meta["location_source"] = *lat, *lng, "exif"
 	}
 	return meta
-}
-
-func detectUploadedMediaContentType(filename string, data []byte) string {
-	sniff := data
-	if len(sniff) > 512 {
-		sniff = sniff[:512]
-	}
-	ct := http.DetectContentType(sniff)
-	if ct == "application/octet-stream" || ct == "application/zip" {
-		ct = contentTypeFromExtension(strings.ToLower(filename))
-	}
-	return ct
 }
 
 // queueMediaFile stores the file via ShadowFS and creates an import_queue entry for manual review.

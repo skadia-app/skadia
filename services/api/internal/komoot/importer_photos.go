@@ -4,13 +4,12 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net/http"
-	"path/filepath"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/photofile"
 )
 
 // PhotosImporter imports photos from tour cover_images (own photos uploaded directly to a tour).
@@ -84,34 +83,17 @@ func (i *PhotosImporter) Import(ctx context.Context, p KomootImportParams) (*Kom
 				continue
 			}
 
-			// Determine content type for EXIF decoding
-			contentType := komootPhotoContentType(data, imageURL)
-
-			// EXIF: extract taken_at and GPS coords
-			takenAt, lat, lng := importutil.ExtractEXIF(data, contentType)
-
-			// Fallback GPS from cover_image location field
-			var locationSource string
-			if lat != nil {
-				locationSource = "exif"
-			} else if item.Location != nil &&
-				(item.Location.Lat != 0 || item.Location.Lng != 0) {
-				la := item.Location.Lat
-				lo := item.Location.Lng
-				lat = &la
-				lng = &lo
-				locationSource = "activity_track"
-			}
-			// else: no coordinates at all — locationSource stays "" and lat/lng stay nil
+			// The URL has the extension of the photo; photoFilename always ends in .jpg.
+			urlPath, _, _ := strings.Cut(imageURL, "?")
+			contentType, _ := photofile.DetectMediaType(data, urlPath)
 
 			photoMeta := importer.PhotoMetadata{
 				OriginalFilename: photoFilename,
 				ContentType:      contentType,
-				TakenAt:          takenAt,
-				Lat:              lat,
-				Lng:              lng,
-				LocationSource:   locationSource,
 				SourcePlatform:   "komoot",
+			}
+			if at := item.Location; at != nil && (at.Lat != 0 || at.Lng != 0) {
+				photoMeta.Lat, photoMeta.Lng = &at.Lat, &at.Lng
 			}
 
 			photoResult, photoErr := p.ImportService.ProcessPhoto(ctx, p.UserID, activityID, data, photoMeta)
@@ -142,33 +124,4 @@ func (i *PhotosImporter) Import(ctx context.Context, p KomootImportParams) (*Kom
 		"errors", len(result.Errors),
 	)
 	return result, nil
-}
-
-// komootPhotoContentType determines the MIME type from photo bytes + URL fallback.
-// Komoot photos are almost exclusively JPEG; this handles edge cases.
-func komootPhotoContentType(data []byte, imageURL string) string {
-	sniff := data
-	if len(sniff) > 512 {
-		sniff = sniff[:512]
-	}
-	ct := http.DetectContentType(sniff)
-
-	if ct == "application/octet-stream" || ct == "text/plain; charset=utf-8" {
-		// Strip query params from URL for extension detection
-		u := imageURL
-		if idx := strings.Index(u, "?"); idx > 0 {
-			u = u[:idx]
-		}
-		switch strings.ToLower(filepath.Ext(u)) {
-		case ".jpg", ".jpeg":
-			return "image/jpeg"
-		case ".png":
-			return "image/png"
-		case ".webp":
-			return "image/webp"
-		case ".heic", ".heif":
-			return "image/heic"
-		}
-	}
-	return ct
 }

@@ -16,7 +16,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bep/imagemeta"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 
@@ -29,6 +28,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/outbound"
+	"github.com/skadia-app/skadia/services/api/internal/photofile"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/storedfile"
 )
@@ -76,20 +76,7 @@ func (h *Handler) UploadActivityPhoto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Magic-byte detection: determine actual content type from file bytes,
-	// ignoring the client-supplied header to prevent content-type spoofing.
-	sniff := data
-	if len(sniff) > 512 {
-		sniff = sniff[:512]
-	}
-	ct := http.DetectContentType(sniff)
-
-	// Fall back to the file extension when http.DetectContentType does not identify media.
-	// This covers HEIC/JXL/AVIF and some videos that sniff as application/octet-stream.
-	if ct == "application/octet-stream" || ct == "application/zip" {
-		ct = contentTypeFromExtension(strings.ToLower(header.Filename))
-	}
-
+	ct := uploadedMediaType(data, header.Filename)
 	if !strings.HasPrefix(ct, "image/") && !strings.HasPrefix(ct, "video/") {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "only images and videos are allowed", r.URL.Path)
 		return
@@ -736,34 +723,16 @@ func setPhotoURLs(p *model.ActivityPhoto) {
 	p.PreviewURL = base + "/preview"
 }
 
-// contentTypeFromExtension gibt den MIME-Type anhand der Dateiendung zurück.
-// Wird als Fallback genutzt wenn http.DetectContentType() application/octet-stream liefert
-// (z.B. HEIC, JXL, einige Video-Formate).
-func contentTypeFromExtension(filename string) string {
-	dot := strings.LastIndex(filename, ".")
-	if dot < 0 {
+// uploadedMediaType is photofile.DetectMediaType for a file that the client
+// sends; the Content-Type it claims does not count. Uploads accept a file by
+// its type, so one that only its name calls a JPEG, PNG or WebP image stays
+// unknown, as does an empty one: these formats always begin with a signature.
+func uploadedMediaType(data []byte, filename string) string {
+	ct, named := photofile.DetectMediaType(data, filename)
+	if named && (len(data) == 0 || ct == "image/jpeg" || ct == "image/png" || ct == "image/webp") {
 		return "application/octet-stream"
 	}
-	switch filename[dot:] {
-	case ".heic", ".heif":
-		return "image/heic"
-	case ".jxl":
-		return "image/jxl"
-	case ".avif":
-		return "image/avif"
-	case ".mp4", ".m4v":
-		return "video/mp4"
-	case ".mov":
-		return "video/quicktime"
-	case ".avi":
-		return "video/x-msvideo"
-	case ".mkv":
-		return "video/x-matroska"
-	case ".webm":
-		return "video/webm"
-	default:
-		return "application/octet-stream"
-	}
+	return ct
 }
 
 // fileExtForContentType gibt die passende Dateiendung (inkl. Punkt) für einen Content-Type zurück.
@@ -806,63 +775,6 @@ func fileExtForContentType(ct, originalFilename string) string {
 	default:
 		return ".jpg"
 	}
-}
-
-// extractExifData versucht GPS-Koordinaten und Aufnahmezeit aus EXIF-Metadaten zu lesen.
-// Unterstuetzt JPEG, PNG, TIFF und WebP. Gibt nil-Werte zurueck wenn kein EXIF vorhanden.
-func extractExifData(data []byte, contentType string) (takenAt *time.Time, lat *float64, lng *float64, locationSource *string) {
-	format := imagemeta.JPEG
-	switch {
-	case strings.Contains(contentType, "image/png"):
-		format = imagemeta.PNG
-	case strings.Contains(contentType, "image/tiff"):
-		format = imagemeta.TIFF
-	case strings.Contains(contentType, "image/webp"):
-		format = imagemeta.WebP
-	case strings.Contains(contentType, "image/heic"),
-		strings.Contains(contentType, "image/heif"):
-		format = imagemeta.HEIF
-	case strings.Contains(contentType, "image/avif"):
-		format = imagemeta.AVIF
-	}
-
-	var tags imagemeta.Tags
-	_, err := imagemeta.Decode(imagemeta.Options{
-		R:           bytes.NewReader(data),
-		ImageFormat: format,
-		Sources:     imagemeta.EXIF,
-		HandleTag: func(info imagemeta.TagInfo) error {
-			tags.Add(info)
-			return nil
-		},
-	})
-	if err != nil {
-		return nil, nil, nil, nil
-	}
-
-	// Aufnahmezeit aus DateTimeOriginal / DateTime
-	if tm, err := tags.GetDateTime(); err == nil && !tm.IsZero() {
-		takenAt = &tm
-	}
-
-	// GPS-Koordinaten
-	if la, lo, err := tags.GetLatLong(); err == nil && (la != 0 || lo != 0) {
-		ls := "exif"
-		lat = &la
-		lng = &lo
-		locationSource = &ls
-	}
-
-	return takenAt, lat, lng, locationSource
-}
-
-// interpolateFromTrack sucht den GPS-Punkt der Aktivitaet zum Zeitpunkt takenAt.
-func (h *Handler) interpolateFromTrack(ctx context.Context, activityID, userID string, takenAt time.Time) (lat *float64, lng *float64) {
-	sp, err := h.DB.GetStreamPointNearTime(ctx, activityID, takenAt)
-	if err != nil || sp == nil {
-		return nil, nil
-	}
-	return sp.Lat, sp.Lng
 }
 
 // serveResolvedFile writes a ResolvedFile to the HTTP response.

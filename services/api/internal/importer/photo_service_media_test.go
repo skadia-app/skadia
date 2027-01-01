@@ -39,7 +39,7 @@ func TestInspectActivityPhotoStillImage(t *testing.T) {
 		{"explicit content type", "image/png", "sample.jpeg", "image/png", ".jpeg"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			media := inspectActivityPhoto(context.Background(), data, PhotoMetadata{OriginalFilename: tc.filename, ContentType: tc.contentType})
+			media := inspectActivityPhoto(context.Background(), data, readPhotoFile(data, PhotoMetadata{OriginalFilename: tc.filename, ContentType: tc.contentType}).source)
 			if media.contentType != tc.wantType || media.ext != tc.wantExt || media.isVideo || media.videoMeta != nil || !media.pHashOK || media.pHash != int64(hash) {
 				t.Fatalf("media = %#v", media)
 			}
@@ -93,7 +93,7 @@ func TestActivityPhotoDerivativesDoNotUpscale(t *testing.T) {
 	}
 }
 
-func TestPhotoContentTypeAndExtensionSelection(t *testing.T) {
+func TestPhotoExtensionSelection(t *testing.T) {
 	for _, tc := range []struct{ filename, contentType, ext string }{
 		{"sample.HEIF", "image/heic", ".heif"}, {"sample.jxl", "image/jxl", ".jxl"},
 		{"sample.avif", "image/avif", ".avif"}, {"sample.m4v", "video/mp4", ".m4v"},
@@ -101,9 +101,6 @@ func TestPhotoContentTypeAndExtensionSelection(t *testing.T) {
 		{"sample.mkv", "video/x-matroska", ".mkv"}, {"sample.webm", "video/webm", ".webm"},
 		{"sample", "application/octet-stream", ".jpg"},
 	} {
-		if got := contentTypeFromFilename(tc.filename); got != tc.contentType {
-			t.Errorf("content type(%s) = %s", tc.filename, got)
-		}
 		if got := fileExtFromContentType(tc.contentType, tc.filename); got != tc.ext {
 			t.Errorf("extension(%s) = %s", tc.filename, got)
 		}

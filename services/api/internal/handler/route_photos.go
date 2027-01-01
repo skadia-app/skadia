@@ -73,15 +73,7 @@ func (h *Handler) UploadRoutePhoto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Magic-byte detection for actual content type.
-	sniff := data
-	if len(sniff) > 512 {
-		sniff = sniff[:512]
-	}
-	ct := http.DetectContentType(sniff)
-	if ct == "application/octet-stream" || ct == "application/zip" {
-		ct = contentTypeFromExtension(strings.ToLower(header.Filename))
-	}
+	ct := uploadedMediaType(data, header.Filename)
 	if !strings.HasPrefix(ct, "image/") {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "only images allowed", r.URL.Path)
 		return

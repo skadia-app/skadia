@@ -2,24 +2,32 @@ package importer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
+	"github.com/skadia-app/skadia/services/api/internal/photofile"
 )
 
 // ResolveQueuedPhoto assigns a queued photo to a specific activity.
-// It loads the file from ShadowFS, runs ProcessPhoto, marks the queue item as
+// It reads the file from ShadowFS again, runs ProcessPhoto, marks the queue item as
 // resolved, and cleans up the temporary files.
 func (s *Service) ResolveQueuedPhoto(ctx context.Context, userID, queueEntryID, targetActivityID string) (*PhotoResult, error) {
 	return s.ResolveQueuedPhotoWithOptions(ctx, userID, queueEntryID, targetActivityID, PhotoProcessOptions{})
 }
 
 func (s *Service) ResolveQueuedPhotoWithOptions(callerCtx context.Context, userID, queueEntryID, targetActivityID string, opts PhotoProcessOptions) (*PhotoResult, error) {
+	item, file, err := s.readQueuedPhoto(callerCtx, userID, queueEntryID)
+	if err != nil {
+		return nil, err
+	}
+
 	// Use the same cross-process lock as direct imports, including exact
 	// duplicates. The snapshot and compensation belong to this locked attempt.
 	processingCtx, finish, err := startPhotoProcessing(callerCtx, userID, s.lockUserPhotoDedup)
@@ -27,47 +35,12 @@ func (s *Service) ResolveQueuedPhotoWithOptions(callerCtx context.Context, userI
 		return nil, err
 	}
 	defer finish()
-
-	// 1. Load and validate queue item
-	item, err := s.DB.GetImportQueueItem(processingCtx, queueEntryID, userID)
-	if err != nil || item == nil {
-		return nil, fmt.Errorf("queue item not found: %w", err)
-	}
-	if !slices.Contains(database.PhotoQueueTypes, item.QueueType) {
-		return nil, fmt.Errorf("queue item is not a photo (got %q)", item.QueueType)
-	}
-	if item.Status != "pending" {
-		return nil, database.ErrPhotoImportQueueNotPending
-	}
-	// Ownership already enforced by GetImportQueueItem (WHERE user_id = $2)
-
-	// 2. Load photo bytes from ShadowFS.
-	var photoBytes []byte
-	ct := item.ContentType
-
-	shadowFSID, hasShadowFSID := item.Metadata["file_store_id"].(string)
-	if hasShadowFSID && shadowFSID != "" && s.ShadowFS != nil {
-		rc, getErr := s.ShadowFS.Get(processingCtx, userID, shadowFSID)
-		if getErr != nil {
-			return nil, fmt.Errorf("shadowfs get queued photo: %w", getErr)
-		}
-		photoBytes, err = io.ReadAll(rc)
-		rc.Close()
-		if err != nil {
-			return nil, fmt.Errorf("shadowfs read queued photo: %w", err)
-		}
-	} else {
-		return nil, fmt.Errorf("no storage backend configured")
+	// The question may have been answered in the meantime.
+	if _, err := s.pendingQueuedPhoto(processingCtx, userID, queueEntryID); err != nil {
+		return nil, err
 	}
 
-	// 3. Process as a normal activity photo
-	meta := photoMetadataFromQueueItem(item)
-	if meta.OriginalFilename == "" {
-		meta.OriginalFilename = item.OriginalFilename
-	}
-	if meta.ContentType == "" {
-		meta.ContentType = ct
-	}
+	shadowFSID, _ := item.Metadata["file_store_id"].(string)
 	if opts.NetStorageFileID == "" {
 		opts.NetStorageFileID = shadowFSID
 	}
@@ -79,7 +52,7 @@ func (s *Service) ResolveQueuedPhotoWithOptions(callerCtx context.Context, userI
 	opts.pendingResolutionEffects = &afterResolution
 	return processAndResolveQueuedPhoto(callerCtx, processingCtx,
 		func(ctx context.Context) (*PhotoResult, error) {
-			return s.processPhotoWithOptionsLocked(ctx, userID, targetActivityID, photoBytes, meta, opts)
+			return s.processPhotoWithOptionsLocked(ctx, userID, targetActivityID, file, opts)
 		},
 		func(ctx context.Context, result *PhotoResult) error {
 			// 4. Cleanup: mark resolved + delete temp files
@@ -93,16 +66,69 @@ func (s *Service) ResolveQueuedPhotoWithOptions(callerCtx context.Context, userI
 			for _, effect := range afterResolution {
 				effect()
 			}
-			if hasShadowFSID && shadowFSID != "" && s.ShadowFS != nil {
-				thumbFileID, _ := item.Metadata["file_store_id_thumb"].(string)
-				if cleanupErr := s.cleanupResolvedQueuedPhoto(processingCtx, userID, shadowFSID, thumbFileID); cleanupErr != nil {
-					// The assignment is committed. Preserve success rather than invite
-					// another assignment, but make incomplete staging cleanup explicit.
-					slog.Warn("importer: resolved photo staging cleanup incomplete", "queue_id", queueEntryID, "reason", importdiag.LogReason(cleanupErr))
-				}
+			thumbFileID, _ := item.Metadata["file_store_id_thumb"].(string)
+			if cleanupErr := s.cleanupResolvedQueuedPhoto(processingCtx, userID, shadowFSID, thumbFileID); cleanupErr != nil {
+				// The assignment is committed. Preserve success rather than invite
+				// another assignment, but make incomplete staging cleanup explicit.
+				slog.Warn("importer: resolved photo staging cleanup incomplete", "queue_id", queueEntryID, "reason", importdiag.LogReason(cleanupErr))
 			}
 			return nil
 		})
+}
+
+// pendingQueuedPhoto returns a photo of the user that still waits for an answer.
+func (s *Service) pendingQueuedPhoto(ctx context.Context, userID, queueEntryID string) (*database.ImportQueueItem, error) {
+	item, err := s.DB.GetImportQueueItem(ctx, queueEntryID, userID)
+	if err != nil || item == nil {
+		return nil, fmt.Errorf("queue item not found: %w", err)
+	}
+	if !slices.Contains(database.PhotoQueueTypes, item.QueueType) {
+		return nil, fmt.Errorf("queue item is not a photo (got %q)", item.QueueType)
+	}
+	if item.Status != "pending" {
+		return nil, database.ErrPhotoImportQueueNotPending
+	}
+	return item, nil
+}
+
+// readQueuedPhoto reads a waiting photo and its file again. What was stored with
+// the question only counts where the file says nothing: a time without an
+// offset may have been read in another time zone then.
+func (s *Service) readQueuedPhoto(ctx context.Context, userID, queueEntryID string) (*database.ImportQueueItem, photoFile, error) {
+	item, err := s.pendingQueuedPhoto(ctx, userID, queueEntryID)
+	if err != nil {
+		return nil, photoFile{}, err
+	}
+	fileID, _ := item.Metadata["file_store_id"].(string)
+	if fileID == "" || s.ShadowFS == nil {
+		return nil, photoFile{}, fmt.Errorf("no storage backend configured")
+	}
+	data, err := s.readStoredPhoto(ctx, userID, fileID)
+	if err != nil {
+		// An answer that came first also removes the file.
+		if _, pendingErr := s.pendingQueuedPhoto(ctx, userID, queueEntryID); errors.Is(pendingErr, database.ErrPhotoImportQueueNotPending) {
+			return nil, photoFile{}, pendingErr
+		}
+		return nil, photoFile{}, err
+	}
+	source := photoMetadataFromQueueItem(item)
+	if detected, _ := photofile.DetectMediaType(data, item.OriginalFilename); strings.HasPrefix(detected, "image/") || strings.HasPrefix(detected, "video/") {
+		source.ContentType = detected
+	}
+	return item, readPhotoFile(data, source), nil
+}
+
+func (s *Service) readStoredPhoto(ctx context.Context, userID, fileID string) ([]byte, error) {
+	rc, err := s.ShadowFS.Get(ctx, userID, fileID)
+	if err != nil {
+		return nil, fmt.Errorf("shadowfs get queued photo: %w", err)
+	}
+	defer rc.Close()
+	data, err := io.ReadAll(rc)
+	if err != nil {
+		return nil, fmt.Errorf("shadowfs read queued photo: %w", err)
+	}
+	return data, nil
 }
 
 // The caller holds the photo mutation lock through processing and resolution.
@@ -125,21 +151,19 @@ func processAndResolveQueuedPhoto(callerCtx, processingCtx context.Context,
 	return result, nil
 }
 
-func photoMetadataQueueMap(meta PhotoMetadata) map[string]any {
+// photoQueueMetadata is what a question about a photo shows of it.
+func photoQueueMetadata(file photoFile, takenAt *time.Time) map[string]any {
 	out := map[string]any{
-		"filename": meta.OriginalFilename,
+		"filename": file.source.OriginalFilename,
 	}
-	if meta.TakenAt != nil {
-		out["taken_at"] = meta.TakenAt.UTC().Format(time.RFC3339Nano)
+	if takenAt != nil {
+		out["taken_at"] = takenAt.UTC().Format(time.RFC3339Nano)
 	}
-	if meta.Lat != nil {
-		out["lat"] = *meta.Lat
-	}
-	if meta.Lng != nil {
-		out["lng"] = *meta.Lng
-	}
-	if meta.LocationSource != "" {
-		out["location_source"] = meta.LocationSource
+	if lat, lng, locationSource := file.place(); lat != nil {
+		out["lat"], out["lng"] = *lat, *lng
+		if locationSource != "" {
+			out["location_source"] = locationSource
+		}
 	}
 	return out
 }
@@ -159,9 +183,6 @@ func photoMetadataFromQueueItem(item *database.ImportQueueItem) PhotoMetadata {
 	}
 	if lng, ok := queueFloat64(item.Metadata["lng"]); ok {
 		meta.Lng = &lng
-	}
-	if src, ok := item.Metadata["location_source"].(string); ok {
-		meta.LocationSource = src
 	}
 	return meta
 }

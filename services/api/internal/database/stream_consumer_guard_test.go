@@ -118,6 +118,7 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/database/effective_streams_probe.go:ProbeEffectiveStream:sql":                           {consumerEffective, "calibration probe: counts stored rows outside the window and runs the derived load for given sources"},
 	"internal/database/enrichment_results_db.go:getStreamPointNearTime:sql":                           {consumerNA, "time, lat, lng only"},
 	"internal/database/gdpr_purge_table_cleanup.go:deleteUserDataPhase1:sql":                          {consumerRaw, "writer, covered by the streams_rev guard (user deletion)"},
+	"internal/database/photo_place.go:photoTrackPoint:sql":                                            {consumerNA, "time, lat, lng only"},
 	"internal/database/segments.go:getActivityGPSStream:sql":                                          {consumerRaw, "raw geometry loader (lat, lng, speed); consumers that need effective speed use GetEffectiveGPSStream"},
 	"internal/database/stream_dedup.go:CountActivityStreamDuplicates:sql":                             {consumerNA, "counts rows"},
 	"internal/database/stream_rewrite.go:ReplaceStreamsTx:sql":                                        {consumerRaw, "stream rewrite primitive; stored rows"},

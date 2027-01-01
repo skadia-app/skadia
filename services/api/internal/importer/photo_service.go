@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -28,20 +27,24 @@ func (s *Service) ProcessPhoto(ctx context.Context, userID, activityID string, p
 }
 
 func (s *Service) ProcessPhotoWithOptions(ctx context.Context, userID, activityID string, photoBytes []byte, meta PhotoMetadata, opts PhotoProcessOptions) (*PhotoResult, error) {
+	return s.processPhotoFile(ctx, userID, activityID, readPhotoFile(photoBytes, meta), opts)
+}
+
+func (s *Service) processPhotoFile(ctx context.Context, userID, activityID string, file photoFile, opts PhotoProcessOptions) (*PhotoResult, error) {
 	ctx, finish, err := startPhotoProcessing(ctx, userID, s.lockUserPhotoDedup)
 	if err != nil {
 		return nil, err
 	}
 	defer finish()
-	return s.processPhotoWithOptionsLocked(ctx, userID, activityID, photoBytes, meta, opts)
+	return s.processPhotoWithOptionsLocked(ctx, userID, activityID, file, opts)
 }
 
 // processPhotoWithOptionsLocked requires the user's photo dedup lock. Queue
 // resolution keeps that lock until its mutation is either accepted or undone.
-func (s *Service) processPhotoWithOptionsLocked(ctx context.Context, userID, activityID string, photoBytes []byte, meta PhotoMetadata, opts PhotoProcessOptions) (*PhotoResult, error) {
-	hashArr := sha256.Sum256(photoBytes)
+func (s *Service) processPhotoWithOptionsLocked(ctx context.Context, userID, activityID string, file photoFile, opts PhotoProcessOptions) (*PhotoResult, error) {
+	hashArr := sha256.Sum256(file.data)
 	fileHash := hex.EncodeToString(hashArr[:])
-	result, err := s.processHashedPhoto(ctx, userID, activityID, photoBytes, fileHash, meta, opts)
+	result, err := s.processHashedPhoto(ctx, userID, activityID, file, fileHash, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +63,15 @@ func (s *Service) processPhotoWithOptionsLocked(ctx context.Context, userID, act
 	return result, nil
 }
 
-func (s *Service) processHashedPhoto(ctx context.Context, userID, activityID string, photoBytes []byte, fileHash string, meta PhotoMetadata, opts PhotoProcessOptions) (*PhotoResult, error) {
+func (s *Service) processHashedPhoto(ctx context.Context, userID, activityID string, file photoFile, fileHash string, opts PhotoProcessOptions) (*PhotoResult, error) {
+	target, err := s.photoHolder(ctx, userID, activityID)
+	if err != nil {
+		return nil, err
+	}
+	if target != nil {
+		target.foundByTime = opts.FoundByTime
+	}
+
 	// Load enrichment settings once — used for pHash threshold, preview size, and clip frames.
 	enrichSettings, err := s.DB.GetEnrichmentSettings(ctx, userID)
 	if err != nil {
@@ -68,21 +79,19 @@ func (s *Service) processHashedPhoto(ctx context.Context, userID, activityID str
 	}
 
 	// 1. SHA256 exact dedup
-	locSrc := sanitizePhotoLocationSource(meta.LocationSource)
 	if existing, err := s.DB.GetActivityPhotoByHash(ctx, userID, fileHash); err == nil && existing != nil {
-		return s.finalizeExactActivityPhotoDuplicate(ctx, existing, userID, activityID, meta, locSrc, opts)
+		return s.finalizeExactActivityPhotoDuplicate(ctx, existing, userID, target, file, opts)
 	} else if err != nil {
 		return nil, fmt.Errorf("lookup exact activity photo duplicate: %w", err)
 	}
 
-	media := inspectActivityPhoto(ctx, photoBytes, meta)
+	media := inspectActivityPhoto(ctx, file.data, file.source)
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("inspect activity photo: %w", err)
 	}
 	req := activityPhotoImport{
-		userID: userID, activityID: activityID, photoBytes: photoBytes,
-		meta: meta, opts: opts, fileHash: fileHash, locationSource: locSrc,
-		media: media, settings: enrichSettings,
+		userID: userID, target: target, file: file, opts: opts,
+		fileHash: fileHash, media: media, settings: enrichSettings,
 	}
 
 	if result, err := s.findActivityPhotoNearDuplicate(ctx, req); result != nil || err != nil {
@@ -92,20 +101,25 @@ func (s *Service) processHashedPhoto(ctx context.Context, userID, activityID str
 }
 
 type activityPhotoImport struct {
-	userID         string
-	activityID     string
-	photoBytes     []byte
-	meta           PhotoMetadata
-	opts           PhotoProcessOptions
-	fileHash       string
-	locationSource string
-	media          activityPhotoMedia
-	settings       *model.EnrichmentSettings
+	userID   string
+	target   *photoHolder // nil for a photo without an activity
+	file     photoFile
+	opts     PhotoProcessOptions
+	fileHash string
+	media    activityPhotoMedia
+	settings *model.EnrichmentSettings
+}
+
+func (req activityPhotoImport) activityID() string {
+	if req.target == nil {
+		return ""
+	}
+	return req.target.id
 }
 
 func (s *Service) createActivityPhoto(ctx context.Context, req activityPhotoImport) (*PhotoResult, error) {
-	userID, activityID, photoBytes, meta, opts := req.userID, req.activityID, req.photoBytes, req.meta, req.opts
-	fileHash, locSrc, media, enrichSettings := req.fileHash, req.locationSource, req.media, req.settings
+	userID, activityID, photoBytes, meta, opts := req.userID, req.activityID(), req.file.data, req.file.source, req.opts
+	fileHash, media, enrichSettings := req.fileHash, req.media, req.settings
 	// 5. No duplicate — insert new photo.
 	var releaseCreateGuard func()
 	if opts.EnforceActivityPhotoLimit && s.ActivityPhotoCreateGuard != nil && activityID != "" {
@@ -133,6 +147,10 @@ func (s *Service) createActivityPhoto(ctx context.Context, req activityPhotoImpo
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("prepare activity photo: %w", err)
 	}
+	details, err := s.photoDetails(ctx, userID, req.target, req.file, database.PhotoHashRow{})
+	if err != nil {
+		return nil, err
+	}
 
 	// S3 paths
 	s3KeyPreview := ""
@@ -155,7 +173,7 @@ func (s *Service) createActivityPhoto(ctx context.Context, req activityPhotoImpo
 		s3KeyPreview = fmt.Sprintf("activity-photos/%s/%s_preview.jpg", userID, fileHash)
 	}
 
-	photo := newActivityPhotoRecord(req, shadowFileID, imgWidth, imgHeight)
+	photo := newActivityPhotoRecord(req, details, shadowFileID, imgWidth, imgHeight)
 	photo.S3Key, photo.S3KeyThumb, photo.S3KeyPreview = s3Key, s3KeyThumb, s3KeyPreview
 
 	saved, err := s.DB.InsertActivityPhoto(ctx, photo)
@@ -167,7 +185,7 @@ func (s *Service) createActivityPhoto(ctx context.Context, req activityPhotoImpo
 				return nil, lookupErr
 			}
 			if existing != nil {
-				return s.finalizeExactActivityPhotoDuplicate(ctx, existing, userID, activityID, meta, locSrc, opts)
+				return s.finalizeExactActivityPhotoDuplicate(ctx, existing, userID, req.target, req.file, opts)
 			}
 		}
 		return nil, fmt.Errorf("insert activity photo: %w", err)
@@ -222,23 +240,36 @@ func (s *Service) storeActivityPhotoDerivatives(ctx context.Context, userID, pho
 }
 
 // ProcessOrphanPhoto handles a photo without a known activity.
-// If the photo's TakenAt timestamp falls within a known activity's window, it is
-// immediately processed via ProcessPhoto (status: "matched").
+// If an activity covers the time the photo was taken, the photo is imported
+// for it (status: "matched", or "duplicate" if the user already has it).
 // Otherwise the photo is stored in ShadowFS and a corresponding import_queue
 // record (queue_type="image_no_match") is created (status: "queued"), unless
 // the user already has the photo, is still to assign it or discarded it
 // (status: "duplicate").
 func (s *Service) ProcessOrphanPhoto(ctx context.Context, userID string, photoBytes []byte, meta PhotoMetadata) (*OrphanResult, error) {
+	file := readPhotoFile(photoBytes, meta)
+	takenAt, err := PhotoSearchTime(ctx, s.DB, userID, file.own.TakenAt)
+	if err != nil {
+		return nil, fmt.Errorf("read time of orphan photo: %w", err)
+	}
+	if takenAt == nil {
+		takenAt = meta.TakenAt
+	}
+
 	// 1. Time-based activity lookup
-	if meta.TakenAt != nil {
-		activityID, err := s.DB.FindActivityIDAtTime(ctx, userID, *meta.TakenAt)
+	if takenAt != nil {
+		activityID, err := s.DB.FindActivityIDAtTime(ctx, userID, *takenAt)
 		if err != nil {
 			slog.Warn("importer: FindActivityIDAtTime failed", "reason", importdiag.LogReason(err))
 		}
 		if activityID != "" {
-			result, err := s.ProcessPhoto(ctx, userID, activityID, photoBytes, meta)
+			result, err := s.processPhotoFile(ctx, userID, activityID, file, PhotoProcessOptions{FoundByTime: true})
 			if err != nil {
 				return nil, fmt.Errorf("process orphan photo (matched): %w", err)
+			}
+			switch result.Status {
+			case "duplicate_exact", "duplicate_phash":
+				return &OrphanResult{Status: "duplicate", ActivityID: activityID, QueueEntryID: result.PhotoID}, nil
 			}
 			return &OrphanResult{Status: "matched", ActivityID: activityID, QueueEntryID: result.PhotoID}, nil
 		}
@@ -261,18 +292,7 @@ func (s *Service) ProcessOrphanPhoto(ctx context.Context, userID string, photoBy
 		return &OrphanResult{Status: "duplicate"}, nil
 	}
 
-	// Determine content type
-	ct := meta.ContentType
-	if ct == "" {
-		sniff := photoBytes
-		if len(sniff) > 512 {
-			sniff = sniff[:512]
-		}
-		ct = http.DetectContentType(sniff)
-		if ct == "application/octet-stream" || ct == "application/zip" {
-			ct = contentTypeFromFilename(meta.OriginalFilename)
-		}
-	}
+	ct := file.source.ContentType
 
 	// Generate thumbnail (200px) for the queue preview
 	isVideo := strings.HasPrefix(ct, "video/")
@@ -292,7 +312,7 @@ func (s *Service) ProcessOrphanPhoto(ctx context.Context, userID string, photoBy
 	}
 
 	fileSize := int64(len(photoBytes))
-	queueMeta := photoMetadataQueueMap(meta)
+	queueMeta := photoQueueMetadata(file, takenAt)
 
 	if s.ShadowFS != nil {
 		// ShadowFS path: store original via ShadowFS (assigned to _temp internally).
