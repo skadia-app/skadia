@@ -165,6 +165,16 @@ func (p toolProjection) fitBudget(tool string, budget int) toolProjection {
 
 func fitToolResult(tool string, status ResultStatus, original any, try func(any) bool) bool {
 	obj, _ := original.(map[string]any)
+	if obj["latest_match_date"] != nil || obj["no_match_in_any_period"] != nil {
+		// That a period is empty matters more than the hint at another one.
+		obj = maps.Clone(obj)
+		delete(obj, "latest_match_date")
+		delete(obj, "no_match_in_any_period")
+		if try(obj) {
+			return true
+		}
+		original = obj
+	}
 	if fits, handled := fitRouteResult(tool, status, obj, try); handled {
 		return fits
 	}

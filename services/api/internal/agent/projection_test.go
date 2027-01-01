@@ -583,7 +583,8 @@ func TestMetricsOnTheCard(t *testing.T) {
 	}
 }
 
-// Limited lists give up the numbers that repeat a time before they give up a row.
+// Limited lists give up the numbers that repeat a time before they give up a row,
+// and an empty answer gives up the hint at another period.
 func TestLimitedListsKeepRows(t *testing.T) {
 	rows := []any{}
 	for range 3 {
@@ -593,6 +594,21 @@ func TestLimitedListsKeepRows(t *testing.T) {
 		p := newProjection(tool, marshalReplay(map[string]any{key: rows, "count": 3}), ResultStatus{Outcome: OutcomeSucceeded}).fitBudget(tool, 400)
 		data, _ := p.Data.(map[string]any)
 		if got := listOrEmpty(data[key]); len(got) != 3 || !p.DetailsLimited || strings.Contains(marshalReplay(got), "_s") || !strings.Contains(marshalReplay(got), "5:50 min/km") {
+			t.Errorf("%s: %s", tool, marshalReplay(p))
+		}
+	}
+	period := map[string]any{"count": 0, "range": "2026-01-01 - 2026-01-31", "total_distance_km": 0}
+	for tool, empty := range map[string]map[string]any{
+		"compare_periods":       {"period1": period, "period2": period},
+		"query_activities":      {"activities": []any{}},
+		"query_records":         {"records": []any{}, "count": 0},
+		"aggregate_time_series": {"metric": "count", "data": []any{}},
+		"aggregate_stats":       {"results": []any{map[string]any{"metric": "count", "data": []any{map[string]any{"value": 0}}}}},
+	} {
+		want := marshalReplay(empty)
+		empty["latest_match_date"] = "2025-12-01"
+		p := newProjection(tool, marshalReplay(empty), ResultStatus{Outcome: OutcomeSucceeded})
+		if p = p.fitBudget(tool, utf8.RuneCountInString(marshalReplay(p))-1); marshalReplay(p.Data) != want {
 			t.Errorf("%s: %s", tool, marshalReplay(p))
 		}
 	}

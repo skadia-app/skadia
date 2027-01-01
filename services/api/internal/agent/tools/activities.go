@@ -265,19 +265,24 @@ func ActivityTools() []*Tool {
 
 type recordingQuery func(string, activityWindow, database.OutingCalendar) (string, []any)
 
-func readRecordings(ctx context.Context, deps *Deps, userID string, filters activitySelectionCriteria, days int, query recordingQuery) (activityWindow, []map[string]any, error) {
+// readRecordings also returns what an empty result says about other periods.
+func readRecordings(ctx context.Context, deps *Deps, userID string, filters activitySelectionCriteria, days int, query, latest recordingQuery) (activityWindow, []map[string]any, latestMatch, error) {
+	var other latestMatch
 	w, err := prepareWindow(filters, days, func() (time.Time, error) { return statisticsToday(ctx, deps, userID) })
 	if err != nil {
-		return w, nil, err
+		return w, nil, other, err
 	}
 	var rows []map[string]any
 	err = withStatistics(ctx, deps, userID, func(tx pgx.Tx, cal database.OutingCalendar) error {
 		sql, params := query(userID, w, cal)
 		var err error
-		rows, err = statisticsRows(ctx, tx, sql, params)
+		if rows, err = statisticsRows(ctx, tx, sql, params); err != nil || len(rows) > 0 {
+			return err
+		}
+		other, err = w.readLatestMatch(ctx, tx, func(everywhere activityWindow) (string, []any) { return latest(userID, everywhere, cal) })
 		return err
 	})
-	return w, rows, err
+	return w, rows, other, err
 }
 
 func formatRecording(row map[string]any) map[string]any {
@@ -294,7 +299,7 @@ func executeQueryActivities(ctx context.Context, deps *Deps, userID string, raw 
 	if err := decodeAggregate(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode query_activities args: %w", err)
 	}
-	w, rows, err := readRecordings(ctx, deps, userID, args.criteria(false), defaultActivitySelectionDays, args.query)
+	w, rows, latest, err := readRecordings(ctx, deps, userID, args.criteria(false), defaultActivitySelectionDays, args.query, args.latestDay)
 	if err != nil {
 		return nil, err
 	}
@@ -302,7 +307,14 @@ func executeQueryActivities(ctx context.Context, deps *Deps, userID string, raw 
 	for _, row := range rows {
 		activities = append(activities, formatRecording(row))
 	}
-	return w.withWindowCriteria(map[string]any{"activities": activities}), nil
+	if args.IsCommute != nil {
+		// The list knows the flag of the recording only, and the tag can be set
+		// by hand without it.
+		latest = latestMatch{}
+	}
+	result := map[string]any{"activities": activities}
+	latest.addTo(result)
+	return w.withWindowCriteria(result), nil
 }
 
 var aggregateDistanceBounds = []string{"min_distance_km", "max_distance_km"}
@@ -352,7 +364,9 @@ func (a activityAggregate) read(ctx context.Context, deps *Deps, userID string) 
 		return nil, err
 	}
 	results := make([]map[string]any, 0, len(a.metrics))
+	var latest latestMatch
 	err = withStatistics(ctx, deps, userID, func(tx pgx.Tx, cal database.OutingCalendar) error {
+		matches := false
 		// Each metric keeps its own query, so its numbers are those of a single call.
 		for _, metric := range a.metrics {
 			sql, params := a.query(metric, userID, selection, cal)
@@ -360,9 +374,19 @@ func (a activityAggregate) read(ctx context.Context, deps *Deps, userID string) 
 			if err != nil {
 				return err
 			}
+			for _, row := range rows {
+				matches = matches || truthyNumber(row["activity_count"])
+			}
 			results = append(results, map[string]any{"metric": metric, "unit": metricUnits[metric], "data": rows})
 		}
-		return nil
+		if matches {
+			return nil
+		}
+		var err error
+		latest, err = selection.readLatestMatch(ctx, tx, func(everywhere activityWindow) (string, []any) {
+			return latestOutingDay(database.CountingTotals, userID, everywhere, cal, a.countsUnits())
+		})
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -372,6 +396,7 @@ func (a activityAggregate) read(ctx context.Context, deps *Deps, userID string) 
 		result = map[string]any{"results": results}
 	}
 	result[a.groupKey] = a.group
+	latest.addTo(result)
 	return selection.withWindowCriteria(result), nil
 }
 
@@ -380,7 +405,7 @@ func executeQueryRecords(ctx context.Context, deps *Deps, userID string, raw jso
 	if err := decodeAggregate(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode query_records args: %w", err)
 	}
-	w, rows, err := readRecordings(ctx, deps, userID, args.criteria(args.AllHistory), defaultActivityTrendDays, args.query)
+	w, rows, latest, err := readRecordings(ctx, deps, userID, args.criteria(args.AllHistory), defaultActivityTrendDays, args.query, latestRankedDay)
 	if err != nil {
 		return nil, err
 	}
@@ -400,6 +425,7 @@ func executeQueryRecords(ctx context.Context, deps *Deps, userID string, raw jso
 		"records":     records,
 		"count":       len(records),
 	}
+	latest.addTo(result)
 	if w.filters.TagName != "" {
 		result["tag_filter_scope"] = "outing"
 	}
@@ -425,6 +451,7 @@ func executeComparePeriods(ctx context.Context, deps *Deps, userID string, raw j
 	}
 	result := map[string]any{"criteria": activitySelectionCriteriaResponse(criteria, false)}
 	err = withStatistics(ctx, deps, userID, func(tx pgx.Tx, cal database.OutingCalendar) error {
+		matches := false
 		for i, period := range []calendar.Range{first, second} {
 			sql, params := buildComparePeriodSQL(userID, period, criteria, cal)
 			rows, err := statisticsRows(ctx, tx, sql, params)
@@ -434,10 +461,19 @@ func executeComparePeriods(ctx context.Context, deps *Deps, userID string, raw j
 			if len(rows) != 1 {
 				return fmt.Errorf("expected one comparison row")
 			}
+			matches = matches || truthyNumber(rows[0]["count"])
 			rows[0]["range"] = period.From + " - " + period.To
 			result[fmt.Sprintf("period%d", i+1)] = rows[0]
 		}
-		return nil
+		if matches {
+			return nil
+		}
+		// One of the periods stands for both, the search leaves it out.
+		latest, err := activityWindow{filters: criteria, dates: first}.readLatestMatch(ctx, tx, func(everywhere activityWindow) (string, []any) {
+			return latestOutingDay(database.CountingTotals, userID, everywhere, cal, false)
+		})
+		latest.addTo(result)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -477,6 +513,13 @@ func (args queryActivitiesArgs) query(userID string, w activityWindow, cal datab
 		"FROM activities a " + activityNetJoin + cal.RecordingDayJoinSQL(&plan.Params) + " WHERE " + strings.Join(plan.Conditions, " AND ") + " " +
 		fmt.Sprintf("ORDER BY %s DESC NULLS LAST LIMIT %d", sortCol, args.limit())
 	return sql, plan.Params
+}
+
+// latestDay is the day of the newest recording the same list finds.
+func (args queryActivitiesArgs) latestDay(userID string, w activityWindow, cal database.OutingCalendar) (string, []any) {
+	args.SortBy, args.Limit = "date", new(1)
+	sql, params := args.query(userID, w, cal)
+	return "SELECT to_char(local_day, 'YYYY-MM-DD') FROM (" + sql + ") newest", params
 }
 
 func collectToolRows(rows pgx.Rows) ([]map[string]any, error) {
