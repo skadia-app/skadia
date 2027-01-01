@@ -81,7 +81,7 @@ it('opens a local file on an empty list, keeps its filters and accepts replaceme
   expect(pick).toHaveBeenCalledOnce()
   fireEvent.change(input, { target: { files: [mixed] } })
   const dialog = await screen.findByRole('dialog', { name: i18n.t('gpx.title') })
-  expect(dialog.contains(document.activeElement)).toBe(true)
+  await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
   expect(dialog.querySelectorAll('polyline')).toHaveLength(3)
   expect(dialog.querySelector('circle title')?.textContent).toBe('<Stop>')
   expect(dialog.textContent).toContain(i18n.t('gpx.notice.latitude'))
