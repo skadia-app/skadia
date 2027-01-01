@@ -106,6 +106,7 @@ function makeMap() {
     getRoll: () => 0,
     isMoving: () => false,
     jumpTo: vi.fn(),
+    easeTo: vi.fn(),
     fitBounds: vi.fn(),
     project: () => ({ x: 50, y: 50 }),
     unproject: vi.fn(() => ({ lng: 3, lat: 4 })),
@@ -211,6 +212,7 @@ async function renderPage({
   retryProfile = false,
   withPin = false,
   routing = true,
+  summits = false,
   showSegmentsOverlay = false,
   showTrailClosures = false,
 } = {}) {
@@ -235,7 +237,10 @@ async function renderPage({
   if (!retryProfile) client.setQueryData(['me'], profile)
   client.setQueryData(['capabilities'], {
     routing,
-    features: { routing: { configured: routing, available: routing } },
+    features: {
+      routing: { configured: routing, available: routing },
+      geo_poi_enrichment: { configured: summits, available: summits },
+    },
   })
   client.setQueryData(['map-layers'], {
     layers: ['first', 'second'].map((key, i) => ({
@@ -545,6 +550,51 @@ it('uses one normalized location for copying, both editor links and creation wit
     if (original) Object.defineProperty(navigator, 'clipboard', original)
     else Reflect.deleteProperty(navigator, 'clipboard')
   }
+})
+
+const locationMenu = () => screen.queryByLabelText(i18n.t('map.locationMenu.title'))
+// An open submenu is next to the panel of the menu.
+const menuRow = (key: string) => within(locationMenu()!.parentElement!).getByRole('button', { name: i18n.t(key) })
+
+it('compares maps or periods from the location menu and starts with maps from the toolbar', async () => {
+  await renderPage()
+  const button = (key: string) => screen.getByRole('button', { name: i18n.t('map.compare.' + key) })
+  const closeComparison = () => {
+    expect(button('close')).toHaveFocus()
+    fireEvent.click(button('close'))
+    map.emit('style.load')
+    expect(map.getCanvas()).toHaveFocus()
+    expect(locationMenu()).toBeNull()
+  }
+  map.emit('style.load')
+  for (const view of ['periods', 'maps']) {
+    contextMenu()
+    expect(screen.queryByText(i18n.t('map.compare.' + view))).toBeNull()
+    fireEvent.click(menuRow('map.compare.title'))
+    fireEvent.click(menuRow('map.compare.' + view))
+    expect(button(view)).toHaveAttribute('aria-pressed', 'true')
+    closeComparison()
+  }
+  fireEvent.click(button('title'))
+  expect(button('maps')).toHaveAttribute('aria-pressed', 'true')
+  closeComparison()
+})
+
+it('disables the tools of the location menu while a file is being read', async () => {
+  vi.stubGlobal(
+    'Worker',
+    class {
+      postMessage() {}
+      terminate() {}
+    },
+  )
+  await renderPage({ summits: true })
+  map.emit('style.load')
+  dropPreview(map.getCanvas())
+  contextMenu()
+  for (const tool of ['map.compare.title', 'map.tourSearch.title', 'map.layers.summits.openCollection'])
+    expect(menuRow(tool)).toBeDisabled()
+  expect(menuRow('map.locationMenu.newTag')).toBeEnabled()
 })
 
 it('respects object hits, the keyboard anchor and a collapsed planner', async () => {
@@ -1339,6 +1389,168 @@ it('keeps an unsaved custom map name through comparison', async () => {
   fireEvent.click(screen.getByRole('button', { name: i18n.t('map.compare.title') }))
   fireEvent.click(screen.getByRole('button', { name: i18n.t('map.compare.close') }))
   expect(name().value).toBe('Draft')
+})
+
+function searchFromMenu(tool: string) {
+  contextMenu()
+  fireEvent.click(menuRow('map.tourSearch.title'))
+  fireEvent.click(menuRow('map.tourSearch.' + tool))
+  expect(locationMenu()).toBeNull()
+}
+const searchToggle = (key: string) => screen.getByRole('button', { name: i18n.t('map.tourSearch.' + key) })
+
+it('starts each tour search from the location menu with the focus where the tool needs it', async () => {
+  await renderPage({ withSearch: true })
+  map.emit('style.load')
+  const canvas = map.getCanvas()
+  for (const [tool, mode] of [
+    ['passages.between', 'passages.between'],
+    ['viewport', 'viewport'],
+  ]) {
+    searchFromMenu(tool)
+    expect(searchToggle(mode)).toHaveAttribute('aria-pressed', 'true')
+    expect(canvas).not.toHaveFocus()
+    expect(document.body).not.toHaveFocus()
+    fireEvent.click(exitSearch())
+  }
+  for (const shape of ['rectangle', 'circle']) {
+    searchFromMenu(shape)
+    expect(searchToggle(shape)).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText(new RegExp(i18n.t('map.tourSearch.start')))).toBeVisible()
+    expect(canvas).toHaveFocus()
+    fireEvent.click(screen.getByText(i18n.t('common.cancel')))
+    expect(searchToggle('viewport')).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(searchToggle('passages.between'))
+    fireEvent.click(searchToggle('passages.area'))
+    expect(searchToggle('viewport')).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(exitSearch())
+  }
+  fireEvent.click(searchButton())
+  expect(searchToggle('viewport')).toHaveAttribute('aria-pressed', 'true')
+  expect(searchToggle('passages.area')).toHaveAttribute('aria-pressed', 'true')
+})
+
+it('keeps the drawn area and the chosen mode of a search from the menu after an activity', async () => {
+  await renderPage({ withSearch: true })
+  map.emit('style.load')
+  searchFromMenu('circle')
+  await screen.findByText('first trip')
+  map.emit('mousedown', {
+    point: { x: 140, y: 150 },
+    preventDefault: vi.fn(),
+    originalEvent: { button: 0, target: map.getCanvas() },
+  })
+  fireEvent.mouseMove(window, { buttons: 1, clientX: 240, clientY: 180 })
+  fireEvent.mouseUp(window, { clientX: 240, clientY: 180 })
+  const drawn = listings().at(-1)!.body.area
+  expect(drawn).toMatchObject({ radius_m: expect.any(Number) })
+  await (await visitActivity())()
+  await screen.findByTestId('track-preview-card')
+  expect(screen.queryByText(i18n.t('map.tourSearch.confirm'))).toBeNull()
+  expect(listings().at(-1)!.body.area).toEqual(drawn)
+  fireEvent.click(exitSearch())
+
+  searchFromMenu('passages.between')
+  fireEvent.click(searchToggle('passages.area'))
+  await (await visitActivity())()
+  await screen.findByTestId('track-preview-card')
+  expect(searchToggle('passages.area')).toHaveAttribute('aria-pressed', 'true')
+  expect(searchToggle('viewport')).toHaveAttribute('aria-pressed', 'true')
+})
+
+it('disables the tour search in the location menu with the reason of the toolbar', async () => {
+  await renderPage({ withSearch: true })
+  map.getProjection.mockReturnValue({ type: 'globe' })
+  map.emit('style.load')
+  contextMenu()
+  expect(menuRow('map.tourSearch.title')).toBeDisabled()
+  expect(menuRow('map.tourSearch.title')).toHaveAccessibleDescription(i18n.t('map.tourSearch.unsupportedMap'))
+  expect(menuRow('map.compare.title')).toBeEnabled()
+})
+
+const summitMap = () => screen.queryByRole('dialog', { name: i18n.t('summitCollection.title') })
+
+function openSummitMap() {
+  const before = map
+  contextMenu()
+  fireEvent.click(menuRow('map.layers.summits.openCollection'))
+  expect(summitMap()).toHaveAttribute('aria-modal', 'true')
+  expect(map).not.toBe(before)
+  map.emit('style.load')
+}
+
+it('opens the summit collection at the section of the map and returns to it with Escape', async () => {
+  await renderPage({ summits: true })
+  map.emit('style.load')
+  fireEvent.click(screen.getByRole('button', { name: 'second' }))
+  map.emit('style.load')
+  map.getZoom.mockReturnValue(15)
+  const original = map
+  fireEvent.click(screen.getByText(i18n.t('map.segments')))
+  openSummitMap()
+  expect(mapOptions).toMatchObject({
+    style: location.origin + '/second.json',
+    center: [1, 2],
+    zoom: 12,
+    bearing: 23,
+    pitch: 18,
+  })
+  expect(original.remove).toHaveBeenCalledOnce()
+  expect(summitMap()).toContainElement(document.activeElement as HTMLElement)
+  contextMenu()
+  expect(locationMenu()).toBeNull()
+  const collection = map
+  const page = vi.fn()
+  window.addEventListener('keydown', page)
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  window.removeEventListener('keydown', page)
+  expect(page).not.toHaveBeenCalled()
+  expect(summitMap()).toBeNull()
+  expect(collection.remove).toHaveBeenCalledOnce()
+  map.emit('style.load')
+  expect(map.jumpTo).toHaveBeenCalledWith({ center: [1, 2], zoom: 15, pitch: 18, bearing: 23, roll: 0 })
+  expect(map.getCanvas()).toHaveFocus()
+  expect(screen.getByText(i18n.t('map.segments'))).toHaveAttribute('aria-pressed', 'true')
+  contextMenu()
+  expect(locationMenu()).toBeVisible()
+})
+
+it('closes the summit collection when the page is hidden', async () => {
+  await renderPage({ summits: true })
+  map.emit('style.load')
+  openSummitMap()
+  const collection = map
+  act(() => void window.dispatchEvent(new Event('pagehide')))
+  expect(summitMap()).toBeNull()
+  expect(collection.remove).toHaveBeenCalledOnce()
+  expect(map).not.toBe(collection)
+})
+
+it('opens an activity from the summit collection and comes back to the plain map', async () => {
+  const client = await renderPage({ summits: true, withSearch: true })
+  const summit = { osm_type: 'N', osm_id: 1, category: 'summit', subtype: 'peak', name: 'Example Peak', lat: 2, lng: 1 }
+  client.setQueryData(['summit-collection-all', profile.user_id], [{ ...summit, country_codes: [] }])
+  client.setQueryData(
+    ['summit-activities', 'N', 1, 'summit', summit.name, undefined],
+    [{ activity_id: 'visit', title: 'Example visit', started_at: '2026-05-01T00:00:00Z', sport_type: 'hiking' }],
+  )
+  map.emit('style.load')
+  openSummitMap()
+  map.emit('click:summit-collection-points', { features: [{ properties: { key: 'summit:osm:N:1' } }] })
+  fireEvent.click(screen.getByText('Example visit'))
+  await waitFor(() => expect(location.pathname).toBe('/activities/visit'))
+  expect(summitMap()).toBeNull()
+  history.back()
+  await screen.findByText(i18n.t('map.segments'))
+  expect(summitMap()).toBeNull()
+})
+
+it('offers no summit collection where summits are not available', async () => {
+  await renderPage()
+  map.emit('style.load')
+  contextMenu()
+  expect(menuRow('map.compare.title')).toBeVisible()
+  expect(screen.queryByText(i18n.t('map.layers.summits.openCollection'))).toBeNull()
 })
 
 async function pinTripInScrolledList(label: string | RegExp = 'missing') {

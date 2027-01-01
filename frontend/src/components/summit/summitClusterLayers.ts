@@ -144,6 +144,7 @@ type ClusterMap = Pick<
   | 'addSource'
   | 'addLayer'
   | 'getSource'
+  | 'queryRenderedFeatures'
   | 'getLayer'
   | 'isStyleLoaded'
   | 'on'
@@ -210,6 +211,8 @@ export function attachSummitClusterLayers(
   }
 
   const onClusterClick = (e: maplibregl.MapLayerMouseEvent) => {
+    // The selected summit lies on top of the clusters: a click on it must not zoom.
+    if (map.queryRenderedFeatures(e.point, { layers: SELECT_LAYERS }).length > 0) return
     const feature = e.features?.[0]
     const clusterId = feature?.properties?.cluster_id
     if (!feature || feature.geometry.type !== 'Point' || typeof clusterId !== 'number') return

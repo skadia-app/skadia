@@ -7,11 +7,14 @@ import type { Map as MapLibreMap } from '@/lib/maplibre'
 import { OpenTourActivity } from './MapActivityRoutes'
 import type { ResultsReturn } from './results/TourSearchResults'
 import type { PassageState } from './passages/PassageSearch'
-import { captureViewport, type Selection } from './selection'
+import { captureViewport, type DrawingMode, type Selection } from './selection'
 
 function supportsTourSearch(map: MapLibreMap) {
   return (map.getProjection()?.type ?? 'mercator') === 'mercator' && !map.getTerrain()
 }
+
+/** What the search opens with: the current view, the drawing of an area or the points A and B. */
+export type SearchStart = 'viewport' | DrawingMode | 'passages'
 
 export interface TourReturn extends ResultsReturn {
   passages: PassageState
@@ -22,6 +25,7 @@ export interface TourReturn extends ResultsReturn {
 export function useTourSearch(map: MapLibreMap | null, ready: boolean, beforeLeave: (map: MapLibreMap) => void) {
   const visit = useContext(OpenTourActivity)
   const [selection, setSelection] = useState<Selection | null>(null)
+  const [start, setStart] = useState<SearchStart>('viewport')
   const [restore, setRestore] = useState<TourReturn>()
   const { t } = useTranslation()
   const { addToast } = useToast()
@@ -36,6 +40,8 @@ export function useTourSearch(map: MapLibreMap | null, ready: boolean, beforeLea
     setRestore(undefined)
     setSelection(null)
   }, [])
+  // A drawing starts once, not again when the area editor or the whole search comes back.
+  const drawingStarted = useCallback(() => setStart('viewport'), [])
 
   useLayoutEffect(() => {
     if (!map) return
@@ -76,7 +82,7 @@ export function useTourSearch(map: MapLibreMap | null, ready: boolean, beforeLea
     return () => window.removeEventListener('pagehide', hide)
   }, [active, close])
 
-  function open() {
+  function open(tool: SearchStart = 'viewport') {
     if (!available || active || !supportsTourSearch(map)) return false
     const initial = captureViewport(map)
     if (!initial) {
@@ -84,6 +90,7 @@ export function useTourSearch(map: MapLibreMap | null, ready: boolean, beforeLea
       return false
     }
     setSelection(initial)
+    setStart(tool)
     return true
   }
 
@@ -99,6 +106,8 @@ export function useTourSearch(map: MapLibreMap | null, ready: boolean, beforeLea
   }
 
   const overlay =
-    available && selection ? { map, selection, close, commit: setSelection, restore, onOpenActivity } : null
+    available && selection
+      ? { map, selection, close, commit: setSelection, start, drawingStarted, restore, onOpenActivity }
+      : null
   return { active, available, unavailableReason, button, open, overlay }
 }

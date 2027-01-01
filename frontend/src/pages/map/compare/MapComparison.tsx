@@ -1,4 +1,3 @@
-import { flushSync } from 'react-dom'
 import { useState, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { SlidersHorizontal, X } from 'lucide-react'
@@ -19,6 +18,7 @@ interface Props {
   catalog: UseBaseMapStyleResult
   mode: ViewMode
   filters: MapFilterState
+  startWithPeriods: boolean
   close: () => void
 }
 const date = (v: string) => fmtDate(v, { dateStyle: 'short' }, 'UTC')
@@ -35,11 +35,11 @@ function SelectionLabel({ choice }: { choice: Selection }) {
   return info
 }
 
-export function MapComparison({ camera, userId, catalog, mode, filters, close }: Props) {
+export function MapComparison({ camera, userId, catalog, mode, filters, startWithPeriods, close }: Props) {
   const { t } = useTranslation()
   const today = useAccountToday()
   const [state, set] = useState(() => initialComparison(catalog.selectedKey, catalog.baseLayers, mode, filters, today))
-  const [periods, setPeriods] = useState(false)
+  const [periods, setPeriods] = useState(startWithPeriods)
   const [panel, open] = useState<Side | null>(null)
   const exit = useRef<HTMLButtonElement>(null)
   useEffect(() => {
@@ -53,12 +53,7 @@ export function MapComparison({ camera, userId, catalog, mode, filters, close }:
       }
     }
     document.addEventListener('keydown', key)
-    const hide = () => flushSync(close)
-    window.addEventListener('pagehide', hide)
-    return () => {
-      document.removeEventListener('keydown', key)
-      window.removeEventListener('pagehide', hide)
-    }
+    return () => document.removeEventListener('keydown', key)
   }, [panel, close])
   const base = (side: Side) => {
     const key = periods ? state.periods.base : state.maps[side]

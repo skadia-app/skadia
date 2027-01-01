@@ -8,11 +8,11 @@ import { formatMapCoordinates, type MapCoordinates } from '@/lib/mapCoordinates'
 import type { PointDrag } from '@/lib/mapPointDrag'
 import { useToast } from '@/lib/toast'
 import { attachLocationGestures, type LocationSelection } from './locationGestures'
+import { LocationMenuTools, type MapMenuTools } from './LocationMenuTools'
+import { menuPanel, menuRow } from './LocationSubmenu'
 
 const mark =
   'pointer-events-none size-3.5 rounded-full bg-accent-DEFAULT border-2 border-white shadow-[0_0_0_1px_#0006,0_1px_5px_#0007]'
-const action =
-  'flex w-full items-center gap-2.5 rounded-md px-2.5 py-2.5 text-left hover:bg-neutral-100 dark:hover:bg-neutral-800 focus-visible:outline-2 focus-visible:outline-accent-DEFAULT focus-visible:-outline-offset-2 cursor-pointer'
 
 export function useLocationMenu(
   map: MapLibreMap | null,
@@ -61,9 +61,10 @@ interface Props {
   close: () => void
   openNewTag: (point: MapCoordinates) => void
   ruler?: { hasPoints: boolean; closed: boolean; measure: (point: MapCoordinates, replace: boolean) => void }
+  tools: MapMenuTools
 }
 
-export function LocationMenu({ selection, menu, close, openNewTag, ruler }: Props) {
+export function LocationMenu({ selection, menu, close, openNewTag, ruler, tools }: Props) {
   const { t } = useTranslation()
   const { addToast } = useToast()
   const { panelRef, handleFocus, handleKeyDown } = useDialogFocus(close)
@@ -129,7 +130,7 @@ export function LocationMenu({ selection, menu, close, openNewTag, ruler }: Prop
         tabIndex={-1}
         onFocus={handleFocus}
         onKeyDown={handleKeyDown}
-        className="absolute pointer-events-auto w-72 max-w-[calc(100%-24px)] max-h-[calc(100%-24px)] overflow-auto overscroll-contain rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 shadow-xl p-1 text-sm"
+        className={menuPanel + ' w-72'}
       >
         <div className="divide-y divide-neutral-200 dark:divide-neutral-700">
           {manual ? (
@@ -146,7 +147,7 @@ export function LocationMenu({ selection, menu, close, openNewTag, ruler }: Prop
           ) : (
             <button
               type="button"
-              className={action + ' justify-between font-mono tabular-nums'}
+              className={menuRow + ' justify-between font-mono tabular-nums'}
               onClick={copy}
               title={t('map.locationMenu.copy')}
             >
@@ -161,7 +162,7 @@ export function LocationMenu({ selection, menu, close, openNewTag, ruler }: Prop
                 <button
                   type="button"
                   key={String(replace)}
-                  className={action}
+                  className={menuRow}
                   onClick={() => {
                     close()
                     ruler.measure(point, replace)
@@ -182,7 +183,7 @@ export function LocationMenu({ selection, menu, close, openNewTag, ruler }: Prop
 
             <button
               type="button"
-              className={action}
+              className={menuRow}
               onClick={() => {
                 close()
                 openNewTag(point)
@@ -192,11 +193,12 @@ export function LocationMenu({ selection, menu, close, openNewTag, ruler }: Prop
               {t('map.locationMenu.newTag')}
             </button>
           </div>
+          <LocationMenuTools {...tools} close={close} />
           <div className="pt-1">
             {links.map(({ editor, label, Icon }) => (
               <a
                 key={editor}
-                className={action + (zoom < 16 ? ' opacity-50 cursor-not-allowed' : '')}
+                className={menuRow + (zoom < 16 ? ' opacity-50 cursor-not-allowed' : '')}
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-disabled={zoom < 16}

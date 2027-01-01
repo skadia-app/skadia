@@ -15,9 +15,13 @@ import {
 const mocks = vi.hoisted(() => {
   type Handler = (event: unknown) => void
   const instances: FakeMap[] = []
-  const baseStyleState = { styleKey: 'osm', style: { version: 8, sources: {}, layers: [] } as Record<string, unknown> }
+  const baseStyleState = {
+    styleKey: 'osm',
+    style: { version: 8, sources: {}, layers: [] } as Record<string, unknown> | null,
+  }
   const collection = { entries: [] as unknown[] }
   class FakeMap {
+    options: Record<string, unknown> = {}
     sources = new Map<string, { setData: ReturnType<typeof vi.fn>; options: Record<string, unknown> }>()
     layers = new Set<string>()
     handlers: Array<{ event: string; layer?: string; cb: Handler }> = []
@@ -27,6 +31,7 @@ const mocks = vi.hoisted(() => {
     fitBounds = vi.fn()
     setCenter = vi.fn()
     setZoom = vi.fn()
+    getZoom = vi.fn(() => 14.2)
     flyTo = vi.fn()
     easeTo = vi.fn()
     hasImage = vi.fn(() => false)
@@ -68,8 +73,9 @@ const mocks = vi.hoisted(() => {
 vi.mock('maplibre-gl', () => {
   const api = {
     Map: class extends mocks.FakeMap {
-      constructor() {
+      constructor(options: Record<string, unknown>) {
         super()
+        this.options = options
         mocks.instances.push(this)
       }
     },
@@ -173,10 +179,10 @@ describe('SummitMap clustered markers', () => {
     expect(map.layers.has(SUMMIT_POINT_LAYER)).toBe(true)
 
     map.trigger('click', SUMMIT_POINT_LAYER, { features: [{ properties: { key: summitKey(peakB) } }] })
-    expect(onSelect).toHaveBeenCalledWith(peakB)
+    expect(onSelect).toHaveBeenCalledWith(peakB, 14.2)
   })
 
-  it('marks the selected summit and flies to it', () => {
+  it('marks the selected summit and centers it without changing the zoom', () => {
     const props = { summits: [peakA, peakB], onSelectSummit: vi.fn(), onMaximize: vi.fn() }
     const { rerender } = render(<SummitMap {...props} />)
     const map = currentMap()
@@ -187,7 +193,8 @@ describe('SummitMap clustered markers', () => {
     rerender(<SummitMap {...props} selectedSummit={peakA} />)
     expect(drawn(map)).toEqual([peakB.name])
     expect(drawn(map, SUMMIT_SELECTED_SOURCE)).toEqual([peakA.name])
-    expect(map.flyTo).toHaveBeenCalledWith({ center: [peakA.lng, peakA.lat], zoom: 12 })
+    expect(map.easeTo.mock.calls).toEqual([[{ center: [peakA.lng, peakA.lat] }]])
+    expect(map.flyTo).not.toHaveBeenCalled()
   })
 
   it('fits the view to all summits once the map has loaded', () => {
@@ -236,7 +243,26 @@ describe('SummitMapFullscreen clustered markers', () => {
     act(() => map.trigger('click', SUMMIT_POINT_LAYER, { features: [{ properties: { key: summitKey(peakA) } }] }))
     expect(drawn(map)).toEqual([peakB.name])
     expect(drawn(map, SUMMIT_SELECTED_SOURCE)).toEqual([peakA.name])
-    expect(map.flyTo).toHaveBeenCalledWith({ center: [peakA.lng, peakA.lat], zoom: 12 })
+    // Only the center: a zoom would also change the level on the way.
+    expect(map.easeTo.mock.calls).toEqual([[{ center: [peakA.lng, peakA.lat] }]])
+    expect(map.flyTo).not.toHaveBeenCalled()
+  })
+
+  it('opens close to a summit that is already selected, also when the base map loads late', () => {
+    const style = mocks.baseStyleState.style
+    mocks.baseStyleState.style = null
+    const { rerender } = render(<SummitMapFullscreen initialSelected={peakA} onClose={vi.fn()} />)
+    expect(mocks.instances).toHaveLength(0)
+    mocks.baseStyleState.style = style
+    rerender(<SummitMapFullscreen initialSelected={peakA} onClose={vi.fn()} />)
+    expect(currentMap().options).toMatchObject({ center: [peakA.lng, peakA.lat], zoom: 12 })
+    expect(currentMap().flyTo).not.toHaveBeenCalled()
+    expect(currentMap().easeTo).not.toHaveBeenCalled()
+  })
+
+  it('opens at a selected summit with the zoom it is given', () => {
+    render(<SummitMapFullscreen initialSelected={peakA} initialCamera={{ zoom: 14.2 }} onClose={vi.fn()} />)
+    expect(currentMap().options).toMatchObject({ center: [peakA.lng, peakA.lat], zoom: 14.2 })
   })
 
   it('redraws the markers when the elevation class or the pass toggle changes', () => {

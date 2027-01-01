@@ -14,7 +14,7 @@ import {
 } from '@/components/summit/summitConstants'
 import { useSummitCollection } from '@/hooks/useSummitCollection'
 import { useCapabilities } from '@/hooks/useCapabilities'
-import { featureAvailable } from '@/lib/deploymentCapabilities'
+import { summitCollectionAvailable } from '@/lib/deploymentCapabilities'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { fmtDateCompact } from '@/lib/format'
 
@@ -47,7 +47,7 @@ export default function SummitCollectionPage({ defaultView = 'list' }: SummitCol
     )
   }
 
-  if (!featureAvailable(capabilities, 'geo_poi_enrichment')) {
+  if (!summitCollectionAvailable(capabilities)) {
     return (
       <div className="rounded-lg border border-neutral-200 bg-white p-6 text-sm text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300">
         {t('summitCollection.unavailable')}
@@ -67,6 +67,7 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
   const [viewMode, setViewMode] = useState<ViewMode>(defaultView)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [selectedSummit, setSelectedSummit] = useState<SummitVisit | null>(null)
+  const [selectedZoom, setSelectedZoom] = useState<number>()
   const [nameFilter, setNameFilter] = useState('')
 
   // Summit filters use namespaced URL params so Analytics filters can remain in
@@ -180,9 +181,10 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
     return summits.reduce((best, s) => ((s.elevation_m ?? 0) > (best.elevation_m ?? 0) ? s : best))
   }, [summits])
 
-  // Picking a summit on the embedded map opens it in the fullscreen map.
-  const handleSelectSummit = useCallback((s: SummitVisit) => {
+  // Picking a summit on the embedded map opens it in the fullscreen map at the same zoom.
+  const handleSelectSummit = useCallback((s: SummitVisit, zoom: number) => {
     setSelectedSummit(s)
+    setSelectedZoom(zoom)
     setIsFullscreen(true)
   }, [])
 
@@ -389,6 +391,7 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
       {isFullscreen && (
         <SummitMapFullscreen
           initialSelected={selectedSummit}
+          initialCamera={selectedZoom === undefined ? undefined : { zoom: selectedZoom }}
           initialElevClass={elevClass}
           initialCountry={countryFilter}
           initialYear={yearFilter}
@@ -396,6 +399,7 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
           onClose={() => {
             setIsFullscreen(false)
             setSelectedSummit(null)
+            setSelectedZoom(undefined)
           }}
         />
       )}

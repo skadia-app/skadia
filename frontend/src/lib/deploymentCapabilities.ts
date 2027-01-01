@@ -65,6 +65,11 @@ export function featureAvailable(caps: Capabilities | null | undefined, key: str
   return caps?.[key] === true
 }
 
+/** The summit collection needs the imported summits and passes. */
+export function summitCollectionAvailable(caps: Capabilities | null | undefined): boolean {
+  return featureAvailable(caps, 'geo_poi_enrichment')
+}
+
 /** Whether a feature is known to be missing. It is not while the capabilities are still unknown. */
 export function featureMissing(caps: Capabilities | null | undefined, key: string): boolean {
   return caps != null && !featureAvailable(caps, key)

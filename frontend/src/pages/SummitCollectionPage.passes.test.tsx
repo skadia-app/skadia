@@ -11,6 +11,7 @@ import SummitCollectionPage from './SummitCollectionPage'
 const mocks = vi.hoisted(() => ({
   useSummitCollection: vi.fn(),
   summitMap: vi.fn(),
+  summitMapFullscreen: vi.fn(),
 }))
 
 vi.mock('@/hooks/useCapabilities', () => ({
@@ -25,12 +26,17 @@ vi.mock('@/providers/UserProvider', () => ({
   useUser: () => ({ locale: 'en', units: 'metric' }),
 }))
 vi.mock('@/components/summit/SummitMap', () => ({
-  default: (props: { summits: SummitVisit[] }) => {
+  default: (props: { summits: SummitVisit[]; onSelectSummit: (summit: SummitVisit, zoom: number) => void }) => {
     mocks.summitMap(props.summits.map(s => s.name))
-    return null
+    return <button onClick={() => props.onSelectSummit(props.summits[0], 14.2)}>select on map</button>
   },
 }))
-vi.mock('@/components/summit/SummitMapFullscreen', () => ({ default: () => null }))
+vi.mock('@/components/summit/SummitMapFullscreen', () => ({
+  default: (props: { onClose: () => void }) => {
+    mocks.summitMapFullscreen(props)
+    return <button onClick={props.onClose}>close full screen</button>
+  },
+}))
 
 function entry(name: string, category: 'summit' | 'pass', subtype: string, elevation: number): SummitVisit {
   return {
@@ -126,6 +132,26 @@ describe('SummitCollectionPage passes and saddles', () => {
     const viewButtons = screen.getAllByRole('button')
     await user.click(viewButtons[viewButtons.length - 1])
     expect(mocks.summitMap).toHaveBeenLastCalledWith(['Synthetic Peak', 'Synthetic Low Peak'])
+  })
+
+  it('opens a summit in full screen at the zoom of the map, and from the list without one', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const viewButtons = screen.getAllByRole('button')
+    await user.click(viewButtons[viewButtons.length - 1])
+    await user.click(screen.getByRole('button', { name: 'select on map' }))
+    expect(mocks.summitMapFullscreen.mock.lastCall![0]).toMatchObject({
+      // The highest entry comes first.
+      initialSelected: entries[2],
+      initialCamera: { zoom: 14.2 },
+    })
+
+    await user.click(screen.getByRole('button', { name: 'close full screen' }))
+    await user.click(viewButtons[viewButtons.length - 2])
+    await user.click(screen.getByText('Synthetic Road Pass'))
+    const fromList = mocks.summitMapFullscreen.mock.lastCall![0]
+    expect(fromList.initialSelected).toBe(entries[3])
+    expect(fromList.initialCamera).toBeUndefined()
   })
 
   it('reads the hidden passes state from the URL', () => {

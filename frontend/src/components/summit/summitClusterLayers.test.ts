@@ -35,6 +35,7 @@ class FakeMap {
   hasImage = vi.fn(() => false)
   addImage = vi.fn()
   easeTo = vi.fn()
+  queryRenderedFeatures = vi.fn((_point: unknown, _options: { layers: string[] }): unknown[] => [])
   getCanvas = vi.fn(() => this.canvas)
   addSource = vi.fn((id: string, options: Record<string, unknown>) => {
     this.sources.set(id, new FakeSource(options))
@@ -200,6 +201,21 @@ describe('attachSummitClusterLayers', () => {
     const source = map.sources.get(SUMMIT_COLLECTION_SOURCE)!
     expect(source.getClusterExpansionZoom).toHaveBeenCalledWith(7)
     await vi.waitFor(() => expect(map.easeTo).toHaveBeenCalledWith({ center: [11.02, 47.02], zoom: 13 }))
+  })
+
+  it('does not zoom into a cluster below a clicked summit', () => {
+    const { map, layers } = setup()
+    layers.setSummits([peakA, peakB, saddle], peakA)
+    map.queryRenderedFeatures.mockReturnValueOnce([{ properties: { key: summitKey(peakA) } }])
+    const point = { x: 5, y: 6 }
+    map.trigger('click', SUMMIT_CLUSTER_LAYER, {
+      point,
+      features: [{ geometry: { type: 'Point', coordinates: [11.02, 47.02] }, properties: { cluster_id: 7 } }],
+    })
+    expect(map.queryRenderedFeatures).toHaveBeenCalledWith(point, {
+      layers: [SUMMIT_POINT_LAYER, SUMMIT_SELECTED_LAYER],
+    })
+    expect(map.sources.get(SUMMIT_COLLECTION_SOURCE)!.getClusterExpansionZoom).not.toHaveBeenCalled()
   })
 
   it('selects the summit behind a clicked marker by key, also after the list changed', () => {
