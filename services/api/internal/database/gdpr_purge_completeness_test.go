@@ -39,6 +39,7 @@ var purgeSeedValues = map[string]map[string]string{
 	"best_effort_exclusions":               {"category": "'dist_5km'"}, // The default __all__ moves to the activity on insert.
 	"chat_write_trust":                     {"identity_hash": "repeat('a', 64)"},
 	"course_version_controls":              {"primitive": "'point'", "geometry_shape": "'point'", "geom": "ST_GeomFromText('POINT(8 49)', 4326)", "hit_radius_m": "10"},
+	"deleted_recordings":                   {"file_hash": "repeat('c', 64)"},
 	"fusion_candidates":                    {"activity_id_b": "{second activities}"},
 	"fusion_pair_checks":                   {"activity_id_a": "LEAST({activities}, {second activities})", "activity_id_b": "GREATEST({activities}, {second activities})"},
 	"gear_distinct_pairs":                  {"gear_a": "LEAST({gear}, {second gear})", "gear_b": "GREATEST({gear}, {second gear})"},

@@ -115,6 +115,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Record purchases, services and refunds with receipts, split a receipt across parts, and compare costs per distance or hour between parts, items and periods.
 - Templates describe which parts belong to a kind of bike or other gear. Use the supplied ones, change them or create your own, together with your own part types.
 - The page of an activity and its edit dialog show the tags of its other recordings and of its parts with a dashed border. On the page, a tag leads to the recording that has it, where you can remove it. In the API, `GET` and `PATCH /api/v1/activities/{id}` have the new field `group_tags`.
+- Skadia now remembers which recordings you delete, in preparation for automatic imports that leave them out. It keeps the checksum of the file, the Garmin activity ID and when the recording began and ended, but no name, place or measured value. Nothing shows this yet, and importing a deleted recording yourself works as before. Recordings deleted before this update, or by an older server while an update is running, are not included. The entries are not part of a data export and disappear with the account.
 
 ### Changed
 
