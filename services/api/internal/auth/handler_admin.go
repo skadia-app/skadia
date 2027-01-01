@@ -423,8 +423,9 @@ func parseIntDefault(s string, def int) int {
 	return v
 }
 
-// countOtherActiveAdmins locks the active administrators in the caller's
-// transaction, in ascending ID order, and counts all except the given account.
+// countOtherActiveAdmins locks the active administrators and the given account
+// in the caller's transaction, in ascending ID order, and counts all active
+// administrators except the given account.
 // This keeps the account lifecycle checks in one place.
 func (h *Handler) countOtherActiveAdmins(ctx context.Context, tx pgx.Tx, userID string) (int, error) {
 	var count int
@@ -432,10 +433,10 @@ func (h *Handler) countOtherActiveAdmins(ctx context.Context, tx pgx.Tx, userID 
 		return tx.QueryRow(ctx,
 			`SELECT count(*) FILTER (WHERE id != $1) FROM (
 				SELECT id FROM users
-				 WHERE is_admin = true AND is_active = true AND deleted_at IS NULL
+				 WHERE id = $1 OR (is_admin = true AND is_active = true AND deleted_at IS NULL)
 				 ORDER BY id
-				 FOR UPDATE
-			) locked_admins`, userID).Scan(&count)
+				 FOR NO KEY UPDATE
+			) locked_accounts`, userID).Scan(&count)
 	})
 	return count, err
 }
