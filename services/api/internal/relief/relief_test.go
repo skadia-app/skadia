@@ -267,7 +267,7 @@ func TestRender_Busy(t *testing.T) {
 		if err := <-results; !errors.Is(err, ErrNoRelief) {
 			t.Fatalf("last one: %v", err)
 		}
-		if r.users.Keys() != 0 || r.all.Keys() != 0 {
+		if !r.places.Idle() {
 			t.Error("a place is still taken")
 		}
 	})

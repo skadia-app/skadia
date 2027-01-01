@@ -90,16 +90,16 @@ type Picture struct {
 // Renderer draws reliefs. It is safe for concurrent use.
 type Renderer struct {
 	elevations Elevations
-	users      *gate.Gate[string]
-	all        *gate.Gate[struct{}]
+	places     *gate.Shared
 }
 
 // NewRenderer returns a Renderer for the default elevation model.
 func NewRenderer(elevations Elevations) *Renderer {
 	return &Renderer{
 		elevations: elevations,
-		users:      gate.New[string](1, maxWaitingPerUser),
-		all:        gate.New[struct{}](maxAtOnce, maxWaiting),
+		places: gate.NewShared(gate.SharedLimits{
+			AtOnce: maxAtOnce, Waiting: maxWaiting, WaitingPerUser: maxWaitingPerUser, Timeout: waitTimeout,
+		}),
 	}
 }
 
@@ -109,7 +109,10 @@ func (r *Renderer) Render(ctx context.Context, userID string, v View) (*Picture,
 	if !v.Valid() {
 		return nil, ErrInvalidView
 	}
-	leave, err := r.admit(ctx, userID)
+	leave, err := r.places.Enter(ctx, userID)
+	if errors.Is(err, gate.ErrBusy) {
+		return nil, errors.Join(ErrBusy, err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -132,27 +135,6 @@ func (r *Renderer) Render(ctx context.Context, userID string, v View) (*Picture,
 		return nil, err
 	}
 	return &Picture{Data: out.Bytes(), ContentType: contentType}, nil
-}
-
-func (r *Renderer) admit(ctx context.Context, userID string) (leave func(), err error) {
-	waiting, cancel := context.WithTimeout(ctx, waitTimeout)
-	defer cancel()
-	busy := func(err error) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return errors.Join(ErrBusy, err)
-	}
-	leaveUser, err := r.users.Enter(waiting, userID)
-	if err != nil {
-		return nil, busy(err)
-	}
-	leaveAll, err := r.all.Enter(waiting, struct{}{})
-	if err != nil {
-		leaveUser()
-		return nil, busy(err)
-	}
-	return func() { leaveAll(); leaveUser() }, nil
 }
 
 // stoppingWriter ends the encoding once nobody waits for the picture.
