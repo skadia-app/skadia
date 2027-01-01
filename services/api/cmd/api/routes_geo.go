@@ -13,6 +13,7 @@ func mountGeoRoutes(r chi.Router, h *handler.Handler) {
 	// Geo
 	r.Get("/geo/visited-pois", h.GetVisitedPOIs)
 	r.Get("/geo/search", h.SearchAddress)
+	r.Get("/geo/area-map", h.GetAreaMap)
 
 	// DEM Elevation
 	r.Post("/elevation/query", h.QueryElevation)

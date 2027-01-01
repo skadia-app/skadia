@@ -235,6 +235,7 @@ required      GET    /api/v1/gear/{id}/setups
 required      GET    /api/v1/geo-notices/status
 required      GET    /api/v1/geo-notices/tiles/{z}/{x}/{y}
 required      GET    /api/v1/geo-notices/{id}
+required      GET    /api/v1/geo/area-map
 required      GET    /api/v1/geo/search
 required      GET    /api/v1/geo/visited-pois
 required      GET    /api/v1/geodata/areas

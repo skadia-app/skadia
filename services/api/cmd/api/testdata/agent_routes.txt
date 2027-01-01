@@ -340,6 +340,9 @@ none connecting a Garmin account and choosing what it brings stays with the pers
 none a picture of the terrain for a page, without data to read
   GET /api/v1/elevation/relief
 
+none the shapes of a small map for a page; the place tools name what is there
+  GET /api/v1/geo/area-map
+
 none the conversation with the built-in assistant, which is an agent itself
   POST /api/v1/chat/sessions
   POST /api/v1/chat/sessions/{id}/confirm

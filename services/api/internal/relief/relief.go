@@ -150,7 +150,9 @@ func (w *stoppingWriter) Write(p []byte) (int, error) {
 	return w.to.Write(p)
 }
 
-func mercator(lat float64) float64 { return math.Asinh(math.Tan(lat * math.Pi / 180)) }
+// Mercator returns how far north a latitude lies on a map in web mercator, in
+// radians of its width.
+func Mercator(lat float64) float64 { return math.Asinh(math.Tan(lat * math.Pi / 180)) }
 
 func latitude(mercatorY float64) float64 { return math.Atan(math.Sinh(mercatorY)) * 180 / math.Pi }
 
@@ -160,7 +162,7 @@ func draw(ctx context.Context, w *dem.Window, v View) (*image.RGBA, error) {
 	grid := newSurface(w, v)
 	palette := newPalette(v.Theme, grid)
 	img := image.NewRGBA(image.Rect(0, 0, v.Width, v.Height))
-	top, bottom := mercator(v.Bounds.North), mercator(v.Bounds.South)
+	top, bottom := Mercator(v.Bounds.North), Mercator(v.Bounds.South)
 	pixelX := (v.Bounds.East - v.Bounds.West) / float64(v.Width)
 	pixelY := (top - bottom) / float64(v.Height) * 180 / math.Pi
 

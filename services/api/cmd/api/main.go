@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/skadia-app/skadia/services/api/internal/areamap"
 	"github.com/skadia-app/skadia/services/api/internal/auth"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
@@ -268,6 +269,7 @@ func serveWithAccounts(mode dbaccount.Mode, cfg *config.Config) {
 		ShadowFSConfig: shadowFSCfg,
 		DEMSvc:         demSvc,
 		Relief:         relief.NewRenderer(demSvc),
+		AreaMap:        areamap.NewReader(db.Pool),
 		Config:         handlerCfg,
 		Reencrypt:      reencrypt.New(db.Pool, cfg.Secrets),
 		ML:             mlpkg.NewClient(cfg.MLServiceURL),

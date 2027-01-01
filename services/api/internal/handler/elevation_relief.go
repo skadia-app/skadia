@@ -74,17 +74,23 @@ func (h *Handler) GetElevationRelief(w http.ResponseWriter, r *http.Request) {
 }
 
 func parseReliefView(r *http.Request) (view relief.View, ok bool) {
-	query := r.URL.Query()
-	box := parseTargetBBox(query.Get("bbox"))
-	if box == nil {
-		return view, false
-	}
-	switch query.Get("theme") {
+	view, ok = parsePictureView(r)
+	switch r.URL.Query().Get("theme") {
 	case "light":
 		view.Theme = relief.Light
 	case "dark":
 		view.Theme = relief.Dark
 	default:
+		return view, false
+	}
+	return view, ok
+}
+
+// parsePictureView reads the area and the size of a picture, without its theme.
+func parsePictureView(r *http.Request) (view relief.View, ok bool) {
+	query := r.URL.Query()
+	box := parseTargetBBox(query.Get("bbox"))
+	if box == nil {
 		return view, false
 	}
 	var errWidth, errHeight error

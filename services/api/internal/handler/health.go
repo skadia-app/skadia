@@ -9,6 +9,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/activitysync"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/areamap"
 	"github.com/skadia-app/skadia/services/api/internal/auth"
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -101,6 +102,8 @@ type Handler struct {
 	DEMSvc dem.Servicer // lazy mmap'd HGT service; nil when not configured
 	// Relief draws the terrain from the same files; nil: there is no picture.
 	Relief *relief.Renderer
+	// AreaMap reads small maps from the imported map data; nil: there is none.
+	AreaMap *areamap.Reader
 
 	// OfflineMap serves the basemap TileJSON and tiles; nil proxies the
 	// basemap to the tile server like every other source.
