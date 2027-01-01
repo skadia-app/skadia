@@ -92,6 +92,11 @@ func persistStreamLiftPlan(
 	if err := keepLiftReviewTx(ctx, tx, activityID, known); err != nil {
 		return liftResult{}, 0, err
 	}
+	// The stages store what they need to tell rides apart. The ascent and the
+	// descent of every ride, whichever stage found it, are calculated here.
+	if err := database.RecomputeLiftMetersTx(ctx, tx, userID, activityID); err != nil {
+		return liftResult{}, 0, fmt.Errorf("enrichStreamLifts: %w", err)
+	}
 	liftsAfter, err := database.ImportedLiftSegmentIDs(ctx, tx, activityID)
 	if err != nil {
 		return liftResult{}, 0, fmt.Errorf("enrichStreamLifts: %w", err)

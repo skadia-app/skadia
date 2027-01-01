@@ -650,29 +650,23 @@ func rideLineStringWKT(stream []lifts.StreamPoint, ride lifts.RideWithIndices) s
 // canonicalRideMetrics derives started_at + duration_s + ascent_m for a
 // canonical Stage-1 snap or Stage-2 merge. For Stage 2 the canonical row
 // spans from the earliest ride's StartedAt to the latest ride's EndedAt
-// (which encloses the cable-hold pause); ascent sums per-ride. distance_m
+// (which encloses the cable-hold pause); ascent sums per-ride, until
+// database.RecomputeLiftMetersTx replaces it. distance_m
 // always comes from the OSM lift length (OSM is ground-truth for distance,
 // the heuristic ride may have boundary drift).
 func canonicalRideMetrics(rides []lifts.RideWithIndices, res lifts.SnapResult, osm lifts.OSMLiftCandidate) (time.Time, int, float64, float64) {
 	if !res.IsCableHoldMerge || len(res.MergedRideIndices) <= 1 {
 		r := rides[res.RideIdx].Ride
-		return r.StartedAt, r.DurationS, ascentForDirection(r, res.IsReverse), osm.LengthM
+		return r.StartedAt, r.DurationS, r.AscentM, osm.LengthM
 	}
 	first := rides[res.MergedRideIndices[0]].Ride
 	last := rides[res.MergedRideIndices[len(res.MergedRideIndices)-1]].Ride
 	durationS := int(last.EndedAt.Sub(first.StartedAt).Seconds())
 	ascent := 0.0
 	for _, idx := range res.MergedRideIndices {
-		ascent += ascentForDirection(rides[idx].Ride, res.IsReverse)
+		ascent += rides[idx].Ride.AscentM
 	}
 	return first.StartedAt, durationS, ascent, osm.LengthM
-}
-
-func ascentForDirection(r lifts.LiftRide, isReverse bool) float64 {
-	if isReverse {
-		return 0
-	}
-	return r.AscentM
 }
 
 // The snap and gap stages share the same activity and candidate versions.

@@ -373,6 +373,7 @@ var effortReaders = map[string]effortReaderClass{
 	"internal/database/outing_calendar.go:segmentZonesSQL":                             effortsUpkeep,
 	"internal/database/counting_refresh.go:LoadCountingBatch":                          effortsUpkeep,
 	"internal/database/counting_refresh.go:expandAccountChanges":                       effortsUpkeep,
+	"internal/database/lift_meters.go:loadLiftRideWindows":                             effortsUpkeep,
 	"internal/database/enrichment_results_db.go:clearHiddenLiftsTx":                    effortsUpkeep,
 	"internal/dataimport/lift_candidates.go:detachRestoredLiftsTx":                     effortsUpkeep,
 	"internal/database/segment_effort_zones.go:enqueueEffortZoneChecksTx":              effortsUpkeep,

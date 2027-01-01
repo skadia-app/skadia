@@ -10,7 +10,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
-// Every review of lifts waits for a change of the activity without holding a
+// Every change of lifts waits for a change of the activity without holding a
 // lift: the transaction that has the activity may need the lifts next.
 func TestLiftReviewLocksActivityBeforeLifts(t *testing.T) {
 	type call = func(db *database.DB, ctx context.Context, user, activity, lift string) error
@@ -40,6 +40,9 @@ func TestLiftReviewLocksActivityBeforeLifts(t *testing.T) {
 		}},
 		"reject all": {false, func(db *database.DB, ctx context.Context, user, activity, lift string) error {
 			return db.RejectAllLiftCandidates(ctx, user, activity)
+		}},
+		"calculate meters": {false, func(db *database.DB, ctx context.Context, user, activity, lift string) error {
+			return db.RecomputeLiftMeters(ctx, user, activity)
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -68,6 +68,9 @@ var ExportDenyColumns = map[string][]string{
 	// Terminal embedding markers bind a source server's work attempt and
 	// registry revision; portable photo and embedding data are still exported.
 	"activity_photos": {"clip_embedding_error", "clip_embedding_error_file_id", "clip_embedding_error_file_updated_at"},
+	// When the background job of this installation calculates the meters of a
+	// ride. Without it a restored ride starts as due.
+	"activity_lift_candidates": {"meters_due_at"},
 	// Engine bookkeeping that refers to server-side state (runs, admins,
 	// built-in keys) rather than to what the user configured.
 	"task_schedules": {"requested_by", "last_job_id", "pending_event", "builtin_key", "retired", "last_rule_triggered_at"},

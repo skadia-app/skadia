@@ -119,6 +119,9 @@ func (c *streamRecomputeCounts) record(failed, dropped, bulk bool) {
 // goes to the job that has waited longest, of any user, before this queue
 // continues.
 //
+// Before the queue it calculates the meters of the lift rides that are due
+// (database.ClaimLiftMeters), which can add rows to the queue.
+//
 // It returns database.ErrLeaseLost when another worker took the job over,
 // ctx.Err() when ctx ended (the caller releases the lease), and nil once
 // the job is completed, failed or yielded, or released for a later retry
@@ -169,6 +172,33 @@ func (h *Handler) runStreamRecomputeJob(ctx context.Context, job *database.Lease
 	}
 
 	budget := newLeaseShortRun()
+	for !budget.spent() {
+		activityID, err := db.ClaimLiftMeters(runCtx, job.UserID)
+		if err != nil {
+			return onErr(err)
+		}
+		if activityID == "" {
+			break
+		}
+		if _, err := run.Begin(activityID); err != nil {
+			return onErr(err)
+		}
+		err = database.RecoverLeaseItem(job, activityID, func() error {
+			return db.RecomputeLiftMeters(runCtx, job.UserID, activityID)
+		})
+		budget.items++
+		if runCtx.Err() != nil {
+			return run.Stopped()
+		}
+		if err != nil {
+			// The claim makes it due again later.
+			slog.Warn("stream_recompute job: lift meters failed",
+				"job_id", job.ID, "user_id", job.UserID, "activity_id", activityID, "error", err)
+		}
+		if err := run.Advance(); err != nil {
+			return onErr(err)
+		}
+	}
 	// failedHere: rows that failed in this run (not claimed again by it);
 	// keptFailures: those of them still queued.
 	var failedHere []string
