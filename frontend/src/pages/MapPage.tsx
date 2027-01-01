@@ -45,6 +45,7 @@ import { otherDialogOpen, useGpxPreview } from '@/hooks/useGpxPreview'
 import { useTourSearch, type SearchStart } from './map/tourSearch/useTourSearch'
 import { TourSearch } from './map/tourSearch/TourSearch'
 import { MapComparison } from './map/compare/MapComparison'
+import { SummitCollectionCover } from './map/SummitCollectionCover'
 import { cameraOf, type Camera } from './map/compare/comparison'
 import { FileUp, Ruler, Columns2, MapPinSearch } from 'lucide-react'
 import { MapToolPicker } from './map/MapToolPicker'
@@ -85,7 +86,7 @@ export default function MapPage() {
 }
 
 interface Cover {
-  view: 'maps' | 'periods'
+  view: 'maps' | 'periods' | 'summits'
   camera: Camera
 }
 
@@ -618,6 +619,7 @@ function LoadedMapPage() {
                 }
                 tools={{
                   compare: { available: canCover, start: openCover },
+                  summits: { available: canCover, open: () => openCover('summits') },
                   search: { available: canOpenSearch, hint: search.unavailableReason, start: openSearch },
                 }}
               />
@@ -685,7 +687,10 @@ function LoadedMapPage() {
   return (
     <>
       <Activity mode={cover ? 'hidden' : 'visible'}>{normalMap}</Activity>
-      {cover && (
+      {cover?.view === 'summits' && (
+        <SummitCollectionCover camera={cover.camera} baseLayer={catalog.selectedKey} close={closeCover} />
+      )}
+      {cover && cover.view !== 'summits' && (
         <div className="fixed inset-x-0 bottom-0 top-14 z-40">
           <MapComparison
             camera={cover.camera}

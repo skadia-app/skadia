@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { createRef } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -42,17 +43,22 @@ function renderMenu(width = 1000, x = 20) {
   const tools = {
     compare: { available: true, start: vi.fn() },
     search: { available: true, start: vi.fn() },
+    summits: { available: true, open: vi.fn() },
   }
+  const client = new QueryClient()
+  client.setQueryData(['capabilities'], {})
   render(
-    <ToastProvider>
-      <LocationMenu
-        selection={{ point: { lat: 1, lng: 2 }, x, y: 50, zoom: 8 }}
-        menu={createRef()}
-        close={close}
-        openNewTag={vi.fn()}
-        tools={tools}
-      />
-    </ToastProvider>,
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <LocationMenu
+          selection={{ point: { lat: 1, lng: 2 }, x, y: 50, zoom: 8 }}
+          menu={createRef()}
+          close={close}
+          openNewTag={vi.fn()}
+          tools={tools}
+        />
+      </ToastProvider>
+    </QueryClientProvider>,
   )
 }
 

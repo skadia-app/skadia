@@ -106,6 +106,7 @@ function makeMap() {
     getRoll: () => 0,
     isMoving: () => false,
     jumpTo: vi.fn(),
+    flyTo: vi.fn(),
     fitBounds: vi.fn(),
     project: () => ({ x: 50, y: 50 }),
     unproject: vi.fn(() => ({ lng: 3, lat: 4 })),
@@ -211,6 +212,7 @@ async function renderPage({
   retryProfile = false,
   withPin = false,
   routing = true,
+  summits = false,
   showSegmentsOverlay = false,
   showTrailClosures = false,
 } = {}) {
@@ -235,7 +237,10 @@ async function renderPage({
   if (!retryProfile) client.setQueryData(['me'], profile)
   client.setQueryData(['capabilities'], {
     routing,
-    features: { routing: { configured: routing, available: routing } },
+    features: {
+      routing: { configured: routing, available: routing },
+      geo_poi_enrichment: { configured: summits, available: summits },
+    },
   })
   client.setQueryData(['map-layers'], {
     layers: ['first', 'second'].map((key, i) => ({
@@ -583,11 +588,12 @@ it('disables the tools of the location menu while a file is being read', async (
       terminate() {}
     },
   )
-  await renderPage()
+  await renderPage({ summits: true })
   map.emit('style.load')
   dropPreview(map.getCanvas())
   contextMenu()
-  for (const tool of ['map.compare.title', 'map.tourSearch.title']) expect(menuRow(tool)).toBeDisabled()
+  for (const tool of ['map.compare.title', 'map.tourSearch.title', 'map.layers.summits.openCollection'])
+    expect(menuRow(tool)).toBeDisabled()
   expect(menuRow('map.locationMenu.newTag')).toBeEnabled()
 })
 
@@ -1460,6 +1466,91 @@ it('disables the tour search in the location menu with the reason of the toolbar
   expect(menuRow('map.tourSearch.title')).toBeDisabled()
   expect(menuRow('map.tourSearch.title')).toHaveAccessibleDescription(i18n.t('map.tourSearch.unsupportedMap'))
   expect(menuRow('map.compare.title')).toBeEnabled()
+})
+
+const summitMap = () => screen.queryByRole('dialog', { name: i18n.t('summitCollection.title') })
+
+function openSummitMap() {
+  const before = map
+  contextMenu()
+  fireEvent.click(menuRow('map.layers.summits.openCollection'))
+  expect(summitMap()).toHaveAttribute('aria-modal', 'true')
+  expect(map).not.toBe(before)
+  map.emit('style.load')
+}
+
+it('opens the summit collection at the section of the map and returns to it with Escape', async () => {
+  await renderPage({ summits: true })
+  map.emit('style.load')
+  fireEvent.click(screen.getByRole('button', { name: 'second' }))
+  map.emit('style.load')
+  map.getZoom.mockReturnValue(15)
+  const original = map
+  fireEvent.click(screen.getByText(i18n.t('map.segments')))
+  openSummitMap()
+  expect(mapOptions).toMatchObject({
+    style: location.origin + '/second.json',
+    center: [1, 2],
+    zoom: 12,
+    bearing: 23,
+    pitch: 18,
+  })
+  expect(original.remove).toHaveBeenCalledOnce()
+  expect(summitMap()).toContainElement(document.activeElement as HTMLElement)
+  contextMenu()
+  expect(locationMenu()).toBeNull()
+  const collection = map
+  const page = vi.fn()
+  window.addEventListener('keydown', page)
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  window.removeEventListener('keydown', page)
+  expect(page).not.toHaveBeenCalled()
+  expect(summitMap()).toBeNull()
+  expect(collection.remove).toHaveBeenCalledOnce()
+  map.emit('style.load')
+  expect(map.jumpTo).toHaveBeenCalledWith({ center: [1, 2], zoom: 15, pitch: 18, bearing: 23, roll: 0 })
+  expect(map.getCanvas()).toHaveFocus()
+  expect(screen.getByText(i18n.t('map.segments'))).toHaveAttribute('aria-pressed', 'true')
+  contextMenu()
+  expect(locationMenu()).toBeVisible()
+})
+
+it('closes the summit collection when the page is hidden', async () => {
+  await renderPage({ summits: true })
+  map.emit('style.load')
+  openSummitMap()
+  const collection = map
+  act(() => void window.dispatchEvent(new Event('pagehide')))
+  expect(summitMap()).toBeNull()
+  expect(collection.remove).toHaveBeenCalledOnce()
+  expect(map).not.toBe(collection)
+})
+
+it('opens an activity from the summit collection and comes back to the plain map', async () => {
+  const client = await renderPage({ summits: true, withSearch: true })
+  const summit = { osm_type: 'N', osm_id: 1, category: 'summit', subtype: 'peak', name: 'Example Peak', lat: 2, lng: 1 }
+  client.setQueryData(['summit-collection-all', profile.user_id], [{ ...summit, country_codes: [] }])
+  client.setQueryData(
+    ['summit-activities', 'N', 1, 'summit', summit.name, undefined],
+    [{ activity_id: 'visit', title: 'Example visit', started_at: '2026-05-01T00:00:00Z', sport_type: 'hiking' }],
+  )
+  map.emit('style.load')
+  openSummitMap()
+  map.emit('click:summit-collection-points', { features: [{ properties: { key: 'summit:osm:N:1' } }] })
+  fireEvent.click(screen.getByText('Example visit'))
+  await waitFor(() => expect(location.pathname).toBe('/activities/visit'))
+  expect(summitMap()).toBeNull()
+  history.back()
+  await screen.findByText(i18n.t('map.segments'))
+  expect(summitMap()).toBeNull()
+})
+
+it('offers no summit collection where summits are not available', async () => {
+  await renderPage()
+  map.emit('style.load')
+  contextMenu()
+  expect(menuRow('map.compare.title')).toBeVisible()
+  expect(screen.queryByText(i18n.t('map.layers.summits.openCollection'))).toBeNull()
 })
 
 async function pinTripInScrolledList(label: string | RegExp = 'missing') {

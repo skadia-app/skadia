@@ -23,6 +23,10 @@ interface SummitMapFullscreenProps {
   initialYear?: string
   /** Show passes and saddles next to summits (the collection page toggle). */
   showPasses?: boolean
+  /** View the map opens with instead of the default one. */
+  initialCamera?: Pick<maplibregl.MapOptions, 'center' | 'zoom' | 'bearing' | 'pitch' | 'roll'>
+  /** Key of the base map, instead of the default one of the user. */
+  baseLayer?: string
   onClose: () => void
 }
 
@@ -42,12 +46,15 @@ export default function SummitMapFullscreen({
   initialCountry,
   initialYear,
   showPasses = true,
+  initialCamera,
+  baseLayer,
   onClose,
 }: SummitMapFullscreenProps) {
   const { t } = useTranslation()
   const { options } = useUnitFormatters()
   const mapContainer = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
+  const initialCameraRef = useRef(initialCamera)
   const clusterLayersRef = useRef<SummitClusterLayers | null>(null)
 
   const [elevClass, setElevClass] = useState<ElevClass>(initialElevClass ?? ELEV_CLASSES[0])
@@ -77,7 +84,7 @@ export default function SummitMapFullscreen({
   displaySummitsRef.current = displaySummits
   selectedSummitRef.current = selectedSummit
 
-  const { style: mapStyle, styleKey } = useBaseMapStyle()
+  const { style: mapStyle, styleKey } = useBaseMapStyle({ selectedKey: baseLayer })
   const mapStyleRef = useRef(mapStyle)
   const styleKeyRef = useRef(styleKey)
   mapStyleRef.current = mapStyle
@@ -95,6 +102,7 @@ export default function SummitMapFullscreen({
       style: initStyle,
       center: [11.4, 47.3],
       zoom: 7,
+      ...initialCameraRef.current,
       transformRequest: mapRequestTransform,
     })
     map.addControl(new maplibregl.NavigationControl(), 'top-right')

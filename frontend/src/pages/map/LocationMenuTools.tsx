@@ -1,7 +1,9 @@
 import { useId } from 'react'
 import { flushSync } from 'react-dom'
-import { CalendarDays, Columns2, Layers, MapPinSearch, Route, type LucideIcon } from 'lucide-react'
+import { CalendarDays, Columns2, Layers, MapPinSearch, Mountain, Route, type LucideIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { useCapabilities } from '@/hooks/useCapabilities'
+import { summitCollectionAvailable } from '@/lib/deploymentCapabilities'
 import { menuRow, Submenu, useSubmenu } from './LocationSubmenu'
 import { areaModes } from './tourSearch/areaModes'
 import type { SearchStart } from './tourSearch/useTourSearch'
@@ -9,17 +11,19 @@ import type { SearchStart } from './tourSearch/useTourSearch'
 export interface MapMenuTools {
   compare: { available: boolean; start: (view: 'maps' | 'periods') => void }
   search: { available: boolean; hint?: string; start: (tool: SearchStart) => void }
+  summits: { available: boolean; open: () => void }
 }
 
 interface EntryProps {
   icon: LucideIcon
   label: string
+  available?: boolean
   run: () => void
 }
 
-function Entry({ icon: Icon, label, run }: EntryProps) {
+function Entry({ icon: Icon, label, available = true, run }: EntryProps) {
   return (
-    <button type="button" className={menuRow} onClick={run}>
+    <button type="button" className={menuRow} disabled={!available} onClick={run}>
       <Icon aria-hidden="true" className="size-4 shrink-0" />
       {label}
     </button>
@@ -27,8 +31,9 @@ function Entry({ icon: Icon, label, run }: EntryProps) {
 }
 
 /** The rows that start a tool of the map, in the location menu. */
-export function LocationMenuTools({ close, compare, search }: MapMenuTools & { close: () => void }) {
+export function LocationMenuTools({ close, compare, search, summits }: MapMenuTools & { close: () => void }) {
   const { t } = useTranslation()
+  const { data: capabilities } = useCapabilities()
   const { rows, submenu } = useSubmenu()
   const areaLabel = useId()
   // The closing menu returns the focus to the map. That has to be over before the tool takes it.
@@ -64,6 +69,14 @@ export function LocationMenuTools({ close, compare, search }: MapMenuTools & { c
           ))}
         </div>
       </Submenu>
+      {summitCollectionAvailable(capabilities) && (
+        <Entry
+          icon={Mountain}
+          label={t('map.layers.summits.openCollection')}
+          available={summits.available}
+          run={start(summits.open)}
+        />
+      )}
     </div>
   )
 }
