@@ -33,7 +33,11 @@ var dryRunRuleInputSchema = json.RawMessage(`{
 
 func DryRunRuleTool() *Tool {
 	return &Tool{
-		Name:           "dry_run_rule",
+		Name:  "dry_run_rule",
+		Group: GroupAutomationTags,
+		// Evaluates free conditions over the user's activities and lists the hits.
+		Rights:         rightsIn(agent.ScopeTags, agent.ScopeActivities),
+		ForeignText:    ForeignTextNone,
 		Input:          InputHelp{OnlyAnswer: "invalid rule preview arguments: check source, dates and limits"},
 		StrictArgs:     true,
 		Description:    "Test rule conditions, or a stored rule's effects if asked. Conditions: latest 50 (500 for counts). Inclusive UTC. Note local-day differences. Give scope, skips, else. No estimates. Branch +1. Pages: reset on change, never sum.",

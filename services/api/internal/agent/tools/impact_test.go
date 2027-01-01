@@ -8,70 +8,9 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 )
 
-// impactClass is the single row of the impact table a write tool belongs to.
-type impactClass string
-
-const (
-	impactClassDestructive impactClass = "destructive"
-	impactClassBroad       impactClass = "broad"
-	impactClassMultiple    impactClass = "multiple"
-	impactClassSingle      impactClass = "single"
-)
-
-// classOf returns the impact row of a tool's static declaration.
-// Destructive wins over Broad, Broad over the object scope. An unclassified
-// impact returns "".
-func classOf(tool *Tool) impactClass {
-	switch {
-	case !tool.Impact.Classified():
-		return ""
-	case tool.Permission == PermissionWriteDestructive:
-		return impactClassDestructive
-	case tool.Impact.Broad:
-		return impactClassBroad
-	case tool.Impact.Objects == ObjectsOne:
-		return impactClassSingle
-	default:
-		return impactClassMultiple
-	}
-}
-
-// impactTable is the reviewed impact classification of every write tool. A
-// new write tool fails TestWriteToolImpactContract until it is added to
-// exactly one row here and to toolImpacts.
-var impactTable = map[impactClass][]string{
-	impactClassDestructive: {"delete_tag", "delete_automation_rule", "merge_tags"},
-	impactClassBroad: {
-		"create_automation_rule", "update_automation_rule", "enable_automation_rule",
-		"apply_automation_rule_retroactively", "update_gear_default_predicates",
-		"start_recompute_activities",
-	},
-	impactClassMultiple: {"bulk_tag_activities", "batch_set_activity_gear", "create_gear", "create_chain_rotation"},
-	impactClassSingle: {
-		"update_gear_metadata", "retire_gear", "set_activity_gear",
-		"update_activity_metadata", "rename_activity", "tag_activity",
-		"record_health_metric", "create_tag", "update_tag",
-		"disable_automation_rule", "add_gear_component",
-		"update_gear_component_status", "record_gear_service_event",
-		"create_routing_profile_variant", "save_planned_route",
-	},
-}
-
 func TestWriteToolImpactContract(t *testing.T) {
 	reg := NewRegistry()
 	RegisterAll(reg)
-
-	rowOf := map[string]impactClass{}
-	for class, names := range impactTable {
-		for _, name := range names {
-			if prev, dup := rowOf[name]; dup {
-				t.Errorf("%s appears in impact rows %q and %q", name, prev, class)
-			}
-			rowOf[name] = class
-		}
-	}
-
-	writes := 0
 	for _, name := range reg.Names() {
 		tool, _ := reg.Get(name)
 		if tool.Permission == PermissionRead {
@@ -80,34 +19,8 @@ func TestWriteToolImpactContract(t *testing.T) {
 			}
 			continue
 		}
-		writes++
-		if !tool.Impact.Classified() {
-			t.Errorf("write tool %s has no impact classification", name)
-			continue
-		}
-		want, ok := rowOf[name]
-		if !ok {
-			t.Errorf("write tool %s is missing from the impact table", name)
-			continue
-		}
-		if got := classOf(tool); got != want {
-			t.Errorf("write tool %s impact class = %q, table row %q", name, got, want)
-		}
 		if tool.Impact.Objects == ObjectsDynamic && tool.Impact.CountObjects == nil {
 			t.Errorf("write tool %s has dynamic objects without CountObjects", name)
-		}
-	}
-	if writes != len(rowOf) {
-		t.Errorf("registry has %d write tools, impact table lists %d", writes, len(rowOf))
-	}
-	for name := range rowOf {
-		if tool, ok := reg.Get(name); !ok || tool.Permission == PermissionRead {
-			t.Errorf("impact table names %s, which is not a registered write tool", name)
-		}
-	}
-	for name := range toolImpacts {
-		if _, ok := rowOf[name]; !ok {
-			t.Errorf("toolImpacts names %s, which is not in the impact table", name)
 		}
 	}
 }

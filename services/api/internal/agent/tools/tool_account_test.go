@@ -65,7 +65,7 @@ func TestToolReadServices(t *testing.T) {
 	other := uuid.NewString()
 	reg := NewRegistry()
 	for _, name := range []string{"plain_read", "audited_read"} {
-		tool := &Tool{Name: name, Rights: rightsIn(agent.ScopePublic), Permission: PermissionRead, RateLimitPerHour: 10,
+		tool := &Tool{Name: name, Group: GroupOther, ForeignText: ForeignTextNone, Rights: rightsIn(agent.ScopePublic), Permission: PermissionRead, RateLimitPerHour: 10,
 			InputSchema: json.RawMessage(`{"type":"object"}`),
 			ExecuteRead: func(ctx context.Context, d *Deps, userID string, _ json.RawMessage) (any, error) {
 				if err := checkToolRole(ctx, d.DB.Pool, userID, "skadia_tool_ro", true); err != nil {
@@ -86,7 +86,7 @@ func TestToolReadServices(t *testing.T) {
 		if name == "audited_read" {
 			tool.AuditMode = AuditRead
 		}
-		reg.Register(tool)
+		registerWorking(reg, tool)
 	}
 	g := NewGateway(reg, actionDeps(t, db, owner))
 	for _, name := range reg.Names() {
@@ -127,7 +127,7 @@ func TestToolWriteRoles(t *testing.T) {
 	tool.SummaryForUser = func(ctx context.Context, _ *Deps, _ string, _ json.RawMessage) (WriteSummary, error) {
 		return WriteSummary{Text: "Update"}, check(ctx)
 	}
-	reg.Register(tool)
+	registerWorking(reg, tool)
 	g := NewGateway(reg, actionDepsWithConfirm(db, owner, confirm))
 	req := ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: owner, SessionID: uuid.NewString(), ToolCallID: "save", ToolName: tool.Name, Args: json.RawMessage(`{"id":"a"}`)}
 	prepared, err := g.PrepareAction(t.Context(), req)

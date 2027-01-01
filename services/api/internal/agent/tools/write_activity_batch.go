@@ -56,7 +56,13 @@ type preparedBulkTag struct {
 
 func BulkTagActivitiesTool() *Tool {
 	return &Tool{
-		Name:                 "bulk_tag_activities",
+		Name:        "bulk_tag_activities",
+		Group:       GroupAutomationTags,
+		Rights:      rightsIn(agent.ScopeActivities),
+		ForeignText: ForeignTextNone,
+		Impact:      Impact{Objects: ObjectsDynamic, CountObjects: countBoundActivities},
+		// Acts on a previewed selection.
+		Requires:             []string{"preview_activity_selection"},
 		Input:                explained,
 		Description:          "Add or remove a tag on a previewed selection.",
 		InputSchema:          bulkTagActivitiesInputSchema,

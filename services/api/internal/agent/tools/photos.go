@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
@@ -25,6 +26,9 @@ var searchPhotosInputSchema = json.RawMessage(`{
 func SearchPhotosByContentTool() *Tool {
 	return &Tool{
 		Name:        "search_photos_by_content",
+		Group:       GroupDocumentsPhotos,
+		Rights:      rightsIn(agent.ScopePhotos),
+		ForeignText: ForeignTextExternal,
 		Description: "Search the user's activity photos by visual content using text embeddings.",
 		InputSchema: searchPhotosInputSchema,
 		Permission:  PermissionRead,

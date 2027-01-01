@@ -18,7 +18,7 @@ import (
 func TestWriteTagToolsMetadata(t *testing.T) {
 	reg := NewRegistry()
 	for _, tool := range WriteTagTools() {
-		reg.Register(tool)
+		registerWorking(reg, tool)
 	}
 	for _, name := range []string{"create_tag", "update_tag", "delete_tag"} {
 		tool := reg.tools[name]
@@ -233,7 +233,7 @@ func tagWriteEnvelope(t *testing.T, pool *pgxpool.Pool, userID string, allowedTo
 	db := &database.DB{Pool: pool}
 	reg := NewRegistry()
 	for _, tool := range WriteTagTools() {
-		reg.Register(tool)
+		registerWorking(reg, tool)
 	}
 	return NewExecutionEnvelope(reg, &Deps{
 		DB:      db,

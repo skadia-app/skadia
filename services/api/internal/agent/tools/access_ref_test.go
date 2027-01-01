@@ -196,7 +196,7 @@ func TestStoredAccessInTransaction(t *testing.T) {
 func publicTool(t *testing.T, reg *Registry) string {
 	t.Helper()
 	for _, name := range reg.Names() {
-		if tool, _ := reg.Get(name); slices.Equal(tool.Rights.Areas, []agent.ReadScope{agent.ScopePublic}) {
+		if tool, _ := reg.Get(name); tool.Audience == AudienceEveryone && slices.Equal(tool.Rights.Areas, []agent.ReadScope{agent.ScopePublic}) {
 			return name
 		}
 	}

@@ -17,8 +17,8 @@ import (
 // area does not count. A tool is public only when it reads nothing but map
 // data or service status and takes no planning step with the user's profiles.
 //
-// These areas decide rights. ToolCapability.Area groups tools for models with
-// a small context window and must stay independent of them.
+// These areas decide rights. Tool.Group sorts tools for models with a small
+// context window and must stay independent of them.
 type ToolRights struct {
 	// Areas are all needed. The first one is the group in the settings.
 	Areas []agent.ReadScope
@@ -74,125 +74,6 @@ func (r ToolRights) missing(rights agent.AccessRights, args json.RawMessage, lis
 }
 
 func rightsIn(areas ...agent.ReadScope) ToolRights { return ToolRights{Areas: areas} }
-
-// toolRights is the reviewed declaration of every tool. Register copies the
-// entry into Tool.Rights.
-var toolRights = map[string]ToolRights{
-	"aggregate_stats":            rightsIn(agent.ScopeActivities),
-	"aggregate_time_series":      rightsIn(agent.ScopeActivities),
-	"compare_periods":            rightsIn(agent.ScopeActivities),
-	"get_activity_detail":        rightsIn(agent.ScopeActivities),
-	"get_activity_tags":          rightsIn(agent.ScopeActivities, agent.ScopeTags),
-	"get_background_job_status":  rightsIn(agent.ScopeActivities),
-	"preview_activity_selection": rightsIn(agent.ScopeActivities),
-	"query_activities":           rightsIn(agent.ScopeActivities),
-	// Visited places come from the user's activities.
-	"query_activity_geo_context":     rightsIn(agent.ScopeActivities),
-	"query_activity_terrain_summary": rightsIn(agent.ScopeActivities),
-	"query_geo_features":             rightsIn(agent.ScopeActivities),
-	"query_records":                  rightsIn(agent.ScopeActivities),
-	"query_segments":                 rightsIn(agent.ScopeActivities),
-	// Also accepts plain coordinates, but has no argument that tells both apart.
-	"query_weather_at_point_time": rightsIn(agent.ScopeActivities),
-	// Searches the routes of activities, not saved routes.
-	"search_routes": rightsIn(agent.ScopeActivities),
-
-	"get_health_status": rightsIn(agent.ScopeHealth),
-	"get_training_load": rightsIn(agent.ScopeHealth),
-
-	"find_gear":              rightsIn(agent.ScopeGear),
-	"gear_component_detail":  rightsIn(agent.ScopeGear),
-	"gear_list":              rightsIn(agent.ScopeGear),
-	"gear_service_events":    rightsIn(agent.ScopeGear),
-	"gear_summary":           rightsIn(agent.ScopeGear),
-	"get_gear_for_activity":  rightsIn(agent.ScopeGear),
-	"get_gear_stats":         rightsIn(agent.ScopeGear),
-	"query_gear_maintenance": rightsIn(agent.ScopeGear),
-
-	"get_gear_documents": rightsIn(agent.ScopeDocuments),
-	"search_documents":   rightsIn(agent.ScopeDocuments),
-
-	"search_photos_by_content": rightsIn(agent.ScopePhotos),
-
-	// Planning reads the user's own routing profiles.
-	"analyze_route_points":  rightsIn(agent.ScopePlanning),
-	"list_routing_profiles": rightsIn(agent.ScopePlanning),
-	"plan_route":            rightsIn(agent.ScopePlanning),
-	"plan_route_between":    rightsIn(agent.ScopePlanning),
-	"suggest_route_goal":    rightsIn(agent.ScopePlanning),
-
-	// Also searches the user's saved places.
-	"geocode_place":         rightsIn(agent.ScopeRoutes),
-	"resolve_user_location": rightsIn(agent.ScopeRoutes),
-
-	"list_automation_rules": rightsIn(agent.ScopeTags),
-	"list_tags":             rightsIn(agent.ScopeTags),
-
-	// Evaluates free conditions over the user's activities and lists the hits.
-	"dry_run_rule": rightsIn(agent.ScopeTags, agent.ScopeActivities),
-
-	"run_sql": rightsIn(agent.ScopeSQL),
-
-	"get_agent_capability_manifest": rightsIn(agent.ScopePublic),
-	"get_agent_service_status":      rightsIn(agent.ScopePublic),
-	"get_isochrone":                 rightsIn(agent.ScopePublic),
-	"get_routing_coverage":          rightsIn(agent.ScopePublic),
-	"query_coverage":                rightsIn(agent.ScopePublic),
-	"resolve_route_feature":         rightsIn(agent.ScopePublic),
-	"resolve_route_place":           rightsIn(agent.ScopePublic),
-	"search_pois_nearby":            rightsIn(agent.ScopePublic),
-	"search_pois_on_route":          rightsIn(agent.ScopePublic),
-	"search_trails_by_difficulty":   rightsIn(agent.ScopePublic),
-
-	"resolve_entity": {Property: "entity_type", ByValue: map[string]agent.ReadScope{
-		"activity": agent.ScopeActivities,
-		"segment":  agent.ScopeActivities,
-		"gear":     agent.ScopeGear,
-		"tag":      agent.ScopeTags,
-		"route":    agent.ScopeRoutes,
-	}},
-	"get_analytics": {Property: "analysis", ByValue: map[string]agent.ReadScope{
-		"readiness":    agent.ScopeHealth,
-		"correlations": agent.ScopeHealth,
-		"clustering":   agent.ScopeActivities,
-	}},
-
-	// Writes.
-	"bulk_tag_activities":        rightsIn(agent.ScopeActivities),
-	"rename_activity":            rightsIn(agent.ScopeActivities),
-	"start_recompute_activities": rightsIn(agent.ScopeActivities),
-	"tag_activity":               rightsIn(agent.ScopeActivities),
-	"update_activity_metadata":   rightsIn(agent.ScopeActivities),
-
-	"add_gear_component":             rightsIn(agent.ScopeGear),
-	"batch_set_activity_gear":        rightsIn(agent.ScopeGear),
-	"create_chain_rotation":          rightsIn(agent.ScopeGear),
-	"create_gear":                    rightsIn(agent.ScopeGear),
-	"record_gear_service_event":      rightsIn(agent.ScopeGear),
-	"retire_gear":                    rightsIn(agent.ScopeGear),
-	"set_activity_gear":              rightsIn(agent.ScopeGear),
-	"update_gear_component_status":   rightsIn(agent.ScopeGear),
-	"update_gear_default_predicates": rightsIn(agent.ScopeGear),
-	"update_gear_metadata":           rightsIn(agent.ScopeGear),
-
-	"record_health_metric": rightsIn(agent.ScopeHealth),
-
-	"apply_automation_rule_retroactively": rightsIn(agent.ScopeTags),
-	"create_automation_rule":              rightsIn(agent.ScopeTags),
-	"create_tag":                          rightsIn(agent.ScopeTags),
-	"delete_automation_rule":              rightsIn(agent.ScopeTags),
-	"delete_tag":                          rightsIn(agent.ScopeTags),
-	"disable_automation_rule":             rightsIn(agent.ScopeTags),
-	"enable_automation_rule":              rightsIn(agent.ScopeTags),
-	"merge_tags":                          rightsIn(agent.ScopeTags),
-	"update_automation_rule":              rightsIn(agent.ScopeTags),
-	"update_tag":                          rightsIn(agent.ScopeTags),
-
-	"create_routing_profile_variant": rightsIn(agent.ScopePlanning),
-
-	// Every area a place of the preview can come from (placeAreas) belongs here.
-	"save_planned_route": rightsIn(agent.ScopeRoutes, agent.ScopePlanning),
-}
 
 // RequiredAreas returns every area a tool needs: its own and those of the
 // tools it depends on, in display order. Tools with an area per call have

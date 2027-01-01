@@ -36,7 +36,7 @@ func newSelectionProcesses(t *testing.T) *selectionProcesses {
 	RegisterActivityTools(p.a.Registry)
 	for _, tool := range []*Tool{BatchSetActivityGearTool(), StartRecomputeActivitiesTool()} {
 		if _, ok := p.a.Registry.Get(tool.Name); !ok {
-			p.a.Registry.Register(tool)
+			registerWorking(p.a.Registry, tool)
 		}
 	}
 	cfg, err := pgxpool.ParseConfig(testdb.ReadonlyDSN(t))
@@ -729,7 +729,7 @@ func TestLongIDListsStayInside(t *testing.T) {
 	} {
 		registered, _ := reg.Get(tool)
 		for n, want := range map[int]bool{maxReplayedActivityIDs: true, maxReplayedActivityIDs + 1: false} {
-			if got := reg.mayReplay(registered, fmt.Appendf(nil, format, idList(ids[:n]...)), rights, nil); got != want {
+			if got := reg.mayReplay(registered, fmt.Appendf(nil, format, idList(ids[:n]...)), agent.Assistant(), rights, nil); got != want {
 				t.Errorf("%s with %d IDs: replay %v", tool, n, got)
 			}
 		}

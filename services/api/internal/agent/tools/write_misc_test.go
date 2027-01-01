@@ -92,7 +92,7 @@ func TestRefreshReservationOutcomes(t *testing.T) {
 				return result, nil
 			}
 			reg := NewRegistry()
-			reg.Register(tool)
+			registerWorking(reg, tool)
 			deps := actionDepsWithConfirm(db, owner, confirm)
 			deps.Access = grantedAccess(tool.Name)
 			g := NewGateway(reg, deps)

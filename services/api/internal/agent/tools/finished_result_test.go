@@ -35,7 +35,7 @@ func TestInternalErrorsStayInside(t *testing.T) {
 	var cause error
 	reg := NewRegistry()
 	read := func(name string) *Tool {
-		return &Tool{Name: name, Rights: rightsIn(agent.ScopePublic), Description: "Read", Permission: PermissionRead, InputSchema: json.RawMessage(`{"type":"object"}`),
+		return &Tool{Name: name, Group: GroupOther, ForeignText: ForeignTextNone, Rights: rightsIn(agent.ScopePublic), Description: "Read", Permission: PermissionRead, InputSchema: json.RawMessage(`{"type":"object"}`),
 			ExecuteRead: func(context.Context, *Deps, string, json.RawMessage) (any, error) {
 				return nil, fmt.Errorf("read: %w", cause)
 			}}
@@ -117,7 +117,7 @@ func TestReturnAfterTheWork(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					reg := NewRegistry()
 					reg.Register(&Tool{
-						Name: "slow_read", Rights: rightsIn(agent.ScopePublic), Description: "Read slowly", Permission: PermissionRead,
+						Name: "slow_read", Group: GroupOther, ForeignText: ForeignTextNone, Rights: rightsIn(agent.ScopePublic), Description: "Read slowly", Permission: PermissionRead,
 						InputSchema: json.RawMessage(`{"type":"object"}`), Timeout: limit,
 						ExecuteRead: func(ctx context.Context, _ *Deps, _ string, _ json.RawMessage) (any, error) {
 							<-ctx.Done()

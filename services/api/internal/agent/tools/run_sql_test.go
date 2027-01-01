@@ -23,7 +23,7 @@ func TestRunSQLToolSchemaValid(t *testing.T) {
 	if err := reg.ValidateSchemas(); err != nil {
 		t.Fatalf("ValidateSchemas: %v", err)
 	}
-	if !offers(reg.Catalog(agent.ToolCatalogRequest{SQLEnabled: true}, defaultRights(), nil), "run_sql") {
+	if !offers(reg.Catalog(agent.ToolCatalogRequest{Access: agent.Assistant(), SQLEnabled: true}, defaultRights(), nil), "run_sql") {
 		t.Fatal("run_sql is not offered")
 	}
 }

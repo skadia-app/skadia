@@ -52,7 +52,7 @@ func newBoundProcesses(t *testing.T, observers ...pgx.QueryTracer) *boundProcess
 		Request: func(args json.RawMessage) (json.RawMessage, error) { return args, nil },
 		Earlier: &earlierInput{Schema: tool.InputSchema, Request: func(args json.RawMessage) (json.RawMessage, error) { return args, nil }},
 	}
-	reg.Register(tool)
+	registerWorking(reg, tool)
 	process := func() *AgentToolRuntime {
 		confirm := agent.NewConfirmationManagerWithPool(pool, time.Minute)
 		t.Cleanup(confirm.Close)
@@ -550,7 +550,7 @@ func TestBoundWriteWithKeyAndTake(t *testing.T) {
 			return []byte(account), err
 		},
 	}
-	p.a.Registry.Register(tool)
+	registerWorking(p.a.Registry, tool)
 	p.allow(t, keyed)
 	call := func(id, key string) agent.ToolRuntimeRequest {
 		req := p.call(id)

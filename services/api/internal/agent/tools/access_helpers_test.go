@@ -39,3 +39,16 @@ func reading(ctx context.Context, extra ...agent.ReadScope) context.Context {
 func offers(catalog agent.ToolCatalog, name string) bool {
 	return slices.ContainsFunc(catalog.Visible, func(info agent.ToolInfo) bool { return info.Name == name })
 }
+
+// registerWorking registers a tool together with the tools it depends on:
+// without them it is never allowed.
+func registerWorking(reg *Registry, tool *Tool) {
+	reg.Register(tool)
+	real := catalogTestRegistry()
+	for _, name := range real.RequiresClosure(tool.Name) {
+		if _, ok := reg.Get(name); !ok {
+			dep, _ := real.Get(name)
+			reg.Register(dep)
+		}
+	}
+}

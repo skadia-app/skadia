@@ -270,7 +270,7 @@ func TestSavedPlaceReferenceNeedsRoutes(t *testing.T) {
 
 func geocodeGateway(access agent.AccessLoader) (*Gateway, *geocodePlaceForwardProvider) {
 	reg := NewRegistry()
-	reg.Register(GeocodePlaceTool())
+	registerWorking(reg, GeocodePlaceTool())
 	provider := &geocodePlaceForwardProvider{}
 	return NewGateway(reg, &Deps{
 		Access:            access,
@@ -466,7 +466,7 @@ func TestReplayFollowsRightsNow(t *testing.T) {
 		for _, scope := range revoked {
 			rights = rights.Without(scope)
 		}
-		for _, info := range reg.catalog(agent.ToolCatalogRequest{SQLEnabled: true}, rights, nil, check).Visible {
+		for _, info := range reg.catalog(agent.ToolCatalogRequest{Access: agent.Assistant(), SQLEnabled: true}, rights, nil, check).Visible {
 			if info.Name == name {
 				return info.ReplayCall(json.RawMessage(args))
 			}

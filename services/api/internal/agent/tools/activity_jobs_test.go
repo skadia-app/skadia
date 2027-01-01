@@ -136,7 +136,7 @@ func TestRuleJobAfterConfirmation(t *testing.T) {
 				}
 				return result, err
 			}
-			reg.Register(tool)
+			registerWorking(reg, tool)
 			confirm := agent.NewConfirmationManagerWithPool(stamped, time.Minute)
 			defer confirm.Close()
 			deps := actionDepsWithConfirm(db, owner, confirm)

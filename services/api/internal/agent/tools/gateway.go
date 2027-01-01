@@ -53,6 +53,7 @@ type decision struct {
 	// arguments yet, so a tool with an area per call counts as allowed as
 	// soon as one of its areas is readable.
 	listing bool
+	access  agent.AccessRef
 	rights  agent.AccessRights
 	// admin and capability return why the caller or the installation cannot
 	// run the tool. Nil skips the check.
@@ -73,6 +74,9 @@ func (r *Registry) decide(name string, q decision) *refusal {
 	tool, ok := r.Get(name)
 	if !ok {
 		return &refusal{agent.ToolUnavailableUnknown, fmt.Errorf("%w: %s", agent.ErrUnknownTool, name)}
+	}
+	if no := r.existsFor(tool, q.access); no != nil {
+		return no
 	}
 	if q.admin != nil {
 		if err := q.admin(tool); err != nil {
@@ -101,6 +105,24 @@ func (r *Registry) decide(name string, q decision) *refusal {
 	return nil
 }
 
+// existsFor refuses a tool that is not completely described or not meant for
+// the access. The tools it depends on have to exist for the access as well.
+func (r *Registry) existsFor(tool *Tool, access agent.AccessRef) *refusal {
+	for _, name := range append([]string{tool.Name}, r.RequiresClosure(tool.Name)...) {
+		t, ok := r.Get(name)
+		if !ok {
+			return &refusal{agent.ToolUnavailableUnknown, fmt.Errorf("%w: %s, which %s depends on", agent.ErrUnknownTool, name, tool.Name)}
+		}
+		if missing := t.undescribed(); len(missing) > 0 {
+			return &refusal{agent.ToolUnavailableUnknown, fmt.Errorf("%w: %s does not say its %s", agent.ErrUnknownTool, name, strings.Join(missing, ", "))}
+		}
+		if !t.Audience.includes(access) {
+			return &refusal{agent.ToolUnavailableNotForAccess, fmt.Errorf("%w: %s", agent.ErrToolNotForAccess, name)}
+		}
+	}
+	return nil
+}
+
 // checkRights applies the user's rights to a tool and to every tool it
 // depends on.
 func (r *Registry) checkRights(tool *Tool, q decision) *agent.AccessDeniedError {
@@ -124,11 +146,11 @@ func (r *Registry) checkRights(tool *Tool, q decision) *agent.AccessDeniedError 
 	}
 	check(tool, q.args, q.listing)
 	for _, name := range r.RequiresClosure(tool.Name) {
-		dep, ok := r.Get(name)
-		if !ok {
-			dep = &Tool{Name: name, Permission: PermissionRead, Rights: toolRights[name]}
+		if dep, ok := r.Get(name); ok {
+			check(dep, nil, true)
+		} else {
+			allowed = false
 		}
-		check(dep, nil, true)
 	}
 	if allowed {
 		return nil
@@ -143,7 +165,7 @@ func (r *Registry) checkRights(tool *Tool, q decision) *agent.AccessDeniedError 
 // allowed now, so that its stored result may be shown to the model again.
 // Only the arguments are known, not the areas granted back then; what they do
 // not decide is not replayed.
-func (r *Registry) mayReplay(tool *Tool, args json.RawMessage, rights agent.AccessRights, saved savedPlaceCheck) bool {
+func (r *Registry) mayReplay(tool *Tool, args json.RawMessage, access agent.AccessRef, rights agent.AccessRights, saved savedPlaceCheck) bool {
 	if tool.Replay == ReplayNever {
 		return false
 	}
@@ -168,7 +190,7 @@ func (r *Registry) mayReplay(tool *Tool, args json.RawMessage, rights agent.Acce
 	if tool.Name == "run_sql" {
 		return false
 	}
-	if len(tool.Rights.ByValue) > 0 && r.decide(tool.Name, decision{args: args, rights: rights}) != nil {
+	if len(tool.Rights.ByValue) > 0 && r.decide(tool.Name, decision{args: args, access: access, rights: rights}) != nil {
 		return false
 	}
 	return rights.CanRead(agent.ScopeRoutes) || !namesSavedPlace(args, saved)
@@ -198,6 +220,7 @@ func (e *ExecutionEnvelope) authorizeArgs(ctx context.Context, req ToolExecution
 	if no := e.Registry.decide(req.ToolName, decision{
 		args:   req.Args,
 		schema: schema,
+		access: req.Access,
 		rights: rights,
 		admin: func(tool *Tool) error {
 			return requireAdminAccess(ctx, e.Deps, req.UserID, req.IsAdmin, tool)

@@ -16,6 +16,8 @@ const (
 	ToolUnavailableUnknown               = "unknown"
 	// ToolUnavailableRights: the user's rights could not be loaded.
 	ToolUnavailableRights = "rights_unavailable"
+	// ToolUnavailableNotForAccess: the tool exists only for other accesses.
+	ToolUnavailableNotForAccess = "not_for_this_access"
 )
 
 // ToolInfo describes one tool visible to the caller.

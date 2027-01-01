@@ -12,43 +12,6 @@ import (
 
 const toolSummaryMaxRunes = 90
 
-// toolDependencies is the default Tool.Requires per tool: tools loaded
-// together with a tool, so a model that loads one step of a workflow also
-// gets the steps it depends on.
-var toolDependencies = map[string][]string{
-	// Bulk writes act on a previewed selection.
-	"bulk_tag_activities":        {"preview_activity_selection"},
-	"batch_set_activity_gear":    {"preview_activity_selection"},
-	"start_recompute_activities": {"preview_activity_selection"},
-	// Component writes need component ids, which the component list gives.
-	"update_gear_component_status": {"gear_component_detail"},
-	"record_gear_service_event":    {"gear_component_detail"},
-	"create_chain_rotation":        {"gear_component_detail"},
-	// Retroactive rule application follows a dry run.
-	"apply_automation_rule_retroactively": {"dry_run_rule"},
-	// Routing workflow: service status, place/feature resolution, coverage
-	// and profiles before planning.
-	"plan_route_between":          {"get_agent_service_status", "resolve_route_place", "get_routing_coverage", "list_routing_profiles"},
-	"plan_route":                  {"get_agent_service_status", "resolve_route_feature", "get_routing_coverage", "list_routing_profiles"},
-	"suggest_route_goal":          {"get_agent_service_status", "resolve_route_feature", "get_routing_coverage", "list_routing_profiles"},
-	"analyze_route_points":        {"get_agent_service_status", "resolve_route_place"},
-	"get_isochrone":               {"get_agent_service_status", "resolve_route_place"},
-	"geocode_place":               {"get_agent_service_status"},
-	"query_weather_at_point_time": {"get_agent_service_status"},
-}
-
-// capabilityAreaOrder is the directory order of capability areas.
-var capabilityAreaOrder = []string{"activities", "routing", "segments", "gear", "documents_photos", "health_training", "automation_tags", "geo", "capabilities", "other"}
-
-// CapabilityAreas returns the capability areas in directory order.
-func CapabilityAreas() []agent.ToolArea {
-	out := make([]agent.ToolArea, 0, len(capabilityAreaOrder))
-	for _, area := range capabilityAreaOrder {
-		out = append(out, agent.ToolArea{Name: area, Description: capabilityAreaDescription(area)})
-	}
-	return out
-}
-
 // RequiresClosure returns the transitive Requires of a tool in a stable order.
 func (r *Registry) RequiresClosure(name string) []string {
 	out := []string{}
@@ -88,15 +51,8 @@ func toolSummary(description string) string {
 	return strings.TrimRight(cut, " ,;:") + "…"
 }
 
-// Route proposals are previews even though they use the ordinary read executor.
-func (t *Tool) isPreview() bool {
-	switch t.Name {
-	case "plan_route", "plan_route_between", "suggest_route_goal":
-		return true
-	default:
-		return t.AuditMode == AuditPreview
-	}
-}
+// isPreview reports whether a call only proposes something.
+func (t *Tool) isPreview() bool { return t.Preview || t.AuditMode == AuditPreview }
 
 // Catalog returns the view of the registry that rights allow. capability
 // reports what the installation lacks for a tool; nil treats every capability
@@ -109,11 +65,12 @@ func (r *Registry) Catalog(req agent.ToolCatalogRequest, rights agent.AccessRigh
 func (r *Registry) catalog(req agent.ToolCatalogRequest, rights agent.AccessRights, capability func(*Tool) error, saved savedPlaceCheck) agent.ToolCatalog {
 	catalog := agent.ToolCatalog{
 		ReadTools: map[string]bool{}, PreviewTools: map[string]bool{},
-		Unavailable: map[string]string{}, Areas: CapabilityAreas(),
+		Unavailable: map[string]string{}, Areas: ToolGroups(),
 		DisabledAreas: rights.DisabledAreas(), RightsUnavailable: rights.Unavailable(),
 	}
 	question := decision{
 		listing: true,
+		access:  req.Access,
 		rights:  rights,
 		admin: func(tool *Tool) error {
 			if tool.RequiresAdmin && !req.IsAdmin {
@@ -143,20 +100,16 @@ func (r *Registry) catalog(req agent.ToolCatalogRequest, rights agent.AccessRigh
 			catalog.Unavailable[name] = agent.ToolUnavailableDisabledByUser
 			continue
 		}
-		area := "other"
-		if tool.Capability != nil && tool.Capability.Area != "" {
-			area = tool.Capability.Area
-		}
 		catalog.Visible = append(catalog.Visible, agent.ToolInfo{
 			Name:     name,
-			Area:     area,
+			Area:     string(tool.Group),
 			Summary:  toolSummary(tool.Description),
 			Write:    write,
 			Preview:  preview,
 			Requires: r.RequiresClosure(name),
 			NoReplay: tool.Replay == ReplayNever,
 			ReplayCall: func(args json.RawMessage) bool {
-				return r.mayReplay(tool, args, rights, saved)
+				return r.mayReplay(tool, args, req.Access, rights, saved)
 			},
 			Definition: tool.definition(),
 		})

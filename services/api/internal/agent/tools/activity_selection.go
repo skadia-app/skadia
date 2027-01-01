@@ -98,7 +98,12 @@ type activitySelectionPlan struct {
 
 func PreviewActivitySelectionTool() *Tool {
 	return &Tool{
-		Name:           "preview_activity_selection",
+		Name:  "preview_activity_selection",
+		Group: GroupActivities,
+		// The selection exists only for a change in the same chat.
+		Audience:       AudienceChat,
+		Rights:         rightsIn(agent.ScopeActivities),
+		ForeignText:    ForeignTextNone,
 		Input:          InputHelp{Explain: true, Numbers: aggregateDistanceBounds},
 		StrictArgs:     true,
 		Description:    "Preview an activity selection for a change.",

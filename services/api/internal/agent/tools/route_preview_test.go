@@ -327,7 +327,7 @@ func TestPreviewNeedsTheRightsOfItsPlaces(t *testing.T) {
 		if _, ref, err := loadRoutePreview(deps, agent.AccessRightsFrom(reading(t.Context())), answer.PreviewToken); err != nil || ref.Label != answer.RouteLabel {
 			t.Errorf("%s with rights: %v, %q", source, err, ref.Label)
 		}
-		if _, ok := toolRights["save_planned_route"].missing(agent.AccessRights{}, nil, false); ok || !slices.Contains(toolRights["save_planned_route"].Areas, area) {
+		if _, ok := SavePlannedRouteTool().Rights.missing(agent.AccessRights{}, nil, false); ok || !slices.Contains(SavePlannedRouteTool().Rights.Areas, area) {
 			t.Errorf("save_planned_route does not need %s", area)
 		}
 	}

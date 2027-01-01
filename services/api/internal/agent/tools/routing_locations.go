@@ -119,7 +119,13 @@ func findUserLocations(ctx context.Context, deps *Deps, userID string, s userLoc
 
 func GeocodePlaceTool() *Tool {
 	return &Tool{
-		Name:             "geocode_place",
+		Name:  "geocode_place",
+		Group: GroupRouting,
+		// Also searches the user's saved places.
+		Rights: rightsIn(agent.ScopeRoutes),
+		// Can call an external service on demand.
+		ForeignText:      ForeignTextExternal,
+		Requires:         []string{"get_agent_service_status"},
 		Input:            InputHelp{Explain: true, Correct: retiredInputs("bbox")},
 		Description:      "Resolve user locations, imported map places, or optional external place names into route-point refs. Always check routing coverage before planning. A candidate with orientation_only is one point on a street or area: ask for an access point before planning.",
 		InputSchema:      json.RawMessage(`{"type":"object","required":["query"],"properties":{"query":{"type":"string","minLength":2},"sources":{"type":"string","enum":["user_locations","local_map","external","all"],"default":"all"},"near":{"type":"object","properties":{"ref":{"type":"string"},"lat":{"type":"number"},"lng":{"type":"number"}},"additionalProperties":false},"limit":{"type":"integer","minimum":1,"maximum":10}},"additionalProperties":false}`),

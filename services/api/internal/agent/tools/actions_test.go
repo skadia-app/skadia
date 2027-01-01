@@ -44,8 +44,8 @@ func TestPrepareActionCreatesPendingAuditWithoutMutationAndRetainsCallerContext(
 	if prepared.ActionID == "" || prepared.Status != ActionStatusPending || prepared.ConfirmationURL != "" {
 		t.Fatalf("prepared action = %#v", prepared)
 	}
-	if prepared.Impact.ObjectsKnown || !prepared.Impact.Broad || !prepared.Impact.Destructive {
-		t.Fatalf("unclassified write reports impact %+v, want destructive, broad, unknown count", prepared.Impact)
+	if prepared.Impact != (agent.WriteImpact{Objects: 1, ObjectsKnown: true}) {
+		t.Fatalf("write on one object reports impact %+v", prepared.Impact)
 	}
 	preview, ok := prepared.Preview.(map[string]any)
 	if !ok || preview["tool"] != "update_activity_title" {
@@ -77,7 +77,7 @@ func TestPrepareActionReportsAffectedObjects(t *testing.T) {
 	}, BroadWhen: func(args json.RawMessage) bool {
 		return strings.Contains(string(args), `"broad"`)
 	}}
-	reg.Register(tool)
+	registerWorking(reg, tool)
 	db, userID := strictEnvelopeDB(t)
 	envelope := NewExecutionEnvelope(reg, actionDeps(t, db, userID))
 	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
@@ -177,6 +177,8 @@ func TestExecutePreviewAuditRedactsArgsAndDetail(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "dry_run_secret_preview",
+		Group:       GroupOther,
+		ForeignText: ForeignTextNone,
 		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Preview secret",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"},"api_key":{"type":"string"}},"required":["id"],"additionalProperties":false}`),
@@ -320,7 +322,7 @@ func TestPrepareActionCompletedRedactedWebhookRejectsSameCallIDWithDifferentSecr
 	})
 	tool.InputSchema = json.RawMessage(`{"type":"object","properties":{"action":{"type":"string"},"params":{"type":"object"}},"required":["action","params"],"additionalProperties":false}`)
 	tool.Rights = rightsIn(agent.ScopePublic)
-	reg.Register(tool)
+	registerWorking(reg, tool)
 	deps := actionDepsWithConfirm(db, userID, confirm)
 	deps.Access = grantedAccess("create_automation_rule")
 	envelope := NewExecutionEnvelope(reg, deps)
@@ -669,6 +671,9 @@ func TestRequiresAdminWriteToolBlocksNonAdminAndMidSessionDemotion(t *testing.T)
 	writeCalls := 0
 	reg.Register(&Tool{
 		Name:                 "admin_write_action",
+		Group:                GroupOther,
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
 		Rights:               rightsIn(agent.ScopePublic),
 		Description:          "Admin write",
 		InputSchema:          json.RawMessage(`{"type":"object","properties":{"v":{"type":"string"}},"additionalProperties":false}`),

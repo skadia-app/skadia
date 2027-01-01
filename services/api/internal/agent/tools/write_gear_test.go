@@ -621,7 +621,7 @@ func gearWriteEnvelope(t *testing.T, fx gearToolFixture, allowedTools ...string)
 	t.Helper()
 	reg := NewRegistry()
 	for _, tool := range WriteGearTools() {
-		reg.Register(tool)
+		registerWorking(reg, tool)
 	}
 	return NewExecutionEnvelope(reg, &Deps{
 		DB:       fx.db,

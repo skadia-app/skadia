@@ -75,7 +75,11 @@ func RegisterRouteTools(reg *Registry) {
 func RouteTools() []*Tool {
 	return []*Tool{
 		{
-			Name:        "search_routes",
+			Name:  "search_routes",
+			Group: GroupRouting,
+			// Searches the routes of activities, not saved routes.
+			Rights:      rightsIn(agent.ScopeActivities),
+			ForeignText: ForeignTextNone,
 			Input:       explained,
 			Description: "Search activities by place or sport (default 365 days). Distance/ascent exclude lifts.",
 			Permission:  PermissionRead,
@@ -86,6 +90,12 @@ func RouteTools() []*Tool {
 		ListRoutingProfilesTool(),
 		{
 			Name:        "plan_route",
+			Group:       GroupRouting,
+			Rights:      rightsIn(agent.ScopePlanning),
+			ForeignText: ForeignTextExternal,
+			// Service status, place resolution, coverage and profiles come before planning.
+			Requires:    []string{"get_agent_service_status", "resolve_route_feature", "get_routing_coverage", "list_routing_profiles"},
+			Preview:     true,
 			Input:       explained,
 			Description: "Preview a route between [lng,lat] waypoints via the configured routing service. Never pass the coordinates of a candidate marked orientation_only: ask for an access point. The profile must be a key from list_routing_profiles. This is read-only and never saves a route. The answer has the measures, whether the route can be saved, or why not, and a route_label that tells routes apart. It has no line and no way types; coverage percentages remain unavailable on this path.",
 			InputSchema: json.RawMessage(`{"type":"object","required":["waypoints","profile"],"properties":{"waypoints":{"type":"array","minItems":2,"maxItems":25,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}}},"profile":{"type":"string"},"profile_params":{"type":"object","additionalProperties":{"type":["string","number","boolean"]}}},"additionalProperties":false}`),
@@ -98,6 +108,9 @@ func RouteTools() []*Tool {
 		},
 		{
 			Name:        "search_pois_on_route",
+			Group:       GroupRouting,
+			Rights:      rightsIn(agent.ScopePublic),
+			ForeignText: ForeignTextExternal,
 			Input:       explained,
 			Description: "Find shared OSM POIs along a planned route or a GeoJSON line. Pass exactly one of preview_token (the full route_preview_token of a planned route, never its label) and route_geometry.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"preview_token":{"type":"string","format":"uuid"},"route_geometry":{"type":"string","maxLength":500000},"buffer_m":{"type":"integer","minimum":1,"maximum":5000},"category":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":50}},"additionalProperties":false}`),
@@ -110,6 +123,10 @@ func RouteTools() []*Tool {
 		},
 		{
 			Name:        "get_isochrone",
+			Group:       GroupRouting,
+			Rights:      rightsIn(agent.ScopePublic),
+			ForeignText: ForeignTextNone,
+			Requires:    []string{"get_agent_service_status", "resolve_route_place"},
 			Input:       explained,
 			StrictArgs:  true,
 			Description: "Estimate the area a one-way hike can reach from a coordinate, in km². 1 to 180 minutes, default 30. Hiking only, never cycling time. With each area, state the hiking profile and that time starts at the nearest network node, not counting the way there. The outline includes ground between paths and proves neither reachability of each point nor a return in time. Only the largest connected part counts: the area can be too small, miss the start or shrink with more time. truncated=true: only part was calculated; claim neither completeness nor a minimum. no_area and not_measurable have no size; never fill in one from earlier results.",
@@ -123,6 +140,9 @@ func RouteTools() []*Tool {
 		},
 		{
 			Name:        "query_coverage",
+			Group:       GroupRouting,
+			Rights:      rightsIn(agent.ScopePublic),
+			ForeignText: ForeignTextNone,
 			Input:       explained,
 			Description: "Read raw coverage grid codes at one point. Name 1 to 8 layers, comma-separated: forest, landuse, water, protected, urbanization, river_proximity, noise, traffic, populate, industrial, mw_density, hw_density. The codes have no legend: never read 0 as proof that a feature is absent.",
 			InputSchema: json.RawMessage(`{"type":"object","required":["lat","lon","layers"],"properties":{"lat":{"type":"number"},"lon":{"type":"number"},"layers":{"type":"string"}},"additionalProperties":false}`),

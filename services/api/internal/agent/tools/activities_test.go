@@ -815,7 +815,7 @@ func activityWriteEnvelope(t *testing.T, pool *pgxpool.Pool, userID string, allo
 	db := &database.DB{Pool: pool}
 	reg := NewRegistry()
 	for _, tool := range WriteActivityTools() {
-		reg.Register(tool)
+		registerWorking(reg, tool)
 	}
 	return NewExecutionEnvelope(reg, &Deps{
 		DB:       db,

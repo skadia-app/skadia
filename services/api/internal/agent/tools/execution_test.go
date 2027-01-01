@@ -204,6 +204,9 @@ func TestAgentRuntimeConfirmRequestOmitsRawArgsWhenPreviewExists(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:                 "update_activity_title",
+		Group:                GroupOther,
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
 		Rights:               rightsIn(agent.ScopePublic),
 		Description:          "Update an activity title",
 		InputSchema:          json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"},"api_key":{"type":"string"}},"required":["id"],"additionalProperties":false}`),
@@ -268,6 +271,9 @@ func TestExecutionEnvelopePreviewAuditsWithoutConfirmation(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "dry_run_rule",
+		Group:       GroupAutomationTags,
+		Rights:      rightsIn(agent.ScopeTags, agent.ScopeActivities),
+		ForeignText: ForeignTextNone,
 		Description: "Preview rule",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`),
 		Permission:  PermissionRead,
@@ -340,6 +346,8 @@ func TestExecutionEnvelopePreviewCannotWriteThroughReadonlyDeps(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "dry_run_forged_write",
+		Group:       GroupOther,
+		ForeignText: ForeignTextNone,
 		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Preview forged write",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
@@ -378,6 +386,9 @@ func TestAgentRuntimeDispatchesPreviewToolBeforeReadExecutor(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "dry_run_rule",
+		Group:       GroupAutomationTags,
+		Rights:      rightsIn(agent.ScopeTags, agent.ScopeActivities),
+		ForeignText: ForeignTextNone,
 		Description: "Preview rule",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`),
 		Permission:  PermissionRead,
@@ -411,6 +422,9 @@ func testWriteTool(name string, exec func(context.Context, *WriteExecutionDeps, 
 	}
 	return &Tool{
 		Name:                 name,
+		Group:                GroupOther,
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
 		Rights:               rightsIn(agent.ScopePublic),
 		Description:          "Update an activity title",
 		InputSchema:          json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`),

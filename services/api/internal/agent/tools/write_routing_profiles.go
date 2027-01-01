@@ -40,8 +40,12 @@ var variantInput = InputHelp{Explain: true, Correct: retiredInputs("activate_for
 
 func CreateRoutingProfileVariantTool() *Tool {
 	return &Tool{
-		Name:  "create_routing_profile_variant",
-		Input: variantInput,
+		Name:        "create_routing_profile_variant",
+		Group:       GroupRouting,
+		Rights:      rightsIn(agent.ScopePlanning),
+		ForeignText: ForeignTextNone,
+		Impact:      impactSingle,
+		Input:       variantInput,
 		Description: "Save a changed copy of a routing profile under a new name, after the user confirms it. base_profile_key is a key from list_routing_profiles suited for variant_base; " +
 			"with that intent the list also names the settings changes can hold. Ask the user for the name. The base stays as it is and the copy is not made a default.",
 		InputSchema:          createRoutingProfileVariantInputSchema,

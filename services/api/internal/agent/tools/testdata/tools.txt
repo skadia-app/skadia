@@ -1,0 +1,101 @@
+# Written by TestToolOverview from the descriptions of the tools.
+# tool | kind | for | rights | foreign text | impact of a write | depends on
+
+activities
+  aggregate_stats | read | everyone | activities | none | - | -
+  aggregate_time_series | read | everyone | activities | none | - | -
+  compare_periods | read | everyone | activities | none | - | -
+  get_activity_detail | read | everyone | activities | none | - | -
+  get_background_job_status | read | everyone | activities | none | - | -
+  preview_activity_selection | preview | chat | activities | none | - | -
+  query_activities | read | everyone | activities | none | - | -
+  query_records | read | everyone | activities | none | - | -
+  rename_activity | write | everyone | activities | none | one object | -
+  start_recompute_activities | write | everyone | activities | none | counted objects, broad | preview_activity_selection
+  update_activity_metadata | write | everyone | activities | none | one object | -
+
+routing
+  analyze_route_points | read | everyone | planning | external | - | get_agent_service_status, resolve_route_place
+  create_routing_profile_variant | write | everyone | planning | none | one object | -
+  geocode_place | read | everyone | routes | external | - | get_agent_service_status
+  get_agent_service_status | read | everyone | public | external unless the arguments rule it out | - | -
+  get_isochrone | read | everyone | public | none | - | get_agent_service_status, resolve_route_place
+  get_routing_coverage | read | everyone | public | external | - | -
+  list_routing_profiles | read | everyone | planning | none | - | -
+  plan_route | preview | everyone | planning | external | - | get_agent_service_status, resolve_route_feature, get_routing_coverage, list_routing_profiles
+  plan_route_between | preview | everyone | planning | external | - | get_agent_service_status, resolve_route_place, get_routing_coverage, list_routing_profiles
+  query_coverage | read | everyone | public | none | - | -
+  query_weather_at_point_time | read | everyone | activities | external | - | get_agent_service_status
+  resolve_route_feature | read | everyone | public | external | - | -
+  resolve_route_place | read | everyone | public | external | - | -
+  resolve_user_location | read | everyone | routes | none | - | -
+  save_planned_route | write | everyone | routes, planning | none | one object | -
+  search_pois_on_route | read | everyone | public | external | - | -
+  search_routes | read | everyone | activities | none | - | -
+  suggest_route_goal | preview | everyone | planning | external | - | get_agent_service_status, resolve_route_feature, get_routing_coverage, list_routing_profiles
+
+segments
+  query_segments | read | everyone | activities | external | - | -
+
+gear
+  add_gear_component | write | everyone | gear | none | one object | -
+  batch_set_activity_gear | write | everyone | gear | none | counted objects | preview_activity_selection
+  create_chain_rotation | write | everyone | gear | none | several objects | gear_component_detail
+  create_gear | write | everyone | gear | none | counted objects, broad for some arguments | -
+  find_gear | read | everyone | gear | none | - | -
+  gear_component_detail | read | everyone | gear | none | - | -
+  gear_list | read | everyone | gear | none | - | -
+  gear_service_events | read | everyone | gear | none | - | -
+  gear_summary | read | everyone | gear | none | - | -
+  get_gear_documents | read | everyone | documents | external | - | -
+  get_gear_for_activity | read | everyone | gear | none | - | -
+  get_gear_stats | read | everyone | gear | none | - | -
+  query_gear_maintenance | read | everyone | gear | none | - | -
+  record_gear_service_event | write | everyone | gear | none | one object | gear_component_detail
+  retire_gear | write | everyone | gear | none | one object | -
+  set_activity_gear | write | everyone | gear | none | one object | -
+  update_gear_component_status | write | everyone | gear | none | one object | gear_component_detail
+  update_gear_default_predicates | write | everyone | gear | none | one object, broad | -
+  update_gear_metadata | write | everyone | gear | none | one object | -
+
+documents_photos
+  search_documents | read | everyone | documents | external | - | -
+  search_photos_by_content | read | everyone | photos | external | - | -
+
+health_training
+  get_analytics | read | everyone | activities for analysis=clustering, health for analysis=correlations, health for analysis=readiness | none | - | -
+  get_health_status | read | everyone | health | none | - | -
+  get_training_load | read | everyone | health | none | - | -
+  record_health_metric | write | everyone | health | none | one object | -
+
+automation_tags
+  apply_automation_rule_retroactively | write | everyone | tags | none | several objects, broad | dry_run_rule
+  bulk_tag_activities | write | everyone | activities | none | counted objects | preview_activity_selection
+  create_automation_rule | write | everyone | tags | none | one object, broad | -
+  create_tag | write | everyone | tags | none | one object | -
+  delete_automation_rule | destructive write | everyone | tags | none | one object | -
+  delete_tag | destructive write | everyone | tags | none | one object | -
+  disable_automation_rule | write | everyone | tags | none | one object | -
+  dry_run_rule | preview | everyone | tags, activities | none | - | -
+  enable_automation_rule | write | everyone | tags | none | one object, broad | -
+  get_activity_tags | read | everyone | activities, tags | none | - | -
+  list_automation_rules | read | everyone | tags | none | - | -
+  list_tags | read | everyone | tags | none | - | -
+  merge_tags | destructive write | everyone | tags | none | several objects | -
+  tag_activity | write | everyone | activities | none | one object | -
+  update_automation_rule | write | everyone | tags | none | one object, broad | -
+  update_tag | write | everyone | tags | none | one object | -
+
+geo
+  query_activity_geo_context | read | everyone | activities | external | - | -
+  query_activity_terrain_summary | read | everyone | activities | external | - | -
+  query_geo_features | read | everyone | activities | external | - | -
+  search_pois_nearby | read | everyone | public | external | - | -
+  search_trails_by_difficulty | read | everyone | public | external | - | -
+
+capabilities
+  get_agent_capability_manifest | read | chat | public | none | - | -
+
+other
+  resolve_entity | read | everyone | activities for entity_type=activity, gear for entity_type=gear, routes for entity_type=route, activities for entity_type=segment, tags for entity_type=tag | external unless the arguments rule it out | - | -
+  run_sql | read | everyone | sql | external | - | -

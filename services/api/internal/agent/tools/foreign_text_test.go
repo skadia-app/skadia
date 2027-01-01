@@ -20,16 +20,6 @@ func TestEveryToolDeclaresForeignText(t *testing.T) {
 			t.Errorf("write tool %s: ForeignText = %q, want %q", name, tool.ForeignText, ForeignTextNone)
 		}
 	}
-	for name := range toolForeignText {
-		if _, ok := reg.Get(name); !ok {
-			t.Errorf("toolForeignText names unregistered tool %q", name)
-		}
-	}
-	for name := range toolForeignTextFor {
-		if _, ok := reg.Get(name); !ok {
-			t.Errorf("toolForeignTextFor names unregistered tool %q", name)
-		}
-	}
 }
 
 func TestForeignTextClassification(t *testing.T) {

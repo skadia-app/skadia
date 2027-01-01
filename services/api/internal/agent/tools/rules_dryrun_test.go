@@ -118,7 +118,7 @@ func readPreview(ctx context.Context, gateway *Gateway, req ToolExecutionRequest
 func dryRunRuleGateway(pool *pgxpool.Pool) *Gateway {
 	db := &database.DB{Pool: pool}
 	reg := NewRegistry()
-	reg.Register(DryRunRuleTool())
+	registerWorking(reg, DryRunRuleTool())
 	return NewGateway(reg, &Deps{
 		Access:   grantedAccess(),
 		DB:       db,
@@ -503,7 +503,7 @@ func TestRuleSampleNeverReplays(t *testing.T) {
 	if !rights.CanReadEveryArea() {
 		t.Fatal("expected full rights")
 	}
-	for _, info := range reg.Catalog(agent.ToolCatalogRequest{}, rights, nil).Visible {
+	for _, info := range reg.Catalog(agent.ToolCatalogRequest{Access: agent.Assistant()}, rights, nil).Visible {
 		if info.Name == "dry_run_rule" {
 			if !info.NoReplay || info.ReplayCall(json.RawMessage(`{"rule_id":"`+uuid.NewString()+`"}`)) || info.ReplayCall(json.RawMessage(`{"rule_body":`+sampleBody+`}`)) {
 				t.Fatal("rule preview allowed in replay")

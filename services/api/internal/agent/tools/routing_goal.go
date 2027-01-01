@@ -63,7 +63,13 @@ func (g difficultyGrade) limit() *int {
 
 func SuggestRouteGoalTool() *Tool {
 	return &Tool{
-		Name: "suggest_route_goal",
+		Name:        "suggest_route_goal",
+		Group:       GroupRouting,
+		Rights:      rightsIn(agent.ScopePlanning),
+		ForeignText: ForeignTextExternal,
+		// Service status, place resolution, coverage and profiles come before planning.
+		Requires: []string{"get_agent_service_status", "resolve_route_feature", "get_routing_coverage", "list_routing_profiles"},
+		Preview:  true,
 		Input: InputHelp{Explain: true, Correct: retiredInputs(
 			"end", "target_duration_min", "elevation_mode", "preferences", "landscape_prefs",
 			"target_feature_refs", "near_feature_refs", "along_feature_refs", "avoid_feature_refs",

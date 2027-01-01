@@ -238,9 +238,9 @@ func ruleWriteEnvelope(t *testing.T, pool *pgxpool.Pool, userID string, allowedT
 	t.Helper()
 	db := &database.DB{Pool: pool}
 	reg := NewRegistry()
-	reg.Register(ApplyAutomationRuleRetroactivelyTool())
+	registerWorking(reg, ApplyAutomationRuleRetroactivelyTool())
 	for _, tool := range WriteRuleTools() {
-		reg.Register(tool)
+		registerWorking(reg, tool)
 	}
 	return NewExecutionEnvelope(reg, &Deps{
 		DB:       db,

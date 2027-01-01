@@ -158,7 +158,7 @@ func newWriteTrustRuntimeEnv(t *testing.T, confirm *agent.ConfirmationManager) w
 	})
 	tool.Impact = Impact{Objects: ObjectsOne}
 	reg := NewRegistry()
-	reg.Register(tool)
+	registerWorking(reg, tool)
 	session, err := db.CreateSession(t.Context(), userID)
 	if err != nil {
 		t.Fatal(err)

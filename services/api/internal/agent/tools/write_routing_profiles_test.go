@@ -28,7 +28,7 @@ func TestRoutingProfileVariantIsAlwaysConfirmable(t *testing.T) {
 	if err := validateSchema(tool.Name, tool.InputSchema); err != nil {
 		t.Fatal(err)
 	}
-	request := agent.ToolCatalogRequest{}
+	request := agent.ToolCatalogRequest{Access: agent.Assistant()}
 	if offers(reg.Catalog(request, defaultRights(), nil), tool.Name) || !offers(reg.Catalog(request, defaultRights(tool.Name), nil), tool.Name) {
 		t.Error("the tool must be offered exactly when the user enabled it")
 	}

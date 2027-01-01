@@ -80,7 +80,11 @@ func RegisterGeoTools(reg *Registry) {
 func GeoTools() []*Tool {
 	return []*Tool{
 		{
-			Name:        "query_geo_features",
+			Name:  "query_geo_features",
+			Group: GroupGeo,
+			// Visited places come from the user's activities.
+			Rights:      rightsIn(agent.ScopeActivities),
+			ForeignText: ForeignTextExternal,
 			Description: "Query the user's visited summits, passes, waters, forests, settlements, borders, or gastronomy stops. Leaves out activities excluded from statistics.",
 			InputSchema: queryGeoFeaturesInputSchema(),
 			Permission:  PermissionRead,
@@ -91,7 +95,11 @@ func GeoTools() []*Tool {
 			},
 		},
 		{
-			Name:        "query_activity_geo_context",
+			Name:  "query_activity_geo_context",
+			Group: GroupGeo,
+			// Visited places come from the user's activities.
+			Rights:      rightsIn(agent.ScopeActivities),
+			ForeignText: ForeignTextExternal,
 			Description: "Answer hybrid questions that combine owned activities with visited geo features, such as highest summit per year and the activity sport used there.",
 			InputSchema: queryGeoFeaturesInputSchema(),
 			Permission:  PermissionRead,
@@ -103,6 +111,9 @@ func GeoTools() []*Tool {
 		},
 		{
 			Name:        "search_pois_nearby",
+			Group:       GroupGeo,
+			Rights:      rightsIn(agent.ScopePublic),
+			ForeignText: ForeignTextExternal,
 			Description: "Search shared OSM POIs near a coordinate.",
 			InputSchema: json.RawMessage(`{"type":"object","required":["lat","lng"],"properties":{"lat":{"type":"number"},"lng":{"type":"number"},"radius_m":{"type":"integer","minimum":1},"category":{"type":"string","enum":["summit","pass","settlement","gastronomy","accommodation","shelter","viewpoint","camping","transport","shop","sport","information","landmark","religious"]},"limit":{"type":"integer","minimum":1,"maximum":100}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
@@ -114,6 +125,9 @@ func GeoTools() []*Tool {
 		},
 		{
 			Name:        "search_trails_by_difficulty",
+			Group:       GroupGeo,
+			Rights:      rightsIn(agent.ScopePublic),
+			ForeignText: ForeignTextExternal,
 			Description: "Search shared OSM trails by hiking or MTB difficulty near a coordinate.",
 			InputSchema: json.RawMessage(`{"type":"object","required":["lat","lng"],"properties":{"lat":{"type":"number"},"lng":{"type":"number"},"radius_m":{"type":"integer","minimum":1},"max_sac_scale":{"type":"string","enum":["hiking","mountain_hiking","demanding_mountain_hiking","alpine_hiking","demanding_alpine_hiking","difficult_alpine_hiking"]},"max_mtb_scale":{"type":"string","pattern":"^[sS]?[0-5]$"},"surface":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":100}},"additionalProperties":false}`),
 			Permission:  PermissionRead,

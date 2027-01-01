@@ -21,6 +21,8 @@ func TestAgentToolRuntimeRateLimitPerUserToolPerHour(t *testing.T) {
 	limitedCalls := 0
 	reg.Register(&Tool{
 		Name:             "limited_external_read",
+		Group:            GroupOther,
+		ForeignText:      ForeignTextExternal,
 		Rights:           rightsIn(agent.ScopePublic),
 		Description:      "Limited external read",
 		InputSchema:      json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
@@ -33,6 +35,8 @@ func TestAgentToolRuntimeRateLimitPerUserToolPerHour(t *testing.T) {
 	})
 	reg.Register(&Tool{
 		Name:             "other_limited_external_read",
+		Group:            GroupOther,
+		ForeignText:      ForeignTextExternal,
 		Rights:           rightsIn(agent.ScopePublic),
 		Description:      "Other limited external read",
 		InputSchema:      json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
@@ -44,6 +48,8 @@ func TestAgentToolRuntimeRateLimitPerUserToolPerHour(t *testing.T) {
 	})
 	reg.Register(&Tool{
 		Name:        "local_read",
+		Group:       GroupOther,
+		ForeignText: ForeignTextNone,
 		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Local read",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
@@ -97,6 +103,8 @@ func TestAgentToolRuntimeTimeoutReturnsStructuredResult(t *testing.T) {
 	started := make(chan struct{})
 	reg.Register(&Tool{
 		Name:        "slow_external_read",
+		Group:       GroupOther,
+		ForeignText: ForeignTextExternal,
 		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Slow external read",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
@@ -130,6 +138,8 @@ func TestAgentToolRuntimeCancelReturnsStructuredResult(t *testing.T) {
 	started := make(chan struct{})
 	reg.Register(&Tool{
 		Name:        "cancellable_external_read",
+		Group:       GroupOther,
+		ForeignText: ForeignTextExternal,
 		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Cancellable external read",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
@@ -182,6 +192,8 @@ func TestAgentToolRuntimeEnforcesEmptyAllowedToolList(t *testing.T) {
 	executed := false
 	reg.Register(&Tool{
 		Name:        "local_read",
+		Group:       GroupOther,
+		ForeignText: ForeignTextNone,
 		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Local read",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
@@ -299,7 +311,7 @@ func TestExternalReadManualConfirmWeatherConfirmedAndDeclined(t *testing.T) {
 	})
 
 	reg := NewRegistry()
-	reg.Register(QueryWeatherAtPointTimeTool())
+	registerWorking(reg, QueryWeatherAtPointTimeTool())
 
 	// 1. A caller that cannot ask gets a structured requires_user_confirmation (never leaks internal sentinel).
 	direct, err := NewGateway(reg, &Deps{Access: grantedAccess()}).Read(context.Background(), ReadRequest{
@@ -411,7 +423,7 @@ func TestExternalReadManualConfirmGeocodePlaceConfirmedAndDeclined(t *testing.T)
 	defer confirm.Close()
 
 	reg := NewRegistry()
-	reg.Register(GeocodePlaceTool())
+	registerWorking(reg, GeocodePlaceTool())
 	runtime := NewAgentToolRuntime(NewGateway(reg, &Deps{
 		Confirm:           confirm,
 		Access:            grantedAccess(),
@@ -475,12 +487,13 @@ func TestRequiresAdminFailClosedAcrossVisibilityAndExecution(t *testing.T) {
 	readCalls := 0
 	reg.Register(&Tool{
 		Name:          "admin_diag_read",
+		Group:         GroupCapabilities,
+		ForeignText:   ForeignTextNone,
 		Rights:        rightsIn(agent.ScopePublic),
 		Description:   "Admin only read",
 		InputSchema:   json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 		Permission:    PermissionRead,
 		RequiresAdmin: true,
-		Capability:    &ToolCapability{Area: "capabilities", PlannerSelectable: true},
 		ExecuteRead: func(context.Context, *Deps, string, json.RawMessage) (any, error) {
 			readCalls++
 			return map[string]any{"status": "ok"}, nil
@@ -488,6 +501,8 @@ func TestRequiresAdminFailClosedAcrossVisibilityAndExecution(t *testing.T) {
 	})
 	reg.Register(&Tool{
 		Name:          "admin_preview",
+		Group:         GroupOther,
+		ForeignText:   ForeignTextNone,
 		Rights:        rightsIn(agent.ScopePublic),
 		Description:   "Admin only preview",
 		InputSchema:   json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
@@ -500,10 +515,10 @@ func TestRequiresAdminFailClosedAcrossVisibilityAndExecution(t *testing.T) {
 	})
 
 	// Visibility: offered to administrators only and never in the manifest.
-	if visible := reg.Catalog(agent.ToolCatalogRequest{}, defaultRights(), nil).Visible; len(visible) != 0 {
+	if visible := reg.Catalog(agent.ToolCatalogRequest{Access: agent.Assistant()}, defaultRights(), nil).Visible; len(visible) != 0 {
 		t.Fatalf("catalog leaked admin tools: %#v", visible)
 	}
-	if visible := reg.Catalog(agent.ToolCatalogRequest{IsAdmin: true}, defaultRights(), nil).Visible; len(visible) != 2 {
+	if visible := reg.Catalog(agent.ToolCatalogRequest{Access: agent.Assistant(), IsAdmin: true}, defaultRights(), nil).Visible; len(visible) != 2 {
 		t.Fatalf("catalog for an administrator has %d tools, want 2", len(visible))
 	}
 	if manifest := reg.CapabilityManifest(defaultRights()); len(manifest) != 0 {
@@ -532,6 +547,8 @@ func TestPublicToolCallArgsSanitizesSecretsAndConsentTokens(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "read_with_args",
+		Group:       GroupOther,
+		ForeignText: ForeignTextNone,
 		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Read tool",
 		InputSchema: json.RawMessage(`{"type":"object"}`),
@@ -580,7 +597,7 @@ func TestExternalReadManualConfirmTimeoutCancelAndSinkSendFailureCleanup(t *test
 	})
 
 	reg := NewRegistry()
-	reg.Register(QueryWeatherAtPointTimeTool())
+	registerWorking(reg, QueryWeatherAtPointTimeTool())
 
 	// 1. Timeout response produces declined/timeout without calling provider.
 	confirm := agent.NewConfirmationManager(100 * time.Millisecond)

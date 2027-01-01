@@ -117,7 +117,13 @@ func WriteGearTools() []*Tool {
 
 func CreateGearTool() *Tool {
 	return &Tool{
-		Name:                 "create_gear",
+		Name:        "create_gear",
+		Group:       GroupGear,
+		Rights:      rightsIn(agent.ScopeGear),
+		ForeignText: ForeignTextNone,
+		// Broad for a call that sets applicable_sport_predicates: the gear then
+		// becomes the default for future activities of those sports.
+		Impact:               Impact{Objects: ObjectsDynamic, CountObjects: countCreateGear, BroadWhen: createGearSetsDefaults},
 		Description:          "Create a new top-level gear item such as a bike, shoes, watch, or sensor after user confirmation. Do not use for components such as chains, tires, cassettes, brake pads, forks, or shocks; attach those as components. Gear without applicable_sport_predicates is not picked by default for new activities.",
 		InputSchema:          createGearInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -133,6 +139,10 @@ func CreateGearTool() *Tool {
 func UpdateGearMetadataTool() *Tool {
 	return &Tool{
 		Name:                 "update_gear_metadata",
+		Group:                GroupGear,
+		Rights:               rightsIn(agent.ScopeGear),
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
 		Input:                explained,
 		Description:          "Update safe metadata fields on an existing gear item after user confirmation.",
 		InputSchema:          updateGearMetadataInputSchema,
@@ -150,6 +160,10 @@ func UpdateGearMetadataTool() *Tool {
 func RetireGearTool() *Tool {
 	return &Tool{
 		Name:                 "retire_gear",
+		Group:                GroupGear,
+		Rights:               rightsIn(agent.ScopeGear),
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
 		Description:          "Retire a whole gear item such as a bike or shoe, not a component, after user confirmation.",
 		InputSchema:          retireGearInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -165,6 +179,10 @@ func RetireGearTool() *Tool {
 func SetActivityGearTool() *Tool {
 	return &Tool{
 		Name:                 "set_activity_gear",
+		Group:                GroupGear,
+		Rights:               rightsIn(agent.ScopeGear),
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
 		Description:          "Assign an owned gear item as the primary gear of an owned activity after user confirmation, replacing any previous primary gear.",
 		InputSchema:          setActivityGearInputSchema,
 		Permission:           PermissionWriteSafe,

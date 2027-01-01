@@ -21,7 +21,7 @@ func TestDeclaredExternalReadNeedsTheAnswer(t *testing.T) {
 	var got []string
 	reg := NewRegistry()
 	reg.Register(&Tool{
-		Name: "external_lookup", Rights: rightsIn(agent.ScopePublic), Description: "Look up", Permission: PermissionRead, RateLimitPerHour: 10,
+		Name: "external_lookup", Group: GroupOther, ForeignText: ForeignTextExternal, Rights: rightsIn(agent.ScopePublic), Description: "Look up", Permission: PermissionRead, RateLimitPerHour: 10,
 		InputSchema:  json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false}`),
 		ExternalRead: &ExternalReadRequirement{Policy: ExternalReadPolicyManualConfirm, Purpose: "external_lookup"},
 		ExecuteRead: func(_ context.Context, _ *Deps, _ string, args json.RawMessage) (any, error) {
@@ -68,7 +68,7 @@ func TestDeclaredExternalReadNeedsTheAnswer(t *testing.T) {
 // refuses them. Neither asks its service.
 func TestClaimedConsentReachesNoService(t *testing.T) {
 	gateway, places := geocodeGateway(grantedAccess())
-	gateway.Registry.Register(QueryWeatherAtPointTimeTool())
+	registerWorking(gateway.Registry, QueryWeatherAtPointTimeTool())
 	confirmLiveWeather(t, "10")
 	weather := startWeatherService(t)
 	runtime := NewAgentToolRuntime(gateway)
@@ -101,7 +101,7 @@ func TestReadCallKeepsOriginalNumbers(t *testing.T) {
 	var got string
 	reg := NewRegistry()
 	reg.Register(&Tool{
-		Name: "read_numbers", Rights: rightsIn(agent.ScopePublic), Description: "Read numbers", Permission: PermissionRead,
+		Name: "read_numbers", Group: GroupOther, ForeignText: ForeignTextNone, Rights: rightsIn(agent.ScopePublic), Description: "Read numbers", Permission: PermissionRead,
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"min":{"type":"number","minimum":0},"nested":{"type":"array","items":{"type":"object","properties":{"min":{"type":"number","minimum":0}}}}},"additionalProperties":false}`),
 		ExecuteRead: func(_ context.Context, _ *Deps, _ string, args json.RawMessage) (any, error) {
 			got = string(args)
@@ -136,7 +136,7 @@ func TestReadCallTurnsWholeNumbersIntoIntegers(t *testing.T) {
 	var got struct{ Limit *int }
 	reg := NewRegistry()
 	reg.Register(&Tool{
-		Name: "read_limit", Rights: rightsIn(agent.ScopePublic), Description: "Read a limit", Permission: PermissionRead,
+		Name: "read_limit", Group: GroupOther, ForeignText: ForeignTextNone, Rights: rightsIn(agent.ScopePublic), Description: "Read a limit", Permission: PermissionRead,
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"limit":{"type":"integer"}},"additionalProperties":false}`),
 		ExecuteRead: func(_ context.Context, _ *Deps, _ string, args json.RawMessage) (any, error) {
 			return map[string]any{"status": "ok"}, json.Unmarshal(args, &got)

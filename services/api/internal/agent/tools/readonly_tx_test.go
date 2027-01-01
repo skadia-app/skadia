@@ -93,7 +93,7 @@ func TestReadAndPreviewToolsRunWithSkadiaReadonlyAndRLSIsolation(t *testing.T) {
 
 	// 3. dry_run_rule must succeed on skadia_readonly with RLS context set.
 	reg := NewRegistry()
-	reg.Register(DryRunRuleTool())
+	registerWorking(reg, DryRunRuleTool())
 	deps.Access = grantedAccess()
 	gateway := NewGateway(reg, deps)
 	dryRunArgs := json.RawMessage(`{

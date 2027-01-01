@@ -147,6 +147,10 @@ var preparedBatchGearSchema = json.RawMessage(`{
 func AddGearComponentTool() *Tool {
 	return &Tool{
 		Name:                 "add_gear_component",
+		Group:                GroupGear,
+		Rights:               rightsIn(agent.ScopeGear),
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
 		Description:          "Add a component such as a chain, tire, cassette, brake pad, fork, or shock to an owned gear item after user confirmation. Use create_gear only for the parent gear item.",
 		InputSchema:          addGearComponentInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -161,7 +165,13 @@ func AddGearComponentTool() *Tool {
 
 func UpdateGearComponentStatusTool() *Tool {
 	return &Tool{
-		Name:                 "update_gear_component_status",
+		Name:        "update_gear_component_status",
+		Group:       GroupGear,
+		Rights:      rightsIn(agent.ScopeGear),
+		ForeignText: ForeignTextNone,
+		Impact:      impactSingle,
+		// The component list gives the component ids.
+		Requires:             []string{"gear_component_detail"},
 		Description:          "Retire, store or reactivate a component such as a chain or tire after user confirmation.",
 		InputSchema:          updateGearComponentStatusInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -176,7 +186,13 @@ func UpdateGearComponentStatusTool() *Tool {
 
 func RecordGearServiceEventTool() *Tool {
 	return &Tool{
-		Name:                 "record_gear_service_event",
+		Name:        "record_gear_service_event",
+		Group:       GroupGear,
+		Rights:      rightsIn(agent.ScopeGear),
+		ForeignText: ForeignTextNone,
+		Impact:      impactSingle,
+		// The component list gives the component ids.
+		Requires:             []string{"gear_component_detail"},
 		Description:          "Record a maintenance/service event for an owned gear component after user confirmation.",
 		InputSchema:          recordGearServiceEventInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -191,7 +207,13 @@ func RecordGearServiceEventTool() *Tool {
 
 func CreateChainRotationTool() *Tool {
 	return &Tool{
-		Name:                 "create_chain_rotation",
+		Name:        "create_chain_rotation",
+		Group:       GroupGear,
+		Rights:      rightsIn(agent.ScopeGear),
+		ForeignText: ForeignTextNone,
+		Impact:      Impact{Objects: ObjectsMany, CountObjects: countCreateChainRotation},
+		// The component list gives the component ids.
+		Requires:             []string{"gear_component_detail"},
 		Description:          "Create a chain rotation group from existing chain component IDs on an owned gear item after user confirmation. The chain components must already exist.",
 		InputSchema:          createChainRotationInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -208,6 +230,10 @@ func CreateChainRotationTool() *Tool {
 func UpdateGearDefaultPredicatesTool() *Tool {
 	return &Tool{
 		Name:                 "update_gear_default_predicates",
+		Group:                GroupGear,
+		Rights:               rightsIn(agent.ScopeGear),
+		ForeignText:          ForeignTextNone,
+		Impact:               impactBroadSingle,
 		Description:          "Replace an owned gear item's default activity predicates after user confirmation.",
 		InputSchema:          updateGearDefaultPredicatesInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -222,7 +248,13 @@ func UpdateGearDefaultPredicatesTool() *Tool {
 
 func BatchSetActivityGearTool() *Tool {
 	return &Tool{
-		Name:                 "batch_set_activity_gear",
+		Name:        "batch_set_activity_gear",
+		Group:       GroupGear,
+		Rights:      rightsIn(agent.ScopeGear),
+		ForeignText: ForeignTextNone,
+		Impact:      Impact{Objects: ObjectsDynamic, CountObjects: countBoundActivities},
+		// Acts on a previewed selection.
+		Requires:             []string{"preview_activity_selection"},
 		Input:                explained,
 		Description:          "Replace primary gear of previewed selection.",
 		InputSchema:          batchSetActivityGearInputSchema,
