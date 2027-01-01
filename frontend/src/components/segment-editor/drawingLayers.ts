@@ -1,7 +1,7 @@
 /** How the map shows the line someone draws. */
 import type * as maplibregl from '@/lib/maplibre'
 import type { DrawnPoint } from './drawnLine'
-import { EDIT_COLOR, EDIT_LABEL_COLOR, EDIT_POINT_COLOR } from './editorColors'
+import { EDIT_CASING_COLOR, EDIT_COLOR, EDIT_LABEL_COLOR, EDIT_POINT_COLOR } from './editorColors'
 import { editLineLayers } from './editorLayers'
 import type { SegmentDrawing } from './useSegmentDrawing'
 
@@ -14,6 +14,9 @@ export const NEXT_SOURCE = 'drawn-next'
  * the line stays as it is meanwhile, so that a long one does not slow the pointer down.
  */
 export const CHANGE_SOURCE = 'drawn-change'
+
+/** The stretch of the line that the stroke being drawn replaces. */
+export const DROPPED_SOURCE = 'drawn-dropped'
 
 /** The lowest of the layers. */
 export const DRAWN_LINE_CASING_LAYER = 'drawn-line-casing'
@@ -119,13 +122,21 @@ const pointLayers = (id: string, source: string): maplibregl.AddLayerObject[] =>
 /** Adds sources and layers unless the current style already has them. */
 export function addDrawingLayers(map: maplibregl.Map) {
   if (map.getSource(LINE_SOURCE)) return
-  for (const source of [LINE_SOURCE, NEXT_SOURCE, CHANGE_SOURCE, POINTS_SOURCE]) {
+  for (const source of [LINE_SOURCE, NEXT_SOURCE, CHANGE_SOURCE, DROPPED_SOURCE, POINTS_SOURCE]) {
     map.addSource(source, { type: 'geojson', data: NOTHING })
   }
   const [lineCasing, line] = editLineLayers('drawn-line', LINE_SOURCE)
   const [changeCasing, change] = editLineLayers('drawn-change', CHANGE_SOURCE)
+  // Lies over the line, which the course editor shows itself, and makes a part of it pale.
+  const dropped: maplibregl.AddLayerObject = {
+    id: 'drawn-dropped',
+    type: 'line',
+    source: DROPPED_SOURCE,
+    layout: { 'line-join': 'round' },
+    paint: { 'line-color': EDIT_CASING_COLOR, 'line-width': 8, 'line-opacity': 0.7 },
+  }
   // Both borders lie below both lines, which would otherwise be cut where they meet.
-  for (const layer of [lineCasing, changeCasing, line, change]) map.addLayer(layer)
+  for (const layer of [lineCasing, changeCasing, line, dropped, change]) map.addLayer(layer)
   map.addLayer({
     id: 'drawn-next-line',
     type: 'line',

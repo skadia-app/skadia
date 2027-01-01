@@ -40,6 +40,19 @@ it('introduces only real cuts for a straight redraw between vertices', () => {
   expect(joinPiece(line, noChange, connectPoints([], noChange.fixed).coords)).toBe(points)
 })
 
+it('tells a piece that is the larger part of a loop', () => {
+  const square = measureCourse([
+    [12, 47],
+    [12.02, 47],
+    [12.02, 47.01],
+    [12, 47.01],
+    [12, 47.0005],
+  ])
+  const isLoopPiece = (course: typeof line, share: number) =>
+    startPiece(course, [0, share * course.lengthM], 'redraw').fixed.isLoop
+  expect([isLoopPiece(square, 0.9), isLoopPiece(square, 0.4), isLoopPiece(line, 0.9)]).toEqual([true, false, false])
+})
+
 it('prepends in riding order and appends without a duplicate or a direction guess', () => {
   const start = startPiece(line, [0, 1], 'start')
   const end = startPiece(line, [0, 1], 'end')

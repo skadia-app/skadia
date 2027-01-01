@@ -12470,11 +12470,11 @@
         "drawing": "Fai clic per aggiungere altri punti. Invio, un doppio clic o «Fine» conclude il disegno.",
         "editing": "Trascina i punti o spostali con i tasti freccia. Un clic sulla linea inserisce un punto.",
         "full": "Non sono possibili più di {{max}} punti.",
-        "shortened": "Il tratto è stato accorciato. Non sono possibili più di {{max}} punti.",
+        "fullFreehand": "Non sono possibili più di {{max}} punti. Puoi però ridisegnare una parte: parti dalla linea e termina di nuovo su di essa.",
         "freehand": {
           "empty": "Tieni premuto il pulsante del mouse e segui il sentiero. Un clic inserisce un punto. Tieni premuta la barra spaziatrice e trascina per spostare la mappa.",
           "drawing": "Continua a disegnare o fai clic per aggiungere singoli punti. Tieni premuta la barra spaziatrice e trascina per spostare la mappa. Invio, un doppio clic o «Fine» conclude il disegno.",
-          "editing": "Fai clic su un punto per selezionarlo o sulla linea per inserirne uno. Trascinando si sposta la mappa. Per trascinare i punti scegli «Punti»."
+          "editing": "Per ridisegnare una parte, parti dalla linea disegnata, segui il percorso e termina di nuovo su di essa. Un clic inserisce un punto. Trascinando accanto alla linea si sposta la mappa. Per trascinare i punti scegli «Punti»."
         }
       },
       "touchHints": {
@@ -12484,12 +12484,22 @@
         "freehand": {
           "empty": "Segui il sentiero con un dito. Un tocco inserisce un punto. Due dita spostano la mappa.",
           "drawing": "Continua a disegnare o tocca per aggiungere singoli punti. Due dita spostano la mappa. «Fine» conclude il disegno.",
-          "editing": "Tocca un punto per selezionarlo o la linea per inserirne uno. Trascinando si sposta la mappa. Per trascinare i punti scegli «Punti»."
+          "editing": "Per ridisegnare una parte, inizia e termina sulla linea disegnata. Per trascinare i punti scegli «Punti»."
         }
+      },
+      "notices": {
+        "shortened": "Il tratto è stato accorciato. Non sono possibili più di {{max}} punti.",
+        "severalParts": "Qui più parti della linea sono vicine tra loro. Ingrandisci la mappa o parti da un punto accanto.",
+        "aroundLoop": "In un percorso ad anello si può fare solo a pezzi: disegna tratti più brevi senza passare dalla partenza e dall’arrivo.",
+        "offLine": "Nessuna modifica: il tratto deve terminare sulla linea disegnata.",
+        "offLineGoOn": "Nessuna modifica: il tratto deve terminare sulla linea disegnata. Per andare oltre la sua fine usa «Continua a disegnare».",
+        "interrupted": "Il tratto è stato interrotto. La linea non è cambiata.",
+        "noRoom": "Nessuna modifica: con questo tratto la linea avrebbe più di {{max}} punti."
       },
       "steps": {
         "add": "punto aggiunto",
         "stroke": "tratto disegnato",
+        "redraw": "parte ridisegnata",
         "insert": "punto inserito",
         "move": "punto spostato",
         "delete": "punto eliminato",

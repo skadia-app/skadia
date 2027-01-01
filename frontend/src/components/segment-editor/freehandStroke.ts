@@ -12,7 +12,7 @@ const JOIN_PX = 40
 const pixelZoom = (zoom: number) => zoom + 1
 
 /** With its place on the world map at zoom 0, so that distances need no conversion. */
-interface Sample extends Position {
+export interface Sample extends Position {
   x: number
   y: number
 }
@@ -20,7 +20,7 @@ interface Sample extends Position {
 export interface Stroke {
   /** The positions of the pointer. Longitudes continue across the 180th meridian. */
   samples: Sample[]
-  /** The end of the line, if the stroke begins there. */
+  /** The place of the line at which the stroke begins, if it does. */
   from: Position | null
   startZoom: number
   /** At the last sample. */
@@ -28,14 +28,19 @@ export interface Stroke {
   maxZoom: number
 }
 
-const sampleAt = ({ lng, lat }: Position): Sample => ({ lng, lat, x: lngToWorldX(lng, 0), y: latToWorldY(lat, 0) })
+export const sampleAt = ({ lng, lat }: Position): Sample => ({
+  lng,
+  lat,
+  x: lngToWorldX(lng, 0),
+  y: latToWorldY(lat, 0),
+})
 const near = ({ lng, lat }: Position, to: Position): Position => ({ lng: lngNear(lng, to.lng), lat })
 
 /** Pixels of the screen at a zoom level, as a distance between samples. */
-const px = (pixels: number, zoom: number) => pixels / 2 ** pixelZoom(zoom)
+export const px = (pixels: number, zoom: number) => pixels / 2 ** pixelZoom(zoom)
 
 export function beginStroke(at: Position, zoom: number, from: Position | null): Stroke {
-  return { samples: [sampleAt(at)], from: from && near(from, at), startZoom: zoom, zoom, maxZoom: zoom }
+  return { samples: [sampleAt(at)], from, startZoom: zoom, zoom, maxZoom: zoom }
 }
 
 export function extendStroke(stroke: Stroke, at: Position, zoom: number): void {
@@ -47,7 +52,7 @@ export function extendStroke(stroke: Stroke, at: Position, zoom: number): void {
 }
 
 /** How far the pointer has come at each sample. */
-function ways(samples: Sample[]): number[] {
+export function ways(samples: Sample[]): number[] {
   let way = 0
   return samples.map(({ x, y }, i) => {
     if (i > 0) way += Math.hypot(x - samples[i - 1].x, y - samples[i - 1].y)
@@ -70,7 +75,7 @@ export function strokeLine({ samples, from, startZoom, zoom }: Stroke, to: Posit
   const length = way[way.length - 1]
   const first = samples[0]
   const last = samples[samples.length - 1]
-  const start = sampleAt(from ?? first)
+  const start = sampleAt(from ? near(from, first) : first)
   const end = sampleAt(to ? near(to, last) : last)
   const startReach = Math.min(length, px(JOIN_PX, startZoom))
   const endReach = Math.min(length, px(JOIN_PX, zoom))
@@ -86,8 +91,8 @@ export function strokeLine({ samples, from, startZoom, zoom }: Stroke, to: Posit
 }
 
 /** The points for the line, without those that it already has where the stroke begins or ends. */
-export function strokePoints(stroke: Stroke, to: Position | null = null): Position[] {
-  const points = simplified(strokeLine(stroke, to), px(TOLERANCE_PX, stroke.maxZoom))
+export function strokePoints(stroke: Stroke, to: Position | null = null, line = strokeLine(stroke, to)): Position[] {
+  const points = simplified(line, px(TOLERANCE_PX, stroke.maxZoom))
   return points
     .slice(stroke.from ? 1 : 0, to ? Math.max(0, points.length - 1) : undefined)
     .map(({ lng, lat }) => ({ lng, lat }))
@@ -114,7 +119,7 @@ function simplified(points: Sample[], tolerance: number): Sample[] {
 }
 
 /** From a point to the stretch between two others. */
-function distanceTo({ x, y }: Sample, a: Sample, b: Sample): number {
+export function distanceTo({ x, y }: Pick<Sample, 'x' | 'y'>, a: Sample, b: Sample): number {
   const [dx, dy] = [b.x - a.x, b.y - a.y]
   const square = dx * dx + dy * dy
   const t = square ? Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / square)) : 0

@@ -6,9 +6,10 @@ import { lineEnd, type HitTest, type LatestDrawing } from './drawingHits'
 import { lineFeature, NEXT_SOURCE, NOTHING, setData, CHANGE_SOURCE } from './drawingLayers'
 import type { Position } from './drawnLine'
 import { beginStroke, extendStroke, strokeLengthPx, strokeLine, strokePoints, type Stroke } from './freehandStroke'
+import type { DrawNotice } from './useSegmentDrawing'
 
 /** A second finger within this length of a stroke shows that both were meant to move the map. */
-const SHORTEST_KEPT_STROKE_PX = 30
+export const SHORTEST_KEPT_STROKE_PX = 30
 
 /** What a second finger or the mouse could use beside the map. */
 const CONTROL_EVENTS = ['pointerdown', 'mousedown', 'touchstart', 'touchend', 'click', 'dblclick', 'contextmenu']
@@ -39,18 +40,34 @@ export function holdKeysBack(onEscape: () => void): () => void {
   return () => window.removeEventListener('keydown', onKeyDown, true)
 }
 
+export function isOnMap(map: maplibregl.Map, { x, y }: maplibregl.Point) {
+  const { clientWidth, clientHeight } = map.getCanvas()
+  return x >= 0 && y >= 0 && x <= clientWidth && y <= clientHeight
+}
+
+/** What draws with the pointer on the map. */
+export interface StrokeTool {
+  /** Tells whether a stroke may begin there. */
+  press: (at: maplibregl.Point, touch: boolean) => boolean
+  start: () => void
+  follow: (lngLat: Position) => void
+  finish: () => void
+  /** Something else than the release ended the stroke. Returns what the bar has to say about it. */
+  interrupt: (reason: DragCancelReason) => DrawNotice | null
+}
+
 /** The stroke that is being drawn. Only its own small source changes until it ends. */
-export function createStrokeTool(map: maplibregl.Map, latest: LatestDrawing, { lineEndAt, fixedEndAt }: HitTest) {
+export function createStrokeTool(
+  map: maplibregl.Map,
+  latest: LatestDrawing,
+  { lineEndAt, fixedEndAt }: HitTest,
+): StrokeTool {
   let pressed: { at: maplibregl.Point; touch: boolean } | null = null
   let stroke: Stroke | null = null
   /** A stroke that begins beside the line is connected with it, like a click there would be. */
   let connection: Position | undefined
   let to: Position | null = null
 
-  const isOnMap = ({ x, y }: maplibregl.Point) => {
-    const { clientWidth, clientHeight } = map.getCanvas()
-    return x >= 0 && y >= 0 && x <= clientWidth && y <= clientHeight
-  }
   const clear = () => {
     stroke = null
     setData(map, CHANGE_SOURCE, NOTHING)
@@ -65,8 +82,10 @@ export function createStrokeTool(map: maplibregl.Map, latest: LatestDrawing, { l
   }
   const isLong = () => stroke !== null && strokeLengthPx(stroke) >= SHORTEST_KEPT_STROKE_PX
   return {
-    press: (at: maplibregl.Point, touch: boolean) => {
+    press: (at, touch) => {
+      if (latest.current.full) return false
       pressed = { at, touch }
+      return true
     },
     start: () => {
       if (!pressed) return
@@ -76,9 +95,9 @@ export function createStrokeTool(map: maplibregl.Map, latest: LatestDrawing, { l
       to = null
       setData(map, NEXT_SOURCE, NOTHING)
     },
-    follow: (lngLat: Position) => {
+    follow: lngLat => {
       const at = map.project([lngLat.lng, lngLat.lat])
-      if (!stroke || !pressed || !isOnMap(at)) return
+      if (!stroke || !pressed || !isOnMap(map, at)) return
       extendStroke(stroke, lngLat, map.getZoom())
       to = fixedEndAt(at, pressed.touch)
       const line = strokeLine(stroke, to).map(({ lng, lat }) => [lng, lat])
@@ -86,12 +105,12 @@ export function createStrokeTool(map: maplibregl.Map, latest: LatestDrawing, { l
       setData(map, CHANGE_SOURCE, line.length > 1 ? lineFeature(line) : NOTHING)
     },
     finish,
-    /** Something else than the release ended the stroke. */
-    interrupt: (reason: DragCancelReason) => {
+    interrupt: reason => {
       // The map may be gone already, and what it shows with it.
       if (reason === 'detached') stroke = null
       else if (reason === 'interrupted' || (reason === 'second-finger' && isLong())) finish()
       else clear()
+      return null
     },
   }
 }

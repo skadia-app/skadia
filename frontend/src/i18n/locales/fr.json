@@ -12470,11 +12470,11 @@
         "drawing": "Clique pour ajouter d’autres points. Entrée, un double-clic ou « Terminé » met fin au tracé.",
         "editing": "Fais glisser les points ou déplace-les avec les flèches du clavier. Un clic sur la ligne insère un point.",
         "full": "Il n’est pas possible de placer plus de {{max}} points.",
-        "shortened": "Le trait a été raccourci. Il n’est pas possible de placer plus de {{max}} points.",
+        "fullFreehand": "Il n’est pas possible de placer plus de {{max}} points. Tu peux toutefois redessiner un passage : commence sur la ligne et termine de nouveau sur elle.",
         "freehand": {
           "empty": "Maintiens le bouton de la souris et suis le chemin. Un clic place un point. Maintiens la barre d’espace et fais glisser pour déplacer la carte.",
           "drawing": "Continue le tracé ou clique pour ajouter des points. Maintiens la barre d’espace et fais glisser pour déplacer la carte. Entrée, un double-clic ou « Terminé » met fin au tracé.",
-          "editing": "Clique sur un point pour le sélectionner ou sur la ligne pour en insérer un. Fais glisser pour déplacer la carte. Pour faire glisser des points, choisis « Points »."
+          "editing": "Pour redessiner un passage, commence sur la ligne dessinée, suis le chemin et termine de nouveau sur elle. Un clic insère un point. Fais glisser à côté de la ligne pour déplacer la carte. Pour faire glisser des points, choisis « Points »."
         }
       },
       "touchHints": {
@@ -12484,12 +12484,22 @@
         "freehand": {
           "empty": "Suis le chemin avec un doigt. Toucher la carte place un point. Deux doigts déplacent la carte.",
           "drawing": "Continue le tracé ou touche la carte pour ajouter des points. Deux doigts déplacent la carte. « Terminé » met fin au tracé.",
-          "editing": "Touche un point pour le sélectionner ou la ligne pour en insérer un. Fais glisser pour déplacer la carte. Pour faire glisser des points, choisis « Points »."
+          "editing": "Pour redessiner un passage, commence et termine sur la ligne dessinée. Pour faire glisser des points, choisis « Points »."
         }
+      },
+      "notices": {
+        "shortened": "Le trait a été raccourci. Il n’est pas possible de placer plus de {{max}} points.",
+        "severalParts": "Plusieurs parties de la ligne sont proches ici. Zoome davantage ou commence à côté.",
+        "aroundLoop": "Sur une boucle, cela ne fonctionne que par morceaux : dessine des traits plus courts sans passer par le départ et l’arrivée.",
+        "offLine": "Rien n’a changé : le trait doit se terminer sur la ligne dessinée.",
+        "offLineGoOn": "Rien n’a changé : le trait doit se terminer sur la ligne dessinée. Pour aller au-delà de sa fin, utilise « Continuer le tracé ».",
+        "interrupted": "Le trait a été interrompu. La ligne est inchangée.",
+        "noRoom": "Rien n’a changé : avec ce trait, la ligne aurait plus de {{max}} points."
       },
       "steps": {
         "add": "point placé",
         "stroke": "trait dessiné",
+        "redraw": "passage redessiné",
         "insert": "point inséré",
         "move": "point déplacé",
         "delete": "point supprimé",

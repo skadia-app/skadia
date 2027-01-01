@@ -12470,11 +12470,11 @@
         "drawing": "Klicke für weitere Punkte. Enter, Doppelklick oder „Fertig“ beendet das Zeichnen.",
         "editing": "Punkte ziehen oder mit den Pfeiltasten verschieben. Ein Klick auf die Linie fügt einen Punkt ein.",
         "full": "Mehr als {{max}} Punkte sind nicht möglich.",
-        "shortened": "Der Strich wurde gekürzt. Mehr als {{max}} Punkte sind nicht möglich.",
+        "fullFreehand": "Mehr als {{max}} Punkte sind nicht möglich. Du kannst aber eine Stelle neu zeichnen: auf der Linie ansetzen und wieder auf ihr enden.",
         "freehand": {
           "empty": "Halte die Maustaste und fahre den Weg nach. Ein Klick setzt einen Punkt. Leertaste halten und ziehen verschiebt die Karte.",
           "drawing": "Zeichne weiter oder klicke für einzelne Punkte. Leertaste halten und ziehen verschiebt die Karte. Enter, Doppelklick oder „Fertig“ beendet das Zeichnen.",
-          "editing": "Klicke auf einen Punkt, um ihn auszuwählen, oder auf die Linie, um einen einzufügen. Ziehen verschiebt die Karte. Punkte ziehst du mit „Punkte“."
+          "editing": "Um eine Stelle neu zu zeichnen, setze auf der gezeichneten Linie an, fahre den Weg nach und ende wieder auf ihr. Ein Klick fügt einen Punkt ein. Ziehen daneben verschiebt die Karte. Punkte ziehst du mit „Punkte“."
         }
       },
       "touchHints": {
@@ -12484,12 +12484,22 @@
         "freehand": {
           "empty": "Fahre den Weg mit einem Finger nach. Antippen setzt einen Punkt. Zwei Finger verschieben die Karte.",
           "drawing": "Zeichne weiter oder tippe für einzelne Punkte. Zwei Finger verschieben die Karte. „Fertig“ beendet das Zeichnen.",
-          "editing": "Tippe auf einen Punkt, um ihn auszuwählen, oder auf die Linie, um einen einzufügen. Ziehen verschiebt die Karte. Punkte ziehst du mit „Punkte“."
+          "editing": "Stelle neu zeichnen: auf der gezeichneten Linie ansetzen und wieder auf ihr enden. Punkte ziehst du mit „Punkte“."
         }
+      },
+      "notices": {
+        "shortened": "Der Strich wurde gekürzt. Mehr als {{max}} Punkte sind nicht möglich.",
+        "severalParts": "Hier liegen mehrere Teile der Linie nah beieinander. Zoome näher heran oder setze daneben an.",
+        "aroundLoop": "Bei einem Rundkurs geht das nur stückweise: Zeichne kürzere Striche und lass Start und Ziel dabei aus.",
+        "offLine": "Nichts geändert: Der Strich muss auf der gezeichneten Linie enden.",
+        "offLineGoOn": "Nichts geändert: Der Strich muss auf der gezeichneten Linie enden. Über ihr Ende hinaus geht es mit „Weiterzeichnen“.",
+        "interrupted": "Der Strich wurde unterbrochen. Die Linie ist unverändert.",
+        "noRoom": "Nichts geändert: Mit diesem Strich hätte die Linie mehr als {{max}} Punkte."
       },
       "steps": {
         "add": "Punkt gesetzt",
         "stroke": "Strich gezeichnet",
+        "redraw": "Stelle neu gezeichnet",
         "insert": "Punkt eingefügt",
         "move": "Punkt verschoben",
         "delete": "Punkt gelöscht",
