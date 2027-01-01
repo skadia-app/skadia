@@ -6,7 +6,6 @@
 
 except route DELETE /api/v1/auth/link/{provider} | The server answers every request with 501, because it has no unlinking yet. | It reads and writes no data of Skadia; TestRequestRoutes checks its role. | The handler has one statement, and an unlinking that is built needs a step here.
 except route POST /api/v1/auth/link/{provider} | The server answers every request with 501, because it has no linking yet. | It reads and writes no data of Skadia; TestRequestRoutes checks its role. | The handler has one statement, and a linking that is built needs a step here.
-open route POST /api/v1/custom-maps/{mapID}/markers
 except route DELETE /api/v1/admin/routing/brouter-profiles/{name} | A profile is a file of the server, and the second of two equal requests does not find it. | There are no rows to compare, only the answer. | A send step in upkeep.plan removes the profile of the step ahead of it in both modes
 except task maintenance.local_transfer_files | Every server runs it for the files of its own temporary directory, without a schedule. | An administrator cannot start it, and it runs every five minutes. | TestLocalTransferFileCleanup_OwnRowsAndTempSweep of internal/auth runs it in the strict mode
 except task maintenance.readiness_reconcile | The server registers it only with a message broker, which this test does not have. | It fills the cache of the readiness values and changes no other data. | The tests of ReconcileReadiness in internal/analytics run it in the strict mode

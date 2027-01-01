@@ -896,6 +896,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The timeline and the history of the workshop show the position of a part only from the time it was recorded, and leave out a total if the usage of a section is unknown.
 - The timeline of the workshop starts its last day at midnight in the time zone of your account and keeps the hourly scale for two days when the clocks go back.
 - Removing a push device with a malformed ID answers “not found” like an unknown ID. Before, it was a server error.
+- Changing a map or a marker that no longer exists returns `404 Not Found`. Before, it was a server error.
 
 ### Security
 
@@ -910,6 +911,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The answers to changes of places, areas and collections now follow the same rules as reading them for the signed-in account.
 - The progress of a segment recalculation shows numbers only when it covers just your own activities. For all others, the job list shows only that they are running or have ended, in steps of ten seconds. Publishing a segment no longer returns `total_activities`.
 - Similar routes now use the shared ownership rules for the signed-in account.
+- Markers are created on a map of the signed-in account, and the number of markers on a map matches its marker list. An unknown map returns `404 Not Found`.
 - Merging gear now uses the shared ownership rules for the signed-in account. Unknown items return `404 Not Found`.
 - File imports opened from a link now show the source and ask for confirmation before downloading. If you registered desktop links, run `./scripts/skadia-url-handler.sh install https://skadia.example.com` again with your own instance address and Python 3 installed, or run `./scripts/skadia-url-handler.sh uninstall` to remove the registration.
 - Importing an activity file from a web address checks more reserved address ranges before connecting. Standard NAT64 addresses follow the embedded IPv4 address; local-use NAT64 is refused because its translation prefix is unknown. Documentation and benchmark ranges keep their existing treatment. A redirect to a refused address is answered with `400` instead of `502`.
