@@ -587,7 +587,7 @@ it('disables the tools of the location menu while a file is being read', async (
   map.emit('style.load')
   dropPreview(map.getCanvas())
   contextMenu()
-  for (const tool of ['map.compare.title']) expect(menuRow(tool)).toBeDisabled()
+  for (const tool of ['map.compare.title', 'map.tourSearch.title']) expect(menuRow(tool)).toBeDisabled()
   expect(menuRow('map.locationMenu.newTag')).toBeEnabled()
 })
 
@@ -1383,6 +1383,83 @@ it('keeps an unsaved custom map name through comparison', async () => {
   fireEvent.click(screen.getByRole('button', { name: i18n.t('map.compare.title') }))
   fireEvent.click(screen.getByRole('button', { name: i18n.t('map.compare.close') }))
   expect(name().value).toBe('Draft')
+})
+
+function searchFromMenu(tool: string) {
+  contextMenu()
+  fireEvent.click(menuRow('map.tourSearch.title'))
+  fireEvent.click(menuRow('map.tourSearch.' + tool))
+  expect(locationMenu()).toBeNull()
+}
+const searchToggle = (key: string) => screen.getByRole('button', { name: i18n.t('map.tourSearch.' + key) })
+
+it('starts each tour search from the location menu with the focus where the tool needs it', async () => {
+  await renderPage({ withSearch: true })
+  map.emit('style.load')
+  const canvas = map.getCanvas()
+  for (const [tool, mode] of [
+    ['passages.between', 'passages.between'],
+    ['viewport', 'viewport'],
+  ]) {
+    searchFromMenu(tool)
+    expect(searchToggle(mode)).toHaveAttribute('aria-pressed', 'true')
+    expect(canvas).not.toHaveFocus()
+    expect(document.body).not.toHaveFocus()
+    fireEvent.click(exitSearch())
+  }
+  for (const shape of ['rectangle', 'circle']) {
+    searchFromMenu(shape)
+    expect(searchToggle(shape)).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText(new RegExp(i18n.t('map.tourSearch.start')))).toBeVisible()
+    expect(canvas).toHaveFocus()
+    fireEvent.click(screen.getByText(i18n.t('common.cancel')))
+    expect(searchToggle('viewport')).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(searchToggle('passages.between'))
+    fireEvent.click(searchToggle('passages.area'))
+    expect(searchToggle('viewport')).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(exitSearch())
+  }
+  fireEvent.click(searchButton())
+  expect(searchToggle('viewport')).toHaveAttribute('aria-pressed', 'true')
+  expect(searchToggle('passages.area')).toHaveAttribute('aria-pressed', 'true')
+})
+
+it('keeps the drawn area and the chosen mode of a search from the menu after an activity', async () => {
+  await renderPage({ withSearch: true })
+  map.emit('style.load')
+  searchFromMenu('circle')
+  await screen.findByText('first trip')
+  map.emit('mousedown', {
+    point: { x: 140, y: 150 },
+    preventDefault: vi.fn(),
+    originalEvent: { button: 0, target: map.getCanvas() },
+  })
+  fireEvent.mouseMove(window, { buttons: 1, clientX: 240, clientY: 180 })
+  fireEvent.mouseUp(window, { clientX: 240, clientY: 180 })
+  const drawn = listings().at(-1)!.body.area
+  expect(drawn).toMatchObject({ radius_m: expect.any(Number) })
+  await (await visitActivity())()
+  await screen.findByTestId('track-preview-card')
+  expect(screen.queryByText(i18n.t('map.tourSearch.confirm'))).toBeNull()
+  expect(listings().at(-1)!.body.area).toEqual(drawn)
+  fireEvent.click(exitSearch())
+
+  searchFromMenu('passages.between')
+  fireEvent.click(searchToggle('passages.area'))
+  await (await visitActivity())()
+  await screen.findByTestId('track-preview-card')
+  expect(searchToggle('passages.area')).toHaveAttribute('aria-pressed', 'true')
+  expect(searchToggle('viewport')).toHaveAttribute('aria-pressed', 'true')
+})
+
+it('disables the tour search in the location menu with the reason of the toolbar', async () => {
+  await renderPage({ withSearch: true })
+  map.getProjection.mockReturnValue({ type: 'globe' })
+  map.emit('style.load')
+  contextMenu()
+  expect(menuRow('map.tourSearch.title')).toBeDisabled()
+  expect(menuRow('map.tourSearch.title')).toHaveAccessibleDescription(i18n.t('map.tourSearch.unsupportedMap'))
+  expect(menuRow('map.compare.title')).toBeEnabled()
 })
 
 async function pinTripInScrolledList(label: string | RegExp = 'missing') {

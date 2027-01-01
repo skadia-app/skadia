@@ -7,7 +7,7 @@ import { LocationMenu } from './LocationMenu'
 
 const button = (key: string) => screen.getByRole('button', { name: i18n.t(key) })
 const panel = () => screen.getByLabelText(i18n.t('map.locationMenu.title'))
-const submenu = () => screen.queryByRole('group', { name: i18n.t('map.compare.title') })
+const submenu = (key = 'map.compare.title') => screen.queryByRole('group', { name: i18n.t(key) })
 const close = vi.fn()
 
 let mapWidth = 1000
@@ -41,6 +41,7 @@ function renderMenu(width = 1000, x = 20) {
   mapWidth = width
   const tools = {
     compare: { available: true, start: vi.fn() },
+    search: { available: true, start: vi.fn() },
   }
   render(
     <ToastProvider>
@@ -149,4 +150,19 @@ it('opens and leaves a submenu by keyboard and returns the focus to its row', ()
   expect(close).not.toHaveBeenCalled()
   press('Escape')
   expect(close).toHaveBeenCalledOnce()
+})
+
+it('has one submenu open and lists the search between two points before the areas', () => {
+  renderMenu()
+  click('map.compare.title')
+  hover('map.tourSearch.title', 300)
+  expect(submenu()).toBeNull()
+  const search = submenu('map.tourSearch.title')!
+  expect([...search.querySelectorAll('button, p')].map(e => e.textContent)).toEqual(
+    ['passages.between', 'passages.area', 'viewport', 'circle', 'rectangle'].map(key =>
+      i18n.t('map.tourSearch.' + key),
+    ),
+  )
+  fireEvent.click(button('map.tourSearch.title'))
+  expect(button('map.tourSearch.passages.between')).toHaveFocus()
 })

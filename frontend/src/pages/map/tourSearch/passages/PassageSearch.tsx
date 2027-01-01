@@ -12,10 +12,10 @@ export interface PassageState extends PassageOptions {
 
 const initial: PassageState = { active: false, controls: [], direction: 'forward', sort: 'date', order: 'desc' }
 
-export function usePassageSearch(restore?: PassageState) {
-  const [state, setState] = useState(restore ?? initial)
-  const { active, controls, direction, sort, order } = state
-  const target: MapSearchTarget | null = active
+export function usePassageSearch(restore: PassageState | undefined, active: boolean) {
+  const [state, setState] = useState(restore ?? { ...initial, active })
+  const { controls, direction, sort, order } = state
+  const target: MapSearchTarget | null = state.active
     ? {
         mode: 'passages',
         controls: controls.map(({ center, radiusM }) => ({ center, radius_m: radiusM })),

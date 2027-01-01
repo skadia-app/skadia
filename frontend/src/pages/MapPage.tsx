@@ -42,7 +42,7 @@ import { useMapFilters } from './map/useMapFilters'
 import { useMapLayout } from './map/useMapLayout'
 import { GpxInput } from '@/components/GpxPreview'
 import { otherDialogOpen, useGpxPreview } from '@/hooks/useGpxPreview'
-import { useTourSearch } from './map/tourSearch/useTourSearch'
+import { useTourSearch, type SearchStart } from './map/tourSearch/useTourSearch'
 import { TourSearch } from './map/tourSearch/TourSearch'
 import { MapComparison } from './map/compare/MapComparison'
 import { cameraOf, type Camera } from './map/compare/comparison'
@@ -328,9 +328,9 @@ function LoadedMapPage() {
     setStyleVersion(0)
   }
   const canOpenSearch = search.available && canMeasure && !paused
-  function openSearch() {
+  function openSearch(start?: SearchStart) {
     if (!canOpenSearch || !mapReadyForTool() || mapInstance?.isMoving() || otherDialogOpen()) return
-    if (search.open()) {
+    if (search.open(start)) {
       location.close()
       location.setSearchPoint(null)
       inspector?.onClose()
@@ -542,7 +542,7 @@ function LoadedMapPage() {
                     label: t('map.tourSearch.title'),
                     title: search.unavailableReason,
                     icon: <MapPinSearch size={16} aria-hidden />,
-                    run: openSearch,
+                    run: () => openSearch(),
                     disabled: !canOpenSearch,
                   },
                   {
@@ -616,7 +616,10 @@ function LoadedMapPage() {
                     ? { hasPoints: ruler.value.points.length > 0, closed: ruler.value.closed, measure: ruler.fromMenu }
                     : undefined
                 }
-                tools={{ compare: { available: canCover, start: openCover } }}
+                tools={{
+                  compare: { available: canCover, start: openCover },
+                  search: { available: canOpenSearch, hint: search.unavailableReason, start: openSearch },
+                }}
               />
             )}
             <PlannerDialogs {...route.dialogs} />

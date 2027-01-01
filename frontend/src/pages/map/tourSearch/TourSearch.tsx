@@ -1,12 +1,13 @@
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Circle, Frame, LocateFixed, RectangleHorizontal, RefreshCw, SlidersHorizontal, X } from 'lucide-react'
+import { LocateFixed, RefreshCw, SlidersHorizontal, X } from 'lucide-react'
 import { ModalShell } from '@/components/ui/ModalShell'
 import type { Map as MapLibreMap } from '@/lib/maplibre'
+import { areaModes } from './areaModes'
 import type { DrawingControls } from './drawing'
 import { PassageEditor } from './passages/PassageEditor'
 import { PassageOrdering, SearchMode, usePassageSearch } from './passages/PassageSearch'
-import type { TourReturn } from './useTourSearch'
+import type { SearchStart, TourReturn } from './useTourSearch'
 import { isSearchEscape } from './pointers'
 import { TourSearchDrawing, type DrawingLabels, type DrawingStatus } from './TourSearchDrawing'
 import { TourSearchResults, type ResultsControls, type TourSearchResultsProps } from './results/TourSearchResults'
@@ -16,6 +17,8 @@ import { type SearchSettings, useSearchFilters } from './searchFilters'
 interface Props
   extends Pick<TourSearchResultsProps, 'filters' | 'userId' | 'teleportThresholdM' | 'styleVersion' | 'getSportColor'> {
   map: MapLibreMap
+  start: SearchStart
+  drawingStarted: () => void
   restore?: TourReturn
   onOpenActivity: (id: string, position: TourReturn) => void
   selection: Selection
@@ -45,17 +48,11 @@ function useDrawingLabels(): DrawingLabels {
   }
 }
 
-const modes = [
-  { kind: 'viewport', icon: Frame },
-  { kind: 'circle', icon: Circle },
-  { kind: 'rectangle', icon: RectangleHorizontal },
-] as const
-
 function ShapePicker({ mode, choose }: { mode: Selection['kind']; choose: (kind: Selection['kind']) => void }) {
   const { t } = useTranslation()
   return (
     <div className="flex flex-wrap gap-1 rounded-lg bg-neutral-100 dark:bg-neutral-800 p-0.5">
-      {modes.map(({ kind, icon: Icon }) => (
+      {areaModes.map(({ kind, icon: Icon }) => (
         <button
           key={kind}
           type="button"
@@ -90,9 +87,11 @@ function AreaEditor({
   map,
   selection,
   commit,
+  start,
+  drawingStarted,
   onDraftChange,
   padding,
-}: Pick<Props, 'map' | 'selection' | 'commit'> & {
+}: Pick<Props, 'map' | 'selection' | 'commit' | 'start' | 'drawingStarted'> & {
   onDraftChange: (editing: boolean) => void
   padding: ResultsControls['padding']
 }) {
@@ -107,6 +106,13 @@ function AreaEditor({
     if (kind === 'viewport') drawing.current?.capture()
     else drawing.current?.start(kind)
   }
+  // After the layout effects: the panel takes the focus first, the drawing then moves it to the map.
+  const begin = useEffectEvent(() => {
+    if (start !== 'circle' && start !== 'rectangle') return
+    choose(start)
+    drawingStarted()
+  })
+  useEffect(() => begin(), [])
 
   return (
     <>
@@ -182,14 +188,25 @@ function AreaEditor({
   )
 }
 
-export function TourSearch({ map, selection, settings, close, commit, filterPanel, onOpenActivity, ...reader }: Props) {
+export function TourSearch({
+  map,
+  selection,
+  settings,
+  close,
+  commit,
+  start,
+  drawingStarted,
+  filterPanel,
+  onOpenActivity,
+  ...reader
+}: Props) {
   const { t } = useTranslation()
   const [filtersOpen, setFiltersOpen] = useState(false)
   const closeFilters = () => setFiltersOpen(false)
   const results = useRef<ResultsControls>(null)
   const [areaRevision, setAreaRevision] = useState(0)
   const filters = useSearchFilters(reader.filters, settings)
-  const passages = usePassageSearch(reader.restore?.passages)
+  const passages = usePassageSearch(reader.restore?.passages, start === 'passages')
   const [editing, setEditing] = useState(false)
 
   useLayoutEffect(() => results.current?.focus(), [])
@@ -238,6 +255,8 @@ export function TourSearch({ map, selection, settings, close, commit, filterPane
           <AreaEditor
             map={map}
             selection={selection}
+            start={start}
+            drawingStarted={drawingStarted}
             onDraftChange={setEditing}
             padding={() => results.current?.padding()}
             commit={next => {
