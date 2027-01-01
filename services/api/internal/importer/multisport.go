@@ -170,6 +170,9 @@ func (s *Service) ProcessMultisport(
 		return nil, err
 	}
 
+	if m.meta.KeepExisting && !m.result.ParentCreated && textOf(m.parent.ImportPendingHash) != m.fileHash {
+		return m.result, nil
+	}
 	m.resuming = !m.result.ParentCreated && m.parent.ImportPendingHash != nil
 	if m.resuming && *m.parent.ImportPendingHash != m.fileHash {
 		return nil, fmt.Errorf("a different recording is awaiting completion")

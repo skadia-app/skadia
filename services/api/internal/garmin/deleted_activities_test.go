@@ -36,6 +36,7 @@ type deletedArchive struct {
 	src                  *DirSource
 	single, multi, legID string    // hashes of the files and of the second leg
 	split                time.Time // inside the ride
+	rideFile, brickFile  []byte
 }
 
 func newDeletedArchive(t *testing.T) *deletedArchive {
@@ -50,6 +51,7 @@ func newDeletedArchive(t *testing.T) *deletedArchive {
 		db:     &database.DB{Pool: pool, Accounts: accounts},
 		src:    identityArchive(t, []identityArchiveEntry{{"ride.fit", ride}, {"brick.fit", brick}}),
 		single: recordingHash(ride), multi: recordingHash(brick), split: start.Add(90 * time.Second),
+		rideFile: ride, brickFile: brick,
 	}
 	a.legID = importer.MultisportSessionHash(a.multi, 1)
 	writeGarminCourseFixture(t, a.src.Dir, filepath.Join("DI_CONNECT", "DI-Connect-Fitness", "athlete_summarizedActivities.json"),
