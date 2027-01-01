@@ -4,16 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"log/slog"
-	"net"
 	"net/http"
 	"net/mail"
 	"strings"
-	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
-	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -54,40 +49,15 @@ func (h *Handler) MobileLogin(w http.ResponseWriter, r *http.Request) {
 // issueMobileTokens generates JWT + refresh token and writes both in the response body.
 // Used by mobile login and PKCE exchange handlers.
 func (h *Handler) issueMobileTokens(w http.ResponseWriter, r *http.Request, user *model.User) {
-	r = r.WithContext(dbaccount.As(r.Context(), user.ID))
-	jwt, err := IssueJWT(user.ID, user.IsAdmin, user.EmailVerified, user.MustChangePassword, h.secret)
+	access, refresh, err := h.newSession(r, user, "")
 	if err != nil {
-		slog.Error("issue JWT failed", "error", err)
-		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
-		return
-	}
-
-	token, err := GenerateToken()
-	if err != nil {
-		slog.Error("generate refresh token failed", "error", err)
-		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
-		return
-	}
-
-	tokenHash := HashToken(token)
-	familyID, err := GenerateFamily()
-	if err != nil {
-		slog.Error("generate family ID failed", "error", err)
-		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
-		return
-	}
-	ip := net.ParseIP(middleware.ClientIP(r))
-
-	if err := h.DB.CreateRefreshToken(r.Context(), user.ID, familyID, tokenHash,
-		r.UserAgent(), ip, time.Now().Add(RefreshTokenExpiry)); err != nil {
-		slog.Error("create refresh token failed", "error", err)
-		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		writeSessionError(w, err)
 		return
 	}
 
 	resp := map[string]any{
-		"token":             jwt,
-		refreshTokenBodyKey: token,
+		"token":             access,
+		refreshTokenBodyKey: refresh,
 	}
 	if user.MustChangePassword {
 		resp["must_change_password"] = true
@@ -122,34 +92,14 @@ func (h *Handler) MobileRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Issue new tokens in body.
-	newToken, err := GenerateToken()
+	access, refresh, err := h.newSession(r, user, familyID)
 	if err != nil {
-		slog.Error("generate refresh token failed", "error", err)
-		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		writeSessionError(w, err)
 		return
 	}
-
-	newHash := HashToken(newToken)
-	ip := net.ParseIP(middleware.ClientIP(r))
-
-	if err := h.DB.CreateRefreshToken(r.Context(), userID.String(), familyID, newHash,
-		r.UserAgent(), ip, time.Now().Add(RefreshTokenExpiry)); err != nil {
-		slog.Error("create new refresh token failed", "error", err)
-		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
-		return
-	}
-
-	jwt, err := IssueJWT(user.ID, user.IsAdmin, user.EmailVerified, user.MustChangePassword, h.secret)
-	if err != nil {
-		slog.Error("issue JWT on mobile refresh failed", "error", err)
-		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
-		return
-	}
-
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]any{
-		"token":             jwt,
-		refreshTokenBodyKey: newToken,
+		"token":             access,
+		refreshTokenBodyKey: refresh,
 	})
 }
 

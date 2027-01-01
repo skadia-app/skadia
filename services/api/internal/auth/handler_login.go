@@ -219,46 +219,45 @@ func (h *Handler) sessionUser(r *http.Request, userID string) (*http.Request, *m
 	return r, nil, "account_inactive"
 }
 
+// newSession issues an access token and stores a refresh token for the user. A
+// refresh continues its token family; without one, a new family begins.
+func (h *Handler) newSession(r *http.Request, user *model.User, familyID string) (access, refresh string, err error) {
+	access, err = IssueJWT(user.ID, user.IsAdmin, user.EmailVerified, user.MustChangePassword, h.secret)
+	if err != nil {
+		return "", "", err
+	}
+	if refresh, err = GenerateToken(); err != nil {
+		return "", "", err
+	}
+	if familyID == "" {
+		if familyID, err = GenerateFamily(); err != nil {
+			return "", "", err
+		}
+	}
+	err = h.DB.CreateRefreshToken(dbaccount.As(r.Context(), user.ID), user.ID, familyID, HashToken(refresh),
+		r.UserAgent(), net.ParseIP(middleware.ClientIP(r)), time.Now().Add(RefreshTokenExpiry))
+	return access, refresh, err
+}
+
+// writeSessionError answers a request whose session could not be issued.
+func writeSessionError(w http.ResponseWriter, err error) {
+	slog.Error("issue session failed", "error", err)
+	httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+}
+
 // issueTokensAndRespond generates JWT + refresh token and writes the response.
 // Shared by login, social callback, and token exchange handlers.
 func (h *Handler) issueTokensAndRespond(w http.ResponseWriter, r *http.Request, user *model.User) {
-	r = r.WithContext(dbaccount.As(r.Context(), user.ID))
-	// Issue JWT.
-	jwtToken, err := IssueJWT(user.ID, user.IsAdmin, user.EmailVerified, user.MustChangePassword, h.secret)
+	access, refresh, err := h.newSession(r, user, "")
 	if err != nil {
-		slog.Error("issue JWT failed", "error", err)
-		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
-		return
-	}
-
-	// Generate refresh token.
-	token, err := GenerateToken()
-	if err != nil {
-		slog.Error("generate refresh token failed", "error", err)
-		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
-		return
-	}
-
-	tokenHash := HashToken(token)
-	familyID, err := GenerateFamily()
-	if err != nil {
-		slog.Error("generate family ID failed", "error", err)
-		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
-		return
-	}
-	ip := net.ParseIP(middleware.ClientIP(r))
-
-	if err := h.DB.CreateRefreshToken(r.Context(), user.ID, familyID, tokenHash,
-		r.UserAgent(), ip, time.Now().Add(RefreshTokenExpiry)); err != nil {
-		slog.Error("create refresh token failed", "error", err)
-		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		writeSessionError(w, err)
 		return
 	}
 
 	// Set refresh token as HttpOnly cookie.
-	h.setAppURLCookie(w, refreshCookie(token))
+	h.setAppURLCookie(w, refreshCookie(refresh))
 
-	resp := map[string]any{"token": jwtToken}
+	resp := map[string]any{"token": access}
 	if user.MustChangePassword {
 		resp["must_change_password"] = true
 	}
