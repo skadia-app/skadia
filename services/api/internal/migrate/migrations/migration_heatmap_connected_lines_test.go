@@ -154,8 +154,8 @@ func heatmapConnectedInsertActivity(ctx context.Context, t *testing.T, tx pgx.Tx
 	t.Helper()
 	id := uuid.NewString()
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO activities (id, user_id, sport_type, started_at)
-		 VALUES ($1, $2, $3, '2026-06-01T10:00:00Z')`,
+		`INSERT INTO activities (id, user_id, sport_type, started_at, has_gps)
+		 VALUES ($1, $2, $3, '2026-06-01T10:00:00Z', true)`,
 		id, userID, sportType,
 	); err != nil {
 		t.Fatalf("insert synthetic activity: %v", err)
@@ -2137,8 +2137,8 @@ func TestMigration_HeatmapConnectedLines_FiltersMatchPreviousFunction(t *testing
 			subPtr = &sub
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO activities (id, user_id, sport_type, sub_type, started_at, is_electric, is_commute, visited_country_codes)
-			VALUES ($1, $2, $3, $4, $5::date + time '09:00', $6, $7, $8)`,
+			INSERT INTO activities (id, user_id, sport_type, sub_type, started_at, is_electric, is_commute, visited_country_codes, has_gps)
+			VALUES ($1, $2, $3, $4, $5::date + time '09:00', $6, $7, $8, true)`,
 			id, userID, s.sport, subPtr, s.date, s.electric, s.commute, s.countries,
 		); err != nil {
 			t.Fatalf("insert activity %d: %v", i, err)

@@ -227,12 +227,11 @@ func ValueCheckInputChanged(before, after *model.Activity) bool {
 	return !before.SameSport(after)
 }
 
-// HeatmapInputChanged reports whether any field affecting heatmap rows or
-// Terra Incognita changed.
+// HeatmapInputChanged reports whether any field affecting heatmap rows
+// changed. Exclusions and groups are none: the map and the explored area check
+// them when they are read.
 func HeatmapInputChanged(before, after *model.Activity) bool {
 	return before.HasGPS != after.HasGPS ||
-		before.IsGroupSecondary != after.IsGroupSecondary ||
-		before.Counting.Excluded("heatmap") != after.Counting.Excluded("heatmap") ||
 		before.IsVirtual != after.IsVirtual ||
 		before.SportType != after.SportType ||
 		!samePtr(before.SubType, after.SubType)

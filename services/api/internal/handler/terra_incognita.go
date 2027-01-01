@@ -10,8 +10,8 @@ import (
 
 // GetTerraIncognitaCoverage returns 5 concentric GeoJSON ring polygons
 // for gradient fog-of-war rendering and the total explored area in km².
-// Results are served from terra_incognita_cache (keyed by user + heatmap line
-// count + radius) to avoid the ~30 s PostGIS computation on every request.
+// Results are served from terra_incognita_cache (keyed by account, permitted
+// recordings and radius) to avoid the ~30 s PostGIS computation on every request.
 func (h *Handler) GetTerraIncognitaCoverage(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {

@@ -518,3 +518,36 @@ func TestMapSearchFiltersBeforeHighlight(t *testing.T) {
 	}
 	reader.request(mapBody(mapCircle, filter+`,"outing_id":"`+other+`"`), 404, nil)
 }
+
+func TestMapSearchOutingFilters(t *testing.T) {
+	f := newMapFixture(t)
+	main := f.track("cycling", "LINESTRING(13 42,13.001 42)", nil)
+	second := f.track("running", mapCrossing, nil)
+	if _, err := f.h.DB.CreateRecordingGroup(t.Context(), f.account, []string{main, second}, main, ""); err != nil {
+		t.Fatal(err)
+	}
+	tag := uuid.NewString()
+	f.exec("INSERT INTO tags(id,user_id,name) VALUES($1,$2,'Day trip')", tag, f.account)
+	f.exec("INSERT INTO activity_tags(activity_id,tag_id) VALUES($1,$2)", second, tag)
+	f.exec("UPDATE activities SET started_at='2026-03-21 01:00+00' WHERE id=$1", second)
+	f.exec("UPDATE heatmap_lines SET activity_date='2026-03-21' WHERE activity_id=$1", second)
+	const area = `{"center":[13,42],"radius_m":30}`
+	filter := `,"filters":{"include_tags":"` + tag + `","date_to":"2026-03-20"}`
+	for _, client := range []mapFixture{f, f.boundReader()} {
+		client.page(mapCircle, `,"filters":{"sport_type":"running"}`, 0)
+		client.page(mapCircle, `,"filters":{"sport_type":"cycling"}`, 0)
+		client.page(mapCircle, `,"filters":{"sport_type":"cycling,running"}`, 1)
+		client.page(area, `,"filters":{"exclude_tags":"`+tag+`"}`, 0)
+		client.page(area, filter, 1)
+		client.page(mapCircle, filter, 1)
+		var d model.MapSearchDetail
+		client.request(mapBody(mapCircle, filter+`,"outing_id":"`+main+`"`), 200, &d)
+		if len(d.Lines) != 1 || d.Lines[0].TrackID != second {
+			t.Fatal("wrong device highlighted")
+		}
+	}
+	f.exec("UPDATE activities SET exclude_from_heatmap=true WHERE id=$1", main)
+	f.boundReader().page(mapCircle, filter, 0)
+	f.exec("UPDATE activities SET exclude_from_heatmap=false,has_gps=false WHERE id=$1", main)
+	f.boundReader().page(mapCircle, filter, 1)
+}

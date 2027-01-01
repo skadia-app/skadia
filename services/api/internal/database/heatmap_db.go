@@ -4,18 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-// heatmapDrawnSQL is the condition that the heatmap draws the activity a. A
-// virtual activity never appears, whatever its exclusion says.
-var heatmapDrawnSQL = `a.has_gps AND NOT a.is_virtual AND ` + CountedActivitySQL(CountingHeatmap)
+// Group membership, fusion and exclusions affect readers, never storage.
+const heatmapStoredSQL = `a.has_gps AND NOT a.is_virtual`
 
-// heatmapTrackLinesSQL yields the lines l.geom that the heatmap draws for the
+// heatmapTrackLinesSQL yields the lines l.geom stored for the
 // track of an activity (skadia_heatmap_track_lines). Only the owner sees them, so
 // they follow the full track, also inside privacy zones. What is shown to others
 // must not come from here (TestHeatmapLinesReaders).
@@ -23,11 +21,8 @@ const heatmapTrackLinesSQL = `FROM activity_tracks t
 		CROSS JOIN LATERAL skadia_heatmap_track_lines(t.track_full) AS l(geom)
 		WHERE t.track_full IS NOT NULL AND l.geom IS NOT NULL`
 
-// StaleHeatmapActivities returns those of the user's activities ids whose
-// heatmap rows do not match their settings: rows of an activity that does not
-// belong there, or missing rows of one that is drawn. Recordings that became
-// secondaries keep their rows only while both the recording and the primary
-// permit the heatmap. Counting each group once is tracked in #181.
+// StaleHeatmapActivities finds missing lines of real GPS recordings or
+// obsolete rows of recordings that can no longer supply a track.
 func (db *DB) StaleHeatmapActivities(ctx context.Context, userID string, ids []string) ([]string, error) {
 	rows, err := db.Pool.Query(ctx, `
 		SELECT a.id::text
@@ -36,18 +31,9 @@ func (db *DB) StaleHeatmapActivities(ctx context.Context, userID string, ids []s
 			SELECT EXISTS (SELECT FROM heatmap_lines h WHERE h.activity_id = a.id) AS lines
 		) stored
 		WHERE a.user_id = $1 AND a.id = ANY($2::uuid[])
-		  AND CASE WHEN `+heatmapDrawnSQL+`
+		  AND CASE WHEN `+heatmapStoredSQL+`
 		           THEN NOT stored.lines
 		                AND EXISTS (SELECT `+heatmapTrackLinesSQL+` AND t.activity_id = a.id)
-		           WHEN a.has_gps AND NOT a.is_virtual AND EXISTS (
-		               SELECT FROM skadia_activity_recordings r
-		               JOIN skadia_activity_contributions c ON c.activity_id = r.activity_id
-		                   AND c.user_id IS NOT DISTINCT FROM r.user_id
-		               JOIN skadia_activity_recordings main ON main.activity_id = c.outing_id
-		                   AND main.user_id IS NOT DISTINCT FROM r.user_id
-		               WHERE r.activity_id = a.id AND r.user_id IS NOT DISTINCT FROM a.user_id
-		                 AND r.is_secondary AND NOT r.excluded_heatmap AND NOT main.excluded_heatmap
-		           ) THEN false
 		           ELSE stored.lines END
 		ORDER BY a.id`, userID, ids)
 	if err != nil {
@@ -119,40 +105,10 @@ func (db *DB) UpdateHeatmapSettings(ctx context.Context, userID string, s *model
 	return err
 }
 
-// RebuildActivityHeatmapAtomic is the only writer of heatmap_lines. It replaces
-// the rows of one activity of the user in one transaction. An activity that is
-// not drawn (heatmapDrawnSQL) or no longer exists only loses its rows; that of
-// another user is left alone. The user's Terra Incognita cache is invalidated
-// after the commit.
-//
-// The table heatmap_points stays only because older versions still write it.
-// Nothing reads it any more.
-//
-// Whether the activity is drawn also depends on its multisport activity and on
-// merges. If that changes during the rebuild, the counting_refresh job may run
-// before the new rows are visible and find nothing to do. The rebuild therefore
-// looks again after its commit and repeats if the rows no longer fit.
+// RebuildActivityHeatmapAtomic replaces one recording's lines under a
+// per-activity advisory lock. Hold its row for share while reading the GPS
+// and virtual flags. Other recordings cannot affect the stored result.
 func (db *DB) RebuildActivityHeatmapAtomic(ctx context.Context, userID, activityID string) error {
-	for range 3 {
-		if err := db.rebuildActivityHeatmap(ctx, userID, activityID); err != nil {
-			return err
-		}
-		stale, err := db.StaleHeatmapActivities(ctx, userID, []string{activityID})
-		if err != nil {
-			return fmt.Errorf("rebuild activity heatmap: %w", err)
-		}
-		if len(stale) == 0 {
-			return nil
-		}
-	}
-	slog.WarnContext(ctx, "heatmap rows still do not fit after several rebuilds", "activity_id", activityID)
-	return nil
-}
-
-// rebuildActivityHeatmap is one pass of RebuildActivityHeatmapAtomic. It holds
-// an advisory lock per activity, so concurrent rebuilds cannot duplicate rows,
-// and a share lock on the activity, so its own flags cannot change in between.
-func (db *DB) rebuildActivityHeatmap(ctx context.Context, userID, activityID string) error {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("rebuild activity heatmap: begin tx: %w", err)
@@ -178,13 +134,7 @@ func (db *DB) rebuildActivityHeatmap(ctx context.Context, userID, activityID str
 	if _, err := tx.Exec(ctx, `DELETE FROM heatmap_lines WHERE activity_id = $1 AND user_id = $2`, activityID, userID); err != nil {
 		return fmt.Errorf("rebuild activity heatmap: clear lines: %w", err)
 	}
-	// A statement of its own: it sees what was committed while the lock was
-	// awaited, also in other rows.
-	var drawn bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM activities a WHERE a.id = $1 AND `+heatmapDrawnSQL+`)`, activityID).Scan(&drawn); err != nil {
-		return fmt.Errorf("rebuild activity heatmap: check activity: %w", err)
-	}
-	if drawn {
+	if ownerID == userID {
 		if err := insertHeatmapLinesTx(ctx, tx, activityID); err != nil {
 			return fmt.Errorf("rebuild activity heatmap: %w", err)
 		}
@@ -207,7 +157,7 @@ func insertHeatmapLinesTx(ctx context.Context, tx pgx.Tx, activityID string) err
 		INSERT INTO heatmap_lines (user_id, activity_id, sport_type, sub_type, geom, geom_3857, activity_date)
 		SELECT a.user_id, a.id, a.sport_type, a.sub_type, l.geom, ST_Transform(l.geom, 3857), a.started_at::date
 		FROM (SELECT t.activity_id, l.geom `+heatmapTrackLinesSQL+` AND t.activity_id = $1) l
-		JOIN activities a ON a.id = l.activity_id`,
+		JOIN activities a ON a.id = l.activity_id WHERE `+heatmapStoredSQL,
 		activityID,
 	); err != nil {
 		return fmt.Errorf("insert lines: %w", err)

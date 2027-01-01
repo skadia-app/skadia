@@ -13,7 +13,7 @@ WITH candidates AS MATERIALIZED (
 {{allowed}}, area AS MATERIALIZED (
     SELECT ST_GeomFromEWKB($5) AS shape
 ), intersections AS (
-    SELECT a.id, a.parent_id, a.outing_id, a.is_electric, a.geom, a.sports
+    SELECT a.id, a.parent_id, a.outing_id, a.is_electric, a.geom, a.sport_type, a.sub_type
     FROM allowed a CROSS JOIN area f
     WHERE CASE WHEN $6::float8 IS NOT NULL
         THEN ST_DistanceSphere(a.geom, f.shape, $11::float8) <= $6 + 1e-8

@@ -66,7 +66,7 @@ func TestRestoreOne_DisplaySettings(t *testing.T) {
 			}
 
 			var settings string
-			var masked, heatmapInZone bool
+			var masked, heatmapInZone, onMap bool
 			var lines int
 			var manual []string
 			if err := db.Pool.QueryRow(ctx, `
@@ -76,9 +76,10 @@ func TestRestoreOne_DisplaySettings(t *testing.T) {
 				       (SELECT count(*) FROM heatmap_lines h WHERE h.activity_id = a.id),
 				       EXISTS (SELECT 1 FROM heatmap_lines h WHERE h.activity_id = a.id
 				                 AND ST_DWithin(h.geom::geography, ST_SetSRID(ST_MakePoint(-141.3, -51.7), 4326)::geography, 290)),
+				       (SELECT r.permitted FROM skadia_map_recordings(a.user_id, ARRAY[a.id]) r WHERE r.activity_id = a.id),
 				       a.manual_fields
 				FROM activities a JOIN activity_tracks t ON t.activity_id = a.id WHERE a.id = $1`, id).
-				Scan(&settings, &masked, &lines, &heatmapInZone, &manual); err != nil {
+				Scan(&settings, &masked, &lines, &heatmapInZone, &onMap, &manual); err != nil {
 				t.Fatal(err)
 			}
 			if want := fmt.Sprintf(`["public", true, {"heart_rate": false}, %t, false, true, false, true, false, true]`, excluded); settings != want {
@@ -88,11 +89,12 @@ func TestRestoreOne_DisplaySettings(t *testing.T) {
 				t.Errorf("set by hand = %v, want %s", manual, want)
 			}
 			// The zone limits only what others see, the owner's own lines stay whole.
-			if !masked || heatmapInZone == excluded {
-				t.Errorf("track masked = %t, heatmap in zone = %t, want true and %t", masked, heatmapInZone, !excluded)
+			if !masked || !heatmapInZone {
+				t.Errorf("track masked = %t, heatmap in zone = %t, want both", masked, heatmapInZone)
 			}
-			if (lines > 0) == excluded {
-				t.Errorf("%d heatmap lines with excluded = %t", lines, excluded)
+			// The lines are stored either way, the exclusion applies on reading.
+			if lines == 0 || onMap == excluded {
+				t.Errorf("%d map lines, on the map = %t with excluded = %t", lines, onMap, excluded)
 			}
 		})
 	}

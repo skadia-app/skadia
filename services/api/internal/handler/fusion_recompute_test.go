@@ -801,7 +801,7 @@ func TestFusionRecompute_MergedAgain(t *testing.T) {
 	inner := e.merge(req)
 	outer := e.merge(FusionMergeRequest{GroupID: req.GroupID, Sources: []string{inner, other}, FieldMap: map[string]string{"gps": inner, "power": inner, "cadence": inner, "gct": inner, "hr": other}})
 	e.due()
-	if n := e.srCount(`SELECT count(*) FROM heatmap_lines WHERE user_id = $1 AND activity_id <> $2`, e.userID, outer); n != 0 {
+	if n := e.srCount(`SELECT count(*) FROM heatmap_lines h JOIN skadia_map_recordings($1,ARRAY(SELECT activity_id FROM heatmap_lines WHERE user_id = $1)) USING (activity_id) WHERE permitted AND h.user_id = $1 AND activity_id <> $2`, e.userID, outer); n != 0 {
 		t.Errorf("%d activities below the merged one in the heatmap", n)
 	}
 	e.settled(outer)

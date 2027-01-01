@@ -356,7 +356,7 @@ func TestMigration_TileServerRole_PerUserTilesThroughDefiner(t *testing.T) {
 		}
 	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO activities (id, user_id, sport_type, started_at) VALUES ($1, $2, 'hiking', NOW())`,
+		`INSERT INTO activities (id, user_id, sport_type, started_at, has_gps) VALUES ($1, $2, 'hiking', NOW(), true)`,
 		activityID, ownerID,
 	); err != nil {
 		t.Fatalf("insert synthetic activity: %v", err)
@@ -522,9 +522,11 @@ func TestMigration_TileServerRole_DownRestoresAndUpReapplies(t *testing.T) {
 		t.Fatalf("begin: %v", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	_, poisDown := migrationSQLFilesByTopic(t, "pois_mvt")
-	if _, err := tx.Exec(ctx, poisDown); err != nil {
-		t.Fatalf("apply POI tiles down: %v", err)
+	for _, topic := range []string{"heatmap_outings", "pois_mvt"} {
+		_, down := migrationSQLFilesByTopic(t, topic)
+		if _, err := tx.Exec(ctx, down); err != nil {
+			t.Fatalf("%s down: %v", topic, err)
+		}
 	}
 	restoreHistoricalRoleGrants(ctx, t, tx)
 

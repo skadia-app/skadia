@@ -54,7 +54,7 @@ func TestMigration_HeatmapMvtRequireUser_EmptyWithoutUser(t *testing.T) {
 		t.Fatalf("insert synthetic user: %v", err)
 	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO activities (id, user_id, sport_type, started_at) VALUES ($1, $2, 'cycling', NOW())`,
+		`INSERT INTO activities (id, user_id, sport_type, started_at, has_gps) VALUES ($1, $2, 'cycling', NOW(), true)`,
 		activityID, userID,
 	); err != nil {
 		t.Fatalf("insert synthetic activity: %v", err)
@@ -111,6 +111,10 @@ func TestMigration_HeatmapMvtRequireUser_EmptyWithoutUser(t *testing.T) {
 	}
 
 	// Down restores the unfiltered result for a missing user_id.
+	_, mapDown := migrationSQLFilesByTopic(t, "heatmap_outings")
+	if _, err := tx.Exec(ctx, mapDown); err != nil {
+		t.Fatalf("down of the later tile function: %v", err)
+	}
 	if _, err := tx.Exec(ctx, downSQL); err != nil {
 		t.Fatalf("down: %v", err)
 	}

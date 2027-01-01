@@ -119,7 +119,7 @@ func TestOwnMapIgnoresPrivacyZones(t *testing.T) {
 	}
 
 	want := measure(t, 0)
-	if !slices.Equal(want.drawn, []string{"alone", "hidden map", "leg", "merged", "multisport", "primary"}) || want.areaKm2 <= 0 || len(want.boxes) == 0 {
+	if !slices.Equal(want.drawn, []string{"alone", "hidden map", "merged", "multisport", "primary"}) || want.areaKm2 <= 0 || len(want.boxes) == 0 {
 		t.Fatalf("without a zone: %+v", want)
 	}
 	for name, radius := range map[string]int{"zone on the way": 100, "zone around everything": 5000} {

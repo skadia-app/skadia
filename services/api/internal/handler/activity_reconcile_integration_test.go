@@ -677,7 +677,7 @@ func TestAssignActivitiesToTagSurfacesPostCommitReconcileError(t *testing.T) {
 
 // A writer can make a track visible between the rule's initial read and its
 // update. Both outer snapshots then say "excluded" even though the rule must
-// remove the newly published line.
+// hide the newly published line without erasing its geometry.
 func TestApplyRulesReconcilesInterveningHeatmapChange(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := &Handler{DB: &database.DB{Pool: pool}}
@@ -696,8 +696,11 @@ func TestApplyRulesReconcilesInterveningHeatmapChange(t *testing.T) {
 	if _, err := tx.Exec(ctx, "UPDATE activities SET exclude_from_heatmap=false WHERE id=$1", id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO heatmap_lines(user_id,activity_id,sport_type,activity_date,geom)
-      VALUES ($1,$2,'cycling',CURRENT_DATE,ST_SetSRID(ST_MakeLine(ST_MakePoint(1,2),ST_MakePoint(1.01,2.01)),4326))`, userID, id); err != nil {
+	if _, err := tx.Exec(ctx, `WITH track AS (
+		INSERT INTO activity_tracks(activity_id,track_full) VALUES ($2,ST_GeomFromText('LINESTRING(1 2,1.01 2.01)',4326))
+		RETURNING track_full
+	) INSERT INTO heatmap_lines(user_id,activity_id,sport_type,activity_date,geom,geom_3857)
+		SELECT $1,$2,'cycling',CURRENT_DATE,track_full,ST_Transform(track_full,3857) FROM track`, userID, id); err != nil {
 		t.Fatal(err)
 	}
 	rule := model.AutomationRule{
@@ -732,12 +735,13 @@ func TestApplyRulesReconcilesInterveningHeatmapChange(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	var excluded, visible bool
-	if err := pool.QueryRow(ctx, `SELECT exclude_from_heatmap, EXISTS(SELECT FROM heatmap_lines WHERE activity_id=$1)
-      FROM activities WHERE id=$1`, id).Scan(&excluded, &visible); err != nil {
+	var excluded, visible, stored bool
+	if err := pool.QueryRow(ctx, `SELECT a.exclude_from_heatmap, r.permitted, EXISTS(SELECT FROM heatmap_lines WHERE activity_id=$1)
+		FROM activities a CROSS JOIN skadia_map_recordings(a.user_id,ARRAY[a.id]) r WHERE a.id=$1 AND r.activity_id=a.id`,
+		id).Scan(&excluded, &visible, &stored); err != nil {
 		t.Fatal(err)
 	}
-	if !excluded || visible {
-		t.Fatalf("excluded=%t visible=%t, want excluded and no line", excluded, visible)
+	if !excluded || visible || !stored {
+		t.Fatalf("excluded=%t visible=%t stored=%t, want a hidden but stored line", excluded, visible, stored)
 	}
 }

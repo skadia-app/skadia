@@ -131,7 +131,7 @@ type activityWriteInputs struct {
 type activityWriteObserver func(before, after activityWriteInputs)
 
 var valueCheckInputsSQL = `SELECT id::text, ROW(` + strings.Join(valueCheckInputColumns, ", ") + `)::text,
-    ROW(sport_type, sub_type, is_virtual, exclude_from_heatmap)::text,
+    ROW(sport_type, sub_type, is_virtual)::text,
     COALESCE(is_electric, false), ` + countingFlagsSQL("activities") + `, COALESCE(sport_type = 'running', false),
     COALESCE(sport_type, ''), COALESCE(sub_type, '')
 	FROM activities WHERE id = ANY($1::uuid[]) AND user_id = $2

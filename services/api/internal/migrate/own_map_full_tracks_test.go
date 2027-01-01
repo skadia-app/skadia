@@ -33,7 +33,12 @@ type ownMapFixture struct {
 
 func newOwnMapFixture(t *testing.T) *ownMapFixture {
 	t.Helper()
-	pool, m := databaseBefore(t, "own_map_full_tracks")
+	return mapFixtureBefore(t, "own_map_full_tracks")
+}
+
+func mapFixtureBefore(t *testing.T, topic string) *ownMapFixture {
+	t.Helper()
+	pool, m := databaseBefore(t, topic)
 	before, err := ReadSchemaVersion(t.Context(), pool)
 	if err != nil {
 		t.Fatal(err)
@@ -275,8 +280,8 @@ func TestMigration_OwnMapFullTracks_RoundTrip(t *testing.T) {
 		}
 	}
 
-	// The application stores the same rows. Secondary recordings are not drawn
-	// by its rule and stay out.
+	// The application stores the same rows. By its later rule it also keeps
+	// those of an excluded recording. Secondary ones stay out of this check.
 	for name, id := range f.ids {
 		if strings.HasPrefix(name, "secondary") || strings.HasSuffix(name, "stored track") {
 			continue
@@ -289,6 +294,10 @@ func TestMigration_OwnMapFullTracks_RoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if f.lines("excluded") != full("excluded") {
+		t.Errorf("the application stores %q for the excluded recording", f.lines("excluded"))
+	}
+	upRows["excluded"] = f.rows()["excluded"]
 	if got := f.rows(); !maps.EqualFunc(got, upRows, slices.Equal) {
 		t.Errorf("the application stores other rows:\n%v\nmigration:\n%v", got, upRows)
 	}

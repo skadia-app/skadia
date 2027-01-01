@@ -32,14 +32,8 @@ var mapPassageSourceTemplate string
 //go:embed map_passage_source_edges.sql
 var mapPassageEdgesTemplate string
 
-// A passage reports the current recording sport. Require it to match
-// the filters as well as the saved line, including on each contributing leg.
-const mapPassageSportSQL = `AND public.skadia_sport_tuple_filter_matches(NULLIF(trim($2::json->>'sport_type'), ''), sport_type, sub_type)
-          AND (NULLIF(trim($2::json->>'sub_type'), '') IS NULL
-               OR sub_type = ANY(string_to_array(trim($2::json->>'sub_type'), ',')))`
-
 var mapPassageSourceSQL = strings.NewReplacer(
-	"{{allowed}}", mapAllowedSQL("$7", "$3", mapPassageSportSQL),
+	"{{allowed}}", mapAllowedSQL("$7", "$3"),
 	"{{title}}", ActivityDisplayTitleSQL("o"),
 ).Replace(mapPassageSourceTemplate)
 

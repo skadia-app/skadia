@@ -26,6 +26,8 @@ func TestMigration_VisibleMapLine_RoundTrip(t *testing.T) {
 		}
 		return result
 	}
+	_, mapDown := migrationSQLFilesByTopic(t, "heatmap_outings")
+	recordingsViewExec(t, tx, mapDown)
 	before := tile()
 	for _, sql := range []string{down, filterDown, filterUp, up} {
 		if _, err := tx.Exec(ctx, sql); err != nil {
