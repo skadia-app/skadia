@@ -979,6 +979,33 @@ func TestUserService_ClaimOfUserSchedules(t *testing.T) {
 	})
 }
 
+// Two fetches run at once cluster-wide, while two other bulk runs hold their
+// class.
+func TestUserService_FetchesHaveTheirOwnClass(t *testing.T) {
+	env := newEngineTestEnv(t)
+	b := newBlocker(true)
+	bulk := env.registerUserTask("bulk", b.run)
+	fetch := env.registerUserTask("fetch", b.run, func(d *Definition) { d.Resource = ResourceUserFetch })
+	a, other := env.engine("a"), env.engine("b")
+	for _, def := range []*Definition{bulk, fetch} {
+		for range 3 {
+			if _, err := a.StartUserRun(t.Context(), env.addUser("UTC"), def.Key, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	a.claimPass(context.Background())
+	other.claimPass(context.Background())
+	for _, def := range []*Definition{bulk, fetch} {
+		var running int
+		if err := env.pool.QueryRow(t.Context(), `SELECT count(*) FROM background_jobs WHERE task_key = $1 AND status = 'running' AND resource_class = $2`,
+			def.Key, def.Resource).Scan(&running); err != nil || running != 2 {
+			t.Errorf("%d runs of class %s, want 2, err=%v", running, def.Resource, err)
+		}
+	}
+	close(b.release)
+}
+
 // One user runs one job of a type at a time: a second due schedule of the
 // same task is left due by the unique index and runs after the first.
 func TestUserService_OneJobOfATypePerUser(t *testing.T) {
