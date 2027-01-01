@@ -19,6 +19,7 @@ func TestMountFrontendStaticServesSPAWithoutMaskingAPI404(t *testing.T) {
 	writeTestFile(t, filepath.Join(dir, "manifest.webmanifest"), `{"name":"Skadia","start_url":"/"}`)
 	writeTestFile(t, filepath.Join(dir, "assets", "app.js"), "console.log('app')")
 	writeTestFile(t, filepath.Join(dir, "basemap-assets", "v4-test", "fonts", "Noto Sans Regular", "0-255.pbf"), "glyphs")
+	writeTestFile(t, filepath.Join(dir, ".well-known", "security.txt"), "Contact")
 
 	router := chi.NewRouter()
 	router.Get("/api/v1/health", func(w http.ResponseWriter, _ *http.Request) {
@@ -38,6 +39,9 @@ func TestMountFrontendStaticServesSPAWithoutMaskingAPI404(t *testing.T) {
 	assertStaticResponse(t, router, "/api/v1/health", http.StatusNoContent, "", "")
 	assertStaticResponse(t, router, "/api/v1/missing", http.StatusNotFound, "", "")
 	assertStaticResponse(t, router, "/assets/missing.js", http.StatusNotFound, "", "")
+	assertStaticResponse(t, router, "/.well-known/oauth-protected-resource", http.StatusNotFound, "", "")
+	assertStaticResponse(t, router, "/.well-known/oauth-authorization-server/api/v1/mcp", http.StatusNotFound, "", "")
+	assertStaticResponse(t, router, "/.well-known/security.txt", http.StatusOK, "", "Contact")
 }
 
 func TestMountFrontendStaticLicenses(t *testing.T) {

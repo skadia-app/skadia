@@ -99,7 +99,9 @@ func frontendStaticHandler(root *os.Root) http.HandlerFunc {
 				return
 			}
 		}
-		if path.Ext(r.URL.Path) != "" {
+		// Programs look under /.well-known/ for descriptions of the server.
+		// The application shell would look like one.
+		if path.Ext(r.URL.Path) != "" || strings.HasPrefix(r.URL.Path, "/.well-known/") {
 			http.NotFound(w, r)
 			return
 		}

@@ -174,6 +174,15 @@ func TestNginxConfIncludesSecurityHeaders(t *testing.T) {
 	}
 }
 
+// A program that looks for a description of the server must not get the
+// application shell, which the image serves for every unknown path.
+func TestNginxHasNoWellKnownShell(t *testing.T) {
+	conf := strings.Join(nginxDirectives(readRepoFile(t, nginxSiteConf)), "\n")
+	if !strings.Contains(conf, "location ^~ /.well-known/ {\ntry_files $uri =404;\n}") {
+		t.Errorf("%s answers /.well-known/ with the application shell", nginxSiteConf)
+	}
+}
+
 func TestNginxSiteConfProblems(t *testing.T) {
 	inc := "    " + nginxIncludeHeaders + "\n"
 	cases := map[string]struct {
