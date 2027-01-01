@@ -4959,7 +4959,9 @@
     "dateRangeOptional": "Rango de fechas (opcional)",
     "skipDeleted": {
       "label": "Omitir las actividades eliminadas",
-      "desc": "Las actividades que has eliminado en Skadia no se vuelven a crear."
+      "desc": "Las actividades que has eliminado en Skadia no se vuelven a crear.",
+      "descWithMedia": "Las actividades que has eliminado en Skadia no se vuelven a crear. Sus fotos y vídeos solo se importan si coinciden con la hora de otra actividad.",
+      "descWithRoutes": "Las actividades y las rutas planificadas que has eliminado en Skadia no se vuelven a crear."
     },
     "conflict": {
       "title": "Para actividades que ya existen:",

@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import type { ImportOptions, ScanResult } from '@/api/importWizard'
 import { importCategoryLabel, importConflictStrategyOptions, importFoundLabel } from './importLabels'
+import { SkipDeletedOption } from './SkipDeletedOption'
 
 export type WizardPhase = 'scan' | 'config' | 'import'
 
@@ -129,6 +130,7 @@ export function ConfigPhase({ platform, scanResult, options, onChange, onStart }
   const selectedCategories = options.categories ?? categories
 
   const showDateRange = selectedCategories.includes('activities')
+  const deletedMedia = platform === 'strava' && selectedCategories.includes('media')
   const invalidRange = showDateRange && !!options.date_from && !!options.date_to && options.date_from > options.date_to
 
   return (
@@ -217,19 +219,12 @@ export function ConfigPhase({ platform, scanResult, options, onChange, onStart }
         </div>
       </div>
 
-      {platform === 'garmin' && showDateRange && (
-        <label className="flex gap-3 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={!options.include_deleted}
-            onChange={e => onChange({ ...options, include_deleted: !e.target.checked })}
-            className="mt-0.5 w-4 h-4 shrink-0 accent-accent-DEFAULT"
-          />
-          <span>
-            <span className="block text-sm font-medium">{t('importsPage.skipDeleted.label')}</span>
-            <span className="block text-xs text-neutral-500">{t('importsPage.skipDeleted.desc')}</span>
-          </span>
-        </label>
+      {(showDateRange || deletedMedia) && (
+        <SkipDeletedOption
+          also={deletedMedia ? 'media' : undefined}
+          includeDeleted={!!options.include_deleted}
+          onChange={include_deleted => onChange({ ...options, include_deleted })}
+        />
       )}
 
       <button

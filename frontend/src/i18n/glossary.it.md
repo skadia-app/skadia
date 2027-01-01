@@ -53,6 +53,7 @@
 - Compare recordings = Confronta le registrazioni, matches = corrispondenze, the same trip = la stessa uscita.
 - Quale sport hai praticato? — review sports = Verifica gli sport, keep as is = Lascia così, change sport = Cambia sport.
 - Attività duplicate durante l’importazione — enrich_missing = Completa e usa la registrazione migliore, replace_all = Sostituisci tutto, skip = Salta.
+- Elementi eliminati durante l’importazione — skip deleted activities = Salta le attività eliminate, belongs to a deleted recording = appartiene a una registrazione eliminata, photos and videos = foto e video.
 - segment course = tracciato di un segmento (la linea sulla mappa).
 - Direzione sui segmenti: course direction = direzione del percorso (come il segmento è tracciato oggi), opposite direction = direzione opposta; con profilo altimetrico e sugli impianti salita / discesa.
 - Classifica di un segmento: course (scelta della versione) = percorso, period = periodo (solo giorni di calendario), subtype = sottotipo, not specified = non indicato, people = persone (un posto per persona; mai «partecipanti»), place = posto («Posto 3 su 14 persone»; mai «rango»), own best time = miglior tempo personale (il tempo personale più veloce della classifica, compresi quelli privati), overall best time = miglior tempo assoluto (il tempo al primo posto), record = record, earlier course = percorso precedente (una versione non confrontabile senza periodo).

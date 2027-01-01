@@ -21,11 +21,12 @@ vi.mock('./ExportImportProgress', () => ({
   ExportImportProgress: ({ importError }: { importError: string | null }) => <p>{importError}</p>,
 }))
 
-async function configureUpload(platform: 'garmin' | 'strava', withProfile = false) {
+async function configureUpload(platform: 'garmin' | 'strava', withProfile = false, withMedia = false) {
   source.uploadZip.mockResolvedValue({
     source_path: '/synthetic-upload',
     scan_result: {
       activities: { found: 1, existing: 0, new: 1 },
+      media: withMedia ? { found: 1, existing: 0, new: 1 } : undefined,
       profile: withProfile ? { found: 1, existing: 0, new: 1 } : undefined,
     },
   })
@@ -66,24 +67,36 @@ describe('uploaded export start retry', () => {
     })
   })
 
-  it('leaves deleted activities of a Garmin export out unless asked for them', async () => {
-    source.start.mockResolvedValue('job-1')
-    const start = await configureUpload('garmin', true)
-    const box = () => screen.queryByRole('checkbox', { name: /importsPage\.skipDeleted\.label/ })
-    expect(box()).toBeChecked()
-    // Without activities there is nothing to leave out.
-    fireEvent.click(screen.getByText('importsPage.categories.activities'))
-    expect(box()).toBeNull()
-    fireEvent.click(screen.getByText('importsPage.categories.activities'))
-    fireEvent.click(box() as HTMLElement)
-    expect(box()).not.toBeChecked()
-    fireEvent.click(start)
-    expect(source.start.mock.calls[0]?.[2]).toMatchObject({ include_deleted: true })
-  })
+  it.each(['garmin', 'strava'] as const)(
+    'leaves deleted activities of a %s export out unless asked for them',
+    async platform => {
+      source.start.mockResolvedValue('job-1')
+      const start = await configureUpload(platform, true)
+      const box = () => screen.queryByRole('checkbox', { name: /importsPage\.skipDeleted\.label/ })
+      expect(box()).toBeChecked()
+      // Without activities there is nothing to leave out.
+      fireEvent.click(screen.getByText('importsPage.categories.activities'))
+      expect(box()).toBeNull()
+      fireEvent.click(screen.getByText('importsPage.categories.activities'))
+      fireEvent.click(box() as HTMLElement)
+      expect(box()).not.toBeChecked()
+      fireEvent.click(start)
+      expect(source.start.mock.calls[0]?.[2]).toMatchObject({ include_deleted: true })
+    },
+  )
 
-  it('offers no choice about deleted activities for a Strava export', async () => {
-    await configureUpload('strava')
-    expect(screen.queryByText('importsPage.skipDeleted.label')).toBeNull()
+  it('offers the choice about deleted activities for the media of a Strava export alone', async () => {
+    source.start.mockResolvedValue('job-1')
+    const start = await configureUpload('strava', false, true)
+    fireEvent.click(screen.getByText('importsPage.categories.activities'))
+    const box = screen.getByRole('checkbox', { name: /skipDeleted\.label.*descWithMedia/ })
+    fireEvent.click(box)
+    fireEvent.click(start)
+    expect(source.start.mock.calls[0]?.[1]).toEqual(['media'])
+    expect(source.start.mock.calls[0]?.[2]).toMatchObject({ include_deleted: true })
+    cleanup()
+    await configureUpload('strava', true)
+    expect(screen.queryByText('importsPage.skipDeleted.descWithMedia')).toBeNull()
   })
 
   it('submits the selected day and duplicate policy together', async () => {

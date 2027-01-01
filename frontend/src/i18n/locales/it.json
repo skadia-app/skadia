@@ -4959,7 +4959,9 @@
     "dateRangeOptional": "Intervallo date (opzionale)",
     "skipDeleted": {
       "label": "Salta le attività eliminate",
-      "desc": "Le attività che hai eliminato in Skadia non vengono create di nuovo."
+      "desc": "Le attività che hai eliminato in Skadia non vengono create di nuovo.",
+      "descWithMedia": "Le attività che hai eliminato in Skadia non vengono create di nuovo. Le loro foto e i loro video vengono importati solo se corrispondono all'orario di un'altra attività.",
+      "descWithRoutes": "Le attività e i percorsi pianificati che hai eliminato in Skadia non vengono creati di nuovo."
     },
     "conflict": {
       "title": "Per attività già esistenti:",
