@@ -29,6 +29,7 @@ import (
 // through each other. A name found in the database but not here is a new way to
 // the lines.
 var heatmapLinesObjects = map[string]string{
+	"function skadia_map_matches":        "checks line availability within the requested account when choosing a device",
 	"function skadia_filtered_map_lines": "does not limit the account: every caller has to add user_id = ...",
 	"function heatmap_lines_mvt":         "limits the rows to user_id of the parameters, which the tile proxy sets to the signed-in account",
 }
@@ -36,20 +37,20 @@ var heatmapLinesObjects = map[string]string{
 // heatmapLinesPlaces are the places in the program that name the table or one
 // of those objects: file and declaration, for SQL files the file alone.
 var heatmapLinesPlaces = map[string]string{
-	"services/api/internal/auth/gdpr_registry.go:GDPRRegistry":                          "names the table for deletion",
-	"services/api/internal/database/heatmap_db.go:StaleHeatmapActivities":               "checks for rows of the account's activities",
-	"services/api/internal/database/heatmap_db.go:rebuildActivityHeatmap":               "writer",
-	"services/api/internal/database/heatmap_db.go:insertHeatmapLinesTx":                 "writer",
-	"services/api/internal/database/terra_incognita.go:GetTerraIncognitaCoverage":       "explored area of the account, shown to its owner",
-	"services/api/internal/database/terra_incognita.go:GetTerraIncognitaCoverageCached": "explored area of the account, shown to its owner",
-	"services/api/internal/database/track_previews_db.go:loadTrackPreviewBBoxes":        "extent of the owner's activities in the map's inspector",
-	"services/api/internal/database/map_search.sql":                                     "the owner searches the map",
-	"services/api/internal/database/map_search_allowed.sql":                             "the owner searches the map",
-	"services/api/internal/database/map_passage_source.sql":                             "the owner compares passages on the map",
-	"services/martin/config.yaml":                                                       "tile source behind the tile proxy",
-	"scripts/cleanup_heatmap_teleport.sql":                                              "removes rows by hand",
-	"frontend/src/lib/mapHeatmap.ts":                                                    "address of the tiles for the signed-in account",
-	"frontend/src/pages/map/activityLayers.ts":                                          "name of the layer in those tiles",
+	"services/api/internal/auth/gdpr_registry.go:GDPRRegistry":                   "names the table for deletion",
+	"services/api/internal/database/heatmap_db.go:StaleHeatmapActivities":        "checks for rows of the account's activities",
+	"services/api/internal/database/heatmap_db.go:RebuildActivityHeatmapAtomic":  "writer",
+	"services/api/internal/database/heatmap_db.go:insertHeatmapLinesTx":          "writer",
+	"services/api/internal/database/terra_incognita.go:terraCoverage":            "explored area of the account, shown to its owner",
+	"services/api/internal/database/terra_incognita.go:terraLinesSQL":            "explored area of the account, shown to its owner",
+	"services/api/internal/database/track_previews_db.go:loadTrackPreviewBBoxes": "extent of the owner's activities in the map's inspector",
+	"services/api/internal/database/map_search.sql":                              "the owner searches the map",
+	"services/api/internal/database/map_search_allowed.sql":                      "the owner searches the map",
+	"services/api/internal/database/map_passage_source.sql":                      "the owner compares passages on the map",
+	"services/martin/config.yaml":                                                "tile source behind the tile proxy",
+	"scripts/cleanup_heatmap_teleport.sql":                                       "removes rows by hand",
+	"frontend/src/lib/mapHeatmap.ts":                                             "address of the tiles for the signed-in account",
+	"frontend/src/pages/map/activityLayers.ts":                                   "name of the layer in those tiles",
 }
 
 func TestHeatmapLinesReaders(t *testing.T) {

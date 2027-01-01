@@ -9,7 +9,7 @@ export const HEATMAP_MAX_ZOOM = 16
 export const HEATMAP_MAX_GAP_M = 2000
 // Bump with every change of the tile function or of all stored lines, or browsers can
 // show old tiles for up to an hour.
-const HEATMAP_TILE_VERSION = '3'
+const HEATMAP_TILE_VERSION = '4'
 
 const HEATMAP_LAYERS = [
   { id: 'heatmap-glow-outer', width: 16, opacity: 0.1, blur: 8 },

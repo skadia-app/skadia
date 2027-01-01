@@ -34,14 +34,13 @@ var mapSelectedSQL = mapQuery(`AND h.activity_id = ANY(ARRAY(
 func mapQuery(selection string) string {
 	return strings.NewReplacer(
 		"{{selection}}", selection,
-		"{{allowed}}", mapAllowedSQL("$8", "$9", ""),
+		"{{allowed}}", mapAllowedSQL("$8", "$9"),
 	).Replace(mapSearchTemplate)
 }
 
-func mapAllowedSQL(outing, transition, currentSport string) string {
+func mapAllowedSQL(outing, transition string) string {
 	return strings.NewReplacer(
 		"{{outing}}", outing,
-		"{{currentSport}}", currentSport,
 		"{{transition}}", transition,
 		"{{parent}}", multisportParentIDSQL,
 		"{{windowEdited}}", WindowEditedSQL("l.id"),
@@ -127,13 +126,13 @@ func readMapDetail(ctx context.Context, tx pgx.Tx, args []any, id string, incomp
 var mapListSQL = `
  , outings AS (
     SELECT h.outing_id,
-           array_agg(h.id::text ORDER BY h.id) FILTER (WHERE draw AND n = 1) AS ids,
+           array_agg(h.id::text ORDER BY h.id) FILTER (WHERE draw) AS ids,
            string_agg(sha256(ST_AsBinary(h.geom)), ''::bytea ORDER BY h.id)
-               FILTER (WHERE draw AND n = 1) AS fingerprint,
+               FILTER (WHERE draw) AS fingerprint,
            jsonb_agg(DISTINCT jsonb_build_object(
-               'sport_type', sport->>0, 'sub_type', sport->>1, 'is_electric', h.is_electric))
+               'sport_type', h.sport_type, 'sub_type', h.sub_type, 'is_electric', h.is_electric))
                FILTER (WHERE h.parent_id IS NOT NULL OR NOT has_parts) AS matching
-    FROM matched h CROSS JOIN LATERAL jsonb_array_elements(h.sports) WITH ORDINALITY t(sport,n)
+    FROM matched h
     GROUP BY h.outing_id
  )
  SELECT ` + activitySummarySQL("a") + `, o.ids, o.matching, o.fingerprint

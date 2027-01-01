@@ -145,8 +145,8 @@ func TestSplitActivity_Part2KeepsMapAndPrivacySettings(t *testing.T) {
 	}
 }
 
-// Part 2 is a GPS activity of its own: its stored track leaves out privacy
-// zones and it has its own share of the heatmap, unless it is excluded.
+// Part 2 has a masked public track and a full private line. Excluding the
+// activity from the heatmap hides its line without removing the stored track.
 func TestSplitActivity_Part2TrackAndHeatmap(t *testing.T) {
 	for _, excluded := range []bool{false, true} {
 		t.Run(fmt.Sprintf("excluded %t", excluded), func(t *testing.T) {
@@ -170,23 +170,25 @@ func TestSplitActivity_Part2TrackAndHeatmap(t *testing.T) {
 			jobs.srDrain()
 
 			const inZone = `ST_DWithin(%s::geography, ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography, 290)`
-			var hasGPS, masked, trackInZone, heatmapFull bool
+			var hasGPS, masked, trackInZone, heatmapFull, permitted bool
 			var lines int
 			if err := e.pool.QueryRow(e.ctx, `
 				SELECT a.has_gps, t.track_public IS NOT NULL,
 				       COALESCE(`+fmt.Sprintf(inZone, "t.track_public")+`, true),
 				       (SELECT count(*) FROM heatmap_lines h WHERE h.activity_id = a.id),
-				       NOT EXISTS (SELECT 1 FROM heatmap_lines h WHERE h.activity_id = a.id AND NOT ST_OrderingEquals(h.geom, t.track_full))
+				       NOT EXISTS (SELECT 1 FROM heatmap_lines h WHERE h.activity_id = a.id AND NOT ST_OrderingEquals(h.geom, t.track_full)),
+				       r.permitted
 				FROM activities a JOIN activity_tracks t ON t.activity_id = a.id
-				WHERE a.id = $1`, part2, *last.Lng, *last.Lat).Scan(&hasGPS, &masked, &trackInZone, &lines, &heatmapFull); err != nil {
+				JOIN LATERAL skadia_map_recordings(a.user_id, ARRAY[a.id]) r ON r.activity_id = a.id
+				WHERE a.id = $1`, part2, *last.Lng, *last.Lat).Scan(&hasGPS, &masked, &trackInZone, &lines, &heatmapFull, &permitted); err != nil {
 				t.Fatal(err)
 			}
 			if !hasGPS || !masked || trackInZone || !heatmapFull {
 				t.Errorf("part 2: has_gps=%t masked=%t track in zone=%t full heatmap=%t, want true, true, false, true",
 					hasGPS, masked, trackInZone, heatmapFull)
 			}
-			if (lines > 0) == excluded {
-				t.Errorf("part 2 has %d heatmap lines with excluded=%t", lines, excluded)
+			if lines == 0 || permitted == excluded {
+				t.Errorf("part 2 has %d heatmap lines, permitted=%t with excluded=%t", lines, permitted, excluded)
 			}
 		})
 	}

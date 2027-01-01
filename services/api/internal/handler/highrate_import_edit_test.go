@@ -97,3 +97,61 @@ func TestHighRateFITImportAndEdit(t *testing.T) {
 		t.Fatalf("edited FIT: high rate %v, %d points, endpoints %v/%v, first burst %v", high, count, first, last, burst)
 	}
 }
+
+// Import the second device after grouping and rebuild the primary from its
+// original recording. The tile must keep showing exactly the primary.
+func TestHeatmapOutingImportTrimRestore(t *testing.T) {
+	e := newRVTEnv(t)
+	e.srCleanupJobs()
+	e.setSwitch(false)
+	primary, _ := e.activity(highRateFIT(t, rvtStart, 40))
+	e.trQueueRebuild(primary)
+	e.srDrain()
+
+	raw := highRateFIT(t, rvtStart.Add(24*time.Hour), 40)
+	data, err := fitimport.ParseFIT(bytes.NewReader(raw), "second.fit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := importer.NewService(e.h.DB, nil, nil)
+	svc.Stage1Deps = e.h.Stage1Deps
+	result, err := svc.ProcessActivity(e.ctx, e.userID, data, raw, importer.ImportMetadata{ConflictStrategy: importer.StrategySkip})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondary := result.ActivityID
+	if _, err := e.h.DB.CreateRecordingGroup(e.ctx, e.userID, []string{primary, secondary}, primary, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.PostProcess(e.ctx, e.userID, secondary, data, "", "fit", "second.fit"); err != nil {
+		t.Fatal(err)
+	}
+
+	reader := mapFixture{t, e.h, e.userID}.boundReader()
+	check := func(stage string, points int) {
+		t.Helper()
+		e.srDrain()
+		var tile []byte
+		reader.page(`{"center":[10,40.002],"radius_m":30}`, "", 1)
+		// Zoom 12 tile containing both synthetic rides.
+		if err := e.pool.QueryRow(e.ctx, `SELECT heatmap_lines_mvt(12,2161,1550,json_build_object('user_id',$1::text))`, e.userID).Scan(&tile); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(tile, []byte(primary)) || bytes.Contains(tile, []byte(secondary)) {
+			t.Fatalf("%s: wrong device on the map", stage)
+		}
+		if n := e.srCount(`SELECT count(*) FROM heatmap_lines h JOIN activity_tracks t USING(activity_id)
+			WHERE h.user_id=$1 AND ST_OrderingEquals(h.geom,t.track_full)
+			  AND (activity_id=$2 OR (activity_id=$3 AND ST_NPoints(h.geom)=$4))`,
+			e.userID, secondary, primary, points); n != 2 {
+			t.Fatalf("%s: expected one stored line per device at the current length", stage)
+		}
+	}
+	check("import", 81)
+	e.ewtTrim(primary, 5, 30)
+	check("trim", 51)
+	e.ewtDiscard(primary)
+	// The trimmed track no longer covers the original interval, so the
+	// editor restores one position per second from the recording.
+	check("restore", 41)
+}

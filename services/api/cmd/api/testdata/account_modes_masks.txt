@@ -173,6 +173,7 @@ user_api_keys.key_hash secret
 /api/v1/activities/map-search.revision secret
 /api/v1/activities/{id}/edits/detect-gps-outliers.timestamps set
 activity_value_check_cache.input_hash secret
+terra_incognita_cache.fingerprint secret
 background_jobs.cursor_activity_id id
 route_publication_events.operation_input_hash secret
 route_publication_events.after_snapshot_hash secret

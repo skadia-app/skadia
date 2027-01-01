@@ -21,8 +21,7 @@ type CountingBatch struct {
 	CompanionActivities []string
 	// ActivityIDs are the changed activities that still exist, the sources
 	// of changed fusion results, the results of changed sources, and the
-	// multisport legs of all of them. Include group peers and their legs so
-	// a primary heatmap exclusion also clears existing tracks of secondaries.
+	// multisport legs of all of them, including group peers and their legs.
 	ActivityIDs []string
 	// SegmentIDs have efforts of these activities or of other recordings in
 	// their groups, lost those of a deleted one, or were ridden by an account

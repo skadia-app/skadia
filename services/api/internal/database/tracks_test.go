@@ -83,7 +83,7 @@ func TestRebuildActivityHeatmap_ExcludedAndConcurrentNoDuplicates(t *testing.T) 
 		t.Fatalf("heatmap_lines count after concurrent rebuilds = %d, want 1", lineCount)
 	}
 
-	// Marking the activity excluded and rebuilding must clear existing heatmap rows.
+	// Rebuilding an excluded recording preserves its geometry for reinstatement.
 	if _, err := pool.Exec(ctx, `UPDATE activities SET exclude_from_heatmap = true WHERE id = $1`, actID); err != nil {
 		t.Fatalf("set exclude_from_heatmap: %v", err)
 	}
@@ -93,12 +93,12 @@ func TestRebuildActivityHeatmap_ExcludedAndConcurrentNoDuplicates(t *testing.T) 
 	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM heatmap_lines WHERE activity_id = $1`, actID).Scan(&lineCount); err != nil {
 		t.Fatalf("count heatmap_lines after exclude: %v", err)
 	}
-	if lineCount != 0 {
-		t.Fatalf("heatmap_lines count after exclude = %d, want 0", lineCount)
+	if lineCount != 1 || heatmapPermitted(t, db, userID, actID) {
+		t.Fatalf("excluded recording must be hidden but retain one line, got %d", lineCount)
 	}
 }
 
-// The backfill adds missing rows, removes those of excluded activities and
+// The backfill adds missing rows, keeps those of excluded activities and
 // leaves the rest alone, also a track without a line besides a jump of the GPS
 // position. It draws a track that a privacy zone masks completely. It neither
 // writes the former point table nor treats an activity without points as out of
@@ -136,10 +136,10 @@ func TestBackfillHeatmapAll(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if n, err := db.BackfillHeatmapAll(ctx, userID); err != nil || n != 3 {
-		t.Fatalf("backfill = %d, %v; want the two activities without rows and the excluded one", n, err)
+	if n, err := db.BackfillHeatmapAll(ctx, userID); err != nil || n != 2 {
+		t.Fatalf("backfill = %d, %v; want the two activities without rows", n, err)
 	}
-	for id, want := range map[string]int{missing: 1, kept: 1, excluded: 0, masked: 1, jump: 0, foreign: 0} {
+	for id, want := range map[string]int{missing: 1, kept: 1, excluded: 1, masked: 1, jump: 0, foreign: 0} {
 		if got := heatmapLineCount(t, db, id); got != want {
 			t.Errorf("activity %s: %d lines, want %d", id, got, want)
 		}
@@ -216,8 +216,7 @@ func TestGetHeatmapSettings_UnreadableIsNoDefault(t *testing.T) {
 }
 
 // A multisport activity can be excluded while the rows of a part are rebuilt.
-// The counting_refresh job may then run before those rows are visible, so the
-// rebuild has to notice the change itself.
+// The lines must be stored and already hidden when the writer commits.
 func TestRebuildActivityHeatmap_ParentExcludedMeanwhile(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -262,9 +261,19 @@ func TestRebuildActivityHeatmap_ParentExcludedMeanwhile(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if n := heatmapLineCount(t, db, leg); n != 0 {
-		t.Errorf("%d lines of a part of an excluded multisport activity", n)
+	if n := heatmapLineCount(t, db, leg); n != 1 || heatmapPermitted(t, db, userID, leg) {
+		t.Errorf("excluded leg must be hidden but retain one line, got %d", n)
 	}
+}
+
+func heatmapPermitted(t *testing.T, db *DB, user, id string) bool {
+	t.Helper()
+	var permitted bool
+	if err := db.Pool.QueryRow(t.Context(), `SELECT EXISTS(SELECT FROM skadia_map_recordings($1,ARRAY[$2::uuid]) r
+		JOIN heatmap_lines h USING(activity_id) WHERE r.activity_id=$2 AND r.permitted)`, user, id).Scan(&permitted); err != nil {
+		t.Fatal(err)
+	}
+	return permitted
 }
 
 // The heatmap draws what counts there: not the parts of an excluded multisport
@@ -291,7 +300,7 @@ func TestHeatmapFollowsCounting(t *testing.T) {
 		t.Helper()
 		applyCountingChanges(t, db, userID)
 		for id, w := range want {
-			if got := heatmapLineCount(t, db, id) > 0; got != w {
+			if got := heatmapPermitted(t, db, userID, id); got != w {
 				t.Errorf("%s: activity %s drawn = %v, want %v", step, id, got, w)
 			}
 		}
@@ -307,7 +316,7 @@ func TestHeatmapFollowsCounting(t *testing.T) {
 	drawn("multisport activity excluded", map[string]bool{parent: false, leg: false, otherLeg: false})
 	exec(`UPDATE activities SET exclude_from_heatmap = true WHERE id = $1`, leg)
 	exec(`UPDATE activities SET exclude_from_heatmap = false WHERE id = $1`, parent)
-	drawn("one part excluded", map[string]bool{parent: true, leg: false, otherLeg: true})
+	drawn("one part excluded", map[string]bool{parent: false, leg: false, otherLeg: true})
 
 	source, merged := insert(nil), insert(nil)
 	if err := db.RebuildActivityHeatmapAtomic(t.Context(), userID, source); err != nil {

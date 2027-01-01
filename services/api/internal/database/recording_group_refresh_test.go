@@ -91,8 +91,7 @@ type groupRefreshFixture struct {
 }
 
 // setupGroupRefreshFixture creates a two-member group whose members use
-// different gear, then brings gear totals and heatmap rows into the state a
-// grouped secondary has: excluded from its gear totals and without heatmap rows.
+// different gear. Simulate a secondary without lines from an older writer.
 func setupGroupRefreshFixture(t *testing.T, db *DB) groupRefreshFixture {
 	t.Helper()
 	ctx := context.Background()
@@ -122,8 +121,11 @@ func setupGroupRefreshFixture(t *testing.T, db *DB) groupRefreshFixture {
 			t.Fatalf("initial heatmap rebuild: %v", err)
 		}
 	}
-	if n := heatmapLineCount(t, db, f.secondaryID); n != 0 {
-		t.Fatalf("secondary heatmap rows before dissolve = %d, want 0", n)
+	if heatmapLineCount(t, db, f.secondaryID) == 0 {
+		t.Fatal("a secondary must store its own lines")
+	}
+	if _, err := db.Pool.Exec(ctx, "DELETE FROM heatmap_lines WHERE activity_id = $1", f.secondaryID); err != nil {
+		t.Fatal(err)
 	}
 	if n := heatmapLineCount(t, db, f.primaryID); n == 0 {
 		t.Fatalf("primary heatmap rows before dissolve = 0, want > 0")
@@ -313,8 +315,7 @@ func TestSetRecordingGroupPrimary_RefreshesGearTotalsAndHeatmap(t *testing.T) {
 	if heatmapLineCount(t, db, f.secondaryID) == 0 {
 		t.Fatal("no heatmap restore of new primary")
 	}
-	// A demoted primary keeps its heatmap rows; frequency counting per group
-	// is handled separately (#181).
+	// A demoted primary keeps its heatmap rows for search.
 	if n := heatmapLineCount(t, db, f.primaryID); n == 0 {
 		t.Fatalf("demoted primary lost its heatmap rows")
 	}
@@ -646,8 +647,8 @@ func TestDeleteActivity_PrimaryOfThreeMemberGroup(t *testing.T) {
 	if _, count := gearTotals(t, db, stillSecondaryGear); count != 0 {
 		t.Fatalf("remaining secondary gear activities = %d, want 0", count)
 	}
-	if n := heatmapLineCount(t, db, stillSecondary); n != 0 {
-		t.Fatalf("remaining secondary got %d heatmap rows, want none restored", n)
+	if n := heatmapLineCount(t, db, stillSecondary); n == 0 {
+		t.Fatalf("remaining secondary got %d heatmap rows, want its track restored", n)
 	}
 }
 
@@ -656,15 +657,8 @@ func TestStaleHeatmapActivities_LeavesRowsOfSecondary(t *testing.T) {
 	ctx := context.Background()
 	f := setupGroupRefreshFixture(t, db)
 
-	// Give the secondary heatmap rows directly, as an import before grouping does.
-	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET is_group_secondary = FALSE WHERE id = $1`, f.secondaryID); err != nil {
-		t.Fatalf("clear flag: %v", err)
-	}
 	if err := db.RebuildActivityHeatmapAtomic(ctx, f.userID, f.secondaryID); err != nil {
 		t.Fatalf("build heatmap rows: %v", err)
-	}
-	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET is_group_secondary = TRUE WHERE id = $1`, f.secondaryID); err != nil {
-		t.Fatalf("set flag: %v", err)
 	}
 	before := heatmapLineCount(t, db, f.secondaryID)
 	if before == 0 {
@@ -679,8 +673,8 @@ func TestStaleHeatmapActivities_LeavesRowsOfSecondary(t *testing.T) {
 	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET exclude_from_heatmap = TRUE WHERE user_id = $1`, f.userID); err != nil {
 		t.Fatal(err)
 	}
-	if stale, err = db.StaleHeatmapActivities(ctx, f.userID, []string{f.primaryID, f.secondaryID}); err != nil || len(stale) != 2 {
-		t.Fatalf("stale = %v, %v; want both excluded activities", stale, err)
+	if stale, err = db.StaleHeatmapActivities(ctx, f.userID, []string{f.primaryID, f.secondaryID}); err != nil || len(stale) != 0 {
+		t.Fatalf("stale = %v, %v; exclusions must leave storage unchanged", stale, err)
 	}
 	other := insertGroupRefreshTestUser(t, db)
 	if stale, err = db.StaleHeatmapActivities(ctx, other, []string{f.primaryID, f.secondaryID}); err != nil || len(stale) != 0 {

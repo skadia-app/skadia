@@ -206,6 +206,11 @@ func (c *countingRun) refresh(batch database.CountingBatch) error {
 			return err
 		}
 	}
+	// An exclusion can change the explored area without changing a single
+	// stored line. Invalidate once per batch, even when no rebuild follows.
+	if err := db.InvalidateTerraIncognitaCacheErr(ctx, userID); err != nil {
+		c.failed = append(c.failed, err)
+	}
 	stale, err := db.StaleHeatmapActivities(ctx, userID, batch.ActivityIDs)
 	if err != nil {
 		c.failed = append(c.failed, err)

@@ -4,7 +4,7 @@
 -- width and $11 sphere radius. Return entire permitted lines for a hit.
 WITH candidates AS MATERIALIZED (
     SELECT DISTINCT h.activity_id
-    FROM public.skadia_filtered_map_lines($2) h
+    FROM public.heatmap_lines h
     WHERE h.user_id = $1 {{selection}} AND (
         h.geom && ST_MakeEnvelope(($3::float8[])[1], $3[2], $3[3], $3[4], 4326)
         OR h.geom && ST_MakeEnvelope(($4::float8[])[1], $4[2], $4[3], $4[4], 4326)
@@ -13,7 +13,7 @@ WITH candidates AS MATERIALIZED (
 {{allowed}}, area AS MATERIALIZED (
     SELECT ST_GeomFromEWKB($5) AS shape
 ), intersections AS (
-    SELECT a.id, a.parent_id, a.outing_id, a.is_electric, a.geom, a.sports
+    SELECT a.id, a.parent_id, a.outing_id, a.is_electric, a.geom, a.sport_type, a.sub_type
     FROM allowed a CROSS JOIN area f
     WHERE CASE WHEN $6::float8 IS NOT NULL
         THEN ST_DistanceSphere(a.geom, f.shape, $11::float8) <= $6 + 1e-8

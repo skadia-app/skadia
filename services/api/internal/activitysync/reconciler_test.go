@@ -70,10 +70,17 @@ func TestChangeDetectors_NoOpAndFields(t *testing.T) {
 		if !SidecarInputChanged(base, &changed) {
 			t.Errorf("changing %s must refresh the companion", area)
 		}
-		if HeatmapInputChanged(base, &changed) != (area == "heatmap") ||
+		if HeatmapInputChanged(base, &changed) ||
 			BestEffortInputChanged(base, &changed) || FilePathInputChanged(base, &changed) {
 			t.Errorf("unexpected refresh after changing %s", area)
 		}
+	}
+
+	// A group is checked when the map is read, too.
+	grouped := clone
+	grouped.IsGroupSecondary = true
+	if HeatmapInputChanged(base, &grouped) {
+		t.Error("joining a group must not rewrite the lines")
 	}
 
 	// The companion file also names the values set by hand.

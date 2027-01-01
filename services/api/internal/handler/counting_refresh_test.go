@@ -173,8 +173,12 @@ func TestCountingRefresh_Exclusions(t *testing.T) {
 	if e.load() != 100 {
 		t.Fatalf("counted again: load %v", e.load())
 	}
+	e.exec(`INSERT INTO terra_incognita_cache(user_id, radius_m, rings) VALUES ($1, 100, '{}')`, e.user)
 	set("heatmap", false)
-	if e.heat(toggled) || !e.heat(kept) || e.load() != 100 {
+	if e.count(`SELECT count(*) FROM terra_incognita_cache WHERE user_id = $1`, e.user) != 0 {
+		t.Fatal("an exclusion without a rebuild must clear explored coverage")
+	}
+	if !e.heat(toggled) || !e.heat(kept) || e.load() != 100 {
 		t.Fatalf("excluded from the heatmap: heat %v, other %v, load %v", e.heat(toggled), e.heat(kept), e.load())
 	}
 
@@ -288,7 +292,7 @@ func TestCountingRefresh_FailingStep(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = e.db.Pool.Exec(context.Background(), `DROP FUNCTION counting_test_fail() CASCADE`)
 	})
-	e.exec(`UPDATE activities SET exclude_from_heatmap = true, exclude_from_stats = true WHERE id = ANY($1::uuid[])`, []string{broken, fine})
+	e.exec(`UPDATE activities SET is_virtual = true, exclude_from_stats = true WHERE id = ANY($1::uuid[])`, []string{broken, fine})
 	e.db.StartCountingRefresh(t.Context(), e.user)
 	for attempt := range countingRefreshAttempts {
 		if e.pending() != 2 {
@@ -336,7 +340,7 @@ func TestCountingRefresh_SkipsCrashingActivity(t *testing.T) {
 	e := newCountingEnv(t)
 	broken, fine := e.activity(2, 40, 100), e.activity(1, 60, 90)
 	e.settle()
-	e.exec(`UPDATE activities SET exclude_from_heatmap = true WHERE id = ANY($1::uuid[])`, []string{broken, fine})
+	e.exec(`UPDATE activities SET is_virtual = true WHERE id = ANY($1::uuid[])`, []string{broken, fine})
 	e.db.StartCountingRefresh(t.Context(), e.user)
 	e.exec(`UPDATE background_jobs SET lease_claims = $2, lease_item = $3 WHERE user_id = $1 AND status = 'running'`,
 		e.user, database.LeaseJobMaxCrashes, broken)
@@ -354,7 +358,7 @@ func TestCountingRefresh_SkipsCrashingSteps(t *testing.T) {
 	e.settle()
 	exclude := func(on bool) {
 		t.Helper()
-		e.exec(`UPDATE activities SET exclude_from_heatmap = $2, exclude_from_stats = $2 WHERE id = $1`, id, on)
+		e.exec(`UPDATE activities SET is_virtual = $2, exclude_from_stats = $2 WHERE id = $1`, id, on)
 		e.db.StartCountingRefresh(t.Context(), e.user)
 	}
 	// The claim as a worker leaves it whose process ended in the step.
@@ -482,7 +486,7 @@ func TestCountingRefresh_KeepsAccountsApart(t *testing.T) {
 	mine, theirs := e.activity(1, 40, 100), other.activity(1, 60, 100)
 	e.settle()
 	other.settle()
-	e.exec(`UPDATE activities SET exclude_from_heatmap = true, exclude_from_stats = true WHERE id = ANY($1::uuid[])`, []string{mine, theirs})
+	e.exec(`UPDATE activities SET is_virtual = true, exclude_from_stats = true WHERE id = ANY($1::uuid[])`, []string{mine, theirs})
 	e.db.StartCountingRefresh(t.Context(), e.user)
 	drainCountingRefresh(t, e.h, e.user)
 	if e.heat(mine) || e.load() != 0 || e.pending() != 0 {
@@ -813,8 +817,8 @@ func TestCountingRefresh_AreasOfGroup(t *testing.T) {
 		t.Fatal("expected both devices to start with a stored track")
 	}
 	edit(model.Counting{"totals": false, "heatmap": false})
-	if e.heat(primary) || e.heat(secondary) || e.load() != 40 || groupRefreshGearActivities(t, e.db.Pool, e.gear) != 1 {
-		t.Fatal("heatmap exclusion must clear both tracks but leave load and usage intact")
+	if !e.heat(primary) || !e.heat(secondary) || e.load() != 40 || groupRefreshGearActivities(t, e.db.Pool, e.gear) != 1 {
+		t.Fatal("heatmap exclusion must preserve both stored tracks, load and usage")
 	}
 	edit(model.Counting{"gear": false})
 	if groupRefreshGearActivities(t, e.db.Pool, e.gear) != 0 || e.load() != 40 {

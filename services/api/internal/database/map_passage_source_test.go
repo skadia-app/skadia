@@ -185,16 +185,18 @@ func TestMapPassageSourcesGroups(t *testing.T) {
 	}
 	f.sources(nil, 2)
 	f.sources(map[string]string{"sport_type": ""}, 0)
-	// The saved line still has the old generic subtype.
+	// The other device alone cannot admit the outing.
 	f.sources(map[string]string{"sport_type": "cycling:"}, 0)
-	s := f.sources(map[string]string{"sport_type": "cycling"}, 1)[second]
+	f.sources(map[string]string{"sport_type": "cycling"}, 0)
+	s := f.sources(map[string]string{"sport_type": "running,cycling"}, 2)[second]
 	if s.OutingID != main || s.DeviceID != second || !s.DeviceStart.Equal(checkpointSecond(10)) || derefOr(s.Title, "") != "Outing" || derefOr(s.DisplayTitle, "") != "Outing" || s.SportType != "cycling" || derefOr(s.Timezone, "") != "Etc/UTC" || derefOr(s.SubType, "") != "road" || !s.IsElectric {
 		t.Fatalf("wrong source: %+v", s)
 	}
-	f.exec("UPDATE heatmap_lines SET sub_type='road' WHERE activity_id=$1", second)
-	f.sources(map[string]string{"sub_type": "road"}, 1)
-	f.exec("UPDATE activities SET sub_type=NULL WHERE id=$1", second)
 	f.sources(map[string]string{"sub_type": "road"}, 0)
+	f.exec("UPDATE activities SET sport_type='cycling',sub_type='road' WHERE id=$1", main)
+	f.sources(map[string]string{"sub_type": "road"}, 2)
+	f.exec("UPDATE activities SET sub_type=NULL WHERE id=$1", second)
+	f.sources(map[string]string{"sub_type": "road"}, 1)
 	f.exec("UPDATE activities SET hide_map=true WHERE id=$1", main)
 	f.sources(nil, 2)
 }

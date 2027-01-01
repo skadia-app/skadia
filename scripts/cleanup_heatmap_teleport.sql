@@ -54,8 +54,8 @@ DELETE FROM heatmap_lines
 WHERE activity_id IN (SELECT activity_id FROM teleport_activities);
 
 -- ────────────────────────────────────────────────────────────────────────────
--- Step 2: let the API rebuild the rows. Its counting_refresh job decides which
--- activities the heatmap shows and splits their tracks at GPS jumps.
+-- Step 2: let the API rebuild the rows. The counting_refresh job splits
+-- the full tracks of non-virtual GPS recordings at jumps.
 -- ────────────────────────────────────────────────────────────────────────────
 \echo ''
 \echo '=== Queue the activities for the counting_refresh job ==='
@@ -68,5 +68,4 @@ JOIN teleport_activities t ON t.activity_id = a.id;
 COMMIT;
 
 \echo ''
-\echo 'Done. The running API rebuilds the rows of the activities the heatmap shows.'
-\echo 'Other recordings of a group stay without rows.'
+\echo 'Done. The running API stores the lines of these activities again, unless they are virtual or have no GPS.'

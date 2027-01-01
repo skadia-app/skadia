@@ -113,8 +113,8 @@ func TestMigration_HeatmapLinesMvtActivityID_LiveMVT(t *testing.T) {
 		t.Fatalf("insert synthetic user: %v", err)
 	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO activities (id, user_id, sport_type, started_at)
-		 VALUES ($1, $2, 'cycling', NOW())`,
+		`INSERT INTO activities (id, user_id, sport_type, started_at, has_gps)
+		 VALUES ($1, $2, 'cycling', NOW(), true)`,
 		activityID, userID,
 	); err != nil {
 		t.Fatalf("insert synthetic activity: %v", err)
