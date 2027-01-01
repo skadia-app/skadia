@@ -5,7 +5,7 @@ import { HelpCircle, Check, X, Undo2, XIcon } from 'lucide-react'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { invalidateAfterLiftChange } from '@/lib/activityEditInvalidation'
 import { apiFetch } from '@/lib/auth'
-import { ApiError, throwOnApiResponse } from '@/api/client'
+import { throwOnApiResponse } from '@/api/client'
 import { fetchActivityStreams } from '@/api/activities'
 import { useToast } from '@/lib/toast'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -15,8 +15,10 @@ import LiftHelpModal from './LiftHelpModal'
 import { liftDisplayLabel } from './liftLabel'
 import LiftDetectionHeader from './LiftDetectionHeader'
 import DiscardLiftsDialog from './DiscardLiftsDialog'
-import { apiErrorCode, isLiftDetectionOff } from './liftErrors'
+import { isLiftRecomputeRunning, liftErrorKey } from './liftErrors'
 import { useLiftCandidates } from './useLiftCandidates'
+import { useLiftDecisionError } from './useLiftDecisionError'
+import { liftRecomputeKey, useLiftRecompute } from './useLiftRecompute'
 import { LoadFailed } from '@/components/gear/workshop/readState'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 
@@ -33,23 +35,9 @@ interface LiftReviewModalProps {
 }
 
 type ModalMode = 'compact' | 'expanded'
+// The failures of a bulk action are reported together.
+type LiftDecision = { id: string; bulk?: boolean }
 type MobileTab = 'list' | 'map'
-// F5: state-machine for the lift_recompute polling lifecycle.
-// idle      — no job in flight
-// starting  — job was triggered; waiting for the first poll showing running=true
-// running   — at least one poll confirmed running=true; waiting for running=false
-// done      — recompute finished; invalidation fired
-type JobPhase = 'idle' | 'starting' | 'running' | 'done'
-// Maximum time (ms) to wait in 'starting' before giving up.
-const JOB_START_TIMEOUT_MS = 30_000
-
-export function nextLiftJobPhase(phase: JobPhase, liftJobRunning: boolean | undefined): JobPhase {
-  if (phase === 'starting' && liftJobRunning === true) return 'running'
-  if (phase === 'starting' && liftJobRunning === false) return 'done'
-  if (phase === 'running' && liftJobRunning === false) return 'done'
-  return phase
-}
-
 // Color-coded source+confidence badge matching the inspector map's liftColor() colors.
 // Uses both color AND text to be accessible without color vision (F16 a11y fix).
 // Fix 6a: each badge has a localized title attribute.
@@ -82,20 +70,6 @@ function sourceConfidenceBadge(c: LiftCandidate, t: (key: string) => string) {
   )
 }
 
-function apiErrorStatus(err: unknown): number | undefined {
-  if (err instanceof ApiError) return err.status
-  const status = (err as { status?: unknown } | null)?.status
-  return typeof status === 'number' ? status : undefined
-}
-
-function apiErrorMessage(err: unknown): string {
-  if (err instanceof ApiError) {
-    const detail = err.json?.detail ?? err.json?.message
-    return typeof detail === 'string' ? detail : err.body || err.message
-  }
-  return err instanceof Error ? err.message : ''
-}
-
 export default function LiftReviewModal({
   open,
   onClose,
@@ -119,65 +93,9 @@ export default function LiftReviewModal({
   // Phase 11.9: help modal state — shared across all three HelpCircle triggers
   // (legend, pause-gap banner, modal header).
   const [helpOpen, setHelpOpen] = useState(false)
-  // F5: state machine for lift_recompute polling lifecycle — see JobPhase above.
-  const [jobPhase, setJobPhase] = useState<JobPhase>('idle')
-  // Expose a derived boolean to child components that only need a binary signal.
-  const jobRunning = jobPhase === 'starting' || jobPhase === 'running'
-  const startTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const { running: jobRunning, locked: detecting, follow: followDetection } = useLiftRecompute(activityId)
   const listItemRefs = useRef<Map<string, HTMLElement>>(new Map())
   const isDesktop = useMediaQuery('(min-width: 1024px)')
-
-  // Poll /jobs/active every 2 s while a job may be in flight (starting or running).
-  // TanStack Query v5 removed onSuccess from useQuery — side effects live in useEffect.
-  const { data: liftJobRunning } = useQuery({
-    queryKey: ['lift-recompute-poll', activityId],
-    queryFn: async () => {
-      const res = await apiFetch(`/api/v1/jobs/active`)
-      const body = (await res.json()) as { jobs: Array<{ job_type: string; entity_id?: string; status: string }> }
-      return body.jobs.some(
-        j => j.job_type === 'lift_recompute' && j.entity_id === activityId && j.status === 'running',
-      )
-    },
-    refetchInterval: jobRunning ? 2000 : false,
-    enabled: jobRunning,
-  })
-
-  // State-machine transitions on each poll result.
-  useEffect(() => {
-    const next = nextLiftJobPhase(jobPhase, liftJobRunning)
-    if (next === jobPhase) return
-    if (next === 'done') {
-      invalidateAfterLiftChange(qc, activityId)
-    }
-    setJobPhase(next)
-    // A fast recompute can complete before the first /jobs/active poll; in
-    // that case starting+false is success, not a failed start.
-  }, [liftJobRunning, jobPhase, qc, activityId])
-
-  // Timeout guard: if stuck in 'starting' for too long, transition to 'done'
-  // so the UI doesn't spin forever when a job never appears in the active list.
-  useEffect(() => {
-    if (jobPhase === 'starting') {
-      startTimeoutRef.current = setTimeout(() => {
-        setJobPhase(prev => {
-          if (prev !== 'starting') return prev
-          addToast({ type: 'warning', title: t('lift.review.toasts.jobNotStarted') })
-          return 'done'
-        })
-      }, JOB_START_TIMEOUT_MS)
-    } else {
-      if (startTimeoutRef.current !== null) {
-        clearTimeout(startTimeoutRef.current)
-        startTimeoutRef.current = null
-      }
-    }
-    return () => {
-      if (startTimeoutRef.current !== null) {
-        clearTimeout(startTimeoutRef.current)
-        startTimeoutRef.current = null
-      }
-    }
-  }, [jobPhase, addToast])
 
   const unreviewedCandidates = candidates.filter(c => !c.confirmed && !c.rejected_by_user)
   const n = unreviewedCandidates.length
@@ -228,6 +146,16 @@ export default function LiftReviewModal({
 
   const invalidateAfterBulk = useCallback(() => invalidateAfterLiftChange(qc, activityId), [qc, activityId])
 
+  const onDecisionError = useLiftDecisionError(activityId, followDetection)
+
+  // The lifts selected so far do not exist any more after a new detection.
+  const handleDetectionStarted = () => {
+    setSelectedIds(new Set())
+    setMultiSelectMode(false)
+    setHighlightedId(null)
+    return followDetection()
+  }
+
   const confirmAllMutation = useMutation({
     mutationFn: () =>
       throwOnApiResponse(apiFetch(`/api/v1/activities/${activityId}/lifts/confirm-all`, { method: 'POST' })),
@@ -236,6 +164,7 @@ export default function LiftReviewModal({
       setBulkActionDone(true)
       onClose()
     },
+    onError: onDecisionError,
   })
 
   const rejectAllMutation = useMutation({
@@ -246,6 +175,7 @@ export default function LiftReviewModal({
       setBulkActionDone(true)
       onClose()
     },
+    onError: onDecisionError,
   })
 
   const acknowledgeMutation = useMutation({
@@ -257,11 +187,12 @@ export default function LiftReviewModal({
   })
 
   const confirmMutation = useMutation({
-    mutationFn: (cid: string) =>
+    mutationFn: ({ id }: LiftDecision) =>
       throwOnApiResponse(
-        apiFetch(`/api/v1/activities/${activityId}/lift-candidates/${cid}/confirm`, { method: 'POST' }),
+        apiFetch(`/api/v1/activities/${activityId}/lift-candidates/${id}/confirm`, { method: 'POST' }),
       ),
     onSuccess: () => invalidateAfterBulk(),
+    onError: (err, { bulk }) => (bulk ? invalidateAfterBulk() : onDecisionError(err)),
   })
 
   const unconfirmMutation = useMutation({
@@ -270,51 +201,46 @@ export default function LiftReviewModal({
         apiFetch(`/api/v1/activities/${activityId}/lift-candidates/${cid}/unconfirm`, { method: 'PATCH' }),
       ),
     onSuccess: () => invalidateAfterBulk(),
-    onError: (err: unknown) => {
-      const msg =
-        apiErrorCode(err) === 'ALREADY_REJECTED'
-          ? t('lift.review.toasts.alreadyRejected')
-          : apiErrorMessage(err) || t('common.viewLoadError')
-      addToast({ type: 'error', title: msg })
-      // Re-fetch so the modal reflects the actual server-side state.
-      invalidateAfterBulk()
-    },
+    onError: onDecisionError,
   })
 
   const rejectMutation = useMutation({
-    mutationFn: (cid: string) =>
-      throwOnApiResponse(apiFetch(`/api/v1/activities/${activityId}/lift-candidates/${cid}`, { method: 'DELETE' })),
+    mutationFn: ({ id }: LiftDecision) =>
+      throwOnApiResponse(apiFetch(`/api/v1/activities/${activityId}/lift-candidates/${id}`, { method: 'DELETE' })),
     onSuccess: () => invalidateAfterBulk(),
+    onError: (err, { bulk }) => (bulk ? invalidateAfterBulk() : onDecisionError(err)),
   })
 
   const restoreMutation = useMutation({
     mutationFn: (cid: string) =>
       throwOnApiResponse(apiFetch(`/api/v1/lift-candidates/${cid}/restore`, { method: 'POST' })),
     onSuccess: () => invalidateAfterBulk(),
+    onError: onDecisionError,
   })
 
   const recalcMutation = useMutation({
+    mutationKey: liftRecomputeKey(activityId),
     mutationFn: () =>
       throwOnApiResponse(apiFetch(`/api/v1/activities/${activityId}/lifts/recalculate-all`, { method: 'POST' })),
     onSuccess: () => {
-      invalidateAfterBulk()
       setShowRecalcConfirm(false)
-      onClose()
+      return handleDetectionStarted()
     },
     onError: (err: unknown) => {
-      if (isLiftDetectionOff(err)) {
-        setShowRecalcConfirm(false)
-        addToast({ type: 'warning', title: t('lift.detectionHeader.masterOff') })
-      } else if (apiErrorStatus(err) === 409 || apiErrorCode(err) === 'LIFT_RECOMPUTE_RUNNING') {
-        addToast({ type: 'warning', title: t('lift.review.toasts.jobAlreadyRunning') })
-      } else {
+      const key = liftErrorKey(err)
+      if (!key) {
         addToast({ type: 'error', title: t('lift.review.toasts.recalculateFailed'), duration: 0 })
+        return
       }
+      setShowRecalcConfirm(false)
+      addToast({ type: 'warning', title: t(key) })
+      if (isLiftRecomputeRunning(err)) return handleDetectionStarted()
     },
   })
 
   const handleClose = () => {
-    if (!bulkActionDone) {
+    // There is nothing to acknowledge while the lifts are being replaced.
+    if (!bulkActionDone && !detecting) {
       acknowledgeMutation.mutate()
     }
     onClose()
@@ -356,7 +282,7 @@ export default function LiftReviewModal({
   })
 
   const handleBulkConfirm = async () => {
-    const results = await Promise.allSettled(bulkConfirmIds.map(id => confirmMutation.mutateAsync(id)))
+    const results = await Promise.allSettled(bulkConfirmIds.map(id => confirmMutation.mutateAsync({ id, bulk: true })))
     const failed = results.filter(r => r.status === 'rejected').length
     const succeeded = results.length - failed
     if (failed === 0) {
@@ -380,7 +306,7 @@ export default function LiftReviewModal({
   }
 
   const handleBulkReject = async () => {
-    const results = await Promise.allSettled(bulkRejectIds.map(id => rejectMutation.mutateAsync(id)))
+    const results = await Promise.allSettled(bulkRejectIds.map(id => rejectMutation.mutateAsync({ id, bulk: true })))
     const failed = results.filter(r => r.status === 'rejected').length
     const succeeded = results.length - failed
     if (failed === 0) {
@@ -403,6 +329,8 @@ export default function LiftReviewModal({
 
   if (!open) return null
 
+  const decisionsLocked = detecting || confirmAllMutation.isPending || rejectAllMutation.isPending
+
   // ── Compact mode ─────────────────────────────────────────────────────────────
   if (mode === 'compact') {
     const isSingleLift = n === 1
@@ -418,7 +346,7 @@ export default function LiftReviewModal({
             <div>
               <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{compactTitle}</h2>
               <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-                {t('lift.review.compactDescription')}
+                {detecting ? t('liftSection.detecting') : t('lift.review.compactDescription')}
               </p>
             </div>
             <button
@@ -452,21 +380,21 @@ export default function LiftReviewModal({
           <div className="flex flex-col gap-2 sm:grid sm:grid-cols-[1fr_1fr_1.2fr]">
             <button
               onClick={() => confirmAllMutation.mutate()}
-              disabled={confirmAllMutation.isPending || rejectAllMutation.isPending}
+              disabled={decisionsLocked}
               className="cursor-pointer rounded-lg border border-neutral-300 px-4 py-2.5 text-sm font-medium text-neutral-700 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800"
             >
               {confirmLabel}
             </button>
             <button
               onClick={() => rejectAllMutation.mutate()}
-              disabled={confirmAllMutation.isPending || rejectAllMutation.isPending}
+              disabled={decisionsLocked}
               className="cursor-pointer rounded-lg border border-neutral-300 px-4 py-2.5 text-sm font-medium text-neutral-700 transition-colors hover:bg-red-50 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-red-950/30 dark:hover:text-red-300"
             >
               {rejectLabel}
             </button>
             <button
               onClick={() => setMode('expanded')}
-              disabled={confirmAllMutation.isPending || rejectAllMutation.isPending}
+              disabled={decisionsLocked}
               className="cursor-pointer rounded-lg bg-accent-DEFAULT px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {t('lift.review.actions.review')}
@@ -486,6 +414,7 @@ export default function LiftReviewModal({
       <ul className="flex-1 overflow-y-auto divide-y divide-neutral-100 dark:divide-neutral-800">
         {displayedCandidates.map((c, idx) => {
           const isHighlighted = c.id === highlightedId
+          const withoutRide = c.source === 'osm' && !c.rejected_by_user && c.segment_effort_id === null
           const hasMapTrack = candidateHasMapTrack.get(c.id) ?? false
 
           // OSM-derived display label — empty object for heuristic rows or
@@ -551,7 +480,7 @@ export default function LiftReviewModal({
                   {c.confirmed && !c.rejected_by_user && (
                     <button
                       onClick={() => unconfirmMutation.mutate(c.id)}
-                      disabled={unconfirmMutation.isPending}
+                      disabled={detecting || unconfirmMutation.isPending}
                       aria-label={t('lift.review.actions.undo')}
                       title={t('lift.review.actions.undo')}
                       className={`${iconBtn} border-neutral-300 dark:border-neutral-600 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800`}
@@ -561,8 +490,8 @@ export default function LiftReviewModal({
                   )}
                   {!c.confirmed && !c.rejected_by_user && (
                     <button
-                      onClick={() => confirmMutation.mutate(c.id)}
-                      disabled={confirmMutation.isPending}
+                      onClick={() => confirmMutation.mutate({ id: c.id })}
+                      disabled={detecting || confirmMutation.isPending}
                       aria-label={t('common.confirm')}
                       title={t('common.confirm')}
                       className={`${iconBtn} border-green-300 dark:border-green-700 text-green-700 dark:text-green-400 hover:bg-green-50 dark:hover:bg-green-900/20`}
@@ -572,8 +501,8 @@ export default function LiftReviewModal({
                   )}
                   {!c.rejected_by_user && (
                     <button
-                      onClick={() => rejectMutation.mutate(c.id)}
-                      disabled={rejectMutation.isPending}
+                      onClick={() => rejectMutation.mutate({ id: c.id })}
+                      disabled={detecting || rejectMutation.isPending}
                       aria-label={t('lift.review.actions.reject')}
                       title={t('lift.review.actions.reject')}
                       className={`${iconBtn} border-red-300 dark:border-red-700 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20`}
@@ -581,12 +510,12 @@ export default function LiftReviewModal({
                       <X className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                   )}
-                  {c.rejected_by_user && (
+                  {(c.rejected_by_user || withoutRide) && (
                     <button
                       onClick={() => restoreMutation.mutate(c.id)}
-                      disabled={restoreMutation.isPending}
-                      aria-label={t('lift.review.actions.restore')}
-                      title={t('lift.review.actions.restore')}
+                      disabled={detecting || restoreMutation.isPending}
+                      aria-label={t(withoutRide ? 'lift.review.actions.findRide' : 'lift.review.actions.restore')}
+                      title={t(withoutRide ? 'lift.review.actions.findRide' : 'lift.review.actions.restore')}
                       className={`${iconBtn} border-neutral-300 dark:border-neutral-600 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800`}
                     >
                       <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -606,6 +535,10 @@ export default function LiftReviewModal({
                   >
                     · {c.confirmed ? t('lift.review.status.confirmed') : t('lift.review.status.open')}
                   </span>
+                )}
+                {/* A ride from map data counts through its stored ride, and only the detection with map data finds that. */}
+                {withoutRide && (
+                  <span className="text-amber-700 dark:text-amber-400">{t('lift.review.rideMissing')}</span>
                 )}
               </div>
 
@@ -638,14 +571,14 @@ export default function LiftReviewModal({
             </span>
             <button
               onClick={handleBulkConfirm}
-              disabled={confirmMutation.isPending || bulkConfirmIds.length === 0}
+              disabled={detecting || confirmMutation.isPending || bulkConfirmIds.length === 0}
               className="cursor-pointer rounded-lg border border-green-300 px-3 py-2 text-sm font-medium text-green-700 transition-colors hover:bg-green-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-green-700 dark:text-green-400 dark:hover:bg-green-900/20"
             >
               {t('common.confirm')}
             </button>
             <button
               onClick={handleBulkReject}
-              disabled={rejectMutation.isPending || bulkRejectIds.length === 0}
+              disabled={detecting || rejectMutation.isPending || bulkRejectIds.length === 0}
               className="cursor-pointer rounded-lg border border-red-300 px-3 py-2 text-sm font-medium text-red-600 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-700 dark:text-red-400 dark:hover:bg-red-900/20"
             >
               {t('lift.review.actions.reject')}
@@ -686,21 +619,21 @@ export default function LiftReviewModal({
     <div className="flex items-center gap-2 flex-wrap shrink-0">
       <button
         onClick={() => setShowRecalcConfirm(true)}
-        disabled={recalcMutation.isPending}
+        disabled={detecting}
         className="cursor-pointer rounded-lg border border-neutral-300 dark:border-neutral-600 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
       >
         {t('lift.review.actions.recalculate')}
       </button>
       <button
         onClick={() => rejectAllMutation.mutate()}
-        disabled={confirmAllMutation.isPending || rejectAllMutation.isPending}
+        disabled={decisionsLocked}
         className="cursor-pointer rounded-lg border border-neutral-300 dark:border-neutral-600 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
       >
         {t('lift.review.actions.rejectAll')}
       </button>
       <button
         onClick={() => confirmAllMutation.mutate()}
-        disabled={confirmAllMutation.isPending || rejectAllMutation.isPending}
+        disabled={decisionsLocked}
         className="cursor-pointer rounded-lg bg-accent-DEFAULT px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
       >
         {t('lift.review.actions.confirmAll')}
@@ -800,7 +733,7 @@ export default function LiftReviewModal({
                   <LiftDetectionHeader
                     activityId={activityId}
                     jobRunning={jobRunning}
-                    onJobStarted={() => setJobPhase('starting')}
+                    onJobStarted={handleDetectionStarted}
                     compact
                     osmSnapAvailable={osmSnapAvailable}
                     hasLiftsToDiscard={hasLiftsToDiscard}
@@ -877,7 +810,7 @@ export default function LiftReviewModal({
                 <LiftDetectionHeader
                   activityId={activityId}
                   jobRunning={jobRunning}
-                  onJobStarted={() => setJobPhase('starting')}
+                  onJobStarted={handleDetectionStarted}
                   compact
                   osmSnapAvailable={osmSnapAvailable}
                   hasLiftsToDiscard={hasLiftsToDiscard}

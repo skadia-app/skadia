@@ -7499,7 +7499,7 @@
         }
       },
       "toasts": {
-        "jobNotStarted": "El recálculo no apareció como job activo",
+        "mapDataMissing": "Sin datos cartográficos no se pueden detectar remontes. Activa la heurística.",
         "alreadyRejected": "El remonte ya está rechazado",
         "jobAlreadyRunning": "El job ya está en curso - espera",
         "recalculateFailed": "La nueva detección falló",
@@ -7527,6 +7527,7 @@
         "review": "Revisar",
         "undo": "Deshacer",
         "restore": "Restaurar",
+        "findRide": "Buscar de nuevo el trayecto",
         "endMultiSelect": "Finalizar selección múltiple",
         "multiSelect": "Selección múltiple",
         "recalculate": "Detectar de nuevo",
@@ -7541,6 +7542,7 @@
       "empty": "No se encontraron trayectos en remonte",
       "selectedCount_one": "{{count}} seleccionado",
       "selectedCount_other": "{{count}} seleccionados",
+      "rideMissing": "No cuenta: la detección con datos cartográficos no ha encontrado este trayecto.",
       "recalculate": {
         "title": "¿Detectar de nuevo?",
         "message": "¿Descartar todos los trayectos en remonte detectados para esta actividad y detectarlos de nuevo? También se pierden tus confirmaciones y rechazos. Los remontes detectados de nuevo solo cuentan cuando los confirmas.",
@@ -12929,6 +12931,7 @@
   "liftSection": {
     "title": "Trayectos en remonte",
     "detectionDisabled": "Detección de remontes desactivada para esta actividad",
+    "detecting": "Detectando remontes de nuevo …",
     "unconfirmedCount_one": "1 trayecto en remonte sin confirmar",
     "unconfirmedCount_other": "{{count}} trayectos en remonte sin confirmar",
     "rejectedCount_one": "{{count}} trayecto en remonte rechazado",

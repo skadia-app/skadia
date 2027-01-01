@@ -20,9 +20,8 @@ export function usePutLiftDetectionConfig(activityId: string) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (body: { osm?: boolean; heuristic?: boolean }) => putLiftDetectionConfig(activityId, body),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['lift-detection-config', activityId] })
-    },
+    // Callers show the stored setting again once the change is over.
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['lift-detection-config', activityId] }),
   })
 }
 
@@ -30,8 +29,7 @@ export function useResetLiftDetectionConfig(activityId: string) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: () => deleteLiftDetectionConfig(activityId),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['lift-detection-config', activityId] })
-    },
+    // Callers show the stored setting again once the change is over.
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['lift-detection-config', activityId] }),
   })
 }

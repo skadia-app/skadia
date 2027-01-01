@@ -7499,7 +7499,7 @@
         }
       },
       "toasts": {
-        "jobNotStarted": "Neuberechnung wurde nicht als aktiver Job sichtbar",
+        "mapDataMissing": "Ohne Kartendaten lassen sich keine Lifte erkennen. Schalte die Heuristik ein.",
         "alreadyRejected": "Lift ist bereits abgelehnt",
         "jobAlreadyRunning": "Job läuft bereits - bitte warten",
         "recalculateFailed": "Neuerkennung fehlgeschlagen",
@@ -7527,6 +7527,7 @@
         "review": "Prüfen",
         "undo": "Rückgängig",
         "restore": "Wiederherstellen",
+        "findRide": "Fahrt erneut suchen",
         "endMultiSelect": "Multi-Auswahl beenden",
         "multiSelect": "Multi-Auswahl",
         "recalculate": "Neu erkennen",
@@ -7541,6 +7542,7 @@
       "empty": "Keine Liftfahrten gefunden",
       "selectedCount_one": "{{count}} gewählt",
       "selectedCount_other": "{{count}} gewählt",
+      "rideMissing": "Zählt nicht: Die Erkennung mit Kartendaten hat diese Fahrt nicht gefunden.",
       "recalculate": {
         "title": "Neu erkennen?",
         "message": "Alle erkannten Liftfahrten dieser Aktivität verwerfen und neu erkennen lassen? Auch deine Bestätigungen und Ablehnungen gehen verloren. Die neu erkannten Lifte zählen erst, wenn du sie bestätigst.",
@@ -12929,6 +12931,7 @@
   "liftSection": {
     "title": "Liftfahrten",
     "detectionDisabled": "Lift-Erkennung für diese Aktivität deaktiviert",
+    "detecting": "Lifte werden neu erkannt …",
     "unconfirmedCount_one": "1 Liftfahrt unbestätigt",
     "unconfirmedCount_other": "{{count}} Liftfahrten unbestätigt",
     "rejectedCount_one": "{{count}} Liftfahrt abgelehnt",

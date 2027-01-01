@@ -7499,7 +7499,7 @@
         }
       },
       "toasts": {
-        "jobNotStarted": "Il ricalcolo non è apparso come job attivo",
+        "mapDataMissing": "Senza dati cartografici non è possibile rilevare impianti. Attiva l’euristica.",
         "alreadyRejected": "L’impianto è già stato rifiutato",
         "jobAlreadyRunning": "Job già in esecuzione - attendere",
         "recalculateFailed": "Nuova rilevazione non riuscita",
@@ -7527,6 +7527,7 @@
         "review": "Controlla",
         "undo": "Annulla",
         "restore": "Ripristina",
+        "findRide": "Cerca di nuovo la corsa",
         "endMultiSelect": "Termina selezione multipla",
         "multiSelect": "Selezione multipla",
         "recalculate": "Rileva di nuovo",
@@ -7541,6 +7542,7 @@
       "empty": "Nessuna corsa in impianto trovata",
       "selectedCount_one": "{{count}} selezionata",
       "selectedCount_other": "{{count}} selezionate",
+      "rideMissing": "Non conta: il rilevamento con i dati cartografici non ha trovato questa corsa.",
       "recalculate": {
         "title": "Rilevare di nuovo?",
         "message": "Eliminare tutte le corse in impianto rilevate per questa attività e rilevarle di nuovo? Andranno perse anche le tue conferme e i tuoi rifiuti. Gli impianti rilevati di nuovo contano solo dopo la tua conferma.",
@@ -12929,6 +12931,7 @@
   "liftSection": {
     "title": "Corse in impianto",
     "detectionDisabled": "Rilevamento impianti disattivato per questa attività",
+    "detecting": "Nuovo rilevamento degli impianti …",
     "unconfirmedCount_one": "1 corsa in impianto non confermata",
     "unconfirmedCount_other": "{{count}} corse in impianto non confermate",
     "rejectedCount_one": "{{count}} corsa in impianto rifiutata",
