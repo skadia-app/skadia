@@ -45,6 +45,38 @@ func trackPreviewSQL(track string, pixels, decimals int) string {
 	return `ST_AsGeoJSON(ST_Simplify(` + track + `, ` + trackPixelSQL(track, pixels) + `, true), ` + strconv.Itoa(decimals) + `)`
 }
 
+// trackPartsSQL is the FROM clause for the recordings with a stored track of
+// activity a: the activity itself, or the legs of a multisport activity. The
+// condition selects among them by their activity row source. The track is t.
+func trackPartsSQL(condition string) string {
+	return `public.skadia_activity_recording_sources r
+			JOIN activities source ON source.id = r.source_id AND source.user_id = r.user_id AND source.has_gps
+			JOIN activity_tracks t ON t.activity_id = source.id
+			WHERE r.root_id = a.id AND r.user_id = a.user_id AND (` + condition + `)`
+}
+
+// trackWithLegsSQL joins tracks.line, the track of activity a for a picture of
+// this size, or the tracks of its legs in the order of time. There is no line
+// drawn between two legs. A single track keeps the usual shape.
+//
+// The stored simplified line has a tolerance of 0.0001 degrees. On short tracks
+// that can span many pixels, so they come from the full geometry.
+func trackWithLegsSQL(pixels int, condition string) string {
+	return `CROSS JOIN LATERAL (
+		SELECT CASE WHEN ST_NumGeometries(lines) = 1 THEN ST_GeometryN(lines, 1) ELSE lines END AS line
+		FROM (
+			SELECT ST_Collect(COALESCE(
+				CASE WHEN ` + trackPixelSQL("t.bbox", pixels) + ` >= 0.0001 THEN t.track_simplified END,
+				t.track_full, t.track_simplified) ORDER BY r.source_started_at, r.source_id) AS lines
+			FROM ` + trackPartsSQL(condition) + `
+		) parts
+	) tracks`
+}
+
+// outdoorTrackSQL is the condition on a recording source that its track was
+// covered outside, which trackPartsSQL takes.
+const outdoorTrackSQL = `NOT COALESCE(source.is_virtual, false) AND NOT COALESCE(source.is_indoor, false)`
+
 func activityPreviewSQL(track string, pixels, decimals int) string {
 	return activitySummarySQL("a") + ", " + trackPreviewSQL(track, pixels, decimals)
 }

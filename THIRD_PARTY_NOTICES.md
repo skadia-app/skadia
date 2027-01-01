@@ -158,7 +158,11 @@ still carry attribution and usage obligations:
   - Map sprites (`v4` light and dark themes) are MIT-licensed and derived from
     `tangrams/icons`.
 - Copernicus GLO-30 DEM tiles are downloaded from the AWS Open Data mirror for
-  elevation workflows.
+  elevation workflows. Terrain pictures (`GET /api/v1/elevation/relief`) are
+  drawn from them and need this notice where they are shown: produced using
+  Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space
+  GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all
+  rights reserved.
 - BRouter RD5 segment files are downloaded from `brouter.de` when operators use
   the segment download workflow.
 - Nominatim and Photon are optional external geocoding fallbacks. Operators

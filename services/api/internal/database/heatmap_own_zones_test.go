@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // The owner sees every outing by the same rules, whether a privacy zone lies
@@ -96,7 +97,7 @@ func TestOwnMapIgnoresPrivacyZones(t *testing.T) {
 		}
 
 		list := slices.Collect(maps.Values(ids))
-		previews, err := db.GetTrackPreviews(ctx, user, list, len(list), 0)
+		previews, err := db.GetTrackPreviews(ctx, user, model.TrackPreviewsRequest{ActivityIDs: list, Limit: len(list)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -107,7 +108,7 @@ func TestOwnMapIgnoresPrivacyZones(t *testing.T) {
 				}
 			}
 		}
-		foreign, err := db.GetTrackPreviews(dbaccount.As(t.Context(), stranger), stranger, list, len(list), 0)
+		foreign, err := db.GetTrackPreviews(dbaccount.As(t.Context(), stranger), stranger, model.TrackPreviewsRequest{ActivityIDs: list, Limit: len(list)})
 		if err != nil || len(foreign.Items) != 0 {
 			t.Errorf("another account gets %+v, %v", foreign, err)
 		}

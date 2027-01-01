@@ -1,0 +1,48 @@
+package model
+
+import (
+	"encoding/json"
+	"strconv"
+)
+
+// LatestTour is the newest activity with a track that was covered outside, as
+// the dashboard shows it.
+type LatestTour struct {
+	ActivitySummary
+	WithoutLifts WithoutLifts `json:"without_lifts"`
+	// MaxElevationM is the highest point of the lines, lift rides included.
+	MaxElevationM *float64 `json:"max_elevation_m,omitempty"`
+	// Lines has the track, for a multisport activity one line per leg. The
+	// distance goes on from one line to the next. They are not cut at privacy
+	// zones, so they are only for the owner.
+	Lines [][]TourPoint `json:"lines"`
+}
+
+// TourPoint is a point of a track. Its JSON form is an array of longitude,
+// latitude, distance from the start and elevation, both in meters. The elevation
+// is null if it is unknown.
+type TourPoint struct {
+	Lng, Lat   float64
+	DistanceM  float64
+	ElevationM *float64
+}
+
+// MarshalJSON rounds to about a meter: the points are for a picture.
+func (p TourPoint) MarshalJSON() ([]byte, error) {
+	b := make([]byte, 0, 48)
+	b = append(b, '[')
+	b = strconv.AppendFloat(b, p.Lng, 'f', 5, 64)
+	b = append(b, ',')
+	b = strconv.AppendFloat(b, p.Lat, 'f', 5, 64)
+	b = append(b, ',')
+	b = strconv.AppendFloat(b, p.DistanceM, 'f', 0, 64)
+	b = append(b, ',')
+	if p.ElevationM == nil {
+		b = append(b, "null"...)
+	} else {
+		b = strconv.AppendFloat(b, *p.ElevationM, 'f', 1, 64)
+	}
+	return append(b, ']'), nil
+}
+
+var _ json.Marshaler = TourPoint{}

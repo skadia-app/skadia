@@ -132,11 +132,11 @@ type DEMSourceConfig struct {
 // DefaultGLO30 returns the Copernicus GLO-30 configuration.
 func DefaultGLO30(dataDir string) DEMSourceConfig {
 	return DEMSourceConfig{
-		ID:          "glo30",
+		ID:          SourceGLO30,
 		Label:       "Copernicus GLO-30",
 		ResolutionM: 30,
 		BaseURL:     "https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com",
-		OutputDir:   filepath.Join(dataDir, "glo30"),
+		OutputDir:   filepath.Join(dataDir, SourceGLO30),
 		TempDir:     filepath.Join(dataDir, "glo30_tiles"),
 	}
 }

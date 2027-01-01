@@ -5,6 +5,9 @@ type TrackPreviewsRequest struct {
 	ActivityIDs []string `json:"activity_ids"`
 	Limit       int      `json:"limit"`
 	Offset      int      `json:"offset"`
+	// IncludeLine adds track_geojson and IncludeNet adds without_lifts.
+	IncludeLine bool `json:"include_line"`
+	IncludeNet  bool `json:"include_net"`
 }
 
 // TrackPreviewTag is a minimal tag summary attached to a track preview item.
@@ -33,6 +36,11 @@ type TrackPreviewItem struct {
 	PhotoCount int                `json:"photo_count"`
 	FirstPhoto *TrackPreviewPhoto `json:"first_photo,omitempty"`
 	BBox       *[4]float64        `json:"bbox,omitempty"` // [minLng, minLat, maxLng, maxLat]
+	// TrackGeoJSON is a line for a small picture of the whole activity, not only
+	// of TrackIDs: one per leg of a multisport activity, without virtual ones.
+	// Like BBox it is not cut at privacy zones, so both are only for the owner.
+	TrackGeoJSON *string       `json:"track_geojson,omitempty"`
+	WithoutLifts *WithoutLifts `json:"without_lifts,omitempty"`
 }
 
 // TrackPreviewsResponse is the paginated response for POST /api/v1/activities/track-previews.

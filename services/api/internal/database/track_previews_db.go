@@ -32,8 +32,10 @@ const trackPreviewItemsSQL = `
 
 // GetTrackPreviews returns paginated, user-scoped activity metadata, tags, lead photo,
 // and bounding boxes of the owner's full map lines for the tracks of a batch of activity IDs in up to 4
-// indexed queries. A recording group is one item, whichever of its members are named.
-func (db *DB) GetTrackPreviews(ctx context.Context, userID string, activityIDs []string, limit, offset int) (*model.TrackPreviewsResponse, error) {
+// indexed queries, plus one for each addition the request asks for. A recording
+// group is one item, whichever of its members are named.
+func (db *DB) GetTrackPreviews(ctx context.Context, userID string, req model.TrackPreviewsRequest) (*model.TrackPreviewsResponse, error) {
+	activityIDs, limit, offset := req.ActivityIDs, req.Limit, req.Offset
 	items := make([]model.TrackPreviewItem, 0)
 	if len(activityIDs) == 0 {
 		return &model.TrackPreviewsResponse{
@@ -106,6 +108,9 @@ func (db *DB) GetTrackPreviews(ctx context.Context, userID string, activityIDs [
 		return nil, err
 	}
 	if err := db.loadTrackPreviewBBoxes(ctx, userID, items); err != nil {
+		return nil, err
+	}
+	if err := loadTrackPreviewAdditions(ctx, db.Pool, userID, req, pageIDs, items, indexByID); err != nil {
 		return nil, err
 	}
 
@@ -187,6 +192,86 @@ func loadTrackPreviewPhotos(ctx context.Context, q Querier, userID string, pageI
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("iterate track preview photos: %w", err)
+	}
+	return nil
+}
+
+// trackPreviewPixels is the size of the pictures that track_geojson is for, on
+// screens with two or three pixels per point.
+const trackPreviewPixels = 300
+
+// loadTrackPreviewAdditions loads what the request asks for beyond the usual.
+func loadTrackPreviewAdditions(ctx context.Context, q Querier, userID string, req model.TrackPreviewsRequest, pageIDs []string, items []model.TrackPreviewItem, indexByID map[string]int) error {
+	if req.IncludeLine {
+		if err := loadTrackPreviewLines(ctx, q, userID, pageIDs, items, indexByID); err != nil {
+			return err
+		}
+	}
+	if req.IncludeNet {
+		return loadTrackPreviewNet(ctx, q, userID, pageIDs, items, indexByID)
+	}
+	return nil
+}
+
+func loadTrackPreviewLines(ctx context.Context, q Querier, userID string, pageIDs []string, items []model.TrackPreviewItem, indexByID map[string]int) error {
+	rows, err := q.Query(ctx, `
+		SELECT a.id::text, `+trackPreviewSQL("tracks.line", trackPreviewPixels, 5)+`
+		FROM activities a
+		`+trackWithLegsSQL(trackPreviewPixels, outdoorTrackSQL)+`
+		WHERE a.user_id = $1 AND a.id = ANY($2::uuid[]) AND tracks.line IS NOT NULL
+	`, userID, pageIDs)
+	if err != nil {
+		return fmt.Errorf("query track preview lines: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var line *string
+		if err := rows.Scan(&id, &line); err != nil {
+			return fmt.Errorf("scan track preview line: %w", err)
+		}
+		if index, ok := indexByID[id]; ok {
+			items[index].TrackGeoJSON = line
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate track preview lines: %w", err)
+	}
+	return nil
+}
+
+// withoutLiftsSQL lists the columns of a model.WithoutLifts for activity a after
+// ActivityNetJoinSQL, in the order of withoutLiftsDest.
+const withoutLiftsSQL = `net.net_distance_m, net.net_elevation_gain_m, net.net_elevation_loss_m,
+		(net.net_distance_m < a.distance_m OR net.net_elevation_gain_m < a.elevation_gain_m
+		 OR net.net_elevation_loss_m < a.elevation_loss_m) IS TRUE`
+
+func withoutLiftsDest(n *model.WithoutLifts) []any {
+	return []any{&n.DistanceM, &n.ElevationGainM, &n.ElevationLossM, &n.Deducted}
+}
+
+func loadTrackPreviewNet(ctx context.Context, q Querier, userID string, pageIDs []string, items []model.TrackPreviewItem, indexByID map[string]int) error {
+	rows, err := q.Query(ctx, `
+		SELECT a.id::text, `+withoutLiftsSQL+`
+		FROM activities a `+ActivityNetJoinSQL()+`
+		WHERE a.user_id = $1 AND a.id = ANY($2::uuid[])
+	`, userID, pageIDs)
+	if err != nil {
+		return fmt.Errorf("query track preview values without lifts: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		net := &model.WithoutLifts{}
+		if err := rows.Scan(append([]any{&id}, withoutLiftsDest(net)...)...); err != nil {
+			return fmt.Errorf("scan track preview values without lifts: %w", err)
+		}
+		if index, ok := indexByID[id]; ok {
+			items[index].WithoutLifts = net
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate track preview values without lifts: %w", err)
 	}
 	return nil
 }

@@ -85,7 +85,7 @@ func (e *Error) Unwrap() error { return e.Err }
 func (p *Proxy) Admit(ctx context.Context, userID string) (done func(), err error) {
 	waiting, cancel := context.WithTimeout(ctx, waitTimeout)
 	defer cancel()
-	done, err = p.users.enter(waiting, userID)
+	done, err = p.users.Enter(waiting, userID)
 	if err != nil && ctx.Err() == nil {
 		err = p.noted(&Error{Code: CodeBusy, RetryAfter: minRetryAfter, Err: errors.New("a user loads too many tiles")})
 	}

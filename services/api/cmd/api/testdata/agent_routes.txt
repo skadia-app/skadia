@@ -17,6 +17,9 @@ tool query_activities
 tool get_activity_detail
   GET /api/v1/activities/{id}
 
+tool query_activities, get_activity_detail
+  GET /api/v1/activities/latest-tour
+
 tool update_activity_metadata, rename_activity, set_activity_gear
   PATCH /api/v1/activities/{id}
 
@@ -329,6 +332,9 @@ none connecting a Garmin account and choosing what it brings stays with the pers
   POST /api/v1/import/garmin/connection/compare
   POST /api/v1/import/garmin/connection/selection
   PUT /api/v1/import/garmin/connection/key
+
+none a picture of the terrain for a page, without data to read
+  GET /api/v1/elevation/relief
 
 none the conversation with the built-in assistant, which is an agent itself
   POST /api/v1/chat/sessions

@@ -16,6 +16,7 @@ import (
 	"github.com/paulmach/orb/encoding/mvt"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func (f passageSourceFixture) group(ids ...string) string {
@@ -82,7 +83,7 @@ func TestHeatmapOutingChanges(t *testing.T) {
 		}
 	}
 	beforeAndAfter(a, c)
-	preview, err := f.reader.GetTrackPreviews(dbaccount.As(ctx, f.user), f.user, []string{a, b}, 10, 0)
+	preview, err := f.reader.GetTrackPreviews(dbaccount.As(ctx, f.user), f.user, model.TrackPreviewsRequest{ActivityIDs: []string{a, b}, Limit: 10})
 	if err != nil || preview.Total != 1 || preview.Items[0].ID != a {
 		t.Fatal("expected a single grouped preview", err)
 	}

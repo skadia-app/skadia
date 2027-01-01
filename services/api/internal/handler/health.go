@@ -28,6 +28,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/reencrypt"
+	"github.com/skadia-app/skadia/services/api/internal/relief"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
@@ -95,6 +96,8 @@ type Handler struct {
 	PNGCache       *coverage.PNGCache // LRU cache for rendered PNG tiles
 
 	DEMSvc dem.Servicer // lazy mmap'd HGT service; nil when not configured
+	// Relief draws the terrain from the same files; nil: there is no picture.
+	Relief *relief.Renderer
 
 	// OfflineMap serves the basemap TileJSON and tiles; nil proxies the
 	// basemap to the tile server like every other source.

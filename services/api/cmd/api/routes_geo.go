@@ -17,6 +17,7 @@ func mountGeoRoutes(r chi.Router, h *handler.Handler) {
 	// DEM Elevation
 	r.Post("/elevation/query", h.QueryElevation)
 	r.Post("/elevation/profile", h.ElevationProfile)
+	r.Get("/elevation/relief", h.GetElevationRelief)
 
 	// Explored area
 	r.Get("/terra-incognita/coverage", h.GetTerraIncognitaCoverage)

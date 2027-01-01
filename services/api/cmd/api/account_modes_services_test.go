@@ -32,6 +32,7 @@ import (
 	"github.com/paulmach/orb"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/dem"
 	"github.com/skadia-app/skadia/services/api/internal/garminapi/garmintest"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
@@ -277,15 +278,24 @@ func writeModeFiles(t *testing.T, root string, db *pgxpool.Pool) {
 	if err := coverage.WriteTileGrids(&coverage.TileGrids{Layers: map[string]*coverage.CoverageGrid{coverage.LayerForest: forest}}, nil, filepath.Join(root, "routing", "coverage"), core, coverage.LayerForest); err != nil {
 		t.Fatal(err)
 	}
+	heights := filepath.Join(root, "dem_data_dir", dem.SourceGLO30)
+	if err := os.Mkdir(heights, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cell := filepath.Join(heights, "N01E001.hgt")
+	if err := os.WriteFile(cell, make([]byte, 1201*1201*2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The inventory records the time of the file, which is the same for each server.
+	built := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(cell, built, built); err != nil {
+		t.Fatal(err)
+	}
 	tiles := filepath.Join(root, "routing", "tiles")
-	heights := t.TempDir()
 	for _, dir := range []string{tiles, filepath.Join(root, "hotfolder")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if err := os.WriteFile(filepath.Join(heights, "N01E001.hgt"), make([]byte, 2*1201*1201), 0o600); err != nil {
-		t.Fatal(err)
 	}
 	if _, err := graph.BuildTile(t.Context(), db, graph.TileIDFromCoord(1, 1), tiles, []string{heights}, nil, nil); err != nil {
 		t.Fatal(err)
