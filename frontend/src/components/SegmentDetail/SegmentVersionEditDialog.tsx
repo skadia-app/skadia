@@ -1,3 +1,4 @@
+import { DictationTextarea } from '@/components/dictation/DictationTextarea'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -453,7 +454,7 @@ function VersionEditFormFields({
         <label htmlFor={noteId} className="block text-xs font-medium text-neutral-700 dark:text-neutral-300">
           {t('segmentEdit.change.noteLabel')}
         </label>
-        <textarea
+        <DictationTextarea
           id={noteId}
           rows={3}
           value={note}

@@ -100,6 +100,7 @@ export default function LLMConfigCard({
               </label>
               <input
                 type="text"
+                inputMode="url"
                 value={apiBase}
                 aria-label={t('llmSettings.fields.apiBaseUrl')}
                 onChange={e => edit({ apiBase: e.target.value })}

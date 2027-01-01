@@ -1,4 +1,5 @@
-import { type ReactNode, useState } from 'react'
+import { DictationTextarea } from '@/components/dictation/DictationTextarea'
+import { type ReactNode, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { ChangeTime, type ChangeTimeValue } from '../ChangeTime'
@@ -41,6 +42,7 @@ export function WorkEditor({
   onClose,
 }: WorkEditorProps) {
   const { t } = useTranslation()
+  const notesId = useId()
   const {
     options: { units },
   } = useUnitFormatters()
@@ -125,10 +127,16 @@ export function WorkEditor({
         {t('workshop.care.fields.description')}
         <input className={inputClass} value={description} onChange={change => setDescription(change.target.value)} />
       </label>
-      <label className={fieldClass}>
-        {t('workshop.care.fields.notes')}
-        <textarea className={inputClass} rows={2} value={notes} onChange={change => setNotes(change.target.value)} />
-      </label>
+      <div className={fieldClass}>
+        <label htmlFor={notesId}>{t('workshop.care.fields.notes')}</label>
+        <DictationTextarea
+          id={notesId}
+          className={inputClass}
+          rows={2}
+          value={notes}
+          onChange={change => setNotes(change.target.value)}
+        />
+      </div>
       <ChangeTime
         value={time}
         onChange={value => {

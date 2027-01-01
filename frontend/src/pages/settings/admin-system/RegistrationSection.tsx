@@ -188,6 +188,7 @@ export function RegistrationSection({ settings, smtpConfigured, onSaved }: Regis
           </label>
           <input
             type="text"
+            inputMode="url"
             value={appUrl}
             onChange={e => setAppUrl(e.target.value)}
             placeholder="https://skadia.example.com"

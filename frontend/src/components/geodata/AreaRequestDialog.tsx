@@ -2,6 +2,7 @@
 // The user picks a region of the catalogue or draws a rectangle, picks the
 // functions and may leave a note; the admins decide. The rectangle and the
 // note are visible to admins only.
+import { DictationTextarea } from '@/components/dictation/DictationTextarea'
 import { useId, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -215,7 +216,7 @@ export default function AreaRequestDialog({ maxPending, maxSqDeg: serverMaxSqDeg
             <label htmlFor={noteId} className="block text-sm font-medium text-neutral-800 dark:text-neutral-200">
               {t('geodata.requests.dialog.note')}
             </label>
-            <textarea
+            <DictationTextarea
               id={noteId}
               rows={3}
               maxLength={GEO_REQUEST_NOTE_MAX}

@@ -13,6 +13,7 @@ import AdminSettingsTab from '@/pages/settings/AdminSettingsTab'
 import { type AdminSubTab, resolveAdminSubTab } from '@/pages/settings/adminSubTabs'
 import { ExternalAgentsSection } from '@/pages/settings/externalAgents/ExternalAgentsSection'
 import { MLServiceSection } from '@/pages/settings/MLServiceSection'
+import { SpeechLanguageSection } from '@/pages/settings/SpeechLanguageSection'
 import { SpeechModelSection } from '@/pages/settings/SpeechModelSection'
 import { NotificationSettingsSection } from '@/pages/settings/NotificationSettingsSection'
 import { ValuePlausibilitySettingsSection } from '@/pages/settings/ValuePlausibilitySettingsSection'
@@ -148,6 +149,7 @@ export default function SettingsPage() {
               {isAdmin && featureConfigured(capabilities, 'ml_service') && <MLServiceSection />}
               {isAdmin && featureConfigured(capabilities, 'ml_service') && <SpeechModelSection />}
               <NotificationSettingsSection />
+              <SpeechLanguageSection />
               <UserLLMModelSettings />
               <ChatProfileSettings />
               <AssistantAccessSettings />

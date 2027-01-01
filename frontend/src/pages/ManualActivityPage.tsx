@@ -1,3 +1,4 @@
+import { DictationTextarea } from '@/components/dictation/DictationTextarea'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router-dom'
@@ -455,7 +456,7 @@ export default function ManualActivityPage() {
                 {t('manualActivity.fields.description')}{' '}
                 <span className="text-neutral-500 font-normal">{t('manualActivity.optional')}</span>
               </label>
-              <textarea
+              <DictationTextarea
                 value={description}
                 onChange={e => setDescription(e.target.value)}
                 placeholder={t('manualActivity.placeholders.description')}

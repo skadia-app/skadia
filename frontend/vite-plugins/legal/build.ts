@@ -117,7 +117,7 @@ function collect(
       requireEvidence(output.originalFileNames.length, file)
       for (const name of output.originalFileNames) {
         requireEvidence(
-          /^(?:node_modules\/country-flag-icons\/3x2\/[\w-]+\.svg|node_modules\/@fontsource-variable\/inter\/files\/[\w-]+\.woff2|src\/i18n\/locales\/[a-z]+\.json)$/.test(
+          /^(?:node_modules\/country-flag-icons\/3x2\/[\w-]+\.svg|node_modules\/@fontsource-variable\/inter\/files\/[\w-]+\.woff2|src\/i18n\/locales\/[a-z]+\.json|src\/lib\/dictation\/recorder\.worklet\.js)$/.test(
             name,
           ) &&
             path.extname(name) === path.extname(file) &&

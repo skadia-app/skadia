@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { SettingsSection } from '@/components/ui/SettingsSection'
+import { NO_DICTATION } from '@/lib/dictation/textField'
 import { useToast } from '@/lib/toast'
 import { AUTH_INPUT_CLASS } from '@/pages/auth/styles'
 import { putAdminSettings, type SettingsResponse } from '@/api/adminSettings'
@@ -69,6 +70,7 @@ function ProviderBlock({
               onChange={e => onClientIdChange(e.target.value)}
               disabled={clientIdLocked}
               placeholder="Client ID"
+              {...NO_DICTATION}
               className={`${AUTH_INPUT_CLASS} ${clientIdLocked ? 'opacity-50 cursor-not-allowed' : ''}`}
             />
             {clientIdLocked && <LockedHint fieldKey={clientIdKey} />}

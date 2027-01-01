@@ -1,3 +1,4 @@
+import { DictationTextarea } from '@/components/dictation/DictationTextarea'
 import { useState } from 'react'
 import { Send } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -85,12 +86,13 @@ export default function ReportComposer({ subjectKind, subjectId, targetVersionId
             <option value="named">{t('targetOverlays.reports.attribution.named')}</option>
             <option value="anonymous_public">{t('targetOverlays.reports.attribution.anonymousPublic')}</option>
           </select>
-          <textarea
+          <DictationTextarea
             value={description}
             onChange={event => setDescription(event.target.value)}
             disabled={disabled || busy}
             rows={2}
-            className="min-h-10 flex-1 rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950"
+            wrapperClassName="flex-1"
+            className="min-h-10 w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950"
             placeholder={t('targetOverlays.reports.placeholder')}
           />
           <button

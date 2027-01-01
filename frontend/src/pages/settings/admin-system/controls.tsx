@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react'
 import { useTranslation } from 'react-i18next'
+import { NO_DICTATION } from '@/lib/dictation/textField'
 import { AUTH_INPUT_CLASS } from '@/pages/auth/styles'
 import type { SettingsResponse } from '@/api/adminSettings'
 import { getField } from './settingsValues'
@@ -98,6 +99,7 @@ export function LabeledInput({
         type={type}
         value={value}
         onChange={e => onChange(e.target.value)}
+        {...NO_DICTATION}
         disabled={disabled}
         placeholder={placeholder}
         className={`${AUTH_INPUT_CLASS} ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}

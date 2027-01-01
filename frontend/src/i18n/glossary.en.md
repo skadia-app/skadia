@@ -63,7 +63,7 @@
 - Location menu — location tag = location tag, pointer coordinates = Pointer coordinates, map scale = Map scale.
 - Map ruler — ruler, measurement, measurement point, leg (between two consecutive points), straight line, along paths, bearing, perimeter, area (enclosed), elevation profile.
 - Photo search — graphics card, graphics memory, retry. Keep CPU unchanged.
-- Dictation — dictation for speaking instead of typing, speech model in the system status.
+- Dictation — dictation for speaking instead of typing, speech model in the system status, recording for what the microphone hears, recognizing while the text is still to come.
 - GPX preview — course, track, GPX route, standalone waypoint.
 - GPX — Save as route · Course already exists · Save a copy anyway.
 - Map menu — Tools.

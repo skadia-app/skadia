@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useDictation } from '@/components/dictation/dictationContext'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { ShortcutKeys } from '@/components/ui/ShortcutKeys'
 import {
@@ -72,6 +73,8 @@ function ShortcutRow({ id, bindings, changed, onSave }: ShortcutRowProps) {
   const [recording, setRecording] = useState(false)
   const [refusal, setRefusal] = useState<Refusal | { reason: PressProblem } | null>(null)
   const combo = bindings[id]
+  const dictation = useDictation()
+  const isOff = id === 'dictation' && (dictation?.availability ?? 'hidden') === 'hidden'
 
   const stop = () => {
     setRecording(false)
@@ -113,6 +116,9 @@ function ShortcutRow({ id, bindings, changed, onSave }: ShortcutRowProps) {
         <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
           {t(`${PREFIX}.items.${id}.description`)}
         </p>
+        {isOff && (
+          <p className="mt-0.5 text-xs text-neutral-500 italic dark:text-neutral-400">{t(`${PREFIX}.dictationOff`)}</p>
+        )}
       </div>
       <div className="flex shrink-0 flex-col gap-1.5 sm:max-w-xs sm:items-end">
         <div aria-live="polite">

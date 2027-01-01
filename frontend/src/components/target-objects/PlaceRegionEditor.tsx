@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import VisibilityAccessField from './VisibilityAccessField'
 import { placeKindLabel, regionKindLabel } from './targetLabels'
 import type { TargetGeometry, TargetPlaceKind, TargetRegionKind, TargetVisibility } from '@/api/targetObjects'
+import { NO_DICTATION } from '@/lib/dictation/textField'
 
 type EditorMode = 'place' | 'region'
 
@@ -158,6 +159,7 @@ export default function PlaceRegionEditor({
             value={geometryText}
             onChange={event => setGeometryText(event.target.value)}
             rows={mode === 'place' ? 3 : 5}
+            {...NO_DICTATION}
             className="w-full rounded-md border border-neutral-300 bg-white px-3 py-2 font-mono text-xs dark:border-neutral-700 dark:bg-neutral-900"
           />
         </label>

@@ -2,6 +2,7 @@
 // (several catalogue regions at once, or a rectangle drawn on a map),
 // features with presets and requirements, automatic updates, categories as
 // an expert option, and the plan of the change ("Was passiert").
+import { DictationTextarea } from '@/components/dictation/DictationTextarea'
 import { useId, useState } from 'react'
 import { useAreaDialogOptions } from './useAreaDialogOptions'
 import { useAreaDialogPlan } from './useAreaDialogPlan'
@@ -495,7 +496,7 @@ export default function AreaDialog({
                 <label htmlFor={requestNoteId} className="block font-medium">
                   {t('geodata.dialog.requestReply', { user: request.requester })}
                 </label>
-                <textarea
+                <DictationTextarea
                   id={requestNoteId}
                   rows={2}
                   maxLength={GEO_REQUEST_NOTE_MAX}
