@@ -1794,6 +1794,7 @@
       "geodataChangeArea": "Cambio de zona programado",
       "activityDerivedRefresh": "Actualizar datos de equipamiento y remontes",
       "geodataOfflineMap": "Mapa sin conexión",
+      "trailClosures": "Cierres de caminos",
       "valueCheck": "Comprobación de valores",
       "streamRecompute": "Recálculo de los datos del recorrido",
       "activitySportChanges": "Actualizar los valores tras un cambio de deporte",
@@ -14886,6 +14887,7 @@
       "panic": "Error interno",
       "insufficient_disk": "No hay suficiente espacio en disco",
       "owner_not_permitted": "Desactivada porque el propietario ya no puede ejecutar esta tarea",
+      "geo_notices_left_out": "No incluidos: avisos con licencia sin comprobar ({{unlicensed}}), entradas inservibles ({{skipped}}).",
       "failedWithoutReason": "La ejecución ha fallado. El mensaje técnico aparece debajo."
     },
     "catalog": {
@@ -14975,6 +14977,10 @@
       "geodata_offline_map": {
         "label": "Crear el mapa sin conexión",
         "description": "Descarga las teselas de las zonas con mapa sin conexión, las pasa a una versión más reciente cuando hace falta y elimina lo desactualizado. Se ejecuta a diario y empieza enseguida cuando se cambia el mapa sin conexión de una zona en la pestaña Datos."
+      },
+      "geo_notices_digitize_the_planet": {
+        "label": "Obtener cierres de caminos",
+        "description": "Carga cada hora los caminos y las zonas de escalada cerrados desde Digitize the Planet. Sin cambios bastan unas pocas consultas; una vez al día y al iniciarla a mano se carga todo. Si desactivas la tarea, el último estado sigue visible y se considera desactualizado tras 26 horas."
       }
     },
     "errors": {

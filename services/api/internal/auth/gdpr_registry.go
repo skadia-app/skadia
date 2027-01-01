@@ -265,6 +265,12 @@ var GDPRRegistry = map[string]TableCategory{
 	"geo_offline_state":   Global,
 	"geo_offline_cells":   Global,
 	"geo_offline_garbage": Global,
+	// Public notices about places, such as closed trails — instance-wide,
+	// no user_id.
+	"geo_notice_sources": Global,
+	"geo_notices":        Global,
+	"geo_notice_areas":   Global,
+	"geo_notice_ways":    Global,
 }
 
 // ExportedTables lists all tables exported via exportTable() in export_tables.go.

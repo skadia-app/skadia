@@ -1795,6 +1795,7 @@
       "geodataChangeArea": "Modifica di zona pianificata",
       "activityDerivedRefresh": "Aggiorna dati di attrezzatura e lift",
       "geodataOfflineMap": "Mappa offline",
+      "trailClosures": "Chiusure dei sentieri",
       "valueCheck": "Controllo dei valori",
       "streamRecompute": "Ricalcolo dei dati del percorso",
       "activitySportChanges": "Aggiorna i valori dopo un cambio di sport",
@@ -14886,6 +14887,7 @@
       "panic": "Errore interno",
       "insufficient_disk": "Spazio su disco insufficiente",
       "owner_not_permitted": "Disattivata, perché il proprietario non è più autorizzato a eseguirla",
+      "geo_notices_left_out": "Non ripresi: avvisi con licenza non verificata ({{unlicensed}}), voci inutilizzabili ({{skipped}}).",
       "failedWithoutReason": "L’esecuzione non è riuscita. Il messaggio tecnico è riportato sotto."
     },
     "catalog": {
@@ -14975,6 +14977,10 @@
       "geodata_offline_map": {
         "label": "Crea la mappa offline",
         "description": "Scarica i riquadri delle zone con mappa offline, li porta a una versione più recente quando serve e rimuove ciò che è obsoleto. Viene eseguita ogni giorno e parte subito quando la mappa offline di una zona viene modificata nella scheda Dati."
+      },
+      "geo_notices_digitize_the_planet": {
+        "label": "Recupera le chiusure dei sentieri",
+        "description": "Carica ogni ora i sentieri e le falesie chiusi da Digitize the Planet. Senza modifiche bastano poche richieste; una volta al giorno e con l'avvio manuale carica tutto. Se disattivi l'operazione, l'ultimo stato resta visibile e dopo 26 ore risulta non aggiornato."
       }
     },
     "errors": {

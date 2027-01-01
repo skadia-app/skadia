@@ -1795,6 +1795,7 @@
       "geodataChangeArea": "Geplante Gebietsänderung",
       "activityDerivedRefresh": "Ausrüstungs- und Liftdaten aktualisieren",
       "geodataOfflineMap": "Offline-Karte",
+      "trailClosures": "Wegsperrungen",
       "valueCheck": "Wertprüfung",
       "streamRecompute": "Verlaufsdaten neu berechnen",
       "activitySportChanges": "Werte nach Sportwechsel aktualisieren",
@@ -14886,6 +14887,7 @@
       "panic": "Interner Fehler",
       "insufficient_disk": "Nicht genug Speicherplatz",
       "owner_not_permitted": "Abgeschaltet, weil der Besitzer diese Aufgabe nicht mehr ausführen darf",
+      "geo_notices_left_out": "Nicht übernommen: Meldungen mit ungeprüfter Lizenz ({{unlicensed}}), unbrauchbare Einträge ({{skipped}}).",
       "failedWithoutReason": "Der Lauf ist fehlgeschlagen. Die technische Meldung steht darunter."
     },
     "catalog": {
@@ -14975,6 +14977,10 @@
       "geodata_offline_map": {
         "label": "Offline-Karte bauen",
         "description": "Lädt die Kartenkacheln der Gebiete mit Offline-Karte, hebt sie bei Bedarf auf einen neueren Stand und räumt Überholtes auf. Läuft täglich und startet sofort, wenn im Tab Daten die Offline-Karte eines Gebiets geändert wird."
+      },
+      "geo_notices_digitize_the_planet": {
+        "label": "Wegsperrungen abrufen",
+        "description": "Lädt stündlich gesperrte Wege und Kletterfelsen von Digitize the Planet. Ohne Änderung genügen wenige Anfragen; einmal am Tag und beim Start von Hand wird der ganze Bestand geladen. Schaltest du die Aufgabe ab, bleibt der letzte Stand sichtbar und gilt nach 26 Stunden als veraltet."
       }
     },
     "errors": {

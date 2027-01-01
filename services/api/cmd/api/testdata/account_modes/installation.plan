@@ -93,3 +93,10 @@ read a GET /api/v1/geodata/areas 200 has=:"Synthetic
 read a GET /api/v1/geodata/catalog 200 has=:"liechtenstein"
 read a GET /api/v1/geodata/requests 200 has=$request$
 write a DELETE /api/v1/geodata/requests/$request$ 204 foreign=404
+
+# Notices about places are the same for everyone; the source is a local one.
+# Their tables belong to no account, so the steps below show what it loaded.
+task system geo_notices.digitize_the_planet
+read a GET /api/v1/geo-notices/status 200 has=:"Synthetic
+read a GET /api/v1/geo-notices/1 200 has=:"Synthetic
+read a GET /api/v1/geo-notices/tiles/0/0/0 200 has=2026-05-01

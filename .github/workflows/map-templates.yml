@@ -3,7 +3,9 @@ name: Map templates
 # Asks the services behind the map templates (frontend/src/lib/mapLayerTemplates.ts)
 # and the shipped weather maps (migration map_layers_weather) whether they still
 # send images to browsers, still offer the layers and still name the terms of use
-# that were checked. A failed scheduled run opens an issue.
+# that were checked. Does the same for the terms and licenses of the trail
+# closures (services/api/internal/geonotice/sources.json). A failed scheduled
+# run opens an issue.
 
 on:
   schedule:
@@ -25,6 +27,7 @@ on:
       - frontend/src/lib/wmsCapabilities.ts
       - frontend/src/lib/wmsTime.ts
       - frontend/vitest.live.config.ts
+      - services/api/internal/geonotice/sources.json
       - services/api/internal/migrate/migrations/*_map_layers_weather.up.sql
 
 permissions:

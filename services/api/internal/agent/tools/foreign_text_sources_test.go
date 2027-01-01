@@ -19,8 +19,8 @@ import (
 // thirdPartyTextSources matches SQL that reads a table whose rows carry text
 // written by third parties: names from map data and activity geo tags,
 // segments (public segments of other users), document and photo content,
-// stored weather and reverse-geocoding results.
-var thirdPartyTextSources = regexp.MustCompile(`(?i)\b(?:FROM|JOIN)\s+(?:public\.)?(activity_geo_tags|osm_[a-z_]+|segments|segment_[a-z_]+|reverse_geocode_cache|heatmap_trail_matches|gear_documents|activity_photos|route_photos|activity_weather|target_places|target_regions|geo_name_gender_cache|route_course_publications)\b`)
+// stored weather and reverse-geocoding results, notices about places.
+var thirdPartyTextSources = regexp.MustCompile(`(?i)\b(?:FROM|JOIN)\s+(?:public\.)?(activity_geo_tags|osm_[a-z_]+|segments|segment_[a-z_]+|reverse_geocode_cache|heatmap_trail_matches|gear_documents|activity_photos|route_photos|activity_weather|target_places|target_regions|geo_name_gender_cache|geo_notice[a-z_]*|route_course_publications)\b`)
 
 // noneToolSourceReviews lists, per read tool that can return "none", the
 // third-party tables its code reaches with the reviewed reason why the

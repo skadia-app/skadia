@@ -137,6 +137,12 @@ still carry attribution and usage obligations:
   simplified) and is a derived database offered under the Open Database
   License 1.0: © OpenStreetMap contributors; extract boundaries © Geofabrik
   GmbH. See `services/api/internal/osm/catalog/CATALOG_LICENSE.md`.
+- Trail closures are loaded from Digitize the Planet
+  (<https://digitizetheplanet.org/>). Every notice carries its own license;
+  only notices under a license that was checked are stored and shown, with
+  their publisher, license and link. The checked licenses, the wording of the
+  terms and the day of the check are in
+  `services/api/internal/geonotice/sources.json`.
 - Protomaps PMTiles are used for offline basemap workflows. Preserve the
   Protomaps and OpenStreetMap attribution required by the downloaded data.
 - The PMTiles archive format code in `services/api/internal/offlinemap/pmtiles/`
