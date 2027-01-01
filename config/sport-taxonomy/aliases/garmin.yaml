@@ -159,6 +159,14 @@ aliases:
   sport_type: unknown
 - raw: para_sport
   sport_type: unknown
+- raw: badminton
+  sport_type: racket
+  sub_type: badminton
+- raw: ccr_diving
+  sport_type: diving
+  sub_type: ccr_diving
+- raw: multi_sport
+  sport_type: multisport
 - raw: pool_apnea
   sport_type: diving
   sub_type: apnea_pool
