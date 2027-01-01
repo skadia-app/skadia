@@ -4959,7 +4959,9 @@
     "dateRangeOptional": "Date range (optional)",
     "skipDeleted": {
       "label": "Skip deleted activities",
-      "desc": "Activities you deleted in Skadia are not created again."
+      "desc": "Activities you deleted in Skadia are not created again.",
+      "descWithMedia": "Activities you deleted in Skadia are not created again. Their photos and videos are only imported if they fit the time of another activity.",
+      "descWithRoutes": "Activities and planned routes you deleted in Skadia are not created again."
     },
     "conflict": {
       "title": "For activities that already exist:",

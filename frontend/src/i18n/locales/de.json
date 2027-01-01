@@ -4959,7 +4959,9 @@
     "dateRangeOptional": "Datumsbereich (optional)",
     "skipDeleted": {
       "label": "Gelöschte Aktivitäten überspringen",
-      "desc": "Aktivitäten, die du in Skadia gelöscht hast, werden nicht wieder angelegt."
+      "desc": "Aktivitäten, die du in Skadia gelöscht hast, werden nicht wieder angelegt.",
+      "descWithMedia": "Aktivitäten, die du in Skadia gelöscht hast, werden nicht wieder angelegt. Ihre Fotos und Videos werden nur importiert, wenn sie zeitlich zu einer anderen Aktivität passen.",
+      "descWithRoutes": "Aktivitäten und geplante Routen, die du in Skadia gelöscht hast, werden nicht wieder angelegt."
     },
     "conflict": {
       "title": "Bei bereits vorhandenen Aktivitäten:",

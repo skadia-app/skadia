@@ -4959,7 +4959,9 @@
     "dateRangeOptional": "Plage de dates (facultatif)",
     "skipDeleted": {
       "label": "Ignorer les activités supprimées",
-      "desc": "Les activités que tu as supprimées dans Skadia ne sont pas recréées."
+      "desc": "Les activités que tu as supprimées dans Skadia ne sont pas recréées.",
+      "descWithMedia": "Les activités que tu as supprimées dans Skadia ne sont pas recréées. Leurs photos et vidéos ne sont importées que si elles correspondent à l'heure d'une autre activité.",
+      "descWithRoutes": "Les activités et les itinéraires planifiés que tu as supprimés dans Skadia ne sont pas recréés."
     },
     "conflict": {
       "title": "Pour les activités déjà présentes :",

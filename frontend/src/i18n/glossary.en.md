@@ -53,6 +53,7 @@
 - Compare recordings to find matches for the same trip. A notification about possible recording groups omits the pair count.
 - Sport in recording groups — Review sports, Keep as is, Change sport.
 - Duplicate activities on import — enrich_missing = Fill gaps, use the better recording, replace_all = Replace everything, skip = Skip.
+- Deleted items on import — skip deleted activities = Skip deleted activities, belongs to a deleted recording = belongs to a recording you deleted, photos and videos = photos and videos.
 - Segment course = the line a segment follows on the map.
 - Direction on segments: course direction (as the segment runs today), opposite direction (never “reverse” or “normal”); with an elevation profile uphill / downhill, on lifts uphill ride / downhill ride.
 - Segment leaderboard: course (choice of the version), period (calendar days only), subtype, not specified, people (each person has one place; never “participants”), place (“Place 3 of 14 people”; never “rank”), own best time (the fastest own time of the ranking, private ones included), overall best time (the time in first place), record, earlier course (a version that does not compare and has no period).
