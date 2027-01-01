@@ -86,6 +86,33 @@ func (r *ComponentTypeResolver) Related(a, b string) bool {
 	return catalog.IsA(r.registry.ComponentTypes, b, a) || catalog.IsA(r.registry.ComponentTypes, a, b)
 }
 
+// EntryKind says what an entry of the equipment list is.
+type EntryKind string
+
+const (
+	EntryGear    EntryKind = "gear"
+	EntryPart    EntryKind = "part"
+	EntryUnknown EntryKind = "unknown"
+)
+
+// EntryKind reports whether the catalog lists a recorded type as whole gear or
+// as a part. Older versions kept parts such as chains as entries of their own.
+// The catalog lists consumables such as brake pads as gear types. They count as
+// parts.
+func (r *ComponentTypeResolver) EntryKind(text string) EntryKind {
+	text = strings.TrimSpace(text)
+	if listed, known := r.registry.GearTypes[text]; known || IsLegacyGearType(text) {
+		if listed.Role == "consumable" {
+			return EntryPart
+		}
+		return EntryGear
+	}
+	if _, known := r.Resolve(text); known {
+		return EntryPart
+	}
+	return EntryUnknown
+}
+
 // common returns the match that all other matches specialize.
 func (r *ComponentTypeResolver) common(keys []string) (string, bool) {
 	for _, candidate := range keys {

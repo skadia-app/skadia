@@ -1,6 +1,9 @@
 package gear
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestResolveComponentType(t *testing.T) {
 	r := Schema.ComponentTypeResolver()
@@ -134,6 +137,40 @@ func TestComponentTypeNamesResolve(t *testing.T) {
 					t.Errorf("%s synonym %s %q resolved to %q", ct.Key, language, label, got)
 				}
 			}
+		}
+	}
+}
+
+// The types of the catalog are whole gear or parts, never both, and the own
+// types of an account follow the kind they were added as.
+func TestEntryKind(t *testing.T) {
+	c, err := MergePersonalCatalog(Schema, PersonalCatalog{
+		GearTypes:      []GearType{{Key: "personal.kayak", ParentKey: "watercraft.kayak", Labels: LocalizedString{"en": "Custom kayak"}}},
+		ComponentTypes: []ComponentType{{Key: "personal.seat", ParentKey: "watercraft.seat", Labels: LocalizedString{"en": "Custom seat"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := c.ComponentTypeResolver()
+	want := map[string]EntryKind{
+		"personal.kayak": EntryGear, "personal.seat": EntryPart, "personal.deleted": EntryUnknown,
+		"e_bike": EntryGear, " chain ": EntryPart, "Kette": EntryPart, "seat": EntryUnknown, "other": EntryUnknown, "": EntryUnknown,
+	}
+	for _, g := range Schema.GearTypes {
+		want[g.Key] = EntryGear
+		if strings.HasPrefix(g.Key, "bike.consumable.") {
+			want[g.Key] = EntryPart
+		}
+	}
+	for _, p := range Schema.ComponentTypes {
+		if want[p.Key] != "" {
+			t.Errorf("%s is gear and a part", p.Key)
+		}
+		want[p.Key] = EntryPart
+	}
+	for text, kind := range want {
+		if got := r.EntryKind(text); got != kind {
+			t.Errorf("%q is %s, want %s", text, got, kind)
 		}
 	}
 }
