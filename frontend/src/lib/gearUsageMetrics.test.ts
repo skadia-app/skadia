@@ -48,6 +48,15 @@ describe('usage metrics', () => {
     ['moving_time_s', 3599, metric, '1 hr'],
     ['moving_time_s', 5400, metric, '1.5 hr'],
     ['elapsed_days', 1, metric, '1 day'],
+    ['elapsed_days', 0, metric, '0 days'],
+    ['elapsed_days', 0.25, metric, '6 hr'],
+    ['elapsed_days', -0.25, metric, '−6 hr'],
+    ['elapsed_days', 0.01, metric, '14.4 min'],
+    ['elapsed_days', 0.00001, metric, '1 min'],
+    ['use_days', 0.5, metric, '1 day'],
+    // 23.98 hours would read as 24 hours.
+    ['elapsed_days', 0.999, metric, '1 day'],
+    ['elapsed_days', 120.25, metric, '120 days'],
     ['activity_count', 1234, metric, '1,234'],
     ['distance_m', undefined, metric, '—'],
   ] as const)('formats %s %s', (key, value, units, text) => {

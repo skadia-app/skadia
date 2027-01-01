@@ -259,6 +259,13 @@ describe('MaintenanceAlerts', () => {
         current_value: 90 * 60,
         threshold_value: 10 * 3600,
       },
+      {
+        ...alert,
+        interval_id: 'i10',
+        component_name: 'Testkurbel',
+        current_value: 120.25,
+        threshold_value: 120,
+      },
     ])
     try {
       renderAlerts()
@@ -268,6 +275,9 @@ describe('MaintenanceAlerts', () => {
       expect(screen.getByRole('link', { name: /Testlager/ })).toHaveTextContent('13 Std. / 10 Std.')
       // Hours keep a tenth like minutes do: 90 minutes are 1.5 hours, not 2.
       expect(screen.getByRole('link', { name: /Testnabe/ })).toHaveTextContent('1,5 Std. / 10 Std.')
+      const crank = screen.getByRole('link', { name: /Testkurbel/ })
+      expect(crank).toHaveTextContent('120 Tg. / 120 Tg.')
+      expect(crank).toHaveTextContent('6 Std. überfällig')
     } finally {
       userPrefs.locale = 'en'
     }
