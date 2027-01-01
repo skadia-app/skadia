@@ -213,15 +213,15 @@ export const CROSS_ACTIVITY_QUERY_KEYS: readonly string[] = [
 ]
 
 /**
- * When `recompute_pending` turns false: the readers fed by the asynchronous
- * derived recompute (best efforts, segments, climbs, stops, intervals, laps)
- * and the cross-activity aggregates.
+ * When `recompute_pending` turns false: the detail with the computed training
+ * load, the readers fed by the asynchronous derived recompute (best efforts,
+ * segments, climbs, stops, intervals, laps) and the cross-activity aggregates.
  *
  * Deliberately omitted: `power-curve` (power is not a governed value),
  * `activity-sensors` and `activity-photos` (unaffected by the governed values).
  */
 export function invalidateAfterDerivedRecompute(qc: QueryClient, id: string): void {
-  for (const key of DERIVED_READER_KEYS) {
+  for (const key of ['activity', ...DERIVED_READER_KEYS]) {
     qc.invalidateQueries({ queryKey: [key, id] })
   }
   for (const key of CROSS_ACTIVITY_QUERY_KEYS) {

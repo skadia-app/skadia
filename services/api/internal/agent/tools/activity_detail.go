@@ -154,7 +154,7 @@ func detailSectionSQL(section string) (string, string) {
 		fields = `CASE WHEN load.computed IS NOT NULL THEN load.computed ELSE a.tss END AS training_load,
    CASE WHEN load.computed IS NOT NULL THEN 'computed_tss' WHEN a.tss IS NOT NULL THEN 'tss' END AS source,
    CASE WHEN load.computed IS NOT NULL THEN a.tss_method END AS method,
-   ` + database.TrainingLoadPendingSQL + ` AS calculation_pending, a.workout_rpe, a.workout_feel, a.intensity
+   ` + database.TrainingLoadPendingSQL + ` OR ` + database.TrainingLoadQueuedSQL + ` AS calculation_pending, a.workout_rpe, a.workout_feel, a.intensity
    FROM (SELECT CASE WHEN NOT ` + database.TrainingLoadPendingSQL + ` THEN a.computed_tss END AS computed) load`
 	case "recording":
 		fields = `a.is_round_trip, a.time_of_day, a.source,

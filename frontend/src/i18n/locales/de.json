@@ -3595,6 +3595,7 @@
     "avgStrokesPerLength": "Ø Züge/Bahn",
     "avgDistancePerStroke": "Ø Distanz/Zug",
     "avgDistancePerStrike": "Ø Distanz/Schlag",
+    "recomputePending": "Wird neu berechnet …",
     "tssMethods": {
       "powerNp": "Power-basiert (Normalized Power)",
       "powerAvg": "Power-basiert (Durchschnitt)",

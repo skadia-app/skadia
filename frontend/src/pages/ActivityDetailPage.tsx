@@ -13,6 +13,7 @@ import {
 } from './activities/detail/ActivityMeasurements'
 import { ActivityTrackDetail, ActivityTrackPiP, useActivityTrackDetail } from './activities/detail/ActivityTrackDetail'
 import { invalidateAfterLiftChange } from '@/lib/activityEditInvalidation'
+import { refetchWhileLoadPending } from '@/lib/trainingValues'
 import { canonicalUuid } from '@/lib/uuid'
 import { ACTIVITY_DETAIL_FRESH_MS, matchesRecording, matchingGroup } from '@/lib/recordingLabels'
 import { useCurrentUserId } from '@/providers/UserProvider'
@@ -44,7 +45,7 @@ import { ChartTabs } from '@/components/activity/ChartTabs'
 import ActivityOverview from '@/components/activity/ActivityOverview'
 import { CountingNote } from '@/components/activity/CountingNote'
 import { DerivedValuesNote } from '@/components/activity/DerivedValuesNote'
-import { useActivityValueCheck, useValueCheckSettle } from '@/hooks/useActivityValueCheck'
+import { isRecomputePolled, useActivityValueCheck, useValueCheckSettle } from '@/hooks/useActivityValueCheck'
 import RouteSimilarityCard from '@/components/analytics/RouteSimilarityCard'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
@@ -81,6 +82,8 @@ export default function ActivityDetailPage() {
     queryFn: () => fetchActivity(activeActivityId!),
     enabled: !!activeActivityId,
     staleTime: ACTIVITY_DETAIL_FRESH_MS,
+    // While the value check polls its light status, the end of that renews the detail.
+    refetchInterval: query => !isRecomputePolled(queryClient, activeActivityId) && refetchWhileLoadPending(query),
   })
 
   const activity = matchesRecording(loadedActivity, activeActivityId, userId) ? loadedActivity : undefined
@@ -160,7 +163,8 @@ export default function ActivityDetailPage() {
   const recordingGroup = matchingGroup(activity, loadedGroup)
 
   // The value check lives in its own query (never read from the detail) and
-  // is passed down; settle edges refresh everything computed from it.
+  // is passed down; settle edges refresh everything computed from it. It comes
+  // after the detail query, whose running read it waits for.
   const valueCheck = useActivityValueCheck(activeActivityId)
   useValueCheckSettle(activeActivityId, valueCheck, {
     groupId: recordingGroup?.id,

@@ -3595,6 +3595,7 @@
     "avgStrokesPerLength": "Brazadas medias/largo",
     "avgDistancePerStroke": "Distancia media/brazada",
     "avgDistancePerStrike": "Distancia media/golpe",
+    "recomputePending": "Recalculando …",
     "tssMethods": {
       "powerNp": "Basado en potencia (Normalized Power)",
       "powerAvg": "Basado en potencia (media)",

@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -57,6 +59,39 @@ func TestGetActivityReadsComputedMetrics(t *testing.T) {
 		t.Errorf("TSS method = %v, want power_np", shownValue(got.TSSMethod))
 	}
 	steadiness(got)
+	if got.LoadRecomputePending {
+		t.Error("load pending without a queued recompute")
+	}
+
+	// While a new load is due, the previous one stays and the answer says so.
+	job := uuid.NewString()
+	for _, due := range []struct{ name, start, end string }{
+		{"queued", `INSERT INTO activity_derived_recompute_queue (activity_id, user_id) SELECT id, user_id FROM activities WHERE id = $1`,
+			`DELETE FROM activity_derived_recompute_queue WHERE activity_id = $1`},
+		// After a merge the row waits for the merging process.
+		{"merged", `INSERT INTO activity_derived_recompute_queue (activity_id, user_id, retry_at)
+			SELECT id, user_id, now() + interval '10 minutes' FROM activities WHERE id = $1`,
+			`DELETE FROM activity_derived_recompute_queue WHERE activity_id = $1`},
+		{"other sport", `INSERT INTO activity_sport_changes (activity_id, moving_time) VALUES ($1, false)`,
+			`DELETE FROM activity_sport_changes WHERE activity_id = $1`},
+		{"new thresholds", `INSERT INTO background_jobs (id, user_id, job_type, status)
+			SELECT '` + job + `', user_id, '` + JobTypeLoadRecompute + `', 'running' FROM activities WHERE id = $1`,
+			`UPDATE background_jobs SET status = 'completed' WHERE id = '` + job + `' AND user_id = (SELECT user_id::text FROM activities WHERE id = $1)`},
+	} {
+		for _, step := range []struct {
+			sql  string
+			want bool
+		}{{due.start, true}, {due.end, false}} {
+			if _, err := setup.Pool.Exec(t.Context(), step.sql, activity.ID); err != nil {
+				t.Fatal(due.name, err)
+			}
+			got = read()
+			check("TSS, "+due.name, got.ComputedTSS, 71)
+			if got.LoadRecomputePending != step.want {
+				t.Errorf("%s: load pending = %t, want %t", due.name, got.LoadRecomputePending, step.want)
+			}
+		}
+	}
 
 	// A load that belongs to values being replaced is not shown, as in the
 	// training load curve.

@@ -71,6 +71,8 @@ function computeRangeStats(streams: StreamPoint[] | undefined, timeRange: [numbe
 interface MetricValue {
   display: string
   raw: number | null
+  /** The value is the previous one until the new one that is due is there. */
+  pending?: boolean
 }
 
 interface SourceMetrics {
@@ -147,6 +149,7 @@ function buildSourceMetrics(
     np: {
       display: fmtPower(np),
       raw: np,
+      pending: np != null && a?.load_recompute_pending,
     },
     avgCadence: {
       display:
@@ -263,6 +266,11 @@ export default function ComparisonSummaryTable({ metricColumnLabel }: Comparison
                       }`}
                     >
                       {m[key].display}
+                      {m[key].pending && (
+                        <p className="text-xs font-normal text-neutral-600 dark:text-neutral-300">
+                          {t('activityStats.recomputePending')}
+                        </p>
+                      )}
                     </td>
                   ))}
                 </tr>

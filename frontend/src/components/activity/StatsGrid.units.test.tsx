@@ -54,6 +54,18 @@ describe('StatsGrid unit preferences', () => {
     expect(screen.getByText(shown)).toBeInTheDocument()
   })
 
+  it('marks the values that are renewed with the training load while a new one is due', () => {
+    const values = { computed_tss: 71, normalized_power_w: 220, trimp: 88 }
+    const { rerender } = render(<StatsGrid activity={activity({ ...values, load_recompute_pending: true })} />)
+    for (const shown of ['71', '220 W', '88']) {
+      expect(screen.getByText(shown).parentElement).toHaveTextContent('Being recalculated …')
+    }
+    expect(screen.getAllByText('Being recalculated …')).toHaveLength(3)
+
+    rerender(<StatsGrid activity={activity(values)} />)
+    expect(screen.queryByText('Being recalculated …')).not.toBeInTheDocument()
+  })
+
   it.each([
     [2.4, 1.6],
     [0, null],

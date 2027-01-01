@@ -3595,6 +3595,7 @@
     "avgStrokesPerLength": "Mouvements moyens/longueur",
     "avgDistancePerStroke": "Distance moyenne/mouvement",
     "avgDistancePerStrike": "Distance moyenne/coup",
+    "recomputePending": "Recalcul en cours…",
     "tssMethods": {
       "powerNp": "Basé sur la puissance (Normalized Power)",
       "powerAvg": "Basé sur la puissance (moyenne)",

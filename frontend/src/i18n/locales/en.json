@@ -3595,6 +3595,7 @@
     "avgStrokesPerLength": "Avg strokes/length",
     "avgDistancePerStroke": "Avg distance/stroke",
     "avgDistancePerStrike": "Avg distance/strike",
+    "recomputePending": "Being recalculated …",
     "tssMethods": {
       "powerNp": "Power-based (Normalized Power)",
       "powerAvg": "Power-based (average)",

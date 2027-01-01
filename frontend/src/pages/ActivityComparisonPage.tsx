@@ -32,7 +32,7 @@ import {
 } from '@/lib/units'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { displayActivityTitle } from '@/lib/activityTitle'
-import { normalizedPower, trainingStressScore } from '@/lib/trainingValues'
+import { normalizedPower, refetchWhileLoadPending, trainingStressScore } from '@/lib/trainingValues'
 import { fieldUnit, formatSpeedValue, defaultSpeedMode } from '@/lib/sportFieldLabels'
 
 import { SportIcon } from '@/components/SportIcon'
@@ -151,6 +151,8 @@ interface MetricRow {
   labelKey: string
   getValue: (a: Activity) => string
   getRawValue: (a: Activity) => number | null | undefined
+  /** Renewed with the training load (`load_recompute_pending`). */
+  withLoad?: boolean
   higherIsBetter?: boolean // defaults to false (lower is better for time/speed)
 }
 
@@ -202,6 +204,7 @@ function metricRows(
       labelKey: 'np',
       getValue: a => fmtPower(normalizedPower(a)),
       getRawValue: normalizedPower,
+      withLoad: true,
       higherIsBetter: true,
     },
     {
@@ -211,6 +214,7 @@ function metricRows(
         return tss != null ? `${Math.round(tss)}` : '\u2014'
       },
       getRawValue: trainingStressScore,
+      withLoad: true,
     },
     {
       labelKey: 'calories',
@@ -244,6 +248,7 @@ export default function ActivityComparisonPage() {
     queries: ids.map(id => ({
       queryKey: ['activity', id],
       queryFn: () => fetchActivity(id),
+      refetchInterval: refetchWhileLoadPending,
     })),
   })
 
@@ -283,7 +288,8 @@ export default function ActivityComparisonPage() {
   )
 
   const isLoading = activityQueries.some(q => q.isLoading) || streamQueries.some(q => q.isLoading)
-  const hasError = activityQueries.some(q => q.isError) || streamQueries.some(q => q.isError)
+  // A failed refresh keeps the values that are already there.
+  const hasError = activityQueries.some(q => q.isError && !q.data) || streamQueries.some(q => q.isError)
   const bestIdxMap = useMemo(
     () =>
       rows.map(row => {
@@ -412,6 +418,11 @@ export default function ActivityComparisonPage() {
                       }`}
                     >
                       {row.getValue(a)}
+                      {row.withLoad && a.load_recompute_pending && row.getRawValue(a) != null && (
+                        <p className="text-xs font-normal text-neutral-600 dark:text-neutral-300">
+                          {t('activityStats.recomputePending')}
+                        </p>
+                      )}
                     </td>
                   ))}
                 </tr>

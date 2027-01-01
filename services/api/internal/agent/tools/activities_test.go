@@ -1054,6 +1054,16 @@ func TestRecordingDetails(t *testing.T) {
 	if load["source"] != "computed_tss" || load["method"] != "hr_avg" || load["training_load"] != 0.0 || load["workout_rpe"] != 4.0 || load["workout_feel"] != 2.0 || numberValue(row["tss"]) != 35 {
 		t.Fatal(row)
 	}
+	// A load that still counts while a new one is due is given as such.
+	if load["calculation_pending"] != false {
+		t.Fatal(load)
+	}
+	f.exec(t, `INSERT INTO activity_derived_recompute_queue (activity_id, user_id) VALUES ($1, $2)`, id["ride"], f.userID)
+	load = read("ride", "effort")["effort"].(map[string]any)
+	if load["source"] != "computed_tss" || load["calculation_pending"] != true {
+		t.Fatal(load)
+	}
+	f.exec(t, `DELETE FROM activity_derived_recompute_queue WHERE activity_id = $1`, id["ride"])
 	for _, pending := range []string{"load", "totals"} {
 		f.exec(t, `UPDATE activities SET rule_unavailable_sources=ARRAY[$2::text] WHERE id=$1`, id["ride"], pending)
 		load = read("ride", "effort")["effort"].(map[string]any)

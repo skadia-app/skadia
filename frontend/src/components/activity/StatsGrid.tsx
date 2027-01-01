@@ -41,6 +41,8 @@ interface StatItem {
   secondary?: string
   origin?: string
   lift?: boolean
+  /** The value is the previous one until the new one that is due is there. */
+  pending?: boolean
   /** Value check marker next to the label. */
   marker?: ReactNode
   /** Value check metric the label opens in the corrections dialog. */
@@ -238,6 +240,7 @@ export function StatsGrid({
           label: 'NP',
           value: fmtPower(npValue),
           title: t('activityStats.normalizedPower'),
+          pending: activity.load_recompute_pending,
         }
       : null,
 
@@ -278,6 +281,7 @@ export function StatsGrid({
         label: `TSS${methodSuffix}`,
         value: `${Math.round(tssValue)}`,
         title: baseTitle + warningNote,
+        pending: activity.load_recompute_pending,
       }
     })(),
 
@@ -287,6 +291,7 @@ export function StatsGrid({
           label: 'TRIMP',
           value: `${Math.round(activity.trimp)}`,
           title: t('activityStats.trimpTitle'),
+          pending: activity.load_recompute_pending,
         }
       : null,
 
@@ -437,7 +442,7 @@ export function StatsGrid({
           : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4'
       }
     >
-      {visible.map(({ label, value, secondary, marker, metric, title, origin, lift }) => (
+      {visible.map(({ label, value, secondary, marker, metric, title, origin, lift, pending }) => (
         <div
           key={label}
           className="min-w-0 wrap-anywhere rounded-lg border border-neutral-200 dark:border-neutral-800 p-3"
@@ -464,6 +469,9 @@ export function StatsGrid({
             <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-300">
               {t('activityDetail.overview.withoutLift')}
             </p>
+          )}
+          {pending && (
+            <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-300">{t('activityStats.recomputePending')}</p>
           )}
           {secondary && (
             <div className="text-xs text-neutral-400 dark:text-neutral-500 tabular-nums mt-0.5">{secondary}</div>

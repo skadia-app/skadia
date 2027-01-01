@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom/vitest'
+import { i18n } from '@/i18n/i18n'
 import { render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Activity, StreamPoint } from '@/api/types'
@@ -165,5 +166,35 @@ describe('ComparisonSummaryTable normalized power', () => {
 
     const cells = screen.getByRole('rowheader', { name: 'NP' }).closest('tr')?.querySelectorAll('td')
     expect(Array.from(cells ?? [], cell => cell.textContent)).toEqual(['220 W', '233 W'])
+  })
+
+  it('marks a normalized power that is being recalculated', () => {
+    const pending = { load_recompute_pending: true }
+    render(
+      <SourcesProvider
+        sources={[
+          {
+            id: 'source-a',
+            label: 'Source A',
+            color: '#3b82f6',
+            activity: activity({ id: 'activity-a', normalized_power_w: 220, ...pending }),
+          },
+          {
+            id: 'source-b',
+            label: 'Source B',
+            color: '#ef4444',
+            activity: activity({ id: 'activity-b', normalized_power_w: 233 }),
+          },
+        ]}
+      >
+        <ComparisonSummaryTable />
+      </SourcesProvider>,
+    )
+
+    const cells = screen.getByRole('rowheader', { name: 'NP' }).closest('tr')?.querySelectorAll('td')
+    expect(Array.from(cells ?? [], cell => cell.textContent)).toEqual([
+      `220 W${i18n.t('activityStats.recomputePending')}`,
+      '233 W',
+    ])
   })
 })

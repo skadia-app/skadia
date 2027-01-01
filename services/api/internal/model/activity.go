@@ -62,11 +62,14 @@ type Activity struct {
 	// Set in lists, for an activity with legs.
 	CountedTotals *CountedTotals `json:"counted_totals,omitempty"`
 	// Self-computed metrics (canonical values for PMC pipeline)
-	ComputedTSS             *float64                 `json:"computed_tss,omitempty"`
-	ComputedNPW             *float64                 `json:"computed_np_w,omitempty"`
-	ComputedNGPMps          *float64                 `json:"computed_ngp_mps,omitempty"`
-	TSSMethod               *string                  `json:"tss_method,omitempty"`
-	ComputedIF              *float64                 `json:"computed_if,omitempty"`
+	ComputedTSS    *float64 `json:"computed_tss,omitempty"`
+	ComputedNPW    *float64 `json:"computed_np_w,omitempty"`
+	ComputedNGPMps *float64 `json:"computed_ngp_mps,omitempty"`
+	TSSMethod      *string  `json:"tss_method,omitempty"`
+	ComputedIF     *float64 `json:"computed_if,omitempty"`
+	// Set in the detail while a new computed load is due: the one above is the
+	// previous one until then.
+	LoadRecomputePending    bool                     `json:"load_recompute_pending,omitempty"`
 	MinHeartRate            *int                     `json:"min_heart_rate,omitempty"`
 	TotalCalories           *int                     `json:"total_calories,omitempty"`
 	AerobicTrainingEffect   *float64                 `json:"aerobic_training_effect,omitempty"`

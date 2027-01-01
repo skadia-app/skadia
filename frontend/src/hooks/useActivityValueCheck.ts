@@ -99,6 +99,12 @@ export function refreshValueCheckStatus(qc: QueryClient, id: string): void {
   invalidateValueCheck(qc, id)
 }
 
+/** Whether the page polls the status of a queued recompute, so that its end is noticed without reading the detail. */
+export function isRecomputePolled(qc: QueryClient, id: string | undefined): boolean {
+  const pending = qc.getQueryData<ValueCheck | null>(valueCheckQueryKey(id))?.recompute_pending ?? false
+  return pending && !qc.getQueryData<PollState>(pollQueryKey(id))?.stopped
+}
+
 /** Key of the state polling waits for, or null when nothing is pending. */
 function pendingStateKey(id: string, vc: ValueCheck): string | null {
   for (const m of VALUE_METRICS) {

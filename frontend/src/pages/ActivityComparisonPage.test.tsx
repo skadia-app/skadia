@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { i18n } from '@/i18n/i18n'
 import { fmtNumber } from '@/lib/format'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Activity, StreamPoint } from '@/api/types'
@@ -194,6 +194,40 @@ describe('ActivityComparisonPage computed values', () => {
 
     expect(await row('TSS')).toEqual(['71', '55'])
     expect(await row('NP')).toEqual(['233 W', '220 W'])
+  })
+
+  it('marks a load that is being recalculated and reads it again until it is done', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const answers = [
+        { computed_tss: 71, load_recompute_pending: true },
+        { computed_tss: 71, load_recompute_pending: true },
+        // A refresh that fails takes nothing away.
+        new Error('offline'),
+        { computed_tss: 58 },
+      ]
+      let reads = 0
+      mocks.fetchActivity.mockImplementation((id: string) => {
+        const answer = id === 'a' ? answers[Math.min(reads++, 3)] : { computed_tss: 55 }
+        return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(activity(id, answer))
+      })
+
+      renderPage()
+
+      expect(await row('TSS')).toEqual([`71${i18n.t('activityStats.recomputePending')}`, '55'])
+      for (const _ of ['still pending', 'failed']) {
+        await act(() => vi.advanceTimersByTimeAsync(10_000))
+        expect(await row('TSS')).toEqual([`71${i18n.t('activityStats.recomputePending')}`, '55'])
+      }
+      await act(() => vi.advanceTimersByTimeAsync(10_000))
+      expect(await row('TSS')).toEqual(['58', '55'])
+
+      // Nothing is read any more once the new value is there.
+      await act(() => vi.advanceTimersByTimeAsync(60_000))
+      expect(mocks.fetchActivity).toHaveBeenCalledTimes(5)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('shows no load of zero, as the activity page does', async () => {

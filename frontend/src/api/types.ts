@@ -339,6 +339,8 @@ export interface Activity {
   computed_ngp_mps?: number | null
   tss_method?: string | null
   computed_if?: number | null
+  /** Only in the detail: a new load is due, until then the computed values are the previous ones. */
+  load_recompute_pending?: boolean
 
   // ── Timezone ──
   timezone?: string | null // IANA timezone or UTC offset (e.g., "Europe/Berlin", "UTC+02:00")
