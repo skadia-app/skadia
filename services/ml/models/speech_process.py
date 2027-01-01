@@ -174,6 +174,10 @@ class SpeechProcess(ModelProcess):
                     files.reason = ""
             if model is not None:
                 for files in self._sets(model):
+                    if files.loading and files.reason:
+                        # It waits after a failure, which somebody may have fixed.
+                        await files.close()
+                        files.reason = ""
                     files.request()
                 if self.device:
                     self.recording.request()

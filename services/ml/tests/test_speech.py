@@ -1,6 +1,7 @@
 """Dictation: cuts, filler words, and the real process with a stand-in for the library."""
 
 import asyncio
+import errno
 import hashlib
 import io
 import logging
@@ -509,6 +510,27 @@ async def test_a_choice_during_the_end_of_a_download_counts(tmp_path, monkeypatc
         await downloads(1)
         await asyncio.gather(speech.select(None), speech.select("nano"))
         await downloads(2)
+    finally:
+        await speech.close_files()
+
+
+async def test_an_explicit_request_does_not_wait_after_a_failure(tmp_path, monkeypatch):
+    attempts = []
+
+    async def install(self):
+        attempts.append(True)
+        raise OSError(errno.ENOSPC, "full")
+
+    monkeypatch.setattr(ModelFiles, "_install", install)
+    model = ModelFiles(tmp_path / "nano", {"file": (10, "0" * 64)}, automatic=False)
+    speech = SpeechProcess({"nano": model}, files(tmp_path, "vad"), files(tmp_path, "check.wav"))
+    try:
+        for count in (1, 2):
+            await speech.select("nano")
+            async with asyncio.timeout(5):
+                while (await speech.state("nano"))["reason"] != "space":
+                    await asyncio.sleep(0.01)
+            assert len(attempts) == count
     finally:
         await speech.close_files()
 
