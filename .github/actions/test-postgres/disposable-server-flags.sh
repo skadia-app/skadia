@@ -2,7 +2,8 @@
 # Settings of a PostgreSQL server that holds test databases only. Sourced by
 # test-postgres.sh for the container of a test job and by
 # scripts/test_db_internal/server.sh for the test server of a developer
-# machine, so both run their tests under the same settings.
+# machine, so both share these settings. The container of a test job also
+# switches autovacuum off, see test-postgres.sh.
 #
 # The image enables the TimescaleDB usage report; a test database sends
 # none. Such a server never has to recover its data, so it does not wait for

@@ -1184,6 +1184,10 @@ test_server_up_starts_and_records() {
       *) echo "  FAIL: the start lacks '$want': $run"; return 1 ;;
     esac
   done
+  # This server lives on and needs maintenance, unlike the one of a test job.
+  case "$run" in
+    *autovacuum=off*) echo "  FAIL: the start switches autovacuum off: $run"; return 1 ;;
+  esac
   echo "  PASS: the container starts with its log in memory and without crash safety"
   # The worker and connection settings are those of the development database.
   for key in timescaledb.max_background_workers max_worker_processes max_parallel_workers max_connections; do

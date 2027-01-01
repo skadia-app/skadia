@@ -25,8 +25,10 @@ INSERT INTO family(rel,category) SELECT regexp_split_to_table(btrim(rels,E' \n')
     ('publication','route_course_publications route_course_profile_projection'),
     ('relationship','route_course_relationships')
 ) f(category,rels);
-CREATE TEMP TABLE states AS SELECT unnest(ARRAY['private','public','grant','withdrawn grant','withdrawn scope',
-    'link','withdrawn link','valid','expired','future','revoked','draft','published','retired','deleted','owner only']) AS state;
+-- Every state sets all columns, so their order is free. A missing limit on new
+-- columns shows with a valid role only: early, its negative control ends early.
+CREATE TEMP TABLE states AS SELECT unnest(ARRAY['private','valid','public','grant','withdrawn grant','withdrawn scope',
+    'link','withdrawn link','expired','future','revoked','draft','published','retired','deleted','owner only']) AS state;
 CREATE TEMP TABLE viewers AS SELECT n,id,role_name FROM subjects JOIN (VALUES
     (1,'owner'),(2,'friend'),(3,'manager'),(4,'former'),(5,'other'),(6,'admin'),(7,'guest'),(8,'link')
 ) v(n,role_name) USING(n);

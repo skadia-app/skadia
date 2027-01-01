@@ -14,7 +14,7 @@ trap 'rm -rf -- "$TEST_ROOT"' EXIT
 
 # The shards each workflow must run; the workflow tests below compare the
 # matrix of each workflow with its list.
-TEST_SHARDS="handler-1 handler-2 account-modes-1 database-1 database-2 rest-3 account-modes-2 rest-1-migrate rest-1-other rest-2 server-takeover"
+TEST_SHARDS="handler-1 handler-2 account-modes-1 database-1 database-2 rest-3 account-modes-2 migrate-1 migrate-2 migrate-3 rest-1-other rest-2 server-takeover"
 RACE_SHARDS="handler-1 handler-2 database rest-1 rest-2 rest-3 account-modes server-takeover"
 
 MODULE="example.invalid/api"
@@ -138,12 +138,29 @@ test_migration_shard_partition() {
   local fixture name
   fixture="$(weighted_shard_fixture)"
   local PACKAGES="$fixture"
-  assert_eq "$MODULE/internal/migrate" "$(shard rest-1-migrate)" "migration shard is one package"
-  assert_eq "$(shard rest-1 | sort)" "$(for name in rest-1-migrate rest-1-other; do shard "$name"; done | sort)" "migration and remaining packages exactly cover rest-1"
-  for name in rest-1-migrate rest-1-other; do
-    assert_eq "$(shard --test-flags rest-1)" "$(shard --test-flags "$name")" "$name retains rest-1 test flags"
+  for name in migrate-1 migrate-2 migrate-3; do
+    assert_eq "$MODULE/internal/migrate" "$(shard "$name")" "$name is one package"
   done
-  assert_partition "split test shards cover every package once" handler-1 database-1 rest-1-migrate rest-1-other rest-2 rest-3
+  assert_eq "$(shard rest-1 | sort)" "$(for name in migrate-1 rest-1-other; do shard "$name"; done | sort)" "migration and remaining packages exactly cover rest-1"
+  assert_eq "$(shard --test-flags rest-1)" "$(shard --test-flags rest-1-other)" "rest-1-other retains rest-1 test flags"
+  assert_partition "split test shards cover every package once" handler-1 database-1 migrate-1 rest-1-other rest-2 rest-3
+}
+
+# The three parts of the migration package. The first prefix extends the
+# second, so every test name belongs to exactly one part. The parts do not
+# skip the tests with a shard of their own, so none of those may be here.
+test_flags_of_the_migrate_parts_are_complements() {
+  local first second third
+  first="$(shard --test-flags migrate-1 | paste -sd' ' -)"
+  second="$(shard --test-flags migrate-2 | paste -sd' ' -)"
+  third="$(shard --test-flags migrate-3 | paste -sd' ' -)"
+  [[ "$first" =~ ^-run\ (\^Test[A-Za-z_]+)$ ]] || fail "migrate-1 does not select one prefix: $first"
+  local inner="${BASH_REMATCH[1]}"
+  [[ "$third" =~ ^-skip\ (\^Test[A-Za-z_]+)$ ]] || fail "migrate-3 does not skip one prefix: $third"
+  local outer="${BASH_REMATCH[1]}"
+  [[ "$inner" == "$outer"?* ]] || fail "the prefix of migrate-1 does not extend the one of migrate-3: $inner, $outer"
+  assert_eq "-run $outer -skip $inner" "$second" "migrate-2 runs the tests between both prefixes"
+  assert_eq "" "$(real_tests migrate | grep -xE "TestAccountModes|TestServerTakeover" || true)" "tests with a shard of their own in internal/migrate"
 }
 
 # A package that is new in the middle of the list does not move the packages
@@ -239,7 +256,7 @@ test_parts_of_account_modes_are_complements() {
 
 test_usage_errors() {
   local args rc
-  for args in "" "nope" "handler-3" "rest-4" "account" "--test-flags" "--test-flags nope" "handler-1 database" \
+  for args in "" "nope" "handler-3" "migrate" "migrate-4" "rest-1-migrate" "rest-4" "account" "--test-flags" "--test-flags nope" "handler-1 database" \
     "--shards" "--shards nope" "--shards rest-1" "--shards rest database"; do
     rc=0
     # shellcheck disable=SC2086 # word splitting builds the argument list
@@ -288,6 +305,19 @@ test_split_of_the_real_packages_is_balanced() {
       fail "$pkg: $part of $total tests match $expr ($share %); move the boundary in scripts/go-test-shard.sh"
     fi
   done
+}
+
+# The parts of the migration package are balanced by run time: a few tests of
+# the account rules take as long as all others of a part. Here only an empty
+# part is an error, as after renaming these tests.
+test_no_migrate_part_is_empty() {
+  local names inner outer
+  names="$(real_tests migrate)"
+  inner="$(shard --test-flags migrate-1 | sed -n 2p)"
+  outer="$(shard --test-flags migrate-3 | sed -n 2p)"
+  [[ "$(grep -cE "$inner" <<<"$names")" -ge 3 ]] || fail "migrate-1 runs hardly any test"
+  [[ "$(grep -E "$outer" <<<"$names" | grep -cvE "$inner")" -ge 3 ]] || fail "migrate-2 runs hardly any test"
+  [[ "$(grep -cvE "$outer" <<<"$names")" -ge 3 ]] || fail "migrate-3 runs hardly any test"
 }
 
 # The names in the matrix list of a workflow file, space separated.
@@ -428,7 +458,7 @@ test_workflows_run_every_shard() {
     assert_eq "$(printf '%s\n' "$names" | wc -l)" "$(wc -l < "$TEST_ROOT/step/log")" "number of test runs for the group $group"
   done
   assert_eq "$TEST_SHARDS" "${shards% }" "shards of tests.yml"
-  assert_eq "rest-1-migrate" "$(shard --shards migrate)" "migrate runner has the migration-only shard"
+  assert_eq "migrate-1 migrate-2 migrate-3" "$(shard --shards migrate | paste -sd' ' -)" "migrate runner has the migration shards only"
 }
 
 # Run the actual workflow step: schema preparation is ordered, while a

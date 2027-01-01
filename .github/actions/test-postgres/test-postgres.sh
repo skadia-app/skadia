@@ -42,12 +42,17 @@ pull_and_run() {
     sleep "$pull_pause_seconds"
   done
   # The server ends with the job. Its settings are in
-  # disposable-server-flags.sh.
+  # disposable-server-flags.sh, except autovacuum. Maintenance holds its lock
+  # on a table and then waits for the catalog row of that table. A migration
+  # test that has changed the row, as GRANT does, and next needs the table for
+  # itself deadlocks with it, whenever both happen to meet. The server of a
+  # job does not live long enough to need maintenance. The server of a
+  # developer machine does, so it keeps autovacuum.
   docker run --detach --name "$name" --publish 5432:5432 \
     --env POSTGRES_USER=skadia \
     --env POSTGRES_PASSWORD=skadia_dev_password \
     --env POSTGRES_DB=skadia \
-    "$image" postgres "${TEST_POSTGRES_DISPOSABLE_FLAGS[@]}"
+    "$image" postgres "${TEST_POSTGRES_DISPOSABLE_FLAGS[@]}" -c autovacuum=off
 }
 
 start() {

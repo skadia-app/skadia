@@ -11,7 +11,8 @@ description: >-
   listens
   on port 5432 of the runner, with the user, password and database that
   scripts/test_db.sh expects, and the settings in disposable-server-flags.sh:
-  among others no usage report and no crash safety (no fsync). The container
+  among others no usage report and no crash safety (no fsync). It also runs
+  without autovacuum. The container
   is not removed: the action is meant for runners that are discarded after
   the job.
 inputs:

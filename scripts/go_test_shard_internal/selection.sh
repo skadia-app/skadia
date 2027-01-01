@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks with the Go toolchain on PATH that the two parts of a split package
+# Checks with the Go toolchain on PATH that the parts of a split package
 # (scripts/go-test-shard.sh --test-flags) run every test exactly once between
 # them, and so do the shards of a single test and the shard with the rest of
 # their package. The two parts of account-modes share its subtests. Builds a
@@ -52,6 +52,13 @@ func TestMain(m *testing.M) { os.Exit(m.Run()) }
 func TestAaSubtests(t *testing.T) { t.Run("TestZulu", func(t *testing.T) {}) }
 func TestZzSubtests(t *testing.T) { t.Run("TestAlpha", func(t *testing.T) {}) }
 
+// Names around the prefixes that split the migration package.
+func TestMigration(t *testing.T)                     {}
+func TestMigration_Other(t *testing.T)               { t.Run("TestMigration_AccountRules", func(t *testing.T) {}) }
+func TestMigration_AccountRule(t *testing.T)         {}
+func TestMigration_AccountRules(t *testing.T)        { t.Run("TestZulu", func(t *testing.T) {}) }
+func TestMigration_AccountRules_Upgrade(t *testing.T) {}
+
 func Test_underscore(t *testing.T) {}
 func Test9digit(t *testing.T)      {}
 
@@ -93,13 +100,16 @@ started() {
 all="$(started)"
 [[ "$(printf '%s\n' "$all" | wc -l)" -ge 35 ]] || fail "the sample package ran too few tests: $all"
 
-for pkg in handler database single; do
+for pkg in handler database migrate single; do
   parts=("$pkg-1" "$pkg-2")
+  if [[ "$pkg" == migrate ]]; then parts+=("$pkg-3"); fi
   if [[ "$pkg" == single ]]; then parts=(account-modes server-takeover rest-1); fi
   union="" counts=""
   for i in "${!parts[@]}"; do
     mapfile -t flags < <("$SCRIPT_UNDER_TEST" --test-flags "${parts[i]}")
-    [[ "${#flags[@]}" -eq 2 ]] || fail "${parts[i]}: needs two flags"
+    wanted=2
+    if [[ "${parts[i]}" == migrate-2 ]]; then wanted=4; fi
+    [[ "${#flags[@]}" -eq "$wanted" ]] || fail "${parts[i]}: needs $wanted arguments"
     part="$(started "${flags[@]}")"
     [[ -n "$part" ]] || fail "${parts[i]} ran nothing (${flags[*]})"
     if [[ "$pkg" == single && -n "${singles[i]:-}" ]]; then
@@ -108,6 +118,8 @@ for pkg in handler database single; do
     # A subtest follows its parent, whatever its own name.
     case "${parts[i]}" in
       handler-1 | database-1) grep -qxF "TestAaSubtests/TestZulu" <<<"$part" || fail "${parts[i]} did not run the subtest of its test" ;;
+      migrate-1) grep -qxF "TestMigration_AccountRules/TestZulu" <<<"$part" || fail "${parts[i]} did not run the subtest of its test" ;;
+      migrate-2) grep -qxF "TestMigration_Other/TestMigration_AccountRules" <<<"$part" || fail "${parts[i]} did not run the subtest of its test" ;;
       handler-2 | database-2) grep -qxF "TestZzSubtests/TestAlpha" <<<"$part" || fail "${parts[i]} did not run the subtest of its test" ;;
     esac
     union+="$part"$'\n'
