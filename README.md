@@ -38,7 +38,7 @@ Alongside activity and health analytics, Skadia automatically groups simultaneou
 ### Activity Import, Multi-Device Fusion & Editing
 
 - **Formats, Multisport & Export:** Native parsing for FIT (including FIT Developer Data Fields), GPX, and TCX files, manual and indoor/virtual entries, multisport grouping, single-activity export (Original, GPX, TCX, FIT), and bulk ZIP downloads.
-- **Archive Imports, Connectors & Hot Folder:** Guided archive importers (with duplicate handling and date filters) for Garmin and Strava exports, an online Komoot connector (recorded tours, routes, and tour photos), and an optional hot-folder watcher (`disabled`, `admin-only`, or `self-service`).
+- **Archive Imports, Connectors & Hot Folder:** Guided archive importers (with duplicate handling and date filters) for Garmin and Strava exports, online connectors for Komoot (recorded tours, routes, and tour photos) and Garmin Connect (activities of your own account), and an optional hot-folder watcher (`disabled`, `admin-only`, or `self-service`).
 - **Co-Recording Groups & Reversible Stream Fusion:** Rejects exact SHA-256 and GPS-identical duplicates, links simultaneous multi-device recordings (for example a watch and a bike computer) into one group without double-counting, and compares them on an overlaid map and shared-time-axis charts. Merge 2 to 6 co-recorded files stream by stream (GPS, altitude, heart rate, power, running dynamics, pedal analytics) while keeping original sources preserved.
 - **Non-Destructive Stream Editor & Device Value Checks:** Remove or interpolate GPS outliers, trim start/end sections, and split recordings using restorable sidecar edits. Automated device value checks flag and correct implausible distance, elevation gain, and moving time values.
 
@@ -266,7 +266,7 @@ Core activity files, GPS streams, photos, gear, health entries, and imported geo
 
 ## Scope & Non-Goals
 
-- **No automatic cloud sync with Strava:** Strava imports use exported archives; Strava OAuth is used for social login only. Online pull connectors exist for Komoot and, so far only through the API, for activities of your own Garmin Connect account.
+- **No automatic cloud sync with Strava:** Strava imports use exported archives; Strava OAuth is used for social login only. Online pull connectors exist for Komoot and for activities of your own Garmin Connect account.
 - **Web application only:** There is no native iOS or Android app.
 - **No social network:** Skadia supports multi-user instances and shared segment leaderboards, not a public social feed or follower graph.
 - **CLI geodata presets are Europe-focused:** Built-in shell presets cover European regions (`alps`, `dach`, `europe`); other regions can be imported via the Admin UI or custom GeoFabrik/BRouter/DEM extracts.

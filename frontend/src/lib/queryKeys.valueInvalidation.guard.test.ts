@@ -238,6 +238,10 @@ const UNAFFECTED: Record<string, string[]> = {
     'service-events',
   ],
   'the merge preview, read anew by every dialog and confirmed by its digest': ['gear-merge-preview'],
+  'the connection to a Garmin account and its list, which hold no value of an activity': [
+    'garmin-connection',
+    'garmin-comparison',
+  ],
   'gear catalog definitions and defaults': ['gear-schema'],
   'sensors and value rules of devices': ['devices-sensors', 'device-value-rules'],
   'segment, route and map objects whose geometry and metadata do not depend on the activity values': [

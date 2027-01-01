@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import type { ConflictStrategy } from '@/api/importWizard'
 import {
   komootLogin,
@@ -13,6 +14,7 @@ import {
   type KomootJob,
 } from '@/api/komoot'
 import { useImportJobPolling } from '@/hooks/useImportJobPolling'
+import { isEncryptionMissing } from '@/lib/encryptionMissing'
 import { saveImportJob } from './importJobStorage'
 import {
   importConflictStrategyOptions,
@@ -28,6 +30,11 @@ import { ImportJobLog, useImportJobLog } from './ImportJobLog'
 import { ImportJobProgress } from './ImportJobProgress'
 import { ImportResults } from './ImportResults'
 import { useImportJobCompletion, useImportJobReconnect } from './useImportJobLifecycle'
+
+function errorText(error: unknown, t: TFunction): string {
+  if (isEncryptionMissing(error)) return t('common.encryptionNotConfigured')
+  return error instanceof Error ? error.message : String(error)
+}
 
 type KomootPhase = 'login' | 'scan' | 'config' | 'import'
 
@@ -177,7 +184,7 @@ export function KomootImportPanel() {
         await handleScan()
       }
     } catch (e) {
-      setLoginError(e instanceof Error ? e.message : String(e))
+      setLoginError(errorText(e, t))
     } finally {
       setLoginLoading(false)
     }
@@ -197,7 +204,7 @@ export function KomootImportPanel() {
       setScanResult(result)
       setPhase('config')
     } catch (e) {
-      setScanError(e instanceof Error ? e.message : String(e))
+      setScanError(errorText(e, t))
     } finally {
       setScanLoading(false)
     }
@@ -269,7 +276,7 @@ export function KomootImportPanel() {
       queryClient.invalidateQueries({ queryKey: ['active-jobs'] })
     } catch (e) {
       if (attempt !== startAttemptRef.current) return
-      setImportError(e instanceof Error ? e.message : String(e))
+      setImportError(errorText(e, t))
       setImporting(false)
     }
   }

@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next'
 import type { LLMTestResult } from '@/api/llmSettings'
+import { isEncryptionMissing } from '@/lib/encryptionMissing'
 
 export type SaveFeedback = { saved: true; warning?: string } | { saved: false; error: string; conflict: boolean }
 
@@ -12,6 +13,7 @@ export function assessmentWriteError(err: unknown, t: TFunction) {
 }
 
 export function mutationErrorMessage(err: unknown, t: TFunction): string {
+  if (isEncryptionMissing(err)) return t('common.encryptionNotConfigured')
   if (err && typeof err === 'object') {
     if ((err as { status?: number }).status === 409) return t('llmSettings.run.config_changed')
     const json = (err as { json?: Record<string, unknown> }).json

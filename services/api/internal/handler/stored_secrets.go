@@ -26,5 +26,5 @@ func (h *Handler) requireEncryptionKey(w http.ResponseWriter, r *http.Request) b
 }
 
 func writeMissingEncryptionKey(w http.ResponseWriter, r *http.Request) {
-	httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "ENCRYPTION_KEY is not set", r.URL.Path)
+	httputil.WriteProblem(w, http.StatusInternalServerError, "Internal Error", "ENCRYPTION_KEY is not set", "encryption_not_configured", r.URL.Path)
 }

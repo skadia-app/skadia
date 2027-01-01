@@ -1,0 +1,101 @@
+import { apiClient } from './client'
+
+/** A day (`YYYY-MM-DD`) or `all`. */
+export type GarminSince = string
+
+export interface GarminCounts {
+  present: number
+  missing: number
+  failed: number
+  skipped: number
+}
+
+export interface GarminConnection {
+  id: string
+  key_expires_on: string | null
+  since: GarminSince
+  /** An earlier first day that applies once its selection is confirmed. */
+  earlier_since: GarminSince | null
+  selection_confirmed: boolean
+  /** Minutes between two fetches, 0 for never. */
+  interval_minutes: number
+  paused: boolean
+  throttled_until: string | null
+  connected_at: string
+  next_fetch_at: string | null
+  fetched_at: string | null
+  new_activities: number
+  problem: string | null
+  key_needed: boolean
+  counts: GarminCounts | null
+}
+
+export interface GarminFailure {
+  garmin_activity_id: number
+  start_day: string
+  reason: string
+  attempts: number
+  next_attempt_at: string | null
+}
+
+export interface GarminState {
+  connection: GarminConnection | null
+  failures: GarminFailure[]
+}
+
+export interface GarminEntry {
+  garmin_activity_id: number
+  name: string
+  sport_type: string | null
+  sub_type: string | null
+  /** Local time without a zone. */
+  started_at_local: string
+  elapsed_time_s: number | null
+  distance_m: number | null
+}
+
+export interface GarminComparison {
+  connection: GarminConnection
+  since: GarminSince
+  present: number
+  missing: GarminEntry[]
+  failed: GarminEntry[]
+  skipped: GarminEntry[]
+}
+
+export interface GarminKey {
+  api_key: string
+  key_expires_on: string | null
+}
+
+export interface GarminSelection {
+  connection_id: string
+  since: GarminSince
+  /** Missing entries to leave out. */
+  skip: number[]
+  /** Skipped or failed entries to import. */
+  load: number[]
+}
+
+export type GarminSettings = Partial<Pick<GarminConnection, 'since' | 'interval_minutes' | 'paused' | 'key_expires_on'>>
+
+const PATH = '/import/garmin/connection'
+
+async function change(path: string, method: string, body?: unknown): Promise<GarminConnection> {
+  return (await apiClient<{ connection: GarminConnection }>(PATH + path, { method, body })).connection
+}
+
+export async function fetchGarminState(): Promise<GarminState> {
+  const state = await apiClient<{ connection: GarminConnection | null; failures?: GarminFailure[] }>(PATH)
+  return { connection: state.connection, failures: state.failures ?? [] }
+}
+
+/** Without `since`, the server takes the last 30 days. */
+export const connectGarmin = (key: GarminKey & { since?: GarminSince }) => change('', 'POST', key)
+export const replaceGarminKey = (key: GarminKey) => change('/key', 'PUT', key)
+export const updateGarminSettings = (settings: GarminSettings) => change('', 'PATCH', settings)
+export const fetchFromGarmin = () => change('/fetch', 'POST')
+export const retryGarminFailures = () => change('/retry', 'POST')
+export const selectGarminActivities = (selection: GarminSelection) => change('/selection', 'POST', selection)
+export const compareGarmin = () => apiClient<GarminComparison>(`${PATH}/compare`, { method: 'POST' })
+export const disconnectGarmin = () => apiClient<void>(PATH, { method: 'DELETE' })

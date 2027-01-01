@@ -6,6 +6,7 @@ import { useImportQueueCount } from '@/hooks/useImportQueueCount'
 import { getCapabilities } from '@/api/routes'
 import { ExportImportPanel } from './import/ExportImportPanel'
 import type { ExportImportSource } from './import/exportImportApi'
+import { GarminImportPanel } from './import/GarminImportPanel'
 import { KomootImportPanel } from './import/KomootImportPanel'
 
 export {
@@ -35,6 +36,7 @@ export function ImportSourcePanel({ source }: { source: ImportSource }) {
   const pathImportEnabled = capabilities?.import_path_enabled ?? false
 
   if (source === 'komoot') return <KomootImportPanel />
+  if (source === 'garmin') return <GarminImportPanel pathImportEnabled={pathImportEnabled} capsLoading={capsLoading} />
 
   return <ExportImportPanel platform={source} pathImportEnabled={pathImportEnabled} capsLoading={capsLoading} />
 }

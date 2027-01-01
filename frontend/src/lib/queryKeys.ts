@@ -7,6 +7,9 @@ export const ADMIN_STORAGE_DASHBOARD_KEY = ['admin-storage-dashboard'] as const
 /** Query key of the keys that the stored passwords and API keys need. */
 export const ADMIN_ENCRYPTION_KEY = ['admin-encryption'] as const
 
+/** The connection of the account to its Garmin account. */
+export const GARMIN_CONNECTION_KEY = ['garmin-connection'] as const
+
 export const SPORT_COLORS_KEY = ['sport-colors'] as const
 export const SPORT_TYPE_STATS_KEY = ['sport-type-stats'] as const
 

@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react'
+import { useEffect, useEffectEvent, useState, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { type ScanResult, type ImportOptions } from '@/api/importWizard'
@@ -31,9 +31,11 @@ interface ExportImportPanelProps {
   platform: ExportImportSource
   pathImportEnabled: boolean
   capsLoading: boolean
+  /** Called when an import begins, or when one is found that still runs. */
+  onImporting?: () => void
 }
 
-export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: ExportImportPanelProps) {
+export function ExportImportPanel({ platform, pathImportEnabled, capsLoading, onImporting }: ExportImportPanelProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const STORAGE_KEY = `skadia-import-job-${platform}`
@@ -62,6 +64,11 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading }: 
   const [importError, setImportError] = useState<string | null>(null)
   const [uploadBusy, setUploadBusy] = useState(false)
   const { log, appendLog, clearLog } = useImportJobLog()
+
+  const notifyImporting = useEffectEvent(() => onImporting?.())
+  useEffect(() => {
+    if (importing) notifyImporting()
+  }, [importing])
 
   const lastModuleRef = useRef<string | null>(null)
 

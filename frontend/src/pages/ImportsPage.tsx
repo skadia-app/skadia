@@ -23,6 +23,8 @@ import { importReasonLabel, importSkipReasonLabel } from '@/lib/importDiagnostic
 import { importSourceLabel } from '@/lib/importSource'
 import type { ImportLogEntry } from '@/api/imports'
 import { useImportQueueCount } from '@/hooks/useImportQueueCount'
+import { GarminStateLabel } from '@/components/garmin/GarminStatus'
+import { useGarminConnection } from '@/components/garmin/useGarminConnection'
 import { ImportUploadPanel } from '@/components/ImportHub'
 import ImportQueueTab from '@/components/ImportQueueTab'
 import { ImportSourcePanel, type ImportSource } from '@/pages/ImportPage'
@@ -747,6 +749,7 @@ function ImportStartSection({
   onNavigate: (path: string) => void
 }) {
   const { t } = useTranslation()
+  const { connection: garmin } = useGarminConnection()
 
   return (
     <div className="space-y-6">
@@ -784,8 +787,11 @@ function ImportStartSection({
                   : 'border-neutral-200 bg-white hover:border-neutral-300 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:border-neutral-700'
               }`}
             >
-              <span className="block text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+              <span className="flex items-center justify-between gap-2 text-sm font-semibold text-neutral-900 dark:text-neutral-100">
                 {importSourceLabel(source, t)}
+                {source === 'garmin' && garmin && (
+                  <GarminStateLabel connection={garmin} className="text-xs font-normal" />
+                )}
               </span>
               <span className="mt-1 block text-xs leading-5 text-neutral-500 dark:text-neutral-400">
                 {t(`importsPage.hub.sources.${source}.description`)}

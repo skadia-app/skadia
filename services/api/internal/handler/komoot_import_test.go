@@ -200,7 +200,7 @@ func TestKomootPassword(t *testing.T) {
 	}
 	other.Config = nil
 	for name, handle := range map[string]http.HandlerFunc{"login": other.KomootLogin, "scan": other.KomootScan, "start": other.KomootStartImport} {
-		if rr := serve(handle, `{"email":"someone@example.com","password":"unique-password"}`); rr.Code != http.StatusInternalServerError || !strings.Contains(rr.Body.String(), "ENCRYPTION_KEY") {
+		if rr := serve(handle, `{"email":"someone@example.com","password":"unique-password"}`); rr.Code != http.StatusInternalServerError || !strings.Contains(rr.Body.String(), "encryption_not_configured") {
 			t.Errorf("%s without a key: got %d %s", name, rr.Code, rr.Body.String())
 		}
 	}
