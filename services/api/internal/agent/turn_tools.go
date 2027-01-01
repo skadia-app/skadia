@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
 
 // notExecutedToolResult is the tool result of a registry call over the
@@ -172,6 +174,42 @@ type ToolInputError string
 
 func (e ToolInputError) Error() string { return string(e) }
 
+// These errors decide what the model reads about a failed call. The wording of
+// any other error says nothing about its cause and is never looked at.
+var (
+	ErrUnknownTool    = errors.New("unknown tool")
+	ErrToolNotOffered = errors.New("tool is not available for this turn")
+	// ErrToolForbidden is the one answer for entries that belong to somebody
+	// else and entries that do not exist.
+	ErrToolForbidden = errors.New("FORBIDDEN")
+	ErrToolArguments = errors.New("INVALID_ARGUMENT")
+)
+
+type argumentError struct{ cause error }
+
+func (e argumentError) Error() string   { return e.cause.Error() }
+func (e argumentError) Unwrap() error   { return e.cause }
+func (argumentError) Is(err error) bool { return err == ErrToolArguments }
+
+// ArgumentError marks an error as caused by the arguments of the call. The
+// model learns only that, not the text of the error.
+func ArgumentError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return argumentError{err}
+}
+
+// isArgumentError also knows the errors with which the database and the rules
+// refuse a value of the call.
+func isArgumentError(err error) bool {
+	return errors.Is(err, ErrToolArguments) ||
+		errors.Is(err, rules.ErrInvalidConditionValue) || errors.Is(err, rules.ErrInvalidActionParams) ||
+		rules.IsSportTaxonomyValidationError(err) ||
+		errors.Is(err, database.ErrRuleReference) || errors.Is(err, database.ErrInvalidRuleReference) ||
+		errors.Is(err, database.ErrWorkshopInvalid) || errors.Is(err, database.ErrInvalidPurchaseDate) || database.IsUnreadableValue(err)
+}
+
 // ErrRoutePreviewGone is the one answer for every route preview that cannot
 // be used. The preview may be gone because it was saved, so it does not ask
 // for a new route right away.
@@ -223,15 +261,14 @@ func safeToolErrorSummary(err error) string {
 	if _, ok := errors.AsType[FreeQueriesUnavailableError](err); ok {
 		return freeQueriesUnavailableModelMessage
 	}
-	lower := strings.ToLower(err.Error())
 	switch {
-	case strings.Contains(lower, "not available for this turn"):
+	case errors.Is(err, ErrToolNotOffered):
 		return "Error: tool is not available for this turn"
-	case strings.Contains(lower, "unknown tool"):
+	case errors.Is(err, ErrUnknownTool):
 		return "Error: unknown tool"
-	case strings.Contains(lower, "admin"), strings.Contains(lower, "forbidden"), strings.Contains(lower, "permission"):
+	case errors.Is(err, ErrToolForbidden):
 		return "Error: insufficient permissions"
-	case strings.Contains(lower, "invalid"), strings.Contains(lower, "validation"), strings.Contains(lower, "schema"):
+	case isArgumentError(err):
 		return "Error: invalid tool arguments"
 	default:
 		return "Error: tool execution failed"

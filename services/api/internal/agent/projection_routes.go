@@ -213,7 +213,7 @@ func fitOnePlan(plans map[string]any, intent any, try func(any) bool) bool {
 	}
 	for _, key := range keys {
 		plan := plans[key].(map[string]any)
-		if plan["status"] == OutcomeBlocked {
+		if plan["status"] == OutcomeBlocked || plan["status"] == "not_applicable" && plan["next_step"] != nil {
 			plan = pickFields(plan, "reason", "next_step")
 		}
 		if try(map[string]any{key: plan}) {
@@ -252,7 +252,20 @@ func fitServiceStatus(obj map[string]any, try func(any) bool) bool {
 	}
 	reasons, _ := obj["blocking_reasons"].([]any)
 	if len(reasons) > 0 {
-		return try(pickFields(obj, "blocking_reasons"))
+		// Without the blocked kind of planning, the other would seem blocked
+		// too. The answer may be shortened again, so the field can be there.
+		brief := pickFields(obj, "blocking_reasons", "blocked_planning")
+		coverage, _ := obj["coverage"].(map[string]any)
+		var blocked []any
+		for _, key := range routePlanKeys {
+			if plan, _ := coverage[key].(map[string]any); plan["status"] == OutcomeBlocked {
+				blocked = append(blocked, key)
+			}
+		}
+		if len(blocked) > 0 {
+			brief["blocked_planning"] = blocked
+		}
+		return try(brief) || try(pickFields(obj, "blocking_reasons"))
 	}
 	brief := map[string]any{}
 	for key, value := range compact {

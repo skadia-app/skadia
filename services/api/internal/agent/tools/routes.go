@@ -322,7 +322,7 @@ func buildSearchRoutesSQL(userID string, args searchRoutesArgs, now time.Time) (
 	if strings.TrimSpace(args.ActivityID) != "" {
 		activityID, err := uuid.Parse(args.ActivityID)
 		if err != nil {
-			return "", nil, 0, fmt.Errorf("invalid activity_id: %w", err)
+			return "", nil, 0, agent.ToolInputError("activity_id must be a UUID")
 		}
 		params = append(params, activityID)
 		conditions = append(conditions, fmt.Sprintf("a.id = $%d", len(params)))
@@ -355,7 +355,7 @@ func readCappedBody(r io.Reader, maxBytes int64) ([]byte, error) {
 
 func buildSearchPOIsOnRouteSQL(args searchPOIsOnRouteArgs) (string, []any, int, error) {
 	if err := validateRouteGeometry(args.RouteGeometry); err != nil {
-		return "", nil, 0, err
+		return "", nil, 0, agent.ArgumentError(err)
 	}
 	buffer := clampIntPtr(args.BufferM, 500, 1, maxRoutePOIBufferM)
 	limit := clampIntPtr(args.Limit, 50, 1, 50)

@@ -26,9 +26,13 @@ var (
 	activityMeasures = activityDistance + ", " + activityAscent
 )
 
-// Preserve the existing precision of compact rows and details.
+// Preserve the existing precision of compact rows and details. An unknown
+// value stays null, so that it cannot be read as a known zero.
 func formatLiftValues(dst, src map[string]any, field, column string, format func(float64) float64) {
-	dst[field] = format(numberValue(src[column]))
+	dst[field] = nil
+	if v := src[column]; v != nil {
+		dst[field] = format(numberValue(v))
+	}
 	if v := src[column+"_with_lifts"]; v != nil {
 		dst[field+"_with_lifts"] = format(numberValue(v))
 	}

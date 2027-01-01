@@ -326,6 +326,10 @@ func TestGearStatsCrossUserIsolationReturnsEmpty(t *testing.T) {
 	if len(rows) != 0 {
 		t.Fatalf("foreign gear leaked: %#v", rows)
 	}
+	// A name in place of the ID is the caller's mistake, no outage.
+	if _, err := executeGetGearStats(context.Background(), readerDeps(t, fx.db), fx.userID, json.RawMessage(`{"gear_id":"Fixture Bike"}`)); !database.IsUnreadableValue(err) {
+		t.Errorf("a name as ID: %v", err)
+	}
 }
 
 type gearToolFixture struct {

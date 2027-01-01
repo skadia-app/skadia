@@ -1,13 +1,17 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"strings"
 	"sync"
 	"time"
 )
@@ -232,9 +236,14 @@ func externalReadConsentToken(args json.RawMessage) string {
 	return ""
 }
 
+// stripExternalReadConsentArgs removes the consent fields of a call and writes
+// numbers in one form: 5.0 becomes 5, which integer fields of a tool can read.
+// A number that would change its meaning stays as it was sent, so that the
+// schema can refuse it.
 func stripExternalReadConsentArgs(args json.RawMessage) json.RawMessage {
-	var in map[string]any
-	if err := json.Unmarshal(args, &in); err != nil {
+	value, err := decodeReadArgs(args)
+	in, ok := value.(map[string]any)
+	if err != nil || !ok {
 		return append(json.RawMessage(nil), args...)
 	}
 	delete(in, "consent_token")
@@ -248,10 +257,48 @@ func stripExternalReadConsentArgs(args json.RawMessage) json.RawMessage {
 	return raw
 }
 
+// hashExternalReadArgs is the same for every notation of the same call, such as
+// another order of the fields or 5.0 instead of 5.
 func hashExternalReadArgs(args json.RawMessage) string {
-	clean := stripExternalReadConsentArgs(args)
-	sum := sha256.Sum256(clean)
+	sum := sha256.Sum256(stripExternalReadConsentArgs(args))
 	return hex.EncodeToString(sum[:])
+}
+
+// decodeReadArgs decodes arguments like json.Unmarshal into any, except for a
+// number that a float64 cannot hold or would turn into zero. It keeps its
+// notation, so it is neither shown nor released as another value.
+func decodeReadArgs(args json.RawMessage) (any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(args))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, errors.New("more than one JSON value")
+	}
+	return plainNumbers(value), nil
+}
+
+func plainNumbers(value any) any {
+	switch v := value.(type) {
+	case json.Number:
+		number, err := v.Float64()
+		mantissa, _, _ := strings.Cut(strings.ToLower(v.String()), "e")
+		if err != nil || number == 0 && strings.ContainsAny(mantissa, "123456789") {
+			return v
+		}
+		return number
+	case []any:
+		for i, child := range v {
+			v[i] = plainNumbers(child)
+		}
+	case map[string]any:
+		for key, child := range v {
+			v[key] = plainNumbers(child)
+		}
+	}
+	return value
 }
 
 func newExternalReadConsentToken() (string, error) {

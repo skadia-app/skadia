@@ -183,6 +183,9 @@ func TestRetroactiveRuleReservesBeforeCommit(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE activities SET sport_type='cycling' WHERE user_id=$1 AND id=$2`, owner, other); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := prepareApplyAutomationRuleRetroactively(ctx, readerDeps(t, db), owner, json.RawMessage(`{"rule_id":"`+rule.ID+`","sport_type":"Synthetic"}`)); !errors.Is(err, agent.ErrToolArguments) {
+		t.Errorf("unknown sport: %v", err)
+	}
 	prepared, err := prepareApplyAutomationRuleRetroactively(ctx, readerDeps(t, db), owner, json.RawMessage(`{"rule_id":"`+rule.ID+`","sport_type":"running"}`))
 	if err != nil {
 		t.Fatal(err)

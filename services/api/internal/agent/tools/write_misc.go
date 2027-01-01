@@ -272,7 +272,7 @@ func prepareApplyAutomationRuleRetroactively(ctx context.Context, deps *Deps, us
 	}
 	filter, err := database.ParseActivityRuleFilter(args.From, args.To, args.SportType)
 	if err != nil {
-		return nil, err
+		return nil, agent.ArgumentError(err)
 	}
 	var count int
 	if err := withReadonlyUserTx(ctx, deps, userID, func(tx pgx.Tx) error {
@@ -305,7 +305,7 @@ func executeApplyAutomationRuleRetroactively(ctx context.Context, deps *WriteExe
 	}
 	filter, err := database.ParseActivityRuleFilter(args.From, args.To, args.SportType)
 	if err != nil {
-		return nil, err
+		return nil, agent.ArgumentError(err)
 	}
 	rule, err := lockConfirmedRule(ctx, deps, userID, args.automationRuleIDArgs)
 	if err != nil {

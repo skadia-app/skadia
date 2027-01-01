@@ -536,6 +536,36 @@ func TestCollectRowsShowsIDsAsText(t *testing.T) {
 	}
 }
 
+// The driver splits a record into its fields only in the binary format. As text,
+// like the row of a stored table, it is one string that shows ids already.
+func TestCollectRowsShowsIDsInRecordsAsText(t *testing.T) {
+	const id = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+	pool := testdb.Open(t)
+	for _, tc := range []struct{ name, query, want string }{
+		{"record", `SELECT ROW('` + id + `'::uuid, 1, NULL::uuid) AS r`, `["` + id + `",1,null]`},
+		{"row of a query", `SELECT x AS r FROM (SELECT '` + id + `'::uuid AS id, 'Loop' AS name) x`, `["` + id + `","Loop"]`},
+		{"list of rows", `SELECT array_agg(x) AS r FROM (SELECT '` + id + `'::uuid AS id, 'Loop' AS name) x`, `[["` + id + `","Loop"]]`},
+		{"nested", `SELECT ROW(ROW('` + id + `'::uuid), ARRAY['` + id + `', NULL]::uuid[]) AS r`, `[["` + id + `"],["` + id + `",null]]`},
+		{"no id", `SELECT ROW(decode('000102030405060708090a0b0c0d0e0f', 'hex'), ARRAY[1, 2], '` + strings.ToUpper(id) + `'::text) AS r`, `["AAECAwQFBgcICQoLDA0ODw==",[1,2],"` + strings.ToUpper(id) + `"]`},
+		{"missing", `SELECT NULL::record AS r`, `null`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, err := pool.Query(t.Context(), tc.query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rows.Close()
+			got, err := collectRows(rows, 10)
+			if err != nil || len(got) != 1 {
+				t.Fatalf("rows = %v, %v", got, err)
+			}
+			if raw, err := json.Marshal(got[0]["r"]); err != nil || string(raw) != tc.want {
+				t.Errorf("record = %s, %v; want %s", raw, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestCollectRowsRequiresUniqueNames(t *testing.T) {
 	pool := testdb.Open(t)
 	for columns, unique := range map[string]bool{

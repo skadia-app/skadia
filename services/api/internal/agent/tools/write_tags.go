@@ -177,7 +177,7 @@ func executeCreateTag(ctx context.Context, deps *WriteExecutionDeps, userID stri
 func tagUpdateError(err error) error {
 	switch {
 	case errors.Is(err, database.ErrNotFound):
-		return fmt.Errorf("FORBIDDEN")
+		return agent.ErrToolForbidden
 	case errors.Is(err, database.ErrSystemTagFieldImmutable):
 		return agent.ToolInputError(database.ErrSystemTagFieldImmutable.Error())
 	default:
@@ -231,7 +231,7 @@ func executeUpdateTag(ctx context.Context, deps *WriteExecutionDeps, userID stri
 		return nil, tagUpdateError(err)
 	}
 	if tag == nil {
-		return nil, fmt.Errorf("FORBIDDEN")
+		return nil, agent.ErrToolForbidden
 	}
 	if lat != nil && assignments > 0 {
 		start := deps.StartTagLocationBackfill
@@ -357,7 +357,7 @@ func prepareDeleteTag(ctx context.Context, deps *Deps, userID string, args json.
 		return nil, err
 	}
 	if tag == nil {
-		return nil, fmt.Errorf("FORBIDDEN")
+		return nil, agent.ErrToolForbidden
 	}
 	if tag.IsSystem {
 		return nil, protectedDeleteTag
@@ -365,7 +365,7 @@ func prepareDeleteTag(ctx context.Context, deps *Deps, userID string, args json.
 	impact, err := deps.DB.GetTagDeleteImpact(ctx, userID, in.TagID)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
-			return nil, fmt.Errorf("FORBIDDEN")
+			return nil, agent.ErrToolForbidden
 		}
 		return nil, err
 	}
@@ -401,7 +401,7 @@ func decodeCreateTagArgs(args json.RawMessage) (createTagArgs, error) {
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {
-		return in, fmt.Errorf("INVALID_ARGUMENT")
+		return in, agent.ErrToolArguments
 	}
 	var err error
 	if in.Color, err = normalizeTagColor("color", defaultTagColor(in.Color)); err != nil {
@@ -411,7 +411,7 @@ func decodeCreateTagArgs(args json.RawMessage) (createTagArgs, error) {
 		return in, err
 	}
 	if (in.Lat == nil) != (in.Lng == nil) {
-		return in, fmt.Errorf("lat and lng must be provided together")
+		return in, agent.ToolInputError("lat and lng must be provided together")
 	}
 	if err := rules.ValidateGearConditionJSON(in.Conditions, in.ConditionGroups, nil); err != nil {
 		return in, err
@@ -429,7 +429,7 @@ func decodeUpdateTagArgs(args json.RawMessage) (updateTagArgs, error) {
 	}
 	in.TagID = strings.ToLower(in.TagID)
 	if in.Fields.Name != nil && strings.TrimSpace(*in.Fields.Name) == "" {
-		return in, fmt.Errorf("INVALID_ARGUMENT")
+		return in, agent.ErrToolArguments
 	}
 	var err error
 	if in.Fields.Color, err = optionalTagColor("color", in.Fields.Color); err != nil {
@@ -537,7 +537,7 @@ func defaultTagTextColor(v string) string {
 func normalizeTagColor(field, v string) (string, error) {
 	color, ok := model.NormalizeHexColor(v)
 	if !ok {
-		return "", fmt.Errorf("%s must be %s", field, model.HexColorRule)
+		return "", agent.ToolInputError(field + " must be " + model.HexColorRule)
 	}
 	return color, nil
 }

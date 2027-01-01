@@ -219,7 +219,7 @@ func executeGetRoutingCoverage(ctx context.Context, deps *Deps, userID string, r
 // route between points that is what lies under the legs, otherwise the whole
 // extent.
 func routingCoverage(ctx context.Context, deps *Deps, userID string, area coverageArea, profileKey, intent string) (map[string]any, error) {
-	profile, err := diagnoseProfile(ctx, deps, userID, profileKey)
+	profile, err := diagnoseProfile(ctx, deps, userID, profileKey, intentUse(intent))
 	if err != nil {
 		return nil, err
 	}
@@ -359,6 +359,19 @@ func publicArea(a geodata.Area) map[string]any {
 	return row
 }
 
+// intentUse is the kind of planning a coverage check was asked about, "" for
+// none in particular.
+func intentUse(intent string) profileUse {
+	switch intent {
+	case "direct":
+		return profileUseDirect
+	case "round_trip", "goal":
+		return profileUseRoundTrip
+	default:
+		return ""
+	}
+}
+
 // profileDiagnosis says what a named profile can be used for.
 type profileDiagnosis struct {
 	status       map[string]any
@@ -366,21 +379,28 @@ type profileDiagnosis struct {
 	// other is the kind of planning the profile is not made for. That is
 	// nothing to repair, so it is no block.
 	other profileUse
+	// instead says what to do when other is the kind asked about.
+	instead *routeBlock
 }
 
 // plan says that the profile is not made for a kind of planning, otherwise
 // what was found for it.
 func (d profileDiagnosis) plan(use profileUse, found map[string]any) map[string]any {
-	if d.other == use {
-		return map[string]any{"status": "not_applicable", "reason": "profile_not_for_" + string(use)}
+	if d.other != use {
+		return found
 	}
-	return found
+	row := map[string]any{}
+	if d.instead != nil {
+		row = d.instead.result()
+	}
+	row["status"], row["reason"] = "not_applicable", profileNotFor(use)
+	return row
 }
 
 // diagnoseProfile looks at the profile of a diagnosis. The own profiles belong
 // to the planning area: without the right to it only the profiles of the
 // installation are looked up.
-func diagnoseProfile(ctx context.Context, deps *Deps, userID, key string) (profileDiagnosis, error) {
+func diagnoseProfile(ctx context.Context, deps *Deps, userID, key string, asked profileUse) (profileDiagnosis, error) {
 	if strings.TrimSpace(key) == "" {
 		return profileDiagnosis{status: map[string]any{"status": "not_supplied"}}, nil
 	}
@@ -392,23 +412,46 @@ func diagnoseProfile(ctx context.Context, deps *Deps, userID, key string) (profi
 			return profileDiagnosis{}, err
 		}
 	}
-	profile, block := profiles.find(key)
-	switch {
-	case block != nil && !personal:
+	if _, block := profiles.find(key); block != nil && !personal {
 		return profileDiagnosis{status: map[string]any{"status": "not_checked", "reason": "no_right_to_routing_profiles"}}, nil
-	case block != nil:
-		return profileDiagnosis{status: block.result(), direct: block, goal: block}, nil
 	}
-	out := profileDiagnosis{
-		status: map[string]any{"status": "ok", "key": profile.key, "engine": profile.engine(), "base_profile": profile.baseProfile, "suited_for": append([]profileUse{}, profile.uses...)},
+	return profiles.diagnose(key, asked), nil
+}
+
+// diagnose says what the profile of a key or name can be used for. asked is
+// the kind of planning in question, "" for both.
+func (ps routingProfiles) diagnose(key string, asked profileUse) profileDiagnosis {
+	profile, block := ps.find(key)
+	named := []routingProfile{profile}
+	if block != nil {
+		if named = ps.named(key); len(named) == 0 {
+			return profileDiagnosis{status: block.result(), direct: block, goal: block}
+		}
 	}
-	_, out.direct = profiles.choose(profile.key, profileUseDirect)
-	_, out.goal = profiles.choose(profile.key, profileUseRoundTrip)
+	var out profileDiagnosis
+	_, out.direct = ps.choose(key, profileUseDirect)
+	_, out.goal = ps.choose(key, profileUseRoundTrip)
+	suits := func(use profileUse) bool {
+		return slices.ContainsFunc(named, func(p routingProfile) bool { return p.suits(use) })
+	}
+	direct, goal := suits(profileUseDirect), suits(profileUseRoundTrip)
 	switch {
-	case profile.suits(profileUseDirect):
+	case direct && !goal:
 		out.other = profileUseRoundTrip
-	case profile.suits(profileUseRoundTrip):
+	case goal && !direct:
 		out.other = profileUseDirect
 	}
-	return out, nil
+	if asked != "" && asked == out.other {
+		out.instead = ps.unsuitedBlock(named[0], asked)
+	}
+	switch {
+	case block == nil:
+		out.status = map[string]any{"status": "ok", "key": profile.key, "engine": profile.engine(), "base_profile": profile.baseProfile, "suited_for": append([]profileUse{}, profile.uses...)}
+	case out.instead != nil || !direct && !goal:
+		// Which of them is meant does not matter: none can be used.
+		out.status = ps.unsuitedBlock(named[0], cmp.Or(asked, profileUseDirect)).result()
+	default:
+		out.status = block.result()
+	}
+	return out
 }

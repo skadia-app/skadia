@@ -30,7 +30,7 @@ func (db *DB) GetOwnedCombinedTracks(ctx context.Context, userID, activityID str
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM public.activities
             WHERE id = $1 AND user_id = $2 AND sport_type = 'multisport')`, activityID, accountID).Scan(&owned); err != nil {
 			// An ID the database cannot read names no activity.
-			if isUnreadableValue(err) {
+			if IsUnreadableValue(err) {
 				return ErrActivityNotFound
 			}
 			return fmt.Errorf("check activity ownership: %w", err)

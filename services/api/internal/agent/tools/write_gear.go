@@ -219,7 +219,7 @@ func executeCreateGear(ctx context.Context, deps *WriteExecutionDeps, userID str
 		return nil, err
 	}
 	if strings.TrimSpace(in.Name) == "" || strings.TrimSpace(in.GearType) == "" {
-		return nil, fmt.Errorf("INVALID_ARGUMENT")
+		return nil, agent.ErrToolArguments
 	}
 	if err := validateAgentGearType(in.GearType); err != nil {
 		return nil, err
@@ -357,7 +357,7 @@ func mapGearMetadataPatchError(err error) error {
 		return mapWorkshopInvalidGearPatchError(invalid)
 	}
 	if errors.Is(err, database.ErrGearNotFound) {
-		return fmt.Errorf("FORBIDDEN")
+		return agent.ErrToolForbidden
 	}
 	if errors.Is(err, database.ErrGearNotEditable) {
 		return agent.ToolInputError("gear cannot be modified in its current review status")
@@ -501,7 +501,7 @@ func executeSetActivityGear(ctx context.Context, deps *WriteExecutionDeps, userI
 func assignPrimaryGear(ctx context.Context, deps *WriteExecutionDeps, userID, gearID string, activityIDs []string) error {
 	impacted, err := database.SetUserPrimaryGearTx(ctx, deps.Tx, userID, gearID, activityIDs)
 	if errors.Is(err, database.ErrNotFound) {
-		return fmt.Errorf("FORBIDDEN")
+		return agent.ErrToolForbidden
 	}
 	if err != nil || len(impacted) == 0 {
 		return err
@@ -534,9 +534,9 @@ func validateAgentGearType(typeKey string) error {
 		return nil
 	}
 	if _, ok := gearpkg.LookupComponentType(typeKey); ok {
-		return fmt.Errorf("gear.component_type_requires_component_tool")
+		return agent.ToolInputError("gear_type names a component; add it to its gear with add_gear_component")
 	}
-	return fmt.Errorf("gear.unknown_gear_type")
+	return agent.ToolInputError("gear_type is unknown")
 }
 
 func cleanInitialGearComponents(in []model.GearComponentInput) ([]model.GearComponentInput, error) {
@@ -553,7 +553,7 @@ func cleanInitialGearComponents(in []model.GearComponentInput) ([]model.GearComp
 		}
 		component.Type = componentType
 		if component.Name == "" || component.Type == "" {
-			return nil, fmt.Errorf("INVALID_ARGUMENT")
+			return nil, agent.ErrToolArguments
 		}
 		out = append(out, component)
 	}
@@ -563,12 +563,12 @@ func cleanInitialGearComponents(in []model.GearComponentInput) ([]model.GearComp
 func normalizeAgentComponentType(typeKey string) (string, error) {
 	typeKey = strings.TrimSpace(typeKey)
 	if typeKey == "" {
-		return "", fmt.Errorf("INVALID_ARGUMENT")
+		return "", agent.ErrToolArguments
 	}
 	if key, ok := gearpkg.Schema.ComponentTypeResolver().Resolve(typeKey); ok {
 		return key, nil
 	}
-	return "", fmt.Errorf("gear.unknown_component_type")
+	return "", agent.ToolInputError("the component type is unknown")
 }
 
 func summarizeUpdateGearMetadata(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
@@ -628,7 +628,7 @@ func requireOwnedGear(ctx context.Context, deps *WriteExecutionDeps, gearID, use
 		return err
 	}
 	if !owned {
-		return fmt.Errorf("FORBIDDEN")
+		return agent.ErrToolForbidden
 	}
 	return nil
 }
@@ -639,7 +639,7 @@ func requireOwnedActivity(ctx context.Context, deps *WriteExecutionDeps, activit
 		return err
 	}
 	if !owned {
-		return fmt.Errorf("FORBIDDEN")
+		return agent.ErrToolForbidden
 	}
 	return nil
 }
@@ -650,7 +650,7 @@ func ownedGearName(ctx context.Context, deps *Deps, gearID, userID string) (stri
 		return "", err
 	}
 	if !owned {
-		return "", fmt.Errorf("FORBIDDEN")
+		return "", agent.ErrToolForbidden
 	}
 	g, err := deps.DB.GetGear(ctx, gearID)
 	if err != nil {
@@ -668,7 +668,7 @@ func ownedActivityName(ctx context.Context, deps *Deps, activityID, userID strin
 		return "", err
 	}
 	if !owned {
-		return "", fmt.Errorf("FORBIDDEN")
+		return "", agent.ErrToolForbidden
 	}
 	a, err := deps.DB.GetActivity(ctx, activityID)
 	if err != nil {

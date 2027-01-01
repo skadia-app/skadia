@@ -85,7 +85,7 @@ func TestCreateGearRejectsComponentTypeAsTopLevelGear(t *testing.T) {
 	_, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
 		UserID: fx.userID, SessionID: uuid.NewString(), ToolCallID: "call-create-component-type", ToolName: "create_gear", Args: args,
 	})
-	if err == nil || !strings.Contains(err.Error(), "gear.component_type_requires_component_tool") {
+	if err == nil || !strings.Contains(err.Error(), "gear_type names a component") {
 		t.Fatalf("PrepareConfirmation err = %v, want component type rejection", err)
 	}
 }
