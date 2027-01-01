@@ -40,7 +40,7 @@ func (h *Handler) Refresh(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Atomic rotation: UPDATE ... SET revoked = true WHERE ... AND NOT revoked RETURNING ...
-	userID, familyID, _, err := h.DB.RotateRefreshToken(r.Context(), tokenHash)
+	userID, familyID, generation, err := h.DB.RotateRefreshToken(r.Context(), tokenHash)
 	if err != nil {
 		h.handleRefreshReuse(r.Context(), tokenHash)
 		// Fall B + C: same response (no info leak).
@@ -49,7 +49,7 @@ func (h *Handler) Refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	r, user, reason := h.sessionUser(r, userID.String())
+	r, user, reason := h.sessionUser(r, userID.String(), generation)
 	if reason != "" {
 		h.clearRefreshCookie(w)
 		httputil.WriteJSONNoCache(w, http.StatusUnauthorized, map[string]string{"error": reason})

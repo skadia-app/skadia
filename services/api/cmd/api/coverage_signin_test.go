@@ -13,7 +13,7 @@ import (
 
 func TestCoverageOverlaysRequireSignIn(t *testing.T) {
 	router := buildLiveTestRouter(t, nil)
-	session, err := auth.IssueJWT(uuid.NewString(), false, true, false, []byte(strings.Repeat("a", 32)))
+	session, err := auth.IssueJWT(uuid.NewString(), false, true, false, 0, []byte(strings.Repeat("a", 32)))
 	if err != nil {
 		t.Fatal(err)
 	}

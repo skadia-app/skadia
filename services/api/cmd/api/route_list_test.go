@@ -107,7 +107,7 @@ func routeAccess(t *testing.T, chain chi.Middlewares, method string, n int) stri
 		return "none"
 	}
 
-	user, err := auth.IssueJWT(fmt.Sprintf("00000000-0000-0000-0000-%012d", n), false, true, false, []byte(strings.Repeat("a", 32)))
+	user, err := auth.IssueJWT(fmt.Sprintf("00000000-0000-0000-0000-%012d", n), false, true, false, 0, []byte(strings.Repeat("a", 32)))
 	if err != nil {
 		t.Fatal(err)
 	}

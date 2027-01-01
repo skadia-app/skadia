@@ -110,11 +110,16 @@ type jobStreamClient struct {
 	keepalives int
 }
 
-func openJobStream(t *testing.T, h *Handler, userID string, isAdmin bool) *jobStreamClient {
+// openJobStream opens a stream, for the session of the given generation if there
+// is one.
+func openJobStream(t *testing.T, h *Handler, userID string, isAdmin bool, session ...int) *jobStreamClient {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), middleware.UserIDKey, userID)
 		ctx = context.WithValue(ctx, middleware.IsAdminKey, isAdmin)
+		if len(session) > 0 {
+			ctx = context.WithValue(ctx, middleware.SessionGenerationKey, session[0])
+		}
 		h.StreamJobProgress(w, r.WithContext(ctx))
 	}))
 	t.Cleanup(srv.Close)
@@ -292,7 +297,7 @@ func TestIdleJobStreamsShareOneProbeAndReloadOnlyChangedLists(t *testing.T) {
 	if got := queries.count("list"); got != 4*streams {
 		t.Fatalf("connecting read %d lists, want %d", got, 4*streams)
 	}
-	probes, counts := queries.count("probe"), queries.count("count")
+	probes, counts, accounts := queries.count("probe"), queries.count("count"), queries.count("account")
 
 	for range 6 {
 		probeJobStreams(h, false)
@@ -312,6 +317,9 @@ func TestIdleJobStreamsShareOneProbeAndReloadOnlyChangedLists(t *testing.T) {
 	event := clients[0].next("the new job", func(jobStreamEvent) bool { return true })
 	if !maps.Equal(event.jobTypes(), map[string]string{"osm_import": "running"}) {
 		t.Errorf("event after the change holds %v", event.jobTypes())
+	}
+	if got := queries.count("account") - accounts; got != 1 {
+		t.Errorf("one event caused %d checks of an account, want 1", got)
 	}
 	if got := queries.count("list") - 4*streams; got != 1 {
 		t.Errorf("one changed job list caused %d list reads, want 1", got)
@@ -659,6 +667,25 @@ func TestJobStreamKeepsAliveAndClosesForDeactivatedAccount(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("stream stayed open for a deactivated account")
 	}
+}
+
+func TestJobStreamClosesWithItsSession(t *testing.T) {
+	pool := testdb.Open(t)
+	userID := insertTestUser(t, pool)
+	h, _ := newJobStreamHandler(t)
+	client, withoutSession := openJobStream(t, h, userID, false, 0), openJobStream(t, h, userID, false)
+	client.first()
+	withoutSession.first()
+	execStreamSQL(t, pool, `UPDATE users SET session_generation = 1 WHERE id = $1`, userID)
+	seedStreamJob(t, pool, userID, "osm_import")
+	probeJobStreams(h, false)
+	withoutSession.next("the new job", func(e jobStreamEvent) bool { return e.jobTypes()["osm_import"] != "" })
+	select {
+	case <-client.closed:
+	case <-time.After(20 * time.Second):
+		t.Fatal("stream stayed open after its session")
+	}
+	client.mustBeQuiet("the ended session")
 }
 
 func TestJobStreamSubscriptionKeepsUntakenCounts(t *testing.T) {

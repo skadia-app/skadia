@@ -101,7 +101,7 @@ func TestRequestRoutes(t *testing.T) {
 	if _, err := fixture.Exec(ctx, `INSERT INTO user_api_keys(user_id,name,key_prefix,key_hash,scopes) VALUES ($1,'route',$2,$3,'{routes:read}')`, id, key[:12], fmt.Sprintf("%x", sha256.Sum256([]byte(key)))); err != nil {
 		t.Fatal(err)
 	}
-	jwt, err := auth.IssueJWT(id, true, true, false, cfg.JWTSecretBytes)
+	jwt, err := auth.IssueJWT(id, true, true, false, 0, cfg.JWTSecretBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestRequestRoutes(t *testing.T) {
 		return rec.Result()
 	}
 	code := uuid.NewString()
-	if err := db.CreateAuthCode(dbaccount.As(ctx, id), uuid.MustParse(id), auth.HashToken(code), "", "", time.Now().Add(time.Minute)); err != nil {
+	if err := db.CreateAuthCode(dbaccount.As(ctx, id), uuid.MustParse(id), 0, auth.HashToken(code), "", "", time.Now().Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	var session *http.Cookie
@@ -219,7 +219,7 @@ func TestRequestRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	testdb.CleanupAccountsWithoutStreams(t, fixture, member)
-	signed, err := auth.IssueJWT(member, false, false, false, cfg.JWTSecretBytes)
+	signed, err := auth.IssueJWT(member, false, false, false, 0, cfg.JWTSecretBytes)
 	if err != nil {
 		t.Fatal(err)
 	}

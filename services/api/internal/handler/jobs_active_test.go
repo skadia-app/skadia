@@ -212,7 +212,7 @@ func TestNotificationReadsAndJobCountsFollowAccount(t *testing.T) {
 				rec := httptest.NewRecorder()
 				stream := &jobStream{h: h, w: rec, flusher: rec, userID: tc.userID,
 					lists: activeJobLists{database.JobSourceBackground: nil}}
-				if err := stream.sendJobs(counts); err != nil {
+				if err := stream.sendJobs(t.Context(), counts); err != nil {
 					t.Fatal(err)
 				}
 				data := strings.TrimSuffix(strings.TrimPrefix(rec.Body.String(), "event: init\ndata: "), "\n\n")

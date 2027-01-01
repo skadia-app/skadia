@@ -79,14 +79,14 @@ func (h *Handler) MobileRefresh(w http.ResponseWriter, r *http.Request) {
 
 	tokenHash := HashToken(req.RefreshToken)
 
-	userID, familyID, _, err := h.DB.RotateRefreshToken(r.Context(), tokenHash)
+	userID, familyID, generation, err := h.DB.RotateRefreshToken(r.Context(), tokenHash)
 	if err != nil {
 		h.handleRefreshReuse(r.Context(), tokenHash)
 		httputil.WriteJSONNoCache(w, http.StatusUnauthorized, map[string]string{"error": "session_expired"})
 		return
 	}
 
-	r, user, reason := h.sessionUser(r, userID.String())
+	r, user, reason := h.sessionUser(r, userID.String(), generation)
 	if reason != "" {
 		httputil.WriteJSONNoCache(w, http.StatusUnauthorized, map[string]string{"error": reason})
 		return

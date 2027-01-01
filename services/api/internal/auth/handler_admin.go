@@ -137,15 +137,11 @@ func (h *Handler) AdminActivateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// This also ends the sessions, so the next sign-in starts from the new state.
 	if err := h.DB.SetUserActive(r.Context(), userID, true); err != nil {
 		slog.Error("admin activate user failed", "error", err, "user_id", userID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
-	}
-
-	// Revoke existing tokens so fresh JWT claims are issued on next login.
-	if err := h.DB.RevokeAllUserTokens(r.Context(), userID); err != nil {
-		slog.Warn("admin activate: revoke tokens failed", "error", err, "user_id", userID)
 	}
 
 	adminID := middleware.GetUserID(r.Context())
@@ -168,15 +164,11 @@ func (h *Handler) AdminDeactivateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// This also ends the sessions.
 	if err := h.DB.SetUserActive(r.Context(), userID, false); err != nil {
 		slog.Error("admin deactivate user failed", "error", err, "user_id", userID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
-	}
-
-	// Revoke all tokens to force immediate logout.
-	if err := h.DB.RevokeAllUserTokens(r.Context(), userID); err != nil {
-		slog.Warn("admin deactivate: revoke tokens failed", "error", err, "user_id", userID)
 	}
 
 	h.WatcherManager.SyncUser(h.DB, userID)
@@ -253,7 +245,7 @@ func (h *Handler) AdminRevokeUserSessions(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	if err := h.DB.RevokeAllUserTokens(r.Context(), userID); err != nil {
+	if err := h.DB.EndSessions(r.Context(), userID); err != nil {
 		slog.Error("admin revoke user sessions failed", "error", err, "user_id", userID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
@@ -267,8 +259,10 @@ func (h *Handler) AdminRevokeUserSessions(w http.ResponseWriter, r *http.Request
 
 // AdminResetPassword handles POST /admin/users/{id}/reset-password.
 // Two modes:
-//  1. Set a temporary password directly (must_change_password=true, all tokens revoked).
+//  1. Set a temporary password directly (must_change_password=true).
 //  2. Send a password-reset email via SMTP.
+//
+// Both end all sessions and revoke all API keys together with the change.
 func (h *Handler) AdminResetPassword(w http.ResponseWriter, r *http.Request) {
 	targetID := managementUserID(w, r)
 	if targetID == "" {
@@ -313,18 +307,16 @@ func (h *Handler) AdminResetPassword(w http.ResponseWriter, r *http.Request) {
 			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 			return
 		}
-		// UpdatePassword also revokes every refresh token of the user.
-		if err := h.DB.UpdatePassword(r.Context(), targetID, hash); err != nil {
-			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
-			return
-		}
-		if _, err := h.DB.Pool.Exec(r.Context(),
-			`UPDATE users SET must_change_password = true WHERE id = $1`, targetID); err != nil {
-			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
-			return
-		}
-		if _, err := h.DB.RevokeAllUserAPIKeys(r.Context(), targetID, adminID); err != nil {
-			slog.Error("admin reset-password: revoke api keys failed", "error", err, "user_id", targetID)
+		if err := h.DB.ChangeAccountAccess(r.Context(), targetID, adminID, func(tx pgx.Tx) error {
+			// This also ends the sessions.
+			change := database.PasswordChange{UserID: targetID, Hash: hash, MustChange: true}
+			if err := h.DB.UpdatePasswordTx(r.Context(), tx, change); err != nil {
+				return err
+			}
+			_, err := h.DB.RevokeAllUserAPIKeysTx(r.Context(), tx, targetID, adminID)
+			return err
+		}); err != nil {
+			slog.Error("admin reset-password failed", "error", err, "user_id", targetID)
 			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 			return
 		}
@@ -353,20 +345,17 @@ func (h *Handler) AdminResetPassword(w http.ResponseWriter, r *http.Request) {
 			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 			return
 		}
-		// End the sessions and API keys first: a failure stops the reset
-		// before a token exists.
-		if err := h.DB.RevokeAllUserTokens(r.Context(), targetID); err != nil {
-			slog.Error("admin reset-password (email): revoke tokens failed", "error", err, "user_id", targetID)
-			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
-			return
-		}
-		if _, err := h.DB.RevokeAllUserAPIKeys(r.Context(), targetID, adminID); err != nil {
-			slog.Error("admin reset-password (email): revoke api keys failed", "error", err, "user_id", targetID)
-			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
-			return
-		}
-		if err := h.DB.CreateEmailToken(r.Context(), uuid.MustParse(targetID),
-			HashToken(token), "reset", time.Now().Add(1*time.Hour)); err != nil {
+		if err := h.DB.ChangeAccountAccess(r.Context(), targetID, adminID, func(tx pgx.Tx) error {
+			if err := h.DB.EndSessionsTx(r.Context(), tx, targetID); err != nil {
+				return err
+			}
+			if _, err := h.DB.RevokeAllUserAPIKeysTx(r.Context(), tx, targetID, adminID); err != nil {
+				return err
+			}
+			return database.CreateEmailTokenTx(r.Context(), tx, uuid.MustParse(targetID),
+				HashToken(token), "reset", time.Now().Add(1*time.Hour))
+		}); err != nil {
+			slog.Error("admin reset-password (email) failed", "error", err, "user_id", targetID)
 			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 			return
 		}
@@ -520,16 +509,19 @@ func (h *Handler) AdminSetUserAdmin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// The next sign-in starts from the new state.
+	if err := h.DB.EndSessionsTx(r.Context(), tx, targetID); err != nil {
+		slog.Error("admin set-admin: end sessions failed", "error", err, "target_user_id", targetID)
+		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return
+	}
+
 	if err := tx.Commit(r.Context()); err != nil {
 		slog.Error("admin set-admin: commit failed", "error", err)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}
 
-	// Token revocation and audit log run after a successful commit.
-	if err := h.DB.RevokeAllUserTokens(r.Context(), targetID); err != nil {
-		slog.Error("revoke user tokens failed", "error", err, "target_user_id", targetID)
-	}
 	event := "admin_promote_user"
 	if !req.IsAdmin {
 		event = "admin_demote_user"
@@ -610,8 +602,8 @@ func (h *Handler) AdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}
-	if err := h.DB.RevokeAllUserTokensTx(r.Context(), tx, targetID); err != nil {
-		slog.Error("admin delete user: revoke tokens failed", "error", err, "target_user_id", targetID)
+	if err := h.DB.EndSessionsTx(r.Context(), tx, targetID); err != nil {
+		slog.Error("admin delete user: end sessions failed", "error", err, "target_user_id", targetID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}

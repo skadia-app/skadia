@@ -35,7 +35,7 @@ func TestValueRoutes_RateLimitedThroughRouter(t *testing.T) {
 			t.Fatalf("insert user: %v", err)
 		}
 		t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, id) })
-		tok, err := auth.IssueJWT(id, false, true, false, secret)
+		tok, err := auth.IssueJWT(id, false, true, false, 0, secret)
 		if err != nil {
 			t.Fatalf("issue token: %v", err)
 		}
@@ -98,7 +98,7 @@ func TestMapLayerTiles_RateLimitedThroughRouter(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, id) })
-	tok, err := auth.IssueJWT(id, false, true, false, []byte(strings.Repeat("a", 32)))
+	tok, err := auth.IssueJWT(id, false, true, false, 0, []byte(strings.Repeat("a", 32)))
 	if err != nil {
 		t.Fatal(err)
 	}

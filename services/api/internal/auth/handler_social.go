@@ -254,8 +254,14 @@ func (h *Handler) SocialCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	codeHash := HashToken(authCode)
-	if err := h.DB.CreateAuthCode(r.Context(), uuid.MustParse(user.ID), codeHash, "", "",
-		time.Now().Add(30*time.Second)); err != nil {
+	if err := h.DB.CreateAuthCode(r.Context(), uuid.MustParse(user.ID), user.SessionGeneration, codeHash, "", "",
+		time.Now().Add(30*time.Second)); errors.Is(err, database.ErrAccountInactive) {
+		h.socialError(w, r, frontendURL, "account_inactive")
+		return
+	} else if errors.Is(err, database.ErrSessionsEnded) {
+		h.socialError(w, r, frontendURL, "session_expired")
+		return
+	} else if err != nil {
 		slog.Error("create auth code failed", "error", err)
 		h.socialError(w, r, frontendURL, "internal_error")
 		return

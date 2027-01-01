@@ -14,7 +14,7 @@ func TestIssueJWT_Roundtrip(t *testing.T) {
 	secret := make([]byte, 32)
 	rand.Read(secret)
 
-	tokenStr, err := IssueJWT("user-123", false, true, false, secret)
+	tokenStr, err := IssueJWT("user-123", false, true, false, 0, secret)
 	if err != nil {
 		t.Fatalf("IssueJWT failed: %v", err)
 	}
@@ -53,8 +53,8 @@ func TestIssueJWT_Roundtrip(t *testing.T) {
 func TestIssueJWT_DifferentUsers(t *testing.T) {
 	secret := make([]byte, 32)
 	rand.Read(secret)
-	t1, _ := IssueJWT("user-1", false, true, false, secret)
-	t2, _ := IssueJWT("user-2", false, true, false, secret)
+	t1, _ := IssueJWT("user-1", false, true, false, 0, secret)
+	t2, _ := IssueJWT("user-2", false, true, false, 0, secret)
 	if t1 == t2 {
 		t.Error("different users should produce different JWTs")
 	}

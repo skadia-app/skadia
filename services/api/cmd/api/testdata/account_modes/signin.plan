@@ -23,6 +23,7 @@ write a POST /api/v1/auth/login 200 -- {"email":"a@example.invalid","password":"
 write a POST /api/v1/auth/change-email 200 -- {"new_email":"new@example.invalid","password":"Synthetic-Passw0rd-3456!"}
 mail new@example.invalid confirm
 write guest POST /api/v1/auth/confirm-email-change 200 owner=a -- {"token":"$confirm$"}
+write a POST /api/v1/auth/login 200 -- {"email":"new@example.invalid","password":"Synthetic-Passw0rd-3456!"}
 rows a unverified.sql
 write a POST /api/v1/auth/resend-verification 200
 

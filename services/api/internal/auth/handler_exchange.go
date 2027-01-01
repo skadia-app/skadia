@@ -26,13 +26,13 @@ func (h *Handler) ExchangeCode(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) finishCodeExchange(w http.ResponseWriter, r *http.Request, codeHash string, issue func(http.ResponseWriter, *http.Request, *model.User)) {
-	userID, _, _, err := h.DB.ConsumeAuthCode(r.Context(), codeHash)
+	userID, generation, err := h.DB.ConsumeAuthCode(r.Context(), codeHash)
 	if err != nil {
 		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "invalid or expired code"})
 		return
 	}
 
-	r, user, reason := h.sessionUser(r, userID.String())
+	r, user, reason := h.sessionUser(r, userID.String(), generation)
 	if reason != "" {
 		httputil.WriteJSONNoCache(w, http.StatusForbidden, map[string]string{"error": reason})
 		return
