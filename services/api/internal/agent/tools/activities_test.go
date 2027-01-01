@@ -213,7 +213,7 @@ func (a activityAggregate) fixtureQuery(userID string, now time.Time) (string, [
 	if err != nil {
 		return "", nil, nil, err
 	}
-	sql, args := a.query(userID, selection, database.OutingCalendar{})
+	sql, args := a.query(a.metrics[0], userID, selection, database.OutingCalendar{})
 	return sql, args, selection.criteria, nil
 }
 

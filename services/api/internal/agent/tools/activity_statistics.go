@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -126,17 +127,30 @@ func activityOutingFilter(area database.CountingArea, criteria activitySelection
 }
 
 type activityAggregate struct {
-	criteria                activitySelectionCriteria
-	defaultDays             int
-	metric, groupKey, group string
+	criteria    activitySelectionCriteria
+	defaultDays int
+	metrics     []string
+	// several says that the call named a list, whose answer is a list as well.
+	several         bool
+	groupKey, group string
 }
 
+// A call with metric and metrics gets all of them, each once.
 func (a aggregateStatsArgs) aggregate() activityAggregate {
-	return activityAggregate{a.criteria(a.AllHistory), defaultActivitySelectionDays, activityMetricName(a.Metric), "group_by", a.groupBy()}
+	metrics := make([]string, 0, len(a.Metrics)+1)
+	if a.Metric != "" || len(a.Metrics) == 0 {
+		metrics = append(metrics, activityMetricName(a.Metric))
+	}
+	for _, name := range a.Metrics {
+		if !slices.Contains(metrics, name) {
+			metrics = append(metrics, name)
+		}
+	}
+	return activityAggregate{a.criteria(a.AllHistory), defaultActivitySelectionDays, metrics, len(a.Metrics) > 0, "group_by", a.groupBy()}
 }
 
 func (a aggregateTimeSeriesArgs) aggregate() activityAggregate {
-	return activityAggregate{a.criteria(false), defaultActivityTrendDays, activityMetricName(a.Metric), "bucket", a.bucket()}
+	return activityAggregate{a.criteria(false), defaultActivityTrendDays, []string{activityMetricName(a.Metric)}, false, "bucket", a.bucket()}
 }
 
 func activityMetricName(name string) string {
@@ -238,9 +252,9 @@ func (a activityAggregate) prepare(today func() (time.Time, error)) (statisticsS
 	return statisticsSelection{filter, w}, nil
 }
 
-func (a activityAggregate) query(userID string, s statisticsSelection, cal database.OutingCalendar) (string, []any) {
+func (a activityAggregate) query(metric, userID string, s statisticsSelection, cal database.OutingCalendar) (string, []any) {
 	filter := cal.Apply(s.filter)
-	return activityMetrics[a.metric].aggregateSQL(filter, a.group), filter.QueryArgs(userID)
+	return activityMetrics[metric].aggregateSQL(filter, a.group), filter.QueryArgs(userID)
 }
 
 func withStatistics(ctx context.Context, deps *Deps, userID string, read func(pgx.Tx, database.OutingCalendar) error) error {

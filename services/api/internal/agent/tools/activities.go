@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -127,9 +128,10 @@ type queryActivitiesArgs struct {
 
 type aggregateStatsArgs struct {
 	activitySearchArgs
-	Metric     string `json:"metric,omitempty"`
-	AllHistory bool   `json:"all_history,omitempty"`
-	GroupBy    string `json:"group_by,omitempty"`
+	Metric     string   `json:"metric,omitempty"`
+	Metrics    []string `json:"metrics,omitempty"`
+	AllHistory bool     `json:"all_history,omitempty"`
+	GroupBy    string   `json:"group_by,omitempty"`
 }
 
 type aggregateTimeSeriesArgs struct {
@@ -190,7 +192,7 @@ func ActivityTools() []*Tool {
 			ForeignText: ForeignTextNone,
 			Input:       InputHelp{Explain: true, Numbers: aggregateDistanceBounds},
 			Description: "Stats by local start day, inclusive. days=N through today (default 30) or all_history. Skip excluded. Multisport once/group. Both titles across legs/recordings. Net km/ascent, limits include lifts.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{"metric":{"type":"string","enum":["total_distance","total_duration","count","avg_heart_rate","total_elevation","avg_distance","avg_speed","avg_power"]},"sport_query":{"type":"string","description":"Sport key or user wording"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"days":{"type":"integer","minimum":1},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"all_history":{"type":"boolean"},"group_by":{"type":"string","enum":["none","week","month","sport","sport_tuple"]},` + activitySearchProperties + `},"additionalProperties":false}`),
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"metric":{"type":"string","enum":["total_distance","total_duration","count","avg_heart_rate","total_elevation","avg_distance","avg_speed","avg_power"]},"metrics":{"type":"array","items":{"type":"string"}},"sport_query":{"type":"string","description":"Sport key or user wording"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"days":{"type":"integer","minimum":1},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"all_history":{"type":"boolean"},"group_by":{"type":"string","enum":["none","week","month","sport","sport_tuple"]},` + activitySearchProperties + `},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: true,
 			ExecuteRead: executeAggregateStats,
@@ -327,6 +329,12 @@ func executeAggregateStats(ctx context.Context, deps *Deps, userID string, raw j
 	if err := decodeAggregate(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode aggregate_stats args: %w", err)
 	}
+	// The schema leaves the names out to keep the tool short for small models.
+	for _, name := range args.Metrics {
+		if metricUnits[name] == "" {
+			return nil, agent.ToolInputError("metrics takes only these names: " + strings.Join(slices.Sorted(maps.Keys(metricUnits)), ", "))
+		}
+	}
 	return args.aggregate().read(ctx, deps, userID)
 }
 
@@ -343,20 +351,27 @@ func (a activityAggregate) read(ctx context.Context, deps *Deps, userID string) 
 	if err != nil {
 		return nil, err
 	}
-	var rows []map[string]any
+	results := make([]map[string]any, 0, len(a.metrics))
 	err = withStatistics(ctx, deps, userID, func(tx pgx.Tx, cal database.OutingCalendar) error {
-		sql, params := a.query(userID, selection, cal)
-		var err error
-		rows, err = statisticsRows(ctx, tx, sql, params)
-		return err
+		// Each metric keeps its own query, so its numbers are those of a single call.
+		for _, metric := range a.metrics {
+			sql, params := a.query(metric, userID, selection, cal)
+			rows, err := statisticsRows(ctx, tx, sql, params)
+			if err != nil {
+				return err
+			}
+			results = append(results, map[string]any{"metric": metric, "unit": metricUnits[metric], "data": rows})
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	result := map[string]any{
-		"metric": a.metric, "unit": metricUnits[a.metric],
-		a.groupKey: a.group, "data": rows,
+	result := results[0]
+	if a.several {
+		result = map[string]any{"results": results}
 	}
+	result[a.groupKey] = a.group
 	return selection.withWindowCriteria(result), nil
 }
 

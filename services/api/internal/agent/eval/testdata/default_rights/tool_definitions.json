@@ -73,6 +73,12 @@
             "avg_power"
           ]
         },
+        "metrics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "sport_query": {
           "type": "string",
           "description": "Sport key or user wording"

@@ -2,12 +2,17 @@ package tools
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -48,6 +53,68 @@ func readAs(t *testing.T, tracer pgx.QueryTracer) func(user, tool, args string) 
 			t.Fatalf("%s %s: %v", name, args, err)
 		}
 		return got.(map[string]any)
+	}
+}
+
+// Several metrics in one call are the answers of the single calls, also where
+// they count different rows or have a value with lifts.
+func TestSeveralMetricsMatchSingleCalls(t *testing.T) {
+	pool := testdb.Open(t)
+	seed := testdb.SeedOutings(t, pool)
+	read := readAs(t, nil)
+	metrics := []string{"total_distance", "avg_speed", "count", "avg_heart_rate", "total_elevation", "avg_distance", "total_duration", "avg_power"}
+	all, _ := json.Marshal(metrics)
+	withLifts := 0
+	for _, group := range []string{"none", "week", "month", "sport", "sport_tuple"} {
+		for _, filter := range []string{`"all_history":true`, `"all_history":true,"sport_type":"running"`, `"all_history":true,"sport_type":"multisport"`,
+			`"all_history":true,"sport_type":"transition"`, `"date_from":"2026-02-01","date_to":"2026-03-31"`, `"all_history":true,"tag_name":"brick"`, `"date_from":"2020-01-01","date_to":"2020-01-31"`} {
+			rest := fmt.Sprintf(`"group_by":%q,%s}`, group, filter)
+			got := read(seed.UserID, "aggregate_stats", `{"metrics":`+string(all)+","+rest)
+			results := got["results"].([]map[string]any)
+			if len(results) != len(metrics) || got["group_by"] != group {
+				t.Fatalf("%s: %v", rest, got)
+			}
+			for i, metric := range metrics {
+				single := read(seed.UserID, "aggregate_stats", fmt.Sprintf(`{"metric":%q,`, metric)+rest)
+				for _, key := range []string{"metric", "unit", "data"} {
+					if !reflect.DeepEqual(results[i][key], single[key]) {
+						t.Errorf("%s %s: %s = %v, want %v", metric, rest, key, results[i][key], single[key])
+					}
+				}
+				if !reflect.DeepEqual(got["criteria"], single["criteria"]) || !reflect.DeepEqual(got["effective_range"], single["effective_range"]) {
+					t.Errorf("%s %s: %v, want %v", metric, rest, got, single)
+				}
+				for _, row := range single["data"].([]map[string]any) {
+					if row["value_with_lifts"] != nil {
+						withLifts++
+					}
+				}
+			}
+		}
+	}
+	if withLifts == 0 {
+		t.Error("no metric had a value with lifts")
+	}
+
+	for args, want := range map[string][]string{
+		`{"metrics":["count"]}`:                                      {"count"},
+		`{"metric":"count","metrics":["avg_power","count"]}`:         {"count", "avg_power"},
+		`{"metrics":["avg_power","avg_power","count"],"days":36500}`: {"avg_power", "count"},
+	} {
+		names := []string{}
+		for _, result := range read(seed.UserID, "aggregate_stats", args)["results"].([]map[string]any) {
+			names = append(names, result["metric"].(string))
+		}
+		if !slices.Equal(names, want) {
+			t.Errorf("%s: %v, want %v", args, names, want)
+		}
+	}
+	if got := read(seed.UserID, "aggregate_stats", `{"metrics":[]}`); got["metric"] != "count" || got["results"] != nil {
+		t.Errorf("an empty list: %v", got)
+	}
+	_, err := executeAggregateStats(t.Context(), nil, seed.UserID, json.RawMessage(`{"metrics":["count","total_ascent"]}`))
+	if answer, ok := errors.AsType[agent.ToolInputError](err); !ok || !strings.Contains(string(answer), "total_elevation") {
+		t.Errorf("an unknown name: %v", err)
 	}
 }
 

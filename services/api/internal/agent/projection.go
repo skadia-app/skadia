@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"maps"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -190,6 +191,8 @@ func fitToolResult(tool string, status ResultStatus, original any, try func(any)
 		return fitGearDocuments(obj, try)
 	case tool == weatherTool && obj != nil:
 		return fitWeather(obj, try)
+	case tool == "aggregate_stats" && obj["results"] != nil:
+		return fitMetricResults(obj, try)
 	case tool == "query_records" && obj["records"] != nil:
 		obj = withoutTimeNumbers(obj, "records")
 		return try(obj) || fitCountedRows(obj, "records", "count", 1, try)
@@ -298,6 +301,67 @@ func fitCountedRows(obj map[string]any, key, count string, minimum int, try func
 		page[count] = n
 		return try(page)
 	})
+}
+
+// fitMetricResults shortens all metrics to the same periods, because each list
+// can have an order of its own. If one period of every metric is too much, it
+// names the metrics it leaves out.
+func fitMetricResults(obj map[string]any, try func(any) bool) bool {
+	results, _ := obj["results"].([]any)
+	var periods []string
+	for _, item := range results {
+		for _, row := range metricRows(item) {
+			if period := rowPeriod(row); !slices.Contains(periods, period) {
+				periods = append(periods, period)
+			}
+		}
+	}
+	page := maps.Clone(obj)
+	omitted, _ := obj["omitted_metrics"].([]any)
+	for shown := len(results); shown > 0; shown-- {
+		if shown < len(results) {
+			last, _ := results[shown].(map[string]any)
+			omitted = append([]any{last["metric"]}, omitted...)
+			page["omitted_metrics"] = omitted
+		}
+		if fitPrefix(len(periods), min(1, len(periods)), func(n int) bool {
+			page["results"] = metricsIn(results[:shown], periods[:n])
+			return try(page)
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
+func metricsIn(results []any, periods []string) []any {
+	out := make([]any, len(results))
+	for i, item := range results {
+		metric, _ := item.(map[string]any)
+		metric = maps.Clone(metric)
+		rows := []any{}
+		for _, row := range metricRows(item) {
+			if slices.Contains(periods, rowPeriod(row)) {
+				rows = append(rows, row)
+			}
+		}
+		metric["data"] = rows
+		out[i] = metric
+	}
+	return out
+}
+
+func metricRows(item any) []any {
+	metric, _ := item.(map[string]any)
+	rows, _ := metric["data"].([]any)
+	return rows
+}
+
+// rowPeriod is empty in the only row of an answer without groups.
+func rowPeriod(row any) string {
+	fields, _ := row.(map[string]any)
+	period, _ := fields["period"].(string)
+	return period
 }
 
 // withoutTimeNumbers leaves times as text only, so that a limited list keeps as

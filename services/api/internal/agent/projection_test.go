@@ -508,6 +508,81 @@ func TestSelectionPreviewBudget(t *testing.T) {
 	}
 }
 
+// A limited answer keeps every metric that was asked for and the same periods of
+// all of them, also when it is limited again and the lists differ in order.
+func TestSeveralMetricsProjection(t *testing.T) {
+	const tool = "aggregate_stats"
+	metrics := []string{"count", "total_distance", "avg_speed"}
+	page := func(shown, n int) string {
+		results := []any{}
+		for m, metric := range metrics[:shown] {
+			rows := []any{}
+			for i := range n {
+				rows = append(rows, map[string]any{"period": fmt.Sprintf("sport %02d", i), "value": 100 - i})
+			}
+			switch m {
+			case 1:
+				slices.Reverse(rows)
+			case 2: // no speed is known for the second sport
+				if n > 1 {
+					rows = slices.Delete(rows, 1, 2)
+				}
+			}
+			results = append(results, map[string]any{"metric": metric, "data": rows})
+		}
+		data := map[string]any{"criteria": map[string]any{"days": 365}, "group_by": "sport", "results": results}
+		if shown < len(metrics) {
+			data["omitted_metrics"] = metrics[shown:]
+		}
+		return marshalReplay(data)
+	}
+	p := newProjection(tool, page(3, 50), ResultStatus{Outcome: OutcomeSucceeded})
+	last := 50
+	for _, budget := range []int{3000, 1500, 600} {
+		p = p.fitBudget(tool, budget)
+		n := 1
+		for ; n < last && marshalReplay(p.Data) != page(3, n); n++ {
+		}
+		if n >= last || !p.DetailsLimited || utf8.RuneCountInString(marshalReplay(p)) > budget {
+			t.Fatalf("%d: %s", budget, marshalReplay(p))
+		}
+		last = n
+	}
+	seen := map[int]bool{}
+	for budget := 450; budget >= 260; budget -= 10 {
+		p = p.fitBudget(tool, budget)
+		data, _ := p.Data.(map[string]any)
+		shown := len(listOrEmpty(data["results"]))
+		seen[shown] = true
+		if got := marshalReplay(data); got != page(shown, 1) && got != page(shown, 2) {
+			t.Errorf("%d: %s", budget, got)
+		}
+	}
+	if !seen[3] || !seen[2] || !seen[1] {
+		t.Errorf("metrics shown: %v", seen)
+	}
+	if p = p.fitBudget(tool, 150); p.Data != nil || p.Coverage != "unknown" {
+		t.Errorf("rows got lost silently: %s", marshalReplay(p))
+	}
+	empty := newProjection(tool, page(3, 0), ResultStatus{Outcome: OutcomeSucceeded}).fitBudget(tool, 400)
+	if empty.Data == nil || empty.DetailsLimited {
+		t.Errorf("an empty answer: %s", marshalReplay(empty))
+	}
+}
+
+// Three metrics without groups fit on the card of the chat.
+func TestMetricsOnTheCard(t *testing.T) {
+	results := []any{}
+	for _, metric := range []string{"total_distance", "total_elevation", "total_duration"} {
+		results = append(results, map[string]any{"metric": metric, "unit": "km", "data": []any{map[string]any{"value": 1234.56, "value_with_lifts": 2345.67, "activity_count": 123}}})
+	}
+	raw := marshalReplay(map[string]any{"criteria": map[string]any{"date_from": "2026-01-01", "date_to": "2026-12-31", "sport_query": "skiing", "sport_type": "alpine_skiing"}, "group_by": "none", "results": results})
+	card, _ := newProjection("aggregate_stats", raw, ResultStatus{Outcome: OutcomeSucceeded}).fitBudget("aggregate_stats", 500).Data.(map[string]any)
+	if shown, _ := card["results"].([]any); len(shown) == 0 || len(shown)+len(listOrEmpty(card["omitted_metrics"])) != 3 {
+		t.Errorf("%v", card)
+	}
+}
+
 // Limited lists give up the numbers that repeat a time before they give up a row.
 func TestLimitedListsKeepRows(t *testing.T) {
 	rows := []any{}
