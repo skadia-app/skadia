@@ -9,7 +9,7 @@ import { recomputeLines, selectionLines } from './selectionPreview'
 import type { ToolConfirmRequest } from './ChatToolConfirm'
 import { isRecord } from '@/lib/isRecord'
 import { textValue } from '@/lib/textValue'
-import { fmtDateTime, fmtDateTimeSeconds, fmtNumber } from '@/lib/format'
+import { fmtDateCompact, fmtDateTime, fmtDateTimeSeconds, fmtNumber } from '@/lib/format'
 
 // Localized summary and preview text of a confirmation card.
 export function useConfirmText(request: ToolConfirmRequest) {
@@ -205,7 +205,9 @@ function formatPreview(
     if (Array.isArray(preview.sample_activities) && preview.sample_activities.length > 0) {
       lines.push(`${t('chatPage.confirm.preview.examples')}:`)
       lines.push(
-        ...preview.sample_activities.slice(0, 5).map(item => `  - ${formatActivitySample(item, t, formatDistance)}`),
+        ...preview.sample_activities
+          .slice(0, 5)
+          .map(item => `  - ${formatActivitySample(item, t, formatDistance, locale)}`),
       )
     }
     if (Array.isArray(preview.sample_ids) && preview.sample_ids.length > 0) {
@@ -277,6 +279,7 @@ function formatActivitySample(
   value: unknown,
   t: TFunction,
   formatDistance: (meters: number | null | undefined) => string,
+  locale: string,
 ): string {
   if (!isRecord(value)) return String(value)
   const title =
@@ -284,7 +287,10 @@ function formatActivitySample(
     textValue(value.name) ||
     textValue(value.id) ||
     t('chatPage.confirm.preview.activityFallback')
-  const startedAt = textValue(value.started_at) || textValue(value.date)
+  // Previews stored by older versions hold a day that is already written out.
+  const day = textValue(value.date)
+  const startedAt =
+    textValue(value.started_at) || (/^\d{4}-\d{2}-\d{2}$/.test(day) ? fmtDateCompact(day, 'UTC', locale) : day)
   const sportType = textValue(value.sport_type) || textValue(value.sport)
   const distance =
     typeof value.distance_km === 'number'

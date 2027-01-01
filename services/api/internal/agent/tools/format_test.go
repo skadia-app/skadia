@@ -27,7 +27,7 @@ func TestFormatDuration(t *testing.T) {
 func TestFormatActivityCompactRunning(t *testing.T) {
 	row := map[string]any{
 		"id":               "activity-1",
-		"started_at":       time.Date(2026, 5, 10, 8, 0, 0, 0, time.UTC),
+		"local_day":        time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC),
 		"title":            "Trailrunde",
 		"sport_type":       "running",
 		"sub_type":         "trail",
@@ -40,14 +40,14 @@ func TestFormatActivityCompactRunning(t *testing.T) {
 		"start_city":       "Freiburg",
 	}
 
-	got := formatActivityCompact(row)
-	if got["date"] != "10.05.2026" || got["sport"] != "running/trail (virtual)" {
+	got := formatRecording(row)
+	if got["date"] != "2026-05-10" || got["local_date"] != nil || got["sport"] != "running/trail (virtual)" {
 		t.Fatalf("unexpected date/sport: %#v", got)
 	}
-	if got["km"] != 12.4 || got["duration"] != "1h02min" || got["pace"] != "5:00 min/km" {
+	if got["km"] != 12.4 || got["duration"] != "1h02min" || got["duration_s"] != 3720 || got["pace"] != "5:00 min/km" || got["pace_s_per_km"] != 300 {
 		t.Fatalf("unexpected compact metrics: %#v", got)
 	}
-	if got["speed"] != nil {
+	if got["speed_kmh"] != nil {
 		t.Fatalf("running activity must not include speed: %#v", got)
 	}
 	if got["elevation_m"] != 456.0 || got["city"] != "Freiburg" {
@@ -68,11 +68,10 @@ func TestFormatActivityCompactSpeedSport(t *testing.T) {
 		"title":          "Rad",
 		"sport_type":     "cycling",
 		"distance_m":     30000,
-		"duration_s":     int64(3600),
+		"elapsed_time_s": int64(3600),
 		"avg_speed_ms":   8.3333333,
 		"is_electric":    true,
 		"is_indoor":      true,
-		"started_at":     time.Time{},
 		"avg_heart_rate": nil,
 	}
 
@@ -80,10 +79,21 @@ func TestFormatActivityCompactSpeedSport(t *testing.T) {
 	if got["sport"] != "cycling (electric, indoor)" {
 		t.Fatalf("unexpected sport label: %#v", got)
 	}
-	if got["km"] != 30.0 || got["duration"] != "1h00min" || got["speed"] != "30.0 km/h" {
+	if got["km"] != 30.0 || got["duration"] != "1h00min" || got["duration_s"] != int64(3600) || got["speed_kmh"] != 30.0 {
 		t.Fatalf("unexpected compact metrics: %#v", got)
 	}
-	if got["date"] != "" || got["pace"] != nil {
+	if got["pace"] != nil || got["pace_s_per_km"] != nil {
 		t.Fatalf("unexpected date/pace: %#v", got)
+	}
+}
+
+// An unknown time is left out, a known zero and a pace just below a full
+// minute are not changed.
+func TestFormatTimes(t *testing.T) {
+	if got := formatActivityCompact(map[string]any{"sport_type": "running", "elapsed_time_s": nil, "avg_speed_ms": 1000 / 299.7}); got["duration"] != nil || got["duration_s"] != nil || got["pace"] != "5:00 min/km" {
+		t.Errorf("unknown time: %v", got)
+	}
+	if got := formatActivityCompact(map[string]any{"elapsed_time_s": int32(0)}); got["duration"] != "0min" || got["duration_s"] != int32(0) {
+		t.Errorf("no time: %v", got)
 	}
 }

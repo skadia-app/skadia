@@ -213,7 +213,7 @@ func ActivityTools() []*Tool {
 			Rights:      rightsIn(agent.ScopeActivities),
 			ForeignText: ForeignTextNone,
 			Input:       explained,
-			Description: "Rank activities and legs by metric. Filter by outing day (365 days or all_history). Explain differing local_date. Tags and both titles match across recordings. Skip excluded. Time includes pauses. count visible. Net distance/ascent/rank/record_value, limits include lifts.",
+			Description: "Rank activities and legs by metric. Filter by outing day (365 days or all_history). Explain differing outing_day. Tags and both titles match across recordings. Skip excluded. Time includes pauses. count visible. Net distance/ascent/rank/record_value, limits include lifts.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"record_type":{"type":"string","enum":["longest_distance","longest_duration","most_elevation","highest_avg_speed","highest_avg_power","highest_hr"]},"sport_query":{"type":"string","description":"Sport, preferably as canonical key (e.g. cycling, running, hiking); the user's wording also works"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"days":{"type":"integer","minimum":1},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"all_history":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":20},` + activitySearchProperties + `},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: true,
@@ -280,9 +280,7 @@ func readRecordings(ctx context.Context, deps *Deps, userID string, filters acti
 
 func formatRecording(row map[string]any) map[string]any {
 	record := formatActivityCompact(row)
-	day := row["local_day"].(time.Time)
-	record["date"] = day.Format("02.01.2006")
-	record["local_date"] = day.Format(time.DateOnly)
+	record["date"] = row["local_day"].(time.Time).Format(time.DateOnly)
 	if outing, ok := row["outing_day"].(time.Time); ok {
 		record["outing_day"] = outing.Format(time.DateOnly)
 	}

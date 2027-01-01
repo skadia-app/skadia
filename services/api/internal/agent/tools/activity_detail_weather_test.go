@@ -93,17 +93,17 @@ func TestGetActivityDetailReportsKnownTimes(t *testing.T) {
 		wantMoving, wantTimer any
 	}{
 		{nil, nil, nil, nil},
-		{new(3600), new(4500), "1h00min", "4500s"},
-		{new(3600), new(0), "1h00min", "0s"},
-		{new(3600), new(45), "1h00min", "45s"},
-		{new(3600), new(119), "1h00min", "119s"},
+		{new(3600), new(4500), "1h00min", int32(4500)},
+		{new(3600), new(0), "1h00min", int32(0)},
+		{new(3600), new(45), "1h00min", int32(45)},
+		{new(3600), new(119), "1h00min", int32(119)},
 	} {
 		if _, err := pool.Exec(t.Context(), `UPDATE activities SET elapsed_time_s=7200, moving_time_s=$2, timer_time_s=$3 WHERE id=$1`, activityID, tc.moving, tc.timer); err != nil {
 			t.Fatal(err)
 		}
 		activity := executeActivityDetailForWeather(t, deps, userID, activityID)
-		if activity["duration"] != "2h00min" || activity["moving_time"] != tc.wantMoving || activity["device_timer"] != tc.wantTimer {
-			t.Errorf("times = %v / %v / %v, want 2h00min / %v / %v", activity["duration"], activity["moving_time"], activity["device_timer"], tc.wantMoving, tc.wantTimer)
+		if activity["duration"] != "2h00min" || activity["moving_time"] != tc.wantMoving || activity["device_timer_s"] != tc.wantTimer || activity["duration_s"] != int32(7200) || (activity["moving_time_s"] == int32(3600)) != (tc.moving != nil) {
+			t.Errorf("times = %v / %v / %v, want 2h00min / %v / %v", activity["duration"], activity["moving_time"], activity["device_timer_s"], tc.wantMoving, tc.wantTimer)
 		}
 	}
 }

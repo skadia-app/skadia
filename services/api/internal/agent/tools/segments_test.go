@@ -80,7 +80,7 @@ func TestQuerySegmentsFiltersBySegmentEffortUserID(t *testing.T) {
 	if len(efforts) != 1 {
 		t.Fatalf("recent efforts len = %d, want 1: %#v", len(efforts), efforts)
 	}
-	if efforts[0]["time"] != "5min" {
+	if efforts[0]["time"] != "5min" || efforts[0]["time_s"] != int32(300) {
 		t.Fatalf("recent effort time = %#v, want 5min", efforts[0]["time"])
 	}
 }

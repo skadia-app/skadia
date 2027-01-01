@@ -171,7 +171,7 @@ func fitToolResult(tool string, status ResultStatus, original any, try func(any)
 	case tool == "dry_run_rule" && status.Outcome == OutcomeSucceeded:
 		return fitRuleSample(obj, try)
 	case tool == "preview_activity_selection" && status.Outcome == OutcomeSucceeded && obj["executable"] != nil:
-		return fitSelectionPreview(obj, try)
+		return fitSelectionPreview(withoutTimeNumbers(obj, "sample_activities"), try)
 	case tool == "get_analytics" && resultCount(obj["version"]) == StoredAnalysisVersion:
 		return fitStoredAnalysis(obj, try)
 	case (tool == "list_automation_rules" || tool == "list_tags") && status.Outcome == OutcomeSucceeded:
@@ -191,7 +191,11 @@ func fitToolResult(tool string, status ResultStatus, original any, try func(any)
 	case tool == weatherTool && obj != nil:
 		return fitWeather(obj, try)
 	case tool == "query_records" && obj["records"] != nil:
-		return fitCountedRows(obj, "records", "count", 1, try)
+		obj = withoutTimeNumbers(obj, "records")
+		return try(obj) || fitCountedRows(obj, "records", "count", 1, try)
+	case tool == "query_activities" && obj["activities"] != nil:
+		obj = withoutTimeNumbers(obj, "activities")
+		return try(obj) || fitGeneric(tool, obj, try)
 	default:
 		return fitGeneric(tool, original, try)
 	}
@@ -296,6 +300,29 @@ func fitCountedRows(obj map[string]any, key, count string, minimum int, try func
 	})
 }
 
+// withoutTimeNumbers leaves times as text only, so that a limited list keeps as
+// many rows as possible.
+func withoutTimeNumbers(obj map[string]any, key string) map[string]any {
+	rows, _ := obj[key].([]any)
+	short := make([]any, len(rows))
+	for i, item := range rows {
+		row, ok := item.(map[string]any)
+		if !ok {
+			return obj
+		}
+		row = maps.Clone(row)
+		for text, number := range map[string]string{"duration": "duration_s", "pace": "pace_s_per_km"} {
+			if row[text] != nil {
+				delete(row, number)
+			}
+		}
+		short[i] = row
+	}
+	out := maps.Clone(obj)
+	out[key] = short
+	return out
+}
+
 // fitPrefix tests complete elements only, then installs the longest prefix
 // that fits. The lower bound can disallow a misleading empty list.
 func fitPrefix(size, minimum int, try func(int) bool) bool {
@@ -357,6 +384,8 @@ func fitActivityDetail(data map[string]any, try func(any) bool) bool {
 	// Drop one optional field at a time, least important first. Core fields
 	// and lift pairs stay intact even when none of the extras fit.
 	omitOrder := [...]string{
+		// The times stay as text.
+		"moving_time_s", "duration_s",
 		"photo_count", "geo_tag_count", "visited_country_codes",
 		"recording_group_id", "parent_id", "is_group_secondary", "is_secondary", "is_fusion_source", "visibility", "excluded_from_stats",
 		"weather_condition", "weather_temp_c", "gear_name", "tss", "avg_speed_ms",

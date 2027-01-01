@@ -203,11 +203,9 @@ func queryRecentSegmentEfforts(ctx context.Context, pool *pgxpool.Pool, userID s
 		if len(effortsBySegment[segmentID]) >= 3 {
 			continue
 		}
-		effortsBySegment[segmentID] = append(effortsBySegment[segmentID], map[string]any{
-			"date": dateString(row["date"]),
-			"time": formatDuration(row["elapsed_time_s"]),
-			"hr":   row["avg_heart_rate"],
-		})
+		effort := map[string]any{"date": dateString(row["date"]), "hr": row["avg_heart_rate"]}
+		addDuration(effort, "time", row["elapsed_time_s"])
+		effortsBySegment[segmentID] = append(effortsBySegment[segmentID], effort)
 	}
 	return effortsBySegment, nil
 }

@@ -507,3 +507,23 @@ func TestSelectionPreviewBudget(t *testing.T) {
 		t.Errorf("the smallest size still had %d examples", last)
 	}
 }
+
+// Limited lists give up the numbers that repeat a time before they give up a row.
+func TestLimitedListsKeepRows(t *testing.T) {
+	rows := []any{}
+	for range 3 {
+		rows = append(rows, map[string]any{"id": "1", "title": "Evening run", "duration": "47min", "duration_s": 2835, "pace": "5:50 min/km", "pace_s_per_km": 350})
+	}
+	for tool, key := range map[string]string{"query_activities": "activities", "query_records": "records"} {
+		p := newProjection(tool, marshalReplay(map[string]any{key: rows, "count": 3}), ResultStatus{Outcome: OutcomeSucceeded}).fitBudget(tool, 400)
+		data, _ := p.Data.(map[string]any)
+		if got := listOrEmpty(data[key]); len(got) != 3 || !p.DetailsLimited || strings.Contains(marshalReplay(got), "_s") || !strings.Contains(marshalReplay(got), "5:50 min/km") {
+			t.Errorf("%s: %s", tool, marshalReplay(p))
+		}
+	}
+}
+
+func listOrEmpty(v any) []any {
+	list, _ := v.([]any)
+	return list
+}

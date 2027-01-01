@@ -147,6 +147,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- Connected agent programs and the chat assistant get each date once, as YYYY-MM-DD, and durations, speed and pace also as numbers with the unit in the field name, such as `duration_s`, `speed_kmh` and `pace_s_per_km`. A recording without a known duration no longer shows up with 0 minutes.
 - When you create a location tag from the map menu, Skadia now suggests existing tags within 200 m instead of 60 m. Dragging a pin still asks to merge only within 60 m.
 - The heatmap is easier to read when you zoom out. The dark edge around the lines is narrower and takes on the color of the heatmap, so that it hides less of the map. Routes you use often still stand out with a bright core, and single trips stay as visible as before. Close up, nothing changes.
 - The dashboard starts with your latest trip: its track on shaded terrain, with the elevation profile as the lower edge. Move the pointer, a finger or the arrow keys along it to see height and distance. Below are your newest activities with the shape of their tracks, readiness and HRV if they are current, everything that waits for you, and your year compared with the last one up to the same day. Switch the year between ascent and descent. Distance, ascent and descent leave out confirmed lift rides.

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 )
@@ -20,11 +19,19 @@ func formatDuration(seconds any) string {
 	return fmt.Sprintf("%dmin", mins)
 }
 
-func formatActivityCompact(row map[string]any) map[string]any {
-	durationS := row["elapsed_time_s"]
-	if !truthyNumber(durationS) {
-		durationS = row["duration_s"]
+// addDuration gives a time as text to read and as <name>_s to calculate with.
+// An unknown time stays unknown.
+func addDuration(result map[string]any, name string, seconds any) {
+	if seconds == nil {
+		return
 	}
+	result[name] = formatDuration(seconds)
+	result[name+"_s"] = seconds
+}
+
+// formatActivityCompact leaves out the date, which depends on the calendar of
+// the account (see formatRecording).
+func formatActivityCompact(row map[string]any) map[string]any {
 	speed := numberValue(row["avg_speed_ms"])
 
 	sportLabel := stringValue(row["sport_type"])
@@ -50,15 +57,14 @@ func formatActivityCompact(row map[string]any) map[string]any {
 	}
 
 	result := map[string]any{
-		"id":       stringValue(row["id"]),
-		"date":     dateValue(row["started_at"]),
-		"title":    stringValue(row["title"]),
-		"sport":    sportLabel,
-		"duration": formatDuration(durationS),
-		"hr":       row["avg_heart_rate"],
-		"city":     stringValue(row["start_city"]),
+		"id":    stringValue(row["id"]),
+		"title": stringValue(row["title"]),
+		"sport": sportLabel,
+		"hr":    row["avg_heart_rate"],
+		"city":  stringValue(row["start_city"]),
 	}
 
+	addDuration(result, "duration", row["elapsed_time_s"])
 	formatLiftValues(result, row, "km", "distance_m", func(m float64) float64 { return math.Round((m/1000)*10) / 10 })
 	formatLiftValues(result, row, "elevation_m", "elevation_gain_m", math.Round)
 	if matched, ok := row["matched_title"]; ok {
@@ -73,11 +79,12 @@ func formatActivityCompact(row map[string]any) map[string]any {
 
 	if row["sport_type"] == "running" || row["sport_type"] == "hiking" || row["sport_type"] == "walking" {
 		if speed > 0 {
-			paceMinKM := (1000.0 / speed) / 60.0
-			result["pace"] = fmt.Sprintf("%d:%02d min/km", int(paceMinKM), int(math.Mod(paceMinKM, 1)*60))
+			pace := int(math.Round(1000 / speed))
+			result["pace"] = fmt.Sprintf("%d:%02d min/km", pace/60, pace%60)
+			result["pace_s_per_km"] = pace
 		}
 	} else if speed > 0 {
-		result["speed"] = fmt.Sprintf("%.1f km/h", math.Round(speed*36)/10)
+		result["speed_kmh"] = math.Round(speed*36) / 10
 	}
 
 	compactDestination(result, row)
@@ -123,23 +130,6 @@ func stringValue(value any) string {
 func boolValue(value any) bool {
 	v, ok := value.(bool)
 	return ok && v
-}
-
-func dateValue(value any) string {
-	switch v := value.(type) {
-	case time.Time:
-		if v.IsZero() {
-			return ""
-		}
-		return v.Format("02.01.2006")
-	case *time.Time:
-		if v == nil || v.IsZero() {
-			return ""
-		}
-		return v.Format("02.01.2006")
-	default:
-		return ""
-	}
 }
 
 func joinLabels(labels []string) string {
