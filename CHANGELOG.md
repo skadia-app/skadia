@@ -149,6 +149,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- Connected agent programs learn at the start what an outing, a leg and a recording are, which values include lifts and which period counts if a question names none.
 - When a connected agent program or the chat assistant lists your equipment, each entry says whether it is whole gear or a part, such as a chain that was added as equipment of its own. Both are counted separately.
 - Connected agent programs and the chat assistant get each date once, as YYYY-MM-DD, and durations, speed and pace also as numbers with the unit in the field name, such as `duration_s`, `speed_kmh` and `pace_s_per_km`. A recording without a known duration no longer shows up with 0 minutes.
 - When you create a location tag from the map menu, Skadia now suggests existing tags within 200 m instead of 60 m. Dragging a pin still asks to merge only within 60 m.
