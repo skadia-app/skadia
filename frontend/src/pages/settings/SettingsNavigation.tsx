@@ -9,6 +9,7 @@ const PERSONAL_TABS = [
   { id: 'karte', labelKey: 'settingsPage.tabs.map' },
   { id: 'analysen', labelKey: 'settingsPage.tabs.analysis' },
   { id: 'ai', labelKey: 'settingsPage.tabs.ai' },
+  { id: 'shortcuts', labelKey: 'settings.shortcuts.title' },
   { id: 'about', labelKey: 'about.title' },
 ] as const
 

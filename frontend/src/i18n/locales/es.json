@@ -2960,6 +2960,51 @@
         "owner_login_services": "Servicios con acceso de propietario",
         "unknown": "Detalle desconocido"
       }
+    },
+    "shortcuts": {
+      "title": "Atajos de teclado",
+      "description": "Atajos para el teclado de este ordenador. Los cambios solo valen para tu cuenta en este navegador.",
+      "press": "Pulsa las nuevas teclas, Esc cancela",
+      "none": "Desactivado",
+      "change": "Cambiar",
+      "switchOff": "Desactivar",
+      "reset": "Restablecer",
+      "saveFailed": "El navegador no ha podido guardar el atajo.",
+      "refused": {
+        "needsModifier": "Añade Ctrl o Alt. Sin ellas solo funcionan las teclas de función.",
+        "needsModifierOnMac": "Añade Comando o Control. Sin ellas solo funcionan las teclas de función.",
+        "reserved": "El navegador o el sistema operativo necesita estas teclas.",
+        "taken": "Estas teclas ya pertenecen a «{{name}}».",
+        "onlyModifiers": "Pulsa además otra tecla.",
+        "typesCharacter": "Con estas teclas escribes un carácter especial."
+      },
+      "keys": {
+        "space": "Espacio",
+        "other": {
+          "mod": "Ctrl",
+          "alt": "Alt",
+          "shift": "Mayús"
+        },
+        "mac": {
+          "mod": "Comando",
+          "ctrl": "Control",
+          "alt": "Opción",
+          "shift": "Mayús"
+        }
+      },
+      "groups": {
+        "editing": "Edición"
+      },
+      "items": {
+        "undo": {
+          "name": "Deshacer",
+          "description": "Deshace el último paso en el planificador, la regla o el editor de segmentos."
+        },
+        "redo": {
+          "name": "Rehacer",
+          "description": "Recupera el paso deshecho."
+        }
+      }
     }
   },
   "units": {

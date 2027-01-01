@@ -2960,6 +2960,51 @@
         "owner_login_services": "Dienste mit Eigentümer-Anmeldung",
         "unknown": "Unbekanntes Detail"
       }
+    },
+    "shortcuts": {
+      "title": "Tastenkürzel",
+      "description": "Kürzel für die Tastatur an diesem Computer. Änderungen gelten nur für dein Konto in diesem Browser.",
+      "press": "Neue Tasten drücken, Esc bricht ab",
+      "none": "Ausgeschaltet",
+      "change": "Ändern",
+      "switchOff": "Ausschalten",
+      "reset": "Zurücksetzen",
+      "saveFailed": "Der Browser konnte das Tastenkürzel nicht speichern.",
+      "refused": {
+        "needsModifier": "Drücke zusätzlich Strg oder Alt. Ohne sie gehen nur Funktionstasten.",
+        "needsModifierOnMac": "Drücke zusätzlich Befehl oder Control. Ohne sie gehen nur Funktionstasten.",
+        "reserved": "Diese Tasten braucht der Browser oder das Betriebssystem selbst.",
+        "taken": "Diese Tasten sind schon mit „{{name}}“ belegt.",
+        "onlyModifiers": "Drücke dazu noch eine weitere Taste.",
+        "typesCharacter": "Mit diesen Tasten schreibst du ein Sonderzeichen."
+      },
+      "keys": {
+        "space": "Leertaste",
+        "other": {
+          "mod": "Strg",
+          "alt": "Alt",
+          "shift": "Umschalt"
+        },
+        "mac": {
+          "mod": "Befehl",
+          "ctrl": "Control",
+          "alt": "Wahltaste",
+          "shift": "Umschalt"
+        }
+      },
+      "groups": {
+        "editing": "Bearbeiten"
+      },
+      "items": {
+        "undo": {
+          "name": "Rückgängig",
+          "description": "Nimmt den letzten Schritt im Routenplaner, am Lineal oder im Segment-Editor zurück."
+        },
+        "redo": {
+          "name": "Wiederholen",
+          "description": "Stellt den zurückgenommenen Schritt wieder her."
+        }
+      }
     }
   },
   "units": {

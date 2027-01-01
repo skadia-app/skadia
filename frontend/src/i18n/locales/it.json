@@ -2960,6 +2960,51 @@
         "owner_login_services": "Servizi con accesso da proprietario",
         "unknown": "Dettaglio sconosciuto"
       }
+    },
+    "shortcuts": {
+      "title": "Scorciatoie da tastiera",
+      "description": "Scorciatoie per la tastiera di questo computer. Le modifiche valgono solo per il tuo account in questo browser.",
+      "press": "Premi i nuovi tasti, Esc annulla",
+      "none": "Disattivata",
+      "change": "Modifica",
+      "switchOff": "Disattiva",
+      "reset": "Ripristina",
+      "saveFailed": "Il browser non ha potuto salvare la scorciatoia.",
+      "refused": {
+        "needsModifier": "Aggiungi Ctrl o Alt. Senza di essi funzionano solo i tasti funzione.",
+        "needsModifierOnMac": "Aggiungi Comando o Controllo. Senza di essi funzionano solo i tasti funzione.",
+        "reserved": "Il browser o il sistema operativo ha bisogno di questi tasti.",
+        "taken": "Questi tasti sono già assegnati a «{{name}}».",
+        "onlyModifiers": "Premi insieme anche un altro tasto.",
+        "typesCharacter": "Con questi tasti scrivi un carattere speciale."
+      },
+      "keys": {
+        "space": "Spazio",
+        "other": {
+          "mod": "Ctrl",
+          "alt": "Alt",
+          "shift": "Maiusc"
+        },
+        "mac": {
+          "mod": "Comando",
+          "ctrl": "Controllo",
+          "alt": "Opzione",
+          "shift": "Maiusc"
+        }
+      },
+      "groups": {
+        "editing": "Modifica"
+      },
+      "items": {
+        "undo": {
+          "name": "Annulla",
+          "description": "Annulla l’ultimo passaggio nel pianificatore, nel righello o nell’editor dei segmenti."
+        },
+        "redo": {
+          "name": "Ripeti",
+          "description": "Ripristina il passaggio annullato."
+        }
+      }
     }
   },
   "units": {

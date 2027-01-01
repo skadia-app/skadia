@@ -20,6 +20,7 @@ import { UserCustomLayersSection } from '@/components/UserCustomLayersSection'
 import AvailableRegions, { GeodataAdminHint } from '@/components/geodata/AvailableRegions'
 import { featureConfigured } from '@/lib/deploymentCapabilities'
 import { useCapabilities } from '@/hooks/useCapabilities'
+import { ShortcutsSection } from '@/pages/settings/ShortcutsSection'
 import { AutomatischeAnalysenSection } from '@/pages/settings/AnalysisSettingsSection'
 import { PhotoPreviewSection } from '@/pages/settings/PhotoPreviewSection'
 import { GeocodingFallbackSection, GeosearchOnlineSection } from '@/pages/settings/GeocodingSettingsSections'
@@ -109,6 +110,12 @@ export default function SettingsPage() {
           {activeTab === 'konto' && (
             <div role="tabpanel" id="settings-panel-konto" aria-labelledby="settings-tab-konto">
               <AccountSettingsTab />
+            </div>
+          )}
+
+          {activeTab === 'shortcuts' && (
+            <div role="tabpanel" id="settings-panel-shortcuts" aria-labelledby="settings-tab-shortcuts">
+              <ShortcutsSection />
             </div>
           )}
 
