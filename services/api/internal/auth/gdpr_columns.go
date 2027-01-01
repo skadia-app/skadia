@@ -43,11 +43,13 @@ var ExportDenyColumns = map[string][]string{
 	"workshop_requests": {"body_hash", "digest", "result"},
 	// Scheduling state of the background job on this installation.
 	"workshop_takeover_checks": {"details", "checked_revision", "attempts", "next_attempt_at", "last_error", "skips", "skipped_until", "admin_notified_at"},
+	// session_generation belongs to the sign-in of this installation.
 	// system_artifacts_version and fusion_* cache columns are internal pipeline
 	// metadata (not PII) — exposing them in GDPR exports would leak internal
 	// server state with no value to the user.
 	"users": {
 		"password_hash",
+		"session_generation",
 		"system_artifacts_version",
 		"fusion_invalidation_seq",
 		"fusion_computed_seq",

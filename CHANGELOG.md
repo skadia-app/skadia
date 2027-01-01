@@ -885,6 +885,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Security
 
+- Ending all sessions of an account applies from the next request on, in every API instance. This covers new and reset passwords, a changed email address, activated, locked and deleted accounts, changed administrator rights and “Revoke sessions”. Existing sign-ins stay valid during the upgrade. Update all API instances for the change to apply everywhere. Until then, an account whose sessions end may have to sign in more than once.
+- Revoking all API keys of an account covers every key and leaves its sessions alone. Only active accounts get new keys.
 - The database role for the chat assistant's own queries can now call only the functions these queries need. This requires a database login with superuser rights, as in the supplied Compose setup. Without them, the assistant's own queries are switched off and the startup log explains why. All other chat tools still work. After updating a database extension, restart the API to use these queries again. When restoring on another server, create the new role `skadia_functions_<database>` with its comment before loading the dump.
 - The check of the chat assistant's own database queries now reads text, comments and names the way PostgreSQL does. It refuses queries it cannot read reliably.
 - The audit log uses account IDs for administrator actions that create or delete accounts. The upgrade also minimizes account details in existing entries.

@@ -42,7 +42,7 @@ func (db *DB) GetSignInUserByEmail(ctx context.Context, email string) (*model.Us
 const signInUserColumns = `id, username, display_name, email, is_active, is_admin,
     deleted_at, password_hash, email_verified, pending_email, failed_login_count,
     login_delay_until, password_changed_at, must_change_password, pending_approval,
-    registration_source, COALESCE(locale, 'en')`
+    registration_source, COALESCE(locale, 'en'), session_generation`
 
 func scanSignInUser(row pgx.Row) (*model.User, error) {
 	var user model.User
@@ -50,6 +50,7 @@ func scanSignInUser(row pgx.Row) (*model.User, error) {
 		&user.IsActive, &user.IsAdmin, &user.DeletedAt, &user.PasswordHash,
 		&user.EmailVerified, &user.PendingEmail, &user.FailedLoginCount,
 		&user.LoginDelayUntil, &user.PasswordChangedAt, &user.MustChangePassword,
-		&user.PendingApproval, &user.RegistrationSrc, &user.Locale)
+		&user.PendingApproval, &user.RegistrationSrc, &user.Locale,
+		&user.SessionGeneration)
 	return &user, err
 }

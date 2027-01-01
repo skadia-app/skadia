@@ -14,7 +14,7 @@ import (
 // ordering without database, network, SMTP, or account side effects.
 func TestLinkMailPreflightBeforeAccountMutations(t *testing.T) {
 	for _, tc := range []struct{ file, handler, mutation, send string }{
-		{"handler_admin.go", "AdminResetPassword", "RevokeAllUserTokens", "SendResetEmail"},
+		{"handler_admin.go", "AdminResetPassword", "EndSessionsTx", "SendResetEmail"},
 		{"handler_delete_account.go", "DeleteAccount", "Begin", "SendDeletionEmail"},
 		{"handler_admin_create.go", "AdminCreateUser", "CreateInvitedUserSeeded", "SendInviteEmail"},
 		{"handler_change_email.go", "ChangeEmail", "CheckEmailCollision", "SendChangeEmailVerification"},

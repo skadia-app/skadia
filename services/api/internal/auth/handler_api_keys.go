@@ -165,10 +165,15 @@ func (h *Handler) CreateMyAPIKey(w http.ResponseWriter, r *http.Request) {
 	keyPrefix := issuedToken[:12]
 	tokenDigest := HashToken(issuedToken)
 
-	entry, err := h.DB.CreateAPIKey(
-		r.Context(), userID, name, keyPrefix, tokenDigest, scopes, expiresAt, maxActiveAPIKeysPerUser,
-	)
+	entry, err := h.DB.CreateAPIKey(r.Context(), database.NewAPIKey{
+		UserID: userID, Name: name, Prefix: keyPrefix, Hash: tokenDigest, Scopes: scopes, ExpiresAt: expiresAt,
+		Session: middleware.GetSessionGeneration(r.Context()), MaxActive: maxActiveAPIKeysPerUser,
+	})
 	if err != nil {
+		if credentialRefused(err) {
+			httputil.WriteJSONNoCache(w, http.StatusUnauthorized, map[string]string{"error": "session_expired"})
+			return
+		}
 		if errors.Is(err, database.ErrMaxAPIKeysReached) {
 			httputil.WriteJSONNoCache(w, http.StatusConflict, map[string]string{"error": "max_api_keys_reached"})
 			return

@@ -12,6 +12,7 @@ import (
 	"github.com/alexedwards/argon2id"
 	"github.com/google/uuid"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
@@ -144,18 +145,11 @@ func (h *Handler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Update password (also sets password_changed_at and revokes every
-	// refresh token).
-	if err := h.DB.UpdatePassword(r.Context(), userID.String(), hash); err != nil {
+	// Update password (also sets password_changed_at and ends every session).
+	if err := h.DB.UpdatePassword(r.Context(), database.PasswordChange{UserID: userID.String(), Hash: hash}); err != nil {
 		slog.Error("update password failed", "error", err)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
-	}
-
-	// Clear must_change_password; UpdatePassword already dropped a pending
-	// email change.
-	if err := h.DB.ClearMustChangePassword(r.Context(), userID.String()); err != nil {
-		slog.Error("clear must_change_password after password reset failed", "error", err)
 	}
 
 	// Clear login delays.

@@ -64,7 +64,7 @@ func TestWebRefreshLimitSurvivesRotationAndPreservesCookie(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := db.CreateRefreshToken(t.Context(), id, uuid.NewString(), auth.HashToken(token), "test", nil, time.Now().Add(time.Hour)); err != nil {
+		if err := db.CreateRefreshToken(t.Context(), id, 0, uuid.NewString(), auth.HashToken(token), "test", nil, time.Now().Add(time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 		return &http.Cookie{Name: auth.RefreshCookieName, Value: token}

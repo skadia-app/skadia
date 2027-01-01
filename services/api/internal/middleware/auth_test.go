@@ -43,7 +43,7 @@ func TestJWTAuthRevalidatesAdminClaimAgainstDatabase(t *testing.T) {
 	userID := uuid.NewString()
 	insertMiddlewareAuthUser(t, db, userID, false, true)
 
-	token, err := auth.IssueJWT(userID, true, true, false, secret)
+	token, err := auth.IssueJWT(userID, true, true, false, 0, secret)
 	if err != nil {
 		t.Fatalf("issue jwt: %v", err)
 	}
@@ -68,7 +68,7 @@ func TestJWTAuthRejectsInactiveUserEvenWithValidToken(t *testing.T) {
 	userID := uuid.NewString()
 	insertMiddlewareAuthUser(t, db, userID, false, false)
 
-	token, err := auth.IssueJWT(userID, false, true, false, secret)
+	token, err := auth.IssueJWT(userID, false, true, false, 0, secret)
 	if err != nil {
 		t.Fatalf("issue jwt: %v", err)
 	}
@@ -91,7 +91,7 @@ func TestJWTAuthRejectsInactiveUserEvenWithValidToken(t *testing.T) {
 func TestJWTAuthKeepsClosedRequestOutOfErrorLog(t *testing.T) {
 	db := &database.DB{Pool: testdb.Open(t)}
 	secret := []byte(strings.Repeat("a", 32))
-	token, err := auth.IssueJWT(uuid.NewString(), false, true, false, secret)
+	token, err := auth.IssueJWT(uuid.NewString(), false, true, false, 0, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestJWTAuthReturnsServiceUnavailableWhenStateStoreUnavailable(t *testing.T)
 	userID := uuid.NewString()
 	insertMiddlewareAuthUser(t, db, userID, false, true)
 
-	token, err := auth.IssueJWT(userID, false, true, false, secret)
+	token, err := auth.IssueJWT(userID, false, true, false, 0, secret)
 	if err != nil {
 		t.Fatalf("issue jwt: %v", err)
 	}

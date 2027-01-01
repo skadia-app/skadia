@@ -518,7 +518,7 @@ func TestRateLimiter_IsLimited_NonConsuming(t *testing.T) {
 
 func TestJWTAuth_SetsAuthMethodJWTAndAdminKeys(t *testing.T) {
 	secret := []byte(strings.Repeat("b", 32))
-	token, err := auth.IssueJWT(uuid.NewString(), true, true, false, secret)
+	token, err := auth.IssueJWT(uuid.NewString(), true, true, false, 0, secret)
 	if err != nil {
 		t.Fatalf("issue jwt: %v", err)
 	}

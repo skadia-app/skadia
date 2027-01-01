@@ -31,7 +31,8 @@ type jobStreamTiming struct {
 	// nothing poll the job list themselves.
 	snapshot time.Duration
 	// keepalive and revalidate are the pauses between two keepalive comments
-	// and between two checks that the account is still active.
+	// and between two checks that the account and the session are still current.
+	// A stream also checks this whenever it has jobs to send.
 	keepalive  time.Duration
 	revalidate time.Duration
 }

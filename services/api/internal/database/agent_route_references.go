@@ -108,7 +108,7 @@ func (db *DB) issueRouteReferences(ctx context.Context, userID string, kind Rout
 		if err := dbaccount.SetLocal(ctx, tx, "lock_timeout", routeReferenceLockTimeout); err != nil {
 			return err
 		}
-		if err := keepActiveAccountTx(ctx, tx, userID); err != nil {
+		if _, err := keepActiveAccountTx(ctx, tx, userID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, known.lock); err != nil {
@@ -192,18 +192,6 @@ func labelPreviewsTx(ctx context.Context, tx pgx.Tx, userID string, refs []Route
 		}
 	}
 	return nil
-}
-
-// keepActiveAccountTx keeps the account from being deleted until tx ends.
-func keepActiveAccountTx(ctx context.Context, tx pgx.Tx, userID string) error {
-	var active bool
-	err := tx.QueryRow(ctx, `
-		SELECT is_active AND deleted_at IS NULL AND purge_started_at IS NULL
-		FROM users WHERE id = $1 FOR KEY SHARE`, userID).Scan(&active)
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && !active {
-		return errors.New("account is not active")
-	}
-	return err
 }
 
 type routeReferenceUse struct {
@@ -332,7 +320,7 @@ func (db *DB) RouteReference(ctx context.Context, userID string, kind RouteRefer
 // in tx: if tx does not commit, the reference stays. The first of two takers
 // gets it.
 func (db *DB) TakeRouteReferenceTx(ctx context.Context, tx pgx.Tx, userID string, kind RouteReferenceKind, version int, id string) ([]byte, error) {
-	if err := keepActiveAccountTx(ctx, tx, userID); err != nil {
+	if _, err := keepActiveAccountTx(ctx, tx, userID); err != nil {
 		return nil, err
 	}
 	// The lock can take time. The validity is checked once it is held.

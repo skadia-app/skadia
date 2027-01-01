@@ -16,7 +16,7 @@ import (
 )
 
 // DeleteAccount handles POST /auth/delete-account (authenticated).
-// Performs a soft-delete: sets deleted_at + is_active=false, revokes all tokens,
+// Performs a soft-delete: sets deleted_at + is_active=false, ends all sessions,
 // and sends a cancellation email with a 30-day grace period.
 func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxAuthBodySize)
@@ -113,8 +113,8 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}
-	if err := h.DB.RevokeAllUserTokensTx(r.Context(), tx, userID); err != nil {
-		slog.Error("delete account: revoke tokens failed", "error", err)
+	if err := h.DB.EndSessionsTx(r.Context(), tx, userID); err != nil {
+		slog.Error("delete account: end sessions failed", "error", err)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}

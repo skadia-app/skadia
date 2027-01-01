@@ -15,6 +15,7 @@ const AuthMethodKey contextKey = "auth_method"
 const APIKeyIDKey contextKey = "api_key_id"
 const APIKeyScopesKey contextKey = "api_key_scopes"
 const UserIsAdminKey contextKey = "user_is_admin"
+const SessionGenerationKey contextKey = "session_generation"
 
 // DevAuthMiddleware is a development-only middleware that injects a fixed user ID.
 // Only active when DEV_AUTH=true. Use JWTAuth for production.
@@ -55,6 +56,15 @@ func GetEmailVerified(ctx context.Context) bool {
 func GetMustChangePW(ctx context.Context) bool {
 	v, _ := ctx.Value(MustChangePWKey).(bool)
 	return v
+}
+
+// GetSessionGeneration returns the session generation of the token that signed
+// the request in, or nil if the request has no session.
+func GetSessionGeneration(ctx context.Context) *int {
+	if v, ok := ctx.Value(SessionGenerationKey).(int); ok {
+		return &v
+	}
+	return nil
 }
 
 func GetAuthMethod(ctx context.Context) string {

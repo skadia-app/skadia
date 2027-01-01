@@ -276,7 +276,7 @@ func TestAPIKeys_AdminEndpointsAndCrossUserProtection(t *testing.T) {
 	createFor := func(uid, name string) string {
 		tok, _ := GenerateToken()
 		full := "ska_" + tok
-		e, err := db.CreateAPIKey(context.Background(), uid, name, full[:12], HashToken(full), []string{"activities:upload"}, nil, 25)
+		e, err := db.CreateAPIKey(context.Background(), database.NewAPIKey{UserID: uid, Name: name, Prefix: full[:12], Hash: HashToken(full), Scopes: []string{"activities:upload"}, MaxActive: 25})
 		if err != nil {
 			t.Fatalf("create key: %v", err)
 		}
@@ -365,7 +365,7 @@ func TestAPIKeys_LifecycleRevocationsAndIPScrubbing(t *testing.T) {
 	insertKey := func(uid, name string, scopes []string, exp *time.Time) string {
 		tok, _ := GenerateToken()
 		full := "ska_" + tok
-		e, err := db.CreateAPIKey(context.Background(), uid, name, full[:12], HashToken(full), scopes, exp, 25)
+		e, err := db.CreateAPIKey(context.Background(), database.NewAPIKey{UserID: uid, Name: name, Prefix: full[:12], Hash: HashToken(full), Scopes: scopes, ExpiresAt: exp, MaxActive: 25})
 		if err != nil {
 			t.Fatalf("create key: %v", err)
 		}

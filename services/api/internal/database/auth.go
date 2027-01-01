@@ -17,47 +17,55 @@ import (
 
 // --- Refresh Tokens ---
 
-// CreateRefreshToken stores a new refresh token.
-func (db *DB) CreateRefreshToken(ctx context.Context, userID, familyID, tokenHash, userAgent string, ipAddress net.IP, expiresAt time.Time) error {
-	_, err := db.Pool.Exec(ctx,
-		`INSERT INTO refresh_tokens (user_id, family_id, token_hash, user_agent, ip_address, expires_at)
-		 VALUES ($1, $2, $3, $4, $5, $6)`,
-		userID, familyID, tokenHash, userAgent, ipAddress, expiresAt,
-	)
-	if err != nil {
-		return fmt.Errorf("create refresh token: %w", err)
-	}
-	return nil
+// CreateRefreshToken stores a new refresh token. The generation is the one the
+// account had when it signed in or presented its previous token. It returns
+// ErrSessionsEnded if all sessions were ended since then, and
+// ErrAccountInactive for an account that may not sign in.
+func (db *DB) CreateRefreshToken(ctx context.Context, userID string, generation int, familyID, tokenHash, userAgent string, ipAddress net.IP, expiresAt time.Time) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if err := admitCredentialTx(ctx, tx, userID, &generation); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO refresh_tokens (user_id, family_id, token_hash, user_agent, ip_address, expires_at)
+			 VALUES ($1, $2, $3, $4, $5, $6)`,
+			userID, familyID, tokenHash, userAgent, ipAddress, expiresAt,
+		); err != nil {
+			return fmt.Errorf("create refresh token: %w", err)
+		}
+		return nil
+	})
 }
 
 // RotateRefreshToken atomically revokes an old token and returns the associated user/family.
-// Returns (userID, familyID, createdAt, error).
+// Returns (userID, familyID, session generation of the account, error).
 // If pgx.ErrNoRows: token was already revoked (reuse) or doesn't exist.
-func (db *DB) RotateRefreshToken(ctx context.Context, tokenHash string) (uuid.UUID, string, time.Time, error) {
+func (db *DB) RotateRefreshToken(ctx context.Context, tokenHash string) (uuid.UUID, string, int, error) {
 	var err error
 	ctx, err = db.signInAccount(ctx, `SELECT user_id FROM refresh_tokens WHERE token_hash = $1 AND NOT revoked AND expires_at > NOW()`, tokenHash)
 	if err != nil {
-		return uuid.Nil, "", time.Time{}, err
+		return uuid.Nil, "", 0, err
 	}
 
 	var (
-		userID    uuid.UUID
-		familyID  string
-		createdAt time.Time
+		userID     uuid.UUID
+		familyID   string
+		generation int
 	)
 	err = db.Pool.QueryRow(ctx,
-		`UPDATE refresh_tokens SET revoked = true
-		 WHERE token_hash = $1 AND revoked = false AND expires_at > NOW()
-		 RETURNING user_id, family_id, created_at`,
+		`UPDATE refresh_tokens t SET revoked = true
+		   FROM users u
+		  WHERE t.token_hash = $1 AND t.revoked = false AND t.expires_at > NOW() AND u.id = t.user_id
+		 RETURNING t.user_id, t.family_id, u.session_generation`,
 		tokenHash,
-	).Scan(&userID, &familyID, &createdAt)
+	).Scan(&userID, &familyID, &generation)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return uuid.Nil, "", time.Time{}, pgx.ErrNoRows
+			return uuid.Nil, "", 0, pgx.ErrNoRows
 		}
-		return uuid.Nil, "", time.Time{}, fmt.Errorf("rotate refresh token: %w", err)
+		return uuid.Nil, "", 0, fmt.Errorf("rotate refresh token: %w", err)
 	}
-	return userID, familyID, createdAt, nil
+	return userID, familyID, generation, nil
 }
 
 // RevokeTokenFamily revokes ALL tokens in a family (reuse detection).
@@ -77,23 +85,6 @@ func (db *DB) RevokeTokenFamily(ctx context.Context, familyID string) error {
 	)
 	if err != nil {
 		return fmt.Errorf("revoke token family: %w", err)
-	}
-	return nil
-}
-
-// RevokeAllUserTokens revokes all refresh tokens for a user.
-func (db *DB) RevokeAllUserTokens(ctx context.Context, userID string) error {
-	_, err := db.Pool.Exec(ctx,
-		"UPDATE refresh_tokens SET revoked = true WHERE user_id = $1 AND NOT revoked", userID)
-	return err
-}
-
-// RevokeAllUserTokensTx revokes all refresh tokens for a user inside tx, so
-// the revocation commits or rolls back with the change that requires it.
-func (db *DB) RevokeAllUserTokensTx(ctx context.Context, tx pgx.Tx, userID string) error {
-	if _, err := tx.Exec(ctx,
-		"UPDATE refresh_tokens SET revoked = true WHERE user_id = $1 AND NOT revoked", userID); err != nil {
-		return fmt.Errorf("revoke user tokens: %w", err)
 	}
 	return nil
 }
@@ -157,6 +148,10 @@ func (db *DB) CreateEmailToken(ctx context.Context, userID uuid.UUID, tokenHash,
 
 // CreateEmailTokenTx stores an email token inside a caller-owned transaction.
 func CreateEmailTokenTx(ctx context.Context, tx pgx.Tx, userID uuid.UUID, tokenHash, tokenType string, expiresAt time.Time) error {
+	// The account comes first, as in every change that drops the tokens.
+	if err := holdAccountsTx(ctx, tx, userID.String()); err != nil {
+		return err
+	}
 	_, err := tx.Exec(ctx,
 		`DELETE FROM email_tokens WHERE user_id = $1 AND type = $2`,
 		userID, tokenType,
@@ -205,17 +200,23 @@ func (db *DB) ConsumeEmailToken(ctx context.Context, tokenHash, tokenType string
 
 // --- Auth Codes ---
 
-// CreateAuthCode stores a short-lived auth code for the auth-code exchange pattern.
-func (db *DB) CreateAuthCode(ctx context.Context, userID uuid.UUID, codeHash, codeChallenge, redirectURI string, expiresAt time.Time) error {
-	_, err := db.Pool.Exec(ctx,
-		`INSERT INTO auth_codes (user_id, code_hash, code_challenge, redirect_uri, expires_at)
-		 VALUES ($1, $2, $3, $4, $5)`,
-		userID, codeHash, codeChallenge, redirectURI, expiresAt,
-	)
-	if err != nil {
-		return fmt.Errorf("create auth code: %w", err)
-	}
-	return nil
+// CreateAuthCode stores a short-lived auth code for the auth-code exchange
+// pattern. The generation is the one the account had when it signed in, see
+// CreateRefreshToken.
+func (db *DB) CreateAuthCode(ctx context.Context, userID uuid.UUID, generation int, codeHash, codeChallenge, redirectURI string, expiresAt time.Time) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if err := admitCredentialTx(ctx, tx, userID.String(), &generation); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO auth_codes (user_id, code_hash, code_challenge, redirect_uri, expires_at)
+			 VALUES ($1, $2, $3, $4, $5)`,
+			userID, codeHash, codeChallenge, redirectURI, expiresAt,
+		); err != nil {
+			return fmt.Errorf("create auth code: %w", err)
+		}
+		return nil
+	})
 }
 
 // GetAuthCode validates an auth code without consuming it.
@@ -241,31 +242,32 @@ func (db *DB) GetAuthCode(ctx context.Context, codeHash string) (uuid.UUID, stri
 	return userID, codeChallenge, redirectURI, nil
 }
 
-// ConsumeAuthCode validates and consumes an auth code. Returns userID, codeChallenge, redirectURI.
-func (db *DB) ConsumeAuthCode(ctx context.Context, codeHash string) (uuid.UUID, string, string, error) {
+// ConsumeAuthCode validates and consumes an auth code. Returns the user and the
+// session generation of the account.
+func (db *DB) ConsumeAuthCode(ctx context.Context, codeHash string) (uuid.UUID, int, error) {
 	var err error
 	ctx, err = db.signInAccount(ctx, `SELECT user_id FROM auth_codes WHERE code_hash = $1 AND expires_at > NOW()`, codeHash)
 	if err != nil {
-		return uuid.Nil, "", "", err
+		return uuid.Nil, 0, err
 	}
 
 	var (
-		userID        uuid.UUID
-		codeChallenge string
-		redirectURI   string
+		userID     uuid.UUID
+		generation int
 	)
 	err = db.Pool.QueryRow(ctx,
-		`DELETE FROM auth_codes WHERE code_hash = $1 AND expires_at > NOW()
-		 RETURNING user_id, code_challenge, redirect_uri`,
+		`DELETE FROM auth_codes c USING users u
+		  WHERE c.code_hash = $1 AND c.expires_at > NOW() AND u.id = c.user_id
+		 RETURNING c.user_id, u.session_generation`,
 		codeHash,
-	).Scan(&userID, &codeChallenge, &redirectURI)
+	).Scan(&userID, &generation)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return uuid.Nil, "", "", pgx.ErrNoRows
+			return uuid.Nil, 0, pgx.ErrNoRows
 		}
-		return uuid.Nil, "", "", fmt.Errorf("consume auth code: %w", err)
+		return uuid.Nil, 0, fmt.Errorf("consume auth code: %w", err)
 	}
-	return userID, codeChallenge, redirectURI, nil
+	return userID, generation, nil
 }
 
 // --- Audit Log ---

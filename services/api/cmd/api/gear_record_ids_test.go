@@ -26,7 +26,7 @@ func TestGearRoutesRejectMalformedIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id=$1`, id) })
-	session, err := auth.IssueJWT(id, false, true, false, []byte(strings.Repeat("a", 32)))
+	session, err := auth.IssueJWT(id, false, true, false, 0, []byte(strings.Repeat("a", 32)))
 	if err != nil {
 		t.Fatal(err)
 	}
