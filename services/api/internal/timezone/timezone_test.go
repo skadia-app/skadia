@@ -88,3 +88,34 @@ func TestDayStart(t *testing.T) {
 		})
 	}
 }
+
+func TestClockTimes(t *testing.T) {
+	at := func(value string) time.Time {
+		parsed, err := time.Parse(time.RFC3339, value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parsed
+	}
+	for _, tc := range []struct{ name, zone, clock, earlier, later string }{
+		{"summer", "Europe/Berlin", "2026-07-01T12:00:00Z", "2026-07-01T12:00:00+02:00", "2026-07-01T12:00:00+02:00"},
+		{"winter", "Europe/Berlin", "2026-12-01T12:00:00Z", "2026-12-01T12:00:00+01:00", "2026-12-01T12:00:00+01:00"},
+		{"hour shown twice", "Europe/Berlin", "2026-10-25T02:30:00Z", "2026-10-25T02:30:00+02:00", "2026-10-25T02:30:00+01:00"},
+		{"start of that hour", "Europe/Berlin", "2026-10-25T02:00:00Z", "2026-10-25T02:00:00+02:00", "2026-10-25T02:00:00+01:00"},
+		{"before that hour", "Europe/Berlin", "2026-10-25T01:59:59Z", "2026-10-25T01:59:59+02:00", "2026-10-25T01:59:59+02:00"},
+		{"after that hour", "Europe/Berlin", "2026-10-25T03:00:00Z", "2026-10-25T03:00:00+01:00", "2026-10-25T03:00:00+01:00"},
+		{"west of UTC", "America/New_York", "2026-11-01T01:30:00Z", "2026-11-01T01:30:00-04:00", "2026-11-01T01:30:00-05:00"},
+		{"half an hour", "Australia/Lord_Howe", "2026-04-05T01:45:00Z", "2026-04-05T01:45:00+11:00", "2026-04-05T01:45:00+10:30"},
+		{"no changes", "UTC", "2026-10-25T02:30:00Z", "2026-10-25T02:30:00Z", "2026-10-25T02:30:00Z"},
+		{"fixed offset", "+05:30", "2026-10-25T02:30:00Z", "2026-10-25T02:30:00+05:30", "2026-10-25T02:30:00+05:30"},
+	} {
+		loc, err := LoadRecorded(tc.zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		earlier, later := ClockTimes(at(tc.clock), loc)
+		if !earlier.Equal(at(tc.earlier)) || !later.Equal(at(tc.later)) {
+			t.Errorf("%s: %s and %s, want %s and %s", tc.name, earlier, later, tc.earlier, tc.later)
+		}
+	}
+}

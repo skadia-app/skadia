@@ -64,3 +64,34 @@ func LoadRecorded(name string) (*time.Location, error) {
 	}
 	return time.FixedZone(name, total*60), nil
 }
+
+// ClockTimes returns the instants at which clocks in loc show the date and
+// time of clock; its own location does not matter. They only differ in an hour
+// that clocks show twice, when they are set back.
+func ClockTimes(clock time.Time, loc *time.Location) (earlier, later time.Time) {
+	shown := time.Date(clock.Year(), clock.Month(), clock.Day(), clock.Hour(), clock.Minute(), clock.Second(), clock.Nanosecond(), time.UTC)
+	at := time.Date(clock.Year(), clock.Month(), clock.Day(), clock.Hour(), clock.Minute(), clock.Second(), clock.Nanosecond(), loc)
+	earlier, later = at, at
+	// at is one of the two; the offset before or after the one in force then
+	// gives the other.
+	start, end := at.ZoneBounds()
+	for _, change := range []time.Time{start, end} {
+		if change.IsZero() {
+			continue
+		}
+		for _, near := range []time.Time{change.Add(-time.Second), change} {
+			_, offset := near.Zone()
+			other := shown.Add(-time.Duration(offset) * time.Second).In(loc)
+			if _, actual := other.Zone(); actual != offset {
+				continue
+			}
+			if other.Before(earlier) {
+				earlier = other
+			}
+			if other.After(later) {
+				later = other
+			}
+		}
+	}
+	return earlier, later
+}
