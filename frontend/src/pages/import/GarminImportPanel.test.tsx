@@ -20,3 +20,8 @@ it('keeps the archive import mounted and shows it once one runs', () => {
   expect(toggle).toHaveAttribute('aria-expanded', 'true')
   expect(screen.getByText('archive').parentElement).not.toHaveClass('hidden')
 })
+
+it('names what only the archive has before it is opened', () => {
+  render(<GarminImportPanel pathImportEnabled={false} capsLoading={false} />)
+  expect(screen.getByText(/^Nur im Archiv: .*Trainingsbereitschaft, Blutdruck/)).toBeVisible()
+})

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import type { GarminConnection, GarminFailure } from '@/api/garminConnection'
 import { useUser } from '@/providers/UserProvider'
 import { GarminFailures } from './GarminFailures'
+import { GarminHealthOverview } from './GarminHealth'
 import { GarminKeyDialog } from './GarminKeyDialog'
 import { GarminSelectionDialog, type GarminDecisions } from './GarminSelectionDialog'
 import { GarminSettings } from './GarminSettings'
@@ -106,6 +107,7 @@ function Connected({
       <GarminStatus connection={connection} running={running} onOpen={onOpen} />
       {place === 'import' ? (
         <>
+          <GarminHealthOverview connection={connection} />
           {failures.length > 0 && <GarminFailures failures={failures} />}
           <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
             <Link to="/imports?view=history" className={LINK}>

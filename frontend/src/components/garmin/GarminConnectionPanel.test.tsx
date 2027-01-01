@@ -551,13 +551,10 @@ describe('health values in the settings', () => {
     expect(await row('Schlaf')).toHaveAccessibleDescription(text)
   })
 
-  it('names what holds up the other kinds although daily values are off', async () => {
-    const daily = { enabled: false, complete: false, problem: 'unavailable' }
-    const history = { complete: false, read_back_to: '2023-05-02' }
-    show('settings', { ...connected, health: healthWith({ daily, sleep: history, weight: history }) })
-    expect(await row('Tageswerte')).toHaveAccessibleDescription('Garmin hat diese Werte nicht geliefert.')
-    expect(await row('Schlaf')).toHaveAccessibleDescription('Verlauf noch nicht vollständig, zurück bis Mai 2023')
-    expect(await row('Gewicht')).toHaveAccessibleDescription('Liest Verlauf, zurück bis Mai 2023')
+  it('leaves them out if the server does not know them', async () => {
+    show('settings', { ...connected, health: [] })
+    expect(await screen.findByRole('button', { name: 'Neuen Schlüssel eintragen' })).toBeInTheDocument()
+    expect(screen.queryByText('Gesundheitswerte')).not.toBeInTheDocument()
   })
 
   it('switches one kind, and shows the choice while it is saved', async () => {
@@ -597,5 +594,38 @@ describe('health values in the settings', () => {
     })
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Gesundheitswerte abrufen' })).toBeNull())
     for (const box of screen.getAllByRole('switch')) expect(box).toBeChecked()
+  })
+})
+
+describe('health values on the import page', () => {
+  const open = { complete: false, read_back_to: '2023-05-02' }
+  it.each<[string, Partial<GarminConnection>]>([
+    ['aktuell', {}],
+    ['liest Verlauf', { health: healthWith({ hrv: open }) }],
+    ['liest Verlauf', { health: healthWith({ hrv: open }), selection_confirmed: false, counts: null }],
+    ['Verlauf noch nicht vollständig', { health: healthWith({ hrv: open }), problem: 'other_import' }],
+    [
+      'Verlauf noch nicht vollständig',
+      {
+        health: healthWith({ hrv: { ...open, problem: 'throttled' } }),
+        problem: 'throttled',
+        throttled_until: '2026-06-15T12:45:00Z',
+      },
+    ],
+    ['1 Problem', { health: healthWith({ sleep: { problem: 'refused' } }) }],
+    ['2 Probleme', { health: healthWith({ sleep: { problem: 'refused' }, hrv: { ...open, problem: 'new' } }) }],
+    ['werden gerade nicht abgerufen', { paused: true, health: healthWith({ sleep: { problem: 'refused' } }) }],
+    ['werden gerade nicht abgerufen', { key_needed: true }],
+    ['werden gerade nicht abgerufen', { problem: 'no_encryption_key' }],
+  ])('are summed up as: %s', async (text, change) => {
+    show('import', { ...connected, ...change })
+    expect(await screen.findByText(`Gesundheitswerte: ${text}`)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Ansehen' })).toHaveAttribute('href', '/settings?tab=import')
+  })
+
+  it('lead to the switches if all are off', async () => {
+    show('import', { ...connected, health: healthOff })
+    expect(await screen.findByText('Gesundheitswerte: ausgeschaltet')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Einschalten' })).toHaveAttribute('href', '/settings?tab=import')
   })
 })

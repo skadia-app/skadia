@@ -17140,7 +17140,7 @@
     "description": "Skadia récupère automatiquement les nouvelles activités de ton compte Garmin et, si tu veux, tes données de santé. Il te faut pour cela une clé que tu crées toi-même chez Garmin.",
     "archive": {
       "title": "Importer depuis une archive d’export",
-      "hint": "Pour tout ce que la connexion ne récupère pas : équipement et données de santé comme le sommeil, l’aptitude à l’entraînement et la tension artérielle."
+      "hint": "Uniquement dans l’archive : équipement, aptitude à l’entraînement, tension artérielle, charge d’entraînement de Garmin, notes partielles du sommeil et fréquence cardiaque au fil de la journée."
     },
     "state": {
       "connected": "Connecté",
@@ -17231,6 +17231,17 @@
       "connect": {
         "label": "Importer les données de santé",
         "hint": "Valeurs quotidiennes, sommeil, HRV, poids et âge physique avec tout l’historique. Skadia commence juste après la connexion."
+      },
+      "overview": {
+        "off": "Données de santé : désactivées",
+        "stopped": "Données de santé : récupération arrêtée pour le moment",
+        "problems_one": "Données de santé : {{number}} problème",
+        "problems_other": "Données de santé : {{number}} problèmes",
+        "incomplete": "Données de santé : historique encore incomplet",
+        "reading": "Données de santé : lecture de l’historique",
+        "current": "Données de santé : à jour",
+        "show": "Voir",
+        "turnOn": "Activer"
       }
     },
     "key": {

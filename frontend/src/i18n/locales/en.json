@@ -17140,7 +17140,7 @@
     "description": "Skadia fetches new activities and, if you like, health data from your Garmin account automatically. This needs a key that you create at Garmin yourself.",
     "archive": {
       "title": "Import from an export archive",
-      "hint": "For everything the connection does not fetch: gear and health data such as sleep, training readiness and blood pressure."
+      "hint": "Only in the archive: gear, training readiness, blood pressure, Garmin’s training load, partial sleep scores and heart rate over the day."
     },
     "state": {
       "connected": "Connected",
@@ -17231,6 +17231,17 @@
       "connect": {
         "label": "Import health data",
         "hint": "Daily values, sleep, HRV, weight and fitness age with their whole history. Skadia starts right after connecting."
+      },
+      "overview": {
+        "off": "Health data: switched off",
+        "stopped": "Health data: not being fetched at the moment",
+        "problems_one": "Health data: {{number}} problem",
+        "problems_other": "Health data: {{number}} problems",
+        "incomplete": "Health data: history not complete yet",
+        "reading": "Health data: reading history",
+        "current": "Health data: up to date",
+        "show": "View",
+        "turnOn": "Switch on"
       }
     },
     "key": {

@@ -1,42 +1,29 @@
 import { useId } from 'react'
+import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
-import {
-  updateGarminSettings,
-  type GarminConnection,
-  type GarminHealth,
-  type GarminHealthKind,
-} from '@/api/garminConnection'
+import { updateGarminSettings, type GarminConnection, type GarminHealth } from '@/api/garminConnection'
 import { SwitchRow } from '@/components/ui/SwitchRow'
 import { fmtNumber } from '@/lib/format'
 import { useUser } from '@/providers/UserProvider'
 import { garminDay, garminErrorLabel, garminHealthProblemLabel, garminMonth, garminTime } from './garminLabels'
-import { ERROR, HINT, SECONDARY } from './styles'
+import { ERROR, HINT, LINK, SECONDARY } from './styles'
 import { garminIsActive, garminIsThrottled, useGarminAction } from './useGarminConnection'
-
-// Their history covers only days that the list of daily values names.
-const NEEDS_DAILY: ReadonlySet<GarminHealthKind> = new Set(['sleep', 'hrv', 'fitness_age'])
 
 /** The problem to name with a kind. A break that holds up everything stands with the connection. */
 function problemOf(health: GarminHealth, c: GarminConnection): string | null {
-  // The daily values are also read for the other kinds, and can hold them up while they are off.
-  const read = health.enabled || (health.kind === 'daily' && c.health.some(h => h.enabled && NEEDS_DAILY.has(h.kind)))
-  if (!read || (health.problem === 'throttled' && garminIsThrottled(c))) return null
+  if (!health.enabled || (health.problem === 'throttled' && garminIsThrottled(c))) return null
   return health.problem
+}
+
+/** Whether nothing is fetched until the user or an administrator steps in. */
+function isStopped(c: GarminConnection): boolean {
+  return !garminIsActive(c) || c.problem === 'key_unreadable' || c.problem === 'no_encryption_key'
 }
 
 /** Whether something keeps the history of a kind from being read now. */
 function isHeldUp(health: GarminHealth, c: GarminConnection): boolean {
-  const stopped =
-    !garminIsActive(c) ||
-    garminIsThrottled(c) ||
-    ['key_unreadable', 'no_encryption_key', 'other_import'].includes(c.problem ?? '')
-  const daily = c.health.find(h => h.kind === 'daily')
-  return (
-    stopped ||
-    health.problem !== null ||
-    (NEEDS_DAILY.has(health.kind) && daily !== undefined && daily.problem !== null && !daily.complete)
-  )
+  return isStopped(c) || garminIsThrottled(c) || c.problem === 'other_import' || health.problem !== null
 }
 
 function progressLabel(health: GarminHealth, c: GarminConnection, t: TFunction): string {
@@ -74,6 +61,33 @@ function Details({ health, connection: c }: { health: GarminHealth; connection: 
   )
 }
 
+/** All kinds in one line, with the way to their switches. */
+export function GarminHealthOverview({ connection: c }: { connection: GarminConnection }) {
+  const { t } = useTranslation()
+  const enabled = c.health.filter(health => health.enabled)
+  const problems = c.health.filter(health => problemOf(health, c)).length
+  const open = enabled.filter(health => !health.complete)
+
+  function state(): string {
+    if (enabled.length === 0) return t('garminConnection.health.overview.off')
+    if (isStopped(c)) return t('garminConnection.health.overview.stopped')
+    if (problems > 0)
+      return t('garminConnection.health.overview.problems', { count: problems, number: fmtNumber(problems) })
+    if (open.length === 0) return t('garminConnection.health.overview.current')
+    return t(`garminConnection.health.overview.${open.some(h => !isHeldUp(h, c)) ? 'reading' : 'incomplete'}`)
+  }
+
+  if (c.health.length === 0) return null
+  return (
+    <p className="flex flex-wrap gap-x-3 gap-y-1 text-sm text-neutral-600 dark:text-neutral-400">
+      {state()}
+      <Link to="/settings?tab=import" className={LINK}>
+        {t(`garminConnection.health.overview.${enabled.length === 0 ? 'turnOn' : 'show'}`)}
+      </Link>
+    </p>
+  )
+}
+
 /** Which health values to fetch, and how far each kind is. */
 export function GarminHealthSettings({ connection: c }: { connection: GarminConnection }) {
   const { t } = useTranslation()
@@ -83,6 +97,7 @@ export function GarminHealthSettings({ connection: c }: { connection: GarminConn
   // The switches stay usable while one is saved, and show what was chosen.
   const chosen = save.isPending ? save.variables.health : undefined
 
+  if (c.health.length === 0) return null
   return (
     <section aria-labelledby={titleId} className="space-y-3 border-t border-neutral-200 pt-5 dark:border-neutral-800">
       <div>
