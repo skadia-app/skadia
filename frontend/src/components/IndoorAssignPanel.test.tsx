@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { apiClient } from '@/api/client'
@@ -18,6 +18,8 @@ const activities = [
 const gym = { id: 'gym', name: 'Test gym', color: '#000000', lat: 1, lng: 2, activity_count: 0 } as Tag
 
 const assignment = vi.fn()
+const locate = vi.fn()
+const listed = vi.fn()
 const posts = () =>
   vi
     .mocked(apiClient)
@@ -26,8 +28,9 @@ const posts = () =>
 
 async function renderPanel() {
   const onDragStateChange = vi.fn()
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <IndoorAssignPanel
         locationTags={[gym]}
         onClose={vi.fn()}
@@ -37,7 +40,7 @@ async function renderPanel() {
     </QueryClientProvider>,
   )
   await screen.findByText('Leg day')
-  return { onDragStateChange }
+  return { client, onDragStateChange }
 }
 
 const row = (title: string) => screen.getByText(title).closest('label')!
@@ -47,12 +50,14 @@ const assignButton = () => screen.getByRole('button', { name: i18n.t('indoorAssi
 beforeEach(async () => {
   await i18n.changeLanguage('en')
   assignment.mockReset().mockResolvedValue(undefined)
+  locate.mockReset().mockResolvedValue({})
+  listed.mockReset().mockResolvedValue(activities)
   vi.mocked(apiClient)
     .mockReset()
     .mockImplementation(async <T,>(path: string) => {
-      if (path.startsWith('/activities?')) return { activities } as T
+      if (path.startsWith('/activities?')) return { activities: await listed() } as T
       if (path.endsWith('/assign-activities')) return assignment() as T
-      return {} as T
+      return locate() as T
     })
 })
 afterEach(cleanup)
@@ -95,20 +100,110 @@ it('drags the row itself, or the whole selection if it is part of it', async () 
   expect(drag('Leg day')).toEqual(['swim', 'lift'])
 })
 
-it('assigns the selection to the chosen location and keeps it after an error', async () => {
-  assignment.mockRejectedValueOnce(new Error('offline'))
-  await renderPanel()
-  fireEvent.click(checkbox('Leg day'))
-  expect(assignButton()).toBeDisabled()
-  const location = screen.getByDisplayValue(i18n.t('indoorAssign.assignToLocationPlaceholder'))
+function choose(title: string) {
+  fireEvent.click(checkbox(title))
+  const location = screen.getByRole('combobox', { name: '' })
   fireEvent.change(location, { target: { value: 'gym' } })
-  fireEvent.click(assignButton())
-  await screen.findByText(/offline/)
+  return location
+}
+const request = ['/tags/gym/assign-activities', { activity_ids: ['lift'] }]
+const sync = ['/tags/gym/sync-location', undefined]
+
+it('sends one assignment and keeps the selection after an error, which may follow a partial save', async () => {
+  assignment.mockRejectedValueOnce(new Error('files not refreshed'))
+  await renderPanel()
+  expect(assignButton()).toBeDisabled()
+  const location = choose('Leg day')
+  const button = assignButton()
+  fireEvent.click(button)
+  fireEvent.click(button)
+  expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('indoorAssign.assignFailed'))
   expect(checkbox('Leg day').checked).toBe(true)
-  const request = ['/tags/gym/assign-activities', { activity_ids: ['lift'] }]
-  expect(posts()).toEqual([request])
+  expect(posts()).toEqual([request, sync])
   fireEvent.click(assignButton())
   await waitFor(() => expect(checkbox('Leg day').checked).toBe(false))
   expect(location).toHaveValue('')
-  expect(posts()).toEqual([request, request, ['/tags/gym/sync-location', undefined]])
+  expect(posts()).toEqual([request, sync, request, sync])
+})
+
+it('fails without a connection instead of waiting for one', async () => {
+  assignment.mockRejectedValueOnce(new TypeError('network'))
+  await renderPanel()
+  choose('Leg day')
+  onlineManager.setOnline(false)
+  try {
+    fireEvent.click(assignButton())
+    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('indoorAssign.assignFailed'))
+    expect(assignButton()).toBeEnabled()
+  } finally {
+    onlineManager.setOnline(true)
+  }
+})
+
+it('reads the list again once the activities have their position', async () => {
+  let located!: () => void
+  const { client } = await renderPanel()
+  choose('Leg day')
+  locate.mockReturnValueOnce(new Promise<void>(resolve => (located = resolve)))
+  fireEvent.click(assignButton())
+  await waitFor(() => expect(posts()).toEqual([request, sync]))
+  await waitFor(() => expect(client.isFetching()).toBe(0))
+  expect(screen.getByText('Leg day')).toBeInTheDocument()
+  listed.mockResolvedValue([activities[0]])
+  located()
+  await waitFor(() => expect(screen.queryByText('Leg day')).toBeNull())
+})
+
+it('drops activities that have left the list from the selection', async () => {
+  const { client, onDragStateChange } = await renderPanel()
+  choose('Leg day')
+  fireEvent.click(checkbox('Morning laps'))
+  listed.mockResolvedValue([activities[0]])
+  await client.invalidateQueries({ queryKey: ['unlocated-activities'] })
+  await waitFor(() => expect(screen.queryByText('Leg day')).toBeNull())
+  expect(screen.getByText(i18n.t('indoorAssign.selectedShort', { count: 1 }))).toBeInTheDocument()
+  const dataTransfer = { setData: vi.fn() }
+  fireEvent.dragStart(screen.getByTitle(i18n.t('indoorAssign.dragHandleReadyTitle')), { dataTransfer })
+  expect(onDragStateChange).toHaveBeenCalledWith(true)
+  expect(dataTransfer.setData).toHaveBeenCalledWith('application/skadia-activities', '["swim"]')
+  fireEvent.click(assignButton())
+  await waitFor(() => expect(posts()[0]).toEqual([request[0], { activity_ids: ['swim'] }]))
+})
+
+it('selects and clears only the rows the filters show', async () => {
+  await renderPanel()
+  const search = screen.getByPlaceholderText(i18n.t('indoorAssign.searchPlaceholder'))
+  const all = (count: number) => screen.getByLabelText<HTMLInputElement>(i18n.t('indoorAssign.selectAll', { count }))
+  fireEvent.click(checkbox('Morning laps'))
+  expect(all(2).indeterminate).toBe(true)
+  fireEvent.change(search, { target: { value: 'leg' } })
+  expect(all(1)).not.toBeChecked()
+  expect(all(1).indeterminate).toBe(false)
+  fireEvent.click(all(1))
+  expect(all(1)).toBeChecked()
+  fireEvent.change(search, { target: { value: '' } })
+  expect(all(2)).toBeChecked()
+  fireEvent.change(search, { target: { value: 'leg' } })
+  fireEvent.click(all(1))
+  fireEvent.change(search, { target: { value: '' } })
+  expect(checkbox('Leg day')).not.toBeChecked()
+  expect(checkbox('Morning laps')).toBeChecked()
+})
+
+it('reports a failed load, also above an older list, and loads again', async () => {
+  const { client } = await renderPanel()
+  listed.mockRejectedValueOnce(new Error('offline'))
+  await client.invalidateQueries({ queryKey: ['unlocated-activities'] })
+  expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('tagsPage.activities.loadError'))
+  expect(screen.getByText('Leg day')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+
+  listed.mockRejectedValueOnce(new Error('offline'))
+  void client.resetQueries({ queryKey: ['unlocated-activities'] })
+  expect(await screen.findByRole('alert')).toBeInTheDocument()
+  expect(screen.queryByText('Leg day')).toBeNull()
+  expect(screen.queryByText(i18n.t('indoorAssign.empty'))).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
+  expect(await screen.findByText('Leg day')).toBeInTheDocument()
 })

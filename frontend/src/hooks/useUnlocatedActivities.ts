@@ -7,13 +7,24 @@ import { displayActivityTitle } from '@/lib/activityTitle'
 export function useUnlocatedActivities() {
   const [search, setSearch] = useState('')
   const [sportFilter, setSportFilter] = useState('')
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [chosenIds, setChosenIds] = useState<Set<string>>(new Set())
 
-  const { data: activitiesData, isLoading } = useQuery({
+  const {
+    data: activitiesData,
+    isError,
+    isFetching,
+    refetch,
+  } = useQuery({
     queryKey: ['unlocated-activities'],
     queryFn: () => fetchActivities(undefined, 100, undefined, undefined, { hasGPS: false, hasLocation: false }),
   })
   const activities = activitiesData?.activities ?? []
+
+  // What has left the list, for example through an assignment elsewhere, is no longer selected.
+  const selectedIds = useMemo(() => {
+    const listed = new Set(activities.map(a => a.id))
+    return new Set([...chosenIds].filter(id => listed.has(id)))
+  }, [activities, chosenIds])
 
   // Client-side filtering
   const filtered = useMemo(() => {
@@ -43,7 +54,7 @@ export function useUnlocatedActivities() {
   }, [activities])
 
   function toggleActivity(id: string) {
-    setSelectedIds(prev => {
+    setChosenIds(prev => {
       const next = new Set(prev)
       if (next.has(id)) next.delete(id)
       else next.add(id)
@@ -51,16 +62,24 @@ export function useUnlocatedActivities() {
     })
   }
 
+  // "Select all" is about the rows the filters show; a hidden selection stays as it is.
+  const selectedRows = filtered.filter(a => selectedIds.has(a.id)).length
+  const allSelected = selectedRows > 0 && selectedRows === filtered.length
+
   function toggleAll() {
-    if (selectedIds.size === filtered.length) {
-      setSelectedIds(new Set())
-    } else {
-      setSelectedIds(new Set(filtered.map(a => a.id)))
+    const next = new Set(selectedIds)
+    for (const { id } of filtered) {
+      if (allSelected) next.delete(id)
+      else next.add(id)
     }
+    setChosenIds(next)
   }
 
   return {
-    isLoading,
+    isLoaded: activitiesData !== undefined,
+    isError,
+    isFetching,
+    retry: () => void refetch(),
     rows: sortedFiltered,
     sportTypes,
     search,
@@ -70,6 +89,8 @@ export function useUnlocatedActivities() {
     selectedIds,
     toggleActivity,
     toggleAll,
-    clearSelection: () => setSelectedIds(new Set()),
+    allSelected,
+    someSelected: selectedRows > 0 && !allSelected,
+    clearSelection: () => setChosenIds(new Set()),
   }
 }

@@ -14434,6 +14434,7 @@
     "assignToLocationPlaceholder": "Asignar a ubicación...",
     "assigning": "Asignando...",
     "assign": "Asignar",
+    "assignFailed": "No se ha podido completar la asignación. Puede que algunas actividades ya estén asignadas, tu selección se conserva.",
     "newLocation": "Nueva ubicación",
     "locationNamePlaceholder": "Nombre de la ubicación",
     "selectColor": "Seleccionar color {{color}}",
@@ -14441,10 +14442,7 @@
     "create": "Crear",
     "createOnly": "Crear solamente",
     "placeOnMapHint_one": "Haz clic en el mapa para colocar el pin de ubicación y asignar {{count}} actividad.",
-    "placeOnMapHint_other": "Haz clic en el mapa para colocar el pin de ubicación y asignar {{count}} actividades.",
-    "errors": {
-      "noLocationSelected": "No se seleccionó ninguna ubicación"
-    }
+    "placeOnMapHint_other": "Haz clic en el mapa para colocar el pin de ubicación y asignar {{count}} actividades."
   },
   "activityQuickEditMiniMap": {
     "loadingTrack": "Cargando track...",

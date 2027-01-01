@@ -25,18 +25,16 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
   const [newLocName, setNewLocName] = useState('')
   const [newLocColor, setNewLocColor] = useState(DEFAULT_LOCATION_TAG_COLOR)
 
+  // Undefined again if the chosen tag is deleted meanwhile.
+  const selectedTag = locationTags.find(t => t.id === selectedTagId)
   const assignMutation = useAssignToLocationTag()
 
   function assign() {
-    assignMutation.mutate(
-      { tagId: locationTags.find(t => t.id === selectedTagId)?.id, activityIds: Array.from(selectedIds) },
-      {
-        onSuccess: () => {
-          list.clearSelection()
-          setSelectedTagId('')
-        },
-      },
-    )
+    if (!selectedTag) return
+    assignMutation.assign({ tagId: selectedTag.id, activityIds: Array.from(selectedIds) }, () => {
+      list.clearSelection()
+      setSelectedTagId('')
+    })
   }
 
   function handleNewLocationSubmit() {
@@ -160,7 +158,7 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
         {!showNewLocation ? (
           <>
             <select
-              value={selectedTagId}
+              value={selectedTag?.id ?? ''}
               onChange={e => setSelectedTagId(e.target.value)}
               className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 outline-none focus:border-accent-400"
             >
@@ -173,7 +171,7 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
             </select>
             <button
               onClick={assign}
-              disabled={selectedIds.size === 0 || !selectedTagId || assignMutation.isPending}
+              disabled={selectedIds.size === 0 || !selectedTag || assignMutation.isPending}
               className="w-full py-1.5 text-xs font-medium rounded-lg bg-accent-DEFAULT text-white hover:bg-accent-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
             >
               {assignMutation.isPending ? t('indoorAssign.assigning') : t('indoorAssign.assign')}
@@ -226,8 +224,8 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
         )}
 
         {assignMutation.error && (
-          <p className="text-xs text-rose-500">
-            {t('common.error')}: {(assignMutation.error as Error).message}
+          <p role="alert" className="text-xs text-rose-500">
+            {t('indoorAssign.assignFailed')}
           </p>
         )}
       </div>

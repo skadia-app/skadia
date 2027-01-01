@@ -17,8 +17,9 @@ interface Props {
 export function UnlocatedActivityList({ list, onDragStart, onDragEnd }: Props) {
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
-  const { isLoading, rows, sportTypes, search, setSearch, sportFilter, setSportFilter } = list
-  const { selectedIds, toggleActivity, toggleAll } = list
+  const { isLoaded, isError, isFetching, retry, rows, sportTypes, search, setSearch, sportFilter, setSportFilter } =
+    list
+  const { selectedIds, toggleActivity, toggleAll, allSelected, someSelected } = list
 
   return (
     <>
@@ -32,6 +33,7 @@ export function UnlocatedActivityList({ list, onDragStart, onDragEnd }: Props) {
           className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 outline-none focus:border-accent-400"
         />
         <select
+          aria-label={t('sportFilter.sportType')}
           value={sportFilter}
           onChange={e => setSportFilter(e.target.value)}
           className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 outline-none focus:border-accent-400"
@@ -45,10 +47,25 @@ export function UnlocatedActivityList({ list, onDragStart, onDragEnd }: Props) {
         </select>
       </div>
 
+      {/* Also above an older list that could not be read again. */}
+      {isError && (
+        <div role="alert" className="flex-shrink-0 px-3 py-2 text-center text-xs text-red-600 dark:text-red-400">
+          {t('tagsPage.activities.loadError')}{' '}
+          <button
+            type="button"
+            onClick={retry}
+            disabled={isFetching}
+            className="text-accent-DEFAULT hover:underline cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {t('common.retry')}
+          </button>
+        </div>
+      )}
+
       {/* Activity list. In a low window the whole panel scrolls too. */}
       <div className="min-h-32 flex-1 overflow-y-auto">
-        {isLoading ? (
-          <div className="py-8 text-center text-xs text-neutral-400">{t('common.loading')}</div>
+        {!isLoaded ? (
+          !isError && <div className="py-8 text-center text-xs text-neutral-400">{t('common.loading')}</div>
         ) : rows.length === 0 ? (
           <div className="py-8 text-center text-xs text-neutral-400">{t('indoorAssign.empty')}</div>
         ) : (
@@ -57,9 +74,9 @@ export function UnlocatedActivityList({ list, onDragStart, onDragEnd }: Props) {
               <label className="flex items-center gap-2 cursor-pointer text-xs text-neutral-500 dark:text-neutral-400">
                 <input
                   type="checkbox"
-                  checked={selectedIds.size === rows.length && rows.length > 0}
+                  checked={allSelected}
                   ref={el => {
-                    if (el) el.indeterminate = selectedIds.size > 0 && selectedIds.size < rows.length
+                    if (el) el.indeterminate = someSelected
                   }}
                   onChange={toggleAll}
                   className="w-3 h-3 rounded"
