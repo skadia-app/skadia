@@ -7,7 +7,7 @@ import { measureCourse } from './measuredCourse'
 type LngLat = [lng: number, lat: number]
 
 /** How many points a line may be given. */
-export const MAX_LINE_POINTS = 500
+export const MAX_LINE_POINTS = 2000
 
 /** Closer points count as one. */
 const SAME_POINT_M = 0.01
@@ -27,6 +27,8 @@ export interface Position {
 export interface DrawnPoint extends Position {
   /** Stays with the point wherever it moves in the line. A point placed later has a higher one. */
   readonly id: number
+  /** From a freehand stroke, and not moved by hand since. */
+  readonly freehand?: true
 }
 
 /** The placed points from start to finish. Functions that have nothing to do return the line they were given. */
@@ -43,8 +45,16 @@ export function insertPoint(line: DrawnLine, index: number, id: number, { lng, l
   return [...line.slice(0, index), { id, lng, lat }, ...line.slice(index)]
 }
 
+/** Adds the points of a freehand stroke at the end, as many as there is room for. */
+export function appendStroke(line: DrawnLine, positions: readonly Position[], nextId: () => number): DrawnLine {
+  const added = positions.slice(0, MAX_LINE_POINTS - line.length)
+  if (added.length === 0) return line
+  return [...line, ...added.map(({ lng, lat }): DrawnPoint => ({ id: nextId(), lng, lat, freehand: true }))]
+}
+
+/** From then on, it counts as a placed point. */
 export function movePoint(line: DrawnLine, id: number, { lng, lat }: Position): DrawnLine {
-  const next = line.map(p => (p.id !== id || (p.lng === lng && p.lat === lat) ? p : { ...p, lng, lat }))
+  const next = line.map(p => (p.id !== id || (p.lng === lng && p.lat === lat) ? p : { id, lng, lat }))
   return next.every((p, i) => p === line[i]) ? line : next
 }
 
@@ -99,6 +109,25 @@ export function connectPoints(line: DrawnLine, fixed?: FixedEnds): DrawnPath {
   }
 }
 
+/** What changes while a point is dragged, and what does not. */
+export interface MovingPoint {
+  point: DrawnPoint
+  /** The line up to the point before it and from the point after it on, like `mapCoords`. Empty at an open end. */
+  rest: [before: LngLat[], after: LngLat[]]
+}
+
+export function aroundPoint(
+  { mapPoints, pointIndex, mapCoords }: DrawnPath,
+  id: number,
+  fixed?: FixedEnds,
+): MovingPoint | null {
+  const i = mapPoints.findIndex(p => p.id === id)
+  if (i < 0) return null
+  const before = i > 0 ? pointIndex[i - 1] : fixed ? 0 : -1
+  const after = i < mapPoints.length - 1 ? pointIndex[i + 1] : mapCoords.length - (fixed?.to ? 1 : 0)
+  return { point: mapPoints[i], rest: [mapCoords.slice(0, before + 1), mapCoords.slice(after)] }
+}
+
 function closelySpaced(coordinates: LngLat[], lengthM: number): LngLat[] {
   const step = Math.max(SPACING_M, lengthM / (MAX_COORDS - coordinates.length))
   return densifyLineString({ type: 'LineString', coordinates }, step).coordinates as LngLat[]
@@ -122,6 +151,43 @@ export function shiftToCopyNear({ mapCoords }: Pick<DrawnPath, 'mapCoords'>, lng
 
 /** Position on the screen. */
 export type ScreenPoint = [x: number, y: number]
+
+/** Whether clicks or whole strokes continue the line. */
+export type DrawTool = 'points' | 'freehand'
+
+interface ShownPoints {
+  path: Pick<DrawnPath, 'mapPoints' | 'mapCoords'>
+  fixed?: FixedEnds
+  selectedId?: number
+  tool: DrawTool
+}
+
+/**
+ * The points that the map shows, which are also the only ones that can be taken hold of. Points of a stroke that lie
+ * close together are only a line: nobody could tell them apart, and dragging the map there would pull one out of it.
+ */
+export function shownPoints(
+  { path: { mapPoints, mapCoords }, fixed, selectedId, tool }: ShownPoints,
+  toScreen: (at: Position) => ScreenPoint,
+  spacing: number,
+): DrawnPoint[] {
+  if (mapPoints.every(p => !p.freehand)) return mapPoints
+  const last = mapPoints.length - 1
+  const isOpenEnd = (i: number) => (i === 0 && !fixed) || (i === last && !fixed?.to)
+  const isAlwaysShown = (p: DrawnPoint, i: number) => !p.freehand || p.id === selectedId || isOpenEnd(i)
+  if (tool === 'freehand') return mapPoints.filter(isAlwaysShown)
+
+  const screen = mapPoints.map(toScreen)
+  const fixedEnd = ([lng, lat]: LngLat) => toScreen({ lng, lat })
+  const before = fixed && fixedEnd(mapCoords[0])
+  const after = fixed?.to && fixedEnd(mapCoords[mapCoords.length - 1])
+  const isApart = (a: ScreenPoint, b: ScreenPoint | undefined) => !b || Math.hypot(a[0] - b[0], a[1] - b[1]) >= spacing
+  return mapPoints.filter(
+    (p, i) =>
+      isAlwaysShown(p, i) ||
+      (isApart(screen[i], i === 0 ? before : screen[i - 1]) && isApart(screen[i], i === last ? after : screen[i + 1])),
+  )
+}
 
 /**
  * The placed point at a position on the screen: the nearest one within `radius`,

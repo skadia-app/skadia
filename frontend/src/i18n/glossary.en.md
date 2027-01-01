@@ -43,7 +43,7 @@
 - Rain radar for Europe / Rain radar for Germany — radar composite = Radar composite, radar echo = Radar echo, colourised = colourised, no data = No data. dBZ (7, 20, 25, 30, 35, 45, 55) — Very weak, Weak, Weak to moderate, Moderate, Fairly strong, Strong, Very strong.
 - elapsed time = Elapsed time, device timer = Device timer, moving time = Moving time.
 - Power: power while pedalling = average without coasting, i.e. without 0 W.
-- Drawing (segment editor, route planner): undo, redo, placed point, done, continue drawing. segment details (name, type, visibility), selection (part of a track).
+- Drawing (segment editor, route planner): undo, redo, placed point, done, continue drawing, freehand, stroke. segment details (name, type, visibility), selection (part of a track).
 - Private zones: private zone = private zone, hidden by a private zone = hidden by a private zone (the segment was made private because it touched a zone), keep private = keep private, share again = share again. “Hide map” and private zones apply to others only: owners always see their own tracks in full (never “public heatmap”).
 - Lap course (segment editor): lap course (segment of the type “Lap”), lap (once around the course), finish, create lap, laps detected.
 - Recording groups (open pairs): keep separate, kept separate, undo (a decision; button and text). Merge groups, primary recording. Open case = one decision, even for several pairs. Overlap and start time difference compare recordings. Fused marks the result of a fusion.

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   appendPoint,
+  appendStroke,
+  aroundPoint,
   connectPoints,
   insertionAtPosition,
   insertPoint,
@@ -10,7 +12,9 @@ import {
   pointAtPosition,
   removePoint,
   reverseLine,
+  shownPoints,
   type DrawnLine,
+  type FixedEnds,
   type Position,
   type ScreenPoint,
 } from './drawnLine'
@@ -34,6 +38,71 @@ describe('changing the line', () => {
 
   it('keeps the points when the line is reversed', () => {
     expect(reverseLine(line)).toEqual([line[2], line[1], line[0]])
+  })
+})
+
+describe('a freehand stroke', () => {
+  const nextId = () => {
+    let id = 100
+    return () => ++id
+  }
+  const positions = (count: number): Position[] => Array.from({ length: count }, (_, i) => ({ lng: 12, lat: i / 1000 }))
+
+  it('continues the line until it is full', () => {
+    const line = appendStroke(lineOf([12, 47]), positions(3), nextId())
+    expect(line.map(p => [p.id, p.freehand])).toEqual([
+      [1, undefined],
+      [101, true],
+      [102, true],
+      [103, true],
+    ])
+    const full = appendStroke(line, positions(MAX_LINE_POINTS), nextId())
+    expect(full).toHaveLength(MAX_LINE_POINTS)
+    expect(appendStroke(full, positions(1), nextId())).toBe(full)
+    expect(appendStroke(line, [], nextId())).toBe(line)
+  })
+
+  it('has points that count as placed once they are moved', () => {
+    const line = appendStroke([], positions(2), nextId())
+    expect(movePoint(line, 101, line[0])).toBe(line)
+    expect(movePoint(line, 101, { lng: 13, lat: 0 }).map(p => p.freehand)).toEqual([undefined, true])
+  })
+})
+
+describe('the points that can be taken hold of', () => {
+  /** A placed point at 0, then a stroke; a unit is a pixel. */
+  const line: DrawnLine = [0, 10, 40, 80, 90, 130].map((x, i) => ({
+    id: i,
+    lng: x / 1000,
+    lat: 0,
+    ...(i > 0 && { freehand: true as const }),
+  }))
+  const shown = (options: Partial<Parameters<typeof shownPoints>[0]> = {}, spacing = 24) =>
+    shownPoints({ path: connectPoints(line, options.fixed), tool: 'points', ...options }, toScreen, spacing).map(
+      p => p.id,
+    )
+
+  it('are placed ones, start, finish, the selected one and those with enough room', () => {
+    expect(shown()).toEqual([0, 2, 5])
+    expect(shown({}, 10)).toEqual([0, 1, 2, 3, 4, 5])
+    expect(shown({}, 31)).toEqual([0, 5])
+    expect(shown({ selectedId: 4 })).toEqual([0, 2, 4, 5])
+  })
+
+  it('are never those of a stroke while the freehand tool is on', () => {
+    expect(shown({ tool: 'freehand' }, 1)).toEqual([0, 5])
+    expect(shown({ tool: 'freehand', selectedId: 2 }, 1)).toEqual([0, 2, 5])
+  })
+
+  it('count fixed ends as neighbours, and only a free end as an end', () => {
+    const stroke = line.slice(1)
+    const ends = (fixed: { from: [number, number]; to?: [number, number] }, tool: 'points' | 'freehand' = 'points') =>
+      shownPoints({ path: connectPoints(stroke, fixed), fixed, tool }, toScreen, 24).map(p => p.id)
+    expect(ends({ from: [0, 0] })).toEqual([2, 5])
+    expect(ends({ from: [-0.02, 0] })).toEqual([1, 2, 5])
+    expect(ends({ from: [-0.02, 0], to: [0.14, 0] })).toEqual([1, 2])
+    expect(ends({ from: [-0.02, 0], to: [0.2, 0] })).toEqual([1, 2, 5])
+    expect(ends({ from: [-0.02, 0], to: [0.2, 0] }, 'freehand')).toEqual([])
   })
 })
 
@@ -78,6 +147,36 @@ describe('connecting the points', () => {
     ])
     expect(mapPoints.map(p => p.lng)).toEqual([12, 12, 12, 12.1])
     expect(pointIndex).toEqual([0, 0, 0, 1])
+  })
+})
+
+describe('leaving out the lines beside a point', () => {
+  const [a, b, c]: [number, number][] = [
+    [12, 47],
+    [12.01, 47],
+    [12.02, 47.01],
+  ]
+  const restOf = (line: DrawnLine, id: number, fixed?: FixedEnds) =>
+    aroundPoint(connectPoints(line, fixed), id, fixed)?.rest
+
+  it('keeps nothing beyond an open end', () => {
+    expect(restOf(lineOf(a, b, c), 1)).toEqual([[], [b, c]])
+    expect(restOf(lineOf(a, b, c), 2)).toEqual([[a], [c]])
+    expect(restOf(lineOf(a, b, c), 3)).toEqual([[a, b], []])
+    expect(restOf(lineOf(a), 1)).toEqual([[], []])
+    expect(restOf(lineOf(a), 9)).toBeUndefined()
+  })
+
+  it('keeps the fixed ends', () => {
+    expect(restOf(lineOf(b), 1, { from: a, to: c })).toEqual([[a], [c]])
+    expect(restOf(lineOf(b), 1, { from: a })).toEqual([[a], []])
+  })
+
+  it('keeps the other point at the same place', () => {
+    expect(restOf(lineOf(a, b, b, c), 2)).toEqual([[a], [b, c]])
+    expect(restOf(lineOf(a, b, b, c), 3)).toEqual([[a, b], [c]])
+    expect(restOf(lineOf(a), 1, { from: a, to: c })).toEqual([[a], [c]])
+    expect(restOf(lineOf(c), 1, { from: a, to: c })).toEqual([[a], [c]])
   })
 })
 

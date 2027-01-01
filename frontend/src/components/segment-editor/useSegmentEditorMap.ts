@@ -11,7 +11,7 @@ import { DRAG_TOLERANCE_PX } from '@/lib/mapPointDrag'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import type { SegmentEditorModalProps } from '../SegmentEditorModal'
 import type { TrackPoint } from './TrackModeBottomBar'
-import { DRAWN_LINE_CASING_LAYER } from './useSegmentDrawingMap'
+import { DRAWN_LINE_CASING_LAYER } from './drawingLayers'
 
 /** Shows the direction of the activity, and of what is selected from it. */
 export const ACTIVITY_TRACK_ARROWS_LAYER = 'activity-track-arrows'

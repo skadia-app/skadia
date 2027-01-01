@@ -94,16 +94,17 @@ describe('with a mouse', () => {
   })
 
   it.each([
-    ['the window loses the focus', () => fireEvent.blur(window)],
-    ['the button was released elsewhere', () => moveMouse(150, 100, 0)],
-    ['the editor asks for it', () => drag.cancel()],
-    ['it is detached', () => drag.detach()],
-  ])('is interrupted when %s', (_, interrupt) => {
+    ['the window loses the focus', 'interrupted', () => fireEvent.blur(window)],
+    ['the button was released elsewhere', 'interrupted', () => moveMouse(150, 100, 0)],
+    ['another button is pressed', 'interrupted', () => test.emit('mousedown', 130, 100, { button: 2 })],
+    ['the editor asks for it', 'cancelled', () => drag.cancel()],
+    ['it is detached', 'detached', () => drag.detach()],
+  ])('ends early when %s, and says why', (_, reason, interrupt) => {
     test.emit('mousedown', 100, 100)
     moveMouse(130, 100)
     expect(drag.isDragging()).toBe(true)
     interrupt()
-    expect(test.onDragCancel).toHaveBeenCalledWith('a')
+    expect(test.onDragCancel).toHaveBeenCalledWith('a', reason)
     expect(drag.isDragging()).toBe(false)
     fireEvent.mouseUp(window)
     expect(test.onDragEnd).not.toHaveBeenCalled()
@@ -148,14 +149,14 @@ describe('with a finger', () => {
   })
 
   it('puts the point back when a second finger arrives or the system interrupts', () => {
-    for (const [event, targetTouches] of [
-      ['touchstart', [test.finger(130, 100), test.finger(200, 200, 1)]],
-      ['touchcancel', []],
+    for (const [event, reason, targetTouches] of [
+      ['touchstart', 'second-finger', [test.finger(130, 100), test.finger(200, 200, 1)]],
+      ['touchcancel', 'interrupted', []],
     ] as const) {
       test.emit('touchstart', 100, 100)
       test.emit('touchmove', 130, 100)
       expect(test.emit(event, 130, 100, { targetTouches }).preventDefault).not.toHaveBeenCalled()
-      expect(test.onDragCancel).toHaveBeenCalledTimes(1)
+      expect(test.onDragCancel.mock.calls).toEqual([['a', reason]])
       test.emit('touchmove', 160, 100)
       expect(test.onDrag).toHaveBeenCalledTimes(1)
       test.onDragCancel.mockClear()

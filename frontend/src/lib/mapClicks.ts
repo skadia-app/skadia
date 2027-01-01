@@ -9,9 +9,15 @@ const AFTER_TOUCH_MS = 1000
 const DOUBLE_TAP_MS = 300
 const DOUBLE_TAP_PX = 25
 
+/** Two presses of the mouse within this time and distance are a double click, unless the browser says otherwise. */
+const DOUBLE_CLICK_MS = 500
+const DOUBLE_CLICK_PX = 5
+
 export interface MapClicks {
   /** Whether a mouse event only stands for a touch. */
   isFromTouch: (event: maplibregl.MapMouseEvent) => boolean
+  /** What was clicked or dragged so far does not count: the next click is the first one, whatever the browser counts. */
+  startOver: () => void
   detach: () => void
 }
 
@@ -19,9 +25,23 @@ export interface MapClicks {
 export function attachClicks(
   map: maplibregl.Map,
   onClick: (event: maplibregl.MapMouseEvent, touch: boolean) => void,
+  onDoubleClick?: (event: maplibregl.MapMouseEvent, touch: boolean) => void,
 ): MapClicks {
   let lastTouch = -Infinity
   let lastTap: { time: number; point: maplibregl.Point } | null = null
+  // The browser counts presses that follow each other quickly at one place, also those that become a drag.
+  let press: { count: number; time: number; point: maplibregl.Point } | null = null
+  // From its count to ours, which starts over earlier.
+  let offset = 0
+
+  const onMouseDown = (e: maplibregl.MapMouseEvent) => {
+    const { detail, timeStamp: time } = e.originalEvent
+    // Some browsers count only to three. A new count there may still go on with ours.
+    const goesOn =
+      press !== null && offset < 0 && time - press.time < DOUBLE_CLICK_MS && e.point.dist(press.point) < DOUBLE_CLICK_PX
+    if (detail <= 1) offset = goesOn ? press!.count + offset : 0
+    press = { count: detail, time, point: e.point }
+  }
 
   const onTouchEnd = (e: maplibregl.MapTouchEvent) => {
     lastTouch = e.originalEvent.timeStamp
@@ -30,21 +50,29 @@ export function attachClicks(
 
   const handleClick = (e: maplibregl.MapMouseEvent) => {
     const { detail, timeStamp: time } = e.originalEvent
+    const count = detail + offset
     const touch = isFromTouch(e)
     // Not every browser counts taps like clicks, so for them time and distance decide as well.
     const repeated =
-      detail > 1 ||
+      count > 1 ||
       (touch && lastTap !== null && time - lastTap.time < DOUBLE_TAP_MS && e.point.dist(lastTap.point) < DOUBLE_TAP_PX)
     // The next tap after a double tap is a new one.
     lastTap = touch && !repeated ? { time, point: e.point } : null
     if (!repeated) onClick(e, touch)
+    else if (touch || count === 2) onDoubleClick?.(e, touch)
   }
 
+  map.on('mousedown', onMouseDown)
   map.on('touchend', onTouchEnd)
   map.on('click', handleClick)
   return {
     isFromTouch,
+    startOver: () => {
+      offset = -(press?.count ?? 0)
+      lastTap = null
+    },
     detach: () => {
+      map.off('mousedown', onMouseDown)
       map.off('touchend', onTouchEnd)
       map.off('click', handleClick)
     },

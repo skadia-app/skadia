@@ -58,7 +58,8 @@ export function useSegmentDismissal(
   useEffect(() => {
     // Each press does one thing, the first that applies.
     const h = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return
+      // A key held down is still the same press.
+      if (e.key !== 'Escape' || e.defaultPrevented || e.repeat) return
       const closeTopmost = isAsking ? keep : (cancelDialog ?? closeSheet)
       if (closeTopmost) closeTopmost()
       else if (!isTextField(e.target) && !stepBack?.()) requestClose()

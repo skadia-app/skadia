@@ -12304,6 +12304,8 @@
       "redrawHint": "Dibuja desde la primera marca hasta la segunda. Sin puntos añadidos, el tramo queda recto.",
       "startHint": "Dibuja hacia atrás desde la salida.",
       "endHint": "Sigue dibujando desde la meta.",
+      "freehandHint": "Mantén pulsado el botón del ratón para seguir el camino. Mantén pulsada la barra espaciadora y arrastra para mover el mapa.",
+      "freehandTouchHint": "Sigue el camino con un dedo. Dos dedos mueven el mapa.",
       "review": "Comprueba si la superficie, la dificultad y el perfil de elevación siguen correspondiendo al trazado.",
       "conflict": "Se conserva tu borrador. Debajo se ve el trazado actual atenuado. Revísalo y vuelve a guardar.",
       "reversed": "Este trazado es exactamente el inverso. Usa «Invertir» en «Editar».",
@@ -12450,22 +12452,39 @@
         "empty": "Haz clic en el mapa para colocar el primer punto.",
         "drawing": "Haz clic para añadir más puntos. Intro, un doble clic o «Listo» termina el dibujo.",
         "editing": "Arrastra los puntos o muévelos con las teclas de flecha. Un clic en la línea inserta un punto.",
-        "full": "No es posible añadir más de {{max}} puntos."
+        "full": "No es posible añadir más de {{max}} puntos.",
+        "shortened": "El trazo se ha acortado. No es posible añadir más de {{max}} puntos.",
+        "freehand": {
+          "empty": "Mantén pulsado el botón del ratón y sigue el camino. Un clic coloca un punto. Mantén pulsada la barra espaciadora y arrastra para mover el mapa.",
+          "drawing": "Sigue dibujando o haz clic para añadir puntos sueltos. Mantén pulsada la barra espaciadora y arrastra para mover el mapa. Intro, un doble clic o «Listo» termina el dibujo.",
+          "editing": "Haz clic en un punto para seleccionarlo o en la línea para insertar uno. Al arrastrar se mueve el mapa. Para arrastrar puntos, elige «Puntos»."
+        }
       },
       "touchHints": {
         "empty": "Toca el mapa para colocar el primer punto.",
         "drawing": "Toca para añadir más puntos. «Listo» termina el dibujo.",
-        "editing": "Puedes arrastrar los puntos. Toca la línea para insertar un punto."
+        "editing": "Puedes arrastrar los puntos. Toca la línea para insertar un punto.",
+        "freehand": {
+          "empty": "Sigue el camino con un dedo. Un toque coloca un punto. Dos dedos mueven el mapa.",
+          "drawing": "Sigue dibujando o toca para añadir puntos sueltos. Dos dedos mueven el mapa. «Listo» termina el dibujo.",
+          "editing": "Toca un punto para seleccionarlo o la línea para insertar uno. Al arrastrar se mueve el mapa. Para arrastrar puntos, elige «Puntos»."
+        }
       },
       "steps": {
         "add": "punto colocado",
+        "stroke": "trazo dibujado",
         "insert": "punto insertado",
         "move": "punto movido",
         "delete": "punto eliminado",
         "reverse": "dirección invertida",
         "clear": "todos los puntos eliminados"
       },
-      "continue": "Seguir dibujando"
+      "continue": "Seguir dibujando",
+      "tool": {
+        "label": "Modo de dibujo",
+        "points": "Puntos",
+        "freehand": "Mano alzada"
+      }
     },
     "track": {
       "brushHint": "Mover la selección: arrastra en el perfil. Inicio y fin: con el control deslizante.",

@@ -12304,6 +12304,8 @@
       "redrawHint": "Trace du premier repère au second. Sans point ajouté, le trait reste droit.",
       "startHint": "Trace en remontant depuis le départ.",
       "endHint": "Continue à tracer depuis l’arrivée.",
+      "freehandHint": "Maintiens le bouton de la souris pour suivre le chemin. Maintiens la barre d’espace et fais glisser pour déplacer la carte.",
+      "freehandTouchHint": "Suis le chemin avec un doigt. Deux doigts déplacent la carte.",
       "review": "Vérifie si le revêtement, la difficulté et le profil d’altitude correspondent toujours au tracé.",
       "conflict": "Ton brouillon est conservé. Le tracé actuel apparaît en pâle en dessous. Vérifie-le et enregistre à nouveau.",
       "reversed": "Ce tracé est exactement inversé. Utilise « Inverser » dans « Modifier ».",
@@ -12450,22 +12452,39 @@
         "empty": "Clique sur la carte pour placer le premier point.",
         "drawing": "Clique pour ajouter d’autres points. Entrée, un double-clic ou « Terminé » met fin au tracé.",
         "editing": "Fais glisser les points ou déplace-les avec les flèches du clavier. Un clic sur la ligne insère un point.",
-        "full": "Il n’est pas possible de placer plus de {{max}} points."
+        "full": "Il n’est pas possible de placer plus de {{max}} points.",
+        "shortened": "Le trait a été raccourci. Il n’est pas possible de placer plus de {{max}} points.",
+        "freehand": {
+          "empty": "Maintiens le bouton de la souris et suis le chemin. Un clic place un point. Maintiens la barre d’espace et fais glisser pour déplacer la carte.",
+          "drawing": "Continue le tracé ou clique pour ajouter des points. Maintiens la barre d’espace et fais glisser pour déplacer la carte. Entrée, un double-clic ou « Terminé » met fin au tracé.",
+          "editing": "Clique sur un point pour le sélectionner ou sur la ligne pour en insérer un. Fais glisser pour déplacer la carte. Pour faire glisser des points, choisis « Points »."
+        }
       },
       "touchHints": {
         "empty": "Touche la carte pour placer le premier point.",
         "drawing": "Touche la carte pour ajouter d’autres points. « Terminé » met fin au tracé.",
-        "editing": "Tu peux faire glisser les points. Touche la ligne pour insérer un point."
+        "editing": "Tu peux faire glisser les points. Touche la ligne pour insérer un point.",
+        "freehand": {
+          "empty": "Suis le chemin avec un doigt. Toucher la carte place un point. Deux doigts déplacent la carte.",
+          "drawing": "Continue le tracé ou touche la carte pour ajouter des points. Deux doigts déplacent la carte. « Terminé » met fin au tracé.",
+          "editing": "Touche un point pour le sélectionner ou la ligne pour en insérer un. Fais glisser pour déplacer la carte. Pour faire glisser des points, choisis « Points »."
+        }
       },
       "steps": {
         "add": "point placé",
+        "stroke": "trait dessiné",
         "insert": "point inséré",
         "move": "point déplacé",
         "delete": "point supprimé",
         "reverse": "sens inversé",
         "clear": "tous les points supprimés"
       },
-      "continue": "Continuer le tracé"
+      "continue": "Continuer le tracé",
+      "tool": {
+        "label": "Mode de tracé",
+        "points": "Points",
+        "freehand": "Main levée"
+      }
     },
     "track": {
       "brushHint": "Déplacer la sélection : fais glisser dans le profil. Début et fin : avec le curseur.",

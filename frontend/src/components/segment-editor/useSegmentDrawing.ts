@@ -2,6 +2,8 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { useEditHistory } from '@/hooks/useEditHistory'
 import {
   appendPoint,
+  appendStroke,
+  aroundPoint,
   connectPoints,
   insertPoint,
   isFull,
@@ -9,14 +11,15 @@ import {
   removePoint,
   reverseLine,
   type DrawnLine,
+  type DrawTool,
   type FixedEnds,
   type Position,
 } from './drawnLine'
 
 /** Names of the steps, translated under `segmentEditor.draw.steps`. */
-export type DrawStep = 'add' | 'insert' | 'move' | 'delete' | 'reverse' | 'clear'
+export type DrawStep = 'add' | 'stroke' | 'insert' | 'move' | 'delete' | 'reverse' | 'clear'
 
-/** Steps that can be undone. More than the points a line can have. */
+/** Steps that can be undone. */
 const HISTORY_LIMIT = 1000
 
 /**
@@ -26,13 +29,16 @@ const HISTORY_LIMIT = 1000
  */
 export function useSegmentDrawing(fixed?: FixedEnds) {
   const history = useEditHistory<DrawnLine, DrawStep>(() => [], HISTORY_LIMIT)
-  const { value: line, revision, getValue, commit, begin, change } = history
+  const { value: line, revision, getValue, getRevision, commit, begin, change, undo } = history
   const [initialRevision] = useState(revision)
   const [finished, setFinished] = useState(false)
   // Without a point there is nothing to edit, however the line became empty.
   const drawing = !finished || line.length === 0
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const lastId = useRef(0)
+  const [tool, setTool] = useState<DrawTool>('points')
+  // The value of the line whose last stroke did not fit.
+  const [shortenedRevision, setShortenedRevision] = useState<number | null>(null)
 
   // Undo can remove the selected point. While drawing, the last one takes its place.
   const selected = line.find(p => p.id === selectedId) ?? (drawing ? line.at(-1) : undefined) ?? null
@@ -47,6 +53,26 @@ export function useSegmentDrawing(fixed?: FixedEnds) {
     },
     [commit, getValue],
   )
+
+  /** Continues the line with the points of a freehand stroke. */
+  const addStroke = useCallback(
+    (positions: readonly Position[]) => {
+      const next = appendStroke(getValue(), positions, () => ++lastId.current)
+      if (next === getValue()) return
+      const shortened = next.length - getValue().length < positions.length
+      commit(next, 'stroke')
+      setFinished(false)
+      setSelectedId(lastId.current)
+      setShortenedRevision(shortened ? getRevision() : null)
+    },
+    [commit, getRevision, getValue],
+  )
+  const forgetShortened = useCallback(() => setShortenedRevision(null), [])
+
+  const undoStep = useCallback(() => {
+    forgetShortened()
+    return undo()
+  }, [forgetShortened, undo])
 
   const insertPointAt = useCallback(
     (index: number, at: Position) => {
@@ -102,6 +128,8 @@ export function useSegmentDrawing(fixed?: FixedEnds) {
   }
 
   const path = useMemo(() => connectPoints(line, fixed), [line, fixed])
+  const movingId = history.stepOpen ? selectedId : null
+  const moving = useMemo(() => (movingId === null ? null : aroundPoint(path, movingId, fixed)), [movingId, path, fixed])
 
   return {
     line,
@@ -115,10 +143,19 @@ export function useSegmentDrawing(fixed?: FixedEnds) {
     drawing,
     selected,
     full: isFull(line),
+    tool,
+    setTool,
+    /** The last stroke was cut off because the line is full. */
+    shortened: revision === shortenedRevision,
+    forgetShortened,
     changed: revision !== initialRevision,
     addPoint,
+    addStroke,
     insertPoint: insertPointAt,
     selectPoint: setSelectedId,
+    /** The point being dragged. It is where it was until the drag ends. */
+    moving,
+    isMoving: history.hasOpenStep,
     startMove,
     moveTo,
     finishMove: history.finish,
@@ -130,7 +167,7 @@ export function useSegmentDrawing(fixed?: FixedEnds) {
     finishDrawing,
     continueDrawing,
     deselect,
-    undo: history.undo,
+    undo: undoStep,
     redo: history.redo,
     canUndo: history.canUndo,
     canRedo: history.canRedo,

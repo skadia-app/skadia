@@ -28,6 +28,8 @@ export function useEditHistory<T, L>(make: (revision: number) => T, limit: numbe
       getValue: () => latest.current.present.value,
       /** The revision that belongs to `getValue()`. */
       getRevision: () => latest.current.present.revision,
+      /** Whether a step that `begin` opened is still open, also before React has rendered it. */
+      hasOpenStep: () => latest.current.open !== null,
       commit: (value: T, label: L, mergeKey?: string | null) => {
         apply(h => editHistory.commit(h, value, label, mergeKey))
       },
@@ -60,6 +62,8 @@ export function useEditHistory<T, L>(make: (revision: number) => T, limit: numbe
     ...actions,
     value: history.present.value,
     revision: history.present.revision,
+    /** Between `begin` and the end of that step. */
+    stepOpen: history.open !== null,
     canUndo: editHistory.canUndo(history),
     canRedo: editHistory.canRedo(history),
     undoLabel: editHistory.undoLabel(history),

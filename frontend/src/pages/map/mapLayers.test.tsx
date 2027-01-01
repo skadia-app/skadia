@@ -707,8 +707,10 @@ describe('map page layers', () => {
       initialProps: true,
     })
     const down = (button: number, target: HTMLElement = map.getCanvas()) => {
-      const handler = [...map.on.mock.calls].reverse().find(([event]) => event === 'mousedown')![1]
-      handler({ originalEvent: { button, target }, point: new Point(2, 2), preventDefault: vi.fn() })
+      const detached = new Set(map.off.mock.calls.map(([, handler]) => handler))
+      const event = { originalEvent: { button, target }, point: new Point(2, 2), preventDefault: vi.fn() }
+      for (const [name, handler] of map.on.mock.calls)
+        if (name === 'mousedown' && !detached.has(handler)) handler(event)
     }
     const move = (x: number) =>
       window.dispatchEvent(new MouseEvent('mousemove', { buttons: 1, clientX: x, clientY: 2 }))

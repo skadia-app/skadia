@@ -12304,6 +12304,8 @@
       "redrawHint": "Draw from the first marker to the second. Leave them connected by a straight line by adding no points.",
       "startHint": "Draw back from the start.",
       "endHint": "Keep drawing from the finish.",
+      "freehandHint": "Hold the mouse button to trace the trail. Hold the space bar and drag to move the map.",
+      "freehandTouchHint": "Trace the trail with one finger. Two fingers move the map.",
       "review": "Check that the surface, difficulty and elevation profile still match.",
       "conflict": "Your draft is intact. The current course is faintly visible underneath. Check it and save again.",
       "reversed": "This is the exact reverse of the current course. Use “Reverse” under “Edit”.",
@@ -12450,22 +12452,39 @@
         "empty": "Click the map to place the first point.",
         "drawing": "Click to add more points. Enter, a double-click or “Done” ends drawing.",
         "editing": "Drag points or move them with the arrow keys. A click on the line inserts a point.",
-        "full": "More than {{max}} points are not possible."
+        "full": "More than {{max}} points are not possible.",
+        "shortened": "The stroke was cut short. More than {{max}} points are not possible.",
+        "freehand": {
+          "empty": "Hold the mouse button and trace the trail. A click places a point. Hold the space bar and drag to move the map.",
+          "drawing": "Keep drawing or click to add single points. Hold the space bar and drag to move the map. Enter, a double-click or “Done” ends drawing.",
+          "editing": "Click a point to select it or the line to insert one. Dragging moves the map. Use “Points” to drag points."
+        }
       },
       "touchHints": {
         "empty": "Tap the map to place the first point.",
         "drawing": "Tap to add more points. “Done” ends drawing.",
-        "editing": "Points can be dragged. Tap the line to insert a point."
+        "editing": "Points can be dragged. Tap the line to insert a point.",
+        "freehand": {
+          "empty": "Trace the trail with one finger. A tap places a point. Two fingers move the map.",
+          "drawing": "Keep drawing or tap to add single points. Two fingers move the map. “Done” ends drawing.",
+          "editing": "Tap a point to select it or the line to insert one. Dragging moves the map. Use “Points” to drag points."
+        }
       },
       "steps": {
         "add": "point placed",
+        "stroke": "stroke drawn",
         "insert": "point inserted",
         "move": "point moved",
         "delete": "point deleted",
         "reverse": "direction reversed",
         "clear": "all points deleted"
       },
-      "continue": "Continue drawing"
+      "continue": "Continue drawing",
+      "tool": {
+        "label": "Drawing mode",
+        "points": "Points",
+        "freehand": "Freehand"
+      }
     },
     "track": {
       "brushHint": "Move the selection: drag in the profile. Start and end: use the slider.",

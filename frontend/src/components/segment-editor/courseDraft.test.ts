@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { createHistory, commit, undo, redo } from '@/lib/editHistory'
-import { checkDraft, joinPiece, startPiece } from './courseDraft'
-import { connectPoints } from './drawnLine'
+import { checkDraft, joinAround, joinPiece, startPiece } from './courseDraft'
+import { aroundPoint, connectPoints } from './drawnLine'
 import { courseSlice, measureCourse, type CoursePoint } from './measuredCourse'
 
 const points: CoursePoint[] = [
@@ -100,4 +100,15 @@ it('checks equality before limits and rejects only an exact reversal for directi
   expect(checkDraft([...points].reverse(), points).reason).toBe('reversed')
   const [a, b, c] = points
   expect(checkDraft([c, a, b, c], [a, b, c, a]).reason).toBeUndefined()
+})
+
+it.each(['redraw', 'start', 'end'] as const)('leaves out only the lines beside a dragged point (%s)', kind => {
+  const piece = startPiece(line, [d[1], d[3]], kind)
+  const placed = [180.0005, 180.001, 180.0015].map((lng, id) => ({ id, lng, lat: 10.0002 }))
+  const path = connectPoints(placed, piece.fixed)
+  const whole = joinPiece(line, piece, path.mapCoords)
+  for (const { id } of placed) {
+    const [before, after] = joinAround(line, piece, aroundPoint(path, id, piece.fixed)!.rest)
+    expect([...before, path.mapCoords[path.pointIndex[id]], ...after]).toEqual(whole)
+  }
 })

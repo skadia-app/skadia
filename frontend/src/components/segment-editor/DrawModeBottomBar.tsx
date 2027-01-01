@@ -1,9 +1,10 @@
-import type { MouseEvent } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import { ArrowLeftRight, Check, Pencil, Trash2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { UndoRedoButtons } from '@/components/shared/UndoRedoButtons'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import { MAX_LINE_POINTS } from './drawnLine'
+import { cn } from '@/lib/utils'
+import { MAX_LINE_POINTS, type DrawTool } from './drawnLine'
 import { BarButton, BarStatus, PointerText, SegmentEditorBar, type SegmentEditorBarActions } from './SegmentEditorBar'
 import type { SegmentDrawing } from './useSegmentDrawing'
 
@@ -17,7 +18,6 @@ export function DrawModeBottomBar({ drawing, distanceKm, ...actions }: DrawModeB
   const { formatDistance } = useUnitFormatters()
 
   const { line } = drawing
-  const state = line.length === 0 ? 'empty' : drawing.drawing ? 'drawing' : 'editing'
 
   return (
     <SegmentEditorBar
@@ -32,19 +32,54 @@ export function DrawModeBottomBar({ drawing, distanceKm, ...actions }: DrawModeB
             </>
           }
         >
-          {drawing.full ? (
-            t('segmentEditor.draw.hints.full', { max: MAX_LINE_POINTS })
-          ) : (
-            <PointerText
-              mouse={t(`segmentEditor.draw.hints.${state}`)}
-              touch={t(`segmentEditor.draw.touchHints.${state}`)}
-            />
-          )}
+          <DrawingHint drawing={drawing} />
         </BarStatus>
       }
     >
       <DrawingTools drawing={drawing} />
     </SegmentEditorBar>
+  )
+}
+
+/** What a click or stroke does next, or why the line does not go on. */
+export function DrawingHint({ drawing, whileDrawing }: { drawing: SegmentDrawing; whileDrawing?: ReactNode }) {
+  const { t } = useTranslation()
+  if (drawing.shortened) return t('segmentEditor.draw.hints.shortened', { max: MAX_LINE_POINTS })
+  if (drawing.full) return t('segmentEditor.draw.hints.full', { max: MAX_LINE_POINTS })
+  if (drawing.drawing && whileDrawing) return whileDrawing
+  const state = drawing.line.length === 0 ? 'empty' : drawing.drawing ? 'drawing' : 'editing'
+  const key = drawing.tool === 'freehand' ? (`freehand.${state}` as const) : state
+  return <PointerText mouse={t(`segmentEditor.draw.hints.${key}`)} touch={t(`segmentEditor.draw.touchHints.${key}`)} />
+}
+
+const TOOLS: DrawTool[] = ['points', 'freehand']
+
+function ToolSwitch({ drawing: { tool, setTool } }: { drawing: SegmentDrawing }) {
+  const { t } = useTranslation()
+  return (
+    <div
+      role="group"
+      aria-label={t('segmentEditor.draw.tool.label')}
+      className="flex shrink-0 overflow-hidden rounded-md border border-neutral-200 text-xs dark:border-neutral-700"
+    >
+      {TOOLS.map(name => (
+        <button
+          key={name}
+          type="button"
+          aria-pressed={tool === name}
+          onClick={() => setTool(name)}
+          className={cn(
+            'h-7.5 cursor-pointer px-2.5 transition-colors',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-DEFAULT',
+            tool === name
+              ? 'bg-accent-DEFAULT text-white focus-visible:ring-white'
+              : 'text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800',
+          )}
+        >
+          {t(`segmentEditor.draw.tool.${name}`)}
+        </button>
+      ))}
+    </div>
   )
 }
 
@@ -54,6 +89,8 @@ export function DrawingTools({ drawing }: { drawing: SegmentDrawing }) {
   const step = (name: typeof undoLabel) => (name ? t(`segmentEditor.draw.steps.${name}`) : '')
   return (
     <>
+      <ToolSwitch drawing={drawing} />
+
       <UndoRedoButtons
         onUndo={drawing.undo}
         onRedo={drawing.redo}

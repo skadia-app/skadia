@@ -11,7 +11,7 @@ import { useUndoShortcuts } from '@/hooks/useUndoShortcuts'
 import { segmentLine } from '@/lib/segmentCourse'
 import { ConflictNoticeBanner } from './ConflictNoticeBanner'
 import { CourseBar } from './CourseBar'
-import { joinPiece, pieceRange, startPiece, type CoursePiece, type PieceKind } from './courseDraft'
+import { joinAround, joinPiece, pieceRange, startPiece, type CoursePiece, type PieceKind } from './courseDraft'
 import { courseSlice, measureCourse, moveMark, type CoursePoint, type CourseRange, type Mark } from './measuredCourse'
 import { SegmentMutationQuestion } from './SegmentChangeQuestion'
 import { applyExtension } from './rideCourse'
@@ -64,6 +64,11 @@ function useDraft(points: CoursePoint[], segmentID: string) {
     () => (piece ? measureCourse(joinPiece(line, piece, drawing.path.coords)) : line),
     [piece, line, drawing.path],
   )
+  const { moving } = drawing
+  const aroundMoving = useMemo(
+    () => (piece && moving ? joinAround(line, piece, moving.rest) : undefined),
+    [piece, line, moving],
+  )
   function move(mark: Mark, m: number) {
     const next = moveMark(range, mark, m, line.lengthM)
     select(mark)
@@ -114,6 +119,7 @@ function useDraft(points: CoursePoint[], segmentID: string) {
     cancel: () => setPiece(null),
     drawing,
     preview: ride.preview ?? preview,
+    aroundMoving,
   }
 }
 export type CourseDraft = ReturnType<typeof useDraft>
@@ -136,6 +142,7 @@ function Editor({ segment, points, onClose }: Props & { points: CoursePoint[] })
     piece || blocked ? null : ride.open ? ride.marks : draft,
     piece?.fixed,
     ride,
+    draft.aroundMoving,
   )
   const { stepBack, nudgeSelected } = useSegmentDrawingMap(!!piece && !blocked, map, drawing)
   useSegmentDrawingKeys(!!piece && !blocked, drawing, nudgeSelected, workArea)
@@ -159,6 +166,8 @@ function Editor({ segment, points, onClose }: Props & { points: CoursePoint[] })
         ref={focus.panelRef}
         tabIndex={-1}
         onKeyDown={event => {
+          // A key held down is still the same press.
+          if (event.key === 'Escape' && event.repeat) return
           // A drag leaves the focus in the search field.
           if (event.key === 'Escape' && isTextField(event.target)) cancelDrag()
           else focus.handleKeyDown(event)
