@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore"
@@ -567,6 +569,54 @@ func TestEmailWorkerSendsClaimedJobAndMarksSent(t *testing.T) {
 	}
 	if status != "sent" {
 		t.Fatalf("job status = %q, want sent", status)
+	}
+}
+
+// The mails come back in the order in which they became due, also when the
+// database joins them in the order of their ids.
+func TestEmailOutboxClaimReturnsMailsInDueOrder(t *testing.T) {
+	db := testMailDB(t)
+	cleanupMailTables(t, db)
+	ctx := t.Context()
+	store := NewEmailOutboxStore(db, testOutboxSecrets)
+	var want []string
+	for range 3 {
+		id, err := store.Enqueue(ctx, EmailJob{
+			TemplateKey: EmailTemplatePasswordReset, Recipient: "a@example.test", Payload: map[string]string{"AppName": "Skadia"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, id)
+	}
+	// The highest id is due first.
+	slices.Sort(want)
+	slices.Reverse(want)
+	for i, id := range want {
+		if _, err := db.Pool.Exec(ctx, `UPDATE email_outbox SET next_attempt_at = now() - make_interval(mins => $2) WHERE id = $1`, id, len(want)-i); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Only a merge join is left, which returns the rows in the order of their ids.
+	config := db.Pool.Config()
+	config.ConnConfig.RuntimeParams["enable_nestloop"] = "off"
+	config.ConnConfig.RuntimeParams["enable_hashjoin"] = "off"
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	jobs, err := NewEmailOutboxStore(&database.DB{Pool: pool}, testOutboxSecrets).Claim(ctx, "worker", 5, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, len(jobs))
+	for i, job := range jobs {
+		got[i] = job.ID
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("claimed %v, want the order in which they became due: %v", got, want)
 	}
 }
 
