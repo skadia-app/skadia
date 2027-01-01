@@ -3,12 +3,15 @@ package database
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
@@ -214,5 +217,131 @@ func TestFindFusionCandidates_TemporalOverlapAndFallback(t *testing.T) {
 	}
 	if !slices.Contains(gotFromLate, day2LongID) {
 		t.Errorf("late-started 2nd device missed long ride via max-duration lower bound; got=%v", gotFromLate)
+	}
+}
+
+// fusionPlanNode is the part of a plan that shows how a table is read.
+type fusionPlanNode struct {
+	Alias     string           `json:"Alias"`
+	IndexCond string           `json:"Index Cond"`
+	Plans     []fusionPlanNode `json:"Plans"`
+}
+
+func (n fusionPlanNode) indexConds(alias string) []string {
+	var conds []string
+	if n.Alias == alias {
+		conds = append(conds, n.IndexCond)
+	}
+	for _, child := range n.Plans {
+		conds = append(conds, child.indexConds(alias)...)
+	}
+	return conds
+}
+
+// With the rights of an account the search reads only the recordings around
+// each start time. The bounds of that range lose no pair, also where a partner
+// lies exactly on them or stores no duration.
+func TestFusionPairsTimeBounds(t *testing.T) {
+	setup := testdb.Open(t)
+	user, foreign := seedOverlapTestUser(t, setup), seedOverlapTestUser(t, setup)
+	const window = 15 * time.Minute
+	day := func(n int) time.Time { return time.Date(2030, 1, n, 12, 0, 0, 0, time.UTC) }
+	seconds := func(d time.Duration) *int { s := int(d.Seconds()); return &s }
+	recording := func(owner string, start time.Time, length time.Duration) string {
+		if length == 0 {
+			return seedOverlapTestActivity(t, setup, owner, start, nil, nil, true)
+		}
+		return seedOverlapTestActivity(t, setup, owner, start, nil, seconds(length), true)
+	}
+	var want []fusionPairKey
+	// pair seeds two recordings of a day, the second one offset after the first.
+	pair := func(n int, first, second, offset time.Duration, match bool) {
+		a, b := recording(user, day(n), first), recording(user, day(n).Add(offset), second)
+		if match {
+			want = append(want, fusionPairKey{min(a, b), max(a, b)})
+		}
+	}
+	const longest = 10 * time.Hour
+	pair(1, 0, 0, window, true)
+	pair(2, 0, 0, window+time.Second, false)
+	pair(3, time.Hour, 0, window, true)
+	pair(4, 0, time.Hour, window, true)
+	pair(5, time.Hour, 0, window+time.Second, false)
+	// The longest recording decides how far back the search looks.
+	pair(6, longest, 2*time.Minute, longest-time.Minute, true)
+	pair(7, longest, 2*time.Minute, longest-59*time.Second, false)
+	pair(8, longest, time.Hour, longest, false)
+	pair(9, longest, 0, window, true)
+	recording(foreign, day(1), 0)
+	for n := range 300 {
+		recording(user, day(20+n), time.Hour)
+	}
+	slices.SortFunc(want, func(x, y fusionPairKey) int { return strings.Compare(x.a+x.b, y.a+y.b) })
+
+	// Statistics from before these rows can make the table look empty. Reading a
+	// whole index then seems as cheap as the range.
+	if _, err := setup.Exec(t.Context(), "ANALYZE activities"); err != nil {
+		t.Fatal(err)
+	}
+
+	db := strictDB(t)
+	ctx := dbaccount.As(t.Context(), user)
+	maxDurationSec, err := maxFusionDurationSec(ctx, db.Pool, user)
+	if err != nil || maxDurationSec != int64(longest.Seconds()) {
+		t.Fatalf("longest duration %d, %v", maxDurationSec, err)
+	}
+	args := []any{user, int64(window.Seconds()), maxDurationSec}
+	bounds := func(from, until string) string {
+		return strings.NewReplacer("ref.partners_from", from, "ref.partners_until", until).Replace(fusionPairsSQL)
+	}
+	for _, tc := range []struct {
+		name, sql string
+		bounded   bool
+	}{
+		{"columns", fusionPairsSQL, true},
+		// The index cannot use the same bounds as expressions over ref.
+		{"expressions", bounds(`(ref.started_at - (GREATEST($3::bigint, $2::bigint) * INTERVAL '1 second'))`,
+			`GREATEST(COALESCE(ref.eff_end, ref.started_at), ref.started_at + ($2::bigint * INTERVAL '1 second'))`), false},
+		{"no bounds", bounds("'-infinity'", "'infinity'"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var plans []struct{ Plan fusionPlanNode }
+			var got []fusionPairKey
+			err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+				rows, err := tx.Query(ctx, tc.sql, args...)
+				if err != nil {
+					return err
+				}
+				got, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (key fusionPairKey, err error) {
+					err = row.Scan(&key.a, &key.b)
+					return key, err
+				})
+				if err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, "SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off"); err != nil {
+					return err
+				}
+				return tx.QueryRow(ctx, "EXPLAIN (FORMAT JSON) "+tc.sql, args...).Scan(&plans)
+			})
+			if err != nil || len(plans) != 1 {
+				t.Fatalf("list pairs: %v %v", plans, err)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("pairs %v, want %v", got, want)
+			}
+			if tc.name == "no bounds" {
+				return
+			}
+			conds := plans[0].Plan.indexConds("b")
+			if len(conds) == 0 {
+				t.Fatal("found no scan of the partners")
+			}
+			for _, cond := range conds {
+				if bounded := strings.Contains(cond, "started_at >=") && strings.Contains(cond, "started_at <="); bounded != tc.bounded {
+					t.Errorf("index condition %q, bounded by time: want %v", cond, tc.bounded)
+				}
+			}
+		})
 	}
 }

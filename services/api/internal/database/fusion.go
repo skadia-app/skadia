@@ -100,11 +100,25 @@ func maxFusionDurationSec(ctx context.Context, q Querier, userID string) (int64,
 	return maxSec, nil
 }
 
-// fusionReferenceSQL selects the columns fusionPartnersSQL reads from ref.
+// fusionReferenceSQL selects the columns fusionPartnersSQL reads from ref, among
+// them the earliest and latest start of a partner. A caller materializes the
+// rows: with row-level security the index takes a bound only as a finished
+// value. An expression over ref would read the whole account for each row.
+// For $2 and $3 see fusionPartnersSQL.
+//
+// The bounds lose no partner: no activity with duration <= $3 can overlap ref if
+// it started earlier than ref.started_at - max($3, $2), and no activity can
+// overlap ref or satisfy the fallback window if it started after
+// max(ref.eff_end, ref.started_at + $2).
 var fusionReferenceSQL = `
-	SELECT a.id, a.user_id, COALESCE(a.parent_id, a.id) AS recording_id, a.started_at,
-	       ` + knownEndSQL("a") + ` AS eff_end
-	FROM activities a`
+	SELECT a.id, a.user_id, COALESCE(a.parent_id, a.id) AS recording_id, a.started_at, s.eff_end,
+	       a.started_at - (GREATEST($3::bigint, $2::bigint) * INTERVAL '1 second') AS partners_from,
+	       GREATEST(
+	           COALESCE(s.eff_end, a.started_at),
+	           a.started_at + ($2::bigint * INTERVAL '1 second')
+	       ) AS partners_until
+	FROM activities a
+	CROSS JOIN LATERAL (SELECT ` + knownEndSQL("a") + ` AS eff_end) s`
 
 // fusionPartnersSQL is the lateral subquery that lists the partners of a row
 // ref (see fusionReferenceSQL): GPS activities that temporally overlap with it,
@@ -121,15 +135,9 @@ var fusionPartnersSQL = `
           -- Never compare a recording with itself, its legs or their siblings.
           AND COALESCE(b.parent_id, b.id) <> ref.recording_id
           AND ` + fusionPartnerEligibleSQL + `
-          -- Lossless index range bounds on (user_id, started_at):
-          -- no activity with duration <= $3 can overlap ref if it started earlier
-          -- than ref.started_at - max($3, $2), and no activity can overlap ref or
-          -- satisfy the fallback window if it started after max(ref.eff_end, ref.started_at + $2).
-          AND b.started_at >= ref.started_at - (GREATEST($3::bigint, $2::bigint) * INTERVAL '1 second')
-          AND b.started_at <= GREATEST(
-              COALESCE(ref.eff_end, ref.started_at),
-              ref.started_at + ($2::bigint * INTERVAL '1 second')
-          )
+          -- Index range on (user_id, started_at), see fusionReferenceSQL.
+          AND b.started_at >= ref.partners_from
+          AND b.started_at <= ref.partners_until
           AND (
             -- Temporal overlap when both activities have an effective end.
             -- Require at least 25% overlap of the shorter activity AND a minimum absolute
@@ -179,7 +187,7 @@ func (db *DB) FindFusionCandidates(ctx context.Context, userID string, activityI
 		return nil, err
 	}
 	rows, err := db.Pool.Query(ctx, `
-		WITH ref AS (`+fusionReferenceSQL+` WHERE a.user_id = $1 AND a.id = $4)
+		WITH ref AS MATERIALIZED (`+fusionReferenceSQL+` WHERE a.user_id = $1 AND a.id = $4)
 		SELECT partner.id::text FROM ref CROSS JOIN LATERAL (`+fusionPartnersSQL+`) partner`,
 		userID, int64(timeWindowMin)*60, maxDurationSec, activityID,
 	)
