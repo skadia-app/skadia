@@ -183,6 +183,9 @@ func subscribeDocuments(ctx context.Context, h *handler.Handler, pub *event.Publ
 
 func wireAuth(ctx context.Context, h *handler.Handler, cfg *config.Config, settingsStore *settings.SettingsStore, artifactStore gdprartifacts.Store) *auth.Handler {
 	db := h.DB
+	if warning := settingsStore.EmailDeliveryWarning(); warning != "" {
+		slog.Warn(warning)
+	}
 	authMailer := auth.NewMailerWithDB(db, settingsStore, cfg.Secrets)
 	authRL := middleware.NewRateLimiter(ctx)
 	authHandler := auth.NewHandler(db, cfg, settingsStore, authMailer, authRL, ctx)

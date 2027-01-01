@@ -3,8 +3,10 @@ package auth
 import (
 	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net/textproto"
 	"time"
 
 	gomail "github.com/wneessen/go-mail"
@@ -33,6 +35,8 @@ type Mailer struct {
 	templates  *EmailTemplateStore
 	outbox     *EmailOutboxStore
 	deliverRaw func(to, subject, templateName, htmlBody, textBody string) error
+	// smtpOptions are added to those of every SMTP client. Only tests set them.
+	smtpOptions []gomail.Option
 }
 
 // NewMailer creates a mailer backed by the SettingsStore.
@@ -143,7 +147,7 @@ func (m *Mailer) SendTemplateTestEmail(ctx context.Context, key EmailTemplateKey
 	if err != nil {
 		return err
 	}
-	return m.sendRaw(to, rendered.Subject, string(key), rendered.HTMLBody, rendered.TextBody)
+	return m.sendRaw(ctx, to, rendered.Subject, string(key), rendered.HTMLBody, rendered.TextBody)
 }
 
 // linkMailer carries the validated destination through account mutation and
@@ -251,7 +255,7 @@ func (m *Mailer) sendTemplate(ctx context.Context, to string, templateKey EmailT
 	if err != nil {
 		return err
 	}
-	return m.sendRaw(to, rendered.Subject, string(templateKey), rendered.HTMLBody, rendered.TextBody)
+	return m.sendRaw(ctx, to, rendered.Subject, string(templateKey), rendered.HTMLBody, rendered.TextBody)
 }
 
 // SendTestEmail sends a test email synchronously and returns any error
@@ -265,7 +269,8 @@ func (m *Mailer) SendTestEmail(to string, locale EmailLocale, username string) e
 	if err != nil {
 		return err
 	}
-	rendered, err := m.templates.Render(context.Background(), EmailTemplateTest, locale, map[string]string{
+	ctx := context.Background()
+	rendered, err := m.templates.Render(ctx, EmailTemplateTest, locale, map[string]string{
 		"AppName":  appName,
 		"AppURL":   frontendURL,
 		"Username": username,
@@ -273,12 +278,62 @@ func (m *Mailer) SendTestEmail(to string, locale EmailLocale, username string) e
 	if err != nil {
 		return err
 	}
-	return m.sendRaw(to, rendered.Subject, string(EmailTemplateTest), rendered.HTMLBody, rendered.TextBody)
+	return m.sendRaw(ctx, to, rendered.Subject, string(EmailTemplateTest), rendered.HTMLBody, rendered.TextBody)
+}
+
+// smtpAuthMethods returns the preferred sign-in methods. The client takes the
+// first one the server offers. When it offers none of them, the client picks
+// another one it supports.
+//
+// PLAIN and LOGIN send the password readably, and what the other methods send can
+// be used to guess it. So without TLS there is a sign-in only on this machine or
+// when an administrator allowed it: EmailDeliveryConfig refuses other settings.
+// Then methods that hide the password go first.
+func smtpAuthMethods(cfg settings.SMTPDeliveryConfig) []gomail.SMTPAuthType {
+	if cfg.SignsInUnencrypted() {
+		return []gomail.SMTPAuthType{
+			gomail.SMTPAuthSCRAMSHA256, gomail.SMTPAuthSCRAMSHA1, gomail.SMTPAuthCramMD5,
+			gomail.SMTPAuthPlainNoEnc, gomail.SMTPAuthLoginNoEnc,
+		}
+	}
+	return []gomail.SMTPAuthType{gomail.SMTPAuthPlain, gomail.SMTPAuthLogin}
+}
+
+// smtpTimeout bounds each phase of the conversation with the mail server: the
+// connection, the greeting, the sign-in, and the mail with the goodbye.
+const smtpTimeout = 5 * time.Second
+
+// deliver hands the mail to the server. Cancelling ctx ends it before the mail
+// begins; a mail that is being handed over is finished.
+func deliver(ctx context.Context, client *gomail.Client, msg *gomail.Msg) error {
+	conn, err := client.DialToSMTPClientWithContext(ctx)
+	if err != nil {
+		return fmt.Errorf("connect: %w", err)
+	}
+	// The server has accepted or refused the mail by then, so an error here, for
+	// example when it closes the connection first, is no reason to send it again.
+	defer func() { _ = client.CloseWithSMTPClient(conn) }()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return client.SendWithSMTPClient(conn, msg)
+}
+
+// refusedForGood reports whether the server answered with a permanent error
+// (5xx), such as a wrong password or an unknown recipient.
+func refusedForGood(err error) bool {
+	if e, ok := errors.AsType[*gomail.SendError](err); ok {
+		return e.ErrorCode() >= 500
+	}
+	e, ok := errors.AsType[*textproto.Error](err)
+	return ok && e.Code >= 500
 }
 
 // sendRaw creates an SMTP client and dispatches the message.
-// Retries up to 2 times on transient dial/send errors (1s, 3s backoff).
-func (m *Mailer) sendRaw(to, subject, templateName, htmlBody, textBody string) error {
+// Retries up to 2 times on transient errors (1s, 3s backoff). Repeating a
+// permanent one at once does not help, and wrong passwords can lock the account.
+// Cancelling ctx ends the retries, see deliver.
+func (m *Mailer) sendRaw(ctx context.Context, to, subject, templateName, htmlBody, textBody string) error {
 	if m.deliverRaw != nil {
 		return m.deliverRaw(to, subject, templateName, htmlBody, textBody)
 	}
@@ -299,31 +354,32 @@ func (m *Mailer) sendRaw(to, subject, templateName, htmlBody, textBody string) e
 	msg.SetBodyString(gomail.TypeTextHTML, htmlBody)
 	msg.AddAlternativeString(gomail.TypeTextPlain, textBody)
 
-	// Build client options based on TLS mode.
 	opts := []gomail.Option{
 		gomail.WithPort(cfg.Port),
-		gomail.WithTimeout(5 * time.Second),
+		gomail.WithTimeout(smtpTimeout),
+		// Each connection carries one mail. These commands would only extend its time.
+		gomail.WithoutNoop(),
+		gomail.WithoutRset(),
 	}
-
-	// Only enable SMTP auth when credentials are provided.
-	// Relay servers without auth would reject an unsolicited PLAIN attempt.
+	switch cfg.TLSMode {
+	case "ssl":
+		// Implicit TLS (port 465), without STARTTLS.
+		opts = append(opts, gomail.WithSSL())
+	case "none":
+		opts = append(opts, gomail.WithTLSPolicy(gomail.NoTLS))
+	default: // "starttls"
+		// WithTLSPortPolicy would replace port 25 by 587.
+		opts = append(opts, gomail.WithTLSPolicy(gomail.TLSMandatory))
+	}
+	// Relays without a sign-in reject one, so there is none without credentials.
 	if cfg.HasAuth {
 		opts = append(opts,
-			gomail.WithSMTPAuth(gomail.SMTPAuthPlain),
+			gomail.WithOpportunisticSMTPAuth(smtpAuthMethods(cfg)...),
 			gomail.WithUsername(cfg.Username),
 			gomail.WithPassword(cfg.Password),
 		)
 	}
-
-	switch cfg.TLSMode {
-	case "ssl":
-		// Implicit SSL/TLS (port 465) — direct TLS connection, no STARTTLS negotiation.
-		opts = append(opts, gomail.WithSSL())
-	case "none":
-		opts = append(opts, gomail.WithTLSPortPolicy(gomail.NoTLS))
-	default: // "starttls"
-		opts = append(opts, gomail.WithTLSPortPolicy(gomail.TLSMandatory))
-	}
+	opts = append(opts, m.smtpOptions...)
 
 	const maxAttempts = 3
 	backoff := 1 * time.Second
@@ -334,13 +390,20 @@ func (m *Mailer) sendRaw(to, subject, templateName, htmlBody, textBody string) e
 		if err != nil {
 			return fmt.Errorf("create client: %w", err)
 		}
-		if err := client.DialAndSend(msg); err != nil {
+		if err := deliver(ctx, client, msg); err != nil {
 			lastErr = err
+			if refusedForGood(err) {
+				return fmt.Errorf("refused by the mail server: %w", err)
+			}
 			if attempt < maxAttempts-1 {
 				slog.Warn("email send failed, retrying",
 					"template", templateName, "to", to,
 					"attempt", attempt+1, "backoff", backoff, "error", err)
-				time.Sleep(backoff)
+				select {
+				case <-ctx.Done():
+					return fmt.Errorf("dial and send (interrupted after %d attempts): %w", attempt+1, lastErr)
+				case <-time.After(backoff):
+				}
 				backoff *= 3
 				continue
 			}

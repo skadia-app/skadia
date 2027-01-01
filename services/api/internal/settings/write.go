@@ -65,6 +65,16 @@ func (w Write) Named(keys ...string) bool {
 	return false
 }
 
+// changes reports whether the write gives one of keys another value.
+func (w Write) changes(keys ...string) bool {
+	for _, k := range keys {
+		if w.Before[k] != w.After[k] {
+			return true
+		}
+	}
+	return false
+}
+
 // WriteCheck checks a settings write inside its transaction q, under the
 // exclusive write lock, after the per-key validation and the cross-field
 // rules of this package. An error aborts the write; an error meant for the

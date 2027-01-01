@@ -72,6 +72,11 @@ if ! $SMTP_CONFIGURED; then
                 env_set "SMTP_TLS"      "$_smtp_tls"
                 ok "SMTP configured (host: $_smtp_host, port: $_smtp_port, tls: $_smtp_tls)."
                 _smtp_unchanged=""
+                if [ "$_smtp_tls" = "none" ] && [ -n "$_smtp_user" ] &&
+                    [ "$(env_get "SMTP_ALLOW_UNENCRYPTED_AUTH")" != "true" ]; then
+                    warn "Without TLS, Skadia signs in only to a mail server on localhost and otherwise sends no email."
+                    warn "For a mail server in your own network, set SMTP_ALLOW_UNENCRYPTED_AUTH=true in .env. The password can then be read on the network."
+                fi
             else
                 warn "No SMTP host entered — skipping."
             fi

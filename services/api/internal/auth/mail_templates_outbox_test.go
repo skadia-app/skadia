@@ -97,6 +97,57 @@ func TestEmailTemplateStoreRejectsDisablingMandatoryTemplates(t *testing.T) {
 	}
 }
 
+// Saving asks for the link the recipient needs, in both bodies. What was stored
+// without it is still sent.
+func TestEmailTemplateSaveRequiresActionLink(t *testing.T) {
+	db := testMailDB(t)
+	cleanupMailTables(t, db)
+	t.Cleanup(func() { cleanupMailTables(t, db) })
+	store := NewEmailTemplateStore(db)
+	ctx := t.Context()
+	const htmlLink, textLink = `<a href="{{.ActionURL}}">Open</a>`, "{{ .ActionURL }}"
+
+	for _, tc := range []struct {
+		name, html, text string
+		accepted         bool
+	}{
+		{"link in both", htmlLink, textLink, true},
+		{"link as HTML text", "<p>{{.ActionURL}}</p>", textLink, true},
+		{"not in HTML", "<p>{{.Username}}</p>", textLink, false},
+		{"only in an HTML comment", "<p>Hello</p><!-- {{.ActionURL}} -->", textLink, false},
+		{"not in text", htmlLink, "{{.Username}}", false},
+	} {
+		err := store.SaveOverride(ctx, EmailTemplatePasswordReset, "en", EmailTemplateOverride{Subject: "Reset", HTML: tc.html, Text: tc.text, Enabled: true}, "")
+		if tc.accepted && err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+		if !tc.accepted && (!errors.Is(err, ErrEmailTemplateValidation) || !strings.Contains(err.Error(), "{{.ActionURL}}")) {
+			t.Errorf("%s: error = %v, want a refusal that names the link", tc.name, err)
+		}
+	}
+
+	// The built-in texts pass, and templates that know no such link need none.
+	for _, key := range EmailTemplateKeys() {
+		for _, locale := range EmailLocales() {
+			tpl, err := defaultEmailTemplate(templateFS, emailTemplateRegistry[key], locale)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := requireActionLink(key, EmailTemplateOverride{Subject: tpl.Subject, HTML: tpl.HTML, Text: tpl.Text}); err != nil {
+				t.Errorf("%s/%s: %v", key, locale, err)
+			}
+		}
+	}
+
+	if _, err := db.Pool.Exec(ctx, `UPDATE email_templates SET html_body = '<p>old</p>', text_body = 'old' WHERE key = $1 AND locale = 'en'`, string(EmailTemplatePasswordReset)); err != nil {
+		t.Fatal(err)
+	}
+	payload := map[string]string{"AppName": "Skadia", "AppURL": "https://fit.example.test", "Username": "ada", "ActionURL": "https://fit.example.test/reset-password?token=raw"}
+	if rendered, err := store.Render(ctx, EmailTemplatePasswordReset, "en", payload); err != nil || rendered.TextBody != "old" {
+		t.Errorf("stored template without the link: %+v, %v", rendered, err)
+	}
+}
+
 func TestEmailOutboxClaimPreventsDoubleDelivery(t *testing.T) {
 	db := testMailDB(t)
 	cleanupMailTables(t, db)
@@ -133,8 +184,21 @@ func TestEmailOutboxClaimPreventsDoubleDelivery(t *testing.T) {
 		t.Fatalf("expected worker-b to claim no already-running jobs, got %#v", second)
 	}
 
-	if err := store.MarkSent(ctx, jobID); err != nil {
+	// Only the worker that holds the claim stores the result.
+	if err := store.MarkSent(ctx, jobID, "worker-b"); !errors.Is(err, errEmailJobNotClaimed) {
+		t.Errorf("MarkSent of another worker: %v", err)
+	}
+	if err := store.MarkFailed(ctx, jobID, "worker-b", errors.New("late"), time.Now()); !errors.Is(err, errEmailJobNotClaimed) {
+		t.Errorf("MarkFailed of another worker: %v", err)
+	}
+	if err := store.Release(ctx, "worker-b", first); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkSent(ctx, jobID, "worker-a"); err != nil {
 		t.Fatalf("MarkSent: %v", err)
+	}
+	if err := store.MarkFailed(ctx, jobID, "worker-a", errors.New("late"), time.Now()); !errors.Is(err, errEmailJobNotClaimed) {
+		t.Errorf("a sent mail went back into the queue: %v", err)
 	}
 }
 
@@ -248,7 +312,10 @@ func TestEmailOutboxRedactsTerminalJobs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Enqueue: %v", err)
 	}
-	if err := store.MarkSent(ctx, jobID); err != nil {
+	if _, err := store.Claim(ctx, "worker", 1, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkSent(ctx, jobID, "worker"); err != nil {
 		t.Fatalf("MarkSent: %v", err)
 	}
 
@@ -503,6 +570,107 @@ func TestEmailWorkerSendsClaimedJobAndMarksSent(t *testing.T) {
 	}
 }
 
+// A stop while the first of three mails goes out: its result is stored, and the
+// others are free for the next process at once.
+func TestEmailWorkerStopStoresResultAndReleasesRest(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		fails bool
+		want  []string // recipients the next process sends to
+	}{
+		{"the current mail is sent", false, []string{"b@example.test", "c@example.test"}},
+		{"the current mail is interrupted", true, []string{"a@example.test", "b@example.test", "c@example.test"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := testMailDB(t)
+			cleanupMailTables(t, db)
+			store := NewEmailOutboxStore(db, testOutboxSecrets)
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			for i, recipient := range []string{"a@example.test", "b@example.test", "c@example.test"} {
+				id, err := store.Enqueue(ctx, EmailJob{
+					TemplateKey: EmailTemplatePasswordReset, Recipient: recipient,
+					Payload: map[string]string{"AppName": "Skadia", "AppURL": "https://fit.example.test", "Username": "ada", "ActionURL": "https://fit.example.test/reset-password?token=raw"},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Pool.Exec(ctx, `UPDATE email_outbox SET next_attempt_at = now() - make_interval(mins => $2) WHERE id = $1`, id, 3-i); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			mailer := NewMailerWithDB(db, localeMailSettings(), testOutboxSecrets)
+			var delivered []string
+			mailer.deliverRaw = func(to, _, _, _, _ string) error {
+				stop()
+				if tc.fails {
+					return context.Canceled
+				}
+				delivered = append(delivered, to)
+				return nil
+			}
+			if err := NewEmailWorker("stopping", mailer, 10).ProcessOnce(ctx); err != nil {
+				t.Errorf("ProcessOnce: %v", err)
+			}
+			if want := map[bool]int{false: 1, true: 0}[tc.fails]; len(delivered) != want {
+				t.Errorf("the stopping process sent %d mails, want %d", len(delivered), want)
+			}
+			var counted int
+			if err := db.Pool.QueryRow(t.Context(), `SELECT count(*) FROM email_outbox WHERE status = 'pending' AND attempt_count > 0`).Scan(&counted); err != nil || counted != 0 {
+				t.Errorf("%d released mails count as tried, %v", counted, err)
+			}
+
+			delivered = nil
+			mailer.deliverRaw = func(to, _, _, _, _ string) error {
+				delivered = append(delivered, to)
+				return nil
+			}
+			if err := NewEmailWorker("next", mailer, 10).ProcessOnce(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			slices.Sort(delivered)
+			if !slices.Equal(delivered, tc.want) {
+				t.Errorf("the next process sent to %q, want %q", delivered, tc.want)
+			}
+		})
+	}
+}
+
+// When another process took over a mail, the worker does not send the rest, which
+// it claimed at the same time.
+func TestEmailWorkerStopsBatchAfterLostClaim(t *testing.T) {
+	db := testMailDB(t)
+	cleanupMailTables(t, db)
+	store := NewEmailOutboxStore(db, testOutboxSecrets)
+	ctx := t.Context()
+	for range 3 {
+		if _, err := store.Enqueue(ctx, EmailJob{
+			TemplateKey: EmailTemplatePasswordReset, Recipient: "a@example.test",
+			Payload: map[string]string{"AppName": "Skadia", "AppURL": "https://fit.example.test", "Username": "ada", "ActionURL": "https://fit.example.test/reset-password?token=raw"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mailer := NewMailerWithDB(db, localeMailSettings(), testOutboxSecrets)
+	sent := 0
+	mailer.deliverRaw = func(_, _, _, _, _ string) error {
+		sent++
+		_, err := db.Pool.Exec(ctx, `UPDATE email_outbox SET claimed_by = 'other', claimed_at = now()`)
+		return err
+	}
+	if err := NewEmailWorker("slow", mailer, 10).ProcessOnce(ctx); err != nil {
+		t.Errorf("ProcessOnce: %v", err)
+	}
+	var other int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM email_outbox WHERE status = 'running' AND claimed_by = 'other'`).Scan(&other); err != nil {
+		t.Fatal(err)
+	}
+	if sent != 1 || other != 3 {
+		t.Errorf("%d mails sent, %d jobs with the other process, want 1 and 3", sent, other)
+	}
+}
+
 func TestEmailWorkerRetriesUntilExpiryInsteadOfMaxAttempts(t *testing.T) {
 	db := testMailDB(t)
 	cleanupMailTables(t, db)
@@ -526,7 +694,10 @@ func TestEmailWorkerRetriesUntilExpiryInsteadOfMaxAttempts(t *testing.T) {
 	if _, err := db.Pool.Exec(ctx, `UPDATE email_outbox SET attempt_count = max_attempts WHERE id = $1`, jobID); err != nil {
 		t.Fatalf("prime attempts: %v", err)
 	}
-	if err := store.MarkFailed(ctx, jobID, errors.New("temporary smtp outage"), time.Now().Add(time.Minute)); err != nil {
+	if _, err := store.Claim(ctx, "worker", 1, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkFailed(ctx, jobID, "worker", errors.New("temporary smtp outage"), time.Now().Add(time.Minute)); err != nil {
 		t.Fatalf("MarkFailed: %v", err)
 	}
 

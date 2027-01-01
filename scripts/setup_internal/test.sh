@@ -4311,6 +4311,7 @@ test_reconfigure_suggests_open_registration_and_smtp_fields() {
     assert_env "$tmp/.env" "SMTP_PASSWORD" "mailpass1"
     assert_env "$tmp/.env" "SMTP_FROM" "from@example.invalid"
     assert_contains "mail.example.invalid:2525 (none)" "$tmp/out"
+    assert_contains "set SMTP_ALLOW_UNENCRYPTED_AUTH=true in .env" "$tmp/out"
     assert_contains "unchanged — BOOTSTRAP_ADMIN_* in .env" "$tmp/out"
     assert_not_contains "create in browser (first user becomes admin)" "$tmp/out"
 }

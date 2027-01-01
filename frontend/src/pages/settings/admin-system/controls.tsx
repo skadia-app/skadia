@@ -25,6 +25,7 @@ const ENV_VAR_NAMES: Record<string, string> = {
   'smtp.password': 'SMTP_PASSWORD',
   'smtp.from': 'SMTP_FROM',
   'smtp.tls': 'SMTP_TLS',
+  'smtp.allow_unencrypted_auth': 'SMTP_ALLOW_UNENCRYPTED_AUTH',
   'app.name': 'APP_NAME',
   'app.url': 'APP_URL',
   'registration.mode': 'REGISTRATION_MODE',

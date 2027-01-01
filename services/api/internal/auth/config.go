@@ -74,7 +74,8 @@ func ValidateConfig(cfg *config.Config) {
 
 	// SMTP warning (not fatal — works without for invite mode).
 	// SMTP_TLS defaults to "starttls" (port 587). Supported values: "starttls" | "ssl" | "none".
-	// Do NOT use "none" in production — credentials are sent in plaintext.
+	// With "none" there is no sign-in unless SMTP_ALLOW_UNENCRYPTED_AUTH allows it.
+	// The other mail warnings need the stored settings (EmailDeliveryWarning).
 	// SMTP can now be configured via the DB settings store, so missing env config is only a warning.
 	if cfg.SMTPHost == "" {
 		slog.Warn("SMTP not configured via env — email features require SMTP configuration via DB settings or env")

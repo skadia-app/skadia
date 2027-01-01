@@ -418,23 +418,48 @@ func (s *SettingsStore) Get(key string) CachedSetting {
 		return s.KeepVersions(context.Background())
 	}
 
-	// TTL check — if stale, start a background rebuild unless one is
-	// already running or the last load failed less than failedLoadBackoff
-	// ago. Readers keep seeing the cached value during the rebuild (no
-	// blocking), and a burst of stale reads starts one goroutine.
 	s.mu.RLock()
+	stale := s.staleLocked()
+	cs := s.cache[key]
+	s.mu.RUnlock()
+	s.rebuildIfStale(stale)
+	return cs
+}
+
+// values returns the cached values of keys, read together. It is nil-safe and
+// refreshes a stale cache like Get.
+func (s *SettingsStore) values(keys ...string) map[string]string {
+	if s == nil {
+		return nil
+	}
+	values := make(map[string]string, len(keys))
+	s.mu.RLock()
+	stale := s.staleLocked()
+	for _, key := range keys {
+		values[key] = s.cache[key].Value
+	}
+	s.mu.RUnlock()
+	s.rebuildIfStale(stale)
+	return values
+}
+
+// staleLocked reports whether the cache is older than its TTL. The caller holds mu.
+func (s *SettingsStore) staleLocked() bool {
 	// NOTE: IsZero-Guard removed deliberately — if the initial loadCache in
 	// NewSettingsStore failed (DB down at startup), lastLoad stays zero and an
 	// IsZero check would block ALL future rebuild attempts. time.Since(zero) is
 	// huge → stale = true → a Get after the backoff starts a rebuild.
-	stale := s.ttl > 0 && time.Since(s.lastLoad) > s.ttl
-	cs := s.cache[key]
-	s.mu.RUnlock()
+	return s.ttl > 0 && time.Since(s.lastLoad) > s.ttl
+}
 
+// rebuildIfStale starts a background rebuild of a stale cache unless one is
+// already running or the last load failed less than failedLoadBackoff ago.
+// Readers keep seeing the cached value during the rebuild (no blocking), and a
+// burst of stale reads starts one goroutine.
+func (s *SettingsStore) rebuildIfStale(stale bool) {
 	if stale && !s.inFailureBackoff() && s.rebuilding.CompareAndSwap(false, true) {
 		go s.triggerRebuild()
 	}
-	return cs
 }
 
 // inFailureBackoff reports whether the last load failed less than
@@ -563,7 +588,7 @@ func (s *SettingsStore) Update(ctx context.Context, adminID string,
 			w.After[key] = *valPtr
 		}
 	}
-	if err := s.validateCrossField(w.After, updates); err != nil {
+	if err := s.validateCrossField(w, updates); err != nil {
 		return nil, err
 	}
 	if err := CheckWrite(ctx, tx, w); err != nil {
@@ -707,17 +732,20 @@ func validateKeys(updates map[string]*string, current map[string]CachedSetting, 
 }
 
 // validateCrossField checks the rules over several keys of this package on
-// the values after a write (effective) and the updates it makes.
-func (s *SettingsStore) validateCrossField(effective map[string]string, updates map[string]*string) error {
-	if effective["registration.mode"] == "open" {
-		if err := validateSMTPDeliverySettings(effective); err != nil {
+// the values after a write (w.After) and the updates it makes. A rule applies
+// when the write changes one of its values: a combination that exists already,
+// for example through environment variables, does not block other settings.
+func (s *SettingsStore) validateCrossField(w Write, updates map[string]*string) error {
+	if w.After["registration.mode"] == "open" && (w.changes("registration.mode") || w.changes(smtpDeliveryKeys...)) {
+		if err := validateSMTPDeliverySettings(w.After); err != nil {
 			return fmt.Errorf("registration.mode=open requires complete SMTP delivery settings: %w", err)
 		}
 	}
-	if effective["library.sync_auto_import"] == "true" && effective["library.sync_enabled"] != "true" {
+	if w.After["library.sync_auto_import"] == "true" && w.After["library.sync_enabled"] != "true" &&
+		w.changes("library.sync_auto_import", "library.sync_enabled") {
 		return fmt.Errorf("library.sync_auto_import=true requires library.sync_enabled=true: %w", ErrValidation)
 	}
-	if effective["hotfolder.mode"] != "disabled" && os.Getenv("HOTFOLDER_PATH") == "" {
+	if w.After["hotfolder.mode"] != "disabled" && w.changes("hotfolder.mode") && os.Getenv("HOTFOLDER_PATH") == "" {
 		return fmt.Errorf("hotfolder.mode requires the HOTFOLDER_PATH environment variable to be set: %w", ErrValidation)
 	}
 	if s.storageBackend == "s3" {

@@ -1,12 +1,14 @@
 import { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { SettingsSection } from '@/components/ui/SettingsSection'
+import Toggle from '@/components/Toggle'
 import { useToast } from '@/lib/toast'
 import { putAdminSettings, sendTestEmail, type SettingsResponse } from '@/api/adminSettings'
-import { getField, getValue, isSmtpDeliveryConfigured, isLocked } from './settingsValues'
+import { canSave, getField, getValue, isSmtpDeliveryConfigured, isLocked, signsInUnencrypted } from './settingsValues'
 import {
   LabeledInput,
   LabeledSelect,
+  LockedHint,
   SectionActions,
   STATUS_BADGE_GREEN,
   STATUS_BADGE_GRAY,
@@ -28,6 +30,7 @@ export function SmtpSection({ settings, onSaved }: SmtpSectionProps) {
   const [password, setPassword] = useState('***')
   const [from, setFrom] = useState('')
   const [tlsMode, setTlsMode] = useState('starttls')
+  const [allowUnencryptedAuth, setAllowUnencryptedAuth] = useState(false)
   const [saving, setSaving] = useState(false)
   const [testingEmail, setTestingEmail] = useState(false)
 
@@ -39,21 +42,34 @@ export function SmtpSection({ settings, onSaved }: SmtpSectionProps) {
     setPassword(getField(settings, 'smtp', 'password').has_value ? '***' : '')
     setFrom(getValue(settings, 'smtp', 'from'))
     setTlsMode(getValue(settings, 'smtp', 'tls') || 'starttls')
+    setAllowUnencryptedAuth(getValue(settings, 'smtp', 'allow_unencrypted_auth') === 'true')
   }, [settings])
 
-  const smtpConfigured = isSmtpDeliveryConfigured(host, port, username, password, from)
+  const values = { host, port, username, password, from, tlsMode, allowUnencryptedAuth }
+  const unencrypted = signsInUnencrypted(values)
+  const smtpConfigured = isSmtpDeliveryConfigured(values)
 
   async function handleSave() {
+    const updates: Record<string, string | null> = {
+      host: host || null,
+      port: port || null,
+      username: username || null,
+      password: password === '***' ? '***' : password || null,
+      from: from || null,
+      tls: tlsMode || null,
+      allow_unencrypted_auth: String(allowUnencryptedAuth),
+    }
+    // The server refuses the whole save when it names a locked field.
+    const payload = Object.fromEntries(
+      Object.entries(updates)
+        .filter(([key]) => canSave(settings, 'smtp', key))
+        .map(([key, value]) => [`smtp.${key}`, value]),
+    )
+    if (Object.keys(payload).length === 0) return
+
     setSaving(true)
     try {
-      await putAdminSettings({
-        'smtp.host': host || null,
-        'smtp.port': port || null,
-        'smtp.username': username || null,
-        'smtp.password': password === '***' ? '***' : password || null,
-        'smtp.from': from || null,
-        'smtp.tls': tlsMode || null,
-      })
+      await putAdminSettings(payload)
       addToast({ type: 'success', title: t('settings.adminSystem.toasts.saved') })
       onSaved()
     } catch (err) {
@@ -69,12 +85,13 @@ export function SmtpSection({ settings, onSaved }: SmtpSectionProps) {
   }
 
   function handleReset() {
-    setHost('')
-    setPort('587')
-    setUsername('')
-    setPassword('')
-    setFrom('')
-    setTlsMode('starttls')
+    if (!isLocked(settings, 'smtp', 'host')) setHost('')
+    if (!isLocked(settings, 'smtp', 'port')) setPort('587')
+    if (!isLocked(settings, 'smtp', 'username')) setUsername('')
+    if (!isLocked(settings, 'smtp', 'password')) setPassword('')
+    if (!isLocked(settings, 'smtp', 'from')) setFrom('')
+    if (!isLocked(settings, 'smtp', 'tls')) setTlsMode('starttls')
+    if (!isLocked(settings, 'smtp', 'allow_unencrypted_auth')) setAllowUnencryptedAuth(false)
   }
 
   async function handleTestEmail() {
@@ -180,6 +197,37 @@ export function SmtpSection({ settings, onSaved }: SmtpSectionProps) {
           ]}
         />
       </div>
+
+      {/* The choice matters only for a sign-in without encryption. While it is on, it can always be switched off. */}
+      {(unencrypted || allowUnencryptedAuth) && (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-4">
+            <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+              {t('settings.adminSystem.smtp.allowUnencryptedAuth')}
+            </p>
+            <Toggle
+              checked={allowUnencryptedAuth}
+              onChange={setAllowUnencryptedAuth}
+              disabled={isLocked(settings, 'smtp', 'allow_unencrypted_auth')}
+              aria-label={t('settings.adminSystem.smtp.allowUnencryptedAuth')}
+              aria-describedby={unencrypted ? 'smtp-unencrypted-auth-hint' : undefined}
+            />
+          </div>
+          {unencrypted && (
+            <p
+              id="smtp-unencrypted-auth-hint"
+              className="rounded-lg border px-3 py-2 text-sm bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200"
+            >
+              {allowUnencryptedAuth
+                ? t('settings.adminSystem.smtp.unencryptedAuthWarning')
+                : t('settings.adminSystem.smtp.unencryptedAuthBlocked')}
+            </p>
+          )}
+          {isLocked(settings, 'smtp', 'allow_unencrypted_auth') && (
+            <LockedHint fieldKey="smtp.allow_unencrypted_auth" />
+          )}
+        </div>
+      )}
 
       <SectionActions onSave={handleSave} onReset={handleReset} saving={saving} />
     </SettingsSection>

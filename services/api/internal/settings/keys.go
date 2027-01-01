@@ -371,6 +371,12 @@ var AllKeys = []KeyDef{
 		},
 	},
 	{
+		// The password is readable on the network then, so an administrator has to choose it.
+		// Without it, "none" with a user name sends nothing (parseSMTPDeliveryConfig).
+		Key: "smtp.allow_unencrypted_auth", EnvVar: "SMTP_ALLOW_UNENCRYPTED_AUTH", Default: "false", Group: "smtp",
+		Validate: boolString("smtp.allow_unencrypted_auth"),
+	},
+	{
 		Key: "registration.mode", EnvVar: "REGISTRATION_MODE", Default: "invite", Encrypted: false, Group: "registration",
 		Validate: func(v string) error {
 			switch v {
