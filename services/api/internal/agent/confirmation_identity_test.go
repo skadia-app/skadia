@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -263,6 +264,61 @@ func TestChatRegistrationDeadlineAfterLock(t *testing.T) {
 		}
 		if !approved && r.FinalCheck(ctx).Source != ConfirmSourceTimeout {
 			t.Fatal("missing authoritative timeout")
+		}
+	}
+}
+
+// The chat stops waiting a little before the stored deadline if storing the
+// card took time, or if the clock of the database runs behind. The card is then
+// still open, and only its deadline can prove that nobody answered.
+func TestChatRegistrationFinalCheckWaitsForDeadline(t *testing.T) {
+	const ttl, late = 600 * time.Millisecond, 300 * time.Millisecond
+	for _, shared := range []bool{false, true} {
+		for _, bound := range []bool{false, true} {
+			t.Run(fmt.Sprintf("shared=%t/bound=%t", shared, bound), func(t *testing.T) {
+				m, other, user, sid := chatManagers(t, shared)
+				ctx := dbaccount.As(t.Context(), user)
+				register := func(call string) *ChatRegistration {
+					p := PendingConfirm{UserID: user, SessionID: sid, ToolCallID: call, ActionID: uuid.NewString(), Tool: "tool", ExpiresAt: time.Now().Add(ttl)}
+					if bound {
+						p.ConfirmationID = uuid.NewString()
+					}
+					r, err := m.RegisterChat(ctx, p)
+					if err != nil {
+						t.Fatal(err)
+					}
+					r.waitUntil = r.ExpiresAt().Add(-late)
+					time.Sleep(time.Until(r.WaitUntil()))
+					return r
+				}
+				check := func(ctx context.Context, r *ChatRegistration, grace time.Duration) ConfirmResponse {
+					final, stop := context.WithDeadline(ctx, r.WaitUntil().Add(grace))
+					defer stop()
+					return r.FinalCheck(final)
+				}
+				if got := check(ctx, register("expired"), confirmDBTimeout); got.Confirmed || got.Source != ConfirmSourceTimeout {
+					t.Errorf("no answer: %+v, want the timeout", got)
+				}
+				if got := check(ctx, register("out of reach"), late/2); got.Source != "unknown" {
+					t.Errorf("deadline after the grace period: %+v", got)
+				}
+				answered := register("answered")
+				if !other.ResolveChat(ctx, user, sid, ChatAnswer{"answered", answered.ID(), true}) {
+					t.Fatal("the card is closed before its deadline")
+				}
+				if got := check(ctx, answered, confirmDBTimeout); !got.Confirmed {
+					t.Errorf("answer before the deadline: %+v", got)
+				}
+				if !time.Now().Before(answered.WaitUntil()) {
+					t.Error("no time is left to carry out the answer")
+				}
+				left, cancel := context.WithCancel(ctx)
+				gone := register("gone")
+				cancel()
+				if got := check(left, gone, confirmDBTimeout); got.Source != "unknown" {
+					t.Errorf("caller left: %+v", got)
+				}
+			})
 		}
 	}
 }

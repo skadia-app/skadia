@@ -78,7 +78,11 @@ func waitForDecision(ctx, wait context.Context, sink agent.SSESink, owner *agent
 			}
 			final, cancel := context.WithDeadline(ctx, owner.WaitUntil().Add(5*time.Second))
 			defer cancel()
-			return owner.FinalCheck(final), nil
+			resp := owner.FinalCheck(final)
+			if resp.Source == "unknown" && ctx.Err() != nil {
+				return agent.ConfirmResponse{}, ctx.Err()
+			}
+			return resp, nil
 		case <-ticker.C:
 			if err := agent.WriteConfirmation(wait, func() error { return sink.WriteRaw(": waiting_for_confirmation\n\n") }); err != nil {
 				return agent.ConfirmResponse{}, err
