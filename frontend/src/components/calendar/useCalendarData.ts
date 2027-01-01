@@ -8,6 +8,7 @@ import type { HealthDailySummary, HealthSleep } from '@/api/health'
 import type { Activity } from '@/api/types'
 import { sumActivities } from '@/lib/activityTotals'
 import { hrvEntryByDay } from '@/lib/healthHrv'
+import { useAccountToday } from '@/providers/UserProvider'
 import { activitiesByDay, dateKey } from './calendarDates'
 import { entriesByDay, type CalendarMaintenanceEntry } from './maintenanceEntries'
 
@@ -24,6 +25,7 @@ export function useCalendarWeeks(
   maintenanceEntries: CalendarMaintenanceEntry[],
 ) {
   const weekCount = CALENDAR_WEEK_COUNT
+  const today = useAccountToday()
   // Computed date range for the grid — 8 week view starting from anchorDate
   const { gridStart, gridEnd } = useMemo(() => {
     const end = endOfWeek(anchorDate, { weekStartsOn: 1 })
@@ -131,9 +133,13 @@ export function useCalendarWeeks(
       // the parts of a multisport activity.
       const load = days.reduce((sum, day) => sum + (pmcByDate.get(dateKey(day))?.tss ?? 0), 0)
 
-      // PMC values at end of week (Sunday)
-      const sundayKey = dateKey(sunday)
-      const pmc = pmcByDate.get(sundayKey)
+      // PMC values at the end of the week, in the current week those of today:
+      // the curve goes on without training after it.
+      const lastDay = days
+        .map(dateKey)
+        .filter(day => day <= today)
+        .at(-1)
+      const pmc = lastDay ? pmcByDate.get(lastDay) : undefined
 
       return {
         weekNum,
@@ -148,7 +154,7 @@ export function useCalendarWeeks(
         tsb: pmc?.tsb,
       }
     })
-  }, [weeks, activitiesByDate, pmcByDate])
+  }, [weeks, activitiesByDate, pmcByDate, today])
 
   return {
     weeks,

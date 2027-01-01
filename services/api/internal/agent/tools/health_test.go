@@ -347,19 +347,75 @@ func TestGetTrainingLoadCoversAllSports(t *testing.T) {
 	clearToolTestRows(t, pool, "pmc_daily", userID)
 	if _, err := pool.Exec(t.Context(), `
 		INSERT INTO pmc_daily (user_id, date, ctl, atl, sport_group) VALUES
-		($1, CURRENT_DATE, 50, 60, '__combined__'), ($1, CURRENT_DATE, 20, 60, 'running')`, userID); err != nil {
+		($1, (now() AT TIME ZONE 'UTC')::date, 50, 60, '__combined__'), ($1, (now() AT TIME ZONE 'UTC')::date, 20, 60, 'running')`, userID); err != nil {
 		t.Fatal(err)
 	}
-	load, err := getTrainingLoad(t.Context(), pool, userID, getTrainingLoadArgs{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	load := trainingLoadOf(t, pool, userID)
 	if rows := load["pmc_data"].([]map[string]any); len(rows) != 1 || rows[0]["ctl"] != 50.0 {
 		t.Errorf("pmc_data = %v, want only the combined row", rows)
 	}
-	if acwr := load["current"].(map[string]any)["acwr"]; acwr != 1.2 {
-		t.Errorf("acwr = %v, want 1.2", acwr)
+}
+
+// The curve goes on without training for 90 days. The current load is that of
+// the account's day, which can be the next or the previous day in UTC.
+func TestGetTrainingLoadEndsOnAccountDay(t *testing.T) {
+	pool := testdb.Open(t)
+	userID := "00000000-0000-0000-0000-0000000aa208"
+	insertToolTestUser(t, pool, userID, "agent-training-load-day")
+	clearToolTestRows(t, pool, "pmc_daily", userID)
+	for _, zone := range []string{"Pacific/Kiritimati", "Pacific/Pago_Pago"} {
+		if _, err := pool.Exec(t.Context(), `UPDATE users SET timezone = $2 WHERE id = $1`, userID, zone); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(t.Context(), `DELETE FROM pmc_daily WHERE user_id = $1`, userID); err != nil {
+			t.Fatal(err)
+		}
+		var today string
+		if err := pool.QueryRow(t.Context(), `
+			WITH day AS (SELECT (now() AT TIME ZONE $2)::date AS today), days AS (
+				INSERT INTO pmc_daily (user_id, date, ctl, atl, acwr_ra, sport_group)
+				SELECT $1::uuid, today + d, 50 - d, 60, 1.1, '__combined__' FROM day, generate_series(-40, 90) d)
+			SELECT today::text FROM day`, userID, zone).Scan(&today); err != nil {
+			t.Fatal(err)
+		}
+		load := trainingLoadOf(t, pool, userID)
+		current := load["current"].(map[string]any)
+		if current["date"] != today || current["ctl"] != 50.0 {
+			t.Errorf("%s: current = %v, want the values of %s", zone, current, today)
+		}
+		if rows := load["pmc_data"].([]map[string]any); len(rows) != 31 || rows[30]["date"] != today {
+			t.Errorf("%s: %d days, want 30 days and %s", zone, len(rows), today)
+		}
 	}
+}
+
+// The ratio is the stored one of 7 against 28 days, not fatigue by fitness. The
+// table holds 0 for days with too little training before them.
+func TestGetTrainingLoadReportsStoredRatio(t *testing.T) {
+	pool := testdb.Open(t)
+	userID := "00000000-0000-0000-0000-0000000aa209"
+	insertToolTestUser(t, pool, userID, "agent-training-load-ratio")
+	clearToolTestRows(t, pool, "pmc_daily", userID)
+	for _, tc := range []struct{ stored, want any }{{1.35, 1.35}, {0, nil}, {nil, nil}} {
+		if _, err := pool.Exec(t.Context(), `
+			INSERT INTO pmc_daily (user_id, date, ctl, atl, acwr_ra, sport_group)
+			VALUES ($1, (now() AT TIME ZONE 'UTC')::date, 50, 60, $2::float8, '__combined__')
+			ON CONFLICT (user_id, date, sport_group) DO UPDATE SET acwr_ra = EXCLUDED.acwr_ra`, userID, tc.stored); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := trainingLoadOf(t, pool, userID)["current"].(map[string]any)["acwr"]; !ok || got != tc.want {
+			t.Errorf("stored %v: acwr = %v, want %v", tc.stored, got, tc.want)
+		}
+	}
+}
+
+func trainingLoadOf(t *testing.T, pool *pgxpool.Pool, userID string) map[string]any {
+	t.Helper()
+	load, err := executeGetTrainingLoad(t.Context(), &Deps{DB: &database.DB{Pool: pool}, Readonly: pool}, userID, json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return load.(map[string]any)
 }
 
 func TestGetHealthSleepAverages(t *testing.T) {

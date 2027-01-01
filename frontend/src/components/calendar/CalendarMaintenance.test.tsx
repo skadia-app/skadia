@@ -19,7 +19,10 @@ vi.mock('@/api/health', () => ({
   fetchHealthSleep: vi.fn(async () => []),
   fetchHealthHRV: vi.fn(async () => []),
 }))
-vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'de', units: 'metric' }) }))
+vi.mock('@/providers/UserProvider', () => ({
+  useUser: () => ({ locale: 'de', units: 'metric' }),
+  useAccountToday: () => '2027-03-10',
+}))
 vi.mock('echarts/core', () => ({ use: vi.fn(), init: vi.fn() }))
 
 const notices: Notice[] = [

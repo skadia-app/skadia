@@ -1,5 +1,7 @@
 """Daily series behind the changepoint detection."""
 
+import pytest
+
 from analytics.changepoints import detect_changepoints
 from tests.conftest import seed_user
 
@@ -33,6 +35,24 @@ async def test_training_load_changepoints_cover_all_sports(conn):
                                      (CASE WHEN d < 40 THEN 45 ELSE 5 END, 'cycling')) r(ctl, sport)
         """,
         uid,
+    )
+
+    assert await detect_changepoints(conn, uid, "ctl") == []
+
+
+@pytest.mark.parametrize("zone", ["Pacific/Kiritimati", "Pacific/Pago_Pago"])
+async def test_training_load_changepoints_end_today(conn, zone):
+    """The stored curve goes on without training after the account's current day."""
+    uid = await seed_user(conn)
+    await conn.execute("UPDATE users SET timezone = $2 WHERE id = $1::uuid", uid, zone)
+    await conn.execute(
+        """
+        INSERT INTO pmc_daily (user_id, date, ctl, sport_group)
+        SELECT $1::uuid, (NOW() AT TIME ZONE $2)::date + d, CASE WHEN d > 0 THEN 5 ELSE 50 END + abs(d) % 3, '__combined__'
+          FROM generate_series(-90, 90) d
+        """,
+        uid,
+        zone,
     )
 
     assert await detect_changepoints(conn, uid, "ctl") == []

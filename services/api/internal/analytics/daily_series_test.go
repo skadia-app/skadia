@@ -164,6 +164,49 @@ func TestComputeProjectionUsesCombinedLoad(t *testing.T) {
 	}
 }
 
+// The stored curve goes on without training for 90 days after today.
+func TestCombinedLoadEndsOnAccountDay(t *testing.T) {
+	db := &database.DB{Pool: testdb.Open(t)}
+	uid := seriesUser(t, db)
+	for _, zone := range []string{"Pacific/Kiritimati", "Pacific/Pago_Pago"} {
+		if _, err := db.Pool.Exec(t.Context(), `UPDATE users SET timezone = $2 WHERE id = $1`, uid, zone); err != nil {
+			t.Fatal(err)
+		}
+		seriesExec(t, db, `DELETE FROM pmc_daily WHERE user_id = $1`, uid)
+		seriesExec(t, db, `
+			INSERT INTO pmc_daily (user_id, date, tss, atl, ctl, sport_group)
+			SELECT id, (now() AT TIME ZONE timezone)::date + d, 50, 50, 60 - abs(d), '__combined__'
+			FROM users, generate_series(-20, 90) d WHERE id = $1`, uid)
+		var today string
+		if err := db.Pool.QueryRow(t.Context(), `SELECT (now() AT TIME ZONE $1)::date::text`, zone).Scan(&today); err != nil {
+			t.Fatal(err)
+		}
+		for _, metric := range []string{"tss", "atl", "ctl"} {
+			series, err := fetchDailySeries(t.Context(), db, uid, metric, 90)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if days := sortedKeys(series); len(days) != 21 || days[20] != today {
+				t.Errorf("%s in %s: %d days up to %s, want 21 up to %s", metric, zone, len(days), days[len(days)-1], today)
+			}
+		}
+		if err := ComputeProjection(t.Context(), db, uid); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := db.GetAnalyticsCache(t.Context(), uid, projectionCacheKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got ProjectionResult
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.CurrentCTL == nil || *got.CurrentCTL != 60 || *got.TrendKey != "building" {
+			t.Errorf("projection in %s = %s, want a rise to 60 today", zone, raw)
+		}
+	}
+}
+
 func TestDailySeriesQueriesRun(t *testing.T) {
 	db := &database.DB{Pool: testdb.Open(t)}
 	uid := seriesUser(t, db)

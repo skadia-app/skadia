@@ -26,6 +26,7 @@ import pytest
 from analytics.readiness import (
     CRITICAL_FACTORS,
     FactorInput,
+    _acwr_history_days_geq,
     _apply_bonus_modifiers,
     _check_refusal,
     _compute_composite,
@@ -1021,6 +1022,24 @@ async def test_worker_crash_mid_tx_no_partial_state(concurrent_pool):
 # ===========================================================================
 # C3 follow-up: timezone-anchored "today"
 # ===========================================================================
+
+
+@pytest.mark.parametrize("zone", ["Pacific/Kiritimati", "Pacific/Pago_Pago"])
+async def test_acwr_history_counts_no_days_after_today(conn, zone):
+    """The stored curve goes on after today, where past training still yields a ratio."""
+    uid = await seed_user(conn)
+    await conn.execute(
+        """
+        INSERT INTO pmc_daily (user_id, date, sport_group, acwr_ra)
+        SELECT $1::uuid, (NOW() AT TIME ZONE $2)::date + d, '__combined__', 1.0
+          FROM generate_series(-9, 28) d
+        """,
+        uid,
+        zone,
+    )
+
+    assert await _acwr_history_days_geq(conn, uid, 10, zone)
+    assert not await _acwr_history_days_geq(conn, uid, 11, zone)
 
 
 async def test_compute_readiness_picks_up_local_today_for_far_east_tz(conn):

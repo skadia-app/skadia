@@ -37,14 +37,9 @@ var dailySeriesSQL = map[string]string{
 	"ctl": combinedLoadSQL("ctl"),
 }
 
-// combinedLoadSQL reads the load over all sports. The table also holds a row per
-// sport for the same day.
+// combinedLoadSQL reads one column of the load over all sports.
 func combinedLoadSQL(column string) string {
-	return `
-		SELECT date::text, ` + column + `
-		FROM pmc_daily
-		WHERE user_id = $1 AND date > (now() AT TIME ZONE $3)::date - $2::int
-		  AND sport_group = '__combined__' AND ` + column + ` IS NOT NULL`
+	return `SELECT date::text, ` + column + database.CombinedLoadSQL + ` AND ` + column + ` IS NOT NULL`
 }
 
 // fetchDailySeries returns the values of a metric by calendar day for the last

@@ -67,11 +67,12 @@ async def detect_changepoints(
         rows = await pool.fetch(
             """
             SELECT date, ctl AS value_num FROM pmc_daily
-            WHERE user_id = $1 AND date >= $2 AND sport_group = '__combined__' AND ctl IS NOT NULL
+            WHERE user_id = $1 AND date BETWEEN $2 AND $3 AND sport_group = '__combined__' AND ctl IS NOT NULL
             ORDER BY date
             """,
             user_id,
             since,
+            today,  # the stored curve goes on for 90 days without training
         )
     else:
         logger.warning("Unknown metric: %s", metric)

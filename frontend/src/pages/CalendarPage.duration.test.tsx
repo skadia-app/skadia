@@ -9,6 +9,7 @@ import CalendarPage from './CalendarPage'
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => ({ locale: 'en', units: 'metric' }),
   useCurrentUserId: () => 'user-1',
+  useAccountToday: () => '2026-07-13',
 }))
 vi.mock('@/api/stats', () => ({
   fetchPMC: async () => [{ date: format(new Date(), 'yyyy-MM-dd'), ctl: 0, atl: 0, tsb: 0, tss: 136.6 }],
