@@ -77,32 +77,38 @@ func (s *EmailOutboxStore) Enqueue(ctx context.Context, job EmailJob) (string, e
 	return id, nil
 }
 
-// Claim takes jobs that are due. One that cannot be read is among them with the
-// reason in Unreadable, so that it does not hold up the others.
+// Claim takes jobs that are due and returns them in the order in which they
+// became due. One that cannot be read is among them with the reason in
+// Unreadable, so that it does not hold up the others.
 func (s *EmailOutboxStore) Claim(ctx context.Context, workerID string, limit int, now time.Time) ([]EmailJob, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
 	rows, err := s.db.Pool.Query(ctx,
 		`WITH picked AS (
-		    SELECT id
-			      FROM email_outbox
-			     WHERE status = 'pending'
-			       AND next_attempt_at <= $3
-			       AND expires_at > $3
-			     ORDER BY next_attempt_at, created_at, id
-		     LIMIT $2
-		     FOR UPDATE SKIP LOCKED
+			SELECT id
+			  FROM email_outbox
+			 WHERE status = 'pending'
+			   AND next_attempt_at <= $3
+			   AND expires_at > $3
+			 ORDER BY next_attempt_at, created_at, id
+			 LIMIT $2
+			 FOR UPDATE SKIP LOCKED
+		 ), claimed AS (
+			UPDATE email_outbox o
+			   SET status = 'running',
+			       claimed_by = $1,
+			       claimed_at = now(),
+			       attempt_count = attempt_count + 1,
+			       updated_at = now()
+			  FROM picked
+			 WHERE o.id = picked.id
+			RETURNING o.id, o.user_id, o.template_key, o.locale, o.recipient_ciphertext, o.payload_ciphertext, o.attempt_count,
+			          o.next_attempt_at, o.created_at
 		 )
-		 UPDATE email_outbox o
-		    SET status = 'running',
-		        claimed_by = $1,
-		        claimed_at = now(),
-		        attempt_count = attempt_count + 1,
-		        updated_at = now()
-		   FROM picked
-		  WHERE o.id = picked.id
-				  RETURNING o.id, COALESCE(o.user_id::text, ''), o.template_key, o.locale, o.recipient_ciphertext, o.payload_ciphertext, o.attempt_count`,
+		 SELECT id, COALESCE(user_id::text, ''), template_key, locale, recipient_ciphertext, payload_ciphertext, attempt_count
+		   FROM claimed
+		  ORDER BY next_attempt_at, created_at, id`,
 		workerID, limit, now,
 	)
 	if err != nil {
