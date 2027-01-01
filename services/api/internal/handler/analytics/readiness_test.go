@@ -257,7 +257,8 @@ func TestReadiness_StaleNoInvalidator(t *testing.T) {
 }
 
 // TestReadiness_StaleHardCap — older than STALE_HARD_CAP → refused envelope
-// with reason=service_unavailable and computed_at from the row.
+// with reason=service_unavailable and computed_at from the row. It still asks
+// for a new value, or the account would never get one from looking at it.
 func TestReadiness_StaleHardCap(t *testing.T) {
 	fake := &event.FakeInvalidator{}
 	h, pool := newReadinessTestHandler(t, fake)
@@ -293,8 +294,8 @@ func TestReadiness_StaleHardCap(t *testing.T) {
 	if delta := computedAt.Sub(gotTS); delta < -time.Minute || delta > time.Minute {
 		t.Errorf("computed_at = %v, want close to %v", gotTS, computedAt)
 	}
-	if len(fake.Calls) != 0 {
-		t.Errorf("hard-cap path must not publish; calls = %v", fake.Calls)
+	if len(fake.Calls) != 1 || fake.Calls[0] != uid {
+		t.Errorf("calls = %v, want one recompute for the account", fake.Calls)
 	}
 }
 
