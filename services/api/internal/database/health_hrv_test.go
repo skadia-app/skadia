@@ -318,6 +318,9 @@ func TestHealthContextHRVBeforeStart(t *testing.T) {
 		"day of the activity":     {[]hrvReading{previous, morning, later}, "50 2026-06-15T06:00:00Z"},
 		"previous day":            {[]hrvReading{previous, later}, "44 2026-06-14T06:00:00Z"},
 		"nothing older than that": {[]hrvReading{{at: "2026-06-13T06:00:00Z", source: "garmin", rmssd: 40}, later}, ""},
+		"only the day is known":   {[]hrvReading{previous, {at: "2026-06-15T01:00:00Z", source: "garmin", rmssd: 52, dateOnly: true}}, "52"},
+		"by hand without a time":  {[]hrvReading{previous, {at: "2026-06-15T12:00:00Z", source: "manual", rmssd: 53, dateOnly: true}}, "53"},
+		"by hand with a time":     {[]hrvReading{previous, {at: "2026-06-15T07:00:00Z", source: "manual", rmssd: 54}}, "54 2026-06-15T07:00:00Z"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			uid := insertHealthTestUser(t, db, "UTC")
@@ -331,7 +334,10 @@ func TestHealthContextHRVBeforeStart(t *testing.T) {
 			}
 			got := ""
 			if hc != nil && hc.HrvRmssd != nil {
-				got = fmt.Sprintf("%g %s", *hc.HrvRmssd, *hc.HrvMeasuredAt)
+				got = fmt.Sprint(*hc.HrvRmssd)
+				if hc.HrvMeasuredAt != nil {
+					got += " " + *hc.HrvMeasuredAt
+				}
 			}
 			if got != tc.want {
 				t.Errorf("HRV = %q, want %q", got, tc.want)

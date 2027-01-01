@@ -368,7 +368,7 @@ type HealthContext struct {
 	DeepSleepMin     *int     `json:"deep_sleep_min,omitempty"`
 	RemSleepMin      *int     `json:"rem_sleep_min,omitempty"`
 	HrvRmssd         *float64 `json:"hrv_rmssd,omitempty"`
-	HrvMeasuredAt    *string  `json:"hrv_measured_at,omitempty"`
+	HrvMeasuredAt    *string  `json:"hrv_measured_at,omitempty"` // missing if only the day is known
 	RestingHR        *int     `json:"resting_hr,omitempty"`
 }
 
@@ -439,7 +439,13 @@ func healthContextOfActivity(ctx context.Context, r *healthRead, activityID stri
 	for _, d := range slices.Backward(days) {
 		if d.RmssdMS != nil {
 			hc.HrvRmssd = d.RmssdMS
-			hc.HrvMeasuredAt = new(d.MeasuredAtUTC.UTC().Format(time.RFC3339))
+			dayOnly, err := d.dayOnly(ctx, r.tx, r.userID)
+			if err != nil {
+				return nil, err
+			}
+			if !dayOnly {
+				hc.HrvMeasuredAt = new(d.MeasuredAtUTC.UTC().Format(time.RFC3339))
+			}
 			break
 		}
 	}

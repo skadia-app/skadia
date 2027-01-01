@@ -105,7 +105,10 @@ func ReadHealthHRV(ctx context.Context, q healthReader, userID, zone, from, to s
 		SELECT `+localDay+`, user_id, measured_at_utc, rmssd_ms, sdrr_ms,
 		       avg_heart_rate_bpm, spo2_pct, respiration_brpm, stress_level, title,
 		       time_of_day, source_type, extra_data, created_at
-		FROM health_snapshots CROSS JOIN window_bounds`+localDayJoin+measurementFilter, userID, from, to, zone)
+		FROM health_snapshots CROSS JOIN window_bounds`+localDayJoin+measurementFilter+`
+		  -- A row that only carries the weekly mean is no reading.
+		  AND NOT (num_nonnulls(rmssd_ms, sdrr_ms, avg_heart_rate_bpm, spo2_pct, respiration_brpm, stress_level) = 0
+		           AND COALESCE(extra_data ? 'weekly_avg_ms', false))`, userID, from, to, zone)
 	if err != nil {
 		return nil, fmt.Errorf("query health hrv: %w", err)
 	}
@@ -181,6 +184,19 @@ func (d HRVDay) entries(userID string) []model.HealthHRVEntry {
 	return out
 }
 
+// dayOnly reports whether only the day of the value is known. The time it is
+// stored with then has no meaning.
+func (d HRVDay) dayOnly(ctx context.Context, q healthWriter, userID string) (only bool, err error) {
+	if *d.SeriesKind != model.HRVSnapshot {
+		return false, nil
+	}
+	if err := q.QueryRow(ctx, `SELECT health_date_only(measured_at_utc, metric_meta, source_type) FROM health_snapshots
+		WHERE user_id = $1 AND measured_at_utc = $2`, userID, d.MeasuredAtUTC).Scan(&only); err != nil {
+		return false, fmt.Errorf("read whether the hrv has a time: %w", err)
+	}
+	return only, nil
+}
+
 // latestHealthHRV returns the newer of the last value of a day and the last
 // weekly mean, on the same day the value of the day. It looks up the last
 // readings first so that only their days are evaluated.
@@ -191,7 +207,8 @@ func latestHealthHRV(ctx context.Context, r *healthRead) (*model.HealthHRVEntry,
 	}
 	var last *time.Time
 	if err := r.tx.QueryRow(ctx, `SELECT GREATEST(
-			(SELECT measured_at_utc FROM health_snapshots WHERE user_id = $1 AND rmssd_ms > 0 ORDER BY measured_at_utc DESC LIMIT 1),
+			(SELECT measured_at_utc FROM health_snapshots WHERE user_id = $1
+			  AND (rmssd_ms > 0 OR jsonb_path_exists(extra_data, '$.weekly_avg_ms ? (@ > 0)')) ORDER BY measured_at_utc DESC LIMIT 1),
 			(SELECT ts FROM health_hrv_night_values WHERE user_id = $1 AND rmssd_ms > 0 ORDER BY ts DESC LIMIT 1),
 			(SELECT calendar_date::timestamp AT TIME ZONE 'UTC' FROM health_readiness_scores
 			  WHERE user_id = $1 AND hrv_weekly_avg_ms > 0 ORDER BY calendar_date DESC LIMIT 1))`,
