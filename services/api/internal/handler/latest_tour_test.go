@@ -216,12 +216,12 @@ func TestGetLatestTour_Multisport(t *testing.T) {
 		t.Error("the highest point is missing")
 	}
 	net := tour.WithoutLifts
-	if !net.Deducted || *net.DistanceM != 8000 || *net.ElevationGainM != 400 || *net.ElevationLossM != 650 {
+	if !net.Deducted || net.LiftsDeducted != (model.LiftsDeducted{Distance: true, Ascent: true}) || *net.DistanceM != 8000 || *net.ElevationGainM != 400 || *net.ElevationLossM != 650 {
 		t.Errorf("without lifts %+v (%v, %v, %v)", net, *net.DistanceM, *net.ElevationGainM, *net.ElevationLossM)
 	}
 
 	f.exec(`UPDATE activities SET exclude_lift_subtraction = true WHERE id = $1`, whole)
-	if net := f.latest(user).Tour.WithoutLifts; net.Deducted || *net.ElevationGainM != 700 {
+	if net := f.latest(user).Tour.WithoutLifts; net.Deducted || net.LiftsDeducted != (model.LiftsDeducted{}) || *net.ElevationGainM != 700 {
 		t.Errorf("deduction switched off: %+v", net)
 	}
 }

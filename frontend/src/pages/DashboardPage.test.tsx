@@ -60,10 +60,12 @@ const activity = (id: string, title: string, extra = {}) =>
     ...extra,
   }) as never
 
+const none = { distance: false, ascent: false, descent: false }
+
 const tour: LatestTour = {
   ...(activity('t', 'Testrunde') as object as LatestTour),
   moving_time_s: 5400,
-  without_lifts: { distance_m: 18000, elevation_gain_m: 800, elevation_loss_m: 790, deducted: false },
+  without_lifts: { distance_m: 18000, elevation_gain_m: 800, elevation_loss_m: 790, lifts_deducted: none },
   lines: [
     [
       [11, 47, 0, 600],
@@ -78,7 +80,7 @@ const gym: LatestActivity = {
   moving_time_s: 3600,
   avg_heart_rate: 121.4,
   max_heart_rate: 165,
-  without_lifts: { deducted: false },
+  without_lifts: { lifts_deducted: none },
   pulse: [
     [
       [0, 90],
@@ -225,7 +227,7 @@ describe('latest tour', () => {
 
   it('says that lift rides are left out only if they are', async () => {
     vi.mocked(fetchLatest).mockResolvedValue({
-      tour: { ...tour, without_lifts: { ...tour.without_lifts, deducted: true } },
+      tour: { ...tour, without_lifts: { ...tour.without_lifts, lifts_deducted: { ...none, ascent: true } } },
       activity: null,
     })
     renderPage()
@@ -288,7 +290,7 @@ describe('latest tour', () => {
     vi.mocked(fetchLatest).mockResolvedValue({
       tour: {
         ...rest,
-        without_lifts: { distance_m: 18000, deducted: false },
+        without_lifts: { distance_m: 18000, lifts_deducted: none },
         lines: [tour.lines[0].map(([lng, lat, distance]) => [lng, lat, distance, null])],
       },
       activity: null,
@@ -321,7 +323,7 @@ describe('latest tour', () => {
       tour: {
         ...tour,
         avg_speed_ms: 5,
-        without_lifts: { distance_m: 18000, elevation_gain_m: 90, elevation_loss_m: 88, deducted: false },
+        without_lifts: { distance_m: 18000, elevation_gain_m: 90, elevation_loss_m: 88, lifts_deducted: none },
         lines: [tour.lines[0].map(([lng, lat, distance], i) => [lng, lat, distance, 50 + i * 40])],
       },
       activity: null,
@@ -391,7 +393,7 @@ describe('recent activities', () => {
             distance_m: 5000,
             elevation_gain_m: 300,
             elevation_loss_m: 0,
-            deducted: true,
+            lifts_deducted: { ...none, ascent: true },
           },
         }),
       ],
@@ -404,6 +406,9 @@ describe('recent activities', () => {
     await waitFor(() => expect(item.querySelector('path')).toBeInTheDocument())
     fireEvent.click(within(await section('Training in 7 Tagen')).getByRole('button', { name: /Aufstieg/ }))
     expect(item).toHaveTextContent('300 m ohne Lift')
+    // The ride on the lift left the distance as it was.
+    fireEvent.click(within(await section('Training in 7 Tagen')).getByRole('button', { name: /Strecke/ }))
+    expect(item).toHaveTextContent(/5,0 km$/)
     // Without a descent the duration stands there.
     fireEvent.click(within(await section('Training in 7 Tagen')).getByRole('button', { name: /Abstieg/ }))
     expect(item).toHaveTextContent(/gestern, 0:40 h$/)
@@ -825,11 +830,18 @@ describe('arrangement', () => {
   })
 
   it('gets along with the answers of an older server', async () => {
-    vi.mocked(fetchLatest).mockResolvedValue({ tour: null })
+    const { lifts_deducted: _, ...rest } = tour.without_lifts
+    const net = { ...rest, deducted: true }
+    vi.mocked(fetchLatest).mockResolvedValue({ tour: { ...tour, without_lifts: net } })
+    vi.mocked(fetchTrackPreviews).mockResolvedValue({ items: [activity('a', 'A', { without_lifts: net })], total: 1 })
+    localStorage.setItem('skadia-dashboard-measure', 'distance')
     vi.mocked(fetchHRVToday).mockResolvedValue({ mean_ms: 61, baseline_ms: 57 } as HRVToday)
     renderPage()
     expect(await section('HRV')).toHaveTextContent('61ms')
-    expect(await section('Zuletzt')).toBeInTheDocument()
+    expect(await section('Letzte Tour')).toHaveTextContent('18,0 km')
+    // It tells that lift rides are left out, but not from which value.
+    expect(within(await section('Letzte Tour')).getByText('ohne Lift')).toBeInTheDocument()
+    await waitFor(async () => expect(await section('Zuletzt')).toHaveTextContent('18,0 km, ohne Lift'))
     expect(screen.queryByText(/konnte nicht/)).not.toBeInTheDocument()
   })
 })

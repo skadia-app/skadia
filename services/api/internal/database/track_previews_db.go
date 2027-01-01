@@ -243,11 +243,12 @@ func loadTrackPreviewLines(ctx context.Context, q Querier, userID string, pageID
 // withoutLiftsSQL lists the columns of a model.WithoutLifts for activity a after
 // ActivityNetJoinSQL, in the order of withoutLiftsDest.
 const withoutLiftsSQL = `net.net_distance_m, net.net_elevation_gain_m, net.net_elevation_loss_m,
-		(net.net_distance_m < a.distance_m OR net.net_elevation_gain_m < a.elevation_gain_m
-		 OR net.net_elevation_loss_m < a.elevation_loss_m) IS TRUE`
+		(net.net_distance_m < a.distance_m) IS TRUE, (net.net_elevation_gain_m < a.elevation_gain_m) IS TRUE,
+		(net.net_elevation_loss_m < a.elevation_loss_m) IS TRUE,
+		(net.net_distance_m < a.distance_m OR net.net_elevation_gain_m < a.elevation_gain_m OR net.net_elevation_loss_m < a.elevation_loss_m) IS TRUE`
 
 func withoutLiftsDest(n *model.WithoutLifts) []any {
-	return []any{&n.DistanceM, &n.ElevationGainM, &n.ElevationLossM, &n.Deducted}
+	return []any{&n.DistanceM, &n.ElevationGainM, &n.ElevationLossM, &n.LiftsDeducted.Distance, &n.LiftsDeducted.Ascent, &n.LiftsDeducted.Descent, &n.Deducted}
 }
 
 func loadTrackPreviewNet(ctx context.Context, q Querier, userID string, pageIDs []string, items []model.TrackPreviewItem, indexByID map[string]int) error {

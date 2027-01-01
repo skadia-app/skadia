@@ -63,8 +63,11 @@ export function LatestSection({ latest: { tour, activity }, className }: { lates
 function TourFacts({ tour }: { tour: LatestTour }) {
   const { t } = useTranslation()
   const { options, formatDistance, formatElevation } = useUnitFormatters()
-  const { distance_m, elevation_gain_m, elevation_loss_m, deducted } = tour.without_lifts
+  const { distance_m, elevation_gain_m, elevation_loss_m, lifts_deducted: lifts, deducted: any } = tour.without_lifts
   const flat = isFlat(elevationRange(tour.lines)) && (elevation_gain_m ?? 0) <= FLAT_ASCENT_M
+
+  // An older server does not tell which values are smaller.
+  const deducted = lifts ? lifts.distance || (!flat && (lifts.ascent || lifts.descent)) : any
 
   return (
     <Facts

@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // LifetimeStats holds aggregated lifetime statistics for a user.
@@ -30,13 +32,8 @@ type LifetimeStats struct {
 	LiftsDeducted LiftsDeducted `json:"lifts_deducted"`
 }
 
-// LiftsDeducted tells for each total whether lift rides made it smaller than
-// the recorded values.
-type LiftsDeducted struct {
-	Distance bool `json:"distance"`
-	Ascent   bool `json:"ascent"`
-	Descent  bool `json:"descent"`
-}
+// LiftsDeducted tells for each total whether lift rides made it smaller.
+type LiftsDeducted = model.LiftsDeducted
 
 // LifetimeStatsSnapshot holds lifetime statistics, unfiltered active days, and
 // the account's current calendar day read from a single consistent snapshot.

@@ -36,9 +36,15 @@ export function RecentActivities({
 
   /** The chosen measure, or else the duration. */
   function value(activity: ActivitySummary) {
-    const { distance_m, elevation_gain_m, elevation_loss_m, deducted } = previews.get(activity.id)?.without_lifts ?? {}
-    const chosen = { time: null, distance: distance_m, ascent: elevation_gain_m, descent: elevation_loss_m }[measure]
-    if (chosen) return `${text.value(measure, chosen)}${deducted ? ` ${t('dashboardPage.withoutLifts')}` : ''}`
+    const net = measure !== 'time' && previews.get(activity.id)?.without_lifts
+    const chosen =
+      net && { distance: net.distance_m, ascent: net.elevation_gain_m, descent: net.elevation_loss_m }[measure]
+    if (chosen) {
+      const shown = text.value(measure, chosen)
+      if (net.lifts_deducted?.[measure]) return `${shown} ${t('dashboardPage.withoutLifts')}`
+      // An older server does not tell which value is smaller: the note stands on its own.
+      return !net.lifts_deducted && net.deducted ? `${shown}, ${t('dashboardPage.withoutLifts')}` : shown
+    }
     if (measure !== 'time' && isPending) return ''
     return activity.moving_time_s ? text.value('time', activity.moving_time_s) : ''
   }

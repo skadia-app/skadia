@@ -44,6 +44,17 @@ type WithoutLifts struct {
 	DistanceM      *float64 `json:"distance_m,omitempty"`
 	ElevationGainM *float64 `json:"elevation_gain_m,omitempty"`
 	ElevationLossM *float64 `json:"elevation_loss_m,omitempty"`
+
+	LiftsDeducted LiftsDeducted `json:"lifts_deducted"`
 	// Deducted tells whether any of the values is smaller than the recorded one.
+	// A page of an older version that is still open reads only this.
 	Deducted bool `json:"deducted"`
+}
+
+// LiftsDeducted tells for each value whether lift rides made it smaller than
+// the recorded one.
+type LiftsDeducted struct {
+	Distance bool `json:"distance"`
+	Ascent   bool `json:"ascent"`
+	Descent  bool `json:"descent"`
 }
