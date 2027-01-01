@@ -1985,6 +1985,7 @@
       "brouterDynamic": "BRouter wird verarbeitet",
       "discipline": "Disziplin wird verarbeitet",
       "region": "Region wird verarbeitet",
+      "waitingForMapData": "Wartet, bis die Kartendaten geladen sind",
       "dataImportFiles": "Importiere Dateien",
       "dataImportProfile": "Aktualisiere Profil",
       "dataImportActivities": "Importiere Aktivitäten",

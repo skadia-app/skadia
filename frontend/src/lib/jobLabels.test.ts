@@ -188,6 +188,18 @@ describe('jobLabels', () => {
     expect(getJobRowPhaseLabel({ status: 'running', phase: undefined })).toBeNull()
   })
 
+  it('says in a job row that a running job waits for map data, in all locales', async () => {
+    const labels = new Set<string>()
+    for (const locale of ['de', 'en', 'fr', 'it', 'es']) {
+      await i18n.changeLanguage(locale)
+      const label = getJobRowPhaseLabel({ status: 'running', phase: 'waiting_for_map_data' })
+      expect(label, locale).not.toBe(i18n.t('jobs.phase.unknownCode'))
+      labels.add(label ?? '')
+      expect(getJobRowPhaseLabel({ status: 'cancelled', phase: 'waiting_for_map_data' })).toBeNull()
+    }
+    expect(labels.size).toBe(5)
+  })
+
   it('distinguishes the recording comparison job from its running phases in all locales', async () => {
     const labels = new Set<string>()
     for (const locale of ['de', 'en', 'fr', 'it', 'es']) {

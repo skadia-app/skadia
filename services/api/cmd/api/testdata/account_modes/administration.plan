@@ -38,6 +38,10 @@ write admin PATCH /api/v1/admin/map-layers/$layer$ 204 foreign=403 -- {"min_zoom
 write admin DELETE /api/v1/admin/map-layers/$layer$ 204 foreign=403
 write admin PATCH /api/v1/admin/system-layer-visibility/summits 204 -- {"label_override":"Synthetic summits"}
 
+# No area of this server has map data, so nothing may calculate the results
+# from it again; upkeep.plan has an area.
+send admin POST /api/v1/admin/backfill-activity-enrichments?force=true 503
+
 # The language models. The answers of the synthetic one fail the examination,
 # which takes the lease on the model for its duration.
 write admin PUT /api/v1/admin/llm-config/document_extract 200 -- {"backend_type":"llama_server","api_base":"http://10.20.30.41:80/v1","model_name":"synthetic-model","context_window":32768,"enabled":true,"api_key_state":"clear"}

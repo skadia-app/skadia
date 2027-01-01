@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/skadia-app/skadia/services/api/internal/backfill"
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
@@ -20,6 +21,12 @@ import (
 type legacyResumeDefinition struct {
 	resume              func(*Handler, database.BackgroundJob)
 	requiresBestEfforts bool
+	// age returns how long the job has been working, for maxResumableJobAge;
+	// ok is false when the row cannot be resumed. nil: since its start.
+	age func(tasks.LegacyJob) (age time.Duration, ok bool)
+	// here says whether this process may run the job (CanResumeJob); nil:
+	// every process may.
+	here func(*Handler, context.Context) error
 }
 
 // legacyResumeCatalog declares which legacy jobs can be resumed after a
@@ -29,6 +36,12 @@ var legacyResumeCatalog = map[string]legacyResumeDefinition{
 	"segment_recompute":       {resume: (*Handler).resumeSegmentCounts},
 	"recalc_best_efforts":     {resume: (*Handler).resumeBestEffortsRecalc, requiresBestEfforts: true},
 	"recalc_best_efforts_all": {resume: (*Handler).resumeAllUsersBestEffortsRecalc, requiresBestEfforts: true},
+
+	backfill.ActivityEnrichmentsJobType: {
+		resume: (*Handler).resumeActivityBackfill, age: activityBackfillAge,
+		here: func(h *Handler, ctx context.Context) error { return h.checkRoutingTiles(ctx, nil) },
+	},
+	backfill.ActivityCountriesJobType: {resume: (*Handler).resumeActivityBackfill, age: activityBackfillAge},
 }
 
 var segmentRecalculationWorker singleWorker
@@ -76,10 +89,26 @@ func (h *Handler) IsResumableJob(j tasks.LegacyJob) bool {
 	if !ok {
 		return false
 	}
-	if time.Since(j.StartedAt) > maxResumableJobAge {
+	age := time.Since(j.StartedAt)
+	if definition.age != nil {
+		if age, ok = definition.age(j); !ok {
+			return false
+		}
+	}
+	if age > maxResumableJobAge {
 		return false
 	}
 	return !definition.requiresBestEfforts || h.BestEfforts != nil
+}
+
+// CanResumeJob says whether this process may take over a job that
+// IsResumableJob accepts. An error that wraps tasks.ErrNotThisWorker leaves the
+// job for a process that computes the same results as the one that began it.
+func (h *Handler) CanResumeJob(ctx context.Context, j tasks.LegacyJob) error {
+	if here := legacyResumeCatalog[j.JobType].here; here != nil {
+		return here(h, ctx)
+	}
+	return nil
 }
 
 // resumeLoadTimeout bounds loading a taken-over job (a variable for tests).

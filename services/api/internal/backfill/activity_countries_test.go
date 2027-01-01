@@ -13,6 +13,8 @@ import (
 // fakeCountryStore serves candidates by keyset like the database and records
 // every backfill call.
 type fakeCountryStore struct {
+	waits, waitErrAt int // the wait of this number fails; 0: none
+
 	candidates []database.ActivityCountryBackfillCandidate
 	fail       map[string]bool
 	changed    map[string]bool
@@ -46,6 +48,16 @@ func (f *fakeCountryStore) BackfillActivityCountries(_ context.Context, userID, 
 
 func (f *fakeCountryStore) UpdateBackgroundJobProgress(_ context.Context, _ string, current int64) error {
 	f.progress = append(f.progress, current)
+	return nil
+}
+
+var errFakeWait = errors.New("wait stopped")
+
+func (f *fakeCountryStore) WaitForMapData(context.Context, string) error {
+	f.waits++
+	if f.waits == f.waitErrAt {
+		return errFakeWait
+	}
 	return nil
 }
 

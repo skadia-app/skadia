@@ -113,6 +113,7 @@ const JOB_PHASE_LABEL_KEYS: Record<string, string> = {
   'decompressing chunks': 'decompressingChunks',
   Multisport: 'multisport',
   Zusammenfassen: 'summarize',
+  waiting_for_map_data: 'waitingForMapData',
   data_import_files: 'dataImportFiles',
   data_import_profile: 'dataImportProfile',
   data_import_activities: 'dataImportActivities',
@@ -191,8 +192,9 @@ export function getJobPhaseLabel(phase: string): string {
 // must not read as a run that changes data.
 const JOB_ROW_PHASES = new Set(['value_check_preview'])
 
-// Phases a row names only while the job runs: they say what the progress counts.
-const RUNNING_JOB_ROW_PHASES = new Set(['fusion_full_check', 'fusion_change_check'])
+// Phases a row names only while the job runs: they say what the progress counts
+// or why there is none.
+const RUNNING_JOB_ROW_PHASES = new Set(['fusion_full_check', 'fusion_change_check', 'waiting_for_map_data'])
 
 /** The phase label a job row shows under its type label, or null. */
 export function getJobRowPhaseLabel(job: Pick<ActiveJob, 'phase' | 'status'>): string | null {

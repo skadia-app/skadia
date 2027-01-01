@@ -40,11 +40,15 @@ func mapDataIn(caps capabilities.Capabilities) (bool, error) {
 
 // areasWithMapData returns the areas whose map data is in place right now.
 // hasMapData is the rule for the server, but its answer can be a minute old and
-// does not say where the data is. A recompute after a map update asks here as
-// well, which areas still have theirs (boxesWithMapData). planRecompute has
-// asked hasMapData before. An old "no map data" cannot cost it the event of a
-// first import: the run is due ten minutes after the first report at the
-// earliest (tasks.EmitEvent).
+// does not say where the data is. Work that follows a change of the map data
+// asks here as well:
+//
+//   - A recompute after a map update, which areas still have theirs
+//     (boxesWithMapData). planRecompute has asked hasMapData before. An old "no
+//     map data" cannot cost it the event of a first import: the run is due ten
+//     minutes after the first report at the earliest (tasks.EmitEvent).
+//   - A backfill (activityBackfillReady): right after a removal an old answer
+//     would let it replace results with empty ones.
 func (h *Handler) areasWithMapData(ctx context.Context) ([]geodata.Area, error) {
 	areas, err := geodata.ListAreas(dbaccount.System(ctx, dbaccount.Maps), h.DB.Pool)
 	if err != nil {

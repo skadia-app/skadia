@@ -168,7 +168,9 @@ func (env *resumeTestEnv) jobState(t *testing.T, jobID string) (status, errText 
 // hooks as the default.
 func startResumeEngine(t *testing.T, env *resumeTestEnv) *tasks.Engine {
 	t.Helper()
-	return startTestEngine(t, env.pool, tasks.NewCatalog(), tasks.Hooks{Resumable: env.h.IsResumableJob, Resume: env.h.ResumeJob})
+	return startTestEngine(t, env.pool, tasks.NewCatalog(), tasks.Hooks{
+		Resumable: env.h.IsResumableJob, CanResume: env.h.CanResumeJob, Resume: env.h.ResumeJob,
+	})
 }
 
 // startTestEngine installs a scheduler engine as the default, registered as
