@@ -15,7 +15,7 @@ import type { DeviceActivity } from '@/api/hardware'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useModal } from '@/lib/modal'
 import { sportLabel } from '@/lib/sportTaxonomy'
-import { connectionTypeLabel, deviceTypeBadgeLabel, hardwareDeviceName } from '@/lib/deviceUtils'
+import { connectionTypeLabel, deviceTypeBadgeLabel, hardwareDeviceName, hardwareDeviceOption } from '@/lib/deviceUtils'
 import { fmtDateMedium } from '@/lib/format'
 import { DeviceValueRulesSection } from '@/components/device/DeviceValueRulesSection'
 import { LoadFailed } from '@/components/gear/workshop/readState'
@@ -376,7 +376,7 @@ export default function DeviceDetailPage() {
                 ?.filter(d => d.id !== id)
                 .map(d => (
                   <option key={d.id} value={d.id}>
-                    {hardwareDeviceName(d, t('devicePages.unknown'))}
+                    {hardwareDeviceOption(d, t, t('devicePages.unknown'))}
                     {d.serial_number ? ` (S/N: ${d.serial_number})` : ''}
                   </option>
                 ))}

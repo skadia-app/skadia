@@ -86,7 +86,9 @@
     "loading": "Lade...",
     "loadMore": "Mehr laden",
     "noActivitiesForDevice": "Keine Aktivitäten für dieses Gerät.",
+    "appOption": "{{name}} (App)",
     "deviceTypes": {
+      "app": "App",
       "heart_rate": "Herzfrequenz",
       "bike_power": "Leistungsmesser",
       "bike_speed": "Geschwindigkeit",

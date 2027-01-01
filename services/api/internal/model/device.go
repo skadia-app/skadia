@@ -83,6 +83,16 @@ func IsExportedRecorder(deviceType string, manufacturerID, productID int) bool {
 	return deviceType == "recorder" && manufacturerID == 255 && productID == 65535
 }
 
+// IsExportApp says whether a developer application ID stands for the program
+// that wrote the file. The user never installed such an app, so it is no device.
+func IsExportApp(applicationID []byte) bool {
+	switch string(applicationID) {
+	case "SuuntoFitExport1", "SuuntoplusFitExt":
+		return true
+	}
+	return false
+}
+
 // DeviceUpdate is the PATCH request body for updating a device (e.g. custom name).
 type DeviceUpdate struct {
 	CustomName *string `json:"custom_name"`

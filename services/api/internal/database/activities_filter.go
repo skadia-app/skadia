@@ -75,17 +75,11 @@ func activityListFilter(filters model.ActivityFilters) OutingFilter {
 	if filters.ValueReview == "open" {
 		f.Whole(valueReviewOpenSQL("$1"))
 	}
-	usedDevice := func(devices string) string {
-		return "a.id IN (SELECT activity_id FROM activity_sensors WHERE device_id = ANY(" + devices + ")" +
-			" UNION SELECT activity_id FROM activity_developer_apps WHERE device_id = ANY(" + devices + "))"
-	}
 	if len(filters.IncludeDevices) > 0 {
-		devices := f.Arg(filters.IncludeDevices)
-		f.Whole("a.recording_device_id = ANY(" + devices + ") OR " + usedDevice(devices))
+		f.Whole(usesDeviceSQL(f.Arg(filters.IncludeDevices)))
 	}
 	if len(filters.ExcludeDevices) > 0 {
-		devices := f.Arg(filters.ExcludeDevices)
-		f.Whole("(a.recording_device_id IS NULL OR a.recording_device_id != ALL(" + devices + ")) AND NOT " + usedDevice(devices))
+		f.Whole("NOT " + usesDeviceSQL(f.Arg(filters.ExcludeDevices)))
 	}
 	return f
 }

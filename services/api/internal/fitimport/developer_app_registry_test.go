@@ -1,9 +1,12 @@
 package fitimport
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/muktihari/fit/profile/mesgdef"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func TestExtractDeveloperApps_KnownStrydModern(t *testing.T) {
@@ -220,5 +223,20 @@ func hexNibble(c byte) byte {
 		return c - 'a' + 10
 	default:
 		panic("mustDecodeHex: invalid hex char")
+	}
+}
+
+func TestKnownDeveloperAppsAreMarkedAsApps(t *testing.T) {
+	exports := 0
+	for hexID, info := range knownDeveloperApps {
+		if !strings.HasPrefix(info.Category, "app_") {
+			t.Errorf("%s: category %q looks like the type of a sensor", info.Name, info.Category)
+		}
+		if model.IsExportApp(mustDecodeHex(hexID)) {
+			exports++
+		}
+	}
+	if exports != 2 {
+		t.Errorf("%d IDs of export programs among the known apps, want 2", exports)
 	}
 }

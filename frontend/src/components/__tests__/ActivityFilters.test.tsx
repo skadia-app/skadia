@@ -202,7 +202,7 @@ describe('ActivityFilters restored from the URL', () => {
     ] as Awaited<ReturnType<typeof fetchGear>>)
     vi.mocked(fetchDevices).mockResolvedValue([
       { id: id(6), type: 'recorder', custom_name: 'Synthetic recorder' },
-      { id: id(7), type: 'sensor', product_name: 'Synthetic sensor' },
+      { id: id(7), type: 'sensor', product_name: 'Synthetic sensor', device_types: ['app_running_power'] },
     ] as Awaited<ReturnType<typeof fetchDevices>>)
     const filters = paramsToFilters(new URLSearchParams(url))
     const onChange = renderFilters(filters)
@@ -213,7 +213,7 @@ describe('ActivityFilters restored from the URL', () => {
       'Synthetic bike',
       'Retired shoes',
       'Synthetic recorder',
-      'Synthetic sensor',
+      'Synthetic sensor \\(App\\)',
     ]) {
       expect(await screen.findByRole('button', { name: new RegExp(name) })).toBeInTheDocument()
     }

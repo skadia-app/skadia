@@ -20,40 +20,23 @@ func RegisterRecordingSensors(ctx context.Context, db *database.DB, userID, acti
 	if write.SkippedApps {
 		apps = nil
 	}
-	register := func(d model.DeviceUpsert) string {
-		d.UserID, d.SeenAt = userID, data.StartedAt
-		deviceID, err := db.UpsertHWDevice(ctx, d)
+	linked := func(what string, err error) {
 		if err != nil {
-			slog.Error("upsert sensor device failed", "activity", activityID, "reason", importdiag.LogReason(err))
-			return ""
+			ok = false
+			slog.Error("link "+what+" device failed", "activity", activityID, "reason", importdiag.LogReason(err))
 		}
-		return deviceID
 	}
 	for _, sensor := range sensors {
 		if sensor.DeviceUpsert == nil {
 			ok = false
 			continue
 		}
-		deviceID := register(*sensor.DeviceUpsert)
-		if deviceID == "" {
-			ok = false
-			continue
-		}
-		if err := db.SetSensorDeviceID(ctx, activityID, sensor, deviceID); err != nil {
-			ok = false
-			slog.Error("set sensor device id failed", "activity", activityID, "reason", importdiag.LogReason(err))
-		}
+		d := *sensor.DeviceUpsert
+		d.UserID, d.SeenAt = userID, data.StartedAt
+		linked("sensor", db.LinkSensorDevice(ctx, activityID, sensor, d))
 	}
 	for _, app := range apps {
-		deviceID := register(model.DeviceUpsert{Type: "sensor", ProductName: app.AppName})
-		if deviceID == "" {
-			ok = false
-			continue
-		}
-		if err := db.SetDeveloperAppDeviceID(ctx, activityID, app.ApplicationID, deviceID); err != nil {
-			ok = false
-			slog.Error("set developer app device id failed", "activity", activityID, "reason", importdiag.LogReason(err))
-		}
+		linked("developer app", db.LinkDeveloperAppDevice(ctx, userID, activityID, app, data.StartedAt))
 	}
 	return ok
 }

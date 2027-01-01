@@ -7,7 +7,7 @@ import { fetchDevices } from '@/api/hardware'
 import type { Gear } from '@/api/types'
 import type { Device } from '@/api/hardware'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
-import { hardwareDeviceName } from '@/lib/deviceUtils'
+import { hardwareDeviceOption, isAppDevice } from '@/lib/deviceUtils'
 import { getActiveSchema } from '@/lib/gearSchema'
 import { gearTypeLabel as schemaGearTypeLabel, gearTypeScope } from '@/lib/gearSchemaHelpers'
 import type { SupportedLanguage } from '@/i18n/languages'
@@ -90,7 +90,7 @@ export default function GearFilterInput({
   const searchLower = search.toLowerCase().trim()
   const filteredGear = activeGear.filter((g: Gear) => g.name.toLowerCase().includes(searchLower))
   const filteredDevices = onDeviceChange
-    ? allDevices.filter((d: Device) => hardwareDeviceName(d).toLowerCase().includes(searchLower))
+    ? allDevices.filter((d: Device) => hardwareDeviceOption(d, t).toLowerCase().includes(searchLower))
     : []
 
   function cycleGear(gear: Gear) {
@@ -112,7 +112,7 @@ export default function GearFilterInput({
         ...deviceValue,
         {
           id: device.id,
-          name: hardwareDeviceName(device),
+          name: hardwareDeviceOption(device, t),
           deviceType: device.type,
           state: 'include',
         },
@@ -276,11 +276,15 @@ export default function GearFilterInput({
                     <span
                       className={`text-neutral-800 dark:text-neutral-200 ${state === 'exclude' ? 'line-through' : ''}`}
                     >
-                      {hardwareDeviceName(device)}
+                      {hardwareDeviceOption(device, t)}
                     </span>
                     {!state && (
                       <span className="ml-auto text-xs text-neutral-400 dark:text-neutral-500">
-                        {device.type === 'recorder' ? t('gearPages.filter.device') : t('gearPages.filter.sensor')}
+                        {isAppDevice(device)
+                          ? t('devicePages.deviceTypes.app')
+                          : device.type === 'recorder'
+                            ? t('gearPages.filter.device')
+                            : t('gearPages.filter.sensor')}
                       </span>
                     )}
                     {stateIndicator(state)}
