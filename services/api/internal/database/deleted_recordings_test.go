@@ -145,6 +145,21 @@ func TestDeletedRecordingsAreRemembered(t *testing.T) {
 				f.exec(`INSERT INTO activity_edits (activity_id, user_id, edit_type, edit_data) VALUES ($1, $2, $3, '{}')`, id, u, editor.AuditEditTrim)
 				return []string{id}
 			}, []string{"a", "07:50-09:00"}},
+			{"trimmed, with the stored range of the points", func(u string) []string {
+				id := f.recording(u, "", "a", 0, 0)
+				if err := InitNewActivityStreamTimeRangeTx(t.Context(), f.owner, id); err != nil {
+					t.Fatal(err)
+				}
+				if err := (&DB{Pool: f.owner}).InsertStreams(t.Context(), id, []model.StreamPoint{
+					{Time: deletedDay.Add(-10 * time.Minute), HeartRate: new(int16(120))},
+					{Time: deletedDay.Add(time.Hour), HeartRate: new(int16(130))},
+				}); err != nil {
+					t.Fatal(err)
+				}
+				f.wantStreamRange(id, true)
+				f.exec(`INSERT INTO activity_edits (activity_id, user_id, edit_type, edit_data) VALUES ($1, $2, $3, '{}')`, id, u, editor.AuditEditTrim)
+				return []string{id}
+			}, []string{"a", "07:50-09:00"}},
 			{"trimmed without points", func(u string) []string {
 				id := f.recording(u, "", "a", 0, 0)
 				f.exec(`INSERT INTO activity_edits (activity_id, user_id, edit_type, edit_data) VALUES ($1, $2, $3, '{}')`, id, u, editor.AuditEditTrim)

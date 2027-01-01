@@ -13,6 +13,7 @@ const (
 	storeUserMapLayers = "user_map_layers"
 	storeModels        = "llm_system_config"
 	storeKomoot        = "komoot_credentials"
+	storeGarmin        = "garmin_connections"
 	storeMails         = "email_outbox"
 )
 
@@ -52,6 +53,11 @@ func ModelRole(role, backendType, address string) Binding {
 // KomootPassword is the place of the Komoot password of a user.
 func KomootPassword(userID string) Binding {
 	return Binding{[]string{storeKomoot, canonicalID(userID)}}
+}
+
+// GarminKey is the place of the key to the Garmin account of a user.
+func GarminKey(userID string) Binding {
+	return Binding{[]string{storeGarmin, canonicalID(userID)}}
 }
 
 // MailRecipient is the place of the recipient of a queued mail.

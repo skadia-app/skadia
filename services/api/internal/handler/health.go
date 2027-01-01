@@ -16,6 +16,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/dem"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/event"
+	"github.com/skadia-app/skadia/services/api/internal/garminapi"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/geonotice"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -79,6 +80,7 @@ type Handler struct {
 	WatcherManager     *shadowfs.WatcherManager // nil when per-user hotfolder is not configured
 	Config             *HandlerConfig           // Handler configuration
 	Reencrypt          *reencrypt.Service       // stores credentials again with the current key
+	GarminAPI          *garminapi.Client        // reads the Garmin accounts that users connect
 	ImportService      *importer.Service        // shared post-processing pipeline
 	ML                 *ml.Client               // calls the ML service; set at startup
 	AIBrokerHTTPClient *http.Client             // optional test override; production uses SSRF-protected client

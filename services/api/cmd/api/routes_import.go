@@ -4,11 +4,12 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/handler"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
 // mountImportRoutes registers the import from a URL, the imports of provider
 // exports and the import queue. It expects the authenticated /api/v1 router.
-func mountImportRoutes(r chi.Router, h *handler.Handler) {
+func mountImportRoutes(r chi.Router, authRL *middleware.RateLimiter, h *handler.Handler) {
 	// Import from external URL (skadia:// deep-link handler)
 	r.Post("/import/from-url", h.ImportFromURL)
 
@@ -19,6 +20,18 @@ func mountImportRoutes(r chi.Router, h *handler.Handler) {
 	r.Post("/import/garmin/upload-zip", h.UploadGarminZIP)
 	r.Post("/import/garmin/upload-zip-scan", h.UploadGarminZIPScan)
 	r.Get("/import/garmin/jobs/{id}", h.GetGarminImportJob)
+
+	// The own Garmin account, only for a signed-in person: not for API keys.
+	account := r.With(middleware.RequireSessionJWT())
+	account.Get("/import/garmin/connection", h.GetGarminConnection)
+	account.Patch("/import/garmin/connection", h.PatchGarminConnection)
+	account.Delete("/import/garmin/connection", h.DisconnectGarmin)
+	account.Post("/import/garmin/connection/selection", h.SelectGarminActivities)
+	key := account.With(middleware.RateLimitPerUserProblem(authRL, "garmin-key:", 20.0/3600, 10))
+	key.Post("/import/garmin/connection", h.ConnectGarmin)
+	key.Put("/import/garmin/connection/key", h.ReplaceGarminKey)
+	account.With(middleware.RateLimitPerUserProblem(authRL, "garmin-compare:", 10.0/60, 5)).
+		Post("/import/garmin/connection/compare", h.CompareGarmin)
 
 	// Strava Import
 	r.Post("/import/strava/detect", h.DetectStravaModules)

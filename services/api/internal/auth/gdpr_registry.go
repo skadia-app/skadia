@@ -205,6 +205,8 @@ var GDPRRegistry = map[string]TableCategory{
 	"import_ignored_photos":                System, // fingerprints of photos the import queue leaves out
 	"deleted_recordings":                   System, // file, Garmin ID and times of deleted recordings, for automatic imports
 	"komoot_credentials":                   System,
+	"garmin_connections":                   System,
+	"garmin_entries":                       System, // which activity belongs to which Garmin entry, for imports
 	"notifications":                        System,
 	"refresh_tokens":                       System,
 	"segment_recalculation_runs":           System,

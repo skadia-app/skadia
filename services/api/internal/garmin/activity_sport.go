@@ -7,9 +7,9 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
-// resolveGarminPlatformSport maps Garmin Connect's activity type. Types that
-// name no specific sport are not resolved.
-func resolveGarminPlatformSport(rawActivityType string) (importer.SportSnapshot, bool) {
+// ListedSport maps Garmin Connect's activity type, also to a sport without
+// details.
+func ListedSport(rawActivityType string) (importer.SportSnapshot, bool) {
 	normalized := strings.ToLower(strings.TrimSpace(rawActivityType))
 	for _, raw := range []string{normalized, strings.TrimSuffix(normalized, "_v2")} {
 		resolved, err := sport.ResolveSport(sport.ResolveInput{Source: sport.SourceGarminCourse, RawSport: raw})
@@ -17,16 +17,22 @@ func resolveGarminPlatformSport(rawActivityType string) (importer.SportSnapshot,
 			continue
 		}
 		modifiers := sport.ApplyModifierPatch(sport.ModifierValues{}, resolved.Patch)
-		platform := importer.SportSnapshot{
+		return importer.SportSnapshot{
 			Sport:      resolved.Tuple.SportType,
 			SubType:    resolved.Tuple.SubType,
 			IsElectric: modifiers.IsElectric,
 			IsIndoor:   modifiers.IsIndoor,
 			IsVirtual:  modifiers.IsVirtual,
-		}
-		return platform, platform.IsSpecific()
+		}, true
 	}
 	return importer.SportSnapshot{}, false
+}
+
+// resolveGarminPlatformSport is ListedSport for types that name a specific
+// sport.
+func resolveGarminPlatformSport(rawActivityType string) (importer.SportSnapshot, bool) {
+	platform, ok := ListedSport(rawActivityType)
+	return platform, ok && platform.IsSpecific()
 }
 
 // reportedSport returns the sport Garmin Connect reports for a recording, nil

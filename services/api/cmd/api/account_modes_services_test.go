@@ -32,6 +32,7 @@ import (
 	"github.com/paulmach/orb"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/garminapi/garmintest"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	"github.com/skadia-app/skadia/services/api/internal/ml"
@@ -115,6 +116,11 @@ func modeServices(t *testing.T, mail *modeMail) []string {
 	mux.HandleFunc("GET /v006/account/email/{email}/", func(w http.ResponseWriter, _ *http.Request) {
 		answer(w, map[string]string{"username": "synthetic", "password": "synthetic"})
 	})
+	garmin := &garmintest.Server{}
+	garmin.Set("synthetic", garmintest.Activity(78, 5, "cycling", "2026-09-08 10:00:00", "2026-09-08 08:00:00", 1195),
+		garmintest.Activity(79, 5, "cycling", "2026-09-09 10:00:00", "2026-09-09 08:00:00", 1195))
+	mux.Handle("POST /personalapitoken-service/", garmin)
+	mux.Handle("GET /activitylist-service/", garmin)
 	mux.HandleFunc("GET /brouter", func(w http.ResponseWriter, _ *http.Request) {
 		answer(w, json.RawMessage(`{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"track-length":"1200","messages":[]},"geometry":{"type":"LineString","coordinates":[[1,1,500],[1.005,1.01,520]]}}]}`))
 	})
@@ -211,7 +217,7 @@ const modeModelServer = "10.20.30.41:80"
 // modeOutside are the services outside the installation that modeServices
 // stands in for.
 var modeOutside = []string{"api.komoot.de", "api.pwnedpasswords.com", "archive-api.open-meteo.com", "historical-forecast-api.open-meteo.com",
-	"nominatim.openstreetmap.org", "oauth2.googleapis.com", "photon.komoot.io", "www.googleapis.com", "www.komoot.com"}
+	"nominatim.openstreetmap.org", "oauth2.googleapis.com", "personal.connectapi.garmin.com", "photon.komoot.io", "www.googleapis.com", "www.komoot.com"}
 
 // replaceModeServices runs in the program of the server. It leads what goes
 // to a map server or to a service of modeOutside to modeServices, and
