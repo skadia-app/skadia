@@ -117,36 +117,43 @@ func observationTime(absolute, local json.RawMessage, loc *time.Location) time.T
 	return t
 }
 
+// exportMeasurement is when something was measured, and the key that recognizes
+// it in another export. The legacy ones are those of earlier versions.
 type exportMeasurement struct {
-	instant time.Time
-	key     string
-	legacy  time.Time
+	instant   time.Time
+	key       string
+	legacy    time.Time
+	legacyKey string
+}
+
+func instantKey(at time.Time) string { return "instant:" + at.Format(time.RFC3339Nano) }
+
+// weightMeasurement places a weight that the platform names with this time in UTC,
+// in an archive or its list. Exactly midnight means that only the day is known. It
+// is placed at noon of the account, and each day is one measurement.
+func weightMeasurement(at time.Time, loc *time.Location) exportMeasurement {
+	if !at.Equal(at.Truncate(24 * time.Hour)) {
+		return exportMeasurement{instant: at, key: instantKey(at)}
+	}
+	return exportMeasurement{instant: localInstant(at.Add(12*time.Hour), loc), key: "date:" + at.Format(time.DateOnly), legacy: at, legacyKey: instantKey(at)}
 }
 
 func (w *garminWeight) measurement(loc *time.Location) (exportMeasurement, error) {
 	raw := cmp.Or(exportTimeText(w.TimestampGMT), exportTimeText(w.Date))
-	day, err := time.Parse(time.DateOnly, raw)
+	at, err := time.Parse(time.DateOnly, raw)
 	if err != nil {
-		t, err := parseGarminTime(raw)
-		if err != nil {
+		if at, err = parseGarminTime(raw); err != nil {
 			return exportMeasurement{}, err
 		}
-		// Only legacy manual entries use an unzoned midnight placeholder.
-		// Midnight on a scale, an epoch instant, or a zoned timestamp is exact.
-		if !strings.EqualFold(w.SourceType, "MANUAL") || !strings.Contains(raw, "T00:00:00") || strings.ContainsAny(raw[10:], "Z+-") || t.Nanosecond() != 0 {
-			return exportMeasurement{instant: t, key: "instant:" + t.Format(time.RFC3339Nano)}, nil
-		}
-		day = t
 	}
-	instant := localInstant(day.Add(12*time.Hour), loc)
-	return exportMeasurement{instant: instant, key: "date:" + day.Format(time.DateOnly), legacy: day}, nil
+	return weightMeasurement(at, loc), nil
 }
 
 func pressureMeasurement(timestamp, calendar json.RawMessage, loc *time.Location) (exportMeasurement, error) {
 	raw := exportTimeText(calendar)
 	wall, wallErr := time.Parse("2006-01-02T15:04:05", raw)
 	if t, err := parseGarminTime(exportTimeText(timestamp)); err == nil {
-		m := exportMeasurement{instant: t, key: "instant:" + t.Format(time.RFC3339Nano)}
+		m := exportMeasurement{instant: t, key: instantKey(t)}
 		if wallErr == nil {
 			m.legacy = wall.Truncate(time.Second)
 		}

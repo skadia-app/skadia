@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -339,8 +340,12 @@ func readJSONFiles[T any](ctx context.Context, src ExportSource, glob, category 
 	}
 }
 
-// fail records an entry that was not saved. name is its date for the account.
+// fail records an entry that was not saved. name is its date for the account. That
+// the account corrected or confirmed the value is no failure: its value stays.
 func (pos healthPosition) fail(result *ImportResult, category, name string, err error) {
+	if errors.Is(err, database.ErrHealthConflict) {
+		return
+	}
 	pos.add(result, importutil.FailedEntryNotSaved, category, "", name, importutil.SafeErrorReason(err), importutil.LogReason(err))
 }
 
@@ -800,22 +805,7 @@ func (s *StepsImporter) importWeight(ctx context.Context, params ImportParams, s
 			pos.report(result, "weight", "measured_at", exportTimeText(rec.Weight.TimestampGMT), "invalid timestamp format")
 			continue
 		}
-		entry := &model.HealthWeightEntry{
-			Origin:        model.HealthOrigin{ExportState: state, MeasurementKey: measurement.key, LegacyAt: measurement.legacy},
-			UserID:        params.UserID,
-			MeasuredAtUTC: measurement.instant,
-			WeightG:       int(rec.Weight.Weight), // Already in grams.
-			SourceType:    "garmin",
-		}
-		if rec.Weight.BMI > 0 {
-			v := rec.Weight.BMI
-			entry.BMI = &v
-		}
-		if rec.Weight.BodyFat > 0 {
-			v := rec.Weight.BodyFat
-			entry.BodyFatPct = &v
-		}
-
+		entry := weightEntry(params.UserID, state, measurement, rec.Weight.Weight, rec.Weight.BMI, rec.Weight.BodyFat)
 		if err := params.DB.UpsertHealthWeightEntry(ctx, entry); err != nil {
 			pos.fail(result, "weight", measurement.instant.In(loc).Format(time.DateOnly), err)
 			continue

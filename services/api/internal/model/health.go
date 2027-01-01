@@ -12,6 +12,7 @@ type HealthOrigin struct {
 	FITOffsetSeconds *int      // UTC offset recorded in the device file
 	DateOnly         bool      // the source names a date, not a time
 	MeasurementKey   string    // recognizes the same measurement in another export
+	LegacyKey        string    // the key that earlier versions could give the same measurement
 	LegacyAt         time.Time // where earlier versions stored a measurement with that key
 	Provisional      []string  // fields whose day was still running when the export was made
 

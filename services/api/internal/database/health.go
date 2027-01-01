@@ -245,7 +245,10 @@ func (db *DB) UpsertHealthWeightEntry(ctx context.Context, s *model.HealthWeight
 }
 
 func (db *DB) UpsertHealthWeightEntryTx(ctx context.Context, tx pgx.Tx, s *model.HealthWeightEntry) error {
-	if err := reconcileMeasurement(ctx, tx, weightEntryStatement, s.UserID, s.SourceType, s.MeasuredAtUTC, s.Origin, "weight_g=$5", s.WeightG); err != nil {
+	// Of a day without a time there is one weight, so an earlier row is the same one
+	// even if the platform has corrected the value since.
+	dayOnly := s.Origin.LegacyKey != ""
+	if err := reconcileMeasurement(ctx, tx, weightEntryStatement, s.UserID, s.SourceType, s.MeasuredAtUTC, s.Origin, "(weight_g=$5 OR $6)", s.WeightG, dayOnly); err != nil {
 		return err
 	}
 	return writeHealth(ctx, tx, weightEntryStatement.upsertFor(&s.Origin), s.SourceType, &s.Origin, s, weightEntryArgs(s)...)
