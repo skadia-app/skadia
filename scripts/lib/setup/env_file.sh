@@ -132,6 +132,10 @@ if [[ "$_pg_val" == "skadia_dev_password" || -z "$_pg_val" ]]; then
         env_set "POSTGRES_PASSWORD" "$_pg_new"
         GENERATED_SECRETS["POSTGRES_PASSWORD"]="$_pg_new"
         ok "POSTGRES_PASSWORD generated."
+        # Only a new database starts with these. An existing installation
+        # changes to them with --database-logins own.
+        set_own_database_logins
+        ok "Database logins of the API and the ML service generated."
     fi
 else
     ok "POSTGRES_PASSWORD already set."
