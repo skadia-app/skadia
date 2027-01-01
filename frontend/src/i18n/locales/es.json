@@ -6793,7 +6793,6 @@
     "actions": {
       "edit": "Editar",
       "recomputeTitle": "Recalcular coincidencias",
-      "recomputing": "En curso...",
       "recompute": "Recalcular",
       "exportAs": "Exportar {{format}}",
       "openMap": "En el mapa",
@@ -6828,13 +6827,23 @@
       "checkpointCourse": "Recorrido con checkpoints",
       "private": "Privado"
     },
-    "stats": {
-      "efforts_one": "{{count}} intento en total",
-      "efforts_other": "{{count}} intentos en total",
-      "ownEfforts_one": "{{count}} propio",
-      "ownEfforts_other": "{{count}} propios",
-      "athletes_one": "{{count}} atleta",
-      "athletes_other": "{{count}} atletas"
+    "header": {
+      "favorite": "Favorito",
+      "details": "Editar detalles",
+      "export": "Exportar",
+      "more": "Más acciones",
+      "recalculating": "Recalculando",
+      "times_one": "{{count}} tiempo",
+      "times_other": "{{count}} tiempos"
+    },
+    "standing": {
+      "place": "Tu puesto",
+      "placeWithTime": "Tu puesto con {{time}}",
+      "ofPeople_one": "{{place}} <people>de {{count}} persona</people>",
+      "ofPeople_other": "{{place}} <people>de {{count}} personas</people>",
+      "best": "Tu mejor tiempo",
+      "gap": "Diferencia con el primer puesto",
+      "ownTimes": "Tus tiempos"
     },
     "overlay": {
       "openReports_one": "{{count}} aviso abierto",
@@ -6869,7 +6878,6 @@
       "deleteTitle": "¿Eliminar segmento?",
       "deleteMessage": "La eliminación no se puede deshacer."
     },
-    "fallbackName": "Segmento",
     "activityList": {
       "directions": {
         "liftUp": "Subida",

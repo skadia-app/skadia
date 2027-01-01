@@ -6793,7 +6793,6 @@
     "actions": {
       "edit": "Modifier",
       "recomputeTitle": "Recalculer le matching",
-      "recomputing": "En cours...",
       "recompute": "Recalculer",
       "exportAs": "Exporter {{format}}",
       "openMap": "Sur la carte",
@@ -6828,13 +6827,23 @@
       "checkpointCourse": "Parcours à checkpoints",
       "private": "Privé"
     },
-    "stats": {
-      "efforts_one": "{{count}} effort au total",
-      "efforts_other": "{{count}} efforts au total",
-      "ownEfforts_one": "{{count}} personnel",
-      "ownEfforts_other": "{{count}} personnels",
-      "athletes_one": "{{count}} athlète",
-      "athletes_other": "{{count}} athlètes"
+    "header": {
+      "favorite": "Favori",
+      "details": "Modifier les détails",
+      "export": "Exporter",
+      "more": "Autres actions",
+      "recalculating": "Recalcul en cours",
+      "times_one": "{{count}} temps",
+      "times_other": "{{count}} temps"
+    },
+    "standing": {
+      "place": "Ta place",
+      "placeWithTime": "Ta place avec {{time}}",
+      "ofPeople_one": "{{place}} <people>sur {{count}} personne</people>",
+      "ofPeople_other": "{{place}} <people>sur {{count}} personnes</people>",
+      "best": "Ton meilleur temps",
+      "gap": "Retard sur la première place",
+      "ownTimes": "Tes temps"
     },
     "overlay": {
       "openReports_one": "{{count}} signalement ouvert",
@@ -6869,7 +6878,6 @@
       "deleteTitle": "Supprimer le segment ?",
       "deleteMessage": "La suppression est irréversible."
     },
-    "fallbackName": "Segment",
     "activityList": {
       "directions": {
         "liftUp": "Montée",

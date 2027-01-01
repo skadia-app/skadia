@@ -208,6 +208,17 @@ function renderPage(search = '') {
   return queryClient
 }
 
+async function openEditMenu() {
+  fireEvent.keyDown(await screen.findByRole('button', { name: 'Bearbeiten' }), { key: 'Enter' })
+}
+
+/** Chooses an entry of the edit menu; it runs once the menu is closed. */
+async function chooseEdit(name: string) {
+  await openEditMenu()
+  fireEvent.click(screen.getByRole('menuitem', { name }))
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+}
+
 describe('SegmentDetailPage publish privacy gate', () => {
   beforeEach(() => {
     mapEvents.create.mockClear()
@@ -233,14 +244,6 @@ describe('SegmentDetailPage publish privacy gate', () => {
     mocks.getMe.mockResolvedValue({ user_id: 'user-1', is_admin: false })
   })
 
-  it('uses the same button size for course and detail edits', async () => {
-    mocks.getMe.mockResolvedValue({ user_id: 'user-1', is_admin: false })
-    mocks.fetchSegment.mockResolvedValue(segmentFixture({ created_by: 'user-1', course_editable: true }))
-    renderPage()
-    const edit = await screen.findByRole('button', { name: 'Bearbeiten' })
-    expect(screen.getByRole('button', { name: 'Strecke ändern' }).className).toBe(edit.className)
-  })
-
   it.each([
     ['owner lift', 'user-1', true, true],
     ['old server', 'user-1', undefined, false],
@@ -262,7 +265,9 @@ describe('SegmentDetailPage publish privacy gate', () => {
     )
     renderPage()
     await screen.findByText('Testsegment')
-    expect(!!screen.queryByRole('button', { name: 'Strecke ändern' })).toBe(visible)
+    const edit = screen.queryByRole('button', { name: 'Bearbeiten' })
+    if (edit) fireEvent.keyDown(edit, { key: 'Enter' })
+    expect(!!screen.queryByRole('menuitem', { name: 'Strecke ändern' })).toBe(visible)
   })
 
   it('passes the selected version and its period to the segment map and restores focus on close', async () => {
@@ -324,7 +329,8 @@ describe('SegmentDetailPage publish privacy gate', () => {
     expect(mapEvents.fit).toHaveBeenCalledTimes(1)
     mapEvents.style = 'dark'
     // Make the next render resolve a different base style while the line stays selected.
-    fireEvent.click(screen.getByRole('button', { name: 'Bearbeiten' }))
+    await chooseEdit('Angaben ändern')
+    await screen.findByTestId('segment-edit-modal')
     expect(mapSources.get('previous-segment')?.data.geometry).toEqual(JSON.parse(old))
     expect(mapEvents.setStyle).toHaveBeenCalledTimes(1)
     expect(mapLayers.has('previous-segment-outline')).toBe(true)
@@ -416,7 +422,7 @@ describe('SegmentDetailPage publish privacy gate', () => {
 
     renderPage()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Veröffentlichen' }))
+    await chooseEdit('Veröffentlichen')
     const firstModal = await waitFor(() => mocks.openModal.mock.calls.at(-1)?.[0])
     firstModal.buttons.find((button: { label: string }) => button.label === 'Veröffentlichen')?.onClick()
 
@@ -440,8 +446,9 @@ describe('SegmentDetailPage publish privacy gate', () => {
   it('offers admins to publish lifts from map data only', async () => {
     mocks.getMe.mockResolvedValue({ user_id: 'admin-1', is_admin: true })
     renderPage()
-    expect(await screen.findByRole('button', { name: 'Löschen' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Veröffentlichen' })).not.toBeInTheDocument()
+    await openEditMenu()
+    expect(screen.getByRole('menuitem', { name: 'Löschen' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Veröffentlichen' })).not.toBeInTheDocument()
     cleanup()
 
     mocks.fetchSegment.mockResolvedValue(segmentFixture({ segment_type: 'lift', osm_lift_id: 1 }))
@@ -454,7 +461,7 @@ describe('SegmentDetailPage publish privacy gate', () => {
     mocks.publishSegment.mockRejectedValueOnce(new ApiError(422, '', { detail: 'nicht erlaubt' }))
     renderPage()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Veröffentlichen' }))
+    await chooseEdit('Veröffentlichen')
     const question = mocks.openModal.mock.calls.at(-1)?.[0]
     question.buttons.find((button: { label: string }) => button.label === 'Veröffentlichen')?.onClick()
 
@@ -476,15 +483,16 @@ describe('SegmentDetailPage publish privacy gate', () => {
     renderPage()
 
     expect(await screen.findByText('Checkpoint-Kurs')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Bearbeiten' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Löschen' })).toBeInTheDocument()
+    await openEditMenu()
+    expect(screen.getByRole('menuitem', { name: 'Angaben ändern' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Löschen' })).toBeInTheDocument()
   })
 
   it('marks everything that shows segment times as outdated after deleting', async () => {
     const queryClient = renderPage()
     cacheSegmentResults(queryClient)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Löschen' }))
+    await chooseEdit('Löschen')
     await act(async () => {
       mocks.openModal.mock.calls[0]?.[0].buttons[1].onClick()
     })
@@ -502,10 +510,11 @@ describe('SegmentDetailPage publish privacy gate', () => {
 
     renderPage()
 
-    // The publish button shows that the signed-in user is known and owns the segment.
-    expect(await screen.findByRole('button', { name: 'Veröffentlichen' })).toBeInTheDocument()
-    expect(screen.queryAllByRole('button', { name: 'Bearbeiten' })).toHaveLength(actions)
-    expect(screen.queryAllByRole('button', { name: 'Löschen' })).toHaveLength(actions)
+    // Publishing shows that the signed-in user is known and owns the segment; alone it needs no menu.
+    if (actions) await openEditMenu()
+    expect(await screen.findByRole(actions ? 'menuitem' : 'button', { name: 'Veröffentlichen' })).toBeInTheDocument()
+    expect(screen.queryAllByRole('menuitem', { name: 'Angaben ändern' })).toHaveLength(actions)
+    expect(screen.queryAllByRole('menuitem', { name: 'Löschen' })).toHaveLength(actions)
     expect(screen.queryAllByTitle('Matching neu berechnen')).toHaveLength(actions)
   })
 
@@ -517,7 +526,8 @@ describe('SegmentDetailPage publish privacy gate', () => {
     mocks.getMe.mockResolvedValue({ user_id: 'user-1', is_admin: true })
     renderPage()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Veröffentlichen' }))
+    if (osm_lift_id) fireEvent.click(await screen.findByRole('button', { name: 'Veröffentlichen' }))
+    else await chooseEdit('Veröffentlichen')
     expect(mocks.openModal.mock.calls.at(-1)?.[0].message).toContain(message)
   })
 
@@ -529,7 +539,7 @@ describe('SegmentDetailPage publish privacy gate', () => {
     const queryClient = renderPage()
     cacheSegmentResults(queryClient)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Veröffentlichen' }))
+    await chooseEdit('Veröffentlichen')
     const question = mocks.openModal.mock.calls.at(-1)?.[0]
     question.buttons.find((button: { label: string }) => button.label === 'Veröffentlichen')?.onClick()
 
@@ -633,16 +643,13 @@ describe('SegmentDetailPage publish privacy gate', () => {
       ])
       mocks.getMe.mockResolvedValue({ user_id: 'user-1', is_admin: true })
       renderPage()
-      await screen.findByRole('button', { name: 'Löschen' })
-      expect(screen.queryByText('Zeiten werden gerade neu ausgewertet')).toBeNull()
+      await screen.findByRole('button', { name: 'Bearbeiten' })
+      expect(screen.queryByText('Wird neu berechnet')).toBeNull()
       cleanup()
       mocks.jobs.mockReturnValue([own])
       renderPage()
-      await waitFor(() => {
-        const notices = screen.getAllByText('Zeiten werden gerade neu ausgewertet')
-        expect(notices.length).toBeGreaterThanOrEqual(1)
-        for (const notice of notices) expect(notice).toHaveAttribute('role', 'status')
-      })
+      expect(await screen.findByText('Wird neu berechnet')).toHaveAttribute('role', 'status')
+      expect(await screen.findByText('Zeiten werden gerade neu ausgewertet')).toHaveAttribute('role', 'status')
     },
   )
 
@@ -650,7 +657,7 @@ describe('SegmentDetailPage publish privacy gate', () => {
     mocks.fetchSegment.mockResolvedValue(segmentFixture({ track_geojson: undefined }))
     renderPage()
     expect(await screen.findByRole('button', { name: /Karte|map/i })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /GPX|GeoJSON/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Exportieren' })).toBeNull()
   })
 
   describe('lists of times', () => {
@@ -694,14 +701,13 @@ describe('SegmentDetailPage publish privacy gate', () => {
       mocks.fetchSegment.mockResolvedValue(segmentFixture(open))
     })
 
-    it('opens own times first and loads the leaderboard only in its tab, with the versions of the page', async () => {
+    it('opens own times first and reads leaderboard and versions once for the whole page', async () => {
       own(ride)
       mocks.fetchSegmentVersions.mockResolvedValue(offer(true))
       renderPage('?note=1')
       const mine = await screen.findByRole('tab', { name: /^Meine Zeiten/ })
       await waitFor(() => expect(screen.getByTestId('own-times')).toHaveTextContent('ride'))
       expect(mine).toHaveAttribute('aria-selected', 'true')
-      expect(mocks.fetchSegmentLeaderboard).not.toHaveBeenCalled()
       expect(screen.getByTestId('address')).toHaveTextContent(/^\?note=1$/)
 
       fireEvent.mouseDown(screen.getByRole('tab', { name: /^Bestenliste/ }))

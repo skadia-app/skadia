@@ -1085,7 +1085,7 @@ export default function SegmentsPage() {
                   <span>+{formatElevation(segment.elevation_gain_m)}</span>
                 )}
                 <span>
-                  {t('segmentDetail.stats.efforts', { count: segment.effort_count })}
+                  {t('segmentDetail.header.times', { count: segment.effort_count })}
                   {segment.ridden_count > 0 && (
                     <span className="ml-1">
                       · {t('segmentsList.cards.ownEfforts', { count: segment.ridden_count })}

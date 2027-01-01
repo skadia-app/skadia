@@ -80,7 +80,7 @@ function makeVersion(overrides: Partial<SegmentVersionPeriod> = {}): SegmentVers
 
 function renderSection(
   segment: Segment = makeSegment(),
-  opts: { viewerId?: string; ownRun?: boolean; admin?: boolean } = { viewerId: 'owner-1', ownRun: false },
+  opts: { viewerId?: string; admin?: boolean } = { viewerId: 'owner-1' },
 ) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -89,7 +89,7 @@ function renderSection(
     const history = useSegmentVersionHistory(segment, opts.viewerId, opts.admin)
     return (
       <>
-        <SegmentVersionsSection segment={segment} history={history} ownRun={opts.ownRun ?? false} />
+        <SegmentVersionsSection segment={segment} history={history} />
         {history.overlay && (
           <button type="button" onClick={history.hide}>
             {history.overlay.label}
@@ -328,8 +328,7 @@ describe('SegmentVersionsSection', () => {
       ],
     })
 
-    renderSection(makeSegment(), { viewerId: 'owner-1', ownRun: true })
-    expect(await screen.findByText('Zeiten werden gerade neu ausgewertet')).toBeInTheDocument()
+    renderSection(makeSegment())
 
     const items = await screen.findAllByRole('listitem')
     expect(items).toHaveLength(4) // v3, v2, gap, v1

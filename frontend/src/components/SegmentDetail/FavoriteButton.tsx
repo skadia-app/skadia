@@ -1,12 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Heart } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { apiClient } from '@/api/client'
+import { headerButtonClass } from './headerButton'
 
 interface FavoriteButtonProps {
   segmentId: string
+  /** Shows only the symbol; the label stays for screen readers. */
+  iconOnly?: boolean
 }
 
-export function FavoriteButton({ segmentId }: FavoriteButtonProps) {
+export function FavoriteButton({ segmentId, iconOnly }: FavoriteButtonProps) {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
 
   const { data } = useQuery({
@@ -24,18 +29,19 @@ export function FavoriteButton({ segmentId }: FavoriteButtonProps) {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['segment-favorite', segmentId] }),
   })
 
+  const label = t('segmentDetail.header.favorite')
   return (
     <button
+      type="button"
       onClick={() => mutation.mutate(isFavorite)}
       disabled={mutation.isPending}
-      className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-        isFavorite
-          ? 'border-accent-DEFAULT/50 text-accent-DEFAULT bg-accent-DEFAULT/10'
-          : 'border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800'
-      }`}
+      aria-pressed={isFavorite}
+      aria-label={iconOnly ? label : undefined}
+      title={iconOnly ? label : undefined}
+      className={headerButtonClass(isFavorite, iconOnly)}
     >
-      <Heart size={14} fill={isFavorite ? 'currentColor' : 'none'} />
-      {isFavorite ? 'Favorit' : 'Favorit'}
+      <Heart size={iconOnly ? 16 : 14} fill={isFavorite ? 'currentColor' : 'none'} aria-hidden="true" />
+      {!iconOnly && label}
     </button>
   )
 }

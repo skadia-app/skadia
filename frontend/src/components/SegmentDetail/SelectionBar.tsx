@@ -5,7 +5,6 @@ import { NO_GEAR, NO_SUB_TYPE, type Segment } from '@/api/segments'
 import DateRangePicker from '@/components/DateRangePicker'
 import { ModalHeader } from '@/components/ui/ModalHeader'
 import { ModalShell } from '@/components/ui/ModalShell'
-import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { fmtDateCompact } from '@/lib/format'
 import { segmentDirectionLabel } from '@/lib/segmentDirection'
@@ -13,6 +12,7 @@ import { leaderboardPeriodLabel } from '@/lib/segmentLeaderboard'
 import { PERIOD_WORDS, type ResolvedSelection, type SelectionWishes } from '@/lib/segmentSelection'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { cn } from '@/lib/utils'
+import { useWidePage } from './useWidePage'
 
 interface SelectionBarProps {
   segment: Pick<Segment, 'segment_type' | 'climb_type'>
@@ -23,7 +23,7 @@ interface SelectionBarProps {
 
 /** What the page shows: fields side by side on a wide screen, two buttons with sheets on a narrow one. */
 export function SelectionBar(props: SelectionBarProps) {
-  const wide = useMediaQuery('(min-width: 1024px)', true)
+  const wide = useWidePage()
   return wide ? <WideSelection {...props} /> : <NarrowSelection {...props} />
 }
 

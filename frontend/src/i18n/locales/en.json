@@ -6793,7 +6793,6 @@
     "actions": {
       "edit": "Edit",
       "recomputeTitle": "Recompute matching",
-      "recomputing": "Running...",
       "recompute": "Recompute",
       "exportAs": "Export {{format}}",
       "openMap": "Open map",
@@ -6828,13 +6827,23 @@
       "checkpointCourse": "Checkpoint course",
       "private": "Private"
     },
-    "stats": {
-      "efforts_one": "{{count}} effort total",
-      "efforts_other": "{{count}} efforts total",
-      "ownEfforts_one": "{{count}} own",
-      "ownEfforts_other": "{{count}} own",
-      "athletes_one": "{{count}} athlete",
-      "athletes_other": "{{count}} athletes"
+    "header": {
+      "favorite": "Favorite",
+      "details": "Edit details",
+      "export": "Export",
+      "more": "More actions",
+      "recalculating": "Recalculating",
+      "times_one": "{{count}} time",
+      "times_other": "{{count}} times"
+    },
+    "standing": {
+      "place": "Your place",
+      "placeWithTime": "Your place with {{time}}",
+      "ofPeople_one": "{{place}} <people>of {{count}} person</people>",
+      "ofPeople_other": "{{place}} <people>of {{count}} people</people>",
+      "best": "Your best time",
+      "gap": "Behind first place",
+      "ownTimes": "Your times"
     },
     "overlay": {
       "openReports_one": "{{count}} open report",
@@ -6869,7 +6878,6 @@
       "deleteTitle": "Delete segment?",
       "deleteMessage": "Deleting cannot be undone."
     },
-    "fallbackName": "Segment",
     "activityList": {
       "directions": {
         "liftUp": "Uphill ride",

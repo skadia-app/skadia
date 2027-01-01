@@ -6793,7 +6793,6 @@
     "actions": {
       "edit": "Modifica",
       "recomputeTitle": "Ricalcola il matching",
-      "recomputing": "In esecuzione...",
       "recompute": "Ricalcola",
       "exportAs": "Esporta {{format}}",
       "openMap": "Sulla mappa",
@@ -6828,13 +6827,23 @@
       "checkpointCourse": "Percorso a checkpoint",
       "private": "Privato"
     },
-    "stats": {
-      "efforts_one": "{{count}} effort totale",
-      "efforts_other": "{{count}} effort totali",
-      "ownEfforts_one": "{{count}} proprio",
-      "ownEfforts_other": "{{count}} propri",
-      "athletes_one": "{{count}} atleta",
-      "athletes_other": "{{count}} atleti"
+    "header": {
+      "favorite": "Preferito",
+      "details": "Modifica dettagli",
+      "export": "Esporta",
+      "more": "Altre azioni",
+      "recalculating": "Ricalcolo in corso",
+      "times_one": "{{count}} tempo",
+      "times_other": "{{count}} tempi"
+    },
+    "standing": {
+      "place": "Il tuo posto",
+      "placeWithTime": "Il tuo posto con {{time}}",
+      "ofPeople_one": "{{place}} <people>su {{count}} persona</people>",
+      "ofPeople_other": "{{place}} <people>su {{count}} persone</people>",
+      "best": "Il tuo miglior tempo",
+      "gap": "Distacco dal primo posto",
+      "ownTimes": "I tuoi tempi"
     },
     "overlay": {
       "openReports_one": "{{count}} segnalazione aperta",
@@ -6869,7 +6878,6 @@
       "deleteTitle": "Eliminare il segmento?",
       "deleteMessage": "L'eliminazione non può essere annullata."
     },
-    "fallbackName": "Segmento",
     "activityList": {
       "directions": {
         "liftUp": "Salita",

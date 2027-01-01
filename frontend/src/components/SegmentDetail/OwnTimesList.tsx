@@ -2,7 +2,6 @@ import { Fragment, type ReactNode, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { NO_SUB_TYPE } from '@/api/segments'
-import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { fmtDuration } from '@/lib/format'
 import { fmtTimeGap } from '@/lib/segmentEffortPlaces'
@@ -13,6 +12,7 @@ import { MoreRowsButton } from './MoreRowsButton'
 import { RankBadge } from './RankBadge'
 import { SegmentSortHeader } from './SegmentSortHeader'
 import { SegmentSortSelect } from './SegmentSortSelect'
+import { useWidePage } from './useWidePage'
 
 const PAGE_SIZE = 100
 
@@ -29,7 +29,7 @@ export interface OwnTimesListProps {
 
 export function OwnTimesList({ times, empty, hasRanking, sort, onSort }: OwnTimesListProps) {
   const { t } = useTranslation()
-  const wide = useMediaQuery('(min-width: 64rem)', true)
+  const wide = useWidePage()
   const [limit, setLimit] = useState(PAGE_SIZE)
   const sorted = useMemo(() => sortOwnTimes(times ?? [], sort), [times, sort])
 
@@ -43,7 +43,7 @@ export function OwnTimesList({ times, empty, hasRanking, sort, onSort }: OwnTime
   const count = t('segmentDetail.ownTimes.count', { count: times.length })
   return (
     <div className="space-y-2 text-sm">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-neutral-500 dark:text-neutral-400">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-neutral-500 dark:text-neutral-400">
         <p>
           {showRanks
             ? t('segmentDetail.ownTimes.countWithRank', {
