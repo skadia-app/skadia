@@ -754,28 +754,29 @@ type FileBackfillRow struct {
 	FileID, ParentID, UserID string
 }
 
-const missingThumbnailSQL = `FROM user_files uf
+const missingThumbnailSQL = `FROM activity_photos ap
+		JOIN user_files uf ON uf.id = ap.file_id AND uf.user_id = ap.user_id
 		WHERE uf.file_type = 'media'
-		  AND uf.parent_type = 'photo'
 		  AND ` + ActiveFileSQL + `
 		  AND NOT EXISTS (
 			SELECT 1 FROM user_files t
-			WHERE t.parent_type = uf.parent_type
-			  AND t.parent_id = uf.parent_id
+			WHERE t.parent_type = 'photo'
+			  AND t.parent_id = ap.id
 			  AND t.file_type = 'thumb'
 			  AND t.status = 'active'
 		  )`
 
-// PhotosWithoutThumb selects original media across all accounts.
+// PhotosWithoutThumb selects photos without a thumbnail across all accounts.
+// The parent of each row is the photo.
 func (db *DB) PhotosWithoutThumb(ctx context.Context) ([]FileBackfillRow, error) {
-	return CollectWork[FileBackfillRow](ctx, db.Pool, "SELECT uf.id, uf.parent_id, uf.user_id "+missingThumbnailSQL+" ORDER BY uf.created_at")
+	return CollectWork[FileBackfillRow](ctx, db.Pool, "SELECT uf.id, ap.id, uf.user_id "+missingThumbnailSQL+" ORDER BY uf.created_at")
 }
 
 // ThumbnailPending checks the current registration before reading the image.
 func (db *DB) ThumbnailPending(ctx context.Context, row FileBackfillRow) (bool, error) {
 	var pending bool
 	err := db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 `+missingThumbnailSQL+`
-		  AND uf.id=$1 AND uf.parent_id=$2 AND uf.user_id=$3)`, row.FileID, row.ParentID, row.UserID).Scan(&pending)
+		  AND uf.id=$1 AND ap.id=$2 AND uf.user_id=$3)`, row.FileID, row.ParentID, row.UserID).Scan(&pending)
 	return pending, err
 }
 

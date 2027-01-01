@@ -2,9 +2,9 @@
 # recordings and some for those of every account, so each has one.
 send admin POST /api/v1/activities/upload 201 own=activity.id -- @gpx 2026-11-04T08:00
 send b POST /api/v1/activities/upload 201 his=activity.id -- @gpx 2026-11-05T08:00 120
-send admin POST /api/v1/activities/$own$/photos 201 foreign=404 -- @png photo 2100
-send a POST /api/v1/activities/$act$/photos 201 foreign=404 -- @png photo 2100
-send b POST /api/v1/activities/$his$/photos 201 foreign=404 -- @png photo 2100
+send admin POST /api/v1/activities/$own$/photos 201 foreign=404 -- @png photo 2700
+send a POST /api/v1/activities/$act$/photos 201 foreign=404 -- @png photo 2700
+send b POST /api/v1/activities/$his$/photos 201 foreign=404 -- @png photo 2700
 rows admin upkeep.sql
 
 # The recordings of the administrator alone.

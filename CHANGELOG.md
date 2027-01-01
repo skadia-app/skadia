@@ -336,6 +336,9 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - The Assignment panel on the map no longer shows an empty list when loading fails, and offers to try again. “Select all” applies to the visible activities and keeps a selection hidden by a filter. Activities that left the list are no longer assigned along with others.
 - Maintenance that is less than a day overdue names the time in hours or minutes. Before, the notice said “Overdue by 0 days”.
+- “Recreate previews” replaces existing thumbnails and previews. Before, it skipped every photo that already had one, so a new preview size had no effect on them, and it ignored the chosen size. Previews of videos show a frame from the middle, as after an import. The job reports an error if a photo fails.
+- `POST /api/v1/admin/storage/backfill-thumbnails` now finds imported photos without a thumbnail.
+- Photo lists name the newest thumbnail in `thumb_file_id` if a photo has several.
 - JPEG, PNG, WebP and TIFF photos that the camera stored on their side, as phones do for upright pictures, get upright thumbnails and previews. This also applies to photos on routes and covers of tags. Images made earlier stay as they are until you recreate them.
 - Thumbnails and previews of pictures with transparent areas have a white instead of a black background, and small videos and HEIC, JXL or AVIF images are no longer enlarged.
 - The preview size “Original” shows the photo itself. Before, it made a copy of 2048 pixels. Formats that browsers cannot show, such as HEIC, get a preview of up to 3840 pixels.

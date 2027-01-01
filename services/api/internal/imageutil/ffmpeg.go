@@ -10,11 +10,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/extproc"
 )
 
-// GenerateThumbnailFFmpeg is GenerateThumbnailFFmpegContext without a context.
-func GenerateThumbnailFFmpeg(inputBytes []byte, ext string, maxSize int, offsetS float64) ([]byte, error) {
-	return GenerateThumbnailFFmpegContext(context.Background(), inputBytes, ext, maxSize, offsetS)
-}
-
 // GenerateThumbnailFFmpegContext returns a JPEG of a video frame, or of an image
 // in a format that image.Decode does not know, such as HEIC or JXL. It is
 // upright, fits within maxSize on both edges and is never enlarged.
