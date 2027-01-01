@@ -23,17 +23,19 @@ type emitCall struct {
 }
 
 // emitHarness runs the reconcile harness with an EmitEvent hook that records
-// every call. Its OSM steps report OSMChanged (the harness's own report only
-// Wrote, as the file steps do).
+// every call. Its import and enrichment report OSMChanged (the harness's own
+// steps report only Wrote, as the removal and the file steps do).
 type emitHarness struct {
 	*recHarness
 	emits   []emitCall
 	emitErr error
 }
 
-func newEmitHarness(t *testing.T) *emitHarness {
-	h := &emitHarness{recHarness: newRecHarness(t)}
-	for _, st := range []StepID{StepOSMImport, StepOSMEnrich, StepOSMRemove} {
+func newEmitHarness(t *testing.T) *emitHarness { return emitHarnessOn(newRecHarness(t)) }
+
+func emitHarnessOn(rec *recHarness) *emitHarness {
+	h := &emitHarness{recHarness: rec}
+	for _, st := range []StepID{StepOSMImport, StepOSMEnrich} {
 		h.override[st] = func(context.Context, StepInput) (StepResult, error) {
 			return StepResult{Wrote: true, OSMChanged: true}, nil
 		}
@@ -133,23 +135,90 @@ func TestReconcileEvents_FileChangesEmitNothing(t *testing.T) {
 	}
 }
 
-// A deleted area's bbox is emitted after its removal.
-func TestReconcileEvents_DeletedAreaIsEmitted(t *testing.T) {
-	h := newEmitHarness(t)
-	h.addArea("ev-del", FeatureOSMData)
-	h.settle("ev-del")
-	h.moveTo("ev-del", emitBBoxB)
-	if _, err := RequestDelete(context.Background(), h.tx, "ev-del", ActionOptions{}); err != nil {
-		t.Fatal(err)
+// Removed map data is not emitted: a recompute there would find none and
+// replace good results with empty ones. That holds for a deleted area, for
+// one that only gives up its map data, and for one whose earlier attempt
+// left a change to report. What the same run imports is emitted as ever.
+func TestReconcileEvents_RemovedMapDataIsNotEmitted(t *testing.T) {
+	ctx := context.Background()
+	remove := func(t *testing.T, h *emitHarness) {
+		if _, err := RequestDelete(ctx, h.tx, "ev-del", ActionOptions{}); err != nil {
+			t.Fatal(err)
+		}
 	}
+	for _, tc := range []struct {
+		name    string
+		prepare func(t *testing.T, h *emitHarness)
+		deleted bool
+	}{
+		{"deleted area", remove, true},
+		{"map data given up", func(t *testing.T, h *emitHarness) {
+			if _, err := PatchArea(ctx, h.tx, "ev-del",
+				AreaPatch{Features: []Feature{FeatureElevation}, ConfirmRemoveOSM: true}, ActionOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"deleted area with an unreported change", func(t *testing.T, h *emitHarness) {
+			h.exec(`UPDATE geo_areas SET attempt = jsonb_build_object('rev', desired_rev, 'done', '["osm_import"]'::jsonb,
+				'osm_changed', true) WHERE id = 'ev-del'`)
+			if !h.area("ev-del").Attempt.OSMChanged {
+				t.Fatal("the attempt carries no change")
+			}
+			remove(t, h)
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newStepEnv(t)
+			h := emitHarnessOn(e.h)
+			e.useRealSteps(StepOSMRemove)
+			h.addArea("ev-del", FeatureOSMData, FeatureElevation)
+			h.settle("ev-del")
+			insertWayRegion(t, h.tx, "ev-del", 8_400_002)
+			tc.prepare(t, h)
+			h.addArea("ev-new", FeatureOSMData)
+			h.moveTo("ev-new", emitBBoxB)
 
-	if err := h.runEmit(context.Background()); err != nil {
-		t.Fatalf("run: %v", err)
+			if err := h.runEmit(ctx); err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			if got := h.stepsOf("ev-del"); !slices.Contains(got, StepOSMRemove) {
+				t.Fatalf("steps %v", got)
+			}
+			if _, err := GetArea(ctx, h.tx, "ev-del"); errors.Is(err, ErrNotFound) != tc.deleted {
+				t.Fatalf("area after the run: %v", err)
+			}
+			h.wantOneEmit(emitBBoxB)
+		})
 	}
-	if _, err := GetArea(context.Background(), h.tx, "ev-del"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("area not deleted: %v", err)
+}
+
+// An area that gives up its map data and gets it back is emitted by the run
+// that imports it again: its new rows are there when the event's recompute
+// reads them.
+func TestReconcileEvents_ReimportAfterARemovalIsEmitted(t *testing.T) {
+	h := newEmitHarness(t)
+	ctx := context.Background()
+	h.addArea("ev-again", FeatureOSMData, FeatureElevation)
+	h.settle("ev-again")
+	for _, step := range []struct {
+		features []Feature
+		runs     StepID
+		emits    int
+	}{
+		{[]Feature{FeatureElevation}, StepOSMRemove, 0},
+		{[]Feature{FeatureElevation, FeatureOSMData}, StepOSMImport, 1},
+	} {
+		if _, err := PatchArea(ctx, h.tx, "ev-again", AreaPatch{Features: step.features, ConfirmRemoveOSM: true}, ActionOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.runEmit(ctx); err != nil {
+			t.Fatalf("run: %v", err)
+		}
+		if got := h.stepsOf("ev-again"); !slices.Contains(got, step.runs) || len(h.emits) != step.emits {
+			t.Fatalf("steps %v, %d emits, want %s and %d", got, len(h.emits), step.runs, step.emits)
+		}
 	}
-	h.wantOneEmit(emitBBoxB)
+	h.wantOneEmit(recBBox)
 }
 
 // The run emits after the grid pass: the grid steps of a changed area have
@@ -441,12 +510,9 @@ func TestReconcileEvents_OSMStepsReportTheirChanges(t *testing.T) {
 		t.Fatalf("enrich: %+v %v", res, err)
 	}
 
-	// Removal: a change when the area had rows, none when it had none.
-	if res, err := e.run(StepOSMRemove, StepInput{Area: a}); err != nil || !res.OSMChanged {
-		t.Fatalf("removal with rows: %+v %v", res, err)
-	}
+	// Removal: written, but no change to report.
 	if res, err := e.run(StepOSMRemove, StepInput{Area: a}); err != nil || res.OSMChanged || !res.Wrote {
-		t.Fatalf("removal without rows: %+v %v", res, err)
+		t.Fatalf("removal: %+v %v", res, err)
 	}
 }
 

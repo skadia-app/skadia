@@ -319,6 +319,10 @@ func (r *Reconciler) execute(ctx context.Context, rep tasks.Reporter, run *areaR
 	if res.OSMChanged {
 		run.osmChanged = true
 		run.attempt.OSMChanged = true
+	} else if step == StepOSMRemove && res.Wrote {
+		// The rows are gone: a change an earlier attempt still had to report
+		// has nothing left to read.
+		run.attempt.OSMChanged = false
 	}
 	if res.CellsAdded > 0 {
 		run.attempt.DEMAdded = true

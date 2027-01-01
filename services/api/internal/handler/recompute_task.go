@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -314,6 +315,9 @@ func (h *Handler) runRecomputeTask(ctx context.Context, rc tasks.RunContext) err
 		return &tasks.SkippedError{Reason: recomputeSkipNoMatchingScope, Final: true}
 	}
 	if isEvent {
+		if eventBoxes, err = h.boxesWithMapData(ctx, eventBoxes); err != nil {
+			return err
+		}
 		var matched bool
 		filter, matched, err = h.restrictRecomputeToBoxes(ctx, rc.UserID, filter, eventBoxes)
 		if err != nil {
@@ -361,6 +365,24 @@ func (h *Handler) recomputeRunPlan(ctx context.Context, named map[string]bool, i
 	}
 	plan, err = h.planRecompute(ctx, scope)
 	return plan, err == nil, err
+}
+
+// boxesWithMapData keeps the boxes of areas that have map data now. An event
+// can wait for a day: map data removed meanwhile would leave nothing to find,
+// and the run would replace good results with empty ones. The box of another
+// area that overlaps a removed one stays, if the event names it. An area moved
+// meanwhile is reported again with its new box once that is loaded.
+func (h *Handler) boxesWithMapData(ctx context.Context, boxes [][4]float64) ([][4]float64, error) {
+	if len(boxes) == 0 {
+		return nil, nil
+	}
+	areas, err := h.areasWithMapData(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(boxes, func(box [4]float64) bool {
+		return !slices.ContainsFunc(areas, func(a geodata.Area) bool { return a.BBox.LonLat() == box })
+	}), nil
 }
 
 // restrictRecomputeToBoxes narrows filter to activities that also lie in

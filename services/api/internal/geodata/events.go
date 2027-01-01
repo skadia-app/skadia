@@ -12,8 +12,9 @@ import (
 const EventChanged = "geodata.changed"
 
 // ChangedEvent is the payload of EventChanged: the bboxes of the areas whose
-// OSM rows changed (osmChanges.areaEnded), each as [minLon, minLat, maxLon,
-// maxLat], without duplicates, in the order the run ended the areas.
+// OSM rows were added or replaced (osmChanges.areaEnded), each as [minLon,
+// minLat, maxLon, maxLat], without duplicates, in the order the run ended the
+// areas.
 type ChangedEvent struct {
 	BBoxes [][4]float64 `json:"bboxes"`
 }
@@ -28,6 +29,9 @@ type osmChanges struct {
 // areaEnded records the area of run when its OSM change is to be reported by
 // this run; applied tells that the run applied (or deleted) the area.
 //
+//   - Map data that was only removed (a deleted area, or one that gave up its
+//     map data) is no change to report: the event's recompute would find none
+//     there and replace good results with empty ones.
 //   - An area the run changed and ended with an outcome (applied, failed,
 //     stopped with a recorded error, or left after the run lost it) is
 //     reported. A failed area keeps the change in its attempt
