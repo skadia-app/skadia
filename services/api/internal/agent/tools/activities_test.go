@@ -556,8 +556,8 @@ func TestTagActivityWriteToolMissingTagAsksUser(t *testing.T) {
 		Access: agent.Assistant(),
 		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-missing-tag", ToolName: "tag_activity", Args: args,
 	})
-	if err == nil || !strings.Contains(err.Error(), "TAG_NOT_FOUND") {
-		t.Fatalf("PrepareConfirmation err = %v, want TAG_NOT_FOUND", err)
+	if !errors.Is(err, errTagNotFound) {
+		t.Fatalf("PrepareConfirmation err = %v, want %v", err, errTagNotFound)
 	}
 }
 

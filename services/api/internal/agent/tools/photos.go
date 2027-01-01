@@ -74,7 +74,7 @@ func executeSearchPhotosByContent(ctx context.Context, deps *Deps, userID string
 
 	embedding, err := deps.ML.EmbedText(ctx, req.Query)
 	if err != nil {
-		return map[string]any{"query": req.Query, "photos": []map[string]any{}, "count": 0, "error": err.Error()}, nil
+		return nil, fmt.Errorf("embed photo query: %w", err)
 	}
 
 	photos := make([]map[string]any, 0, req.Limit)

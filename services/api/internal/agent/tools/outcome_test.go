@@ -26,7 +26,6 @@ func TestReadOutcomeAdapters(t *testing.T) {
 		{"suggest_route_goal", map[string]any{"status": "blocked", "reason": "missing_route_graph"}, agent.OutcomeBlocked},
 		{"query_coverage", map[string]any{"status": "partial"}, agent.OutcomeSucceeded},
 		{"query_coverage", map[string]any{"status": "unavailable"}, agent.OutcomeBlocked},
-		{"gear_service_events", map[string]any{"error": "private detail"}, agent.OutcomeFailed},
 		{"search_photos_by_content", map[string]any{"reason": "not_indexed"}, agent.OutcomeBlocked},
 		{"query_weather_at_point_time", map[string]any{"status": "not_found", "detail_status": "no_stored_weather"}, agent.OutcomeSucceeded},
 		{"query_weather_at_point_time", map[string]any{"status": "unavailable", "detail_status": "live_weather_unreachable"}, agent.OutcomeFailed},

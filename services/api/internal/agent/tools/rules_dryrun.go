@@ -34,6 +34,8 @@ var dryRunRuleInputSchema = json.RawMessage(`{
 func DryRunRuleTool() *Tool {
 	return &Tool{
 		Name:           "dry_run_rule",
+		Input:          InputHelp{OnlyAnswer: "invalid rule preview arguments: check source, dates and limits"},
+		StrictArgs:     true,
 		Description:    "Test rule conditions, or a stored rule's effects if asked. Conditions: latest 50 (500 for counts). Inclusive UTC. Note local-day differences. Give scope, skips, else. No estimates. Branch +1. Pages: reset on change, never sum.",
 		InputSchema:    dryRunRuleInputSchema,
 		Permission:     PermissionRead,
@@ -98,7 +100,7 @@ func decodeDryRunRuleArgs(args json.RawMessage) (agent.RulePreviewArgs, database
 	if in.Limit == 0 {
 		in.Limit = 3
 	}
-	if in.RuleBody != nil && validateArgs("create_automation_rule", createAutomationRuleInputSchema, in.RuleBody) != nil {
+	if in.RuleBody != nil && validateArgs("create_automation_rule", InputHelp{}, createAutomationRuleInputSchema, in.RuleBody) != nil {
 		return in, filter, invalidDraft
 	}
 	return in, filter, nil

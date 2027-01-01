@@ -29,9 +29,6 @@ func TestEveryToolDeclaresRights(t *testing.T) {
 			t.Errorf("tool %s needs exactly one form of rights, got %+v", name, entry)
 			continue
 		}
-		if tool.ExternalRead != nil {
-			t.Errorf("tool %s sets ExternalRead, which the gateway does not support", name)
-		}
 		if len(entry.ByValue) > 0 {
 			perCall++
 			nReads++

@@ -232,11 +232,11 @@ func TestSQLAgentStaysOffWithoutFunctionLimit(t *testing.T) {
 	if _, ok := errors.AsType[FreeQueriesUnavailableError](err); !ok {
 		t.Fatalf("ExecuteSQL = %v, want FreeQueriesUnavailableError", err)
 	}
-	if summary := safeToolErrorSummary(fmt.Errorf("run_sql: %w", err)); summary != freeQueriesUnavailableModelMessage || !strings.Contains(summary, "other tools") {
-		t.Errorf("summary = %q", summary)
+	result := FailedCall(Assistant(), runSQLTool, fmt.Errorf("run_sql: %w", err))
+	if result.Summary != freeQueriesUnavailableModelMessage || !strings.Contains(result.Summary, "other tools") {
+		t.Errorf("summary = %q", result.Summary)
 	}
-	var result ToolRuntimeResult
-	if result.setFailure(err); result.Outcome != OutcomeBlocked || result.ReasonCode != "unavailable" {
+	if result.Outcome != OutcomeBlocked || result.ReasonCode != "unavailable" || result.Reason != ReasonNotInstalled {
 		t.Errorf("result = %+v, want a blocked call", result)
 	}
 	drop()

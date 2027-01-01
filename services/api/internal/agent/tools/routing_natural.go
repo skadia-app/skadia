@@ -11,6 +11,7 @@ import (
 func ResolveRoutePlaceTool() *Tool {
 	return &Tool{
 		Name:        "resolve_route_place",
+		Input:       explained,
 		Description: "Resolve a named place, street, or POI from Skadia's imported map data into candidate route points. Use before asking the user for coordinates. A candidate with orientation_only is one point on a street or area: ask for an access point before planning.",
 		InputSchema: json.RawMessage(`{"type":"object","required":["query"],"properties":{"query":{"type":"string","minLength":2},"kind":{"type":"string","enum":["all","place","street","poi"]},"near":{"type":"object","properties":{"ref":{"type":"string"},"lat":{"type":"number"},"lng":{"type":"number"}},"additionalProperties":false},"bbox":{"type":"object","required":["min_lat","min_lng","max_lat","max_lng"],"properties":{"min_lat":{"type":"number"},"min_lng":{"type":"number"},"max_lat":{"type":"number"},"max_lng":{"type":"number"}},"additionalProperties":false},"limit":{"type":"integer","minimum":1,"maximum":20}},"additionalProperties":false}`),
 		Permission:  PermissionRead,
@@ -25,6 +26,7 @@ func ResolveRoutePlaceTool() *Tool {
 func ResolveUserLocationTool() *Tool {
 	return &Tool{
 		Name:        "resolve_user_location",
+		Input:       explained,
 		Description: "Resolve the current user's saved location tags into route-point refs with coordinates. Only user-owned location tags are returned.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"category":{"type":"string"},"near":{"type":"object","properties":{"lat":{"type":"number"},"lng":{"type":"number"},"ref":{"type":"string"}},"additionalProperties":false},"limit":{"type":"integer","minimum":1,"maximum":20}},"additionalProperties":false}`),
 		Permission:  PermissionRead,
@@ -36,6 +38,7 @@ func ResolveUserLocationTool() *Tool {
 func ResolveRouteFeatureTool() *Tool {
 	return &Tool{
 		Name:        "resolve_route_feature",
+		Input:       InputHelp{Explain: true, Correct: correctRouteFeature},
 		Description: "Find a summit, pass, signed trail or point of interest in the imported map data by name. A trail is a line: its point only shows where it lies, ask for an access point before planning. Lakes, rivers and forests cannot be searched.",
 		InputSchema: json.RawMessage(`{"type":"object","required":["query"],"properties":{"query":{"type":"string","minLength":2},"feature_kind":{"type":"string","enum":["all","summit","pass","trail","poi"]},"near":{"type":"object","properties":{"ref":{"type":"string"},"lat":{"type":"number"},"lng":{"type":"number"}},"additionalProperties":false},"bbox":{"type":"object","required":["min_lat","min_lng","max_lat","max_lng"],"properties":{"min_lat":{"type":"number"},"min_lng":{"type":"number"},"max_lat":{"type":"number"},"max_lng":{"type":"number"}},"additionalProperties":false},"limit":{"type":"integer","minimum":1,"maximum":20}},"additionalProperties":false}`),
 		Permission:  PermissionRead,
@@ -50,6 +53,7 @@ func ResolveRouteFeatureTool() *Tool {
 func GetRoutingCoverageTool() *Tool {
 	return &Tool{
 		Name:             "get_routing_coverage",
+		Input:            explained,
 		Description:      "Check which local map and routing data lies under route points or a bbox. Use before promising a route. Give either points and refs (at most 25) or a bbox. Data in place does not guarantee a route.",
 		InputSchema:      json.RawMessage(`{"type":"object","properties":{"place_refs":{"type":"array","maxItems":25,"items":{"type":"string"}},"feature_refs":{"type":"array","maxItems":25,"items":{"type":"string"}},"points":{"type":"array","maxItems":25,"items":{"type":"object","properties":{"ref":{"type":"string"},"lat":{"type":"number"},"lng":{"type":"number"}},"additionalProperties":false}},"bbox":{"type":"object","required":["min_lat","min_lng","max_lat","max_lng"],"properties":{"min_lat":{"type":"number"},"min_lng":{"type":"number"},"max_lat":{"type":"number"},"max_lng":{"type":"number"}},"additionalProperties":false},"profile_key":{"type":"string"},"intent":{"type":"string","enum":["resolve_only","direct","round_trip","goal","diagnostics"]}},"additionalProperties":false}`),
 		Permission:       PermissionRead,
@@ -66,6 +70,7 @@ func GetRoutingCoverageTool() *Tool {
 func AnalyzeRoutePointsTool() *Tool {
 	return &Tool{
 		Name:             "analyze_route_points",
+		Input:            explained,
 		Description:      "Measure the straight-line legs between 2 to 25 points and tell where waypoints are needed. Intents direct_route and goal_route also check the local routing data.",
 		InputSchema:      json.RawMessage(`{"type":"object","required":["points"],"properties":{"points":{"type":"array","minItems":2,"maxItems":25,"items":{"type":"object","properties":{"ref":{"type":"string"},"lat":{"type":"number"},"lng":{"type":"number"}},"additionalProperties":false}},"intent":{"type":"string","enum":["distance_only","direct_route","goal_route"]}},"additionalProperties":false}`),
 		Permission:       PermissionRead,
@@ -79,6 +84,7 @@ func AnalyzeRoutePointsTool() *Tool {
 func GetAgentServiceStatusTool() *Tool {
 	return &Tool{
 		Name:             "get_agent_service_status",
+		Input:            explained,
 		Description:      "Return cheap status for agent geocoding, weather, routing, coverage, long-distance policy, and difficulty support before promising route work.",
 		InputSchema:      json.RawMessage(`{"type":"object","properties":{"services":{"type":"array","items":{"type":"string","enum":["geocoding","weather","routing","coverage"]}},"points":{"type":"array","maxItems":25,"items":{"type":"object","properties":{"ref":{"type":"string"},"lat":{"type":"number"},"lng":{"type":"number"}},"additionalProperties":false}},"bbox":{"type":"object","required":["min_lat","min_lng","max_lat","max_lng"],"properties":{"min_lat":{"type":"number"},"min_lng":{"type":"number"},"max_lat":{"type":"number"},"max_lng":{"type":"number"}},"additionalProperties":false},"profile_key":{"type":"string"}},"additionalProperties":false}`),
 		Permission:       PermissionRead,
@@ -93,6 +99,7 @@ func GetAgentServiceStatusTool() *Tool {
 func PlanRouteBetweenTool() *Tool {
 	return &Tool{
 		Name:        "plan_route_between",
+		Input:       InputHelp{Explain: true, Correct: retiredInputs("constraints")},
 		Description: "Preview an A-to-B route using resolver refs or named lat/lng objects. The profile_key must come from list_routing_profiles. The answer has the measures, whether the route can be saved, or why not, and a route_label that tells routes apart.",
 		InputSchema: json.RawMessage(`{"type":"object","required":["from","to","profile_key"],"properties":{"from":{"type":"object","properties":{"ref":{"type":"string"},"lat":{"type":"number"},"lng":{"type":"number"}},"additionalProperties":false},"to":{"type":"object","properties":{"ref":{"type":"string"},"lat":{"type":"number"},"lng":{"type":"number"}},"additionalProperties":false},"via":{"type":"array","maxItems":23,"items":{"type":"object","properties":{"ref":{"type":"string"},"lat":{"type":"number"},"lng":{"type":"number"}},"additionalProperties":false}},"profile_key":{"type":"string"},"profile_params":{"type":"object","additionalProperties":{"type":["string","number","boolean"]}},"name_hint":{"type":"string"}},"additionalProperties":false}`),
 		Permission:  PermissionRead,

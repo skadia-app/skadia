@@ -238,10 +238,16 @@ func (ReaderUnavailableError) Error() string {
 	return "reader_unavailable: this tool reads through the read-only database access of the assistant, which this installation has not set up (READONLY_DATABASE_URL)"
 }
 
-// readerUnavailableModelMessage tells the model about a ReaderUnavailableError
-// in fixed words. It names no setting: the model can only pass on that the
+// readerUnavailableMessage tells the model about a ReaderUnavailableError in
+// fixed words. It names no setting: the model can only pass on that the
 // operator has to act and that another try changes nothing.
-const readerUnavailableModelMessage = "Error: this tool cannot read the user's data, because the assistant's read access to the database is not set up in this installation. Trying again does not help; whoever runs the installation has to set it up."
+func readerUnavailableMessage(access AccessRef) string {
+	reader := "Skadia's read access"
+	if access.IsAssistant() {
+		reader = "the assistant's read access"
+	}
+	return "Error: this tool cannot read the user's data, because " + reader + " to the database is not set up in this installation. Trying again does not help; whoever runs the installation has to set it up."
+}
 
 // FreeQueriesUnavailableError says that the database role of the free queries
 // is not set up completely, so they stay off. All other tools work.
@@ -280,16 +286,28 @@ func (e *AccessDeniedError) Error() string {
 	}
 }
 
-// modelMessage tells the model why the call was refused, in fixed words.
-func (e *AccessDeniedError) modelMessage() string {
+// explain says in fixed words why the call was refused. What the user can do
+// about it depends on the access: each one is set up in its own place.
+func (e *AccessDeniedError) explain(access AccessRef) (ToolReason, string) {
+	assistant := access.IsAssistant()
 	switch {
+	case e.Reason == ToolUnavailableRights && assistant:
+		return ReasonRightsUnavailable, "Error: the call was not run because the user's settings could not be loaded. This is a temporary problem; suggest to try again later."
 	case e.Reason == ToolUnavailableRights:
-		return "Error: the call was not run because the user's settings could not be loaded. This is a temporary problem; suggest to try again later."
-	case len(e.Areas) > 0:
-		return "Error: the call was not run because the user switched off what it needs: " + joinScopes(e.Areas) +
+		return ReasonRightsUnavailable, "Error: the call was not run because the rights of this access could not be loaded. If trying again later does not help, the user can check in Skadia whether the access still exists."
+	case e.WriteDisabled && !assistant:
+		// First, so that nobody opens an area for a change that stays closed.
+		return ReasonToolUnavailable, "Error: the call was not run because this access cannot make this change. Trying again does not help."
+	case len(e.Areas) > 0 && assistant:
+		return ReasonAreaDisabled, "Error: the call was not run because the user switched off what it needs: " + joinScopes(e.Areas) +
 			". It can be switched on in the chat settings; do not claim that the data does not exist."
+	case len(e.Areas) > 0:
+		return ReasonAreaDisabled, "Error: the call was not run because this access may not read what it needs: " + joinScopes(e.Areas) +
+			". The user can allow it in Skadia in the settings of this access; do not claim that the data does not exist."
+	case assistant:
+		return ReasonAreaDisabled, "Error: the call was not run because this change is disabled in the user's settings. It can be enabled in the chat settings."
 	default:
-		return "Error: the call was not run because this change is disabled in the user's settings. It can be enabled in the chat settings."
+		return ReasonToolUnavailable, "Error: the call was not run because this access cannot use the tool. Trying again does not help."
 	}
 }
 

@@ -223,6 +223,7 @@ func UpdateGearDefaultPredicatesTool() *Tool {
 func BatchSetActivityGearTool() *Tool {
 	return &Tool{
 		Name:                 "batch_set_activity_gear",
+		Input:                explained,
 		Description:          "Replace primary gear of previewed selection.",
 		InputSchema:          batchSetActivityGearInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -319,7 +320,7 @@ type preparedBatchGear struct {
 }
 
 func executeAddGearComponent(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	if err := validateArgs("add_gear_component", addGearComponentInputSchema, args); err != nil {
+	if err := validateArgs("add_gear_component", InputHelp{}, addGearComponentInputSchema, args); err != nil {
 		return nil, err
 	}
 	var in addGearComponentArgs
@@ -370,7 +371,7 @@ func executeAddGearComponent(ctx context.Context, deps *WriteExecutionDeps, user
 }
 
 func executeUpdateGearComponentStatus(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	if err := validateArgs("update_gear_component_status", updateGearComponentStatusInputSchema, args); err != nil {
+	if err := validateArgs("update_gear_component_status", InputHelp{}, updateGearComponentStatusInputSchema, args); err != nil {
 		return nil, err
 	}
 	var in updateGearComponentStatusArgs
@@ -392,7 +393,7 @@ func executeUpdateGearComponentStatus(ctx context.Context, deps *WriteExecutionD
 }
 
 func executeRecordGearServiceEvent(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	if err := validateArgs("record_gear_service_event", recordGearServiceEventInputSchema, args); err != nil {
+	if err := validateArgs("record_gear_service_event", InputHelp{}, recordGearServiceEventInputSchema, args); err != nil {
 		return nil, err
 	}
 	var in recordGearServiceEventArgs
@@ -495,7 +496,7 @@ func executeCreateChainRotation(ctx context.Context, deps *WriteExecutionDeps, u
 }
 
 func executeUpdateGearDefaultPredicates(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	if err := validateArgs("update_gear_default_predicates", updateGearDefaultPredicatesInputSchema, args); err != nil {
+	if err := validateArgs("update_gear_default_predicates", InputHelp{}, updateGearDefaultPredicatesInputSchema, args); err != nil {
 		return nil, err
 	}
 	var in updateGearDefaultPredicatesArgs
@@ -666,7 +667,7 @@ func ownedComponentName(ctx context.Context, deps *Deps, componentID, userID str
 }
 
 func parseCreateChainRotationArgs(args json.RawMessage) (createChainRotationArgs, error) {
-	if err := validateArgs("create_chain_rotation", createChainRotationInputSchema, args); err != nil {
+	if err := validateArgs("create_chain_rotation", InputHelp{}, createChainRotationInputSchema, args); err != nil {
 		return createChainRotationArgs{}, err
 	}
 	var in createChainRotationArgs

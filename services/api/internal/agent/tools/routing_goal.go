@@ -64,6 +64,11 @@ func (g difficultyGrade) limit() *int {
 func SuggestRouteGoalTool() *Tool {
 	return &Tool{
 		Name: "suggest_route_goal",
+		Input: InputHelp{Explain: true, Correct: retiredInputs(
+			"end", "target_duration_min", "elevation_mode", "preferences", "landscape_prefs",
+			"target_feature_refs", "near_feature_refs", "along_feature_refs", "avoid_feature_refs",
+			"difficulty.max_via_ferrata", "difficulty.climbing_grade", "difficulty.difficulty_intent",
+		)},
 		Description: "Suggest round trips from a start point with a chosen routing profile. profile_key is a key from list_routing_profiles suited for round_trip. " +
 			"Distance and ascent are wishes: report what each variant achieves. Difficulty limits only cover ways with a known grade and promise no safety. " +
 			"Without a sport_query promise no sport. Suggestions cannot be saved.",

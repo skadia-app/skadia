@@ -79,6 +79,12 @@ type Tool struct {
 	// Bound ties a reserved call to its request, card and deadline.
 	Bound *BoundWrite
 
+	// StrictArgs marks a read tool that checks its arguments itself. It gets
+	// them as they were sent, made-up consent included, and refuses them.
+	StrictArgs bool
+	// Input says how the tool answers arguments it cannot use.
+	Input InputHelp
+
 	Permission           Permission
 	RequiresConfirmation bool
 	AuditMode            AuditMode
@@ -220,7 +226,6 @@ type Deps struct {
 	// Access loads the rights of the access a request names. Without it the
 	// assistant reads nothing but public data.
 	Access             agent.AccessLoader
-	ExternalConsent    *ExternalReadConsentManager
 	CapabilityProvider func(context.Context) capabilities.Capabilities
 }
 
@@ -319,7 +324,9 @@ func (e adminRequiredError) Error() string {
 	return "admin privileges required for tool: " + string(e)
 }
 
-func (adminRequiredError) Is(err error) bool { return err == agent.ErrToolForbidden }
+func (adminRequiredError) Is(err error) bool {
+	return err == agent.ErrToolForbidden || err == agent.ErrToolNotForAccess
+}
 
 // requireAdminAccess enforces Tool.RequiresAdmin fail-closed across all tool
 // execution entry points, verifying both the caller's admin flag and (when DB
@@ -400,6 +407,8 @@ type FeatureUnavailableError struct {
 func (e FeatureUnavailableError) Error() string {
 	return fmt.Sprintf("feature_unavailable: tool %s requires %s: %s", e.Tool, e.Capability, e.Reason)
 }
+
+func (FeatureUnavailableError) Is(err error) bool { return err == agent.ErrFunctionUnavailable }
 
 func (r *Registry) ValidateSchemas() error {
 	for _, name := range r.sortedNames() {

@@ -349,7 +349,7 @@ func TestToolsWithoutReaderAreUnavailable(t *testing.T) {
 	if prepared != nil || !errors.Is(err, agent.ReaderUnavailableError{}) {
 		t.Fatalf("bulk_tag_activities without a reader = %v, %v; want nothing prepared and ReaderUnavailableError", prepared, err)
 	}
-	if got := refusedCall(err); got.Outcome != agent.OutcomeBlocked || got.ReasonCode != "unavailable" || got.Result != nil {
+	if got := agent.FailedCall(agent.Assistant(), "bulk_tag_activities", err); got.Outcome != agent.OutcomeBlocked || got.ReasonCode != "unavailable" || got.Result != nil {
 		t.Fatalf("refused write = %+v, want a blocked call without data", got)
 	}
 

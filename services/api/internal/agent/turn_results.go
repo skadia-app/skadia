@@ -84,7 +84,7 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 			ChoiceStep: exposure.choosing, WriteTrust: trust,
 		}, sink)
 		// Foreign content is independent of success, visibility and replay.
-		if a.resultHasForeignText(call.Name, args) {
+		if !result.NoForeignText {
 			trust.MarkForeignContent(ctx)
 		}
 		if result.AskUser {
@@ -102,15 +102,15 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 	}
 	if err != nil {
 		slog.Warn("agent tool execution failed", "tool", call.Name, "error", err)
-		result.setFailure(err)
-	}
-	if call.Name == "run_sql" && err != nil && result.Outcome == OutcomeFailed {
-		result.Summary = "The query failed."
-		if code, hint, deterministic := SQLDiagnostic(err); code != "" {
-			result.ReasonCode, result.Summary = code, hint
-			if deterministic {
+		// The core finishes its results. A runtime that returns a bare error
+		// gets the same translation.
+		if result.Outcome == "" {
+			result = FailedCall(Assistant(), call.Name, err)
+		}
+		if call.Name == runSQLTool && result.Outcome == OutcomeFailed {
+			if code, _, deterministic := SQLDiagnostic(err); deterministic {
 				turn.sqlFailures++
-				if code != "sql_arguments" {
+				if code != string(ErrSQLArguments) {
 					turn.failedSQL = SQLInputHash(args)
 				}
 			}

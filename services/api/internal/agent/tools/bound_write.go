@@ -205,7 +205,7 @@ func (e *ExecutionEnvelope) boundPayload(ctx context.Context, tool *Tool, req Co
 // slot is taken. The rights are those of today.
 func (e *ExecutionEnvelope) repeatEarlierInput(ctx context.Context, tool *Tool, req ConfirmableActionRequest, interactive bool) (*PreparedAction, error) {
 	earlier := tool.Bound.Earlier
-	if earlier == nil || validateArgs(tool.Name, earlier.Schema, req.Args) != nil {
+	if earlier == nil || validateArgs(tool.Name, tool.Input, earlier.Schema, req.Args) != nil {
 		return nil, nil
 	}
 	ctx, no := e.authorizeArgs(ctx, ToolExecutionRequest{UserID: req.UserID, Access: req.Caller.Access, ToolName: tool.Name, Args: req.Args, IsAdmin: req.Caller.IsAdmin}, earlier.Schema)

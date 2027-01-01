@@ -199,6 +199,12 @@ func (r *fixtureToolRuntime) ResultHasForeignText(toolName string, args json.Raw
 }
 
 func (r *fixtureToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeRequest, sink agent.SSESink) (agent.ToolRuntimeResult, error) {
+	result, err := r.execute(ctx, req, sink)
+	result.NoForeignText = !r.ResultHasForeignText(req.ToolName, req.Args)
+	return result, err
+}
+
+func (r *fixtureToolRuntime) execute(ctx context.Context, req agent.ToolRuntimeRequest, sink agent.SSESink) (agent.ToolRuntimeResult, error) {
 	record := recordedToolCall{ModelCall: r.modelCall, Outcome: "not_executed", Tool: req.ToolName, Args: append(json.RawMessage(nil), req.Args...)}
 	defer func() {
 		r.mu.Lock()

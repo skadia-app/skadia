@@ -99,6 +99,8 @@ type activitySelectionPlan struct {
 func PreviewActivitySelectionTool() *Tool {
 	return &Tool{
 		Name:           "preview_activity_selection",
+		Input:          InputHelp{Explain: true, Numbers: aggregateDistanceBounds},
+		StrictArgs:     true,
 		Description:    "Preview an activity selection for a change.",
 		InputSchema:    previewActivitySelectionInputSchema,
 		Permission:     PermissionRead,

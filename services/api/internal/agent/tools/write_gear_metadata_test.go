@@ -951,7 +951,7 @@ func TestUpdateGearMetadataInputValidationAndCompatibility(t *testing.T) {
 		}`)
 		// Positive control: old valid payload passes the reconstructed schema.
 		oldValidArgs := json.RawMessage(fmt.Sprintf(`{"gear_id":"%s","fields":{"attributes":{"material":"aluminum"}}}`, tankID))
-		if err := validateArgs("update_gear_metadata", reconstructedLegacyUpdateGearSchema, oldValidArgs); err != nil {
+		if err := validateArgs("update_gear_metadata", explained, reconstructedLegacyUpdateGearSchema, oldValidArgs); err != nil {
 			t.Fatalf("positive control failed on reconstructed legacy schema: %v", err)
 		}
 
@@ -972,7 +972,7 @@ func TestUpdateGearMetadataInputValidationAndCompatibility(t *testing.T) {
 		if pending == nil {
 			t.Fatal("missing pending confirmation for prepared args")
 		}
-		err = validateArgs("update_gear_metadata", reconstructedLegacyUpdateGearSchema, pending.Args)
+		err = validateArgs("update_gear_metadata", explained, reconstructedLegacyUpdateGearSchema, pending.Args)
 		inputErr, ok := errors.AsType[agent.ToolInputError](err)
 		if !ok || inputErr.Error() != "fields contains an unknown field" {
 			t.Fatalf("reconstructed legacy schema err = %T (%v), want ToolInputError(%q)", err, err, "fields contains an unknown field")

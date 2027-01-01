@@ -356,11 +356,11 @@ func TestCreateAutomationRuleWriteToolChecksRunTaskSchedule(t *testing.T) {
 
 func TestRuleToolSchemaCoversBranchesAndExplicitClears(t *testing.T) {
 	branch := `[{"type":"if","condition_groups":[{"conditions":[{"field":"gear_id","op":"is_null"},{"field":"has_sensor_type","op":"contains_all","value":["bike_power"]},{"field":"geofence","op":"eq","value":{"check":"dwell","lat":1,"lon":1,"radius_m":50,"min_dwell_s":1800}}]}],"actions":[{"action":"set_virtual","params":{"virtual":false}}]}]`
-	if err := validateArgs("create_automation_rule", createAutomationRuleInputSchema, json.RawMessage(`{"name":"Sample","branches":`+branch+`}`)); err != nil {
+	if err := validateArgs("create_automation_rule", InputHelp{}, createAutomationRuleInputSchema, json.RawMessage(`{"name":"Sample","branches":`+branch+`}`)); err != nil {
 		t.Fatal(err)
 	}
 	patch := json.RawMessage(`{"rule_id":"example","fields":{"branches":null,"condition_groups":null,"conditions":[{"field":"gear_id","op":"is_null"}]}}`)
-	if err := validateArgs("update_automation_rule", updateAutomationRuleInputSchema, patch); err != nil {
+	if err := validateArgs("update_automation_rule", InputHelp{}, updateAutomationRuleInputSchema, patch); err != nil {
 		t.Fatal(err)
 	}
 	var in updateAutomationRuleArgs

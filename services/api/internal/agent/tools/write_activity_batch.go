@@ -57,6 +57,7 @@ type preparedBulkTag struct {
 func BulkTagActivitiesTool() *Tool {
 	return &Tool{
 		Name:                 "bulk_tag_activities",
+		Input:                explained,
 		Description:          "Add or remove a tag on a previewed selection.",
 		InputSchema:          bulkTagActivitiesInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -128,6 +129,10 @@ type assignmentPlan struct {
 
 type readActivityIDs func(ctx context.Context, tx pgx.Tx, userID string, cal database.OutingCalendar) ([]string, error)
 
+// errTagNotFound says that the tag of an assignment does not exist yet. The
+// chat then asks whether to create it.
+const errTagNotFound = agent.ToolInputError("the tag does not exist yet")
+
 func planAssignment(ctx context.Context, deps *Deps, userID, tagName, mode string, read readActivityIDs) (assignmentPlan, error) {
 	plan := assignmentPlan{tagName: tagName, mode: mode}
 	if tagName == "" {
@@ -146,7 +151,7 @@ func planAssignment(ctx context.Context, deps *Deps, userID, tagName, mode strin
 		}
 		if tag == nil {
 			if mode == "add" {
-				return fmt.Errorf("TAG_NOT_FOUND")
+				return errTagNotFound
 			}
 			return agent.ToolInputError("tag not found; check the tag name")
 		}
@@ -240,7 +245,7 @@ func executeBulkTagActivities(ctx context.Context, deps *WriteExecutionDeps, use
 
 // decodePrepared reads arguments that only the preparation may have made.
 func decodePrepared(tool string, schema, raw json.RawMessage, into any) error {
-	if err := validateArgs(tool, schema, raw); err != nil {
+	if err := validateArgs(tool, explained, schema, raw); err != nil {
 		return err
 	}
 	return json.Unmarshal(raw, into)

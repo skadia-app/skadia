@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,10 @@ import (
 // ExecuteConfirmedAction, RecordDeclinedAction and GetActionStatus. The first
 // two check the rights themselves. Declining and asking for the status stay
 // possible after a right was taken away.
+//
+// What Read returns is finished: outcome, reason, a text without internals and
+// whether third parties can have written part of it. The error next to it is
+// for the log only. Finish does the same for the steps of a write.
 type Gateway struct {
 	*ExecutionEnvelope
 	Limiter *ToolQuotaLimiter
@@ -35,9 +40,6 @@ type Gateway struct {
 func NewGateway(reg *Registry, deps *Deps) *Gateway {
 	if deps == nil {
 		deps = &Deps{}
-	}
-	if deps.ExternalConsent == nil {
-		deps.ExternalConsent = NewExternalReadConsentManager(0)
 	}
 	return &Gateway{ExecutionEnvelope: NewExecutionEnvelope(reg, deps), Limiter: NewToolQuotaLimiterWithDB(deps.DB)}
 }
@@ -89,7 +91,7 @@ func (r *Registry) decide(name string, q decision) *refusal {
 		if q.schema != nil {
 			schema = q.schema
 		}
-		if err := validateArgs(tool.Name, schema, q.args); err != nil {
+		if err := validateArgs(tool.Name, tool.Input, schema, q.args); err != nil {
 			return &refusal{"", err}
 		}
 	}
@@ -283,12 +285,40 @@ type ReadOutcome struct {
 	Question *ReadQuestion
 }
 
+// Finish completes the result of a call for whoever asked for it. After an
+// error the result says what may be known about it, except that an outcome
+// nobody knows stays unknown.
+func (g *Gateway) Finish(req ToolExecutionRequest, result agent.ToolRuntimeResult, err error) agent.ToolRuntimeResult {
+	if err != nil && result.Outcome != agent.OutcomeUnknown {
+		result = agent.FailedCall(req.Access, req.ToolName, err)
+	}
+	if g != nil && g.Registry != nil {
+		result.NoForeignText = !RegistryResultHasForeignText(g.Registry, req.ToolName, req.Args)
+		tool, known := g.Registry.Get(req.ToolName)
+		result.PreviewOnly = known && tool.isPreview()
+	}
+	return result
+}
+
 // Read runs a read or preview tool: decision, hourly quota, time limit and
-// audit. A refusal is an error, and Result then carries its status.
+// audit. After an error, a refusal included, Result says what happened.
 func (g *Gateway) Read(ctx context.Context, req ReadRequest) (ReadOutcome, error) {
+	outcome, err := g.callRead(ctx, req)
+	outcome.Result = g.Finish(req.ToolExecutionRequest, outcome.Result, err)
+	return outcome, err
+}
+
+func (g *Gateway) callRead(ctx context.Context, req ReadRequest) (ReadOutcome, error) {
+	// Consent is never an argument. A tool that checks its arguments itself
+	// gets them as they are and refuses the unknown field.
+	if g != nil && g.Registry != nil {
+		if tool, ok := g.Registry.Get(req.ToolName); ok && tool.Permission == PermissionRead && !tool.StrictArgs {
+			req.Args = withoutConsentArgs(req.Args)
+		}
+	}
 	callCtx, no := g.authorize(ctx, req.ToolExecutionRequest)
 	if no != nil {
-		return ReadOutcome{Result: refusedCall(no.err)}, no.err
+		return ReadOutcome{}, no.err
 	}
 	tool, _ := g.Registry.Get(req.ToolName)
 	var quota *ToolQuotaState
@@ -304,7 +334,18 @@ func (g *Gateway) Read(ctx context.Context, req ReadRequest) (ReadOutcome, error
 		}
 	}
 	// Local hits return at once. Only audited tools never ask.
-	if req.CanAsk && (tool.AuditMode == "" || tool.AuditMode == AuditNone) {
+	canAsk := req.CanAsk && (tool.AuditMode == "" || tool.AuditMode == AuditNone)
+	if tool.ExternalRead != nil && tool.ExternalRead.Policy == ExternalReadPolicyManualConfirm {
+		if !canAsk {
+			return ReadOutcome{Result: runtimeResult(map[string]any{
+				"status":          "requires_user_confirmation",
+				"external_status": "requires_user_confirmation",
+				"blocking_reason": "requires_user_confirmation",
+			}, agent.OutcomeBlocked, "confirmation_required")}, nil
+		}
+		return ReadOutcome{Question: g.declaredQuestion(tool, req.ToolExecutionRequest, quota)}, nil
+	}
+	if canAsk {
 		callCtx = withInteractiveExternalConfirm(callCtx)
 	}
 	value, err := g.runRead(callCtx, tool, req.ToolExecutionRequest)
@@ -315,6 +356,20 @@ func (g *Gateway) Read(ctx context.Context, req ReadRequest) (ReadOutcome, error
 		}}, nil
 	}
 	return finishRead(ctx, tool, value, quota, err)
+}
+
+// declaredQuestion asks before a tool runs that declares an external lookup.
+func (g *Gateway) declaredQuestion(tool *Tool, req ToolExecutionRequest, quota *ToolQuotaState) *ReadQuestion {
+	purpose := cmp.Or(tool.ExternalRead.Purpose, tool.Name)
+	var args any
+	if parsed, err := decodeReadArgs(req.Args); err == nil {
+		args = sanitizeAuditValue(parsed)
+	}
+	return &ReadQuestion{
+		Purpose: purpose, Summary: fmt.Sprintf("Run external query for %s (%s)?", tool.Name, purpose),
+		Preview: map[string]any{"kind": "external_read", "purpose": purpose, "tool": tool.Name, "args": args},
+		gateway: g, req: req, quota: quota,
+	}
 }
 
 // ReadQuestion is an external lookup that waits for the user's consent. It
@@ -336,12 +391,18 @@ var errReadQuestionAnswered = errors.New("external lookup was already answered")
 // Approve runs the tool with the lookup released. It checks the rights again
 // and starts a new time limit; the quota was charged with the first run.
 func (q *ReadQuestion) Approve(ctx context.Context) (ReadOutcome, error) {
+	outcome, err := q.approve(ctx)
+	outcome.Result = q.gateway.Finish(q.req, outcome.Result, err)
+	return outcome, err
+}
+
+func (q *ReadQuestion) approve(ctx context.Context) (ReadOutcome, error) {
 	if q.answered.Swap(true) {
 		return ReadOutcome{}, errReadQuestionAnswered
 	}
 	callCtx, no := q.gateway.authorize(ctx, q.req)
 	if no != nil {
-		return ReadOutcome{Result: refusedCall(no.err)}, no.err
+		return ReadOutcome{}, no.err
 	}
 	tool, _ := q.gateway.Registry.Get(q.req.ToolName)
 	value, err := q.gateway.runRead(withExternalReadApproval(callCtx, tool.Name, q.Purpose, q.plan), tool, q.req)
@@ -351,13 +412,13 @@ func (q *ReadQuestion) Approve(ctx context.Context) (ReadOutcome, error) {
 // Decline returns the result of a lookup the user did not release.
 func (q *ReadQuestion) Decline(reason string) (agent.ToolRuntimeResult, error) {
 	if q.answered.Swap(true) {
-		return agent.ToolRuntimeResult{}, errReadQuestionAnswered
+		return q.gateway.Finish(q.req, agent.ToolRuntimeResult{}, errReadQuestionAnswered), errReadQuestionAnswered
 	}
 	declined := declinedExternalRead(reason, q.Purpose)
 	if q.quota != nil {
 		declined = withToolQuotaState(declined, *q.quota)
 	}
-	return declinedRead(declined), nil
+	return q.gateway.Finish(q.req, declinedRead(declined), nil), nil
 }
 
 func declinedExternalRead(reason, purpose string) any {
@@ -370,28 +431,12 @@ func declinedExternalRead(reason, purpose string) any {
 	}
 }
 
-// refusedCall is the status of a call that was not run. Refusals block it;
-// everything else, invalid arguments included, is a failed call.
-func refusedCall(err error) agent.ToolRuntimeResult {
-	_, denied := errors.AsType[*agent.AccessDeniedError](err)
-	_, admin := errors.AsType[adminRequiredError](err)
-	_, capability := errors.AsType[FeatureUnavailableError](err)
-	_, reader := errors.AsType[agent.ReaderUnavailableError](err)
-	_, queries := errors.AsType[agent.FreeQueriesUnavailableError](err)
-	if denied || admin || capability || reader || queries {
-		return runtimeResult(nil, agent.OutcomeBlocked, "unavailable")
-	}
-	return agent.ToolRuntimeResult{}
-}
-
 func finishRead(ctx context.Context, tool *Tool, value any, quota *ToolQuotaState, err error) (ReadOutcome, error) {
 	if status := contextBlockStatus(ctx, err); status != "" {
 		return ReadOutcome{Result: interruptedRead(status)}, nil
 	}
 	if err != nil {
-		// A refusal that only shows while the tool runs carries its status
-		// like one decided before the run.
-		return ReadOutcome{Result: refusedCall(err)}, err
+		return ReadOutcome{}, err
 	}
 	if quota != nil {
 		value = withToolQuotaState(value, *quota)
@@ -415,14 +460,25 @@ func (g *Gateway) runRead(ctx context.Context, tool *Tool, req ToolExecutionRequ
 	case tool.AuditMode == AuditRead:
 		run = func(ctx context.Context) (any, error) { return g.auditedRead(ctx, tool, req) }
 	}
-	return runWithTimeout(ctx, tool.Timeout, run)
+	// The chat answers at once. Any other caller counts its running calls and
+	// learns from the return that the work is over.
+	return runWithTimeout(ctx, tool.Timeout, !req.Access.IsAssistant(), run)
 }
 
-func runWithTimeout(ctx context.Context, limit time.Duration, run func(context.Context) (any, error)) (any, error) {
+// runWithTimeout returns when the time is up or the caller is gone. With
+// untilDone it returns only after run did, with the same error.
+func runWithTimeout(ctx context.Context, limit time.Duration, untilDone bool, run func(context.Context) (any, error)) (any, error) {
 	if limit > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, limit)
 		defer cancel()
+	}
+	if untilDone {
+		value, err := run(ctx)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return value, err
 	}
 	type outcome struct {
 		value any

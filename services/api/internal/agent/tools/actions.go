@@ -825,9 +825,9 @@ func (e *ExecutionEnvelope) preparePayload(ctx context.Context, tool *Tool, prep
 // checkPreparedArgs validates what the preparation made of a request.
 func (t *Tool) checkPreparedArgs(args json.RawMessage) error {
 	if t.Bound != nil && len(t.Bound.PreparedSchema) > 0 {
-		return validateArgs(t.Name, t.Bound.PreparedSchema, args)
+		return validateArgs(t.Name, t.Input, t.Bound.PreparedSchema, args)
 	}
-	return validateArgs(t.Name, t.InputSchema, args)
+	return validateArgs(t.Name, t.Input, t.InputSchema, args)
 }
 
 func previewFromPreparedOrArgs(preview any, toolName string, args json.RawMessage) any {

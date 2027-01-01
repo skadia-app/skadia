@@ -32,6 +32,7 @@ type savePlannedRouteArgs struct {
 func SavePlannedRouteTool() *Tool {
 	return &Tool{
 		Name:                 "save_planned_route",
+		Input:                explained,
 		Description:          "Save the calculated route of a route_preview_token after user confirmation. Pass the full token of the route the user means, never its route_label or a guess. If it is unclear which route is meant, ask by length and route_label; if its token is missing or gone, plan it again.",
 		InputSchema:          json.RawMessage(`{"type":"object","required":["preview_token","name","sport_type"],"properties":{"preview_token":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1},"description":{"type":"string"},"sport_type":{"type":"string","minLength":1},"sub_type":{"type":"string"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"}},"additionalProperties":false}`),
 		Permission:           PermissionWriteSafe,

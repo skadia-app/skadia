@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
@@ -517,7 +518,7 @@ func executeGearServiceEvents(ctx context.Context, deps *Deps, userID string, ar
 		return nil, fmt.Errorf("parse gear_service_events args: %w", err)
 	}
 	if strings.TrimSpace(req.GearID) == "" && strings.TrimSpace(req.ComponentID) == "" {
-		return map[string]any{"error": "Either gear_id or component_id is required", "events": []map[string]any{}}, nil
+		return nil, agent.ToolInputError("gear_id or component_id is required")
 	}
 	pool, err := requireReadPool(deps, "gear_service_events")
 	if err != nil {

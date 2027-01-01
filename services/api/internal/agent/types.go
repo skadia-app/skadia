@@ -199,10 +199,17 @@ type ToolRuntimeRequest struct {
 
 type ToolRuntimeResult struct {
 	ResultStatus
-	Result   any
-	Summary  string
-	AskUser  bool
-	Question string
+	// Reason is why the call did not succeed. It is empty for a success and
+	// for an outcome nobody knows.
+	Reason ToolReason
+	Result any
+	// Summary is the text of the result, always without internals.
+	Summary string
+	// NoForeignText says that nothing in the result was written by third
+	// parties. A result that says nothing can contain such text.
+	NoForeignText bool
+	AskUser       bool
+	Question      string
 	// QuestionCode and QuestionParams are the code of the question
 	// (CodeCreateMissingObject); Question is its English fallback.
 	QuestionCode   string

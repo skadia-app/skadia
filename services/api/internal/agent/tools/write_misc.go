@@ -100,6 +100,7 @@ var preparedRecomputeSchema = json.RawMessage(`{
 func StartRecomputeActivitiesTool() *Tool {
 	return &Tool{
 		Name:                 "start_recompute_activities",
+		Input:                explained,
 		Description:          "Recompute gear/lift data of previewed IDs.",
 		InputSchema:          json.RawMessage(`{"type":"object","required":["selection_ref"],"properties":{"selection_ref":{"type":"string"},"scope":` + recomputeScopeSchema + `},"additionalProperties":false}`),
 		Permission:           PermissionWriteSafe,

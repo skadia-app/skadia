@@ -23,7 +23,7 @@ func TestSearchPhotosByContentSchemaValid(t *testing.T) {
 	}
 }
 
-func TestSearchPhotosByContentMissingMLServiceReturnsEmptyPhotos(t *testing.T) {
+func TestSearchPhotosByContentMissingMLServiceFails(t *testing.T) {
 	ctx := context.Background()
 	db := openPhotoSearchTestDB(t)
 	userID := "00000000-0000-0000-0000-00000000c101"
@@ -37,12 +37,8 @@ func TestSearchPhotosByContentMissingMLServiceReturnsEmptyPhotos(t *testing.T) {
 	defer server.Close()
 
 	got, err := executeSearchPhotosByContent(ctx, &Deps{DB: db, Readonly: testdb.OpenReadonly(t), ML: ml.NewClient(server.URL)}, userID, json.RawMessage(`{"query":"lake"}`))
-	if err != nil {
-		t.Fatalf("executeSearchPhotosByContent: %v", err)
-	}
-	result := got.(map[string]any)
-	if result["count"] != 0 || result["error"] == nil {
-		t.Fatalf("unexpected result: %#v", result)
+	if err == nil || got != nil {
+		t.Fatalf("executeSearchPhotosByContent = %v, %v, want the error of the service", got, err)
 	}
 }
 

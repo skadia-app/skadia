@@ -13,6 +13,7 @@ import (
 func ListTagsTool() *Tool {
 	return &Tool{
 		Name:        "list_tags",
+		Input:       catalogInput,
 		Description: "Page selectable tags by stored name (5 by default), most outings first with activity access. Import eligibility is for conditions only. Labels may translate or collide. Page past capped searches, ask by ID if unclear. Never select by position, translation or shortened name. Restart if rights or order change.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":20}},"additionalProperties":false}`),
 		Permission:  PermissionRead, IsUserOwned: true, Replay: ReplayNever,

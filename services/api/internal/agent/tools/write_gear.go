@@ -133,6 +133,7 @@ func CreateGearTool() *Tool {
 func UpdateGearMetadataTool() *Tool {
 	return &Tool{
 		Name:                 "update_gear_metadata",
+		Input:                explained,
 		Description:          "Update safe metadata fields on an existing gear item after user confirmation.",
 		InputSchema:          updateGearMetadataInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -211,7 +212,7 @@ type setActivityGearArgs struct {
 }
 
 func executeCreateGear(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	if err := validateArgs("create_gear", createGearInputSchema, args); err != nil {
+	if err := validateArgs("create_gear", InputHelp{}, createGearInputSchema, args); err != nil {
 		return nil, err
 	}
 	var in createGearArgs
@@ -268,7 +269,7 @@ func executeCreateGear(ctx context.Context, deps *WriteExecutionDeps, userID str
 }
 
 func parseUpdateGearMetadataArgs(args json.RawMessage) (updateGearMetadataArgs, database.GearMetadataPatch, error) {
-	if err := validateArgs("update_gear_metadata", updateGearMetadataInputSchema, args); err != nil {
+	if err := validateArgs("update_gear_metadata", explained, updateGearMetadataInputSchema, args); err != nil {
 		return updateGearMetadataArgs{}, database.GearMetadataPatch{}, err
 	}
 	var in updateGearMetadataArgs
@@ -454,7 +455,7 @@ func updateGear(ctx context.Context, deps *WriteExecutionDeps, userID, gearID st
 }
 
 func executeRetireGear(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	if err := validateArgs("retire_gear", retireGearInputSchema, args); err != nil {
+	if err := validateArgs("retire_gear", InputHelp{}, retireGearInputSchema, args); err != nil {
 		return nil, err
 	}
 	var in retireGearArgs
@@ -485,7 +486,7 @@ func executeRetireGear(ctx context.Context, deps *WriteExecutionDeps, userID str
 }
 
 func executeSetActivityGear(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	if err := validateArgs("set_activity_gear", setActivityGearInputSchema, args); err != nil {
+	if err := validateArgs("set_activity_gear", InputHelp{}, setActivityGearInputSchema, args); err != nil {
 		return nil, err
 	}
 	var in setActivityGearArgs

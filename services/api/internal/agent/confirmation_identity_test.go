@@ -489,8 +489,7 @@ func TestChatRegistrationConflictStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := m.RegisterChat(t.Context(), p)
-	var result ToolRuntimeResult
-	result.setFailure(err)
+	result := FailedCall(Assistant(), "tool", err)
 	if result.Outcome != OutcomeBlocked || result.ReasonCode != "call_conflict" {
 		t.Fatalf("conflict: %+v", result)
 	}

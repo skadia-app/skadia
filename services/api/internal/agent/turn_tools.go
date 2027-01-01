@@ -3,13 +3,9 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
-
-	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
 
 // notExecutedToolResult is the tool result of a registry call over the
@@ -166,113 +162,6 @@ func (a *Agent) historyHasForeignText(history []ChatHistoryMessage) bool {
 		}
 	}
 	return false
-}
-
-// ToolInputError is a model-visible correction. Construct it only from fixed
-// field names and reasons, never from an underlying error or raw arguments.
-type ToolInputError string
-
-func (e ToolInputError) Error() string { return string(e) }
-
-// These errors decide what the model reads about a failed call. The wording of
-// any other error says nothing about its cause and is never looked at.
-var (
-	ErrUnknownTool    = errors.New("unknown tool")
-	ErrToolNotOffered = errors.New("tool is not available for this turn")
-	// ErrToolForbidden is the one answer for entries that belong to somebody
-	// else and entries that do not exist.
-	ErrToolForbidden = errors.New("FORBIDDEN")
-	ErrToolArguments = errors.New("INVALID_ARGUMENT")
-)
-
-type argumentError struct{ cause error }
-
-func (e argumentError) Error() string   { return e.cause.Error() }
-func (e argumentError) Unwrap() error   { return e.cause }
-func (argumentError) Is(err error) bool { return err == ErrToolArguments }
-
-// ArgumentError marks an error as caused by the arguments of the call. The
-// model learns only that, not the text of the error.
-func ArgumentError(err error) error {
-	if err == nil {
-		return nil
-	}
-	return argumentError{err}
-}
-
-// isArgumentError also knows the errors with which the database and the rules
-// refuse a value of the call.
-func isArgumentError(err error) bool {
-	return errors.Is(err, ErrToolArguments) ||
-		errors.Is(err, rules.ErrInvalidConditionValue) || errors.Is(err, rules.ErrInvalidActionParams) ||
-		rules.IsSportTaxonomyValidationError(err) ||
-		errors.Is(err, database.ErrRuleReference) || errors.Is(err, database.ErrInvalidRuleReference) ||
-		errors.Is(err, database.ErrWorkshopInvalid) || errors.Is(err, database.ErrInvalidPurchaseDate) || database.IsUnreadableValue(err)
-}
-
-// ErrRoutePreviewGone is the one answer for every route preview that cannot
-// be used. The preview may be gone because it was saved, so it does not ask
-// for a new route right away.
-const ErrRoutePreviewGone = ToolInputError("the route preview is no longer available; look whether the route is already saved before planning it again")
-
-func (r *ToolRuntimeResult) setFailure(err error) {
-	r.Summary = safeToolErrorSummary(err)
-	if r.Outcome != OutcomeBlocked {
-		r.Outcome = OutcomeFailed
-		r.ReasonCode = "execution_failed"
-	}
-	_, denied := errors.AsType[*AccessDeniedError](err)
-	_, noReader := errors.AsType[ReaderUnavailableError](err)
-	_, noQueries := errors.AsType[FreeQueriesUnavailableError](err)
-	input, invalid := errors.AsType[ToolInputError](err)
-	switch {
-	case denied, noReader, noQueries:
-		r.Outcome, r.ReasonCode = OutcomeBlocked, "unavailable"
-	case errors.Is(err, ErrReadAuditConflict), errors.Is(err, ErrConfirmationConflict):
-		r.Outcome, r.ReasonCode = OutcomeBlocked, "call_conflict"
-	case errors.Is(err, context.DeadlineExceeded):
-		r.ReasonCode = "timeout"
-	case errors.Is(err, context.Canceled):
-		r.ReasonCode = "cancelled"
-	case invalid && r.Outcome == OutcomeFailed:
-		r.ReasonCode, r.Summary = "invalid_input", input.Error()
-		if input == ErrRoutePreviewGone {
-			r.ReasonCode = "route_preview_gone"
-		}
-	}
-}
-
-func safeToolErrorSummary(err error) string {
-	if err == nil {
-		return "Error: tool execution failed"
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "Error: tool execution timed out"
-	}
-	if errors.Is(err, context.Canceled) {
-		return "Error: tool execution cancelled"
-	}
-	if denied, ok := errors.AsType[*AccessDeniedError](err); ok {
-		return denied.modelMessage()
-	}
-	if _, ok := errors.AsType[ReaderUnavailableError](err); ok {
-		return readerUnavailableModelMessage
-	}
-	if _, ok := errors.AsType[FreeQueriesUnavailableError](err); ok {
-		return freeQueriesUnavailableModelMessage
-	}
-	switch {
-	case errors.Is(err, ErrToolNotOffered):
-		return "Error: tool is not available for this turn"
-	case errors.Is(err, ErrUnknownTool):
-		return "Error: unknown tool"
-	case errors.Is(err, ErrToolForbidden):
-		return "Error: insufficient permissions"
-	case isArgumentError(err):
-		return "Error: invalid tool arguments"
-	default:
-		return "Error: tool execution failed"
-	}
 }
 
 func marshalResult(value any) string {

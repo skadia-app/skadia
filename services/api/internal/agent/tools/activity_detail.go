@@ -37,7 +37,7 @@ type recordingArgs struct {
 
 func recordingInput(name string, schema json.RawMessage, raw json.RawMessage) (recordingArgs, error) {
 	var args recordingArgs
-	if validateArgs(name, schema, raw) != nil || json.Unmarshal(raw, &args) != nil {
+	if validateArgs(name, explained, schema, raw) != nil || json.Unmarshal(raw, &args) != nil {
 		return args, agent.ToolInputError("invalid recording arguments")
 	}
 	id, canonical, ok := parseStrictUUID(args.ActivityID)

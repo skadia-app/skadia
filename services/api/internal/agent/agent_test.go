@@ -1540,14 +1540,14 @@ func TestToLLMMessagesCoalescesConsecutiveSameRoleMessages(t *testing.T) {
 
 func TestSafeToolErrorSummaryRedactsInternalErrors(t *testing.T) {
 	rawDBErr := errors.New(`pq: SQLSTATE 42P01 relation "secret_table" does not exist`)
-	got := safeToolErrorSummary(rawDBErr)
+	got := FailedCall(Assistant(), "tool", rawDBErr).Summary
 	if strings.Contains(got, "SQLSTATE") || strings.Contains(got, "secret_table") {
-		t.Fatalf("safeToolErrorSummary leaked internal DB error: %q", got)
+		t.Fatalf("summary leaked internal DB error: %q", got)
 	}
 	if got != "Error: tool execution failed" {
-		t.Fatalf("safeToolErrorSummary = %q, want generic safe message", got)
+		t.Fatalf("summary = %q, want generic safe message", got)
 	}
-	if got := safeToolErrorSummary(context.DeadlineExceeded); got != "Error: tool execution timed out" {
+	if got := FailedCall(Assistant(), "tool", context.DeadlineExceeded).Summary; got != "Error: tool execution timed out" {
 		t.Fatalf("timeout summary = %q", got)
 	}
 }
@@ -1574,7 +1574,7 @@ func TestToolErrorSummaryFollowsTheKind(t *testing.T) {
 		{fmt.Errorf("%w: synthetic", ErrUnknownTool), "Error: unknown tool"},
 		{fmt.Errorf("%w: synthetic", ErrToolNotOffered), "Error: tool is not available for this turn"},
 	} {
-		if got := safeToolErrorSummary(tc.err); got != tc.want {
+		if got := FailedCall(Assistant(), "tool", tc.err).Summary; got != tc.want {
 			t.Errorf("%v: %q, want %q", tc.err, got, tc.want)
 		}
 	}

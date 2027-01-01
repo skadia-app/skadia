@@ -113,7 +113,7 @@ func TestAssignmentRefusals(t *testing.T) {
 			req := f.request("remove", ids...)
 			req.Args = json.RawMessage(strings.Replace(string(req.Args), "Sample", name, 1))
 			_, err := f.PrepareAction(ctx, req)
-			if _, ok := errors.AsType[agent.ToolInputError](err); !ok || strings.Contains(err.Error(), "TAG_NOT_FOUND") {
+			if _, ok := errors.AsType[agent.ToolInputError](err); !ok || errors.Is(err, errTagNotFound) {
 				t.Errorf("%s %s: %v", req.ToolName, name, err)
 			}
 		}
