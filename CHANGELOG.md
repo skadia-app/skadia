@@ -113,6 +113,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Plan maintenance by distance, time, elevation, uses or date, record work and measurements, and see when something will be due. Due work appears on the overview and in the calendar.
 - Rotate several chains or other parts on one bike. The number of speeds decides whether a chain fits; an unknown number is asked once.
 - Record purchases, services and refunds with receipts, split a receipt across parts, and compare costs per distance or hour between parts, items and periods.
+- A finished background job can now show a browser notification while Skadia is out of view. Turn it on under Settings → AI & ML → Notifications; it counts for this browser and account, needs HTTPS or localhost and is not available in browsers that cannot show it, as on most phones.
 - Templates describe which parts belong to a kind of bike or other gear. Use the supplied ones, change them or create your own, together with your own part types.
 - The page of an activity and its edit dialog show the tags of its other recordings and of its parts with a dashed border. On the page, a tag leads to the recording that has it, where you can remove it. In the API, `GET` and `PATCH /api/v1/activities/{id}` have the new field `group_tags`.
 - The import of a Garmin export leaves out activities you deleted in Skadia, including single legs of a multisport activity, and tells you how many. Untick “Skip deleted activities” before the start to create them again, or send `"include_deleted": true` in the options of `POST /api/v1/import/garmin/start`. API clients that expect deleted activities to come back need this option now. Activities deleted before this update, or by an older server while an update is running, are generally not recognized.
@@ -279,6 +280,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - The setting “Heatmap sampling interval” is gone from the map settings. It had no effect on the map. `GET /api/v1/settings/heatmap` no longer returns `sampling_interval_m`, and `PUT /api/v1/settings/heatmap` ignores it.
 - Skadia no longer stores single heatmap points next to the lines. No map showed them. The tile source `heatmap_points` is gone; the heatmap looks the same as before. The upgrade deletes the stored points and frees their disk space. If another database session, such as a running backup, is still using the stored points, Skadia keeps them and does not start until that session has ended.
+- The four notification switches under Settings → AI & ML had no effect and are gone.
 - `POST /api/v1/admin/backfill-heatmap-points` is gone. It did the same as `POST /api/v1/admin/backfill-heatmap`, which stays.
 - The chat assistant no longer offers a search for lakes, rivers, water and forests as route targets. It never found any. Give coordinates or a named place instead.
 - The route suggestion dialog no longer shows the switch “Prefer Terra Incognita”. It had no effect on the suggestions. `POST /api/v1/routes/suggest` ignores `prefer_unknown`; a request that still sends it gets the same suggestions as before.
@@ -638,6 +640,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Base maps whose server does not name the image type of its tiles are no longer replaced by the offline map.
 - The settings no longer replace the default map while it is switched off or cannot be loaded.
 - A built-in map that an administrator renamed shows its new name on the main map too.
+- Settings sliders also save changes made by touch or keyboard. Analysis, photo and import settings that cannot be loaded are locked and offer a retry, a failed save is reported, and leaving a threshold field empty no longer stores 0.
+- Training zone bounds can be typed without the value jumping back or moving the following zones. A bound that cannot be saved is marked while you type.
 - `GET /api/v1/activities/{id}/streams` applies the same activity time window to effective measurements whether the activity ID uses uppercase or lowercase letters.
 - Statistics count a merged activity once. Totals, yearly overview, active days, streaks, Eddington number, distributions, personal records and training load no longer include the original recordings behind it, and merging or undoing a merge schedules a training load chart refresh (#546). The same applies to the running form baseline, the maximum heart rate estimate and training clusters.
 - Garmin imports now tell apart running and trail running shoes, road, mountain and gravel bikes, skis and electric bikes, however the export spells the type. If the export names no default sports, the type decides which sports the gear is suggested for. Rackets appear as other gear.

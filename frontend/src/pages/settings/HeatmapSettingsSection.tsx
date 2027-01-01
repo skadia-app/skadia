@@ -134,7 +134,8 @@ export function HeatmapSettingsSection() {
             step={50}
             value={currentRadius}
             onChange={e => setLocalRadius(Number(e.target.value))}
-            className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT cursor-pointer"
+            disabled={!enrichSettings}
+            className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           />
           <div className="flex justify-between text-xs text-neutral-400 mt-1">
             <span>

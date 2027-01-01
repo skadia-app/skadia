@@ -99,7 +99,7 @@ export function GeocodingFallbackSection() {
         <select
           id="geocode-provider"
           value={provider}
-          disabled={isLoading || mutation.isPending}
+          disabled={!settings || isLoading || mutation.isPending}
           onChange={e => handleProviderChange(e.target.value as GeocodeProvider)}
           className="w-64 px-3 py-1.5 text-sm rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 disabled:opacity-50 disabled:cursor-not-allowed"
         >

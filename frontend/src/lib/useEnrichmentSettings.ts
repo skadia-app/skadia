@@ -16,9 +16,18 @@ export function useEnrichmentSettings() {
     queryFn: fetchEnrichmentSettings,
   })
 
+  // A read that is still on its way holds the state before the change.
+  const dropReads = () => queryClient.cancelQueries({ queryKey: QUERY_KEY })
+
   const mutation = useMutation({
-    mutationFn: (patch: Partial<EnrichmentSettings>) => updateEnrichmentSettings(patch),
-    onSuccess: updated => {
+    // One after another: a slider sends every step, and the last one must win.
+    scope: { id: 'enrichment-settings' },
+    mutationFn: async (patch: Partial<EnrichmentSettings>) => {
+      await dropReads()
+      return updateEnrichmentSettings(patch)
+    },
+    onSuccess: async updated => {
+      await dropReads()
       queryClient.setQueryData(QUERY_KEY, updated)
     },
     onError: () => {
@@ -27,5 +36,11 @@ export function useEnrichmentSettings() {
     },
   })
 
-  return { settings: query.data, isLoading: query.isLoading, isError: query.isError, mutation }
+  return {
+    settings: query.data,
+    isLoading: query.isLoading,
+    isError: query.isError,
+    refetch: query.refetch,
+    mutation,
+  }
 }

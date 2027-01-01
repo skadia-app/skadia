@@ -2233,30 +2233,19 @@
     },
     "notifications": {
       "title": "Notifiche",
-      "description": "Scegli quali eventi devono apparire come notifiche.",
-      "saveFailed": "Impossibile salvare l'impostazione delle notifiche",
+      "description": "Notifiche di questo browser e dispositivi registrati.",
       "removeDeviceFailed": "Impossibile rimuovere il dispositivo",
       "toggleAria": "Attiva {{label}}",
       "registeredDevices": "Dispositivi registrati",
       "androidDevice": "Dispositivo Android",
       "removeDevice": "Rimuovi",
-      "toggles": {
-        "enrichment": {
-          "label": "Enrichment completato",
-          "description": "Dopo ogni analisi automatica"
-        },
-        "anomaly": {
-          "label": "Anomalia rilevata",
-          "description": "Per valori di allenamento insoliti"
-        },
-        "gear": {
-          "label": "Avvisi attrezzatura",
-          "description": "Manutenzione e usura"
-        },
-        "chat": {
-          "label": "Risposte dell'assistente",
-          "description": "Quando l'assistente IA risponde"
-        }
+      "jobs": {
+        "label": "Job completati",
+        "description": "Quando un job in background termina mentre sei altrove",
+        "enabled": "Le notifiche sono attive",
+        "blocked": "Il browser blocca le notifiche per questo sito. Consentile nelle impostazioni del sito del browser, poi riattiva questa opzione.",
+        "unavailable": "Qui le notifiche non sono possibili. Serve HTTPS.",
+        "unsupported": "Questo browser non può mostrare queste notifiche."
       }
     },
     "weather": {
@@ -14101,6 +14090,8 @@
       "high": "Alto",
       "max": "max",
       "upperBoundAria": "Limite superiore zona {{number}}",
+      "orderError": "Deve essere superiore a {{value}}",
+      "limitError": "Deve essere inferiore a {{value}}",
       "removeTitle": "Rimuovi zona",
       "removeAria": "Rimuovi zona {{number}}",
       "add": "+ Aggiungi zona"

@@ -14,6 +14,8 @@ import { useToast } from '@/lib/toast'
 import { AutoTitleDisplayPolicySelect } from '@/components/AutoTitleDisplayPolicySelect'
 import Toggle from '@/components/Toggle'
 import { SettingsSection } from '@/components/ui/SettingsSection'
+import { CommitSlider } from '@/components/ui/CommitSlider'
+import { LoadFailed } from '@/components/gear/workshop/readState'
 import { ANALYSIS_MODULES } from '@/lib/enrichmentModuleCatalog'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -59,7 +61,7 @@ export function AutomatischeAnalysenSection() {
   const { isAdmin } = useUser()
   const unitFormatters = useUnitFormatters()
 
-  const { settings, isLoading, isError, mutation: mut } = useEnrichmentSettings()
+  const { settings, isError, refetch, mutation: mut } = useEnrichmentSettings()
 
   // One-shot legacy sync: legacy users may have enable_surface_detection=true but
   // enable_difficulty_scales=false because the scales toggle was added later. On
@@ -84,7 +86,8 @@ export function AutomatischeAnalysenSection() {
     staleTime: 30_000,
   })
 
-  const [localThresholds, setLocalThresholds] = useState<Partial<Record<string, number>>>({})
+  // The text of the threshold being typed, until its field is left.
+  const [localThresholds, setLocalThresholds] = useState<Partial<Record<string, string>>>({})
   const geoPOIAvailable = featureAvailable(capabilities, 'geo_poi_enrichment')
   const thresholdDefinitions: Array<{
     key: 'climb_min_gradient_pct' | 'climb_min_elevation_m' | 'round_trip_threshold_m'
@@ -128,6 +131,23 @@ export function AutomatischeAnalysenSection() {
     if (unitKind === 'elevation') return settingElevationStoredValue(value, unitFormatters.options.units)
     const numeric = Number(value)
     return Number.isFinite(numeric) ? numeric : null
+  }
+
+  function saveThreshold(
+    key: 'climb_min_gradient_pct' | 'climb_min_elevation_m' | 'round_trip_threshold_m',
+    unitKind: ThresholdUnitKind,
+  ) {
+    const text = localThresholds[key]
+    if (text === undefined) return
+    setLocalThresholds(prev => {
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
+    // An emptied or unreadable field keeps the stored value instead of storing 0.
+    if (!settings || text.trim() === '') return
+    const value = thresholdStoredValue(unitKind, text)
+    if (value != null && value !== settings[key]) mut.mutate({ [key]: value })
   }
 
   const jobs = useQuery({
@@ -177,7 +197,7 @@ export function AutomatischeAnalysenSection() {
       description={t('settingsPage.analysis.description')}
       className="space-y-6"
     >
-      {isError && <p className="text-sm text-red-500 dark:text-red-400">{t('settingsPage.analysis.loadFailed')}</p>}
+      {isError && !settings && <LoadFailed text={t('settingsPage.analysis.loadFailed')} onRetry={refetch} />}
 
       <div className="space-y-2">
         {ANALYSIS_MODULES.filter(
@@ -223,7 +243,7 @@ export function AutomatischeAnalysenSection() {
                     }
                     mut.mutate(patch)
                   }}
-                  disabled={isLoading || mut.isPending || mlUnavailable}
+                  disabled={!settings || mut.isPending || mlUnavailable}
                   className="mt-0.5"
                   aria-label={t('settingsPage.analysis.activateModule', { module: moduleLabel })}
                 />
@@ -259,7 +279,7 @@ export function AutomatischeAnalysenSection() {
                           // A PUT for any field locks every sub-toggle until the request settles.
                           // Per-field mutation scoping requires restructuring this section into
                           // individual useMutation hooks per field — tracked as a follow-up task.
-                          disabled={isLoading || mut.isPending || parentDisabled}
+                          disabled={!settings || mut.isPending || parentDisabled}
                           className={`mt-0.5 ${parentDisabled ? 'cursor-not-allowed' : ''}`}
                           aria-label={t('settingsPage.analysis.activateModule', { module: childLabel })}
                         />
@@ -277,40 +297,39 @@ export function AutomatischeAnalysenSection() {
         <AutoTitleDisplayPolicySelect
           value={settings.auto_title_display_policy ?? 'source_unless_generic'}
           onChange={auto_title_display_policy => mut.mutate({ auto_title_display_policy })}
-          disabled={isLoading || mut.isPending || settings.enable_auto_naming === false}
+          disabled={mut.isPending || settings.enable_auto_naming === false}
         />
       )}
 
       {/* Summit detection radius slider */}
       {settings && geoPOIAvailable && (
-        <div className="flex flex-col gap-2 py-2">
-          <div className="flex items-center justify-between">
-            <label htmlFor="summit-radius" className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-              {t('settingsPage.analysis.summitRadius')}
-            </label>
-            <span className="tabular-nums text-sm text-neutral-600 dark:text-neutral-400">
-              {unitFormatters.formatDistanceCompact(settings.summit_detection_radius_m)}
-            </span>
-          </div>
-          <input
-            id="summit-radius"
-            type="range"
-            min={10}
-            max={150}
-            step={5}
-            defaultValue={settings.summit_detection_radius_m}
-            onMouseUp={e => mut.mutate({ summit_detection_radius_m: Number((e.target as HTMLInputElement).value) })}
-            onKeyUp={e => {
-              if (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
-                mut.mutate({ summit_detection_radius_m: Number((e.target as HTMLInputElement).value) })
-            }}
-            className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-            disabled={isLoading || mut.isPending}
-          />
-          <p className="text-xs text-neutral-500 dark:text-neutral-400">
-            {t('settingsPage.analysis.summitRadiusDescription')}
-          </p>
-        </div>
+        <CommitSlider
+          id="summit-radius"
+          min={10}
+          max={150}
+          step={5}
+          value={settings.summit_detection_radius_m}
+          valueText={unitFormatters.formatDistanceCompact}
+          onCommit={summit_detection_radius_m => mut.mutateAsync({ summit_detection_radius_m })}
+          className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {(input, radius) => (
+            <div className="flex flex-col gap-2 py-2">
+              <div className="flex items-center justify-between">
+                <label htmlFor="summit-radius" className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                  {t('settingsPage.analysis.summitRadius')}
+                </label>
+                <span className="tabular-nums text-sm text-neutral-600 dark:text-neutral-400">
+                  {unitFormatters.formatDistanceCompact(radius)}
+                </span>
+              </div>
+              {input}
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                {t('settingsPage.analysis.summitRadiusDescription')}
+              </p>
+            </div>
+          )}
+        </CommitSlider>
       )}
 
       {/* Thresholds */}
@@ -321,28 +340,20 @@ export function AutomatischeAnalysenSection() {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           {thresholdDefinitions.map(({ key, label, unitKind, unit, step }) => (
             <div key={key} className="space-y-1">
-              <label className="text-xs text-neutral-500 dark:text-neutral-400">{label}</label>
+              <label htmlFor={key} className="text-xs text-neutral-500 dark:text-neutral-400">
+                {label}
+              </label>
               <div className="flex items-center gap-1">
                 <input
+                  id={key}
                   type="number"
                   step={step}
-                  value={thresholdDisplayValue(unitKind, localThresholds[key] ?? settings?.[key])}
-                  onChange={e => {
-                    const val = thresholdStoredValue(unitKind, e.target.value)
-                    setLocalThresholds(prev => ({ ...prev, [key]: val ?? 0 }))
-                  }}
-                  onBlur={e => {
-                    const val = thresholdStoredValue(unitKind, e.target.value)
-                    if (val != null && val !== settings?.[key]) {
-                      mut.mutate({ [key]: val })
-                    }
-                    setLocalThresholds(prev => {
-                      const next = { ...prev }
-                      delete next[key]
-                      return next
-                    })
-                  }}
-                  className="w-full text-sm bg-neutral-50 dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-1.5 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
+                  // Without the stored value, leaving the field must not store one.
+                  disabled={!settings}
+                  value={localThresholds[key] ?? thresholdDisplayValue(unitKind, settings?.[key])}
+                  onChange={e => setLocalThresholds(prev => ({ ...prev, [key]: e.target.value }))}
+                  onBlur={() => saveThreshold(key, unitKind)}
+                  className="w-full text-sm bg-neutral-50 dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-1.5 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent disabled:opacity-50"
                 />
                 <span className="text-xs text-neutral-400 whitespace-nowrap">{unit}</span>
               </div>

@@ -2233,30 +2233,19 @@
     },
     "notifications": {
       "title": "Benachrichtigungen",
-      "description": "Welche Ereignisse sollen als Benachrichtigung erscheinen.",
-      "saveFailed": "Benachrichtigungseinstellung konnte nicht gespeichert werden",
+      "description": "Benachrichtigungen dieses Browsers und registrierte Geräte.",
       "removeDeviceFailed": "Gerät konnte nicht entfernt werden",
       "toggleAria": "{{label}} aktivieren",
       "registeredDevices": "Registrierte Geräte",
       "androidDevice": "Android-Gerät",
       "removeDevice": "Entfernen",
-      "toggles": {
-        "enrichment": {
-          "label": "Enrichment abgeschlossen",
-          "description": "Nach jeder automatischen Analyse"
-        },
-        "anomaly": {
-          "label": "Anomalie erkannt",
-          "description": "Bei ungewöhnlichen Trainingswerten"
-        },
-        "gear": {
-          "label": "Ausrüstungs-Alerts",
-          "description": "Wartungshinweise und Verschleiß"
-        },
-        "chat": {
-          "label": "Assistent-Antworten",
-          "description": "Wenn der KI-Assistent antwortet"
-        }
+      "jobs": {
+        "label": "Fertige Jobs",
+        "description": "Wenn ein Job endet, während du woanders bist",
+        "enabled": "Benachrichtigungen sind eingeschaltet",
+        "blocked": "Der Browser blockiert Benachrichtigungen für diese Seite. Erlaube sie in den Website-Einstellungen des Browsers und schalte dann erneut ein.",
+        "unavailable": "Hier sind keine Benachrichtigungen möglich. Dafür braucht es HTTPS.",
+        "unsupported": "Dieser Browser kann diese Benachrichtigungen nicht anzeigen."
       }
     },
     "weather": {
@@ -14101,6 +14090,8 @@
       "high": "Obergrenze",
       "max": "max.",
       "upperBoundAria": "Obergrenze für Zone {{number}}",
+      "orderError": "Muss über {{value}} liegen",
+      "limitError": "Muss unter {{value}} liegen",
       "removeTitle": "Zone entfernen",
       "removeAria": "Zone {{number}} entfernen",
       "add": "+ Zone hinzufügen"
