@@ -3,6 +3,7 @@
 (*tools.ExecutionEnvelope).completeWrite -> *dbaccount.Switch.InAgent x1
 (*tools.ExecutionEnvelope).executeConfirmedAuditRow -> tools.savedActions.start x1
 (*tools.ExecutionEnvelope).inWriteSlot -> *database.DB.BeginAuditSlot lock=true x1
+(*tools.ExecutionEnvelope).startUnreported -> tools.savedActions.start x1
 (*tools.boundExecution).writeOnce -> tools.savedActions.start x1
 (tools.savedActions).start -> *dbaccount.Switch.SavedWork x1
 (tools.savedActions).start -> callback x1

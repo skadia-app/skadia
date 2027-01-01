@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/big"
 	"reflect"
 	"strconv"
@@ -638,6 +639,7 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 			continue
 		}
 		if tx == nil {
+			e.startUnreported(ctx, done)
 			return existing(auditRow)
 		}
 		done = e.completeWrite(actionCtx, tx, tool, row, req.Args, nil, caller, source)
@@ -658,6 +660,8 @@ type completedWrite struct {
 	result       any
 	saved        savedActions
 	execErr, err error
+	// transaction names the attempt if work is waiting for its commit.
+	transaction string
 }
 
 // completeWrite runs the write in tx and saves it together with its outcome.
@@ -685,10 +689,37 @@ func (e *ExecutionEnvelope) completeWrite(ctx context.Context, tx pgx.Tx, tool *
 	// The write is done; a caller that left must not undo its record.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), actionCompletionTimeout)
 	defer cancel()
-	if out.err = e.Deps.DB.CompletePendingAuditWithSource(ctx, tx, row.ID, string(ActionStatusExecuted), source, actionDetailJSON(caller, "", "", out.result)); out.err == nil {
-		out.err = tx.Commit(ctx)
+	if out.err = e.Deps.DB.CompletePendingAuditWithSource(ctx, tx, row.ID, string(ActionStatusExecuted), source, actionDetailJSON(caller, "", "", out.result)); out.err != nil {
+		return out
 	}
+	if len(out.saved.hooks) > 0 {
+		if out.err = tx.QueryRow(ctx, `SELECT pg_current_xact_id()::text`).Scan(&out.transaction); out.err != nil {
+			return out
+		}
+	}
+	out.err = tx.Commit(ctx)
 	return out
+}
+
+// startUnreported starts the follow-up work of an attempt whose commit
+// reported an error although the change was saved. The caller has found the
+// entry finished under its lock, so the attempt has ended. If its transaction
+// was rolled back, another call made the change and starts the work itself.
+func (e *ExecutionEnvelope) startUnreported(ctx context.Context, attempt completedWrite) {
+	if attempt.transaction == "" {
+		return
+	}
+	// The change is saved, so a caller that left does not matter any more.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), actionCompletionTimeout)
+	defer cancel()
+	var saved bool
+	err := e.Deps.DB.Pool.QueryRow(ctx, `SELECT COALESCE(pg_xact_status($1::text::xid8)='committed', false)`, attempt.transaction).Scan(&saved)
+	if err == nil && saved {
+		err = attempt.saved.start(e.Deps.DB.Accounts, e.launchSaved)
+	}
+	if err != nil {
+		slog.Error("assistant change: the follow-up work of a saved change did not start", "error", err)
+	}
 }
 
 type savedActions struct {

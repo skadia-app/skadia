@@ -87,10 +87,10 @@ func (r *refusedStatements) TraceBatchQuery(_ context.Context, _ *pgx.Conn, data
 
 func (r *refusedStatements) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
 
-func newBoundTools(t *testing.T, fx gearToolFixture) *boundTools {
+func newBoundTools(t *testing.T, fx gearToolFixture, observers ...pgx.QueryTracer) *boundTools {
 	t.Helper()
 	b := &boundTools{t: t, fx: fx, ran: map[string]int{}, refused: &refusedStatements{}, jobs: make(holdJobs, 8)}
-	pool, accounts := strict.Open(t, b.refused)
+	pool, accounts := strict.Open(t, append(observers, b.refused)...)
 	// A rule application and a refresh that a call asks for register with an
 	// engine that hands the job to the test, which runs it to its end before
 	// the next call. Other follow-up work is only queued: the runner that
