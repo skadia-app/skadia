@@ -123,7 +123,7 @@ func TestGetSegmentPerformancesCollapsesRecordingGroupAndDuplicateEfforts(t *tes
 		t.Fatalf("activity efforts = %d, want 3", len(activityEfforts))
 	}
 
-	performances, err := db.GetSegmentPerformances(ctx, segmentID, userID, nil)
+	performances, err := db.GetSegmentPerformances(ctx, model.SegmentPerformanceQuery{SegmentID: segmentID, UserID: userID})
 	if err != nil {
 		t.Fatalf("GetSegmentPerformances: %v", err)
 	}

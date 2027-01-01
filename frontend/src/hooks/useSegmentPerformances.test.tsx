@@ -5,8 +5,10 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { i18n } from '@/i18n/i18n'
 import type { Segment, SegmentPerformance } from '@/api/segments'
-import { SegmentActivityList } from '@/components/SegmentDetail/SegmentActivityList'
+import { OwnTimesList } from '@/components/SegmentDetail/OwnTimesList'
+import { SegmentLoadError } from '@/components/SegmentDetail/SegmentLoadError'
 import { SegmentPerformanceFilters } from '@/components/SegmentDetail/SegmentPerformanceFilters'
+import { FASTEST_FIRST } from '@/lib/segmentSort'
 import { invalidateSegmentResults } from '@/lib/valueCheckInvalidation'
 import { useSegmentPerformances } from './useSegmentPerformances'
 
@@ -51,6 +53,7 @@ function Harness({
 }) {
   const state = useSegmentPerformances({
     segmentId,
+    viewerId: 'viewer',
     segment: segment as Segment | undefined,
     dateFrom,
     dateTo,
@@ -71,18 +74,19 @@ function Harness({
       <output data-testid="changes">{state.versionChanges.join(',')}</output>
       <output data-testid="comparable">
         {state.visiblePerformances
-          .filter(p => p.comparable)
+          .filter(p => p.counts)
           .map(p => p.id)
           .join(',')}
       </output>
-      <SegmentActivityList
-        performances={state.visiblePerformances}
-        totalActivitiesInSelection={state.totalActivitiesInSelection}
-        hasAnyPerformances={state.allPerformances.length > 0}
+      <output data-testid="outdated">{String(state.isOutdated)}</output>
+      {state.isError && <SegmentLoadError message="Fehler" onRetry={state.refetch} />}
+      <OwnTimesList
+        times={state.hasResults ? state.visiblePerformances : undefined}
+        hasOwnTimes={!!state.hasOwnTimes}
+        hasRanking
+        sort={FASTEST_FIRST}
+        onSort={() => {}}
         isLoading={state.isLoading}
-        isFetching={state.isFetching}
-        isError={state.isError}
-        onRetry={state.refetch}
       />
     </div>
   )
@@ -136,7 +140,7 @@ describe('useSegmentPerformances + SegmentPerformanceFilters', () => {
     expect(await screen.findByRole('radio', { name: 'Radfahren (4)' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByTestId('comparable')).toHaveTextContent(/^same,ref$/)
     expect(screen.getByTestId('changes')).toHaveTextContent(new RegExp('^' + Date.parse(change) + '$'))
-    expect(screen.getAllByRole('button', { name: /Andere Version/ })).toHaveLength(2)
+    expect(screen.getAllByRole('row', { name: /Andere Version/ })).toHaveLength(2)
   })
 
   it('keeps the comparison while both reads reload and after a failed reload', async () => {
@@ -145,7 +149,7 @@ describe('useSegmentPerformances + SegmentPerformanceFilters', () => {
     })
     const { queryClient } = renderHarness()
     const expectCompared = () => {
-      expect(screen.getByRole('button', { name: /Fahrt other.*Andere Version/ })).toBeInTheDocument()
+      expect(screen.getByRole('row', { name: /Fahrt other.*Andere Version/ })).toBeInTheDocument()
       expect(screen.getByTestId('comparable')).toHaveTextContent(/^same$/)
     }
     await screen.findByText('Fahrt same')
@@ -302,7 +306,7 @@ describe('useSegmentPerformances + SegmentPerformanceFilters', () => {
     // Cycling stays selected with count (0); Running shows (2); empty-in-range message (not "no own rides")
     expect(screen.getByRole('radio', { name: 'Radfahren (0)' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByRole('radio', { name: 'Laufen (2)' })).toHaveAttribute('aria-checked', 'false')
-    expect(screen.getByText('Keine Fahrten im gewählten Zeitraum.')).toBeInTheDocument()
+    expect(screen.getByText('Keine Fahrten im gewählten Zeitraum')).toBeInTheDocument()
     expect(screen.queryByText('Noch keine eigenen Fahrten')).not.toBeInTheDocument()
   })
 
@@ -424,9 +428,118 @@ describe('useSegmentPerformances + SegmentPerformanceFilters', () => {
       .mockResolvedValueOnce({ performances: [perf({ id: '1', title: 'Wieder da' })], count: 1 })
     renderHarness({ segment: { segment_type: 'standard' } })
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Eigene Fahrten konnten nicht geladen werden.')
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
     expect(screen.queryByText('Noch keine eigenen Fahrten')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
     expect(await screen.findByText('Wieder da')).toBeInTheDocument()
+  })
+
+  describe('with ranks from the server', () => {
+    const ranked = (id: string, time: number, rank?: number, best?: number, more: Partial<SegmentPerformance> = {}) =>
+      perf({
+        id,
+        elapsed_time_s: time,
+        ranked: true,
+        own_rank: rank,
+        own_best_time_s: best,
+        day: '2026-05-10',
+        ...more,
+      })
+    const answers = (all: SegmentPerformance[], inPeriod: () => Promise<{ performances: SegmentPerformance[] }>) =>
+      fetchPerformancesMock.mockImplementation((_id: string, query?: { from?: string; to?: string }) =>
+        query?.from || query?.to ? inPeriod() : Promise.resolve({ performances: all }),
+      )
+    const year = { dateFrom: '2026-01-01', dateTo: '2026-12-31' }
+    const cells = (title: string) =>
+      [...screen.getByText(title).closest('tr')!.querySelectorAll('td')].slice(0, 3).map(cell => cell.textContent)
+
+    it('takes ranks from the answer for the period', async () => {
+      answers([ranked('last', 48, 1, 48), ranked('this', 52, 2, 48)], async () => ({
+        performances: [ranked('this', 52, 1, 52)],
+      }))
+      renderHarness(year)
+      await screen.findByText('Fahrt this')
+      expect(fetchPerformancesMock).toHaveBeenCalledWith('seg-1', { from: '2026-01-01', to: '2026-12-31' })
+      expect(cells('Fahrt this')).toEqual(['1', '0:52', ''])
+      expect(screen.queryByText('Fahrt last')).toBeNull()
+    })
+
+    it('keeps the sport of all times when the period has none of it', async () => {
+      const rides = Array.from({ length: 10 }, (_, i) => ranked(`bike${i}`, 50 + i, i + 1, 50))
+      const run = ranked('run', 90, 1, 90, { sport_type: 'running' })
+      answers([...rides, run], async () => ({ performances: [run] }))
+      renderHarness(year)
+      expect(await screen.findByRole('radio', { name: 'Radfahren (0)' })).toHaveAttribute('aria-checked', 'true')
+      expect(screen.getByText('Keine Fahrten im gewählten Zeitraum')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('radio', { name: 'Laufen (1)' }))
+      expect(screen.getByText('Fahrt run')).toBeInTheDocument()
+    })
+
+    it('marks the old times while another period loads and after that failed', async () => {
+      let settle!: { resolve: (rides: SegmentPerformance[]) => void; reject: () => void }
+      answers(
+        [ranked('last', 48, 1, 48), ranked('this', 52, 2, 48)],
+        () =>
+          new Promise((resolve, reject) => {
+            settle = { resolve: performances => resolve({ performances }), reject: () => reject(new Error('offline')) }
+          }),
+      )
+      const { rerender, queryClient } = renderHarness()
+      await screen.findByText('Fahrt last')
+      expect(screen.getByTestId('outdated')).toHaveTextContent('false')
+      rerender(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter>
+            <Harness {...year} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      )
+      expect(cells('Fahrt this')).toEqual(['2', '0:52', '+0:04'])
+      expect(screen.getByTestId('outdated')).toHaveTextContent('true')
+      settle.reject()
+      await screen.findByRole('alert')
+      expect(screen.getByTestId('outdated')).toHaveTextContent('true')
+      expect(screen.getByText('Fahrt last')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
+      await waitFor(() => expect(fetchPerformancesMock).toHaveBeenCalledTimes(4))
+      settle.resolve([ranked('this', 52, 1, 52)])
+      await waitFor(() => expect(cells('Fahrt this')).toEqual(['1', '0:52', '']))
+      expect(screen.getByTestId('outdated')).toHaveTextContent('false')
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('filters the answer of an older server itself and shows no rank', async () => {
+      const mixed = [
+        perf({ id: 'before', started_at: '2025-05-10T10:00:00Z' }),
+        perf({ id: 'within', started_at: '2026-05-10T10:00:00Z' }),
+      ]
+      // Offer and period can come from different servers.
+      answers([ranked('before', 48, 1, 48), ranked('within', 52, 2, 48)], async () => ({ performances: mixed }))
+      renderHarness(year)
+      await screen.findByText('Fahrt within')
+      expect(screen.queryByText('Fahrt before')).toBeNull()
+      expect(screen.queryByRole('columnheader', { name: 'Rang' })).toBeNull()
+      expect(screen.getByText('1 Zeit')).toBeInTheDocument()
+    })
+
+    it('stays on the same passes after a reversal that shows other copies', async () => {
+      const start = (hour: number) => ({ traversal_started_at: `2026-05-10T${hour}:00:00Z` })
+      const before = [
+        ranked('up1', 50, 1, 50, start(10)),
+        ranked('up2', 51, 2, 50, start(11)),
+        ranked('down', 40, 1, 40, { ...start(12), activity_id: 'descent', is_reverse: true }),
+      ]
+      const after = before.map(ride => ({ ...ride, id: `copy-${ride.id}`, is_reverse: !ride.is_reverse }))
+      fetchPerformancesMock
+        .mockResolvedValueOnce({ performances: before })
+        .mockResolvedValueOnce({ performances: after })
+      const { queryClient } = renderHarness({ segment: { segment_type: 'standard' } })
+      fireEvent.click(await screen.findByRole('radio', { name: 'Gegenrichtung (1)' }))
+      await queryClient.invalidateQueries({ queryKey: ['segment-performances', 'seg-1'] })
+      expect(await screen.findByRole('radio', { name: 'Streckenrichtung (1)' })).toHaveAttribute('aria-checked', 'true')
+      expect(screen.getByText('Fahrt down')).toBeInTheDocument()
+      expect(screen.queryByText('Fahrt up1')).toBeNull()
+    })
   })
 })

@@ -19,10 +19,10 @@ func (db *DB) GetSegmentLeaderboard(ctx context.Context, segmentID, sportType st
 		SportType:    sportType,
 		IsReverse:    isReverse,
 		GearID:       gearID,
+		ElectricMode: "all",
 		ViewerID:     onlyUserID,
 		OnlyOwn:      onlyUserID != "",
 		Scope:        "current_version",
-		ElectricMode: "all",
 	})
 }
 
@@ -160,9 +160,9 @@ func (db *DB) segmentLeaderboardScope(ctx context.Context, q model.SegmentLeader
 	return scope, nil
 }
 
-// conditions selects the efforts q asks for, of all efforts of the segment.
-// day is the SQL for the day an activity began.
-func (scope segmentLeaderboardScope) conditions(q model.SegmentLeaderboardQuery, day string, args *segmentQueryArgs) string {
+// conditions selects the efforts q asks for, of all efforts of the segment, and
+// returns the join this needs. day is the SQL for the day an activity began.
+func (scope segmentLeaderboardScope) conditions(q model.SegmentLeaderboardQuery, day string, args *segmentQueryArgs) (condition, join string) {
 	conditions := []string{effortEligibleSQL("se")}
 	if scope.versionID != "" {
 		conditions = append(conditions, "se.segment_version_id = "+args.bind(scope.versionID))
@@ -172,33 +172,14 @@ func (scope segmentLeaderboardScope) conditions(q model.SegmentLeaderboardQuery,
 	if q.SportType != "" {
 		conditions = append(conditions, "se.leaderboard_sport_type = "+args.bind(q.SportType))
 	}
-	if q.IsReverse != nil {
-		conditions = append(conditions, effectiveEffortIsReverseSQL("se", "sv", "ref_sv")+" = "+args.bind(*q.IsReverse))
-	}
-	if q.GearID != "" {
-		conditions = append(conditions, "se.gear_id = "+args.bind(q.GearID))
-	}
-	switch q.ElectricMode {
-	case "exclude_electric":
-		conditions = append(conditions, "NOT "+activityElectricSQL("act"))
-	case "only_electric":
-		conditions = append(conditions, activityElectricSQL("act"))
-	}
-	if q.SubType != "" {
-		conditions = append(conditions, activitySubTypeSQL("act")+" = "+args.bind(q.SubType))
-	}
-	if q.Days.From != "" {
-		conditions = append(conditions, day+" >= "+args.bind(q.Days.From)+"::date")
-	}
-	if q.Days.To != "" {
-		conditions = append(conditions, day+" <= "+args.bind(q.Days.To)+"::date")
-	}
-	return strings.Join(conditions, " AND ")
+	filters, join := effortFilterSQL(q.SegmentEffortFilter, day, args)
+	return strings.Join(append(conditions, filters...), " AND "), join
 }
 
 func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQuery, cal OutingCalendar) (string, []any) {
 	args := segmentQueryArgs{q.SegmentID}
 	knownZone := cal.zoneSQL(args.bind)
+	condition, filterJoin := scope.conditions(q, localDateSQL("act.started_at", knownZone("act.timezone")), &args)
 	efforts := segmentEffortsSQL(effortSelection{
 		columns: `se.segment_version_id, se.activity_id, se.sport_type,
 		       ` + activitySubTypeSQL("act") + ` AS sub_type,
@@ -206,30 +187,36 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 		       COALESCE(act.is_virtual, false) AS is_virtual,
 		       ` + activityElectricSQL("act") + ` AS is_electric,
 		       act.started_at AS activity_started_at, act.timezone,
-		       se.gear_id,
 		       se.avg_power_w, se.avg_heart_rate, se.avg_speed_ms,
 		       COALESCE(se.leaderboard_equivalence_group_id::text, '') AS leaderboard_equivalence_group_id,
 		       sv.version_number,
 		       se.in_leaderboard, se.created_at,
 		       s.name AS segment_name,
-		       u.display_name,
-		       g.name AS gear_name`,
+		       u.display_name`,
 		joins: `
-		JOIN public.skadia_accounts u ON u.id = se.user_id
-		LEFT JOIN gear g ON g.id = se.gear_id AND g.user_id = se.user_id`,
-		condition: scope.conditions(q, localDateSQL("act.started_at", knownZone("act.timezone")), &args),
+		JOIN public.skadia_accounts u ON u.id = se.user_id` + filterJoin,
+		condition: condition,
 		// Legs of a multisport activity can hold the same traversal in two sports.
 		copies: "se.leaderboard_sport_type",
 	})
 	viewer := "NULLIF(" + args.bind(q.ViewerID) + ", '')::uuid"
-	query := `
-		WITH ranked AS (` + personPlacesSQL(efforts, sportRankingSQL) + `
-		)
+	// Apply the viewer filter after ranking so personal results keep their global ranks.
+	var rows string
+	switch {
+	case q.OnlyOwn:
+		rows = "user_id = " + viewer + " ORDER BY " + effortOrderSQL + " LIMIT 100"
+	case q.SportType != "" && q.IsReverse != nil:
+		// A single leaderboard: the viewer follows if a hundred others come first.
+		rows = "place <= 100 OR (is_entry AND user_id = " + viewer + ")"
+	default:
+		rows = "is_entry ORDER BY " + effortOrderSQL + " LIMIT 100"
+	}
+	return `
 		SELECT id, segment_id, segment_version_id, activity_id,
 		       user_id, started_at, elapsed_time_s,
 		       is_reverse, sport_type, sub_type,
 		       is_indoor, is_virtual, is_electric,
-		       gear_id,
+		       used_gear.gear_id,
 		       avg_power_w, avg_heart_rate, avg_speed_ms,
 		       place,
 		       COALESCE(own_rank = 1 AND user_id = ` + viewer + `, false),
@@ -238,24 +225,17 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 		       in_leaderboard, created_at,
 		       segment_name,
 		       display_name,
-		       gear_name,
+		       used_gear.gear_name,
 		       version_number,
 		       leaderboard_equivalence_group_id,
 		       participants,
 		       ` + localDateSQL("activity_started_at", knownZone("timezone")) + `::text
-		FROM ranked`
-
-	// Apply the viewer filter after ranking so personal results keep their global ranks.
-	switch {
-	case q.OnlyOwn:
-		query += " WHERE user_id = " + viewer
-	case q.SportType != "" && q.IsReverse != nil:
-		// A single leaderboard: the viewer follows if a hundred others come first.
-		return query + " WHERE place <= 100 OR (is_entry AND user_id = " + viewer + ") ORDER BY " + effortOrderSQL, args
-	default:
-		query += " WHERE is_entry"
-	}
-	return query + " ORDER BY " + effortOrderSQL + " LIMIT 100", args
+		FROM (
+			SELECT * FROM (` + personPlacesSQL(efforts, sportRankingSQL) + `
+			) ranked
+			WHERE ` + rows + `
+		) chosen` + effortGearJoinSQL("chosen") + `
+		ORDER BY ` + effortOrderSQL, args
 }
 
 func (db *DB) requireActiveSegmentVersion(ctx context.Context, segmentID, versionID string) error {

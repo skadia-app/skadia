@@ -106,4 +106,53 @@ func TestSegmentLeaderboardResponse_DB(t *testing.T) {
 			}
 		}
 	})
+	t.Run("own times", func(t *testing.T) {
+		router.Get("/api/v1/segments/{id}/performances", h.GetSegmentPerformances)
+		times := func(viewer, query string) (int, map[string]any) {
+			t.Helper()
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/segments/"+segment+"/performances?"+query, nil)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req.WithContext(withUserAndAdmin(req.Context(), viewer, false)))
+			body := map[string]any{}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			return rec.Code, body
+		}
+		if _, got := times(slow, ""); got["count"] != 1.0 {
+			t.Errorf("times of another person: %v", got)
+		}
+		exec(`UPDATE segment_efforts SET in_leaderboard = false WHERE user_id = $1 AND elapsed_time_s = 45`, fast)
+		code, body := times(fast, "")
+		if code != http.StatusOK || body["count"] != 2.0 {
+			t.Fatalf("%d %v", code, body)
+		}
+		got := body["performances"].([]any)
+		ranked, other := got[0].(map[string]any), got[1].(map[string]any)
+		began, _ := ranked["traversal_started_at"].(string)
+		if at, err := time.Parse(time.RFC3339, began); err == nil { // the server answers in its own time zone
+			ranked["traversal_started_at"] = at.UTC().Format(time.RFC3339)
+		}
+		for field, want := range map[string]any{
+			"elapsed_time_s": 48.0, "ranked": true, "own_rank": 1.0, "own_best_time_s": 48.0, "is_electric": false,
+			"day": "2026-05-14", "traversal_started_at": "2026-05-14T11:30:00Z", "avg_heart_rate": 150.0, "avg_power_w": nil,
+		} {
+			if ranked[field] != want {
+				t.Errorf("%s = %v, want %v", field, ranked[field], want)
+			}
+		}
+		if other["ranked"] != false || other["own_rank"] != nil || other["own_best_time_s"] != nil {
+			t.Errorf("time without a rank: %v", other)
+		}
+		for query, want := range map[string]float64{"from=2026-05-14": 2, "from=2026-05-15": 0, "is_reverse=true": 0} {
+			if code, body := times(fast, query); code != http.StatusOK || body["count"] != want {
+				t.Errorf("%s: %d %v", query, code, body)
+			}
+		}
+		for _, query := range []string{"from=2026-02-30", "to=tomorrow", "from=2026-05-15&to=2026-05-14"} {
+			if code, _ := times(fast, query); code != http.StatusUnprocessableEntity {
+				t.Errorf("%s: %d", query, code)
+			}
+		}
+	})
 }

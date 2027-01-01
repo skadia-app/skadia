@@ -233,7 +233,7 @@ func TestGetSegmentPerformances_GearViaAssignment(t *testing.T) {
 		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM segments WHERE id = $1`, segID)
 	})
 
-	perfs, err := db.GetSegmentPerformances(ctx, segID, userID, nil)
+	perfs, err := db.GetSegmentPerformances(ctx, model.SegmentPerformanceQuery{SegmentID: segID, UserID: userID})
 	if err != nil {
 		t.Fatalf("GetSegmentPerformances: %v", err)
 	}

@@ -130,7 +130,7 @@ func TestEffortInPrivacyZoneIsNotShownToOthers(t *testing.T) {
 	if len(own) != 2 || own[0].ActivityID != detour || own[0].RankOverall != nil || !own[0].IsPersonalBest {
 		t.Errorf("own leaderboard = %+v", own)
 	}
-	performances, err := f.db.GetSegmentPerformances(t.Context(), f.segmentID, riderID, nil)
+	performances, err := f.db.GetSegmentPerformances(t.Context(), model.SegmentPerformanceQuery{SegmentID: f.segmentID, UserID: riderID})
 	if err != nil || len(performances) != 2 {
 		t.Errorf("%d own performances, error %v; want 2", len(performances), err)
 	}

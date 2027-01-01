@@ -15,7 +15,7 @@ import { authSession, useAuthSessionRevision } from '@/lib/authSession'
 import { localizeCareNames } from '@/lib/careNames'
 import { WORKSHOP_PAGE_LIMIT } from './workshopGuard'
 import { useCurrentUserId } from '@/providers/UserProvider'
-import { GEAR_READ_KEYS } from '@/lib/queryKeys'
+import { invalidateAfterGearChange } from '@/lib/gearInvalidation'
 
 export type * from './workshopTypes'
 
@@ -166,21 +166,9 @@ export function usePreviewWorkshop() {
   })
 }
 
-/** Reads outside the workshop view that a workshop commit can change. */
-export const workshopCommitReads = [
-  ...GEAR_READ_KEYS,
-  'gear-schema',
-  'gear-documents',
-  'gear-for-transfer',
-  'gear-duplicate-candidates',
-  'gear-distinct-pairs',
-  'pending-review-gear',
-  'activity',
-  'activities',
-] as const
-
 export function useCommitWorkshop() {
   const scope = useWorkshopScope()
+  const client = useQueryClient()
   return useMutation({
     mutationKey: [...scope.key, 'commit'],
     networkMode: 'always',
@@ -188,7 +176,7 @@ export function useCommitWorkshop() {
     retry: false,
     // A commit can create, rename, retire or merge equipment, change its
     // documents and settle gear assignments of activities.
-    onSuccess: () => scope.invalidate(workshopCommitReads),
+    onSuccess: () => (scope.active() ? invalidateAfterGearChange(client, { workshopKey: scope.key }) : undefined),
   })
 }
 

@@ -95,17 +95,17 @@ func (h *Handler) GetSegmentLeaderboard(w http.ResponseWriter, r *http.Request) 
 	}
 
 	efforts, err := h.DB.GetSegmentLeaderboardWithQuery(r.Context(), model.SegmentLeaderboardQuery{
-		SegmentID: id,
-		SportType: sportType,
-		IsReverse: isReverse,
-		GearID:    gearID,
-		ViewerID:  userID,
+		SegmentID:    id,
+		SportType:    sportType,
+		IsReverse:    isReverse,
+		GearID:       gearID,
+		ElectricMode: electricMode,
+		SubType:      r.URL.Query().Get("sub_type"),
+		Days:         days,
+		ViewerID:     userID,
 		// Includes efforts from private activities.
 		OnlyOwn:                       userID != "" && r.URL.Query().Get("only_mine") == "true",
 		Scope:                         scope,
-		ElectricMode:                  electricMode,
-		SubType:                       r.URL.Query().Get("sub_type"),
-		Days:                          days,
 		VersionID:                     versionID,
 		LeaderboardEquivalenceGroupID: leaderboardEquivalenceGroupID,
 	})
@@ -185,7 +185,9 @@ func (h *Handler) GetActivityDetectedLaps(w http.ResponseWriter, r *http.Request
 
 // GetSegmentPerformances retrieves all efforts on a segment from the user's activities.
 // The is_reverse query parameter and response field are relative to the
-// segment's reference version. Each row says whether its time compares with that version.
+// segment's reference version. Each row says whether its time compares with that
+// version and has the rank among the user's own times. from and to are calendar
+// days as on the leaderboard; the ranks are those among the times between them.
 func (h *Handler) GetSegmentPerformances(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -202,7 +204,15 @@ func (h *Handler) GetSegmentPerformances(w http.ResponseWriter, r *http.Request)
 		isReverse = &b
 	}
 
-	performances, err := h.DB.GetSegmentPerformances(r.Context(), segmentID, userID, isReverse)
+	days, err := calendar.Parse(r.URL.Query().Get("from"), r.URL.Query().Get("to"))
+	if err != nil {
+		httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error(), r.URL.Path)
+		return
+	}
+
+	performances, err := h.DB.GetSegmentPerformances(r.Context(), model.SegmentPerformanceQuery{
+		SegmentID: segmentID, UserID: userID, IsReverse: isReverse, Days: days,
+	})
 	if err != nil {
 		slog.Error("get segment performances failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to fetch performances", r.URL.Path)

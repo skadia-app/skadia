@@ -3,14 +3,13 @@ import { useMemo, useRef, useState } from 'react'
 import {
   fetchSegmentPerformances,
   fetchSegmentVersions,
+  isImportedLift,
   type Segment,
   type SegmentPerformance,
   type SegmentVersions,
 } from '@/api/segments'
-import { addDays, knownZone } from '@/lib/accountDay'
-import { normTz } from '@/lib/format'
 import { segmentHasDirection } from '@/lib/segmentDirection'
-import { browserTimeZone, zonedLocalToInstant } from '@/lib/taskSchedule'
+import { type ComparedPerformance, comparePerformance, performanceDay, withoutRanks } from '@/lib/segmentOwnTimes'
 
 export type PerformanceDirection = 'forward' | 'reverse'
 
@@ -30,26 +29,31 @@ export interface PerformanceDirectionOption {
 export interface UseSegmentPerformancesOptions {
   segmentId: string
   viewerId?: string
-  segment?: Pick<Segment, 'segment_type' | 'course_kind'>
+  segment?: Pick<Segment, 'segment_type' | 'course_kind' | 'osm_lift_id'>
   dateFrom?: string
   dateTo?: string
 }
 
-export type ComparedPerformance = SegmentPerformance & { comparable: boolean }
-
 export interface UseSegmentPerformancesResult {
-  allPerformances: ComparedPerformance[]
+  /** Whether there are own times at all, whatever the period. Undefined until that is known. */
+  hasOwnTimes: boolean | undefined
+  /** The times of the selection in the period, with their ranks in it. */
   visiblePerformances: ComparedPerformance[]
   versionChanges: number[]
   versionStarts: number[]
-  totalActivitiesInSelection: number
   sportOptions: PerformanceSportOption[]
   selectedSport: string | null
   selectSport: (sport: string) => void
   directionOptions: PerformanceDirectionOption[]
   selectedDirection: PerformanceDirection | null
   selectDirection: (direction: PerformanceDirection) => void
+  /** Selects both at once. Without a direction the more frequent own one of the sport applies. */
+  selectRides: (sport: string, direction?: PerformanceDirection) => void
+  /** Whether the times of a period have arrived. */
+  hasResults: boolean
   isLoading: boolean
+  /** The times shown still belong to the period chosen before. */
+  isOutdated: boolean
   isFetching: boolean
   isError: boolean
   refetch: () => void
@@ -63,27 +67,21 @@ function performanceDirection(perf: Pick<SegmentPerformance, 'is_reverse'>): Per
   return perf.is_reverse ? 'reverse' : 'forward'
 }
 
-/** The dates are days of the activity, as the list shows them, not of the browser. */
-function filterByDateRange(
-  performances: ComparedPerformance[],
-  dateFrom?: string,
-  dateTo?: string,
-): ComparedPerformance[] {
-  if (!dateFrom && !dateTo) return performances
-  const boundsByZone = new Map<string, [from: number, until: number]>()
-  return performances.filter(p => {
-    const zone = knownZone(normTz(p.timezone)) ?? browserTimeZone()
-    let bounds = boundsByZone.get(zone)
-    if (!bounds) {
-      bounds = [
-        dateFrom ? zonedLocalToInstant(dateFrom, '00:00', zone).getTime() : -Infinity,
-        dateTo ? zonedLocalToInstant(addDays(dateTo, 1), '00:00', zone).getTime() : Infinity,
-      ]
-      boundsByZone.set(zone, bounds)
-    }
-    const ts = Date.parse(p.started_at)
-    return ts >= bounds[0] && ts < bounds[1]
+/** For an older server, which ignores the period. The dates are days of the activity, as the list shows them. */
+function filterByDateRange(times: SegmentPerformance[], { from, to }: Period): SegmentPerformance[] {
+  if (!from && !to) return times
+  return times.filter(time => {
+    const day = performanceDay(time)
+    return (!from || day >= from) && (!to || day <= to)
   })
+}
+
+/** The same pass keeps its activity and start, while another copy with another id can be shown after a reversal. */
+type Pass = Pick<SegmentPerformance, 'id' | 'activity_id' | 'traversal_started_at'>
+
+function isSamePass(a: Pass, b: Pass): boolean {
+  if (!a.traversal_started_at || !b.traversal_started_at) return a.id === b.id
+  return a.activity_id === b.activity_id && Date.parse(a.traversal_started_at) === Date.parse(b.traversal_started_at)
 }
 
 // Sport options and default are computed from ALL own times (no date filter);
@@ -172,7 +170,7 @@ function versionStartsOf(versions: SegmentVersions['versions']): number[] {
   return versions.flatMap(({ valid_from_at: start }) => (start ? [Date.parse(start)] : []))
 }
 
-const NO_RIDES: ComparedPerformance[] = []
+const NO_RIDES: SegmentPerformance[] = []
 const NO_CHANGES: number[] = []
 
 // The comparison and the version list share one request per viewer.
@@ -183,48 +181,77 @@ export function segmentPeriodsQuery(segmentId: string, viewerId?: string) {
   }
 }
 
-interface ShownResults {
+interface Period {
+  from?: string
+  to?: string
+}
+
+interface OwnResults {
   key: string
-  rides: SegmentPerformance[] | undefined
+  /** Of all time: what can be chosen and what is chosen at first come from these. */
+  rides: SegmentPerformance[]
   versions: SegmentVersions['versions']
 }
 
+interface PeriodResults extends OwnResults {
+  period: string
+  /** The answer the rides are taken from. */
+  source: SegmentPerformance[]
+}
+
 /**
- * Marks and lines change together: while one of the two queries reloads, or
- * after it failed, the last pair that belonged together stays.
+ * Marks and lines change together: while one of the queries reloads, or after
+ * one failed, the last results that belonged together stay.
  */
-function useSegmentResults(segmentId: string, viewerId?: string) {
-  const enabled = !!segmentId
+function useSegmentResults(segmentId: string, { from, to }: Period, viewerId?: string) {
+  const enabled = !!segmentId && !!viewerId
   const times = useQuery({
     queryKey: ['segment-performances', segmentId, viewerId],
     queryFn: () => fetchSegmentPerformances(segmentId),
     enabled,
   })
   const periods = useQuery({ ...segmentPeriodsQuery(segmentId, viewerId), enabled })
-  const isFetching = times.isFetching || periods.isFetching
-  const isError = times.isError || periods.isError
+  const all = times.data?.performances
+  const asksForPeriod = !!(from || to) && !(all && withoutRanks(all))
+  const inPeriod = useQuery({
+    queryKey: ['segment-performances', segmentId, viewerId, { from, to }],
+    queryFn: () => fetchSegmentPerformances(segmentId, { from, to }),
+    enabled: enabled && asksForPeriod,
+  })
+  const queries = asksForPeriod ? [times, periods, inPeriod] : [times, periods]
+  const isFetching = queries.some(query => query.isFetching)
+  const isError = queries.some(query => query.isError)
 
   const key = `${segmentId}/${viewerId ?? ''}`
-  const last = useRef<ShownResults | null>(null)
-  if (times.data && periods.data && (last.current?.key !== key || (!isFetching && !isError))) {
-    last.current = { key, rides: times.data.performances, versions: periods.data.versions }
+  const period = `${from ?? ''}/${to ?? ''}`
+  const last = useRef<{ own?: OwnResults; shown?: PeriodResults }>({})
+  if (last.current.own?.key !== key) last.current = {}
+  if (all && periods.data) {
+    const settled = !isFetching && !isError
+    const own = { key, rides: all, versions: periods.data.versions }
+    if (!last.current.own || settled) last.current.own = own
+    const { shown } = last.current
+    const source = asksForPeriod ? inPeriod.data?.performances : all
+    const changed = shown?.source !== source || shown?.period !== period || shown?.versions !== own.versions
+    if (source && changed && (!shown || settled)) {
+      const rides = withoutRanks(source) ? filterByDateRange(source, { from, to }) : source
+      last.current.shown = { ...own, rides, period, source }
+    }
   }
-  const shown = last.current?.key === key ? last.current : null
-  const rides = shown?.rides
+  const { own, shown } = last.current
   const versions = shown?.versions
   return {
-    allPerformances: useMemo(
-      () => rides?.map((p): ComparedPerformance => ({ ...p, comparable: p.comparable !== false })) ?? NO_RIDES,
-      [rides],
-    ),
+    ownRides: own?.rides,
+    periodRides: shown?.rides ?? NO_RIDES,
     versionChanges: useMemo(() => (versions ? versionChangesOf(versions) : NO_CHANGES), [versions]),
     versionStarts: useMemo(() => (versions ? versionStartsOf(versions) : NO_CHANGES), [versions]),
-    isLoading: !shown && (times.isLoading || periods.isLoading),
+    hasResults: !!shown,
+    isLoading: enabled && !shown && !isError,
+    isOutdated: !!shown && shown.period !== period,
     isFetching,
     isError,
     refetch: () => {
-      void times.refetch()
-      void periods.refetch()
+      for (const query of queries) void query.refetch()
     },
   }
 }
@@ -240,36 +267,34 @@ export function useSegmentPerformances({
     segmentId: string
     sport: string | null
     direction: PerformanceDirection | null
-    /** A ride of the chosen direction. After the segment is reversed, the choice stays on the same rides. */
-    directionRideId: string | null
-  }>({ segmentId, sport: null, direction: null, directionRideId: null })
+    /** A pass in the chosen direction. After the segment is reversed, the choice stays on the same rides. */
+    directionPass: Pass | null
+  }>({ segmentId, sport: null, direction: null, directionPass: null })
 
-  const { allPerformances, versionChanges, versionStarts, ...queryState } = useSegmentResults(segmentId, viewerId)
+  const { ownRides, periodRides, versionChanges, versionStarts, ...queryState } = useSegmentResults(
+    segmentId,
+    { from: dateFrom, to: dateTo },
+    viewerId,
+  )
+  const allRides = ownRides ?? NO_RIDES
   const hasDirection = segmentHasDirection(segment)
+  const hasRanking = !segment || !isImportedLift(segment)
 
-  const dateFilteredPerformances = useMemo(
-    () => filterByDateRange(allPerformances, dateFrom, dateTo),
-    [allPerformances, dateFrom, dateTo],
-  )
+  const sportOptions = useMemo(() => buildSportOptions(allRides, periodRides), [allRides, periodRides])
 
-  const sportOptions = useMemo(
-    () => buildSportOptions(allPerformances, dateFilteredPerformances),
-    [allPerformances, dateFilteredPerformances],
-  )
-
-  const chosenSport = selection.segmentId === segmentId ? selection.sport : null
-  const directionRide =
-    selection.segmentId === segmentId ? allPerformances.find(p => p.id === selection.directionRideId) : undefined
-  const storedDirection = selection.segmentId === segmentId ? selection.direction : null
-  const chosenDirection = directionRide ? performanceDirection(directionRide) : storedDirection
+  const chosen = selection.segmentId === segmentId ? selection : null
+  const chosenSport = chosen?.sport ?? null
+  const pass = chosen?.directionPass
+  const directionRide = pass ? allRides.find(ride => isSamePass(ride, pass)) : undefined
+  const chosenDirection = directionRide ? performanceDirection(directionRide) : (chosen?.direction ?? null)
 
   const defaultSport = sportOptions[0]?.sport ?? null
   const chosenSportAvailable = chosenSport !== null && sportOptions.some(o => o.sport === chosenSport)
   const selectedSport = chosenSportAvailable ? chosenSport : defaultSport
 
   const directionOptions = useMemo(
-    () => buildDirectionOptions(allPerformances, dateFilteredPerformances, selectedSport, hasDirection),
-    [allPerformances, dateFilteredPerformances, selectedSport, hasDirection],
+    () => buildDirectionOptions(allRides, periodRides, selectedSport, hasDirection),
+    [allRides, periodRides, selectedSport, hasDirection],
   )
 
   const defaultDirection = useMemo(
@@ -286,59 +311,49 @@ export function useSegmentPerformances({
       ? chosenDirection
       : defaultDirection
 
-  const matchesSelection = (perf: SegmentPerformance) => {
-    if (selectedSport !== null && performanceSportKey(perf) !== selectedSport) return false
-    if (hasDirection && selectedDirection !== null && performanceDirection(perf) !== selectedDirection) return false
-    return true
-  }
-
-  const totalActivitiesInSelection = useMemo(() => {
-    const ids = new Set<string>()
-    for (const perf of allPerformances) {
-      if (matchesSelection(perf)) ids.add(perf.activity_id)
-    }
-    return ids.size
-  }, [allPerformances, selectedSport, selectedDirection, hasDirection])
-
   const visiblePerformances = useMemo(() => {
     if (selectedSport === null) return []
-    return dateFilteredPerformances.filter(matchesSelection)
-  }, [dateFilteredPerformances, selectedSport, selectedDirection, hasDirection])
+    return periodRides
+      .filter(
+        ride =>
+          performanceSportKey(ride) === selectedSport &&
+          (selectedDirection === null || performanceDirection(ride) === selectedDirection),
+      )
+      .map(ride => comparePerformance(ride, hasRanking))
+  }, [periodRides, selectedSport, selectedDirection, hasRanking])
 
   const selectSport = (sport: string) => {
-    setSelection(prev => ({
-      segmentId,
-      sport,
-      direction: prev.segmentId === segmentId ? prev.direction : null,
-      directionRideId: prev.segmentId === segmentId ? prev.directionRideId : null,
-    }))
-  }
-
-  const selectDirection = (direction: PerformanceDirection) => {
-    const ride = allPerformances.find(
-      p => performanceSportKey(p) === selectedSport && performanceDirection(p) === direction,
-    )
     setSelection({
       segmentId,
-      // A chosen sport that is gone would keep overriding the direction.
-      sport: chosenSportAvailable ? chosenSport : null,
-      direction,
-      directionRideId: ride?.id ?? null,
+      sport,
+      direction: chosen?.direction ?? null,
+      directionPass: chosen?.directionPass ?? null,
     })
   }
 
+  const selectRides = (sport: string | null, direction?: PerformanceDirection) => {
+    const ride = allRides.find(
+      p => performanceSportKey(p) === (sport ?? selectedSport) && performanceDirection(p) === direction,
+    )
+    setSelection({ segmentId, sport, direction: direction ?? null, directionPass: ride ?? null })
+  }
+
+  // A chosen sport that is gone would keep overriding the direction.
+  const selectDirection = (direction: PerformanceDirection) =>
+    selectRides(chosenSportAvailable ? chosenSport : null, direction)
+
   return {
-    allPerformances,
+    hasOwnTimes: ownRides && ownRides.length > 0,
     visiblePerformances,
     versionChanges,
     versionStarts,
-    totalActivitiesInSelection,
     sportOptions,
     selectedSport,
     selectSport,
     directionOptions,
     selectedDirection,
     selectDirection,
+    selectRides,
     ...queryState,
   }
 }

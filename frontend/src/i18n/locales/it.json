@@ -6871,20 +6871,12 @@
     },
     "fallbackName": "Segmento",
     "activityList": {
-      "loading": "Caricamento...",
-      "count_one": "{{count}} attività",
-      "count_other": "{{count}} attività",
-      "filteredCount_one": "{{filtered}} di {{total}} attività",
-      "filteredCount_other": "{{filtered}} di {{total}} attività",
       "directions": {
         "liftUp": "Salita",
         "liftDown": "Discesa",
         "standard": "Direzione del percorso",
         "reverse": "Direzione opposta"
-      },
-      "noOwnRides": "Ancora nessuna tua uscita",
-      "emptyInRange": "Nessuna uscita nel periodo selezionato.",
-      "loadError": "Impossibile caricare le tue uscite."
+      }
     },
     "minimap": {
       "noMapData": "Nessun dato mappa disponibile"
@@ -6900,7 +6892,8 @@
       "change": "Nuova versione dal {{date}}",
       "empty": "Ancora nessun tempo confrontabile",
       "emptyInRange": "Nessun tempo confrontabile nel periodo selezionato",
-      "recalculating": "Ricalcolo dei tempi in corso"
+      "recalculating": "Ricalcolo dei tempi in corso",
+      "notCounted": "Non in classifica"
     },
     "performanceFilters": {
       "sport": "Sport",
@@ -6966,6 +6959,41 @@
           "notNewest": "È possibile rimuovere solo la versione più recente."
         }
       }
+    },
+    "ownTimes": {
+      "loading": "Caricamento dei tuoi tempi…",
+      "none": "Ancora nessuna tua uscita",
+      "emptyInRange": "Nessuna uscita nel periodo selezionato",
+      "failed": "Impossibile caricare i tuoi tempi.",
+      "outdated": "Caricamento dei tempi del periodo selezionato…",
+      "count_one": "{{count}} tempo",
+      "count_other": "{{count}} tempi",
+      "countWithRank": "{{times}}, {{ranked}} con posizione",
+      "more": "Mostra altri {{count}}",
+      "heartRate": "FC {{value}}",
+      "columns": {
+        "rank": "Posizione",
+        "time": "Tempo",
+        "gap": "Distacco",
+        "date": "Data",
+        "activity": "Attività",
+        "subType": "Sottotipo",
+        "heartRate": "FC",
+        "power": "Watt",
+        "gear": "Attrezzatura"
+      },
+      "sort": {
+        "label": "Ordine",
+        "time-asc": "Prima i più veloci",
+        "time-desc": "Prima i più lenti",
+        "date-desc": "Prima i più recenti",
+        "date-asc": "Prima i più vecchi"
+      }
+    },
+    "tabs": {
+      "label": "Tempi sul segmento",
+      "mine": "I miei tempi",
+      "leaderboard": "Classifica"
     }
   },
   "segmentEdit": {
@@ -11971,8 +11999,6 @@
       "best": "Migliore"
     },
     "leaderboard": {
-      "title": "Classifica",
-      "onlyMine": "Solo io",
       "loading": "Caricamento classifica...",
       "empty": "Ancora nessuna voce",
       "period": "Percorso",
@@ -11995,8 +12021,8 @@
       "range": "dal {{start}} al {{end}}",
       "caution": "I tempi su versioni diverse del percorso sono solo in parte confrontabili.",
       "emptyPeriod": "Ancora nessun tempo su questo percorso",
-      "privateOnly": "Solo tu puoi vedere i tuoi tempi.",
-      "showMine": "Mostra i miei tempi",
+      "privateOnly": "Qui i tuoi tempi non contano pubblicamente. Li trovi in «I miei tempi».",
+      "showMine": "Apri i miei tempi",
       "failed": "Impossibile caricare la classifica.",
       "columns": {
         "rank": "Posizione",

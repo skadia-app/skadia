@@ -370,7 +370,6 @@ var effortReaders = map[string]effortReaderClass{
 	"internal/database/segment_effort_rankings.go:activityEffortsSQL":                  effortsOwn,
 	"internal/database/segment_effort_rankings.go:readRiddenSegments":                  effortsOwn,
 	"internal/database/segments_effort_reads.go:GetActivitySegmentEffortHistory":       effortsOwn,
-	"internal/database/segments_effort_reads.go:GetSegmentPerformances":                effortsOwn,
 	"internal/database/outing_calendar.go:segmentZonesSQL":                             effortsUpkeep,
 	"internal/database/counting_refresh.go:LoadCountingBatch":                          effortsUpkeep,
 	"internal/database/counting_refresh.go:expandAccountChanges":                       effortsUpkeep,

@@ -177,6 +177,11 @@ export function invalidateSegmentResults(qc: QueryClient): void {
   invalidateSegmentQueries(qc, SEGMENT_RESULT_QUERY_KEYS)
 }
 
+/** The lists of times on segments name the equipment and can be filtered by it. */
+export function invalidateSegmentGearResults(qc: QueryClient): void {
+  invalidateSegmentQueries(qc, ['segment-leaderboard', 'segment-performances'])
+}
+
 /** An e-bike tag assignment can change the available sport-filtered segment results. */
 export function invalidateSegmentTagResults(qc: QueryClient): void {
   invalidateSegmentQueries(qc, ['segment-leaderboard', 'segment-versions', 'segment-performances'])

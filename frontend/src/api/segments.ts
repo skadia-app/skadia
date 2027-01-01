@@ -246,6 +246,24 @@ export interface SegmentPerformance {
   gear_name?: string | null
   gear_type?: string | null
   timezone?: string | null
+  /** Whether the time counts in rankings. Always sent; an older server leaves it out. */
+  ranked?: boolean
+  /** Place among the own times of the ranking. Only with a rank, as the best time. */
+  own_rank?: number
+  own_best_time_s?: number
+  /** Start of this pass. One activity can have several. */
+  traversal_started_at?: string
+  /** Day of the activity where it began, as YYYY-MM-DD */
+  day?: string
+  is_electric?: boolean
+  avg_heart_rate?: number
+  avg_power_w?: number
+}
+
+/** First and last day as YYYY-MM-DD, both included */
+export interface SegmentPerformanceQuery {
+  from?: string
+  to?: string
 }
 
 export interface SegmentPerformancesResponse {
@@ -511,8 +529,16 @@ export async function fetchSegmentVersions(
   return apiClient<SegmentVersions>(`/segments/${segmentId}/versions${search}`)
 }
 
-export async function fetchSegmentPerformances(segmentId: string): Promise<SegmentPerformancesResponse> {
-  return apiClient<SegmentPerformancesResponse>(`/segments/${segmentId}/performances`)
+export async function fetchSegmentPerformances(
+  segmentId: string,
+  query: SegmentPerformanceQuery = {},
+): Promise<SegmentPerformancesResponse> {
+  const params = new URLSearchParams()
+  for (const [name, value] of Object.entries(query)) {
+    if (value) params.set(name, value)
+  }
+  const search = params.toString()
+  return apiClient<SegmentPerformancesResponse>(`/segments/${segmentId}/performances${search ? `?${search}` : ''}`)
 }
 
 export async function updateSegment(id: string, payload: UpdateSegmentPayload): Promise<UpdatedSegment> {

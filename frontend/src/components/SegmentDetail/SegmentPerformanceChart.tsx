@@ -6,10 +6,10 @@ import type { EChartsCoreOption } from 'echarts/core'
 import { ScatterChart, LineChart } from 'echarts/charts'
 import { GridComponent, MarkLineComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import type { ComparedPerformance } from '@/hooks/useSegmentPerformances'
 
 echarts.use([ScatterChart, LineChart, GridComponent, MarkLineComponent, TooltipComponent, CanvasRenderer])
-import { fmtDuration, fmtDate, fmtDateCompact } from '@/lib/format'
+import { fmtDuration, fmtDate } from '@/lib/format'
+import { type ComparedPerformance, fmtPerformanceDay, ownBestTime } from '@/lib/segmentOwnTimes'
 import { formatVersionInstant } from '@/lib/segmentVersionPeriod'
 import { escapeHtml } from '@/lib/html'
 import { sportLabel } from '@/lib/sportTaxonomy'
@@ -25,6 +25,8 @@ interface SegmentPerformanceChartProps {
   dateFiltered: boolean
 }
 
+const UNRANKED_REASONS = ['otherVersion', 'notCounted'] as const
+
 function averageTime(rides: ComparedPerformance[]) {
   return rides.reduce((sum, p) => sum + p.elapsed_time_s, 0) / rides.length
 }
@@ -38,7 +40,7 @@ function timeTrend(rides: ComparedPerformance[]) {
 }
 
 function isBestTime(ride: ComparedPerformance, best: number | null) {
-  return ride.comparable && ride.elapsed_time_s === best
+  return ride.counts && ride.elapsed_time_s === best
 }
 
 function performancePoint(p: ComparedPerformance, bestTime: number | null, textColor: string) {
@@ -47,7 +49,7 @@ function performancePoint(p: ComparedPerformance, bestTime: number | null, textC
     value: [new Date(p.started_at).getTime(), p.elapsed_time_s],
     symbol: 'circle',
     symbolSize: isBest ? 12 : 10,
-    itemStyle: p.comparable
+    itemStyle: p.counts
       ? { color: isBest ? '#FFD700' : textColor }
       : { color: 'transparent', borderColor: textColor, borderWidth: 2 },
     emphasis: {
@@ -76,10 +78,11 @@ export function SegmentPerformanceChart({
     return [...performances].sort((a, b) => new Date(a.started_at).getTime() - new Date(b.started_at).getTime())
   }, [performances])
 
-  const comparable = useMemo(() => sorted.filter(p => p.comparable), [sorted])
-  const bestTime = comparable.length ? Math.min(...comparable.map(p => p.elapsed_time_s)) : null
-  const avgTime = comparable.length ? Math.round(averageTime(comparable)) : null
-  const trend = timeTrend(comparable)
+  const counting = useMemo(() => sorted.filter(p => p.counts), [sorted])
+  const bestTime = useMemo(() => ownBestTime(counting), [counting])
+  const avgTime = counting.length ? Math.round(averageTime(counting)) : null
+  const trend = timeTrend(counting)
+  const openPoints = UNRANKED_REASONS.filter(reason => sorted.some(p => p.unranked === reason))
   const changes = useMemo(() => {
     const [first, last] = [sorted.at(0), sorted.at(-1)].map(p => Date.parse(p?.started_at ?? ''))
     return versionChanges.filter(ts => ts >= first && ts <= last)
@@ -106,10 +109,10 @@ export function SegmentPerformanceChart({
             if (params.seriesIndex !== 0) return ''
             const perf = sorted[params.dataIndex]
             if (!perf) return ''
-            const dateStr = fmtDateCompact(perf.started_at, perf.timezone, locale)
+            const dateStr = fmtPerformanceDay(perf, locale)
             const title = perf.title || sportLabel(perf.sport_type, perf.sub_type, { language })
-            const label = !perf.comparable
-              ? t('segmentDetail.comparison.otherVersion')
+            const label = perf.unranked
+              ? t(`segmentDetail.comparison.${perf.unranked}`)
               : isBestTime(perf, bestTime)
                 ? t('segmentsList.performance.best')
                 : ''
@@ -186,7 +189,7 @@ export function SegmentPerformanceChart({
   )
 
   return (
-    <div className="border border-neutral-200 dark:border-neutral-800 rounded-lg p-4">
+    <div className="h-full border border-neutral-200 dark:border-neutral-800 rounded-lg p-4">
       <div className="flex flex-wrap justify-between items-center gap-2 mb-4">
         <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
           {t('segmentsList.performance.title')}
@@ -213,15 +216,15 @@ export function SegmentPerformanceChart({
           </p>
         )}
       </div>
-      {sorted.length > 0 && <div ref={containerRef} style={{ height: '320px', width: '100%' }} />}
-      {(changes.length > 0 || comparable.length < sorted.length) && (
+      {sorted.length > 0 && <div ref={containerRef} className="h-80 w-full lg:h-60" />}
+      {(changes.length > 0 || openPoints.length > 0) && (
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-neutral-500 dark:text-neutral-400">
-          {comparable.length < sorted.length && (
-            <span className="inline-flex items-center gap-1.5">
+          {openPoints.map(reason => (
+            <span key={reason} className="inline-flex items-center gap-1.5">
               <span aria-hidden className="h-2.5 w-2.5 rounded-full border-2 border-current" />
-              {t('segmentDetail.comparison.otherVersion')}
+              {t(`segmentDetail.comparison.${reason}`)}
             </span>
-          )}
+          ))}
           {changes.length > 0 && (
             <span className="inline-flex items-center gap-1.5">
               <span aria-hidden className="h-3 border-l border-dashed border-current" />

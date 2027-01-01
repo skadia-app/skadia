@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func (f *effortCountingFixture) setExcluded(excluded bool, activityIDs ...string) {
@@ -21,7 +22,7 @@ func (f *effortCountingFixture) setExcluded(excluded bool, activityIDs ...string
 // that count, and fails if two places disagree.
 func (f *effortCountingFixture) ownTimes(riderID string) []int {
 	f.t.Helper()
-	performances, err := f.db.GetSegmentPerformances(f.t.Context(), f.segmentID, riderID, nil)
+	performances, err := f.db.GetSegmentPerformances(f.t.Context(), model.SegmentPerformanceQuery{SegmentID: f.segmentID, UserID: riderID})
 	if err != nil {
 		f.t.Fatal(err)
 	}

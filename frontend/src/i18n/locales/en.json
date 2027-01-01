@@ -6871,20 +6871,12 @@
     },
     "fallbackName": "Segment",
     "activityList": {
-      "loading": "Loading...",
-      "count_one": "{{count}} activity",
-      "count_other": "{{count}} activities",
-      "filteredCount_one": "{{filtered}} of {{total}} activity",
-      "filteredCount_other": "{{filtered}} of {{total}} activities",
       "directions": {
         "liftUp": "Uphill ride",
         "liftDown": "Downhill ride",
         "standard": "Course direction",
         "reverse": "Opposite direction"
-      },
-      "noOwnRides": "No rides of your own yet",
-      "emptyInRange": "No rides in the selected period.",
-      "loadError": "Could not load your rides."
+      }
     },
     "minimap": {
       "noMapData": "No map data available"
@@ -6900,7 +6892,8 @@
       "change": "New version from {{date}}",
       "empty": "No comparable times yet",
       "emptyInRange": "No comparable times in the selected period",
-      "recalculating": "Times are being recalculated"
+      "recalculating": "Times are being recalculated",
+      "notCounted": "Not counted"
     },
     "performanceFilters": {
       "sport": "Sport",
@@ -6966,6 +6959,41 @@
           "notNewest": "Only the newest version can be removed."
         }
       }
+    },
+    "ownTimes": {
+      "loading": "Loading your times…",
+      "none": "No rides of your own yet",
+      "emptyInRange": "No rides in the selected period",
+      "failed": "Could not load your times.",
+      "outdated": "Loading times for the selected period…",
+      "count_one": "{{count}} time",
+      "count_other": "{{count}} times",
+      "countWithRank": "{{times}}, {{ranked}} ranked",
+      "more": "Show {{count}} more",
+      "heartRate": "HR {{value}}",
+      "columns": {
+        "rank": "Rank",
+        "time": "Time",
+        "gap": "Gap",
+        "date": "Date",
+        "activity": "Activity",
+        "subType": "Subtype",
+        "heartRate": "HR",
+        "power": "Watts",
+        "gear": "Gear"
+      },
+      "sort": {
+        "label": "Sort by",
+        "time-asc": "Fastest first",
+        "time-desc": "Slowest first",
+        "date-desc": "Newest first",
+        "date-asc": "Oldest first"
+      }
+    },
+    "tabs": {
+      "label": "Times on the segment",
+      "mine": "My times",
+      "leaderboard": "Leaderboard"
     }
   },
   "segmentEdit": {
@@ -11971,8 +11999,6 @@
       "best": "Best"
     },
     "leaderboard": {
-      "title": "Leaderboard",
-      "onlyMine": "Only me",
       "loading": "Loading leaderboard...",
       "empty": "No entries yet",
       "period": "Course",
@@ -11995,8 +12021,8 @@
       "range": "{{start}} – {{end}}",
       "caution": "Times on different versions of the course are only partly comparable.",
       "emptyPeriod": "No times on this course yet",
-      "privateOnly": "Your times are visible only under “Only me”.",
-      "showMine": "Show my times",
+      "privateOnly": "Your times do not count publicly here. You can find them under “My times”.",
+      "showMine": "Open my times",
       "failed": "Could not load the leaderboard.",
       "columns": {
         "rank": "Rank",

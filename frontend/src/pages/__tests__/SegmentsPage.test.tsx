@@ -32,8 +32,6 @@ vi.mock('@/api/segments', async () => {
   return {
     ...actual,
     fetchSegments: mocks.fetchSegments,
-    fetchSegmentVersions: vi.fn().mockResolvedValue({ versions: [], sports: [] }),
-    fetchSegmentLeaderboard: vi.fn().mockResolvedValue([]),
     deleteSegment: vi.fn().mockResolvedValue(undefined),
     deleteSegments: vi.fn().mockResolvedValue({ deleted: 0 }),
     recomputeSegment: mocks.recompute,
@@ -100,6 +98,11 @@ function LocationProbe() {
   )
 }
 
+function SegmentPageAddress() {
+  const { pathname, search } = useLocation()
+  return <output data-testid="segment-page">{pathname + search}</output>
+}
+
 function renderSegmentsPage(initialEntry: string, onRender?: ProfilerOnRenderCallback) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -123,6 +126,7 @@ function renderSegmentsPage(initialEntry: string, onRender?: ProfilerOnRenderCal
               </>
             }
           />
+          <Route path="/segments/:id" element={<SegmentPageAddress />} />
         </Routes>
       </QueryClientProvider>
     </MemoryRouter>,
@@ -596,26 +600,19 @@ describe('SegmentsPage filters', () => {
     expect(c).toBeDisabled()
   })
 
-  it('opens the leaderboard and returns focus to the trigger on Escape', async () => {
+  it.each([
+    ['public', 'Bestenliste', 'leaderboard'],
+    ['private', 'Meine Zeiten', 'mine'],
+  ])('opens the page of a %s segment with the tab %s', async (visibility, title, tab) => {
     mocks.fetchSegments.mockResolvedValue({
-      segments: [{ id: 'course', name: 'Course', sport_group: 'bike', segment_type: 'trail', segment_type_meta: {} }],
+      segments: [
+        { id: 'course', name: 'Course', sport_group: 'bike', segment_type: 'trail', segment_type_meta: {}, visibility },
+      ],
       has_more: false,
     })
-    const { queryClient } = renderSegmentsPage('/segments')
-    const trigger = await screen.findByTitle('Bestenliste')
-    trigger.focus()
-    fireEvent.click(trigger)
-    const dialog = screen.getByRole('dialog', { name: 'Bestenliste' })
-    expect(dialog).toContainElement(document.activeElement as HTMLElement)
-    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
-    expect(dialog).not.toBeInTheDocument()
-    expect(trigger).toHaveFocus()
-
-    fireEvent.click(trigger)
-    mocks.fetchSegments.mockResolvedValue({ segments: [], has_more: false })
-    await act(() => queryClient.invalidateQueries({ queryKey: ['segments'] }))
-    await waitFor(() => expect(screen.queryByTitle('Bestenliste')).not.toBeInTheDocument())
-    expect(within(screen.getByRole('dialog', { name: 'Bestenliste' })).getByText('Course')).toBeInTheDocument()
+    renderSegmentsPage('/segments')
+    fireEvent.click(await screen.findByTitle(title))
+    expect(await screen.findByTestId('segment-page')).toHaveTextContent(`/segments/course?tab=${tab}`)
   })
 
   it('exposes checkpoint course edit and delete actions in the list', async () => {
@@ -690,8 +687,8 @@ describe('SegmentsPage filters', () => {
     expect((await card('Drawn lift')).getByRole('button', { name: 'Löschen' })).toBeInTheDocument()
     expect((await card('Imported lift')).queryByRole('button', { name: 'Bearbeiten' })).not.toBeInTheDocument()
     expect((await card('Imported lift')).queryByRole('button', { name: 'Löschen' })).not.toBeInTheDocument()
-    expect((await card('Drawn lift')).getByTitle('Bestenliste')).toBeInTheDocument()
-    expect((await card('Imported lift')).queryByTitle('Bestenliste')).not.toBeInTheDocument()
+    expect((await card('Drawn lift')).getByTitle('Meine Zeiten')).toBeInTheDocument()
+    expect((await card('Imported lift')).queryByTitle('Meine Zeiten')).not.toBeInTheDocument()
     expect((await card('Drawn lift')).getByTitle('Matching neu berechnen')).toBeInTheDocument()
     expect((await card('Imported lift')).queryByTitle('Matching neu berechnen')).not.toBeInTheDocument()
   })

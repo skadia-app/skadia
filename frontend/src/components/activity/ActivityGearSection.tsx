@@ -19,7 +19,7 @@ import {
 } from '@/lib/gearSchemaHelpers'
 import { isSupportedLanguage, localeForLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { useDuplicateNameDetails } from '@/components/gear/workshop/equipmentNames'
-import { invalidateGearReads } from '@/lib/queryKeys'
+import { invalidateAfterGearChange } from '@/lib/gearInvalidation'
 
 interface ActivityGearSectionProps {
   activityId: string
@@ -93,7 +93,7 @@ function RecordingGear({
     const updated = await fetchActivity(activityId)
     setActivityDetail(queryClient, activityId, updated)
     // The equipment linked above counts this activity now, including its view at the activity start.
-    invalidateGearReads(queryClient)
+    void invalidateAfterGearChange(queryClient, { writtenActivityId: activityId })
   }
 
   function gearName(id?: string) {

@@ -16,7 +16,6 @@ export interface LeaderboardChoice {
   sport?: string
   period?: string
   direction?: Direction
-  mine: boolean
   /** Calendar days, as in the date picker: empty without a limit. */
   from?: string
   to?: string
@@ -107,7 +106,8 @@ export function effortCourseLabel(
   return formatPeriodRanges(ranges, course.version_starts ?? [], t, opts)
 }
 
-function availability(sport: SegmentLeaderboardSport, period: string, mine: boolean) {
+/** Where there are public times, and how many own ones. */
+function availability(sport: SegmentLeaderboardSport, period: string) {
   let forward = 0
   let reverse = 0
   const directions = new Set<Direction>()
@@ -115,9 +115,8 @@ function availability(sport: SegmentLeaderboardSport, period: string, mine: bool
     if (period !== ALL_VERSIONS && period !== group.leaderboard_group_id) continue
     forward += group.own?.forward ?? 0
     reverse += group.own?.reverse ?? 0
-    const visible = mine ? group.own : group.public
-    if (visible?.forward) directions.add('forward')
-    if (visible?.reverse) directions.add('reverse')
+    if (group.public.forward) directions.add('forward')
+    if (group.public.reverse) directions.add('reverse')
   }
   return {
     directions,
@@ -131,7 +130,6 @@ function leaderboardFilters(
   sport: SegmentLeaderboardSport,
   period: string,
   direction: Direction | undefined,
-  mine: boolean,
 ): LeaderboardFilters | undefined {
   if (sport.groups.some(group => !group.filters)) return undefined
   const subTypes = new Set<string>()
@@ -139,7 +137,7 @@ function leaderboardFilters(
   let nonElectric = false
   for (const { leaderboard_group_id, filters } of sport.groups) {
     if (period !== ALL_VERSIONS && period !== leaderboard_group_id) continue
-    const choices = direction && filters?.[mine ? 'own' : 'public']?.[direction]
+    const choices = direction && filters?.public[direction]
     for (const subType of choices?.sub_types ?? []) subTypes.add(subType)
     electric ||= !!choices?.electric
     nonElectric ||= !!choices?.non_electric
@@ -160,14 +158,14 @@ function offeredFilters(choice: LeaderboardChoice, filters: LeaderboardFilters):
 
 function chooseSport(sports: SegmentLeaderboardSport[], choice: LeaderboardChoice, revalidate: boolean) {
   const selected = sports.find(s => s.sport_type === choice.sport)
-  const available = (s: SegmentLeaderboardSport) => availability(s, ALL_VERSIONS, choice.mine).directions.size > 0
+  const available = (s: SegmentLeaderboardSport) => availability(s, ALL_VERSIONS).directions.size > 0
   if (selected && (!revalidate || available(selected))) return selected
   // Public popularity, then name, is already the order on the wire.
   const candidates = revalidate ? sports.filter(available) : sports
   let best: SegmentLeaderboardSport | undefined
   let max = -1
   for (const sport of candidates) {
-    const { total } = availability(sport, ALL_VERSIONS, choice.mine)
+    const { total } = availability(sport, ALL_VERSIONS)
     if (total > max) {
       best = sport
       max = total
@@ -176,31 +174,29 @@ function chooseSport(sports: SegmentLeaderboardSport[], choice: LeaderboardChoic
   return best ?? selected ?? sports[0]
 }
 
-/** Switching audience or losing a result revalidates the choice. An explicit
+/** Losing a result revalidates the choice. An explicit
  * visit to an empty period or a private-only sport is always allowed. */
 export function resolveLeaderboard(data: SegmentVersions, choice: LeaderboardChoice, revalidate = false) {
   const periods = leaderboardPeriods(data)
   const sport = chooseSport(data.sports, choice, revalidate)
   if (!sport || !periods.length) return null
   const reference = data.versions.find(v => v.id === data.reference_version_id)?.leaderboard_group_id
-  const hasTimes = (id: string) => availability(sport, id, choice.mine).directions.size > 0
+  const hasTimes = (id: string) => availability(sport, id).directions.size > 0
   const selected = periods.find(p => p.id === choice.period && (!revalidate || hasTimes(p.id)))
   const period = selected ?? periods.find(p => p.id === reference) ?? periods[0]
-  const { directions, preferred, total } = availability(sport, period.id, choice.mine)
+  const { directions, preferred, total } = availability(sport, period.id)
   const preferences = [choice.direction, preferred, 'forward', 'reverse'] as const
   const chosen = preferences.find(d => d && directions.has(d))
-  const filters = leaderboardFilters(sport, period.id, chosen, choice.mine)
+  const filters = leaderboardFilters(sport, period.id, chosen)
   const selection: LeaderboardChoice = {
     sport: sport.sport_type,
     period: period.id,
     direction: chosen,
-    mine: choice.mine,
     ...(filters && offeredFilters(choice, filters)),
   }
   const query: SegmentLeaderboardQuery | undefined = chosen && {
     sport_type: sport.sport_type,
     is_reverse: chosen === 'reverse',
-    only_mine: choice.mine,
     ...(selection.from && { from: selection.from }),
     ...(selection.to && { to: selection.to }),
     ...(selection.subType && { sub_type: selection.subType }),
@@ -212,6 +208,9 @@ export function resolveLeaderboard(data: SegmentVersions, choice: LeaderboardCho
   const others = periods.filter(p => p.id !== period.id && hasTimes(p.id))
   const listed = others.filter(p => p.id !== ALL_VERSIONS)
   const alternatives = listed.length ? listed : others
+  // Own times that do not count for everyone, where nothing else can be shown.
+  const ownOnly =
+    !directions.size && (total > 0 || (!alternatives.length && availability(sport, ALL_VERSIONS).total > 0))
   return {
     selection,
     periods,
@@ -219,9 +218,6 @@ export function resolveLeaderboard(data: SegmentVersions, choice: LeaderboardCho
     filters,
     query,
     alternatives,
-    privateOnly:
-      !choice.mine &&
-      !directions.size &&
-      (total > 0 || (!alternatives.length && availability(sport, ALL_VERSIONS, true).total > 0)),
+    ownTimes: ownOnly ? { sport: sport.sport_type, direction: choice.direction } : undefined,
   }
 }

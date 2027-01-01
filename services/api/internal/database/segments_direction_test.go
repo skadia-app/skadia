@@ -130,7 +130,7 @@ func TestEffortDirectionRelativeToReferenceVersionAcrossAllReaders(t *testing.T)
 	}
 
 	// 1. GetSegmentPerformances (all, reverse=true, reverse=false) + leaderboard_sport_type
-	perfsAll, err := db.GetSegmentPerformances(ctx, segID, userID, nil)
+	perfsAll, err := db.GetSegmentPerformances(ctx, model.SegmentPerformanceQuery{SegmentID: segID, UserID: userID})
 	if err != nil {
 		t.Fatalf("GetSegmentPerformances(nil): %v", err)
 	}
@@ -146,14 +146,14 @@ func TestEffortDirectionRelativeToReferenceVersionAcrossAllReaders(t *testing.T)
 		}
 	}
 	revTrue, revFalse := true, false
-	perfsRev, err := db.GetSegmentPerformances(ctx, segID, userID, &revTrue)
+	perfsRev, err := db.GetSegmentPerformances(ctx, model.SegmentPerformanceQuery{SegmentID: segID, UserID: userID, IsReverse: &revTrue})
 	if err != nil {
 		t.Fatalf("GetSegmentPerformances(true): %v", err)
 	}
 	if len(perfsRev) != 2 {
 		t.Fatalf("performances(is_reverse=true) len = %d, want 2", len(perfsRev))
 	}
-	perfsFwd, err := db.GetSegmentPerformances(ctx, segID, userID, &revFalse)
+	perfsFwd, err := db.GetSegmentPerformances(ctx, model.SegmentPerformanceQuery{SegmentID: segID, UserID: userID, IsReverse: &revFalse})
 	if err != nil {
 		t.Fatalf("GetSegmentPerformances(false): %v", err)
 	}
@@ -354,8 +354,8 @@ func TestEffortDirectionRelativeToReferenceVersionAcrossAllReaders(t *testing.T)
 		}
 	})
 
-	// The same traversal stored on both versions counts once, but each copy has
-	// its own direction, so a filter must not lose the copy it asks for.
+	// The same traversal stored on both versions is listed once in each direction
+	// it is shown in, so a filter does not lose the copy it asks for.
 	if _, err := db.Pool.Exec(ctx, `
 		INSERT INTO segment_efforts (
 			segment_id, segment_version_id, activity_id, user_id,
@@ -368,8 +368,8 @@ func TestEffortDirectionRelativeToReferenceVersionAcrossAllReaders(t *testing.T)
 	for _, tc := range []struct {
 		filter *bool
 		want   int
-	}{{nil, 2}, {&revTrue, 2}, {&revFalse, 1}} {
-		perfs, err := db.GetSegmentPerformances(ctx, segID, userID, tc.filter)
+	}{{nil, 3}, {&revTrue, 2}, {&revFalse, 1}} {
+		perfs, err := db.GetSegmentPerformances(ctx, model.SegmentPerformanceQuery{SegmentID: segID, UserID: userID, IsReverse: tc.filter})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -435,7 +435,7 @@ func TestReferenceVersionFallbackRules(t *testing.T) {
 	}
 	insertEffort(segPast, vPast1, false)
 
-	perfsPast, err := db.GetSegmentPerformances(ctx, segPast, userID, nil)
+	perfsPast, err := db.GetSegmentPerformances(ctx, model.SegmentPerformanceQuery{SegmentID: segPast, UserID: userID})
 	if err != nil {
 		t.Fatalf("GetSegmentPerformances(past): %v", err)
 	}
@@ -463,7 +463,7 @@ func TestReferenceVersionFallbackRules(t *testing.T) {
 	}
 	insertEffort(segFuture, vFuture1, false)
 
-	perfsFuture, err := db.GetSegmentPerformances(ctx, segFuture, userID, nil)
+	perfsFuture, err := db.GetSegmentPerformances(ctx, model.SegmentPerformanceQuery{SegmentID: segFuture, UserID: userID})
 	if err != nil {
 		t.Fatalf("GetSegmentPerformances(future): %v", err)
 	}
@@ -489,7 +489,7 @@ func TestReferenceVersionFallbackRules(t *testing.T) {
 	}
 	insertEffort(segRetired, vRetired, false)
 
-	perfsRetired, err := db.GetSegmentPerformances(ctx, segRetired, userID, nil)
+	perfsRetired, err := db.GetSegmentPerformances(ctx, model.SegmentPerformanceQuery{SegmentID: segRetired, UserID: userID})
 	if err != nil {
 		t.Fatalf("GetSegmentPerformances(retired): %v", err)
 	}

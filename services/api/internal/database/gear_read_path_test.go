@@ -158,7 +158,7 @@ func TestGetSegmentPerformances_GearCrossUserIsolation(t *testing.T) {
 		userBID, actAID, gearBID,
 	)
 
-	perfs, err := db.GetSegmentPerformances(ctx, segID, userAID, nil)
+	perfs, err := db.GetSegmentPerformances(ctx, model.SegmentPerformanceQuery{SegmentID: segID, UserID: userAID})
 	if err != nil {
 		t.Fatalf("GetSegmentPerformances: %v", err)
 	}

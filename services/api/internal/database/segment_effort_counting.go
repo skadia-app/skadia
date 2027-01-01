@@ -4,6 +4,7 @@ import (
 	"cmp"
 
 	"github.com/skadia-app/skadia/services/api/internal/accesssql"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -149,6 +150,50 @@ func rankedEffortSQL() string {
 // rankingCopiesSQL lets a traversal that is stored more than once count once in
 // each ranking (effortSelection.copies).
 const rankingCopiesSQL = leaderboardGroupSQL + ", se.leaderboard_sport_type"
+
+// effortGearJoinSQL joins to each effort gear_id, gear_name and gear_type of
+// used_gear: the primary gear its activity has now, not the one stored with the
+// effort when it was matched. Join it to the chosen rows, unless they are chosen
+// by gear.
+func effortGearJoinSQL(efforts string) string {
+	return `
+		LEFT JOIN LATERAL (
+			SELECT g.id AS gear_id, g.name AS gear_name, g.type AS gear_type
+			FROM activity_gear_assignments aga
+			JOIN gear g ON g.id = aga.gear_id AND g.user_id = aga.user_id
+			WHERE aga.activity_id = ` + efforts + `.activity_id AND aga.user_id = ` + efforts + `.user_id AND aga.role_key = 'primary'
+		) used_gear ON true`
+}
+
+// effortFilterSQL returns the conditions of a filter on the efforts of
+// segmentEffortsSQL and the join they need. The conditions belong into
+// effortSelection.condition: which recording of an outing counts is decided
+// first. day is the SQL for the day an activity began.
+func effortFilterSQL(f model.SegmentEffortFilter, day string, args *segmentQueryArgs) (conditions []string, join string) {
+	if f.IsReverse != nil {
+		conditions = append(conditions, effectiveEffortIsReverseSQL("se", "sv", "ref_sv")+" = "+args.bind(*f.IsReverse))
+	}
+	if f.GearID != "" {
+		join = effortGearJoinSQL("se")
+		conditions = append(conditions, "used_gear.gear_id::text = lower("+args.bind(f.GearID)+")")
+	}
+	switch f.ElectricMode {
+	case "exclude_electric":
+		conditions = append(conditions, "NOT "+activityElectricSQL("act"))
+	case "only_electric":
+		conditions = append(conditions, activityElectricSQL("act"))
+	}
+	if f.SubType != "" {
+		conditions = append(conditions, activitySubTypeSQL("act")+" = "+args.bind(f.SubType))
+	}
+	if f.Days.From != "" {
+		conditions = append(conditions, day+" >= "+args.bind(f.Days.From)+"::date")
+	}
+	if f.Days.To != "" {
+		conditions = append(conditions, day+" <= "+args.bind(f.Days.To)+"::date")
+	}
+	return conditions, join
+}
 
 // effortSelection says which efforts a reader takes. What every reader shares
 // is in segmentEffortsSQL; the fields are the intended differences.

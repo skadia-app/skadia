@@ -319,14 +319,13 @@ func TestLeaderboardFiltersDoNotChooseAnotherDevice(t *testing.T) {
 	f := newOutingFixture(t)
 	primary, second := f.device("public", 0), f.device("public", 0)
 	f.group(f.riderID, primary, second)
-	first, faster := f.ride(primary, 0, 61), f.ride(second, 0, 60)
-	gearIDs := []string{uuid.NewString(), uuid.NewString()}
-	for _, id := range gearIDs {
-		f.exec(`INSERT INTO gear (id, user_id, name, type, scope) VALUES ($1, $2, 'Test bike', 'bike', 'bike')`, id, f.riderID)
-	}
+	first := f.ride(primary, 0, 61)
+	f.ride(second, 0, 60)
+	gearIDs := []string{f.gear(f.riderID, "Test bike"), f.gear(f.riderID, "Other test bike")}
 	f.exec(`UPDATE activities SET is_electric = true WHERE id = $1`, primary)
-	f.exec(`UPDATE segment_efforts SET gear_id = $2, leaderboard_sport_type = 'running' WHERE id = $1`, first, gearIDs[0])
-	f.exec(`UPDATE segment_efforts SET gear_id = $2 WHERE id = $1`, faster, gearIDs[1])
+	f.exec(`UPDATE segment_efforts SET leaderboard_sport_type = 'running' WHERE id = $1`, first)
+	f.assignGear(primary, gearIDs[0])
+	f.assignGear(second, gearIDs[1])
 	for _, tc := range []struct {
 		name  string
 		query model.SegmentLeaderboardQuery

@@ -90,6 +90,21 @@ func (f *effortCountingFixture) group(userID string, activityIDs ...string) {
 	f.exec(`INSERT INTO recording_group_members (group_id, activity_id) SELECT $1, unnest($2::uuid[])`, id, activityIDs)
 }
 
+func (f *effortCountingFixture) gear(userID, name string) string {
+	f.t.Helper()
+	id := uuid.NewString()
+	f.exec(`INSERT INTO gear (id, user_id, name, type, scope) VALUES ($1, $2, $3, 'bike', 'bike')`, id, userID, name)
+	return id
+}
+
+// assignGear makes gear the primary gear of the activity, instead of any other.
+func (f *effortCountingFixture) assignGear(activityID, gearID string) {
+	f.t.Helper()
+	f.exec(`DELETE FROM activity_gear_assignments WHERE activity_id = $1 AND role_key = 'primary'`, activityID)
+	f.exec(`INSERT INTO activity_gear_assignments (user_id, activity_id, gear_id, role_key, source)
+		SELECT user_id, id, $2, 'primary', 'test' FROM activities WHERE id = $1`, activityID, gearID)
+}
+
 func (f *effortCountingFixture) effort(activityID string, startedAt time.Time, elapsed int) string {
 	f.t.Helper()
 	return f.effortOn(f.segmentID, f.versionID, activityID, startedAt, elapsed)

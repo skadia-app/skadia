@@ -6871,20 +6871,12 @@
     },
     "fallbackName": "Segment",
     "activityList": {
-      "loading": "Chargement...",
-      "count_one": "{{count}} activité",
-      "count_other": "{{count}} activités",
-      "filteredCount_one": "{{filtered}} sur {{total}} activité",
-      "filteredCount_other": "{{filtered}} sur {{total}} activités",
       "directions": {
         "liftUp": "Montée",
         "liftDown": "Descente",
         "standard": "Sens du parcours",
         "reverse": "Sens inverse"
-      },
-      "noOwnRides": "Pas encore de sorties personnelles",
-      "emptyInRange": "Aucune sortie sur la période sélectionnée.",
-      "loadError": "Impossible de charger tes sorties."
+      }
     },
     "minimap": {
       "noMapData": "Aucune donnée cartographique disponible"
@@ -6900,7 +6892,8 @@
       "change": "Nouvelle version à partir du {{date}}",
       "empty": "Pas encore de temps comparables",
       "emptyInRange": "Aucun temps comparable sur la période choisie",
-      "recalculating": "Recalcul des temps en cours"
+      "recalculating": "Recalcul des temps en cours",
+      "notCounted": "Non classé"
     },
     "performanceFilters": {
       "sport": "Sport",
@@ -6966,6 +6959,41 @@
           "notNewest": "Seule la version la plus récente peut être supprimée."
         }
       }
+    },
+    "ownTimes": {
+      "loading": "Chargement de tes temps…",
+      "none": "Pas encore de sorties personnelles",
+      "emptyInRange": "Aucune sortie sur la période sélectionnée",
+      "failed": "Impossible de charger tes temps.",
+      "outdated": "Chargement des temps de la période sélectionnée…",
+      "count_one": "{{count}} temps",
+      "count_other": "{{count}} temps",
+      "countWithRank": "{{times}}, dont {{ranked}} avec un rang",
+      "more": "Afficher {{count}} de plus",
+      "heartRate": "FC {{value}}",
+      "columns": {
+        "rank": "Rang",
+        "time": "Temps",
+        "gap": "Écart",
+        "date": "Date",
+        "activity": "Activité",
+        "subType": "Sous-type",
+        "heartRate": "FC",
+        "power": "Watts",
+        "gear": "Équipement"
+      },
+      "sort": {
+        "label": "Tri",
+        "time-asc": "Les plus rapides d’abord",
+        "time-desc": "Les plus lents d’abord",
+        "date-desc": "Les plus récents d’abord",
+        "date-asc": "Les plus anciens d’abord"
+      }
+    },
+    "tabs": {
+      "label": "Temps sur le segment",
+      "mine": "Mes temps",
+      "leaderboard": "Classement"
     }
   },
   "segmentEdit": {
@@ -11971,8 +11999,6 @@
       "best": "Meilleure"
     },
     "leaderboard": {
-      "title": "Classement",
-      "onlyMine": "Moi uniquement",
       "loading": "Chargement du classement...",
       "empty": "Aucune entrée pour le moment",
       "period": "Parcours",
@@ -11995,8 +12021,8 @@
       "range": "du {{start}} au {{end}}",
       "caution": "Les temps sur différentes versions du parcours ne sont que partiellement comparables.",
       "emptyPeriod": "Pas encore de temps sur ce parcours",
-      "privateOnly": "Toi seul peux voir tes temps.",
-      "showMine": "Voir mes temps",
+      "privateOnly": "Tes temps ne comptent pas publiquement ici. Tu les trouves sous « Mes temps ».",
+      "showMine": "Ouvrir mes temps",
       "failed": "Impossible de charger le classement.",
       "columns": {
         "rank": "Rang",

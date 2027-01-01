@@ -101,7 +101,7 @@ func (db *DB) GetActivitySegmentEffortHistory(ctx context.Context, activityID, s
 		       COALESCE(a.is_indoor, false) AS is_indoor,
 		       COALESCE(a.is_virtual, false) AS is_virtual,
 		       COALESCE(a.is_electric, false) AS is_electric,
-		       se.gear_id,
+		       used_gear.gear_id,
 		       se.avg_power_w, se.avg_heart_rate, se.avg_speed_ms,
 		       se.in_leaderboard, se.created_at,
 		       se.superseded_by_effort_id, se.superseded_at, se.superseded_reason,
@@ -109,12 +109,11 @@ func (db *DB) GetActivitySegmentEffortHistory(ctx context.Context, activityID, s
 		       COALESCE(se.leaderboard_equivalence_group_id::text, '') AS leaderboard_equivalence_group_id,
 		       s.name AS segment_name,
 		       NULL::text AS display_name,
-		       g.name AS gear_name
+		       used_gear.gear_name
 		FROM segment_efforts se
 		JOIN segment_versions sv ON sv.id = se.segment_version_id
 		JOIN segments s ON s.id = se.segment_id
-		JOIN activities a ON a.id = se.activity_id
-		LEFT JOIN gear g ON g.id = se.gear_id AND g.user_id = se.user_id
+		JOIN activities a ON a.id = se.activity_id`+effortGearJoinSQL("se")+`
 		WHERE se.activity_id = $1
 		  AND se.segment_id = $2
 		  AND `+rideOnKeptSegmentSQL("se", "s")+`
@@ -151,88 +150,6 @@ func (db *DB) GetActivitySegmentEffortHistory(ctx context.Context, activityID, s
 		efforts = []model.SegmentEffort{}
 	}
 	return efforts, nil
-}
-
-// GetSegmentPerformances retrieves the efforts of a user on a segment that count.
-// isReverse filters on the direction relative to the segment's reference version:
-// nil = all directions, false = forward only, true = reverse only.
-func (db *DB) GetSegmentPerformances(ctx context.Context, segmentID, userID string, isReverse *bool) ([]model.SegmentPerformance, error) {
-	activityTitleSQL := ActivityDisplayTitleSQL("a")
-	effIsReverse := effectiveEffortIsReverseSQL("se", "sv", "ref_sv")
-	args := []any{segmentID, userID}
-
-	// The counting recording is chosen before direction conversion filters
-	// apply, because two recordings of an outing could match different versions.
-	matchesSQL := "true"
-	partitionSQL := ""
-	if isReverse != nil {
-		args = append(args, *isReverse)
-		matchesSQL = fmt.Sprintf("(%s = $%d) IS TRUE", effIsReverse, len(args))
-		partitionSQL = matchesSQL
-	}
-
-	query := `
-	WITH ranked AS (
-	SELECT
-		se.id,
-		se.activity_id,
-		se.elapsed_time_s,
-		a.moving_time_s,
-		a.started_at,
-		a.sport_type,
-		a.sub_type,
-		se.leaderboard_sport_type,
-		COALESCE(current_gv.group_id = ref_gv.group_id, false) AS comparable,
-		` + activityTitleSQL + ` AS title,
-		` + effIsReverse + ` AS is_reverse,
-		aga.gear_id,
-		g.name AS gear_name,
-		g.type AS gear_type,
-		a.timezone,
-		` + effortCountsSQL(partitionSQL) + ` AS counts,
-		` + matchesSQL + ` AS matches
-	FROM segment_efforts se
-	JOIN segments s ON s.id = se.segment_id
-	JOIN segment_versions sv ON sv.id = se.segment_version_id
-	` + referenceSegmentCourseVersionLateral("LEFT JOIN", "s.id", "s.course_kind", "NOW()", "ref_sv", "id, reversed") + `
-	` + currentLeaderboardGroupJoin("sv.id", "current_gv") + currentLeaderboardGroupJoin("ref_sv.id", "ref_gv") + `
-	JOIN activities a ON se.activity_id = a.id` + effortCountingJoin + `
-	LEFT JOIN activity_gear_assignments aga ON aga.activity_id = a.id AND aga.role_key = 'primary' AND aga.user_id = a.user_id
-	LEFT JOIN gear g ON g.id = aga.gear_id AND g.user_id = a.user_id
-	WHERE se.segment_id = $1
-	  AND a.user_id = $2
-	  AND se.superseded_at IS NULL
-	)
-	SELECT id, activity_id, elapsed_time_s, moving_time_s, started_at,
-	       sport_type, sub_type, leaderboard_sport_type, comparable, title, is_reverse,
-	       gear_id, gear_name, gear_type, timezone
-	FROM ranked
-	WHERE counts AND matches
-	ORDER BY started_at DESC`
-
-	rows, err := db.Pool.Query(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("get segment performances: %w", err)
-	}
-	defer rows.Close()
-
-	var performances []model.SegmentPerformance
-	for rows.Next() {
-		var perf model.SegmentPerformance
-		if err := rows.Scan(&perf.SegmentEffortID, &perf.ActivityID, &perf.ElapsedTimeS,
-			&perf.MovingTimeS, &perf.StartedAt, &perf.SportType, &perf.SubType,
-			&perf.LeaderboardSportType, &perf.Comparable, &perf.Title, &perf.IsReverse,
-			&perf.GearID, &perf.GearName, &perf.GearType, &perf.Timezone); err != nil {
-			return nil, fmt.Errorf("scan performance: %w", err)
-		}
-		performances = append(performances, perf)
-	}
-
-	if performances == nil {
-		performances = []model.SegmentPerformance{}
-	}
-
-	return performances, rows.Err()
 }
 
 // GetUserSegmentPRs returns the three fastest efforts of the user in each
