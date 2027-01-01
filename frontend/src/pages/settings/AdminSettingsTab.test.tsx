@@ -41,6 +41,11 @@ describe('AdminSettingsTab', () => {
     expect(await screen.findByTestId('location')).toHaveTextContent('?tab=admin&section=data')
   })
 
+  it('links the audit log from the user administration', () => {
+    renderAt('')
+    expect(screen.getByRole('link', { name: 'Audit Log' })).toHaveAttribute('href', '/admin/audit-log')
+  })
+
   it('shows the map layers sub-tab', () => {
     renderAt('?section=layers')
     expect(screen.getByText('layers sub tab')).toBeInTheDocument()

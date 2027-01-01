@@ -1,16 +1,20 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
 import type { TFunction } from 'i18next'
 import { getAuditLog, type AuditLogEntry } from '@/api/auth'
+import { LoadFailed } from '@/components/gear/workshop/readState'
 import { fmtDate } from '@/lib/format'
 
 const EVENT_TYPES = [
   'login_success',
   'login_failure',
+  'login_email_unverified',
   'register',
   'password_change',
   'password_reset',
+  'password_verification_failed',
   'session_revoke',
   'admin_activate_user',
   'admin_deactivate_user',
@@ -20,17 +24,32 @@ const EVENT_TYPES = [
   'admin_restore_user',
   'account_deletion_requested',
   'account_deletion_cancelled',
-  'account_purged',
+  'gdpr_purge_started',
+  'gdpr_purge_completed',
+  'gdpr_purge_failed',
+  'gdpr_purge_skipped',
   'email_changed',
   'profile_update',
   'data_export_requested',
+  'data_export_download_session_issued',
+  'data_export_download_started',
+  'data_export_download',
+  'data_import_multipart_session_created',
+  'data_import_multipart_part_received',
+  'data_import_multipart_started',
+  'data_import_multipart_cancelled',
   'email_change_requested',
   'admin_toggle_hotfolder',
   'admin_promote_user',
   'admin_demote_user',
   'admin_delete_user',
   'admin_settings_update',
+  'admin_test_email',
+  'admin_email_template_update',
+  'admin_email_template_test',
+  'admin_email_template_reset',
   'bootstrap_admin_created',
+  'migration',
   'api_key_created',
   'api_key_revoked',
   'admin_revoke_api_key',
@@ -44,9 +63,11 @@ const EVENT_TYPES = [
 const EVENT_COLORS: Record<string, string> = {
   login_success: 'bg-green-500/10 text-green-600 dark:text-green-400',
   login_failure: 'bg-red-500/10 text-red-600 dark:text-red-400',
+  login_email_unverified: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
   register: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
   password_change: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
   password_reset: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
+  password_verification_failed: 'bg-red-500/10 text-red-600 dark:text-red-400',
   session_revoke: 'bg-orange-500/10 text-orange-600 dark:text-orange-400',
   admin_activate_user: 'bg-green-500/10 text-green-600 dark:text-green-400',
   admin_deactivate_user: 'bg-red-500/10 text-red-600 dark:text-red-400',
@@ -56,16 +77,31 @@ const EVENT_COLORS: Record<string, string> = {
   admin_restore_user: 'bg-green-500/10 text-green-600 dark:text-green-400',
   account_deletion_requested: 'bg-red-500/10 text-red-600 dark:text-red-400',
   account_deletion_cancelled: 'bg-green-500/10 text-green-600 dark:text-green-400',
-  account_purged: 'bg-red-500/10 text-red-600 dark:text-red-400',
+  gdpr_purge_started: 'bg-red-500/10 text-red-600 dark:text-red-400',
+  gdpr_purge_completed: 'bg-red-500/10 text-red-600 dark:text-red-400',
+  gdpr_purge_failed: 'bg-red-500/10 text-red-600 dark:text-red-400',
+  gdpr_purge_skipped: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
   email_changed: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
   profile_update: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
   data_export_requested: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
+  data_export_download_session_issued: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
+  data_export_download_started: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
+  data_export_download: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
+  data_import_multipart_session_created: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
+  data_import_multipart_part_received: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
+  data_import_multipart_started: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
+  data_import_multipart_cancelled: 'bg-orange-500/10 text-orange-600 dark:text-orange-400',
   admin_toggle_hotfolder: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
   admin_promote_user: 'bg-purple-500/10 text-purple-600 dark:text-purple-400',
   admin_demote_user: 'bg-orange-500/10 text-orange-600 dark:text-orange-400',
   admin_delete_user: 'bg-red-500/10 text-red-600 dark:text-red-400',
   admin_settings_update: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
+  admin_test_email: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
+  admin_email_template_update: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
+  admin_email_template_test: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
+  admin_email_template_reset: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
   bootstrap_admin_created: 'bg-purple-500/10 text-purple-600 dark:text-purple-400',
+  migration: 'bg-neutral-500/10 text-neutral-600 dark:text-neutral-400',
   api_key_created: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
   api_key_revoked: 'bg-orange-500/10 text-orange-600 dark:text-orange-400',
   admin_revoke_api_key: 'bg-red-500/10 text-red-600 dark:text-red-400',
@@ -93,6 +129,20 @@ function formatTimestamp(iso: string, locale: string): string {
     locale,
   )
 }
+
+// A datetime-local value is a time of the viewer's clock without a zone; the server wants an instant.
+function toInstant(localTime: string): string | undefined {
+  const date = new Date(localTime)
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString()
+}
+
+// The server includes the upper bound, so it has to cover the whole chosen minute.
+function toEndOfMinute(localTime: string): string | undefined {
+  return toInstant(localTime)?.replace(/00\.000Z$/, '59.999999Z')
+}
+
+// The server only reads four-digit years.
+const LATEST_TIME = '9999-12-31T23:59'
 
 function EventBadge({ eventType, t }: { eventType: string; t: TFunction }) {
   const color = EVENT_COLORS[eventType] ?? 'bg-neutral-500/10 text-neutral-600 dark:text-neutral-400'
@@ -148,14 +198,14 @@ export default function AdminAuditLogPage() {
   const [offset, setOffset] = useState(0)
   const [autoRefresh, setAutoRefresh] = useState(false)
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['audit-log', filterEventType, filterUser, filterFrom, filterTo, offset],
     queryFn: () =>
       getAuditLog({
         event_type: filterEventType || undefined,
         user_id: filterUser || undefined,
-        from: filterFrom || undefined,
-        to: filterTo || undefined,
+        from: toInstant(filterFrom),
+        to: toEndOfMinute(filterTo),
         limit: PAGE_SIZE,
         offset,
       }),
@@ -166,6 +216,12 @@ export default function AdminAuditLogPage() {
   const total: number = data?.total ?? 0
   const currentPage = Math.floor(offset / PAGE_SIZE) + 1
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
+
+  // Filters apply at once, and the page shown so far may not exist in the new result.
+  function changeFilter(set: (value: string) => void, value: string) {
+    set(value)
+    setOffset(0)
+  }
 
   function applyFilters() {
     setOffset(0)
@@ -181,6 +237,12 @@ export default function AdminAuditLogPage() {
 
   return (
     <div className="p-6 space-y-4">
+      <Link
+        to="/settings?tab=admin&section=users"
+        className="inline-block text-sm text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors"
+      >
+        ← {t('settings.adminTabs.users')}
+      </Link>
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">{t('adminAuditLog.title')}</h1>
         <label className="flex items-center gap-2 text-sm text-neutral-600 dark:text-neutral-400 cursor-pointer select-none">
@@ -197,11 +259,11 @@ export default function AdminAuditLogPage() {
       {/* Filter bar */}
       <div className="flex flex-wrap gap-3 rounded-lg border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-700 dark:bg-neutral-900">
         {/* Event type dropdown */}
-        <div className="flex flex-col gap-1">
+        <div className="flex min-w-0 max-w-full flex-col gap-1">
           <label className="text-xs font-medium text-neutral-500">{t('adminAuditLog.filters.eventType')}</label>
           <select
             value={filterEventType}
-            onChange={e => setFilterEventType(e.target.value)}
+            onChange={e => changeFilter(setFilterEventType, e.target.value)}
             className="h-9 rounded border border-neutral-300 bg-white px-2 text-sm dark:border-neutral-600 dark:bg-neutral-800"
           >
             <option value="">{t('adminAuditLog.filters.allTypes')}</option>
@@ -219,7 +281,7 @@ export default function AdminAuditLogPage() {
           <input
             type="text"
             value={filterUser}
-            onChange={e => setFilterUser(e.target.value)}
+            onChange={e => changeFilter(setFilterUser, e.target.value)}
             placeholder={t('adminAuditLog.filters.userIdPlaceholder')}
             className="h-9 w-52 rounded border border-neutral-300 bg-white px-2 text-sm dark:border-neutral-600 dark:bg-neutral-800"
           />
@@ -230,8 +292,9 @@ export default function AdminAuditLogPage() {
           <label className="text-xs font-medium text-neutral-500">{t('adminAuditLog.filters.from')}</label>
           <input
             type="datetime-local"
+            max={LATEST_TIME}
             value={filterFrom}
-            onChange={e => setFilterFrom(e.target.value)}
+            onChange={e => changeFilter(setFilterFrom, e.target.value)}
             className="h-9 rounded border border-neutral-300 bg-white px-2 text-sm dark:border-neutral-600 dark:bg-neutral-800"
           />
         </div>
@@ -240,8 +303,9 @@ export default function AdminAuditLogPage() {
           <label className="text-xs font-medium text-neutral-500">{t('adminAuditLog.filters.to')}</label>
           <input
             type="datetime-local"
+            max={LATEST_TIME}
             value={filterTo}
-            onChange={e => setFilterTo(e.target.value)}
+            onChange={e => changeFilter(setFilterTo, e.target.value)}
             className="h-9 rounded border border-neutral-300 bg-white px-2 text-sm dark:border-neutral-600 dark:bg-neutral-800"
           />
         </div>
@@ -263,8 +327,14 @@ export default function AdminAuditLogPage() {
         </div>
       </div>
 
+      {/* Outside the table, which scrolls sideways on a phone. */}
+      {isError && <LoadFailed text={t('adminAuditLog.loadError')} onRetry={refetch} className="justify-center py-4" />}
+
       {/* Table */}
-      <div className="overflow-x-auto rounded-lg border border-neutral-200 dark:border-neutral-700">
+      <div
+        className="overflow-x-auto rounded-lg border border-neutral-200 dark:border-neutral-700"
+        hidden={isError && !data}
+      >
         <table className="w-full text-sm">
           <thead className="bg-neutral-50 dark:bg-neutral-900">
             <tr>
@@ -280,13 +350,6 @@ export default function AdminAuditLogPage() {
               <tr>
                 <td colSpan={5} className="px-4 py-8 text-center text-neutral-500">
                   {t('adminAuditLog.loading')}
-                </td>
-              </tr>
-            )}
-            {isError && (
-              <tr>
-                <td colSpan={5} className="px-4 py-8 text-center text-red-500">
-                  {t('adminAuditLog.loadError')}
                 </td>
               </tr>
             )}
@@ -323,13 +386,15 @@ export default function AdminAuditLogPage() {
       {/* Pagination */}
       <div className="flex items-center justify-between text-sm text-neutral-600 dark:text-neutral-400">
         <span>
-          {total > 0
-            ? t('adminAuditLog.pagination.range', {
-                start: offset + 1,
-                end: Math.min(offset + PAGE_SIZE, total),
-                total,
-              })
-            : t('adminAuditLog.pagination.empty')}
+          {/* Without an answer nothing is known about the number of entries. */}
+          {data &&
+            (total > 0
+              ? t('adminAuditLog.pagination.range', {
+                  start: offset + 1,
+                  end: Math.min(offset + PAGE_SIZE, total),
+                  total,
+                })
+              : t('adminAuditLog.pagination.empty'))}
         </span>
         <div className="flex items-center gap-2">
           <button

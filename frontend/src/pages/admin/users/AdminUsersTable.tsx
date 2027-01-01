@@ -4,7 +4,7 @@ import type { AdminUser } from '@/api/auth'
 import { fmtTs } from './adminUserPresentation'
 import { UserActionsMenu, type AdminUserAction } from './UserActionsMenu'
 
-const REGISTRATION_SOURCE_KEYS = new Set(['admin', 'registration', 'invite', 'oauth_google', 'oauth_github'])
+const REGISTRATION_SOURCE_KEYS = new Set(['admin', 'email', 'admin_invite', 'google', 'strava'])
 
 function StatusBadge({ user }: { user: AdminUser }) {
   const { t } = useTranslation()

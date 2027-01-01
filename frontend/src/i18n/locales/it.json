@@ -1846,6 +1846,7 @@
       "activityRecomputeAll": "Ricalcola le attività",
       "activityReEnrich": "Aggiornamento Enrichment",
       "backfillActivityEnrichments": "Completa arricchimenti traccia",
+      "backfillActivityCountries": "Completa i paesi delle attività",
       "recomputeMultisport": "Ricalcola multisport",
       "photoPreviewRecompute": "Ricrea anteprime foto",
       "photoThumbRecompute": "Ricrea miniature foto",
@@ -1882,6 +1883,8 @@
       "shadowfsRename": "Rinomina archiviazione file",
       "compressionToggle": "Attiva/disattiva compressione dati",
       "deviceOrphanCleanup": "Pulisci dispositivi orfani",
+      "adminStreamDedup": "Rimuovi i punti di misura duplicati",
+      "workshopTakeover": "Configura la cronologia del Workshop",
       "geodataOsmUpdate": "Aggiorna i dati cartografici",
       "maintenancePurgeDeletedUsers": "Rimuovi definitivamente gli account eliminati",
       "osmDelete": "Elimina regione OSM",
@@ -10883,10 +10886,10 @@
     },
     "registrationSources": {
       "admin": "Admin",
-      "registration": "Registrazione",
-      "invite": "Invito",
-      "oauth_google": "Google",
-      "oauth_github": "GitHub",
+      "email": "Registrazione via e-mail",
+      "admin_invite": "Invito",
+      "google": "Google",
+      "strava": "Strava",
       "unknown": "Fonte sconosciuta"
     },
     "errors": {
@@ -10965,10 +10968,10 @@
     "toasts": {
       "activated": "Attivo",
       "deactivated": "Inattivo",
-      "adminGranted": "Promuovi ad admin",
-      "adminRevoked": "Rimuovi admin",
-      "hotfolderEnabled": "Attiva hotfolder",
-      "hotfolderDisabled": "Disattiva hotfolder"
+      "adminGranted": "Promosso ad admin",
+      "adminRevoked": "Diritti admin rimossi",
+      "hotfolderEnabled": "Hotfolder attivato",
+      "hotfolderDisabled": "Hotfolder disattivato"
     },
     "confirm": {
       "activate": {
@@ -13964,9 +13967,11 @@
     "events": {
       "login_success": "Login riuscito",
       "login_failure": "Login non riuscito",
+      "login_email_unverified": "Login rifiutato: e-mail non verificata",
       "register": "Registrazione",
       "password_change": "Password modificata",
       "password_reset": "Password reimpostata",
+      "password_verification_failed": "Verifica della password non riuscita",
       "session_revoke": "Sessione terminata",
       "admin_activate_user": "Utente attivato",
       "admin_deactivate_user": "Utente disattivato",
@@ -13976,17 +13981,32 @@
       "admin_restore_user": "Utente ripristinato",
       "account_deletion_requested": "Eliminazione richiesta",
       "account_deletion_cancelled": "Eliminazione annullata",
-      "account_purged": "Account eliminato",
+      "gdpr_purge_started": "Eliminazione definitiva avviata",
+      "gdpr_purge_completed": "Eliminazione definitiva completata",
+      "gdpr_purge_failed": "Eliminazione definitiva non riuscita",
+      "gdpr_purge_skipped": "Eliminazione definitiva saltata",
       "email_changed": "E-mail modificata",
       "profile_update": "Profilo aggiornato",
       "data_export_requested": "Esportazione dati",
+      "data_export_download_session_issued": "Esportazione dati: Download autorizzato",
+      "data_export_download_started": "Esportazione dati: Download avviato",
+      "data_export_download": "Esportazione dati scaricata",
+      "data_import_multipart_session_created": "Importazione dati: Upload preparato",
+      "data_import_multipart_part_received": "Importazione dati: parte ricevuta",
+      "data_import_multipart_started": "Importazione dati avviata",
+      "data_import_multipart_cancelled": "Importazione dati annullata",
       "email_change_requested": "Modifica e-mail richiesta",
       "admin_toggle_hotfolder": "Admin: toggle Hotfolder",
       "admin_promote_user": "Admin: utente promosso ad admin",
       "admin_demote_user": "Admin: diritti admin revocati",
       "admin_delete_user": "Admin: utente eliminato",
       "admin_settings_update": "Admin: impostazioni server modificate",
+      "admin_test_email": "Admin: e-mail di prova inviata",
+      "admin_email_template_update": "Admin: modello e-mail modificato",
+      "admin_email_template_test": "Admin: modello e-mail provato",
+      "admin_email_template_reset": "Admin: modello e-mail ripristinato",
       "bootstrap_admin_created": "Admin bootstrap creato",
+      "migration": "Migrazione del database",
       "unknown": "Evento sconosciuto",
       "api_key_created": "Chiave API creata",
       "api_key_revoked": "Chiave API revocata",
@@ -15109,6 +15129,10 @@
       "maintenance_idempotency_keys": {
         "label": "Elimina le chiavi di richiesta scadute",
         "description": "Rimuove alla scadenza le chiavi che riconoscono le richieste inviate due volte."
+      },
+      "maintenance_agent_rate_limits": {
+        "label": "Elimina i limiti scaduti dell'assistente",
+        "description": "Rimuove i contatori scaduti che limitano le richieste all'assistente."
       },
       "geodata_osm_update": {
         "label": "Aggiorna i dati cartografici",
