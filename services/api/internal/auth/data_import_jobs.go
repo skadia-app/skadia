@@ -13,6 +13,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/dataimport"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
+	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
@@ -62,12 +63,33 @@ func (h *Handler) insertImportUploadJob(ctx context.Context, jobID, userID strin
 	return tx.Commit(ctx)
 }
 
-func (h *Handler) markImportJobFailed(ctx context.Context, jobID, code string) error {
-	_, err := h.DB.Pool.Exec(ctx, `
+// importUploadEndContext is for what has to be stored when an upload ends. An
+// upload that stalls and a client that leaves cancel the request itself.
+func importUploadEndContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+}
+
+// markImportJobFailed also works when the client of ctx has left. Otherwise the
+// job would go on blocking the next import.
+func (h *Handler) markImportJobFailed(ctx context.Context, jobID, code string) {
+	ctx, cancel := importUploadEndContext(ctx)
+	defer cancel()
+	if _, err := h.DB.Pool.Exec(ctx, `
 		UPDATE background_jobs
 		SET status = 'failed', error = $2, finished_at = NOW(), updated_at = NOW()
-		WHERE id = $1`, jobID, code)
-	return err
+		WHERE id = $1`, jobID, code); err != nil {
+		slog.Error("data import: mark job failed", "job_id", jobID, "reason", importdiag.LogReason(err))
+	}
+}
+
+// failImportWithoutFiles ends the job of an upload that has not stored anything.
+func (h *Handler) failImportWithoutFiles(ctx context.Context, jobID, userID, code string) {
+	h.markImportJobFailed(ctx, jobID, code)
+	ctx, cancel := importUploadEndContext(ctx)
+	defer cancel()
+	if err := h.releaseGDPRArtifactCapacity(ctx, jobID, userID, 0); err != nil {
+		slog.Error("data import: release capacity", "job_id", jobID, "reason", importdiag.LogReason(err))
+	}
 }
 
 // runImportJob transitions the job to running, executes the import, and updates status on completion.

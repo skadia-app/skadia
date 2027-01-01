@@ -209,8 +209,12 @@ func (h *Handler) UploadCustomMapMarkerImage(w http.ResponseWriter, r *http.Requ
 
 	// Multipart file upload path
 	const maxImageSize = 10 << 20 // 10 MB
+	httputil.AcceptUpload(w, r)
 	r.Body = http.MaxBytesReader(w, r.Body, maxImageSize)
 	if err := r.ParseMultipartForm(maxImageSize); err != nil {
+		if httputil.WriteUploadStalled(w, r, err) {
+			return
+		}
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "file too large (max 10 MB)", r.URL.Path)
 		return
 	}

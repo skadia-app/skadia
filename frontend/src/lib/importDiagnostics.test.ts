@@ -28,3 +28,11 @@ describe('uploaded export retry diagnostics', () => {
     expect(isImportUploadBusy(error)).toBe(false)
   })
 })
+
+it('says that an upload stalled', async () => {
+  await i18n.changeLanguage('en')
+  const stalled = new ApiError(400, '', { code: 'upload_stalled', detail: 'The upload stopped or was too slow.' })
+  expect(importReasonLabel(importRequestReason(stalled), i18n.t.bind(i18n))).toBe(
+    'Upload interrupted or too slow. Check your connection and try again.',
+  )
+})

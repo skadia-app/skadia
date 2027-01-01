@@ -4774,6 +4774,7 @@
       "failed": "Processing failed",
       "uploadUnavailable": "Upload no longer available. Upload the export again.",
       "uploadBusy": "This upload is currently in use. Try again shortly without uploading it again.",
+      "uploadStalled": "Upload interrupted or too slow. Check your connection and try again.",
       "sourceUnavailable": "Import source unavailable. Check the directory.",
       "context": "{{contextLabel}} — {{reason}}",
       "file": "File {{index}}",

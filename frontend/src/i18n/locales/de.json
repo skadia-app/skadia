@@ -4774,6 +4774,7 @@
       "failed": "Verarbeitung fehlgeschlagen",
       "uploadUnavailable": "Der Upload ist nicht mehr verfügbar. Lade den Export erneut hoch.",
       "uploadBusy": "Dieser Upload wird gerade verwendet. Versuche es gleich noch einmal, ohne ihn erneut hochzuladen.",
+      "uploadStalled": "Upload abgebrochen oder zu langsam. Prüfe deine Verbindung und versuche es noch einmal.",
       "sourceUnavailable": "Importquelle nicht verfügbar. Prüfe das Verzeichnis.",
       "context": "{{contextLabel}} — {{reason}}",
       "file": "Datei {{index}}",

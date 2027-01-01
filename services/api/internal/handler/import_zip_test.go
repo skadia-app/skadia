@@ -3,6 +3,7 @@ package handler
 import (
 	"archive/zip"
 	"bytes"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -44,7 +45,7 @@ func TestExtractZipToTempDirRejectsTraversalAndSymlinks(t *testing.T) {
 		t.Fatalf("close zip: %v", err)
 	}
 
-	tmpDir, err := extractZipToTempDir(&buf, "00000000-0000-0000-0000-000000000001")
+	tmpDir, err := extractZipToTempDir(bytes.NewReader(buf.Bytes()), int64(buf.Len()), "00000000-0000-0000-0000-000000000001")
 	if err != nil {
 		t.Fatalf("extractZipToTempDir: %v", err)
 	}
@@ -85,7 +86,7 @@ func TestArchivePrivacyZonesMustBeUnambiguous(t *testing.T) {
 		if err := zw.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := extractZipToTempDir(&buf, "owner"); err != errInvalidZones {
+		if _, err := extractZipToTempDir(bytes.NewReader(buf.Bytes()), int64(buf.Len()), "owner"); err != errInvalidZones {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
@@ -107,7 +108,7 @@ func TestArchiveConflictingEntriesAreInvalid(t *testing.T) {
 		if err := zw.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := extractZipToTempDir(&buf, "owner"); err != zip.ErrFormat {
+		if _, err := extractZipToTempDir(bytes.NewReader(buf.Bytes()), int64(buf.Len()), "owner"); err != zip.ErrFormat {
 			t.Fatalf("entry %q: %v", name, err)
 		}
 	}
@@ -125,5 +126,60 @@ func TestZIPProblemSeparatesArchiveFromServer(t *testing.T) {
 		if rr.Code != want {
 			t.Errorf("%v: status %d, want %d", err, rr.Code, want)
 		}
+	}
+}
+
+// countingReaderAt counts the bytes that are read from the archive.
+type countingReaderAt struct {
+	io.ReaderAt
+	read int64
+}
+
+func (r *countingReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	n, err := r.ReaderAt.ReadAt(p, off)
+	r.read += int64(n)
+	return n, err
+}
+
+// An export is unpacked from the uploaded file. The content of an entry that is
+// not unpacked is never read.
+func TestArchiveIsReadOnlyWhereNeeded(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	const skipped = 4 << 20
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, size := range map[string]int{"activities/track.gpx": 10, "../skipped.bin": skipped} {
+		entry, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write(bytes.Repeat([]byte("x"), size)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	archive := &countingReaderAt{ReaderAt: bytes.NewReader(buf.Bytes())}
+	dir, err := extractZipToTempDir(archive, int64(buf.Len()), "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if track, err := os.ReadFile(filepath.Join(dir, "activities", "track.gpx")); err != nil || len(track) != 10 {
+		t.Errorf("unpacked %d bytes of the track (%v), want 10", len(track), err)
+	}
+	if archive.read >= skipped {
+		t.Errorf("read %d of the %d bytes of the archive, including the skipped entry", archive.read, buf.Len())
+	}
+}
+
+func TestTooLargeArchiveIsRefused(t *testing.T) {
+	archive := &countingReaderAt{ReaderAt: bytes.NewReader(nil)}
+	if _, err := extractZipToTempDir(archive, maxZIPUploadBytes+1, "owner"); err != importdiag.ErrFileTooLarge {
+		t.Errorf("error = %v, want %v", err, importdiag.ErrFileTooLarge)
+	}
+	if archive.read != 0 {
+		t.Errorf("read %d bytes of a refused archive", archive.read)
 	}
 }

@@ -16,7 +16,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -77,20 +76,18 @@ func gearDocumentTargetGone(err error) bool {
 // states the same limit (MAX_DOCUMENT_BYTES).
 const maxDocumentBytes = 30 << 20
 
-// documentUploadTime is how long a document may take to arrive. The general
-// limit of the server is too short for a large one on a slow line.
-const documentUploadTime = 5 * time.Minute
-
 // processDocumentUpload implements the shared multipart upload pipeline used by
 // UploadGearDocument and UploadComponentDocument. It writes the HTTP response
 // directly and returns false on any error so callers can return immediately.
 func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, userID string, cfg docUploadConfig) {
+	httputil.AcceptUpload(w, r)
 	// The form around the file must not take from the size allowed for the file.
 	r.Body = http.MaxBytesReader(w, r.Body, maxDocumentBytes+1<<20)
-	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(documentUploadTime)); err != nil {
-		slog.Warn("extend document upload time failed", "error", err)
-	}
+	defer removeFormFiles(r)
 	if err := r.ParseMultipartForm(maxDocumentBytes); err != nil {
+		if httputil.WriteUploadStalled(w, r, err) {
+			return
+		}
 		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); !tooLarge {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "The upload is incomplete or unreadable", r.URL.Path)
 			return
@@ -98,9 +95,6 @@ func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, 
 		httputil.WriteError(w, http.StatusBadRequest, "File too large", "Maximum file size is 30MB", r.URL.Path)
 		return
 	}
-
-	// The file is here; its processing must not be cut off by the same limit.
-	_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
 
 	file, header, err := r.FormFile("file")
 	if err != nil {

@@ -55,8 +55,13 @@ func (h *Handler) UploadActivityPhoto(w http.ResponseWriter, r *http.Request) {
 	}
 
 	maxUploadBytes := h.effectiveMaxUploadBytes(maxPhotoSize)
+	httputil.AcceptUpload(w, r)
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
-	if err := r.ParseMultipartForm(maxUploadBytes); err != nil {
+	defer removeFormFiles(r)
+	if err := r.ParseMultipartForm(min(maxUploadBytes, maxFormMemory)); err != nil {
+		if httputil.WriteUploadStalled(w, r, err) {
+			return
+		}
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "file too large", r.URL.Path)
 		return
 	}

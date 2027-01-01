@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
@@ -127,6 +128,7 @@ func (h *Handler) claimImportUploadPart(ctx context.Context, jobID, userID, part
 		return nil, importUploadMetadata{}, -1, errImportPartInProgress
 	}
 	upload.Parts[partIndex].Receiving = true
+	upload.Parts[partIndex].ReceivingID = uuid.NewString()
 	upload.Parts[partIndex].ReceivingStartedAt = &now
 	updated, err := mergeImportUploadMetadata(metadata, upload, nil)
 	if err != nil {
@@ -141,7 +143,12 @@ func (h *Handler) claimImportUploadPart(ctx context.Context, jobID, userID, part
 	return updated, upload, partIndex, nil
 }
 
-func (h *Handler) clearImportUploadPartReceiving(ctx context.Context, jobID, userID, partName string) error {
+// clearImportUploadPartReceiving lets the part be sent again. It leaves the
+// claim of a request alone that has taken over the part, and also works when
+// the client of ctx has left.
+func (h *Handler) clearImportUploadPartReceiving(ctx context.Context, jobID, userID, partName, receivingID string) error {
+	ctx, cancel := importUploadEndContext(ctx)
+	defer cancel()
 	tx, err := h.DB.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return err
@@ -163,8 +170,9 @@ func (h *Handler) clearImportUploadPartReceiving(ctx context.Context, jobID, use
 	}
 	upload := envelope.ImportUpload
 	for i := range upload.Parts {
-		if upload.Parts[i].Name == partName && !upload.Parts[i].Received {
+		if upload.Parts[i].Name == partName && !upload.Parts[i].Received && upload.Parts[i].ReceivingID == receivingID {
 			upload.Parts[i].Receiving = false
+			upload.Parts[i].ReceivingID = ""
 			upload.Parts[i].ReceivingStartedAt = nil
 			updated, err := mergeImportUploadMetadata(metadata, upload, nil)
 			if err != nil {
@@ -188,7 +196,7 @@ func (h *Handler) storeImportUploadMetadata(ctx context.Context, jobID string, e
 	return err
 }
 
-func (h *Handler) markImportUploadPartReceived(ctx context.Context, jobID, userID, partName string, ref gdprartifacts.ObjectRef, receivedAt time.Time) error {
+func (h *Handler) markImportUploadPartReceived(ctx context.Context, jobID, userID, partName, receivingID string, ref gdprartifacts.ObjectRef, receivedAt time.Time) error {
 	tx, err := h.DB.Pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return err
@@ -225,8 +233,12 @@ func (h *Handler) markImportUploadPartReceived(ctx context.Context, jobID, userI
 	if upload.Parts[partIndex].Received {
 		return fmt.Errorf("part already received")
 	}
+	if upload.Parts[partIndex].ReceivingID != receivingID {
+		return errImportUploadExpired
+	}
 	upload.Parts[partIndex].Received = true
 	upload.Parts[partIndex].Receiving = false
+	upload.Parts[partIndex].ReceivingID = ""
 	upload.Parts[partIndex].ReceivingStartedAt = nil
 	upload.Parts[partIndex].Artifact = &ref
 	upload.Parts[partIndex].SizeBytes = ref.SizeBytes

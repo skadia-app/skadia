@@ -358,8 +358,12 @@ func (h *Handler) UploadTagCoverImage(w http.ResponseWriter, r *http.Request) {
 
 	// Multipart file upload path
 	const maxCoverSize = 10 << 20 // 10 MB
+	httputil.AcceptUpload(w, r)
 	r.Body = http.MaxBytesReader(w, r.Body, maxCoverSize)
 	if err := r.ParseMultipartForm(maxCoverSize); err != nil {
+		if httputil.WriteUploadStalled(w, r, err) {
+			return
+		}
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "file too large (max 10 MB)", r.URL.Path)
 		return
 	}

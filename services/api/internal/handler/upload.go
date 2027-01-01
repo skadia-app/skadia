@@ -13,6 +13,22 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
+// maxFormMemory is how much of an uploaded form stays in memory while it comes
+// in. Slow uploads take long, so the rest goes to temporary files.
+const maxFormMemory = 32 << 20
+
+// removeFormFiles removes the temporary files of a parsed form. The server only
+// does that for the request it created, not for the copy a middleware passes on.
+// Defer it before parsing: a parse that reports an error can leave files too.
+func removeFormFiles(r *http.Request) {
+	if r.MultipartForm == nil {
+		return
+	}
+	if err := r.MultipartForm.RemoveAll(); err != nil {
+		slog.Warn("remove multipart temp files", "reason", importdiag.LogReason(err))
+	}
+}
+
 func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -26,21 +42,19 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	maxUpload := h.effectiveMaxUploadBytes(defaultActivityUploadLimit)
+	httputil.AcceptUpload(w, r)
 	r.Body = http.MaxBytesReader(w, r.Body, maxUpload)
-	if err := r.ParseMultipartForm(min(maxUpload, 32<<20)); err != nil {
+	defer removeFormFiles(r)
+	if err := r.ParseMultipartForm(min(maxUpload, maxFormMemory)); err != nil {
+		if httputil.WriteUploadStalled(w, r, err) {
+			return
+		}
 		if _, isTooLarge := errors.AsType[*http.MaxBytesError](err); isTooLarge || strings.Contains(err.Error(), "http: request body too large") {
 			httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Payload Too Large", "file too large", "")
 			return
 		}
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid format", "")
 		return
-	}
-	if r.MultipartForm != nil {
-		defer func() {
-			if err := r.MultipartForm.RemoveAll(); err != nil {
-				slog.Warn("remove multipart temp files", "reason", importdiag.LogReason(err))
-			}
-		}()
 	}
 
 	file, header, err := r.FormFile("file")
