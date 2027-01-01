@@ -84,6 +84,7 @@ func SuggestRouteGoalTool() *Tool {
 		Timeout:          75 * time.Second,
 		IsUserOwned:      false,
 		ExecuteRead:      executeSuggestRouteGoal,
+		RunsAlone:        true,
 		RequiredCapabilities: []string{
 			capabilities.KeyRouteSuggestion,
 		},

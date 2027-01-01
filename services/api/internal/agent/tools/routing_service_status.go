@@ -93,8 +93,7 @@ func geocodingStatus(ctx context.Context, deps *Deps, userID string) map[string]
 	case geosearch.ExternalPolicyManualConfirm:
 		externalStatus = "unconfigured"
 		if geocodePlaceExternal(deps) != nil {
-			externalStatus = "manual_confirm"
-			consentStatus = "interactive_confirmation"
+			externalStatus, consentStatus = confirmationStatus(ctx)
 		}
 	}
 	quota := geocodePlaceQuota(deps).Check(ctx, userID)
@@ -119,6 +118,15 @@ func geocodingStatus(ctx context.Context, deps *Deps, userID string) map[string]
 	}
 }
 
+// confirmationStatus describes a service that is asked only with the consent
+// of the user.
+func confirmationStatus(ctx context.Context) (service, consent string) {
+	if calledFromOutside(ctx) {
+		return "manual_confirmation_not_supported", consentNotPossible
+	}
+	return "manual_confirm", "interactive_confirmation"
+}
+
 func weatherStatus(ctx context.Context, deps *Deps, userID string) map[string]any {
 	cfg := liveWeatherConfigFromEnv()
 	liveStatus := "disabled"
@@ -132,8 +140,7 @@ func weatherStatus(ctx context.Context, deps *Deps, userID string) map[string]an
 	case "manual_confirm":
 		liveStatus = "unconfigured"
 		if cfg.ProviderEnabled {
-			liveStatus = "manual_confirm"
-			consentStatus = "interactive_confirmation"
+			liveStatus, consentStatus = confirmationStatus(ctx)
 		}
 	case "blocked":
 		liveStatus = "skipped_by_privacy_policy"

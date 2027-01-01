@@ -24,6 +24,10 @@ func (q placeQuota) Check(context.Context, string) geosearch.QuotaState { return
 func (q placeQuota) Allow(context.Context, string) geosearch.QuotaState { return q.allow() }
 
 func bindReadServices(ctx context.Context, deps *Deps, userID string) *readServices {
+	var references routeReferences = accountReferences{ctx: ctx, db: deps.DB, userID: userID}
+	if calledFromOutside(ctx) {
+		references = noReferences{}
+	}
 	return &readServices{
 		day: func() (time.Time, error) { return statisticsToday(ctx, deps, userID) },
 		peekWeather: func() map[string]any {
@@ -36,6 +40,6 @@ func bindReadServices(ctx context.Context, deps *Deps, userID string) *readServi
 			check: func() geosearch.QuotaState { return geocodePlaceQuota(deps).Check(ctx, userID) },
 			allow: func() geosearch.QuotaState { return geocodePlaceQuota(deps).Allow(ctx, userID) },
 		},
-		references: accountReferences{ctx: ctx, db: deps.DB, userID: userID},
+		references: references,
 	}
 }

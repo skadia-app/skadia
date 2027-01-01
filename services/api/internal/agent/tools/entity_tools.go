@@ -68,15 +68,16 @@ func ResolveEntityTool() *Tool {
 
 func FindGearTool() *Tool {
 	return &Tool{
-		Name:        "find_gear",
-		Group:       GroupGear,
-		Rights:      rightsIn(agent.ScopeGear),
-		ForeignText: ForeignTextNone,
-		Description: "Find user-owned gear by name and optional type, returning IDs suitable for gear write tools.",
-		InputSchema: json.RawMessage(`{"type":"object","required":["query"],"properties":{"query":{"type":"string","minLength":1},"type":{"type":"string"},"include_retired":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":20}},"additionalProperties":false}`),
-		Permission:  PermissionRead,
-		IsUserOwned: true,
-		ExecuteRead: executeFindGear,
+		Name:                "find_gear",
+		Group:               GroupGear,
+		Rights:              rightsIn(agent.ScopeGear),
+		ForeignText:         ForeignTextNone,
+		Description:         "Find user-owned gear by name and optional type, returning IDs suitable for gear write tools.",
+		ExternalDescription: "Find user-owned gear by name and optional type. The IDs fit the other gear tools.",
+		InputSchema:         json.RawMessage(`{"type":"object","required":["query"],"properties":{"query":{"type":"string","minLength":1},"type":{"type":"string"},"include_retired":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":20}},"additionalProperties":false}`),
+		Permission:          PermissionRead,
+		IsUserOwned:         true,
+		ExecuteRead:         executeFindGear,
 	}
 }
 

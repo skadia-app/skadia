@@ -301,6 +301,9 @@ func ListRoutingProfilesTool() *Tool {
 		Description: "List the routing profiles the user can choose and what each suits. suited_for direct is for plan_route and plan_route_between, " +
 			"round_trip for suggest_route_goal, variant_base for a new variant; with that intent the result also names the settings a variant can change. Pass the key on, a label can stand for several profiles. " +
 			"needs_clarification names what to ask the user before using the profile.",
+		ExternalDescription: "List the routing profiles the user can choose and what each suits. suited_for direct is for plan_route and plan_route_between, " +
+			"round_trip for suggest_route_goal. Pass the key on, a label can stand for several profiles. " +
+			"needs_clarification names what to ask the user before using the profile.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"sport_query":{"type":"string","minLength":1,"description":"Complete name of one sport"},"intent":{"type":"string","enum":["direct","round_trip","variant_base"]},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"}},"additionalProperties":false}`),
 		Permission:  PermissionRead,
 		IsUserOwned: false,

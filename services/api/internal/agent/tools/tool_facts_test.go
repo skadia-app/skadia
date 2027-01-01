@@ -179,7 +179,7 @@ func firstDifference(want, got string) string {
 func toolOverview(reg *Registry) string {
 	var b strings.Builder
 	b.WriteString("# Written by TestToolOverview from the descriptions of the tools.\n" +
-		"# tool | kind | for | rights | foreign text | impact of a write | depends on\n")
+		"# tool | kind | for | rights | foreign text | impact of a write | depends on | from outside\n")
 	for _, group := range ToolGroups() {
 		fmt.Fprintf(&b, "\n%s\n", group.Name)
 		for _, name := range reg.Names() {
@@ -205,11 +205,23 @@ func toolOverview(reg *Registry) string {
 			}
 			fmt.Fprintln(&b, strings.Join([]string{
 				"  " + name, kind, cmp.Or(string(tool.Audience), "everyone"), rightsText(tool.Rights), foreign,
-				impactText(tool), cmp.Or(strings.Join(tool.Requires, ", "), "-"),
+				impactText(tool), cmp.Or(strings.Join(tool.Requires, ", "), "-"), outsideText(tool),
 			}, " | "))
 		}
 	}
 	return b.String()
+}
+
+// outsideText says what differs for external accesses.
+func outsideText(tool *Tool) string {
+	var out []string
+	if tool.ExternalDescription != "" {
+		out = append(out, "own description")
+	}
+	if tool.RunsAlone {
+		out = append(out, "one at a time")
+	}
+	return cmp.Or(strings.Join(out, ", "), "-")
 }
 
 func rightsText(rights ToolRights) string {

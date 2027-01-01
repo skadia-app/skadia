@@ -113,6 +113,19 @@ func (l routeLine) positions() [][]float64 {
 	return out
 }
 
+// geometry is the whole line of the route, in the form search_pois_on_route
+// takes.
+func (r serviceRoute) geometry() map[string]any {
+	if len(r.lines) == 1 {
+		return map[string]any{"type": "LineString", "coordinates": r.lines[0].positions()}
+	}
+	lines := make([][][]float64, len(r.lines))
+	for i, line := range r.lines {
+		lines[i] = line.positions()
+	}
+	return map[string]any{"type": "MultiLineString", "coordinates": lines}
+}
+
 // serviceRoute is a route as the routing service sent it.
 type serviceRoute struct {
 	lines []routeLine

@@ -103,7 +103,7 @@ func (r *Registry) catalog(req agent.ToolCatalogRequest, rights agent.AccessRigh
 		catalog.Visible = append(catalog.Visible, agent.ToolInfo{
 			Name:     name,
 			Area:     string(tool.Group),
-			Summary:  toolSummary(tool.Description),
+			Summary:  toolSummary(tool.descriptionFor(req.Access)),
 			Write:    write,
 			Preview:  preview,
 			Requires: r.RequiresClosure(name),
@@ -111,7 +111,7 @@ func (r *Registry) catalog(req agent.ToolCatalogRequest, rights agent.AccessRigh
 			ReplayCall: func(args json.RawMessage) bool {
 				return r.mayReplay(tool, args, req.Access, rights, saved)
 			},
-			Definition: tool.definition(),
+			Definition: tool.definition(req.Access),
 		})
 	}
 	nameQueryArea(catalog)

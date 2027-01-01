@@ -78,6 +78,12 @@ func (r *Registry) decide(name string, q decision) *refusal {
 	if no := r.existsFor(tool, q.access); no != nil {
 		return no
 	}
+	// An external access without the change learns that before anything else,
+	// or it would correct arguments or wait for a service for nothing.
+	if !q.listing && q.access.IsExternal() && tool.Permission != PermissionRead && !q.rights.CanWrite(name) {
+		denied := r.checkRights(tool, q)
+		return &refusal{denied.Reason, denied}
+	}
 	if q.admin != nil {
 		if err := q.admin(tool); err != nil {
 			return &refusal{agent.ToolUnavailableAdminOnly, err}
@@ -229,7 +235,7 @@ func (e *ExecutionEnvelope) authorizeArgs(ctx context.Context, req ToolExecution
 	}); no != nil {
 		return ctx, no
 	}
-	return agent.WithAccessRights(ctx, rights), nil
+	return agent.WithAccessRights(agent.WithAccess(ctx, req.Access), rights), nil
 }
 
 // recheckRights asks once more for the stored rights of an authorized write,
@@ -285,7 +291,7 @@ func (g *Gateway) Catalog(ctx context.Context, req agent.ToolCatalogRequest) (ag
 		none.RightsUnavailable = true
 		return none, err
 	}
-	deps := g.withServices(ctx, req.UserID).Deps
+	deps := g.withServices(agent.WithAccess(ctx, req.Access), req.UserID).Deps
 	return g.Registry.catalog(req, rights, func(tool *Tool) error {
 		return requireToolCapabilities(ctx, g.Deps, tool)
 	}, savedPlaces(deps)), err
@@ -346,7 +352,7 @@ func (g *Gateway) callRead(ctx context.Context, req ReadRequest) (ReadOutcome, e
 	tool, _ := g.Registry.Get(req.ToolName)
 	var quota *ToolQuotaState
 	if tool.RateLimitPerHour > 0 {
-		state := g.Limiter.AllowContext(callCtx, req.UserID, tool.Name, tool.RateLimitPerHour)
+		state := g.Limiter.AllowContext(callCtx, req.UserID, quotaName(tool, req.Access), tool.RateLimitPerHour)
 		quota = &state
 		if !state.Allowed {
 			return ReadOutcome{Result: runtimeResult(map[string]any{
@@ -360,11 +366,7 @@ func (g *Gateway) callRead(ctx context.Context, req ReadRequest) (ReadOutcome, e
 	canAsk := req.CanAsk && (tool.AuditMode == "" || tool.AuditMode == AuditNone)
 	if tool.ExternalRead != nil && tool.ExternalRead.Policy == ExternalReadPolicyManualConfirm {
 		if !canAsk {
-			return ReadOutcome{Result: runtimeResult(map[string]any{
-				"status":          "requires_user_confirmation",
-				"external_status": "requires_user_confirmation",
-				"blocking_reason": "requires_user_confirmation",
-			}, agent.OutcomeBlocked, "confirmation_required")}, nil
+			return ReadOutcome{Result: runtimeResult(consentMissing(req.Access), agent.OutcomeBlocked, "confirmation_required")}, nil
 		}
 		return ReadOutcome{Question: g.declaredQuestion(tool, req.ToolExecutionRequest, quota)}, nil
 	}
@@ -379,6 +381,24 @@ func (g *Gateway) callRead(ctx context.Context, req ReadRequest) (ReadOutcome, e
 		}}, nil
 	}
 	return finishRead(ctx, tool, value, quota, err)
+}
+
+// quotaName is what the hourly limit of a tool counts. All external accesses
+// of an account share one limit, and the assistant keeps its own.
+func quotaName(tool *Tool, access agent.AccessRef) string {
+	if access.IsExternal() {
+		return "external:" + tool.Name
+	}
+	return tool.Name
+}
+
+// RunsAlone reports whether calls of a tool from outside run one at a time.
+func (g *Gateway) RunsAlone(name string) bool {
+	if g == nil || g.Registry == nil {
+		return false
+	}
+	tool, ok := g.Registry.Get(name)
+	return ok && tool.RunsAlone
 }
 
 // declaredQuestion asks before a tool runs that declares an external lookup.
