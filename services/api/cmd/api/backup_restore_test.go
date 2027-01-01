@@ -156,6 +156,14 @@ func testBackupAndRestore(t *testing.T, tools []string, own bool) {
 	want = append(want, "database right "+dbrole.ForDatabase(dbrole.Readonly, b.name)+" CONNECT", "database right "+b.operator+" CONNECT",
 		// The setup lets every role that reads tables use their functions.
 		"member "+b.operator+" "+dbrole.ForDatabase("skadia_functions", b.name)+" t f f")
+	if own {
+		// The setup before the start of the server adds the owner again.
+		want = slices.DeleteFunc(want, func(line string) bool {
+			return slices.ContainsFunc([]string{dbrole.API, dbrole.MapWork, dbrole.ML}, func(login string) bool {
+				return strings.HasPrefix(line, "member ") && strings.HasSuffix(line, " "+dbrole.ForDatabase(login, b.name)+" t t f")
+			})
+		})
+	}
 	got := backupState(t, db.Pool)
 	for _, difference := range []struct {
 		what        string
@@ -168,6 +176,11 @@ func testBackupAndRestore(t *testing.T, tools []string, own bool) {
 		}
 	}
 
+	if own {
+		// The script sets up as the owner. With own logins, Compose runs the
+		// setup with their passwords before it starts the server.
+		b.child("setup")
+	}
 	process, base := startAPIChild(t, 3*time.Minute, b.exe, b.root, accountRestartAddress(t), b.serverEnv, "-test.run=^TestBackupAndRestore$")
 	client := &http.Client{Timeout: 10 * time.Second}
 	for i, account := range accounts {
@@ -229,7 +242,7 @@ func newBackupInstallation(t *testing.T, tools []string, own bool) *backupInstal
 	logins := []string{"READONLY_DATABASE_URL=" + loginURL(t, b.dsn, dbrole.Readonly), "TILES_DATABASE_URL=" + loginURL(t, b.dsn, dbrole.Tiles)}
 	b.serverEnv = append(accountRestartEnvironment(t, b.root, b.dsn), "BADROUTER_PROFILE_DIR="+profiles, settingChildEnv+"=1", backupChildEnv+"=server")
 	if own {
-		logins = append(logins, "SKADIA_ACCOUNT_MODE=strict", "SKADIA_TEST_DATABASE_LOGINS=1",
+		logins = append(logins, "SKADIA_ACCOUNT_MODE=strict",
 			"API_DATABASE_URL="+serverLoginURL(t, b.dsn, dbrole.API), "MAPWORK_DATABASE_URL="+serverLoginURL(t, b.dsn, dbrole.MapWork))
 		b.serverEnv = append(b.serverEnv, "DATABASE_URL=")
 	}

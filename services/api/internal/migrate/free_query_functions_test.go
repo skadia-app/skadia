@@ -147,6 +147,10 @@ func TestFreeQueryFunctions_UpgradeAndRollback(t *testing.T) {
 		}
 		execRuleSQL(t, pool, string(down))
 	}
+	// The next start writes the rules again that a rollback has reset.
+	if err := registerIntermediateTables(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
 	requireSame(t, "functions after rollback", functionRights(t, pool, operator), before)
 	requireSame(t, "grants after rollback", startupGrants(t, pool), grants)
 }

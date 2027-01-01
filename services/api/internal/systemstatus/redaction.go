@@ -24,6 +24,7 @@ var SafeDetailKeys = map[string]struct{}{
 	"postgis":                    {},
 	"server_version":             {},
 	"missing_extension":          {},
+	"owner_login_services":       {},
 	"replica_count":              {},
 	"configured":                 {},
 	"available":                  {},

@@ -109,6 +109,7 @@ func TestMigration_AccountRules_NegativeControls(t *testing.T) {
 	pool := testdb.OpenOwn(t)
 	for _, tc := range []struct{ name, group, change, want string }{
 		{"policy", "tables", "ALTER TABLE activities DISABLE ROW LEVEL SECURITY", "activities"},
+		{"reference", "tables", "ALTER POLICY sk_rule_account ON best_efforts WITH CHECK (user_id=current_setting('app.current_user_id')::uuid)", "UPDATE best_efforts SET activity_id="},
 		{"purpose", "rights", `DO $$ BEGIN EXECUTE format('GRANT SELECT ON users TO %I',skadia_db_role('sk_task_maps')); END $$`, "maps.users"},
 		{"credential", "rights", `DO $$ BEGIN EXECUTE format('GRANT SELECT ON skadia_account.users TO %I',skadia_db_role('skadia_tool_ro')); END $$`, "tool_ro.users.password_hash"},
 		{"owner key", "shared", `UPDATE skadia_rules.class SET predicates=jsonb_set(predicates,'{read}',

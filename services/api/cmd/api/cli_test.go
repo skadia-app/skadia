@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/config"
@@ -47,6 +48,19 @@ func TestCommandExitCodesWithoutDatabase(t *testing.T) {
 				t.Fatalf("exit code = %d, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+// Trying again does not help in a container that only has the logins of the server.
+func TestEnsureOSMIndexesWithoutSetupLogin(t *testing.T) {
+	const server = "postgres://skadia_api_synthetic:synthetic@127.0.0.1:1/synthetic"
+	t.Setenv("DATABASE_URL", server)
+	t.Setenv("API_DATABASE_URL", server)
+	t.Setenv("MAPWORK_DATABASE_URL", "postgres://skadia_mapwork_synthetic:synthetic@127.0.0.1:1/synthetic")
+	t.Setenv("ML_DATABASE_URL", "")
+	t.Setenv("SKADIA_ACCOUNT_MODE", "strict")
+	if out := storageCLIRejection(t, runEnsureOSMIndexesCLI, nil); !strings.Contains(out, database.ErrNoSetupLogin.Error()) {
+		t.Error(out)
 	}
 }
 

@@ -2,6 +2,7 @@ package systemstatus
 
 import (
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -19,7 +20,9 @@ type DBSnapshot struct {
 	PoolAcquired       int32
 	PoolConns          int32
 	LockWaits          int
-	CheckedAt          time.Time
+	// OwnerLogins are the services that still work as the database owner.
+	OwnerLogins []string
+	CheckedAt   time.Time
 }
 
 type ExtensionSnapshot struct {
@@ -101,6 +104,13 @@ func DBStatusFromSnapshot(s DBSnapshot) ComponentStatus {
 	if s.Compression.ToggleJobsFailed24h > 0 {
 		st.State = StatusDegraded
 		st.ReasonCode = "timescale_compression_toggle_failed"
+	}
+	if len(s.OwnerLogins) > 0 {
+		st.Details["owner_login_services"] = strings.Join(s.OwnerLogins, ", ")
+		if st.State == StatusOK {
+			st.State = StatusDegraded
+			st.ReasonCode = "db_owner_login"
+		}
 	}
 	st.Details["migration_version"] = strconv.Itoa(s.MigrationVersion)
 	st.Details["postgis"] = s.PostGISVersion

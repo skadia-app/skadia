@@ -16,7 +16,8 @@
 # afterwards. The database keeps its name. The restore works on a database
 # with a name of its own and renames it at the end, so an interrupted restore
 # never looks like an installation: run the same command again. At last
-# "api setup" sets the passwords of .env and completes logins and rights.
+# "api setup" sets the passwords of .env and completes logins and rights. The
+# service api-setup sets those of the own logins of the services at the start.
 #
 # The backup holds private data and the password hashes of the accounts. Keep
 # it in protected storage. What it does not hold is listed at the end.
@@ -113,7 +114,9 @@ WITH $ROLES, statements(step, name, statement) AS (
     UNION ALL
     SELECT 3, rolname, format('COMMENT ON ROLE %I IS %L;', rolname, shobj_description(oid, 'pg_authid')) FROM own
     UNION ALL
-    SELECT 3, rolname, format('ALTER ROLE %I SET %I = %L;', rolname, split_part(c, '=', 1), substr(c, strpos(c, '=') + 1))
+    -- A search path is a list of names that are quoted where needed.
+    SELECT 3, rolname, format(CASE WHEN c LIKE 'search_path=%' THEN 'ALTER ROLE %I SET %I = %s;' ELSE 'ALTER ROLE %I SET %I = %L;' END,
+        rolname, split_part(c, '=', 1), substr(c, strpos(c, '=') + 1))
       FROM own, unnest(rolconfig) c
     UNION ALL
     SELECT 4, m.rolname, format('GRANT %I TO %I WITH INHERIT %s, SET %s, ADMIN %s;', g.rolname, m.rolname,

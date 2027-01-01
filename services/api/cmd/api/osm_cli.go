@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -24,8 +25,8 @@ import (
 // 75 (EX_TEMPFAIL) try again later (database unreachable, schema not yet
 // migrated to this binary's version, maintenance lock held, region import
 // running, connection lost), 1 failure (an index could not be built, a
-// name is taken, duplicates block a unique index, or invalid
-// configuration).
+// name is taken, duplicates block a unique index, the login of the
+// database owner is missing, or invalid configuration).
 func runEnsureOSMIndexesCLI(args []string) int {
 	const exTempFail = 75
 	fs := flag.NewFlagSet("ensure-osm-indexes", flag.ContinueOnError)
@@ -52,6 +53,9 @@ func runEnsureOSMIndexesCLI(args []string) int {
 	db, err := database.New(ctx, cfg.Database.Setup)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ensure-osm-indexes: database connect failed: %v\n", err)
+		if errors.Is(err, database.ErrNoSetupLogin) {
+			return 1
+		}
 		return exTempFail
 	}
 	defer db.Close()

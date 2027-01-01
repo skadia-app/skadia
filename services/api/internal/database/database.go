@@ -115,11 +115,16 @@ func NewSetup(ctx context.Context, databaseURL, workerID string, mode dbaccount.
 	return openServerPool(dbaccount.Setup(ctx), databaseURL, databaseURL, workerID, dbaccount.NewSwitch(mode), true)
 }
 
+// ErrNoSetupLogin answers a command for an operator that runs where only the
+// logins of the server are known.
+var ErrNoSetupLogin = errors.New("this needs the login that owns the database in DATABASE_URL. " +
+	"With Compose, start commands with ./scripts/compose.sh run --rm api /api instead of in the running container")
+
 // openServerPool opens the pool for databaseURL and, when work is bound to
 // identities, the map pool with the login of mapsURL.
 func openServerPool(ctx context.Context, databaseURL, mapsURL, workerID string, accounts *dbaccount.Switch, setup bool) (*DB, error) {
 	if databaseURL == "" {
-		return nil, errors.New("the address of the database is missing (DATABASE_URL)")
+		return nil, ErrNoSetupLogin
 	}
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
@@ -200,6 +205,12 @@ func openServerPool(ctx context.Context, databaseURL, mapsURL, workerID string, 
 		}
 	}
 	return db, nil
+}
+
+// NewBound opens the database for a command that works like a server: every
+// piece of work is bound to an account or a purpose.
+func NewBound(ctx context.Context, databaseURL, mapsURL string) (*DB, error) {
+	return openServerPool(dbaccount.System(ctx, dbaccount.Jobs), databaseURL, mapsURL, "", dbaccount.NewSwitch(dbaccount.Strict), false)
 }
 
 // StartRuntime closes the setup pool before opening the two runtime pools.

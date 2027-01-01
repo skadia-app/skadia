@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"log/slog"
+	"net"
 	"net/url"
 	"slices"
 	"strings"
@@ -249,5 +251,56 @@ func TestSetupCommandRespectsMaintenance(t *testing.T) {
 	}
 	if <-done {
 		t.Fatal("setup went on during maintenance")
+	}
+}
+
+// A new database accepts no connections for a moment after it was ready.
+func TestSetupWaitsForAStartingDatabase(t *testing.T) {
+	dsn, err := url.Parse(testdb.EmptyDSN(t))
+	if err != nil {
+		t.Fatal("invalid test URL")
+	}
+	target := dsn.Host
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dsn.Host = listener.Addr().String()
+	listener.Close()
+	started := make(chan net.Listener, 1)
+	time.AfterFunc(1500*time.Millisecond, func() {
+		listener, err := net.Listen("tcp", dsn.Host)
+		started <- listener
+		if err != nil {
+			return
+		}
+		for {
+			client, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			server, err := net.Dial("tcp", target)
+			if err != nil {
+				client.Close()
+				return
+			}
+			go func() { _, _ = io.Copy(server, client); server.Close() }()
+			go func() { _, _ = io.Copy(client, server); client.Close() }()
+		}
+	})
+	db, err := openForSetup(t.Context(), dsn.String())
+	if listener := <-started; listener != nil {
+		defer listener.Close()
+	}
+	if err != nil {
+		t.Fatalf("setup did not wait: %v", err)
+	}
+	db.Close()
+
+	// Another answer is final.
+	dsn.Host, dsn.User = target, url.UserPassword("nobody", "wrong")
+	begin := time.Now()
+	if _, err := openForSetup(t.Context(), dsn.String()); err == nil || time.Since(begin) > 5*time.Second {
+		t.Errorf("a refused login: %v after %v", err, time.Since(begin))
 	}
 }

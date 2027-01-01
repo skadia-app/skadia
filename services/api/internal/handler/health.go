@@ -195,6 +195,7 @@ type HandlerConfig struct {
 	GeosearchOnlineURL string
 	OSMDataDir         string // directory for OSM PBF files (default /data/osm)
 	MapDatabaseURL     string // login of the tools that write map data (config.DatabaseLogins.Maps)
+	OwnerDatabaseLogin bool   // the API still works as the database owner; the system status shows it
 	DEMDataDir         string // directory for DEM/HGT files (default /data/dem)
 	BRouterSegmentsDir string // directory for BRouter segment files (default /data/brouter/segments)
 	BRouterProfilesDir string // directory for BRouter profile files (default /data/brouter/profiles)

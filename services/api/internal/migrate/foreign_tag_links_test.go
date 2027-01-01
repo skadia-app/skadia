@@ -8,16 +8,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// foreignTagLinks counts the links to a tag of another account, for an
-// operator who wants to know whether an installation holds any.
-const foreignTagLinks = `SELECT 'route_tags', count(*)
-    FROM route_tags l JOIN planned_routes r ON r.id = l.route_id JOIN tags t ON t.id = l.tag_id
-    WHERE r.user_id IS DISTINCT FROM t.user_id
-    UNION ALL
-    SELECT 'activity_tag_removals', count(*)
-    FROM activity_tag_removals l JOIN activities a ON a.id = l.activity_id JOIN tags t ON t.id = l.tag_id
-    WHERE a.user_id IS DISTINCT FROM t.user_id`
-
 // An installation can hold older links between a route or an activity of
 // one account and a tag of another. The account of the route or activity
 // sees such a link without the tag behind it and may remove it, but adds no
@@ -33,18 +23,16 @@ func TestForeignTagLinks(t *testing.T) {
 	undone := errors.New("undone")
 	counted := func() map[string]int {
 		t.Helper()
-		rows, err := tx.Query(ctx, foreignTagLinks)
-		if err != nil {
-			t.Fatal(err)
-		}
 		found := map[string]int{}
-		var table string
-		var links int
-		if _, err := pgx.ForEachRow(rows, []any{&table, &links}, func() error {
-			found[table] = links
-			return nil
-		}); err != nil {
-			t.Fatal(err)
+		for _, link := range strayLinks {
+			if link.table != "route_tags" && link.table != "activity_tag_removals" {
+				continue
+			}
+			var links int
+			if err := tx.QueryRow(ctx, "SELECT count(*) FROM "+link.table+" t WHERE "+link.condition).Scan(&links); err != nil {
+				t.Fatal(err)
+			}
+			found[link.table] = links
 		}
 		return found
 	}

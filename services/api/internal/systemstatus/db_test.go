@@ -101,3 +101,19 @@ func TestCompressionStatusDisabledWhenSettingOffAndDBOff(t *testing.T) {
 		t.Fatalf("status = %+v, want disabled timescale_compression_disabled", got)
 	}
 }
+
+func TestDBStatusReportsOwnerLogins(t *testing.T) {
+	snapshot := DBSnapshot{PingOK: true, PostGISVersion: "3.5"}
+	if got := DBStatusFromSnapshot(snapshot); got.State != StatusOK {
+		t.Fatalf("status = %+v, want ok with logins of their own", got)
+	}
+	snapshot.OwnerLogins = []string{"ml"}
+	got := SanitizeComponentStatus(DBStatusFromSnapshot(snapshot))
+	if got.State != StatusDegraded || got.ReasonCode != "db_owner_login" || got.Details["owner_login_services"] != "ml" {
+		t.Fatalf("status = %+v, want degraded db_owner_login for ml", got)
+	}
+	snapshot.MigrationDirty = true
+	if got := DBStatusFromSnapshot(snapshot); got.ReasonCode != "migration_dirty" {
+		t.Fatalf("reason = %q, want the more serious one", got.ReasonCode)
+	}
+}

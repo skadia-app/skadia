@@ -2788,6 +2788,7 @@
         "core_profile": "Désactivé dans le profil core.",
         "coverage_corrupt_cells": "Les données d’environnement contiennent des cellules corrompues.",
         "coverage_missing": "Les données d’environnement manquent.",
+        "db_owner_login": "L’API ou le service ML travaille encore en tant que propriétaire de la base de données. Arrête les deux et exécute ./scripts/setup.sh --database-logins own. Sans Compose, définis API_DATABASE_URL, MAPWORK_DATABASE_URL, ML_DATABASE_URL et SKADIA_ACCOUNT_MODE=strict, puis exécute api setup avant de démarrer les serveurs.",
         "db_extension_missing": "Une extension de base de données requise manque.",
         "db_not_configured": "La base de données n’est pas configurée.",
         "db_unreachable": "La base de données est inaccessible.",
@@ -2884,6 +2885,7 @@
         "extension_fuzzystrmatch": "Extension fuzzystrmatch",
         "extension_pg_trgm": "Extension pg_trgm",
         "extension_pgcrypto": "Extension pgcrypto",
+        "owner_login_services": "Services connectés en tant que propriétaire",
         "unknown": "Détail inconnu"
       }
     }

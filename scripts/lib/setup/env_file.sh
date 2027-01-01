@@ -81,31 +81,7 @@ storage_resolve
 STORAGE_MIGRATION_REQUIRED=false
 STORAGE_MIGRATION_TARGET=""
 
-COMPOSE_FILE_WITH_OVERRIDE="docker-compose.yml:docker-compose.override.yml"
-_existing_compose_file="$(env_get "COMPOSE_FILE")"
-case "$_existing_compose_file" in
-    ""|"docker-compose.yml"|"docker-compose.yml:docker-compose.core.yml"|"$COMPOSE_FILE_WITH_OVERRIDE") ;;
-    *)
-        error "Custom COMPOSE_FILE is set to '$_existing_compose_file'."
-        error "Move custom overrides into a reviewed deployment plan before re-running setup."
-        exit 1
-        ;;
-esac
-# setup.sh always writes COMPOSE_FILE, which disables Compose's implicit loading of
-# docker-compose.override.yml. An override is therefore added to COMPOSE_FILE
-# explicitly, but only after the operator opted in once.
-COMPOSE_FILE_VALUE="docker-compose.yml"
-if [ -f docker-compose.override.yml ]; then
-    if [ "${SKADIA_ALLOW_COMPOSE_OVERRIDE:-false}" = "true" ] || [ "$_existing_compose_file" = "$COMPOSE_FILE_WITH_OVERRIDE" ]; then
-        COMPOSE_FILE_VALUE="$COMPOSE_FILE_WITH_OVERRIDE"
-        env_set "COMPOSE_PATH_SEPARATOR" ":"
-        info "docker-compose.override.yml will be loaded via COMPOSE_FILE."
-    else
-        error "docker-compose.override.yml is present but not enabled."
-        error "Review it, then re-run with SKADIA_ALLOW_COMPOSE_OVERRIDE=true ./scripts/setup.sh to load it, or remove it."
-        exit 1
-    fi
-fi
+require_reviewed_compose_file "./scripts/setup.sh"
 
 env_set "SKADIA_DEPLOYMENT_TARGET" "$DEPLOYMENT_TARGET"
 env_set "SKADIA_DATA_ROOT" "$SKADIA_DATA_ROOT_VALUE"

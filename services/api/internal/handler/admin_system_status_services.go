@@ -141,6 +141,7 @@ func (h *Handler) collectMLSnapshot(ctx context.Context) (systemstatus.MLSnapsho
 			Metrics       any                           `json:"metrics"`
 			ImageModel    systemstatus.PhotoModelStatus `json:"image_model"`
 			TextModel     systemstatus.PhotoModelStatus `json:"text_model"`
+			Superuser     bool                          `json:"database_superuser"`
 			LLMBroker     struct {
 				Status string            `json:"status"`
 				Roles  map[string]string `json:"roles"`
@@ -162,6 +163,7 @@ func (h *Handler) collectMLSnapshot(ctx context.Context) (systemstatus.MLSnapsho
 			}
 			snap.ImageModel = payload.ImageModel
 			snap.TextModel = payload.TextModel
+			snap.Superuser = payload.Superuser
 			snap.MetricsAvailable = payload.Metrics != nil
 			snap.LLMBrokerStatus = payload.LLMBroker.Status
 			snap.RoleStatuses = payload.LLMBroker.Roles

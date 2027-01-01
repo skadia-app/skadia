@@ -149,6 +149,7 @@ func newTakeover(t *testing.T) *takeover {
 		client: &http.Client{Timeout: time.Minute, Transport: &http.Transport{MaxIdleConnsPerHost: 100}}}
 	t.Cleanup(s.client.CloseIdleConnections)
 	s.maps = serverLoginURL(t, s.dsn, dbrole.MapWork)
+	// The previous program accepts these logins only with SKADIA_TEST_DATABASE_LOGINS.
 	s.own = []string{"SKADIA_ACCOUNT_MODE=strict", "SKADIA_TEST_DATABASE_LOGINS=1", "API_DATABASE_URL=" + serverLoginURL(t, s.dsn, dbrole.API), "MAPWORK_DATABASE_URL=" + s.maps}
 	s.env = append(accountRestartEnvironment(t, s.root, s.dsn), "BADROUTER_PROFILE_DIR="+profiles, settingChildEnv+"=1",
 		"SKADIA_ACCOUNT_MODE=off", "SKADIA_TASK_WORKER=all",

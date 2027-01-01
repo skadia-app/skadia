@@ -2,6 +2,7 @@
 # The files setup.sh puts in place after the last check: .env, garage.toml and
 # the HTTPS redirect. Until then they only exist in SETUP_DRAFT_DIR. Needs
 # common.sh and the variables of setup.sh and its steps.
+# shellcheck disable=SC2034  # profile.sh reads COMPOSE_FILE_VALUE
 set -euo pipefail
 
 # render_garage_template TEMPLATE RPC_SECRET ADMIN_TOKEN — prints the rendered config.
@@ -121,6 +122,58 @@ stop_after_env_update() {
     exit 1
 }
 
+# require_reviewed_compose_file COMMAND — stops unless setup may use the Compose
+# files of the installation, and sets COMPOSE_FILE_VALUE. COMMAND is what the
+# operator repeats. Setup always names the files, which disables Compose's
+# implicit loading of docker-compose.override.yml. An override is therefore
+# added explicitly, but only after the operator opted in once.
+require_reviewed_compose_file() {
+    local with_override="docker-compose.yml:docker-compose.override.yml"
+    local existing
+    existing="$(env_get "COMPOSE_FILE")"
+    case "$existing" in
+        ""|"docker-compose.yml"|"docker-compose.yml:docker-compose.core.yml"|"$with_override") ;;
+        *)
+            error "Custom COMPOSE_FILE is set to '$existing'."
+            error "Move custom overrides into a reviewed deployment plan before re-running setup."
+            exit 1
+            ;;
+    esac
+    COMPOSE_FILE_VALUE="docker-compose.yml"
+    if [ -f docker-compose.override.yml ]; then
+        if [ "${SKADIA_ALLOW_COMPOSE_OVERRIDE:-false}" = "true" ] || [ "$existing" = "$with_override" ]; then
+            COMPOSE_FILE_VALUE="$with_override"
+            env_set "COMPOSE_FILE" "$with_override"
+            env_set "COMPOSE_PATH_SEPARATOR" ":"
+            info "docker-compose.override.yml will be loaded via COMPOSE_FILE."
+        else
+            error "docker-compose.override.yml is present but not enabled."
+            error "Review it, then re-run with SKADIA_ALLOW_COMPOSE_OVERRIDE=true $1 to load it, or remove it."
+            exit 1
+        fi
+    fi
+}
+
+# draft_compose ARGS... — runs compose with the draft instead of .env.
+draft_compose() {
+    local file profiles separator
+    file="$(env_get "COMPOSE_FILE")"
+    profiles="$(env_get "COMPOSE_PROFILES")"
+    separator="$(env_get "COMPOSE_PATH_SEPARATOR")"
+    COMPOSE_FILE="${file:-docker-compose.yml}" COMPOSE_PROFILES="$profiles" COMPOSE_PATH_SEPARATOR="${separator:-:}" \
+        "$RUNTIME" compose --env-file "$SETUP_ENV" "$@"
+}
+
+# replace_env_file — replaces .env with the draft, unless .env has changed since.
+replace_env_file() {
+    if [ -d .env ] || [ "$(cat .env 2>/dev/null; echo "$?")" != "$(cat "$SETUP_DRAFT_DIR/before" 2>/dev/null; echo "$?")" ]; then
+        error ".env was changed while setup was running and was not overwritten. Re-run setup."
+        exit 1
+    fi
+    mv -f "$SETUP_ENV" .env
+    SETUP_ENV=".env"
+}
+
 # install_setup_files — replaces .env with the draft, then puts the files that
 # depend on it in place. Nothing before this call changes any of them.
 install_setup_files() {
@@ -140,13 +193,7 @@ install_setup_files() {
         error "Cannot write $blocked. .env was not changed; fix the permissions, then re-run setup."
         exit 1
     fi
-    if [ -d .env ] || [ "$(cat .env 2>/dev/null; echo "$?")" != "$(cat "$SETUP_DRAFT_DIR/before" 2>/dev/null; echo "$?")" ]; then
-        error ".env was changed while setup was running and was not overwritten. Re-run setup."
-        exit 1
-    fi
-
-    mv -f "$SETUP_ENV" .env
-    SETUP_ENV=".env"
+    replace_env_file
     if [ -f "$SETUP_DRAFT_DIR/garage.toml" ]; then
         mv -f "$SETUP_DRAFT_DIR/garage.toml" "$toml" || stop_after_env_update "$toml"
     fi

@@ -11,6 +11,8 @@
 #   ./scripts/setup.sh --quiet      # non-interactive (CI/automation)
 #   ./scripts/setup.sh --reconfigure  # re-ask all questions (generated secrets are kept; no effect with --quiet)
 #   ./scripts/setup.sh --quiet --init-garage  # also initialize local Garage S3 without prompting
+#   ./scripts/setup.sh --database-logins own    # only give the API and the ML service their own database logins
+#   ./scripts/setup.sh --database-logins owner  # only go back to the login of the database owner
 #
 # This file reads the arguments and prepares the run. The steps are in
 # scripts/lib/setup, in the order of SETUP_STEPS.
@@ -27,6 +29,7 @@ RECONFIG=false
 INIT_GARAGE_FLAG=false
 CLI_TARGET=""
 CLI_RUNTIME=""
+CLI_DATABASE_LOGINS=""
 while [ "$#" -gt 0 ]; do
     arg="$1"
     case "$arg" in
@@ -43,6 +46,20 @@ while [ "$#" -gt 0 ]; do
             CLI_RUNTIME="${1:-}"
             ;;
         --runtime=*)   CLI_RUNTIME="${arg#--runtime=}" ;;
+        --database-logins|--database-logins=*)
+            if [ "$arg" = "--database-logins" ]; then
+                shift
+                arg="${1:-}"
+            fi
+            CLI_DATABASE_LOGINS="${arg#--database-logins=}"
+            case "$CLI_DATABASE_LOGINS" in
+                own|owner) ;;
+                *)
+                    echo "ERROR: --database-logins must be own or owner; got '$CLI_DATABASE_LOGINS'" >&2
+                    exit 1
+                    ;;
+            esac
+            ;;
         *)
             echo "ERROR: unknown argument: $arg" >&2
             exit 1
@@ -62,7 +79,9 @@ fi
 # Optional environment override for quiet server installs.
 SKADIA_SERVER_TLS_MODE_FROM_ENV="${SKADIA_SERVER_TLS_MODE:-}"
 
-PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# The path without links, as in compose.sh: Compose replaces the containers of
+# services whose directories have another name.
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$PROJECT_ROOT"
 
 # shellcheck source=scripts/lib/secure_env.sh
@@ -79,6 +98,8 @@ source "$PROJECT_ROOT/scripts/lib/prompts.sh"
 source "$PROJECT_ROOT/scripts/lib/setup/common.sh"
 # shellcheck source=scripts/lib/setup/files.sh
 source "$PROJECT_ROOT/scripts/lib/setup/files.sh"
+# shellcheck source=scripts/lib/setup/database_logins.sh
+source "$PROJECT_ROOT/scripts/lib/setup/database_logins.sh"
 
 # Setup collects all values in a draft and replaces .env once, after the last
 # check (install_setup_files). SETUP_ENV is the file values are read from and
@@ -132,6 +153,21 @@ for _setup_step in "${SETUP_STEPS[@]}"; do
     fi
 done
 
+# The state all decisions are based on, to notice a change by someone else.
+SETUP_DRAFT_DIR="$(umask 077 && mktemp -d .env.setup.XXXXXXXXXX)"
+if [ -f .env ]; then
+    secure_env_install_from_example .env "$SETUP_DRAFT_DIR/before"
+    SETUP_ENV="$SETUP_DRAFT_DIR/before"
+fi
+
+SECURE_ENV_LABEL=".env" secure_env_require_unique_keys "$SETUP_ENV"
+SECURE_ENV_LABEL=".env" secure_env_require_readable_secrets "$SETUP_ENV"
+
+if [ -n "$CLI_DATABASE_LOGINS" ]; then
+    change_database_logins "$CLI_DATABASE_LOGINS"
+    exit 0
+fi
+
 # ─── Intro ────────────────────────────────────────────────────────────────────
 
 echo ""
@@ -147,16 +183,6 @@ elif $RECONFIG_IGNORED; then
 fi
 echo "───────────────────────────────────────────────────────────────────────────"
 echo ""
-
-# The state all decisions are based on, to notice a change by someone else.
-SETUP_DRAFT_DIR="$(umask 077 && mktemp -d .env.setup.XXXXXXXXXX)"
-if [ -f .env ]; then
-    secure_env_install_from_example .env "$SETUP_DRAFT_DIR/before"
-    SETUP_ENV="$SETUP_DRAFT_DIR/before"
-fi
-
-SECURE_ENV_LABEL=".env" secure_env_require_unique_keys "$SETUP_ENV"
-SECURE_ENV_LABEL=".env" secure_env_require_readable_secrets "$SETUP_ENV"
 
 DEPLOYMENT_TARGET="${CLI_TARGET:-${SKADIA_DEPLOYMENT_TARGET:-}}"
 if [ -z "$DEPLOYMENT_TARGET" ]; then
