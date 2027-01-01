@@ -227,6 +227,19 @@ Allow about 7 GB of RAM for the service, including when the CPU takes over. In a
 
 Once all ML containers have switched and you no longer need to roll back, you can remove `hf_cache/hub/models--google--siglip2-so400m-patch14-384` under the ML data directory. Existing photo vectors remain usable.
 
+### Dictation model files
+
+Dictation uses the same `ml` service and downloads the chosen model once: Nano with 0.5 GB or Large with 2.4 GB. Administrators choose the model or switch dictation off under **Settings → AI & ML**. The state is shown there and under **Settings → Admin → System status**. Browsers release the microphone only over HTTPS or on `localhost`.
+
+For offline setup, place these files below `hf_cache/speech/` in the ML data directory and keep the names unchanged.
+
+| Directory | File | Needed for |
+| --- | --- | --- |
+| `e964315c3683c5c767418452ccce0819f455ac11/` | [`cohere-transcribe-2.0-nano-Q8_0.gguf`](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/tree/e964315c3683c5c767418452ccce0819f455ac11) | Nano |
+| `c5ee570b152bafdede71a08da15a10526d889209/` | [`cohere-transcribe-2.0-Q8_0.gguf`](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/tree/c5ee570b152bafdede71a08da15a10526d889209) | Large |
+| `97bbd75179f535e4708bccdf61e9278b8b60dfc7/` | [`silero-vad-v6.2-F32.gguf`](https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/tree/97bbd75179f535e4708bccdf61e9278b8b60dfc7) | both, finds the pauses |
+| `check/` | [`jfk.wav`](https://raw.githubusercontent.com/handy-computer/transcribe.cpp/fcdf11ce393741db1bf7a84c9d3b6d74c6684866/samples/jfk.wav) | checking a graphics card |
+
 ---
 
 ## Local Geodata (Maps, Routing & Elevation)
