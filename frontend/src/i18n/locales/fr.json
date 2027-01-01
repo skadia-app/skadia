@@ -82,6 +82,7 @@
     "merging": "Fusion...",
     "activities": "Activités",
     "loadingActivities": "Chargement des activités...",
+    "activitiesLoadFailed": "Impossible de charger les activités.",
     "loading": "Chargement...",
     "loadMore": "Charger plus",
     "noActivitiesForDevice": "Aucune activité pour cet appareil.",
