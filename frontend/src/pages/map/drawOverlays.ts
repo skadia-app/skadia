@@ -1,7 +1,7 @@
 import type { MapLayer } from '@/api/mapLayers'
 import { findFirstVectorOverlayLayer } from '@/hooks/useCoverageOverlays'
 import type * as maplibregl from '@/lib/maplibre'
-import { hasOverlayTimes, renderFingerprint } from '@/lib/mapLayerSource'
+import { hasOverlayTimes, mapLayerId, renderFingerprint } from '@/lib/mapLayerSource'
 import {
   addOverlay,
   isOnMap,
@@ -14,6 +14,7 @@ import {
   setOverlayVisible,
 } from '@/lib/mapOverlay'
 import { type FailedTile, keepImage, leavesGap } from '@/lib/tileRetry'
+import type { TimeStep } from '@/lib/wmsTime'
 import { isOwnMapLayer } from '@/lib/userMapLayer'
 
 /** An overlay as the user has set it. */
@@ -24,11 +25,50 @@ export interface ShownOverlay {
   visible: boolean
   /** The chosen time, null for the current state. */
   time: string | null
+  /** Only for maps where the browser must resolve the current image before asking for tiles. */
+  latest?: (signal: AbortSignal) => Promise<TimeStep | undefined>
 }
 
 /** An overlay with what it puts on the map. */
 export interface PlannedOverlay extends ShownOverlay {
+  /** When the latest image was successfully looked up, even if it did not change. */
+  checkedAt?: number
   overlay: MapOverlay
+}
+
+interface ImageLookup {
+  image?: TimeStep
+  checkedAt: number
+  missing: boolean
+}
+
+/** Plan a source without changing the displayed one until its replacement is available. */
+export function planOverlay(
+  entry: ShownOverlay,
+  old?: DrawnOverlay,
+  lookup?: ImageLookup,
+  vector?: MapOverlay,
+): PlannedOverlay | undefined {
+  const { layer, time } = entry
+  if (entry.latest && !isVisible(entry)) return
+  if (!entry.latest || time !== null) {
+    const raster = layer.source_kind === 'raster_tiles'
+    const overlay = raster ? rasterOverlay(layer, time) : vector
+    return overlay ? { ...entry, overlay } : undefined
+  }
+  const shown =
+    old && renderFingerprint(old.layer) === renderFingerprint(layer) ? (old.former ?? old.drawing) : undefined
+  if (!lookup?.image) {
+    // A chosen time must not pass for the current state once that cannot be found.
+    if (!shown || (lookup?.missing && shown.time !== null)) return
+    return { ...entry, time: shown.time, overlay: shown.overlay, checkedAt: old?.checkedAt }
+  }
+  // Even a partial listing must not move the observation back when filling gaps.
+  const previous = shown?.overlay.current
+  const image = previous && previous.at > lookup.image.at ? previous : lookup.image
+  const second = shown?.overlay.layers[0].id === mapLayerId(layer)
+  const overlay = rasterOverlay(layer, null, second, image)
+  return overlay ? { ...entry, overlay, checkedAt: lookup.checkedAt } : undefined
 }
 
 /** What the map has of an overlay for one time. */
@@ -42,11 +82,14 @@ interface Drawing {
 }
 
 interface DrawnOverlay extends ShownOverlay {
+  checkedAt?: number
   drawing: Drawing
   /** Shown until `drawing` is loaded: the one for the former time or an older one of the current state. */
   former?: Drawing
   /** `drawing` only renews the current state. */
   renewing?: boolean
+  /** A listing received while both source slots were occupied. */
+  queued?: TimeStep
   /** The current state is not renewed before this time, because the last try failed. */
   renewAfter?: number
   /** Since a map with times was switched on or changed its time, in milliseconds, until `drawing` is loaded. */
@@ -71,7 +114,7 @@ const isSame = (a: MapLayer, b: MapLayer) =>
   renderFingerprint(a) === renderFingerprint(b) && a.sort_order === b.sort_order
 
 /** At no opacity a layer is hidden: objects whose own opacity cannot be calculated would stay opaque. */
-const isVisible = ({ visible, opacity }: ShownOverlay) => visible && opacity > 0
+export const isVisible = ({ visible, opacity }: ShownOverlay) => visible && opacity > 0
 
 /** Those with times say how long they take, others do not. */
 const beginToWait = (entry: ShownOverlay) => (hasOverlayTimes(entry.layer) ? 0 : undefined)
@@ -101,15 +144,38 @@ function changeTime(
   const shown = old.former ?? old.drawing
   // Stops the requests for a time that was passed before it was shown.
   if (old.former) removeOverlay(map, old.drawing.overlay)
-  if (shown.time === next.time) return { ...next, drawing: shown, waited: 0 }
+  if (shown.time === next.time && shown.overlay.current?.value === overlay.current?.value)
+    return { ...next, drawing: shown, waited: 0 }
   addBehind(map, overlay, shown, next)
   return { ...next, drawing: beginDrawing(overlay, next), former: shown, waited: 0 }
 }
 
+/** Two sources take turns. The new one stays transparent until the map can switch. */
+function renew(map: maplibregl.Map, entry: DrawnOverlay, overlay: MapOverlay): DrawnOverlay {
+  addBehind(map, overlay, entry.drawing, entry)
+  return { ...entry, drawing: beginDrawing(overlay, entry), former: entry.drawing, renewing: true }
+}
+
+/** A new listing alone does not invalidate the tiles already shown. */
+function updateImage(map: maplibregl.Map, old: DrawnOverlay, planned: PlannedOverlay): DrawnOverlay {
+  if (planned.time !== old.time) return changeTime(map, old, planned)
+  const { overlay, ...next } = planned
+  const entry = { ...old, ...next }
+  const image = overlay.current
+  const previous = old.drawing.overlay.current
+  if (!image || !previous || next.checkedAt === old.checkedAt) return entry
+  if (old.renewing) {
+    if (image.at > (entry.queued ?? previous).at) entry.queued = image
+    return entry
+  }
+  if (image.at < previous.at || (image.at === previous.at && !gaps(old.drawing))) return entry
+  if (old.waited !== undefined) return changeTime(map, old, planned)
+  return renew(map, entry, overlay)
+}
+
 /** Changes the time, the opacity and the visibility of an overlay on the map. */
-function updateView(map: maplibregl.Map, old: DrawnOverlay, planned: PlannedOverlay): DrawnOverlay {
-  const { overlay: _, ...next } = planned
-  const drawn: DrawnOverlay = next.time === old.time ? { ...old, ...next } : changeTime(map, old, planned)
+function updateView(map: maplibregl.Map, old: DrawnOverlay, next: PlannedOverlay): DrawnOverlay {
+  const drawn = updateImage(map, old, next)
   const shown = drawn.former ?? drawn.drawing
   if (next.opacity !== old.opacity) setOverlayOpacity(map, shown.overlay, next.opacity)
   if (isVisible(next) !== isVisible(old)) {
@@ -125,7 +191,7 @@ function updateView(map: maplibregl.Map, old: DrawnOverlay, planned: PlannedOver
 }
 
 /** Shows the new images of the current state. Those that failed do not replace better ones. */
-function endRenewing(map: maplibregl.Map, entry: DrawnOverlay, former: Drawing): DrawnOverlay {
+function settleRenewal(map: maplibregl.Map, entry: DrawnOverlay, former: Drawing): DrawnOverlay {
   const { drawing } = entry
   // The map loads nothing for a hidden overlay.
   const visible = isVisible(entry)
@@ -139,6 +205,16 @@ function endRenewing(map: maplibregl.Map, entry: DrawnOverlay, former: Drawing):
   setOverlayOpacity(map, drawing.overlay, entry.opacity)
   removeOverlay(map, former.overlay)
   return { ...settled, renewAfter: undefined }
+}
+
+function endRenewing(map: maplibregl.Map, entry: DrawnOverlay, former: Drawing): DrawnOverlay {
+  const settled = settleRenewal(map, entry, former)
+  if (settled.renewing || !settled.queued) return settled
+  const { queued, ...ready } = settled
+  const shown = ready.drawing.overlay
+  if (!isVisible(ready) || !shown.current || queued.at <= shown.current.at) return ready
+  const overlay = rasterOverlay(ready.layer, null, shown.layers[0].id === mapLayerId(ready.layer), queued)
+  return overlay ? renew(map, ready, overlay) : ready
 }
 
 /** Shows the images for a new time, after `waited` milliseconds even without those that are missing. */
@@ -186,14 +262,13 @@ export function renewCurrentStates(map: maplibregl.Map, drawn: OverlayStack, fil
   const now = Date.now()
   for (const [id, entry] of drawn) {
     const { drawing, layer, renewAfter = 0 } = entry
-    if (!showsCurrentState(entry) || entry.renewing) continue
+    if (!showsCurrentState(entry) || entry.renewing || drawing.overlay.current) continue
     const isOld = now >= Math.max((drawing.since ?? now) + RENEW_MS, renewAfter)
     if (!isOld && !(fillGaps && gaps(drawing) > 0)) continue
     // Two of them take turns on the map.
     const overlay = rasterOverlay(layer, null, drawing.overlay.layers[0].id === id)
     if (!overlay) continue
-    addBehind(map, overlay, drawing, entry)
-    drawn.set(id, { ...entry, drawing: beginDrawing(overlay, entry), former: drawing, renewing: true })
+    drawn.set(id, renew(map, entry, overlay))
   }
 }
 
@@ -211,34 +286,60 @@ export function noteFailure(drawn: OverlayStack, sourceId: string, tile: FailedT
 
 /** How far the overlays with times are, by their id. */
 export interface TimeProgress {
+  /** The observation actually in view, including during a renewal. */
+  current: Readonly<Record<string, { image: TimeStep; ageMinutes?: number }>>
+  /** The image on the map even while a different time is loading. */
+  displayed: Readonly<Record<string, string>>
   /** Those whose images for their time take long. */
   slow: readonly string[]
   /** The chosen times whose images are all there. */
   inView: Readonly<Record<string, string>>
   /** Those that lack images because they could not be loaded. While the current state is renewed, the one still shown counts. */
   incomplete: readonly string[]
-  /** When the map began to load the current state, where that is long ago. */
+  /** When the map began to load the current state, where that is long ago and the observation is unknown. */
   outdated: Readonly<Record<string, number>>
 }
 
 /** After this time the panel says that a map is still loading. */
 const NOTED_WAIT_MS = 1000
 
-export function timeProgress(drawn: OverlayStack): TimeProgress {
+export function timeProgress(drawn: OverlayStack, lookups = new Map<string, number>()): TimeProgress {
   const entries = [...drawn].filter(([, entry]) => hasOverlayTimes(entry.layer))
   const ids = (matching: (entry: DrawnOverlay) => boolean) =>
     entries.filter(([, entry]) => matching(entry)).map(([id]) => id)
-  const oldest = Date.now() - 2 * RENEW_MS
+  const now = Date.now()
   return {
-    slow: ids(({ waited = 0 }) => waited > NOTED_WAIT_MS),
+    current: Object.fromEntries(
+      entries.flatMap(([id, entry]) => {
+        const image = (entry.former ?? entry.drawing).overlay.current
+        if (!showsCurrentState(entry) || !image) return []
+        const age = now - image.at
+        return [[id, { image, ageMinutes: age > 30 * 60_000 ? Math.floor(age / 60_000) : undefined }]]
+      }),
+    ),
+    displayed: Object.fromEntries(
+      entries.flatMap(([id, entry]) => {
+        const shown = entry.former ?? entry.drawing
+        const key = shown.overlay.current?.value ?? shown.time
+        return key ? [[id, key]] : []
+      }),
+    ),
+    slow: [
+      ...ids(({ waited = 0 }) => waited > NOTED_WAIT_MS),
+      ...[...lookups].filter(([, waited]) => waited > NOTED_WAIT_MS).map(([id]) => id),
+    ],
     inView: Object.fromEntries(
       entries.flatMap(([id, { time, waited }]) => (time !== null && waited === undefined ? [[id, time]] : [])),
     ),
     incomplete: ids(({ drawing, former, renewing }) => gaps((renewing && former) || drawing) > 0),
     outdated: Object.fromEntries(
       entries.flatMap(([id, entry]) => {
-        const { since } = entry.former ?? entry.drawing
-        return showsCurrentState(entry) && since !== undefined && since < oldest ? [[id, since]] : []
+        if (!showsCurrentState(entry)) return []
+        const {
+          since,
+          overlay: { current },
+        } = entry.former ?? entry.drawing
+        return !current && since !== undefined && now - since > 2 * RENEW_MS ? [[id, since]] : []
       }),
     ),
   }

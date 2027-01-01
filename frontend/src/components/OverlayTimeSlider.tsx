@@ -9,6 +9,7 @@ interface OverlayTimeSliderProps {
   times: TimeStep[]
   /** Null for the current state. */
   time: TimeStep | null
+  current?: TimeStep
   onChange: (time: TimeStep) => void
   onCurrent: () => void
   playing: boolean
@@ -22,6 +23,7 @@ export default function OverlayTimeSlider({
   name,
   times,
   time,
+  current,
   onChange,
   onCurrent,
   playing,
@@ -30,8 +32,8 @@ export default function OverlayTimeSlider({
   format,
 }: OverlayTimeSliderProps) {
   const { t, i18n } = useTranslation()
-  // The current state lies where the present is.
-  const { value } = time ?? neighbours([...times].reverse(), null, Date.now()).earlier ?? times[0]
+  // A list can already contain newer observations than the one still on the map.
+  const { value } = time ?? neighbours([...times].reverse(), null, current?.at ?? Date.now()).earlier ?? times[0]
   const position = times.findIndex(step => step.value === value)
   const [first, last] = [times[0], times[times.length - 1]]
   const formatEnd = endFormatter(i18n.language, first, last)
@@ -55,7 +57,7 @@ export default function OverlayTimeSlider({
           value={position}
           onChange={e => onChange(times[Number(e.target.value)])}
           aria-label={t('map.layers.time.slider', { name })}
-          aria-valuetext={time ? format(time) : t('map.layers.time.current')}
+          aria-valuetext={time ? format(time) : current ? format(current) : t('map.layers.time.current')}
           className="block h-6 w-full accent-accent-DEFAULT cursor-pointer"
         />
         <div className="flex justify-between gap-2 text-[10px] tabular-nums text-neutral-500 dark:text-neutral-400">

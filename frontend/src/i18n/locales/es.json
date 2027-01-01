@@ -1111,6 +1111,7 @@
         "incomplete": "Falta una parte del mapa porque el servicio no entrega todas las imágenes. Las zonas vacías no significan nada.",
         "uncovered": "Este mapa no tiene datos en el centro de la vista.",
         "forecast": "Pronóstico, no una medición.",
+        "staleImage": "Esta imagen ya no es actual. Observación: {{time}}.",
         "outdated": "Aún no hay un estado más reciente. Última carga: {{time}}.",
         "noData": "No hay datos para esta fecha (comprobado en el centro del mapa).",
         "failed": "El servicio no entrega ahora mismo el mapa para esta fecha."

@@ -1111,6 +1111,7 @@
         "incomplete": "Ein Teil der Karte fehlt, weil der Dienst nicht alle Bilder liefert. Leere Flächen sagen nichts aus.",
         "uncovered": "In der Kartenmitte hat diese Karte keine Daten.",
         "forecast": "Vorhersage, keine Messung.",
+        "staleImage": "Das Bild ist nicht mehr aktuell. Aufnahme: {{time}}.",
         "outdated": "Noch kein neuer Stand. Zuletzt geladen: {{time}}.",
         "noData": "Für diese Zeit keine Daten (geprüft in der Kartenmitte).",
         "failed": "Der Dienst liefert die Karte für diese Zeit gerade nicht."

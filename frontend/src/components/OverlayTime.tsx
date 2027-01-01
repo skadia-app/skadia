@@ -18,6 +18,7 @@ interface TimeSelectProps {
   name: string
   /** Null for the current state. */
   time: TimeStep | null
+  anchor: TimeStep | null
   onChange: (time: TimeStep | null) => void
   onStep: (direction: 'earlier' | 'later') => void
   steps: TimeStep[]
@@ -25,7 +26,7 @@ interface TimeSelectProps {
 }
 
 /** Lists the times of the service and steps through them. */
-function TimeSelect({ name, time, onChange, onStep, steps, format }: TimeSelectProps) {
+function TimeSelect({ name, time, anchor, onChange, onStep, steps, format }: TimeSelectProps) {
   const { t } = useTranslation()
   // Formatting up to a thousand times takes a moment.
   const options = useMemo(
@@ -37,7 +38,7 @@ function TimeSelect({ name, time, onChange, onStep, steps, format }: TimeSelectP
       )),
     [steps, format],
   )
-  const near = neighbours(steps, time, Date.now())
+  const near = neighbours(steps, anchor, Date.now())
 
   return (
     <div className="flex items-center gap-1">
@@ -79,6 +80,7 @@ interface TimeStatusProps {
   slow: boolean
   /** When the current state was loaded, if that is long ago. */
   outdated: number | undefined
+  ageMinutes?: number
   /** Some images could not be loaded. */
   incomplete: boolean
   /** The overlay does not cover the middle of the map. */
@@ -89,7 +91,17 @@ interface TimeStatusProps {
 }
 
 /** Says what is loading and what the map or the list of times lacks. */
-function TimeStatus({ choice, open, slow, outdated, incomplete, uncovered, forecast, format }: TimeStatusProps) {
+function TimeStatus({
+  choice,
+  open,
+  slow,
+  outdated,
+  ageMinutes,
+  incomplete,
+  uncovered,
+  forecast,
+  format,
+}: TimeStatusProps) {
   const { t } = useTranslation()
   const { service, playing } = choice
   const problems = [
@@ -108,7 +120,9 @@ function TimeStatus({ choice, open, slow, outdated, incomplete, uncovered, forec
     )
   }
   if (uncovered) problems.push(t('map.layers.time.uncovered'))
-  if (outdated !== undefined) {
+  if (choice.current && ageMinutes !== undefined) {
+    problems.push(t('map.layers.time.staleImage', { time: format(choice.current) }))
+  } else if (outdated !== undefined) {
     const loadedAt = format({ value: '', at: outdated - (outdated % 60_000), precision: 'time' })
     problems.push(t('map.layers.time.outdated', { time: loadedAt }))
   }
@@ -128,7 +142,9 @@ function TimeStatus({ choice, open, slow, outdated, incomplete, uncovered, forec
   )
 }
 
-interface OverlayTimeProps extends OverlayTimeState, Pick<TimeStatusProps, 'open' | 'slow' | 'outdated' | 'uncovered'> {
+interface OverlayTimeProps
+  extends OverlayTimeState,
+    Pick<TimeStatusProps, 'open' | 'slow' | 'outdated' | 'ageMinutes' | 'uncovered'> {
   onToggle: () => void
 }
 
@@ -137,7 +153,15 @@ interface OverlayTimeProps extends OverlayTimeState, Pick<TimeStatusProps, 'open
  * data for it and, unfolded, the choice. The layer list would cover the map on
  * a phone while the user looks for a time.
  */
-export default function OverlayTime({ open, onToggle, slow, outdated, uncovered, ...state }: OverlayTimeProps) {
+export default function OverlayTime({
+  open,
+  onToggle,
+  slow,
+  outdated,
+  ageMinutes,
+  uncovered,
+  ...state
+}: OverlayTimeProps) {
   const { t, i18n } = useTranslation()
   const { layer } = state
   const name = displayMapLayerName(layer, t)
@@ -165,6 +189,7 @@ export default function OverlayTime({ open, onToggle, slow, outdated, uncovered,
         <span className="min-w-0 truncate">{name}</span>{' '}
         <span className="shrink-0 tabular-nums text-neutral-900 dark:text-neutral-100">
           {named ? format(named) : t('map.layers.time.current')}
+          {!named && state.current && ` ${format(state.current)}`}
         </span>
         <ChevronDown
           className={`ml-auto h-3.5 w-3.5 shrink-0 transition-transform ${open ? '' : 'rotate-180'}`}
@@ -177,6 +202,7 @@ export default function OverlayTime({ open, onToggle, slow, outdated, uncovered,
             <TimeSelect
               name={name}
               time={named}
+              anchor={choice.anchor}
               onChange={choice.choose}
               onStep={choice.step}
               steps={steps}
@@ -187,6 +213,7 @@ export default function OverlayTime({ open, onToggle, slow, outdated, uncovered,
                 name={name}
                 times={section}
                 time={named}
+                current={state.current}
                 onChange={choice.slide}
                 onCurrent={() => choice.choose(null)}
                 playing={playing}
@@ -213,6 +240,7 @@ export default function OverlayTime({ open, onToggle, slow, outdated, uncovered,
         open={open}
         slow={slow}
         outdated={outdated}
+        ageMinutes={ageMinutes}
         incomplete={state.incomplete}
         uncovered={uncovered}
         forecast={named !== null && isForecastOf(layer, named.at)}

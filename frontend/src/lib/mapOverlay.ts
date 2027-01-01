@@ -5,6 +5,7 @@ import type { MapLayer } from '@/api/mapLayers'
 import { buildRasterSource, hasOverlayTimes, mapLayerId } from '@/lib/mapLayerSource'
 import { opacityPercentToFloat } from '@/lib/mapStyles'
 import { scaleOpacity } from '@/lib/overlayOpacity'
+import type { TimeStep } from '@/lib/wmsTime'
 import { shownZoomLevel } from '@/lib/tileTemplate'
 
 /** The kinds of layers an overlay can have, with the values that make them transparent. */
@@ -19,6 +20,8 @@ export type OverlayLayerSpecification = Extract<LayerSpecification, { type: keyo
 
 /** Sources and layers of an overlay. Their ids are unique on the map. */
 export interface MapOverlay {
+  /** The observation bound into all tile addresses of this current state, if known. */
+  current?: TimeStep
   sources: Record<string, SourceSpecification>
   /** In drawing order, with the opacity the style gives them. */
   layers: OverlayLayerSpecification[]
@@ -42,16 +45,21 @@ export const overlayPrefix = (id: string): string => `${id}:`
  * no zoom level to show. Two times can be on the map together, and so can two
  * of the current state when one is the `second`.
  */
-export function rasterOverlay(layer: MapLayer, time: string | null, second = false): MapOverlay | null {
+export function rasterOverlay(
+  layer: MapLayer,
+  time: string | null,
+  second = false,
+  current?: TimeStep,
+): MapOverlay | null {
   const own = mapLayerId(layer)
   const id = time === null && !second ? own : `${overlayPrefix(own)}${time ?? 'current'}`
-  const source = buildRasterSource(layer, time)
+  const source = buildRasterSource(layer, time ?? current?.value ?? null)
   if (!source) return null
   // One time replaces the other at once.
   const paint = hasOverlayTimes(layer) && {
     paint: { 'raster-fade-duration': 0, 'raster-opacity-transition': { duration: 0 } },
   }
-  return { sources: { [id]: source }, layers: [{ id, type: 'raster', source: id, ...paint }] }
+  return { current, sources: { [id]: source }, layers: [{ id, type: 'raster', source: id, ...paint }] }
 }
 
 /** The opacity of a layer at `percent`, as paint properties. */

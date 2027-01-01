@@ -10,6 +10,7 @@ import type { OverlayTimesState } from './useLayerPanel'
 export function OverlayTimes({
   layers,
   times,
+  current,
   onSetTime,
   slow,
   inView,
@@ -29,6 +30,8 @@ export function OverlayTimes({
         open={open === id}
         onToggle={() => setOpen(open === id ? null : id)}
         time={times[id] ?? null}
+        current={times[id] ? undefined : current[id]?.image}
+        ageMinutes={times[id] ? undefined : current[id]?.ageMinutes}
         onChange={time => onSetTime(id, time)}
         slow={slow.includes(id)}
         inView={inView[id]}

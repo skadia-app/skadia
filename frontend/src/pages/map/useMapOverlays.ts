@@ -1,16 +1,20 @@
-import { onlineManager, useQueries, type UseQueryResult } from '@tanstack/react-query'
+import { onlineManager, type QueryState, useQueries, type UseQueryResult } from '@tanstack/react-query'
 import { type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 import type { ErrorEvent } from 'maplibre-gl'
-import { mapLayerId } from '@/lib/mapLayerSource'
-import { type MapOverlay, rasterOverlay } from '@/lib/mapOverlay'
+import { mapLayerId, renderFingerprint } from '@/lib/mapLayerSource'
+import type { MapOverlay } from '@/lib/mapOverlay'
 import type { TileErrorEvent } from '@/lib/tileRetry'
 import { loadVectorOverlay, type OverlayStatus, type VectorOverlay, VectorOverlayError } from '@/lib/vectorOverlay'
 import {
   drawOverlays,
   isLoading,
+  isVisible,
   noteFailure,
   type OverlayStack,
+  planOverlay,
   type PlannedOverlay,
+  RETRY_MS,
+  RENEW_MS,
   renewCurrentStates,
   showLoaded,
   type ShownOverlay,
@@ -52,6 +56,49 @@ function useVectorOverlays(shown: ShownOverlay[]) {
   )
 }
 
+/** Resolve only visible current states. Each lookup belongs to one source,
+ * independent of the longer list for the time picker and of camera moves. */
+function useCurrentImages(shown: ShownOverlay[], ready: boolean) {
+  const active = shown.filter(entry => ready && entry.latest && entry.time === null && isVisible(entry))
+  return useQueries({
+    queries: active.map(({ layer, latest }) => ({
+      queryKey: ['map-current-image', mapLayerId(layer), renderFingerprint(layer)],
+      queryFn: async ({ signal }: { signal: AbortSignal }) => {
+        const image = await latest!(signal)
+        if (!image) throw new Error('No current image')
+        return image
+      },
+      gcTime: 0,
+      staleTime: RENEW_MS,
+      refetchInterval: ({ state }: { state: QueryState }) =>
+        state.status === 'error' && !state.data ? RETRY_MS : RENEW_MS,
+      refetchOnWindowFocus: true,
+      refetchOnReconnect: 'always' as const,
+      networkMode: 'always' as const,
+      retry: false,
+    })),
+    combine: results =>
+      Object.fromEntries(
+        results.map(({ data, dataUpdatedAt, errorUpdateCount }, i) => [
+          mapLayerId(active[i].layer),
+          { image: data, checkedAt: dataUpdatedAt, missing: errorUpdateCount > 0 && !data },
+        ]),
+      ),
+  })
+}
+
+type CurrentImages = ReturnType<typeof useCurrentImages>
+
+/** Count frames without the current state because of its listing just like frames waiting for tiles. */
+function pendingLookups(images: CurrentImages, drawn: OverlayStack, previous: Map<string, number>, passed: number) {
+  const waits = new Map<string, number>()
+  for (const [id, lookup] of Object.entries(images)) {
+    const showsCurrent = drawn.get(id)?.time === null
+    if (!lookup.image && !lookup.missing && !showsCurrent) waits.set(id, (previous.get(id) ?? 0) + passed)
+  }
+  return waits
+}
+
 const LONGEST_FRAME_MS = 1000
 
 /** How often it is looked whether the current state of an overlay is old. */
@@ -67,8 +114,10 @@ function useOverlayTimes(
   styleVersion: number,
   shown: ShownOverlay[],
   drawnRef: RefObject<OverlayStack>,
+  images: CurrentImages,
 ): TimeProgress {
-  const [progress, setProgress] = useState<TimeProgress>({ slow: [], inView: {}, incomplete: [], outdated: {} })
+  const lookupWaits = useRef(new Map<string, number>())
+  const [progress, setProgress] = useState<TimeProgress>(() => timeProgress(drawnRef.current))
   useEffect(() => {
     const map = mapRef.current
     if (!map || styleVersion === 0) return
@@ -78,12 +127,17 @@ function useOverlayTimes(
       cancelAnimationFrame(frame)
       const now = performance.now()
       // A tab in the background gets no frames, and the map loads little there.
-      showLoaded(map, drawnRef.current, Math.min(now - last, LONGEST_FRAME_MS))
+      const passed = Math.min(now - last, LONGEST_FRAME_MS)
+      showLoaded(map, drawnRef.current, passed)
       last = now
       if (onlineManager.isOnline()) renewCurrentStates(map, drawnRef.current, fillGaps)
-      const next = timeProgress(drawnRef.current)
+      const waits = pendingLookups(images, drawnRef.current, lookupWaits.current, passed)
+      lookupWaits.current = waits
+      const next = timeProgress(drawnRef.current, waits)
+      const missing = Object.keys(images).filter(id => images[id].missing)
+      if (missing.length) next.incomplete = [...next.incomplete, ...missing]
       setProgress(old => (JSON.stringify(old) === JSON.stringify(next) ? old : next))
-      frame = isLoading(drawnRef.current) ? requestAnimationFrame(() => look()) : 0
+      frame = waits.size || isLoading(drawnRef.current) ? requestAnimationFrame(() => look()) : 0
     }
     const check = (fillGaps = false) => {
       if (document.visibilityState !== 'hidden') look(fillGaps)
@@ -115,7 +169,7 @@ function useOverlayTimes(
       document.removeEventListener('visibilitychange', checkAge)
       unsubscribe()
     }
-  }, [mapRef, styleVersion, shown, drawnRef])
+  }, [mapRef, styleVersion, shown, drawnRef, images])
   return progress
 }
 
@@ -131,6 +185,7 @@ export function useMapOverlays(
   applyOrderRef: LayerOrderRef,
 ): { status: Record<string, OverlayStatus>; progress: TimeProgress } {
   const loaded = useVectorOverlays(shown)
+  const images = useCurrentImages(shown, styleVersion !== 0)
   const drawnRef = useRef<OverlayStack>(new Map())
   // How many layers of a drawn overlay the map refused, for example because of an error in the style.
   const [refused, setRefused] = useState<Record<string, { overlay: MapOverlay; count: number }>>({})
@@ -140,10 +195,9 @@ export function useMapOverlays(
     if (!map || styleVersion === 0) return
     const next = new Map<string, PlannedOverlay>()
     for (const entry of shown) {
-      const { layer } = entry
-      const id = mapLayerId(layer)
-      const overlay = layer.source_kind === 'raster_tiles' ? rasterOverlay(layer, entry.time) : loaded[id]?.overlay
-      if (overlay) next.set(id, { ...entry, overlay })
+      const id = mapLayerId(entry.layer)
+      const plan = planOverlay(entry, drawnRef.current.get(id), images[id], loaded[id]?.overlay)
+      if (plan) next.set(id, plan)
     }
     const added = drawOverlays(map, drawnRef.current, next)
     if (Object.keys(added).length === 0) return
@@ -157,10 +211,10 @@ export function useMapOverlays(
     requestAnimationFrame(() => {
       if (mapRef.current) reconcileMapLayerOrder(mapRef.current, applyOrderRef.current)
     })
-  }, [mapRef, styleVersion, shown, loaded, applyOrderRef])
+  }, [mapRef, styleVersion, shown, loaded, images, applyOrderRef])
 
   // After the effect above, which draws what this one waits for.
-  const progress = useOverlayTimes(mapRef, styleVersion, shown, drawnRef)
+  const progress = useOverlayTimes(mapRef, styleVersion, shown, drawnRef, images)
 
   const status = useMemo(
     () =>
