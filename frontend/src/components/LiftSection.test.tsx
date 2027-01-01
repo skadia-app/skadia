@@ -3,6 +3,9 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import LiftSection from './LiftSection'
+import { ToastContainer } from '@/components/Toast'
+import { i18n } from '@/i18n/i18n'
+import { ToastProvider } from '@/lib/toast'
 import type { Activity, LiftCandidate } from '@/api/types'
 
 // Mock apiFetch — tests verify which endpoints get called
@@ -10,11 +13,16 @@ vi.mock('@/lib/auth', () => ({
   apiFetch: vi.fn(),
 }))
 
+vi.mock('@/api/jobs', () => ({
+  fetchActiveJobs: vi.fn(),
+}))
+
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => ({ locale: 'de', units: 'metric' }),
 }))
 
 import { apiFetch } from '@/lib/auth'
+import { fetchActiveJobs } from '@/api/jobs'
 const mockApiFetch = apiFetch as ReturnType<typeof vi.fn>
 
 function makeActivity(overrides: Partial<Activity> = {}): Activity {
@@ -62,12 +70,18 @@ function makeCandidates(overrides: Partial<LiftCandidate>[] = []): LiftCandidate
 
 function wrapper({ children }: { children: ReactNode }) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+  return (
+    <ToastProvider>
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+      <ToastContainer />
+    </ToastProvider>
+  )
 }
 
 describe('LiftSection', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(fetchActiveJobs).mockResolvedValue({ jobs: [], pending_enrichments: 0 })
     // Default: return empty candidates list
     mockApiFetch.mockResolvedValue({
       ok: true,
@@ -91,6 +105,26 @@ describe('LiftSection', () => {
       (_content, element) => element?.textContent?.includes('+200 m / −180 m') ?? false,
     )
     expect(items.length).toBeGreaterThan(0)
+  })
+
+  it.each([
+    [/Bestätigen/, { confirmed: false }],
+    [/Verwerfen/, { confirmed: false }],
+    [/Rückgängig/, { confirmed: true }],
+  ])('says why a decision was refused and reloads the lifts: %s', async (name, lift) => {
+    const lists = () => mockApiFetch.mock.calls.filter(([url]) => url.includes('/lifts/candidates')).length
+    mockApiFetch.mockImplementation(async (url: string) =>
+      url.includes('/lifts/candidates')
+        ? { ok: true, json: async () => makeCandidates([lift]) }
+        : new Response(JSON.stringify({ code: 'LIFT_RECOMPUTE_RUNNING' }), {
+            status: 409,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+    )
+    render(<LiftSection activity={makeActivity({ lift_count: 1 })} onToggleExclude={async () => {}} />, { wrapper })
+    fireEvent.click(await screen.findByRole('button', { name }))
+    expect(await screen.findByText(i18n.t('lift.review.toasts.jobAlreadyRunning'))).toBeInTheDocument()
+    await waitFor(() => expect(lists()).toBeGreaterThan(1))
   })
 
   it('shows the start of a lift in the time zone of the activity', async () => {
@@ -166,38 +200,30 @@ describe('LiftSection', () => {
     })
   })
 
-  it('does not invalidate activity or candidates when confirm returns non-OK', async () => {
-    const candidates = makeCandidates([
-      { id: 'h-open', source: 'heuristic', confirmed: false, ascent_m: 120, descent_m: 0 },
-    ])
-    mockApiFetch.mockImplementation((url: string) => {
-      if (url.includes('/lifts/candidates')) {
-        return Promise.resolve({ ok: true, json: () => Promise.resolve(candidates) })
-      }
-      return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({ message: 'boom' }) })
-    })
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const invalidateSpy = vi.spyOn(qc, 'invalidateQueries')
-
-    render(
-      <QueryClientProvider client={qc}>
-        <LiftSection activity={makeActivity({ lift_count: 1 })} onToggleExclude={async () => {}} />
-      </QueryClientProvider>,
+  it('shows what the server answered when a confirmation fails', async () => {
+    mockApiFetch.mockImplementation(async (url: string) =>
+      url.includes('/lifts/candidates')
+        ? { ok: true, json: async () => makeCandidates([{ id: 'h-open' }]) }
+        : new Response(JSON.stringify({ message: 'boom' }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+          }),
     )
-
+    render(<LiftSection activity={makeActivity({ lift_count: 1 })} onToggleExclude={async () => {}} />, { wrapper })
     fireEvent.click(await screen.findByText(/✓ Bestätigen/))
+    expect(await screen.findByText('boom')).toBeInTheDocument()
+  })
 
-    await waitFor(() => {
-      const confirmCall = mockApiFetch.mock.calls.find((args: unknown[]) => {
-        const url = args[0] as string | undefined
-        const opts = args[1] as RequestInit | undefined
-        return !!url && url.includes('/lift-candidates/h-open/confirm') && opts?.method === 'POST'
-      })
-      expect(confirmCall).toBeTruthy()
-    })
-    await waitFor(() => {
-      expect(invalidateSpy).not.toHaveBeenCalled()
-    })
+  it('accepts no decision while the lifts are detected again', async () => {
+    const job = { job_type: 'lift_recompute', entity_id: 'act-1', status: 'running' }
+    vi.mocked(fetchActiveJobs).mockResolvedValue({ jobs: [job as never], pending_enrichments: 0 })
+    const candidates = makeCandidates([{ id: 'open' }, { id: 'done', confirmed: true }])
+    mockApiFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(candidates) })
+    render(<LiftSection activity={makeActivity()} onToggleExclude={async () => {}} />, { wrapper })
+    expect((await screen.findByRole('status')).textContent).toBe('Lifte werden neu erkannt …')
+    for (const name of ['✓ Bestätigen', '✗ Verwerfen', 'Rückgängig']) {
+      expect((await screen.findByRole('button', { name })).hasAttribute('disabled')).toBe(true)
+    }
   })
 
   it('shows singular Liftfahrt for liftCount === 1', async () => {

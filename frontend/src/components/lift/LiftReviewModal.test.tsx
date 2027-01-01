@@ -3,7 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { i18n } from '@/i18n/i18n'
-import LiftReviewModal, { nextLiftJobPhase } from './LiftReviewModal'
+import LiftReviewModal from './LiftReviewModal'
 import { ToastProvider } from '@/lib/toast'
 import { ToastContainer } from '@/components/Toast'
 import type { Activity, LiftCandidate } from '@/api/types'
@@ -88,6 +88,10 @@ vi.mock('@/api/activities', () => ({
   fetchActivityStreams: vi.fn(),
 }))
 
+vi.mock('@/api/jobs', () => ({
+  fetchActiveJobs: vi.fn(),
+}))
+
 vi.mock('@/hooks/useMapLayers', () => ({
   useMapLayersMerged: vi.fn(() => ({ base: [{ key: 'default', source_kind: 'raster_tiles' }] })),
 }))
@@ -112,12 +116,15 @@ vi.mock('@/providers/UserProvider', () => ({
 
 import { apiFetch } from '@/lib/auth'
 import { fetchActivityStreams } from '@/api/activities'
+import { fetchActiveJobs } from '@/api/jobs'
 const mockApiFetch = apiFetch as ReturnType<typeof vi.fn>
 const mockFetchStreams = fetchActivityStreams as ReturnType<typeof vi.fn>
+const mockFetchActiveJobs = fetchActiveJobs as ReturnType<typeof vi.fn>
 
 beforeEach(async () => {
   mockUserPrefs.locale = 'de'
   mockUserPrefs.units = 'metric'
+  mockFetchActiveJobs.mockResolvedValue({ jobs: [], pending_enrichments: 0 })
   await i18n.changeLanguage('de')
 })
 
@@ -622,7 +629,9 @@ describe('LiftReviewModal', () => {
       expect(recalcCall).toBeTruthy()
     })
 
-    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    // The dialog stays open and shows the new lifts when they are there.
+    await waitFor(() => expect(screen.queryByText(/Ja, neu erkennen/)).toBeNull())
+    expect(onClose).not.toHaveBeenCalled()
   })
 
   it('expanded mode: map container is rendered', () => {
@@ -1048,53 +1057,122 @@ describe('LiftReviewModal — Fix 6a: badge title tooltips', () => {
 
 // ── F5: JobPhase state-machine polling ──────────────────────────────────────
 
-describe('LiftReviewModal — F5: JobPhase state-machine', () => {
+describe('LiftReviewModal — while lifts are detected again', () => {
+  const liftJob = { id: 'job-1', job_type: 'lift_recompute', entity_id: 'act-1', status: 'running' }
+  const requests = (part: string) =>
+    mockApiFetch.mock.calls.filter(([url]) => typeof url === 'string' && url.includes(part)).length
+  const refusal = (code: string) =>
+    new Response(JSON.stringify({ code }), { status: 409, headers: { 'Content-Type': 'application/json' } })
+
   beforeEach(() => {
     vi.clearAllMocks()
     mockFetchStreams.mockResolvedValue([])
     mockApiFetch.mockResolvedValue({ ok: true, json: async () => twoHeuristicCandidates })
   })
 
-  // The state-machine transitions (idle→starting→running→done) are driven by
-  // onJobStarted from LiftDetectionHeader, which is a separate component that
-  // requires its own mock setup. The key testable invariant here is that the
-  // modal renders without errors in all variants and the jobRunning prop flows
-  // through correctly to LiftDetectionHeader.
+  function renderModal(candidates = twoHeuristicCandidates, onClose = () => {}) {
+    return render(<LiftReviewModal open={true} onClose={onClose} activity={makeActivity()} candidates={candidates} />, {
+      wrapper,
+    })
+  }
 
-  it('F5: modal renders in compact mode without polling active', () => {
-    render(
-      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
-      { wrapper },
+  it('keeps the lift actions closed until the detection has ended', async () => {
+    mockFetchActiveJobs.mockResolvedValue({ jobs: [liftJob] })
+    renderModal()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Prüfen' }).hasAttribute('disabled')).toBe(true))
+    expect(screen.getByText(i18n.t('liftSection.detecting'))).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Alle bestätigen' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: 'Alle ablehnen' }).hasAttribute('disabled')).toBe(true)
+
+    // Closing would acknowledge lifts that are about to be replaced.
+    fireEvent.click(screen.getByRole('button', { name: 'Schließen' }))
+    expect(requests('/acknowledge')).toBe(0)
+
+    mockFetchActiveJobs.mockResolvedValue({ jobs: [] })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Prüfen' }).hasAttribute('disabled')).toBe(false), {
+      timeout: 4000,
+    })
+  })
+
+  it('reloads the lifts when a short detection was over before any job list showed it', async () => {
+    renderModal()
+    fireEvent.click(screen.getByText(/Prüfen/))
+    await waitFor(() => expect(requests('/lifts/candidates')).toBe(1))
+    fireEvent.click(screen.getByRole('button', { name: 'Neu erkennen' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ja, neu erkennen' }))
+    await waitFor(() => expect(requests('/lifts/candidates')).toBe(2))
+    expect(mockFetchActiveJobs).toHaveBeenCalledTimes(2)
+  })
+
+  it('locks the list instead of reloading it while the detection it started is running', async () => {
+    renderModal()
+    fireEvent.click(screen.getByText(/Prüfen/))
+    await waitFor(() => expect(requests('/lifts/candidates')).toBe(1))
+    mockFetchActiveJobs.mockResolvedValue({ jobs: [liftJob] })
+    fireEvent.click(screen.getByRole('button', { name: 'Neu erkennen' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ja, neu erkennen' }))
+    await waitFor(() => expect(screen.queryByText('Neu erkennen?')).toBeNull())
+    await waitFor(() => expect(mockFetchActiveJobs).toHaveBeenCalledTimes(2))
+    for (const name of ['Ablehnen', 'Bestätigen', 'Neu erkennen', 'Alle bestätigen', 'Alle ablehnen']) {
+      for (const button of screen.getAllByRole('button', { name })) expect(button.hasAttribute('disabled')).toBe(true)
+    }
+    expect(requests('/lifts/candidates')).toBe(1)
+  })
+
+  it.each([
+    ['LIFT_RECOMPUTE_RUNNING', 'lift.review.toasts.jobAlreadyRunning'],
+    ['ALREADY_REJECTED', 'lift.review.toasts.alreadyRejected'],
+  ])('says why a lift was not restored and reloads the list: %s', async (code, text) => {
+    const rejected = makeCandidates([{ id: 'c-rej', rejected_by_user: true }])
+    mockApiFetch.mockImplementation(async (url: string) =>
+      url.includes('/restore') ? refusal(code) : { ok: true, json: async () => rejected },
     )
-    // In compact mode the polling is inactive (jobPhase=idle) — no jobs/active call.
-    expect(screen.getByText('Liftfahrten erkannt')).toBeTruthy()
-    const jobsActiveCalls = mockApiFetch.mock.calls.filter(
-      (args: unknown[]) => typeof args[0] === 'string' && (args[0] as string).includes('/jobs/active'),
+    renderModal(rejected)
+    await waitFor(() => expect(requests('/lifts/candidates')).toBe(1))
+    fireEvent.click(await screen.findByRole('button', { name: 'Wiederherstellen' }))
+    expect(await screen.findByText(i18n.t(text))).toBeTruthy()
+    await waitFor(() => expect(requests('/lifts/candidates')).toBeGreaterThan(1))
+  })
+
+  it.each(['Bestätigen', 'Ablehnen'])('says why a single decision was refused: %s', async name => {
+    const open = makeCandidates([{ id: 'c-open' }])
+    mockApiFetch.mockImplementation(async (url: string) =>
+      url.includes('/lift-candidates/') ? refusal('LIFT_RECOMPUTE_RUNNING') : { ok: true, json: async () => open },
     )
-    expect(jobsActiveCalls.length).toBe(0)
+    renderModal(open)
+    fireEvent.click(screen.getByText(/Prüfen/))
+    await waitFor(() => expect(requests('/lifts/candidates')).toBe(1))
+    fireEvent.click(screen.getByRole('button', { name }))
+    expect(await screen.findByText(i18n.t('lift.review.toasts.jobAlreadyRunning'))).toBeTruthy()
+    await waitFor(() => expect(requests('/lifts/candidates')).toBeGreaterThan(1))
   })
 
-  it('F5: treats a completed fast recompute as done when the first poll sees no running job', () => {
-    expect(nextLiftJobPhase('starting', false)).toBe('done')
+  it('reports the refusals of a bulk action once', async () => {
+    mockApiFetch.mockImplementation(async (url: string) =>
+      url.includes('/lift-candidates/')
+        ? refusal('LIFT_RECOMPUTE_RUNNING')
+        : { ok: true, json: async () => twoHeuristicCandidates },
+    )
+    renderModal()
+    fireEvent.click(screen.getByText(/Prüfen/))
+    fireEvent.click(await screen.findByText(/Multi-Auswahl$/))
+    for (const box of await screen.findAllByRole('checkbox')) fireEvent.click(box)
+    fireEvent.click(screen.getByText(/^Bestätigen$/))
+    expect(await screen.findByText(/fehlgeschlagen/)).toBeTruthy()
+    await waitFor(() => expect(requests('/confirm')).toBe(2))
+    expect(screen.queryByText(i18n.t('lift.review.toasts.jobAlreadyRunning'))).toBeNull()
   })
 
-  it('F5: completes a running recompute when polling reports no running job', () => {
-    expect(nextLiftJobPhase('running', false)).toBe('done')
-  })
-
-  it('F5: modal mounts without throwing in expanded mode (state-machine idle)', () => {
-    expect(() => {
-      render(
-        <LiftReviewModal
-          open={true}
-          onClose={() => {}}
-          activity={makeActivity()}
-          candidates={twoHeuristicCandidates}
-        />,
-        { wrapper },
-      )
-      fireEvent.click(screen.getByText(/Prüfen/))
-    }).not.toThrow()
+  it('says that a restored lift from map data does not count without its ride and looks for it again', async () => {
+    const lifts = makeCandidates([
+      { id: 'c-lost', source: 'osm', confirmed: true, segment_effort_id: null },
+      { id: 'c-ok', source: 'osm', confirmed: true, segment_effort_id: 'effort-1' },
+    ])
+    mockApiFetch.mockResolvedValue({ ok: true, json: async () => lifts })
+    renderModal(lifts)
+    expect(await screen.findAllByText(i18n.t('lift.review.rideMissing'))).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('lift.review.actions.findRide') }))
+    await waitFor(() => expect(requests('/lift-candidates/c-lost/restore')).toBe(1))
   })
 })
 

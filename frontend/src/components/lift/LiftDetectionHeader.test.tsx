@@ -218,7 +218,7 @@ describe('LiftDetectionHeader — automatic recompute on toggle', () => {
     const onJobStarted = vi.fn()
     mockPut.mockResolvedValue(undefined)
     mockApiFetch.mockResolvedValue(
-      new Response('{}', {
+      new Response('{"code":"LIFT_RECOMPUTE_RUNNING"}', {
         status: 409,
         headers: { 'Content-Type': 'application/json' },
       }),
@@ -264,6 +264,38 @@ describe('LiftDetectionHeader — automatic recompute on toggle', () => {
     })
     expect(mockPut).not.toHaveBeenCalled()
     expect(mockApiFetch).not.toHaveBeenCalled()
+    // Nothing was changed, so the switch shows the stored setting again.
+    expect(screen.getByTestId('toggle-osm').querySelector('button')!.getAttribute('aria-checked')).toBe('true')
+  })
+
+  it.each([
+    ['LIFT_MAP_DATA_MISSING', 'lift.review.toasts.mapDataMissing'],
+    ['LIFT_DETECTION_OFF', 'lift.detectionHeader.masterOff'],
+  ])('says why nothing was detected and shows the stored setting: %s', async (code, text) => {
+    mockPut.mockImplementation(async () => {
+      mockGet.mockResolvedValue(makeConfig({ override: { osm: null, heuristic: false } }))
+    })
+    mockApiFetch.mockResolvedValue(
+      new Response(JSON.stringify({ code }), { status: 409, headers: { 'Content-Type': 'application/json' } }),
+    )
+    const onJobStarted = vi.fn()
+    await renderHeader({ onJobStarted })
+    const heuristic = () => screen.getByTestId('toggle-heuristic').querySelector('button')!
+    await waitFor(() => expect(heuristic()).toBeTruthy())
+    fireEvent.click(heuristic())
+    expect(await screen.findByText(i18n.t(text))).toBeTruthy()
+    expect(heuristic().getAttribute('aria-checked')).toBe('false')
+    expect(onJobStarted).not.toHaveBeenCalled()
+  })
+
+  it('shows the stored setting again when the change could not be saved', async () => {
+    mockPut.mockRejectedValue(new Error('offline'))
+    await renderHeader({})
+    const osm = () => screen.getByTestId('toggle-osm').querySelector('button')!
+    await waitFor(() => expect(osm()).toBeTruthy())
+    fireEvent.click(osm())
+    expect(await screen.findByText('offline')).toBeTruthy()
+    expect(osm().getAttribute('aria-checked')).toBe('true')
   })
 
   it('does not invalidate lift success queries when recalculate-all fails', async () => {
@@ -328,7 +360,7 @@ describe('LiftDetectionHeader — question before lifts are discarded', () => {
 
     fireEvent.click(osmSwitch())
     fireEvent.click(screen.getByRole('button', { name: 'Ja, neu erkennen' }))
-    expect(osmSwitch().getAttribute('aria-checked')).toBe('false')
+    await waitFor(() => expect(osmSwitch().getAttribute('aria-checked')).toBe('false'))
     await waitFor(() =>
       expect(mockApiFetch).toHaveBeenCalledWith('/api/v1/activities/act-1/lifts/recalculate-all', { method: 'POST' }),
     )

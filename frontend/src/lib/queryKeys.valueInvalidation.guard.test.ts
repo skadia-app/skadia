@@ -193,7 +193,6 @@ const UNAFFECTED: Record<string, string[]> = {
     'value-review-bulk-job',
     'activity-value-check-expect',
     'activity-value-check-poll',
-    'lift-recompute-poll',
     'import-queue',
     'import-queue-count',
     'import-queue-ignored-photos',

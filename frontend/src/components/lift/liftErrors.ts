@@ -9,7 +9,19 @@ export function apiErrorCode(err: unknown): string | undefined {
   return typeof code === 'string' ? code : undefined
 }
 
-/** The settings of the user switch lift detection off, so nothing was discarded and nothing is detected. */
-export function isLiftDetectionOff(err: unknown): boolean {
-  return apiErrorCode(err) === 'LIFT_DETECTION_OFF'
+const ERROR_TEXT_KEYS: Record<string, string> = {
+  ALREADY_REJECTED: 'lift.review.toasts.alreadyRejected',
+  LIFT_DETECTION_OFF: 'lift.detectionHeader.masterOff',
+  LIFT_MAP_DATA_MISSING: 'lift.review.toasts.mapDataMissing',
+  LIFT_RECOMPUTE_RUNNING: 'lift.review.toasts.jobAlreadyRunning',
+}
+
+/** The text key for a refusal the user can understand, undefined for everything else. */
+export function liftErrorKey(err: unknown): string | undefined {
+  return ERROR_TEXT_KEYS[apiErrorCode(err) ?? '']
+}
+
+/** Another detection of this activity is running; the server changed nothing. */
+export function isLiftRecomputeRunning(err: unknown): boolean {
+  return apiErrorCode(err) === 'LIFT_RECOMPUTE_RUNNING'
 }
