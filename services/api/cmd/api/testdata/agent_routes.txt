@@ -323,6 +323,7 @@ none the texts of notices about closed trails come from strangers
   GET /api/v1/geo-notices/status
   GET /api/v1/geo-notices/tiles/{z}/{x}/{y}
   GET /api/v1/geo-notices/{id}
+  POST /api/v1/geo-notices/route-closures
 
 none connecting a Garmin account and choosing what it brings stays with the person
   DELETE /api/v1/import/garmin/connection

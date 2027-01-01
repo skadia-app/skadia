@@ -27,6 +27,7 @@ export function useRouting({ getState, commit }: Planner, capabilities: Capabili
           {
             ...s,
             profileConfig: config,
+            substituteProfiles: { ...s.substituteProfiles, badrouter: false },
             dirtyEngines: { ...s.dirtyEngines, [s.routingEngine]: true },
           },
           false,
@@ -59,7 +60,12 @@ export function useRouting({ getState, commit }: Planner, capabilities: Capabili
     (profile: string, options?: EditOriginalOptions) => {
       commit('changeProfile', s => {
         if (s.brouterProfile === profile) return s
-        const next = { ...s, brouterProfile: profile, dirtyEngines: { ...s.dirtyEngines, brouter: true } }
+        const next = {
+          ...s,
+          brouterProfile: profile,
+          substituteProfiles: { ...s.substituteProfiles, brouter: false },
+          dirtyEngines: { ...s.dirtyEngines, brouter: true },
+        }
         return s.routingEngine === 'brouter' && s.waypoints.length >= 2
           ? withRecalculation(next, true, Boolean(options?.replaceOriginals))
           : next

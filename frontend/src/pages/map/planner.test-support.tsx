@@ -11,6 +11,7 @@ import type { UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
 import { ModalProvider } from '@/lib/modal'
 import { ToastProvider } from '@/lib/toast'
 import { UserProvider } from '@/providers/UserProvider'
+import { makeRouteClosures } from '@/test-utils/closureFixtures'
 import { makeFakeRoute } from '@/test-utils/routeFixtures'
 import { PlannerDialogs, PlannerSidebar } from './PlannerPanels'
 import { useMapPlanner } from './useMapPlanner'
@@ -85,6 +86,8 @@ const settings: Record<string, unknown> = {
     features: { routing: available, brouter: available, badrouter: available, route_suggestion: available },
   },
   '/routing/profiles': { profiles: [] },
+  '/geo-notices/route-closures': makeRouteClosures(),
+  '/geo-notices/status': { server_time: '2030-01-10T12:00:00Z', tile_state: 'a', sources: [] },
   '/tags': [
     { id: '11111111-1111-4111-8111-111111111111', name: 'Alpen', color: '#2563eb', is_system: false },
     { id: '22222222-2222-4222-8222-222222222222', name: 'Favorit', color: '#16a34a', is_system: false },

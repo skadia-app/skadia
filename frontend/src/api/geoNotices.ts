@@ -63,6 +63,47 @@ export interface GeoNotice {
   stale: boolean
 }
 
+/** Where a route runs on a closure. A place it passes has one point and no length. */
+interface ClosureStretch {
+  /** Number of the line in the request. */
+  line: number
+  from_m: number
+  to_m: number
+  path: [lng: number, lat: number][]
+}
+
+export interface RouteClosure extends GeoNotice {
+  /** In the order of the route. */
+  stretches: ClosureStretch[]
+}
+
+export interface RouteClosures {
+  server_time: string
+  /** The state of the notices that were compared. */
+  tile_state: string
+  last_success: string | null
+  stale: boolean
+  /** In the order of the route. Some may start later. */
+  closures: RouteClosure[]
+}
+
+export interface RouteClosuresRequest {
+  /** The parts of the route that have a line. */
+  lines: [lng: number, lat: number][][]
+  routing_engine: string
+  /** Empty when it is not known. */
+  profile: string
+  sport_type: string
+}
+
+export const findRouteClosures = (route: RouteClosuresRequest, signal?: AbortSignal) =>
+  apiClient<RouteClosures>('/geo-notices/route-closures', {
+    method: 'POST',
+    body: route,
+    signal,
+    retryAfterRefresh: true, // it only reads
+  })
+
 export const fetchGeoNoticeStatus = () => apiClient<GeoNoticeStatus>('/geo-notices/status')
 
 export const fetchGeoNotice = (id: number) => apiClient<GeoNotice>(`/geo-notices/${id}`)

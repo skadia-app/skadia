@@ -65,6 +65,12 @@ export function formatDistanceCompact(meters: number, options: UnitFormatOptions
   return `${formatNumber(meters / 1000, options.locale, digits)} km`
 }
 
+/** Two places on a route in km or mi with one decimal, for texts that name the unit once. */
+export function formatDistanceRange(fromM: number, toM: number, options: UnitFormatOptions) {
+  const place = (meters: number) => formatNumber(distanceToDisplayValue(meters, options.units), options.locale, 1)
+  return { unit: distanceInputUnit(options.units), from: place(fromM), to: place(toM) }
+}
+
 export function formatShortLength(meters: number, options: UnitFormatOptions): string {
   if (options.units === 'imperial') {
     return `${formatNumber(meters * FEET_PER_METER, options.locale, 1)} ft`

@@ -27,6 +27,9 @@ export interface PlacedSegment {
 /** The file owns both the line and every elevation gap, even in an all-null profile. */
 export const isGpxOriginal = (segment: RouteSegment) => segment.gpx_original === true
 
+/** Old routes have segments without one. */
+export const hasLine = ({ geometry }: RouteSegment) => Boolean(geometry?.coordinates.length)
+
 /** Whether a segment has elevations. Points without a value, or without a distance as in old routes, are none. */
 export function hasElevations({ elevation_profile }: RouteSegment): boolean {
   return elevation_profile?.some(p => Number.isFinite(p?.dist_m) && Number.isFinite(p?.ele_m)) ?? false

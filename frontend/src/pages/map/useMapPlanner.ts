@@ -5,12 +5,14 @@ import type { RoutePlannerMapHandle } from '@/components/route-planner/RoutePlan
 import { getRoute, type PlannedRoute, type RouteSuggestion, type RouteSuggestionResponse } from '@/api/routes'
 import { useDiscardQuestion } from '@/hooks/useDiscardQuestion'
 import { useIsMounted } from '@/hooks/useIsMounted'
+import { useRouteClosures } from '@/hooks/useRouteClosures'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useRoutePlanner } from '@/hooks/useRoutePlanner'
 import { appendCoordinates, segmentsInWaypointOrder } from '@/hooks/routePlanner/geometry'
 import { ROUTE_TOASTS } from '@/hooks/routePlanner/useRouteSaving'
 import { segmentCoordinates } from '@/hooks/routePlanner/routeAxis'
-import { boundsOfRange, positionAtDistance, routeLineOf } from '@/hooks/routePlanner/routeLine'
+import type { ClosureOnRoute } from '@/hooks/routePlanner/routeClosures'
+import { boundsOfRange, positionAtDistance, routeLineOf, routePartsOf } from '@/hooks/routePlanner/routeLine'
 import { ROUTING_PROFILES_QUERY_KEY } from '@/components/route-planner/usePlannerProfileChoices'
 import { useRouteEditor } from '@/components/route-planner/useRouteEditor'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
@@ -19,6 +21,8 @@ import { useToast } from '@/lib/toast'
 import { useStickyHighlight } from '@/hooks/useStickyHighlight'
 import type { UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
 import { useMapEntry } from './mapEntry'
+import { useClosureStrip } from './useClosureStrip'
+import { useClosureDetails, useRouteClosureMarks } from './useRouteClosureMarks'
 import type { MapRef } from './mapRef'
 import { useOriginalProtection } from './useOriginalProtection'
 import { usePlannerUndo } from './usePlannerUndo'
@@ -332,6 +336,24 @@ export function useMapPlanner(
     [planner.elevationProfile, planner.segments, planner.waypoints],
   )
 
+  const routeParts = useMemo(
+    () => (plannerActive ? routePartsOf(planner.segments, planner.waypoints, planner.elevationProfile) : []),
+    [plannerActive, planner.elevationProfile, planner.segments, planner.waypoints],
+  )
+  const routeClosures = useRouteClosures({
+    parts: routeParts,
+    use: planner.use,
+    editSession,
+    isCalculating: planner.isCalculating,
+  })
+  const { announcement, ...closureStrip } = useClosureStrip(routeClosures.closures, editSession)
+  const closureDetails = useClosureDetails(mapRef, editSession, paused || !plannerActive)
+  const openClosure = (found: ClosureOnRoute) => {
+    if (pausedRef.current) return
+    if (!roomBesidePanel) setPlannerPanelOpen(false)
+    closureDetails.open(found)
+  }
+
   const showPreT0HoverToast = useCallback(() => {
     if (preT0HoverToastRef.current === planner.editSession) return
     preT0HoverToastRef.current = planner.editSession
@@ -479,6 +501,8 @@ export function useMapPlanner(
     activeSuggestion: routeSuggestions?.[hoveredSuggestion ?? 0],
   })
 
+  useRouteClosureMarks(mapRef, styleVersion, routeClosures.closures)
+
   // Stop a fit already in motion. Hiding the panel can also skip mouseleave.
   useEffect(() => {
     if (!paused || !plannerActive) return
@@ -558,6 +582,18 @@ export function useMapPlanner(
       handleSaveDialogClose,
       discardQuestion,
       switchSaveDisabledReason,
+    },
+    closures: {
+      selection: closureDetails.selection,
+      close: closureDetails.close,
+      announcement,
+      strip: {
+        ...closureStrip,
+        state: routeClosures,
+        hasGaps: planner.hasGaps && !planner.isCalculating,
+        compact: !roomBesidePanel,
+        onOpen: openClosure,
+      },
     },
     profile: {
       planner,

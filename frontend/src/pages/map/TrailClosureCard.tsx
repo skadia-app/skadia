@@ -18,7 +18,7 @@ const ICON_BUTTON =
 // Always with the year: a notice can last from one into the next.
 const fmtNoticeDay = (day: string) => fmtDateMedium(day, 'UTC')
 
-function usePeriod({ first_day, last_day, end_provisional, day_from, day_until }: GeoNotice): string {
+export function usePeriod({ first_day, last_day, end_provisional, day_from, day_until }: GeoNotice): string {
   const { t } = useTranslation()
   const from = fmtNoticeDay(first_day)
   const days = end_provisional

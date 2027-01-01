@@ -1285,6 +1285,23 @@
       "pinned": "Selection pinned",
       "photoCounter": "1/{{count}}"
     },
+    "routeClosures": {
+      "title": "Closures on the route",
+      "range": "{{unit}} {{from}} to {{to}}",
+      "at": "at {{unit}} {{at}}",
+      "more_one": "and {{count}} more place",
+      "more_other": "and {{count}} more places",
+      "only": "{{activities}} only",
+      "showAll": "Show all {{count}}",
+      "showLess": "Show less",
+      "found_one": "Closure on the route: {{names}}",
+      "found_other": "{{count}} closures on the route: {{names}}",
+      "checking": "Checking for closures",
+      "failed": "This route was not checked for closures",
+      "partial": "Only the calculated part was checked for closures",
+      "neverLoaded": "No closures loaded yet",
+      "stale": "Closures outdated, last update: {{date}}"
+    },
     "closures": {
       "startsOn": "from {{date}}",
       "climbing": "Also closed climbing rocks",

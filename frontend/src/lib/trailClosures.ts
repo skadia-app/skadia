@@ -1,7 +1,7 @@
 // How the map draws notices about closed trails: which of them apply now or
 // soon, their lines, areas and symbols.
 import type * as maplibregl from 'maplibre-gl'
-import type { NoticeSourceStatus } from '@/api/geoNotices'
+import type { GeoNotice, NoticeSourceStatus } from '@/api/geoNotices'
 import { fmtDate } from '@/lib/format'
 import { escapeHtml } from '@/lib/html'
 import { overlayPrefix } from '@/lib/mapOverlay'
@@ -36,7 +36,7 @@ const DAY_S = 24 * 60 * 60
 /** Notices that start later than this are not shown yet. */
 const PREVIEW_DAYS = 14
 
-const RED = '#c81e1e'
+export const RED = '#c81e1e'
 const HINT = '#5b7083'
 
 const isClosure: Expression = ['==', ['get', 'kind'], 'closure']
@@ -52,6 +52,16 @@ const startsSoon = (now: number): Expression => [
   ['<=', ['get', 'from'], now + PREVIEW_DAYS * DAY_S],
 ]
 
+/** The same rule for a single notice. Null: it has ended, or starts later than notices are shown. */
+export function closurePhase(
+  { from, until, end_provisional }: Pick<GeoNotice, 'from' | 'until' | 'end_provisional'>,
+  now: number,
+): 'applies' | 'soon' | null {
+  const start = Date.parse(from) / 1000
+  if (start > now) return start <= now + PREVIEW_DAYS * DAY_S ? 'soon' : null
+  return end_provisional || Date.parse(until) / 1000 > now ? 'applies' : null
+}
+
 /** The text for each day on which a notice that starts soon can start. */
 function startLabels(now: number, label: (date: string) => string): Expression {
   const pairs: string[] = []
@@ -64,7 +74,7 @@ function startLabels(now: number, label: (date: string) => string): Expression {
 }
 
 /** The images of the symbols by kind, with a paler one for notices that start soon. */
-const CLOSED_SIGN: SummitMarkerPart[] = [
+export const CLOSED_SIGN: SummitMarkerPart[] = [
   { d: 'M12 2A10 10 0 1 0 12 22A10 10 0 1 0 12 2Z', fill: RED, stroke: '#ffffff', strokeWidth: 2 },
   { d: 'M6.5 12H17.5', stroke: '#ffffff', strokeWidth: 3.5 },
 ]
@@ -90,7 +100,7 @@ export function addClosureImages(map: Pick<maplibregl.Map, 'hasImage' | 'addImag
 }
 
 /** The names the map has to show, as HTML. They come from outside, so only as text. */
-export function closureAttribution(sources: readonly NoticeSourceStatus[]): string {
+export function closureAttribution(sources: readonly Pick<NoticeSourceStatus, 'name' | 'credits'>[]): string {
   const names = sources.flatMap(({ name, credits }) => [
     name,
     ...credits.filter(({ required }) => required).map(({ author }) => author.name),

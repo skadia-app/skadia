@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { RouteElevationPoint, RouteSegment } from '@/api/routes'
 import { cumulativeDistancesM } from '@/lib/geoUtils'
 import { buildCombinedProfileFromSegments } from '../routePlanner/geometry'
-import { boundsOfRange, positionAtDistance, routeLineOf } from '../routePlanner/routeLine'
+import { boundsOfRange, positionAtDistance, routeLineOf, routePartsOf } from '../routePlanner/routeLine'
 import { makeSegment, makeWpList } from './useRoutePlanner.test-support'
 
 // One degree of latitude along a meridian.
@@ -115,5 +115,58 @@ describe('boundsOfRange', () => {
 
   it('has none for a single place', () => {
     expect(boundsOfRange(route, 300, 300)).toBeNull()
+  })
+})
+
+describe('routePartsOf', () => {
+  const metres = (part: { coords: GeoJSON.Position[] }) => part.coords.map(([, lat]) => Math.round(lat * DEGREE_M))
+  const rounded = (part: { distancesM: number[] }) => part.distancesM.map(Math.round)
+
+  it('joins the legs in the order of the waypoints and measures like the chart', () => {
+    const segments = [leg('b', 'c', [1000, 3000]), leg('a', 'b', [0, 1000])]
+    const [part, ...others] = routePartsOf(segments, makeWpList('a', 'b', 'c'), flat(0, 3060))
+    expect(others).toEqual([])
+    expect(metres(part)).toEqual([0, 1000, 1000, 3000])
+    expect(rounded(part)).toEqual([0, 1020, 1020, 3060])
+  })
+
+  it('never joins what a missing leg keeps apart', () => {
+    const segments = [leg('a', 'b', [0, 1000]), leg('c', 'd', [2000, 3000])]
+    const parts = routePartsOf(segments, makeWpList('a', 'b', 'c', 'd'), null)
+    expect(parts.map(metres)).toEqual([
+      [0, 1000],
+      [2000, 3000],
+    ])
+    expect(parts.map(rounded)).toEqual([
+      [0, 1000],
+      [1000, 2000],
+    ])
+    const withoutLine = leg('b', 'c', [1000, 2000], { geometry: null as never })
+    expect(routePartsOf([segments[0], withoutLine, segments[1]], makeWpList('a', 'b', 'c', 'd'), null)).toHaveLength(2)
+  })
+
+  it('contains the approaches, also when the axis leaves them out', () => {
+    const approaches = { approach_from: line(0, 500), approach_to: line(1500, 1700) }
+    const covered = leg('a', 'b', [500, 1500], { ...approaches, total_distance_m: 1700 })
+    const [whole] = routePartsOf([covered], makeWpList('a', 'b'), null)
+    expect(metres(whole)).toEqual([0, 500, 1500, 1700])
+    expect(rounded(whole)).toEqual([0, 500, 1500, 1700])
+    const [onlyWay] = routePartsOf([{ ...covered, total_distance_m: 1000 }], makeWpList('a', 'b'), flat(0, 1000))
+    expect(metres(onlyWay)).toEqual([0, 500, 1500, 1700])
+    expect(rounded(onlyWay)).toEqual([0, 0, 1000, 1000])
+  })
+
+  it('uses the placed axis with a missing, empty or zero-length profile', () => {
+    const approaches = { approach_from: line(0, 500), approach_to: line(1500, 1700) }
+    const segments = [leg('a', 'b', [500, 1500], { ...approaches, total_distance_m: 1000 })]
+    const waypoints = makeWpList('a', 'b')
+    const withoutProfile = routePartsOf(segments, waypoints, null)
+    expect(rounded(withoutProfile[0])).toEqual([0, 0, 1000, 1000])
+    expect(routePartsOf(segments, waypoints, [])).toEqual(withoutProfile)
+    expect(routePartsOf(segments, waypoints, flat(0, 0))).toEqual(withoutProfile)
+  })
+
+  it('has none without a line', () => {
+    expect(routePartsOf([], makeWpList('a'), null)).toEqual([])
   })
 })

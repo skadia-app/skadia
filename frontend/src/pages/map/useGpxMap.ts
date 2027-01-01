@@ -201,6 +201,7 @@ export function useGpxLayout({
   const sidebarsFit = useMediaQuery('(min-width: 40rem)', true)
   const hideFilters = open ? !wide : !sidebarsFit && plannerActive && !paused
   const showUndo = !paused && plannerActive
+  const panelHidesProfile = !sidebarsFit && plannerActive && plannerPanelOpen
   const panels = open
     ? 'hidden'
     : topButtonsFit
@@ -209,7 +210,9 @@ export function useGpxLayout({
   return {
     gpxButton,
     hideFilters,
-    hideProfile: paused || (!sidebarsFit && plannerActive && plannerPanelOpen),
+    hideProfile: paused || panelHidesProfile,
+    // The open panel leaves no room for the profile beside it.
+    panelHidesProfile,
     panels,
     showSearch: searchFits && !open,
     showUndo,

@@ -56,6 +56,7 @@ import { useCustomMapMarkers } from './map/useCustomMapMarkers'
 import { usePhotoMarkers, PhotoLightbox } from './map/MapPhotos'
 import { useLocationTags } from './map/useLocationTags'
 import { useTrackInspector } from './map/useTrackInspector'
+import { RouteClosureStrip } from './map/RouteClosureStrip'
 import { TrailClosureCard } from './map/TrailClosureCard'
 import { useTrailClosures } from './map/useTrailClosures'
 import { useSegmentLayer } from './map/useSegmentLayer'
@@ -204,17 +205,18 @@ function LoadedMapPage() {
   const [showPhotos, setShowPhotos] = useState(false)
   const [showSegments, setShowSegments] = useState(false)
   const { plannerActive, plannerAvailable, plannerPanelOpen, routePlannerMapRef, plannerCombinedCoords } = route
-  const { gpxButton, hideFilters, hideProfile, padding, showUndo, reserveUndo, panels, showSearch } = useGpxLayout({
-    map: mapInstance,
-    open: gpx.open,
-    paused,
-    plannerActive,
-    plannerAvailable,
-    plannerPanelOpen,
-    filterPanelVisible,
-    topButtonsFit,
-    searchFits,
-  })
+  const { gpxButton, hideFilters, hideProfile, panelHidesProfile, padding, showUndo, reserveUndo, panels, showSearch } =
+    useGpxLayout({
+      map: mapInstance,
+      open: gpx.open,
+      paused,
+      plannerActive,
+      plannerAvailable,
+      plannerPanelOpen,
+      filterPanelVisible,
+      topButtonsFit,
+      searchFits,
+    })
   const { panel, times, applyOrderRef, applyOrder, registerIds } = useLayerPanel(mapRef, styleVersion)
   const { overlayState } = panel
 
@@ -340,6 +342,9 @@ function LoadedMapPage() {
       onSegmentColorsChange={setSegmentColors}
     />
   )
+  // Only one of them can be open: the planner takes the clicks on the map.
+  const closureCard = closures.selection ? closures : route.closures
+  const closureStrip = plannerActive && <RouteClosureStrip {...route.closures.strip} />
   const normalMap = (
     <div
       className="fixed inset-0 z-40 flex flex-col"
@@ -610,12 +615,12 @@ function LoadedMapPage() {
             )}
             {selectedPhoto && <PhotoLightbox selectedPhoto={selectedPhoto} onClose={() => setSelectedPhoto(null)} />}
 
-            {closures.selection && (
+            {closureCard.selection && (
               <TrailClosureCard
-                key={closures.selection.ids.join()}
-                selection={closures.selection}
+                key={closureCard.selection.ids.join()}
+                selection={closureCard.selection}
                 containerRef={mapRelativeRef}
-                onClose={closures.close}
+                onClose={closureCard.close}
               />
             )}
             {inspector && (
@@ -628,6 +633,7 @@ function LoadedMapPage() {
             )}
           </div>
           <div className={hideProfile ? 'hidden' : 'contents'}>
+            {!panelHidesProfile && closureStrip}
             <PlannerProfile {...route.profile} />
           </div>
           {(measuring || ruler.value.points.length > 0) && (
@@ -650,6 +656,11 @@ function LoadedMapPage() {
           </FilterDrawer>
         )}
       </div>
+      <div role="status" className="sr-only">
+        {plannerActive && route.closures.announcement}
+      </div>
+      {/* Where the open panel hides the profile, the warning goes below both. */}
+      {panelHidesProfile && <div hidden={paused}>{closureStrip}</div>}
     </div>
   )
   // Pausing effects releases the map while keeping drafts and panel state.

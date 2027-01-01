@@ -2,7 +2,13 @@ import { useCallback } from 'react'
 import type { PlannedRoute, RouteWaypoint, RouteSegment } from '@/api/routes'
 import { useEditHistory } from '@/hooks/useEditHistory'
 import type { ProfileConfig } from '@/lib/routingProfiles'
-import { brouterProfileForRoute, profileNameForRoute, DEFAULT_ROUTING_PROFILE, readStoredProfile } from './profileNames'
+import {
+  brouterProfileForRoute,
+  profileNameForRoute,
+  DEFAULT_ROUTING_PROFILE,
+  isRoutingProfile,
+  readStoredProfile,
+} from './profileNames'
 import type { SavedProfile } from './legElevations'
 import { isGpxOriginal } from './routeAxis'
 import type { PendingLeg } from './legWork'
@@ -38,6 +44,10 @@ export interface RoutePlannerState {
   isIndoor: boolean
   isVirtual: boolean
   isCommute: boolean
+  /** The sport belongs to this route. A new one only takes over that of the route before. */
+  hasOwnSport: boolean
+  /** Profiles that only stand in for one the planner does not know, until the user chooses one. */
+  substituteProfiles: Record<RoutingEngine, boolean>
   /** Legs waiting for their line or its elevations, by leg key. */
   pendingLegs: Record<string, PendingLeg>
   /** Legs whose last calculation failed, by leg key. */
@@ -81,6 +91,8 @@ export const INITIAL_STATE: RoutePlannerState = {
   isIndoor: false,
   isVirtual: false,
   isCommute: false,
+  hasOwnSport: false,
+  substituteProfiles: { badrouter: false, brouter: false },
   pendingLegs: {},
   failedLegs: {},
   calculationError: null,
@@ -169,8 +181,13 @@ export function routeProfiles(route: PlannedRoute) {
     !route.routing_engine && route.segments.some(isGpxOriginal)
       ? brouterProfileForRoute({ routing_engine: 'brouter', profile })
       : brouterProfileForRoute(route)
+  const substitute = !isRoutingProfile(route.profile?.trim())
   return {
     profileConfig: { profile },
+    substituteProfiles: {
+      badrouter: substitute,
+      brouter: route.routing_engine === 'brouter' ? !brouterProfile : substitute,
+    },
     ...(brouterProfile && { brouterProfile }),
   }
 }
@@ -193,7 +210,26 @@ export function sportOf(route: PlannedRoute) {
     isIndoor: route.is_indoor ?? false,
     isVirtual: route.is_virtual ?? false,
     isCommute: route.is_commute ?? false,
+    hasOwnSport: true,
   } satisfies Partial<RoutePlannerState>
+}
+
+/** What the planned route is used for, as far as it is known. */
+export interface RouteUse {
+  routing_engine: RoutingEngine
+  /** The chosen profile, empty when it is only a substitute. */
+  profile: string
+  /** The sport of the route itself, empty for a new one. */
+  sport_type: string
+}
+
+export function routeUse(s: RoutePlannerState): RouteUse {
+  const profile = s.routingEngine === 'brouter' ? s.brouterProfile : s.profileConfig.profile
+  return {
+    routing_engine: s.routingEngine,
+    profile: s.substituteProfiles[s.routingEngine] ? '' : profile,
+    sport_type: s.hasOwnSport ? s.sportType : '',
+  }
 }
 
 export type Planner = ReturnType<typeof usePlannerState>

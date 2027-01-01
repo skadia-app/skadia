@@ -32,6 +32,8 @@ func mountMapRoutes(r chi.Router, authRL *middleware.RateLimiter, h *handler.Han
 	r.With(middleware.RateLimitPerUserProblem(middleware.NewRateLimiter(shutdownCtx), "notice-tile:", 60, 600)).
 		Get("/geo-notices/tiles/{z}/{x}/{y}", h.GetGeoNoticeTile)
 	r.Get("/geo-notices/{id}", h.GetGeoNotice)
+	r.With(middleware.RateLimitPerUserProblem(middleware.NewRateLimiter(shutdownCtx), "notice-route:", 1, 20)).
+		Post("/geo-notices/route-closures", h.FindRouteClosures)
 
 	// User-managed custom tile-URL layers
 	r.Route("/map-layers/user", func(r chi.Router) {

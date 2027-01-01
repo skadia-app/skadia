@@ -42,6 +42,19 @@ type Reader struct {
 // license, with allowedArgs as its first three parameters.
 const allowed = `SELECT * FROM unnest($1::text[], $2::text[], $3::text[]) AS a(source_key, license_name, license_uri)`
 
+func (r Reader) keys() []string {
+	keys := make([]string, len(r.Sources))
+	for i, s := range r.Sources {
+		keys[i] = s.Key
+	}
+	return keys
+}
+
+// stale reports whether the last success of the source is too long ago.
+func (s Source) stale(lastSuccess *time.Time, now time.Time) bool {
+	return lastSuccess != nil && now.Sub(*lastSuccess) > s.StaleAfter
+}
+
 func (r Reader) allowedArgs(more ...any) []any {
 	var keys, names, uris []string
 	for _, s := range r.Sources {
@@ -172,9 +185,7 @@ func (r Reader) Status(ctx context.Context, now time.Time) (Status, error) {
 	_, err = pgx.ForEachRow(rows, []any{&stored, &key, &success, &unlicensed, &shown, &pubID, &pubName, &pubURL, &orgName, &orgURL, &ln, &lu, &activities, &count}, func() error {
 		st := &out.Sources[slices.IndexFunc(out.Sources, func(s SourceStatus) bool { return s.Key == key })]
 		source := r.source(key)
-		if st.LastSuccess = success; success != nil {
-			st.Stale = now.Sub(*success) > source.StaleAfter
-		}
+		st.LastSuccess, st.Stale = success, source.stale(success, now)
 		st.Unlicensed = max(st.Unlicensed, unlicensed)
 		switch {
 		case shown == nil: // no notices
@@ -249,13 +260,26 @@ type Detail struct {
 
 // Detail returns a notice by its number, or ErrNotFound.
 func (r Reader) Detail(ctx context.Context, id int64, now time.Time) (Detail, error) {
-	d := Detail{ID: id}
-	var key, zone string
-	var organization Party
-	var license License
-	err := r.DB.QueryRow(ctx, `
+	found, err := r.details(ctx, r.DB, []int64{id}, now)
+	if err != nil {
+		return Detail{}, err
+	}
+	if len(found) == 0 {
+		return Detail{}, ErrNotFound
+	}
+	return found[0], nil
+}
+
+// querier is a pool or a transaction.
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// details returns the notices with these numbers, without those that are gone.
+func (r Reader) details(ctx context.Context, q querier, ids []int64, now time.Time) ([]Detail, error) {
+	rows, err := q.Query(ctx, `
 		WITH allowed AS (`+allowed+`)
-		SELECT n.source_key, n.kind, n.reason, n.activities, n.names, n.descriptions, coalesce(n.url, ''),
+		SELECT n.id, n.source_key, n.kind, n.reason, n.activities, n.names, n.descriptions, coalesce(n.url, ''),
 		       n.valid_from, n.valid_until, n.end_provisional, n.first_day::text,
 		       n.time_zone,
 		       coalesce(left(n.day_from::text, 5), ''), coalesce(left(n.day_until::text, 5), ''), n.one_way,
@@ -265,25 +289,34 @@ func (r Reader) Detail(ctx context.Context, id int64, now time.Time) (Detail, er
 		FROM geo_notices n
 		JOIN allowed USING (source_key, license_name, license_uri)
 		JOIN geo_notice_sources s ON s.key = n.source_key
-		WHERE n.id = $4`, r.allowedArgs(id)...).Scan(
-		&key, &d.Kind, &d.Reason, &d.Activities, &d.Names, &d.Descriptions, &d.URL,
-		&d.From, &d.Until, &d.EndProvisional, &d.FirstDay, &zone, &d.DayFrom, &d.DayUntil, &d.OneWay,
-		&organization.Name, &organization.URL, &d.Publisher.ID, &d.Publisher.Name, &d.Publisher.URL,
-		&license.Name, &license.URI, &d.LastSuccess)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Detail{}, ErrNotFound
-	}
+		WHERE n.id = ANY($4)`, r.allowedArgs(ids)...)
 	if err != nil {
-		return Detail{}, fmt.Errorf("read a notice: %w", err)
+		return nil, fmt.Errorf("read notices: %w", err)
 	}
-	_, location := timezone.Resolve(zone)
-	d.LastDay = d.Until.Add(-time.Second).In(location).Format(time.DateOnly)
-	source := r.source(key)
-	if organization.Name != "" {
-		d.Organization = &organization
+	found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (d Detail, err error) {
+		var key, zone string
+		var organization Party
+		var license License
+		if err := row.Scan(
+			&d.ID, &key, &d.Kind, &d.Reason, &d.Activities, &d.Names, &d.Descriptions, &d.URL,
+			&d.From, &d.Until, &d.EndProvisional, &d.FirstDay, &zone, &d.DayFrom, &d.DayUntil, &d.OneWay,
+			&organization.Name, &organization.URL, &d.Publisher.ID, &d.Publisher.Name, &d.Publisher.URL,
+			&license.Name, &license.URI, &d.LastSuccess); err != nil {
+			return Detail{}, err
+		}
+		_, location := timezone.Resolve(zone)
+		d.LastDay = d.Until.Add(-time.Second).In(location).Format(time.DateOnly)
+		source := r.source(key)
+		if organization.Name != "" {
+			d.Organization = &organization
+		}
+		d.Source = Party{Name: source.Name, URL: source.URL}
+		d.Credit = source.credit(d.Publisher, organization, license, d.Activities)
+		d.Stale = source.stale(d.LastSuccess, now)
+		return d, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read notices: %w", err)
 	}
-	d.Source = Party{Name: source.Name, URL: source.URL}
-	d.Credit = source.credit(d.Publisher, organization, license, d.Activities)
-	d.Stale = d.LastSuccess != nil && now.Sub(*d.LastSuccess) > source.StaleAfter
-	return d, nil
+	return found, nil
 }

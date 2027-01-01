@@ -5,7 +5,7 @@ import { normalizeSportTuple } from '@/lib/sportTaxonomy'
 const ROUTING_PROFILE_STORAGE_KEY = 'skadia-routing-profile'
 export const DEFAULT_ROUTING_PROFILE: ProfileKey = 'hiking'
 
-const isRoutingProfile = (name: string | null | undefined): name is ProfileKey =>
+export const isRoutingProfile = (name: string | null | undefined): name is ProfileKey =>
   PROFILE_ORDER.some(profile => profile === name)
 
 /**

@@ -7,12 +7,14 @@ import {
   hasUnresolvedLine,
   isIncomplete,
   isRouting,
+  legKeysWithoutLine,
   withDismissedFailures,
   wouldRecalculateEngine,
 } from './routePlanner/legWork'
 import { writeStoredProfile } from './routePlanner/profileNames'
 import { plannerGpxSaveError } from './routePlanner/routePayload'
-import { emptyRoute, usePlannerState } from './routePlanner/state'
+import { hasLine } from './routePlanner/routeAxis'
+import { emptyRoute, routeUse, usePlannerState } from './routePlanner/state'
 import { useOffroadEditing } from './routePlanner/useOffroadEditing'
 import { useAvailableEngine } from './routePlanner/useAvailableEngine'
 import { useLegQueue } from './routePlanner/useLegQueue'
@@ -109,6 +111,7 @@ export function useRoutePlanner(paused = false) {
     sportType: state.sportType,
     subType: state.subType,
     isElectric: state.isElectric,
+    use: routeUse(state),
     isCalculating,
     calculationError: calculationErrorOf(state),
     loadedRoute: state.loadedRoute,
@@ -127,6 +130,8 @@ export function useRoutePlanner(paused = false) {
     gpxSaveError,
     needsOriginalReplacementConfirmationOnSave,
     hasUnresolvedLine: hasUnresolvedLine(state),
+    /** Not even an old line is there for some legs. Old routes have segments without one. */
+    hasGaps: legKeysWithoutLine(state).length > 0 || !state.segments.every(hasLine),
     canSave: state.waypoints.length >= 2 && !isIncomplete(state) && !saving.isSaving && gpxSaveError === null,
     hasUnsavedChanges: state.waypoints.length > 0 && revision !== state.savedRevision,
     hasProtectedWork: !isTrulyEmpty && !isCleanSaved,
