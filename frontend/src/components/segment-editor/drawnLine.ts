@@ -52,6 +52,24 @@ export function appendStroke(line: DrawnLine, positions: readonly Position[], ne
   return [...line, ...added.map(({ lng, lat }): DrawnPoint => ({ id: nextId(), lng, lat, freehand: true }))]
 }
 
+/** What a line becomes when a stretch of it is drawn again. */
+export interface Replacement {
+  /** This many points at the beginning stay. */
+  before: number
+  /** The points from this one on stay. */
+  after: number
+  points: readonly Position[]
+}
+
+export function replaceStretch(
+  line: DrawnLine,
+  { before, after, points }: Replacement,
+  nextId: () => number,
+): DrawnLine {
+  const added = points.map(({ lng, lat }): DrawnPoint => ({ id: nextId(), lng, lat, freehand: true }))
+  return [...line.slice(0, before), ...added, ...line.slice(after)]
+}
+
 /** From then on, it counts as a placed point. */
 export function movePoint(line: DrawnLine, id: number, { lng, lat }: Position): DrawnLine {
   const next = line.map(p => (p.id !== id || (p.lng === lng && p.lat === lat) ? p : { id, lng, lat }))
@@ -82,7 +100,12 @@ export interface DrawnPath {
 export interface FixedEnds {
   from: LngLat
   to?: LngLat
+  /** The line between them is the larger part of a course that returns to its start. */
+  isLoop?: boolean
 }
+
+/** Whether a line returns to its start, also if a gap is left. Both in the same unit. */
+export const isLoop = (gap: number, length: number) => gap <= 0.15 * length
 
 const isSamePoint = (a: LngLat, b: LngLat) => haversineM(a[1], a[0], b[1], b[0]) < SAME_POINT_M
 

@@ -12470,11 +12470,11 @@
         "drawing": "Haz clic para añadir más puntos. Intro, un doble clic o «Listo» termina el dibujo.",
         "editing": "Arrastra los puntos o muévelos con las teclas de flecha. Un clic en la línea inserta un punto.",
         "full": "No es posible añadir más de {{max}} puntos.",
-        "shortened": "El trazo se ha acortado. No es posible añadir más de {{max}} puntos.",
+        "fullFreehand": "No es posible añadir más de {{max}} puntos. Aun así puedes volver a dibujar una parte: empieza en la línea y termina de nuevo en ella.",
         "freehand": {
           "empty": "Mantén pulsado el botón del ratón y sigue el camino. Un clic coloca un punto. Mantén pulsada la barra espaciadora y arrastra para mover el mapa.",
           "drawing": "Sigue dibujando o haz clic para añadir puntos sueltos. Mantén pulsada la barra espaciadora y arrastra para mover el mapa. Intro, un doble clic o «Listo» termina el dibujo.",
-          "editing": "Haz clic en un punto para seleccionarlo o en la línea para insertar uno. Al arrastrar se mueve el mapa. Para arrastrar puntos, elige «Puntos»."
+          "editing": "Para volver a dibujar una parte, empieza en la línea dibujada, sigue el camino y termina de nuevo en ella. Un clic inserta un punto. Al arrastrar junto a la línea se mueve el mapa. Para arrastrar puntos, elige «Puntos»."
         }
       },
       "touchHints": {
@@ -12484,12 +12484,22 @@
         "freehand": {
           "empty": "Sigue el camino con un dedo. Un toque coloca un punto. Dos dedos mueven el mapa.",
           "drawing": "Sigue dibujando o toca para añadir puntos sueltos. Dos dedos mueven el mapa. «Listo» termina el dibujo.",
-          "editing": "Toca un punto para seleccionarlo o la línea para insertar uno. Al arrastrar se mueve el mapa. Para arrastrar puntos, elige «Puntos»."
+          "editing": "Para volver a dibujar una parte, empieza y termina en la línea dibujada. Para arrastrar puntos, elige «Puntos»."
         }
+      },
+      "notices": {
+        "shortened": "El trazo se ha acortado. No es posible añadir más de {{max}} puntos.",
+        "severalParts": "Aquí hay varias partes de la línea muy juntas. Acerca el mapa o empieza al lado.",
+        "aroundLoop": "En un circuito solo se puede por partes: dibuja trazos más cortos sin pasar por la salida ni la meta.",
+        "offLine": "No ha cambiado nada: el trazo debe terminar en la línea dibujada.",
+        "offLineGoOn": "No ha cambiado nada: el trazo debe terminar en la línea dibujada. Para ir más allá de su final, usa «Seguir dibujando».",
+        "interrupted": "El trazo se ha interrumpido. La línea no ha cambiado.",
+        "noRoom": "No ha cambiado nada: con este trazo la línea tendría más de {{max}} puntos."
       },
       "steps": {
         "add": "punto colocado",
         "stroke": "trazo dibujado",
+        "redraw": "parte dibujada de nuevo",
         "insert": "punto insertado",
         "move": "punto movido",
         "delete": "punto eliminado",

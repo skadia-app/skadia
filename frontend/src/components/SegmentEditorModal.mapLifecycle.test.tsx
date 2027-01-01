@@ -1268,7 +1268,7 @@ describe('Drawing a segment', () => {
     const { map, changeStyle, queryClient } = openWithDeferredStyle('draw')
     queryClient.setQueryData(['heatmap-settings'], { teleport_filter_map: false })
     const order = () => map.getStyle().layers.map(layer => layer.id.replace(/-.*/, ''))
-    const heatmapFirst = [...Array(5).fill('heatmap'), ...Array(12).fill('drawn')]
+    const heatmapFirst = [...Array(5).fill('heatmap'), ...Array(13).fill('drawn')]
     fireEvent.click(button('Heatmap'))
     expect(order()).toEqual(heatmapFirst)
     drawPoints(map, [12, 47], [12.01, 47])
@@ -1628,7 +1628,7 @@ describe('Drawing freehand', () => {
     expect(isUnderPointer).toHaveBeenCalled()
   })
 
-  it('selects and inserts points of the finished line, but drags only the map', () => {
+  it('selects and inserts points of the finished line with a click, and drags the map beside it', () => {
     const { map } = openFreehand()
     click(map, [12.01, 46.99])
     click(map, [12.03, 46.99])
@@ -1636,7 +1636,7 @@ describe('Drawing freehand', () => {
     expect(screen.getAllByText(/Punkte ziehst du mit „Punkte“/)).toHaveLength(2)
     let event: MapEvent | undefined
     act(() => {
-      event = map.emit('mousedown', 12.01, 46.99)
+      event = map.emit('mousedown', 12.02, 46.97)
     })
     expect(event?.preventDefault).not.toHaveBeenCalled()
     click(map, [12.01, 46.99])
@@ -1646,6 +1646,266 @@ describe('Drawing freehand', () => {
     fireEvent.click(button('Weiterzeichnen'))
     stroke(map, bend)
     expect(count()).toBe(6)
+  })
+
+  describe('on the finished line', () => {
+    /** Goes 350 pixels to the right, then 300 down. */
+    const angle: LngLat[] = [
+      [12.005, 46.99],
+      [12.04, 46.99],
+      [12.04, 46.96],
+    ]
+    const dip: LngLat[] = [
+      [12.015, 46.99],
+      [12.02, 46.98],
+      [12.025, 46.99],
+    ]
+    function openFinished(line = angle) {
+      const editor = openFreehand()
+      for (const at of line) click(editor.map, at)
+      fireEvent.click(button('Fertig'))
+      return editor
+    }
+    const near = (line: LngLat[]) => line.map(at => at.map(value => expect.closeTo(value, 6)))
+    const dropped = (map: TestMap) => coordinates(mapData(map, 'drawn-dropped'))
+    const isUntouched = (map: TestMap, line = angle) => {
+      expect(drawn(map)).toEqual(near(line))
+      expect(mapData(map, 'drawn-change')).toMatchObject({ features: [] })
+      expect(mapData(map, 'drawn-dropped')).toMatchObject({ features: [] })
+      expect(undoStep()).toBe('Rückgängig: Punkt gesetzt')
+    }
+
+    it('replaces a stretch in one step and leaves drawing ended', () => {
+      const { map } = openFinished()
+      const before = drawn(map)
+      beginStroke(map, dip)
+      // Until the button is released, the map only shows what will change.
+      expect(drawn(map)).toEqual(before)
+      expect(dropped(map)).toEqual(near([dip[0], dip[2]]))
+      expect(strokeShown(map)).toEqual(near(dip))
+      fireEvent.mouseUp(window)
+      act(() => void map.emit('click', ...dip[2]))
+      expect(mapData(map, 'drawn-change')).toMatchObject({ features: [] })
+      expect(mapData(map, 'drawn-dropped')).toMatchObject({ features: [] })
+      const after = drawn(map)
+      expect(after).toEqual(near([angle[0], ...dip, angle[1], angle[2]]))
+      expect(isDrawing()).toBe(false)
+      expect(undoStep()).toBe('Rückgängig: Stelle neu gezeichnet')
+      fireEvent.click(button(/^Rückgängig/))
+      expect(drawn(map)).toEqual(before)
+      expect(isDrawing()).toBe(false)
+      fireEvent.click(button(/^Wiederholen/))
+      expect(drawn(map)).toEqual(after)
+    })
+
+    it('keeps the direction of the line when the stroke goes against it, and drops a corner between its ends', () => {
+      const { map } = openFinished()
+      stroke(map, [
+        [12.04, 46.975],
+        [12.03, 46.98],
+        [12.025, 46.99],
+      ])
+      expect(drawn(map)).toEqual(near([angle[0], [12.025, 46.99], [12.03, 46.98], [12.04, 46.975], angle[2]]))
+    })
+
+    it('shows that a stroke leads nowhere, and why once it has ended', () => {
+      const { map } = openFinished()
+      beginStroke(map, [dip[0], dip[1]])
+      expect(dropped(map)).toEqual([])
+      expect(strokeShown(map)).toHaveLength(2)
+      expect(screen.queryByText(/^Nichts geändert/)).toBeNull()
+      fireEvent.mouseUp(window)
+      isUntouched(map)
+      expect(screen.getByText(/^Nichts geändert: Der Strich muss auf.*„Weiterzeichnen“/)).toBeVisible()
+      // The next click answers the message.
+      click(map, [12.01, 46.97])
+      expect(screen.queryByText(/^Nichts geändert/)).toBeNull()
+      expect(count()).toBe(3)
+    })
+
+    it('takes a shaky click on the line for nothing', () => {
+      const { map } = openFinished()
+      stroke(map, [dip[0], [12.0155, 46.9895], dip[0]])
+      isUntouched(map)
+      expect(screen.queryByText(/^Nichts geändert/)).toBeNull()
+    })
+
+    it.each<[string, boolean, (map: TestMap) => void]>([
+      ['Escape is pressed', false, pressEscape],
+      ['the window loses the focus', true, () => fireEvent.blur(window)],
+      ['the button was released outside of the window', true, () => move(dip[2], 0)],
+    ])('leaves the line as it is when %s', (_, isExplained, interrupt) => {
+      const { map } = openFinished()
+      beginStroke(map, dip)
+      interrupt(map)
+      isUntouched(map)
+      expect(screen.queryAllByText(/^Der Strich wurde unterbrochen/)).toHaveLength(isExplained ? 1 : 0)
+      fireEvent.mouseUp(window)
+      isUntouched(map)
+    })
+
+    it('leaves the line as it is when a second finger follows, and says so once both have left the map', () => {
+      const { map } = openFinished()
+      const messages = () => screen.queryAllByText(/^Der Strich wurde unterbrochen/).length
+      const pinch = { touches: [{}, {}] } as unknown as Partial<MouseEvent>
+      for (const [end, movesMap, expected] of [
+        [[12.0175, 46.99], false, 0],
+        [[12.03, 46.985], false, 1],
+        [[12.03, 46.985], true, 1],
+      ] as const) {
+        expect(touch(map, 'touchstart', dip[0]).preventDefault).toHaveBeenCalled()
+        touch(map, 'touchmove', [...end])
+        touch(map, 'touchstart', [...end], [12.05, 46.95])
+        if (movesMap) act(() => void map.emit('dragstart', ...end, pinch))
+        isUntouched(map)
+        // The bar would get another height, and the map would move below the fingers.
+        if (expected === 1 && !movesMap) expect(messages()).toBe(0)
+        touch(map, 'touchend')
+        if (movesMap) act(() => void map.emit('dragend'))
+        expect(messages()).toBe(expected)
+      }
+      // Two fingers do not answer a message, a click does.
+      act(() => void map.emit('dragstart', 12.03, 46.95, pinch))
+      act(() => void map.emit('dragend'))
+      expect(messages()).toBe(1)
+      click(map, [12.03, 46.95])
+      expect(messages()).toBe(0)
+    })
+
+    it('follows the map that the wheel zooms below the pointer', () => {
+      const { map } = openFinished()
+      beginStroke(map, dip)
+      expect(dropped(map)).toHaveLength(2)
+      // The same place of the screen now shows a place 40 pixels above the line.
+      vi.spyOn(map, 'unproject').mockImplementation(at => {
+        const { x, y } = Point.convert(at)
+        return unproject([x, y - 40])
+      })
+      act(() => void map.emit('move'))
+      expect(dropped(map)).toEqual([])
+      vi.mocked(map.unproject).mockRestore()
+      fireEvent.mouseUp(window)
+      isUntouched(map)
+    })
+
+    it('drops a stroke that ends outside of the map or with another button', () => {
+      const { map } = openFinished()
+      beginStroke(map, [...dip, [12.05, 47.01]])
+      expect(dropped(map)).toEqual([])
+      fireEvent.mouseUp(window)
+      isUntouched(map)
+      expect(screen.getByText(/^Nichts geändert/)).toBeVisible()
+      beginStroke(map, dip)
+      act(() => void map.emit('mousedown', ...dip[2], { button: 2 }))
+      isUntouched(map)
+      expect(screen.getByText(/^Der Strich wurde unterbrochen/)).toBeVisible()
+    })
+
+    it('goes away with the editor in the middle of a stroke', () => {
+      const { map } = openFinished()
+      beginStroke(map, dip)
+      expect(() => cleanup()).not.toThrow()
+      expect(() => map.emit('move')).not.toThrow()
+    })
+
+    it('shows the cursor of the stroke only until it ends', () => {
+      const { map } = openFinished([
+        [12.005, 46.99],
+        [12.04, 46.99],
+        [12.04, 46.9895],
+        [12.02, 46.9895],
+      ])
+      beginStroke(map, [
+        [12.01, 46.99],
+        [12.02, 46.98],
+        [12.03, 46.99],
+      ])
+      expect(map.getCanvas().style.cursor).toBe('not-allowed')
+      pressEscape()
+      expect(map.getCanvas().style.cursor).toBe('')
+    })
+
+    it('leaves the map a press on the line with the space bar or Shift, and a double click changes nothing', () => {
+      const { map } = openFinished()
+      vi.spyOn(map.getCanvas(), 'matches').mockReturnValue(true)
+      const press = (init: Partial<MouseEvent> = {}) => {
+        let event: MapEvent | undefined
+        act(() => {
+          event = map.emit('mousedown', ...dip[0], init)
+        })
+        fireEvent.mouseUp(window)
+        return vi.mocked(event!.preventDefault)
+      }
+      expect(press({ shiftKey: true })).not.toHaveBeenCalled()
+      fireEvent.keyDown(document.body, { key: ' ' })
+      expect(press()).not.toHaveBeenCalled()
+      fireEvent.keyUp(document.body, { key: ' ' })
+      expect(press()).toHaveBeenCalled()
+      isUntouched(map)
+      act(() => void map.emit('dblclick', 12.01, 46.95, { detail: 2 }))
+      isUntouched(map)
+      expect(isDrawing()).toBe(false)
+    })
+
+    it('leaves the map a press where the line passes twice, and says why once the map has moved', () => {
+      // Out and back, 5 pixels apart, and open at the end.
+      const line: LngLat[] = [
+        [12.005, 46.99],
+        [12.04, 46.99],
+        [12.04, 46.9895],
+        [12.02, 46.9895],
+      ]
+      const { map } = openFinished(line)
+      const press = (at: LngLat) => {
+        let event: MapEvent | undefined
+        act(() => {
+          event = map.emit('mousedown', ...at)
+        })
+        return vi.mocked(event!.preventDefault)
+      }
+      expect(press([12.03, 46.99])).not.toHaveBeenCalled()
+      act(() => void map.emit('dragstart'))
+      expect(screen.queryByText(/^Hier liegen mehrere Teile/)).toBeNull()
+      act(() => void map.emit('dragend'))
+      expect(screen.getByText(/^Hier liegen mehrere Teile/)).toBeVisible()
+      fireEvent.mouseUp(window)
+      // Moving the map beside the line needs no explanation.
+      expect(press([12.03, 46.95])).not.toHaveBeenCalled()
+      act(() => void map.emit('dragstart'))
+      expect(screen.getByText(/^Hier liegen mehrere Teile/)).toBeVisible()
+      act(() => void map.emit('dragend'))
+      expect(screen.queryByText(/^Hier liegen mehrere Teile/)).toBeNull()
+      fireEvent.mouseUp(window)
+      // A stroke that ends there has no clear end.
+      stroke(map, [
+        [12.01, 46.99],
+        [12.02, 46.98],
+        [12.03, 46.99],
+      ])
+      isUntouched(map, line)
+      expect(screen.getByText(/^Hier liegen mehrere Teile/)).toBeVisible()
+    })
+
+    it('draws a stretch of a full line again as long as it does not get longer', () => {
+      const { map } = openFreehand()
+      const at = (i: number): LngLat => [12.01 + (i * 0.06) / 1999, i % 2 ? 46.9899 : 46.99]
+      act(() => {
+        for (let i = 0; i < 1999; i++) map.emit('click', ...at(i))
+        map.emit('click', 12.09, 46.99)
+      })
+      fireEvent.click(button('Fertig'))
+      expect(screen.getByText(/Du kannst aber eine Stelle neu zeichnen/)).toBeVisible()
+      act(() => void map.emit('mousemove', 12.08, 46.99))
+      expect(map.getCanvas().style.cursor).toBe('crosshair')
+      stroke(map, [
+        [12.02, 46.99],
+        [12.03, 46.98],
+        [12.04, 46.99],
+      ])
+      expect(count()).toBeLessThan(1500)
+      fireEvent.click(button(/^Rückgängig/))
+      expect(count()).toBe(2000)
+    })
   })
 
   it('shows the points of a stroke for editing only where there is room for them', () => {
@@ -1681,7 +1941,7 @@ describe('Drawing freehand', () => {
     expect(button('Punkte')).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('shortens a stroke that does not fit, says so until the next press, and begins none on a full line', () => {
+  it('shortens a stroke that does not fit, says so until the next click, and begins none on a full line', () => {
     const { map } = openFreehand()
     act(() => {
       for (let i = 0; i < 1998; i++) map.emit('click', 12 + i / 100_000, 47 - (i % 2) / 100)
@@ -1694,6 +1954,10 @@ describe('Drawing freehand', () => {
       event = map.emit('mousedown', 12.05, 46.95)
     })
     expect(event?.preventDefault).not.toHaveBeenCalled()
+    // The map must not move below the pointer, as it does when the bar gets lower.
+    expect(screen.getByText(/^Der Strich wurde gekürzt/)).toBeVisible()
+    fireEvent.mouseUp(window)
+    act(() => void map.emit('click', 12.05, 46.95))
     expect(screen.queryByText(/^Der Strich wurde gekürzt/)).toBeNull()
     expect(screen.getByText('Mehr als 2000 Punkte sind nicht möglich.')).toBeVisible()
     fireEvent.click(button(/^Rückgängig/))
@@ -2691,6 +2955,71 @@ describe('Changing an existing course', () => {
     strokeAlong(to, [to[0] + 0.01, to[1] - 0.01])
     expect(screen.getByText('1 Punkt')).toBeInTheDocument()
     expect(line().at(-1)).toEqual([expect.closeTo(to[0] + 0.01, 6), expect.closeTo(to[1] - 0.01, 6)])
+  })
+
+  it('draws a stretch of a finished piece again, up to its fixed ends', () => {
+    const { map } = openCourse()
+    const strokeAlong = (...way: [number, number][]) => {
+      act(() => void map.emit('mousedown', ...way[0]))
+      for (const [lng, lat] of way.slice(1)) {
+        const { x, y } = project([lng, lat])
+        fireEvent.mouseMove(window, { clientX: x, clientY: y, buttons: 1 })
+      }
+      fireEvent.mouseUp(window)
+      act(() => void map.emit('click', ...way.at(-1)!))
+    }
+    const line = () => coordinates(mapData(map, 'course-preview'))
+    click('Neu zeichnen')
+    act(() => void map.emit('click', 12.01, 46.99))
+    click('Freihand')
+    click('Fertig')
+    const before = line()
+    const [from, to] = [before[0], before.at(-1)!] as [number, number][]
+    // From beside one fixed end to beside the other.
+    strokeAlong([from[0] + 0.0004, from[1]], [12.01, 46.98], [to[0] - 0.0004, to[1]])
+    expect(screen.getByText('1 Punkt')).toBeInTheDocument()
+    expect([line()[0], line().at(-1)]).toEqual([from, to])
+    expect(Math.min(...line().map(([, lat]) => lat))).toBeCloseTo(46.98, 6)
+    expect(button('Weiterzeichnen')).toBeEnabled()
+    click(/^Rückgängig/)
+    expect(line()).toEqual(before)
+
+    // The rest of the course is not part of the drawn line, and the piece cannot go on beyond its ends.
+    strokeAlong([12.01, 46.99], [12.015, 46.98], [to[0] + 0.003, to[1]])
+    expect(line()).toEqual(before)
+    const message = screen.getByText('Nichts geändert: Der Strich muss auf der gezeichneten Linie enden.')
+    expect(message).toHaveClass('font-medium')
+
+    click('Leeren')
+    expect(button('Fertig')).toBeInTheDocument()
+    click(/^Rückgängig/)
+    click('Übernehmen')
+    expect(button('Speichern')).toBeEnabled()
+  })
+
+  it('draws a stretch of an extension at the start again', () => {
+    const { map } = openCourse()
+    click('Verlängern')
+    click('Start')
+    click('Zeichnen')
+    act(() => void map.emit('click', 12.0, 46.96))
+    click('Freihand')
+    click('Fertig')
+    const line = () => coordinates(mapData(map, 'course-preview'))
+    const before = line()
+    act(() => void map.emit('mousedown', 12, 46.97))
+    for (const [lng, lat] of [
+      [12.01, 46.98],
+      [12, 46.99],
+    ] as const) {
+      const { x, y } = project([lng, lat])
+      fireEvent.mouseMove(window, { clientX: x, clientY: y, buttons: 1 })
+    }
+    fireEvent.mouseUp(window)
+    expect(line().some(([lng, lat]) => Math.abs(lng - 12.01) < 1e-6 && Math.abs(lat - 46.98) < 1e-6)).toBe(true)
+    // It still leads to the course.
+    expect(line()[0]).toEqual(before[0])
+    expect(line().at(-1)).toEqual(before.at(-1))
   })
 
   it('hides the letter of an end while that end is being dragged', () => {

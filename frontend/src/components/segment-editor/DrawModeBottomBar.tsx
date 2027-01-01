@@ -25,7 +25,7 @@ export function DrawModeBottomBar({ drawing, distanceKm, ...actions }: DrawModeB
       canSave={drawing.path.coords.length >= 2}
       header={
         <BarStatus
-          warning={drawing.full}
+          warning={isWarning(drawing)}
           aside={
             <>
               {t('segmentEditor.draw.points', { count: line.length })} · {formatDistance(distanceKm * 1000)}
@@ -41,14 +41,27 @@ export function DrawModeBottomBar({ drawing, distanceKm, ...actions }: DrawModeB
   )
 }
 
+/** Whether the line has an end at which drawing can go on. */
+const canGoOn = ({ full, fixed }: SegmentDrawing) => !full && !fixed?.to
+
+/** Whether the hint says that something did not work. */
+export const isWarning = ({ full, notice }: SegmentDrawing) => full || notice !== null
+
 /** What a click or stroke does next, or why the line does not go on. */
 export function DrawingHint({ drawing, whileDrawing }: { drawing: SegmentDrawing; whileDrawing?: ReactNode }) {
   const { t } = useTranslation()
-  if (drawing.shortened) return t('segmentEditor.draw.hints.shortened', { max: MAX_LINE_POINTS })
-  if (drawing.full) return t('segmentEditor.draw.hints.full', { max: MAX_LINE_POINTS })
+  const { notice, full, tool } = drawing
+  if (notice) {
+    const key = notice === 'offLine' && canGoOn(drawing) ? 'offLineGoOn' : notice
+    return t(`segmentEditor.draw.notices.${key}`, { max: MAX_LINE_POINTS })
+  }
+  if (full) {
+    const key = tool === 'freehand' && !drawing.drawing ? 'fullFreehand' : 'full'
+    return t(`segmentEditor.draw.hints.${key}`, { max: MAX_LINE_POINTS })
+  }
   if (drawing.drawing && whileDrawing) return whileDrawing
   const state = drawing.line.length === 0 ? 'empty' : drawing.drawing ? 'drawing' : 'editing'
-  const key = drawing.tool === 'freehand' ? (`freehand.${state}` as const) : state
+  const key = tool === 'freehand' ? (`freehand.${state}` as const) : state
   return <PointerText mouse={t(`segmentEditor.draw.hints.${key}`)} touch={t(`segmentEditor.draw.touchHints.${key}`)} />
 }
 

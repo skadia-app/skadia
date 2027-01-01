@@ -9,15 +9,21 @@ import {
   isFull,
   movePoint,
   removePoint,
+  replaceStretch,
   reverseLine,
   type DrawnLine,
   type DrawTool,
   type FixedEnds,
   type Position,
+  type Replacement,
 } from './drawnLine'
+import type { RedrawProblem } from './redrawnStretch'
 
 /** Names of the steps, translated under `segmentEditor.draw.steps`. */
-export type DrawStep = 'add' | 'stroke' | 'insert' | 'move' | 'delete' | 'reverse' | 'clear'
+export type DrawStep = 'add' | 'stroke' | 'redraw' | 'insert' | 'move' | 'delete' | 'reverse' | 'clear'
+
+/** Why a stroke did not do all that it was meant to, translated under `segmentEditor.draw.notices`. */
+export type DrawNotice = 'shortened' | RedrawProblem
 
 /** Steps that can be undone. */
 const HISTORY_LIMIT = 1000
@@ -37,8 +43,15 @@ export function useSegmentDrawing(fixed?: FixedEnds) {
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const lastId = useRef(0)
   const [tool, setTool] = useState<DrawTool>('points')
-  // The value of the line whose last stroke did not fit.
-  const [shortenedRevision, setShortenedRevision] = useState<number | null>(null)
+  // Belongs to one value of the line.
+  const [notice, setNotice] = useState<{ kind: DrawNotice; revision: number } | null>(null)
+  const notify = useCallback(
+    (kind: DrawNotice | null) => {
+      const next = kind && { kind, revision: getRevision() }
+      setNotice(now => (now?.kind === next?.kind && now?.revision === next?.revision ? now : next))
+    },
+    [getRevision],
+  )
 
   // Undo can remove the selected point. While drawing, the last one takes its place.
   const selected = line.find(p => p.id === selectedId) ?? (drawing ? line.at(-1) : undefined) ?? null
@@ -63,16 +76,26 @@ export function useSegmentDrawing(fixed?: FixedEnds) {
       commit(next, 'stroke')
       setFinished(false)
       setSelectedId(lastId.current)
-      setShortenedRevision(shortened ? getRevision() : null)
+      notify(shortened ? 'shortened' : null)
     },
-    [commit, getRevision, getValue],
+    [commit, getValue, notify],
   )
-  const forgetShortened = useCallback(() => setShortenedRevision(null), [])
 
+  /** Draws a stretch of the line again. Drawing stays ended. */
+  const redrawStretch = useCallback(
+    (replacement: Replacement) => {
+      commit(
+        replaceStretch(getValue(), replacement, () => ++lastId.current),
+        'redraw',
+      )
+      notify(null)
+    },
+    [commit, getValue, notify],
+  )
   const undoStep = useCallback(() => {
-    forgetShortened()
+    notify(null)
     return undo()
-  }, [forgetShortened, undo])
+  }, [notify, undo])
 
   const insertPointAt = useCallback(
     (index: number, at: Position) => {
@@ -110,15 +133,17 @@ export function useSegmentDrawing(fixed?: FixedEnds) {
   /** Ends drawing. Tells whether there was a line to end. */
   const finishDrawing = () => {
     if (!drawing || line.length === 0) return false
+    notify(null)
     setFinished(true)
     setSelectedId(selected?.id ?? null)
     return true
   }
 
   const continueDrawing = useCallback(() => {
+    notify(null)
     setFinished(false)
     setSelectedId(null)
-  }, [])
+  }, [notify])
 
   /** Tells whether a point was selected. */
   const deselect = () => {
@@ -137,6 +162,7 @@ export function useSegmentDrawing(fixed?: FixedEnds) {
     fixed,
     reset: () => {
       history.reset(() => [])
+      setNotice(null)
       setFinished(false)
       setSelectedId(null)
     },
@@ -144,13 +170,16 @@ export function useSegmentDrawing(fixed?: FixedEnds) {
     selected,
     full: isFull(line),
     tool,
-    setTool,
-    /** The last stroke was cut off because the line is full. */
-    shortened: revision === shortenedRevision,
-    forgetShortened,
+    setTool: (next: DrawTool) => {
+      notify(null)
+      setTool(next)
+    },
+    notice: notice?.revision === revision ? notice.kind : null,
+    notify,
     changed: revision !== initialRevision,
     addPoint,
     addStroke,
+    redrawStretch,
     insertPoint: insertPointAt,
     selectPoint: setSelectedId,
     /** The point being dragged. It is where it was until the drag ends. */

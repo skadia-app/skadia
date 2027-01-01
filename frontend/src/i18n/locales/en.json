@@ -12470,11 +12470,11 @@
         "drawing": "Click to add more points. Enter, a double-click or “Done” ends drawing.",
         "editing": "Drag points or move them with the arrow keys. A click on the line inserts a point.",
         "full": "More than {{max}} points are not possible.",
-        "shortened": "The stroke was cut short. More than {{max}} points are not possible.",
+        "fullFreehand": "More than {{max}} points are not possible. You can still redraw a stretch: start on the line and end on it again.",
         "freehand": {
           "empty": "Hold the mouse button and trace the trail. A click places a point. Hold the space bar and drag to move the map.",
           "drawing": "Keep drawing or click to add single points. Hold the space bar and drag to move the map. Enter, a double-click or “Done” ends drawing.",
-          "editing": "Click a point to select it or the line to insert one. Dragging moves the map. Use “Points” to drag points."
+          "editing": "To redraw a stretch, start on the drawn line, trace the trail and end on the line again. A click inserts a point. Dragging beside the line moves the map. Use “Points” to drag points."
         }
       },
       "touchHints": {
@@ -12484,12 +12484,22 @@
         "freehand": {
           "empty": "Trace the trail with one finger. A tap places a point. Two fingers move the map.",
           "drawing": "Keep drawing or tap to add single points. Two fingers move the map. “Done” ends drawing.",
-          "editing": "Tap a point to select it or the line to insert one. Dragging moves the map. Use “Points” to drag points."
+          "editing": "To redraw a stretch, start on the drawn line and end on it again. Use “Points” to drag points."
         }
+      },
+      "notices": {
+        "shortened": "The stroke was cut short. More than {{max}} points are not possible.",
+        "severalParts": "Several parts of the line are close together here. Zoom in or start beside this place.",
+        "aroundLoop": "On a loop, this works only piece by piece: draw shorter strokes and leave out start and finish.",
+        "offLine": "Nothing changed: the stroke has to end on the drawn line.",
+        "offLineGoOn": "Nothing changed: the stroke has to end on the drawn line. To go on beyond its end, use “Continue drawing”.",
+        "interrupted": "The stroke was interrupted. The line is unchanged.",
+        "noRoom": "Nothing changed: with this stroke, the line would have more than {{max}} points."
       },
       "steps": {
         "add": "point placed",
         "stroke": "stroke drawn",
+        "redraw": "stretch redrawn",
         "insert": "point inserted",
         "move": "point moved",
         "delete": "point deleted",

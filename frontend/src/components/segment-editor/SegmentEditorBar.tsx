@@ -77,6 +77,9 @@ export function SegmentEditorBar({ header, children, canSave, onSave, saving, de
   )
 }
 
+/** For a hint that says why something did not work. */
+export const STATUS_WARNING = 'font-medium text-amber-700 dark:text-amber-400'
+
 interface BarStatusProps {
   /** What to do next, or why it does not go on. */
   children: ReactNode
@@ -89,13 +92,7 @@ interface BarStatusProps {
 export function BarStatus({ children, warning, aside }: BarStatusProps) {
   return (
     <div className="flex items-start gap-3 pb-1.5 text-xs">
-      <p
-        role="status"
-        className={cn(
-          'flex-1',
-          warning ? 'font-medium text-amber-700 dark:text-amber-400' : 'text-neutral-500 dark:text-neutral-400',
-        )}
-      >
+      <p role="status" className={cn('flex-1', warning ? STATUS_WARNING : 'text-neutral-500 dark:text-neutral-400')}>
         {children}
       </p>
       {aside && <span className="shrink-0 tabular-nums text-neutral-600 dark:text-neutral-300">{aside}</span>}

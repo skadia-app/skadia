@@ -2,13 +2,14 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { UndoRedoButtons } from '@/components/shared/UndoRedoButtons'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { cn } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { CourseRide } from './CourseRide'
 import type { CourseDraft } from './CourseEditor'
 import type { PieceKind } from './courseDraft'
-import { DrawingHint, DrawingTools } from './DrawModeBottomBar'
+import { DrawingHint, DrawingTools, isWarning } from './DrawModeBottomBar'
 import { DualRangeSlider } from './DualRangeSlider'
-import { BarButton, PointerText } from './SegmentEditorBar'
+import { BarButton, PointerText, STATUS_WARNING } from './SegmentEditorBar'
 import type { useCourseSave } from './useCourseSave'
 
 interface Props {
@@ -107,7 +108,7 @@ function CourseTools({ draft, request }: Pick<Props, 'draft' | 'request'>) {
 function PieceHint({ drawing, kind }: { drawing: CourseDraft['drawing']; kind: PieceKind }) {
   const { t } = useTranslation()
   return (
-    <p className="text-xs" role="status">
+    <p className={cn('text-xs', isWarning(drawing) && STATUS_WARNING)} role="status">
       <DrawingHint
         drawing={drawing}
         whileDrawing={

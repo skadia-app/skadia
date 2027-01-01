@@ -1,6 +1,7 @@
 import { locateDistance } from '@/hooks/routePlanner/routeAxis'
 import { validateSegmentCourse } from '@/lib/segmentCourse'
-import type { FixedEnds, MovingPoint } from './drawnLine'
+import { haversineM } from '@/lib/geoUtils'
+import { isLoop, type FixedEnds, type MovingPoint } from './drawnLine'
 import { courseSlice, pointAtMetres, type CoursePoint, type CourseRange, type MeasuredCourse } from './measuredCourse'
 
 export type PieceKind = 'redraw' | 'start' | 'end'
@@ -11,10 +12,15 @@ export interface CoursePiece {
 }
 
 export function startPiece(line: MeasuredCourse, range: CourseRange, kind: PieceKind): CoursePiece {
-  const fixed =
-    kind === 'redraw'
-      ? { from: pointAtMetres(line, range[0]), to: pointAtMetres(line, range[1]) }
-      : { from: line.coords[kind === 'start' ? 0 : line.coords.length - 1] }
+  const [start, finish] = [line.coords[0], line.coords[line.coords.length - 1]]
+  if (kind !== 'redraw') return { kind, range, fixed: { from: kind === 'start' ? start : finish } }
+  const gap = haversineM(start[1], start[0], finish[1], finish[0])
+  const isLargerPart = range[1] - range[0] > line.lengthM / 2
+  const fixed = {
+    from: pointAtMetres(line, range[0]),
+    to: pointAtMetres(line, range[1]),
+    isLoop: isLargerPart && isLoop(gap, line.lengthM),
+  }
   return { kind, range, fixed }
 }
 

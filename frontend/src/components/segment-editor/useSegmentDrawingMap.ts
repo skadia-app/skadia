@@ -11,6 +11,7 @@ import {
   addDrawingLayers,
   CHANGE_SOURCE,
   collection,
+  DROPPED_SOURCE,
   LINE_SOURCE,
   lineFeature,
   NEXT_SOURCE,
@@ -24,8 +25,9 @@ import {
 } from './drawingLayers'
 import type { DrawnPoint } from './drawnLine'
 import { createMoveTool } from './movedPoint'
-import { createStrokeTool, holdControlsBack, holdKeysBack } from './strokeOnMap'
-import type { SegmentDrawing } from './useSegmentDrawing'
+import { createRedrawTool } from './redrawOnMap'
+import { createStrokeTool, holdControlsBack, holdKeysBack, type StrokeTool } from './strokeOnMap'
+import type { DrawNotice, SegmentDrawing } from './useSegmentDrawing'
 import type { useSegmentEditorMap } from './useSegmentEditorMap'
 
 type DrawingMap = Pick<ReturnType<typeof useSegmentEditorMap>, 'mapRef' | 'hasStyle' | 'styleVersion'>
@@ -43,7 +45,7 @@ const STROKE = 'stroke'
 
 /**
  * Clicks add, select or insert points; presses that move drag them. With the freehand tool, a press that moves draws
- * a stroke instead while the line is being drawn, and moves the map afterwards.
+ * a stroke instead. It continues the line, or replaces a stretch of it once drawing has ended.
  */
 function attachPoints(
   map: maplibregl.Map,
@@ -54,7 +56,9 @@ function attachPoints(
 ): PointDrag {
   const canvas = map.getCanvas()
   const { pointAt, insertionAt } = hits
-  const stroke = createStrokeTool(map, latest, hits)
+  const addition = createStrokeTool(map, latest, hits)
+  const redraw = createRedrawTool(map, latest, hits)
+  let stroke: StrokeTool = addition
   const move = createMoveTool(map, latest, labels)
   let releaseActions: (() => void) | null = null
   // The press moves the map, and the click after it means nothing.
@@ -72,11 +76,10 @@ function attachPoints(
 
   const drag = attachPointDrag<number | typeof STROKE>(map, {
     pointAt: (at, touch) => {
-      const { tool, drawing, full } = latest.current
+      const { tool, drawing } = latest.current
       if (tool === 'freehand') {
-        if (!drawing || full) return null
-        stroke.press(at, touch)
-        return { id: STROKE, lngLat: map.unproject(at).toArray() }
+        stroke = drawing ? addition : redraw
+        return stroke.press(at, touch) ? { id: STROKE, lngLat: map.unproject(at).toArray() } : null
       }
       const point = pointAt(at, touch)
       return point && { id: point.id, lngLat: [point.lng, point.lat] }
@@ -112,7 +115,9 @@ function attachPoints(
     },
     onDragCancel: (id, reason) => {
       if (id === STROKE) {
-        stroke.interrupt(reason)
+        const notice = stroke.interrupt(reason)
+        if (reason === 'second-finger') notices.showAfterGesture(notice)
+        else if (reason !== 'detached' && notice) latest.current.notify(notice)
         drag.startClicksOver()
         return
       }
@@ -125,7 +130,8 @@ function attachPoints(
         drag.startClicksOver()
         return
       }
-      const { drawing, addPoint, insertPoint, selectPoint } = latest.current
+      const { drawing, addPoint, insertPoint, selectPoint, notify } = latest.current
+      notify(null)
       if (drawing) {
         addPoint(e.lngLat)
         return
@@ -140,25 +146,85 @@ function attachPoints(
       if (!touch && !isForMap) latest.current.finishDrawing()
     },
   })
-  return drag
+  const notices = attachNotices(map, latest, touch => (touch || !isForMap) && redraw.isAmbiguous())
+  return {
+    ...drag,
+    detach: () => {
+      notices.detach()
+      drag.detach()
+    },
+  }
+}
+
+/**
+ * Messages that come or go because the map was moved. They wait for the end of the movement: the bar changes its height
+ * with them, which moves the map below the pointer and ends the gesture.
+ */
+function attachNotices(map: maplibregl.Map, latest: LatestDrawing, isAmbiguous: (touch: boolean) => boolean) {
+  let waiting: DrawNotice | null = null
+  let isMoving = false
+  // Two fingers move the map at any time. This does not answer a message.
+  let isAnswer = false
+  const show = () => {
+    if (waiting || isAnswer) latest.current.notify(waiting)
+    waiting = null
+    isAnswer = false
+  }
+  const onDragStart = ({ originalEvent }: { originalEvent?: Event }) => {
+    const { tool, drawing } = latest.current
+    const fingers = originalEvent && 'touches' in originalEvent ? (originalEvent as TouchEvent).touches.length : 0
+    isMoving = true
+    isAnswer = fingers < 2
+    // Says why a press on the line has moved the map.
+    if (isAnswer && tool === 'freehand' && !drawing && isAmbiguous(fingers > 0)) waiting = 'severalParts'
+  }
+  const onDragEnd = () => {
+    isMoving = false
+    show()
+  }
+  const onTouchEnd = ({ originalEvent }: maplibregl.MapTouchEvent) => {
+    if (!isMoving && waiting && originalEvent.targetTouches.length === 0) show()
+  }
+  map.on('dragstart', onDragStart)
+  map.on('dragend', onDragEnd)
+  map.on('touchend', onTouchEnd)
+  map.on('touchcancel', onTouchEnd)
+  return {
+    /** Two fingers are on the map. */
+    showAfterGesture: (notice: DrawNotice | null) => {
+      waiting = notice
+    },
+    detach: () => {
+      map.off('dragstart', onDragStart)
+      map.off('dragend', onDragEnd)
+      map.off('touchend', onTouchEnd)
+      map.off('touchcancel', onTouchEnd)
+    },
+  }
+}
+
+/** The straight line from the last point to the next one. */
+function connectionTo(at: maplibregl.LngLat, current: SegmentDrawing): GeoJSON.GeoJSON | null {
+  const last = lineEnd(current)
+  return last ? lineFeature([[lngNear(last.lng, at.lng), last.lat], at.toArray()]) : null
 }
 
 /** What a click there would do, and the cursor that says so. */
 function nextClick(
   { point, lngLat }: maplibregl.MapMouseEvent,
   current: SegmentDrawing,
-  { pointAt, insertionAt }: HitTest,
+  { pointAt, insertionAt, stretchEndAt }: HitTest,
 ): [next: GeoJSON.GeoJSON | null, cursor: string] {
   const { drawing, full, tool } = current
   if (drawing) {
-    const last = lineEnd(current)
-    const next = last && !full ? lineFeature([[lngNear(last.lng, lngLat.lng), last.lat], lngLat.toArray()]) : null
     const canGrab = tool === 'points' && pointAt(point) !== null
-    return [next, canGrab ? 'grab' : full ? '' : 'crosshair']
+    return [full ? null : connectionTo(lngLat, current), canGrab ? 'grab' : full ? '' : 'crosshair']
   }
   if (pointAt(point)) return [null, tool === 'points' ? 'grab' : 'pointer']
   const insertion = insertionAt(point)
-  return insertion ? [pointFeature(insertion.lngLat.toArray()), 'copy'] : [null, '']
+  if (insertion) return [pointFeature(insertion.lngLat.toArray()), 'copy']
+  // A full line takes no point, but a stretch of it can still be drawn again.
+  return [null, full && tool === 'freehand' && stretchEndAt(point, false) ? 'crosshair' : '']
 }
 
 /** Shows what a click would do. */
@@ -184,12 +250,9 @@ function attachHover(
     showNext(...nextClick(e, latest.current, hits))
   }
   const onMouseOut = () => setData(map, NEXT_SOURCE, NOTHING)
-  // A new press answers the message about the stroke before it.
   let wasDrawing = false
   const onPress = () => {
     wasDrawing = latest.current.drawing
-    // A press that ends a stroke brings the message only now.
-    if (latest.current.shortened) latest.current.forgetShortened()
   }
   const onDoubleClick = (e: maplibregl.MapMouseEvent) => {
     const touch = drag.isFromTouch(e)
@@ -261,13 +324,15 @@ export function useSegmentDrawingMap(enabled: boolean, map: DrawingMap, drawing:
     const map = mapRef.current
     if (!map || styleVersion === 0) return
     if (!enabled) {
-      for (const id of [LINE_SOURCE, POINTS_SOURCE, NEXT_SOURCE, CHANGE_SOURCE]) setData(map, id, NOTHING)
+      for (const id of [LINE_SOURCE, POINTS_SOURCE, NEXT_SOURCE, CHANGE_SOURCE, DROPPED_SOURCE])
+        setData(map, id, NOTHING)
       return
     }
     addDrawingLayers(map)
     // The course editor shows the line as a part of its course.
     showLines(map, LINE_SOURCE, fixed ? [] : (moving?.rest ?? [path.mapCoords]))
     setData(map, NEXT_SOURCE, NOTHING)
+    setData(map, DROPPED_SOURCE, NOTHING)
     if (!moving) setData(map, CHANGE_SOURCE, NOTHING)
 
     return showPoints(map, { path, selected, moving, fixed, tool }, labels)
