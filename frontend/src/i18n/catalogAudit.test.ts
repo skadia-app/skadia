@@ -165,7 +165,6 @@ describe('auditCatalogResources', () => {
 
   it('does not leave English fallback labels in translated analytics-health UI text', () => {
     const scopedTerms = [
-      { path: 'dashboardPage.baseline', fragments: ['Baseline'] },
       { path: 'analyticsReadiness.missingReasons.no_baseline', fragments: ['Baseline'] },
       { path: 'analyticsHealthInsights.runningForm.tier', fragments: ['Tier'] },
       { path: 'analyticsHealthInsights.runningForm.baselineCount_one', fragments: ['Baseline'] },

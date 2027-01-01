@@ -5566,17 +5566,62 @@
   },
   "dashboardPage": {
     "title": "Dashboard",
-    "thisWeek": "Questa settimana",
+    "latestTour": "Ultima uscita",
+    "recent": "Di recente",
+    "allActivities": "Tutte",
+    "today": "Oggi",
+    "open": "Da fare",
+    "ascent": "Salita",
+    "descent": "Discesa",
+    "ascentValue": "{{value}} di salita",
+    "descentValue": "{{value}} di discesa",
+    "elevation": "Dislivello",
+    "withoutLifts": "senza impianti di risalita",
+    "withoutLiftsSentence": "Senza impianti di risalita.",
+    "highestPoint": "punto più alto",
+    "profile": "Profilo altimetrico",
+    "profilePoint": "{{elevation}} a {{distance}}",
+    "reliefSource": "Fonte dell’immagine del rilievo",
+    "hrv": "HRV media degli ultimi 7 giorni",
+    "hrvNormal": "Come al solito per te",
+    "hrvAbove": "{{value}} ms più del solito",
+    "hrvBelow": "{{value}} ms meno del solito",
+    "moreMaintenance": "Altra manutenzione",
+    "openImports_one": "{{count}} importazione attende la tua decisione",
+    "openImports_other": "{{count}} importazioni attendono la tua decisione",
+    "openLifts_one": "{{count}} attività con corse in impianto non confermate",
+    "openLifts_other": "{{count}} attività con corse in impianto non confermate",
+    "openLiftsReason": "Finché non decidi, la loro salita può contare come tua.",
+    "openValues_one": "{{count}} attività con valori insoliti",
+    "openValues_other": "{{count}} attività con valori insoliti",
+    "yearTitle": {
+      "ascent": "{{value}} di salita nel {{year}}",
+      "descent": "{{value}} di discesa nel {{year}}"
+    },
+    "yearBefore": "Nel {{year}}: {{value}}.",
+    "yearBeforeSameDay": "Nel {{year}}, allo stesso giorno: {{value}}.",
+    "yearBeforeValue": "{{year}}: {{value}}",
     "activities": "Attività",
     "distance": "Distanza",
-    "time": "Tempo",
-    "elevation": "Dislivello",
-    "hrvSevenDays": "HRV (7 giorni)",
-    "baseline": "Riferimento: {{value}} ms",
-    "noHrvData": "Nessun dato HRV",
-    "recentActivities": "Attività recenti",
-    "showAll": "Mostra tutto",
-    "noActivities": "Ancora nessuna attività"
+    "movingTime": "Tempo in movimento",
+    "reload": "Ricarica",
+    "errors": {
+      "latestTour": "Impossibile caricare la tua ultima uscita.",
+      "recent": "Impossibile caricare le tue attività recenti.",
+      "previews": "Impossibile caricare i tracciati e i valori.",
+      "readiness": "Impossibile caricare la tua prontezza.",
+      "hrv": "Impossibile caricare la tua HRV.",
+      "maintenance": "Impossibile caricare gli avvisi di manutenzione.",
+      "imports": "Impossibile caricare le importazioni da verificare.",
+      "lifts": "Impossibile caricare le corse in impianto non confermate.",
+      "values": "Impossibile caricare i valori insoliti.",
+      "year": "Impossibile caricare i valori dell’anno."
+    },
+    "welcome": {
+      "title": "Qui apparirà la tua ultima uscita",
+      "text": "Porta le tue attività in Skadia. Poi vedrai qui la tua ultima uscita sul rilievo, le attività recenti e il tuo anno.",
+      "import": "Importa attività"
+    }
   },
   "healthDashboard": {
     "charts": {
@@ -5592,8 +5637,6 @@
   },
   "analyticsReadiness": {
     "title": "Prontezza",
-    "notAvailable": "Non disponibile",
-    "noData": "Nessun dato",
     "scoreAria": "Score di prontezza {{score}} su 100",
     "noScoreAria": "Nessuno score di prontezza",
     "loadingAria": "Caricamento score di prontezza",
@@ -5650,12 +5693,6 @@
       "insufficient_factors": "Non ancora calcolabile — servono dati HRV, sonno e carico di allenamento attuali.",
       "no_data": "Nessun dato salute disponibile — collega un Wearable o importa file FIT.",
       "service_unavailable": "La prontezza viene calcolata in background. Se mancano dati HRV, sonno o carico di allenamento, questa scheda resta vuota."
-    },
-    "refusalsCompact": {
-      "fallback": "Non calcolabile",
-      "insufficient_factors": "Base dati mancante",
-      "no_data": "Nessun dato",
-      "service_unavailable": "Calcolo in corso…"
     },
     "missingReasons": {
       "no_data": "Nessun dato",

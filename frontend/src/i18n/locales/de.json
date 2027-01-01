@@ -5566,17 +5566,62 @@
   },
   "dashboardPage": {
     "title": "Dashboard",
-    "thisWeek": "Diese Woche",
+    "latestTour": "Letzte Tour",
+    "recent": "Zuletzt",
+    "allActivities": "Alle",
+    "today": "Heute",
+    "open": "Offen",
+    "ascent": "Aufstieg",
+    "descent": "Abstieg",
+    "ascentValue": "{{value}} Aufstieg",
+    "descentValue": "{{value}} Abstieg",
+    "elevation": "Höhenmeter",
+    "withoutLifts": "ohne Lift",
+    "withoutLiftsSentence": "Ohne Lift gezählt.",
+    "highestPoint": "höchster Punkt",
+    "profile": "Höhenprofil",
+    "profilePoint": "{{elevation}} bei {{distance}}",
+    "reliefSource": "Quelle des Geländebilds",
+    "hrv": "HRV im Mittel der letzten 7 Tage",
+    "hrvNormal": "So hoch wie sonst bei dir",
+    "hrvAbove": "{{value}} ms höher als sonst bei dir",
+    "hrvBelow": "{{value}} ms niedriger als sonst bei dir",
+    "moreMaintenance": "Weitere Wartung",
+    "openImports_one": "{{count}} Import wartet auf deine Entscheidung",
+    "openImports_other": "{{count}} Importe warten auf deine Entscheidung",
+    "openLifts_one": "{{count}} Aktivität mit unbestätigten Liftfahrten",
+    "openLifts_other": "{{count}} Aktivitäten mit unbestätigten Liftfahrten",
+    "openLiftsReason": "Bis du entscheidest, kann ihr Anstieg als eigener mitzählen.",
+    "openValues_one": "{{count}} Aktivität mit auffälligen Werten",
+    "openValues_other": "{{count}} Aktivitäten mit auffälligen Werten",
+    "yearTitle": {
+      "ascent": "{{value}} Aufstieg im Jahr {{year}}",
+      "descent": "{{value}} Abstieg im Jahr {{year}}"
+    },
+    "yearBefore": "{{year}} waren es {{value}}.",
+    "yearBeforeSameDay": "{{year}} waren es bis zum selben Tag {{value}}.",
+    "yearBeforeValue": "{{year}}: {{value}}",
     "activities": "Aktivitäten",
     "distance": "Distanz",
-    "time": "Zeit",
-    "elevation": "Höhenmeter",
-    "hrvSevenDays": "HRV (7 Tage)",
-    "baseline": "Basislinie: {{value}} ms",
-    "noHrvData": "Keine HRV-Daten",
-    "recentActivities": "Letzte Aktivitäten",
-    "showAll": "Alle anzeigen",
-    "noActivities": "Keine Aktivitäten vorhanden"
+    "movingTime": "Bewegungszeit",
+    "reload": "Erneut laden",
+    "errors": {
+      "latestTour": "Die letzte Tour konnte nicht geladen werden.",
+      "recent": "Deine letzten Aktivitäten konnten nicht geladen werden.",
+      "previews": "Die Strecken und Werte konnten nicht geladen werden.",
+      "readiness": "Deine Bereitschaft konnte nicht geladen werden.",
+      "hrv": "Deine HRV konnte nicht geladen werden.",
+      "maintenance": "Die Wartungshinweise konnten nicht geladen werden.",
+      "imports": "Die Prüfliste der Importe konnte nicht geladen werden.",
+      "lifts": "Die unbestätigten Liftfahrten konnten nicht geladen werden.",
+      "values": "Die auffälligen Werte konnten nicht geladen werden.",
+      "year": "Die Jahreswerte konnten nicht geladen werden."
+    },
+    "welcome": {
+      "title": "Hier erscheint bald deine letzte Tour",
+      "text": "Hole deine Aktivitäten zu Skadia. Danach siehst du hier deine letzte Tour im Gelände, deine neuesten Aktivitäten und dein Jahr.",
+      "import": "Aktivitäten importieren"
+    }
   },
   "healthDashboard": {
     "charts": {
@@ -5592,8 +5637,6 @@
   },
   "analyticsReadiness": {
     "title": "Bereitschaft",
-    "notAvailable": "Nicht verfügbar",
-    "noData": "Keine Daten",
     "scoreAria": "Bereitschaftswert {{score}} von 100",
     "noScoreAria": "Kein Bereitschaftswert",
     "loadingAria": "Lade Bereitschaftswert",
@@ -5650,12 +5693,6 @@
       "insufficient_factors": "Noch nicht berechenbar — aktuelle HRV-, Schlaf- und Trainingslast-Daten werden benötigt.",
       "no_data": "Noch keine Gesundheitsdaten vorhanden — verbinde ein Wearable oder importiere FIT-Dateien.",
       "service_unavailable": "Bereitschaft wird im Hintergrund berechnet. Falls keine HRV-, Schlaf- oder Trainingslastdaten vorhanden sind, bleibt diese Karte leer."
-    },
-    "refusalsCompact": {
-      "fallback": "Nicht berechenbar",
-      "insufficient_factors": "Datenbasis fehlt",
-      "no_data": "Keine Daten",
-      "service_unavailable": "Berechnung läuft…"
     },
     "missingReasons": {
       "no_data": "Noch keine Daten",

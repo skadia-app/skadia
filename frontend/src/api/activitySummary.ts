@@ -27,6 +27,15 @@ export interface ActivitySummary {
   avg_power_w?: number | null
 }
 
+/** The totals of an activity without its confirmed lift rides. */
+export interface WithoutLifts {
+  distance_m?: number
+  elevation_gain_m?: number
+  elevation_loss_m?: number
+  /** Whether any of the values is smaller than the recorded one. */
+  deducted: boolean
+}
+
 /** A summary with the track for a small picture. */
 export interface ActivityPreview extends ActivitySummary {
   /** GeoJSON LineString; missing without a recorded track. */

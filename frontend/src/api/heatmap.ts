@@ -1,4 +1,4 @@
-import type { ActivitySummary } from './activitySummary'
+import type { ActivitySummary, WithoutLifts } from './activitySummary'
 import { apiClient } from './client'
 
 export interface TrackPreviewTag {
@@ -21,6 +21,10 @@ export interface TrackPreviewItem extends ActivitySummary {
   photo_count: number
   first_photo?: TrackPreviewPhoto | null
   bbox?: [number, number, number, number] | null
+  /** On request: a line for a small picture, with one part per leg of a multisport activity. */
+  track_geojson?: string
+  /** On request. */
+  without_lifts?: WithoutLifts
 }
 
 export interface TrackPreviewsResponse {
@@ -30,7 +34,7 @@ export interface TrackPreviewsResponse {
 
 export async function fetchTrackPreviews(
   activityIds: string[],
-  opts?: { limit?: number; offset?: number },
+  opts?: { limit?: number; offset?: number; includeLine?: boolean; includeNet?: boolean },
 ): Promise<TrackPreviewsResponse> {
   return apiClient<TrackPreviewsResponse>('/activities/track-previews', {
     method: 'POST',
@@ -39,6 +43,8 @@ export async function fetchTrackPreviews(
       activity_ids: activityIds,
       ...(opts?.limit != null ? { limit: opts.limit } : {}),
       ...(opts?.offset != null ? { offset: opts.offset } : {}),
+      ...(opts?.includeLine ? { include_line: true } : {}),
+      ...(opts?.includeNet ? { include_net: true } : {}),
     },
   })
 }

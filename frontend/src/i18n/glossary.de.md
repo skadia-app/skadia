@@ -71,3 +71,4 @@
 - Tourensuche — intermediate point = Zwischenpunkt, radius = Radius, control circle = Kontrollkreis.
 - Tourensuche — passage = Durchfahrt, between A and B = Zwischen A und B, show section = Abschnitt zeigen.
 - Saved checkpoint course = Gespeicherter Checkpoint-Kurs.
+- Dashboard: latest trip = letzte Tour, recent = Zuletzt, to do = Offen, without lifts = ohne Lift, usual HRV = „sonst bei dir“ (Mittel der 60 Tage davor, nicht „Basislinie“).

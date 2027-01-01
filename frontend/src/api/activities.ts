@@ -1,3 +1,4 @@
+import type { ActivitySummary, WithoutLifts } from './activitySummary'
 import { apiClient, apiDownload, API_BASE } from './client'
 import { triggerBlobDownload } from '@/lib/utils'
 import type {
@@ -83,6 +84,21 @@ export async function fetchActivities(
   if (filters?.countryCodes?.length) params.set('country_codes', filters.countryCodes.join(','))
 
   return apiClient<ActivitiesResponse>(`/activities?${params}`)
+}
+
+/** Longitude, latitude, distance from the start and elevation in metres; the elevation is null if it is unknown. */
+export type TourPoint = readonly [lng: number, lat: number, distanceM: number, elevationM: number | null]
+
+export interface LatestTour extends ActivitySummary {
+  without_lifts: WithoutLifts
+  max_elevation_m?: number
+  /** One line per leg of a multisport activity; the distance goes on from one to the next. */
+  lines: TourPoint[][]
+}
+
+/** The newest activity with a track covered outside, or null without one. */
+export async function fetchLatestTour(): Promise<LatestTour | null> {
+  return (await apiClient<{ tour: LatestTour | null }>('/activities/latest-tour')).tour
 }
 
 function readRecording<T>(path: string, signal?: AbortSignal) {

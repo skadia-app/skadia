@@ -57,8 +57,6 @@ describe('value check invalidation', () => {
         ['activities-infinite'],
         ['calendar-activities'],
         ['activities-year'],
-        ['dashboard-activities'],
-        ['activities-this-week'],
         ['device-activities'],
         ['fusion-queue'],
         ['recording-group-members'],
@@ -92,7 +90,7 @@ describe('value check invalidation', () => {
   it('without context only the activity and the lists are touched', () => {
     const { qc, keys } = setup()
     invalidateAfterValueDecision(qc, 'a')
-    expect(keys()).toHaveLength(24)
+    expect(keys()).toHaveLength(22)
     // A part's decision changes the open parts of whatever it hides under.
     expect(keys()).toContain(JSON.stringify(['activity-value-check-open-parts']))
     expect(keys()).not.toContain(JSON.stringify(['recording-group', undefined]))
@@ -185,8 +183,6 @@ const ACCOUNT_WIDE = sorted([
   ['activities-infinite'],
   ['calendar-activities'],
   ['activities-year'],
-  ['dashboard-activities'],
-  ['activities-this-week'],
   ['device-activities'],
   ['fusion-queue'],
   ['recording-group-members'],
