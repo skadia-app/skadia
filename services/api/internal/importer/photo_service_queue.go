@@ -121,12 +121,12 @@ func (s *Service) readQueuedPhoto(ctx context.Context, userID, queueEntryID stri
 func (s *Service) readStoredPhoto(ctx context.Context, userID, fileID string) ([]byte, error) {
 	rc, err := s.ShadowFS.Get(ctx, userID, fileID)
 	if err != nil {
-		return nil, fmt.Errorf("shadowfs get queued photo: %w", err)
+		return nil, fmt.Errorf("shadowfs get photo: %w", err)
 	}
 	defer rc.Close()
 	data, err := io.ReadAll(rc)
 	if err != nil {
-		return nil, fmt.Errorf("shadowfs read queued photo: %w", err)
+		return nil, fmt.Errorf("shadowfs read photo: %w", err)
 	}
 	return data, nil
 }

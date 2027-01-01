@@ -7,10 +7,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/imageutil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -133,7 +131,7 @@ func (s *Service) createActivityPhoto(ctx context.Context, req activityPhotoImpo
 		}
 	}
 
-	thumbData, previewData := buildNewActivityPhotoDerivatives(ctx, photoBytes, meta, media, enrichSettings)
+	copies := renderPhotoCopies(ctx, photoBytes, media.contentType, media.ext, media.videoMeta, enrichSettings)
 
 	// Decode image dimensions for width/height columns
 	var imgWidth, imgHeight int
@@ -166,10 +164,10 @@ func (s *Service) createActivityPhoto(ctx context.Context, req activityPhotoImpo
 	// Thumb/preview are stored via ShadowFS after DB insert (see below)
 	// so we can use parent_type='photo' with the photo ID. Legacy S3 paths
 	// are still computed for the DB model but no longer uploaded.
-	if thumbData == nil {
+	if copies.thumb == nil {
 		s3KeyThumb = s3Key
 	}
-	if previewData != nil {
+	if copies.preview != nil {
 		s3KeyPreview = fmt.Sprintf("activity-photos/%s/%s_preview.jpg", userID, fileHash)
 	}
 
@@ -193,7 +191,7 @@ func (s *Service) createActivityPhoto(ctx context.Context, req activityPhotoImpo
 
 	// Store thumb/preview via ShadowFS with parent_type='photo' (needs photo ID from insert).
 	if s.ShadowFS != nil && saved.ID != "" {
-		s.storeActivityPhotoDerivatives(ctx, userID, saved.ID, fileHash, thumbData, previewData)
+		s.storeActivityPhotoDerivatives(ctx, userID, saved.ID, fileHash, copies.thumb, copies.preview)
 	}
 
 	opts.afterPhotoResolution(func() {
@@ -307,21 +305,10 @@ func (s *Service) ProcessOrphanPhotoWithOptions(ctx context.Context, userID stri
 
 	ct := file.source.ContentType
 
-	// Generate thumbnail (200px) for the queue preview
-	isVideo := strings.HasPrefix(ct, "video/")
-	var thumbData []byte
-	ext := fileExtFromContentType(ct, meta.OriginalFilename)
-	switch {
-	case isVideo:
-		if td, err := imageutil.GenerateThumbnailFFmpeg(photoBytes, ext, 200, 0); err == nil {
-			thumbData = td
-		}
-	case usesFFmpegStillPipeline(ct):
-		if td, err := imageutil.GenerateThumbnailFFmpeg(photoBytes, ext, 200, 0); err == nil {
-			thumbData = td
-		}
-	default:
-		thumbData, _ = imageutil.Resize(photoBytes, 200, 200, 80)
+	// Best effort: without a thumbnail the question shows the photo itself.
+	thumbData, err := renderPhoto(ctx, PhotoThumb, photoBytes, ct, fileExtFromContentType(ct, meta.OriginalFilename), 0, nil)
+	if err != nil {
+		slog.Warn("importer: thumbnail of queued photo failed", "reason", importdiag.LogReason(err))
 	}
 
 	fileSize := int64(len(photoBytes))

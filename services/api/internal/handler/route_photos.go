@@ -110,16 +110,20 @@ func (h *Handler) UploadRoutePhoto(w http.ResponseWriter, r *http.Request) {
 		defer releaseLimit()
 	}
 
-	// Generate thumbnail (200x200).
-	thumbData, _ := imageutil.Resize(data, 200, 200, 80)
-
-	// Generate preview thumbnail.
-	var previewData []byte
+	previewSize := ""
 	if settings, err := h.DB.GetEnrichmentSettings(r.Context(), userID); err == nil {
-		if maxW, maxH := imageutil.PreviewSizePixels(settings.PhotoPreviewSize); maxW > 0 {
-			previewData, _ = imageutil.Resize(data, maxW, maxH, 85)
-		}
+		previewSize = settings.PhotoPreviewSize
 	}
+	src := imageutil.Source{Data: data, ContentType: ct, Ext: fileExtForContentType(ct, header.Filename)}
+	render := func(kind string, target imageutil.Rendition) []byte {
+		out, err := imageutil.Render(r.Context(), src, target)
+		if err != nil {
+			slog.Warn("route photo rendition failed", "kind", kind, "error", err)
+		}
+		return out
+	}
+	thumbData := render("thumb", imageutil.Thumbnail)
+	previewData := render("preview", imageutil.Preview(previewSize, ct))
 
 	// Capture context for cleanup closures — request context may be cancelled after response.
 	cleanupCtx := context.WithoutCancel(r.Context())

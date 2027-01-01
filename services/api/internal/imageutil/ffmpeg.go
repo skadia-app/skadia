@@ -10,21 +10,36 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/extproc"
 )
 
-// GenerateThumbnailFFmpeg extrahiert einen Frame aus einem Video oder dekodiert ein
-// Bildformat das image.Decode() nicht unterstützt (HEIC, JXL).
-// Gibt JPEG-Bytes zurück (maxSize × maxSize, Seitenverhältnis beibehalten).
-//
-// ext ist die Dateiendung inkl. Punkt (z.B. ".mp4", ".heic"), sie wird für die
-// temp-Datei verwendet damit ffmpeg das Format korrekt erkennt.
-//
-// offsetS gibt den Zeitpunkt in Sekunden an, ab dem der Frame entnommen wird.
-// 0 = erster Frame (Standard für Thumbnails), >0 = z.B. Mitte des Videos für Preview.
+// GenerateThumbnailFFmpeg is GenerateThumbnailFFmpegContext without a context.
 func GenerateThumbnailFFmpeg(inputBytes []byte, ext string, maxSize int, offsetS float64) ([]byte, error) {
 	return GenerateThumbnailFFmpegContext(context.Background(), inputBytes, ext, maxSize, offsetS)
 }
 
-// GenerateThumbnailFFmpegContext extracts a thumbnail while observing cancellation.
+// GenerateThumbnailFFmpegContext returns a JPEG of a video frame, or of an image
+// in a format that image.Decode does not know, such as HEIC or JXL. It is
+// upright, fits within maxSize on both edges and is never enlarged.
+//
+// ext is the file extension with the dot, which tells ffmpeg the format.
+// offsetS is the position of the frame in seconds, 0 for the first one.
 func GenerateThumbnailFFmpegContext(ctx context.Context, inputBytes []byte, ext string, maxSize int, offsetS float64) ([]byte, error) {
+	return runFFmpegThumbnail(ctx, inputBytes, ext, scaleFilter(maxSize), offsetS)
+}
+
+// stillImageFFmpeg is GenerateThumbnailFFmpegContext for images. It puts
+// transparent areas on white, which JPEG would turn black.
+func stillImageFFmpeg(ctx context.Context, inputBytes []byte, ext string, maxSize int) ([]byte, error) {
+	filter := scaleFilter(maxSize) + ",format=rgba,split[image][copy];" +
+		"[copy]drawbox=color=white:replace=1:thickness=fill[white];" +
+		"[white][image]overlay=format=auto,format=yuvj420p"
+	return runFFmpegThumbnail(ctx, inputBytes, ext, filter, 0)
+}
+
+// scaleFilter never enlarges. ffmpeg has already turned the frame upright.
+func scaleFilter(maxSize int) string {
+	return fmt.Sprintf("scale='min(%d,iw)':'min(%d,ih)':force_original_aspect_ratio=decrease", maxSize, maxSize)
+}
+
+func runFFmpegThumbnail(ctx context.Context, inputBytes []byte, ext, filter string, offsetS float64) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -43,12 +58,6 @@ func GenerateThumbnailFFmpegContext(ctx context.Context, inputBytes []byte, ext 
 		return nil, fmt.Errorf("ffmpeg temp close: %w", err)
 	}
 
-	scaleFilter := fmt.Sprintf(
-		"scale=%s:%s:force_original_aspect_ratio=decrease",
-		strconv.Itoa(maxSize),
-		strconv.Itoa(maxSize),
-	)
-
 	// -ss vor -i (Input Seeking) ist schneller als Output Seeking für Videos.
 	args := []string{"-y"}
 	if offsetS > 0 {
@@ -57,7 +66,7 @@ func GenerateThumbnailFFmpegContext(ctx context.Context, inputBytes []byte, ext 
 	args = append(args,
 		"-i", tmp.Name(),
 		"-vframes", "1",
-		"-vf", scaleFilter,
+		"-vf", filter,
 		"-f", "image2",
 		"-vcodec", "mjpeg",
 		"pipe:1",

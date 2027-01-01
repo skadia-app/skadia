@@ -12,7 +12,6 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/imageutil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
-	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/phash"
 	_ "golang.org/x/image/tiff"
 	_ "golang.org/x/image/webp"
@@ -75,66 +74,6 @@ func inspectActivityPhoto(ctx context.Context, photoBytes []byte, meta PhotoMeta
 	return activityPhotoMedia{contentType: ct, ext: ext, isVideo: isVideo, videoMeta: videoMeta, pHash: pHashVal, pHashOK: pHashOk}
 }
 
-func buildNewActivityPhotoDerivatives(ctx context.Context, photoBytes []byte, meta PhotoMetadata, media activityPhotoMedia, enrichSettings *model.EnrichmentSettings) ([]byte, []byte) {
-	ct, ext, isVideo, videoMeta := media.contentType, media.ext, media.isVideo, media.videoMeta
-	// Thumbnail (200px) — first frame for video or ffmpeg-only images, otherwise imageutil.Resize
-	var thumbData []byte
-	switch {
-	case isVideo:
-		if td, err := imageutil.GenerateThumbnailFFmpegContext(ctx, photoBytes, ext, 200, 0); err == nil {
-			thumbData = td
-		} else {
-			slog.Warn("importer: ffmpeg video thumbnail failed", "reason", importdiag.LogReason(err))
-		}
-	case usesFFmpegStillPipeline(ct):
-		if td, err := imageutil.GenerateThumbnailFFmpegContext(ctx, photoBytes, ext, 200, 0); err == nil {
-			thumbData = td
-		} else {
-			slog.Warn("importer: ffmpeg image thumbnail failed", "reason", importdiag.LogReason(err))
-		}
-	default:
-		thumbData, _ = imageutil.Resize(photoBytes, 200, 200, 80)
-	}
-
-	// Preview thumbnail (2048px for images; mid-frame for video)
-	var previewData []byte
-	if isVideo {
-		var midOffset float64
-		if videoMeta != nil && videoMeta.DurationS > 2 {
-			midOffset = videoMeta.DurationS / 2
-		}
-		if pd, err := imageutil.GenerateThumbnailFFmpegContext(ctx, photoBytes, ext, 2560, midOffset); err == nil {
-			previewData = pd
-		} else {
-			slog.Warn("importer: ffmpeg video preview failed", "reason", importdiag.LogReason(err))
-		}
-	} else {
-		// Load user preview size setting; default to 2048px on error.
-		maxW, maxH := 2048, 2048
-		if enrichSettings != nil {
-			if w, h := imageutil.PreviewSizePixels(enrichSettings.PhotoPreviewSize); w > 0 {
-				maxW, maxH = w, h
-			}
-		}
-		if usesFFmpegStillPipeline(ct) {
-			previewData, _ = imageutil.GenerateThumbnailFFmpegContext(ctx, photoBytes, ext, maxW, 0)
-		} else {
-			previewData, _ = imageutil.Resize(photoBytes, maxW, maxH, 85)
-		}
-	}
-
-	return thumbData, previewData
-}
-
-func usesFFmpegStillPipeline(ct string) bool {
-	switch ct {
-	case "image/heic", "image/heif", "image/jxl", "image/avif":
-		return true
-	default:
-		return false
-	}
-}
-
 func decodePhotoDimensions(ctx context.Context, data []byte, ext string) (int, int) {
 	if img, _, err := image.Decode(bytes.NewReader(data)); err == nil {
 		return img.Bounds().Dx(), img.Bounds().Dy()
@@ -143,45 +82,6 @@ func decodePhotoDimensions(ctx context.Context, data []byte, ext string) (int, i
 		return meta.Width, meta.Height
 	}
 	return 0, 0
-}
-
-func buildActivityPhotoDerivatives(ctx context.Context, photoBytes []byte, ct, ext string, videoMeta *imageutil.VideoMeta, settings *model.EnrichmentSettings) ([]byte, []byte) {
-	isVideo := strings.HasPrefix(ct, "video/")
-	var thumbData []byte
-	switch {
-	case isVideo:
-		if td, err := imageutil.GenerateThumbnailFFmpegContext(ctx, photoBytes, ext, 200, 0); err == nil {
-			thumbData = td
-		}
-	case usesFFmpegStillPipeline(ct):
-		if td, err := imageutil.GenerateThumbnailFFmpegContext(ctx, photoBytes, ext, 200, 0); err == nil {
-			thumbData = td
-		}
-	default:
-		thumbData, _ = imageutil.Resize(photoBytes, 200, 200, 80)
-	}
-
-	var previewData []byte
-	if isVideo {
-		var midOffset float64
-		if videoMeta != nil && videoMeta.DurationS > 2 {
-			midOffset = videoMeta.DurationS / 2
-		}
-		previewData, _ = imageutil.GenerateThumbnailFFmpegContext(ctx, photoBytes, ext, 2560, midOffset)
-	} else {
-		maxW, maxH := 2048, 2048
-		if settings != nil {
-			if w, h := imageutil.PreviewSizePixels(settings.PhotoPreviewSize); w > 0 {
-				maxW, maxH = w, h
-			}
-		}
-		if usesFFmpegStillPipeline(ct) {
-			previewData, _ = imageutil.GenerateThumbnailFFmpegContext(ctx, photoBytes, ext, maxW, 0)
-		} else {
-			previewData, _ = imageutil.Resize(photoBytes, maxW, maxH, 85)
-		}
-	}
-	return thumbData, previewData
 }
 
 // fileExtFromContentType returns the canonical file extension (with dot) for a content type.

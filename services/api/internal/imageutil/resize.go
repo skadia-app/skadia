@@ -8,59 +8,51 @@ import (
 	"image/jpeg"
 	_ "image/png" // register PNG decoder
 
+	_ "golang.org/x/image/bmp"
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/tiff"
 	_ "golang.org/x/image/webp"
 )
 
-// Resize scales src to fit within maxW × maxH while preserving aspect ratio.
-// Returns (nil, nil) when the image is already ≤ the target dimensions (no upscaling).
-// The result is always JPEG-encoded with the given quality (1-100).
+// Resize scales an image to fit within maxW × maxH while preserving its aspect
+// ratio. It returns (nil, nil) if the image already fits (no upscaling). The
+// result is a JPEG of the given quality (1-100), turned upright as its EXIF
+// orientation says, with transparent areas on white.
 func Resize(data []byte, maxW, maxH, quality int) ([]byte, error) {
-	src, _, err := image.Decode(bytes.NewReader(data))
+	return resize(data, maxW, maxH, quality, false)
+}
+
+// resize is Resize. With always set, an image that already fits is converted
+// at its own size.
+func resize(data []byte, maxW, maxH, quality int, always bool) ([]byte, error) {
+	src, format, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
-
+	orientation := ReadEXIFOrientation(data, format)
 	bounds := src.Bounds()
 	w, h := bounds.Dx(), bounds.Dy()
-
-	scaleW := float64(maxW) / float64(w)
-	scaleH := float64(maxH) / float64(h)
-	scale := scaleW
-	if scaleH < scale {
-		scale = scaleH
+	if orientation >= 5 {
+		// The image lies on its side, so the limits change places.
+		maxW, maxH = maxH, maxW
 	}
+	scale := min(float64(maxW)/float64(w), float64(maxH)/float64(h))
 	if scale >= 1 {
-		// Original is already smaller or equal to target — no resize needed.
-		return nil, nil
+		if !always {
+			return nil, nil
+		}
+		scale = 1
 	}
 
-	newW := int(float64(w) * scale)
-	newH := int(float64(h) * scale)
-
-	dst := image.NewRGBA(image.Rect(0, 0, newW, newH))
-	draw.BiLinear.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Over, nil)
+	dst := image.NewRGBA(image.Rect(0, 0, max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))))
+	// JPEG knows no transparency. Without a background it would turn black.
+	draw.Draw(dst, dst.Bounds(), image.White, image.Point{}, draw.Src)
+	draw.BiLinear.Scale(dst, dst.Bounds(), src, bounds, draw.Over, nil)
 
 	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, dst, &jpeg.Options{Quality: quality}); err != nil {
+	// Turning the small image costs less than turning the original.
+	if err := jpeg.Encode(&buf, ApplyEXIFOrientation(dst, orientation), &jpeg.Options{Quality: quality}); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
-}
-
-// PreviewSizePixels converts a preview size setting string to max pixel dimensions.
-// "wqhd" → 2560×2560, "4k" → 3840×3840, "original" → (0, 0) meaning no resize.
-// Images smaller than the target are never upscaled (handled by Resize).
-func PreviewSizePixels(size string) (maxW, maxH int) {
-	switch size {
-	case "wqhd", "2048": // "2048" kept as legacy alias
-		return 2560, 2560
-	case "4k":
-		return 3840, 3840
-	case "original":
-		return 0, 0
-	default:
-		return 2560, 2560
-	}
 }
