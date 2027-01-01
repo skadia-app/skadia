@@ -1,41 +1,30 @@
 import { useRef, useEffect, useState, useMemo, useCallback } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
 import { createLocationTag, updateTag, mergeTags, syncTagLocation, assignActivitiesToTag, type Tag } from '@/api/tags'
-import { fetchActivity, updateActivity } from '@/api/activities'
-import { useTagList, updateListedTag } from '@/hooks/useTagList'
+import { useTagList, updateListedTag, refreshTagList } from '@/hooks/useTagList'
 import { DEFAULT_LOCATION_TAG_COLOR } from '@/components/LocationTagFields'
+import { authSession } from '@/lib/authSession'
+import { useToast } from '@/lib/toast'
 import type { MapCoordinates } from '@/lib/mapCoordinates'
 import { findNearbyLocationTags } from '@/lib/geoUtils'
 import { invalidateAfterTagAssignment, invalidateTagLifecycleQueries } from '@/lib/tagInvalidation'
 import { createLocationTagPinElement } from '@/components/map/locationTagPin'
+import { creationError, saveErrorText, type LocationSaveError } from './locationCreation'
 import type { MapRef } from './mapRef'
 
 interface LocationPick {
+  /** Tells one pick from the next, also while the earlier one is still being saved. */
+  id: number
   name: string
   color: string
   activityIDs: string[]
   dropLngLat?: MapCoordinates
-}
-
-async function createAndAssignLocation({ name, color, activityIDs }: LocationPick, { lat, lng }: MapCoordinates) {
-  const newTag = await createLocationTag({ name, color, lat, lng })
-
-  await Promise.all(
-    activityIDs.map(async actId => {
-      try {
-        const act = await fetchActivity(actId)
-        const currentTags = act.tags ?? []
-        if (!currentTags.includes(newTag.name)) {
-          await updateActivity(actId, { tags: [...currentTags, newTag.name] })
-        }
-      } catch {
-        /* ignore per-activity errors */
-      }
-    }),
-  )
-
-  return newTag
+  /** Set once the tag exists and only the assignment is left to do. */
+  createdTagID?: string
+  /** Why saving failed; a dialog that opens for the pick starts with it. */
+  error?: LocationSaveError
 }
 
 function readActivityIds(e: DragEvent): string[] | null {
@@ -50,6 +39,8 @@ function readActivityIds(e: DragEvent): string[] | null {
 }
 
 export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocationTags: boolean, paused = false) {
+  const { t } = useTranslation()
+  const { addToast } = useToast()
   const [dragging, setDragging] = useState(false)
   const locationTagMarkersRef = useRef<maplibregl.Marker[]>([])
   const snapMarkerRef = useRef<{ marker: maplibregl.Marker; el: HTMLElement } | null>(null)
@@ -277,16 +268,63 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
     }
   }, [showLocationTags, locationTags, styleVersion, paused])
 
-  async function saveLocation(pick: LocationPick, coordinates: MapCoordinates) {
-    try {
-      const newTag = await createAndAssignLocation(pick, coordinates)
-      if (pick.dropLngLat) setSelectedLocationTagId(newTag.id)
-      syncTagLocation(newTag.id).catch(() => {})
-    } catch (err) {
-      console.error('Failed to create location tag:', err)
+  const lastPickIdRef = useRef(0)
+  const savingPicksRef = useRef(new Set<number>())
+  // The pick on the map right now; none once the map is left.
+  const currentPickIdRef = useRef<number | null>(null)
+  const currentPickId = newLocationPick?.id ?? null
+  useEffect(() => {
+    currentPickIdRef.current = currentPickId
+    return () => {
+      currentPickIdRef.current = null
     }
+  }, [currentPickId])
+
+  // The pick stays until the tag exists and has its activities, so that nothing entered is lost.
+  async function saveLocation(pick: LocationPick, coordinates: MapCoordinates): Promise<LocationSaveError | null> {
+    // A second click or Enter while the request is running must not create a second tag.
+    if (savingPicksRef.current.has(pick.id)) return null
+    savingPicksRef.current.add(pick.id)
+    // Only this pick is closed or changed, never one that was made since.
+    const replaceOwn = (next: LocationPick | null) =>
+      setNewLocationPick(current => (current?.id === pick.id ? next : current))
+    const session = authSession
+    let tagID = pick.createdTagID
+    try {
+      tagID ??= (await createLocationTag({ name: pick.name, color: pick.color, ...coordinates })).id
+      if (session !== authSession) return null
+      if (pick.activityIDs.length > 0) await assignActivitiesToTag(tagID, pick.activityIDs)
+    } catch (err) {
+      if (session !== authSession) return null
+      console.error('Failed to save location tag:', err)
+      const error = tagID ? 'unassigned' : creationError(err)
+      // The tag may be there, so lists and pins have to show it.
+      // Some of the activities may have it too, and its place follows from them.
+      if (tagID) {
+        syncTagLocation(tagID).catch(() => {})
+        refreshAfterAssignment()
+      } else if (error === 'uncertain') refreshTagList(queryClient)
+      // Its dialog is gone, so the outcome is said elsewhere.
+      if (currentPickIdRef.current !== pick.id) {
+        addToast({
+          type: 'error',
+          title: pick.name,
+          message: saveErrorText(t, error, pick.activityIDs.length),
+          duration: 0,
+        })
+      }
+      // A clicked point has no dialog yet, so one opens there.
+      replaceOwn({ ...pick, dropLngLat: coordinates, createdTagID: tagID, error })
+      return error
+    } finally {
+      savingPicksRef.current.delete(pick.id)
+    }
+    if (session !== authSession) return null
+    if (pick.dropLngLat && currentPickIdRef.current === pick.id) setSelectedLocationTagId(tagID)
+    syncTagLocation(tagID).catch(() => {})
     refreshAfterAssignment()
-    setNewLocationPick(null)
+    replaceOwn(null)
+    return null
   }
 
   // Crosshair mode for new location tag
@@ -389,6 +427,7 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
         if (!lngLat) return
         setShowIndoorAssign(false)
         setNewLocationPick({
+          id: ++lastPickIdRef.current,
           name: '',
           color: DEFAULT_LOCATION_TAG_COLOR,
           activityIDs,
@@ -426,7 +465,7 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
       locationTags,
       onClose: () => setShowIndoorAssign(false),
       onPickLocation: (name: string, color: string, activityIDs: string[]) => {
-        setNewLocationPick({ name, color, activityIDs })
+        setNewLocationPick({ id: ++lastPickIdRef.current, name, color, activityIDs })
         setShowIndoorAssign(false)
       },
     },
@@ -445,8 +484,8 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
       },
       newLocationPick,
       cancelDrop: () => setNewLocationPick(null),
-      confirmDrop: (name: string, color: string) => {
-        if (!newLocationPick?.dropLngLat || !name.trim()) return
+      confirmDrop: async (name: string, color: string) => {
+        if (!newLocationPick?.dropLngLat || !name.trim()) return null
         return saveLocation({ ...newLocationPick, name: name.trim(), color }, newLocationPick.dropLngLat)
       },
       tagMergeDialog,

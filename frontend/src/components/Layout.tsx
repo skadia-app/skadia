@@ -5,6 +5,7 @@ import { Link, matchPath, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import ActiveJobsIndicator from '@/components/ActiveJobsIndicator'
 import { EmailVerifiedBanner } from '@/components/EmailVerifiedBanner'
+import ErrorBoundary from '@/components/ErrorBoundary'
 import HealthEntryDialog from '@/components/health/HealthEntryDialog'
 import ImportHub from '@/components/ImportHub'
 import NotificationCenter from '@/components/NotificationCenter'
@@ -429,6 +430,16 @@ function HealthEntryButton() {
   )
 }
 
+// A page that fails to render must leave the header and its navigation in place.
+function PageContent() {
+  const { key } = useLocation()
+  return (
+    <ErrorBoundary resetKey={key}>
+      <Outlet />
+    </ErrorBoundary>
+  )
+}
+
 export default function Layout() {
   const { t } = useTranslation()
   const { theme, toggle } = useTheme()
@@ -515,7 +526,7 @@ export default function Layout() {
       <EmailVerifiedBanner />
 
       <main className="flex-1 max-w-7xl mx-auto w-full px-4 py-6">
-        <Outlet />
+        <PageContent />
       </main>
     </div>
   )

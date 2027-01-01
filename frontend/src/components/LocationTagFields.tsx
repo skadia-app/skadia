@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useId, type Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 import ColorPicker from '@/components/ColorPicker'
 import { tagColorPalette } from '@/lib/tagUtils'
@@ -16,6 +16,7 @@ interface LocationTagFieldsProps {
   nameError?: string
   autoFocus?: boolean
   onEnter?: () => void
+  inputRef?: Ref<HTMLInputElement>
 }
 
 export function LocationTagFields({
@@ -29,11 +30,13 @@ export function LocationTagFields({
   nameError,
   autoFocus,
   onEnter,
+  inputRef,
 }: LocationTagFieldsProps) {
   const { t } = useTranslation()
   const errorId = useId()
   const input = (
     <input
+      ref={inputRef}
       type="text"
       value={name}
       onChange={e => onNameChange(e.target.value)}

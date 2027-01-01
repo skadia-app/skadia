@@ -70,6 +70,7 @@ describe('LiftSection', () => {
     vi.clearAllMocks()
     // Default: return empty candidates list
     mockApiFetch.mockResolvedValue({
+      ok: true,
       json: () => Promise.resolve([]),
     })
   })
@@ -78,9 +79,9 @@ describe('LiftSection', () => {
     const candidates = makeCandidates([{ ascent_m: 200, descent_m: 180, confirmed: false }])
     mockApiFetch.mockImplementation((url: string) => {
       if (url.includes('/lifts/candidates')) {
-        return Promise.resolve({ json: () => Promise.resolve(candidates) })
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(candidates) })
       }
-      return Promise.resolve({ json: () => Promise.resolve({}) })
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) })
     })
 
     render(<LiftSection activity={makeActivity()} onToggleExclude={async () => {}} />, { wrapper })
@@ -94,7 +95,10 @@ describe('LiftSection', () => {
 
   it('shows the start of a lift in the time zone of the activity', async () => {
     mockApiFetch.mockImplementation((url: string) =>
-      Promise.resolve({ json: () => Promise.resolve(url.includes('/lifts/candidates') ? makeCandidates([{}]) : {}) }),
+      Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve(url.includes('/lifts/candidates') ? makeCandidates([{}]) : {}),
+      }),
     )
     render(<LiftSection activity={makeActivity({ timezone: 'Asia/Tokyo' })} onToggleExclude={async () => {}} />, {
       wrapper,
@@ -110,9 +114,9 @@ describe('LiftSection', () => {
     ])
     mockApiFetch.mockImplementation((url: string) => {
       if (url.includes('/lifts/candidates')) {
-        return Promise.resolve({ json: () => Promise.resolve(candidates) })
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(candidates) })
       }
-      return Promise.resolve({ json: () => Promise.resolve({}) })
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) })
     })
 
     render(<LiftSection activity={makeActivity({ lift_count: 2 })} onToggleExclude={async () => {}} />, { wrapper })
@@ -140,7 +144,7 @@ describe('LiftSection', () => {
     ])
     mockApiFetch.mockImplementation((url: string) => {
       if (url.includes('/lifts/candidates')) {
-        return Promise.resolve({ json: () => Promise.resolve(candidates) })
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(candidates) })
       }
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) })
     })
@@ -197,7 +201,7 @@ describe('LiftSection', () => {
   })
 
   it('shows singular Liftfahrt for liftCount === 1', async () => {
-    mockApiFetch.mockResolvedValue({ json: () => Promise.resolve([]) })
+    mockApiFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve([]) })
 
     render(<LiftSection activity={makeActivity({ lift_count: 1 })} onToggleExclude={async () => {}} />, { wrapper })
 
@@ -208,7 +212,7 @@ describe('LiftSection', () => {
   })
 
   it('shows plural Liftfahrten for liftCount === 2', async () => {
-    mockApiFetch.mockResolvedValue({ json: () => Promise.resolve([]) })
+    mockApiFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve([]) })
 
     render(<LiftSection activity={makeActivity({ lift_count: 2 })} onToggleExclude={async () => {}} />, { wrapper })
 
@@ -216,8 +220,24 @@ describe('LiftSection', () => {
     expect(headline).toBeTruthy()
   })
 
+  it('says that the candidates could not be loaded and reads them again on request', async () => {
+    let answer = () => new Response('boom', { status: 500 })
+    mockApiFetch.mockImplementation(async () => answer())
+
+    render(<LiftSection activity={makeActivity({ lift_count: 1 })} onToggleExclude={async () => {}} />, { wrapper })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Die erkannten Liftfahrten konnten nicht geladen werden.',
+    )
+
+    answer = () => new Response(JSON.stringify(makeCandidates([{}])))
+    fireEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
+    expect(await screen.findByText(/✓ Bestätigen/)).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('treats null candidate responses as an empty list', async () => {
-    mockApiFetch.mockResolvedValue({ json: () => Promise.resolve(null) })
+    mockApiFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(null) })
 
     render(<LiftSection activity={makeActivity({ lift_count: 1 })} onToggleExclude={async () => {}} />, { wrapper })
 
@@ -232,7 +252,7 @@ describe('LiftSection', () => {
     ])
     mockApiFetch.mockImplementation((url: string) => {
       if (url.includes('/lifts/candidates')) {
-        return Promise.resolve({ json: () => Promise.resolve(candidates) })
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(candidates) })
       }
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) })
     })
@@ -253,7 +273,7 @@ describe('LiftSection', () => {
     const candidates = makeCandidates([{ id: 'h-0', source: 'heuristic', confirmed: false, rejected_by_user: false }])
     mockApiFetch.mockImplementation((url: string) => {
       if (url.includes('/lifts/candidates')) {
-        return Promise.resolve({ json: () => Promise.resolve(candidates) })
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(candidates) })
       }
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) })
     })
@@ -273,7 +293,7 @@ describe('LiftSection', () => {
     const candidates = makeCandidates([{ id: 'h-0', source: 'heuristic', confirmed: false, rejected_by_user: false }])
     mockApiFetch.mockImplementation((url: string) => {
       if (url.includes('/lifts/candidates')) {
-        return Promise.resolve({ json: () => Promise.resolve(candidates) })
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(candidates) })
       }
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) })
     })

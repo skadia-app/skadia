@@ -1,4 +1,4 @@
-import { Fragment } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router-dom'
 import type { Activity } from '@/api/types'
@@ -31,6 +31,8 @@ interface ActivityTableProps {
   onOpenMenu: (state: ContextMenuState) => void
   onQuickEdit: (activity: Activity) => void
   onConflictClick: (activity: Activity) => void
+  /** Stands in place of the rows while there are none. */
+  emptyContent?: ReactNode
 }
 
 export function ActivityTable({
@@ -47,6 +49,7 @@ export function ActivityTable({
   onOpenMenu,
   onQuickEdit,
   onConflictClick,
+  emptyContent,
 }: ActivityTableProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -364,6 +367,8 @@ export function ActivityTable({
           ))}
         </tbody>
       </table>
+      {/* Outside the table, which can be wider than a phone screen. */}
+      {activities.length === 0 && emptyContent && <div className="px-4 py-12">{emptyContent}</div>}
     </div>
   )
 }

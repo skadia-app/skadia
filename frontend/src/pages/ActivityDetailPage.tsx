@@ -29,6 +29,7 @@ import ActivityCharts, { type ZoomRange } from '@/components/ActivityCharts'
 import GeoTagsList from '@/components/GeoTagsList'
 import ActivityPhotoSection from '@/components/ActivityPhotoSection'
 import ClimbsSection from '@/components/ClimbsSection'
+import ErrorBoundary from '@/components/ErrorBoundary'
 import IntervalSection from '@/components/IntervalSection'
 import StopsSection from '@/components/StopsSection'
 import EnrichmentStatusSection from '@/components/EnrichmentStatusSection'
@@ -36,9 +37,9 @@ import ActivitySegments from '@/components/ActivitySegments'
 import DetectedLapsTable from '@/components/DetectedLapsTable'
 import LiftSection from '@/components/LiftSection'
 import LiftReviewModal from '@/components/lift/LiftReviewModal'
+import { useLiftCandidates } from '@/components/lift/useLiftCandidates'
 import { apiFetch } from '@/lib/auth'
 import { throwOnApiResponse } from '@/api/client'
-import type { LiftCandidate } from '@/api/types'
 import { fetchActivityBestEfforts } from '@/api/bestEfforts'
 import { ActivityPartLoadError } from '@/components/activity/ActivityPartLoadError'
 import { ChartTabs } from '@/components/activity/ChartTabs'
@@ -53,10 +54,13 @@ import { featureAvailable } from '@/lib/deploymentCapabilities'
 export function shouldRenderLiftSection(
   activity: Pick<Activity, 'lift_count' | 'lift_detection_osm_override' | 'lift_detection_heuristic_override'>,
   unreviewedCandidateCount: number,
+  candidatesFailed = false,
 ): boolean {
   const detectionDisabledForActivity =
     activity.lift_detection_osm_override === false && activity.lift_detection_heuristic_override === false
-  return (activity.lift_count ?? 0) > 0 || unreviewedCandidateCount > 0 || detectionDisabledForActivity
+  return (
+    (activity.lift_count ?? 0) > 0 || unreviewedCandidateCount > 0 || detectionDisabledForActivity || candidatesFailed
+  )
 }
 
 export default function ActivityDetailPage() {
@@ -118,14 +122,12 @@ export default function ActivityDetailPage() {
 
   // Lift candidates are needed for review modal trigger logic and for restoring
   // the review entry point after an activity-specific detection override.
-  const { data: liftCandidates } = useQuery<LiftCandidate[]>({
-    queryKey: ['lift-candidates', activeActivityId],
-    queryFn: async () => {
-      const data = await apiFetch(`/api/v1/activities/${activeActivityId}/lifts/candidates`).then(r => r.json())
-      return Array.isArray(data) ? data : []
-    },
-    enabled: !!activeActivityId && !!activity,
+  const { data: liftCandidates, errorUpdateCount: liftCandidateFailures } = useLiftCandidates(activeActivityId, {
+    enabled: !!activity,
   })
+  // Holds while a retry runs, too: the section asks again when it appears, and
+  // following the momentary error state would take it away and bring it back for ever.
+  const liftCandidatesFailed = liftCandidates === undefined && liftCandidateFailures > 0
 
   const unreviewedLiftCandidateCount = (liftCandidates ?? []).filter(c => !c.confirmed && !c.rejected_by_user).length
 
@@ -274,15 +276,17 @@ export default function ActivityDetailPage() {
       )}
 
       {activity.sport_type !== 'multisport' && (
-        <ActivityTrackDetail
-          activity={activity}
-          streams={streams}
-          streamsLoading={streamsLoading}
-          hoverIndex={hoverIndex}
-          zoomRange={zoomRange}
-          hiddenModules={effectiveHiddenModules}
-          detail={trackDetail}
-        />
+        <ErrorBoundary resetKey={activity.id}>
+          <ActivityTrackDetail
+            activity={activity}
+            streams={streams}
+            streamsLoading={streamsLoading}
+            hoverIndex={hoverIndex}
+            zoomRange={zoomRange}
+            hiddenModules={effectiveHiddenModules}
+            detail={trackDetail}
+          />
+        </ErrorBoundary>
       )}
 
       {/* Photos */}
@@ -292,25 +296,27 @@ export default function ActivityDetailPage() {
       {streams && streams.length > 0 && (
         <>
           <DerivedValuesNote variant="charts" valueCheck={valueCheck} />
-          <ChartTabs streams={streams}>
-            {activeTab => (
-              <ActivityCharts
-                streams={streams}
-                onHover={setHoverIndex}
-                onZoomChange={setZoomRange}
-                sunriseAt={activity.sunrise_at}
-                sunsetAt={activity.sunset_at}
-                defaultXMode={!activity.has_gps ? 'time' : 'distance'}
-                highlightRange={hoveredClimbRange}
-                speedMode={speedMode}
-                onSpeedModeChange={handleSpeedModeChange}
-                sportType={activity.sport_type}
-                activeTab={activeTab}
-                gearEvents={sportDetail.events}
-                activityId={activity.id}
-              />
-            )}
-          </ChartTabs>
+          <ErrorBoundary resetKey={activity.id}>
+            <ChartTabs streams={streams}>
+              {activeTab => (
+                <ActivityCharts
+                  streams={streams}
+                  onHover={setHoverIndex}
+                  onZoomChange={setZoomRange}
+                  sunriseAt={activity.sunrise_at}
+                  sunsetAt={activity.sunset_at}
+                  defaultXMode={!activity.has_gps ? 'time' : 'distance'}
+                  highlightRange={hoveredClimbRange}
+                  speedMode={speedMode}
+                  onSpeedModeChange={handleSpeedModeChange}
+                  sportType={activity.sport_type}
+                  activeTab={activeTab}
+                  gearEvents={sportDetail.events}
+                  activityId={activity.id}
+                />
+              )}
+            </ChartTabs>
+          </ErrorBoundary>
         </>
       )}
 
@@ -330,7 +336,7 @@ export default function ActivityDetailPage() {
       <IntervalSection activityId={activity.id} sportType={activity.sport_type} />
 
       {/* Lift rides */}
-      {shouldRenderLiftSection(activity, unreviewedLiftCandidateCount) ? (
+      {shouldRenderLiftSection(activity, unreviewedLiftCandidateCount, liftCandidatesFailed) ? (
         <LiftSection
           activity={activity}
           onToggleExclude={async v => {
@@ -382,7 +388,10 @@ export default function ActivityDetailPage() {
 
       <ActivitySensorMeasurements measurements={measurements} />
 
-      <ActivityTrackPiP activity={activity} streams={streams} hoverIndex={hoverIndex} detail={trackDetail} />
+      {/* The small map only repeats the large one, which reports its own failure. */}
+      <ErrorBoundary resetKey={activity.id} fallback={<></>}>
+        <ActivityTrackPiP activity={activity} streams={streams} hoverIndex={hoverIndex} detail={trackDetail} />
+      </ErrorBoundary>
     </div>
   )
 }

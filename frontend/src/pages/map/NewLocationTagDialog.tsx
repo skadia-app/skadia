@@ -1,7 +1,6 @@
 import { useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
-import { ApiError } from '@/api/client'
 import { createLocationTag, type Tag } from '@/api/tags'
 import { DEFAULT_LOCATION_TAG_COLOR, LocationTagFields } from '@/components/LocationTagFields'
 import { TagListStatus } from '@/components/TagListStatus'
@@ -13,15 +12,11 @@ import { findNearbyLocationTags } from '@/lib/geoUtils'
 import { formatMapCoordinates } from '@/lib/mapCoordinates'
 import { useToast } from '@/lib/toast'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { CreationErrorNote, creationError, type CreationError } from './locationCreation'
 import type { useLocationTags } from './useLocationTags'
 
 type Dialogs = ReturnType<typeof useLocationTags>['dialogs']
 type Props = NonNullable<Dialogs['newTag']> & Pick<Dialogs, 'tagListStatus'>
-
-function creationError(error: unknown) {
-  if (!(error instanceof ApiError)) return 'uncertain'
-  return error.status === 409 ? 'conflict' : 'failed'
-}
 
 export function NewLocationTagDialog({
   point,
@@ -37,7 +32,7 @@ export function NewLocationTagDialog({
   const titleId = useId()
   const [name, setName] = useState('')
   const [color, setColor] = useState(DEFAULT_LOCATION_TAG_COLOR)
-  const [error, setError] = useState<'conflict' | 'failed' | 'uncertain' | null>(null)
+  const [error, setError] = useState<CreationError | null>(null)
   const [saving, setSaving] = useState(false)
   const sending = useRef(false)
   const dirty = Boolean(name) || color.toLowerCase() !== DEFAULT_LOCATION_TAG_COLOR
@@ -106,11 +101,7 @@ export function NewLocationTagDialog({
           nameError={error === 'conflict' ? t('map.locationMenu.tagConflict') : undefined}
           placeholder={t('map.locationTags.locationNamePlaceholder')}
         />
-        {error && error !== 'conflict' && (
-          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-            {error === 'uncertain' ? t('map.locationMenu.tagUncertain') : t('map.locationMenu.tagError')}
-          </p>
-        )}
+        <CreationErrorNote error={error} />
         <div className="flex flex-wrap justify-end gap-2">
           <button
             type="button"

@@ -628,7 +628,11 @@
       "total": "{{total}} au total",
       "fusionCandidates_one": "1 groupe à décider",
       "fusionCandidates_other": "{{displayCount}} groupes à décider",
-      "workouts": "Entraînements"
+      "workouts": "Entraînements",
+      "loadFailed": "Impossible de charger les activités.",
+      "empty": "Pas encore d’activités.",
+      "importLink": "Importer des activités",
+      "noMatches": "Aucune activité ne correspond à ta recherche et à tes filtres."
     },
     "search": {
       "placeholder": "Rechercher..."
@@ -919,6 +923,8 @@
       "tagConflict": "Un tag porte déjà ce nom.",
       "tagError": "Impossible de créer le tag de lieu.",
       "tagUncertain": "Le tag de lieu a peut-être été enregistré. Vérifie la liste des tags avant de réessayer.",
+      "tagUnassigned_one": "Le tag de lieu a été créé, mais {{count}} activité n’a peut-être pas été attribuée.",
+      "tagUnassigned_other": "Le tag de lieu a été créé, mais {{count}} activités n’ont peut-être pas été attribuées.",
       "coordinateSearchFormat": "Saisis la latitude et la longitude, par exemple 12.5, -45.25.",
       "coordinateSearchRange": "La latitude est limitée à ±85.0511 et la longitude à ±180.",
       "mouseCoordinates": "Coordonnées du pointeur",
@@ -12867,7 +12873,8 @@
     "undoTitle": "Les trajets en remontée confirmés comptent dans les statistiques de l’activité et les statistiques globales. Annuler retire la confirmation ; le candidat reste disponible et peut être confirmé à nouveau.",
     "undo": "Annuler",
     "detectedPrompt": "{{count}} trajets détectés - merci de confirmer :",
-    "liftElevation": "Remontée ↑ / ↓"
+    "liftElevation": "Remontée ↑ / ↓",
+    "loadFailed": "Impossible de charger les trajets en remontée détectés."
   },
   "activityEditor": {
     "loading": "Chargement de l’activité…",

@@ -628,7 +628,11 @@
       "total": "{{total}} en total",
       "fusionCandidates_one": "1 grupo por decidir",
       "fusionCandidates_other": "{{displayCount}} grupos por decidir",
-      "workouts": "Entrenamientos"
+      "workouts": "Entrenamientos",
+      "loadFailed": "No se pudieron cargar las actividades.",
+      "empty": "Todavía no hay actividades.",
+      "importLink": "Importar actividades",
+      "noMatches": "Ninguna actividad coincide con tu búsqueda y tus filtros."
     },
     "search": {
       "placeholder": "Buscar..."
@@ -919,6 +923,8 @@
       "tagConflict": "Ya existe un tag con este nombre.",
       "tagError": "No se ha podido crear el tag de ubicación.",
       "tagUncertain": "Puede que el tag de ubicación se haya guardado. Comprueba la lista de tags antes de volver a intentarlo.",
+      "tagUnassigned_one": "Se ha creado el tag de ubicación, pero puede que {{count}} actividad no se haya asignado.",
+      "tagUnassigned_other": "Se ha creado el tag de ubicación, pero puede que {{count}} actividades no se hayan asignado.",
       "coordinateSearchFormat": "Introduce la latitud y la longitud, por ejemplo 12.5, -45.25.",
       "coordinateSearchRange": "La latitud se limita a ±85.0511 y la longitud a ±180.",
       "mouseCoordinates": "Coordenadas del puntero",
@@ -12867,7 +12873,8 @@
     "undoTitle": "Los trayectos en remonte confirmados cuentan en las estadísticas de la actividad y totales. Deshacer retira la confirmación; el candidato permanece y se puede confirmar de nuevo.",
     "undo": "Deshacer",
     "detectedPrompt": "{{count}} trayectos detectados - confirma:",
-    "liftElevation": "Remonte ↑ / ↓"
+    "liftElevation": "Remonte ↑ / ↓",
+    "loadFailed": "No se pudieron cargar los trayectos en remonte detectados."
   },
   "activityEditor": {
     "loading": "Cargando actividad...",

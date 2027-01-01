@@ -628,7 +628,11 @@
       "total": "{{total}} gesamt",
       "fusionCandidates_one": "1 Gruppe offen",
       "fusionCandidates_other": "{{displayCount}} Gruppen offen",
-      "workouts": "Workouts"
+      "workouts": "Workouts",
+      "loadFailed": "Die Aktivitäten konnten nicht geladen werden.",
+      "empty": "Noch keine Aktivitäten.",
+      "importLink": "Aktivitäten importieren",
+      "noMatches": "Keine Aktivität passt zu Suche und Filtern."
     },
     "search": {
       "placeholder": "Suchen..."
@@ -919,6 +923,8 @@
       "tagConflict": "Es gibt bereits einen Tag mit diesem Namen.",
       "tagError": "Der Standort-Tag konnte nicht angelegt werden.",
       "tagUncertain": "Möglicherweise wurde der Standort-Tag gespeichert. Prüfe die Tagliste, bevor du es erneut versuchst.",
+      "tagUnassigned_one": "Der Standort-Tag wurde angelegt, aber {{count}} Aktivität wurde möglicherweise nicht zugewiesen.",
+      "tagUnassigned_other": "Der Standort-Tag wurde angelegt, aber {{count}} Aktivitäten wurden möglicherweise nicht zugewiesen.",
       "coordinateSearchFormat": "Gib Breite und Länge ein, zum Beispiel 12.5, -45.25.",
       "coordinateSearchRange": "Zulässige Breite bis ±85.0511, Länge bis ±180.",
       "mouseCoordinates": "Mauskoordinaten",
@@ -12867,7 +12873,8 @@
     "undoTitle": "Bestätigte Liftfahrten zählen in den Aktivitäts- und Gesamtstatistiken. Rückgängig macht die Bestätigung zurück; der Kandidat bleibt erhalten und kann erneut bestätigt werden.",
     "undo": "Rückgängig",
     "detectedPrompt": "{{count}} erkannte Fahrten - bitte bestätigen:",
-    "liftElevation": "Lift ↑ / ↓"
+    "liftElevation": "Lift ↑ / ↓",
+    "loadFailed": "Die erkannten Liftfahrten konnten nicht geladen werden."
   },
   "activityEditor": {
     "loading": "Lade Aktivität...",

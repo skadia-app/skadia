@@ -1,9 +1,10 @@
-import { useState, useRef, KeyboardEvent } from 'react'
+import { useState, useRef, useLayoutEffect, KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { SendHorizonal, Square } from 'lucide-react'
 
 interface ChatInputProps {
-  onSend: (message: string) => void
+  /** Resolves to false when the message was not delivered. */
+  onSend: (message: string) => Promise<boolean>
   onCancel?: () => void
   disabled?: boolean
   placeholder?: string
@@ -14,28 +15,27 @@ export default function ChatInput({ onSend, onCancel, disabled, placeholder }: C
   const [value, setValue] = useState('')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
-  const handleSend = () => {
+  // Follows the value, so that cleared and restored text resize the field too.
+  useLayoutEffect(() => {
+    const el = textareaRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    if (value) el.style.height = Math.min(el.scrollHeight, 120) + 'px'
+  }, [value])
+
+  const handleSend = async () => {
     const trimmed = value.trim()
     if (!trimmed || disabled) return
-    onSend(trimmed)
     setValue('')
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto'
-    }
+    if (await onSend(trimmed)) return
+    // Give the text back, unless something new has been typed by now.
+    setValue(current => current || value)
   }
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       handleSend()
-    }
-  }
-
-  const handleInput = () => {
-    const el = textareaRef.current
-    if (el) {
-      el.style.height = 'auto'
-      el.style.height = Math.min(el.scrollHeight, 120) + 'px'
     }
   }
 
@@ -47,7 +47,6 @@ export default function ChatInput({ onSend, onCancel, disabled, placeholder }: C
           value={value}
           onChange={e => setValue(e.target.value)}
           onKeyDown={handleKeyDown}
-          onInput={handleInput}
           disabled={disabled}
           maxLength={2000}
           rows={1}

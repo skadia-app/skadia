@@ -628,7 +628,11 @@
       "total": "{{total}} total",
       "fusionCandidates_one": "1 group open",
       "fusionCandidates_other": "{{displayCount}} groups open",
-      "workouts": "Workouts"
+      "workouts": "Workouts",
+      "loadFailed": "Activities could not be loaded.",
+      "empty": "No activities yet.",
+      "importLink": "Import activities",
+      "noMatches": "No activity matches your search and filters."
     },
     "search": {
       "placeholder": "Search..."
@@ -919,6 +923,8 @@
       "tagConflict": "A tag with this name already exists.",
       "tagError": "Could not create the location tag.",
       "tagUncertain": "The location tag may have been saved. Check the tag list before trying again.",
+      "tagUnassigned_one": "The location tag was created, but {{count}} activity may not have been assigned.",
+      "tagUnassigned_other": "The location tag was created, but {{count}} activities may not have been assigned.",
       "coordinateSearchFormat": "Enter latitude and longitude, for example 12.5, -45.25.",
       "coordinateSearchRange": "Latitude is limited to ±85.0511 and longitude to ±180.",
       "mouseCoordinates": "Pointer coordinates",
@@ -12867,7 +12873,8 @@
     "undoTitle": "Confirmed lift rides count in activity and total statistics. Undo reverts the confirmation; the candidate remains and can be confirmed again.",
     "undo": "Undo",
     "detectedPrompt": "{{count}} detected rides - please confirm:",
-    "liftElevation": "Lift ↑ / ↓"
+    "liftElevation": "Lift ↑ / ↓",
+    "loadFailed": "The detected lift rides could not be loaded."
   },
   "activityEditor": {
     "loading": "Loading activity...",

@@ -628,7 +628,11 @@
       "total": "{{total}} totali",
       "fusionCandidates_one": "1 gruppo da decidere",
       "fusionCandidates_other": "{{displayCount}} gruppi da decidere",
-      "workouts": "Allenamenti"
+      "workouts": "Allenamenti",
+      "loadFailed": "Impossibile caricare le attività.",
+      "empty": "Ancora nessuna attività.",
+      "importLink": "Importa attività",
+      "noMatches": "Nessuna attività corrisponde alla ricerca e ai filtri."
     },
     "search": {
       "placeholder": "Cerca..."
@@ -919,6 +923,8 @@
       "tagConflict": "Esiste già un tag con questo nome.",
       "tagError": "Impossibile creare il tag di luogo.",
       "tagUncertain": "Il tag di luogo potrebbe essere stato salvato. Controlla l’elenco dei tag prima di riprovare.",
+      "tagUnassigned_one": "Il tag di luogo è stato creato, ma {{count}} attività potrebbe non essere stata assegnata.",
+      "tagUnassigned_other": "Il tag di luogo è stato creato, ma {{count}} attività potrebbero non essere state assegnate.",
       "coordinateSearchFormat": "Inserisci latitudine e longitudine, ad esempio 12.5, -45.25.",
       "coordinateSearchRange": "La latitudine è limitata a ±85.0511 e la longitudine a ±180.",
       "mouseCoordinates": "Coordinate del puntatore",
@@ -12867,7 +12873,8 @@
     "undoTitle": "Le corse in impianto confermate contano nelle statistiche dell’attività e totali. Annulla rimuove la conferma; il candidato resta disponibile e può essere confermato di nuovo.",
     "undo": "Annulla",
     "detectedPrompt": "{{count}} corse rilevate - conferma:",
-    "liftElevation": "Impianto ↑ / ↓"
+    "liftElevation": "Impianto ↑ / ↓",
+    "loadFailed": "Impossibile caricare le corse in impianto rilevate."
   },
   "activityEditor": {
     "loading": "Caricamento dell’attività...",

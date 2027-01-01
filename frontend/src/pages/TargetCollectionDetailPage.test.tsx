@@ -4,7 +4,7 @@ import '@testing-library/jest-dom'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import TargetCollectionDetailPage from './TargetCollectionDetailPage'
-import type { TargetCollectionDetail } from '@/api/targetObjects'
+import { addTargetCollectionMember, type TargetCollectionDetail } from '@/api/targetObjects'
 
 const mocks = vi.hoisted(() => ({
   me: { user_id: 'viewer-1', is_admin: false },
@@ -156,6 +156,27 @@ describe('TargetCollectionDetailPage permissions', () => {
         }),
       ),
     )
+  })
+
+  it('keeps the entered member when adding it fails and clears it after success', async () => {
+    mocks.collection = { ...mocks.collection, effective_permissions: ['manage_members'] }
+    vi.mocked(addTargetCollectionMember).mockRejectedValueOnce(new Error('offline'))
+
+    renderPage()
+    const add = await screen.findByRole('button', { name: 'Hinzufügen' })
+    const kind = add.closest('form')!.querySelector('select')!
+    fireEvent.change(kind, { target: { value: 'external_ref' } })
+    const reference = screen.getByPlaceholderText('Referenz')
+    fireEvent.change(reference, { target: { value: 'ref-12' } })
+
+    fireEvent.click(add)
+    await waitFor(() => expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' })))
+    expect(reference).toHaveValue('ref-12')
+
+    vi.mocked(addTargetCollectionMember).mockResolvedValueOnce({} as never)
+    await waitFor(() => expect(add).toBeEnabled())
+    fireEvent.click(add)
+    await waitFor(() => expect(reference).toHaveValue(''))
   })
 
   it('shows a read-only permission audit for delegated collection access', async () => {

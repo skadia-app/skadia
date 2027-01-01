@@ -182,6 +182,25 @@ describe('LiftReviewModal', () => {
     expect(screen.getByText(/Prüfen/)).toBeTruthy()
   })
 
+  it('shows an error instead of crashing when the candidates cannot be loaded', async () => {
+    let answer = () =>
+      new Response(JSON.stringify({ error: 'boom' }), { status: 500, headers: { 'Content-Type': 'application/json' } })
+    mockApiFetch.mockImplementation(async () => answer())
+
+    render(<LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={[]} />, { wrapper })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Die erkannten Liftfahrten konnten nicht geladen werden.',
+    )
+    expect(screen.queryByText(/Keine Liftfahrten gefunden/)).toBeNull()
+
+    answer = () =>
+      new Response(JSON.stringify(twoHeuristicCandidates), { headers: { 'Content-Type': 'application/json' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
+    expect(await screen.findByText('L02')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('opens directly in review mode when there are no candidates', () => {
     render(
       <LiftReviewModal

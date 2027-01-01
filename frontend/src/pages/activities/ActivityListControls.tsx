@@ -2,6 +2,7 @@ import { format } from 'date-fns'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import ActivityFilters from '@/components/ActivityFilters'
+import { LoadFailed } from '@/components/gear/workshop/readState'
 import { Pill } from '@/components/ui/Pill'
 import type { useActivitiesListing } from './useActivitiesListing'
 import { fmtNumber } from '@/lib/format'
@@ -199,18 +200,31 @@ export function ActivityListHeader({ listing }: ActivityListHeaderProps) {
 }
 
 interface ActivityListSentinelProps {
-  listing: Pick<Listing, 'activities' | 'hasNextPage' | 'isFetchingNextPage' | 'sentinelRef' | 'total'>
+  listing: Pick<
+    Listing,
+    | 'activities'
+    | 'hasNextPage'
+    | 'isFetching'
+    | 'isFetchingNextPage'
+    | 'loadFailed'
+    | 'retryLoad'
+    | 'sentinelRef'
+    | 'total'
+  >
 }
 
 export function ActivityListSentinel({ listing }: ActivityListSentinelProps) {
   const { t, i18n } = useTranslation()
-  const { activities, hasNextPage, isFetchingNextPage, sentinelRef, total } = listing
+  const { activities, hasNextPage, isFetching, isFetchingNextPage, loadFailed, retryLoad, sentinelRef, total } = listing
   return (
     <div ref={sentinelRef} className="flex justify-center py-6">
       {isFetchingNextPage && (
         <span className="text-sm text-neutral-400">{t('activities.infiniteScroll.loadingMore')}</span>
       )}
-      {!hasNextPage && activities.length > 0 && (
+      {loadFailed && !isFetching && activities.length > 0 && (
+        <LoadFailed onRetry={retryLoad} text={t('activities.page.loadFailed')} />
+      )}
+      {!hasNextPage && !loadFailed && activities.length > 0 && (
         <span className="text-sm text-neutral-400">
           {t('activities.infiniteScroll.allLoaded', {
             total: total == null ? undefined : fmtNumber(total, {}, i18n.language),
