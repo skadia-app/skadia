@@ -137,3 +137,18 @@ async def test_woken_waiter_remains_protected_until_its_release(monkeypatch):
             waiter.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await waiter
+
+
+@pytest.mark.asyncio
+async def test_heartbeat_stops_once_the_message_is_settled():
+    msg = SimpleNamespace(is_acked=False, in_progress=AsyncMock())
+
+    async def work():
+        await asyncio.sleep(0.01)
+        beats = msg.in_progress.await_count
+        assert beats > 0
+        msg.is_acked = True
+        await asyncio.sleep(0.01)
+        assert msg.in_progress.await_count == beats, "A renewal would replace the delay of a returned message"
+
+    await nats_runtime.run_with_in_progress_heartbeat(msg, work(), 1, 0.001)

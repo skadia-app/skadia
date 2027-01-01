@@ -1,5 +1,6 @@
 """Document queue processing, storage metadata, and completion persistence."""
 
+import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
@@ -11,12 +12,14 @@ from db import ACTIVE_FILE_SQL
 from enrichment.document_vlm import RetryableDocumentError, _PDFPageCache
 from nats_runtime import (
     MAX_RETRIES,
+    RETURN_DELAY_SECONDS,
     _BoundedSemaphoreMap,
     _decode_or_ack,
     _metrics,
     _should_give_up,
     _track_active,
     _valid_uuid,
+    job_slots,
 )
 
 logger = logging.getLogger("nats_consumer")
@@ -26,6 +29,11 @@ MAX_CONCURRENT_PER_USER = 2
 # Per-user semaphores for rate limiting (bounded: max _SEM_MAP_CAP entries).
 # Single asyncio event-loop required; do not access from multiple loops.
 _user_semaphores = _BoundedSemaphoreMap(MAX_CONCURRENT_PER_USER)
+
+# Documents may run for many minutes. Keep them below the shared limit so that
+# they never take the slots of photos and analytics as well.
+MAX_CONCURRENT_DOCUMENTS = 3
+_document_semaphore = asyncio.Semaphore(MAX_CONCURRENT_DOCUMENTS)
 
 
 async def _load_document_file_metadata(pool, file_id: str, user_id: str, doc_id: str) -> dict | None:
@@ -148,6 +156,28 @@ async def _skip_document_processing_in_core(pool, doc_id: str, user_id: str, fil
     await _complete_document_import_log(pool, doc_id, user_id, file_id, False, "skipped", skipped=True)
 
 
+async def _return_document_message(msg: Any, *, get_pool: Callable[..., Awaitable[Any]]) -> None:
+    """Return a message whose handler was cancelled, or give up after the last delivery."""
+    if not _should_give_up(msg):
+        await msg.nak(delay=RETURN_DELAY_SECONDS)
+        return
+    data = await _decode_or_ack(msg, "document message")
+    if data is None:
+        return
+    doc_id = _valid_uuid(data.get("doc_id", ""))
+    user_id = _valid_uuid(data.get("user_id", ""))
+    file_id = _valid_uuid(data.get("file_id", ""))
+    if doc_id and user_id:
+        try:
+            pool = await get_pool()
+            await _update_document_processing_status(pool, "failed", doc_id, user_id, file_id)
+            await _complete_document_import_log(pool, doc_id, user_id, file_id or "", False)
+        except Exception as e:
+            logger.warning("failed to settle document %s at shutdown: %s", doc_id, e)
+    logger.error("Shutdown ended the last delivery of document %s, giving up", doc_id)
+    await msg.ack()
+
+
 async def _process_document_message(
     msg: Any,
     nc: nats.NATS,
@@ -157,11 +187,15 @@ async def _process_document_message(
     process_document: Callable[..., Awaitable[Any]],
     _full_only_processing_disabled: Callable[[], bool],
     _stop_if_full_processing_unavailable: Callable[..., Awaitable[bool]],
-    _run_with_in_progress_heartbeat: Callable[..., Awaitable[Any]],
+    shared_semaphore: asyncio.Semaphore,
+    heartbeat_seconds: float,
     markdown_timeout_seconds: float,
     process_timeout_seconds: float,
 ) -> None:
-    """Process a document-uploaded NATS message."""
+    """Process a document-uploaded NATS message.
+
+    The caller must not hold a slot of *shared_semaphore*.
+    """
     data = await _decode_or_ack(msg, "document message")
     if data is None:
         return
@@ -211,8 +245,7 @@ async def _process_document_message(
     user_id = valid_user_id
     file_id = valid_file_id
 
-    sem = _user_semaphores[user_id]
-    async with sem:
+    async with job_slots(msg, heartbeat_seconds, _user_semaphores, user_id, _document_semaphore, shared_semaphore):
         with _track_active():
             markdown_status = ""
             try:
@@ -250,8 +283,7 @@ async def _process_document_message(
                     markdown_status = "completed"
                     logger.info("reusing extracted_markdown for document %s", doc_id)
                 else:
-                    markdown = await _run_with_in_progress_heartbeat(
-                        msg,
+                    markdown = await asyncio.wait_for(
                         convert_document_to_markdown(
                             extracted_text=extracted_text,
                             storage_backend=storage_metadata["storage_backend"],
@@ -278,8 +310,7 @@ async def _process_document_message(
                     markdown_status = "failed"
 
                 extraction_text = markdown or extracted_text
-                success = await _run_with_in_progress_heartbeat(
-                    msg,
+                success = await asyncio.wait_for(
                     process_document(
                         pool=pool,
                         doc_id=doc_id,
