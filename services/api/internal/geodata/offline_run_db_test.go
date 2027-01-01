@@ -1299,7 +1299,8 @@ func TestOfflineRun_CellFailures(t *testing.T) {
 	h.area("om-east", omEast, 9, true)
 	h.area("om-a", omA, 9, true)
 	h.host.setStatus(http.StatusServiceUnavailable)
-	if err := h.run(true); !errors.As(err, &failed) || failed.failed != 1 {
+	var open *offlineSourceError
+	if err := h.run(true); !errors.As(err, &open) || open.open != 2 || open.failed != 0 {
 		t.Fatalf("run with the upstream down = %v", err)
 	}
 	r := h.row(omFirst.String())
@@ -1310,15 +1311,85 @@ func TestOfflineRun_CellFailures(t *testing.T) {
 		t.Fatalf("second recorded or built although left: %+v", r)
 	}
 	h.host.setStatus(0)
-	// An automatic run skips the cell until its retry time; an admin's
-	// run takes it.
-	h.mustRun(false)
+	// An automatic run skips the cell until its retry time and names it as
+	// open; an admin's run takes it.
+	if err := h.run(false); !errors.As(err, &open) || open.open != 1 || open.failed != 0 {
+		t.Fatalf("automatic run = %v", err)
+	}
 	if errCode(h.row(omFirst.String())) != CodeUpstreamUnavailable || len(h.row(omSecond.String()).Inputs) != 2 {
 		t.Fatalf("automatic run: first %+v second %+v", h.row(omFirst.String()), h.row(omSecond.String()))
 	}
 	h.mustRun(true)
 	if r := h.row(omFirst.String()); r.Err != nil || len(r.Inputs) != 2 {
 		t.Fatalf("admin run: %+v", r)
+	}
+}
+
+// A move is due and the source cannot be opened: with open parts the run
+// fails with a code of its own, records nothing on the parts, and the next
+// run builds them. Without open parts it succeeds with a note.
+func TestOfflineRun_MoveWithoutAUsableSource(t *testing.T) {
+	cells := []offlinemap.CellID{cellW, cellE}
+	for _, tc := range []struct {
+		name          string
+		breakSource   func(h *omHarness)
+		failure, note string
+		// recorded: the open cell tried its own build and names the reason.
+		recorded string
+	}{
+		{"unreachable", func(h *omHarness) { h.host.setStatus(http.StatusServiceUnavailable) },
+			MessageOfflineSourceUnavailable, MessageOfflineMoveUnavailable, ""},
+		{"later format", func(h *omHarness) {
+			future := synthOfflineArchive(h.t, cells, 10, "5.0.0")
+			h.host.set(h.monday, future)
+			h.host.set(h.latest, future)
+			h.host.set(omOldBuild, nil)
+		}, MessageOfflineFormatUnsupported, MessageOfflineMoveUnsupported, CodeSchemaMismatch},
+		{"earlier format", func(h *omHarness) {
+			past := synthOfflineArchive(h.t, cells, 10, "3.0.0")
+			h.host.set(h.monday, past)
+			h.host.set(h.latest, past)
+			h.host.set(omOldBuild, nil)
+		}, MessageOfflineSourceUnavailable, MessageOfflineMoveUnavailable, CodeSchemaMismatch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newOmHarness(t)
+			h.area("om-a", omA, 8, true)
+			h.buildOld()
+			tc.breakSource(h)
+			message := func() string { return h.rep.msgs[len(h.rep.msgs)-1].code }
+
+			// Only the move is due: the published map stays.
+			h.mustRun(false)
+			if message() != tc.note || h.built(cellW.String()) != omOldBuild {
+				t.Fatalf("move only: message %q, cell on %q", message(), h.built(cellW.String()))
+			}
+
+			// A new area is an open part.
+			h.area("om-east", omEast, 8, true)
+			var open *offlineSourceError
+			if err := h.run(false); !errors.As(err, &open) || open.open != 1 {
+				t.Fatalf("run with an open part = %v", err)
+			}
+			if message() != tc.failure {
+				t.Fatalf("message = %q, want %q", message(), tc.failure)
+			}
+			if got := errCode(h.row(cellE.String())); got != tc.recorded || h.built(cellE.String()) != "" {
+				t.Fatalf("open cell: error %q, build %q", got, h.built(cellE.String()))
+			}
+			if h.built(cellW.String()) != omOldBuild {
+				t.Fatalf("published cell on %q", h.built(cellW.String()))
+			}
+
+			// The source is back: the next automatic run builds the rest.
+			h.host.setStatus(0)
+			h.host.set(h.monday, h.archive)
+			h.host.set(h.latest, h.archive)
+			h.mustRun(false)
+			if h.built(cellE.String()) == "" || h.built(cellW.String()) == omOldBuild {
+				t.Fatalf("next run: west %q east %q", h.built(cellW.String()), h.built(cellE.String()))
+			}
+		})
 	}
 }
 
@@ -1329,8 +1400,12 @@ func TestOfflineRun_SchemaMismatch(t *testing.T) {
 	h.host.set(h.monday, future)
 	h.host.set(h.latest, future)
 	err := h.run(false)
-	if _, ok := errors.AsType[*offlineCellsFailedError](err); !ok {
+	// The overview and the cell are missing, and only an update helps.
+	if open, ok := errors.AsType[*offlineSourceError](err); !ok || open.open != 2 {
 		t.Fatalf("run = %v", err)
+	}
+	if m := h.rep.msgs[len(h.rep.msgs)-1]; m.code != MessageOfflineFormatUnsupported || m.params["open"] != 2 || m.params["failed"] != 0 {
+		t.Fatalf("message = %+v", m)
 	}
 	r := h.row("overview")
 	if errCode(r) != CodeSchemaMismatch || r.Err.Params["version"] != "5.0.0" || r.NextAttemptAt != nil {
@@ -1338,6 +1413,117 @@ func TestOfflineRun_SchemaMismatch(t *testing.T) {
 	}
 	if h.state().TargetBuild != nil {
 		t.Fatal("a build of another major became the target")
+	}
+}
+
+// The first build without a usable source names the source, not a number of
+// failed cells.
+func TestOfflineRun_FirstBuildWithoutAReachableSource(t *testing.T) {
+	h := newOmHarness(t)
+	h.area("om-a", omA, 8, true)
+	h.host.setStatus(http.StatusServiceUnavailable)
+	var open *offlineSourceError
+	if err := h.run(false); !errors.As(err, &open) || open.open != 2 {
+		t.Fatalf("run = %v", err)
+	}
+	if m := h.rep.msgs[len(h.rep.msgs)-1]; m.code != MessageOfflineSourceUnavailable || m.params["open"] != 2 {
+		t.Fatalf("message = %+v", m)
+	}
+	h.host.setStatus(0)
+	h.mustRun(true)
+	if h.built(cellW.String()) == "" {
+		t.Fatal("not built once the source was back")
+	}
+}
+
+// An automatic run leaves a cell that failed because of the source alone until
+// its retry time. The requested part is missing all the same, so the run does
+// not end as successful, also when no move is due.
+func TestOfflineRun_LaterRunStillNamesTheSource(t *testing.T) {
+	h := newOmHarness(t)
+	h.area("om-a", omA, 8, true)
+	h.mustRun(false)
+	h.area("om-east", omEast, 8, true)
+	h.host.setStatus(http.StatusServiceUnavailable)
+	for run := 1; run <= 2; run++ {
+		var open *offlineSourceError
+		if err := h.run(false); !errors.As(err, &open) || open.open != 1 || open.failed != 0 {
+			t.Fatalf("run %d = %v, want the missing cell", run, err)
+		}
+		if m := h.rep.msgs[len(h.rep.msgs)-1]; m.code != MessageOfflineSourceUnavailable {
+			t.Fatalf("run %d: message = %+v", run, m)
+		}
+		if got := errCode(h.row(cellE.String())); got != CodeUpstreamUnavailable {
+			t.Fatalf("run %d: cell error %q", run, got)
+		}
+	}
+	// A stored format mismatch still asks for an update.
+	h.exec(`UPDATE geo_offline_cells SET error = '{"code": "schema_mismatch", "params": {"version": "5.0.0", "supported": 4}}' WHERE cell = $1`, cellE.String())
+	if err := h.run(false); err == nil || h.rep.msgs[len(h.rep.msgs)-1].code != MessageOfflineFormatUnsupported {
+		t.Fatalf("run = %v, message %+v", err, h.rep.msgs[len(h.rep.msgs)-1])
+	}
+}
+
+// The source is not to blame for a cell that waits for a decision or for its
+// retry time after a failure of another kind.
+func TestOfflineRun_OtherStoredFailuresAreNotTheSource(t *testing.T) {
+	for name, set := range map[string]string{
+		"timeout":     `error = '{"code": "timeout"}'`,
+		"disk_low":    `error = '{"code": "disk_low"}'`,
+		"interrupted": `error = '{"code": "interrupted"}'`,
+		"retry time":  `error = '{"code": "store_failed"}', next_attempt_at = now() + interval '20 hours'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newOmHarness(t)
+			h.area("om-a", omA, 8, true)
+			h.buildOld()
+			h.area("om-east", omEast, 8, true)
+			h.exec(`INSERT INTO geo_offline_cells (cell) VALUES ($1)`, cellE.String())
+			h.exec(`UPDATE geo_offline_cells SET `+set+` WHERE cell = $1`, cellE.String())
+			h.host.setStatus(http.StatusServiceUnavailable)
+			h.mustRun(false)
+			if m := h.rep.msgs[len(h.rep.msgs)-1]; m.code != MessageOfflineMoveUnavailable {
+				t.Fatalf("message = %+v, want the note on the move", m)
+			}
+
+			// One more part, in cellF, and the source is to blame for it.
+			h.area("om-far", BBox{MinLon: 24, MinLat: 46, MaxLon: 25, MaxLat: 47}, 8, true)
+			var open *offlineSourceError
+			if err := h.run(false); !errors.As(err, &open) || open.open != 1 || open.failed != 1 {
+				t.Fatalf("run = %v, want one open part and one other failure", err)
+			}
+			if h.built(cellW.String()) != omOldBuild {
+				t.Fatal("the published cell changed")
+			}
+		})
+	}
+}
+
+// Cells that failed for another reason are told apart from those the source
+// is to blame for.
+func TestOfflineRun_SourceErrorCountsOtherFailures(t *testing.T) {
+	h := newOmHarness(t)
+	h.area("om-row", omRow, 8, true)
+	// The first of three cells does not fit on the disk, then the source goes.
+	full := ""
+	h.disk = func(tasks.DiskNeed) tasks.DiskCheck {
+		units := h.units()
+		if unit := units[len(units)-1]; full == "" && unit != "overview" {
+			full = unit
+			h.host.setStatus(http.StatusServiceUnavailable)
+		}
+		return tasks.DiskCheck{OK: full == ""}
+	}
+	var open *offlineSourceError
+	err := h.run(false)
+	if !errors.As(err, &open) || open.failed != 1 || open.open != 2 {
+		t.Fatalf("run = %v, want one failure of another reason besides two open parts", err)
+	}
+	if m := h.rep.msgs[len(h.rep.msgs)-1]; m.params["failed"] != 1 || m.params["open"] != 2 {
+		t.Fatalf("message = %+v", m)
+	}
+	if got := errCode(h.row(full)); got != CodeInsufficientDisk {
+		t.Fatalf("cell %s: error %q", full, got)
 	}
 }
 

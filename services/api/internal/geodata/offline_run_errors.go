@@ -41,6 +41,53 @@ func (e *offlineCellsFailedError) Error() string {
 	return fmt.Sprintf("offline map: %d of %d cells failed", e.failed, e.total)
 }
 
+// offlineSourceError is the error of a run that left requested parts of the
+// map open because the source was not usable; failed cells had another reason.
+type offlineSourceError struct {
+	open, failed int
+	cause        error
+}
+
+func (e *offlineSourceError) Error() string {
+	return fmt.Sprintf("offline map: source not usable, %d requested parts missing or out of date, %d cells failed for another reason: %v",
+		e.open, e.failed, e.cause)
+}
+
+func (e *offlineSourceError) Unwrap() error { return e.cause }
+
+// newerSchema reports a build of a later tile schema than this version
+// renders: only an update of the application helps. A build of an earlier
+// schema goes away with a newer build of the source.
+func newerSchema(err error) bool {
+	m, ok := errors.AsType[*offlinemap.SchemaMismatchError](err)
+	return ok && m.Version.Major > m.Supported
+}
+
+// isSourceCode reports whether a cell's failure code blames the source.
+func isSourceCode(code string) bool {
+	return code == CodeUpstreamUnavailable || code == CodeUpstreamBuildGone || code == CodeSchemaMismatch
+}
+
+// storedSourceErr is the error of an earlier run that recorded info.
+func storedSourceErr(info *ErrorInfo) error {
+	if version, ok := info.Params["version"].(string); ok && info.Code == CodeSchemaMismatch {
+		if major, ok := schemaMajorOf(&version); ok {
+			return &offlinemap.SchemaMismatchError{
+				Version: offlinemap.SchemaVersion{Raw: version, Major: major}, Supported: offlinemap.SchemaMajor,
+			}
+		}
+	}
+	return fmt.Errorf("%s: %s", info.Code, info.Message)
+}
+
+// noteSourceErr keeps why the source was not usable: the first reason, or one
+// that only an update of the application solves.
+func (r *offlineRun) noteSourceErr(err error) {
+	if r.sourceCause == nil || newerSchema(err) && !newerSchema(r.sourceCause) {
+		r.sourceCause = err
+	}
+}
+
 var (
 	// errOfflineFenced: a publish found the run's job no longer running or
 	// the cell no longer claimed by it (fencing); the run stops.
@@ -121,6 +168,11 @@ func (r *offlineRun) fail(ctx context.Context, cell, code string, params map[str
 		return err
 	}
 	r.failed++
+	if isSourceCode(code) {
+		r.noteSourceErr(cause)
+	} else {
+		r.otherFailed = append(r.otherFailed, cell)
+	}
 	slog.Warn("geodata: offline map cell failed", "cell", cell, "code", code, "error", cause)
 	return nil
 }

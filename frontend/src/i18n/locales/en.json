@@ -15691,7 +15691,9 @@
       "segments_not_replaced_one": "{{count}} unreadable routing segment could not be replaced; BRouter calculates no routes there. The next run tries again. Check the free disk space and the details. If that does not help, switch between “Download” and “Build on this server” under Server standard, or remove BRouter routing from the area.",
       "segments_not_replaced_other": "{{count}} unreadable routing segments could not be replaced; BRouter calculates no routes there. The next run tries again. Check the free disk space and the details. If that does not help, switch between “Download” and “Build on this server” under Server standard, or remove BRouter routing from the area.",
       "offline_cells_failed_one": "{{count}} of {{total}} cells of the offline map failed; the offline map under Data shows the reason.",
-      "offline_cells_failed_other": "{{count}} of {{total}} cells of the offline map failed; the offline map under Data shows the reasons."
+      "offline_cells_failed_other": "{{count}} of {{total}} cells of the offline map failed; the offline map under Data shows the reasons.",
+      "offline_source_unavailable": "The source of the offline map was not reachable or offered no suitable build. Requested parts are still missing or out of date; the next run tries again.",
+      "offline_format_unsupported": "The newest build of the offline map has a format this version of Skadia does not render. Requested parts are still missing or out of date. Update Skadia, then the next run loads them."
     },
     "plan": {
       "title": "What happens",
@@ -16519,6 +16521,8 @@
       "legacyConfirmBlocked": "Possible only once the offline map can be built. {{reason}}",
       "overviewName": "Overview",
       "progress": "Offline map: {{cell}} ({{done}} of {{total}} done)",
+      "move_unavailable": "The offline map stays on its current build: the source was not reachable or offered no suitable build. The next run tries again.",
+      "move_unsupported": "The offline map stays on its current build: the newest one has a format this version of Skadia does not render. Update Skadia to load it.",
       "unavailableReasons": {
         "no_worker": "No running instance has the offline map directory mounted.",
         "store_unwritable": "The offline map storage is not writable.",

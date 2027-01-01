@@ -15691,7 +15691,9 @@
       "segments_not_replaced_one": "No se ha podido reemplazar {{count}} segmento de enrutamiento ilegible; BRouter no calcula rutas allí. La próxima ejecución lo vuelve a intentar. Comprueba el espacio libre en disco y los detalles. Si el problema continúa, cambia entre «Descargar» y «Construir en este servidor» en Estándar del servidor o quita el enrutamiento BRouter de la zona.",
       "segments_not_replaced_other": "No se han podido reemplazar {{count}} segmentos de enrutamiento ilegibles; BRouter no calcula rutas allí. La próxima ejecución lo vuelve a intentar. Comprueba el espacio libre en disco y los detalles. Si el problema continúa, cambia entre «Descargar» y «Construir en este servidor» en Estándar del servidor o quita el enrutamiento BRouter de la zona.",
       "offline_cells_failed_one": "{{count}} de {{total}} celdas del mapa sin conexión ha fallado; el mapa sin conexión en Datos muestra el motivo.",
-      "offline_cells_failed_other": "{{count}} de {{total}} celdas del mapa sin conexión han fallado; el mapa sin conexión en Datos muestra los motivos."
+      "offline_cells_failed_other": "{{count}} de {{total}} celdas del mapa sin conexión han fallado; el mapa sin conexión en Datos muestra los motivos.",
+      "offline_source_unavailable": "La fuente del mapa sin conexión no era accesible o no ofrecía un estado compatible. Algunas partes solicitadas aún faltan o están desactualizadas; la siguiente ejecución lo intentará de nuevo.",
+      "offline_format_unsupported": "El estado más reciente del mapa sin conexión tiene un formato que esta versión de Skadia no representa. Algunas partes solicitadas aún faltan o están desactualizadas. Actualiza Skadia y la siguiente ejecución las cargará."
     },
     "plan": {
       "title": "Qué va a pasar",
@@ -16519,6 +16521,8 @@
       "legacyConfirmBlocked": "Solo es posible cuando el mapa sin conexión puede construirse. {{reason}}",
       "overviewName": "Vista general",
       "progress": "Mapa sin conexión: {{cell}} ({{done}} de {{total}} terminados)",
+      "move_unavailable": "El mapa sin conexión sigue en su estado actual: la fuente no era accesible o no ofrecía un estado compatible. La siguiente ejecución lo intentará de nuevo.",
+      "move_unsupported": "El mapa sin conexión sigue en su estado actual: el más reciente tiene un formato que esta versión de Skadia no representa. Actualiza Skadia para cargarlo.",
       "unavailableReasons": {
         "no_worker": "Ninguna instancia en ejecución tiene montado el directorio del mapa sin conexión.",
         "store_unwritable": "El almacenamiento del mapa sin conexión no admite escritura.",
