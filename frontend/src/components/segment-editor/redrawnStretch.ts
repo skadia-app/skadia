@@ -68,13 +68,14 @@ export function planRedraw(
 
   const [join, leave] = isBackwards ? [last, first] : [first, last]
   const joined: Stroke = { ...stroke, from: join }
-  const points = strokePoints(joined, leave)
+  const drawn = strokeLine(joined, leave)
+  const points = strokePoints(joined, leave, drawn)
   if (isBackwards) points.reverse()
 
   const replacement = replacePoints(pointIndex, fixed, finish, first, last, points)
   const { before, after } = replacement
   if (before + replacement.points.length + pointIndex.length - after > MAX_LINE_POINTS) return 'noRoom'
-  return { ...replacement, dropped, drawn: strokeLine(joined, leave) }
+  return { ...replacement, dropped, drawn }
 }
 
 /** Points nearby are where the stretch begins and ends, so that no bit of the line is left beside it. */

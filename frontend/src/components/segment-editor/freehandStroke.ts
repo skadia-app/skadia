@@ -91,8 +91,8 @@ export function strokeLine({ samples, from, startZoom, zoom }: Stroke, to: Posit
 }
 
 /** The points for the line, without those that it already has where the stroke begins or ends. */
-export function strokePoints(stroke: Stroke, to: Position | null = null): Position[] {
-  const points = simplified(strokeLine(stroke, to), px(TOLERANCE_PX, stroke.maxZoom))
+export function strokePoints(stroke: Stroke, to: Position | null = null, line = strokeLine(stroke, to)): Position[] {
+  const points = simplified(line, px(TOLERANCE_PX, stroke.maxZoom))
   return points
     .slice(stroke.from ? 1 : 0, to ? Math.max(0, points.length - 1) : undefined)
     .map(({ lng, lat }) => ({ lng, lat }))
