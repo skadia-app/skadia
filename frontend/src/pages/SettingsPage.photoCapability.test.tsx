@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
     isPending: false,
   },
   getCapabilities: vi.fn(),
+  previewSize: 'wqhd',
 }))
 
 vi.mock('@/hooks/useCapabilities', () => ({
@@ -34,7 +35,7 @@ vi.mock('@/providers/UserProvider', () => ({
 vi.mock('@/lib/useEnrichmentSettings', () => ({
   useEnrichmentSettings: () => ({
     settings: {
-      photo_preview_size: 'wqhd',
+      photo_preview_size: mocks.previewSize,
       video_clip_frames: 4,
       auto_title_display_policy: 'source_unless_generic',
       enable_auto_naming: true,
@@ -86,11 +87,31 @@ function renderWithQueryClient(children: ReactNode) {
 describe('PhotoPreviewSection deployment capabilities', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.previewSize = 'wqhd'
     mocks.capabilities = {
       features: {
         photo_embeddings: { configured: false, available: false, reason: 'core_profile' },
       },
     }
+  })
+
+  it('offers the preview sizes by their longest edge and saves the chosen one', () => {
+    render(<PhotoPreviewSection />)
+
+    const sizes = screen.getAllByRole('button').filter(button => button.hasAttribute('aria-pressed'))
+    expect(sizes.map(button => button.textContent)).toEqual(['1920 px', '2560 px', '3840 px', 'Original'])
+    expect(screen.getByRole('button', { name: '2560 px' })).toHaveAttribute('aria-pressed', 'true')
+
+    screen.getByRole('button', { name: '1920 px' }).click()
+    expect(mocks.mutation.mutate).toHaveBeenCalledWith({ photo_preview_size: '1080p' }, expect.anything())
+  })
+
+  it('shows the default for an unknown stored size without writing it back', () => {
+    mocks.previewSize = 'legacy'
+    render(<PhotoPreviewSection />)
+
+    expect(screen.getByRole('button', { name: '2560 px' })).toHaveAttribute('aria-pressed', 'true')
+    expect(mocks.mutation.mutate).not.toHaveBeenCalled()
   })
 
   it('keeps preview recompute visible but hides photo embedding controls in Core', () => {

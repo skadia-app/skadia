@@ -10,6 +10,7 @@ import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { useCapabilities } from '@/hooks/useCapabilities'
 
 const PREVIEW_SIZE_OPTIONS = [
+  { value: '1080p', labelKey: 'settingsPage.photo.previewSizes.1080p' },
   { value: 'wqhd', labelKey: 'settingsPage.photo.previewSizes.wqhd' },
   { value: '4k', labelKey: 'settingsPage.photo.previewSizes.4k' },
   { value: 'original', labelKey: 'settingsPage.photo.previewSizes.original' },
@@ -57,17 +58,23 @@ export function PhotoPreviewSection() {
     }
   }
 
-  const currentSize = settings?.photo_preview_size ?? 'wqhd'
+  const currentSize =
+    PREVIEW_SIZE_OPTIONS.find(option => option.value === settings?.photo_preview_size)?.value ?? 'wqhd'
   const savedFrames = settings?.video_clip_frames ?? 4
 
   return (
     <SettingsSection title={t('settingsPage.photo.title')} description={t('settingsPage.photo.description')}>
       {isError && !settings && <LoadFailed text={t('settingsPage.analysis.loadFailed')} onRetry={refetch} />}
 
-      <div className="inline-flex rounded-lg border border-neutral-200 dark:border-neutral-700 overflow-hidden">
-        {PREVIEW_SIZE_OPTIONS.map(({ value, labelKey }, idx) => (
+      <div
+        role="group"
+        aria-label={t('settingsPage.photo.title')}
+        className="grid grid-cols-2 sm:grid-cols-4 sm:w-fit gap-px rounded-lg bg-neutral-200 dark:bg-neutral-700 border border-neutral-200 dark:border-neutral-700 overflow-hidden"
+      >
+        {PREVIEW_SIZE_OPTIONS.map(({ value, labelKey }) => (
           <button
             key={value}
+            aria-pressed={currentSize === value}
             onClick={() =>
               mutation.mutate(
                 { photo_preview_size: value },
@@ -76,8 +83,6 @@ export function PhotoPreviewSection() {
             }
             disabled={!settings || mutation.isPending}
             className={`px-4 py-1.5 text-sm font-medium whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
-              idx > 0 ? 'border-l border-neutral-200 dark:border-neutral-700' : ''
-            } ${
               currentSize === value
                 ? 'bg-accent-DEFAULT text-white'
                 : 'bg-white dark:bg-neutral-900 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800'

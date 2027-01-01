@@ -6578,7 +6578,7 @@
     },
     "photo": {
       "title": "Tamaño de vista previa de fotos",
-      "description": "Resolución máxima para vistas de galería. Solo se crea una imagen de vista previa separada si el original es más grande.",
+      "description": "Lado más largo de la imagen de vista previa. Los valores más grandes muestran más detalle en pantallas grandes, pero necesitan más almacenamiento. «Original» muestra la propia foto.",
       "settingSaved": "Ajuste guardado",
       "previewGenerationStarted": "Generación de vistas previas y thumbnails iniciada",
       "previewGenerationPartialFailure": "La generación solo pudo iniciarse parcialmente",
@@ -6593,8 +6593,9 @@
       "recomputeEmbeddings": "Reindexar búsqueda de imágenes",
       "recomputeEmbeddingsDescription": "Calcula embeddings AI para todas las fotos (permite búsqueda semántica por contenido).",
       "previewSizes": {
-        "wqhd": "WQHD",
-        "4k": "4K",
+        "1080p": "1920 px",
+        "wqhd": "2560 px",
+        "4k": "3840 px",
         "original": "Original"
       }
     },
