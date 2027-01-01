@@ -29,7 +29,7 @@ func SearchPhotosByContentTool() *Tool {
 		Group:       GroupDocumentsPhotos,
 		Rights:      rightsIn(agent.ScopePhotos),
 		ForeignText: ForeignTextExternal,
-		Description: "Search the user's activity photos by visual content using text embeddings.",
+		Description: "Search the user's activity photos by visual content using text embeddings. Returns the closest photos, best first, even if none shows the subject. similarity only orders them and is normally low.",
 		InputSchema: searchPhotosInputSchema,
 		Permission:  PermissionRead,
 		AuditMode:   AuditNone,
