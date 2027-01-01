@@ -247,6 +247,12 @@ func (s *Service) storeActivityPhotoDerivatives(ctx context.Context, userID, pho
 // the user already has the photo, is still to assign it or discarded it
 // (status: "duplicate").
 func (s *Service) ProcessOrphanPhoto(ctx context.Context, userID string, photoBytes []byte, meta PhotoMetadata) (*OrphanResult, error) {
+	return s.ProcessOrphanPhotoWithOptions(ctx, userID, photoBytes, meta, PhotoProcessOptions{})
+}
+
+// ProcessOrphanPhotoWithOptions is ProcessOrphanPhoto for a photo that may have
+// to be left out (status: "left_out").
+func (s *Service) ProcessOrphanPhotoWithOptions(ctx context.Context, userID string, photoBytes []byte, meta PhotoMetadata, opts PhotoProcessOptions) (*OrphanResult, error) {
 	file := readPhotoFile(photoBytes, meta)
 	takenAt, err := PhotoSearchTime(ctx, s.DB, userID, file.own.TakenAt)
 	if err != nil {
@@ -260,10 +266,14 @@ func (s *Service) ProcessOrphanPhoto(ctx context.Context, userID string, photoBy
 	if takenAt != nil {
 		activityID, err := s.DB.FindActivityIDAtTime(ctx, userID, *takenAt)
 		if err != nil {
+			if opts.LeaveOut {
+				return nil, fmt.Errorf("find activity of orphan photo: %w", err)
+			}
 			slog.Warn("importer: FindActivityIDAtTime failed", "reason", importdiag.LogReason(err))
 		}
 		if activityID != "" {
-			result, err := s.processPhotoFile(ctx, userID, activityID, file, PhotoProcessOptions{FoundByTime: true})
+			opts.FoundByTime = true
+			result, err := s.processPhotoFile(ctx, userID, activityID, file, opts)
 			if err != nil {
 				return nil, fmt.Errorf("process orphan photo (matched): %w", err)
 			}
@@ -290,6 +300,9 @@ func (s *Service) ProcessOrphanPhoto(ctx context.Context, userID string, photoBy
 	}
 	if known {
 		return &OrphanResult{Status: "duplicate"}, nil
+	}
+	if opts.LeaveOut {
+		return &OrphanResult{Status: "left_out"}, nil
 	}
 
 	ct := file.source.ContentType

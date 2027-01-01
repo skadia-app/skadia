@@ -3,6 +3,7 @@ package strava
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -104,6 +105,27 @@ func reportShared(ctx context.Context, params ImportParams, result *ImportResult
 	}
 }
 
+// reportRefused counts a row whose recording the import leaves out because it
+// was deleted, and reports whether err says so. The row can still have its
+// activity, for example as a leg of a deleted multisport activity, or it never
+// had one because another row stood for the recording.
+func (r exportRow) reportRefused(ctx context.Context, params ImportParams, result *ImportResult, tracker *database.ImportTracker, err error) bool {
+	if !errors.Is(err, importer.ErrDeletedRecording) && !errors.Is(err, importer.ErrLegsKept) {
+		return false
+	}
+	if activityID, lookupErr := params.DB.GetActivityIDByStravaID(ctx, params.UserID, r.id); lookupErr == nil {
+		reportShared(ctx, params, result, tracker, r, activityID, false)
+		return true
+	}
+	if errors.Is(err, importer.ErrDeletedRecording) {
+		if deleted, lookupErr := deletedActivities(ctx, params, []exportRow{r}); lookupErr == nil && !deleted[r.id] {
+			result.LeaveOut(ctx, tracker, importutil.ReviewSharedDeleted, r.label(ctx, params, "")())
+			return true
+		}
+	}
+	return result.SkipDeleted(ctx, tracker, err, r.label(ctx, params, ""))
+}
+
 // partsImport is a recording that was divided into the activities of its rows.
 type partsImport struct {
 	*importer.DividedResult
@@ -130,6 +152,7 @@ func (r *activityRows) importParts(ctx context.Context, params ImportParams, fil
 	store, failed := file.store(params, importer.ActivitySchemaTagsInputFromData(file.format, "strava", first))
 	p.DividedResult, err = params.ImportService.ProcessDividedRecording(ctx, params.UserID, p.parts, file.format, file.name, importer.ImportMetadata{
 		SourcePlatform: "strava", ConflictStrategy: params.Options.ConflictStrategy, PreserveExistingSport: true, StoreOriginal: store,
+		SkipDeleted: !params.Options.IncludeDeleted, SharedRecording: true,
 	})
 	if err != nil {
 		return nil, failed(), err

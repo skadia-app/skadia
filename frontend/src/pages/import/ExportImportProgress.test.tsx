@@ -129,10 +129,23 @@ describe('ExportImportProgress', () => {
           failed: 0,
           review: [{ reason: 'route_deleted', count: 1, names: ['Synthetic route'] }],
         },
+        {
+          kind: 'media',
+          created: 0,
+          skipped: 4,
+          open: 0,
+          failed: 0,
+          review: [
+            { reason: 'media_deleted', count: 3, names: [] },
+            { reason: 'recording_deleted', count: 1, names: [] },
+          ],
+        },
       ],
     })
     expect(screen.getByText(/1 deleted route was skipped/)).toBeInTheDocument()
     expect(screen.getByText('Synthetic route')).toBeInTheDocument()
+    expect(screen.getByText(/3 photos and videos of deleted activities were not imported/)).toBeInTheDocument()
+    expect(screen.getByText(/1 activity in the export belongs to a recording you deleted/)).toBeInTheDocument()
     expect(screen.getByText(/2 .*deleted/)).toBeInTheDocument()
     expect(screen.getByText('2026-01-02, 2026-01-03')).toBeInTheDocument()
     expect(screen.getByText(/1 multisport activity .*kept its legs/)).toBeInTheDocument()

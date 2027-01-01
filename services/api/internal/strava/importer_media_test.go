@@ -35,9 +35,9 @@ func TestMediaClaimedByDifferentActivitiesIsNotAssigned(t *testing.T) {
 		{"601", "media/shared.jpg|media/skipped.jpg"},
 		{"603", "media/skipped.jpg|media/unknown.jpg"},
 	}}}
-	got := buildMediaActivityMap(t.Context(), ImportParams{Source: src, DB: db, UserID: userID})
-	if want := map[string]string{"own": ids[601], "twice": ids[601]}; !maps.Equal(got, want) {
-		t.Fatalf("media = %v, want %v", got, want)
+	got, _, err := buildMediaActivityMap(t.Context(), ImportParams{Source: src, DB: db, UserID: userID})
+	if want := map[string]string{"own": ids[601], "twice": ids[601]}; err != nil || !maps.Equal(got, want) {
+		t.Fatalf("media = %v, %v, want %v", got, err, want)
 	}
 }
 

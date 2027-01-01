@@ -143,7 +143,7 @@ type PhotoResult struct {
 
 // OrphanResult is returned by ProcessOrphanPhoto.
 type OrphanResult struct {
-	Status       string // "matched" | "queued" | "duplicate"
+	Status       string // "matched" | "queued" | "duplicate" | "left_out"
 	ActivityID   string // only if "matched"
 	QueueEntryID string // only if "queued"
 }

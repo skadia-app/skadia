@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/gpximport"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
@@ -112,6 +113,10 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 	if err != nil {
 		return result, err
 	}
+	deleted, err := deletedActivities(ctx, params, recordings.rows)
+	if err != nil {
+		return result, err
+	}
 	// Recordings that were imported for several rows at once, by content.
 	imported := map[string]sharedImport{}
 	// The first activity of a recording is the one to create it.
@@ -151,6 +156,10 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		labelOf := func(activityID string) func() string {
 			return entry.label(ctx, params, activityID)
 		}
+		if deleted[stravaID] {
+			result.SkipDeleted(ctx, tracker, importer.ErrDeletedRecording, labelOf(""))
+			continue
+		}
 		label := labelOf("")()
 
 		activity := activities.activity(i)
@@ -175,6 +184,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			SourcePlatform:        "strava",
 			ConflictStrategy:      params.Options.ConflictStrategy,
 			PreserveExistingSport: true,
+			SkipDeleted:           !params.Options.IncludeDeleted,
 		}
 		reported := reportedSport(data)
 
@@ -235,6 +245,9 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 				return true
 			}
 			all, failure, err := run()
+			if entry.reportRefused(ctx, params, result, tracker, err) {
+				return true
+			}
 			if err != nil {
 				reason := importutil.SafeErrorReason(err)
 				slog.Warn("strava activities: import of a shared recording failed", "module", "activities", "row", i+1, "format", format, "reason", importutil.LogReason(err))
@@ -359,7 +372,11 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			importMeta.GeneratedOriginal = true
 			importMeta.SaveOriginal = importer.OriginalFileStore(params.ShadowFS, csvSourceFile.entry, csvSourceFile.data)
 		}
+		importMeta.SharedRecording = len(shared) > 1
 		actResult, err := params.ImportService.FinishActivity(ctx, params.UserID, data, fileBytes, format, storedName, importMeta)
+		if entry.reportRefused(ctx, params, result, tracker, err) {
+			continue
+		}
 		if err != nil && !importer.PendingProcessing(err) {
 			failure := importutil.ActivitySaveFailure(err)
 			if failure != importutil.FailedFileNotStored {
@@ -395,6 +412,19 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		"errors", len(result.Errors),
 	)
 	return result, nil
+}
+
+// deletedActivities returns the activities of the service that the import leaves
+// out because the account deleted what was imported from them.
+func deletedActivities(ctx context.Context, params ImportParams, rows []exportRow) (map[int64]bool, error) {
+	if params.Options.IncludeDeleted {
+		return nil, nil
+	}
+	entries := make([]database.ListedEntry, len(rows))
+	for i, row := range rows {
+		entries[i] = database.ListedEntry{ID: row.id, Start: row.start, End: row.end()}
+	}
+	return params.DB.DeletedEntries(ctx, params.UserID, database.StravaEntry, entries)
 }
 
 // ofOtherRow reports whether the stored activity is known as another one of the

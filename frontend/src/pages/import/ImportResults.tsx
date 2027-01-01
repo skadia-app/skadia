@@ -27,7 +27,7 @@ const REVIEW_LINKS: Record<string, string> = {
 }
 
 /** Notes on what the account has deleted. There is no page to settle them on. */
-const LEFT_OUT = new Set(['deleted', 'route_deleted', 'legs_kept'])
+const LEFT_OUT = new Set(['deleted', 'recording_deleted', 'route_deleted', 'media_deleted', 'legs_kept'])
 
 /** Reasons why items were not imported that have a text. */
 const FAILURES = new Set([
