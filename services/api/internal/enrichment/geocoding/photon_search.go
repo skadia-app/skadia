@@ -21,14 +21,14 @@ const DefaultPhotonSearchURL = "https://photon.komoot.io/api"
 // photonSearchTimeout bounds one online search request.
 const photonSearchTimeout = 4 * time.Second
 
+// photonSearchMaxLimit is the most results one search asks for.
+const photonSearchMaxLimit = 20
+
 // photonSearchLimiter is the process-wide rate limiter of the interactive
 // place search, separate from photonLimiter so background reverse geocoding
-// never delays a search. Each user is limited further by the search quota.
+// never delays a search; on the public server both share one limit, see
+// waitPhoton. Each user is limited further by the search quota.
 var photonSearchLimiter = rate.NewLimiter(rate.Limit(2), 2)
-
-// photonSearchLangs are the languages the public instance accepts; it
-// rejects others with HTTP 400.
-var photonSearchLangs = map[string]bool{"de": true, "en": true, "fr": true}
 
 // PhotonSearch is a forward search (geosearch.ForwardSearcher) on a
 // Photon-compatible endpoint.
@@ -79,29 +79,27 @@ func (p *PhotonSearch) ForwardSearch(ctx context.Context, opts geosearch.SearchO
 	}
 	ctx, cancel := context.WithTimeout(ctx, photonSearchTimeout)
 	defer cancel()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if err := photonSearchLimiter.Wait(ctx); err != nil {
+	if err := waitPhoton(ctx, base, photonSearchLimiter); err != nil {
 		return nil, fmt.Errorf("photon search rate-limit wait: %w", err)
 	}
 
 	params := url.Values{}
 	params.Set("q", opts.Query)
 	limit := opts.Limit
-	if limit <= 0 || limit > 20 {
+	if limit <= 0 {
 		limit = 5
 	}
-	params.Set("limit", fmt.Sprint(limit))
+	params.Set("limit", fmt.Sprint(min(limit, photonSearchMaxLimit)))
 	if opts.Near != nil {
 		pt := geosearch.RoundOnlinePoint(*opts.Near)
 		params.Set("lat", fmt.Sprintf("%.1f", pt.Lat))
 		params.Set("lon", fmt.Sprintf("%.1f", pt.Lng))
 	}
-	if photonSearchLangs[opts.Lang] {
-		params.Set("lang", opts.Lang)
+	endpoint, err := completeEndpoint(base, "api", false)
+	if err != nil {
+		return nil, fmt.Errorf("photon search build url: %w", err)
 	}
-	fullURL, err := buildProviderURL(base, params)
+	fullURL, err := buildProviderURL(endpoint, params)
 	if err != nil {
 		return nil, fmt.Errorf("photon search build url: %w", err)
 	}
@@ -110,6 +108,15 @@ func (p *PhotonSearch) ForwardSearch(ctx context.Context, opts geosearch.SearchO
 		return nil, fmt.Errorf("photon search build request: %w", err)
 	}
 	req.Header.Set("User-Agent", CurrentUserAgent())
+	// The interface language, then English; see Photon.Reverse for why not
+	// the lang parameter.
+	if opts.Lang != "" {
+		accept := opts.Lang
+		if accept != "en" {
+			accept += ",en"
+		}
+		req.Header.Set("Accept-Language", accept)
+	}
 	req.Header.Set("Accept", "application/json")
 
 	client := p.Client

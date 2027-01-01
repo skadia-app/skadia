@@ -13,8 +13,8 @@ const GEOCODE_PROVIDER_OPTIONS = [{ value: 'off' }, { value: 'nominatim' }, { va
 type GeocodeProvider = (typeof GEOCODE_PROVIDER_OPTIONS)[number]['value']
 
 const GEOCODE_PLACEHOLDERS: Record<Exclude<GeocodeProvider, 'off'>, string> = {
-  nominatim: 'https://nominatim.openstreetmap.org',
-  photon: 'https://photon.komoot.io',
+  nominatim: 'https://nominatim.openstreetmap.org/reverse',
+  photon: 'https://photon.komoot.io/reverse',
 }
 
 export function GeocodingFallbackSection() {
@@ -35,9 +35,20 @@ export function GeocodingFallbackSection() {
   function handleProviderChange(next: GeocodeProvider) {
     if (!settings) return
     if (next === provider) return
+    // The server drops the address of the service that is left; say which.
     mutation.mutate(
       { geocode_fallback_provider: next },
-      { onSuccess: () => addToast({ type: 'success', title: t('settingsPage.geocoding.saved') }) },
+      {
+        onSuccess: updated => {
+          setUrlLocal(null)
+          const removed = savedUrl !== '' && !updated.geocode_fallback_url
+          addToast({
+            type: 'success',
+            title: t('settingsPage.geocoding.saved'),
+            ...(removed && { message: t('settingsPage.geocoding.urlRemoved', { url: savedUrl }) }),
+          })
+        },
+      },
     )
   }
 

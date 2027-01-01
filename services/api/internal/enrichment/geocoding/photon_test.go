@@ -3,13 +3,17 @@ package geocoding
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"golang.org/x/time/rate"
+
+	"github.com/skadia-app/skadia/services/api/internal/geosearch"
 )
 
 func TestPhotonReverse_FirstFeature(t *testing.T) {
@@ -165,5 +169,131 @@ func TestPhotonReverse_BaseURLWithFragment(t *testing.T) {
 	}
 	if got == nil || got.City != "X" {
 		t.Fatalf("result = %+v, want City=X", got)
+	}
+}
+
+// The lang parameter takes a single language the server has imported and
+// rejects the request otherwise, so the list goes into the header.
+func TestPhotonReverse_AsksForLanguagesInTheHeader(t *testing.T) {
+	var query url.Values
+	var header string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query, header = r.URL.Query(), r.Header.Get("Accept-Language")
+		_, _ = w.Write([]byte(`{"features":[]}`))
+	}))
+	defer srv.Close()
+	p := &Photon{BaseURL: publicEndpoint(t, srv) + "/reverse", Timeout: 2 * time.Second}
+	withRelaxedLimiters(t)
+	for lang, want := range map[string]string{"de,en": "de,en", "": "de,en", "it,en": "it,en"} {
+		if _, err := p.Reverse(context.Background(), 47.2, 11.4, lang); err != nil {
+			t.Fatalf("lang %q: %v", lang, err)
+		}
+		if header != want || query.Has("lang") {
+			t.Errorf("lang %q: header %q and query %v, want header %q and no lang", lang, header, query, want)
+		}
+	}
+}
+
+// Photon answers reverse lookups under /reverse only. An address entered
+// without it gets it added, one that has it stays as entered.
+func TestPhotonReverse_AddsReversePath(t *testing.T) {
+	var path, key string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, key = r.URL.Path, r.URL.Query().Get("key")
+		_, _ = w.Write([]byte(`{"features":[]}`))
+	}))
+	defer srv.Close()
+	base := publicEndpoint(t, srv)
+	withRelaxedLimiters(t)
+	for _, tt := range []struct{ entered, path, key string }{
+		{"", "/reverse", ""},
+		{"/", "/reverse", ""},
+		{"/reverse", "/reverse", ""},
+		{"/reverse/", "/reverse/", ""},
+		{"/photon", "/photon/reverse", ""},
+		{"/photon/", "/photon/reverse", ""},
+		{"/photon/reverse", "/photon/reverse", ""},
+		// The search address of the same server.
+		{"/api", "/reverse", ""},
+		{"/photon/api/", "/photon/reverse", ""},
+		{"/api/reverse", "/api/reverse", ""},
+		{"?key=abc", "/reverse", "abc"},
+		{"/reverse?key=abc", "/reverse", "abc"},
+	} {
+		p := &Photon{BaseURL: base + tt.entered, Timeout: 2 * time.Second}
+		if _, err := p.Reverse(context.Background(), 47.2, 11.4, "de"); err != nil {
+			t.Fatalf("entered %q: %v", tt.entered, err)
+		}
+		if path != tt.path || key != tt.key {
+			t.Errorf("entered %q: path %q key %q, want %q %q", tt.entered, path, key, tt.path, tt.key)
+		}
+		// The cache tells services apart by the address as entered.
+		if p.Endpoint() != base+tt.entered {
+			t.Errorf("entered %q: endpoint %q changed", tt.entered, p.Endpoint())
+		}
+	}
+}
+
+// A town as the hit itself carries its name in name, not in city. The name of
+// any other hit is not a place name.
+func TestPhotonReverse_TakesTheNameOfATownHit(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	p := &Photon{BaseURL: publicEndpoint(t, srv), Timeout: 2 * time.Second}
+	withRelaxedLimiters(t)
+	for properties, want := range map[string]string{
+		`"type":"city","name":"Exampletown","county":"Example County"`:                        "Exampletown",
+		`"type":"house","name":"Example Shop","county":"Example County"`:                      "Example County",
+		`"type":"house","name":"Example Shop","city":"Exampletown","county":"Example County"`: "Exampletown",
+	} {
+		body = `{"features":[{"properties":{` + properties + `}}]}`
+		got, err := p.Reverse(context.Background(), 47.2, 11.4, "de")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got == nil || got.City != want {
+			t.Errorf("%s: result = %+v, want city %q", properties, got, want)
+		}
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The public server allows one request a second, for lookups and search
+// together; other servers keep their own limits. No request leaves the test.
+func TestPublicPhotonIsAskedOnceASecond(t *testing.T) {
+	withRelaxedLimiters(t)
+	withRelaxedSearchLimiter(t)
+	before := photonPublicLimiter
+	photonPublicLimiter = rate.NewLimiter(before.Limit(), before.Burst())
+	t.Cleanup(func() { photonPublicLimiter = before })
+	client := &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"features":[]}`))}, nil
+	})}
+	// Too short to wait for the next token.
+	search := func(base string) error {
+		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		defer cancel()
+		_, err := (&PhotonSearch{BaseURL: base, Client: client}).ForwardSearch(ctx, geosearch.SearchOptions{Query: "x"})
+		return err
+	}
+
+	if _, err := (&Photon{Client: client}).Reverse(t.Context(), 47.2, 11.4, "de"); err != nil {
+		t.Fatal(err)
+	}
+	for _, base := range []string{"", "https://Photon.Komoot.IO./api"} {
+		if err := search(base); err == nil {
+			t.Errorf("search at %q did not wait behind the lookup", base)
+		}
+	}
+	for range 3 {
+		if err := search("https://photon.example.org/api"); err != nil {
+			t.Errorf("own server: %v", err)
+		}
 	}
 }

@@ -37,8 +37,9 @@ const photonSearchSample = `{"type":"FeatureCollection","features":[
 func TestPhotonSearchMapsFeatures(t *testing.T) {
 	withRelaxedSearchLimiter(t)
 	var got url.Values
+	var header string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got = r.URL.Query()
+		got, header = r.URL.Query(), r.Header.Get("Accept-Language")
 		_, _ = w.Write([]byte(photonSearchSample))
 	}))
 	defer srv.Close()
@@ -50,8 +51,8 @@ func TestPhotonSearchMapsFeatures(t *testing.T) {
 		t.Fatal(err)
 	}
 	// O3: the point rounded to one decimal, the language passed on.
-	if got.Get("q") != "Example Street 4" || got.Get("lat") != "12.3" || got.Get("lon") != "45.7" || got.Get("lang") != "de" || got.Get("limit") != "5" {
-		t.Fatalf("query = %v", got)
+	if got.Get("q") != "Example Street 4" || got.Get("lat") != "12.3" || got.Get("lon") != "45.7" || header != "de,en" || got.Get("limit") != "5" {
+		t.Fatalf("query = %v, Accept-Language %q", got, header)
 	}
 	if len(results) != 4 {
 		t.Fatalf("results = %+v, want 4", results)
@@ -81,7 +82,46 @@ func TestPhotonSearchMapsFeatures(t *testing.T) {
 	}
 }
 
-func TestPhotonSearchPassesOnlySupportedLanguages(t *testing.T) {
+func TestPhotonSearchAsksForTheInterfaceLanguage(t *testing.T) {
+	withRelaxedSearchLimiter(t)
+	var got url.Values
+	var header string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, header = r.URL.Query(), r.Header.Get("Accept-Language")
+		_, _ = w.Write([]byte(`{"features":[]}`))
+	}))
+	defer srv.Close()
+	for lang, want := range map[string]string{"de": "de,en", "en": "en", "fr": "fr,en", "it": "it,en", "es": "es,en", "": ""} {
+		if _, err := (&PhotonSearch{BaseURL: srv.URL}).ForwardSearch(context.Background(), geosearch.SearchOptions{Query: "x", Lang: lang}); err != nil {
+			t.Fatal(err)
+		}
+		if header != want || got.Has("lang") || got.Has("lat") {
+			t.Errorf("lang %q: header %q and query %v, want header %q, no lang and no point", lang, header, got, want)
+		}
+	}
+}
+
+// The operator may give only the server; a path that is there stays.
+func TestPhotonSearchAddsTheSearchPathToABareAddress(t *testing.T) {
+	withRelaxedSearchLimiter(t)
+	var path string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		_, _ = w.Write([]byte(`{"features":[]}`))
+	}))
+	defer srv.Close()
+	for entered, want := range map[string]string{"": "/api", "/": "/api", "/api": "/api", "/photon": "/photon", "/search": "/search"} {
+		if _, err := (&PhotonSearch{BaseURL: srv.URL + entered}).ForwardSearch(context.Background(), geosearch.SearchOptions{Query: "x"}); err != nil {
+			t.Fatal(err)
+		}
+		if path != want {
+			t.Errorf("entered %q: path %q, want %q", entered, path, want)
+		}
+	}
+}
+
+// A caller may ask for more results than the search takes.
+func TestPhotonSearchCapsTheLimit(t *testing.T) {
 	withRelaxedSearchLimiter(t)
 	var got url.Values
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -89,12 +129,12 @@ func TestPhotonSearchPassesOnlySupportedLanguages(t *testing.T) {
 		_, _ = w.Write([]byte(`{"features":[]}`))
 	}))
 	defer srv.Close()
-	for lang, want := range map[string]string{"de": "de", "en": "en", "fr": "fr", "it": "", "es": "", "": ""} {
-		if _, err := (&PhotonSearch{BaseURL: srv.URL}).ForwardSearch(context.Background(), geosearch.SearchOptions{Query: "x", Lang: lang}); err != nil {
+	for limit, want := range map[int]string{0: "5", 1: "1", 20: "20", 21: "20", 100: "20"} {
+		if _, err := (&PhotonSearch{BaseURL: srv.URL}).ForwardSearch(context.Background(), geosearch.SearchOptions{Query: "x", Limit: limit}); err != nil {
 			t.Fatal(err)
 		}
-		if got.Get("lang") != want || got.Has("lat") {
-			t.Errorf("lang %q: query %v, want lang %q and no point", lang, got, want)
+		if got.Get("limit") != want {
+			t.Errorf("limit %d: sent %q, want %q", limit, got.Get("limit"), want)
 		}
 	}
 }

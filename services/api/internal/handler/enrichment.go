@@ -20,6 +20,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
+	"github.com/skadia-app/skadia/services/api/internal/enrichment/geocoding"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
@@ -800,6 +801,7 @@ func (h *Handler) UpdateEnrichmentSettings(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	settings.UserID = userID
+	dropGeocodeURLOfLeftService(&settings, existing, rawPatch)
 
 	// Guard constrained fields against zero-values from partial updates.
 	if settings.VideoClipFrames < 1 {
@@ -827,6 +829,21 @@ func (h *Handler) UpdateEnrichmentSettings(w http.ResponseWriter, r *http.Reques
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, h.enrichmentSettingsResponse(&settings))
+}
+
+// dropGeocodeURLOfLeftService removes the own server address when a request
+// switches away from a geocoding service without bringing an address, so that
+// the next service is not asked at the old server. Leaving "off" keeps it: an
+// older version could keep an address while off, and dropping that one would
+// send requests to the public server unasked.
+func dropGeocodeURLOfLeftService(settings, existing *model.EnrichmentSettings, patch map[string]json.RawMessage) {
+	if _, sent := patch["geocode_fallback_url"]; sent {
+		return
+	}
+	left := existing.GeocodeFallbackProvider
+	if left != geocoding.ProviderOff && settings.GeocodeFallbackProvider != left {
+		settings.GeocodeFallbackURL = nil
+	}
 }
 
 // clampSummitDetectionRadius enforces the DB CHECK constraint bounds [10, 150]
