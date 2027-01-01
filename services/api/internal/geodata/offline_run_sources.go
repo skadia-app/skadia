@@ -180,7 +180,8 @@ func (r *offlineRun) setTarget(ctx context.Context, src *offlinemap.Source) erro
 
 // startMove starts a move when a trigger applies: target = the
 // resolved build, move_since = now. A move that cannot resolve a usable
-// build does not start; the trigger is evaluated again by the next run.
+// build does not start (moveErr); the trigger is evaluated again by the next
+// run.
 func (r *offlineRun) startMove(ctx context.Context) error {
 	trigger := r.plan.moveTrigger(r.b.cfg.Settings.RefreshDays())
 	if trigger == "" {
@@ -195,6 +196,8 @@ func (r *offlineRun) startMove(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return context.Cause(ctx)
 		}
+		r.moveErr = err
+		r.noteSourceErr(err)
 		if isUpstreamGiveUp(err) {
 			r.upstreamErr = err
 		}

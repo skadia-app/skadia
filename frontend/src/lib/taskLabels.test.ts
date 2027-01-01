@@ -401,6 +401,32 @@ describe('getFailure', () => {
     ).toMatch(/^3 von 9 Zellen der Offline-Karte sind fehlgeschlagen/)
   })
 
+  it('words an offline map run whose source could not be opened', () => {
+    const failed = getFailure({
+      message_code: 'geodata.errors.offline_source_unavailable',
+      params: {},
+      error:
+        'offline map: source not usable, 1 requested parts missing or out of date, 0 cells failed for another reason: unreachable',
+    })
+    expect(failed?.text).toMatch(/^Die Quelle der Offline-Karte war nicht erreichbar/)
+    expect(
+      getFailure({ message_code: 'geodata.errors.offline_format_unsupported', params: {}, error: null })?.text,
+    ).toMatch(/Aktualisiere Skadia/)
+    expect(
+      getRunNote({ status: 'completed', message_code: 'geodata.offline.move_unavailable', params: {} })?.text,
+    ).toMatch(/bleibt auf ihrem bisherigen Stand/)
+    for (const lng of ['de', 'en', 'fr', 'it', 'es']) {
+      for (const code of [
+        'geodata.errors.offline_source_unavailable',
+        'geodata.errors.offline_format_unsupported',
+        'geodata.offline.move_unavailable',
+        'geodata.offline.move_unsupported',
+      ]) {
+        expect(i18n.exists(code, { lng }), `${lng} ${code}`).toBe(true)
+      }
+    }
+  })
+
   it('labels the offline map task', () => {
     expect(getTaskLabel('geodata.offline_map')).toBe('Offline-Karte bauen')
     expect(getTaskDescription('geodata.offline_map')).toMatch(/^Lädt die Kartenkacheln/)

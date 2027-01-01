@@ -289,6 +289,7 @@ func recordGeodataSegmentBuild(ctx context.Context, r segmentBuildRecorder, conf
 // which runs after install.
 type legacyResumeHooks struct {
 	resumable func(tasks.LegacyJob) bool
+	canResume func(context.Context, tasks.LegacyJob) error
 	resume    func(tasks.LegacyJob)
 }
 
@@ -303,6 +304,12 @@ func (l *legacyResumeHooks) hooks() tasks.Hooks {
 		UserPermitted:       tasks.OwnerActive,
 		Resumable: func(j tasks.LegacyJob) bool {
 			return l.resumable != nil && l.resumable(j)
+		},
+		CanResume: func(ctx context.Context, j tasks.LegacyJob) error {
+			if l.canResume == nil {
+				return nil
+			}
+			return l.canResume(ctx, j)
 		},
 		Resume: func(j tasks.LegacyJob) {
 			if l.resume != nil {
@@ -538,5 +545,6 @@ func validateMaintenanceDeps(d maintenanceDeps) error {
 // their resume functions, every other orphan ends as interrupted.
 func installLegacyResumeHooks(l *legacyResumeHooks, h *handler.Handler) {
 	l.resumable = h.IsResumableJob
+	l.canResume = h.CanResumeJob
 	l.resume = h.ResumeJob
 }

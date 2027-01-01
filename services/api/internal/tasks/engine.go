@@ -251,6 +251,11 @@ type Hooks struct {
 	// Resumable reports whether an orphaned legacy job may be resumed
 	// (type list, age limit, capabilities). nil = none.
 	Resumable func(job LegacyJob) bool
+	// CanResume says whether this worker may take over a job that Resumable
+	// accepts; nil = always. An error leaves the row for another worker or a
+	// later pass, as an error of Definition.VolumesFn leaves a schedule due:
+	// ErrNotThisWorker without a warning.
+	CanResume func(ctx context.Context, job LegacyJob) error
 	// Resume starts the resume function of a job the reaper has taken over,
 	// through GoJob. Called after the takeover committed.
 	Resume func(job LegacyJob)

@@ -1985,6 +1985,7 @@
       "brouterDynamic": "BRouter wird verarbeitet",
       "discipline": "Disziplin wird verarbeitet",
       "region": "Region wird verarbeitet",
+      "waitingForMapData": "Wartet, bis die Arbeiten an den Kartendaten abgeschlossen sind",
       "dataImportFiles": "Importiere Dateien",
       "dataImportProfile": "Aktualisiere Profil",
       "dataImportActivities": "Importiere Aktivitäten",
@@ -15691,7 +15692,9 @@
       "segments_not_replaced_one": "{{count}} unlesbares Routing-Segment konnte nicht ersetzt werden, BRouter berechnet dort keine Routen. Der nächste Lauf versucht es erneut. Prüfe den freien Speicherplatz und die Details. Bleibt es dabei, stelle unter Server-Standard zwischen „Herunterladen“ und „Auf diesem Server bauen“ um oder entferne das BRouter-Routing aus dem Gebiet.",
       "segments_not_replaced_other": "{{count}} unlesbare Routing-Segmente konnten nicht ersetzt werden, BRouter berechnet dort keine Routen. Der nächste Lauf versucht es erneut. Prüfe den freien Speicherplatz und die Details. Bleibt es dabei, stelle unter Server-Standard zwischen „Herunterladen“ und „Auf diesem Server bauen“ um oder entferne das BRouter-Routing aus dem Gebiet.",
       "offline_cells_failed_one": "{{count}} von {{total}} Zellen der Offline-Karte ist fehlgeschlagen; den Grund zeigt die Offline-Karte unter Daten.",
-      "offline_cells_failed_other": "{{count}} von {{total}} Zellen der Offline-Karte sind fehlgeschlagen; die Gründe zeigt die Offline-Karte unter Daten."
+      "offline_cells_failed_other": "{{count}} von {{total}} Zellen der Offline-Karte sind fehlgeschlagen; die Gründe zeigt die Offline-Karte unter Daten.",
+      "offline_source_unavailable": "Die Quelle der Offline-Karte war nicht erreichbar oder bot keinen passenden Stand an. Angeforderte Teile fehlen noch oder sind veraltet; der nächste Lauf versucht es erneut.",
+      "offline_format_unsupported": "Der neueste Stand der Offline-Karte hat ein Format, das diese Version von Skadia nicht darstellt. Angeforderte Teile fehlen noch oder sind veraltet. Aktualisiere Skadia, dann lädt sie der nächste Lauf."
     },
     "plan": {
       "title": "Was passiert",
@@ -16519,6 +16522,8 @@
       "legacyConfirmBlocked": "Erst möglich, wenn die Offline-Karte gebaut werden kann. {{reason}}",
       "overviewName": "Übersicht",
       "progress": "Offline-Karte: {{cell}} ({{done}} von {{total}} erledigt)",
+      "move_unavailable": "Die Offline-Karte bleibt auf ihrem bisherigen Stand: Die Quelle war nicht erreichbar oder bot keinen passenden Stand an. Der nächste Lauf versucht es erneut.",
+      "move_unsupported": "Die Offline-Karte bleibt auf ihrem bisherigen Stand: Der neueste hat ein Format, das diese Version von Skadia nicht darstellt. Aktualisiere Skadia, um ihn zu laden.",
       "unavailableReasons": {
         "no_worker": "Keine laufende Instanz hat das Verzeichnis der Offline-Karte eingebunden.",
         "store_unwritable": "Der Speicher der Offline-Karte ist nicht beschreibbar.",

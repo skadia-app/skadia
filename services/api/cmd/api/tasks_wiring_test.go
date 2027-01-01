@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -343,12 +344,19 @@ func TestLegacyResumeHooksForwardAfterInstall(t *testing.T) {
 		t.Fatal("resumable before install")
 	}
 	hooks.Resume(job) // no-op before install
+	if err := hooks.CanResume(t.Context(), job); err != nil {
+		t.Fatalf("CanResume before install: %v", err)
+	}
 
 	var resumed string
 	l.resumable = func(j tasks.LegacyJob) bool { return j.JobType == "segment_recompute" }
 	l.resume = func(j tasks.LegacyJob) { resumed = j.ID }
 	if !hooks.Resumable(job) {
 		t.Fatal("hook not forwarded")
+	}
+	l.canResume = func(context.Context, tasks.LegacyJob) error { return tasks.ErrNotThisWorker }
+	if err := hooks.CanResume(t.Context(), job); !errors.Is(err, tasks.ErrNotThisWorker) {
+		t.Fatalf("CanResume = %v, want the installed answer", err)
 	}
 	hooks.Resume(job)
 	if resumed != "j1" {

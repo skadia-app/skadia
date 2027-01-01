@@ -141,11 +141,11 @@ type Attempt struct {
 	// that the successful finalize keeps last_error no_data also when a
 	// later step failed in between.
 	NoData bool `json:"no_data,omitempty"`
-	// OSMChanged records that a step of this attempt added, replaced or
-	// removed rows of the OSM tables (StepResult.OSMChanged). It stays with
-	// the attempt until the area is applied, so that the run that applies
-	// it reports the change (EventChanged) also when an earlier run made it
-	// and left the area to a later run.
+	// OSMChanged records that a step of this attempt added or replaced rows
+	// of the OSM tables (StepResult.OSMChanged). It stays with the attempt
+	// until the area is applied, so that the run that applies it reports the
+	// change (EventChanged) also when an earlier run made it and left the
+	// area to a later run. The removal of the area's map data clears it.
 	OSMChanged bool                 `json:"osm_changed,omitempty"`
 	Stats      map[string]StepStats `json:"stats,omitempty"`
 }

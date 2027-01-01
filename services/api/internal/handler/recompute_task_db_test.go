@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -77,6 +78,28 @@ func (f recomputeFixture) activity(t *testing.T, userID string, at *[2]float64) 
 		}
 	}
 	return a.ID
+}
+
+// insertMapDataArea inserts an area whose map data is imported.
+func insertMapDataArea(t *testing.T, pool *pgxpool.Pool, box [4]float64) string {
+	t.Helper()
+	id := geodata.RectangleIDPrefix + uuid.NewString()[:8]
+	if err := geodata.InsertAreaRow(context.Background(), pool, geodata.Area{
+		ID: id, Kind: geodata.AreaKindBBox, Label: id, OSMGeneration: 1, EnrichedGeneration: 1,
+		BBox:     geodata.BBox{MinLon: box[0], MinLat: box[1], MaxLon: box[2], MaxLat: box[3]},
+		Features: []geodata.Feature{geodata.FeatureOSMData},
+	}); err != nil {
+		t.Fatalf("insert area: %v", err)
+	}
+	t.Cleanup(func() { deleteArea(t, pool, id) })
+	return id
+}
+
+func deleteArea(t *testing.T, pool *pgxpool.Pool, id string) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(), `DELETE FROM geo_areas WHERE id = $1`, id); err != nil {
+		t.Errorf("delete area: %v", err)
+	}
 }
 
 func (f recomputeFixture) run(t *testing.T, userID, params, event string) (*recordingReporter, error) {
@@ -181,6 +204,8 @@ func TestRecomputeTaskDB_EventRestrictsToChangedAreas(t *testing.T) {
 	f.activity(t, user, pointIn(recomputeBoxQ))
 	f.activity(t, user, nil)
 	f.activity(t, f.user(t), pointIn(recomputeBoxP)) // another user's
+	insertMapDataArea(t, f.pool, recomputeBoxP)
+	insertMapDataArea(t, f.pool, recomputeBoxQ)
 
 	// "lifts" is a map-data scope that needs no optional feature; without
 	// originals every selected activity fails, and the total tells which
@@ -215,11 +240,47 @@ func TestRecomputeTaskDB_EventSkips(t *testing.T) {
 	f := newRecomputeFixture(t)
 	user := f.user(t)
 	f.activity(t, user, pointIn(recomputeBoxQ))
+	insertMapDataArea(t, f.pool, recomputeBoxP)
 
 	_, err := f.run(t, user, `{"scope":["lifts"]}`, `{"bboxes":`+boxJSON(recomputeBoxP)+`}`)
 	wantFinalSkip(t, err, recomputeSkipNoMatchingActivities)
 	_, err = f.run(t, user, `{"scope":["streams"]}`, `{"bboxes":`+boxJSON(recomputeBoxQ)+`}`)
 	wantFinalSkip(t, err, recomputeSkipNoMatchingScope)
+}
+
+// An event waits, and its area loses the map data before the run starts: a
+// recompute would replace good results with empty ones. Another area of the
+// event that still has its data is recomputed, also where it overlaps the
+// removed one.
+func TestRecomputeTaskDB_EventIgnoresAreasWithoutMapData(t *testing.T) {
+	overlapping := [4]float64{10.5, 10.5, 11.5, 11.5}
+	for name, remove := range map[string]func(recomputeFixture, *testing.T, string){
+		"deleted": func(f recomputeFixture, t *testing.T, id string) { deleteArea(t, f.pool, id) },
+		"removal pending": func(f recomputeFixture, t *testing.T, id string) {
+			if _, err := f.pool.Exec(t.Context(), `UPDATE geo_areas SET requested_ops = '{remove_osm}', desired_rev = applied_rev + 1 WHERE id = $1`, id); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRecomputeFixture(t)
+			user := f.user(t)
+			f.activity(t, user, &[2]float64{10.2, 10.2}) // only in P
+			f.activity(t, user, &[2]float64{10.7, 10.7}) // in both
+			area := insertMapDataArea(t, f.pool, recomputeBoxP)
+			remove(f, t, area)
+
+			_, err := f.run(t, user, `{"scope":["lifts"]}`, `{"bboxes":`+boxJSON(recomputeBoxP)+`}`)
+			wantFinalSkip(t, err, recomputeSkipNoMatchingActivities)
+
+			insertMapDataArea(t, f.pool, overlapping)
+			rep, err := f.run(t, user, `{"scope":["lifts"]}`, `{"bboxes":`+boxJSON(recomputeBoxP, overlapping)+`}`)
+			if err == nil {
+				t.Fatal("run succeeded, want the failure of the selected activity without an original")
+			}
+			wantCounts(t, rep, recomputeMsgTooManyFailures, 0, 1, 1)
+		})
+	}
 }
 
 // A cancelled run stops and returns the cause, so that the scheduler does

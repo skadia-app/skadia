@@ -1985,6 +1985,7 @@
       "brouterDynamic": "Elaborazione BRouter",
       "discipline": "Elaborazione disciplina",
       "region": "Elaborazione regione",
+      "waitingForMapData": "In attesa del completamento delle operazioni sui dati cartografici",
       "dataImportFiles": "Importazione file",
       "dataImportProfile": "Aggiornamento profilo",
       "dataImportActivities": "Importazione attività",
@@ -15691,7 +15692,9 @@
       "segments_not_replaced_one": "{{count}} segmento di routing illeggibile non è stato sostituito; lì BRouter non calcola percorsi. La prossima esecuzione ci riprova. Controlla lo spazio libero su disco e i dettagli. Se il problema resta, passa da «Scarica» a «Costruisci su questo server» o viceversa in Standard del server, oppure rimuovi il routing BRouter dalla zona.",
       "segments_not_replaced_other": "{{count}} segmenti di routing illeggibili non sono stati sostituiti; lì BRouter non calcola percorsi. La prossima esecuzione ci riprova. Controlla lo spazio libero su disco e i dettagli. Se il problema resta, passa da «Scarica» a «Costruisci su questo server» o viceversa in Standard del server, oppure rimuovi il routing BRouter dalla zona.",
       "offline_cells_failed_one": "{{count}} cella su {{total}} della mappa offline non è riuscita; il motivo è nella mappa offline sotto Dati.",
-      "offline_cells_failed_other": "{{count}} celle su {{total}} della mappa offline non sono riuscite; i motivi sono nella mappa offline sotto Dati."
+      "offline_cells_failed_other": "{{count}} celle su {{total}} della mappa offline non sono riuscite; i motivi sono nella mappa offline sotto Dati.",
+      "offline_source_unavailable": "La fonte della mappa offline non era raggiungibile o non offriva uno stato compatibile. Alcune parti richieste mancano ancora o non sono aggiornate; l’esecuzione successiva riprova.",
+      "offline_format_unsupported": "Lo stato più recente della mappa offline ha un formato che questa versione di Skadia non visualizza. Alcune parti richieste mancano ancora o non sono aggiornate. Aggiorna Skadia, poi l’esecuzione successiva le carica."
     },
     "plan": {
       "title": "Cosa succede",
@@ -16519,6 +16522,8 @@
       "legacyConfirmBlocked": "Possibile solo quando la mappa offline può essere costruita. {{reason}}",
       "overviewName": "Panoramica",
       "progress": "Mappa offline: {{cell}} ({{done}} di {{total}} completati)",
+      "move_unavailable": "La mappa offline resta allo stato attuale: la fonte non era raggiungibile o non offriva uno stato compatibile. L’esecuzione successiva riprova.",
+      "move_unsupported": "La mappa offline resta allo stato attuale: il più recente ha un formato che questa versione di Skadia non visualizza. Aggiorna Skadia per caricarlo.",
       "unavailableReasons": {
         "no_worker": "Nessuna istanza in esecuzione ha montato la cartella della mappa offline.",
         "store_unwritable": "L’archivio della mappa offline non è scrivibile.",

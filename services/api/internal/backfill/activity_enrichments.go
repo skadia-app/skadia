@@ -34,15 +34,14 @@ const (
 	backfillFailureRateAbort = 0.50
 )
 
-var (
-	ErrTileBuildRunning = errors.New("tile_build job is running; activity enrichments backfill refused")
-	ErrBackfillRunning  = errors.New("another backfill_activity_enrichments job is running")
-)
+// ErrBackfillRunning refuses a second backfill beside a running one.
+var ErrBackfillRunning = errors.New("another backfill_activity_enrichments job is running")
 
 type BackfillOptions struct {
 	Force      bool
 	DryRun     bool
 	OwnedJobID string
+	Ready      ReadyFunc // nil = always
 }
 
 type activityEnrichmentBackfillCandidate struct {
@@ -57,16 +56,27 @@ type activityEnrichmentBackfillCandidate struct {
 // To clean up stale enrichment rows on activities that lost their has_gps state,
 // use a separate maintenance task — this backfill no longer touches them.
 //
+// It waits while a job writes map data, before it lists its activities and
+// before each of them (waitForMapData); a dry run only counts and never waits.
+// sources is asked before each activity: when this process built new tiles
+// during the wait, it reads them by then. Another process picks them up a
+// little later.
+//
 // DO NOT parallelize this backfill — see memory oom-concurrent-jobs.md.
 // Heavy PostGIS operations under concurrent load cause OOM on this host.
 func RunActivityEnrichmentsBackfill(
 	ctx context.Context,
 	db *database.DB,
-	sources enrichment.TrackSources,
+	sources func() enrichment.TrackSources,
 	opts BackfillOptions,
 ) error {
 	if err := checkActivityEnrichmentsBackfillMutex(ctx, db, opts.OwnedJobID); err != nil {
 		return err
+	}
+	if !opts.DryRun {
+		if err := startAfterMapData(ctx, db, opts.OwnedJobID, opts.Ready); err != nil {
+			return err
+		}
 	}
 
 	candidates, err := listActivityEnrichmentBackfillCandidates(ctx, db, opts.Force)
@@ -79,9 +89,7 @@ func RunActivityEnrichmentsBackfill(
 		"dry_run", opts.DryRun,
 		"force", opts.Force,
 	)
-	if opts.OwnedJobID != "" {
-		_ = db.UpdateBackgroundJobTotal(dbaccount.System(ctx, dbaccount.Jobs), opts.OwnedJobID, int64(len(candidates)))
-	}
+	startProgress(ctx, db, opts.OwnedJobID, len(candidates))
 	if opts.DryRun {
 		return nil
 	}
@@ -103,12 +111,6 @@ func DryRunActivityEnrichmentsBackfill(ctx context.Context, db *database.DB, opt
 
 func checkActivityEnrichmentsBackfillMutex(ctx context.Context, db *database.DB, ownedJobID string) error {
 	ctx = dbaccount.System(ctx, dbaccount.Jobs)
-	if running, err := db.HasRunningJobGlobal(ctx, "tile_build"); err != nil {
-		return fmt.Errorf("check running tile_build job: %w", err)
-	} else if running {
-		return ErrTileBuildRunning
-	}
-
 	if ownedJobID == "" {
 		if running, err := db.HasRunningJobGlobal(ctx, activityEnrichmentsJobType); err != nil {
 			return fmt.Errorf("check running activity enrichments backfill: %w", err)
@@ -155,7 +157,7 @@ func checkActivityEnrichmentsBackfillMutex(ctx context.Context, db *database.DB,
 func runActivityEnrichmentsBackfill(
 	ctx context.Context,
 	db *database.DB,
-	sources enrichment.TrackSources,
+	sources func() enrichment.TrackSources,
 	opts BackfillOptions,
 	candidates []activityEnrichmentBackfillCandidate,
 ) error {
@@ -164,7 +166,10 @@ func runActivityEnrichmentsBackfill(
 	var failedIDs []string // capped at backfillMaxFailedIDs
 
 	for i, candidate := range candidates {
-		iterErr := enrichOneCandidate(ctx, db, sources, candidate)
+		if err := waitForMapData(ctx, db, opts.OwnedJobID, opts.Ready); err != nil {
+			return err
+		}
+		iterErr := enrichOneCandidate(ctx, db, sources(), candidate)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -299,7 +304,7 @@ func writeBackfillResult(
 	}
 	metaJSON, _ := json.Marshal(meta)
 	_, _ = db.Pool.Exec(dbaccount.System(ctx, dbaccount.Jobs),
-		`UPDATE background_jobs SET metadata = $1 WHERE id = $2`,
+		`UPDATE background_jobs SET metadata = COALESCE(metadata, '{}'::jsonb) || $1::jsonb WHERE id = $2`,
 		string(metaJSON), jobID,
 	)
 

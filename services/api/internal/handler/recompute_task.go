@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
@@ -130,17 +132,12 @@ func (h *Handler) RecomputeTaskDefinition() tasks.Definition {
 //     written before a switch of the storage backend). Without one every
 //     original lives in the object store, which every worker reaches.
 func (h *Handler) recomputeVolumes(ctx context.Context, tx pgx.Tx) ([]string, error) {
+	if err := h.checkRoutingTiles(ctx, tx); err != nil {
+		return nil, err
+	}
 	var vols []string
-	if h.GraphManager != nil && h.GraphManager.Reader() != nil {
+	if h.readsRoutingTiles() {
 		vols = append(vols, tasks.VolumeRouting)
-	} else {
-		installed, err := h.routingTilesInstalled(ctx, tx)
-		if err != nil {
-			return nil, err
-		}
-		if installed {
-			return nil, fmt.Errorf("%w: the installation has routing tiles that this process does not read", tasks.ErrNotThisWorker)
-		}
 	}
 	return append(vols, h.originalVolumes()...), nil
 }
@@ -153,6 +150,24 @@ func (h *Handler) originalVolumes() []string {
 	return nil
 }
 
+func (h *Handler) readsRoutingTiles() bool {
+	return h.GraphManager != nil && h.GraphManager.Reader() != nil
+}
+
+// checkRoutingTiles returns an error that wraps tasks.ErrNotThisWorker when
+// the installation has routing tiles that this process does not read: its
+// track analysis would give another result than that of the processes that do.
+func (h *Handler) checkRoutingTiles(ctx context.Context, tx pgx.Tx) error {
+	if h.readsRoutingTiles() {
+		return nil
+	}
+	installed, err := h.routingTilesInstalled(ctx, tx)
+	if err == nil && installed {
+		err = fmt.Errorf("%w: the installation has routing tiles that this process does not read", tasks.ErrNotThisWorker)
+	}
+	return err
+}
+
 // routingTilesInstalled reports whether the installation records a routing
 // tile as present (geo_artifacts, shared by every process). Without a
 // database it reports none.
@@ -162,7 +177,7 @@ func (h *Handler) routingTilesInstalled(ctx context.Context, tx pgx.Tx) (bool, e
 		if h.DB == nil || h.DB.Pool == nil {
 			return false, nil
 		}
-		q = h.DB.Pool
+		q, ctx = h.DB.Pool, dbaccount.System(ctx, dbaccount.Maps)
 	}
 	var installed bool
 	err := q.QueryRow(ctx, `
@@ -314,6 +329,9 @@ func (h *Handler) runRecomputeTask(ctx context.Context, rc tasks.RunContext) err
 		return &tasks.SkippedError{Reason: recomputeSkipNoMatchingScope, Final: true}
 	}
 	if isEvent {
+		if eventBoxes, err = h.boxesWithMapData(ctx, eventBoxes); err != nil {
+			return err
+		}
 		var matched bool
 		filter, matched, err = h.restrictRecomputeToBoxes(ctx, rc.UserID, filter, eventBoxes)
 		if err != nil {
@@ -361,6 +379,24 @@ func (h *Handler) recomputeRunPlan(ctx context.Context, named map[string]bool, i
 	}
 	plan, err = h.planRecompute(ctx, scope)
 	return plan, err == nil, err
+}
+
+// boxesWithMapData keeps the boxes of areas that have map data now. An event
+// can wait for a day: map data removed meanwhile would leave nothing to find,
+// and the run would replace good results with empty ones. The box of another
+// area that overlaps a removed one stays, if the event names it. An area moved
+// meanwhile is reported again with its new box once that is loaded.
+func (h *Handler) boxesWithMapData(ctx context.Context, boxes [][4]float64) ([][4]float64, error) {
+	if len(boxes) == 0 {
+		return nil, nil
+	}
+	areas, err := h.areasWithMapData(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(boxes, func(box [4]float64) bool {
+		return !slices.ContainsFunc(areas, func(a geodata.Area) bool { return a.BBox.LonLat() == box })
+	}), nil
 }
 
 // restrictRecomputeToBoxes narrows filter to activities that also lie in

@@ -1985,6 +1985,7 @@
       "brouterDynamic": "Traitement BRouter",
       "discipline": "Traitement de la discipline",
       "region": "Traitement de la région",
+      "waitingForMapData": "Attend la fin des opérations sur les données cartographiques",
       "dataImportFiles": "Import des fichiers",
       "dataImportProfile": "Mise à jour du profil",
       "dataImportActivities": "Import des activités",
@@ -15691,7 +15692,9 @@
       "segments_not_replaced_one": "{{count}} segment de routage illisible n’a pas pu être remplacé ; BRouter n’y calcule aucun itinéraire. La prochaine exécution réessaiera. Vérifie l’espace disque libre et les détails. Si le problème persiste, change entre « Télécharger » et « Construire sur ce serveur » dans Standard du serveur, ou retire le routage BRouter de la zone.",
       "segments_not_replaced_other": "{{count}} segments de routage illisibles n’ont pas pu être remplacés ; BRouter n’y calcule aucun itinéraire. La prochaine exécution réessaiera. Vérifie l’espace disque libre et les détails. Si le problème persiste, change entre « Télécharger » et « Construire sur ce serveur » dans Standard du serveur, ou retire le routage BRouter de la zone.",
       "offline_cells_failed_one": "{{count}} cellule sur {{total}} de la carte hors ligne a échoué ; la carte hors ligne sous Données en indique la raison.",
-      "offline_cells_failed_other": "{{count}} cellules sur {{total}} de la carte hors ligne ont échoué ; la carte hors ligne sous Données en indique les raisons."
+      "offline_cells_failed_other": "{{count}} cellules sur {{total}} de la carte hors ligne ont échoué ; la carte hors ligne sous Données en indique les raisons.",
+      "offline_source_unavailable": "La source de la carte hors ligne était injoignable ou ne proposait aucun état compatible. Des parties demandées manquent encore ou ne sont plus à jour ; la prochaine exécution réessaiera.",
+      "offline_format_unsupported": "L’état le plus récent de la carte hors ligne a un format que cette version de Skadia ne rend pas. Des parties demandées manquent encore ou ne sont plus à jour. Mets Skadia à jour, puis la prochaine exécution les chargera."
     },
     "plan": {
       "title": "Ce qui va se passer",
@@ -16519,6 +16522,8 @@
       "legacyConfirmBlocked": "Possible seulement lorsque la carte hors ligne peut être construite. {{reason}}",
       "overviewName": "Vue d’ensemble",
       "progress": "Carte hors ligne : {{cell}} ({{done}} sur {{total}} terminés)",
+      "move_unavailable": "La carte hors ligne reste à son état actuel : la source était injoignable ou ne proposait aucun état compatible. La prochaine exécution réessaiera.",
+      "move_unsupported": "La carte hors ligne reste à son état actuel : le plus récent a un format que cette version de Skadia ne rend pas. Mets Skadia à jour pour le charger.",
       "unavailableReasons": {
         "no_worker": "Aucune instance en cours n’a monté le répertoire de la carte hors ligne.",
         "store_unwritable": "Le stockage de la carte hors ligne n’est pas accessible en écriture.",

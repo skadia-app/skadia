@@ -115,7 +115,7 @@ func TestRunActivityEnrichmentsBackfill_DryRunDoesNotCreateSettings(t *testing.T
 	userID := insertBackfillTestUser(t, db)
 	insertBackfillTestActivity(t, db, userID, time.Now())
 
-	if err := RunActivityEnrichmentsBackfill(ctx, strictBackfillDB(t), enrichment.TrackSources{}, BackfillOptions{DryRun: true}); err != nil {
+	if err := RunActivityEnrichmentsBackfill(ctx, strictBackfillDB(t), noTrackSources, BackfillOptions{DryRun: true}); err != nil {
 		t.Fatalf("dry-run backfill: %v", err)
 	}
 
@@ -127,29 +127,6 @@ func TestRunActivityEnrichmentsBackfill_DryRunDoesNotCreateSettings(t *testing.T
 	}
 	if settingsRows != 0 {
 		t.Fatalf("dry-run should not create user_enrichment_settings, got %d rows", settingsRows)
-	}
-}
-
-func TestRunActivityEnrichmentsBackfill_RefusesWhenTileBuildRunning(t *testing.T) {
-	db := activityEnrichmentsTestDB(t)
-	ctx := context.Background()
-	userID := insertBackfillTestUser(t, db)
-	jobID := uuid.NewString()
-
-	_, err := db.Pool.Exec(ctx, `
-		INSERT INTO background_jobs (id, user_id, job_type, status)
-		VALUES ($1, $2, 'tile_build', 'running')
-	`, jobID, userID)
-	if err != nil {
-		t.Fatalf("insert running tile_build: %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM background_jobs WHERE id = $1", jobID)
-	})
-
-	err = RunActivityEnrichmentsBackfill(ctx, db, enrichment.TrackSources{}, BackfillOptions{DryRun: true})
-	if !errors.Is(err, ErrTileBuildRunning) {
-		t.Fatalf("expected ErrTileBuildRunning, got %v", err)
 	}
 }
 
@@ -170,7 +147,7 @@ func TestRunActivityEnrichmentsBackfill_RefusesWhenBackfillRunning(t *testing.T)
 		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM background_jobs WHERE id = $1", jobID)
 	})
 
-	err = RunActivityEnrichmentsBackfill(ctx, db, enrichment.TrackSources{}, BackfillOptions{DryRun: true})
+	err = RunActivityEnrichmentsBackfill(ctx, db, noTrackSources, BackfillOptions{DryRun: true})
 	if !errors.Is(err, ErrBackfillRunning) {
 		t.Fatalf("expected ErrBackfillRunning, got %v", err)
 	}
@@ -193,7 +170,7 @@ func TestRunActivityEnrichmentsBackfill_AllowsOwnedBackgroundJob(t *testing.T) {
 		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM background_jobs WHERE id = $1", jobID)
 	})
 
-	err = RunActivityEnrichmentsBackfill(ctx, db, enrichment.TrackSources{}, BackfillOptions{DryRun: true, OwnedJobID: jobID})
+	err = RunActivityEnrichmentsBackfill(ctx, db, noTrackSources, BackfillOptions{DryRun: true, OwnedJobID: jobID})
 	if err != nil {
 		t.Fatalf("owned running job should not self-block: %v", err)
 	}
@@ -211,7 +188,7 @@ func TestRunActivityEnrichmentsBackfill_AllowsOwnedBackgroundJob(t *testing.T) {
 		_, _ = db.Pool.Exec(context.Background(), "DELETE FROM background_jobs WHERE id = $1", otherJobID)
 	})
 
-	err = RunActivityEnrichmentsBackfill(ctx, db, enrichment.TrackSources{}, BackfillOptions{DryRun: true, OwnedJobID: jobID})
+	err = RunActivityEnrichmentsBackfill(ctx, db, noTrackSources, BackfillOptions{DryRun: true, OwnedJobID: jobID})
 	if !errors.Is(err, ErrBackfillRunning) {
 		t.Fatalf("expected ErrBackfillRunning for another running job, got %v", err)
 	}
@@ -285,7 +262,7 @@ func TestEnrichOneCandidate_NoSettings(t *testing.T) {
 	actID := insertBackfillTestActivity(t, db, userID, time.Now())
 
 	// No user_enrichment_settings row → GetEnrichmentSettings returns nil → should be no-op.
-	err := enrichOneCandidate(ctx, strictBackfillDB(t), enrichment.TrackSources{}, activityEnrichmentBackfillCandidate{
+	err := enrichOneCandidate(ctx, strictBackfillDB(t), noTrackSources(), activityEnrichmentBackfillCandidate{
 		ActivityID: actID,
 		UserID:     userID,
 	})
@@ -366,6 +343,8 @@ func candidateContains(candidates []activityEnrichmentBackfillCandidate, activit
 	}
 	return false
 }
+
+func noTrackSources() enrichment.TrackSources { return enrichment.TrackSources{} }
 
 func strictBackfillDB(t *testing.T) *database.DB {
 	db := &database.DB{}

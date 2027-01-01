@@ -127,6 +127,8 @@ export interface ActiveJob {
     // Fusion candidate passes (source: database/fusion_pass.go)
     | 'fusion_full_check'
     | 'fusion_change_check'
+    // Activity backfills beside a map data job (source: backfill/map_data_wait.go)
+    | 'waiting_for_map_data'
     // Dynamic: BRouter preprocessing steps e.g. brouter_OsmFastCutter (source: osm/brouter.go)
     | `brouter_${string}`
     // Dynamic: per-region import progress e.g. region_1_europe (source: handler/osm_import.go)

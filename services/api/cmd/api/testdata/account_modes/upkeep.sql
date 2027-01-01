@@ -19,6 +19,10 @@ INSERT INTO osm_way_regions (osm_id, region_id) VALUES (1, 'synthetic');
 -- A cycle route leads over the way, which does not know it yet.
 INSERT INTO osm_routes (osm_id, route, network, source_region, geom) SELECT 1, 'bicycle', 'lcn', 'synthetic', ST_Multi(geom) FROM osm_ways WHERE osm_id = 1;
 INSERT INTO osm_route_members (route_osm_id, way_osm_id, source_region) VALUES (1, 1, 'synthetic');
+-- The ways of maps.sql belong to an area that was imported: without one the
+-- server has no map data to calculate the recordings again with.
+INSERT INTO geo_areas (id, kind, label, min_lon, min_lat, max_lon, max_lat, features, applied_rev, osm_generation, enriched_generation)
+VALUES ('area-00000001', 'bbox', 'Synthetic area', 1, 1, 1.1, 1.1, '{osm_data}', 1, 1, 1);
 -- No run of the server is to pick up what these changes have noted.
 DELETE FROM counting_changes;
 SELECT 'upkeep', 'needed';

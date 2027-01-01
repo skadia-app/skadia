@@ -3,6 +3,7 @@ package tasks
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -133,6 +134,29 @@ func TestEngine_ResumesOwnJobAfterFencingRecovery(t *testing.T) {
 	}
 	_, _ = env.pool.Exec(ctx, `UPDATE background_jobs SET status = 'failed' WHERE id = $1::uuid`, jobID)
 	a.cancelLocal(jobID, ErrCauseCancelled)
+}
+
+// A worker that lost and regained its heartbeat does not resume its own job
+// when it may no longer run it: no peer takes the row, so the job ends. A
+// failed check leaves the row for the next look.
+func TestEngine_ResumeOwnAsksCanResume(t *testing.T) {
+	env := newEngineTestEnv(t)
+	a := env.engine("a")
+	var answer error
+	a.hooks.Resumable = func(LegacyJob) bool { return true }
+	a.hooks.CanResume = func(context.Context, LegacyJob) error { return answer }
+	a.hooks.Resume = func(LegacyJob) { t.Error("resumed a job this worker may not run") }
+	row := ownRow{id: env.insertStampedJob(a.WorkerID(), env.key("resumable"), true)}
+	for _, tc := range []struct {
+		err  error
+		keep bool
+	}{{errors.New("no answer"), true}, {fmt.Errorf("%w: test", ErrNotThisWorker), false}} {
+		answer = tc.err
+		if keep := a.resumeOwn(context.Background(), row); keep != tc.keep {
+			t.Errorf("%v: row kept = %v, want %v", tc.err, keep, tc.keep)
+		}
+	}
+	_, _ = env.pool.Exec(context.Background(), `UPDATE background_jobs SET status = 'failed' WHERE id = $1::uuid`, row.id)
 }
 
 // Without an alive task worker a non-worker fails resumable orphans after

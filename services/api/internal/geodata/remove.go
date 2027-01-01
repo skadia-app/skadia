@@ -25,14 +25,13 @@ const MessageSourceFileKept = "geodata.source_remove.file_kept"
 // shared with other areas stay), the staging schema a killed import of the
 // area left behind, and its import record. It runs without a disk check and
 // with the disk guard paused (the reconciler), so that it can free a full
-// disk. It reports OSMChanged when the area had rows before (or that could
-// not be read).
+// disk. It never reports OSMChanged: a recompute that follows a removal finds
+// no map data and would replace good results with empty ones.
 func (s *steps) osmRemove(ctx context.Context, in StepInput) (StepResult, error) {
 	a := in.Area
 	if s.cfg.Pipeline == nil {
 		return StepResult{}, unavailable(StepOSMRemove, "OSM pipeline")
 	}
-	hadRows := s.regionHadRows(ctx, a.ID)
 	if err := s.cfg.Pipeline.ClearRegionData(ctx, a.ID, in.JobID); err != nil {
 		if ctx.Err() != nil {
 			return StepResult{}, stopped(ctx)
@@ -47,31 +46,14 @@ func (s *steps) osmRemove(ctx context.Context, in StepInput) (StepResult, error)
 		slog.Warn("geodata: dropping the staging schema of the area failed", "area", a.ID, "error", err)
 	}
 	if _, err := s.cfg.DB.Exec(rctx, `DELETE FROM osm_import_regions WHERE region_id = $1`, a.ID); err != nil {
-		return StepResult{Wrote: true, OSMChanged: hadRows}, &StepError{Code: CodeOSMRemoveFailed, Message: "delete import record: " + err.Error(), Err: err}
+		return StepResult{Wrote: true}, &StepError{Code: CodeOSMRemoveFailed, Message: "delete import record: " + err.Error(), Err: err}
 	}
 	if s.cfg.OSMRemoved != nil {
 		s.cfg.OSMRemoved()
 	}
 	s.reload(rctx, ReloadOSM)
 	slog.Info("geodata: map data of area removed", "area", a.ID)
-	return StepResult{Wrote: true, OSMChanged: hadRows}, nil
-}
-
-// regionHadRows reports whether the OSM tables hold rows of the area before
-// its removal. When that cannot be read it answers true: a removal that may
-// have changed rows is reported as one.
-func (s *steps) regionHadRows(ctx context.Context, id string) bool {
-	tables, err := sourceRegionTables(ctx, s.cfg.DB)
-	if err == nil {
-		var has bool
-		if has, err = regionHasRows(ctx, s.cfg.DB, tables, id); err == nil {
-			return has
-		}
-	}
-	if ctx.Err() == nil {
-		slog.Warn("geodata: reading the map data of the area before its removal failed", "area", id, "error", err)
-	}
-	return true
+	return StepResult{Wrote: true}, nil
 }
 
 // sourceRemove deletes the source files of the area that no other area with

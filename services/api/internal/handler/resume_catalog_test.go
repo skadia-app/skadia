@@ -11,6 +11,9 @@ func TestLegacyResumeCatalogMetadata(t *testing.T) {
 		"segment_recompute":       false,
 		"recalc_best_efforts":     true,
 		"recalc_best_efforts_all": true,
+
+		"backfill_activity_countries":   false,
+		"backfill_activity_enrichments": false,
 	}
 	got := make(map[string]bool, len(legacyResumeCatalog))
 	for kind, definition := range legacyResumeCatalog {

@@ -1018,6 +1018,39 @@ func TestEngine_ResumableTakeover(t *testing.T) {
 	}
 }
 
+// An orphan a worker must not run stays for another one; so does one whose
+// check fails. The worker that may run it takes it over.
+func TestEngine_CanResumeLeavesTheRowForAnotherWorker(t *testing.T) {
+	env := newEngineTestEnv(t)
+	resumeType := env.key("resumable")
+	answer := func(e *testEngine, err error) *atomic.Int32 {
+		var resumed atomic.Int32
+		e.hooks.Resumable = func(j LegacyJob) bool { return j.JobType == resumeType }
+		e.hooks.CanResume = func(context.Context, LegacyJob) error { return err }
+		e.hooks.Resume = func(LegacyJob) { resumed.Add(1) }
+		return &resumed
+	}
+	dead := env.engine("dead")
+	unfit, failing, fit := env.engine("unfit"), env.engine("failing"), env.engine("fit")
+	never := answer(unfit, fmt.Errorf("%w: test", ErrNotThisWorker))
+	unknown := answer(failing, errors.New("no answer"))
+	resumed := answer(fit, nil)
+	ctx := context.Background()
+	jobID := env.insertStampedJob(dead.WorkerID(), resumeType, true)
+	env.killWorker(dead.WorkerID(), 200*time.Second)
+
+	unfit.reapJobs(ctx)
+	failing.reapJobs(ctx)
+	if st, _, w := env.jobStatus(jobID); st != "running" || *w != dead.WorkerID() || never.Load()+unknown.Load() != 0 {
+		t.Fatalf("job = %s on %s, resumed %d, want it left alone", st, *w, never.Load()+unknown.Load())
+	}
+	fit.reapJobs(ctx)
+	if st, _, w := env.jobStatus(jobID); st != "running" || *w != fit.WorkerID() || resumed.Load() != 1 {
+		t.Fatalf("job = %s on %s, resumed %d, want one takeover by the fit worker", st, *w, resumed.Load())
+	}
+	_, _ = env.pool.Exec(ctx, `UPDATE background_jobs SET status = 'failed' WHERE id = $1::uuid`, jobID)
+}
+
 func TestEngine_RunNowHookOnlyFromRunNow(t *testing.T) {
 	env := newEngineTestEnv(t)
 	var hook atomic.Int32

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -23,12 +24,27 @@ const (
 	// MessageOfflineCellsFailed: cells of the run failed. Params: failed,
 	// total (the units of the work list).
 	MessageOfflineCellsFailed = "geodata.errors.offline_cells_failed"
+	// MessageOfflineSourceUnavailable: the source was not reachable or had
+	// no usable build, and requested parts of the map are missing or out of
+	// date because of it; the next run tries again. Params: open (these
+	// parts), failed (cells that failed for another reason).
+	MessageOfflineSourceUnavailable = "geodata.errors.offline_source_unavailable"
+	// MessageOfflineFormatUnsupported: the same because the source's build
+	// has a later tile schema than this version renders.
+	MessageOfflineFormatUnsupported = "geodata.errors.offline_format_unsupported"
+	// MessageOfflineMoveUnavailable and MessageOfflineMoveUnsupported are the
+	// notes of a run that had no open parts: only the move to a newer build
+	// did not start, the published map stays usable.
+	MessageOfflineMoveUnavailable = "geodata.offline.move_unavailable"
+	MessageOfflineMoveUnsupported = "geodata.offline.move_unsupported"
 )
 
 // Run brings the offline map to the desired set: clean-up, the
 // work list, one unit of work per cell, then the end of a move, the hooks
 // and the garbage of the run. When cells failed it ends with
-// MessageOfflineCellsFailed.
+// MessageOfflineCellsFailed; when requested parts stay open because the
+// source was not usable, with MessageOfflineSourceUnavailable or
+// MessageOfflineFormatUnsupported.
 func (b *OfflineBuilder) Run(ctx context.Context, rc tasks.RunContext) error {
 	rep := rc.Reporter
 	if rep == nil {
@@ -36,7 +52,13 @@ func (b *OfflineBuilder) Run(ctx context.Context, rc tasks.RunContext) error {
 	}
 	err := b.run(ctx, rc, rep)
 	if err != nil && ctx.Err() == nil {
-		if f, ok := errors.AsType[*offlineCellsFailedError](err); ok {
+		if s, ok := errors.AsType[*offlineSourceError](err); ok {
+			code := MessageOfflineSourceUnavailable
+			if newerSchema(s.cause) {
+				code = MessageOfflineFormatUnsupported
+			}
+			rep.SetMessage(code, map[string]any{"open": s.open, "failed": s.failed})
+		} else if f, ok := errors.AsType[*offlineCellsFailedError](err); ok {
 			rep.SetMessage(MessageOfflineCellsFailed, map[string]any{"failed": f.failed, "total": f.total})
 		} else {
 			rep.SetMessage("", nil)
@@ -61,6 +83,12 @@ type offlineRun struct {
 	resolution  *offlinemap.Resolution
 	latest      string
 	upstreamErr error // the upstream gave up after its backoff: no more downloads this run
+	moveErr     error // why a due move did not start
+	// sourceCause is why the source was not usable for a move or a unit
+	// (noteSourceErr); otherFailed are the cells that failed for another
+	// reason.
+	sourceCause error
+	otherFailed []string
 
 	// unitRefs are the inputs of the unit in progress, recorded with its
 	// failure (offlineCellError).
@@ -164,13 +192,58 @@ func (b *OfflineBuilder) run(ctx context.Context, rc tasks.RunContext, rep tasks
 		return loopErr
 	case ctx.Err() != nil:
 		return context.Cause(ctx)
+	}
+	open, failed, err := r.openParts(ctx)
+	switch {
+	case err != nil:
+		return err
+	case open > 0:
+		return &offlineSourceError{open: open, failed: failed, cause: r.sourceCause}
 	case r.failed > 0:
 		return &offlineCellsFailedError{failed: r.failed, total: r.total}
 	}
-	if r.total > 0 {
+	switch {
+	case newerSchema(r.moveErr):
+		rep.SetMessage(MessageOfflineMoveUnsupported, nil)
+	case r.moveErr != nil:
+		rep.SetMessage(MessageOfflineMoveUnavailable, nil)
+	case r.total > 0:
 		rep.SetMessage("", nil)
 	}
 	return nil
+}
+
+// openParts looks at the requested parts that are missing or out of date at the
+// end of a run. open counts those the source is to blame for: they failed
+// because of it, in this run or in an earlier one whose retry time an automatic
+// run waits for, or this run left them because of it. failed counts the cells
+// with another failure, among them those that wait for a decision. Work for a
+// newer build or an app update is no open part: the published cells stay valid.
+func (r *offlineRun) openParts(ctx context.Context) (open, failed int, err error) {
+	rows, err := loadOfflineCells(ctx, r.db)
+	if err != nil {
+		return 0, 0, err
+	}
+	failed = len(r.otherFailed)
+	for _, w := range newOfflinePlan(r.plan.desired, r.plan.state, rows, false).workList() {
+		if w.kind != offlineChange && (w.kind != offlineOverview || w.rowKey != nil) {
+			continue
+		}
+		cell := w.target.String()
+		stored := rows[cell]
+		switch {
+		case stored != nil && stored.Err != nil && isSourceCode(stored.Err.Code):
+			r.noteSourceErr(storedSourceErr(stored.Err))
+			open++
+		case stored != nil && stored.Err != nil:
+			if !slices.Contains(r.otherFailed, cell) {
+				failed++
+			}
+		case r.sourceCause != nil:
+			open++
+		}
+	}
+	return open, failed, nil
 }
 
 func derefString(s *string) string {

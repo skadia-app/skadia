@@ -87,7 +87,7 @@ internal/handler/admin_storage.go *Handler.BackfillMetaSidecars:background # The
 internal/handler/admin_storage.go *Handler.BackfillThumbnails:background # The job starter binds the job from its kind; it has no owner.
 internal/handler/admin_storage.go *Handler.StartReconciliation:background # The job starter binds the job from its kind; it has no owner.
 internal/handler/admin_stream_dedup.go *Handler.startAdminStreamDedup:start # The job binds itself from its kind; it has no owner.
-internal/handler/backfill_activity_enrichments.go *Handler.startActivityBackfill:background # The job starter binds the job from its kind; it has no owner.
+internal/handler/backfill_activity_enrichments.go *Handler.goActivityBackfill:background # The job starter binds the job from its kind; it has no owner.
 internal/handler/backfill_dev_columns.go *Handler.BackfillDeveloperFieldColumns:start # Works for many accounts; it binds each one before its part of the work.
 internal/handler/backfill_developer_apps.go *Handler.BackfillDeveloperApps:start # Works for many accounts; it binds each batch to its owner.
 internal/handler/dem_import.go *Handler.ImportDEM:start # The job binds itself from its kind; it has no owner.

@@ -17,10 +17,9 @@ const ActivityCountriesJobType = "backfill_activity_countries"
 
 const activityCountriesBatchSize = 200
 
-var (
-	ErrActivityCountriesBackfillRunning = errors.New("another backfill_activity_countries job is running")
-	ErrOSMImportRunning                 = errors.New("osm_import job is running; activity countries backfill refused")
-)
+// ErrActivityCountriesBackfillRunning refuses a second backfill beside a
+// running one.
+var ErrActivityCountriesBackfillRunning = errors.New("another backfill_activity_countries job is running")
 
 // ActivityCountriesOptions configures the activity country backfill.
 type ActivityCountriesOptions struct {
@@ -30,6 +29,7 @@ type ActivityCountriesOptions struct {
 	// processed.
 	Force      bool
 	OwnedJobID string
+	Ready      ReadyFunc // nil = always
 }
 
 // ActivityCountriesResult summarizes one backfill run.
@@ -44,19 +44,25 @@ type activityCountriesStore interface {
 	ListActivityCountryBackfillCandidates(ctx context.Context, afterID string, limit int, force bool) ([]database.ActivityCountryBackfillCandidate, error)
 	BackfillActivityCountries(ctx context.Context, userID, activityID string) (bool, error)
 	UpdateBackgroundJobProgress(ctx context.Context, jobID string, current int64) error
+	WaitForMapData(ctx context.Context, jobID string) error
 }
 
-// CheckActivityCountriesBackfillMutex refuses to start while an OSM import
-// rewrites the boundaries or another country backfill runs. The state lives
-// in background_jobs, so the check holds across API instances. ownedJobID
-// is the caller's own running job, if already inserted.
+// activityCountriesDB is the store of a real run.
+type activityCountriesDB struct {
+	*database.DB
+	ready ReadyFunc
+}
+
+func (s activityCountriesDB) WaitForMapData(ctx context.Context, jobID string) error {
+	return waitForMapData(ctx, s.DB, jobID, s.ready)
+}
+
+// CheckActivityCountriesBackfillMutex refuses to start while another country
+// backfill runs. The state lives in background_jobs, so the check holds
+// across API instances. ownedJobID is the caller's own running job, if
+// already inserted.
 func CheckActivityCountriesBackfillMutex(ctx context.Context, db *database.DB, ownedJobID string) error {
 	ctx = dbaccount.System(ctx, dbaccount.Jobs)
-	if running, err := db.HasRunningJobGlobal(ctx, "osm_import"); err != nil {
-		return fmt.Errorf("check running osm_import job: %w", err)
-	} else if running {
-		return ErrOSMImportRunning
-	}
 	var otherRunning bool
 	if err := db.Pool.QueryRow(ctx, `
 		SELECT EXISTS(
@@ -79,11 +85,22 @@ func CheckActivityCountriesBackfillMutex(ctx context.Context, db *database.DB, o
 //
 // Candidates are paged by activity ID, so memory stays bounded and a run can
 // be repeated at any time; every write is scoped to the activity's owner.
+//
+// It waits while a job writes map data, at its start and before each
+// activity (waitForMapData).
 func RunActivityCountriesBackfill(ctx context.Context, db *database.DB, opts ActivityCountriesOptions) (ActivityCountriesResult, error) {
 	if err := CheckActivityCountriesBackfillMutex(ctx, db, opts.OwnedJobID); err != nil {
 		return ActivityCountriesResult{}, err
 	}
-	res, aborted, failedIDs, err := runActivityCountriesBackfill(ctx, db, opts, backfillBatchSleep)
+	if err := startAfterMapData(ctx, db, opts.OwnedJobID, opts.Ready); err != nil {
+		return ActivityCountriesResult{}, err
+	}
+	total, err := db.CountActivityCountryBackfillCandidates(dbaccount.System(ctx, dbaccount.Upkeep), opts.Force)
+	if err != nil {
+		return ActivityCountriesResult{}, err
+	}
+	startProgress(ctx, db, opts.OwnedJobID, total)
+	res, aborted, failedIDs, err := runActivityCountriesBackfill(ctx, activityCountriesDB{db, opts.Ready}, opts, backfillBatchSleep)
 	if err != nil {
 		return res, err
 	}
@@ -109,6 +126,9 @@ func runActivityCountriesBackfill(
 			break
 		}
 		for _, c := range batch {
+			if err := store.WaitForMapData(ctx, opts.OwnedJobID); err != nil {
+				return res, false, failedIDs, err
+			}
 			afterID = c.ID
 			actCtx, cancel := context.WithTimeout(dbaccount.As(ctx, c.UserID), backfillPerActivityTimeout)
 			changed, err := store.BackfillActivityCountries(actCtx, c.UserID, c.ID)
