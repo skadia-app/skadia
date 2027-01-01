@@ -62,6 +62,8 @@ vi.mock('@/api/client', async importOriginal => ({
   }),
 }))
 
+vi.mock('@/components/garmin/GarminConnectionPanel', () => ({ GarminConnectionPanel: () => null }))
+
 vi.mock('@/api/routes', () => ({
   getCapabilities: async () => ({ import_path_enabled: false }),
 }))

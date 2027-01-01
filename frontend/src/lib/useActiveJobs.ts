@@ -23,7 +23,7 @@ import {
 import { VALUE_CHECK_ROOT, VALUE_CHECK_STATUS_ROOT } from '@/lib/valueCheckQueryKeys'
 import { authSession } from './authSession'
 import { announceVisibleTab, jobNotificationsOn, notifyUnlessVisible } from './browserNotifications'
-import { invalidateGearReads, invalidateImportedSportSettings } from '@/lib/queryKeys'
+import { GARMIN_CONNECTION_KEY, invalidateGearReads, invalidateImportedSportSettings } from '@/lib/queryKeys'
 
 export type { ActiveJob }
 
@@ -240,6 +240,7 @@ export function invalidateQueriesForCompletedJob(
   }
 
   if (isActivityImport(job)) {
+    if (job.job_type === 'garmin.fetch') queryClient.invalidateQueries({ queryKey: GARMIN_CONNECTION_KEY })
     invalidateImportedActivities(queryClient)
     return
   }

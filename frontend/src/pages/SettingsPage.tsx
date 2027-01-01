@@ -22,6 +22,7 @@ import { AutomatischeAnalysenSection } from '@/pages/settings/AnalysisSettingsSe
 import { PhotoPreviewSection } from '@/pages/settings/PhotoPreviewSection'
 import { GeocodingFallbackSection, GeosearchOnlineSection } from '@/pages/settings/GeocodingSettingsSections'
 import { HeatmapSettingsSection } from '@/pages/settings/HeatmapSettingsSection'
+import { GarminConnectionPanel } from '@/components/garmin/GarminConnectionPanel'
 import { ImportSettingsSection } from '@/pages/settings/ImportSettingsSection'
 import { AboutSkadia } from '@/components/AboutSkadia'
 import {
@@ -162,6 +163,9 @@ export default function SettingsPage() {
 
               {/* File storage */}
               <FileSchemaSettings />
+
+              {/* Connection to the own Garmin account */}
+              <GarminConnectionPanel place="settings" />
 
               {/* Import settings */}
               <ImportSettingsSection />

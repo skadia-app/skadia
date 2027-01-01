@@ -4905,7 +4905,7 @@
       "sourcesDescription": "Avvia i wizard di import esistenti direttamente da questa vista.",
       "sources": {
         "garmin": {
-          "description": "Importa uno ZIP di esportazione o una directory di esportazione condivisa."
+          "description": "Collega direttamente il tuo account Garmin o importa un archivio di esportazione."
         },
         "strava": {
           "description": "Carica un archivio Strava o leggi un export locale."
@@ -16741,6 +16741,149 @@
       "counts": "Conta",
       "excluded": "Non conta",
       "required": "Scegli almeno un ambito e indica se l’attività conta."
+    }
+  },
+  "garminConnection": {
+    "title": "Garmin Connect",
+    "connectTitle": "Collegamento diretto",
+    "recommended": "Consigliato",
+    "connect": "Collega Garmin",
+    "description": "Skadia recupera automaticamente le nuove attività dal tuo account Garmin. Ti serve una chiave che crei tu stesso su Garmin.",
+    "archive": {
+      "title": "Importa da un archivio di esportazione",
+      "hint": "Per tutto ciò che il collegamento non recupera: attrezzatura e dati sulla salute come sonno, preparazione all’allenamento e pressione arteriosa."
+    },
+    "state": {
+      "connected": "Collegato",
+      "paused": "In pausa",
+      "selectionOpen": "Selezione da confermare",
+      "keyNeeded": "Serve una nuova chiave",
+      "blocked": "Recupero non possibile"
+    },
+    "keyNeeded": "Garmin non accetta più la tua chiave. Inseriscine una nuova per continuare.",
+    "selectionOpen": "Skadia non importa ancora nulla. Guarda prima che cosa manca e deseleziona ciò che non vuoi. Possono essere anche attività che hai eliminato in Skadia in passato.",
+    "earlierOpen": "L’inizio anticipato ({{since}}) vale solo dopo che hai confermato la selezione.",
+    "keepSince": "Annulla l’inizio anticipato",
+    "openSelection": "Apri la selezione",
+    "compare": "Confronta con Garmin",
+    "fetchNow": "Recupera ora",
+    "pause": "Metti in pausa",
+    "resume": "Riprendi",
+    "history": "Vedi nella cronologia",
+    "running": "Recupero in corso",
+    "cancelHint": "Annullare il job in corso termina solo questo recupero. «Metti in pausa» ferma anche i successivi.",
+    "finishing": "Skadia completa ancora la registrazione che sta importando.",
+    "today": "oggi {{time}}",
+    "lastFetch": "Ultimo recupero riuscito: {{time}}",
+    "newActivities_one": "{{number}} nuova attività",
+    "newActivities_other": "{{number}} nuove attività",
+    "nextFetch": "Prossimo recupero: {{time}}",
+    "startsSoon": "Il prossimo recupero inizia a breve",
+    "onRequest": "Il prossimo recupero inizia quando lo richiedi",
+    "throttled": "Garmin chiede una pausa. Si riprende da: {{time}}",
+    "progress": "{{present}} di {{total}} in Skadia",
+    "noneInRange": "In questo periodo Garmin non ha attività.",
+    "missing_one": "{{number}} ancora mancante",
+    "missing_other": "{{number}} ancora mancanti",
+    "failed_one": "{{number}} non riuscita",
+    "failed_other": "{{number}} non riuscite",
+    "skipped_one": "{{number}} saltata",
+    "skipped_other": "{{number}} saltate",
+    "failures": "Non riuscite ({{number}})",
+    "showAtGarmin": "Vedi su Garmin",
+    "nextAttempt": "Prossimo tentativo: {{time}}",
+    "noAttempt": "Nessun altro tentativo automatico",
+    "retryAll": "Riprova tutte",
+    "interval": {
+      "label": "Recupera automaticamente",
+      "0": "Disattivato",
+      "15": "Ogni 15 minuti",
+      "60": "Ogni ora",
+      "360": "Ogni 6 ore",
+      "1440": "Ogni giorno"
+    },
+    "since": {
+      "label": "Dati dal",
+      "recent": "Ultimi 30 giorni",
+      "day": "Data a scelta",
+      "all": "Tutte le attività",
+      "from": "Attività dal {{date}}",
+      "apply": "Applica",
+      "connectHint": "Dopo il collegamento Skadia mostra che cosa manca. Non importa nulla finché non confermi.",
+      "laterHint": "Conta il giorno in cui inizia un’attività. Una data successiva non elimina nulla.",
+      "earlierHint": "Skadia mostra poi che cosa manca del periodo precedente. Non ne importa nulla finché non confermi."
+    },
+    "key": {
+      "connectTitle": "Collega Garmin",
+      "replaceTitle": "Nuova chiave Garmin",
+      "replace": "Inserisci una nuova chiave",
+      "howTo": "Crea una chiave API personale in Garmin Connect e copiala qui. Garmin la mostra una sola volta.",
+      "page": "Crea una chiave su Garmin",
+      "label": "Chiave",
+      "expires": "Valida fino al (facoltativo)",
+      "expiresHint": "Garmin non comunica la data a Skadia. Se la inserisci, Skadia ti avvisa una settimana prima.",
+      "terms": "Garmin consente la chiave solo per il tuo uso personale e privato. È previsto espressamente solo su un’installazione che gestisci tu.",
+      "validUntil": "Chiave valida fino al",
+      "expired": "Chiave scaduta il {{date}}"
+    },
+    "disconnect": {
+      "action": "Scollega",
+      "title": "Scollegare Garmin?",
+      "removed": "Skadia elimina la chiave, le impostazioni e l’elenco dei tentativi non riusciti.",
+      "kept": "Le tue attività e la cronologia delle importazioni restano. Skadia ricorda anche che cosa hai eliminato o deselezionato."
+    },
+    "selection": {
+      "title": "Confronta con Garmin",
+      "reading": "Skadia legge l’elenco da Garmin. Con molte attività può volerci un minuto.",
+      "present_one": "di cui {{number}} già in Skadia",
+      "present_other": "di cui {{number}} già in Skadia",
+      "explanation": "Queste attività mancano in Skadia. Ciò che deselezioni resterà escluso anche in futuro.",
+      "complete": "Non manca nulla.",
+      "missing": "Attività mancanti",
+      "all": "Tutte",
+      "allOf": "Tutte quelle del {{year}}",
+      "chosen": "{{chosen}} di {{total}}",
+      "skipped": "Saltate ({{number}})",
+      "skippedHint": "Hai eliminato o deselezionato queste attività. Seleziona quelle che Skadia deve importare comunque.",
+      "failed": "non riuscita",
+      "result": "Da importare: {{load}} · Da escludere: {{skip}}",
+      "confirm": "Conferma la selezione",
+      "reload": "Ricarica l’elenco"
+    },
+    "problems": {
+      "unavailable": "Durante l’ultimo recupero Garmin non ha risposto come previsto. Skadia riproverà.",
+      "throttled": "Garmin chiede una pausa.",
+      "key_rejected": "Durante l’ultimo recupero Garmin ha rifiutato la chiave. Skadia riproverà ancora una volta.",
+      "key_unreadable": "Skadia non riesce a leggere la chiave salvata. Inseriscila di nuovo.",
+      "no_encryption_key": "Skadia non riesce a leggere la chiave perché sul server manca ENCRYPTION_KEY. Rivolgiti all’amministratore.",
+      "storage": "Durante l’ultimo recupero Skadia non è riuscita a salvare qualcosa e riproverà.",
+      "other_import": "È in corso un’altra importazione. Il recupero continua dopo.",
+      "other": "L’ultimo recupero è terminato in anticipo. Skadia riproverà."
+    },
+    "reasons": {
+      "interrupted": "L’importazione è stata interrotta.",
+      "no_file": "Garmin non ha una registrazione, per esempio perché l’attività è stata inserita a mano.",
+      "too_large": "Il file è troppo grande.",
+      "unreadable": "Il file è danneggiato o illeggibile.",
+      "slow": "La lettura del file ha richiesto troppo tempo.",
+      "denied": "Garmin non fornisce il file.",
+      "unavailable": "Garmin non ha consegnato il file.",
+      "throttled": "Garmin ha chiesto una pausa.",
+      "storage": "Skadia non è riuscita a salvare la registrazione.",
+      "other": "L’importazione non è riuscita."
+    },
+    "errors": {
+      "garmin_not_connected": "Non è più collegato alcun account Garmin.",
+      "garmin_already_connected": "Un account Garmin è già collegato.",
+      "garmin_selection_outdated": "Nel frattempo il collegamento è cambiato. Ricarica l’elenco. La tua selezione viene mantenuta.",
+      "garmin_key_rejected": "Garmin non accetta questa chiave. Controlla che sia stata copiata per intero, che sia ancora valida e che non sia stata revocata.",
+      "garmin_key_unreadable": "Skadia non riesce a leggere la chiave salvata. Inseriscila di nuovo.",
+      "garmin_other_account": "La chiave appartiene a un altro account Garmin. Prima scollega, poi collega di nuovo.",
+      "garmin_unknown_account": "Skadia non può verificare se la chiave appartiene allo stesso account Garmin, perché non contiene attività. Prima scollega, poi collega di nuovo.",
+      "garmin_unavailable": "Garmin non risponde come previsto. Riprova più tardi.",
+      "garmin_throttled_until": "Garmin chiede una pausa. Il prossimo tentativo è possibile da: {{time}}",
+      "too_many_requests": "Sono stati molti tentativi in poco tempo. Attendi un momento.",
+      "other": "Non ha funzionato. Riprova più tardi."
     }
   }
 }
