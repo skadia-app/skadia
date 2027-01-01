@@ -16,6 +16,11 @@ export function mapLayerId(layer: Pick<MapLayer, 'scope' | 'key'>): string {
   return `${layer.scope}-${layer.key}`
 }
 
+/** Whether the map offers a choice of times for this overlay. */
+export function hasOverlayTimes(layer: MapLayer): boolean {
+  return layer.time_mode === 'wms'
+}
+
 /** Edge length of the tile images of a layer in pixels. */
 export function layerTileSize(layer: Pick<MapLayer, 'tile_size'>): number {
   return layer.tile_size ?? TILE_SIZE

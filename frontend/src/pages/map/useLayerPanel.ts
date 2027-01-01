@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useLocation } from 'react-router-dom'
 import { COVERAGE_GROUPS, coverageDrawingOrder, coverageLayerId } from '@/lib/coverageLayers'
 import { onCameraMoved } from '@/lib/mapCamera'
-import { mapLayerId } from '@/lib/mapLayerSource'
+import { hasOverlayTimes, mapLayerId } from '@/lib/mapLayerSource'
 import { isOwnMapLayer, isUserLayerEntryKey, userLayerEntryKey, userMapLayerId } from '@/lib/userMapLayer'
 import type { TimeStep } from '@/lib/wmsTime'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
@@ -82,8 +82,7 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
   const { status: overlayStatus, progress } = useMapOverlays(mapRef, styleVersion, shownOverlays, applyOrderRef)
 
   const timedOverlays = useMemo(
-    () =>
-      overlayVisibility.filter(({ layer, visible }) => visible && layer.time_mode === 'wms').map(({ layer }) => layer),
+    () => overlayVisibility.filter(({ layer, visible }) => visible && hasOverlayTimes(layer)).map(({ layer }) => layer),
     [overlayVisibility],
   )
   const uncovered = useUncoveredOverlays(mapRef, styleVersion, timedOverlays)

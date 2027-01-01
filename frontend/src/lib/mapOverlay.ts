@@ -2,7 +2,7 @@
 // map, several layers for an external vector style.
 import type { LayerSpecification, Map as MapLibreMap, SourceSpecification } from 'maplibre-gl'
 import type { MapLayer } from '@/api/mapLayers'
-import { buildRasterSource, mapLayerId } from '@/lib/mapLayerSource'
+import { buildRasterSource, hasOverlayTimes, mapLayerId } from '@/lib/mapLayerSource'
 import { opacityPercentToFloat } from '@/lib/mapStyles'
 import { scaleOpacity } from '@/lib/overlayOpacity'
 import { shownZoomLevel } from '@/lib/tileTemplate'
@@ -48,7 +48,7 @@ export function rasterOverlay(layer: MapLayer, time: string | null, second = fal
   const source = buildRasterSource(layer, time)
   if (!source) return null
   // One time replaces the other at once.
-  const paint = layer.time_mode === 'wms' && {
+  const paint = hasOverlayTimes(layer) && {
     paint: { 'raster-fade-duration': 0, 'raster-opacity-transition': { duration: 0 } },
   }
   return { sources: { [id]: source }, layers: [{ id, type: 'raster', source: id, ...paint }] }

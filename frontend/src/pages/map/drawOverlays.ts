@@ -1,7 +1,7 @@
 import type { MapLayer } from '@/api/mapLayers'
 import { findFirstVectorOverlayLayer } from '@/hooks/useCoverageOverlays'
 import type * as maplibregl from '@/lib/maplibre'
-import { renderFingerprint } from '@/lib/mapLayerSource'
+import { hasOverlayTimes, renderFingerprint } from '@/lib/mapLayerSource'
 import {
   addOverlay,
   isOnMap,
@@ -73,10 +73,8 @@ const isSame = (a: MapLayer, b: MapLayer) =>
 /** At no opacity a layer is hidden: objects whose own opacity cannot be calculated would stay opaque. */
 const isVisible = ({ visible, opacity }: ShownOverlay) => visible && opacity > 0
 
-const hasTimes = ({ layer }: ShownOverlay) => layer.time_mode === 'wms'
-
 /** Those with times say how long they take, others do not. */
-const beginToWait = (entry: ShownOverlay) => (hasTimes(entry) ? 0 : undefined)
+const beginToWait = (entry: ShownOverlay) => (hasOverlayTimes(entry.layer) ? 0 : undefined)
 
 const beginDrawing = (overlay: MapOverlay, entry: ShownOverlay): Drawing => ({
   overlay,
@@ -173,7 +171,11 @@ export const isLoading = (drawn: OverlayStack): boolean =>
 
 /** Whether an overlay with times shows its current state, completely loaded. */
 const showsCurrentState = (entry: DrawnOverlay) =>
-  hasTimes(entry) && entry.time === null && isVisible(entry) && !entry.refused && entry.waited === undefined
+  hasOverlayTimes(entry.layer) &&
+  entry.time === null &&
+  isVisible(entry) &&
+  !entry.refused &&
+  entry.waited === undefined
 
 /**
  * Loads the current state of the overlays with times again when it is old,
@@ -198,7 +200,7 @@ export function renewCurrentStates(map: maplibregl.Map, drawn: OverlayStack, fil
 /** Notes an image that could not be loaded. Overlays with times keep the one they had. */
 export function noteFailure(drawn: OverlayStack, sourceId: string, tile: FailedTile): void {
   for (const entry of drawn.values()) {
-    if (!hasTimes(entry)) continue
+    if (!hasOverlayTimes(entry.layer)) continue
     for (const images of [entry.drawing, entry.former]) {
       if (!images || !(sourceId in images.overlay.sources)) continue
       keepImage(tile)
@@ -223,7 +225,7 @@ export interface TimeProgress {
 const NOTED_WAIT_MS = 1000
 
 export function timeProgress(drawn: OverlayStack): TimeProgress {
-  const entries = [...drawn].filter(([, entry]) => hasTimes(entry))
+  const entries = [...drawn].filter(([, entry]) => hasOverlayTimes(entry.layer))
   const ids = (matching: (entry: DrawnOverlay) => boolean) =>
     entries.filter(([, entry]) => matching(entry)).map(([id]) => id)
   const oldest = Date.now() - 2 * RENEW_MS
