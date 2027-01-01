@@ -33,7 +33,7 @@ func TestStatisticsCountOutings(t *testing.T) {
 	check("lifetime", stats, err, &LifetimeStats{
 		TotalActivities: 7, TotalDistanceM: 176000, TotalElevationM: 1340, TotalElevationLossM: 2240,
 		TotalMovingTimeS: 33260, TotalElapsedTimeS: 37860, TotalCalories: 5850, ActiveDays: 8, Countries: 3,
-		LiftRideCount: 3, LiftAscentM: 900, LiftDistanceM: 8000,
+		LiftRideCount: 3, LiftAscentM: 900, LiftDistanceM: 8000, LiftsDeducted: LiftsDeducted{Distance: true, Ascent: true},
 	})
 	stats, err = db.GetLifetimeStats(ctx, seed.OtherID, all)
 	check("lifetime of the other account", stats, err, &LifetimeStats{
