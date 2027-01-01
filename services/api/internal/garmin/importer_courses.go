@@ -2,6 +2,7 @@ package garmin
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -23,11 +24,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	sporttax "github.com/skadia-app/skadia/services/api/internal/sport"
 )
-
-var courseFilePatterns = []string{
-	"DI_CONNECT/DI-Connect-Routing/*_courses_*.json",
-	"DI-Connect-Routing/*_courses_*.json",
-}
 
 // GarminCourse represents a single course from the Garmin Connect export JSON.
 type GarminCourse struct {
@@ -111,13 +107,9 @@ func (p GarminCoursePoint) pointType() string {
 }
 
 func findCourseFiles(src ExportSource) ([]string, error) {
-	var files []string
-	for _, pattern := range courseFilePatterns {
-		matches, err := src.FindFiles(pattern)
-		if err != nil {
-			return nil, err
-		}
-		files = append(files, matches...)
+	files, err := exportFiles(src, coursesGlob)
+	if err != nil {
+		return nil, err
 	}
 	slices.Sort(files)
 	return files, nil
@@ -138,8 +130,12 @@ func (i *CoursesImporter) Detect(src ExportSource) (bool, int, error) {
 	if len(files) == 0 {
 		return false, 0, nil
 	}
-	total, _ := countCourses(context.Background(), src, files)
-	return true, total, nil
+	total, checked := countCourses(context.Background(), src, files)
+	var unreadable error
+	for _, file := range checked {
+		unreadable = cmp.Or(unreadable, file.err)
+	}
+	return true, total, unreadable
 }
 
 type courseFile struct {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"slices"
 
@@ -277,6 +278,9 @@ type DetectedModule struct {
 	Description string `json:"description"`
 	Available   bool   `json:"available"`
 	ItemCount   int    `json:"item_count"`
+	// Unreadable says that a part of the module's data cannot be read, so
+	// ItemCount may be too low.
+	Unreadable bool `json:"unreadable,omitempty"`
 	// Kinds splits the count if the module imports several kinds of items.
 	Kinds []KindCount `json:"kinds,omitempty"`
 }
@@ -297,18 +301,28 @@ func (r *ImportRegistry[S]) Register(imp DataImporter[S]) {
 	})
 }
 
+// detect probes one importer. A module that cannot be checked completely is
+// offered as well, so that the account learns about it instead of finding
+// nothing.
+func detect[S any](imp DataImporter[S], src S) (available bool, count int, err error) {
+	available, count, err = imp.Detect(src)
+	if err != nil {
+		slog.Warn("import: module cannot be checked completely", "module", importdiag.Module(imp.Name()), "reason", LogReason(err))
+	}
+	return available || err != nil, count, err
+}
+
 // Detect probes all importers against the given source.
 func (r *ImportRegistry[S]) Detect(src S) []DetectedModule {
 	var modules []DetectedModule
 	for _, imp := range r.importers {
-		// Detect errors are intentionally ignored — a failing detector means
-		// the module is not available for this export, not a fatal error.
-		available, count, _ := imp.Detect(src)
+		available, count, err := detect(imp, src)
 		module := DetectedModule{
 			Name:        imp.Name(),
 			Description: imp.Description(),
 			Available:   available,
 			ItemCount:   count,
+			Unreadable:  err != nil,
 		}
 		if counter, ok := imp.(KindCounter[S]); ok && available {
 			module.Kinds = counter.CountKinds(src)
@@ -403,6 +417,7 @@ func (r *ImportRegistry[S]) RunModules(ctx context.Context, modules []string, pa
 	}
 
 	var toRun []DataImporter[S]
+	unreadable := map[string]error{}
 	for _, imp := range r.importers {
 		// A module may have to validate its input for another selected module
 		// even when the user has opted out of importing the data itself.
@@ -425,7 +440,9 @@ func (r *ImportRegistry[S]) RunModules(ctx context.Context, modules []string, pa
 			if len(modules) > 0 {
 				available = true
 			} else {
-				available, _, _ = imp.Detect(params.Source)
+				var err error
+				available, _, err = detect(imp, params.Source)
+				unreadable[imp.Name()] = err
 			}
 		}
 		if available {
@@ -448,6 +465,12 @@ func (r *ImportRegistry[S]) RunModules(ctx context.Context, modules []string, pa
 			return report, ctxErr
 		}
 		report.AddModule(module, result, err)
+		// A module that does not report what detection could not read must not
+		// pass as complete.
+		if detectErr := unreadable[imp.Name()]; detectErr != nil && err == nil && (result == nil || len(result.Errors) == 0) {
+			report.Kinds[len(report.Kinds)-1].Fail(1, FailedFileUnreadable, "")
+			report.Errors = append(report.Errors, importdiag.ModuleError(module, SafeErrorReason(detectErr)))
+		}
 		if errors.Is(err, ErrFatalImport) {
 			return report, fmt.Errorf("%s: %w", module, FatalError(err))
 		}

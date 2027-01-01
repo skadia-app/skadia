@@ -408,13 +408,13 @@ func TestDirectKomootWork(t *testing.T) {
 		if status := waitForJobEnd(t, pool, directJobID(t, rec)); status != want {
 			t.Fatal(result, status)
 		}
-		// On panic the job ends before temporary credentials are removed.
+		// The temporary credentials are removed, however the run ended.
 		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 			creds, err := h.DB.GetKomootCredentials(ctx, e.userID)
 			if err != nil || time.Now().After(deadline) {
 				t.Fatal(result, err)
 			}
-			if (creds != nil) == (result == "error") {
+			if creds == nil {
 				break
 			}
 		}

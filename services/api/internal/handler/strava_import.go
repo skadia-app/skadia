@@ -105,9 +105,8 @@ func (h *Handler) UploadStravaZIP(w http.ResponseWriter, r *http.Request) {
 	h.startImportAsync(w, r, userID, tmpDir, true, cb,
 		func(ctx context.Context, jobID string, source importutil.DirSource) {
 			src := &strava.DirSource{DirSource: source}
-			modules := availableModules(h.buildStravaRegistry().Detect(src))
 			params := newImportParams[strava.ExportSource](ctx, h, cb, "strava import (zip)", userID, jobID, src)
-			report, err := h.buildStravaRegistry().RunModules(ctx, modules, params)
+			report, err := h.buildStravaRegistry().RunModules(ctx, nil, params)
 			cb.finish(ctx, jobID, report, err)
 		},
 	)

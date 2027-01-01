@@ -3,6 +3,7 @@ package garmin
 import (
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -704,31 +705,34 @@ func (m *MonitoringFITImporter) Description() string {
 func (m *MonitoringFITImporter) Priority() int { return 45 }
 
 func (m *MonitoringFITImporter) Detect(src ExportSource) (bool, int, error) {
-	return m.detect(context.Background(), src)
+	found, count, unreadable, err := m.detect(context.Background(), src)
+	return found || unreadable != nil, count, cmp.Or(err, unreadable)
 }
 
-func (m *MonitoringFITImporter) detect(ctx context.Context, src ExportSource) (bool, int, error) {
+// detect counts the monitoring files. unreadable holds the first archive that
+// could not be opened, which the import reports; err stops the detection.
+func (m *MonitoringFITImporter) detect(ctx context.Context, src ExportSource) (found bool, count int, unreadable, err error) {
 	if err := ctx.Err(); err != nil {
-		return false, 0, err
+		return false, 0, nil, err
 	}
 	zips, err := exportFiles(src, uploadsGlob)
 	if err != nil {
-		return false, 0, err
+		return false, 0, nil, err
 	}
 	inconclusive := false
-	count := 0
 	for _, z := range zips {
 		if err := ctx.Err(); err != nil {
-			return false, count, err
+			return false, count, unreadable, err
 		}
 		zr, err := OpenExportZIP(src, z)
 		if err != nil {
+			unreadable = cmp.Or(unreadable, err)
 			continue
 		}
 		for index, f := range zr.File {
 			if err := ctx.Err(); err != nil {
 				zr.Close()
-				return false, count, err
+				return false, count, unreadable, err
 			}
 			if !strings.HasSuffix(strings.ToLower(f.Name), ".fit") {
 				continue
@@ -736,7 +740,7 @@ func (m *MonitoringFITImporter) detect(ctx context.Context, src ExportSource) (b
 			probe, err := zr.probeContext(ctx, index)
 			if err != nil {
 				zr.Close()
-				return false, count, err
+				return false, count, unreadable, err
 			}
 			kind, err := probe.classify(nil)
 			if err == errLateFITID {
@@ -748,7 +752,7 @@ func (m *MonitoringFITImporter) detect(ctx context.Context, src ExportSource) (b
 		}
 		zr.Close()
 	}
-	return count > 0 || inconclusive, count, nil
+	return count > 0 || inconclusive, count, unreadable, nil
 }
 
 func (m *MonitoringFITImporter) Import(ctx context.Context, params ImportParams) (*ImportResult, error) {
@@ -758,7 +762,7 @@ func (m *MonitoringFITImporter) Import(ctx context.Context, params ImportParams)
 	total := 0
 	if params.OnProgress != nil {
 		var err error
-		_, total, err = m.detect(ctx, params.Source)
+		_, total, _, err = m.detect(ctx, params.Source)
 		if err != nil {
 			return nil, err
 		}

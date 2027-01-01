@@ -23,17 +23,15 @@ func (i *RoutesImporter) Priority() int       { return 30 }
 func (i *RoutesImporter) Import(ctx context.Context, p KomootImportParams) (*KomootImportResult, error) {
 	result := &KomootImportResult{TourActivityMap: make(map[int64]string)}
 
-	// Build knownIDs for incremental sync: skip API pages where all routes are already known.
+	// Build knownIDs for incremental sync.
 	knownIDs, err := p.DB.GetKnownKomootRouteIDs(ctx, p.UserID)
 	if err != nil {
 		slog.Warn("komoot routes: cannot build known route IDs set", "reason", importutil.LogReason(err))
 		knownIDs = map[int64]bool{}
 	}
 
-	tours, err := i.Client.ListTours(ctx, knownIDs)
-	if err != nil {
-		return result, fmt.Errorf("komoot routes: list tours: %w", err)
-	}
+	// A later page can fail. What is listed by then is imported all the same.
+	tours, listErr := i.Client.ListTours(ctx, knownIDs)
 
 	// Filter to tour_planned only
 	var planned []Tour
@@ -63,6 +61,9 @@ func (i *RoutesImporter) Import(ctx context.Context, p KomootImportParams) (*Kom
 	}
 
 	for idx, tour := range planned {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
 		if p.OnProgress != nil {
 			p.OnProgress(idx+1, total, fmt.Sprintf("routes: %d/%d", idx+1, total))
 		}
@@ -163,5 +164,8 @@ func (i *RoutesImporter) Import(ctx context.Context, p KomootImportParams) (*Kom
 		"skipped", result.Skipped,
 		"errors", len(result.Errors),
 	)
+	if listErr != nil {
+		return result, fmt.Errorf("komoot routes: list tours: %w", listErr)
+	}
 	return result, nil
 }

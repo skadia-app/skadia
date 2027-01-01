@@ -4948,6 +4948,8 @@
     "found_one": "1 found",
     "found_other": "{{count}} found",
     "foundKind": "{{kind}}: {{count}}",
+    "unreadable": "Could not be read",
+    "partlyUnreadable": "Some parts could not be read",
     "noImportableData": "No importable data found.",
     "continueToConfig": "Continue to configuration →",
     "whatToImport": "What to import?",

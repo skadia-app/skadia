@@ -200,7 +200,8 @@ export function KomootImportPanel() {
         setScanError(t('importsPage.komoot.missingStoredCredentials'))
         return
       }
-      setSaveCredentials(true) // Credentials exist in DB, so treat this as "save" mode.
+      // Credentials stored earlier stay stored. A sign-in of this session keeps its choice.
+      if (!loggedInThisSessionRef.current) setSaveCredentials(true)
       setScanResult(result)
       setPhase('config')
     } catch (e) {

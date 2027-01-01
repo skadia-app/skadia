@@ -234,7 +234,7 @@ func TestMonitoringDetectStopsOnCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	src := &monitoringObservedSource{DirSource: monitoringExport(t, [][2]string{{"sensor.fit", monitoringFixture(t)}}, [][2]string{{"sensor.fit", monitoringFixture(t)}}), beforeOpen: cancel}
-	_, _, err := (&MonitoringFITImporter{}).detect(ctx, src)
+	_, _, _, err := (&MonitoringFITImporter{}).detect(ctx, src)
 	if !errors.Is(err, context.Canceled) || src.opens != 1 {
 		t.Fatalf("opens=%d err=%v", src.opens, err)
 	}

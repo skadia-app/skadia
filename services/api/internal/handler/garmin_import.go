@@ -95,9 +95,8 @@ func (h *Handler) UploadGarminZIP(w http.ResponseWriter, r *http.Request) {
 	h.startImportAsync(w, r, userID, tmpDir, true, cb,
 		func(ctx context.Context, jobID string, source importutil.DirSource) {
 			src := &garmin.DirSource{DirSource: source}
-			modules := availableModules(h.buildGarminRegistry().Detect(src))
 			params := newImportParams[garmin.ExportSource](ctx, h, cb, "garmin import (zip)", userID, jobID, src)
-			h.runGarminImport(ctx, cb, "garmin import (zip)", modules, params)
+			h.runGarminImport(ctx, cb, "garmin import (zip)", nil, params)
 		},
 	)
 }

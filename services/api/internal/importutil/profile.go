@@ -30,6 +30,6 @@ func (params ImportParams[S]) SaveProfile(ctx context.Context, result *ImportRes
 // missing profile leaves the fallback from recordings enabled.
 func (params *ImportParams[S]) checkSkippedProfile(imp DataImporter[S], modules []string) {
 	if imp.Name() == "profile" && slices.Contains(modules, "activities") {
-		params.SkipRecordingProfile, _, _ = imp.Detect(params.Source)
+		params.SkipRecordingProfile, _, _ = detect(imp, params.Source)
 	}
 }

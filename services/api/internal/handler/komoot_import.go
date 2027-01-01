@@ -16,6 +16,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/komoot"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 // --- Request/Response types ---
@@ -103,24 +104,6 @@ func (h *Handler) KomootLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Quick scan to get tour counts
-	tours, err := client.ListTours(r.Context(), nil)
-	if err != nil {
-		slog.Warn("komoot: list tours after login failed", "error", err)
-		tours = nil
-	}
-
-	var recordedCount, plannedCount int
-	for _, t := range tours {
-		switch t.Type {
-		case "tour_recorded":
-			recordedCount++
-		case "tour_planned":
-			plannedCount++
-		}
-	}
-	newCount := len(tours)
-
 	// Always save credentials (import goroutine needs them to re-login).
 	// If user chose not to persist, delete_credentials_after will clean up post-import.
 	if err := h.DB.SaveKomootCredentials(r.Context(), userID, database.KomootCredentials{
@@ -137,18 +120,25 @@ func (h *Handler) KomootLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+	response := map[string]any{
 		"status":            "ok",
 		"komoot_user_id":    client.UserID(),
 		"credentials_saved": req.SaveCredentials,
-		"scan": KomootScanResult{
-			TourCount:      len(tours),
-			RecordedCount:  recordedCount,
-			PlannedCount:   plannedCount,
-			NewCount:       newCount,
-			HasCredentials: req.SaveCredentials,
-		},
-	})
+	}
+	// The sign-in holds even if the tours cannot be counted. Without counts the
+	// page scans again and shows what fails there.
+	tours, err := client.ListTours(r.Context(), nil)
+	var scan KomootScanResult
+	if err == nil {
+		scan, err = h.countKomootTours(r.Context(), userID, tours)
+	}
+	if err != nil {
+		slog.Warn("komoot: scan after login failed", "error", err)
+	} else {
+		scan.HasCredentials = req.SaveCredentials
+		response["scan"] = scan
+	}
+	httputil.WriteJSON(w, http.StatusOK, response)
 }
 
 // KomootScan re-scans Komoot tours using stored credentials.
@@ -188,35 +178,34 @@ func (h *Handler) KomootScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var recordedCount, plannedCount int
+	scan, err := h.countKomootTours(r.Context(), userID, tours)
+	if err != nil {
+		slog.Error("komoot scan: count new tours failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to count tours", r.URL.Path)
+		return
+	}
+	scan.HasCredentials = true
+
+	httputil.WriteJSON(w, http.StatusOK, scan)
+}
+
+// countKomootTours counts the tours by type. New are the recorded tours the
+// account has no activity for yet.
+func (h *Handler) countKomootTours(ctx context.Context, userID string, tours []komoot.Tour) (KomootScanResult, error) {
+	result := KomootScanResult{TourCount: len(tours)}
+	var recorded []int64
 	for _, t := range tours {
 		switch t.Type {
 		case "tour_recorded":
-			recordedCount++
+			recorded = append(recorded, t.ID)
 		case "tour_planned":
-			plannedCount++
+			result.PlannedCount++
 		}
 	}
-
-	// Estimate new_count: count tours whose komoot_tour_id is not yet in DB
-	// This is a fast EXISTS check, not a full scan
-	newCount := 0
-	for _, t := range tours {
-		if t.Type == "tour_recorded" {
-			exists, _ := h.DB.ActivityExistsByKomootTourID(r.Context(), userID, t.ID)
-			if !exists {
-				newCount++
-			}
-		}
-	}
-
-	httputil.WriteJSON(w, http.StatusOK, KomootScanResult{
-		TourCount:      len(tours),
-		RecordedCount:  recordedCount,
-		PlannedCount:   plannedCount,
-		NewCount:       newCount,
-		HasCredentials: true,
-	})
+	result.RecordedCount = len(recorded)
+	var err error
+	result.NewCount, err = h.DB.CountNewKomootTours(ctx, userID, recorded)
+	return result, err
 }
 
 // KomootStartImport starts an async Komoot import job.
@@ -280,25 +269,35 @@ func (h *Handler) startKomootImport(w http.ResponseWriter, r *http.Request, logi
 
 	deleteCredentialsAfter := shouldDeleteKomootCredentialsAfterImport(req, creds)
 
-	// Run async
-	h.goDetachedJob(r.Context(), jobID, "komoot_import", userID, func(bgCtx context.Context) {
+	// Run async. The run can be cancelled and stops with the server. Should it
+	// fail to end its job, the heartbeat of this instance does that.
+	h.goLegacyJob(r.Context(), jobID, "komoot_import", userID, func(bgCtx context.Context) {
 		jobs := dbaccount.System(bgCtx, dbaccount.Jobs)
+		var report importutil.RunReport
+		ran := false
+		// Every run ends here, however it went.
 		defer func() {
 			if rec := recover(); rec != nil {
 				slog.Error("komoot import: panic", "job_id", jobID, "panic", rec)
-				_ = h.DB.FailBackgroundJob(jobs, jobID)
-				// Ensure credentials are deleted even on panic
-				if deleteCredentialsAfter {
-					if delErr := h.DB.DeleteKomootCredentials(bgCtx, userID); delErr != nil {
-						slog.Error("komoot import: delete credentials on panic failed", "job_id", jobID, "error", delErr)
-					}
-				}
+				ran = false
 			}
+			// Credentials first: ending the job can take its retries.
+			if deleteCredentialsAfter {
+				h.deleteTemporaryKomootCredentials(bgCtx, userID, jobID)
+			}
+			// A stopped run records why. Any other run without a result only fails.
+			stopCode := tasks.LegacyJobStopCode(bgCtx)
+			if stopCode == "" && !ran {
+				h.failKomootImport(jobID)
+				return
+			}
+			endKomootImport(jobID, func(ctx context.Context) error {
+				return h.finishKomootImport(ctx, userID, jobID, stopCode, report)
+			})
 		}()
 		client, err := login(bgCtx, creds.Email, password)
 		if err != nil {
 			slog.Error("komoot import: login failed", "job_id", jobID, "error", err)
-			_ = h.DB.FailBackgroundJob(jobs, jobID)
 			return
 		}
 
@@ -318,7 +317,6 @@ func (h *Handler) startKomootImport(w http.ResponseWriter, r *http.Request, logi
 			},
 		}
 
-		var report importutil.RunReport
 		add := func(kind string, result *komoot.KomootImportResult, err error) {
 			if result == nil {
 				result = &komoot.KomootImportResult{}
@@ -363,20 +361,13 @@ func (h *Handler) startKomootImport(w http.ResponseWriter, r *http.Request, logi
 			add("media", photoResult, err)
 		}
 
-		// Update last sync
-		_ = h.DB.UpdateKomootLastSync(bgCtx, userID, client.UserID())
+		ran = true
 
-		// Delete credentials after import if requested
-		if deleteCredentialsAfter {
-			if delErr := h.DB.DeleteKomootCredentials(bgCtx, userID); delErr != nil {
-				slog.Error("komoot import: delete credentials after import failed", "job_id", jobID, "error", delErr)
-			} else {
-				slog.Info("komoot import: credentials deleted after import", "job_id", jobID)
+		// Only a run without errors has synced all it was asked for.
+		if tasks.LegacyJobStopCode(bgCtx) == "" && len(report.Errors) == 0 {
+			if err := h.DB.UpdateKomootLastSync(bgCtx, userID, client.UserID()); err != nil {
+				slog.Warn("komoot import: record last sync", "job_id", jobID, "error", err)
 			}
-		}
-
-		if err := h.finishKomootImport(jobs, userID, jobID, report); err != nil {
-			slog.Error("komoot import: record job result", "job_id", jobID, "error", err)
 		}
 
 		slog.Info("komoot import completed",
@@ -389,14 +380,50 @@ func (h *Handler) startKomootImport(w http.ResponseWriter, r *http.Request, logi
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID})
 }
 
+// endKomootImport writes how a run ended, with the retries of retryJobEnd: a
+// job left "running" blocks further imports of the account. An attempt that
+// fails after its write was committed is followed by one that finds the job
+// ended, and then nobody is notified.
+func endKomootImport(jobID string, write func(context.Context) error) {
+	err := retryJobEnd(completeJobPause, func(ctx context.Context) error {
+		err := write(ctx)
+		if errors.Is(err, database.ErrBackgroundJobNotTransitioned) {
+			slog.Warn("komoot import: job had already ended", "job_id", jobID)
+			return nil
+		}
+		return err
+	})
+	if err != nil {
+		slog.Error("komoot import: record job result", "job_id", jobID, "error", err)
+	}
+}
+
+// failKomootImport ends a run without a result. It notifies nobody.
+func (h *Handler) failKomootImport(jobID string) {
+	endKomootImport(jobID, func(ctx context.Context) error { return h.DB.FailBackgroundJob(ctx, jobID) })
+}
+
+// deleteTemporaryKomootCredentials removes the credentials a run was not to
+// keep, also when the run was cancelled or the server stops.
+func (h *Handler) deleteTemporaryKomootCredentials(run context.Context, userID, jobID string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(run), completeJobTimeout)
+	defer cancel()
+	if err := h.DB.DeleteKomootCredentials(ctx, userID); err != nil {
+		slog.Error("komoot import: delete credentials failed", "job_id", jobID, "error", err)
+		return
+	}
+	slog.Info("komoot import: credentials deleted after import", "job_id", jobID)
+}
+
 // Keep only the public result rows in job metadata. The tour assignment
 // and per-file diagnostics belong to the running import.
-func (h *Handler) finishKomootImport(ctx context.Context, userID, jobID string, report importutil.RunReport) error {
+func (h *Handler) finishKomootImport(ctx context.Context, userID, jobID, stopCode string, report importutil.RunReport) error {
 	metadata, err := json.Marshal(map[string]any{"module_results": report.Kinds})
 	if err != nil {
 		return err
 	}
-	return h.DB.CompleteOwnedBackgroundJobWithMetadata(ctx, jobID, userID, "komoot_import", len(report.Errors) > 0, "", metadata, database.CompleteJobOptions{})
+	failed := len(report.Errors) > 0 || stopCode != ""
+	return h.DB.CompleteOwnedBackgroundJobWithMetadata(ctx, jobID, userID, "komoot_import", failed, stopCode, metadata, database.CompleteJobOptions{})
 }
 
 func shouldDeleteKomootCredentialsAfterImport(req KomootStartRequest, creds *database.KomootCredentials) bool {

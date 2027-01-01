@@ -56,8 +56,8 @@ func checkTier1(ctx context.Context, db *database.DB, userID string, fileBytes [
 		return nil, nil
 	}
 
-	if match := platformDuplicate(ctx, db, userID, meta); match != nil {
-		return match, nil
+	if match, err := platformDuplicate(ctx, db, userID, meta); err != nil || match != nil {
+		return match, err
 	}
 
 	// 5. GPS Track Identity: bei ähnlicher Startzeit GPS-Tracks auf Identität prüfen.
@@ -123,17 +123,35 @@ func (meta *ImportMetadata) sourceIDs(db *database.DB) []sourceID {
 	}
 }
 
+// holder returns the activity of the user that has this ID, or "".
+func (source sourceID) holder(ctx context.Context, userID string) (string, error) {
+	id, err := source.lookup(ctx, userID, *source.id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("look up activity by platform ID: %w", err)
+	}
+	return id, nil
+}
+
 // A platform may identify another activity even if a file hash already
-// matched. Such a match must not redirect a forced replacement.
-func platformDuplicate(ctx context.Context, db *database.DB, userID string, meta ImportMetadata) *DuplicateMatch {
+// matched. Such a match must not redirect a forced replacement. A failed lookup
+// is an error: taken for "no such activity", it would add one a second time.
+func platformDuplicate(ctx context.Context, db *database.DB, userID string, meta ImportMetadata) (*DuplicateMatch, error) {
 	for _, source := range meta.sourceIDs(db) {
-		if *source.id > 0 {
-			if id, err := source.lookup(ctx, userID, *source.id); err == nil && id != "" {
-				return &DuplicateMatch{ExistingActivityID: id, Confidence: "platform_id"}
-			}
+		if *source.id <= 0 {
+			continue
+		}
+		id, err := source.holder(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		if id != "" {
+			return &DuplicateMatch{ExistingActivityID: id, Confidence: "platform_id"}, nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // Keep the hash owner's pending import resumable without claiming a source
@@ -144,8 +162,8 @@ func (meta *ImportMetadata) excludeForeignIDs(ctx context.Context, db *database.
 		if *source.id <= 0 {
 			continue
 		}
-		id, err := source.lookup(ctx, userID, *source.id)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		id, err := source.holder(ctx, userID)
+		if err != nil {
 			return false, err
 		}
 		if id != "" && id != owner {

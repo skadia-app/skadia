@@ -227,7 +227,7 @@ func TestKomootImportResults(t *testing.T) {
 	var report importutil.RunReport
 	report.AddModule("activities", &importutil.ImportResult{Updated: 3, Skipped: 1}, nil)
 	report.AddModule("routes", &importutil.ImportResult{Imported: 2}, nil)
-	if err := h.finishKomootImport(ctx, userID, jobID, report); err != nil {
+	if err := h.finishKomootImport(ctx, userID, jobID, "", report); err != nil {
 		t.Fatal(err)
 	}
 	job := read()

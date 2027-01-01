@@ -48,7 +48,7 @@ func TestGarminImportCourseStreaming(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := controlledJSONSource{NewDirSource(dir), func() error { t.Fatal("materialized complete courses file"); return nil }}
-	if ok, n, err := (&CoursesImporter{}).Detect(src); err != nil || !ok || n != 2 {
+	if ok, n, err := (&CoursesImporter{}).Detect(src); err == nil || !ok || n != 2 {
 		t.Fatalf("detection %v %d %v", ok, n, err)
 	}
 	db := &database.DB{Pool: testdb.Open(t)}
@@ -96,11 +96,11 @@ func TestUnreadableArchiveDoesNotStartMonitoringWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := &MonitoringFITImporter{}
-	if ok, count, err := m.Detect(src); ok || count != 0 || err != nil {
+	if ok, count, err := m.Detect(src); !ok || count != 0 || err == nil {
 		t.Fatalf("detection %v %d %v", ok, count, err)
 	}
 	// No database is required even if monitoring was explicitly selected.
-	result, err := m.Import(t.Context(), ImportParams{Source: src})
+	result, err := m.Import(t.Context(), ImportParams{Source: src, OnProgress: func(int, int, string) {}})
 	if err != nil || result.Imported != 0 || len(result.Errors) != 1 || result.Errors[0] != "monitoring file 1 (zip): invalid archive" {
 		t.Fatalf("result %+v, %v", result, err)
 	}

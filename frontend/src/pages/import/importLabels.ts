@@ -93,10 +93,12 @@ export function importCategoryLabel(cat: string, t: TFunction): string {
     : t('importsPage.categories.unknown')
 }
 
-export function importFoundLabel({ found, kinds = [] }: CategoryStats, t: TFunction): string {
+export function importFoundLabel({ found, kinds = [], unreadable }: CategoryStats, t: TFunction): string {
+  if (unreadable && found === 0) return t('importsPage.unreadable')
   return [
     t('importsPage.found', { count: found }),
     ...kinds.map(kind => t('importsPage.foundKind', { kind: importCategoryLabel(kind.kind, t), count: kind.found })),
+    ...(unreadable ? [t('importsPage.partlyUnreadable')] : []),
   ].join(' · ')
 }
 
