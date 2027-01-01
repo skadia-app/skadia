@@ -311,7 +311,7 @@ func assertAccountRestartReads(t *testing.T, client *http.Client, baseURL, token
 	if json.Unmarshal(get(prefix+"/zone-distribution", http.StatusOK), &zones) != nil || zones.HasFitZones || len(zones.PowerZones) != 0 {
 		t.Fatal("unexpected stored zone response")
 	}
-	activityDiveZonesAssertZone(t, zones.HRZones, "hr", account.zoneIndex, account.zoneHigh, 2)
+	activityDiveZonesAssertZone(t, zones.HRZones, "hr", account.zoneIndex, account.zoneHigh, 6)
 	var detail struct {
 		BestEfforts []database.BestEffortRanked `json:"best_efforts"`
 	}

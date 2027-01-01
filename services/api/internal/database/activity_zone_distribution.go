@@ -5,18 +5,26 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
+// HeartRateSample is one recorded heart rate, 0 when the sensor had none.
+type HeartRateSample struct {
+	Time time.Time
+	BPM  int16
+}
+
 // ActivityZoneDistributionInputs contains stored session zones, and raw
-// heart-rate samples with a maximum heart rate only when FIT HR zones are
-// absent. The samples are for the requested recording, not its children.
+// heart-rate samples in time order with a maximum heart rate only when FIT HR
+// zones are absent. The samples are for the part the requested activity shows
+// of its recording, not for its children.
 type ActivityZoneDistributionInputs struct {
 	FITZones   []model.TimeInZone
-	HeartRates []int16
+	HeartRates []HeartRateSample
 	MaxHR      int
 }
 
@@ -70,14 +78,15 @@ func getZoneProfileMaxHR(ctx context.Context, tx pgx.Tx) (maxHR int, found bool,
 	return profile.EffectiveMaxHR(), true, nil
 }
 
-func getActivityZoneHeartRates(ctx context.Context, tx pgx.Tx, activityID string) ([]int16, error) {
-	var samples []int16
-	err := loadActivityStreamRows(ctx, tx, activityID, `SELECT heart_rate
-        FROM public.skadia_activity_measurement_stream
-        WHERE activity_id = $1 AND heart_rate IS NOT NULL`, "", nil, nil,
+func getActivityZoneHeartRates(ctx context.Context, tx pgx.Tx, activityID string) ([]HeartRateSample, error) {
+	var samples []HeartRateSample
+	err := loadActivityStreamRows(ctx, tx, activityID, `SELECT time, heart_rate
+        FROM public.skadia_activity_measurement_stream s
+        WHERE activity_id = $1 AND heart_rate IS NOT NULL
+          AND EXISTS (SELECT 1 FROM activities a WHERE a.id = s.activity_id AND `+ShownPointSQL("a", "s.time")+`)`, " ORDER BY time", nil, nil,
 		func() { samples = nil }, func(rows pgx.Rows) error {
-			var sample int16
-			if err := rows.Scan(&sample); err != nil {
+			var sample HeartRateSample
+			if err := rows.Scan(&sample.Time, &sample.BPM); err != nil {
 				return err
 			}
 			samples = append(samples, sample)

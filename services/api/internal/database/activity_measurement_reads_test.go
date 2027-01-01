@@ -124,7 +124,7 @@ func measurementAssertSharedChunk(t *testing.T, f *testdb.CompressedFixture, fir
 	}
 }
 
-func measurementAssertDerivedReads(t *testing.T, db *DB, account, id string, index int) {
+func measurementAssertDerivedReads(t *testing.T, db *DB, account, id string, start time.Time, index int) {
 	t.Helper()
 	marker := float64(index + 1)
 	dive, err := db.GetOwnedActivityDiveInfo(t.Context(), account, id)
@@ -139,11 +139,12 @@ func measurementAssertDerivedReads(t *testing.T, db *DB, account, id string, ind
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The reader deliberately leaves sample order unspecified and preserves
-	// zero heart rates for the existing zone calculation to ignore.
-	slices.Sort(zones.HeartRates)
-	wantRates := []int16{0, 110 + 10*int16(index), 150 + 10*int16(index)}
-	if len(zones.FITZones) != 0 || zones.MaxHR != 200-20*index || !slices.Equal(zones.HeartRates, wantRates) {
+	// The samples come in time order and keep zero heart rates, which the zone
+	// calculation leaves out.
+	at := func(second int) time.Time { return start.Add(time.Duration(second) * time.Second) }
+	wantRates := []HeartRateSample{{at(0), 110 + 10*int16(index)}, {at(1), 0}, {at(3), 150 + 10*int16(index)}}
+	sameSample := func(a, b HeartRateSample) bool { return a.Time.Equal(b.Time) && a.BPM == b.BPM }
+	if len(zones.FITZones) != 0 || zones.MaxHR != 200-20*index || !slices.EqualFunc(zones.HeartRates, wantRates, sameSample) {
 		t.Fatalf("compressed HR fallback=%+v, want no FIT zones, max HR %d and samples %v", zones, 200-20*index, wantRates)
 	}
 }
@@ -234,7 +235,7 @@ func TestActivityMeasurementReads_CompressedPoolAndBounds(t *testing.T) {
 					t.Fatalf("own fields=%+v err=%v", fields, err)
 				}
 				t.Run("dive_and_zone_fallback", func(t *testing.T) {
-					measurementAssertDerivedReads(t, db, tc.account, tc.id, i)
+					measurementAssertDerivedReads(t, db, tc.account, tc.id, start, i)
 				})
 				for _, id := range []string{tc.other, uuid.NewString()} {
 					if _, err := db.GetOwnedActivityDiveInfo(t.Context(), tc.account, id); !errors.Is(err, ErrActivityNotFound) {

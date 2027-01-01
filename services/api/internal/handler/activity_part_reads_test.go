@@ -141,8 +141,9 @@ func (f activityPartFixture) requireComplete(t *testing.T, read string, rec *htt
 		for _, zone := range got.HRZones {
 			seconds += zone.Seconds
 		}
-		if seconds != 2 {
-			t.Fatalf("zone distribution: zones cover %d heart rate samples, want 2: %s", seconds, body)
+		// The first sample lasts until the second, the last one second.
+		if seconds != 11 {
+			t.Fatalf("zone distribution: zones cover %d s, want 11: %s", seconds, body)
 		}
 	case "best-efforts":
 		var got struct {
@@ -193,7 +194,7 @@ func TestActivityPartReadFailures(t *testing.T) {
 		{"pO2 statistics", f.dive, "dive", "ORDER BY po2 ASC", "failed to load activity"},
 		{"stored zones", f.dive, "zone-distribution", "FROM public.activity_time_in_zone", "failed to get zone distribution"},
 		{"zone profile", f.dive, "zone-distribution", "FROM skadia_activity_zone_profile", "failed to get zone distribution"},
-		{"heart rate samples", f.dive, "zone-distribution", "SELECT heart_rate", "failed to get zone distribution"},
+		{"heart rate samples", f.dive, "zone-distribution", "SELECT time, heart_rate", "failed to get zone distribution"},
 		{"percentiles", f.ranked, "best-efforts", "GROUP BY be.category, be.sport_group", "failed to get best efforts"},
 	} {
 		// A statement the server refuses ends the whole transaction.

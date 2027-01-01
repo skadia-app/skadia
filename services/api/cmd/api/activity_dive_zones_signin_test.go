@@ -282,12 +282,13 @@ func TestActivityDiveAndZonesAfterWebSignIn(t *testing.T) {
 		activityDiveZonesAssertZone(t, fit.HRZones, "hr", 3, 170, 37)
 		activityDiveZonesAssertZone(t, fit.PowerZones, "power", 2, 250, 43)
 
+		// The first sample holds for 10 seconds, as 0 is no value, the last one for one.
 		save(nil, power)
 		mixed := read(t, own, tokenA)
 		if !mixed.HasFitZones {
 			t.Fatal("power-only session lost FIT attribution")
 		}
-		activityDiveZonesAssertZone(t, mixed.HRZones, "hr", 1, 140, 2)
+		activityDiveZonesAssertZone(t, mixed.HRZones, "hr", 1, 140, 11)
 		activityDiveZonesAssertZone(t, mixed.PowerZones, "power", 2, 250, 43)
 		save(nil)
 		for _, tc := range []struct {
@@ -305,7 +306,7 @@ func TestActivityDiveAndZonesAfterWebSignIn(t *testing.T) {
 				if got.HasFitZones || len(got.PowerZones) != 0 {
 					t.Fatalf("lap FIT data must not supply session zones: %+v", got)
 				}
-				activityDiveZonesAssertZone(t, got.HRZones, "hr", tc.index, tc.high, 2)
+				activityDiveZonesAssertZone(t, got.HRZones, "hr", tc.index, tc.high, 11)
 			})
 		}
 		exec(t, `UPDATE users SET max_hr_bpm=200 WHERE id=$1`, b)

@@ -1,9 +1,12 @@
 package handler
 
 import (
+	"maps"
 	"net/url"
 	"testing"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 func TestActivitySportStatsRange(t *testing.T) {
@@ -44,8 +47,27 @@ func TestActivitySportStatsRange(t *testing.T) {
 	}
 }
 
-func TestActivityHRZonesPreserveBoundaryAndInvalidSampleBehavior(t *testing.T) {
-	samples := []int16{0, -1, 119, 120, 139, 140, 159, 160, 179, 180, 200, 202}
+// heartRates returns samples at the given seconds after a common start.
+func heartRates(bpmAt ...[2]int) []database.HeartRateSample {
+	start := time.Date(2026, 4, 1, 8, 0, 0, 0, time.UTC)
+	var samples []database.HeartRateSample
+	for _, s := range bpmAt {
+		samples = append(samples, database.HeartRateSample{Time: start.Add(time.Duration(s[0]) * time.Second), BPM: int16(s[1])})
+	}
+	return samples
+}
+
+// every returns n samples of one value, step seconds apart.
+func every(step, n, bpm int) (samples [][2]int) {
+	for i := range n {
+		samples = append(samples, [2]int{i * step, bpm})
+	}
+	return samples
+}
+
+func TestActivityHRZoneBoundaries(t *testing.T) {
+	samples := heartRates([2]int{0, 0}, [2]int{1, -1}, [2]int{2, 119}, [2]int{3, 120}, [2]int{4, 139}, [2]int{5, 140},
+		[2]int{6, 159}, [2]int{7, 160}, [2]int{8, 179}, [2]int{9, 180}, [2]int{10, 200}, [2]int{11, 202})
 	for _, maxHR := range []int{0, -1} {
 		if got := computeHRZones(samples, maxHR); got != nil {
 			t.Fatalf("maxHR %d: want nil, got %+v", maxHR, got)
@@ -62,7 +84,34 @@ func TestActivityHRZonesPreserveBoundaryAndInvalidSampleBehavior(t *testing.T) {
 			t.Fatalf("zone %d = %+v", i, zone)
 		}
 	}
-	if got := computeHRZones(nil, 200); got != nil {
-		t.Fatalf("empty stream: want nil, got %+v", got)
+}
+
+// Zone 0 is below 120 and zone 4 from 180 with a maximum of 200.
+func TestActivityHRZonesCountTime(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		samples []database.HeartRateSample
+		want    map[int]int
+	}{
+		{"no samples", nil, nil},
+		{"no valid sample", heartRates(every(1, 60, 0)...), nil},
+		{"every second", heartRates(every(1, 3600, 110)...), map[int]int{0: 3600}},
+		// The last sample stands for one second.
+		{"every 5 seconds", heartRates(every(5, 720, 110)...), map[int]int{0: 3596}},
+		{"variable intervals", heartRates([2]int{0, 110}, [2]int{7, 190}, [2]int{9, 110}, [2]int{10, 110}), map[int]int{0: 9, 4: 2}},
+		// A sample stands for at most 10 seconds.
+		{"long pause", heartRates([2]int{0, 110}, [2]int{1, 110}, [2]int{1801, 190}, [2]int{1802, 190}), map[int]int{0: 11, 4: 2}},
+		{"sensor dropout", heartRates(append(every(1, 5, 110), [2]int{5, 0}, [2]int{30, 0}, [2]int{31, 190})...), map[int]int{0: 14, 4: 1}},
+		{"several rows per second", heartRates([2]int{0, 110}, [2]int{0, 0}, [2]int{1, 110}, [2]int{1, 110}, [2]int{2, 190}, [2]int{2, 190}), map[int]int{0: 2, 4: 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := map[int]int{}
+			for _, zone := range computeHRZones(tc.samples, 200) {
+				got[zone.ZoneIndex] = zone.Seconds
+			}
+			if !maps.Equal(got, tc.want) {
+				t.Errorf("seconds per zone = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
