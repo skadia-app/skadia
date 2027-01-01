@@ -17215,8 +17215,8 @@
         "fitness_age": "Âge physique"
       },
       "completeSince": "Complet depuis le {{date}}",
-      "noValues": "Garmin n’a pas de valeurs ici",
-      "nothingYet": "Encore rien de lu",
+      "noValues": "Garmin n’a aucune valeur de ce type",
+      "nothingYet": "Rien n’a encore été lu",
       "readingTo": "Lecture de l’historique, remonte à {{month}}",
       "incompleteTo": "Historique encore incomplet, remonte à {{month}}",
       "skipped_one": "{{number}} jour n’a pas pu être repris entièrement.",

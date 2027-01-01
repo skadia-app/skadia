@@ -75,3 +75,4 @@
 - Saved checkpoint course.
 - Dashboard: latest trip, recent, to do, without lifts, usual HRV = “usual for you” (mean of the 60 days before, not “baseline”). HRV levels = low / unbalanced / balanced, normal range = “normal 55 to 67 ms”, readiness factors = Sleep, HRV, Load, Recovery, measures = Time, Distance, Ascent, Descent.
 - Dashboard, years: week from (counted from 1 January, no calendar week), strongest year, biggest trip, most ascent/descent (of the trips of a week; biggest trip if there is none), first time at the top, around this time.
+- Health data from Garmin Connect: health data, daily values, fitness age, history (values of earlier years), training readiness, Garmin’s training load, partial sleep scores, archive (the export archive from Garmin).
