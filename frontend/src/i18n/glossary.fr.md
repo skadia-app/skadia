@@ -63,6 +63,7 @@
 - Menu du lieu — location tag = tag de lieu, pointer coordinates = Coordonnées du pointeur, map scale = Échelle de la carte.
 - Règle (carte) — ruler = règle, measurement = mesure, measurement point = point de mesure, leg = tronçon, straight line = à vol d’oiseau, along paths = par les chemins, bearing = direction, perimeter = périmètre, area (délimitée) = surface, elevation profile = profil d’altitude.
 - Recherche de photos — graphics card = carte graphique, graphics memory = mémoire graphique, retry = nouvel essai.
+- Dictée — dictation = dictée, speech model = modèle vocal.
 - Aperçu GPX — course = parcours, track = trace, GPX route = itinéraire GPX, standalone waypoint = point de passage indépendant.
 - GPX — Enregistrer comme itinéraire · Ce parcours existe déjà · Enregistrer quand même une copie.
 - Menu de la carte — Outils.

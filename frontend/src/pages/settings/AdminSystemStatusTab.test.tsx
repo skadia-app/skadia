@@ -215,6 +215,18 @@ describe('AdminSystemStatusTab', () => {
     expect(screen.queryByText('image_model_name')).not.toBeInTheDocument()
   })
 
+  it.each([
+    [{ speech_model: 'gpu', speech_model_name: 'Intel Example' }, 'GrafikkarteIntel Example'],
+    [{ speech_model: 'cpu', speech_model_reason: 'recording' }, 'CPUTestaufnahme fehlt'],
+    [{ speech_model: 'off' }, 'Ausgeschaltet'],
+    [{}, 'Unbekannt'],
+  ] as const)('shows the speech model from %o', async (details, text) => {
+    mocks.photoDetails.mockReturnValueOnce(details)
+    render(<AdminSystemStatusTab />, { wrapper })
+    const value = (await screen.findByText('Sprachmodell')).nextElementSibling
+    expect(value?.textContent).toBe(text)
+  })
+
   it('shows feedback when export fails', async () => {
     mocks.downloadSystemStatusExport.mockRejectedValueOnce(new Error('network'))
     render(<AdminSystemStatusTab />, { wrapper })

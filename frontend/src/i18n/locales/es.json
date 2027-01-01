@@ -2324,6 +2324,40 @@
       "available": "Listo",
       "unavailable": "No está listo"
     },
+    "speechModel": {
+      "title": "Dictado",
+      "description": "Este modelo convierte la voz en texto. La elección se aplica a todos. El audio y el texto permanecen en este servidor y no se guardan.",
+      "installed": "Descargado",
+      "sizes": "Descarga {{download}}, usa unos {{memory}} de memoria durante el reconocimiento",
+      "progress": "Progreso de la descarga",
+      "apply": "Aplicar",
+      "download": "Descargar el modelo",
+      "loadFailed": "No se pudo cargar el estado del dictado.",
+      "saveFailed": "No se pudo guardar la elección.",
+      "downloadFailed": "No se pudo iniciar la descarga.",
+      "models": {
+        "off": {
+          "label": "Desactivado",
+          "description": "Sin dictado. Los modelos descargados permanecen en el servidor."
+        },
+        "nano": {
+          "label": "Nano",
+          "description": "Rápido. Recomendado para servidores sin tarjeta gráfica."
+        },
+        "large": {
+          "label": "Grande",
+          "description": "Más preciso, pero necesita más potencia de cálculo. Recomendado con una tarjeta gráfica."
+        }
+      },
+      "states": {
+        "unavailable": "El servicio ML no responde o aún no conoce este modelo.",
+        "missing": "El modelo aún no está en el servidor.",
+        "loading": "Descargando el modelo: {{present}} de {{size}}.",
+        "checking": "Comprobando el modelo.",
+        "ready": "El modelo está listo.",
+        "failed": "El modelo no está disponible: {{reason}}."
+      }
+    },
     "notifications": {
       "title": "Notificaciones",
       "description": "Notificaciones de este navegador y dispositivos registrados.",
@@ -2783,6 +2817,7 @@
       "photoModels": {
         "image_model": "Modelo de imágenes",
         "text_model": "Modelo de texto",
+        "speech_model": "Modelo de voz",
         "states": {
           "cpu": "CPU",
           "gpu": "Tarjeta gráfica",
@@ -2790,6 +2825,8 @@
           "loading": "Cargando",
           "ready": "Listo",
           "unused": "Aún sin usar",
+          "missing": "Aún sin descargar",
+          "off": "Desactivado",
           "failed": "No disponible",
           "unknown": "Desconocido"
         },
@@ -2806,6 +2843,7 @@
           "source": "Origen de la descarga no disponible",
           "checksum": "Suma de comprobación incorrecta",
           "runtime": "Error del modelo",
+          "recording": "Falta la grabación de prueba",
           "unknown": "Motivo desconocido"
         }
       },
@@ -2842,6 +2880,7 @@
         "ml_not_ready": "Servicio ML aún no listo.",
         "ml_photo_model_unavailable": "Un modelo de búsqueda de fotos no está disponible.",
         "ml_roles_unavailable": "Roles ML no completamente disponibles.",
+        "ml_speech_model_unavailable": "El modelo de dictado no está disponible.",
         "ml_status_unavailable": "Estado ML interno no disponible.",
         "ml_unreachable": "Servicio ML no disponible.",
         "nats_not_configured": "NATS no configurado.",

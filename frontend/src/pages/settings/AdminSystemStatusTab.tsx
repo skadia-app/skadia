@@ -174,14 +174,14 @@ function StatusGrid({ items, t }: { items: Array<[string, ComponentStatus | unde
   )
 }
 
-const modelKeys = ['image_model', 'text_model']
+const modelKeys = ['image_model', 'text_model', 'speech_model']
 
-function PhotoModelRows({ details, t }: { details?: ComponentStatus['details']; t: TFunction }) {
+function ModelRows({ details, t }: { details?: ComponentStatus['details']; t: TFunction }) {
   const prefix = 'settings.adminSystemStatus.photoModels'
   return modelKeys.map(key => {
     const state = details?.[key] ?? 'unknown'
     const reason = details?.[key + '_reason']
-    const name = state === 'gpu' ? details?.image_model_name : undefined
+    const name = state === 'gpu' ? details?.[key + '_name'] : undefined
     return (
       <div key={key} className="flex items-start justify-between gap-3">
         <dt>{t(`${prefix}.${key}`)}</dt>
@@ -231,7 +231,7 @@ function StatusCard({
       </div>
       {(showModels || details.length > 0) && (
         <dl className="mt-4 grid gap-1 text-xs text-neutral-500 dark:text-neutral-400">
-          {showModels && <PhotoModelRows details={component.details} t={t} />}
+          {showModels && <ModelRows details={component.details} t={t} />}
           {details.map(([key, value]) => (
             <div key={key} className="flex min-w-0 justify-between gap-3">
               <dt className="truncate">{detailLabel(key, t)}</dt>
