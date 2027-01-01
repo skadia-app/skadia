@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
@@ -128,7 +129,8 @@ func completedRead(tool *Tool, value any) agent.ToolRuntimeResult {
 		}
 	}
 	result := runtimeResult(value, outcome, reason)
-	if outcome == agent.OutcomeBlocked && data["external_status"] == "requires_user_confirmation" {
+	// The place search keeps the status in a type of its own.
+	if outcome == agent.OutcomeBlocked && fmt.Sprint(data["external_status"]) == "requires_user_confirmation" {
 		result.Reason = agent.ReasonConsentNeeded
 	}
 	return result
