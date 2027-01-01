@@ -23,7 +23,7 @@ func TestRunSQLToolSchemaValid(t *testing.T) {
 	if err := reg.ValidateSchemas(); err != nil {
 		t.Fatalf("ValidateSchemas: %v", err)
 	}
-	if !offers(reg.Catalog(agent.ToolCatalogRequest{SQLEnabled: true}, defaultRights(), nil), "run_sql") {
+	if !offers(reg.Catalog(agent.ToolCatalogRequest{Access: agent.Assistant(), SQLEnabled: true}, defaultRights(), nil), "run_sql") {
 		t.Fatal("run_sql is not offered")
 	}
 }
@@ -72,7 +72,7 @@ func TestRunSQLArgumentErrors(t *testing.T) {
 	gateway := NewGateway(reg, &Deps{Access: grantedAccess()})
 	for _, input := range []string{`{}`, `{"sql":null}`, `{"sql":123}`, `{"sql":`, `{"sql":"SELECT 1","extra":3}`} {
 		args := json.RawMessage(input)
-		_, err := gateway.Read(t.Context(), ReadRequest{UserID: uuid.NewString(), ToolName: tool.Name, Args: args})
+		_, err := gateway.Read(t.Context(), ReadRequest{Access: agent.Assistant(), UserID: uuid.NewString(), ToolName: tool.Name, Args: args})
 		for _, failure := range []error{ValidateToolArgs(tool, args), err} {
 			if code, _, counts := agent.SQLDiagnostic(failure); code != "sql_arguments" || !counts {
 				t.Fatalf("%s: wrong argument failure %v (%s)", input, failure, code)
@@ -334,7 +334,7 @@ func TestRunSQLRuntimeRejectsNonJSONRowsBeforeAuditCompletion(t *testing.T) {
 				ToolName: "run_sql", Args: args,
 			}
 			result, err := runtime.Execute(t.Context(), req, nil)
-			if !errors.Is(err, errSQLResultEncoding) || result.Result != nil || result.Summary != "" {
+			if !errors.Is(err, errSQLResultEncoding) || result.Result != nil || result.Summary != "The query failed." {
 				t.Fatalf("non-JSON result = %+v, err = %v", result, err)
 			}
 			if _, _, deterministic := agent.SQLDiagnostic(err); deterministic {

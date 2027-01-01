@@ -260,7 +260,7 @@ func TestStoredAccessSurvivesOddElements(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	settings, err := agent.AssistantAccess(h.DB)(ctx, userID)
+	settings, err := agent.StoredAccess(h.DB)(ctx, userID, agent.Assistant())
 	if err != nil {
 		t.Fatal(err)
 	}

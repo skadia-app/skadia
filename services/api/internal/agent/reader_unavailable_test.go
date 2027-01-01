@@ -21,8 +21,8 @@ func TestExecuteToolCallReportsMissingReadAccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("executeToolCall: %v", err)
 	}
-	if summary != readerUnavailableModelMessage {
-		t.Fatalf("summary = %q, want the fixed sentence %q", summary, readerUnavailableModelMessage)
+	if summary != readerUnavailableMessage(Assistant()) {
+		t.Fatalf("summary = %q, want the fixed sentence %q", summary, readerUnavailableMessage(Assistant()))
 	}
 	if !strings.Contains(msg.Content, "read access") || strings.Contains(msg.Content, "READONLY_DATABASE_URL") {
 		t.Fatalf("model content = %q, want the sentence without the setting name", msg.Content)

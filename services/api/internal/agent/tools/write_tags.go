@@ -84,6 +84,10 @@ func RegisterTagTools(reg *Registry) {
 func CreateTagTool() *Tool {
 	return &Tool{
 		Name:                 "create_tag",
+		Group:                GroupAutomationTags,
+		Rights:               rightsIn(agent.ScopeTags),
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
 		Description:          "Create a manual tag after user confirmation. Conditions may be null and do not enable automatic tagging.",
 		InputSchema:          createTagInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -99,6 +103,10 @@ func CreateTagTool() *Tool {
 func UpdateTagTool() *Tool {
 	return &Tool{
 		Name:                 "update_tag",
+		Group:                GroupAutomationTags,
+		Rights:               rightsIn(agent.ScopeTags),
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
 		Description:          "Update a user-owned tag after user confirmation.",
 		InputSchema:          updateTagInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -115,6 +123,10 @@ func UpdateTagTool() *Tool {
 func DeleteTagTool() *Tool {
 	return &Tool{
 		Name:                 "delete_tag",
+		Group:                GroupAutomationTags,
+		Rights:               rightsIn(agent.ScopeTags),
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
 		Description:          "Delete a user-owned tag after user confirmation.",
 		InputSchema:          deleteTagInputSchema,
 		Permission:           PermissionWriteDestructive,

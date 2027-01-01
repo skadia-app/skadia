@@ -352,7 +352,7 @@ func (l *sqlLog) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData
 func TestRuleEffectsWithoutGearRight(t *testing.T) {
 	f := newRuleEffectsFixture(t)
 	scopes := []agent.ReadScope{agent.ScopeActivities, agent.ScopeTags}
-	f.gateway.Deps.Access = func(context.Context, string) (*agent.AccessSettings, error) {
+	f.gateway.Deps.Access = func(context.Context, string, agent.AccessRef) (*agent.AccessSettings, error) {
 		return &agent.AccessSettings{ReadScopes: scopes}, nil
 	}
 	log := &sqlLog{}

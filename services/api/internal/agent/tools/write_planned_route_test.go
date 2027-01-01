@@ -44,11 +44,11 @@ func TestSavePlannedRouteArguments(t *testing.T) {
 func TestSavePlannedRouteTakesNoRouteData(t *testing.T) {
 	tool := SavePlannedRouteTool()
 	const args = `{"preview_token":"00000000-0000-4000-8000-0000000000aa","name":"A","sport_type":"hiking"}`
-	if err := validateArgs(tool.Name, tool.InputSchema, json.RawMessage(args)); err != nil {
+	if err := validateArgs(tool.Name, tool.Input, tool.InputSchema, json.RawMessage(args)); err != nil {
 		t.Fatal(err)
 	}
 	for _, field := range []string{"profile", "geometry_geojson", "waypoints", "segments", "total_distance_m", "estimated_time_min", "difficulty", "enrichment", "route_label"} {
-		if err := validateArgs(tool.Name, tool.InputSchema, json.RawMessage(strings.Replace(args, `{`, `{"`+field+`":"x",`, 1))); err == nil {
+		if err := validateArgs(tool.Name, tool.Input, tool.InputSchema, json.RawMessage(strings.Replace(args, `{`, `{"`+field+`":"x",`, 1))); err == nil {
 			t.Errorf("%s is accepted", field)
 		}
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
@@ -42,7 +43,7 @@ func TestTagDeleteRecheckAfterCommit(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertActivityTagLinked(t, db.Pool, id, source, false)
-			req := ConfirmableActionRequest{UserID: user, SessionID: uuid.NewString(), ToolCallID: "delete", ToolName: "delete_tag", Args: tagDeleteArgs(source)}
+			req := ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: user, SessionID: uuid.NewString(), ToolCallID: "delete", ToolName: "delete_tag", Args: tagDeleteArgs(source)}
 			a, err := r.PrepareAction(ctx, req)
 			if err != nil {
 				t.Fatal(err)

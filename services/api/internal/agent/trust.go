@@ -170,7 +170,8 @@ type SessionTrustState struct {
 	ForeignContentSeenAt *time.Time
 }
 
-// TrustStore reads and writes write-trust state. Implementations must read
+// TrustStore reads and writes write-trust state. It belongs to the assistant
+// alone: no other access has a level or a session. Implementations must read
 // from shared storage on every call: several API replicas decide on the same
 // sessions, and a lowered instance cap has to apply at once.
 type TrustStore interface {

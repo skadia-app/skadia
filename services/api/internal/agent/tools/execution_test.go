@@ -27,6 +27,7 @@ func TestExecutionEnvelopeWritePreferencesGate(t *testing.T) {
 		Access:  grantedAccess(),
 	})
 	_, err := envelope.PrepareConfirmation(context.Background(), ToolExecutionRequest{
+		Access:     agent.Assistant(),
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
 		ToolCallID: "call-1",
@@ -54,6 +55,7 @@ func TestExecutionEnvelopePrepareAndExecuteConfirmed(t *testing.T) {
 		Access:  grantedAccess("update_activity_title"),
 	})
 	req := ToolExecutionRequest{
+		Access:     agent.Assistant(),
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
 		ToolCallID: "call-1",
@@ -95,6 +97,7 @@ func TestExecutionEnvelopeExecuteConfirmedRequiresSkadiaConfirmation(t *testing.
 		Access:  grantedAccess("update_activity_title"),
 	})
 	req := ToolExecutionRequest{
+		Access:     agent.Assistant(),
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
 		ToolCallID: "call-forged-confirm",
@@ -129,6 +132,7 @@ func TestExecutionEnvelopeExecuteConfirmedIgnoresConfirmationArgsOverrides(t *te
 		Access:  grantedAccess("update_activity_title"),
 	})
 	req := ToolExecutionRequest{
+		Access:     agent.Assistant(),
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
 		ToolCallID: "call-override",
@@ -168,6 +172,7 @@ func TestExecutionEnvelopeRecordDeclined(t *testing.T) {
 		Access:  grantedAccess("update_activity_title"),
 	})
 	req := ToolExecutionRequest{
+		Access:     agent.Assistant(),
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
 		ToolCallID: "call-decline",
@@ -199,6 +204,9 @@ func TestAgentRuntimeConfirmRequestOmitsRawArgsWhenPreviewExists(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:                 "update_activity_title",
+		Group:                GroupOther,
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
 		Rights:               rightsIn(agent.ScopePublic),
 		Description:          "Update an activity title",
 		InputSchema:          json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"},"api_key":{"type":"string"}},"required":["id"],"additionalProperties":false}`),
@@ -263,6 +271,9 @@ func TestExecutionEnvelopePreviewAuditsWithoutConfirmation(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "dry_run_rule",
+		Group:       GroupAutomationTags,
+		Rights:      rightsIn(agent.ScopeTags, agent.ScopeActivities),
+		ForeignText: ForeignTextNone,
 		Description: "Preview rule",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`),
 		Permission:  PermissionRead,
@@ -274,6 +285,7 @@ func TestExecutionEnvelopePreviewAuditsWithoutConfirmation(t *testing.T) {
 	db, userID := strictEnvelopeDB(t)
 	gateway := NewGateway(reg, &Deps{DB: db, Audit: agent.NewAuditWriter(db), Access: grantedAccess()})
 	outcome, err := gateway.Read(context.Background(), ReadRequest{
+		Access:     agent.Assistant(),
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
 		ToolCallID: "call-preview",
@@ -334,6 +346,8 @@ func TestExecutionEnvelopePreviewCannotWriteThroughReadonlyDeps(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "dry_run_forged_write",
+		Group:       GroupOther,
+		ForeignText: ForeignTextNone,
 		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Preview forged write",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
@@ -349,6 +363,7 @@ func TestExecutionEnvelopePreviewCannotWriteThroughReadonlyDeps(t *testing.T) {
 	})
 	gateway := NewGateway(reg, &Deps{DB: db, Readonly: db.ReadonlyPool, Audit: agent.NewAuditWriter(db)})
 	_, err = gateway.Read(ctx, ReadRequest{
+		Access:     agent.Assistant(),
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
 		ToolCallID: "call-forged-preview",
@@ -371,6 +386,9 @@ func TestAgentRuntimeDispatchesPreviewToolBeforeReadExecutor(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "dry_run_rule",
+		Group:       GroupAutomationTags,
+		Rights:      rightsIn(agent.ScopeTags, agent.ScopeActivities),
+		ForeignText: ForeignTextNone,
 		Description: "Preview rule",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`),
 		Permission:  PermissionRead,
@@ -404,6 +422,9 @@ func testWriteTool(name string, exec func(context.Context, *WriteExecutionDeps, 
 	}
 	return &Tool{
 		Name:                 name,
+		Group:                GroupOther,
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
 		Rights:               rightsIn(agent.ScopePublic),
 		Description:          "Update an activity title",
 		InputSchema:          json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`),

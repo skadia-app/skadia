@@ -138,7 +138,7 @@ func TestUpdateTagLocationPreparation(t *testing.T) {
 	before := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	defer slog.SetDefault(before)
-	req := ConfirmableActionRequest{UserID: user, SessionID: uuid.NewString(), ToolCallID: "count", ToolName: "update_tag",
+	req := ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: user, SessionID: uuid.NewString(), ToolCallID: "count", ToolName: "update_tag",
 		Args: json.RawMessage(`{"tag_id":"` + strings.ToUpper(tag) + `","prepared_assignments":0,"fields":{"lat":null,"lng":null,"description":"Changed"}}`)}
 	p, err := env.PrepareAction(ctx, req)
 	if err != nil || !p.Impact.RequireManualConfirm {
@@ -258,7 +258,7 @@ func TestUpdateTagLocationRejectsInvalidRequests(t *testing.T) {
 	env := tagWriteEnvelope(t, pool, user, "update_tag")
 	for _, fields := range []string{`"lat":null,"lng":null`, `"lat":1,"lng":2`} {
 		req := locationRequest(t, user, tag, fields)
-		if _, err := env.PrepareAction(ctx, ConfirmableActionRequest{UserID: user, SessionID: req.SessionID, ToolName: req.ToolName, ToolCallID: req.ToolCallID, Args: req.Args}); !isSystemTagRefusal(err) {
+		if _, err := env.PrepareAction(ctx, ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: user, SessionID: req.SessionID, ToolName: req.ToolName, ToolCallID: req.ToolCallID, Args: req.Args}); !isSystemTagRefusal(err) {
 			t.Errorf("system location %s: %v", fields, err)
 		}
 		if _, err := executeUpdateTag(ctx, nil, user, req.Args); !errors.As(err, new(agent.ToolInputError)) {

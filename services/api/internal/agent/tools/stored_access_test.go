@@ -23,7 +23,7 @@ func TestStoredRightsReachEveryInstance(t *testing.T) {
 		confirm := agent.NewConfirmationManagerWithPool(db.Pool, time.Minute)
 		t.Cleanup(confirm.Close)
 		deps := actionDepsWithConfirm(db, userID, confirm)
-		deps.Access = agent.AssistantAccess(db)
+		deps.Access = agent.StoredAccess(db)
 		return NewGateway(reg, deps)
 	}
 	first, second := instance(), instance()
@@ -34,14 +34,14 @@ func TestStoredRightsReachEveryInstance(t *testing.T) {
 		}
 	}
 	read := func(gateway *Gateway, tool string) error {
-		_, err := gateway.Read(t.Context(), ReadRequest{UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call", ToolName: tool, Args: json.RawMessage(`{}`)})
+		_, err := gateway.Read(t.Context(), ReadRequest{Access: agent.Assistant(), UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call", ToolName: tool, Args: json.RawMessage(`{}`)})
 		return err
 	}
 	prepare := func(gateway *Gateway, sessionID string) (*PreparedAction, error) {
-		return gateway.PrepareAction(t.Context(), ConfirmableActionRequest{UserID: userID, SessionID: sessionID, ToolCallID: "write", ToolName: write, Args: json.RawMessage(`{}`)})
+		return gateway.PrepareAction(t.Context(), ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: userID, SessionID: sessionID, ToolCallID: "write", ToolName: write, Args: json.RawMessage(`{}`)})
 	}
 	offered := func(gateway *Gateway, tool string) bool {
-		return offers(gateway.Catalog(t.Context(), agent.ToolCatalogRequest{UserID: userID}), tool)
+		return offers(NewAgentToolRuntime(gateway).ToolCatalog(t.Context(), agent.ToolCatalogRequest{UserID: userID}), tool)
 	}
 
 	// Without a stored row the defaults apply: reading yes, writing no.

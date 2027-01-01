@@ -65,6 +65,10 @@ func WriteActivityTools() []*Tool {
 func UpdateActivityMetadataTool() *Tool {
 	return &Tool{
 		Name:                 "update_activity_metadata",
+		Group:                GroupActivities,
+		Rights:               rightsIn(agent.ScopeActivities),
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
 		Description:          "Update safe metadata fields on an owned activity after user confirmation.",
 		InputSchema:          updateActivityMetadataInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -80,6 +84,10 @@ func UpdateActivityMetadataTool() *Tool {
 func RenameActivityTool() *Tool {
 	return &Tool{
 		Name:                 "rename_activity",
+		Group:                GroupActivities,
+		Rights:               rightsIn(agent.ScopeActivities),
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
 		Description:          "Rename an owned activity after user confirmation.",
 		InputSchema:          renameActivityInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -95,6 +103,11 @@ func RenameActivityTool() *Tool {
 func TagActivityTool() *Tool {
 	return &Tool{
 		Name:                 "tag_activity",
+		Group:                GroupAutomationTags,
+		Rights:               rightsIn(agent.ScopeActivities),
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
+		Input:                explained,
 		Description:          "Add or remove an existing tag on an owned activity after user confirmation.",
 		InputSchema:          tagActivityInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -144,7 +157,7 @@ func cleanActivityTitle(title *string) error {
 }
 
 func executeUpdateActivityMetadata(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	if err := validateArgs("update_activity_metadata", updateActivityMetadataInputSchema, args); err != nil {
+	if err := validateArgs("update_activity_metadata", InputHelp{}, updateActivityMetadataInputSchema, args); err != nil {
 		return nil, err
 	}
 	var in updateActivityMetadataArgs
@@ -160,7 +173,7 @@ func executeUpdateActivityMetadata(ctx context.Context, deps *WriteExecutionDeps
 }
 
 func executeRenameActivity(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	if err := validateArgs("rename_activity", renameActivityInputSchema, args); err != nil {
+	if err := validateArgs("rename_activity", InputHelp{}, renameActivityInputSchema, args); err != nil {
 		return nil, err
 	}
 	var in renameActivityArgs

@@ -291,7 +291,13 @@ type listRoutingProfilesArgs struct {
 
 func ListRoutingProfilesTool() *Tool {
 	return &Tool{
-		Name: "list_routing_profiles",
+		Name:   "list_routing_profiles",
+		Group:  GroupRouting,
+		Rights: rightsIn(agent.ScopePlanning),
+		// Own profiles plus instance profiles (user_id IS NULL) and built-in
+		// profile names: text an admin or the system wrote counts as trusted.
+		ForeignText: ForeignTextNone,
+		Input:       explained,
 		Description: "List the routing profiles the user can choose and what each suits. suited_for direct is for plan_route and plan_route_between, " +
 			"round_trip for suggest_route_goal, variant_base for a new variant; with that intent the result also names the settings a variant can change. Pass the key on, a label can stand for several profiles. " +
 			"needs_clarification names what to ask the user before using the profile.",

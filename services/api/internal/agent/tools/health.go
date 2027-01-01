@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -38,6 +39,9 @@ func HealthTools() []*Tool {
 	tools := []*Tool{
 		{
 			Name:        "get_health_status",
+			Group:       GroupHealthTraining,
+			Rights:      rightsIn(agent.ScopeHealth),
+			ForeignText: ForeignTextNone,
 			Description: "Retrieve health and recovery data: HRV trend, sleep metrics, readiness, body weight, and resting heart rate.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"aspect":{"type":"string","enum":["hrv","sleep","readiness","weight","resting_hr","all"],"default":"all"},"days":{"type":"integer","minimum":1,"default":30}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
@@ -46,6 +50,9 @@ func HealthTools() []*Tool {
 		},
 		{
 			Name:        "get_training_load",
+			Group:       GroupHealthTraining,
+			Rights:      rightsIn(agent.ScopeHealth),
+			ForeignText: ForeignTextNone,
 			Description: "Fetch Performance Management Chart data: CTL, ATL, TSB, TSS, and current ACWR.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"days":{"type":"integer","minimum":1,"default":30}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
@@ -53,7 +60,14 @@ func HealthTools() []*Tool {
 			ExecuteRead: executeGetTrainingLoad,
 		},
 		{
-			Name:        "get_analytics",
+			Name:  "get_analytics",
+			Group: GroupHealthTraining,
+			Rights: ToolRights{Property: "analysis", ByValue: map[string]agent.ReadScope{
+				"readiness":    agent.ScopeHealth,
+				"correlations": agent.ScopeHealth,
+				"clustering":   agent.ScopeActivities,
+			}},
+			ForeignText: ForeignTextNone,
 			Description: "Read a stored analysis: activity clusters, metric correlations or readiness. Readiness does not say if it expired. Correlations are not causes.",
 			InputSchema: json.RawMessage(`{"type":"object","required":["analysis"],"properties":{"analysis":{"type":"string","enum":["clustering","correlations","readiness"]}},"additionalProperties":false}`),
 			Permission:  PermissionRead,

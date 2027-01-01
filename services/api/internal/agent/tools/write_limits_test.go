@@ -141,7 +141,7 @@ func (b *boundTools) runOn(selected []string, tool, args, check string, values .
 	b.t.Helper()
 	b.ran[tool]++
 	ctx := dbaccount.Authenticated(b.t.Context(), b.fx.userID, false, false)
-	req := ToolExecutionRequest{UserID: b.fx.userID, SessionID: uuid.NewString(), ToolName: tool,
+	req := ToolExecutionRequest{Access: agent.Assistant(), UserID: b.fx.userID, SessionID: uuid.NewString(), ToolName: tool,
 		ToolCallID: fmt.Sprintf("%s-%d", tool, b.ran[tool]), Args: json.RawMessage(args)}
 	if len(selected) > 0 {
 		req.Args = json.RawMessage(strings.Replace(args, "{", fmt.Sprintf(`{"selection_ref":%q,`, previewRef(b.t, b.gateway.Deps, req.UserID, req.SessionID, `{"activity_ids":`+idList(selected...)+`}`)), 1))
@@ -636,7 +636,7 @@ func refusedObjects(t *testing.T, other gearToolFixture) {
 			t.Errorf("%s: add a call with an object of another account", tool)
 		}
 		for i, args := range calls[tool] {
-			req := ToolExecutionRequest{UserID: fx.userID, SessionID: session, ToolName: tool,
+			req := ToolExecutionRequest{Access: agent.Assistant(), UserID: fx.userID, SessionID: session, ToolName: tool,
 				ToolCallID: fmt.Sprintf("%s-%d", tool, i), Args: json.RawMessage(args)}
 			_, err := b.gateway.PrepareConfirmation(ctx, req)
 			if err == nil {

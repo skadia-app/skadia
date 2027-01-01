@@ -92,12 +92,12 @@ func TestRefreshReservationOutcomes(t *testing.T) {
 				return result, nil
 			}
 			reg := NewRegistry()
-			reg.Register(tool)
+			registerWorking(reg, tool)
 			deps := actionDepsWithConfirm(db, owner, confirm)
 			deps.Access = grantedAccess(tool.Name)
 			g := NewGateway(reg, deps)
 			deps.Readonly = testdb.OpenReadonly(t)
-			req := ConfirmableActionRequest{UserID: owner, ToolName: tool.Name, SessionID: uuid.NewString(), ToolCallID: "refresh"}
+			req := ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: owner, ToolName: tool.Name, SessionID: uuid.NewString(), ToolCallID: "refresh"}
 			req.Args, _ = json.Marshal(map[string]any{"selection_ref": previewRef(t, deps, owner, req.SessionID, `{"activity_ids":`+idList(id)+`}`), "scope": []string{scope}})
 			p, err := g.PrepareAction(ctx, req)
 			if err != nil {

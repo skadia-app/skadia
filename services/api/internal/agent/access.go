@@ -2,13 +2,60 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
+
+// AccessRef names the access a request comes through, next to the account. The
+// zero value names none, and nothing is allowed through it. There is no way
+// back to the assistant from an access that is missing or unknown.
+type AccessRef struct {
+	kind accessKind
+	id   string
+}
+
+type accessKind string
+
+const (
+	accessAssistant accessKind = "assistant"
+	accessExternal  accessKind = "external"
+)
+
+// Assistant names the assistant the user talks to in the app.
+func Assistant() AccessRef { return AccessRef{kind: accessAssistant} }
+
+// ExternalAccess names the access of a program outside of Skadia by its ID.
+func ExternalAccess(id string) AccessRef { return AccessRef{kind: accessExternal, id: id} }
+
+// IsAssistant reports whether the request comes from the chat.
+func (a AccessRef) IsAssistant() bool { return a.kind == accessAssistant }
+
+func (a AccessRef) String() string {
+	if a.kind == accessExternal {
+		return string(a.kind) + ":" + a.id
+	}
+	return string(a.kind)
+}
+
+// MarshalText writes the form in which a stored request keeps its access.
+func (a AccessRef) MarshalText() ([]byte, error) { return []byte(a.String()), nil }
+
+// UnmarshalText reads a stored access. What it does not know names no access.
+func (a *AccessRef) UnmarshalText(text []byte) error {
+	*a = AccessRef{}
+	if id, ok := strings.CutPrefix(string(text), string(accessExternal)+":"); ok {
+		*a = ExternalAccess(id)
+	} else if string(text) == string(accessAssistant) {
+		*a = Assistant()
+	}
+	return nil
+}
 
 // AccessSettings are the stored rights of one access to a user's data.
 type AccessSettings struct {
@@ -29,37 +76,66 @@ func DefaultAccessSettings() AccessSettings {
 	return settings
 }
 
-// AccessLoader reads the stored rights of a user's access. It must not cache:
-// a right the user takes back ends with the next call, in every process.
-type AccessLoader func(ctx context.Context, userID string) (*AccessSettings, error)
+// AccessLoader reads the stored rights of one access of a user. It must not
+// cache: a right the user takes back ends with the next call, in every process.
+type AccessLoader func(ctx context.Context, userID string, access AccessRef) (*AccessSettings, error)
 
-// Rights loads what the access may do now. Without a readable answer nothing
-// is granted.
-func (l AccessLoader) Rights(ctx context.Context, userID string) AccessRights {
-	if l == nil {
-		return AccessRights{unavailable: true}
+// ErrNoAccess reports a request that names no access.
+var ErrNoAccess = errors.New("the request names no access")
+
+// Rights loads what the access may do now. An error says that there are no
+// stored rights to go by: the assistant then keeps the public map data and
+// service status, every other request gets nothing.
+func (l AccessLoader) Rights(ctx context.Context, userID string, access AccessRef) (AccessRights, error) {
+	settings, err := l.load(ctx, userID, access)
+	if err == nil {
+		return NewAccessRights(*settings), nil
 	}
-	settings, err := l(ctx, userID)
-	if err != nil || settings == nil {
-		slog.Warn("assistant rights could not be loaded", "error", err)
-		return AccessRights{unavailable: true}
+	slog.Warn("agent rights could not be loaded", "access", access.String(), "error", err)
+	if access.IsAssistant() {
+		return AccessRights{state: rightsPublicOnly}, err
 	}
-	return NewAccessRights(*settings)
+	return AccessRights{}, err
 }
 
+func (l AccessLoader) load(ctx context.Context, userID string, access AccessRef) (*AccessSettings, error) {
+	if access == (AccessRef{}) {
+		return nil, ErrNoAccess
+	}
+	if l == nil {
+		return nil, errors.New("no access loader is configured")
+	}
+	settings, err := l(ctx, userID, access)
+	if err == nil && settings == nil {
+		err = errors.New("the access has no settings")
+	}
+	return settings, err
+}
+
+type rightsState int
+
+const (
+	// rightsNone allows nothing at all, public data included.
+	rightsNone rightsState = iota
+	// rightsPublicOnly is the assistant while its rights cannot be loaded.
+	rightsPublicOnly
+	rightsLoaded
+)
+
 // AccessRights are the rights in effect for one call. The zero value grants
-// only ScopePublic.
+// nothing.
 type AccessRights struct {
+	state        rightsState
 	read         map[ReadScope]bool
 	writeEnabled bool
 	writeTools   map[string]bool
-	unavailable  bool
 }
 
 // NewAccessRights returns the rights that follow from stored settings.
 // Unknown scopes have no effect.
 func NewAccessRights(settings AccessSettings) AccessRights {
 	rights := AccessRights{
+		state:        rightsLoaded,
 		read:         map[ReadScope]bool{},
 		writeEnabled: settings.WriteEnabled,
 		writeTools:   map[string]bool{},
@@ -75,10 +151,16 @@ func NewAccessRights(settings AccessSettings) AccessRights {
 
 // Unavailable reports that the rights could not be loaded, which is not the
 // same as the user having switched something off.
-func (r AccessRights) Unavailable() bool { return r.unavailable }
+func (r AccessRights) Unavailable() bool { return r.state != rightsLoaded }
+
+// None reports that nothing is allowed, public data included.
+func (r AccessRights) None() bool { return r.state == rightsNone }
 
 // CanRead reports whether a scope is in effect. An option needs its area.
 func (r AccessRights) CanRead(scope ReadScope) bool {
+	if r.None() {
+		return false
+	}
 	if scope == ScopePublic {
 		return true
 	}
@@ -108,7 +190,7 @@ func (r AccessRights) Without(scope ReadScope) AccessRights {
 // DisabledAreas lists the data areas the user switched off, in display order.
 // It is empty when the rights could not be loaded.
 func (r AccessRights) DisabledAreas() []ReadScope {
-	if r.unavailable {
+	if r.Unavailable() {
 		return nil
 	}
 	return r.areas(false)
@@ -129,7 +211,7 @@ func (r AccessRights) areas(readable bool) []ReadScope {
 
 // CanReadEveryArea reports whether no data area is closed.
 func (r AccessRights) CanReadEveryArea() bool {
-	return !r.unavailable && len(r.DisabledAreas()) == 0
+	return !r.Unavailable() && len(r.DisabledAreas()) == 0
 }
 
 type accessRightsKey struct{}
@@ -140,7 +222,7 @@ func WithAccessRights(ctx context.Context, rights AccessRights) context.Context 
 }
 
 // AccessRightsFrom returns the rights of the running call. A context without
-// rights grants only ScopePublic.
+// rights grants nothing.
 func AccessRightsFrom(ctx context.Context) AccessRights {
 	rights, _ := ctx.Value(accessRightsKey{}).(AccessRights)
 	return rights
@@ -156,10 +238,16 @@ func (ReaderUnavailableError) Error() string {
 	return "reader_unavailable: this tool reads through the read-only database access of the assistant, which this installation has not set up (READONLY_DATABASE_URL)"
 }
 
-// readerUnavailableModelMessage tells the model about a ReaderUnavailableError
-// in fixed words. It names no setting: the model can only pass on that the
+// readerUnavailableMessage tells the model about a ReaderUnavailableError in
+// fixed words. It names no setting: the model can only pass on that the
 // operator has to act and that another try changes nothing.
-const readerUnavailableModelMessage = "Error: this tool cannot read the user's data, because the assistant's read access to the database is not set up in this installation. Trying again does not help; whoever runs the installation has to set it up."
+func readerUnavailableMessage(access AccessRef) string {
+	reader := "Skadia's read access"
+	if access.IsAssistant() {
+		reader = "the assistant's read access"
+	}
+	return "Error: this tool cannot read the user's data, because " + reader + " to the database is not set up in this installation. Trying again does not help; whoever runs the installation has to set it up."
+}
 
 // FreeQueriesUnavailableError says that the database role of the free queries
 // is not set up completely, so they stay off. All other tools work.
@@ -198,16 +286,28 @@ func (e *AccessDeniedError) Error() string {
 	}
 }
 
-// modelMessage tells the model why the call was refused, in fixed words.
-func (e *AccessDeniedError) modelMessage() string {
+// explain says in fixed words why the call was refused. What the user can do
+// about it depends on the access: each one is set up in its own place.
+func (e *AccessDeniedError) explain(access AccessRef) (ToolReason, string) {
+	assistant := access.IsAssistant()
 	switch {
+	case e.Reason == ToolUnavailableRights && assistant:
+		return ReasonRightsUnavailable, "Error: the call was not run because the user's settings could not be loaded. This is a temporary problem; suggest to try again later."
 	case e.Reason == ToolUnavailableRights:
-		return "Error: the call was not run because the user's settings could not be loaded. This is a temporary problem; suggest to try again later."
-	case len(e.Areas) > 0:
-		return "Error: the call was not run because the user switched off what it needs: " + joinScopes(e.Areas) +
+		return ReasonRightsUnavailable, "Error: the call was not run because the rights of this access could not be loaded. If trying again later does not help, the user can check in Skadia whether the access still exists."
+	case e.WriteDisabled && !assistant:
+		// First, so that nobody opens an area for a change that stays closed.
+		return ReasonToolUnavailable, "Error: the call was not run because this access cannot make this change. Trying again does not help."
+	case len(e.Areas) > 0 && assistant:
+		return ReasonAreaDisabled, "Error: the call was not run because the user switched off what it needs: " + joinScopes(e.Areas) +
 			". It can be switched on in the chat settings; do not claim that the data does not exist."
+	case len(e.Areas) > 0:
+		return ReasonAreaDisabled, "Error: the call was not run because this access may not read what it needs: " + joinScopes(e.Areas) +
+			". The user can allow it in Skadia in the settings of this access; do not claim that the data does not exist."
+	case assistant:
+		return ReasonAreaDisabled, "Error: the call was not run because this change is disabled in the user's settings. It can be enabled in the chat settings."
 	default:
-		return "Error: the call was not run because this change is disabled in the user's settings. It can be enabled in the chat settings."
+		return ReasonToolUnavailable, "Error: the call was not run because this access cannot use the tool. Trying again does not help."
 	}
 }
 
@@ -228,29 +328,63 @@ func ReadAccessIn(ctx context.Context, tx pgx.Tx) context.Context {
 	return context.WithValue(ctx, accessTxKey{}, tx)
 }
 
-// AssistantAccess loads the rights of the assistant the user talks to in the
-// app. Without stored rights the defaults apply.
-func AssistantAccess(db *database.DB) AccessLoader {
-	return func(ctx context.Context, userID string) (*AccessSettings, error) {
-		var stored *database.AgentAccess
-		var err error
-		if tx, ok := ctx.Value(accessTxKey{}).(pgx.Tx); ok {
-			stored, err = database.AssistantAccessTx(ctx, tx, userID)
-		} else {
-			stored, err = db.GetAssistantAccess(ctx, userID)
+// StoredAccess loads the rights from the database. The defaults apply only to
+// the assistant without stored rights. Every other access is looked up by
+// account, ID and kind, so the ID of the assistant is not found here.
+func StoredAccess(db *database.DB) AccessLoader {
+	return func(ctx context.Context, userID string, access AccessRef) (*AccessSettings, error) {
+		switch access.kind {
+		case accessAssistant:
+			return assistantSettings(ctx, db, userID)
+		case accessExternal:
+			return externalSettings(ctx, db, userID, access.id)
 		}
-		if err != nil {
-			return nil, err
-		}
-		settings := DefaultAccessSettings()
-		if stored != nil {
-			settings = AccessSettings{WriteEnabled: stored.WriteEnabled, AllowedWriteTools: stored.AllowedWriteTools}
-			for _, scope := range stored.ReadScopes {
-				settings.ReadScopes = append(settings.ReadScopes, ReadScope(scope))
-			}
-		}
-		return &settings, nil
+		return nil, ErrNoAccess
 	}
+}
+
+func assistantSettings(ctx context.Context, db *database.DB, userID string) (*AccessSettings, error) {
+	var stored *database.AgentAccess
+	var err error
+	if tx, ok := ctx.Value(accessTxKey{}).(pgx.Tx); ok {
+		stored, err = database.AssistantAccessTx(ctx, tx, userID)
+	} else {
+		stored, err = db.GetAssistantAccess(ctx, userID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	settings := DefaultAccessSettings()
+	if stored != nil {
+		settings = AccessSettings{ReadScopes: storedScopes(stored.ReadScopes), WriteEnabled: stored.WriteEnabled, AllowedWriteTools: stored.AllowedWriteTools}
+	}
+	return &settings, nil
+}
+
+// externalSettings never grants a write: an external access has no such rights.
+func externalSettings(ctx context.Context, db *database.DB, userID, id string) (*AccessSettings, error) {
+	if uuid.Validate(id) != nil {
+		return nil, database.ErrAccessNotFound
+	}
+	var stored *database.ExternalAccess
+	var err error
+	if tx, ok := ctx.Value(accessTxKey{}).(pgx.Tx); ok {
+		stored, err = database.ExternalAccessTx(ctx, tx, userID, id)
+	} else {
+		stored, err = db.GetExternalAccess(ctx, userID, id)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &AccessSettings{ReadScopes: storedScopes(stored.ReadScopes)}, nil
+}
+
+func storedScopes(names []string) []ReadScope {
+	scopes := make([]ReadScope, len(names))
+	for i, name := range names {
+		scopes[i] = ReadScope(name)
+	}
+	return scopes
 }
 
 // WriteToolInfo describes a write tool for the settings of an access.

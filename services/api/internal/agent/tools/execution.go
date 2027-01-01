@@ -1,26 +1,22 @@
 package tools
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/santhosh-tekuri/jsonschema/v6"
-	"github.com/santhosh-tekuri/jsonschema/v6/kind"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
 type ToolExecutionRequest struct {
-	UserID     string
+	UserID string
+	// Access is the access the call comes through. Without it nothing is allowed.
+	Access     agent.AccessRef
 	SessionID  string
 	ToolCallID string
 	ToolName   string
@@ -57,7 +53,7 @@ func (e *ExecutionEnvelope) PrepareConfirmation(ctx context.Context, req ToolExe
 		ToolCallID: req.ToolCallID,
 		ToolName:   req.ToolName,
 		Args:       req.Args,
-		Caller:     CallerContext{Transport: "internal_chat", IsAdmin: req.IsAdmin},
+		Caller:     CallerContext{Transport: "internal_chat", Access: req.Access, IsAdmin: req.IsAdmin},
 	})
 	if err != nil {
 		return nil, err
@@ -294,242 +290,4 @@ func (e *ExecutionEnvelope) loadAuditSlot(ctx context.Context, q database.Querie
 		return nil, errNoAuditSlot
 	}
 	return row, err
-}
-
-// ValidateToolArgs validates call arguments against the tool's input schema.
-func ValidateToolArgs(tool *Tool, args json.RawMessage) error {
-	return validateArgs(tool.Name, tool.InputSchema, args)
-}
-
-// The schema validator compares JSON numbers as big.Rat. Its decimal
-// conversion can fail for extreme exponents, including fractional digits
-// that push the effective exponent below the lower limit.
-func hasExtremeExponent(value any) bool {
-	switch v := value.(type) {
-	case json.Number:
-		const limit = 1000
-		mantissa := v.String()
-		var exponent int64
-		if i := strings.IndexAny(mantissa, "eE"); i >= 0 {
-			n, err := strconv.ParseInt(mantissa[i+1:], 10, 32)
-			if err != nil || n < -limit || n > limit {
-				return true
-			}
-			mantissa, exponent = mantissa[:i], n
-		}
-		if _, fraction, ok := strings.Cut(mantissa, "."); ok {
-			return exponent-int64(len(fraction)) < -limit
-		}
-	case []any:
-		return slices.ContainsFunc(v, hasExtremeExponent)
-	case map[string]any:
-		for _, child := range v {
-			if hasExtremeExponent(child) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// Only identify the distance bounds of tools that take them at the top level. Other arguments
-// may contain arbitrary keys, including inside nested selections.
-func exponentInputError(toolName string, instance any) agent.ToolInputError {
-	switch toolName {
-	case "aggregate_stats", "aggregate_time_series", "compare_periods", previewSelectionTool:
-		fields, _ := instance.(map[string]any)
-		for _, field := range aggregateDistanceBounds {
-			if n, ok := fields[field].(json.Number); ok && hasExtremeExponent(n) {
-				return distanceRangeError(field)
-			}
-		}
-	}
-	return agent.ToolInputError("number exponent is out of range")
-}
-
-func validateArgs(toolName string, schema json.RawMessage, args json.RawMessage) error {
-	if len(args) == 0 {
-		args = json.RawMessage(`{}`)
-	}
-	if err := validateSchema(toolName, schema); err != nil {
-		return err
-	}
-	var schemaDoc any
-	if err := json.Unmarshal(schema, &schemaDoc); err != nil {
-		return err
-	}
-	compiler := jsonschema.NewCompiler()
-	url := fmt.Sprintf("agent/tools/%s.args.schema.json", toolName)
-	if err := compiler.AddResource(url, schemaDoc); err != nil {
-		return err
-	}
-	compiled, err := compiler.Compile(url)
-	if err != nil {
-		return err
-	}
-	return validateInstance(toolName, compiled, args)
-}
-
-func validateInstance(toolName string, compiled *jsonschema.Schema, args json.RawMessage) error {
-	instance, err := jsonschema.UnmarshalJSON(bytes.NewReader(args))
-	if toolName == "dry_run_rule" {
-		if err != nil || hasExtremeExponent(instance) || compiled.Validate(instance) != nil {
-			return agent.ToolInputError("invalid rule preview arguments: check source, dates and limits")
-		}
-		return nil
-	}
-	if err == nil {
-		if hasExtremeExponent(instance) {
-			return exponentInputError(toolName, instance)
-		}
-		err = compiled.Validate(instance)
-	}
-	return validateToolInput(toolName, compiled, args, err)
-}
-
-func validateToolInput(toolName string, compiled *jsonschema.Schema, args json.RawMessage, err error) error {
-	if invalid, ok := errors.AsType[*jsonschema.ValidationError](err); ok {
-		if err := retiredRouteInputError(toolName, args); err != "" {
-			return err
-		}
-		switch toolName {
-		case "get_activity_detail", "get_activity_tags", "query_activities", "aggregate_stats", "aggregate_time_series", "query_records", "compare_periods", "search_routes",
-			"tag_activity", previewSelectionTool, "bulk_tag_activities", "batch_set_activity_gear", "start_recompute_activities", "update_gear_metadata", "record_health_metric",
-			"list_automation_rules", "list_tags", "get_isochrone", weatherToolName,
-			"resolve_route_place", "resolve_route_feature", "resolve_user_location", "geocode_place", "get_routing_coverage", "analyze_route_points",
-			"get_agent_service_status", "plan_route", "plan_route_between", "query_coverage", "list_routing_profiles", "suggest_route_goal", "create_routing_profile_variant", "save_planned_route",
-			"search_pois_on_route":
-			return schemaInputError(compiled, invalid)
-		}
-	}
-	switch toolName {
-	case "list_automation_rules", "list_tags":
-		if err != nil {
-			return agent.ToolInputError("use a JSON object with valid list arguments")
-		}
-		_, err = parseCatalogArgs(args, 0)
-		return err
-	case "record_health_metric":
-		if err != nil {
-			return agent.ToolInputError("arguments must be a valid JSON object with finite numbers")
-		}
-		_, err = parseHealthMetric(args)
-		return err
-	case weatherToolName:
-		if err != nil {
-			return agent.ToolInputError("arguments must be a valid JSON object with finite numbers")
-		}
-		_, err = parseWeatherRequest(args)
-		return err
-	}
-	if toolName == "run_sql" && (err != nil || agent.SQLArgument(args) == "") {
-		return agent.ErrSQLArguments
-	}
-	return agent.ArgumentError(err)
-}
-
-// Report one correction at a time. Only schema-defined names and constraints
-// may reach the model, never a supplied property name or rejected value.
-func schemaInputError(schema *jsonschema.Schema, invalid *jsonschema.ValidationError) agent.ToolInputError {
-	for len(invalid.Causes) > 0 {
-		invalid = invalid.Causes[0]
-	}
-	if len(invalid.InstanceLocation) == 0 {
-		return translateRootSchemaInputError(invalid.ErrorKind)
-	}
-	path, inArray, ok := resolveSchemaInputPath(schema, invalid.InstanceLocation)
-	if !ok {
-		return "arguments contain an unknown field"
-	}
-	return translateFieldSchemaInputError(path, inArray, invalid.ErrorKind)
-}
-
-func resolveSchemaInputPath(schema *jsonschema.Schema, location []string) ([]string, bool, bool) {
-	cur := schema
-	var path []string
-	var inArray bool
-	for _, seg := range location {
-		if cur == nil {
-			break
-		}
-		if prop := cur.Properties[seg]; prop != nil {
-			path = append(path, seg)
-			cur = prop
-			continue
-		}
-		if cur.Items2020 != nil {
-			inArray = true
-			cur = cur.Items2020
-			continue
-		}
-		if item, ok := cur.Items.(*jsonschema.Schema); ok && item != nil {
-			inArray = true
-			cur = item
-			continue
-		}
-		// The caller made up the name of an entry, so it is not repeated.
-		if entry, ok := cur.AdditionalProperties.(*jsonschema.Schema); ok && entry != nil {
-			inArray = true
-			cur = entry
-			continue
-		}
-		return nil, false, false
-	}
-	return path, inArray, len(path) > 0
-}
-
-func translateRootSchemaInputError(errorKind jsonschema.ErrorKind) agent.ToolInputError {
-	if required, ok := errorKind.(*kind.Required); ok && len(required.Missing) > 0 {
-		return agent.ToolInputError(required.Missing[0] + " is required")
-	}
-	if _, ok := errorKind.(*kind.AdditionalProperties); ok {
-		return "arguments contain an unknown field"
-	}
-	return "arguments must be an object"
-}
-
-func translateFieldSchemaInputError(path []string, inArray bool, errorKind jsonschema.ErrorKind) agent.ToolInputError {
-	field := strings.Join(path, ".")
-	if _, ok := errorKind.(*kind.AdditionalProperties); ok {
-		return agent.ToolInputError(field + " contains an unknown field")
-	}
-	if required, ok := errorKind.(*kind.Required); ok && len(required.Missing) > 0 {
-		return agent.ToolInputError(field + "." + required.Missing[0] + " is required")
-	}
-	if path[len(path)-1] == "country_codes" {
-		if !inArray {
-			return "country_codes must be an array of two-letter codes"
-		}
-		return "country_codes must contain two-letter codes"
-	}
-	switch rule := errorKind.(type) {
-	case *kind.Type:
-		want := strings.Join(slices.Sorted(slices.Values(rule.Want)), " or ")
-		if inArray {
-			return agent.ToolInputError(field + " entries must be " + want)
-		}
-		return agent.ToolInputError(field + " must be " + want)
-	case *kind.Enum:
-		return agent.ToolInputError(field + " must be a listed value")
-	case *kind.Minimum:
-		switch rule.Want.Sign() {
-		case 0:
-			return agent.ToolInputError(field + " must be non-negative")
-		case -1:
-			return agent.ToolInputError(field + " must be at least " + rule.Want.RatString())
-		}
-		return agent.ToolInputError(field + " must be positive")
-	case *kind.Maximum:
-		return agent.ToolInputError(field + " must be at most " + rule.Want.RatString())
-	case *kind.MinLength, *kind.MinProperties:
-		return agent.ToolInputError(field + " must not be empty")
-	case *kind.MinItems:
-		if rule.Want == 1 {
-			return agent.ToolInputError(field + " must not be empty")
-		}
-		return agent.ToolInputError(fmt.Sprintf("%s must contain at least %d entries", field, rule.Want))
-	case *kind.MaxItems:
-		return agent.ToolInputError(fmt.Sprintf("%s must contain at most %d entries", field, rule.Want))
-	}
-	return agent.ToolInputError(field + " has an invalid value")
 }

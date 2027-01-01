@@ -93,7 +93,7 @@ func TestReadAndPreviewToolsRunWithSkadiaReadonlyAndRLSIsolation(t *testing.T) {
 
 	// 3. dry_run_rule must succeed on skadia_readonly with RLS context set.
 	reg := NewRegistry()
-	reg.Register(DryRunRuleTool())
+	registerWorking(reg, DryRunRuleTool())
 	deps.Access = grantedAccess()
 	gateway := NewGateway(reg, deps)
 	dryRunArgs := json.RawMessage(`{
@@ -104,6 +104,7 @@ func TestReadAndPreviewToolsRunWithSkadiaReadonlyAndRLSIsolation(t *testing.T) {
 		}
 	}`)
 	dryRunRes, err := gateway.Read(ctx, ReadRequest{
+		Access:     agent.Assistant(),
 		UserID:     userA,
 		SessionID:  uuid.NewString(),
 		ToolCallID: "call-ro-dryrun",
@@ -186,7 +187,7 @@ func TestReadonlyReadersNeedNoSQLAreas(t *testing.T) {
 		{"routes", "resolve_entity", `{"entity_type":"route","query":"Synthetic route"}`, "Synthetic route"},
 		{"rules", "dry_run_rule", `{"rule_body":{"name":"Synthetic rule","condition_groups":[{"logic":"and","conditions":[{"field":"sport_type","op":"eq","value":"running"}]}],"actions":[{"action":"set_name","params":{"template":"matched"}}]}}`, `"total_matched":1`},
 	} {
-		outcome, err := gateway.Read(t.Context(), ReadRequest{UserID: userID, SessionID: uuid.NewString(), ToolCallID: tc.area, ToolName: tc.tool, Args: json.RawMessage(tc.args)})
+		outcome, err := gateway.Read(t.Context(), ReadRequest{Access: agent.Assistant(), UserID: userID, SessionID: uuid.NewString(), ToolCallID: tc.area, ToolName: tc.tool, Args: json.RawMessage(tc.args)})
 		raw, _ := json.Marshal(outcome.Result.Result)
 		if err != nil || !strings.Contains(string(raw), tc.want) {
 			t.Errorf("%s through %s: %v, %s", tc.area, tc.tool, err, raw)
@@ -348,7 +349,7 @@ func TestToolsWithoutReaderAreUnavailable(t *testing.T) {
 	if prepared != nil || !errors.Is(err, agent.ReaderUnavailableError{}) {
 		t.Fatalf("bulk_tag_activities without a reader = %v, %v; want nothing prepared and ReaderUnavailableError", prepared, err)
 	}
-	if got := refusedCall(err); got.Outcome != agent.OutcomeBlocked || got.ReasonCode != "unavailable" || got.Result != nil {
+	if got := agent.FailedCall(agent.Assistant(), "bulk_tag_activities", err); got.Outcome != agent.OutcomeBlocked || got.ReasonCode != "unavailable" || got.Result != nil {
 		t.Fatalf("refused write = %+v, want a blocked call without data", got)
 	}
 

@@ -16,6 +16,8 @@ func TestGatewayRead(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "read_activity",
+		Group:       GroupOther,
+		ForeignText: ForeignTextNone,
 		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Read an activity",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}}}`),
@@ -41,6 +43,7 @@ func TestGatewayRead(t *testing.T) {
 func readValue(t *testing.T, reg *Registry, name, args string) (any, error) {
 	t.Helper()
 	outcome, err := NewGateway(reg, &Deps{Access: grantedAccess("update_activity")}).Read(t.Context(), ReadRequest{
+		Access: agent.Assistant(),
 		UserID: "user-1", ToolName: name, Args: json.RawMessage(args),
 	})
 	return outcome.Result.Result, err
@@ -58,6 +61,9 @@ func TestGatewayReadRejectsWriteTool(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "update_activity",
+		Group:       GroupOther,
+		ForeignText: ForeignTextNone,
+		Impact:      impactSingle,
 		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Update an activity",
 		InputSchema: json.RawMessage(`{"type":"object"}`),
@@ -76,6 +82,8 @@ func TestRegistryValidateSchemas(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "broken",
+		Group:       GroupOther,
+		ForeignText: ForeignTextNone,
 		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Broken schema",
 		InputSchema: json.RawMessage(`{"type": 12}`),
@@ -92,6 +100,8 @@ func TestCatalogFiltersWriteTools(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "read_activity",
+		Group:       GroupOther,
+		ForeignText: ForeignTextNone,
 		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Read an activity",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}}}`),
@@ -99,6 +109,9 @@ func TestCatalogFiltersWriteTools(t *testing.T) {
 	})
 	reg.Register(&Tool{
 		Name:                 "update_activity",
+		Group:                GroupOther,
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
 		Rights:               rightsIn(agent.ScopePublic),
 		Description:          "Update an activity",
 		InputSchema:          json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}}}`),
@@ -107,7 +120,7 @@ func TestCatalogFiltersWriteTools(t *testing.T) {
 		AuditMode:            AuditWrite,
 	})
 
-	request := agent.ToolCatalogRequest{}
+	request := agent.ToolCatalogRequest{Access: agent.Assistant()}
 	settings := agent.DefaultAccessSettings()
 	settings.AllowedWriteTools = []string{"update_activity"}
 	if catalog := reg.Catalog(request, agent.NewAccessRights(settings), nil); len(catalog.Visible) != 1 || !offers(catalog, "read_activity") {
@@ -120,7 +133,7 @@ func TestCatalogFiltersWriteTools(t *testing.T) {
 
 func TestAgentCapabilityManifestTool(t *testing.T) {
 	reg := NewRegistry()
-	reg.Register(&Tool{Name: "query_activities", InputSchema: json.RawMessage(`{"type":"object"}`), Permission: PermissionRead})
+	reg.Register(&Tool{Name: "query_activities", Group: GroupActivities, Rights: rightsIn(agent.ScopeActivities), ForeignText: ForeignTextNone, InputSchema: json.RawMessage(`{"type":"object"}`), Permission: PermissionRead})
 	reg.Register(GetAgentServiceStatusTool())
 	reg.Register(AgentCapabilityManifestTool(reg))
 
@@ -149,7 +162,7 @@ func TestAgentCapabilityManifestTool(t *testing.T) {
 
 func TestAgentToolRuntimePublicToolCallArgsFailsClosedForUnknownTools(t *testing.T) {
 	reg := NewRegistry()
-	reg.Register(&Tool{Name: "read_activity", Rights: rightsIn(agent.ScopePublic), InputSchema: json.RawMessage(`{"type":"object"}`), Permission: PermissionRead})
+	reg.Register(&Tool{Name: "read_activity", Group: GroupOther, ForeignText: ForeignTextNone, Rights: rightsIn(agent.ScopePublic), InputSchema: json.RawMessage(`{"type":"object"}`), Permission: PermissionRead})
 	runtime := NewAgentToolRuntime(NewGateway(reg, nil))
 
 	if _, include := runtime.PublicToolCallArgs("missing_tool", json.RawMessage(`{"secret":"value"}`)); include {
@@ -170,10 +183,10 @@ func TestCatalogRespectsGlobalWriteDisableAndAllowList(t *testing.T) {
 	reg := writeRightsTestRegistry()
 	settings := agent.DefaultAccessSettings()
 	settings.AllowedWriteTools = []string{"update_activity"}
-	if offers(reg.Catalog(agent.ToolCatalogRequest{}, agent.NewAccessRights(settings), nil), "update_activity") {
+	if offers(reg.Catalog(agent.ToolCatalogRequest{Access: agent.Assistant()}, agent.NewAccessRights(settings), nil), "update_activity") {
 		t.Fatal("disabled write tool is offered")
 	}
-	catalog := reg.Catalog(agent.ToolCatalogRequest{}, defaultRights("update_activity"), nil)
+	catalog := reg.Catalog(agent.ToolCatalogRequest{Access: agent.Assistant()}, defaultRights("update_activity"), nil)
 	if !offers(catalog, "read_activity") || !offers(catalog, "update_activity") || offers(catalog, "delete_activity") {
 		t.Fatalf("offer does not follow the allow list: %#v", catalog.Visible)
 	}
@@ -182,7 +195,7 @@ func TestCatalogRespectsGlobalWriteDisableAndAllowList(t *testing.T) {
 func TestCatalogDefinitionsDoNotLeakMetadata(t *testing.T) {
 	reg := writeRightsTestRegistry()
 	var defs []llmwire.ToolDefinition
-	for _, info := range reg.Catalog(agent.ToolCatalogRequest{}, defaultRights("update_activity"), nil).Visible {
+	for _, info := range reg.Catalog(agent.ToolCatalogRequest{Access: agent.Assistant()}, defaultRights("update_activity"), nil).Visible {
 		defs = append(defs, info.Definition)
 	}
 	raw, err := json.Marshal(defs)
@@ -200,6 +213,8 @@ func writeRightsTestRegistry() *Registry {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "read_activity",
+		Group:       GroupOther,
+		ForeignText: ForeignTextNone,
 		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Read activity",
 		InputSchema: json.RawMessage(`{"type":"object"}`),
@@ -207,6 +222,9 @@ func writeRightsTestRegistry() *Registry {
 	})
 	reg.Register(&Tool{
 		Name:                 "update_activity",
+		Group:                GroupOther,
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
 		Rights:               rightsIn(agent.ScopePublic),
 		Description:          "Update activity",
 		InputSchema:          json.RawMessage(`{"type":"object"}`),
@@ -219,6 +237,9 @@ func writeRightsTestRegistry() *Registry {
 	})
 	reg.Register(&Tool{
 		Name:                 "delete_activity",
+		Group:                GroupOther,
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
 		Rights:               rightsIn(agent.ScopePublic),
 		Description:          "Delete activity",
 		InputSchema:          json.RawMessage(`{"type":"object"}`),

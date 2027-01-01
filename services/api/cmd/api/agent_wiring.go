@@ -47,7 +47,7 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 		SQLAgent:           agent.NewSQLAgent(db),
 		Audit:              agent.NewAuditWriter(db),
 		Confirm:            confirmMgr,
-		Access:             agent.AssistantAccess(db),
+		Access:             agent.StoredAccess(db),
 	}
 	chatTrustStore := agent.NewPostgresTrustStore(db)
 	chatAgent := agent.New(agent.Config{

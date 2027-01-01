@@ -18,6 +18,10 @@ import (
 func ListAutomationRulesTool() *Tool {
 	return &Tool{
 		Name:        "list_automation_rules",
+		Group:       GroupAutomationTags,
+		Rights:      rightsIn(agent.ScopeTags),
+		ForeignText: ForeignTextNone,
+		Input:       catalogInput,
 		Description: "Page own rules (2 by default). Filter by literal stored name fragment OR rule_id. Select by full name only if total=1 and intent clear. Labels may translate or collide: ask by ID, recheck it before edits. Never select by page position or shortened text. Total counts rules. Show each once, separating stored warning (possibly older) from current structure, reference and manual action checks. Report unchecked rows. Gear delivery false means preview only. No proof of runs, sending or consent.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","minLength":1},"rule_id":{"type":"string","format":"uuid"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":20}},"additionalProperties":false}`),
 		Permission:  PermissionRead, IsUserOwned: true, Replay: ReplayNever,

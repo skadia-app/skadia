@@ -137,6 +137,10 @@ func RegisterRuleWriteTools(reg *Registry) {
 func CreateAutomationRuleTool() *Tool {
 	return &Tool{
 		Name:                 "create_automation_rule",
+		Group:                GroupAutomationTags,
+		Rights:               rightsIn(agent.ScopeTags),
+		ForeignText:          ForeignTextNone,
+		Impact:               impactBroadSingle,
 		Description:          "Create an automation rule after user confirmation.",
 		InputSchema:          createAutomationRuleInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -154,6 +158,10 @@ func UpdateAutomationRuleTool() *Tool {
 	prepare := prepareRuleEdit(nil)
 	return &Tool{
 		Name:                 "update_automation_rule",
+		Group:                GroupAutomationTags,
+		Rights:               rightsIn(agent.ScopeTags),
+		ForeignText:          ForeignTextNone,
+		Impact:               impactBroadSingle,
 		Description:          "Update an automation rule after user confirmation.",
 		InputSchema:          updateAutomationRuleInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -170,6 +178,10 @@ func UpdateAutomationRuleTool() *Tool {
 func DeleteAutomationRuleTool() *Tool {
 	return &Tool{
 		Name:                 "delete_automation_rule",
+		Group:                GroupAutomationTags,
+		Rights:               rightsIn(agent.ScopeTags),
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
 		Description:          "Delete an automation rule after user confirmation.",
 		InputSchema:          ruleIDInputSchema,
 		Permission:           PermissionWriteDestructive,
@@ -184,17 +196,21 @@ func DeleteAutomationRuleTool() *Tool {
 }
 
 func EnableAutomationRuleTool() *Tool {
-	return toggleAutomationRuleTool("enable_automation_rule", "Enable an automation rule after user confirmation.", true)
+	return toggleAutomationRuleTool("enable_automation_rule", "Enable an automation rule after user confirmation.", impactBroadSingle, true)
 }
 
 func DisableAutomationRuleTool() *Tool {
-	return toggleAutomationRuleTool("disable_automation_rule", "Disable an automation rule after user confirmation.", false)
+	return toggleAutomationRuleTool("disable_automation_rule", "Disable an automation rule after user confirmation.", impactSingle, false)
 }
 
-func toggleAutomationRuleTool(name, description string, active bool) *Tool {
+func toggleAutomationRuleTool(name, description string, impact Impact, active bool) *Tool {
 	prepare := prepareRuleEdit(&active)
 	return &Tool{
 		Name:                 name,
+		Group:                GroupAutomationTags,
+		Rights:               rightsIn(agent.ScopeTags),
+		ForeignText:          ForeignTextNone,
+		Impact:               impact,
 		Description:          description,
 		InputSchema:          ruleIDInputSchema,
 		Permission:           PermissionWriteSafe,

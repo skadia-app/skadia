@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
@@ -38,7 +39,11 @@ func RegisterSegmentTools(reg *Registry) {
 func SegmentTools() []*Tool {
 	return []*Tool{
 		{
-			Name:        "query_segments",
+			Name:   "query_segments",
+			Group:  GroupSegments,
+			Rights: rightsIn(agent.ScopeActivities),
+			// Segments include public segments created by other users.
+			ForeignText: ForeignTextExternal,
 			Description: "Search segments and user-owned effort history, including personal record and recent attempts. Leaves out times of activities excluded from statistics.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"include_efforts":{"type":"boolean","default":true},"days":{"type":"integer","minimum":1,"default":365},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"limit":{"type":"integer","minimum":1,"maximum":20,"default":5},"sport_query":{"type":"string","description":"Sport, preferably as canonical key (e.g. cycling, running, hiking); the user's wording also works"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"in_leaderboard":{"type":"boolean"}},"additionalProperties":false}`),
 			Permission:  PermissionRead,

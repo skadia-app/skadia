@@ -29,7 +29,15 @@ var (
 
 func QueryWeatherAtPointTimeTool() *Tool {
 	return &Tool{
-		Name: weatherToolName,
+		Name:  weatherToolName,
+		Group: GroupRouting,
+		// Also accepts plain coordinates, but has no argument that tells both apart.
+		Rights: rightsIn(agent.ScopeActivities),
+		// Can call an external service on demand.
+		ForeignText: ForeignTextExternal,
+		Requires:    []string{"get_agent_service_status"},
+		Input:       weatherInput,
+		StrictArgs:  true,
 		Description: "Stored weather of an activity, or an external estimate for a track point or a place. " +
 			"activity_id alone lists the stored values; add at_time or offset_s for one moment. " +
 			"stored_then_fetch asks the external service only if the activity has no stored weather. " +
@@ -43,8 +51,10 @@ func QueryWeatherAtPointTimeTool() *Tool {
 	}
 }
 
+var weatherInput = explainedWith(parseWeatherRequest)
+
 func executeQueryWeatherAtPointTime(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
-	if err := validateArgs(weatherToolName, weatherSchema, raw); err != nil {
+	if err := validateArgs(weatherToolName, weatherInput, weatherSchema, raw); err != nil {
 		return nil, err
 	}
 	req, err := parseWeatherRequest(raw)

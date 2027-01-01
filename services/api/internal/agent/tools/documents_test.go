@@ -18,7 +18,7 @@ func TestSearchDocumentsRequiresDocumentTextPreference(t *testing.T) {
 
 	reg := NewRegistry()
 	RegisterDocumentTools(reg)
-	catalog := reg.Catalog(agent.ToolCatalogRequest{}, defaultRights(), nil)
+	catalog := reg.Catalog(agent.ToolCatalogRequest{Access: agent.Assistant()}, defaultRights(), nil)
 	if !slices.ContainsFunc(catalog.Visible, func(info agent.ToolInfo) bool {
 		return info.Name == "search_documents" && info.NoReplay
 	}) {

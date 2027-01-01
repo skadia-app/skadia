@@ -63,6 +63,9 @@ func DocumentTools() []*Tool {
 	return []*Tool{
 		{
 			Name:        "search_documents",
+			Group:       GroupDocumentsPhotos,
+			Rights:      rightsIn(agent.ScopeDocuments),
+			ForeignText: ForeignTextExternal,
 			Description: "Search user-owned gear documents by extracted OCR text, markdown, structured fields, filenames, or titles. Returns snippets only.",
 			InputSchema: searchDocumentsInputSchema,
 			Permission:  PermissionRead,

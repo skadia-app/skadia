@@ -64,12 +64,14 @@ func TestRecordHealthMetricWeightWriteTool(t *testing.T) {
 	args := json.RawMessage(`{"metric_kind":"weight_kg","date_iso":"2026-05-12","kg":82.4,"body_fat_pct":18.5}`)
 
 	if _, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-weight", ToolName: "record_health_metric", Args: args,
 	}); err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, "call-weight")
 	if _, err := envelope.ExecuteConfirmed(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-weight", ToolName: "record_health_metric", Args: args,
 	}); err != nil {
 		t.Fatalf("ExecuteConfirmed: %v", err)
@@ -94,6 +96,7 @@ func TestRecordHealthMetricRejectsInvalidHRV(t *testing.T) {
 	envelope := healthWriteEnvelope(t)
 
 	_, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: "00000000-0000-0000-0000-0000000bb202", ToolCallID: "call-invalid",
 		ToolName: "record_health_metric", Args: json.RawMessage(`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-05-12T08:00:00Z","value_ms":0}`),
 	})
@@ -527,7 +530,7 @@ func TestRecordHealthMetricNeedsReader(t *testing.T) {
 }
 
 func healthRequest(uid, raw string) ConfirmableActionRequest {
-	return ConfirmableActionRequest{UserID: uid, SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), ToolName: "record_health_metric", Args: json.RawMessage(raw)}
+	return ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: uid, SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), ToolName: "record_health_metric", Args: json.RawMessage(raw)}
 }
 
 func TestRecordHealthMetricChecksNight(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -20,7 +21,7 @@ import (
 func confirmedGearWrite(t *testing.T, fx gearToolFixture, tool, callID, args string) (*ExecutionEnvelope, ToolExecutionRequest) {
 	t.Helper()
 	envelope := gearWriteEnvelope(t, fx, tool)
-	req := ToolExecutionRequest{UserID: fx.userID, SessionID: uuid.NewString(), ToolCallID: callID, ToolName: tool, Args: json.RawMessage(args)}
+	req := ToolExecutionRequest{Access: agent.Assistant(), UserID: fx.userID, SessionID: uuid.NewString(), ToolCallID: callID, ToolName: tool, Args: json.RawMessage(args)}
 	if _, err := envelope.PrepareConfirmation(t.Context(), req); err != nil {
 		t.Fatal(err)
 	}

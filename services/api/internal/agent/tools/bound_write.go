@@ -205,10 +205,10 @@ func (e *ExecutionEnvelope) boundPayload(ctx context.Context, tool *Tool, req Co
 // slot is taken. The rights are those of today.
 func (e *ExecutionEnvelope) repeatEarlierInput(ctx context.Context, tool *Tool, req ConfirmableActionRequest, interactive bool) (*PreparedAction, error) {
 	earlier := tool.Bound.Earlier
-	if earlier == nil || validateArgs(tool.Name, earlier.Schema, req.Args) != nil {
+	if earlier == nil || validateArgs(tool.Name, tool.Input, earlier.Schema, req.Args) != nil {
 		return nil, nil
 	}
-	ctx, no := e.authorizeArgs(ctx, ToolExecutionRequest{UserID: req.UserID, ToolName: tool.Name, Args: req.Args, IsAdmin: req.Caller.IsAdmin}, earlier.Schema)
+	ctx, no := e.authorizeArgs(ctx, ToolExecutionRequest{UserID: req.UserID, Access: req.Caller.Access, ToolName: tool.Name, Args: req.Args, IsAdmin: req.Caller.IsAdmin}, earlier.Schema)
 	if no != nil {
 		return nil, no.err
 	}
@@ -498,7 +498,7 @@ func (e *ExecutionEnvelope) executeBoundWrite(ctx context.Context, tool *Tool, r
 		return nil, err
 	}
 	caller := callerFromDetail(row.ResultDetail)
-	ctx, no := e.authorizeArgs(ctx, ToolExecutionRequest{UserID: row.UserID, ToolName: tool.Name, Args: bound.Args, IsAdmin: caller.IsAdmin}, storedRequestSchema)
+	ctx, no := e.authorizeArgs(ctx, ToolExecutionRequest{UserID: row.UserID, Access: caller.Access, ToolName: tool.Name, Args: bound.Args, IsAdmin: caller.IsAdmin}, storedRequestSchema)
 	if no != nil {
 		return nil, e.closeNotStarted(ctx, row, no.err)
 	}
@@ -575,7 +575,7 @@ func (w *boundExecution) writeOnce(ctx, admission context.Context) (result any, 
 	}
 	// The user can take a right back until the change starts.
 	allowed := func() error {
-		if denied := e.recheckRights(admission, tx, w.tool, row.UserID, w.args); denied != nil {
+		if denied := e.recheckRights(admission, tx, w.tool, row.UserID, w.caller.Access, w.args); denied != nil {
 			return refusedWriteError{denied}
 		}
 		return nil

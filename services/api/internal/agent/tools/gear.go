@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
@@ -209,6 +210,9 @@ func RegisterGearTools(reg *Registry) {
 func GetGearStatsTool() *Tool {
 	return &Tool{
 		Name:        "get_gear_stats",
+		Group:       GroupGear,
+		Rights:      rightsIn(agent.ScopeGear),
+		ForeignText: ForeignTextNone,
 		Description: "Retrieve gear/equipment statistics: name, type, brand, model, total distance, total activities, and status.",
 		InputSchema: getGearStatsInputSchema,
 		Permission:  PermissionRead,
@@ -221,6 +225,9 @@ func GetGearStatsTool() *Tool {
 func GetGearForActivityTool() *Tool {
 	return &Tool{
 		Name:        "get_gear_for_activity",
+		Group:       GroupGear,
+		Rights:      rightsIn(agent.ScopeGear),
+		ForeignText: ForeignTextNone,
 		Description: "Retrieve the primary gear/equipment used in a specific activity.",
 		InputSchema: getGearForActivityInputSchema,
 		Permission:  PermissionRead,
@@ -233,6 +240,9 @@ func GetGearForActivityTool() *Tool {
 func GetGearDocumentsTool() *Tool {
 	return &Tool{
 		Name:        "get_gear_documents",
+		Group:       GroupGear,
+		Rights:      rightsIn(agent.ScopeDocuments),
+		ForeignText: ForeignTextExternal,
 		Description: "Retrieve one gear item's documents and the sum of their stored amounts. Not all costs.",
 		InputSchema: getGearDocumentsInputSchema,
 		Permission:  PermissionRead,
@@ -247,6 +257,9 @@ func GetGearDocumentsTool() *Tool {
 func GearListTool() *Tool {
 	return &Tool{
 		Name:        "gear_list",
+		Group:       GroupGear,
+		Rights:      rightsIn(agent.ScopeGear),
+		ForeignText: ForeignTextNone,
 		Description: "List the user's gear items with usage totals, optionally filtered by status, type prefix, or scope.",
 		InputSchema: gearListInputSchema,
 		Permission:  PermissionRead,
@@ -259,6 +272,9 @@ func GearListTool() *Tool {
 func GearComponentDetailTool() *Tool {
 	return &Tool{
 		Name:        "gear_component_detail",
+		Group:       GroupGear,
+		Rights:      rightsIn(agent.ScopeGear),
+		ForeignText: ForeignTextNone,
 		Description: "List components attached to a gear item with their usage totals.",
 		InputSchema: gearComponentDetailInputSchema,
 		Permission:  PermissionRead,
@@ -271,6 +287,9 @@ func GearComponentDetailTool() *Tool {
 func GearServiceEventsTool() *Tool {
 	return &Tool{
 		Name:        "gear_service_events",
+		Group:       GroupGear,
+		Rights:      rightsIn(agent.ScopeGear),
+		ForeignText: ForeignTextNone,
 		Description: "List service and maintenance events for a gear item's components.",
 		InputSchema: gearServiceEventsInputSchema,
 		Permission:  PermissionRead,
@@ -283,6 +302,9 @@ func GearServiceEventsTool() *Tool {
 func GearSummaryTool() *Tool {
 	return &Tool{
 		Name:        "gear_summary",
+		Group:       GroupGear,
+		Rights:      rightsIn(agent.ScopeGear),
+		ForeignText: ForeignTextNone,
 		Description: "Aggregate total kilometers, elevation, and activity count across gear items.",
 		InputSchema: gearSummaryInputSchema,
 		Permission:  PermissionRead,
@@ -295,6 +317,9 @@ func GearSummaryTool() *Tool {
 func QueryGearMaintenanceTool() *Tool {
 	return &Tool{
 		Name:        "query_gear_maintenance",
+		Group:       GroupGear,
+		Rights:      rightsIn(agent.ScopeGear),
+		ForeignText: ForeignTextNone,
 		Description: "Count maintenance intervals, urgent first. Two per component. With component_id: 20, interval_offset allowed, offset zero. Retired excluded by default.",
 		InputSchema: gearMaintenanceInputSchema,
 		Permission:  PermissionRead,
@@ -517,7 +542,7 @@ func executeGearServiceEvents(ctx context.Context, deps *Deps, userID string, ar
 		return nil, fmt.Errorf("parse gear_service_events args: %w", err)
 	}
 	if strings.TrimSpace(req.GearID) == "" && strings.TrimSpace(req.ComponentID) == "" {
-		return map[string]any{"error": "Either gear_id or component_id is required", "events": []map[string]any{}}, nil
+		return nil, agent.ToolInputError("gear_id or component_id is required")
 	}
 	pool, err := requireReadPool(deps, "gear_service_events")
 	if err != nil {

@@ -25,7 +25,7 @@ func defaultRights(writes ...string) agent.AccessRights {
 }
 
 func accessWith(settings agent.AccessSettings) agent.AccessLoader {
-	return func(context.Context, string) (*agent.AccessSettings, error) { return &settings, nil }
+	return func(context.Context, string, agent.AccessRef) (*agent.AccessSettings, error) { return &settings, nil }
 }
 
 // reading gives a direct call of an executor the rights the gateway would
@@ -38,4 +38,17 @@ func reading(ctx context.Context, extra ...agent.ReadScope) context.Context {
 
 func offers(catalog agent.ToolCatalog, name string) bool {
 	return slices.ContainsFunc(catalog.Visible, func(info agent.ToolInfo) bool { return info.Name == name })
+}
+
+// registerWorking registers a tool together with the tools it depends on:
+// without them it is never allowed.
+func registerWorking(reg *Registry, tool *Tool) {
+	reg.Register(tool)
+	real := catalogTestRegistry()
+	for _, name := range real.RequiresClosure(tool.Name) {
+		if _, ok := reg.Get(name); !ok {
+			dep, _ := real.Get(name)
+			reg.Register(dep)
+		}
+	}
 }

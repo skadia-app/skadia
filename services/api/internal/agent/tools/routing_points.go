@@ -189,37 +189,32 @@ func resolveNear(ctx context.Context, deps *Deps, point *routePoint) (*geosearch
 	return &geosearch.Point{Lat: resolved.Lat, Lng: resolved.Lng}, nil
 }
 
-// retiredRouteInputs are arguments that never had an effect and are no
-// longer offered. A call that still names one is told so. A dot leads into an
-// object.
-var retiredRouteInputs = map[string][]string{
-	"geocode_place":                  {"bbox"},
-	"plan_route_between":             {"constraints"},
-	"resolve_route_feature":          {"relation"},
-	"create_routing_profile_variant": {"activate_for", "intent", "name_hint"},
-	"suggest_route_goal": {
-		"end", "target_duration_min", "elevation_mode", "preferences", "landscape_prefs",
-		"target_feature_refs", "near_feature_refs", "along_feature_refs", "avoid_feature_refs",
-		"difficulty.max_via_ferrata", "difficulty.climbing_grade", "difficulty.difficulty_intent",
-	},
-}
-
 // maxRetiredNames bounds the arguments one refusal names.
 const maxRetiredNames = 3
 
-func retiredRouteInputError(toolName string, args json.RawMessage) agent.ToolInputError {
+// retiredInputs answers a call that still names arguments which never had an
+// effect and are no longer offered. A dot leads into an object.
+func retiredInputs(retired ...string) func(json.RawMessage) agent.ToolInputError {
+	return func(args json.RawMessage) agent.ToolInputError { return retiredInputError(args, retired) }
+}
+
+func correctRouteFeature(args json.RawMessage) agent.ToolInputError {
+	var in struct {
+		Kind string `json:"feature_kind"`
+	}
+	if json.Unmarshal(args, &in) == nil && slices.Contains(unsupportedFeatureKinds, in.Kind) {
+		return errUnsupportedFeatureKind
+	}
+	return retiredInputError(args, []string{"relation"})
+}
+
+func retiredInputError(args json.RawMessage, retired []string) agent.ToolInputError {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(args, &fields) != nil {
 		return ""
 	}
-	if toolName == "resolve_route_feature" {
-		var kind string
-		if json.Unmarshal(fields["feature_kind"], &kind) == nil && slices.Contains(unsupportedFeatureKinds, kind) {
-			return errUnsupportedFeatureKind
-		}
-	}
 	var named []string
-	for _, field := range retiredRouteInputs[toolName] {
+	for _, field := range retired {
 		in, name := fields, field
 		if object, inner, ok := strings.Cut(field, "."); ok {
 			in, name = nil, inner
