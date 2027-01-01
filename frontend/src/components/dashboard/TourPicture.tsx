@@ -57,7 +57,12 @@ export function TourPicture({ lines, href }: Props) {
   const [chosen, setChosen] = useState<{ of: TourPoint[][]; point: TourPoint } | null>(null)
   // A point of an earlier track is not on this one.
   const point = chosen?.of === lines ? chosen.point : top
-  const choose = (next: TourPoint | undefined) => setChosen(next ? { of: lines, point: next } : null)
+  const choose = (next: TourPoint | undefined) =>
+    setChosen(current => {
+      if (!next) return null
+      if (current?.of === lines && current.point === next) return current
+      return { of: lines, point: next }
+    })
   const total = points.at(-1)?.[2] ?? 0
   const text = (at: TourPoint) =>
     at[3] === null
@@ -85,8 +90,7 @@ export function TourPicture({ lines, href }: Props) {
     event.preventDefault()
     const next = pointAt(points, point[2] + change)
     // Where points are far apart, the closest one can be the same again.
-    const neighbour = points[points.indexOf(point) + Math.sign(change)]
-    choose((next === point ? neighbour : next) ?? point)
+    choose((next === point ? points[points.indexOf(point) + Math.sign(change)] : next) ?? point)
   }
 
   return (
