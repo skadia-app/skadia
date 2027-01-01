@@ -42,8 +42,10 @@ vi.mock('@/api/auth', async () => {
 
 import ApiKeysSection from './ApiKeysSection'
 
+let qc: QueryClient
+
 function renderSection() {
-  const qc = new QueryClient({
+  qc = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   return render(
@@ -128,8 +130,11 @@ describe('ApiKeysSection', () => {
     expect(closeBtn).toBeEnabled()
     await userEvent.click(closeBtn)
 
-    // Plaintext key is removed from DOM/state after closing.
+    // Plaintext key is removed from DOM/state after closing and was never cached.
     expect(screen.queryByTestId('revealed-api-key')).not.toBeInTheDocument()
+    const mutations = qc.getMutationCache().getAll()
+    expect(mutations).toHaveLength(1)
+    expect(JSON.stringify(mutations.map(mutation => mutation.state))).not.toContain('a'.repeat(43))
   })
 
   it('enforces admin:full warning gate and 90-day expiry cap for admins', async () => {

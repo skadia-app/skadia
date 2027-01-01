@@ -93,13 +93,16 @@ export default function ApiKeysSection() {
   const customDateValid = expiry.customDate >= dateInputInDays(1) && expiry.customDate <= dateInputInDays(maxDays)
 
   const createMutation = useMutation({
-    mutationFn: (payload: CreateAPIKeyPayload) => createMyAPIKey(payload),
-    onSuccess: res => {
-      queryClient.invalidateQueries({ queryKey: ['my-api-keys'] })
-      setCreateOpen(false)
+    // The key goes only into the open dialog. As the result of the mutation it would stay in the mutation cache.
+    mutationFn: async (payload: CreateAPIKeyPayload) => {
+      const res = await createMyAPIKey(payload)
       setRevealedKey(res.key)
       setRevealedName(res.api_key.name)
       setCurlExpanded(false)
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['my-api-keys'] })
+      setCreateOpen(false)
       addToast({ type: 'success', title: t('account.apiKeys.toasts.created') })
     },
     onError: err => {
