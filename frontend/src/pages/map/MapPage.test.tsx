@@ -440,6 +440,13 @@ it('restores the saved position after cancelling a merge even when dragstart alr
   fireEvent.click(screen.getByText(i18n.t('account.actions.cancel')))
   expect(element.marker.getLngLat()).toEqual({ lng: pin.lng, lat: pin.lat })
   expect(syncTagLocation).not.toHaveBeenCalled()
+  // About 150 m from the other pin: a move, no merge.
+  element.marker.setLngLat([1.00865, 2])
+  fireEvent(element, new Event('dragend'))
+  expect(screen.queryByText(i18n.t('map.locationTags.mergeTitle'))).toBeNull()
+  await waitFor(() =>
+    expect(apiClient).toHaveBeenCalledWith('/tags/place', expect.objectContaining({ body: { lat: 2, lng: 1.00865 } })),
+  )
 })
 
 it('assigns direct and nearby drops exactly once, and asks before creating a distant location', async () => {

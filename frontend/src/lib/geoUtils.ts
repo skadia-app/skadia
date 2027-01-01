@@ -22,15 +22,26 @@ export function cumulativeDistancesM(coords: GeoJSON.Position[], startM = 0): nu
   return out
 }
 
-// Allow for floating-point roundoff when converting degrees to metres at the inclusive boundary.
-const LOCATION_TAG_RADIUS_M = 60 + Number.EPSILON * EARTH_RADIUS_M
+// A suggestion may come from further away. The merge question interrupts a move and has to stay
+// small, or a tag could not be placed near another one.
+export const LOCATION_TAG_SUGGESTION_RADIUS_M = 200
+export const LOCATION_TAG_MERGE_RADIUS_M = 60
 
-export function findNearbyLocationTags(lat: number, lng: number, tags: readonly Tag[], excludeId?: string) {
+// Allow for floating-point roundoff when converting degrees to metres at the inclusive boundary.
+const RADIUS_TOLERANCE_M = Number.EPSILON * EARTH_RADIUS_M
+
+export function findNearbyLocationTags(
+  lat: number,
+  lng: number,
+  tags: readonly Tag[],
+  radiusM: number,
+  excludeId?: string,
+) {
   const nearby: { tag: Tag; distanceM: number }[] = []
   for (const tag of tags) {
     if (tag.id === excludeId || tag.lat == null || tag.lng == null) continue
     const distanceM = haversineM(lat, lng, tag.lat, tag.lng)
-    if (distanceM <= LOCATION_TAG_RADIUS_M) nearby.push({ tag, distanceM })
+    if (distanceM <= radiusM + RADIUS_TOLERANCE_M) nearby.push({ tag, distanceM })
   }
   return nearby.sort(
     (a, b) => a.distanceM - b.distanceM || a.tag.name.localeCompare(b.tag.name) || a.tag.id.localeCompare(b.tag.id),

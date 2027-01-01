@@ -8,7 +8,7 @@ import { DEFAULT_LOCATION_TAG_COLOR } from '@/components/LocationTagFields'
 import { authSession } from '@/lib/authSession'
 import { useToast } from '@/lib/toast'
 import type { MapCoordinates } from '@/lib/mapCoordinates'
-import { findNearbyLocationTags } from '@/lib/geoUtils'
+import { findNearbyLocationTags, LOCATION_TAG_MERGE_RADIUS_M } from '@/lib/geoUtils'
 import { invalidateAfterTagAssignment, invalidateTagLifecycleQueries } from '@/lib/tagInvalidation'
 import { createLocationTagPinElement } from '@/components/map/locationTagPin'
 import { creationError, saveErrorText, type LocationSaveError } from './locationCreation'
@@ -210,7 +210,8 @@ export function useLocationTags(mapRef: MapRef, styleVersion: number, showLocati
         setDragging(false)
         const { lat, lng } = marker.getLngLat()
 
-        const nearby = findNearbyLocationTags(lat, lng, locationTagsRef.current, tag.id)[0]?.tag
+        const nearby = findNearbyLocationTags(lat, lng, locationTagsRef.current, LOCATION_TAG_MERGE_RADIUS_M, tag.id)[0]
+          ?.tag
 
         if (nearby) {
           // Show merge-confirmation dialog; do NOT save new position yet

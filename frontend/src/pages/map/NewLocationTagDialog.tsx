@@ -8,7 +8,7 @@ import { ModalShell } from '@/components/ui/ModalShell'
 import { refreshTagList } from '@/hooks/useTagList'
 import { authSession } from '@/lib/authSession'
 import { DEFAULT_TAG_COLOR, safeCssColor } from '@/lib/cssColor'
-import { findNearbyLocationTags } from '@/lib/geoUtils'
+import { findNearbyLocationTags, LOCATION_TAG_SUGGESTION_RADIUS_M } from '@/lib/geoUtils'
 import { formatMapCoordinates } from '@/lib/mapCoordinates'
 import { useToast } from '@/lib/toast'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -144,7 +144,10 @@ function NearbyLocationTags({
   const { t } = useTranslation()
   const { formatDistanceCompact } = useUnitFormatters()
   const actionId = useId()
-  const nearby = useMemo(() => findNearbyLocationTags(point.lat, point.lng, locationTags), [point, locationTags])
+  const nearby = useMemo(
+    () => findNearbyLocationTags(point.lat, point.lng, locationTags, LOCATION_TAG_SUGGESTION_RADIUS_M),
+    [point, locationTags],
+  )
   if (!nearby.length) return null
   return (
     <section className="border-t border-neutral-200 dark:border-neutral-700 pt-3">
