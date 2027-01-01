@@ -8,6 +8,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- If nothing matches in a period, connected agent programs and the chat assistant learn the date of the last activity that matches the other filters, or that there is none in any period.
+- Connected agent programs and the chat assistant can read several activity statistics in one step, for example distance, ascent and time by month. `aggregate_stats` takes the list `metrics` for this.
 - Add activities without GPS directly from the details of a location tag on the map. The list offers the same search, sport filter and selection as the Assignment panel.
 - See measured rain across Europe on the map. Switch on Rain radar for Europe in the layer menu, choose a time from the last 24 hours or play the images, which come every five minutes. Gray areas have no data. Austria, Italy and parts of the Balkans contribute no measurements of their own, so rain can be missing there. Your browser loads the images directly from the European weather services, and only while the map is switched on. Administrators can rename the map or hide it for everybody. The existing rain radar is now called Rain radar for Germany, unless an administrator has renamed it.
 - `GET /api/v1/analytics/hrv/today` returns the average HRV of the last seven days and the normal value from the 60 days before. A value is `null` if there are too few nights.
@@ -147,6 +149,9 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- Connected agent programs learn at the start what an outing, a leg and a recording are, which values include lifts and which period counts if a question names none.
+- When a connected agent program or the chat assistant lists your equipment, each entry says whether it is whole gear or a part, such as a chain that was added as equipment of its own. Both are counted separately.
+- Connected agent programs and the chat assistant get each date once, as YYYY-MM-DD, and durations, speed and pace also as numbers with the unit in the field name, such as `duration_s`, `speed_kmh` and `pace_s_per_km`. A recording without a known duration no longer shows up with 0 minutes.
 - When you create a location tag from the map menu, Skadia now suggests existing tags within 200 m instead of 60 m. Dragging a pin still asks to merge only within 60 m.
 - The heatmap is easier to read when you zoom out. The dark edge around the lines is narrower and takes on the color of the heatmap, so that it hides less of the map. Routes you use often still stand out with a bright core, and single trips stay as visible as before. Close up, nothing changes.
 - The dashboard starts with your latest trip: its track on shaded terrain, with the elevation profile as the lower edge. Move the pointer, a finger or the arrow keys along it to see height and distance. Below are your newest activities with the shape of their tracks, readiness and HRV if they are current, everything that waits for you, and your year compared with the last one up to the same day. Switch the year between ascent and descent. Distance, ascent and descent leave out confirmed lift rides.

@@ -165,7 +165,7 @@ func TestListAndIntroduction(t *testing.T) {
 			method, params = "server/discover", ""
 		}
 		got = serve(t, s, request(ctx, version, method, params))
-		for _, part := range []string{"Sunday, 2026-03-01", "Europe/Vienna", "only read", "next_offset", "third parties", "- health: health values"} {
+		for _, part := range []string{"Sunday, 2026-03-01", "Europe/Vienna", "only read", "next_offset", "third parties", "An outing is", "legs", "A recording is", "_with_lifts", "30 days", "365", "- health: health values"} {
 			if !strings.Contains(got.Result.Instructions, part) {
 				t.Errorf("%q: the introduction lacks %q: %s", version, part, got.raw)
 			}
@@ -193,8 +193,12 @@ func TestIntroductionIsShort(t *testing.T) {
 			all = append(all, scope.ID)
 		}
 	}
-	if text := instructions(tools.AccessOverview{Today: time.Now(), Zone: "America/Argentina/ComodRivadavia", Disabled: all}); len(text) > 2000 {
+	text := instructions(tools.AccessOverview{Today: time.Now(), Zone: "America/Argentina/ComodRivadavia", Disabled: all})
+	if len(text) > 2000 {
 		t.Errorf("%d characters:\n%s", len(text), text)
+	}
+	if strings.Index(text, "This access may not read") < strings.Index(text, "third parties") {
+		t.Errorf("the areas come before what every program has to know:\n%s", text)
 	}
 }
 

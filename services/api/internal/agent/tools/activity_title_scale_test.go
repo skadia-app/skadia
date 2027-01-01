@@ -142,7 +142,7 @@ func TestActivityTitlesAtScale(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		query, params := a.query(user, selection, cal)
+		query, params := a.query("count", user, selection, cal)
 		rows, err := statisticsRows(ctx, tx, query, params)
 		if err != nil || len(rows) != 1 || rows[0]["activity_count"] != tc.count {
 			t.Fatalf("statistics %q: %v, %v", tc.day, rows, err)

@@ -20,8 +20,8 @@ func TestSelectionThenChangeFitsSmallContexts(t *testing.T) {
 	const preview, id = "preview_activity_selection", "44444444-4444-4444-8444-0000000000%02d"
 	samples := make([]map[string]any, 10)
 	for i := range samples {
-		samples[i] = map[string]any{"id": fmt.Sprintf(id, i), "date": "12.04.2025", "local_date": "2025-04-12", "title": "Ride along the river", "sport": "cycling",
-			"km": 61.2, "elevation_m": 420, "duration": "2h31min", "hr": 131, "speed_kmh": 24.3, "city": "Sample Town", "is_commute": false}
+		samples[i] = map[string]any{"id": fmt.Sprintf(id, i), "date": "2025-04-12", "title": "Ride along the river", "sport": "cycling",
+			"km": 61.2, "elevation_m": 420, "duration": "2h31min", "duration_s": 9060, "hr": 131, "speed_kmh": 24.3, "city": "Sample Town", "is_commute": false}
 	}
 	result := func(count, shown int, criteria map[string]any) json.RawMessage {
 		raw, _ := json.Marshal(map[string]any{"count": count, "executable": true, "selection_ref": "s1:4711", "note": tools.SelectionNote, "sample_count": shown, "truncated": count > shown,
@@ -87,7 +87,9 @@ func TestSelectionThenChangeFitsSmallContexts(t *testing.T) {
 						}
 						seen = got.Data.Note == tools.SelectionNote && got.Data.Count == tc.count && got.Data.Executable && got.Data.Shown == len(got.Data.Samples) && len(got.Data.Criteria) > 0
 						for _, s := range got.Data.Samples {
-							seen = seen && len(s) == len(samples[0])
+							// A limited answer has the time as text only.
+							delete(s, "duration_s")
+							seen = seen && len(s) == len(samples[0])-1 && s["duration"] != nil
 						}
 						if !seen {
 							t.Errorf("shown before the change: %s", raw)

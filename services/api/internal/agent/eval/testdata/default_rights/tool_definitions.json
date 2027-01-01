@@ -73,6 +73,12 @@
             "avg_power"
           ]
         },
+        "metrics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "sport_query": {
           "type": "string",
           "description": "Sport key or user wording"
@@ -2518,7 +2524,7 @@
   },
   "query_records": {
     "name": "query_records",
-    "description": "Rank activities and legs by metric. Filter by outing day (365 days or all_history). Explain differing local_date. Tags and both titles match across recordings. Skip excluded. Time includes pauses. count visible. Net distance/ascent/rank/record_value, limits include lifts.",
+    "description": "Rank activities and legs by metric. Filter by outing day (365 days or all_history). Explain differing outing_day. Tags and both titles match across recordings. Skip excluded. Time includes pauses. count visible. Net distance/ascent/rank/record_value, limits include lifts.",
     "input_schema": {
       "type": "object",
       "properties": {

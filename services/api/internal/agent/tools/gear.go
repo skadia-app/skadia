@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
@@ -458,6 +459,7 @@ func executeGearList(ctx context.Context, deps *Deps, userID string, args json.R
 	}
 
 	var gear []map[string]any
+	counts := map[gearpkg.EntryKind]int{}
 	if err := withReadonlyPoolUserTx(ctx, pool, userID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT id::text, name, type, scope, brand, model, status, is_retired,
@@ -470,12 +472,28 @@ func executeGearList(ctx context.Context, deps *Deps, userID string, args json.R
 			return fmt.Errorf("gear list: %w", err)
 		}
 		defer rows.Close()
-		gear, err = scanGearListRows(rows)
-		return err
+		if gear, err = scanGearListRows(rows); err != nil || len(gear) == 0 {
+			return err
+		}
+		catalog, _, err := database.GearCatalogForDisplayTx(ctx, tx, userID)
+		if err != nil {
+			return fmt.Errorf("gear list: %w", err)
+		}
+		types := catalog.ComponentTypeResolver()
+		for _, entry := range gear {
+			kind := types.EntryKind(stringValue(entry["type"]))
+			entry["kind"] = kind
+			counts[kind]++
+		}
+		return nil
 	}); err != nil {
 		return nil, err
 	}
-	return map[string]any{"gear": gear, "count": len(gear)}, nil
+	result := map[string]any{"gear": gear, "count": len(gear), "gear_count": counts[gearpkg.EntryGear], "part_count": counts[gearpkg.EntryPart]}
+	if unknown := counts[gearpkg.EntryUnknown]; unknown > 0 {
+		result["unknown_kind_count"] = unknown
+	}
+	return result, nil
 }
 
 type gearComponentDetailArgs struct {

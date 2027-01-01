@@ -507,3 +507,114 @@ func TestSelectionPreviewBudget(t *testing.T) {
 		t.Errorf("the smallest size still had %d examples", last)
 	}
 }
+
+// A limited answer keeps every metric that was asked for and the same periods of
+// all of them, also when it is limited again and the lists differ in order.
+func TestSeveralMetricsProjection(t *testing.T) {
+	const tool = "aggregate_stats"
+	metrics := []string{"count", "total_distance", "avg_speed"}
+	page := func(shown, n int) string {
+		results := []any{}
+		for m, metric := range metrics[:shown] {
+			rows := []any{}
+			for i := range n {
+				rows = append(rows, map[string]any{"period": fmt.Sprintf("sport %02d", i), "value": 100 - i})
+			}
+			switch m {
+			case 1:
+				slices.Reverse(rows)
+			case 2: // no speed is known for the second sport
+				if n > 1 {
+					rows = slices.Delete(rows, 1, 2)
+				}
+			}
+			results = append(results, map[string]any{"metric": metric, "data": rows})
+		}
+		data := map[string]any{"criteria": map[string]any{"days": 365}, "group_by": "sport", "results": results}
+		if shown < len(metrics) {
+			data["omitted_metrics"] = metrics[shown:]
+		}
+		return marshalReplay(data)
+	}
+	p := newProjection(tool, page(3, 50), ResultStatus{Outcome: OutcomeSucceeded})
+	last := 50
+	for _, budget := range []int{3000, 1500, 600} {
+		p = p.fitBudget(tool, budget)
+		n := 1
+		for ; n < last && marshalReplay(p.Data) != page(3, n); n++ {
+		}
+		if n >= last || !p.DetailsLimited || utf8.RuneCountInString(marshalReplay(p)) > budget {
+			t.Fatalf("%d: %s", budget, marshalReplay(p))
+		}
+		last = n
+	}
+	seen := map[int]bool{}
+	for budget := 450; budget >= 260; budget -= 10 {
+		p = p.fitBudget(tool, budget)
+		data, _ := p.Data.(map[string]any)
+		shown := len(listOrEmpty(data["results"]))
+		seen[shown] = true
+		if got := marshalReplay(data); got != page(shown, 1) && got != page(shown, 2) {
+			t.Errorf("%d: %s", budget, got)
+		}
+	}
+	if !seen[3] || !seen[2] || !seen[1] {
+		t.Errorf("metrics shown: %v", seen)
+	}
+	if p = p.fitBudget(tool, 150); p.Data != nil || p.Coverage != "unknown" {
+		t.Errorf("rows got lost silently: %s", marshalReplay(p))
+	}
+	empty := newProjection(tool, page(3, 0), ResultStatus{Outcome: OutcomeSucceeded}).fitBudget(tool, 400)
+	if empty.Data == nil || empty.DetailsLimited {
+		t.Errorf("an empty answer: %s", marshalReplay(empty))
+	}
+}
+
+// Three metrics without groups fit on the card of the chat.
+func TestMetricsOnTheCard(t *testing.T) {
+	results := []any{}
+	for _, metric := range []string{"total_distance", "total_elevation", "total_duration"} {
+		results = append(results, map[string]any{"metric": metric, "unit": "km", "data": []any{map[string]any{"value": 1234.56, "value_with_lifts": 2345.67, "activity_count": 123}}})
+	}
+	raw := marshalReplay(map[string]any{"criteria": map[string]any{"date_from": "2026-01-01", "date_to": "2026-12-31", "sport_query": "skiing", "sport_type": "alpine_skiing"}, "group_by": "none", "results": results})
+	card, _ := newProjection("aggregate_stats", raw, ResultStatus{Outcome: OutcomeSucceeded}).fitBudget("aggregate_stats", 500).Data.(map[string]any)
+	if shown, _ := card["results"].([]any); len(shown) == 0 || len(shown)+len(listOrEmpty(card["omitted_metrics"])) != 3 {
+		t.Errorf("%v", card)
+	}
+}
+
+// Limited lists give up the numbers that repeat a time before they give up a row,
+// and an empty answer gives up the hint at another period.
+func TestLimitedListsKeepRows(t *testing.T) {
+	rows := []any{}
+	for range 3 {
+		rows = append(rows, map[string]any{"id": "1", "title": "Evening run", "duration": "47min", "duration_s": 2835, "pace": "5:50 min/km", "pace_s_per_km": 350})
+	}
+	for tool, key := range map[string]string{"query_activities": "activities", "query_records": "records"} {
+		p := newProjection(tool, marshalReplay(map[string]any{key: rows, "count": 3}), ResultStatus{Outcome: OutcomeSucceeded}).fitBudget(tool, 400)
+		data, _ := p.Data.(map[string]any)
+		if got := listOrEmpty(data[key]); len(got) != 3 || !p.DetailsLimited || strings.Contains(marshalReplay(got), "_s") || !strings.Contains(marshalReplay(got), "5:50 min/km") {
+			t.Errorf("%s: %s", tool, marshalReplay(p))
+		}
+	}
+	period := map[string]any{"count": 0, "range": "2026-01-01 - 2026-01-31", "total_distance_km": 0}
+	for tool, empty := range map[string]map[string]any{
+		"compare_periods":       {"period1": period, "period2": period},
+		"query_activities":      {"activities": []any{}},
+		"query_records":         {"records": []any{}, "count": 0},
+		"aggregate_time_series": {"metric": "count", "data": []any{}},
+		"aggregate_stats":       {"results": []any{map[string]any{"metric": "count", "data": []any{map[string]any{"value": 0}}}}},
+	} {
+		want := marshalReplay(empty)
+		empty["latest_match_date"] = "2025-12-01"
+		p := newProjection(tool, marshalReplay(empty), ResultStatus{Outcome: OutcomeSucceeded})
+		if p = p.fitBudget(tool, utf8.RuneCountInString(marshalReplay(p))-1); marshalReplay(p.Data) != want {
+			t.Errorf("%s: %s", tool, marshalReplay(p))
+		}
+	}
+}
+
+func listOrEmpty(v any) []any {
+	list, _ := v.([]any)
+	return list
+}

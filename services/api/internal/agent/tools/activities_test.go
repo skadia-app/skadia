@@ -213,7 +213,7 @@ func (a activityAggregate) fixtureQuery(userID string, now time.Time) (string, [
 	if err != nil {
 		return "", nil, nil, err
 	}
-	sql, args := a.query(userID, selection, database.OutingCalendar{})
+	sql, args := a.query(a.metrics[0], userID, selection, database.OutingCalendar{})
 	return sql, args, selection.criteria, nil
 }
 
@@ -1269,7 +1269,7 @@ func TestRecordingCalendar(t *testing.T) {
 			t.Fatalf("list %v records %v", list, records)
 		}
 		for _, row := range []map[string]any{list[0], ranked[0]} {
-			if row["local_date"] != detail["local_date"] || row["date"] != "30.03.2026" || row["id"] != detail["id"] {
+			if row["date"] != detail["local_date"] || row["local_date"] != nil || row["id"] != detail["id"] {
 				t.Error(row)
 			}
 		}

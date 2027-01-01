@@ -83,17 +83,29 @@ func (db *DB) gearCatalog(ctx context.Context, userID string, recorded bool) (ge
 		return gear.AccountCatalog{}, nil, err
 	}
 	defer tx.Rollback(ctx)
-	c, personal, err := loadGearCatalogTx(ctx, tx, userID)
+	read := loadGearCatalogTx
+	if recorded {
+		read = GearCatalogForDisplayTx
+	}
+	c, personal, err := read(ctx, tx, userID)
 	if err != nil {
 		return c, personal, err
 	}
-	var identities []*workshop.Identity
-	if recorded {
-		if identities, err = loadPersonalTypeIdentities(ctx, tx, userID); err != nil {
-			return gear.AccountCatalog{}, nil, err
-		}
-	}
 	if err := tx.Commit(ctx); err != nil {
+		return gear.AccountCatalog{}, nil, err
+	}
+	return c, personal, nil
+}
+
+// GearCatalogForDisplayTx is GetGearCatalogForDisplay inside a transaction
+// that already belongs to the account.
+func GearCatalogForDisplayTx(ctx context.Context, q Querier, userID string) (gear.AccountCatalog, *gear.PersonalCatalog, error) {
+	c, personal, err := loadGearCatalogTx(ctx, q, userID)
+	if err != nil {
+		return c, personal, err
+	}
+	identities, err := loadPersonalTypeIdentities(ctx, q, userID)
+	if err != nil {
 		return gear.AccountCatalog{}, nil, err
 	}
 	return workshop.CatalogWithTypes(c, identities), personal, nil

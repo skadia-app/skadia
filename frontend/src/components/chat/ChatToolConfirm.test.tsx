@@ -230,14 +230,20 @@ describe('ChatToolConfirm', () => {
     render(
       <ChatToolConfirm
         request={request({
-          preview: { sample_activities: [{ title: 'Kurze Runde', date: '2026-05-13', sport: 'cycling', km: 9.4 }] },
+          preview: {
+            sample_activities: [
+              { title: 'Kurze Runde', date: '2026-05-13', sport: 'cycling', km: 9.4 },
+              { title: 'Ältere Runde', date: '12.04.2025', sport: 'cycling', km: 8.1 },
+            ],
+          },
         })}
         onConfirmed={vi.fn()}
         onDeclined={vi.fn()}
       />,
     )
 
-    expect(screen.getByText(/Kurze Runde · 2026-05-13 · cycling · 9,4 km/)).toBeInTheDocument()
+    expect(screen.getByText(/Kurze Runde · 13\.05\.2026 · cycling · 9,4 km/)).toBeInTheDocument()
+    expect(screen.getByText(/Ältere Runde · 12\.04\.2025 · cycling · 8,1 km/)).toBeInTheDocument()
   })
 
   it('does not render raw args when the backend does not provide a confirmation preview', () => {

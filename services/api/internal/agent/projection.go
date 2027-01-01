@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"maps"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -164,6 +165,16 @@ func (p toolProjection) fitBudget(tool string, budget int) toolProjection {
 
 func fitToolResult(tool string, status ResultStatus, original any, try func(any) bool) bool {
 	obj, _ := original.(map[string]any)
+	if obj["latest_match_date"] != nil || obj["no_match_in_any_period"] != nil {
+		// That a period is empty matters more than the hint at another one.
+		obj = maps.Clone(obj)
+		delete(obj, "latest_match_date")
+		delete(obj, "no_match_in_any_period")
+		if try(obj) {
+			return true
+		}
+		original = obj
+	}
 	if fits, handled := fitRouteResult(tool, status, obj, try); handled {
 		return fits
 	}
@@ -171,7 +182,7 @@ func fitToolResult(tool string, status ResultStatus, original any, try func(any)
 	case tool == "dry_run_rule" && status.Outcome == OutcomeSucceeded:
 		return fitRuleSample(obj, try)
 	case tool == "preview_activity_selection" && status.Outcome == OutcomeSucceeded && obj["executable"] != nil:
-		return fitSelectionPreview(obj, try)
+		return fitSelectionPreview(withoutTimeNumbers(obj, "sample_activities"), try)
 	case tool == "get_analytics" && resultCount(obj["version"]) == StoredAnalysisVersion:
 		return fitStoredAnalysis(obj, try)
 	case (tool == "list_automation_rules" || tool == "list_tags") && status.Outcome == OutcomeSucceeded:
@@ -190,8 +201,14 @@ func fitToolResult(tool string, status ResultStatus, original any, try func(any)
 		return fitGearDocuments(obj, try)
 	case tool == weatherTool && obj != nil:
 		return fitWeather(obj, try)
+	case tool == "aggregate_stats" && obj["results"] != nil:
+		return fitMetricResults(obj, try)
 	case tool == "query_records" && obj["records"] != nil:
-		return fitCountedRows(obj, "records", "count", 1, try)
+		obj = withoutTimeNumbers(obj, "records")
+		return try(obj) || fitCountedRows(obj, "records", "count", 1, try)
+	case tool == "query_activities" && obj["activities"] != nil:
+		obj = withoutTimeNumbers(obj, "activities")
+		return try(obj) || fitGeneric(tool, obj, try)
 	default:
 		return fitGeneric(tool, original, try)
 	}
@@ -296,6 +313,90 @@ func fitCountedRows(obj map[string]any, key, count string, minimum int, try func
 	})
 }
 
+// fitMetricResults shortens all metrics to the same periods, because each list
+// can have an order of its own. If one period of every metric is too much, it
+// names the metrics it leaves out.
+func fitMetricResults(obj map[string]any, try func(any) bool) bool {
+	results, _ := obj["results"].([]any)
+	var periods []string
+	for _, item := range results {
+		for _, row := range metricRows(item) {
+			if period := rowPeriod(row); !slices.Contains(periods, period) {
+				periods = append(periods, period)
+			}
+		}
+	}
+	page := maps.Clone(obj)
+	omitted, _ := obj["omitted_metrics"].([]any)
+	for shown := len(results); shown > 0; shown-- {
+		if shown < len(results) {
+			last, _ := results[shown].(map[string]any)
+			omitted = append([]any{last["metric"]}, omitted...)
+			page["omitted_metrics"] = omitted
+		}
+		if fitPrefix(len(periods), min(1, len(periods)), func(n int) bool {
+			page["results"] = metricsIn(results[:shown], periods[:n])
+			return try(page)
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
+func metricsIn(results []any, periods []string) []any {
+	out := make([]any, len(results))
+	for i, item := range results {
+		metric, _ := item.(map[string]any)
+		metric = maps.Clone(metric)
+		rows := []any{}
+		for _, row := range metricRows(item) {
+			if slices.Contains(periods, rowPeriod(row)) {
+				rows = append(rows, row)
+			}
+		}
+		metric["data"] = rows
+		out[i] = metric
+	}
+	return out
+}
+
+func metricRows(item any) []any {
+	metric, _ := item.(map[string]any)
+	rows, _ := metric["data"].([]any)
+	return rows
+}
+
+// rowPeriod is empty in the only row of an answer without groups.
+func rowPeriod(row any) string {
+	fields, _ := row.(map[string]any)
+	period, _ := fields["period"].(string)
+	return period
+}
+
+// withoutTimeNumbers leaves times as text only, so that a limited list keeps as
+// many rows as possible.
+func withoutTimeNumbers(obj map[string]any, key string) map[string]any {
+	rows, _ := obj[key].([]any)
+	short := make([]any, len(rows))
+	for i, item := range rows {
+		row, ok := item.(map[string]any)
+		if !ok {
+			return obj
+		}
+		row = maps.Clone(row)
+		for text, number := range map[string]string{"duration": "duration_s", "pace": "pace_s_per_km"} {
+			if row[text] != nil {
+				delete(row, number)
+			}
+		}
+		short[i] = row
+	}
+	out := maps.Clone(obj)
+	out[key] = short
+	return out
+}
+
 // fitPrefix tests complete elements only, then installs the longest prefix
 // that fits. The lower bound can disallow a misleading empty list.
 func fitPrefix(size, minimum int, try func(int) bool) bool {
@@ -357,6 +458,8 @@ func fitActivityDetail(data map[string]any, try func(any) bool) bool {
 	// Drop one optional field at a time, least important first. Core fields
 	// and lift pairs stay intact even when none of the extras fit.
 	omitOrder := [...]string{
+		// The times stay as text.
+		"moving_time_s", "duration_s",
 		"photo_count", "geo_tag_count", "visited_country_codes",
 		"recording_group_id", "parent_id", "is_group_secondary", "is_secondary", "is_fusion_source", "visibility", "excluded_from_stats",
 		"weather_condition", "weather_temp_c", "gear_name", "tss", "avg_speed_ms",

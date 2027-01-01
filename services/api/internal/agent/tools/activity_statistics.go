@@ -2,12 +2,15 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/calendar"
@@ -126,17 +129,38 @@ func activityOutingFilter(area database.CountingArea, criteria activitySelection
 }
 
 type activityAggregate struct {
-	criteria                activitySelectionCriteria
-	defaultDays             int
-	metric, groupKey, group string
+	criteria    activitySelectionCriteria
+	defaultDays int
+	metrics     []string
+	// several says that the call named a list, whose answer is a list as well.
+	several         bool
+	groupKey, group string
 }
 
+func (a activityAggregate) bySport() bool { return a.group == "sport" || a.group == "sport_tuple" }
+
+// countsUnits says that every metric reads the legs with a sport and not whole
+// outings, which can count without one.
+func (a activityAggregate) countsUnits() bool {
+	return a.bySport() || !slices.ContainsFunc(a.metrics, func(name string) bool { return activityMetrics[name].outings != "" })
+}
+
+// A call with metric and metrics gets all of them, each once.
 func (a aggregateStatsArgs) aggregate() activityAggregate {
-	return activityAggregate{a.criteria(a.AllHistory), defaultActivitySelectionDays, activityMetricName(a.Metric), "group_by", a.groupBy()}
+	metrics := make([]string, 0, len(a.Metrics)+1)
+	if a.Metric != "" || len(a.Metrics) == 0 {
+		metrics = append(metrics, activityMetricName(a.Metric))
+	}
+	for _, name := range a.Metrics {
+		if !slices.Contains(metrics, name) {
+			metrics = append(metrics, name)
+		}
+	}
+	return activityAggregate{a.criteria(a.AllHistory), defaultActivitySelectionDays, metrics, len(a.Metrics) > 0, "group_by", a.groupBy()}
 }
 
 func (a aggregateTimeSeriesArgs) aggregate() activityAggregate {
-	return activityAggregate{a.criteria(false), defaultActivityTrendDays, activityMetricName(a.Metric), "bucket", a.bucket()}
+	return activityAggregate{a.criteria(false), defaultActivityTrendDays, []string{activityMetricName(a.Metric)}, false, "bucket", a.bucket()}
 }
 
 func activityMetricName(name string) string {
@@ -228,6 +252,61 @@ func (w activityWindow) withWindowCriteria(result map[string]any) map[string]any
 	return result
 }
 
+// latestMatch says in an empty result whether the filters match in any other
+// period, and when they last did. Results with a match leave it out.
+type latestMatch struct {
+	checked bool
+	day     *string
+}
+
+func (m latestMatch) addTo(result map[string]any) {
+	switch {
+	case m.day != nil:
+		result["latest_match_date"] = *m.day
+	case m.checked:
+		result["no_match_in_any_period"] = true
+	}
+}
+
+// readLatestMatch reads the day with the query for the same filters without a
+// period. A search of the whole history has already looked everywhere.
+func (w activityWindow) readLatestMatch(ctx context.Context, tx pgx.Tx, query func(activityWindow) (string, []any)) (latestMatch, error) {
+	latest := latestMatch{checked: true}
+	if w.dates == (calendar.Range{}) {
+		return latest, nil
+	}
+	w.dates = calendar.Range{}
+	sql, params := query(w)
+	// The empty result stands on its own, also if the search through the whole
+	// history takes too long for the database.
+	err := pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, sql, params...).Scan(&latest.day)
+	})
+	if failed, ok := errors.AsType[*pgconn.PgError](err); ok && failed.Code == "57014" && ctx.Err() == nil {
+		return latestMatch{}, nil
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return latestMatch{}, fmt.Errorf("read the latest match: %w", err)
+	}
+	return latest, nil
+}
+
+// latestOutingDay reads the newest day among the rows the statistics count,
+// outings or the units with a sport.
+func latestOutingDay(area database.CountingArea, userID string, w activityWindow, cal database.OutingCalendar, units bool) (string, []any) {
+	filter, _ := activityOutingFilter(area, w.filters)
+	filter = cal.Apply(filter)
+	from := "outings"
+	if units {
+		from = "units u WHERE " + filter.UnitWithSportSQL()
+	}
+	return "WITH " + database.CountedOutingsSQL(area, filter) + " SELECT to_char(MAX(outing_day), 'YYYY-MM-DD') FROM " + from, filter.QueryArgs(userID)
+}
+
+func latestRankedDay(userID string, w activityWindow, cal database.OutingCalendar) (string, []any) {
+	return latestOutingDay(database.CountingRecords, userID, w, cal, true)
+}
+
 func (a activityAggregate) prepare(today func() (time.Time, error)) (statisticsSelection, error) {
 	w, err := prepareWindow(a.criteria, a.defaultDays, today)
 	if err != nil {
@@ -238,9 +317,9 @@ func (a activityAggregate) prepare(today func() (time.Time, error)) (statisticsS
 	return statisticsSelection{filter, w}, nil
 }
 
-func (a activityAggregate) query(userID string, s statisticsSelection, cal database.OutingCalendar) (string, []any) {
+func (a activityAggregate) query(metric, userID string, s statisticsSelection, cal database.OutingCalendar) (string, []any) {
 	filter := cal.Apply(s.filter)
-	return activityMetrics[a.metric].aggregateSQL(filter, a.group), filter.QueryArgs(userID)
+	return activityMetrics[metric].aggregateSQL(filter, a.group), filter.QueryArgs(userID)
 }
 
 func withStatistics(ctx context.Context, deps *Deps, userID string, read func(pgx.Tx, database.OutingCalendar) error) error {

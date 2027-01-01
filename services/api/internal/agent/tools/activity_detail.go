@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"math"
 	"regexp"
 	"slices"
@@ -193,16 +192,15 @@ func executeGetActivityDetail(ctx context.Context, deps *Deps, userID string, ra
 	formatLiftValues(activity, activity, "distance_km", "distance_m", func(m float64) float64 { return math.Round((m/1000)*100) / 100 })
 	delete(activity, "distance_m_with_lifts")
 	delete(activity, "distance_m")
-	activity["duration"] = formatDuration(activity["elapsed_time_s"])
-	delete(activity, "elapsed_time_s")
-	// Moving time and the device timer are unknown for some recordings.
-	if activity["moving_time_s"] != nil {
-		activity["moving_time"] = formatDuration(activity["moving_time_s"])
+	// Moving time and the device timer are unknown for some recordings. The timer
+	// has no text, which would show a short running one as zero.
+	for _, field := range []struct{ column, name string }{{"elapsed_time_s", "duration"}, {"moving_time_s", "moving_time"}} {
+		seconds := activity[field.column]
+		delete(activity, field.column)
+		addDuration(activity, field.name, seconds)
 	}
-	delete(activity, "moving_time_s")
-	if activity["timer_time_s"] != nil {
-		// Keep seconds so a short running timer cannot look like known zero.
-		activity["device_timer"] = fmt.Sprintf("%gs", numberValue(activity["timer_time_s"]))
+	if timer := activity["timer_time_s"]; timer != nil {
+		activity["device_timer_s"] = timer
 	}
 	delete(activity, "timer_time_s")
 	activity["is_secondary"] = boolValue(activity["is_group_secondary"]) || boolValue(activity["parent_secondary"])

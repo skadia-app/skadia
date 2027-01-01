@@ -23,14 +23,14 @@ import (
 func TestActivityReplyBudgets(t *testing.T) {
 	pool := testdb.Open(t)
 	seed := testdb.SeedOutings(t, pool)
-	_, err := pool.Exec(t.Context(), `INSERT INTO activities(user_id,started_at,sport_type,is_indoor,visited_country_codes,title,distance_m)
- SELECT $1,'2020-01-01'::timestamptz+i*interval '1 month','cycling',false,'{DE}','Ride',i*1000 FROM generate_series(1,20) i`, seed.UserID)
+	_, err := pool.Exec(t.Context(), `INSERT INTO activities(user_id,started_at,sport_type,is_indoor,visited_country_codes,title,distance_m,elapsed_time_s,avg_speed_ms)
+ SELECT $1,'2020-01-01'::timestamptz+i*interval '1 month','running',false,'{DE}','Run along the river',i*1000,i*400,2.9 FROM generate_series(1,20) i`, seed.UserID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	runtime := productionRuntime(newFixtureRegistry(), agent.DefaultAccessSettings())
 	runtime.Deps.Readonly = testdb.OpenReadonly(t)
-	const criteria = `"sport_type":"cycling","country_codes":["DE"],"is_indoor":false,"date_from":"2020-01-01","date_to":"2021-12-31"`
+	const criteria = `"sport_type":"running","country_codes":["DE"],"is_indoor":false,"date_from":"2020-01-01","date_to":"2021-12-31"`
 	var want map[string]any
 	if err := json.Unmarshal([]byte("{"+criteria+"}"), &want); err != nil {
 		t.Fatal(err)
@@ -40,7 +40,7 @@ func TestActivityReplyBudgets(t *testing.T) {
 		sizes            map[int]int
 	}{
 		{"query_records", "records", `,"limit":20`, map[int]int{1000: 2, 500: 0, 400: 0, 200: 0}},
-		{"query_activities", "activities", `,"limit":20`, map[int]int{1000: 4, 500: 1, 400: 0, 200: 0}},
+		{"query_activities", "activities", `,"limit":20`, map[int]int{1000: 3, 500: 1, 400: 0, 200: 0}},
 		{"aggregate_stats", "data", `,"group_by":"month"`, map[int]int{1000: 13, 500: 4, 400: 2, 200: 0}},
 		{"aggregate_time_series", "data", `,"bucket":"month"`, map[int]int{1000: 13, 500: 4, 400: 2, 200: 0}},
 	} {
@@ -116,7 +116,17 @@ func checkActivityPrefixes(t *testing.T, views map[int]activityView, key string,
 			continue
 		}
 		want := maps.Clone(complete.Data)
-		want[key] = all[:n]
+		rows := make([]any, n)
+		for i, row := range all[:n] {
+			short := maps.Clone(row.(map[string]any))
+			if n < total {
+				// The times stay as text.
+				delete(short, "duration_s")
+				delete(short, "pace_s_per_km")
+			}
+			rows[i] = short
+		}
+		want[key] = rows
 		if key == "records" {
 			want["count"] = float64(n)
 		}
@@ -276,7 +286,7 @@ func TestActivityDestinationReplyBudget(t *testing.T) {
 			delete(row, "description")
 			delete(row, "photo_count")
 			limited, _ := got.Data["activity"].(map[string]any)
-			for _, key := range []string{"geo_tag_count", "visited_country_codes", "parent_id", "recording_group_id", "is_group_secondary", "is_secondary", "is_fusion_source", "visibility", "excluded_from_stats", "weather_condition"} {
+			for _, key := range []string{"moving_time_s", "duration_s", "geo_tag_count", "visited_country_codes", "parent_id", "recording_group_id", "is_group_secondary", "is_secondary", "is_fusion_source", "visibility", "excluded_from_stats", "weather_condition"} {
 				if _, kept := limited[key]; !kept {
 					delete(row, key)
 				}
