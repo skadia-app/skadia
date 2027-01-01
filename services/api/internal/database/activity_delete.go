@@ -217,7 +217,9 @@ func rememberDeletedActivitiesTx(ctx context.Context, tx pgx.Tx, userID string, 
 	if err != nil {
 		return err
 	}
-	if !reverted {
+	if reverted {
+		marks.entries = nil
+	} else {
 		marks.garminIDs = garminIDs
 	}
 	return rememberDeletedRecordingsTx(ctx, tx, userID, marks)

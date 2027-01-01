@@ -42,6 +42,9 @@ type ImportMetadata struct {
 	// SkipDeleted leaves out a recording whose activity the account deleted.
 	// The import then returns ErrDeletedRecording.
 	SkipDeleted bool
+	// SharedRecording says that the service made several activities of the
+	// recording. A deleted one tells nothing about the others.
+	SharedRecording bool
 	// WantedSince is when the account asked for this recording again. Deletions
 	// before that do not count.
 	WantedSince time.Time

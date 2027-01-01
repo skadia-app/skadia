@@ -24,7 +24,7 @@ type MultisportResult struct {
 	Completed         bool // finished the first import of this recording, which had been interrupted
 	Status            string
 	Children          []*ActivityResult // one per session without DeletedLegs, none if unsplit or kept without a look at the legs
-	DeletedLegs       int               // legs left out because the account deleted them
+	DeletedLegs       []int             // indexes of the sessions left out because the account deleted them
 	Unsplit           bool              // An earlier import stored the recording as one activity.
 	IDTaken           bool              // Strava's ID of the recording belongs to another activity and stayed there.
 	EditsKept         bool              // The user trimmed or split a part, so this other recording did not replace the stored one.
@@ -166,6 +166,9 @@ func (s *Service) ProcessMultisport(
 	}
 	defer unlock()
 
+	if err := s.wantAgain(ctx, userID, legIDs, &m.meta); err != nil {
+		return nil, err
+	}
 	if err := m.resolveParent(ctx); err != nil {
 		return nil, err
 	}
@@ -314,13 +317,18 @@ func (m *multisportImport) checkNewParent(ctx context.Context) error {
 		legs[i] = MultisportSessionHash(m.fileHash, i)
 	}
 	for _, hash := range legs {
-		if leg, err := m.service.DB.CheckDuplicate(ctx, m.userID, hash); err != nil {
+		leg, err := m.service.DB.CheckDuplicate(ctx, m.userID, hash)
+		if err != nil {
 			return fmt.Errorf("find multisport legs: %w", err)
-		} else if leg != nil {
+		}
+		if leg != nil {
+			if err := m.service.DB.RememberDeletedEntries(ctx, m.userID, importedRecording(database.ImportedRecording{}, &m.meta)); err != nil {
+				return err
+			}
 			return ErrLegsKept
 		}
 	}
-	return m.service.refuseDeleted(ctx, m.userID, m.fileHash, legs, &m.meta)
+	return m.service.admitNew(ctx, m.userID, database.ImportedRecording{FileHash: m.fileHash, LegHashes: legs, StravaActivityIDs: m.legIDs}, &m.meta)
 }
 
 // skipsMissingLegs reports whether a leg without an activity is left out. The

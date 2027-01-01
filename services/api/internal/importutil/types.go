@@ -146,12 +146,12 @@ func (r *ImportResult) CountReplacedLegs(m *importer.MultisportResult) {
 // The history keeps its one entry for the whole recording.
 func (r *ImportResult) ReportMultisport(ctx context.Context, tracker *database.ImportTracker, m *importer.MultisportResult) {
 	if m.Status == "skipped" {
-		r.Skipped += max(1, m.DeletedLegs)
+		r.Skipped += max(1, len(m.DeletedLegs))
 		tracker.Skipped(ctx, "duplicate", &m.ParentID)
 		return
 	}
 	tracker.Completed(ctx, m.ParentID)
-	r.Skipped += m.DeletedLegs
+	r.Skipped += len(m.DeletedLegs)
 	if m.RecordingReplaced {
 		r.CountReplacedLegs(m)
 		return
