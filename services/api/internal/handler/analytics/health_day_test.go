@@ -55,7 +55,7 @@ func TestHealthAnalyticsKeepReadFailureOutOfAnswer(t *testing.T) {
 	// An account without a profile: the readers cannot tell its day.
 	id := uuid.NewString()
 	for name, get := range map[string]http.HandlerFunc{"hrv": h.GetHRV, "hrv/correlation": h.GetHRVCorrelation,
-		"sleep": h.GetSleep, "weight": h.GetWeight, "health-metrics": h.GetHealthMetrics} {
+		"hrv/today": h.GetHRVToday, "sleep": h.GetSleep, "weight": h.GetWeight, "health-metrics": h.GetHealthMetrics} {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/analytics/"+name, nil)
 		rec := httptest.NewRecorder()
 		get(rec, req.WithContext(context.WithValue(t.Context(), middleware.UserIDKey, id)))

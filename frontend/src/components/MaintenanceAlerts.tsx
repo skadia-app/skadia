@@ -3,14 +3,8 @@ import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { fetchMaintenanceAlerts } from '@/api/gear'
 import type { MaintenanceAlert } from '@/api/types'
-import { formatLocalDay } from '@/components/gear/workshop/dates'
-import { measurementNumber, measurementText } from '@/components/gear/workshop/maintenance/conditionText'
-import { workshopNoticeHref, workshopTargetHref } from '@/components/gear/workshop/workshopLinks'
 import type { GearCategoryScope } from '@/lib/gearSchemaTypes'
-import { careName } from '@/lib/careNames'
-import { formatUsageMetric } from '@/lib/gearUsageMetrics'
-import { displayServiceIntervalName } from '@/lib/i18nDisplay'
-import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { useMaintenanceAlertText } from '@/lib/maintenanceAlertText'
 
 type AlertGroup = {
   gearId: string
@@ -76,45 +70,20 @@ export default function MaintenanceAlerts({ scope }: MaintenanceAlertsProps) {
 }
 
 function AlertItem({ alert }: { alert: MaintenanceAlert }) {
-  const { t, i18n } = useTranslation()
-  const name = alert.interval_key
-    ? careName({ key: alert.interval_key, name: alert.interval_name }, t, i18n.language)
-    : displayServiceIntervalName(alert.interval_name, t)
-  const units = useUnitFormatters()
-  const deadline = alert.interval_type === 'deadline'
-  const measured = alert.unit !== undefined
-  const amount = (value: number) =>
-    alert.unit === undefined
-      ? formatUsageMetric(alert.interval_type, value, units)
-      : measurementText(value, alert.unit, measurementNumber(units.options.locale), t)
-  const overdueBy = alert.current_value - alert.threshold_value
-  const pct = alert.threshold_value > 0 ? Math.round((alert.current_value / alert.threshold_value) * 100) : 0
-  const state = alert.is_overdue
-    ? measured
-      ? t('workshop.care.states.wearLimit')
-      : overdueBy > 0
-        ? t('activityOperations.maintenance.overdueBy', { amount: amount(overdueBy) })
-        : t('activityOperations.maintenance.due')
-    : alert.unconfirmed
-      ? t('activityOperations.maintenance.clarify')
-      : deadline
-        ? t('activityOperations.maintenance.dueSoon')
-        : `${pct}%`
+  const { subject, name, progress, state, href } = useMaintenanceAlertText()(alert)
 
   return (
     <Link
-      to={alertHref(alert)}
+      to={href}
       className="group flex items-center justify-between gap-3 rounded-md px-2 py-2 transition-colors hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 dark:hover:bg-amber-900/30"
     >
       <div className="min-w-0">
         <div className="truncate text-sm font-medium text-neutral-900 group-hover:text-amber-950 dark:text-neutral-100 dark:group-hover:text-amber-100">
-          {alert.component_id ? alert.component_name : alert.gear_name}
+          {subject}
         </div>
         <div className="text-xs text-neutral-500 dark:text-neutral-400">
           {name}
-          {deadline
-            ? alert.due_on && `: ${formatLocalDay(alert.due_on, units.options.locale)}`
-            : `: ${amount(alert.current_value)} / ${amount(alert.threshold_value)}`}
+          {progress && `: ${progress}`}
         </div>
       </div>
       <span
@@ -128,17 +97,6 @@ function AlertItem({ alert }: { alert: MaintenanceAlert }) {
       </span>
     </Link>
   )
-}
-
-/** The part an alert is about; work on the equipment itself is found in its maintenance plan. */
-function alertHref(alert: MaintenanceAlert) {
-  if (!alert.gear_id) return workshopTargetHref({ kind: 'part', id: alert.component_id })
-  if (alert.component_id) return `/gear/${alert.gear_id}?tab=components&component=${alert.component_id}`
-  return workshopNoticeHref({
-    kind: alert.unit === undefined ? 'task' : 'measurement',
-    id: alert.interval_id,
-    gearId: alert.gear_id,
-  })
 }
 
 function groupAlertsByGear(alerts: MaintenanceAlert[]): AlertGroup[] {

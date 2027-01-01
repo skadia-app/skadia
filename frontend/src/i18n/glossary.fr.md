@@ -71,3 +71,4 @@
 - Recherche de sorties — intermediate point = point intermédiaire, radius = rayon, control circle = cercle de contrôle.
 - Recherche de sorties — passage = passage, between A and B = Entre A et B, show section = Voir le tronçon.
 - Saved checkpoint course = Parcours à checkpoints enregistré.
+- Tableau de bord : latest trip = dernière sortie, recent = Récemment, to do = À traiter, without lifts = hors remontées mécaniques, usual HRV = « d’habitude » (moyenne des 60 jours précédents).

@@ -5566,17 +5566,62 @@
   },
   "dashboardPage": {
     "title": "Tableau de bord",
-    "thisWeek": "Cette semaine",
+    "latestTour": "Dernière sortie",
+    "recent": "Récemment",
+    "allActivities": "Tout voir",
+    "today": "Aujourd’hui",
+    "open": "À traiter",
+    "ascent": "Montée",
+    "descent": "Descente",
+    "ascentValue": "{{value}} de montée",
+    "descentValue": "{{value}} de descente",
+    "elevation": "Dénivelé",
+    "withoutLifts": "hors remontées mécaniques",
+    "withoutLiftsSentence": "Hors remontées mécaniques.",
+    "highestPoint": "point le plus haut",
+    "profile": "Profil altimétrique",
+    "profilePoint": "{{elevation}} à {{distance}}",
+    "reliefSource": "Source de l’image du relief",
+    "hrv": "HRV moyenne des 7 derniers jours",
+    "hrvNormal": "Comme d’habitude chez toi",
+    "hrvAbove": "{{value}} ms de plus que d’habitude",
+    "hrvBelow": "{{value}} ms de moins que d’habitude",
+    "moreMaintenance": "Autres entretiens",
+    "openImports_one": "{{count}} import attend ta décision",
+    "openImports_other": "{{count}} imports attendent ta décision",
+    "openLifts_one": "{{count}} activité avec des trajets en remontée non confirmés",
+    "openLifts_other": "{{count}} activités avec des trajets en remontée non confirmés",
+    "openLiftsReason": "Tant que tu n’as pas décidé, leur montée peut compter comme la tienne.",
+    "openValues_one": "{{count}} activité avec des valeurs inhabituelles",
+    "openValues_other": "{{count}} activités avec des valeurs inhabituelles",
+    "yearTitle": {
+      "ascent": "{{value}} de montée en {{year}}",
+      "descent": "{{value}} de descente en {{year}}"
+    },
+    "yearBefore": "En {{year}} : {{value}}.",
+    "yearBeforeSameDay": "En {{year}}, à la même date : {{value}}.",
+    "yearBeforeValue": "{{year}} : {{value}}",
     "activities": "Activités",
     "distance": "Distance",
-    "time": "Temps",
-    "elevation": "Dénivelé",
-    "hrvSevenDays": "HRV (7 jours)",
-    "baseline": "Référence : {{value}} ms",
-    "noHrvData": "Aucune donnée HRV",
-    "recentActivities": "Activités récentes",
-    "showAll": "Tout afficher",
-    "noActivities": "Aucune activité pour le moment"
+    "movingTime": "Temps en mouvement",
+    "reload": "Recharger",
+    "errors": {
+      "latestTour": "Impossible de charger ta dernière sortie.",
+      "recent": "Impossible de charger tes dernières activités.",
+      "previews": "Impossible de charger les tracés et les valeurs.",
+      "readiness": "Impossible de charger ta préparation.",
+      "hrv": "Impossible de charger ta HRV.",
+      "maintenance": "Impossible de charger les alertes d’entretien.",
+      "imports": "Impossible de charger la liste des imports à vérifier.",
+      "lifts": "Impossible de charger les trajets en remontée non confirmés.",
+      "values": "Impossible de charger les valeurs inhabituelles.",
+      "year": "Impossible de charger les valeurs de l’année."
+    },
+    "welcome": {
+      "title": "Ta dernière sortie apparaîtra ici",
+      "text": "Ajoute tes activités à Skadia. Tu verras ensuite ici ta dernière sortie sur le relief, tes activités récentes et ton année.",
+      "import": "Importer des activités"
+    }
   },
   "healthDashboard": {
     "charts": {
@@ -5592,8 +5637,6 @@
   },
   "analyticsReadiness": {
     "title": "Préparation",
-    "notAvailable": "Non disponible",
-    "noData": "Aucune donnée",
     "scoreAria": "Score de préparation {{score}} sur 100",
     "noScoreAria": "Aucun score de préparation",
     "loadingAria": "Chargement du score de préparation",
@@ -5650,12 +5693,6 @@
       "insufficient_factors": "Pas encore calculable — les données HRV, sommeil et charge d'entraînement actuelles sont nécessaires.",
       "no_data": "Aucune donnée de santé disponible — connecte un Wearable ou importe des fichiers FIT.",
       "service_unavailable": "La préparation est calculée en arrière-plan. Sans données HRV, sommeil ou charge d'entraînement, cette carte reste vide."
-    },
-    "refusalsCompact": {
-      "fallback": "Non calculable",
-      "insufficient_factors": "Base de données manquante",
-      "no_data": "Aucune donnée",
-      "service_unavailable": "Calcul en cours…"
     },
     "missingReasons": {
       "no_data": "Aucune donnée",

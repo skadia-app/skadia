@@ -40,12 +40,12 @@ var themes = map[Theme]theme{
 		ground: colour{24, 26, 25},
 		water:  colour{24, 34, 42},
 		ramp: []stop{
-			{0, [3]float64{32, 50, 42}},
-			{0.35, [3]float64{44, 56, 50}},
-			{0.7, [3]float64{62, 62, 60}},
-			{1, [3]float64{92, 92, 94}},
+			{0, [3]float64{36, 62, 51}},
+			{0.35, [3]float64{56, 72, 62}},
+			{0.7, [3]float64{86, 83, 77}},
+			{1, [3]float64{132, 129, 126}},
 		},
-		shadow: 0.72, light: 0.55,
+		shadow: 0.84, light: 0.7,
 		contour: [3]float64{214, 220, 212}, contourAlpha: 0.2,
 	},
 }

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
 
@@ -114,6 +115,8 @@ type lifetimeResponse struct {
 	LiftAscentM         float64 `json:"lift_ascent_m"`
 	LiftDescentM        float64 `json:"lift_descent_m"`
 	LiftDistanceM       float64 `json:"lift_distance_m"`
+	// Which of the totals leave out lift rides.
+	LiftsDeducted database.LiftsDeducted `json:"lifts_deducted"`
 	// Fun metrics use net distance/elevation totals from the database.
 	EarthLaps        float64 `json:"earth_laps"`
 	MoonTrips        float64 `json:"moon_trips"`
@@ -158,6 +161,7 @@ func (h *Handler) GetLifetimeStats(w http.ResponseWriter, r *http.Request) {
 		LiftAscentM:         stats.LiftAscentM,
 		LiftDescentM:        stats.LiftDescentM,
 		LiftDistanceM:       stats.LiftDistanceM,
+		LiftsDeducted:       stats.LiftsDeducted,
 		EarthLaps:           stats.TotalDistanceM / 40_075_000,
 		MoonTrips:           stats.TotalDistanceM / 768_800_000,
 		EverestCount:        stats.TotalElevationM / 8849,

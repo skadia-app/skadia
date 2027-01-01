@@ -208,6 +208,8 @@ export interface LifetimeStats {
   lift_ascent_m: number
   lift_descent_m: number
   lift_distance_m: number
+  /** Which totals leave out lift rides. An older server leaves it out. */
+  lifts_deducted?: { distance: boolean; ascent: boolean; descent: boolean }
 }
 
 export interface EddingtonResult {
@@ -277,7 +279,8 @@ export interface ReadinessResponse {
   confidence: ReadinessConfidence | null
   recommendation_code: string | null
   signal_modifier: 'rhr_changepoint_recent' | null
-  degraded: 'service_unavailable' | null
+  /** Set by the API only when it serves an old value; the calculation itself does not write it. */
+  degraded?: 'service_unavailable' | null
 }
 
 export interface ReadinessPreferences {
@@ -576,6 +579,17 @@ export async function fetchRunningFormTrend(from?: string, to?: string): Promise
   if (to) params.set('to', to)
   const qs = params.toString()
   return apiClient(`/running-form/trend${qs ? `?${qs}` : ''}`)
+}
+
+/** The HRV of the last seven days; a value is null if there are too few nights. */
+export interface HRVToday {
+  mean_ms: number | null
+  /** What is normal for the account, from the 60 days before. */
+  baseline_ms: number | null
+}
+
+export async function fetchHRVToday(): Promise<HRVToday> {
+  return apiClient('/analytics/hrv/today')
 }
 
 // === Readiness (consolidated) API ===

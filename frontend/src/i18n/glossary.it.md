@@ -71,3 +71,4 @@
 - Ricerca di uscite — intermediate point = punto intermedio, radius = raggio, control circle = cerchio di controllo.
 - Ricerca di uscite — passage = passaggio, between A and B = Tra A e B, show section = Mostra tratto.
 - Saved checkpoint course = Percorso a checkpoint salvato.
+- Dashboard: latest trip = ultima uscita, recent = Di recente, to do = Da fare, without lifts = senza impianti di risalita, usual HRV = «solito» (media dei 60 giorni precedenti).

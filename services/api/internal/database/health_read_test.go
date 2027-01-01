@@ -185,6 +185,7 @@ func TestHealthReadsUseOneSnapshotAndDiscardFailedResults(t *testing.T) {
 			return db.GetHealthContextForActivity(ctx, a, map[string]string{account: activity, other: foreign}[a])
 		}},
 		{"hrv analysis", func(ctx context.Context, a string) (any, error) { return db.GetHRVAnalysis(ctx, a, first, &last) }},
+		{"hrv of today", func(ctx context.Context, a string) (any, error) { return db.GetHRVToday(ctx, a) }},
 		{"hrv correlation", func(ctx context.Context, a string) (any, error) { return db.GetHRVCorrelation(ctx, a, first, &last) }},
 		{"sleep analysis", func(ctx context.Context, a string) (any, error) { return db.GetSleepAnalytics(ctx, a, first, &last) }},
 		{"weight analysis", func(ctx context.Context, a string) (any, error) { return db.GetWeightAnalytics(ctx, a, first, &last) }},

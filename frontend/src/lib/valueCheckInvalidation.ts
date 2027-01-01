@@ -130,8 +130,6 @@ export const ACTIVITY_LIST_QUERY_KEYS: readonly string[] = [
   'activities-infinite',
   'calendar-activities',
   'activities-year',
-  'dashboard-activities',
-  'activities-this-week',
   'device-activities',
   'fusion-queue',
   'recording-group-members',

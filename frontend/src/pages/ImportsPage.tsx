@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import {
@@ -23,7 +22,7 @@ import { useImportQueue, useImportHistory } from '@/hooks/useImportLog'
 import { importReasonLabel, importSkipReasonLabel } from '@/lib/importDiagnostics'
 import { importSourceLabel } from '@/lib/importSource'
 import type { ImportLogEntry } from '@/api/imports'
-import { fetchImportQueueCount } from '@/api/importQueue'
+import { useImportQueueCount } from '@/hooks/useImportQueueCount'
 import { ImportUploadPanel } from '@/components/ImportHub'
 import ImportQueueTab from '@/components/ImportQueueTab'
 import { ImportSourcePanel, type ImportSource } from '@/pages/ImportPage'
@@ -652,12 +651,7 @@ export default function ImportsPage() {
   const sourceParam = parseSource(searchParams.get('source'))
   const hasExplicitImportParam = searchParams.has('view') || searchParams.has('source')
 
-  const { data: reviewCount = 0 } = useQuery({
-    queryKey: ['import-queue-count'],
-    queryFn: fetchImportQueueCount,
-    staleTime: 30_000,
-    retry: false,
-  })
+  const { data: reviewCount = 0 } = useImportQueueCount()
 
   const activeView: ViewId =
     viewParam ?? (sourceParam ? 'import' : !hasExplicitImportParam && reviewCount > 0 ? 'review' : 'import')

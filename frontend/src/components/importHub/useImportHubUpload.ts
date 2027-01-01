@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
 import { cancelWaitingEntries } from '@/lib/activityUploadBatch'
 import { invalidateOpenPairs } from '@/lib/fusionCacheInvalidation'
+import { invalidateImportedActivities } from '@/lib/importedActivitiesInvalidation'
+import { invalidateImportReview } from '@/lib/importReviewInvalidation'
 import type { UploadState } from './uploadState'
 import {
   appendToRun,
@@ -13,7 +15,10 @@ import {
   type UploadRun,
 } from './uploadRun'
 
-export function useImportHubUpload(refetchQueueCount: () => unknown) {
+/** What a file left behind when it brought something new: an activity, changed values or health data. */
+const STORED_STATES: ReadonlySet<string> = new Set(['imported', 'updated', 'processed'])
+
+export function useImportHubUpload() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [uploadState, setUploadState] = useState<UploadState>({ type: 'idle' })
@@ -73,7 +78,7 @@ export function useImportHubUpload(refetchQueueCount: () => unknown) {
       try {
         for (;;) {
           if (signal.aborted) return
-          const next = processNextUpload(run, signal, update, refetchQueueCount)
+          const next = processNextUpload(run, signal, update, () => invalidateImportReview(queryClient))
           if (!next) break
           await next
         }
@@ -82,11 +87,13 @@ export function useImportHubUpload(refetchQueueCount: () => unknown) {
         // final state, so a later drop cannot slip in between.
         finishRun(run)
       } finally {
+        // Photos and documents have refreshed the review list on their own.
+        if (run.entries.some(entry => STORED_STATES.has(entry.state))) invalidateImportedActivities(queryClient)
         if (run.entries.some(entry => entry.state === 'imported')) void invalidateOpenPairs(queryClient)
         runRef.current = null
       }
     },
-    [refetchQueueCount, finishRun, queryClient],
+    [finishRun, queryClient],
   )
 
   const cancelUploads = useCallback((index?: number) => {

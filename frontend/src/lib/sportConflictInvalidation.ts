@@ -1,4 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
+import { invalidateImportReview } from '@/lib/importReviewInvalidation'
 import { ACTIVITY_LIST_QUERY_KEYS, invalidateSegmentResults } from '@/lib/valueCheckInvalidation'
 
 /** Other views that show or count the sport of an activity. */
@@ -15,7 +16,8 @@ export function invalidateAfterSportAnswer(qc: QueryClient, activityId?: string)
  * activities, and the detail of the activity, or of all activities without an id.
  */
 export function invalidateSportReaders(qc: QueryClient, activityId?: string): void {
-  for (const key of ['import-queue', 'import-queue-count', ...ACTIVITY_LIST_QUERY_KEYS, ...SPORT_READER_KEYS]) {
+  invalidateImportReview(qc)
+  for (const key of [...ACTIVITY_LIST_QUERY_KEYS, ...SPORT_READER_KEYS]) {
     qc.invalidateQueries({ queryKey: [key] })
   }
   qc.invalidateQueries({ queryKey: activityId ? ['activity', activityId] : ['activity'] })

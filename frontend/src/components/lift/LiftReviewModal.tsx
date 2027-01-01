@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { HelpCircle, Check, X, Undo2, XIcon } from 'lucide-react'
 import { ModalShell } from '@/components/ui/ModalShell'
+import { invalidateAfterLiftChange } from '@/lib/activityEditInvalidation'
 import { apiFetch } from '@/lib/auth'
 import { ApiError, throwOnApiResponse } from '@/api/client'
 import { fetchActivityStreams } from '@/api/activities'
@@ -151,9 +152,7 @@ export default function LiftReviewModal({
     const next = nextLiftJobPhase(jobPhase, liftJobRunning)
     if (next === jobPhase) return
     if (next === 'done') {
-      qc.invalidateQueries({ queryKey: ['lift-candidates', activityId] })
-      qc.invalidateQueries({ queryKey: ['lift-candidates-inspector', activityId] })
-      qc.invalidateQueries({ queryKey: ['activity', activityId] })
+      invalidateAfterLiftChange(qc, activityId)
     }
     setJobPhase(next)
     // A fast recompute can complete before the first /jobs/active poll; in
@@ -232,11 +231,7 @@ export default function LiftReviewModal({
     return coverage
   }, [displayedCandidates, streams])
 
-  const invalidateAfterBulk = useCallback(() => {
-    qc.invalidateQueries({ queryKey: ['activity', activityId] })
-    qc.invalidateQueries({ queryKey: ['lift-candidates', activityId] })
-    qc.invalidateQueries({ queryKey: ['lift-candidates-inspector', activityId] })
-  }, [qc, activityId])
+  const invalidateAfterBulk = useCallback(() => invalidateAfterLiftChange(qc, activityId), [qc, activityId])
 
   const confirmAllMutation = useMutation({
     mutationFn: () =>

@@ -14,8 +14,8 @@ import (
 )
 
 // STALE_HARD_CAP is the maximum age at which a stale cache entry is still
-// served (with a stale-while-revalidate trigger). Beyond this, the response
-// becomes a hard refusal with reason="service_unavailable".
+// served. Beyond this, the response becomes a hard refusal with
+// reason="service_unavailable". Both trigger a recompute.
 const STALE_HARD_CAP = 48 * time.Hour
 
 // readinessMissingFactor matches the Python worker's missing_factors element
@@ -133,32 +133,20 @@ func (h *Handler) GetReadiness(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Stale path: enforce hard cap first.
+	// Every expired row triggers a recompute, also one beyond the hard cap:
+	// without it the refusal would stay until something else recomputes.
+	triggered := h.triggerReadiness(userID)
+
 	if now.Sub(row.ComputedAt) > STALE_HARD_CAP {
 		ts := row.ComputedAt
 		writeRefused(w, "service_unavailable", &ts)
 		return
 	}
-
-	// Stale-while-revalidate: trigger recompute, otherwise fall back to
-	// degraded passthrough. The publisher's AnalyticsThrottle bounds runaway
-	// loops centrally — every trigger site (readiness GET, health-data,
-	// manual-activity, recompute, garmin-import) is automatically throttled
-	// (R2-L5). A throttled drop returns nil from the publisher, so we treat
-	// it as a successful trigger and ship the stale payload unchanged.
-	if h.Invalidator == nil {
-		slog.Warn("readiness stale but no invalidator configured", "user_id", userID)
+	// Stale-while-revalidate: without a recompute the stale payload is degraded.
+	if !triggered {
 		writeStaleDegraded(w, row.Data)
 		return
 	}
-	if err := h.Invalidator.PublishAnalyticsInvalidate(userID); err != nil {
-		slog.Warn("readiness invalidate publish failed", "user_id", userID, "error", err)
-		writeStaleDegraded(w, row.Data)
-		return
-	}
-
-	// Recompute triggered (or silently throttled at publisher): ship the
-	// stale payload unchanged.
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(row.Data)
@@ -242,6 +230,23 @@ func preferencesVersionMismatch(userID string, cacheData []byte, pref *database.
 	return !cachedTime.Equal(pref.UpdatedAt)
 }
 
+// triggerReadiness asks for a recompute and tells whether that worked. The
+// publisher's AnalyticsThrottle bounds runaway loops centrally — every trigger
+// site (readiness GET, health-data, manual-activity, recompute, garmin-import)
+// is automatically throttled (R2-L5). A throttled drop returns nil from the
+// publisher, so it counts as a successful trigger.
+func (h *Handler) triggerReadiness(userID string) bool {
+	if h.Invalidator == nil {
+		slog.Warn("readiness stale but no invalidator configured", "user_id", userID)
+		return false
+	}
+	if err := h.Invalidator.PublishAnalyticsInvalidate(userID); err != nil {
+		slog.Warn("readiness invalidate publish failed", "user_id", userID, "error", err)
+		return false
+	}
+	return true
+}
+
 // writeStaleDegraded splices `,"degraded":"service_unavailable"` into the
 // existing cache-hit JSON object at the byte level, avoiding a full
 // unmarshal-remarshal round trip that loses key order and may reformat numbers.
@@ -254,9 +259,9 @@ func preferencesVersionMismatch(userID string, cacheData []byte, pref *database.
 //     value (e.g. "compute_pending") wins over the handler's stale-decoration.
 //     Splicing a second `degraded` would produce a duplicate-key object
 //     whose final value is parser-implementation-defined.
-//   - Body has `"degraded": null` (the spec-required default written by the
-//     worker on every fresh compute): rewrite the null in place to
+//   - Body has `"degraded": null`: rewrite the null in place to
 //     "service_unavailable" so the response has exactly one degraded key.
+//     The worker leaves the key out.
 func writeStaleDegraded(w http.ResponseWriter, data []byte) {
 	const suffix = `,"degraded":"service_unavailable"}`
 	body := bytes.TrimSpace(data)

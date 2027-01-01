@@ -5566,17 +5566,62 @@
   },
   "dashboardPage": {
     "title": "Dashboard",
-    "thisWeek": "This week",
+    "latestTour": "Latest trip",
+    "recent": "Recent",
+    "allActivities": "All",
+    "today": "Today",
+    "open": "To do",
+    "ascent": "Ascent",
+    "descent": "Descent",
+    "ascentValue": "{{value}} ascent",
+    "descentValue": "{{value}} descent",
+    "elevation": "Elevation",
+    "withoutLifts": "without lifts",
+    "withoutLiftsSentence": "Counted without lifts.",
+    "highestPoint": "highest point",
+    "profile": "Elevation profile",
+    "profilePoint": "{{elevation}} at {{distance}}",
+    "reliefSource": "Source of the terrain picture",
+    "hrv": "Average HRV of the last 7 days",
+    "hrvNormal": "Same as usual for you",
+    "hrvAbove": "{{value}} ms higher than usual for you",
+    "hrvBelow": "{{value}} ms lower than usual for you",
+    "moreMaintenance": "More maintenance",
+    "openImports_one": "{{count}} import is waiting for your decision",
+    "openImports_other": "{{count}} imports are waiting for your decision",
+    "openLifts_one": "{{count}} activity with unconfirmed lift rides",
+    "openLifts_other": "{{count}} activities with unconfirmed lift rides",
+    "openLiftsReason": "Until you decide, their ascent may count as your own.",
+    "openValues_one": "{{count}} activity with unusual values",
+    "openValues_other": "{{count}} activities with unusual values",
+    "yearTitle": {
+      "ascent": "{{value}} ascent in {{year}}",
+      "descent": "{{value}} descent in {{year}}"
+    },
+    "yearBefore": "It was {{value}} in {{year}}.",
+    "yearBeforeSameDay": "It was {{value}} by the same day in {{year}}.",
+    "yearBeforeValue": "{{year}}: {{value}}",
     "activities": "Activities",
     "distance": "Distance",
-    "time": "Time",
-    "elevation": "Elevation gain",
-    "hrvSevenDays": "HRV (7 days)",
-    "baseline": "Baseline: {{value}} ms",
-    "noHrvData": "No HRV data",
-    "recentActivities": "Recent activities",
-    "showAll": "Show all",
-    "noActivities": "No activities yet"
+    "movingTime": "Moving time",
+    "reload": "Reload",
+    "errors": {
+      "latestTour": "Your latest trip could not be loaded.",
+      "recent": "Your recent activities could not be loaded.",
+      "previews": "The tracks and values could not be loaded.",
+      "readiness": "Your readiness could not be loaded.",
+      "hrv": "Your HRV could not be loaded.",
+      "maintenance": "The maintenance alerts could not be loaded.",
+      "imports": "The import review list could not be loaded.",
+      "lifts": "The unconfirmed lift rides could not be loaded.",
+      "values": "The unusual values could not be loaded.",
+      "year": "The values of the year could not be loaded."
+    },
+    "welcome": {
+      "title": "Your latest trip will appear here",
+      "text": "Bring your activities to Skadia. You will then see your latest trip on the terrain, your recent activities and your year.",
+      "import": "Import activities"
+    }
   },
   "healthDashboard": {
     "charts": {
@@ -5592,8 +5637,6 @@
   },
   "analyticsReadiness": {
     "title": "Readiness",
-    "notAvailable": "Not available",
-    "noData": "No data",
     "scoreAria": "Readiness score {{score}} of 100",
     "noScoreAria": "No readiness score",
     "loadingAria": "Loading readiness score",
@@ -5650,12 +5693,6 @@
       "insufficient_factors": "Not yet calculable — current HRV, sleep and training-load data are required.",
       "no_data": "No health data yet — connect a Wearable or import FIT files.",
       "service_unavailable": "Readiness is calculated in the background. If HRV, sleep or training-load data is missing, this card stays empty."
-    },
-    "refusalsCompact": {
-      "fallback": "Not calculable",
-      "insufficient_factors": "Data basis missing",
-      "no_data": "No data",
-      "service_unavailable": "Calculation running…"
     },
     "missingReasons": {
       "no_data": "No data yet",

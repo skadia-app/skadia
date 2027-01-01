@@ -43,6 +43,7 @@ func (h *Handler) Routes() chi.Router {
 	// Health Tab
 	r.Get("/hrv", h.GetHRV)
 	r.Get("/hrv/correlation", h.GetHRVCorrelation)
+	r.Get("/hrv/today", h.GetHRVToday)
 	r.Get("/hrv/dfa-alpha1", h.GetHRVDFAAlpha1)
 	r.Get("/sleep", h.GetSleep)
 	r.Get("/weight", h.GetWeight)

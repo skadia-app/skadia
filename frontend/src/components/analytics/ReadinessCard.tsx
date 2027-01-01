@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Lightbulb, AlertTriangle, AlertCircle, RefreshCw, HeartPulse } from 'lucide-react'
+import { Lightbulb, AlertTriangle, RefreshCw, HeartPulse } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
   fetchReadiness,
@@ -62,10 +62,9 @@ function sourceLabel(source: string, t: ReturnType<typeof useTranslation>['t']):
   return t(`analyticsReadiness.sources.${source}`)
 }
 
-function refusalText(reason: string | null, compact: boolean, t: ReturnType<typeof useTranslation>['t']): string {
-  const namespace = compact ? 'refusalsCompact' : 'refusals'
-  if (reason && READINESS_REFUSAL_KEYS.has(reason)) return t(`analyticsReadiness.${namespace}.${reason}`)
-  return t(`analyticsReadiness.${namespace}.fallback`)
+function refusalText(reason: string | null, t: ReturnType<typeof useTranslation>['t']): string {
+  if (reason && READINESS_REFUSAL_KEYS.has(reason)) return t(`analyticsReadiness.refusals.${reason}`)
+  return t('analyticsReadiness.refusals.fallback')
 }
 
 function missingReasonLabel(reason: string, t: ReturnType<typeof useTranslation>['t']): string {
@@ -131,7 +130,7 @@ const LEVEL_THRESHOLDS: { level: ReadinessLevel; pct: number }[] = [
 interface ScoreRingProps {
   score: number | null
   level: ReadinessLevel | null
-  size?: number
+  size: number
 }
 
 // stroke-width scales with ring diameter so the arc weight stays proportional.
@@ -139,16 +138,7 @@ function ringStroke(size: number): number {
   return Math.round(size * 0.09)
 }
 
-// Font size: three tiers — small (<56 → 10), medium (<70 → 16), large (≥70 → 18).
-// At the dashboard size (64 px) the score number renders at 16 pt, clearly readable.
-// The full-card size (72 px) gets 18 pt for stronger visual hierarchy.
-function ringFontSize(size: number): number {
-  if (size < 56) return 10
-  if (size < 70) return 16
-  return 18
-}
-
-function ScoreRing({ score, level, size = 64 }: ScoreRingProps) {
+function ScoreRing({ score, level, size }: ScoreRingProps) {
   const { t } = useTranslation()
   const stroke = ringStroke(size)
   const r = size / 2 - stroke
@@ -158,7 +148,7 @@ function ScoreRing({ score, level, size = 64 }: ScoreRingProps) {
   const pct = score !== null ? Math.max(0, Math.min(100, score)) : 0
   const offset = circumference * (1 - pct / 100)
   const color = level ? LEVEL_COLORS[level] : '#6b7280'
-  const fontSize = ringFontSize(size)
+  const fontSize = 18
 
   return (
     <svg
@@ -219,15 +209,15 @@ function ScoreRing({ score, level, size = 64 }: ScoreRingProps) {
 // without requiring foreignObject (which has inconsistent support in test renderers).
 
 interface GhostRingProps {
-  size?: number
+  size: number
 }
 
-function GhostRing({ size = 64 }: GhostRingProps) {
+function GhostRing({ size }: GhostRingProps) {
   const stroke = ringStroke(size)
   const r = size / 2 - stroke
   const cx = size / 2
   const cy = size / 2
-  const iconSize = size < 56 ? 14 : 18
+  const iconSize = 18
 
   return (
     <div className="relative flex-shrink-0" style={{ width: size, height: size }}>
@@ -417,7 +407,7 @@ function MissingFactorsBanner({ refused, refusalReason, missingFactors }: Missin
   const { t } = useTranslation()
   if (refused) {
     // Defensive: render fallback even when backend omits refusal_reason.
-    const text = refusalText(refusalReason, false, t)
+    const text = refusalText(refusalReason, t)
     return (
       <div
         className="rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 px-3 py-2 text-xs text-amber-800 dark:text-amber-200"
@@ -453,97 +443,22 @@ function MissingFactorsBanner({ refused, refusalReason, missingFactors }: Missin
 
 // ── Loading skeleton ──────────────────────────────────────────────────────────
 
-function CardSkeleton({ compact }: { compact?: boolean }) {
+function CardSkeleton() {
   const { t } = useTranslation()
-  // Compact skeleton ring: 64 px (matches compact ScoreRing/GhostRing size={64}).
-  // Full skeleton ring: 72 px (matches full ScoreRing/GhostRing size={72}).
-  const ringSize = compact ? 'w-16 h-16' : 'w-[72px] h-[72px]'
   return (
     <div
-      className={`rounded-xl border border-neutral-200 dark:border-neutral-800 p-4 animate-pulse${compact ? ' flex flex-col justify-center h-full' : ''}`}
+      className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-4 animate-pulse"
       aria-busy="true"
       aria-label={t('analyticsReadiness.loadingAria')}
     >
       <div className="h-3 w-40 bg-neutral-200 dark:bg-neutral-700 rounded mb-3" />
-      <div className={`flex items-center gap-4 ${compact ? '' : 'mb-3'}`}>
-        <div className={`${ringSize} rounded-full bg-neutral-200 dark:bg-neutral-700 flex-shrink-0`} />
-        {!compact && (
-          <div className="flex-1 space-y-2">
-            <div className="h-3 bg-neutral-200 dark:bg-neutral-700 rounded w-full" />
-            <div className="h-3 bg-neutral-200 dark:bg-neutral-700 rounded w-3/4" />
-            <div className="h-3 bg-neutral-200 dark:bg-neutral-700 rounded w-2/3" />
-          </div>
-        )}
-      </div>
-    </div>
-  )
-}
-
-// ── ReadinessCardCompact — Dashboard variant ──────────────────────────────────
-
-export function ReadinessCardCompact() {
-  const { t } = useTranslation()
-  const { data, isLoading, isError } = useQuery({
-    queryKey: ['analytics', 'readiness'],
-    queryFn: fetchReadiness,
-    staleTime: 5 * 60_000,
-  })
-
-  if (isLoading) return <CardSkeleton compact />
-
-  if (isError) {
-    return (
-      <div
-        className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-4 flex flex-col justify-center h-full"
-        data-testid="readiness-compact-empty"
-      >
-        <div className="flex items-center gap-3">
-          <GhostRing size={64} />
-          <div className="min-w-0">
-            <p className="text-[10px] uppercase tracking-wide font-medium text-neutral-400 dark:text-neutral-500">
-              {t('analyticsReadiness.title')}
-            </p>
-            <p className="flex items-center gap-1 text-xs text-neutral-400 dark:text-neutral-500">
-              <AlertCircle size={11} aria-hidden="true" className="flex-shrink-0" />
-              {t('analyticsReadiness.notAvailable')}
-            </p>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  const level = data?.level ?? null
-  const color = level ? LEVEL_COLORS[level] : '#6b7280'
-
-  return (
-    <div
-      className="rounded-xl border p-4 flex flex-col justify-center h-full"
-      style={{
-        background: `linear-gradient(135deg, ${color}12, ${color}06)`,
-        borderColor: `${color}30`,
-      }}
-      data-testid="readiness-compact"
-    >
-      <div className="flex items-center gap-3">
-        <ScoreRing score={data?.score ?? null} level={level} size={64} />
-        <div className="min-w-0">
-          <p className="text-[10px] uppercase tracking-wide font-medium text-neutral-500 dark:text-neutral-400">
-            {t('analyticsReadiness.title')}
-          </p>
-          {data?.refused ? (
-            // Compact refused: ghost ring layout with single-line hint (no heavy amber banner).
-            <p className="text-xs text-neutral-400 dark:text-neutral-500 line-clamp-1">
-              {refusalText(data.refusal_reason ?? null, true, t)}
-            </p>
-          ) : level ? (
-            <p className="text-sm font-semibold" style={{ color }}>
-              {t(`analyticsReadiness.levels.${level}`)}
-            </p>
-          ) : (
-            <p className="text-sm text-neutral-400">{t('analyticsReadiness.noData')}</p>
-          )}
-          {data?.confidence && <ConfidenceBadge confidence={data.confidence} />}
+      <div className="flex items-center gap-4 mb-3">
+        {/* As large as the ring of the loaded card. */}
+        <div className="w-[72px] h-[72px] rounded-full bg-neutral-200 dark:bg-neutral-700 flex-shrink-0" />
+        <div className="flex-1 space-y-2">
+          <div className="h-3 bg-neutral-200 dark:bg-neutral-700 rounded w-full" />
+          <div className="h-3 bg-neutral-200 dark:bg-neutral-700 rounded w-3/4" />
+          <div className="h-3 bg-neutral-200 dark:bg-neutral-700 rounded w-2/3" />
         </div>
       </div>
     </div>

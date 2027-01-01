@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import { useWindowFileImport } from '@/hooks/useFileInput'
 import { getHotfolderSettings } from '@/api/settings'
-import { fetchImportQueueCount } from '@/api/importQueue'
+import { useImportQueueCount } from '@/hooks/useImportQueueCount'
 import { FileIcon, UploadIcon } from './importHub/icons'
 import { ImportHubMenu } from './importHub/ImportHubMenu'
 import { UploadStateView } from './importHub/UploadStateView'
@@ -19,14 +19,7 @@ interface ImportUploadPanelProps {
 }
 
 export function ImportUploadPanel({ onGoToQueue, onNavigate }: ImportUploadPanelProps) {
-  const { refetch: refetchQueueCount } = useQuery({
-    queryKey: ['import-queue-count'],
-    queryFn: fetchImportQueueCount,
-    enabled: false,
-    retry: false,
-  })
-
-  const { uploadState, setUploadState, handleFiles, cancelUploads } = useImportHubUpload(refetchQueueCount)
+  const { uploadState, setUploadState, handleFiles, cancelUploads } = useImportHubUpload()
 
   return (
     <div className="space-y-2">
@@ -49,14 +42,9 @@ export default function ImportHub() {
   const containerRef = useRef<HTMLDivElement>(null)
 
   // Queue count badge
-  const { data: queueCount = 0, refetch: refetchQueueCount } = useQuery({
-    queryKey: ['import-queue-count'],
-    queryFn: fetchImportQueueCount,
-    staleTime: 60_000,
-    retry: false,
-  })
+  const { data: queueCount = 0 } = useImportQueueCount()
 
-  const { uploadState, setUploadState, handleFiles, cancelUploads } = useImportHubUpload(refetchQueueCount)
+  const { uploadState, setUploadState, handleFiles, cancelUploads } = useImportHubUpload()
 
   const hotfolder = useQuery({
     queryKey: ['hotfolder-settings'],

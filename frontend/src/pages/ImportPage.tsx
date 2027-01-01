@@ -2,7 +2,7 @@ import { useState, useEffect, Suspense, lazy } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { fetchImportQueueCount } from '@/api/importQueue'
+import { useImportQueueCount } from '@/hooks/useImportQueueCount'
 import { getCapabilities } from '@/api/routes'
 import { ExportImportPanel } from './import/ExportImportPanel'
 import type { ExportImportSource } from './import/exportImportApi'
@@ -55,12 +55,7 @@ export default function ImportPage() {
   }, [tabParam])
 
   // Queue count for badge
-  const { data: queueCount = 0 } = useQuery({
-    queryKey: ['import-queue-count'],
-    queryFn: fetchImportQueueCount,
-    staleTime: 30_000,
-    retry: false,
-  })
+  const { data: queueCount = 0 } = useImportQueueCount()
 
   return (
     <div className="max-w-3xl mx-auto space-y-8 py-6 px-4">

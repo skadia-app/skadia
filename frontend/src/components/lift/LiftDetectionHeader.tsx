@@ -8,6 +8,7 @@ import {
   useResetLiftDetectionConfig,
 } from '@/hooks/useLiftDetectionConfig'
 import type { LiftDetectionConfigResponse } from '@/hooks/useLiftDetectionConfig'
+import { invalidateAfterLiftChange } from '@/lib/activityEditInvalidation'
 import { useToast } from '@/lib/toast'
 import { apiFetch } from '@/lib/auth'
 import { ApiError, throwOnApiResponse } from '@/api/client'
@@ -166,9 +167,7 @@ export default function LiftDetectionHeader({
         return
       }
       // An accepted recompute can change lift candidates and activity totals.
-      qc.invalidateQueries({ queryKey: ['lift-candidates', activityId] })
-      qc.invalidateQueries({ queryKey: ['lift-candidates-inspector', activityId] })
-      qc.invalidateQueries({ queryKey: ['activity', activityId] })
+      invalidateAfterLiftChange(qc, activityId)
       if (status >= 200 && status < 300) {
         if (startsJob) onJobStarted()
       }

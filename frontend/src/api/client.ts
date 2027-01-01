@@ -465,7 +465,7 @@ export function triggerNativeDownload(url: string, filename?: string): void {
 /** Authenticated binary download: fetches a protected URL with auth header and returns a Blob */
 export async function apiDownload(
   path: string,
-  options?: { method?: string; body?: unknown; signal?: AbortSignal },
+  options?: { method?: string; body?: unknown; signal?: AbortSignal; cache?: RequestCache },
 ): Promise<{ blob: Blob; filename?: string; headers: Headers }> {
   const session = authSession
   const url = resolveDownloadUrl(path)
@@ -477,7 +477,14 @@ export async function apiDownload(
       const headers: Record<string, string> = {}
       if (token) headers['Authorization'] = `Bearer ${token}`
       if (body !== undefined) headers['Content-Type'] = 'application/json'
-      return fetch(url, { method, headers, credentials: 'include', cache: 'no-cache', body, signal: options?.signal })
+      return fetch(url, {
+        method,
+        headers,
+        credentials: 'include',
+        cache: options?.cache ?? 'no-cache',
+        body,
+        signal: options?.signal,
+      })
     },
     method === 'GET' || method === 'HEAD',
   )

@@ -71,3 +71,4 @@
 - Búsqueda de salidas — intermediate point = punto intermedio, radius = radio, control circle = círculo de control.
 - Búsqueda de salidas — passage = paso, between A and B = Entre A y B, show section = Mostrar tramo.
 - Saved checkpoint course = Recorrido con checkpoints guardado.
+- Panel: latest trip = última salida, recent = Recientes, to do = Pendiente, without lifts = sin remontes, usual HRV = «habitual» (media de los 60 días anteriores).

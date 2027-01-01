@@ -352,6 +352,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 		"/api/v1/analytics/hrv",
 		"/api/v1/analytics/hrv/correlation",
 		"/api/v1/analytics/hrv/dfa-alpha1",
+		"/api/v1/analytics/hrv/today",
 		"/api/v1/analytics/hrv-extended",
 		"/api/v1/analytics/sleep",
 		"/api/v1/analytics/weight",

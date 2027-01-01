@@ -140,6 +140,7 @@ func TestGetLifetimeStatsLiftNetAggregation(t *testing.T) {
 				LiftAscentM:         400,
 				LiftDescentM:        50,
 				LiftDistanceM:       3_500,
+				LiftsDeducted:       database.LiftsDeducted{Distance: true, Ascent: true, Descent: true},
 			},
 		},
 		{
@@ -432,6 +433,7 @@ func TestGetLifetimeStats_GroupSecondaryExcluded(t *testing.T) {
 		LiftAscentM:         200,
 		LiftDescentM:        30,
 		LiftDistanceM:       2_000,
+		LiftsDeducted:       database.LiftsDeducted{Distance: true, Ascent: true, Descent: true},
 	}
 	assertLifetimeStats(t, *got, want)
 }
@@ -612,6 +614,9 @@ func assertLifetimeStats(t *testing.T, got, want database.LifetimeStats) {
 	}
 	if got.ActiveDays != want.ActiveDays {
 		t.Errorf("ActiveDays = %d, want %d", got.ActiveDays, want.ActiveDays)
+	}
+	if got.LiftsDeducted != want.LiftsDeducted {
+		t.Errorf("LiftsDeducted = %+v, want %+v", got.LiftsDeducted, want.LiftsDeducted)
 	}
 	if got.LiftRideCount != want.LiftRideCount {
 		t.Errorf("LiftRideCount = %d, want %d", got.LiftRideCount, want.LiftRideCount)

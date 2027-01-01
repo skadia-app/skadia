@@ -25,6 +25,17 @@ type LifetimeStats struct {
 	LiftAscentM         float64 `json:"lift_ascent_m"`
 	LiftDescentM        float64 `json:"lift_descent_m"`
 	LiftDistanceM       float64 `json:"lift_distance_m"`
+	// LiftsDeducted tells which totals leave out lift rides. The sums of the
+	// lifts do not: they also have the lifts of activities that opt out.
+	LiftsDeducted LiftsDeducted `json:"lifts_deducted"`
+}
+
+// LiftsDeducted tells for each total whether lift rides made it smaller than
+// the recorded values.
+type LiftsDeducted struct {
+	Distance bool `json:"distance"`
+	Ascent   bool `json:"ascent"`
+	Descent  bool `json:"descent"`
 }
 
 // LifetimeStatsSnapshot holds lifetime statistics, unfiltered active days, and
@@ -102,7 +113,10 @@ func getLifetimeStatsTx(ctx context.Context, tx pgx.Tx, accountID string, filter
 			COALESCE(SUM(lift_count), 0)::bigint              AS lift_ride_count,
 			COALESCE(SUM(lift_ascent_m), 0)                   AS lift_ascent_m,
 			COALESCE(SUM(lift_descent_m), 0)                  AS lift_descent_m,
-			COALESCE(SUM(lift_distance_m), 0)                 AS lift_distance_m
+			COALESCE(SUM(lift_distance_m), 0)                 AS lift_distance_m,
+			COALESCE(bool_or(net_distance_m < distance_m), false),
+			COALESCE(bool_or(net_elevation_gain_m < elevation_gain_m), false),
+			COALESCE(bool_or(net_elevation_loss_m < elevation_loss_m), false)
 		FROM outings`
 
 	var s LifetimeStats
@@ -120,6 +134,9 @@ func getLifetimeStatsTx(ctx context.Context, tx pgx.Tx, accountID string, filter
 		&s.LiftAscentM,
 		&s.LiftDescentM,
 		&s.LiftDistanceM,
+		&s.LiftsDeducted.Distance,
+		&s.LiftsDeducted.Ascent,
+		&s.LiftsDeducted.Descent,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("get lifetime stats: %w", err)

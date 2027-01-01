@@ -4,7 +4,6 @@ import { render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import { ReadinessCardCompact } from './ReadinessCard'
 import ReadinessCardFull from './ReadinessCard'
 import { I18nProvider } from '@/i18n/I18nProvider'
 import type { ReadinessResponse, ReadinessPreferences, ReadinessFactor } from '@/api/analytics'
@@ -82,22 +81,6 @@ const BASE_RESPONSE: ReadinessResponse = {
   degraded: null,
 }
 
-const REFUSED_RESPONSE: ReadinessResponse = {
-  refused: true,
-  refusal_reason: 'no_data',
-  score: null,
-  level: null,
-  factors: [],
-  missing_factors: [],
-  computed_at: '2026-05-01T06:00:00Z',
-  data_window_end: null,
-  preferences_version: null,
-  confidence: null,
-  recommendation_code: null,
-  signal_modifier: null,
-  degraded: null,
-}
-
 const DEFAULT_PREFS: ReadinessPreferences = {
   preferred_source: null,
 }
@@ -122,49 +105,6 @@ function makeWrapper() {
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
-
-describe('ReadinessCardCompact', () => {
-  beforeEach(() => {
-    mockFetchReadiness.mockReset()
-    mockFetchReadinessPreferences.mockReset()
-    mockFetchReadinessPreferences.mockResolvedValue(DEFAULT_PREFS)
-  })
-
-  // Test 1: Compact renders refused-state — single-line compact hint (no heavy amber banner in dashboard context)
-  it('renders refused-state with compact inline hint text', async () => {
-    mockFetchReadiness.mockResolvedValue(REFUSED_RESPONSE) // refusal_reason: 'no_data'
-    render(<ReadinessCardCompact />, { wrapper: makeWrapper() })
-
-    await waitFor(() => {
-      // Compact refused shows a short inline text, not the full amber refusal-banner.
-      expect(screen.getByTestId('readiness-compact')).toBeInTheDocument()
-    })
-    // REFUSAL_TEXTS_COMPACT['no_data'] = 'Keine Daten'
-    expect(screen.getByTestId('readiness-compact')).toHaveTextContent('Keine Daten')
-    // Full amber refusal banner must NOT appear in compact/dashboard context.
-    expect(screen.queryByTestId('refusal-banner')).not.toBeInTheDocument()
-  })
-})
-
-describe('ReadinessCardCompact — error state', () => {
-  beforeEach(() => {
-    mockFetchReadiness.mockReset()
-    mockFetchReadinessPreferences.mockReset()
-    mockFetchReadinessPreferences.mockResolvedValue(DEFAULT_PREFS)
-  })
-
-  it('renders ghost ring on isError', async () => {
-    mockFetchReadiness.mockRejectedValue(new Error('Network error'))
-    render(<ReadinessCardCompact />, { wrapper: makeWrapper() })
-
-    await waitFor(() => {
-      expect(screen.getByTestId('readiness-compact-empty')).toBeInTheDocument()
-    })
-    expect(screen.getByTestId('readiness-compact-empty')).toHaveTextContent('Nicht verfügbar')
-    // Populated card must not appear during error
-    expect(screen.queryByTestId('readiness-compact')).not.toBeInTheDocument()
-  })
-})
 
 describe('ReadinessCardFull — error state', () => {
   beforeEach(() => {

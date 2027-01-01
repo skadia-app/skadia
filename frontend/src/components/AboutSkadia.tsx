@@ -4,6 +4,7 @@ import { SettingsSection } from '@/components/ui/SettingsSection'
 import { SourceLink } from '@/components/SourceLink'
 import { ThirdPartyNotices } from '@/components/ThirdPartyNotices'
 import { legalBuild } from '@/lib/legalBuild'
+import { RELIEF_NOTICE } from '@/lib/reliefNotice'
 
 const link = 'text-accent-DEFAULT hover:underline focus-visible:ring-2 focus-visible:ring-accent-DEFAULT'
 
@@ -78,6 +79,7 @@ export function AboutSkadia({ showVersion = false }: { showVersion?: boolean }) 
             </div>
             <p>{t('about.assets')}</p>
             <p>{t('about.optional')}</p>
+            <p lang="en">{RELIEF_NOTICE}</p>
           </div>
         </details>
       </SettingsSection>
