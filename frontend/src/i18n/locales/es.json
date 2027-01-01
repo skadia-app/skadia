@@ -5722,7 +5722,7 @@
       "sample_entropy": "Sample Entropy",
       "rhr_changepoint": "Cambio FC en reposo",
       "stress_history": "Historial de estrés",
-      "recovery_time": "Tiempo de recuperación",
+      "recovery_time": "Recuperación",
       "unknown": "Factor desconocido"
     },
     "sources": {

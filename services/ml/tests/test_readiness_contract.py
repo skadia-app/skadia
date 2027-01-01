@@ -180,6 +180,51 @@ async def test_locked_worker_keeps_source_choice_and_call_order(
     assert calls == expected
 
 
+@pytest.mark.parametrize("path_kind", ["A", "B"])
+@pytest.mark.parametrize(
+    "recovery,preference,shown",
+    [(35, None, True), (0, "manufacturer", True), (35, "skadia", False), (None, None, False)],
+)
+@pytest.mark.asyncio
+async def test_recovery_of_the_device_is_shown_but_not_scored(monkeypatch, path_kind, recovery, preference, shown):
+    def returns(result):
+        async def run(*args, **kwargs):
+            return result
+
+        return run
+
+    async def compute(recovery):
+        mfr = {"score": 60 if path_kind == "B" else None, "recovery_time_factor_pct": recovery, "source_type": "garmin"}
+        own = 75.0 if path_kind == "A" else None
+        loaders = {
+            "_load_hrv_status": "hrv_status",
+            "_load_sleep_factor": "sleep",
+            "_load_training_load_factor": "training_load",
+        }
+        for name, key in loaders.items():
+            factor = readiness.FactorInput(key, own, missing=own is None, source="skadia")
+            monkeypatch.setattr(readiness, name, returns(factor))
+        for name, result in {
+            "_load_user_timezone": "UTC",
+            "_read_pref": (preference, "version-1"),
+            "_load_manufacturer_factors": mfr,
+            "_read_rhr_changepoint_signal": None,
+            "_load_dfa_alpha1": None,
+            "_load_sample_entropy": (None, None),
+            "_derive_confidence": "medium",
+        }.items():
+            monkeypatch.setattr(readiness, name, returns(result))
+        return await readiness._compute_readiness_locked(object(), "synthetic-user")
+
+    with_recovery, without = await compute(recovery), await compute(None)
+    extra = with_recovery["factors"][len(readiness.CRITICAL_FACTORS) :]
+    assert [(f["key"], f["value"], f["available_sources"]) for f in extra] == (
+        [("recovery_time", float(recovery), ["garmin"])] if shown else []
+    )
+    for key in ("score", "level", "confidence", "missing_factors", "recommendation_code"):
+        assert with_recovery[key] == without[key]
+
+
 def test_refused_envelope_resolves_worker_clock(monkeypatch):
     from datetime import UTC, datetime
 
