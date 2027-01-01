@@ -127,6 +127,10 @@ func handOutPlaces(deps *Deps, result map[string]any, candidates []placeCandidat
 	if len(rows) == 0 {
 		return
 	}
+	if !deps.handsOutReferences() {
+		describePlaces(result, candidates)
+		return
+	}
 	refs, ok := issueReferences(deps, database.RouteReferencePlace, placeReferenceVersion, places)
 	if !ok {
 		result["refs_unavailable"] = true

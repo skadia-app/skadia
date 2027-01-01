@@ -377,6 +377,7 @@ func (j *JWTAuth) authenticateAPIKey(w http.ResponseWriter, r *http.Request, raw
 	var (
 		keyID         string
 		userID        string
+		accessID      string
 		scopes        []string
 		expiresAt     *time.Time
 		revokedAt     *time.Time
@@ -388,14 +389,14 @@ func (j *JWTAuth) authenticateAPIKey(w http.ResponseWriter, r *http.Request, raw
 	)
 
 	err := j.db.Pool.QueryRow(dbaccount.System(r.Context(), dbaccount.SignIn), `
-		SELECT k.id::text, k.user_id::text, k.scopes, k.expires_at, k.revoked_at,
+		SELECT k.id::text, k.user_id::text, COALESCE(k.access_id::text, ''), k.scopes, k.expires_at, k.revoked_at,
 		       u.is_active, u.deleted_at IS NOT NULL, u.is_admin, u.email_verified, u.must_change_password
 		  FROM user_api_keys k
 		  JOIN users u ON u.id = k.user_id
 		 WHERE k.key_hash = $1`,
 		keyHash,
 	).Scan(
-		&keyID, &userID, &scopes, &expiresAt, &revokedAt,
+		&keyID, &userID, &accessID, &scopes, &expiresAt, &revokedAt,
 		&active, &deleted, &isAdmin, &emailVerified, &mustChangePW,
 	)
 	if err != nil {
@@ -447,6 +448,7 @@ func (j *JWTAuth) authenticateAPIKey(w http.ResponseWriter, r *http.Request, raw
 	ctx = context.WithValue(ctx, AuthMethodKey, "api_key")
 	ctx = context.WithValue(ctx, APIKeyIDKey, keyID)
 	ctx = context.WithValue(ctx, APIKeyScopesKey, scopes)
+	ctx = context.WithValue(ctx, APIKeyAccessIDKey, accessID)
 
 	next.ServeHTTP(w, r.WithContext(ctx))
 }

@@ -91,7 +91,7 @@ func (a *Agent) toolCatalog(ctx context.Context, userID string, isAdmin bool, pr
 	if a.tools == nil {
 		return ToolCatalog{Unavailable: map[string]string{}}
 	}
-	return withModelFacingSchemas(a.tools.ToolCatalog(ctx, ToolCatalogRequest{
+	return WithModelFacingSchemas(a.tools.ToolCatalog(ctx, ToolCatalogRequest{
 		UserID: userID, IsAdmin: isAdmin, SQLEnabled: profileAllowsSQL(profile),
 	}))
 }

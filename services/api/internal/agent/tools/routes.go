@@ -94,29 +94,32 @@ func RouteTools() []*Tool {
 			Rights:      rightsIn(agent.ScopePlanning),
 			ForeignText: ForeignTextExternal,
 			// Service status, place resolution, coverage and profiles come before planning.
-			Requires:    []string{"get_agent_service_status", "resolve_route_feature", "get_routing_coverage", "list_routing_profiles"},
-			Preview:     true,
-			Input:       explained,
-			Description: "Preview a route between [lng,lat] waypoints via the configured routing service. Never pass the coordinates of a candidate marked orientation_only: ask for an access point. The profile must be a key from list_routing_profiles. This is read-only and never saves a route. The answer has the measures, whether the route can be saved, or why not, and a route_label that tells routes apart. It has no line and no way types; coverage percentages remain unavailable on this path.",
-			InputSchema: json.RawMessage(`{"type":"object","required":["waypoints","profile"],"properties":{"waypoints":{"type":"array","minItems":2,"maxItems":25,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}}},"profile":{"type":"string"},"profile_params":{"type":"object","additionalProperties":{"type":["string","number","boolean"]}}},"additionalProperties":false}`),
-			Permission:  PermissionRead,
-			IsUserOwned: false,
-			ExecuteRead: executePlanRoute,
+			Requires:            []string{"get_agent_service_status", "resolve_route_feature", "get_routing_coverage", "list_routing_profiles"},
+			Preview:             true,
+			Input:               explained,
+			Description:         "Preview a route between [lng,lat] waypoints via the configured routing service. Never pass the coordinates of a candidate marked orientation_only: ask for an access point. The profile must be a key from list_routing_profiles. This is read-only and never saves a route. The answer has the measures, whether the route can be saved, or why not, and a route_label that tells routes apart. It has no line and no way types; coverage percentages remain unavailable on this path.",
+			ExternalDescription: "Calculate a route between [lng,lat] waypoints with the configured routing service. Take the coordinates of a place search only from a match with route_point lat_lng; for any other ask for an access point. The profile must be a key from list_routing_profiles. The answer has the measures and the line as GeoJSON geometry, no way types. The route is not stored and cannot be saved through this access.",
+			InputSchema:         json.RawMessage(`{"type":"object","required":["waypoints","profile"],"properties":{"waypoints":{"type":"array","minItems":2,"maxItems":25,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}}},"profile":{"type":"string"},"profile_params":{"type":"object","additionalProperties":{"type":["string","number","boolean"]}}},"additionalProperties":false}`),
+			Permission:          PermissionRead,
+			IsUserOwned:         false,
+			ExecuteRead:         executePlanRoute,
+			RunsAlone:           true,
 			RequiredCapabilities: []string{
 				capabilities.KeyRouting,
 			},
 		},
 		{
-			Name:        "search_pois_on_route",
-			Group:       GroupRouting,
-			Rights:      rightsIn(agent.ScopePublic),
-			ForeignText: ForeignTextExternal,
-			Input:       explained,
-			Description: "Find shared OSM POIs along a planned route or a GeoJSON line. Pass exactly one of preview_token (the full route_preview_token of a planned route, never its label) and route_geometry.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{"preview_token":{"type":"string","format":"uuid"},"route_geometry":{"type":"string","maxLength":500000},"buffer_m":{"type":"integer","minimum":1,"maximum":5000},"category":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":50}},"additionalProperties":false}`),
-			Permission:  PermissionRead,
-			IsUserOwned: false,
-			ExecuteRead: executeSearchPOIsOnRoute,
+			Name:                "search_pois_on_route",
+			Group:               GroupRouting,
+			Rights:              rightsIn(agent.ScopePublic),
+			ForeignText:         ForeignTextExternal,
+			Input:               explained,
+			Description:         "Find shared OSM POIs along a planned route or a GeoJSON line. Pass exactly one of preview_token (the full route_preview_token of a planned route, never its label) and route_geometry.",
+			ExternalDescription: "Find shared OSM POIs along a GeoJSON line, such as the geometry of a planned route. Pass it as text in route_geometry: LineString or MultiLineString with [lng,lat] points, at most 2000 points and 200 km.",
+			InputSchema:         json.RawMessage(`{"type":"object","properties":{"preview_token":{"type":"string","format":"uuid"},"route_geometry":{"type":"string","maxLength":500000},"buffer_m":{"type":"integer","minimum":1,"maximum":5000},"category":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":50}},"additionalProperties":false}`),
+			Permission:          PermissionRead,
+			IsUserOwned:         false,
+			ExecuteRead:         executeSearchPOIsOnRoute,
 			RequiredCapabilities: []string{
 				capabilities.KeyLocalPOISearch,
 			},
@@ -134,6 +137,7 @@ func RouteTools() []*Tool {
 			Permission:  PermissionRead,
 			IsUserOwned: false,
 			ExecuteRead: executeGetIsochrone,
+			RunsAlone:   true,
 			RequiredCapabilities: []string{
 				capabilities.KeyIsochrone,
 			},
@@ -189,10 +193,16 @@ func executeSearchPOIsOnRoute(ctx context.Context, deps *Deps, _ string, raw jso
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode search_pois_on_route args: %w", err)
 	}
+	if args.RouteGeometry == "" && !deps.handsOutReferences() {
+		return nil, errPreviewNoRefs
+	}
 	if (args.PreviewToken == "") == (args.RouteGeometry == "") {
 		return nil, agent.ToolInputError("use exactly one of preview_token and route_geometry")
 	}
 	if args.PreviewToken != "" {
+		if !deps.handsOutReferences() {
+			return nil, errPreviewNoRefs
+		}
 		// The line itself needs no right, a route planned with the user's
 		// profiles does.
 		rights := agent.AccessRightsFrom(ctx)

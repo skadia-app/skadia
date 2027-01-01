@@ -286,7 +286,7 @@ func TestModelToolSchemaRoots(t *testing.T) {
 	RegisterAll(reg)
 	for name, tool := range reg.tools {
 		var root map[string]json.RawMessage
-		if err := json.Unmarshal(tool.definition().InputSchema, &root); err != nil {
+		if err := json.Unmarshal(tool.definition(agent.Assistant()).InputSchema, &root); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		for _, keyword := range []string{"allOf", "anyOf", "oneOf", "not", "enum"} {

@@ -9,6 +9,8 @@ import (
 	"sync"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 // Canonical API key scopes (12 total).
@@ -658,6 +660,11 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodDelete, "/api/v1/admin/map-layers/{id}", adminScope(ScopeAdminFull))
 	add(http.MethodPost, "/api/v1/admin/map-layers/sort", adminScope(ScopeAdminFull))
 	add(http.MethodPatch, "/api/v1/admin/system-layer-visibility/{key}", adminScope(ScopeAdminFull))
+
+	// ── agent:access ─────────────────────────────────────────────────────────
+	// The one route for the key of an external access. Such a key has no other
+	// scope, and no other key can have this one.
+	add(http.MethodPost, "/api/v1/mcp", userScope(database.AgentAccessKeyScope))
 
 	return p
 }

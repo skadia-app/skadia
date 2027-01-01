@@ -128,8 +128,8 @@ func (s *accessServer) list(user accessUser) []externalAccess {
 	return list.Accesses
 }
 
-// valid reports whether the sign-in still accepts a key. An access key opens no
-// route, so the refusal shows whether it was known.
+// valid reports whether the sign-in still accepts a key. An access key opens one
+// route only, so the refusal elsewhere shows whether it was known.
 func (s *accessServer) valid(key string) bool {
 	s.t.Helper()
 	w := s.send(key, http.MethodGet, "/gear", "")
@@ -381,9 +381,9 @@ func TestExternalAccessLimitAndSwitch(t *testing.T) {
 	})
 }
 
-// The key of an access opens no route of today. Each route that looks at
-// credentials refuses it before its handler runs.
-func TestExternalAccessKeyOpensNoRoute(t *testing.T) {
+// The key of an access opens the one route for agents from outside. Each
+// other route that looks at credentials refuses it before its handler runs.
+func TestExternalAccessKeyOpensOneRoute(t *testing.T) {
 	db := &database.DB{Pool: testdb.Open(t)}
 	s := &accessServer{t: t, db: db, fixture: db.Pool}
 	saved, err := os.ReadFile(routeListPath)
@@ -396,7 +396,7 @@ func TestExternalAccessKeyOpensNoRoute(t *testing.T) {
 		}
 		return strings.ReplaceAll(segment, "*", "x")
 	}
-	tested, used := 0, 60
+	tested, used, opened := 0, 60, 0
 	var key string
 	for line := range strings.Lines(string(saved)) {
 		fields := strings.Fields(line)
@@ -418,13 +418,20 @@ func TestExternalAccessKeyOpensNoRoute(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+key)
 		w := httptest.NewRecorder()
 		s.router.ServeHTTP(w, req)
+		if fields[1]+" "+fields[2] == "POST /api/v1/mcp" {
+			// This server has no tools; the answer comes from the handler.
+			if opened++; w.Code != http.StatusServiceUnavailable {
+				t.Errorf("the route for agents: %d %s", w.Code, w.Body)
+			}
+			continue
+		}
 		refused := strings.Contains(w.Body.String(), "scope") || strings.Contains(w.Body.String(), "session_auth_required")
 		if w.Code != http.StatusForbidden || !refused {
 			t.Errorf("%s %s with the key of an access: %d %.200s", fields[1], fields[2], w.Code, w.Body)
 		}
 	}
-	if tested < 500 {
-		t.Fatalf("only %d routes tested", tested)
+	if tested < 500 || opened != 1 {
+		t.Fatalf("%d routes tested, %d opened", tested, opened)
 	}
 
 	// Negative control: an ordinary key with the right scope opens a route, and

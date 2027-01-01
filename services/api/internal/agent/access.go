@@ -36,6 +36,9 @@ func ExternalAccess(id string) AccessRef { return AccessRef{kind: accessExternal
 // IsAssistant reports whether the request comes from the chat.
 func (a AccessRef) IsAssistant() bool { return a.kind == accessAssistant }
 
+// IsExternal reports whether the request comes from a program outside of Skadia.
+func (a AccessRef) IsExternal() bool { return a.kind == accessExternal }
+
 func (a AccessRef) String() string {
 	if a.kind == accessExternal {
 		return string(a.kind) + ":" + a.id
@@ -212,6 +215,19 @@ func (r AccessRights) areas(readable bool) []ReadScope {
 // CanReadEveryArea reports whether no data area is closed.
 func (r AccessRights) CanReadEveryArea() bool {
 	return !r.Unavailable() && len(r.DisabledAreas()) == 0
+}
+
+type accessKey struct{}
+
+// WithAccess tells the tool that runs in ctx through which access it was called.
+func WithAccess(ctx context.Context, access AccessRef) context.Context {
+	return context.WithValue(ctx, accessKey{}, access)
+}
+
+// AccessFrom returns the access of the running call, or the zero value.
+func AccessFrom(ctx context.Context) AccessRef {
+	access, _ := ctx.Value(accessKey{}).(AccessRef)
+	return access
 }
 
 type accessRightsKey struct{}

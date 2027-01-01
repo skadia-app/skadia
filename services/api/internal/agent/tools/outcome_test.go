@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/geosearch"
 )
 
 func TestReadOutcomeAdapters(t *testing.T) {
@@ -35,6 +36,16 @@ func TestReadOutcomeAdapters(t *testing.T) {
 		got := completedRead(&Tool{Name: tc.tool}, tc.data)
 		if got.Outcome != tc.outcome || strings.Contains(got.Summary, "private detail") {
 			t.Errorf("%s: %+v", tc.tool, got)
+		}
+	}
+}
+
+// The place search keeps the status of the external service in a type of its own.
+func TestPlaceSearchNamesTheMissingConsent(t *testing.T) {
+	for _, status := range []any{geosearch.ExternalStatusRequiresUserConfirmation, string(geosearch.ExternalStatusRequiresUserConfirmation)} {
+		got := completedRead(GeocodePlaceTool(), map[string]any{"status": "unavailable", "detail_status": "requires_user_confirmation", "external_status": status})
+		if got.Outcome != agent.OutcomeBlocked || got.Reason != agent.ReasonConsentNeeded {
+			t.Errorf("%T: %+v", status, got)
 		}
 	}
 }

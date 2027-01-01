@@ -44,6 +44,9 @@ func (r routeResolverRef) isOrientation() bool {
 	return r.GeometryKind == geosearch.GeometryLine || r.GeometryKind == geosearch.GeometryPolygon
 }
 
+// isPrecise reports whether the coordinates are the place itself.
+func (r routeResolverRef) isPrecise() bool { return r.GeometryKind == geosearch.GeometryPoint }
+
 const (
 	// routeRefPrefix starts every reference a tool hands out for a place.
 	routeRefPrefix = model.RouteRefPrefix
@@ -78,6 +81,9 @@ func inField(field string, err error) error {
 
 // loadPlace returns the place of a reference of the account.
 func loadPlace(deps *Deps, raw string) (routeResolverRef, error) {
+	if !deps.handsOutReferences() {
+		return routeResolverRef{}, errRoutePointNoRefs
+	}
 	id, ok := strings.CutPrefix(raw, routeRefPrefix)
 	if !ok {
 		return routeResolverRef{}, errRoutePointRef
@@ -123,6 +129,9 @@ func resolveRoutePoint(ctx context.Context, deps *Deps, point routePoint) (route
 	case ref != "" && point.Lat == nil && point.Lng == nil:
 		return loadReadablePlace(ctx, deps, ref)
 	case ref != "" || point.Lat == nil || point.Lng == nil:
+		if !deps.handsOutReferences() {
+			return routeResolverRef{}, errRoutePointCoordinates
+		}
 		return routeResolverRef{}, errRoutePointForm
 	case !validLatLng(*point.Lat, *point.Lng):
 		return routeResolverRef{}, errRoutePointRange

@@ -54,6 +54,9 @@ type routeAnswer struct {
 	PreviewExpires string             `json:"expires_at,omitempty"`
 	ResolvedPoints []string           `json:"resolved_points,omitempty"`
 	NameHint       string             `json:"name_hint,omitempty"`
+	// Geometry and Note are only for an access that works without previews.
+	Geometry map[string]any `json:"geometry,omitempty"`
+	Note     string         `json:"note,omitempty"`
 }
 
 const (
@@ -70,8 +73,35 @@ func sameLength(aM, bM float64) bool {
 }
 
 // answerRoute describes a calculated route and keeps it for later calls, if it
-// can be saved as it is. Otherwise the answer says what stands in the way.
+// can be saved as it is. Otherwise the answer says what stands in the way. An
+// access without references gets the line itself, and nothing is kept.
 func answerRoute(deps *Deps, request directRoute, points []routeResolverRef, route serviceRoute) (*routeAnswer, error) {
+	answer, preview, err := describeRoute(request, points, route)
+	if err != nil {
+		return nil, err
+	}
+	if !deps.handsOutReferences() {
+		answer.SaveObstacle, answer.SaveLimit = obstacleAccess, nil
+		answer.Geometry, answer.Note = route.geometry(), routeNotSaved
+		return answer, nil
+	}
+	if preview == nil {
+		return answer, nil
+	}
+	refs, ok := issueReferences(deps, database.RouteReferencePreview, previewReferenceVersion, []routePreview{*preview})
+	if !ok {
+		answer.SaveObstacle = obstacleStore
+		return answer, nil
+	}
+	answer.Saveable = true
+	answer.RouteLabel, answer.PreviewToken = refs[0].Label, refs[0].ID
+	answer.PreviewExpires = refs[0].ExpiresAt.UTC().Format(time.RFC3339)
+	return answer, nil
+}
+
+// describeRoute returns the answer and the preview to keep, nil for a route
+// that cannot be saved as it is.
+func describeRoute(request directRoute, points []routeResolverRef, route serviceRoute) (*routeAnswer, *routePreview, error) {
 	answer := &routeAnswer{
 		Status: routeStatusCalculated, VersionCheck: request.versionCheck,
 		ProfileKey: request.profile.key, Profile: request.profile.label, Engine: request.profile.engine(),
@@ -97,9 +127,9 @@ func answerRoute(deps *Deps, request directRoute, points []routeResolverRef, rou
 	answer.AscentM, answer.DescentM = roundedMetres(totals.ascentM), roundedMetres(totals.descentM)
 	answer.ComputedFrom = totals.computed
 
-	refuse := func(reason routeObstacle) (*routeAnswer, error) {
+	refuse := func(reason routeObstacle) (*routeAnswer, *routePreview, error) {
 		answer.SaveObstacle = reason
-		return answer, nil
+		return answer, nil, nil
 	}
 	if !route.single {
 		return refuse(obstacleLines)
@@ -108,7 +138,7 @@ func answerRoute(deps *Deps, request directRoute, points []routeResolverRef, rou
 	answer.StartOffsetM, answer.EndOffsetM = pointOffsetM(points[0], line[0]), pointOffsetM(points[len(points)-1], line[len(line)-1])
 	geometry, err := json.Marshal(model.GeoJSONLineString{Type: "LineString", Coordinates: line.positions()})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	size.bytes = len(geometry)
 	if reason := size.obstacle(); reason != "" {
@@ -140,24 +170,17 @@ func answerRoute(deps *Deps, request directRoute, points []routeResolverRef, rou
 		},
 	}
 	if preview.Route.Segments, err = calculated.legs(preview.Route.Waypoints, stops); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(details.profile) > 0 {
 		if preview.Route.ElevationProfile, err = json.Marshal(details.profile); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	if preview.Route.Enrichment, err = route.enrichment(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	refs, ok := issueReferences(deps, database.RouteReferencePreview, previewReferenceVersion, []routePreview{preview})
-	if !ok {
-		return refuse(obstacleStore)
-	}
-	answer.Saveable = true
-	answer.RouteLabel, answer.PreviewToken = refs[0].Label, refs[0].ID
-	answer.PreviewExpires = refs[0].ExpiresAt.UTC().Format(time.RFC3339)
-	return answer, nil
+	return answer, &preview, nil
 }
 
 // hasOtherWays reports ways to and from the line, or a length that includes

@@ -72,6 +72,15 @@ func (h *Handler) AgentRoutes() http.Handler {
 	return r
 }
 
+// ServeExternalAgents answers a program outside of Skadia.
+func (h *Handler) ServeExternalAgents(w http.ResponseWriter, r *http.Request) {
+	if h.ExternalAgents == nil {
+		httputil.WriteError(w, http.StatusServiceUnavailable, "Service Unavailable", "external agents are not set up", r.URL.Path)
+		return
+	}
+	h.ExternalAgents.ServeHTTP(w, r)
+}
+
 // requireAgentSettingsUser returns the user of a settings request within the
 // rate limit, or answers the request.
 func (h *Handler) requireAgentSettingsUser(w http.ResponseWriter, r *http.Request) (string, bool) {

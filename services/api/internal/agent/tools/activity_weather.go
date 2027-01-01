@@ -167,7 +167,11 @@ func (c *weatherCall) lookUp(ctx context.Context, target enrichment.WeatherReque
 		case hasInteractiveExternalConfirm(ctx):
 			return nil, weatherQuestion(plan, target.At)
 		default:
-			return c.answer("unavailable", "requires_user_confirmation", nil), nil
+			var extra map[string]any
+			if calledFromOutside(ctx) {
+				extra = map[string]any{"next_action": consentNotPossibleNext, "user_message": consentNotPossibleText}
+			}
+			return c.answer("unavailable", "requires_user_confirmation", extra), nil
 		}
 	}
 	c.quota = consumeLiveWeatherQuota(ctx, c.deps, c.userID, cfg, time.Now().UTC())

@@ -342,6 +342,9 @@ none the conversation with the built-in assistant, which is an agent itself
   POST /api/v1/chat/sessions/{id}/confirm
   POST /api/v1/chat/sessions/{id}/send
 
+none the entrance itself, through which agents from outside use the tools
+  POST /api/v1/mcp
+
 open
   DELETE /api/v1/activities
   DELETE /api/v1/activities/{id}

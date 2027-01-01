@@ -69,13 +69,16 @@ var ModifierFilterParams = map[string]map[string]string{
 // on, and for whom it exists. Registering it adds nothing. testdata/tools.txt
 // shows all tools for review.
 type Tool struct {
-	Name           string
-	Description    string
-	InputSchema    json.RawMessage
-	ExecuteRead    func(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (any, error)
-	ExecutePreview func(ctx context.Context, deps *PreviewExecutionDeps, userID string, args json.RawMessage) (any, error)
-	PrepareWrite   func(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (*PreparedWrite, error)
-	ExecuteWrite   func(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error)
+	Name        string
+	Description string
+	// ExternalDescription replaces Description for external accesses, where
+	// the tool works without references. Empty means the same text.
+	ExternalDescription string
+	InputSchema         json.RawMessage
+	ExecuteRead         func(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (any, error)
+	ExecutePreview      func(ctx context.Context, deps *PreviewExecutionDeps, userID string, args json.RawMessage) (any, error)
+	PrepareWrite        func(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (*PreparedWrite, error)
+	ExecuteWrite        func(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error)
 	// RepeatsFinished lets a finished write answer a repeated call without
 	// preparing it again, when what it was prepared from can be gone.
 	RepeatsFinished func(finished, repeated json.RawMessage) bool
@@ -105,6 +108,9 @@ type Tool struct {
 	RequiresAdmin        bool
 	// RateLimitPerHour applies per user and tool in the agent runtime.
 	RateLimitPerHour int
+	// RunsAlone marks a read that runs several queries at once or calculates
+	// a route. Calls from outside run one at a time in each process.
+	RunsAlone bool
 	// Timeout bounds read-tool execution in the agent runtime.
 	Timeout      time.Duration
 	ExternalRead *ExternalReadRequirement
@@ -487,13 +493,21 @@ func stringInSlice(values []string, want string) bool {
 	return slices.Contains(values, want)
 }
 
-func (t *Tool) definition() llmwire.ToolDefinition {
+// descriptionFor returns the description an access gets.
+func (t *Tool) descriptionFor(access agent.AccessRef) string {
+	if access.IsExternal() && t.ExternalDescription != "" {
+		return t.ExternalDescription
+	}
+	return t.Description
+}
+
+func (t *Tool) definition(access agent.AccessRef) llmwire.ToolDefinition {
 	if err := validateSchema(t.Name, t.InputSchema); err != nil {
 		panic(err)
 	}
 	return llmwire.ToolDefinition{
 		Name:        t.Name,
-		Description: t.Description,
+		Description: t.descriptionFor(access),
 		InputSchema: append(json.RawMessage(nil), t.InputSchema...),
 	}
 }

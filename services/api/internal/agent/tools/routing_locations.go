@@ -124,16 +124,17 @@ func GeocodePlaceTool() *Tool {
 		// Also searches the user's saved places.
 		Rights: rightsIn(agent.ScopeRoutes),
 		// Can call an external service on demand.
-		ForeignText:      ForeignTextExternal,
-		Requires:         []string{"get_agent_service_status"},
-		Input:            InputHelp{Explain: true, Correct: retiredInputs("bbox")},
-		Description:      "Resolve user locations, imported map places, or optional external place names into route-point refs. Always check routing coverage before planning. A candidate with orientation_only is one point on a street or area: ask for an access point before planning.",
-		InputSchema:      json.RawMessage(`{"type":"object","required":["query"],"properties":{"query":{"type":"string","minLength":2},"sources":{"type":"string","enum":["user_locations","local_map","external","all"],"default":"all"},"near":{"type":"object","properties":{"ref":{"type":"string"},"lat":{"type":"number"},"lng":{"type":"number"}},"additionalProperties":false},"limit":{"type":"integer","minimum":1,"maximum":10}},"additionalProperties":false}`),
-		Permission:       PermissionRead,
-		RateLimitPerHour: 60,
-		Timeout:          5 * time.Second,
-		IsUserOwned:      true,
-		ExecuteRead:      executeGeocodePlace,
+		ForeignText:         ForeignTextExternal,
+		Requires:            []string{"get_agent_service_status"},
+		Input:               InputHelp{Explain: true, Correct: retiredInputs("bbox")},
+		Description:         "Resolve user locations, imported map places, or optional external place names into route-point refs. Always check routing coverage before planning. A candidate with orientation_only is one point on a street or area: ask for an access point before planning.",
+		ExternalDescription: "Find saved places of the user, imported map places, or optional external place names with their coordinates. route_point of a match says whether its lat and lng can be used directly as a route point. Always check routing coverage before planning.",
+		InputSchema:         json.RawMessage(`{"type":"object","required":["query"],"properties":{"query":{"type":"string","minLength":2},"sources":{"type":"string","enum":["user_locations","local_map","external","all"],"default":"all"},"near":{"type":"object","properties":{"ref":{"type":"string"},"lat":{"type":"number"},"lng":{"type":"number"}},"additionalProperties":false},"limit":{"type":"integer","minimum":1,"maximum":10}},"additionalProperties":false}`),
+		Permission:          PermissionRead,
+		RateLimitPerHour:    60,
+		Timeout:             5 * time.Second,
+		IsUserOwned:         true,
+		ExecuteRead:         executeGeocodePlace,
 	}
 }
 
@@ -274,6 +275,10 @@ func executeGeocodePlace(ctx context.Context, deps *Deps, userID string, raw jso
 	}
 	if searchResult.ReferenceCountryCode != "" {
 		out["reference_country_code"] = searchResult.ReferenceCountryCode
+	}
+	if searchResult.ExternalStatus == geosearch.ExternalStatusRequiresUserConfirmation && calledFromOutside(ctx) {
+		delete(out, "consent_request")
+		out["next_action"], out["user_message"] = consentNotPossibleNext, consentNotPossibleText
 	}
 	handOutPlaces(deps, out, candidates)
 	return out, nil

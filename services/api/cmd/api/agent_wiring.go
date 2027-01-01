@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/agent/mcpserver"
 	agenttools "github.com/skadia-app/skadia/services/api/internal/agent/tools"
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
@@ -49,13 +50,14 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 		Confirm:            confirmMgr,
 		Access:             agent.StoredAccess(db),
 	}
+	gateway := agenttools.NewGateway(toolRegistry, toolDeps)
 	chatTrustStore := agent.NewPostgresTrustStore(db)
 	chatAgent := agent.New(agent.Config{
 		DB:             db,
 		LLMResolver:    llmResolver,
 		ProfileStore:   db,
 		Skills:         agentSkills,
-		Tools:          agenttools.NewAgentToolRuntime(agenttools.NewGateway(toolRegistry, toolDeps)),
+		Tools:          agenttools.NewAgentToolRuntime(gateway),
 		DefaultProfile: "auto",
 		TrustStore:     chatTrustStore,
 	})
@@ -64,6 +66,11 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 	h.Agent = chatAgent
 	h.WriteTrust = chatTrustStore
 	h.LLMResolver = llmResolver
+	readerConnections := 0
+	if db.ReadonlyPool != nil {
+		readerConnections = int(db.ReadonlyPool.Config().MaxConns)
+	}
+	h.ExternalAgents = mcpserver.New(gateway, readerConnections)
 
 	// Agent tools see the same capabilities as the HTTP gate, including the
 	// routing features of the unified router attached to h below. The provider
