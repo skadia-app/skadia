@@ -3,6 +3,7 @@ package database_test
 import (
 	"context"
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -143,7 +144,7 @@ func TestRecomputeLiftStatsMatchesIndependentSums(t *testing.T) {
 	fx.liftCandidate(t, fx.activityID, 21, confirmedEffort, "osm", true, false, 200, 80, 0.0, 500.0)
 	mergedEffort := fx.liftEffort(t, fx.activityID, lift, version, 5, 400, 900.0, 150.0, false, false)
 	fx.liftCandidate(t, fx.activityID, 22, mergedEffort, "osm", true, false, 180, 70, 0.0, 400.0)
-	fx.liftCandidate(t, fx.activityID, 23, mergedEffort, "osm", true, false, 220, 80, 0.0, 500.0)
+	fx.liftCandidate(t, fx.activityID, 40, mergedEffort, "osm", true, false, 220, 80, 0.0, 500.0) // does not overlap the first
 	// A confirmed heuristic ride that was matched to the lift counts through
 	// its effort, not a second time as a heuristic ride.
 	matchedEffort := fx.liftEffort(t, fx.activityID, lift, version, 10, 50, 25.0, 5.0, false, false)
@@ -326,5 +327,51 @@ func TestRecomputeLiftStatsOnAnAccountSession(t *testing.T) {
 	}
 	if got := theirs.storedLiftTotals(t, theirs.activityID); got != stale {
 		t.Errorf("totals of the other account = %+v, want them untouched (%+v)", got, stale)
+	}
+}
+
+// Lifts of one ride can overlap. The time they share counts once, in the totals
+// and in the ascent of the ride.
+func TestOverlappingLiftsOfARideCountOnce(t *testing.T) {
+	for name, tc := range map[string]struct {
+		second          [2]int // seconds after the start of the first, which takes 100 s
+		ascent, descent float64
+	}{
+		"same time":    {[2]int{1, 100}, 100, 20},
+		"inside":       {[2]int{20, 60}, 100, 20},
+		"half outside": {[2]int{50, 150}, 130, 25},
+		"apart":        {[2]int{100, 200}, 160, 30},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := newLiftDedupFixture(t)
+			pool, accounts := strict.Open(t)
+			db := &database.DB{Pool: pool, Accounts: accounts}
+			ctx := dbaccount.As(t.Context(), fx.userID)
+			effort := fx.liftEffort(t, fx.activityID, fx.segmentID, fx.versionID, 1, 200, 600.0, 7.0, false, false)
+			fx.liftCandidate(t, fx.activityID, 1, effort, "osm", true, false, 100, 100, 20.0, 300.0)
+			fx.liftCandidate(t, fx.activityID, 2, effort, "osm", false, false, 100, 60, 10.0, 300.0)
+			if _, err := fx.pool.Exec(t.Context(), `
+				UPDATE activity_lift_candidates c
+				SET started_at = a.started_at + make_interval(mins => 1, secs => $2),
+				    ended_at = a.started_at + make_interval(mins => 1, secs => $3)
+				FROM activities a WHERE a.id = c.activity_id AND a.id = $1 AND c.ascent_m = 60`,
+				fx.activityID, tc.second[0], tc.second[1]); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.RecomputeLiftMeters(ctx, fx.userID, fx.activityID); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.RecomputeLiftStats(ctx, fx.userID, fx.activityID); err != nil {
+				t.Fatal(err)
+			}
+			got := fx.storedLiftTotals(t, fx.activityID)
+			if got.count != 1 || math.Abs(got.ascentM-tc.ascent) > 0.01 || math.Abs(got.descentM-tc.descent) > 0.01 {
+				t.Errorf("totals = %+v, want one ride with %.0f m up and %.0f m down", got, tc.ascent, tc.descent)
+			}
+			var gain float64
+			if err := fx.pool.QueryRow(t.Context(), `SELECT elevation_gain_m FROM segment_efforts WHERE id = $1`, effort).Scan(&gain); err != nil || math.Abs(gain-tc.ascent) > 0.01 {
+				t.Errorf("ascent of the ride = %v, %v; want %.0f m", gain, err, tc.ascent)
+			}
+		})
 	}
 }

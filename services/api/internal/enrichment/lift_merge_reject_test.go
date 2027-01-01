@@ -149,4 +149,13 @@ func TestMergedRideCountsWhole(t *testing.T) {
 	decide(0, db.RejectLiftCandidate)
 	check("all rejected", totals{})
 
+	decide(0, func(ctx context.Context, user, lift, activity string) error {
+		if _, lost, err := db.RestoreLiftCandidate(ctx, user, lift); err != nil || !lost {
+			t.Errorf("restored lift without a ride: %t, %v", lost, err)
+		}
+		_, err := storeRideOfLift(ctx, db, user, activity, plan, lift)
+		return err
+	})
+	decide(0, db.ConfirmLiftCandidate)
+	check("one restored and confirmed", whole)
 }

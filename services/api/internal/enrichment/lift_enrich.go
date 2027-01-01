@@ -59,6 +59,10 @@ type liftRun struct {
 	// run, too, but if it cannot detect any lifts, it fails with ErrNoLiftDetection
 	// and leaves the stored ones alone.
 	require bool
+	// onlyLift is the id of a stored lift from map data. The run only stores the
+	// ride of this lift and changes no other one. Without the detection from map
+	// data it fails like with require.
+	onlyLift string
 	// discardDecisions forgets which lifts the user confirmed or rejected. That
 	// happens together with storing the lifts found, never without them.
 	discardDecisions bool
@@ -250,16 +254,16 @@ func replaceStreamLifts(
 	// empty-OSM fallback: when osm_lifts is empty the snap stages cannot run, but
 	// the heuristic detector still does — its rides land as unsegmented
 	// heuristic candidates (the user-confirm flow takes over from there).
-	var hasOSM bool
-	if err := db.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM osm_lifts LIMIT 1)").Scan(&hasOSM); err != nil {
-		return liftResult{}, fmt.Errorf("enrichStreamLifts: check osm_lifts: %w", err)
+	hasOSM, err := db.HasOSMLifts(ctx)
+	if err != nil {
+		return liftResult{}, fmt.Errorf("enrichStreamLifts: %w", err)
 	}
 	if !hasOSM {
 		slog.Info("enrichStreamLifts: osm_lifts is empty — running heuristic detector without snap pipeline",
 			"activity_id", activityID)
 	}
 	canDetect := opts.Heuristic || hasOSM
-	if run.require && !canDetect {
+	if run.require && !canDetect || run.onlyLift != "" && (!opts.OSMSnap || !hasOSM) {
 		return liftResult{}, ErrNoLiftDetection
 	}
 
@@ -284,7 +288,13 @@ func replaceStreamLifts(
 	if err != nil {
 		return liftResult{}, err
 	}
-	result, osmMatches, err := persistStreamLiftPlan(ctx, db, userID, activityID, plan, run)
+	var result liftResult
+	var osmMatches int
+	if run.onlyLift != "" {
+		result, err = storeRideOfLift(ctx, db, userID, activityID, plan, run.onlyLift)
+	} else {
+		result, osmMatches, err = persistStreamLiftPlan(ctx, db, userID, activityID, plan, run)
+	}
 	if err != nil {
 		return result, err
 	}
@@ -388,8 +398,8 @@ type knownLift struct {
 // knownLiftsTx locks the activity first, so that no lift is confirmed or rejected
 // until the detection has stored its result.
 func knownLiftsTx(ctx context.Context, tx pgx.Tx, userID, activityID string) ([]knownLift, error) {
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM activities WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`, activityID, userID); err != nil {
-		return nil, fmt.Errorf("lock activity of the lifts: %w", err)
+	if err := lockLiftActivityTx(ctx, tx, userID, activityID); err != nil {
+		return nil, err
 	}
 	rows, err := tx.Query(ctx, `
 		SELECT started_at, ended_at, confirmed FROM activity_lift_candidates
@@ -402,6 +412,13 @@ func knownLiftsTx(ctx context.Context, tx pgx.Tx, userID, activityID string) ([]
 		return nil, fmt.Errorf("load known lifts: %w", err)
 	}
 	return known, nil
+}
+
+func lockLiftActivityTx(ctx context.Context, tx pgx.Tx, userID, activityID string) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM activities WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`, activityID, userID); err != nil {
+		return fmt.Errorf("lock activity of the lifts: %w", err)
+	}
+	return nil
 }
 
 // keepLiftReviewTx confirms the detected lifts that the user had confirmed. If
@@ -772,8 +789,8 @@ func insertSegmentEffortTx(
 // Symmetric soft-reject pre-check (paired with InsertHeuristicCandidateIfNotRejected
 // and the comment block above it in lift_detection_db.go): before writing the
 // audit-row we query for ANY soft-rejected row (regardless of source) within
-// ±5 s of the new boundaries. If one exists we return nil silently — the
-// rejected row stays as-is, no audit-row is upserted, and the user's reject
+// ±5 s of the new boundaries. If one exists, no audit-row is upserted, the
+// rejected row only gets the link to the effort, and the user's reject
 // persists across re-enrichment AND across OSM data imports.
 //
 // Why the pre-check lives here and not just at the SnapAction-entry guard

@@ -117,7 +117,7 @@ func TestValueRecheck_LiftRejectAndRestore(t *testing.T) {
 	}
 
 	// Restoring the lift re-evaluates again.
-	if _, err := e.db.RestoreLiftCandidate(e.ctx, e.user, liftID); err != nil {
+	if _, _, err := e.db.RestoreLiftCandidate(e.ctx, e.user, liftID); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
 	recheckQueued(e, false, id)
