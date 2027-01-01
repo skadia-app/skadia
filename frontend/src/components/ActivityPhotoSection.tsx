@@ -44,6 +44,7 @@ export default function ActivityPhotoSection({ activityId }: Props) {
   })
 
   const selectedPhoto = selectedIndex !== null ? (photos[selectedIndex] ?? null) : null
+  const placeSources = { exif: 'EXIF', activity_track: 'Track', manual: t('activityPhotos.placedByHand') }
 
   function goToPrev() {
     if (selectedIndex === null || photos.length <= 1) return
@@ -390,7 +391,7 @@ export default function ActivityPhotoSection({ activityId }: Props) {
             <div className="shrink-0 py-2 text-xs text-neutral-500" onClick={e => e.stopPropagation()}>
               {selectedPhoto.lat.toFixed(5)}, {selectedPhoto.lng.toFixed(5)}
               {selectedPhoto.location_source && (
-                <span className="ml-1">({selectedPhoto.location_source === 'exif' ? 'EXIF' : 'Track'})</span>
+                <span className="ml-1">({placeSources[selectedPhoto.location_source]})</span>
               )}
             </div>
           )}

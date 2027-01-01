@@ -312,6 +312,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Photos you upload on the page of an activity keep the time and place from the picture, also HEIC photos, and appear on the map. Before, both were lost. If the picture has no place, Skadia takes it from the track of the activity, when the photo was taken within a minute of a recorded point or during a pause in one spot. Parts you trimmed off are not used.
 - Photos whose camera stored no time zone get the right time: the time zone of the activity counts when you upload them on its page, import them from Strava or Komoot or assign them in the import queue, also if they already wait there. Before, the time zone of the server counted. While Skadia still looks for the activity of a photo, the time zone of your account counts.
 - Importing a photo again fills in a missing time and place for the activity the photo is on. Photos from Strava and Komoot no longer name the track as the source of a place that does not come from it.
+- The photo view says when you placed a photo on the map by hand. Before, it named the track as the source.
 - A request in chat that you do not answer in time ends as expired. On a busy server it could end with an unknown outcome.
 - If the database fails while tags are checked before merging, Skadia reports an error instead of a conflict with a rule.
 - Saving a health value in chat and checking a rule at the same time no longer hold each other up when few database connections are free.
