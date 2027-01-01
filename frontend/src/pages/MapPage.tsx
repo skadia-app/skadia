@@ -1,4 +1,5 @@
 import { Activity, type ReactNode, useLayoutEffect, useRef, useState, useCallback, useEffect, useMemo } from 'react'
+import { flushSync } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { authSession, useAuthSessionRevision } from '@/lib/authSession'
 import {
@@ -83,12 +84,23 @@ export default function MapPage() {
   return ready ? <LoadedMapPage key={[revision, userId].join('/')} /> : <Spinner className="mx-auto mt-8 h-8 w-8" />
 }
 
+interface Cover {
+  view: 'maps' | 'periods'
+  camera: Camera
+}
+
 // Both temporary views keep the original map owner and return camera.
-// A comparison hides the map entirely. Area search only pauses editors.
+// A cover hides the map entirely. Area search only pauses editors.
 function useMapTools(mapInstance: maplibregl.Map | null, userId: string, measuring: boolean, previewing: boolean) {
-  const [comparison, setComparison] = useState<Camera | null>(null)
+  const [cover, setCover] = useState<Cover | null>(null)
   const [returnCamera, setReturnCamera] = useState<(Camera & { padding?: maplibregl.PaddingOptions }) | null>(null)
-  const closeComparison = useCallback(() => setComparison(null), [])
+  const closeCover = useCallback(() => setCover(null), [])
+  useEffect(() => {
+    if (!cover) return
+    const hide = () => flushSync(closeCover)
+    window.addEventListener('pagehide', hide)
+    return () => window.removeEventListener('pagehide', hide)
+  }, [cover, closeCover])
   const [styleVersion, setStyleVersion] = useState(0)
   const { data: me } = useQuery({ queryKey: ['me'], queryFn: () => apiClient<MeData>('/me'), staleTime: Infinity })
   const currentUserId = me?.user_id ?? ''
@@ -102,12 +114,12 @@ function useMapTools(mapInstance: maplibregl.Map | null, userId: string, measuri
   )
   const searching = search.active
   const fullCanvas = measuring || searching
-  const pauseTags = previewing || !!comparison || searching
+  const pauseTags = previewing || !!cover || searching
   const paused = measuring || pauseTags
   return {
-    comparison,
-    setComparison,
-    closeComparison,
+    cover,
+    setCover,
+    closeCover,
     returnCamera,
     setReturnCamera,
     styleVersion,
@@ -148,9 +160,9 @@ function LoadedMapPage() {
   const measuring = ruler.active
   const gpx = useGpxPreview(canStartMapTool)
   const {
-    comparison,
-    setComparison,
-    closeComparison,
+    cover,
+    setCover,
+    closeCover,
     returnCamera,
     setReturnCamera,
     styleVersion,
@@ -190,7 +202,7 @@ function LoadedMapPage() {
     baseStylesCollapsed,
     viewModesRaised,
   } = useMapLayout({
-    suspended: !!comparison,
+    suspended: !!cover,
     mouseCoordinatesEnabled: mouseCoordinates.enabled,
     hasDifficultyLegend: !paused && !!route.scale,
   })
@@ -265,14 +277,14 @@ function LoadedMapPage() {
     filters,
     teleportThresholdM,
     setHighlightedTrackIds,
-    enabled: !comparison && viewMode === 'tracks' && mapFree && !location.selection,
+    enabled: !cover && viewMode === 'tracks' && mapFree && !location.selection,
   })
   const closures = useTrailClosures({
     mapRef,
     styleVersion,
     overlayState,
     applyOrderRef,
-    clickable: !comparison && mapFree && !location.selection,
+    clickable: !cover && mapFree && !location.selection,
   })
   useSegmentLayer(mapRef, styleVersion, showSegments, !paused)
   useGeographicOverlays({ mapRef, styleVersion, catalog, currentUserId, overlayState, registerIds })
@@ -283,7 +295,7 @@ function LoadedMapPage() {
   }
   function mapReadyForTool(): boolean {
     return Boolean(
-      !comparison &&
+      !cover &&
         mapInstance &&
         styleVersion &&
         !awaitingCamera() &&
@@ -297,20 +309,22 @@ function LoadedMapPage() {
 
   const handleGpxEditInPlanner = useGpxPlannerHandoff(userId, route, gpx)
 
-  const canCompare =
+  // The location menu blocks the toolbar while it is open, but not the tools it starts itself.
+  const canCover =
     canMeasure &&
-    !busy &&
+    !measuring &&
     !!mapInstance &&
     !!styleVersion &&
     !!catalog.layer &&
     !!currentUserId &&
     !tags.selectedLocationTag &&
     !inspector
-  function compare() {
-    if (!canCompare || !mapInstance || !canStartMapTool() || mapInstance.isMoving()) return
+  const canCompare = canCover && !location.selection
+  function openCover(view: Cover['view']) {
+    if (!canCover || !mapInstance || !mapReadyForTool() || mapInstance.isMoving()) return
     const camera = cameraOf(mapInstance)
     setReturnCamera(camera)
-    setComparison(camera)
+    setCover({ view, camera })
     setStyleVersion(0)
   }
   const canOpenSearch = search.available && canMeasure && !paused
@@ -535,7 +549,7 @@ function LoadedMapPage() {
                     key: 'compare',
                     label: t('map.compare.title'),
                     icon: <Columns2 size={16} />,
-                    run: compare,
+                    run: () => openCover('maps'),
                     disabled: !canCompare,
                   },
                   {
@@ -602,6 +616,7 @@ function LoadedMapPage() {
                     ? { hasPoints: ruler.value.points.length > 0, closed: ruler.value.closed, measure: ruler.fromMenu }
                     : undefined
                 }
+                tools={{ compare: { available: canCover, start: openCover } }}
               />
             )}
             <PlannerDialogs {...route.dialogs} />
@@ -666,16 +681,17 @@ function LoadedMapPage() {
   // Pausing effects releases the map while keeping drafts and panel state.
   return (
     <>
-      <Activity mode={comparison ? 'hidden' : 'visible'}>{normalMap}</Activity>
-      {comparison && (
+      <Activity mode={cover ? 'hidden' : 'visible'}>{normalMap}</Activity>
+      {cover && (
         <div className="fixed inset-x-0 bottom-0 top-14 z-40">
           <MapComparison
-            camera={comparison}
+            camera={cover.camera}
             userId={currentUserId}
             catalog={catalog}
             mode={viewMode}
             filters={filters}
-            close={closeComparison}
+            startWithPeriods={cover.view === 'periods'}
+            close={closeCover}
           />
         </div>
       )}

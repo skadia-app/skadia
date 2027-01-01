@@ -547,6 +547,50 @@ it('uses one normalized location for copying, both editor links and creation wit
   }
 })
 
+const locationMenu = () => screen.queryByLabelText(i18n.t('map.locationMenu.title'))
+// An open submenu is next to the panel of the menu.
+const menuRow = (key: string) => within(locationMenu()!.parentElement!).getByRole('button', { name: i18n.t(key) })
+
+it('compares maps or periods from the location menu and starts with maps from the toolbar', async () => {
+  await renderPage()
+  const button = (key: string) => screen.getByRole('button', { name: i18n.t('map.compare.' + key) })
+  const closeComparison = () => {
+    expect(button('close')).toHaveFocus()
+    fireEvent.click(button('close'))
+    map.emit('style.load')
+    expect(map.getCanvas()).toHaveFocus()
+    expect(locationMenu()).toBeNull()
+  }
+  map.emit('style.load')
+  for (const view of ['periods', 'maps']) {
+    contextMenu()
+    expect(screen.queryByText(i18n.t('map.compare.' + view))).toBeNull()
+    fireEvent.click(menuRow('map.compare.title'))
+    fireEvent.click(menuRow('map.compare.' + view))
+    expect(button(view)).toHaveAttribute('aria-pressed', 'true')
+    closeComparison()
+  }
+  fireEvent.click(button('title'))
+  expect(button('maps')).toHaveAttribute('aria-pressed', 'true')
+  closeComparison()
+})
+
+it('disables the tools of the location menu while a file is being read', async () => {
+  vi.stubGlobal(
+    'Worker',
+    class {
+      postMessage() {}
+      terminate() {}
+    },
+  )
+  await renderPage()
+  map.emit('style.load')
+  dropPreview(map.getCanvas())
+  contextMenu()
+  for (const tool of ['map.compare.title']) expect(menuRow(tool)).toBeDisabled()
+  expect(menuRow('map.locationMenu.newTag')).toBeEnabled()
+})
+
 it('respects object hits, the keyboard anchor and a collapsed planner', async () => {
   await renderPage()
   map.emit('style.load')
