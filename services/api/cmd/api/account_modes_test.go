@@ -799,7 +799,7 @@ func (s *modeServer) send(who, method, path, body string) (int, string) {
 	}
 	res, err := s.from(who).Do(req)
 	if err != nil {
-		s.t.Fatalf("%s %s: no answer within a minute", method, path)
+		s.t.Fatalf("%s %s: no answer: %v", method, path, err)
 	}
 	defer res.Body.Close()
 	if path != "/api/v1/auth/login" { // the plan signs in with the token
@@ -885,7 +885,7 @@ func (s *modeServer) idle() {
 		}
 		res, err := s.client.Get(s.metrics)
 		if err != nil {
-			s.t.Fatal("the metrics of the server are out of reach")
+			s.t.Fatalf("the metrics of the server are out of reach: %v", err)
 		}
 		text, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
 		_ = res.Body.Close()
