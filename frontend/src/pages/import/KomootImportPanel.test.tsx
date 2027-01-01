@@ -32,6 +32,42 @@ async function signIn() {
   return view
 }
 
+async function startImport(change: () => void) {
+  komoot.komootScan.mockResolvedValue({
+    tour_count: 1,
+    recorded_count: 1,
+    planned_count: 0,
+    new_count: 1,
+    has_credentials: true,
+  })
+  komoot.komootStartImport.mockResolvedValue({ job_id: 'synthetic-job' })
+  await signIn()
+  const start = await screen.findByText('importsPage.startImport')
+  change()
+  fireEvent.click(start)
+  expect(komoot.komootStartImport).toHaveBeenCalledOnce()
+  return komoot.komootStartImport.mock.calls[0]?.[0].options
+}
+
+describe('deleted activities and planned routes', () => {
+  const box = () => screen.getByRole('checkbox', { name: /importsPage\.skipDeleted\.label.*descWithRoutes/ })
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+    localStorage.clear()
+  })
+
+  it('are left out by default', async () => {
+    const options = await startImport(() => expect(box()).toBeChecked())
+    expect(options).toEqual({ conflict_strategy: 'enrich_missing', include_deleted: false })
+  })
+
+  it('are imported again if wanted', async () => {
+    const options = await startImport(() => fireEvent.click(box()))
+    expect(options).toEqual({ conflict_strategy: 'enrich_missing', include_deleted: true })
+  })
+})
+
 describe('sign-in without tour counts', () => {
   afterEach(() => {
     cleanup()

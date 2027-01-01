@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -41,6 +42,14 @@ func (i *RoutesImporter) Import(ctx context.Context, p KomootImportParams) (*Kom
 		}
 	}
 
+	deleted, err := deletedTours(ctx, p, database.KomootRoute, planned)
+	if err != nil {
+		return result, fmt.Errorf("komoot routes: %w", err)
+	}
+	leaveOut := func(tracker *database.ImportTracker, tour Tour) {
+		result.LeaveOut(ctx, tracker, importutil.ReviewRouteDeleted, tour.Name)
+	}
+
 	// Get user enrichment settings for duplicate detection thresholds
 	hausdorffM := 100.0
 	lengthDiffKm := 2.0
@@ -71,6 +80,11 @@ func (i *RoutesImporter) Import(ctx context.Context, p KomootImportParams) (*Kom
 		logFilename := fmt.Sprintf("%d.gpx", tour.ID)
 		tracker := p.DB.NewImportTracker(ctx, p.UserID, "komoot", logFilename, nil, batchIDPtr, model.ImportTypeRoute)
 		tracker.Processing(ctx)
+
+		if deleted[tour.ID] {
+			leaveOut(tracker, tour)
+			continue
+		}
 
 		// Download GPX
 		gpxBytes, err := i.Client.DownloadGPX(ctx, tour.ID)
@@ -125,6 +139,15 @@ func (i *RoutesImporter) Import(ctx context.Context, p KomootImportParams) (*Kom
 			slog.Debug("komoot routes: duplicate found", "existing_id", dup.ExistingRouteID, "confidence", dup.Confidence)
 			result.Skipped++
 			tracker.Skipped(ctx, "duplicate", nil)
+			continue
+		}
+
+		// The account can have deleted the route since the import began.
+		if gone, err := deletedTours(ctx, p, database.KomootRoute, []Tour{tour}); err != nil {
+			result.fail(ctx, tracker, importutil.FailedEntryNotSaved, tour.Name, err)
+			continue
+		} else if gone[tour.ID] {
+			leaveOut(tracker, tour)
 			continue
 		}
 

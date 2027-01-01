@@ -46,7 +46,10 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 
 	// Build mapping: media UUID (filename without ext) → Skadia activity ID
 	// by reading activities.csv "Medien" column (pipe-separated UUID paths).
-	uuidToActivityID := buildMediaActivityMap(ctx, params)
+	uuidToActivityID, ofDeleted, err := buildMediaActivityMap(ctx, params)
+	if err != nil {
+		return result, err
+	}
 
 	hdr := CSVHeader(rows[0])
 	total := len(rows) - 1
@@ -74,7 +77,7 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 
 		mediaFmt := importutil.FileFormatFromName(relPath)
 		data, err := params.Source.ReadFile(relPath)
-		// Keep failed reads visible in the owner's history. If reading fails,
+		// Keep failed reads visible in the owner's history. Without the content,
 		// the extension still distinguishes a video from a photo.
 		contentType, _ := photofile.DetectMediaType(data, relPath)
 		importType := model.ImportTypePhoto
@@ -122,7 +125,8 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 				tracker.Completed(ctx, activityID)
 			}
 		} else {
-			orphanResult, orphanErr := params.ImportService.ProcessOrphanPhoto(ctx, params.UserID, data, photoMeta)
+			orphanResult, orphanErr := params.ImportService.ProcessOrphanPhotoWithOptions(ctx, params.UserID, data, photoMeta,
+				importer.PhotoProcessOptions{LeaveOut: ofDeleted[mediaUUID(relPath)]})
 			if orphanErr != nil {
 				reason := importutil.SafeErrorReason(orphanErr)
 				slog.Warn("strava media: ProcessOrphanPhoto failed", "module", "media", "row", i+1, "format", mediaFmt, "reason", importutil.LogReason(orphanErr))
@@ -137,6 +141,8 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 			case "matched":
 				result.Imported++
 				tracker.Completed(ctx, orphanResult.ActivityID)
+			case "left_out":
+				result.LeaveOut(ctx, tracker, importutil.ReviewMediaDeleted, "")
 			default:
 				result.Skipped++
 				tracker.Skipped(ctx, "duplicate", nil)
@@ -154,16 +160,17 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 
 // buildMediaActivityMap reads activities.csv and returns a map from media UUID
 // (filename stem, e.g. "e0e0e0e0-0007-4000-8000-000000000007") to Skadia activity ID.
-// Media claimed by rows of different activities is left out.
-func buildMediaActivityMap(ctx context.Context, params ImportParams) map[string]string {
-	m := make(map[string]string)
+// Media claimed by rows of different activities is left out. ofDeleted is the
+// media that only belongs to activities the account deleted.
+func buildMediaActivityMap(ctx context.Context, params ImportParams) (m map[string]string, ofDeleted map[string]bool, err error) {
+	m, ofDeleted = map[string]string{}, map[string]bool{}
 	if params.DB == nil {
-		return m
+		return m, ofDeleted, nil
 	}
 
 	rows, err := params.Source.ReadCSV("activities.csv")
 	if err != nil || len(rows) < 2 {
-		return m
+		return m, ofDeleted, nil
 	}
 
 	hdr := CSVHeader(rows[0])
@@ -172,9 +179,13 @@ func buildMediaActivityMap(ctx context.Context, params ImportParams) map[string]
 	stravaIDCol, hasIDCol := hdr["Aktivitäts-ID"]
 	if !hasMediaCol || !hasIDCol {
 		slog.Debug("strava media: activities.csv missing Medien/Aktivitäts-ID columns for media mapping")
-		return m
+		return m, ofDeleted, nil
 	}
 
+	deleted, err := deletedActivities(ctx, params, newExportRecordings(params.Source, rows[1:], hdr).rows)
+	if err != nil {
+		return nil, nil, err
+	}
 	for _, row := range rows[1:] {
 		if ctx.Err() != nil {
 			break
@@ -202,14 +213,19 @@ func buildMediaActivityMap(ctx context.Context, params ImportParams) map[string]
 				continue
 			}
 			owner, media := actID, mediaUUID(path)
+			if deleted[stravaID] {
+				ofDeleted[media] = true
+				continue
+			}
 			if other, claimed := m[media]; claimed && other != actID {
 				owner = ""
 			}
 			m[media] = owner
 		}
 	}
+	maps.DeleteFunc(ofDeleted, func(media string, _ bool) bool { _, claimed := m[media]; return claimed })
 	maps.DeleteFunc(m, func(_, owner string) bool { return owner == "" })
-	return m
+	return m, ofDeleted, nil
 }
 
 // mediaUUID returns the filename stem (UUID without extension) from a media path.

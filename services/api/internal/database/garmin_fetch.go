@@ -321,11 +321,10 @@ func forgetWantedDeletionsTx(ctx context.Context, tx pgx.Tx, userID, activityID 
 			SELECT ctid FROM deleted_recordings d
 			WHERE d.user_id = $1 AND d.deleted_at <= $2 AND (d.file_hash = ANY($3) OR EXISTS (
 				SELECT 1 FROM unnest($4::timestamptz[], $5::timestamptz[]) t(started_at, ended_at)
-				WHERE d.started_at BETWEEN t.started_at - $6::interval AND t.started_at + $6::interval
-				  AND (d.ended_at - d.started_at) - (t.ended_at - t.started_at) BETWEEN - $7::interval AND $7::interval))
+				WHERE `+deletedTimesSQL("t.started_at", "t.ended_at")+`))
 			ORDER BY file_hash, garmin_activity_id, started_at, ended_at FOR UPDATE)
 		DELETE FROM deleted_recordings d USING old WHERE d.ctid = old.ctid`,
-		userID, wantedSince, marks.hashes, marks.starts, marks.ends, RecordingStartTolerance, RecordingDurationTolerance); err != nil {
+		userID, wantedSince, marks.hashes, marks.starts, marks.ends); err != nil {
 		return fmt.Errorf("forget deleted recordings: %w", err)
 	}
 	return nil

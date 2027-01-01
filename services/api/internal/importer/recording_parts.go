@@ -99,12 +99,22 @@ type dividedImport struct {
 // findOrInsert finds the stored parts or creates them. It returns a result if
 // the recording is not divided.
 func (d *dividedImport) findOrInsert(ctx context.Context) (known *DividedResult, err error) {
+	ids := make([]int64, len(d.parts))
+	for i, p := range d.parts {
+		ids[i] = p.StravaActivityID
+	}
+	if err := d.s.wantAgain(ctx, d.userID, ids, &d.meta); err != nil {
+		return nil, err
+	}
 	if d.first, d.later, err = d.s.storedParts(ctx, d.userID, d.hash); err != nil {
 		return nil, err
 	}
 	if d.first == "" && len(d.later) == 0 {
 		if known, err := d.s.recognizeDivided(ctx, d.userID, d.parts); err != nil || known != nil {
 			return known, err
+		}
+		if err := d.s.admitNew(ctx, d.userID, database.ImportedRecording{FileHash: d.hash, StravaActivityIDs: ids}, &d.meta); err != nil {
+			return nil, err
 		}
 		if d.created, err = d.s.insertParts(ctx, d.userID, d.parts); err != nil {
 			return nil, err

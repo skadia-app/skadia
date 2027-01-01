@@ -128,10 +128,20 @@ func (r *ImportResult) SkipDeleted(ctx context.Context, tracker *database.Import
 	case !errors.Is(err, importer.ErrDeletedRecording):
 		return false
 	}
-	r.Skipped++
-	tracker.Skipped(ctx, "deleted", nil)
-	AddReview(&r.Review, reason, name())
+	r.LeaveOut(ctx, tracker, reason, name())
 	return true
+}
+
+// LeaveOut records an item that is left out because of what the account
+// deleted, for one of the Review reasons. name identifies it.
+func (r *ImportResult) LeaveOut(ctx context.Context, tracker *database.ImportTracker, reason, name string) {
+	r.Skipped++
+	skipped := "deleted"
+	if reason == ReviewSharedDeleted {
+		skipped = reason
+	}
+	tracker.Skipped(ctx, skipped, nil)
+	AddReview(&r.Review, reason, name)
 }
 
 // CountReplacedLegs runs once per file, even if several source rows
@@ -146,12 +156,12 @@ func (r *ImportResult) CountReplacedLegs(m *importer.MultisportResult) {
 // The history keeps its one entry for the whole recording.
 func (r *ImportResult) ReportMultisport(ctx context.Context, tracker *database.ImportTracker, m *importer.MultisportResult) {
 	if m.Status == "skipped" {
-		r.Skipped += max(1, m.DeletedLegs)
+		r.Skipped += max(1, len(m.DeletedLegs))
 		tracker.Skipped(ctx, "duplicate", &m.ParentID)
 		return
 	}
 	tracker.Completed(ctx, m.ParentID)
-	r.Skipped += m.DeletedLegs
+	r.Skipped += len(m.DeletedLegs)
 	if m.RecordingReplaced {
 		r.CountReplacedLegs(m)
 		return
@@ -220,6 +230,9 @@ const (
 	ReviewNotTrimmed    = "not_trimmed"         // the period the service lists does not fit the recording, which was stored as a whole
 	ReviewSameRecording = "shared_recording"    // the activity shares its recording with one just created and was not created itself
 	ReviewDeleted       = "deleted"             // the activity was deleted in Skadia and not created again
+	ReviewRouteDeleted  = "route_deleted"       // the route was deleted in Skadia and not created again
+	ReviewSharedDeleted = "recording_deleted"   // the activity belongs to a recording whose other activity was deleted, and was not created
+	ReviewMediaDeleted  = "media_deleted"       // the photo or video belongs to a deleted activity and fits no other one
 	ReviewLegsKept      = "legs_kept"           // the multisport activity was deleted but not its legs, so it was not created again
 	ReviewIDTaken       = "id_taken"            // another activity already has the ID the service gave this one
 	ReviewProfileFTP    = "profile_ftp"         // the FTP of the profile was kept and may not be that for cycling

@@ -559,19 +559,25 @@ func updateRouteTx(ctx context.Context, tx pgx.Tx, route *model.PlannedRoute, ex
 	return nil
 }
 
-// DeleteRoute removes a route. Returns pgx.ErrNoRows if the route does not exist or belongs to another user.
+// DeleteRoute removes a route, and remembers a planned Komoot tour as deleted.
+// Returns pgx.ErrNoRows if the route does not exist or belongs to another user.
 func (db *DB) DeleteRoute(ctx context.Context, id, userID string) error {
-	tag, err := db.Pool.Exec(ctx,
-		"DELETE FROM planned_routes WHERE id = $1 AND user_id = $2",
-		id, userID,
-	)
-	if err != nil {
+	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		var tour string
+		if err := tx.QueryRow(ctx, `DELETE FROM planned_routes WHERE id = $1 AND user_id = $2
+			RETURNING CASE WHEN source_platform = 'komoot' THEN COALESCE(source_id, '') ELSE '' END`, id, userID).Scan(&tour); err != nil {
+			return err
+		}
+		tourID, err := strconv.ParseInt(tour, 10, 64)
+		if err != nil {
+			return nil // no tour of Komoot
+		}
+		return rememberDeletedRecordingsTx(ctx, tx, userID, recordingMarks{entries: []string{KomootRoute.mark(tourID)}})
+	})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("delete route: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return pgx.ErrNoRows
-	}
-	return nil
+	return err
 }
 
 // DuplicateRoute creates a copy of an existing route owned by the same user.

@@ -4831,7 +4831,8 @@
         "alreadyPresent": "Déjà présent",
         "alreadyPresentCorrected": "Déjà présent, informations corrigées",
         "editsKept": "L'activité est rognée ou divisée, enregistrement non remplacé",
-        "deleted": "Activité supprimée dans Skadia",
+        "deleted": "Supprimé dans Skadia",
+        "recordingDeleted": "Appartient à un enregistrement que tu as supprimé dans Skadia",
         "sharedRecording": "Une autre activité de l'export avec le même enregistrement est déjà dans Skadia",
         "dateFiltered": "Hors de la période choisie",
         "dateUnreadable": "Date illisible",
@@ -4958,7 +4959,9 @@
     "dateRangeOptional": "Plage de dates (facultatif)",
     "skipDeleted": {
       "label": "Ignorer les activités supprimées",
-      "desc": "Les activités que tu as supprimées dans Skadia ne sont pas recréées."
+      "desc": "Les activités que tu as supprimées dans Skadia ne sont pas recréées.",
+      "descWithMedia": "Les activités que tu as supprimées dans Skadia ne sont pas recréées. Leurs photos et vidéos ne sont importées que si elles correspondent à l'heure d'une autre activité.",
+      "descWithRoutes": "Les activités et les itinéraires planifiés que tu as supprimés dans Skadia ne sont pas recréés."
     },
     "conflict": {
       "title": "Pour les activités déjà présentes :",
@@ -5034,8 +5037,14 @@
         "edits_kept_other": "{{count}} activités sont rognées ou divisées. Leurs enregistrements n'ont pas été remplacés par ceux de l'export.",
         "not_trimmed_one": "La période de {{count}} activité dans l'export ne correspond pas à son enregistrement. L'activité montre l'enregistrement entier avec ses valeurs. Tu peux la rogner dans l'éditeur.",
         "not_trimmed_other": "Les périodes de {{count}} activités dans l'export ne correspondent pas à leurs enregistrements. Les activités montrent l'enregistrement entier avec ses valeurs. Tu peux les rogner dans l'éditeur.",
-        "deleted_one": "{{count}} activité supprimée a été ignorée. Pour la recréer, relance l'import sans « Ignorer les activités supprimées ».",
-        "deleted_other": "{{count}} activités supprimées ont été ignorées. Pour les recréer, relance l'import sans « Ignorer les activités supprimées ».",
+        "deleted_one": "{{count}} activité supprimée a été ignorée. En général, un nouvel import sans « Ignorer les activités supprimées » la recrée.",
+        "deleted_other": "{{count}} activités supprimées ont été ignorées. En général, un nouvel import sans « Ignorer les activités supprimées » les recrée.",
+        "route_deleted_one": "{{count}} itinéraire supprimé a été ignoré. Pour le recréer, relance l'import sans « Ignorer les activités supprimées ».",
+        "route_deleted_other": "{{count}} itinéraires supprimés ont été ignorés. Pour les recréer, relance l'import sans « Ignorer les activités supprimées ».",
+        "recording_deleted_one": "{{count}} activité de l'export appartient à un enregistrement que tu as supprimé dans Skadia et a été ignorée. Pour réimporter l'enregistrement, relance l'import sans « Ignorer les activités supprimées ».",
+        "recording_deleted_other": "{{count}} activités de l'export appartiennent à des enregistrements que tu as supprimés dans Skadia et ont été ignorées. Pour réimporter les enregistrements, relance l'import sans « Ignorer les activités supprimées ».",
+        "media_deleted_one": "{{count}} photo ou vidéo d'une activité supprimée n'a pas été importée, car elle ne correspond à l'heure d'aucune autre activité.",
+        "media_deleted_other": "{{count}} photos et vidéos d'activités supprimées n'ont pas été importées, car elles ne correspondent à l'heure d'aucune autre activité.",
         "legs_kept_one": "{{count}} activité multisport n'a pas été recréée : tu l'as supprimée, mais tu as gardé ses parties.",
         "legs_kept_other": "{{count}} activités multisport n'ont pas été recréées : tu les as supprimées, mais tu as gardé leurs parties.",
         "shared_recording_one": "{{count}} activité de l'export provient du même enregistrement qu'une autre et n'a pas été créée séparément. Leurs heures ne divisent pas clairement l'enregistrement.",

@@ -118,6 +118,7 @@ func TestKomootLoginAndScanCountTheSameNewTours(t *testing.T) {
 		komoot.Tour{ID: 101, Type: "tour_recorded"},
 		komoot.Tour{ID: 102, Type: "tour_recorded"},
 		komoot.Tour{ID: 103, Type: "tour_planned"},
+		komoot.Tour{ID: 104, Type: "tour_recorded"},
 	)
 	a := newKomootAccount(t)
 	id := insertMinimalActivity(t, &database.DB{Pool: a.owner}, a.userID)
@@ -130,7 +131,15 @@ func TestKomootLoginAndScanCountTheSameNewTours(t *testing.T) {
 	if _, err := a.owner.Exec(t.Context(), `UPDATE activities SET komoot_tour_id = 102 WHERE id = $1`, otherID); err != nil {
 		t.Fatal(err)
 	}
-	want := KomootScanResult{TourCount: 3, RecordedCount: 2, PlannedCount: 1, NewCount: 1, HasCredentials: true}
+	// What this account deleted is not new. The next import leaves it out.
+	deleted := insertMinimalActivity(t, &database.DB{Pool: a.owner}, a.userID)
+	if _, err := a.owner.Exec(t.Context(), `UPDATE activities SET komoot_tour_id = 104 WHERE id = $1`, deleted); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.h.DB.DeleteActivity(a.ctx, a.userID, deleted); err != nil {
+		t.Fatal(err)
+	}
+	want := KomootScanResult{TourCount: 4, RecordedCount: 3, PlannedCount: 1, NewCount: 1, HasCredentials: true}
 
 	rec := a.serve(a.h.KomootLogin, `{"email":"rider@example.invalid","password":"synthetic-password","save_credentials":true}`)
 	var login struct {

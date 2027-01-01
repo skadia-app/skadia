@@ -29,6 +29,7 @@ import {
 import { ImportJobLog, useImportJobLog } from './ImportJobLog'
 import { ImportJobProgress } from './ImportJobProgress'
 import { ImportResults } from './ImportResults'
+import { SkipDeletedOption } from './SkipDeletedOption'
 import { useImportJobCompletion, useImportJobReconnect } from './useImportJobLifecycle'
 
 function errorText(error: unknown, t: TFunction): string {
@@ -72,6 +73,7 @@ export function KomootImportPanel() {
   const [importPlanned, setImportPlanned] = useState(true)
   const [importPhotos, setImportPhotos] = useState(true)
   const [conflictStrategy, setConflictStrategy] = useState<ConflictStrategy>('enrich_missing')
+  const [includeDeleted, setIncludeDeleted] = useState(false)
   const selectionRef = useRef<KomootImportSelection>({ importRecorded: true, importPlanned: true, importPhotos: true })
 
   // Import state
@@ -243,7 +245,7 @@ export function KomootImportPanel() {
         import_recorded: importRecorded,
         import_planned: importPlanned,
         import_photos: importPhotos,
-        options: { conflict_strategy: conflictStrategy },
+        options: { conflict_strategy: conflictStrategy, include_deleted: includeDeleted },
         delete_credentials_after: !saveCredentials,
       })
       if (attempt !== startAttemptRef.current) return
@@ -525,6 +527,8 @@ export function KomootImportPanel() {
                 </label>
               ))}
             </div>
+
+            <SkipDeletedOption includeDeleted={includeDeleted} onChange={setIncludeDeleted} also="routes" />
 
             <button
               onClick={handleStartImport}

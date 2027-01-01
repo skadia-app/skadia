@@ -17,17 +17,6 @@ func (db *DB) SetActivityKomootTourID(ctx context.Context, activityID string, to
 	return err
 }
 
-// CountNewKomootTours counts the tour IDs the user has no activity for yet.
-func (db *DB) CountNewKomootTours(ctx context.Context, userID string, tourIDs []int64) (int, error) {
-	var count int
-	err := db.Pool.QueryRow(ctx,
-		`SELECT count(*) FROM unnest($2::bigint[]) AS tour(id)
-		 WHERE NOT EXISTS (SELECT 1 FROM activities WHERE user_id = $1 AND komoot_tour_id = tour.id)`,
-		userID, tourIDs,
-	).Scan(&count)
-	return count, err
-}
-
 // GetActivityIDByKomootTourID returns the activity ID for a given Komoot tour ID.
 func (db *DB) GetActivityIDByKomootTourID(ctx context.Context, userID string, tourID int64) (string, error) {
 	var id string

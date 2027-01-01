@@ -203,7 +203,7 @@ var GDPRRegistry = map[string]TableCategory{
 	// hotfolder_imports removed — table never existed in DB (stale aspirational entry, Mig cleanup)
 	"import_queue":                         System, // transiente Import-Queue
 	"import_ignored_photos":                System, // fingerprints of photos the import queue leaves out
-	"deleted_recordings":                   System, // file, Garmin ID and times of deleted recordings, for automatic imports
+	"deleted_recordings":                   System, // file, service IDs and times of deleted recordings, and the Komoot IDs of deleted routes, for imports
 	"komoot_credentials":                   System,
 	"garmin_connections":                   System,
 	"garmin_entries":                       System, // which activity belongs to which Garmin entry, for imports

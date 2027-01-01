@@ -17,7 +17,7 @@ type importOptionsRequest struct {
 	Through    *string                   `json:"date_to"`
 	Strategy   importer.ConflictStrategy `json:"conflict_strategy"`
 
-	// IncludeDeleted imports deleted activities of a Garmin export again.
+	// IncludeDeleted imports deleted activities and planned tours again.
 	IncludeDeleted bool `json:"include_deleted"`
 
 	// Older API clients send inclusive RFC 3339 instants under the Go field names.

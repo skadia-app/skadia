@@ -50,6 +50,9 @@ type PhotoProcessOptions struct {
 	NetStorageFileID          string
 	// FoundByTime says that the activity was found with PhotoSearchTime.
 	FoundByTime bool
+	// LeaveOut says that the activity the service lists the photo for was
+	// deleted. Without another one the photo is not queued.
+	LeaveOut bool
 	// ListedByService says that the service lists the photo for the activity. A
 	// photo that an earlier import attached to the whole multisport recording
 	// or to another leg of it then moves to this leg.
@@ -555,6 +558,9 @@ func (s *Service) findOrInsertActivity(ctx context.Context, userID string, data 
 	if data.FileHash == "" && len(fileBytes) > 0 {
 		data.FileHash = fmt.Sprintf("%x", sha256.Sum256(fileBytes))
 	}
+	if err := s.wantAgain(ctx, userID, nil, meta); err != nil {
+		return "", false, err
+	}
 	// 1. Duplicate check (Tier 1)
 	match, err := checkTier1(ctx, s.DB, userID, fileBytes, data, *meta)
 	if err != nil {
@@ -570,7 +576,12 @@ func (s *Service) findOrInsertActivity(ctx context.Context, userID string, data 
 
 	// Only after the search for an activity: if it was deleted since, the
 	// deletion is visible now.
-	if err := s.refuseDeleted(ctx, userID, data.FileHash, nil, meta); err != nil {
+	recording := database.ImportedRecording{FileHash: data.FileHash}
+	if meta.StravaActivityID > 0 && len(data.Streams) > 0 {
+		// An export can hold the recording a second time in another file.
+		recording.Start, recording.End = data.StartedAt, data.EndedAt
+	}
+	if err := s.admitNew(ctx, userID, recording, meta); err != nil {
 		return "", false, err
 	}
 
@@ -610,26 +621,45 @@ func (s *Service) findOrInsertActivity(ctx context.Context, userID string, data 
 // and the import leaves it out.
 var ErrDeletedRecording = errors.New("activity of this recording was deleted")
 
-// refuseDeleted returns ErrDeletedRecording for a recording without an activity
-// if the account deleted it and the import skips such recordings.
-func (s *Service) refuseDeleted(ctx context.Context, userID, fileHash string, legHashes []string, meta *ImportMetadata) error {
+// importedRecording adds to r what meta says about the recording.
+func importedRecording(r database.ImportedRecording, meta *ImportMetadata) database.ImportedRecording {
+	r.GarminActivityID, r.KomootTourID, r.ParentID, r.WantedSince = meta.GarminActivityID, max(0, meta.KomootTourID), meta.ParentID, meta.WantedSince
+	r.Shared = meta.SharedRecording
+	r.StravaActivityIDs = slices.DeleteFunc(append([]int64{meta.StravaActivityID}, r.StravaActivityIDs...), func(id int64) bool { return id <= 0 })
+	return r
+}
+
+// wantAgain comes first in an import that creates deleted activities again. From
+// then on its entries no longer count as deleted, even if it is interrupted or
+// finds the recording under another entry.
+func (s *Service) wantAgain(ctx context.Context, userID string, legIDs []int64, meta *ImportMetadata) error {
+	if meta.SkipDeleted {
+		return nil
+	}
+	return s.DB.ForgetDeletedEntries(ctx, userID, importedRecording(database.ImportedRecording{StravaActivityIDs: legIDs}, meta))
+}
+
+// admitNew is asked before the import creates an activity for a recording that
+// has none. It returns ErrDeletedRecording if the account deleted it and the
+// import skips such recordings.
+func (s *Service) admitNew(ctx context.Context, userID string, r database.ImportedRecording, meta *ImportMetadata) error {
 	if !meta.SkipDeleted {
 		return nil
 	}
+	r = importedRecording(r, meta)
 	deleted := meta.legDeleted
 	if !deleted {
 		var err error
-		deleted, err = s.DB.IsDeletedRecording(ctx, userID, database.ImportedRecording{
-			FileHash: fileHash, GarminActivityID: meta.GarminActivityID, LegHashes: legHashes, ParentID: meta.ParentID, WantedSince: meta.WantedSince,
-		})
-		if err != nil {
+		if deleted, err = s.DB.IsDeletedRecording(ctx, userID, r); err != nil || !deleted {
 			return err
 		}
 	}
-	if deleted {
-		return ErrDeletedRecording
+	// Its entries can be unknown so far, for example if the recording had been
+	// imported from another service.
+	if err := s.DB.RememberDeletedEntries(ctx, userID, r); err != nil {
+		return err
 	}
-	return nil
+	return ErrDeletedRecording
 }
 
 func (s *Service) startActivity(ctx context.Context, userID, id string, data *model.ActivityData, meta ImportMetadata) (*ActivityResult, error) {

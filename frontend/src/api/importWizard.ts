@@ -8,7 +8,7 @@ export interface ImportOptions {
   date_from?: string // ISO date string "YYYY-MM-DD"
   date_to?: string
   conflict_strategy: ConflictStrategy
-  /** Creates deleted activities of a Garmin export again. */
+  /** Creates again what the account has deleted. */
   include_deleted?: boolean
 }
 
