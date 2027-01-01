@@ -11436,7 +11436,7 @@
           "summary": "Gear {{gear}} ausmustern"
         },
         "set_activity_gear": {
-          "summary": "Gear {{gear}} der Aktivität {{activity}} als primäres Gear zuweisen"
+          "summary": "Gear {{gear}} der Aktivität {{activity}} als primäres Gear zuweisen. Ein bisheriges primäres Gear wird ersetzt."
         },
         "add_gear_component": {
           "summary": "Komponente {{component}} ({{type}}) zu Gear {{gear}} hinzufügen"
@@ -11458,9 +11458,9 @@
           "summary_other": "Standardbedingungen von Gear {{gear}} ersetzen ({{count}} Bedingungen)"
         },
         "batch_set_activity_gear": {
-          "summary": "Gear {{gear}} für {{count}} Aktivitäten als primäres Gear setzen",
-          "summary_one": "Gear {{gear}} für {{count}} Aktivität als primäres Gear setzen",
-          "summary_other": "Gear {{gear}} für {{count}} Aktivitäten als primäres Gear setzen"
+          "summary": "Gear {{gear}} für {{count}} Aktivitäten als primäres Gear setzen. Ein bisheriges primäres Gear wird ersetzt.",
+          "summary_one": "Gear {{gear}} für {{count}} Aktivität als primäres Gear setzen. Ein bisheriges primäres Gear wird ersetzt.",
+          "summary_other": "Gear {{gear}} für {{count}} Aktivitäten als primäres Gear setzen. Ein bisheriges primäres Gear wird ersetzt."
         },
         "record_health_metric": {
           "summary": "{{metric}} = {{value}} für {{date}} erfassen",

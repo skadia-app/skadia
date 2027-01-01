@@ -11436,7 +11436,7 @@
           "summary": "Retirer l’équipement {{gear}} du service"
         },
         "set_activity_gear": {
-          "summary": "Attribuer {{gear}} comme équipement principal à l’activité {{activity}}"
+          "summary": "Attribuer {{gear}} comme équipement principal à l’activité {{activity}}. Un éventuel équipement principal précédent est remplacé."
         },
         "add_gear_component": {
           "summary": "Ajouter le composant {{component}} ({{type}}) à l’équipement {{gear}}"
@@ -11458,9 +11458,9 @@
           "summary_other": "Remplacer les conditions d’attribution par défaut de l’équipement {{gear}} ({{count}} conditions)"
         },
         "batch_set_activity_gear": {
-          "summary": "Définir {{gear}} comme équipement principal pour {{count}} activités",
-          "summary_one": "Définir {{gear}} comme équipement principal pour {{count}} activité",
-          "summary_other": "Définir {{gear}} comme équipement principal pour {{count}} activités"
+          "summary": "Définir {{gear}} comme équipement principal pour {{count}} activités. Un éventuel équipement principal précédent est remplacé.",
+          "summary_one": "Définir {{gear}} comme équipement principal pour {{count}} activité. Un éventuel équipement principal précédent est remplacé.",
+          "summary_other": "Définir {{gear}} comme équipement principal pour {{count}} activités. Un éventuel équipement principal précédent est remplacé."
         },
         "record_health_metric": {
           "summary": "Enregistrer {{metric}} = {{value}} pour le {{date}}",

@@ -11436,7 +11436,7 @@
           "summary": "Ritira il Gear {{gear}}"
         },
         "set_activity_gear": {
-          "summary": "Assegna il Gear {{gear}} all'attività {{activity}} come principale"
+          "summary": "Assegna il Gear {{gear}} all'attività {{activity}} come principale. Un eventuale Gear principale precedente viene sostituito."
         },
         "add_gear_component": {
           "summary": "Aggiungi il componente {{component}} ({{type}}) al Gear {{gear}}"
@@ -11458,9 +11458,9 @@
           "summary_other": "Sostituisci le condizioni predefinite del Gear {{gear}} ({{count}} condizioni)"
         },
         "batch_set_activity_gear": {
-          "summary": "Imposta il Gear {{gear}} come principale per {{count}} attività",
-          "summary_one": "Imposta il Gear {{gear}} come principale per {{count}} attività",
-          "summary_other": "Imposta il Gear {{gear}} come principale per {{count}} attività"
+          "summary": "Imposta il Gear {{gear}} come principale per {{count}} attività. Un eventuale Gear principale precedente viene sostituito.",
+          "summary_one": "Imposta il Gear {{gear}} come principale per {{count}} attività. Un eventuale Gear principale precedente viene sostituito.",
+          "summary_other": "Imposta il Gear {{gear}} come principale per {{count}} attività. Un eventuale Gear principale precedente viene sostituito."
         },
         "record_health_metric": {
           "summary": "Registra {{metric}} = {{value}} per il {{date}}",

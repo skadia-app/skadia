@@ -164,7 +164,7 @@ func RetireGearTool() *Tool {
 func SetActivityGearTool() *Tool {
 	return &Tool{
 		Name:                 "set_activity_gear",
-		Description:          "Assign an owned gear item as the primary gear for an owned activity after user confirmation.",
+		Description:          "Assign an owned gear item as the primary gear of an owned activity after user confirmation, replacing any previous primary gear.",
 		InputSchema:          setActivityGearInputSchema,
 		Permission:           PermissionWriteSafe,
 		RequiresConfirmation: true,
@@ -617,7 +617,7 @@ func summarizeSetActivityGear(ctx context.Context, deps *Deps, userID string, ar
 		return WriteSummary{}, err
 	}
 	return WriteSummary{
-		Text:   fmt.Sprintf("Assign gear %s to activity %s as primary", gearName, activityName),
+		Text:   fmt.Sprintf("Assign gear %s to activity %s as primary. Any previous primary gear is replaced.", gearName, activityName),
 		Params: params,
 	}, nil
 }

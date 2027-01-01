@@ -301,6 +301,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - If the database fails while tags are checked before merging, Skadia reports an error instead of a conflict with a rule.
 - Saving a health value in chat and checking a rule at the same time no longer hold each other up when few database connections are free.
 - If the database connection breaks for a moment just as a change from the chat is saved, the work that follows still runs, for example updating gear mileage or the weather of a tagged place.
+- When you set the main gear of activities in chat, the confirmation says that any previous main gear is replaced.
 - A ride may deviate from the line of a segment by 30 m at every latitude. The limit used to shrink with the distance from the equator, to about 20 m in the Alps, so rides with less exact GPS were missing. Recalculate a segment to find earlier rides.
 - A ride no longer counts for a segment if it leaves out a long straight part, for example the straight road back of a loop. Times already found stay until the segment is recalculated or the activity is processed again.
 - Importing a segment no longer skips it because of an existing one that passes the same points but takes a different way between them.
