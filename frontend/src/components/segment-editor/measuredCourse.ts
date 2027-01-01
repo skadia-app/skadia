@@ -1,8 +1,9 @@
 import { locateDistance } from '@/hooks/routePlanner/routeAxis'
-import { lngNear, nearestPointOnPolyline, normalizeLng } from '@/lib/catmull-rom'
+import { lngNear, normalizeLng } from '@/lib/catmull-rom'
 import { cumulativeDistancesM, EARTH_RADIUS_M, haversineM } from '@/lib/geoUtils'
 import { unwrapSegmentLine } from '@/lib/segmentCourse'
 import type { ScreenPoint } from './drawnLine'
+import { linePasses } from './linePasses'
 
 export type CoursePoint = [lng: number, lat: number]
 export type CourseRange = [startM: number, endM: number]
@@ -62,7 +63,7 @@ function edgeMetres(distances: number[], i: number, t: number) {
   return distances[i] + t * (distances[i + 1] - distances[i])
 }
 
-/** Each continuous pass through the hit circle competes at its closest screen point. */
+/** Each pass of the line through the hit circle competes at its closest screen point. */
 export function tappedMetres(
   { mapCoords, distancesM }: MeasuredCourse,
   previousM: number,
@@ -71,21 +72,9 @@ export function tappedMetres(
   radius: number,
 ) {
   let nearest: number | null = null
-  let pass: { at: number; offset: number } | null = null
-  const offset = ([x, y]: ScreenPoint) => Math.hypot(x - tap[0], y - tap[1])
-  let a = project(mapCoords[0])
-  for (let i = 1; i < mapCoords.length; i++) {
-    const b = project(mapCoords[i])
-    const hit = nearestPointOnPolyline(tap, [a, b])
-    const distance = offset(hit.point)
-    if (distance <= radius && (!pass || distance < pass.offset)) {
-      pass = { at: edgeMetres(distancesM, i - 1, hit.t), offset: distance }
-    }
-    if (pass && (offset(b) > radius || i === mapCoords.length - 1)) {
-      if (nearest === null || Math.abs(pass.at - previousM) < Math.abs(nearest - previousM)) nearest = pass.at
-      pass = null
-    }
-    a = b
+  for (const { closest } of linePasses(mapCoords.map(project), tap, radius)) {
+    const at = edgeMetres(distancesM, closest.edge, closest.t)
+    if (nearest === null || Math.abs(at - previousM) < Math.abs(nearest - previousM)) nearest = at
   }
   return nearest
 }
