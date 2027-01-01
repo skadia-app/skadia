@@ -190,21 +190,21 @@ func (h *Handler) KomootScan(w http.ResponseWriter, r *http.Request) {
 }
 
 // countKomootTours counts the tours by type. New are the recorded tours the
-// account has no activity for yet.
+// account has no activity for yet and did not delete.
 func (h *Handler) countKomootTours(ctx context.Context, userID string, tours []komoot.Tour) (KomootScanResult, error) {
 	result := KomootScanResult{TourCount: len(tours)}
-	var recorded []int64
+	var recorded []komoot.Tour
 	for _, t := range tours {
 		switch t.Type {
 		case "tour_recorded":
-			recorded = append(recorded, t.ID)
+			recorded = append(recorded, t)
 		case "tour_planned":
 			result.PlannedCount++
 		}
 	}
 	result.RecordedCount = len(recorded)
 	var err error
-	result.NewCount, err = h.DB.CountNewKomootTours(ctx, userID, recorded)
+	result.NewCount, err = h.DB.CountNewEntries(ctx, userID, database.KomootTour, komoot.ListedTours(recorded))
 	return result, err
 }
 

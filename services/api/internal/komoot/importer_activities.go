@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -83,6 +84,11 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 		recorded = append(recorded, t)
 	}
 
+	deleted, err := deletedTours(ctx, p, database.KomootTour, recorded)
+	if err != nil {
+		return result, fmt.Errorf("komoot activities: %w", err)
+	}
+
 	total := len(recorded)
 	slog.Info("komoot activities: found tours to import", "count", total)
 
@@ -107,6 +113,12 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 		if !p.Options.InDateRange(tour.Date) {
 			result.Skipped++
 			tracker.Skipped(ctx, "date_filtered", nil)
+			continue
+		}
+
+		name := func() string { return tour.Name }
+		if deleted[tour.ID] {
+			result.SkipDeleted(ctx, tracker, importer.ErrDeletedRecording, name)
 			continue
 		}
 
@@ -145,15 +157,21 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 				}
 				store := importer.RecordingStore(p.ShadowFS, p.UserID, filename, hashStr, fileBytes, importer.MultisportActivitySchemaTagsInput(format, "komoot", sessions))
 				ms, msErr := p.ImportService.ProcessMultisport(ctx, p.UserID, sessions, fileBytes, hashStr, format, filename,
-					importer.ImportMetadata{SaveOriginal: store, KomootTourID: tour.ID, RecordingTitle: tour.Name, SourcePlatform: "komoot", ConflictStrategy: p.Options.ConflictStrategy})
+					importer.ImportMetadata{SaveOriginal: store, KomootTourID: tour.ID, RecordingTitle: tour.Name, SourcePlatform: "komoot", ConflictStrategy: p.Options.ConflictStrategy, SkipDeleted: !p.Options.IncludeDeleted})
 				if ms != nil {
 					result.TourActivityMap[tour.ID] = ms.ParentID
+				}
+				if result.SkipDeleted(ctx, tracker, msErr, name) {
+					continue
 				}
 				if msErr != nil {
 					result.fail(ctx, tracker, importutil.ActivitySaveFailure(msErr), tour.Name, msErr)
 					continue
 				}
 				tracker.KeptEdits(ms.EditsKept)
+				for range ms.DeletedLegs {
+					importutil.AddReview(&result.Review, importutil.ReviewDeleted, tour.Name)
+				}
 				result.ReportMultisport(ctx, tracker, ms)
 				continue
 			}
@@ -168,7 +186,7 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 			data, platformMapping, platformMapped, summaryOnly = activityDataFromKomootTourWithRecorder(tour, fileBytes, format, p.UserID, importmetrics.RecordUnmappedSport)
 		}
 
-		meta := importer.ImportMetadata{SummaryOnly: summaryOnly, KomootTourID: tour.ID, SourcePlatform: "komoot", ConflictStrategy: p.Options.ConflictStrategy, PreserveExistingSport: true}
+		meta := importer.ImportMetadata{SummaryOnly: summaryOnly, KomootTourID: tour.ID, SourcePlatform: "komoot", ConflictStrategy: p.Options.ConflictStrategy, PreserveExistingSport: true, SkipDeleted: !p.Options.IncludeDeleted}
 		if platformMapped {
 			meta.PlatformSport = reportedSport(platformMapping)
 			meta.PlatformSport.Apply(data)
@@ -190,6 +208,9 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 			// The photo importer also needs IDs of duplicate tours.
 			result.TourActivityMap[tour.ID] = actResult.ActivityID
 			tracker.KeptEdits(actResult.EditsKept)
+		}
+		if result.SkipDeleted(ctx, tracker, processErr, name) {
+			continue
 		}
 		if processErr != nil {
 			failure := importutil.ActivitySaveFailure(processErr)
@@ -328,6 +349,28 @@ func (i *ActivitiesImporter) listActivityTours(ctx context.Context, p KomootImpo
 		knownIDs = nil
 	}
 	return i.Client.ListTours(ctx, knownIDs)
+}
+
+// ListedTours returns what identifies the tours in the list. Only recorded ones
+// have a period.
+func ListedTours(tours []Tour) []database.ListedEntry {
+	entries := make([]database.ListedEntry, len(tours))
+	for i, tour := range tours {
+		entries[i].ID = tour.ID
+		if tour.Type == "tour_recorded" && !tour.Date.IsZero() {
+			entries[i].Start, entries[i].End = tour.Date, tour.Date.Add(time.Duration(tour.Duration)*time.Second)
+		}
+	}
+	return entries
+}
+
+// deletedTours returns the tours that the import leaves out because the account
+// deleted what was imported from them.
+func deletedTours(ctx context.Context, p KomootImportParams, kind database.EntryKind, tours []Tour) (map[int64]bool, error) {
+	if p.Options.IncludeDeleted {
+		return nil, nil
+	}
+	return p.DB.DeletedEntries(ctx, p.UserID, kind, ListedTours(tours))
 }
 
 // buildKnownKomootIDs fetches all known komoot_tour_ids for a user (for incremental sync).
