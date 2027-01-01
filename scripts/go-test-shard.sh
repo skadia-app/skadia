@@ -12,18 +12,20 @@
 # side, one per line. The groups and their shards:
 #   handler   handler-1 handler-2 account-modes-1
 #   database  database-1 database-2 rest-3 account-modes-2
-#   migrate   rest-1-migrate
+#   migrate   migrate-1 migrate-2 migrate-3
 #   rest      rest-1-other rest-2 server-takeover
 # Shards of the race detector workflow, one in each job:
 #   handler-1 handler-2 database rest-1 rest-2 rest-3 account-modes
 #   server-takeover
 #
-# Both workflows split handler. Only the test workflow splits database and
-# account-modes.
+# Both workflows split handler. Only the test workflow splits database,
+# internal/migrate and account-modes.
 # Each split uses one expression on the test name: part 1 runs the tests that
 # match it (-run), part 2 those that do not (-skip). A test matches or it
 # does not, so every test runs in exactly one part, also one added later,
-# and it changes its part only when it is renamed.
+# and it changes its part only when it is renamed. internal/migrate has three
+# parts: the tests with the longer prefix, the others with the shorter one,
+# and the rest.
 #
 # The other packages are split in three parts of about the same run time:
 # the packages listed in rest_seconds first, longest first, then all others,
@@ -31,7 +33,8 @@
 # entry moves only packages that take no time worth mentioning. The
 # migrations package is left out: it has its own job. The test workflow
 # runs internal/migrate separately from the other packages of rest-1,
-# while the race workflow keeps rest-1 intact.
+# while the race workflow keeps rest-1 intact. The tests of that package keep
+# one processor each busy for minutes, so its parts run side by side.
 #
 # account-modes and server-takeover each run one test of cmd/api alone: the
 # comparison of the account modes and the takeover between two servers. Both
@@ -51,6 +54,10 @@ set -euo pipefail
 # Change them when the run times of the two parts drift apart.
 handler_split='^Test[A-FTV]'
 database_split='^Test[A-K]'
+# Three parts of similar length: the tests of the account rules, the other
+# tests named TestMigration_, and all others.
+migrate_rules='^TestMigration_AccountRules'
+migrate_tests='^TestMigration_'
 
 # The tests with a shard of their own and their package.
 modes_test=TestAccountModes
@@ -85,7 +92,7 @@ internal/valuecheck 6
 '
 
 usage() {
-    echo "usage: $0 [--test-flags] <handler-1|handler-2|database[-1|-2]|rest-1|rest-1-migrate|rest-1-other|rest-2|rest-3|account-modes[-1|-2]|server-takeover>" >&2
+    echo "usage: $0 [--test-flags] <handler-1|handler-2|database[-1|-2]|migrate-1|migrate-2|migrate-3|rest-1|rest-1-other|rest-2|rest-3|account-modes[-1|-2]|server-takeover>" >&2
     echo "       $0 --shards <handler|database|migrate|rest>" >&2
     exit 2
 }
@@ -98,7 +105,7 @@ if [ "${1:-}" = "--shards" ]; then
         # The database tests are short enough for a third shard next to them.
         database) printf '%s\n' database-1 database-2 rest-3 account-modes-2 ;;
         # Keep the slow migration package on its own runner.
-        migrate) printf '%s\n' rest-1-migrate ;;
+        migrate) printf '%s\n' migrate-1 migrate-2 migrate-3 ;;
         rest) printf '%s\n' rest-1-other rest-2 server-takeover ;;
         *) usage ;;
     esac
@@ -116,9 +123,9 @@ shard="$1"
 select=()
 case "$shard" in
     database) packages=database ;;
-    rest-1 | rest-1-migrate | rest-1-other | rest-2 | rest-3)
+    rest-1 | rest-1-other | rest-2 | rest-3)
         packages="$shard"
-        case "$shard" in rest-1-migrate | rest-1-other) packages="rest-1" ;; esac
+        if [ "$shard" = rest-1-other ]; then packages="rest-1"; fi
         select=(-skip "^($modes_test|$takeover_test)\$")
         ;;
     account-modes)
@@ -136,6 +143,18 @@ case "$shard" in
     server-takeover)
         packages=single
         select=(-run "^$takeover_test\$")
+        ;;
+    migrate-1)
+        packages=migrate
+        select=(-run "$migrate_rules")
+        ;;
+    migrate-2)
+        packages=migrate
+        select=(-run "$migrate_tests" -skip "$migrate_rules")
+        ;;
+    migrate-3)
+        packages=migrate
+        select=(-skip "$migrate_tests")
         ;;
     handler-1)
         packages=handler
@@ -182,6 +201,7 @@ while IFS= read -r pkg; do
         *)
             rest+=("$pkg")
             if [ "$packages" = single ] && [ "$pkg" = "$module/$single_package" ]; then selected+=("$pkg"); fi
+            if [ "$packages" = migrate ] && [ "$pkg" = "$module/internal/migrate" ]; then selected+=("$pkg"); fi
             ;;
     esac
 done <<<"$list"
@@ -216,10 +236,7 @@ case "$packages" in
         split_rest
         for pkg in "${rest[@]}"; do
             if [ "rest-${part["$pkg"]}" = "$packages" ]; then
-                case "$shard" in
-                    rest-1-migrate) [ "$pkg" = "$module/internal/migrate" ] || continue ;;
-                    rest-1-other) [ "$pkg" != "$module/internal/migrate" ] || continue ;;
-                esac
+                if [ "$shard" = rest-1-other ] && [ "$pkg" = "$module/internal/migrate" ]; then continue; fi
                 selected+=("$pkg")
             fi
         done

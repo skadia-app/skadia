@@ -208,7 +208,7 @@ jobs:
 
       - name: Check the test selection of the split packages
         # With the Go toolchain of the service and a throwaway package: the
-        # two parts of a split package run every test exactly once between
+        # parts of a split package run every test exactly once between
         # them (flags: scripts/go-test-shard.sh --test-flags). Last in the
         # job, so that a failure here does not keep a push to main from
         # saving the caches.
@@ -231,7 +231,7 @@ jobs:
       matrix:
         # Each job runs the shards of its group side by side. Shards of a
         # group, package and test selection: scripts/go-test-shard.sh.
-        # The shard containing internal/migrate gets its own runner.
+        # The shards of internal/migrate get their own runner.
         group: [handler, database, migrate, rest]
         # Three rounds in the full runs, one otherwise.
         round: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '[1, 2, 3]' || '[1]') }}
@@ -294,7 +294,7 @@ jobs:
         # needs no database and overlaps with the image download; the test
         # step then runs the packages of a shard one after the other. Same
         # coverage flags as the test step, whose instrumented builds share
-        # no cache entries with plain ones. The two shards of a split
+        # no cache entries with plain ones. The shards of a split
         # package name the same package, which is listed and compiled once:
         # the part is chosen when the tests run.
         env:
