@@ -1,7 +1,7 @@
 import { type ReactNode, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AgentRights, AgentRightsCatalog, CatalogReadScope, CatalogWriteTool } from '@/api/agentAccess'
-import Toggle from '@/components/Toggle'
+import { SwitchRow } from '@/components/ui/SwitchRow'
 
 const KEY = 'components.agentRights'
 const BOX =
@@ -17,46 +17,6 @@ interface AgentRightsEditorProps {
 export function withName(list: string[], name: string, included: boolean): string[] {
   const rest = list.filter(item => item !== name)
   return included ? [...rest, name] : rest
-}
-
-interface SwitchRowProps {
-  label: string
-  /** Name of the switch where the label alone is ambiguous. */
-  switchLabel?: string
-  description: ReactNode
-  checked: boolean
-  disabled?: boolean
-  className?: string
-  onChange: (checked: boolean) => void
-}
-
-export function SwitchRow({
-  label,
-  switchLabel = label,
-  description,
-  checked,
-  disabled,
-  className = '',
-  onChange,
-}: SwitchRowProps) {
-  const descriptionId = useId()
-  return (
-    <div className={`flex items-start justify-between gap-4 ${className}`}>
-      <div className="min-w-0 flex-1">
-        <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{label}</div>
-        <div id={descriptionId} className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
-          {description}
-        </div>
-      </div>
-      <Toggle
-        checked={checked}
-        onChange={onChange}
-        disabled={disabled}
-        aria-label={switchLabel}
-        aria-describedby={descriptionId}
-      />
-    </div>
-  )
 }
 
 interface AgentReadScopesEditorProps {
