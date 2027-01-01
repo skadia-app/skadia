@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import { useWindowFileImport } from '@/hooks/useFileInput'
 import { getHotfolderSettings } from '@/api/settings'
-import { fetchImportQueueCount } from '@/api/importQueue'
+import { useImportQueueCount } from '@/hooks/useImportQueueCount'
 import { FileIcon, UploadIcon } from './importHub/icons'
 import { ImportHubMenu } from './importHub/ImportHubMenu'
 import { UploadStateView } from './importHub/UploadStateView'
@@ -42,12 +42,7 @@ export default function ImportHub() {
   const containerRef = useRef<HTMLDivElement>(null)
 
   // Queue count badge
-  const { data: queueCount = 0 } = useQuery({
-    queryKey: ['import-queue-count'],
-    queryFn: fetchImportQueueCount,
-    staleTime: 60_000,
-    retry: false,
-  })
+  const { data: queueCount = 0 } = useImportQueueCount()
 
   const { uploadState, setUploadState, handleFiles, cancelUploads } = useImportHubUpload()
 
