@@ -620,7 +620,7 @@ func TestMobileExchangeWrongVerifierDoesNotConsumeCode(t *testing.T) {
 
 	code := "mobile-pkce-code-" + uuid.NewString()
 	verifier := "correct-verifier"
-	if err := db.CreateAuthCode(ctx, uuid.MustParse(userID), HashToken(code), computeS256Challenge(verifier), "", time.Now().Add(time.Minute)); err != nil {
+	if err := db.CreateAuthCode(ctx, uuid.MustParse(userID), 0, HashToken(code), computeS256Challenge(verifier), "", time.Now().Add(time.Minute)); err != nil {
 		t.Fatalf("create auth code: %v", err)
 	}
 
@@ -913,7 +913,7 @@ func TestIssueJWTProducesToken(t *testing.T) {
 		secret[i] = byte(i)
 	}
 
-	token, err := IssueJWT("user-123", false, true, false, secret)
+	token, err := IssueJWT("user-123", false, true, false, 0, secret)
 	if err != nil {
 		t.Fatalf("IssueJWT failed: %v", err)
 	}
@@ -932,8 +932,8 @@ func TestIssueJWTProducesToken(t *testing.T) {
 func TestIssueJWTDifferentUsers(t *testing.T) {
 	secret := make([]byte, 32)
 
-	t1, _ := IssueJWT("user-a", false, true, false, secret)
-	t2, _ := IssueJWT("user-b", false, true, false, secret)
+	t1, _ := IssueJWT("user-a", false, true, false, 0, secret)
+	t2, _ := IssueJWT("user-b", false, true, false, 0, secret)
 
 	if t1 == t2 {
 		t.Error("different users should produce different JWTs")
@@ -1375,7 +1375,7 @@ func TestListMySessionsIsCurrent(t *testing.T) {
 	familyID := uuid.New().String()
 	expiresAt := time.Now().Add(RefreshTokenExpiry)
 
-	err = db.CreateRefreshToken(ctx, userID, familyID, tokenHash, "test-agent", net.IPv4(127, 0, 0, 1), expiresAt)
+	err = db.CreateRefreshToken(ctx, userID, 0, familyID, tokenHash, "test-agent", net.IPv4(127, 0, 0, 1), expiresAt)
 	if err != nil {
 		t.Fatalf("CreateRefreshToken: %v", err)
 	}

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
@@ -136,6 +137,10 @@ func RegisterRuleWriteTools(reg *Registry) {
 func CreateAutomationRuleTool() *Tool {
 	return &Tool{
 		Name:                 "create_automation_rule",
+		Group:                GroupAutomationTags,
+		Rights:               rightsIn(agent.ScopeTags),
+		ForeignText:          ForeignTextNone,
+		Impact:               impactBroadSingle,
 		Description:          "Create an automation rule after user confirmation.",
 		InputSchema:          createAutomationRuleInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -153,6 +158,10 @@ func UpdateAutomationRuleTool() *Tool {
 	prepare := prepareRuleEdit(nil)
 	return &Tool{
 		Name:                 "update_automation_rule",
+		Group:                GroupAutomationTags,
+		Rights:               rightsIn(agent.ScopeTags),
+		ForeignText:          ForeignTextNone,
+		Impact:               impactBroadSingle,
 		Description:          "Update an automation rule after user confirmation.",
 		InputSchema:          updateAutomationRuleInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -169,6 +178,10 @@ func UpdateAutomationRuleTool() *Tool {
 func DeleteAutomationRuleTool() *Tool {
 	return &Tool{
 		Name:                 "delete_automation_rule",
+		Group:                GroupAutomationTags,
+		Rights:               rightsIn(agent.ScopeTags),
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
 		Description:          "Delete an automation rule after user confirmation.",
 		InputSchema:          ruleIDInputSchema,
 		Permission:           PermissionWriteDestructive,
@@ -183,17 +196,21 @@ func DeleteAutomationRuleTool() *Tool {
 }
 
 func EnableAutomationRuleTool() *Tool {
-	return toggleAutomationRuleTool("enable_automation_rule", "Enable an automation rule after user confirmation.", true)
+	return toggleAutomationRuleTool("enable_automation_rule", "Enable an automation rule after user confirmation.", impactBroadSingle, true)
 }
 
 func DisableAutomationRuleTool() *Tool {
-	return toggleAutomationRuleTool("disable_automation_rule", "Disable an automation rule after user confirmation.", false)
+	return toggleAutomationRuleTool("disable_automation_rule", "Disable an automation rule after user confirmation.", impactSingle, false)
 }
 
-func toggleAutomationRuleTool(name, description string, active bool) *Tool {
+func toggleAutomationRuleTool(name, description string, impact Impact, active bool) *Tool {
 	prepare := prepareRuleEdit(&active)
 	return &Tool{
 		Name:                 name,
+		Group:                GroupAutomationTags,
+		Rights:               rightsIn(agent.ScopeTags),
+		ForeignText:          ForeignTextNone,
+		Impact:               impact,
 		Description:          description,
 		InputSchema:          ruleIDInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -274,7 +291,7 @@ func applyRuleEdit(ctx context.Context, deps *WriteExecutionDeps, userID string,
 		return nil, err
 	}
 	if rule == nil {
-		return nil, fmt.Errorf("FORBIDDEN")
+		return nil, agent.ErrToolForbidden
 	}
 	return map[string]any{"affected_id": rule.ID, "rule_id": rule.ID, "status": "ok"}, nil
 }
@@ -432,7 +449,7 @@ func parseRuleCreate(args json.RawMessage) (*model.AutomationRuleCreate, error) 
 	}
 	create.Name = strings.TrimSpace(create.Name)
 	if create.Name == "" {
-		return nil, fmt.Errorf("INVALID_ARGUMENT")
+		return nil, agent.ErrToolArguments
 	}
 	if err := validateAutomationTriggerEvent(create.TriggerEvent); err != nil {
 		return nil, err
@@ -446,12 +463,12 @@ func decodeUpdateAutomationRuleArgs(args json.RawMessage) (updateAutomationRuleA
 		return in, err
 	}
 	if strings.TrimSpace(in.RuleID) == "" {
-		return in, fmt.Errorf("INVALID_ARGUMENT")
+		return in, agent.ErrToolArguments
 	}
 	if in.Fields.Name != nil {
 		name := strings.TrimSpace(*in.Fields.Name)
 		if name == "" {
-			return in, fmt.Errorf("INVALID_ARGUMENT")
+			return in, agent.ErrToolArguments
 		}
 		in.Fields.Name = &name
 	}
@@ -469,7 +486,7 @@ func decodeAutomationRuleIDArgs(args json.RawMessage) (automationRuleIDArgs, err
 		return in, err
 	}
 	if strings.TrimSpace(in.RuleID) == "" {
-		return in, fmt.Errorf("INVALID_ARGUMENT")
+		return in, agent.ErrToolArguments
 	}
 	return in, nil
 }
@@ -545,7 +562,7 @@ func prepareCandidateRule(current model.AutomationRule, u model.AutomationRuleUp
 
 func validateAutomationTriggerEvent(event string) error {
 	if _, ok := automationTriggerEvents[event]; !ok {
-		return fmt.Errorf("invalid trigger_event %q", event)
+		return agent.ToolInputError("trigger_event is unknown")
 	}
 	return nil
 }
@@ -569,7 +586,7 @@ func ownedAutomationRule(ctx context.Context, deps *Deps, userID, ruleID string)
 		return nil, err
 	}
 	if rule == nil {
-		return nil, fmt.Errorf("FORBIDDEN")
+		return nil, agent.ErrToolForbidden
 	}
 	return rule, nil
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
@@ -128,7 +129,11 @@ func ActivityContextTools() []*Tool {
 
 func QueryActivityTerrainSummaryTool() *Tool {
 	return &Tool{
-		Name:        "query_activity_terrain_summary",
+		Name:   "query_activity_terrain_summary",
+		Group:  GroupGeo,
+		Rights: rightsIn(agent.ScopeActivities),
+		// Lists the activity's geo tags (summit, pass, water, forest names).
+		ForeignText: ForeignTextExternal,
 		Description: "Get activity terrain, surfaces and grades (default 30 days). Match either own title. Distance/ascent/descent exclude lifts. Grades, surface shares and lengths include them.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"activity_id":{"type":"string","format":"uuid"},"title_query":{"type":"string"},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"sport_query":{"type":"string","description":"Sport, preferably as canonical key (e.g. cycling, running, hiking); the user's wording also works"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"days":{"type":"integer","minimum":1},"all_history":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":50},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"}},"additionalProperties":false}`),
 		Permission:  PermissionRead,
@@ -227,7 +232,7 @@ func buildActivityTerrainSummarySQL(userID string, args queryActivityTerrainSumm
 	if args.ActivityID != "" {
 		parsed, err := uuid.Parse(args.ActivityID)
 		if err != nil {
-			return "", nil, nil, fmt.Errorf("invalid activity_id: %w", err)
+			return "", nil, nil, agent.ToolInputError("activity_id must be a UUID")
 		}
 		criteria.ActivityIDs = []string{parsed.String()}
 		criteria.AllHistory = true

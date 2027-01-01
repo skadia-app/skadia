@@ -75,49 +75,6 @@ var (
 	impactBroadSingle = Impact{Broad: true, Objects: ObjectsOne}
 )
 
-// toolImpacts is the impact table of all write tools. Register copies the
-// entry into Tool.Impact when the tool does not declare one itself.
-var toolImpacts = map[string]Impact{
-	// Destructive (PermissionWriteDestructive).
-	"delete_tag":             impactSingle,
-	"delete_automation_rule": impactSingle,
-	// Moves every assignment of the source tag and deletes it.
-	"merge_tags": {Objects: ObjectsMany},
-
-	// Broad: acts on future data or on many existing records.
-	"create_automation_rule":              impactBroadSingle,
-	"update_automation_rule":              impactBroadSingle,
-	"enable_automation_rule":              impactBroadSingle,
-	"update_gear_default_predicates":      impactBroadSingle,
-	"apply_automation_rule_retroactively": {Broad: true, Objects: ObjectsMany},
-	"start_recompute_activities":          {Broad: true, Objects: ObjectsDynamic, CountObjects: countBoundActivities},
-
-	// Multiple objects.
-	"bulk_tag_activities":     {Objects: ObjectsDynamic, CountObjects: countBoundActivities},
-	"batch_set_activity_gear": {Objects: ObjectsDynamic, CountObjects: countBoundActivities},
-	// Broad for a call that sets applicable_sport_predicates: the gear then
-	// becomes the default for future activities of those sports.
-	"create_gear":           {Objects: ObjectsDynamic, CountObjects: countCreateGear, BroadWhen: createGearSetsDefaults},
-	"create_chain_rotation": {Objects: ObjectsMany, CountObjects: countCreateChainRotation},
-
-	// Single object.
-	"update_gear_metadata":           impactSingle,
-	"retire_gear":                    impactSingle,
-	"set_activity_gear":              impactSingle,
-	"update_activity_metadata":       impactSingle,
-	"rename_activity":                impactSingle,
-	"tag_activity":                   impactSingle,
-	"record_health_metric":           impactSingle,
-	"create_tag":                     impactSingle,
-	"update_tag":                     impactSingle,
-	"disable_automation_rule":        impactSingle,
-	"add_gear_component":             impactSingle,
-	"update_gear_component_status":   impactSingle,
-	"record_gear_service_event":      impactSingle,
-	"create_routing_profile_variant": impactSingle,
-	"save_planned_route":             impactSingle,
-}
-
 // countBoundActivities counts the recordings of a prepared change. The request
 // of a caller names only a preview and has no known count.
 func countBoundActivities(args json.RawMessage) (int, error) {

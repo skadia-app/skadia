@@ -17,6 +17,15 @@ type catalogArgs struct {
 	RuleID *string `json:"rule_id"`
 }
 
+// catalogInput is the help of the two lists that take these arguments.
+var catalogInput = InputHelp{Explain: true, Verify: func(args json.RawMessage, err error) error {
+	if err != nil {
+		return agent.ToolInputError("use a JSON object with valid list arguments")
+	}
+	_, err = parseCatalogArgs(args, 0)
+	return err
+}}
+
 func parseCatalogArgs(raw json.RawMessage, defaultLimit int) (catalogArgs, error) {
 	in := catalogArgs{Limit: defaultLimit}
 	if len(raw) != 0 && json.Unmarshal(raw, &in) != nil {

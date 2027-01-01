@@ -47,6 +47,7 @@ func TestCreateAutomationRuleWriteToolCreatesRule(t *testing.T) {
 	args := []byte(`{"name":"Favoritenregel","trigger_event":"on_import","conditions":[{"field":"has_gps","op":"eq","value":true}],"actions":[{"action":"add_tag","params":{"tag_id":"` + tagID + `"}}]}`)
 
 	prepared, err := envelope.PrepareConfirmation(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-create-rule", ToolName: "create_automation_rule", Args: args,
 	})
 	if err != nil {
@@ -57,6 +58,7 @@ func TestCreateAutomationRuleWriteToolCreatesRule(t *testing.T) {
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, "call-create-rule")
 	result, err := envelope.ExecuteConfirmed(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-create-rule", ToolName: "create_automation_rule", Args: args,
 	})
 	if err != nil {
@@ -82,6 +84,7 @@ func TestCreateAutomationRuleWriteToolRejectsDescriptionAndUnknownAction(t *test
 	envelope := ruleWriteEnvelope(t, pool, userID, "create_automation_rule")
 
 	_, err := envelope.PrepareConfirmation(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-rule-description", ToolName: "create_automation_rule", Args: []byte(`{"name":"Bad","description":"nope","trigger_event":"on_import","conditions":[],"actions":[]}`),
 	})
 	if err == nil {
@@ -89,6 +92,7 @@ func TestCreateAutomationRuleWriteToolRejectsDescriptionAndUnknownAction(t *test
 	}
 
 	_, err = envelope.PrepareConfirmation(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-rule-action", ToolName: "create_automation_rule", Args: []byte(`{"name":"Bad","trigger_event":"on_import","conditions":[],"actions":[{"action":"teleport","params":{}}]}`),
 	})
 	if err == nil {
@@ -107,6 +111,7 @@ func TestCreateAutomationRuleWriteToolRejectsMalformedAgentArgs(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := envelope.PrepareConfirmation(context.Background(), ToolExecutionRequest{
+				Access: agent.Assistant(),
 				UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-rule-malformed", ToolName: "create_automation_rule", Args: args,
 			})
 			if err == nil {
@@ -126,6 +131,7 @@ func TestUpdateAutomationRuleWriteToolUpdatesActiveAndRejectsDescription(t *test
 
 	bad := []byte(`{"rule_id":"` + rule.ID + `","fields":{"description":"nope"}}`)
 	if _, err := envelope.PrepareConfirmation(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-update-rule-description", ToolName: "update_automation_rule", Args: bad,
 	}); err == nil {
 		t.Fatal("PrepareConfirmation accepted unsupported description field")
@@ -133,12 +139,14 @@ func TestUpdateAutomationRuleWriteToolUpdatesActiveAndRejectsDescription(t *test
 
 	args := []byte(`{"rule_id":"` + rule.ID + `","fields":{"name":"Neu","is_active":false}}`)
 	if _, err := envelope.PrepareConfirmation(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-update-rule", ToolName: "update_automation_rule", Args: args,
 	}); err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, "call-update-rule")
 	if _, err := envelope.ExecuteConfirmed(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-update-rule", ToolName: "update_automation_rule", Args: args,
 	}); err != nil {
 		t.Fatalf("ExecuteConfirmed: %v", err)
@@ -162,6 +170,7 @@ func TestAutomationRuleWriteToolsRejectCrossUserAndToggle(t *testing.T) {
 	envelopeA := ruleWriteEnvelope(t, pool, userA, "update_automation_rule")
 
 	_, err := envelopeA.PrepareConfirmation(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userA, SessionID: uuid.NewString(), ToolCallID: "call-cross-rule", ToolName: "update_automation_rule", Args: []byte(`{"rule_id":"` + ruleB.ID + `","fields":{"name":"Nope"}}`),
 	})
 	if err == nil || !strings.Contains(err.Error(), "FORBIDDEN") {
@@ -173,12 +182,14 @@ func TestAutomationRuleWriteToolsRejectCrossUserAndToggle(t *testing.T) {
 	disableArgs := []byte(`{"rule_id":"` + ruleA.ID + `"}`)
 	sessionID := uuid.NewString()
 	if _, err := envelopeToggle.PrepareConfirmation(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userA, SessionID: sessionID, ToolCallID: "call-disable-rule", ToolName: "disable_automation_rule", Args: disableArgs,
 	}); err != nil {
 		t.Fatalf("PrepareConfirmation disable: %v", err)
 	}
 	confirmEnvelopeTool(t, envelopeToggle, sessionID, "call-disable-rule")
 	if _, err := envelopeToggle.ExecuteConfirmed(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userA, SessionID: sessionID, ToolCallID: "call-disable-rule", ToolName: "disable_automation_rule", Args: disableArgs,
 	}); err != nil {
 		t.Fatalf("ExecuteConfirmed disable: %v", err)
@@ -227,9 +238,9 @@ func ruleWriteEnvelope(t *testing.T, pool *pgxpool.Pool, userID string, allowedT
 	t.Helper()
 	db := &database.DB{Pool: pool}
 	reg := NewRegistry()
-	reg.Register(ApplyAutomationRuleRetroactivelyTool())
+	registerWorking(reg, ApplyAutomationRuleRetroactivelyTool())
 	for _, tool := range WriteRuleTools() {
-		reg.Register(tool)
+		registerWorking(reg, tool)
 	}
 	return NewExecutionEnvelope(reg, &Deps{
 		DB:       db,
@@ -320,7 +331,7 @@ func TestCreateAutomationRuleWriteToolChecksRunTaskSchedule(t *testing.T) {
 		t.Helper()
 		sessionID, callID := uuid.NewString(), "call-run-task-"+uuid.NewString()[:8]
 		args := []byte(`{"name":"Start","trigger_event":"on_import","conditions":[{"field":"has_gps","op":"eq","value":true}],"actions":[{"action":"run_task","params":{"schedule_id":"` + scheduleID + `"}}]}`)
-		req := ToolExecutionRequest{UserID: userID, SessionID: sessionID, ToolCallID: callID, ToolName: "create_automation_rule", Args: args}
+		req := ToolExecutionRequest{Access: agent.Assistant(), UserID: userID, SessionID: sessionID, ToolCallID: callID, ToolName: "create_automation_rule", Args: args}
 		if _, err := envelope.PrepareConfirmation(context.Background(), req); err != nil {
 			return nil, err
 		}
@@ -345,11 +356,11 @@ func TestCreateAutomationRuleWriteToolChecksRunTaskSchedule(t *testing.T) {
 
 func TestRuleToolSchemaCoversBranchesAndExplicitClears(t *testing.T) {
 	branch := `[{"type":"if","condition_groups":[{"conditions":[{"field":"gear_id","op":"is_null"},{"field":"has_sensor_type","op":"contains_all","value":["bike_power"]},{"field":"geofence","op":"eq","value":{"check":"dwell","lat":1,"lon":1,"radius_m":50,"min_dwell_s":1800}}]}],"actions":[{"action":"set_virtual","params":{"virtual":false}}]}]`
-	if err := validateArgs("create_automation_rule", createAutomationRuleInputSchema, json.RawMessage(`{"name":"Sample","branches":`+branch+`}`)); err != nil {
+	if err := validateArgs("create_automation_rule", InputHelp{}, createAutomationRuleInputSchema, json.RawMessage(`{"name":"Sample","branches":`+branch+`}`)); err != nil {
 		t.Fatal(err)
 	}
 	patch := json.RawMessage(`{"rule_id":"example","fields":{"branches":null,"condition_groups":null,"conditions":[{"field":"gear_id","op":"is_null"}]}}`)
-	if err := validateArgs("update_automation_rule", updateAutomationRuleInputSchema, patch); err != nil {
+	if err := validateArgs("update_automation_rule", InputHelp{}, updateAutomationRuleInputSchema, patch); err != nil {
 		t.Fatal(err)
 	}
 	var in updateAutomationRuleArgs
@@ -364,7 +375,7 @@ func TestAgentCreatesBranchRuleWithoutMirrors(t *testing.T) {
 	envelope := ruleWriteEnvelope(t, pool, user, "create_automation_rule", "update_automation_rule")
 	execute := func(tool, args string) map[string]any {
 		t.Helper()
-		req := ToolExecutionRequest{UserID: user, SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), ToolName: tool, Args: json.RawMessage(args)}
+		req := ToolExecutionRequest{Access: agent.Assistant(), UserID: user, SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), ToolName: tool, Args: json.RawMessage(args)}
 		if _, err := envelope.PrepareConfirmation(t.Context(), req); err != nil {
 			t.Fatal(err)
 		}
@@ -439,6 +450,7 @@ func TestCreateAutomationRuleToolIgnoresUncodedModifierNamedTags(t *testing.T) {
 	// Custom "Indoor" tag (system_code=NULL) must NOT trigger conflict in create_automation_rule.
 	argsCustom := json.RawMessage(`{"name":"Agent Custom Indoor","trigger_event":"on_import","conditions":[{"field":"has_gps","op":"eq","value":true}],"actions":[{"action":"set_indoor","params":{"indoor":false}},{"action":"add_tag","params":{"tag_id":"` + customIndoor.ID + `"}}]}`)
 	if _, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-custom-indoor", ToolName: "create_automation_rule", Args: argsCustom,
 	}); err != nil {
 		t.Fatalf("custom Indoor tag unexpectedly failed confirmation: %v", err)
@@ -447,6 +459,7 @@ func TestCreateAutomationRuleToolIgnoresUncodedModifierNamedTags(t *testing.T) {
 	// Uncoded is_system=true "E-Bike" tag (system_code=NULL) must NOT trigger conflict.
 	argsUncoded := json.RawMessage(`{"name":"Agent Uncoded EBike","trigger_event":"on_import","conditions":[{"field":"sport_type","op":"eq","value":"cycling"}],"actions":[{"action":"set_sport_type","params":{"sport_type":"cycling"}},{"action":"set_electric","params":{"electric":false}},{"action":"add_tag","params":{"tag_id":"` + uncodedEBikeID + `"}}]}`)
 	if _, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-uncoded-ebike", ToolName: "create_automation_rule", Args: argsUncoded,
 	}); err != nil {
 		t.Fatalf("uncoded E-Bike tag unexpectedly failed confirmation: %v", err)
@@ -455,6 +468,7 @@ func TestCreateAutomationRuleToolIgnoresUncodedModifierNamedTags(t *testing.T) {
 	// Real coded system tag (is_system=true, system_code='is_indoor') MUST trigger conflict.
 	argsCoded := json.RawMessage(`{"name":"Agent Coded Indoor","trigger_event":"on_import","conditions":[{"field":"has_gps","op":"eq","value":true}],"actions":[{"action":"set_indoor","params":{"indoor":false}},{"action":"add_tag","params":{"tag_id":"` + codedIndoorID + `"}}]}`)
 	if _, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-coded-indoor", ToolName: "create_automation_rule", Args: argsCoded,
 	}); err == nil || !strings.Contains(err.Error(), "action_conflicts_tag") {
 		t.Fatalf("coded Indoor tag err = %v, want action_conflicts_tag", err)
@@ -476,7 +490,7 @@ func TestRuleConfirmationPinsRevision(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := ToolExecutionRequest{UserID: user, SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), ToolName: tool, Args: args}
+		req := ToolExecutionRequest{Access: agent.Assistant(), UserID: user, SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), ToolName: tool, Args: args}
 		if _, err := e.PrepareConfirmation(t.Context(), req); err != nil {
 			t.Fatal(err)
 		}
@@ -504,7 +518,7 @@ func TestRuleConfirmationRedactsDestinationsAndPinsBranchActions(t *testing.T) {
 	e.Deps.Readonly = testdb.OpenReadonly(t)
 	branches := `[{"type":"if","condition_groups":[{"logic":"and","conditions":[{"field":"has_gps","op":"eq","value":true}]}],"actions":[{"action":"remove_tag","params":{"tag_id":"` + tag + `"}}]},
  {"type":"else","actions":[{"action":"webhook","params":{"url":"https://receiver.example/hook?key=private-value#hidden-part"}}]}]`
-	req := ConfirmableActionRequest{UserID: owner, SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), ToolName: "create_automation_rule", Args: json.RawMessage(`{"name":"  Branch actions  ","branches":` + branches + `}`)}
+	req := ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: owner, SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), ToolName: "create_automation_rule", Args: json.RawMessage(`{"name":"  Branch actions  ","branches":` + branches + `}`)}
 	prepare := func() *PreparedAction {
 		t.Helper()
 		a, err := e.PrepareAction(ctx, req)

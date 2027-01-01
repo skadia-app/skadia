@@ -174,6 +174,7 @@ func TestGetAnalyticsReadsStoredResultsOfTheAccount(t *testing.T) {
 		}
 		deps.Access = accessWith(settings)
 		outcome, err := NewGateway(reg, deps).Read(dbaccount.Authenticated(t.Context(), user, true, false), ReadRequest{
+			Access: agent.Assistant(),
 			UserID: user, SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), ToolName: "get_analytics",
 			Args: json.RawMessage(`{"analysis":"` + analysis + `"}`),
 		})

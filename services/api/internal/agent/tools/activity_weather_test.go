@@ -83,8 +83,9 @@ func (f weatherFixture) activity(t *testing.T, points [][4]any, readings ...weat
 func (f weatherFixture) read(t *testing.T, user, args string) (map[string]any, agent.ToolRuntimeResult, error) {
 	t.Helper()
 	reg := NewRegistry()
-	reg.Register(QueryWeatherAtPointTimeTool())
+	registerWorking(reg, QueryWeatherAtPointTimeTool())
 	outcome, err := NewGateway(reg, &Deps{DB: f.db, Access: grantedAccess()}).Read(t.Context(), ReadRequest{
+		Access: agent.Assistant(),
 		UserID: user, ToolName: weatherToolName, Args: json.RawMessage(args),
 	})
 	if err != nil {

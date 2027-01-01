@@ -3,12 +3,9 @@ package auth
 import (
 	"context"
 	"log/slog"
-	"net"
 	"net/http"
-	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
-	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
 // Refresh handles POST /auth/refresh (web, cookie-based).
@@ -43,7 +40,7 @@ func (h *Handler) Refresh(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Atomic rotation: UPDATE ... SET revoked = true WHERE ... AND NOT revoked RETURNING ...
-	userID, familyID, _, err := h.DB.RotateRefreshToken(r.Context(), tokenHash)
+	userID, familyID, generation, err := h.DB.RotateRefreshToken(r.Context(), tokenHash)
 	if err != nil {
 		h.handleRefreshReuse(r.Context(), tokenHash)
 		// Fall B + C: same response (no info leak).
@@ -52,7 +49,7 @@ func (h *Handler) Refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	r, user, reason := h.sessionUser(r, userID.String())
+	r, user, reason := h.sessionUser(r, userID.String(), generation)
 	if reason != "" {
 		h.clearRefreshCookie(w)
 		httputil.WriteJSONNoCache(w, http.StatusUnauthorized, map[string]string{"error": reason})
@@ -60,38 +57,17 @@ func (h *Handler) Refresh(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Fall A: Token was valid, now revoked. Issue new token in same family.
-	newToken, err := GenerateToken()
+	access, refresh, err := h.newSession(r, user, familyID)
 	if err != nil {
-		slog.Error("generate refresh token failed", "error", err)
 		h.clearRefreshCookie(w)
-		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
-		return
-	}
-
-	newHash := HashToken(newToken)
-	ip := net.ParseIP(middleware.ClientIP(r))
-
-	if err := h.DB.CreateRefreshToken(r.Context(), userID.String(), familyID, newHash,
-		r.UserAgent(), ip, time.Now().Add(RefreshTokenExpiry)); err != nil {
-		slog.Error("create new refresh token failed", "error", err)
-		h.clearRefreshCookie(w)
-		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
-		return
-	}
-
-	// Issue new JWT.
-	jwt, err := IssueJWT(user.ID, user.IsAdmin, user.EmailVerified, user.MustChangePassword, h.secret)
-	if err != nil {
-		slog.Error("issue JWT on refresh failed", "error", err)
-		h.clearRefreshCookie(w)
-		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		writeSessionError(w, err)
 		return
 	}
 
 	// Set new refresh cookie.
-	h.setAppURLCookie(w, refreshCookie(newToken))
+	h.setAppURLCookie(w, refreshCookie(refresh))
 
-	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"token": jwt})
+	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"token": access})
 }
 
 // Logout handles POST /auth/logout — revoke entire token family + clear cookie.

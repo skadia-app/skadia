@@ -65,7 +65,7 @@ func TestToolReadServices(t *testing.T) {
 	other := uuid.NewString()
 	reg := NewRegistry()
 	for _, name := range []string{"plain_read", "audited_read"} {
-		tool := &Tool{Name: name, Rights: rightsIn(agent.ScopePublic), Permission: PermissionRead, RateLimitPerHour: 10,
+		tool := &Tool{Name: name, Group: GroupOther, ForeignText: ForeignTextNone, Rights: rightsIn(agent.ScopePublic), Permission: PermissionRead, RateLimitPerHour: 10,
 			InputSchema: json.RawMessage(`{"type":"object"}`),
 			ExecuteRead: func(ctx context.Context, d *Deps, userID string, _ json.RawMessage) (any, error) {
 				if err := checkToolRole(ctx, d.DB.Pool, userID, "skadia_tool_ro", true); err != nil {
@@ -86,11 +86,11 @@ func TestToolReadServices(t *testing.T) {
 		if name == "audited_read" {
 			tool.AuditMode = AuditRead
 		}
-		reg.Register(tool)
+		registerWorking(reg, tool)
 	}
 	g := NewGateway(reg, actionDeps(t, db, owner))
 	for _, name := range reg.Names() {
-		_, err := g.Read(dbaccount.Authenticated(t.Context(), owner, true, true), ReadRequest{UserID: owner, ToolName: name, SessionID: uuid.NewString(), ToolCallID: name, Args: json.RawMessage("{}")})
+		_, err := g.Read(dbaccount.Authenticated(t.Context(), owner, true, true), ReadRequest{Access: agent.Assistant(), UserID: owner, ToolName: name, SessionID: uuid.NewString(), ToolCallID: name, Args: json.RawMessage("{}")})
 		if err != nil {
 			t.Fatal(name, err)
 		}
@@ -120,14 +120,16 @@ func TestToolWriteRoles(t *testing.T) {
 		return checkToolRole(ctx, db.Pool, owner, "skadia_tool_ro", true)
 	}
 	tool.PrepareWrite = func(ctx context.Context, _ *Deps, _ string, _ json.RawMessage) (*PreparedWrite, error) {
-		return &PreparedWrite{checkPending: check}, check(ctx)
+		return &PreparedWrite{checkPending: func(ctx context.Context) (func(context.Context) error, func(), error) {
+			return check, func() {}, checkToolRole(ctx, db.Pool, owner, "skadia_tool_ro", true)
+		}}, check(ctx)
 	}
 	tool.SummaryForUser = func(ctx context.Context, _ *Deps, _ string, _ json.RawMessage) (WriteSummary, error) {
 		return WriteSummary{Text: "Update"}, check(ctx)
 	}
-	reg.Register(tool)
+	registerWorking(reg, tool)
 	g := NewGateway(reg, actionDepsWithConfirm(db, owner, confirm))
-	req := ConfirmableActionRequest{UserID: owner, SessionID: uuid.NewString(), ToolCallID: "save", ToolName: tool.Name, Args: json.RawMessage(`{"id":"a"}`)}
+	req := ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: owner, SessionID: uuid.NewString(), ToolCallID: "save", ToolName: tool.Name, Args: json.RawMessage(`{"id":"a"}`)}
 	prepared, err := g.PrepareAction(t.Context(), req)
 	if err != nil || checks != 3 {
 		t.Fatalf("checks=%d: %v", checks, err)
@@ -149,20 +151,20 @@ func TestToolWriteRoles(t *testing.T) {
 func TestToolEntryRefusesConflictingOrigin(t *testing.T) {
 	pool, accounts := strict.OpenProbe(t, dbaccount.Strict, map[string]uint64{"invalid identity": 7})
 	db := &database.DB{Pool: pool, Accounts: accounts}
-	g := NewGateway(NewRegistry(), &Deps{DB: db, Access: func(context.Context, string) (*agent.AccessSettings, error) {
+	g := NewGateway(NewRegistry(), &Deps{DB: db, Access: func(context.Context, string, agent.AccessRef) (*agent.AccessSettings, error) {
 		t.Fatal("loaded rights")
 		return nil, nil
 	}})
 	ctx := dbaccount.As(t.Context(), uuid.NewString())
 	owner := uuid.NewString()
-	req := ToolExecutionRequest{UserID: owner}
+	req := ToolExecutionRequest{Access: agent.Assistant(), UserID: owner}
 	before := pool.Stat().AcquireCount()
-	g.Catalog(ctx, agent.ToolCatalogRequest{UserID: owner})
+	_, list := g.Catalog(ctx, agent.ToolCatalogRequest{UserID: owner, Access: agent.Assistant()})
 	_, read := g.Read(ctx, ReadRequest{ToolExecutionRequest: req})
 	_, execute := g.ExecuteConfirmedAction(ctx, "audit:1", owner)
 	_, status := g.GetActionStatus(ctx, "audit:1", owner)
 	_, legacy := g.ExecuteConfirmed(ctx, req)
-	for _, err := range []error{read, execute, status, legacy, g.RecordDeclined(ctx, req, ""), g.RecordDeclinedAction(ctx, "audit:1", owner, "")} {
+	for _, err := range []error{list, read, execute, status, legacy, g.RecordDeclined(ctx, req, ""), g.RecordDeclinedAction(ctx, "audit:1", owner, "")} {
 		if !errors.Is(err, dbaccount.ErrCrossed) {
 			t.Errorf("unexpected refusal: %v", err)
 		}
@@ -253,7 +255,7 @@ func TestWorkAfterCommitOutlivesRequest(t *testing.T) {
 		})
 	}))
 	g := NewGateway(reg, actionDeps(t, db, owner))
-	req := ToolExecutionRequest{UserID: owner, ToolName: "update_activity_title", ToolCallID: "once", SessionID: uuid.NewString(), Args: json.RawMessage(`{"id":"a"}`)}
+	req := ToolExecutionRequest{Access: agent.Assistant(), UserID: owner, ToolName: "update_activity_title", ToolCallID: "once", SessionID: uuid.NewString(), Args: json.RawMessage(`{"id":"a"}`)}
 	if _, err := g.PrepareConfirmation(ctx, req); err != nil {
 		t.Fatal(err)
 	}

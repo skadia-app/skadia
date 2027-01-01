@@ -114,14 +114,14 @@ func TestSignInRoutes(t *testing.T) {
 	post(h.MobileRefresh, body(mobile), 401)
 	post(h.MobileRefresh, body(rotated), 401)
 	code := uuid.NewString()
-	if err := db.CreateAuthCode(ctx, uuid.MustParse(u.ID), HashToken(code), computeS256Challenge("verifier"), "", time.Now().Add(time.Minute)); err != nil {
+	if err := db.CreateAuthCode(ctx, uuid.MustParse(u.ID), 0, HashToken(code), computeS256Challenge("verifier"), "", time.Now().Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	for _, mode := range []dbaccount.Mode{dbaccount.Report, dbaccount.Strict} {
 		probe, sw := strict.OpenProbe(t, mode, map[string]uint64{"invalid identity": 1})
 		other := &database.DB{Pool: probe, Accounts: sw}
 		req := httptest.NewRequestWithContext(dbaccount.As(guest, uuid.NewString()), http.MethodPost, "/auth/exchange-code", nil)
-		if _, _, _, err := other.ConsumeAuthCode(req.Context(), HashToken(code)); !errors.Is(err, dbaccount.ErrCrossed) {
+		if _, _, err := other.ConsumeAuthCode(req.Context(), HashToken(code)); !errors.Is(err, dbaccount.ErrCrossed) {
 			t.Fatal("crossed account", err)
 		}
 	}

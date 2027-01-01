@@ -9,15 +9,16 @@ import (
 
 func AgentCapabilityManifestTool(reg *Registry) *Tool {
 	return &Tool{
-		Name:        "get_agent_capability_manifest",
+		Name:  "get_agent_capability_manifest",
+		Group: GroupCapabilities,
+		// Lists what the assistant can do; no other access has use for it.
+		Audience:    AudienceChat,
+		Rights:      rightsIn(agent.ScopePublic),
+		ForeignText: ForeignTextNone,
 		Description: "List the assistant capability areas, representative tools, and relevant limits. Use this for questions about what the assistant can do or which tools are available.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 		Permission:  PermissionRead,
 		AuditMode:   AuditNone,
-		Capability: &ToolCapability{
-			Area:              "capabilities",
-			PlannerSelectable: true,
-		},
 		ExecuteRead: func(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
 			return executeAgentCapabilityManifest(reg, agent.AccessRightsFrom(ctx)), nil
 		},

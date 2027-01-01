@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/osm/pois"
@@ -79,7 +80,11 @@ func RegisterGeoTools(reg *Registry) {
 func GeoTools() []*Tool {
 	return []*Tool{
 		{
-			Name:        "query_geo_features",
+			Name:  "query_geo_features",
+			Group: GroupGeo,
+			// Visited places come from the user's activities.
+			Rights:      rightsIn(agent.ScopeActivities),
+			ForeignText: ForeignTextExternal,
 			Description: "Query the user's visited summits, passes, waters, forests, settlements, borders, or gastronomy stops. Leaves out activities excluded from statistics.",
 			InputSchema: queryGeoFeaturesInputSchema(),
 			Permission:  PermissionRead,
@@ -90,7 +95,11 @@ func GeoTools() []*Tool {
 			},
 		},
 		{
-			Name:        "query_activity_geo_context",
+			Name:  "query_activity_geo_context",
+			Group: GroupGeo,
+			// Visited places come from the user's activities.
+			Rights:      rightsIn(agent.ScopeActivities),
+			ForeignText: ForeignTextExternal,
 			Description: "Answer hybrid questions that combine owned activities with visited geo features, such as highest summit per year and the activity sport used there.",
 			InputSchema: queryGeoFeaturesInputSchema(),
 			Permission:  PermissionRead,
@@ -102,6 +111,9 @@ func GeoTools() []*Tool {
 		},
 		{
 			Name:        "search_pois_nearby",
+			Group:       GroupGeo,
+			Rights:      rightsIn(agent.ScopePublic),
+			ForeignText: ForeignTextExternal,
 			Description: "Search shared OSM POIs near a coordinate.",
 			InputSchema: json.RawMessage(`{"type":"object","required":["lat","lng"],"properties":{"lat":{"type":"number"},"lng":{"type":"number"},"radius_m":{"type":"integer","minimum":1},"category":{"type":"string","enum":["summit","pass","settlement","gastronomy","accommodation","shelter","viewpoint","camping","transport","shop","sport","information","landmark","religious"]},"limit":{"type":"integer","minimum":1,"maximum":100}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
@@ -113,6 +125,9 @@ func GeoTools() []*Tool {
 		},
 		{
 			Name:        "search_trails_by_difficulty",
+			Group:       GroupGeo,
+			Rights:      rightsIn(agent.ScopePublic),
+			ForeignText: ForeignTextExternal,
 			Description: "Search shared OSM trails by hiking or MTB difficulty near a coordinate.",
 			InputSchema: json.RawMessage(`{"type":"object","required":["lat","lng"],"properties":{"lat":{"type":"number"},"lng":{"type":"number"},"radius_m":{"type":"integer","minimum":1},"max_sac_scale":{"type":"string","enum":["hiking","mountain_hiking","demanding_mountain_hiking","alpine_hiking","demanding_alpine_hiking","difficult_alpine_hiking"]},"max_mtb_scale":{"type":"string","pattern":"^[sS]?[0-5]$"},"surface":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":100}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
@@ -259,7 +274,7 @@ func buildGeoVisitsSQL(userID string, args queryGeoFeaturesArgs, now time.Time) 
 		for _, id := range args.ActivityIDs {
 			parsed, err := uuid.Parse(id)
 			if err != nil {
-				return geoVisits{}, fmt.Errorf("invalid activity_id %q: %w", id, err)
+				return geoVisits{}, agent.ToolInputError("activity_ids must be UUIDs")
 			}
 			ids = append(ids, parsed)
 		}
@@ -455,7 +470,7 @@ WHERE ST_DWithin(geom::geography, ST_Point($1,$2)::geography, $3)
 	if args.MaxSacScale != "" {
 		maxLevel := sacScaleOrder[args.MaxSacScale]
 		if maxLevel == 0 {
-			return "", nil, fmt.Errorf("invalid max_sac_scale %q", args.MaxSacScale)
+			return "", nil, agent.ToolInputError("max_sac_scale is unknown")
 		}
 		allowed := make([]string, 0, len(sacScaleOrder))
 		for scale, level := range sacScaleOrder {
@@ -506,11 +521,11 @@ func (a queryGeoFeaturesArgs) groupBy() string {
 func parseMTBScale(value string) (int, error) {
 	matches := mtbScaleDigits.FindString(value)
 	if matches == "" {
-		return 0, fmt.Errorf("invalid max_mtb_scale %q", value)
+		return 0, agent.ToolInputError("max_mtb_scale must be S0 to S5")
 	}
 	parsed, err := strconv.Atoi(matches)
 	if err != nil || parsed < 0 || parsed > 5 {
-		return 0, fmt.Errorf("invalid max_mtb_scale %q", value)
+		return 0, agent.ToolInputError("max_mtb_scale must be S0 to S5")
 	}
 	return parsed, nil
 }

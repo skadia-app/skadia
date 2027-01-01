@@ -446,7 +446,7 @@ func (r registryClassifyingRuntime) Execute(_ context.Context, req ToolRuntimeRe
 	if r.calls != nil {
 		*r.calls = append(*r.calls, req.ToolName)
 	}
-	return ToolRuntimeResult{Summary: "rows"}, r.err
+	return ToolRuntimeResult{Summary: "rows", NoForeignText: r.own[req.ToolName]}, r.err
 }
 
 func TestHistoryHasForeignTextSkipsCallsThatNeverRan(t *testing.T) {

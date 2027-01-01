@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,11 @@ import (
 
 func buildLiveTestRouter(t *testing.T, db *database.DB) chi.Router {
 	t.Helper()
+	return buildTestRouterWithKeys(t, db, true)
+}
+
+func buildTestRouterWithKeys(t *testing.T, db *database.DB, apiKeysEnabled bool) chi.Router {
+	t.Helper()
 	cfg := &config.Config{
 		JWTSecret:      strings.Repeat("ab", 32),
 		JWTSecretBytes: []byte(strings.Repeat("a", 32)),
@@ -33,7 +39,7 @@ func buildLiveTestRouter(t *testing.T, db *database.DB) chi.Router {
 		DevAuth:        false,
 	}
 	st := settings.NewStoreForTest(map[string]string{
-		"auth.api_keys_enabled": "true",
+		"auth.api_keys_enabled": strconv.FormatBool(apiKeysEnabled),
 		"app.url":               cfg.AppURL,
 	})
 	authRL := middleware.NewRateLimiter(context.Background())

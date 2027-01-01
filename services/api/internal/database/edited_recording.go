@@ -16,8 +16,15 @@ func (db *DB) EditedRecordingTimes(ctx context.Context, activityID string) (from
 	if edited, err = IsWindowEdited(ctx, db.Pool, activityID); err != nil || !edited {
 		return from, to, false, err
 	}
+	return storedRecordingTimes(ctx, db.Pool, activityID)
+}
+
+// storedRecordingTimes returns the times of the first and the last stored point
+// of an activity. A trim or split keeps all points of the recording. found is
+// false without points.
+func storedRecordingTimes(ctx context.Context, q Querier, activityID string) (from, to time.Time, found bool, err error) {
 	var first, last *time.Time
-	if err := loadActivityStreamRows(ctx, db.Pool, activityID,
+	if err := loadActivityStreamRows(ctx, q, activityID,
 		`SELECT min(time), max(time) FROM activity_streams WHERE activity_id = $1`, "",
 		nil, nil, func() { first, last = nil, nil },
 		func(rows pgx.Rows) error { return rows.Scan(&first, &last) }); err != nil {

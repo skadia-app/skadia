@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
@@ -25,6 +26,9 @@ var searchPhotosInputSchema = json.RawMessage(`{
 func SearchPhotosByContentTool() *Tool {
 	return &Tool{
 		Name:        "search_photos_by_content",
+		Group:       GroupDocumentsPhotos,
+		Rights:      rightsIn(agent.ScopePhotos),
+		ForeignText: ForeignTextExternal,
 		Description: "Search the user's activity photos by visual content using text embeddings.",
 		InputSchema: searchPhotosInputSchema,
 		Permission:  PermissionRead,
@@ -74,7 +78,7 @@ func executeSearchPhotosByContent(ctx context.Context, deps *Deps, userID string
 
 	embedding, err := deps.ML.EmbedText(ctx, req.Query)
 	if err != nil {
-		return map[string]any{"query": req.Query, "photos": []map[string]any{}, "count": 0, "error": err.Error()}, nil
+		return nil, fmt.Errorf("embed photo query: %w", err)
 	}
 
 	photos := make([]map[string]any, 0, req.Limit)

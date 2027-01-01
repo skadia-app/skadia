@@ -168,7 +168,7 @@ func TestGetIsochroneNeedsTheFeature(t *testing.T) {
 			return capabilities.Capabilities{Features: map[string]capabilities.FeatureState{capabilities.KeyIsochrone: {Configured: true}}}
 		},
 	})
-	if reason := gateway.Catalog(t.Context(), agent.ToolCatalogRequest{UserID: "user-1"}).Unavailable["get_isochrone"]; reason != agent.ToolUnavailableCapabilityUnavailable {
+	if reason := NewAgentToolRuntime(gateway).ToolCatalog(t.Context(), agent.ToolCatalogRequest{UserID: "user-1"}).Unavailable["get_isochrone"]; reason != agent.ToolUnavailableCapabilityUnavailable {
 		t.Errorf("listed as %q", reason)
 	}
 	got, err := NewAgentToolRuntime(gateway).Execute(t.Context(), agent.ToolRuntimeRequest{UserID: "user-1", ToolName: "get_isochrone", Args: json.RawMessage(`{"lat":1,"lng":2}`)}, nil)

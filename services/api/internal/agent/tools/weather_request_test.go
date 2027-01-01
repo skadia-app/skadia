@@ -30,7 +30,7 @@ func TestWeatherRequestForms(t *testing.T) {
 		{`{"lat":-90,"lng":180,"query_kind":"current_place","mode":"fetch_only"}`, weatherKindCurrent, weatherModeFetch, time.Time{}, -1},
 	} {
 		raw := json.RawMessage(tc.args)
-		if err := validateArgs(weatherToolName, weatherSchema, raw); err != nil {
+		if err := validateArgs(weatherToolName, weatherInput, weatherSchema, raw); err != nil {
 			t.Errorf("%s: %v", tc.args, err)
 			continue
 		}
@@ -73,7 +73,7 @@ func TestWeatherRequestRejectsUnclearCalls(t *testing.T) {
 		`{"lat":-91,"lng":0,` + at + `,"mode":"fetch_only"}`, `{"lat":0,"lng":-181,` + at + `,"mode":"fetch_only"}`, `{"offset_s":5}`, `{` + at + `}`,
 		`{` + place + `,` + at + `,"mode":"fetch_only","confirmed":true}`, `{` + id + `,"extra":1}`,
 	} {
-		err := validateArgs(weatherToolName, weatherSchema, json.RawMessage(args))
+		err := validateArgs(weatherToolName, weatherInput, weatherSchema, json.RawMessage(args))
 		input, ok := errors.AsType[agent.ToolInputError](err)
 		if !ok {
 			t.Errorf("%s: %v, want an input error", args, err)

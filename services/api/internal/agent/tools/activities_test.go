@@ -101,7 +101,7 @@ func TestBuildQueryActivitiesSQLFiltersByUserFirst(t *testing.T) {
 		"a.distance_m >= $7",
 		"a.title ILIKE $8",
 		"aga.activity_id = a.id AND aga.user_id = a.user_id AND aga.role_key = 'primary' AND aga.gear_id = $9",
-		"ORDER BY a.distance_m DESC NULLS LAST LIMIT 50",
+		"ORDER BY net.net_distance_m DESC NULLS LAST LIMIT 50",
 	} {
 		if !strings.Contains(sql, want) {
 			t.Fatalf("query SQL missing %q:\n%s", want, sql)
@@ -452,6 +452,7 @@ func TestRenameActivityWriteToolUpdatesTitle(t *testing.T) {
 	args := json.RawMessage(fmt.Appendf(nil, `{"activity_id":%q,"title":%q}`, activityID, displayed+"\n\u202e mit\tAnna  "))
 
 	card, err := envelope.PrepareConfirmation(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-rename", ToolName: "rename_activity", Args: args,
 	})
 	if err != nil {
@@ -462,6 +463,7 @@ func TestRenameActivityWriteToolUpdatesTitle(t *testing.T) {
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, "call-rename")
 	if _, err := envelope.ExecuteConfirmed(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-rename", ToolName: "rename_activity", Args: args,
 	}); err != nil {
 		t.Fatalf("ExecuteConfirmed: %v", err)
@@ -490,6 +492,7 @@ func TestActivityWritesRejectEmptyCleanedTitle(t *testing.T) {
 				}
 				args := json.RawMessage(fmt.Appendf(nil, `{"activity_id":%q,%s}`, id, fields))
 				_, err := env.PrepareConfirmation(ctx, ToolExecutionRequest{
+					Access: agent.Assistant(),
 					UserID: user, SessionID: uuid.NewString(), ToolCallID: "empty", ToolName: tool.Name, Args: args,
 				})
 				if !errors.As(err, new(agent.ToolInputError)) {
@@ -525,6 +528,7 @@ func TestUpdateActivityMetadataCleansTitleWithoutTruncating(t *testing.T) {
 	env := activityWriteEnvelope(t, pool, user, "update_activity_metadata")
 	long := strings.Repeat("ü", 150)
 	req := ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: user, SessionID: uuid.NewString(), ToolCallID: "metadata", ToolName: "update_activity_metadata",
 		Args: fmt.Appendf(nil, `{"activity_id":%q,"fields":{"title":%q}}`, id, long+"\n\u202e mit\tAnna  "),
 	}
@@ -549,10 +553,11 @@ func TestTagActivityWriteToolMissingTagAsksUser(t *testing.T) {
 	args := json.RawMessage(`{"activity_id":"` + activityID + `","tag_name":"NochNichtDa","mode":"add"}`)
 
 	_, err := envelope.PrepareConfirmation(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-missing-tag", ToolName: "tag_activity", Args: args,
 	})
-	if err == nil || !strings.Contains(err.Error(), "TAG_NOT_FOUND") {
-		t.Fatalf("PrepareConfirmation err = %v, want TAG_NOT_FOUND", err)
+	if !errors.Is(err, errTagNotFound) {
+		t.Fatalf("PrepareConfirmation err = %v, want %v", err, errTagNotFound)
 	}
 }
 
@@ -566,12 +571,14 @@ func TestTagActivityWriteToolAddsExistingTag(t *testing.T) {
 	args := json.RawMessage(`{"activity_id":"` + activityID + `","tag_name":"Liebling","mode":"add"}`)
 
 	if _, err := envelope.PrepareConfirmation(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-tag", ToolName: "tag_activity", Args: args,
 	}); err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, "call-tag")
 	if _, err := envelope.ExecuteConfirmed(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-tag", ToolName: "tag_activity", Args: args,
 	}); err != nil {
 		t.Fatalf("ExecuteConfirmed: %v", err)
@@ -808,7 +815,7 @@ func activityWriteEnvelope(t *testing.T, pool *pgxpool.Pool, userID string, allo
 	db := &database.DB{Pool: pool}
 	reg := NewRegistry()
 	for _, tool := range WriteActivityTools() {
-		reg.Register(tool)
+		registerWorking(reg, tool)
 	}
 	return NewExecutionEnvelope(reg, &Deps{
 		DB:       db,

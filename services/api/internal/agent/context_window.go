@@ -71,11 +71,16 @@ func fitRequest(messages []conversationMessage, profile *ModelProfile, contextWi
 			tools = offer()
 			messages = trimConversationToContext(messages, tools, maxTokens, contextWindow)
 		}
-		for estimatedRequestTokens(messages, tools, maxTokens) > contextWindow {
-			if _, ok := adjustable.evictOne(); !ok {
-				break
+		// A load answer that names an evicted tool gets longer, which can
+		// take the room of another one.
+		for corrected := true; corrected; {
+			for estimatedRequestTokens(messages, tools, maxTokens) > contextWindow {
+				if _, ok := adjustable.evictOne(); !ok {
+					break
+				}
+				tools = offer()
 			}
-			tools = offer()
+			messages, corrected = adjustable.correctLoadAnswers(messages)
 		}
 	}
 

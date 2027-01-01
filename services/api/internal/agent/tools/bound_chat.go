@@ -74,7 +74,7 @@ func boundOutcome(ctx context.Context, row *database.AgentAuditRow, cause error)
 			return unknownOutcome(), nil
 		}
 		if cause != nil && !errors.Is(cause, errDecisionUnknown) {
-			return refusedCall(cause), cause
+			return agent.ToolRuntimeResult{}, cause
 		}
 	}
 	return priorActionResult(row.ToolName, ActionStatus(row.ResultStatus), row.ResultDetail, row.CompletedAt), nil

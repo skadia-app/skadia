@@ -312,7 +312,7 @@
   },
   "batch_set_activity_gear": {
     "name": "batch_set_activity_gear",
-    "description": "Set primary gear on a previewed selection.",
+    "description": "Replace primary gear of previewed selection.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -2110,7 +2110,7 @@
   },
   "query_activities": {
     "name": "query_activities",
-    "description": "List by local recording day (default 30 days). Includes legs/excluded. Totals via aggregate_stats. Search both titles across legs/recordings. Minutes with pauses, longest first. Distance/ascent exclude lifts, filters/sort include them.",
+    "description": "List by local recording day (default 30 days). Includes legs/excluded. Totals via aggregate_stats. Search both titles across legs/recordings. Minutes with pauses, longest first. Distance/ascent/sort exclude lifts, filters include them.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -2518,7 +2518,7 @@
   },
   "query_records": {
     "name": "query_records",
-    "description": "Rank activities and legs by metric. Filter by outing day (365 days or all_history). Explain differing local_date. Tags and both titles match across recordings. Skip excluded. Time includes pauses. count visible. Net distance/ascent, limits/rank/record_value include lifts.",
+    "description": "Rank activities and legs by metric. Filter by outing day (365 days or all_history). Explain differing local_date. Tags and both titles match across recordings. Skip excluded. Time includes pauses. count visible. Net distance/ascent/rank/record_value, limits include lifts.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -2769,7 +2769,7 @@
   },
   "record_health_metric": {
     "name": "record_health_metric",
-    "description": "Record one health measurement. For sleep_hours use date_iso of an existing night and total_minutes, optionally deep_minutes and rem_minutes (whole minutes). For weight_kg use date_iso and kg rounded to grams, optionally body_fat_pct (0–100%). For hrv_rmssd use recorded_at_iso with time zone and value_ms in milliseconds. Use override only on an explicit request to replace a value.",
+    "description": "Record one health measurement. For sleep_hours use date_iso and total_minutes, optionally deep_minutes and rem_minutes (whole minutes); a night that is not stored yet also needs sleep_start_iso and sleep_end_iso, so ask the user for these times. There is one sleep per day, so a nap cannot be added. For weight_kg use date_iso and kg rounded to grams, optionally body_fat_pct (0–100%). For hrv_rmssd use recorded_at_iso with time zone and value_ms in milliseconds. Use override only on an explicit request to replace a value.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -2791,7 +2791,17 @@
         },
         "date_iso": {
           "type": "string",
-          "description": "YYYY-MM-DD for weight or an existing night of sleep."
+          "description": "YYYY-MM-DD for weight, or the day on which the sleep ended."
+        },
+        "sleep_start_iso": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Sleep only. RFC 3339 time of falling asleep, with time zone. Needed with sleep_end_iso for a night that is not stored yet."
+        },
+        "sleep_end_iso": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Sleep only. RFC 3339 time of waking, with time zone."
         },
         "value_ms": {
           "type": "number",
@@ -3391,7 +3401,7 @@
   },
   "set_activity_gear": {
     "name": "set_activity_gear",
-    "description": "Assign an owned gear item as the primary gear for an owned activity after user confirmation.",
+    "description": "Assign an owned gear item as the primary gear of an owned activity after user confirmation, replacing any previous primary gear.",
     "input_schema": {
       "type": "object",
       "properties": {

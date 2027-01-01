@@ -19,6 +19,7 @@ admin         DELETE /api/v1/admin/routing/brouter-profiles/{name}
 admin         DELETE /api/v1/admin/task-schedules/{id}
 admin         DELETE /api/v1/admin/users/{id}
 admin         DELETE /api/v1/admin/users/{id}/api-keys/{keyId}
+required      DELETE /api/v1/agent/accesses/{id}
 session       DELETE /api/v1/auth/account
 session       DELETE /api/v1/auth/api-keys/{id}
 session       DELETE /api/v1/auth/link/{provider}
@@ -43,6 +44,7 @@ required      DELETE /api/v1/hardware/{id}
 required      DELETE /api/v1/hardware/{id}/value-rules/{metric}
 required      DELETE /api/v1/import-queue/ignored-photos
 required      DELETE /api/v1/import-queue/{id}
+session       DELETE /api/v1/import/garmin/connection
 required      DELETE /api/v1/import/komoot/credentials
 required      DELETE /api/v1/map-layers/user/{id}
 required      DELETE /api/v1/notifications
@@ -148,6 +150,7 @@ admin         GET    /api/v1/admin/users
 admin         GET    /api/v1/admin/users/{id}/api-keys
 admin         GET    /api/v1/admin/users/{id}/library-dir
 admin         GET    /api/v1/admin/users/{id}/sessions
+required      GET    /api/v1/agent/accesses
 required      GET    /api/v1/agent/accesses/assistant
 required      GET    /api/v1/agent/rights-catalog
 required      GET    /api/v1/analytics/activity-glucose
@@ -259,6 +262,7 @@ required      GET    /api/v1/import-queue/count
 required      GET    /api/v1/import-queue/ignored-photos
 required      GET    /api/v1/import-queue/{id}/preview
 required      GET    /api/v1/import-queue/{id}/thumb
+session       GET    /api/v1/import/garmin/connection
 required      GET    /api/v1/import/garmin/jobs/{id}
 required      GET    /api/v1/import/komoot/credentials
 required      GET    /api/v1/import/komoot/jobs/{id}
@@ -394,6 +398,7 @@ required      PATCH  /api/v1/governance-scopes/{id}/bindings/{binding_id}
 required      PATCH  /api/v1/governance-scopes/{id}/roles/{role_id}
 required      PATCH  /api/v1/hardware/{id}
 required      PATCH  /api/v1/import-queue/{id}
+session       PATCH  /api/v1/import/garmin/connection
 required      PATCH  /api/v1/map-layers/user/{id}
 required      PATCH  /api/v1/me
 required      PATCH  /api/v1/recording-groups/{id}/primary
@@ -500,6 +505,8 @@ admin         POST   /api/v1/admin/users/{id}/restore
 admin         POST   /api/v1/admin/users/{id}/revoke-api-keys
 admin         POST   /api/v1/admin/users/{id}/revoke-sessions
 admin         POST   /api/v1/admin/users/{id}/set-admin
+required      POST   /api/v1/agent/accesses
+required      POST   /api/v1/agent/accesses/{id}/key
 required      POST   /api/v1/analytics/insights/refresh
 session       POST   /api/v1/auth/api-keys
 none          POST   /api/v1/auth/cancel-deletion
@@ -580,6 +587,9 @@ required      POST   /api/v1/import-queue/resolve-settled
 required      POST   /api/v1/import-queue/{id}/assign
 required      POST   /api/v1/import-queue/{id}/resolve-pdf
 required      POST   /api/v1/import/from-url
+session       POST   /api/v1/import/garmin/connection
+session       POST   /api/v1/import/garmin/connection/compare
+session       POST   /api/v1/import/garmin/connection/selection
 required      POST   /api/v1/import/garmin/detect
 required      POST   /api/v1/import/garmin/scan
 required      POST   /api/v1/import/garmin/start
@@ -674,6 +684,7 @@ admin         PUT    /api/v1/admin/settings
 admin         PUT    /api/v1/admin/task-settings
 admin         PUT    /api/v1/admin/users/{id}/library-dir
 required      PUT    /api/v1/agent/accesses/assistant
+required      PUT    /api/v1/agent/accesses/{id}
 required      PUT    /api/v1/automation-rules/{id}
 required      PUT    /api/v1/automation-rules/{id}/gear-delivery
 required      PUT    /api/v1/chat/sessions/{id}/write-trust
@@ -687,6 +698,7 @@ required      PUT    /api/v1/gear/setups/{id}
 required      PUT    /api/v1/gear/{id}
 required      PUT    /api/v1/gear/{id}/distinct-from/{otherId}
 required      PUT    /api/v1/hardware/{id}/value-rules/{metric}
+session       PUT    /api/v1/import/garmin/connection/key
 required      PUT    /api/v1/privacy-zones/{id}
 required      PUT    /api/v1/routes/{id}/photos/reorder
 required      PUT    /api/v1/routes/{id}/tags

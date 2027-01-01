@@ -40,7 +40,7 @@ func TestScanSignInUserFields(t *testing.T) {
 		{active: true}, {admin: true}, {verified: true}, {change: true}, {pending: true},
 	} {
 		row := signInIdentityRow(func(dest ...any) error {
-			if len(dest) != 17 {
+			if len(dest) != 18 {
 				t.Fatalf("sign-in columns = %d", len(dest))
 			}
 			*dest[0].(*string) = userID
@@ -60,6 +60,7 @@ func TestScanSignInUserFields(t *testing.T) {
 			*dest[14].(*bool) = flags.pending
 			*dest[15].(**string) = &registration
 			*dest[16].(*string) = "de"
+			*dest[17].(*int) = 3
 			return nil
 		})
 		user, err := scanSignInUser(row)
@@ -72,7 +73,7 @@ func TestScanSignInUserFields(t *testing.T) {
 			PasswordHash: &hash, EmailVerified: flags.verified, PendingEmail: &pendingEmail,
 			FailedLoginCount: 2, LoginDelayUntil: &delay, PasswordChangedAt: &changed,
 			MustChangePassword: flags.change, PendingApproval: flags.pending, RegistrationSrc: &registration,
-			Locale: "de",
+			Locale: "de", SessionGeneration: 3,
 		}
 		if !reflect.DeepEqual(user, want) {
 			t.Fatalf("incorrect sign-in fields for %+v", flags)

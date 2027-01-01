@@ -152,7 +152,7 @@ func mountAPIRoutes(
 			mountTargetRoutes(r, h)
 			mountSegmentRoutes(r, authRL, h)
 			mountHealthRoutes(r, h)
-			mountImportRoutes(r, h)
+			mountImportRoutes(r, authRL, h)
 			mountRecordingGroupRoutes(r, h)
 			mountDeviceRoutes(r, authRL, h)
 			mountRoutePlanningRoutes(r, h)

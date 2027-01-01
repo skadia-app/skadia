@@ -214,11 +214,16 @@ func (e *Engine) importTable(
 			rowIndex++
 			continue
 		}
-		// Rights for a kind of access this version does not know grant nothing.
+		// An archive has no keys, and an access without one opens nothing. Rights
+		// for a kind of access this version does not know grant nothing either.
 		if kind, _ := stringVal(rawRow["kind"]); spec.Name == "agent_accesses" && kind != "assistant" {
+			reason := "unknown kind of access"
+			if kind == "external" {
+				reason = "an external access needs a new key, create it again"
+			}
 			result.EntitiesSkipped++
 			result.Warnings = append(result.Warnings,
-				fmt.Sprintf("table %s row %d: skipped (unknown kind of access)", spec.Name, rowIndex))
+				fmt.Sprintf("table %s row %d: skipped (%s)", spec.Name, rowIndex, reason))
 			rowIndex++
 			continue
 		}

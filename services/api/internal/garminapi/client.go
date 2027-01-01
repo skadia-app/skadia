@@ -46,10 +46,11 @@ type Client struct {
 
 // New returns a client for the server of all accounts outside China.
 func New() *Client {
-	return newClient(baseURL, http.DefaultTransport)
+	return At(baseURL, http.DefaultTransport)
 }
 
-func newClient(base string, transport http.RoundTripper) *Client {
+// At returns a client for a stand-in of Garmin's server in a test.
+func At(base string, transport http.RoundTripper) *Client {
 	return &Client{base: base, transport: transport}
 }
 

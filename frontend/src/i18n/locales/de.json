@@ -82,6 +82,7 @@
     "merging": "Wird zusammengeführt...",
     "activities": "Aktivitäten",
     "loadingActivities": "Lade Aktivitäten...",
+    "activitiesLoadFailed": "Die Aktivitäten konnten nicht geladen werden.",
     "loading": "Lade...",
     "loadMore": "Mehr laden",
     "noActivitiesForDevice": "Keine Aktivitäten für dieses Gerät.",
@@ -2233,30 +2234,19 @@
     },
     "notifications": {
       "title": "Benachrichtigungen",
-      "description": "Welche Ereignisse sollen als Benachrichtigung erscheinen.",
-      "saveFailed": "Benachrichtigungseinstellung konnte nicht gespeichert werden",
+      "description": "Benachrichtigungen dieses Browsers und registrierte Geräte.",
       "removeDeviceFailed": "Gerät konnte nicht entfernt werden",
       "toggleAria": "{{label}} aktivieren",
       "registeredDevices": "Registrierte Geräte",
       "androidDevice": "Android-Gerät",
       "removeDevice": "Entfernen",
-      "toggles": {
-        "enrichment": {
-          "label": "Enrichment abgeschlossen",
-          "description": "Nach jeder automatischen Analyse"
-        },
-        "anomaly": {
-          "label": "Anomalie erkannt",
-          "description": "Bei ungewöhnlichen Trainingswerten"
-        },
-        "gear": {
-          "label": "Ausrüstungs-Alerts",
-          "description": "Wartungshinweise und Verschleiß"
-        },
-        "chat": {
-          "label": "Assistent-Antworten",
-          "description": "Wenn der KI-Assistent antwortet"
-        }
+      "jobs": {
+        "label": "Fertige Jobs",
+        "description": "Wenn ein Job endet, während du woanders bist",
+        "enabled": "Benachrichtigungen sind eingeschaltet",
+        "blocked": "Der Browser blockiert Benachrichtigungen für diese Seite. Erlaube sie in den Website-Einstellungen des Browsers und schalte dann erneut ein.",
+        "unavailable": "Hier sind keine Benachrichtigungen möglich. Dafür braucht es HTTPS.",
+        "unsupported": "Dieser Browser kann diese Benachrichtigungen nicht anzeigen."
       }
     },
     "weather": {
@@ -4767,6 +4757,7 @@
         "alreadyPresent": "Bereits vorhanden",
         "alreadyPresentCorrected": "Bereits vorhanden, Angaben korrigiert",
         "editsKept": "Aktivität ist zugeschnitten oder aufgeteilt, Aufnahme nicht ersetzt",
+        "deleted": "Aktivität in Skadia gelöscht",
         "sharedRecording": "Eine andere Aktivität des Exports mit derselben Aufnahme ist schon in Skadia",
         "dateFiltered": "Außerhalb des gewählten Zeitraums",
         "dateUnreadable": "Datum nicht lesbar",
@@ -4889,6 +4880,10 @@
     "dateFrom": "Anfangsdatum",
     "dateTo": "Enddatum",
     "dateRangeOptional": "Datumsbereich (optional)",
+    "skipDeleted": {
+      "label": "Gelöschte Aktivitäten überspringen",
+      "desc": "Aktivitäten, die du in Skadia gelöscht hast, werden nicht wieder angelegt."
+    },
     "conflict": {
       "title": "Bei bereits vorhandenen Aktivitäten:",
       "enrichMissing": {
@@ -4963,6 +4958,10 @@
         "edits_kept_other": "{{count}} Aktivitäten sind zugeschnitten oder aufgeteilt. Ihre Aufnahmen wurden nicht durch die des Exports ersetzt.",
         "not_trimmed_one": "Der Zeitraum von {{count}} Aktivität im Export passt nicht zu ihrer Aufnahme. Sie zeigt die ganze Aufnahme mit deren Werten. Zuschneiden kannst du sie im Editor.",
         "not_trimmed_other": "Die Zeiträume von {{count}} Aktivitäten im Export passen nicht zu ihren Aufnahmen. Sie zeigen die ganze Aufnahme mit deren Werten. Zuschneiden kannst du sie im Editor.",
+        "deleted_one": "{{count}} gelöschte Aktivität wurde übersprungen. Um sie wieder anzulegen, starte den Import noch einmal ohne „Gelöschte Aktivitäten überspringen“.",
+        "deleted_other": "{{count}} gelöschte Aktivitäten wurden übersprungen. Um sie wieder anzulegen, starte den Import noch einmal ohne „Gelöschte Aktivitäten überspringen“.",
+        "legs_kept_one": "{{count}} Multisport-Aktivität wurde nicht wieder angelegt: Du hast sie gelöscht, ihre Teile aber behalten.",
+        "legs_kept_other": "{{count}} Multisport-Aktivitäten wurden nicht wieder angelegt: Du hast sie gelöscht, ihre Teile aber behalten.",
         "shared_recording_one": "{{count}} Aktivität im Export stammt aus derselben Aufnahme wie eine andere und wurde nicht eigens angelegt. Ihre Zeiten teilen die Aufnahme nicht eindeutig auf.",
         "shared_recording_other": "{{count}} Aktivitäten im Export stammen aus derselben Aufnahme wie eine andere und wurden nicht eigens angelegt. Ihre Zeiten teilen die Aufnahme nicht eindeutig auf.",
         "id_taken_one": "{{count}} Aktivität im Export ist schon mit einer anderen Aktivität verknüpft und wurde ohne diese Verknüpfung angelegt. Prüfe, ob sie doppelt vorhanden ist.",
@@ -11437,7 +11436,7 @@
           "summary": "Gear {{gear}} ausmustern"
         },
         "set_activity_gear": {
-          "summary": "Gear {{gear}} der Aktivität {{activity}} als primäres Gear zuweisen"
+          "summary": "Gear {{gear}} der Aktivität {{activity}} als primäres Gear zuweisen. Ein bisheriges primäres Gear wird ersetzt."
         },
         "add_gear_component": {
           "summary": "Komponente {{component}} ({{type}}) zu Gear {{gear}} hinzufügen"
@@ -11459,12 +11458,13 @@
           "summary_other": "Standardbedingungen von Gear {{gear}} ersetzen ({{count}} Bedingungen)"
         },
         "batch_set_activity_gear": {
-          "summary": "Gear {{gear}} für {{count}} Aktivitäten als primäres Gear setzen",
-          "summary_one": "Gear {{gear}} für {{count}} Aktivität als primäres Gear setzen",
-          "summary_other": "Gear {{gear}} für {{count}} Aktivitäten als primäres Gear setzen"
+          "summary": "Gear {{gear}} für {{count}} Aktivitäten als primäres Gear setzen. Ein bisheriges primäres Gear wird ersetzt.",
+          "summary_one": "Gear {{gear}} für {{count}} Aktivität als primäres Gear setzen. Ein bisheriges primäres Gear wird ersetzt.",
+          "summary_other": "Gear {{gear}} für {{count}} Aktivitäten als primäres Gear setzen. Ein bisheriges primäres Gear wird ersetzt."
         },
         "record_health_metric": {
           "summary": "{{metric}} = {{value}} für {{date}} erfassen",
+          "night": "Schlaf von {{start}} bis {{end}}",
           "deep": "Tiefschlaf {{minutes}} min",
           "rem": "REM-Schlaf {{minutes}} min",
           "fat": "Körperfett {{percent}} %",
@@ -13912,6 +13912,10 @@
       "unknown": "Unbekanntes Ereignis",
       "api_key_created": "API-Schlüssel erstellt",
       "api_key_revoked": "API-Schlüssel widerrufen",
+      "agent_access_created": "Zugang für externen Agenten erstellt",
+      "agent_access_changed": "Zugang für externen Agenten geändert",
+      "agent_access_key_replaced": "Schlüssel für externen Agenten ersetzt",
+      "agent_access_ended": "Zugang für externen Agenten beendet",
       "admin_revoke_api_key": "Admin: API-Schlüssel widerrufen",
       "admin_revoke_all_api_keys": "Admin: Alle API-Schlüssel widerrufen"
     },
@@ -14092,6 +14096,8 @@
       "high": "Obergrenze",
       "max": "max.",
       "upperBoundAria": "Obergrenze für Zone {{number}}",
+      "orderError": "Muss über {{value}} liegen",
+      "limitError": "Muss unter {{value}} liegen",
       "removeTitle": "Zone entfernen",
       "removeAria": "Zone {{number}} entfernen",
       "add": "+ Zone hinzufügen"

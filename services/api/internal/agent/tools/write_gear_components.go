@@ -147,6 +147,10 @@ var preparedBatchGearSchema = json.RawMessage(`{
 func AddGearComponentTool() *Tool {
 	return &Tool{
 		Name:                 "add_gear_component",
+		Group:                GroupGear,
+		Rights:               rightsIn(agent.ScopeGear),
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
 		Description:          "Add a component such as a chain, tire, cassette, brake pad, fork, or shock to an owned gear item after user confirmation. Use create_gear only for the parent gear item.",
 		InputSchema:          addGearComponentInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -161,7 +165,13 @@ func AddGearComponentTool() *Tool {
 
 func UpdateGearComponentStatusTool() *Tool {
 	return &Tool{
-		Name:                 "update_gear_component_status",
+		Name:        "update_gear_component_status",
+		Group:       GroupGear,
+		Rights:      rightsIn(agent.ScopeGear),
+		ForeignText: ForeignTextNone,
+		Impact:      impactSingle,
+		// The component list gives the component ids.
+		Requires:             []string{"gear_component_detail"},
 		Description:          "Retire, store or reactivate a component such as a chain or tire after user confirmation.",
 		InputSchema:          updateGearComponentStatusInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -176,7 +186,13 @@ func UpdateGearComponentStatusTool() *Tool {
 
 func RecordGearServiceEventTool() *Tool {
 	return &Tool{
-		Name:                 "record_gear_service_event",
+		Name:        "record_gear_service_event",
+		Group:       GroupGear,
+		Rights:      rightsIn(agent.ScopeGear),
+		ForeignText: ForeignTextNone,
+		Impact:      impactSingle,
+		// The component list gives the component ids.
+		Requires:             []string{"gear_component_detail"},
 		Description:          "Record a maintenance/service event for an owned gear component after user confirmation.",
 		InputSchema:          recordGearServiceEventInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -191,7 +207,13 @@ func RecordGearServiceEventTool() *Tool {
 
 func CreateChainRotationTool() *Tool {
 	return &Tool{
-		Name:                 "create_chain_rotation",
+		Name:        "create_chain_rotation",
+		Group:       GroupGear,
+		Rights:      rightsIn(agent.ScopeGear),
+		ForeignText: ForeignTextNone,
+		Impact:      Impact{Objects: ObjectsMany, CountObjects: countCreateChainRotation},
+		// The component list gives the component ids.
+		Requires:             []string{"gear_component_detail"},
 		Description:          "Create a chain rotation group from existing chain component IDs on an owned gear item after user confirmation. The chain components must already exist.",
 		InputSchema:          createChainRotationInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -208,6 +230,10 @@ func CreateChainRotationTool() *Tool {
 func UpdateGearDefaultPredicatesTool() *Tool {
 	return &Tool{
 		Name:                 "update_gear_default_predicates",
+		Group:                GroupGear,
+		Rights:               rightsIn(agent.ScopeGear),
+		ForeignText:          ForeignTextNone,
+		Impact:               impactBroadSingle,
 		Description:          "Replace an owned gear item's default activity predicates after user confirmation.",
 		InputSchema:          updateGearDefaultPredicatesInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -222,8 +248,15 @@ func UpdateGearDefaultPredicatesTool() *Tool {
 
 func BatchSetActivityGearTool() *Tool {
 	return &Tool{
-		Name:                 "batch_set_activity_gear",
-		Description:          "Set primary gear on a previewed selection.",
+		Name:        "batch_set_activity_gear",
+		Group:       GroupGear,
+		Rights:      rightsIn(agent.ScopeGear),
+		ForeignText: ForeignTextNone,
+		Impact:      Impact{Objects: ObjectsDynamic, CountObjects: countBoundActivities},
+		// Acts on a previewed selection.
+		Requires:             []string{"preview_activity_selection"},
+		Input:                explained,
+		Description:          "Replace primary gear of previewed selection.",
 		InputSchema:          batchSetActivityGearInputSchema,
 		Permission:           PermissionWriteSafe,
 		RequiresConfirmation: true,
@@ -319,7 +352,7 @@ type preparedBatchGear struct {
 }
 
 func executeAddGearComponent(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	if err := validateArgs("add_gear_component", addGearComponentInputSchema, args); err != nil {
+	if err := validateArgs("add_gear_component", InputHelp{}, addGearComponentInputSchema, args); err != nil {
 		return nil, err
 	}
 	var in addGearComponentArgs
@@ -333,10 +366,10 @@ func executeAddGearComponent(ctx context.Context, deps *WriteExecutionDeps, user
 	}
 	in.Type = componentType
 	if strings.TrimSpace(in.GearID) == "" || in.Name == "" || in.Type == "" {
-		return nil, fmt.Errorf("INVALID_ARGUMENT")
+		return nil, agent.ErrToolArguments
 	}
 	if err := database.ValidatePurchaseDate(trimPtr(in.PurchaseDate)); err != nil {
-		return nil, fmt.Errorf("INVALID_ARGUMENT")
+		return nil, agent.ErrToolArguments
 	}
 	if err := requireOwnedGear(ctx, deps, in.GearID, userID); err != nil {
 		return nil, err
@@ -362,7 +395,7 @@ func executeAddGearComponent(ctx context.Context, deps *WriteExecutionDeps, user
 		component, err = database.CreateComponentTx(ctx, deps.Tx, in.GearID, create)
 		return err
 	}); errors.Is(err, database.ErrParentComponentNotFound) {
-		return nil, fmt.Errorf("FORBIDDEN")
+		return nil, agent.ErrToolForbidden
 	} else if err != nil {
 		return nil, err
 	}
@@ -370,7 +403,7 @@ func executeAddGearComponent(ctx context.Context, deps *WriteExecutionDeps, user
 }
 
 func executeUpdateGearComponentStatus(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	if err := validateArgs("update_gear_component_status", updateGearComponentStatusInputSchema, args); err != nil {
+	if err := validateArgs("update_gear_component_status", InputHelp{}, updateGearComponentStatusInputSchema, args); err != nil {
 		return nil, err
 	}
 	var in updateGearComponentStatusArgs
@@ -392,7 +425,7 @@ func executeUpdateGearComponentStatus(ctx context.Context, deps *WriteExecutionD
 }
 
 func executeRecordGearServiceEvent(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	if err := validateArgs("record_gear_service_event", recordGearServiceEventInputSchema, args); err != nil {
+	if err := validateArgs("record_gear_service_event", InputHelp{}, recordGearServiceEventInputSchema, args); err != nil {
 		return nil, err
 	}
 	var in recordGearServiceEventArgs
@@ -404,7 +437,7 @@ func executeRecordGearServiceEvent(ctx context.Context, deps *WriteExecutionDeps
 		return nil, err
 	}
 	if strings.TrimSpace(in.PerformedAt) == "" {
-		return nil, fmt.Errorf("INVALID_ARGUMENT")
+		return nil, agent.ErrToolArguments
 	}
 	create := &database.ServiceEventCreate{
 		IntervalID:  trimPtr(in.IntervalID),
@@ -436,7 +469,7 @@ func chainRotationSummary(name, gearName string, count int) WriteSummary {
 
 func batchSetGearSummary(gearName string, count int) WriteSummary {
 	return WriteSummary{
-		Text:   fmt.Sprintf("Set gear %s as primary for %d activities", gearName, count),
+		Text:   fmt.Sprintf("Set gear %s as primary for %d activities. Any previous primary gear is replaced.", gearName, count),
 		Params: map[string]any{"gear": gearName, "count": count},
 	}
 }
@@ -495,7 +528,7 @@ func executeCreateChainRotation(ctx context.Context, deps *WriteExecutionDeps, u
 }
 
 func executeUpdateGearDefaultPredicates(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	if err := validateArgs("update_gear_default_predicates", updateGearDefaultPredicatesInputSchema, args); err != nil {
+	if err := validateArgs("update_gear_default_predicates", InputHelp{}, updateGearDefaultPredicatesInputSchema, args); err != nil {
 		return nil, err
 	}
 	var in updateGearDefaultPredicatesArgs
@@ -523,11 +556,11 @@ func executeBatchSetActivityGear(ctx context.Context, deps *WriteExecutionDeps, 
 	}
 	_, gearID, ok := parseStrictUUID(in.GearID)
 	if !ok {
-		return nil, fmt.Errorf("INVALID_ARGUMENT")
+		return nil, agent.ErrToolArguments
 	}
 	ids, err := normalizeStrictActivityIDs(in.ActivityIDs, maxBulkTagActivityIDs)
 	if err != nil || len(ids) != len(in.ActivityIDs) {
-		return nil, fmt.Errorf("INVALID_ARGUMENT")
+		return nil, agent.ErrToolArguments
 	}
 	if err := assignPrimaryGear(ctx, deps, userID, gearID, ids); err != nil {
 		return nil, err
@@ -666,7 +699,7 @@ func ownedComponentName(ctx context.Context, deps *Deps, componentID, userID str
 }
 
 func parseCreateChainRotationArgs(args json.RawMessage) (createChainRotationArgs, error) {
-	if err := validateArgs("create_chain_rotation", createChainRotationInputSchema, args); err != nil {
+	if err := validateArgs("create_chain_rotation", InputHelp{}, createChainRotationInputSchema, args); err != nil {
 		return createChainRotationArgs{}, err
 	}
 	var in createChainRotationArgs
@@ -676,14 +709,14 @@ func parseCreateChainRotationArgs(args json.RawMessage) (createChainRotationArgs
 	in.GearID = strings.TrimSpace(in.GearID)
 	name, err := database.RotationName(in.Name)
 	if err != nil {
-		return createChainRotationArgs{}, fmt.Errorf("INVALID_ARGUMENT: %w", err)
+		return createChainRotationArgs{}, agent.ArgumentError(err)
 	}
 	in.Name = name
 	for i := range in.ComponentIDs {
 		in.ComponentIDs[i] = strings.TrimSpace(in.ComponentIDs[i])
 	}
 	if in.GearID == "" || len(in.ComponentIDs) < 2 {
-		return createChainRotationArgs{}, fmt.Errorf("INVALID_ARGUMENT")
+		return createChainRotationArgs{}, agent.ErrToolArguments
 	}
 	return in, nil
 }
@@ -720,13 +753,13 @@ func validateChainRotationOwnership(ctx context.Context, deps *Deps, userID stri
 		return "", nil, err
 	}
 	if len(namesByID) != len(in.ComponentIDs) {
-		return "", nil, fmt.Errorf("FORBIDDEN")
+		return "", nil, agent.ErrToolForbidden
 	}
 	names := make([]string, 0, len(in.ComponentIDs))
 	for _, componentID := range in.ComponentIDs {
 		name, ok := namesByID[componentID]
 		if !ok {
-			return "", nil, fmt.Errorf("FORBIDDEN")
+			return "", nil, agent.ErrToolForbidden
 		}
 		names = append(names, name)
 	}
@@ -737,7 +770,7 @@ func validateChainRotationOwnership(ctx context.Context, deps *Deps, userID stri
 // the other ownership checks do.
 func ownedComponentError(err error) error {
 	if errors.Is(err, database.ErrComponentNotFound) {
-		return fmt.Errorf("FORBIDDEN")
+		return agent.ErrToolForbidden
 	}
 	return err
 }

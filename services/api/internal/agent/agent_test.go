@@ -14,8 +14,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
 
 func TestAgentStreamExecutesToolCallThenStreamsFinalAnswer(t *testing.T) {
@@ -1537,15 +1540,43 @@ func TestToLLMMessagesCoalescesConsecutiveSameRoleMessages(t *testing.T) {
 
 func TestSafeToolErrorSummaryRedactsInternalErrors(t *testing.T) {
 	rawDBErr := errors.New(`pq: SQLSTATE 42P01 relation "secret_table" does not exist`)
-	got := safeToolErrorSummary(rawDBErr)
+	got := FailedCall(Assistant(), "tool", rawDBErr).Summary
 	if strings.Contains(got, "SQLSTATE") || strings.Contains(got, "secret_table") {
-		t.Fatalf("safeToolErrorSummary leaked internal DB error: %q", got)
+		t.Fatalf("summary leaked internal DB error: %q", got)
 	}
 	if got != "Error: tool execution failed" {
-		t.Fatalf("safeToolErrorSummary = %q, want generic safe message", got)
+		t.Fatalf("summary = %q, want generic safe message", got)
 	}
-	if got := safeToolErrorSummary(context.DeadlineExceeded); got != "Error: tool execution timed out" {
+	if got := FailedCall(Assistant(), "tool", context.DeadlineExceeded).Summary; got != "Error: tool execution timed out" {
 		t.Fatalf("timeout summary = %q", got)
+	}
+}
+
+// The summary follows the kind of the error. Words in its text prove nothing.
+func TestToolErrorSummaryFollowsTheKind(t *testing.T) {
+	const failed, forbidden, arguments = "Error: tool execution failed", "Error: insufficient permissions", "Error: invalid tool arguments"
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{errors.New("read administrative areas: connection refused"), failed},
+		{errors.New("permission denied for table synthetic"), failed},
+		{errors.New("decode answer: invalid character '<'"), failed},
+		{errors.New("list gear schema definitions: timeout"), failed},
+		{fmt.Errorf("save: %w", ErrToolForbidden), forbidden},
+		{fmt.Errorf("save: %w", ErrToolArguments), arguments},
+		{fmt.Errorf("save: %w", ArgumentError(errors.New("synthetic-secret"))), arguments},
+		{fmt.Errorf("save: %w", &rules.ValidationError{Path: "conditions", Code: "unknown_field"}), arguments},
+		{fmt.Errorf("save: %w", database.ErrInvalidRuleSchedule), arguments},
+		{fmt.Errorf("read: %w", &pgconn.PgError{Code: "22P02", Message: "invalid input syntax for type uuid"}), arguments},
+		{fmt.Errorf("read: %w", &pgconn.PgError{Code: "42501", Message: "permission denied"}), failed},
+		{&database.WorkshopInvalidError{Condition: database.WorkshopInvalidTime}, arguments},
+		{fmt.Errorf("%w: synthetic", ErrUnknownTool), "Error: unknown tool"},
+		{fmt.Errorf("%w: synthetic", ErrToolNotOffered), "Error: tool is not available for this turn"},
+	} {
+		if got := FailedCall(Assistant(), "tool", tc.err).Summary; got != tc.want {
+			t.Errorf("%v: %q, want %q", tc.err, got, tc.want)
+		}
 	}
 }
 

@@ -118,6 +118,10 @@ func deleteActivitiesTx(ctx context.Context, tx pgx.Tx, userID string, ids, rest
 	if err != nil {
 		return deletion, fmt.Errorf("delete activities: lock targets: %w", err)
 	}
+	marks, err := recordingMarksTx(ctx, tx, userID, lockedIDs)
+	if err != nil {
+		return deletion, fmt.Errorf("delete activities: %w", err)
+	}
 	// Resolving the conflict queue belongs to the same transaction as the
 	// deletion. A failed delete must leave the pending work intact.
 	if _, err := tx.Exec(ctx, `UPDATE import_queue SET status = 'resolved', resolved_at = NOW()
@@ -198,7 +202,29 @@ func deleteActivitiesTx(ctx context.Context, tx pgx.Tx, userID string, ids, rest
 	if err := updateParentsAfterDeleteTx(ctx, tx, deletion.usage.retainedParentIDs); err != nil {
 		return deletion, fmt.Errorf("delete activities: %w", err)
 	}
+	if err := rememberDeletedActivitiesTx(ctx, tx, userID, deletion.deletedIDs, marks, len(restoredSourceIDs) > 0); err != nil {
+		return deletion, fmt.Errorf("delete activities: %w", err)
+	}
 	return deletion, nil
+}
+
+// rememberDeletedActivitiesTx stores the marks of deleted activities, with the
+// Garmin entries that belonged to them. reverted means that their recordings
+// are still there as the sources of a fusion.
+func rememberDeletedActivitiesTx(ctx context.Context, tx pgx.Tx, userID string, ids []string, marks recordingMarks, reverted bool) error {
+	// Held before the entries like everywhere, so that no decision about them
+	// comes between forgetting and remembering.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM garmin_connections WHERE user_id = $1 FOR UPDATE`, userID); err != nil {
+		return fmt.Errorf("lock Garmin connection: %w", err)
+	}
+	garminIDs, err := forgetGarminEntriesTx(ctx, tx, userID, ids, marks.garminIDs)
+	if err != nil {
+		return err
+	}
+	if !reverted {
+		marks.garminIDs = garminIDs
+	}
+	return rememberDeletedRecordingsTx(ctx, tx, userID, marks)
 }
 
 // FinishActivityDeletion refreshes what the committed deletion affects.

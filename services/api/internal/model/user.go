@@ -64,6 +64,8 @@ type User struct {
 	PendingEmail       *string    `json:"-"`
 	Timezone           string     `json:"timezone"`
 	PendingApproval    bool       `json:"-"`
+	// SessionGeneration goes up when all sessions of the account end.
+	SessionGeneration int `json:"-"`
 }
 
 // MeResponse is the JSON shape returned by GET /auth/me.

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
@@ -228,7 +229,7 @@ func TestWriteSummaryParamsMatchDeclaration(t *testing.T) {
 			}
 			check("SummaryForUser", summary.Text, summary.Params)
 
-			req := ConfirmableActionRequest{UserID: fx.userID, SessionID: uuid.NewString(), ToolName: tool.Name, Args: args}
+			req := ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: fx.userID, SessionID: uuid.NewString(), ToolName: tool.Name, Args: args}
 			prepare := func() (*PreparedWrite, error) { return envelope.prepareWritePayload(ctx, tool, req) }
 			if tool.Bound != nil {
 				prepare = func() (*PreparedWrite, error) {

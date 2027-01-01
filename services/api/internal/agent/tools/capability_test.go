@@ -14,6 +14,8 @@ func TestToolDefinitionsFilterMissingCapabilities(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "core_read",
+		Group:       GroupOther,
+		ForeignText: ForeignTextNone,
 		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Core read",
 		InputSchema: json.RawMessage(`{"type":"object"}`),
@@ -24,6 +26,9 @@ func TestToolDefinitionsFilterMissingCapabilities(t *testing.T) {
 	})
 	reg.Register(&Tool{
 		Name:                 "search_photos_by_content",
+		Group:                GroupDocumentsPhotos,
+		Rights:               rightsIn(agent.ScopePhotos),
+		ForeignText:          ForeignTextExternal,
 		Description:          "Photo embeddings",
 		InputSchema:          json.RawMessage(`{"type":"object"}`),
 		Permission:           PermissionRead,
@@ -48,6 +53,9 @@ func TestToolRuntimeRejectsMissingCapabilityExecution(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:                 "search_photos_by_content",
+		Group:                GroupDocumentsPhotos,
+		Rights:               rightsIn(agent.ScopePhotos),
+		ForeignText:          ForeignTextExternal,
 		Description:          "Photo embeddings",
 		InputSchema:          json.RawMessage(`{"type":"object"}`),
 		Permission:           PermissionRead,

@@ -3,6 +3,7 @@ package migrate
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -420,6 +421,18 @@ func TestMigration_OwnMapFullTracks_Concurrent(t *testing.T) {
 	up, err := migrationFS.ReadFile("migrations/" + f.migration.name)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The current code deletes, which also uses tables of later migrations.
+	for _, topic := range []string{"deleted_recordings", "garmin_connections"} {
+		later, err := fs.Glob(migrationFS, "migrations/*_"+topic+".up.sql")
+		if err != nil || len(later) != 1 {
+			t.Fatalf("migration %s: %v, %v", topic, later, err)
+		}
+		raw, err := migrationFS.ReadFile(later[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		execRuleSQL(t, f.pool, string(raw))
 	}
 	actions := map[string]struct {
 		remains bool

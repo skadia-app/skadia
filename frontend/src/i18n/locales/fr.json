@@ -82,6 +82,7 @@
     "merging": "Fusion...",
     "activities": "Activités",
     "loadingActivities": "Chargement des activités...",
+    "activitiesLoadFailed": "Impossible de charger les activités.",
     "loading": "Chargement...",
     "loadMore": "Charger plus",
     "noActivitiesForDevice": "Aucune activité pour cet appareil.",
@@ -2233,30 +2234,19 @@
     },
     "notifications": {
       "title": "Notifications",
-      "description": "Choisis les événements à afficher dans les notifications.",
-      "saveFailed": "Le paramètre de notification n'a pas pu être enregistré",
+      "description": "Notifications de ce navigateur et appareils enregistrés.",
       "removeDeviceFailed": "L'appareil n'a pas pu être supprimé",
       "toggleAria": "Activer {{label}}",
       "registeredDevices": "Appareils enregistrés",
       "androidDevice": "Appareil Android",
       "removeDevice": "Supprimer",
-      "toggles": {
-        "enrichment": {
-          "label": "Enrichment terminé",
-          "description": "Après chaque analyse automatique"
-        },
-        "anomaly": {
-          "label": "Anomalie détectée",
-          "description": "Pour les valeurs d'entraînement inhabituelles"
-        },
-        "gear": {
-          "label": "Alertes d'équipement",
-          "description": "Maintenance et usure"
-        },
-        "chat": {
-          "label": "Réponses de l'assistant",
-          "description": "Lorsque l'assistant IA répond"
-        }
+      "jobs": {
+        "label": "Jobs terminés",
+        "description": "Quand un job en arrière-plan se termine pendant que tu es ailleurs",
+        "enabled": "Les notifications sont activées",
+        "blocked": "Le navigateur bloque les notifications pour ce site. Autorise-les dans les paramètres du site de ton navigateur, puis réactive cette option.",
+        "unavailable": "Les notifications ne sont pas possibles ici. Il faut HTTPS.",
+        "unsupported": "Ce navigateur ne peut pas afficher ces notifications."
       }
     },
     "weather": {
@@ -4767,6 +4757,7 @@
         "alreadyPresent": "Déjà présent",
         "alreadyPresentCorrected": "Déjà présent, informations corrigées",
         "editsKept": "L'activité est rognée ou divisée, enregistrement non remplacé",
+        "deleted": "Activité supprimée dans Skadia",
         "sharedRecording": "Une autre activité de l'export avec le même enregistrement est déjà dans Skadia",
         "dateFiltered": "Hors de la période choisie",
         "dateUnreadable": "Date illisible",
@@ -4889,6 +4880,10 @@
     "dateFrom": "Date de début",
     "dateTo": "Date de fin",
     "dateRangeOptional": "Plage de dates (facultatif)",
+    "skipDeleted": {
+      "label": "Ignorer les activités supprimées",
+      "desc": "Les activités que tu as supprimées dans Skadia ne sont pas recréées."
+    },
     "conflict": {
       "title": "Pour les activités déjà présentes :",
       "enrichMissing": {
@@ -4963,6 +4958,10 @@
         "edits_kept_other": "{{count}} activités sont rognées ou divisées. Leurs enregistrements n'ont pas été remplacés par ceux de l'export.",
         "not_trimmed_one": "La période de {{count}} activité dans l'export ne correspond pas à son enregistrement. L'activité montre l'enregistrement entier avec ses valeurs. Tu peux la rogner dans l'éditeur.",
         "not_trimmed_other": "Les périodes de {{count}} activités dans l'export ne correspondent pas à leurs enregistrements. Les activités montrent l'enregistrement entier avec ses valeurs. Tu peux les rogner dans l'éditeur.",
+        "deleted_one": "{{count}} activité supprimée a été ignorée. Pour la recréer, relance l'import sans « Ignorer les activités supprimées ».",
+        "deleted_other": "{{count}} activités supprimées ont été ignorées. Pour les recréer, relance l'import sans « Ignorer les activités supprimées ».",
+        "legs_kept_one": "{{count}} activité multisport n'a pas été recréée : tu l'as supprimée, mais tu as gardé ses parties.",
+        "legs_kept_other": "{{count}} activités multisport n'ont pas été recréées : tu les as supprimées, mais tu as gardé leurs parties.",
         "shared_recording_one": "{{count}} activité de l'export provient du même enregistrement qu'une autre et n'a pas été créée séparément. Leurs heures ne divisent pas clairement l'enregistrement.",
         "shared_recording_other": "{{count}} activités de l'export proviennent du même enregistrement qu'une autre et n'ont pas été créées séparément. Leurs heures ne divisent pas clairement l'enregistrement.",
         "id_taken_one": "{{count}} activité de l'export est déjà liée à une autre activité et a été créée sans ce lien. Vérifie si elle est en double.",
@@ -11437,7 +11436,7 @@
           "summary": "Retirer l’équipement {{gear}} du service"
         },
         "set_activity_gear": {
-          "summary": "Attribuer {{gear}} comme équipement principal à l’activité {{activity}}"
+          "summary": "Attribuer {{gear}} comme équipement principal à l’activité {{activity}}. Un éventuel équipement principal précédent est remplacé."
         },
         "add_gear_component": {
           "summary": "Ajouter le composant {{component}} ({{type}}) à l’équipement {{gear}}"
@@ -11459,12 +11458,13 @@
           "summary_other": "Remplacer les conditions d’attribution par défaut de l’équipement {{gear}} ({{count}} conditions)"
         },
         "batch_set_activity_gear": {
-          "summary": "Définir {{gear}} comme équipement principal pour {{count}} activités",
-          "summary_one": "Définir {{gear}} comme équipement principal pour {{count}} activité",
-          "summary_other": "Définir {{gear}} comme équipement principal pour {{count}} activités"
+          "summary": "Définir {{gear}} comme équipement principal pour {{count}} activités. Un éventuel équipement principal précédent est remplacé.",
+          "summary_one": "Définir {{gear}} comme équipement principal pour {{count}} activité. Un éventuel équipement principal précédent est remplacé.",
+          "summary_other": "Définir {{gear}} comme équipement principal pour {{count}} activités. Un éventuel équipement principal précédent est remplacé."
         },
         "record_health_metric": {
           "summary": "Enregistrer {{metric}} = {{value}} pour le {{date}}",
+          "night": "Sommeil du {{start}} au {{end}}",
           "deep": "Sommeil profond {{minutes}} min",
           "rem": "Sommeil paradoxal {{minutes}} min",
           "fat": "Masse grasse {{percent}} %",
@@ -13912,6 +13912,10 @@
       "unknown": "Événement inconnu",
       "api_key_created": "Clé API créée",
       "api_key_revoked": "Clé API révoquée",
+      "agent_access_created": "Accès pour agent externe créé",
+      "agent_access_changed": "Accès pour agent externe modifié",
+      "agent_access_key_replaced": "Clé d’agent externe remplacée",
+      "agent_access_ended": "Accès pour agent externe terminé",
       "admin_revoke_api_key": "Admin : clé API révoquée",
       "admin_revoke_all_api_keys": "Admin : toutes les clés API révoquées"
     },
@@ -14092,6 +14096,8 @@
       "high": "Haut",
       "max": "max.",
       "upperBoundAria": "Limite supérieure de la zone {{number}}",
+      "orderError": "Doit être supérieur à {{value}}",
+      "limitError": "Doit être inférieur à {{value}}",
       "removeTitle": "Supprimer la zone",
       "removeAria": "Supprimer la zone {{number}}",
       "add": "+ Ajouter une zone"

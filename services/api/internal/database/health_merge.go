@@ -15,7 +15,10 @@ import (
 
 var (
 	ErrIncompleteSleep = errors.New("sleep requires a complete window or an existing night")
-	ErrHealthConflict  = errors.New("existing health metric requires explicit override")
+	// ErrOtherSleep marks a sleep that would replace a different one of its day
+	// or repeat one that is stored under a neighbouring day.
+	ErrOtherSleep     = errors.New("another sleep is stored")
+	ErrHealthConflict = errors.New("existing health metric requires explicit override")
 )
 
 type healthWriter interface {

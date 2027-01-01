@@ -66,6 +66,26 @@ describe('uploaded export start retry', () => {
     })
   })
 
+  it('leaves deleted activities of a Garmin export out unless asked for them', async () => {
+    source.start.mockResolvedValue('job-1')
+    const start = await configureUpload('garmin', true)
+    const box = () => screen.queryByRole('checkbox', { name: /importsPage\.skipDeleted\.label/ })
+    expect(box()).toBeChecked()
+    // Without activities there is nothing to leave out.
+    fireEvent.click(screen.getByText('importsPage.categories.activities'))
+    expect(box()).toBeNull()
+    fireEvent.click(screen.getByText('importsPage.categories.activities'))
+    fireEvent.click(box() as HTMLElement)
+    expect(box()).not.toBeChecked()
+    fireEvent.click(start)
+    expect(source.start.mock.calls[0]?.[2]).toMatchObject({ include_deleted: true })
+  })
+
+  it('offers no choice about deleted activities for a Strava export', async () => {
+    await configureUpload('strava')
+    expect(screen.queryByText('importsPage.skipDeleted.label')).toBeNull()
+  })
+
   it('submits the selected day and duplicate policy together', async () => {
     source.start.mockResolvedValue('job-1')
     const start = await configureUpload('strava')

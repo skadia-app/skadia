@@ -148,7 +148,7 @@ func TestAssistantAccessIsPerUser(t *testing.T) {
 	mustAnswer(t, accessRequest(t, h, http.MethodPut, "/accesses/assistant", other,
 		`{"user_id":"`+owner+`","read_scopes":["tags"],"write_enabled":false,"allowed_write_tools":[]}`), 200, "")
 	mustAnswer(t, accessRequest(t, h, http.MethodGet, "/accesses/assistant", owner, ""), 200, own)
-	mustAnswer(t, accessRequest(t, h, http.MethodGet, "/accesses/"+owner, other, ""), 404, "")
+	mustAnswer(t, accessRequest(t, h, http.MethodGet, "/accesses/"+owner, other, ""), http.StatusMethodNotAllowed, "")
 
 	for _, path := range []string{"/accesses/assistant", "/rights-catalog"} {
 		w := httptest.NewRecorder()
@@ -260,7 +260,7 @@ func TestStoredAccessSurvivesOddElements(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	settings, err := agent.AssistantAccess(h.DB)(ctx, userID)
+	settings, err := agent.StoredAccess(h.DB)(ctx, userID, agent.Assistant())
 	if err != nil {
 		t.Fatal(err)
 	}

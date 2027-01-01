@@ -134,7 +134,8 @@ func allTables() []tableSpec {
 		},
 		{
 			// No row means default rights, so an archive without one must not
-			// reopen what the account has closed.
+			// reopen what the account has closed. Only the access of the
+			// assistant is replaced; external ones keep their rights and keys.
 			Name:     "agent_accesses",
 			Phase:    2,
 			PKField:  "id",

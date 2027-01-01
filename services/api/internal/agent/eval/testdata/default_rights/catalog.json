@@ -73,7 +73,7 @@
     },
     "batch_set_activity_gear": {
       "area": "gear",
-      "summary": "Set primary gear on a previewed selection.",
+      "summary": "Replace primary gear of previewed selection.",
       "write": true,
       "requires": [
         "preview_activity_selection"
@@ -389,7 +389,7 @@
     },
     "set_activity_gear": {
       "area": "gear",
-      "summary": "Assign an owned gear item as the primary gear for an owned activity after user…",
+      "summary": "Assign an owned gear item as the primary gear of an owned activity after user…",
       "write": true
     },
     "start_recompute_activities": {

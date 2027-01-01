@@ -9,8 +9,34 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
-func runtimeResult(data any, outcome, reason string) agent.ToolRuntimeResult {
-	return agent.ToolRuntimeResult{Outcome: outcome, ReasonCode: reason, Result: data, Summary: marshalToolResult(data)}
+func runtimeResult(data any, outcome, code string) agent.ToolRuntimeResult {
+	return agent.ToolRuntimeResult{Outcome: outcome, ReasonCode: code, Reason: reasonForCode(outcome, code), Result: data, Summary: marshalToolResult(data)}
+}
+
+// reasonForCode gives the reason of a result a tool returned without an error.
+func reasonForCode(outcome, code string) agent.ToolReason {
+	if outcome == agent.OutcomeSucceeded {
+		return ""
+	}
+	switch code {
+	case "invalid_input", "route_preview_gone":
+		return agent.ReasonInvalidInput
+	case "unavailable":
+		return agent.ReasonNoData
+	case "confirmation_required":
+		return agent.ReasonConsentNeeded
+	case "declined":
+		return agent.ReasonDeclined
+	case "rate_limited":
+		return agent.ReasonQuotaExhausted
+	case "timeout":
+		return agent.ReasonTimedOut
+	case "cancelled":
+		return agent.ReasonCancelled
+	case "execution_failed":
+		return agent.ReasonInternal
+	}
+	return ""
 }
 
 func interruptedRead(status string) agent.ToolRuntimeResult {
@@ -57,7 +83,9 @@ func completedRead(tool *Tool, value any) agent.ToolRuntimeResult {
 	switch tool.Name {
 	case "search_documents":
 		if data["reason"] == "document_text_not_enabled" {
-			outcome, reason = agent.OutcomeBlocked, "unavailable"
+			result := runtimeResult(value, agent.OutcomeBlocked, "unavailable")
+			result.Reason = agent.ReasonAreaDisabled
+			return result
 		}
 	case "get_background_job_status":
 		// Looking up a failed job can itself succeed. The worker's error
@@ -69,11 +97,8 @@ func completedRead(tool *Tool, value any) agent.ToolRuntimeResult {
 		case routeStatusBlocked, "unavailable":
 			outcome, reason = agent.OutcomeBlocked, "unavailable"
 		}
-	case "gear_service_events", "get_activity_detail", "search_photos_by_content":
-		switch {
-		case data["error"] != nil:
-			return runtimeResult(nil, agent.OutcomeFailed, "execution_failed")
-		case data["reason"] == "not_indexed" || data["fallback"] == true:
+	case "search_photos_by_content":
+		if data["reason"] == "not_indexed" {
 			outcome, reason = agent.OutcomeBlocked, "unavailable"
 		}
 	case "get_isochrone":
@@ -102,7 +127,11 @@ func completedRead(tool *Tool, value any) agent.ToolRuntimeResult {
 			outcome = agent.OutcomeUnknown
 		}
 	}
-	return runtimeResult(value, outcome, reason)
+	result := runtimeResult(value, outcome, reason)
+	if outcome == agent.OutcomeBlocked && data["external_status"] == "requires_user_confirmation" {
+		result.Reason = agent.ReasonConsentNeeded
+	}
+	return result
 }
 
 // unknownOutcome says that nothing proves whether a change was saved. It is

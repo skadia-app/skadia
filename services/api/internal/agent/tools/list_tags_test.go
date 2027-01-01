@@ -17,7 +17,7 @@ func TestTagCatalog(t *testing.T) {
 	g := NewGateway(catalogTestRegistry(), &Deps{Readonly: testdb.OpenReadonly(t), Access: access.load})
 	read := func(args string) map[string]any { return readCatalog(t, g, seed.UserID, "list_tags", args) }
 	for _, args := range []string{`{"query":"private-marker"}`, `{"limit":null}`, `{"offset":-1}`, `{"limit":21}`, `[]`} {
-		err := g.Authorize(t.Context(), ToolExecutionRequest{ToolName: "list_tags", Args: json.RawMessage(args)})
+		err := g.Authorize(t.Context(), ToolExecutionRequest{Access: agent.Assistant(), ToolName: "list_tags", Args: json.RawMessage(args)})
 		if _, ok := errors.AsType[agent.ToolInputError](err); !ok || strings.Contains(err.Error(), "private-marker") {
 			t.Errorf("%s: %v", args, err)
 		}
@@ -66,7 +66,7 @@ func TestTagCatalog(t *testing.T) {
 		t.Fatal(page)
 	}
 	access.revoke(agent.ScopeTags)
-	if err := g.Authorize(t.Context(), ToolExecutionRequest{ToolName: "list_tags", UserID: seed.UserID, Args: json.RawMessage("{}")}); err == nil {
+	if err := g.Authorize(t.Context(), ToolExecutionRequest{Access: agent.Assistant(), ToolName: "list_tags", UserID: seed.UserID, Args: json.RawMessage("{}")}); err == nil {
 		t.Fatal("tag access revoked")
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -51,11 +52,11 @@ func newBoundProcesses(t *testing.T, observers ...pgx.QueryTracer) *boundProcess
 		Request: func(args json.RawMessage) (json.RawMessage, error) { return args, nil },
 		Earlier: &earlierInput{Schema: tool.InputSchema, Request: func(args json.RawMessage) (json.RawMessage, error) { return args, nil }},
 	}
-	reg.Register(tool)
+	registerWorking(reg, tool)
 	process := func() *AgentToolRuntime {
 		confirm := agent.NewConfirmationManagerWithPool(pool, time.Minute)
 		t.Cleanup(confirm.Close)
-		return NewAgentToolRuntime(NewGateway(reg, &Deps{DB: db, Audit: agent.NewAuditWriter(db), Confirm: confirm, Access: agent.AssistantAccess(db)}))
+		return NewAgentToolRuntime(NewGateway(reg, &Deps{DB: db, Audit: agent.NewAuditWriter(db), Confirm: confirm, Access: agent.StoredAccess(db)}))
 	}
 	p.a, p.b = process(), process()
 	p.allow(t, boundSample)
@@ -85,7 +86,7 @@ func (p *boundProcesses) call(id string) agent.ToolRuntimeRequest {
 func (p *boundProcesses) reserve(t *testing.T, id string) *PreparedAction {
 	t.Helper()
 	req := p.call(id)
-	action, err := p.a.prepareAction(p.ctx(t.Context()), ConfirmableActionRequest{UserID: req.UserID, SessionID: req.SessionID, ToolCallID: id, ToolName: req.ToolName, Args: req.Args, Caller: CallerContext{Transport: "internal_chat"}}, true)
+	action, err := p.a.prepareAction(p.ctx(t.Context()), ConfirmableActionRequest{UserID: req.UserID, SessionID: req.SessionID, ToolCallID: id, ToolName: req.ToolName, Args: req.Args, Caller: CallerContext{Access: agent.Assistant(), Transport: "internal_chat"}}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -497,7 +498,7 @@ func TestBoundWriteRetriesAfterProvenRollback(t *testing.T) {
 func TestBoundWriteNeedsOneConnection(t *testing.T) {
 	p := newBoundProcesses(t)
 	single := singleToolDB(t)
-	p.a.Deps.DB, p.a.Deps.Audit, p.a.Deps.Access = single, agent.NewAuditWriter(single), agent.AssistantAccess(single)
+	p.a.Deps.DB, p.a.Deps.Audit, p.a.Deps.Access = single, agent.NewAuditWriter(single), agent.StoredAccess(single)
 	event, _, done := p.run(t, t.Context(), "call")
 	p.confirm(t, "call", event)
 	select {
@@ -549,7 +550,7 @@ func TestBoundWriteWithKeyAndTake(t *testing.T) {
 			return []byte(account), err
 		},
 	}
-	p.a.Registry.Register(tool)
+	registerWorking(p.a.Registry, tool)
 	p.allow(t, keyed)
 	call := func(id, key string) agent.ToolRuntimeRequest {
 		req := p.call(id)
@@ -584,5 +585,36 @@ func TestBoundWriteWithKeyAndTake(t *testing.T) {
 	}
 	if status, _ := p.entry(t, "refused"); status != "error" {
 		t.Errorf("stored %s", status)
+	}
+}
+
+// The last look at the rights, right before the change is saved, is at those
+// of the access that asked for it, also when the assistant still has them.
+func TestBoundWriteLastCheckOfItsAccess(t *testing.T) {
+	for name, revoke := range map[string]bool{"kept": false, "taken back": true} {
+		t.Run(name, func(t *testing.T) {
+			p := newBoundProcesses(t)
+			program := agent.ExternalAccess(uuid.NewString())
+			allowed := defaultSettings(boundSample)
+			settings := map[agent.AccessRef]agent.AccessSettings{program: allowed, agent.Assistant(): allowed}
+			p.a.Deps.Access = accessesWith(settings)
+			tool, _ := p.a.Registry.Get(boundSample)
+			tool.Bound.Take = func(context.Context, *database.DB, pgx.Tx, string, json.RawMessage) ([]byte, error) {
+				if revoke {
+					settings[program] = defaultSettings()
+				}
+				return nil, nil
+			}
+			req := p.call("call")
+			action, err := p.a.prepareAction(p.ctx(t.Context()), ConfirmableActionRequest{UserID: req.UserID, SessionID: req.SessionID, ToolCallID: "call", ToolName: req.ToolName, Args: req.Args, Caller: CallerContext{Access: program}}, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.answer(t, action, true)
+			_, err = p.a.executeOwnedWrite(p.ctx(t.Context()), action.ActionID, p.user, action.registration)
+			if denied := errors.As(err, new(*agent.AccessDeniedError)); denied != revoke || (*p.writes == 0) != revoke {
+				t.Errorf("%v after %d writes", err, *p.writes)
+			}
+		})
 	}
 }

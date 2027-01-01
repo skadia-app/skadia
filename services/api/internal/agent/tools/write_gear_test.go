@@ -27,6 +27,7 @@ func TestCreateGearWriteToolAuditAndIdempotency(t *testing.T) {
 	args := json.RawMessage(`{"name":"Agent Bike","gear_type":"bike","brand":"Acme"}`)
 
 	prepared, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: sessionID, ToolCallID: toolCallID, ToolName: "create_gear", Args: args,
 	})
 	if err != nil {
@@ -38,12 +39,14 @@ func TestCreateGearWriteToolAuditAndIdempotency(t *testing.T) {
 
 	confirmEnvelopeTool(t, envelope, sessionID, toolCallID)
 	first, err := envelope.ExecuteConfirmed(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: sessionID, ToolCallID: toolCallID, ToolName: "create_gear", Args: args,
 	})
 	if err != nil {
 		t.Fatalf("ExecuteConfirmed first: %v", err)
 	}
 	second, err := envelope.ExecuteConfirmed(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: sessionID, ToolCallID: toolCallID, ToolName: "create_gear", Args: args,
 	})
 	if err != nil {
@@ -83,9 +86,10 @@ func TestCreateGearRejectsComponentTypeAsTopLevelGear(t *testing.T) {
 	args := json.RawMessage(`{"name":"Synthetic Chain","gear_type":"bike.chain"}`)
 
 	_, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: uuid.NewString(), ToolCallID: "call-create-component-type", ToolName: "create_gear", Args: args,
 	})
-	if err == nil || !strings.Contains(err.Error(), "gear.component_type_requires_component_tool") {
+	if err == nil || !strings.Contains(err.Error(), "gear_type names a component") {
 		t.Fatalf("PrepareConfirmation err = %v, want component type rejection", err)
 	}
 }
@@ -106,12 +110,14 @@ func TestCreateGearStoresInitialComponents(t *testing.T) {
 	}`)
 
 	if _, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: sessionID, ToolCallID: toolCallID, ToolName: "create_gear", Args: args,
 	}); err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, toolCallID)
 	result, err := envelope.ExecuteConfirmed(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: sessionID, ToolCallID: toolCallID, ToolName: "create_gear", Args: args,
 	})
 	if err != nil {
@@ -147,12 +153,14 @@ func TestCreateGearNormalizesGermanInitialComponentType(t *testing.T) {
 	}`)
 
 	if _, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: sessionID, ToolCallID: toolCallID, ToolName: "create_gear", Args: args,
 	}); err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, toolCallID)
 	result, err := envelope.ExecuteConfirmed(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: sessionID, ToolCallID: toolCallID, ToolName: "create_gear", Args: args,
 	})
 	if err != nil {
@@ -204,12 +212,14 @@ func TestCreateChainRotationWriteToolCreatesGroup(t *testing.T) {
 	args := json.RawMessage(`{"gear_id":"` + fx.gearID + `","name":"Rotation","component_ids":["` + componentA + `","` + componentB + `"]}`)
 
 	if _, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: sessionID, ToolCallID: toolCallID, ToolName: "create_chain_rotation", Args: args,
 	}); err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, toolCallID)
 	result, err := envelope.ExecuteConfirmed(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: sessionID, ToolCallID: toolCallID, ToolName: "create_chain_rotation", Args: args,
 	})
 	if err != nil {
@@ -244,12 +254,14 @@ func TestAddGearComponentNormalizesGermanComponentType(t *testing.T) {
 	args := json.RawMessage(`{"gear_id":"` + fx.gearID + `","name":"Chain Label","type":"Kette"}`)
 
 	if _, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: sessionID, ToolCallID: toolCallID, ToolName: "add_gear_component", Args: args,
 	}); err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, toolCallID)
 	result, err := envelope.ExecuteConfirmed(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: sessionID, ToolCallID: toolCallID, ToolName: "add_gear_component", Args: args,
 	})
 	if err != nil {
@@ -270,6 +282,7 @@ func TestAddGearComponentPreservesPurchaseDate(t *testing.T) {
 	ctx := t.Context()
 	envelope := gearWriteEnvelope(t, fx, "add_gear_component")
 	request := ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: uuid.NewString(), ToolCallID: "call-add-dated-component", ToolName: "add_gear_component",
 		Args: json.RawMessage(`{"gear_id":"` + fx.gearID + `","name":"Dated Chain","type":"chain","purchase_date":"2026-04-03"}`),
 	}
@@ -311,6 +324,7 @@ func TestSetActivityGearRejectsForeignGear(t *testing.T) {
 	args := json.RawMessage(`{"activity_id":"` + activityID + `","gear_id":"` + foreignGearID + `","role_key":"primary"}`)
 
 	_, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: uuid.NewString(), ToolCallID: "call-foreign-gear", ToolName: "set_activity_gear", Args: args,
 	})
 	if err == nil || !strings.Contains(err.Error(), "FORBIDDEN") {
@@ -331,12 +345,14 @@ func TestSetActivityGearStoresUserSource(t *testing.T) {
 	args := json.RawMessage(`{"activity_id":"` + activityID + `","gear_id":"` + fx.gearID + `","role_key":"primary"}`)
 
 	if _, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: sessionID, ToolCallID: "call-set-gear", ToolName: "set_activity_gear", Args: args,
 	}); err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, "call-set-gear")
 	if _, err := envelope.ExecuteConfirmed(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: sessionID, ToolCallID: "call-set-gear", ToolName: "set_activity_gear", Args: args,
 	}); err != nil {
 		t.Fatalf("ExecuteConfirmed: %v", err)
@@ -363,12 +379,14 @@ func TestRetireGearWriteToolUpdatesStatus(t *testing.T) {
 	args := json.RawMessage(`{"gear_id":"` + fx.gearID + `","retirement_date_iso":"2026-05-12"}`)
 
 	if _, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: sessionID, ToolCallID: "call-retire", ToolName: "retire_gear", Args: args,
 	}); err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, "call-retire")
 	if _, err := envelope.ExecuteConfirmed(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: sessionID, ToolCallID: "call-retire", ToolName: "retire_gear", Args: args,
 	}); err != nil {
 		t.Fatalf("ExecuteConfirmed: %v", err)
@@ -402,12 +420,14 @@ func TestAddGearComponentRejectsForeignParentComponent(t *testing.T) {
 	args := json.RawMessage(`{"gear_id":"` + fx.gearID + `","name":"Child Chain","type":"chain","parent_component_id":"` + foreignComponentID + `"}`)
 
 	if _, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: sessionID, ToolCallID: "call-add-component", ToolName: "add_gear_component", Args: args,
 	}); err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, "call-add-component")
 	_, err := envelope.ExecuteConfirmed(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: sessionID, ToolCallID: "call-add-component", ToolName: "add_gear_component", Args: args,
 	})
 	if err == nil || !strings.Contains(err.Error(), "FORBIDDEN") {
@@ -426,6 +446,7 @@ func TestAddGearComponentAcceptsParentOnOtherOwnGear(t *testing.T) {
 	}
 	envelope := gearWriteEnvelope(t, fx, "add_gear_component")
 	request := ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: uuid.NewString(), ToolCallID: "call-add-component", ToolName: "add_gear_component",
 		Args: json.RawMessage(`{"gear_id":"` + fx.gearID + `","name":"Child Chain","type":"chain","parent_component_id":"` + parentID + `"}`),
 	}
@@ -460,6 +481,7 @@ func TestRecordGearServiceEventRejectsForeignComponentAtPrepare(t *testing.T) {
 	args := json.RawMessage(`{"component_id":"` + foreignComponentID + `","performed_at":"2026-05-13","description":"Cleaned"}`)
 
 	_, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: uuid.NewString(), ToolCallID: "call-service", ToolName: "record_gear_service_event", Args: args,
 	})
 	if err == nil || !strings.Contains(err.Error(), "FORBIDDEN") {
@@ -474,6 +496,7 @@ func TestUpdateGearDefaultPredicatesRejectsUnknownSport(t *testing.T) {
 	args := json.RawMessage(`{"gear_id":"` + fx.gearID + `","predicates":[{"sport_type":"not_a_sport"}]}`)
 
 	_, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: uuid.NewString(), ToolCallID: "call-predicates", ToolName: "update_gear_default_predicates", Args: args,
 	})
 	if err == nil {
@@ -508,12 +531,14 @@ func TestBatchSetActivityGearSetsConcreteOwnedActivities(t *testing.T) {
 	args := json.RawMessage(`{"gear_id":"` + fx.gearID + `","role_key":"primary","selection_ref":"` + previewRef(t, envelope.Deps, fx.userID, sessionID, `{"activity_ids":`+idList(activityA, activityB)+`}`) + `"}`)
 
 	if _, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: sessionID, ToolCallID: "call-batch-concrete", ToolName: "batch_set_activity_gear", Args: args,
 	}); err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, "call-batch-concrete")
 	result, err := envelope.ExecuteConfirmed(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: fx.userID, SessionID: sessionID, ToolCallID: "call-batch-concrete", ToolName: "batch_set_activity_gear", Args: args,
 	})
 	if err != nil {
@@ -596,7 +621,7 @@ func gearWriteEnvelope(t *testing.T, fx gearToolFixture, allowedTools ...string)
 	t.Helper()
 	reg := NewRegistry()
 	for _, tool := range WriteGearTools() {
-		reg.Register(tool)
+		registerWorking(reg, tool)
 	}
 	return NewExecutionEnvelope(reg, &Deps{
 		DB:       fx.db,
@@ -614,7 +639,7 @@ func TestAddGearComponentRejectsNonFinitePurchaseDate(t *testing.T) {
 	sessionID := uuid.NewString()
 	run := func(callID, date string) error {
 		args := json.RawMessage(`{"gear_id":"` + fx.gearID + `","name":"Wheel","type":"wheel","purchase_date":"` + date + `"}`)
-		req := ToolExecutionRequest{UserID: fx.userID, SessionID: sessionID, ToolCallID: callID, ToolName: "add_gear_component", Args: args}
+		req := ToolExecutionRequest{Access: agent.Assistant(), UserID: fx.userID, SessionID: sessionID, ToolCallID: callID, ToolName: "add_gear_component", Args: args}
 		if _, err := envelope.PrepareConfirmation(ctx, req); err != nil {
 			t.Fatalf("PrepareConfirmation: %v", err)
 		}

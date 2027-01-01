@@ -117,7 +117,13 @@ func WriteGearTools() []*Tool {
 
 func CreateGearTool() *Tool {
 	return &Tool{
-		Name:                 "create_gear",
+		Name:        "create_gear",
+		Group:       GroupGear,
+		Rights:      rightsIn(agent.ScopeGear),
+		ForeignText: ForeignTextNone,
+		// Broad for a call that sets applicable_sport_predicates: the gear then
+		// becomes the default for future activities of those sports.
+		Impact:               Impact{Objects: ObjectsDynamic, CountObjects: countCreateGear, BroadWhen: createGearSetsDefaults},
 		Description:          "Create a new top-level gear item such as a bike, shoes, watch, or sensor after user confirmation. Do not use for components such as chains, tires, cassettes, brake pads, forks, or shocks; attach those as components. Gear without applicable_sport_predicates is not picked by default for new activities.",
 		InputSchema:          createGearInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -133,6 +139,11 @@ func CreateGearTool() *Tool {
 func UpdateGearMetadataTool() *Tool {
 	return &Tool{
 		Name:                 "update_gear_metadata",
+		Group:                GroupGear,
+		Rights:               rightsIn(agent.ScopeGear),
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
+		Input:                explained,
 		Description:          "Update safe metadata fields on an existing gear item after user confirmation.",
 		InputSchema:          updateGearMetadataInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -149,6 +160,10 @@ func UpdateGearMetadataTool() *Tool {
 func RetireGearTool() *Tool {
 	return &Tool{
 		Name:                 "retire_gear",
+		Group:                GroupGear,
+		Rights:               rightsIn(agent.ScopeGear),
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
 		Description:          "Retire a whole gear item such as a bike or shoe, not a component, after user confirmation.",
 		InputSchema:          retireGearInputSchema,
 		Permission:           PermissionWriteSafe,
@@ -164,7 +179,11 @@ func RetireGearTool() *Tool {
 func SetActivityGearTool() *Tool {
 	return &Tool{
 		Name:                 "set_activity_gear",
-		Description:          "Assign an owned gear item as the primary gear for an owned activity after user confirmation.",
+		Group:                GroupGear,
+		Rights:               rightsIn(agent.ScopeGear),
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
+		Description:          "Assign an owned gear item as the primary gear of an owned activity after user confirmation, replacing any previous primary gear.",
 		InputSchema:          setActivityGearInputSchema,
 		Permission:           PermissionWriteSafe,
 		RequiresConfirmation: true,
@@ -211,7 +230,7 @@ type setActivityGearArgs struct {
 }
 
 func executeCreateGear(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	if err := validateArgs("create_gear", createGearInputSchema, args); err != nil {
+	if err := validateArgs("create_gear", InputHelp{}, createGearInputSchema, args); err != nil {
 		return nil, err
 	}
 	var in createGearArgs
@@ -219,7 +238,7 @@ func executeCreateGear(ctx context.Context, deps *WriteExecutionDeps, userID str
 		return nil, err
 	}
 	if strings.TrimSpace(in.Name) == "" || strings.TrimSpace(in.GearType) == "" {
-		return nil, fmt.Errorf("INVALID_ARGUMENT")
+		return nil, agent.ErrToolArguments
 	}
 	if err := validateAgentGearType(in.GearType); err != nil {
 		return nil, err
@@ -268,7 +287,7 @@ func executeCreateGear(ctx context.Context, deps *WriteExecutionDeps, userID str
 }
 
 func parseUpdateGearMetadataArgs(args json.RawMessage) (updateGearMetadataArgs, database.GearMetadataPatch, error) {
-	if err := validateArgs("update_gear_metadata", updateGearMetadataInputSchema, args); err != nil {
+	if err := validateArgs("update_gear_metadata", explained, updateGearMetadataInputSchema, args); err != nil {
 		return updateGearMetadataArgs{}, database.GearMetadataPatch{}, err
 	}
 	var in updateGearMetadataArgs
@@ -357,7 +376,7 @@ func mapGearMetadataPatchError(err error) error {
 		return mapWorkshopInvalidGearPatchError(invalid)
 	}
 	if errors.Is(err, database.ErrGearNotFound) {
-		return fmt.Errorf("FORBIDDEN")
+		return agent.ErrToolForbidden
 	}
 	if errors.Is(err, database.ErrGearNotEditable) {
 		return agent.ToolInputError("gear cannot be modified in its current review status")
@@ -454,7 +473,7 @@ func updateGear(ctx context.Context, deps *WriteExecutionDeps, userID, gearID st
 }
 
 func executeRetireGear(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	if err := validateArgs("retire_gear", retireGearInputSchema, args); err != nil {
+	if err := validateArgs("retire_gear", InputHelp{}, retireGearInputSchema, args); err != nil {
 		return nil, err
 	}
 	var in retireGearArgs
@@ -485,7 +504,7 @@ func executeRetireGear(ctx context.Context, deps *WriteExecutionDeps, userID str
 }
 
 func executeSetActivityGear(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
-	if err := validateArgs("set_activity_gear", setActivityGearInputSchema, args); err != nil {
+	if err := validateArgs("set_activity_gear", InputHelp{}, setActivityGearInputSchema, args); err != nil {
 		return nil, err
 	}
 	var in setActivityGearArgs
@@ -501,7 +520,7 @@ func executeSetActivityGear(ctx context.Context, deps *WriteExecutionDeps, userI
 func assignPrimaryGear(ctx context.Context, deps *WriteExecutionDeps, userID, gearID string, activityIDs []string) error {
 	impacted, err := database.SetUserPrimaryGearTx(ctx, deps.Tx, userID, gearID, activityIDs)
 	if errors.Is(err, database.ErrNotFound) {
-		return fmt.Errorf("FORBIDDEN")
+		return agent.ErrToolForbidden
 	}
 	if err != nil || len(impacted) == 0 {
 		return err
@@ -534,9 +553,9 @@ func validateAgentGearType(typeKey string) error {
 		return nil
 	}
 	if _, ok := gearpkg.LookupComponentType(typeKey); ok {
-		return fmt.Errorf("gear.component_type_requires_component_tool")
+		return agent.ToolInputError("gear_type names a component; add it to its gear with add_gear_component")
 	}
-	return fmt.Errorf("gear.unknown_gear_type")
+	return agent.ToolInputError("gear_type is unknown")
 }
 
 func cleanInitialGearComponents(in []model.GearComponentInput) ([]model.GearComponentInput, error) {
@@ -553,7 +572,7 @@ func cleanInitialGearComponents(in []model.GearComponentInput) ([]model.GearComp
 		}
 		component.Type = componentType
 		if component.Name == "" || component.Type == "" {
-			return nil, fmt.Errorf("INVALID_ARGUMENT")
+			return nil, agent.ErrToolArguments
 		}
 		out = append(out, component)
 	}
@@ -563,12 +582,12 @@ func cleanInitialGearComponents(in []model.GearComponentInput) ([]model.GearComp
 func normalizeAgentComponentType(typeKey string) (string, error) {
 	typeKey = strings.TrimSpace(typeKey)
 	if typeKey == "" {
-		return "", fmt.Errorf("INVALID_ARGUMENT")
+		return "", agent.ErrToolArguments
 	}
 	if key, ok := gearpkg.Schema.ComponentTypeResolver().Resolve(typeKey); ok {
 		return key, nil
 	}
-	return "", fmt.Errorf("gear.unknown_component_type")
+	return "", agent.ToolInputError("the component type is unknown")
 }
 
 func summarizeUpdateGearMetadata(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
@@ -617,7 +636,7 @@ func summarizeSetActivityGear(ctx context.Context, deps *Deps, userID string, ar
 		return WriteSummary{}, err
 	}
 	return WriteSummary{
-		Text:   fmt.Sprintf("Assign gear %s to activity %s as primary", gearName, activityName),
+		Text:   fmt.Sprintf("Assign gear %s to activity %s as primary. Any previous primary gear is replaced.", gearName, activityName),
 		Params: params,
 	}, nil
 }
@@ -628,7 +647,7 @@ func requireOwnedGear(ctx context.Context, deps *WriteExecutionDeps, gearID, use
 		return err
 	}
 	if !owned {
-		return fmt.Errorf("FORBIDDEN")
+		return agent.ErrToolForbidden
 	}
 	return nil
 }
@@ -639,7 +658,7 @@ func requireOwnedActivity(ctx context.Context, deps *WriteExecutionDeps, activit
 		return err
 	}
 	if !owned {
-		return fmt.Errorf("FORBIDDEN")
+		return agent.ErrToolForbidden
 	}
 	return nil
 }
@@ -650,7 +669,7 @@ func ownedGearName(ctx context.Context, deps *Deps, gearID, userID string) (stri
 		return "", err
 	}
 	if !owned {
-		return "", fmt.Errorf("FORBIDDEN")
+		return "", agent.ErrToolForbidden
 	}
 	g, err := deps.DB.GetGear(ctx, gearID)
 	if err != nil {
@@ -668,7 +687,7 @@ func ownedActivityName(ctx context.Context, deps *Deps, activityID, userID strin
 		return "", err
 	}
 	if !owned {
-		return "", fmt.Errorf("FORBIDDEN")
+		return "", agent.ErrToolForbidden
 	}
 	a, err := deps.DB.GetActivity(ctx, activityID)
 	if err != nil {

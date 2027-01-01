@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	natsgo "github.com/nats-io/nats.go"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -60,6 +62,9 @@ type jobStream struct {
 	flusher http.Flusher
 	userID  string
 	isAdmin bool
+	// session is the generation of the session that opened the stream; nil if
+	// none did.
+	session *int
 
 	lists  activeJobLists
 	marks  database.JobMarks // of the lists; older than them or equally old
@@ -73,6 +78,26 @@ func (s *jobStream) write(format string, args ...any) error {
 	}
 	s.flusher.Flush()
 	return nil
+}
+
+// errStreamEnded closes a stream whose account or session is no longer current.
+var errStreamEnded = errors.New("the session of the stream has ended")
+
+// mayContinue reports whether the account and the session that opened the
+// stream are still current. An error of the database does not end the stream.
+func (s *jobStream) mayContinue(ctx context.Context) bool {
+	var current bool
+	err := s.h.DB.Pool.QueryRow(ctx,
+		"SELECT ($2::int IS NULL OR session_generation = $2) AND is_active FROM users WHERE id = $1", s.userID, s.session,
+	).Scan(&current)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		warnUnlessCanceled(ctx, "SSE: user revalidation query failed", err)
+		return true
+	}
+	if !current {
+		slog.Info("SSE: closing stream of an ended session", "user_id", s.userID)
+	}
+	return current
 }
 
 // load rereads the lists of the given sources and reports whether it could
@@ -100,7 +125,7 @@ func (s *jobStream) sendSnapshot(ctx context.Context, marks database.JobMarks) e
 	if !s.load(ctx, database.JobSources, marks) {
 		return nil
 	}
-	return s.sendJobs(readJobStreamCounts(ctx, s.h.DB, []string{s.userID})(s.userID))
+	return s.sendJobs(ctx, readJobStreamCounts(ctx, s.h.DB, []string{s.userID})(s.userID))
 }
 
 // sendChanges reloads and sends what a probe found changed, or sends nothing.
@@ -115,14 +140,18 @@ func (s *jobStream) sendChanges(ctx context.Context, probe jobStreamProbe) error
 	if !reloaded && !probe.counts.differs(s.counts) {
 		return nil
 	}
-	return s.sendJobs(probe.counts)
+	return s.sendJobs(ctx, probe.counts)
 }
 
 // sendJobs sends the loaded jobs together with the counters just read. A
-// counter that was not read is left out; the client then keeps its value.
-func (s *jobStream) sendJobs(counts jobStreamCounts) error {
+// counter that was not read is left out; the client then keeps its value. If
+// the session has ended, it sends nothing and returns errStreamEnded.
+func (s *jobStream) sendJobs(ctx context.Context, counts jobStreamCounts) error {
 	if !s.lists.complete() {
 		return nil
+	}
+	if !s.mayContinue(ctx) {
+		return errStreamEnded
 	}
 	jobs := s.lists.sorted()
 	for i := range jobs {
@@ -209,7 +238,8 @@ func (h *Handler) StreamJobProgress(w http.ResponseWriter, r *http.Request) {
 
 	stream := &jobStream{
 		h: h, w: w, flusher: flusher, userID: userID, isAdmin: isAdmin,
-		lists: activeJobLists{}, marks: database.JobMarks{},
+		session: middleware.GetSessionGeneration(r.Context()),
+		lists:   activeJobLists{}, marks: database.JobMarks{},
 	}
 	changes := h.jobStreams.subscribe(h.DB, userID, isAdmin)
 	defer h.jobStreams.unsubscribe(changes)
@@ -239,14 +269,7 @@ func (h *Handler) StreamJobProgress(w http.ResponseWriter, r *http.Request) {
 			return
 
 		case <-revalidateTicker.C:
-			var isActive bool
-			if err := h.DB.Pool.QueryRow(r.Context(),
-				"SELECT is_active FROM users WHERE id = $1", userID,
-			).Scan(&isActive); err != nil {
-				// Transient DB error — log and continue, don't kill the stream
-				slog.Warn("SSE: user revalidation query failed", "user_id", userID, "error", err)
-			} else if !isActive {
-				slog.Info("SSE: closing stream for deactivated user", "user_id", userID)
+			if !stream.mayContinue(r.Context()) {
 				return
 			}
 

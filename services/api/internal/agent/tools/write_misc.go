@@ -58,7 +58,12 @@ func RegisterMiscWriteTools(reg *Registry) {
 
 func MergeTagsTool() *Tool {
 	return &Tool{
-		Name:                 "merge_tags",
+		Name:        "merge_tags",
+		Group:       GroupAutomationTags,
+		Rights:      rightsIn(agent.ScopeTags),
+		ForeignText: ForeignTextNone,
+		// Moves every assignment of the source tag and deletes it.
+		Impact:               Impact{Objects: ObjectsMany},
 		Description:          "Merge one user-owned tag into another after user confirmation.",
 		InputSchema:          json.RawMessage(`{"type":"object","required":["source_tag_id","target_tag_id"],"properties":{"source_tag_id":{"type":"string","format":"uuid"},"target_tag_id":{"type":"string","format":"uuid"}},"additionalProperties":false}`),
 		Permission:           PermissionWriteDestructive,
@@ -74,7 +79,13 @@ func MergeTagsTool() *Tool {
 
 func ApplyAutomationRuleRetroactivelyTool() *Tool {
 	return &Tool{
-		Name:                 "apply_automation_rule_retroactively",
+		Name:        "apply_automation_rule_retroactively",
+		Group:       GroupAutomationTags,
+		Rights:      rightsIn(agent.ScopeTags),
+		ForeignText: ForeignTextNone,
+		Impact:      Impact{Broad: true, Objects: ObjectsMany},
+		// Follows a dry run.
+		Requires:             []string{"dry_run_rule"},
 		Description:          "Apply one existing automation rule to the current user's activities in a background job after confirmation. Values set by hand and removed tags stay as they are. Optionally filter by sport_type, from and to (date or RFC3339).",
 		InputSchema:          json.RawMessage(`{"type":"object","required":["rule_id"],"properties":{"rule_id":{"type":"string","format":"uuid"},"expected_version":{"type":"integer","minimum":1},"from":{"type":"string"},"to":{"type":"string"},"sport_type":{"type":"string"}},"additionalProperties":false}`),
 		Permission:           PermissionWriteSafe,
@@ -99,7 +110,14 @@ var preparedRecomputeSchema = json.RawMessage(`{
 
 func StartRecomputeActivitiesTool() *Tool {
 	return &Tool{
-		Name:                 "start_recompute_activities",
+		Name:        "start_recompute_activities",
+		Group:       GroupActivities,
+		Rights:      rightsIn(agent.ScopeActivities),
+		ForeignText: ForeignTextNone,
+		Impact:      Impact{Broad: true, Objects: ObjectsDynamic, CountObjects: countBoundActivities},
+		// Acts on a previewed selection.
+		Requires:             []string{"preview_activity_selection"},
+		Input:                explained,
 		Description:          "Recompute gear/lift data of previewed IDs.",
 		InputSchema:          json.RawMessage(`{"type":"object","required":["selection_ref"],"properties":{"selection_ref":{"type":"string"},"scope":` + recomputeScopeSchema + `},"additionalProperties":false}`),
 		Permission:           PermissionWriteSafe,
@@ -272,7 +290,7 @@ func prepareApplyAutomationRuleRetroactively(ctx context.Context, deps *Deps, us
 	}
 	filter, err := database.ParseActivityRuleFilter(args.From, args.To, args.SportType)
 	if err != nil {
-		return nil, err
+		return nil, agent.ArgumentError(err)
 	}
 	var count int
 	if err := withReadonlyUserTx(ctx, deps, userID, func(tx pgx.Tx) error {
@@ -305,7 +323,7 @@ func executeApplyAutomationRuleRetroactively(ctx context.Context, deps *WriteExe
 	}
 	filter, err := database.ParseActivityRuleFilter(args.From, args.To, args.SportType)
 	if err != nil {
-		return nil, err
+		return nil, agent.ArgumentError(err)
 	}
 	rule, err := lockConfirmedRule(ctx, deps, userID, args.automationRuleIDArgs)
 	if err != nil {

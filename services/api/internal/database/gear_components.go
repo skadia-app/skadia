@@ -547,7 +547,7 @@ func OwnedComponent(ctx context.Context, q rowQuerier, componentID, userID strin
 		 WHERE gc.id = $1 AND gc.user_id = $2`, componentID, userID,
 	).Scan(&gearID, &name)
 	switch {
-	case errors.Is(err, pgx.ErrNoRows), isUnreadableValue(err):
+	case errors.Is(err, pgx.ErrNoRows), IsUnreadableValue(err):
 		return "", "", ErrComponentNotFound
 	case err != nil:
 		return "", "", fmt.Errorf("read owned component: %w", err)

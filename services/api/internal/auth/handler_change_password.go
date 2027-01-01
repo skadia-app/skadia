@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/alexedwards/argon2id"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -113,17 +114,16 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Update password; this also revokes every refresh token.
-	if err := h.DB.UpdatePassword(r.Context(), userID, hash); err != nil {
+	// Update password; this also ends every session, the current one included.
+	change := database.PasswordChange{UserID: userID, Hash: hash, Session: middleware.GetSessionGeneration(r.Context())}
+	if err := h.DB.UpdatePassword(r.Context(), change); err != nil {
+		if credentialRefused(err) {
+			httputil.WriteJSONNoCache(w, http.StatusUnauthorized, map[string]string{"error": "session_expired"})
+			return
+		}
 		slog.Error("update password failed", "error", err)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
-	}
-
-	// Clear must_change_password; UpdatePassword already dropped a pending
-	// email change.
-	if err := h.DB.ClearMustChangePassword(r.Context(), userID); err != nil {
-		slog.Error("clear must_change_password after password change failed", "error", err)
 	}
 
 	slog.Info("auth.password_change", "user_id", userID)

@@ -49,7 +49,7 @@ func TestActivityLiftValues(t *testing.T) {
 				checkLiftPair(t, row, tc.gain, 200, 2100)
 			}
 			if tc.name == "query_records" {
-				checkMetricNumber(t, row["record_value"], 40)
+				checkMetricNumber(t, row["record_value"], 32)
 			}
 			if tc.name == "query_activity_terrain_summary" {
 				checkLiftPair(t, row, "elevation_loss_m", 2100, 2200)
@@ -81,11 +81,27 @@ func TestActivityLiftValues(t *testing.T) {
 		}
 	}
 	f.exec(t, `INSERT INTO activities(user_id,started_at,sport_type,distance_m,elevation_gain_m) VALUES($1,now(),'cycling',37000,800)`, f.userID)
-	for _, sort := range []string{"distance", "elevation"} {
+	f.exec(t, `INSERT INTO activities(user_id,started_at,sport_type) VALUES($1,now(),'strength_training')`, f.userID)
+	info, err := f.db.GetBestEffortActivityInfo(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The ride with more recorded distance and ascent comes second without its
+	// lifts, as in the records of the app. Unknown values come last.
+	for sort, record := range map[string]string{"distance": "longest_distance", "elevation": "most_elevation"} {
 		rows := f.read(t, "query_activities", fmt.Sprintf(`{"sort_by":%q}`, sort))["activities"].([]map[string]any)
-		if rows[0]["id"] != id {
+		if len(rows) != 3 || rows[1]["id"] != id || rows[0]["sport"] != "cycling" {
 			t.Errorf("sort %s: %v", sort, rows)
 		}
+		records := f.read(t, "query_records", fmt.Sprintf(`{"record_type":%q}`, record))["records"].([]map[string]any)
+		if len(records) != 3 || records[1]["id"] != id || records[0]["sport"] != "cycling" || records[2]["record_value"] != nil {
+			t.Fatalf("record %s: %v", record, records)
+		}
+		want := info.DistanceM / 1000
+		if sort == "elevation" {
+			want = info.ElevationGainM
+		}
+		checkMetricNumber(t, records[1]["record_value"], want)
 	}
 	f.exec(t, `UPDATE activities SET exclude_lift_subtraction=true WHERE id=$1`, id)
 	rows := f.read(t, "query_activities", `{"sort_by":"distance"}`)["activities"].([]map[string]any)
@@ -162,5 +178,47 @@ func TestActivityLiftMissingDistance(t *testing.T) {
 				checkLiftPair(t, row, "value", 5, 5)
 			}
 		}
+	}
+}
+
+// An unknown distance or ascent stays apart from a known zero in every single activity.
+func TestActivityUnknownValues(t *testing.T) {
+	f := newActivityFixture(t)
+	for _, tc := range []struct {
+		name   string
+		stored any
+		want   any
+	}{{"unknown", nil, nil}, {"known zero", 0, 0.0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.exec(t, `DELETE FROM activities WHERE user_id=$1`, f.userID)
+			id := insertActivityToolActivity(t, f.pool, f.userID, "Strength")
+			f.exec(t, `UPDATE activities SET distance_m=$2,elevation_gain_m=$2 WHERE id=$1`, id, tc.stored)
+			check := func(tool string, row map[string]any, fields ...string) {
+				t.Helper()
+				for _, field := range fields {
+					value, ok := row[field]
+					if n, isNumber := value.(float32); isNumber {
+						value = float64(n)
+					}
+					if !ok || value != tc.want {
+						t.Errorf("%s %s = %#v, want %v", tool, field, row[field], tc.want)
+					}
+				}
+			}
+			for tool, key := range map[string]string{"query_activities": "activities", "query_records": "records"} {
+				rows := f.read(t, tool, `{}`)[key].([]map[string]any)
+				if len(rows) != 1 {
+					t.Fatalf("%s: %v", tool, rows)
+				}
+				check(tool, rows[0], "km", "elevation_m")
+			}
+			detail := f.read(t, "get_activity_detail", fmt.Sprintf(`{"activity_id":%q}`, id))["activity"].(map[string]any)
+			check("get_activity_detail", detail, "distance_km", "elevation_gain_m")
+			preview, err := executePreviewActivitySelection(t.Context(), &PreviewExecutionDeps{Readonly: f.deps.Readonly, today: selectionToday}, f.userID, fmt.Appendf(nil, `{"activity_ids":[%q]}`, id))
+			if err != nil {
+				t.Fatal(err)
+			}
+			check("preview_activity_selection", preview.(map[string]any)["sample_activities"].([]map[string]any)[0], "km", "elevation_m")
+		})
 	}
 }

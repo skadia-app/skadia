@@ -31,7 +31,7 @@ var reachabilityMessages = []string{
 func TestReachableToolsIndependentOfMessage(t *testing.T) {
 	reg := newFixtureRegistry()
 	access := allWrites(reg)
-	catalog := reg.Catalog(agent.ToolCatalogRequest{IsAdmin: true, SQLEnabled: true}, agent.NewAccessRights(access), nil)
+	catalog := reg.Catalog(agent.ToolCatalogRequest{Access: agent.Assistant(), IsAdmin: true, SQLEnabled: true}, agent.NewAccessRights(access), nil)
 	if len(catalog.Visible) == 0 {
 		t.Fatal("empty catalog")
 	}
@@ -124,7 +124,7 @@ func TestReachableToolsIndependentOfMessage(t *testing.T) {
 func TestToolGroupsLoadUnderEveryPresetMaxTools(t *testing.T) {
 	reg := newFixtureRegistry()
 	access := allWrites(reg)
-	catalog := reg.Catalog(agent.ToolCatalogRequest{IsAdmin: true, SQLEnabled: true}, agent.NewAccessRights(access), nil)
+	catalog := reg.Catalog(agent.ToolCatalogRequest{Access: agent.Assistant(), IsAdmin: true, SQLEnabled: true}, agent.NewAccessRights(access), nil)
 	groups := 0
 	for _, info := range catalog.Visible {
 		if len(info.Requires) == 0 {

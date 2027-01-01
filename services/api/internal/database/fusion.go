@@ -20,9 +20,9 @@ var fusionRefSQL = `a.has_gps = TRUE
 		  AND ` + NotFusionSourceSQL("a") + `
 		  AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.merged_id = a.id)`
 
-// fusionEffectiveEndSQL is the stored end of an activity (activitytime), or
+// knownEndSQL is the stored end of an activity (activitytime), or
 // NULL when the row stores neither an end after the start nor a duration.
-func fusionEffectiveEndSQL(alias string) string {
+func knownEndSQL(alias string) string {
 	return `NULLIF(` + strings.ReplaceAll(activitytime.StoredEndSQL, "a.", alias+".") + `, ` + alias + `.started_at)`
 }
 
@@ -89,7 +89,7 @@ func FusionTrackIDsOn(ctx context.Context, q Querier, userID, activityID string)
 func maxFusionDurationSec(ctx context.Context, q Querier, userID string) (int64, error) {
 	var maxSec int64
 	err := q.QueryRow(ctx, `
-		SELECT COALESCE(CEIL(MAX(EXTRACT(EPOCH FROM (`+fusionEffectiveEndSQL("a")+` - a.started_at))))::bigint, 0)
+		SELECT COALESCE(CEIL(MAX(EXTRACT(EPOCH FROM (`+knownEndSQL("a")+` - a.started_at))))::bigint, 0)
 		FROM activities a
 		WHERE a.user_id = $1 AND a.has_gps = TRUE`,
 		userID,
@@ -103,7 +103,7 @@ func maxFusionDurationSec(ctx context.Context, q Querier, userID string) (int64,
 // fusionReferenceSQL selects the columns fusionPartnersSQL reads from ref.
 var fusionReferenceSQL = `
 	SELECT a.id, a.user_id, COALESCE(a.parent_id, a.id) AS recording_id, a.started_at,
-	       ` + fusionEffectiveEndSQL("a") + ` AS eff_end
+	       ` + knownEndSQL("a") + ` AS eff_end
 	FROM activities a`
 
 // fusionPartnersSQL is the lateral subquery that lists the partners of a row
@@ -116,7 +116,7 @@ var fusionReferenceSQL = `
 var fusionPartnersSQL = `
         SELECT b.id
         FROM activities b
-        CROSS JOIN LATERAL (SELECT ` + fusionEffectiveEndSQL("b") + ` AS eff_end) s
+        CROSS JOIN LATERAL (SELECT ` + knownEndSQL("b") + ` AS eff_end) s
         WHERE b.user_id = ref.user_id
           -- Never compare a recording with itself, its legs or their siblings.
           AND COALESCE(b.parent_id, b.id) <> ref.recording_id

@@ -33,7 +33,7 @@ func TestPrepareActionCreatesPendingAuditWithoutMutationAndRetainsCallerContext(
 		ToolCallID: "call-prepare",
 		ToolName:   "update_activity_title",
 		Args:       json.RawMessage(`{"id":"a1"}`),
-		Caller:     CallerContext{Transport: "local_mcp", ClientID: "codex-cli", HostApprovalID: "host-ok"},
+		Caller:     CallerContext{Access: agent.Assistant(), Transport: "local_mcp", ClientID: "codex-cli", HostApprovalID: "host-ok"},
 	})
 	if err != nil {
 		t.Fatalf("PrepareAction: %v", err)
@@ -44,8 +44,8 @@ func TestPrepareActionCreatesPendingAuditWithoutMutationAndRetainsCallerContext(
 	if prepared.ActionID == "" || prepared.Status != ActionStatusPending || prepared.ConfirmationURL != "" {
 		t.Fatalf("prepared action = %#v", prepared)
 	}
-	if prepared.Impact.ObjectsKnown || !prepared.Impact.Broad || !prepared.Impact.Destructive {
-		t.Fatalf("unclassified write reports impact %+v, want destructive, broad, unknown count", prepared.Impact)
+	if prepared.Impact != (agent.WriteImpact{Objects: 1, ObjectsKnown: true}) {
+		t.Fatalf("write on one object reports impact %+v", prepared.Impact)
 	}
 	preview, ok := prepared.Preview.(map[string]any)
 	if !ok || preview["tool"] != "update_activity_title" {
@@ -77,10 +77,11 @@ func TestPrepareActionReportsAffectedObjects(t *testing.T) {
 	}, BroadWhen: func(args json.RawMessage) bool {
 		return strings.Contains(string(args), `"broad"`)
 	}}
-	reg.Register(tool)
+	registerWorking(reg, tool)
 	db, userID := strictEnvelopeDB(t)
 	envelope := NewExecutionEnvelope(reg, actionDeps(t, db, userID))
 	prepared, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
+		Caller:     CallerContext{Access: agent.Assistant()},
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
 		ToolCallID: "call-objects",
@@ -94,6 +95,7 @@ func TestPrepareActionReportsAffectedObjects(t *testing.T) {
 		t.Fatalf("impact = %+v, want 3 known objects, not broad", prepared.Impact)
 	}
 	broad, err := envelope.PrepareAction(context.Background(), ConfirmableActionRequest{
+		Caller:     CallerContext{Access: agent.Assistant()},
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
 		ToolCallID: "call-objects-broad",
@@ -117,7 +119,7 @@ func TestPrepareActionPreviewRedactsSecrets(t *testing.T) {
 		ToolCallID: "call-secret-preview",
 		ToolName:   "update_activity",
 		Args:       json.RawMessage(`{"title":"Morning","api_key":"secret","nested":{"access_token":"token"}}`),
-		Caller:     CallerContext{Transport: "local_mcp"},
+		Caller:     CallerContext{Access: agent.Assistant(), Transport: "local_mcp"},
 	})
 	if err != nil {
 		t.Fatalf("PrepareAction: %v", err)
@@ -144,7 +146,7 @@ func TestPrepareActionAuditArgsRedactSecrets(t *testing.T) {
 		ToolCallID: "call-secret-audit",
 		ToolName:   "update_activity",
 		Args:       json.RawMessage(`{"title":"Morning","api_key":"secret","nested":{"access_token":"token"}}`),
-		Caller:     CallerContext{Transport: "local_mcp"},
+		Caller:     CallerContext{Access: agent.Assistant(), Transport: "local_mcp"},
 	})
 	if err != nil {
 		t.Fatalf("PrepareAction: %v", err)
@@ -175,6 +177,8 @@ func TestExecutePreviewAuditRedactsArgsAndDetail(t *testing.T) {
 	reg := NewRegistry()
 	reg.Register(&Tool{
 		Name:        "dry_run_secret_preview",
+		Group:       GroupOther,
+		ForeignText: ForeignTextNone,
 		Rights:      rightsIn(agent.ScopePublic),
 		Description: "Preview secret",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"},"api_key":{"type":"string"}},"required":["id"],"additionalProperties":false}`),
@@ -187,6 +191,7 @@ func TestExecutePreviewAuditRedactsArgsAndDetail(t *testing.T) {
 	db, userID := strictEnvelopeDB(t)
 	gateway := NewGateway(reg, &Deps{DB: db, Audit: agent.NewAuditWriter(db)})
 	req := ToolExecutionRequest{
+		Access:     agent.Assistant(),
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
 		ToolCallID: "call-preview-redaction",
@@ -235,7 +240,7 @@ func TestPrepareActionDuplicatePendingIsIdempotent(t *testing.T) {
 		ToolCallID: "call-duplicate-prepare",
 		ToolName:   "update_activity",
 		Args:       json.RawMessage(`{"id":"a1"}`),
-		Caller:     CallerContext{Transport: "local_mcp"},
+		Caller:     CallerContext{Access: agent.Assistant(), Transport: "local_mcp"},
 	}
 	first, err := envelope.PrepareAction(context.Background(), req)
 	if err != nil {
@@ -266,7 +271,7 @@ func TestPrepareActionDuplicatePendingRejectsDifferentArgs(t *testing.T) {
 		ToolCallID: "call-duplicate-prepare-mismatch",
 		ToolName:   "update_activity",
 		Args:       json.RawMessage(`{"id":"a1"}`),
-		Caller:     CallerContext{Transport: "local_mcp"},
+		Caller:     CallerContext{Access: agent.Assistant(), Transport: "local_mcp"},
 	}
 	if _, err := envelope.PrepareAction(context.Background(), req); err != nil {
 		t.Fatalf("first PrepareAction: %v", err)
@@ -289,7 +294,7 @@ func TestPrepareActionCompletedAuditRejectsDifferentArgs(t *testing.T) {
 		ToolCallID: "call-completed-prepare-mismatch",
 		ToolName:   "update_activity",
 		Args:       json.RawMessage(`{"id":"a1"}`),
-		Caller:     CallerContext{Transport: "local_mcp"},
+		Caller:     CallerContext{Access: agent.Assistant(), Transport: "local_mcp"},
 	}
 	prepared, err := envelope.PrepareAction(context.Background(), req)
 	if err != nil {
@@ -317,7 +322,7 @@ func TestPrepareActionCompletedRedactedWebhookRejectsSameCallIDWithDifferentSecr
 	})
 	tool.InputSchema = json.RawMessage(`{"type":"object","properties":{"action":{"type":"string"},"params":{"type":"object"}},"required":["action","params"],"additionalProperties":false}`)
 	tool.Rights = rightsIn(agent.ScopePublic)
-	reg.Register(tool)
+	registerWorking(reg, tool)
 	deps := actionDepsWithConfirm(db, userID, confirm)
 	deps.Access = grantedAccess("create_automation_rule")
 	envelope := NewExecutionEnvelope(reg, deps)
@@ -330,7 +335,7 @@ func TestPrepareActionCompletedRedactedWebhookRejectsSameCallIDWithDifferentSecr
 		ToolCallID: callID,
 		ToolName:   "create_automation_rule",
 		Args:       json.RawMessage(`{"action":"webhook","params":{"url":"https://example.com/hook?token=secret-a","secret":"sec-a"}}`),
-		Caller:     CallerContext{Transport: "local_mcp"},
+		Caller:     CallerContext{Access: agent.Assistant(), Transport: "local_mcp"},
 	}
 	prepared, err := envelope.PrepareAction(context.Background(), reqA)
 	if err != nil {
@@ -371,7 +376,7 @@ func TestExecuteConfirmedActionRequiresSkadiaConfirmation(t *testing.T) {
 		ToolCallID: toolCallID,
 		ToolName:   "update_activity_title",
 		Args:       json.RawMessage(`{"id":"a1"}`),
-		Caller:     CallerContext{Transport: "local_mcp", HostApprovalID: "approved-by-host"},
+		Caller:     CallerContext{Access: agent.Assistant(), Transport: "local_mcp", HostApprovalID: "approved-by-host"},
 	})
 	if err != nil {
 		t.Fatalf("PrepareAction: %v", err)
@@ -402,7 +407,7 @@ func TestExecuteConfirmedActionRequiresSkadiaConfirmation(t *testing.T) {
 	if _, _, err := envelope.consumeWrite(own, prepared.ActionID, stale, stale, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("consume: %v", err)
 	}
-	if _, err := envelope.repeatPendingAction(own, ConfirmableActionRequest{}, prepared.ActionID, nil, agent.WriteImpact{}, false); !errors.Is(err, context.Canceled) {
+	if _, err := envelope.repeatPendingAction(own, ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}}, prepared.ActionID, nil, agent.WriteImpact{}, false); !errors.Is(err, context.Canceled) {
 		t.Fatalf("repeat: %v", err)
 	}
 	envelope.Deps.Confirm = confirm
@@ -440,7 +445,7 @@ func TestExecuteConfirmedActionPreflightFailureCompletesAuditAndCancelsConfirmat
 		ToolCallID: toolCallID,
 		ToolName:   "update_activity",
 		Args:       json.RawMessage(`{"id":"a1"}`),
-		Caller:     CallerContext{Transport: "local_mcp"},
+		Caller:     CallerContext{Access: agent.Assistant(), Transport: "local_mcp"},
 	})
 	if err != nil {
 		t.Fatalf("PrepareAction: %v", err)
@@ -477,7 +482,7 @@ func TestRecordDeclinedActionDoesNotOverwriteExecutedAction(t *testing.T) {
 		ToolCallID: toolCallID,
 		ToolName:   "update_activity",
 		Args:       json.RawMessage(`{}`),
-		Caller:     CallerContext{Transport: "local_mcp"},
+		Caller:     CallerContext{Access: agent.Assistant(), Transport: "local_mcp"},
 	})
 	if err != nil {
 		t.Fatalf("PrepareAction: %v", err)
@@ -513,7 +518,7 @@ func TestRecordDeclinedActionCancelsPendingConfirmation(t *testing.T) {
 		ToolCallID: toolCallID,
 		ToolName:   "update_activity",
 		Args:       json.RawMessage(`{}`),
-		Caller:     CallerContext{Transport: "local_mcp"},
+		Caller:     CallerContext{Access: agent.Assistant(), Transport: "local_mcp"},
 	})
 	if err != nil {
 		t.Fatalf("PrepareAction: %v", err)
@@ -535,7 +540,7 @@ func TestGetActionStatusExpiresAbandonedPendingAuditRow(t *testing.T) {
 		ToolCallID: "call-abandoned-expiry",
 		ToolName:   "update_activity",
 		Args:       json.RawMessage(`{}`),
-		Caller:     CallerContext{Transport: "local_mcp"},
+		Caller:     CallerContext{Access: agent.Assistant(), Transport: "local_mcp"},
 	})
 	if err != nil {
 		t.Fatalf("PrepareAction: %v", err)
@@ -591,7 +596,7 @@ func TestCallerContextCannotBypassWriteAllowList(t *testing.T) {
 		ToolCallID: "call-disallowed",
 		ToolName:   "delete_activity",
 		Args:       json.RawMessage(`{}`),
-		Caller:     CallerContext{Transport: "local_mcp", HostApprovalID: "approved-by-host", Scopes: []string{"write:*"}},
+		Caller:     CallerContext{Access: agent.Assistant(), Transport: "local_mcp", HostApprovalID: "approved-by-host", Scopes: []string{"write:*"}},
 	})
 	if err == nil {
 		t.Fatal("PrepareAction allowed caller context to bypass per-tool allow-list")
@@ -621,7 +626,7 @@ func TestExecuteConfirmedActionRejectsForgedAndForeignActionIDs(t *testing.T) {
 		ToolCallID: "call-foreign",
 		ToolName:   "update_activity",
 		Args:       json.RawMessage(`{}`),
-		Caller:     CallerContext{Transport: "local_mcp"},
+		Caller:     CallerContext{Access: agent.Assistant(), Transport: "local_mcp"},
 	})
 	if err != nil {
 		t.Fatalf("PrepareAction: %v", err)
@@ -640,7 +645,7 @@ func TestRecordDeclinedActionStoresCallerMetadata(t *testing.T) {
 		ToolCallID: "call-decline-action",
 		ToolName:   "update_activity",
 		Args:       json.RawMessage(`{}`),
-		Caller:     CallerContext{Transport: "local_mcp", RequestID: "req-1"},
+		Caller:     CallerContext{Access: agent.Assistant(), Transport: "local_mcp", RequestID: "req-1"},
 	})
 	if err != nil {
 		t.Fatalf("PrepareAction: %v", err)
@@ -666,6 +671,9 @@ func TestRequiresAdminWriteToolBlocksNonAdminAndMidSessionDemotion(t *testing.T)
 	writeCalls := 0
 	reg.Register(&Tool{
 		Name:                 "admin_write_action",
+		Group:                GroupOther,
+		ForeignText:          ForeignTextNone,
+		Impact:               impactSingle,
 		Rights:               rightsIn(agent.ScopePublic),
 		Description:          "Admin write",
 		InputSchema:          json.RawMessage(`{"type":"object","properties":{"v":{"type":"string"}},"additionalProperties":false}`),
@@ -696,7 +704,7 @@ func TestRequiresAdminWriteToolBlocksNonAdminAndMidSessionDemotion(t *testing.T)
 		ToolCallID: "call-non-admin",
 		ToolName:   "admin_write_action",
 		Args:       json.RawMessage(`{"v":"x"}`),
-		Caller:     CallerContext{Transport: "internal_chat", IsAdmin: false},
+		Caller:     CallerContext{Access: agent.Assistant(), Transport: "internal_chat", IsAdmin: false},
 	}); err == nil || !strings.Contains(err.Error(), "admin privileges required") {
 		t.Fatalf("PrepareAction(non-admin) err = %v, want admin privileges required", err)
 	}
@@ -712,7 +720,7 @@ func TestRequiresAdminWriteToolBlocksNonAdminAndMidSessionDemotion(t *testing.T)
 		ToolCallID: "call-demote",
 		ToolName:   "admin_write_action",
 		Args:       json.RawMessage(`{"v":"y"}`),
-		Caller:     CallerContext{Transport: "internal_chat", IsAdmin: true},
+		Caller:     CallerContext{Access: agent.Assistant(), Transport: "internal_chat", IsAdmin: true},
 	})
 	if err != nil {
 		t.Fatalf("PrepareAction(admin): %v", err)

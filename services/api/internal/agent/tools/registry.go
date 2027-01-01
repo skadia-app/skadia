@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"slices"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -65,6 +64,10 @@ var ModifierFilterParams = map[string]map[string]string{
 	},
 }
 
+// Tool is the whole description of a tool: what it does, which rights it
+// needs, whose text it returns, what a write changes, which tools it depends
+// on, and for whom it exists. Registering it adds nothing. testdata/tools.txt
+// shows all tools for review.
 type Tool struct {
 	Name           string
 	Description    string
@@ -78,6 +81,12 @@ type Tool struct {
 	RepeatsFinished func(finished, repeated json.RawMessage) bool
 	// Bound ties a reserved call to its request, card and deadline.
 	Bound *BoundWrite
+
+	// StrictArgs marks a read tool that checks its arguments itself. It gets
+	// them as they were sent, made-up consent included, and refuses them.
+	StrictArgs bool
+	// Input says how the tool answers arguments it cannot use.
+	Input InputHelp
 
 	Permission           Permission
 	RequiresConfirmation bool
@@ -101,25 +110,30 @@ type Tool struct {
 	ExternalRead *ExternalReadRequirement
 	IsUserOwned  bool
 
-	Capability           *ToolCapability
+	// Group sorts the tool into the directory. Required.
+	Group ToolGroup
+	// Audience says for whom the tool exists. Unset means every access.
+	Audience             Audience
 	RequiredCapabilities []string
-	// Requires lists tools loaded together with this tool (resolved
-	// transitively). Register fills it from toolDependencies when unset.
+	// Requires lists the tools loaded together with this tool (resolved
+	// transitively), so that a model that loads one step of a workflow also
+	// gets the steps it depends on.
 	Requires []string
+	// Preview marks a read that only proposes something, as opposed to
+	// stating what is. AuditPreview implies it.
+	Preview bool
 	// Replay says whether the tool's results may be sent to the model again
 	// in later turns of the session.
 	Replay ReplayPolicy
-	// Impact classifies a write tool for write-trust levels. Register fills
-	// it from toolImpacts when unset.
+	// Impact classifies a write tool for write-trust levels. Required for
+	// writes.
 	Impact Impact
-	// ForeignText says whether results can carry third-party text. Register
-	// fills it from toolForeignText when unset; use ResultForeignText to read.
+	// ForeignText says whether results can carry third-party text. Required;
+	// use ResultForeignText to read.
 	ForeignText ForeignText
-	// ForeignTextFor optionally narrows ForeignText per call. Register fills
-	// it from toolForeignTextFor when unset.
+	// ForeignTextFor optionally narrows ForeignText per call.
 	ForeignTextFor func(args json.RawMessage) ForeignText
-	// Rights declares the data areas the tool needs. Register fills it from
-	// toolRights when unset.
+	// Rights declares the data areas the tool needs. Required.
 	Rights ToolRights
 }
 
@@ -135,12 +149,6 @@ const (
 	ReplayNever ReplayPolicy = "never"
 )
 
-type ToolCapability struct {
-	Area              string
-	PlannerSelectable bool
-	Limits            []string
-}
-
 // WriteSummary is the confirmation summary of a write tool: an English
 // fallback sentence plus the parameters of its translated form.
 type WriteSummary struct {
@@ -148,10 +156,17 @@ type WriteSummary struct {
 	Params map[string]any
 }
 
+// openPendingCheck opens the reader of a check, before the entry of the call is
+// reserved. Whoever needs both pools takes the reader first and then a
+// connection of the application: nobody who holds one of those may wait for a
+// reader, or the two could block each other. The check then runs under the lock
+// of the entry and sees what is committed at that moment. done frees the reader.
+type openPendingCheck func(context.Context) (check func(context.Context) error, done func(), err error)
+
 type PreparedWrite struct {
 	// checkPending checks current state before a new or pending confirmation.
 	// Completed calls replay the result bound to their normalized arguments.
-	checkPending func(context.Context) error
+	checkPending openPendingCheck
 	// ImmediateResult is set only for a newly completed, unchanged assignment.
 	ImmediateResult      map[string]any
 	RequireManualConfirm bool
@@ -210,10 +225,9 @@ type Deps struct {
 	SQLAgent  *agent.SQLAgent
 	Audit     *agent.AuditWriter
 	Confirm   *agent.ConfirmationManager
-	// Access loads the rights of the user's access. Without it nothing but
-	// public data is readable.
+	// Access loads the rights of the access a request names. Without it the
+	// assistant reads nothing but public data.
 	Access             agent.AccessLoader
-	ExternalConsent    *ExternalReadConsentManager
 	CapabilityProvider func(context.Context) capabilities.Capabilities
 }
 
@@ -281,27 +295,6 @@ func (r *Registry) Register(t *Tool) {
 	if t.Name == "" {
 		panic("agent tool registry: cannot register unnamed tool")
 	}
-	if t.Capability == nil {
-		capability := inferToolCapability(t)
-		t.Capability = &capability
-	}
-	if t.Requires == nil {
-		t.Requires = slices.Clone(toolDependencies[t.Name])
-	}
-	if !t.Impact.Classified() && t.Permission != PermissionRead {
-		if impact, ok := toolImpacts[t.Name]; ok {
-			t.Impact = impact
-		}
-	}
-	if t.ForeignText == "" {
-		t.ForeignText = toolForeignText[t.Name]
-	}
-	if t.ForeignTextFor == nil {
-		t.ForeignTextFor = toolForeignTextFor[t.Name]
-	}
-	if !t.Rights.Declared() {
-		t.Rights = toolRights[t.Name]
-	}
 	r.tools[t.Name] = t
 }
 
@@ -310,6 +303,10 @@ type adminRequiredError string
 
 func (e adminRequiredError) Error() string {
 	return "admin privileges required for tool: " + string(e)
+}
+
+func (adminRequiredError) Is(err error) bool {
+	return err == agent.ErrToolForbidden || err == agent.ErrToolNotForAccess
 }
 
 // requireAdminAccess enforces Tool.RequiresAdmin fail-closed across all tool
@@ -392,6 +389,8 @@ func (e FeatureUnavailableError) Error() string {
 	return fmt.Sprintf("feature_unavailable: tool %s requires %s: %s", e.Tool, e.Capability, e.Reason)
 }
 
+func (FeatureUnavailableError) Is(err error) bool { return err == agent.ErrFunctionUnavailable }
+
 func (r *Registry) ValidateSchemas() error {
 	for _, name := range r.sortedNames() {
 		if err := validateSchema(name, r.tools[name].InputSchema); err != nil {
@@ -411,14 +410,14 @@ func (r *Registry) sortedNames() []string {
 }
 
 func (r *Registry) inManifest(tool *Tool, rights agent.AccessRights) bool {
-	if tool == nil || tool.RequiresAdmin || tool.Capability == nil || !tool.Capability.PlannerSelectable {
+	if tool.RequiresAdmin || tool.Group == GroupOther || r.existsFor(tool, agent.Assistant()) != nil {
 		return false
 	}
 	denied := r.checkRights(tool, decision{listing: true, rights: rights})
 	return denied == nil || len(denied.Areas) == 0
 }
 
-// CapabilityManifest lists the tools per capability area. Tools the user
+// CapabilityManifest lists the tools of the assistant per group. Tools the user
 // closed by switching off a data area are left out; write tools the user has
 // not enabled are listed.
 func (r *Registry) CapabilityManifest(rights agent.AccessRights) []map[string]any {
@@ -426,47 +425,41 @@ func (r *Registry) CapabilityManifest(rights agent.AccessRights) []map[string]an
 		return nil
 	}
 	type areaEntry struct {
-		Description string
-		ReadTools   []string
-		WriteTools  []string
-		Limits      []string
+		ReadTools  []string
+		WriteTools []string
+		Limits     []string
 	}
-	areas := map[string]*areaEntry{}
+	areas := map[ToolGroup]*areaEntry{}
 	for _, name := range r.sortedNames() {
 		tool := r.tools[name]
 		if !r.inManifest(tool, rights) {
 			continue
 		}
-		area := tool.Capability.Area
-		if area == "" {
-			area = "other"
-		}
-		entry := areas[area]
+		entry := areas[tool.Group]
 		if entry == nil {
-			entry = &areaEntry{Description: capabilityAreaDescription(area)}
-			areas[area] = entry
+			entry = &areaEntry{}
+			areas[tool.Group] = entry
 		}
 		if tool.Permission == PermissionRead {
 			entry.ReadTools = append(entry.ReadTools, name)
 		} else {
 			entry.WriteTools = append(entry.WriteTools, name)
 		}
-		for _, limit := range tool.Capability.Limits {
+		for _, limit := range tool.limits() {
 			if !stringInSlice(entry.Limits, limit) {
 				entry.Limits = append(entry.Limits, limit)
 			}
 		}
 	}
-	order := []string{"activities", "routing", "segments", "gear", "documents_photos", "health_training", "automation_tags", "geo", "capabilities", "other"}
 	out := make([]map[string]any, 0, len(areas))
-	for _, area := range order {
-		entry := areas[area]
+	for _, group := range toolGroups {
+		entry := areas[ToolGroup(group.Name)]
 		if entry == nil {
 			continue
 		}
 		out = append(out, map[string]any{
-			"area":        area,
-			"description": entry.Description,
+			"area":        group.Name,
+			"description": group.Description,
 			"read_tools":  entry.ReadTools,
 			"write_tools": entry.WriteTools,
 			"limits":      entry.Limits,
@@ -475,77 +468,19 @@ func (r *Registry) CapabilityManifest(rights agent.AccessRights) []map[string]an
 	return out
 }
 
-func inferToolCapability(tool *Tool) ToolCapability {
-	area := capabilityAreaForToolName(tool.Name)
-	limits := []string(nil)
-	if tool.Permission != PermissionRead {
+// limits names what bounds the calls of a tool.
+func (t *Tool) limits() []string {
+	var limits []string
+	if t.Permission != PermissionRead {
 		limits = append(limits, "Write tools require user-enabled permissions and per-action confirmation.")
 	}
-	if tool.ExternalRead != nil {
+	if t.ExternalRead != nil {
 		limits = append(limits, "External reads require the configured policy and quota to allow the request.")
 	}
-	if tool.RateLimitPerHour > 0 {
-		limits = append(limits, fmt.Sprintf("Rate-limited to %d calls per user and hour.", tool.RateLimitPerHour))
+	if t.RateLimitPerHour > 0 {
+		limits = append(limits, fmt.Sprintf("Rate-limited to %d calls per user and hour.", t.RateLimitPerHour))
 	}
-	return ToolCapability{
-		Area:              area,
-		PlannerSelectable: area != "other",
-		Limits:            limits,
-	}
-}
-
-func capabilityAreaForToolName(name string) string {
-	switch {
-	case name == "get_agent_capability_manifest":
-		return "capabilities"
-	case strings.Contains(name, "route") || strings.Contains(name, "routing") || strings.Contains(name, "weather") || strings.Contains(name, "coverage") || name == "geocode_place" || name == "resolve_user_location" || name == "get_isochrone":
-		return "routing"
-	case strings.Contains(name, "segment"):
-		return "segments"
-	case strings.Contains(name, "gear") || strings.Contains(name, "maintenance") || name == "create_chain_rotation":
-		return "gear"
-	case strings.Contains(name, "document") || strings.Contains(name, "photo"):
-		return "documents_photos"
-	case strings.Contains(name, "health") || strings.Contains(name, "training") || strings.Contains(name, "analytics"):
-		return "health_training"
-	case strings.Contains(name, "tag") || strings.Contains(name, "automation_rule") || strings.Contains(name, "rule"):
-		return "automation_tags"
-	case strings.Contains(name, "geo") || strings.Contains(name, "poi") || strings.Contains(name, "trail") || strings.Contains(name, "terrain"):
-		return "geo"
-	case strings.Contains(name, "activity") || strings.Contains(name, "activities") || strings.Contains(name, "record") || strings.Contains(name, "period") || strings.Contains(name, "stats") || strings.Contains(name, "time_series") || name == "get_background_job_status":
-		return "activities"
-	default:
-		return "other"
-	}
-}
-
-// queryAreaDescription replaces the description of the area that holds the
-// query tool while that tool is available.
-const queryAreaDescription = "Read-only SQL queries and other registered tools."
-
-func capabilityAreaDescription(area string) string {
-	switch area {
-	case "activities":
-		return "Owned activity search, details, records, statistics, time series, comparisons, and activity selections."
-	case "routing":
-		return "Place resolution, air-line distance, route coverage diagnostics, route previews, goal route suggestions, terrain, and weather context."
-	case "segments":
-		return "Segment existence, efforts, records, and segment filters."
-	case "gear":
-		return "Gear lookup, stats, activity assignment, documents, components, service history, and maintenance status."
-	case "documents_photos":
-		return "Search extracted document text and photo content when the user has enabled those data surfaces."
-	case "health_training":
-		return "Health status, training load, analytics summaries, and trend-oriented aggregate reads."
-	case "automation_tags":
-		return "Tag and automation-rule management with previewed writes."
-	case "geo":
-		return "Stored geographic features and activity geographic context."
-	case "capabilities":
-		return "Assistant tool and service capability discovery."
-	default:
-		return "Other registered tools."
-	}
+	return limits
 }
 
 func stringInSlice(values []string, want string) bool {

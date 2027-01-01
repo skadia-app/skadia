@@ -222,7 +222,8 @@ var ErrEmailCollision = fmt.Errorf("email already registered")
 const allUserColumns = `id, username, display_name, email, is_admin, is_active,
 	COALESCE(locale, 'en'), COALESCE(units, 'metric'), currency, created_at, updated_at, password_hash, email_verified, registration_source,
 	password_changed_at, last_login_at, failed_login_count, login_delay_until,
-	deleted_at, must_change_password, pending_email, COALESCE(timezone, ''), pending_approval`
+	deleted_at, must_change_password, pending_email, COALESCE(timezone, ''), pending_approval,
+	session_generation`
 
 // scanUser scans a row into a model.User using the allUserColumns column order.
 func scanUser(row pgx.Row) (*model.User, error) {
@@ -233,7 +234,7 @@ func scanUser(row pgx.Row) (*model.User, error) {
 		&u.PasswordHash, &u.EmailVerified, &u.RegistrationSrc,
 		&u.PasswordChangedAt, &u.LastLoginAt, &u.FailedLoginCount, &u.LoginDelayUntil,
 		&u.DeletedAt, &u.MustChangePassword, &u.PendingEmail, &u.Timezone,
-		&u.PendingApproval,
+		&u.PendingApproval, &u.SessionGeneration,
 	)
 	return &u, err
 }
@@ -614,24 +615,57 @@ func (db *DB) SetEmailVerified(ctx context.Context, userID string) error {
 	return nil
 }
 
-// UpdatePassword sets a new password hash for the user. In the same
-// statement it revokes the user's existing refresh tokens and drops a
-// pending email change with its tokens, so the change and its clean-up
-// commit together or not at all.
-func (db *DB) UpdatePassword(ctx context.Context, userID, passwordHash string) error {
-	_, err := db.Pool.Exec(ctx,
-		`WITH revoked AS (
-			UPDATE refresh_tokens SET revoked = true WHERE user_id = $1 AND NOT revoked
-		), email_change_tokens AS (
-			DELETE FROM email_tokens WHERE user_id = $1 AND type = 'email_change'
-		)
+// PasswordChange describes a new password of an account.
+type PasswordChange struct {
+	UserID, Hash string
+	// MustChange makes the user replace the password at the next sign-in.
+	MustChange bool
+	// Session is the generation of the session that asks for the change; nil if
+	// no session does. Only a current session can change the password.
+	Session *int
+}
+
+// UpdatePassword changes a password in a transaction of its own, see UpdatePasswordTx.
+func (db *DB) UpdatePassword(ctx context.Context, change PasswordChange) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		return db.UpdatePasswordTx(ctx, tx, change)
+	})
+}
+
+// UpdatePasswordTx sets a new password with tx. With it, it ends all sessions
+// and drops a pending email change with its tokens. It returns ErrSessionsEnded
+// if the asking session was ended.
+func (db *DB) UpdatePasswordTx(ctx context.Context, tx pgx.Tx, change PasswordChange) error {
+	tag, err := tx.Exec(ctx, `
 		UPDATE users SET password_hash = $2, password_changed_at = NOW(), updated_at = NOW(),
-			pending_email = NULL
-		WHERE id = $1`,
-		userID, passwordHash,
-	)
+			pending_email = NULL, must_change_password = $3
+		WHERE id = $1 AND ($4::int IS NULL OR session_generation = $4)`,
+		change.UserID, change.Hash, change.MustChange, change.Session)
 	if err != nil {
 		return fmt.Errorf("update password: %w", err)
+	}
+	if change.Session != nil && tag.RowsAffected() == 0 {
+		return ErrSessionsEnded
+	}
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM email_tokens WHERE user_id = $1 AND type = 'email_change'`, change.UserID); err != nil {
+		return fmt.Errorf("update password: drop email change: %w", err)
+	}
+	return db.EndSessionsTx(ctx, tx, change.UserID)
+}
+
+// SetPendingEmail stores the address an account wants to change to until its
+// owner confirms it. Only a current session can set it: with another
+// generation it returns ErrSessionsEnded. session is nil if no session asks for the change.
+func (db *DB) SetPendingEmail(ctx context.Context, userID, email string, session *int) error {
+	tag, err := db.Pool.Exec(ctx,
+		`UPDATE users SET pending_email = $2 WHERE id = $1 AND ($3::int IS NULL OR session_generation = $3)`,
+		userID, email, session)
+	if err != nil {
+		return fmt.Errorf("set pending email: %w", err)
+	}
+	if session != nil && tag.RowsAffected() == 0 {
+		return ErrSessionsEnded
 	}
 	return nil
 }
@@ -657,23 +691,15 @@ func (db *DB) ClearLoginDelays(ctx context.Context, userID string) error {
 	return err
 }
 
-// SetUserActive sets the is_active flag for a user.
+// SetUserActive sets the is_active flag for a user and ends all sessions.
 func (db *DB) SetUserActive(ctx context.Context, userID string, active bool) error {
-	if active {
-		_, err := db.Pool.Exec(ctx,
-			"UPDATE users SET is_active = true, pending_approval = false, updated_at = NOW() WHERE id = $1", userID)
-		return err
-	}
-	_, err := db.Pool.Exec(ctx,
-		"UPDATE users SET is_active = false, pending_approval = false, updated_at = NOW() WHERE id = $1", userID)
-	return err
-}
-
-// ClearMustChangePassword resets the must_change_password flag after a successful password change.
-func (db *DB) ClearMustChangePassword(ctx context.Context, userID string) error {
-	_, err := db.Pool.Exec(ctx,
-		`UPDATE users SET must_change_password = false WHERE id = $1`, userID)
-	return err
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx,
+			"UPDATE users SET is_active = $2, pending_approval = false, updated_at = NOW() WHERE id = $1", userID, active); err != nil {
+			return fmt.Errorf("set user active: %w", err)
+		}
+		return db.EndSessionsTx(ctx, tx, userID)
+	})
 }
 
 // ErrEmailChangeConflict reports that the pending address of an email change
@@ -681,37 +707,41 @@ func (db *DB) ClearMustChangePassword(ctx context.Context, userID string) error 
 var ErrEmailChangeConflict = errors.New("pending email is used by another account")
 
 // ConfirmEmailChange consumes an email_change token, applies the user's
-// pending email and revokes the user's refresh tokens in one statement. The
-// token stays valid when the statement fails, so the link can be retried.
+// pending email and ends the user's sessions in one transaction. The token
+// stays valid when that fails, so the link can be retried.
 //
 // It returns pgx.ErrNoRows for an unknown or expired token, and changed =
 // false when the token was valid but no pending email was left to apply.
 func (db *DB) ConfirmEmailChange(ctx context.Context, tokenHash string) (userID uuid.UUID, changed bool, err error) {
-	ctx, err = db.signInAccount(ctx, `SELECT user_id FROM email_tokens WHERE token_hash = $1 AND type = 'email_change' AND expires_at > NOW()`, tokenHash)
+	const token = `token_hash = $1 AND type = 'email_change' AND expires_at > NOW()`
+	ctx, err = db.signInAccount(ctx, `SELECT user_id FROM email_tokens WHERE `+token, tokenHash)
 	if err != nil {
 		return uuid.Nil, false, err
 	}
 
-	err = db.Pool.QueryRow(ctx,
-		`WITH consumed AS (
-			DELETE FROM email_tokens
-			WHERE token_hash = $1 AND type = 'email_change' AND expires_at > NOW()
-			RETURNING user_id
-		 ),
-		 changed AS (
+	err = pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		// A password change drops the token, so the account comes first here too.
+		// The address is unique, and changing it needs the full lock of the row.
+		if err := tx.QueryRow(ctx, `
+			SELECT id FROM users WHERE id = (SELECT user_id FROM email_tokens WHERE `+token+`)
+			FOR UPDATE`, tokenHash).Scan(&userID); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx,
+			`DELETE FROM email_tokens WHERE `+token+` RETURNING user_id`, tokenHash).Scan(&userID); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `
 			UPDATE users SET email = pending_email, pending_email = NULL, email_verified = true
-			WHERE id IN (SELECT user_id FROM consumed) AND pending_email IS NOT NULL
-			RETURNING id
-		 ),
-		 -- Revoke the sessions in the same statement as the change.
-		 revoked AS (
-			UPDATE refresh_tokens SET revoked = true
-			WHERE user_id IN (SELECT id FROM changed) AND NOT revoked
-		 )
-		 SELECT c.user_id, ch.id IS NOT NULL
-		 FROM consumed c
-		 LEFT JOIN changed ch ON ch.id = c.user_id`,
-		tokenHash).Scan(&userID, &changed)
+			WHERE id = $1 AND pending_email IS NOT NULL`, userID)
+		if err != nil {
+			return err
+		}
+		if changed = tag.RowsAffected() > 0; !changed {
+			return nil
+		}
+		return db.EndSessionsTx(ctx, tx, userID.String())
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, false, pgx.ErrNoRows
 	}

@@ -136,7 +136,7 @@ func scenarioAccess(reg *tools.Registry, scenario conversationScenario) agent.Ac
 }
 
 func fixedAccess(settings agent.AccessSettings) agent.AccessLoader {
-	return func(context.Context, string) (*agent.AccessSettings, error) { return &settings, nil }
+	return func(context.Context, string, agent.AccessRef) (*agent.AccessSettings, error) { return &settings, nil }
 }
 
 // --- tool runtime -----------------------------------------------------------
@@ -190,7 +190,7 @@ func (r *fixtureToolRuntime) setAccess(settings agent.AccessSettings) {
 }
 
 func (r *fixtureToolRuntime) ToolCatalog(ctx context.Context, req agent.ToolCatalogRequest) agent.ToolCatalog {
-	return r.gateway.Catalog(ctx, req)
+	return tools.NewAgentToolRuntime(r.gateway).ToolCatalog(ctx, req)
 }
 
 // ResultHasForeignText classifies results like the production runtime.
@@ -199,6 +199,12 @@ func (r *fixtureToolRuntime) ResultHasForeignText(toolName string, args json.Raw
 }
 
 func (r *fixtureToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeRequest, sink agent.SSESink) (agent.ToolRuntimeResult, error) {
+	result, err := r.execute(ctx, req, sink)
+	result.NoForeignText = !r.ResultHasForeignText(req.ToolName, req.Args)
+	return result, err
+}
+
+func (r *fixtureToolRuntime) execute(ctx context.Context, req agent.ToolRuntimeRequest, sink agent.SSESink) (agent.ToolRuntimeResult, error) {
 	record := recordedToolCall{ModelCall: r.modelCall, Outcome: "not_executed", Tool: req.ToolName, Args: append(json.RawMessage(nil), req.Args...)}
 	defer func() {
 		r.mu.Lock()
@@ -208,13 +214,13 @@ func (r *fixtureToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeR
 	tool, ok := r.reg.Get(req.ToolName)
 	if !ok {
 		record.Error = "unknown tool"
-		return agent.ToolRuntimeResult{}, fmt.Errorf("unknown tool: %s", req.ToolName)
+		return agent.ToolRuntimeResult{}, fmt.Errorf("%w: %s", agent.ErrUnknownTool, req.ToolName)
 	}
 	if err := tools.CheckToolAdmission(req); err != nil {
 		record.Error = err.Error()
 		return agent.ToolRuntimeResult{}, err
 	}
-	if err := r.gateway.Authorize(ctx, tools.ToolExecutionRequest{UserID: req.UserID, ToolName: req.ToolName, Args: req.Args, IsAdmin: req.IsAdmin}); err != nil {
+	if err := r.gateway.Authorize(ctx, tools.ToolExecutionRequest{Access: agent.Assistant(), UserID: req.UserID, ToolName: req.ToolName, Args: req.Args, IsAdmin: req.IsAdmin}); err != nil {
 		record.Error = err.Error()
 		return agent.ToolRuntimeResult{}, err
 	}

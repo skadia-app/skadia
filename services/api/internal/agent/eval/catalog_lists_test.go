@@ -56,14 +56,17 @@ func TestAssistantCatalogDialog(t *testing.T) {
 		for _, locale := range model.SupportedUserLocales {
 			targets := []string{"disable_automation_rule", "update_automation_rule", "dry_run_rule", "disabled", "list_tags"}
 			if profile == "tiny" {
-				targets = append(targets, "area")
+				targets = append(targets, "area", "area pages")
 			}
 			for _, target := range targets {
 				t.Run(profile+"/"+locale+"/"+target, func(t *testing.T) {
 					settings := writeSettings(reg)["writes_on_all"]
-					area := target == "area"
-					if area {
+					area, pages := target == "area", target == "area pages"
+					switch {
+					case area:
 						target = "update_automation_rule"
+					case pages:
+						target = "disable_automation_rule"
 					}
 					disabled := target == "disabled"
 					if disabled {
@@ -96,6 +99,11 @@ func TestAssistantCatalogDialog(t *testing.T) {
 						script[0], script[1] = discover, load("list_automation_rules")
 						script[2] = []scriptedCall{{"list_automation_rules", json.RawMessage(`{"query":"Aster"}`)}}
 					}
+					if pages {
+						// The area directory and two pages leave no room for one more definition.
+						discover := []scriptedCall{{agent.MetaToolLoadTools, json.RawMessage(`{"areas":["automation_tags"]}`)}}
+						script = append([][]scriptedCall{discover}, script...)
+					}
 					m := newScriptedModel(script, "…")
 					stream := func(ctx context.Context, cfg agent.LLMConfig, p llmwire.ChatRequest) agent.ChatStream {
 						if m.next < len(script) && script[m.next][0].Tool == "list_automation_rules" && script[m.next][0].Args == nil {
@@ -123,6 +131,14 @@ func TestAssistantCatalogDialog(t *testing.T) {
 					if err != nil || !m.completed() || m.loadCalls != 0 || len(m.requests) != len(script)+1 {
 						t.Fatalf("requests=%d extra loads=%d missing=%v error=%v", len(m.requests), m.loadCalls, m.missing, err)
 					}
+					checkLoadAnswers(t, m.requests)
+					if pages {
+						afterLoad := m.requests[len(m.requests)-1]
+						if answer := lastCatalogResult(t, afterLoad); slices.Contains(afterLoad.Tools, target) || !strings.Contains(answer, `"not_loaded_for_budget":["`+target+`"]`) {
+							t.Fatalf("offer %v after %s", afterLoad.Tools, answer)
+						}
+						return
+					}
 					checkCatalogDialog(t, m.requests, ids, profile, target, area)
 					for _, e := range sink.events {
 						if e.Type == agent.EventToolResult && (e.Outcome != agent.OutcomeSucceeded || utf8.RuneCountInString(e.Summary) > 500) {
@@ -130,6 +146,34 @@ func TestAssistantCatalogDialog(t *testing.T) {
 						}
 					}
 				})
+			}
+		}
+	}
+}
+
+// checkLoadAnswers compares each answer of load_tools with the tools of the
+// request that shows it first.
+func checkLoadAnswers(t *testing.T, requests []modelRequest) {
+	t.Helper()
+	for i, request := range requests {
+		if len(request.Results) == 0 {
+			continue
+		}
+		var answer struct {
+			Loaded             []string `json:"loaded"`
+			NotLoadedForBudget []string `json:"not_loaded_for_budget"`
+		}
+		if json.Unmarshal([]byte(lastCatalogResult(t, request)), &answer) != nil {
+			continue
+		}
+		for _, name := range answer.Loaded {
+			if !slices.Contains(request.Tools, name) {
+				t.Errorf("request %d: %s reported as loaded, offer %v", i, name, request.Tools)
+			}
+		}
+		for _, name := range answer.NotLoadedForBudget {
+			if slices.Contains(request.Tools, name) {
+				t.Errorf("request %d: %s refused, offer %v", i, name, request.Tools)
 			}
 		}
 	}

@@ -2,6 +2,7 @@ package importer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -70,7 +71,7 @@ func (m *multisportImport) processSplit(ctx context.Context) (*MultisportResult,
 	// The parent lock must not be held across the child locks.
 	mayChange := m.result.ParentCreated || m.resuming || m.meta.ConflictStrategy != StrategySkip
 	for _, hash := range oldHashes {
-		if leg := existing[hash]; leg == nil || leg.ImportPendingHash != nil {
+		if leg := existing[hash]; leg == nil && !m.skipsMissingLegs() || leg != nil && leg.ImportPendingHash != nil {
 			mayChange = true
 		}
 	}
@@ -163,6 +164,10 @@ func (m *multisportImport) processLegs(ctx context.Context, existing map[string]
 	childCtx := database.WithDeferredParentMetrics(ctx, m.parent.ID)
 	for i, data := range m.sessions {
 		child, err := m.processLeg(childCtx, i, existing, oldHashes, different, replace, takenIDs)
+		if errors.Is(err, ErrDeletedRecording) {
+			m.result.DeletedLegs++
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -187,6 +192,8 @@ func (m *multisportImport) processLeg(ctx context.Context, i int, existing map[s
 		SourcePlatform:        m.meta.SourcePlatform,
 		ConflictStrategy:      m.meta.ConflictStrategy,
 		PreserveExistingSport: m.meta.PreserveExistingSport,
+		SkipDeleted:           m.meta.SkipDeleted,
+		legDeleted:            m.skipsMissingLegs(),
 	}
 	data.FileHash = oldHashes[i]
 	childMeta.PlatformSport, childMeta.StravaActivityID, childMeta.Trim = m.legs[i].PlatformSport, m.legs[i].StravaActivityID, m.legs[i].Trim

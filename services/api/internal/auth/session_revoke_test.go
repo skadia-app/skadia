@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -50,7 +51,7 @@ func sessionRevokeFixture(t *testing.T) (*pgxpool.Pool, *database.DB, string) {
 		}
 	})
 	for i := range 2 {
-		if err := db.CreateRefreshToken(ctx, userID, uuid.NewString(), HashToken(uuid.NewString()),
+		if err := db.CreateRefreshToken(ctx, userID, 0, uuid.NewString(), HashToken(uuid.NewString()),
 			"test", net.ParseIP("192.0.2.1"), time.Now().Add(time.Hour)); err != nil {
 			t.Fatalf("create refresh token %d: %v", i, err)
 		}
@@ -118,7 +119,8 @@ func TestPendingAccountSessionResponses(t *testing.T) {
 			expires := time.Now().Add(time.Minute)
 			var body string
 			if strings.HasSuffix(tc.path, "/refresh") {
-				if err := db.CreateRefreshToken(ctx, id, uuid.NewString(), HashToken(token), "test", net.ParseIP("192.0.2.1"), expires); err != nil {
+				if _, err := pool.Exec(ctx, `INSERT INTO refresh_tokens (user_id, family_id, token_hash, expires_at)
+					VALUES ($1, $2, $3, $4)`, id, uuid.NewString(), HashToken(token), expires); err != nil {
 					t.Fatal(err)
 				}
 				body = `{"refresh_token":"` + token + `"}`
@@ -127,7 +129,8 @@ func TestPendingAccountSessionResponses(t *testing.T) {
 				if tc.path == "/auth/mobile/exchange" {
 					challenge = computeS256Challenge("verifier")
 				}
-				if err := db.CreateAuthCode(ctx, uuid.MustParse(id), HashToken(token), challenge, "", expires); err != nil {
+				if _, err := pool.Exec(ctx, `INSERT INTO auth_codes (user_id, code_hash, code_challenge, redirect_uri, expires_at)
+					VALUES ($1, $2, $3, '', $4)`, id, HashToken(token), challenge, expires); err != nil {
 					t.Fatal(err)
 				}
 				body = `{"code":"` + token + `","code_verifier":"verifier"}`
@@ -156,7 +159,7 @@ func TestPendingAccountSessionResponses(t *testing.T) {
 func TestUpdatePasswordRevokesRefreshTokens(t *testing.T) {
 	pool, db, userID := sessionRevokeFixture(t)
 
-	if err := db.UpdatePassword(context.Background(), userID, "new-hash"); err != nil {
+	if err := db.UpdatePassword(context.Background(), database.PasswordChange{UserID: userID, Hash: "new-hash"}); err != nil {
 		t.Fatalf("UpdatePassword: %v", err)
 	}
 	if n := liveRefreshTokens(t, pool, userID); n != 0 {
@@ -168,7 +171,7 @@ func TestUpdatePasswordKeepsOldPasswordWhenRevocationFails(t *testing.T) {
 	pool, db, userID := sessionRevokeFixture(t)
 	failRefreshTokenRevocation(t, pool, userID)
 
-	if err := db.UpdatePassword(context.Background(), userID, "new-hash"); err == nil {
+	if err := db.UpdatePassword(context.Background(), database.PasswordChange{UserID: userID, Hash: "new-hash"}); err == nil {
 		t.Fatal("UpdatePassword succeeded although the revocation failed")
 	}
 	var hash string
@@ -288,7 +291,7 @@ func TestUpdatePasswordLeavesOtherUsersSessions(t *testing.T) {
 	pool, db, userID := sessionRevokeFixture(t)
 	_, _, otherID := sessionRevokeFixture(t)
 
-	if err := db.UpdatePassword(context.Background(), userID, "new-hash"); err != nil {
+	if err := db.UpdatePassword(context.Background(), database.PasswordChange{UserID: userID, Hash: "new-hash"}); err != nil {
 		t.Fatalf("UpdatePassword: %v", err)
 	}
 	if n := liveRefreshTokens(t, pool, otherID); n != 2 {
@@ -303,7 +306,7 @@ func TestUpdatePasswordDropsPendingEmailChange(t *testing.T) {
 		t.Fatalf("create email token: %v", err)
 	}
 
-	if err := db.UpdatePassword(context.Background(), userID, "new-hash"); err != nil {
+	if err := db.UpdatePassword(context.Background(), database.PasswordChange{UserID: userID, Hash: "new-hash"}); err != nil {
 		t.Fatalf("UpdatePassword: %v", err)
 	}
 	var pending *string
@@ -315,6 +318,88 @@ func TestUpdatePasswordDropsPendingEmailChange(t *testing.T) {
 	}
 	if pending != nil || tokens != 0 {
 		t.Fatalf("pending email = %v, email_change tokens = %d; want both cleared", pending, tokens)
+	}
+}
+
+// A password and a new address are set only by a current session.
+func TestAccountChangesNeedACurrentSession(t *testing.T) {
+	pool, db, userID := sessionRevokeFixture(t)
+	if err := db.EndSessions(t.Context(), userID); err != nil {
+		t.Fatal(err)
+	}
+	account := func() (state string) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `SELECT concat_ws(' ', password_hash, pending_email, session_generation) FROM users WHERE id = $1`, userID).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	before, earlier, current := account(), 0, 1
+	if err := db.UpdatePassword(t.Context(), database.PasswordChange{UserID: userID, Hash: "new-hash", Session: &earlier}); !errors.Is(err, database.ErrSessionsEnded) {
+		t.Errorf("password: %v, want ErrSessionsEnded", err)
+	}
+	if err := db.SetPendingEmail(t.Context(), userID, "other@example.test", &earlier); !errors.Is(err, database.ErrSessionsEnded) {
+		t.Errorf("address: %v, want ErrSessionsEnded", err)
+	}
+	code := func(generation int) error {
+		return db.CreateAuthCode(t.Context(), uuid.MustParse(userID), generation, HashToken(uuid.NewString()), "", "", time.Now().Add(time.Hour))
+	}
+	if err := code(earlier); !errors.Is(err, database.ErrSessionsEnded) {
+		t.Errorf("sign-in code: %v, want ErrSessionsEnded", err)
+	}
+	if after := account(); after != before {
+		t.Errorf("account = %q, want %q", after, before)
+	}
+	if err := code(current); err != nil {
+		t.Errorf("sign-in code from the current session: %v", err)
+	}
+	if err := db.SetPendingEmail(t.Context(), userID, "other_"+userID[:8]+"@example.test", &current); err != nil {
+		t.Errorf("address from the current session: %v", err)
+	}
+	if err := db.UpdatePassword(t.Context(), database.PasswordChange{UserID: userID, Hash: "new-hash", Session: &current}); err != nil {
+		t.Errorf("password from the current session: %v", err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET is_active = false WHERE id = $1`, userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := code(current + 1); !errors.Is(err, database.ErrAccountInactive) {
+		t.Errorf("sign-in code of an inactive account: %v, want ErrAccountInactive", err)
+	}
+}
+
+// Whoever holds the account can still drop its mail tokens while a new one is
+// being stored.
+func TestEmailTokensFollowTheAccount(t *testing.T) {
+	pool, db, userID := sessionRevokeFixture(t)
+	id, expires := uuid.MustParse(userID), time.Now().Add(time.Hour)
+	if err := db.CreateEmailToken(t.Context(), id, HashToken(uuid.NewString()), "email_change", expires); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.WithoutCancel(t.Context())) //nolint:errcheck
+	var holder int
+	if err := tx.QueryRow(t.Context(), `SELECT pg_backend_pid() FROM users WHERE id = $1 FOR UPDATE`, userID).Scan(&holder); err != nil {
+		t.Fatal(err)
+	}
+	stored := make(chan error, 1)
+	go func() {
+		stored <- db.CreateEmailToken(t.Context(), id, HashToken(uuid.NewString()), "email_change", expires)
+	}()
+	testdb.WaitForResult(t, t.Context(), pool, `SELECT EXISTS (SELECT FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))`, holder)
+	if _, err := tx.Exec(t.Context(), `DELETE FROM email_tokens WHERE user_id = $1`, userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-stored; err != nil {
+		t.Fatal(err)
+	}
+	if n := emailChangeTokens(t, pool, userID); n != 1 {
+		t.Errorf("mail tokens = %d, want the new one", n)
 	}
 }
 

@@ -44,7 +44,7 @@ func TestAuditedReadRejectsOccupiedSlot(t *testing.T) {
 		return "new result", nil
 	})
 	runtime.Registry.Register(&Tool{
-		Name: "test_preview", Rights: rightsIn(agent.ScopePublic), Description: "Preview", Permission: PermissionRead, AuditMode: AuditPreview,
+		Name: "test_preview", Group: GroupOther, ForeignText: ForeignTextNone, Rights: rightsIn(agent.ScopePublic), Description: "Preview", Permission: PermissionRead, AuditMode: AuditPreview,
 		InputSchema: json.RawMessage(`{"type":"object"}`),
 		ExecutePreview: func(context.Context, *PreviewExecutionDeps, string, json.RawMessage) (any, error) {
 			calls.Add(1)

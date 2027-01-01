@@ -305,8 +305,9 @@ func collectRows(rows pgx.Rows, maxRows int) ([]map[string]any, error) {
 	return result, rows.Err()
 }
 
-// readableID turns the driver's bytes for a column of type uuid or uuid[] into
-// text that a later query accepts. Values of every other type stay as they are.
+// readableID turns the driver's bytes for a column of type uuid or uuid[], or
+// for an id inside a record, into text that a later query accepts. Values of
+// every other type stay as they are.
 func readableID(typeOID uint32, value any) (any, error) {
 	if value == nil {
 		return nil, nil
@@ -331,7 +332,27 @@ func readableID(typeOID uint32, value any) (any, error) {
 			}
 		}
 		return ids, nil
+	case pgtype.RecordOID, pgtype.RecordArrayOID:
+		return readableRecord(value), nil
 	default:
 		return value, nil
+	}
+}
+
+// readableRecord does the same for the fields of a record, also in lists and
+// records within it. The driver decodes them by the type each field carries: only
+// a uuid becomes [16]byte, while a bytea of any length is a []byte.
+func readableRecord(value any) any {
+	switch v := value.(type) {
+	case [16]byte:
+		return uuid.UUID(v).String()
+	case []any:
+		fields := make([]any, len(v))
+		for i, field := range v {
+			fields[i] = readableRecord(field)
+		}
+		return fields
+	default:
+		return value
 	}
 }

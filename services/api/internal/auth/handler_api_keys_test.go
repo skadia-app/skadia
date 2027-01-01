@@ -127,6 +127,7 @@ func TestAPIKeys_SelfServiceCRUDAndValidation(t *testing.T) {
 		wantErr  string
 	}{
 		{"blank name", userID, false, `{"name":"   ","scopes":["activities:upload"]}`, http.StatusBadRequest, "invalid_name"},
+		{"name with a zero character", userID, false, `{"name":"a\u0000b","scopes":["activities:upload"]}`, http.StatusBadRequest, "invalid_name"},
 		{"empty scopes", userID, false, `{"name":"Key","scopes":[]}`, http.StatusBadRequest, "invalid_scopes"},
 		{"unknown scope", userID, false, `{"name":"Key","scopes":["nope:read"]}`, http.StatusBadRequest, "invalid_scopes"},
 		{"non-admin admin scope", userID, false, `{"name":"Key","scopes":["admin:ops"]}`, http.StatusForbidden, "admin_scope_forbidden"},
@@ -276,7 +277,7 @@ func TestAPIKeys_AdminEndpointsAndCrossUserProtection(t *testing.T) {
 	createFor := func(uid, name string) string {
 		tok, _ := GenerateToken()
 		full := "ska_" + tok
-		e, err := db.CreateAPIKey(context.Background(), uid, name, full[:12], HashToken(full), []string{"activities:upload"}, nil, 25)
+		e, err := db.CreateAPIKey(context.Background(), database.NewAPIKey{UserID: uid, Name: name, Prefix: full[:12], Hash: HashToken(full), Scopes: []string{"activities:upload"}, MaxActive: 25})
 		if err != nil {
 			t.Fatalf("create key: %v", err)
 		}
@@ -365,7 +366,7 @@ func TestAPIKeys_LifecycleRevocationsAndIPScrubbing(t *testing.T) {
 	insertKey := func(uid, name string, scopes []string, exp *time.Time) string {
 		tok, _ := GenerateToken()
 		full := "ska_" + tok
-		e, err := db.CreateAPIKey(context.Background(), uid, name, full[:12], HashToken(full), scopes, exp, 25)
+		e, err := db.CreateAPIKey(context.Background(), database.NewAPIKey{UserID: uid, Name: name, Prefix: full[:12], Hash: HashToken(full), Scopes: scopes, ExpiresAt: exp, MaxActive: 25})
 		if err != nil {
 			t.Fatalf("create key: %v", err)
 		}

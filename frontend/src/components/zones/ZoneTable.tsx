@@ -3,13 +3,14 @@
  *
  * Columns: Zone Name | Lower Bound | Upper Bound
  * - Lower bounds auto-compute from previous zone's upper bound
- * - Upper bounds are directly editable (last zone shows "max")
+ * - Upper bounds are directly editable and taken over while they are typed
+ * - The last zone is open upwards (shows "max")
  * - Zone names are editable text inputs
  * - Add / Remove zone buttons
- * - Validates strictly ascending order on every change
+ * - A bound that cannot be saved is marked at its field (zoneErrors)
  */
 
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { speedFromDisplayValue, speedToDisplayValue, type UnitSystem } from '@/lib/units'
 import { fmtNumber } from '@/lib/format'
@@ -17,6 +18,31 @@ import { fmtNumber } from '@/lib/format'
 export interface ZoneRow {
   name: string
   high: number
+}
+
+/** Stored upper bound of the last zone, which is open upwards. */
+export const OPEN_ZONE_HIGH = 9999
+
+/** Why an upper bound cannot be saved, and the value it has to stay above or below. */
+export interface ZoneError {
+  key: 'orderError' | 'limitError'
+  value: number
+}
+
+/**
+ * Per zone what is wrong with its upper bound: the bounds ascend, are not
+ * negative and stay below the value that stands for the open zone. The first
+ * bound may be 0, as devices report it for a zone without a range. The last
+ * zone is open and never wrong.
+ */
+export function zoneErrors(rows: readonly ZoneRow[]): (ZoneError | null)[] {
+  return rows.map((row, i): ZoneError | null => {
+    if (i === rows.length - 1) return null
+    if (row.high >= OPEN_ZONE_HIGH) return { key: 'limitError', value: OPEN_ZONE_HIGH }
+    if (i === 0) return row.high >= 0 ? null : { key: 'orderError', value: 0 }
+    const below = Math.max(0, rows[i - 1].high)
+    return row.high > below ? null : { key: 'orderError', value: below }
+  })
 }
 
 interface ZoneTableProps {
@@ -61,46 +87,52 @@ export default function ZoneTable({
   const { t } = useTranslation()
   const speedUnits = resolveSpeedUnitSystem(unitSystem, unit)
 
+  // The field being typed in keeps its text; `before` is the bound it had.
+  const [typing, setTyping] = useState<{ index: number; text: string; before: number } | null>(null)
+  const errors = zoneErrors(rows)
+
   function updateName(index: number, name: string) {
     const next = rows.map((r, i) => (i === index ? { ...r, name } : r))
     onChange(next)
   }
 
-  function updateHigh(index: number, displayValue: string) {
-    const parsed = parseFloat(displayValue)
-    if (isNaN(parsed) || parsed <= 0) return
-    const storeValue = fromDisplay(parsed, convertMpsToKmh, speedUnits)
-
-    const next = rows.map((r, i) => (i === index ? { ...r, high: storeValue } : r))
-
-    // Enforce ascending order: nudge subsequent zones if needed
-    for (let i = index + 1; i < next.length; i++) {
-      if (next[i].high <= next[i - 1].high) {
-        next[i] = {
-          ...next[i],
-          high: fromDisplay(
-            toDisplay(next[i - 1].high, convertMpsToKmh, speedUnits) + (convertMpsToKmh ? 0.1 : 1),
-            convertMpsToKmh,
-            speedUnits,
-          ),
-        }
-      }
-    }
-    onChange(next)
+  // Taken over while typing, so that the mark and the save button are current
+  // before the next click lands.
+  function typeHigh(index: number, text: string) {
+    const before = typing?.index === index ? typing.before : rows[index].high
+    setTyping({ index, text, before })
+    const parsed = parseFloat(text)
+    // An emptied or unreadable field, or the shown value again, keeps the bound it had.
+    const unchanged = Number.isNaN(parsed) || parsed === toDisplay(before, convertMpsToKmh, speedUnits)
+    const high = unchanged ? before : fromDisplay(parsed, convertMpsToKmh, speedUnits)
+    if (high !== rows[index].high) onChange(rows.map((r, i) => (i === index ? { ...r, high } : r)))
   }
 
+  // The open zone at the end gets a bound, the new zone becomes the open one.
   function addZone() {
-    const lastHigh = rows.length > 0 ? rows[rows.length - 1].high : 0
-    const increment = convertMpsToKmh ? fromDisplay(1, true, speedUnits) : 10
+    const bounded = rows.slice(0, -1)
+    const below = bounded.length > 0 ? bounded[bounded.length - 1].high : 0
+    const high = fromDisplay(
+      toDisplay(below, convertMpsToKmh, speedUnits) + (convertMpsToKmh ? 1 : 10),
+      convertMpsToKmh,
+      speedUnits,
+    )
     onChange([
-      ...rows,
-      { name: t('activityTables.zoneTable.defaultName', { number: rows.length + 1 }), high: lastHigh + increment },
+      ...bounded,
+      ...rows.slice(-1).map(r => ({ ...r, high })),
+      { name: t('activityTables.zoneTable.defaultName', { number: rows.length + 1 }), high: OPEN_ZONE_HIGH },
     ])
   }
 
   function removeZone(index: number) {
     if (rows.length <= 2) return // minimum 2 zones
     onChange(rows.filter((_, i) => i !== index))
+  }
+
+  /** A stored bound as shown. */
+  function formatBound(value: number): string {
+    const bound = toDisplay(value, convertMpsToKmh, speedUnits)
+    return convertMpsToKmh ? fmtNumber(bound, 1) : String(bound)
   }
 
   function getLow(index: number): string {
@@ -128,9 +160,11 @@ export default function ZoneTable({
           {rows.map((row, i) => {
             const isLast = i === rows.length - 1
             const displayHigh = toDisplay(row.high, convertMpsToKmh, speedUnits)
+            const error = errors[i]
+            const errorId = `${idPrefix}-error-${i}`
 
             return (
-              <tr key={`${idPrefix}-${i}`} className="group">
+              <tr key={`${idPrefix}-${i}`}>
                 <td className="py-1.5 pr-2">
                   <input
                     type="text"
@@ -150,16 +184,31 @@ export default function ZoneTable({
                       {t('activityTables.zoneTable.max')}
                     </span>
                   ) : (
-                    <input
-                      type="number"
-                      value={displayHigh}
-                      step={convertMpsToKmh ? 0.1 : 1}
-                      min={0}
-                      onChange={e => updateHigh(i, e.target.value)}
-                      disabled={disabled}
-                      className="w-24 rounded border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-sm text-right text-neutral-900 dark:text-neutral-100 tabular-nums disabled:opacity-50"
-                      aria-label={t('activityTables.zoneTable.upperBoundAria', { number: i + 1 })}
-                    />
+                    <>
+                      <input
+                        type="number"
+                        value={typing?.index === i ? typing.text : displayHigh}
+                        step={convertMpsToKmh ? 0.1 : 1}
+                        min={0}
+                        onChange={e => typeHigh(i, e.target.value)}
+                        onBlur={() => setTyping(null)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') setTyping(null)
+                        }}
+                        disabled={disabled}
+                        className={`w-24 rounded border bg-white dark:bg-neutral-900 px-2 py-1 text-sm text-right text-neutral-900 dark:text-neutral-100 tabular-nums disabled:opacity-50 ${
+                          error ? 'border-red-500 dark:border-red-500' : 'border-neutral-200 dark:border-neutral-700'
+                        }`}
+                        aria-label={t('activityTables.zoneTable.upperBoundAria', { number: i + 1 })}
+                        aria-invalid={error ? true : undefined}
+                        aria-describedby={error ? errorId : undefined}
+                      />
+                      {error && (
+                        <p id={errorId} className="mt-1 text-xs text-red-600 dark:text-red-400">
+                          {t(`activityTables.zoneTable.${error.key}`, { value: formatBound(error.value) })}
+                        </p>
+                      )}
+                    </>
                   )}
                 </td>
                 <td className="py-1.5 text-right">
@@ -167,7 +216,7 @@ export default function ZoneTable({
                     type="button"
                     onClick={() => removeZone(i)}
                     disabled={disabled || rows.length <= 2}
-                    className="opacity-0 group-hover:opacity-100 text-neutral-400 hover:text-red-500 disabled:opacity-0 transition-opacity text-xs leading-none px-1"
+                    className="cursor-pointer text-neutral-400 hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-neutral-400 transition-colors text-xs leading-none p-1.5"
                     aria-label={t('activityTables.zoneTable.removeAria', { number: i + 1 })}
                     title={t('activityTables.zoneTable.removeTitle')}
                   >

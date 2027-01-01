@@ -82,6 +82,7 @@
     "merging": "Merging...",
     "activities": "Activities",
     "loadingActivities": "Loading activities...",
+    "activitiesLoadFailed": "Activities could not be loaded.",
     "loading": "Loading...",
     "loadMore": "Load more",
     "noActivitiesForDevice": "No activities for this device.",
@@ -2233,30 +2234,19 @@
     },
     "notifications": {
       "title": "Notifications",
-      "description": "Choose which events should appear as notifications.",
-      "saveFailed": "Notification setting could not be saved",
+      "description": "Notifications in this browser, and registered devices.",
       "removeDeviceFailed": "Device could not be removed",
       "toggleAria": "Enable {{label}}",
       "registeredDevices": "Registered devices",
       "androidDevice": "Android device",
       "removeDevice": "Remove",
-      "toggles": {
-        "enrichment": {
-          "label": "Enrichment completed",
-          "description": "After each automatic analysis"
-        },
-        "anomaly": {
-          "label": "Anomaly detected",
-          "description": "For unusual training values"
-        },
-        "gear": {
-          "label": "Gear alerts",
-          "description": "Maintenance notes and wear"
-        },
-        "chat": {
-          "label": "Assistant replies",
-          "description": "When the AI assistant replies"
-        }
+      "jobs": {
+        "label": "Finished jobs",
+        "description": "When a background job ends while you are somewhere else",
+        "enabled": "Notifications are on",
+        "blocked": "The browser blocks notifications for this site. Allow them in the site settings of your browser, then switch this on again.",
+        "unavailable": "Notifications are not possible here. They need HTTPS.",
+        "unsupported": "This browser cannot show these notifications."
       }
     },
     "weather": {
@@ -4767,6 +4757,7 @@
         "alreadyPresent": "Already present",
         "alreadyPresentCorrected": "Already present, details corrected",
         "editsKept": "Activity is trimmed or split, recording not replaced",
+        "deleted": "Activity deleted in Skadia",
         "sharedRecording": "Another activity of the export with the same recording is already in Skadia",
         "dateFiltered": "Outside the selected period",
         "dateUnreadable": "Unreadable date",
@@ -4889,6 +4880,10 @@
     "dateFrom": "Start date",
     "dateTo": "End date",
     "dateRangeOptional": "Date range (optional)",
+    "skipDeleted": {
+      "label": "Skip deleted activities",
+      "desc": "Activities you deleted in Skadia are not created again."
+    },
     "conflict": {
       "title": "For activities that already exist:",
       "enrichMissing": {
@@ -4963,6 +4958,10 @@
         "edits_kept_other": "{{count}} activities are trimmed or split. Their recordings were not replaced by those in the export.",
         "not_trimmed_one": "The period of {{count}} activity in the export does not fit its recording. It shows the whole recording with its values. You can trim it in the editor.",
         "not_trimmed_other": "The periods of {{count}} activities in the export do not fit their recordings. They show the whole recording with its values. You can trim them in the editor.",
+        "deleted_one": "{{count}} deleted activity was skipped. To create it again, start the import once more without “Skip deleted activities”.",
+        "deleted_other": "{{count}} deleted activities were skipped. To create them again, start the import once more without “Skip deleted activities”.",
+        "legs_kept_one": "{{count}} multisport activity was not created again: you deleted it but kept its legs.",
+        "legs_kept_other": "{{count}} multisport activities were not created again: you deleted them but kept their legs.",
         "shared_recording_one": "{{count}} activity in the export comes from the same recording as another one and was not created separately. Their times do not clearly divide the recording.",
         "shared_recording_other": "{{count}} activities in the export come from the same recording as another one and were not created separately. Their times do not clearly divide the recording.",
         "id_taken_one": "{{count}} activity in the export is already linked to another activity and was created without this link. Check whether it is a duplicate.",
@@ -11437,7 +11436,7 @@
           "summary": "Retire gear {{gear}}"
         },
         "set_activity_gear": {
-          "summary": "Assign gear {{gear}} to activity {{activity}} as primary"
+          "summary": "Assign gear {{gear}} to activity {{activity}} as primary. Any previous primary gear is replaced."
         },
         "add_gear_component": {
           "summary": "Add component {{component}} ({{type}}) to gear {{gear}}"
@@ -11459,12 +11458,13 @@
           "summary_other": "Replace default predicates of gear {{gear}} ({{count}} predicates)"
         },
         "batch_set_activity_gear": {
-          "summary": "Set gear {{gear}} as primary for {{count}} activities",
-          "summary_one": "Set gear {{gear}} as primary for {{count}} activity",
-          "summary_other": "Set gear {{gear}} as primary for {{count}} activities"
+          "summary": "Set gear {{gear}} as primary for {{count}} activities. Any previous primary gear is replaced.",
+          "summary_one": "Set gear {{gear}} as primary for {{count}} activity. Any previous primary gear is replaced.",
+          "summary_other": "Set gear {{gear}} as primary for {{count}} activities. Any previous primary gear is replaced."
         },
         "record_health_metric": {
           "summary": "Record {{metric}} = {{value}} for {{date}}",
+          "night": "Asleep from {{start}} to {{end}}",
           "deep": "Deep sleep {{minutes}} min",
           "rem": "REM sleep {{minutes}} min",
           "fat": "Body fat {{percent}}%",
@@ -13912,6 +13912,10 @@
       "unknown": "Unknown event",
       "api_key_created": "API key created",
       "api_key_revoked": "API key revoked",
+      "agent_access_created": "Access for an external agent created",
+      "agent_access_changed": "Access for an external agent changed",
+      "agent_access_key_replaced": "Key for an external agent replaced",
+      "agent_access_ended": "Access for an external agent ended",
       "admin_revoke_api_key": "Admin: API key revoked",
       "admin_revoke_all_api_keys": "Admin: All API keys revoked"
     },
@@ -14092,6 +14096,8 @@
       "high": "High",
       "max": "max",
       "upperBoundAria": "Upper bound for zone {{number}}",
+      "orderError": "Must be above {{value}}",
+      "limitError": "Must be below {{value}}",
       "removeTitle": "Remove zone",
       "removeAria": "Remove zone {{number}}",
       "add": "+ Add zone"

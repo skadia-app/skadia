@@ -18,7 +18,8 @@ import (
 
 // AgentToolRuntime connects the chat stream to the Gateway: it applies the
 // offer of the running turn, asks the user through the stream, and leaves
-// every decision about rights and every execution to the Gateway.
+// every decision about rights and every execution to the Gateway. Everything it
+// asks for comes through the access of the assistant.
 type AgentToolRuntime struct {
 	*Gateway
 }
@@ -27,31 +28,37 @@ func NewAgentToolRuntime(gateway *Gateway) *AgentToolRuntime {
 	return &AgentToolRuntime{Gateway: gateway}
 }
 
-// ToolCatalog implements agent.ToolRuntime.
+// ToolCatalog implements agent.ToolRuntime. The rights in it also decide which
+// earlier results are replayed. When they cannot be loaded, the chat goes on
+// with what is left and says so (ToolCatalog.RightsUnavailable).
 func (r *AgentToolRuntime) ToolCatalog(ctx context.Context, req agent.ToolCatalogRequest) agent.ToolCatalog {
-	return r.Catalog(ctx, req)
+	req.Access = agent.Assistant()
+	catalog, _ := r.Catalog(ctx, req)
+	return catalog
 }
 
 func (r *AgentToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeRequest, sink agent.SSESink) (agent.ToolRuntimeResult, error) {
-	if r == nil || r.Gateway == nil || r.Registry == nil {
-		return agent.ToolRuntimeResult{}, fmt.Errorf("tool registry is not configured")
+	if r == nil {
+		return agent.FailedCall(agent.Assistant(), req.ToolName, errNoRegistry), errNoRegistry
+	}
+	result, err := r.execute(ctx, req, sink)
+	return r.Finish(toExecutionRequest(req, ""), result, err), err
+}
+
+func (r *AgentToolRuntime) execute(ctx context.Context, req agent.ToolRuntimeRequest, sink agent.SSESink) (agent.ToolRuntimeResult, error) {
+	if r.Gateway == nil || r.Registry == nil {
+		return agent.ToolRuntimeResult{}, errNoRegistry
 	}
 	tool, ok := r.Registry.Get(req.ToolName)
 	if !ok {
-		return agent.ToolRuntimeResult{}, fmt.Errorf("unknown tool: %s", req.ToolName)
+		return agent.ToolRuntimeResult{}, fmt.Errorf("%w: %s", agent.ErrUnknownTool, req.ToolName)
 	}
 	ctx, err := r.account(ctx, req.UserID)
 	if err != nil {
-		return refusedCall(err), err
+		return agent.ToolRuntimeResult{}, err
 	}
-	result, err := r.executeTool(ctx, req, sink, tool)
-	result.PreviewOnly = tool.isPreview()
-	return result, err
-}
-
-func (r *AgentToolRuntime) executeTool(ctx context.Context, req agent.ToolRuntimeRequest, sink agent.SSESink, tool *Tool) (agent.ToolRuntimeResult, error) {
 	if err := CheckToolAdmission(req); err != nil {
-		return runtimeResult(nil, agent.OutcomeBlocked, "unavailable"), err
+		return agent.ToolRuntimeResult{}, err
 	}
 	if tool.Permission != PermissionRead {
 		return r.executeConfirmedWrite(ctx, req, sink)
@@ -66,7 +73,7 @@ func (r *AgentToolRuntime) executeTool(ctx context.Context, req agent.ToolRuntim
 // exactly the calls the production runtime admits.
 func CheckToolAdmission(req agent.ToolRuntimeRequest) error {
 	if req.EnforceTools && !stringInList(req.AllowedTools, req.ToolName) {
-		return fmt.Errorf("tool is not available for this turn: %s", req.ToolName)
+		return fmt.Errorf("%w: %s", agent.ErrToolNotOffered, req.ToolName)
 	}
 	return nil
 }
@@ -79,19 +86,6 @@ func (r *AgentToolRuntime) executeRead(ctx context.Context, req agent.ToolRuntim
 	call := ReadRequest{
 		ToolExecutionRequest: toExecutionRequest(req, tool.AuditMode),
 		CanAsk:               sink != nil && r.Deps.Confirm != nil,
-	}
-	switch tool.Name {
-	case "dry_run_rule", previewSelectionTool, "get_activity_detail", "get_activity_tags", "get_isochrone", weatherToolName:
-		// Validate the original keys and numbers before any consent stripping or rounding.
-	default:
-		call.Args = stripExternalReadConsentArgs(req.Args)
-	}
-	if tool.ExternalRead != nil && tool.ExternalRead.Policy == ExternalReadPolicyManualConfirm {
-		released, result, err := r.releaseDeclaredExternalRead(ctx, req, call, sink, tool)
-		if released == nil {
-			return result, err
-		}
-		ctx = released
 	}
 	outcome, err := r.Read(ctx, call)
 	if err != nil || outcome.Question == nil {
@@ -107,44 +101,6 @@ func (r *AgentToolRuntime) executeRead(ctx context.Context, req agent.ToolRuntim
 	}
 	outcome, err = question.Approve(ctx)
 	return outcome.Result, err
-}
-
-// releaseDeclaredExternalRead gets the consent for a tool that declares an
-// ExternalRead policy before the tool runs. It returns the context to run in,
-// or the result that stands in for the call.
-func (r *AgentToolRuntime) releaseDeclaredExternalRead(ctx context.Context, req agent.ToolRuntimeRequest, call ReadRequest, sink agent.SSESink, tool *Tool) (context.Context, agent.ToolRuntimeResult, error) {
-	if _, no := r.authorize(ctx, call.ToolExecutionRequest); no != nil {
-		return nil, refusedCall(no.err), no.err
-	}
-	if !call.CanAsk || (tool.AuditMode != "" && tool.AuditMode != AuditNone) {
-		consent, needed, err := r.requireExternalReadConsent(ctx, req, tool, call.Args, req.Args)
-		if needed || err != nil {
-			return nil, runtimeResult(consent, agent.OutcomeBlocked, "confirmation_required"), err
-		}
-		return ctx, agent.ToolRuntimeResult{}, nil
-	}
-	purpose := tool.ExternalRead.Purpose
-	if purpose == "" {
-		purpose = tool.Name
-	}
-	var args any
-	if len(call.Args) > 0 {
-		var parsed any
-		if json.Unmarshal(call.Args, &parsed) == nil {
-			args = sanitizeAuditValue(parsed)
-		}
-	}
-	reason, confirmed, err := r.confirmExternalRead(ctx, req, purpose,
-		fmt.Sprintf("Run external query for %s (%s)?", tool.Name, purpose),
-		map[string]any{"kind": "external_read", "purpose": purpose, "tool": tool.Name, "args": args}, sink)
-	switch {
-	case err != nil:
-		result, err := unansweredExternalRead(ctx, err)
-		return nil, result, err
-	case !confirmed:
-		return nil, declinedRead(declinedExternalRead(reason, purpose)), nil
-	}
-	return withExternalReadApproval(ctx, tool.Name, purpose, nil), agent.ToolRuntimeResult{}, nil
 }
 
 func unansweredExternalRead(ctx context.Context, err error) (agent.ToolRuntimeResult, error) {
@@ -192,36 +148,6 @@ func (r *AgentToolRuntime) confirmExternalRead(
 	return resp.Source, resp.Confirmed, nil
 }
 
-func (r *AgentToolRuntime) requireExternalReadConsent(ctx context.Context, req agent.ToolRuntimeRequest, tool *Tool, cleanArgs, originalArgs json.RawMessage) (any, bool, error) {
-	if tool.ExternalRead == nil || tool.ExternalRead.Policy != ExternalReadPolicyManualConfirm {
-		return nil, false, nil
-	}
-	manager := r.Deps.ExternalConsent
-	consentReq := agentExternalReadConsentRequest{
-		UserID:    req.UserID,
-		SessionID: req.SessionID,
-		ToolName:  tool.Name,
-		Purpose:   tool.ExternalRead.Purpose,
-		TTL:       tool.ExternalRead.TTL,
-		Args:      cleanArgs,
-	}
-	token := externalReadConsentToken(originalArgs)
-	if token != "" && manager.Consume(ctx, consentReq, token) {
-		return nil, false, nil
-	}
-	request, err := manager.Request(ctx, consentReq)
-	if err != nil {
-		return nil, true, err
-	}
-	return map[string]any{
-		"status":                            "requires_user_confirmation",
-		"external_status":                   "requires_user_confirmation",
-		"blocking_reason":                   "requires_user_confirmation",
-		"consent_request":                   request,
-		"confirmed_followup_requires_token": true,
-	}, true, nil
-}
-
 func (r *AgentToolRuntime) PublicToolCallArgs(toolName string, args json.RawMessage) (json.RawMessage, bool) {
 	if r == nil || r.Gateway == nil || r.Registry == nil {
 		return nil, false
@@ -234,9 +160,8 @@ func (r *AgentToolRuntime) PublicToolCallArgs(toolName string, args json.RawMess
 		if toolName == "dry_run_rule" {
 			return agent.PublicRulePreviewArgs(args), true
 		}
-		clean := stripExternalReadConsentArgs(args)
-		var parsed any
-		if err := json.Unmarshal(clean, &parsed); err == nil {
+		clean := withoutConsentArgs(args)
+		if parsed, err := decodeReadArgs(clean); err == nil {
 			if toolName == previewSelectionTool {
 				limitEnteredActivityIDs(parsed)
 			}
@@ -256,10 +181,10 @@ func (r *AgentToolRuntime) executeConfirmedWrite(ctx context.Context, req agent.
 		ToolCallID: req.ToolCallID,
 		ToolName:   req.ToolName,
 		Args:       req.Args,
-		Caller:     CallerContext{Transport: "internal_chat", IsAdmin: req.IsAdmin},
+		Caller:     CallerContext{Transport: "internal_chat", Access: agent.Assistant(), IsAdmin: req.IsAdmin},
 	}, true)
 	if err != nil {
-		if strings.Contains(err.Error(), "TAG_NOT_FOUND") {
+		if errors.Is(err, errTagNotFound) {
 			question, params := tagNotFoundQuestion(req.Args)
 			return agent.ToolRuntimeResult{
 				AskUser:        true,
@@ -271,7 +196,7 @@ func (r *AgentToolRuntime) executeConfirmedWrite(ctx context.Context, req agent.
 		if errors.Is(err, errDecisionUnknown) {
 			return unknownDecision(), nil
 		}
-		return refusedCall(err), err
+		return agent.ToolRuntimeResult{}, err
 	}
 	if prepared.ImmediateResult != nil {
 		return runtimeResult(prepared.ImmediateResult, agent.OutcomeSucceeded, ""), nil
@@ -380,6 +305,7 @@ func (r *AgentToolRuntime) finishChatAction(ctx context.Context, p *PreparedActi
 func toExecutionRequest(req agent.ToolRuntimeRequest, mode AuditMode) ToolExecutionRequest {
 	return ToolExecutionRequest{
 		UserID:     req.UserID,
+		Access:     agent.Assistant(),
 		SessionID:  req.SessionID,
 		ToolCallID: req.ToolCallID,
 		ToolName:   req.ToolName,

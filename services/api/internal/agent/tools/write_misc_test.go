@@ -92,12 +92,12 @@ func TestRefreshReservationOutcomes(t *testing.T) {
 				return result, nil
 			}
 			reg := NewRegistry()
-			reg.Register(tool)
+			registerWorking(reg, tool)
 			deps := actionDepsWithConfirm(db, owner, confirm)
 			deps.Access = grantedAccess(tool.Name)
 			g := NewGateway(reg, deps)
 			deps.Readonly = testdb.OpenReadonly(t)
-			req := ConfirmableActionRequest{UserID: owner, ToolName: tool.Name, SessionID: uuid.NewString(), ToolCallID: "refresh"}
+			req := ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: owner, ToolName: tool.Name, SessionID: uuid.NewString(), ToolCallID: "refresh"}
 			req.Args, _ = json.Marshal(map[string]any{"selection_ref": previewRef(t, deps, owner, req.SessionID, `{"activity_ids":`+idList(id)+`}`), "scope": []string{scope}})
 			p, err := g.PrepareAction(ctx, req)
 			if err != nil {
@@ -182,6 +182,9 @@ func TestRetroactiveRuleReservesBeforeCommit(t *testing.T) {
 	other := insertActivityToolActivity(t, pool, owner, "Ride")
 	if _, err := pool.Exec(ctx, `UPDATE activities SET sport_type='cycling' WHERE user_id=$1 AND id=$2`, owner, other); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := prepareApplyAutomationRuleRetroactively(ctx, readerDeps(t, db), owner, json.RawMessage(`{"rule_id":"`+rule.ID+`","sport_type":"Synthetic"}`)); !errors.Is(err, agent.ErrToolArguments) {
+		t.Errorf("unknown sport: %v", err)
 	}
 	prepared, err := prepareApplyAutomationRuleRetroactively(ctx, readerDeps(t, db), owner, json.RawMessage(`{"rule_id":"`+rule.ID+`","sport_type":"running"}`))
 	if err != nil {

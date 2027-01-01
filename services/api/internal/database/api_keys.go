@@ -13,6 +13,10 @@ import (
 // number of active personal API keys.
 var ErrMaxAPIKeysReached = errors.New("max_api_keys_reached")
 
+// AgentAccessKeyScope is the only scope of a key that belongs to an external
+// agent access. No route of the REST interface accepts it.
+const AgentAccessKeyScope = "agent:access"
+
 // APIKeyEntry is the metadata representation of a user_api_keys row.
 // Plaintext keys and key_hash are never included.
 type APIKeyEntry struct {
@@ -38,46 +42,67 @@ func computeAPIKeyStatus(expiresAt, revokedAt *time.Time, now time.Time) string 
 	return "active"
 }
 
-// CreateAPIKey atomically enforces maxActive active keys per user using a
-// per-user advisory transaction lock and inserts a new API key record.
-func (db *DB) CreateAPIKey(
-	ctx context.Context,
-	userID, name, keyPrefix, keyHash string,
-	scopes []string,
-	expiresAt *time.Time,
-	maxActive int,
-) (*APIKeyEntry, error) {
-	tx, err := db.Pool.Begin(ctx)
+// NewAPIKey describes an API key to be issued.
+type NewAPIKey struct {
+	UserID, Name, Prefix, Hash string
+	Scopes                     []string
+	ExpiresAt                  *time.Time
+	// Session is the generation of the session that asks for the key; nil if
+	// no session does.
+	Session *int
+	// MaxActive limits the active keys of the account. It does not apply to the
+	// key of an agent access: the number of accesses has a limit of its own.
+	MaxActive int
+	// AccessID names the agent access that the key belongs to; nil for an
+	// ordinary key.
+	AccessID *string
+}
+
+// CreateAPIKey issues an API key in a transaction of its own, see CreateAPIKeyTx.
+func (db *DB) CreateAPIKey(ctx context.Context, key NewAPIKey) (*APIKeyEntry, error) {
+	var entry *APIKeyEntry
+	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) (err error) {
+		entry, err = db.CreateAPIKeyTx(ctx, tx, key)
+		return err
+	})
 	if err != nil {
-		return nil, fmt.Errorf("create api key begin tx: %w", err)
+		return nil, err
 	}
-	defer tx.Rollback(ctx)
+	return entry, nil
+}
 
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('api_keys:' || $1))`, userID); err != nil {
-		return nil, fmt.Errorf("create api key advisory lock: %w", err)
+// CreateAPIKeyTx issues an API key with tx. It returns ErrAccountInactive for a
+// locked or deleted account, ErrSessionsEnded if the asking session was ended,
+// and ErrMaxAPIKeysReached at the limit.
+func (db *DB) CreateAPIKeyTx(ctx context.Context, tx pgx.Tx, key NewAPIKey) (*APIKeyEntry, error) {
+	if err := admitCredentialTx(ctx, tx, key.UserID, key.Session); err != nil {
+		return nil, err
 	}
 
-	var activeCount int
-	if err := tx.QueryRow(ctx, `
-		SELECT count(*)
-		  FROM user_api_keys
-		 WHERE user_id = $1
-		   AND revoked_at IS NULL
-		   AND (expires_at IS NULL OR expires_at > NOW())`,
-		userID,
-	).Scan(&activeCount); err != nil {
-		return nil, fmt.Errorf("create api key count active: %w", err)
-	}
-	if activeCount >= maxActive {
-		return nil, ErrMaxAPIKeysReached
+	if key.AccessID == nil {
+		var activeCount int
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*)
+			  FROM user_api_keys
+			 WHERE user_id = $1
+			   AND access_id IS NULL
+			   AND revoked_at IS NULL
+			   AND (expires_at IS NULL OR expires_at > NOW())`,
+			key.UserID,
+		).Scan(&activeCount); err != nil {
+			return nil, fmt.Errorf("create api key count active: %w", err)
+		}
+		if activeCount >= key.MaxActive {
+			return nil, ErrMaxAPIKeysReached
+		}
 	}
 
 	var e APIKeyEntry
-	err = tx.QueryRow(ctx, `
-		INSERT INTO user_api_keys (user_id, name, key_prefix, key_hash, scopes, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6)
+	err := tx.QueryRow(ctx, `
+		INSERT INTO user_api_keys (user_id, name, key_prefix, key_hash, scopes, expires_at, access_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		RETURNING id::text, name, key_prefix, scopes, created_at, expires_at, revoked_at, last_used_at, host(last_used_ip)`,
-		userID, name, keyPrefix, keyHash, scopes, expiresAt,
+		key.UserID, key.Name, key.Prefix, key.Hash, key.Scopes, key.ExpiresAt, key.AccessID,
 	).Scan(
 		&e.ID, &e.Name, &e.KeyPrefix, &e.Scopes,
 		&e.CreatedAt, &e.ExpiresAt, &e.RevokedAt, &e.LastUsedAt, &e.LastUsedIP,
@@ -85,22 +110,18 @@ func (db *DB) CreateAPIKey(
 	if err != nil {
 		return nil, fmt.Errorf("create api key insert: %w", err)
 	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("create api key commit: %w", err)
-	}
-
 	e.Status = computeAPIKeyStatus(e.ExpiresAt, e.RevokedAt, time.Now())
 	return &e, nil
 }
 
-// ListUserAPIKeys returns all API keys belonging to userID ordered newest-first,
-// along with the number of currently active keys.
+// ListUserAPIKeys returns the ordinary API keys of userID ordered newest-first,
+// along with the number of currently active ones. The keys of agent accesses
+// are shown with their access.
 func (db *DB) ListUserAPIKeys(ctx context.Context, userID string) ([]APIKeyEntry, int, error) {
 	rows, err := db.Pool.Query(ctx, `
 		SELECT id::text, name, key_prefix, scopes, created_at, expires_at, revoked_at, last_used_at, host(last_used_ip)
 		  FROM user_api_keys
-		 WHERE user_id = $1
+		 WHERE user_id = $1 AND access_id IS NULL
 		 ORDER BY created_at DESC`,
 		userID,
 	)
@@ -149,7 +170,7 @@ func (db *DB) UserExists(ctx context.Context, userID string) (bool, error) {
 
 // ListUserAPIKeysPaginated returns a paginated slice of API keys for userID
 // along with the total key count and active key count across all pages
-// (used by admin user management).
+// (used by admin user management). It includes the keys of agent accesses.
 func (db *DB) ListUserAPIKeysPaginated(ctx context.Context, userID string, limit, offset int) ([]APIKeyEntry, int, int, error) {
 	var total, activeCount int
 	if err := db.Pool.QueryRow(ctx, `
@@ -196,6 +217,15 @@ func (db *DB) ListUserAPIKeysPaginated(ctx context.Context, userID string, limit
 	return keys, total, activeCount, nil
 }
 
+// holdAPIKeysTx orders a revocation with every other change of the credentials.
+// The revoked keys name revokedBy, so its account is held as well.
+func holdAPIKeysTx(ctx context.Context, tx pgx.Tx, targetUserID, revokedBy string) error {
+	if err := holdAccountsTx(ctx, tx, targetUserID, revokedBy); err != nil {
+		return err
+	}
+	return lockCredentialsTx(ctx, tx, targetUserID)
+}
+
 // RevokeUserAPIKey soft-revokes a single key owned by targetUserID.
 // Enforces ownership via WHERE id = $1 AND user_id = $2.
 // Returns found=false if the key does not exist or belongs to a different user.
@@ -204,54 +234,90 @@ func (db *DB) RevokeUserAPIKey(
 	ctx context.Context,
 	targetUserID, keyID, revokedBy string,
 ) (keyPrefix, name string, alreadyRevoked, found bool, err error) {
-	var existingRevokedAt *time.Time
-	err = db.Pool.QueryRow(ctx, `
-		SELECT key_prefix, name, revoked_at
-		  FROM user_api_keys
-		 WHERE id = $1 AND user_id = $2`,
-		keyID, targetUserID,
-	).Scan(&keyPrefix, &name, &existingRevokedAt)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return "", "", false, false, nil
-		}
-		return "", "", false, false, fmt.Errorf("lookup api key for revoke: %w", err)
-	}
-	if existingRevokedAt != nil {
-		return keyPrefix, name, true, true, nil
-	}
+	return db.revokeAPIKey(ctx, targetUserID, keyID, revokedBy, true)
+}
 
-	tag, err := db.Pool.Exec(ctx, `
-		UPDATE user_api_keys
-		   SET revoked_at = NOW(), revoked_by = $3
-		 WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL`,
-		keyID, targetUserID, revokedBy,
-	)
+// RevokeOwnAPIKey is RevokeUserAPIKey for the owner of an ordinary key. The key
+// of an agent access is not found: it is replaced or ended with its access.
+func (db *DB) RevokeOwnAPIKey(ctx context.Context, userID, keyID string) (keyPrefix, name string, alreadyRevoked, found bool, err error) {
+	return db.revokeAPIKey(ctx, userID, keyID, userID, false)
+}
+
+func (db *DB) revokeAPIKey(
+	ctx context.Context,
+	targetUserID, keyID, revokedBy string, withAccessKeys bool,
+) (keyPrefix, name string, alreadyRevoked, found bool, err error) {
+	err = pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if err := holdAPIKeysTx(ctx, tx, targetUserID, revokedBy); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `
+			SELECT key_prefix, name, revoked_at IS NOT NULL
+			  FROM user_api_keys
+			 WHERE id = $1 AND user_id = $2 AND (access_id IS NULL OR $3)`,
+			keyID, targetUserID, withAccessKeys,
+		).Scan(&keyPrefix, &name, &alreadyRevoked); err != nil || alreadyRevoked {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE user_api_keys
+			   SET revoked_at = NOW(), revoked_by = $3
+			 WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+			keyID, targetUserID, revokedBy)
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", false, false, nil
+	}
 	if err != nil {
 		return "", "", false, false, fmt.Errorf("revoke api key: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return keyPrefix, name, true, true, nil
+	return keyPrefix, name, alreadyRevoked, true, nil
+}
+
+// RevokeAccessAPIKeyTx revokes the key of an agent access inside tx.
+func (db *DB) RevokeAccessAPIKeyTx(ctx context.Context, tx pgx.Tx, userID, accessID, revokedBy string) error {
+	if err := holdAPIKeysTx(ctx, tx, userID, revokedBy); err != nil {
+		return err
 	}
-	return keyPrefix, name, false, true, nil
+	if _, err := tx.Exec(ctx, `
+		UPDATE user_api_keys
+		   SET revoked_at = NOW(), revoked_by = $3
+		 WHERE user_id = $1 AND access_id = $2 AND revoked_at IS NULL`,
+		userID, accessID, revokedBy,
+	); err != nil {
+		return fmt.Errorf("revoke key of agent access: %w", err)
+	}
+	return nil
+}
+
+// RenameAccessAPIKeysTx gives the keys of an agent access its name inside tx.
+func (db *DB) RenameAccessAPIKeysTx(ctx context.Context, tx pgx.Tx, userID, accessID, name string) error {
+	if err := holdAPIKeysTx(ctx, tx, userID, userID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE user_api_keys SET name = $3 WHERE user_id = $1 AND access_id = $2`, userID, accessID, name,
+	); err != nil {
+		return fmt.Errorf("rename keys of agent access: %w", err)
+	}
+	return nil
 }
 
 // RevokeAllUserAPIKeys revokes all non-revoked API keys for targetUserID.
-func (db *DB) RevokeAllUserAPIKeys(ctx context.Context, targetUserID, revokedBy string) (int64, error) {
-	tag, err := db.Pool.Exec(ctx, `
-		UPDATE user_api_keys
-		   SET revoked_at = NOW(), revoked_by = $2
-		 WHERE user_id = $1 AND revoked_at IS NULL`,
-		targetUserID, revokedBy,
-	)
-	if err != nil {
-		return 0, fmt.Errorf("revoke all user api keys: %w", err)
-	}
-	return tag.RowsAffected(), nil
+func (db *DB) RevokeAllUserAPIKeys(ctx context.Context, targetUserID, revokedBy string) (count int64, err error) {
+	err = pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		count, err = db.RevokeAllUserAPIKeysTx(ctx, tx, targetUserID, revokedBy)
+		return err
+	})
+	return count, err
 }
 
 // RevokeAllUserAPIKeysTx revokes all non-revoked API keys for targetUserID inside tx.
 func (db *DB) RevokeAllUserAPIKeysTx(ctx context.Context, tx pgx.Tx, targetUserID, revokedBy string) (int64, error) {
+	if err := holdAPIKeysTx(ctx, tx, targetUserID, revokedBy); err != nil {
+		return 0, err
+	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE user_api_keys
 		   SET revoked_at = NOW(), revoked_by = $2
@@ -267,6 +333,9 @@ func (db *DB) RevokeAllUserAPIKeysTx(ctx context.Context, tx pgx.Tx, targetUserI
 // RevokeUserAdminAPIKeysTx revokes all non-revoked API keys containing admin:ops
 // or admin:full for targetUserID inside tx (used when demoting an admin).
 func (db *DB) RevokeUserAdminAPIKeysTx(ctx context.Context, tx pgx.Tx, targetUserID, revokedBy string) (int64, error) {
+	if err := holdAPIKeysTx(ctx, tx, targetUserID, revokedBy); err != nil {
+		return 0, err
+	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE user_api_keys
 		   SET revoked_at = NOW(), revoked_by = $2

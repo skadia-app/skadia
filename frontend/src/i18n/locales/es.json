@@ -82,6 +82,7 @@
     "merging": "Fusionando...",
     "activities": "Actividades",
     "loadingActivities": "Cargando actividades...",
+    "activitiesLoadFailed": "No se pudieron cargar las actividades.",
     "loading": "Cargando...",
     "loadMore": "Cargar más",
     "noActivitiesForDevice": "No hay actividades para este dispositivo.",
@@ -2233,30 +2234,19 @@
     },
     "notifications": {
       "title": "Notificaciones",
-      "description": "Elige qué eventos deben aparecer como notificaciones.",
-      "saveFailed": "No se pudo guardar la configuración de notificaciones",
+      "description": "Notificaciones de este navegador y dispositivos registrados.",
       "removeDeviceFailed": "No se pudo eliminar el dispositivo",
       "toggleAria": "Activar {{label}}",
       "registeredDevices": "Dispositivos registrados",
       "androidDevice": "Dispositivo Android",
       "removeDevice": "Eliminar",
-      "toggles": {
-        "enrichment": {
-          "label": "Enrichment completado",
-          "description": "Después de cada análisis automático"
-        },
-        "anomaly": {
-          "label": "Anomalía detectada",
-          "description": "Para valores de entrenamiento inusuales"
-        },
-        "gear": {
-          "label": "Alertas de equipamiento",
-          "description": "Mantenimiento y desgaste"
-        },
-        "chat": {
-          "label": "Respuestas del asistente",
-          "description": "Cuando responde el asistente de IA"
-        }
+      "jobs": {
+        "label": "Jobs terminados",
+        "description": "Cuando un job en segundo plano termina mientras estás en otro sitio",
+        "enabled": "Las notificaciones están activadas",
+        "blocked": "El navegador bloquea las notificaciones de este sitio. Permítelas en los ajustes del sitio de tu navegador y vuelve a activar esta opción.",
+        "unavailable": "Aquí no son posibles las notificaciones. Se necesita HTTPS.",
+        "unsupported": "Este navegador no puede mostrar estas notificaciones."
       }
     },
     "weather": {
@@ -4767,6 +4757,7 @@
         "alreadyPresent": "Ya existe",
         "alreadyPresentCorrected": "Ya existe, datos corregidos",
         "editsKept": "La actividad está recortada o dividida, grabación no sustituida",
+        "deleted": "Actividad eliminada en Skadia",
         "sharedRecording": "Otra actividad de la exportación con la misma grabación ya está en Skadia",
         "dateFiltered": "Fuera del período elegido",
         "dateUnreadable": "Fecha ilegible",
@@ -4889,6 +4880,10 @@
     "dateFrom": "Fecha de inicio",
     "dateTo": "Fecha de fin",
     "dateRangeOptional": "Rango de fechas (opcional)",
+    "skipDeleted": {
+      "label": "Omitir las actividades eliminadas",
+      "desc": "Las actividades que has eliminado en Skadia no se vuelven a crear."
+    },
     "conflict": {
       "title": "Para actividades que ya existen:",
       "enrichMissing": {
@@ -4963,6 +4958,10 @@
         "edits_kept_other": "{{count}} actividades están recortadas o divididas. Sus grabaciones no se han sustituido por las de la exportación.",
         "not_trimmed_one": "El período de {{count}} actividad en la exportación no coincide con su grabación. La actividad muestra la grabación completa con sus valores. Puedes recortarla en el editor.",
         "not_trimmed_other": "Los períodos de {{count}} actividades en la exportación no coinciden con sus grabaciones. Las actividades muestran la grabación completa con sus valores. Puedes recortarlas en el editor.",
+        "deleted_one": "Se ha omitido {{count}} actividad eliminada. Para volver a crearla, inicia otra vez la importación sin «Omitir las actividades eliminadas».",
+        "deleted_other": "Se han omitido {{count}} actividades eliminadas. Para volver a crearlas, inicia otra vez la importación sin «Omitir las actividades eliminadas».",
+        "legs_kept_one": "No se ha vuelto a crear {{count}} actividad multideporte: la eliminaste, pero conservaste sus partes.",
+        "legs_kept_other": "No se han vuelto a crear {{count}} actividades multideporte: las eliminaste, pero conservaste sus partes.",
         "shared_recording_one": "{{count}} actividad de la exportación procede de la misma grabación que otra y no se ha creado por separado. Sus horas no dividen claramente la grabación.",
         "shared_recording_other": "{{count}} actividades de la exportación proceden de la misma grabación que otra y no se han creado por separado. Sus horas no dividen claramente la grabación.",
         "id_taken_one": "{{count}} actividad de la exportación ya está vinculada a otra actividad y se ha creado sin ese vínculo. Comprueba si está duplicada.",
@@ -11437,7 +11436,7 @@
           "summary": "Retirar el equipamiento {{gear}}"
         },
         "set_activity_gear": {
-          "summary": "Asignar el equipamiento {{gear}} a la actividad {{activity}} como principal"
+          "summary": "Asignar el equipamiento {{gear}} a la actividad {{activity}} como principal. Si ya había un equipamiento principal, se sustituye."
         },
         "add_gear_component": {
           "summary": "Añadir el componente {{component}} ({{type}}) al equipamiento {{gear}}"
@@ -11459,12 +11458,13 @@
           "summary_other": "Reemplazar las condiciones predeterminadas del equipamiento {{gear}} ({{count}} condiciones)"
         },
         "batch_set_activity_gear": {
-          "summary": "Establecer el equipamiento {{gear}} como principal para {{count}} actividades",
-          "summary_one": "Establecer el equipamiento {{gear}} como principal para {{count}} actividad",
-          "summary_other": "Establecer el equipamiento {{gear}} como principal para {{count}} actividades"
+          "summary": "Establecer el equipamiento {{gear}} como principal para {{count}} actividades. Si ya había un equipamiento principal, se sustituye.",
+          "summary_one": "Establecer el equipamiento {{gear}} como principal para {{count}} actividad. Si ya había un equipamiento principal, se sustituye.",
+          "summary_other": "Establecer el equipamiento {{gear}} como principal para {{count}} actividades. Si ya había un equipamiento principal, se sustituye."
         },
         "record_health_metric": {
           "summary": "Registrar {{metric}} = {{value}} para el {{date}}",
+          "night": "Sueño del {{start}} al {{end}}",
           "deep": "Sueño profundo {{minutes}} min",
           "rem": "Sueño REM {{minutes}} min",
           "fat": "Grasa corporal {{percent}} %",
@@ -13912,6 +13912,10 @@
       "unknown": "Evento desconocido",
       "api_key_created": "Clave API creada",
       "api_key_revoked": "Clave API revocada",
+      "agent_access_created": "Acceso para agente externo creado",
+      "agent_access_changed": "Acceso para agente externo modificado",
+      "agent_access_key_replaced": "Clave de agente externo sustituida",
+      "agent_access_ended": "Acceso para agente externo finalizado",
       "admin_revoke_api_key": "Admin: clave API revocada",
       "admin_revoke_all_api_keys": "Admin: todas las claves API revocadas"
     },
@@ -14092,6 +14096,8 @@
       "high": "Alto",
       "max": "máx.",
       "upperBoundAria": "Límite superior de la zona {{number}}",
+      "orderError": "Debe ser superior a {{value}}",
+      "limitError": "Debe ser inferior a {{value}}",
       "removeTitle": "Eliminar zona",
       "removeAria": "Eliminar zona {{number}}",
       "add": "+ Añadir zona"

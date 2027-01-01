@@ -8,6 +8,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- Record a new night in chat by saying when you fell asleep, when you woke up and how long you slept. Until now the assistant could only add to a night that was already stored.
 - Weather maps are ready in the layer list of the main map: rain radar, rain forecast, satellite image, temperature and wind, from the open data of the Deutscher Wetterdienst. Each map is off until you turn it on, and only then does your browser load it directly from the service. Choose a time or play the times as with other overlays. Notes say what each map shows and where its limits are, for example a coarse model in the mountains or areas without radar data. Administrators can hide the maps for everybody under Admin → Map layers. Existing maps stay as they are, also one that already uses the same key.
 - Show current trail closures on the map. Switch on Trail closures in the layer menu to see closed paths and areas in red and other notices in blue-grey. Closures that start within 14 days are dashed and name the day. Click one to read the reason, the period and who published it. Closed climbing rocks are a separate choice. A closure stays visible when the route planner runs its line across it. Administrators can rename the layer or switch it off.
 - Ask in chat for places along a route you just planned, such as water or huts. The assistant searches the calculated route directly.
@@ -113,8 +114,12 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Plan maintenance by distance, time, elevation, uses or date, record work and measurements, and see when something will be due. Due work appears on the overview and in the calendar.
 - Rotate several chains or other parts on one bike. The number of speeds decides whether a chain fits; an unknown number is asked once.
 - Record purchases, services and refunds with receipts, split a receipt across parts, and compare costs per distance or hour between parts, items and periods.
+- A finished background job can now show a browser notification while Skadia is out of view. Turn it on under Settings → AI & ML → Notifications; it counts for this browser and account, needs HTTPS or localhost and is not available in browsers that cannot show it, as on most phones.
 - Templates describe which parts belong to a kind of bike or other gear. Use the supplied ones, change them or create your own, together with your own part types.
 - The page of an activity and its edit dialog show the tags of its other recordings and of its parts with a dashed border. On the page, a tag leads to the recording that has it, where you can remove it. In the API, `GET` and `PATCH /api/v1/activities/{id}` have the new field `group_tags`.
+- The import of a Garmin export leaves out activities you deleted in Skadia, including single legs of a multisport activity, and tells you how many. Untick “Skip deleted activities” before the start to create them again, or send `"include_deleted": true` in the options of `POST /api/v1/import/garmin/start`. API clients that expect deleted activities to come back need this option now. Activities deleted before this update, or by an older server while an update is running, are generally not recognized.
+- For this, Skadia remembers which recordings you delete. It keeps the checksum of the file, the Garmin activity ID and when the recording began and ended, but no name, place or measured value. Other ways to import a recording work as before. The entries are not part of a data export and disappear with the account.
+- The API can connect your own Garmin Connect account with a key that you create at Garmin, compare its activities with yours and store which of the missing ones you want. It does not import them yet, and there is no page for it. The import of a Garmin export also leaves out those you do not want. Connect with `POST /api/v1/import/garmin/connection`, compare with `POST …/connection/compare` and confirm with `POST …/connection/selection`. All routes need a signed-in browser session, not an API key. Skadia stores the Garmin key encrypted, so `ENCRYPTION_KEY` has to be set.
 
 ### Changed
 
@@ -276,6 +281,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - The setting “Heatmap sampling interval” is gone from the map settings. It had no effect on the map. `GET /api/v1/settings/heatmap` no longer returns `sampling_interval_m`, and `PUT /api/v1/settings/heatmap` ignores it.
 - Skadia no longer stores single heatmap points next to the lines. No map showed them. The tile source `heatmap_points` is gone; the heatmap looks the same as before. The upgrade deletes the stored points and frees their disk space. If another database session, such as a running backup, is still using the stored points, Skadia keeps them and does not start until that session has ended.
+- The four notification switches under Settings → AI & ML had no effect and are gone.
 - `POST /api/v1/admin/backfill-heatmap-points` is gone. It did the same as `POST /api/v1/admin/backfill-heatmap`, which stays.
 - The chat assistant no longer offers a search for lakes, rivers, water and forests as route targets. It never found any. Give coordinates or a named place instead.
 - The route suggestion dialog no longer shows the switch “Prefer Terra Incognita”. It had no effect on the suggestions. `POST /api/v1/routes/suggest` ignores `prefer_unknown`; a request that still sends it gets the same suggestions as before.
@@ -291,12 +297,18 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- A request in chat that you do not answer in time ends as expired. On a busy server it could end with an unknown outcome.
+- If the database fails while tags are checked before merging, Skadia reports an error instead of a conflict with a rule.
+- Saving a health value in chat and checking a rule at the same time no longer hold each other up when few database connections are free.
+- If the database connection breaks for a moment just as a change from the chat is saved, the work that follows still runs, for example updating gear mileage or the weather of a tagged place.
+- When you set the main gear of activities in chat, the confirmation says that any previous main gear is replaced.
 - A ride may deviate from the line of a segment by 30 m at every latitude. The limit used to shrink with the distance from the equator, to about 20 m in the Alps, so rides with less exact GPS were missing. Recalculate a segment to find earlier rides.
 - A ride no longer counts for a segment if it leaves out a long straight part, for example the straight road back of a loop. Times already found stay until the segment is recalculated or the activity is processed again.
 - Importing a segment no longer skips it because of an existing one that passes the same points but takes a different way between them.
 - The credits at the edge of the map stay readable in dark mode.
 - Clicking a segment on the map no longer opens its page while you plan a route or choose a point for a marker or place.
 - Imports find the segments of long recordings again. The search for segments near a recording could take minutes when a long segment lay on it, and gave up. It now takes a fraction of a second. Recalculate the segment or process the activity again to get missing times. A recalculation also skips activities that only cross a segment or reach one end.
+- Importing a multisport recording again no longer leaves an unfinished multisport activity behind when you had deleted the activity but kept its legs. The recording is left out then, because an import cannot put the kept legs back together. You can delete an unfinished one from an earlier import.
 - The summary table of a recording group scrolls sideways within its card when the recordings do not fit, and the metric names stay in view. Before, the right columns were cut off and could not be reached. On narrow screens long device names now wrap, and the next recording shows at the edge of the table.
 - In the color picker, Escape after choosing a color closes only the picker and no longer the dialog below it. Colors can also be dragged with a finger.
 - Confirmed lift and cable car rides no longer set best efforts. Their distance and ascent are left out of the best efforts over distance and ascent and of the longest distance, most ascent and biggest climb, as they already are in the totals of the activity. Confirming or rejecting a lift updates the best efforts. If you count lifts for an activity, they still count here.
@@ -317,6 +329,13 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The chat assistant no longer offers checks for unusual values, DFA alpha1 or similar routes, which never returned a result.
 - The chat assistant can answer questions about the length of stops, intervals and videos with its own queries. It also reads years taken from a date, parts of a name and number series correctly, and it finds titles such as "copy shop". Before, such queries failed or were refused. The data it may read has not changed.
 - ID columns that the chat assistant reads with its own queries appear in their usual form with hyphens, so it can look up the same activity, tag or gear again. Before, they arrived as a list of numbers. When two result columns share a name, the assistant is asked to rename one instead of losing a value.
+- The chat assistant no longer reports 0 km or 0 m of ascent for a single activity whose distance or ascent is unknown. It now receives the value as unknown, so it can tell it from a real zero.
+- Asked for the longest activities or the ones with the most ascent, the chat assistant now leaves out lift and cable car rides, like the longest distance and most ascent in your best efforts. Before, a day of skiing could come first because of its lifts. Distance filters still include them.
+- Extremely small or large numbers in a chat query reach the check exactly as they were sent. Before, a limit such as 1.1e-1000 or a tiny negative number was read as 0 instead of being rejected.
+- IDs inside a whole record that the chat assistant reads with its own queries also appear in their usual form instead of as a list of numbers.
+- When the chat assistant loads a tool that does not fit next to a long conversation, it now learns that the tool is missing instead of being told it is ready.
+- When a routing profile does not suit the planned kind of route, the chat assistant now names profiles that do, and it no longer asks which of several profiles with the same name is meant if none of them suits.
+- When a tool of the chat assistant fails, single words in the internal error no longer make the assistant blame missing permissions or wrong input.
 - When the chat assistant writes a free query, it now knows the duration, lap, photo, tag, rule, route and device columns that exist and keeps fractions of an hour.
 - When you ask the chat assistant about the weather at a certain moment of an activity, it uses the stored value closest to that moment and says which time the value belongs to and how far away it is. Values from outside a trimmed activity no longer appear, and values without a time are only counted. If the activity has stored weather but none that fits, the assistant says so. Before, a value from the start could pass for one from later on.
 - When the chat assistant looks up weather with the external service, the confirmation says whether it is about the current or past weather and shows the time in UTC, the rounded position, the elevation that is sent and the weather model. If any of this changes while the question is open, nothing is sent and a new confirmation is needed. The answer names the full hour the value is for and never one in the future.
@@ -437,6 +456,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - When you import an account archive, each completed part of a split activity gets its measurements back from the matching original recording. If the recording is missing or has changed, the import reports a warning.
 - The chat assistant reports which activities and dates its statistics cover, counts outings in each group and leaves missing averages unknown instead of reporting zero.
 - When a database migration stops an upgrade, the start log of the API also shows what the migration advises you to do. Before, it held only the short error message.
+- The page of a device or sensor keeps its activities when you go back to it from one of them. Before, it claimed that there were none. If they cannot be loaded, the page says so and lets you try again. After merging two devices, the remaining one shows the added activities at once.
 - The extended HRV values and the features of an activity answer `500` when the database fails. Before, they answered `404` as if the activity did not exist.
 - Readiness answers `500` when your source setting cannot be read. Before, it could show an outdated result.
 - The chat assistant can read the service history of gear and parts again. After the workshop was set up for an account, reading it failed with a permission error.
@@ -634,6 +654,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Base maps whose server does not name the image type of its tiles are no longer replaced by the offline map.
 - The settings no longer replace the default map while it is switched off or cannot be loaded.
 - A built-in map that an administrator renamed shows its new name on the main map too.
+- Settings sliders also save changes made by touch or keyboard. Analysis, photo and import settings that cannot be loaded are locked and offer a retry, a failed save is reported, and leaving a threshold field empty no longer stores 0.
+- Training zone bounds can be typed without the value jumping back or moving the following zones. A bound that cannot be saved is marked while you type.
 - `GET /api/v1/activities/{id}/streams` applies the same activity time window to effective measurements whether the activity ID uses uppercase or lowercase letters.
 - Statistics count a merged activity once. Totals, yearly overview, active days, streaks, Eddington number, distributions, personal records and training load no longer include the original recordings behind it, and merging or undoing a merge schedules a training load chart refresh (#546). The same applies to the running form baseline, the maximum heart rate estimate and training clusters.
 - Garmin imports now tell apart running and trail running shoes, road, mountain and gravel bikes, skis and electric bikes, however the export spells the type. If the export names no default sports, the type decides which sports the gear is suggested for. Rackets appear as other gear.
@@ -876,6 +898,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Security
 
+- Ending all sessions of an account applies from the next request on, in every API instance. This covers new and reset passwords, a changed email address, activated, locked and deleted accounts, changed administrator rights and “Revoke sessions”. Existing sign-ins stay valid during the upgrade. Update all API instances for the change to apply everywhere. Until then, an account whose sessions end may have to sign in more than once.
+- Revoking all API keys of an account covers every key and leaves its sessions alone. Only active accounts get new keys.
 - The database role for the chat assistant's own queries can now call only the functions these queries need. This requires a database login with superuser rights, as in the supplied Compose setup. Without them, the assistant's own queries are switched off and the startup log explains why. All other chat tools still work. After updating a database extension, restart the API to use these queries again. When restoring on another server, create the new role `skadia_functions_<database>` with its comment before loading the dump.
 - The check of the chat assistant's own database queries now reads text, comments and names the way PostgreSQL does. It refuses queries it cannot read reliably.
 - The audit log uses account IDs for administrator actions that create or delete accounts. The upgrade also minimizes account details in existing entries.

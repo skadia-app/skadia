@@ -41,6 +41,20 @@ var (
 	ErrSystemRuleActionsImmutable = errors.New("system rule actions cannot be changed")
 )
 
+// IsInvalidRule reports whether err says that a rule itself is wrong. Any other
+// error of a check, such as a lost connection, says nothing about the rule.
+func IsInvalidRule(err error) bool {
+	for _, invalid := range []error{
+		ErrSystemRuleActionsImmutable, ErrInvalidRuleReference, ErrRuleReference,
+		rules.ErrInvalidActionParams, rules.ErrInvalidConditionValue, rules.ErrWebhookLimitExceeded,
+	} {
+		if errors.Is(err, invalid) {
+			return true
+		}
+	}
+	return false
+}
+
 // The workshop also scans nested objects for references when saving. An
 // operand must never introduce a lookup outside the typed condition and
 // action targets checked by the preview.

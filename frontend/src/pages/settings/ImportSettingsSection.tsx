@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { importConflictStrategyOptions } from '../import/importLabels'
 import { useUser } from '@/providers/UserProvider'
@@ -8,7 +8,11 @@ import { getImportSettings, updateImportSettings, type ImportSettings, type Conf
 import { backfillPhash } from '@/api/activityPhotos'
 import { useToast } from '@/lib/toast'
 import { SettingsSection } from '@/components/ui/SettingsSection'
+import { CommitSlider } from '@/components/ui/CommitSlider'
+import { LoadFailed } from '@/components/gear/workshop/readState'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+
+const IMPORT_SETTINGS_KEY = ['import-settings'] as const
 
 export function ImportSettingsSection() {
   const { t } = useTranslation()
@@ -16,13 +20,34 @@ export function ImportSettingsSection() {
   const { addToast } = useToast()
   const { isAdmin } = useUser()
   const unitFormatters = useUnitFormatters()
-  const { data: settings } = useQuery({
-    queryKey: ['import-settings'],
+  const {
+    data: settings,
+    isError: importFailed,
+    refetch: refetchImport,
+  } = useQuery({
+    queryKey: IMPORT_SETTINGS_KEY,
     queryFn: getImportSettings,
   })
+  // A read that is still on its way holds the state before the change.
+  const dropReads = () => queryClient.cancelQueries({ queryKey: IMPORT_SETTINGS_KEY })
   const mut = useMutation({
-    mutationFn: updateImportSettings,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['import-settings'] }),
+    // The API takes the whole set: changes run one after another, each on top of what the one before stored.
+    scope: { id: 'import-settings' },
+    mutationFn: async (patch: Partial<ImportSettings>) => {
+      await dropReads()
+      const stored = queryClient.getQueryData<ImportSettings>(IMPORT_SETTINGS_KEY)
+      // Without the stored set a change would replace the other settings with defaults.
+      if (!stored) throw new Error('import settings are not loaded')
+      return updateImportSettings({ ...stored, ...patch })
+    },
+    onSuccess: async saved => {
+      await dropReads()
+      queryClient.setQueryData(IMPORT_SETTINGS_KEY, saved)
+    },
+    onError: () => {
+      addToast({ type: 'error', title: t('settingsPage.analysis.saveFailed'), duration: 0 })
+      return queryClient.invalidateQueries({ queryKey: IMPORT_SETTINGS_KEY })
+    },
   })
 
   const [phashBackfillPending, setPhashBackfillPending] = useState(false)
@@ -53,8 +78,14 @@ export function ImportSettingsSection() {
     }
   }
 
-  const { settings: enrichSettings, mutation: enrichMut } = useEnrichmentSettings()
+  const {
+    settings: enrichSettings,
+    isError: enrichFailed,
+    refetch: refetchEnrich,
+    mutation: enrichMut,
+  } = useEnrichmentSettings()
 
+  // Shown only while the controls are locked, until the settings are read.
   const s: ImportSettings = settings ?? {
     conflict_strategy: 'enrich_missing',
     gps_duplicate_threshold: 75,
@@ -63,25 +94,18 @@ export function ImportSettingsSection() {
   const hausdorff = enrichSettings?.route_duplicate_hausdorff_m ?? 100
   const lengthDiff = enrichSettings?.route_duplicate_length_diff_km ?? 0.5
   const phashBits = enrichSettings?.phash_threshold_bits ?? 3
-
-  // Local state for all sliders — visual feedback during drag, commit on release
-  const [localGpsDup, setLocalGpsDup] = useState(s.gps_duplicate_threshold)
-  const [localFusionMin, setLocalFusionMin] = useState(s.fusion_time_window_min)
-  const [localHausdorff, setLocalHausdorff] = useState(hausdorff)
-  const [localLengthDiff, setLocalLengthDiff] = useState(lengthDiff)
-  const [localPhashBits, setLocalPhashBits] = useState(phashBits)
+  const loadFailed = (importFailed && !settings) || (enrichFailed && !enrichSettings)
   const fmtDistance = unitFormatters.formatDistanceCompact
 
-  useEffect(() => {
-    setLocalGpsDup(s.gps_duplicate_threshold)
-    setLocalFusionMin(s.fusion_time_window_min)
-    setLocalHausdorff(hausdorff)
-    setLocalLengthDiff(lengthDiff)
-    setLocalPhashBits(phashBits)
-  }, [s.gps_duplicate_threshold, s.fusion_time_window_min, hausdorff, lengthDiff, phashBits])
+  function reload() {
+    if (!settings) void refetchImport()
+    if (!enrichSettings) void refetchEnrich()
+  }
 
   return (
     <SettingsSection title={t('settingsPage.import.title')} className="space-y-5">
+      {loadFailed && <LoadFailed text={t('settingsPage.analysis.loadFailed')} onRetry={reload} />}
+
       {/* Konflikt-Strategie */}
       <div>
         <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
@@ -89,8 +113,9 @@ export function ImportSettingsSection() {
         </label>
         <select
           value={s.conflict_strategy}
-          onChange={e => mut.mutate({ ...s, conflict_strategy: e.target.value as ConflictStrategy })}
-          className="block w-full max-w-md border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 text-sm bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100"
+          disabled={!settings}
+          onChange={e => mut.mutate({ conflict_strategy: e.target.value as ConflictStrategy })}
+          className="block w-full max-w-md border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 text-sm bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 disabled:opacity-50"
         >
           {importConflictStrategyOptions(t, 'settings').map(option => (
             <option key={option.value} value={option.value}>
@@ -105,58 +130,60 @@ export function ImportSettingsSection() {
       </div>
 
       {/* GPS-Duplikat-Schwellwert */}
-      <div>
-        <div className="flex justify-between text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
-          <span>{t('settingsPage.import.gpsDuplicateThreshold')}</span>
-          <span className="tabular-nums font-mono">{localGpsDup} %</span>
-        </div>
-        <input
-          type="range"
-          min={60}
-          max={95}
-          step={5}
-          value={localGpsDup}
-          onChange={e => setLocalGpsDup(Number(e.target.value))}
-          onPointerUp={() => mut.mutate({ ...s, gps_duplicate_threshold: localGpsDup })}
-          onKeyUp={e => {
-            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
-              mut.mutate({ ...s, gps_duplicate_threshold: localGpsDup })
-          }}
-          className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT"
-        />
-        <div className="flex justify-between text-xs text-neutral-400 mt-1">
-          <span>{t('settingsPage.import.gpsThresholdMin')}</span>
-          <span>{t('settingsPage.import.gpsThresholdMax')}</span>
-        </div>
-        <p className="text-xs text-neutral-400 mt-1">{t('settingsPage.import.gpsDuplicateDescription')}</p>
-      </div>
+      <CommitSlider
+        min={60}
+        max={95}
+        step={5}
+        value={s.gps_duplicate_threshold}
+        valueText={percent => `${percent} %`}
+        onCommit={gps_duplicate_threshold => mut.mutateAsync({ gps_duplicate_threshold })}
+        disabled={!settings}
+        aria-label={t('settingsPage.import.gpsDuplicateThreshold')}
+        className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+      >
+        {(input, shown) => (
+          <div>
+            <div className="flex justify-between text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
+              <span>{t('settingsPage.import.gpsDuplicateThreshold')}</span>
+              <span className="tabular-nums font-mono">{shown} %</span>
+            </div>
+            {input}
+            <div className="flex justify-between text-xs text-neutral-400 mt-1">
+              <span>{t('settingsPage.import.gpsThresholdMin')}</span>
+              <span>{t('settingsPage.import.gpsThresholdMax')}</span>
+            </div>
+            <p className="text-xs text-neutral-400 mt-1">{t('settingsPage.import.gpsDuplicateDescription')}</p>
+          </div>
+        )}
+      </CommitSlider>
 
       {/* Zeitfenster Fusionserkennung */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between text-sm font-medium text-neutral-700 dark:text-neutral-300">
-          <span>{t('settingsPage.import.fusionTimeWindow')}</span>
-          <span className="tabular-nums font-mono">{localFusionMin} min</span>
-        </div>
-        <input
-          type="range"
-          min={5}
-          max={120}
-          step={5}
-          value={localFusionMin}
-          onChange={e => setLocalFusionMin(Number(e.target.value))}
-          onPointerUp={() => mut.mutate({ ...s, fusion_time_window_min: localFusionMin })}
-          onKeyUp={e => {
-            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
-              mut.mutate({ ...s, fusion_time_window_min: localFusionMin })
-          }}
-          className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT"
-        />
-        <div className="flex justify-between text-xs text-neutral-400">
-          <span>{t('settingsPage.import.fusionWindowMin')}</span>
-          <span>{t('settingsPage.import.fusionWindowMax')}</span>
-        </div>
-        <p className="text-xs text-neutral-400 mt-1">{t('settingsPage.import.fusionTimeDescription')}</p>
-      </div>
+      <CommitSlider
+        min={5}
+        max={120}
+        step={5}
+        value={s.fusion_time_window_min}
+        valueText={minutes => `${minutes} min`}
+        onCommit={fusion_time_window_min => mut.mutateAsync({ fusion_time_window_min })}
+        disabled={!settings}
+        aria-label={t('settingsPage.import.fusionTimeWindow')}
+        className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+      >
+        {(input, shown) => (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-sm font-medium text-neutral-700 dark:text-neutral-300">
+              <span>{t('settingsPage.import.fusionTimeWindow')}</span>
+              <span className="tabular-nums font-mono whitespace-nowrap ml-3">{shown} min</span>
+            </div>
+            {input}
+            <div className="flex justify-between text-xs text-neutral-400">
+              <span>{t('settingsPage.import.fusionWindowMin')}</span>
+              <span>{t('settingsPage.import.fusionWindowMax')}</span>
+            </div>
+            <p className="text-xs text-neutral-400 mt-1">{t('settingsPage.import.fusionTimeDescription')}</p>
+          </div>
+        )}
+      </CommitSlider>
 
       {/* Routen-Duplikaterkennung */}
       <div className="space-y-2 pt-2 border-t border-neutral-200 dark:border-neutral-800">
@@ -166,57 +193,65 @@ export function ImportSettingsSection() {
         <p className="text-xs text-neutral-400">{t('settingsPage.import.routeDuplicateDescription')}</p>
       </div>
 
-      <div>
-        <div className="flex justify-between text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
-          <span>{t('settingsPage.import.maxGpsDeviation')}</span>
-          <span className="tabular-nums font-mono">{fmtDistance(localHausdorff)}</span>
-        </div>
-        <input
-          type="range"
-          min={10}
-          max={200}
-          step={10}
-          value={localHausdorff}
-          onChange={e => setLocalHausdorff(Number(e.target.value))}
-          onPointerUp={() => enrichMut.mutate({ route_duplicate_hausdorff_m: localHausdorff })}
-          onBlur={() => enrichMut.mutate({ route_duplicate_hausdorff_m: localHausdorff })}
-          className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT"
-        />
-        <div className="flex justify-between text-xs text-neutral-400 mt-1">
-          <span>
-            {fmtDistance(10)} ({t('settingsPage.import.hausdorffMinHint')})
-          </span>
-          <span>
-            {fmtDistance(200)} ({t('settingsPage.import.hausdorffMaxHint')})
-          </span>
-        </div>
-      </div>
+      <CommitSlider
+        min={10}
+        max={200}
+        step={10}
+        value={hausdorff}
+        valueText={fmtDistance}
+        onCommit={route_duplicate_hausdorff_m => enrichMut.mutateAsync({ route_duplicate_hausdorff_m })}
+        disabled={!enrichSettings}
+        aria-label={t('settingsPage.import.maxGpsDeviation')}
+        className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+      >
+        {(input, shown) => (
+          <div>
+            <div className="flex justify-between text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
+              <span>{t('settingsPage.import.maxGpsDeviation')}</span>
+              <span className="tabular-nums font-mono">{fmtDistance(shown)}</span>
+            </div>
+            {input}
+            <div className="flex justify-between text-xs text-neutral-400 mt-1">
+              <span>
+                {fmtDistance(10)} ({t('settingsPage.import.hausdorffMinHint')})
+              </span>
+              <span>
+                {fmtDistance(200)} ({t('settingsPage.import.hausdorffMaxHint')})
+              </span>
+            </div>
+          </div>
+        )}
+      </CommitSlider>
 
-      <div>
-        <div className="flex justify-between text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
-          <span>{t('settingsPage.import.maxLengthDifference')}</span>
-          <span className="tabular-nums font-mono">{fmtDistance(localLengthDiff * 1000)}</span>
-        </div>
-        <input
-          type="range"
-          min={0.1}
-          max={2}
-          step={0.1}
-          value={localLengthDiff}
-          onChange={e => setLocalLengthDiff(Number(e.target.value))}
-          onPointerUp={() => enrichMut.mutate({ route_duplicate_length_diff_km: localLengthDiff })}
-          onBlur={() => enrichMut.mutate({ route_duplicate_length_diff_km: localLengthDiff })}
-          className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT"
-        />
-        <div className="flex justify-between text-xs text-neutral-400 mt-1">
-          <span>
-            {fmtDistance(100)} ({t('settingsPage.import.lengthDiffMinHint')})
-          </span>
-          <span>
-            {fmtDistance(2000)} ({t('settingsPage.import.lengthDiffMaxHint')})
-          </span>
-        </div>
-      </div>
+      <CommitSlider
+        min={0.1}
+        max={2}
+        step={0.1}
+        value={lengthDiff}
+        valueText={km => fmtDistance(km * 1000)}
+        onCommit={route_duplicate_length_diff_km => enrichMut.mutateAsync({ route_duplicate_length_diff_km })}
+        disabled={!enrichSettings}
+        aria-label={t('settingsPage.import.maxLengthDifference')}
+        className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+      >
+        {(input, shown) => (
+          <div>
+            <div className="flex justify-between text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
+              <span>{t('settingsPage.import.maxLengthDifference')}</span>
+              <span className="tabular-nums font-mono">{fmtDistance(shown * 1000)}</span>
+            </div>
+            {input}
+            <div className="flex justify-between text-xs text-neutral-400 mt-1">
+              <span>
+                {fmtDistance(100)} ({t('settingsPage.import.lengthDiffMinHint')})
+              </span>
+              <span>
+                {fmtDistance(2000)} ({t('settingsPage.import.lengthDiffMaxHint')})
+              </span>
+            </div>
+          </div>
+        )}
+      </CommitSlider>
 
       {/* Foto-Duplikat-Erkennungsschwelle */}
       <div className="space-y-2 pt-2 border-t border-neutral-200 dark:border-neutral-800">
@@ -226,28 +261,32 @@ export function ImportSettingsSection() {
         <p className="text-xs text-neutral-400">{t('settingsPage.import.photoDuplicateDescription')}</p>
       </div>
 
-      <div>
-        <div className="flex justify-between text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
-          <span>{t('settingsPage.import.photoDuplicateThreshold')}</span>
-          <span className="tabular-nums font-mono">{localPhashBits} Bits</span>
-        </div>
-        <input
-          type="range"
-          min={1}
-          max={10}
-          step={1}
-          value={localPhashBits}
-          onChange={e => setLocalPhashBits(Number(e.target.value))}
-          onPointerUp={() => enrichMut.mutate({ phash_threshold_bits: localPhashBits })}
-          onBlur={() => enrichMut.mutate({ phash_threshold_bits: localPhashBits })}
-          className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT"
-        />
-        <div className="flex justify-between text-xs text-neutral-400 mt-1">
-          <span>{t('settingsPage.import.phashMin')}</span>
-          <span>{t('settingsPage.import.phashMax')}</span>
-        </div>
-        <p className="text-xs text-neutral-400 mt-1">{t('settingsPage.import.phashDefault')}</p>
-      </div>
+      <CommitSlider
+        min={1}
+        max={10}
+        step={1}
+        value={phashBits}
+        valueText={bits => `${bits} Bits`}
+        onCommit={phash_threshold_bits => enrichMut.mutateAsync({ phash_threshold_bits })}
+        disabled={!enrichSettings}
+        aria-label={t('settingsPage.import.photoDuplicateThreshold')}
+        className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+      >
+        {(input, shown) => (
+          <div>
+            <div className="flex justify-between text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
+              <span>{t('settingsPage.import.photoDuplicateThreshold')}</span>
+              <span className="tabular-nums font-mono">{shown} Bits</span>
+            </div>
+            {input}
+            <div className="flex justify-between text-xs text-neutral-400 mt-1">
+              <span>{t('settingsPage.import.phashMin')}</span>
+              <span>{t('settingsPage.import.phashMax')}</span>
+            </div>
+            <p className="text-xs text-neutral-400 mt-1">{t('settingsPage.import.phashDefault')}</p>
+          </div>
+        )}
+      </CommitSlider>
 
       {/* pHash Backfill — admin only */}
       {isAdmin && (

@@ -31,7 +31,7 @@ var GDPRRegistry = map[string]TableCategory{
 	"activity_gear_removals":       Export,
 	"activity_photos":              Export,
 	"activity_developer_apps":      Export,
-	"agent_accesses":               Export, // read rights and enabled write tools of the assistant
+	"agent_accesses":               Export, // names and rights of the agent accesses, never their keys
 	"automation_rules":             Export,
 	"best_effort_exclusions":       Export,
 	"best_efforts":                 Export, // ableitbar aber günstig; teuer zu recomputen
@@ -203,7 +203,10 @@ var GDPRRegistry = map[string]TableCategory{
 	// hotfolder_imports removed — table never existed in DB (stale aspirational entry, Mig cleanup)
 	"import_queue":                         System, // transiente Import-Queue
 	"import_ignored_photos":                System, // fingerprints of photos the import queue leaves out
+	"deleted_recordings":                   System, // file, Garmin ID and times of deleted recordings, for automatic imports
 	"komoot_credentials":                   System,
+	"garmin_connections":                   System,
+	"garmin_entries":                       System, // which activity belongs to which Garmin entry, for imports
 	"notifications":                        System,
 	"refresh_tokens":                       System,
 	"segment_recalculation_runs":           System,

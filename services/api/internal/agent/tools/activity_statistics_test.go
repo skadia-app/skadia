@@ -155,7 +155,7 @@ func TestAssistantCountsOutings(t *testing.T) {
 		want       []string
 	}{
 		{`{"date_from":"2026-01-01","limit":3}`, seed.UserID, []string{"triathlon bike", "ride", "merged"}},
-		{`{"date_from":"2026-01-01","max_distance_km":20,"limit":2}`, seed.UserID, []string{"duathlon bike", "skiing"}},
+		{`{"date_from":"2026-01-01","max_distance_km":20,"limit":2}`, seed.UserID, []string{"duathlon bike", "multisport"}}, // 20 km of skiing with 8 km on lifts
 		{`{"date_from":"2026-01-01","record_type":"longest_duration","sport_type":"running","limit":1}`, seed.UserID, []string{"partial run"}},
 		{`{"date_from":"2026-01-01","record_type":"highest_hr","limit":2}`, seed.UserID, []string{"triathlon bike", "ride"}},
 		{`{"date_from":"2026-01-01","record_type":"highest_avg_speed","limit":1}`, seed.UserID, []string{"triathlon bike"}},

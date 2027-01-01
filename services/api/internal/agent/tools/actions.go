@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/big"
 	"reflect"
 	"strconv"
@@ -31,13 +32,16 @@ const (
 )
 
 type CallerContext struct {
-	Transport      string   `json:"transport,omitempty"`
-	ClientID       string   `json:"client_id,omitempty"`
-	AuthSubject    string   `json:"auth_subject,omitempty"`
-	Scopes         []string `json:"scopes,omitempty"`
-	RequestID      string   `json:"request_id,omitempty"`
-	HostApprovalID string   `json:"host_approval_id,omitempty"`
-	IsAdmin        bool     `json:"is_admin,omitempty"`
+	// Access is the access the change comes through; its rights count until
+	// the change starts.
+	Access         agent.AccessRef `json:"access"`
+	Transport      string          `json:"transport,omitempty"`
+	ClientID       string          `json:"client_id,omitempty"`
+	AuthSubject    string          `json:"auth_subject,omitempty"`
+	Scopes         []string        `json:"scopes,omitempty"`
+	RequestID      string          `json:"request_id,omitempty"`
+	HostApprovalID string          `json:"host_approval_id,omitempty"`
+	IsAdmin        bool            `json:"is_admin,omitempty"`
 }
 
 type ConfirmableActionRequest struct {
@@ -99,7 +103,7 @@ func (e *ExecutionEnvelope) prepareAction(ctx context.Context, req ConfirmableAc
 	if err != nil {
 		return nil, err
 	}
-	ctx, no := e.authorize(ctx, ToolExecutionRequest{UserID: req.UserID, ToolName: req.ToolName, Args: req.Args, IsAdmin: req.Caller.IsAdmin})
+	ctx, no := e.authorize(ctx, ToolExecutionRequest{UserID: req.UserID, Access: req.Caller.Access, ToolName: req.ToolName, Args: req.Args, IsAdmin: req.Caller.IsAdmin})
 	if no != nil {
 		if tool.Bound != nil {
 			if earlier, err := e.repeatEarlierInput(ctx, tool, req, interactive); earlier != nil || err != nil {
@@ -123,17 +127,18 @@ func (e *ExecutionEnvelope) prepareAction(ctx context.Context, req ConfirmableAc
 	actionReq := req
 	actionReq.Args = preparedPayload.Args
 	auditRow := auditRowFromAction(actionReq, tool.Name)
-	// Retain only the transport marker needed to distinguish a lost
-	// non-chat preparation from an orphaned interactive audit slot.
-	if interactive || req.Caller.Transport != "" {
-		auditRow.ResultDetail, _ = json.Marshal(actionDetail{Caller: CallerContext{Transport: req.Caller.Transport}, Interactive: interactive})
+	// Retain the access and the transport marker. The marker distinguishes a
+	// lost non-chat preparation from an orphaned interactive audit slot; an
+	// entry without an access would belong to the assistant.
+	if interactive || req.Caller.Transport != "" || !req.Caller.Access.IsAssistant() {
+		auditRow.ResultDetail, _ = json.Marshal(actionDetail{Caller: CallerContext{Transport: req.Caller.Transport, Access: req.Caller.Access}, Interactive: interactive})
 	}
 	var claimed bool
 	var existing *database.AgentAuditRow
 	if result := preparedPayload.ImmediateResult; result != nil {
 		claimed, existing, err = e.audit().ClaimFinishedAssignment(ctx, auditRow, actionDetailJSON(req.Caller, "", "", result))
 	} else {
-		claimed, existing, err = e.audit().ClaimPendingChecked(ctx, auditRow, preparedPayload.checkPending)
+		claimed, existing, err = e.claimPending(ctx, auditRow, preparedPayload.checkPending)
 	}
 	if err != nil {
 		return nil, err
@@ -193,6 +198,19 @@ func (e *ExecutionEnvelope) prepareAction(ctx context.Context, req ConfirmableAc
 		Response:      response,
 		Impact:        impact,
 	}, nil
+}
+
+// claimPending reserves the entry of a call and runs the optional check on it.
+func (e *ExecutionEnvelope) claimPending(ctx context.Context, row database.AgentAuditRow, open openPendingCheck) (bool, *database.AgentAuditRow, error) {
+	if open == nil {
+		return e.audit().ClaimPending(ctx, row)
+	}
+	check, done, err := open(dbaccount.AsReadOnly(ctx))
+	if err != nil {
+		return false, nil, err
+	}
+	defer done()
+	return e.audit().ClaimPendingChecked(ctx, row, func(call context.Context) error { return check(dbaccount.AsReadOnly(call)) })
 }
 
 // finishedRepeat returns the finished action a call repeats, nil if there is
@@ -577,7 +595,7 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 		return nil, err
 	}
 	// The user can take a right back while the confirmation is open.
-	ctx, no := e.authorize(ctx, ToolExecutionRequest{UserID: row.UserID, ToolName: tool.Name, Args: req.Args, IsAdmin: caller.IsAdmin})
+	ctx, no := e.authorize(ctx, ToolExecutionRequest{UserID: row.UserID, Access: caller.Access, ToolName: tool.Name, Args: req.Args, IsAdmin: caller.IsAdmin})
 	if no != nil {
 		_ = e.completePendingActionError(ctx, row, actionID, caller, source, no.err)
 		return nil, no.err
@@ -625,6 +643,7 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 			continue
 		}
 		if tx == nil {
+			e.startUnreported(ctx, done)
 			return existing(auditRow)
 		}
 		done = e.completeWrite(actionCtx, tx, tool, row, req.Args, nil, caller, source)
@@ -645,6 +664,8 @@ type completedWrite struct {
 	result       any
 	saved        savedActions
 	execErr, err error
+	// transaction names the attempt if work is waiting for its commit.
+	transaction string
 }
 
 // completeWrite runs the write in tx and saves it together with its outcome.
@@ -672,10 +693,37 @@ func (e *ExecutionEnvelope) completeWrite(ctx context.Context, tx pgx.Tx, tool *
 	// The write is done; a caller that left must not undo its record.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), actionCompletionTimeout)
 	defer cancel()
-	if out.err = e.Deps.DB.CompletePendingAuditWithSource(ctx, tx, row.ID, string(ActionStatusExecuted), source, actionDetailJSON(caller, "", "", out.result)); out.err == nil {
-		out.err = tx.Commit(ctx)
+	if out.err = e.Deps.DB.CompletePendingAuditWithSource(ctx, tx, row.ID, string(ActionStatusExecuted), source, actionDetailJSON(caller, "", "", out.result)); out.err != nil {
+		return out
 	}
+	if len(out.saved.hooks) > 0 {
+		if out.err = tx.QueryRow(ctx, `SELECT pg_current_xact_id()::text`).Scan(&out.transaction); out.err != nil {
+			return out
+		}
+	}
+	out.err = tx.Commit(ctx)
 	return out
+}
+
+// startUnreported starts the follow-up work of an attempt whose commit
+// reported an error although the change was saved. The caller has found the
+// entry finished under its lock, so the attempt has ended. If its transaction
+// was rolled back, another call made the change and starts the work itself.
+func (e *ExecutionEnvelope) startUnreported(ctx context.Context, attempt completedWrite) {
+	if attempt.transaction == "" {
+		return
+	}
+	// The change is saved, so a caller that left does not matter any more.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), actionCompletionTimeout)
+	defer cancel()
+	var saved bool
+	err := e.Deps.DB.Pool.QueryRow(ctx, `SELECT COALESCE(pg_xact_status($1::text::xid8)='committed', false)`, attempt.transaction).Scan(&saved)
+	if err == nil && saved {
+		err = attempt.saved.start(e.Deps.DB.Accounts, e.launchSaved)
+	}
+	if err != nil {
+		slog.Error("assistant change: the follow-up work of a saved change did not start", "error", err)
+	}
 }
 
 type savedActions struct {
@@ -751,9 +799,7 @@ func (e *ExecutionEnvelope) preparePayload(ctx context.Context, tool *Tool, prep
 			out.SummaryParams = prepared.SummaryParams
 			out.Preview = prepared.Preview
 			out.RequireManualConfirm = prepared.RequireManualConfirm
-			if check := prepared.checkPending; check != nil {
-				out.checkPending = func(call context.Context) error { return check(dbaccount.AsReadOnly(call)) }
-			}
+			out.checkPending = prepared.checkPending
 			out.ImmediateResult = prepared.ImmediateResult
 		}
 	}
@@ -779,9 +825,9 @@ func (e *ExecutionEnvelope) preparePayload(ctx context.Context, tool *Tool, prep
 // checkPreparedArgs validates what the preparation made of a request.
 func (t *Tool) checkPreparedArgs(args json.RawMessage) error {
 	if t.Bound != nil && len(t.Bound.PreparedSchema) > 0 {
-		return validateArgs(t.Name, t.Bound.PreparedSchema, args)
+		return validateArgs(t.Name, t.Input, t.Bound.PreparedSchema, args)
 	}
-	return validateArgs(t.Name, t.InputSchema, args)
+	return validateArgs(t.Name, t.Input, t.InputSchema, args)
 }
 
 func previewFromPreparedOrArgs(preview any, toolName string, args json.RawMessage) any {
@@ -927,10 +973,13 @@ func exactJSONNumbers(value any) any {
 	return value
 }
 
+// callerFromDetail returns who asked for a stored change. An entry without an
+// access is from before there was any other than the assistant. One that cannot
+// be read names none.
 func callerFromDetail(raw json.RawMessage) CallerContext {
-	var detail actionDetail
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &detail)
+	detail := actionDetail{Caller: CallerContext{Access: agent.Assistant()}}
+	if len(raw) > 0 && json.Unmarshal(raw, &detail) != nil {
+		detail.Caller.Access = agent.AccessRef{}
 	}
 	return detail.Caller
 }

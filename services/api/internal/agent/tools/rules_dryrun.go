@@ -33,7 +33,13 @@ var dryRunRuleInputSchema = json.RawMessage(`{
 
 func DryRunRuleTool() *Tool {
 	return &Tool{
-		Name:           "dry_run_rule",
+		Name:  "dry_run_rule",
+		Group: GroupAutomationTags,
+		// Evaluates free conditions over the user's activities and lists the hits.
+		Rights:         rightsIn(agent.ScopeTags, agent.ScopeActivities),
+		ForeignText:    ForeignTextNone,
+		Input:          InputHelp{OnlyAnswer: "invalid rule preview arguments: check source, dates and limits"},
+		StrictArgs:     true,
 		Description:    "Test rule conditions, or a stored rule's effects if asked. Conditions: latest 50 (500 for counts). Inclusive UTC. Note local-day differences. Give scope, skips, else. No estimates. Branch +1. Pages: reset on change, never sum.",
 		InputSchema:    dryRunRuleInputSchema,
 		Permission:     PermissionRead,
@@ -47,8 +53,7 @@ func DryRunRuleTool() *Tool {
 func RegisterRulePreviewTools(reg *Registry) { reg.Register(DryRunRuleTool()) }
 
 // previewConnWait limits how long one rule preview waits for application
-// connections while it holds its reader. An activity selection preview takes
-// the two pools in the opposite order.
+// connections while it holds its reader, which others then have to wait for.
 const previewConnWait = 5 * time.Second
 
 // rulePreviewReads answers what the restricted role cannot read. Only these
@@ -99,7 +104,7 @@ func decodeDryRunRuleArgs(args json.RawMessage) (agent.RulePreviewArgs, database
 	if in.Limit == 0 {
 		in.Limit = 3
 	}
-	if in.RuleBody != nil && validateArgs("create_automation_rule", createAutomationRuleInputSchema, in.RuleBody) != nil {
+	if in.RuleBody != nil && validateArgs("create_automation_rule", InputHelp{}, createAutomationRuleInputSchema, in.RuleBody) != nil {
 		return in, filter, invalidDraft
 	}
 	return in, filter, nil

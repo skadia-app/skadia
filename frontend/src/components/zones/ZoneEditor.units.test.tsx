@@ -158,6 +158,31 @@ it('saves the zones of a sub-sport for this sub-sport', async () => {
   )
 })
 
+it('does not save zones whose bounds are out of order', async () => {
+  const zones = { [ZONE_TYPES.POWER]: sportZones().zones[ZONE_TYPES.POWER] }
+  renderWithProviders(<ZoneEditorCard sportZones={{ ...sportZones(), zones }} />)
+  const save = screen.getByRole('button', { name: 'Save Power zones' })
+  const enter = (value: string) => {
+    const bound = screen.getByLabelText('Upper bound for zone 2')
+    fireEvent.change(bound, { target: { value } })
+    fireEvent.blur(bound)
+  }
+  fireEvent.click(screen.getByRole('button', { name: '+ Add zone' }))
+
+  enter('100')
+  expect(screen.getByText('activityTables.zoneTable.orderError')).toBeInTheDocument()
+  expect(save).toBeDisabled()
+
+  // Without leaving the field: the button must not move when it is clicked.
+  fireEvent.change(screen.getByLabelText('Upper bound for zone 2'), { target: { value: '300' } })
+  expect(save).toBeEnabled()
+  expect(screen.queryByText('activityTables.zoneTable.orderError')).not.toBeInTheDocument()
+  fireEvent.click(save)
+  await waitFor(() =>
+    expect(updateTrainingZones).toHaveBeenLastCalledWith(expect.objectContaining({ zone_highs: [220, 300, 9999] })),
+  )
+})
+
 function renderWithProviders(ui: React.ReactElement) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   return render(ui, {

@@ -3,11 +3,9 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
 )
 
 // notExecutedToolResult is the tool result of a registry call over the
@@ -164,78 +162,6 @@ func (a *Agent) historyHasForeignText(history []ChatHistoryMessage) bool {
 		}
 	}
 	return false
-}
-
-// ToolInputError is a model-visible correction. Construct it only from fixed
-// field names and reasons, never from an underlying error or raw arguments.
-type ToolInputError string
-
-func (e ToolInputError) Error() string { return string(e) }
-
-// ErrRoutePreviewGone is the one answer for every route preview that cannot
-// be used. The preview may be gone because it was saved, so it does not ask
-// for a new route right away.
-const ErrRoutePreviewGone = ToolInputError("the route preview is no longer available; look whether the route is already saved before planning it again")
-
-func (r *ToolRuntimeResult) setFailure(err error) {
-	r.Summary = safeToolErrorSummary(err)
-	if r.Outcome != OutcomeBlocked {
-		r.Outcome = OutcomeFailed
-		r.ReasonCode = "execution_failed"
-	}
-	_, denied := errors.AsType[*AccessDeniedError](err)
-	_, noReader := errors.AsType[ReaderUnavailableError](err)
-	_, noQueries := errors.AsType[FreeQueriesUnavailableError](err)
-	input, invalid := errors.AsType[ToolInputError](err)
-	switch {
-	case denied, noReader, noQueries:
-		r.Outcome, r.ReasonCode = OutcomeBlocked, "unavailable"
-	case errors.Is(err, ErrReadAuditConflict), errors.Is(err, ErrConfirmationConflict):
-		r.Outcome, r.ReasonCode = OutcomeBlocked, "call_conflict"
-	case errors.Is(err, context.DeadlineExceeded):
-		r.ReasonCode = "timeout"
-	case errors.Is(err, context.Canceled):
-		r.ReasonCode = "cancelled"
-	case invalid && r.Outcome == OutcomeFailed:
-		r.ReasonCode, r.Summary = "invalid_input", input.Error()
-		if input == ErrRoutePreviewGone {
-			r.ReasonCode = "route_preview_gone"
-		}
-	}
-}
-
-func safeToolErrorSummary(err error) string {
-	if err == nil {
-		return "Error: tool execution failed"
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "Error: tool execution timed out"
-	}
-	if errors.Is(err, context.Canceled) {
-		return "Error: tool execution cancelled"
-	}
-	if denied, ok := errors.AsType[*AccessDeniedError](err); ok {
-		return denied.modelMessage()
-	}
-	if _, ok := errors.AsType[ReaderUnavailableError](err); ok {
-		return readerUnavailableModelMessage
-	}
-	if _, ok := errors.AsType[FreeQueriesUnavailableError](err); ok {
-		return freeQueriesUnavailableModelMessage
-	}
-	lower := strings.ToLower(err.Error())
-	switch {
-	case strings.Contains(lower, "not available for this turn"):
-		return "Error: tool is not available for this turn"
-	case strings.Contains(lower, "unknown tool"):
-		return "Error: unknown tool"
-	case strings.Contains(lower, "admin"), strings.Contains(lower, "forbidden"), strings.Contains(lower, "permission"):
-		return "Error: insufficient permissions"
-	case strings.Contains(lower, "invalid"), strings.Contains(lower, "validation"), strings.Contains(lower, "schema"):
-		return "Error: invalid tool arguments"
-	default:
-		return "Error: tool execution failed"
-	}
 }
 
 func marshalResult(value any) string {

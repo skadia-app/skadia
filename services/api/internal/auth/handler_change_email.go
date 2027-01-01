@@ -76,9 +76,11 @@ func (h *Handler) ChangeEmail(w http.ResponseWriter, r *http.Request) {
 	// Timing-equalization: do DB ops in BOTH paths to prevent enumeration.
 	exists, _ := h.DB.CheckEmailCollision(r.Context(), req.NewEmail)
 
-	_, err = h.DB.Pool.Exec(r.Context(),
-		`UPDATE users SET pending_email = $1 WHERE id = $2`, req.NewEmail, userID)
-	if err != nil {
+	if err := h.DB.SetPendingEmail(r.Context(), userID, req.NewEmail, middleware.GetSessionGeneration(r.Context())); err != nil {
+		if credentialRefused(err) {
+			httputil.WriteJSONNoCache(w, http.StatusUnauthorized, map[string]string{"error": "session_expired"})
+			return
+		}
 		slog.Error("change-email: set pending_email failed", "error", err)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
@@ -125,8 +127,8 @@ func (h *Handler) ConfirmEmailChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Consume the token, apply the change and revoke the sessions in one
-	// statement (single-use, atomic).
+	// Consume the token, apply the change and end the sessions in one
+	// transaction (single-use, atomic).
 	userID, changed, err := h.DB.ConfirmEmailChange(r.Context(), HashToken(req.Token))
 	if errors.Is(err, pgx.ErrNoRows) {
 		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "invalid_or_expired_token"})

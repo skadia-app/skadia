@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
@@ -45,18 +46,32 @@ func RegisterEntityTools(reg *Registry) {
 
 func ResolveEntityTool() *Tool {
 	return &Tool{
-		Name:        "resolve_entity",
-		Description: "Find IDs by literal substring. Both activity titles, alternate in matched_title. Activity distance excludes lifts.",
-		InputSchema: json.RawMessage(`{"type":"object","required":["entity_type","query"],"properties":{"entity_type":{"type":"string","enum":["activity","gear","tag","route","segment"]},"query":{"type":"string","minLength":1},"limit":{"type":"integer","minimum":1,"maximum":20}},"additionalProperties":false}`),
-		Permission:  PermissionRead,
-		IsUserOwned: true,
-		ExecuteRead: executeResolveEntity,
+		Name:  "resolve_entity",
+		Group: GroupOther,
+		Rights: ToolRights{Property: "entity_type", ByValue: map[string]agent.ReadScope{
+			"activity": agent.ScopeActivities,
+			"segment":  agent.ScopeActivities,
+			"gear":     agent.ScopeGear,
+			"tag":      agent.ScopeTags,
+			"route":    agent.ScopeRoutes,
+		}},
+		// Worst case is a segment name; ForeignTextFor narrows other entity types.
+		ForeignText:    ForeignTextExternal,
+		ForeignTextFor: resolveEntityForeignText,
+		Description:    "Find IDs by literal substring. Both activity titles, alternate in matched_title. Activity distance excludes lifts.",
+		InputSchema:    json.RawMessage(`{"type":"object","required":["entity_type","query"],"properties":{"entity_type":{"type":"string","enum":["activity","gear","tag","route","segment"]},"query":{"type":"string","minLength":1},"limit":{"type":"integer","minimum":1,"maximum":20}},"additionalProperties":false}`),
+		Permission:     PermissionRead,
+		IsUserOwned:    true,
+		ExecuteRead:    executeResolveEntity,
 	}
 }
 
 func FindGearTool() *Tool {
 	return &Tool{
 		Name:        "find_gear",
+		Group:       GroupGear,
+		Rights:      rightsIn(agent.ScopeGear),
+		ForeignText: ForeignTextNone,
 		Description: "Find user-owned gear by name and optional type, returning IDs suitable for gear write tools.",
 		InputSchema: json.RawMessage(`{"type":"object","required":["query"],"properties":{"query":{"type":"string","minLength":1},"type":{"type":"string"},"include_retired":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":20}},"additionalProperties":false}`),
 		Permission:  PermissionRead,
@@ -68,6 +83,9 @@ func FindGearTool() *Tool {
 func GetBackgroundJobStatusTool() *Tool {
 	return &Tool{
 		Name:        "get_background_job_status",
+		Group:       GroupActivities,
+		Rights:      rightsIn(agent.ScopeActivities),
+		ForeignText: ForeignTextNone,
 		Description: "Read the status of a user-owned background job by ID.",
 		InputSchema: json.RawMessage(`{"type":"object","required":["job_id"],"properties":{"job_id":{"type":"string","format":"uuid"}},"additionalProperties":false}`),
 		Permission:  PermissionRead,

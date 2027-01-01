@@ -43,6 +43,9 @@ type ImportOptions struct {
 	DateFrom         *time.Time
 	DateUntil        *time.Time // exclusive
 	ConflictStrategy ConflictStrategy
+	// IncludeDeleted imports recordings again whose activities were deleted.
+	// Only the Garmin export leaves them out otherwise.
+	IncludeDeleted bool
 }
 
 // InDateRange reports whether an activity that started at t is selected.

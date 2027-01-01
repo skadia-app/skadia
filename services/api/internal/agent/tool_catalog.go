@@ -16,6 +16,8 @@ const (
 	ToolUnavailableUnknown               = "unknown"
 	// ToolUnavailableRights: the user's rights could not be loaded.
 	ToolUnavailableRights = "rights_unavailable"
+	// ToolUnavailableNotForAccess: the tool exists only for other accesses.
+	ToolUnavailableNotForAccess = "not_for_this_access"
 )
 
 // ToolInfo describes one tool visible to the caller.
@@ -67,6 +69,7 @@ type ToolCatalog struct {
 // ToolCatalogRequest selects the caller-specific view of the registry.
 type ToolCatalogRequest struct {
 	UserID  string
+	Access  AccessRef
 	IsAdmin bool
 	// SQLEnabled is the model profile's release of free queries. It can only
 	// narrow what the user granted.

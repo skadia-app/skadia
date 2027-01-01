@@ -9,7 +9,7 @@ import { recomputeLines, selectionLines } from './selectionPreview'
 import type { ToolConfirmRequest } from './ChatToolConfirm'
 import { isRecord } from '@/lib/isRecord'
 import { textValue } from '@/lib/textValue'
-import { fmtDateTimeSeconds, fmtNumber } from '@/lib/format'
+import { fmtDateTime, fmtDateTimeSeconds, fmtNumber } from '@/lib/format'
 
 // Localized summary and preview text of a confirmation card.
 export function useConfirmText(request: ToolConfirmRequest) {
@@ -69,6 +69,10 @@ function healthValue(input: Record<string, unknown>): string | undefined {
 function formatHealthSummary(text: string, input: Record<string, unknown>, t: TFunction): string {
   const details = [text]
   const key = 'chatPage.confirm.tools.record_health_metric'
+  if (typeof input.sleep_start_iso === 'string' && typeof input.sleep_end_iso === 'string')
+    details.push(
+      t(`${key}.night`, { start: fmtDateTime(input.sleep_start_iso), end: fmtDateTime(input.sleep_end_iso) }),
+    )
   if (typeof input.deep_minutes === 'number') details.push(t(`${key}.deep`, { minutes: fmtNumber(input.deep_minutes) }))
   if (typeof input.rem_minutes === 'number') details.push(t(`${key}.rem`, { minutes: fmtNumber(input.rem_minutes) }))
   if (typeof input.body_fat_pct === 'number')

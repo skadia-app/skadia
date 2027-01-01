@@ -158,7 +158,7 @@ func newWriteTrustRuntimeEnv(t *testing.T, confirm *agent.ConfirmationManager) w
 	})
 	tool.Impact = Impact{Objects: ObjectsOne}
 	reg := NewRegistry()
-	reg.Register(tool)
+	registerWorking(reg, tool)
 	session, err := db.CreateSession(t.Context(), userID)
 	if err != nil {
 		t.Fatal(err)
@@ -489,7 +489,7 @@ func TestPreparedRuleWriteTrust(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := ruleWriteEnvelope(t, pool, owner, tc.tool)
 			e.Deps.Readonly = testdb.OpenReadonly(t)
-			req := ConfirmableActionRequest{UserID: owner, SessionID: session, ToolCallID: uuid.NewString(), ToolName: tc.tool, Args: json.RawMessage(tc.args)}
+			req := ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: owner, SessionID: session, ToolCallID: uuid.NewString(), ToolName: tc.tool, Args: json.RawMessage(tc.args)}
 			first, err := e.PrepareAction(ctx, req)
 			if err != nil {
 				t.Fatal(err)
@@ -585,7 +585,7 @@ func TestChatConfirmationLostOwnerDoesNotExpireFromAuditTime(t *testing.T) {
 	env := newWriteTrustRuntimeEnv(t, nil)
 	ctx := t.Context()
 	req := env.request("orphan", false)
-	p, err := env.runtime.prepareAction(ctx, ConfirmableActionRequest{UserID: req.UserID, SessionID: req.SessionID, ToolName: req.ToolName, ToolCallID: req.ToolCallID, Args: req.Args, Caller: CallerContext{Transport: "internal_chat"}}, true)
+	p, err := env.runtime.prepareAction(ctx, ConfirmableActionRequest{UserID: req.UserID, SessionID: req.SessionID, ToolName: req.ToolName, ToolCallID: req.ToolCallID, Args: req.Args, Caller: CallerContext{Access: agent.Assistant(), Transport: "internal_chat"}}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -817,7 +817,7 @@ func TestChatConfirmationRetryBeforeRegistration(t *testing.T) {
 	env := newWriteTrustRuntimeEnv(t, nil)
 	ctx := t.Context()
 	req := env.request("reserved", false)
-	row := auditRowFromAction(ConfirmableActionRequest{UserID: req.UserID, SessionID: req.SessionID, ToolCallID: req.ToolCallID, Args: req.Args}, req.ToolName)
+	row := auditRowFromAction(ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: req.UserID, SessionID: req.SessionID, ToolCallID: req.ToolCallID, Args: req.Args}, req.ToolName)
 	row.ResultDetail = json.RawMessage(`{"interactive":true,"caller":{"transport":"internal_chat"}}`)
 	if claimed, _, err := env.runtime.audit().ClaimPendingChecked(ctx, row, nil); err != nil || !claimed {
 		t.Fatalf("claim: %v", err)

@@ -221,7 +221,7 @@ func newGeoInstance(t *testing.T, mode dbaccount.Mode) *geoInstance {
 			VALUES ($1, $2, $2 || '@example.invalid', true, 'test', $2 = 'admin', true)`, id, name)
 		g.exec(`INSERT INTO activities (user_id, sport_type, started_at, start_location)
 			VALUES ($1, 'cycling', now(), ST_SetSRID(ST_MakePoint($2, -25.5), 4326))`, id, 133.5+float64(i)/2)
-		token, err := auth.IssueJWT(id, name == "admin", true, false, cfg.JWTSecretBytes)
+		token, err := auth.IssueJWT(id, name == "admin", true, false, 0, cfg.JWTSecretBytes)
 		if err != nil {
 			t.Fatal(err)
 		}

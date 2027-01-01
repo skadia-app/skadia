@@ -2,6 +2,7 @@ package importer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -200,6 +201,26 @@ func TestRecordingGetsItsIDBackFromTheLegs(t *testing.T) {
 	b.process(StrategySkip, meta)
 	if got := b.state(first.ParentID); got != "70 f -, 71 f -, 72 f -" {
 		t.Errorf("recording = %s", got)
+	}
+}
+
+// Whoever deletes the recording but keeps its legs has two activities of their
+// own. Another import must not leave a recording without legs next to them.
+func TestRecordingWithoutItsLegsIsNotCreated(t *testing.T) {
+	b := brick{newIVEnv(t), "kept legs"}
+	first := b.process(StrategySkip, ImportMetadata{GarminActivityID: 81})
+	if err := b.db.DeleteActivity(b.ctx, b.user, first.ParentID); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		legs := []*model.ActivityData{{SportType: "cycling", StartedAt: ivStart}, {SportType: "running", StartedAt: ivStart.Add(time.Hour)}}
+		if _, err := b.svc.ProcessMultisport(b.ctx, b.user, legs, nil, b.hash, "fit", "brick.fit", ImportMetadata{GarminActivityID: 81}); !errors.Is(err, ErrLegsKept) {
+			t.Fatalf("import = %v, want %v", err, ErrLegsKept)
+		}
+		var count, unfinished int
+		if err := b.db.Pool.QueryRow(b.ctx, `SELECT count(*), count(import_pending_hash) FROM activities WHERE user_id = $1`, b.user).Scan(&count, &unfinished); err != nil || count != 2 || unfinished != 0 {
+			t.Errorf("%d activities, %d unfinished, %v; want the 2 legs", count, unfinished, err)
+		}
 	}
 }
 

@@ -121,8 +121,7 @@ func TestReadGateUsesCurrentEvidence(t *testing.T) {
 
 func TestInputErrorReasons(t *testing.T) {
 	for err, want := range map[ToolInputError]string{"name is required": "invalid_input", ErrRoutePreviewGone: "route_preview_gone"} {
-		var result ToolRuntimeResult
-		result.setFailure(fmt.Errorf("saving: %w", err))
+		result := FailedCall(Assistant(), "tool", fmt.Errorf("saving: %w", err))
 		if result.Outcome != OutcomeFailed || result.ReasonCode != want || result.Summary != string(err) {
 			t.Errorf("%q: %+v", err, result)
 		}

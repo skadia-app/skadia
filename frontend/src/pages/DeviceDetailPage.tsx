@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Pencil, Check, X, Trash2, Merge } from 'lucide-react'
@@ -18,6 +18,10 @@ import { sportLabel } from '@/lib/sportTaxonomy'
 import { connectionTypeLabel, deviceTypeBadgeLabel, hardwareDeviceName } from '@/lib/deviceUtils'
 import { fmtDateMedium } from '@/lib/format'
 import { DeviceValueRulesSection } from '@/components/device/DeviceValueRulesSection'
+import { LoadFailed } from '@/components/gear/workshop/readState'
+
+// The server sends at least this many activities unless they are the last ones.
+const ACTIVITIES_PAGE_SIZE = 50
 
 function ActivityRow({ activity }: { activity: DeviceActivity }) {
   const { t } = useTranslation()
@@ -47,6 +51,71 @@ function ActivityRow({ activity }: { activity: DeviceActivity }) {
   )
 }
 
+function useDeviceActivities(id: string | undefined) {
+  return useInfiniteQuery({
+    queryKey: ['device-activities', id],
+    queryFn: ({ pageParam }) => fetchDeviceActivities(id!, pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: lastPage =>
+      lastPage.length >= ACTIVITIES_PAGE_SIZE ? lastPage[lastPage.length - 1].started_at : undefined,
+    enabled: !!id,
+  })
+}
+
+function ActivityList({ query, count }: { query: ReturnType<typeof useDeviceActivities>; count: number }) {
+  const { t } = useTranslation()
+  const { isPending, isError, isFetching, isFetchNextPageError, hasNextPage, fetchNextPage, refetch } = query
+  // A page can repeat an activity whose start changed after an earlier page was loaded.
+  const activities = [...new Map(query.data?.pages.flat().map(activity => [activity.id, activity])).values()]
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+          {t('devicePages.activities')}
+          {count > 0 && (
+            <span className="ml-2 text-sm font-normal text-neutral-500 dark:text-neutral-400">({count})</span>
+          )}
+        </h2>
+      </div>
+
+      {isPending ? (
+        <div className="text-center py-8 text-neutral-400">{t('devicePages.loadingActivities')}</div>
+      ) : (
+        <>
+          <div className="space-y-2">
+            {activities.map(activity => (
+              <ActivityRow key={activity.id} activity={activity} />
+            ))}
+          </div>
+          {isError && !isFetching ? (
+            <LoadFailed
+              onRetry={isFetchNextPageError ? fetchNextPage : refetch}
+              text={t('devicePages.activitiesLoadFailed')}
+              className="justify-center py-2"
+            />
+          ) : activities.length === 0 ? (
+            <div className="text-center py-8 text-neutral-400">{t('devicePages.noActivitiesForDevice')}</div>
+          ) : (
+            hasNextPage && (
+              <div className="pt-2 text-center">
+                <button
+                  onClick={() => void fetchNextPage()}
+                  disabled={isFetching}
+                  className="px-4 py-2 rounded-lg text-sm font-medium border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-400
+                           hover:border-accent-400 dark:hover:border-accent-600 hover:text-neutral-900 dark:hover:text-neutral-100 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {isFetching ? t('devicePages.loading') : t('devicePages.loadMore')}
+                </button>
+              </div>
+            )
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
 export default function DeviceDetailPage() {
   const { t, i18n } = useTranslation()
   const { id } = useParams<{ id: string }>()
@@ -54,9 +123,6 @@ export default function DeviceDetailPage() {
   const navigate = useNavigate()
   const [editingName, setEditingName] = useState(false)
   const [nameInput, setNameInput] = useState('')
-  const [cursor, setCursor] = useState<string | undefined>(undefined)
-  const [allActivities, setAllActivities] = useState<DeviceActivity[]>([])
-  const [hasLoadedOnce, setHasLoadedOnce] = useState(false)
   const [showMerge, setShowMerge] = useState(false)
   const [mergeTargetId, setMergeTargetId] = useState('')
   const { openModal } = useModal()
@@ -66,29 +132,7 @@ export default function DeviceDetailPage() {
     queryFn: () => fetchDevice(id!),
     enabled: !!id,
   })
-
-  const {
-    data: activities,
-    isLoading: activitiesLoading,
-    isFetching,
-  } = useQuery({
-    queryKey: ['device-activities', id, cursor],
-    queryFn: async () => {
-      const result = await fetchDeviceActivities(id!, cursor)
-      if (!hasLoadedOnce) {
-        setAllActivities(result)
-        setHasLoadedOnce(true)
-      } else {
-        setAllActivities(prev => {
-          const existingIds = new Set(prev.map(a => a.id))
-          const newOnes = result.filter(a => !existingIds.has(a.id))
-          return [...prev, ...newOnes]
-        })
-      }
-      return result
-    },
-    enabled: !!id,
-  })
+  const activities = useDeviceActivities(id)
 
   const renameMutation = useMutation({
     mutationFn: (name: string) => updateDeviceCustomName(id!, name),
@@ -109,8 +153,11 @@ export default function DeviceDetailPage() {
 
   const mergeMutation = useMutation({
     mutationFn: (targetId: string) => mergeDevices(id!, targetId),
-    onSuccess: () => {
+    onSuccess: (_, targetId) => {
       queryClient.invalidateQueries({ queryKey: ['devices'] })
+      // The target has taken over this device's activities.
+      queryClient.invalidateQueries({ queryKey: ['device', targetId] })
+      queryClient.invalidateQueries({ queryKey: ['device-activities', targetId] })
       navigate(`/hardware/${device?.type ?? 'recorder'}`)
     },
   })
@@ -144,10 +191,6 @@ export default function DeviceDetailPage() {
     device.source_type === 'antplus'
       ? 'bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-400'
       : 'bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-400'
-
-  const pageSize = 50
-  const hasMore = (activities?.length ?? 0) >= pageSize
-  const lastActivity = allActivities[allActivities.length - 1]
 
   return (
     <div className="space-y-6">
@@ -373,49 +416,7 @@ export default function DeviceDetailPage() {
         </div>
       )}
 
-      {/* Activity list */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-            {t('devicePages.activities')}
-            {device.activity_count > 0 && (
-              <span className="ml-2 text-sm font-normal text-neutral-500 dark:text-neutral-400">
-                ({device.activity_count})
-              </span>
-            )}
-          </h2>
-        </div>
-
-        {activitiesLoading && allActivities.length === 0 ? (
-          <div className="text-center py-8 text-neutral-400">{t('devicePages.loadingActivities')}</div>
-        ) : allActivities.length > 0 ? (
-          <>
-            <div className="space-y-2">
-              {allActivities.map(activity => (
-                <ActivityRow key={activity.id} activity={activity} />
-              ))}
-            </div>
-            {hasMore && (
-              <div className="pt-2 text-center">
-                <button
-                  onClick={() => {
-                    if (lastActivity) {
-                      setCursor(lastActivity.started_at)
-                    }
-                  }}
-                  disabled={isFetching}
-                  className="px-4 py-2 rounded-lg text-sm font-medium border border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-400
-                             hover:border-accent-400 dark:hover:border-accent-600 hover:text-neutral-900 dark:hover:text-neutral-100 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {isFetching ? t('devicePages.loading') : t('devicePages.loadMore')}
-                </button>
-              </div>
-            )}
-          </>
-        ) : (
-          <div className="text-center py-8 text-neutral-400">{t('devicePages.noActivitiesForDevice')}</div>
-        )}
-      </div>
+      <ActivityList query={activities} count={device.activity_count} />
     </div>
   )
 }

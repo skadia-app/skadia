@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 import { GEODATA_AREAS_KEY, GEODATA_AVAILABLE_AREAS_KEY, GEODATA_CATALOG_KEY, GEODATA_STORAGE_KEY } from '@/api/geodata'
+import type { MeData } from '@/api/auth'
 import { fetchActiveJobs } from '@/api/jobs'
 import { USER_PROFILE_KEY } from '@/hooks/useUserProfile'
 import { CAPABILITIES_QUERY_KEY } from '@/hooks/useCapabilities'
@@ -18,6 +19,7 @@ import {
 } from '@/lib/valueCheckInvalidation'
 import { VALUE_CHECK_ROOT, VALUE_CHECK_STATUS_ROOT } from '@/lib/valueCheckQueryKeys'
 import { authSession } from './authSession'
+import { announceVisibleTab, jobNotificationsOn, notifyUnlessVisible } from './browserNotifications'
 import { invalidateGearReads, invalidateImportedSportSettings } from '@/lib/queryKeys'
 
 export type { ActiveJob }
@@ -334,6 +336,8 @@ export function useActiveJobTransitions(jobs: ActiveJob[] | undefined) {
     jobs: undefined,
   })
 
+  useEffect(announceVisibleTab, [])
+
   // Invalidate affected queries when jobs complete.
   useEffect(() => {
     // Ignore a snapshot rendered before logout or an account change.
@@ -357,14 +361,10 @@ export function useActiveJobTransitions(jobs: ActiveJob[] | undefined) {
         initialized && (wasRunning || !prevJob) && PARTIAL_RESULT_JOB_TYPES.has(job.job_type) && job.status === 'failed'
 
       if (wasRunning && (job.status === 'completed' || job.status === 'failed')) {
-        if (
-          !endsSilently(job) &&
-          document.hidden &&
-          'Notification' in window &&
-          Notification.permission === 'granted'
-        ) {
-          const title = getJobNotificationTitle(job)
-          new Notification(title, { icon: '/icon-192.png' })
+        const userId = queryClient.getQueryData<MeData>(['me'])?.user_id
+        if (!endsSilently(job) && document.hidden && jobNotificationsOn(userId)) {
+          // Only the kind of job: the notice also shows on a locked screen.
+          void notifyUnlessVisible(getJobNotificationTitle({ job_type: job.job_type, status: job.status }), job.id)
         }
       }
       // A user-cancelled job notifies nobody (the user asked for it) but may

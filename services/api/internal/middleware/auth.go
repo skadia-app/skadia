@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -24,6 +25,10 @@ import (
 
 // APITokenPrefix is the canonical prefix for all scoped personal API tokens.
 const APITokenPrefix = "ska_"
+
+// SessionGenerationClaim names the claim that ties an access token to the
+// session generation of its account.
+const SessionGenerationClaim = "session_generation"
 
 // writeJSONError writes a JSON error response. Used by all middleware in this package.
 func writeJSONError(w http.ResponseWriter, status int, msg string) {
@@ -179,13 +184,6 @@ func (j *JWTAuth) getTouchSem() chan struct{} {
 	return j.touchSem
 }
 
-func (j *JWTAuth) apiKeysEnabled() bool {
-	if j.settings == nil {
-		return true
-	}
-	return j.settings.Get("auth.api_keys_enabled").Value != "false"
-}
-
 // Middleware accepts either an HS256 JWT or a scoped ska_ API key.
 func (j *JWTAuth) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -256,6 +254,17 @@ func RequireSessionJWT() func(http.Handler) http.Handler {
 	}
 }
 
+// tokenSessionGeneration reads the generation from an access token. Tokens
+// issued before the claim existed belong to generation 0, the first of every
+// account.
+func tokenSessionGeneration(token jwt.Token) (int, bool) {
+	if !token.Has(SessionGenerationClaim) {
+		return 0, true
+	}
+	generation, err := jwt.Get[float64](token, SessionGenerationClaim)
+	return int(generation), err == nil && generation == math.Trunc(generation)
+}
+
 func (j *JWTAuth) authenticateJWT(w http.ResponseWriter, r *http.Request, tokenStr string, next http.Handler) {
 	token, err := jwt.Parse([]byte(tokenStr),
 		jwt.WithKey(jwa.HS256(), j.jwtSecret),
@@ -282,16 +291,22 @@ func (j *JWTAuth) authenticateJWT(w http.ResponseWriter, r *http.Request, tokenS
 	emailVerified, _ := emailVerifiedVal.(bool)
 	mustChangePWVal, _ := token.Field("must_change_password")
 	mustChangePW, _ := mustChangePWVal.(bool)
+	session, ok := tokenSessionGeneration(token)
+	if !ok {
+		writeJSONError(w, http.StatusUnauthorized, "invalid or expired token")
+		return
+	}
 
 	if j.db != nil && j.db.Pool != nil {
 		var active bool
 		var deleted bool
+		var generation int
 		err := j.db.Pool.QueryRow(dbaccount.System(r.Context(), dbaccount.SignIn),
-			`SELECT is_active, deleted_at IS NOT NULL, is_admin, email_verified, must_change_password
+			`SELECT is_active, deleted_at IS NOT NULL, is_admin, email_verified, must_change_password, session_generation
 			   FROM users
 			  WHERE id = $1`,
 			sub,
-		).Scan(&active, &deleted, &isAdmin, &emailVerified, &mustChangePW)
+		).Scan(&active, &deleted, &isAdmin, &emailVerified, &mustChangePW, &generation)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				writeJSONError(w, http.StatusUnauthorized, "invalid or inactive account")
@@ -309,6 +324,10 @@ func (j *JWTAuth) authenticateJWT(w http.ResponseWriter, r *http.Request, tokenS
 			writeJSONError(w, http.StatusUnauthorized, "invalid or inactive account")
 			return
 		}
+		if session != generation {
+			writeJSONError(w, http.StatusUnauthorized, "invalid or expired token")
+			return
+		}
 	}
 
 	ctx := context.WithValue(r.Context(), UserIDKey, sub)
@@ -317,12 +336,13 @@ func (j *JWTAuth) authenticateJWT(w http.ResponseWriter, r *http.Request, tokenS
 	ctx = context.WithValue(ctx, EmailVerifiedKey, emailVerified)
 	ctx = context.WithValue(ctx, MustChangePWKey, mustChangePW)
 	ctx = context.WithValue(ctx, AuthMethodKey, "jwt")
+	ctx = context.WithValue(ctx, SessionGenerationKey, session)
 
 	next.ServeHTTP(w, r.WithContext(ctx))
 }
 
 func (j *JWTAuth) authenticateAPIKey(w http.ResponseWriter, r *http.Request, rawToken string, next http.Handler) {
-	if !j.apiKeysEnabled() {
+	if !j.settings.APIKeysEnabled() {
 		writeJSONError(w, http.StatusForbidden, "api_keys_disabled")
 		return
 	}
