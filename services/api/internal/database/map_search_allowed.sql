@@ -50,25 +50,31 @@ legs AS MATERIALIZED (
           SELECT FROM activity_derived_recompute_queue q
           WHERE q.activity_id = a.id AND q.user_id IS NOT DISTINCT FROM $1 AND q.rebuild_track_at IS NOT NULL
       )
-), settings AS MATERIALIZED (
-    SELECT skadia_map_jump_limit($2) AS gap
-), recordings AS MATERIALIZED (
-    -- Clip all stored lines of a recording against its current track once.
-    -- The ordinal returned by the function refers to the same saved row in
-    -- both arrays, even when a jump splits it into several lines.
-    SELECT a.*, visible.geom, visible.sports
-    FROM permitted a CROSS JOIN settings f
-    JOIN activity_tracks t ON t.activity_id = a.id AND t.track_full IS NOT NULL
+), filtered AS (
+    -- Spatial candidates only narrow the work. Apply the filters here,
+    -- to every saved part, including parts outside the requested area.
+    SELECT a.*, saved.lines, saved.sports AS line_sports
+    FROM permitted a
     CROSS JOIN LATERAL (
         SELECT array_agg(geom ORDER BY id) AS lines,
                array_agg(jsonb_build_array(sport_type, sub_type) ORDER BY id) AS sports
         FROM public.skadia_filtered_map_lines($2)
         WHERE user_id IS NOT DISTINCT FROM $1 AND activity_id = a.id
     ) saved
+    WHERE saved.lines IS NOT NULL
+), settings AS MATERIALIZED (
+    SELECT skadia_map_jump_limit($2) AS gap
+), recordings AS MATERIALIZED (
+    -- Clip all stored lines of a recording against its current track once.
+    -- The ordinal returned by the function refers to the same saved row in
+    -- both arrays, even when a jump splits it into several lines.
+    SELECT a.id, a.parent_id, a.outing_id, a.is_electric, a.num_sessions, visible.geom, visible.sports
+    FROM filtered a CROSS JOIN settings f
+    JOIN activity_tracks t ON t.activity_id = a.id AND t.track_full IS NOT NULL
     CROSS JOIN LATERAL (
         SELECT ST_Collect(v.geom ORDER BY v.ord) AS geom,
-               jsonb_agg(DISTINCT saved.sports[v.line_no] ORDER BY saved.sports[v.line_no]) AS sports
-        FROM skadia_visible_map_lines(saved.lines, t.track_full, NULL, f.gap)
+               jsonb_agg(DISTINCT a.line_sports[v.line_no] ORDER BY a.line_sports[v.line_no]) AS sports
+        FROM skadia_visible_map_lines(a.lines, t.track_full, NULL, f.gap)
              WITH ORDINALITY v(line_no, geom, ord)
     ) visible
     WHERE visible.geom IS NOT NULL

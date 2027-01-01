@@ -500,3 +500,21 @@ func TestMapSearchRangeTimezones(t *testing.T) {
 		t.Fatal("missing zone inherited from another outing")
 	}
 }
+
+func TestMapSearchFiltersBeforeHighlight(t *testing.T) {
+	f := newMapFixture(t)
+	hit := f.track("running", "LINESTRING(11.995 42,12 42,12.005 42,12.01 42)", nil)
+	other := f.track("cycling", mapCrossing, nil)
+	reader := f.boundReader()
+	const filter = `,"filters":{"sport_type":"running"}`
+	page := reader.page(mapCircle, filter, 1)
+	if page.Items[0].ID != hit {
+		t.Fatal("filter admitted the wrong spatial candidate")
+	}
+	var detail model.MapSearchDetail
+	reader.request(mapBody(mapCircle, filter+`,"outing_id":"`+hit+`"`), 200, &detail)
+	if len(detail.Lines) != 1 || detail.BBox[2] != 12.01 {
+		t.Fatal("highlight lost the part outside the search area")
+	}
+	reader.request(mapBody(mapCircle, filter+`,"outing_id":"`+other+`"`), 404, nil)
+}
