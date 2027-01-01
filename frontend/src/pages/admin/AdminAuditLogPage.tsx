@@ -35,6 +35,10 @@ const EVENT_TYPES = [
   'api_key_revoked',
   'admin_revoke_api_key',
   'admin_revoke_all_api_keys',
+  'agent_access_created',
+  'agent_access_changed',
+  'agent_access_key_replaced',
+  'agent_access_ended',
 ] as const
 
 const EVENT_COLORS: Record<string, string> = {
@@ -66,6 +70,10 @@ const EVENT_COLORS: Record<string, string> = {
   api_key_revoked: 'bg-orange-500/10 text-orange-600 dark:text-orange-400',
   admin_revoke_api_key: 'bg-red-500/10 text-red-600 dark:text-red-400',
   admin_revoke_all_api_keys: 'bg-red-500/10 text-red-600 dark:text-red-400',
+  agent_access_created: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
+  agent_access_changed: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
+  agent_access_key_replaced: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
+  agent_access_ended: 'bg-orange-500/10 text-orange-600 dark:text-orange-400',
 }
 
 const PAGE_SIZE = 50

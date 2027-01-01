@@ -64,6 +64,11 @@ func (h *Handler) AgentRoutes() http.Handler {
 	r.Get("/rights-catalog", h.GetAgentRightsCatalog)
 	r.Get("/accesses/assistant", h.GetAssistantAccess)
 	r.Put("/accesses/assistant", h.PutAssistantAccess)
+	r.Get("/accesses", h.ListExternalAccesses)
+	r.Post("/accesses", h.CreateExternalAccess)
+	r.Put("/accesses/{id}", h.PutExternalAccess)
+	r.Post("/accesses/{id}/key", h.ReplaceExternalAccessKey)
+	r.Delete("/accesses/{id}", h.EndExternalAccess)
 	return r
 }
 
@@ -143,11 +148,9 @@ func (h *Handler) PutAssistantAccess(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "read_scopes, write_enabled and allowed_write_tools are required", r.URL.Path)
 		return
 	}
-	settings := agent.AccessSettings{WriteEnabled: *req.WriteEnabled, AllowedWriteTools: *req.AllowedWriteTools}
-	for _, scope := range *req.ReadScopes {
-		settings.ReadScopes = append(settings.ReadScopes, agent.ReadScope(scope))
-	}
-	h.saveAssistantAccess(w, r, userID, settings)
+	h.saveAssistantAccess(w, r, userID, agent.AccessSettings{
+		ReadScopes: readScopesFrom(*req.ReadScopes), WriteEnabled: *req.WriteEnabled, AllowedWriteTools: *req.AllowedWriteTools,
+	})
 }
 
 func (h *Handler) loadAssistantAccess(w http.ResponseWriter, r *http.Request, userID string) (agent.AccessSettings, bool) {
@@ -170,16 +173,8 @@ func (h *Handler) saveAssistantAccess(w http.ResponseWriter, r *http.Request, us
 	if !ok {
 		return
 	}
-	// Only switching something on needs the capability. A stored value may be
-	// sent back, or nothing could be saved while the capability is missing.
-	for _, scope := range agent.ReadScopes() {
-		if scope.RequiredCapability == "" || !slices.Contains(next.ReadScopes, scope.ID) || slices.Contains(current.ReadScopes, scope.ID) {
-			continue
-		}
-		if reason := h.featureNotAvailableReasonWithContext(r.Context(), scope.RequiredCapability); reason != "" {
-			writeFeatureUnavailable(w, r, scope.RequiredCapability, reason)
-			return
-		}
+	if !h.admitReadScopes(w, r, next.ReadScopes, current.ReadScopes) {
+		return
 	}
 	if next.WriteEnabled && !current.WriteEnabled {
 		if reason := h.featureNotAvailableReasonWithContext(r.Context(), capabilities.KeyAIAgent); reason != "" {
@@ -188,16 +183,30 @@ func (h *Handler) saveAssistantAccess(w http.ResponseWriter, r *http.Request, us
 		}
 	}
 	next = h.knownAccessSettings(r.Context(), next)
-	stored := database.AgentAccess{WriteEnabled: next.WriteEnabled, AllowedWriteTools: next.AllowedWriteTools}
-	for _, scope := range next.ReadScopes {
-		stored.ReadScopes = append(stored.ReadScopes, string(scope))
-	}
+	stored := database.AgentAccess{ReadScopes: scopeNames(next.ReadScopes), WriteEnabled: next.WriteEnabled, AllowedWriteTools: next.AllowedWriteTools}
 	if err := h.DB.SaveAssistantAccess(r.Context(), userID, stored); err != nil {
 		slog.Error("save assistant access failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to save the rights of the assistant", r.URL.Path)
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, h.assistantAccessResponse(r.Context(), next))
+}
+
+// admitReadScopes checks that this installation serves what an access newly
+// reads, or answers the request. Only switching something on needs the
+// capability. A stored value may be sent back, or nothing could be saved while
+// the capability is missing.
+func (h *Handler) admitReadScopes(w http.ResponseWriter, r *http.Request, next, current []agent.ReadScope) bool {
+	for _, scope := range agent.ReadScopes() {
+		if scope.RequiredCapability == "" || !slices.Contains(next, scope.ID) || slices.Contains(current, scope.ID) {
+			continue
+		}
+		if reason := h.featureNotAvailableReasonWithContext(r.Context(), scope.RequiredCapability); reason != "" {
+			writeFeatureUnavailable(w, r, scope.RequiredCapability, reason)
+			return false
+		}
+	}
+	return true
 }
 
 func (h *Handler) checkAccessNames(ctx context.Context, settings agent.AccessSettings) error {

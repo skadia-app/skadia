@@ -17,6 +17,7 @@
 *.created_at time
 *.updated_at time
 answer.created_at time
+answer.key_created_at time
 answer.updated_at time
 automation_rules.last_evaluated_at time
 *.computed_at time
@@ -156,6 +157,8 @@ workshop_requests.digest secret
 /api/v1/gear/{id}/chain-rotation/swap.last_swapped_at time
 /api/v1/auth/mobile/exchange.refresh_token secret
 /api/v1/auth/api-keys.key secret
+/api/v1/agent/accesses.key secret
+/api/v1/agent/accesses/{id}/key.key secret
 
 # The server logs a sign-in after its answer, next to the following request.
 auth_audit_log.id number

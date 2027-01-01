@@ -13911,6 +13911,10 @@
       "unknown": "Evento sconosciuto",
       "api_key_created": "Chiave API creata",
       "api_key_revoked": "Chiave API revocata",
+      "agent_access_created": "Accesso per agente esterno creato",
+      "agent_access_changed": "Accesso per agente esterno modificato",
+      "agent_access_key_replaced": "Chiave dell’agente esterno sostituita",
+      "agent_access_ended": "Accesso per agente esterno terminato",
       "admin_revoke_api_key": "Admin: chiave API revocata",
       "admin_revoke_all_api_keys": "Admin: tutte le chiavi API revocate"
     },
