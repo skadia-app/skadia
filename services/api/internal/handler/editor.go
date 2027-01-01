@@ -631,6 +631,10 @@ func (h *Handler) applySidecarEdits(ctx context.Context, activityID, userID stri
 			if err := h.applyHREditsToStreams(ctx, tx, activityID, original, modified); err != nil {
 				return fmt.Errorf("apply HR edits: %w", err)
 			}
+			// The training load comes from the heart rate, too.
+			if err := database.QueueStreamChangeTx(ctx, tx, activityID, userID); err != nil {
+				return err
+			}
 		}
 		if gpsChanged {
 			return h.DB.RebuildEditedActivityTrackTx(ctx, tx, activityID, userID, original, modified)
@@ -641,12 +645,13 @@ func (h *Handler) applySidecarEdits(ctx context.Context, activityID, userID stri
 		return err
 	}
 	if gpsChanged {
-		h.DB.StartQueuedRecompute(ctx, userID)
 		if err := h.DB.RebuildActivityHeatmapAtomic(ctx, userID, activityID); err != nil {
 			slog.Error("editor: rebuild heatmap failed", "id", activityID, "error", err)
 		}
 	}
 	if haveStreams && (gpsChanged || hasHR) {
+		// Last: new totals queue the recompute again.
+		defer h.DB.StartQueuedRecompute(ctx, userID)
 		if err := h.recalcActivityMetricsFromStreams(ctx, activityID, userID); err != nil {
 			return fmt.Errorf("recalc metrics: %w", err)
 		}

@@ -92,6 +92,12 @@ func enqueueDerivedRecomputeTx(ctx context.Context, tx pgx.Tx, activityID, userI
 	return err
 }
 
+// QueueStreamChangeTx is enqueueDerivedRecomputeTx for a change of the stored
+// points outside this package.
+func QueueStreamChangeTx(ctx context.Context, tx pgx.Tx, activityID, userID string) error {
+	return enqueueDerivedRecomputeTx(ctx, tx, activityID, userID, false)
+}
+
 // queueTrackRebuildTx is enqueueDerivedRecomputeTx for a change of the recording
 // or of the part of it the activity shows: the job also rebuilds the track, the
 // heatmap, the places, the surfaces and the lifts.

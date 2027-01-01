@@ -27,6 +27,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -230,6 +231,40 @@ func TestApplyEditsWithoutMapData(t *testing.T) {
 				t.Errorf("after the queued job: %+v, want %+v", got, tc.want)
 			}
 		})
+	}
+}
+
+// The training load counts the heart rate, so smoothing it renews the load, also
+// of a recording without a distance, whose totals stay the same.
+func TestHeartRateSmoothingRenewsLoad(t *testing.T) {
+	f := userDataFixture{newEditWindowFixture(t)}
+	spike := editWindowBase.Add(7 * time.Minute)
+	raw := regexp.MustCompile(`<Position>.*?</Position>|<DistanceMeters>.*?</DistanceMeters>`).ReplaceAllString(string(buildEditWindowTCX()), "")
+	before, after, found := strings.Cut(raw, "<Time>"+spike.Format(time.RFC3339)+"</Time>")
+	if !found {
+		t.Fatalf("no track point at %s", spike)
+	}
+	after = strings.Replace(after, "<Value>120</Value>", "<Value>190</Value>", 1)
+	id := f.importedFile(t, "tcx", []byte(before+"<Time>"+spike.Format(time.RFC3339)+"</Time>"+after))
+	f.exec(t, `DELETE FROM background_jobs WHERE user_id = $1`, f.userID)
+	f.exec(t, `DELETE FROM activity_derived_recompute_queue WHERE user_id = $1`, f.userID)
+	f.putDraft(t, id, []editor.Edit{{Type: editor.EditTypeHRSpikeSmooth, Method: "interpolate", Timestamps: []string{spike.Format(time.RFC3339)}}})
+	withoutMapData(t, f.h)
+	f.h.PMC = &pmc.Service{DB: f.h.DB}
+	load := func() (tss float64) {
+		t.Helper()
+		if err := f.pool.QueryRow(t.Context(), `SELECT COALESCE(computed_tss, 0) FROM activities WHERE id = $1`, id).Scan(&tss); err != nil {
+			t.Fatal(err)
+		}
+		return tss
+	}
+	f.request(t, f.h.ApplyActivityEdits, http.MethodPost, "/api/v1/activities/"+id+"/edits/apply", id, "")
+	withSpike := load()
+	if left := f.runQueuedRecompute(t); left != 0 {
+		t.Errorf("%d rows left in the queue", left)
+	}
+	if got := load(); got <= 0 || got >= withSpike {
+		t.Errorf("load = %v after smoothing a spike, %v before", got, withSpike)
 	}
 }
 
