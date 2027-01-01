@@ -73,4 +73,4 @@
 - Trip search — intermediate point, radius, control circle.
 - Trip search — passage, Between A and B, Show section.
 - Saved checkpoint course.
-- Dashboard: latest trip, recent, to do, without lifts, usual HRV = “usual for you” (mean of the 60 days before, not “baseline”).
+- Dashboard: latest trip, recent, to do, without lifts, usual HRV = “usual for you” (mean of the 60 days before, not “baseline”). HRV levels = low / unbalanced / balanced, normal range = “normal 55 to 67 ms”, readiness factors = Sleep, HRV, Load, Recovery, measures = Time, Distance, Ascent, Descent.

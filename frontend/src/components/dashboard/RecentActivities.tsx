@@ -6,15 +6,27 @@ import type { ActivitySummary } from '@/api/activitySummary'
 import { fetchTrackPreviews, type TrackPreviewItem } from '@/api/heatmap'
 import { SportIcon } from '@/components/SportIcon'
 import { trackShapes } from '@/lib/trackShapes'
-import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useAccountToday } from '@/providers/UserProvider'
-import { activityDay, activityTitle } from './activityFacts'
-import { Section } from './Section'
+import { activityTitle } from './activityFacts'
+import { useMeasureText, type Measure } from './measures'
+import { activityDay } from './relativeDay'
+import { Row, Rows } from './Row'
+import { ACTION_CLASS, Section } from './Section'
 import { SectionError } from './SectionError'
 
-/** The newest activities with the shape of their tracks. */
-export function RecentActivities({ activities }: { activities: ActivitySummary[] }) {
+/** The newest activities with the shape of their tracks and the chosen measure. */
+export function RecentActivities({
+  activities,
+  measure,
+  className,
+}: {
+  activities: ActivitySummary[]
+  measure: Measure
+  className?: string
+}) {
   const { t } = useTranslation()
+  const today = useAccountToday()
+  const text = useMeasureText()
   const ids = activities.map(({ id }) => id)
   const { data, isPending, isError, refetch } = useQuery({
     queryKey: ['activities', 'track-previews', ids],
@@ -22,32 +34,46 @@ export function RecentActivities({ activities }: { activities: ActivitySummary[]
   })
   const previews = useMemo(() => new Map(data?.items.map(item => [item.id, item])), [data])
 
+  /** The chosen measure, or else the duration. */
+  function value(activity: ActivitySummary) {
+    const { distance_m, elevation_gain_m, elevation_loss_m, deducted } = previews.get(activity.id)?.without_lifts ?? {}
+    const chosen = { time: null, distance: distance_m, ascent: elevation_gain_m, descent: elevation_loss_m }[measure]
+    if (chosen) return `${text.value(measure, chosen)}${deducted ? ` ${t('dashboardPage.withoutLifts')}` : ''}`
+    if (measure !== 'time' && isPending) return ''
+    return activity.moving_time_s ? text.value('time', activity.moving_time_s) : ''
+  }
+
   return (
     <Section
       title={t('dashboardPage.recent')}
+      className={className}
       action={
-        <Link to="/activities" className="text-sm font-medium text-accent-600 hover:underline dark:text-accent-400">
+        <Link to="/activities" className={ACTION_CLASS}>
           {t('dashboardPage.allActivities')}
         </Link>
       }
     >
-      <ul className="-mx-4 flex snap-x scroll-px-4 gap-5 overflow-x-auto px-4 pb-2 lg:mx-0 lg:grid lg:grid-cols-5 lg:px-0">
+      <Rows>
         {activities.map(activity => (
-          <li key={activity.id} className="w-40 shrink-0 snap-start sm:w-48 lg:w-auto">
-            <RecentActivity activity={activity} preview={previews.get(activity.id)} pending={isPending} />
-          </li>
+          <Row
+            key={activity.id}
+            to={`/activities/${activity.id}`}
+            icon={<Shape activity={activity} preview={previews.get(activity.id)} pending={isPending} />}
+            title={activityTitle(activity)}
+            value={
+              <span className="inline-block text-right first-letter:uppercase">
+                {[activityDay(activity, today), value(activity)].filter(Boolean).join(', ')}
+              </span>
+            }
+          />
         ))}
-      </ul>
-      {isError && !data && (
-        <div className="mt-3">
-          <SectionError message={t('dashboardPage.errors.previews')} onRetry={refetch} />
-        </div>
-      )}
+      </Rows>
+      {isError && !data && <SectionError message={t('dashboardPage.errors.previews')} onRetry={refetch} />}
     </Section>
   )
 }
 
-function RecentActivity({
+function Shape({
   activity,
   preview,
   pending,
@@ -56,71 +82,30 @@ function RecentActivity({
   preview: TrackPreviewItem | undefined
   pending: boolean
 }) {
-  const { t } = useTranslation()
-  const today = useAccountToday()
-  const { formatDistance, formatElevation } = useUnitFormatters()
   const shape = useMemo(() => trackShapes([preview?.track_geojson]), [preview?.track_geojson])
-  const { distance_m, elevation_gain_m, elevation_loss_m, deducted } = preview?.without_lifts ?? {}
-
   return (
-    <Link
-      to={`/activities/${activity.id}`}
-      className="group block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT"
-    >
-      <span aria-hidden="true" className="mb-3 flex h-24 items-center justify-center text-accent-DEFAULT">
-        {shape ? (
-          <svg
-            viewBox={shape.viewBox}
-            className="h-full w-full"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={1.75}
-            strokeLinejoin="round"
-            strokeLinecap="round"
-          >
-            <path d={shape.paths[0]} vectorEffect="non-scaling-stroke" />
-          </svg>
-        ) : (
-          !pending && (
-            <SportIcon
-              sport={activity.sport_type}
-              subType={activity.sub_type}
-              isElectric={activity.is_electric}
-              className="h-10 w-10 text-neutral-400 dark:text-neutral-500"
-            />
-          )
-        )}
-      </span>
-      <span className="line-clamp-2 text-sm wrap-anywhere font-semibold text-neutral-900 group-hover:text-accent-DEFAULT dark:text-neutral-100">
-        {activityTitle(activity)}
-      </span>
-      <span className="mt-0.5 block text-sm tabular-nums text-neutral-600 dark:text-neutral-400">
-        {activityDay(activity, today)}
-        {!!distance_m && (
-          <>
-            <br />
-            {formatDistance(distance_m)}
-          </>
-        )}
-        {!!elevation_gain_m && (
-          <>
-            <br />
-            {t('dashboardPage.ascentValue', { value: formatElevation(elevation_gain_m) })}
-          </>
-        )}
-        {!!elevation_loss_m && (
-          <>
-            <br />
-            {t('dashboardPage.descentValue', { value: formatElevation(elevation_loss_m) })}
-          </>
-        )}
-        {deducted && (
-          <>
-            <br />
-            {t('dashboardPage.withoutLifts')}
-          </>
-        )}
-      </span>
-    </Link>
+    <span aria-hidden="true" className="flex h-7 w-9 shrink-0 items-center justify-center">
+      {shape ? (
+        <svg
+          viewBox={shape.viewBox}
+          className="h-full w-full overflow-visible stroke-accent-DEFAULT"
+          fill="none"
+          strokeWidth={1.75}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        >
+          <path d={shape.paths[0]} vectorEffect="non-scaling-stroke" />
+        </svg>
+      ) : (
+        !pending && (
+          <SportIcon
+            sport={activity.sport_type}
+            subType={activity.sub_type}
+            isElectric={activity.is_electric}
+            className="size-5.5 text-neutral-600 dark:text-neutral-400"
+          />
+        )
+      )}
+    </span>
   )
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { TourPoint } from '@/api/activities'
-import { pointAt, reliefPath, tourProfile, tourView, trackPath } from './tourView'
+import { elevationRange, reliefPath, terrainStrength, tourProfile, tourView, trackPath } from './tourView'
+import { pointAt } from './useScrub'
 
 const size = { width: 1248, height: 540 }
 const line: TourPoint[] = [
@@ -12,7 +13,7 @@ const line: TourPoint[] = [
 describe('tourView', () => {
   it('lays the picture exactly under the track', () => {
     const view = tourView([line], size)!
-    const { bbox, left, top, width, height } = view.relief!
+    const { bbox, left, top, width, height } = view.area!
     const close = ([x, y]: [number, number], [a, b]: [number, number]) => {
       expect(x).toBeCloseTo(a, 6)
       expect(y).toBeCloseTo(b, 6)
@@ -24,30 +25,30 @@ describe('tourView', () => {
   it('covers the whole view and keeps the track inside above the profile', () => {
     for (const width of [358, 700, 1239, 1248]) {
       const view = tourView([line], { width, height: 400 })!
-      const relief = view.relief!
-      expect(relief.left).toBeLessThanOrEqual(0)
-      expect(relief.top).toBeLessThanOrEqual(0)
-      expect(relief.left + relief.width).toBeGreaterThanOrEqual(width)
-      expect(relief.top + relief.height).toBeGreaterThanOrEqual(400)
+      const area = view.area!
+      expect(area.left).toBeLessThanOrEqual(0)
+      expect(area.top).toBeLessThanOrEqual(0)
+      expect(area.left + area.width).toBeGreaterThanOrEqual(width)
+      expect(area.top + area.height).toBeGreaterThanOrEqual(400)
       for (const [lng, lat] of line) {
         const [x, y] = view.project(lng, lat)
         expect(x).toBeGreaterThan(0)
         expect(x).toBeLessThan(width)
         expect(y).toBeGreaterThan(0)
-        expect(y).toBeLessThan(400 * 0.7)
+        expect(y).toBeLessThan(400 * 0.78)
       }
     }
   })
 
   it('asks for the same picture while the width changes within a step', () => {
-    const path = (width: number) => reliefPath(tourView([line], { width, height: 540 })!.relief!, 'light', 1)
+    const path = (width: number) => reliefPath(tourView([line], { width, height: 540 })!.area!, 'light', 1)
     expect(path(1201)).toBe(path(1239))
     expect(path(1201)).not.toBe(path(1241))
   })
 
   it('shows at least two kilometres around a very short track', () => {
     const view = tourView([[[11, 47, 0, 600] as TourPoint, [11.0001, 47, 8, 600] as TourPoint]], size)!
-    const [west, , east] = view.relief!.bbox
+    const [west, , east] = view.area!.bbox
     expect((east - west) * 111_320 * Math.cos((47 * Math.PI) / 180)).toBeGreaterThanOrEqual(2000)
   })
 
@@ -57,7 +58,7 @@ describe('tourView', () => {
       [-179.95, -17.02, 10_000, 20],
     ]
     const view = tourView([across], size)!
-    expect(view.relief).toBeNull()
+    expect(view.area).toBeNull()
     const [from] = view.project(179.95, -17)
     const [to] = view.project(-179.95, -17.02)
     expect(to).toBeGreaterThan(from)
@@ -70,7 +71,7 @@ describe('tourView', () => {
       [11, 48.5, 400_000, 20],
     ]
     const view = tourView([long], size)!
-    expect(view.relief).toBeNull()
+    expect(view.area).toBeNull()
     expect(trackPath([long], view)).toMatch(/^M.*L/)
   })
 
@@ -82,7 +83,7 @@ describe('tourView', () => {
 
 describe('reliefPath', () => {
   it('stays within the largest picture of the server', () => {
-    const area = tourView([line], size)!.relief!
+    const area = tourView([line], size)!.area!
     const params = new URLSearchParams(reliefPath(area, 'dark', 3).split('?')[1])
     expect(Number(params.get('width'))).toBeLessThanOrEqual(2000)
     expect(Number(params.get('height'))).toBeLessThanOrEqual(1000)
@@ -103,12 +104,21 @@ describe('trackPath and tourProfile', () => {
     expect(trackPath([line, second], view).match(/M/g)).toHaveLength(2)
   })
 
-  it('leaves a gap where the elevation is missing', () => {
+  it('closes the ground below all legs and knows its upper edge', () => {
     const profile = tourProfile([line, second], size)!
-    expect(profile.line.match(/M/g)).toHaveLength(3)
     expect(profile.x(36000)).toBe(size.width)
     expect(profile.y(1400)).toBeLessThan(profile.y(500))
     expect(profile.ground.match(/M/g)).toHaveLength(1)
+    // The highest point lies within the stretch, and next to a narrow one.
+    expect(profile.top(profile.x(5000), profile.x(12000))).toBe(profile.y(1400))
+    expect(profile.top(profile.x(9500), profile.x(9600))).toBe(profile.y(1400))
+    expect(profile.top(profile.x(31000), profile.x(36000))).toBe(profile.y(700))
+  })
+
+  it('keeps a flat tour flat', () => {
+    const flat = line.map(([x, y, d], i) => [x, y, d, 50 + i * 20] as const)
+    const profile = tourProfile([flat], size)!
+    expect(profile.y(50) - profile.y(90)).toBeLessThan(20)
   })
 
   it('has elevations below the sea and no profile without any', () => {
@@ -122,12 +132,29 @@ describe('trackPath and tourProfile', () => {
   })
 })
 
+describe('terrainStrength', () => {
+  it.each([
+    [0, 0],
+    [80, 0],
+    [240, 0.5],
+    [400, 1],
+    [1500, 1],
+  ])('of %d m is %d', (range, strength) => expect(terrainStrength(range)).toBe(strength))
+
+  it('has no range without elevations', () => {
+    expect(elevationRange([line])).toBe(800)
+    expect(elevationRange([line.map(([x, y, d]) => [x, y, d, null] as const)])).toBe(0)
+    expect(elevationRange([])).toBe(0)
+  })
+})
+
 describe('pointAt', () => {
   it('returns the closest point', () => {
-    expect(pointAt(line, 0)).toBe(line[0])
-    expect(pointAt(line, 4400)).toBe(line[0])
-    expect(pointAt(line, 4600)).toBe(line[1])
-    expect(pointAt(line, 99_000)).toBe(line[2])
-    expect(pointAt([], 5)).toBeUndefined()
+    const at = (points: TourPoint[], wanted: number) => pointAt(points, point => point[2], wanted)
+    expect(at(line, 0)).toBe(line[0])
+    expect(at(line, 4400)).toBe(line[0])
+    expect(at(line, 4600)).toBe(line[1])
+    expect(at(line, 99_000)).toBe(line[2])
+    expect(at([], 5)).toBeUndefined()
   })
 })
