@@ -128,10 +128,16 @@ func (r *ImportResult) SkipDeleted(ctx context.Context, tracker *database.Import
 	case !errors.Is(err, importer.ErrDeletedRecording):
 		return false
 	}
+	r.LeaveOut(ctx, tracker, reason, name())
+	return true
+}
+
+// LeaveOut records an item that is left out because of what the account
+// deleted, for one of the Review reasons. name identifies it.
+func (r *ImportResult) LeaveOut(ctx context.Context, tracker *database.ImportTracker, reason, name string) {
 	r.Skipped++
 	tracker.Skipped(ctx, "deleted", nil)
-	AddReview(&r.Review, reason, name())
-	return true
+	AddReview(&r.Review, reason, name)
 }
 
 // CountReplacedLegs runs once per file, even if several source rows
@@ -220,6 +226,7 @@ const (
 	ReviewNotTrimmed    = "not_trimmed"         // the period the service lists does not fit the recording, which was stored as a whole
 	ReviewSameRecording = "shared_recording"    // the activity shares its recording with one just created and was not created itself
 	ReviewDeleted       = "deleted"             // the activity was deleted in Skadia and not created again
+	ReviewRouteDeleted  = "route_deleted"       // the route was deleted in Skadia and not created again
 	ReviewLegsKept      = "legs_kept"           // the multisport activity was deleted but not its legs, so it was not created again
 	ReviewIDTaken       = "id_taken"            // another activity already has the ID the service gave this one
 	ReviewProfileFTP    = "profile_ftp"         // the FTP of the profile was kept and may not be that for cycling
