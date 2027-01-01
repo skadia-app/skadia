@@ -853,8 +853,12 @@ const modeWaiting = `SELECT coalesce(string_agg(format('%s %s', n, queue), ', ')
 UNION ALL SELECT 'task_schedules', count(*) FROM task_schedules WHERE next_trigger='manual' OR rerun_requested
 UNION ALL SELECT 'activity_derived_recompute_queue', count(*) FROM activity_derived_recompute_queue
 UNION ALL SELECT 'activity_value_transitions', count(*) FROM activity_value_transitions WHERE failed_code IS NULL
+UNION ALL SELECT 'activity_sport_changes', count(*) FROM activity_sport_changes c JOIN activities a ON a.id=c.activity_id JOIN users u ON u.id=a.user_id WHERE c.retry_at <= now() AND u.deleted_at IS NULL
 UNION ALL SELECT 'counting_changes', count(*) FROM counting_changes
+UNION ALL SELECT 'counting_companion_changes', count(*) FROM counting_companion_changes
 UNION ALL SELECT 'privacy_track_refreshes', count(*) FROM privacy_track_refreshes
+UNION ALL SELECT 'recording_group_members', count(*) FROM recording_group_members m JOIN recording_groups g ON g.id=m.group_id JOIN users u ON u.id=g.user_id WHERE m.sport_sync='new' AND u.deleted_at IS NULL
+UNION ALL SELECT 'segment_effort_zone_checks', count(*) FROM segment_effort_zone_checks
 UNION ALL SELECT 'segment_recalculation_runs', count(*) FROM segment_recalculation_runs WHERE status IN ('queued','running')
 UNION ALL SELECT 'garmin_import_jobs', count(*) FROM garmin_import_jobs WHERE status IN ('pending','running')
 UNION ALL SELECT 'strava_import_jobs', count(*) FROM strava_import_jobs WHERE status IN ('pending','running')
