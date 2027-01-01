@@ -1035,6 +1035,7 @@ func TestAccountModeMasks(t *testing.T) {
 		{"/x.list set", `{"list":["p","q"],"rest":[1,2]}`, `{"list":["q","p"],"rest":[1,2]}`, `{"list":["p","q"],"rest":[2,1]}`},
 		{"/x.* set", `{"list":["p","q"]}`, `{"list":["q","p"]}`, `{"list":["p","p"]}`},
 		{"/x.* pair", `{"n_a":1,"n_b":2,"m_a":3,"m_b":4}`, `{"n_a":2,"n_b":1,"m_a":4,"m_b":3}`, `{"n_a":2,"n_b":1,"m_a":3,"m_b":4}`},
+		{"/x.list set\n/x.id number", `{"list":[{"id":5,"kind":"p"},{"id":6,"kind":"q"}]}`, `{"list":[{"id":5,"kind":"q"},{"id":6,"kind":"p"}]}`, `{"list":[{"id":5,"kind":"p"},{"id":6,"kind":"p"}]}`},
 		{"/x.ref id", `{"ref":"` + one + `"}`, `{"ref":"` + two + `"}`, `{"ref":""}`},
 		{"/x.state any", `{"state":"p","kept":1}`, `{"kept":1}`, `{"state":"p","kept":2}`},
 		{"/x.due later 1h,2h", `{"due":"` + in(time.Hour) + `"}`, `{"due":"` + in(2*time.Hour) + `"}`, `{"due":"` + in(3*time.Hour) + `"}`},

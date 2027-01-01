@@ -365,3 +365,7 @@ answer.last_success time
 /api/v1/admin/geodata/areas/{id}/{action}.older_content any
 /api/v1/admin/geodata/areas/{id}/{action}.state any
 /api/v1/admin/geodata/areas/{id}/{action}.working_job_id any
+# Entries of the log are written after the answer, so that two requests in a
+# row may change places.
+/api/v1/admin/audit-log.entries set
+/api/v1/admin/audit-log.id number
