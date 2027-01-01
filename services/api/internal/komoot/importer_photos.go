@@ -87,31 +87,13 @@ func (i *PhotosImporter) Import(ctx context.Context, p KomootImportParams) (*Kom
 			urlPath, _, _ := strings.Cut(imageURL, "?")
 			contentType, _ := photofile.DetectMediaType(data, urlPath)
 
-			// EXIF: extract taken_at and GPS coords
-			takenAt, lat, lng := photofile.ExtractEXIF(data, contentType)
-
-			// Fallback GPS from cover_image location field
-			var locationSource string
-			if lat != nil {
-				locationSource = "exif"
-			} else if item.Location != nil &&
-				(item.Location.Lat != 0 || item.Location.Lng != 0) {
-				la := item.Location.Lat
-				lo := item.Location.Lng
-				lat = &la
-				lng = &lo
-				locationSource = "activity_track"
-			}
-			// else: no coordinates at all — locationSource stays "" and lat/lng stay nil
-
 			photoMeta := importer.PhotoMetadata{
 				OriginalFilename: photoFilename,
 				ContentType:      contentType,
-				TakenAt:          takenAt,
-				Lat:              lat,
-				Lng:              lng,
-				LocationSource:   locationSource,
 				SourcePlatform:   "komoot",
+			}
+			if at := item.Location; at != nil && (at.Lat != 0 || at.Lng != 0) {
+				photoMeta.Lat, photoMeta.Lng = &at.Lat, &at.Lng
 			}
 
 			photoResult, photoErr := p.ImportService.ProcessPhoto(ctx, p.UserID, activityID, data, photoMeta)

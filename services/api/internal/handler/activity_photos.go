@@ -16,7 +16,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bep/imagemeta"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 
@@ -776,63 +775,6 @@ func fileExtForContentType(ct, originalFilename string) string {
 	default:
 		return ".jpg"
 	}
-}
-
-// extractExifData versucht GPS-Koordinaten und Aufnahmezeit aus EXIF-Metadaten zu lesen.
-// Unterstuetzt JPEG, PNG, TIFF und WebP. Gibt nil-Werte zurueck wenn kein EXIF vorhanden.
-func extractExifData(data []byte, contentType string) (takenAt *time.Time, lat *float64, lng *float64, locationSource *string) {
-	format := imagemeta.JPEG
-	switch {
-	case strings.Contains(contentType, "image/png"):
-		format = imagemeta.PNG
-	case strings.Contains(contentType, "image/tiff"):
-		format = imagemeta.TIFF
-	case strings.Contains(contentType, "image/webp"):
-		format = imagemeta.WebP
-	case strings.Contains(contentType, "image/heic"),
-		strings.Contains(contentType, "image/heif"):
-		format = imagemeta.HEIF
-	case strings.Contains(contentType, "image/avif"):
-		format = imagemeta.AVIF
-	}
-
-	var tags imagemeta.Tags
-	_, err := imagemeta.Decode(imagemeta.Options{
-		R:           bytes.NewReader(data),
-		ImageFormat: format,
-		Sources:     imagemeta.EXIF,
-		HandleTag: func(info imagemeta.TagInfo) error {
-			tags.Add(info)
-			return nil
-		},
-	})
-	if err != nil {
-		return nil, nil, nil, nil
-	}
-
-	// Aufnahmezeit aus DateTimeOriginal / DateTime
-	if tm, err := tags.GetDateTime(); err == nil && !tm.IsZero() {
-		takenAt = &tm
-	}
-
-	// GPS-Koordinaten
-	if la, lo, err := tags.GetLatLong(); err == nil && (la != 0 || lo != 0) {
-		ls := "exif"
-		lat = &la
-		lng = &lo
-		locationSource = &ls
-	}
-
-	return takenAt, lat, lng, locationSource
-}
-
-// interpolateFromTrack sucht den GPS-Punkt der Aktivitaet zum Zeitpunkt takenAt.
-func (h *Handler) interpolateFromTrack(ctx context.Context, activityID, userID string, takenAt time.Time) (lat *float64, lng *float64) {
-	sp, err := h.DB.GetStreamPointNearTime(ctx, activityID, takenAt)
-	if err != nil || sp == nil {
-		return nil, nil
-	}
-	return sp.Lat, sp.Lng
 }
 
 // serveResolvedFile writes a ResolvedFile to the HTTP response.

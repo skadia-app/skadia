@@ -48,7 +48,13 @@ var ErrActivityPhotoLimitExceeded = importdiag.ErrActivityPhotoLimitExceeded
 type PhotoProcessOptions struct {
 	EnforceActivityPhotoLimit bool
 	NetStorageFileID          string
-	pendingResolutionEffects  *[]func()
+	// FoundByTime says that the activity was found with PhotoSearchTime.
+	FoundByTime bool
+	// ListedByService says that the service lists the photo for the activity. A
+	// photo that an earlier import attached to the whole multisport recording
+	// or to another leg of it then moves to this leg.
+	ListedByService          bool
+	pendingResolutionEffects *[]func()
 }
 
 type ActivityPhotoLimitError struct {

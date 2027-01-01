@@ -39,7 +39,7 @@ func TestInspectActivityPhotoStillImage(t *testing.T) {
 		{"explicit content type", "image/png", "sample.jpeg", "image/png", ".jpeg"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			media := inspectActivityPhoto(context.Background(), data, PhotoMetadata{OriginalFilename: tc.filename, ContentType: tc.contentType})
+			media := inspectActivityPhoto(context.Background(), data, readPhotoFile(data, PhotoMetadata{OriginalFilename: tc.filename, ContentType: tc.contentType}).source)
 			if media.contentType != tc.wantType || media.ext != tc.wantExt || media.isVideo || media.videoMeta != nil || !media.pHashOK || media.pHash != int64(hash) {
 				t.Fatalf("media = %#v", media)
 			}

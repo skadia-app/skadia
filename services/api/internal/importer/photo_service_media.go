@@ -14,7 +14,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/phash"
-	"github.com/skadia-app/skadia/services/api/internal/photofile"
 	_ "golang.org/x/image/tiff"
 	_ "golang.org/x/image/webp"
 )
@@ -29,11 +28,7 @@ type activityPhotoMedia struct {
 }
 
 func inspectActivityPhoto(ctx context.Context, photoBytes []byte, meta PhotoMetadata) activityPhotoMedia {
-	// 2. The source usually had to know the type already.
 	ct := meta.ContentType
-	if ct == "" {
-		ct, _ = photofile.DetectMediaType(photoBytes, meta.OriginalFilename)
-	}
 	ext := fileExtFromContentType(ct, meta.OriginalFilename)
 
 	isVideo := strings.HasPrefix(ct, "video/")

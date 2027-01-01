@@ -26,6 +26,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/photofile/exiftest"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
@@ -720,14 +721,11 @@ func TestProcessPhotoPhashDuplicateAddsMissingExifWithoutWritingOriginal(t *test
 	}
 	beforeFileID := photoFileID(t, pool, created.PhotoID)
 
-	lat, lng := 47.1234, 11.5678
-	second := jpegPhotoTestBytes(t, 24, 24, color.RGBA{R: 20, G: 180, B: 90, A: 255}, 95)
+	lat, lng := 47.25, 11.5
+	second := exiftest.JPEG(t, jpegPhotoTestBytes(t, 24, 24, color.RGBA{R: 20, G: 180, B: 90, A: 255}, 95), exiftest.Tags{Place: &[2]float64{lat, lng}})
 	duplicate, err := svc.ProcessPhoto(ctx, userID, activityID, second, PhotoMetadata{
 		OriginalFilename: "gps.jpg",
 		ContentType:      "image/jpeg",
-		Lat:              &lat,
-		Lng:              &lng,
-		LocationSource:   "exif",
 	})
 	if err != nil {
 		t.Fatalf("ProcessPhoto gps duplicate: %v", err)
@@ -769,13 +767,10 @@ func TestProcessPhotoPhashDuplicateAddsMissingTimestampWithoutOverwritingGps(t *
 	setPhotoPhashThreshold(t, pool, userID, 64)
 
 	lat, lng := 48.1111, 12.2222
-	first := jpegPhotoTestBytes(t, 24, 24, color.RGBA{R: 190, G: 90, B: 30, A: 255}, 80)
+	first := exiftest.JPEG(t, jpegPhotoTestBytes(t, 24, 24, color.RGBA{R: 190, G: 90, B: 30, A: 255}, 80), exiftest.Tags{Place: &[2]float64{lat, lng}})
 	created, err := svc.ProcessPhoto(ctx, userID, activityID, first, PhotoMetadata{
 		OriginalFilename: "gps-first.jpg",
 		ContentType:      "image/jpeg",
-		Lat:              &lat,
-		Lng:              &lng,
-		LocationSource:   "exif",
 	})
 	if err != nil {
 		t.Fatalf("ProcessPhoto created: %v", err)
@@ -793,7 +788,6 @@ func TestProcessPhotoPhashDuplicateAddsMissingTimestampWithoutOverwritingGps(t *
 		TakenAt:          &takenAt,
 		Lat:              &otherLat,
 		Lng:              &otherLng,
-		LocationSource:   "manual",
 	})
 	if err != nil {
 		t.Fatalf("ProcessPhoto timestamp duplicate: %v", err)
@@ -826,30 +820,28 @@ func TestProcessPhotoPhashDuplicateAddsMissingTimestampWithoutOverwritingGps(t *
 	}
 }
 
-func TestProcessPhotoPhashDuplicateAddsMissingLngAndLocationSource(t *testing.T) {
+func TestProcessPhotoPhashDuplicateReplacesHalfAPlace(t *testing.T) {
 	ctx := context.Background()
 	svc, pool, userID, activityID := newPhotoServiceStorageFixture(t)
 	setPhotoPhashThreshold(t, pool, userID, 64)
 
-	lat := 48.1111
 	first := jpegPhotoTestBytes(t, 24, 24, color.RGBA{R: 110, G: 90, B: 180, A: 255}, 80)
 	created, err := svc.ProcessPhoto(ctx, userID, activityID, first, PhotoMetadata{
 		OriginalFilename: "lat-first.jpg",
 		ContentType:      "image/jpeg",
-		Lat:              &lat,
 	})
 	if err != nil {
 		t.Fatalf("ProcessPhoto created: %v", err)
 	}
+	if _, err := pool.Exec(ctx, `UPDATE activity_photos SET lat = 48.1111, location_source = 'activity_track' WHERE id = $1`, created.PhotoID); err != nil {
+		t.Fatal(err)
+	}
 
-	otherLat, lng := 49.9999, 12.2222
-	second := jpegPhotoTestBytes(t, 24, 24, color.RGBA{R: 110, G: 90, B: 180, A: 255}, 95)
+	lat, lng := 49.5, 12.25
+	second := exiftest.JPEG(t, jpegPhotoTestBytes(t, 24, 24, color.RGBA{R: 110, G: 90, B: 180, A: 255}, 95), exiftest.Tags{Place: &[2]float64{lat, lng}})
 	duplicate, err := svc.ProcessPhoto(ctx, userID, activityID, second, PhotoMetadata{
 		OriginalFilename: "lng-source-second.jpg",
 		ContentType:      "image/jpeg",
-		Lat:              &otherLat,
-		Lng:              &lng,
-		LocationSource:   "exif",
 	})
 	if err != nil {
 		t.Fatalf("ProcessPhoto lng/source duplicate: %v", err)
@@ -872,7 +864,7 @@ func TestProcessPhotoPhashDuplicateAddsMissingLngAndLocationSource(t *testing.T)
 		t.Fatalf("select enriched photo metadata: %v", err)
 	}
 	if gotLat != lat {
-		t.Fatalf("lat was overwritten to %f, want original %f", gotLat, lat)
+		t.Fatalf("lat = %f, want %f, as a place is only set as a whole", gotLat, lat)
 	}
 	if gotLng != lng {
 		t.Fatalf("lng = %f, want %f", gotLng, lng)
@@ -888,15 +880,13 @@ func TestResolveQueuedPhotoPreservesQueuedExifMetadata(t *testing.T) {
 
 	takenAt := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Second)
 	lat, lng := 47.123, 11.456
-	body := jpegPhotoTestBytes(t, 24, 24, color.RGBA{R: 20, G: 140, B: 90, A: 255}, 90)
+	body := exiftest.JPEG(t, jpegPhotoTestBytes(t, 24, 24, color.RGBA{R: 20, G: 140, B: 90, A: 255}, 90), exiftest.Tags{
+		Original: takenAt.Format("2006:01:02 15:04:05"), OriginalOffset: "+00:00", Place: &[2]float64{lat, lng},
+	})
 
 	queued, err := svc.ProcessOrphanPhoto(ctx, userID, body, PhotoMetadata{
 		OriginalFilename: "queued-exif.jpg",
 		ContentType:      "image/jpeg",
-		TakenAt:          &takenAt,
-		Lat:              &lat,
-		Lng:              &lng,
-		LocationSource:   "exif",
 	})
 	if err != nil {
 		t.Fatalf("ProcessOrphanPhoto queued: %v", err)
@@ -1136,19 +1126,18 @@ func TestResolveQueuedPhotoRestoresDuplicateEnrichmentWhenQueueResolveFails(t *t
 	created, err := svc.ProcessPhoto(ctx, userID, activityID, first, PhotoMetadata{
 		OriginalFilename: "existing.jpg",
 		ContentType:      "image/jpeg",
-		Lat:              &lat,
 	})
 	if err != nil {
 		t.Fatalf("ProcessPhoto created: %v", err)
 	}
+	if _, err := pool.Exec(ctx, `UPDATE activity_photos SET lat = $2 WHERE id = $1`, created.PhotoID, lat); err != nil {
+		t.Fatal(err)
+	}
 
-	lng := 12.2222
-	second := jpegPhotoTestBytes(t, 24, 24, color.RGBA{R: 120, G: 80, B: 180, A: 255}, 95)
+	second := exiftest.JPEG(t, jpegPhotoTestBytes(t, 24, 24, color.RGBA{R: 120, G: 80, B: 180, A: 255}, 95), exiftest.Tags{Place: &[2]float64{49.9999, 12.2222}})
 	queued, err := svc.ProcessOrphanPhoto(ctx, userID, second, PhotoMetadata{
 		OriginalFilename: "queued-duplicate.jpg",
 		ContentType:      "image/jpeg",
-		Lng:              &lng,
-		LocationSource:   "exif",
 	})
 	if err != nil {
 		t.Fatalf("ProcessOrphanPhoto queued duplicate: %v", err)

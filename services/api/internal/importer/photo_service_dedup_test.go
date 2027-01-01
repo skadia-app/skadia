@@ -8,41 +8,9 @@ import (
 	"image"
 	"image/jpeg"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/skadia-app/skadia/services/api/internal/database"
 )
-
-func TestPhotoDuplicateMetadataEligibility(t *testing.T) {
-	takenAt, coordinate, source := time.Unix(100, 0), 0.0, "exif"
-	complete := database.PhotoHashRow{TakenAt: &takenAt, Lat: &coordinate, Lng: &coordinate, LocationSource: &source}
-	for _, tc := range []struct {
-		meta   PhotoMetadata
-		source string
-	}{
-		{PhotoMetadata{TakenAt: &takenAt}, ""}, {PhotoMetadata{Lat: &coordinate}, ""},
-		{PhotoMetadata{Lng: &coordinate}, ""}, {PhotoMetadata{}, "exif"},
-	} {
-		if !canEnrichActivityPhotoMetadata(database.PhotoHashRow{}, tc.meta, tc.source) {
-			t.Fatalf("missing metadata not eligible: %#v", tc)
-		}
-		if canEnrichActivityPhotoMetadata(complete, tc.meta, tc.source) {
-			t.Fatalf("complete metadata eligible: %#v", tc)
-		}
-	}
-	if canEnrichActivityPhotoMetadata(database.PhotoHashRow{}, PhotoMetadata{}, "") {
-		t.Fatal("empty metadata eligible")
-	}
-	for _, source := range []string{"exif", "activity_track", "manual"} {
-		if sanitizePhotoLocationSource(source) != source {
-			t.Fatalf("valid source rejected: %s", source)
-		}
-	}
-	if sanitizePhotoLocationSource("unknown") != "" {
-		t.Fatal("unknown location source accepted")
-	}
-}
 
 func TestPhotoUniqueHashViolationClassification(t *testing.T) {
 	unique := &pgconn.PgError{Code: "23505", ConstraintName: "activity_photos_user_hash_unique"}
@@ -62,9 +30,6 @@ func TestPhotoDuplicateWithoutHashSkipsLookup(t *testing.T) {
 	result, err := (&Service{}).findActivityPhotoNearDuplicate(context.Background(), activityPhotoImport{})
 	if result != nil || err != nil {
 		t.Fatalf("without hash = %#v, %v", result, err)
-	}
-	if activityIDForStoredPhoto("stored", "requested") != "stored" || activityIDForStoredPhoto("", "requested") != "requested" {
-		t.Fatal("stored activity preference changed")
 	}
 }
 
@@ -96,7 +61,11 @@ func TestPhotoCreateGuardRunsBeforeStorage(t *testing.T) {
 			if err := jpeg.Encode(&data, image.NewRGBA(image.Rect(0, 0, 16, 16)), nil); err != nil {
 				t.Fatal(err)
 			}
-			req := activityPhotoImport{userID: "user-a", activityID: tc.activityID, photoBytes: data.Bytes(), opts: PhotoProcessOptions{EnforceActivityPhotoLimit: tc.enforce}, media: activityPhotoMedia{contentType: "image/jpeg", ext: ".jpg"}}
+			var target *photoHolder
+			if tc.activityID != "" {
+				target = &photoHolder{id: tc.activityID}
+			}
+			req := activityPhotoImport{userID: "user-a", target: target, file: photoFile{data: data.Bytes()}, opts: PhotoProcessOptions{EnforceActivityPhotoLimit: tc.enforce}, media: activityPhotoMedia{contentType: "image/jpeg", ext: ".jpg"}}
 			_, err := svc.createActivityPhoto(context.Background(), req)
 			if err == nil || tc.reject && !errors.Is(err, guardErr) {
 				t.Fatalf("create error = %v", err)

@@ -51,16 +51,13 @@ func TestUploadMediaAutoAssignUsesActivityPhotoDedupPipeline(t *testing.T) {
 
 	second := pngTestImage(t, 48, 48)
 	title := "second activity"
-	takenAt := time.Now().UTC().Truncate(time.Second)
-	lat, lng := 47.1, 11.2
-	source := "exif"
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/upload/media", nil)
 	req = req.WithContext(withUserAndAdmin(req.Context(), userID, false))
 
 	result := h.autoAssignPhoto(req, userID, "activity-b.png", "image/png", second, database.ActivityTimeMatch{
 		ID:    activityB,
 		Title: &title,
-	}, &takenAt, &lat, &lng, &source)
+	})
 
 	if result.Status != "duplicate" {
 		t.Fatalf("autoAssignPhoto status = %q, want duplicate", result.Status)
@@ -108,9 +105,8 @@ func TestUploadedPhotoWithoutCaptureTimeCanBeAssigned(t *testing.T) {
 func TestMediaPhotoQueueMetadataPreservesExifFields(t *testing.T) {
 	takenAt := time.Date(2026, 5, 12, 15, 30, 0, 123, time.UTC)
 	lat, lng := 47.1, 11.2
-	source := "exif"
 
-	meta := mediaPhotoQueueMetadata(&takenAt, &lat, &lng, &source, map[string]any{
+	meta := mediaPhotoQueueMetadata(&takenAt, &lat, &lng, map[string]any{
 		"candidate_ids": []string{"a", "b"},
 	})
 
@@ -161,7 +157,7 @@ func TestUploadMediaAutoAssignSkipsWhenActivityPhotoLimitReached(t *testing.T) {
 	req = req.WithContext(withUserAndAdmin(req.Context(), userID, false))
 	result := h.autoAssignPhoto(req, userID, "new.jpg", "image/jpeg", jpegPatternTestImage(t, 48, 48, 90), database.ActivityTimeMatch{
 		ID: activityID,
-	}, nil, nil, nil, nil)
+	})
 
 	if result.Status != "skipped_limit_reached" {
 		t.Fatalf("autoAssignPhoto status = %q, want skipped_limit_reached", result.Status)
@@ -191,7 +187,7 @@ func TestUploadMediaAutoAssignReportsStorageQuotaExceededStatus(t *testing.T) {
 	req = req.WithContext(withUserAndAdmin(req.Context(), userID, false))
 	result := h.autoAssignPhoto(req, userID, "quota.jpg", "image/jpeg", jpegPatternTestImage(t, 48, 48, 90), database.ActivityTimeMatch{
 		ID: activityID,
-	}, nil, nil, nil, nil)
+	})
 
 	if result.Status != "storage_quota_exceeded" {
 		t.Fatalf("autoAssignPhoto status = %q, want storage_quota_exceeded", result.Status)
