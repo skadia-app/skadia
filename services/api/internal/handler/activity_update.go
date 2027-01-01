@@ -111,7 +111,7 @@ func (h *Handler) UpdateActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.addRelatedRecordings(r.Context(), activity)
+	h.completeActivityDetail(r.Context(), activity)
 
 	httputil.WriteJSON(w, http.StatusOK, activity)
 }

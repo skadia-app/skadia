@@ -1,6 +1,7 @@
 package automation
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -218,7 +219,7 @@ func applyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 		// invocations cannot use partial inputs before import completion.
 		delete(actMap, "rule_pending_import")
 	}
-	if err := injectActivityTrackSpecs(ctx, db.Pool, activityID, actMap, collectTrackGeofences(allRules)); err != nil {
+	if err := collectRecordingReads(allRules).addTo(ctx, db.Pool, userID, []string{activityID}, map[string]map[string]any{activityID: actMap}); err != nil {
 		return false, err
 	}
 	ac.templateOptions, err = templatePreferences(ctx, db, userID)
@@ -535,8 +536,42 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 	return anyMutated, nil
 }
 
-func injectActivityTrackSpecs(ctx context.Context, q database.Querier, id string, input map[string]any, specs []rules.GeofenceTrackSpec) error {
-	return injectTrackSpecs(ctx, q, []string{id}, map[string]map[string]any{id: input}, specs)
+// recordingReads is what rules use that takes a look at the recordings. Their
+// inputs are loaded without it.
+type recordingReads struct {
+	tracks []rules.GeofenceTrackSpec
+	climbs bool
+}
+
+func collectRecordingReads(allRules []model.AutomationRule) recordingReads {
+	return recordingReads{tracks: collectTrackGeofences(allRules), climbs: slices.ContainsFunc(allRules, usesClimbs)}
+}
+
+// usesClimbs reports whether a condition or a template of the rule can name a
+// climb field: climb_count, climb_category_max or has_hc_climb.
+func usesClimbs(r model.AutomationRule) bool {
+	return slices.ContainsFunc([]json.RawMessage{r.Conditions, r.ConditionGroups, r.Branches, r.Actions},
+		func(raw json.RawMessage) bool { return bytes.Contains(raw, []byte("climb")) })
+}
+
+// addTo reads with the rights of the application.
+func (reads recordingReads) addTo(ctx context.Context, q database.Querier, userID string, ids []string, inputs map[string]map[string]any) error {
+	if reads.climbs {
+		if err := database.LeaveLiftsOutOfClimbs(ctx, q, userID, inputs); err != nil {
+			return err
+		}
+	}
+	return injectTrackSpecs(ctx, q, ids, inputs, reads.tracks)
+}
+
+// addToPreview is addTo within a preview transaction, which can have fewer rights.
+func (reads recordingReads) addToPreview(ctx context.Context, tx pgx.Tx, ownClimbs OwnClimbs, userID string, ids []string, inputs map[string]map[string]any) error {
+	if reads.climbs {
+		if err := ownClimbs(ctx, tx, userID, inputs); err != nil {
+			return err
+		}
+	}
+	return injectTrackSpecs(ctx, tx, ids, inputs, reads.tracks)
 }
 
 // Collect only the effective representation, including inactive simulations.

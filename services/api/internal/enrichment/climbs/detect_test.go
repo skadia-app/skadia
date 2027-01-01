@@ -1,4 +1,4 @@
-package enrichment
+package climbs
 
 import (
 	"testing"
@@ -23,7 +23,7 @@ func TestDetectAscentsFromSmoothed_EndsAtLastClimbingPoint(t *testing.T) {
 
 func TestDetectAscentsFromStream_DoesNotBridgeLongRecordingGap(t *testing.T) {
 	base := time.Date(2026, 5, 6, 12, 0, 0, 0, time.UTC)
-	stream := []EnrichmentStreamPoint{
+	stream := []Point{
 		{Time: base, AltitudeM: new(float64(0)), DistanceM: new(float64(0))},
 		{Time: base.Add(1 * time.Second), AltitudeM: new(float64(1)), DistanceM: new(float64(10))},
 		// Ten-minute gap. Without a gap guard this forms one false 120m ascent.
@@ -58,9 +58,9 @@ func TestDetectAscentsFromStream_RemovesTransientAltitudeExcursion(t *testing.T)
 		{292, 407.2}, {299, 408.4}, {306, 413.4},
 		{313, 418.0}, {319, 423.2}, {325, 426.0},
 	}
-	stream := make([]EnrichmentStreamPoint, len(points))
+	stream := make([]Point, len(points))
 	for i, p := range points {
-		stream[i] = EnrichmentStreamPoint{
+		stream[i] = Point{
 			Time:      base.Add(time.Duration(i) * time.Second),
 			AltitudeM: new(p.alt),
 			DistanceM: new(p.dist),

@@ -100,39 +100,21 @@ func getStreamPointNearTime(ctx context.Context, q Querier, activityID string, t
 	return sp, nil
 }
 
-// GetOwnedActivityClimbs reads detected climbs in the activity's account-bound transaction.
+// GetOwnedActivityClimbs reads the athlete's own climbs (loadOwnClimbs) in the activity's account-bound transaction.
 func (db *DB) GetOwnedActivityClimbs(ctx context.Context, userID, activityID string) ([]model.Climb, error) {
 	return readOwnedActivityDetails(db, ctx, userID, activityID, getActivityClimbs)
 }
 
 func getActivityClimbs(ctx context.Context, tx pgx.Tx, activityID string) ([]model.Climb, error) {
-	rows, err := tx.Query(ctx,
-		`SELECT id, climb_number, start_distance_m, end_distance_m, length_m,
-				elevation_gain_m, avg_gradient_pct, max_gradient_pct,
-				COALESCE(category, ''), sport_class
-		 FROM public.activity_climbs
-		 WHERE activity_id = $1
-		 ORDER BY climb_number`,
-		activityID)
+	own, err := loadOwnClimbs(ctx, tx, []string{activityID})
 	if err != nil {
-		return nil, fmt.Errorf("get activity climbs: %w", err)
+		return nil, err
 	}
-	defer rows.Close()
-
-	var climbs []model.Climb
-	for rows.Next() {
-		var c model.Climb
-		if err := rows.Scan(&c.ID, &c.ClimbNumber, &c.StartDistanceM, &c.EndDistanceM,
-			&c.LengthM, &c.ElevationGainM, &c.AvgGradientPct, &c.MaxGradientPct,
-			&c.Category, &c.SportClass); err != nil {
-			return nil, fmt.Errorf("scan activity climb: %w", err)
-		}
-		climbs = append(climbs, c)
+	// The key is the stored id, activityID may be another spelling of it.
+	for _, found := range own {
+		return found, nil
 	}
-	if climbs == nil {
-		climbs = []model.Climb{}
-	}
-	return climbs, rows.Err()
+	return []model.Climb{}, nil
 }
 
 // GetOwnedActivityStops reads detected stops in the activity's account-bound transaction.

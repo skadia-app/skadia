@@ -61,6 +61,9 @@ type EffectiveDetailSources struct {
 	// MovingTimeSource is the effective moving-time source: recording;
 	// file otherwise.
 	MovingTimeSource valuecheck.Source
+	// MovingTimeOrigin says how the moving time of the file came about; empty
+	// when that is unknown.
+	MovingTimeOrigin model.TotalsOrigin
 	// PreferDeviceSpeed selects the device-speed moving time (indoor or
 	// virtual activity), as the check does.
 	PreferDeviceSpeed bool
@@ -94,14 +97,15 @@ func LoadEffectiveDetailSources(ctx context.Context, q Querier, activityID strin
 		r                          effectiveStreamSourceRow
 		elevSource, elevReason     *string
 		movingSource, movingReason *string
+		movingOrigin               *string
 		out                        EffectiveDetailSources
 		isIndoor, isVirtual        bool
 	)
 	dest := append(r.dest(), &elevSource, &elevReason,
-		&movingSource, &movingReason, &isIndoor, &isVirtual)
+		&movingSource, &movingReason, &movingOrigin, &isIndoor, &isVirtual)
 	err := q.QueryRow(ctx, effectiveStreamSourcesSelectSQL+`,
 		       e.source, e.reason_code,
-		       m.source, m.reason_code,
+		       m.source, m.reason_code, m.file_origin,
 		       COALESCE(a.is_indoor, false), COALESCE(a.is_virtual, false)`+effectiveStreamSourcesJoinSQL+`
 		LEFT JOIN public.activity_value_decisions e ON e.activity_id = a.id AND e.metric = 'elevation'
 		LEFT JOIN public.activity_value_decisions m ON m.activity_id = a.id AND m.metric = 'moving_time'
@@ -121,6 +125,7 @@ func LoadEffectiveDetailSources(ctx context.Context, q Querier, activityID strin
 		valuecheck.SourceRecording, valuecheck.SourceDEM)
 	out.MovingTimeSource = effectiveDecisionSource(movingSource, movingReason,
 		valuecheck.SourceRecording)
+	out.MovingTimeOrigin = model.TotalsOrigin(strOrEmpty(movingOrigin))
 	out.PreferDeviceSpeed = isIndoor || isVirtual
 	return out, nil
 }

@@ -9,7 +9,7 @@ import { fmtDuration, fmtNumber, fmtPower } from '@/lib/format'
 import { formatDuration } from '@/lib/utils'
 import { fieldLabel, fieldUnit, formatSpeedValue, cyclesLabel, defaultSpeedMode } from '@/lib/sportFieldLabels'
 import { getSegmentGroup } from '@/lib/sportTaxonomy'
-import { getNetActivityTotals } from '@/lib/netActivityTotals'
+import { getNetActivityTotals, getNetAverageSpeedMs } from '@/lib/netActivityTotals'
 import { isPedalled, meanPedallingPower } from '@/lib/pedallingPower'
 import { localeForLanguage } from '@/i18n/languages'
 import { useUser } from '@/providers/UserProvider'
@@ -160,20 +160,25 @@ export function StatsGrid({
     activity.avg_power_w != null &&
     Math.round(pedallingPower) > Math.round(activity.avg_power_w)
 
+  const avgSpeedMs = getNetAverageSpeedMs(activity)
+  const avgWithoutLift = !!origins && avgSpeedMs !== activity.avg_speed_ms
+
   const stats: (StatItem | null)[] = [
     ...totalStats({ activity, origins, valueCheck, onOpenValueReview }, t, unitOptions),
 
     // Pace-native sports show pace primary plus speed secondary.
-    activity.avg_speed_ms != null
+    avgSpeedMs != null
       ? defaultSpeedMode(sport) === 'pace'
         ? {
             label: t('activityStats.avgPace'),
-            value: formatSpeedValue(activity.avg_speed_ms, sport, 'pace', unitOptions),
-            secondary: formatSpeedValue(activity.avg_speed_ms, sport, 'speed', unitOptions),
+            value: formatSpeedValue(avgSpeedMs, sport, 'pace', unitOptions),
+            secondary: formatSpeedValue(avgSpeedMs, sport, 'speed', unitOptions),
+            lift: avgWithoutLift,
           }
         : {
             label: t('activityStats.avgSpeed'),
-            value: formatSpeedValue(activity.avg_speed_ms, sport, 'speed', unitOptions),
+            value: formatSpeedValue(avgSpeedMs, sport, 'speed', unitOptions),
+            lift: avgWithoutLift,
           }
       : null,
 

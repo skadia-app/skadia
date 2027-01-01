@@ -189,28 +189,23 @@ func RuleGearMaps(ctx context.Context, tx pgx.Tx, userID string) ([]map[string]a
 	return items, total, rows.Err()
 }
 
-// PreviewTagRemovals reads only the selected owner's tag exclusions (both
-// system and custom/auto tags). The restricted role cannot read this junction.
-// Import the same snapshot into a short read-only transaction on the
-// application pool, without granting new privileges or changing the connection
-// used for rule evaluation.
-func (db *DB) PreviewTagRemovals(ctx context.Context, tx pgx.Tx, userID string, ids []string) (map[string][]string, error) {
-	if len(ids) == 0 {
-		return map[string][]string{}, nil
-	}
+// previewRead runs fn for what the restricted role cannot read. It imports the
+// snapshot of tx into a short read-only transaction on the application pool,
+// without granting new privileges or changing the connection used for rule
+// evaluation. fn must only read data of the user.
+func (db *DB) previewRead(ctx context.Context, tx pgx.Tx, userID string, fn func(pgx.Tx) error) error {
 	if !db.previewsRestricted() {
-		return readTagRemovals(ctx, tx, userID, ids)
+		return fn(tx)
 	}
 	var snapshot string
 	if err := tx.QueryRow(ctx, "SELECT pg_export_snapshot()").Scan(&snapshot); err != nil {
-		return nil, err
+		return err
 	}
 	// SET TRANSACTION SNAPSHOT requires a literal, never a bind parameter.
 	if !validPreviewSnapshot.MatchString(snapshot) {
-		return nil, fmt.Errorf("unexpected preview snapshot identifier")
+		return fmt.Errorf("unexpected preview snapshot identifier")
 	}
-	var removals map[string][]string
-	err := db.withPreviewConn(ctx, func(conn *pgxpool.Conn) error {
+	return db.withPreviewConn(ctx, func(conn *pgxpool.Conn) error {
 		aux, err := conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead})
 		if err != nil {
 			return err
@@ -222,10 +217,31 @@ func (db *DB) PreviewTagRemovals(ctx context.Context, tx pgx.Tx, userID string, 
 		if err = dbaccount.SetAccount(ctx, aux, userID); err != nil {
 			return err
 		}
-		removals, err = readTagRemovals(ctx, aux, userID, ids)
+		return fn(aux)
+	})
+}
+
+// PreviewTagRemovals reads only the selected owner's tag exclusions (both
+// system and custom/auto tags).
+func (db *DB) PreviewTagRemovals(ctx context.Context, tx pgx.Tx, userID string, ids []string) (removals map[string][]string, err error) {
+	if len(ids) == 0 {
+		return map[string][]string{}, nil
+	}
+	err = db.previewRead(ctx, tx, userID, func(tx pgx.Tx) error {
+		removals, err = readTagRemovals(ctx, tx, userID, ids)
 		return err
 	})
 	return removals, err
+}
+
+// PreviewOwnClimbs is LeaveLiftsOutOfClimbs within RulePreviewTx.
+func (db *DB) PreviewOwnClimbs(ctx context.Context, tx pgx.Tx, userID string, inputs map[string]map[string]any) error {
+	if len(activitiesWithLiftsAndClimbs(inputs)) == 0 {
+		return nil
+	}
+	return db.previewRead(ctx, tx, userID, func(tx pgx.Tx) error {
+		return LeaveLiftsOutOfClimbs(ctx, tx, userID, inputs)
+	})
 }
 
 func readTagRemovals(ctx context.Context, q Querier, userID string, ids []string) (map[string][]string, error) {

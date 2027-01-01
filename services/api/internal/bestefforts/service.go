@@ -112,7 +112,7 @@ func computeBestEffortRecords[T model.BestEffortPoint](info ActivityInfo, stream
 func computeBestEffortRecordsForSportGroup[T model.BestEffortPoint](info ActivityInfo, stream []T, sportGroup string) []BestEffortRecord {
 	categories := CategoriesFor(sportGroup)
 	limits := effortLimits[sportGroup]
-	assisted := assistedSteps(stream, info.Lifts)
+	assisted := AssistedSteps(stream, info.Lifts)
 
 	// Compute stuck-power regions once for the whole stream so that every power
 	// category can reuse the result without re-scanning.

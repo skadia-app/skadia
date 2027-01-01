@@ -167,7 +167,7 @@ func (h *Handler) GetActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.addRelatedRecordings(r.Context(), activity)
+	h.completeActivityDetail(r.Context(), activity)
 	if assignments, gearErr := h.DB.ListActivityGearAssignments(r.Context(), userID, id); gearErr == nil {
 		activity.GearAssignments = assignments
 	} else {
@@ -190,10 +190,10 @@ func (h *Handler) GetActivity(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, resp)
 }
 
-// addRelatedRecordings adds what the answers with a single activity say about its
-// other recordings: merges and the tags of the group. If a read fails, the answer
-// lacks that part.
-func (h *Handler) addRelatedRecordings(ctx context.Context, activity *model.Activity) {
+// completeActivityDetail adds what the answers with a single activity say beyond
+// its row: merges and the tags of its other recordings, and the moving time in
+// lifts. If a read fails, the answer lacks that part.
+func (h *Handler) completeActivityDetail(ctx context.Context, activity *model.Activity) {
 	if memberships, err := h.DB.GetFusionMembershipsForMerged(ctx, activity.ID); err == nil {
 		for _, m := range memberships {
 			activity.FusionMemberships = append(activity.FusionMemberships,
@@ -211,6 +211,13 @@ func (h *Handler) addRelatedRecordings(ctx context.Context, activity *model.Acti
 		activity.GroupTags = tags
 	} else {
 		slog.Warn("activity detail: get tags of the other recordings failed", "id", activity.ID, "error", err)
+	}
+	if activity.LiftCount != nil && *activity.LiftCount > 0 {
+		if seconds, err := h.DB.GetLiftMovingTime(ctx, activity); err == nil {
+			activity.LiftMovingTimeS = &seconds
+		} else {
+			slog.Warn("activity detail: get moving time of the lifts failed", "id", activity.ID, "error", err)
+		}
 	}
 }
 

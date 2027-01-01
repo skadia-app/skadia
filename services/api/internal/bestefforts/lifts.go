@@ -19,9 +19,9 @@ type Climb struct {
 	GainM          float64 `json:"gain"`
 }
 
-// assistedSteps marks each point of the stream whose way from the previous
+// AssistedSteps marks each point of the stream whose way from the previous
 // point was covered in a lift, at least in part. It is nil without lifts.
-func assistedSteps[T model.BestEffortPoint](stream []T, lifts []TimeRange) []bool {
+func AssistedSteps[T model.BestEffortPoint](stream []T, lifts []TimeRange) []bool {
 	if len(lifts) == 0 {
 		return nil
 	}

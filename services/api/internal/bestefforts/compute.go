@@ -101,7 +101,7 @@ const gpsJumpThresholdM = 200.0
 // GPS jumps >200 m between consecutive points cause the left pointer to advance
 // past the jump so the window never straddles a glitch.
 // Nil DistanceM points are skipped (not counted toward the window).
-// The way covered in a lift (assistedSteps) does not count, its time does.
+// The way covered in a lift (AssistedSteps) does not count, its time does.
 // Returns nil when the stream is shorter than the target distance.
 func ComputeDistanceBestEffort[T model.BestEffortPoint](stream []T, cat Category, assisted []bool) *EffortResult {
 	target := cat.DistanceM
@@ -184,7 +184,7 @@ func fastestWindow[T model.BestEffortPoint](stream []T, points []windowPoint, ca
 
 // ComputeElevationBestEffort finds the fastest elapsed time to accumulate
 // cat.ElevationM of positive elevation gain using a two-pointer scan.
-// The ascent in a lift (assistedSteps) does not count, its time does. A single
+// The ascent in a lift (AssistedSteps) does not count, its time does. A single
 // step beyond limit is a measurement error and does not count either.
 // Returns nil when the stream never reaches the target gain.
 func ComputeElevationBestEffort[T model.BestEffortPoint](stream []T, cat Category, assisted []bool, limit paceLimit) *EffortResult {

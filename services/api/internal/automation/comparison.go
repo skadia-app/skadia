@@ -543,7 +543,7 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 			}
 		}
 		simulation := savedRuleSimulation{active: active, blocked: blocked, compare: compare}
-		if err := simulation.loadActivities(ctx, tx, userID, sources, db.PreviewTagRemovals, opts, true); err != nil {
+		if err := simulation.loadActivities(ctx, tx, userID, sources, PreviewReads{TagRemovals: db.PreviewTagRemovals, OwnClimbs: db.PreviewOwnClimbs}, opts, true); err != nil {
 			return err
 		}
 		result = simulation.summarize(sources.templates, offset, limit)
@@ -559,7 +559,7 @@ func SimulateSavedRulesWithOptions(ctx context.Context, db *database.DB, userID,
 // runs inside the caller's preview transaction, before the in-memory cascade.
 // Without includeGear, which only rules independent of gear allow, it reads
 // neither gear nor its assignments.
-func (s *savedRuleSimulation) loadActivities(ctx context.Context, tx pgx.Tx, userID string, sources SimulationSources, tagRemovals TagRemovals, opts ApplyOptions, includeGear bool) error {
+func (s *savedRuleSimulation) loadActivities(ctx context.Context, tx pgx.Tx, userID string, sources SimulationSources, preview PreviewReads, opts ApplyOptions, includeGear bool) error {
 	active, compare := s.active, s.compare
 	lookup, err := loadStateLookup(ctx, tx, userID, includeGear)
 	if err != nil {
@@ -605,11 +605,9 @@ func (s *savedRuleSimulation) loadActivities(ctx context.Context, tx pgx.Tx, use
 	}
 	inputs := make(map[string]map[string]any, len(ids))
 	var newOnly []string
-	var specs []rules.GeofenceTrackSpec
+	reads := collectRecordingReads(active)
 	if compare {
-		specs, newOnly = comparisonGeofences(active)
-	} else {
-		specs = collectTrackGeofences(active)
+		reads.tracks, newOnly = comparisonGeofences(active)
 	}
 	for chunk := range slices.Chunk(ids, ruleBatchSize) {
 		batch, err := database.PreviewRuleInputs(ctx, tx, userID, chunk, includeGear)
@@ -619,7 +617,7 @@ func (s *savedRuleSimulation) loadActivities(ctx context.Context, tx pgx.Tx, use
 		if len(batch) != len(chunk) {
 			return database.ErrNotFound
 		}
-		if err := injectTrackSpecs(ctx, tx, chunk, batch, specs); err != nil {
+		if err := reads.addToPreview(ctx, tx, preview.OwnClimbs, userID, chunk, batch); err != nil {
 			return err
 		}
 		for id, input := range batch {
@@ -630,7 +628,7 @@ func (s *savedRuleSimulation) loadActivities(ctx context.Context, tx pgx.Tx, use
 	var oldEfforts map[string][]map[string]any
 	var removed map[string][]string
 	if !opts.OverrideTagRemovals {
-		removed, err = tagRemovals(ctx, tx, userID, ids)
+		removed, err = preview.TagRemovals(ctx, tx, userID, ids)
 		if err != nil {
 			return err
 		}
