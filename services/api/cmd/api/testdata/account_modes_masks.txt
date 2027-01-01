@@ -98,7 +98,11 @@ reverse_geocode_cache.fetched_at time
 background_jobs.cancel_requested_at time
 komoot_credentials.last_sync_at time
 garmin_connections.connected_at time
-garmin_entries.wanted_since time
+garmin_connections.fetched_at time
+# When the next fetch is due depends on how far the last one got.
+garmin_connections.next_fetch_at any
+answer.next_fetch_at any
+answer.fetched_at time
 answer.connected_at time
 garmin_import_jobs.completed_at time
 strava_import_jobs.completed_at time
@@ -150,6 +154,7 @@ users.password_hash secret
 email_tokens.token_hash secret
 komoot_credentials.encrypted_password secret
 garmin_connections.api_key_enc secret
+garmin_connections.change secret
 garmin_import_jobs.source_path secret
 strava_import_jobs.source_path secret
 workshop_requests.body_hash secret

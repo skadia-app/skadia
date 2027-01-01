@@ -1849,6 +1849,7 @@
       "osmUpdate": "Update OSM region",
       "osmUpdateAll": "Update all OSM regions",
       "garminImport": "Garmin import",
+      "garminFetch": "Garmin fetch",
       "stravaImport": "Strava import",
       "komootImport": "Komoot import",
       "dataImport": "Data import",
@@ -2117,6 +2118,20 @@
         "title_other": "{{count}} places and areas are private now",
         "body_one": "It lies in one of your private zones. You can share it again on its page.",
         "body_other": "They lie in one of your private zones. You can share them again on their pages."
+      }
+    },
+    "garmin": {
+      "done": {
+        "title": "Your Garmin activities are imported",
+        "body": "From your Garmin account in Skadia: {{present}}. Failed: {{failed}}."
+      },
+      "keyExpires": {
+        "title": "Your Garmin key expires soon",
+        "body": "It is valid until {{date}}. Create a new one at Garmin and enter it in Skadia."
+      },
+      "keyNeeded": {
+        "title": "Garmin needs a new key",
+        "body": "Garmin no longer accepts your key. Enter a new one to continue."
       }
     }
   },
@@ -15233,6 +15248,14 @@
       "activities_recompute": {
         "label": "Reprocess activities",
         "description": "Reprocesses activities with the chosen scope: right away, once at a planned time, regularly or after map data updates."
+      },
+      "garmin_fetch": {
+        "label": "Fetch activities from Garmin",
+        "description": "Imports activities that are missing in Skadia from the connected Garmin account."
+      },
+      "garmin_due": {
+        "label": "Start Garmin fetches",
+        "description": "Starts due fetches from connected Garmin accounts and reports keys that are about to expire."
       },
       "geodata_offline_map": {
         "label": "Build offline map",

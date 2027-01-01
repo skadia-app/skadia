@@ -1849,6 +1849,7 @@
       "osmUpdate": "Actualizar región OSM",
       "osmUpdateAll": "Actualizar todas las regiones OSM",
       "garminImport": "Import Garmin",
+      "garminFetch": "Descarga de Garmin",
       "stravaImport": "Import Strava",
       "komootImport": "Import Komoot",
       "dataImport": "Import de datos",
@@ -2117,6 +2118,20 @@
         "title_other": "{{count}} lugares y áreas son ahora privados",
         "body_one": "Está en una de tus zonas privadas. Puedes volver a compartirlo en su página.",
         "body_other": "Están en una de tus zonas privadas. Puedes volver a compartirlos en sus páginas."
+      }
+    },
+    "garmin": {
+      "done": {
+        "title": "Tus actividades de Garmin están importadas",
+        "body": "De tu cuenta de Garmin en Skadia: {{present}}. Fallidas: {{failed}}."
+      },
+      "keyExpires": {
+        "title": "Tu clave de Garmin caduca pronto",
+        "body": "Es válida hasta el {{date}}. Crea una nueva en Garmin e introdúcela en Skadia."
+      },
+      "keyNeeded": {
+        "title": "Garmin necesita una clave nueva",
+        "body": "Garmin ya no acepta tu clave. Introduce una nueva para continuar."
       }
     }
   },
@@ -15233,6 +15248,14 @@
       "activities_recompute": {
         "label": "Reprocesar actividades",
         "description": "Reprocesa las actividades con el alcance elegido: ahora mismo, una vez a la hora programada, con regularidad o tras las actualizaciones de los datos cartográficos."
+      },
+      "garmin_fetch": {
+        "label": "Obtener actividades de Garmin",
+        "description": "Importa de la cuenta de Garmin conectada las actividades que faltan en Skadia."
+      },
+      "garmin_due": {
+        "label": "Iniciar descargas de Garmin",
+        "description": "Inicia las descargas pendientes de las cuentas de Garmin conectadas y avisa de las claves que van a caducar."
       },
       "geodata_offline_map": {
         "label": "Crear el mapa sin conexión",

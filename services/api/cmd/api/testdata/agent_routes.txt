@@ -332,6 +332,8 @@ none connecting a Garmin account and choosing what it brings stays with the pers
   PATCH /api/v1/import/garmin/connection
   POST /api/v1/import/garmin/connection
   POST /api/v1/import/garmin/connection/compare
+  POST /api/v1/import/garmin/connection/fetch
+  POST /api/v1/import/garmin/connection/retry
   POST /api/v1/import/garmin/connection/selection
   PUT /api/v1/import/garmin/connection/key
 

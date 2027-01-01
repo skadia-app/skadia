@@ -1849,6 +1849,7 @@
       "osmUpdate": "Mettre à jour la région OSM",
       "osmUpdateAll": "Mettre à jour toutes les régions OSM",
       "garminImport": "Import Garmin",
+      "garminFetch": "Récupération Garmin",
       "stravaImport": "Import Strava",
       "komootImport": "Import Komoot",
       "dataImport": "Import de données",
@@ -2117,6 +2118,20 @@
         "title_other": "{{count}} lieux et zones sont maintenant privés",
         "body_one": "Il se trouve dans une de tes zones privées. Tu peux le partager à nouveau sur sa page.",
         "body_other": "Ils se trouvent dans une de tes zones privées. Tu peux les partager à nouveau sur leurs pages."
+      }
+    },
+    "garmin": {
+      "done": {
+        "title": "Tes activités Garmin sont importées",
+        "body": "De ton compte Garmin dans Skadia : {{present}}. Échecs : {{failed}}."
+      },
+      "keyExpires": {
+        "title": "Ta clé Garmin expire bientôt",
+        "body": "Elle est valable jusqu’au {{date}}. Crée une nouvelle clé chez Garmin et saisis-la dans Skadia."
+      },
+      "keyNeeded": {
+        "title": "Garmin demande une nouvelle clé",
+        "body": "Garmin n’accepte plus ta clé. Saisis-en une nouvelle pour continuer."
       }
     }
   },
@@ -15233,6 +15248,14 @@
       "activities_recompute": {
         "label": "Reprocesser les activités",
         "description": "Reprocesse les activités avec le périmètre choisi : tout de suite, une fois à une heure planifiée, régulièrement ou après les mises à jour des données cartographiques."
+      },
+      "garmin_fetch": {
+        "label": "Récupérer les activités de Garmin",
+        "description": "Importe depuis le compte Garmin connecté les activités qui manquent dans Skadia."
+      },
+      "garmin_due": {
+        "label": "Lancer les récupérations Garmin",
+        "description": "Lance les récupérations prévues depuis les comptes Garmin connectés et signale les clés qui arrivent à expiration."
       },
       "geodata_offline_map": {
         "label": "Construire la carte hors ligne",

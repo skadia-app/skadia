@@ -142,10 +142,15 @@ func (h *Handler) recomputeVolumes(ctx context.Context, tx pgx.Tx) ([]string, er
 			return nil, fmt.Errorf("%w: the installation has routing tiles that this process does not read", tasks.ErrNotThisWorker)
 		}
 	}
+	return append(vols, h.originalVolumes()...), nil
+}
+
+// originalVolumes returns the volume a worker needs to read and store originals.
+func (h *Handler) originalVolumes() []string {
 	if h.Config != nil && (h.Config.LibraryBasePath != "" || h.Config.StorageBackend == "local") {
-		vols = append(vols, tasks.VolumeLibrary)
+		return []string{tasks.VolumeLibrary}
 	}
-	return vols, nil
+	return nil
 }
 
 // routingTilesInstalled reports whether the installation records a routing

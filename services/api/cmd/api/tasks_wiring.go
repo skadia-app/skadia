@@ -497,6 +497,17 @@ func registerMaintenanceTasks(register func(tasks.Definition), d maintenanceDeps
 	register(lightClusterTask(taskAgentRateLimits, cleanup, intervalTiming(time.Hour), false, d.agentRateLimits))
 }
 
+// taskGarminDue starts the fetches from Garmin that are due.
+const taskGarminDue = "garmin.due"
+
+// registerGarminTasks registers the fetch of one account and the timer that
+// starts it.
+func registerGarminTasks(register func(tasks.Definition), h *handler.Handler) {
+	register(h.GarminFetchTaskDefinition())
+	jobs := dbaccount.WorkOrigin{Source: dbaccount.WorkRow, Purpose: dbaccount.Jobs}
+	register(lightClusterTask(taskGarminDue, jobs, intervalTiming(5*time.Minute), true, h.StartDueGarminFetches))
+}
+
 // validateMaintenanceDeps reports a missing body of an always-registered task
 // (a wiring error).
 func validateMaintenanceDeps(d maintenanceDeps) error {

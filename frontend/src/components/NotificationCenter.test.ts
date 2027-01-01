@@ -49,6 +49,18 @@ describe('localizeNotification', () => {
     expect(localizeNotification(item).body).toContain('deiner privaten Zonen')
   })
 
+  it('names the day on which a Garmin key expires', () => {
+    const item: NotificationItem = {
+      id: 'n-garmin',
+      category: 'garmin',
+      title: 'Garmin key expires',
+      read: false,
+      created_at: '2026-12-01T00:00:00Z',
+      data: { key: 'notifications.garmin.keyExpires', params: { date: '2026-12-05' } },
+    }
+    expect(localizeNotification(item).body).toContain('bis 5. Dez. 2026')
+  })
+
   it('keeps legacy rendered title and body as fallback', () => {
     const item: NotificationItem = {
       id: 'n2',

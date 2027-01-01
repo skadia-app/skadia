@@ -120,8 +120,10 @@ func modeServices(t *testing.T, mail *modeMail) []string {
 	garmin := &garmintest.Server{}
 	garmin.Set("synthetic", garmintest.Activity(78, 5, "cycling", "2026-09-08 10:00:00", "2026-09-08 08:00:00", 1195),
 		garmintest.Activity(79, 5, "cycling", "2026-09-09 10:00:00", "2026-09-09 08:00:00", 1195))
+	garmin.SetFile(79, garmintest.Archive(map[string]string{"79.gpx": string(modeTrack(time.Date(2026, 9, 9, 8, 0, 0, 0, time.UTC), 240))}))
 	mux.Handle("POST /personalapitoken-service/", garmin)
 	mux.Handle("GET /activitylist-service/", garmin)
+	mux.Handle("GET /download-service/", garmin)
 	mux.HandleFunc("GET /brouter", func(w http.ResponseWriter, _ *http.Request) {
 		answer(w, json.RawMessage(`{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"track-length":"1200","messages":[]},"geometry":{"type":"LineString","coordinates":[[1,1,500],[1.005,1.01,520]]}}]}`))
 	})

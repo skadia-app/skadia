@@ -30,8 +30,10 @@ func mountImportRoutes(r chi.Router, authRL *middleware.RateLimiter, h *handler.
 	key := account.With(middleware.RateLimitPerUserProblem(authRL, "garmin-key:", 20.0/3600, 10))
 	key.Post("/import/garmin/connection", h.ConnectGarmin)
 	key.Put("/import/garmin/connection/key", h.ReplaceGarminKey)
-	account.With(middleware.RateLimitPerUserProblem(authRL, "garmin-compare:", 10.0/60, 5)).
-		Post("/import/garmin/connection/compare", h.CompareGarmin)
+	list := account.With(middleware.RateLimitPerUserProblem(authRL, "garmin-compare:", 10.0/60, 5))
+	list.Post("/import/garmin/connection/compare", h.CompareGarmin)
+	list.Post("/import/garmin/connection/fetch", h.FetchGarmin)
+	list.Post("/import/garmin/connection/retry", h.RetryGarminFailures)
 
 	// Strava Import
 	r.Post("/import/strava/detect", h.DetectStravaModules)

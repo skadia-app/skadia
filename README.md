@@ -266,7 +266,7 @@ Core activity files, GPS streams, photos, gear, health entries, and imported geo
 
 ## Scope & Non-Goals
 
-- **No automatic cloud sync with Garmin Connect or Strava:** Garmin and Strava imports use exported archives; Strava OAuth is used for social login only. Komoot is currently the only online pull connector.
+- **No automatic cloud sync with Strava:** Strava imports use exported archives; Strava OAuth is used for social login only. Online pull connectors exist for Komoot and, so far only through the API, for activities of your own Garmin Connect account.
 - **Web application only:** There is no native iOS or Android app.
 - **No social network:** Skadia supports multi-user instances and shared segment leaderboards, not a public social feed or follower graph.
 - **CLI geodata presets are Europe-focused:** Built-in shell presets cover European regions (`alps`, `dach`, `europe`); other regions can be imported via the Admin UI or custom GeoFabrik/BRouter/DEM extracts.

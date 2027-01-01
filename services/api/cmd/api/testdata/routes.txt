@@ -593,6 +593,8 @@ required      POST   /api/v1/import-queue/{id}/resolve-pdf
 required      POST   /api/v1/import/from-url
 session       POST   /api/v1/import/garmin/connection
 session       POST   /api/v1/import/garmin/connection/compare
+session       POST   /api/v1/import/garmin/connection/fetch
+session       POST   /api/v1/import/garmin/connection/retry
 session       POST   /api/v1/import/garmin/connection/selection
 required      POST   /api/v1/import/garmin/detect
 required      POST   /api/v1/import/garmin/scan
