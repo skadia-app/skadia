@@ -20,15 +20,18 @@ type NATSSnapshot struct {
 	CheckedAt              time.Time
 }
 
-type PhotoModelStatus struct {
+// ModelStatus is the state of a model in the ML service and, for one that can
+// use the graphics card, where it calculates.
+type ModelStatus struct {
 	State  string `json:"state"`
 	Name   string `json:"name,omitempty"`
 	Reason string `json:"reason"`
 }
 
 type MLSnapshot struct {
-	ImageModel       PhotoModelStatus
-	TextModel        PhotoModelStatus
+	ImageModel       ModelStatus
+	TextModel        ModelStatus
+	SpeechModel      ModelStatus
 	Configured       bool
 	Live             bool
 	Ready            bool
@@ -95,26 +98,26 @@ var cardName = regexp.MustCompile(`^(AMD|Intel) [A-Za-z0-9][A-Za-z0-9 ._()+/,'&\
 
 // Older workers omit the model fields. Only known reason codes belong in
 // the admin view and diagnostic export, never a driver's error message.
-func (m PhotoModelStatus) addDetails(details map[string]string, key string) {
+func (m ModelStatus) addDetails(details map[string]string, key string) {
 	details[key] = "unknown"
 	switch m.State {
-	case "loading", "ready", "unused":
+	case "loading", "ready", "unused", "missing", "off":
 		details[key] = m.State
 	case "gpu":
-		if key == "image_model" {
+		if key != "text_model" {
 			details[key] = m.State
 			if cardName.MatchString(m.Name) && RedactDiagnosticString(m.Name) == m.Name {
-				details["image_model_name"] = m.Name
+				details[key+"_name"] = m.Name
 			}
 		}
 	case "cpu", "idle":
 		details[key] = m.State
-		if key == "image_model" && m.Reason != "" {
+		if key != "text_model" && m.Reason != "" {
 			switch m.Reason {
-			case "access", "check", "slow", "crash", "memory", "redelivery":
-				details["image_model_reason"] = m.Reason
+			case "access", "check", "slow", "crash", "memory", "redelivery", "recording":
+				details[key+"_reason"] = m.Reason
 			default:
-				details["image_model_reason"] = "unknown"
+				details[key+"_reason"] = "unknown"
 			}
 		}
 	case "failed":
@@ -149,6 +152,7 @@ func MLStatusFromSnapshot(s MLSnapshot) ComponentStatus {
 	}
 	s.ImageModel.addDetails(st.Details, "image_model")
 	s.TextModel.addDetails(st.Details, "text_model")
+	s.SpeechModel.addDetails(st.Details, "speech_model")
 	if !s.Live {
 		st.State = StatusUnavailable
 		st.ReasonCode = "ml_unreachable"
@@ -167,6 +171,11 @@ func MLStatusFromSnapshot(s MLSnapshot) ComponentStatus {
 	if s.ImageModel.State == "failed" || s.TextModel.State == "failed" {
 		st.State = StatusDegraded
 		st.ReasonCode = "ml_photo_model_unavailable"
+		return st
+	}
+	if s.SpeechModel.State == "failed" {
+		st.State = StatusDegraded
+		st.ReasonCode = "ml_speech_model_unavailable"
 		return st
 	}
 	if len(s.MissingRoles) > 0 || s.LLMBrokerStatus == "degraded" {

@@ -84,6 +84,14 @@ func modeServices(t *testing.T, mail *modeMail) []string {
 		vector[0] = 1
 		answer(w, map[string]any{"embedding": vector})
 	})
+	speech := func(w http.ResponseWriter, _ *http.Request) {
+		answer(w, map[string]any{"state": "ready", "present": 7, "size": 7, "installed": map[string]int{"nano": 7}})
+	}
+	mux.HandleFunc("GET /speech/state", speech)
+	mux.HandleFunc("PUT /speech/model", speech)
+	mux.HandleFunc("POST /speech/recognize", func(w http.ResponseWriter, _ *http.Request) {
+		answer(w, map[string]any{"text": "Synthetic words", "samples": 1, "speech": true})
+	})
 	mux.HandleFunc("GET /range/{prefix}", func(http.ResponseWriter, *http.Request) {}) // no password is known to be stolen
 	for _, path := range []string{"/v1/archive", "/v1/forecast"} {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {

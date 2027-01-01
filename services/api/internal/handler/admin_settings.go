@@ -187,6 +187,10 @@ func (h *Handler) AdminPutSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if model, ok := changed[settings.SpeechModelKey]; ok {
+		h.applySpeechModel(r.Context(), model)
+	}
+
 	// Library sync toggle.
 	if newVal, ok := changed["library.sync_enabled"]; ok {
 		if newVal == "true" {

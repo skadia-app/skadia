@@ -136,6 +136,7 @@ admin         GET    /api/v1/admin/osm-regions/status
 admin         GET    /api/v1/admin/osm-status
 admin         GET    /api/v1/admin/routing/vf-encoding-coverage
 admin         GET    /api/v1/admin/settings
+admin         GET    /api/v1/admin/speech
 admin         GET    /api/v1/admin/storage
 admin         GET    /api/v1/admin/streams/dedup/latest
 admin         GET    /api/v1/admin/streams/dedup/{jobID}
@@ -344,6 +345,7 @@ session       GET    /api/v1/settings/sport-colors
 required      GET    /api/v1/settings/weather
 required      GET    /api/v1/shared-map/summary
 required      GET    /api/v1/shared-map/tiles/{z}/{x}/{y}
+session       GET    /api/v1/speech
 none          GET    /api/v1/sports/taxonomy
 required      GET    /api/v1/stats/pmc
 required      GET    /api/v1/stats/power-curve
@@ -667,6 +669,8 @@ required      POST   /api/v1/settings/file-schemas/{type}/rename-execute
 required      POST   /api/v1/settings/file-schemas/{type}/rename-preview
 required      POST   /api/v1/shadow-fs/execute-rename
 required      POST   /api/v1/shadow-fs/preview-rename
+session       POST   /api/v1/speech/prepare
+session       POST   /api/v1/speech/recognize
 required      POST   /api/v1/tags
 required      POST   /api/v1/tags/seed-defaults
 required      POST   /api/v1/tags/{id}/assign-activities

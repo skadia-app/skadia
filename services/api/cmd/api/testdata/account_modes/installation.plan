@@ -70,6 +70,13 @@ read a GET /api/v1/tiles/synthetic/1/1/1 200 has=$a$
 read guest GET /api/v1/auth/config 200 has=:["google"]
 read a GET /api/v1/capabilities 200 has=:"full"
 read a GET /api/v1/ml/status 200 has="available":true
+send admin PUT /api/v1/admin/settings 200 -- {"speech.model":"nano"}
+read admin GET /api/v1/admin/speech 200 has="installed":{"nano":7}
+read a GET /api/v1/speech 200 has="state":"ready"
+# Dictation stores nothing: the ML service downloads the model.
+read a POST /api/v1/speech/prepare 200 has="state":"ready"
+# The text goes to the browser only.
+read a POST /api/v1/speech/recognize?language=en&final=1 200 has="text":"Synthetic -- {}
 read guest GET /api/v1/sports/taxonomy 200 has=:"trail"
 read guest GET /api/v1/system-layers/keys 200 has=:"summits"
 read guest GET /api/v1/auth/social/google 307 state=location?state has=synthetic-client

@@ -117,6 +117,7 @@ func TestGetAll_GroupedBySection(t *testing.T) {
 		"timescale",
 		"tasks",
 		"geodata",
+		"speech",
 		"workshop",
 	}
 

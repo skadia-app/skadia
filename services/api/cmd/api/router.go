@@ -150,6 +150,7 @@ func mountAPIRoutes(
 			mountTrainingRoutes(r, h, analyticsHandler)
 			mountTagRoutes(r, h)
 			mountSettingsRoutes(r, h)
+			mountSpeechRoutes(r, authRL, h)
 			mountGearRoutes(r, h)
 			mountPhotoRoutes(r, h)
 			mountGeoRoutes(r, h)

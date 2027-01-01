@@ -360,6 +360,11 @@ none the conversation with the built-in assistant, which is an agent itself
 tool prepare_file_upload
   POST /api/v1/mcp/files
 
+none dictation: an agent already writes text
+  GET /api/v1/speech
+  POST /api/v1/speech/prepare
+  POST /api/v1/speech/recognize
+
 none the entrance itself, through which agents from outside use the tools
   POST /api/v1/mcp
 
