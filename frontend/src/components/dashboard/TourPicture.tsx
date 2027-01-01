@@ -141,7 +141,8 @@ export function TourPicture({ lines, href }: Props) {
             onKeyDown={step}
             onPointerDown={follow}
             onBlur={() => setChosen(null)}
-            className="absolute inset-x-0 bottom-0 h-[24%] cursor-crosshair focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-DEFAULT"
+            style={{ height: profile.hitHeight }}
+            className="absolute inset-x-0 bottom-0 cursor-crosshair focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-DEFAULT"
           />
           <div
             aria-hidden="true"

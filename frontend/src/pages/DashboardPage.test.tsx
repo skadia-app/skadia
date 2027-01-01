@@ -171,6 +171,13 @@ describe('latest tour', () => {
     expect(slider).toHaveAttribute('aria-valuetext', '900 m bei 18,0 km')
   })
 
+  it('covers the whole elevation profile including its top marker', async () => {
+    renderPage()
+    const slider = await screen.findByRole('slider', { name: 'Höhenprofil' })
+    // The mocked 540px picture has a 24% profile, 10px bottom inset and 6px marker.
+    expect(slider).toHaveStyle({ height: '145.6px' })
+  })
+
   it('moves the point with the pointer, and a tap in the profile is enough', async () => {
     const { container } = renderPage()
     const slider = await screen.findByRole('slider', { name: 'Höhenprofil' })

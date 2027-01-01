@@ -13,6 +13,8 @@ const PADDING = 24
 const TRACK_SHARE = 0.66
 const PROFILE_SHARE = 0.24
 const PROFILE_BOTTOM = 10
+/** Cover the highest profile marker, including its stroke. */
+const PROFILE_MARK_MARGIN = 6
 /** A round of the block would show only a few posts of the elevation model. */
 const MIN_WIDTH_M = 2000
 /** Limits of the server. */
@@ -142,6 +144,8 @@ export interface TourProfile {
   line: string
   /** The area below, closed along the bottom of the view. */
   ground: string
+  /** Height of the interactive area measured from the bottom. */
+  hitHeight: number
   x: (distanceM: number) => number
   y: (elevationM: number) => number
 }
@@ -177,6 +181,7 @@ export function tourProfile(lines: readonly (readonly TourPoint[])[], { width, h
   return {
     line: parts.map(pathOf).join(''),
     ground: `${pathOf([[0, height], [0, known[0][1]], ...known, [width, known[known.length - 1][1]], [width, height]])}Z`,
+    hitHeight: height * PROFILE_SHARE + PROFILE_BOTTOM + PROFILE_MARK_MARGIN,
     x,
     y,
   }
