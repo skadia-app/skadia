@@ -32,6 +32,12 @@ func buildLiveTestRouter(t *testing.T, db *database.DB) chi.Router {
 
 func buildTestRouterWithKeys(t *testing.T, db *database.DB, apiKeysEnabled bool) chi.Router {
 	t.Helper()
+	return buildTestRouterWith(t, db, apiKeysEnabled, nil)
+}
+
+// buildTestRouterWith lets prepare complete the configuration and the handler.
+func buildTestRouterWith(t *testing.T, db *database.DB, apiKeysEnabled bool, prepare func(*config.Config, *handler.Handler)) chi.Router {
+	t.Helper()
 	cfg := &config.Config{
 		JWTSecret:      strings.Repeat("ab", 32),
 		JWTSecretBytes: []byte(strings.Repeat("a", 32)),
@@ -47,6 +53,9 @@ func buildTestRouterWithKeys(t *testing.T, db *database.DB, apiKeysEnabled bool)
 	h := &handler.Handler{
 		DB:       db,
 		Settings: st,
+	}
+	if prepare != nil {
+		prepare(cfg, h)
 	}
 	ah := analyticshandler.NewHandler(db, nil)
 	return buildRouter(cfg, db, st, authRL, authH, h, ah, context.Background())

@@ -45,7 +45,7 @@ func TestModelFacingSchemaKeepsUnchangedSchemasByteIdentical(t *testing.T) {
 func TestWithModelFacingSchemasLeavesTheRegistryCatalogUntouched(t *testing.T) {
 	original := json.RawMessage(`{"type":"array","maxItems":5000}`)
 	catalog := ToolCatalog{Visible: []ToolInfo{{Name: "bulk", Definition: llmwire.ToolDefinition{Name: "bulk", InputSchema: original}}}}
-	out := withModelFacingSchemas(catalog)
+	out := WithModelFacingSchemas(catalog)
 	if string(out.Visible[0].Definition.InputSchema) != `{"type":"array"}` {
 		t.Fatalf("model schema = %s", out.Visible[0].Definition.InputSchema)
 	}

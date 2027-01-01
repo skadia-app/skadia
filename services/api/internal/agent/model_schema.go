@@ -14,9 +14,9 @@ const modelSchemaMaxRepetition = 1000
 // a grammar.
 var repetitionBounds = []string{"maxItems", "minItems", "maxLength", "minLength"}
 
-// withModelFacingSchemas returns the catalog with the tool definitions as the
+// WithModelFacingSchemas returns the catalog with the tool definitions as the
 // model sees them: bounds above modelSchemaMaxRepetition are left out.
-func withModelFacingSchemas(catalog ToolCatalog) ToolCatalog {
+func WithModelFacingSchemas(catalog ToolCatalog) ToolCatalog {
 	if len(catalog.Visible) == 0 {
 		return catalog
 	}

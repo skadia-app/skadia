@@ -64,6 +64,9 @@ type Handler struct {
 	WriteTrust agent.TrustStore
 	// AgentWriteTools lists the write tools a user can enable for an agent.
 	AgentWriteTools func() []agent.WriteToolInfo
+	// ExternalAgents answers programs outside of Skadia that read with the
+	// key of an external access.
+	ExternalAgents http.Handler
 
 	// Segregated publisher interfaces. Production wires all six fields to the
 	// same *event.Publisher; tests can substitute a FakeInvalidator (or other

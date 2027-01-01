@@ -14,6 +14,7 @@ const EmailVerifiedKey contextKey = "email_verified"
 const AuthMethodKey contextKey = "auth_method"
 const APIKeyIDKey contextKey = "api_key_id"
 const APIKeyScopesKey contextKey = "api_key_scopes"
+const APIKeyAccessIDKey contextKey = "api_key_access_id"
 const UserIsAdminKey contextKey = "user_is_admin"
 const SessionGenerationKey contextKey = "session_generation"
 
@@ -83,6 +84,13 @@ func GetAPIKeyID(ctx context.Context) string {
 		return v
 	}
 	return ""
+}
+
+// GetAPIKeyAccessID returns the external access the key of the request belongs
+// to. It is empty for ordinary keys and for sessions.
+func GetAPIKeyAccessID(ctx context.Context) string {
+	id, _ := ctx.Value(APIKeyAccessIDKey).(string)
+	return id
 }
 
 func GetAPIKeyScopes(ctx context.Context) []string {

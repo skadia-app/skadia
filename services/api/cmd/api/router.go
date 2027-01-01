@@ -158,6 +158,10 @@ func mountAPIRoutes(
 			mountRoutePlanningRoutes(r, h)
 			r.Mount("/chat", h.ChatRoutes())
 			r.Mount("/agent", h.AgentRoutes())
+			if !cfg.DevAuth {
+				// Without a sign-in there are no keys that name an access.
+				r.Post("/mcp", h.ServeExternalAgents)
+			}
 			// The areas this server provides and the caller's area requests,
 			// for every signed-in user; not in the API key policy (session
 			// only, like /capabilities).
