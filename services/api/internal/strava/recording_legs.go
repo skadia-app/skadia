@@ -2,6 +2,7 @@ package strava
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"time"
 
@@ -124,7 +125,8 @@ func (r *activityRows) importLegs(ctx context.Context, params ImportParams, acco
 	l := &legImport{legs: map[int]int{}, plans: make([]recordingPlan, len(sessions)), single: shared[0].index, whole: -1}
 	meta := importer.ImportMetadata{
 		SourcePlatform: "strava", ConflictStrategy: params.Options.ConflictStrategy, PreserveExistingSport: true,
-		Legs: make([]importer.RecordingLeg, len(sessions)),
+		SkipDeleted: !params.Options.IncludeDeleted,
+		Legs:        make([]importer.RecordingLeg, len(sessions)),
 	}
 	for _, session := range sessions {
 		if session.Source == "" {
@@ -148,6 +150,12 @@ func (r *activityRows) importLegs(ctx context.Context, params ImportParams, acco
 		return nil, importutil.ActivitySaveFailure(err), err
 	}
 	result.CountReplacedLegs(l.MultisportResult)
+	for _, leg := range l.DeletedLegs {
+		if !slices.Contains(slices.Collect(maps.Values(l.legs)), leg) { // no row counts it
+			result.Skipped++
+			importutil.AddReview(&result.Review, importutil.ReviewDeleted, shared[0].label(ctx, params, l.ParentID)())
+		}
+	}
 	for _, session := range sessions {
 		l.gear = append(l.gear, session.ImportGearOutcome)
 	}
@@ -198,18 +206,33 @@ func (r *activityRows) describeRecording(l *legImport, meta *importer.ImportMeta
 
 func (l *legImport) leaves(exportRow) bool { return false }
 
+// child returns the activity of a leg that was not deleted.
+func (l *legImport) child(leg int) *importer.ActivityResult {
+	before := 0
+	for _, deleted := range l.DeletedLegs {
+		if deleted < leg {
+			before++
+		}
+	}
+	return l.Children[leg-before]
+}
+
 // report counts one row of the recording and tells the account about it.
 func (l *legImport) report(ctx context.Context, params ImportParams, result *ImportResult, tracker *database.ImportTracker, row exportRow, gearOpen bool) {
 	created := l.ParentCreated || l.Completed
 	activityID, status, taken, gear := l.ParentID, l.Status, l.IDTaken, l.Gear
 	var plan recordingPlan
 	leg, own := l.legs[row.index]
+	if own && slices.Contains(l.DeletedLegs, leg) {
+		result.SkipDeleted(ctx, tracker, importer.ErrDeletedRecording, row.label(ctx, params, ""))
+		return
+	}
 	switch {
 	case l.Unsplit:
 		own = row.index == l.single
 	case own && len(l.Children) == 0: // the stored recording was left alone
 	case own:
-		child := l.Children[leg]
+		child := l.child(leg)
 		plan = l.plans[leg]
 		created = created || child.StartedOrResumed()
 		activityID, status, taken, gear = child.ActivityID, child.Status, child.IDTaken, l.gear[leg]

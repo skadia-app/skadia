@@ -50,6 +50,9 @@ type PhotoProcessOptions struct {
 	NetStorageFileID          string
 	// FoundByTime says that the activity was found with PhotoSearchTime.
 	FoundByTime bool
+	// LeaveOut says that the activity the service lists the photo for was
+	// deleted. Without another one the photo is not queued.
+	LeaveOut bool
 	// ListedByService says that the service lists the photo for the activity. A
 	// photo that an earlier import attached to the whole multisport recording
 	// or to another leg of it then moves to this leg.

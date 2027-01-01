@@ -136,7 +136,11 @@ func (r *ImportResult) SkipDeleted(ctx context.Context, tracker *database.Import
 // deleted, for one of the Review reasons. name identifies it.
 func (r *ImportResult) LeaveOut(ctx context.Context, tracker *database.ImportTracker, reason, name string) {
 	r.Skipped++
-	tracker.Skipped(ctx, "deleted", nil)
+	skipped := "deleted"
+	if reason == ReviewSharedDeleted {
+		skipped = reason
+	}
+	tracker.Skipped(ctx, skipped, nil)
 	AddReview(&r.Review, reason, name)
 }
 
@@ -227,6 +231,8 @@ const (
 	ReviewSameRecording = "shared_recording"    // the activity shares its recording with one just created and was not created itself
 	ReviewDeleted       = "deleted"             // the activity was deleted in Skadia and not created again
 	ReviewRouteDeleted  = "route_deleted"       // the route was deleted in Skadia and not created again
+	ReviewSharedDeleted = "recording_deleted"   // the activity belongs to a recording whose other activity was deleted, and was not created
+	ReviewMediaDeleted  = "media_deleted"       // the photo or video belongs to a deleted activity and fits no other one
 	ReviewLegsKept      = "legs_kept"           // the multisport activity was deleted but not its legs, so it was not created again
 	ReviewIDTaken       = "id_taken"            // another activity already has the ID the service gave this one
 	ReviewProfileFTP    = "profile_ftp"         // the FTP of the profile was kept and may not be that for cycling
