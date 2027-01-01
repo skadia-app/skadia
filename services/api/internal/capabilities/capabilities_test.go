@@ -427,3 +427,35 @@ func TestDetectDoesNotCacheCanceledProbe(t *testing.T) {
 		t.Fatal("next request reused canceled probe")
 	}
 }
+
+// A failed look for map data is not the answer "there is none": it has its own
+// reason, and the next caller looks again.
+func TestDetectSeparatesFailedCheckFromMissingMapData(t *testing.T) {
+	InvalidateCache()
+	t.Cleanup(InvalidateCache)
+	owner := testdb.Open(t)
+	mapFeatures := []string{KeyGeoPOIEnrichment, KeySurfaceEnrichment, KeyOSMLiftSnap}
+	input := DetectInput{DeploymentProfile: "full"}
+	const probe = "FROM osm_ways WHERE highway IS NOT NULL"
+
+	failing, _ := strict.Open(t, testdb.FailQueries(probe))
+	caps := Detect(t.Context(), failing, input)
+	for _, key := range mapFeatures {
+		assertFeature(t, caps, key, true, false, ReasonCheckFailed)
+	}
+	assertFeature(t, caps, KeyRoutingTiles, true, false, ReasonMissingArtifacts)
+
+	var imported bool
+	if err := owner.QueryRow(t.Context(), `SELECT EXISTS (SELECT FROM osm_ways WHERE highway IS NOT NULL)`).Scan(&imported); err != nil {
+		t.Fatal(err)
+	}
+	working, _ := strict.Open(t)
+	caps = Detect(t.Context(), working, input)
+	for _, key := range mapFeatures {
+		if imported {
+			assertFeature(t, caps, key, true, true, "")
+		} else {
+			assertFeature(t, caps, key, true, false, ReasonMissingArtifacts)
+		}
+	}
+}

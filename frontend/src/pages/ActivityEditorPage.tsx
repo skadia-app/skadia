@@ -7,10 +7,11 @@ import * as echarts from 'echarts/core'
 import { LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import { fetchActivity, fetchActivityStreams } from '@/api/activities'
+import { fetchActivity, fetchActivityStreams, type SkippedScopes } from '@/api/activities'
 import { fetchRecordingGroup } from '@/api/recordingGroups'
 import { EditorMap } from '@/components/editor/EditorMap'
 import { TrimSplitControls } from '@/components/editor/TrimSplitControls'
+import { SKIPPED_SCOPES_NOTICE_MS, skippedScopesText } from '@/components/ScopeCheckboxList'
 import { useActivityValueCheck, useValueCheckSettle } from '@/hooks/useActivityValueCheck'
 import { invalidateAfterEditApply } from '@/lib/valueCheckInvalidation'
 import ActivityQuickEditModal from '@/components/activity/ActivityQuickEditModal'
@@ -96,8 +97,8 @@ function detectGPSOutliers(activityId: string): Promise<DetectGPSOutliersRespons
   })
 }
 
-function applyEdits(activityId: string): Promise<unknown> {
-  return apiClient(`/activities/${activityId}/edits/apply`, { method: 'POST' })
+function applyEdits(activityId: string): Promise<SkippedScopes> {
+  return apiClient<SkippedScopes>(`/activities/${activityId}/edits/apply`, { method: 'POST' })
 }
 
 // ── HR Chart ──────────────────────────────────────────────────────────────────
@@ -404,9 +405,12 @@ export default function ActivityEditorPage() {
     chart.setOption(withAxisFormats(option), true)
   })
 
+  // A new message replaces the previous one, together with its timer.
+  const statusTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const showStatus = useCallback((msg: string, duration = 3000) => {
+    clearTimeout(statusTimer.current)
     setStatusMsg(msg)
-    setTimeout(() => setStatusMsg(null), duration)
+    statusTimer.current = setTimeout(() => setStatusMsg(null), duration)
   }, [])
 
   // Detect spikes
@@ -472,13 +476,16 @@ export default function ActivityEditorPage() {
     if (!id) return
     setIsApplying(true)
     try {
-      await applyEdits(id)
+      const { skipped_scopes } = await applyEdits(id)
       setDetectedSpikes([])
       setDetectedGPSOutliers([])
       setShowPreview(false)
       invalidateAfterEdits()
       await refetchSidecar()
-      showStatus(t('activityEditor.status.applied'), 5000)
+      const applied = t('activityEditor.status.applied')
+      const skipped = skippedScopesText(skipped_scopes)
+      if (skipped) showStatus(`${applied} ${skipped}`, SKIPPED_SCOPES_NOTICE_MS)
+      else showStatus(applied, 5000)
     } catch (err) {
       let key = 'activityEditor.status.applyFailed'
       if (isTrimOutsideSplitError(err)) key = 'activityEditor.status.trimOutsideSplit'

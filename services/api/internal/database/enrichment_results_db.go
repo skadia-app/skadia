@@ -207,6 +207,45 @@ var (
 	pointResultTables = []string{"activity_climbs", "activity_intervals"}
 )
 
+// mapResultSources are the rule sources whose results come from comparing the
+// track with map data.
+var mapResultSources = []string{"borders", "stops", "summits", "surfaces"}
+
+// DiscardOutdatedMapResults removes the results found on the map from an
+// activity of the user while a rebuild of its track is pending, and marks their
+// rule sources as unavailable: they belong to the course before the change, so
+// neither a title nor a rule may use them. Without a pending rebuild it changes
+// nothing. The caller holds the activity's post-process lock, under which a
+// rebuild ends too (FinishTrackRebuild).
+func (db *DB) DiscardOutdatedMapResults(ctx context.Context, userID, activityID string) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		var pending bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM activity_derived_recompute_queue
+			WHERE activity_id = $1 AND user_id = $2 AND rebuild_track_at IS NOT NULL)`, activityID, userID).Scan(&pending); err != nil {
+			return fmt.Errorf("discard outdated map results: %w", err)
+		}
+		if !pending {
+			return nil
+		}
+		if err := lockForResultsTx(ctx, tx, userID, activityID); err != nil {
+			return err
+		}
+		var tables []string
+		for _, source := range mapResultSources {
+			tables = append(tables, positionResultTables[source]...)
+		}
+		if err := deleteResultsTx(ctx, tx, activityID, tables); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE activities SET rule_unavailable_sources = ARRAY(
+			SELECT DISTINCT k FROM unnest(rule_unavailable_sources || $3::text[]) k ORDER BY k)
+			WHERE id = $1 AND user_id = $2`, activityID, userID, mapResultSources); err != nil {
+			return fmt.Errorf("discard outdated map results: %w", err)
+		}
+		return nil
+	})
+}
+
 // ClearPositionResults removes the results that feed the given rule sources
 // (positionResultTables) from an activity of the user without GPS. It reports
 // false and removes nothing if the activity is gone or has GPS by now: a

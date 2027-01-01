@@ -1,7 +1,9 @@
 import { ApiError, throwOnApiResponse } from '@/api/client'
 import { apiFetch } from '@/lib/auth'
+import type { SkippedScopes } from '@/api/activities'
 
-export interface ResolveSportConflictResponse {
+/** `skipped_scopes`: what the recompute after a changed sport leaves out. */
+export interface ResolveSportConflictResponse extends SkippedScopes {
   status: 'resolved' | 'already_resolved'
 }
 

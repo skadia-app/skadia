@@ -216,29 +216,39 @@ describe('ActivityActionBar', () => {
     expect(screen.queryByRole('button', { name: 'Routenplaner' })).not.toBeInTheDocument()
   })
 
-  it('submits only core-safe scopes when full-only capabilities are unavailable', async () => {
-    render(<ActivityActionBar activity={activity()} />, { wrapper })
+  it.each(['cycling', 'multisport'])('lets the server decide what recomputing everything covers (%s)', async sport => {
+    render(<ActivityActionBar activity={{ ...activity(), sport_type: sport } as Activity} />, { wrapper })
+    fireEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Alles neu berechnen' }))
+
+    await waitFor(() => expect(mockReprocessActivity).toHaveBeenCalledWith('activity-1'))
+  })
+
+  it('names the parts that recomputing everything leaves out', async () => {
+    addToast.mockClear()
+    mockReprocessActivity.mockResolvedValue({ job_id: 'job-1', skipped_scopes: ['summits', 'surfaces'] })
+    render(<ActivityActionBar activity={{ ...activity(), sport_type: 'multisport' } as Activity} />, { wrapper })
     fireEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen' }))
     fireEvent.click(screen.getByRole('button', { name: 'Alles neu berechnen' }))
 
     await waitFor(() =>
-      expect(mockReprocessActivity).toHaveBeenCalledWith('activity-1', [
-        'streams',
-        'devices',
-        'sensors',
-        'metrics',
-        'details',
-        'segments',
-        'sport_type',
-        'tags',
-        'best_efforts',
-        'running_form',
-        'auto_title',
-        'ascents',
-        'intervals',
-        'lifts',
-      ]),
+      expect(addToast).toHaveBeenCalledWith({
+        type: 'info',
+        title: 'Alles neu berechnen',
+        message: 'Nicht neu berechnet, weil auf diesem Server nicht verfügbar: Gipfel & Pässe und Untergrundtypen.',
+        duration: 15000,
+      }),
     )
+  })
+
+  it('shows no notice when a multisport activity is recomputed completely', async () => {
+    addToast.mockClear()
+    render(<ActivityActionBar activity={{ ...activity(), sport_type: 'multisport' } as Activity} />, { wrapper })
+    fireEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Alles neu berechnen' }))
+
+    await waitFor(() => expect(mockReprocessActivity).toHaveBeenCalled())
+    expect(addToast).not.toHaveBeenCalled()
   })
 
   it('leaves value-check invalidation to job completion after scoped reprocess acceptance', async () => {

@@ -19,6 +19,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
@@ -409,7 +410,9 @@ func (h *Handler) DetectGPSOutliersHandler(w http.ResponseWriter, r *http.Reques
 }
 
 // ApplyActivityEdits applies the saved edits (HR spike smooth, GPS outlier smooth,
-// trim) to the activity streams and triggers a recompute.
+// trim) to the activity streams and triggers a recompute. The answer is the
+// activity; its skipped_scopes names the parts of the recompute that this
+// server cannot serve.
 //
 // POST /api/v1/activities/{id}/edits/apply
 // 409 split_in_progress while a split in one step of the activity is
@@ -453,9 +456,18 @@ func (h *Handler) ApplyActivityEdits(w http.ResponseWriter, r *http.Request) {
 		draft = nil
 	}
 
+	// Before the trim is recorded: a recompute that cannot run must not leave
+	// the edits applied halfway.
+	plan, err := h.planRecompute(r.Context(), nil)
+	if err != nil {
+		slog.Error("editor: apply refused", "id", activityID, "error", err)
+		writeRecomputePlanError(w, r, err)
+		return
+	}
+
 	// Trim from the draft, full recompute from the original file, smoothing
 	// edits on the fresh streams.
-	if err := h.applyEditDraft(r.Context(), activityID, userID, draft, nil); err != nil {
+	if err := h.applyEditDraft(r.Context(), activityID, userID, draft, plan); err != nil {
 		var trimErr *draftTrimError
 		switch {
 		case errors.As(err, &trimErr):
@@ -486,7 +498,10 @@ func (h *Handler) ApplyActivityEdits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httputil.WriteJSON(w, http.StatusOK, updated)
+	httputil.WriteJSON(w, http.StatusOK, struct {
+		*model.Activity
+		SkippedScopes []string `json:"skipped_scopes,omitempty"`
+	}{updated, plan.leftOutFor(updated.HasGPS)})
 }
 
 // draftTrimError wraps a failed trim of the edit draft, so the apply step
@@ -510,17 +525,24 @@ var errDraftRecompute = errors.New("recompute from original file failed")
 //     trim entries removes the recorded trims. Applying the same draft again
 //     selects the same points and records nothing. Without a draft (no edit
 //     file) the recorded trims stay.
-//  2. The activity is recomputed from its original file with scope (nil:
-//     everything, as the editor uses it). The recompute replays the trim.
+//  2. The activity is recomputed from its original file as planned (the editor
+//     plans everything). The recompute replays the trim.
 //  3. Smoothing edits are applied to the fresh streams; the values they
 //     change are recomputed over the trimmed window.
-func (h *Handler) applyEditDraft(ctx context.Context, activityID, userID string, draft *editor.EditSidecar, scope map[string]bool) error {
+func (h *Handler) applyEditDraft(ctx context.Context, activityID, userID string, draft *editor.EditSidecar, plan recomputePlan) error {
+	recompute := func() error {
+		run := activityRecompute{h: h, activityID: activityID, userID: userID}
+		if err := run.execute(ctx, plan, 0); err != nil {
+			return fmt.Errorf("%w: %w", errDraftRecompute, err)
+		}
+		return nil
+	}
 	if draft != nil {
 		points, err := h.DB.GetStreamPoints(ctx, activityID)
 		if err == nil && len(points) == 0 {
 			// A restored account has the original file, but no streams yet.
-			if err := h.reprocessActivity(ctx, activityID, userID, scope, 0, false, nil); err != nil {
-				return fmt.Errorf("%w: %w", errDraftRecompute, err)
+			if err := recompute(); err != nil {
+				return err
 			}
 			points, err = h.DB.GetStreamPoints(ctx, activityID)
 		}
@@ -536,8 +558,8 @@ func (h *Handler) applyEditDraft(ctx context.Context, activityID, userID string,
 		}
 	}
 
-	if err := h.reprocessActivity(ctx, activityID, userID, scope, 0, false, nil); err != nil {
-		return fmt.Errorf("%w: %w", errDraftRecompute, err)
+	if err := recompute(); err != nil {
+		return err
 	}
 
 	if draft != nil {

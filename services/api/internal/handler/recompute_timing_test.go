@@ -133,7 +133,7 @@ func TestRecomputeTimingStoredPartial(t *testing.T) {
 	}
 	r := &recordingReporter{}
 	filter := database.ReprocessFilter{IDs: []string{id}}
-	processed, failed, err := f.h.runBulkRecompute(ctx, f.userID, filter, map[string]bool{"metrics": true, "streams": true}, r)
+	processed, failed, err := f.h.runBulkRecompute(ctx, f.userID, filter, planForTest(t, f.h, map[string]bool{"metrics": true, "streams": true}), r)
 	if err != nil || processed != 1 || failed != 0 {
 		t.Fatalf("processed=%d failed=%d err=%v", processed, failed, err)
 	}
@@ -143,7 +143,7 @@ func TestRecomputeTimingStoredPartial(t *testing.T) {
 		t.Fatalf("partial processing not recorded: %v", params)
 	}
 	assertWindow(t, "stored", f.windowState(t, id), editWindowBase, editWindowBase.Add(30*time.Minute))
-	processed, failed, err = f.h.runBulkRecompute(ctx, f.userID, filter, nil, r)
+	processed, failed, err = f.h.runBulkRecompute(ctx, f.userID, filter, planForTest(t, f.h, nil), r)
 	_, params = r.message(t)
 	skipped, _ = params["skipped_stages"].(map[string]any)
 	if err != nil || processed != 1 || failed != 0 || params["partial"] != 1.0 || skipped["streams"] != 1.0 || skipped["metrics"] != nil || skipped["best_efforts"] != nil {
@@ -342,7 +342,7 @@ func TestRecomputeTimingMultisportPartial(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.runMultisportRecompute(t.Context(), job, parent, user, children, map[string]bool{"metrics": true, "streams": true})
+	h.runMultisportRecompute(t.Context(), job, parent, user, children, planForTest(t, h, map[string]bool{"metrics": true, "streams": true}))
 	var partial int
 	if err := h.DB.Pool.QueryRow(ctx, `SELECT (metadata->'params'->'skipped_stages'->>'streams')::int FROM background_jobs WHERE id=$1`, job).Scan(&partial); err != nil || partial != 2 {
 		t.Fatalf("missing partial stages %d: %v", partial, err)
@@ -506,7 +506,7 @@ func TestRecomputeManualMultisportKeepsValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := f.recordedValues(t, id)
-	processed, failed, err := f.h.runBulkRecompute(ctx, f.userID, database.ReprocessFilter{IDs: []string{id}}, map[string]bool{"metrics": true}, &recordingReporter{})
+	processed, failed, err := f.h.runBulkRecompute(ctx, f.userID, database.ReprocessFilter{IDs: []string{id}}, planForTest(t, f.h, map[string]bool{"metrics": true}), &recordingReporter{})
 	if err != nil || processed != 1 || failed != 0 {
 		t.Fatalf("bulk: processed=%d failed=%d err=%v", processed, failed, err)
 	}
@@ -517,7 +517,7 @@ func TestRecomputeManualMultisportKeepsValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.h.runMultisportRecompute(t.Context(), job, id, f.userID, nil, map[string]bool{"metrics": true})
+	f.h.runMultisportRecompute(t.Context(), job, id, f.userID, nil, planForTest(t, f.h, map[string]bool{"metrics": true}))
 	var status string
 	if err := f.pool.QueryRow(ctx, "SELECT status FROM background_jobs WHERE id=$1", job).Scan(&status); err != nil || status != "completed" {
 		t.Fatalf("single: status=%s err=%v", status, err)
@@ -543,7 +543,7 @@ func TestRecomputeManualMultisportReportsSkippedStages(t *testing.T) {
 				scope["auto_title"] = true
 			}
 			reporter := &recordingReporter{}
-			processed, failed, err := f.h.runBulkRecompute(ctx, f.userID, database.ReprocessFilter{IDs: []string{id}}, scope, reporter)
+			processed, failed, err := f.h.runBulkRecompute(ctx, f.userID, database.ReprocessFilter{IDs: []string{id}}, planForTest(t, f.h, scope), reporter)
 			if err != nil || processed != 1 || failed != 0 {
 				t.Fatalf("bulk: processed=%d failed=%d err=%v", processed, failed, err)
 			}
@@ -552,7 +552,7 @@ func TestRecomputeManualMultisportReportsSkippedStages(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f.h.runMultisportRecompute(t.Context(), job, id, f.userID, nil, scope)
+			f.h.runMultisportRecompute(t.Context(), job, id, f.userID, nil, planForTest(t, f.h, scope))
 			var status string
 			var rawParams []byte
 			if err := f.pool.QueryRow(ctx, `SELECT status, metadata->'params' FROM background_jobs WHERE id=$1`, job).Scan(&status, &rawParams); err != nil || status != "completed" {

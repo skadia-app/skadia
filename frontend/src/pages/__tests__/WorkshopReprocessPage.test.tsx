@@ -266,6 +266,24 @@ describe('WorkshopReprocessPage start', () => {
     ).toBeInTheDocument()
   })
 
+  it('names the parts a run left out', async () => {
+    startRecomputeAllMock.mockResolvedValue({ status: 'requested', schedule_id: 'sched-1' })
+    renderPage()
+    await waitFor(() => expect(fetchRecomputeStatusMock).toHaveBeenCalled())
+    fetchRecomputeStatusMock.mockResolvedValue({
+      ...running({ processed: 10, skipped_scopes: ['summits', 'surfaces'] }),
+      status: 'completed',
+      finished_at: '2026-12-09T10:02:00Z',
+    })
+    await startFromConfirm()
+    const status = await screen.findByRole('status')
+    expect(
+      within(status).getByText(
+        'Nicht neu berechnet, weil auf diesem Server nicht verfügbar: Gipfel & Pässe und Untergrundtypen.',
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('names a start that waits for a free server', async () => {
     fetchRecomputeStatusMock.mockResolvedValue({
       status: 'waiting',

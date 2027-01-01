@@ -2749,6 +2749,7 @@
         "brouter_segments_not_checked": "No se han comprobado los formatos de los segmentos BRouter porque la carpeta de perfiles no está disponible.",
         "brouter_segments_missing": "Faltan segmentos BRouter.",
         "brouter_unreachable": "BRouter no está disponible.",
+        "check_failed": "No se pudo comprobar la disponibilidad.",
         "consumer_lag": "El procesamiento de queues tiene retraso.",
         "core_profile": "Desactivado en el perfil core.",
         "coverage_corrupt_cells": "Los datos del entorno contienen celdas dañadas.",
@@ -5170,6 +5171,7 @@
   },
   "reprocessScopes": {
     "geoAsync": "Enrichment geográfico (asíncrono)",
+    "skippedUnavailable": "Sin recalcular porque no está disponible en este servidor: {{scopes}}.",
     "items": {
       "streams": {
         "label": "Streams & track",

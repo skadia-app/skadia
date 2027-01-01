@@ -114,7 +114,7 @@ func TestRecomputeDevicesBulkExpandsMultisportParent(t *testing.T) {
 	ctx := t.Context()
 	h, userID, parent, children := newRecorderMultisport(t)
 	filter := database.ReprocessFilter{IDs: []string{parent, children[0], parent}, Scope: []string{"devices"}}
-	processed, failed, err := h.runBulkRecompute(ctx, userID, filter, map[string]bool{"devices": true}, &recordingReporter{})
+	processed, failed, err := h.runBulkRecompute(ctx, userID, filter, planForTest(t, h, map[string]bool{"devices": true}), &recordingReporter{})
 	if err != nil || processed != 2 || failed != 0 {
 		t.Fatalf("processed %d, failed %d, want both legs once: %v", processed, failed, err)
 	}
@@ -149,7 +149,7 @@ func TestRecomputeMultisportDevicesContinuesAfterFailedLeg(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), "DELETE FROM background_jobs WHERE id=$1", jobID)
 	})
-	h.runMultisportRecompute(t.Context(), jobID, parent, userID, children, map[string]bool{"devices": true})
+	h.runMultisportRecompute(t.Context(), jobID, parent, userID, children, planForTest(t, h, map[string]bool{"devices": true}))
 
 	var status string
 	var failures, progress int

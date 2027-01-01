@@ -2749,6 +2749,7 @@
         "brouter_segments_not_checked": "Die BRouter-Segmentformate wurden nicht geprüft, weil das Profilverzeichnis nicht verfügbar ist.",
         "brouter_segments_missing": "BRouter-Segmente fehlen.",
         "brouter_unreachable": "BRouter ist nicht erreichbar.",
+        "check_failed": "Verfügbarkeit konnte nicht geprüft werden.",
         "consumer_lag": "Queue-Verarbeitung hängt zurück.",
         "core_profile": "Im Core-Profil deaktiviert.",
         "coverage_corrupt_cells": "Umgebungsdaten enthalten beschädigte Zellen.",
@@ -5170,6 +5171,7 @@
   },
   "reprocessScopes": {
     "geoAsync": "Geo-Anreicherung (asynchron)",
+    "skippedUnavailable": "Nicht neu berechnet, weil auf diesem Server nicht verfügbar: {{scopes}}.",
     "items": {
       "streams": {
         "label": "Streams & Track",

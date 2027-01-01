@@ -12,7 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/automation"
-	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
@@ -575,12 +574,16 @@ func (h *Handler) dispatchLiftReEnrichmentBackground(ctx context.Context, userID
 			"activity_id", activityID, "user_id", userID)
 		return nil
 	}
+	mapData, err := h.hasMapData(ctx)
+	if err != nil {
+		return fmt.Errorf("recalculate lifts: %w", err)
+	}
 	streamSettings := enrichment.StreamEnrichmentSettings{
 		EnableLiftDetection: true,
 		ReplaceLifts:        true,
 		Segments:            segments,
 		FailOnModuleError:   true,
-		ForceDisableOSMSnap: h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != "",
+		ForceDisableOSMSnap: !mapData,
 	}
 	return enrichment.RunStreamEnrichment(ctx, h.DB, userID, activityID, streamSettings)
 }

@@ -2,10 +2,14 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
+	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 )
 
 type recomputeScopeFlags struct {
@@ -201,6 +205,12 @@ func (f recomputeScopeFlags) replacesChildRows() bool {
 	return f.doStreams || f.doSensors || f.doDetails
 }
 
+// The names of the start and the end can come from an online service, so a
+// full recompute looks them up without map data too.
+func (f recomputeScopeFlags) refreshesPlaceNames() bool {
+	return f.doGeoData || f.allScope
+}
+
 func (f recomputeScopeFlags) rechecksTotals() bool {
 	return f.writesMetrics() || f.replacesChildRows() || f.doSpeedSmooth
 }
@@ -224,15 +234,96 @@ func (f recomputeScopeFlags) pendingRuleSources() []string {
 	add(f.doBorders, "borders")
 	add(f.doSurfaces, "surfaces")
 	add(f.doLifts, "lift")
-	add(f.doGeoData, "geo")
+	add(f.refreshesPlaceNames(), "geo")
 	add(f.doSegments, "segments", "laps")
 	add(f.allScope, "load", "weather")
 	return pending
 }
 
-func (h *Handler) recomputeScopeUnavailableReason(ctx context.Context, scope map[string]bool) (string, string) {
+// recomputePlan is the work a recompute does on this server. A request or run
+// decides it once (planRecompute) and passes it on, so what it does and what it
+// reports as left out cannot differ.
+type recomputePlan struct {
+	// scope as requested; empty means everything.
+	scope map[string]bool
+	flags recomputeScopeFlags
+	// noMapData: the server has no map data. No result that needs it is
+	// calculated then, whatever the scope, and results of an earlier course of
+	// the track are removed (recompute_map_data.go). It stays false if the check
+	// failed, so that nothing is removed on a guess.
+	noMapData bool
+	// leftOut names the leaf scopes, sorted, that a recompute of everything
+	// leaves out because the server cannot serve their feature.
+	leftOut []string
+}
+
+// leftOutFor returns what the plan leaves out for a recording: without
+// positions there is nothing to look up on a map.
+func (p recomputePlan) leftOutFor(hasGPS bool) []string {
+	if !hasGPS {
+		return nil
+	}
+	return p.leftOut
+}
+
+// planRecompute is the one place that says what a scope means on this server.
+// Without a named scope it is everything the server can serve: a missing
+// feature leaves out its parts and never refuses the recompute. A named scope
+// is taken as named and refused (*featureUnavailableError) when it needs a
+// feature the server cannot serve. A failed check of the map data refuses every
+// recompute that would calculate something from the answer; any other one leaves
+// the stored map results alone.
+func (h *Handler) planRecompute(ctx context.Context, scope map[string]bool) (recomputePlan, error) {
+	caps := h.detectCapabilitiesForGate(ctx)
+	flags := buildRecomputeScopeFlags(scope)
+	mapData, err := mapDataIn(caps)
+	if err != nil && (flags.allScope || flags.doLifts) { // named map results are refused below
+		return recomputePlan{}, err
+	}
+	plan := recomputePlan{scope: scope, flags: flags, noMapData: err == nil && !mapData}
+	if len(scope) > 0 {
+		if key, reason := scopeUnavailableReason(caps, scope); key != "" {
+			return recomputePlan{}, &featureUnavailableError{key, reason}
+		}
+		return plan, nil
+	}
+	leaves := expandRecomputeScopeLeaves(nil)
+	for leaf := range leaves {
+		if key, _ := scopeUnavailableReason(caps, map[string]bool{leaf: true}); key != "" {
+			plan.leftOut = append(plan.leftOut, leaf)
+		}
+	}
+	slices.Sort(plan.leftOut)
+	for _, leaf := range plan.leftOut {
+		delete(leaves, leaf)
+	}
+	plan.flags = buildRecomputeScopeFlags(leaves)
+	plan.flags.allScope = true
+	return plan, nil
+}
+
+// featureUnavailableError refuses work that needs a feature the server cannot
+// serve. reason is one of the capabilities.Reason constants.
+type featureUnavailableError struct{ key, reason string }
+
+func (e *featureUnavailableError) Error() string {
+	return fmt.Sprintf("feature %s unavailable: %s", e.key, e.reason)
+}
+
+// writeRecomputePlanError answers an error of planRecompute.
+func writeRecomputePlanError(w http.ResponseWriter, r *http.Request, err error) {
+	if e, ok := errors.AsType[*featureUnavailableError](err); ok {
+		writeFeatureUnavailable(w, r, e.key, e.reason)
+		return
+	}
+	httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", publicerr.Text(err), r.URL.Path)
+}
+
+// scopeUnavailableReason returns the feature a named scope needs and caps lack,
+// with the reason.
+func scopeUnavailableReason(caps capabilities.Capabilities, scope map[string]bool) (key, reason string) {
 	for _, key := range recomputeScopeRequiredCapabilities(scope) {
-		if reason := h.featureNotAvailableReasonWithContext(ctx, key); reason != "" {
+		if reason := notAvailableReason(caps, key); reason != "" {
 			return key, reason
 		}
 	}

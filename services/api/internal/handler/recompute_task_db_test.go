@@ -232,7 +232,7 @@ func TestRecomputeTaskDB_CancelReturnsCause(t *testing.T) {
 	cancel(tasks.ErrCauseShutdown)
 	// The listing fails on the cancelled context or the run stops before
 	// dispatching; either way it reports an error.
-	_, _, err := f.h.runBulkRecompute(ctx, user, database.ReprocessFilter{Scope: []string{"auto_title"}}, map[string]bool{"auto_title": true}, &recordingReporter{})
+	_, _, err := f.h.runBulkRecompute(ctx, user, database.ReprocessFilter{Scope: []string{"auto_title"}}, planForTest(t, f.h, map[string]bool{"auto_title": true}), &recordingReporter{})
 	if err == nil {
 		t.Fatal("cancelled run returned nil")
 	}

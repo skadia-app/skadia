@@ -217,6 +217,7 @@ func newRVTEnv(t *testing.T) *rvtEnv {
 	h := newTestHandler(t, pool)
 	h.ShadowFS = fs
 	h.Stage1Deps = &enrichment.Stage1Deps{Weather: offlineImport{}, Geocoder: offlineImport{}}
+	seedMapData(t, pool)
 	return &rvtEnv{t: t, ctx: context.Background(), pool: pool, h: h, fs: fs, userID: insertTestUser(t, pool)}
 }
 

@@ -9,7 +9,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
-	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -61,7 +60,7 @@ func (r *activityRecompute) enrichFromTotals(ctx context.Context, finalData *mod
 			return err
 		}
 	}
-	if r.scope.doGeoData {
+	if r.scope.refreshesPlaceNames() {
 		if err := r.enrichGeo(ctx, finalData, sources); err != nil {
 			return err
 		}
@@ -132,8 +131,9 @@ func (r *activityRecompute) enrichStreams(ctx context.Context) error {
 			return err
 		}
 		stream = enrichment.StreamSettingsFromModel(settings)
+		stream.EnableStopDetection = stream.EnableStopDetection && r.scope.doStops
 	}
-	stream.ForceDisableOSMSnap = r.h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
+	stream.ForceDisableOSMSnap = r.noMapData
 	stream.FailOnModuleError = true
 	stream.PublishRuleSources = true
 	stream.Bulk = r.bulk
@@ -155,7 +155,7 @@ func (r *activityRecompute) enrichGeo(ctx context.Context, finalData *model.Acti
 	if err != nil {
 		slog.Warn("reprocess: detections without positions", "activity_id", r.activityID, "error", err)
 	}
-	if err != nil || settled {
+	if err != nil || settled || !r.scope.doGeoData {
 		return nil
 	}
 	if r.scope.allScope {

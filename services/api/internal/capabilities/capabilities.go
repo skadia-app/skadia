@@ -2,6 +2,7 @@ package capabilities
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"maps"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
@@ -72,6 +74,10 @@ const (
 	ReasonStorageUnavailable = "storage_unavailable"
 	ReasonS3Storage          = "s3_storage"
 	ReasonNotConfigured      = "not_configured"
+	// ReasonCheckFailed: whether the feature is available could not be read.
+	// It says nothing about what is installed, so nobody may treat it as
+	// missing data.
+	ReasonCheckFailed = "check_failed"
 )
 
 var canonicalKeys = []string{
@@ -172,7 +178,10 @@ type Capabilities struct {
 // RuntimeProbeState contains runtime artifact/service checks before profile and
 // storage policy are applied.
 type RuntimeProbeState struct {
-	SurfaceEnrich      bool
+	SurfaceEnrich bool
+	// MapDataCheckFailed: the database did not say whether it holds map data.
+	// SurfaceEnrich is false then without meaning that there is none.
+	MapDataCheckFailed bool
 	BRouter            bool
 	BadRouter          bool
 	BadRouterTiles     bool
@@ -373,7 +382,8 @@ func detectCacheKey(input DetectInput, dbProbes bool) string {
 // process-wide cache. Every result is a private deep copy: callers may mutate
 // it (for example to apply request-local overrides) without affecting the
 // cached entry or other goroutines. Results detected with and without a
-// database pool are cached separately.
+// database pool are cached separately. A failed check of the map data is not
+// cached, so that the next caller looks again.
 func Detect(ctx context.Context, pool *pgxpool.Pool, input DetectInput) Capabilities {
 	input = input.normalized()
 	key := detectCacheKey(input, pool != nil)
@@ -389,7 +399,7 @@ func Detect(ctx context.Context, pool *pgxpool.Pool, input DetectInput) Capabili
 	caps := BuildFromRuntime(input, runtime)
 
 	cacheMu.Lock()
-	if ctx.Err() == nil {
+	if ctx.Err() == nil && !runtime.MapDataCheckFailed {
 		cache[key] = cachedCapabilities{caps: caps.Clone(), expires: time.Now().Add(cacheTTL)}
 	}
 	cacheMu.Unlock()
@@ -405,10 +415,13 @@ func probeRuntime(ctx context.Context, pool *pgxpool.Pool, input DetectInput) Ru
 		ctx = dbaccount.System(ctx, dbaccount.Maps)
 	}
 	if pool != nil {
-		var hasWays bool
-		if err := pool.QueryRow(ctx,
-			"SELECT EXISTS(SELECT 1 FROM osm_ways WHERE highway IS NOT NULL LIMIT 1)").Scan(&hasWays); err == nil && hasWays {
-			runtime.SurfaceEnrich = true
+		err := pool.QueryRow(ctx,
+			"SELECT EXISTS(SELECT 1 FROM osm_ways WHERE highway IS NOT NULL LIMIT 1)").Scan(&runtime.SurfaceEnrich)
+		pgErr, ok := errors.AsType[*pgconn.PgError](err)
+		noTable := ok && pgErr.Code == "42P01" // undefined_table
+		if err != nil && !noTable {
+			slog.Warn("capabilities: looking for map data failed", "error", err)
+			runtime.MapDataCheckFailed = true
 		}
 		var hasDEM bool
 		if err := pool.QueryRow(ctx,
@@ -607,32 +620,36 @@ func BuildFromRuntime(input DetectInput, runtime RuntimeProbeState) Capabilities
 	}
 	set(KeyPhotoEmbeddingStorageAccess, true, runtime.MLService && mlStorageReadAvailable, mlStorageReadReason)
 
+	mapDataReason := ReasonMissingArtifacts
+	if runtime.MapDataCheckFailed {
+		mapDataReason = ReasonCheckFailed
+	}
 	fullOnly := []struct {
 		key       string
 		available bool
 		reason    string
 	}{
 		{KeyOSMImport, true, ""},
-		{KeyOSMEnrichment, runtime.SurfaceEnrich, ReasonMissingArtifacts},
+		{KeyOSMEnrichment, runtime.SurfaceEnrich, mapDataReason},
 		{KeyBRouterSegmentBuild, true, ""},
 		{KeyBadRouter, badRouterAvailable, badRouterReason},
 		{KeyRoutingTiles, badRouterTilesAvailable, ReasonMissingArtifacts},
 		{KeyDEMCorrection, runtime.DEMCorrection, ReasonMissingArtifacts},
 		{KeyCoverage, runtime.Coverage, ReasonMissingArtifacts},
 		{KeyCoverageTiles, runtime.CoverageTiles, ReasonMissingArtifacts},
-		{KeySystemLayersVector, runtime.SurfaceEnrich, ReasonMissingArtifacts},
+		{KeySystemLayersVector, runtime.SurfaceEnrich, mapDataReason},
 		{KeySystemLayersCoverage, runtime.Coverage, ReasonMissingArtifacts},
 		{KeyOfflineMap, runtime.OfflineMap, ReasonMissingArtifacts},
-		{KeyGeoPOIEnrichment, runtime.SurfaceEnrich, ReasonMissingArtifacts},
-		{KeySurfaceEnrichment, runtime.SurfaceEnrich, ReasonMissingArtifacts},
-		{KeyActivityTrackSummaryGeo, runtime.SurfaceEnrich, ReasonMissingArtifacts},
-		{KeyActivityTrackSummarySurface, runtime.SurfaceEnrich, ReasonMissingArtifacts},
-		{KeySegmentOSMLiftImport, runtime.SurfaceEnrich, ReasonMissingArtifacts},
-		{KeySegmentEnrichmentSuggest, runtime.SurfaceEnrich && badRouterAvailable, ReasonMissingArtifacts},
-		{KeyOSMLiftSnap, runtime.SurfaceEnrich, ReasonMissingArtifacts},
+		{KeyGeoPOIEnrichment, runtime.SurfaceEnrich, mapDataReason},
+		{KeySurfaceEnrichment, runtime.SurfaceEnrich, mapDataReason},
+		{KeyActivityTrackSummaryGeo, runtime.SurfaceEnrich, mapDataReason},
+		{KeyActivityTrackSummarySurface, runtime.SurfaceEnrich, mapDataReason},
+		{KeySegmentOSMLiftImport, runtime.SurfaceEnrich, mapDataReason},
+		{KeySegmentEnrichmentSuggest, runtime.SurfaceEnrich && badRouterAvailable, mapDataReason},
+		{KeyOSMLiftSnap, runtime.SurfaceEnrich, mapDataReason},
 		{KeyIsochrone, badRouterAvailable, badRouterReason},
 		{KeyRouteSuggestion, badRouterAvailable, badRouterReason},
-		{KeyLocalPOISearch, runtime.SurfaceEnrich, ReasonMissingArtifacts},
+		{KeyLocalPOISearch, runtime.SurfaceEnrich, mapDataReason},
 		{KeyMLService, runtime.MLService, ReasonMissingService},
 		{KeyDocumentML, runtime.MLService && mlStorageReadAvailable, mlStorageReadReason},
 		{KeyPhotoEmbeddings, runtime.MLService && mlStorageReadAvailable, mlStorageReadReason},

@@ -25,11 +25,14 @@ type recomputeStatusResponse struct {
 	Processed     int64            `json:"processed"`
 	Partial       int64            `json:"partial,omitempty"`
 	SkippedStages map[string]int64 `json:"skipped_stages,omitempty"`
-	Errors        int64            `json:"errors"`
-	Total         int64            `json:"total"`
-	StartedAt     time.Time        `json:"started_at"`
-	FinishedAt    *time.Time       `json:"finished_at,omitempty"`
-	MessageCode   *string          `json:"message_code,omitempty"`
+	// SkippedScopes are the parts a run of everything left out because this
+	// server cannot serve them.
+	SkippedScopes []string   `json:"skipped_scopes,omitempty"`
+	Errors        int64      `json:"errors"`
+	Total         int64      `json:"total"`
+	StartedAt     time.Time  `json:"started_at"`
+	FinishedAt    *time.Time `json:"finished_at,omitempty"`
+	MessageCode   *string    `json:"message_code,omitempty"`
 }
 
 // recomputeWaitingResponse is the answer of RecomputeStatus while a
@@ -269,11 +272,12 @@ func (h *Handler) latestRecomputeRun(ctx context.Context, userID, scheduleID str
 	var params struct {
 		Partial       int64            `json:"partial"`
 		SkippedStages map[string]int64 `json:"skipped_stages"`
+		SkippedScopes []string         `json:"skipped_scopes"`
 		Processed     *int64           `json:"processed"`
 		Failed        *int64           `json:"failed"`
 	}
 	if len(rawParams) > 0 && json.Unmarshal(rawParams, &params) == nil {
-		out.Partial, out.SkippedStages = params.Partial, params.SkippedStages
+		out.Partial, out.SkippedStages, out.SkippedScopes = params.Partial, params.SkippedStages, params.SkippedScopes
 		if params.Processed != nil && params.Failed != nil {
 			out.Processed, out.Errors = *params.Processed, *params.Failed
 		}

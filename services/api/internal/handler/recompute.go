@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -27,6 +28,9 @@ import (
 
 // RecomputeActivity starts a background job for one activity or the children
 // of a multisport recording. The requested scope selects what to refresh.
+// Without one everything this server can serve is refreshed; skipped_scopes
+// of the answer names the parts left out. A scope asked for by name is
+// refused with 503 when the server cannot serve it.
 //
 // POST /api/v1/activities/{id}/recompute
 func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
@@ -60,12 +64,13 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", scopeErr.Error(), r.URL.Path)
 		return
 	}
-	if key, reason := h.recomputeScopeUnavailableReason(r.Context(), scope); key != "" {
-		writeFeatureUnavailable(w, r, key, reason)
+	plan, err := h.planRecompute(r.Context(), scope)
+	if err != nil {
+		writeRecomputePlanError(w, r, err)
 		return
 	}
 	if activity.SportType == "multisport" {
-		h.startMultisportRecompute(w, r, id, userID, activity.Title, scope)
+		h.startMultisportRecompute(w, r, id, userID, activity.Title, plan)
 		return
 	}
 
@@ -89,7 +94,7 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 	h.goDetachedJob(r.Context(), jobID, "activity_recompute", userID, func(ctx context.Context) {
 		jobs := dbaccount.System(ctx, dbaccount.Jobs)
 		run := activityRecompute{h: h, activityID: id, userID: userID}
-		if err := run.execute(ctx, scope, smoothWindow); err != nil {
+		if err := run.execute(ctx, plan, smoothWindow); err != nil {
 			slog.Error("reprocess: failed", "id", id, "error", err)
 			if errors.Is(err, database.ErrRecorderConfigured) {
 				h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
@@ -111,10 +116,16 @@ func (h *Handler) RecomputeActivity(w http.ResponseWriter, r *http.Request) {
 		_ = h.DB.CompleteBackgroundJob(jobs, jobID, false, "")
 	})
 
-	httputil.WriteJSON(w, http.StatusAccepted, map[string]any{
-		"status": "running",
-		"job_id": jobID,
+	httputil.WriteJSON(w, http.StatusAccepted, recomputeStartedResponse{
+		Status: "running", JobID: jobID, SkippedScopes: plan.leftOutFor(activity.HasGPS),
 	})
+}
+
+// recomputeStartedResponse is the answer of RecomputeActivity.
+type recomputeStartedResponse struct {
+	Status        string   `json:"status,omitempty"`
+	JobID         string   `json:"job_id"`
+	SkippedScopes []string `json:"skipped_scopes,omitempty"`
 }
 
 // partialRecomputes counts the activities of a run whose recompute skipped
@@ -156,7 +167,7 @@ func writeRecomputeJobInsertError(w http.ResponseWriter, r *http.Request, err er
 	httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create background job", r.URL.Path)
 }
 
-func (h *Handler) startMultisportRecompute(w http.ResponseWriter, r *http.Request, id, userID string, parentName *string, scope map[string]bool) {
+func (h *Handler) startMultisportRecompute(w http.ResponseWriter, r *http.Request, id, userID string, parentName *string, plan recomputePlan) {
 	children, err := h.DB.GetChildActivities(r.Context(), id)
 	if err != nil {
 		slog.Error("reprocess multisport: get children failed", "id", id, "error", err)
@@ -174,12 +185,15 @@ func (h *Handler) startMultisportRecompute(w http.ResponseWriter, r *http.Reques
 	}
 
 	h.goDetachedJob(r.Context(), jobID, "recompute_multisport", userID, func(ctx context.Context) {
-		h.runMultisportRecompute(ctx, jobID, id, userID, children, scope)
+		h.runMultisportRecompute(ctx, jobID, id, userID, children, plan)
 	})
-	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID})
+	hasGPS := slices.ContainsFunc(children, func(leg model.Activity) bool { return leg.HasGPS })
+	httputil.WriteJSON(w, http.StatusAccepted, recomputeStartedResponse{
+		JobID: jobID, SkippedScopes: plan.leftOutFor(hasGPS),
+	})
 }
 
-func (h *Handler) runMultisportRecompute(ctx context.Context, jobID, parentID, userID string, children []model.Activity, scope map[string]bool) {
+func (h *Handler) runMultisportRecompute(ctx context.Context, jobID, parentID, userID string, children []model.Activity, plan recomputePlan) {
 	jobs := dbaccount.System(ctx, dbaccount.Jobs)
 	failures := 0
 	var partial partialRecomputes
@@ -206,7 +220,7 @@ func (h *Handler) runMultisportRecompute(ctx context.Context, jobID, parentID, u
 			slog.Error("reprocess multisport: parent auto title failed", "parent_id", parentID, "error", err)
 		}
 	}
-	flags := buildRecomputeScopeFlags(scope)
+	flags := plan.flags
 	titlesOnly := flags.autoTitleOnly()
 	if titlesOnly {
 		_ = h.DB.UpdateBackgroundJobPhase(jobs, jobID, "Multisport")
@@ -219,7 +233,7 @@ func (h *Handler) runMultisportRecompute(ctx context.Context, jobID, parentID, u
 		child := &children[i]
 		_ = h.DB.UpdateBackgroundJobPhase(jobs, jobID, fmt.Sprintf("Disziplin %d/%d", i+1, len(children)))
 		if titlesOnly {
-			if err := h.refreshRecomputeTitle(ctx, child.UserID, child.ID); err != nil {
+			if err := h.renewTitle(ctx, plan, child.UserID, child.ID); err != nil {
 				failures++
 				slog.Error("reprocess multisport: child auto title failed", "parent_id", parentID, "child_id", child.ID, "error", err)
 			}
@@ -228,7 +242,7 @@ func (h *Handler) runMultisportRecompute(ctx context.Context, jobID, parentID, u
 		}
 		_ = h.DB.UpdateBackgroundJobProgress(jobs, jobID, int64(i))
 		run := activityRecompute{h: h, activityID: child.ID, userID: child.UserID}
-		if err := run.execute(ctx, scope, 0); err != nil {
+		if err := run.execute(ctx, plan, 0); err != nil {
 			failures++
 			slog.Error("reprocess multisport: child failed", "parent_id", parentID, "child_id", child.ID, "error", err)
 		} else {
@@ -239,7 +253,7 @@ func (h *Handler) runMultisportRecompute(ctx context.Context, jobID, parentID, u
 		slog.Info("reprocess multisport: auto title done", "id", parentID, "children", len(children))
 		return
 	}
-	if recomputeDevicesOnly(scope) {
+	if recomputeDevicesOnly(plan.scope) {
 		_ = h.DB.UpdateBackgroundJobProgress(jobs, jobID, int64(len(children)+1))
 		return
 	}
@@ -249,10 +263,10 @@ func (h *Handler) runMultisportRecompute(ctx context.Context, jobID, parentID, u
 	if aggrErr == nil && !aggregated && flags.doMetrics {
 		// A manual entry without legs only carries its own values.
 		run := activityRecompute{h: h, activityID: parentID, userID: userID, scope: flags}
-		parentScope := expandRecomputeScopeLeaves(scope)
+		parentScope := expandRecomputeScopeLeaves(plan.scope)
 		// The parent title is refreshed below, once, after its values.
 		delete(parentScope, "auto_title")
-		aggrErr = run.replayStored(ctx, parentScope)
+		aggrErr = run.replayStored(ctx, plan, parentScope)
 		if aggrErr == nil {
 			partial.add(run.skipped)
 		}
@@ -303,11 +317,10 @@ func (h *Handler) RecomputeAllActivities(w http.ResponseWriter, r *http.Request)
 	// Named scopes are checked again when the run starts; refusing here
 	// gives the caller the reason right away. A filter without scopes
 	// recomputes every scope the server can serve then.
-	if scope, _ := parseRecomputeScopeValues(filter.Scope); len(scope) > 0 {
-		if key, reason := h.recomputeScopeUnavailableReason(r.Context(), scope); key != "" {
-			writeFeatureUnavailable(w, r, key, reason)
-			return
-		}
+	scope, _ := parseRecomputeScopeValues(filter.Scope)
+	if _, err := h.planRecompute(r.Context(), scope); err != nil {
+		writeRecomputePlanError(w, r, err)
+		return
 	}
 	params, err := json.Marshal(filter)
 	if err != nil {

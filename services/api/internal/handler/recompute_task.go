@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -291,12 +292,18 @@ func (h *Handler) runRecomputeTask(ctx context.Context, rc tasks.RunContext) err
 	if err != nil {
 		return tasks.PermanentError(err)
 	}
-	scope, ok, key, reason := h.recomputeRunScope(ctx, scope, isEvent)
-	if key != "" {
+	plan, ok, err := h.recomputeRunPlan(ctx, scope, isEvent)
+	if e, unavailable := errors.AsType[*featureUnavailableError](err); unavailable {
 		// A scope the params name became unavailable: it would fail every
-		// activity, so the run fails once with the reason instead.
-		rc.Reporter.SetMessage(recomputeMsgScopeUnavailable, map[string]any{"feature": key, "reason": reason})
-		return tasks.PermanentError(fmt.Errorf("feature %s unavailable: %s", key, reason))
+		// activity, so the run fails once with the reason instead. A failed
+		// check says nothing about the scope: that run is tried again.
+		rc.Reporter.SetMessage(recomputeMsgScopeUnavailable, map[string]any{"feature": e.key, "reason": e.reason})
+		if e.reason != capabilities.ReasonCheckFailed {
+			return tasks.PermanentError(err)
+		}
+	}
+	if err != nil {
+		return err
 	}
 	if !ok {
 		return &tasks.SkippedError{Reason: recomputeSkipNoMatchingScope, Final: true}
@@ -311,7 +318,7 @@ func (h *Handler) runRecomputeTask(ctx context.Context, rc tasks.RunContext) err
 			return &tasks.SkippedError{Reason: recomputeSkipNoMatchingActivities, Final: true}
 		}
 	}
-	processed, failed, err := h.runBulkRecompute(ctx, rc.UserID, filter, scope, rc.Reporter)
+	processed, failed, err := h.runBulkRecompute(ctx, rc.UserID, filter, plan, rc.Reporter)
 	if err != nil {
 		return err
 	}
@@ -324,46 +331,31 @@ func (h *Handler) runRecomputeTask(ctx context.Context, rc tasks.RunContext) err
 	return nil
 }
 
-// recomputeRunScope returns the scopes a run computes (nil = the full
-// recompute). Scopes the params name are taken as named; when one of them
-// needs a feature this server cannot serve, key and reason name it and the
-// run must fail. Params that name no scope mean every scope this server
-// can serve: scopes whose feature is unavailable are left out, and with
-// none left out the run stays the full recompute. A run that follows a map
-// update keeps only the map-data scopes of that set, never falling back to
-// all scopes. ok is false when no scope is left (a final skip).
-func (h *Handler) recomputeRunScope(ctx context.Context, named map[string]bool, isEvent bool) (scope map[string]bool, ok bool, key, reason string) {
-	if len(named) > 0 {
-		scope = named
-		if isEvent {
-			scope = geoRecomputeScope(named)
-			if len(scope) == 0 {
-				return nil, false, "", ""
-			}
-		}
-		if key, reason := h.recomputeScopeUnavailableReason(ctx, scope); key != "" {
-			return nil, false, key, reason
-		}
-		return scope, true, "", ""
+// recomputeRunPlan returns what a run computes. Without named scopes that is
+// everything the server can serve; named scopes it cannot serve make the run
+// fail (planRecompute). A run that follows a map update keeps only the map-data
+// scopes of that set, never falling back to all scopes. ok is false when no
+// scope is left (a final skip).
+func (h *Handler) recomputeRunPlan(ctx context.Context, named map[string]bool, isEvent bool) (plan recomputePlan, ok bool, err error) {
+	if !isEvent {
+		plan, err = h.planRecompute(ctx, named)
+		return plan, err == nil, err
 	}
-	leaves := expandRecomputeScopeLeaves(nil)
-	if isEvent {
-		leaves = geoRecomputeScope(nil)
-	}
-	dropped := false
-	for leaf := range leaves {
-		if k, _ := h.recomputeScopeUnavailableReason(ctx, map[string]bool{leaf: true}); k != "" {
-			delete(leaves, leaf)
-			dropped = true
+	scope := geoRecomputeScope(named)
+	if len(named) == 0 {
+		everything, err := h.planRecompute(ctx, nil)
+		if err != nil {
+			return recomputePlan{}, false, err
+		}
+		for _, leaf := range everything.leftOut {
+			delete(scope, leaf)
 		}
 	}
-	if len(leaves) == 0 {
-		return nil, false, "", ""
+	if len(scope) == 0 {
+		return recomputePlan{}, false, nil
 	}
-	if !isEvent && !dropped {
-		return nil, true, "", ""
-	}
-	return leaves, true, "", ""
+	plan, err = h.planRecompute(ctx, scope)
+	return plan, err == nil, err
 }
 
 // restrictRecomputeToBoxes narrows filter to activities that also lie in

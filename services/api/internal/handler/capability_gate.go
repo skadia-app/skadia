@@ -61,7 +61,11 @@ func (h *Handler) featureNotAvailableReasonWithContext(ctx context.Context, key 
 	if !capabilities.ValidKey(key) {
 		return capabilities.ReasonNotConfigured
 	}
-	caps := h.detectCapabilitiesForGate(ctx)
+	return notAvailableReason(h.detectCapabilitiesForGate(ctx), key)
+}
+
+// notAvailableReason returns why caps cannot serve the feature, "" if they can.
+func notAvailableReason(caps capabilities.Capabilities, key string) string {
 	state, ok := caps.Features[key]
 	if !ok {
 		return capabilities.ReasonNotConfigured
