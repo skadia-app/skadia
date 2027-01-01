@@ -53,10 +53,21 @@ describe('OverlayTime', () => {
     /** Whether some of them are missing. */
     incomplete?: boolean
     outdated?: number
+    current?: TimeStep
+    ageMinutes?: number
     /** Whether the map shows a place the overlay does not cover. */
     uncovered?: boolean
   }
-  function Row({ of = layer, slow = false, loaded = true, incomplete = false, outdated, uncovered = false }: RowProps) {
+  function Row({
+    of = layer,
+    slow = false,
+    loaded = true,
+    incomplete = false,
+    outdated,
+    current,
+    ageMinutes,
+    uncovered = false,
+  }: RowProps) {
     const [time, setTime] = useState<TimeStep | null>(null)
     const [open, setOpen] = useState(false)
     return (
@@ -71,6 +82,8 @@ describe('OverlayTime', () => {
           inView={loaded ? time?.value : undefined}
           incomplete={incomplete}
           outdated={outdated}
+          current={time ? undefined : current}
+          ageMinutes={time ? undefined : ageMinutes}
           uncovered={uncovered}
         />
         <output>{time?.value ?? 'current'}</output>
@@ -183,6 +196,23 @@ describe('OverlayTime', () => {
   const slider = () => screen.getByRole<HTMLInputElement>('slider', { name: 'Regen: Zeitleiste' })
   const at = (hour: number, minute: number) =>
     timeFormatter('de')({ value: '', at: Date.UTC(2031, 4, 1, hour, minute), precision: 'time' })
+
+  it('steps back from the displayed observation and keeps the current choice on the slider', async () => {
+    times = '2031-05-01T11:40:00Z/2031-05-01T12:10:00Z/PT10M'
+    const { rerender } = show()
+    await listed(4)
+    const current: TimeStep = { value: '2031-05-01T11:50:00Z', at: Date.UTC(2031, 4, 1, 11, 50), precision: 'time' }
+    rerender(<Row current={current} />)
+    expect(summary()).toHaveAccessibleName(`Regen Aktuell ${at(11, 50)}`)
+    expect(list()).toHaveValue('')
+    expect(slider()).toHaveValue('1')
+    expect(requested).toEqual([])
+    rerender(<Row current={current} ageMinutes={31} />)
+    expect(screen.getByText(`Das Bild ist nicht mehr aktuell. Aufnahme: ${at(11, 50)}.`)).toBeInTheDocument()
+    expect(screen.queryByText(/Noch kein neuer Stand/)).not.toBeInTheDocument()
+    click('Regen: frühere Zeit')
+    expect(chosen()).toBe('2031-05-01T11:40:00Z')
+  })
 
   it('changes the map when the slider rests on a time', async () => {
     show()
@@ -372,6 +402,39 @@ describe('OverlayTime', () => {
     expect(screen.queryByText(/^Ein Teil der Karte fehlt/)).not.toBeInTheDocument()
   })
 
+  it('keeps the radar legend local and distinguishes a deleted image from a place without coverage', async () => {
+    const key = ['2031/05/01/OPERA/COMP/OPERA', '20310501T1155', '0', 'DBZH.tiff'].join('@')
+    const radar = {
+      scope: 'instance',
+      is_system: true,
+      source_kind: 'radar_composite',
+      key: 'eumetnet_radar',
+      name: 'Regen',
+      time_mode: 'none',
+    } as MapLayer
+    const fetch = vi.fn(async (_address: string, init: RequestInit) =>
+      init.method === 'HEAD'
+        ? new Response(null, { status: 404 })
+        : xml(
+            `<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>${key}</Key></Contents></ListBucketResult>`,
+          ),
+    )
+    vi.stubGlobal('fetch', fetch)
+    show({ of: radar })
+    await listed(1)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    click('Legende zu Regen')
+    expect(screen.getByText('≥ 7 dBZ')).toBeVisible()
+    expect(screen.getByText('Keine Daten')).toBeVisible()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    click('Regen: frühere Zeit')
+    expect(await screen.findByText('Für diese Zeit gibt es keine Daten.')).toBeVisible()
+    expect(fetch).toHaveBeenLastCalledWith(
+      expect.stringContaining(key),
+      expect.objectContaining({ method: 'HEAD', cache: 'no-store' }),
+    )
+  })
+
   it('uses the translated name of a shipped overlay for the time controls', async () => {
     const radar = {
       ...layer,
@@ -380,10 +443,10 @@ describe('OverlayTime', () => {
       key: 'dwd_rain_radar',
       name: 'Rain radar',
     } as MapLayer
-    show({ of: radar }, 'Regenradar')
-    const select = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Zeit für Regenradar' })
+    show({ of: radar }, 'Regenradar Deutschland')
+    const select = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Zeit für Regenradar Deutschland' })
     await waitFor(() => expect(select.options).toHaveLength(4))
-    expect(screen.getByRole('slider', { name: 'Regenradar: Zeitleiste' })).toBeInTheDocument()
+    expect(screen.getByRole('slider', { name: 'Regenradar Deutschland: Zeitleiste' })).toBeInTheDocument()
   })
 
   it('tells the forecast of a shipped radar from its measurements and explains the map', async () => {

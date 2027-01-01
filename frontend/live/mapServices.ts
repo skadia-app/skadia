@@ -10,7 +10,7 @@ export const HTTPS_PAGE = 'https://skadia.example'
 export const load = globalThis.fetch
 
 /** Loads for a page of the given origin. Node itself does not check whether the page may read the answer. */
-async function loadFor(origin: string, address: string, init?: RequestInit): Promise<Response> {
+export async function loadFor(origin: string, address: string, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers)
   headers.set('Origin', origin)
   const response = await load(address, { ...init, headers })

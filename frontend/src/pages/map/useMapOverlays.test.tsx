@@ -8,7 +8,11 @@ import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
 import { areaFields } from '@/lib/mapLayerArea'
 import { ModalProvider } from '@/lib/modal'
 import type { FailedTile } from '@/lib/tileRetry'
-import { LONGEST_WAIT_MS, RENEW_MS, RETRY_MS } from './drawOverlays'
+import type { TimeStep } from '@/lib/wmsTime'
+import * as protocol from '@/lib/radar/protocol'
+import { useUncoveredOverlays } from './useUncoveredOverlays'
+import { useMapOverlays } from './useMapOverlays'
+import { LONGEST_WAIT_MS, planOverlay, RENEW_MS, RETRY_MS, type ShownOverlay } from './drawOverlays'
 import { reconcileMapLayerOrder } from './mapLayerOrder'
 import type { MapRef } from './mapRef'
 import { useLayerPanel } from './useLayerPanel'
@@ -509,6 +513,258 @@ describe('overlays on the main map', () => {
       return { ...page, choose, shown }
     }
 
+    describe('when the browser knows the current observation', () => {
+      const id = 'instance-style-1'
+      const second = id + ':current'
+      const first: TimeStep = { value: '10:00', at: Date.UTC(2031, 0, 1, 10), precision: 'time' }
+      const newer = { ...first, value: '10:05', at: first.at + RENEW_MS }
+
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: first.at })
+      })
+      afterEach(() => vi.useRealTimers())
+
+      // The refresh interval is simulated. Poll on the real clock without
+      // advancing the observation time or the five-minute boundary.
+      const until = (check: () => void) => vi.waitFor(check, { interval: 0 })
+
+      function boundMap(latest: NonNullable<ShownOverlay['latest']>, visible = true) {
+        const fake = fakeMap()
+        const mapRef = { current: fake.map } as unknown as MapRef
+        const order = { current: () => {} }
+        const client = new QueryClient()
+        const entry: ShownOverlay = { layer: instance(1, rain), visible, opacity: 80, time: null, latest }
+        const { result, rerender } = renderHook((shown: ShownOverlay[]) => useMapOverlays(mapRef, 1, shown, order), {
+          initialProps: [entry],
+          wrapper: ({ children }: { children: ReactNode }) => (
+            <QueryClientProvider client={client}>{children}</QueryClientProvider>
+          ),
+        })
+        return {
+          ...fake,
+          change: (props: Partial<ShownOverlay>) => rerender([{ ...entry, ...props }]),
+          progress: () => result.current.progress,
+          pass: async (ms = RENEW_MS) =>
+            act(async () => {
+              await vi.advanceTimersByTimeAsync(ms)
+            }),
+        }
+      }
+
+      it('plans only visible current sources and keeps the displayed image during a lookup', () => {
+        const entry: ShownOverlay = {
+          layer: instance(1, rain),
+          latest: async () => first,
+          visible: true,
+          opacity: 80,
+          time: null,
+        }
+        const lookup = { image: first, checkedAt: first.at, missing: false }
+        expect(planOverlay({ ...entry, visible: false }, undefined, lookup)).toBeUndefined()
+        expect(planOverlay(entry)).toBeUndefined()
+        const current = planOverlay(entry, undefined, lookup)!
+        const choice = planOverlay({ ...entry, time: '09:55' })!
+        const drawing = { overlay: choice.overlay, time: choice.time, since: first.at, failed: new Set<FailedTile>() }
+        const former = { ...drawing, overlay: current.overlay, time: null }
+        const pending = planOverlay(entry, { ...choice, drawing, former })
+        expect(pending?.time).toBeNull()
+        expect(pending?.overlay).toBe(current.overlay)
+      })
+
+      it('shows the same slow indicator during the first listing as for tiles', async () => {
+        let now = 0
+        const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 600))
+        try {
+          const { progress, change } = boundMap(() => new Promise(() => {}))
+          expect(progress().slow).toEqual([])
+          await until(() => expect(progress().slow).toEqual([id]))
+          change({ visible: false })
+          await until(() => expect(progress().slow).toEqual([]))
+        } finally {
+          clock.mockRestore()
+        }
+      })
+
+      it('keeps the visible coverage key while changing times and when going back before the tiles arrive', async () => {
+        const latest = vi
+          .fn()
+          .mockResolvedValueOnce(first)
+          .mockImplementation(() => new Promise(() => {}))
+        const { change, progress, finish, sources, map } = boundMap(latest)
+        await until(() => expect(sources.has(id)).toBe(true))
+        await finish(id)
+        const coverage = vi.spyOn(protocol, 'radarUncovered').mockImplementation(key => key !== '09:50')
+        const layers = [instance(1, { source_kind: 'radar_composite' })]
+        const ref = { current: map } as unknown as MapRef
+        const check = renderHook(() => useUncoveredOverlays(ref, 1, layers, progress()))
+        expect(check.result.current).toEqual([id])
+        expect(progress().displayed[id]).toBe(first.value)
+        change({ time: '09:55' })
+        await until(() => expect(progress().current).toEqual({}))
+        expect(progress().displayed[id]).toBe(first.value)
+        check.rerender()
+        expect(check.result.current).toEqual([id])
+        change({ time: null })
+        await until(() => expect(latest).toHaveBeenCalledTimes(2))
+        await until(() => expect(progress().current[id]?.image).toEqual(first))
+        expect([...sources.keys()]).toEqual([id])
+        change({ time: '09:55' })
+        await finish(id + ':09:55')
+        change({ time: '09:50' })
+        await until(() => expect(progress().inView).toEqual({}))
+        expect(progress().displayed[id]).toBe('09:55')
+        check.rerender()
+        expect(check.result.current).toEqual([id])
+        expect(coverage).toHaveBeenLastCalledWith('09:55', expect.anything())
+        await finish(id + ':09:50')
+        check.rerender()
+        expect(check.result.current).toEqual([])
+        coverage.mockRestore()
+        expect(progress().displayed[id]).toBe('09:50')
+      })
+
+      it('does not pass a chosen time off as the current state while that cannot be found', async () => {
+        let now = 0
+        const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 600))
+        let fail = (_: Error) => {}
+        const latest = vi.fn(() => new Promise<TimeStep>((_, reject) => (fail = reject)))
+        try {
+          const { change, finish, pass, progress, sources } = boundMap(latest)
+          change({ time: '09:55' })
+          await finish(id + ':09:55')
+          expect(progress().inView).toEqual({ [id]: '09:55' })
+          change({ time: null })
+          // The chosen time stays in view while the listing loads, and the panel says so.
+          await until(() => expect(progress().slow).toEqual([id]))
+          expect([...sources.keys()]).toEqual([id + ':09:55'])
+          const calls = latest.mock.calls.length
+          await act(async () => fail(new Error('unreachable')))
+          await until(() => expect(progress().incomplete).toEqual([id]))
+          expect(sources.size).toBe(0)
+          expect(progress().displayed).toEqual({})
+          // The message stays during the next attempt.
+          await pass(RETRY_MS)
+          await until(() => expect(latest.mock.calls.length).toBeGreaterThan(calls))
+          expect(progress().incomplete).toEqual([id])
+          expect(progress().slow).toEqual([])
+        } finally {
+          clock.mockRestore()
+        }
+      })
+
+      it('starts the newest observation once a renewal releases its source', async () => {
+        const last = { ...first, value: '10:10', at: newer.at + RENEW_MS }
+        const latest = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(newer).mockResolvedValue(last)
+        const { finish, pass, progress, sources } = boundMap(latest)
+        await until(() => expect(sources.has(id)).toBe(true))
+        await finish(id)
+        await pass()
+        await until(() => expect(sources.has(second)).toBe(true))
+        await pass()
+        await until(() => expect(latest).toHaveBeenCalledTimes(3))
+        await finish(second)
+        await until(() =>
+          expect(sources.get(id)).toMatchObject({
+            tiles: ['https://maps.example.org/wms?TIME=10:10&BBOX={bbox-epsg-3857}'],
+          }),
+        )
+        expect(progress().displayed[id]).toBe(newer.value)
+        await finish(id)
+        expect(progress().current[id]?.image).toEqual(last)
+      })
+
+      it('keeps the image on camera moves and switches its timestamp together with its tiles', async () => {
+        const latest = vi.fn().mockResolvedValueOnce(first).mockResolvedValue(newer)
+        const { change, moveTo, rest, finish, pass, progress, sources, byId } = boundMap(latest, false)
+        expect(latest).not.toHaveBeenCalled()
+        change({ visible: true })
+        await until(() => expect(sources.has(id)).toBe(true))
+        expect(progress().current).toEqual({})
+        await finish(id)
+        expect(progress().current[id]?.image).toEqual(first)
+        act(() => {
+          moveTo(13)
+          rest()
+        })
+        await pass(RENEW_MS - 1)
+        expect(latest).toHaveBeenCalledTimes(1)
+        expect(sources.get(id)).toMatchObject({
+          tiles: ['https://maps.example.org/wms?TIME=10:00&BBOX={bbox-epsg-3857}'],
+        })
+        await pass(1)
+        await until(() => expect(sources.has(second)).toBe(true))
+        expect(byId(second)?.paint['raster-opacity']).toBe(0)
+        expect(progress().current[id]?.image).toEqual(first)
+        expect(sources.get(second)).toMatchObject({
+          tiles: ['https://maps.example.org/wms?TIME=10:05&BBOX={bbox-epsg-3857}'],
+        })
+        await finish(second)
+        expect(sources.has(id)).toBe(false)
+        expect(progress().current[id]?.image).toEqual(newer)
+        expect(byId(second)?.paint['raster-opacity']).toBe(0.8)
+      })
+
+      it.each([first, newer])('only fills gaps when the list has no image newer than $value', async image => {
+        const latest = vi.fn().mockResolvedValueOnce(image).mockResolvedValue(first)
+        const { finish, fail, pass, progress, map, sources } = boundMap(latest)
+        await until(() => expect(sources.has(id)).toBe(true))
+        await finish(id)
+        await pass()
+        await until(() => expect(latest).toHaveBeenCalledTimes(2))
+        expect(map.addSource).toHaveBeenCalledTimes(1)
+        fail(id)
+        await until(() => expect(progress().incomplete).toEqual([id]))
+        await pass()
+        await until(() => expect(sources.has(second)).toBe(true))
+        expect(progress().incomplete).toEqual([id])
+        expect(sources.get(second)).toMatchObject({
+          tiles: [`https://maps.example.org/wms?TIME=${image.value}&BBOX={bbox-epsg-3857}`],
+        })
+        await finish(second)
+        expect(progress().incomplete).toEqual([])
+        expect(progress().current[id]?.image).toEqual(image)
+      })
+
+      it('reports an initial listing failure, retains a previous image and ages it by observation time', async () => {
+        const latest = vi
+          .fn()
+          .mockResolvedValueOnce(undefined)
+          .mockResolvedValueOnce(first)
+          .mockRejectedValue(new Error('offline'))
+        const { finish, pass, progress, sources } = boundMap(latest)
+        await until(() => expect(progress().incomplete).toEqual([id]))
+        expect(sources.size).toBe(0)
+        await pass(RETRY_MS - 1)
+        expect(latest).toHaveBeenCalledTimes(1)
+        await pass(1)
+        await until(() => expect(sources.has(id)).toBe(true))
+        await finish(id)
+        await pass(6 * RENEW_MS - RETRY_MS)
+        expect(progress().current[id]?.ageMinutes).toBeUndefined()
+        await pass(60000)
+        await until(() => expect(progress().current[id]).toEqual({ image: first, ageMinutes: 31 }))
+        expect(progress()).toMatchObject({ incomplete: [], outdated: {} })
+        expect([...sources.keys()]).toEqual([id])
+      })
+
+      it('drops the chosen time from the current label and cancels outstanding lookups when switched off', async () => {
+        const latest = vi.fn((_signal: AbortSignal) => new Promise<TimeStep>(() => {})).mockResolvedValueOnce(first)
+        const { change, finish, progress, sources } = boundMap(latest)
+        await until(() => expect(sources.has(id)).toBe(true))
+        await finish(id)
+        change({ time: '09:55' })
+        await finish(id + ':09:55')
+        expect(progress().current).toEqual({})
+        change({ time: null })
+        await until(() => expect(latest).toHaveBeenCalledTimes(2))
+        expect(progress().current).toEqual({})
+        expect(sources.has(id + ':09:55')).toBe(true)
+        change({ visible: false })
+        expect(latest.mock.calls[1][0].aborted).toBe(true)
+        expect(sources.size).toBe(0)
+      })
+    })
+
     it('shows a time when all of it is there, in the same place', async () => {
       const { byId, choose, shown, finish, order, sources } = await rainMap()
       expect(sources.get(RAIN)).toMatchObject({ tiles: ['https://maps.example.org/wms?BBOX={bbox-epsg-3857}'] })
@@ -643,7 +899,7 @@ describe('overlays on the main map', () => {
         // It takes as long as it takes, and that is no reason for a message yet.
         pass(LONGEST_WAIT_MS)
         expect(shown()).toHaveLength(2)
-        expect(times()).toMatchObject({ slow: [], outdated: {} })
+        expect(times()).toMatchObject({ slow: [], outdated: {}, current: {} })
         await finish(AGAIN)
         expect(shown()).toEqual([[AGAIN, 0.8]])
         pass(RENEW_MS)

@@ -257,6 +257,7 @@ const UNAFFECTED: Record<string, string[]> = {
     'imagery-index',
     'map-overlay-style',
     'map-overlay-service',
+    'map-current-image',
     'map-time-check',
     'system-layer-keys',
     'heatmap-settings',

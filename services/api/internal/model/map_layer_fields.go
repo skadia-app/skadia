@@ -18,7 +18,7 @@ import (
 type MapLayerFields struct {
 	Role        string  `json:"role"` // "base" | "overlay"
 	Name        string  `json:"name"`
-	SourceKind  string  `json:"source_kind"` // "raster_tiles" | "vector_style" | "protomaps_offline"
+	SourceKind  string  `json:"source_kind"` // "raster_tiles" | "vector_style" | "protomaps_offline" | "radar_composite"
 	URLTemplate *string `json:"url_template,omitempty"`
 	StyleURL    *string `json:"style_url,omitempty"`
 	Attribution *string `json:"attribution,omitempty"`
@@ -151,6 +151,8 @@ var (
 			normalize: func(f, _ *MapLayerFields) { f.Name = strings.TrimSpace(f.Name) },
 		},
 		{
+			// radar_composite is installed only by migration. Creation and
+			// import check all fields. Updates check only the changed fields.
 			name: "source_kind", code: "invalid_source_kind", rule: "is not supported",
 			ref: func(f *MapLayerFields) any { return &f.SourceKind },
 			valid: func(f *MapLayerFields, scope MapLayerScope) bool {
@@ -548,7 +550,7 @@ func checkAddressKind(f *MapLayerFields, _ MapLayerScope) error {
 		return nil
 	}
 	return &MapLayerFieldError{field, "url_source_kind_mismatch",
-		errors.New("url_template/style_url must match source_kind: raster_tiles needs url_template, vector_style needs style_url, protomaps_offline needs neither")}
+		errors.New("url_template/style_url must match source_kind: raster_tiles needs url_template, vector_style needs style_url, protomaps_offline and radar_composite need neither")}
 }
 
 func checkProxyKind(f *MapLayerFields, _ MapLayerScope) error {

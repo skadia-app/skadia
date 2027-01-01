@@ -1027,7 +1027,8 @@
         "dwd_satellite": "Satellitenbild",
         "dwd_temperature_forecast": "Temperaturprognose",
         "dwd_rain_forecast": "Regenprognose",
-        "dwd_rain_radar": "Regenradar",
+        "dwd_rain_radar": "Regenradar Deutschland",
+        "eumetnet_radar": "Regenradar Europa",
         "dwd_wind_forecast": "Windprognose"
       },
       "notes": {
@@ -1035,6 +1036,7 @@
         "dwd_temperature_forecast": "Modellvorhersage für Europa in 2 m Höhe, Raster rund 7 km. In den Bergen nur eine Tendenz.",
         "dwd_rain_forecast": "Modellvorhersage für Europa, Regen und Schnee der vorangegangenen Stunde, Raster rund 7 km. Grau heißt hier weniger als 2 mm. In den Bergen nur eine Tendenz.",
         "dwd_rain_radar": "Messung für Deutschland und Umgebung, dazu eine Vorhersage für etwa 2 Stunden. Grau oder außerhalb heißt: keine Daten, nicht trocken. Hinter Bergen kann Regen fehlen.",
+        "eumetnet_radar": "Messung, keine Vorhersage. Grau heißt keine Daten. Durchsichtig heißt nicht sicher trocken. Österreich, Italien und Teile des Balkans liefern keine eigenen Daten. Auch hinter Bergen kann Regen fehlen. Blass kann leichter Regen oder Schnee sein oder Niederschlag, der den Boden nicht erreicht. Weit herausgezoomt fehlen kleine Schauer.",
         "dwd_wind_forecast": "Modellvorhersage in 10 m Höhe, Raster rund 28 km. In den Bergen nur eine Tendenz. Das Ende mit den Querstrichen zeigt dorthin, woher der Wind kommt. Halber Querstrich {{half}}, ganzer {{full}}, Dreieck {{triangle}}; mehrere zählen zusammen. Kreis: fast windstill."
       }
     },
@@ -1111,9 +1113,23 @@
         "incomplete": "Ein Teil der Karte fehlt, weil der Dienst nicht alle Bilder liefert. Leere Flächen sagen nichts aus.",
         "uncovered": "In der Kartenmitte hat diese Karte keine Daten.",
         "forecast": "Vorhersage, keine Messung.",
+        "staleImage": "Das Bild ist nicht mehr aktuell. Aufnahme: {{time}}.",
         "outdated": "Noch kein neuer Stand. Zuletzt geladen: {{time}}.",
         "noData": "Für diese Zeit keine Daten (geprüft in der Kartenmitte).",
         "failed": "Der Dienst liefert die Karte für diese Zeit gerade nicht."
+      },
+      "radar": {
+        "colourised": "eingefärbt",
+        "kind": "Radarverbund",
+        "deleted": "Für diese Zeit gibt es keine Daten.",
+        "extreme": "Sehr stark",
+        "strong": "Stark",
+        "high": "Kräftig",
+        "moderate": "Mäßig",
+        "light": "Schwach bis mäßig",
+        "weak": "Schwach",
+        "faint": "Sehr schwach",
+        "missing": "Keine Daten"
       },
       "legend": {
         "show": "Legende",

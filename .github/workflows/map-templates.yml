@@ -1,7 +1,7 @@
 name: Map templates
 
 # Asks the services behind the map templates (frontend/src/lib/mapLayerTemplates.ts)
-# and the shipped weather maps (migration map_layers_weather) whether they still
+# and the shipped weather maps, including radar composites, whether they still
 # send images to browsers, still offer the layers and still name the terms of use
 # that were checked. Does the same for the terms and licenses of the trail
 # closures (services/api/internal/geonotice/sources.json). A failed scheduled
@@ -20,15 +20,19 @@ on:
       - frontend/src/lib/mapService.ts
       - frontend/src/lib/mapServiceAddress.ts
       - frontend/src/lib/overlayService.ts
+      - frontend/src/lib/overlayTimeCheck.ts
+      - frontend/src/lib/radar/**
       - frontend/src/lib/serviceCapabilities.ts
       - frontend/src/lib/shippedOverlays.ts
       - frontend/src/lib/tileTemplate.ts
+      - frontend/src/lib/webMercator.ts
       - frontend/src/lib/wmsAddress.ts
       - frontend/src/lib/wmsCapabilities.ts
       - frontend/src/lib/wmsTime.ts
       - frontend/vitest.live.config.ts
       - services/api/internal/geonotice/sources.json
       - services/api/internal/migrate/migrations/*_map_layers_weather.up.sql
+      - services/api/internal/migrate/migrations/*_map_layers_radar.*.sql
 
 permissions:
   contents: read

@@ -16,6 +16,11 @@ export function mapLayerId(layer: Pick<MapLayer, 'scope' | 'key'>): string {
   return `${layer.scope}-${layer.key}`
 }
 
+/** Whether the map offers a choice of times for this overlay. */
+export function hasOverlayTimes(layer: MapLayer): boolean {
+  return layer.source_kind === 'radar_composite' || layer.time_mode === 'wms'
+}
+
 /** Edge length of the tile images of a layer in pixels. */
 export function layerTileSize(layer: Pick<MapLayer, 'tile_size'>): number {
   return layer.tile_size ?? TILE_SIZE
@@ -65,6 +70,7 @@ const SOURCE_FIELDS: Record<string, readonly (keyof MapLayer)[] | undefined> = {
     'tile_size',
     ...AREA_FIELDS,
   ],
+  radar_composite: ['attribution'],
   vector_style: ['style_url'],
   protomaps_offline: ['attribution'],
 } satisfies Record<MapLayer['source_kind'], readonly (keyof MapLayer)[]>

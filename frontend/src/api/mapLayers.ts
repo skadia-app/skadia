@@ -1,7 +1,7 @@
 import { ApiError, apiClient } from './client'
 
 export type MapLayerRole = 'base' | 'overlay'
-export type MapLayerSourceKind = 'raster_tiles' | 'vector_style' | 'protomaps_offline'
+export type MapLayerSourceKind = 'raster_tiles' | 'vector_style' | 'protomaps_offline' | 'radar_composite'
 
 /** What a map shows. */
 export type MapLayerCategory =
@@ -67,7 +67,7 @@ export interface MapLayer extends MapLayerFields {
 }
 
 export interface UserMapLayer extends MapLayerFields {
-  source_kind: Exclude<MapLayerSourceKind, 'protomaps_offline'>
+  source_kind: Exclude<MapLayerSourceKind, 'protomaps_offline' | 'radar_composite'>
 }
 
 export interface SystemLayerVisibility {

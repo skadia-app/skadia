@@ -188,6 +188,7 @@ function LayerModal({ layer, capabilityKeys, labels, position, onClose }: LayerM
     },
   })
 
+  const radar = form.source_kind === 'radar_composite'
   const isRaster = form.source_kind === 'raster_tiles'
   const isVectorStyle = form.source_kind === 'vector_style'
   const shipped = layer?.is_system ?? false
@@ -210,38 +211,44 @@ function LayerModal({ layer, capabilityKeys, labels, position, onClose }: LayerM
 
         <MapCategoryField id="layer-modal-category" form={form} onChange={patch} />
 
-        <MapRoleField
-          id="layer-modal-role"
-          form={form}
-          label={labels.fieldRole}
-          options={[
-            { value: 'base', label: labels.fieldRoleBase },
-            { value: 'overlay', label: labels.fieldRoleOverlay },
-          ]}
-          fixedHint={layer ? 'layer-modal-fixed' : undefined}
-          onChange={patch}
-        />
-
-        {/* The addresses stay when the kind of source changes. */}
-        <MapSourceKindField<MapLayerSourceKind>
-          id="layer-modal-source-kind"
-          value={form.source_kind}
-          label={labels.fieldSourceKind}
-          options={[
-            { value: 'raster_tiles', label: labels.sourceKindRasterTiles },
-            { value: 'vector_style', label: labels.sourceKindVectorStyle },
-            { value: 'protomaps_offline', label: labels.sourceKindProtomapsOffline },
-          ]}
-          fixedHint={layer ? 'layer-modal-fixed' : undefined}
-          onChange={source_kind => patch({ source_kind })}
-        >
-          {layer && (
-            <p id="layer-modal-fixed" className="text-xs text-neutral-500 dark:text-neutral-400">
-              {shipped ? labels.fixedShipped : labels.fixedAfterCreate}
-            </p>
-          )}
-        </MapSourceKindField>
-
+        {radar ? (
+          <p className="text-sm">
+            {labels.fieldSourceKind} · {t('map.layers.radar.kind')}
+          </p>
+        ) : (
+          <>
+            <MapRoleField
+              id="layer-modal-role"
+              form={form}
+              label={labels.fieldRole}
+              options={[
+                { value: 'base', label: labels.fieldRoleBase },
+                { value: 'overlay', label: labels.fieldRoleOverlay },
+              ]}
+              fixedHint={layer ? 'layer-modal-fixed' : undefined}
+              onChange={patch}
+            />
+            {/* The addresses stay when the kind of source changes. */}
+            <MapSourceKindField<MapLayerSourceKind>
+              id="layer-modal-source-kind"
+              value={form.source_kind}
+              label={labels.fieldSourceKind}
+              options={[
+                { value: 'raster_tiles', label: labels.sourceKindRasterTiles },
+                { value: 'vector_style', label: labels.sourceKindVectorStyle },
+                { value: 'protomaps_offline', label: labels.sourceKindProtomapsOffline },
+              ]}
+              fixedHint={layer ? 'layer-modal-fixed' : undefined}
+              onChange={source_kind => patch({ source_kind })}
+            >
+              {layer && (
+                <p id="layer-modal-fixed" className="text-xs text-neutral-500 dark:text-neutral-400">
+                  {shipped ? labels.fixedShipped : labels.fixedAfterCreate}
+                </p>
+              )}
+            </MapSourceKindField>
+          </>
+        )}
         {/* URL — conditional on source_kind */}
         {isRaster && (
           <MapAddressField
@@ -288,7 +295,7 @@ function LayerModal({ layer, capabilityKeys, labels, position, onClose }: LayerM
           <>
             <MapAttributionField id="layer-modal-attribution" form={form} onChange={patch} />
 
-            <MapZoomFields id="layer-modal" form={form} invalid={problems.zoom} onChange={patch} />
+            {!radar && <MapZoomFields id="layer-modal" form={form} invalid={problems.zoom} onChange={patch} />}
           </>
         )}
 
@@ -296,28 +303,31 @@ function LayerModal({ layer, capabilityKeys, labels, position, onClose }: LayerM
 
         <MapOpacityField id="layer-modal-opacity" form={form} onChange={patch} />
 
-        {/* Requires capability */}
-        <div className="space-y-1">
-          <label htmlFor="layer-modal-cap" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
-            {labels.fieldRequiresCap}
-          </label>
-          <select
-            id="layer-modal-cap"
-            disabled={shipped}
-            aria-describedby={fixedHint}
-            value={form.requires_capability}
-            onChange={e => patch({ requires_capability: e.target.value })}
-            className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT disabled:opacity-50"
-          >
-            <option value="">{labels.fieldCapNone}</option>
-            {capabilityKeys.map(k => (
-              <option key={k} value={k}>
-                {k}
-              </option>
-            ))}
-          </select>
-        </div>
-
+        {!radar && (
+          <div className="space-y-1">
+            <label
+              htmlFor="layer-modal-cap"
+              className="block text-sm font-medium text-neutral-700 dark:text-neutral-300"
+            >
+              {labels.fieldRequiresCap}
+            </label>
+            <select
+              id="layer-modal-cap"
+              disabled={shipped}
+              aria-describedby={fixedHint}
+              value={form.requires_capability}
+              onChange={e => patch({ requires_capability: e.target.value })}
+              className="w-full rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT disabled:opacity-50"
+            >
+              <option value="">{labels.fieldCapNone}</option>
+              {capabilityKeys.map(k => (
+                <option key={k} value={k}>
+                  {k}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <MapPeakNamesField id="layer-modal-labels-peaks" form={form} onChange={patch} />
 
         {/* Enabled */}

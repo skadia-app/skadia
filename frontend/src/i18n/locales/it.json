@@ -1027,7 +1027,8 @@
         "dwd_satellite": "Immagine satellitare",
         "dwd_temperature_forecast": "Previsione temperatura",
         "dwd_rain_forecast": "Previsione pioggia",
-        "dwd_rain_radar": "Radar pioggia",
+        "dwd_rain_radar": "Radar pioggia Germania",
+        "eumetnet_radar": "Radar pioggia Europa",
         "dwd_wind_forecast": "Previsione vento"
       },
       "notes": {
@@ -1035,6 +1036,7 @@
         "dwd_temperature_forecast": "Previsione di un modello per l’Europa a 2 m di altezza, griglia di circa 7 km. In montagna solo una tendenza.",
         "dwd_rain_forecast": "Previsione di un modello per l’Europa, pioggia e neve dell’ora precedente, griglia di circa 7 km. Qui il grigio indica meno di 2 mm. In montagna solo una tendenza.",
         "dwd_rain_radar": "Misurazione per la Germania e le zone vicine, più una previsione per circa 2 ore. Grigio o all’esterno significa nessun dato, non asciutto. Dietro le montagne la pioggia può mancare.",
+        "eumetnet_radar": "Misura senza previsioni. Il grigio indica dati assenti. Può piovere nelle zone trasparenti. Austria, Italia e parte dei Balcani non forniscono dati propri. I monti possono nascondere la pioggia. Gli echi tenui possono essere pioggia debole, neve o precipitazioni che non raggiungono il suolo. Riducendo lo zoom puoi perdere piccoli rovesci.",
         "dwd_wind_forecast": "Previsione di un modello a 10 m di altezza, griglia di circa 28 km. In montagna solo una tendenza. L’estremità con le barbette indica da dove viene il vento. Mezza barbetta {{half}}, intera {{full}}, triangolo {{triangle}}; più simboli si sommano. Cerchio: quasi calma."
       }
     },
@@ -1111,9 +1113,23 @@
         "incomplete": "Manca una parte della mappa perché il servizio non fornisce tutte le immagini. Le aree vuote non dicono nulla.",
         "uncovered": "Al centro della vista questa mappa non ha dati.",
         "forecast": "Previsione, non una misurazione.",
+        "staleImage": "Questa immagine non è più attuale. Osservazione: {{time}}.",
         "outdated": "Non c’è ancora uno stato più recente. Ultimo caricamento: {{time}}.",
         "noData": "Nessun dato per questa data (verificato al centro della mappa).",
         "failed": "Al momento il servizio non fornisce la mappa per questa data."
+      },
+      "radar": {
+        "colourised": "dati colorati",
+        "kind": "Mosaico radar",
+        "deleted": "Nessun dato per questo orario.",
+        "extreme": "Molto forte",
+        "strong": "Forte",
+        "high": "Abbastanza forte",
+        "moderate": "Moderato",
+        "light": "Da debole a moderato",
+        "weak": "Debole",
+        "faint": "Molto debole",
+        "missing": "Nessun dato"
       },
       "legend": {
         "show": "Legenda",

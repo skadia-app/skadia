@@ -29,6 +29,8 @@ export interface OverlayTimeState {
   layer: MapLayer | UserMapLayer
   /** Null for the current state. */
   time: TimeStep | null
+  /** The known image of the current state, once it is in view. */
+  current?: TimeStep
   onChange: (time: TimeStep | null) => void
   /** The chosen time once all its images are in view. */
   inView: string | undefined
@@ -56,6 +58,7 @@ function useTimeCheck({ layer, time, inView, incomplete }: OverlayTimeState, pla
 export function useTimeChoice(state: OverlayTimeState, open: boolean) {
   const { layer, time, inView, onChange } = state
   const service = useOverlayService(layer, { enabled: open, staleTime: OUTDATED_MS })
+  const anchor = time ?? state.current ?? null
   const listed = service.data?.times
   const steps = useMemo(() => withChosen(listed ?? [], time), [listed, time])
 
@@ -73,7 +76,8 @@ export function useTimeChoice(state: OverlayTimeState, open: boolean) {
 
   // The slider keeps its section while the user moves within it.
   const [centre, setCentre] = useState(time?.at)
-  const around = useMemo(() => sectionOf(steps, centre, time), [steps, centre, time])
+  const middle = state.current?.at ?? centre
+  const around = useMemo(() => sectionOf(steps, middle, anchor), [steps, middle, anchor])
   // A time the slider passes, with the section it is in.
   const [passed, setPassed] = useState<{ step: TimeStep; section: TimeStep[] } | null>(null)
   const section = passed?.section ?? around
@@ -92,6 +96,7 @@ export function useTimeChoice(state: OverlayTimeState, open: boolean) {
   }
   function show(next: TimeStep | null) {
     if (next === null || !section.some(({ value }) => value === next.value)) setCentre(next?.at)
+    else if (state.current) setCentre(state.current.at)
     onChange(next)
   }
   /** Calls `act` with the times the service has at the moment. */
@@ -123,13 +128,15 @@ export function useTimeChoice(state: OverlayTimeState, open: boolean) {
     section,
     /** The time to name, null for the current state. */
     named: passed?.step ?? time,
+    anchor: passed?.step ?? anchor,
+    current: state.current,
     check,
     playing,
     /** The list of times is loading, and the user waits for it. */
     loading: open && (service.isLoading || awaited),
     choose,
     step: (direction: 'earlier' | 'later') => {
-      const nextOf = (times: TimeStep[]) => neighbours(times, time, Date.now())[direction]
+      const nextOf = (times: TimeStep[]) => neighbours(times, anchor, Date.now())[direction]
       if (!isOutdated() && !nextOf(steps)) return
       void withTimes(times => {
         const next = nextOf(times)
@@ -145,9 +152,9 @@ export function useTimeChoice(state: OverlayTimeState, open: boolean) {
         // The user has left while the list was loading.
         if (document.visibilityState === 'hidden') return
         // The slider stays where it is, also when the present moves on.
-        const from = centre ?? Date.now()
+        const from = middle ?? Date.now()
         setCentre(from)
-        play(sectionOf(times, from, time))
+        play(sectionOf(times, from, anchor))
       }),
     stop: () => void begin(),
   }

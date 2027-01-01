@@ -1027,7 +1027,8 @@
         "dwd_satellite": "Satellite image",
         "dwd_temperature_forecast": "Temperature forecast",
         "dwd_rain_forecast": "Rain forecast",
-        "dwd_rain_radar": "Rain radar",
+        "dwd_rain_radar": "Rain radar for Germany",
+        "eumetnet_radar": "Rain radar for Europe",
         "dwd_wind_forecast": "Wind forecast"
       },
       "notes": {
@@ -1035,6 +1036,7 @@
         "dwd_temperature_forecast": "Model forecast for Europe at a height of 2 m, grid of about 7 km. In the mountains it is only a rough guide.",
         "dwd_rain_forecast": "Model forecast for Europe, rain and snow of the preceding hour, grid of about 7 km. Grey means less than 2 mm here. In the mountains it is only a rough guide.",
         "dwd_rain_radar": "Measurement for Germany and its surroundings, plus a forecast for about 2 hours. Grey or outside means no data, not dry. Rain can be missing behind mountains.",
+        "eumetnet_radar": "Observation, no forecast. Grey means no data. Clear areas may still have rain. Austria, Italy and parts of the Balkans contribute no data of their own. Mountains may hide rain. Pale echoes may be light rain, snow or precipitation that does not reach the ground. Zooming out can hide small showers.",
         "dwd_wind_forecast": "Model forecast at a height of 10 m, grid of about 28 km. In the mountains it is only a rough guide. The end with the barbs points to where the wind comes from. Half a barb is {{half}}, a full one {{full}}, a triangle {{triangle}}; several add up. Circle: almost calm."
       }
     },
@@ -1111,9 +1113,23 @@
         "incomplete": "Part of the map is missing because the service does not deliver all images. Empty areas say nothing.",
         "uncovered": "This map has no data in the middle of the view.",
         "forecast": "Forecast, not a measurement.",
+        "staleImage": "This image is no longer current. Observed: {{time}}.",
         "outdated": "No newer state yet. Last loaded: {{time}}.",
         "noData": "No data for this time (checked in the middle of the map).",
         "failed": "The service does not deliver the map for this time at the moment."
+      },
+      "radar": {
+        "colourised": "colourised",
+        "kind": "Radar composite",
+        "deleted": "No data for this time.",
+        "extreme": "Very strong",
+        "strong": "Strong",
+        "high": "Fairly strong",
+        "moderate": "Moderate",
+        "light": "Weak to moderate",
+        "weak": "Weak",
+        "faint": "Very weak",
+        "missing": "No data"
       },
       "legend": {
         "show": "Legend",

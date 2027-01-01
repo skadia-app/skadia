@@ -503,6 +503,29 @@ describe('MapLayersAdminSection', () => {
     expect(screen.getByLabelText('Überlagerung')).toBeEnabled()
   })
 
+  it('edits the shipped composite without offering a server, tile fields or zoom limits', async () => {
+    const radar = {
+      ...SYSTEM_LAYER,
+      role: 'overlay',
+      key: 'eumetnet_radar',
+      source_kind: 'radar_composite',
+      name: 'European rain radar',
+      url_template: undefined,
+    }
+    mockFetchAdminMapLayers.mockResolvedValue({ ...MOCK_RESPONSE, layers: [radar] })
+    render(<MapLayersAdminSection />, { wrapper: makeWrapper() })
+    fireEvent.click(await screen.findByRole('button', { name: 'Bearbeiten' }))
+    expect(await screen.findByText(/Radarverbund/)).toBeVisible()
+    expect(screen.queryByLabelText('Quelle')).toBeNull()
+    expect(screen.queryByLabelText('URL-Vorlage (Tile-URL)')).toBeNull()
+    expect(screen.queryByLabelText(/Zoom|Kachelgröße/)).toBeNull()
+    expect(screen.getByLabelText('Attribution')).toBeEnabled()
+    fireEvent.change(screen.getByDisplayValue('European rain radar'), { target: { value: 'Local radar' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => expect(mockPatchMapLayer).toHaveBeenCalledOnce())
+    expect(mockPatchMapLayer.mock.calls[0].slice(0, 2)).toEqual([1, { name: 'Local radar' }])
+  })
+
   it('changes the category of a shipped layer', async () => {
     const shipped = { ...SYSTEM_LAYER, category: 'topographic' }
     mockFetchAdminMapLayers.mockResolvedValue({ ...MOCK_RESPONSE, layers: [shipped] })

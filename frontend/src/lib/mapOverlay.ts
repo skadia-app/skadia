@@ -2,10 +2,13 @@
 // map, several layers for an external vector style.
 import type { LayerSpecification, Map as MapLibreMap, SourceSpecification } from 'maplibre-gl'
 import type { MapLayer } from '@/api/mapLayers'
-import { buildRasterSource, mapLayerId } from '@/lib/mapLayerSource'
+import { buildRasterSource, hasOverlayTimes, mapLayerId } from '@/lib/mapLayerSource'
 import { opacityPercentToFloat } from '@/lib/mapStyles'
 import { scaleOpacity } from '@/lib/overlayOpacity'
-import { shownZoomLevel } from '@/lib/tileTemplate'
+import type { TimeStep } from '@/lib/wmsTime'
+import { MAX_RADAR_ZOOM, RADAR_BOUNDS } from './radar/projection'
+import { radarTemplate } from './radar/protocol'
+import { shownZoomLevel, TILE_SIZE } from '@/lib/tileTemplate'
 
 /** The kinds of layers an overlay can have, with the values that make them transparent. */
 export const OPACITY_PROPERTIES = {
@@ -19,6 +22,8 @@ export type OverlayLayerSpecification = Extract<LayerSpecification, { type: keyo
 
 /** Sources and layers of an overlay. Their ids are unique on the map. */
 export interface MapOverlay {
+  /** The observation bound into all tile addresses of this current state, if known. */
+  current?: TimeStep
   sources: Record<string, SourceSpecification>
   /** In drawing order, with the opacity the style gives them. */
   layers: OverlayLayerSpecification[]
@@ -42,16 +47,37 @@ export const overlayPrefix = (id: string): string => `${id}:`
  * no zoom level to show. Two times can be on the map together, and so can two
  * of the current state when one is the `second`.
  */
-export function rasterOverlay(layer: MapLayer, time: string | null, second = false): MapOverlay | null {
+export function rasterOverlay(
+  layer: MapLayer,
+  time: string | null,
+  second = false,
+  current?: TimeStep,
+): MapOverlay | null {
   const own = mapLayerId(layer)
   const id = time === null && !second ? own : `${overlayPrefix(own)}${time ?? 'current'}`
-  const source = buildRasterSource(layer, time)
+  const key = time ?? current?.value ?? null
+  const radar = layer.source_kind === 'radar_composite'
+  const source: SourceSpecification | null = radar
+    ? (key && {
+        type: 'raster',
+        tiles: [radarTemplate(key)],
+        bounds: RADAR_BOUNDS,
+        tileSize: TILE_SIZE,
+        maxzoom: MAX_RADAR_ZOOM,
+        attribution: layer.attribution,
+      }) ||
+      null
+    : buildRasterSource(layer, key)
   if (!source) return null
   // One time replaces the other at once.
-  const paint = layer.time_mode === 'wms' && {
-    paint: { 'raster-fade-duration': 0, 'raster-opacity-transition': { duration: 0 } },
+  const paint = hasOverlayTimes(layer) && {
+    paint: {
+      ...(radar && { 'raster-resampling': 'nearest' as const }),
+      'raster-fade-duration': 0,
+      'raster-opacity-transition': { duration: 0 },
+    },
   }
-  return { sources: { [id]: source }, layers: [{ id, type: 'raster', source: id, ...paint }] }
+  return { current, sources: { [id]: source }, layers: [{ id, type: 'raster', source: id, ...paint }] }
 }
 
 /** The opacity of a layer at `percent`, as paint properties. */
