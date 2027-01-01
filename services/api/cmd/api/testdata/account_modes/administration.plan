@@ -54,9 +54,10 @@ write admin PUT /api/v1/admin/llm-config/max-auto-confirm-level 200 -- {"max_aut
 
 # The schedules of the installation, their runs and their settings.
 write admin PUT /api/v1/admin/task-settings 200 -- {"tasks.timezone":"UTC","tasks.maintenance_window":{"start":"02:00","end":"05:00"},"tasks.min_free_disk_gb":7,"tasks.database_on_data_volume":true,"tasks.geodata_max_runtime_hours":24}
-# The preview only counts forward from now.
-read admin POST /api/v1/admin/task-schedules/preview 200 has=T03:00:00Z -- {"timing":{"kind":"calendar","frequency":"daily","time":"03:00","timezone":"UTC"}}
-write admin POST /api/v1/admin/task-schedules 201 schedule=id -- {"task_key":"geodata.refresh","label":"Synthetic schedule","params":{"redownload":"never"},"timing":{"kind":"calendar","frequency":"monthly","day":1,"time":"03:00","timezone":"UTC"}}
+# The preview only calculates the next times. Both start far in the future, so that
+# none of these times comes during the run.
+read admin POST /api/v1/admin/task-schedules/preview 200 has=T03:00:00Z -- {"timing":{"kind":"calendar","frequency":"daily","anchor":"2099-01-01","time":"03:00","timezone":"UTC"}}
+write admin POST /api/v1/admin/task-schedules 201 schedule=id -- {"task_key":"geodata.refresh","label":"Synthetic schedule","params":{"redownload":"never"},"timing":{"kind":"calendar","frequency":"monthly","anchor":"2099-01-01","day":1,"time":"03:00","timezone":"UTC"}}
 write admin PATCH /api/v1/admin/task-schedules/$schedule$ 200 foreign=403 -- {"label":"Synthetic label"}
 write admin POST /api/v1/admin/task-schedules/$schedule$/run-now 202 foreign=403 -- {}
 write admin DELETE /api/v1/admin/task-schedules/$schedule$ 204 foreign=403

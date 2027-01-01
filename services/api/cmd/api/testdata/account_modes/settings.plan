@@ -65,11 +65,12 @@ send key GET /api/v1/agent/rights-catalog 403
 write a GET /api/v1/agent/rights-catalog 200 has=:"documents_text"
 write a GET /api/v1/agent/accesses/assistant 200 has=:"assistant"
 
-# The schedules of an account.
-write a POST /api/v1/task-schedules 201 schedule=id -- {"task_key":"activities.recompute","timing":{"kind":"calendar","frequency":"monthly","day":1,"time":"03:00"}}
+# The schedules of an account. They start far in the future: a schedule that is due
+# within the hour would be put off, as on the first of a month at 02:30.
+write a POST /api/v1/task-schedules 201 schedule=id -- {"task_key":"activities.recompute","timing":{"kind":"calendar","frequency":"monthly","anchor":"2099-01-01","day":1,"time":"03:00"}}
 write a POST /api/v1/task-schedules/$schedule$/run-now 202 foreign=404
 read a GET /api/v1/activities/recompute-status 200 has=$schedule$
-write admin POST /api/v1/task-schedules 201 adminschedule=id -- {"task_key":"activities.recompute","timing":{"kind":"calendar","frequency":"monthly","day":1,"time":"03:00"}}
+write admin POST /api/v1/task-schedules 201 adminschedule=id -- {"task_key":"activities.recompute","timing":{"kind":"calendar","frequency":"monthly","anchor":"2099-01-01","day":1,"time":"03:00"}}
 write admin POST /api/v1/task-schedules/$adminschedule$/run-now 202 foreign=404
 read admin GET /api/v1/admin/activities/recompute-status 200 has=$adminschedule$
 read a GET /api/v1/tasks 200 has=:"activities.recompute"
@@ -99,7 +100,7 @@ write a POST /api/v1/map-layers/user/sort 204 foreign=422 -- [{"id":$layer$,"sor
 write a PATCH /api/v1/user/llm-config 200 -- {"role":"tool_agent","model_name":null}
 write a PATCH /api/v1/task-schedules/$schedule$ 200 foreign=404 -- {"enabled":false}
 # The preview only calculates the next times.
-read a POST /api/v1/task-schedules/preview 200 has=T03:00:00Z -- {"timing":{"kind":"calendar","frequency":"monthly","day":1,"time":"03:00"}}
+read a POST /api/v1/task-schedules/preview 200 has=T03:00:00Z -- {"timing":{"kind":"calendar","frequency":"monthly","anchor":"2099-01-01","day":1,"time":"03:00"}}
 
 # A conversation. The language model answers with one sentence.
 write a POST /api/v1/chat/sessions 201 talk=id -- {}

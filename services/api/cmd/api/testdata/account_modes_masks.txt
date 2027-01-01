@@ -349,3 +349,23 @@ answer.last_success time
 /api/v1/geo-notices/status.tile_state secret
 /api/v1/geo-notices/route-closures.server_time time
 /api/v1/geo-notices/route-closures.tile_state secret
+
+# The change starts work in the background, and its answer shows how far that
+# has come. The rows afterwards show the result.
+/api/v1/activities/{id}/value-decisions/{metric}.recompute_pending any
+/api/v1/activities/{id}/value-decisions/{metric}/revert.recompute_pending any
+/api/v1/activities/{id}/reset-distance.recompute_pending any
+/api/v1/activities/{id}/reset-elevation.recompute_pending any
+/api/v1/admin/geodata/areas.offline_map any
+/api/v1/admin/geodata/areas/{id}.offline_map any
+/api/v1/admin/geodata/areas/{id}.state any
+/api/v1/admin/geodata/areas/{id}.working_job_id any
+/api/v1/admin/geodata/areas/{id}/{action}.last_error any
+/api/v1/admin/geodata/areas/{id}/{action}.manual_requested any
+/api/v1/admin/geodata/areas/{id}/{action}.older_content any
+/api/v1/admin/geodata/areas/{id}/{action}.state any
+/api/v1/admin/geodata/areas/{id}/{action}.working_job_id any
+# Entries of the log are written after the answer, so that two requests in a
+# row may change places.
+/api/v1/admin/audit-log.entries set
+/api/v1/admin/audit-log.id number
