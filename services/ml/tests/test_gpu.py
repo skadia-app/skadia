@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from models import gpu_check, image_process, onnx_model
+from models import gpu_check, image_process, isolated, model_process, onnx_model
 from models.image_process import ImageProcess
 from models.onnx_model import RGB_BYTES
 from tests.test_clip import tiny_model
@@ -60,7 +60,7 @@ async def card(tmp_path, monkeypatch):
             args = (sys.executable, "-I", "-c", DRIVER, driver.action, str(tmp_path / "ref"), str(RGB_BYTES))
         return await create(*args, **kwargs)
 
-    monkeypatch.setattr(image_process, "monotonic", lambda: driver.now)
+    monkeypatch.setattr(model_process, "monotonic", lambda: driver.now)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", launch)
     model = ImageProcess(tiny_model(tmp_path), "/dev/dri/renderD128")
     try:
@@ -97,7 +97,7 @@ def test_assignment_requires_the_full_compute_graph():
     ],
 )
 def test_driver_errors_are_codes(exc, reason):
-    assert onnx_model._failure(exc) == reason
+    assert isolated.failure(exc) == reason
 
 
 @pytest.mark.parametrize(
@@ -130,7 +130,7 @@ async def test_failed_photo_never_changes_device_mid_attempt(card, monkeypatch, 
     model, driver = card
     driver.action = action
     monkeypatch.setattr(image_process, "GPU_FRAME_SECONDS", 0.2)
-    with pytest.raises((asyncio.IncompleteReadError, ValueError, TimeoutError, image_process.CardError)):
+    with pytest.raises((asyncio.IncompleteReadError, ValueError, TimeoutError, model_process.CardError)):
         async with model.photo():
             assert model.status() == {"state": "gpu", "name": "Test Card"}
             child = model.process
@@ -170,7 +170,7 @@ async def test_waits_increase_until_a_real_photo_succeeds(card):
     for delay in (900, 3600, 7200, 14400, 14400, 900):
         async with model.photo():
             assert model.status()["state"] == "gpu"
-            with pytest.raises(image_process.CardError):
+            with pytest.raises(model_process.CardError):
                 await model.embed([FRAME])
         driver.now += delay - 1
         async with model.photo():
@@ -189,7 +189,7 @@ async def test_waits_increase_until_a_real_photo_succeeds(card):
 
 async def test_stuck_cpu_prevents_switch_back_to_card(card, monkeypatch):
     model, driver = card
-    monkeypatch.setattr(image_process, "STOP_SECONDS", 0.01)
+    monkeypatch.setattr(model_process, "STOP_SECONDS", 0.01)
     async with model.photo(force_cpu=True):
         child = model.process
         stuck = model.process = SimpleNamespace(kill=child.kill, wait=asyncio.Event().wait, returncode=None)
@@ -206,7 +206,7 @@ async def test_stuck_cpu_prevents_switch_back_to_card(card, monkeypatch):
 async def test_stuck_process_without_a_card_never_mentions_one(card, monkeypatch):
     model, driver = card
     model.device = ""
-    monkeypatch.setattr(image_process, "STOP_SECONDS", 0.01)
+    monkeypatch.setattr(model_process, "STOP_SECONDS", 0.01)
     async with model.photo():
         child = model.process
         model.process = SimpleNamespace(kill=child.kill, wait=asyncio.Event().wait, returncode=None)
@@ -220,7 +220,7 @@ async def test_stuck_process_without_a_card_never_mentions_one(card, monkeypatch
 
 async def test_stuck_card_allows_only_a_cpu_replacement(card, monkeypatch):
     model, driver = card
-    monkeypatch.setattr(image_process, "STOP_SECONDS", 0.01)
+    monkeypatch.setattr(model_process, "STOP_SECONDS", 0.01)
     for device in ("gpu", "cpu"):
         async with model.photo():
             assert model.status()["state"] == device
