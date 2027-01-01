@@ -16,7 +16,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-func TestGetSystemLayerKeys_Returns14(t *testing.T) {
+func TestGetSystemLayerKeys_ReturnsAll(t *testing.T) {
 	h := &Handler{} // no DB needed — code constant, no DB round-trip
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/system-layers/keys", nil)
 	rr := httptest.NewRecorder()

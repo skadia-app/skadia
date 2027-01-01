@@ -20,6 +20,8 @@ export interface MapFilterState {
 }
 
 export interface MapOverlayState {
+  showTrailClosures: boolean
+  showClimbingClosures: boolean
   showSummits: boolean
   summitsOnlyVisited: boolean
   showWaters: boolean

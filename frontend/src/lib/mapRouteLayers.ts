@@ -9,7 +9,7 @@
 // Deliberate order:
 //   Casing < Routed < Offroad < Approach < Hit-Area < Calculating-Glow <
 //   Calculating < CP-Circle < VF-Unknown < Scale-Base < Range-Highlight <
-//   Summit-Markers < Highlight-Overlay (yellow) < WP-Name < WP-Circle <
+//   Summit-Markers < Highlight-Overlay (yellow) < Closure symbols < WP-Name < WP-Circle <
 //   WP-Label
 // Waypoint markers and labels stay at the very top (symbol layers A/B), with
 // lines and polygon overlays below them. These IDs duplicate constants from
@@ -17,6 +17,7 @@
 // importing them here would introduce a cycle between MapPage/useRouteEditor
 // and this shared helper.
 import type * as maplibregl from 'maplibre-gl'
+import { CLOSURE_SYMBOL_LAYERS } from '@/lib/trailClosures'
 
 // Local comparison lines stay above activity data and below the editable draft.
 export const GPX_LAYERS = ['gpx-halo', 'gpx-lines', 'gpx-waypoints', 'gpx-labels'] as const
@@ -36,6 +37,7 @@ const ROUTE_LAYERS_BOTTOM_TO_TOP = [
   'route-highlight-layer',
   'route-summit-markers-layer',
   'route-planner-highlight',
+  ...CLOSURE_SYMBOL_LAYERS,
   'route-planner-waypoints-name',
   'route-planner-waypoints',
   'route-planner-waypoints-label',

@@ -20,7 +20,7 @@ const (
 	CoverageGroupTrafficUrban CoverageGroup = "trafficUrban"
 )
 
-// SystemLayerDescriptor describes one of the 14 built-in layer keys.
+// SystemLayerDescriptor describes one of the built-in layer keys.
 // Source of truth for both backend and frontend
 // (frontend fetches via /api/v1/system-layers/keys).
 type SystemLayerDescriptor struct {
@@ -31,10 +31,11 @@ type SystemLayerDescriptor struct {
 	RequiredCapability string              `json:"required_capability,omitempty"`
 }
 
-// SystemLayers is the canonical list of 14 built-in layer keys.
+// SystemLayers is the canonical list of built-in layer keys.
 // CI-test (system_layers_consistency_test.go) verifies bidirectional equality
-// with the DB seed in migration 000333.
+// with the rows that the migrations add to system_layer_visibility.
 var SystemLayers = []SystemLayerDescriptor{
+	{Key: "trail_closures", Category: SystemLayerCategoryVector, DefaultLabel: "Wegsperrungen"},
 	{Key: "summits", Category: SystemLayerCategoryVector, DefaultLabel: "Gipfel", RequiredCapability: capabilities.KeySystemLayersVector},
 	{Key: "waters", Category: SystemLayerCategoryVector, DefaultLabel: "Gewässer", RequiredCapability: capabilities.KeySystemLayersVector},
 	{Key: "forests", Category: SystemLayerCategoryVector, DefaultLabel: "Wälder", RequiredCapability: capabilities.KeySystemLayersVector},

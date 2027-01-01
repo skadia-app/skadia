@@ -25,6 +25,8 @@ import { useMapOverlays } from './useMapOverlays'
 import { useUncoveredOverlays } from './useUncoveredOverlays'
 
 const defaultOverlayState: MapOverlayState = {
+  showTrailClosures: false,
+  showClimbingClosures: false,
   showSummits: false,
   summitsOnlyVisited: false,
   showWaters: false,
