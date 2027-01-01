@@ -34,11 +34,10 @@ function List({ rides, hasRanking = true }: { rides?: SegmentPerformance[]; hasR
     <MemoryRouter>
       <OwnTimesList
         times={rides?.map(time => comparePerformance(time, hasRanking))}
-        hasOwnTimes
+        empty={null}
         hasRanking={hasRanking}
         sort={sort}
         onSort={setSort}
-        isLoading={false}
       />
     </MemoryRouter>
   )

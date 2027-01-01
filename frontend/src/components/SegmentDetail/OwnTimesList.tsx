@@ -1,8 +1,7 @@
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, type ReactNode, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { NO_SUB_TYPE } from '@/api/segments'
-import { Spinner } from '@/components/ui/Spinner'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { fmtDuration } from '@/lib/format'
@@ -10,6 +9,7 @@ import { fmtTimeGap } from '@/lib/segmentEffortPlaces'
 import { type ComparedPerformance, fmtPerformanceDay } from '@/lib/segmentOwnTimes'
 import { type SegmentSort, sortOwnTimes } from '@/lib/segmentSort'
 import { sportLabel } from '@/lib/sportTaxonomy'
+import { MoreRowsButton } from './MoreRowsButton'
 import { RankBadge } from './RankBadge'
 import { SegmentSortHeader } from './SegmentSortHeader'
 import { SegmentSortSelect } from './SegmentSortSelect'
@@ -19,37 +19,22 @@ const PAGE_SIZE = 100
 export interface OwnTimesListProps {
   /** The times of the selection, in any order. Undefined until they have arrived. */
   times: ComparedPerformance[] | undefined
-  /** Whether there are own times on the segment at all. */
-  hasOwnTimes: boolean
+  /** Shown if there are no times. */
+  empty: ReactNode
   /** False for lifts from map data: they have no ranks, gaps or reasons. */
   hasRanking: boolean
   sort: SegmentSort
   onSort: (sort: SegmentSort) => void
-  isLoading: boolean
 }
 
-export function OwnTimesList({ times, hasOwnTimes, hasRanking, sort, onSort, isLoading }: OwnTimesListProps) {
+export function OwnTimesList({ times, empty, hasRanking, sort, onSort }: OwnTimesListProps) {
   const { t } = useTranslation()
   const wide = useMediaQuery('(min-width: 64rem)', true)
   const [limit, setLimit] = useState(PAGE_SIZE)
   const sorted = useMemo(() => sortOwnTimes(times ?? [], sort), [times, sort])
 
-  if (isLoading) {
-    return (
-      <p role="status" className="flex items-center gap-2 py-3 text-sm text-neutral-500 dark:text-neutral-400">
-        <Spinner />
-        {t('segmentDetail.ownTimes.loading')}
-      </p>
-    )
-  }
   if (!times) return null
-  if (times.length === 0) {
-    return (
-      <p className="py-3 text-sm text-neutral-500 dark:text-neutral-400">
-        {hasOwnTimes ? t('segmentDetail.ownTimes.emptyInRange') : t('segmentDetail.ownTimes.none')}
-      </p>
-    )
-  }
+  if (times.length === 0) return empty
 
   // An older server sends no ranks: the times stand without them.
   const showRanks = hasRanking && times.some(time => time.ranked !== undefined)
@@ -70,15 +55,7 @@ export function OwnTimesList({ times, hasOwnTimes, hasRanking, sort, onSort, isL
         {!wide && <SegmentSortSelect sort={sort} onSort={onSort} />}
       </div>
       {wide ? <TimesTable {...rows} all={times} sort={sort} onSort={onSort} /> : <TimesCards {...rows} />}
-      {remaining > 0 && (
-        <button
-          type="button"
-          onClick={() => setLimit(limit + PAGE_SIZE)}
-          className="rounded-lg border border-neutral-300 dark:border-neutral-600 px-3 py-1.5 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT transition-colors cursor-pointer"
-        >
-          {t('segmentDetail.ownTimes.more', { count: remaining })}
-        </button>
-      )}
+      {remaining > 0 && <MoreRowsButton count={remaining} onClick={() => setLimit(limit + PAGE_SIZE)} />}
     </div>
   )
 }

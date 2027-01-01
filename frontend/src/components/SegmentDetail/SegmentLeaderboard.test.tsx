@@ -1,405 +1,146 @@
 import '@testing-library/jest-dom/vitest'
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Segment, SegmentVersions } from '@/api/segments'
+import type { LeaderboardEntry, SegmentLeaderboardQuery } from '@/api/segments'
+import { useState } from 'react'
+import { MAX_ROWS, type SegmentLeaderboardState, useSegmentLeaderboard } from '@/hooks/useSegmentLeaderboard'
+import type { SegmentAnswersState } from '@/hooks/useSegmentPerformances'
 import { i18n } from '@/i18n/i18n'
-import { segmentPeriodsQuery } from '@/hooks/useSegmentPerformances'
+import { FASTEST_FIRST } from '@/lib/segmentSort'
 import { SegmentLeaderboard } from './SegmentLeaderboard'
 
-const { leaderboard, versions } = vi.hoisted(() => ({ leaderboard: vi.fn(), versions: vi.fn() }))
+const { leaderboard } = vi.hoisted(() => ({ leaderboard: vi.fn() }))
 vi.mock('@/api/segments', async original => ({
   ...(await original<object>()),
   fetchSegmentLeaderboard: leaderboard,
-  fetchSegmentVersions: versions,
 }))
 
-const segment: Segment = {
-  id: 'seg-versioned',
-  name: 'Versioniertes Segment',
-  sport_group: 'bike',
-  segment_type: 'trail',
-  segment_type_meta: {},
-  effort_count: 1,
-  athlete_count: 1,
-  ridden_count: 1,
-  is_favorite: false,
-  visibility: 'public',
-  created_by: 'user-1',
-  created_at: '2026-05-07T00:00:00Z',
-  bidirectional: true,
-  climb_type: 'bergauf',
+const person = (place: number, values: object = {}) => ({
+  id: `row-${place}`,
+  user_id: `user-${place}`,
+  display_name: `Person ${place}`,
+  elapsed_time_s: 70 + place,
+  rank_overall: place,
+  participant_count: 3,
+  started_at: '2026-12-05T22:00:00Z',
+  local_date: '2026-12-06',
+  ...values,
+})
+const people = (count: number, values: object = {}) =>
+  Array.from({ length: count }, (_, i) => person(i + 1, { participant_count: count, ...values }))
+const answered: SegmentAnswersState = {
+  answers: {},
+  isFetching: false,
+  isError: false,
+  versionsFailed: false,
+  retry: vi.fn(),
 }
-const current = {
-  id: 'v2',
-  position: 2,
-  leaderboard_group_id: 'new',
-  valid_from_at: '2026-12-01T00:00:00',
-  valid_until_at: null,
-  is_current: true,
+
+function List({ query, loaded }: { query: SegmentLeaderboardQuery; loaded: SegmentAnswersState }) {
+  const [sort, setSort] = useState(FASTEST_FIRST)
+  const state = useSegmentLeaderboard({ segmentId: 'seg', viewerId: 'viewer', query, sort, enabled: true })
+  return (
+    <SegmentLeaderboard leaderboard={state} viewerId="viewer" loaded={loaded} onSort={setSort} empty={<p>Leer</p>} />
+  )
 }
-const old = {
-  id: 'v1',
-  position: 1,
-  leaderboard_group_id: 'old',
-  valid_from_at: null,
-  valid_until_at: current.valid_from_at,
-  is_current: false,
-}
-const group = { leaderboard_group_id: 'new', public: { forward: true, reverse: true }, own: { forward: 1, reverse: 2 } }
-const sport = { sport_type: 'cycling', groups: [group] }
-const data: SegmentVersions = { reference_version_id: 'v2', versions: [old, current], sports: [sport] }
-const entry = {
-  id: 'row',
-  display_name: 'Taylor',
-  gear_name: 'Road bike',
-  elapsed_time_s: 72,
-  started_at: '2026-12-05T10:00:00Z',
-}
-const onShowOwnTimes = vi.fn()
-function Board({ course, viewerId }: { course: Segment; viewerId?: string }) {
-  const answer = useQuery(segmentPeriodsQuery(course.id, viewerId))
-  return <SegmentLeaderboard segment={course} viewerId={viewerId} versions={answer} onShowOwnTimes={onShowOwnTimes} />
-}
-function show(course = segment, signedIn = true) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function show(query: SegmentLeaderboardQuery = {}, loaded = answered) {
   render(
-    <QueryClientProvider client={client}>
-      <Board course={course} viewerId={signedIn ? 'viewer' : undefined} />
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <List query={{ sport_type: 'cycling', is_reverse: false, ...query }} loaded={loaded} />
     </QueryClientProvider>,
   )
-  return client
 }
 
-describe('SegmentLeaderboard', () => {
-  beforeEach(() => {
-    onShowOwnTimes.mockReset()
-    versions.mockReset().mockResolvedValue(data)
-    leaderboard.mockReset().mockResolvedValue([entry])
-  })
-  it('requests the selected group or all versions with sport and direction', async () => {
-    versions.mockResolvedValue({
-      ...data,
-      sports: [
-        { ...sport, groups: [group, { ...group, leaderboard_group_id: 'old' }] },
-        { ...sport, sport_type: 'running' },
-      ],
-    })
-    show()
-    await screen.findByText('Taylor')
-    const common = { sport_type: 'cycling', is_reverse: true }
-    expect(leaderboard).toHaveBeenLastCalledWith(segment.id, {
-      ...common,
-      scope: 'equivalence_group',
-      leaderboard_equivalence_group_id: 'new',
-    })
-    fireEvent.change(screen.getByRole('combobox', { name: 'Strecke' }), { target: { value: 'old' } })
-    await waitFor(() =>
-      expect(leaderboard).toHaveBeenLastCalledWith(segment.id, {
-        ...common,
-        scope: 'equivalence_group',
-        leaderboard_equivalence_group_id: 'old',
-      }),
-    )
-    fireEvent.change(screen.getByRole('combobox', { name: 'Strecke' }), { target: { value: 'all' } })
-    expect(
-      screen.getByText('Zeiten auf verschiedenen Versionen der Strecke sind nur bedingt vergleichbar.'),
-    ).toBeInTheDocument()
-    await waitFor(() => expect(leaderboard).toHaveBeenLastCalledWith(segment.id, { ...common, scope: 'sport_overall' }))
-    fireEvent.change(screen.getByRole('combobox', { name: 'Sportart' }), { target: { value: 'running' } })
-    fireEvent.change(screen.getByRole('combobox', { name: 'Richtung' }), { target: { value: 'forward' } })
-    await waitFor(() =>
-      expect(leaderboard).toHaveBeenLastCalledWith(segment.id, {
-        sport_type: 'running',
-        scope: 'sport_overall',
-        is_reverse: false,
-      }),
-    )
-  })
-  it('offers no reverse direction or course selector for a single checkpoint course', async () => {
-    versions.mockResolvedValue({
-      ...data,
-      versions: [current],
-      sports: [{ ...sport, groups: [{ ...group, public: { forward: true, reverse: false } }] }],
-    })
-    show({ ...segment, course_kind: 'checkpoint_sequence', bidirectional: false }, false)
-    await screen.findByText('Taylor')
-    expect(screen.getByText('Radfahren')).toBeInTheDocument()
-    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
-    expect(leaderboard).toHaveBeenCalledWith(
-      segment.id,
-      expect.objectContaining({
-        is_reverse: false,
-        scope: 'equivalence_group',
-        leaderboard_equivalence_group_id: 'new',
-      }),
-    )
-  })
-  it('leads to own times that do not count for everyone, with the same sport', async () => {
-    versions.mockResolvedValue({
-      ...data,
-      sports: [{ ...sport, groups: [{ ...group, public: { forward: false, reverse: false } }] }],
-    })
-    show()
-    expect(await screen.findByText(/Du findest sie unter „Meine Zeiten“/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Meine Zeiten öffnen' }))
-    expect(onShowOwnTimes).toHaveBeenCalledExactlyOnceWith('cycling', undefined)
-    expect(leaderboard).not.toHaveBeenCalled()
-  })
-  it('reports an older server that does not say what there are times for', async () => {
-    versions.mockResolvedValue({ ...data, sports: undefined })
-    show()
-    expect(await screen.findByRole('alert')).toBeInTheDocument()
-    expect(leaderboard).not.toHaveBeenCalled()
-  })
-  it('links to the course with times and switches direction', async () => {
-    versions.mockResolvedValue({
-      ...data,
-      sports: [
-        { ...sport, groups: [{ ...group, leaderboard_group_id: 'old', public: { forward: false, reverse: true } }] },
-      ],
-    })
-    show()
-    expect(await screen.findByText('Auf dieser Strecke noch keine Zeiten')).toBeInTheDocument()
-    expect(leaderboard).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'bis 30.11.2026' }))
-    await screen.findByText('Taylor')
-    expect(leaderboard).toHaveBeenCalledWith(
-      segment.id,
-      expect.objectContaining({ leaderboard_equivalence_group_id: 'old', is_reverse: true }),
-    )
-  })
-  it('waits for the versions, then distinguishes both failures from empty results and retries', async () => {
-    let reject!: (error: Error) => void
-    versions.mockReturnValueOnce(
-      new Promise((_, fail) => {
-        reject = fail
-      }),
-    )
-    leaderboard.mockRejectedValueOnce(new Error('unavailable'))
-    show()
-    expect(screen.getByRole('status')).toHaveTextContent('Lade Bestenliste')
-    expect(leaderboard).not.toHaveBeenCalled()
-    reject(new Error('unavailable'))
-    await screen.findByRole('alert')
-    expect(leaderboard).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByText('Erneut versuchen'))
-    await waitFor(() => expect(leaderboard).toHaveBeenCalledTimes(1))
-    await screen.findByRole('alert')
-    expect(screen.queryByText('Noch keine Einträge')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByText('Erneut versuchen'))
-    expect(await screen.findByText('Taylor')).toBeInTheDocument()
-  })
-  it('ignores a late answer to an earlier choice', async () => {
-    let late!: (rows: unknown[]) => void
-    leaderboard
-      .mockReturnValueOnce(
-        new Promise(resolve => {
-          late = resolve
-        }),
-      )
-      .mockResolvedValueOnce([{ ...entry, display_name: 'Robin' }])
-    show()
-    fireEvent.change(await screen.findByRole('combobox', { name: 'Richtung' }), { target: { value: 'forward' } })
-    await screen.findByText('Robin')
-    await act(async () => late([entry]))
-    expect(screen.getByText('Robin')).toBeInTheDocument()
-    expect(screen.queryByText('Taylor')).not.toBeInTheDocument()
-  })
-  it.each([
-    ['segment', 'Noch keine Einträge', []],
-    [
-      'period',
-      'Auf dieser Strecke noch keine Zeiten',
-      [{ ...sport, groups: [{ ...group, leaderboard_group_id: 'old' }] }],
-    ],
-  ])('does not call a %s empty when refreshing the versions fails', async (_, empty, sports) => {
-    versions.mockResolvedValueOnce({ ...data, sports })
-    const client = show()
-    await screen.findByText(empty)
-    versions.mockRejectedValueOnce(new Error('unavailable'))
-    await act(() => client.invalidateQueries({ queryKey: ['segment-versions'] }))
-    expect(await screen.findByRole('alert')).toBeInTheDocument()
-    expect(screen.queryByText(empty)).not.toBeInTheDocument()
-  })
-  it('keeps the last table during refresh and falls back when a direction disappears', async () => {
-    const client = show()
-    await screen.findByText('Taylor')
-    let finish!: (result: SegmentVersions) => void
-    versions.mockReturnValueOnce(
-      new Promise(resolve => {
-        finish = resolve
-      }),
-    )
-    void client.invalidateQueries({ queryKey: ['segment-versions'] })
-    expect(screen.getByText('Taylor')).toBeInTheDocument()
-    finish({ ...data, sports: [{ ...sport, groups: [{ ...group, public: { forward: true, reverse: false } }] }] })
-    await waitFor(() =>
-      expect(leaderboard).toHaveBeenLastCalledWith(segment.id, expect.objectContaining({ is_reverse: false })),
-    )
-  })
+beforeEach(async () => {
+  leaderboard.mockReset().mockResolvedValue(people(3))
+  await i18n.changeLanguage('de')
 })
 
-const allKinds = { sub_types: ['generic', 'gravel_cycling', 'road'], electric: true, non_electric: true }
-const filterGroup = {
-  ...group,
-  filters: { public: { forward: allKinds, reverse: allKinds }, own: { forward: allKinds, reverse: allKinds } },
-}
-const filterSport = { ...sport, sub_types: ['road', 'gravel_cycling', 'generic'], groups: [filterGroup] }
-const filterData: SegmentVersions = { ...data, sports: [filterSport] }
-const ranked = {
-  ...entry,
-  user_id: 'user-2',
-  rank_overall: 1,
-  participant_count: 3,
-  local_date: '2026-12-06',
-}
-const select = (name: string) => screen.getByRole('combobox', { name })
-const choose = (name: string, value: string) => fireEvent.change(select(name), { target: { value } })
-const filterFields = () =>
-  ['Unterart', 'E-Bike'].filter(name => screen.queryByRole('combobox', { name })).length +
-  (screen.queryByRole('group', { name: 'Zeitraum' }) ? 1 : 0)
+describe('SegmentLeaderboard', () => {
+  it('shows the number of people, the day at the place of the ride and the own entry', async () => {
+    leaderboard.mockResolvedValue([person(1), person(2, { user_id: 'viewer' }), person(3)])
+    show()
+    expect(await screen.findByText('3 Personen')).toBeInTheDocument()
+    expect(screen.getAllByText('06.12.2026')).toHaveLength(3)
+    expect(screen.getByText('Person 2').closest('tr')).toHaveAttribute('aria-current', 'true')
+    expect(screen.getByText('Person 1').closest('tr')).not.toHaveAttribute('aria-current')
+  })
 
-describe('SegmentLeaderboard with filters', () => {
-  beforeEach(() => {
-    versions.mockReset().mockResolvedValue(filterData)
-    leaderboard.mockReset().mockResolvedValue([ranked])
+  it('does not pass off the list of a server that ignores the period as the one asked for', async () => {
+    leaderboard.mockResolvedValue(people(3, { participant_count: undefined }))
+    show({ from: '2026-01-01' })
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByText('Person 1')).toBeNull()
   })
-  it('shows the number of people and the day at the place of the ride', async () => {
+
+  it('shows the list of an older server without the number of people', async () => {
+    leaderboard.mockResolvedValue(people(2, { participant_count: undefined }))
     show()
-    expect(await screen.findByText('3 Personen')).toBeInTheDocument()
-    expect(screen.getByText(/06\.12\./)).toBeInTheDocument()
+    expect(await screen.findByText('Person 2')).toBeInTheDocument()
+    expect(screen.queryByText(/Personen/)).toBeNull()
   })
-  it('marks the own entry and sets it apart only after the first hundred', async () => {
-    const people = Array.from({ length: 100 }, (_, i) => ({
-      ...ranked,
-      id: `row-${i}`,
-      user_id: `user-${i}`,
-      display_name: `Person ${i}`,
-      rank_overall: i + 1,
-    }))
-    const own = { ...ranked, id: 'own', user_id: 'viewer', display_name: 'Viewer', rank_overall: 101 }
-    leaderboard.mockResolvedValue([...people, own])
-    const client = show()
-    const last = (await screen.findByText('Viewer')).closest('tr')
-    expect(last).toHaveAttribute('aria-current', 'true')
-    expect(last).toHaveTextContent('101')
-    expect(last).toHaveClass('border-double')
-    expect(screen.getByText('Person 99').closest('tr')).not.toHaveAttribute('aria-current')
-    leaderboard.mockResolvedValue([people[0], { ...own, rank_overall: 2 }])
-    await act(() => client.invalidateQueries({ queryKey: ['segment-leaderboard'] }))
-    await waitFor(() => expect(screen.getByText('2')).toBeInTheDocument())
-    expect(screen.getByText('Viewer').closest('tr')).toHaveAttribute('aria-current', 'true')
-    expect(screen.getByText('Viewer').closest('tr')).not.toHaveClass('border-double')
-  })
-  it('sends all filters together', async () => {
+
+  it('neither sorts nor lengthens the list of a server that cannot', async () => {
+    leaderboard.mockResolvedValue([...people(100, { participant_count: 250 }), person(180, { user_id: 'viewer' })])
     show()
-    await screen.findByText('Taylor')
-    choose('Unterart', 'generic')
-    choose('E-Bike', 'exclude_electric')
-    fireEvent.click(within(screen.getByRole('group', { name: 'Zeitraum' })).getByRole('button'))
-    fireEvent.click(screen.getByRole('button', { name: i18n.t('dateRangePicker.shortcuts.last30Days') }))
-    await waitFor(() =>
-      expect(leaderboard).toHaveBeenLastCalledWith(
-        segment.id,
-        expect.objectContaining({
-          sub_type: 'generic',
-          electric_mode: 'exclude_electric',
-          from: expect.stringMatching(/^\d{4}-\d\d-\d\d$/),
-          to: expect.stringMatching(/^\d{4}-\d\d-\d\d$/),
-        }),
-      ),
-    )
-    expect(select('Unterart')).toHaveValue('generic')
-    expect(select('E-Bike')).toHaveValue('exclude_electric')
+    expect((await screen.findByText('Person 180')).closest('tr')).toHaveClass('border-double')
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.queryByRole('columnheader', { name: 'Abstand' })).toBeNull()
   })
-  it('shows the subtypes in the order of the server', async () => {
+
+  it('does not set the own entry apart where only this one was missing', async () => {
+    const last = person(101, { user_id: 'viewer', participant_count: 101, best_time_s: 71 })
+    leaderboard.mockResolvedValue([...people(100, { participant_count: 101, best_time_s: 71 }), last])
     show()
-    await screen.findByText('Taylor')
-    const labels = within(select('Unterart'))
-      .getAllByRole('option')
-      .map(option => option.textContent)
-    expect(labels).toEqual(['Alle', 'Rennrad', 'Gravel', 'Ohne Angabe'])
+    expect((await screen.findByText('Person 101')).closest('tr')).not.toHaveClass('border-double')
+    expect(screen.queryByRole('button', { name: /weitere/ })).toBeNull()
   })
-  it('explains that no time matches the filters and resets them', async () => {
-    leaderboard.mockImplementation(async (_, query) => (query.electric_mode ? [] : [ranked]))
-    show()
-    await screen.findByText('Taylor')
-    choose('E-Bike', 'only_electric')
-    expect(await screen.findByText('Keine Zeit passt zu diesen Filtern.')).toBeInTheDocument()
-    expect(filterFields()).toBe(3)
-    expect(select('E-Bike')).toHaveValue('only_electric')
-    fireEvent.click(screen.getByRole('button', { name: 'Filter zurücksetzen' }))
-    expect(await screen.findByText('Taylor')).toBeInTheDocument()
-    expect(select('E-Bike')).toHaveValue('')
-  })
-  it('drops the e-bike filter for a sport without e-bikes', async () => {
-    const foot = { sub_types: ['trail'], electric: false, non_electric: true }
-    const running = {
-      sport_type: 'running',
-      groups: [{ ...group, filters: { public: { forward: foot, reverse: foot } } }],
+
+  it('says at the longest list what shows the rest', () => {
+    const state: SegmentLeaderboardState = {
+      rows: people(2, { participant_count: 1200, best_time_s: 71 }) as LeaderboardEntry[],
+      listed: MAX_ROWS,
+      sort: FASTEST_FIRST,
+      sortable: true,
+      people: 1200,
+      remaining: 0,
+      showMore: vi.fn(),
+      isOutdated: false,
+      isLoading: false,
+      isFetching: false,
+      isError: false,
+      ignoresFilters: false,
+      retry: vi.fn(),
     }
-    versions.mockResolvedValue({ ...filterData, sports: [filterSport, running] })
+    render(<SegmentLeaderboard leaderboard={state} loaded={answered} onSort={vi.fn()} empty={null} />)
+    expect(screen.getByText(/höchstens 1000 Personen.*umgekehrte Sortierung/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /weitere/ })).toBeNull()
+  })
+
+  it('keeps the rows in their order when another order cannot be loaded', async () => {
+    leaderboard.mockResolvedValueOnce(people(3, { best_time_s: 71 })).mockRejectedValueOnce(new Error('offline'))
     show()
-    await screen.findByText('Taylor')
-    choose('E-Bike', 'only_electric')
-    choose('Sportart', 'running')
+    const date = await screen.findByRole('button', { name: 'Datum' })
+    fireEvent.click(date)
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.getByText('Person 1')).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Zeit' })).toHaveAttribute('aria-sort', 'ascending')
+    leaderboard.mockResolvedValue(people(3, { best_time_s: 71 }).reverse())
+    fireEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
     await waitFor(() =>
-      expect(leaderboard).toHaveBeenLastCalledWith(segment.id, expect.objectContaining({ sport_type: 'running' })),
+      expect(screen.getByRole('columnheader', { name: 'Datum' })).toHaveAttribute('aria-sort', 'descending'),
     )
-    expect(leaderboard.mock.lastCall?.[1]).not.toHaveProperty('electric_mode')
-    expect(filterFields()).toBe(1)
-    choose('Sportart', 'cycling')
-    expect(select('E-Bike')).toHaveValue('')
   })
-  it('keeps the hint about private times free of filters', async () => {
-    versions.mockResolvedValue({
-      ...data,
-      sports: [
-        {
-          ...sport,
-          groups: [
-            {
-              ...group,
-              public: { forward: false, reverse: false },
-              filters: { public: {}, own: { reverse: { ...allKinds, sub_types: ['road'], electric: false } } },
-            },
-          ],
-        },
-      ],
-    })
-    show()
-    expect(
-      await screen.findByText('Deine Zeiten zählen hier nicht öffentlich. Du findest sie unter „Meine Zeiten“.'),
-    ).toBeInTheDocument()
-    expect(filterFields()).toBe(0)
-  })
-  it.each([
-    ['choices', data, ranked],
-    ['list', filterData, { ...ranked, participant_count: undefined }],
-  ])('shows neither filters nor a count when an older server returns the %s', async (_, offer, row) => {
-    versions.mockResolvedValue(offer)
-    leaderboard.mockResolvedValue([row])
-    show()
-    await screen.findByText('Taylor')
-    expect(filterFields()).toBe(0)
-    expect(screen.queryByText(/Person/)).not.toBeInTheDocument()
-  })
-  it('gives up the filters when an older server answers the filtered list', async () => {
-    leaderboard.mockImplementation(async (_, query) => [
-      query.electric_mode ? { ...ranked, participant_count: undefined } : ranked,
-    ])
-    show()
-    await screen.findByText('3 Personen')
-    choose('E-Bike', 'exclude_electric')
-    await waitFor(() => expect(leaderboard).toHaveBeenCalledTimes(2))
-    expect(await screen.findByText('3 Personen')).toBeInTheDocument()
-    expect(select('E-Bike')).toHaveValue('')
-  })
-  it('keeps the filters when the list is empty', async () => {
+
+  it('does not call the list empty without knowing what there are times for', async () => {
     leaderboard.mockResolvedValue([])
-    show()
-    expect(await screen.findByText('Auf dieser Strecke noch keine Zeiten')).toBeInTheDocument()
-    expect(filterFields()).toBe(3)
+    const retry = vi.fn()
+    show({}, { ...answered, versionsFailed: true, retry })
+    const again = await screen.findByRole('button', { name: 'Erneut versuchen' })
+    await waitFor(() => expect(again).toBeEnabled())
+    fireEvent.click(again)
+    expect(retry).toHaveBeenCalled()
+    expect(screen.queryByText('Leer')).toBeNull()
   })
 })

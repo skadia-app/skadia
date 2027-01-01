@@ -1,16 +1,17 @@
 package database
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 func (db *DB) GetSegmentLeaderboard(ctx context.Context, segmentID, sportType string, isReverse *bool, gearID string, onlyUserID string) ([]model.SegmentEffort, error) {
@@ -26,25 +27,22 @@ func (db *DB) GetSegmentLeaderboard(ctx context.Context, segmentID, sportType st
 	})
 }
 
-// GetSegmentLeaderboardWithQuery returns the first hundred people of a leaderboard
-// and, after them, the viewer if their place comes later. With OnlyOwn it
-// returns the hundred fastest efforts of the viewer. A query without a sport or
-// direction covers several leaderboards. It returns a hundred rows in all, each
-// with its place on its own leaderboard.
+// GetSegmentLeaderboardWithQuery returns the first hundred people of a
+// leaderboard, or as many as the query asks for in its order, and after them the
+// viewer if they are not among them. With OnlyOwn it returns the hundred fastest
+// efforts of the viewer. A query without a sport or direction covers several
+// leaderboards. It returns a hundred rows in all, each with its place on its own
+// leaderboard.
 func (db *DB) GetSegmentLeaderboardWithQuery(ctx context.Context, q model.SegmentLeaderboardQuery) ([]model.SegmentEffort, error) {
 	q.Scope = strings.TrimSpace(q.Scope)
 	if q.Scope == "" {
 		q.Scope = "current_version"
 	}
-	q.ElectricMode = strings.TrimSpace(q.ElectricMode)
-	if q.ElectricMode == "" {
-		q.ElectricMode = "all"
+	q.SportType = strings.TrimSpace(q.SportType)
+	if err := checkEffortFilter(&q.SegmentEffortFilter, q.SportType); err != nil {
+		return nil, err
 	}
-	if q.ElectricMode != "all" && q.ElectricMode != "exclude_electric" && q.ElectricMode != "only_electric" {
-		return nil, fmt.Errorf("%w: invalid leaderboard electric mode", ErrSegmentValidation)
-	}
-	q.SportType, q.SubType = strings.TrimSpace(q.SportType), strings.TrimSpace(q.SubType)
-	if err := validateLeaderboardSubType(q.SportType, q.SubType); err != nil {
+	if err := checkLeaderboardRows(&q); err != nil {
 		return nil, err
 	}
 	scope, err := db.segmentLeaderboardScope(ctx, q)
@@ -72,7 +70,7 @@ func (db *DB) GetSegmentLeaderboardWithQuery(ctx context.Context, q model.Segmen
 		for rows.Next() {
 			var e model.SegmentEffort
 			if err := scanSegmentEffort(rows, &e, &e.VersionNumber, &e.LeaderboardEquivalenceGroupID,
-				&e.ParticipantCount, &e.LocalDate); err != nil {
+				&e.ParticipantCount, &e.LocalDate, &e.BestTimeS); err != nil {
 				return fmt.Errorf("scan effort: %w", err)
 			}
 			efforts = append(efforts, e)
@@ -85,23 +83,28 @@ func (db *DB) GetSegmentLeaderboardWithQuery(ctx context.Context, q model.Segmen
 	return efforts, nil
 }
 
-// validateLeaderboardSubType accepts the subtypes of the sport, or of any sport
-// if none is given.
-func validateLeaderboardSubType(sportType, subType string) error {
-	if subType == "" || subType == sport.ParentOnlySubTypeSentinel {
-		return nil
+// onlyLeaderboard is true if q asks for the people of a single leaderboard.
+func onlyLeaderboard(q model.SegmentLeaderboardQuery) bool {
+	return q.SportType != "" && q.IsReverse != nil && !q.OnlyOwn
+}
+
+// checkLeaderboardRows checks the order and number of rows and fills in the
+// defaults.
+func checkLeaderboardRows(q *model.SegmentLeaderboardQuery) error {
+	if (q.Sort != "" || q.Order != "" || q.Limit != 0) && !onlyLeaderboard(*q) {
+		return fmt.Errorf("%w: sort, order and limit require one sport and direction of the shared leaderboard", ErrSegmentValidation)
 	}
-	sports := sport.AllSports()
-	if sportType != "" {
-		def, _ := sport.GetSportDef(sportType)
-		sports = []sport.SportDef{def}
+	q.Sort, q.Order, q.Limit = cmp.Or(q.Sort, "time"), cmp.Or(q.Order, "asc"), cmp.Or(q.Limit, 100)
+	if q.Sort != "time" && q.Sort != "date" {
+		return fmt.Errorf("%w: invalid leaderboard sort", ErrSegmentValidation)
 	}
-	for _, def := range sports {
-		if _, ok := def.SubTypes[subType]; ok {
-			return nil
-		}
+	if q.Order != "asc" && q.Order != "desc" {
+		return fmt.Errorf("%w: invalid leaderboard order", ErrSegmentValidation)
 	}
-	return fmt.Errorf("%w: unknown leaderboard subtype", ErrSegmentValidation)
+	if q.Limit < 1 || q.Limit > model.MaxLeaderboardRows {
+		return fmt.Errorf("%w: leaderboard limit must be between 1 and %d", ErrSegmentValidation, model.MaxLeaderboardRows)
+	}
+	return nil
 }
 
 // Line courses rank equivalent versions together. Checkpoint courses use
@@ -200,16 +203,33 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 		copies: "se.leaderboard_sport_type",
 	})
 	viewer := "NULLIF(" + args.bind(q.ViewerID) + ", '')::uuid"
+	day := localDateSQL("activity_started_at", knownZone("timezone"))
 	// Apply the viewer filter after ranking so personal results keep their global ranks.
-	var rows string
+	ranked := personPlacesSQL(efforts, sportRankingSQL)
+	var chosen string
 	switch {
+	case onlyLeaderboard(q):
+		// The viewer follows if the limit leaves them out. Descending is the exact
+		// reverse of ascending.
+		position := "place"
+		if q.Sort == "date" {
+			position = "ROW_NUMBER() OVER (ORDER BY " + day + ", started_at, place)"
+		}
+		if q.Order == "desc" {
+			position = "participants + 1 - " + position
+		}
+		chosen = `
+			SELECT * FROM (
+				SELECT *, ` + position + ` AS position
+				FROM (` + ranked + `
+				) ranked
+				WHERE is_entry
+			) entries
+			WHERE position <= ` + args.bind(q.Limit) + ` OR user_id = ` + viewer
 	case q.OnlyOwn:
-		rows = "user_id = " + viewer + " ORDER BY " + effortOrderSQL + " LIMIT 100"
-	case q.SportType != "" && q.IsReverse != nil:
-		// A single leaderboard: the viewer follows if a hundred others come first.
-		rows = "place <= 100 OR (is_entry AND user_id = " + viewer + ")"
+		chosen = fastestSQL(ranked, "user_id = "+viewer)
 	default:
-		rows = "is_entry ORDER BY " + effortOrderSQL + " LIMIT 100"
+		chosen = fastestSQL(ranked, "is_entry")
 	}
 	return `
 		SELECT id, segment_id, segment_version_id, activity_id,
@@ -229,13 +249,22 @@ func (scope segmentLeaderboardScope) leaderboardSQL(q model.SegmentLeaderboardQu
 		       version_number,
 		       leaderboard_equivalence_group_id,
 		       participants,
-		       ` + localDateSQL("activity_started_at", knownZone("timezone")) + `::text
-		FROM (
-			SELECT * FROM (` + personPlacesSQL(efforts, sportRankingSQL) + `
-			) ranked
-			WHERE ` + rows + `
+		       ` + day + `::text,
+		       best_time_s
+		FROM (` + chosen + `
 		) chosen` + effortGearJoinSQL("chosen") + `
-		ORDER BY ` + effortOrderSQL, args
+		ORDER BY position`, args
+}
+
+// fastestSQL returns the hundred fastest efforts of ranked that meet condition,
+// in order of position.
+func fastestSQL(ranked, condition string) string {
+	return `
+			SELECT *, ROW_NUMBER() OVER (ORDER BY ` + effortOrderSQL + `) AS position
+			FROM (` + ranked + `
+			) ranked
+			WHERE ` + condition + `
+			ORDER BY position LIMIT 100`
 }
 
 func (db *DB) requireActiveSegmentVersion(ctx context.Context, segmentID, versionID string) error {
@@ -308,6 +337,11 @@ func (db *DB) resolveSegmentLeaderboardGroup(ctx context.Context, segmentID, sco
 		if groupID == "" {
 			return "", fmt.Errorf("%w: equivalence_group leaderboard scope requires group id", ErrSegmentValidation)
 		}
+		parsed, err := uuid.Parse(groupID)
+		if err != nil {
+			return "", fmt.Errorf("%w: invalid leaderboard group id", ErrSegmentValidation)
+		}
+		groupID = parsed.String()
 		var exists bool
 		if err := db.Pool.QueryRow(ctx, `
 			SELECT EXISTS (

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Lock, Map as MapIcon, Pencil, RefreshCw, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -15,12 +15,13 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { triggerBlobDownload } from '@/lib/utils'
 import { invalidateSegmentResults } from '@/lib/valueCheckInvalidation'
 import { SegmentMinimap } from '@/components/SegmentDetail/SegmentMinimap'
+import { EmptyTimes } from '@/components/SegmentDetail/EmptyTimes'
 import { OwnTimesList } from '@/components/SegmentDetail/OwnTimesList'
 import { SegmentLeaderboard } from '@/components/SegmentDetail/SegmentLeaderboard'
 import { SegmentLoadError } from '@/components/SegmentDetail/SegmentLoadError'
 import { SegmentPerformanceChart } from '@/components/SegmentDetail/SegmentPerformanceChart'
-import { SegmentPerformanceFilters } from '@/components/SegmentDetail/SegmentPerformanceFilters'
 import { SegmentResultTabs } from '@/components/SegmentDetail/SegmentResultTabs'
+import { SelectionBar } from '@/components/SegmentDetail/SelectionBar'
 import { ZoneHiddenNotice } from '@/components/SegmentDetail/ZoneHiddenNotice'
 import { FavoriteButton } from '@/components/SegmentDetail/FavoriteButton'
 import { useSegmentVersionHistory } from '@/components/SegmentDetail/useSegmentVersionHistory'
@@ -29,15 +30,10 @@ import TargetOverlayTabs from '@/components/target-overlays/TargetOverlayTabs'
 import { CourseEditor } from '@/components/segment-editor/CourseEditor'
 import SegmentEditModal from '@/components/SegmentEditModal'
 import DifficultyBadge from '@/components/DifficultyBadge'
-import DateRangePicker from '@/components/DateRangePicker'
 import { Spinner } from '@/components/ui/Spinner'
-import { FASTEST_FIRST, type SegmentSort } from '@/lib/segmentSort'
-import { activeSegmentTab, SEGMENT_TAB_PARAM, type SegmentTab, segmentTabs } from '@/lib/segmentTabs'
-import {
-  segmentPeriodsQuery,
-  useSegmentPerformances,
-  type UseSegmentPerformancesResult,
-} from '@/hooks/useSegmentPerformances'
+import { ALL_VERSIONS } from '@/lib/segmentLeaderboard'
+import { leaderboardEmptyReason, ownTimesEmptyReason } from '@/lib/segmentSelection'
+import { type SegmentResultsState, useSegmentResults } from '@/hooks/useSegmentResults'
 
 const SPORT_GROUPS = ['bike', 'foot', 'swim', 'ski', 'paddle', 'generic'] as const
 const SEGMENT_TYPES = ['standard', 'trail', 'lap', 'lift', 'wintersport', 'wassersport'] as const
@@ -68,8 +64,6 @@ export default function SegmentDetailPage() {
   const { formatDistance, formatElevation } = useUnitFormatters()
   const [course, setCourse] = useState<Segment | null>(null)
   const [showEdit, setShowEdit] = useState<'all' | 'visibility' | null>(null)
-  const [dateFrom, setDateFrom] = useState<string | undefined>(undefined)
-  const [dateTo, setDateTo] = useState<string | undefined>(undefined)
 
   const queryClient = useQueryClient()
   const { openModal } = useModal()
@@ -123,13 +117,7 @@ export default function SegmentDetailPage() {
   })
 
   const history = useSegmentVersionHistory(waitingForViewer ? undefined : segment, me?.user_id, me?.is_admin)
-  const perfState = useSegmentPerformances({
-    segmentId: waitingForViewer ? '' : (segment?.id ?? ''),
-    viewerId: me?.user_id,
-    segment,
-    dateFrom,
-    dateTo,
-  })
+  const results = useSegmentResults(waitingForViewer ? undefined : segment, me?.user_id)
 
   if (isLoading)
     return <div className="flex items-center justify-center h-64 text-neutral-400">{t('segmentDetail.loading')}</div>
@@ -148,15 +136,6 @@ export default function SegmentDetailPage() {
           <ArrowLeft size={16} /> {t('navigation.segments')}
         </Link>
         <div className="flex flex-wrap items-center gap-2">
-          {/* #2 fix: only DateRangePicker here — ActivityFilters removed */}
-          <DateRangePicker
-            dateFrom={dateFrom ?? ''}
-            dateTo={dateTo ?? ''}
-            onChange={(from, to) => {
-              setDateFrom(from || undefined)
-              setDateTo(to || undefined)
-            }}
-          />
           {!isImportedLift(segment) && canManageSegment && (
             <button
               onClick={() => setShowEdit('all')}
@@ -354,10 +333,8 @@ export default function SegmentDetailPage() {
         minimap={<SegmentMinimap segment={segment} overlay={history.overlay} onHide={history.hide} />}
         segment={segment}
         viewerId={me?.user_id}
-        waitingForViewer={waitingForViewer}
-        perfState={perfState}
+        results={results}
         ownRun={ownRun}
-        dateFiltered={!!(dateFrom || dateTo)}
       />
 
       <SegmentVersionsSection segment={segment} history={history} ownRun={ownRun} />
@@ -391,40 +368,24 @@ function SegmentResults({
   minimap,
   segment,
   viewerId,
-  waitingForViewer,
-  perfState,
+  results,
   ownRun,
-  dateFiltered,
 }: {
   minimap: ReactNode
   segment: Segment
   viewerId?: string
-  waitingForViewer: boolean
-  perfState: UseSegmentPerformancesResult
+  results: SegmentResultsState
   ownRun: boolean
-  dateFiltered: boolean
 }) {
   const { t } = useTranslation()
-  const [sort, setSort] = useState<SegmentSort>(FASTEST_FIRST)
-  const { selectedSport, selectedDirection, hasOwnTimes, isOutdated } = perfState
-  const [search, setSearch] = useSearchParams()
-  const tabs = segmentTabs(segment, !!viewerId)
-  const tab = waitingForViewer ? undefined : activeSegmentTab(tabs, search.get(SEGMENT_TAB_PARAM), hasOwnTimes)
-  const selectTab = (next: SegmentTab) =>
-    setSearch(
-      previous => {
-        const params = new URLSearchParams(previous)
-        params.set(SEGMENT_TAB_PARAM, next)
-        return params
-      },
-      { replace: true, preventScrollReset: true },
-    )
-  const versions = useQuery({
-    ...segmentPeriodsQuery(segment.id, viewerId),
-    enabled: !waitingForViewer && tabs.includes('leaderboard'),
-  })
-  // Results of the period chosen before stay until the new ones are here, but must not pass for them.
-  const outdated = isOutdated ? 'opacity-50 transition-opacity' : 'transition-opacity'
+  const { loaded, selection, own, trend, leaderboard } = results
+  const { resolved, sources, change, reset } = selection
+  const tab = resolved?.selection.tab
+  const isOutdated = trend.isOutdated || (tab === 'mine' && own.isOutdated)
+  const isError = loaded.isError || own.isError || trend.isError
+  // Times of the selection before stay until the new ones are here, but must not pass for them.
+  const outdated = (state: { isOutdated: boolean }) =>
+    state.isOutdated ? 'opacity-50 transition-opacity' : 'transition-opacity'
   return (
     <>
       {ownRun && (
@@ -433,30 +394,26 @@ function SegmentResults({
         </p>
       )}
 
-      {/* Shared sport & direction selection for the own times and the performance chart */}
-      {!perfState.isLoading && (
-        <SegmentPerformanceFilters
-          segment={segment}
-          sportOptions={perfState.sportOptions}
-          selectedSport={selectedSport}
-          onSelectSport={perfState.selectSport}
-          directionOptions={perfState.directionOptions}
-          selectedDirection={selectedDirection}
-          onSelectDirection={perfState.selectDirection}
-        />
+      {!!resolved?.offer.sports.length && (
+        <SelectionBar segment={segment} resolved={resolved} onChange={change} onReset={reset} />
+      )}
+      {resolved?.selection.course === ALL_VERSIONS && (
+        <p className="text-sm text-neutral-600 dark:text-neutral-300">{t('segmentsList.leaderboard.caution')}</p>
       )}
 
-      {perfState.isError ? (
+      {isError ? (
         <SegmentLoadError
-          message={t('segmentDetail.ownTimes.failed')}
-          onRetry={perfState.refetch}
-          busy={perfState.isFetching}
+          message={viewerId ? t('segmentDetail.ownTimes.failed') : t('segmentsList.leaderboard.failed')}
+          onRetry={() => {
+            for (const part of [loaded, own, trend]) part.retry()
+          }}
+          busy={loaded.isFetching || own.isFetching || trend.isFetching}
         />
       ) : (
-        isOutdated && (
+        (!resolved || isOutdated) && (
           <p role="status" className="flex items-center gap-2 text-sm text-neutral-600 dark:text-neutral-300">
             <Spinner />
-            {t('segmentDetail.ownTimes.outdated')}
+            {resolved ? t('segmentDetail.ownTimes.outdated') : t('segmentDetail.ownTimes.loading')}
           </p>
         )
       )}
@@ -464,41 +421,61 @@ function SegmentResults({
       {/* Minimap + Performance Chart */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {minimap}
-        {hasOwnTimes && perfState.hasResults && (
-          <div className={`min-w-0 ${outdated}`} aria-busy={isOutdated}>
+        {!!sources?.own?.length && trend.times && (
+          <div className={`min-w-0 ${outdated(trend)}`} aria-busy={trend.isOutdated}>
             <SegmentPerformanceChart
-              performances={perfState.visiblePerformances}
-              versionChanges={perfState.versionChanges}
-              versionStarts={perfState.versionStarts}
-              dateFiltered={dateFiltered}
+              performances={trend.times}
+              versionChanges={trend.versionChanges}
+              versionStarts={trend.versionStarts}
+              isFiltered={trend.isFiltered}
             />
           </div>
         )}
       </div>
 
-      {tab && (
-        <SegmentResultTabs tabs={tabs} active={tab} onSelect={selectTab}>
+      {resolved && sources && tab && (
+        <SegmentResultTabs
+          tabs={resolved.offer.tabs}
+          active={tab}
+          counts={{ mine: own.isOutdated ? undefined : own.times?.length, leaderboard: leaderboard.people }}
+          onSelect={next => change({ tab: next })}
+        >
           {tab === 'mine' ? (
-            <div className={outdated} aria-busy={isOutdated}>
+            <div className={outdated(own)} aria-busy={own.isOutdated}>
               <OwnTimesList
-                key={`${segment.id}/${selectedSport}/${selectedDirection}`}
-                times={perfState.hasResults ? perfState.visiblePerformances : undefined}
-                hasOwnTimes={!!hasOwnTimes}
+                key={`${segment.id}/${resolved.selection.sport}/${resolved.selection.direction}`}
+                times={own.times}
+                empty={
+                  <EmptyTimes
+                    list="mine"
+                    reason={ownTimesEmptyReason(sources, resolved)}
+                    segment={segment}
+                    offer={resolved.offer}
+                    onChange={change}
+                    onReset={reset}
+                  />
+                }
                 hasRanking={!isImportedLift(segment)}
-                sort={sort}
-                onSort={setSort}
-                isLoading={perfState.isLoading}
+                sort={resolved.selection.sort}
+                onSort={sort => change({ sort })}
               />
             </div>
           ) : (
             <SegmentLeaderboard
-              segment={segment}
+              leaderboard={leaderboard}
               viewerId={viewerId}
-              versions={versions}
-              onShowOwnTimes={(sport, direction) => {
-                perfState.selectRides(sport, direction)
-                selectTab('mine')
-              }}
+              loaded={loaded}
+              onSort={sort => change({ sort })}
+              empty={
+                <EmptyTimes
+                  list="leaderboard"
+                  reason={leaderboardEmptyReason(sources, resolved)}
+                  segment={segment}
+                  offer={resolved.offer}
+                  onChange={change}
+                  onReset={reset}
+                />
+              }
             />
           )}
         </SegmentResultTabs>

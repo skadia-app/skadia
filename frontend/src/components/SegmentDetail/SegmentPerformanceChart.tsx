@@ -22,7 +22,8 @@ interface SegmentPerformanceChartProps {
   versionChanges: number[]
   /** All version start timestamps of the segment, used to detect same-day version starts. */
   versionStarts?: number[]
-  dateFiltered: boolean
+  /** Whether a period or a filter applies. */
+  isFiltered: boolean
 }
 
 const UNRANKED_REASONS = ['otherVersion', 'notCounted'] as const
@@ -67,7 +68,7 @@ export function SegmentPerformanceChart({
   performances,
   versionChanges,
   versionStarts,
-  dateFiltered,
+  isFiltered,
 }: SegmentPerformanceChartProps) {
   const navigate = useNavigate()
   const { t, i18n } = useTranslation()
@@ -212,7 +213,7 @@ export function SegmentPerformanceChart({
           </div>
         ) : (
           <p className="text-sm text-neutral-500 dark:text-neutral-400">
-            {dateFiltered ? t('segmentDetail.comparison.emptyInRange') : t('segmentDetail.comparison.empty')}
+            {isFiltered ? t('segmentDetail.comparison.emptySelection') : t('segmentDetail.comparison.empty')}
           </p>
         )}
       </div>

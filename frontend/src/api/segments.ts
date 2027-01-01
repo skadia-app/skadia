@@ -161,6 +161,9 @@ export interface SegmentEffortComparison {
 /** The value of `sub_type` that stands for activities without a subtype. */
 export const NO_SUB_TYPE = 'generic'
 
+/** The value of `gear_id` that stands for activities without equipment. */
+export const NO_GEAR = 'none'
+
 /** What there are times for in one direction. */
 interface SegmentLeaderboardChoices {
   sub_types: string[]
@@ -258,17 +261,22 @@ export interface SegmentPerformance {
   is_electric?: boolean
   avg_heart_rate?: number
   avg_power_w?: number
+  /** What other recordings of the same pass have. Missing if none of them differs. */
+  other_copies?: SegmentPerformanceCopy[]
 }
 
-/** First and last day as YYYY-MM-DD, both included */
-export interface SegmentPerformanceQuery {
-  from?: string
-  to?: string
+interface SegmentPerformanceCopy {
+  sub_type?: string | null
+  is_electric?: boolean
+  gear_id?: string | null
+  gear_name?: string | null
 }
 
 export interface SegmentPerformancesResponse {
   performances: SegmentPerformance[]
   count: number
+  /** The server applies subtype, e-bike, gear and course. An older server leaves it out and ignores them. */
+  filterable?: boolean
 }
 
 export interface LeaderboardEntry {
@@ -290,6 +298,8 @@ export interface LeaderboardEntry {
   started_at: string
   /** The day the activity started, where it started. An older server leaves it out. */
   local_date?: string
+  /** The time in first place of the list with its filters. An older server leaves it out. */
+  best_time_s?: number
   display_name: string
   gear_name?: string
 }
@@ -305,10 +315,20 @@ export type SegmentLeaderboardQuery = {
   from?: string
   to?: string
   gear_id?: string
-  only_mine?: boolean
   version_id?: string
   leaderboard_equivalence_group_id?: string
+  /** Order and number of rows need a sport and a direction. */
+  sort?: 'time' | 'date'
+  order?: 'asc' | 'desc'
+  /** At most 1000 */
+  limit?: number
 }
+
+/** Without a scope, the times are ranked on the course of today. */
+export type SegmentPerformancesQuery = Pick<
+  SegmentLeaderboardQuery,
+  'from' | 'to' | 'sub_type' | 'electric_mode' | 'gear_id' | 'scope' | 'leaderboard_equivalence_group_id'
+>
 
 export type SegmentVersionRevision = {
   id: string
@@ -489,24 +509,21 @@ export interface UpdateSegmentPayload {
   privacy_zone_confirmed?: boolean
 }
 
+function searchOf(query: SegmentLeaderboardQuery): string {
+  const params = new URLSearchParams()
+  for (const [name, value] of Object.entries(query)) {
+    if (value !== undefined && value !== '') params.set(name, String(value))
+  }
+  const search = params.toString()
+  return search && `?${search}`
+}
+
 export async function fetchSegmentLeaderboard(
   segmentId: string,
-  isReverseOrQuery?: boolean | SegmentLeaderboardQuery,
-  onlyMine?: boolean,
+  query: SegmentLeaderboardQuery = {},
+  signal?: AbortSignal,
 ): Promise<LeaderboardEntry[]> {
-  const qs = new URLSearchParams()
-  if (typeof isReverseOrQuery === 'object' && isReverseOrQuery !== null) {
-    const { only_mine, ...params } = isReverseOrQuery
-    for (const [name, value] of Object.entries(params)) {
-      if (value !== undefined && value !== '') qs.set(name, String(value))
-    }
-    if (only_mine) qs.set('only_mine', 'true')
-  } else {
-    if (isReverseOrQuery !== undefined) qs.set('is_reverse', String(isReverseOrQuery))
-    if (onlyMine) qs.set('only_mine', 'true')
-  }
-  const q = qs.toString()
-  return apiClient<LeaderboardEntry[]>(`/segments/${segmentId}/leaderboard${q ? `?${q}` : ''}`)
+  return apiClient<LeaderboardEntry[]>(`/segments/${segmentId}/leaderboard${searchOf(query)}`, { signal })
 }
 
 export async function fetchSegment(
@@ -531,14 +548,10 @@ export async function fetchSegmentVersions(
 
 export async function fetchSegmentPerformances(
   segmentId: string,
-  query: SegmentPerformanceQuery = {},
+  query: SegmentPerformancesQuery = {},
+  signal?: AbortSignal,
 ): Promise<SegmentPerformancesResponse> {
-  const params = new URLSearchParams()
-  for (const [name, value] of Object.entries(query)) {
-    if (value) params.set(name, value)
-  }
-  const search = params.toString()
-  return apiClient<SegmentPerformancesResponse>(`/segments/${segmentId}/performances${search ? `?${search}` : ''}`)
+  return apiClient<SegmentPerformancesResponse>(`/segments/${segmentId}/performances${searchOf(query)}`, { signal })
 }
 
 export async function updateSegment(id: string, payload: UpdateSegmentPayload): Promise<UpdatedSegment> {

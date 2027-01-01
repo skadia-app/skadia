@@ -3,6 +3,7 @@ package database
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math/rand/v2"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/calendar"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -430,4 +433,140 @@ func TestTimesHaveTheGearOfTheActivity(t *testing.T) {
 	check("replaced", later, "Second test bike")
 	f.exec(`UPDATE activity_gear_assignments SET role_key = 'secondary' WHERE activity_id = $1`, ride)
 	check("no primary gear", "", "")
+}
+
+func TestPerformanceFilters(t *testing.T) {
+	type query = *model.SegmentPerformanceQuery
+	subType := func(id string) func(query) { return func(q query) { q.SubType = id } }
+	gear := func(id string) func(query) { return func(q query) { q.GearID = id } }
+	electric := func(mode string) func(query) { return func(q query) { q.ElectricMode = mode } }
+	t.Run("one at a time and together", func(t *testing.T) {
+		f := newRiderPages(t)
+		first, second := f.gear(f.a, "First test bike"), f.gear(f.a, "Second test bike")
+		f.assignGear(f.rode(f.a, 50, rideOptions{}), first)
+		f.assignGear(f.rode(f.a, 47, rideOptions{subType: new("gravel_cycling"), at: minutes(60)}), second)
+		f.assignGear(f.rode(f.a, 45, rideOptions{electric: true, at: minutes(120)}), first)
+		f.rode(f.a, 51, rideOptions{subType: new(""), at: minutes(180)})
+		foreign := f.gear(f.b, "Test bike of B")
+		f.assignGear(f.rode(f.b, 40, rideOptions{}), foreign)
+
+		f.wantPerformances("none", f.a, nil, "51 4/45", "45 1/45", "47 2/45", "50 3/45")
+		f.wantPerformances("subtype", f.a, subType("mountain"), "45 1/45", "50 2/45")
+		f.wantPerformances("no subtype", f.a, subType("generic"), "51 1/51")
+		f.wantPerformances("without a motor", f.a, electric("exclude_electric"), "51 3/47", "47 1/47", "50 2/47")
+		f.wantPerformances("with a motor", f.a, electric("only_electric"), "45 1/45")
+		f.wantPerformances("gear", f.a, gear(first), "45 1/45", "50 2/45")
+		f.wantPerformances("gear in capitals", f.a, gear(strings.ToUpper(first)), "45 1/45", "50 2/45")
+		f.wantPerformances("no gear", f.a, gear(model.NoGear), "51 1/51")
+		f.wantPerformances("together", f.a, func(q query) { q.GearID, q.ElectricMode = first, "exclude_electric" }, "50 1/50")
+		for _, id := range []string{foreign, uuid.NewString(), "no such id"} {
+			f.wantPerformances("gear "+id, f.a, gear(id))
+			f.want("leaderboard, gear "+id, filter(func(q *model.SegmentLeaderboardQuery) { q.GearID = id }), map[string][]string{foreign: {"B 40 1/1"}}[id]...)
+		}
+		f.want("leaderboard, no gear", filter(func(q *model.SegmentLeaderboardQuery) { q.GearID = model.NoGear }), "A 51 1/1")
+	})
+	t.Run("another device does not move up", func(t *testing.T) {
+		f := newRiderPages(t)
+		counting, second := f.rode(f.a, 48, rideOptions{}), f.rode(f.a, 47, rideOptions{electric: true})
+		f.group(f.a, counting, second)
+		f.wantPerformances("with a motor", f.a, electric("only_electric"))
+		if copies := f.performances(f.a, nil)[0].OtherCopies; copies != nil {
+			t.Errorf("another device is no copy: %+v", copies)
+		}
+	})
+	t.Run("one traversal on several legs", func(t *testing.T) {
+		f := newRiderPages(t)
+		bike := f.gear(f.a, "Test bike")
+		whole := f.activity(f.a, "public", effortTestStart)
+		legs := []string{
+			f.rode(f.a, 48, rideOptions{}), f.rode(f.a, 48, rideOptions{subType: new("gravel_cycling"), electric: true}),
+			f.rode(f.a, 48, rideOptions{subType: new("gravel_cycling"), electric: true}), f.rode(f.a, 48, rideOptions{}),
+		}
+		f.exec(`UPDATE activities SET parent_id = $1 WHERE id = ANY($2::uuid[])`, whole, legs)
+		f.assignGear(legs[1], bike)
+		f.assignGear(legs[2], bike)
+		f.exec(`UPDATE segment_efforts SET created_at = created_at - interval '1 day' WHERE activity_id = $1`, legs[0])
+		f.wantPerformances("any", f.a, nil, "48 1/48")
+		for what, change := range map[string]func(query){
+			"mountain": subType("mountain"), "gravel": subType("gravel_cycling"), "motor": electric("only_electric"),
+			"gear": gear(bike), "no gear": gear(model.NoGear),
+		} {
+			f.wantPerformances(what, f.a, change, "48 1/48")
+		}
+		// No leg is a mountain bike ride with this bike.
+		f.wantPerformances("traits of two legs", f.a, func(q query) { q.SubType, q.GearID = "mountain", bike })
+		want := []model.SegmentPerformanceCopy{{SubType: "gravel_cycling", IsElectric: true, GearID: &bike, GearName: new("Test bike")}}
+		if got := f.performances(f.a, nil)[0]; got.ActivityID != legs[0] || !reflect.DeepEqual(got.OtherCopies, want) {
+			t.Errorf("other copies of %+v, want %+v", got, want)
+		}
+	})
+	t.Run("invalid values", func(t *testing.T) {
+		f := newRiderPages(t)
+		for _, change := range []func(query){subType("no_such_subtype"), electric("sometimes")} {
+			q := model.SegmentPerformanceQuery{SegmentID: f.segmentID, UserID: f.a}
+			change(&q)
+			if _, err := f.db.GetSegmentPerformances(t.Context(), q); !errors.Is(err, ErrSegmentValidation) {
+				t.Errorf("%+v: %v", q, err)
+			}
+		}
+	})
+}
+
+func TestPerformancesOfAChosenCourse(t *testing.T) {
+	f := newRiderPages(t)
+	later, _ := f.laterVersion()
+	group := func(id string) func(q *model.SegmentPerformanceQuery) {
+		return func(q *model.SegmentPerformanceQuery) {
+			q.Scope, q.LeaderboardEquivalenceGroupID = "equivalence_group", id
+		}
+	}
+	all := func(q *model.SegmentPerformanceQuery) { q.Scope = "sport_overall" }
+	earlierGroup, laterGroup := leaderboardGroupForVersion(t, f.db, f.versionID), leaderboardGroupForVersion(t, f.db, later)
+
+	// The earlier course was stored the other way round.
+	f.exec(`UPDATE segment_versions SET reversed = true WHERE id = $1`, f.versionID)
+	f.rode(f.a, 50, rideOptions{})
+	both := f.activity(f.a, "public", minutes(60))
+	earlierCopy := f.effort(both, minutes(61), 48)
+	f.exec(`UPDATE segment_efforts SET is_reverse = true WHERE segment_id = $1`, f.segmentID)
+	laterCopy := f.effortOn(f.segmentID, later, both, minutes(61), 48)
+	f.effortOn(f.segmentID, later, f.activity(f.a, "public", minutes(120)), minutes(121), 49)
+	f.exec(`UPDATE segment_efforts SET in_leaderboard = false WHERE id = $1`,
+		f.effortOn(f.segmentID, later, f.activity(f.a, "public", minutes(180)), minutes(181), 40))
+
+	shows := func(what string, change func(q *model.SegmentPerformanceQuery), id string) {
+		t.Helper()
+		if got := f.performances(f.a, change)[2].SegmentEffortID; got != id {
+			t.Errorf("%s: shows the copy %s, want %s", what, got, id)
+		}
+	}
+	f.wantPerformances("today", f.a, nil, "40 not ranked", "49 2/48", "48 1/48", "50 other course")
+	f.wantPerformances("the group of today", f.a, group(laterGroup), "40 not ranked", "49 2/48", "48 1/48", "50 other course")
+	shows("today", nil, laterCopy)
+	f.wantPerformances("the earlier course", f.a, group(earlierGroup), "40 not ranked other course", "49 other course", "48 1/48", "50 2/48")
+	shows("the earlier course", group(earlierGroup), earlierCopy)
+	f.wantPerformances("all versions", f.a, all, "40 not ranked", "49 2/48", "48 1/48", "50 3/48")
+
+	other, _ := f.segment()
+	var foreign string
+	if err := f.db.Pool.QueryRow(t.Context(), `SELECT id FROM segment_leaderboard_equivalence_groups WHERE segment_id = $1 LIMIT 1`, other).Scan(&foreign); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		scope, group string
+		want         error
+	}{
+		{"equivalence_group", foreign, ErrSegmentNotFound}, {"equivalence_group", uuid.NewString(), ErrSegmentNotFound},
+		{"equivalence_group", "no such id", ErrSegmentValidation}, {"equivalence_group", "", ErrSegmentValidation},
+		{"current_version", "", ErrSegmentValidation}, {"version", "", ErrSegmentValidation}, {"else", "", ErrSegmentValidation},
+	} {
+		if _, err := f.db.GetSegmentPerformances(t.Context(), model.SegmentPerformanceQuery{
+			SegmentID: f.segmentID, UserID: f.a, Scope: tc.scope, LeaderboardEquivalenceGroupID: tc.group,
+		}); !errors.Is(err, tc.want) {
+			t.Errorf("scope %q %q: %v, want %v", tc.scope, tc.group, err, tc.want)
+		}
+	}
+	// Without a course that is valid today, the last one counts.
+	f.exec(`UPDATE segment_versions SET valid_until_at = now() - interval '1 hour' WHERE id = $1`, later)
+	f.wantPerformances("no course of today", f.a, nil, "40 not ranked", "49 2/48", "48 1/48", "50 other course")
 }

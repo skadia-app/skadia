@@ -397,6 +397,107 @@ func TestViewerFollowsTheFirstHundred(t *testing.T) {
 	}
 }
 
+// sorted asks for the leaderboard in another order.
+func sorted(by, order string, limit int) model.SegmentLeaderboardQuery {
+	return filter(func(q *model.SegmentLeaderboardQuery) { q.Sort, q.Order, q.Limit = by, order, limit })
+}
+
+func TestLeaderboardOrder(t *testing.T) {
+	f := newPeopleFixture(t)
+	f.rode(f.a, 50, rideOptions{at: minutes(24 * 60)})
+	f.rode(f.b, 50, rideOptions{at: minutes(60)})
+	f.rode(f.c, 55, rideOptions{at: minutes(30)})
+	f.want("slowest first", sorted("time", "desc", 0), "C 55 3/3", "A 50 2/3", "B 50 1/3")
+	f.want("only the order", sorted("", "desc", 0), "C 55 3/3", "A 50 2/3", "B 50 1/3")
+	f.want("earliest first", sorted("date", "asc", 0), "C 55 3/3", "B 50 1/3", "A 50 2/3")
+	f.want("latest first", sorted("date", "desc", 0), "A 50 2/3", "B 50 1/3", "C 55 3/3")
+	f.want("two", sorted("date", "desc", 2), "A 50 2/3", "B 50 1/3")
+	f.viewer = f.b
+	f.want("the viewer follows", sorted("time", "desc", 1), "C 55 3/3", "B 50 1/3 own 1")
+	f.want("the viewer is there", sorted("date", "asc", 2), "C 55 3/3", "B 50 1/3 own 1")
+
+	// The day is the one where the ride began, whatever the order of the instants.
+	f.exec(`UPDATE activities SET started_at = '2026-05-15T23:30:00Z', timezone = 'Pacific/Auckland' WHERE user_id = $1`, f.c)
+	f.want("latest day first", sorted("date", "desc", 0), "C 55 3/3", "A 50 2/3", "B 50 1/3 own 1")
+
+	for _, change := range []func(q *model.SegmentLeaderboardQuery){
+		func(q *model.SegmentLeaderboardQuery) { q.Sort = "name" },
+		func(q *model.SegmentLeaderboardQuery) { q.Order = "random" },
+		func(q *model.SegmentLeaderboardQuery) { q.Limit = -1 },
+		func(q *model.SegmentLeaderboardQuery) { q.Limit = model.MaxLeaderboardRows + 1 },
+		func(q *model.SegmentLeaderboardQuery) { q.Sort, q.SportType = "date", "" },
+		func(q *model.SegmentLeaderboardQuery) { q.Order, q.IsReverse = "desc", nil },
+		func(q *model.SegmentLeaderboardQuery) { q.Limit, q.OnlyOwn = 10, true },
+	} {
+		q := filter(change)
+		q.SegmentID, q.ViewerID = f.segmentID, f.a
+		if _, err := f.db.GetSegmentLeaderboardWithQuery(t.Context(), q); !errors.Is(err, ErrSegmentValidation) {
+			t.Errorf("sort %q, order %q, limit %d: %v", q.Sort, q.Order, q.Limit, err)
+		}
+	}
+}
+
+// A longer list repeats the shorter one, and descending is the exact reverse of
+// ascending, also with many equal times on one day.
+func TestLeaderboardPages(t *testing.T) {
+	f := newPeopleFixture(t)
+	f.crowd(247, 100)
+	f.exec(`UPDATE segment_efforts SET elapsed_time_s = 100 + elapsed_time_s % 7, started_at = started_at + elapsed_time_s % 5 * interval '1 minute' WHERE segment_id = $1`, f.segmentID)
+	f.exec(`UPDATE activities a SET started_at = a.started_at + se.elapsed_time_s % 3 * interval '1 day' FROM segment_efforts se WHERE se.activity_id = a.id AND se.segment_id = $1`, f.segmentID)
+	f.rode(f.a, 99, rideOptions{})
+	f.rode(f.b, 100, rideOptions{private: true})
+	f.rode(f.b, 200, rideOptions{at: minutes(60)})
+	f.rode(f.c, 201, rideOptions{at: minutes(60)})
+	f.viewer = f.b
+	ids := func(q model.SegmentLeaderboardQuery) []string {
+		t.Helper()
+		ids := []string{}
+		for _, e := range f.rows(q) {
+			if *e.ParticipantCount != 250 || e.BestTimeS == nil || *e.BestTimeS != 99 {
+				t.Fatalf("row %s names the best time %v", f.describe(e), e.BestTimeS)
+			}
+			ids = append(ids, e.ID)
+		}
+		return ids
+	}
+	for _, by := range []string{"time", "date"} {
+		asc, desc := ids(sorted(by, "asc", 1000)), ids(sorted(by, "desc", 1000))
+		if len(asc) != 250 || len(desc) != 250 {
+			t.Fatalf("%s: %d and %d rows", by, len(asc), len(desc))
+		}
+		reversed := slices.Clone(desc)
+		slices.Reverse(reversed)
+		if !slices.Equal(asc, reversed) {
+			t.Errorf("%s: descending is not the reverse of ascending", by)
+		}
+		for order, all := range map[string][]string{"asc": asc, "desc": desc} {
+			for _, limit := range []int{0, 1, 100, 200, 249} {
+				got, shown := ids(sorted(by, order, limit)), max(limit, 1)
+				if limit == 0 {
+					shown = 100
+				}
+				if !slices.Equal(got[:shown], all[:shown]) || len(got) > shown+1 {
+					t.Errorf("%s %s: the first %d rows differ from the whole list", by, order, shown)
+				}
+				own := slices.IndexFunc(f.rows(sorted(by, order, limit)), func(e model.SegmentEffort) bool { return e.UserID == f.b })
+				if own < 0 || own > shown || len(got) == shown+1 != (own == shown) {
+					t.Errorf("%s %s %d: the viewer is in row %d of %d", by, order, limit, own, len(got))
+				}
+			}
+		}
+	}
+	places := f.rows(sorted("time", "asc", 1000))
+	for i, e := range places {
+		if *e.RankOverall != i+1 {
+			t.Fatalf("row %d has place %d", i, *e.RankOverall)
+		}
+	}
+	f.viewer = ""
+	if guest := ids(sorted("date", "desc", 7)); len(guest) != 7 {
+		t.Errorf("guest: %d rows", len(guest))
+	}
+}
+
 // Without a sport or direction, each row has its place on its own leaderboard.
 func TestSeveralLeaderboardsAtOnce(t *testing.T) {
 	f := newPeopleFixture(t)

@@ -164,8 +164,6 @@ function formatDisplay(from: string, to: string, t: ReturnType<typeof useTransla
 interface DateRangePickerProps extends DateRangeCalendarOptions {
   /** Side of the button the popover is anchored to on wide screens. */
   align?: 'left' | 'right'
-  /** Text of the button without a limit, instead of the placeholder. */
-  emptyLabel?: string
   /** Keep the popover in front of a dialog on wide screens as well, where the
    *  dialog's scroll area would cut it off next to the button. A click beside
    *  it closes the popover and not the dialog. */
@@ -185,7 +183,6 @@ export default function DateRangePicker({
   defaultOpen,
   openerRef,
   align = 'right',
-  emptyLabel,
   inDialog,
   onClose,
 }: DateRangePickerProps) {
@@ -223,7 +220,7 @@ export default function DateRangePicker({
             className={cn('inline-flex items-center gap-1.5 py-1.5 pl-3 cursor-pointer', hasFilter ? 'pr-1.5' : 'pr-3')}
           >
             <CalendarDays className="w-3.5 h-3.5 flex-shrink-0" />
-            {(!hasFilter && emptyLabel) || formatDisplay(dateFrom, dateTo, t, locale)}
+            {formatDisplay(dateFrom, dateTo, t, locale)}
           </button>
           {hasFilter && (
             <button

@@ -1,9 +1,13 @@
 package handler
 
 import (
+	"cmp"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strconv"
 
 	"github.com/go-chi/chi/v5"
 
@@ -57,12 +61,45 @@ func (h *Handler) GetSegmentVersions(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, versions)
 }
 
+// writeSegmentTimesError answers a request for the times on a segment that the
+// database refused or failed.
+func writeSegmentTimesError(w http.ResponseWriter, r *http.Request, err error, failed string) {
+	switch {
+	case errors.Is(err, database.ErrSegmentValidation):
+		httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable Entity", publicerr.Text(err), r.URL.Path)
+	case errors.Is(err, database.ErrSegmentNotFound):
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "leaderboard group not found", r.URL.Path)
+	default:
+		slog.Error(failed, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", failed, r.URL.Path)
+	}
+}
+
+// leaderboardLimit reads limit and refuses it, sort and order together with
+// only_mine. The database checks the rest.
+func leaderboardLimit(query url.Values) (int, error) {
+	if query.Get("only_mine") == "true" && cmp.Or(query.Get("sort"), query.Get("order"), query.Get("limit")) != "" {
+		return 0, errors.New("sort, order and limit do not apply to only_mine")
+	}
+	value := query.Get("limit")
+	if value == "" {
+		return 0, nil
+	}
+	limit, err := strconv.Atoi(value)
+	if err != nil || limit < 1 || limit > model.MaxLeaderboardRows {
+		return 0, fmt.Errorf("limit must be a number from 1 to %d", model.MaxLeaderboardRows)
+	}
+	return limit, nil
+}
+
 // GetSegmentLeaderboard returns ranked efforts for a segment.
 // The is_reverse query parameter and response field are relative to the
 // segment's reference version (current version, else last past, else first
 // future; stored direction when all versions are retired). from and to are
 // calendar days, compared with the day the activity began where it began.
-// sub_type is the subtype of the activity, or "generic" for none.
+// sub_type is the subtype of the activity, or "generic" for none. gear_id is its
+// primary gear, or "none". sort (time or date), order (asc or desc) and limit
+// need a sport and a direction; the places do not depend on them.
 func (h *Handler) GetSegmentLeaderboard(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	userID := middleware.GetUserID(r.Context())
@@ -94,6 +131,12 @@ func (h *Handler) GetSegmentLeaderboard(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	limit, err := leaderboardLimit(r.URL.Query())
+	if err != nil {
+		httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error(), r.URL.Path)
+		return
+	}
+
 	efforts, err := h.DB.GetSegmentLeaderboardWithQuery(r.Context(), model.SegmentLeaderboardQuery{
 		SegmentID:    id,
 		SportType:    sportType,
@@ -108,18 +151,12 @@ func (h *Handler) GetSegmentLeaderboard(w http.ResponseWriter, r *http.Request) 
 		Scope:                         scope,
 		VersionID:                     versionID,
 		LeaderboardEquivalenceGroupID: leaderboardEquivalenceGroupID,
+		Sort:                          r.URL.Query().Get("sort"),
+		Order:                         r.URL.Query().Get("order"),
+		Limit:                         limit,
 	})
 	if err != nil {
-		if errors.Is(err, database.ErrSegmentValidation) {
-			httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable Entity", publicerr.Text(err), r.URL.Path)
-			return
-		}
-		if errors.Is(err, database.ErrSegmentNotFound) {
-			httputil.WriteError(w, http.StatusNotFound, "Not Found", "leaderboard group not found", r.URL.Path)
-			return
-		}
-		slog.Error("get segment leaderboard failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get leaderboard", r.URL.Path)
+		writeSegmentTimesError(w, r, err, "failed to get leaderboard")
 		return
 	}
 
@@ -186,8 +223,11 @@ func (h *Handler) GetActivityDetectedLaps(w http.ResponseWriter, r *http.Request
 // GetSegmentPerformances retrieves all efforts on a segment from the user's activities.
 // The is_reverse query parameter and response field are relative to the
 // segment's reference version. Each row says whether its time compares with that
-// version and has the rank among the user's own times. from and to are calendar
-// days as on the leaderboard; the ranks are those among the times between them.
+// version and has the rank among the user's own times. from, to, sub_type,
+// electric_mode and gear_id filter as on the leaderboard; the ranks are those
+// among the times that match. scope chooses another course to compare with:
+// equivalence_group with leaderboard_equivalence_group_id, or sport_overall.
+// filterable tells a client that the server applies all of these.
 func (h *Handler) GetSegmentPerformances(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -198,30 +238,39 @@ func (h *Handler) GetSegmentPerformances(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	query := r.URL.Query()
 	var isReverse *bool
-	if v := r.URL.Query().Get("is_reverse"); v != "" {
+	if v := query.Get("is_reverse"); v != "" {
 		b := v == "true"
 		isReverse = &b
 	}
 
-	days, err := calendar.Parse(r.URL.Query().Get("from"), r.URL.Query().Get("to"))
+	days, err := calendar.Parse(query.Get("from"), query.Get("to"))
 	if err != nil {
 		httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error(), r.URL.Path)
 		return
 	}
 
 	performances, err := h.DB.GetSegmentPerformances(r.Context(), model.SegmentPerformanceQuery{
-		SegmentID: segmentID, UserID: userID, IsReverse: isReverse, Days: days,
+		SegmentID:                     segmentID,
+		UserID:                        userID,
+		IsReverse:                     isReverse,
+		GearID:                        query.Get("gear_id"),
+		ElectricMode:                  query.Get("electric_mode"),
+		SubType:                       query.Get("sub_type"),
+		Days:                          days,
+		Scope:                         query.Get("scope"),
+		LeaderboardEquivalenceGroupID: query.Get("leaderboard_equivalence_group_id"),
 	})
 	if err != nil {
-		slog.Error("get segment performances failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to fetch performances", r.URL.Path)
+		writeSegmentTimesError(w, r, err, "failed to fetch performances")
 		return
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"performances": performances,
 		"count":        len(performances),
+		"filterable":   true,
 	})
 }
 
