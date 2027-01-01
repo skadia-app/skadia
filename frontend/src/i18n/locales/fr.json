@@ -17137,7 +17137,7 @@
     "connectTitle": "Connexion directe",
     "recommended": "Recommandé",
     "connect": "Connecter Garmin",
-    "description": "Skadia récupère automatiquement les nouvelles activités de ton compte Garmin. Il te faut pour cela une clé que tu crées toi-même chez Garmin.",
+    "description": "Skadia récupère automatiquement les nouvelles activités de ton compte Garmin et, si tu veux, tes données de santé. Il te faut pour cela une clé que tu crées toi-même chez Garmin.",
     "archive": {
       "title": "Importer depuis une archive d’export",
       "hint": "Pour tout ce que la connexion ne récupère pas : équipement et données de santé comme le sommeil, l’aptitude à l’entraînement et la tension artérielle."
@@ -17198,7 +17198,7 @@
       "all": "Toutes les activités",
       "from": "Activités depuis le {{date}}",
       "apply": "Appliquer",
-      "connectHint": "Après la connexion, Skadia montre ce qui manque. Rien n’est importé avant ta confirmation.",
+      "connectHint": "Après la connexion, Skadia montre quelles activités manquent. Elles ne sont importées qu’après ta confirmation.",
       "laterHint": "C’est le jour où commence une activité qui compte. Une date plus récente ne supprime rien.",
       "earlierHint": "Skadia montre ensuite ce qui manque pour la période précédente. Rien n’en est importé avant ta confirmation."
     },
@@ -17227,6 +17227,10 @@
         "unavailable": "Garmin n’a pas livré ces valeurs.",
         "throttled": "Garmin a demandé une pause.",
         "other": "La récupération de ces valeurs a échoué."
+      },
+      "connect": {
+        "label": "Importer les données de santé",
+        "hint": "Valeurs quotidiennes, sommeil, HRV, poids et âge physique avec tout l’historique. Skadia commence juste après la connexion."
       }
     },
     "key": {

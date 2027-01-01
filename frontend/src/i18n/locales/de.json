@@ -17137,7 +17137,7 @@
     "connectTitle": "Direkt verbinden",
     "recommended": "Empfohlen",
     "connect": "Garmin verbinden",
-    "description": "Skadia holt neue Aktivitäten automatisch aus deinem Garmin-Konto. Du brauchst dafür einen Schlüssel, den du bei Garmin selbst erstellst.",
+    "description": "Skadia holt neue Aktivitäten und auf Wunsch Gesundheitswerte automatisch aus deinem Garmin-Konto. Du brauchst dafür einen Schlüssel, den du bei Garmin selbst erstellst.",
     "archive": {
       "title": "Aus Export-Archiv importieren",
       "hint": "Für alles, was die Verbindung nicht holt: Ausrüstung und Gesundheitswerte wie Schlaf, Trainingsbereitschaft und Blutdruck."
@@ -17198,7 +17198,7 @@
       "all": "Alle Aktivitäten",
       "from": "Aktivitäten ab {{date}}",
       "apply": "Übernehmen",
-      "connectHint": "Nach dem Verbinden zeigt Skadia, was fehlt. Importiert wird erst, wenn du das bestätigst.",
+      "connectHint": "Nach dem Verbinden zeigt Skadia, welche Aktivitäten fehlen. Importiert werden sie erst, wenn du das bestätigst.",
       "laterHint": "Es zählt der Tag, an dem eine Aktivität beginnt. Ein späteres Datum löscht nichts.",
       "earlierHint": "Danach zeigt Skadia, was aus der Zeit davor fehlt. Importiert wird es erst, wenn du das bestätigst."
     },
@@ -17227,6 +17227,10 @@
         "unavailable": "Garmin hat diese Werte nicht geliefert.",
         "throttled": "Garmin hat um eine Pause gebeten.",
         "other": "Der Abruf dieser Werte ist fehlgeschlagen."
+      },
+      "connect": {
+        "label": "Gesundheitswerte übernehmen",
+        "hint": "Tageswerte, Schlaf, HRV, Gewicht und Fitnessalter mit dem ganzen Verlauf. Skadia beginnt damit gleich nach dem Verbinden."
       }
     },
     "key": {

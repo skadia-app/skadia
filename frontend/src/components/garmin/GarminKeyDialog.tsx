@@ -7,7 +7,7 @@ import { Spinner } from '@/components/ui/Spinner'
 import { addDays } from '@/lib/accountDay'
 import { useAccountToday, useUser } from '@/providers/UserProvider'
 import { GARMIN_KEY_PAGE, garminErrorLabel } from './garminLabels'
-import { ERROR, FIELD, HINT, LABEL, LINK, PRIMARY, SECONDARY } from './styles'
+import { CHECKBOX, ERROR, FIELD, HINT, LABEL, LINK, PRIMARY, SECONDARY } from './styles'
 import { useGarminAction } from './useGarminConnection'
 
 type Range = 'recent' | 'day' | 'all'
@@ -19,7 +19,7 @@ interface Props {
   onClose: () => void
 }
 
-/** Asks for the key that Garmin issued, and when connecting for the first day to import. */
+/** Asks for the key that Garmin issued, and when connecting for the first day to import and for health values. */
 export function GarminKeyDialog({ replace = false, onDone, onClose }: Props) {
   const { t } = useTranslation()
   const { timezone } = useUser()
@@ -28,12 +28,13 @@ export function GarminKeyDialog({ replace = false, onDone, onClose }: Props) {
   const [key, setKey] = useState('')
   const [expires, setExpires] = useState('')
   const [range, setRange] = useState<Range>('all')
+  const [health, setHealth] = useState(true)
   const [day, setDay] = useState(() => addDays(today, -365))
 
   const save = useGarminAction(() => {
     const entered = { api_key: key.trim(), key_expires_on: expires || null }
     if (replace) return replaceGarminKey(entered)
-    return connectGarmin({ ...entered, since: range === 'recent' ? undefined : range === 'day' ? day : 'all' })
+    return connectGarmin({ ...entered, since: range === 'recent' ? undefined : range === 'day' ? day : 'all', health })
   })
 
   const dayMissing = !replace && range === 'day' && !day
@@ -125,6 +126,24 @@ export function GarminKeyDialog({ replace = false, onDone, onClose }: Props) {
             </div>
             <p id={`${ids}-range-hint`} className={`${HINT} mt-1`}>
               {t('garminConnection.since.connectHint')}
+            </p>
+          </div>
+        )}
+
+        {!replace && (
+          <div>
+            <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-neutral-700 dark:text-neutral-300">
+              <input
+                type="checkbox"
+                checked={health}
+                onChange={e => setHealth(e.target.checked)}
+                aria-describedby={`${ids}-health-hint`}
+                className={CHECKBOX}
+              />
+              {t('garminConnection.health.connect.label')}
+            </label>
+            <p id={`${ids}-health-hint`} className={`${HINT} mt-1`}>
+              {t('garminConnection.health.connect.hint')}
             </p>
           </div>
         )}

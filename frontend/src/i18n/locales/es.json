@@ -17137,7 +17137,7 @@
     "connectTitle": "Conexión directa",
     "recommended": "Recomendado",
     "connect": "Conectar Garmin",
-    "description": "Skadia descarga automáticamente las actividades nuevas de tu cuenta de Garmin. Para ello necesitas una clave que creas tú en Garmin.",
+    "description": "Skadia descarga automáticamente las actividades nuevas de tu cuenta de Garmin y, si quieres, tus datos de salud. Para ello necesitas una clave que creas tú en Garmin.",
     "archive": {
       "title": "Importar desde un archivo de exportación",
       "hint": "Para todo lo que la conexión no descarga: equipamiento y datos de salud como el sueño, la preparación para entrenar y la presión arterial."
@@ -17198,7 +17198,7 @@
       "all": "Todas las actividades",
       "from": "Actividades desde el {{date}}",
       "apply": "Aplicar",
-      "connectHint": "Después de conectar, Skadia muestra qué falta. No se importa nada hasta que lo confirmes.",
+      "connectHint": "Después de conectar, Skadia muestra qué actividades faltan. Solo se importan cuando lo confirmas.",
       "laterHint": "Cuenta el día en que empieza una actividad. Una fecha posterior no borra nada.",
       "earlierHint": "Skadia muestra después qué falta del periodo anterior. No se importa nada de él hasta que lo confirmes."
     },
@@ -17227,6 +17227,10 @@
         "unavailable": "Garmin no envió estos valores.",
         "throttled": "Garmin pidió una pausa.",
         "other": "No se pudieron descargar estos valores."
+      },
+      "connect": {
+        "label": "Importar datos de salud",
+        "hint": "Valores diarios, sueño, HRV, peso y edad física con todo el historial. Skadia empieza justo después de conectar."
       }
     },
     "key": {

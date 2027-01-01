@@ -132,6 +132,7 @@ describe('GarminConnectionPanel', () => {
       api_key: 'synthetic-key',
       key_expires_on: null,
       since: 'all',
+      health: true,
     })
 
     // Everything missing is chosen, and only the newest year is open.
@@ -163,9 +164,10 @@ describe('GarminConnectionPanel', () => {
     api.connectGarmin.mockRejectedValue(new ApiError(422, '', { error: 'garmin_key_rejected' }))
     await user.click(await screen.findByRole('button', { name: 'Garmin verbinden' }))
     await user.selectOptions(screen.getByLabelText('Daten ab'), 'Letzte 30 Tage')
+    await user.click(screen.getByRole('checkbox', { name: 'Gesundheitswerte übernehmen' }))
     await user.type(screen.getByLabelText('Schlüssel'), 'wrong{Enter}')
     // The server knows which day is 30 days ago.
-    expect(api.connectGarmin.mock.calls[0][0]).toMatchObject({ since: undefined })
+    expect(api.connectGarmin.mock.calls[0][0]).toMatchObject({ since: undefined, health: false })
     expect(await screen.findByRole('alert')).toHaveTextContent('Garmin nimmt diesen Schlüssel nicht an.')
     expect(screen.getByLabelText('Schlüssel')).toHaveValue('wrong')
   })
@@ -197,6 +199,7 @@ describe('GarminConnectionPanel', () => {
     api.replaceGarminKey.mockImplementation(leaves(() => connected))
     await user.click(await screen.findByRole('button', { name: 'Auswahl öffnen' }))
     await user.click(await screen.findByRole('button', { name: 'Neuen Schlüssel eintragen' }))
+    expect(screen.queryByRole('checkbox', { name: 'Gesundheitswerte übernehmen' })).toBeNull()
     await user.type(screen.getByLabelText('Schlüssel'), 'another{Enter}')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(api.replaceGarminKey).toHaveBeenCalledWith({ api_key: 'another', key_expires_on: null })
