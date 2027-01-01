@@ -2,6 +2,8 @@
 package garmintest
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +22,8 @@ type Server struct {
 	accounts map[string]account
 	refuse   func(http.ResponseWriter, *http.Request) bool
 	requests int
+	files    map[int64][]byte
+	loaded   []int64
 }
 
 type account struct {
@@ -43,6 +47,38 @@ func (s *Server) Set(key string, activities ...garminapi.Activity) {
 		s.accounts = map[string]account{}
 	}
 	s.accounts[key] = account{token: "token-of-" + key, activities: activities}
+}
+
+// SetFile has the server send this instead of an archive with a recording.
+func (s *Server) SetFile(id int64, archive []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.files == nil {
+		s.files = map[int64][]byte{}
+	}
+	s.files[id] = archive
+}
+
+// Loaded returns the activities whose files were asked for since the last call.
+func (s *Server) Loaded() []int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	loaded := s.loaded
+	s.loaded = nil
+	return loaded
+}
+
+// Archive packs files with the given content, each under its name.
+func Archive(files map[string]string) []byte {
+	var packed bytes.Buffer
+	archive := zip.NewWriter(&packed)
+	for name, content := range files {
+		if file, err := archive.Create(name); err == nil {
+			_, _ = file.Write([]byte(content))
+		}
+	}
+	_ = archive.Close()
+	return packed.Bytes()
 }
 
 // Refuse asks answer first, which reports whether it answered. nil ends that.
@@ -71,6 +107,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.requests++
 	refuse := s.refuse
+	id := FileID(r)
+	if id != 0 {
+		s.loaded = append(s.loaded, id)
+	}
 	s.mu.Unlock()
 	if refuse != nil && refuse(w, r) {
 		return
@@ -79,6 +119,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	account, known := s.accounts[strings.TrimPrefix(secret, "token-of-")]
 	s.mu.Unlock()
+	asked := slices.IndexFunc(account.activities, func(a garminapi.Activity) bool { return *a.ActivityID == id })
 	switch path := r.URL.Path; {
 	case !known:
 		w.WriteHeader(http.StatusUnauthorized)
@@ -86,9 +127,27 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(account.token))
 	case scheme == "Bearer" && path == "/activitylist-service/activities/search/activities":
 		_ = json.NewEncoder(w).Encode(page(account.activities, r))
+	case scheme == "Bearer" && asked >= 0:
+		_, _ = w.Write(s.file(*account.activities[asked].ActivityID))
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
+}
+
+// FileID returns the activity whose file a request asks for, 0 if none.
+func FileID(r *http.Request) int64 {
+	id, _ := strconv.ParseInt(strings.TrimPrefix(r.URL.Path, "/download-service/files/activity/"), 10, 64)
+	return id
+}
+
+func (s *Server) file(id int64) []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if archive, ok := s.files[id]; ok {
+		return archive
+	}
+	name := strconv.FormatInt(id, 10)
+	return Archive(map[string]string{name + ".fit": "recording " + name})
 }
 
 func page(activities []garminapi.Activity, r *http.Request) []garminapi.Activity {

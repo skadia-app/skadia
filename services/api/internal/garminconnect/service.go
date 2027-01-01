@@ -4,6 +4,7 @@
 package garminconnect
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,12 +29,6 @@ type WaitError struct{ Until time.Time }
 func (e *WaitError) Error() string {
 	return "garmin: no requests until " + e.Until.UTC().Format(time.RFC3339)
 }
-
-const (
-	shortestWait = time.Minute
-	unstatedWait = 15 * time.Minute
-	longestWait  = 24 * time.Hour
-)
 
 // Service is safe for concurrent use.
 type Service struct {
@@ -86,7 +81,7 @@ func (s Service) ReplaceKey(ctx context.Context, userID, key string, expires *ti
 		case *owner != *now.OwnerID:
 			return ErrOtherAccount
 		}
-		now.EncryptedKey, now.KeyExpiresOn = sealed, expires
+		now.ReplaceKey(sealed, expires)
 		return nil
 	})
 }
@@ -96,8 +91,10 @@ type Comparison struct {
 	Connection *database.GarminConnection
 	Since      time.Time
 	Present    int
-	// Missing and Skipped are entries, the newest first.
-	Missing, Skipped []garminapi.Activity
+	// Missing, Failed and Skipped are entries, the newest first.
+	Missing, Failed, Skipped []garminapi.Activity
+	// tried has the entries that failed before, also those that are due again.
+	tried map[int64]time.Time
 }
 
 // Compare reads Garmin's list and stores what it finds out. If nothing is
@@ -107,27 +104,39 @@ func (s Service) Compare(ctx context.Context, userID string) (*Comparison, error
 	if err != nil {
 		return nil, err
 	}
-	key, err := s.Secrets.Open(secretstore.GarminKey(userID), c.EncryptedKey)
-	if errors.Is(err, secretstore.ErrNoKey) {
+	key, err := s.key(userID, c)
+	if err != nil {
 		return nil, err
 	}
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrUnreadableKey, err)
-	}
-	result := &Comparison{Since: c.ListedSince()}
 	var list []garminapi.Activity
+	since := c.ListedSince()
 	if err := s.ask(ctx, userID, c, key, func(session *garminapi.Session) (err error) {
-		list, err = readList(ctx, session, result.Since)
+		list, err = readList(ctx, session, since)
 		return err
 	}); err != nil {
 		return nil, err
 	}
+	return s.settle(ctx, userID, c, since, "", list)
+}
+
+func (s Service) key(userID string, c *database.GarminConnection) (string, error) {
+	key, err := s.Secrets.Open(secretstore.GarminKey(userID), c.EncryptedKey)
+	if err != nil && !errors.Is(err, secretstore.ErrNoKey) {
+		err = fmt.Errorf("%w: %w", ErrUnreadableKey, err)
+	}
+	return key, err
+}
+
+// settle compares the list since a day with the account and stores what that
+// shows. change is that of a fetch, empty for a comparison the account asked for.
+func (s Service) settle(ctx context.Context, userID string, c *database.GarminConnection, since time.Time, change string, list []garminapi.Activity) (*Comparison, error) {
 	known, err := s.DB.GetGarminKnown(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	found := compare(list, known)
-	findings := database.GarminFindings{ConnectionID: c.ID, Since: result.Since, Linked: found.linked, Deleted: found.deleted, Wanted: known.Wanted}
+	found := compare(list, known, time.Now())
+	findings := database.GarminFindings{ConnectionID: c.ID, Since: since, Change: change, Linked: found.linked, Deleted: found.deleted, Wanted: known.Wanted, Settled: found.settled}
+	result := &Comparison{Since: since, tried: known.Failed}
 	for i, a := range list {
 		if findings.OwnerID == nil {
 			findings.OwnerID = a.OwnerID
@@ -137,13 +146,30 @@ func (s Service) Compare(ctx context.Context, userID string) (*Comparison, error
 			result.Present++
 		case skipped:
 			result.Skipped = append(result.Skipped, a)
+		case failed:
+			result.Failed = append(result.Failed, a)
 		case missing:
 			result.Missing = append(result.Missing, a)
 		}
 	}
-	findings.NothingMissing = len(result.Missing) == 0
-	result.Connection, err = s.DB.SaveGarminFindings(ctx, userID, findings)
-	return result, err
+	findings.Counts = database.GarminCounts{Present: result.Present, Missing: len(result.Missing), Failed: len(result.Failed), Skipped: len(result.Skipped)}
+	if result.Connection, err = s.DB.SaveGarminFindings(ctx, userID, findings); err != nil {
+		return nil, err
+	}
+	s.storeIDs(ctx, userID, list, known, found.linked)
+	return result, nil
+}
+
+// storeIDs gives the activities of the listed entries their IDs.
+func (s Service) storeIDs(ctx context.Context, userID string, list []garminapi.Activity, known *database.GarminKnown, linked map[int64]string) {
+	activities, listed := map[int64]string{}, make([]int64, len(list))
+	for i, a := range list {
+		listed[i] = *a.ActivityID
+		if activity := cmp.Or(linked[listed[i]], known.Linked[listed[i]]); activity != "" {
+			activities[listed[i]] = activity
+		}
+	}
+	s.DB.StoreGarminIDs(ctx, userID, activities, listed)
 }
 
 // readList returns the activities since a day, the newest first. Pages can
@@ -205,15 +231,12 @@ func (s Service) ask(ctx context.Context, userID string, c *database.GarminConne
 	if !ok {
 		return err
 	}
-	wait := unstatedWait
-	if throttled.Wait > 0 {
-		wait = min(max(throttled.Wait, shortestWait), longestWait)
+	if c == nil {
+		return &WaitError{time.Now().Add(database.GarminWait(throttled.Wait, 0))}
 	}
-	until := time.Now().Add(wait)
-	if c != nil {
-		if err := s.DB.ThrottleGarmin(ctx, userID, c.ID, until); err != nil {
-			return err
-		}
+	until, err := s.DB.ThrottleGarmin(ctx, userID, c.ID, throttled.Wait)
+	if err != nil {
+		return err
 	}
 	return &WaitError{until}
 }
