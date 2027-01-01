@@ -14434,6 +14434,8 @@
     "assignToLocationPlaceholder": "Assign to location...",
     "assigning": "Assigning...",
     "assign": "Assign",
+    "assignSelected": "Assign ({{count}})",
+    "addWithoutGps": "Add activities without GPS",
     "assignFailed": "The assignment could not be completed. Some activities may already be assigned, your selection is kept.",
     "newLocation": "New location",
     "locationNamePlaceholder": "Location name",

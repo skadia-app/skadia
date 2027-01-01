@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { X } from 'lucide-react'
 import { ModalShell } from '@/components/ui/ModalShell'
@@ -6,6 +7,8 @@ import AuthenticatedImage from '@/components/AuthenticatedImage'
 import AuthenticatedMedia from '@/components/AuthenticatedMedia'
 import { isVideoPhoto, type ActivityPhoto } from '@/api/activityPhotos'
 import type { Tag } from '@/api/tags'
+import { useAssignToLocationTag } from '@/hooks/useAssignToLocationTag'
+import { AddUnlocatedActivities } from './AddUnlocatedActivities'
 import { LocationTagDetails } from './LocationTagDetails'
 import { useLocationTagDetails } from './useLocationTagDetails'
 
@@ -18,15 +21,46 @@ export function LocationTagPopup({ selectedLocationTag, onClose }: LocationTagPo
   const details = useLocationTagDetails(selectedLocationTag)
   const { tagLightboxPhoto, setTagLightboxPhoto } = details
 
+  const assignment = useAssignToLocationTag()
+  const [addingActivities, setAddingActivities] = useState(false)
+  const addButton = useRef<HTMLButtonElement>(null)
+  const leftDetails = useRef(false)
+  useEffect(() => {
+    if (addingActivities) leftDetails.current = true
+    else if (leftDetails.current) addButton.current?.focus()
+  }, [addingActivities])
+
+  function close() {
+    if (!assignment.isPending) onClose()
+  }
+
   return (
     <>
       <ModalShell
-        onClose={onClose}
+        onClose={close}
         ariaLabel={selectedLocationTag.name}
         maxWidth="max-w-sm"
         className="w-full mx-4 p-0 overflow-hidden"
       >
-        <LocationTagDetails selectedLocationTag={selectedLocationTag} details={details} onClose={onClose} />
+        {addingActivities ? (
+          <AddUnlocatedActivities
+            tag={selectedLocationTag}
+            assignment={assignment}
+            onBack={() => setAddingActivities(false)}
+            onClose={close}
+          />
+        ) : (
+          <LocationTagDetails
+            selectedLocationTag={selectedLocationTag}
+            details={details}
+            onClose={close}
+            onAddActivities={() => {
+              assignment.reset()
+              setAddingActivities(true)
+            }}
+            addButtonRef={addButton}
+          />
+        )}
       </ModalShell>
       {tagLightboxPhoto && <TagLightbox photo={tagLightboxPhoto} onClose={() => setTagLightboxPhoto(null)} />}
     </>

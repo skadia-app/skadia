@@ -16,10 +16,12 @@ interface Props {
   selectedLocationTag: Tag
   details: ReturnType<typeof useLocationTagDetails>
   onClose: () => void
+  onAddActivities: () => void
+  addButtonRef: React.Ref<HTMLButtonElement>
 }
 
 /** Cover, name, activities and gallery of a location tag. */
-export function LocationTagDetails({ selectedLocationTag, details, onClose }: Props) {
+export function LocationTagDetails({ selectedLocationTag, details, onClose, onAddActivities, addButtonRef }: Props) {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -32,7 +34,7 @@ export function LocationTagDetails({ selectedLocationTag, details, onClose }: Pr
   }
 
   return (
-    <div className="flex flex-col max-h-[85vh]">
+    <div className="flex flex-col max-h-[85vh] overflow-y-auto">
       {/* GPS Coordinates */}
       <div className="px-4 pt-3 pb-0 flex items-center justify-between flex-shrink-0">
         <span className="text-xs text-neutral-400 font-mono">
@@ -157,6 +159,16 @@ export function LocationTagDetails({ selectedLocationTag, details, onClose }: Pr
           </span>
         </div>
         <TagActivities tag={selectedLocationTag} details={details} onClose={onClose} />
+        <div className="px-4 py-2 border-t border-neutral-100 dark:border-neutral-800">
+          <button
+            ref={addButtonRef}
+            type="button"
+            onClick={onAddActivities}
+            className="w-full px-3 py-1.5 rounded-lg text-xs border border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+          >
+            {t('indoorAssign.addWithoutGps')}
+          </button>
+        </div>
       </div>
 
       {/* Gallery section */}

@@ -14434,6 +14434,8 @@
     "assignToLocationPlaceholder": "An Standort zuweisen...",
     "assigning": "Zuweisen...",
     "assign": "Zuweisen",
+    "assignSelected": "Zuweisen ({{count}})",
+    "addWithoutGps": "Aktivitäten ohne GPS hinzufügen",
     "assignFailed": "Das Zuweisen wurde nicht abgeschlossen. Einige Aktivitäten sind eventuell schon zugewiesen, deine Auswahl bleibt erhalten.",
     "newLocation": "Neuer Standort",
     "locationNamePlaceholder": "Name des Standorts",

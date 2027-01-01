@@ -11,10 +11,11 @@ interface Props {
   /** Makes the rows draggable. */
   onDragStart?: (e: React.DragEvent, activityId: string) => void
   onDragEnd?: () => void
+  disabled?: boolean
 }
 
 /** Filters and selectable rows. Fills the height its flex column leaves and scrolls there. */
-export function UnlocatedActivityList({ list, onDragStart, onDragEnd }: Props) {
+export function UnlocatedActivityList({ list, onDragStart, onDragEnd, disabled }: Props) {
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
   const { isLoaded, isError, isFetching, retry, rows, sportTypes, search, setSearch, sportFilter, setSportFilter } =
@@ -27,6 +28,7 @@ export function UnlocatedActivityList({ list, onDragStart, onDragEnd }: Props) {
       <div className="px-3 py-2 space-y-2 border-b border-neutral-100 dark:border-neutral-800">
         <input
           type="text"
+          disabled={disabled}
           value={search}
           onChange={e => setSearch(e.target.value)}
           placeholder={t('indoorAssign.searchPlaceholder')}
@@ -34,6 +36,7 @@ export function UnlocatedActivityList({ list, onDragStart, onDragEnd }: Props) {
         />
         <select
           aria-label={t('sportFilter.sportType')}
+          disabled={disabled}
           value={sportFilter}
           onChange={e => setSportFilter(e.target.value)}
           className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 outline-none focus:border-accent-400"
@@ -74,6 +77,7 @@ export function UnlocatedActivityList({ list, onDragStart, onDragEnd }: Props) {
               <label className="flex items-center gap-2 cursor-pointer text-xs text-neutral-500 dark:text-neutral-400">
                 <input
                   type="checkbox"
+                  disabled={disabled}
                   checked={allSelected}
                   ref={el => {
                     if (el) el.indeterminate = someSelected
@@ -89,6 +93,7 @@ export function UnlocatedActivityList({ list, onDragStart, onDragEnd }: Props) {
                 key={act.id}
                 activity={act}
                 selected={selectedIds.has(act.id)}
+                disabled={disabled}
                 onToggle={() => toggleActivity(act.id)}
                 onDragStart={onDragStart && (e => onDragStart(e, act.id))}
                 onDragEnd={onDragEnd}
@@ -104,12 +109,13 @@ export function UnlocatedActivityList({ list, onDragStart, onDragEnd }: Props) {
 interface RowProps {
   activity: Activity
   selected: boolean
+  disabled?: boolean
   onToggle: () => void
   onDragStart?: (e: React.DragEvent) => void
   onDragEnd?: () => void
 }
 
-function ActivityRow({ activity, selected, onToggle, onDragStart, onDragEnd }: RowProps) {
+function ActivityRow({ activity, selected, disabled, onToggle, onDragStart, onDragEnd }: RowProps) {
   const { i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
   const sport = sportLabel(activity.sport_type, undefined, { language })
@@ -134,6 +140,7 @@ function ActivityRow({ activity, selected, onToggle, onDragStart, onDragEnd }: R
     >
       <input
         type="checkbox"
+        disabled={disabled}
         checked={selected}
         onChange={onToggle}
         className="w-3.5 h-3.5 rounded mt-0.5 flex-shrink-0"
