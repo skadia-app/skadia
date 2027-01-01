@@ -17,7 +17,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
 
 // A newer archive may intentionally use the previous default as a custom rule.
@@ -56,12 +55,7 @@ func isRecoverableRuleRestoreErr(err error) bool {
 	if errors.Is(err, database.ErrWorkshopTarget) || errors.Is(err, database.ErrWorkshopStale) {
 		return false
 	}
-	return errors.Is(err, database.ErrSystemRuleActionsImmutable) ||
-		errors.Is(err, database.ErrInvalidRuleReference) ||
-		errors.Is(err, database.ErrRuleReference) ||
-		errors.Is(err, rules.ErrInvalidActionParams) ||
-		errors.Is(err, rules.ErrInvalidConditionValue) ||
-		errors.Is(err, rules.ErrWebhookLimitExceeded)
+	return database.IsInvalidRule(err)
 }
 
 // resolveLegacyTagConditionNames rewrites legacy name-based has_tag/tags

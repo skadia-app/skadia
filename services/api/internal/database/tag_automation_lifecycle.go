@@ -515,7 +515,8 @@ func planMergeTagRulesTx(
 		}
 
 		// 4. Full write contract: sport taxonomy, normalization (emits action_conflicts_tag on
-		//    modifier vs tag conflicts), webhook cap, and reference ownership validation.
+		//    modifier vs tag conflicts), webhook cap, reference ownership and the fixed actions
+		//    of system rules.
 		effectiveBeforeNorm := rules.SportTaxonomyRuleJSON{
 			Conditions:      next.Conditions,
 			ConditionGroups: next.ConditionGroups,
@@ -526,44 +527,12 @@ func planMergeTagRulesTx(
 			conflicts = append(conflicts, TagMergeRuleConflict{ID: orig.ID, Name: orig.Name, Reason: mergeRuleConflictReason(err)})
 			continue
 		}
-		if err := normalizeForWrite(ctx, tx, userID, &next, &orig); err != nil {
+		if err := checkMergedRuleTx(ctx, tx, userID, &orig, &next, actionsMutated); err != nil {
+			if !IsInvalidRule(err) {
+				return nil, nil, nil, fmt.Errorf("check rewritten rule: %w", err)
+			}
 			conflicts = append(conflicts, TagMergeRuleConflict{ID: orig.ID, Name: orig.Name, Reason: mergeRuleConflictReason(err)})
 			continue
-		}
-		if err := rules.ValidateWebhookActionCount(next.Actions, next.Branches); err != nil {
-			conflicts = append(conflicts, TagMergeRuleConflict{ID: orig.ID, Name: orig.Name, Reason: mergeRuleConflictReason(err)})
-			continue
-		}
-		_, _, storedScheduleIDs, storedErr := rules.ExtractReferencedActionIDs(orig.Actions, orig.Branches)
-		if storedErr != nil {
-			storedScheduleIDs = nil
-		}
-		if err := validateRuleReferences(ctx, tx, userID, next.Actions, next.Branches, storedScheduleIDs); err != nil {
-			conflicts = append(conflicts, TagMergeRuleConflict{ID: orig.ID, Name: orig.Name, Reason: mergeRuleConflictReason(err)})
-			continue
-		}
-
-		// 5. System rule action immutability checked AFTER normalization so normalization
-		//    cannot silently alter immutable system-rule actions either.
-		if orig.IsSystem {
-			actionsCopy := next.Actions
-			effectiveAfterNorm := rules.SportTaxonomyRuleJSON{
-				Conditions:      next.Conditions,
-				ConditionGroups: next.ConditionGroups,
-				Actions:         next.Actions,
-				Branches:        next.Branches,
-			}
-			guardUpdate := &model.AutomationRuleUpdate{
-				Actions:  &actionsCopy,
-				Branches: next.Branches,
-			}
-			if actionsMutated ||
-				!jsonActionsEqual(orig.Actions, next.Actions) ||
-				!jsonBranchActionsEqual(orig.Branches, next.Branches) ||
-				guardSystemRuleActions(ctx, tx, userID, orig.SystemType, guardUpdate, orig.Actions, orig.Branches, effectiveAfterNorm) != nil {
-				conflicts = append(conflicts, TagMergeRuleConflict{ID: orig.ID, Name: orig.Name, Reason: "system_rule_actions_immutable"})
-				continue
-			}
 		}
 
 		rewritten = append(rewritten, rewrittenMergeRule{rule: next})
@@ -572,7 +541,45 @@ func planMergeTagRulesTx(
 	return refs, rewritten, conflicts, nil
 }
 
+// checkMergedRuleTx normalizes the rewritten rule next and checks it with the
+// database. IsInvalidRule tells a rule that cannot be saved from a failed check.
+func checkMergedRuleTx(ctx context.Context, tx pgx.Tx, userID string, orig, next *model.AutomationRule, actionsMutated bool) error {
+	if err := normalizeForWrite(ctx, tx, userID, next, orig); err != nil {
+		return err
+	}
+	if err := rules.ValidateWebhookActionCount(next.Actions, next.Branches); err != nil {
+		return err
+	}
+	_, _, storedScheduleIDs, err := rules.ExtractReferencedActionIDs(orig.Actions, orig.Branches)
+	if err != nil {
+		storedScheduleIDs = nil
+	}
+	if err := validateRuleReferences(ctx, tx, userID, next.Actions, next.Branches, storedScheduleIDs); err != nil {
+		return err
+	}
+	if !orig.IsSystem {
+		return nil
+	}
+	// Checked after normalization, which must not alter the immutable actions of
+	// a system rule either.
+	if actionsMutated || !jsonActionsEqual(orig.Actions, next.Actions) || !jsonBranchActionsEqual(orig.Branches, next.Branches) {
+		return ErrSystemRuleActionsImmutable
+	}
+	actions := next.Actions
+	return guardSystemRuleActions(ctx, tx, userID, orig.SystemType,
+		&model.AutomationRuleUpdate{Actions: &actions, Branches: next.Branches}, orig.Actions, orig.Branches,
+		rules.SportTaxonomyRuleJSON{
+			Conditions:      next.Conditions,
+			ConditionGroups: next.ConditionGroups,
+			Actions:         next.Actions,
+			Branches:        next.Branches,
+		})
+}
+
 func mergeRuleConflictReason(err error) string {
+	if errors.Is(err, ErrSystemRuleActionsImmutable) {
+		return "system_rule_actions_immutable"
+	}
 	if ve, ok := errors.AsType[*rules.ValidationError](err); ok {
 		return ve.Code
 	}
