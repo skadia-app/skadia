@@ -2367,6 +2367,167 @@ git -C "$SO" add -- "$SO_COPY"
 signoff_scan "$SO" "same blob at another path" 1 --staged
 expect_out "media-signoff${TAB}privacy${TAB}staged${TAB}MEDIA-SIGNOFF: $SO_COPY " "unsigned copy"
 
+# Public geodata: the kit's own list releases one content at one path from
+# the rules about places, and from nothing else.
+GD="$TMP/geodata"
+GD_KIT="$TMP/geodata-kit"
+GD_LIST="$GD_KIT/public-geodata.txt"
+GD_PATH=src/areas/outline.json
+cp -Rp "$KIT" "$GD_KIT" || exit 2
+new_repo "$GD"
+priv_setup "$GD"
+mkdir -p "$GD/src/areas" "$GD/.githooks"
+GD_BASE=$(git -C "$GD" rev-parse HEAD) || exit 2
+gd_file() { # path, lines
+    local path="$1"
+    shift
+    printf '%s\n' "$@" > "$GD/$path"
+    git -C "$GD" add -- "$path"
+}
+gd_list() { # paths whose staged content the kit lists
+    local path
+    printf '# reviewed\n\n' > "$GD_LIST"
+    for path in "$@"; do
+        printf '%s %s\n' "$(git -C "$GD" rev-parse ":$path")" "$path" >> "$GD_LIST"
+    done
+}
+gd_scan() { # label, expected status, scan arguments
+    local label="$1" want="$2"
+    shift 2
+    tsv_in "$GD" "$GD_KIT/guard-scan" --format tsv --default-tip "$GD_BASE" "$@"
+    expect_status "$want" "public geodata: $label"
+}
+gd_all() { # label: every rule about places reports the outline
+    local rule
+    for rule in coordinate coordinate-key private-term private-word private-zone; do
+        expect_out "$rule${TAB}privacy${TAB}" "public geodata: $1, $rule"
+    done
+}
+GD_LINES=("[$COORD]" "lat: ${ZLAT#-}" "name: $PT_A" "$PW_A" "[$ZLAT, $ZLON]")
+gd_file "$GD_PATH" "${GD_LINES[@]}"
+gd_list
+gd_scan "without a line" 1 --staged
+gd_all "without a line"
+gd_list "$GD_PATH"
+gd_scan "listed content" 0 --staged
+[ -z "$OUT" ] && ok || bad "public geodata: listed content still has findings"
+gd_notice() { # label, number of files
+    grep -q "findings about places released in $2 file(s)" "$TMP/stderr" && ok || bad "public geodata: notice, $1"
+}
+gd_notice "one file" 1
+git -C "$GD" diff --cached --raw --no-abbrev -p > "$TMP/geodata.diff" || exit 2
+tsv_in "$GD" "$GD_KIT/guard-scan" --format tsv --diff-file "$TMP/geodata.diff"
+expect_status 1 "public geodata: a diff alone"
+# Another file of the same change is checked in full.
+gd_file src/areas/other.json "[$COORD]" "$PT_A"
+gd_scan "unlisted file next to it" 1 --staged
+expect_count 2 . "public geodata: only the unlisted file is reported"
+expect_count 2 'src/areas/other\.json:' "public geodata: unlisted file"
+gd_list "$GD_PATH" src/areas/other.json
+gd_scan "two listed files" 0 --staged
+gd_notice "two files" 2
+gd_list "$GD_PATH"
+git -C "$GD" rm -qf src/areas/other.json
+# The same content under another path, with and without the listed file.
+cp "$GD/$GD_PATH" "$GD/src/areas/copy.json"
+git -C "$GD" add src/areas/copy.json
+gd_scan "same content at another path" 1 --staged
+gd_all "same content at another path"
+expect_no_out "$GD_PATH:" "public geodata: the listed path stays released"
+git -C "$GD" rm -qf src/areas/copy.json
+# Another content under the listed path, down to a single byte.
+gd_file "$GD_PATH" "${GD_LINES[@]}" ""
+gd_scan "one more line end" 1 --staged
+gd_all "one more line end"
+gd_file "$GD_PATH" "$PW_A"
+gd_scan "other content at the listed path" 1 --staged
+expect_out "private-word${TAB}privacy${TAB}" "public geodata: other content, rule"
+gd_file "$GD_PATH" "${GD_LINES[@]}"
+git -C "$GD" update-index --chmod=+x "$GD_PATH"
+gd_scan "executable file" 1 --staged
+git -C "$GD" update-index --chmod=-x "$GD_PATH"
+# The list of the change does not count, neither staged nor in a range.
+cp "$GD_LIST" "$GD/.githooks/public-geodata.txt"
+git -C "$GD" add .githooks/public-geodata.txt
+gd_list
+gd_scan "list in the change only" 1 --staged
+gd_all "list in the change only"
+git -C "$GD" commit -qm outline || exit 2
+GD_ID=$(git -C "$GD" rev-parse HEAD) || exit 2
+gd_scan "list in the range only" 1 --range "$GD_BASE..HEAD"
+rm "$GD_LIST"
+gd_scan "kit without a list" 1 --range "$GD_BASE..HEAD"
+gd_list "$GD_PATH"
+gd_scan "listed content in history" 0 --range "$GD_BASE..HEAD"
+# Each commit counts on its own, also when the tip is the listed content.
+gd_file "$GD_PATH" "${GD_LINES[@]}" "$PW_A $COORD"
+git -C "$GD" commit -qm edit || exit 2
+GD_EDIT=$(git -C "$GD" rev-parse HEAD) || exit 2
+SKADIA_GUARD_ALLOW_PUBLIC_VALUE_CHANGE=1 gd_scan "edit of a listed file in history" 1 --range "$GD_BASE..HEAD"
+expect_out "$TAB$GD_EDIT$TAB" "public geodata: the edit is reported"
+expect_no_out "$TAB$GD_ID$TAB" "public geodata: the listed commit is not"
+# Values that leave a listed file are a visible change like everywhere.
+gd_file "$GD_PATH" plain
+gd_scan "removed values" 1 --staged
+expect_out "public-value-change${TAB}privacy${TAB}" "public geodata: removal rule"
+# A merge that brings in the listed file, and one that edits it.
+git -C "$GD" reset -q --hard "$GD_BASE"
+git -C "$GD" commit -q --allow-empty -m side || exit 2
+git -C "$GD" merge -q --no-ff -m merge "$GD_ID" || exit 2
+gd_scan "merge with the listed file" 0 --range "$GD_BASE..HEAD"
+gd_file "$GD_PATH" "${GD_LINES[@]}" "$COORD_KV"
+git -C "$GD" commit -q --amend -m merge || exit 2
+GD_MERGE=$(git -C "$GD" rev-parse HEAD) || exit 2
+gd_scan "merge that edits the listed file" 1 --range "$GD_BASE..HEAD"
+expect_out "$TAB$GD_MERGE$TAB" "public geodata: the edit in the merge is reported"
+expect_no_out "$TAB$GD_ID$TAB" "public geodata: the merged commit is not"
+# A junction that a removed line creates.
+git -C "$GD" reset -q --hard "$GD_BASE"
+mkdir -p "$GD/src/areas"
+gd_file "$GD_PATH" "${PT_A%% *}" between "${PT_A#* }"
+git -C "$GD" commit -qm apart || exit 2
+gd_file "$GD_PATH" "${PT_A%% *}" "${PT_A#* }"
+gd_list
+gd_scan "term across a new junction" 1 --staged
+expect_out "private-term${TAB}privacy${TAB}" "public geodata: junction rule"
+gd_list "$GD_PATH"
+gd_scan "listed content with the junction" 0 --staged
+# Every other rule still reads a listed file.
+git -C "$GD" reset -q --hard "$GD_BASE"
+mkdir -p "$GD/src/areas"
+GD_PRIV="${PP_A}outline.json"
+mkdir -p "$GD/$PP_A"
+GD_RUN=$(head -c 1500 /dev/zero | tr '\0' 'Q') || exit 2
+GD_LEGACY="$(printf 'zzlegacy%s' outline)"
+printf '%s\n' "$GD_LEGACY" > "$TMP/geodata.re"
+gd_file "$GD_PATH" "$COORD" "$HOME_PATH" "$MAIL" "$AWS_KEY" "$GD_RUN" "$GD_LEGACY" "track-morning.$E_FIT"
+gd_file "$GD_PRIV" "$COORD"
+gd_list "$GD_PATH" "$GD_PRIV"
+SKADIA_PUBLIC_CONTENT_PRIVATE_PATTERNS="$TMP/geodata.re" gd_scan "other rules" 1 --staged
+expect_no_out "coordinate${TAB}" "public geodata: other rules, place released"
+for gd_rule in local-path pii-email secret opaque-run private-pattern sensitive-filename private-path; do
+    expect_out "$gd_rule${TAB}privacy${TAB}" "public geodata: other rules, $gd_rule"
+done
+git -C "$GD" rm -qf "$GD_PRIV"
+# A link is no file with geodata, even if the list names its blob.
+ln -s "$PW_A" "$GD/src/areas/link.json"
+git -C "$GD" add src/areas/link.json
+gd_list "$GD_PATH" src/areas/link.json
+gd_scan "listed link" 1 --staged
+expect_out "private-word${TAB}privacy${TAB}" "public geodata: listed link, rule"
+git -C "$GD" rm -qf src/areas/link.json
+# A line that is not "<blob id> <path>" stops the scan.
+GD_OID=$(git -C "$GD" rev-parse ":$GD_PATH") || exit 2
+for gd_line in "${GD_OID:0:12} $GD_PATH" "${GD_OID:0:39}F $GD_PATH" "$GD_OID $GD_PATH " "$GD_OID" "$GD_OID  $GD_PATH" "$GD_OID /$GD_PATH" "$GD_PATH"; do
+    printf '%s\n' "$gd_line" > "$GD_LIST"
+    gd_scan "malformed line '$gd_line'" 2 --staged
+done
+git -C "$GD" reset -q --hard "$GD_BASE"
+gd_scan "malformed line, nothing to report" 2 --staged
+rm "$GD_LIST"
+ln -s missing "$GD_LIST"
+gd_scan "list that is a dangling link" 2 --staged
+
 # Exercise the seven stored synthetic fixtures with and without their list.
 SF="$TMP/signed-fixtures"
 new_repo "$SF"

@@ -111,6 +111,14 @@
 #            change
 # Rename detection is off everywhere: a renamed file counts as added.
 #
+# Public geodata: .githooks/public-geodata.txt lists files with reviewed
+# public geodata by blob id and path. In a file with exactly this content at
+# exactly this path, the coordinate rules and the local lists of terms, words
+# and zones report nothing; every other rule still applies. The list is read
+# from the kit that runs, not from the staged or pushed tree: CI checks a pull
+# request with the kit of the default branch, so a line has to be there first.
+# --diff-file releases nothing: a diff does not prove the content of a file.
+#
 # Private lists (never tracked; optional outside strict mode; strict mode
 # requires terms.block.txt, words.block.txt and zones.tsv, each of which may
 # be empty, with an entry in at least one of the two block lists; a list
@@ -5405,6 +5413,52 @@ scan_changes() {
     fi
 }
 
+# release_geodata: drops the findings of the place rules (coordinates, local
+# lists) about lines of files that public-geodata.txt lists with this blob id
+# and path. A removed line belongs to no such file: public-value-change stays.
+GEODATA_RELEASED=0
+release_geodata() {
+    local list="$KIT_DIR/public-geodata.txt"
+    # Without the list nothing is released.
+    [ "$MODE" != "diff" ] || return 0
+    [ -e "$list" ] || [ -L "$list" ] || return 0
+    [ -f "$list" ] && [ -r "$list" ] || die "cannot read $list"
+    # A scan without changes writes no records; the list is checked all the same.
+    [ -f "$W/files3.tsv" ] || : > "$W/files3.tsv"
+    [ -f "$W/lines.cls" ] || : > "$W/lines.cls"
+    : > "$W/geodata.n"
+    N="$W/geodata.n" xawk -F '\t' '
+        BEGIN {
+            n = split("coordinate coordinate-key private-term private-word private-zone", ids, " ")
+            for (i = 1; i <= n; i++) place[ids[i]] = 1
+        }
+        FILENAME == ARGV[1] {
+            if ($0 == "" || substr($0, 1, 1) == "#") next
+            id = substr($0, 1, index($0, " ") - 1)
+            path = substr($0, length(id) + 2)
+            if ((length(id) != 40 && length(id) != 64) || id ~ /[^0-9a-f]/ || path ~ /^[ \/]|[ \t\r]$|^$/) {
+                print "guard-scan: public-geodata.txt:" FNR ": not a line \"<blob id> <path>\"" > "/dev/stderr"
+                exit 3
+            }
+            listed[id " " path] = 1
+            next
+        }
+        # File records: file, commit, status, old mode, new mode, blob, ..., path.
+        FILENAME == ARGV[2] { if ($5 == "100644" && (($6 " " $12) in listed)) released[$1] = 1; next }
+        FILENAME == ARGV[3] { file[FNR] = $2; next }
+        {
+            # Group 200 names a line record, group 210 a file record.
+            f = ($2 == 200) ? file[$3] : ($2 == 210) ? $3 : ""
+            if (($5 in place) && f != "" && (f in released)) { if (!seen[f]++) files++; next }
+            print
+        }
+        END { print files + 0 > ENVIRON["N"] }
+    ' "$list" "$W/files3.tsv" "$W/lines.cls" "$W/findings.tsv" > "$W/findings.kept"
+    mv -f -- "$W/findings.kept" "$W/findings.tsv" || die "cannot write the findings"
+    GEODATA_RELEASED=$(cat -- "$W/geodata.n")
+    [[ "$GEODATA_RELEASED" =~ ^[0-9]+$ ]] || die "cannot count the released files"
+}
+
 # redact_mixed (--redact): a wording finding or warning keeps its detail
 # unless the same line (texts: the same text) or the file it belongs to also
 # carries privacy content; then it shows its rule only. When only another
@@ -5460,6 +5514,7 @@ if [ "$MODE" = "text" ] || [ "$MODE" = "records" ]; then
     scan_texts
 else
     scan_changes
+    release_geodata
 fi
 redact_mixed
 
@@ -5468,6 +5523,9 @@ LC_ALL=C command sort -t "$TAB" -k1,1n -k2,2n -k3,3n -k4,4n "$W/findings.tsv" > 
 
 if [ "$PRIV_SUPPRESSED" -gt 0 ]; then
     echo "$PROG: $PRIV_SUPPRESSED private match(es) suppressed: the same value is already in the same file on the default branch." >&2
+fi
+if [ "$GEODATA_RELEASED" -gt 0 ]; then
+    echo "$PROG: findings about places released in $GEODATA_RELEASED file(s) with reviewed public geodata (public-geodata.txt)." >&2
 fi
 if [ -s "$W/private-adds.let" ]; then
     n_let=$(xawk 'END { print NR }' "$W/private-adds.let") || die "cannot count private paths"

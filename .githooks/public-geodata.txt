@@ -1,0 +1,21 @@
+# Files with reviewed public geodata, read by .githooks/guard-scan.
+#
+# A line releases exactly one content at exactly one path from the rules
+# about places (coordinates, local lists of terms, words and zones). Another
+# content at this path, or this content at another path, is checked like any
+# other file. All other rules apply to the listed files as well.
+#
+#   <blob id> <path>
+#
+# Use git rev-parse :<path> for a staged file. Add a line only for data that
+# its publisher offers freely, after comparing the file with that source.
+# CI checks a pull request with the list of the default branch: a new line
+# has to be there before the file it names.
+
+# Outlines of the regions of the avalanche warning services (EAWS, CC0 1.0)
+edc4bf5e99ed2add3ca9a22e5ed65ffd20f2ad8b services/api/internal/geonotice/regions/AT-02.json
+c67d7fb5c32470a7f22010fda8572d4772b2779f services/api/internal/geonotice/regions/AT-07.json
+925e5fb2d6ab5253d861522bc79c5eb351289c31 services/api/internal/geonotice/regions/CH.json
+c9c91bb409ca1a562baf479e9a5816cea66b4a47 services/api/internal/geonotice/regions/DE-BY.json
+bff1684dd6944d05c3630ada95f747a30f192b9c services/api/internal/geonotice/regions/IT-32-BZ.json
+948a507ac782a2c0197572168d0aceb2929d1a6f services/api/internal/geonotice/regions/IT-32-TN.json
