@@ -30,6 +30,7 @@ tool aggregate_stats
   GET /api/v1/activities/sport-type-stats
 
 tool aggregate_time_series
+  GET /api/v1/analytics/recent-training
   GET /api/v1/analytics/training-volume
   GET /api/v1/analytics/year-progression
   GET /api/v1/analytics/yearly-overview

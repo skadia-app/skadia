@@ -264,6 +264,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 		"/api/v1/analytics/year-progression",
 		"/api/v1/analytics/year-progression-rolling",
 		"/api/v1/analytics/training-volume",
+		"/api/v1/analytics/recent-training",
 		"/api/v1/analytics/zone-distribution",
 		"/api/v1/analytics/personal-records",
 		"/api/v1/analytics/lifetime-stats",
