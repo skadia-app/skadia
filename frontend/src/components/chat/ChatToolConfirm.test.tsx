@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ChatToolConfirm, { type ToolConfirmRequest } from './ChatToolConfirm'
 import { confirmChatToolCall } from '@/api/chat'
 import { i18n } from '@/i18n/i18n'
+import { fmtDateTime } from '@/lib/format'
 import ChatToolAutoConfirmed from './ChatToolAutoConfirmed'
 
 vi.mock('@/api/chat', async importOriginal => ({
@@ -783,6 +784,24 @@ describe('health confirmations', () => {
     )
     expect(container).toHaveTextContent(/Schlafdauer.*420 min.*2026-03-04.*Tiefschlaf 0 min.*REM-Schlaf 47 min/)
     expect(container).not.toHaveTextContent('Stunden')
+  })
+
+  it('shows when a new night began and ended', () => {
+    const night = request({
+      tool: 'record_health_metric',
+      summaryParams: { metric: 'sleep_hours', value: '420 min', date: '2026-03-04' },
+      preview: {
+        arguments: {
+          total_minutes: 420,
+          sleep_start_iso: '2026-03-03T23:30:00+01:00',
+          sleep_end_iso: '2026-03-04T07:15:00+01:00',
+        },
+      },
+    })
+    const { container } = render(<ChatToolConfirm request={night} onConfirmed={vi.fn()} onDeclined={vi.fn()} />)
+    expect(container).toHaveTextContent(
+      `Schlaf von ${fmtDateTime('2026-03-03T22:30:00Z')} bis ${fmtDateTime('2026-03-04T06:15:00Z')}`,
+    )
   })
 
   it.each([

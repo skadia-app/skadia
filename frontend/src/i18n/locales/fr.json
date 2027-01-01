@@ -11464,6 +11464,7 @@
         },
         "record_health_metric": {
           "summary": "Enregistrer {{metric}} = {{value}} pour le {{date}}",
+          "night": "Sommeil du {{start}} au {{end}}",
           "deep": "Sommeil profond {{minutes}} min",
           "rem": "Sommeil paradoxal {{minutes}} min",
           "fat": "Masse grasse {{percent}} %",

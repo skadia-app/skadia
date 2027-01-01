@@ -11464,6 +11464,7 @@
         },
         "record_health_metric": {
           "summary": "Record {{metric}} = {{value}} for {{date}}",
+          "night": "Asleep from {{start}} to {{end}}",
           "deep": "Deep sleep {{minutes}} min",
           "rem": "REM sleep {{minutes}} min",
           "fat": "Body fat {{percent}}%",

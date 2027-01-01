@@ -8,6 +8,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- Record a new night in chat by saying when you fell asleep, when you woke up and how long you slept. Until now the assistant could only add to a night that was already stored.
 - Weather maps are ready in the layer list of the main map: rain radar, rain forecast, satellite image, temperature and wind, from the open data of the Deutscher Wetterdienst. Each map is off until you turn it on, and only then does your browser load it directly from the service. Choose a time or play the times as with other overlays. Notes say what each map shows and where its limits are, for example a coarse model in the mountains or areas without radar data. Administrators can hide the maps for everybody under Admin → Map layers. Existing maps stay as they are, also one that already uses the same key.
 - Show current trail closures on the map. Switch on Trail closures in the layer menu to see closed paths and areas in red and other notices in blue-grey. Closures that start within 14 days are dashed and name the day. Click one to read the reason, the period and who published it. Closed climbing rocks are a separate choice. A closure stays visible when the route planner runs its line across it. Administrators can rename the layer or switch it off.
 - Ask in chat for places along a route you just planned, such as water or huts. The assistant searches the calculated route directly.

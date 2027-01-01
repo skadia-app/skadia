@@ -415,22 +415,25 @@ func TestRecordHealthMetricRefusesImpossibleTimes(t *testing.T) {
 
 func TestRecordHealthMetricInput(t *testing.T) {
 	for raw, field := range map[string]string{
-		`{"metric_kind":"weight_kg","date_iso":"2026-03-04"}`:                                             "kg",
-		`{"metric_kind":"weight_kg","date_iso":"0026-03-04","kg":70}`:                                     "date_iso",
-		`{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":0.0001}`:                                 "kg",
-		`{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":2147483.6475}`:                           "kg",
-		`{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":1e400}`:                                  "kg",
-		`{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":70,"body_fat_pct":101}`:                  "body_fat_pct",
-		`{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":70,"deep_minutes":0}`:                    "deep_minutes",
-		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":35791395,"deep_minutes":1}`: "total_minutes",
-		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"deep_minutes":421}`:    "total_minutes",
-		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"rem_minutes":-1}`:      "rem_minutes",
-		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"rem_minutes":1.5}`:     "rem_minutes",
-		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-03-04T11:00:00","value_ms":30}`:               "recorded_at_iso",
-		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-03-04T11:00:00+24:00","value_ms":30}`:         "recorded_at_iso",
-		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-03-04T11:00:00Z","value_ms":1e400}`:           "value_ms",
-		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-03-04T11:00:00Z","value_ms":0}`:               "value_ms",
-		`{"metric_kind":"hrv_rmssd","unexpected_9347":55}`:                                                "arguments",
+		`{"metric_kind":"weight_kg","date_iso":"2026-03-04"}`:                                                                                                       "kg",
+		`{"metric_kind":"weight_kg","date_iso":"0026-03-04","kg":70}`:                                                                                               "date_iso",
+		`{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":0.0001}`:                                                                                           "kg",
+		`{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":2147483.6475}`:                                                                                     "kg",
+		`{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":1e400}`:                                                                                            "kg",
+		`{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":70,"body_fat_pct":101}`:                                                                            "body_fat_pct",
+		`{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":70,"deep_minutes":0}`:                                                                              "deep_minutes",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":35791395,"deep_minutes":1}`:                                                           "total_minutes",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"deep_minutes":421}`:                                                              "total_minutes",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"rem_minutes":-1}`:                                                                "rem_minutes",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"rem_minutes":1.5}`:                                                               "rem_minutes",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"sleep_start_iso":"","sleep_end_iso":""}`:                                         "sleep_",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"sleep_start_iso":"2026-03-03T23:00:00","sleep_end_iso":"2026-03-04T07:00:00Z"}`:  "sleep_start_iso",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"sleep_start_iso":"2026-03-03T23:00:00Z","sleep_end_iso":"2999-03-04T07:00:00Z"}`: "sleep_end_iso",
+		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-03-04T11:00:00","value_ms":30}`:                                                                         "recorded_at_iso",
+		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-03-04T11:00:00+24:00","value_ms":30}`:                                                                   "recorded_at_iso",
+		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-03-04T11:00:00Z","value_ms":1e400}`:                                                                     "value_ms",
+		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-03-04T11:00:00Z","value_ms":0}`:                                                                         "value_ms",
+		`{"metric_kind":"hrv_rmssd","unexpected_9347":55}`:                                                                                                          "arguments",
 	} {
 		err := ValidateToolArgs(RecordHealthMetricTool(), json.RawMessage(raw))
 		if input, ok := errors.AsType[agent.ToolInputError](err); !ok || !strings.Contains(input.Error(), field) || strings.Contains(input.Error(), "9347") {
@@ -441,18 +444,23 @@ func TestRecordHealthMetricInput(t *testing.T) {
 
 func TestRecordHealthMetricFieldRules(t *testing.T) {
 	for raw, reason := range map[string]agent.ToolInputError{
-		`{"metric_kind":"weight_kg","date_iso":"2026-03-04"}`:                                                 "kg is required for weight_kg",
-		`{"metric_kind":"weight_kg","kg":68}`:                                                                 "date_iso is required for weight_kg",
-		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04"}`:                                               "total_minutes is required for sleep_hours",
-		`{"metric_kind":"sleep_hours","total_minutes":420}`:                                                   "date_iso is required for sleep_hours",
-		`{"metric_kind":"hrv_rmssd","value_ms":30}`:                                                           "recorded_at_iso is required for hrv_rmssd",
-		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-03-04T11:00:00Z"}`:                                "value_ms is required for hrv_rmssd",
-		`{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":68,"deep_minutes":0}`:                        "deep_minutes is not allowed for this metric",
-		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"recorded_at_iso":""}`:      "recorded_at_iso is not allowed for this metric",
-		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-03-04T11:00:00Z","value_ms":30,"body_fat_pct":0}`: "body_fat_pct is not allowed for this metric",
-		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420.0}`:                         "total_minutes must be written as a whole number",
-		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":4.2e2}`:                         "total_minutes must be written as a whole number",
-		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"rem_minutes":0.0}`:         "rem_minutes must be written as a whole number",
+		`{"metric_kind":"weight_kg","date_iso":"2026-03-04"}`:                                                                                                       "kg is required for weight_kg",
+		`{"metric_kind":"weight_kg","kg":68}`:                                                                                                                       "date_iso is required for weight_kg",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04"}`:                                                                                                     "total_minutes is required for sleep_hours",
+		`{"metric_kind":"sleep_hours","total_minutes":420}`:                                                                                                         "date_iso is required for sleep_hours",
+		`{"metric_kind":"hrv_rmssd","value_ms":30}`:                                                                                                                 "recorded_at_iso is required for hrv_rmssd",
+		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-03-04T11:00:00Z"}`:                                                                                      "value_ms is required for hrv_rmssd",
+		`{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":68,"deep_minutes":0}`:                                                                              "deep_minutes is not allowed for this metric",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"recorded_at_iso":""}`:                                                            "recorded_at_iso is not allowed for this metric",
+		`{"metric_kind":"hrv_rmssd","recorded_at_iso":"2026-03-04T11:00:00Z","value_ms":30,"body_fat_pct":0}`:                                                       "body_fat_pct is not allowed for this metric",
+		`{"metric_kind":"weight_kg","date_iso":"2026-03-04","kg":68,"sleep_end_iso":"2026-03-04T07:00:00Z"}`:                                                        "sleep_end_iso is not allowed for this metric",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"sleep_end_iso":"2026-03-04T07:00:00Z"}`:                                          "sleep_start_iso and sleep_end_iso belong together",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"sleep_start_iso":"2026-03-04T07:00:00Z","sleep_end_iso":"2026-03-04T07:00:00Z"}`: "sleep_end_iso must be after sleep_start_iso and within 24 hours of it",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"sleep_start_iso":"2026-03-02T23:00:00Z","sleep_end_iso":"2026-03-04T07:00:00Z"}`: "sleep_end_iso must be after sleep_start_iso and within 24 hours of it",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":481,"sleep_start_iso":"2026-03-03T23:00:00Z","sleep_end_iso":"2026-03-04T07:00:00Z"}`: "total_minutes must fit between sleep_start_iso and sleep_end_iso",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420.0}`:                                                                               "total_minutes must be written as a whole number",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":4.2e2}`:                                                                               "total_minutes must be written as a whole number",
+		`{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":420,"rem_minutes":0.0}`:                                                               "rem_minutes must be written as a whole number",
 	} {
 		if err := ValidateToolArgs(RecordHealthMetricTool(), json.RawMessage(raw)); err != reason {
 			t.Errorf("%s: got %v, want %v", raw, err, reason)
@@ -666,6 +674,65 @@ func checkHealthOutput(t *testing.T, e *ExecutionEnvelope, a *PreparedAction, ui
 	}
 }
 
+func TestRecordHealthMetricAddsNight(t *testing.T) {
+	db, uid := executionEnvelopeTestDB(t)
+	ctx := t.Context()
+	e := healthWriteEnvelope(t)
+	if _, err := db.Pool.Exec(ctx, `UPDATE users SET timezone='Pacific/Auckland' WHERE id=$1`, uid); err != nil {
+		t.Fatal(err)
+	}
+	// The night ends on 4 March in Auckland, where it is still 3 March in UTC.
+	night := func(day, extra string) ConfirmableActionRequest {
+		return healthRequest(uid, `{"metric_kind":"sleep_hours","date_iso":"`+day+`","sleep_start_iso":"2026-03-03T10:00:00Z","sleep_end_iso":"2026-03-04T07:00:00+13:00"`+extra+`}`)
+	}
+	if _, err := e.PrepareAction(ctx, night("2026-03-03", `,"total_minutes":420`)); err == nil || !strings.HasPrefix(err.Error(), "date_iso must be the day") {
+		t.Fatalf("day before waking: %v", err)
+	}
+	save := func(req ConfirmableActionRequest) {
+		t.Helper()
+		a, err := e.PrepareAction(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		confirmEnvelopeTool(t, e, req.SessionID, req.ToolCallID)
+		if _, err := e.ExecuteConfirmedAction(ctx, a.ActionID, uid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stored := func(want string) {
+		t.Helper()
+		var ok bool
+		if err := db.Pool.QueryRow(ctx, `SELECT count(*)=1 AND bool_and(calendar_date='2026-03-04' AND sleep_start_utc='2026-03-03 10:00Z'
+			AND sleep_end_utc='2026-03-03 18:00Z' AND awake_seconds IS NULL AND `+want+`) FROM health_sleep WHERE user_id=$1`, uid).Scan(&ok); err != nil || !ok {
+			t.Fatalf("stored night, want %s: %t %v", want, ok, err)
+		}
+	}
+	save(night("2026-03-04", `,"total_minutes":420,"deep_minutes":60,"override":true`))
+	stored(`deep_seconds=3600 AND light_seconds=21600 AND rem_seconds IS NULL`)
+	// The night exists now, so its duration alone is enough.
+	save(healthRequest(uid, `{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":400,"rem_minutes":20,"override":true}`))
+	stored(`deep_seconds=3600 AND light_seconds=19200 AND rem_seconds=1200`)
+	// Other times replace confirmed ones only on request.
+	other := healthRequest(uid, `{"metric_kind":"sleep_hours","date_iso":"2026-03-04","total_minutes":400,"sleep_start_iso":"2026-03-03T11:00:00Z","sleep_end_iso":"2026-03-03T18:00:00Z"}`)
+	if _, err := e.PrepareAction(ctx, other); err == nil || !strings.HasPrefix(err.Error(), "sleep_hours requires") {
+		t.Fatalf("protected times: %v", err)
+	}
+	// A nap is another sleep, and the same night is not stored twice after the
+	// account moved to another zone. Not even a request to replace changes that.
+	if _, err := db.Pool.Exec(ctx, `UPDATE users SET timezone='UTC' WHERE id=$1`, uid); err != nil {
+		t.Fatal(err)
+	}
+	for name, args := range map[string]string{
+		"nap":              `"date_iso":"2026-03-04","total_minutes":30,"sleep_start_iso":"2026-03-04T13:00:00Z","sleep_end_iso":"2026-03-04T14:00:00Z"`,
+		"neighbouring day": `"date_iso":"2026-03-03","total_minutes":400,"sleep_start_iso":"2026-03-03T10:00:00Z","sleep_end_iso":"2026-03-03T18:00:00Z"`,
+	} {
+		if _, err := e.PrepareAction(ctx, healthRequest(uid, `{"metric_kind":"sleep_hours","override":true,`+args+`}`)); err == nil || !strings.HasPrefix(err.Error(), "another sleep is stored") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	stored(`deep_seconds=3600 AND light_seconds=19200 AND rem_seconds=1200`)
+}
+
 func TestRecordHealthMetricRetainsSleepSeconds(t *testing.T) {
 	db, uid := executionEnvelopeTestDB(t)
 	ctx := t.Context()
@@ -768,6 +835,7 @@ func TestRecordHealthMetricConfirmedValues(t *testing.T) {
 	}{
 		{`{"metric_kind":"weight_kg","kg":70.5005,"body_fat_pct":0,"date_iso":"2026-03-04","override":true}`, []string{"70.501 kg", "body fat 0%", "2026-03-04", "takes priority", "replace"}},
 		{`{"metric_kind":"sleep_hours","total_minutes":420,"deep_minutes":0,"rem_minutes":47,"date_iso":"2026-03-04"}`, []string{"sleep duration", "420 min", "deep sleep 0 min", "REM sleep 47 min", "2026-03-04"}},
+		{`{"metric_kind":"sleep_hours","total_minutes":420,"sleep_start_iso":"2026-03-03T23:30:00+01:00","sleep_end_iso":"2026-03-04T07:15:00+01:00","date_iso":"2026-03-04"}`, []string{"420 min", "from 2026-03-03T23:30:00+01:00 to 2026-03-04T07:15:00+01:00", "2026-03-04."}},
 		{`{"metric_kind":"hrv_rmssd","value_ms":59.42,"recorded_at_iso":"2026-03-04T00:15:00.123456+02:00"}`, []string{"HRV", "59.42 ms", "2026-03-04T00:15:00.123456+02:00"}},
 	} {
 		summary, err := summarizeRecordHealthMetric(t.Context(), nil, "", json.RawMessage(tc.raw))
