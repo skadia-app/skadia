@@ -63,13 +63,51 @@ type garminConnectionResponse struct {
 	ConnectedAt        time.Time  `json:"connected_at"`
 	// NextFetchAt is null if the next fetch waits for the account.
 	NextFetchAt *time.Time `json:"next_fetch_at"`
-	// FetchedAt is when a fetch last ended without a problem.
+	// FetchedAt is when activities were last fetched without a problem.
 	FetchedAt     *time.Time `json:"fetched_at"`
-	NewActivities int        `json:"new_activities"` // what it imported
+	NewActivities int        `json:"new_activities"` // of the last fetches that had new ones
 	// Problem is why the last fetch ended early, and null if it did not.
 	Problem   *string               `json:"problem"`
 	KeyNeeded bool                  `json:"key_needed"` // only another key helps
 	Counts    *garminCountsResponse `json:"counts"`     // null before the first comparison
+	// Health always has all kinds of health values, in the same order.
+	Health []garminHealthResponse `json:"health"`
+}
+
+// garminHealthResponse is how far a kind of health values was fetched. Of one that
+// is switched off it only says that.
+type garminHealthResponse struct {
+	Kind       database.GarminHealthKind `json:"kind"`
+	Enabled    bool                      `json:"enabled"`
+	Complete   bool                      `json:"complete"`     // the whole history was read
+	Since      *string                   `json:"since"`        // the first day with a value
+	ReadBackTo *string                   `json:"read_back_to"` // how far back the history was read
+	Skipped    int                       `json:"skipped"`      // days that could not be read or stored
+	Problem    *string                   `json:"problem"`
+	RetryAt    *time.Time                `json:"retry_at"` // null without a problem, or if only the account can try again
+}
+
+func newGarminHealth(c *database.GarminConnection) []garminHealthResponse {
+	list := make([]garminHealthResponse, len(c.Health))
+	for i, h := range c.Health {
+		list[i] = garminHealthResponse{Kind: h.Kind, Enabled: h.Enabled}
+		if !h.Enabled {
+			continue
+		}
+		list[i].Complete, list[i].Skipped = h.Complete, len(h.SkippedDays)
+		list[i].Since, list[i].ReadBackTo = formatGarminDay(h.FirstDay), formatGarminDay(h.ReadBackTo)
+		if problem, retry := c.HealthProblem(h.Kind); problem != "" {
+			list[i].Problem, list[i].RetryAt = &problem, retry
+		}
+	}
+	return list
+}
+
+func formatGarminDay(day *time.Time) *string {
+	if day == nil {
+		return nil
+	}
+	return new(day.Format(time.DateOnly))
 }
 
 // garminCountsResponse counts the activities in Garmin since the first day to
@@ -85,18 +123,13 @@ func newGarminConnectionResponse(c *database.GarminConnection) garminConnectionR
 	response := garminConnectionResponse{
 		ID: c.ID, Since: formatGarminSince(c.Since), SelectionConfirmed: c.Confirmed, IntervalMinutes: c.IntervalMinutes,
 		Paused: c.Paused, ConnectedAt: c.ConnectedAt, FetchedAt: c.FetchedAt, NewActivities: c.NewActivities, KeyNeeded: c.NeedsKey(),
-	}
-	if c.Confirmed && !c.Paused && !c.NeedsKey() {
-		response.NextFetchAt = c.NextFetchAt
+		NextFetchAt: c.NextFetch(), KeyExpiresOn: formatGarminDay(c.KeyExpiresOn), Health: newGarminHealth(c),
 	}
 	if c.Problem != "" {
 		response.Problem = &c.Problem
 	}
 	if c.Counts != nil {
 		response.Counts = new(garminCountsResponse(*c.Counts))
-	}
-	if c.KeyExpiresOn != nil {
-		response.KeyExpiresOn = new(c.KeyExpiresOn.Format(time.DateOnly))
 	}
 	if c.EarlierSince != nil {
 		response.EarlierSince = new(formatGarminSince(*c.EarlierSince))
@@ -218,7 +251,8 @@ func parseGarminExpiry(w http.ResponseWriter, value *string) (*time.Time, bool) 
 }
 
 // ConnectGarmin checks a key with Garmin and stores it. Without since,
-// activities of the last 30 days are to be imported.
+// activities of the last 30 days are to be imported. health switches all kinds of
+// health values on, and their fetch starts at once.
 //
 // POST /api/v1/import/garmin/connection
 func (h *Handler) ConnectGarmin(w http.ResponseWriter, r *http.Request) {
@@ -228,7 +262,8 @@ func (h *Handler) ConnectGarmin(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		garminKeyRequest
-		Since *string `json:"since"`
+		Since  *string `json:"since"`
+		Health bool    `json:"health"`
 	}
 	if !decodeJSONObjectBody(w, r, &req, garminBodyLimit, false) {
 		return
@@ -251,11 +286,14 @@ func (h *Handler) ConnectGarmin(w http.ResponseWriter, r *http.Request) {
 	if !h.requireEncryptionKey(w, r) {
 		return
 	}
-	if err := h.garmin().Connect(r.Context(), userID, key, expires, since, false); err != nil {
+	if err := h.garmin().Connect(r.Context(), userID, key, expires, since, req.Health); err != nil {
 		writeGarminError(w, r, err)
 		return
 	}
 	c, err := h.DB.GetGarminConnection(r.Context(), userID)
+	if err == nil {
+		h.startDueGarminFetch(r.Context(), userID, c)
+	}
 	writeGarminConnection(w, r, http.StatusCreated, c, err)
 }
 
@@ -290,7 +328,9 @@ func (h *Handler) ReplaceGarminKey(w http.ResponseWriter, r *http.Request) {
 }
 
 // PatchGarminConnection changes settings. An earlier since waits for its
-// selection once the first one was confirmed, a later one applies at once.
+// selection once the first one was confirmed, a later one applies at once. health
+// names the kinds of health values to switch. The values of one that is switched
+// off stay. Switched on again, its whole history is read anew.
 //
 // PATCH /api/v1/import/garmin/connection
 func (h *Handler) PatchGarminConnection(w http.ResponseWriter, r *http.Request) {
@@ -299,10 +339,11 @@ func (h *Handler) PatchGarminConnection(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var req struct {
-		Since           *string                `json:"since"`
-		IntervalMinutes *int                   `json:"interval_minutes"`
-		Paused          *bool                  `json:"paused"`
-		KeyExpiresOn    model.Optional[string] `json:"key_expires_on"`
+		Since           *string                            `json:"since"`
+		IntervalMinutes *int                               `json:"interval_minutes"`
+		Paused          *bool                              `json:"paused"`
+		KeyExpiresOn    model.Optional[string]             `json:"key_expires_on"`
+		Health          map[database.GarminHealthKind]bool `json:"health"`
 	}
 	if !decodeJSONObjectBody(w, r, &req, garminBodyLimit, false) {
 		return
@@ -323,6 +364,12 @@ func (h *Handler) PatchGarminConnection(w http.ResponseWriter, r *http.Request) 
 		writeInvalidGarminRequest(w, "interval_minutes must be 0, 15, 60, 360 or 1440")
 		return
 	}
+	for kind := range req.Health {
+		if !slices.Contains(database.GarminHealthKinds, kind) {
+			writeInvalidGarminRequest(w, "health names an unknown kind")
+			return
+		}
+	}
 	c, err := h.DB.UpdateGarminConnection(r.Context(), userID, func(c *database.GarminConnection) error {
 		if req.Since != nil {
 			c.ChangeSince(since)
@@ -335,6 +382,9 @@ func (h *Handler) PatchGarminConnection(w http.ResponseWriter, r *http.Request) 
 		}
 		if req.KeyExpiresOn.Set {
 			c.KeyExpiresOn = expires
+		}
+		for kind, on := range req.Health {
+			c.SwitchHealth(kind, on)
 		}
 		return nil
 	})
