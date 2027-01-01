@@ -11,13 +11,47 @@ export const HEATMAP_MAX_GAP_M = 2000
 // show old tiles for up to an hour.
 const HEATMAP_TILE_VERSION = '4'
 
-const HEATMAP_LAYERS = [
-  { id: 'heatmap-glow-outer', width: 16, opacity: 0.1, blur: 8 },
-  { id: 'heatmap-glow-mid', width: 9, opacity: 0.15, blur: 4 },
-  { id: 'heatmap-base', width: 4, opacity: 0.28, blur: 0 },
-  { id: 'heatmap-bright', width: 2, opacity: 0.2, blur: 0 },
-  { id: 'heatmap-hot', width: 1, opacity: 0.12, blur: 0 },
-] as const
+interface HeatmapLineStyle {
+  width: number
+  opacity: number
+  blur: number
+}
+
+// Each ride adds its own line, so stacked rides add up. Zoomed out (`far`), the base line
+// alone already shows a single ride, while the shade around it and the bright core grow
+// slowly compared with it and only stand out on frequent routes. The inner shade is a bit
+// stronger than in `near` because it is lighter and narrower there.
+const HEATMAP_LAYERS: readonly { id: string; near: HeatmapLineStyle; far: HeatmapLineStyle }[] = [
+  {
+    id: 'heatmap-glow-outer',
+    near: { width: 16, opacity: 0.1, blur: 8 },
+    far: { width: 13, opacity: 0.08, blur: 6 },
+  },
+  {
+    id: 'heatmap-glow-mid',
+    near: { width: 9, opacity: 0.15, blur: 4 },
+    far: { width: 7, opacity: 0.18, blur: 3 },
+  },
+  {
+    id: 'heatmap-base',
+    near: { width: 4, opacity: 0.28, blur: 0 },
+    far: { width: 3.2, opacity: 0.42, blur: 0 },
+  },
+  {
+    id: 'heatmap-bright',
+    near: { width: 2, opacity: 0.2, blur: 0 },
+    far: { width: 2.4, opacity: 0.12, blur: 0 },
+  },
+  {
+    id: 'heatmap-hot',
+    near: { width: 1, opacity: 0.12, blur: 0 },
+    far: { width: 1.6, opacity: 0.1, blur: 0 },
+  },
+]
+// Up to the first zoom the far style applies, from the second on the near style. Further
+// out, the far style gets thinner and more opaque, see `heatmapStyleCurve`.
+const HEATMAP_FAR_ZOOM = 12
+const HEATMAP_NEAR_ZOOM = 14
 
 export const DEFAULT_HEATMAP_COLOR = '#F97316'
 
@@ -46,8 +80,13 @@ export function saveHeatmapColor(hex: string): void {
   }
 }
 
-/** Derives the five glow levels for heatmap mode from a hex color. */
-export function deriveHeatmapGlowColors(hex: string): [string, string, string, string, string] {
+type HeatmapGlowColors = [string, string, string, string, string]
+
+/**
+ * Derives the five glow levels for heatmap mode from a hex color. Zoomed out, the shade
+ * keeps more of the color, so that it reads as part of the line and not as a black border.
+ */
+function deriveHeatmapGlowColors(hex: string): { near: HeatmapGlowColors; far: HeatmapGlowColors } {
   const r = parseInt(hex.slice(1, 3), 16)
   const g = parseInt(hex.slice(3, 5), 16)
   const b = parseInt(hex.slice(5, 7), 16)
@@ -56,13 +95,13 @@ export function deriveHeatmapGlowColors(hex: string): [string, string, string, s
       .toString(16)
       .padStart(2, '0')
   const rgb = (rr: number, gg: number, bb: number) => `#${toHex(rr)}${toHex(gg)}${toHex(bb)}`
-  return [
-    rgb(r * 0.15, g * 0.15, b * 0.15),
-    rgb(r * 0.35, g * 0.35, b * 0.35),
-    hex,
-    rgb(r + (255 - r) * 0.35, g + (255 - g) * 0.25, b * 0.6),
-    rgb(r + (255 - r) * 0.7, g + (255 - g) * 0.7, b + (255 - b) * 0.5),
-  ]
+  const shade = (factor: number) => rgb(r * factor, g * factor, b * factor)
+  const bright = rgb(r + (255 - r) * 0.35, g + (255 - g) * 0.25, b * 0.6)
+  const hot = rgb(r + (255 - r) * 0.7, g + (255 - g) * 0.7, b + (255 - b) * 0.5)
+  return {
+    near: [shade(0.15), shade(0.35), hex, bright, hot],
+    far: [shade(0.25), shade(0.55), hex, bright, hot],
+  }
 }
 
 const ALL_SPORT_KEYS = getAllSportKeys()
@@ -117,25 +156,51 @@ export function buildHeatmapTileUrl(
   return `${getTileBaseUrl()}/heatmap_lines/{z}/{x}/{y}?${params}`
 }
 
-// Joined lines look wider and softer at low zooms.
+// Joined lines look wider and softer at low zooms, so all lines get thinner and more
+// opaque down to LOW_ZOOM.
+const LOW_ZOOM = 8
+const LOW_SIZE_FACTOR = 0.75
+const LOW_OPACITY_FACTOR = 1.3
+
 function heatmapZoomCurve(low: number, high: number): ExpressionSpecification {
-  return ['interpolate', ['linear'], ['zoom'], 8, low, 11, high]
+  return ['interpolate', ['linear'], ['zoom'], LOW_ZOOM, low, 11, high]
 }
 
 export function heatmapLineSize(pixels: number): ExpressionSpecification {
-  return heatmapZoomCurve(pixels * 0.75, pixels)
+  return heatmapZoomCurve(pixels * LOW_SIZE_FACTOR, pixels)
 }
 
 export function heatmapLineOpacity(opacity: number): ExpressionSpecification {
-  return heatmapZoomCurve(Math.min(1, opacity * 1.3), Math.min(1, opacity))
+  return heatmapZoomCurve(Math.min(1, opacity * LOW_OPACITY_FACTOR), Math.min(1, opacity))
+}
+
+function heatmapStyleCurve(far: number, near: number, lowFactor: number): ExpressionSpecification {
+  return [
+    'interpolate',
+    ['linear'],
+    ['zoom'],
+    LOW_ZOOM,
+    far * lowFactor,
+    HEATMAP_FAR_ZOOM,
+    far,
+    HEATMAP_NEAR_ZOOM,
+    near,
+  ]
+}
+
+function heatmapColorCurve(far: string, near: string): string | ExpressionSpecification {
+  if (far === near) return near
+  return ['interpolate', ['linear'], ['zoom'], HEATMAP_FAR_ZOOM, far, HEATMAP_NEAR_ZOOM, near]
 }
 
 function heatmapStyles(colorHex: string, opacityScale: number) {
   const colors = deriveHeatmapGlowColors(colorHex)
-  return HEATMAP_LAYERS.map((layer, index) => ({
-    ...layer,
-    color: colors[index],
-    opacity: heatmapLineOpacity(layer.opacity * opacityScale),
+  return HEATMAP_LAYERS.map(({ id, near, far }, index) => ({
+    id,
+    color: heatmapColorCurve(colors.far[index], colors.near[index]),
+    width: heatmapStyleCurve(far.width, near.width, LOW_SIZE_FACTOR),
+    blur: heatmapStyleCurve(far.blur, near.blur, LOW_SIZE_FACTOR),
+    opacity: heatmapStyleCurve(far.opacity * opacityScale, near.opacity * opacityScale, LOW_OPACITY_FACTOR),
   }))
 }
 
@@ -180,9 +245,9 @@ export function addHeatmapLayers(
         'source-layer': 'heatmap_lines',
         paint: {
           'line-color': l.color,
-          'line-width': heatmapLineSize(l.width),
+          'line-width': l.width,
           'line-opacity': l.opacity,
-          'line-blur': l.blur ? heatmapLineSize(l.blur) : 0,
+          'line-blur': l.blur,
         },
       },
       safeBeforeId,
