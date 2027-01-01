@@ -17150,7 +17150,7 @@
       "blocked": "Abruf nicht möglich"
     },
     "keyNeeded": "Garmin nimmt deinen Schlüssel nicht mehr an. Trage einen neuen ein, damit es weitergeht.",
-    "selectionOpen": "Skadia importiert noch nichts. Sieh zuerst nach, was fehlt, und wähle ab, was du nicht haben willst. Das können auch Aktivitäten sein, die du früher in Skadia gelöscht hast.",
+    "selectionOpen": "Skadia importiert noch keine Aktivitäten. Sieh zuerst nach, was fehlt, und wähle ab, was du nicht haben willst. Das können auch Aktivitäten sein, die du früher in Skadia gelöscht hast.",
     "earlierOpen": "Der frühere Beginn ({{since}}) gilt erst, wenn du die Auswahl bestätigst.",
     "keepSince": "Früheren Beginn verwerfen",
     "openSelection": "Auswahl öffnen",
@@ -17161,7 +17161,7 @@
     "history": "Im Verlauf ansehen",
     "running": "Abruf läuft",
     "cancelHint": "Wenn du den laufenden Job abbrichst, endet nur dieser Abruf. „Anhalten“ beendet auch die folgenden.",
-    "finishing": "Die laufende Aufnahme wird noch fertig importiert.",
+    "finishing": "Skadia schließt noch ab, was gerade läuft.",
     "today": "heute {{time}}",
     "lastFetch": "Letzter erfolgreicher Abruf: {{time}}",
     "newActivities_one": "{{number}} neue Aktivität",
@@ -17202,6 +17202,33 @@
       "laterHint": "Es zählt der Tag, an dem eine Aktivität beginnt. Ein späteres Datum löscht nichts.",
       "earlierHint": "Danach zeigt Skadia, was aus der Zeit davor fehlt. Importiert wird es erst, wenn du das bestätigst."
     },
+    "health": {
+      "title": "Gesundheitswerte",
+      "hint": "Skadia liest den ganzen Verlauf und holt danach laufend neue Werte. Ausschalten löscht nichts. Schaltest du wieder ein, liest Skadia den Verlauf neu.",
+      "fetchAll": "Gesundheitswerte abrufen",
+      "archiveOnly": "Trainingsbereitschaft und Blutdruck gibt es nur im Garmin-Archiv.",
+      "kinds": {
+        "daily": "Tageswerte",
+        "sleep": "Schlaf",
+        "hrv": "HRV",
+        "weight": "Gewicht",
+        "fitness_age": "Fitnessalter"
+      },
+      "completeSince": "Vollständig seit {{date}}",
+      "noValues": "Garmin hat dazu keine Werte",
+      "nothingYet": "Noch nichts gelesen",
+      "readingTo": "Liest Verlauf, zurück bis {{month}}",
+      "incompleteTo": "Verlauf noch nicht vollständig, zurück bis {{month}}",
+      "skipped_one": "{{number}} Tag ließ sich nicht vollständig übernehmen.",
+      "skipped_other": "{{number}} Tage ließen sich nicht vollständig übernehmen.",
+      "problems": {
+        "refused": "Garmin gibt diese Werte nicht heraus.",
+        "unreadable": "Skadia konnte die Antwort von Garmin nicht lesen.",
+        "unavailable": "Garmin hat diese Werte nicht geliefert.",
+        "throttled": "Garmin hat um eine Pause gebeten.",
+        "other": "Der Abruf dieser Werte ist fehlgeschlagen."
+      }
+    },
     "key": {
       "connectTitle": "Garmin verbinden",
       "replaceTitle": "Neuer Garmin-Schlüssel",
@@ -17219,7 +17246,7 @@
       "action": "Verbindung trennen",
       "title": "Verbindung zu Garmin trennen?",
       "removed": "Skadia löscht den Schlüssel, die Einstellungen und die Liste der Fehlversuche.",
-      "kept": "Deine Aktivitäten und der Importverlauf bleiben. Skadia merkt sich auch weiter, was du gelöscht oder abgewählt hast."
+      "kept": "Deine Aktivitäten, Gesundheitswerte und der Importverlauf bleiben. Skadia merkt sich auch weiter, was du gelöscht oder abgewählt hast."
     },
     "selection": {
       "title": "Mit Garmin vergleichen",

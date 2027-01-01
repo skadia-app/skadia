@@ -3,7 +3,7 @@ import { ApiError } from '@/api/client'
 import type { GarminSince } from '@/api/garminConnection'
 import { dayIn } from '@/lib/accountDay'
 import { isEncryptionMissing } from '@/lib/encryptionMissing'
-import { fmtDateMedium, fmtDateTimeMedium, fmtTime } from '@/lib/format'
+import { fmtDate, fmtDateMedium, fmtDateTimeMedium, fmtTime } from '@/lib/format'
 
 /** Where Garmin issues the key. */
 export const GARMIN_KEY_PAGE = 'https://connect.garmin.com/app/settings/personalApiToken'
@@ -42,6 +42,8 @@ const REASONS = new Set([
   'storage',
 ])
 
+const HEALTH_PROBLEMS = new Set(['refused', 'unreadable', 'unavailable', 'throttled'])
+
 export function garminErrorCode(error: unknown): string | undefined {
   if (!(error instanceof ApiError)) return undefined
   const code = error.json?.error ?? error.json?.code
@@ -70,6 +72,11 @@ export function garminReasonLabel(reason: string, t: TFunction): string {
   return t(`garminConnection.reasons.${REASONS.has(reason) ? reason : 'other'}`)
 }
 
+/** Why the values of one kind could not be fetched. */
+export function garminHealthProblemLabel(problem: string, t: TFunction): string {
+  return t(`garminConnection.health.problems.${HEALTH_PROBLEMS.has(problem) ? problem : 'other'}`)
+}
+
 /** A time of today as "today, 14:05", any other with its date. */
 export function garminTime(at: string, t: TFunction, timezone: string): string {
   if (dayIn(new Date(at), timezone) !== dayIn(new Date(), timezone)) return fmtDateTimeMedium(at, timezone)
@@ -77,6 +84,7 @@ export function garminTime(at: string, t: TFunction, timezone: string): string {
 }
 
 export const garminDay = (day: string) => fmtDateMedium(day, 'UTC')
+export const garminMonth = (day: string) => fmtDate(day, { month: 'long', year: 'numeric' }, 'UTC')
 
 export function garminSinceLabel(since: GarminSince, t: TFunction): string {
   return since === 'all'

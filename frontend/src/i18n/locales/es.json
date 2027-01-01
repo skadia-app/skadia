@@ -17150,7 +17150,7 @@
       "blocked": "No se puede descargar"
     },
     "keyNeeded": "Garmin ya no acepta tu clave. Introduce una nueva para continuar.",
-    "selectionOpen": "Skadia todavía no importa nada. Mira primero qué falta y desmarca lo que no quieras. También pueden ser actividades que borraste antes en Skadia.",
+    "selectionOpen": "Skadia todavía no importa ninguna actividad. Mira primero qué falta y desmarca lo que no quieras. También pueden ser actividades que borraste antes en Skadia.",
     "earlierOpen": "El inicio anterior ({{since}}) solo se aplica cuando confirmes la selección.",
     "keepSince": "Descartar el inicio anterior",
     "openSelection": "Abrir la selección",
@@ -17161,7 +17161,7 @@
     "history": "Ver en el historial",
     "running": "Descarga en curso",
     "cancelHint": "Si cancelas el job en curso, solo termina esta descarga. «Pausar» detiene también las siguientes.",
-    "finishing": "Skadia todavía termina la grabación que está importando.",
+    "finishing": "Skadia todavía termina lo que está haciendo.",
     "today": "hoy {{time}}",
     "lastFetch": "Última descarga correcta: {{time}}",
     "newActivities_one": "{{number}} actividad nueva",
@@ -17202,6 +17202,33 @@
       "laterHint": "Cuenta el día en que empieza una actividad. Una fecha posterior no borra nada.",
       "earlierHint": "Skadia muestra después qué falta del periodo anterior. No se importa nada de él hasta que lo confirmes."
     },
+    "health": {
+      "title": "Datos de salud",
+      "hint": "Skadia lee todo el historial y después va descargando los valores nuevos. Desactivar no borra nada. Si vuelves a activar, Skadia lee el historial de nuevo.",
+      "fetchAll": "Descargar datos de salud",
+      "archiveOnly": "La preparación para entrenar y la presión arterial solo están en el archivo de Garmin.",
+      "kinds": {
+        "daily": "Valores diarios",
+        "sleep": "Sueño",
+        "hrv": "HRV",
+        "weight": "Peso",
+        "fitness_age": "Edad física"
+      },
+      "completeSince": "Completo desde el {{date}}",
+      "noValues": "Garmin no tiene valores de este tipo",
+      "nothingYet": "Aún no se ha leído nada",
+      "readingTo": "Leyendo el historial, hasta {{month}}",
+      "incompleteTo": "Historial aún incompleto, hasta {{month}}",
+      "skipped_one": "No se pudo importar {{number}} entrada.",
+      "skipped_other": "No se pudieron importar {{number}} entradas.",
+      "problems": {
+        "refused": "Garmin no entrega estos valores.",
+        "unreadable": "Skadia no pudo leer la respuesta de Garmin.",
+        "unavailable": "Garmin no envió estos valores.",
+        "throttled": "Garmin pidió una pausa.",
+        "other": "No se pudieron descargar estos valores."
+      }
+    },
     "key": {
       "connectTitle": "Conectar Garmin",
       "replaceTitle": "Nueva clave de Garmin",
@@ -17219,7 +17246,7 @@
       "action": "Desconectar",
       "title": "¿Desconectar Garmin?",
       "removed": "Skadia borra la clave, los ajustes y la lista de intentos fallidos.",
-      "kept": "Tus actividades y el historial de importaciones se conservan. Skadia también sigue recordando lo que borraste o desmarcaste."
+      "kept": "Tus actividades, tus datos de salud y el historial de importaciones se conservan. Skadia también sigue recordando lo que borraste o desmarcaste."
     },
     "selection": {
       "title": "Comparar con Garmin",

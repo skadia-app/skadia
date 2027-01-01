@@ -17150,7 +17150,7 @@
       "blocked": "Récupération impossible"
     },
     "keyNeeded": "Garmin n’accepte plus ta clé. Saisis-en une nouvelle pour continuer.",
-    "selectionOpen": "Skadia n’importe encore rien. Regarde d’abord ce qui manque et désélectionne ce que tu ne veux pas. Il peut aussi s’agir d’activités que tu as supprimées auparavant dans Skadia.",
+    "selectionOpen": "Skadia n’importe encore aucune activité. Regarde d’abord ce qui manque et désélectionne ce que tu ne veux pas. Il peut aussi s’agir d’activités que tu as supprimées auparavant dans Skadia.",
     "earlierOpen": "Le début plus ancien ({{since}}) ne s’applique qu’une fois la sélection confirmée.",
     "keepSince": "Abandonner le début plus ancien",
     "openSelection": "Ouvrir la sélection",
@@ -17161,7 +17161,7 @@
     "history": "Voir dans l’historique",
     "running": "Récupération en cours",
     "cancelHint": "Annuler le job en cours ne termine que cette récupération. « Mettre en pause » arrête aussi les suivantes.",
-    "finishing": "Skadia termine encore l’enregistrement en cours d’import.",
+    "finishing": "Skadia termine encore ce qui est en cours.",
     "today": "aujourd’hui {{time}}",
     "lastFetch": "Dernière récupération réussie : {{time}}",
     "newActivities_one": "{{number}} nouvelle activité",
@@ -17202,6 +17202,33 @@
       "laterHint": "C’est le jour où commence une activité qui compte. Une date plus récente ne supprime rien.",
       "earlierHint": "Skadia montre ensuite ce qui manque pour la période précédente. Rien n’en est importé avant ta confirmation."
     },
+    "health": {
+      "title": "Données de santé",
+      "hint": "Skadia lit tout l’historique, puis récupère les nouvelles valeurs au fur et à mesure. Désactiver ne supprime rien. Si tu réactives, Skadia relit l’historique.",
+      "fetchAll": "Récupérer les données de santé",
+      "archiveOnly": "L’aptitude à l’entraînement et la tension artérielle ne se trouvent que dans l’archive Garmin.",
+      "kinds": {
+        "daily": "Valeurs quotidiennes",
+        "sleep": "Sommeil",
+        "hrv": "HRV",
+        "weight": "Poids",
+        "fitness_age": "Âge physique"
+      },
+      "completeSince": "Complet depuis le {{date}}",
+      "noValues": "Garmin n’a pas de valeurs ici",
+      "nothingYet": "Encore rien de lu",
+      "readingTo": "Lecture de l’historique, remonte à {{month}}",
+      "incompleteTo": "Historique encore incomplet, remonte à {{month}}",
+      "skipped_one": "{{number}} jour n’a pas pu être repris entièrement.",
+      "skipped_other": "{{number}} jours n’ont pas pu être repris entièrement.",
+      "problems": {
+        "refused": "Garmin ne fournit pas ces valeurs.",
+        "unreadable": "Skadia n’a pas pu lire la réponse de Garmin.",
+        "unavailable": "Garmin n’a pas livré ces valeurs.",
+        "throttled": "Garmin a demandé une pause.",
+        "other": "La récupération de ces valeurs a échoué."
+      }
+    },
     "key": {
       "connectTitle": "Connecter Garmin",
       "replaceTitle": "Nouvelle clé Garmin",
@@ -17219,7 +17246,7 @@
       "action": "Déconnecter",
       "title": "Déconnecter Garmin ?",
       "removed": "Skadia supprime la clé, les réglages et la liste des tentatives échouées.",
-      "kept": "Tes activités et l’historique des imports restent. Skadia se souvient aussi de ce que tu as supprimé ou désélectionné."
+      "kept": "Tes activités, tes données de santé et l’historique des imports restent. Skadia se souvient aussi de ce que tu as supprimé ou désélectionné."
     },
     "selection": {
       "title": "Comparer avec Garmin",

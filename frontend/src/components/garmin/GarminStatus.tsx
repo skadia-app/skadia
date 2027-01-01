@@ -15,7 +15,13 @@ import { useUser } from '@/providers/UserProvider'
 import type { GarminDialog } from './GarminConnectionPanel'
 import { garminErrorLabel, garminProblemLabel, garminSinceLabel, garminTime } from './garminLabels'
 import { ERROR, HINT, PRIMARY, SECONDARY } from './styles'
-import { garminFetchDue, garminIsActive, useGarminAction } from './useGarminConnection'
+import {
+  garminFetchDue,
+  garminHasWork,
+  garminIsActive,
+  garminIsThrottled,
+  useGarminAction,
+} from './useGarminConnection'
 
 interface Props {
   connection: GarminConnection
@@ -27,8 +33,8 @@ type State = 'keyNeeded' | 'selectionOpen' | 'paused' | 'blocked' | 'connected'
 
 function stateOf(c: GarminConnection): State {
   if (c.key_needed || c.problem === 'key_unreadable') return 'keyNeeded'
+  if (c.paused && garminHasWork(c)) return 'paused'
   if (!c.selection_confirmed) return 'selectionOpen'
-  if (c.paused) return 'paused'
   return c.problem === 'no_encryption_key' ? 'blocked' : 'connected'
 }
 
@@ -73,12 +79,12 @@ export function GarminStatus({ connection: c, running, onOpen }: Props) {
           {c.key_needed ? t('garminConnection.keyNeeded') : garminProblemLabel('key_unreadable', t)}
         </Notice>
       )}
-      {state === 'selectionOpen' && <Notice>{t('garminConnection.selectionOpen')}</Notice>}
+      {!c.selection_confirmed && state !== 'keyNeeded' && <Notice>{t('garminConnection.selectionOpen')}</Notice>}
       {c.earlier_since && (
         <Notice>{t('garminConnection.earlierOpen', { since: garminSinceLabel(c.earlier_since, t) })}</Notice>
       )}
 
-      {active && problem && <Notice urgent={state === 'blocked'}>{garminProblemLabel(problem, t)}</Notice>}
+      {active && problem && <Notice urgent={problem === 'no_encryption_key'}>{garminProblemLabel(problem, t)}</Notice>}
 
       {c.counts && c.selection_confirmed && <Progress counts={c.counts} since={c.since} />}
 
@@ -91,8 +97,9 @@ export function GarminStatus({ connection: c, running, onOpen }: Props) {
         )}
         {c.fetched_at && (
           <p>
-            {t('garminConnection.lastFetch', { time: garminTime(c.fetched_at, t, timezone) })} ·{' '}
-            {t('garminConnection.newActivities', { count: c.new_activities, number: fmtNumber(c.new_activities) })}
+            {t('garminConnection.lastFetch', { time: garminTime(c.fetched_at, t, timezone) })}
+            {c.selection_confirmed &&
+              ` · ${t('garminConnection.newActivities', { count: c.new_activities, number: fmtNumber(c.new_activities) })}`}
           </p>
         )}
         {active && !running && <p>{nextFetch(c, t, timezone)}</p>}
@@ -109,6 +116,7 @@ function Actions({ connection: c, running, onOpen }: Props) {
   const { t } = useTranslation()
   const { timezone } = useUser()
   const state = stateOf(c)
+  const toSelect = !c.selection_confirmed || c.earlier_since !== null
   const fetchNow = useGarminAction(fetchFromGarmin)
   const update = useGarminAction(updateGarminSettings)
   const busy = fetchNow.isPending || update.isPending
@@ -133,7 +141,7 @@ function Actions({ connection: c, running, onOpen }: Props) {
             {t('garminConnection.key.replace')}
           </button>
         )}
-        {(state === 'selectionOpen' || c.earlier_since) && state !== 'keyNeeded' && (
+        {toSelect && state !== 'keyNeeded' && (
           <button type="button" onClick={() => onOpen('selection')} className={PRIMARY}>
             {t('garminConnection.openSelection')}
           </button>
@@ -143,7 +151,7 @@ function Actions({ connection: c, running, onOpen }: Props) {
             {t('garminConnection.resume')}
           </button>
         )}
-        {(state === 'connected' || state === 'blocked') && (
+        {(state === 'connected' || state === 'blocked' || (state === 'selectionOpen' && garminHasWork(c))) && (
           <>
             <button
               type="button"
@@ -152,7 +160,7 @@ function Actions({ connection: c, running, onOpen }: Props) {
                 update.reset()
                 fetchNow.mutate()
               }}
-              className={c.earlier_since ? SECONDARY : PRIMARY}
+              className={toSelect ? SECONDARY : PRIMARY}
             >
               {t('garminConnection.fetchNow')}
             </button>
@@ -167,7 +175,7 @@ function Actions({ connection: c, running, onOpen }: Props) {
           </button>
         )}
         {/* A rejection can have been wrong; a list that works takes it back. */}
-        {(c.key_needed || ((state === 'connected' || state === 'paused') && !c.earlier_since)) && (
+        {(c.key_needed || ((state === 'connected' || state === 'paused') && !toSelect)) && (
           <button type="button" onClick={() => onOpen('selection')} className={SECONDARY}>
             {t('garminConnection.compare')}
           </button>
@@ -178,7 +186,7 @@ function Actions({ connection: c, running, onOpen }: Props) {
 }
 
 function nextFetch(c: GarminConnection, t: TFunction, timezone: string): string {
-  if (c.throttled_until && Date.parse(c.throttled_until) > Date.now())
+  if (c.throttled_until && garminIsThrottled(c))
     return t('garminConnection.throttled', { time: garminTime(c.throttled_until, t, timezone) })
   if (!c.next_fetch_at) return t('garminConnection.onRequest')
   if (garminFetchDue(c)) return t('garminConnection.startsSoon')

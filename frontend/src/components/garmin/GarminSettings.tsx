@@ -4,6 +4,7 @@ import { disconnectGarmin, updateGarminSettings, type GarminConnection } from '@
 import ConfirmModal from '@/components/ConfirmModal'
 import { useAccountToday, useUser } from '@/providers/UserProvider'
 import type { GarminDialog } from './GarminConnectionPanel'
+import { GarminHealthSettings } from './GarminHealth'
 import { GARMIN_INTERVALS, garminDay, garminErrorLabel, isEarlierSince } from './garminLabels'
 import { ERROR, FIELD, HINT, LABEL, SECONDARY } from './styles'
 import { useGarminAction } from './useGarminConnection'
@@ -61,6 +62,8 @@ export function GarminSettings({ connection: c, onOpen }: Props) {
           onSave={day => save.mutate({ key_expires_on: day || null })}
         />
       </div>
+
+      <GarminHealthSettings connection={c} />
 
       {save.error && (
         <p role="alert" className={ERROR}>
