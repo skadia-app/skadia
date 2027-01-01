@@ -49,11 +49,14 @@ func independentLiftTotalsSQL(countUnconfirmed bool) string {
 			  AND NOT rejected_by_user
 		)`, effortValue, database.ImportedLiftSQL("s"), candidateValue, confirmed)
 	}
+	recorded := func(column string) string {
+		return "(SELECT SUM(alc." + column + ") FROM activity_lift_candidates alc WHERE alc.segment_effort_id = se.id AND alc.activity_id = se.activity_id)"
+	}
 	return "SELECT " +
 		total("COUNT(*)", "COUNT(*)") + ", " +
 		total("COALESCE(SUM(se.elapsed_time_s), 0)", "COALESCE(SUM(duration_s), 0)") + ", " +
-		total("COALESCE(SUM(CASE WHEN NOT se.is_reverse THEN se.elevation_gain_m ELSE 0 END), 0)", "COALESCE(SUM(ascent_m), 0)") + ", " +
-		total("COALESCE(SUM(CASE WHEN se.is_reverse THEN se.elevation_gain_m ELSE 0 END), 0)", "COALESCE(SUM(descent_m), 0)") + ", " +
+		total("COALESCE(SUM(COALESCE("+recorded("ascent_m")+", se.elevation_gain_m)), 0)", "COALESCE(SUM(ascent_m), 0)") + ", " +
+		total("COALESCE(SUM("+recorded("descent_m")+"), 0)", "COALESCE(SUM(descent_m), 0)") + ", " +
 		total("COALESCE(SUM(se.distance_m), 0)", "COALESCE(SUM(distance_m), 0)")
 }
 
@@ -137,7 +140,7 @@ func TestRecomputeLiftStatsMatchesIndependentSums(t *testing.T) {
 
 	// Efforts on the imported lift that count.
 	fx.liftEffort(t, fx.activityID, lift, version, 1, 300, 600.0, 100.0, false, false) // no candidate row
-	fx.liftEffort(t, fx.activityID, lift, version, 2, 120, nil, 40.5, true, false)     // downhill, no distance
+	fx.liftEffort(t, fx.activityID, lift, version, 2, 120, nil, 40.5, true, false)     // against the map, no distance
 	fx.liftEffort(t, fx.activityID, lift, version, 3, 60, 100.0, nil, false, false)    // no elevation
 	confirmedEffort := fx.liftEffort(t, fx.activityID, lift, version, 4, 200, 500.0, 80.0, false, false)
 	fx.liftCandidate(t, fx.activityID, 21, confirmedEffort, "osm", true, false, 200, 80, 0.0, 500.0)
@@ -147,7 +150,7 @@ func TestRecomputeLiftStatsMatchesIndependentSums(t *testing.T) {
 	// A confirmed heuristic ride that was matched to the lift counts through
 	// its effort, not a second time as a heuristic ride.
 	matchedEffort := fx.liftEffort(t, fx.activityID, lift, version, 10, 50, 25.0, 5.0, false, false)
-	fx.liftCandidate(t, fx.activityID, 34, matchedEffort, "heuristic", true, false, 256000, 256000, 256000.0, 256000.0)
+	fx.liftCandidate(t, fx.activityID, 34, matchedEffort, "heuristic", true, false, 256000, 5, 0.0, 256000.0)
 	// One confirmed candidate is enough; a second one that nobody confirmed
 	// or rejected does not take the effort out.
 	halfConfirmedEffort := fx.liftEffort(t, fx.activityID, lift, version, 11, 70, 35.0, 7.0, false, false)
@@ -208,7 +211,7 @@ func TestRecomputeLiftStatsMatchesIndependentSums(t *testing.T) {
 			recompute: func(activityID string) error {
 				return db.RecomputeLiftStats(ctx, fx.userID, activityID)
 			},
-			want: liftTotals{count: 9, durationS: 1320, ascentM: 377, descentM: 43, distanceM: 2235},
+			want: liftTotals{count: 9, durationS: 1320, ascentM: 417.5, descentM: 2.5, distanceM: 2235},
 		},
 		{
 			name:             "unconfirmed heuristic rides too",
@@ -217,7 +220,7 @@ func TestRecomputeLiftStatsMatchesIndependentSums(t *testing.T) {
 				_, err := fx.pool.Exec(ctx, database.LiftStatsUpdateSQL(true), activityID, fx.userID)
 				return err
 			},
-			want: liftTotals{count: 10, durationS: 1365, ascentM: 389, descentM: 44, distanceM: 2285},
+			want: liftTotals{count: 10, durationS: 1365, ascentM: 429.5, descentM: 3.5, distanceM: 2285},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

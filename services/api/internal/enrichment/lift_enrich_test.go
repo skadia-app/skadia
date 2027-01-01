@@ -1339,8 +1339,8 @@ func assertLiftBatchPairs(t *testing.T, pool *pgxpool.Pool, activity string, can
 		}
 		wantStart := base.Add(time.Duration(i*600) * time.Second)
 		wantDuration := 60 + i*30
-		wantAscent := float64(50 + i*20)
-		if seg != candidates[i].SegmentID || ver != candidates[i].SegmentVersionID || !start.Equal(wantStart) || !auditStart.Equal(start) || !end.Equal(start.Add(time.Duration(wantDuration)*time.Second)) || duration != wantDuration || auditDuration != duration || distance != candidates[i].LengthM || auditDistance != distance || ascent != wantAscent || auditAscent != ascent || confidence != "high" || source != "osm" || confirmed || rejected || !methodA || !lift {
+		wantAscent := float64(50 + i*20) // before the smoothing of the altitude
+		if seg != candidates[i].SegmentID || ver != candidates[i].SegmentVersionID || !start.Equal(wantStart) || !auditStart.Equal(start) || !end.Equal(start.Add(time.Duration(wantDuration)*time.Second)) || duration != wantDuration || auditDuration != duration || distance != candidates[i].LengthM || auditDistance != distance || math.Abs(ascent-wantAscent) > 5 || auditAscent != ascent || confidence != "high" || source != "osm" || confirmed || rejected || !methodA || !lift {
 			t.Fatalf("pair %d mismatch: segment=%s version=%s starts=%v/%v end=%v duration=%d/%d distance=%v/%v ascent=%v/%v flags=%s/%s/%t/%t/%t/%t", i, seg, ver, start, auditStart, end, duration, auditDuration, distance, auditDistance, ascent, auditAscent, confidence, source, confirmed, rejected, methodA, lift)
 		}
 		i++

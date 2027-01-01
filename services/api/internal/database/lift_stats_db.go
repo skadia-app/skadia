@@ -181,10 +181,21 @@ func (o recomputeOpts) needsDerivedRecompute(aggregatesChanged bool) bool {
 // Together they are the lifts that count, each once. activity is an expression
 // for the id of the activity; the caller checks the owner. The totals of the
 // activity and the best efforts both build on them.
+//
+// The ascent and descent of a ride on an imported lift are those of its
+// candidates, which hold both as recorded. An effort without candidates only
+// knows its ascent. se.is_reverse says how the map draws the lift and nothing
+// about up or down.
 func countedSnappedLiftsSQL(activity string) string {
+	recorded := func(column string) string {
+		return `(SELECT SUM(alc.` + column + `) FROM activity_lift_candidates alc
+		        WHERE alc.segment_effort_id = se.id AND alc.activity_id = se.activity_id)`
+	}
 	return `
 		SELECT se.started_at, se.started_at + make_interval(secs => se.elapsed_time_s) AS ended_at,
-		       se.elapsed_time_s AS duration_s, se.elevation_gain_m, se.is_reverse, se.distance_m
+		       se.elapsed_time_s AS duration_s, se.distance_m,
+		       COALESCE(` + recorded("ascent_m") + `, se.elevation_gain_m) AS ascent_m,
+		       ` + recorded("descent_m") + ` AS descent_m
 		FROM segment_efforts se
 		JOIN segments s ON s.id = se.segment_id
 		WHERE se.activity_id = ` + activity + ` AND ` + ImportedLiftSQL("s") + `
@@ -248,8 +259,8 @@ func liftStatsUpdateSQL(countUnconfirmed bool) string {
 				FROM (
 					SELECT COUNT(*) AS n,
 					       COALESCE(SUM(l.duration_s), 0) AS duration_s,
-					       COALESCE(SUM(CASE WHEN NOT l.is_reverse THEN l.elevation_gain_m ELSE 0 END), 0) AS ascent_m,
-					       COALESCE(SUM(CASE WHEN l.is_reverse THEN l.elevation_gain_m ELSE 0 END), 0) AS descent_m,
+					       COALESCE(SUM(l.ascent_m), 0) AS ascent_m,
+					       COALESCE(SUM(l.descent_m), 0) AS descent_m,
 					       COALESCE(SUM(l.distance_m), 0) AS distance_m
 					FROM (` + countedSnappedLiftsSQL("$1") + `) l
 				) snapped, (

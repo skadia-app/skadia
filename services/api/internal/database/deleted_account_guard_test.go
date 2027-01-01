@@ -78,6 +78,7 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/database/segments_detail.go:GetSegmentVersions":                               contentCheckedElsewhere, // visibleSegmentForResults checks access before listing periods.
 	"internal/database/segments_query.go:activeSegmentVersionLateral":                       contentCheckedElsewhere,
 	"internal/database/segments_query.go:referenceSegmentCourseVersionLateral":              contentCheckedElsewhere,
+	"internal/database/lift_meters.go:loadLiftRideWindows":                                  contentUpkeep,
 	"internal/database/lift_review_db.go:RecalculateActivityLifts":                          contentUpkeep,
 	"internal/database/object_access.go:demoteSharedObjectsForScopeTx":                      contentUpkeep,
 	"internal/database/segment_recalculation.go:lockSegmentRecalculationSeedTx":             contentUpkeep,
