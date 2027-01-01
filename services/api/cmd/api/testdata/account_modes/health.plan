@@ -34,6 +34,7 @@ read a GET /api/v1/analytics/hrv 200 has="day_rmssd":54
 read a GET /api/v1/analytics/hrv-extended?activity_id=$ride$ 200 has=42.5 foreign=404
 read a GET /api/v1/analytics/hrv/correlation 200 has="rmssd":45.5
 read a GET /api/v1/analytics/hrv/dfa-alpha1?activity_id=$ride$ 200 has="count":600 foreign=404
+read a GET /api/v1/analytics/hrv/today 200 has="baseline_ms":50.5
 read a GET /api/v1/analytics/insights/clusters 200 has=clusters"}
 read a GET /api/v1/analytics/insights/correlations 200 has=correlations"}
 read a GET /api/v1/analytics/insights/projection 200 has="current":41.5

@@ -407,11 +407,11 @@ func TestHealthReadsAfterWebSignIn(t *testing.T) {
 		"/api/v1/health/readiness", "/api/v1/health/training-load", "/api/v1/health/stress", "/api/v1/health/spo2",
 		"/api/v1/health/blood-pressure", "/api/v1/health/fitness-age", "/api/v1/health/overview",
 		"/api/v1/activities/" + a.activity + "/health-context",
-		"/api/v1/analytics/hrv", "/api/v1/analytics/hrv/correlation", "/api/v1/analytics/sleep",
+		"/api/v1/analytics/hrv", "/api/v1/analytics/hrv/correlation", "/api/v1/analytics/hrv/today", "/api/v1/analytics/sleep",
 		"/api/v1/analytics/weight", "/api/v1/analytics/health-metrics",
 	}
-	if len(routes) != 17 {
-		t.Fatalf("%d health routes, want 17", len(routes))
+	if len(routes) != 18 {
+		t.Fatalf("%d health routes, want 18", len(routes))
 	}
 	otherScope := issueKey(a.token, middleware.ScopeActivitiesRead)
 	acquired := pool.Stat().AcquireCount()

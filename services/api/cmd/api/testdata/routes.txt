@@ -166,6 +166,7 @@ required      GET    /api/v1/analytics/hrv
 required      GET    /api/v1/analytics/hrv-extended
 required      GET    /api/v1/analytics/hrv/correlation
 required      GET    /api/v1/analytics/hrv/dfa-alpha1
+required      GET    /api/v1/analytics/hrv/today
 required      GET    /api/v1/analytics/insights/clusters
 required      GET    /api/v1/analytics/insights/correlations
 required      GET    /api/v1/analytics/insights/projection

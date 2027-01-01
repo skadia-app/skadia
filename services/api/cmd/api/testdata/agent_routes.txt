@@ -104,6 +104,7 @@ tool get_analytics
 
 tool get_health_status
   GET /api/v1/analytics/hrv
+  GET /api/v1/analytics/hrv/today
   GET /api/v1/analytics/sleep
   GET /api/v1/analytics/weight
   GET /api/v1/health/hrv
