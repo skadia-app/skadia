@@ -31,7 +31,7 @@ func (r *AgentToolRuntime) decideBoundWrite(ctx, wait context.Context, sink agen
 	}
 	settled, settleErr := r.settleCleanup(ctx, row, settlement{withdraw: true})
 	if settleErr != nil {
-		slog.Warn("bulk change: the outcome could not be read", "action", id, "error", settleErr)
+		slog.Warn("assistant change: the outcome could not be read", "action", id, "error", settleErr)
 		return unknownDecision(), ctx.Err()
 	}
 	return boundOutcome(ctx, settled, err)

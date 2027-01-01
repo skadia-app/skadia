@@ -70,7 +70,12 @@ func (f referenceFixture) issue(user string, limits RouteReferenceLimits, payloa
 	for i, payload := range payloads {
 		raw[i] = []byte(payload)
 	}
-	return f.issueRouteReferences(f.as(user), user, RouteReferencePlace, 1, raw, limits)
+	refs, err := f.issueRouteReferences(f.as(user), user, RouteReferencePlace, 1, raw, limits)
+	var ids []string
+	for _, ref := range refs {
+		ids = append(ids, ref.ID)
+	}
+	return ids, err
 }
 
 func (f referenceFixture) mustIssue(user string, limits RouteReferenceLimits, payloads ...string) []string {
@@ -99,11 +104,13 @@ func (f referenceFixture) want(step, payloads string) {
 	}
 }
 
-func (f referenceFixture) take(user, id string, use func([]byte) error) error {
+func (f referenceFixture) take(user, id string) (payload []byte, err error) {
 	ctx := f.as(user)
-	return pgx.BeginFunc(ctx, f.Pool, func(tx pgx.Tx) error {
-		return f.TakeRouteReferenceTx(ctx, tx, user, RouteReferencePlace, 1, id, use)
+	err = pgx.BeginFunc(ctx, f.Pool, func(tx pgx.Tx) error {
+		payload, err = f.TakeRouteReferenceTx(ctx, tx, user, RouteReferencePlace, 1, id)
+		return err
 	})
+	return payload, err
 }
 
 var roomy = RouteReferenceLimits{PerAccount: 100, Total: 100}
@@ -114,25 +121,33 @@ func TestRouteReferencesBelongToTheAccount(t *testing.T) {
 		ids := f.mustIssue(own, roomy, "a", "b", "c")
 		for i, want := range []string{"a", "b", "c"} {
 			got, err := f.RouteReference(f.as(own), own, RouteReferencePlace, 1, ids[i])
-			if err != nil || string(got) != want {
+			if err != nil || string(got.Payload) != want || got.Label != "" {
 				t.Errorf("reference %d = %q, %v", i, got, err)
 			}
 		}
-		for name, read := range map[string]func() ([]byte, error){
-			"foreign":      func() ([]byte, error) { return f.RouteReference(f.as(other), other, RouteReferencePlace, 1, ids[0]) },
-			"other kind":   func() ([]byte, error) { return f.RouteReference(f.as(own), own, RouteReferencePreview, 1, ids[0]) },
-			"other format": func() ([]byte, error) { return f.RouteReference(f.as(own), own, RouteReferencePlace, 2, ids[0]) },
-			"unknown": func() ([]byte, error) {
+		for name, read := range map[string]func() (RouteReference, error){
+			"foreign": func() (RouteReference, error) {
+				return f.RouteReference(f.as(other), other, RouteReferencePlace, 1, ids[0])
+			},
+			"other kind": func() (RouteReference, error) {
+				return f.RouteReference(f.as(own), own, RouteReferencePreview, 1, ids[0])
+			},
+			"other format": func() (RouteReference, error) {
+				return f.RouteReference(f.as(own), own, RouteReferencePlace, 2, ids[0])
+			},
+			"unknown": func() (RouteReference, error) {
 				return f.RouteReference(f.as(own), own, RouteReferencePlace, 1, uuid.NewString())
 			},
-			"no id": func() ([]byte, error) { return f.RouteReference(f.as(own), own, RouteReferencePlace, 1, "gone") },
+			"no id": func() (RouteReference, error) {
+				return f.RouteReference(f.as(own), own, RouteReferencePlace, 1, "gone")
+			},
 		} {
-			if got, err := read(); !errors.Is(err, ErrRouteReferenceGone) || got != nil {
-				t.Errorf("%s: %q, %v", name, got, err)
+			if got, err := read(); !errors.Is(err, ErrRouteReferenceGone) || got.Payload != nil {
+				t.Errorf("%s: %q, %v", name, got.Payload, err)
 			}
 		}
-		if err := f.take(other, ids[0], func([]byte) error { t.Error("foreign reference used"); return nil }); !errors.Is(err, ErrRouteReferenceGone) {
-			t.Errorf("foreign take: %v", err)
+		if got, err := f.take(other, ids[0]); !errors.Is(err, ErrRouteReferenceGone) || got != nil {
+			t.Errorf("foreign take: %q, %v", got, err)
 		}
 		f.want("after foreign access", "a b c")
 	})
@@ -152,7 +167,7 @@ func TestRouteReferencesExpire(t *testing.T) {
 		if _, err := f.RouteReference(f.as(own), own, RouteReferencePlace, 1, id); !errors.Is(err, ErrRouteReferenceGone) {
 			t.Errorf("expired reference: %v", err)
 		}
-		if err := f.take(own, id, func([]byte) error { return nil }); !errors.Is(err, ErrRouteReferenceGone) {
+		if _, err := f.take(own, id); !errors.Is(err, ErrRouteReferenceGone) {
 			t.Errorf("expired take: %v", err)
 		}
 		// It goes first, before a valid one that is older.
@@ -163,6 +178,46 @@ func TestRouteReferencesExpire(t *testing.T) {
 		f.exec(`UPDATE agent_route_references SET expires_at = issued_at + interval '1 microsecond' WHERE id = $1`, late)
 		f.mustIssue(own, tight, "new")
 		f.want("expired first", "older new")
+	})
+}
+
+// Every valid preview of an account has a label of its own, which another
+// account can have as well.
+func TestRoutePreviewLabels(t *testing.T) {
+	withRouteReferences(t, 0, func(t *testing.T, f referenceFixture, _ bool) {
+		own, other := f.account(), f.account()
+		seen := map[string]bool{}
+		for range 40 {
+			refs, err := f.IssueRouteReferences(f.as(own), own, RouteReferencePreview, 2, [][]byte{[]byte("a")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := f.RouteReference(f.as(own), own, RouteReferencePreview, 2, refs[0].ID)
+			if err != nil || got.Label != refs[0].Label || !got.ExpiresAt.Equal(refs[0].ExpiresAt) || len(got.Label) != 3 {
+				t.Fatalf("read %+v, issued %+v, %v", got, refs[0], err)
+			}
+			seen[got.Label] = true
+		}
+		var rows, labels int
+		if err := f.owner.QueryRow(t.Context(), `SELECT count(*), count(DISTINCT label) FROM agent_route_references WHERE user_id = $1`, own).Scan(&rows, &labels); err != nil || rows != 32 || labels != rows {
+			t.Errorf("%d previews, %d labels, %v", rows, labels, err)
+		}
+		if len(seen) < 33 {
+			t.Errorf("a label returned at once: %d different ones", len(seen))
+		}
+		// All labels but one are taken.
+		f.exec(`DELETE FROM agent_route_references`)
+		f.exec(`INSERT INTO agent_route_references (id, user_id, kind, format_version, issued_at, expires_at, payload, payload_bytes, label)
+			SELECT gen_random_uuid(), u::uuid, 'preview', 2, now(), now() + interval '1 minute', 'a', 1, substr($3, n / 100 + 1, 1) || lpad((n % 100)::text, 2, '0')
+			FROM generate_series(1, $4::int - 1) n, unnest(ARRAY[$1, $2]) u`, own, other, routeLabelLetters, routeLabelCount)
+		var refs []RouteReference
+		err := pgx.BeginFunc(f.as(own), f.Pool, func(tx pgx.Tx) error {
+			refs = make([]RouteReference, 1)
+			return labelPreviewsTx(f.as(own), tx, own, refs)
+		})
+		if err != nil || refs[0].Label != "A00" {
+			t.Errorf("last free label = %q, %v", refs[0].Label, err)
+		}
 	})
 }
 
@@ -328,7 +383,7 @@ func TestRouteReferencesEndWithTheAccount(t *testing.T) {
 			if _, err := f.issue(own, roomy, "late"); err == nil {
 				t.Errorf("issued with %s", state)
 			}
-			if err := f.take(own, id, func([]byte) error { return nil }); err == nil || errors.Is(err, ErrRouteReferenceGone) {
+			if _, err := f.take(own, id); err == nil || errors.Is(err, ErrRouteReferenceGone) {
 				t.Errorf("taken with %s: %v", state, err)
 			}
 		}
@@ -387,12 +442,9 @@ func TestTakeRouteReference(t *testing.T) {
 		own := f.account()
 		id := f.mustIssue(own, roomy, "a")[0]
 		failed := errors.New("not saved")
-		if err := f.take(own, id, func([]byte) error { return failed }); !errors.Is(err, failed) {
-			t.Errorf("refused payload: %v", err)
-		}
 		ctx := f.as(own)
 		if err := pgx.BeginFunc(ctx, f.Pool, func(tx pgx.Tx) error {
-			if err := f.TakeRouteReferenceTx(ctx, tx, own, RouteReferencePlace, 1, id, func([]byte) error { return nil }); err != nil {
+			if _, err := f.TakeRouteReferenceTx(ctx, tx, own, RouteReferencePlace, 1, id); err != nil {
 				t.Error(err)
 			}
 			return failed
@@ -405,12 +457,11 @@ func TestTakeRouteReference(t *testing.T) {
 		results := make([]error, 6)
 		for i := range results {
 			wg.Go(func() {
-				results[i] = f.take(own, id, func(payload []byte) error {
-					if string(payload) != "a" {
-						return fmt.Errorf("payload %q", payload)
-					}
-					return nil
-				})
+				payload, err := f.take(own, id)
+				if err == nil && string(payload) != "a" {
+					err = fmt.Errorf("payload %q", payload)
+				}
+				results[i] = err
 			})
 		}
 		wg.Wait()
@@ -438,7 +489,8 @@ func TestTakeRouteReferenceExpiresWhileWaiting(t *testing.T) {
 		}
 		done := make(chan error, 1)
 		go func() {
-			done <- f.take(own, id, func([]byte) error { return errors.New("used an expired reference") })
+			_, err := f.take(own, id)
+			done <- err
 		}()
 		var waited, expired bool
 		for !expired {

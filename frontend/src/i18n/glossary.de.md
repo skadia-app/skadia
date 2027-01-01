@@ -17,6 +17,7 @@
 - Modellevaluierung (LLM) — reasoning effort = Denkaufwand, test case = Testfall, requests per minute = Anfragen pro Minute, interrupted = unterbrochen.
 - Im Chat bezeichnet „Bestätigt“ die Entscheidung und „Ausgeführt“ den erfolgreichen Abschluss. „Vollständige Zählung“ gilt für die abgefragte Auswahl, auch bei „Details gekürzt“.
 - Auswahl für Änderungen im Chat: Vorschau (zeigt, welche Aufnahmen gemeint sind), Auswahl (die gebundene Menge mit ihren Filtern), neu berechnen (Gear-Nutzung, Lift-Werte).
+- Geplante Route im Chat: short label = Kurzbezeichnung (z. B. K47, unterscheidet mehrere Vorschläge; kein Name der Route), preview = Vorschau (bis zum Speichern befristet), waypoint = Wegpunkt.
 - Rechte des Assistenten (Einstellungen): read = Lesen, write = Ändern, data area = Bereich (was der Assistent lesen darf, z. B. „Aktivitäten“), read access = Lesezugriff, free queries = Freie Abfragen (eigene SQL-Abfragen des Assistenten), document text = Dokumenttext (OCR-Text), route planning = Routenplanung, saved routes & places = Gespeicherte Routen & Orte. Routenplanung und gespeicherte Routen sind zwei Bereiche.
 - Automatisierungsregeln — light phase = Lichtphase, enable delivery = Versand freigeben, preview only = Nur Vorschau, simulate = Simulieren, weather tag = Wetter-Tag.
 - Automatisierungsregeln — dwell = Aufenthalt, inactive copy = inaktive Kopie, prepend to title = Vor den Titel setzen, append to title = An den Titel anhängen, set description = Beschreibung festlegen.

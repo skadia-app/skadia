@@ -340,22 +340,10 @@ func injectBRouterSummits(ctx context.Context, gj map[string]any, radiusM float6
 	}
 }
 
-// isPlausibleSrtmEle filters obvious sentinel/garbage values:
-//   - BRouter sentinel: ±9999 / ±99999 ("unknown" markers)
-//   - SRTM-realistic range: -500 m to +9000 m
-//   - Exactly 0.0 is treated as unreliable (BRouter "no DEM available")
+// isPlausibleSrtmEle filters markers for unknown heights. Exactly 0 is treated
+// as unreliable too, so that the elevation model is asked.
 func isPlausibleSrtmEle(ele float64) bool {
-	if ele == 0 {
-		return false
-	}
-	abs := ele
-	if abs < 0 {
-		abs = -abs
-	}
-	if abs >= 9999 {
-		return false
-	}
-	return ele > -500 && ele < 9000
+	return ele != 0 && brouterenrich.PlausibleElevation(ele)
 }
 
 // buildProfileFromInlineZ constructs an elevation_profile from per-point

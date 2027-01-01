@@ -17,6 +17,7 @@
 - Model evaluation (LLM) — reasoning effort = reasoning effort, test case = test case, requests per minute = requests per minute, interrupted = interrupted.
 - In chat, “Confirmed” records a decision and “Executed” means the operation succeeded. A count can cover the entire selection even when the card says “Details shortened”.
 - Selection for changes in chat: preview (shows which recordings are meant), selection (the agreed set with its filters), recompute (gear usage, lift values).
+- Planned route in chat: short label (such as K47, tells several suggestions apart; not the name of the route), preview (valid for a limited time until it is saved), waypoint.
 - Assistant permissions (settings): read, change (the write permissions), area (what the assistant may read, e.g. “Activities”), read access, free queries (the assistant’s own SQL queries), document text (OCR text), route planning, saved routes & places. Route planning and saved routes are two separate areas.
 - Automation rules — light phase = Light phase, enable delivery = Enable delivery, preview only = Preview only, simulate = Simulate, weather tag = weather tag.
 - Automation rules — dwell = Stay in area, inactive copy = inactive copy, prepend to title = Prepend to title, append to title = Append to title, set description = Set description.

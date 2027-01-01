@@ -64,7 +64,7 @@
     "- resolve_route_feature: Find a summit, pass, signed trail or point of interest in the imported map data by name.",
     "- resolve_route_place: Resolve a named place, street, or POI from Skadia's imported map data into candidate…",
     "- resolve_user_location: Resolve the current user's saved location tags into route-point refs with coordinates.",
-    "- search_pois_on_route: Find shared OSM POIs along a provided GeoJSON route geometry.",
+    "- search_pois_on_route: Find shared OSM POIs along a planned route or a GeoJSON line.",
     "- search_routes: Search activities by place or sport (default 365 days).",
     "- suggest_route_goal: Suggest round trips from a start point with a chosen routing profile.",
     "",

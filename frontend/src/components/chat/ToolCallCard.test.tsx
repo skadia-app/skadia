@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import '@testing-library/jest-dom'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
@@ -143,6 +144,30 @@ describe('ToolCallCard', () => {
     const button = screen.getByRole('button', { name: /update_gear_metadata.*Fehlgeschlagen/ })
     expect(button).toBeDisabled()
     expect(button).not.toHaveAttribute('aria-expanded')
+  })
+
+  // A calculated route that can only be shown says why, next to its result.
+  it('knows every reason of the server for a route that cannot be saved', () => {
+    const source = readFileSync('../services/api/internal/agent/tools/route_line.go', 'utf8')
+    const codes = [...source.matchAll(/ routeObstacle = "(\w+)"/g)].map(match => match[1])
+    expect(codes).toHaveLength(10)
+    for (const reason_code of codes) {
+      const { unmount } = render(
+        <ToolCallCard
+          call={{ call_index: 1, tool: 'plan_route', outcome: 'succeeded', reason_code, result: '{"distance_m":1200}' }}
+          active={false}
+          waiting={false}
+        />,
+      )
+      fireEvent.click(screen.getByRole('button', { name: /plan_route/ }))
+      const text = (de.chatPage.toolCard.reason as Record<string, string>)[reason_code]
+      expect(screen.getByText(text)).toBeInTheDocument()
+      expect(screen.getByText(/1200/)).toBeInTheDocument()
+      unmount()
+      for (const catalog of [en, fr, itLocale, es]) {
+        expect((catalog.chatPage.toolCard.reason as Record<string, string>)[reason_code]).toBeTruthy()
+      }
+    }
   })
 
   it('provides invalid_input, route_preview_gone and sql_grouping reason translations in all five locales', () => {

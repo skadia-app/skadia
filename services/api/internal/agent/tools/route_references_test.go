@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -18,30 +20,33 @@ import (
 // database.
 type memoryReferences struct {
 	mu       sync.Mutex
-	payloads map[string][]byte
+	payloads map[string]database.RouteReference
 }
 
-func (m *memoryReferences) issue(kind database.RouteReferenceKind, _ int, payloads [][]byte) ([]string, error) {
+func (m *memoryReferences) issue(kind database.RouteReferenceKind, _ int, payloads [][]byte) ([]database.RouteReference, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.payloads == nil {
-		m.payloads = map[string][]byte{}
+		m.payloads = map[string]database.RouteReference{}
 	}
-	ids := make([]string, len(payloads))
+	refs := make([]database.RouteReference, len(payloads))
 	for i, payload := range payloads {
-		ids[i] = uuid.NewString()
-		m.payloads[string(kind)+ids[i]] = payload
+		refs[i] = database.RouteReference{ID: uuid.NewString(), ExpiresAt: time.Date(2026, 5, 1, 8, 30, 0, 0, time.UTC), Payload: payload}
+		if kind == database.RouteReferencePreview {
+			refs[i].Label = fmt.Sprintf("K%02d", len(m.payloads)%100)
+		}
+		m.payloads[string(kind)+refs[i].ID] = refs[i]
 	}
-	return ids, nil
+	return refs, nil
 }
 
-func (m *memoryReferences) load(kind database.RouteReferenceKind, _ int, id string) ([]byte, error) {
+func (m *memoryReferences) load(kind database.RouteReferenceKind, _ int, id string) (database.RouteReference, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if payload, ok := m.payloads[string(kind)+id]; ok {
-		return payload, nil
+	if ref, ok := m.payloads[string(kind)+id]; ok {
+		return ref, nil
 	}
-	return nil, errNoReference
+	return database.RouteReference{}, errNoReference
 }
 
 // withReferences binds deps to an account with references in memory and hands
@@ -70,9 +75,11 @@ func TestPlaceReferenceRoundTrip(t *testing.T) {
 	if got, err := loadPlace(deps, refs[0]); err != nil || got != place {
 		t.Fatalf("place = %+v, %v", got, err)
 	}
-	preview := syntheticRoutePreviewResult(3, 1, false, false)
-	attachRoutePreview(deps, "user", preview, "p", "p", "1")
-	for _, raw := range []string{"", "not-a-route-ref", routeRefPrefix, routeRefPrefix + uuid.NewString(), refs[1], refs[0][len(routeRefPrefix):], routeRefPrefix + preview["route_preview_token"].(string)} {
+	preview, err := calculate(t, deps, serviceLine(shortLine, shortSums), positionsAt([2]float64{11, 48}, [2]float64{11, 48.003}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{"", "not-a-route-ref", routeRefPrefix, routeRefPrefix + uuid.NewString(), refs[1], refs[0][len(routeRefPrefix):], routeRefPrefix + preview.PreviewToken} {
 		if _, err := loadPlace(deps, raw); err != errRoutePointRef {
 			t.Errorf("%q: %v", raw, err)
 		}

@@ -64,6 +64,14 @@ domain_knowledge: |
   - For the size of the area reachable on foot within a time, use get_isochrone.
     With each size, state the hiking profile and that the time starts at the
     nearest network node, without the way there.
+  - Name the route_label when you show several planned routes. A planned route
+    with saveable=false can only be shown: tell the reason in save_obstacle.
+    was_saveable in an earlier answer proves nothing about now. A round
+    trip from suggest_route_goal cannot be saved. plan_route_between can plan
+    a new route over its via_point, which may take other ways: show its
+    measures before saving.
+  - For places along a planned route, pass its route_preview_token to
+    search_pois_on_route.
 
 tools:
   - resolve_route_place

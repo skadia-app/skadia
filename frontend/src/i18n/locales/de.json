@@ -11350,6 +11350,11 @@
           "gearUsage": "Gear-Nutzung",
           "liftStats": "Lift-Werte",
           "gearUsageMayChange": "Dabei kann sich auch die Gear-Nutzung ändern."
+        },
+        "plannedRoute": {
+          "label": "Kurzbezeichnung",
+          "waypoints": "Wegpunkte ({{count}})",
+          "validUntil": "Vorschau gültig bis"
         }
       },
       "unknown": "Entscheidung unbekannt",
@@ -11558,6 +11563,16 @@
         "execution_failed": "Das Tool konnte den Vorgang nicht abschließen.",
         "invalid_input": "Die Angaben für das Tool sind ungültig oder fehlen.",
         "route_preview_gone": "Die Routenvorschau ist nicht mehr verfügbar. Vielleicht ist die Route schon gespeichert.",
+        "route_too_many_points": "Die Route ist berechnet, hat aber zu viele Punkte zum Speichern.",
+        "route_too_long": "Die Route ist berechnet, aber zu lang zum Speichern.",
+        "route_too_large": "Die Route ist berechnet, ihr Verlauf ist aber zu groß zum Speichern.",
+        "route_several_lines": "Die Route besteht aus mehreren Teilen und lässt sich so nicht speichern.",
+        "route_via_unmatched": "Die Route führt nicht genau über alle Zwischenpunkte und lässt sich deshalb nicht speichern.",
+        "route_via_ambiguous": "Die Route kommt an einem Zwischenpunkt mehrmals vorbei. Ohne eindeutige Zuordnung lässt sie sich nicht speichern.",
+        "route_unknown_elevation": "Aufstieg oder Abstieg der Route sind nicht bekannt. Sie lässt sich deshalb nicht speichern.",
+        "route_unclear_distance": "Die Längenangaben der Route widersprechen sich. Sie lässt sich deshalb nicht speichern.",
+        "route_incomplete_details": "Die Angaben zu den Abschnitten der Route passen nicht zusammen. Sie lässt sich deshalb nicht speichern.",
+        "route_preview_unavailable": "Die Route ist berechnet, lässt sich gerade aber nicht zum Speichern vormerken.",
         "call_conflict": "Die Aufrufkennung war bereits vergeben.",
         "outcome_unknown": "Ob die Änderung gespeichert wurde, ist unklar. Prüfe es, bevor du sie erneut anforderst.",
         "timeout": "Das Zeitlimit wurde erreicht.",

@@ -1,380 +1,254 @@
 package tools
 
 import (
-	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"math"
+	"slices"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-// routePreviewSnapshot is what a preview leaves behind for saving it. A
-// typical one (500 vertices) takes about 50 KB, the largest one the geometry
-// check allows about 750 KB.
-type routePreviewSnapshot struct {
-	Hash            string               `json:"hash"`
-	GeometryGeoJSON string               `json:"geometry_geojson"`
-	ProfileKey      string               `json:"profile_key"`
-	BaseProfile     string               `json:"base_profile"`
-	ProfileVersion  string               `json:"profile_version"`
-	Metadata        routePreviewMetadata `json:"metadata"`
+// routePreview is what a calculated route leaves behind for later calls. It is
+// written once and never changed, so a saved route is the one that was shown.
+type routePreview struct {
+	ProfileLabel   string            `json:"profile_label"`
+	BaseProfile    string            `json:"base_profile"`
+	ProfileVersion string            `json:"profile_version"`
+	ProfileParams  map[string]string `json:"profile_params,omitempty"`
+	// Points are the requested points, in the order of Route.Waypoints.
+	Points []previewPoint `json:"points"`
+	// Route is complete except for its name and sport.
+	Route model.PlannedRoute `json:"route"`
 }
 
-type routePreviewMetadata struct {
-	SubSegments      json.RawMessage `json:"sub_segments,omitempty"`
-	ElevationProfile json.RawMessage `json:"elevation_profile,omitempty"`
-	Enrichment       json.RawMessage `json:"enrichment,omitempty"`
-	RoutingEngine    string          `json:"routing_engine,omitempty"`
+// previewPoint is where a point came from. Its position is in the waypoint.
+type previewPoint struct {
+	Name   string `json:"name,omitempty"`
+	Source string `json:"source"`
 }
 
-// attachRoutePreview keeps the shown route for saving and names it in the
-// result. If it cannot be kept, the route is shown all the same.
-func attachRoutePreview(deps *Deps, userID string, result map[string]any, profileKey, baseProfile, profileVersion string) {
-	geometry, err := routeGeometryGeoJSON(result)
-	if err != nil {
-		return
-	}
-	hash := routePreviewHash(userID, geometry, profileKey, baseProfile, profileVersion)
-	result["route_preview_hash"] = hash
-	result["geometry_geojson"] = geometry
-	result["route_profile_version"] = profileVersion
-	ids, ok := issueReferences(deps, database.RouteReferencePreview, previewReferenceVersion, []routePreviewSnapshot{{
-		Hash:            hash,
-		GeometryGeoJSON: geometry,
-		ProfileKey:      profileKey,
-		BaseProfile:     baseProfile,
-		ProfileVersion:  profileVersion,
-		Metadata:        routePreviewMetadataFromResult(result),
-	}})
-	if !ok {
-		result["route_preview_status"] = "not_saveable_now"
-		return
-	}
-	result["route_preview_token"] = ids[0]
+// routeAnswer is the short result of a calculation.
+type routeAnswer struct {
+	Status         string             `json:"status"`
+	VersionCheck   string             `json:"segment_version_check"`
+	ProfileKey     string             `json:"profile_key"`
+	Profile        string             `json:"routing_profile"`
+	Engine         string             `json:"routing_engine"`
+	WaypointCount  int                `json:"waypoint_count"`
+	LinePoints     int                `json:"line_point_count"`
+	DistanceM      float64            `json:"distance_m"`
+	AscentM        *float64           `json:"ascent_m,omitempty"`
+	DescentM       *float64           `json:"descent_m,omitempty"`
+	ComputedFrom   []string           `json:"computed_from_line,omitempty"`
+	StartOffsetM   float64            `json:"start_offset_m,omitempty"`
+	EndOffsetM     float64            `json:"end_offset_m,omitempty"`
+	Saveable       bool               `json:"saveable"`
+	SaveObstacle   routeObstacle      `json:"save_obstacle,omitempty"`
+	SaveLimit      map[string]float64 `json:"save_limit,omitempty"`
+	RouteLabel     string             `json:"route_label,omitempty"`
+	PreviewToken   string             `json:"route_preview_token,omitempty"`
+	PreviewExpires string             `json:"expires_at,omitempty"`
+	ResolvedPoints []string           `json:"resolved_points,omitempty"`
+	NameHint       string             `json:"name_hint,omitempty"`
 }
 
-// loadRoutePreview returns the preview a save names, if both match.
-func loadRoutePreview(deps *Deps, args savePlannedRouteArgs) (*routePreviewSnapshot, error) {
-	snapshot, err := loadReference[routePreviewSnapshot](deps, database.RouteReferencePreview, previewReferenceVersion, args.PreviewToken)
-	if errors.Is(err, errNoReference) {
-		return nil, agent.ErrRoutePreviewGone
+const (
+	routeStatusCalculated = "calculated"
+	// An offset below this is rounding of the routing service.
+	minPointOffsetM = 1
+)
+
+// sameLength reports whether two lengths can belong to the same route. The
+// service measures the ways with another formula than the route planner and in
+// whole metres, which makes a difference of up to half a percent.
+func sameLength(aM, bM float64) bool {
+	return math.Abs(aM-bM) <= 5+max(aM, bM)/100
+}
+
+// answerRoute describes a calculated route and keeps it for later calls, if it
+// can be saved as it is. Otherwise the answer says what stands in the way.
+func answerRoute(deps *Deps, request directRoute, points []routeResolverRef, route serviceRoute) (*routeAnswer, error) {
+	answer := &routeAnswer{
+		Status: routeStatusCalculated, VersionCheck: request.versionCheck,
+		ProfileKey: request.profile.key, Profile: request.profile.label, Engine: request.profile.engine(),
+		WaypointCount: len(points),
 	}
+	var size routeLineSize
+	for _, line := range route.lines {
+		size.points += len(line)
+		size.lengthM += line.lengthM()
+	}
+	answer.LinePoints = size.points
+
+	details, fits := routeDetails{}, true
+	if route.single {
+		details, fits = route.details()
+	}
+	totals := route.totals(details.profile)
+	axisM := totals.distanceM
+	if n := len(details.profile); n > 0 {
+		axisM = details.profile[n-1].DistM
+	}
+	answer.DistanceM = roundMetres(totals.distanceM)
+	answer.AscentM, answer.DescentM = roundedMetres(totals.ascentM), roundedMetres(totals.descentM)
+	answer.ComputedFrom = totals.computed
+
+	refuse := func(reason routeObstacle) (*routeAnswer, error) {
+		answer.SaveObstacle = reason
+		return answer, nil
+	}
+	if !route.single {
+		return refuse(obstacleLines)
+	}
+	line := route.lines[0]
+	answer.StartOffsetM, answer.EndOffsetM = pointOffsetM(points[0], line[0]), pointOffsetM(points[len(points)-1], line[len(line)-1])
+	geometry, err := json.Marshal(model.GeoJSONLineString{Type: "LineString", Coordinates: line.positions()})
 	if err != nil {
 		return nil, err
 	}
-	return &snapshot, snapshot.checkSaveArgs(args)
-}
+	size.bytes = len(geometry)
+	if reason := size.obstacle(); reason != "" {
+		answer.SaveLimit = size.limit()
+		return refuse(reason)
+	}
+	switch {
+	case !fits:
+		return refuse(obstacleDetails)
+	case totals.brokenDistance || !sameLength(totals.distanceM, size.lengthM) || !sameLength(totals.distanceM, axisM) || route.hasOtherWays(axisM):
+		return refuse(obstacleDistance)
+	case totals.ascentM == nil || totals.descentM == nil:
+		return refuse(obstacleElevation)
+	}
+	stops, reason := stopVertices(line, points)
+	if reason != "" {
+		return refuse(reason)
+	}
+	// From here on the length is the one the route planner shows.
+	answer.DistanceM = roundMetres(axisM)
 
-// takeRoutePreview uses up the preview of a save in its transaction. If the
-// route is not saved, the preview stays.
-func takeRoutePreview(ctx context.Context, deps *WriteExecutionDeps, userID string, args savePlannedRouteArgs) error {
-	err := deps.DB.TakeRouteReferenceTx(ctx, deps.Tx, userID, database.RouteReferencePreview, previewReferenceVersion, args.PreviewToken, func(payload []byte) error {
-		var snapshot routePreviewSnapshot
-		if json.Unmarshal(payload, &snapshot) != nil {
-			return errNoReference
+	calculated := calculatedRoute{line: line, details: details, networkM: totals.distanceM, axisM: axisM, ascentM: *totals.ascentM, descentM: *totals.descentM}
+	preview := routePreview{
+		ProfileLabel: request.profile.label, BaseProfile: request.profile.baseProfile, ProfileVersion: request.profile.version(),
+		ProfileParams: request.params, Points: previewPoints(points),
+		Route: model.PlannedRoute{
+			Profile: request.profile.key, RoutingEngine: &answer.Engine, GeometryGeoJSON: string(geometry), Waypoints: routeWaypoints(points),
+			TotalDistanceM: &axisM, TotalElevationGain: totals.ascentM, TotalElevationLoss: totals.descentM,
+		},
+	}
+	if preview.Route.Segments, err = calculated.legs(preview.Route.Waypoints, stops); err != nil {
+		return nil, err
+	}
+	if len(details.profile) > 0 {
+		if preview.Route.ElevationProfile, err = json.Marshal(details.profile); err != nil {
+			return nil, err
 		}
-		return snapshot.checkSaveArgs(args)
-	})
-	if errors.Is(err, errNoReference) {
-		return agent.ErrRoutePreviewGone
 	}
-	return err
-}
-
-func (s routePreviewSnapshot) checkSaveArgs(args savePlannedRouteArgs) error {
-	geometry, err := normalizeRouteGeometryGeoJSON(args.GeometryGeoJSON)
-	if err != nil {
-		return err
+	if preview.Route.Enrichment, err = route.enrichment(); err != nil {
+		return nil, err
 	}
-	if s.GeometryGeoJSON != geometry {
-		return fmt.Errorf("route geometry does not match preview")
-	}
-	if s.ProfileKey != args.Profile && s.BaseProfile != args.Profile {
-		return fmt.Errorf("route profile does not match preview")
-	}
-	return s.Metadata.validateSaveArgs(args)
-}
-
-func routePreviewHash(userID, geometry, profileKey, baseProfile, profileVersion string) string {
-	sum := sha256.Sum256([]byte(userID + "\x00" + geometry + "\x00" + profileKey + "\x00" + baseProfile + "\x00" + profileVersion))
-	return hex.EncodeToString(sum[:])
-}
-
-func routeGeometryGeoJSON(result map[string]any) (string, error) {
-	if result == nil {
-		return "", fmt.Errorf("route preview result missing")
-	}
-	if raw, ok := result["geometry_geojson"].(string); ok && raw != "" {
-		return normalizeRouteGeometryGeoJSON(raw)
-	}
-	if geometry, ok := result["geometry"]; ok {
-		raw, err := json.Marshal(geometry)
-		if err != nil {
-			return "", err
-		}
-		return normalizeRouteGeometryGeoJSON(string(raw))
-	}
-	features, ok := result["features"].([]any)
-	if !ok || len(features) == 0 {
-		return "", fmt.Errorf("route preview geometry missing")
-	}
-	feature, ok := features[0].(map[string]any)
+	refs, ok := issueReferences(deps, database.RouteReferencePreview, previewReferenceVersion, []routePreview{preview})
 	if !ok {
-		return "", fmt.Errorf("route preview feature invalid")
+		return refuse(obstacleStore)
 	}
-	geometry, ok := feature["geometry"]
-	if !ok {
-		return "", fmt.Errorf("route preview geometry missing")
-	}
-	raw, err := json.Marshal(geometry)
-	if err != nil {
-		return "", err
-	}
-	return normalizeRouteGeometryGeoJSON(string(raw))
+	answer.Saveable = true
+	answer.RouteLabel, answer.PreviewToken = refs[0].Label, refs[0].ID
+	answer.PreviewExpires = refs[0].ExpiresAt.UTC().Format(time.RFC3339)
+	return answer, nil
 }
 
-func normalizeRouteGeometryGeoJSON(raw string) (string, error) {
-	var doc struct {
-		Type        string          `json:"type"`
-		Coordinates json.RawMessage `json:"coordinates"`
-	}
-	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
-		return "", fmt.Errorf("invalid route geometry GeoJSON: %w", err)
-	}
-	switch doc.Type {
-	case "LineString":
-		var coords [][]float64
-		if err := json.Unmarshal(doc.Coordinates, &coords); err != nil {
-			return "", fmt.Errorf("invalid LineString coordinates: %w", err)
-		}
-		line, err := routeLine2D(coords)
-		if err != nil {
-			return "", err
-		}
-		out := struct {
-			Type        string      `json:"type"`
-			Coordinates [][]float64 `json:"coordinates"`
-		}{Type: "LineString", Coordinates: line}
-		encoded, err := json.Marshal(out)
-		if err != nil {
-			return "", err
-		}
-		if err := validateRouteGeometry(string(encoded)); err != nil {
-			return "", err
-		}
-		return string(encoded), nil
-	case "MultiLineString":
-		var coords [][][]float64
-		if err := json.Unmarshal(doc.Coordinates, &coords); err != nil {
-			return "", fmt.Errorf("invalid MultiLineString coordinates: %w", err)
-		}
-		lines := make([][][]float64, 0, len(coords))
-		for _, line := range coords {
-			line2D, err := routeLine2D(line)
-			if err != nil {
-				return "", err
+// hasOtherWays reports ways to and from the line, or a length that includes
+// them. The route planner would add them to the route.
+func (r serviceRoute) hasOtherWays(axisM float64) bool {
+	for _, name := range []string{"approach_from", "approach_to"} {
+		if way, ok := r.properties[name]; ok && way != nil {
+			if points, ok := way.([]any); !ok || len(points) > 0 {
+				return true
 			}
-			lines = append(lines, line2D)
 		}
-		out := struct {
-			Type        string        `json:"type"`
-			Coordinates [][][]float64 `json:"coordinates"`
-		}{Type: "MultiLineString", Coordinates: lines}
-		encoded, err := json.Marshal(out)
-		if err != nil {
-			return "", err
-		}
-		if err := validateRouteGeometry(string(encoded)); err != nil {
-			return "", err
-		}
-		return string(encoded), nil
-	default:
-		return "", fmt.Errorf("route geometry must be LineString or MultiLineString")
 	}
+	if raw, ok := r.properties["total_distance_m"]; ok && raw != nil {
+		m, _ := r.serviceNumber("total_distance_m")
+		return !sameLength(m, axisM)
+	}
+	return false
 }
 
-func routeLine2D(coords [][]float64) ([][]float64, error) {
-	line := make([][]float64, 0, len(coords))
-	for i, coord := range coords {
-		if len(coord) < 2 {
-			return nil, fmt.Errorf("route coordinate %d must be [lng,lat]", i)
-		}
-		line = append(line, []float64{coord[0], coord[1]})
-	}
-	return line, nil
-}
-
-func routePreviewMetadataFromResult(result map[string]any) routePreviewMetadata {
-	meta := routePreviewMetadata{}
-	if raw, ok := result["routing_engine"].(string); ok {
-		meta.RoutingEngine = raw
-	}
-	props := firstRoutePreviewProperties(result)
-	if raw, ok, _ := canonicalJSONFromAny(props["segments"]); ok {
-		meta.SubSegments = raw
-	}
-	if raw, ok, _ := canonicalJSONFromAny(result["elevation_profile"]); ok {
-		meta.ElevationProfile = raw
-	} else if raw, ok, _ := canonicalJSONFromAny(props["elevation_profile"]); ok {
-		meta.ElevationProfile = raw
-	}
-	if raw, ok, _ := routePreviewEnrichmentFromProperties(props); ok {
-		meta.Enrichment = raw
-	} else if raw, ok, _ := canonicalJSONFromAny(result["enrichment"]); ok {
-		meta.Enrichment = raw
-	}
-	return meta
-}
-
-func firstRoutePreviewProperties(result map[string]any) map[string]any {
-	features, ok := result["features"].([]any)
-	if !ok || len(features) == 0 {
-		return nil
-	}
-	feature, ok := features[0].(map[string]any)
-	if !ok {
-		return nil
-	}
-	props, _ := feature["properties"].(map[string]any)
-	return props
-}
-
-func routePreviewEnrichmentFromProperties(props map[string]any) (json.RawMessage, bool, error) {
-	if props == nil {
-		return nil, false, nil
-	}
-	enrichment := map[string]any{"enrichment_version": 1}
+// enrichment keeps what the service says about the ground, in the form the
+// route planner saves it.
+func (r serviceRoute) enrichment() (json.RawMessage, error) {
+	out := map[string]any{}
 	for _, key := range []string{
-		"forest_pct",
-		"protected_pct",
-		"forest_ranges",
-		"protected_ranges",
-		"sac_ranges",
-		"mtb_ranges",
-		"vf_ranges",
-		"vf_unknown_ranges",
-		"summits_passed",
+		"forest_pct", "protected_pct", "forest_ranges", "protected_ranges",
+		"sac_ranges", "mtb_ranges", "vf_ranges", "vf_unknown_ranges", "summits_passed",
 	} {
-		if value, exists := props[key]; exists {
-			enrichment[key] = value
+		if value, ok := r.properties[key]; ok {
+			out[key] = value
 		}
 	}
-	if len(enrichment) == 1 {
-		return nil, false, nil
+	if len(out) == 0 {
+		return nil, nil
 	}
-	return canonicalJSONFromAny(enrichment)
+	out["enrichment_version"] = 1
+	return json.Marshal(out)
 }
 
-func (meta routePreviewMetadata) validateSaveArgs(args savePlannedRouteArgs) error {
-	if raw, ok, err := routePreviewSubSegmentsFromSaveArgs(args); err != nil {
-		return err
-	} else if ok && !jsonRawEqual(raw, meta.SubSegments) {
-		return fmt.Errorf("route metadata does not match preview")
-	}
-	if raw, ok, err := canonicalJSONFromRaw(args.ElevationProfile); err != nil {
-		return err
-	} else if ok && !jsonRawEqual(raw, meta.ElevationProfile) {
-		return fmt.Errorf("route metadata does not match preview")
-	}
-	if raw, ok, err := canonicalJSONFromRaw(args.Enrichment); err != nil {
-		return err
-	} else if ok && !jsonRawEqual(raw, meta.Enrichment) {
-		return fmt.Errorf("route metadata does not match preview")
-	}
-	if args.RoutingEngine != nil && meta.RoutingEngine != "" && *args.RoutingEngine != meta.RoutingEngine {
-		return fmt.Errorf("route metadata does not match preview")
-	}
-	return nil
-}
-
-func routePreviewSubSegmentsFromSaveArgs(args savePlannedRouteArgs) (json.RawMessage, bool, error) {
-	raw, ok, err := canonicalJSONFromRaw(args.Segments)
-	if err != nil || !ok {
-		return nil, ok, err
-	}
-	var items []map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &items); err != nil {
-		return nil, false, err
-	}
-	if len(items) == 0 {
-		return nil, false, nil
-	}
-	if _, direct := items[0]["from_idx"]; direct {
-		return raw, true, nil
-	}
-	var subSegments []any
-	for _, item := range items {
-		segRaw, exists := item["sub_segments"]
-		if !exists {
-			continue
+func previewPoints(points []routeResolverRef) []previewPoint {
+	out := make([]previewPoint, len(points))
+	for i, p := range points {
+		out[i].Source = p.Source
+		if p.Source != routeRefSourceUser {
+			out[i].Name = p.Name
 		}
-		var segs []any
-		if err := json.Unmarshal(segRaw, &segs); err != nil {
-			return nil, false, err
-		}
-		subSegments = append(subSegments, segs...)
 	}
-	return canonicalJSONFromAny(subSegments)
+	return out
 }
 
-func canonicalJSONFromRaw(raw json.RawMessage) (json.RawMessage, bool, error) {
-	if len(raw) == 0 {
-		return nil, false, nil
+func pointOffsetM(p routeResolverRef, v routeVertex) float64 {
+	if m := haversineMeters(p.Lat, p.Lng, v.lat, v.lng); m >= minPointOffsetM {
+		return roundMetres(m)
 	}
-	var value any
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return nil, false, err
-	}
-	return canonicalJSONFromAny(value)
+	return 0
 }
 
-func canonicalJSONFromAny(value any) (json.RawMessage, bool, error) {
-	if isEmptyJSONValue(value) {
-		return nil, false, nil
+// roundMetres drops digits nobody measured.
+func roundMetres(m float64) float64 { return math.Round(m*10) / 10 }
+
+func roundedMetres(m *float64) *float64 {
+	if m == nil {
+		return nil
 	}
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return nil, false, err
-	}
-	var normalized any
-	if err := json.Unmarshal(raw, &normalized); err != nil {
-		return nil, false, err
-	}
-	if isEmptyJSONValue(normalized) {
-		return nil, false, nil
-	}
-	raw, err = json.Marshal(normalized)
-	if err != nil {
-		return nil, false, err
-	}
-	return raw, true, nil
+	rounded := roundMetres(*m)
+	return &rounded
 }
 
-func isEmptyJSONValue(value any) bool {
-	switch v := value.(type) {
-	case nil:
-		return true
-	case []any:
-		return len(v) == 0
-	case map[string]any:
-		return len(v) == 0
-	default:
-		return false
-	}
+// readable reports whether the call may use every point of the preview now.
+func (p routePreview) readable(rights agent.AccessRights) bool {
+	return !slices.ContainsFunc(p.Points, func(point previewPoint) bool { return !placeReadable(rights, point.Source) })
 }
 
-func jsonRawEqual(a, b json.RawMessage) bool {
-	aa, okA, errA := canonicalJSONFromRaw(a)
-	bb, okB, errB := canonicalJSONFromRaw(b)
-	if errA != nil || errB != nil || okA != okB {
-		return false
+// namesRoutePreview reports whether a call builds on an earlier preview.
+func namesRoutePreview(args json.RawMessage) bool {
+	var in struct {
+		PreviewToken json.RawMessage `json:"preview_token"`
 	}
-	if !okA {
-		return true
+	return json.Unmarshal(args, &in) == nil && len(in.PreviewToken) > 0
+}
+
+// loadRoutePreview returns a preview the call may use. A missing right looks
+// like a preview that is gone.
+func loadRoutePreview(deps *Deps, rights agent.AccessRights, token string) (routePreview, database.RouteReference, error) {
+	preview, ref, err := loadReference[routePreview](deps, database.RouteReferencePreview, previewReferenceVersion, token)
+	if errors.Is(err, errNoReference) || err == nil && (!preview.complete() || !preview.readable(rights)) {
+		return routePreview{}, ref, agent.ErrRoutePreviewGone
 	}
-	return string(aa) == string(bb)
+	return preview, ref, err
+}
+
+// complete protects against a payload that is no preview.
+func (p routePreview) complete() bool {
+	return len(p.Points) >= 2 && len(p.Points) == len(p.Route.Waypoints) && len(p.Route.Segments) == len(p.Points)-1 && p.Route.GeometryGeoJSON != "" && p.Route.TotalDistanceM != nil
 }

@@ -45,8 +45,13 @@ func historicalProjection(call HistoryToolCall) toolProjection {
 			p.Outcome = OutcomeFailed
 		}
 	}
-	if data, ok := p.Data.(map[string]any); ok && call.Tool == weatherTool {
-		p.describePastWeather(data)
+	if data, ok := p.Data.(map[string]any); ok {
+		switch call.Tool {
+		case weatherTool:
+			p.describePastWeather(data)
+		case "plan_route", "plan_route_between":
+			describePastRoute(data)
+		}
 	}
 	p.PriorAction = p.Source == SourcePriorAction
 	p.Source = SourceReplay

@@ -359,7 +359,7 @@
     },
     "save_planned_route": {
       "area": "routing",
-      "summary": "Save a planned route from a previous route preview after user confirmation.",
+      "summary": "Save the calculated route of a route_preview_token after user confirmation.",
       "write": true
     },
     "search_documents": {
@@ -377,7 +377,7 @@
     },
     "search_pois_on_route": {
       "area": "routing",
-      "summary": "Find shared OSM POIs along a provided GeoJSON route geometry."
+      "summary": "Find shared OSM POIs along a planned route or a GeoJSON line."
     },
     "search_routes": {
       "area": "routing",

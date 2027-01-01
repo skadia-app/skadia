@@ -618,7 +618,7 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 	// The consumed confirmation is authoritative for its source.
 	source = confirmedAuditSource(consumed)
 	actionCtx := database.WithWorkshopActionState(ctx)
-	done := e.completeWrite(actionCtx, tx, tool, row, req.Args, caller, source)
+	done := e.completeWrite(actionCtx, tx, tool, row, req.Args, nil, caller, source)
 	for attempt := 1; done.err != nil && attempt < actionCompletionAttempts && ctx.Err() == nil; attempt++ {
 		if tx, auditRow, err = e.beginPendingAuditTx(ctx, req); err != nil {
 			done.err = err
@@ -627,7 +627,7 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 		if tx == nil {
 			return existing(auditRow)
 		}
-		done = e.completeWrite(actionCtx, tx, tool, row, req.Args, caller, source)
+		done = e.completeWrite(actionCtx, tx, tool, row, req.Args, nil, caller, source)
 	}
 	if done.execErr != nil {
 		_ = e.audit().CompletePendingWithSource(ctx, row.UserID, row.ID, string(ActionStatusError), source, actionDetailJSON(caller, "", done.execErr.Error(), nil))
@@ -654,9 +654,9 @@ type completedWrite struct {
 // repeated: a write in tx was rolled back, and a workshop result from an
 // earlier attempt of this call (including an unchanged no-op) is preserved
 // by the workshop state in ctx.
-func (e *ExecutionEnvelope) completeWrite(ctx context.Context, tx pgx.Tx, tool *Tool, row *database.AgentAuditRow, args json.RawMessage, caller CallerContext, source string) (out completedWrite) {
+func (e *ExecutionEnvelope) completeWrite(ctx context.Context, tx pgx.Tx, tool *Tool, row *database.AgentAuditRow, args json.RawMessage, taken []byte, caller CallerContext, source string) (out completedWrite) {
 	defer tx.Rollback(context.WithoutCancel(ctx))
-	deps := &WriteExecutionDeps{Deps: e.Deps, Tx: tx, AfterCommit: &out.saved.hooks}
+	deps := &WriteExecutionDeps{Deps: e.Deps, Tx: tx, Taken: taken, AfterCommit: &out.saved.hooks}
 	out.execErr = e.Deps.DB.Accounts.InAgent(ctx, tx, func(call context.Context) error {
 		out.saved.call = call
 		var runErr error

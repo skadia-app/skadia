@@ -82,7 +82,7 @@ func loadPlace(deps *Deps, raw string) (routeResolverRef, error) {
 	if !ok {
 		return routeResolverRef{}, errRoutePointRef
 	}
-	place, err := loadReference[routeResolverRef](deps, database.RouteReferencePlace, placeReferenceVersion, id)
+	place, _, err := loadReference[routeResolverRef](deps, database.RouteReferencePlace, placeReferenceVersion, id)
 	switch {
 	case errors.Is(err, errNoReference), err == nil && !validLatLng(place.Lat, place.Lng):
 		return routeResolverRef{}, errRoutePointRef
@@ -90,6 +90,15 @@ func loadPlace(deps *Deps, raw string) (routeResolverRef, error) {
 		return routeResolverRef{}, err
 	}
 	return place, nil
+}
+
+// placeAreas are the areas somebody must be able to read to use a place of a
+// source. Public places and coordinates from the call need none.
+var placeAreas = map[string]agent.ReadScope{routeRefSourceUserLocation: agent.ScopeRoutes}
+
+func placeReadable(rights agent.AccessRights, source string) bool {
+	area, own := placeAreas[source]
+	return !own || rights.CanRead(area)
 }
 
 // loadReadablePlace also asks for the rights the call has now. A reference to
@@ -100,7 +109,7 @@ func loadReadablePlace(ctx context.Context, deps *Deps, raw string) (routeResolv
 	if err != nil {
 		return routeResolverRef{}, err
 	}
-	if place.Source == routeRefSourceUserLocation && !agent.AccessRightsFrom(ctx).CanRead(agent.ScopeRoutes) {
+	if !placeReadable(agent.AccessRightsFrom(ctx), place.Source) {
 		return routeResolverRef{}, errRoutePointRef
 	}
 	return place, nil

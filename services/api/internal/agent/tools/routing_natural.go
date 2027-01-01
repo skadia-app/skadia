@@ -93,7 +93,7 @@ func GetAgentServiceStatusTool() *Tool {
 func PlanRouteBetweenTool() *Tool {
 	return &Tool{
 		Name:        "plan_route_between",
-		Description: "Preview an A-to-B route using resolver refs or named lat/lng objects. The profile_key must come from list_routing_profiles.",
+		Description: "Preview an A-to-B route using resolver refs or named lat/lng objects. The profile_key must come from list_routing_profiles. The answer has the measures, whether the route can be saved, or why not, and a route_label that tells routes apart.",
 		InputSchema: json.RawMessage(`{"type":"object","required":["from","to","profile_key"],"properties":{"from":{"type":"object","properties":{"ref":{"type":"string"},"lat":{"type":"number"},"lng":{"type":"number"}},"additionalProperties":false},"to":{"type":"object","properties":{"ref":{"type":"string"},"lat":{"type":"number"},"lng":{"type":"number"}},"additionalProperties":false},"via":{"type":"array","maxItems":23,"items":{"type":"object","properties":{"ref":{"type":"string"},"lat":{"type":"number"},"lng":{"type":"number"}},"additionalProperties":false}},"profile_key":{"type":"string"},"profile_params":{"type":"object","additionalProperties":{"type":["string","number","boolean"]}},"name_hint":{"type":"string"}},"additionalProperties":false}`),
 		Permission:  PermissionRead,
 		IsUserOwned: false,

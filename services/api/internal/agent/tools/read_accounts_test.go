@@ -82,7 +82,8 @@ var readCases = map[string]struct{ args, has string }{
 // second account, whose data look the same, it shows none of them.
 func TestReadToolsKeepAccountsApart(t *testing.T) {
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"type": "FeatureCollection", "features": []any{}, "embedding": photoSearchVector(), "dim": 1152})
+		route := json.RawMessage(`[{"type":"Feature","geometry":{"type":"LineString","coordinates":[[11.4,47.2,600],[11.45,47.25,620]]},"properties":{}}]`)
+		_ = json.NewEncoder(w).Encode(map[string]any{"type": "FeatureCollection", "features": route, "embedding": photoSearchVector(), "dim": 1152})
 	}))
 	t.Cleanup(service.Close)
 	objects := map[string]map[string]string{}

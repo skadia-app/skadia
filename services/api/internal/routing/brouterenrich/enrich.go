@@ -71,6 +71,10 @@ func InjectWayTagEnrichment(gj map[string]any) {
 	}
 }
 
+// PlausibleElevation reports whether a height can be real. Markers for an
+// unknown height, such as -9999, are not.
+func PlausibleElevation(ele float64) bool { return ele > -500 && ele < 9000 }
+
 func ExtractCoordinates(feat map[string]any) []Coord {
 	geomRaw, ok := feat["geometry"].(map[string]any)
 	if !ok {

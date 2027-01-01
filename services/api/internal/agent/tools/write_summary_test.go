@@ -235,13 +235,16 @@ func TestWriteSummaryParamsMatchDeclaration(t *testing.T) {
 					prepared, _, err := envelope.boundPayload(ctx, tool, req)
 					return prepared, err
 				}
-				// The example is the prepared form, a request names a preview.
+				// The example is the prepared form, a request for recordings
+				// names a preview of them.
 				var fields map[string]any
 				_ = json.Unmarshal(args, &fields)
-				fields["selection_ref"] = previewRef(t, deps, fx.userID, req.SessionID, fmt.Sprintf(`{"activity_ids":["%s"]}`, fields["activity_ids"].([]any)[0]))
-				delete(fields, "activity_ids")
-				delete(fields, "tag_id")
-				req.Args, _ = json.Marshal(fields)
+				if ids, ok := fields["activity_ids"].([]any); ok {
+					fields["selection_ref"] = previewRef(t, deps, fx.userID, req.SessionID, fmt.Sprintf(`{"activity_ids":["%s"]}`, ids[0]))
+					delete(fields, "activity_ids")
+					delete(fields, "tag_id")
+					req.Args, _ = json.Marshal(fields)
+				}
 			}
 			prepared, err := prepare()
 			if err != nil {
@@ -264,30 +267,11 @@ func TestWriteSummaryParamsMatchDeclaration(t *testing.T) {
 func savedRouteExampleArgs(t *testing.T, db *database.DB, userID string) json.RawMessage {
 	t.Helper()
 	deps := (&ExecutionEnvelope{Deps: &Deps{DB: db}}).withServices(t.Context(), userID).Deps
-	geometry := `{"type":"LineString","coordinates":[[7,47],[7.1,47.1]]}`
-	result := map[string]any{
-		"type": "FeatureCollection",
-		"features": []any{map[string]any{
-			"type": "Feature",
-			"geometry": map[string]any{
-				"type":        "LineString",
-				"coordinates": []any{[]any{7.0, 47.0}, []any{7.1, 47.1}},
-			},
-			"properties": map[string]any{},
-		}},
+	answer, err := calculate(t, deps, serviceLine(shortLine, shortSums), positionsAt([2]float64{11, 48}, [2]float64{11, 48.003}))
+	if err != nil || answer.PreviewToken == "" {
+		t.Fatalf("route preview = %+v, %v", answer, err)
 	}
-	attachRoutePreview(deps, userID, result, "hiking-mountain", "hiking-mountain", "test:1")
-	token, _ := result["route_preview_token"].(string)
-	if token == "" {
-		t.Fatal("route preview token missing")
-	}
-	raw, err := json.Marshal(map[string]any{
-		"preview_token":    token,
-		"name":             "Summary Route",
-		"sport_type":       "hiking",
-		"profile":          "hiking-mountain",
-		"geometry_geojson": geometry,
-	})
+	raw, err := json.Marshal(savePlannedRouteArgs{PreviewToken: answer.PreviewToken, Name: "Summary Route", SportType: "hiking"})
 	if err != nil {
 		t.Fatal(err)
 	}

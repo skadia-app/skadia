@@ -11350,6 +11350,11 @@
           "gearUsage": "Utilisation de l’équipement",
           "liftStats": "Valeurs Lift",
           "gearUsageMayChange": "L’utilisation de l’équipement peut aussi changer."
+        },
+        "plannedRoute": {
+          "label": "Repère",
+          "waypoints": "Points de passage ({{count}})",
+          "validUntil": "Aperçu valable jusqu’à"
         }
       },
       "unknown": "Décision inconnue",
@@ -11558,6 +11563,16 @@
         "execution_failed": "L’outil n’a pas pu terminer l’opération.",
         "invalid_input": "Les paramètres de l’outil sont absents ou incorrects.",
         "route_preview_gone": "L’aperçu de l’itinéraire n’est plus disponible. L’itinéraire est peut-être déjà enregistré.",
+        "route_too_many_points": "L’itinéraire est calculé, mais il a trop de points pour être enregistré.",
+        "route_too_long": "L’itinéraire est calculé, mais il est trop long pour être enregistré.",
+        "route_too_large": "L’itinéraire est calculé, mais son tracé est trop volumineux pour être enregistré.",
+        "route_several_lines": "L’itinéraire se compose de plusieurs parties et ne peut pas être enregistré ainsi.",
+        "route_via_unmatched": "L’itinéraire ne passe pas exactement par toutes les étapes et ne peut donc pas être enregistré.",
+        "route_via_ambiguous": "L’itinéraire passe plusieurs fois par une étape. Sans correspondance claire, il ne peut pas être enregistré.",
+        "route_unknown_elevation": "Le dénivelé positif ou négatif de l’itinéraire est inconnu. Il ne peut donc pas être enregistré.",
+        "route_unclear_distance": "Les longueurs indiquées pour l’itinéraire se contredisent. Il ne peut donc pas être enregistré.",
+        "route_incomplete_details": "Les détails des sections de l’itinéraire ne concordent pas. Il ne peut donc pas être enregistré.",
+        "route_preview_unavailable": "L’itinéraire est calculé, mais il ne peut pas être conservé pour l’enregistrement pour le moment.",
         "call_conflict": "L’identifiant de l’appel était déjà utilisé.",
         "outcome_unknown": "On ignore si la modification a été enregistrée. Vérifie avant de la redemander.",
         "timeout": "Le délai est dépassé.",

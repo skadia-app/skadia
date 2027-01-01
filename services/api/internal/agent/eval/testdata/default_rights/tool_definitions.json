@@ -1905,7 +1905,7 @@
   },
   "plan_route": {
     "name": "plan_route",
-    "description": "Preview a route between [lng,lat] waypoints via the configured routing service. Never pass the coordinates of a candidate marked orientation_only: ask for an access point. The profile must be a key from list_routing_profiles. This is read-only and never saves a route. BRouter previews may include segments, way types, surfaces, SAC/MTB ranges, and trail visibility when the segment response contains those tags; coverage percentages remain unavailable on this path.",
+    "description": "Preview a route between [lng,lat] waypoints via the configured routing service. Never pass the coordinates of a candidate marked orientation_only: ask for an access point. The profile must be a key from list_routing_profiles. This is read-only and never saves a route. The answer has the measures, whether the route can be saved, or why not, and a route_label that tells routes apart. It has no line and no way types; coverage percentages remain unavailable on this path.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -1945,7 +1945,7 @@
   },
   "plan_route_between": {
     "name": "plan_route_between",
-    "description": "Preview an A-to-B route using resolver refs or named lat/lng objects. The profile_key must come from list_routing_profiles.",
+    "description": "Preview an A-to-B route using resolver refs or named lat/lng objects. The profile_key must come from list_routing_profiles. The answer has the measures, whether the route can be saved, or why not, and a route_label that tells routes apart.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -3100,26 +3100,32 @@
   },
   "save_planned_route": {
     "name": "save_planned_route",
-    "description": "Save a planned route from a previous route preview after user confirmation.",
+    "description": "Save the calculated route of a route_preview_token after user confirmation. Pass the full token of the route the user means, never its route_label or a guess. If it is unclear which route is meant, ask by length and route_label; if its token is missing or gone, plan it again.",
     "input_schema": {
-      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "preview_token",
+        "name",
+        "sport_type"
+      ],
       "properties": {
+        "preview_token": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
         "description": {
           "type": "string"
         },
-        "difficulty": {
+        "sport_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sub_type": {
           "type": "string"
-        },
-        "elevation_profile": {},
-        "enrichment": {},
-        "estimated_time_min": {
-          "type": "integer"
-        },
-        "geometry_geojson": {
-          "type": "string"
-        },
-        "is_commute": {
-          "type": "boolean"
         },
         "is_electric": {
           "type": "boolean"
@@ -3130,52 +3136,11 @@
         "is_virtual": {
           "type": "boolean"
         },
-        "name": {
-          "minLength": 1,
-          "type": "string"
-        },
-        "preview_token": {
-          "format": "uuid",
-          "type": "string"
-        },
-        "profile": {
-          "minLength": 1,
-          "type": "string"
-        },
-        "routing_engine": {
-          "type": "string"
-        },
-        "segments": {
-          "type": "array"
-        },
-        "sport_type": {
-          "minLength": 1,
-          "type": "string"
-        },
-        "sub_type": {
-          "type": "string"
-        },
-        "total_distance_m": {
-          "type": "number"
-        },
-        "total_elevation_gain": {
-          "type": "number"
-        },
-        "total_elevation_loss": {
-          "type": "number"
-        },
-        "waypoints": {
-          "type": "array"
+        "is_commute": {
+          "type": "boolean"
         }
       },
-      "required": [
-        "preview_token",
-        "name",
-        "sport_type",
-        "profile",
-        "geometry_geojson"
-      ],
-      "type": "object"
+      "additionalProperties": false
     }
   },
   "search_documents": {
@@ -3289,7 +3254,7 @@
   },
   "search_pois_on_route": {
     "name": "search_pois_on_route",
-    "description": "Find shared OSM POIs along a provided GeoJSON route geometry.",
+    "description": "Find shared OSM POIs along a planned route or a GeoJSON line. Pass exactly one of preview_token (the full route_preview_token of a planned route, never its label) and route_geometry.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -3306,13 +3271,14 @@
           "minimum": 1,
           "type": "integer"
         },
+        "preview_token": {
+          "format": "uuid",
+          "type": "string"
+        },
         "route_geometry": {
           "type": "string"
         }
       },
-      "required": [
-        "route_geometry"
-      ],
       "type": "object"
     }
   },

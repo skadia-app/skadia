@@ -13,8 +13,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
-	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 type mergeTagsArgs struct {
@@ -41,30 +39,6 @@ type startRecomputeActivitiesArgs struct {
 type preparedRecompute struct {
 	ActivityIDs []string `json:"activity_ids"`
 	Scope       []string `json:"scope"`
-}
-
-type savePlannedRouteArgs struct {
-	PreviewToken       string          `json:"preview_token"`
-	Name               string          `json:"name"`
-	Description        *string         `json:"description,omitempty"`
-	SportType          string          `json:"sport_type"`
-	SubType            *string         `json:"sub_type,omitempty"`
-	IsElectric         bool            `json:"is_electric,omitempty"`
-	IsIndoor           bool            `json:"is_indoor,omitempty"`
-	IsVirtual          bool            `json:"is_virtual,omitempty"`
-	IsCommute          bool            `json:"is_commute,omitempty"`
-	Difficulty         *string         `json:"difficulty,omitempty"`
-	Profile            string          `json:"profile"`
-	GeometryGeoJSON    string          `json:"geometry_geojson"`
-	Waypoints          json.RawMessage `json:"waypoints,omitempty"`
-	Segments           json.RawMessage `json:"segments,omitempty"`
-	TotalDistanceM     *float64        `json:"total_distance_m,omitempty"`
-	TotalElevationGain *float64        `json:"total_elevation_gain,omitempty"`
-	TotalElevationLoss *float64        `json:"total_elevation_loss,omitempty"`
-	EstimatedTimeMin   *int            `json:"estimated_time_min,omitempty"`
-	ElevationProfile   json.RawMessage `json:"elevation_profile,omitempty"`
-	Enrichment         json.RawMessage `json:"enrichment,omitempty"`
-	RoutingEngine      *string         `json:"routing_engine,omitempty"`
 }
 
 func MiscWriteTools() []*Tool {
@@ -162,22 +136,6 @@ func recomputeScope(scope []string) []string {
 		return []string{"gear_usage", "lift_stats"}
 	}
 	return scope
-}
-
-func SavePlannedRouteTool() *Tool {
-	return &Tool{
-		Name:                 "save_planned_route",
-		Description:          "Save a planned route from a previous route preview after user confirmation.",
-		InputSchema:          json.RawMessage(`{"type":"object","required":["preview_token","name","sport_type","profile","geometry_geojson"],"properties":{"preview_token":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1},"description":{"type":"string"},"sport_type":{"type":"string","minLength":1},"sub_type":{"type":"string"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"difficulty":{"type":"string"},"profile":{"type":"string","minLength":1},"geometry_geojson":{"type":"string","maxLength":500000},"waypoints":{"type":"array"},"segments":{"type":"array"},"total_distance_m":{"type":"number"},"total_elevation_gain":{"type":"number"},"total_elevation_loss":{"type":"number"},"estimated_time_min":{"type":"integer"},"elevation_profile":{},"enrichment":{},"routing_engine":{"type":"string"}},"additionalProperties":false}`),
-		Permission:           PermissionWriteSafe,
-		RequiresConfirmation: true,
-		AuditMode:            AuditWrite,
-		IsUserOwned:          true,
-		SummaryForUser:       summarizeSavePlannedRoute,
-		SummaryParams:        []string{"route"},
-		PrepareWrite:         prepareSavePlannedRoute,
-		ExecuteWrite:         executeSavePlannedRoute,
-	}
 }
 
 func decodeMergeTagsArgs(raw json.RawMessage) (mergeTagsArgs, error) {
@@ -433,131 +391,6 @@ func executeStartRecomputeActivities(ctx context.Context, deps *WriteExecutionDe
 // ID was only assigned: a job with it may never exist.
 func recomputeAccepted(jobID string, count int) map[string]any {
 	return map[string]any{"status": "accepted", "job_id": jobID, "activity_count": count, "message": "Accepted for an attempt to start. This does not prove that the recompute started."}
-}
-
-func summarizeSavePlannedRoute(_ context.Context, _ *Deps, _ string, raw json.RawMessage) (WriteSummary, error) {
-	var args savePlannedRouteArgs
-	if err := json.Unmarshal(raw, &args); err != nil {
-		return WriteSummary{}, err
-	}
-	return savePlannedRouteSummary(args.Name), nil
-}
-
-func savePlannedRouteSummary(name string) WriteSummary {
-	name = strings.TrimSpace(name)
-	return WriteSummary{
-		Text:   fmt.Sprintf("Save route '%s'", name),
-		Params: map[string]any{"route": name},
-	}
-}
-
-func prepareSavePlannedRoute(_ context.Context, deps *Deps, _ string, raw json.RawMessage) (*PreparedWrite, error) {
-	args, err := decodeSavePlannedRouteArgs(raw)
-	if err != nil {
-		return nil, err
-	}
-	snapshot, err := loadRoutePreview(deps, args)
-	if err != nil {
-		return nil, err
-	}
-	prepared, err := json.Marshal(args)
-	if err != nil {
-		return nil, err
-	}
-	return &PreparedWrite{
-		Summary:       savePlannedRouteSummary(args.Name).Text,
-		SummaryParams: savePlannedRouteSummary(args.Name).Params,
-		Preview: map[string]any{
-			"kind":             "planned_route",
-			"name":             args.Name,
-			"sport_type":       args.SportType,
-			"sub_type":         args.SubType,
-			"profile":          args.Profile,
-			"preview_hash":     snapshot.Hash,
-			"total_distance_m": args.TotalDistanceM,
-		},
-		Args: prepared,
-	}, nil
-}
-
-func executeSavePlannedRoute(ctx context.Context, deps *WriteExecutionDeps, userID string, raw json.RawMessage) (any, error) {
-	args, err := decodeSavePlannedRouteArgs(raw)
-	if err != nil {
-		return nil, err
-	}
-	route, err := args.toPlannedRoute(userID)
-	if err != nil {
-		return nil, err
-	}
-	routeID, err := deps.DB.CreateRouteTx(ctx, deps.Tx, route)
-	if err != nil {
-		return nil, err
-	}
-	// Tools cannot reach the previews; the account uses this one up.
-	if _, err := dbaccount.FollowUp(ctx, deps.Tx, func(ctx context.Context) error {
-		return takeRoutePreview(ctx, deps, userID, args)
-	}); err != nil {
-		return nil, err
-	}
-	return map[string]any{"status": "ok", "route_id": routeID}, nil
-}
-
-func decodeSavePlannedRouteArgs(raw json.RawMessage) (savePlannedRouteArgs, error) {
-	var args savePlannedRouteArgs
-	if err := json.Unmarshal(raw, &args); err != nil {
-		return args, err
-	}
-	args.Name = strings.TrimSpace(args.Name)
-	args.PreviewToken = strings.TrimSpace(args.PreviewToken)
-	args.SportType = strings.TrimSpace(args.SportType)
-	args.Profile = strings.TrimSpace(args.Profile)
-	if args.PreviewToken == "" || args.Name == "" || args.SportType == "" || args.Profile == "" {
-		return args, fmt.Errorf("preview_token, name, sport_type, and profile are required")
-	}
-	if err := validateRouteGeometry(args.GeometryGeoJSON); err != nil {
-		return args, err
-	}
-	if len(args.Waypoints) == 0 {
-		args.Waypoints = json.RawMessage(`[]`)
-	}
-	if len(args.Segments) == 0 {
-		args.Segments = json.RawMessage(`[]`)
-	}
-	return args, nil
-}
-
-func (args savePlannedRouteArgs) toPlannedRoute(userID string) (*model.PlannedRoute, error) {
-	var waypoints []model.RouteWaypoint
-	if err := json.Unmarshal(args.Waypoints, &waypoints); err != nil {
-		return nil, fmt.Errorf("decode waypoints: %w", err)
-	}
-	var segments []model.RouteSegment
-	if err := json.Unmarshal(args.Segments, &segments); err != nil {
-		return nil, fmt.Errorf("decode segments: %w", err)
-	}
-	return &model.PlannedRoute{
-		UserID:             userID,
-		Name:               args.Name,
-		Description:        args.Description,
-		SportType:          args.SportType,
-		SubType:            args.SubType,
-		IsElectric:         args.IsElectric,
-		IsIndoor:           args.IsIndoor,
-		IsVirtual:          args.IsVirtual,
-		IsCommute:          args.IsCommute,
-		Difficulty:         args.Difficulty,
-		Profile:            args.Profile,
-		GeometryGeoJSON:    args.GeometryGeoJSON,
-		Waypoints:          waypoints,
-		Segments:           segments,
-		TotalDistanceM:     args.TotalDistanceM,
-		TotalElevationGain: args.TotalElevationGain,
-		TotalElevationLoss: args.TotalElevationLoss,
-		EstimatedTimeMin:   args.EstimatedTimeMin,
-		ElevationProfile:   args.ElevationProfile,
-		Enrichment:         args.Enrichment,
-		RoutingEngine:      args.RoutingEngine,
-	}, nil
 }
 
 func appendAfterCommit(deps *WriteExecutionDeps, fn func(context.Context)) error {

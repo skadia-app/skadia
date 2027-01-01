@@ -164,6 +164,8 @@ type PreparedWrite struct {
 type WriteExecutionDeps struct {
 	*Deps
 	Tx pgx.Tx
+	// Taken is what BoundWrite.Take removed for this change.
+	Taken []byte
 	// AfterCommit work runs on its own once the action is recorded as executed.
 	// Its failures cannot change the outcome of the saved write.
 	AfterCommit *[]func(context.Context)

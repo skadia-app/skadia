@@ -190,7 +190,8 @@ var toolRights = map[string]ToolRights{
 
 	"create_routing_profile_variant": rightsIn(agent.ScopePlanning),
 
-	"save_planned_route": rightsIn(agent.ScopeRoutes),
+	// Every area a place of the preview can come from (placeAreas) belongs here.
+	"save_planned_route": rightsIn(agent.ScopeRoutes, agent.ScopePlanning),
 }
 
 // RequiredAreas returns every area a tool needs: its own and those of the
