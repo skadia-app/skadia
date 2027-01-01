@@ -2,7 +2,6 @@ package handler
 
 import (
 	"archive/zip"
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -28,21 +27,16 @@ const maxTotalExtractedBytes int64 = 4 << 30
 
 var errInvalidZones = errors.New("privacy zones not recognized")
 
-// extractZipToTempDir reads a ZIP from r (limited to maxZIPUploadBytes),
-// extracts it to a newly created temp directory bound to userID and returns
-// that directory path. The caller is responsible for removing the directory
-// when done.
-func extractZipToTempDir(r io.Reader, userID string) (string, error) {
-	return extractZipToTempDirWithExtractor(r, userID, extractZipEntry)
+// extractZipToTempDir extracts the ZIP in the first size bytes of r (at most
+// maxZIPUploadBytes) to a newly created temp directory bound to userID and
+// returns that directory path. It only reads the parts of r that it needs. The
+// caller is responsible for removing the directory when done.
+func extractZipToTempDir(r io.ReaderAt, size int64, userID string) (string, error) {
+	return extractZipToTempDirWithExtractor(r, size, userID, extractZipEntry)
 }
 
-func extractZipToTempDirWithExtractor(r io.Reader, userID string, extract func(*os.Root, *zip.File, int64) (int64, error)) (string, error) {
-	data, err := io.ReadAll(io.LimitReader(r, maxZIPUploadBytes+1))
-	if err != nil {
-		return "", fmt.Errorf("read upload: %w", err)
-	}
-
-	if len(data) > maxZIPUploadBytes {
+func extractZipToTempDirWithExtractor(r io.ReaderAt, size int64, userID string, extract func(*os.Root, *zip.File, int64) (int64, error)) (string, error) {
+	if size > maxZIPUploadBytes {
 		return "", importdiag.ErrFileTooLarge
 	}
 	tmpDir, err := importutil.CreateUserTempImportDir(userID)
@@ -61,7 +55,7 @@ func extractZipToTempDirWithExtractor(r io.Reader, userID string, extract func(*
 	}
 	defer source.Close()
 	root := source.Root
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	zr, err := zip.NewReader(r, size)
 	if err != nil {
 		_ = source.RemoveUpload()
 		return "", fmt.Errorf("open zip: %w", err)
@@ -211,14 +205,14 @@ func parseUploadedZIP(w http.ResponseWriter, r *http.Request, userID, path strin
 		return "", false
 	}
 
-	file, _, err := r.FormFile("file")
+	file, header, err := r.FormFile("file")
 	if err != nil {
 		writeZIPProblem(w, path, err)
 		return "", false
 	}
 	defer file.Close()
 
-	tmpDir, err := extractZipToTempDir(file, userID)
+	tmpDir, err := extractZipToTempDir(file, header.Size, userID)
 	if err != nil {
 		writeZIPProblem(w, path, err)
 		return "", false

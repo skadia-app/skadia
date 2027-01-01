@@ -82,7 +82,7 @@ func TestZIPExtractionPreservesStorageShortage(t *testing.T) {
 					t.Fatal(err)
 				}
 				calls := 0
-				dir, err := extractZipToTempDirWithExtractor(&archive, "owner", func(_ *os.Root, f *zip.File, _ int64) (int64, error) {
+				dir, err := extractZipToTempDirWithExtractor(bytes.NewReader(archive.Bytes()), int64(archive.Len()), "owner", func(_ *os.Root, f *zip.File, _ int64) (int64, error) {
 					calls++
 					return 0, &os.PathError{Op: "write", Path: f.Name, Err: errno}
 				})
