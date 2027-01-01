@@ -14,7 +14,7 @@ trap 'rm -rf -- "$TEST_ROOT"' EXIT
 
 # The shards each workflow must run; the workflow tests below compare the
 # matrix of each workflow with its list.
-TEST_SHARDS="handler-1 handler-2 account-modes-1 database-1 database-2 rest-3 account-modes-2 rest-1 rest-2 server-takeover"
+TEST_SHARDS="handler-1 handler-2 account-modes-1 database-1 database-2 rest-3 account-modes-2 rest-1-migrate rest-1-other rest-2 server-takeover"
 RACE_SHARDS="handler-1 handler-2 database rest-1 rest-2 rest-3 account-modes server-takeover"
 
 MODULE="example.invalid/api"
@@ -126,6 +126,24 @@ $MODULE/internal/zulu" "$(shard rest-3)" "rest-3 packages"
 # Entries of the run time table: package and seconds per line.
 rest_seconds() {
   sed -n "/^rest_seconds='$/,/^'$/p" "$SCRIPT_UNDER_TEST" | sed '1d;$d'
+}
+
+# The small fixture has only the migration package in rest-1. Add the
+# weighted package names when exercising both halves of that shard.
+weighted_shard_fixture() {
+  { printf '%s\n' "$PACKAGES"; rest_seconds | sed -E "s|^([^ ]+) .*|$MODULE/\\1|"; } | sort -u
+}
+
+test_migration_shard_partition() {
+  local fixture name
+  fixture="$(weighted_shard_fixture)"
+  local PACKAGES="$fixture"
+  assert_eq "$MODULE/internal/migrate" "$(shard rest-1-migrate)" "migration shard is one package"
+  assert_eq "$(shard rest-1 | sort)" "$(for name in rest-1-migrate rest-1-other; do shard "$name"; done | sort)" "migration and remaining packages exactly cover rest-1"
+  for name in rest-1-migrate rest-1-other; do
+    assert_eq "$(shard --test-flags rest-1)" "$(shard --test-flags "$name")" "$name retains rest-1 test flags"
+  done
+  assert_partition "split test shards cover every package once" handler-1 database-1 rest-1-migrate rest-1-other rest-2 rest-3
 }
 
 # A package that is new in the middle of the list does not move the packages
@@ -392,7 +410,9 @@ EOF
 # database and with the flags of its part ahead of the packages. Only the
 # takeover test has a longer time limit.
 test_workflows_run_every_shard() {
-  local group name names packages flags limit shards="" expected
+  local group name names packages flags limit shards="" expected fixture
+  fixture="$(weighted_shard_fixture)"
+  local PACKAGES="$fixture"
   for group in $(matrix_names "$REPO_ROOT/.github/workflows/tests.yml" group); do
     run_test_step "$group" >/dev/null || fail "the test step fails for the group $group"
     names="$(shard --shards "$group")"
@@ -408,6 +428,7 @@ test_workflows_run_every_shard() {
     assert_eq "$(printf '%s\n' "$names" | wc -l)" "$(wc -l < "$TEST_ROOT/step/log")" "number of test runs for the group $group"
   done
   assert_eq "$TEST_SHARDS" "${shards% }" "shards of tests.yml"
+  assert_eq "rest-1-migrate" "$(shard --shards migrate)" "migrate runner has the migration-only shard"
 }
 
 # Run the actual workflow step: schema preparation is ordered, while a
@@ -470,8 +491,10 @@ failed account-modes-2" "$(cat "$TEST_ROOT/step/db-state/provision.log")" "all f
 # A failed shard fails the job, whichever it is, and the others still run to
 # their end.
 test_step_fails_with_any_shard() {
-  local group names failing rc
-  for group in database rest; do
+  local group names failing rc fixture
+  fixture="$(weighted_shard_fixture)"
+  local PACKAGES="$fixture"
+  for group in database migrate rest; do
     names="$(shard --shards "$group")"
     for failing in $names; do
       rc=0
@@ -486,7 +509,9 @@ test_step_fails_with_any_shard() {
 # The compile step builds the packages of every shard of the group, and
 # stops when the shard script fails.
 test_compile_step_covers_every_shard() {
-  local dir="$TEST_ROOT/compile" group name expected
+  local dir="$TEST_ROOT/compile" group name expected fixture
+  fixture="$(weighted_shard_fixture)"
+  local PACKAGES="$fixture"
   mkdir -p "$dir/scripts" "$dir/services/api"
   cp "$SCRIPT_UNDER_TEST" "$dir/scripts/go-test-shard.sh"
   extract_step tests.yml "Compile the test binaries" "$dir/step.sh"
@@ -542,7 +567,9 @@ test_rest_shards_have_the_osm_tools() {
 }
 
 test_workflow_shards_are_known() {
-  local name
+  local name fixture
+  fixture="$(weighted_shard_fixture)"
+  local PACKAGES="$fixture"
   for name in $TEST_SHARDS $RACE_SHARDS; do
     shard "$name" >/dev/null || fail "the script rejects the shard $name"
   done

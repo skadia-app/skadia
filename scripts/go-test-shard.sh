@@ -12,7 +12,8 @@
 # side, one per line. The groups and their shards:
 #   handler   handler-1 handler-2 account-modes-1
 #   database  database-1 database-2 rest-3 account-modes-2
-#   rest      rest-1 rest-2 server-takeover
+#   migrate   rest-1-migrate
+#   rest      rest-1-other rest-2 server-takeover
 # Shards of the race detector workflow, one in each job:
 #   handler-1 handler-2 database rest-1 rest-2 rest-3 account-modes
 #   server-takeover
@@ -28,7 +29,9 @@
 # the packages listed in rest_seconds first, longest first, then all others,
 # each to the part with less time so far. A new or removed package without an
 # entry moves only packages that take no time worth mentioning. The
-# migrations package is left out: it has its own job.
+# migrations package is left out: it has its own job. The test workflow
+# runs internal/migrate separately from the other packages of rest-1,
+# while the race workflow keeps rest-1 intact.
 #
 # account-modes and server-takeover each run one test of cmd/api alone: the
 # comparison of the account modes and the takeover between two servers. Both
@@ -82,8 +85,8 @@ internal/valuecheck 6
 '
 
 usage() {
-    echo "usage: $0 [--test-flags] <handler-1|handler-2|database[-1|-2]|rest-1|rest-2|rest-3|account-modes[-1|-2]|server-takeover>" >&2
-    echo "       $0 --shards <handler|database|rest>" >&2
+    echo "usage: $0 [--test-flags] <handler-1|handler-2|database[-1|-2]|rest-1|rest-1-migrate|rest-1-other|rest-2|rest-3|account-modes[-1|-2]|server-takeover>" >&2
+    echo "       $0 --shards <handler|database|migrate|rest>" >&2
     exit 2
 }
 
@@ -94,7 +97,9 @@ if [ "${1:-}" = "--shards" ]; then
         handler) printf '%s\n' handler-1 handler-2 account-modes-1 ;;
         # The database tests are short enough for a third shard next to them.
         database) printf '%s\n' database-1 database-2 rest-3 account-modes-2 ;;
-        rest) printf '%s\n' rest-1 rest-2 server-takeover ;;
+        # Keep the slow migration package on its own runner.
+        migrate) printf '%s\n' rest-1-migrate ;;
+        rest) printf '%s\n' rest-1-other rest-2 server-takeover ;;
         *) usage ;;
     esac
     exit 0
@@ -111,8 +116,9 @@ shard="$1"
 select=()
 case "$shard" in
     database) packages=database ;;
-    rest-1 | rest-2 | rest-3)
+    rest-1 | rest-1-migrate | rest-1-other | rest-2 | rest-3)
         packages="$shard"
+        case "$shard" in rest-1-migrate | rest-1-other) packages="rest-1" ;; esac
         select=(-skip "^($modes_test|$takeover_test)\$")
         ;;
     account-modes)
@@ -209,7 +215,13 @@ case "$packages" in
     rest-*)
         split_rest
         for pkg in "${rest[@]}"; do
-            if [ "rest-${part["$pkg"]}" = "$packages" ]; then selected+=("$pkg"); fi
+            if [ "rest-${part["$pkg"]}" = "$packages" ]; then
+                case "$shard" in
+                    rest-1-migrate) [ "$pkg" = "$module/internal/migrate" ] || continue ;;
+                    rest-1-other) [ "$pkg" != "$module/internal/migrate" ] || continue ;;
+                esac
+                selected+=("$pkg")
+            fi
         done
         ;;
 esac
