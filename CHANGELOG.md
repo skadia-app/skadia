@@ -309,6 +309,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The chat assistant no longer stores health values for a day in the future or before 1900.
 - One date range applies to all charts of the health tab. Charts without data take one line, sleep is shown as hours and minutes, and days are written in your language.
 - Daily health summaries have the new fields `resting_heart_rate_7d_avg` and `resting_heart_rate_origin`. On days without a measured resting heart rate, the training load uses the seven-day average before the value of the profile.
+- The training load follows your resting heart rate. If the value of a day changes, today included, Skadia recalculates the activities of that day, whether it comes from you, a device, your Garmin account or an export archive. Before, they kept the load from the earlier value.
 - Visibility and sharing of a segment can be changed without a new version, so it keeps its leaderboard. This also works for checkpoint courses. `PUT /api/v1/segments/{id}` accepts `visibility` and `access_scope_id` on their own, and values that equal the stored ones no longer count as a change.
 - Looking up the paths and roads of an area, for example for the surface of an activity, needs less disk access. This applies to regions you import from now on, because the import stores neighbouring ways together.
 - Best efforts in activity details load much faster in accounts with many activities, most of all for activities without best efforts (#361).

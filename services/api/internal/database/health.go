@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -37,12 +38,41 @@ var dailySummaryStatement = newHealthStatement("health_daily_summary", `user_id,
 			total_calories, active_calories, bmr_calories, stress_avg, body_battery_min, body_battery_max,
 			hydration_ml, hydration_goal_ml, source_type, extra_data`)
 
+// UpsertHealthDailySummary also queues the training load of the activities that
+// used another resting pulse for their day, see writeWithLoad.
 func (db *DB) UpsertHealthDailySummary(ctx context.Context, s *model.HealthDailySummary) error {
-	return writeHealth(ctx, db.Pool, dailySummaryStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.CalendarDate, s.TotalSteps, s.StepGoal, s.TotalDistanceM,
+	if s.RestingHeartRate == nil && s.RestingHeartRate7dAvg == nil {
+		_, err := writeDailySummary(ctx, db.Pool, s)
+		return err
+	}
+	return db.writeWithLoad(ctx, s.UserID, s.CalendarDate, func(q healthWriter) (bool, error) {
+		return writeDailySummary(ctx, q, s)
+	})
+}
+
+// writeDailySummary reports whether the resting pulse of the day is another one
+// than before. That pulse is the one the training load is computed with, see
+// pmc.EffectiveThresholds: the daily value, without one the mean of seven days.
+func writeDailySummary(ctx context.Context, q healthWriter, s *model.HealthDailySummary) (pulse bool, err error) {
+	raw, err := mergeHealth(ctx, q, dailySummaryStatement.upsert, &s.Origin, s.UserID, s.CalendarDate, s.TotalSteps, s.StepGoal, s.TotalDistanceM,
 		s.ActiveSeconds, s.HighlyActiveSeconds, s.RestingHeartRate, s.RestingHeartRate7dAvg,
 		s.MinHeartRate, s.MaxHeartRate,
 		s.TotalCalories, s.ActiveCalories, s.BmrCalories, s.StressAvg, s.BodyBatteryMin, s.BodyBatteryMax,
 		s.HydrationML, s.HydrationGoalML, s.SourceType, s.ExtraData, healthMetadata(s.SourceType, &s.Origin))
+	if err != nil {
+		return false, err
+	}
+	var stored model.HealthDailySummary
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return false, err
+	}
+	if model.IsManualSource(s.SourceType) {
+		if err := json.Unmarshal(raw, s); err != nil {
+			return false, err
+		}
+	}
+	return slices.Contains(s.Origin.Changed, "resting_heart_rate") ||
+		(stored.RestingHeartRate == nil || *stored.RestingHeartRate <= 0) && slices.Contains(s.Origin.Changed, "resting_heart_rate_7d_avg"), nil
 }
 
 // --- health_sleep ---

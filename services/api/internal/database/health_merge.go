@@ -101,13 +101,15 @@ func newHealthStatement(table, columns string) healthStatement {
 		return fmt.Sprintf("to_jsonb(jsonb_populate_record(NULL::%s, %s::jsonb))", table, param)
 	}
 	patch := typedPatch("$3")
-	// The second column names the submitted fields whose stored value differs.
+	// The second column describes what became of the submitted fields, see
+	// healthOutcome.
 	returning := func(candidate string) string {
 		return fmt.Sprintf(` RETURNING (to_jsonb(current_row) - 'metric_meta') || jsonb_build_object('extra_data',current_row.extra_data::text),
-    (SELECT array_agg(k ORDER BY k)
-       FROM (SELECT to_jsonb(current_row) AS stored OFFSET 0) AS once, jsonb_each(%s) AS offered(k,v)
-      WHERE v <> 'null' AND k NOT IN ('source_type','metric_meta','title','time_of_day','created_at')
-        AND v IS DISTINCT FROM once.stored->k)`, candidate)
+    (SELECT jsonb_build_object(
+         'not_stored', jsonb_agg(k ORDER BY k) FILTER (WHERE v IS DISTINCT FROM once.stored->k),
+         'changed', jsonb_agg(k ORDER BY k) FILTER (WHERE once.stored->k IS DISTINCT FROM COALESCE(once.previous->k, 'null')))
+       FROM (SELECT to_jsonb(current_row) AS stored, to_jsonb(old) AS previous OFFSET 0) AS once, jsonb_each(%s) AS offered(k,v)
+      WHERE v <> 'null' AND k NOT IN ('source_type','metric_meta','title','time_of_day','created_at'))`, candidate)
 	}
 	list := strings.Join(fields, ", ")
 	// Both paths type the input and merge it into an empty row. On a
@@ -151,22 +153,34 @@ func checkHealthMerge(ctx context.Context, tx pgx.Tx, query string, args ...any)
 	return healthMergeError(tx.QueryRow(ctx, query, args...).Scan(nil))
 }
 
+// healthOutcome describes a write for the fields it offered, see
+// model.HealthOrigin.
+type healthOutcome struct {
+	NotStored []string `json:"not_stored"`
+	Changed   []string `json:"changed"`
+}
+
 // writeHealth runs a merge statement. An entry by a person receives the stored
 // row, so the caller can show the values that count.
 func writeHealth(ctx context.Context, q healthWriter, query, source string, origin *model.HealthOrigin, record any, args ...any) error {
+	raw, err := mergeHealth(ctx, q, query, origin, args...)
+	if err == nil && model.IsManualSource(source) {
+		err = json.Unmarshal(raw, record)
+	}
+	return err
+}
+
+// mergeHealth runs a merge statement and returns the stored row as JSON.
+func mergeHealth(ctx context.Context, q healthWriter, query string, origin *model.HealthOrigin, args ...any) ([]byte, error) {
 	var raw []byte
-	var notStored []string
-	err := q.QueryRow(ctx, query, args...).Scan(&raw, &notStored)
-	if err != nil {
-		return healthMergeError(err)
+	var outcome healthOutcome
+	if err := q.QueryRow(ctx, query, args...).Scan(&raw, &outcome); err != nil {
+		return nil, healthMergeError(err)
 	}
 	if origin != nil {
-		origin.NotStored = notStored
+		origin.NotStored, origin.Changed = outcome.NotStored, outcome.Changed
 	}
-	if model.IsManualSource(source) {
-		return json.Unmarshal(raw, record)
-	}
-	return nil
+	return raw, nil
 }
 
 // healthPatch is the JSON form of a partial sleep record with its provenance.

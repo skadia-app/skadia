@@ -19,9 +19,10 @@ type HealthOrigin struct {
 	// It can add values and correct entries of the same kind, and nothing else.
 	ByProgram bool
 
-	// NotStored lists the fields that lost to a better source. Set on return
-	// from a write.
-	NotStored []string
+	// Set on return from a write, for the fields the record offered. NotStored
+	// lost to a better source. The stored value of Changed is another one than
+	// before.
+	NotStored, Changed []string
 }
 
 // exportStateLayout is the form of a state with a time. Its length is fixed, and
