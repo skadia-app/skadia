@@ -6,7 +6,9 @@ import { buildRasterSource, hasOverlayTimes, mapLayerId } from '@/lib/mapLayerSo
 import { opacityPercentToFloat } from '@/lib/mapStyles'
 import { scaleOpacity } from '@/lib/overlayOpacity'
 import type { TimeStep } from '@/lib/wmsTime'
-import { shownZoomLevel } from '@/lib/tileTemplate'
+import { MAX_RADAR_ZOOM, RADAR_BOUNDS } from './radar/projection'
+import { radarTemplate } from './radar/protocol'
+import { shownZoomLevel, TILE_SIZE } from '@/lib/tileTemplate'
 
 /** The kinds of layers an overlay can have, with the values that make them transparent. */
 export const OPACITY_PROPERTIES = {
@@ -53,11 +55,27 @@ export function rasterOverlay(
 ): MapOverlay | null {
   const own = mapLayerId(layer)
   const id = time === null && !second ? own : `${overlayPrefix(own)}${time ?? 'current'}`
-  const source = buildRasterSource(layer, time ?? current?.value ?? null)
+  const key = time ?? current?.value ?? null
+  const radar = layer.source_kind === 'radar_composite'
+  const source: SourceSpecification | null = radar
+    ? (key && {
+        type: 'raster',
+        tiles: [radarTemplate(key)],
+        bounds: RADAR_BOUNDS,
+        tileSize: TILE_SIZE,
+        maxzoom: MAX_RADAR_ZOOM,
+        attribution: layer.attribution,
+      }) ||
+      null
+    : buildRasterSource(layer, key)
   if (!source) return null
   // One time replaces the other at once.
   const paint = hasOverlayTimes(layer) && {
-    paint: { 'raster-fade-duration': 0, 'raster-opacity-transition': { duration: 0 } },
+    paint: {
+      ...(radar && { 'raster-resampling': 'nearest' as const }),
+      'raster-fade-duration': 0,
+      'raster-opacity-transition': { duration: 0 },
+    },
   }
   return { current, sources: { [id]: source }, layers: [{ id, type: 'raster', source: id, ...paint }] }
 }

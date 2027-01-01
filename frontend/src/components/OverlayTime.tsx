@@ -1,3 +1,4 @@
+import { dateFormat } from '@/lib/format'
 import { useId, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronLeft, ChevronRight, Clock } from 'lucide-react'
@@ -74,6 +75,7 @@ function TimeSelect({ name, time, anchor, onChange, onStep, steps, format }: Tim
 }
 
 interface TimeStatusProps {
+  radar: boolean
   choice: ReturnType<typeof useTimeChoice>
   open: boolean
   /** The images of the chosen time take long. */
@@ -93,6 +95,7 @@ interface TimeStatusProps {
 /** Says what is loading and what the map or the list of times lacks. */
 function TimeStatus({
   choice,
+  radar,
   open,
   slow,
   outdated,
@@ -111,7 +114,7 @@ function TimeStatus({
   // The map still shows another time while it is loading.
   if (!slow) {
     problems.push(
-      choice.check === 'no_data' && t('map.layers.time.noData'),
+      choice.check === 'no_data' && t(radar ? 'map.layers.radar.deleted' : 'map.layers.time.noData'),
       choice.check === 'failed' && t('map.layers.time.failed'),
       // The two above say the same more precisely, and the check may still be running.
       incomplete &&
@@ -164,10 +167,16 @@ export default function OverlayTime({
 }: OverlayTimeProps) {
   const { t, i18n } = useTranslation()
   const { layer } = state
+  const radar = layer.source_kind === 'radar_composite'
   const name = displayMapLayerName(layer, t)
   const note = shippedOverlayNote(layer)
   const contentId = useId()
   const format = useMemo(() => timeFormatter(i18n.language), [i18n.language])
+  const currentLabel =
+    state.current &&
+    (radar
+      ? dateFormat({ hour: '2-digit', minute: '2-digit' }, undefined, i18n.language).format(state.current.at)
+      : format(state.current))
   const choice = useTimeChoice(state, open)
   const { service, section, steps, named, playing } = choice
   return (
@@ -189,7 +198,7 @@ export default function OverlayTime({
         <span className="min-w-0 truncate">{name}</span>{' '}
         <span className="shrink-0 tabular-nums text-neutral-900 dark:text-neutral-100">
           {named ? format(named) : t('map.layers.time.current')}
-          {!named && state.current && ` ${format(state.current)}`}
+          {!named && currentLabel && ` ${currentLabel}`}
         </span>
         <ChevronDown
           className={`ml-auto h-3.5 w-3.5 shrink-0 transition-transform ${open ? '' : 'rotate-180'}`}
@@ -222,20 +231,23 @@ export default function OverlayTime({
                 format={format}
               />
             )}
-            {(service.data?.legends.length ?? 0) > 0 && (
-              <div className="mt-1 px-1">
-                <OverlayLegend layer={layer} />
-              </div>
-            )}
-            {note && (
-              <div className="mt-1 px-1 text-[11px]">
-                <ShippedOverlayNote text={note} />
-              </div>
-            )}
+            <div className={radar ? 'max-h-[min(20rem,36dvh)] overflow-auto' : undefined}>
+              {(radar || (service.data?.legends.length ?? 0) > 0) && (
+                <div className="mt-1 px-1">
+                  <OverlayLegend layer={layer} />
+                </div>
+              )}
+              {note && (
+                <div className="mt-1 px-1 text-[11px]">
+                  <ShippedOverlayNote text={note} />
+                </div>
+              )}
+            </div>
           </>
         )}
       </div>
       <TimeStatus
+        radar={radar}
         choice={choice}
         open={open}
         slow={slow}

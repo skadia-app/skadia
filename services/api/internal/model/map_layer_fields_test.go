@@ -756,3 +756,24 @@ func TestMapLayerFields_Category(t *testing.T) {
 		t.Errorf("another kind of source: category %q (%v)", stored.Category, err)
 	}
 }
+
+func TestMapLayerFields_RadarComposite(t *testing.T) {
+	for _, scope := range []MapLayerScope{InstanceMapLayer, OwnMapLayer} {
+		_, err := NewMapLayerFields(scope, map[string]any{"role": "overlay", "name": "Radar", "source_kind": "radar_composite"}, &addressRecorder{})
+		if fieldErrorCode(err) != "invalid_source_kind" {
+			t.Errorf("%v: %v", scope, err)
+		}
+	}
+	layer := newMapLayerDefaults[InstanceMapLayer]
+	layer.Role, layer.SourceKind, layer.Name, layer.Enabled = "overlay", "radar_composite", "Radar", true
+	patch, err := PrepareMapLayerPatch(InstanceMapLayer, map[string]any{"name": "Clouds", "enabled": false, "time_mode": "wms", "max_zoom": float64(2)}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := patch.Apply(&layer); err != nil {
+		t.Fatal(err)
+	}
+	if layer.Name != "Clouds" || layer.Enabled || layer.TimeMode != "none" || layer.MaxZoom == nil || *layer.MaxZoom != 2 {
+		t.Errorf("unexpected update: %+v", layer)
+	}
+}

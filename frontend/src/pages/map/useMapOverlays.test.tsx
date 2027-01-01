@@ -9,6 +9,8 @@ import { areaFields } from '@/lib/mapLayerArea'
 import { ModalProvider } from '@/lib/modal'
 import type { FailedTile } from '@/lib/tileRetry'
 import type { TimeStep } from '@/lib/wmsTime'
+import * as protocol from '@/lib/radar/protocol'
+import { useUncoveredOverlays } from './useUncoveredOverlays'
 import { useMapOverlays } from './useMapOverlays'
 import { LONGEST_WAIT_MS, planOverlay, RENEW_MS, RETRY_MS, type ShownOverlay } from './drawOverlays'
 import { reconcileMapLayerOrder } from './mapLayerOrder'
@@ -581,6 +583,44 @@ describe('overlays on the main map', () => {
         } finally {
           clock.mockRestore()
         }
+      })
+
+      it('keeps the visible coverage key while changing times and when going back before the tiles arrive', async () => {
+        const latest = vi
+          .fn()
+          .mockResolvedValueOnce(first)
+          .mockImplementation(() => new Promise(() => {}))
+        const { change, progress, finish, sources, map } = boundMap(latest)
+        await until(() => expect(sources.has(id)).toBe(true))
+        await finish(id)
+        const coverage = vi.spyOn(protocol, 'radarUncovered').mockImplementation(key => key !== '09:50')
+        const layers = [instance(1, { source_kind: 'radar_composite' })]
+        const ref = { current: map } as unknown as MapRef
+        const check = renderHook(() => useUncoveredOverlays(ref, 1, layers, progress()))
+        expect(check.result.current).toEqual([id])
+        expect(progress().displayed[id]).toBe(first.value)
+        change({ time: '09:55' })
+        await until(() => expect(progress().current).toEqual({}))
+        expect(progress().displayed[id]).toBe(first.value)
+        check.rerender()
+        expect(check.result.current).toEqual([id])
+        change({ time: null })
+        await until(() => expect(latest).toHaveBeenCalledTimes(2))
+        await until(() => expect(progress().current[id]?.image).toEqual(first))
+        expect([...sources.keys()]).toEqual([id])
+        change({ time: '09:55' })
+        await finish(id + ':09:55')
+        change({ time: '09:50' })
+        await until(() => expect(progress().inView).toEqual({}))
+        expect(progress().displayed[id]).toBe('09:55')
+        check.rerender()
+        expect(check.result.current).toEqual([id])
+        expect(coverage).toHaveBeenLastCalledWith('09:55', expect.anything())
+        await finish(id + ':09:50')
+        check.rerender()
+        expect(check.result.current).toEqual([])
+        coverage.mockRestore()
+        expect(progress().displayed[id]).toBe('09:50')
       })
 
       it('does not pass a chosen time off as the current state while that cannot be found', async () => {

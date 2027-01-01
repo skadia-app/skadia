@@ -1,5 +1,6 @@
 // Asks the map service (WMS) of an overlay what it says about its layers at the moment.
 import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
+import { radarTimes } from './radar/images'
 import { loadMapService } from '@/lib/mapService'
 import { asksForImages, legendAddress, requestedLayers, requestedStyles } from '@/lib/mapServiceAddress'
 import type { MapServiceLayer } from '@/lib/serviceCapabilities'
@@ -30,7 +31,7 @@ export const hasOverlayService = (layer: MapLayer | UserMapLayer): boolean =>
 
 /** Whether its service may have a legend for a map. */
 export const hasOverlayLegend = (layer: MapLayer | UserMapLayer): boolean =>
-  hasOverlayService(layer) && !shippedOverlay(layer)?.withoutLegend
+  layer.source_kind === 'radar_composite' || (hasOverlayService(layer) && !shippedOverlay(layer)?.withoutLegend)
 
 /** The legends of the layers a map shows, each once. */
 function legendsOf(address: string, layers: MapServiceLayer[], names: string[]): Legend[] {
@@ -52,6 +53,7 @@ function legendsOf(address: string, layers: MapServiceLayer[], names: string[]):
 
 /** Throws when the service does not answer. */
 export async function loadOverlayService(layer: MapLayer | UserMapLayer, signal: AbortSignal): Promise<OverlayService> {
+  if (layer.source_kind === 'radar_composite') return { times: await radarTimes(signal), legends: [] }
   const address = serviceOf(layer)
   const result = await loadMapService(address, signal)
   if (result === null) throw new DOMException('stopped', 'AbortError')

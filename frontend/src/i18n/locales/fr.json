@@ -1027,7 +1027,8 @@
         "dwd_satellite": "Image satellite",
         "dwd_temperature_forecast": "Prévision de température",
         "dwd_rain_forecast": "Prévision de pluie",
-        "dwd_rain_radar": "Radar de pluie",
+        "dwd_rain_radar": "Radar de pluie Allemagne",
+        "eumetnet_radar": "Radar de pluie Europe",
         "dwd_wind_forecast": "Prévision de vent"
       },
       "notes": {
@@ -1035,6 +1036,7 @@
         "dwd_temperature_forecast": "Prévision d’un modèle pour l’Europe à 2 m de hauteur, grille d’environ 7 km. En montagne, seulement une tendance.",
         "dwd_rain_forecast": "Prévision d’un modèle pour l’Europe, pluie et neige de l’heure précédente, grille d’environ 7 km. Ici, le gris indique moins de 2 mm. En montagne, seulement une tendance.",
         "dwd_rain_radar": "Mesure pour l’Allemagne et ses environs, avec une prévision d’environ 2 heures. En gris ou au-delà : aucune donnée, pas « temps sec ». Derrière les montagnes, de la pluie peut manquer.",
+        "eumetnet_radar": "Mesure sans prévision. Gris pour les données absentes. Il peut pleuvoir en zone transparente. L’Autriche, l’Italie et une partie des Balkans ne fournissent pas de données propres. Le relief peut masquer la pluie. Les échos pâles peuvent être une pluie faible, de la neige ou des précipitations qui n’atteignent pas le sol. En dézoomant, tu peux perdre de petites averses.",
         "dwd_wind_forecast": "Prévision d’un modèle à 10 m de hauteur, grille d’environ 28 km. En montagne, seulement une tendance. L’extrémité avec les barbules pointe vers l’origine du vent. Demi-barbule {{half}}, barbule entière {{full}}, triangle {{triangle}} ; les valeurs s’additionnent. Cercle : vent presque nul."
       }
     },
@@ -1115,6 +1117,19 @@
         "outdated": "Pas encore d’état plus récent. Dernier chargement : {{time}}.",
         "noData": "Aucune donnée pour cette date (vérifié au centre de la carte).",
         "failed": "Le service ne fournit pas la carte pour cette date pour le moment."
+      },
+      "radar": {
+        "colourised": "mise en couleur",
+        "kind": "Mosaïque radar",
+        "deleted": "Aucune donnée à cette heure.",
+        "extreme": "Très fort",
+        "strong": "Fort",
+        "high": "Assez fort",
+        "moderate": "Modéré",
+        "light": "Faible à modéré",
+        "weak": "Faible",
+        "faint": "Très faible",
+        "missing": "Aucune donnée"
       },
       "legend": {
         "show": "Légende",

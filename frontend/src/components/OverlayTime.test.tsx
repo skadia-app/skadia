@@ -402,6 +402,39 @@ describe('OverlayTime', () => {
     expect(screen.queryByText(/^Ein Teil der Karte fehlt/)).not.toBeInTheDocument()
   })
 
+  it('keeps the radar legend local and distinguishes a deleted image from a place without coverage', async () => {
+    const key = ['2031/05/01/OPERA/COMP/OPERA', '20310501T1155', '0', 'DBZH.tiff'].join('@')
+    const radar = {
+      scope: 'instance',
+      is_system: true,
+      source_kind: 'radar_composite',
+      key: 'eumetnet_radar',
+      name: 'Regen',
+      time_mode: 'none',
+    } as MapLayer
+    const fetch = vi.fn(async (_address: string, init: RequestInit) =>
+      init.method === 'HEAD'
+        ? new Response(null, { status: 404 })
+        : xml(
+            `<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>${key}</Key></Contents></ListBucketResult>`,
+          ),
+    )
+    vi.stubGlobal('fetch', fetch)
+    show({ of: radar })
+    await listed(1)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    click('Legende zu Regen')
+    expect(screen.getByText('≥ 7 dBZ')).toBeVisible()
+    expect(screen.getByText('Keine Daten')).toBeVisible()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    click('Regen: frühere Zeit')
+    expect(await screen.findByText('Für diese Zeit gibt es keine Daten.')).toBeVisible()
+    expect(fetch).toHaveBeenLastCalledWith(
+      expect.stringContaining(key),
+      expect.objectContaining({ method: 'HEAD', cache: 'no-store' }),
+    )
+  })
+
   it('uses the translated name of a shipped overlay for the time controls', async () => {
     const radar = {
       ...layer,
@@ -410,10 +443,10 @@ describe('OverlayTime', () => {
       key: 'dwd_rain_radar',
       name: 'Rain radar',
     } as MapLayer
-    show({ of: radar }, 'Regenradar')
-    const select = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Zeit für Regenradar' })
+    show({ of: radar }, 'Regenradar Deutschland')
+    const select = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Zeit für Regenradar Deutschland' })
     await waitFor(() => expect(select.options).toHaveLength(4))
-    expect(screen.getByRole('slider', { name: 'Regenradar: Zeitleiste' })).toBeInTheDocument()
+    expect(screen.getByRole('slider', { name: 'Regenradar Deutschland: Zeitleiste' })).toBeInTheDocument()
   })
 
   it('tells the forecast of a shipped radar from its measurements and explains the map', async () => {

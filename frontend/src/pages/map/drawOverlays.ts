@@ -52,7 +52,7 @@ export function planOverlay(
   const { layer, time } = entry
   if (entry.latest && !isVisible(entry)) return
   if (!entry.latest || time !== null) {
-    const raster = layer.source_kind === 'raster_tiles'
+    const raster = layer.source_kind === 'raster_tiles' || layer.source_kind === 'radar_composite'
     const overlay = raster ? rasterOverlay(layer, time) : vector
     return overlay ? { ...entry, overlay } : undefined
   }

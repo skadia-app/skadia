@@ -1,10 +1,13 @@
 import { useRef, useEffect, useState, useCallback, useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
+import { localiseRadarCredit } from '@/lib/shippedOverlays'
 import { useQueryClient } from '@tanstack/react-query'
 import { useLocation } from 'react-router-dom'
 import { COVERAGE_GROUPS, coverageDrawingOrder, coverageLayerId } from '@/lib/coverageLayers'
 import { onCameraMoved } from '@/lib/mapCamera'
 import { hasOverlayTimes, mapLayerId } from '@/lib/mapLayerSource'
 import { isOwnMapLayer, isUserLayerEntryKey, userLayerEntryKey, userMapLayerId } from '@/lib/userMapLayer'
+import { radarTimes } from '@/lib/radar/images'
 import type { TimeStep } from '@/lib/wmsTime'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { useCapabilities } from '@/hooks/useCapabilities'
@@ -23,6 +26,8 @@ import type { TimeProgress } from './drawOverlays'
 import { useLayersTooFarOut } from './useLayersTooFarOut'
 import { useMapOverlays } from './useMapOverlays'
 import { useUncoveredOverlays } from './useUncoveredOverlays'
+
+const latestRadar = async (signal: AbortSignal) => (await radarTimes(signal, true))[0]
 
 const defaultOverlayState: MapOverlayState = {
   showTrailClosures: false,
@@ -46,6 +51,7 @@ export interface OverlayTimesState extends TimeProgress {
 }
 
 export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
+  const { t } = useTranslation()
   const location = useLocation()
   const queryClient = useQueryClient()
   const { data: caps } = useCapabilities()
@@ -75,9 +81,15 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
       overlayVisibility.map(({ layer, visible }) => {
         const own = isOwnMapLayer(layer)
         const opacity = (own ? undefined : sysOverlayOpacity[layer.key]) ?? layer.default_opacity ?? 100
-        return { layer, opacity, visible, time: overlayTimes[mapLayerId(layer)]?.value ?? null }
+        return {
+          layer: localiseRadarCredit(layer, t),
+          opacity,
+          visible,
+          latest: layer.source_kind === 'radar_composite' ? latestRadar : undefined,
+          time: overlayTimes[mapLayerId(layer)]?.value ?? null,
+        }
       }),
-    [overlayVisibility, sysOverlayOpacity, overlayTimes],
+    [overlayVisibility, sysOverlayOpacity, overlayTimes, t],
   )
   const { status: overlayStatus, progress } = useMapOverlays(mapRef, styleVersion, shownOverlays, applyOrderRef)
 
@@ -85,7 +97,7 @@ export function useLayerPanel(mapRef: MapRef, styleVersion: number) {
     () => overlayVisibility.filter(({ layer, visible }) => visible && hasOverlayTimes(layer)).map(({ layer }) => layer),
     [overlayVisibility],
   )
-  const uncovered = useUncoveredOverlays(mapRef, styleVersion, timedOverlays)
+  const uncovered = useUncoveredOverlays(mapRef, styleVersion, timedOverlays, progress)
 
   // Whether there is data for a chosen time is checked in the middle of the map.
   useEffect(() => {

@@ -1,4 +1,5 @@
 // The overlays every installation starts with (migration map_layers_weather).
+import type { TFunction } from 'i18next'
 import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
 
 interface ShippedOverlay {
@@ -15,6 +16,7 @@ const SHIPPED_OVERLAYS: Readonly<Record<string, ShippedOverlay | undefined>> = {
   dwd_temperature_forecast: { name: 'Temperature forecast' },
   dwd_rain_forecast: { name: 'Rain forecast' },
   dwd_rain_radar: { name: 'Rain radar', measured: true },
+  eumetnet_radar: { name: 'European rain radar' },
   dwd_wind_forecast: { name: 'Wind forecast', withoutLegend: true },
 }
 
@@ -29,3 +31,10 @@ export const shippedOverlayNote = (layer: MapLayer | UserMapLayer): string | nul
 /** Whether an overlay that shows measurements shows a forecast for the time `at`. */
 export const isForecastOf = (layer: MapLayer | UserMapLayer, at: number): boolean =>
   shippedOverlay(layer)?.measured === true && at > Date.now()
+
+/** The processing note also applies when the administrator edits the provider credit. */
+export function localiseRadarCredit(layer: MapLayer, t: TFunction): MapLayer {
+  if (layer.source_kind !== 'radar_composite') return layer
+  const attribution = [layer.attribution?.trim(), t('map.layers.radar.colourised')].filter(Boolean).join(', ')
+  return { ...layer, attribution }
+}

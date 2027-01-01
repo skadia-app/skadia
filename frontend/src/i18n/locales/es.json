@@ -1027,7 +1027,8 @@
         "dwd_satellite": "Imagen de satélite",
         "dwd_temperature_forecast": "Pronóstico de temperatura",
         "dwd_rain_forecast": "Pronóstico de lluvia",
-        "dwd_rain_radar": "Radar de lluvia",
+        "dwd_rain_radar": "Radar de lluvia de Alemania",
+        "eumetnet_radar": "Radar de lluvia de Europa",
         "dwd_wind_forecast": "Pronóstico de viento"
       },
       "notes": {
@@ -1035,6 +1036,7 @@
         "dwd_temperature_forecast": "Pronóstico de un modelo para Europa a 2 m de altura, cuadrícula de unos 7 km. En la montaña, solo una tendencia.",
         "dwd_rain_forecast": "Pronóstico de un modelo para Europa, lluvia y nieve de la hora anterior, cuadrícula de unos 7 km. Aquí el gris indica menos de 2 mm. En la montaña, solo una tendencia.",
         "dwd_rain_radar": "Medición para Alemania y alrededores, más un pronóstico de unas 2 horas. El gris y la zona exterior indican que no hay datos, no que esté seco. Detrás de las montañas puede faltar lluvia.",
+        "eumetnet_radar": "Medición sin pronóstico. El gris indica que faltan datos. Puede llover en zonas transparentes. Austria, Italia y parte de los Balcanes no aportan datos propios. Las montañas pueden ocultar lluvia. Los ecos tenues pueden ser lluvia débil, nieve o precipitación que no llega al suelo. Al alejarte puedes perder pequeños chubascos.",
         "dwd_wind_forecast": "Pronóstico de un modelo a 10 m de altura, cuadrícula de unos 28 km. En la montaña, solo una tendencia. El extremo con las barbas apunta hacia el lugar de donde viene el viento. Media barba {{half}}, barba entera {{full}}, triángulo {{triangle}}; varias se suman. Círculo: casi en calma."
       }
     },
@@ -1115,6 +1117,19 @@
         "outdated": "Aún no hay un estado más reciente. Última carga: {{time}}.",
         "noData": "No hay datos para esta fecha (comprobado en el centro del mapa).",
         "failed": "El servicio no entrega ahora mismo el mapa para esta fecha."
+      },
+      "radar": {
+        "colourised": "datos coloreados",
+        "kind": "Mosaico de radar",
+        "deleted": "No hay datos para esta hora.",
+        "extreme": "Muy fuerte",
+        "strong": "Fuerte",
+        "high": "Bastante fuerte",
+        "moderate": "Moderado",
+        "light": "Débil a moderado",
+        "weak": "Débil",
+        "faint": "Muy débil",
+        "missing": "Sin datos"
       },
       "legend": {
         "show": "Leyenda",

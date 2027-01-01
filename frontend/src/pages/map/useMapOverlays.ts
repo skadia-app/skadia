@@ -2,6 +2,7 @@ import { onlineManager, type QueryState, useQueries, type UseQueryResult } from 
 import { type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 import type { ErrorEvent } from 'maplibre-gl'
 import { mapLayerId, renderFingerprint } from '@/lib/mapLayerSource'
+import { enableRadar } from '@/lib/radar/protocol'
 import type { MapOverlay } from '@/lib/mapOverlay'
 import type { TileErrorEvent } from '@/lib/tileRetry'
 import { loadVectorOverlay, type OverlayStatus, type VectorOverlay, VectorOverlayError } from '@/lib/vectorOverlay'
@@ -184,6 +185,9 @@ export function useMapOverlays(
   shown: ShownOverlay[],
   applyOrderRef: LayerOrderRef,
 ): { status: Record<string, OverlayStatus>; progress: TimeProgress } {
+  const radar =
+    styleVersion !== 0 && shown.some(entry => entry.layer.source_kind === 'radar_composite' && isVisible(entry))
+  useEffect(() => (radar ? enableRadar() : undefined), [radar])
   const loaded = useVectorOverlays(shown)
   const images = useCurrentImages(shown, styleVersion !== 0)
   const drawnRef = useRef<OverlayStack>(new Map())

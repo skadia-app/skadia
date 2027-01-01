@@ -67,6 +67,8 @@ export function buildLayerStyle(
   const origin = resolveOrigin(options?.origin)
 
   switch (layer.source_kind) {
+    case 'radar_composite':
+      throw new Error('Radar is only available as an overlay')
     case 'raster_tiles': {
       const source = buildRasterSource(layer)
       const id = mapLayerId(layer)
