@@ -275,7 +275,9 @@ func (e *Engine) endOrphan(ctx context.Context, o orphanRow, fromReaper bool) {
 			return // the owner may still be fencing itself; wait until TakeoverAfter
 		}
 		if e.cfg.RunsTasks {
-			e.takeOver(ctx, o, legacy)
+			if e.canResume(ctx, legacy) == nil {
+				e.takeOver(ctx, o, legacy)
+			}
 			return
 		}
 		// Non-workers leave resumable jobs to a task worker. Without any
@@ -302,6 +304,20 @@ func (e *Engine) endOrphan(ctx context.Context, o orphanRow, fromReaper bool) {
 		e.metrics.ReapedOrphans.WithLabelValues("background_jobs").Inc()
 		slog.Info("tasks: orphaned job ended", "job_id", o.id, "job_type", o.jobType, "error", code)
 	}
+}
+
+// canResume asks the CanResume hook.
+func (e *Engine) canResume(ctx context.Context, job LegacyJob) error {
+	if e.hooks.CanResume == nil {
+		return nil
+	}
+	cctx, cancel := e.stmtCtx(ctx)
+	defer cancel()
+	err := e.hooks.CanResume(cctx, job)
+	if err != nil && !errors.Is(err, ErrNotThisWorker) {
+		slog.Warn("tasks: checking a job before its takeover failed", "job_id", job.ID, "job_type", job.JobType, "error", err)
+	}
+	return err
 }
 
 // taskWorkerAlive reports whether any alive worker claims tasks.

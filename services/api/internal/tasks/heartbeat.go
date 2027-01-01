@@ -318,6 +318,11 @@ func (e *Engine) resumeOwn(ctx context.Context, r ownRow) bool {
 	if !e.hooks.Resumable(job) {
 		return false
 	}
+	if err := e.canResume(ctx, job); err != nil {
+		// No peer takes a row from an alive worker, so a job this worker may
+		// not run ends; a failed check is made again.
+		return !errors.Is(err, ErrNotThisWorker)
+	}
 	cctx, cancel := e.stmtCtx(ctx)
 	tag, err := e.pool.Exec(cctx, `
 		UPDATE background_jobs SET updated_at = GREATEST(now(), updated_at + interval '1 microsecond')
