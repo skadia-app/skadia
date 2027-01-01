@@ -18,7 +18,8 @@ read a GET /api/v1/health/weight 200 has=70707
 read a GET /api/v1/workouts 200 has=$workout$
 read a GET /api/v1/workouts/$workout$ 200 has=:"Synthetic foreign=404
 read a GET /api/v1/stats/pmc?from=$from$&to=$day$ 200 has=51.5
-read a GET /api/v1/stats/power-curve 200 has=180
+# Without a period the curve starts on 1 January, after the ride in the first two weeks of a year.
+read a GET /api/v1/stats/power-curve?period=90d 200 has=180
 read a GET /api/v1/running-form/baseline 200 has="activity_count":1
 read a GET /api/v1/running-form/trend 200 has=$ride$
 read a GET /api/v1/analytics/activity-glucose 200 has=$ride$
