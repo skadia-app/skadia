@@ -159,6 +159,13 @@ function formatUsageDuration(seconds: number, locale: string, fixedHours: boolea
   return formatTime(tenth(seconds / 3600), 'hour', locale)
 }
 
+function formatElapsedDays(days: number, locale: string) {
+  // Part of a day is shown in hours or minutes instead of as "0 days".
+  if (!days || tenth(Math.abs(days) * 24) >= 24) return formatTime(Math.round(days), 'day', locale)
+  const seconds = Math.sign(days) * Math.max(Math.abs(days) * 86400, 60)
+  return formatUsageDuration(seconds, locale, false)
+}
+
 export function formatUsageMetric(
   metric: string,
   value: number | null | undefined,
@@ -175,6 +182,8 @@ export function formatUsageMetric(
     case 'duration':
       return formatUsageDuration(value, options.locale, fixedHours)
     case 'days':
+      // Days of use are counted, so a part of one is no time of day.
+      if (metric === 'elapsed_days') return formatElapsedDays(value, options.locale)
       return formatTime(Math.round(value), 'day', options.locale)
     default:
       return fmtNumber(value, {}, options.locale)
