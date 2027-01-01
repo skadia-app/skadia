@@ -64,6 +64,11 @@ def select_card(device: str) -> tuple[str, str]:
     return pci, _card_name(vendor, card.joinpath("device").read_text().strip().removeprefix("0x"))
 
 
+def hide_cards() -> None:
+    """Keep a library that loads every driver away from a broken one."""
+    os.environ["VK_DRIVER_FILES"] = "/dev/null"
+
+
 def check_opened_card(device: str) -> None:
     descriptors = (p.resolve() for p in Path("/proc/self/fd").iterdir())
     opened = {p for p in descriptors if p.name.startswith("renderD")}

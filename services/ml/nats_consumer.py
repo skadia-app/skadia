@@ -24,6 +24,7 @@ from enrichment.document_vlm import (
 )
 from enrichment.user_files import download_user_file
 from models.image_process import image_model
+from models.speech_process import speech
 from nats_analytics import _process_analytics_message as _dispatch_analytics_message
 from nats_analytics import _return_analytics_message
 from nats_document import _process_document_message as _dispatch_document_message
@@ -157,7 +158,8 @@ async def _photo_ready(subscription) -> bool:
         info = await subscription.consumer_info()
         if info.num_pending or info.num_ack_pending:
             image_model.request()
-    return await image_model.before_fetch()
+    # A short dictation goes first. The next photo follows right after it.
+    return not speech.occupies_card and await image_model.before_fetch()
 
 
 async def _return_messages(

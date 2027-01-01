@@ -11,6 +11,7 @@ from pythonjsonlogger.json import JsonFormatter
 from api.embed import router as embed_router
 from api.features import router as features_router
 from api.health import router as health_router
+from api.speech import router as speech_router
 from config import (
     ML_CALLBACK_SECRET,
     get_llm_broker_readiness,
@@ -22,6 +23,7 @@ from db import close_pool, get_pool, is_superuser
 from models.clip import text_status
 from models.image_process import image_model
 from models.model_files import image_files, text_files
+from models.speech_process import MODELS, speech
 from nats_consumer import start_consumers
 from nats_runtime import get_metrics
 
@@ -104,7 +106,9 @@ async def lifespan(app: FastAPI):
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
-        await asyncio.gather(image_model.close(), image_files.close(), text_files.close())
+        await asyncio.gather(
+            image_model.close(), image_files.close(), text_files.close(), speech.close(), speech.close_files()
+        )
 
         nc, _nc = _nc, None
         if nc and not nc.is_closed:
@@ -196,7 +200,10 @@ def require_internal_status_token(token: str | None) -> None:
 
 
 @app.get("/status")
-async def status(x_ml_callback_secret: str | None = Header(default=None, alias="X-ML-Callback-Secret")):
+async def status(
+    x_ml_callback_secret: str | None = Header(default=None, alias="X-ML-Callback-Secret"),
+    speech_model: str | None = None,
+):
     require_internal_status_token(x_ml_callback_secret)
     try:
         llm_broker = await get_llm_broker_readiness()
@@ -214,6 +221,8 @@ async def status(x_ml_callback_secret: str | None = Header(default=None, alias="
         "database_superuser": _database_superuser,
         "image_model": image_model.status(),
         "text_model": text_status(),
+        # Only the API knows which model the installation uses.
+        "speech_model": await speech.state(speech_model) if speech_model in MODELS else None,
         "llm_broker": llm_broker,
     }
 
@@ -221,6 +230,7 @@ async def status(x_ml_callback_secret: str | None = Header(default=None, alias="
 app.include_router(features_router)
 app.include_router(health_router)
 app.include_router(embed_router)
+app.include_router(speech_router)
 
 # Defensive: verify no imported router shadowed our probe endpoints.
 # Runs at import time — caught immediately if a probe path is accidentally removed

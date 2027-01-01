@@ -9,7 +9,7 @@ import numpy as np
 from config import ML_GPU_DEVICE
 from models import gpu_check, model_process, onnx_model
 from models.model_files import VISION, ModelFiles, image_files
-from models.model_process import CardError, ModelProcess, expect
+from models.model_process import CardError, ModelProcess, card_blockers, expect
 
 START_SECONDS = 120
 REST_SECONDS = 60
@@ -32,8 +32,10 @@ class ImageProcess(ModelProcess):
     work = "Photo indexing"
     script = Path(onnx_model.__file__)
 
-    def __init__(self, files: ModelFiles, device: str = "") -> None:
-        super().__init__(files, device)
+    def __init__(
+        self, files: ModelFiles, device: str = "", blockers: list[asyncio.subprocess.Process] | None = None
+    ) -> None:
+        super().__init__(files, device, blockers)
         self._rest_until = 0.0
 
     def _arguments(self) -> list[str]:
@@ -107,4 +109,4 @@ class ImageProcess(ModelProcess):
         return result.tolist()
 
 
-image_model = ImageProcess(image_files, ML_GPU_DEVICE)
+image_model = ImageProcess(image_files, ML_GPU_DEVICE, card_blockers)

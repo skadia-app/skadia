@@ -46,14 +46,22 @@ def _reason(exc: BaseException) -> str:
     return "unknown"
 
 
+# Processes of all models that survived the kill. Each can still hold graphics memory.
+card_blockers: list[asyncio.subprocess.Process] = []
+
+
 class ModelProcess:
     label = "Model"  # Names the process in log messages.
     work = "Work"  # What pauses after repeated failures on the CPU.
+    pause_seconds = PAUSE_SECONDS
     script: Path
 
-    def __init__(self, files: ModelFiles, device: str = "") -> None:
+    def __init__(
+        self, files: ModelFiles, device: str = "", blockers: list[asyncio.subprocess.Process] | None = None
+    ) -> None:
         self.files = files
         self.device = device
+        self._blockers = [] if blockers is None else blockers
         self._gpu = False
         self._card_name = ""
         self._card_reason = ""
@@ -118,6 +126,7 @@ class ModelProcess:
                 return
             if self.device:
                 self._card_reason = "crash"
+            self._blockers[:] = [old for old in self._blockers if old.returncode is None] + [process]
             # One that ended late no longer holds memory and does not count.
             self._stuck = [old for old in self._stuck if old.returncode is None] + [process]
             if len(self._stuck) >= 2:
@@ -129,9 +138,8 @@ class ModelProcess:
             await asyncio.shield(self._stopping)
 
     def _card_available(self) -> bool:
-        # A process that survived the kill can still hold graphics memory.
-        stuck = any(process.returncode is None for process in self._stuck)
-        return bool(self.device) and not stuck and monotonic() >= self._card_retry
+        blocked = any(process.returncode is None for process in self._blockers)
+        return bool(self.device) and not blocked and monotonic() >= self._card_retry
 
     def _card_failed(self, exc: BaseException, *, permanent: bool = False) -> None:
         self._card_reason = _reason(exc)
@@ -164,8 +172,8 @@ class ModelProcess:
         except BaseException as exc:
             if gpu:
                 self._card_failed(exc, permanent=isinstance(exc, ValueError))
-            else:
-                self._retry_at = monotonic() + PAUSE_SECONDS
+            elif not isinstance(exc, asyncio.CancelledError):
+                self._retry_at = monotonic() + self.pause_seconds
                 logger.error("%s process did not start on the CPU. %s pauses in this container", self.label, self.work)
             await self._discard(exc)
             raise
@@ -231,7 +239,7 @@ class ModelProcess:
         else:
             self._failures += 1
             if self._failures >= 3:
-                self._retry_at = monotonic() + PAUSE_SECONDS
+                self._retry_at = monotonic() + self.pause_seconds
                 logger.error(
                     "%s process failed repeatedly on the CPU. %s pauses in this container", self.label, self.work
                 )
