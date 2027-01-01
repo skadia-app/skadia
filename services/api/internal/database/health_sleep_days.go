@@ -12,10 +12,11 @@ import (
 )
 
 // A day holds one sleep, the one that ends on it. If several sleeps end on the
-// same day, the one from the better source counts, like for every other value,
-// and the longest of one source. A device night can therefore never displace a
-// night of the platform export. A sleep whose times a person has confirmed
-// always stays.
+// same day, the one from the better source counts, like for every other value.
+// Of two from the platform it is the one of the newer state, because the
+// platform can correct a night to a shorter one. Otherwise the longest of one
+// source counts. A device night can therefore never displace a night of the
+// platform. A sleep whose times a person has confirmed always stays.
 
 // storedSleep describes the row of one day.
 type storedSleep struct {
@@ -24,6 +25,7 @@ type storedSleep struct {
 	start  time.Time
 	end    time.Time
 	source string // source of the sleep times
+	state  string // state of the platform that named them, see model.ExportStateAt
 	rank   int    // see health_source_rank
 	fixed  bool   // a person has confirmed the sleep times
 	legacy bool   // stored before sources were recorded
@@ -50,6 +52,7 @@ func (s storedSleep) misplaced() bool {
 const storedSleepQuery = `SELECT to_char(h.calendar_date,'YYYY-MM-DD') AS day,
        to_char(h.sleep_end_utc AT TIME ZONE $4,'YYYY-MM-DD') AS wake,
        h.sleep_start_utc AS start, h.sleep_end_utc AS end, w.origin->>'source' AS source,
+       COALESCE(w.origin->>'export', '') AS state,
        health_source_rank('sleep_start_utc', w.origin) AS rank,
        health_is_confirmed('sleep_start_utc', w.origin) AS fixed, w.origin ? 'legacy' AS legacy
   FROM health_sleep h
@@ -69,7 +72,7 @@ func storedSleeps(ctx context.Context, tx pgx.Tx, userID, day string, around int
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (storedSleep, error) {
 		var s storedSleep
-		err := row.Scan(&s.day, &s.wake, &s.start, &s.end, &s.source, &s.rank, &s.fixed, &s.legacy)
+		err := row.Scan(&s.day, &s.wake, &s.start, &s.end, &s.source, &s.state, &s.rank, &s.fixed, &s.legacy)
 		return s, err
 	})
 }
@@ -115,7 +118,9 @@ func prepareSleep(ctx context.Context, tx pgx.Tx, s *model.HealthSleep) (bool, e
 			break
 		}
 	}
-	free, err := makeRoomForSleep(ctx, tx, s.UserID, s.CalendarDate, s.SourceType, *s.SleepStartUTC, *s.SleepEndUTC)
+	free, err := makeRoomForSleep(ctx, tx, s.UserID, s.CalendarDate, storedSleep{
+		source: s.SourceType, state: s.Origin.ExportState, start: *s.SleepStartUTC, end: *s.SleepEndUTC,
+	})
 	if err != nil || !free {
 		return false, err
 	}
@@ -127,20 +132,20 @@ func prepareSleep(ctx context.Context, tx pgx.Tx, s *model.HealthSleep) (bool, e
 	return true, nil
 }
 
-// makeRoomForSleep reports whether a sleep with these times may be written to
-// the day. A misplaced night moves on to its own day first, which can shift a
+// makeRoomForSleep reports whether sleep, of which the source, its state and the
+// times are set, may be written to the day. A misplaced night moves on to its own day first, which can shift a
 // chain of them. Their files may arrive later or never.
-func makeRoomForSleep(ctx context.Context, tx pgx.Tx, userID, day, source string, start, end time.Time) (bool, error) {
+func makeRoomForSleep(ctx context.Context, tx pgx.Tx, userID, day string, sleep storedSleep) (bool, error) {
 	found, err := storedSleeps(ctx, tx, userID, day, 0)
 	if err != nil || len(found) == 0 {
 		return err == nil, err
 	}
 	stored := found[0]
 	switch {
-	case stored.rank < 0 || !stored.end.After(stored.start) || stored.overlaps(start, end):
+	case stored.rank < 0 || !stored.end.After(stored.start) || stored.overlaps(sleep.start, sleep.end):
 		return true, nil // A placeholder, or the same sleep.
 	case stored.misplaced():
-		free, err := makeRoomForSleep(ctx, tx, userID, stored.wake, stored.source, stored.start, stored.end)
+		free, err := makeRoomForSleep(ctx, tx, userID, stored.wake, stored)
 		if err != nil {
 			return false, err
 		}
@@ -151,13 +156,13 @@ func makeRoomForSleep(ctx context.Context, tx pgx.Tx, userID, day, source string
 		// Days and lengths of device files can be wrong or differ from the
 		// export, so they only count between sleeps of the same rank.
 		var rank int
-		if err := tx.QueryRow(ctx, `SELECT health_source_rank('sleep_start_utc', jsonb_build_object('source', $1::text))`, source).Scan(&rank); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT health_source_rank('sleep_start_utc', jsonb_build_object('source', $1::text))`, sleep.source).Scan(&rank); err != nil {
 			return false, err
 		}
-		order := cmp.Or(cmp.Compare(stored.rank, rank),
-			cmp.Compare(stored.end.Sub(stored.start), end.Sub(start)), stored.end.Compare(end))
+		order := cmp.Or(cmp.Compare(stored.rank, rank), cmp.Compare(stored.state, sleep.state),
+			cmp.Compare(stored.end.Sub(stored.start), sleep.end.Sub(sleep.start)), stored.end.Compare(sleep.end))
 		if order > 0 {
-			slog.Info("health sleep: day already holds another sleep", "module", "health", "source", source, "stored_source", stored.source)
+			slog.Info("health sleep: day already holds another sleep", "module", "health", "source", sleep.source, "stored_source", stored.source)
 			return false, nil
 		}
 	default:
