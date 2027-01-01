@@ -165,7 +165,7 @@ func (m *multisportImport) processLegs(ctx context.Context, existing map[string]
 	for i, data := range m.sessions {
 		child, err := m.processLeg(childCtx, i, existing, oldHashes, different, replace, takenIDs)
 		if errors.Is(err, ErrDeletedRecording) {
-			m.result.DeletedLegs++
+			m.result.DeletedLegs = append(m.result.DeletedLegs, i)
 			continue
 		}
 		if err != nil {

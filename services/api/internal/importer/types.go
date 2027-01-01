@@ -43,8 +43,8 @@ type ImportOptions struct {
 	DateFrom         *time.Time
 	DateUntil        *time.Time // exclusive
 	ConflictStrategy ConflictStrategy
-	// IncludeDeleted imports recordings again whose activities were deleted.
-	// Only the Garmin export leaves them out otherwise.
+	// IncludeDeleted imports again what the account deleted. Otherwise it is left
+	// out.
 	IncludeDeleted bool
 }
 
