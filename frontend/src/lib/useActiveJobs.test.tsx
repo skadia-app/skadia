@@ -120,23 +120,6 @@ describe('invalidateQueriesForCompletedJob', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity'], refetchType: 'none' })
   })
 
-  it('invalidates activity and lift candidate lookups after lift recomputes', async () => {
-    const queryClient = new QueryClient()
-    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
-
-    invalidateQueriesForCompletedJob(
-      queryClient,
-      makeJob({
-        job_type: 'lift_recompute',
-        entity_id: 'activity-1',
-      }),
-    )
-
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity', 'activity-1'] })
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['lift-candidates', 'activity-1'] })
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['lift-candidates-inspector', 'activity-1'] })
-  })
-
   it('invalidates the detail activity after single-activity recompute-all jobs', async () => {
     const queryClient = new QueryClient()
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
@@ -658,6 +641,39 @@ describe('useActiveJobs job transitions', () => {
       }
     },
   )
+
+  it.each(['garmin_import', 'strava_import', 'komoot_import', 'data_import'])(
+    'refreshes lists, statistics and the open questions after %s',
+    job_type => {
+      const client = new QueryClient()
+      const keys = [
+        ['activities', 'x'],
+        ['calendar-activities', 'x'],
+        ['lifetime-stats', 'x'],
+        ['analytics', 'readiness'],
+        ['health', 'hrv'],
+        ['summit-collection', 'x'],
+        ['import-queue'],
+        ['import-queue-count'],
+      ]
+      for (const key of keys) client.setQueryData(key, {})
+      invalidateQueriesForCompletedJob(client, makeJob({ job_type }))
+      for (const key of keys) expect(client.getQueryState(key)?.isInvalidated, String(key)).toBe(true)
+    },
+  )
+
+  it('refreshes totals and lists after the lift detection ran again', () => {
+    const client = new QueryClient()
+    const keys = [
+      ['activity', 'a'],
+      ['activities', 'x'],
+      ['lifetime-stats', 'x'],
+      ['lift-candidates', 'a'],
+    ]
+    for (const key of keys) client.setQueryData(key, {})
+    invalidateQueriesForCompletedJob(client, makeJob({ job_type: 'lift_recompute', entity_id: 'a' }))
+    for (const key of keys) expect(client.getQueryState(key)?.isInvalidated, String(key)).toBe(true)
+  })
 
   it('refreshes the training load after a partially failed recompute', async () => {
     const job = makeJob({ job_type: 'stream_recompute', status: 'running' })

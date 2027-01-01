@@ -192,8 +192,7 @@ describe('LiftSection', () => {
       expect(confirmCall).toBeTruthy()
     })
     await waitFor(() => {
-      expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['activity', 'act-1'] })
-      expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['lift-candidates', 'act-1'] })
+      expect(invalidateSpy).not.toHaveBeenCalled()
     })
   })
 

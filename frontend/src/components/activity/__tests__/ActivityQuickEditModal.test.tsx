@@ -272,7 +272,7 @@ describe('ActivityQuickEditModal', () => {
     const user = userEvent.setup()
     const initial = activity({ sport_type: 'cycling', sub_type: 'mountain' })
     vi.mocked(fetchActivity).mockResolvedValue(initial)
-    vi.mocked(updateActivity).mockResolvedValue({ ...initial, title: 'Neu', sub_type: 'road' })
+    vi.mocked(updateActivity).mockResolvedValue({ ...initial, sub_type: 'road' })
     const client = new QueryClient()
     client.setQueryData(['segment-leaderboard', 's'], [])
     client.setQueryData(['lifetime-stats'], {})

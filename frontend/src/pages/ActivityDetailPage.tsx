@@ -12,6 +12,7 @@ import {
   useActivityMeasurements,
 } from './activities/detail/ActivityMeasurements'
 import { ActivityTrackDetail, ActivityTrackPiP, useActivityTrackDetail } from './activities/detail/ActivityTrackDetail'
+import { invalidateAfterLiftChange } from '@/lib/activityEditInvalidation'
 import { canonicalUuid } from '@/lib/uuid'
 import { ACTIVITY_DETAIL_FRESH_MS, matchesRecording, matchingGroup } from '@/lib/recordingLabels'
 import { useCurrentUserId } from '@/providers/UserProvider'
@@ -336,7 +337,7 @@ export default function ActivityDetailPage() {
                 body: JSON.stringify({ exclude_lift_subtraction: v }),
               }),
             )
-            queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
+            invalidateAfterLiftChange(queryClient, activity.id)
           }}
           onOpenReview={() => setReviewModalOpen(true)}
         />

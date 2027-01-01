@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import '@/i18n/i18n'
 import type { Activity, LiftCandidate } from '@/api/types'
+import { invalidateAfterLiftChange } from '@/lib/activityEditInvalidation'
 import { apiFetch } from '@/lib/auth'
 import { getNetActivityTotals } from '@/lib/netActivityTotals'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -64,19 +65,13 @@ export default function LiftSection({ activity, onToggleExclude, onOpenReview }:
   const confirm = useMutation({
     mutationFn: (id: string) =>
       apiFetch(`/api/v1/activities/${activityId}/lift-candidates/${id}/confirm`, { method: 'POST' }).then(throwOnError),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['lift-candidates', activityId] })
-      qc.invalidateQueries({ queryKey: ['activity', activityId] })
-    },
+    onSuccess: () => invalidateAfterLiftChange(qc, activityId),
   })
 
   const reject = useMutation({
     mutationFn: (id: string) =>
       apiFetch(`/api/v1/activities/${activityId}/lift-candidates/${id}`, { method: 'DELETE' }).then(throwOnError),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['lift-candidates', activityId] })
-      qc.invalidateQueries({ queryKey: ['activity', activityId] })
-    },
+    onSuccess: () => invalidateAfterLiftChange(qc, activityId),
   })
 
   const unconfirm = useMutation({
@@ -84,10 +79,7 @@ export default function LiftSection({ activity, onToggleExclude, onOpenReview }:
       apiFetch(`/api/v1/activities/${activityId}/lift-candidates/${id}/unconfirm`, { method: 'PATCH' }).then(
         throwOnError,
       ),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['lift-candidates', activityId] })
-      qc.invalidateQueries({ queryKey: ['activity', activityId] })
-    },
+    onSuccess: () => invalidateAfterLiftChange(qc, activityId),
   })
 
   const net = getNetActivityTotals(activity as Activity)

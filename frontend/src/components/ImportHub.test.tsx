@@ -60,11 +60,14 @@ function renderUploadPanel() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
-  return render(
-    <QueryClientProvider client={client}>
-      <ImportUploadPanel onGoToQueue={vi.fn()} onNavigate={vi.fn()} />
-    </QueryClientProvider>,
-  )
+  return {
+    client,
+    ...render(
+      <QueryClientProvider client={client}>
+        <ImportUploadPanel onGoToQueue={vi.fn()} onNavigate={vi.fn()} />
+      </QueryClientProvider>,
+    ),
+  }
 }
 
 describe('ImportHub', () => {
@@ -215,6 +218,23 @@ describe('ImportHub', () => {
     expect(await screen.findByText('Nicht unterstütztes Dateiformat')).toBeInTheDocument()
     expect(screen.getByText('export.zip')).toBeInTheDocument()
     expect(mocks.apiUpload).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [{ activity_id: 'a1' }, true],
+    [{ status: 'duplicate', activity_id: 'a1' }, false],
+  ])('refreshes activities and statistics after %o: %s', async (answer, refreshed) => {
+    mocks.apiUpload.mockResolvedValue(answer)
+    const { client, container } = renderUploadPanel()
+    const views = [['activities', 'dashboard-recent'], ['lifetime-stats', ''], ['calendar-activities']]
+    for (const key of views) client.setQueryData(key, {})
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [new File(['fit'], 'ride.fit')] } })
+    await waitFor(() => expect(mocks.apiUpload).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.queryByText(/wird verarbeitet/i)).not.toBeInTheDocument())
+    await waitFor(() =>
+      expect(views.map(key => client.getQueryState(key)?.isInvalidated)).toEqual(views.map(() => refreshed)),
+    )
   })
 
   it('accepts gzipped activity exports (.fit.gz) and reports rejected files in mixed batches', async () => {

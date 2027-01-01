@@ -7,8 +7,10 @@ import { fetchActiveJobs } from '@/api/jobs'
 import { USER_PROFILE_KEY } from '@/hooks/useUserProfile'
 import { CAPABILITIES_QUERY_KEY } from '@/hooks/useCapabilities'
 import type { ActiveJob } from '@/api/jobs'
+import { invalidateAfterLiftChange } from '@/lib/activityEditInvalidation'
 import { countingRefreshInvalidation } from '@/lib/countingInvalidation'
 import { invalidateOpenPairs } from '@/lib/fusionCacheInvalidation'
+import { invalidateImportedActivities } from '@/lib/importedActivitiesInvalidation'
 import { invalidateSportReaders } from '@/lib/sportConflictInvalidation'
 import { getJobNotificationTitle, isRuleApplyJob, isSegmentRecalculationJob, selectDisplayJobs } from '@/lib/jobLabels'
 import {
@@ -175,9 +177,7 @@ export function invalidateQueriesForCompletedJob(
   }
 
   if (job.job_type === 'lift_recompute' && job.entity_id) {
-    queryClient.invalidateQueries({ queryKey: ['activity', job.entity_id] })
-    queryClient.invalidateQueries({ queryKey: ['lift-candidates', job.entity_id] })
-    queryClient.invalidateQueries({ queryKey: ['lift-candidates-inspector', job.entity_id] })
+    invalidateAfterLiftChange(queryClient, job.entity_id)
     return
   }
 
@@ -240,13 +240,7 @@ export function invalidateQueriesForCompletedJob(
   }
 
   if (isActivityImport(job)) {
-    // An import can also correct the sport of an activity that is already there.
-    invalidateSegmentResults(queryClient)
-    invalidateOpenPairs(queryClient)
-    queryClient.invalidateQueries({ queryKey: ['activities'] })
-    invalidateGearReads(queryClient)
-    queryClient.invalidateQueries({ queryKey: ['activity-track-summary'] })
-    queryClient.invalidateQueries({ queryKey: ['summit-tile-version'] })
+    invalidateImportedActivities(queryClient)
     return
   }
 
@@ -263,14 +257,8 @@ export function invalidateQueriesForCompletedJob(
   }
 
   if (job.job_type === 'data_import') {
-    invalidateOpenPairs(queryClient)
+    invalidateImportedActivities(queryClient)
     invalidateImportedSportSettings(queryClient)
-    queryClient.invalidateQueries({ queryKey: ['activities'] })
-    queryClient.invalidateQueries({ queryKey: ['tags'] })
-    invalidateGearReads(queryClient)
-    invalidateSegmentResults(queryClient)
-    queryClient.invalidateQueries({ queryKey: ['activity-track-summary'] })
-    queryClient.invalidateQueries({ queryKey: ['summit-tile-version'] })
   }
 }
 

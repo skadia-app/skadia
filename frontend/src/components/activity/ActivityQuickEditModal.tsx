@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { setActivityDetail } from '@/lib/activityDetailCache'
+import { invalidateAfterTitleChange } from '@/lib/activityEditInvalidation'
 import { invalidateAfterCountingChange, invalidateAfterCountingEdit } from '@/lib/countingInvalidation'
 import { invalidateAfterTagAssignment } from '@/lib/tagInvalidation'
 import { invalidateSegmentResults } from '@/lib/valueCheckInvalidation'
@@ -246,6 +247,7 @@ export default function ActivityQuickEditModal({
   function invalidateSavedChanges(before: Activity, current: Activity, savedTags: boolean) {
     if (savedTags) invalidateAfterTagAssignment(queryClient, activity.id)
     invalidateAfterCountingEdit(queryClient, before, current)
+    if (before.title !== current.title) invalidateAfterTitleChange(queryClient)
   }
 
   function invalidateUnconfirmedChanges(savedTags: boolean, attempted?: ActivityQuickEditPatch) {
@@ -255,6 +257,7 @@ export default function ActivityQuickEditModal({
     } else if (attempted?.sport_type || attempted?.sub_type !== undefined || attempted?.is_electric != null) {
       invalidateSegmentResults(queryClient)
     }
+    if (attempted?.title !== undefined || attempted?.clear_title) invalidateAfterTitleChange(queryClient)
     queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
   }
 

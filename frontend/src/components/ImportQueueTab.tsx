@@ -21,6 +21,7 @@ import { fetchGear } from '@/api/gear'
 import { importReasonLabel, importRequestReason } from '@/lib/importDiagnostics'
 import { isInvalidSportTupleError, resolveSportConflict } from '@/api/sportConflict'
 import { fetchActivities } from '@/api/activities'
+import { invalidateImportReview } from '@/lib/importReviewInvalidation'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { fmtBytes, fmtDateCompact, fmtDateMedium, fmtDateNumeric } from '@/lib/format'
 import { importSourceLabel } from '@/lib/importSource'
@@ -879,11 +880,7 @@ export default function ImportQueueTab() {
     staleTime: 30_000,
   })
 
-  const onRefresh = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: ['import-queue'] })
-    queryClient.invalidateQueries({ queryKey: ['import-queue-count'] })
-    queryClient.invalidateQueries({ queryKey: ['import-queue-ignored-photos'] })
-  }, [queryClient])
+  const onRefresh = useCallback(() => invalidateImportReview(queryClient), [queryClient])
 
   const settledMutation = useMutation({
     mutationFn: () => resolveSettledSportConflicts(),

@@ -95,7 +95,7 @@ async function processMediaFiles(
   waiting: ReturnType<typeof waitingMediaFiles>,
   signal: AbortSignal,
   update: UpdateRun,
-  refetchQueueCount: () => unknown,
+  onMediaSent: () => void,
 ) {
   const files = waiting.map(({ file }) => file)
   // Entries are only appended, so positions stay valid while the request runs.
@@ -107,7 +107,7 @@ async function processMediaFiles(
     results = (await uploadMedia(files, signal)).results
     if (signal.aborted) return
     run.media.succeeded = true
-    refetchQueueCount()
+    onMediaSent()
   } catch (err) {
     if (signal.aborted) return
     const message = importRequestReason(err) ?? 'processing failed'
@@ -122,17 +122,12 @@ async function processMediaFiles(
 }
 
 /** Starts one request, or returns synchronously when the run has no work left. */
-export function processNextUpload(
-  run: UploadRun,
-  signal: AbortSignal,
-  update: UpdateRun,
-  refetchQueueCount: () => unknown,
-) {
+export function processNextUpload(run: UploadRun, signal: AbortSignal, update: UpdateRun, onMediaSent: () => void) {
   const index = run.entries.findIndex(entry => entry.state === 'waiting' && !entry.isMedia)
   const file = run.entries[index]?.file
   if (file) return processActivityFile(file, index, signal, update)
   const waiting = waitingMediaFiles(run)
-  if (waiting.length > 0) return processMediaFiles(run, waiting, signal, update, refetchQueueCount)
+  if (waiting.length > 0) return processMediaFiles(run, waiting, signal, update, onMediaSent)
 }
 
 export function finishedUploadState(run: UploadRun, t: TFunction): UploadState {
