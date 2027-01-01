@@ -23,7 +23,7 @@ export function CommitSlider({ value, onCommit, valueText, children, ...inputPro
   // The thumb was moved and that position is not handled yet.
   const moved = useRef(false)
   // The newest value on its way to the server.
-  const sent = useRef<number | null>(null)
+  const sent = useRef<{ value: number } | null>(null)
   // A held key changes the value again and again; its release stores it.
   const keyHeld = useRef(false)
 
@@ -31,14 +31,15 @@ export function CommitSlider({ value, onCommit, valueText, children, ...inputPro
     if (!moved.current) return
     moved.current = false
     const next = Number(input.value)
-    if (next === (sent.current ?? value)) {
+    if (next === (sent.current?.value ?? value)) {
       // Back where it was: nothing to keep apart from the stored value.
       if (sent.current === null) setDraft(null)
       return
     }
-    sent.current = next
+    const request = { value: next }
+    sent.current = request
     const settled = () => {
-      if (sent.current !== next) return
+      if (sent.current !== request) return
       sent.current = null
       // A slider that is being moved again keeps its position.
       if (!moved.current) setDraft(null)

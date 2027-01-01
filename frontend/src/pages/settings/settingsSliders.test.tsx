@@ -178,6 +178,36 @@ describe('settings sliders', () => {
     })
   })
 
+  it('keeps the newest slider position when an earlier save has the same value', async () => {
+    const finishes: Array<() => void> = []
+    mocks.updateImportSettings.mockImplementation(next => new Promise(resolve => finishes.push(() => resolve(next))))
+    renderSection(<ImportSettingsSection />)
+    const gps = await slider('GPS duplicate threshold')
+    const save = (value: number) => {
+      move(gps, value)
+      fireEvent.pointerUp(gps)
+    }
+
+    save(90)
+    await waitFor(() => expect(finishes).toHaveLength(1))
+    save(95)
+    save(90)
+    await act(async () => finishes[0]())
+    await waitFor(() => expect(finishes).toHaveLength(2))
+    await act(async () => finishes[1]())
+    await waitFor(() => expect(finishes).toHaveLength(3))
+    expect(gps).toHaveValue('90')
+
+    save(95)
+    await act(async () => finishes[2]())
+    await waitFor(() => expect(finishes).toHaveLength(4))
+    await act(async () => finishes[3]())
+    expect(mocks.updateImportSettings.mock.calls.map(([settings]) => settings.gps_duplicate_threshold)).toEqual([
+      90, 95, 90, 95,
+    ])
+    await waitFor(() => expect(gps).toHaveValue('95'))
+  })
+
   it('locks the import settings until they are read and offers to read them again', async () => {
     mocks.getImportSettings.mockRejectedValueOnce(new Error('offline'))
     renderSection(<ImportSettingsSection />)
