@@ -196,7 +196,7 @@ func (h *Handler) RevokeMyAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	prefix, name, alreadyRevoked, found, err := h.DB.RevokeUserAPIKey(r.Context(), userID, keyID, userID)
+	prefix, name, alreadyRevoked, found, err := h.DB.RevokeOwnAPIKey(r.Context(), userID, keyID)
 	if err != nil {
 		slog.Error("revoke my api key failed", "error", err, "user_id", userID, "key_id", keyID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})

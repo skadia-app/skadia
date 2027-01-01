@@ -186,6 +186,10 @@ func deleteForReplace(ctx context.Context, tx pgx.Tx, spec tableSpec, userID str
 		pgx.Identifier{spec.Name}.Sanitize(),
 		pgx.Identifier{userCol}.Sanitize(),
 	)
+	if spec.Name == "agent_accesses" {
+		// External accesses have keys in use, which no archive can bring back.
+		query += " AND kind = 'assistant'"
+	}
 
 	_, err := tx.Exec(ctx, query, userID)
 	if err != nil {

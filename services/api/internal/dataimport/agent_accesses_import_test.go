@@ -140,3 +140,47 @@ func testImportKeepsRights(t *testing.T, archive zipBuildOpts, failed int) {
 		t.Fatalf("read scopes = %s", scopes)
 	}
 }
+
+// External accesses belong to this installation, because no archive brings
+// their keys. An import leaves them alone and creates none.
+func TestImportLeavesExternalAccesses(t *testing.T) {
+	row := func(kind string, name any) map[string]any {
+		return map[string]any{
+			"id": uuid.NewString(), "user_id": uuid.NewString(), "kind": kind, "name": name, "read_scopes": []any{"health"},
+			"write_enabled": true, "allowed_write_tools": []any{"create_gear"},
+			"created_at": "2020-02-03T04:05:06Z", "updated_at": "2020-02-05T04:05:06Z",
+		}
+	}
+	pool := testDB(t)
+	userID := createTestUser(t, pool)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `INSERT INTO agent_accesses (user_id, kind, read_scopes) VALUES ($1, 'assistant', '["photos"]')`, userID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		WITH access AS (INSERT INTO agent_accesses (user_id, kind, name, read_scopes) VALUES ($1, 'external', 'Here', '["gear"]') RETURNING id)
+		INSERT INTO user_api_keys (user_id, name, key_prefix, key_hash, scopes, access_id)
+		SELECT $1, 'Here', 'ska_abcdefgh', md5(id::text) || md5(id::text), '{agent:access}', id FROM access`, userID); err != nil {
+		t.Fatal(err)
+	}
+	result, err := newEngine(pool).RunImport(ctx, ImportInput{
+		Source: openZipSource(t, buildExportZip(t, zipBuildOpts{agentAccesses: []map[string]any{
+			row("external", "Elsewhere"), row("assistant", nil), row("external", "Elsewhere too"),
+		}})), TargetUserID: userID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.EntitiesFailed != 0 || result.EntitiesSkipped != 2 || strings.Count(strings.Join(result.Warnings, "\n"), "an external access needs a new key") != 2 {
+		t.Errorf("failed %d, skipped %d, warnings %v", result.EntitiesFailed, result.EntitiesSkipped, result.Warnings)
+	}
+	var got string
+	if err := pool.QueryRow(ctx, `
+		SELECT string_agg(concat_ws(' ', a.kind, a.name, a.read_scopes, k.revoked_at IS NULL AND k.id IS NOT NULL), ', ' ORDER BY a.kind)
+		FROM agent_accesses a LEFT JOIN user_api_keys k ON k.access_id = a.id WHERE a.user_id = $1`, userID).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := `assistant ["health"] f, external Here ["gear"] t`; got != want {
+		t.Fatalf("accesses = %s\nwant       %s", got, want)
+	}
+}
