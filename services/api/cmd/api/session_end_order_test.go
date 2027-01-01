@@ -114,8 +114,14 @@ func TestEndedSessionsAndIssuedCredentials(t *testing.T) {
 			{name: "sessions ended", action: "revoke-sessions", table: sessions, sessions: true},
 			{name: "deactivated", action: "deactivate", table: sessions, sessions: true},
 		} {
-			for _, issue := range []string{"key", "refresh", "sign-in"} {
-				if issue == "key" && !end.keys || issue != "key" && !end.sessions {
+			for _, issue := range []string{"key", "agent access", "key of an agent access", "refresh", "sign-in"} {
+				issuesKey := issue != "refresh" && issue != "sign-in"
+				if issuesKey && !end.keys || !issuesKey && !end.sessions {
+					continue
+				}
+				// Losing the administration ends the keys for it, which the key
+				// of an agent access never is.
+				if end.admin && issuesKey && issue != "key" {
 					continue
 				}
 				for _, issueFirst := range []bool{true, false} {
@@ -128,6 +134,11 @@ func TestEndedSessionsAndIssuedCredentials(t *testing.T) {
 						}
 						// The revocation needs a key to pause at.
 						s.must(t, "POST", "auth/api-keys", token, keyBody)
+						var accessPath string
+						if issue == "key of an agent access" {
+							access := s.must(t, "POST", "agent/accesses", token, `{"name":"Agent","read_scopes":[],"expires_in_days":1}`)
+							accessPath = "agent/accesses/" + access["access"].(map[string]any)["id"].(string) + "/key"
+						}
 
 						startEnd := func() <-chan sessionAnswer {
 							return s.start(t, "POST", "admin/users/"+id+"/"+end.action, admin, end.body, nil)
@@ -136,6 +147,10 @@ func TestEndedSessionsAndIssuedCredentials(t *testing.T) {
 							switch issue {
 							case "key":
 								return other.start(t, "POST", "auth/api-keys", token, keyBody, nil)
+							case "agent access":
+								return other.start(t, "POST", "agent/accesses", token, `{"name":"Agent","read_scopes":[],"expires_in_days":1}`, nil)
+							case "key of an agent access":
+								return other.start(t, "POST", accessPath, token, `{"expires_in_days":1}`, nil)
 							case "refresh":
 								return other.start(t, "POST", "auth/refresh", "", "", web)
 							default:
@@ -144,7 +159,7 @@ func TestEndedSessionsAndIssuedCredentials(t *testing.T) {
 						}
 						first, second, event, table := startEnd, startIssue, "UPDATE", end.table
 						if issueFirst {
-							first, second, event, table = startIssue, startEnd, "INSERT", map[bool]string{true: keys, false: sessions}[issue == "key"]
+							first, second, event, table = startIssue, startEnd, "INSERT", map[bool]string{true: keys, false: sessions}[issuesKey]
 						}
 
 						waiting, resume := pauseRows(t, fixture, event, table, id)
@@ -188,7 +203,7 @@ func TestEndedSessionsAndIssuedCredentials(t *testing.T) {
 						if ended.code != http.StatusOK {
 							t.Fatalf("end: %d %v", ended.code, ended.body)
 						}
-						if issue == "key" {
+						if issuesKey {
 							if end.sessions && !issueFirst && issued.code != http.StatusUnauthorized {
 								t.Errorf("key for an ended session: %d %v, want 401", issued.code, issued.body)
 							}

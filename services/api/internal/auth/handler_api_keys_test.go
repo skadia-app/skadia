@@ -127,6 +127,7 @@ func TestAPIKeys_SelfServiceCRUDAndValidation(t *testing.T) {
 		wantErr  string
 	}{
 		{"blank name", userID, false, `{"name":"   ","scopes":["activities:upload"]}`, http.StatusBadRequest, "invalid_name"},
+		{"name with a zero character", userID, false, `{"name":"a\u0000b","scopes":["activities:upload"]}`, http.StatusBadRequest, "invalid_name"},
 		{"empty scopes", userID, false, `{"name":"Key","scopes":[]}`, http.StatusBadRequest, "invalid_scopes"},
 		{"unknown scope", userID, false, `{"name":"Key","scopes":["nope:read"]}`, http.StatusBadRequest, "invalid_scopes"},
 		{"non-admin admin scope", userID, false, `{"name":"Key","scopes":["admin:ops"]}`, http.StatusForbidden, "admin_scope_forbidden"},

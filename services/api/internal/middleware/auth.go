@@ -184,13 +184,6 @@ func (j *JWTAuth) getTouchSem() chan struct{} {
 	return j.touchSem
 }
 
-func (j *JWTAuth) apiKeysEnabled() bool {
-	if j.settings == nil {
-		return true
-	}
-	return j.settings.Get("auth.api_keys_enabled").Value != "false"
-}
-
 // Middleware accepts either an HS256 JWT or a scoped ska_ API key.
 func (j *JWTAuth) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -349,7 +342,7 @@ func (j *JWTAuth) authenticateJWT(w http.ResponseWriter, r *http.Request, tokenS
 }
 
 func (j *JWTAuth) authenticateAPIKey(w http.ResponseWriter, r *http.Request, rawToken string, next http.Handler) {
-	if !j.apiKeysEnabled() {
+	if !j.settings.APIKeysEnabled() {
 		writeJSONError(w, http.StatusForbidden, "api_keys_disabled")
 		return
 	}

@@ -303,11 +303,16 @@ none health checks and calls between the services of the installation
   POST /internal/ai-broker/chat
 
 none only the person decides what an agent may do
+  DELETE /api/v1/agent/accesses/{id}
   DELETE /api/v1/chat/write-trust/models/{identity_hash}
+  GET /api/v1/agent/accesses
   GET /api/v1/agent/accesses/assistant
   GET /api/v1/agent/rights-catalog
   GET /api/v1/chat/write-trust
+  POST /api/v1/agent/accesses
+  POST /api/v1/agent/accesses/{id}/key
   PUT /api/v1/agent/accesses/assistant
+  PUT /api/v1/agent/accesses/{id}
   PUT /api/v1/chat/sessions/{id}/write-trust
   PUT /api/v1/chat/write-trust
 

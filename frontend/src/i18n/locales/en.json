@@ -13911,6 +13911,10 @@
       "unknown": "Unknown event",
       "api_key_created": "API key created",
       "api_key_revoked": "API key revoked",
+      "agent_access_created": "Access for an external agent created",
+      "agent_access_changed": "Access for an external agent changed",
+      "agent_access_key_replaced": "Key for an external agent replaced",
+      "agent_access_ended": "Access for an external agent ended",
       "admin_revoke_api_key": "Admin: API key revoked",
       "admin_revoke_all_api_keys": "Admin: All API keys revoked"
     },

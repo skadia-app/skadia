@@ -13911,6 +13911,10 @@
       "unknown": "Unbekanntes Ereignis",
       "api_key_created": "API-Schlüssel erstellt",
       "api_key_revoked": "API-Schlüssel widerrufen",
+      "agent_access_created": "Zugang für externen Agenten erstellt",
+      "agent_access_changed": "Zugang für externen Agenten geändert",
+      "agent_access_key_replaced": "Schlüssel für externen Agenten ersetzt",
+      "agent_access_ended": "Zugang für externen Agenten beendet",
       "admin_revoke_api_key": "Admin: API-Schlüssel widerrufen",
       "admin_revoke_all_api_keys": "Admin: Alle API-Schlüssel widerrufen"
     },

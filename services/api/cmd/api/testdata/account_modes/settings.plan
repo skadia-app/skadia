@@ -110,6 +110,13 @@ write a PUT /api/v1/chat/write-trust 200 foreign=200 -- {"level":"auto_single","
 write a PUT /api/v1/chat/sessions/$talk$/write-trust 200 foreign=404 -- {"auto_confirm_single":true,"expected_identity_hash":"$hash$"}
 write a DELETE /api/v1/chat/write-trust/models/$hash$ 200 foreign=200
 write a PUT /api/v1/agent/accesses/assistant 200 -- {"read_scopes":["activities"],"write_enabled":false,"allowed_write_tools":[]}
+# An access for an agent outside, from its first key to its end. Reading the
+# list is counted for the account.
+write a POST /api/v1/agent/accesses 201 agent=access.id -- {"name":"Synthetic agent","read_scopes":["activities"],"expires_in_days":null}
+write a PUT /api/v1/agent/accesses/$agent$ 200 foreign=404 -- {"name":"Synthetic agent renamed","read_scopes":["gear"]}
+write a POST /api/v1/agent/accesses/$agent$/key 201 foreign=404 -- {"expires_in_days":null}
+write a GET /api/v1/agent/accesses 200 has=$agent$
+write a DELETE /api/v1/agent/accesses/$agent$ 204 foreign=404
 send admin PUT /api/v1/admin/llm-config/markdown_extract 200 -- {"backend_type":"ollama","api_base":"http://203.0.113.7:11434","model_name":"synthetic-model","enabled":true,"api_key_state":"unchanged"}
 # The ML service asks the language model through the server.
 read service POST /internal/ai-broker/chat 200 has=:"Synthetic owner=a guest=401 -- {"role":"markdown_extract","task_type":"markdown_extract","messages":[{"role":"user","content":"Synthetic question"}]}

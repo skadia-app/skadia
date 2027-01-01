@@ -33,7 +33,7 @@ var purgeSeedValues = map[string]map[string]string{
 	"activity_enrichments":                 {"category": "'surface'", "type": "'asphalt'", "length_m": "10", "percentage": "10"},
 	"activity_fusion_memberships":          {"source_id": "{second activities}"},
 	"activity_value_transitions":           {"metric": "'elevation'", "target_source": "'dem'", "split_at": "now()"},
-	"agent_accesses":                       {"kind": "'assistant'", "read_scopes": "'[]'"},
+	"agent_accesses":                       {"kind": "'external'", "name": "'Agent'", "read_scopes": "'[]'"},
 	"agent_route_references":               {"expires_at": "timestamptz '2026-05-01 08:30Z'"},
 	"api_idempotency_keys":                 {"request_hash": "repeat('b', 64)"},
 	"best_effort_exclusions":               {"category": "'dist_5km'"}, // The default __all__ moves to the activity on insert.
@@ -60,7 +60,7 @@ var purgeSeedValues = map[string]map[string]string{
 	"target_reports":                       {"overlay_subject_kind": "'course'", "subject_id": "{segments}"},
 	"target_user_content":                  {"overlay_subject_kind": "'course'", "subject_id": "{segments}"},
 	"task_schedules":                       {"scope": "'user'", "kind": "'manual'"},
-	"user_api_keys":                        {"key_prefix": "'x-prefix-001'", "key_hash": "md5(random()::text) || md5(random()::text)", "scopes": "ARRAY['read']"},
+	"user_api_keys":                        {"key_prefix": "'x-prefix-001'", "key_hash": "md5(random()::text) || md5(random()::text)", "scopes": "ARRAY['agent:access']"},
 	"user_map_layers":                      {"url_template": "'https://tiles.example.com/{z}/{x}/{y}.png'", "source_kind": "'raster_tiles'"},
 	"workshop_takeover_checks":             {"outcome": "'pending'"},
 }
