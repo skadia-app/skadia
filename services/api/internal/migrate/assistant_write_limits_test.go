@@ -246,6 +246,43 @@ func requireSettled(t *testing.T, pool *pgxpool.Pool) {
 	}
 }
 
+const newNightRight = "tool_rw public.health_sleep INSERT "
+
+// Recording a new night is the only right the migration adds, and the way
+// back takes it away again.
+func TestMigration_AssistantNewNights_Rights(t *testing.T) {
+	all, err := embeddedMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := slices.IndexFunc(all, func(m embeddedMigration) bool { return strings.HasSuffix(m.name, "_assistant_new_nights.up.sql") })
+	if at < 0 {
+		t.Fatal("migration not found")
+	}
+	tx, err := testdb.Open(t).Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context()) //nolint:errcheck
+	run := func(name string) []string {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join("migrations", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		execRuleSQL(t, tx, string(raw))
+		execRuleSQL(t, tx, `SELECT skadia_rules.apply_table(c) FROM skadia_rules.class c WHERE rel='health_sleep'`)
+		return toolRights(t, tx)
+	}
+	with := listedToolRights(t)
+	without := slices.DeleteFunc(slices.Clone(with), func(line string) bool { return strings.HasPrefix(line, newNightRight) })
+	if len(without) != len(with)-1 {
+		t.Fatalf("the list names the right %d times", len(with)-len(without))
+	}
+	sameRights(t, run(strings.TrimSuffix(all[at].name, ".up.sql")+".down.sql"), without)
+	sameRights(t, run(all[at].name), with)
+}
+
 // Both migrations go forward, back and forward again from the schema
 // before them. The upgrade keeps what both assistant roles read and
 // continues after an interruption between two tables. The way back
@@ -327,10 +364,12 @@ func TestMigration_AssistantWriteLimits_Upgrade(t *testing.T) {
 		}
 	}
 
+	// Adding a night of sleep came later.
+	listed := slices.DeleteFunc(listedToolRights(t), func(line string) bool { return strings.HasPrefix(line, newNightRight) })
 	install(all[:from]...)
 	register()
 	prior, priorRights, priorReads := snapshot(), toolRights(t, pool), reads()
-	if len(priorReads) == 0 || slices.Equal(priorRights, listedToolRights(t)) {
+	if len(priorReads) == 0 || slices.Equal(priorRights, listed) {
 		t.Fatalf("expected the earlier rights before the upgrade (%d columns to read)", len(priorReads))
 	}
 
@@ -351,7 +390,7 @@ func TestMigration_AssistantWriteLimits_Upgrade(t *testing.T) {
 	}
 	execRuleSQL(t, pool, "DROP EVENT TRIGGER interrupt_rules; DROP FUNCTION interrupt_rules()")
 	register()
-	sameRights(t, toolRights(t, pool), listedToolRights(t))
+	sameRights(t, toolRights(t, pool), listed)
 	if got := reads(); !slices.Equal(got, priorReads) {
 		t.Fatalf("the upgrade changed what the assistant reads (%d / %d columns)", len(priorReads), len(got))
 	}
@@ -386,5 +425,5 @@ func TestMigration_AssistantWriteLimits_Upgrade(t *testing.T) {
 	install(all[from], all[at])
 	register()
 	same("second upgrade", snapshot(), after)
-	sameRights(t, toolRights(t, pool), listedToolRights(t))
+	sameRights(t, toolRights(t, pool), listed)
 }

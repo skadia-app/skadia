@@ -120,7 +120,9 @@ func TestToolWriteRoles(t *testing.T) {
 		return checkToolRole(ctx, db.Pool, owner, "skadia_tool_ro", true)
 	}
 	tool.PrepareWrite = func(ctx context.Context, _ *Deps, _ string, _ json.RawMessage) (*PreparedWrite, error) {
-		return &PreparedWrite{checkPending: check}, check(ctx)
+		return &PreparedWrite{checkPending: func(ctx context.Context) (func(context.Context) error, func(), error) {
+			return check, func() {}, checkToolRole(ctx, db.Pool, owner, "skadia_tool_ro", true)
+		}}, check(ctx)
 	}
 	tool.SummaryForUser = func(ctx context.Context, _ *Deps, _ string, _ json.RawMessage) (WriteSummary, error) {
 		return WriteSummary{Text: "Update"}, check(ctx)

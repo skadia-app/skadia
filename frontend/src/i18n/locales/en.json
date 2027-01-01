@@ -11436,7 +11436,7 @@
           "summary": "Retire gear {{gear}}"
         },
         "set_activity_gear": {
-          "summary": "Assign gear {{gear}} to activity {{activity}} as primary"
+          "summary": "Assign gear {{gear}} to activity {{activity}} as primary. Any previous primary gear is replaced."
         },
         "add_gear_component": {
           "summary": "Add component {{component}} ({{type}}) to gear {{gear}}"
@@ -11458,12 +11458,13 @@
           "summary_other": "Replace default predicates of gear {{gear}} ({{count}} predicates)"
         },
         "batch_set_activity_gear": {
-          "summary": "Set gear {{gear}} as primary for {{count}} activities",
-          "summary_one": "Set gear {{gear}} as primary for {{count}} activity",
-          "summary_other": "Set gear {{gear}} as primary for {{count}} activities"
+          "summary": "Set gear {{gear}} as primary for {{count}} activities. Any previous primary gear is replaced.",
+          "summary_one": "Set gear {{gear}} as primary for {{count}} activity. Any previous primary gear is replaced.",
+          "summary_other": "Set gear {{gear}} as primary for {{count}} activities. Any previous primary gear is replaced."
         },
         "record_health_metric": {
           "summary": "Record {{metric}} = {{value}} for {{date}}",
+          "night": "Asleep from {{start}} to {{end}}",
           "deep": "Deep sleep {{minutes}} min",
           "rem": "REM sleep {{minutes}} min",
           "fat": "Body fat {{percent}}%",

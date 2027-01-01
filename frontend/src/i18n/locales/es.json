@@ -11436,7 +11436,7 @@
           "summary": "Retirar el equipamiento {{gear}}"
         },
         "set_activity_gear": {
-          "summary": "Asignar el equipamiento {{gear}} a la actividad {{activity}} como principal"
+          "summary": "Asignar el equipamiento {{gear}} a la actividad {{activity}} como principal. Si ya había un equipamiento principal, se sustituye."
         },
         "add_gear_component": {
           "summary": "Añadir el componente {{component}} ({{type}}) al equipamiento {{gear}}"
@@ -11458,12 +11458,13 @@
           "summary_other": "Reemplazar las condiciones predeterminadas del equipamiento {{gear}} ({{count}} condiciones)"
         },
         "batch_set_activity_gear": {
-          "summary": "Establecer el equipamiento {{gear}} como principal para {{count}} actividades",
-          "summary_one": "Establecer el equipamiento {{gear}} como principal para {{count}} actividad",
-          "summary_other": "Establecer el equipamiento {{gear}} como principal para {{count}} actividades"
+          "summary": "Establecer el equipamiento {{gear}} como principal para {{count}} actividades. Si ya había un equipamiento principal, se sustituye.",
+          "summary_one": "Establecer el equipamiento {{gear}} como principal para {{count}} actividad. Si ya había un equipamiento principal, se sustituye.",
+          "summary_other": "Establecer el equipamiento {{gear}} como principal para {{count}} actividades. Si ya había un equipamiento principal, se sustituye."
         },
         "record_health_metric": {
           "summary": "Registrar {{metric}} = {{value}} para el {{date}}",
+          "night": "Sueño del {{start}} al {{end}}",
           "deep": "Sueño profundo {{minutes}} min",
           "rem": "Sueño REM {{minutes}} min",
           "fat": "Grasa corporal {{percent}} %",

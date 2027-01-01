@@ -63,13 +63,17 @@ func (db *DB) UpsertHealthSleepTx(ctx context.Context, tx pgx.Tx, s *model.Healt
 	if proceed, err := prepareSleep(ctx, tx, s); !proceed {
 		return err
 	}
-	return writeHealth(ctx, tx, sleepStatement.upsert, s.SourceType, &s.Origin, s, s.UserID, s.CalendarDate, s.SleepStartUTC, s.SleepEndUTC,
+	return writeHealth(ctx, tx, sleepStatement.upsert, s.SourceType, &s.Origin, s, sleepArgs(s)...)
+}
+
+func sleepArgs(s *model.HealthSleep) []any {
+	return []any{s.UserID, s.CalendarDate, s.SleepStartUTC, s.SleepEndUTC,
 		s.DeepSeconds, s.LightSeconds, s.RemSeconds, s.AwakeSeconds,
 		s.ScoreOverall, s.ScoreQuality, s.ScoreDuration, s.ScoreDeep, s.ScoreRem,
 		s.RespirationAvg, s.AwakeCount, s.RestlessMoments, s.AvgSleepStress,
 		s.SourceType, s.ExtraData,
 		s.ScoreLight, s.ScoreAwakeTime, s.ScoreAwakenings, s.ScoreCombinedAwake,
-		s.ScoreRestlessness, s.ScoreInterruptions, s.ScoreRecovery, healthMetadata(s.SourceType, &s.Origin))
+		s.ScoreRestlessness, s.ScoreInterruptions, s.ScoreRecovery, healthMetadata(s.SourceType, &s.Origin)}
 }
 
 var ErrInvalidSleepStages = errors.New("sleep stages do not fit the total duration")
@@ -82,12 +86,16 @@ func LightSleepSeconds(total, deep, rem int) (int, error) {
 	return total - deep - rem, nil
 }
 
-// CheckHealthSleepDuration checks the patch against the same snapshot used
-// to calculate the remaining stage, even if an import runs in between.
+// CheckHealthSleepDuration checks the values before they are confirmed. A patch
+// of a stored night is checked against the row its remaining stage comes from,
+// even if an import runs in between.
 func CheckHealthSleepDuration(ctx context.Context, tx pgx.Tx, s *model.HealthSleep, total int) error {
 	stored, err := completeSleepDuration(ctx, tx, s, total, false)
 	if err != nil {
 		return err
+	}
+	if s.SleepStartUTC != nil && s.SleepEndUTC != nil {
+		return checkHealthMerge(ctx, tx, sleepStatement.check, sleepArgs(s)...)
 	}
 	patch, err := healthPatch(s)
 	if err != nil {
@@ -96,14 +104,45 @@ func CheckHealthSleepDuration(ctx context.Context, tx pgx.Tx, s *model.HealthSle
 	return checkHealthMerge(ctx, tx, sleepStatement.checkPartial, stored, patch)
 }
 
+// UpsertHealthSleepDurationTx writes a night of which the total is known but
+// not the light sleep. Only a record with start and end can add a night.
 func (db *DB) UpsertHealthSleepDurationTx(ctx context.Context, tx pgx.Tx, s *model.HealthSleep, total int) error {
+	if s.SleepStartUTC != nil && s.SleepEndUTC != nil {
+		// The lock of the writers that add a night comes before its row.
+		if err := lockSleep(ctx, tx, s.UserID); err != nil {
+			return err
+		}
+	}
 	if _, err := completeSleepDuration(ctx, tx, s, total, true); err != nil {
 		return err
 	}
 	return db.UpsertHealthSleepTx(ctx, tx, s)
 }
 
+// checkOnlySleep keeps one sleep per day. Times that do not touch the stored
+// ones of the day belong to another sleep, for example a nap, and would mix with
+// its stages. Times that touch a sleep of a neighbouring day are the same sleep.
+func checkOnlySleep(ctx context.Context, tx pgx.Tx, s *model.HealthSleep) error {
+	var other bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM health_sleep
+		WHERE user_id=$1 AND calendar_date BETWEEN $2::date-1 AND $2::date+1 AND sleep_end_utc > sleep_start_utc
+		  AND (calendar_date=$2::date) <> (sleep_start_utc < $4 AND sleep_end_utc > $3))`,
+		s.UserID, s.CalendarDate, s.SleepStartUTC, s.SleepEndUTC).Scan(&other); err != nil {
+		return err
+	}
+	if other {
+		return ErrOtherSleep
+	}
+	return nil
+}
+
 func completeSleepDuration(ctx context.Context, tx pgx.Tx, s *model.HealthSleep, total int, lock bool) ([]byte, error) {
+	withTimes := s.SleepStartUTC != nil && s.SleepEndUTC != nil
+	if withTimes {
+		if err := checkOnlySleep(ctx, tx, s); err != nil {
+			return nil, err
+		}
+	}
 	query := `SELECT COALESCE($3::int,deep_seconds,0), COALESCE($4::int,rem_seconds,0), `
 	const from = " FROM health_sleep n WHERE user_id=$1 AND calendar_date=$2"
 	if lock {
@@ -114,10 +153,17 @@ func completeSleepDuration(ctx context.Context, tx pgx.Tx, s *model.HealthSleep,
 	var deep, rem int
 	var stored []byte
 	err := tx.QueryRow(ctx, query, s.UserID, s.CalendarDate, s.DeepSeconds, s.RemSeconds).Scan(&deep, &rem, &stored)
-	if errors.Is(err, pgx.ErrNoRows) {
+	switch {
+	case errors.Is(err, pgx.ErrNoRows) && withTimes:
+		if s.DeepSeconds != nil {
+			deep = *s.DeepSeconds
+		}
+		if s.RemSeconds != nil {
+			rem = *s.RemSeconds
+		}
+	case errors.Is(err, pgx.ErrNoRows):
 		return nil, ErrIncompleteSleep
-	}
-	if err != nil {
+	case err != nil:
 		return nil, err
 	}
 	light, err := LightSleepSeconds(total, deep, rem)

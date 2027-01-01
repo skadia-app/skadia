@@ -223,7 +223,7 @@ func UpdateGearDefaultPredicatesTool() *Tool {
 func BatchSetActivityGearTool() *Tool {
 	return &Tool{
 		Name:                 "batch_set_activity_gear",
-		Description:          "Set primary gear on a previewed selection.",
+		Description:          "Replace primary gear of previewed selection.",
 		InputSchema:          batchSetActivityGearInputSchema,
 		Permission:           PermissionWriteSafe,
 		RequiresConfirmation: true,
@@ -436,7 +436,7 @@ func chainRotationSummary(name, gearName string, count int) WriteSummary {
 
 func batchSetGearSummary(gearName string, count int) WriteSummary {
 	return WriteSummary{
-		Text:   fmt.Sprintf("Set gear %s as primary for %d activities", gearName, count),
+		Text:   fmt.Sprintf("Set gear %s as primary for %d activities. Any previous primary gear is replaced.", gearName, count),
 		Params: map[string]any{"gear": gearName, "count": count},
 	}
 }

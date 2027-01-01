@@ -554,6 +554,7 @@ type boundExecution struct {
 	owned    bool
 	caller   CallerContext
 	existing existingActionFunc
+	last     completedWrite // the latest attempt that reached its commit
 }
 
 // writeOnce makes one attempt. unclear means that nothing shows yet whether the write
@@ -568,6 +569,7 @@ func (w *boundExecution) writeOnce(ctx, admission context.Context) (result any, 
 	case err != nil:
 		return nil, nil, err
 	case tx == nil:
+		e.startUnreported(ctx, w.last)
 		result, err = w.existing(current)
 		return result, err, nil
 	}
@@ -606,6 +608,7 @@ func (w *boundExecution) writeOnce(ctx, admission context.Context) (result any, 
 		return nil, e.closeNotStarted(ctx, row, done.execErr), nil
 	}
 	if done.err != nil {
+		w.last = done
 		return nil, nil, done.err
 	}
 	return done.result, done.saved.start(e.Deps.DB.Accounts, e.launchSaved), nil

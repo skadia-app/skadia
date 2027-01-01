@@ -8,6 +8,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- Record a new night in chat by saying when you fell asleep, when you woke up and how long you slept. Until now the assistant could only add to a night that was already stored.
 - Weather maps are ready in the layer list of the main map: rain radar, rain forecast, satellite image, temperature and wind, from the open data of the Deutscher Wetterdienst. Each map is off until you turn it on, and only then does your browser load it directly from the service. Choose a time or play the times as with other overlays. Notes say what each map shows and where its limits are, for example a coarse model in the mountains or areas without radar data. Administrators can hide the maps for everybody under Admin → Map layers. Existing maps stay as they are, also one that already uses the same key.
 - Show current trail closures on the map. Switch on Trail closures in the layer menu to see closed paths and areas in red and other notices in blue-grey. Closures that start within 14 days are dashed and name the day. Click one to read the reason, the period and who published it. Closed climbing rocks are a separate choice. A closure stays visible when the route planner runs its line across it. Administrators can rename the layer or switch it off.
 - Ask in chat for places along a route you just planned, such as water or huts. The assistant searches the calculated route directly.
@@ -296,6 +297,11 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- A request in chat that you do not answer in time ends as expired. On a busy server it could end with an unknown outcome.
+- If the database fails while tags are checked before merging, Skadia reports an error instead of a conflict with a rule.
+- Saving a health value in chat and checking a rule at the same time no longer hold each other up when few database connections are free.
+- If the database connection breaks for a moment just as a change from the chat is saved, the work that follows still runs, for example updating gear mileage or the weather of a tagged place.
+- When you set the main gear of activities in chat, the confirmation says that any previous main gear is replaced.
 - A ride may deviate from the line of a segment by 30 m at every latitude. The limit used to shrink with the distance from the equator, to about 20 m in the Alps, so rides with less exact GPS were missing. Recalculate a segment to find earlier rides.
 - A ride no longer counts for a segment if it leaves out a long straight part, for example the straight road back of a loop. Times already found stay until the segment is recalculated or the activity is processed again.
 - Importing a segment no longer skips it because of an existing one that passes the same points but takes a different way between them.

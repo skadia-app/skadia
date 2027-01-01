@@ -245,6 +245,69 @@ func TestSelectionPreviewAlongsideRulePreview(t *testing.T) {
 	}
 }
 
+func (f rulePreviewFixture) healthEnvelope() *ExecutionEnvelope {
+	reg := NewRegistry()
+	reg.Register(RecordHealthMetricTool())
+	deps := actionDeps(f.t, f.db, f.owner)
+	deps.Readonly, deps.Access = f.db.ReadonlyPool, grantedAccess("record_health_metric")
+	return NewExecutionEnvelope(reg, deps)
+}
+
+func (f rulePreviewFixture) prepare(e *ExecutionEnvelope, call string) <-chan previewOutcome {
+	req := healthRequest(f.owner, `{"metric_kind":"weight_kg","kg":68,"date_iso":"2026-03-04"}`)
+	req.ToolCallID = call
+	done := make(chan previewOutcome, 1)
+	go func() {
+		prepared, err := e.PrepareAction(f.t.Context(), req)
+		done <- previewOutcome{prepared, err}
+	}()
+	return done
+}
+
+// A health value waits for its reader without an application connection, which
+// a rule preview that holds the reader may need.
+func TestHealthCheckAlongsideRulePreview(t *testing.T) {
+	f := newRulePreviewFixture(t)
+	envelope := f.healthEnvelope()
+	reader := f.hold(f.db.ReadonlyPool)
+	waiting := f.prepare(envelope, "waiting")
+	time.Sleep(100 * time.Millisecond) // reaches the wait for the reader
+	app := f.hold(f.db.Pool)
+	rule := f.start(t.Context(), f.request(uuid.NewString(), "rule"))
+	app.Release()
+	reader.Release()
+	if out := f.finish(rule); out.err != nil {
+		t.Errorf("rule preview: %v", out.err)
+	}
+	if out := f.finish(waiting); out.err != nil {
+		t.Errorf("health value: %v", out.err)
+	}
+}
+
+// The reader opens before the entry is reserved, but the check has to see what
+// was saved while the call waited for its entry.
+func TestHealthCheckSeesLatestValue(t *testing.T) {
+	f := newRulePreviewFixture(t)
+	app := f.hold(f.db.Pool)
+	used := f.db.ReadonlyPool.Stat().AcquireCount()
+	waiting := f.prepare(f.healthEnvelope(), "latest")
+	f.waitFor("the open reader", func() bool { return f.db.ReadonlyPool.Stat().AcquireCount() > used })
+	time.Sleep(200 * time.Millisecond) // reaches the wait for the entry, with its reading transaction open
+	if _, err := f.seed.Exec(t.Context(), `INSERT INTO health_weight_entries(user_id,measured_at_utc,weight_g,source_type)
+		VALUES($1,'2026-03-04T12:00:00Z',70000,'garmin_fit')`, f.owner); err != nil {
+		t.Fatal(err)
+	}
+	app.Release()
+	out := f.finish(waiting)
+	if _, refused := errors.AsType[agent.ToolInputError](out.err); !refused {
+		t.Fatalf("prepared %v, error %v; want the newer measurement to refuse it", out.value, out.err)
+	}
+	var entries int
+	if err := f.seed.QueryRow(t.Context(), `SELECT count(*) FROM agent_audit_log WHERE user_id=$1`, f.owner).Scan(&entries); err != nil || entries != 0 {
+		t.Fatalf("%d entries, %v", entries, err)
+	}
+}
+
 func TestRulePreviewCancellationCompletesEntry(t *testing.T) {
 	f := newRulePreviewFixture(t)
 	reader := f.hold(f.db.ReadonlyPool)

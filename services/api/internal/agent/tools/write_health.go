@@ -17,6 +17,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/timezone"
 )
 
 var recordHealthMetricInputSchema = json.RawMessage(`{
@@ -25,7 +26,9 @@ var recordHealthMetricInputSchema = json.RawMessage(`{
     "override": {"type":"boolean","description":"Only when the user explicitly requests replacement of an existing measurement."},
     "metric_kind": {"type": "string", "enum": ["hrv_rmssd", "sleep_hours", "weight_kg"]},
     "recorded_at_iso": {"type": "string", "description":"HRV only. RFC 3339 timestamp with time zone."},
-    "date_iso": {"type": "string","description":"YYYY-MM-DD for weight or an existing night of sleep."},
+    "date_iso": {"type": "string","description":"YYYY-MM-DD for weight, or the day on which the sleep ended."},
+    "sleep_start_iso": {"type": "string","minLength": 1,"description":"Sleep only. RFC 3339 time of falling asleep, with time zone. Needed with sleep_end_iso for a night that is not stored yet."},
+    "sleep_end_iso": {"type": "string","minLength": 1,"description":"Sleep only. RFC 3339 time of waking, with time zone."},
     "value_ms": {"type": "number", "exclusiveMinimum": 0},
     "total_minutes": {"type": "integer", "maximum":35791394, "exclusiveMinimum": 0},
     "deep_minutes": {"type": "integer", "maximum":35791394, "minimum": 0},
@@ -42,6 +45,8 @@ type recordHealthMetricArgs struct {
 	MetricKind    string      `json:"metric_kind,omitempty"`
 	RecordedAtISO string      `json:"recorded_at_iso,omitempty"`
 	DateISO       string      `json:"date_iso,omitempty"`
+	SleepStartISO string      `json:"sleep_start_iso,omitempty"`
+	SleepEndISO   string      `json:"sleep_end_iso,omitempty"`
 	ValueMS       *float64    `json:"value_ms,omitempty"`
 	TotalMinutes  *int        `json:"total_minutes,omitempty"`
 	DeepMinutes   *int        `json:"deep_minutes,omitempty"`
@@ -49,6 +54,7 @@ type recordHealthMetricArgs struct {
 	KG            json.Number `json:"kg,omitempty"`
 	BodyFatPct    *float64    `json:"body_fat_pct,omitempty"`
 	at            time.Time
+	asleep, awake *time.Time // start and end of the night, both or none
 	grams         int
 	lightSeconds  int
 }
@@ -56,7 +62,7 @@ type recordHealthMetricArgs struct {
 func RecordHealthMetricTool() *Tool {
 	return &Tool{
 		Name:                 "record_health_metric",
-		Description:          "Record one health measurement. For sleep_hours use date_iso of an existing night and total_minutes, optionally deep_minutes and rem_minutes (whole minutes). For weight_kg use date_iso and kg rounded to grams, optionally body_fat_pct (0–100%). For hrv_rmssd use recorded_at_iso with time zone and value_ms in milliseconds. Use override only on an explicit request to replace a value.",
+		Description:          "Record one health measurement. For sleep_hours use date_iso and total_minutes, optionally deep_minutes and rem_minutes (whole minutes); a night that is not stored yet also needs sleep_start_iso and sleep_end_iso, so ask the user for these times. There is one sleep per day, so a nap cannot be added. For weight_kg use date_iso and kg rounded to grams, optionally body_fat_pct (0–100%). For hrv_rmssd use recorded_at_iso with time zone and value_ms in milliseconds. Use override only on an explicit request to replace a value.",
 		InputSchema:          recordHealthMetricInputSchema,
 		Permission:           PermissionWriteSafe,
 		RequiresConfirmation: true,
@@ -94,6 +100,8 @@ func checkHealthFields(kind string, raw json.RawMessage) error {
 		{"total_minutes", sleep, true},
 		{"deep_minutes", sleep, false},
 		{"rem_minutes", sleep, false},
+		{"sleep_start_iso", sleep, false},
+		{"sleep_end_iso", sleep, false},
 	} {
 		_, present := fields[field.name]
 		if present && !field.allowed {
@@ -102,6 +110,10 @@ func checkHealthFields(kind string, raw json.RawMessage) error {
 		if !present && field.allowed && field.required {
 			return agent.ToolInputError(field.name + " is required for " + kind)
 		}
+	}
+	_, start := fields["sleep_start_iso"]
+	if _, end := fields["sleep_end_iso"]; start != end {
+		return agent.ToolInputError("sleep_start_iso and sleep_end_iso belong together")
 	}
 	return nil
 }
@@ -149,18 +161,68 @@ func parseHealthMetric(raw json.RawMessage) (recordHealthMetricArgs, error) {
 	if err != nil {
 		return a, invalidSleepTotal
 	}
+	if a.SleepStartISO != "" || a.SleepEndISO != "" {
+		err := a.normalizeNight()
+		return a, err
+	}
 	return a, nil
 }
 
+// measurementTime parses a timestamp with time zone at the precision of the
+// database.
+func measurementTime(field, raw string) (time.Time, error) {
+	at, err := time.Parse(time.RFC3339, raw)
+	if err != nil || !healthTimestamp.MatchString(raw) || !model.ValidMeasurementTime(at) {
+		return at, agent.ToolInputError(field + " must be a valid RFC 3339 measurement time with a time zone")
+	}
+	return at.UTC().Truncate(time.Microsecond), nil
+}
+
+func (a *recordHealthMetricArgs) normalizeNight() error {
+	start, err := measurementTime("sleep_start_iso", a.SleepStartISO)
+	if err != nil {
+		return err
+	}
+	end, err := measurementTime("sleep_end_iso", a.SleepEndISO)
+	if err != nil {
+		return err
+	}
+	night := end.Sub(start)
+	if night <= 0 || night > 24*time.Hour {
+		return agent.ToolInputError("sleep_end_iso must be after sleep_start_iso and within 24 hours of it")
+	}
+	if time.Duration(*a.TotalMinutes)*time.Minute > night {
+		return agent.ToolInputError("total_minutes must fit between sleep_start_iso and sleep_end_iso")
+	}
+	a.asleep, a.awake = &start, &end
+	return nil
+}
+
+// checkNightDay keeps a night on the day on which it ended for the account,
+// where imports of the same night look for it.
+func (a recordHealthMetricArgs) checkNightDay(ctx context.Context, q database.Querier, userID string) error {
+	if a.awake == nil {
+		return nil
+	}
+	name, err := database.ReadAccountTimeZone(ctx, q, userID)
+	if err != nil {
+		return healthMetricError(a.MetricKind, err)
+	}
+	if _, zone := timezone.Resolve(name); a.awake.In(zone).Format(time.DateOnly) != a.DateISO {
+		return agent.ToolInputError("date_iso must be the day on which the sleep ended in the time zone of the account")
+	}
+	return nil
+}
+
 func (a *recordHealthMetricArgs) normalizeHRV() error {
-	at, err := time.Parse(time.RFC3339, a.RecordedAtISO)
-	if err != nil || !healthTimestamp.MatchString(a.RecordedAtISO) || !model.ValidMeasurementTime(at) {
-		return agent.ToolInputError("recorded_at_iso must be a valid RFC 3339 measurement time with a time zone")
+	at, err := measurementTime("recorded_at_iso", a.RecordedAtISO)
+	if err != nil {
+		return err
 	}
 	if a.ValueMS == nil || *a.ValueMS <= 0 {
 		return agent.ToolInputError("value_ms must be positive")
 	}
-	a.at = at.UTC().Truncate(time.Microsecond)
+	a.at = at
 	return nil
 }
 
@@ -186,7 +248,7 @@ func (a recordHealthMetricArgs) apply(ctx context.Context, tx pgx.Tx, userID str
 	source := model.ManualSource(a.Override)
 	switch a.MetricKind {
 	case "sleep_hours":
-		entry := &model.HealthSleep{UserID: userID, CalendarDate: a.DateISO, DeepSeconds: optionalMinutesToSeconds(a.DeepMinutes), RemSeconds: optionalMinutesToSeconds(a.RemMinutes), SourceType: source}
+		entry := &model.HealthSleep{UserID: userID, CalendarDate: a.DateISO, SleepStartUTC: a.asleep, SleepEndUTC: a.awake, DeepSeconds: optionalMinutesToSeconds(a.DeepMinutes), RemSeconds: optionalMinutesToSeconds(a.RemMinutes), SourceType: source}
 		if writer == nil {
 			return database.CheckHealthSleepDuration(ctx, tx, entry, *a.TotalMinutes*60)
 		}
@@ -215,7 +277,9 @@ func healthMetricError(kind string, err error) error {
 	case errors.Is(err, database.ErrHealthConflict):
 		return agent.ToolInputError(kind + " requires an explicit request to replace a higher priority measurement")
 	case errors.Is(err, database.ErrIncompleteSleep):
-		return agent.ToolInputError("date_iso must refer to an existing night of sleep")
+		return agent.ToolInputError("no night is stored for date_iso; a new one needs sleep_start_iso and sleep_end_iso")
+	case errors.Is(err, database.ErrOtherSleep):
+		return agent.ToolInputError("another sleep is stored for date_iso, or these times overlap one of a neighbouring day; only one sleep per day can be recorded")
 	case errors.Is(err, database.ErrInvalidSleepStages):
 		return invalidSleepTotal
 	default:
@@ -236,13 +300,16 @@ func checkedHealthMetric(raw json.RawMessage) (recordHealthMetricArgs, error) {
 	return parseHealthMetric(raw)
 }
 
-func prepareRecordHealthMetric(_ context.Context, deps *Deps, userID string, raw json.RawMessage) (*PreparedWrite, error) {
+func prepareRecordHealthMetric(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (*PreparedWrite, error) {
 	a, err := checkedHealthMetric(raw)
 	if err != nil {
 		return nil, err
 	}
 	pool, err := readonlyPool(deps)
 	if err != nil {
+		return nil, err
+	}
+	if err := a.checkNightDay(ctx, deps.DB.Pool, userID); err != nil {
 		return nil, err
 	}
 	args, err := json.Marshal(a)
@@ -252,9 +319,14 @@ func prepareRecordHealthMetric(_ context.Context, deps *Deps, userID string, raw
 	summary := a.summary()
 	return &PreparedWrite{
 		Args: args, RequireManualConfirm: a.Override, Summary: summary.Text, SummaryParams: summary.Params,
-		checkPending: func(ctx context.Context) error {
-			err := withReadonlyPoolUserTx(ctx, pool, userID, func(tx pgx.Tx) error { return a.apply(ctx, tx, userID, nil) })
-			return healthMetricError(a.MetricKind, err)
+		checkPending: func(ctx context.Context) (func(context.Context) error, func(), error) {
+			// Each statement of the check reads what is committed when it runs.
+			tx, err := beginReadonlyPoolUserTx(ctx, pool, userID, pgx.TxOptions{IsoLevel: pgx.ReadCommitted, AccessMode: pgx.ReadOnly})
+			if err != nil {
+				return nil, nil, healthMetricError(a.MetricKind, err)
+			}
+			return func(ctx context.Context) error { return healthMetricError(a.MetricKind, a.apply(ctx, tx, userID, nil)) },
+				func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }, nil
 		},
 	}, nil
 }
@@ -266,6 +338,9 @@ func executeRecordHealthMetric(ctx context.Context, deps *WriteExecutionDeps, us
 	}
 	if deps == nil || deps.DB == nil || deps.Tx == nil {
 		return nil, errors.New("health writer is not configured")
+	}
+	if err := a.checkNightDay(ctx, deps.Tx, userID); err != nil {
+		return nil, err
 	}
 	result := a.publicResult()
 	if err := a.apply(ctx, deps.Tx, userID, deps.DB); err != nil {
@@ -308,6 +383,9 @@ func (a recordHealthMetricArgs) publicResult() map[string]any {
 		}
 	case "sleep_hours":
 		result["total_minutes"] = *a.TotalMinutes
+		if a.asleep != nil {
+			result["sleep_start_utc"], result["sleep_end_utc"] = *a.asleep, *a.awake
+		}
 		if a.DeepMinutes != nil {
 			result["deep_seconds"] = *a.DeepMinutes * 60
 		}
@@ -337,6 +415,9 @@ func (a recordHealthMetricArgs) summary() WriteSummary {
 		name, date, value = "HRV (RMSSD)", a.RecordedAtISO, fmt.Sprintf("%g ms", *a.ValueMS)
 	case "sleep_hours":
 		name, value = "sleep duration", fmt.Sprintf("%d min", *a.TotalMinutes)
+		if a.asleep != nil {
+			details += fmt.Sprintf(", asleep from %s to %s", a.SleepStartISO, a.SleepEndISO)
+		}
 		if a.DeepMinutes != nil {
 			details += fmt.Sprintf(", deep sleep %d min", *a.DeepMinutes)
 		}

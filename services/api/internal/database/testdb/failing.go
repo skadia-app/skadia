@@ -75,6 +75,55 @@ func (f *FailStatement) Require(t testing.TB) {
 	}
 }
 
+// LostCommit is a pgx tracer that lets the first commit after a statement
+// containing After report an error, as if the connection broke at that moment.
+// The server has saved the transaction by then, or undone it with Undo.
+// Batches are not affected.
+type LostCommit struct {
+	After string
+	Undo  bool
+
+	mu   sync.Mutex
+	conn *pgx.Conn
+	lost bool
+}
+
+func (l *LostCommit) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.lost {
+		return ctx
+	}
+	if strings.Contains(data.SQL, l.After) {
+		l.conn = conn
+	}
+	if conn != l.conn || data.SQL != "commit" {
+		return ctx
+	}
+	end := "commit"
+	if l.Undo {
+		end = "rollback"
+	}
+	// The low-level connection does not pass through the tracer again.
+	_, err := conn.PgConn().Exec(ctx, end).ReadAll()
+	l.lost = err == nil
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	return stopped
+}
+
+func (*LostCommit) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// Require fails the test unless a commit was lost.
+func (l *LostCommit) Require(t testing.TB) {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.lost {
+		t.Fatal("testdb.LostCommit: no commit was lost")
+	}
+}
+
 // OpenFailing is Open with a pool on which the statements containing text fail
 // (FailQueries). All others work.
 func OpenFailing(t testing.TB, text string) *pgxpool.Pool {

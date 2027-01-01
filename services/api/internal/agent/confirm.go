@@ -360,6 +360,9 @@ type confirmationRow struct {
 	consumed       bool
 	resolvedAt     *time.Time
 	expired        bool
+	// checkedAt is when a transition compared the deadline, on the clock that
+	// set it.
+	checkedAt time.Time
 }
 
 func (c *confirmationRow) matches(p *PendingConfirm) bool {
@@ -487,6 +490,7 @@ func (m *ConfirmationManager) change(ctx context.Context, t target, op transitio
 			return false
 		}
 		snapshot := *c
+		snapshot.checkedAt = now
 		before = &snapshot
 		return c.apply(op, resp, now)
 	}
@@ -1011,12 +1015,37 @@ func (m *ConfirmationManager) syncBatchFromDB(ctx context.Context, ps []*Pending
 	}
 }
 
+// FinalCheck settles a registration once its waiting time is over. The stored
+// deadline can be a little later than that: it starts when the registration is
+// stored, and on the clock of the database. A card that is still open is
+// checked again at that deadline if ctx allows the wait. WaitUntil moves along,
+// so that a yes given until then can still be carried out.
 func (r *ChatRegistration) FinalCheck(ctx context.Context) ConfirmResponse {
 	defer r.Detach()
-	if _, expired := r.manager.change(ctx, targetFor(r.p), expireRegistration, ConfirmResponse{}); !expired {
-		r.manager.syncBatchFromDB(ctx, []*PendingConfirm{r.p})
+	for {
+		c, expired := r.manager.change(ctx, targetFor(r.p), expireRegistration, ConfirmResponse{})
+		if expired {
+			return r.receivedResponse()
+		}
+		var left time.Duration
+		if c != nil {
+			left = c.ExpiresAt.Sub(c.checkedAt)
+		}
+		if until := time.Now().Add(left); left > 0 && until.After(r.waitUntil) {
+			r.waitUntil = until
+		}
+		if end, ok := ctx.Deadline(); left <= 0 || c.status != "pending" || !ok || time.Until(end) <= left {
+			r.manager.syncBatchFromDB(ctx, []*PendingConfirm{r.p})
+			return r.receivedResponse()
+		}
+		select {
+		case answer := <-r.Response():
+			return answer
+		case <-time.After(left):
+		case <-ctx.Done():
+			return r.receivedResponse()
+		}
 	}
-	return r.receivedResponse()
 }
 
 func (r *ChatRegistration) receivedResponse() ConfirmResponse {
