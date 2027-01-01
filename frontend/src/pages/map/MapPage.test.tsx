@@ -106,7 +106,7 @@ function makeMap() {
     getRoll: () => 0,
     isMoving: () => false,
     jumpTo: vi.fn(),
-    flyTo: vi.fn(),
+    easeTo: vi.fn(),
     fitBounds: vi.fn(),
     project: () => ({ x: 50, y: 50 }),
     unproject: vi.fn(() => ({ lng: 3, lat: 4 })),

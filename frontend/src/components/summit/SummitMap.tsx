@@ -11,7 +11,8 @@ import { attachSummitClusterLayers, summitsWithCoords, type SummitClusterLayers 
 interface SummitMapProps {
   summits: SummitVisit[]
   selectedSummit?: SummitVisit | null
-  onSelectSummit: (summit: SummitVisit) => void
+  /** Also gets the current zoom of the map. */
+  onSelectSummit: (summit: SummitVisit, zoom: number) => void
   onMaximize: () => void
 }
 
@@ -67,7 +68,10 @@ export default function SummitMap({ summits, selectedSummit, onSelectSummit, onM
 
       map.addControl(new maplibregl.NavigationControl(), 'top-right')
 
-      const clusterLayers = attachSummitClusterLayers(map, summit => onSelectSummitRef.current(summit))
+      const created = map
+      const clusterLayers = attachSummitClusterLayers(map, summit =>
+        onSelectSummitRef.current(summit, created.getZoom()),
+      )
       clusterLayers.setSummits(summitsRef.current, selectedSummitRef.current)
       clusterLayersRef.current = clusterLayers
 
@@ -119,11 +123,11 @@ export default function SummitMap({ summits, selectedSummit, onSelectSummit, onM
     clusterLayersRef.current?.setSummits(summits, selectedSummit)
   }, [summits, selectedSummit])
 
-  // Fly to selected summit
+  // Center the selected summit and keep the zoom
   useEffect(() => {
     if (!mapRef.current || !selectedSummit) return
     if (selectedSummit.lat == null || selectedSummit.lng == null) return
-    mapRef.current.flyTo({ center: [selectedSummit.lng, selectedSummit.lat], zoom: 12 })
+    mapRef.current.easeTo({ center: [selectedSummit.lng, selectedSummit.lat] })
   }, [selectedSummit])
 
   return (

@@ -23,7 +23,7 @@ interface SummitMapFullscreenProps {
   initialYear?: string
   /** Show passes and saddles next to summits (the collection page toggle). */
   showPasses?: boolean
-  /** View the map opens with instead of the default one. */
+  /** View the map opens with instead of the default one. A selected summit sets the center. */
   initialCamera?: Pick<maplibregl.MapOptions, 'center' | 'zoom' | 'bearing' | 'pitch' | 'roll'>
   /** Key of the base map, instead of the default one of the user. */
   baseLayer?: string
@@ -54,7 +54,11 @@ export default function SummitMapFullscreen({
   const { options } = useUnitFormatters()
   const mapContainer = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
-  const initialCameraRef = useRef(initialCamera)
+  const initialCameraRef = useRef(
+    initialSelected?.lat != null && initialSelected.lng != null
+      ? { zoom: 12, ...initialCamera, center: [initialSelected.lng, initialSelected.lat] as [number, number] }
+      : initialCamera,
+  )
   const clusterLayersRef = useRef<SummitClusterLayers | null>(null)
 
   const [elevClass, setElevClass] = useState<ElevClass>(initialElevClass ?? ELEV_CLASSES[0])
@@ -106,7 +110,10 @@ export default function SummitMapFullscreen({
       transformRequest: mapRequestTransform,
     })
     map.addControl(new maplibregl.NavigationControl(), 'top-right')
-    const clusterLayers = attachSummitClusterLayers(map, setSelectedSummit)
+    const clusterLayers = attachSummitClusterLayers(map, summit => {
+      setSelectedSummit(summit)
+      map.easeTo({ center: [summit.lng!, summit.lat!] })
+    })
     clusterLayers.setSummits(displaySummitsRef.current, selectedSummitRef.current)
     clusterLayersRef.current = clusterLayers
     mapRef.current = map
@@ -128,13 +135,6 @@ export default function SummitMapFullscreen({
   useEffect(() => {
     clusterLayersRef.current?.setSummits(displaySummits, selectedSummit)
   }, [displaySummits, selectedSummit])
-
-  // Center the map on the selected summit
-  useEffect(() => {
-    if (selectedSummit?.lat != null && selectedSummit?.lng != null && mapRef.current) {
-      mapRef.current.flyTo({ center: [selectedSummit.lng, selectedSummit.lat], zoom: 12 })
-    }
-  }, [selectedSummit])
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col md:flex-row bg-black overflow-hidden">
