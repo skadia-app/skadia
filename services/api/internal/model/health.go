@@ -6,7 +6,7 @@ import "time"
 // database uses it to decide which of several readings counts.
 type HealthOrigin struct {
 	ObservedAt       time.Time // when the reading was taken, if it is not part of the key
-	ExportState      string    // latest data day of the platform export, YYYY-MM-DD
+	ExportState      string    // state of the platform's data, see ExportStateAt
 	ExportFile       string    // position in the export, for records without a time
 	ExportRecord     int
 	FITOffsetSeconds *int      // UTC offset recorded in the device file
@@ -22,6 +22,35 @@ type HealthOrigin struct {
 	// NotStored lists the fields that lost to a better source. Set on return
 	// from a write.
 	NotStored []string
+}
+
+// exportStateLayout is the form of a state with a time. Its length is fixed, and
+// it sorts after the day alone, so the database can compare states as text.
+const exportStateLayout = "2006-01-02T15:04:05"
+
+// ExportStateAt is the state of values read from the platform at a moment,
+// given in the account zone. The state of an archive is a day without a time,
+// the last one with data. Of two states of the same day the one with a time is
+// the newer one.
+func ExportStateAt(local time.Time) string { return local.Format(exportStateLayout) }
+
+// ValidExportState reports whether state has one of the two forms, and returns
+// its time, read as UTC.
+func ValidExportState(state string) (time.Time, bool) {
+	for _, layout := range []string{time.DateOnly, exportStateLayout} {
+		// Parse alone also accepts fractions and hours of one digit.
+		if at, err := time.Parse(layout, state); err == nil && at.Format(layout) == state {
+			return at, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// RunningInExport reports whether a day (YYYY-MM-DD) was not over yet when the
+// platform had this state. Its values are provisional. Only the day of the state
+// counts, not its time.
+func RunningInExport(day, state string) bool {
+	return state != "" && day >= state[:min(len(state), len(time.DateOnly))]
 }
 
 // ManualSource is the source of a health value entered by a person. With

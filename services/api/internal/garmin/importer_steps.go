@@ -457,7 +457,7 @@ func (rec *garminUDSRecord) summary(userID, state string) *model.HealthDailySumm
 	bbMin, bbMax := parseBodyBattery(rec.BodyBattery)
 	hydrationML, hydrationGoalML := parseHydration(rec.Hydration)
 	origin := model.HealthOrigin{ExportState: state}
-	if state != "" && rec.CalendarDate >= state {
+	if model.RunningInExport(rec.CalendarDate, state) {
 		origin.Provisional = []string{"resting_heart_rate", "resting_heart_rate_7d_avg"}
 	}
 	return &model.HealthDailySummary{
