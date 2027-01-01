@@ -208,6 +208,7 @@ var GDPRRegistry = map[string]TableCategory{
 	"komoot_credentials":                   System,
 	"garmin_connections":                   System,
 	"garmin_entries":                       System, // which activity belongs to which Garmin entry, for imports
+	"garmin_health":                        System, // how far the health values of a Garmin account were read
 	"notifications":                        System,
 	"refresh_tokens":                       System,
 	"segment_recalculation_runs":           System,
