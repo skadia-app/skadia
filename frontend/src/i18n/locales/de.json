@@ -37,7 +37,8 @@
     "undo": "Rückgängig",
     "dialog": "Dialog",
     "closeEsc": "Schließen (Esc)",
-    "untitled": "Ohne Titel"
+    "untitled": "Ohne Titel",
+    "encryptionNotConfigured": "Skadia kann keine Zugangsdaten speichern, weil auf dem Server ENCRYPTION_KEY fehlt. Ein Administrator muss ihn setzen und Skadia neu starten."
   },
   "app": {
     "importLinkTitle": "Datei über Link importieren?",

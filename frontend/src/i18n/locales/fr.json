@@ -37,7 +37,8 @@
     "undo": "Annuler",
     "dialog": "Dialogue",
     "closeEsc": "Fermer (Esc)",
-    "untitled": "Sans titre"
+    "untitled": "Sans titre",
+    "encryptionNotConfigured": "Skadia ne peut pas enregistrer d’identifiants, car ENCRYPTION_KEY manque sur le serveur. Un administrateur doit la définir et redémarrer Skadia."
   },
   "app": {
     "importLinkTitle": "Importer un fichier à partir d’un lien ?",

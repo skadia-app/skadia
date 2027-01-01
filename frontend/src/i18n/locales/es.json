@@ -37,7 +37,8 @@
     "undo": "Deshacer",
     "dialog": "Diálogo",
     "closeEsc": "Cerrar (Esc)",
-    "untitled": "Sin título"
+    "untitled": "Sin título",
+    "encryptionNotConfigured": "Skadia no puede guardar credenciales porque falta ENCRYPTION_KEY en el servidor. Un administrador debe definirla y reiniciar Skadia."
   },
   "app": {
     "importLinkTitle": "¿Importar un archivo desde un enlace?",

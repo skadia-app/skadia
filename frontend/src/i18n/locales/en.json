@@ -37,7 +37,8 @@
     "undo": "Undo",
     "dialog": "Dialog",
     "closeEsc": "Close (Esc)",
-    "untitled": "Untitled"
+    "untitled": "Untitled",
+    "encryptionNotConfigured": "Skadia cannot store credentials because ENCRYPTION_KEY is missing on the server. An administrator has to set it and restart Skadia."
   },
   "app": {
     "importLinkTitle": "Import a file from a link?",
