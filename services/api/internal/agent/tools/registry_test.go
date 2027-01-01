@@ -41,6 +41,7 @@ func TestGatewayRead(t *testing.T) {
 func readValue(t *testing.T, reg *Registry, name, args string) (any, error) {
 	t.Helper()
 	outcome, err := NewGateway(reg, &Deps{Access: grantedAccess("update_activity")}).Read(t.Context(), ReadRequest{
+		Access: agent.Assistant(),
 		UserID: "user-1", ToolName: name, Args: json.RawMessage(args),
 	})
 	return outcome.Result.Result, err

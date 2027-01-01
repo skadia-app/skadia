@@ -136,7 +136,7 @@ func scenarioAccess(reg *tools.Registry, scenario conversationScenario) agent.Ac
 }
 
 func fixedAccess(settings agent.AccessSettings) agent.AccessLoader {
-	return func(context.Context, string) (*agent.AccessSettings, error) { return &settings, nil }
+	return func(context.Context, string, agent.AccessRef) (*agent.AccessSettings, error) { return &settings, nil }
 }
 
 // --- tool runtime -----------------------------------------------------------
@@ -190,7 +190,7 @@ func (r *fixtureToolRuntime) setAccess(settings agent.AccessSettings) {
 }
 
 func (r *fixtureToolRuntime) ToolCatalog(ctx context.Context, req agent.ToolCatalogRequest) agent.ToolCatalog {
-	return r.gateway.Catalog(ctx, req)
+	return tools.NewAgentToolRuntime(r.gateway).ToolCatalog(ctx, req)
 }
 
 // ResultHasForeignText classifies results like the production runtime.
@@ -214,7 +214,7 @@ func (r *fixtureToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeR
 		record.Error = err.Error()
 		return agent.ToolRuntimeResult{}, err
 	}
-	if err := r.gateway.Authorize(ctx, tools.ToolExecutionRequest{UserID: req.UserID, ToolName: req.ToolName, Args: req.Args, IsAdmin: req.IsAdmin}); err != nil {
+	if err := r.gateway.Authorize(ctx, tools.ToolExecutionRequest{Access: agent.Assistant(), UserID: req.UserID, ToolName: req.ToolName, Args: req.Args, IsAdmin: req.IsAdmin}); err != nil {
 		record.Error = err.Error()
 		return agent.ToolRuntimeResult{}, err
 	}

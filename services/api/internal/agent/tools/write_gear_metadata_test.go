@@ -39,6 +39,7 @@ func runConfirmedGearMetadataUpdate(t *testing.T, envelope *ExecutionEnvelope, u
 	ctx := t.Context()
 	sess := uuid.NewString()
 	prepared, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
+		Caller: CallerContext{Access: agent.Assistant()},
 		UserID: userID, SessionID: sess, ToolCallID: callID,
 		ToolName: "update_gear_metadata", Args: json.RawMessage(args),
 	})
@@ -173,6 +174,7 @@ func TestUpdateGearMetadataNotesAllowedWithInvalidLegacyAttributeButAttributeCha
 	// Updating any attribute validates the whole attribute set and never leaks stored value.
 	attrArgs := fmt.Sprintf(`{"gear_id":"%s","fields":{"attribute_changes":{"material":"steel"}}}`, tankID)
 	_, err = envelope.PrepareAction(ctx, ConfirmableActionRequest{
+		Caller: CallerContext{Access: agent.Assistant()},
 		UserID: fx.userID, SessionID: uuid.NewString(), ToolCallID: "attr-fail",
 		ToolName: "update_gear_metadata", Args: json.RawMessage(attrArgs),
 	})
@@ -201,6 +203,7 @@ func TestUpdateGearMetadataRefusesRejectedAndConvertedAfterTakeover(t *testing.T
 	for name, id := range map[string]string{"rejected": rejectedID, "converted": convertedID} {
 		args := fmt.Sprintf(`{"gear_id":"%s","fields":{"notes":"blocked"}}`, id)
 		if _, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
+			Caller: CallerContext{Access: agent.Assistant()},
 			UserID: fx.userID, SessionID: uuid.NewString(), ToolCallID: "refuse-" + name,
 			ToolName: "update_gear_metadata", Args: json.RawMessage(args),
 		}); err == nil {
@@ -223,6 +226,7 @@ func TestUpdateGearMetadataRefusesProposalRejectedAfterPrepare(t *testing.T) {
 	envelope := gearWriteEnvelope(t, fx, "update_gear_metadata")
 	sess, call := uuid.NewString(), "rejected-after-prepare"
 	prepared, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
+		Caller: CallerContext{Access: agent.Assistant()},
 		UserID: fx.userID, SessionID: sess, ToolCallID: call, ToolName: "update_gear_metadata",
 		Args: json.RawMessage(fmt.Sprintf(`{"gear_id":"%s","fields":{"notes":"blocked"}}`, proposalID)),
 	})
@@ -394,6 +398,7 @@ func TestUpdateGearMetadataMergesConcurrentAppChangesBeforeConfirmation(t *testi
 			sess, call := uuid.NewString(), "concurrent-vol"
 			args := fmt.Sprintf(`{"gear_id":"%s","fields":{"attribute_changes":{"volume":{"value":15,"unit":"l"}}}}`, tankID)
 			prepared, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
+				Caller: CallerContext{Access: agent.Assistant()},
 				UserID: fx.userID, SessionID: sess, ToolCallID: call,
 				ToolName: "update_gear_metadata", Args: json.RawMessage(args),
 			})
@@ -462,6 +467,7 @@ func TestUpdateGearMetadataApprovedProposalBeforeExecuteUsesWorkshopJournal(t *t
 	sess, call := uuid.NewString(), "approve-before-exec"
 	args := fmt.Sprintf(`{"gear_id":"%s","fields":{"attribute_changes":{"volume":{"value":12,"unit":"l"}}}}`, tankID)
 	prepared, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
+		Caller: CallerContext{Access: agent.Assistant()},
 		UserID: fx.userID, SessionID: sess, ToolCallID: call,
 		ToolName: "update_gear_metadata", Args: json.RawMessage(args),
 	})
@@ -725,6 +731,7 @@ func TestUpdateGearMetadataInputValidationAndCompatibility(t *testing.T) {
 		for _, val := range []string{`""`, `"   "`, `null`} {
 			args := fmt.Sprintf(`{"gear_id":"%s","fields":{"attribute_changes":{"serial_number":%s}}}`, tankID, val)
 			_, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
+				Caller: CallerContext{Access: agent.Assistant()},
 				UserID: fx.userID, SessionID: uuid.NewString(), ToolCallID: "sn-" + uuid.NewString(),
 				ToolName: "update_gear_metadata", Args: json.RawMessage(args),
 			})
@@ -747,6 +754,7 @@ func TestUpdateGearMetadataInputValidationAndCompatibility(t *testing.T) {
 			{fmt.Sprintf(`{"gear_id":"%s","fields":{"name":"   "}}`, tankID), "must not be empty"},
 		} {
 			_, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
+				Caller: CallerContext{Access: agent.Assistant()},
 				UserID: fx.userID, SessionID: uuid.NewString(), ToolCallID: "bad-" + uuid.NewString(),
 				ToolName: "update_gear_metadata", Args: json.RawMessage(tc.args),
 			})
@@ -787,6 +795,7 @@ func TestUpdateGearMetadataInputValidationAndCompatibility(t *testing.T) {
 		for _, badID := range []string{"{" + tankID + "}", "x" + tankID + "y", "urn:uuid:" + tankID, noHyphens, "not-a-uuid"} {
 			args := fmt.Sprintf(`{"gear_id":"%s","fields":{"notes":"blocked"}}`, badID)
 			_, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
+				Caller: CallerContext{Access: agent.Assistant()},
 				UserID: fx.userID, SessionID: uuid.NewString(), ToolCallID: "bad-gear-" + uuid.NewString(),
 				ToolName: "update_gear_metadata", Args: json.RawMessage(args),
 			})
@@ -809,6 +818,7 @@ func TestUpdateGearMetadataInputValidationAndCompatibility(t *testing.T) {
 		sess, call := uuid.NewString(), "upper-wk-gear"
 		upperArgs := fmt.Sprintf(`{"gear_id":"%s","fields":{"notes":"Found in workshop"}}`, strings.ToUpper(wkGear.ID))
 		prepared, err := wkEnv.PrepareAction(ctx, ConfirmableActionRequest{
+			Caller: CallerContext{Access: agent.Assistant()},
 			UserID: wkFx.userID, SessionID: sess, ToolCallID: call,
 			ToolName: "update_gear_metadata", Args: json.RawMessage(upperArgs),
 		})
@@ -846,6 +856,7 @@ func TestUpdateGearMetadataInputValidationAndCompatibility(t *testing.T) {
 		sess, call := uuid.NewString(), "serial-reuse"
 		argsA := fmt.Sprintf(`{"gear_id":"%s","fields":{"attribute_changes":{"serial_number":"SN-COMPLETED-A"}}}`, serialTankID)
 		prepA, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
+			Caller: CallerContext{Access: agent.Assistant()},
 			UserID: fx.userID, SessionID: sess, ToolCallID: call,
 			ToolName: "update_gear_metadata", Args: json.RawMessage(argsA),
 		})
@@ -859,6 +870,7 @@ func TestUpdateGearMetadataInputValidationAndCompatibility(t *testing.T) {
 
 		argsB := fmt.Sprintf(`{"gear_id":"%s","fields":{"attribute_changes":{"serial_number":"SN-COMPLETED-B"}}}`, serialTankID)
 		if _, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
+			Caller: CallerContext{Access: agent.Assistant()},
 			UserID: fx.userID, SessionID: sess, ToolCallID: call,
 			ToolName: "update_gear_metadata", Args: json.RawMessage(argsB),
 		}); err == nil || !strings.Contains(err.Error(), "different tool or arguments") {
@@ -876,6 +888,7 @@ func TestUpdateGearMetadataInputValidationAndCompatibility(t *testing.T) {
 	t.Run("old fields.attributes payload is rejected at prepare and on open action execute", func(t *testing.T) {
 		oldArgs := json.RawMessage(fmt.Sprintf(`{"gear_id":"%s","fields":{"attributes":{"volume":{"value":12,"unit":"l"}}}}`, tankID))
 		if _, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
+			Caller: CallerContext{Access: agent.Assistant()},
 			UserID: fx.userID, SessionID: uuid.NewString(), ToolCallID: "old-prepare",
 			ToolName: "update_gear_metadata", Args: oldArgs,
 		}); err == nil {
@@ -944,6 +957,7 @@ func TestUpdateGearMetadataInputValidationAndCompatibility(t *testing.T) {
 
 		// Actually prepared new arguments from PrepareAction are rejected with a concrete field error.
 		prep, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
+			Caller: CallerContext{Access: agent.Assistant()},
 			UserID: fx.userID, SessionID: uuid.NewString(), ToolCallID: "prep-new-for-legacy",
 			ToolName: "update_gear_metadata",
 			Args:     json.RawMessage(fmt.Sprintf(`{"gear_id":"%s","fields":{"attribute_changes":{"material":"aluminum"}}}`, tankID)),
@@ -971,6 +985,7 @@ func TestUpdateGearMetadataInputValidationAndCompatibility(t *testing.T) {
 		// Declined confirmation.
 		sess1, call1 := uuid.NewString(), "decline-gear"
 		prep1, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
+			Caller: CallerContext{Access: agent.Assistant()},
 			UserID: fx.userID, SessionID: sess1, ToolCallID: call1,
 			ToolName: "update_gear_metadata", Args: json.RawMessage(args),
 		})
@@ -986,7 +1001,7 @@ func TestUpdateGearMetadataInputValidationAndCompatibility(t *testing.T) {
 		sess2, call2 := uuid.NewString(), "expire-gear"
 		prep2, err := expEnv.PrepareAction(ctx, ConfirmableActionRequest{
 			UserID: fx.userID, SessionID: sess2, ToolCallID: call2,
-			Caller:   CallerContext{Transport: "local_mcp"},
+			Caller:   CallerContext{Access: agent.Assistant(), Transport: "local_mcp"},
 			ToolName: "update_gear_metadata", Args: json.RawMessage(args),
 		})
 		if err != nil {
@@ -1014,6 +1029,7 @@ func TestUpdateGearMetadataInputValidationAndCompatibility(t *testing.T) {
 		revEnv := gearWriteEnvelope(t, fx, "update_gear_metadata")
 		sess3, call3 := uuid.NewString(), "revoke-gear"
 		prep3, err := revEnv.PrepareAction(ctx, ConfirmableActionRequest{
+			Caller: CallerContext{Access: agent.Assistant()},
 			UserID: fx.userID, SessionID: sess3, ToolCallID: call3,
 			ToolName: "update_gear_metadata", Args: json.RawMessage(args),
 		})
@@ -1138,6 +1154,7 @@ func TestUpdateGearMetadataWorkshopValidationErrorHidesStoredValuesFromModelAndA
 
 	notesArgs := fmt.Sprintf(`{"gear_id":"%s","fields":{"notes":"Valid note"}}`, tankID)
 	prepared, err := execEnv.PrepareAction(ctx, ConfirmableActionRequest{
+		Caller: CallerContext{Access: agent.Assistant()},
 		UserID: fx.userID, SessionID: sess, ToolCallID: call,
 		ToolName: "update_gear_metadata", Args: json.RawMessage(notesArgs),
 	})

@@ -67,6 +67,7 @@ type ToolCatalog struct {
 // ToolCatalogRequest selects the caller-specific view of the registry.
 type ToolCatalogRequest struct {
 	UserID  string
+	Access  AccessRef
 	IsAdmin bool
 	// SQLEnabled is the model profile's release of free queries. It can only
 	// narrow what the user granted.

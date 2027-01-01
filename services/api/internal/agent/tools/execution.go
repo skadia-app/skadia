@@ -20,7 +20,9 @@ import (
 )
 
 type ToolExecutionRequest struct {
-	UserID     string
+	UserID string
+	// Access is the access the call comes through. Without it nothing is allowed.
+	Access     agent.AccessRef
 	SessionID  string
 	ToolCallID string
 	ToolName   string
@@ -57,7 +59,7 @@ func (e *ExecutionEnvelope) PrepareConfirmation(ctx context.Context, req ToolExe
 		ToolCallID: req.ToolCallID,
 		ToolName:   req.ToolName,
 		Args:       req.Args,
-		Caller:     CallerContext{Transport: "internal_chat", IsAdmin: req.IsAdmin},
+		Caller:     CallerContext{Transport: "internal_chat", Access: req.Access, IsAdmin: req.IsAdmin},
 	})
 	if err != nil {
 		return nil, err

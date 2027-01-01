@@ -18,9 +18,10 @@ import (
 
 // Gateway is the only way to a tool. It lists the tools an access can use,
 // runs reads, and prepares and runs writes; every step asks the same decision
-// (Registry.decide) with the rights as they are stored at that moment. It
-// knows nothing about the transport: session and call IDs are opaque keys for
-// audit and confirmation, and the caller decides how to ask the user.
+// (Registry.decide) with the rights of the access the request names, as they
+// are stored at that moment. It knows nothing about the transport: session and
+// call IDs are opaque keys for audit and confirmation, and the caller decides
+// how to ask the user.
 //
 // Writes are the four steps of the embedded ExecutionEnvelope: PrepareAction,
 // ExecuteConfirmedAction, RecordDeclinedAction and GetActionStatus. The first
@@ -180,13 +181,18 @@ func (e *ExecutionEnvelope) authorize(ctx context.Context, req ToolExecutionRequ
 // authorizeArgs is authorize with a schema of its own for the arguments.
 func (e *ExecutionEnvelope) authorizeArgs(ctx context.Context, req ToolExecutionRequest, schema json.RawMessage) (context.Context, *refusal) {
 	if e == nil || e.Registry == nil {
-		return ctx, &refusal{agent.ToolUnavailableUnknown, fmt.Errorf("tool registry is not configured")}
+		return ctx, &refusal{agent.ToolUnavailableUnknown, errNoRegistry}
 	}
 	ctx, err := e.account(ctx, req.UserID)
 	if err != nil {
 		return ctx, &refusal{agent.ToolUnavailableUnknown, err}
 	}
-	rights := e.rights(ctx, req.UserID)
+	rights, _ := e.rights(ctx, req.UserID, req.Access)
+	if rights.None() {
+		// Not even the arguments are looked at.
+		denied := &agent.AccessDeniedError{Tool: req.ToolName, Reason: agent.ToolUnavailableRights}
+		return ctx, &refusal{denied.Reason, denied}
+	}
 	if no := e.Registry.decide(req.ToolName, decision{
 		args:   req.Args,
 		schema: schema,
@@ -204,8 +210,9 @@ func (e *ExecutionEnvelope) authorizeArgs(ctx context.Context, req ToolExecution
 // recheckRights asks once more for the stored rights of an authorized write,
 // after its last wait. It reads them over the connection the write holds:
 // waiting for another one of the same pool could block forever.
-func (e *ExecutionEnvelope) recheckRights(ctx context.Context, tx pgx.Tx, tool *Tool, userID string, args json.RawMessage) *agent.AccessDeniedError {
-	return e.Registry.checkRights(tool, decision{args: args, rights: e.Deps.Access.Rights(agent.ReadAccessIn(ctx, tx), userID)})
+func (e *ExecutionEnvelope) recheckRights(ctx context.Context, tx pgx.Tx, tool *Tool, userID string, access agent.AccessRef, args json.RawMessage) *agent.AccessDeniedError {
+	rights, _ := e.Deps.Access.Rights(agent.ReadAccessIn(ctx, tx), userID, access)
+	return e.Registry.checkRights(tool, decision{args: args, rights: rights})
 }
 
 // Authorize reports whether a call is allowed now, without running it.
@@ -216,13 +223,14 @@ func (g *Gateway) Authorize(ctx context.Context, req ToolExecutionRequest) error
 	return nil
 }
 
-// rights loads the rights in effect: what the user granted, less the scopes
-// this installation cannot serve.
-func (e *ExecutionEnvelope) rights(ctx context.Context, userID string) agent.AccessRights {
+// rights loads the rights in effect for an access: what the user granted it,
+// less the scopes this installation cannot serve. With an error the rights say
+// what is left without an answer.
+func (e *ExecutionEnvelope) rights(ctx context.Context, userID string, access agent.AccessRef) (agent.AccessRights, error) {
 	if e.Deps == nil {
-		return agent.AccessLoader(nil).Rights(ctx, userID)
+		return agent.AccessLoader(nil).Rights(ctx, userID, access)
 	}
-	rights := e.Deps.Access.Rights(ctx, userID)
+	rights, err := e.Deps.Access.Rights(ctx, userID, access)
 	for _, scope := range agent.ReadScopes() {
 		if scope.RequiredCapability == "" || !rights.CanRead(scope.ID) {
 			continue
@@ -231,24 +239,34 @@ func (e *ExecutionEnvelope) rights(ctx context.Context, userID string) agent.Acc
 			rights = rights.Without(scope.ID)
 		}
 	}
-	return rights
+	return rights, err
 }
 
-// Catalog lists the tools the user's access can use now and gives a reason
-// for every other tool.
-func (g *Gateway) Catalog(ctx context.Context, req agent.ToolCatalogRequest) agent.ToolCatalog {
+// Catalog lists the tools the access of the request can use now and gives a
+// reason for every other tool. An error says that the rights could not be
+// loaded, which is not the same as an access that may do nothing. The catalog
+// then holds what is left: the public tools of the assistant, or none.
+func (g *Gateway) Catalog(ctx context.Context, req agent.ToolCatalogRequest) (agent.ToolCatalog, error) {
+	none := agent.ToolCatalog{Unavailable: map[string]string{}}
 	if g == nil || g.Registry == nil {
-		return agent.ToolCatalog{Unavailable: map[string]string{}}
+		return none, errNoRegistry
 	}
 	ctx, err := g.account(ctx, req.UserID)
 	if err != nil {
-		return agent.ToolCatalog{Unavailable: map[string]string{}}
+		return none, err
+	}
+	rights, err := g.rights(ctx, req.UserID, req.Access)
+	if rights.None() {
+		none.RightsUnavailable = true
+		return none, err
 	}
 	deps := g.withServices(ctx, req.UserID).Deps
-	return g.Registry.catalog(req, g.rights(ctx, req.UserID), func(tool *Tool) error {
+	return g.Registry.catalog(req, rights, func(tool *Tool) error {
 		return requireToolCapabilities(ctx, g.Deps, tool)
-	}, savedPlaces(deps))
+	}, savedPlaces(deps)), err
 }
+
+var errNoRegistry = errors.New("tool registry is not configured")
 
 // ReadRequest is a call of a read or preview tool.
 type ReadRequest struct {

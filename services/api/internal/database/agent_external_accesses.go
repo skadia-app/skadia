@@ -51,13 +51,15 @@ func (db *DB) ExternalAccesses(ctx context.Context, userID string) ([]ExternalAc
 func (db *DB) GetExternalAccess(ctx context.Context, userID, accessID string) (*ExternalAccess, error) {
 	var access *ExternalAccess
 	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) (err error) {
-		access, err = externalAccessTx(ctx, tx, userID, accessID)
+		access, err = ExternalAccessTx(ctx, tx, userID, accessID)
 		return err
 	})
 	return access, err
 }
 
-func externalAccessTx(ctx context.Context, tx pgx.Tx, userID, accessID string) (*ExternalAccess, error) {
+// ExternalAccessTx reads one external access within a transaction of the
+// account. A caller that holds a connection needs no second one that way.
+func ExternalAccessTx(ctx context.Context, tx pgx.Tx, userID, accessID string) (*ExternalAccess, error) {
 	accesses, err := externalAccessesTx(ctx, tx, userID, &accessID)
 	if err != nil {
 		return nil, err
@@ -154,7 +156,7 @@ func (db *DB) CreateExternalAccess(ctx context.Context, name string, readScopes 
 		if err := db.issueAccessKeyTx(ctx, tx, id, name, key); err != nil {
 			return err
 		}
-		access, err = externalAccessTx(ctx, tx, key.UserID, id)
+		access, err = ExternalAccessTx(ctx, tx, key.UserID, id)
 		return err
 	})
 	if err != nil {
@@ -186,7 +188,7 @@ func (db *DB) UpdateExternalAccess(ctx context.Context, userID, accessID, name s
 		if err := db.RenameAccessAPIKeysTx(ctx, tx, userID, accessID, name); err != nil {
 			return err
 		}
-		access, err = externalAccessTx(ctx, tx, userID, accessID)
+		access, err = ExternalAccessTx(ctx, tx, userID, accessID)
 		return err
 	})
 	if err != nil {
@@ -207,7 +209,7 @@ func (db *DB) ReplaceExternalAccessKey(ctx context.Context, accessID string, key
 			return err
 		}
 		var err error
-		access, err = externalAccessTx(ctx, tx, key.UserID, accessID)
+		access, err = ExternalAccessTx(ctx, tx, key.UserID, accessID)
 		return err
 	})
 	if err != nil {

@@ -25,7 +25,7 @@ type changingAccess struct {
 	err      error
 }
 
-func (a *changingAccess) load(context.Context, string) (*agent.AccessSettings, error) {
+func (a *changingAccess) load(context.Context, string, agent.AccessRef) (*agent.AccessSettings, error) {
 	return &a.settings, a.err
 }
 
@@ -115,7 +115,7 @@ func TestRevokedScopeClosesItsToolsInCatalogAndCall(t *testing.T) {
 			access.settings.ReadScopes = append(access.settings.ReadScopes, agent.ScopeDocumentsText)
 			access.revoke(scope.ID)
 			gateway := NewGateway(reg, &Deps{Access: access.load})
-			catalog := gateway.Catalog(t.Context(), agent.ToolCatalogRequest{UserID: "user", SQLEnabled: true})
+			catalog := NewAgentToolRuntime(gateway).ToolCatalog(t.Context(), agent.ToolCatalogRequest{UserID: "user", SQLEnabled: true})
 			var closedAreas []agent.ReadScope
 			if scope.Kind == agent.ScopeKindArea {
 				closedAreas = []agent.ReadScope{scope.ID}
@@ -138,12 +138,12 @@ func TestRevokedScopeClosesItsToolsInCatalogAndCall(t *testing.T) {
 				if len(tool.Rights.ByValue) > 0 {
 					continue // decided per call, see TestAreaPerCallFollowsArguments
 				}
-				call := ToolExecutionRequest{UserID: "user", SessionID: "s", ToolCallID: "c", ToolName: name, Args: validArgs(tool)}
+				call := ToolExecutionRequest{Access: agent.Assistant(), UserID: "user", SessionID: "s", ToolCallID: "c", ToolName: name, Args: validArgs(tool)}
 				var err error
 				if tool.Permission == PermissionRead {
 					_, err = gateway.Read(t.Context(), ReadRequest{ToolExecutionRequest: call})
 				} else if err = gateway.Authorize(t.Context(), call); closed {
-					_, err = gateway.PrepareAction(t.Context(), ConfirmableActionRequest{UserID: "user", SessionID: "s", ToolCallID: "c", ToolName: name, Args: call.Args})
+					_, err = gateway.PrepareAction(t.Context(), ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: "user", SessionID: "s", ToolCallID: "c", ToolName: name, Args: call.Args})
 				}
 				if !closed {
 					if err != nil {
@@ -173,7 +173,7 @@ func TestAreaPerCallFollowsArguments(t *testing.T) {
 		t.Helper()
 		tool, _ := reg.Get(name)
 		args := strings.Replace(arguments[name], "%s", `"`+tool.Rights.Property+`":"`+value+`"`, 1)
-		_, err := gateway.Read(t.Context(), ReadRequest{UserID: "user", ToolName: name, Args: json.RawMessage(args)})
+		_, err := gateway.Read(t.Context(), ReadRequest{Access: agent.Assistant(), UserID: "user", ToolName: name, Args: json.RawMessage(args)})
 		return err
 	}
 	for name := range arguments {
@@ -193,7 +193,7 @@ func TestAreaPerCallFollowsArguments(t *testing.T) {
 			access := &changingAccess{settings: defaultSettings()}
 			access.revoke(area)
 			gateway := NewGateway(reg, &Deps{Access: access.load})
-			if !offers(gateway.Catalog(t.Context(), agent.ToolCatalogRequest{UserID: "user"}), name) {
+			if !offers(NewAgentToolRuntime(gateway).ToolCatalog(t.Context(), agent.ToolCatalogRequest{UserID: "user"}), name) {
 				t.Errorf("%s is hidden without %s although it has other areas", name, area)
 			}
 			for value, needed := range tool.Rights.ByValue {
@@ -208,7 +208,7 @@ func TestAreaPerCallFollowsArguments(t *testing.T) {
 		for area := range areas {
 			access.revoke(area)
 		}
-		catalog := NewGateway(reg, &Deps{Access: access.load}).Catalog(t.Context(), agent.ToolCatalogRequest{UserID: "user"})
+		catalog := NewAgentToolRuntime(NewGateway(reg, &Deps{Access: access.load})).ToolCatalog(t.Context(), agent.ToolCatalogRequest{UserID: "user"})
 		if catalog.Unavailable[name] != agent.ToolUnavailableDisabledByUser {
 			t.Errorf("%s stays listed without any of its areas", name)
 		}
@@ -232,7 +232,8 @@ func TestSavedPlaceReferenceNeedsRoutes(t *testing.T) {
 	}
 	run := func(name string) string {
 		tool, _ := reg.Get(name)
-		ctx := agent.WithAccessRights(t.Context(), gateway.rights(t.Context(), userID))
+		rights, _ := gateway.rights(t.Context(), userID, agent.Assistant())
+		ctx := agent.WithAccessRights(t.Context(), rights)
 		var value any
 		var err error
 		if tool.ExecutePreview != nil {
@@ -260,7 +261,8 @@ func TestSavedPlaceReferenceNeedsRoutes(t *testing.T) {
 			t.Errorf("%s resolves a saved place without the right to it: %s", name, got)
 		}
 	}
-	ctx := agent.WithAccessRights(t.Context(), gateway.rights(t.Context(), userID))
+	rights, _ := gateway.rights(t.Context(), userID, agent.Assistant())
+	ctx := agent.WithAccessRights(t.Context(), rights)
 	if _, err := loadReadablePlace(ctx, deps, refs[1]); err != nil {
 		t.Errorf("a reference to a map feature needs no right to saved places: %v", err)
 	}
@@ -280,7 +282,7 @@ func geocodeGateway(access agent.AccessLoader) (*Gateway, *geocodePlaceForwardPr
 }
 
 func geocodeRequest(canAsk bool) ReadRequest {
-	return ReadRequest{CanAsk: canAsk,
+	return ReadRequest{Access: agent.Assistant(), CanAsk: canAsk,
 		UserID: "user-geocode", ToolName: "geocode_place", Args: json.RawMessage(`{"query":"Alpine Pass","sources":"external"}`)}
 }
 
@@ -368,7 +370,7 @@ func TestUnreadableRightsLeaveOnlyPublicTools(t *testing.T) {
 	for name, loader := range map[string]agent.AccessLoader{"failing": access.load, "missing": nil} {
 		t.Run(name, func(t *testing.T) {
 			gateway := NewGateway(reg, &Deps{Access: loader})
-			catalog := gateway.Catalog(t.Context(), agent.ToolCatalogRequest{UserID: "user", IsAdmin: true, SQLEnabled: true})
+			catalog := NewAgentToolRuntime(gateway).ToolCatalog(t.Context(), agent.ToolCatalogRequest{UserID: "user", IsAdmin: true, SQLEnabled: true})
 			if !catalog.RightsUnavailable || catalog.DisabledWrites != 0 || len(catalog.DisabledAreas) != 0 {
 				t.Errorf("catalog blames the user: %d writes, areas %v", catalog.DisabledWrites, catalog.DisabledAreas)
 			}
@@ -376,7 +378,7 @@ func TestUnreadableRightsLeaveOnlyPublicTools(t *testing.T) {
 			for _, name := range reg.Names() {
 				tool, _ := reg.Get(name)
 				public := slices.Equal(tool.Rights.Areas, []agent.ReadScope{agent.ScopePublic})
-				err := gateway.Authorize(t.Context(), ToolExecutionRequest{UserID: "user", ToolName: name, Args: validArgs(tool)})
+				err := gateway.Authorize(t.Context(), ToolExecutionRequest{Access: agent.Assistant(), UserID: "user", ToolName: name, Args: validArgs(tool)})
 				if public {
 					if err != nil || !offers(catalog, name) {
 						t.Errorf("public tool %s is closed: %v", name, err)
@@ -416,7 +418,7 @@ func validArgs(tool *Tool) json.RawMessage {
 // production code calls an executor, and no tool looks up rights itself.
 func TestOnlyTheGatewayRunsTools(t *testing.T) {
 	executor := regexp.MustCompile(`\.(ExecuteRead|ExecutePreview|ExecuteWrite|PrepareWrite)\(`)
-	storedRights := regexp.MustCompile(`agent_accesses|AgentAccess\b|AssistantAccess\b|\.Access\b`)
+	storedRights := regexp.MustCompile(`agent_accesses|AgentAccess\b|(Assistant|Stored|External)Access\b|[dD]eps\.Access\b|\.Rights\(`)
 	core := []string{"actions.go", "execution.go", "gateway.go"}
 	runs := 0
 	for _, root := range []string{"../../../internal", "../../../cmd"} {
@@ -510,7 +512,7 @@ func TestCapabilityManifestLeavesOutClosedTools(t *testing.T) {
 	access := &changingAccess{settings: defaultSettings()}
 	gateway := NewGateway(reg, &Deps{Access: access.load})
 	manifest := func() string {
-		outcome, err := gateway.Read(t.Context(), ReadRequest{UserID: "user", ToolName: "get_agent_capability_manifest", Args: json.RawMessage(`{}`)})
+		outcome, err := gateway.Read(t.Context(), ReadRequest{Access: agent.Assistant(), UserID: "user", ToolName: "get_agent_capability_manifest", Args: json.RawMessage(`{}`)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -541,7 +543,7 @@ func TestRevokedAreaStopsPreparedWrite(t *testing.T) {
 			gateway := NewGateway(reg, deps)
 			sessionID := uuid.NewString()
 			prepare := func(callID string) (*PreparedAction, error) {
-				return gateway.PrepareAction(t.Context(), ConfirmableActionRequest{UserID: userID, SessionID: sessionID, ToolCallID: callID, ToolName: tool, Args: json.RawMessage(`{}`)})
+				return gateway.PrepareAction(t.Context(), ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: userID, SessionID: sessionID, ToolCallID: callID, ToolName: tool, Args: json.RawMessage(`{}`)})
 			}
 			confirmed, err := prepare("confirmed")
 			if err != nil {

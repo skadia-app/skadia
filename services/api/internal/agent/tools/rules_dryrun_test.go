@@ -35,6 +35,7 @@ func TestDryRunRuleToolPreviewsExistingRuleAndAudits(t *testing.T) {
 	gateway := dryRunRuleGateway(pool)
 	args := json.RawMessage(`{"rule_id":"` + rule.ID + `","sample_size":10}`)
 	result, err := readPreview(context.Background(), gateway, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-dry-run", ToolName: "dry_run_rule", Args: args,
 	})
 	if err != nil {
@@ -74,6 +75,7 @@ func TestDryRunRuleToolReturnsFirstMatchedBranchActions(t *testing.T) {
 		"sample_size": 10
 	}`)
 	result, err := readPreview(context.Background(), gateway, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-dry-run-branch", ToolName: "dry_run_rule", Args: args,
 	})
 	if err != nil {
@@ -99,6 +101,7 @@ func TestDryRunRuleToolRequiresExactlyOneRuleSource(t *testing.T) {
 	userID := insertActivityToolUser(t, pool)
 	gateway := dryRunRuleGateway(pool)
 	_, err := readPreview(context.Background(), gateway, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-dry-run-invalid", ToolName: "dry_run_rule", Args: json.RawMessage(`{}`),
 	})
 	if err == nil || !strings.Contains(err.Error(), "exactly one") {
@@ -150,6 +153,7 @@ func TestDryRunRuleToolOnSegment(t *testing.T) {
 		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 		result, err := readPreview(ctx, gateway, ToolExecutionRequest{
+			Access: agent.Assistant(),
 			UserID: userID, SessionID: uuid.NewString(), ToolCallID: name, ToolName: "dry_run_rule", Args: json.RawMessage(args),
 		})
 		if err != nil {
@@ -276,7 +280,7 @@ func TestRuleSamplePopulation(t *testing.T) {
 		t.Helper()
 		short, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		v, err := readPreview(short, g, ToolExecutionRequest{UserID: owner, ToolName: "dry_run_rule", SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), Args: json.RawMessage(`{"rule_body":` + sampleBody + opts + `}`)})
+		v, err := readPreview(short, g, ToolExecutionRequest{Access: agent.Assistant(), UserID: owner, ToolName: "dry_run_rule", SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), Args: json.RawMessage(`{"rule_body":` + sampleBody + opts + `}`)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -335,9 +339,9 @@ func TestRuleSamplePermissionsAndTargets(t *testing.T) {
 	g := dryRunRuleGateway(fx.pool)
 	g.Deps.Readonly = testdb.OpenReadonly(t)
 	settings := agent.AccessSettings{ReadScopes: []agent.ReadScope{agent.ScopeTags, agent.ScopeActivities}}
-	g.Deps.Access = func(context.Context, string) (*agent.AccessSettings, error) { return &settings, nil }
+	g.Deps.Access = func(context.Context, string, agent.AccessRef) (*agent.AccessSettings, error) { return &settings, nil }
 	run := func(body string) (any, error) {
-		return readPreview(ctx, g, ToolExecutionRequest{UserID: owner, SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), ToolName: "dry_run_rule", Args: json.RawMessage(`{"rule_body":` + body + `}`)})
+		return readPreview(ctx, g, ToolExecutionRequest{Access: agent.Assistant(), UserID: owner, SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), ToolName: "dry_run_rule", Args: json.RawMessage(`{"rule_body":` + body + `}`)})
 	}
 	if _, err := run(sampleBody); err != nil {
 		t.Fatal(err)
@@ -389,7 +393,7 @@ func TestRuleSampleDecisionBalance(t *testing.T) {
 	owner := insertActivityToolUser(t, pool)
 	g := dryRunRuleGateway(pool)
 	g.Deps.Readonly = testdb.OpenReadonly(t)
-	g.Deps.Access = func(context.Context, string) (*agent.AccessSettings, error) {
+	g.Deps.Access = func(context.Context, string, agent.AccessRef) (*agent.AccessSettings, error) {
 		return &agent.AccessSettings{ReadScopes: []agent.ReadScope{agent.ScopeActivities, agent.ScopeTags}}, nil
 	}
 	matched := insertActivityToolActivity(t, pool, owner, "Matched")
@@ -412,7 +416,7 @@ func TestRuleSampleDecisionBalance(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := json.RawMessage(`{"rule_body":{"name":"Sample","conditions":[{"field":"recording_device_product_name","op":"eq","value":"Alpha"}],"actions":[{"action":"add_tag","params":{"tag_id":"` + tag + `"}}]}}`)
-	result, err := readPreview(ctx, g, ToolExecutionRequest{UserID: owner, ToolName: "dry_run_rule", Args: args, SessionID: uuid.NewString(), ToolCallID: uuid.NewString()})
+	result, err := readPreview(ctx, g, ToolExecutionRequest{Access: agent.Assistant(), UserID: owner, ToolName: "dry_run_rule", Args: args, SessionID: uuid.NewString(), ToolCallID: uuid.NewString()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +440,7 @@ func TestRuleSampleStoredReferences(t *testing.T) {
 	g.Deps.Readonly = testdb.OpenReadonly(t)
 	rule := insertAutomationRuleToolRule(t, db, owner, "Sample")
 	run := func(id, user string) (any, error) {
-		return readPreview(ctx, g, ToolExecutionRequest{UserID: user, ToolName: "dry_run_rule", SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), Args: json.RawMessage(`{"rule_id":"` + id + `"}`)})
+		return readPreview(ctx, g, ToolExecutionRequest{Access: agent.Assistant(), UserID: user, ToolName: "dry_run_rule", SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), Args: json.RawMessage(`{"rule_id":"` + id + `"}`)})
 	}
 	_, missing := run(uuid.NewString(), owner)
 	_, foreign := run(rule.ID, other)
@@ -474,7 +478,7 @@ func TestRuleSampleStoredReferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, args := range []string{`{"rule_id":"` + rule.ID + `"}`, `{"rule_id":"` + rule.ID + `","filter":{"sport_type":"swimming"}}`} {
-		if v, err := readPreview(ctx, g, ToolExecutionRequest{UserID: owner, ToolName: "dry_run_rule", SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), Args: json.RawMessage(args)}); v != nil || !errors.Is(err, agent.ToolInputError("invalid rule definition")) {
+		if v, err := readPreview(ctx, g, ToolExecutionRequest{Access: agent.Assistant(), UserID: owner, ToolName: "dry_run_rule", SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), Args: json.RawMessage(args)}); v != nil || !errors.Is(err, agent.ToolInputError("invalid rule definition")) {
 			t.Fatal(v, err)
 		}
 	}
@@ -484,7 +488,7 @@ func TestRuleSampleStoredReferences(t *testing.T) {
 	if _, err := run(rule.ID, owner); err != nil {
 		t.Fatal(err)
 	}
-	g.Deps.Access = func(context.Context, string) (*agent.AccessSettings, error) {
+	g.Deps.Access = func(context.Context, string, agent.AccessRef) (*agent.AccessSettings, error) {
 		return &agent.AccessSettings{ReadScopes: []agent.ReadScope{agent.ScopeTags, agent.ScopeActivities}}, nil
 	}
 	if v, err := run(rule.ID, owner); err == nil || v != nil {

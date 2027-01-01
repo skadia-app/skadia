@@ -41,7 +41,7 @@ func (f *assignmentFixture) request(mode string, ids ...string) ConfirmableActio
 	if err != nil {
 		panic(err)
 	}
-	req := ConfirmableActionRequest{UserID: f.user, SessionID: session.ID, ToolCallID: "assign", ToolName: "tag_activity"}
+	req := ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: f.user, SessionID: session.ID, ToolCallID: "assign", ToolName: "tag_activity"}
 	if len(ids) == 1 {
 		req.Args = fmt.Appendf(nil, `{"activity_id":%q,"tag_name":"Sample","mode":%q}`, ids[0], mode)
 	} else {
@@ -336,7 +336,7 @@ func TestAssignmentConcurrentNoChange(t *testing.T) {
 func TestAssignmentConfirmationResult(t *testing.T) {
 	f := newAssignment(t)
 	req := f.request("remove", f.a)
-	call := ToolExecutionRequest{UserID: f.user, SessionID: req.SessionID, ToolName: req.ToolName, ToolCallID: req.ToolCallID, Args: req.Args}
+	call := ToolExecutionRequest{Access: agent.Assistant(), UserID: f.user, SessionID: req.SessionID, ToolName: req.ToolName, ToolCallID: req.ToolCallID, Args: req.Args}
 	first, err := f.PrepareConfirmation(t.Context(), call)
 	if err != nil || first.Response != nil || first.Cached != nil || first.ImmediateResult["affected"] != 0 {
 		t.Fatalf("first: %+v %v", first, err)

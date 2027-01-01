@@ -309,7 +309,7 @@ func TestSelectionLimitOfAChange(t *testing.T) {
 }
 
 func (f *selectionProcesses) confirmable(id, tool, args string) ConfirmableActionRequest {
-	return ConfirmableActionRequest{UserID: f.user, SessionID: f.session, ToolCallID: id, ToolName: tool, Args: json.RawMessage(args), Caller: CallerContext{Transport: "internal_chat"}}
+	return ConfirmableActionRequest{UserID: f.user, SessionID: f.session, ToolCallID: id, ToolName: tool, Args: json.RawMessage(args), Caller: CallerContext{Access: agent.Assistant(), Transport: "internal_chat"}}
 }
 
 func TestSelectionReferenceBelongsToItsSession(t *testing.T) {
@@ -696,7 +696,7 @@ func TestSelectionWithOneConnectionPerPool(t *testing.T) {
 	ids := f.many(2)
 	single := singleToolDB(t)
 	f.a.Deps.DB, f.a.Deps.Readonly = single, single.ReadonlyPool
-	f.a.Deps.Audit, f.a.Deps.Access = agent.NewAuditWriter(single), agent.AssistantAccess(single)
+	f.a.Deps.Audit, f.a.Deps.Access = agent.NewAuditWriter(single), agent.StoredAccess(single)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

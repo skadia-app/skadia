@@ -84,6 +84,7 @@ func (f weatherFixture) ask(t *testing.T, access agent.AccessLoader, args string
 	reg := NewRegistry()
 	reg.Register(QueryWeatherAtPointTimeTool())
 	outcome, err := NewGateway(reg, &Deps{DB: f.db, Access: access}).Read(t.Context(), ReadRequest{
+		Access: agent.Assistant(),
 		UserID: f.user, ToolName: weatherToolName, Args: json.RawMessage(args), CanAsk: true,
 	})
 	if err != nil || outcome.Question == nil {

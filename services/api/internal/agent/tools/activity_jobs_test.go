@@ -145,7 +145,7 @@ func TestRuleJobAfterConfirmation(t *testing.T) {
 			g := NewGateway(reg, deps)
 			var launches sync.WaitGroup
 			g.launchSaved = launches.Go
-			req := ConfirmableActionRequest{UserID: owner, ToolName: tool.Name, SessionID: uuid.NewString(), ToolCallID: "rule", Args: json.RawMessage(`{"rule_id":"` + strings.ToUpper(rule.ID) + `"}`)}
+			req := ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: owner, ToolName: tool.Name, SessionID: uuid.NewString(), ToolCallID: "rule", Args: json.RawMessage(`{"rule_id":"` + strings.ToUpper(rule.ID) + `"}`)}
 			p, err := g.PrepareAction(t.Context(), req)
 			if err != nil {
 				t.Fatal(err)

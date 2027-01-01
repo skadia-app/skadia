@@ -117,7 +117,7 @@ func TestPriorDeclinedActionDistinguishesCancellation(t *testing.T) {
 		{agent.ConfirmSourceCancelled, agent.OutcomeFailed, "cancelled"},
 		{"private", agent.OutcomeDeclined, "declined"},
 	} {
-		detail := actionDetailJSON(CallerContext{RequestID: "private"}, tc.reason, "private", "private")
+		detail := actionDetailJSON(CallerContext{Access: agent.Assistant(), RequestID: "private"}, tc.reason, "private", "private")
 		got := priorActionResult("rename_activity", ActionStatusDeclined, detail, &completed)
 		if got.Source != agent.SourcePriorAction || got.Outcome != tc.outcome || got.ReasonCode != tc.code ||
 			got.Summary != `{"completed_at":"2026-01-01T08:00:00Z"}` {

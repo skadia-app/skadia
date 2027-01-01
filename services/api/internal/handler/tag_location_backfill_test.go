@@ -145,9 +145,9 @@ func changeLocationInChat(t *testing.T, ctx context.Context, h *Handler, user, t
 	defer confirm.Close()
 	gateway := tools.NewGateway(reg, &tools.Deps{
 		DB: h.DB, Readonly: h.DB.ReadonlyPool, Confirm: confirm, Audit: agent.NewAuditWriter(h.DB), StartTagLocationBackfill: h.StartTagLocationBackfill,
-		Access: func(context.Context, string) (*agent.AccessSettings, error) { return &settings, nil },
+		Access: func(context.Context, string, agent.AccessRef) (*agent.AccessSettings, error) { return &settings, nil },
 	})
-	req := tools.ConfirmableActionRequest{UserID: user, SessionID: uuid.NewString(), ToolCallID: "location", ToolName: "update_tag", Args: json.RawMessage(`{"tag_id":"` + tag + `","fields":{"lat":20,"lng":10}}`)}
+	req := tools.ConfirmableActionRequest{Caller: tools.CallerContext{Access: agent.Assistant()}, UserID: user, SessionID: uuid.NewString(), ToolCallID: "location", ToolName: "update_tag", Args: json.RawMessage(`{"tag_id":"` + tag + `","fields":{"lat":20,"lng":10}}`)}
 	p, err := gateway.PrepareAction(ctx, req)
 	if err != nil {
 		t.Fatal(err)
@@ -256,10 +256,10 @@ func TestAssignmentLocationAfterPreview(t *testing.T) {
 	defer confirm.Close()
 	gateway := tools.NewGateway(reg, &tools.Deps{
 		DB: h.DB, Readonly: h.DB.ReadonlyPool, Confirm: confirm, Audit: agent.NewAuditWriter(h.DB), ActivitySync: h.NewActivityReconciler(),
-		Access: func(context.Context, string) (*agent.AccessSettings, error) { return &settings, nil },
+		Access: func(context.Context, string, agent.AccessRef) (*agent.AccessSettings, error) { return &settings, nil },
 	})
-	req := tools.ConfirmableActionRequest{UserID: user, SessionID: uuid.NewString(), ToolCallID: "assign", ToolName: "bulk_tag_activities"}
-	preview, err := gateway.Read(ctx, tools.ReadRequest{UserID: user, SessionID: req.SessionID,
+	req := tools.ConfirmableActionRequest{Caller: tools.CallerContext{Access: agent.Assistant()}, UserID: user, SessionID: uuid.NewString(), ToolCallID: "assign", ToolName: "bulk_tag_activities"}
+	preview, err := gateway.Read(ctx, tools.ReadRequest{Access: agent.Assistant(), UserID: user, SessionID: req.SessionID,
 		ToolCallID: "preview", ToolName: "preview_activity_selection", Args: json.RawMessage(`{"all_history":true}`)})
 	if err != nil {
 		t.Fatal(err)

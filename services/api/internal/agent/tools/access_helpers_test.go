@@ -25,7 +25,7 @@ func defaultRights(writes ...string) agent.AccessRights {
 }
 
 func accessWith(settings agent.AccessSettings) agent.AccessLoader {
-	return func(context.Context, string) (*agent.AccessSettings, error) { return &settings, nil }
+	return func(context.Context, string, agent.AccessRef) (*agent.AccessSettings, error) { return &settings, nil }
 }
 
 // reading gives a direct call of an executor the rights the gateway would

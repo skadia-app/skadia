@@ -53,7 +53,7 @@ func newRouteInstance(t *testing.T, mode dbaccount.Mode, user, router string) ro
 }
 
 func (i routeInstance) read(tool, args string) (map[string]any, error) {
-	out, err := i.Read(i.t.Context(), ReadRequest{UserID: i.user, SessionID: uuid.NewString(), ToolCallID: "read", ToolName: tool, Args: json.RawMessage(args)})
+	out, err := i.Read(i.t.Context(), ReadRequest{Access: agent.Assistant(), UserID: i.user, SessionID: uuid.NewString(), ToolCallID: "read", ToolName: tool, Args: json.RawMessage(args)})
 	raw, _ := json.Marshal(out.Result.Result)
 	var result map[string]any
 	_ = json.Unmarshal(raw, &result)
@@ -65,7 +65,7 @@ type saving struct{ action string }
 
 func (i routeInstance) prepareSave(on routeInstance, args json.RawMessage) (saving, error) {
 	i.t.Helper()
-	req := ConfirmableActionRequest{UserID: i.user, SessionID: uuid.NewString(), ToolCallID: "save", ToolName: "save_planned_route", Args: args}
+	req := ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: i.user, SessionID: uuid.NewString(), ToolCallID: "save", ToolName: "save_planned_route", Args: args}
 	prepared, err := i.PrepareAction(i.t.Context(), req)
 	if err != nil {
 		return saving{}, err
@@ -364,7 +364,7 @@ func TestRepeatedSaveCallFindsItsRoute(t *testing.T) {
 	defer router.Close()
 	_, user := executionEnvelopeTestDB(t)
 	a, b := newRouteInstance(t, dbaccount.Strict, user, router.URL), newRouteInstance(t, dbaccount.Strict, user, router.URL)
-	request := ConfirmableActionRequest{UserID: user, SessionID: uuid.NewString(), ToolCallID: "save", ToolName: "save_planned_route"}
+	request := ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: user, SessionID: uuid.NewString(), ToolCallID: "save", ToolName: "save_planned_route"}
 	for i := range 2 {
 		route, err := a.read("plan_route", `{"waypoints":[[11.1,48.1],[11.2,48.2]],"profile":"hiking-mountain"}`)
 		if err != nil {

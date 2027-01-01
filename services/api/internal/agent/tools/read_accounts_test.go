@@ -145,7 +145,7 @@ func TestReadToolsKeepAccountsApart(t *testing.T) {
 	}
 	read := func(tool, args string) (agent.ToolRuntimeResult, error) {
 		ctx := dbaccount.Authenticated(t.Context(), own.userID, false, false)
-		out, err := b.gateway.Read(ctx, ReadRequest{UserID: own.userID, SessionID: uuid.NewString(),
+		out, err := b.gateway.Read(ctx, ReadRequest{Access: agent.Assistant(), UserID: own.userID, SessionID: uuid.NewString(),
 			ToolName: tool, ToolCallID: uuid.NewString(), Args: json.RawMessage(args)})
 		return out.Result, err
 	}

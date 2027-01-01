@@ -217,8 +217,8 @@ type Deps struct {
 	SQLAgent  *agent.SQLAgent
 	Audit     *agent.AuditWriter
 	Confirm   *agent.ConfirmationManager
-	// Access loads the rights of the user's access. Without it nothing but
-	// public data is readable.
+	// Access loads the rights of the access a request names. Without it the
+	// assistant reads nothing but public data.
 	Access             agent.AccessLoader
 	ExternalConsent    *ExternalReadConsentManager
 	CapabilityProvider func(context.Context) capabilities.Capabilities

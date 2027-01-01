@@ -85,6 +85,7 @@ func (f weatherFixture) read(t *testing.T, user, args string) (map[string]any, a
 	reg := NewRegistry()
 	reg.Register(QueryWeatherAtPointTimeTool())
 	outcome, err := NewGateway(reg, &Deps{DB: f.db, Access: grantedAccess()}).Read(t.Context(), ReadRequest{
+		Access: agent.Assistant(),
 		UserID: user, ToolName: weatherToolName, Args: json.RawMessage(args),
 	})
 	if err != nil {

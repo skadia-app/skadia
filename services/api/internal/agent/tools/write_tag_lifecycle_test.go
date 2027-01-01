@@ -80,7 +80,7 @@ func TestTagRefusalsBeforeConfirmationAndAtWrite(t *testing.T) {
 	} {
 		t.Run(string(tc.reason), func(t *testing.T) {
 			ctx := t.Context()
-			req := ConfirmableActionRequest{UserID: user, SessionID: session, ToolCallID: uuid.NewString(), ToolName: tc.name, Args: tc.args}
+			req := ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: user, SessionID: session, ToolCallID: uuid.NewString(), ToolName: tc.name, Args: tc.args}
 			if p, err := r.PrepareAction(ctx, req); p != nil || err != tc.reason {
 				t.Errorf("prepare = %+v, %v, want %v", p, err, tc.reason)
 			}
@@ -109,7 +109,7 @@ func TestTagMergeLateRuleConflict(t *testing.T) {
 	if _, err := db.AssignActivitiesToTag(ctx, source, user, []string{id}); err != nil {
 		t.Fatal(err)
 	}
-	req := ConfirmableActionRequest{UserID: user, SessionID: uuid.NewString(), ToolCallID: "late", ToolName: "merge_tags", Args: tagMergeArgs(source, target)}
+	req := ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: user, SessionID: uuid.NewString(), ToolCallID: "late", ToolName: "merge_tags", Args: tagMergeArgs(source, target)}
 	a, err := r.PrepareAction(ctx, req)
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +136,7 @@ func TestTagMergeBindsOnlyIDsAndRewritesConvergingRule(t *testing.T) {
 	db := r.Deps.DB
 	ctx := t.Context()
 	target := insertActivityToolTag(t, db.Pool, user, "Target")
-	req := ConfirmableActionRequest{UserID: user, SessionID: uuid.NewString(), ToolCallID: "retry", ToolName: "merge_tags", Args: tagMergeArgs(strings.ToUpper(source), target)}
+	req := ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: user, SessionID: uuid.NewString(), ToolCallID: "retry", ToolName: "merge_tags", Args: tagMergeArgs(strings.ToUpper(source), target)}
 	a, err := r.PrepareAction(ctx, req)
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +181,7 @@ func TestTagActionsForeignAndMissing(t *testing.T) {
 	} {
 		var previous string
 		for _, id := range []string{foreign, uuid.NewString()} {
-			a, err := r.PrepareAction(t.Context(), ConfirmableActionRequest{UserID: user, SessionID: uuid.NewString(), ToolCallID: "other", ToolName: tc.name, Args: tc.args(id)})
+			a, err := r.PrepareAction(t.Context(), ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: user, SessionID: uuid.NewString(), ToolCallID: "other", ToolName: tc.name, Args: tc.args(id)})
 			if a != nil || err == nil || previous != "" && previous != err.Error() {
 				t.Fatalf("%s: action=%+v err=%v previous=%s", tc.name, a, err, previous)
 			}
@@ -200,7 +200,7 @@ func TestTagActionsCancelledOrRevoked(t *testing.T) {
 					args = tagMergeArgs(source, target)
 				}
 				ctx := t.Context()
-				req := ConfirmableActionRequest{UserID: user, SessionID: uuid.NewString(), ToolCallID: "cancel", ToolName: name, Args: args}
+				req := ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: user, SessionID: uuid.NewString(), ToolCallID: "cancel", ToolName: name, Args: args}
 				a, err := r.PrepareAction(ctx, req)
 				if err != nil {
 					t.Fatal(err)
@@ -242,7 +242,7 @@ func TestTagDeleteRetryAndAutoAll(t *testing.T) {
 	session := uuid.NewString()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	req := ConfirmableActionRequest{UserID: user, SessionID: session, ToolCallID: "delete", ToolName: "delete_tag", Args: tagDeleteArgs(strings.ToUpper(source))}
+	req := ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: user, SessionID: session, ToolCallID: "delete", ToolName: "delete_tag", Args: tagDeleteArgs(strings.ToUpper(source))}
 	a, err := r.PrepareAction(ctx, req)
 	if err != nil || a.SummaryParams["direct_assignments"] != 0 {
 		t.Fatalf("first=%+v err=%v", a, err)

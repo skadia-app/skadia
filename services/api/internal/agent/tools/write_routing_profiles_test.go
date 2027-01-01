@@ -175,7 +175,7 @@ func TestRoutingProfileVariantIsBoundToItsBase(t *testing.T) {
 	own := insertOwnRoutingProfile(t, fx.db, fx.userID, name, "gravel", `{"path_cost":2}`, sport.ModifierFilters{IsElectric: new(true)})
 	ctx := dbaccount.Authenticated(t.Context(), fx.userID, false, false)
 	request := func(base, copyName string) ToolExecutionRequest {
-		return ToolExecutionRequest{UserID: fx.userID, SessionID: uuid.NewString(), ToolName: variantTool, ToolCallID: "variant",
+		return ToolExecutionRequest{Access: agent.Assistant(), UserID: fx.userID, SessionID: uuid.NewString(), ToolName: variantTool, ToolCallID: "variant",
 			Args: json.RawMessage(`{"base_profile_key":"` + base + `","name":"` + copyName + `","changes":{"forest_bonus":0.8}}`)}
 	}
 	count := func() (n int) {
@@ -188,6 +188,7 @@ func TestRoutingProfileVariantIsBoundToItsBase(t *testing.T) {
 	prepare := func(req ToolExecutionRequest) *PreparedAction {
 		t.Helper()
 		action, err := b.gateway.PrepareAction(ctx, ConfirmableActionRequest{
+			Caller: CallerContext{Access: agent.Assistant()},
 			UserID: req.UserID, SessionID: req.SessionID, ToolCallID: req.ToolCallID, ToolName: req.ToolName, Args: req.Args,
 		})
 		if err != nil {

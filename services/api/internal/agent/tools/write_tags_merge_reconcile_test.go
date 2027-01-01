@@ -81,6 +81,7 @@ func TestAgentMergeTagsReconcilesMoreThanFiftyActivitiesIncludingArrayOnly(t *te
 	args := json.RawMessage(fmt.Sprintf(`{"source_tag_id":"%s","target_tag_id":"%s"}`, srcTag.ID, virtualID))
 
 	if _, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-merge-55", ToolName: "merge_tags", Args: args,
 	}); err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
@@ -88,6 +89,7 @@ func TestAgentMergeTagsReconcilesMoreThanFiftyActivitiesIncludingArrayOnly(t *te
 	confirmEnvelopeTool(t, envelope, sessionID, "call-merge-55")
 
 	if _, err := envelope.ExecuteConfirmed(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-merge-55", ToolName: "merge_tags", Args: args,
 	}); err != nil {
 		t.Fatalf("ExecuteConfirmed: %v", err)
@@ -167,6 +169,7 @@ func TestAgentMergeTagsConfirmationIncludesRuleAndDiscardedImpactParams(t *testi
 	args := json.RawMessage(fmt.Sprintf(`{"source_tag_id":"%s","target_tag_id":"%s"}`, srcTag.ID, ebikeID))
 
 	prepared, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-merge-impact", ToolName: "merge_tags", Args: args,
 	})
 	if err != nil {
@@ -199,7 +202,7 @@ func TestAgentMergeTagsSucceedsDespiteSimulatedPostCommitReconcileError(t *testi
 	if _, err := db.AssignActivitiesToTag(ctx, source, user, ids); err != nil {
 		t.Fatal(err)
 	}
-	req := ConfirmableActionRequest{UserID: user, SessionID: uuid.NewString(), ToolCallID: "merge-indoor", ToolName: "merge_tags", Args: tagMergeArgs(source, indoor)}
+	req := ConfirmableActionRequest{Caller: CallerContext{Access: agent.Assistant()}, UserID: user, SessionID: uuid.NewString(), ToolCallID: "merge-indoor", ToolName: "merge_tags", Args: tagMergeArgs(source, indoor)}
 	a, err := r.PrepareAction(ctx, req)
 	if err != nil {
 		t.Fatal(err)

@@ -27,6 +27,7 @@ func TestExecutionEnvelopeWritePreferencesGate(t *testing.T) {
 		Access:  grantedAccess(),
 	})
 	_, err := envelope.PrepareConfirmation(context.Background(), ToolExecutionRequest{
+		Access:     agent.Assistant(),
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
 		ToolCallID: "call-1",
@@ -54,6 +55,7 @@ func TestExecutionEnvelopePrepareAndExecuteConfirmed(t *testing.T) {
 		Access:  grantedAccess("update_activity_title"),
 	})
 	req := ToolExecutionRequest{
+		Access:     agent.Assistant(),
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
 		ToolCallID: "call-1",
@@ -95,6 +97,7 @@ func TestExecutionEnvelopeExecuteConfirmedRequiresSkadiaConfirmation(t *testing.
 		Access:  grantedAccess("update_activity_title"),
 	})
 	req := ToolExecutionRequest{
+		Access:     agent.Assistant(),
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
 		ToolCallID: "call-forged-confirm",
@@ -129,6 +132,7 @@ func TestExecutionEnvelopeExecuteConfirmedIgnoresConfirmationArgsOverrides(t *te
 		Access:  grantedAccess("update_activity_title"),
 	})
 	req := ToolExecutionRequest{
+		Access:     agent.Assistant(),
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
 		ToolCallID: "call-override",
@@ -168,6 +172,7 @@ func TestExecutionEnvelopeRecordDeclined(t *testing.T) {
 		Access:  grantedAccess("update_activity_title"),
 	})
 	req := ToolExecutionRequest{
+		Access:     agent.Assistant(),
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
 		ToolCallID: "call-decline",
@@ -274,6 +279,7 @@ func TestExecutionEnvelopePreviewAuditsWithoutConfirmation(t *testing.T) {
 	db, userID := strictEnvelopeDB(t)
 	gateway := NewGateway(reg, &Deps{DB: db, Audit: agent.NewAuditWriter(db), Access: grantedAccess()})
 	outcome, err := gateway.Read(context.Background(), ReadRequest{
+		Access:     agent.Assistant(),
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
 		ToolCallID: "call-preview",
@@ -349,6 +355,7 @@ func TestExecutionEnvelopePreviewCannotWriteThroughReadonlyDeps(t *testing.T) {
 	})
 	gateway := NewGateway(reg, &Deps{DB: db, Readonly: db.ReadonlyPool, Audit: agent.NewAuditWriter(db)})
 	_, err = gateway.Read(ctx, ReadRequest{
+		Access:     agent.Assistant(),
 		UserID:     userID,
 		SessionID:  uuid.NewString(),
 		ToolCallID: "call-forged-preview",

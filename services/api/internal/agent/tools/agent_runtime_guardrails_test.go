@@ -303,6 +303,7 @@ func TestExternalReadManualConfirmWeatherConfirmedAndDeclined(t *testing.T) {
 
 	// 1. A caller that cannot ask gets a structured requires_user_confirmation (never leaks internal sentinel).
 	direct, err := NewGateway(reg, &Deps{Access: grantedAccess()}).Read(context.Background(), ReadRequest{
+		Access: agent.Assistant(),
 		UserID: "user-weather-direct", ToolName: "query_weather_at_point_time",
 		Args: json.RawMessage(`{"mode":"fetch_only","lat":47.1,"lng":11.2,"time":"2026-05-12T08:30:00Z"}`),
 	})

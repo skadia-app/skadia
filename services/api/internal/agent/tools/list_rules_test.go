@@ -16,7 +16,7 @@ import (
 
 func readCatalog(t *testing.T, gateway *Gateway, user, tool, args string) map[string]any {
 	t.Helper()
-	out, err := gateway.Read(t.Context(), ReadRequest{UserID: user, ToolName: tool, Args: json.RawMessage(args)})
+	out, err := gateway.Read(t.Context(), ReadRequest{Access: agent.Assistant(), UserID: user, ToolName: tool, Args: json.RawMessage(args)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func readCatalog(t *testing.T, gateway *Gateway, user, tool, args string) map[st
 func TestRuleCatalogInput(t *testing.T) {
 	gateway := NewGateway(catalogTestRegistry(), &Deps{Access: grantedAccess()})
 	for _, args := range []string{`{"query":null}`, `{"query":"  "}`, `{"rule_id":""}`, `{"rule_id":"private-marker"}`, `{"rule_id":null}`, `{"query":"x","rule_id":"00000000-0000-4000-8000-000000000001"}`, `{"offset":-1}`, `{"offset":1.5}`, `{"limit":0}`, `{"limit":21}`, `{"limit":null}`, `{"private-marker":true}`, `null`} {
-		err := gateway.Authorize(t.Context(), ToolExecutionRequest{ToolName: "list_automation_rules", Args: json.RawMessage(args)})
+		err := gateway.Authorize(t.Context(), ToolExecutionRequest{Access: agent.Assistant(), ToolName: "list_automation_rules", Args: json.RawMessage(args)})
 		if _, ok := errors.AsType[agent.ToolInputError](err); !ok || strings.Contains(err.Error(), "private-marker") {
 			t.Errorf("%s: %v", args, err)
 		}

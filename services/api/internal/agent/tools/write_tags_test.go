@@ -46,6 +46,7 @@ func TestCreateTagWriteToolCreatesLocationTag(t *testing.T) {
 	args := []byte(`{"name":"Trail Favorit","color":"#112233","text_color":"#FFFFFF","conditions":[{"field":"gear_total_distance_m","operator":">","value":1000}],"lat":47.1,"lng":7.2}`)
 
 	prepared, err := envelope.PrepareConfirmation(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-create-tag", ToolName: "create_tag", Args: args,
 	})
 	if err != nil {
@@ -56,6 +57,7 @@ func TestCreateTagWriteToolCreatesLocationTag(t *testing.T) {
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, "call-create-tag")
 	result, err := envelope.ExecuteConfirmed(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-create-tag", ToolName: "create_tag", Args: args,
 	})
 	if err != nil {
@@ -81,6 +83,7 @@ func TestCreateTagWriteToolRejectsInvalidColorAndGearCondition(t *testing.T) {
 	envelope := tagWriteEnvelope(t, pool, userID, "create_tag")
 
 	_, err := envelope.PrepareConfirmation(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-bad-color", ToolName: "create_tag", Args: []byte(`{"name":"Bad","color":"red"}`),
 	})
 	if err == nil || !strings.Contains(err.Error(), "color must be a hex color") {
@@ -88,6 +91,7 @@ func TestCreateTagWriteToolRejectsInvalidColorAndGearCondition(t *testing.T) {
 	}
 
 	_, err = envelope.PrepareConfirmation(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-bad-condition", ToolName: "create_tag", Args: []byte(`{"name":"Bad","condition_groups":[{"conditions":[{"field":"gear_totl_distance_m","operator":">","value":10}]}]}`),
 	})
 	if err == nil || !strings.Contains(err.Error(), "unknown gear condition field") {
@@ -104,6 +108,7 @@ func TestUpdateTagWriteToolRejectsCrossUserTag(t *testing.T) {
 	args := []byte(`{"tag_id":"` + tagB + `","fields":{"name":"Nicht meins"}}`)
 
 	_, err := envelope.PrepareConfirmation(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userA, SessionID: uuid.NewString(), ToolCallID: "call-cross-user-tag", ToolName: "update_tag", Args: args,
 	})
 	if err == nil || !strings.Contains(err.Error(), "FORBIDDEN") {
@@ -120,12 +125,14 @@ func TestUpdateTagWriteToolUpdatesFields(t *testing.T) {
 	args := []byte(`{"tag_id":"` + tagID + `","fields":{"name":"Neu","color":"#334455","conditions":[],"condition_groups":[],"lat":null,"lng":null}}`)
 
 	if _, err := envelope.PrepareConfirmation(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-update-tag", ToolName: "update_tag", Args: args,
 	}); err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, "call-update-tag")
 	if _, err := envelope.ExecuteConfirmed(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-update-tag", ToolName: "update_tag", Args: args,
 	}); err != nil {
 		t.Fatalf("ExecuteConfirmed: %v", err)
@@ -183,6 +190,7 @@ func TestDeleteTagWriteToolSummarizesAndCascades(t *testing.T) {
 	args := []byte(`{"tag_id":"` + tagID + `"}`)
 
 	prepared, err := envelope.PrepareConfirmation(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-delete-tag", ToolName: "delete_tag", Args: args,
 	})
 	if err != nil {
@@ -198,6 +206,7 @@ func TestDeleteTagWriteToolSummarizesAndCascades(t *testing.T) {
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, "call-delete-tag")
 	if _, err := envelope.ExecuteConfirmed(context.Background(), ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-delete-tag", ToolName: "delete_tag", Args: args,
 	}); err != nil {
 		t.Fatalf("ExecuteConfirmed: %v", err)
@@ -289,6 +298,7 @@ func TestUpdateTagWriteToolExplicitConditionsNullClearsLegacyIsAutoAndLocksSyste
 
 	args := []byte(`{"tag_id":"` + customTagID + `","fields":{"conditions":null}}`)
 	prepared, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-clear-conds", ToolName: "update_tag", Args: args,
 	})
 	if err != nil {
@@ -299,6 +309,7 @@ func TestUpdateTagWriteToolExplicitConditionsNullClearsLegacyIsAutoAndLocksSyste
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, "call-clear-conds")
 	if _, err := envelope.ExecuteConfirmed(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-clear-conds", ToolName: "update_tag", Args: args,
 	}); err != nil {
 		t.Fatalf("ExecuteConfirmed(conditions: null): %v", err)
@@ -320,12 +331,14 @@ func TestUpdateTagWriteToolExplicitConditionsNullClearsLegacyIsAutoAndLocksSyste
 	}
 	sysArgs := []byte(`{"tag_id":"` + sysTagID + `","fields":{"conditions":null}}`)
 	if _, err := envelope.PrepareConfirmation(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-sys-conds", ToolName: "update_tag", Args: sysArgs,
 	}); err != nil {
 		t.Fatalf("PrepareConfirmation sys: %v", err)
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, "call-sys-conds")
 	if _, err := envelope.ExecuteConfirmed(ctx, ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: sessionID, ToolCallID: "call-sys-conds", ToolName: "update_tag", Args: sysArgs,
 	}); err == nil {
 		t.Fatalf("ExecuteConfirmed(conditions: null on system tag) succeeded, want immutable error")
@@ -338,6 +351,7 @@ func TestCreateTagWriteToolAcceptsExplicitNullConditions(t *testing.T) {
 	userID := insertActivityToolUser(t, pool)
 	envelope := tagWriteEnvelope(t, pool, userID, "create_tag")
 	req := ToolExecutionRequest{
+		Access: agent.Assistant(),
 		UserID: userID, SessionID: uuid.NewString(), ToolCallID: "call-create-manual", ToolName: "create_tag",
 		Args: []byte(`{"name":"Manual tag","conditions":null}`),
 	}

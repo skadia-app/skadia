@@ -77,6 +77,7 @@ func (d documentReads) read(t *testing.T, user, gearID string, scopes ...agent.R
 		t.Fatal(err)
 	}
 	out, err := d.gateway.Read(dbaccount.Authenticated(context.Background(), user, true, true), ReadRequest{
+		Access: agent.Assistant(),
 		UserID: user, ToolName: "get_gear_documents", SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), Args: args,
 	})
 	return out.Result, err

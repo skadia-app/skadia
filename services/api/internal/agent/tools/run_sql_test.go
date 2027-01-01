@@ -72,7 +72,7 @@ func TestRunSQLArgumentErrors(t *testing.T) {
 	gateway := NewGateway(reg, &Deps{Access: grantedAccess()})
 	for _, input := range []string{`{}`, `{"sql":null}`, `{"sql":123}`, `{"sql":`, `{"sql":"SELECT 1","extra":3}`} {
 		args := json.RawMessage(input)
-		_, err := gateway.Read(t.Context(), ReadRequest{UserID: uuid.NewString(), ToolName: tool.Name, Args: args})
+		_, err := gateway.Read(t.Context(), ReadRequest{Access: agent.Assistant(), UserID: uuid.NewString(), ToolName: tool.Name, Args: args})
 		for _, failure := range []error{ValidateToolArgs(tool, args), err} {
 			if code, _, counts := agent.SQLDiagnostic(failure); code != "sql_arguments" || !counts {
 				t.Fatalf("%s: wrong argument failure %v (%s)", input, failure, code)

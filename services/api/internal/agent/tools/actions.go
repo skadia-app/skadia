@@ -32,13 +32,16 @@ const (
 )
 
 type CallerContext struct {
-	Transport      string   `json:"transport,omitempty"`
-	ClientID       string   `json:"client_id,omitempty"`
-	AuthSubject    string   `json:"auth_subject,omitempty"`
-	Scopes         []string `json:"scopes,omitempty"`
-	RequestID      string   `json:"request_id,omitempty"`
-	HostApprovalID string   `json:"host_approval_id,omitempty"`
-	IsAdmin        bool     `json:"is_admin,omitempty"`
+	// Access is the access the change comes through; its rights count until
+	// the change starts.
+	Access         agent.AccessRef `json:"access"`
+	Transport      string          `json:"transport,omitempty"`
+	ClientID       string          `json:"client_id,omitempty"`
+	AuthSubject    string          `json:"auth_subject,omitempty"`
+	Scopes         []string        `json:"scopes,omitempty"`
+	RequestID      string          `json:"request_id,omitempty"`
+	HostApprovalID string          `json:"host_approval_id,omitempty"`
+	IsAdmin        bool            `json:"is_admin,omitempty"`
 }
 
 type ConfirmableActionRequest struct {
@@ -100,7 +103,7 @@ func (e *ExecutionEnvelope) prepareAction(ctx context.Context, req ConfirmableAc
 	if err != nil {
 		return nil, err
 	}
-	ctx, no := e.authorize(ctx, ToolExecutionRequest{UserID: req.UserID, ToolName: req.ToolName, Args: req.Args, IsAdmin: req.Caller.IsAdmin})
+	ctx, no := e.authorize(ctx, ToolExecutionRequest{UserID: req.UserID, Access: req.Caller.Access, ToolName: req.ToolName, Args: req.Args, IsAdmin: req.Caller.IsAdmin})
 	if no != nil {
 		if tool.Bound != nil {
 			if earlier, err := e.repeatEarlierInput(ctx, tool, req, interactive); earlier != nil || err != nil {
@@ -124,10 +127,11 @@ func (e *ExecutionEnvelope) prepareAction(ctx context.Context, req ConfirmableAc
 	actionReq := req
 	actionReq.Args = preparedPayload.Args
 	auditRow := auditRowFromAction(actionReq, tool.Name)
-	// Retain only the transport marker needed to distinguish a lost
-	// non-chat preparation from an orphaned interactive audit slot.
-	if interactive || req.Caller.Transport != "" {
-		auditRow.ResultDetail, _ = json.Marshal(actionDetail{Caller: CallerContext{Transport: req.Caller.Transport}, Interactive: interactive})
+	// Retain the access and the transport marker. The marker distinguishes a
+	// lost non-chat preparation from an orphaned interactive audit slot; an
+	// entry without an access would belong to the assistant.
+	if interactive || req.Caller.Transport != "" || !req.Caller.Access.IsAssistant() {
+		auditRow.ResultDetail, _ = json.Marshal(actionDetail{Caller: CallerContext{Transport: req.Caller.Transport, Access: req.Caller.Access}, Interactive: interactive})
 	}
 	var claimed bool
 	var existing *database.AgentAuditRow
@@ -591,7 +595,7 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 		return nil, err
 	}
 	// The user can take a right back while the confirmation is open.
-	ctx, no := e.authorize(ctx, ToolExecutionRequest{UserID: row.UserID, ToolName: tool.Name, Args: req.Args, IsAdmin: caller.IsAdmin})
+	ctx, no := e.authorize(ctx, ToolExecutionRequest{UserID: row.UserID, Access: caller.Access, ToolName: tool.Name, Args: req.Args, IsAdmin: caller.IsAdmin})
 	if no != nil {
 		_ = e.completePendingActionError(ctx, row, actionID, caller, source, no.err)
 		return nil, no.err
@@ -969,10 +973,13 @@ func exactJSONNumbers(value any) any {
 	return value
 }
 
+// callerFromDetail returns who asked for a stored change. An entry without an
+// access is from before there was any other than the assistant. One that cannot
+// be read names none.
 func callerFromDetail(raw json.RawMessage) CallerContext {
-	var detail actionDetail
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &detail)
+	detail := actionDetail{Caller: CallerContext{Access: agent.Assistant()}}
+	if len(raw) > 0 && json.Unmarshal(raw, &detail) != nil {
+		detail.Caller.Access = agent.AccessRef{}
 	}
 	return detail.Caller
 }

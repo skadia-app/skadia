@@ -18,7 +18,8 @@ import (
 
 // AgentToolRuntime connects the chat stream to the Gateway: it applies the
 // offer of the running turn, asks the user through the stream, and leaves
-// every decision about rights and every execution to the Gateway.
+// every decision about rights and every execution to the Gateway. Everything it
+// asks for comes through the access of the assistant.
 type AgentToolRuntime struct {
 	*Gateway
 }
@@ -27,14 +28,18 @@ func NewAgentToolRuntime(gateway *Gateway) *AgentToolRuntime {
 	return &AgentToolRuntime{Gateway: gateway}
 }
 
-// ToolCatalog implements agent.ToolRuntime.
+// ToolCatalog implements agent.ToolRuntime. The rights in it also decide which
+// earlier results are replayed. When they cannot be loaded, the chat goes on
+// with what is left and says so (ToolCatalog.RightsUnavailable).
 func (r *AgentToolRuntime) ToolCatalog(ctx context.Context, req agent.ToolCatalogRequest) agent.ToolCatalog {
-	return r.Catalog(ctx, req)
+	req.Access = agent.Assistant()
+	catalog, _ := r.Catalog(ctx, req)
+	return catalog
 }
 
 func (r *AgentToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeRequest, sink agent.SSESink) (agent.ToolRuntimeResult, error) {
 	if r == nil || r.Gateway == nil || r.Registry == nil {
-		return agent.ToolRuntimeResult{}, fmt.Errorf("tool registry is not configured")
+		return agent.ToolRuntimeResult{}, errNoRegistry
 	}
 	tool, ok := r.Registry.Get(req.ToolName)
 	if !ok {
@@ -254,7 +259,7 @@ func (r *AgentToolRuntime) executeConfirmedWrite(ctx context.Context, req agent.
 		ToolCallID: req.ToolCallID,
 		ToolName:   req.ToolName,
 		Args:       req.Args,
-		Caller:     CallerContext{Transport: "internal_chat", IsAdmin: req.IsAdmin},
+		Caller:     CallerContext{Transport: "internal_chat", Access: agent.Assistant(), IsAdmin: req.IsAdmin},
 	}, true)
 	if err != nil {
 		if strings.Contains(err.Error(), "TAG_NOT_FOUND") {
@@ -378,6 +383,7 @@ func (r *AgentToolRuntime) finishChatAction(ctx context.Context, p *PreparedActi
 func toExecutionRequest(req agent.ToolRuntimeRequest, mode AuditMode) ToolExecutionRequest {
 	return ToolExecutionRequest{
 		UserID:     req.UserID,
+		Access:     agent.Assistant(),
 		SessionID:  req.SessionID,
 		ToolCallID: req.ToolCallID,
 		ToolName:   req.ToolName,

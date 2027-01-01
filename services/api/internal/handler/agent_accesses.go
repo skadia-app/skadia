@@ -154,7 +154,7 @@ func (h *Handler) PutAssistantAccess(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) loadAssistantAccess(w http.ResponseWriter, r *http.Request, userID string) (agent.AccessSettings, bool) {
-	settings, err := agent.AssistantAccess(h.DB)(r.Context(), userID)
+	settings, err := agent.StoredAccess(h.DB)(r.Context(), userID, agent.Assistant())
 	if err != nil {
 		slog.Error("get assistant access failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get the rights of the assistant", r.URL.Path)
