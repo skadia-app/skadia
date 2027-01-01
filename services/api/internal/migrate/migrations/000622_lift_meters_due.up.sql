@@ -11,3 +11,6 @@ ALTER TABLE public.activity_lift_candidates
     ADD COLUMN meters_due_at timestamptz DEFAULT '-infinity';
 CREATE INDEX activity_lift_candidates_meters_due
     ON public.activity_lift_candidates (activity_id) WHERE meters_due_at IS NOT NULL;
+-- The sweep that starts the job looks for the accounts with due rides.
+INSERT INTO skadia_rules.purpose(task,rel,rights) VALUES
+    ('upkeep','activity_lift_candidates','SELECT (activity_id,meters_due_at)');

@@ -154,6 +154,7 @@ func TestTrackRebuild_LiftTotalsWithoutDetection(t *testing.T) {
 			}
 			e.exec(`INSERT INTO activity_lift_candidates (activity_id, started_at, ended_at, duration_s, ascent_m, descent_m, distance_m, confidence, confirmed, source, segment_effort_id)
 				VALUES ($1, $2, $3, 200, 100, 0, 200, 'high', true, 'osm', gen_random_uuid())`, id, ewtAt(900), ewtAt(1100))
+			e.exec(`UPDATE activity_lift_candidates SET meters_due_at = NULL WHERE activity_id = $1`, id)
 			if err := e.h.DB.RecomputeLiftStats(e.ctx, e.userID, id); err != nil {
 				t.Fatal(err)
 			}

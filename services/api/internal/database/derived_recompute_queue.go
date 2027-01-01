@@ -392,19 +392,21 @@ func (db *DB) DropDerivedRecompute(ctx context.Context, userID, activityID, errT
 }
 
 // CountDerivedRecompute returns the number of queued activities of the
-// user that can run (derivedRecomputeReadySQL).
+// user that can run (derivedRecomputeReadySQL), and of those whose lift meters
+// are due (ClaimLiftMeters).
 func (db *DB) CountDerivedRecompute(ctx context.Context, userID string) (int64, error) {
 	var n int64
 	if err := db.Pool.QueryRow(ctx,
-		`SELECT count(*) FROM activity_derived_recompute_queue q WHERE user_id = $1 AND `+derivedRecomputeReadySQL, userID).Scan(&n); err != nil {
+		`SELECT (SELECT count(*) FROM activity_derived_recompute_queue q WHERE user_id = $1 AND `+derivedRecomputeReadySQL+`)
+		      + (SELECT count(*) FROM activities a WHERE a.user_id = $1 AND `+dueLiftMetersSQL+`)`, userID).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count derived recompute: %w", err)
 	}
 	return n, nil
 }
 
-// UsersWithPendingDerivedRecompute returns the users with queued
-// activities that can run and no running job of jobType (the sweep that restores a job
-// lost by a crash or a complete-vs-enqueue race).
+// UsersWithPendingDerivedRecompute returns the users with queued activities or
+// lift meters that can run and no running job of jobType (the sweep that
+// restores a job lost by a crash or a complete-vs-enqueue race).
 func (db *DB) UsersWithPendingDerivedRecompute(ctx context.Context, jobType string) ([]string, error) {
 	var pending []string
 	err := db.visitMissingJobs(ctx, derivedCandidates, jobType, func(users []string) error {
@@ -414,7 +416,8 @@ func (db *DB) UsersWithPendingDerivedRecompute(ctx context.Context, jobType stri
 	return pending, err
 }
 
-const derivedCandidates = "SELECT q.user_id FROM activity_derived_recompute_queue q WHERE " + derivedRecomputeReadySQL
+const derivedCandidates = "SELECT q.user_id FROM activity_derived_recompute_queue q WHERE " + derivedRecomputeReadySQL +
+	" UNION ALL " + dueLiftMetersUsersSQL
 
 func (db *DB) visitMissingJobs(ctx context.Context, selection, jobType string, visit func([]string) error) error {
 	return db.userPages(ctx, dbaccount.Upkeep, selection, func(users []string) error {
@@ -482,9 +485,9 @@ func (db *DB) InsertStreamRecomputeJob(ctx context.Context, userID string) (bool
 // in tests (a lost insert the sweep must repair); nil in production.
 var skipStreamRecomputeJobInsert func() bool
 
-// EnsureDerivedRecomputeJobs inserts a stream_recompute job for every user
-// with queued activities that can run and no running job, and returns how many
-// it inserted (startUserJobs).
+// EnsureDerivedRecomputeJobs inserts a stream_recompute job for every user with
+// queued activities or lift meters that can run and no running job, and returns
+// how many it inserted (startUserJobs).
 func (db *DB) EnsureDerivedRecomputeJobs(ctx context.Context) (int, error) {
 	return db.startUserJobs(ctx, derivedCandidates, JobTypeStreamRecompute)
 }

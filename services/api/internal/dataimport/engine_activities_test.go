@@ -253,19 +253,23 @@ func TestActivityLiftCandidatesImportRoundtripPreservesRejectedByUser(t *testing
 		t.Fatalf("RunImport errors: %+v", result.Errors)
 	}
 
-	var rejected bool
+	var rejected, due bool
 	var source string
 	var activityID, candidateID string
 	if err := pool.QueryRow(ctx, `
-		SELECT lc.rejected_by_user, lc.source, lc.activity_id::text, lc.id::text
+		SELECT lc.rejected_by_user, COALESCE(lc.meters_due_at <= now(), false), lc.source, lc.activity_id::text, lc.id::text
 		FROM activity_lift_candidates lc
 		JOIN activities a ON a.id = lc.activity_id
 		WHERE a.user_id = $1 AND a.title = 'Rejected Lift Import'
-	`, userID).Scan(&rejected, &source, &activityID, &candidateID); err != nil {
+	`, userID).Scan(&rejected, &due, &source, &activityID, &candidateID); err != nil {
 		t.Fatalf("query imported lift candidate: %v", err)
 	}
 	if !rejected {
 		t.Fatal("rejected_by_user did not survive import")
+	}
+	// The archive is from before the column that says when the meters are due.
+	if !due {
+		t.Fatal("the meters of the restored ride are not due")
 	}
 	if source != "heuristic" {
 		t.Fatalf("source = %q, want heuristic", source)

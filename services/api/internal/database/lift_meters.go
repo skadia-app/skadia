@@ -13,7 +13,8 @@ import (
 )
 
 // The ascent and descent of a lift ride come from one place,
-// RecomputeLiftMetersTx.
+// RecomputeLiftMetersTx. It serves the detection, which stores new rides, and
+// the background job, which works off the rides whose meters are due.
 //
 // activity_lift_candidates.meters_due_at is NULL once the meters of a ride are
 // calculated this way, and otherwise the time of the next attempt. Every row
@@ -21,6 +22,102 @@ import (
 // from an export and rides that a process of an older version stores during an
 // update. Such a process does not know the column, so it cannot take the work
 // away.
+
+// liftMetersRetryDelay is the time until the meters of a claimed activity are
+// due again if the run did not finish them, also because its process died.
+const liftMetersRetryDelay = time.Hour
+
+// dueLiftMetersSQL is the condition that the job has to calculate meters of
+// lift rides of the activity a. A running import detects the lifts itself.
+const dueLiftMetersSQL = `a.import_pending_hash IS NULL AND EXISTS (
+	SELECT 1 FROM activity_lift_candidates c WHERE c.activity_id = a.id AND c.meters_due_at <= now())`
+
+// dueLiftMetersUsersSQL selects the accounts with such activities. The rides of
+// a deleted account wait until it is restored.
+const dueLiftMetersUsersSQL = `SELECT a.user_id FROM activity_lift_candidates c
+	JOIN activities a ON a.id = c.activity_id JOIN users u ON u.id = a.user_id
+	WHERE c.meters_due_at <= now() AND a.import_pending_hash IS NULL AND u.deleted_at IS NULL`
+
+// ClaimLiftMeters returns an activity of the user with due meters, the latest
+// first, and "" if there is none. Until liftMetersRetryDelay has passed no
+// other run takes it.
+func (db *DB) ClaimLiftMeters(ctx context.Context, userID string) (string, error) {
+	rows, err := db.Pool.Query(ctx, `
+		WITH due AS (
+			SELECT a.id FROM activities a
+			WHERE a.user_id = $1 AND `+dueLiftMetersSQL+`
+			ORDER BY a.started_at DESC, a.id LIMIT 1
+			FOR NO KEY UPDATE SKIP LOCKED
+		), claimed AS (
+			UPDATE activity_lift_candidates c SET meters_due_at = now() + $2::interval
+			FROM due WHERE c.activity_id = due.id AND c.meters_due_at IS NOT NULL
+		)
+		SELECT id::text FROM due`, userID, liftMetersRetryDelay)
+	if err != nil {
+		return "", fmt.Errorf("claim lift meters: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return "", fmt.Errorf("claim lift meters: %w", err)
+	}
+	if len(ids) == 0 {
+		return "", nil
+	}
+	return ids[0], nil
+}
+
+// RecomputeLiftMeters calculates the ascent and descent of the stored lift
+// rides of an activity and then its lift totals. It neither looks for lifts nor
+// changes which rides there are, when they took place or what the user decided
+// about them, so it works without map data and with the detection switched off.
+// A change of the totals queues the recompute of what follows from them.
+func (db *DB) RecomputeLiftMeters(ctx context.Context, userID, activityID string) error {
+	lock, err := db.TryLiftLock(ctx, activityID, 0)
+	if err != nil {
+		return fmt.Errorf("recompute lift meters: %w", err)
+	}
+	if lock == nil {
+		// A detection is replacing the rides. Any it leaves are due again later.
+		return nil
+	}
+	defer lock.Unlock()
+
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("recompute lift meters: begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // a no-op after the commit
+
+	// The order of every change of lifts: the activity, the efforts, the rides.
+	if err := LockSegmentEffortReplacementTx(ctx, tx, activityID, userID); err != nil {
+		return fmt.Errorf("recompute lift meters: %w", err)
+	}
+	if err := lockCurrentEffortsTx(ctx, tx, "se.activity_id = $1", activityID); err != nil {
+		return fmt.Errorf("recompute lift meters: %w", err)
+	}
+	if err := RecomputeLiftMetersTx(ctx, tx, userID, activityID); err != nil {
+		return err
+	}
+	var counted bool
+	if err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT lift_count > 0 FROM activities WHERE id = $1 AND user_id = $2), false)`,
+		activityID, userID).Scan(&counted); err != nil {
+		return fmt.Errorf("recompute lift meters: %w", err)
+	}
+	// Without a lift that counts the totals are zero with any meters.
+	var gearIDs []string
+	if counted {
+		if gearIDs, _, err = db.recomputeLiftStatsTx(ctx, tx, userID, activityID, WithBulk()); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("recompute lift meters: commit: %w", err)
+	}
+	if counted {
+		db.afterLiftStatsCommit(ctx, userID, activityID, gearIDs)
+	}
+	return nil
+}
 
 // liftRideWindow is a stored ride. line holds the ends of its lift, nil without
 // a segment effort.
