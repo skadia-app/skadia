@@ -27,7 +27,7 @@ export function GarminKeyDialog({ replace = false, onDone, onClose }: Props) {
   const ids = useId()
   const [key, setKey] = useState('')
   const [expires, setExpires] = useState('')
-  const [range, setRange] = useState<Range>('recent')
+  const [range, setRange] = useState<Range>('all')
   const [day, setDay] = useState(() => addDays(today, -365))
 
   const save = useGarminAction(() => {
@@ -107,9 +107,9 @@ export function GarminKeyDialog({ replace = false, onDone, onClose }: Props) {
                 aria-describedby={`${ids}-range-hint`}
                 className={FIELD}
               >
+                <option value="all">{t('garminConnection.since.all')}</option>
                 <option value="recent">{t('garminConnection.since.recent')}</option>
                 <option value="day">{t('garminConnection.since.day')}</option>
-                <option value="all">{t('garminConnection.since.all')}</option>
               </select>
               {range === 'day' && (
                 <input
