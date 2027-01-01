@@ -13,6 +13,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/config"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/handler"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -437,5 +438,20 @@ func TestEngineHooksCheckAndNotifyTheOwner(t *testing.T) {
 	}
 	if len(got) != 2 {
 		t.Errorf("notifications = %v, want one job and one job_error", got)
+	}
+}
+
+func TestRegisterGarminTasks(t *testing.T) {
+	cat := tasks.NewCatalog()
+	registerGarminTasks(cat.Register, new(handler.Handler))
+	// No one can plan a fetch: the connection knows when it is due.
+	fetch, ok := cat.Lookup(handler.GarminFetchTaskKey)
+	if !ok || fetch.Scope != tasks.ScopeUser || fetch.Locality != tasks.Cluster || fetch.Resource != tasks.ResourceUserFetch || !fetch.OwnNotices || fetch.Builtin != nil || fetch.UserSchedulable {
+		t.Errorf("fetch: %+v", fetch)
+	}
+	due, ok := cat.Lookup(taskGarminDue)
+	if !ok || due.Scope != tasks.ScopeSystem || !due.Hidden || due.Origin().Purpose != dbaccount.Jobs || due.Builtin == nil ||
+		!due.Builtin.RunAtStart || due.Builtin.Timing.IntervalSeconds != 300 {
+		t.Errorf("timer: %+v", due)
 	}
 }

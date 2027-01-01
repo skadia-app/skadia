@@ -363,9 +363,9 @@ func (e *Engine) resourceFree(ctx context.Context, tx pgx.Tx, class string) (boo
 			                  AND (resource_class = 'geodata' OR job_type = ANY($1::text[])))`,
 			e.legacyGeodataTypes()).Scan(&busy)
 		return !busy, err
-	case ResourceUserBulk:
+	case ResourceUserBulk, ResourceUserFetch:
 		var n int
-		err := tx.QueryRow(ctx, `SELECT count(*) FROM background_jobs WHERE status = 'running' AND resource_class = 'user_bulk'`).Scan(&n)
+		err := tx.QueryRow(ctx, `SELECT count(*) FROM background_jobs WHERE status = 'running' AND resource_class = $1`, class).Scan(&n)
 		return n < 2, err
 	case ResourceOfflineMap:
 		// One run cluster-wide; geodata runs do not count.

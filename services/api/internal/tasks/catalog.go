@@ -89,6 +89,9 @@ const (
 	ResourceNone     = ""
 	ResourceGeodata  = "geodata"
 	ResourceUserBulk = "user_bulk"
+	// ResourceUserFetch holds the fetches from a service, two at once like
+	// user_bulk, so that neither class holds up the other.
+	ResourceUserFetch = "user_fetch"
 	// ResourceOfflineMap holds one run cluster-wide. It neither waits for
 	// nor blocks the class geodata: building the offline map and importing
 	// map data proceed side by side.
@@ -182,7 +185,7 @@ type Definition struct {
 	JobType           string                                          // background_jobs.job_type; defaults to Key
 	Scope             string                                          // "system" | "user"
 	Locality          Locality                                        // Cluster or Instance
-	Resource          string                                          // "" | "geodata" | "user_bulk" | "offline_map"
+	Resource          string                                          // "" | "geodata" | "user_bulk" | "user_fetch" | "offline_map"
 	NeedsVolumes      []string                                        // subset of AllVolumes
 	VolumesFn         func(context.Context, pgx.Tx) ([]string, error) // replaces NeedsVolumes, tx is nil outside a bound claim. Errors leave the schedule due (ErrNotThisWorker without a warning)
 	BuildCapabilities []string                                        // capability keys that must be configured on the worker
@@ -193,6 +196,7 @@ type Definition struct {
 	UserSchedulable   bool
 	MinInterval       time.Duration // lower bound for user schedules and user run-now
 	Hidden            bool          // grouped under "System maintenance"
+	OwnNotices        bool          // the task itself tells its owner what matters; the engine never does
 	Enabled           func() (ok bool, reason string)
 	DisabledCode      string // stable code reported while Enabled() is false; "" = DisabledByServerConfig
 	ValidateParams    func(raw json.RawMessage) error
@@ -282,6 +286,11 @@ func (e *SkippedError) Error() string {
 	}
 	return fmt.Sprintf("skipped: %s (retry after %s)", e.Reason, e.RetryAfter)
 }
+
+// ErrNothingToDo returned by Run ends the run like a success, but without a
+// trace: its row is deleted and nobody is notified. A SkippedError in contrast
+// makes the schedule due again.
+var ErrNothingToDo = errors.New("nothing to do")
 
 // PermanentError marks err as a failure that trying again cannot cure, for
 // example a change the rules refuse. The run skips the task's Retry policy
@@ -483,7 +492,7 @@ func normalizeDefinition(def *Definition) error {
 		return fmt.Errorf("unknown scope %q", def.Scope)
 	}
 	switch def.Resource {
-	case ResourceNone, ResourceGeodata, ResourceUserBulk, ResourceOfflineMap:
+	case ResourceNone, ResourceGeodata, ResourceUserBulk, ResourceUserFetch, ResourceOfflineMap:
 	default:
 		return fmt.Errorf("unknown resource class %q", def.Resource)
 	}

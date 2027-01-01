@@ -42,6 +42,13 @@ type ImportMetadata struct {
 	// SkipDeleted leaves out a recording whose activity the account deleted.
 	// The import then returns ErrDeletedRecording.
 	SkipDeleted bool
+	// WantedSince is when the account asked for this recording again. Deletions
+	// before that do not count.
+	WantedSince time.Time
+	// KeepExisting leaves an activity that already stands for the recording as
+	// it is and only names it in the result. The interrupted import of the same
+	// file is still completed.
+	KeepExisting bool
 	// legDeleted means that a leg without an activity was deleted.
 	legDeleted bool
 	// A recording that was originally imported unsplit must keep its identity.

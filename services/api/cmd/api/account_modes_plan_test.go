@@ -522,6 +522,7 @@ func modeKnownKeys(routes modeRoutes) map[string]string {
 	for _, def := range geoNoticeTasks(nil) {
 		task(def)
 	}
+	registerGarminTasks(task, new(handler.Handler))
 	task(tasks.Definition{Key: handler.RecomputeTaskKey})
 	return known
 }

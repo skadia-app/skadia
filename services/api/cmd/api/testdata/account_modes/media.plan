@@ -90,14 +90,19 @@ write a POST /api/v1/import/komoot/login 200 -- {"email":"route@example.invalid"
 # The scan counts what the other service has and stores nothing.
 read a POST /api/v1/import/komoot/scan 200 has="tour_count":1
 write a POST /api/v1/import/komoot/start 202 -- {"import_recorded":true}
-# The own Garmin account. One activity is left out, the other one wanted.
+# The own Garmin account. One activity is left out, the other one imported.
 write a POST /api/v1/import/garmin/connection 201 garmin=connection.id -- {"api_key":"synthetic","since":"2026-09-01"}
 read a GET /api/v1/import/garmin/connection 200 has=$garmin$
-# Nothing the account has or deleted is on the list, so there is nothing to store.
-read a POST /api/v1/import/garmin/connection/compare 200 has="garmin_activity_id":78
+write a POST /api/v1/import/garmin/connection/compare 200 has="garmin_activity_id":78
 write a POST /api/v1/import/garmin/connection/selection 200 foreign=404 -- {"connection_id":"$garmin$","since":"2026-09-01","skip":[78],"load":[79]}
+task a garmin.fetch changes=activities,garmin_entries,garmin_connections
+# The second fetch finds nothing new.
+write a POST /api/v1/import/garmin/connection/fetch 200
+# No import failed, so none is tried again.
+read a POST /api/v1/import/garmin/connection/retry 200 has="failed":0
 write a PATCH /api/v1/import/garmin/connection 200 -- {"paused":true}
-write a PUT /api/v1/import/garmin/connection/key 200 -- {"api_key":"synthetic","key_expires_on":"2027-05-01"}
+write a PUT /api/v1/import/garmin/connection/key 200 -- {"api_key":"synthetic","key_expires_on":"$day$"}
+task system garmin.due changes=a:notifications
 write a DELETE /api/v1/import/garmin/connection 204
 write a POST /api/v1/import/garmin/upload-zip 202 -- @zip
 # The scan only counts what the archive holds.

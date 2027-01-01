@@ -114,6 +114,7 @@ var countingRuleReaders = map[string]string{
 	"internal/database/fusion.go:FusionSourceIDs":                             "adds the legs of a source, without the sources of an old merge",
 	"internal/database/fusion.go:NotFusionSourceSQL":                          "the shared condition for the partner search of merges",
 	"internal/database/fusion.go:fusionRefSQL":                                "partner search: results of merges do not look for partners",
+	"internal/database/garmin_fetch.go:StoreGarminIDs":                        "writes no Garmin ID to the result of a merge, which has several recordings",
 	"internal/database/recorded_gear.go:notMergedSQL":                         "relation between two activities, not whether one counts",
 	"internal/database/recording_group_join.go:JoinGroupOfSecondaryTx":        "asks for the group role, to hand it on to the second part of a split",
 	"internal/database/recording_group_release.go:removeRecordingsTx":         "writes the group role",

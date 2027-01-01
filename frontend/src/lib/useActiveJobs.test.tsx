@@ -616,19 +616,23 @@ describe('useActiveJobs job transitions', () => {
     expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: ['sport-colors'] })
   })
 
-  it.each(['fusion_queue_compute', 'garmin_import', 'strava_import', 'komoot_import', 'data_import'] as const)(
-    'refreshes the case count after a short or failed %s',
-    async job_type => {
-      const { invalidateSpy, push } = await setupHook([])
-      for (const status of ['completed', 'failed', 'cancelled'] as const) {
-        invalidateSpy.mockClear()
-        await push([makeJob({ id: status, job_type, status })])
-        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['recording-groups-badge'] })
-        if (job_type === 'fusion_queue_compute')
-          expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['recording-groups'] })
-      }
-    },
-  )
+  it.each([
+    'fusion_queue_compute',
+    'garmin_import',
+    'garmin.fetch',
+    'strava_import',
+    'komoot_import',
+    'data_import',
+  ] as const)('refreshes the case count after a short or failed %s', async job_type => {
+    const { invalidateSpy, push } = await setupHook([])
+    for (const status of ['completed', 'failed', 'cancelled'] as const) {
+      invalidateSpy.mockClear()
+      await push([makeJob({ id: status, job_type, status })])
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['recording-groups-badge'] })
+      if (job_type === 'fusion_queue_compute')
+        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['recording-groups'] })
+    }
+  })
 
   it.each(['garmin_import', 'strava_import', 'komoot_import', 'data_import'])(
     'refreshes the profile and training zones after %s',
@@ -756,6 +760,17 @@ describe('useActiveJobs job transitions', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-value-check'] })
     expect(notification).not.toHaveBeenCalled()
   })
+
+  it.each(['completed', 'failed'] as const)(
+    'a fetch from Garmin that %s refreshes without a notification',
+    async status => {
+      const job = makeJob({ job_type: 'garmin.fetch', status: 'running' })
+      const { invalidateSpy, push } = await setupHook([job])
+      await push([{ ...job, status }])
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activities'] })
+      expect(notification).not.toHaveBeenCalled()
+    },
+  )
 
   it('a completed real run notifies and refreshes; a completed dry run only notifies', async () => {
     const { invalidateSpy, push } = await setupHook([

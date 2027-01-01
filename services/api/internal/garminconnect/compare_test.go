@@ -48,6 +48,7 @@ func TestCompare(t *testing.T) {
 		want    []state
 		linked  map[int64]string
 		deleted []int64
+		settled []int64
 	}{
 		{name: "nothing known", list: []garminapi.Activity{entry(1, 0)}, want: []state{missing}},
 		{name: "same ID", list: []garminapi.Activity{entry(1, 0)},
@@ -58,6 +59,8 @@ func TestCompare(t *testing.T) {
 			known: database.GarminKnown{Linked: map[int64]string{1: "a"}}, want: []state{missing}},
 		{name: "interrupted import", list: []garminapi.Activity{entry(1, 0)},
 			known: database.GarminKnown{Recordings: []database.StoredRecording{unfinished}}, want: []state{missing}},
+		{name: "linked and waiting for another file", list: []garminapi.Activity{entry(1, 0)},
+			known: database.GarminKnown{Recordings: []database.StoredRecording{unfinished}, Linked: map[int64]string{1: "a"}}, want: []state{present}},
 		{name: "same times", list: []garminapi.Activity{entry(1, 0)},
 			known: database.GarminKnown{Recordings: []database.StoredRecording{recording("a", 77, 2, 1795)}}, want: []state{present}, linked: map[int64]string{1: "a"}},
 		{name: "other start", list: []garminapi.Activity{entry(1, 0)},
@@ -93,11 +96,22 @@ func TestCompare(t *testing.T) {
 		{name: "wanted and there", list: []garminapi.Activity{entry(1, 0)},
 			known: database.GarminKnown{Recordings: []database.StoredRecording{recording("a", 0, 0, 1800)}, Wanted: map[int64]time.Time{1: decided}},
 			want:  []state{present}, linked: map[int64]string{1: "a"}},
+		{name: "failed for good, for now and long ago", list: []garminapi.Activity{entry(1, 0), entry(2, 3600), entry(3, 7200)},
+			known: database.GarminKnown{Failed: map[int64]time.Time{1: {}, 2: decided.Add(time.Second), 3: decided}}, want: []state{failed, failed, missing}},
+		{name: "failed and there", list: []garminapi.Activity{entry(1, 0), entry(2, 3600)},
+			known: database.GarminKnown{Recordings: []database.StoredRecording{recording("a", 1, 0, 1800), recording("b", 0, 3600, 1800)}, Failed: map[int64]time.Time{1: {}, 2: {}}},
+			want:  []state{present, present}, linked: map[int64]string{2: "b"}, settled: []int64{1, 2}},
+		{name: "failed and no longer in the list", list: []garminapi.Activity{entry(1, 0)},
+			known: database.GarminKnown{Failed: map[int64]time.Time{1: {}, 2: decided}}, want: []state{failed}, settled: []int64{2}},
+		{name: "wanted, failed and deleted", list: []garminapi.Activity{entry(1, 0), entry(2, 3600)},
+			known: database.GarminKnown{Wanted: map[int64]time.Time{1: decided.Add(-time.Second), 2: decided}, Failed: map[int64]time.Time{1: decided, 2: {}}, DeletedTimes: []database.DeletedTimes{deletion(0)}},
+			want:  []state{skipped, failed}, deleted: []int64{1}, settled: []int64{1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := compare(tc.list, &tc.known)
-			if !slices.Equal(got.states, tc.want) || !maps.Equal(got.linked, tc.linked) || !slices.Equal(got.deleted, tc.deleted) {
-				t.Errorf("got %+v, want %v, linked %v, deleted %v", got, tc.want, tc.linked, tc.deleted)
+			got := compare(tc.list, &tc.known, decided)
+			slices.Sort(got.settled)
+			if !slices.Equal(got.states, tc.want) || !maps.Equal(got.linked, tc.linked) || !slices.Equal(got.deleted, tc.deleted) || !slices.Equal(got.settled, tc.settled) {
+				t.Errorf("got %+v, want %v, linked %v, deleted %v, settled %v", got, tc.want, tc.linked, tc.deleted, tc.settled)
 			}
 		})
 	}

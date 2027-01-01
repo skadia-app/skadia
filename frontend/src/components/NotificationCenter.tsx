@@ -22,7 +22,7 @@ import { localeForLanguage, isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18
 import { getJobNotificationTitle } from '@/lib/jobLabels'
 import { areaRequestNotification } from '@/components/geodata/areaRequestNotifications'
 import { plannedChangeNotification } from '@/components/geodata/geodataLabels'
-import { fmtDate } from '@/lib/format'
+import { fmtDate, fmtDateMedium } from '@/lib/format'
 
 export interface NotificationItem {
   id: string
@@ -43,6 +43,9 @@ export interface NotificationItem {
 const NOTIFICATION_LINKS: Record<string, string> = {
   'notifications.privacy.segmentsHidden': '/segments?zone_hidden=true',
   'notifications.privacy.targetObjectsHidden': '/objects?own_private=true',
+  'notifications.garmin.done': '/imports?source=garmin',
+  'notifications.garmin.keyExpires': '/imports?source=garmin',
+  'notifications.garmin.keyNeeded': '/imports?source=garmin',
 }
 
 function notificationKey({ data }: NotificationItem): string | undefined {
@@ -52,7 +55,8 @@ function notificationKey({ data }: NotificationItem): string | undefined {
 export function localizeNotification(notification: NotificationItem): { title: string; body: string | null } {
   const data = notification.data
   const key = notificationKey(notification)
-  const params = data?.params ?? data?.message_params ?? {}
+  const params = { ...(data?.params ?? data?.message_params) }
+  if (key === 'notifications.garmin.keyExpires') params.date = fmtDateMedium(String(params.date), 'UTC')
 
   if (key === 'notifications.jobs.completed' || key === 'notifications.jobs.failed') {
     const jobType =

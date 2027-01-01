@@ -41,6 +41,22 @@ func reconciled(data *model.ActivityData, raw string) (platform, file importer.S
 	return
 }
 
+func TestListedSportOfFurtherTypes(t *testing.T) {
+	for raw, want := range map[string]importer.SportSnapshot{
+		"multi_sport": {Sport: "multisport"},
+		"badminton":   {Sport: "racket", SubType: "badminton"},
+		"ccr_diving":  {Sport: "diving", SubType: "ccr_diving"},
+	} {
+		if got, ok := ListedSport(raw); !ok || got != want {
+			t.Errorf("%s = %+v (%t), want %+v", raw, got, ok, want)
+		}
+	}
+	// The legs in the file name the sports of a multisport activity.
+	if reportedSport("multi_sport") != nil {
+		t.Error("multisport is reported as the sport of a recording")
+	}
+}
+
 func TestResolveGarminPlatformSportForSoftballUltimateAndDogPulledSports(t *testing.T) {
 	tests := []struct {
 		raw       string

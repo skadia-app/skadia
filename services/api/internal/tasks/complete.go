@@ -35,6 +35,8 @@ type outcome struct {
 	// notified marks an ordinary failure the task reported as
 	// NotifiedError: its final failure sends no generic notification.
 	notified bool
+	// traceless marks a success that leaves no row (ErrNothingToDo).
+	traceless bool
 }
 
 func (o outcome) errorText() string {
@@ -101,6 +103,9 @@ func classify(runErr error, panicked bool, ctx context.Context) outcome {
 	}
 	if runErr == nil {
 		return outcome{kind: outcomeSuccess}
+	}
+	if errors.Is(runErr, ErrNothingToDo) {
+		return outcome{kind: outcomeSuccess, traceless: true}
 	}
 	if se, ok := errors.AsType[*SkippedError](runErr); ok {
 		return outcome{kind: outcomeSkipped, skip: se}
@@ -391,7 +396,7 @@ func (e *Engine) completeRun(ctx context.Context, c completion) (bool, error) {
 	def, _ := e.cat.Lookup(run.taskKey)
 
 	notify := false
-	deleteRow := false
+	deleteRow := c.out.traceless
 	if scheduleID != nil {
 		s, serr := scanSchedule(tx.QueryRow(ctx, `SELECT `+scheduleCols+` FROM task_schedules s WHERE s.id = $1::uuid FOR UPDATE`, *scheduleID))
 		switch {
@@ -430,7 +435,7 @@ func (e *Engine) completeRun(ctx context.Context, c completion) (bool, error) {
 	}
 	if deleteRow {
 		if _, err := tx.Exec(ctx, `DELETE FROM background_jobs WHERE id = $1::uuid`, run.jobID); err != nil {
-			return false, fmt.Errorf("delete hidden run: %w", err)
+			return false, fmt.Errorf("delete run without a trace: %w", err)
 		}
 	}
 	if def != nil && def.Ended != nil {
@@ -450,7 +455,7 @@ func (e *Engine) completeRun(ctx context.Context, c completion) (bool, error) {
 				JobID: run.jobID, TaskKey: run.taskKey, JobType: run.jobType, ErrorText: c.out.errorText(),
 			})
 		}
-	} else if send, failed := userRunNotice(c.out, run, notify); send && e.hooks.NotifyUserRun != nil {
+	} else if send, failed := userRunNotice(def, c.out, run, notify); send && e.hooks.NotifyUserRun != nil {
 		e.notifyUserInSavepoint(ctx, tx, UserRun{
 			JobID: run.jobID, UserID: run.userID, TaskKey: run.taskKey, JobType: run.jobType, Failed: failed,
 		})
@@ -481,9 +486,12 @@ func (e *Engine) notifyInSavepoint(ctx context.Context, tx pgx.Tx, f SystemFailu
 // verdict that the run failed for good and should notify (not retried, not
 // cancelled, not already notified by the task). A successful run notifies
 // unless an event started it without the owner asking: such runs come
-// unasked, so only their failures are worth a notification. Skips and
-// shutdowns never notify.
-func userRunNotice(o outcome, run runInfo, finalFailure bool) (send, failed bool) {
+// unasked, so only their failures are worth a notification. Skips,
+// shutdowns, runs without a trace and tasks with OwnNotices never notify.
+func userRunNotice(def *Definition, o outcome, run runInfo, finalFailure bool) (send, failed bool) {
+	if o.traceless || def != nil && def.OwnNotices {
+		return false, false
+	}
 	switch o.kind {
 	case outcomeSuccess:
 		return !eventDriven(run), false

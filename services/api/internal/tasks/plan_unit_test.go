@@ -203,6 +203,9 @@ func TestClassify(t *testing.T) {
 	if o := classify(&SkippedError{Reason: "x"}, false, bg); o.kind != outcomeSkipped {
 		t.Fatal("skip")
 	}
+	if o := classify(fmt.Errorf("run: %w", ErrNothingToDo), false, bg); o.kind != outcomeSuccess || !o.traceless {
+		t.Errorf("nothing to do = %+v", o)
+	}
 	if o := classify(errors.New("x"), true, bg); o.code != CodePanic {
 		t.Fatal("panic")
 	}
@@ -684,10 +687,14 @@ func TestUserRunNotice(t *testing.T) {
 		{"event final failure", outcome{kind: outcomeFailed, text: "x"}, runInfo{triggeredBy: TriggerEvent, event: ev}, true, true, true},
 		{"failure with retry left", outcome{kind: outcomeFailed, text: "x"}, runInfo{}, false, false, true},
 		{"shutdown", outcome{kind: outcomeShutdown}, runInfo{}, false, false, false},
+		{"nothing to do", outcome{kind: outcomeSuccess, traceless: true}, runInfo{triggeredBy: TriggerManual}, false, false, false},
 	}
 	for _, c := range cases {
-		if send, failed := userRunNotice(c.o, c.run, c.finalFailure); send != c.send || (send && failed != c.failed) {
+		if send, failed := userRunNotice(&Definition{}, c.o, c.run, c.finalFailure); send != c.send || (send && failed != c.failed) {
 			t.Errorf("%s: send=%v failed=%v, want %v %v", c.name, send, failed, c.send, c.failed)
+		}
+		if send, _ := userRunNotice(&Definition{OwnNotices: true}, c.o, c.run, c.finalFailure); send {
+			t.Errorf("%s: sent for a task that tells its owner itself", c.name)
 		}
 	}
 }

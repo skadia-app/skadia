@@ -281,7 +281,7 @@ const SILENT_REFRESH_JOB_TYPES: ReadonlySet<string> = new Set([
 ])
 
 function isActivityImport(job: ActiveJob) {
-  return job.job_type === 'garmin_import' || job.job_type === 'strava_import' || job.job_type === 'komoot_import'
+  return ['garmin_import', 'garmin.fetch', 'strava_import', 'komoot_import'].includes(job.job_type)
 }
 
 /** Jobs that save step by step: a failed one may have changed activities or results before. */
@@ -305,10 +305,12 @@ const RESTARTED_JOB_TYPES: ReadonlySet<string> = new Set([
 
 /**
  * Follow-up work of the server is no news for the user when it is done, and no
- * failure either if the server starts the next job itself.
+ * failure either if the server starts the next job itself. A fetch from Garmin
+ * sends notifications of its own.
  */
 function endsSilently(job: ActiveJob): boolean {
   return (
+    job.job_type === 'garmin.fetch' ||
     RESTARTED_JOB_TYPES.has(job.job_type) ||
     (job.status === 'completed' &&
       (job.job_type === 'fusion_queue_compute' ||

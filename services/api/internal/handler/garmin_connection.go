@@ -61,12 +61,39 @@ type garminConnectionResponse struct {
 	Paused             bool       `json:"paused"`
 	ThrottledUntil     *time.Time `json:"throttled_until"`
 	ConnectedAt        time.Time  `json:"connected_at"`
+	// NextFetchAt is null if the next fetch waits for the account.
+	NextFetchAt *time.Time `json:"next_fetch_at"`
+	// FetchedAt is when a fetch last ended without a problem.
+	FetchedAt     *time.Time `json:"fetched_at"`
+	NewActivities int        `json:"new_activities"` // what it imported
+	// Problem is why the last fetch ended early, and null if it did not.
+	Problem   *string               `json:"problem"`
+	KeyNeeded bool                  `json:"key_needed"` // only another key helps
+	Counts    *garminCountsResponse `json:"counts"`     // null before the first comparison
+}
+
+// garminCountsResponse counts the activities in Garmin since the first day to
+// import.
+type garminCountsResponse struct {
+	Present int `json:"present"`
+	Missing int `json:"missing"`
+	Failed  int `json:"failed"`
+	Skipped int `json:"skipped"`
 }
 
 func newGarminConnectionResponse(c *database.GarminConnection) garminConnectionResponse {
 	response := garminConnectionResponse{
 		ID: c.ID, Since: formatGarminSince(c.Since), SelectionConfirmed: c.Confirmed, IntervalMinutes: c.IntervalMinutes,
-		Paused: c.Paused, ConnectedAt: c.ConnectedAt,
+		Paused: c.Paused, ConnectedAt: c.ConnectedAt, FetchedAt: c.FetchedAt, NewActivities: c.NewActivities, KeyNeeded: c.NeedsKey(),
+	}
+	if c.Confirmed && !c.Paused && !c.NeedsKey() {
+		response.NextFetchAt = c.NextFetchAt
+	}
+	if c.Problem != "" {
+		response.Problem = &c.Problem
+	}
+	if c.Counts != nil {
+		response.Counts = new(garminCountsResponse(*c.Counts))
 	}
 	if c.KeyExpiresOn != nil {
 		response.KeyExpiresOn = new(c.KeyExpiresOn.Format(time.DateOnly))
@@ -102,7 +129,25 @@ func (h *Handler) garmin() garminconnect.Service {
 	return garminconnect.Service{DB: h.DB, Garmin: h.GarminAPI, Secrets: h.secrets()}
 }
 
-// GetGarminConnection answers {"connection": null} without one.
+type garminFailureResponse struct {
+	GarminActivityID int64  `json:"garmin_activity_id"`
+	StartDay         string `json:"start_day"`
+	Reason           string `json:"reason"`
+	Attempts         int    `json:"attempts"`
+	// NextAttemptAt is null if the attempts are over.
+	NextAttemptAt *time.Time `json:"next_attempt_at"`
+}
+
+func newGarminFailures(list []database.GarminFailure) []garminFailureResponse {
+	failures := make([]garminFailureResponse, 0, len(list))
+	for _, f := range list {
+		failures = append(failures, garminFailureResponse{f.GarminID, f.StartDay.Format(time.DateOnly), f.Reason, f.Attempts, f.NextAttemptAt})
+	}
+	return failures
+}
+
+// GetGarminConnection answers {"connection": null} without one. The failures are
+// the activities that could not be imported.
 //
 // GET /api/v1/import/garmin/connection
 func (h *Handler) GetGarminConnection(w http.ResponseWriter, r *http.Request) {
@@ -114,6 +159,23 @@ func (h *Handler) GetGarminConnection(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, database.ErrGarminNotConnected) {
 		httputil.WriteJSON(w, http.StatusOK, map[string]any{"connection": nil})
 		return
+	}
+	var failures []database.GarminFailure
+	if err == nil {
+		failures, err = h.DB.ListGarminFailures(r.Context(), userID, c.Since)
+	}
+	if err != nil {
+		writeGarminError(w, r, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"connection": newGarminConnectionResponse(c), "failures": newGarminFailures(failures)})
+}
+
+// afterGarminAction answers with the connection that an action of the account
+// left behind, and starts the fetch that is due then.
+func (h *Handler) afterGarminAction(w http.ResponseWriter, r *http.Request, userID string, c *database.GarminConnection, err error) {
+	if err == nil {
+		h.startDueGarminFetch(r.Context(), userID, c)
 	}
 	writeGarminConnection(w, r, http.StatusOK, c, err)
 }
@@ -224,7 +286,7 @@ func (h *Handler) ReplaceGarminKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, err := h.garmin().ReplaceKey(r.Context(), userID, key, expires)
-	writeGarminConnection(w, r, http.StatusOK, c, err)
+	h.afterGarminAction(w, r, userID, c, err)
 }
 
 // PatchGarminConnection changes settings. An earlier since waits for its
@@ -276,7 +338,7 @@ func (h *Handler) PatchGarminConnection(w http.ResponseWriter, r *http.Request) 
 		}
 		return nil
 	})
-	writeGarminConnection(w, r, http.StatusOK, c, err)
+	h.afterGarminAction(w, r, userID, c, err)
 }
 
 // DisconnectGarmin forgets the key and the settings. Activities stay, and
@@ -301,6 +363,7 @@ type garminComparisonResponse struct {
 	Since   string                `json:"since"`
 	Present int                   `json:"present"`
 	Missing []garminEntryResponse `json:"missing"`
+	Failed  []garminEntryResponse `json:"failed"`  // could not be imported
 	Skipped []garminEntryResponse `json:"skipped"` // deleted or left out
 }
 
@@ -339,7 +402,8 @@ func newGarminEntries(list []garminapi.Activity) []garminEntryResponse {
 }
 
 // CompareGarmin reads the list of activities from Garmin and answers with those
-// the account does not have. If there are none, the selection is confirmed.
+// the account does not have. If there are none, the selection is confirmed. If
+// Garmin had rejected the key before, the next fetch is due.
 //
 // POST /api/v1/import/garmin/connection/compare
 func (h *Handler) CompareGarmin(w http.ResponseWriter, r *http.Request) {
@@ -352,9 +416,10 @@ func (h *Handler) CompareGarmin(w http.ResponseWriter, r *http.Request) {
 		writeGarminError(w, r, err)
 		return
 	}
+	h.startDueGarminFetch(r.Context(), userID, found.Connection)
 	httputil.WriteJSON(w, http.StatusOK, garminComparisonResponse{
 		Connection: newGarminConnectionResponse(found.Connection), Since: formatGarminSince(found.Since), Present: found.Present,
-		Missing: newGarminEntries(found.Missing), Skipped: newGarminEntries(found.Skipped),
+		Missing: newGarminEntries(found.Missing), Failed: newGarminEntries(found.Failed), Skipped: newGarminEntries(found.Skipped),
 	})
 }
 
@@ -370,7 +435,7 @@ func (h *Handler) SelectGarminActivities(w http.ResponseWriter, r *http.Request)
 	var req struct {
 		ConnectionID string `json:"connection_id"`
 		Since        string `json:"since"`
-		// Skip are missing entries to leave out, Load skipped ones to import.
+		// Skip are entries to leave out, Load skipped or failed ones to import.
 		Skip []int64 `json:"skip"`
 		Load []int64 `json:"load"`
 	}
@@ -389,7 +454,7 @@ func (h *Handler) SelectGarminActivities(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	c, err := h.DB.ConfirmGarminSelection(r.Context(), userID, req.ConnectionID, since, req.Skip, req.Load)
-	writeGarminConnection(w, r, http.StatusOK, c, err)
+	h.afterGarminAction(w, r, userID, c, err)
 }
 
 func writeInvalidGarminRequest(w http.ResponseWriter, message string) {

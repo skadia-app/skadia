@@ -620,7 +620,7 @@ func (s *Service) refuseDeleted(ctx context.Context, userID, fileHash string, le
 	if !deleted {
 		var err error
 		deleted, err = s.DB.IsDeletedRecording(ctx, userID, database.ImportedRecording{
-			FileHash: fileHash, GarminActivityID: meta.GarminActivityID, LegHashes: legHashes, ParentID: meta.ParentID,
+			FileHash: fileHash, GarminActivityID: meta.GarminActivityID, LegHashes: legHashes, ParentID: meta.ParentID, WantedSince: meta.WantedSince,
 		})
 		if err != nil {
 			return err

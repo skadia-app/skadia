@@ -114,17 +114,16 @@ func TestGarminConnectionSettings(t *testing.T) {
 			t.Errorf("all confirmed: %+v, %v", c, err)
 		}
 
-		until := time.Now().Add(time.Hour).Truncate(time.Second)
 		for _, step := range []struct {
 			connection string
-			until      time.Time
-		}{{first.ID, until}, {first.ID, until.Add(-time.Minute)}, {"00000000-0000-4000-8000-000000000001", until.Add(time.Hour)}} {
-			if err := f.ThrottleGarmin(ctx, user, step.connection, step.until); err != nil {
-				t.Fatal(err)
+			stated     time.Duration
+		}{{first.ID, time.Hour}, {first.ID, time.Minute}, {"00000000-0000-4000-8000-000000000001", 2 * time.Hour}} {
+			if until, err := f.ThrottleGarmin(ctx, user, step.connection, step.stated); err != nil || time.Until(until) < step.stated-time.Minute {
+				t.Fatalf("throttled until %v, %v", until, err)
 			}
 		}
-		if c, err := f.GetGarminConnection(ctx, user); err != nil || c.ThrottledUntil == nil || !c.ThrottledUntil.Equal(until) {
-			t.Errorf("throttled: %+v, %v, want until %v", c, err, until)
+		if c, err := f.GetGarminConnection(ctx, user); err != nil || c.ThrottledUntil == nil || (time.Until(*c.ThrottledUntil)-time.Hour).Abs() > time.Minute {
+			t.Errorf("throttled: %+v, %v, want for an hour", c, err)
 		}
 
 		// Another connection is not the one that the list was read for.
@@ -135,7 +134,7 @@ func TestGarminConnectionSettings(t *testing.T) {
 		if again.ID == first.ID || again.ThrottledUntil != nil {
 			t.Errorf("connected again: %+v", again)
 		}
-		if _, err := f.SaveGarminFindings(ctx, user, GarminFindings{ConnectionID: first.ID, NothingMissing: true}); !errors.Is(err, ErrGarminOutdated) {
+		if _, err := f.SaveGarminFindings(ctx, user, GarminFindings{ConnectionID: first.ID}); !errors.Is(err, ErrGarminOutdated) {
 			t.Errorf("findings for the connection before: %v", err)
 		}
 		if _, err := f.GetGarminConnection(dbaccount.As(t.Context(), other), other); err != nil {
@@ -155,7 +154,7 @@ func TestGarminFindingsAndSelection(t *testing.T) {
 		// The activity of 12 was deleted after the list was compared.
 		found, err := f.SaveGarminFindings(ctx, user, GarminFindings{
 			ConnectionID: c.ID, Since: garminDay, OwnerID: new(int64(5)),
-			Linked: map[int64]string{11: kept, 12: gone}, Deleted: []int64{13},
+			Linked: map[int64]string{11: kept, 12: gone}, Deleted: []int64{13}, Counts: GarminCounts{Missing: 1},
 		})
 		if err != nil || found.OwnerID == nil || *found.OwnerID != 5 || found.Confirmed {
 			t.Fatalf("findings: %+v, %v", found, err)
@@ -169,7 +168,7 @@ func TestGarminFindingsAndSelection(t *testing.T) {
 		}
 		f.wantEntries("selection", user, "11 "+kept, "13 wanted")
 		f.want("selection", user, "b", "09:00-09:30", "#12", "#21", "#22")
-		if c, err = f.SaveGarminFindings(ctx, user, GarminFindings{ConnectionID: c.ID, Since: garminDay, OwnerID: new(int64(6)), Deleted: []int64{13}, NothingMissing: true}); err != nil || *c.OwnerID != 5 {
+		if c, err = f.SaveGarminFindings(ctx, user, GarminFindings{ConnectionID: c.ID, Since: garminDay, OwnerID: new(int64(6)), Deleted: []int64{13}}); err != nil || *c.OwnerID != 5 {
 			t.Fatalf("wanted meanwhile: %+v, %v", c, err)
 		}
 		f.wantEntries("wanted meanwhile", user, "11 "+kept, "13 wanted")

@@ -293,6 +293,29 @@ func TestEngine_UserRunNotifiesOwner(t *testing.T) {
 	}
 }
 
+// A run that found nothing to do ends its once schedule like a success, but
+// leaves no row and tells nobody.
+func TestEngine_NothingToDoLeavesNoTrace(t *testing.T) {
+	env := newEngineTestEnv(t)
+	def := env.register("u_idle", func(context.Context, RunContext) error { return ErrNothingToDo }, func(d *Definition) { d.Scope = ScopeUser })
+	a := env.engine("a")
+	var n notices
+	a.hooks.NotifyUserRun = n.hook
+	started, err := a.StartUserRun(t.Context(), env.evUser(), def.Key, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.claimPass(context.Background())
+	waitFor(t, "the end of the run", func() bool { return !env.schedule(started.ScheduleID).Enabled })
+	s := env.schedule(started.ScheduleID)
+	if s.LastStatus == nil || *s.LastStatus != "completed" || s.LastJobID != nil || s.NextRunAt != nil {
+		t.Errorf("schedule = %+v", s)
+	}
+	if runs := env.runs(started.ScheduleID); len(runs) != 0 || len(n.all()) != 0 {
+		t.Errorf("%d runs and %d notices, want none", len(runs), len(n.all()))
+	}
+}
+
 // A failing owner notification is best effort: the completion commits.
 func TestEngine_UserNotificationFailureKeepsCompletion(t *testing.T) {
 	env := newEngineTestEnv(t)

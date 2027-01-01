@@ -255,6 +255,11 @@ func (f *activityFinish) run(ctx context.Context, s *Service, raw []byte, previo
 	if err := f.discover(ctx, s, raw, createdID); err != nil {
 		return nil, err
 	}
+	if f.meta.KeepExisting && !f.created {
+		if kept, err := f.keep(ctx, s); err != nil || kept != nil {
+			return kept, err
+		}
+	}
 	duplicate, err := f.precheck(ctx, s, previousTarget)
 	if err != nil || duplicate != nil {
 		return duplicate, err
@@ -288,6 +293,22 @@ func (f *activityFinish) run(ctx context.Context, s *Service, raw []byte, previo
 	result.RecordingReplaced = d.replace && d.oldHash != f.data.FileHash && d.pending == ""
 	result.Completed = d.pending != "" && !f.created
 	return result, nil
+}
+
+// keep returns the result for an activity that stays as it is, nil if this file
+// completes its import.
+func (f *activityFinish) keep(ctx context.Context, s *Service) (*ActivityResult, error) {
+	stored, err := s.DB.GetActivity(ctx, f.id)
+	if err != nil {
+		return nil, err
+	}
+	if stored == nil || stored.UserID != f.user {
+		return nil, database.ErrRecordingChanged
+	}
+	if textOf(stored.ImportPendingHash) == f.data.FileHash {
+		return nil, nil
+	}
+	return &ActivityResult{ActivityID: f.id, Status: "skipped", Stored: stored}, nil
 }
 
 func (f *activityFinish) store(ctx context.Context, s *Service) error {

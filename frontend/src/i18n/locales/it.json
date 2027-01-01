@@ -1849,6 +1849,7 @@
       "osmUpdate": "Aggiorna regione OSM",
       "osmUpdateAll": "Aggiorna tutte le regioni OSM",
       "garminImport": "Import Garmin",
+      "garminFetch": "Recupero Garmin",
       "stravaImport": "Import Strava",
       "komootImport": "Import Komoot",
       "dataImport": "Import dati",
@@ -2117,6 +2118,20 @@
         "title_other": "{{count}} luoghi e aree sono ora privati",
         "body_one": "Si trova in una delle tue zone private. Puoi condividerlo di nuovo nella sua pagina.",
         "body_other": "Si trovano in una delle tue zone private. Puoi condividerli di nuovo nelle loro pagine."
+      }
+    },
+    "garmin": {
+      "done": {
+        "title": "Le tue attività Garmin sono importate",
+        "body": "Dal tuo account Garmin in Skadia: {{present}}. Non riuscite: {{failed}}."
+      },
+      "keyExpires": {
+        "title": "La tua chiave Garmin scade presto",
+        "body": "È valida fino al {{date}}. Creane una nuova su Garmin e inseriscila in Skadia."
+      },
+      "keyNeeded": {
+        "title": "Garmin richiede una nuova chiave",
+        "body": "Garmin non accetta più la tua chiave. Inseriscine una nuova per continuare."
       }
     }
   },
@@ -15233,6 +15248,14 @@
       "activities_recompute": {
         "label": "Rielabora attività",
         "description": "Rielabora le attività con l'ambito scelto: subito, una volta all'ora pianificata, regolarmente o dopo gli aggiornamenti dei dati cartografici."
+      },
+      "garmin_fetch": {
+        "label": "Recupera le attività da Garmin",
+        "description": "Importa dall’account Garmin collegato le attività che mancano in Skadia."
+      },
+      "garmin_due": {
+        "label": "Avvia i recuperi Garmin",
+        "description": "Avvia i recuperi previsti dagli account Garmin collegati e segnala le chiavi in scadenza."
       },
       "geodata_offline_map": {
         "label": "Crea la mappa offline",

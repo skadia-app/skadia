@@ -9,8 +9,8 @@ import (
 )
 
 const (
-	startTolerance    = 2 * time.Second
-	durationTolerance = 5 * time.Second
+	startTolerance    = database.RecordingStartTolerance
+	durationTolerance = database.RecordingDurationTolerance
 )
 
 type state int
@@ -19,6 +19,7 @@ const (
 	present state = iota
 	skipped
 	missing
+	failed
 )
 
 // compared is what Garmin's list means for an account.
@@ -29,28 +30,35 @@ type compared struct {
 	linked map[int64]string
 	// deleted are skipped entries for which this is not stored yet.
 	deleted []int64
+	// settled are entries that failed before and are neither missing nor failed
+	// any more, in no order.
+	settled []int64
 }
 
 // compare decides about every entry of the list. The first rule that applies
 // counts:
 //
-//  1. An activity has the ID or is linked to the entry: present. Not if the
-//     import of its file was interrupted, which another import finishes.
+//  1. An activity is linked to the entry, or has its ID: present. Without a link
+//     not if the import of its file was interrupted, which another import
+//     finishes. That links the entry, also if the activity waits for another
+//     file.
 //  2. The times fit exactly one activity, and that one exactly one entry:
 //     present, and linked from now on.
-//  3. The ID is remembered as deleted: skipped. Choosing an entry removes its
+//  3. An attempt to import it failed, and the next one is not yet due: failed.
+//  4. The ID is remembered as deleted: skipped. Choosing an entry removes its
 //     ID, so this deletion is the later decision.
-//  4. The account wants the entry although it was deleted or left out, and no
+//  5. The account wants the entry although it was deleted or left out, and no
 //     recording with its times was deleted since then: missing.
-//  5. The times fit remembered deletions, at least as many as there are entries
+//  6. The times fit remembered deletions, at least as many as there are entries
 //     for them: skipped, and the ID is remembered from now on.
-//  6. Everything else is missing.
-func compare(list []garminapi.Activity, known *database.GarminKnown) compared {
+//  7. Everything else is missing.
+func compare(list []garminapi.Activity, known *database.GarminKnown, now time.Time) compared {
 	at := newTimelines(list, known)
 	hasID, exists := map[int64]bool{}, map[string]bool{}
 	for _, r := range known.Recordings {
+		exists[r.ActivityID] = true
 		if !r.Unfinished {
-			hasID[r.GarminID], exists[r.ActivityID] = true, true
+			hasID[r.GarminID] = true
 		}
 	}
 	result := compared{states: make([]state, len(list)), linked: map[int64]string{}}
@@ -63,7 +71,10 @@ func compare(list []garminapi.Activity, known *database.GarminKnown) compared {
 			result.linked[id] = known.Recordings[recording].ActivityID
 			continue
 		}
+		next, tried := known.Failed[id]
 		switch {
+		case tried && (next.IsZero() || next.After(now)):
+			result.states[i] = failed
 		case known.Deleted[id]:
 			result.states[i] = skipped
 			if _, wanted := known.Wanted[id]; wanted {
@@ -76,6 +87,15 @@ func compare(list []garminapi.Activity, known *database.GarminKnown) compared {
 			result.deleted = append(result.deleted, id)
 		default:
 			result.states[i] = missing
+		}
+	}
+	open := map[int64]bool{}
+	for i, a := range list {
+		open[*a.ActivityID] = result.states[i] == missing || result.states[i] == failed
+	}
+	for id := range known.Failed {
+		if !open[id] {
+			result.settled = append(result.settled, id)
 		}
 	}
 	return result
