@@ -101,6 +101,22 @@ func TestValidateMLUserSettingChatProfileBoundsAndLegacyTolerance(t *testing.T) 
 	}
 }
 
+func TestValidateMLUserSettingSpeechLanguage(t *testing.T) {
+	for _, language := range []any{"interface", "auto", "de", "it"} {
+		if err := validateMLUserSetting("speech_language", language); err != nil {
+			t.Errorf("%v: %v, want nil", language, err)
+		}
+	}
+	for _, language := range []any{"", "xx", nil, 7.0, map[string]any{"language": "de"}} {
+		if err := validateMLUserSetting("speech_language", language); err == nil {
+			t.Errorf("%v was accepted", language)
+		}
+	}
+	if !validMLUserSettingKeys["speech_language"] {
+		t.Error("the key is not writable")
+	}
+}
+
 func TestGetChatProfileDefaultsReturnsAutoMetadataWithoutKeyDecrypt(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := newTestHandler(t, pool)
