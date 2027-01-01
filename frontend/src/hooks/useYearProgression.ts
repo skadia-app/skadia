@@ -15,6 +15,7 @@ interface UseYearProgressionArgs {
   periodDays?: number
   granularity?: 'day' | 'week'
   queryParams: string
+  enabled?: boolean
 }
 
 interface UseYearProgressionResult<T> {
@@ -34,7 +35,7 @@ export function useYearProgression(
 // Implementation signature (not visible to callers) handles both modes with
 // disjoint cache keys so React Query never conflates the two response shapes.
 export function useYearProgression(args: UseYearProgressionArgs): UseYearProgressionResult<unknown> {
-  const { mode, metric, periodDays = 30, granularity = 'day', queryParams } = args
+  const { mode, metric, periodDays = 30, granularity = 'day', queryParams, enabled = true } = args
 
   // Progress-mode params: ensure `metric` is always present in the query string.
   // Callers may omit metric from queryParams (they pass it separately for cache
@@ -50,7 +51,7 @@ export function useYearProgression(args: UseYearProgressionArgs): UseYearProgres
     queryFn: () => fetchYearProgression(progressParams),
     staleTime: 5 * 60 * 1000,
     retry: 1,
-    enabled: mode === 'progress',
+    enabled: enabled && mode === 'progress',
   })
 
   const rollingParams = buildRollingParams(queryParams, metric, periodDays, granularity)
@@ -59,7 +60,7 @@ export function useYearProgression(args: UseYearProgressionArgs): UseYearProgres
     queryFn: () => fetchYearProgressionRolling(rollingParams),
     staleTime: 5 * 60 * 1000,
     retry: 1,
-    enabled: mode === 'rolling',
+    enabled: enabled && mode === 'rolling',
   })
 
   if (mode === 'progress') {

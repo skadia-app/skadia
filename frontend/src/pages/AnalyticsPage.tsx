@@ -1,8 +1,13 @@
 import { useState, useMemo, useEffect, useLayoutEffect, useRef } from 'react'
+import { flushSync } from 'react-dom'
 import { useTranslation } from 'react-i18next'
+import { useQuery } from '@tanstack/react-query'
+import { SEASON_OPTIONS, WEEKDAY_OPTIONS } from '@/components/analytics/filters/calendarOptions'
+import { useFilterSummary } from '@/components/analytics/filters/useFilterSummary'
+import FilterSummaryChips from '@/components/analytics/filters/FilterSummaryChips'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAnalyticsFilters, getPresets, savePreset, deletePreset, activeFilterCount } from '@/lib/analyticsFilters'
-import type { AnalyticsFilterState, FilterPreset } from '@/lib/analyticsFilters'
+import type { AnalyticsFilterState, FilterPreset, RelativePeriod } from '@/lib/analyticsFilters'
 import { generateActivityFilterOptions, getOptionKey } from '@/lib/sportOptions'
 import type { SportOption } from '@/lib/sportOptions'
 import { useVisibleSportOptions } from '@/hooks/useSportTypeStats'
@@ -12,7 +17,7 @@ import type { TagFilter } from '@/components/TagFilterInput'
 import GearFilterInput from '@/components/GearFilterInput'
 import type { GearFilter } from '@/components/GearFilterInput'
 import { Spinner } from '@/components/ui/Spinner'
-import { getMe, type AccountDatePreset, type MeData } from '@/api/auth'
+import { getMe, type MeData } from '@/api/auth'
 import { authSession } from '@/lib/authSession'
 import { isCalendarDay } from '@/lib/dateUtils'
 import { useCapabilities } from '@/hooks/useCapabilities'
@@ -29,9 +34,9 @@ const tabs: Array<{ to: string; labelKey: string; requiresCapability?: Capabilit
 ]
 
 // Quick-select date presets
-type AnalyticsDatePreset = Exclude<AccountDatePreset, 'thisYear' | 'ly'> | 'all'
+type AnalyticsDatePreset = RelativePeriod | 'all'
 
-function selectedRange(profile: MeData, preset: Exclude<AnalyticsDatePreset, 'all'>) {
+function selectedRange(profile: MeData, preset: RelativePeriod) {
   const today = profile?.account_today
   const range = profile?.date_presets?.[preset]
   if (!isCalendarDay(today) || !isCalendarDay(range?.from) || range.to !== today || range.from > range.to) return null
@@ -266,29 +271,14 @@ function SportTypeSelector({ selected, onChange }: SportTypeSelectorProps) {
 
 interface FilterPanelProps {
   filters: AnalyticsFilterState
-  onFilterChange: (updates: Partial<AnalyticsFilterState>) => void
+  /** The period that the dates of the filter stand for, if any. */
+  period?: RelativePeriod
+  onFilterChange: (updates: Partial<AnalyticsFilterState>, period?: RelativePeriod) => void
   onReset: () => void
   onClose: () => void
 }
 
-const SEASON_OPTIONS = [
-  { value: 'fruehling', labelKey: 'spring' },
-  { value: 'sommer', labelKey: 'summer' },
-  { value: 'herbst', labelKey: 'autumn' },
-  { value: 'winter', labelKey: 'winter' },
-]
-
-const WEEKDAY_OPTIONS = [
-  { value: 1, labelKey: 'mon' },
-  { value: 2, labelKey: 'tue' },
-  { value: 3, labelKey: 'wed' },
-  { value: 4, labelKey: 'thu' },
-  { value: 5, labelKey: 'fri' },
-  { value: 6, labelKey: 'sat' },
-  { value: 0, labelKey: 'sun' },
-]
-
-function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: FilterPanelProps) {
+function FilterPanel({ filters, period, onFilterChange: setFilters, onReset, onClose }: FilterPanelProps) {
   const { t } = useTranslation()
   const { key: locationKey } = useLocation()
   const [presets, setPresets] = useState<FilterPreset[]>(getPresets)
@@ -316,18 +306,18 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
     setFilters(updates)
   }
 
-  // Local state for tri-state tag/gear filters (name+color are resolved by the child components)
-  const [tagFilters, setTagFilters] = useState<TagFilter[]>(() => [
+  // Both inputs show the filter itself, so that a reset or a saved filter reaches them.
+  // They read the ids and states; names and colors come from their own lists.
+  const tagFilters: TagFilter[] = [
     ...filters.includeTags.map(id => ({ id, name: id, color: '#9ca3af', state: 'include' as const })),
     ...filters.excludeTags.map(id => ({ id, name: id, color: '#9ca3af', state: 'exclude' as const })),
-  ])
-  const [gearFilters, setGearFilters] = useState<GearFilter[]>(() => [
+  ]
+  const gearFilters: GearFilter[] = [
     ...filters.includeGear.map(id => ({ id, name: id, type: '', state: 'include' as const })),
     ...filters.excludeGear.map(id => ({ id, name: id, type: '', state: 'exclude' as const })),
-  ])
+  ]
 
   function handleTagFiltersChange(newFilters: TagFilter[]) {
-    setTagFilters(newFilters)
     onFilterChange({
       includeTags: newFilters.filter(f => f.state === 'include').map(f => f.id),
       excludeTags: newFilters.filter(f => f.state === 'exclude').map(f => f.id),
@@ -335,27 +325,52 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
   }
 
   function handleGearFiltersChange(newFilters: GearFilter[]) {
-    setGearFilters(newFilters)
     onFilterChange({
       includeGear: newFilters.filter(f => f.state === 'include').map(f => f.id),
       excludeGear: newFilters.filter(f => f.state === 'exclude').map(f => f.id),
     })
   }
 
+  // A link can name a period beside other dates, for instance one of an earlier day.
+  // The filter is saved as that period only when its dates are those of today.
+  const periodCheck = useQuery({
+    queryKey: ['me'],
+    queryFn: getMe,
+    enabled: showSavePreset && !!period,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    retry: false,
+  })
+  const checkingPeriod = !!period && periodCheck.isFetching
+  const todaysRange = period && periodCheck.data && !checkingPeriod ? selectedRange(periodCheck.data, period) : null
+  const savedPeriod = todaysRange?.from === filters.from && todaysRange?.to === filters.to ? period : undefined
+
   const handleSavePreset = () => {
-    if (!presetName.trim()) return
-    savePreset({ name: presetName.trim(), filters })
+    if (!presetName.trim() || checkingPeriod) return
+    const name = presetName.trim()
+    if (savedPeriod) {
+      const { from: _from, to: _to, ...others } = filters
+      savePreset({ name, filters: others, period: savedPeriod })
+    } else {
+      savePreset({ name, filters })
+    }
     setPresets(getPresets())
     setPresetName('')
     setShowSavePreset(false)
   }
 
-  const handleDeletePreset = (name: string) => {
-    deletePreset(name)
+  const handleDeletePreset = (id: string) => {
+    deletePreset(id)
     setPresets(getPresets())
   }
 
-  async function applyDatePreset(preset: AnalyticsDatePreset) {
+  const applySavedPreset = (preset: FilterPreset) => {
+    if (preset.period) void applyDatePreset(preset.period, preset.filters)
+    else onFilterChange(preset.filters)
+  }
+
+  /** Sets the dates of the period, together with `others`. */
+  async function applyDatePreset(preset: AnalyticsDatePreset, others: Partial<AnalyticsFilterState> = {}) {
     clearDatePresetRequest()
     if (preset === 'all') {
       setFilters({ from: '', to: '' })
@@ -381,7 +396,7 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
       return
     }
     setDatePresetStatus(null)
-    setFilters(range)
+    setFilters({ ...others, ...range }, preset)
   }
 
   const toggleSeason = (season: string) => {
@@ -439,17 +454,17 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
           <div className="flex flex-wrap gap-1.5">
             {presets.map(p => (
               <div
-                key={p.name}
+                key={p.id}
                 className="flex items-center gap-1 rounded-full bg-neutral-100 dark:bg-neutral-800 pl-2.5 pr-1 py-0.5"
               >
                 <button
-                  onClick={() => onFilterChange(p.filters)}
+                  onClick={() => applySavedPreset(p)}
                   className="text-xs text-neutral-700 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-neutral-100 cursor-pointer"
                 >
                   {p.name}
                 </button>
                 <button
-                  onClick={() => handleDeletePreset(p.name)}
+                  onClick={() => handleDeletePreset(p.id)}
                   className="text-neutral-400 hover:text-rose-500 cursor-pointer transition-colors text-xs leading-none"
                   aria-label={t('analyticsPage.filters.deletePreset')}
                 >
@@ -486,7 +501,7 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
               aria-label={t('analyticsPage.filters.from')}
               value={filters.from}
               onChange={e => onFilterChange({ from: e.target.value })}
-              className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
+              className="min-w-0 flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
             />
             <span className="text-xs text-neutral-400">–</span>
@@ -495,7 +510,7 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
               aria-label={t('analyticsPage.filters.to')}
               value={filters.to}
               onChange={e => onFilterChange({ to: e.target.value })}
-              className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
+              className="min-w-0 flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
             />
           </div>
@@ -517,7 +532,7 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
               placeholder={t('analyticsPage.filters.from')}
               value={filters.distMin}
               onChange={e => onFilterChange({ distMin: e.target.value })}
-              className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
+              className="min-w-0 flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
             />
             <span className="text-xs text-neutral-400">–</span>
@@ -526,7 +541,7 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
               placeholder={t('analyticsPage.filters.to')}
               value={filters.distMax}
               onChange={e => onFilterChange({ distMax: e.target.value })}
-              className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
+              className="min-w-0 flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
             />
           </div>
@@ -539,7 +554,7 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
               placeholder={t('analyticsPage.filters.from')}
               value={filters.elevMin}
               onChange={e => onFilterChange({ elevMin: e.target.value })}
-              className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
+              className="min-w-0 flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
             />
             <span className="text-xs text-neutral-400">–</span>
@@ -548,7 +563,7 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
               placeholder={t('analyticsPage.filters.to')}
               value={filters.elevMax}
               onChange={e => onFilterChange({ elevMax: e.target.value })}
-              className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
+              className="min-w-0 flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
             />
           </div>
@@ -565,7 +580,7 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
               placeholder={t('analyticsPage.filters.from')}
               value={filters.hrMin}
               onChange={e => onFilterChange({ hrMin: e.target.value })}
-              className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
+              className="min-w-0 flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
             />
             <span className="text-xs text-neutral-400">–</span>
@@ -574,7 +589,7 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
               placeholder={t('analyticsPage.filters.to')}
               value={filters.hrMax}
               onChange={e => onFilterChange({ hrMax: e.target.value })}
-              className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
+              className="min-w-0 flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
             />
           </div>
@@ -587,7 +602,7 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
               placeholder={t('analyticsPage.filters.from')}
               value={filters.powerMin}
               onChange={e => onFilterChange({ powerMin: e.target.value })}
-              className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
+              className="min-w-0 flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
             />
             <span className="text-xs text-neutral-400">–</span>
@@ -596,7 +611,7 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
               placeholder={t('analyticsPage.filters.to')}
               value={filters.powerMax}
               onChange={e => onFilterChange({ powerMax: e.target.value })}
-              className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
+              className="min-w-0 flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
             />
           </div>
@@ -710,6 +725,15 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
 
       {/* Save preset */}
       <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800">
+        {showSavePreset && savedPeriod && (
+          <p className="mb-1.5 text-xs text-neutral-500 dark:text-neutral-400">
+            {t('analyticsPage.filters.savesRelativePeriod', {
+              period: t(
+                `analyticsPage.filters.datePresets.${DATE_PRESETS.find(p => p.value === savedPeriod)?.labelKey}`,
+              ),
+            })}
+          </p>
+        )}
         {showSavePreset ? (
           <div className="flex items-center gap-2">
             <input
@@ -718,13 +742,14 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
               value={presetName}
               onChange={e => setPresetName(e.target.value)}
               onKeyDown={e => e.key === 'Enter' && handleSavePreset()}
-              className="flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
+              className="min-w-0 flex-1 text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
               autoFocus
             />
             <button
               onClick={handleSavePreset}
-              className="text-xs px-2.5 py-1 rounded-md bg-[var(--color-accent-DEFAULT)] text-white font-medium hover:opacity-90 cursor-pointer transition-opacity"
+              disabled={checkingPeriod}
+              className="text-xs px-2.5 py-1 rounded-md bg-[var(--color-accent-DEFAULT)] text-white font-medium hover:opacity-90 cursor-pointer transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {t('analyticsPage.filters.save')}
             </button>
@@ -752,14 +777,15 @@ function FilterPanel({ filters, onFilterChange: setFilters, onReset, onClose }: 
 
 export default function AnalyticsPage() {
   const { t } = useTranslation()
-  const { filters, setFilters, toQueryString } = useAnalyticsFilters()
+  const { filters, period, setFilters, toLinkSearch } = useAnalyticsFilters()
   const [filterOpen, setFilterOpen] = useState(false)
   const location = useLocation()
   const { data: capabilities } = useCapabilities()
 
   useEffect(() => {
     function handleOpenFilterPanel() {
-      setFilterOpen(true)
+      // The sender scrolls to the panel right away, so it has to be there.
+      flushSync(() => setFilterOpen(true))
     }
     window.addEventListener('analytics:open-filter-panel', handleOpenFilterPanel)
     return () => {
@@ -771,6 +797,9 @@ export default function AnalyticsPage() {
   const hideFilterControls = isRecordsTab || isSummitsTab
 
   const filterCount = activeFilterCount(filters)
+  const filterSummary = useFilterSummary(filters)
+  // The filter lives in the URL, so every tab link carries it along.
+  const tabSearch = toLinkSearch()
 
   const resetFilters = () => {
     setFilters({
@@ -809,25 +838,6 @@ export default function AnalyticsPage() {
     })
   }
 
-  // Build a short human-readable active filter summary
-  const filterSummary: string[] = []
-  if (filters.from || filters.to) {
-    const parts: string[] = []
-    if (filters.from) parts.push(filters.from)
-    if (filters.to) parts.push(filters.to)
-    filterSummary.push(parts.join(' – '))
-  }
-  if (filters.sportTypes.length > 0) {
-    filterSummary.push(
-      filters.sportTypes.length === 1
-        ? filters.sportTypes[0]
-        : t('analyticsPage.summary.sportTypes', { count: filters.sportTypes.length }),
-    )
-  }
-  if (filters.isCommute === 'true') filterSummary.push(t('analyticsPage.filters.commute'))
-  if (filters.isRace === 'true') filterSummary.push(t('analyticsPage.filters.race'))
-
-  void toQueryString // used by child components via the hook
   const visibleTabs = tabs.filter(
     tab => !tab.requiresCapability || featureAvailable(capabilities, tab.requiresCapability),
   )
@@ -840,7 +850,7 @@ export default function AnalyticsPage() {
           {visibleTabs.map(tab => (
             <NavLink
               key={tab.to}
-              to={tab.to}
+              to={{ pathname: tab.to, search: tabSearch }}
               className={({ isActive }) =>
                 `px-4 py-2 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
                   isActive
@@ -880,15 +890,7 @@ export default function AnalyticsPage() {
       {/* Active filter chips summary — hidden on tabs with their own filter model */}
       {!hideFilterControls && filterCount > 0 && !filterOpen && filterSummary.length > 0 && (
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-xs text-neutral-500 dark:text-neutral-400">{t('analyticsPage.summary.active')}</span>
-          {filterSummary.map((s, i) => (
-            <span
-              key={i}
-              className="text-xs px-2 py-0.5 rounded-full bg-[var(--color-accent-DEFAULT)]/10 text-[var(--color-accent-DEFAULT)] border border-[var(--color-accent-DEFAULT)]/20"
-            >
-              {s}
-            </span>
-          ))}
+          <FilterSummaryChips chips={filterSummary} />
           <button
             onClick={resetFilters}
             className="text-xs text-neutral-400 hover:text-rose-500 cursor-pointer transition-colors"
@@ -900,9 +902,10 @@ export default function AnalyticsPage() {
 
       {/* Collapsible filter panel — hidden on tabs with their own filter model */}
       {!hideFilterControls && filterOpen && (
-        <div id="analytics-filter-panel">
+        <div id="analytics-filter-panel" tabIndex={-1} className="scroll-mt-16">
           <FilterPanel
             filters={filters}
+            period={period}
             onFilterChange={setFilters}
             onReset={resetFilters}
             onClose={() => setFilterOpen(false)}

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
@@ -242,5 +242,44 @@ describe('PMCChartExtended — pure-aggregate filter isolation', () => {
     renderWithProviders()
 
     expect(await screen.findByText('Keine Daten für diesen Zeitraum')).toBeInTheDocument()
+  })
+
+  describe('sport group buttons without a chosen group', () => {
+    const oneDay = () => ({
+      ...makePMCResponse(),
+      series: { __combined__: makePMCDays(1), cycling: makePMCDays(1), running: makePMCDays(1) },
+    })
+
+    it('appear, from a request for one day of the curve', async () => {
+      mockFetchAnalyticsPMC.mockResolvedValue({ ...makePMCResponse(), days: makePMCDays(6) })
+      mockFetchAnalyticsPMCSplit.mockResolvedValue(oneDay())
+
+      renderWithProviders()
+
+      expect(await screen.findByRole('button', { name: 'Radfahren' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Laufen' })).toBeEnabled()
+      expect(mockFetchAnalyticsPMCSplit.mock.calls).toEqual([[{ from: '2026-01-06', to: '2026-01-06' }]])
+    })
+
+    it('stay while the curve of a chosen group loads', async () => {
+      mockFetchAnalyticsPMC.mockResolvedValue({ ...makePMCResponse(), days: makePMCDays(6) })
+      mockFetchAnalyticsPMCSplit.mockResolvedValueOnce(oneDay()).mockReturnValue(new Promise(() => {}))
+
+      renderWithProviders()
+      fireEvent.click(await screen.findByRole('button', { name: 'Radfahren' }))
+
+      expect(mockFetchAnalyticsPMCSplit).toHaveBeenCalledTimes(2)
+      expect(screen.getByRole('button', { name: 'Radfahren' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Laufen' })).toBeEnabled()
+    })
+
+    it('are locked while the range holds too few days', async () => {
+      mockFetchAnalyticsPMC.mockResolvedValue({ ...makePMCResponse(), days: makePMCDays(4) })
+      mockFetchAnalyticsPMCSplit.mockResolvedValue(oneDay())
+
+      renderWithProviders()
+
+      expect(await screen.findByRole('button', { name: /Radfahren/ })).toBeDisabled()
+    })
   })
 })

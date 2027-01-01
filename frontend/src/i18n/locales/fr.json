@@ -6384,6 +6384,10 @@
       "save": "Enregistrer",
       "cancel": "Annuler",
       "saveAsPreset": "+ Enregistrer comme preset de filtre",
+      "notAppliedHere": "Le filtre ne s’applique pas ici",
+      "periodNotApplied": "La période ne s’applique pas ici",
+      "openFilters": "Ouvrir les filtres",
+      "savesRelativePeriod": "La période est enregistrée comme « {{period}} », et non comme des dates fixes.",
       "triState": {
         "all": "Tous",
         "only": "Seulement",
@@ -6415,6 +6419,13 @@
     "summary": {
       "active": "Actif :",
       "clearAll": "Tout effacer",
+      "valueOf": "{{filter}} : {{value}}",
+      "without": "Sans {{name}}",
+      "unknownTag": "Tag inconnu",
+      "unknownGear": "Équipement inconnu",
+      "timeOfDay": "Moment de la journée",
+      "intensity": "Intensité",
+      "pace": "Allure (s/km)",
       "sportTypes": "{{count}} types de sport"
     }
   },
@@ -13851,6 +13862,7 @@
     },
     "yearComparison": {
       "deltaPreviousYear": "Δ année précédente",
+      "filteredDaysOnly": "Jours filtrés uniquement",
       "fullYearRange": "1 janvier → 31 décembre",
       "lockHint": "Clique sur un point du diagramme pour verrouiller un état mensuel",
       "lockedRange": "1 janvier → {{day}} {{month}}",

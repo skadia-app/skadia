@@ -2,7 +2,6 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fetchInsightsCorrelations } from '@/api/analytics'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
-import FilterActiveBadge from '@/components/analytics/filters/FilterActiveBadge'
 import { fmtNumber } from '@/lib/format'
 
 function correlationColor(r: number): string {
@@ -140,7 +139,6 @@ export default function CorrelationsPanel() {
         <h3 className="text-sm font-semibold text-neutral-700 dark:text-neutral-200">
           {t('analyticsHealthInsights.correlations.title')}
         </h3>
-        <FilterActiveBadge />
       </div>
 
       {(isError || correlations.length === 0) && (

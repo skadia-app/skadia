@@ -13,15 +13,24 @@ import {
 import { CanvasRenderer } from 'echarts/renderers'
 import { HelpCircle } from 'lucide-react'
 import { ModalShell } from '@/components/ui/ModalShell'
+import { ModalCloseButton } from '@/components/ui/ModalHeader'
 import { useECharts } from '@/hooks/useECharts'
 import { useYearProgression } from '@/hooks/useYearProgression'
 import type { MetricKey, YearProgressionMode } from '@/hooks/useYearProgression'
 import YearComparisonTable from './YearComparisonTable'
 import SportHierarchyPicker from './SportHierarchyPicker'
 import { expandSportSelection } from '@/components/analytics/filters/SportOnlyFilterBar'
+import FilterSummaryChips from '@/components/analytics/filters/FilterSummaryChips'
+import { FILTER_SUPPORT, supportedQuery } from '@/components/analytics/filters/filterSupport'
+import { useFilterSummary } from '@/components/analytics/filters/useFilterSummary'
+import { readFilters } from '@/lib/analyticsFilters'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { yearOf } from '@/lib/accountDay'
+import { useAccountToday } from '@/providers/UserProvider'
 import { getMetricDisplay } from './trainingMetricDisplay'
 import { yearProgressionOption } from './yearProgressionOption'
+import { yearLineStyle } from './yearColor'
+import { YearButton } from './YearMark'
 import { bindLineXBrushZoom } from './chartBrushZoom'
 
 echarts.use([
@@ -34,9 +43,6 @@ echarts.use([
   BrushComponent,
   CanvasRenderer,
 ])
-
-// ECharts palette: must be identical to YearProgressionChart and YearComparisonTable.
-const YEAR_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#84cc16']
 
 const MONTH_LABEL_KEYS = [
   'analyticsTrainingStats.months.short.jan',
@@ -99,6 +105,59 @@ function periodToDays(multiplier: number, unit: PeriodUnit): number {
   }
 }
 
+/** The filter of the page with the sports chosen in the large view in place of its own. */
+function useLargeViewQuery(
+  pageQuery: string | undefined,
+  metric: MetricKey,
+  selectedSports: string[] | null | undefined,
+) {
+  return useMemo(() => {
+    const params = new URLSearchParams(pageQuery)
+    params.set('metric', metric)
+    if (selectedSports !== undefined) {
+      params.delete('sport_type')
+      if (selectedSports !== null && selectedSports.length > 0) {
+        // WORKAROUND until sport-taxonomy-rework: bare-sport tokens collapse subtype
+        // filter in backend (filter.go:165-218). We expand client-side.
+        params.set('sport_type', expandSportSelection(selectedSports).join(','))
+      }
+    }
+    return params.toString()
+  }, [pageQuery, metric, selectedSports])
+}
+
+/** What the shown view applies, to name it and to say what it leaves out. */
+function useShownFilter(
+  mode: YearProgressionMode,
+  queryParams: string,
+  rollingQueryParams: string,
+  pageQuery: string | undefined,
+) {
+  const applied = readFilters(new URLSearchParams(mode === 'progress' ? queryParams : rollingQueryParams))
+  const chips = useFilterSummary(applied)
+  const page = readFilters(new URLSearchParams(pageQuery))
+  return {
+    chips,
+    periodLeftOut: mode === 'rolling' && Boolean(page.from || page.to),
+    filteredDays: Boolean(applied.from || applied.to) || applied.seasons.length > 0 || applied.weekdays.length > 0,
+  }
+}
+
+function ShownFilterRow({ chips, periodLeftOut }: { chips: string[]; periodLeftOut: boolean }) {
+  const { t } = useTranslation()
+  if (chips.length === 0 && !periodLeftOut) return null
+  return (
+    <div className="flex items-center gap-2 flex-wrap mb-3">
+      {chips.length > 0 && <FilterSummaryChips chips={chips} />}
+      {periodLeftOut && (
+        <span className="px-2 py-0.5 rounded-lg border text-xs font-medium bg-neutral-50 dark:bg-neutral-800/50 border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300">
+          {t('analyticsPage.filters.periodNotApplied')}
+        </span>
+      )}
+    </div>
+  )
+}
+
 // F007: all state is local; modal-close discards it. Next open re-initialises
 // from props + defaults.
 
@@ -107,6 +166,11 @@ interface YearProgressionFullscreenModalProps {
   onClose: () => void
   initialYears?: number[]
   initialMetric?: MetricKey
+  /**
+   * The filter of the page. A sport chosen here replaces the one of the page, and
+   * the rolling view leaves out its period.
+   */
+  pageQuery?: string
 }
 
 export default function YearProgressionFullscreenModal({
@@ -114,6 +178,7 @@ export default function YearProgressionFullscreenModal({
   onClose,
   initialYears,
   initialMetric,
+  pageQuery,
 }: YearProgressionFullscreenModalProps) {
   // Inner component is remounted on each open cycle → all useState resets to
   // initial values, satisfying F007 without manual reset logic.
@@ -125,6 +190,7 @@ export default function YearProgressionFullscreenModal({
       onClose={onClose}
       initialYears={initialYears}
       initialMetric={initialMetric}
+      pageQuery={pageQuery}
     />
   )
 }
@@ -133,9 +199,11 @@ function ModalStateContainer({
   onClose,
   initialYears,
   initialMetric,
+  pageQuery,
 }: Omit<YearProgressionFullscreenModalProps, 'open'>) {
   const { t } = useTranslation()
   const unitFormatters = useUnitFormatters()
+  const currentYear = yearOf(useAccountToday())
   // ── Core state ──────────────────────────────────────────────────────────────
   const [mode, setMode] = useState<YearProgressionMode>('progress')
   const [metric, setMetric] = useState<MetricKey>(initialMetric ?? 'distance_m')
@@ -145,10 +213,12 @@ function ModalStateContainer({
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const [granularity, _setGranularity] = useState<'day' | 'week'>('day')
   const [selectedYears, setSelectedYears] = useState<number[]>(initialYears ?? [])
-  // null  = all sports (no filter), default
-  // []    = explicitly none selected (after 'Alle abwählen') — chart stays empty
-  // [...] = specific subset (already category-expanded)
-  const [selectedSports, setSelectedSports] = useState<string[] | null>(null)
+  // undefined = nothing chosen here, the sports of the page apply (default)
+  // null      = all sports
+  // []        = explicitly none selected (after 'Alle abwählen') — chart stays empty
+  // [...]     = specific subset (already category-expanded)
+  const [selectedSports, setSelectedSports] = useState<string[] | null | undefined>(undefined)
+  const pageSports = new URLSearchParams(pageQuery).get('sport_type')?.split(',') ?? null
   const [lockedDate, setLockedDate] = useState<Date | null>(null)
 
   // ── Rolling-mode period state ────────────────────────────────────────────────
@@ -171,38 +241,34 @@ function ModalStateContainer({
   const sportsExplicitlyEmpty = Array.isArray(selectedSports) && selectedSports.length === 0
 
   // ── Query params ─────────────────────────────────────────────────────────────
-  const queryParams = useMemo(() => {
-    const params = new URLSearchParams()
-    params.set('metric', metric)
-    if (Array.isArray(selectedSports) && selectedSports.length > 0) {
-      // WORKAROUND until sport-taxonomy-rework: bare-sport tokens collapse subtype
-      // filter in backend (filter.go:165-218). We expand client-side.
-      const expanded = expandSportSelection(selectedSports)
-      params.set('sport_type', expanded.join(','))
-    }
-    return params.toString()
-  }, [metric, selectedSports])
+  const queryParams = useLargeViewQuery(pageQuery, metric, selectedSports)
+  const rollingQueryParams = supportedQuery(FILTER_SUPPORT.training.YearProgressionRolling, queryParams)
+
+  const shownFilter = useShownFilter(mode, queryParams, rollingQueryParams, pageQuery)
 
   // ── Data fetching ────────────────────────────────────────────────────────────
-  const progressResult = useYearProgression({ mode: 'progress', metric, queryParams })
+  const progressResult = useYearProgression({ mode: 'progress', metric, queryParams, enabled: !sportsExplicitlyEmpty })
   const rollingResult = useYearProgression({
     mode: 'rolling',
     metric,
     periodDays,
     granularity,
-    queryParams,
+    queryParams: rollingQueryParams,
+    enabled: !sportsExplicitlyEmpty,
   })
 
   const activeResult = mode === 'progress' ? progressResult : rollingResult
-  const { isLoading, isError } = activeResult
+  const isLoading = !sportsExplicitlyEmpty && activeResult.isLoading
+  const isError = !sportsExplicitlyEmpty && activeResult.isError
 
   // ── Available years (mode-specific, only years that have non-zero data) ─────
   const availableYears = useMemo(() => {
+    if (sportsExplicitlyEmpty) return []
     if (mode === 'progress') {
       return progressResult.data?.years?.filter(y => y.total > 0 || y.monthly?.some(v => v > 0)).map(y => y.year) ?? []
     }
     return rollingResult.data?.years?.filter(y => y.points?.some(p => p.value > 0)).map(y => y.year) ?? []
-  }, [mode, progressResult.data?.years, rollingResult.data?.years]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sportsExplicitlyEmpty, mode, progressResult.data?.years, rollingResult.data?.years]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Year-Set-Mismatch rule: trim selectedYears to available years on load / mode switch.
   useEffect(() => {
@@ -214,7 +280,8 @@ function ModalStateContainer({
     const available = new Set(availableYears)
     const filtered = selectedYears.filter(y => available.has(y))
     if (filtered.length !== selectedYears.length) {
-      setSelectedYears(filtered)
+      // None of the chosen years has figures in this view: show all it has.
+      setSelectedYears(filtered.length > 0 ? filtered : availableYears)
     }
   }, [availableYears.join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -237,28 +304,19 @@ function ModalStateContainer({
     return progressResult.data.years.filter(y => sel.has(y.year))
   }, [progressResult.data?.years, selectedYears])
 
-  const yearColorIndex = useMemo(() => {
-    const map = new Map<number, number>()
-    progressResult.data?.years?.forEach((yd, idx) => map.set(yd.year, idx))
-    return map
-  }, [progressResult.data?.years])
-
   const metricDisplay = useMemo(() => getMetricDisplay(metric, unitFormatters), [metric, unitFormatters])
   const monthLabels = useMemo(() => MONTH_LABEL_KEYS.map(key => t(key)), [t])
 
   // ── Progress-mode chart option ────────────────────────────────────────────────
   const progressChartOption = useMemo(() => {
     if (!displayProgressYears.length) return null
-    const series = displayProgressYears.map((yd, idx) => {
-      const colorIdx = yearColorIndex.get(yd.year) ?? idx
-      const color = YEAR_COLORS[colorIdx % YEAR_COLORS.length]
+    const series = displayProgressYears.map(yd => {
       return {
         name: String(yd.year),
         type: 'line' as const,
         data: yd.cumulative,
         showSymbol: false,
-        lineStyle: { width: 2, color },
-        itemStyle: { color },
+        ...yearLineStyle(yd.year, currentYear),
         connectNulls: false,
       }
     })
@@ -272,7 +330,7 @@ function ModalStateContainer({
       grid: { left: 56, right: 24, top: 36, bottom: 48 },
       series,
     }
-  }, [displayProgressYears, yearColorIndex, metricDisplay, monthLabels, t])
+  }, [displayProgressYears, metricDisplay, monthLabels, currentYear, t])
 
   // ── Rolling-mode chart option ─────────────────────────────────────────────────
   const rollingChartOption = useMemo(() => {
@@ -287,16 +345,13 @@ function ModalStateContainer({
     const maxLen = Math.max(...selected.map(y => y.points.length))
     const xData = Array.from({ length: maxLen }, (_, i) => String(i + 1))
 
-    const series = selected.map((yd, idx) => {
-      const colorIdx = yearColorIndex.get(yd.year) ?? idx
-      const color = YEAR_COLORS[colorIdx % YEAR_COLORS.length]
+    const series = selected.map(yd => {
       return {
         name: String(yd.year),
         type: 'line' as const,
         data: yd.points.map(p => p.value),
         showSymbol: false,
-        lineStyle: { width: 2, color },
-        itemStyle: { color },
+        ...yearLineStyle(yd.year, currentYear),
         connectNulls: false,
       }
     })
@@ -319,9 +374,9 @@ function ModalStateContainer({
       },
       series,
     }
-  }, [rollingResult.data?.years, selectedYears, yearColorIndex, metricDisplay, t])
+  }, [rollingResult.data?.years, selectedYears, metricDisplay, currentYear, t])
 
-  const activeOption = mode === 'progress' ? progressChartOption : rollingChartOption
+  const activeOption = sportsExplicitlyEmpty ? null : mode === 'progress' ? progressChartOption : rollingChartOption
 
   // Progress-mode click handler: converts the clicked month index (x-axis category index)
   // into a Date in the year of the clicked series, then locks the comparison table.
@@ -381,63 +436,72 @@ function ModalStateContainer({
   ]
 
   return (
-    <ModalShell onClose={onClose} maxWidth="!max-w-[95vw] w-[95vw]">
+    <ModalShell
+      onClose={onClose}
+      maxWidth="!max-w-[95vw] w-[95vw]"
+      className="flex flex-col max-h-[92dvh] overflow-y-auto"
+    >
       {/* ── Header row ── */}
-      <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
-        {/* Left: title + mode toggle */}
-        <div className="flex items-center gap-3">
-          <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-            {t('analyticsTrainingStats.yearProgression.title')}
-          </h2>
-          {/* Mode toggle: Progress | Rolling */}
-          <div
-            className="flex rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-700 text-xs"
-            role="group"
-            aria-label={t('analyticsTrainingStats.yearProgression.viewModeAria')}
-          >
-            {(['progress', 'rolling'] as const).map(m => (
-              <button
-                key={m}
-                type="button"
-                aria-pressed={mode === m}
-                onClick={() => handleModeSwitch(m)}
-                className={`px-3 py-1.5 font-medium cursor-pointer transition-colors
+      <div className="flex items-start gap-3 mb-4">
+        <div className="flex-1 min-w-0 flex items-center justify-between gap-3 flex-wrap">
+          {/* Left: title + mode toggle */}
+          <div className="flex items-center gap-3 flex-wrap">
+            <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+              {t('analyticsTrainingStats.yearProgression.title')}
+            </h2>
+            {/* Mode toggle: Progress | Rolling */}
+            <div
+              className="flex rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-700 text-xs"
+              role="group"
+              aria-label={t('analyticsTrainingStats.yearProgression.viewModeAria')}
+            >
+              {(['progress', 'rolling'] as const).map(m => (
+                <button
+                  key={m}
+                  type="button"
+                  aria-pressed={mode === m}
+                  onClick={() => handleModeSwitch(m)}
+                  className={`px-3 py-1.5 font-medium cursor-pointer transition-colors
                   ${
                     mode === m
                       ? 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900'
                       : 'hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
                   }`}
-              >
-                {m === 'progress'
-                  ? t('analyticsTrainingStats.yearProgression.modeProgress')
-                  : t('analyticsTrainingStats.yearProgression.modeRolling')}
-              </button>
-            ))}
+                >
+                  {m === 'progress'
+                    ? t('analyticsTrainingStats.yearProgression.modeProgress')
+                    : t('analyticsTrainingStats.yearProgression.modeRolling')}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
 
-        {/* Right: metric toggle pills */}
-        <div className="flex items-center gap-1 flex-wrap">
-          {METRIC_TOGGLE_KEYS.map(key => {
-            return (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={metric === key}
-                onClick={() => setMetric(key)}
-                className={`px-3 py-1 rounded-full text-xs font-medium border cursor-pointer transition-colors
+          {/* Right: metric toggle pills */}
+          <div className="flex items-center gap-1 flex-wrap">
+            {METRIC_TOGGLE_KEYS.map(key => {
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={metric === key}
+                  onClick={() => setMetric(key)}
+                  className={`px-3 py-1 rounded-full text-xs font-medium border cursor-pointer transition-colors
                   ${
                     metric === key
                       ? 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 border-transparent'
                       : 'border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800'
                   }`}
-              >
-                {t(METRIC_LABEL_KEYS[key])}
-              </button>
-            )
-          })}
+                >
+                  {t(METRIC_LABEL_KEYS[key])}
+                </button>
+              )
+            })}
+          </div>
         </div>
+        <ModalCloseButton onClose={onClose} />
       </div>
+
+      <ShownFilterRow chips={shownFilter.chips} periodLeftOut={shownFilter.periodLeftOut} />
 
       {/* ── Rolling period selector (only in rolling mode) ── */}
       {mode === 'rolling' && (
@@ -491,41 +555,27 @@ function ModalStateContainer({
       )}
 
       {/* ── Body: chart area + sidebar ── */}
-      <div className="flex gap-4" style={{ height: 'calc(90vh - 140px)', minHeight: '520px' }}>
+      {/* On a narrow screen the sidebar goes below the chart, beside it there is no room. */}
+      <div className="flex flex-col gap-4 md:flex-row md:shrink md:h-[calc(90vh-140px)] md:min-h-[520px]">
         {/* ── Main chart area ── */}
         <div className="flex-1 min-w-0 flex flex-col gap-3">
           {/* Year-selection pills */}
           {availableYears.length > 0 && (
             <div className="flex items-center gap-1.5 flex-wrap" data-testid="year-pills">
-              {availableYears.map((year, idx) => {
-                const color = YEAR_COLORS[idx % YEAR_COLORS.length]
-                const active = selectedYears.includes(year)
-                return (
-                  <button
-                    key={year}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => toggleYear(year)}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border cursor-pointer transition-all
-                      ${
-                        active
-                          ? 'border-transparent text-white'
-                          : 'border-neutral-200 dark:border-neutral-700 text-neutral-500 dark:text-neutral-400 bg-transparent'
-                      }`}
-                    style={active ? { backgroundColor: color } : {}}
-                  >
-                    {!active && (
-                      <span className="w-2 h-2 rounded-full inline-block" style={{ backgroundColor: color }} />
-                    )}
-                    {year}
-                  </button>
-                )
-              })}
+              {availableYears.map(year => (
+                <YearButton
+                  key={year}
+                  year={year}
+                  currentYear={currentYear}
+                  active={selectedYears.includes(year)}
+                  onClick={() => toggleYear(year)}
+                />
+              ))}
             </div>
           )}
 
           {/* Chart */}
-          <div className="flex-1 min-h-0 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-hidden relative">
+          <div className="h-[360px] md:h-auto md:flex-1 md:min-h-0 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-hidden relative">
             {isLoading && (
               <div className="absolute inset-0 flex items-center justify-center text-sm text-neutral-400">
                 {t('analyticsTrainingStats.yearProgression.loading')}
@@ -546,29 +596,35 @@ function ModalStateContainer({
                 {t('analyticsTrainingStats.states.noData')}
               </div>
             )}
-            <div ref={chartContainerRef} className="w-full h-full" data-testid="year-progression-chart" />
+            {!sportsExplicitlyEmpty && (
+              <div ref={chartContainerRef} className="w-full h-full" data-testid="year-progression-chart" />
+            )}
           </div>
         </div>
 
         {/* ── Sidebar ── */}
-        <div className="w-72 shrink-0 flex flex-col gap-4">
+        <div className="w-full md:w-72 shrink-0 flex flex-col gap-4">
           {/* Sport picker */}
           <div>
             <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-2">
               {t('analyticsTrainingStats.yearProgression.sports')}
             </p>
-            <SportHierarchyPicker value={selectedSports} onChange={setSelectedSports} dateRange={pickerDateRange} />
+            <SportHierarchyPicker
+              value={selectedSports === undefined ? pageSports : selectedSports}
+              onChange={setSelectedSports}
+              dateRange={pickerDateRange}
+            />
           </div>
 
           {/* Year comparison table (progress mode only — rolling has no cumulative data) */}
-          {mode === 'progress' && (
+          {mode === 'progress' && !sportsExplicitlyEmpty && (
             <div>
               <YearComparisonTable
                 years={displayProgressYears}
-                yearColorIndex={yearColorIndex}
                 metric={metric}
                 lockedDate={lockedDate}
                 onLockedDateChange={setLockedDate}
+                filteredDays={shownFilter.filteredDays}
               />
             </div>
           )}

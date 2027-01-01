@@ -10,6 +10,7 @@ import HRVCorrelationChart from '@/components/analytics/health/HRVCorrelationCha
 import GlucoseChart from '@/components/analytics/health/GlucoseChart'
 import { HealthRangeProvider } from '@/components/analytics/filters/HealthRangeContext'
 import HealthRangePresetBar from '@/components/analytics/filters/HealthRangePresetBar'
+import { TabFilterNote } from '@/components/analytics/filters/FilterNotes'
 
 // ── HealthTab ─────────────────────────────────────────────────────────────────
 
@@ -17,6 +18,8 @@ export default function HealthTab() {
   return (
     <HealthRangeProvider>
       <div className="space-y-6">
+        <TabFilterNote tab="health" />
+
         {/* Newest values, whatever the range */}
         <HealthMetricsGrid />
 

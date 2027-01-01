@@ -245,9 +245,9 @@ export default function PMCChartExtended() {
     retry: 1,
   })
 
-  // Split fetch — includes all analytics filters via baseQueryParams.
-  // Enabled whenever sport groups are active so the __combined__ series
-  // drives the metrics row and chart base lines.
+  // Split fetch — the range of the standard fetch, without the analytics filter,
+  // which the load curve leaves aside. Enabled whenever sport groups are active, so
+  // the __combined__ series drives the metrics row and chart base lines.
   const { data: splitData, isLoading: splitLoading } = useQuery({
     queryKey: ['analytics', 'pmc-split', baseQueryParams],
     queryFn: () =>
@@ -285,14 +285,28 @@ export default function PMCChartExtended() {
   const isLoading = hasSportGroupsActive ? splitLoading : combinedLoading
   const isError = hasSportGroupsActive ? false : combinedError
 
-  // Derive available sport groups from split data (exclude __combined__)
+  // The buttons have to name the groups before one is chosen. The server gives each
+  // sport group with a training load a row on every day of the curve, also on days
+  // without any, so one day names them all.
+  const listDay = combinedData?.days?.at(-1)?.date
+  const { data: groupList } = useQuery({
+    queryKey: ['analytics', 'pmc-sport-groups', listDay],
+    queryFn: () => fetchAnalyticsPMCSplit({ from: listDay as string, to: listDay as string }),
+    enabled: !!listDay,
+    staleTime: 5 * 60 * 1000,
+    retry: 1,
+  })
+
+  // Sport groups without __combined__, with the days that the range holds of them.
   const availableSportGroups = useMemo<Array<{ key: string; count: number }>>(() => {
-    if (!splitData?.series) return []
-    return Object.entries(splitData.series)
+    const chosen = hasSportGroupsActive ? splitData?.series : undefined
+    const series = chosen ?? groupList?.series
+    if (!series) return []
+    return Object.entries(series)
       .filter(([key]) => key !== '__combined__')
-      .map(([key, days]) => ({ key, count: days.length }))
+      .map(([key, days]) => ({ key, count: chosen ? days.length : (combinedData?.days?.length ?? 0) }))
       .sort((a, b) => b.count - a.count)
-  }, [splitData])
+  }, [hasSportGroupsActive, splitData, groupList, combinedData])
 
   // Sync: remove selected groups that are no longer in the data
   useEffect(() => {
@@ -718,7 +732,7 @@ export default function PMCChartExtended() {
         </div>
       </div>
 
-      {/* Sport group chips — only shown when split data is available */}
+      {/* Sport group chips */}
       {availableSportGroups.length > 0 && (
         <div className="flex items-center gap-1.5 flex-wrap">
           <span className="text-xs text-neutral-400 dark:text-neutral-500 mr-0.5">{t('analyticsPmc.ctlBySport')}</span>

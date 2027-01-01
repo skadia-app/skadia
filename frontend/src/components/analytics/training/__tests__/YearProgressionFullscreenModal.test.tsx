@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -96,6 +96,7 @@ vi.mock('@/lib/globalSportSettings', () => ({
 
 // ── Subject ───────────────────────────────────────────────────────────────────
 
+import { fetchSportTypeStats } from '@/api/stats'
 import YearProgressionFullscreenModal from '../YearProgressionFullscreenModal'
 
 function wrapper(ui: React.ReactElement) {
@@ -137,9 +138,51 @@ describe('YearProgressionFullscreenModal', () => {
       best_year: 0,
     })
   })
+  it('does not show or fetch all-sport values when the last sport is deselected', async () => {
+    wrapper(
+      <YearProgressionFullscreenModal open={true} onClose={vi.fn()} pageQuery="sport_type=cycling%3Aroad&country=AT" />,
+    )
+    await screen.findByRole('button', { name: '2024' })
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    expect(screen.getByTestId('year-progression-chart')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Radfahrten' }))
+    const progressCalls = mockFetchYearProgression.mock.calls.length
+    const rollingCalls = mockFetchYearProgressionRolling.mock.calls.length
+    await userEvent.click(screen.getByRole('checkbox', { name: /Rennrad/ }))
+
+    expect(screen.getByText('Bitte mindestens eine Sportart auswählen')).toBeInTheDocument()
+    expect(screen.queryByTestId('year-progression-chart')).not.toBeInTheDocument()
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    expect(mockFetchYearProgression).toHaveBeenCalledTimes(progressCalls)
+    expect(mockFetchYearProgressionRolling).toHaveBeenCalledTimes(rollingCalls)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Gleitend' }))
+    expect(screen.getByText('Bitte mindestens eine Sportart auswählen')).toBeInTheDocument()
+    expect(screen.queryByTestId('year-progression-chart')).not.toBeInTheDocument()
+    expect(mockFetchYearProgressionRolling).toHaveBeenCalledTimes(rollingCalls)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Verlauf' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Alle auswählen' }))
+    await screen.findByRole('button', { name: '2024' })
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    expect(screen.getByTestId('year-progression-chart')).toBeInTheDocument()
+    const query = new URLSearchParams(mockFetchYearProgression.mock.lastCall?.[0] as string)
+    expect(query.get('sport_type')).toBeNull()
+    expect(query.get('country')).toBe('AT')
+  })
+
   it('renders nothing when open=false', () => {
     const { container } = wrapper(<YearProgressionFullscreenModal open={false} onClose={vi.fn()} />)
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it('can be closed by a button', async () => {
+    const onClose = vi.fn()
+    wrapper(<YearProgressionFullscreenModal open={true} onClose={onClose} />)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Schließen' }))
+
+    expect(onClose).toHaveBeenCalledOnce()
   })
 
   it('renders modal with heading when open=true', () => {
@@ -333,5 +376,199 @@ describe('YearProgressionFullscreenModal', () => {
     const allProgressCalls: string[] = mockFetchYearProgression.mock.calls.flat()
     const hasElevation = allProgressCalls.some(p => p.includes('elevation_gain_m'))
     expect(hasElevation).toBe(true)
+  })
+})
+
+describe('YearProgressionFullscreenModal — page filter', () => {
+  const pageQuery = 'from=2025-01-01&sport_type=cycling%3Aroad&country=AT'
+
+  beforeEach(() => vi.clearAllMocks())
+
+  function lastParams(fetch: typeof mockFetchYearProgression) {
+    return Object.fromEntries(new URLSearchParams(fetch.mock.lastCall?.[0] as string))
+  }
+
+  function open(query = pageQuery, initialYears?: number[]) {
+    wrapper(
+      <YearProgressionFullscreenModal open={true} onClose={vi.fn()} pageQuery={query} initialYears={initialYears} />,
+    )
+  }
+
+  const summary = () => screen.getByRole('list', { name: 'Aktiv:' })
+  const rolling = () => userEvent.click(screen.getByRole('button', { name: 'Gleitend' }))
+
+  it('sends the filter of the page, but no period to the rolling view', async () => {
+    open('from=2025-01-01&to=2025-06-30&sport_type=cycling%3Aroad&country=AT&season=sommer')
+    const filter = { metric: 'distance_m', sport_type: 'cycling:road', country: 'AT', season: 'sommer' }
+    expect(lastParams(mockFetchYearProgression)).toEqual({ ...filter, from: '2025-01-01', to: '2025-06-30' })
+
+    // Its window reaches back before the first day of a period.
+    await rolling()
+    expect(lastParams(mockFetchYearProgressionRolling)).toEqual({
+      ...filter,
+      period_days: '30',
+      granularity: 'day',
+    })
+  })
+
+  it('says in the rolling view that the period does not apply', async () => {
+    open()
+    const note = 'Zeitraum gilt hier nicht'
+    expect(screen.queryByText(note)).not.toBeInTheDocument()
+
+    await rolling()
+    expect(screen.getByText(note)).toBeInTheDocument()
+  })
+
+  it('says nothing about the period in the rolling view without one', async () => {
+    open('country=AT')
+    await rolling()
+    expect(screen.queryByText('Zeitraum gilt hier nicht')).not.toBeInTheDocument()
+  })
+
+  it('names the filter that it applies', async () => {
+    open()
+    expect(summary()).toHaveTextContent('2025-01-01')
+    expect(summary()).toHaveTextContent('Österreich')
+    expect(summary()).toHaveTextContent('Rennrad')
+
+    await rolling()
+    expect(summary()).not.toHaveTextContent('2025-01-01')
+    expect(summary()).toHaveTextContent('Österreich')
+  })
+
+  it.each(['from=2025-03-01', 'to=2025-06-30', 'season=sommer', 'weekday=1'])(
+    'does not call the figures of %s a full year',
+    query => {
+      open(query)
+      expect(screen.queryByText('1. Januar → 31. Dezember')).not.toBeInTheDocument()
+      expect(screen.getByText('Nur gefilterte Tage')).toBeInTheDocument()
+    },
+  )
+
+  it('calls the figures a full year when no filter narrows the days', () => {
+    open('country=AT')
+    expect(screen.getByText('1. Januar → 31. Dezember')).toBeInTheDocument()
+    expect(screen.queryByText('Nur gefilterte Tage')).not.toBeInTheDocument()
+  })
+
+  it('starts with the sports of the page and replaces them with the sports chosen here', async () => {
+    open()
+    await userEvent.click(screen.getByRole('button', { name: 'Läufe' }))
+    expect(screen.getByRole('checkbox', { name: 'Laufen: Trail' })).not.toBeChecked()
+
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Laufen: Trail' }))
+
+    const sports = lastParams(mockFetchYearProgression).sport_type.split(',')
+    expect(sports.sort()).toEqual(['cycling:road', 'running:trail'])
+    expect(lastParams(mockFetchYearProgression).country).toBe('AT')
+  })
+
+  describe('with activities that all have a sub type', () => {
+    beforeEach(() => {
+      vi.mocked(fetchSportTypeStats).mockResolvedValue([
+        { sport_type: 'cycling', sub_type: 'road', count: 3 },
+        { sport_type: 'cycling', sub_type: 'mountain', count: 2 },
+        { sport_type: 'running', sub_type: 'trail', count: 1 },
+        // Stays unchecked, so that a choice never amounts to all sports.
+        { sport_type: 'swimming', sub_type: 'open_water', count: 1 },
+      ])
+    })
+    afterEach(() => {
+      vi.mocked(fetchSportTypeStats).mockResolvedValue([])
+    })
+
+    const box = (name: RegExp) => screen.getByRole('checkbox', { name })
+    const road = /Rennrad/
+    const mountain = /MTB$/
+    const sent = () => lastParams(mockFetchYearProgression).sport_type.split(',')
+
+    /** The page shows all cycling; the picker hides what has no activity. */
+    async function openCycling() {
+      open('sport_type=cycling')
+      await userEvent.click(screen.getByRole('button', { name: 'Radfahrten' }))
+      await waitFor(() => expect(screen.queryByRole('checkbox', { name: /Cyclocross/ })).not.toBeInTheDocument())
+    }
+
+    it('shows a sport of the page without a sub type as its sub types', async () => {
+      await openCycling()
+
+      expect(box(road)).toBeChecked()
+      expect(box(mountain)).toBeChecked()
+    })
+
+    it('can leave one sub type out', async () => {
+      await openCycling()
+
+      await userEvent.click(box(mountain))
+
+      expect(sent()).toContain('cycling:road')
+      expect(sent()).not.toContain('cycling:mountain')
+      expect(sent()).not.toContain('cycling')
+    })
+
+    it('keeps every sub type when another sport is added', async () => {
+      await openCycling()
+      await userEvent.click(screen.getByRole('button', { name: 'Läufe' }))
+
+      await userEvent.click(box(/Trail/))
+
+      expect(sent()).toEqual(expect.arrayContaining(['cycling:road', 'cycling:mountain', 'running:trail']))
+    })
+  })
+
+  it('checks every running entry of a page filtered to running, and no other sport of the group', async () => {
+    open('sport_type=running')
+    await userEvent.click(screen.getByRole('button', { name: 'Läufe' }))
+
+    const running = screen.getAllByRole('checkbox', { name: /^Laufen/ })
+    expect(running.length).toBeGreaterThan(1)
+    for (const entry of running) expect(entry).toBeChecked()
+    // The group holds walking and hiking too.
+    expect(screen.getByRole('checkbox', { name: 'Wandern' })).not.toBeChecked()
+  })
+
+  it('selects all years of the rolling view when none of the chosen ones has figures there', async () => {
+    const figures = (year: number) => ({
+      year,
+      monthly: [100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      cumulative: Array.from({ length: 12 }, () => 100),
+      total: 100,
+    })
+    mockFetchYearProgression.mockResolvedValue({ metric: 'distance_m', best_year: 2019, years: [figures(2019)] })
+    mockFetchYearProgressionRolling.mockResolvedValue({
+      metric: 'distance_m',
+      period_days: 30,
+      granularity: 'day',
+      best_year: 2025,
+      years: [2024, 2025].map(year => ({ year, points: [{ date: `${year}-01-01`, value: 100 }] })),
+    })
+    open('from=2019-01-01&to=2019-12-31', [2019])
+    await screen.findByRole('button', { name: '2019' })
+
+    await rolling()
+
+    for (const name of ['2024', '2025']) {
+      expect(await screen.findByRole('button', { name })).toHaveAttribute('aria-pressed', 'true')
+    }
+  })
+
+  it('keeps a sport of the page that has no sub type when another one is added', async () => {
+    open('sport_type=cycling')
+    await userEvent.click(screen.getByRole('button', { name: 'Läufe' }))
+
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Laufen: Trail' }))
+
+    // All of cycling stays: its sub types and what has none.
+    const sports = lastParams(mockFetchYearProgression).sport_type.split(',')
+    expect(sports).toEqual(expect.arrayContaining(['cycling:', 'cycling:road', 'cycling:bmx', 'running:trail']))
+  })
+
+  it('drops the sport filter of the page when all sports are chosen here', async () => {
+    open()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Alle auswählen' }))
+
+    expect(lastParams(mockFetchYearProgression)).toEqual({ metric: 'distance_m', from: '2025-01-01', country: 'AT' })
   })
 })

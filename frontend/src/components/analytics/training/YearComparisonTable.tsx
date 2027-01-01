@@ -7,15 +7,13 @@ import { yearOf } from '@/lib/accountDay'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useAccountToday } from '@/providers/UserProvider'
 import { fmtNumber } from '@/lib/format'
+import { yearColor } from './yearColor'
 
 const FIXED_METRIC_META: Partial<Record<MetricKey, { unit: string; factor: number; decimals: number }>> = {
   moving_time_s: { unit: 'h', factor: 1 / 3600, decimals: 1 },
   tss: { unit: 'TSS', factor: 1, decimals: 0 },
   total_calories: { unit: 'kcal', factor: 1, decimals: 0 },
 }
-
-// ECharts palette, same order as YearProgressionChart so pills match lines.
-const YEAR_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#84cc16']
 
 const MONTH_NAME_KEYS = [
   'analyticsTrainingStats.months.long.january',
@@ -33,27 +31,16 @@ const MONTH_NAME_KEYS = [
 ]
 
 // Months are 0-indexed throughout (Jan = 0).
-const MONTH_LAST_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+function lastDayOfMonth(year: number, month: number): number {
+  return new Date(year, month + 1, 0).getDate()
+}
 
-// Returns month index (0-based) of the last fully completed month before `date`,
-// or null when no fully completed month exists (January with day <= 1 wraps into
-// the previous year which is outside the current year's data range).
+// Returns the month index of the last month that is complete at the end of `date`,
+// or null when no month of that year is.
 export function lockedMonthIndex(date: Date): number | null {
-  const day = date.getDate()
   const month = date.getMonth()
-  if (month === 0 && day <= 1) {
-    // January 1st: no month of the current year is fully completed yet.
-    return null
-  }
-  if (day <= 1) {
-    // First day of any other month: step back one month.
-    return month - 1
-  }
-  // After the first day: the previous month is fully completed.
-  // January (month === 0): wraps to December (11) of the prior year, but that is
-  // outside the current year's cumulative data — treat as "no lock" (null).
-  if (month === 0) return null
-  return month - 1
+  if (date.getDate() === lastDayOfMonth(date.getFullYear(), month)) return month
+  return month === 0 ? null : month - 1
 }
 
 // Cumulative sum up to and including `upToMonth` (0-based, inclusive).
@@ -89,36 +76,44 @@ function deltaColor(diff: number): string {
 }
 
 // Header date range: "1. Januar → 30. April" (German, day-granular names).
-// locked=true with upToMonth=null means January edge case: no completed month yet.
-function buildHeaderLabel(upToMonth: number | null, locked: boolean, t: TFunction): string {
-  if (!locked) {
-    return t('analyticsTrainingStats.yearComparison.fullYearRange')
+// A lock with upToMonth=null has no completed month yet.
+function buildHeaderLabel(
+  upToMonth: number | null,
+  lockedDate: Date | null,
+  filteredDays: boolean,
+  t: TFunction,
+): string {
+  if (lockedDate === null) {
+    // A filtered year is not the whole one.
+    return filteredDays
+      ? t('analyticsTrainingStats.yearComparison.filteredDaysOnly')
+      : t('analyticsTrainingStats.yearComparison.fullYearRange')
   }
   if (upToMonth === null) {
     return t('analyticsTrainingStats.yearComparison.noCompletedMonth')
   }
-  const lastDay = MONTH_LAST_DAYS[upToMonth]
+  const lastDay = lastDayOfMonth(lockedDate.getFullYear(), upToMonth)
   return t('analyticsTrainingStats.yearComparison.lockedRange', { day: lastDay, month: t(MONTH_NAME_KEYS[upToMonth]) })
 }
 
 export interface YearComparisonTableProps {
   years: YearProgressionYearData[]
-  // Color index matches the year's position in the full dataset (not selectedYears subset).
-  yearColorIndex: Map<number, number>
   metric: MetricKey
   // null = no lock (show full year total). Otherwise: date clicked in chart.
   lockedDate: Date | null
   onLockedDateChange: (date: Date | null) => void
+  // The filter leaves days out, so the values do not cover the whole range named.
+  filteredDays?: boolean
   // The current calendar year — its own Δ-with-current-year is shown as 'Ø'.
   currentYear?: number
 }
 
 export default function YearComparisonTable({
   years,
-  yearColorIndex,
   metric,
   lockedDate,
   onLockedDateChange,
+  filteredDays = false,
   currentYear: givenYear,
 }: YearComparisonTableProps) {
   const { t } = useTranslation()
@@ -162,7 +157,7 @@ export default function YearComparisonTable({
   const rowByYear = new Map(rows.map(r => [r.year, r.value]))
   const currentYearValue = rowByYear.get(currentYear) ?? 0
 
-  const headerLabel = buildHeaderLabel(upToMonth, lockedDate !== null, t)
+  const headerLabel = buildHeaderLabel(upToMonth, lockedDate, filteredDays, t)
 
   return (
     <div className="flex flex-col gap-2">
@@ -181,6 +176,12 @@ export default function YearComparisonTable({
           </button>
         )}
       </div>
+
+      {lockedDate !== null && filteredDays && (
+        <p className="text-[10px] text-neutral-500 dark:text-neutral-400">
+          {t('analyticsTrainingStats.yearComparison.filteredDaysOnly')}
+        </p>
+      )}
 
       {/* Hint when no lock is active */}
       {lockedDate === null && (
@@ -203,9 +204,8 @@ export default function YearComparisonTable({
             </tr>
           </thead>
           <tbody>
-            {rows.map((row, idx) => {
-              const colorIdx = yearColorIndex.get(row.year) ?? idx
-              const color = YEAR_COLORS[colorIdx % YEAR_COLORS.length]
+            {rows.map(row => {
+              const color = yearColor(row.year)
 
               // Δ prev year: compare to the chronologically prior year (year - 1).
               // Null when no data exists for that year (gap in history).
@@ -223,7 +223,7 @@ export default function YearComparisonTable({
                   {/* Year pill */}
                   <td className="py-1.5 pr-2">
                     <span
-                      className="inline-flex items-center px-2 py-0.5 rounded-full text-white font-medium text-[10px]"
+                      className="inline-flex items-center px-2 py-0.5 rounded-full text-neutral-950 font-medium text-[10px]"
                       style={{ backgroundColor: color }}
                     >
                       {row.year}
