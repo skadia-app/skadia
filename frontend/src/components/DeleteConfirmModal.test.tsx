@@ -12,7 +12,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function renderDeletion(response: object, ids = ['activity-a', 'activity-b']) {
+function renderDeletion(response: object, ids = ['activity-a', 'activity-b'], hasChildren = false) {
   const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify(response), { status: 200 }))
   vi.stubGlobal('fetch', fetch)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
@@ -25,7 +25,14 @@ function renderDeletion(response: object, ids = ['activity-a', 'activity-b']) {
     return (
       <QueryClientProvider client={client}>
         <ToastProvider>
-          {open && <DeleteConfirmModal activityIds={ids} onClose={() => setOpen(false)} onDeleted={onDeleted} />}
+          {open && (
+            <DeleteConfirmModal
+              activityIds={ids}
+              onClose={() => setOpen(false)}
+              onDeleted={onDeleted}
+              hasChildren={hasChildren}
+            />
+          )}
           <ToastContainer />
         </ToastProvider>
       </QueryClientProvider>
@@ -69,5 +76,29 @@ describe('DeleteConfirmModal', () => {
     await waitFor(() => expect(onDeleted).toHaveBeenCalledOnce())
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(fetch.mock.calls[0][0]).toBe('/api/v1/activities/activity-a')
+  })
+
+  it.each([
+    [/^Originale wiederherstellen/, 'restore', /Ihre Original-Aktivitäten werden wiederhergestellt/],
+    [/^Alle löschen/, 'delete', /Die enthaltenen Original-Aktivitäten werden ebenfalls dauerhaft gelöscht/],
+  ])('asks once for a selection with originals and sends %s', async (choice, sources, warning) => {
+    const { fetch, onDeleted } = renderDeletion({ deleted: 2 }, undefined, true)
+    expect(screen.getByText(/^Mindestens eine ausgewählte Aktivität enthält/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '2 Aktivitäten löschen' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: choice }))
+    expect(screen.getByText(warning)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '2 Aktivitäten löschen' }))
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledOnce())
+    expect(fetch.mock.calls[0][0]).toBe('/api/v1/activities')
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ ids: ['activity-a', 'activity-b'], sources })
+  })
+
+  it('keeps the question for a single activity', async () => {
+    const { fetch, onDeleted } = renderDeletion({}, ['activity-a'], true)
+    expect(screen.getByText(/^Diese Aktivität enthält verknüpfte Original-Aktivitäten/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /^Alle löschen/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'diese Aktivität löschen' }))
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledOnce())
+    expect(fetch.mock.calls[0][0]).toBe('/api/v1/activities/activity-a?sources=delete')
   })
 })

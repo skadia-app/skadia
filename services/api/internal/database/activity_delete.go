@@ -62,15 +62,11 @@ func DeleteRevertedFusionTx(ctx context.Context, tx pgx.Tx, userID, id string, s
 // DeleteActivities deletes multiple activities by ID that belong to the given user.
 // Returns the number of rows deleted. Activities not owned by userID are silently ignored.
 func (db *DB) DeleteActivities(ctx context.Context, userID string, ids []string) (int64, error) {
-	return db.deleteActivities(ctx, userID, ids, activityDeleteOptions{})
+	return db.deleteActivities(ctx, userID, ids, nil)
 }
 
-type activityDeleteOptions struct {
-	// selectedIDs, if set, must still resolve to expectedIDs.
-	selectedIDs, expectedIDs []string
-}
-
-func (db *DB) deleteActivities(ctx context.Context, userID string, ids []string, opt activityDeleteOptions) (int64, error) {
+// A plan, if given, must still hold once its activities are locked.
+func (db *DB) deleteActivities(ctx context.Context, userID string, ids []string, plan *ActivityDeletionPlan) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
@@ -80,8 +76,8 @@ func (db *DB) deleteActivities(ctx context.Context, userID string, ids []string,
 	var deletion ActivityDeletion
 	err := db.beginWithDeadlockRetry(ctx, opts, SegmentEffortAttempts, func(tx pgx.Tx) error {
 		// Membership and gear may have changed while the aborted attempt waited.
-		if opt.selectedIDs != nil {
-			if err := lockActivityDeleteSelection(ctx, tx, userID, opt.selectedIDs, opt.expectedIDs); err != nil {
+		if plan != nil {
+			if err := lockPlannedActivitiesTx(ctx, tx, userID, *plan); err != nil {
 				return err
 			}
 		}
@@ -277,6 +273,19 @@ func loadActivityDeleteVisibilityRoots(ctx context.Context, tx pgx.Tx, userID st
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+// activitiesWithDirectLegs returns the owned activities among ids and their
+// direct legs, whose gear is counted instead of that of a multisport activity.
+func activitiesWithDirectLegs(ctx context.Context, q Querier, userID string, ids []string) ([]string, error) {
+	rows, err := q.Query(ctx, `SELECT a.id::text FROM activities a
+		WHERE a.user_id = $1 AND (a.id = ANY($2::uuid[]) OR a.parent_id IN (
+			SELECT id FROM activities WHERE user_id = $1 AND id = ANY($2::uuid[])))
+		ORDER BY a.id`, userID, ids)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 type activityDeleteGearSnapshot struct {
 	deletedGearIDs      []string
 	retainedActivityIDs []string
@@ -301,7 +310,7 @@ func snapshotActivityGearForDeleteTx(ctx context.Context, tx pgx.Tx, userID stri
 	}
 	roots = append(roots, restoredSourceIDs...)
 	if len(roots) > 0 {
-		affectedIDs, err := activityDeleteIDs(ctx, tx, userID, roots)
+		affectedIDs, err := activitiesWithDirectLegs(ctx, tx, userID, roots)
 		if err != nil {
 			return snapshot, fmt.Errorf("collect affected legs: %w", err)
 		}
@@ -375,7 +384,7 @@ func (db *DB) refreshGearAfterActivityDelete(ctx context.Context, userID string,
 	if len(snapshot.retainedRoots) > 0 {
 		// Include legs now attached to surviving sources, without losing the
 		// pre-delete IDs whose link was already detached by the cascade.
-		currentIDs, err := activityDeleteIDs(refreshCtx, db.Pool, userID, snapshot.retainedRoots)
+		currentIDs, err := activitiesWithDirectLegs(refreshCtx, db.Pool, userID, snapshot.retainedRoots)
 		if err != nil {
 			slog.Warn("delete activity: load current fusion gear activities failed", "error", err)
 		} else {

@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -15,15 +14,17 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
 
-// DeleteActivities bulk-deletes owned activities and their children.
-// DELETE /api/v1/activities — body: {"ids": ["uuid1", "uuid2", ...]}.
+// DeleteActivities bulk-deletes owned activities, and everything they consist
+// of if sources is "delete", as in DeleteActivity.
+// DELETE /api/v1/activities — body: {"ids": ["uuid1", "uuid2", ...], "sources": "delete"}.
 func (h *Handler) DeleteActivities(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
 		return
 	}
 	var body struct {
-		IDs []string `json:"ids"`
+		IDs     []string `json:"ids"`
+		Sources string   `json:"sources"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
@@ -33,54 +34,10 @@ func (h *Handler) DeleteActivities(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "ids must contain between 1 and 500 entries", r.URL.Path)
 		return
 	}
-	lockCtx, cancelLock := context.WithTimeout(r.Context(), 60*time.Second)
-	defer cancelLock()
-	ids, err := h.DB.ActivityDeleteIDs(lockCtx, userID, body.IDs)
-	if err != nil {
-		slog.Error("bulk delete activities: load selection failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list activities", r.URL.Path)
+	deleted, cleanupPending, ok := h.deleteActivitySelection(w, r, userID, body.IDs, body.Sources == "delete")
+	if !ok {
 		return
 	}
-	if len(ids) == 0 {
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{"deleted": 0})
-		return
-	}
-	cancelFusionCleanup(ids...)
-	lockIDs := append([]string{"!multisport:" + userID}, ids...)
-	unlock, err := h.DB.AcquireActivityPostProcessLocks(lockCtx, lockIDs)
-	if err != nil {
-		slog.Error("bulk delete activities: acquire postprocess locks failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to lock activities", r.URL.Path)
-		return
-	}
-	defer unlock()
-
-	fileIDs, err := h.collectBulkActivityFiles(lockCtx, h.DB.Pool, userID, ids)
-	if err != nil {
-		slog.Error("bulk delete activities: collect files failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list activity files", r.URL.Path)
-		return
-	}
-	// Finish the destructive phase even if the client disconnects. Files are
-	// touched only after the row transaction commits, so a failed DB write
-	// cannot strand live activities without their original files.
-	deleteCtx, cancelDelete := context.WithTimeout(context.WithoutCancel(r.Context()), 60*time.Second)
-	defer cancelDelete()
-	deleted, err := h.DB.DeleteSelectedActivities(deleteCtx, userID, body.IDs, ids)
-	if err != nil {
-		if errors.Is(err, database.ErrActivityDeleteSelectionChanged) {
-			httputil.WriteError(w, http.StatusConflict, "Conflict", "activity selection changed; retry deletion", r.URL.Path)
-			return
-		}
-		slog.Error("bulk delete activities failed", "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to delete activities", r.URL.Path)
-		return
-	}
-	cleanupPending := h.cleanupBulkActivityFiles(deleteCtx, userID, fileIDs)
-	unlock()
-	cacheCtx, cancelCache := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
-	defer cancelCache()
-	h.DB.InvalidateTerraIncognitaCache(cacheCtx, userID)
 	response := map[string]any{"deleted": deleted}
 	if cleanupPending {
 		// The records are gone; do not report the operation as a failed delete.

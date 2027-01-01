@@ -78,7 +78,12 @@ func (f bulkDeleteFixture) activity(t *testing.T, parent string) (string, string
 
 func (f bulkDeleteFixture) request(t *testing.T, ctx context.Context, ids ...string) *httptest.ResponseRecorder {
 	t.Helper()
-	body, err := json.Marshal(map[string]any{"ids": ids})
+	return f.requestSources(t, ctx, "", ids...)
+}
+
+func (f bulkDeleteFixture) requestSources(t *testing.T, ctx context.Context, sources string, ids ...string) *httptest.ResponseRecorder {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"ids": ids, "sources": sources})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +198,7 @@ func TestBulkDeleteCommitsBeforeFileCleanup(t *testing.T) {
 			t.Errorf("cleanup inherited request cancellation: %v", err)
 		}
 	}}
-	rr := f.request(t, ctx, parent, parent)
+	rr := f.requestSources(t, ctx, "delete", parent, parent)
 	if rr.Code != http.StatusOK || cleaned != 2 {
 		t.Fatalf("status=%d cleaned=%d body=%s", rr.Code, cleaned, rr.Body.String())
 	}
@@ -214,8 +219,7 @@ func TestActivityDeleteFileCleanupRenewsExpiredDeadline(t *testing.T) {
 		fileID, f.user).Scan(&path); err != nil {
 		t.Fatal(err)
 	}
-	ids := []string{activityID}
-	if n, err := f.h.DB.DeleteSelectedActivities(ctx, f.user, ids, ids); err != nil || n != 1 {
+	if n, err := f.h.DB.DeleteActivities(ctx, f.user, []string{activityID}); err != nil || n != 1 {
 		t.Fatalf("commit activity delete: count = %d, err = %v", n, err)
 	}
 
@@ -256,12 +260,10 @@ func TestBulkDeletePreservesRowsWhenChildLockTimesOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	rr := f.request(t, ctx, parent)
-	if rr.Code != http.StatusInternalServerError {
-		t.Fatalf("status=%d, want 500", rr.Code)
-	}
+	rr := f.requestSources(t, ctx, "delete", parent)
+	assertRecordingConflict(t, rr, fusionCodeBusy)
 	var count int
 	if err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM activities WHERE id = ANY($1::uuid[])`, []string{parent, child}).Scan(&count); err != nil || count != 2 {
 		t.Fatalf("remaining=%d err=%v, want 2", count, err)
@@ -557,14 +559,14 @@ func TestBulkDeleteChangedSelectionLeavesActivitiesIntact(t *testing.T) {
 	parent, _ := f.activity(t, "")
 	child, _ := f.activity(t, parent)
 	ctx := context.Background()
-	ids, err := f.h.DB.ActivityDeleteIDs(ctx, f.user, []string{parent})
+	plan, err := f.h.DB.PlanActivityDeletion(ctx, f.user, []string{parent}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.pool.Exec(ctx, `UPDATE activities SET parent_id = NULL WHERE id = $1`, child); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.h.DB.DeleteSelectedActivities(ctx, f.user, []string{parent}, ids); !errors.Is(err, database.ErrActivityDeleteSelectionChanged) {
+	if _, err := f.h.DB.DeletePlannedActivities(ctx, f.user, plan); !errors.Is(err, database.ErrActivityDeleteSelectionChanged) {
 		t.Fatalf("changed selection error=%v", err)
 	}
 	var count int

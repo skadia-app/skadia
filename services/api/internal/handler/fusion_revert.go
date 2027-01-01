@@ -128,10 +128,10 @@ func (h *Handler) revertFusionRows(ctx context.Context, w http.ResponseWriter, r
 		return reverted, false
 	}
 
-	reverted.sourceIDs, err = fusionSourceIDsTx(ctx, tx, userID, id, memberships)
+	reverted.sourceIDs, err = database.ActivityPartIDs(ctx, tx, userID, id)
 	if err != nil {
-		slog.Error("revert-fusion: query parent_id children failed", "merged_id", id, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "query V1 sources failed", r.URL.Path)
+		slog.Error("revert-fusion: query sources failed", "merged_id", id, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "query sources failed", r.URL.Path)
 		return reverted, false
 	}
 	if err := database.LockRevertedFusionTx(ctx, tx, userID, id, reverted.sourceIDs); err != nil {
@@ -165,37 +165,6 @@ func (h *Handler) revertFusionRows(ctx context.Context, w http.ResponseWriter, r
 		return reverted, false
 	}
 	return reverted, true
-}
-
-// Legacy sources use parent_id. A source of a fusion within a group has only
-// memberships, with one entry per field. Restore each source just once.
-func fusionSourceIDsTx(ctx context.Context, tx pgx.Tx, userID, id string, memberships []database.FusionMembership) ([]string, error) {
-	rows, err := tx.Query(ctx,
-		`SELECT id FROM activities WHERE parent_id = $1 AND user_id = $2`, id, userID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	childIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, err
-	}
-
-	seen := make(map[string]struct{})
-	var sourceIDs []string
-	add := func(sourceID string) {
-		if _, dup := seen[sourceID]; !dup {
-			seen[sourceID] = struct{}{}
-			sourceIDs = append(sourceIDs, sourceID)
-		}
-	}
-	for _, childID := range childIDs {
-		add(childID)
-	}
-	for _, m := range memberships {
-		add(m.SourceID)
-	}
-	return sourceIDs, nil
 }
 
 // Log the underlying database errors here and return only the public detail.

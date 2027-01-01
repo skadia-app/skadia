@@ -37,7 +37,7 @@ function ActivitiesList({ userId }: { userId: string | undefined }) {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
 
   const selection = useActivitySelection()
-  const { selectedIds, clearSelection } = selection
+  const { selected, selectedIds, clearSelection } = selection
 
   const listing = useActivitiesListing(clearSelection, userId)
   const {
@@ -62,10 +62,22 @@ function ActivitiesList({ userId }: { userId: string | undefined }) {
   const [recomputeIds, setRecomputeIds] = useState<string[] | null>(null)
   const [deleteIds, setDeleteIds] = useState<string[] | null>(null)
   const [deleteTitle, setDeleteTitle] = useState<string | null>(null)
+  const [deleteHasChildren, setDeleteHasChildren] = useState(false)
   const [openTabsItems, setOpenTabsItems] = useState<OpenTabsItem[] | null>(null)
   const [groupModalIds, setGroupModalIds] = useState<string[] | null>(null)
 
   const { zipLoading, handleZipDownload } = useActivityDownloads(activities)
+
+  function openDelete(ids: string[], title?: string | null) {
+    setDeleteIds(ids)
+    setDeleteTitle(title ?? null)
+    setDeleteHasChildren(
+      ids.some(id => {
+        const activity = activities.find(a => a.id === id) ?? selected.get(id)
+        return activity?.sport_type === 'multisport' || !!activity?.fusion_memberships?.length
+      }),
+    )
+  }
 
   // Render. Only show the full-page loading indicator on the initial load.
   // During search/filter changes, keepPreviousData keeps existing rows visible.
@@ -84,10 +96,7 @@ function ActivitiesList({ userId }: { userId: string | undefined }) {
           zipLoading={zipLoading}
           onClose={() => setContextMenu(null)}
           onRecompute={ids => setRecomputeIds(ids)}
-          onDelete={(ids, title) => {
-            setDeleteIds(ids)
-            setDeleteTitle(title ?? null)
-          }}
+          onDelete={openDelete}
           onZip={handleZipDownload}
           onOpenTabs={items => setOpenTabsItems(items)}
           onQuickEdit={id => {
@@ -115,13 +124,7 @@ function ActivitiesList({ userId }: { userId: string | undefined }) {
             setDeleteTitle(null)
           }}
           onDeleted={clearSelection}
-          hasChildren={
-            deleteIds.length === 1 &&
-            (() => {
-              const act = activities.find(a => a.id === deleteIds[0])
-              return !!(act && (act.sport_type === 'multisport' || (act.fusion_memberships?.length ?? 0) > 0))
-            })()
-          }
+          hasChildren={deleteHasChildren}
         />
       )}
       {openTabsItems && <OpenTabsDialog items={openTabsItems} onClose={() => setOpenTabsItems(null)} />}
@@ -191,7 +194,7 @@ function ActivitiesList({ userId }: { userId: string | undefined }) {
         onOpenTabs={setOpenTabsItems}
         onGroup={setGroupModalIds}
         onRecompute={setRecomputeIds}
-        onDelete={setDeleteIds}
+        onDelete={openDelete}
       />
 
       {!listing.isInfinite && <ActivityListPagination listing={listing} />}

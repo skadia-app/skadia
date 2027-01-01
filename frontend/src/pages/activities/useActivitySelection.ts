@@ -1,21 +1,22 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { Activity } from '@/api/types'
 
 export function useActivitySelection() {
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  // The rows as they were when selected. A reload in the background can move
+  // them off the page, but the selection still covers them.
+  const [selected, setSelected] = useState<ReadonlyMap<string, Activity>>(new Map())
   const [lastSelectedIdx, setLastSelectedIdx] = useState<number | null>(null)
+  const selectedIds = useMemo(() => new Set(selected.keys()), [selected])
 
   function toggleSelect(activities: Activity[], id: string, idx: number, shiftKey: boolean) {
-    setSelectedIds(prev => {
-      const next = new Set(prev)
+    setSelected(prev => {
+      const next = new Map(prev)
       if (shiftKey && lastSelectedIdx !== null) {
         const from = Math.min(lastSelectedIdx, idx)
         const to = Math.max(lastSelectedIdx, idx)
-        const rangeIds = activities.slice(from, to + 1).map(a => a.id)
-        rangeIds.forEach(aid => next.add(aid))
-      } else {
-        if (next.has(id)) next.delete(id)
-        else next.add(id)
+        activities.slice(from, to + 1).forEach(a => next.set(a.id, a))
+      } else if (!next.delete(id)) {
+        next.set(id, activities[idx])
       }
       return next
     })
@@ -23,13 +24,13 @@ export function useActivitySelection() {
   }
 
   function selectAll(activities: Activity[]) {
-    setSelectedIds(new Set(activities.map(a => a.id)))
+    setSelected(new Map(activities.map(a => [a.id, a])))
   }
 
   function clearSelection() {
-    setSelectedIds(new Set())
+    setSelected(new Map())
     setLastSelectedIdx(null)
   }
 
-  return { selectedIds, toggleSelect, selectAll, clearSelection }
+  return { selected, selectedIds, toggleSelect, selectAll, clearSelection }
 }

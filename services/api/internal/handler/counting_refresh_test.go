@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -515,6 +514,10 @@ func TestCountingRefresh_ToggleDuringParentDelete(t *testing.T) {
 		e.exec(`UPDATE activities SET sport_type = 'multisport' WHERE id = $1`, parent)
 		e.exec(`UPDATE activities SET parent_id = $1 WHERE id = ANY($2::uuid[])`, parent, []string{first, second})
 		e.settle()
+		plan, err := e.db.PlanActivityDeletion(t.Context(), e.user, []string{parent}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
 		start, errs := make(chan struct{}), make(chan error, 3)
 		for _, id := range []string{first, second} {
 			go func() {
@@ -525,8 +528,8 @@ func TestCountingRefresh_ToggleDuringParentDelete(t *testing.T) {
 		}
 		go func() {
 			<-start
-			ids := slices.Sorted(slices.Values([]string{parent, first, second}))
-			errs <- e.db.DeleteActivitySelection(context.Background(), e.user, parent, ids, false)
+			_, err := e.db.DeletePlannedActivities(context.Background(), e.user, plan)
+			errs <- err
 		}()
 		close(start)
 		for range cap(errs) {

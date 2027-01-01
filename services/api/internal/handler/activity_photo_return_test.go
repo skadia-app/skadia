@@ -253,19 +253,100 @@ func TestRemovedNestedFusionReturnsItsPhotosToTheInnerResult(t *testing.T) {
 	})
 }
 
-// Deleting a nested merge with its sources keeps those of the inner merge.
-func TestDeletedNestedFusionLeavesItsPhotosToTheRemainingSource(t *testing.T) {
+// A source that another result needs is all that remains of a deleted nested
+// merge. It is not shown itself, so that result gets the photos.
+func TestDeletedNestedFusionLeavesItsPhotosToWhatRemains(t *testing.T) {
 	f := newPhotoReturnFixture(t)
-	outer := f.recorded(t, "cycling", "", 0)
-	inner := f.recorded(t, "cycling", outer, 0)
-	source := f.recorded(t, "cycling", inner, 0)
-	f.fused(t, inner, source)
+	outer, inner, gone := f.recorded(t, "cycling", "", 0), f.recorded(t, "cycling", "", 0), f.recorded(t, "cycling", "", 0)
+	shared, remaining := f.recorded(t, "cycling", "", 0), f.recorded(t, "cycling", "", 0)
+	f.fused(t, inner, gone, shared)
 	f.fused(t, outer, inner)
-	added := f.photo(t, outer, "", nil)
+	f.fused(t, remaining, shared)
+	added, ofInner := f.photo(t, outer, "", nil), f.photo(t, outer, inner, nil)
+	ofShared, ofGone := f.photo(t, outer, shared, nil), f.photo(t, outer, gone, nil)
 
 	f.call(t, f.h.DeleteActivity, http.MethodDelete, outer, "?sources=delete")
 
-	f.wantPhoto(t, "added to the outer result", added, source)
+	ofInner.origin, ofShared.origin, ofGone.origin = shared, shared, shared
+	f.wantPhoto(t, "added to the outer result", added, remaining)
+	f.wantPhoto(t, "added to the inner result", ofInner, remaining)
+	f.wantPhoto(t, "of the shared source", ofShared, remaining)
+	f.wantPhoto(t, "of the deleted source", ofGone, remaining)
+
+	f.call(t, f.h.DeleteActivity, http.MethodDelete, remaining, "")
+
+	ofInner.origin, ofShared.origin, ofGone.origin = "", "", ""
+	f.wantPhoto(t, "added to the inner result", ofInner, shared)
+	f.wantPhoto(t, "of the shared source", ofShared, shared)
+	f.wantPhoto(t, "of the deleted source", ofGone, shared)
+}
+
+// A deleted original leaves two recordings that another result hides. That
+// result gets the photos. Which recording fits a photo is only decided when the
+// result goes too, by the time it was taken.
+func TestDeletedSourceLeavesItsPhotosToTheFittingHiddenRecording(t *testing.T) {
+	f := newPhotoReturnFixture(t)
+	outer, inner, remaining := f.recorded(t, "cycling", "", 0), f.recorded(t, "cycling", "", 0), f.recorded(t, "cycling", "", 0)
+	first, second := f.recorded(t, "cycling", "", 0), f.recorded(t, "cycling", "", 2*time.Hour)
+	f.fused(t, inner, first, second)
+	f.fused(t, outer, inner)
+	f.fused(t, remaining, first, second)
+	early, late := f.photo(t, outer, inner, new(f.start.Add(30*time.Minute))), f.photo(t, outer, inner, new(f.start.Add(150*time.Minute)))
+
+	f.call(t, f.h.DeleteActivity, http.MethodDelete, outer, "?sources=delete")
+
+	f.wantPhoto(t, "during the first recording", early, remaining)
+	f.wantPhoto(t, "during the second recording", late, remaining)
+
+	f.call(t, f.h.DeleteActivity, http.MethodDelete, remaining, "")
+
+	f.wantPhoto(t, "during the first recording", early, first)
+	f.wantPhoto(t, "during the second recording", late, second)
+}
+
+// A photo added to a multisport activity that was merged later goes to the leg
+// recorded closest to it, also when both are deleted at once.
+func TestDeletedSourceLeavesItsPhotosToItsLegs(t *testing.T) {
+	f := newPhotoReturnFixture(t)
+	result, whole := f.recorded(t, "multisport", "", 0), f.recorded(t, "multisport", "", 0)
+	swim, ride := f.recorded(t, "swimming", whole, 0), f.recorded(t, "cycling", whole, 2*time.Hour)
+	other := f.recorded(t, "cycling", "", 0)
+	f.fused(t, result, whole, other)
+	early, late := f.photo(t, result, whole, new(f.start.Add(30*time.Minute))), f.photo(t, result, whole, new(f.start.Add(150*time.Minute)))
+
+	if rr := f.deleteAs(t, deleteMode{bulk: true}, result, whole); rr.Code != http.StatusOK {
+		t.Fatalf("delete: %d %s", rr.Code, rr.Body)
+	}
+
+	f.wantPhoto(t, "during the first leg", early, swim)
+	f.wantPhoto(t, "during the second leg", late, ride)
+}
+
+// Equally close recordings of a deleted origin: the primary the group has after
+// the deletion decides, as for a photo without an origin.
+func TestDeletedSourceGivesTiedPhotosToResultingPrimary(t *testing.T) {
+	f := newPhotoReturnFixture(t)
+	outer, inner := f.recorded(t, "cycling", "", 0), f.recorded(t, "cycling", "", 0)
+	merged, richer, source := f.recorded(t, "cycling", "", 0), f.recorded(t, "cycling", "", 0), f.recorded(t, "cycling", "", 0)
+	f.exec(t, `UPDATE activities SET avg_heart_rate = 130, avg_power_w = 200, avg_cadence = 80 WHERE id = $1`, richer)
+	f.fused(t, merged, source)
+	f.fused(t, inner, merged, richer)
+	f.fused(t, outer, inner)
+	f.exec(t, `WITH grp AS (INSERT INTO recording_groups (user_id, primary_activity_id) VALUES ($1, $2) RETURNING id)
+		INSERT INTO recording_group_members (group_id, activity_id) SELECT grp.id, m.id FROM grp, unnest($3::uuid[]) m(id)`,
+		f.user, outer, []string{outer, inner, merged, richer})
+	tied, undated := f.photo(t, outer, inner, new(f.start.Add(30*time.Minute))), f.photo(t, outer, inner, nil)
+
+	if rr := f.deleteAs(t, deleteMode{bulk: true}, outer, inner); rr.Code != http.StatusOK {
+		t.Fatalf("delete: %d %s", rr.Code, rr.Body)
+	}
+
+	var shown string
+	if err := f.pool.QueryRow(t.Context(), `SELECT id FROM activities WHERE id IN ($1, $2) AND NOT is_group_secondary`, merged, richer).Scan(&shown); err != nil || shown != merged {
+		t.Fatalf("the group shows %s, %v; want %s", shown, err, merged)
+	}
+	f.wantPhoto(t, "taken during both", tied, merged)
+	f.wantPhoto(t, "without a time", undated, merged)
 }
 
 func TestDeletingAFusionWithItsSourcesDeletesThePhotos(t *testing.T) {

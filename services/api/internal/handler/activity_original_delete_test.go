@@ -576,7 +576,7 @@ func TestActivityDeleteRechecksFileUnderLock(t *testing.T) {
 	if err != nil || len(fileIDs) != 1 || fileIDs[0] != orig.ID {
 		t.Fatalf("collectBulkActivityFiles = %v, %v; want [%s]", fileIDs, err, orig.ID)
 	}
-	if _, err := f.db.DeleteSelectedActivities(ctx, f.user, []string{deletedAct}, []string{deletedAct}); err != nil {
+	if _, err := f.db.DeleteActivities(ctx, f.user, []string{deletedAct}); err != nil {
 		t.Fatalf("delete selected activity: %v", err)
 	}
 

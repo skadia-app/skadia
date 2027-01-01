@@ -91,8 +91,12 @@ func testActivityDeletesCompressed(t *testing.T, planCacheMode string) {
 	f.AssertNoPartialChunks(t, ctx, "DeleteActivities", "activity_streams")
 	f.AssertForeignCompressed(t, ctx, "DeleteActivities", withIDs(f.Foreign, f.Owner[9:]))
 
-	if err := db.DeleteActivitySelection(ctx, f.OwnerID, parentID, []string{parentID}, false); err != nil {
-		t.Fatalf("delete multisport activity: %v", err)
+	plan, err := db.PlanActivityDeletion(ctx, f.OwnerID, []string{parentID}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := db.DeletePlannedActivities(ctx, f.OwnerID, plan); err != nil || n != 1 {
+		t.Fatalf("delete multisport activity: deleted %d, err %v", n, err)
 	}
 	f.AssertNoPartialChunks(t, ctx, "delete multisport activity", "activity_streams")
 	f.AssertForeignCompressed(t, ctx, "delete multisport activity", withIDs(f.Foreign, f.Owner[9:]))
