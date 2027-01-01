@@ -4767,6 +4767,7 @@
         "alreadyPresent": "Bereits vorhanden",
         "alreadyPresentCorrected": "Bereits vorhanden, Angaben korrigiert",
         "editsKept": "Aktivität ist zugeschnitten oder aufgeteilt, Aufnahme nicht ersetzt",
+        "deleted": "Aktivität in Skadia gelöscht",
         "sharedRecording": "Eine andere Aktivität des Exports mit derselben Aufnahme ist schon in Skadia",
         "dateFiltered": "Außerhalb des gewählten Zeitraums",
         "dateUnreadable": "Datum nicht lesbar",
@@ -4889,6 +4890,10 @@
     "dateFrom": "Anfangsdatum",
     "dateTo": "Enddatum",
     "dateRangeOptional": "Datumsbereich (optional)",
+    "skipDeleted": {
+      "label": "Gelöschte Aktivitäten überspringen",
+      "desc": "Aktivitäten, die du in Skadia gelöscht hast, werden nicht wieder angelegt."
+    },
     "conflict": {
       "title": "Bei bereits vorhandenen Aktivitäten:",
       "enrichMissing": {
@@ -4963,6 +4968,10 @@
         "edits_kept_other": "{{count}} Aktivitäten sind zugeschnitten oder aufgeteilt. Ihre Aufnahmen wurden nicht durch die des Exports ersetzt.",
         "not_trimmed_one": "Der Zeitraum von {{count}} Aktivität im Export passt nicht zu ihrer Aufnahme. Sie zeigt die ganze Aufnahme mit deren Werten. Zuschneiden kannst du sie im Editor.",
         "not_trimmed_other": "Die Zeiträume von {{count}} Aktivitäten im Export passen nicht zu ihren Aufnahmen. Sie zeigen die ganze Aufnahme mit deren Werten. Zuschneiden kannst du sie im Editor.",
+        "deleted_one": "{{count}} gelöschte Aktivität wurde übersprungen. Um sie wieder anzulegen, starte den Import noch einmal ohne „Gelöschte Aktivitäten überspringen“.",
+        "deleted_other": "{{count}} gelöschte Aktivitäten wurden übersprungen. Um sie wieder anzulegen, starte den Import noch einmal ohne „Gelöschte Aktivitäten überspringen“.",
+        "legs_kept_one": "{{count}} Multisport-Aktivität wurde nicht wieder angelegt: Du hast sie gelöscht, ihre Teile aber behalten.",
+        "legs_kept_other": "{{count}} Multisport-Aktivitäten wurden nicht wieder angelegt: Du hast sie gelöscht, ihre Teile aber behalten.",
         "shared_recording_one": "{{count}} Aktivität im Export stammt aus derselben Aufnahme wie eine andere und wurde nicht eigens angelegt. Ihre Zeiten teilen die Aufnahme nicht eindeutig auf.",
         "shared_recording_other": "{{count}} Aktivitäten im Export stammen aus derselben Aufnahme wie eine andere und wurden nicht eigens angelegt. Ihre Zeiten teilen die Aufnahme nicht eindeutig auf.",
         "id_taken_one": "{{count}} Aktivität im Export ist schon mit einer anderen Aktivität verknüpft und wurde ohne diese Verknüpfung angelegt. Prüfe, ob sie doppelt vorhanden ist.",

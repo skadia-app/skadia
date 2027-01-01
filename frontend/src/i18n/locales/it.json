@@ -4767,6 +4767,7 @@
         "alreadyPresent": "Già presente",
         "alreadyPresentCorrected": "Già presente, dati corretti",
         "editsKept": "L'attività è ritagliata o divisa, registrazione non sostituita",
+        "deleted": "Attività eliminata in Skadia",
         "sharedRecording": "Un'altra attività dell'esportazione con la stessa registrazione è già in Skadia",
         "dateFiltered": "Fuori dal periodo scelto",
         "dateUnreadable": "Data non leggibile",
@@ -4889,6 +4890,10 @@
     "dateFrom": "Data di inizio",
     "dateTo": "Data di fine",
     "dateRangeOptional": "Intervallo date (opzionale)",
+    "skipDeleted": {
+      "label": "Salta le attività eliminate",
+      "desc": "Le attività che hai eliminato in Skadia non vengono create di nuovo."
+    },
     "conflict": {
       "title": "Per attività già esistenti:",
       "enrichMissing": {
@@ -4963,6 +4968,10 @@
         "edits_kept_other": "{{count}} attività sono ritagliate o divise. Le loro registrazioni non sono state sostituite da quelle dell'esportazione.",
         "not_trimmed_one": "Il periodo di {{count}} attività nell'esportazione non corrisponde alla sua registrazione. L'attività mostra l'intera registrazione con i suoi valori. Puoi ritagliarla nell'editor.",
         "not_trimmed_other": "I periodi di {{count}} attività nell'esportazione non corrispondono alle loro registrazioni. Le attività mostrano l'intera registrazione con i suoi valori. Puoi ritagliarle nell'editor.",
+        "deleted_one": "{{count}} attività eliminata è stata saltata. Per crearla di nuovo, avvia ancora l'importazione senza «Salta le attività eliminate».",
+        "deleted_other": "{{count}} attività eliminate sono state saltate. Per crearle di nuovo, avvia ancora l'importazione senza «Salta le attività eliminate».",
+        "legs_kept_one": "{{count}} attività multisport non è stata creata di nuovo: l'hai eliminata, ma ne hai conservato le parti.",
+        "legs_kept_other": "{{count}} attività multisport non sono state create di nuovo: le hai eliminate, ma ne hai conservato le parti.",
         "shared_recording_one": "{{count}} attività dell'esportazione proviene dalla stessa registrazione di un'altra e non è stata creata separatamente. I loro orari non dividono chiaramente la registrazione.",
         "shared_recording_other": "{{count}} attività dell'esportazione provengono dalla stessa registrazione di un'altra e non sono state create separatamente. I loro orari non dividono chiaramente la registrazione.",
         "id_taken_one": "{{count}} attività dell'esportazione è già collegata a un'altra attività ed è stata creata senza questo collegamento. Controlla se è un duplicato.",

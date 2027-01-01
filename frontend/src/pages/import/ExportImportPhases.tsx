@@ -217,6 +217,21 @@ export function ConfigPhase({ platform, scanResult, options, onChange, onStart }
         </div>
       </div>
 
+      {platform === 'garmin' && showDateRange && (
+        <label className="flex gap-3 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={!options.include_deleted}
+            onChange={e => onChange({ ...options, include_deleted: !e.target.checked })}
+            className="mt-0.5 w-4 h-4 shrink-0 accent-accent-DEFAULT"
+          />
+          <span>
+            <span className="block text-sm font-medium">{t('importsPage.skipDeleted.label')}</span>
+            <span className="block text-xs text-neutral-500">{t('importsPage.skipDeleted.desc')}</span>
+          </span>
+        </label>
+      )}
+
       <button
         onClick={onStart}
         disabled={selectedCategories.length === 0 || invalidRange}

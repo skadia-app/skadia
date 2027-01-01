@@ -215,6 +215,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 					SourcePlatform:        "garmin",
 					ConflictStrategy:      params.Options.ConflictStrategy,
 					PreserveExistingSport: true,
+					SkipDeleted:           !params.Options.IncludeDeleted,
 				}
 				meta.GarminActivityID = parentGarminID
 				legIDs := matchGarminLegs(summaries.childrenByParent[parentGarminID], sessions)
@@ -233,6 +234,9 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 
 				meta.SaveOriginal = importer.RecordingStore(params.ShadowFS, params.UserID, filepath.Base(ref.fileName), hashStr, fileBytes, importer.MultisportActivitySchemaTagsInput("fit", "garmin", sessions))
 				msResult, msErr := params.ImportService.ProcessMultisport(ctx, params.UserID, sessions, fileBytes, hashStr, "fit", ref.fileName, meta)
+				if result.SkipDeleted(ctx, tracker, msErr, importutil.ActivityDay(ctx, params.DB, params.UserID, "", sessions[0].StartedAt)) {
+					continue
+				}
 				if msErr != nil {
 					failure := importutil.ActivitySaveFailure(msErr)
 					reason := importutil.SafeErrorReason(msErr)
@@ -246,6 +250,9 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 				tracker.KeptEdits(msResult.EditsKept)
 				importutil.AddEditsReview(&result.Review, day, msResult.EditsKept)
 				importutil.AddGearReview(&result.Review, day, msResult.Status, gearOpen, msResult.Gear)
+				for range msResult.DeletedLegs {
+					importutil.AddReview(&result.Review, importutil.ReviewDeleted, day())
+				}
 				result.ReportMultisport(ctx, tracker, msResult)
 				continue
 			}
@@ -280,6 +287,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			SourcePlatform:        "garmin",
 			ConflictStrategy:      params.Options.ConflictStrategy,
 			PreserveExistingSport: true,
+			SkipDeleted:           !params.Options.IncludeDeleted,
 		}
 		meta.GarminActivityID = garminID
 		meta.PlatformSport = reportedSport(summaries.activityType[garminID])
@@ -287,6 +295,9 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		gearOpen := recorded.assignActivity(data, garminID)
 		meta.SaveOriginal = importer.RecordingStore(params.ShadowFS, params.UserID, filepath.Base(ref.fileName), hashStr, fileBytes, importer.ActivitySchemaTagsInputFromData(format, "garmin", data))
 		actResult, processErr := params.ImportService.FinishActivity(ctx, params.UserID, data, fileBytes, format, ref.fileName, meta)
+		if result.SkipDeleted(ctx, tracker, processErr, importutil.ActivityDay(ctx, params.DB, params.UserID, "", data.StartedAt)) {
+			continue
+		}
 		if processErr != nil && !importer.PendingProcessing(processErr) {
 			reason := importutil.SafeErrorReason(processErr)
 			failure := importutil.ActivitySaveFailure(processErr)

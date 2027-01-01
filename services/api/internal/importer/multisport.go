@@ -23,7 +23,8 @@ type MultisportResult struct {
 	ParentCreated     bool
 	Completed         bool // finished the first import of this recording, which had been interrupted
 	Status            string
-	Children          []*ActivityResult // one per session, none if unsplit or kept without a look at the legs
+	Children          []*ActivityResult // one per session without DeletedLegs, none if unsplit or kept without a look at the legs
+	DeletedLegs       int               // legs left out because the account deleted them
 	Unsplit           bool              // An earlier import stored the recording as one activity.
 	IDTaken           bool              // Strava's ID of the recording belongs to another activity and stayed there.
 	EditsKept         bool              // The user trimmed or split a part, so this other recording did not replace the stored one.
@@ -274,6 +275,9 @@ func (m *multisportImport) resolveParent(ctx context.Context) error {
 	}
 	m.result = &MultisportResult{Status: "skipped"}
 	if m.parent == nil {
+		if err := m.checkNewParent(ctx); err != nil {
+			return err
+		}
 		if err := m.service.DB.InsertMultisportParent(ctx, m.key); err == nil {
 			m.parent = m.key
 			m.result.ParentCreated = true
@@ -294,6 +298,33 @@ func (m *multisportImport) resolveParent(ctx context.Context) error {
 	}
 	m.result.ParentID = m.parent.ID
 	return nil
+}
+
+// ErrLegsKept means that the account deleted a multisport activity but kept its
+// legs as activities of their own. A new one could not take them back.
+var ErrLegsKept = errors.New("the legs of this recording are activities of their own")
+
+// checkNewParent returns an error if the recording must not get a new parent.
+func (m *multisportImport) checkNewParent(ctx context.Context) error {
+	legs := make([]string, len(m.sessions))
+	for i := range legs {
+		legs[i] = MultisportSessionHash(m.fileHash, i)
+	}
+	for _, hash := range legs {
+		if leg, err := m.service.DB.CheckDuplicate(ctx, m.userID, hash); err != nil {
+			return fmt.Errorf("find multisport legs: %w", err)
+		} else if leg != nil {
+			return ErrLegsKept
+		}
+	}
+	return m.service.refuseDeleted(ctx, m.userID, m.fileHash, legs, &m.meta)
+}
+
+// skipsMissingLegs reports whether a leg without an activity is left out. The
+// recording had been imported completely, so the account deleted the leg. An old
+// recording stored in part before imports were marked as unfinished looks the same.
+func (m *multisportImport) skipsMissingLegs() bool {
+	return m.meta.SkipDeleted && !m.result.ParentCreated && !m.resuming
 }
 
 func (m *multisportImport) storeOriginal(ctx context.Context) error {

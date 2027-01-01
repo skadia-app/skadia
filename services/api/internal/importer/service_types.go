@@ -39,6 +39,11 @@ type ImportMetadata struct {
 	// PrepareFirstImport writes source details after storage, before the
 	// first link commits. An error keeps this step open for a retry.
 	PrepareFirstImport func(context.Context, string) error
+	// SkipDeleted leaves out a recording whose activity the account deleted.
+	// The import then returns ErrDeletedRecording.
+	SkipDeleted bool
+	// legDeleted means that a leg without an activity was deleted.
+	legDeleted bool
 	// A recording that was originally imported unsplit must keep its identity.
 	recordingID string
 	// StoreOriginal is used only for the first part of a divided recording.
