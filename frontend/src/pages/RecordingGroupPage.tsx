@@ -21,6 +21,7 @@ import RecordingGroupActions from '@/components/DissolveGroupDialog'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import { getSourceColor } from '@/lib/comparisonColors'
 import { sportDetailLabel } from '@/lib/sportTaxonomy'
+import { refetchWhileLoadPending } from '@/lib/trainingValues'
 import { formatDuration } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useToast } from '@/lib/toast'
@@ -254,6 +255,7 @@ export default function RecordingGroupPage() {
     queries: (group?.members ?? []).map(m => ({
       queryKey: ['activity', m.activity_id],
       queryFn: () => fetchActivity(m.activity_id),
+      refetchInterval: refetchWhileLoadPending,
       enabled: !!group,
     })),
   })

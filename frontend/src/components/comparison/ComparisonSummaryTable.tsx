@@ -13,6 +13,7 @@ import type { UnitFormatters } from '@/lib/useUnitFormatters'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { formatSpeedValue } from '@/lib/sportFieldLabels'
 import { fmtHr, fmtPower } from '@/lib/format'
+import { normalizedPower } from '@/lib/trainingValues'
 
 function nanFallback(v: number): number | null {
   return isNaN(v) ? null : v
@@ -70,6 +71,8 @@ function computeRangeStats(streams: StreamPoint[] | undefined, timeRange: [numbe
 interface MetricValue {
   display: string
   raw: number | null
+  /** The value is the previous one until the new one that is due is there. */
+  pending?: boolean
 }
 
 interface SourceMetrics {
@@ -105,6 +108,7 @@ function buildSourceMetrics(
   const a = src.activity
   const rangeStats = computeRangeStats(src.streams, timeRange)
   const usingRange = timeRange !== null
+  const np = a ? normalizedPower(a) : null
 
   // Speed display
   const effectiveSpeedMs = usingRange ? (rangeStats.avgSpeedMs ?? a?.avg_speed_ms) : a?.avg_speed_ms
@@ -143,8 +147,9 @@ function buildSourceMetrics(
       raw: usingRange ? rangeStats.avgPower : (a?.avg_power_w ?? null),
     },
     np: {
-      display: fmtPower(a?.normalized_power_w),
-      raw: a?.normalized_power_w ?? null,
+      display: fmtPower(np),
+      raw: np,
+      pending: np != null && a?.load_recompute_pending,
     },
     avgCadence: {
       display:
@@ -261,6 +266,11 @@ export default function ComparisonSummaryTable({ metricColumnLabel }: Comparison
                       }`}
                     >
                       {m[key].display}
+                      {m[key].pending && (
+                        <p className="text-xs font-normal text-neutral-600 dark:text-neutral-300">
+                          {t('activityStats.recomputePending')}
+                        </p>
+                      )}
                     </td>
                   ))}
                 </tr>

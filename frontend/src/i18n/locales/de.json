@@ -3595,6 +3595,7 @@
     "avgStrokesPerLength": "Ø Züge/Bahn",
     "avgDistancePerStroke": "Ø Distanz/Zug",
     "avgDistancePerStrike": "Ø Distanz/Schlag",
+    "recomputePending": "Wird neu berechnet …",
     "tssMethods": {
       "powerNp": "Power-basiert (Normalized Power)",
       "powerAvg": "Power-basiert (Durchschnitt)",
@@ -5478,7 +5479,7 @@
         "calfRaise": "Wadenheben",
         "cardio": "Cardio",
         "carry": "Tragen",
-        "chopper": "Holzhacker",
+        "chop": "Holzhacker",
         "core": "Core / Rumpf",
         "crunches": "Crunches",
         "curls": "Curls",
@@ -5504,12 +5505,28 @@
         "sitUps": "Sit-Ups",
         "squat": "Kniebeuge",
         "totalBody": "Ganzkörper",
-        "tricepsPress": "Trizepsdrücken",
+        "tricepsExtension": "Trizepsstrecken",
         "warmUp": "Aufwärmen",
-        "suspension": "Suspension",
-        "kettlebell": "Kettlebell",
-        "barbell": "Langhantel",
-        "dumbbell": "Kurzhantel"
+        "run": "Laufen",
+        "bike": "Radfahren",
+        "cardioSensors": "Cardio (Sensoren)",
+        "move": "Bewegung",
+        "pose": "Pose",
+        "bandedExercises": "Übungen mit Band",
+        "battleRope": "Battle Rope",
+        "elliptical": "Crosstrainer",
+        "floorClimb": "Stockwerke steigen",
+        "indoorBike": "Indoor-Rad",
+        "indoorRow": "Rudergerät",
+        "ladder": "Koordinationsleiter",
+        "sandbag": "Sandbag",
+        "sled": "Schlitten",
+        "sledgeHammer": "Vorschlaghammer",
+        "stairStepper": "Stepper",
+        "suspension": "Schlingentraining",
+        "tire": "Reifen",
+        "runIndoor": "Laufen (drinnen)",
+        "bikeOutdoor": "Radfahren (draußen)"
       }
     },
     "visibility": {
@@ -5537,13 +5554,7 @@
     },
     "workout": {
       "title": "Workout",
-      "repeatFromHere": "Wiederholung ab hier",
-      "intensity": {
-        "interval": "Intervall",
-        "warmup": "Aufwärmen",
-        "cooldown": "Abkühlen",
-        "rest": "Pause"
-      }
+      "repeatFromHere": "Wiederholung ab hier"
     }
   },
   "trackMap": {
@@ -12657,16 +12668,22 @@
     "notCompletedYet": "Noch nicht absolviert.",
     "repeatTimes": "{{count}}x wiederholen",
     "repeat": "Wiederholung",
+    "reps_one": "{{count}} Wdh.",
+    "reps_other": "{{count}} Wdh.",
+    "openEnd": "Offen",
     "table": {
       "name": "Name",
       "durationDistance": "Dauer / Distanz",
       "intensity": "Intensität"
     },
     "intensities": {
-      "interval": "Intervall",
+      "active": "Aktiv",
+      "rest": "Pause",
       "warmup": "Aufwärmen",
       "cooldown": "Abkühlen",
-      "rest": "Pause"
+      "recovery": "Erholung",
+      "interval": "Intervall",
+      "other": "Sonstiges"
     }
   },
   "activityMiniCard": {

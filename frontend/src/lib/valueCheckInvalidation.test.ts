@@ -102,6 +102,7 @@ describe('value check invalidation', () => {
     invalidateAfterDerivedRecompute(qc, 'a')
     expect(keys()).toEqual(
       sorted([
+        ['activity', 'a'],
         ['activity-best-efforts', 'a'],
         ['activity-segments', 'a'],
         ['activity-climbs', 'a'],

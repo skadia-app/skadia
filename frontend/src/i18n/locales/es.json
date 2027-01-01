@@ -3595,6 +3595,7 @@
     "avgStrokesPerLength": "Brazadas medias/largo",
     "avgDistancePerStroke": "Distancia media/brazada",
     "avgDistancePerStrike": "Distancia media/golpe",
+    "recomputePending": "Recalculando …",
     "tssMethods": {
       "powerNp": "Basado en potencia (Normalized Power)",
       "powerAvg": "Basado en potencia (media)",
@@ -5478,7 +5479,7 @@
         "calfRaise": "Elevación de gemelos",
         "cardio": "Cardio",
         "carry": "Carga",
-        "chopper": "Woodchopper",
+        "chop": "Leñador",
         "core": "Core / tronco",
         "crunches": "Crunches",
         "curls": "Curls",
@@ -5500,16 +5501,32 @@
         "rowExercise": "Remo (ejercicio)",
         "shoulderPress": "Press de hombros",
         "shoulderStability": "Estabilidad de hombros",
-        "shrug": "Shrug",
+        "shrug": "Encogimiento de hombros",
         "sitUps": "Sit-ups",
         "squat": "Sentadilla",
         "totalBody": "Cuerpo completo",
-        "tricepsPress": "Press de tríceps",
+        "tricepsExtension": "Extensión de tríceps",
         "warmUp": "Calentamiento",
-        "suspension": "Suspension",
-        "kettlebell": "Kettlebell",
-        "barbell": "Barra",
-        "dumbbell": "Mancuerna"
+        "run": "Carrera",
+        "bike": "Bicicleta",
+        "cardioSensors": "Cardio (sensores)",
+        "move": "Movimiento",
+        "pose": "Postura",
+        "bandedExercises": "Ejercicios con banda elástica",
+        "battleRope": "Cuerda de batalla",
+        "elliptical": "Elíptica",
+        "floorClimb": "Subida de pisos",
+        "indoorBike": "Bicicleta indoor",
+        "indoorRow": "Remo indoor",
+        "ladder": "Escalera de agilidad",
+        "sandbag": "Saco de arena",
+        "sled": "Trineo",
+        "sledgeHammer": "Mazo",
+        "stairStepper": "Escaladora",
+        "suspension": "Entrenamiento en suspensión",
+        "tire": "Neumático",
+        "runIndoor": "Carrera indoor",
+        "bikeOutdoor": "Bicicleta al aire libre"
       }
     },
     "visibility": {
@@ -5537,13 +5554,7 @@
     },
     "workout": {
       "title": "Entrenamiento",
-      "repeatFromHere": "Repetir desde aquí",
-      "intensity": {
-        "interval": "Intervalo",
-        "warmup": "Calentamiento",
-        "cooldown": "Enfriamiento",
-        "rest": "Descanso"
-      }
+      "repeatFromHere": "Repetir desde aquí"
     }
   },
   "trackMap": {
@@ -12657,16 +12668,22 @@
     "notCompletedYet": "Aún no has completado este entrenamiento.",
     "repeatTimes": "Repetir {{count}}×",
     "repeat": "Repetir",
+    "reps_one": "{{count}} repetición",
+    "reps_other": "{{count}} repeticiones",
+    "openEnd": "Libre",
     "table": {
       "name": "Nombre",
       "durationDistance": "Duración / distancia",
       "intensity": "Intensidad"
     },
     "intensities": {
-      "interval": "Intervalo",
+      "active": "Activo",
+      "rest": "Descanso",
       "warmup": "Calentamiento",
       "cooldown": "Vuelta a la calma",
-      "rest": "Descanso"
+      "recovery": "Recuperación",
+      "interval": "Intervalo",
+      "other": "Otro"
     }
   },
   "activityMiniCard": {

@@ -27,6 +27,7 @@ import {
 import {
   DETAIL_SEED_FRESH_MS,
   STATUS_POLL_LIMIT_MS,
+  isRecomputePolled,
   useActivityValueCheck,
   useDeviceRuleApply,
   useValueCheckPolling,
@@ -335,6 +336,19 @@ describe('useActivityValueCheck status polling', () => {
     const afterRefresh = server.statusCalls
     await advance(3_000)
     expect(server.statusCalls).toBe(afterRefresh + 1)
+  })
+
+  // Otherwise the page reads the detail again until the new training load is there.
+  it('covers a queued recompute only as long as it polls', async () => {
+    server.full = check({ recompute_pending: true })
+    const qc = newClient()
+    const { result } = renderHook(() => usePage('a1'), { wrapper: wrapperFor(qc) })
+    expect(isRecomputePolled(qc, 'a1')).toBe(false)
+    await advance(0)
+    expect(isRecomputePolled(qc, 'a1')).toBe(true)
+    await advance(STATUS_POLL_LIMIT_MS + 10_000)
+    expect(result.current.polling.stopped).toBe(true)
+    expect(isRecomputePolled(qc, 'a1')).toBe(false)
   })
 
   it('does not refetch the full read because the status cannot report the preliminary assessment', async () => {

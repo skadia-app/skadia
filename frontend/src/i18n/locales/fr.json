@@ -3595,6 +3595,7 @@
     "avgStrokesPerLength": "Mouvements moyens/longueur",
     "avgDistancePerStroke": "Distance moyenne/mouvement",
     "avgDistancePerStrike": "Distance moyenne/coup",
+    "recomputePending": "Recalcul en cours…",
     "tssMethods": {
       "powerNp": "Basé sur la puissance (Normalized Power)",
       "powerAvg": "Basé sur la puissance (moyenne)",
@@ -5475,10 +5476,10 @@
       "duration": "Durée",
       "exercises": {
         "benchPress": "Développé couché",
-        "calfRaise": "Mollets debout",
+        "calfRaise": "Élévation des mollets",
         "cardio": "Cardio",
         "carry": "Portage",
-        "chopper": "Woodchopper",
+        "chop": "Bûcheron",
         "core": "Core / tronc",
         "crunches": "Crunches",
         "curls": "Curls",
@@ -5500,16 +5501,32 @@
         "rowExercise": "Rowing (exercice)",
         "shoulderPress": "Développé épaules",
         "shoulderStability": "Stabilité des épaules",
-        "shrug": "Shrug",
+        "shrug": "Haussement d’épaules",
         "sitUps": "Sit-ups",
         "squat": "Squat",
         "totalBody": "Corps entier",
-        "tricepsPress": "Extension triceps",
+        "tricepsExtension": "Extension triceps",
         "warmUp": "Échauffement",
-        "suspension": "Suspension",
-        "kettlebell": "Kettlebell",
-        "barbell": "Barre",
-        "dumbbell": "Haltère"
+        "run": "Course à pied",
+        "bike": "Vélo",
+        "cardioSensors": "Cardio (capteurs)",
+        "move": "Mouvement",
+        "pose": "Posture",
+        "bandedExercises": "Exercices avec élastique",
+        "battleRope": "Corde ondulatoire",
+        "elliptical": "Vélo elliptique",
+        "floorClimb": "Montée d’étages",
+        "indoorBike": "Vélo d’intérieur",
+        "indoorRow": "Rameur",
+        "ladder": "Échelle d’agilité",
+        "sandbag": "Sac de sable",
+        "sled": "Traîneau",
+        "sledgeHammer": "Masse",
+        "stairStepper": "Stepper",
+        "suspension": "Entraînement en suspension",
+        "tire": "Pneu",
+        "runIndoor": "Course en intérieur",
+        "bikeOutdoor": "Vélo en extérieur"
       }
     },
     "visibility": {
@@ -5537,13 +5554,7 @@
     },
     "workout": {
       "title": "Entraînement",
-      "repeatFromHere": "Répéter à partir d'ici",
-      "intensity": {
-        "interval": "Intervalle",
-        "warmup": "Échauffement",
-        "cooldown": "Retour au calme",
-        "rest": "Pause"
-      }
+      "repeatFromHere": "Répéter à partir d'ici"
     }
   },
   "trackMap": {
@@ -12657,16 +12668,22 @@
     "notCompletedYet": "Entraînement pas encore effectué.",
     "repeatTimes": "Répéter {{count}} fois",
     "repeat": "Répétition",
+    "reps_one": "{{count}} répétition",
+    "reps_other": "{{count}} répétitions",
+    "openEnd": "Libre",
     "table": {
       "name": "Nom",
       "durationDistance": "Durée / distance",
       "intensity": "Intensité"
     },
     "intensities": {
-      "interval": "Intervalle",
+      "active": "Actif",
+      "rest": "Pause",
       "warmup": "Échauffement",
       "cooldown": "Retour au calme",
-      "rest": "Pause"
+      "recovery": "Récupération",
+      "interval": "Intervalle",
+      "other": "Autre"
     }
   },
   "activityMiniCard": {

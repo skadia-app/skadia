@@ -11,6 +11,7 @@ import { fieldLabel, fieldUnit, formatSpeedValue, cyclesLabel, defaultSpeedMode 
 import { getSegmentGroup } from '@/lib/sportTaxonomy'
 import { getNetActivityTotals, getNetAverageSpeedMs } from '@/lib/netActivityTotals'
 import { isPedalled, meanPedallingPower } from '@/lib/pedallingPower'
+import { normalizedPower, trainingStressScore } from '@/lib/trainingValues'
 import { localeForLanguage } from '@/i18n/languages'
 import { useUser } from '@/providers/UserProvider'
 import {
@@ -40,6 +41,8 @@ interface StatItem {
   secondary?: string
   origin?: string
   lift?: boolean
+  /** The value is the previous one until the new one that is due is there. */
+  pending?: boolean
   /** Value check marker next to the label. */
   marker?: ReactNode
   /** Value check metric the label opens in the corrections dialog. */
@@ -150,6 +153,7 @@ export function StatsGrid({
   const { locale, units } = useUser()
   const unitOptions = { locale: localeForLanguage(locale), units }
   const sport = activity.sport_type
+  const npValue = normalizedPower(activity)
   // Shown only next to an average that is lower because it counts coasting.
   const pedallingPower = useMemo(
     () => (streams && isPedalled(sport, activity.sub_type) ? meanPedallingPower(streams) : null),
@@ -231,11 +235,12 @@ export function StatsGrid({
           value: fmtPower(activity.max_power_w),
         }
       : null,
-    activity.normalized_power_w != null
+    npValue != null
       ? {
           label: 'NP',
-          value: fmtPower(activity.normalized_power_w),
+          value: fmtPower(npValue),
           title: t('activityStats.normalizedPower'),
+          pending: activity.load_recompute_pending,
         }
       : null,
 
@@ -262,10 +267,10 @@ export function StatsGrid({
         }
       : null,
 
-    // TSS (prefer computed_tss if available, fall back to tss)
+    // TSS
     (() => {
-      const tssValue = activity.computed_tss ?? activity.tss
-      if (tssValue == null || tssValue <= 0) return null
+      const tssValue = trainingStressScore(activity)
+      if (tssValue == null) return null
       const method = activity.tss_method ? TSS_METHOD_INFO[activity.tss_method] : undefined
       const isStrength = STRENGTH_SPORT_TYPES.includes(sport)
       const isHrBased = method?.icon === '♥'
@@ -276,6 +281,7 @@ export function StatsGrid({
         label: `TSS${methodSuffix}`,
         value: `${Math.round(tssValue)}`,
         title: baseTitle + warningNote,
+        pending: activity.load_recompute_pending,
       }
     })(),
 
@@ -285,6 +291,7 @@ export function StatsGrid({
           label: 'TRIMP',
           value: `${Math.round(activity.trimp)}`,
           title: t('activityStats.trimpTitle'),
+          pending: activity.load_recompute_pending,
         }
       : null,
 
@@ -435,7 +442,7 @@ export function StatsGrid({
           : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4'
       }
     >
-      {visible.map(({ label, value, secondary, marker, metric, title, origin, lift }) => (
+      {visible.map(({ label, value, secondary, marker, metric, title, origin, lift, pending }) => (
         <div
           key={label}
           className="min-w-0 wrap-anywhere rounded-lg border border-neutral-200 dark:border-neutral-800 p-3"
@@ -462,6 +469,9 @@ export function StatsGrid({
             <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-300">
               {t('activityDetail.overview.withoutLift')}
             </p>
+          )}
+          {pending && (
+            <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-300">{t('activityStats.recomputePending')}</p>
           )}
           {secondary && (
             <div className="text-xs text-neutral-400 dark:text-neutral-500 tabular-nums mt-0.5">{secondary}</div>

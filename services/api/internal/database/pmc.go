@@ -22,6 +22,17 @@ const storedTrainingLoadFilter = `a.computed_tss IS NOT NULL AND NOT ` + Trainin
 // TrainingLoadPendingSQL marks a computed load that cannot yet be used.
 const TrainingLoadPendingSQL = `(a.rule_unavailable_sources && ARRAY['load','totals'])`
 
+// TrainingLoadQueuedSQL marks a computed load that still counts although a new
+// one is due: the activity waits for a recompute of its results, or all loads of
+// the account are being renewed after a change of its thresholds. Every row of
+// the queue counts, also one that waits for its time after a merge or a failure,
+// and one that so far only re-checks the totals the load may depend on. A change
+// of the sport is separate (activity_sport_changes), which the readers of the
+// assistant cannot see.
+const TrainingLoadQueuedSQL = `(EXISTS (SELECT FROM activity_derived_recompute_queue drq WHERE drq.activity_id = a.id)
+	OR EXISTS (SELECT FROM background_jobs lrj
+		WHERE lrj.user_id = a.user_id::text AND lrj.job_type = '` + JobTypeLoadRecompute + `' AND lrj.status = 'running'))`
+
 // trainingLoadFilter selects the activities, aliased as a, whose load counts in
 // the training load curve. The load of a multisport activity is that of its legs.
 var trainingLoadFilter = storedTrainingLoadFilter + `

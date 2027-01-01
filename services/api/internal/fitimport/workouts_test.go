@@ -12,8 +12,8 @@ func TestExtractWorkout(t *testing.T) {
 	workout := &mesgdef.Workout{
 		WktName:        "Test",
 		WktDescription: "A test workout",
-		Sport:          typedef.Sport(1),    // cycling
-		SubSport:       typedef.SubSport(0), // generic
+		Sport:          typedef.SportCycling,
+		SubSport:       typedef.SubSportGeneric,
 		NumValidSteps:  3,
 		Capabilities:   typedef.WorkoutCapabilitiesInvalid, // skip
 		PoolLength:     basetype.Uint16Invalid,             // skip
@@ -36,13 +36,13 @@ func TestExtractWorkout(t *testing.T) {
 	}
 
 	// Sport
-	if result.Sport == nil || *result.Sport != 1 {
-		t.Errorf("Sport: got %v, want 1", result.Sport)
+	if result.Sport == nil || *result.Sport != int16(typedef.SportCycling) {
+		t.Errorf("Sport: got %v, want %d", result.Sport, typedef.SportCycling)
 	}
 
 	// SubSport
-	if result.SubSport == nil || *result.SubSport != 0 {
-		t.Errorf("SubSport: got %v, want 0", result.SubSport)
+	if result.SubSport == nil || *result.SubSport != int16(typedef.SubSportGeneric) {
+		t.Errorf("SubSport: got %v, want %d", result.SubSport, typedef.SubSportGeneric)
 	}
 
 	// NumValidSteps
@@ -74,14 +74,14 @@ func TestExtractWorkoutSteps_ExerciseWeight(t *testing.T) {
 			MessageIndex:                   typedef.MessageIndex(0),
 			WktStepName:                    "Bench Press",
 			Notes:                          "Heavy set",
-			DurationType:                   typedef.WktStepDuration(0),
+			DurationType:                   typedef.WktStepDurationTime,
 			DurationValue:                  10,
 			TargetType:                     typedef.WktStepTargetInvalid,
 			TargetValue:                    basetype.Uint32Invalid,
 			CustomTargetValueLow:           basetype.Uint32Invalid,
 			CustomTargetValueHigh:          basetype.Uint32Invalid,
 			Intensity:                      typedef.IntensityInvalid,
-			ExerciseCategory:               typedef.ExerciseCategory(4), // bench_press
+			ExerciseCategory:               typedef.ExerciseCategoryBenchPress,
 			ExerciseName:                   100,
 			ExerciseWeight:                 5000, // /100 = 50.0 kg (NOT /16!)
 			WeightDisplayUnit:              typedef.FitBaseUnitInvalid,
@@ -116,8 +116,8 @@ func TestExtractWorkoutSteps_ExerciseWeight(t *testing.T) {
 	}
 
 	// ExerciseCategory
-	if rec.ExerciseCategory == nil || *rec.ExerciseCategory != 4 {
-		t.Errorf("ExerciseCategory: got %v, want 4", rec.ExerciseCategory)
+	if rec.ExerciseCategory == nil || *rec.ExerciseCategory != int16(typedef.ExerciseCategoryBenchPress) {
+		t.Errorf("ExerciseCategory: got %v, want %d", rec.ExerciseCategory, typedef.ExerciseCategoryBenchPress)
 	}
 
 	// ExerciseName
@@ -126,8 +126,8 @@ func TestExtractWorkoutSteps_ExerciseWeight(t *testing.T) {
 	}
 
 	// DurationType
-	if rec.DurationType == nil || *rec.DurationType != 0 {
-		t.Errorf("DurationType: got %v, want 0", rec.DurationType)
+	if rec.DurationType == nil || *rec.DurationType != int16(typedef.WktStepDurationTime) {
+		t.Errorf("DurationType: got %v, want %d", rec.DurationType, typedef.WktStepDurationTime)
 	}
 
 	// DurationValue

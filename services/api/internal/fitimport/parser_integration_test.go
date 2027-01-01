@@ -104,8 +104,8 @@ func TestBuildActivityData_EndToEnd(t *testing.T) {
 	// --- Event ---
 	event := &mesgdef.Event{
 		Timestamp:                   now,
-		Event:                       typedef.Event(0), // timer
-		EventType:                   typedef.EventType(0),
+		Event:                       typedef.EventTimer,
+		EventType:                   typedef.EventTypeStart,
 		Data:                        99,
 		FrontGearNum:                2,
 		FrontGear:                   basetype.Uint8zInvalid,
@@ -126,7 +126,7 @@ func TestBuildActivityData_EndToEnd(t *testing.T) {
 		Timestamp:   now.Add(5 * time.Minute),
 		Weight:      1600, // /16 = 100.0 kg
 		Repetitions: 10,
-		SetType:     typedef.SetType(0),
+		SetType:     typedef.SetTypeActive,
 	}
 
 	// --- Jump ---
@@ -215,8 +215,8 @@ func TestBuildActivityData_EndToEnd(t *testing.T) {
 		t.Fatalf("Events: got %d, want 1", len(data.Events))
 	}
 	ev := data.Events[0]
-	if ev.Event != 0 {
-		t.Errorf("Event.Event: got %d, want 0", ev.Event)
+	if ev.Event != int16(typedef.EventTimer) {
+		t.Errorf("Event.Event: got %d, want %d", ev.Event, typedef.EventTimer)
 	}
 	if ev.Data == nil || *ev.Data != 99 {
 		t.Errorf("Event.Data: got %v, want 99", ev.Data)

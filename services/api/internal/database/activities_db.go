@@ -36,6 +36,10 @@ func getActivity(ctx context.Context, q rowQuerier, id string) (*model.Activity,
 			a.avg_cadence, a.avg_temperature_c,
 			a.min_temperature_c, a.max_temperature_c, a.max_cadence,
 			a.tss, a.trimp,
+			load.computed_tss, load.computed_np_w, load.computed_ngp_mps, load.tss_method, load.computed_if,
+			`+TrainingLoadQueuedSQL+`
+				OR EXISTS (SELECT FROM activity_sport_changes sc WHERE sc.activity_id = a.id),
+			a.variability_index, a.efficiency_factor, a.aerobic_decoupling,
 			a.total_calories,
 			a.aerobic_training_effect, a.anaerobic_training_effect,
 			a.training_load_peak,
@@ -128,6 +132,11 @@ func getActivity(ctx context.Context, q rowQuerier, id string) (*model.Activity,
 			  AND iq.user_id = a.user_id
 			LIMIT 1
 		) iq ON true
+		-- A computed load whose inputs are being replaced does not count yet.
+		LEFT JOIN LATERAL (
+			SELECT a.computed_tss, a.computed_np_w, a.computed_ngp_mps, a.tss_method, a.computed_if
+			WHERE NOT `+TrainingLoadPendingSQL+`
+		) load ON true
 		`+deviceNameJoin+`
 		LEFT JOIN recording_group_members rgm ON rgm.activity_id = a.id
 		LEFT JOIN activity_tracks at ON at.activity_id = a.id
@@ -145,6 +154,9 @@ func getActivity(ctx context.Context, q rowQuerier, id string) (*model.Activity,
 		&a.AvgCadence, &a.AvgTemperatureC,
 		&a.MinTemperatureC, &a.MaxTemperatureC, &a.MaxCadence,
 		&a.TSS, &a.TRIMP,
+		&a.ComputedTSS, &a.ComputedNPW, &a.ComputedNGPMps, &a.TSSMethod, &a.ComputedIF,
+		&a.LoadRecomputePending,
+		&a.VariabilityIndex, &a.EfficiencyFactor, &a.AerobicDecoupling,
 		&a.TotalCalories,
 		&a.AerobicTrainingEffect, &a.AnaerobicTrainingEffect,
 		&a.TrainingLoadPeak,

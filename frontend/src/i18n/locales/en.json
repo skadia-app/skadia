@@ -3595,6 +3595,7 @@
     "avgStrokesPerLength": "Avg strokes/length",
     "avgDistancePerStroke": "Avg distance/stroke",
     "avgDistancePerStrike": "Avg distance/strike",
+    "recomputePending": "Being recalculated …",
     "tssMethods": {
       "powerNp": "Power-based (Normalized Power)",
       "powerAvg": "Power-based (average)",
@@ -5478,7 +5479,7 @@
         "calfRaise": "Calf raise",
         "cardio": "Cardio",
         "carry": "Carry",
-        "chopper": "Chopper",
+        "chop": "Chop",
         "core": "Core",
         "crunches": "Crunches",
         "curls": "Curls",
@@ -5504,12 +5505,28 @@
         "sitUps": "Sit-ups",
         "squat": "Squat",
         "totalBody": "Total body",
-        "tricepsPress": "Triceps press",
+        "tricepsExtension": "Triceps extension",
         "warmUp": "Warm-up",
-        "suspension": "Suspension",
-        "kettlebell": "Kettlebell",
-        "barbell": "Barbell",
-        "dumbbell": "Dumbbell"
+        "run": "Run",
+        "bike": "Bike",
+        "cardioSensors": "Cardio (sensors)",
+        "move": "Move",
+        "pose": "Pose",
+        "bandedExercises": "Banded exercises",
+        "battleRope": "Battle rope",
+        "elliptical": "Elliptical",
+        "floorClimb": "Floor climb",
+        "indoorBike": "Indoor bike",
+        "indoorRow": "Indoor row",
+        "ladder": "Ladder",
+        "sandbag": "Sandbag",
+        "sled": "Sled",
+        "sledgeHammer": "Sledgehammer",
+        "stairStepper": "Stair stepper",
+        "suspension": "Suspension training",
+        "tire": "Tire",
+        "runIndoor": "Indoor run",
+        "bikeOutdoor": "Outdoor bike"
       }
     },
     "visibility": {
@@ -5537,13 +5554,7 @@
     },
     "workout": {
       "title": "Workout",
-      "repeatFromHere": "Repeat from here",
-      "intensity": {
-        "interval": "Interval",
-        "warmup": "Warm-up",
-        "cooldown": "Cool-down",
-        "rest": "Rest"
-      }
+      "repeatFromHere": "Repeat from here"
     }
   },
   "trackMap": {
@@ -12657,16 +12668,22 @@
     "notCompletedYet": "Not completed yet.",
     "repeatTimes": "repeat {{count}}x",
     "repeat": "Repeat",
+    "reps_one": "{{count}} rep",
+    "reps_other": "{{count}} reps",
+    "openEnd": "Open",
     "table": {
       "name": "Name",
       "durationDistance": "Duration / distance",
       "intensity": "Intensity"
     },
     "intensities": {
-      "interval": "Interval",
+      "active": "Active",
+      "rest": "Rest",
       "warmup": "Warm-up",
       "cooldown": "Cool-down",
-      "rest": "Rest"
+      "recovery": "Recovery",
+      "interval": "Interval",
+      "other": "Other"
     }
   },
   "activityMiniCard": {

@@ -15,12 +15,12 @@ func TestExtractSets_WeightAndRepetitions(t *testing.T) {
 		{
 			Timestamp:         now,
 			StartTime:         now.Add(-30 * time.Second),
-			Duration:          5000,                                                                                 // /1000 = 5.0s
-			SetType:           typedef.SetType(0),                                                                   // active
-			Repetitions:       10,                                                                                   // int32(10)
-			Weight:            1600,                                                                                 // /16 = 100.0 kg
-			WeightDisplayUnit: typedef.FitBaseUnitInvalid,                                                           // skip
-			Category:          []typedef.ExerciseCategory{typedef.ExerciseCategory(3), typedef.ExerciseCategory(7)}, // bench_press=3, deadlift=7
+			Duration:          5000,                       // /1000 = 5.0s
+			SetType:           typedef.SetTypeActive,      // stored unchanged
+			Repetitions:       10,                         // int32(10)
+			Weight:            1600,                       // /16 = 100.0 kg
+			WeightDisplayUnit: typedef.FitBaseUnitInvalid, // skip
+			Category:          []typedef.ExerciseCategory{typedef.ExerciseCategoryBenchPress, typedef.ExerciseCategoryDeadlift},
 			CategorySubtype:   []uint16{1, 2},
 			MessageIndex:      typedef.MessageIndex(0),
 			WktStepIndex:      typedef.MessageIndexInvalid, // skip
@@ -50,16 +50,17 @@ func TestExtractSets_WeightAndRepetitions(t *testing.T) {
 	}
 
 	// SetType
-	if rec.SetType == nil || *rec.SetType != 0 {
-		t.Errorf("SetType: got %v, want 0", rec.SetType)
+	if rec.SetType == nil || *rec.SetType != int16(typedef.SetTypeActive) {
+		t.Errorf("SetType: got %v, want %d", rec.SetType, typedef.SetTypeActive)
 	}
 
 	// ExerciseCategories
 	if len(rec.ExerciseCategories) != 2 {
 		t.Fatalf("ExerciseCategories: got %d, want 2", len(rec.ExerciseCategories))
 	}
-	if rec.ExerciseCategories[0] != 3 || rec.ExerciseCategories[1] != 7 {
-		t.Errorf("ExerciseCategories: got %v, want [3 7]", rec.ExerciseCategories)
+	want := []int16{int16(typedef.ExerciseCategoryBenchPress), int16(typedef.ExerciseCategoryDeadlift)}
+	if !slices.Equal(rec.ExerciseCategories, want) {
+		t.Errorf("ExerciseCategories: got %v, want %v", rec.ExerciseCategories, want)
 	}
 
 	// ExerciseSubtypes
@@ -98,10 +99,10 @@ func TestExtractSets_EmptyInput(t *testing.T) {
 
 func TestRecordingArrayPositions(t *testing.T) {
 	sets := ExtractSets([]*mesgdef.Set{
-		{Category: []typedef.ExerciseCategory{7, 65535}, CategorySubtype: []uint16{3, 65535}},
-		{Category: []typedef.ExerciseCategory{65534}, CategorySubtype: []uint16{65534}},
+		{Category: []typedef.ExerciseCategory{typedef.ExerciseCategoryCurl, typedef.ExerciseCategoryInvalid}, CategorySubtype: []uint16{3, 65535}},
+		{Category: []typedef.ExerciseCategory{typedef.ExerciseCategoryUnknown}, CategorySubtype: []uint16{65534}},
 	})
-	if !slices.Equal(sets[0].ExerciseCategories, []int16{7, -1}) || !slices.Equal(sets[0].ExerciseSubtypes, []int16{3, -1}) ||
+	if !slices.Equal(sets[0].ExerciseCategories, []int16{int16(typedef.ExerciseCategoryCurl), -1}) || !slices.Equal(sets[0].ExerciseSubtypes, []int16{3, -1}) ||
 		!slices.Equal(sets[1].ExerciseCategories, []int16{-1}) || !slices.Equal(sets[1].ExerciseSubtypes, []int16{-1}) {
 		t.Fatalf("misaligned exercises: %+v", sets)
 	}
