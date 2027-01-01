@@ -2,6 +2,7 @@ package garmin
 
 import (
 	"errors"
+	"math"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/garminapi"
@@ -16,6 +17,9 @@ import (
 func Weight(userID string, w garminapi.DateWeight, state string, loc *time.Location) (*model.HealthWeightEntry, error) {
 	if w.Weight == nil || *w.Weight <= 0 {
 		return nil, nil
+	}
+	if *w.Weight > math.MaxInt32 {
+		return nil, errors.New("weight too large")
 	}
 	if w.TimestampGMT == nil || *w.TimestampGMT <= 0 {
 		return nil, errors.New("weight without a time")

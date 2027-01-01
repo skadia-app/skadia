@@ -95,7 +95,7 @@ func newAccount(t *testing.T, n int) *account {
 	}
 	sealed, err := a.fetcher.Secrets.Seal(secretstore.GarminKey(a.user), "key")
 	if err == nil {
-		err = a.fetcher.DB.CreateGarminConnection(a.ctx, a.user, database.GarminConnection{EncryptedKey: sealed, Since: ride.Truncate(24 * time.Hour)})
+		err = a.fetcher.DB.CreateGarminConnection(a.ctx, a.user, database.GarminConnection{EncryptedKey: sealed, Since: ride.Truncate(24 * time.Hour)}, false)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -442,7 +442,7 @@ func TestFetch_AccountActs(t *testing.T) {
 		a := during(t, 3, 3, func(a *account) {
 			c := a.connection()
 			first = c.ID
-			if err := errors.Join(a.fetcher.DB.DeleteGarminConnection(a.ctx, a.user), a.fetcher.DB.CreateGarminConnection(a.ctx, a.user, *c)); err != nil {
+			if err := errors.Join(a.fetcher.DB.DeleteGarminConnection(a.ctx, a.user), a.fetcher.DB.CreateGarminConnection(a.ctx, a.user, *c, false)); err != nil {
 				t.Error(err)
 			}
 		})

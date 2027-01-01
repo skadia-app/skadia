@@ -22,7 +22,7 @@ import (
 func (f deletedFixture) connect(user string, since time.Time) *GarminConnection {
 	f.t.Helper()
 	ctx := dbaccount.As(f.t.Context(), user)
-	if err := f.CreateGarminConnection(ctx, user, GarminConnection{EncryptedKey: "sealed", Since: since}); err != nil {
+	if err := f.CreateGarminConnection(ctx, user, GarminConnection{EncryptedKey: "sealed", Since: since}, false); err != nil {
 		f.t.Fatal(err)
 	}
 	c, err := f.GetGarminConnection(ctx, user)
@@ -79,7 +79,7 @@ func TestGarminConnectionSettings(t *testing.T) {
 		if first.Confirmed || first.Paused || first.IntervalMinutes != 60 || !first.Since.Equal(garminDay) || first.EarlierSince != nil {
 			t.Errorf("new connection: %+v", first)
 		}
-		if err := f.CreateGarminConnection(ctx, user, GarminConnection{EncryptedKey: "other", Since: garminDay}); !errors.Is(err, ErrGarminConnected) {
+		if err := f.CreateGarminConnection(ctx, user, GarminConnection{EncryptedKey: "other", Since: garminDay}, false); !errors.Is(err, ErrGarminConnected) {
 			t.Errorf("second connection: %v", err)
 		}
 		f.connect(other, garminDay)

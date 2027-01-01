@@ -38,8 +38,9 @@ type Service struct {
 }
 
 // Connect checks the key with Garmin and stores it. expires is nil if unknown,
-// since the first day to import or the zero time.
-func (s Service) Connect(ctx context.Context, userID, key string, expires *time.Time, since time.Time) error {
+// since the first day to import or the zero time. health has all kinds of health
+// values fetched.
+func (s Service) Connect(ctx context.Context, userID, key string, expires *time.Time, since time.Time, health bool) error {
 	if _, err := s.DB.GetGarminConnection(ctx, userID); err == nil {
 		return database.ErrGarminConnected
 	} else if !errors.Is(err, database.ErrGarminNotConnected) {
@@ -53,7 +54,7 @@ func (s Service) Connect(ctx context.Context, userID, key string, expires *time.
 	if c.EncryptedKey, err = s.Secrets.Seal(secretstore.GarminKey(userID), key); err != nil {
 		return fmt.Errorf("encrypt Garmin key: %w", err)
 	}
-	return s.DB.CreateGarminConnection(ctx, userID, c)
+	return s.DB.CreateGarminConnection(ctx, userID, c, health)
 }
 
 // ReplaceKey stores another key of the same Garmin account.

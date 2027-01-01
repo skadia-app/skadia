@@ -378,7 +378,7 @@ func (h *Handler) runLoadRecompute(ctx context.Context, job *database.LeaseJob, 
 	defer run.Close()
 	// Imports can write several sets of zones and fill the profile last.
 	// Free the slot. After the backoff the next wake or minute tick can retry.
-	importing, err := h.DB.ImportRunning(run.Ctx(), job.UserID)
+	importing, err := h.DB.LoadInputsPending(run.Ctx(), job.UserID)
 	if err != nil {
 		return err
 	}

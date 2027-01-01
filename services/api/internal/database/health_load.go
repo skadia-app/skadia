@@ -21,7 +21,7 @@ type loadChangesKey struct{}
 // many days. The days it writes do not queue their activities. Instead, the
 // training load of the whole account is recomputed once. The request is stored
 // with the first change, so it survives a crash of the import: the job waits for
-// the end of a running import (ImportRunning). The second request covers all
+// the end of a running import (LoadInputsPending). The second request covers all
 // changes even if the job started earlier.
 func (db *DB) CollectLoadChanges(ctx context.Context, userID string, write func(context.Context) error) error {
 	changes := &loadChanges{}

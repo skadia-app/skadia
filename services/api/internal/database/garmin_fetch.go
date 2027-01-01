@@ -14,10 +14,10 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 )
 
-// What a fetch of the activities of a Garmin account reads and stores. It keeps
-// the connection as it was when it began. What it learns about entries is stored
-// in any case, but the connection changes only as long as the account did nothing
-// with it meanwhile.
+// What a fetch from a Garmin account reads and stores. It keeps the connection as
+// it was when it began. What it learns about entries is stored in any case, but
+// the connection changes only as long as the account did nothing with it
+// meanwhile.
 
 var (
 	// ErrGarminNotDue means that there is nothing to fetch now.
@@ -123,25 +123,14 @@ func (db *DB) ThrottleGarmin(ctx context.Context, userID, connectionID string, s
 // ErrGarminThrottled end the fetch, ErrGarminSkipped only passes over the entry.
 func (db *DB) BeginGarminAttempt(ctx context.Context, userID string, fetch *GarminConnection, id int64, startDay time.Time) (wantedSince time.Time, err error) {
 	err = pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
-		c, err := readGarminConnection(ctx, tx, userID, " FOR UPDATE")
-		if errors.Is(err, ErrGarminNotConnected) || err == nil && (c.Change != fetch.Change || c.Paused) {
-			return ErrGarminOutdated
-		}
-		if err != nil {
+		if err := checkGarminFetch(ctx, tx, userID, fetch, " FOR UPDATE"); err != nil {
 			return err
 		}
-		if c.ThrottledUntil != nil && c.ThrottledUntil.After(c.now) {
-			return ErrGarminThrottled
-		}
-		var active, deleted bool
-		if err := tx.QueryRow(ctx, `SELECT (SELECT is_active AND deleted_at IS NULL FROM users WHERE id = $1),
-			EXISTS (SELECT 1 FROM deleted_recordings WHERE user_id = $1 AND garmin_activity_id = $2)`, userID, id).Scan(&active, &deleted); err != nil {
+		var deleted bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM deleted_recordings WHERE user_id = $1 AND garmin_activity_id = $2)`, userID, id).Scan(&deleted); err != nil {
 			return fmt.Errorf("begin Garmin attempt: %w", err)
 		}
-		switch {
-		case !active:
-			return ErrGarminOutdated
-		case deleted:
+		if deleted {
 			return ErrGarminSkipped
 		}
 		var wanted *time.Time
@@ -280,8 +269,13 @@ func (db *DB) SettleGarminImport(ctx context.Context, userID string, fetch *Garm
 		if err := settleGarminEntryTx(ctx, tx, userID, i, held[i.ActivityID]); err != nil || c == nil {
 			return err
 		}
+		c.countsAnew = fetch.countsAnew
 		c.settled(held[i.ActivityID], i.Created)
-		return c.save(ctx, tx, userID)
+		if err := c.save(ctx, tx, userID); err != nil {
+			return err
+		}
+		fetch.countsAnew = c.countsAnew
+		return nil
 	})
 }
 
@@ -345,8 +339,8 @@ func (db *DB) FinishGarminFetch(ctx context.Context, userID string, fetch *Garmi
 			userID, c.Since).Scan(&retry); err != nil {
 			return fmt.Errorf("read failed Garmin entries: %w", err)
 		}
-		c.finish(end, problem, fetch.now, retry)
-		if err := c.tell(ctx, tx, userID, end); err != nil {
+		c.finish(end, problem, fetch, retry)
+		if err := c.tell(ctx, tx, userID, fetch.ActivitiesDone); err != nil {
 			return err
 		}
 		return c.save(ctx, tx, userID)
@@ -356,9 +350,9 @@ func (db *DB) FinishGarminFetch(ctx context.Context, userID string, fetch *Garmi
 
 // tell notifies the account of what happens once: the first fetch after which
 // nothing is missing, and a key that Garmin no longer accepts.
-func (c *GarminConnection) tell(ctx context.Context, tx pgx.Tx, userID string, end GarminFetchEnd) error {
+func (c *GarminConnection) tell(ctx context.Context, tx pgx.Tx, userID string, activitiesDone bool) error {
 	switch {
-	case end == GarminFetchDone && !c.toldDone && c.Counts != nil && c.Counts.Missing == 0:
+	case activitiesDone && !c.toldDone && c.Counts != nil && c.Counts.Missing == 0:
 		c.toldDone = true
 		return NotifyUserKeyed(ctx, tx, userID, notifyGarmin, "Garmin activities imported", fmt.Sprintf("%d activities are in Skadia, %d failed.", c.Counts.Present, c.Counts.Failed),
 			GarminNoticeDone, map[string]any{"present": c.Counts.Present, "failed": c.Counts.Failed})

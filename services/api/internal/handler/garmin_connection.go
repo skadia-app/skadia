@@ -251,7 +251,7 @@ func (h *Handler) ConnectGarmin(w http.ResponseWriter, r *http.Request) {
 	if !h.requireEncryptionKey(w, r) {
 		return
 	}
-	if err := h.garmin().Connect(r.Context(), userID, key, expires, since); err != nil {
+	if err := h.garmin().Connect(r.Context(), userID, key, expires, since, false); err != nil {
 		writeGarminError(w, r, err)
 		return
 	}

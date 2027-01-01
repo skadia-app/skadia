@@ -2,14 +2,15 @@ package database
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 )
 
-// When to fetch the activities of a Garmin account. These methods only change
-// the connection in memory. Its row is locked meanwhile, and c.now is the time of
-// the database right after that.
+// When to fetch from a Garmin account. These methods only change the connection
+// in memory. Its row is locked meanwhile, and c.now is the time of the database
+// right after that.
 
 const (
 	garminShortestWait = time.Minute
@@ -26,9 +27,21 @@ const (
 	garminKeyAttempts = 2
 )
 
-// garminDueSQL holds for a connection c whose account u has to be fetched now.
-var garminDueSQL = `c.selection_confirmed AND NOT c.paused AND c.key_rejections < ` + strconv.Itoa(garminKeyAttempts) + ` AND u.is_active AND u.deleted_at IS NULL
-	AND (c.throttled_until IS NULL OR c.throttled_until <= clock_timestamp()) AND c.next_fetch_at <= clock_timestamp()`
+// garminDueSQL holds for a connection c whose account u has to be fetched now. Kinds
+// of health values that only a newer server fetches do not count, because nothing
+// here would ever move their time.
+var garminDueSQL = `NOT c.paused AND c.key_rejections < ` + strconv.Itoa(garminKeyAttempts) + ` AND u.is_active AND u.deleted_at IS NULL
+	AND (c.throttled_until IS NULL OR c.throttled_until <= clock_timestamp())
+	AND (c.selection_confirmed AND c.next_fetch_at <= clock_timestamp()
+	  OR EXISTS (SELECT 1 FROM garmin_health h WHERE h.user_id = c.user_id AND h.due_at <= clock_timestamp() AND h.kind IN (` + garminKindsSQL() + `)))`
+
+func garminKindsSQL() string {
+	quoted := make([]string, len(GarminHealthKinds))
+	for i, kind := range GarminHealthKinds {
+		quoted[i] = "'" + string(kind) + "'"
+	}
+	return strings.Join(quoted, ",")
+}
 
 // garminRetries is how long after an attempt an entry is tried again. After one
 // more that is over.
@@ -59,7 +72,14 @@ func (c *GarminConnection) acted() {
 	c.Change = uuid.NewString()
 	if !c.Paused {
 		c.failures, c.throttles, c.Problem, c.NextFetchAt = 0, 0, "", &c.now
+		for i := range c.Health {
+			h := &c.Health[i]
+			if h.ReadAt = nil; h.Problem != "" {
+				h.Problem, h.RetryAt = "", nil
+			}
+		}
 	}
+	c.scheduleHealth(c.now)
 }
 
 // ReplaceKey stores another key of the same Garmin account.
@@ -78,10 +98,26 @@ func (c *GarminConnection) keyWorks(asked bool) {
 	c.keyRejections, c.toldKey = 0, false
 }
 
+// NextFetch returns when the next fetch is due, nil if it waits for the account.
+func (c *GarminConnection) NextFetch() *time.Time {
+	if c.Paused || c.NeedsKey() {
+		return nil
+	}
+	var next *time.Time
+	if c.Confirmed {
+		next = c.NextFetchAt
+	}
+	for _, h := range c.Health {
+		next = earlier(next, h.dueAt)
+	}
+	return next
+}
+
 // FetchDue tells that there is something to fetch since the connection was read
 // for a change.
 func (c *GarminConnection) FetchDue() bool {
-	return c.Confirmed && !c.Paused && !c.NeedsKey() && c.NextFetchAt != nil && !c.NextFetchAt.After(c.now)
+	next := c.NextFetch()
+	return next != nil && !next.After(c.now)
 }
 
 // NeedsKey tells that only another key helps.
@@ -102,16 +138,21 @@ func (c *GarminConnection) throttle(stated time.Duration) {
 // this stays and counts as a failure.
 func (c *GarminConnection) begin() {
 	c.failures++
-	c.after(c.backoff())
-	if c.Counts == nil || c.Counts.Missing == 0 {
-		c.NewActivities = 0
+	c.countsAnew = c.Counts == nil || c.Counts.Missing == 0
+	retry := c.now.Add(c.backoff())
+	if c.Activities = c.Confirmed && c.NextFetchAt != nil && !c.NextFetchAt.After(c.now); c.Activities {
+		c.NextFetchAt = &retry
 	}
+	c.scheduleHealth(retry)
 }
 
 // settled counts an entry that is no longer missing.
 func (c *GarminConnection) settled(present, created bool) {
 	c.failures, c.throttles = 0, 0
 	if present && created {
+		if c.countsAnew {
+			c.NewActivities, c.countsAnew = 0, false
+		}
 		c.NewActivities++
 	}
 	if c.Counts == nil {
@@ -127,11 +168,6 @@ func (c *GarminConnection) settled(present, created bool) {
 
 func (c *GarminConnection) backoff() time.Duration {
 	return doubled(garminFirstBackoff, garminLastBackoff, c.failures-1)
-}
-
-func (c *GarminConnection) after(wait time.Duration) {
-	next := c.now.Add(wait)
-	c.NextFetchAt = &next
 }
 
 // GarminFetchEnd is how a fetch ended.
@@ -164,42 +200,51 @@ const (
 	GarminProblemOtherImport   = "other_import" // another import of the account runs
 )
 
-// finish notes how the fetch ended that began at started, and when the next one
-// is due. retry is when a failed entry can be tried again, nil for never.
-func (c *GarminConnection) finish(end GarminFetchEnd, problem string, started time.Time, retry *time.Time) {
+// finish notes how the fetch ended that began with the connection fetch, and when
+// the next one is due. retry is when a failed entry can be tried again, nil for
+// never.
+func (c *GarminConnection) finish(end GarminFetchEnd, problem string, fetch *GarminConnection, retry *time.Time) {
 	c.Problem = problem
 	if end != GarminFetchDone && end != GarminFetchDisrupted {
 		c.failures = max(0, c.failures-1)
 	}
+	var wait time.Duration
 	switch end {
 	case GarminFetchDone:
-		c.failures, c.throttles, c.FetchedAt = 0, 0, &c.now
-		c.NextFetchAt = c.regularly(started)
-		if retry != nil && (c.NextFetchAt == nil || retry.Before(*c.NextFetchAt)) {
-			c.NextFetchAt = retry
-		}
+		c.failures, c.throttles = 0, 0
+	case GarminFetchDisrupted:
+		c.failures = max(1, c.failures)
+		wait = c.backoff()
+	case GarminFetchKeyRejected:
+		c.keyRejections++
+		wait = garminKeyBackoff
+	case GarminFetchKeyUnreadable:
+		wait = time.Hour
+	case GarminFetchWaits, GarminFetchCancelled:
+		wait = garminFirstBackoff
+	case GarminFetchThrottled, GarminFetchShutdown:
+	}
+	earliest := c.now.Add(wait)
+	c.scheduleHealth(earliest)
+	if !fetch.Activities {
+		return
+	}
+	switch {
+	case fetch.ActivitiesDone:
+		c.FetchedAt = &c.now
+		c.NextFetchAt = earlier(c.regularly(fetch.now), retry)
 		if c.Counts != nil && c.Counts.Missing > 0 {
 			c.NextFetchAt = &c.now
 		}
-	case GarminFetchDisrupted:
-		c.failures = max(1, c.failures)
-		c.after(c.backoff())
-	case GarminFetchThrottled, GarminFetchShutdown:
-		c.NextFetchAt = &c.now
-	case GarminFetchKeyRejected:
-		c.keyRejections++
-		if c.after(garminKeyBackoff); c.NeedsKey() {
-			c.NextFetchAt = nil
-		}
-	case GarminFetchKeyUnreadable:
-		c.after(time.Hour)
-	case GarminFetchWaits:
-		c.after(garminFirstBackoff)
-	case GarminFetchCancelled:
-		c.NextFetchAt = c.regularly(started)
-		if earliest := c.now.Add(garminFirstBackoff); c.NextFetchAt != nil && c.NextFetchAt.Before(earliest) {
-			c.NextFetchAt = &earliest
-		}
+	case end == GarminFetchCancelled:
+		c.NextFetchAt = c.regularly(fetch.now)
+	case c.NeedsKey():
+		c.NextFetchAt = nil
+	default:
+		c.NextFetchAt = &earliest
+	}
+	if c.NextFetchAt != nil && c.NextFetchAt.Before(earliest) {
+		c.NextFetchAt = &earliest
 	}
 }
 
