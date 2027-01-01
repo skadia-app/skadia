@@ -26,8 +26,8 @@ const REVIEW_LINKS: Record<string, string> = {
   id_taken: '/activities',
 }
 
-/** Notes on deleted activities. There is no page to settle them on. */
-const LEFT_OUT = new Set(['deleted', 'legs_kept'])
+/** Notes on what the account has deleted. There is no page to settle them on. */
+const LEFT_OUT = new Set(['deleted', 'route_deleted', 'legs_kept'])
 
 /** Reasons why items were not imported that have a text. */
 const FAILURES = new Set([
