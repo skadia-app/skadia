@@ -243,7 +243,7 @@ func TestValueCheckKey_SiblingWindowContext(t *testing.T) {
 	}
 
 	step("sibling lift restore", func() {
-		if _, err := db.RestoreLiftCandidate(ctx, userID, liftA); err != nil {
+		if _, _, err := db.RestoreLiftCandidate(ctx, userID, liftA); err != nil {
 			t.Fatalf("restore: %v", err)
 		}
 	}, true)

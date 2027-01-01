@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -34,6 +35,9 @@ func newLiftDecisionEnv(t *testing.T) *liftDecisionEnv {
 	const osmID, line = int64(9_000_000_005_101), "LINESTRING(6 31.5, 6.004 31.5)"
 	owner := testdb.Open(t)
 	pool, accounts := strict.Open(t)
+	seedActivityStopsTestWay(t, owner) // lifts from map data need an imported map
+	capabilities.InvalidateCache()
+	t.Cleanup(capabilities.InvalidateCache)
 	e := &liftDecisionEnv{
 		h:      &Handler{DB: &database.DB{Pool: pool, Accounts: accounts}, Config: &HandlerConfig{DeploymentProfile: "full"}},
 		owner:  owner,
@@ -147,6 +151,51 @@ func (e *liftDecisionEnv) recalculate(t *testing.T) string {
 	return waitForJobEnd(t, e.h.DB.Pool, job)
 }
 
+// A lift from map data that was rejected loses its ride with the next
+// processing. Once restored, it counts again as soon as it is confirmed.
+func TestRestoredLiftFromMapDataCountsAgain(t *testing.T) {
+	e := newLiftDecisionEnv(t)
+	lift := e.rejectProcessed(t)
+	if rec := e.call(t, e.h.RestoreLiftCandidate, lift); rec.Code != http.StatusNoContent {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if got := e.lifts(t); len(got) != 1 || got[0].Rejected || got[0].Confirmed || !got[0].HasEffort {
+		t.Errorf("lifts after the restoration = %+v, want one open lift with its ride", got)
+	}
+	if err := e.h.DB.ConfirmAllLiftCandidates(e.ctx, e.userID, e.activityID); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.counted(t); n != 1 {
+		t.Errorf("%d lifts counted after the confirmation, want 1", n)
+	}
+}
+
+// Where the lifts from map data cannot be detected, a restored one stays,
+// although nothing can store its ride.
+func TestRestoredLiftStaysWithoutADetection(t *testing.T) {
+	for name, turnOff := range map[string]func(*testing.T, *liftDecisionEnv){
+		"all detection off": func(t *testing.T, e *liftDecisionEnv) {
+			e.exec(t, `UPDATE user_enrichment_settings SET enable_lift_detection = false WHERE user_id = $1`, e.userID)
+		},
+		"map lifts off for the activity": func(t *testing.T, e *liftDecisionEnv) {
+			e.exec(t, `UPDATE activities SET lift_detection_osm_override = false WHERE id = $1`, e.activityID)
+		},
+		"no map data": func(_ *testing.T, e *liftDecisionEnv) { e.h.Config.DeploymentProfile = "core" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newLiftDecisionEnv(t)
+			lift := e.rejectProcessed(t)
+			turnOff(t, e)
+			if rec := e.call(t, e.h.RestoreLiftCandidate, lift); rec.Code != http.StatusNoContent {
+				t.Fatalf("status %d: %s", rec.Code, rec.Body)
+			}
+			if got := e.lifts(t); len(got) != 1 || got[0].ID != lift || got[0].Rejected {
+				t.Errorf("lifts = %+v, want the restored one", got)
+			}
+		})
+	}
+}
+
 // rows returns the stored lifts except one, with all their columns.
 func (e *liftDecisionEnv) rows(t *testing.T, except string) []string {
 	t.Helper()
@@ -159,6 +208,178 @@ func (e *liftDecisionEnv) rows(t *testing.T, except string) []string {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// rejectProcessed rejects the lift from map data and processes the activity,
+// which removes its ride, and returns the id of the lift.
+func (e *liftDecisionEnv) rejectProcessed(t *testing.T) string {
+	t.Helper()
+	e.process(t)
+	if err := e.h.DB.RejectAllLiftCandidates(e.ctx, e.userID, e.activityID); err != nil {
+		t.Fatal(err)
+	}
+	e.process(t)
+	got := e.lifts(t)
+	if len(got) != 1 || !got[0].Rejected || got[0].HasEffort {
+		t.Fatalf("lifts after the processing = %+v, want the rejected one without a ride", got)
+	}
+	return got[0].ID
+}
+
+// liftMeters returns the lift totals of the activity and the ascent of its ride.
+func (e *liftDecisionEnv) liftMeters(t *testing.T) (out [3]float64) {
+	t.Helper()
+	if err := e.owner.QueryRow(t.Context(), `
+		SELECT a.lift_ascent_m, a.lift_descent_m, (SELECT SUM(elevation_gain_m) FROM segment_efforts WHERE activity_id = a.id AND superseded_at IS NULL)
+		FROM activities a WHERE a.id = $1`, e.activityID).Scan(&out[0], &out[1], &out[2]); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// A later detection can find the ride of a rejected lift with other times and
+// store it as a new lift. Once the rejected one is restored, both belong to this
+// ride, and its meters still count once.
+func TestRestoredLiftOfAnotherDetectionCountsOnce(t *testing.T) {
+	e := newLiftDecisionEnv(t)
+	lift := e.rejectProcessed(t)
+	e.exec(t, `UPDATE activity_lift_candidates SET started_at = started_at + interval '8 seconds' WHERE id = $1`, lift)
+	e.process(t)
+	if got := e.lifts(t); len(got) != 2 || got[0].Rejected || !got[0].HasEffort || got[1].ID != lift || got[1].HasEffort {
+		t.Fatalf("thin fixture: lifts = %+v", got)
+	}
+	if err := e.h.DB.ConfirmAllLiftCandidates(e.ctx, e.userID, e.activityID); err != nil {
+		t.Fatal(err)
+	}
+	before := e.liftMeters(t)
+	if before[0] < 40 || before[2] != before[0] {
+		t.Fatalf("thin fixture: meters = %v", before)
+	}
+	if rec := e.call(t, e.h.RestoreLiftCandidate, lift); rec.Code != http.StatusNoContent {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	for _, step := range []string{"restored", "confirmed"} {
+		if got := e.lifts(t); len(got) != 2 || !got[1].HasEffort || e.counted(t) != 1 {
+			t.Errorf("%s: lifts = %+v, %d counted; want two lifts of one ride", step, got, e.counted(t))
+		}
+		if got := e.liftMeters(t); got != before {
+			t.Errorf("%s: meters = %v, want %v", step, got, before)
+		}
+		if err := e.h.DB.ConfirmAllLiftCandidates(e.ctx, e.userID, e.activityID); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A restored lift gets the meters of its ride, also if an earlier version
+// calculated them.
+func TestRestoredLiftGetsItsMeters(t *testing.T) {
+	e := newLiftDecisionEnv(t)
+	lift := e.rejectProcessed(t)
+	e.exec(t, `UPDATE activity_lift_candidates SET ascent_m = 999, meters_due_at = NULL WHERE id = $1`, lift)
+	if rec := e.call(t, e.h.RestoreLiftCandidate, lift); rec.Code != http.StatusNoContent {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if err := e.h.DB.ConfirmAllLiftCandidates(e.ctx, e.userID, e.activityID); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.liftMeters(t); got[0] < 40 || got[0] > 50 || got[2] != got[0] {
+		t.Errorf("meters = %v, want the 50 m of the recording", got)
+	}
+}
+
+// Restoring a lift only stores the ride of this one. A detection of today would
+// not find the others again: one was found by the heuristic, which is off now,
+// one is on a lift the map no longer has, and one is open.
+func TestRestoringALiftChangesNoOther(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change string
+		stored bool
+	}{
+		"heuristic off":       {`UPDATE user_enrichment_settings SET enable_lift_detection_heuristic = false WHERE user_id = $1`, true},
+		"lift not in the map": {`UPDATE osm_lifts SET geom = ST_Translate(geom, 0.5, 0.5) WHERE osm_id = 9000000005101 AND $1::uuid IS NOT NULL`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newLiftDecisionEnv(t)
+			lift := e.rejectProcessed(t)
+			fixture := &database.DB{Pool: e.owner}
+			confirmed := insertHeuristicUnconfirmed(t, fixture, e.activityID, e.startedAt.Add(10*time.Minute))
+			e.exec(t, `UPDATE activity_lift_candidates SET confirmed = true WHERE id = $1`, confirmed)
+			insertHeuristicUnconfirmed(t, fixture, e.activityID, e.startedAt.Add(20*time.Minute))
+			gone := insertTestSegment(t, e.owner, e.userID, TestSegmentOpts{Track: "LINESTRING(6 31.6, 6.004 31.6)", SegmentType: "lift"})
+			t.Cleanup(func() { _, _ = e.owner.Exec(context.Background(), `DELETE FROM segments WHERE id = $1`, gone) })
+			e.exec(t, `UPDATE segments SET osm_lift_id = 9000000005102 WHERE id = $1`, gone)
+			e.exec(t, `INSERT INTO segment_efforts (id, activity_id, segment_id, segment_version_id, user_id, started_at, elapsed_time_s, distance_m, elevation_gain_m, sport_type, in_leaderboard, is_lift_segment_match)
+				SELECT '00000000-0000-4000-8000-000000005102', $1, $2, v.id, $3, $4, 120, 380, 60, 'alpine_skiing', false, true FROM segment_versions v WHERE v.segment_id = $2`,
+				e.activityID, gone, e.userID, e.startedAt.Add(30*time.Minute))
+			e.exec(t, `INSERT INTO activity_lift_candidates (activity_id, started_at, ended_at, duration_s, ascent_m, descent_m, distance_m, confidence, source, confirmed, segment_effort_id)
+				VALUES ($1, $2, $3, 120, 60, 0, 380, 'high', 'osm', true, '00000000-0000-4000-8000-000000005102')`,
+				e.activityID, e.startedAt.Add(30*time.Minute), e.startedAt.Add(32*time.Minute))
+			if err := e.h.DB.RecomputeLiftStats(e.ctx, e.userID, e.activityID); err != nil {
+				t.Fatal(err)
+			}
+			if n := e.counted(t); n != 2 {
+				t.Fatalf("thin fixture: %d lifts counted", n)
+			}
+			e.exec(t, `UPDATE activity_lift_candidates SET meters_due_at = NULL WHERE activity_id = $1 AND id <> $2`, e.activityID, lift)
+			e.exec(t, tc.change, e.userID)
+			before := e.rows(t, lift)
+
+			if rec := e.call(t, e.h.RestoreLiftCandidate, lift); rec.Code != http.StatusNoContent {
+				t.Fatalf("status %d: %s", rec.Code, rec.Body)
+			}
+			if after := e.rows(t, lift); !slices.Equal(after, before) {
+				t.Errorf("the other lifts changed:\n%v\n%v", before, after)
+			}
+			got := e.lifts(t)
+			if len(got) != 4 || got[0].ID != lift || got[0].Rejected || got[0].Confirmed || got[0].HasEffort != tc.stored {
+				t.Errorf("restored lift = %+v, want it open, with its ride: %t", got, tc.stored)
+			}
+			if n := e.counted(t); n != 2 {
+				t.Errorf("%d lifts counted, want 2", n)
+			}
+			if err := e.h.DB.ConfirmLiftCandidate(e.ctx, e.userID, lift, e.activityID); err != nil {
+				t.Fatal(err)
+			}
+			if n, want := e.counted(t), map[bool]int{true: 3, false: 2}[tc.stored]; n != want {
+				t.Errorf("%d lifts counted after the confirmation, want %d", n, want)
+			}
+		})
+	}
+}
+
+// A restored lift whose ride could not be stored can be restored once more. A
+// confirmation in between counts then.
+func TestRestoringALiftCanBeRepeated(t *testing.T) {
+	e := newLiftDecisionEnv(t)
+	lift := e.rejectProcessed(t)
+	fn := "refuse_ride_" + randomHex(6)
+	e.exec(t, `CREATE FUNCTION public.`+fn+`() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic failure'; END $$`)
+	t.Cleanup(func() { _, _ = e.owner.Exec(context.Background(), `DROP FUNCTION IF EXISTS public.`+fn+`() CASCADE`) })
+	e.exec(t, `CREATE TRIGGER `+fn+` BEFORE UPDATE OF segment_effort_id ON activity_lift_candidates FOR EACH ROW
+		WHEN (NEW.activity_id = '`+e.activityID+`') EXECUTE FUNCTION public.`+fn+`()`)
+	if rec := e.call(t, e.h.RestoreLiftCandidate, lift); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if got := e.lifts(t); len(got) != 1 || got[0].Rejected || got[0].HasEffort {
+		t.Fatalf("lifts after the failure = %+v, want the open one without a ride", got)
+	}
+	if err := e.h.DB.ConfirmLiftCandidate(e.ctx, e.userID, lift, e.activityID); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(t, `DROP FUNCTION public.`+fn+`() CASCADE`)
+	if n := e.counted(t); n != 0 {
+		t.Fatalf("%d lifts counted without a ride", n)
+	}
+	if rec := e.call(t, e.h.RestoreLiftCandidate, lift); rec.Code != http.StatusNoContent {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if got := e.lifts(t); len(got) != 1 || !got[0].Confirmed || !got[0].HasEffort || e.counted(t) != 1 {
+		t.Errorf("lifts = %+v, %d counted; want the confirmed one with its ride", got, e.counted(t))
+	}
+	if rec := e.call(t, e.h.RestoreLiftCandidate, lift); rec.Code != http.StatusNotFound {
+		t.Errorf("status %d with nothing to restore, want 404", rec.Code)
+	}
 }
 
 // While a new detection runs, which will discard the decisions, no decision is

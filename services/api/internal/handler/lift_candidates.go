@@ -534,7 +534,7 @@ func (h *Handler) RecalculateActivityLifts(w http.ResponseWriter, r *http.Reques
 	}
 
 	dbaccount.Go(jobCtx, func(jobCtx context.Context) {
-		if err := h.detectLiftsAgain(jobCtx, userID, activityID, true); err != nil {
+		if err := h.detectLiftsAgain(jobCtx, userID, activityID, ""); err != nil {
 			slog.Warn("recalculate lifts: detection failed, the stored lifts stay",
 				"activity_id", activityID, "error", err)
 			_ = h.DB.CompleteBackgroundJob(jobs, jobID, true, publicerr.Text(err))
@@ -557,13 +557,15 @@ func isLiftRecomputeUniqueViolation(err error) bool {
 	return pgErr.Code == "23505" && pgErr.ConstraintName == "idx_bg_jobs_one_lift_recompute"
 }
 
-// detectLiftsAgain runs the lift detection alone, because the user asked for it.
-// With discardDecisions it forgets which lifts were confirmed or rejected. If it
-// cannot run, it changes nothing and returns enrichment.ErrNoLiftDetection.
+// detectLiftsAgain runs the lift detection alone, because the user asked for it,
+// and forgets which lifts were confirmed or rejected. With onlyLift, the id of a
+// lift from map data, it only stores the ride of this lift again and changes no
+// other one. If it cannot run, it changes nothing and returns
+// enrichment.ErrNoLiftDetection.
 //
 // It holds the lock of imports and recalculations, so that it neither reads a
 // recording that is being replaced nor stores lifts of the earlier one.
-func (h *Handler) detectLiftsAgain(ctx context.Context, userID, activityID string, discardDecisions bool) error {
+func (h *Handler) detectLiftsAgain(ctx context.Context, userID, activityID, onlyLift string) error {
 	release, err := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
 	if err != nil {
 		return fmt.Errorf("detect lifts again: %w", err)
@@ -580,7 +582,8 @@ func (h *Handler) detectLiftsAgain(ctx context.Context, userID, activityID strin
 	return enrichment.RunStreamEnrichment(ctx, h.DB, userID, activityID, enrichment.StreamEnrichmentSettings{
 		EnableLiftDetection:  settings.EnableLiftDetection,
 		RequireLifts:         true,
-		DiscardLiftDecisions: discardDecisions,
+		OnlyLift:             onlyLift,
+		DiscardLiftDecisions: onlyLift == "",
 		FailOnModuleError:    true,
 		ForceDisableOSMSnap:  !mapData,
 	})
@@ -589,10 +592,13 @@ func (h *Handler) detectLiftsAgain(ctx context.Context, userID, activityID strin
 // RestoreLiftCandidate handles POST /api/v1/lift-candidates/{id}/restore.
 //
 // Clears the rejected_by_user flag on a soft-rejected candidate and returns it
-// to the review queue with confirmed=false.
+// to the review queue with confirmed=false. A processing in between removed the
+// ride of a rejected lift from map data. The detection then stores this ride
+// again and touches no other lift. If that fails or needs a detection that is
+// switched off, the lift stays without a ride and the call can be repeated.
 //
 // Owner check is enforced inside the DB layer via a JOIN to activities.
-// 0-row UPDATE (wrong owner, already-non-rejected, missing row) → 404.
+// 0-row UPDATE (wrong owner, nothing to restore, missing row) → 404.
 //
 // regression case. Phase 6.3.1.2 bullet 5.
 func (h *Handler) RestoreLiftCandidate(w http.ResponseWriter, r *http.Request) {
@@ -601,7 +607,7 @@ func (h *Handler) RestoreLiftCandidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	candID := chi.URLParam(r, "id")
-	activityID, err := h.DB.RestoreLiftCandidate(r.Context(), userID, candID)
+	activityID, lostEffort, err := h.DB.RestoreLiftCandidate(r.Context(), userID, candID)
 	if err != nil {
 		if refuseDuringDetection(w, r, err) {
 			return
@@ -614,6 +620,15 @@ func (h *Handler) RestoreLiftCandidate(w http.ResponseWriter, r *http.Request) {
 		slog.Error("restore lift candidate failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "", r.URL.Path)
 		return
+	}
+	if lostEffort {
+		// Not cut short by a client that leaves: the lift is restored already.
+		err := h.detectLiftsAgain(context.WithoutCancel(r.Context()), userID, activityID, candID)
+		if err != nil && !errors.Is(err, enrichment.ErrNoLiftDetection) {
+			slog.Error("restore lift candidate: detection failed", "activity_id", activityID, "error", err)
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "lift restored, but the detection of its ride failed", r.URL.Path)
+			return
+		}
 	}
 	h.finishLiftChange(w, r, activityID, userID)
 }

@@ -299,55 +299,57 @@ func (db *DB) UnconfirmLiftCandidate(ctx context.Context, userID, candidateID, a
 //
 // The owner check uses a JOIN to activities so a wrong-owner candidateID
 // produces a 0-row UPDATE → pgx.ErrNoRows → 404. The same WHERE clause
-// also enforces "must currently be rejected" (rejected_by_user = true) —
-// restoring a non-rejected row is a no-op that returns 404 so the
-// frontend can surface a stale-state error.
+// also enforces that there is something to restore: the lift is rejected, or
+// it lacks its ride from map data, because storing that failed or was not
+// possible before. Otherwise it returns 404 so the frontend can surface a
+// stale-state error.
 //
 // Returns the activity_id of the restored candidate so the handler can
-// recompute aggregates and re-fire rules.
+// recompute aggregates and re-fire rules. lostEffort says that the ride of the
+// lift from map data was removed while it was rejected: it does not count, also
+// not after a confirmation, until the detection has stored the ride again.
 //
 // lift review workflow
-func (db *DB) RestoreLiftCandidate(ctx context.Context, userID, candidateID string) (string, error) {
+func (db *DB) RestoreLiftCandidate(ctx context.Context, userID, candidateID string) (activityID string, lostEffort bool, err error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
-		return "", fmt.Errorf("restore lift candidate: begin tx: %w", err)
+		return "", false, fmt.Errorf("restore lift candidate: begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
 	if err := lockActivityOfLiftTx(ctx, tx, userID, candidateID); err != nil {
-		return "", err
+		return "", false, err
 	}
-	// The WHERE clause enforces owner + must-be-rejected; either failure
-	// surfaces as ErrNoRows.
-	var activityID string
+	// The WHERE clause enforces the owner and that something is to be restored;
+	// either failure surfaces as ErrNoRows.
 	if err := tx.QueryRow(ctx, `
 		UPDATE activity_lift_candidates alc
-		SET    rejected_by_user = false,
-		       confirmed = false
+		SET    confirmed = alc.confirmed AND NOT alc.rejected_by_user,
+		       rejected_by_user = false
 		FROM   activities a
 		WHERE  alc.id = $1
 		  AND  a.id = alc.activity_id
 		  AND  a.user_id = $2
-		  AND  alc.rejected_by_user = true
-		RETURNING alc.activity_id
-	`, candidateID, userID).Scan(&activityID); err != nil {
-		return "", err
+		  AND  (alc.rejected_by_user OR alc.source = 'osm' AND alc.segment_effort_id IS NULL)
+		RETURNING alc.activity_id, alc.source = 'osm' AND alc.segment_effort_id IS NULL
+	`, candidateID, userID).Scan(&activityID, &lostEffort); err != nil {
+		return "", false, err
 	}
 
 	gearIDs, _, err := db.recomputeLiftStatsTx(ctx, tx, userID, activityID)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	// Lifts are check inputs of the governed totals.
 	if _, err := enqueueValueRecheckIDsTx(ctx, tx, []string{activityID}, false); err != nil {
-		return "", err
+		return "", false, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return "", fmt.Errorf("restore lift candidate: commit: %w", err)
+		return "", false, fmt.Errorf("restore lift candidate: commit: %w", err)
 	}
 	db.afterLiftStatsCommit(ctx, userID, activityID, gearIDs)
 	db.StartQueuedRecompute(ctx, userID)
-	return activityID, nil
+	return activityID, lostEffort, nil
 }
 
 // CopyLiftDecisionsTx gives the second part of a split the lifts of activityID

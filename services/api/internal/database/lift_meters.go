@@ -92,7 +92,7 @@ func (db *DB) RecomputeLiftMeters(ctx context.Context, userID, activityID string
 	if err := LockSegmentEffortReplacementTx(ctx, tx, activityID, userID); err != nil {
 		return fmt.Errorf("recompute lift meters: %w", err)
 	}
-	if err := lockCurrentEffortsTx(ctx, tx, "se.activity_id = $1", activityID); err != nil {
+	if err := LockActivityEffortsTx(ctx, tx, activityID); err != nil {
 		return fmt.Errorf("recompute lift meters: %w", err)
 	}
 	if err := RecomputeLiftMetersTx(ctx, tx, userID, activityID); err != nil {
@@ -119,6 +119,12 @@ func (db *DB) RecomputeLiftMeters(ctx context.Context, userID, activityID string
 	return nil
 }
 
+// LockActivityEffortsTx locks the current efforts of an activity. The caller
+// holds the activity (LockSegmentEffortReplacementTx).
+func LockActivityEffortsTx(ctx context.Context, tx pgx.Tx, activityID string) error {
+	return lockCurrentEffortsTx(ctx, tx, "se.activity_id = $1", activityID)
+}
+
 // liftRideWindow is a stored ride. line holds the ends of its lift, nil without
 // a segment effort.
 type liftRideWindow struct {
@@ -129,7 +135,7 @@ type liftRideWindow struct {
 
 // RecomputeLiftMetersTx calculates the ascent and descent of the stored lift
 // rides of an activity that are due from its recording and gives the segment
-// effort of a ride the ascent of its parts. The meters are the share of the ride
+// effort of a ride the ascent of its parts (liftRideMetersSQL). The meters are the share of the ride
 // in the ascent and descent of the whole activity, calculated like those
 // (valuecheck.RangeTotals), so noise of the altitude does not add up. Only the
 // ride itself counts, not the ways around it (lifts.RideBounds).
@@ -166,11 +172,7 @@ func RecomputeLiftMetersTx(ctx context.Context, tx pgx.Tx, userID, activityID st
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE segment_efforts e SET elevation_gain_m = r.ascent_m
-		FROM (
-			SELECT segment_effort_id AS id, SUM(ascent_m) AS ascent_m FROM activity_lift_candidates
-			WHERE activity_id = $1 AND segment_effort_id IS NOT NULL
-			GROUP BY segment_effort_id
-		) r
+		FROM (`+liftRideMetersSQL("$1")+`) r
 		WHERE e.activity_id = $1 AND e.id = r.id AND e.superseded_at IS NULL
 		  AND e.elevation_gain_m IS DISTINCT FROM r.ascent_m`, activityID); err != nil {
 		return fmt.Errorf("store the ascent of lift efforts: %w", err)

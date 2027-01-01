@@ -184,17 +184,14 @@ func (o recomputeOpts) needsDerivedRecompute(aggregatesChanged bool) bool {
 // knows its ascent. se.is_reverse says how the map draws the lift and nothing
 // about up or down.
 func countedSnappedLiftsSQL(activity string) string {
-	recorded := func(column string) string {
-		return `(SELECT SUM(alc.` + column + `) FROM activity_lift_candidates alc
-		        WHERE alc.segment_effort_id = se.id AND alc.activity_id = se.activity_id)`
-	}
 	return `
 		SELECT se.started_at, se.started_at + make_interval(secs => se.elapsed_time_s) AS ended_at,
 		       se.elapsed_time_s AS duration_s, se.distance_m,
-		       COALESCE(` + recorded("ascent_m") + `, se.elevation_gain_m) AS ascent_m,
-		       ` + recorded("descent_m") + ` AS descent_m
+		       COALESCE(recorded.ascent_m, se.elevation_gain_m) AS ascent_m,
+		       recorded.descent_m
 		FROM segment_efforts se
 		JOIN segments s ON s.id = se.segment_id
+		LEFT JOIN (` + liftRideMetersSQL(activity) + `) recorded ON recorded.id = se.id
 		WHERE se.activity_id = ` + activity + ` AND ` + ImportedLiftSQL("s") + `
 		  AND se.superseded_at IS NULL
 		  AND (
@@ -209,6 +206,31 @@ func countedSnappedLiftsSQL(activity string) string {
 				WHERE alc.segment_effort_id = se.id AND alc.activity_id = se.activity_id
 			)
 		  )`
+}
+
+// liftRideMetersSQL selects the ascent and descent of the rides of an activity
+// on imported lifts, by the id of the effort: the sum of their lifts. Lifts of
+// one ride can overlap if a later detection found the ride with other times.
+// The time they share counts for the earliest one, and the others contribute
+// the share of their meters that belongs to the rest of their time.
+func liftRideMetersSQL(activity string) string {
+	return `
+		SELECT part.segment_effort_id AS id,
+		       SUM(part.ascent_m * part.share) AS ascent_m, SUM(part.descent_m * part.share) AS descent_m
+		FROM (
+			SELECT lift.segment_effort_id, lift.ascent_m, lift.descent_m,
+			       CASE WHEN lift.counted_until > lift.started_at
+			            THEN GREATEST(EXTRACT(EPOCH FROM lift.ended_at - lift.counted_until) / NULLIF(EXTRACT(EPOCH FROM lift.ended_at - lift.started_at), 0), 0)::float8
+			            ELSE 1 END AS share
+			FROM (
+				SELECT alc.segment_effort_id, alc.started_at, alc.ended_at, alc.ascent_m, alc.descent_m,
+				       MAX(alc.ended_at) OVER (PARTITION BY alc.segment_effort_id ORDER BY alc.started_at, alc.id
+				                               ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS counted_until
+				FROM activity_lift_candidates alc
+				WHERE alc.activity_id = ` + activity + ` AND alc.segment_effort_id IS NOT NULL
+			) lift
+		) part
+		GROUP BY part.segment_effort_id`
 }
 
 // liftNotRejectedSQL returns the condition that the ride of lift, an alias of

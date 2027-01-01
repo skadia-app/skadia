@@ -741,7 +741,7 @@ func TestDetectLiftsAgain_SettingsErrorPropagates(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if err := h.detectLiftsAgain(ctx, userID, activityID, true); err == nil {
+	if err := h.detectLiftsAgain(ctx, userID, activityID, ""); err == nil {
 		t.Fatal("detectLiftsAgain returned nil for settings load failure")
 	}
 }

@@ -223,6 +223,10 @@ type StreamEnrichmentSettings struct {
 	// stored lifts stay and the result is ErrNoLiftDetection.
 	RequireLifts bool
 
+	// OnlyLift limits the detection to the ride of this stored lift from map data
+	// (its id) and leaves all other lifts as they are. It goes with RequireLifts.
+	OnlyLift string
+
 	// DiscardLiftDecisions forgets the confirmed and rejected lifts as soon as
 	// the new ones are stored.
 	DiscardLiftDecisions bool
@@ -272,6 +276,7 @@ func (s StreamEnrichmentSettings) liftRun() liftRun {
 		forceDisableOSMSnap: s.ForceDisableOSMSnap,
 		replace:             s.ReplaceLifts,
 		require:             s.RequireLifts,
+		onlyLift:            s.OnlyLift,
 		discardDecisions:    s.DiscardLiftDecisions,
 		segments:            s.Segments,
 		derivedFollows:      s.DerivedFollows,
