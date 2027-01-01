@@ -1,4 +1,4 @@
-package importutil
+package photofile
 
 import (
 	"bytes"

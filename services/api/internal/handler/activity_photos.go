@@ -29,6 +29,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/outbound"
+	"github.com/skadia-app/skadia/services/api/internal/photofile"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/storedfile"
 )
@@ -76,20 +77,7 @@ func (h *Handler) UploadActivityPhoto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Magic-byte detection: determine actual content type from file bytes,
-	// ignoring the client-supplied header to prevent content-type spoofing.
-	sniff := data
-	if len(sniff) > 512 {
-		sniff = sniff[:512]
-	}
-	ct := http.DetectContentType(sniff)
-
-	// Fall back to the file extension when http.DetectContentType does not identify media.
-	// This covers HEIC/JXL/AVIF and some videos that sniff as application/octet-stream.
-	if ct == "application/octet-stream" || ct == "application/zip" {
-		ct = contentTypeFromExtension(strings.ToLower(header.Filename))
-	}
-
+	ct := uploadedMediaType(data, header.Filename)
 	if !strings.HasPrefix(ct, "image/") && !strings.HasPrefix(ct, "video/") {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "only images and videos are allowed", r.URL.Path)
 		return
@@ -736,34 +724,16 @@ func setPhotoURLs(p *model.ActivityPhoto) {
 	p.PreviewURL = base + "/preview"
 }
 
-// contentTypeFromExtension gibt den MIME-Type anhand der Dateiendung zurück.
-// Wird als Fallback genutzt wenn http.DetectContentType() application/octet-stream liefert
-// (z.B. HEIC, JXL, einige Video-Formate).
-func contentTypeFromExtension(filename string) string {
-	dot := strings.LastIndex(filename, ".")
-	if dot < 0 {
+// uploadedMediaType is photofile.DetectMediaType for a file that the client
+// sends; the Content-Type it claims does not count. Uploads accept a file by
+// its type, so one that only its name calls a JPEG, PNG or WebP image stays
+// unknown, as does an empty one: these formats always begin with a signature.
+func uploadedMediaType(data []byte, filename string) string {
+	ct, named := photofile.DetectMediaType(data, filename)
+	if named && (len(data) == 0 || ct == "image/jpeg" || ct == "image/png" || ct == "image/webp") {
 		return "application/octet-stream"
 	}
-	switch filename[dot:] {
-	case ".heic", ".heif":
-		return "image/heic"
-	case ".jxl":
-		return "image/jxl"
-	case ".avif":
-		return "image/avif"
-	case ".mp4", ".m4v":
-		return "video/mp4"
-	case ".mov":
-		return "video/quicktime"
-	case ".avi":
-		return "video/x-msvideo"
-	case ".mkv":
-		return "video/x-matroska"
-	case ".webm":
-		return "video/webm"
-	default:
-		return "application/octet-stream"
-	}
+	return ct
 }
 
 // fileExtForContentType gibt die passende Dateiendung (inkl. Punkt) für einen Content-Type zurück.

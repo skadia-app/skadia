@@ -376,7 +376,7 @@ func TestStravaStorageAndMediaDiagnostics(t *testing.T) {
 	const second = ",1002,\"14.08.2019, 09:00:00\"," + secretSport + "," + title + ",,3600,,Secret Shoes\n"
 	svc := newTestImportService(t, db)
 	src := writeTestStravaExport(t, header+first, "", map[string]string{
-		"media/" + video: "malformed video",
+		"media/" + video: "\x00malformed video",
 		"media.csv":      "Medien-Dateiname,Medienunterschrift\nmedia/" + video + ",Caption\n",
 	})
 	params := ImportParams{Source: src, DB: db, UserID: user, ImportService: svc, Options: importer.ImportOptions{ConflictStrategy: importer.StrategySkip}}

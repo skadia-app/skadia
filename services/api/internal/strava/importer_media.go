@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/photofile"
 )
 
 // MediaImporter imports photos from the Strava export's media/ directory.
@@ -77,7 +77,7 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 		data, err := params.Source.ReadFile(relPath)
 		// Keep failed reads visible in the owner's history. If reading fails,
 		// the extension still distinguishes a video from a photo.
-		contentType := detectMediaContentType(data, relPath)
+		contentType, _ := photofile.DetectMediaType(data, relPath)
 		isVideo := isVideoContentType(contentType)
 		importType := model.ImportTypePhoto
 		if isVideo {
@@ -97,7 +97,7 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 		var takenAt *time.Time
 		var lat, lng *float64
 		if !isVideo {
-			takenAt, lat, lng = importutil.ExtractEXIF(data, contentType)
+			takenAt, lat, lng = photofile.ExtractEXIF(data, contentType)
 		}
 
 		// Primary: look up activity via activities.csv Medien mapping
@@ -255,40 +255,6 @@ func mediaUUID(relPath string) string {
 	base := filepath.Base(relPath)
 	ext := filepath.Ext(base)
 	return strings.TrimSuffix(base, ext)
-}
-
-// detectMediaContentType determines the MIME type from file bytes, falling back to
-// extension-based detection for formats that http.DetectContentType cannot identify
-// (HEIC, JXL, some video containers).
-func detectMediaContentType(data []byte, filename string) string {
-	// Use at most 512 bytes for sniffing (http.DetectContentType requirement).
-	sniff := data
-	if len(sniff) > 512 {
-		sniff = sniff[:512]
-	}
-	ct := http.DetectContentType(sniff)
-
-	if ct == "application/octet-stream" || ct == "text/plain; charset=utf-8" {
-		switch strings.ToLower(filepath.Ext(filename)) {
-		case ".heic", ".heif":
-			return "image/heic"
-		case ".jxl":
-			return "image/jxl"
-		case ".avif":
-			return "image/avif"
-		case ".mp4", ".m4v":
-			return "video/mp4"
-		case ".mov":
-			return "video/quicktime"
-		case ".avi":
-			return "video/x-msvideo"
-		case ".mkv":
-			return "video/x-matroska"
-		case ".webm":
-			return "video/webm"
-		}
-	}
-	return ct
 }
 
 // isVideoContentType reports whether the given MIME type represents a video.

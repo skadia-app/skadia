@@ -7,13 +7,13 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/imageutil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/photofile"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
@@ -261,17 +261,9 @@ func (s *Service) ProcessOrphanPhoto(ctx context.Context, userID string, photoBy
 		return &OrphanResult{Status: "duplicate"}, nil
 	}
 
-	// Determine content type
 	ct := meta.ContentType
 	if ct == "" {
-		sniff := photoBytes
-		if len(sniff) > 512 {
-			sniff = sniff[:512]
-		}
-		ct = http.DetectContentType(sniff)
-		if ct == "application/octet-stream" || ct == "application/zip" {
-			ct = contentTypeFromFilename(meta.OriginalFilename)
-		}
+		ct, _ = photofile.DetectMediaType(photoBytes, meta.OriginalFilename)
 	}
 
 	// Generate thumbnail (200px) for the queue preview

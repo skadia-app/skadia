@@ -86,7 +86,7 @@ func (h *Handler) UploadMedia(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		ct := detectUploadedMediaContentType(fileHeader.Filename, data)
+		ct := uploadedMediaType(data, fileHeader.Filename)
 
 		var res mediaUploadResult
 		switch {
@@ -288,18 +288,6 @@ func mediaPhotoQueueMetadata(takenAt *time.Time, lat, lng *float64, locationSour
 		meta["location_source"] = *locationSource
 	}
 	return meta
-}
-
-func detectUploadedMediaContentType(filename string, data []byte) string {
-	sniff := data
-	if len(sniff) > 512 {
-		sniff = sniff[:512]
-	}
-	ct := http.DetectContentType(sniff)
-	if ct == "application/octet-stream" || ct == "application/zip" {
-		ct = contentTypeFromExtension(strings.ToLower(filename))
-	}
-	return ct
 }
 
 // queueMediaFile stores the file via ShadowFS and creates an import_queue entry for manual review.

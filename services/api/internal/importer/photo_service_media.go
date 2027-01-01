@@ -8,13 +8,13 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"log/slog"
-	"net/http"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/imageutil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/phash"
+	"github.com/skadia-app/skadia/services/api/internal/photofile"
 	_ "golang.org/x/image/tiff"
 	_ "golang.org/x/image/webp"
 )
@@ -29,18 +29,10 @@ type activityPhotoMedia struct {
 }
 
 func inspectActivityPhoto(ctx context.Context, photoBytes []byte, meta PhotoMetadata) activityPhotoMedia {
-	// 2. Determine content type: trust meta.ContentType if provided; otherwise sniff bytes.
+	// 2. The source usually had to know the type already.
 	ct := meta.ContentType
 	if ct == "" {
-		sniff := photoBytes
-		if len(sniff) > 512 {
-			sniff = sniff[:512]
-		}
-		ct = http.DetectContentType(sniff)
-		// Fallback for HEIC/JXL/AVIF/video that returns application/octet-stream.
-		if ct == "application/octet-stream" || ct == "application/zip" {
-			ct = contentTypeFromFilename(meta.OriginalFilename)
-		}
+		ct, _ = photofile.DetectMediaType(photoBytes, meta.OriginalFilename)
 	}
 	ext := fileExtFromContentType(ct, meta.OriginalFilename)
 
@@ -195,35 +187,6 @@ func buildActivityPhotoDerivatives(ctx context.Context, photoBytes []byte, ct, e
 		}
 	}
 	return thumbData, previewData
-}
-
-// contentTypeFromFilename derives a MIME type from a filename's extension.
-// Used as fallback when http.DetectContentType returns application/octet-stream.
-func contentTypeFromFilename(filename string) string {
-	dot := strings.LastIndex(filename, ".")
-	if dot < 0 {
-		return "application/octet-stream"
-	}
-	switch strings.ToLower(filename[dot:]) {
-	case ".heic", ".heif":
-		return "image/heic"
-	case ".jxl":
-		return "image/jxl"
-	case ".avif":
-		return "image/avif"
-	case ".mp4", ".m4v":
-		return "video/mp4"
-	case ".mov":
-		return "video/quicktime"
-	case ".avi":
-		return "video/x-msvideo"
-	case ".mkv":
-		return "video/x-matroska"
-	case ".webm":
-		return "video/webm"
-	default:
-		return "application/octet-stream"
-	}
 }
 
 // fileExtFromContentType returns the canonical file extension (with dot) for a content type.
