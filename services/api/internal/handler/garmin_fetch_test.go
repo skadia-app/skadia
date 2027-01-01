@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/garminapi/garmintest"
-	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -27,7 +26,7 @@ func (f garminFixture) withFetches() {
 // wantFetch tells whether a fetch was requested since the last call.
 func (f garminFixture) wantFetch(step string, want bool) {
 	f.Helper()
-	tag, err := f.h.DB.Pool.Exec(f.Context(), `DELETE FROM task_schedules WHERE user_id = $1 AND task_key = $2 AND next_run_at <= now()`, f.user, GarminFetchTaskKey)
+	tag, err := f.db.Exec(f.Context(), `DELETE FROM task_schedules WHERE user_id = $1 AND task_key = $2 AND next_run_at <= now()`, f.user, GarminFetchTaskKey)
 	if err != nil || tag.RowsAffected() > 1 || (tag.RowsAffected() == 1) != want {
 		f.Errorf("%s: %d fetches requested, %v, want one: %v", step, tag.RowsAffected(), err, want)
 	}
@@ -35,7 +34,7 @@ func (f garminFixture) wantFetch(step string, want bool) {
 
 func (f garminFixture) exec(sql string, args ...any) {
 	f.Helper()
-	if _, err := f.h.DB.Pool.Exec(f.Context(), sql, append([]any{f.user}, args...)...); err != nil {
+	if _, err := f.db.Exec(f.Context(), sql, append([]any{f.user}, args...)...); err != nil {
 		f.Fatal(err)
 	}
 }
@@ -44,7 +43,7 @@ func (f garminFixture) failures() (failures []garminFailureResponse) {
 	f.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
-	f.h.GetGarminConnection(rec, req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, f.user)))
+	f.h.GetGarminConnection(rec, req.WithContext(f.account()))
 	answer := struct {
 		Failures *[]garminFailureResponse `json:"failures"`
 	}{&failures}
@@ -89,12 +88,12 @@ func TestGarminActionsStartFetch(t *testing.T) {
 	f.call(f.h.PatchGarminConnection, `{"paused":false}`, http.StatusOK, "")
 	f.wantFetch("continued", true)
 
-	if err := f.h.StartDueGarminFetches(t.Context()); err != nil {
+	if err := f.h.StartDueGarminFetches(dbaccount.System(t.Context(), dbaccount.Jobs)); err != nil {
 		t.Error(err)
 	}
 	f.wantFetch("due", true)
 	f.exec(`UPDATE garmin_connections SET next_fetch_at = now() + interval '1 hour' WHERE user_id = $1`)
-	if err := f.h.StartDueGarminFetches(t.Context()); err != nil {
+	if err := f.h.StartDueGarminFetches(dbaccount.System(t.Context(), dbaccount.Jobs)); err != nil {
 		t.Error(err)
 	}
 	f.call(f.h.CompareGarmin, "", http.StatusOK, "")
