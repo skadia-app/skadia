@@ -12,7 +12,8 @@
 # side, one per line. The groups and their shards:
 #   handler   handler-1 handler-2 account-modes-1
 #   database  database-1 database-2 rest-3 account-modes-2
-#   rest      rest-1 rest-2 server-takeover
+#   migrate   rest-1
+#   rest      rest-2 server-takeover
 # Shards of the race detector workflow, one in each job:
 #   handler-1 handler-2 database rest-1 rest-2 rest-3 account-modes
 #   server-takeover
@@ -83,7 +84,7 @@ internal/valuecheck 6
 
 usage() {
     echo "usage: $0 [--test-flags] <handler-1|handler-2|database[-1|-2]|rest-1|rest-2|rest-3|account-modes[-1|-2]|server-takeover>" >&2
-    echo "       $0 --shards <handler|database|rest>" >&2
+    echo "       $0 --shards <handler|database|migrate|rest>" >&2
     exit 2
 }
 
@@ -94,7 +95,9 @@ if [ "${1:-}" = "--shards" ]; then
         handler) printf '%s\n' handler-1 handler-2 account-modes-1 ;;
         # The database tests are short enough for a third shard next to them.
         database) printf '%s\n' database-1 database-2 rest-3 account-modes-2 ;;
-        rest) printf '%s\n' rest-1 rest-2 server-takeover ;;
+        # Keep the migration-heavy shard on its own runner.
+        migrate) printf '%s\n' rest-1 ;;
+        rest) printf '%s\n' rest-2 server-takeover ;;
         *) usage ;;
     esac
     exit 0

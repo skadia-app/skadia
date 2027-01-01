@@ -408,6 +408,7 @@ test_workflows_run_every_shard() {
     assert_eq "$(printf '%s\n' "$names" | wc -l)" "$(wc -l < "$TEST_ROOT/step/log")" "number of test runs for the group $group"
   done
   assert_eq "$TEST_SHARDS" "${shards% }" "shards of tests.yml"
+  assert_eq "rest-1" "$(shard --shards migrate)" "migrate runner has one shard"
 }
 
 # Run the actual workflow step: schema preparation is ordered, while a
@@ -471,7 +472,7 @@ failed account-modes-2" "$(cat "$TEST_ROOT/step/db-state/provision.log")" "all f
 # their end.
 test_step_fails_with_any_shard() {
   local group names failing rc
-  for group in database rest; do
+  for group in database migrate rest; do
     names="$(shard --shards "$group")"
     for failing in $names; do
       rc=0
