@@ -14434,6 +14434,9 @@
     "assignToLocationPlaceholder": "Attribuer à un lieu...",
     "assigning": "Attribution...",
     "assign": "Attribuer",
+    "assignSelected": "Attribuer ({{count}})",
+    "addWithoutGps": "Ajouter des activités sans GPS",
+    "assignFailed": "L’attribution n’a pas pu être terminée. Certaines activités sont peut-être déjà attribuées, ta sélection est conservée.",
     "newLocation": "Nouveau lieu",
     "locationNamePlaceholder": "Nom du lieu",
     "selectColor": "Sélectionner la couleur {{color}}",
@@ -14441,10 +14444,7 @@
     "create": "Créer",
     "createOnly": "Créer seulement",
     "placeOnMapHint_one": "Clique sur la carte pour placer le pin du lieu et attribuer {{count}} activité.",
-    "placeOnMapHint_other": "Clique sur la carte pour placer le pin du lieu et attribuer {{count}} activités.",
-    "errors": {
-      "noLocationSelected": "Aucun lieu sélectionné"
-    }
+    "placeOnMapHint_other": "Clique sur la carte pour placer le pin du lieu et attribuer {{count}} activités."
   },
   "activityQuickEditMiniMap": {
     "loadingTrack": "Chargement du track...",

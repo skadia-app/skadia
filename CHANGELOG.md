@@ -8,6 +8,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- Add activities without GPS directly from the details of a location tag on the map. The list offers the same search, sport filter and selection as the Assignment panel.
 - See measured rain across Europe on the map. Switch on Rain radar for Europe in the layer menu, choose a time from the last 24 hours or play the images, which come every five minutes. Gray areas have no data. Austria, Italy and parts of the Balkans contribute no measurements of their own, so rain can be missing there. Your browser loads the images directly from the European weather services, and only while the map is switched on. Administrators can rename the map or hide it for everybody. The existing rain radar is now called Rain radar for Germany, unless an administrator has renamed it.
 - `GET /api/v1/analytics/hrv/today` returns the average HRV of the last seven days and the normal value from the 60 days before. A value is `null` if there are too few nights.
 - `GET /api/v1/analytics/lifetime-stats` returns `lifts_deducted`, which tells for distance, ascent and descent whether the total leaves out lift rides.
@@ -142,6 +143,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- When you create a location tag from the map menu, Skadia now suggests existing tags within 200 m instead of 60 m. Dragging a pin still asks to merge only within 60 m.
 - The dashboard starts with your latest trip: its track on shaded terrain, with the elevation profile as the lower edge. Move the pointer, a finger or the arrow keys along it to see height and distance. Below are your newest activities with the shape of their tracks, readiness and HRV if they are current, everything that waits for you, and your year compared with the last one up to the same day. Switch the year between ascent and descent. Distance, ascent and descent leave out confirmed lift rides.
 - If `ENCRYPTION_KEY` is not set, the Komoot login and the settings for language models say so in your language and explain what the administrator has to add. Before, they showed an English message of the server. In the API, the answer has the code `encryption_not_configured`.
 - The control for the time of a map overlay says when some images could not be loaded or when the overlay has no data in the middle of the view, so that an empty map is not taken for one without rain.
@@ -322,6 +324,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- The Assignment panel on the map no longer shows an empty list when loading fails, and offers to try again. “Select all” applies to the visible activities and keeps a selection hidden by a filter. Activities that left the list are no longer assigned along with others.
 - Photos you upload on the page of an activity keep the time and place from the picture, also HEIC photos, and appear on the map. Before, both were lost. If the picture has no place, Skadia takes it from the track of the activity, when the photo was taken within a minute of a recorded point or during a pause in one spot. Parts you trimmed off are not used.
 - Photos whose camera stored no time zone get the right time: the time zone of the activity counts when you upload them on its page, import them from Strava or Komoot or assign them in the import queue, also if they already wait there. Before, the time zone of the server counted. While Skadia still looks for the activity of a photo, the time zone of your account counts.
 - Importing a photo again fills in a missing time and place for the activity the photo is on. Photos from Strava and Komoot no longer name the track as the source of a place that does not come from it.

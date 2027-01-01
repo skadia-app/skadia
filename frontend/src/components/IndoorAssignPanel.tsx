@@ -1,15 +1,12 @@
-import { useState, useMemo } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { fetchActivities } from '@/api/activities'
-import { createTag, syncTagLocation, assignActivitiesToTag } from '@/api/tags'
+import { createTag } from '@/api/tags'
 import type { Tag } from '@/api/tags'
-import { displayActivityTitle } from '@/lib/activityTitle'
-import { invalidateAfterTagAssignment } from '@/lib/tagInvalidation'
-import { sportLabel } from '@/lib/sportTaxonomy'
-import { supportedLanguageFrom } from '@/i18n/localizedString'
-import { fmtDate } from '@/lib/format'
 import { LocationTagFields, DEFAULT_LOCATION_TAG_COLOR } from '@/components/LocationTagFields'
+import { UnlocatedActivityList } from '@/components/UnlocatedActivityList'
+import { useAssignToLocationTag } from '@/hooks/useAssignToLocationTag'
+import { useUnlocatedActivities } from '@/hooks/useUnlocatedActivities'
 
 interface Props {
   locationTags: Tag[]
@@ -19,84 +16,26 @@ interface Props {
 }
 
 export default function IndoorAssignPanel({ locationTags, onClose, onPickLocation, onDragStateChange }: Props) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const language = supportedLanguageFrom(i18n.language)
-  const [search, setSearch] = useState('')
-  const [sportFilter, setSportFilter] = useState('')
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const list = useUnlocatedActivities()
+  const { selectedIds } = list
   const [selectedTagId, setSelectedTagId] = useState<string>('')
   const [showNewLocation, setShowNewLocation] = useState(false)
   const [newLocName, setNewLocName] = useState('')
   const [newLocColor, setNewLocColor] = useState(DEFAULT_LOCATION_TAG_COLOR)
 
-  // Fetch unlocated activities (no GPS and no manually assigned location)
-  const { data: activitiesData, isLoading } = useQuery({
-    queryKey: ['unlocated-activities'],
-    queryFn: () => fetchActivities(undefined, 100, undefined, undefined, { hasGPS: false, hasLocation: false }),
-  })
-  const activities = activitiesData?.activities ?? []
+  // Undefined again if the chosen tag is deleted meanwhile.
+  const selectedTag = locationTags.find(t => t.id === selectedTagId)
+  const assignMutation = useAssignToLocationTag()
 
-  // Client-side filtering
-  const filtered = useMemo(() => {
-    return activities.filter(act => {
-      const q = search.toLowerCase()
-      const displayTitle = displayActivityTitle(act, '')
-      const matchSearch =
-        !q || displayTitle.toLowerCase().includes(q) || (act.description ?? '').toLowerCase().includes(q)
-      const matchSport = !sportFilter || act.sport_type === sportFilter
-      return matchSearch && matchSport
-    })
-  }, [activities, search, sportFilter])
-
-  // Keep selected items at the top.
-  const sortedFiltered = useMemo(() => {
-    return [...filtered].sort((a, b) => {
-      const aSelected = selectedIds.has(a.id) ? 0 : 1
-      const bSelected = selectedIds.has(b.id) ? 0 : 1
-      return aSelected - bSelected
-    })
-  }, [filtered, selectedIds])
-
-  // Unique sport types for dropdown
-  const sportTypes = useMemo(() => {
-    const types = new Set(activities.map(a => a.sport_type).filter(Boolean))
-    return Array.from(types).sort()
-  }, [activities])
-
-  function toggleActivity(id: string) {
-    setSelectedIds(prev => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }
-
-  function toggleAll() {
-    if (selectedIds.size === filtered.length) {
-      setSelectedIds(new Set())
-    } else {
-      setSelectedIds(new Set(filtered.map(a => a.id)))
-    }
-  }
-
-  const assignMutation = useMutation({
-    mutationFn: async () => {
-      const tag = locationTags.find(t => t.id === selectedTagId)
-      if (!tag) throw new Error(t('indoorAssign.errors.noLocationSelected'))
-      await assignActivitiesToTag(tag.id, Array.from(selectedIds))
-    },
-    onSuccess: () => {
-      setSelectedIds(new Set())
-      if (selectedTagId) syncTagLocation(selectedTagId).catch(() => {})
+  function assign() {
+    if (!selectedTag) return
+    assignMutation.assign({ tagId: selectedTag.id, activityIds: Array.from(selectedIds) }, () => {
+      list.clearSelection()
       setSelectedTagId('')
-    },
-    onSettled: () => {
-      invalidateAfterTagAssignment(queryClient)
-      queryClient.invalidateQueries({ queryKey: ['unlocated-activities'] })
-    },
-  })
+    })
+  }
 
   function handleNewLocationSubmit() {
     if (!newLocName.trim()) return
@@ -212,105 +151,14 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
         </p>
       )}
 
-      {/* Search + Sport filter */}
-      <div className="px-3 py-2 space-y-2 border-b border-neutral-100 dark:border-neutral-800">
-        <input
-          type="text"
-          value={search}
-          onChange={e => setSearch(e.target.value)}
-          placeholder={t('indoorAssign.searchPlaceholder')}
-          className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 outline-none focus:border-accent-400"
-        />
-        <select
-          value={sportFilter}
-          onChange={e => setSportFilter(e.target.value)}
-          className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 outline-none focus:border-accent-400"
-        >
-          <option value="">{t('indoorAssign.allSports')}</option>
-          {sportTypes.map(s => (
-            <option key={s} value={s}>
-              {sportLabel(s, undefined, { language })}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* Activity list. In a low window the whole panel scrolls too. */}
-      <div className="min-h-32 flex-1 overflow-y-auto">
-        {isLoading ? (
-          <div className="py-8 text-center text-xs text-neutral-400">{t('common.loading')}</div>
-        ) : filtered.length === 0 ? (
-          <div className="py-8 text-center text-xs text-neutral-400">{t('indoorAssign.empty')}</div>
-        ) : (
-          <>
-            <div className="px-3 py-1.5 border-b border-neutral-100 dark:border-neutral-800">
-              <label className="flex items-center gap-2 cursor-pointer text-xs text-neutral-500 dark:text-neutral-400">
-                <input
-                  type="checkbox"
-                  checked={selectedIds.size === filtered.length && filtered.length > 0}
-                  ref={el => {
-                    if (el) el.indeterminate = selectedIds.size > 0 && selectedIds.size < filtered.length
-                  }}
-                  onChange={toggleAll}
-                  className="w-3 h-3 rounded"
-                />
-                {t('indoorAssign.selectAll', { count: filtered.length })}
-              </label>
-            </div>
-            {sortedFiltered.map(act => {
-              const displayTitle = displayActivityTitle(act, sportLabel(act.sport_type, undefined, { language }))
-              const dateStr = act.started_at
-                ? fmtDate(
-                    act.started_at,
-                    {
-                      weekday: 'short',
-                      day: '2-digit',
-                      month: '2-digit',
-                    },
-                    act.timezone,
-                    i18n.language,
-                  )
-                : ''
-              const dur = act.elapsed_time_s
-                ? `${Math.floor(act.elapsed_time_s / 3600)}h ${Math.floor((act.elapsed_time_s % 3600) / 60)}m`
-                : ''
-              return (
-                <label
-                  key={act.id}
-                  draggable
-                  onDragStart={e => handleItemDragStart(e, act.id)}
-                  onDragEnd={handleDragEnd}
-                  className="flex items-start gap-2 px-3 py-2 select-none cursor-grab active:cursor-grabbing hover:bg-neutral-50 dark:hover:bg-neutral-800/30 border-b border-neutral-50 dark:border-neutral-800/50 last:border-0"
-                >
-                  <input
-                    type="checkbox"
-                    checked={selectedIds.has(act.id)}
-                    onChange={() => toggleActivity(act.id)}
-                    className="w-3.5 h-3.5 rounded mt-0.5 flex-shrink-0"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-medium text-neutral-800 dark:text-neutral-200 truncate">
-                      {displayTitle}
-                    </div>
-                    <div className="text-xs text-neutral-400 flex items-center gap-1.5 mt-0.5 flex-wrap">
-                      <span>{sportLabel(act.sport_type, undefined, { language })}</span>
-                      {dateStr && <span>{dateStr}</span>}
-                      {dur && <span>{dur}</span>}
-                    </div>
-                  </div>
-                </label>
-              )
-            })}
-          </>
-        )}
-      </div>
+      <UnlocatedActivityList list={list} onDragStart={handleItemDragStart} onDragEnd={handleDragEnd} />
 
       {/* Assignment section */}
       <div className="border-t border-neutral-100 dark:border-neutral-800 px-3 py-3 space-y-2">
         {!showNewLocation ? (
           <>
             <select
-              value={selectedTagId}
+              value={selectedTag?.id ?? ''}
               onChange={e => setSelectedTagId(e.target.value)}
               className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 outline-none focus:border-accent-400"
             >
@@ -322,8 +170,8 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
               ))}
             </select>
             <button
-              onClick={() => assignMutation.mutate()}
-              disabled={selectedIds.size === 0 || !selectedTagId || assignMutation.isPending}
+              onClick={assign}
+              disabled={selectedIds.size === 0 || !selectedTag || assignMutation.isPending}
               className="w-full py-1.5 text-xs font-medium rounded-lg bg-accent-DEFAULT text-white hover:bg-accent-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
             >
               {assignMutation.isPending ? t('indoorAssign.assigning') : t('indoorAssign.assign')}
@@ -376,8 +224,8 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
         )}
 
         {assignMutation.error && (
-          <p className="text-xs text-rose-500">
-            {t('common.error')}: {(assignMutation.error as Error).message}
+          <p role="alert" className="text-xs text-rose-500">
+            {t('indoorAssign.assignFailed')}
           </p>
         )}
       </div>

@@ -14434,6 +14434,9 @@
     "assignToLocationPlaceholder": "Assign to location...",
     "assigning": "Assigning...",
     "assign": "Assign",
+    "assignSelected": "Assign ({{count}})",
+    "addWithoutGps": "Add activities without GPS",
+    "assignFailed": "The assignment could not be completed. Some activities may already be assigned, your selection is kept.",
     "newLocation": "New location",
     "locationNamePlaceholder": "Location name",
     "selectColor": "Select color {{color}}",
@@ -14441,10 +14444,7 @@
     "create": "Create",
     "createOnly": "Create only",
     "placeOnMapHint_one": "Click the map to place the location pin and assign {{count}} activity.",
-    "placeOnMapHint_other": "Click the map to place the location pin and assign {{count}} activities.",
-    "errors": {
-      "noLocationSelected": "No location selected"
-    }
+    "placeOnMapHint_other": "Click the map to place the location pin and assign {{count}} activities."
   },
   "activityQuickEditMiniMap": {
     "loadingTrack": "Loading track...",

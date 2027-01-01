@@ -14434,6 +14434,9 @@
     "assignToLocationPlaceholder": "An Standort zuweisen...",
     "assigning": "Zuweisen...",
     "assign": "Zuweisen",
+    "assignSelected": "Zuweisen ({{count}})",
+    "addWithoutGps": "Aktivitäten ohne GPS hinzufügen",
+    "assignFailed": "Das Zuweisen wurde nicht abgeschlossen. Einige Aktivitäten sind eventuell schon zugewiesen, deine Auswahl bleibt erhalten.",
     "newLocation": "Neuer Standort",
     "locationNamePlaceholder": "Name des Standorts",
     "selectColor": "Farbe {{color}} auswählen",
@@ -14441,10 +14444,7 @@
     "create": "Erstellen",
     "createOnly": "Nur erstellen",
     "placeOnMapHint_one": "Klick auf die Karte setzt den Standort-Pin und weist {{count}} Aktivität zu.",
-    "placeOnMapHint_other": "Klick auf die Karte setzt den Standort-Pin und weist {{count}} Aktivitäten zu.",
-    "errors": {
-      "noLocationSelected": "Kein Standort ausgewählt"
-    }
+    "placeOnMapHint_other": "Klick auf die Karte setzt den Standort-Pin und weist {{count}} Aktivitäten zu."
   },
   "activityQuickEditMiniMap": {
     "loadingTrack": "Track wird geladen...",

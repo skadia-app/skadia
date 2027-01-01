@@ -5,7 +5,12 @@ import { ApiError, apiClient } from '@/api/client'
 import type { Tag } from '@/api/tags'
 import { i18n } from '@/i18n/i18n'
 import { resetAuthSession, useAuthSessionRevision } from '@/lib/authSession'
-import { EARTH_RADIUS_M, findNearbyLocationTags } from '@/lib/geoUtils'
+import {
+  EARTH_RADIUS_M,
+  findNearbyLocationTags,
+  LOCATION_TAG_MERGE_RADIUS_M,
+  LOCATION_TAG_SUGGESTION_RADIUS_M,
+} from '@/lib/geoUtils'
 import { ToastProvider, useToast } from '@/lib/toast'
 import { LocationDialogs } from './LocationDialogs'
 import type { MapRef } from './mapRef'
@@ -75,9 +80,9 @@ function Page({ visible }: { visible: boolean }) {
   )
 }
 
-function open({ initial = true, visible = false } = {}) {
+function open({ initial = true, visible = false, tags = [oldTag] } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
-  if (initial) client.setQueryData(['tags'], [oldTag])
+  if (initial) client.setQueryData(['tags'], tags)
   render(
     <QueryClientProvider client={client}>
       <ToastProvider>
@@ -102,14 +107,17 @@ beforeEach(async () => {
 })
 afterEach(cleanup)
 
-it('orders all pins within 60 m by distance, name and ID and skips the dragged pin', () => {
-  const at = (meters: number, name: string, id = name) => ({
-    ...oldTag,
-    lat: ((meters / EARTH_RADIUS_M) * 180) / Math.PI,
-    name,
-    id,
-  })
+const at = (meters: number, name: string, id = name) => ({
+  ...oldTag,
+  lat: ((meters / EARTH_RADIUS_M) * 180) / Math.PI,
+  name,
+  id,
+})
+
+it('orders all pins within the radius by distance, name and ID and skips the dragged pin', () => {
   const tags = [
+    at(200.01, 'Too far'),
+    at(200, 'Suggested'),
     at(60.01, 'Far'),
     at(60, 'Edge'),
     at(1, 'A', 'b'),
@@ -118,14 +126,18 @@ it('orders all pins within 60 m by distance, name and ID and skips the dragged p
     oldTag,
     { ...oldTag, lat: null, id: 'other' },
   ]
-  expect(findNearbyLocationTags(point.lat, point.lng, tags).map(row => row.tag.id)).toEqual([
-    'existing',
-    'a',
-    'b',
-    'B',
-    'Edge',
-  ])
-  expect(findNearbyLocationTags(point.lat, point.lng, tags, oldTag.id)[0].tag.id).toBe('a')
+  const ids = (radiusM: number, excludeId?: string) =>
+    findNearbyLocationTags(point.lat, point.lng, tags, radiusM, excludeId).map(row => row.tag.id)
+  const close = ['existing', 'a', 'b', 'B', 'Edge']
+  expect(ids(LOCATION_TAG_MERGE_RADIUS_M)).toEqual(close)
+  expect(ids(LOCATION_TAG_SUGGESTION_RADIUS_M)).toEqual([...close, 'Far', 'Suggested'])
+  expect(ids(LOCATION_TAG_MERGE_RADIUS_M, oldTag.id)[0]).toBe('a')
+})
+
+it('suggests a pin 150 m away but none beyond the radius', () => {
+  open({ tags: [at(150, 'Across the road'), at(250, 'Next village')] })
+  expect(screen.getByText('Across the road')).toBeTruthy()
+  expect(screen.queryByText('Next village')).toBeNull()
 })
 
 it('keeps the name when Escape dismisses the color picker', () => {
