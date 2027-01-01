@@ -47,8 +47,7 @@ func DryRunRuleTool() *Tool {
 func RegisterRulePreviewTools(reg *Registry) { reg.Register(DryRunRuleTool()) }
 
 // previewConnWait limits how long one rule preview waits for application
-// connections while it holds its reader. An activity selection preview takes
-// the two pools in the opposite order.
+// connections while it holds its reader, which others then have to wait for.
 const previewConnWait = 5 * time.Second
 
 // rulePreviewReads answers what the restricted role cannot read. Only these

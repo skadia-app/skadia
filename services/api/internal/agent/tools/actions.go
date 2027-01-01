@@ -133,7 +133,7 @@ func (e *ExecutionEnvelope) prepareAction(ctx context.Context, req ConfirmableAc
 	if result := preparedPayload.ImmediateResult; result != nil {
 		claimed, existing, err = e.audit().ClaimFinishedAssignment(ctx, auditRow, actionDetailJSON(req.Caller, "", "", result))
 	} else {
-		claimed, existing, err = e.audit().ClaimPendingChecked(ctx, auditRow, preparedPayload.checkPending)
+		claimed, existing, err = e.claimPending(ctx, auditRow, preparedPayload.checkPending)
 	}
 	if err != nil {
 		return nil, err
@@ -193,6 +193,19 @@ func (e *ExecutionEnvelope) prepareAction(ctx context.Context, req ConfirmableAc
 		Response:      response,
 		Impact:        impact,
 	}, nil
+}
+
+// claimPending reserves the entry of a call and runs the optional check on it.
+func (e *ExecutionEnvelope) claimPending(ctx context.Context, row database.AgentAuditRow, open openPendingCheck) (bool, *database.AgentAuditRow, error) {
+	if open == nil {
+		return e.audit().ClaimPending(ctx, row)
+	}
+	check, done, err := open(dbaccount.AsReadOnly(ctx))
+	if err != nil {
+		return false, nil, err
+	}
+	defer done()
+	return e.audit().ClaimPendingChecked(ctx, row, func(call context.Context) error { return check(dbaccount.AsReadOnly(call)) })
 }
 
 // finishedRepeat returns the finished action a call repeats, nil if there is
@@ -751,9 +764,7 @@ func (e *ExecutionEnvelope) preparePayload(ctx context.Context, tool *Tool, prep
 			out.SummaryParams = prepared.SummaryParams
 			out.Preview = prepared.Preview
 			out.RequireManualConfirm = prepared.RequireManualConfirm
-			if check := prepared.checkPending; check != nil {
-				out.checkPending = func(call context.Context) error { return check(dbaccount.AsReadOnly(call)) }
-			}
+			out.checkPending = prepared.checkPending
 			out.ImmediateResult = prepared.ImmediateResult
 		}
 	}

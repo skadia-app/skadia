@@ -298,6 +298,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - A request in chat that you do not answer in time ends as expired. On a busy server it could end with an unknown outcome.
 - If the database fails while tags are checked before merging, Skadia reports an error instead of a conflict with a rule.
+- Saving a health value in chat and checking a rule at the same time no longer hold each other up when few database connections are free.
 - A ride may deviate from the line of a segment by 30 m at every latitude. The limit used to shrink with the distance from the equator, to about 20 m in the Alps, so rides with less exact GPS were missing. Recalculate a segment to find earlier rides.
 - A ride no longer counts for a segment if it leaves out a long straight part, for example the straight road back of a loop. Times already found stay until the segment is recalculated or the activity is processed again.
 - Importing a segment no longer skips it because of an existing one that passes the same points but takes a different way between them.

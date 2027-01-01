@@ -252,9 +252,14 @@ func prepareRecordHealthMetric(_ context.Context, deps *Deps, userID string, raw
 	summary := a.summary()
 	return &PreparedWrite{
 		Args: args, RequireManualConfirm: a.Override, Summary: summary.Text, SummaryParams: summary.Params,
-		checkPending: func(ctx context.Context) error {
-			err := withReadonlyPoolUserTx(ctx, pool, userID, func(tx pgx.Tx) error { return a.apply(ctx, tx, userID, nil) })
-			return healthMetricError(a.MetricKind, err)
+		checkPending: func(ctx context.Context) (func(context.Context) error, func(), error) {
+			// Each statement of the check reads what is committed when it runs.
+			tx, err := beginReadonlyPoolUserTx(ctx, pool, userID, pgx.TxOptions{IsoLevel: pgx.ReadCommitted, AccessMode: pgx.ReadOnly})
+			if err != nil {
+				return nil, nil, healthMetricError(a.MetricKind, err)
+			}
+			return func(ctx context.Context) error { return healthMetricError(a.MetricKind, a.apply(ctx, tx, userID, nil)) },
+				func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }, nil
 		},
 	}, nil
 }

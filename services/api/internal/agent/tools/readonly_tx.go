@@ -49,23 +49,34 @@ func withReadonlyPoolUserRepeatableReadTx(ctx context.Context, pool *pgxpool.Poo
 }
 
 func withReadonlyPoolUserTxOptions(ctx context.Context, pool *pgxpool.Pool, userID string, opts pgx.TxOptions, fn func(pgx.Tx) error) error {
-	if pool == nil {
-		return agent.ReaderUnavailableError{}
-	}
-	tx, err := pool.BeginTx(ctx, opts)
+	tx, err := beginReadonlyPoolUserTx(ctx, pool, userID, opts)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if trimmed := strings.TrimSpace(userID); trimmed != "" {
-		if err := dbaccount.SetAccount(ctx, tx, trimmed); err != nil {
-			return fmt.Errorf("set local rls context: %w", err)
-		}
-	}
 	if err := fn(tx); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// beginReadonlyPoolUserTx is for a reader that stays open across other work.
+// The caller ends it.
+func beginReadonlyPoolUserTx(ctx context.Context, pool *pgxpool.Pool, userID string, opts pgx.TxOptions) (pgx.Tx, error) {
+	if pool == nil {
+		return nil, agent.ReaderUnavailableError{}
+	}
+	tx, err := pool.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	if trimmed := strings.TrimSpace(userID); trimmed != "" {
+		if err := dbaccount.SetAccount(ctx, tx, trimmed); err != nil {
+			_ = tx.Rollback(context.WithoutCancel(ctx))
+			return nil, fmt.Errorf("set local rls context: %w", err)
+		}
+	}
+	return tx, nil
 }
 
 func queryRowsForUser(ctx context.Context, deps *Deps, userID, sql string, args ...any) ([]map[string]any, error) {

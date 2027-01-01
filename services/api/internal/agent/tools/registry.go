@@ -148,10 +148,17 @@ type WriteSummary struct {
 	Params map[string]any
 }
 
+// openPendingCheck opens the reader of a check, before the entry of the call is
+// reserved. Whoever needs both pools takes the reader first and then a
+// connection of the application: nobody who holds one of those may wait for a
+// reader, or the two could block each other. The check then runs under the lock
+// of the entry and sees what is committed at that moment. done frees the reader.
+type openPendingCheck func(context.Context) (check func(context.Context) error, done func(), err error)
+
 type PreparedWrite struct {
 	// checkPending checks current state before a new or pending confirmation.
 	// Completed calls replay the result bound to their normalized arguments.
-	checkPending func(context.Context) error
+	checkPending openPendingCheck
 	// ImmediateResult is set only for a newly completed, unchanged assignment.
 	ImmediateResult      map[string]any
 	RequireManualConfirm bool
