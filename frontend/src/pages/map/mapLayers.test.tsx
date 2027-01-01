@@ -6,7 +6,12 @@ import { countingRefreshInvalidation, invalidateAfterCountingEdit } from '@/lib/
 import { allCounted } from '@/test/activityCounting'
 import { testHeatmapLoads } from '@/test/heatmapTiles'
 import type { ReactNode } from 'react'
-import { createPropertyExpression, latest, type StylePropertySpecification } from '@maplibre/maplibre-gl-style-spec'
+import {
+  Color,
+  createPropertyExpression,
+  latest,
+  type StylePropertySpecification,
+} from '@maplibre/maplibre-gl-style-spec'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { act, renderHook, waitFor } from '@testing-library/react'
@@ -43,24 +48,32 @@ vi.mock('@/api/customMaps', async importOriginal => ({
   ]),
 }))
 
+function expectPaintAtZooms(
+  property: 'line-width' | 'line-blur' | 'line-opacity',
+  value: unknown,
+  stops: readonly (readonly [zoom: number, expected: number])[],
+) {
+  const parsed = createPropertyExpression(value, property, latest.paint_line[property] as StylePropertySpecification)
+  if (parsed.result !== 'success') throw new Error(JSON.stringify(parsed.value))
+  expect(parsed.value.kind).toBe('camera')
+  for (const [zoom, expected] of stops) {
+    expect(parsed.value.evaluate({ zoom }), `${property} at zoom ${zoom}`).toBeCloseTo(expected, 8)
+  }
+}
+
 function expectZoomPaint(
   property: 'line-width' | 'line-blur' | 'line-opacity',
   value: unknown,
   low: number,
   high: number,
 ) {
-  const parsed = createPropertyExpression(value, property, latest.paint_line[property] as StylePropertySpecification)
-  if (parsed.result !== 'success') throw new Error(JSON.stringify(parsed.value))
-  expect(parsed.value.kind).toBe('camera')
-  for (const [zoom, expected] of [
+  expectPaintAtZooms(property, value, [
     [6, low],
     [8, low],
     [9.5, (low + high) / 2],
     [11, high],
     [16, high],
-  ]) {
-    expect(parsed.value.evaluate({ zoom }), `${property} at zoom ${zoom}`).toBeCloseTo(expected, 8)
-  }
+  ])
 }
 
 const noSportColors = {}
@@ -390,22 +403,57 @@ describe('map page layers', () => {
     expect(new URL(address(['b', 'a'])).searchParams.get('exclude_gear')).toBe('a,b')
   })
 
-  it('narrows and brightens all five heatmap layers when zoomed out', () => {
+  it('blends all five heatmap layers from the far to the near style', () => {
     const { mapRef, linePaint } = mapFixture()
     addHeatmapLayers(mapRef.current!, buildHeatmapTileUrl('first'), '#123456')
+    const expectBlend = (
+      property: 'line-width' | 'line-blur' | 'line-opacity',
+      value: unknown,
+      [far, near]: readonly [number, number],
+      lowFactor: number,
+    ) =>
+      expectPaintAtZooms(property, value, [
+        [6, far * lowFactor],
+        [8, far * lowFactor],
+        [12, far],
+        [13, (far + near) / 2],
+        [14, near],
+        [16, near],
+      ])
     for (const [id, width, blur, opacity] of [
-      ['heatmap-glow-outer', 16, 8, 0.1],
-      ['heatmap-glow-mid', 9, 4, 0.15],
-      ['heatmap-base', 4, 0, 0.28],
-      ['heatmap-bright', 2, 0, 0.2],
-      ['heatmap-hot', 1, 0, 0.12],
+      ['heatmap-glow-outer', [13, 16], [6, 8], [0.08, 0.1]],
+      ['heatmap-glow-mid', [7, 9], [3, 4], [0.18, 0.15]],
+      ['heatmap-base', [3.2, 4], [0, 0], [0.42, 0.28]],
+      ['heatmap-bright', [2.4, 2], [0, 0], [0.12, 0.2]],
+      ['heatmap-hot', [1.6, 1], [0, 0], [0.1, 0.12]],
     ] as const) {
       const paint = linePaint(id)
-      expectZoomPaint('line-width', paint['line-width'], width * 0.75, width)
-      if (blur) expectZoomPaint('line-blur', paint['line-blur'], blur * 0.75, blur)
-      else expect(paint['line-blur']).toBe(0)
-      expectZoomPaint('line-opacity', paint['line-opacity'], opacity * 1.3, opacity)
+      expectBlend('line-width', paint['line-width'], width, 0.75)
+      expectBlend('line-blur', paint['line-blur'], blur, 0.75)
+      expectBlend('line-opacity', paint['line-opacity'], opacity, 1.3)
     }
+  })
+
+  it('keeps more of the heatmap color in the shade when zoomed out', () => {
+    const { mapRef, linePaint } = mapFixture()
+    addHeatmapLayers(mapRef.current!, buildHeatmapTileUrl('first'), '#6496c8')
+    const spec = latest.paint_line['line-color'] as StylePropertySpecification
+    for (const [id, far, near] of [
+      ['heatmap-glow-outer', '#192632', '#0f171e'],
+      ['heatmap-glow-mid', '#37536e', '#233546'],
+    ] as const) {
+      const parsed = createPropertyExpression(linePaint(id)['line-color'], 'line-color', spec)
+      if (parsed.result !== 'success') throw new Error(JSON.stringify(parsed.value))
+      for (const [zoom, expected] of [
+        [6, far],
+        [12, far],
+        [14, near],
+        [16, near],
+      ] as const) {
+        expect(String(parsed.value.evaluate({ zoom })), `${id} at zoom ${zoom}`).toBe(String(Color.parse(expected)))
+      }
+    }
+    expect(linePaint('heatmap-base')['line-color']).toBe('#6496c8')
   })
 
   it('caps track opacity at the low zoom stop before interpolating', () => {
