@@ -1985,7 +1985,7 @@
       "brouterDynamic": "Procesando BRouter",
       "discipline": "Procesando disciplina",
       "region": "Procesando región",
-      "waitingForMapData": "Esperando a que se carguen los datos del mapa",
+      "waitingForMapData": "Esperando a que terminen las operaciones con los datos cartográficos",
       "dataImportFiles": "Importando archivos",
       "dataImportProfile": "Actualizando perfil",
       "dataImportActivities": "Importando actividades",

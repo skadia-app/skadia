@@ -1985,7 +1985,7 @@
       "brouterDynamic": "Elaborazione BRouter",
       "discipline": "Elaborazione disciplina",
       "region": "Elaborazione regione",
-      "waitingForMapData": "In attesa che i dati cartografici siano caricati",
+      "waitingForMapData": "In attesa del completamento delle operazioni sui dati cartografici",
       "dataImportFiles": "Importazione file",
       "dataImportProfile": "Aggiornamento profilo",
       "dataImportActivities": "Importazione attività",
