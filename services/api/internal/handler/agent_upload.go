@@ -128,7 +128,7 @@ func (h *Handler) PrepareUpload(secret []byte) func(context.Context, string) (an
 			"max_upload_bytes": h.uploadLimit(), "max_unpacked_bytes": formats, "max_files": database.MaxAgentFiles, "max_total_bytes": database.MaxAgentFilesBytes,
 			"parallel_uploads": uploadsPerAccess, "recording_points": agentimport.MaxRecordingPoints, "route_bytes": routing.MaxGPXFileBytes, "route_points": routing.MaxGPXFilePoints,
 			"curl":         "curl -q --max-redirs 0 --fail-with-body -H 'Authorization: Upload TOKEN' --data-binary @FILE '" + address + "'",
-			"instructions": "Replace TOKEN and FILE. Never follow redirects. Retry busy later. For storage_full, import files first and allow 15 minutes after use. Unused files expire after 24 hours.",
+			"instructions": "Replace TOKEN and FILE. Never follow redirects. Retry busy later. For storage_full, use the uploaded files first and allow 15 minutes after use. Unused files expire after 24 hours.",
 		}, nil
 	}
 }

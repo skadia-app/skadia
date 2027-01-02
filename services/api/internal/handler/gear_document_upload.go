@@ -23,14 +23,13 @@ import (
 	_ "golang.org/x/image/tiff"
 	_ "golang.org/x/image/webp"
 
-	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/currencies"
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/storedfile"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
 // --- Gear Documents ---
@@ -53,7 +52,7 @@ type docUploadConfig struct {
 }
 
 // maxDocumentAmount is the largest amount the document_amount column holds.
-const maxDocumentAmount = 99_999_999.99
+const maxDocumentAmount = workshop.MaxReceiptUnits / 100.0
 
 // discardUploadedFile removes the file of a document that was not saved.
 // Older documents of the same content can share one file, so a file that
@@ -72,19 +71,15 @@ func gearDocumentTargetGone(err error) bool {
 		errors.Is(err, database.ErrServiceEventNotFound) || ok && pgErr.Code == "23503"
 }
 
-// maxDocumentBytes is the largest file of a gear document. The upload dialog
-// states the same limit (MAX_DOCUMENT_BYTES).
-const maxDocumentBytes = 30 << 20
-
 // processDocumentUpload implements the shared multipart upload pipeline used by
 // UploadGearDocument and UploadComponentDocument. It writes the HTTP response
 // directly and returns false on any error so callers can return immediately.
 func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, userID string, cfg docUploadConfig) {
 	httputil.AcceptUpload(w, r)
 	// The form around the file must not take from the size allowed for the file.
-	r.Body = http.MaxBytesReader(w, r.Body, maxDocumentBytes+1<<20)
+	r.Body = http.MaxBytesReader(w, r.Body, model.MaxGearDocumentBytes+1<<20)
 	defer removeFormFiles(r)
-	if err := r.ParseMultipartForm(maxDocumentBytes); err != nil {
+	if err := r.ParseMultipartForm(model.MaxGearDocumentBytes); err != nil {
 		if httputil.WriteUploadStalled(w, r, err) {
 			return
 		}
@@ -102,7 +97,7 @@ func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	defer file.Close()
-	if header.Size > maxDocumentBytes {
+	if header.Size > model.MaxGearDocumentBytes {
 		httputil.WriteError(w, http.StatusBadRequest, "File too large", "Maximum file size is 30MB", r.URL.Path)
 		return
 	}
@@ -150,8 +145,6 @@ func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, 
 	if strings.HasPrefix(contentType, "image/") {
 		importType = model.ImportTypePhoto
 	}
-	shouldProcessDocument := cfg.process && contentType == "application/pdf" && h.DocumentUploadedPublisher != nil &&
-		h.featureNotAvailableReasonWithContext(r.Context(), capabilities.KeyDocumentML) == ""
 	parentMetaKey := "gear_id"
 	if cfg.parentType == "gear_component" {
 		parentMetaKey = "component_id"
@@ -214,13 +207,10 @@ func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, 
 	if strings.HasPrefix(contentType, "image/") {
 		fileType = "media"
 	}
-	var storedFileID string
-	var storedFileType string
-	var storedStorageBackend string
-	var storedStoragePath string
-	var storedSizeBytes int64
+	var stored shadowfs.FileRecord
 	if h.ShadowFS != nil {
-		rec, putErr := h.ShadowFS.Put(r.Context(), shadowfs.FileEntry{
+		var putErr error
+		stored, putErr = h.ShadowFS.Put(r.Context(), shadowfs.FileEntry{
 			UserID:      userID,
 			FileType:    fileType,
 			ContentType: contentType,
@@ -239,11 +229,6 @@ func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, 
 			httputil.WriteError(w, http.StatusInternalServerError, "Upload failed", "Failed to store file", r.URL.Path)
 			return
 		}
-		storedFileID = rec.ID
-		storedFileType = rec.FileType
-		storedStorageBackend = rec.StorageBackend
-		storedStoragePath = rec.StoragePath
-		storedSizeBytes = rec.SizeBytes
 	}
 
 	doc := cfg.link
@@ -254,19 +239,14 @@ func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, 
 	doc.ContentType = contentType
 	doc.FileSizeBytes = int64(len(data))
 	doc.FileHash = &hashStr
-	if shouldProcessDocument {
-		doc.ProcessingStatus = "pending"
-	} else {
-		doc.ProcessingStatus = "idle"
-	}
 	doc.DocumentDate = documentDatePtr
 	doc.DocumentAmount = documentAmountPtr
 	doc.DocumentCurrency = documentCurrencyPtr
 
-	result, err := h.DB.InsertGearDocument(r.Context(), &doc)
+	result, err := h.storeUploadedDocument(r.Context(), &doc, stored, data, cfg.process)
 	if err != nil {
 		tracker.Error(r.Context(), err)
-		h.discardUploadedFile(r.Context(), userID, storedFileID)
+		h.discardUploadedFile(r.Context(), userID, stored.ID)
 		if gearDocumentTargetGone(err) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "equipment not found", r.URL.Path)
 			return
@@ -276,75 +256,16 @@ func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	// Persist the ShadowFS file_id on the row.
-	if storedFileID != "" {
-		if setErr := h.DB.UpdateGearDocumentFileID(r.Context(), result.ID, storedFileID); setErr != nil {
-			tracker.Error(r.Context(), setErr)
-			if _, delDocErr := h.DB.DeleteGearDocument(context.WithoutCancel(r.Context()), result.ID, userID); delDocErr != nil {
-				slog.Warn(cfg.logPrefix+": cleanup document row after file link failure failed",
-					"doc_id", result.ID, "error", delDocErr)
-			}
-			h.discardUploadedFile(r.Context(), userID, storedFileID)
-			slog.Error(cfg.logPrefix+": failed to set file_id", "doc_id", result.ID, "file_id", storedFileID, "error", setErr)
-			httputil.WriteError(w, http.StatusInternalServerError, "Database error", "Failed to save document", r.URL.Path)
-			return
-		} else {
-			result.FileID = &storedFileID
-		}
+	metadata := directDocumentImportMetadata(cfg.parentType+"_document", result.ID, stored.ID, parentMetaKey, cfg.parentID, docType, contentType, result.evaluate)
+	if result.evaluate && result.ExtractedText != nil {
+		markDirectDocumentStep(metadata, "text_extraction", "completed")
 	}
-
-	metadata := directDocumentImportMetadata(cfg.parentType+"_document", result.ID, storedFileID, parentMetaKey, cfg.parentID, docType, contentType, shouldProcessDocument)
-
-	// PDF text extraction via pdfcpu (best-effort)
-	var extractedText *string
-	var isTextPDF bool
-	if cfg.process && contentType == "application/pdf" {
-		if text := extractPDFText(r.Context(), data); text != "" {
-			extractedText = &text
-			isTextPDF = true
-			var err error
-			if shouldProcessDocument {
-				err = h.DB.UpdateGearDocumentExtractedText(r.Context(), userID, result.ID, text)
-			} else {
-				err = h.DB.UpdateGearDocumentText(r.Context(), userID, result.ID, text)
-			}
-			if err != nil {
-				slog.Warn("failed to update extracted text", "doc_id", result.ID, "error", err)
-			} else {
-				result.ExtractedText = &text
-				if shouldProcessDocument {
-					markDirectDocumentStep(metadata, "text_extraction", "completed")
-				} else {
-					result.ProcessingStatus = "processed"
-				}
-			}
-		}
-	}
-
-	// Document event (graceful - no error if unavailable)
-	if shouldProcessDocument {
-		evt := event.DocumentUploadedEvent{
-			DocID:          result.ID,
-			GearID:         result.GearID,
-			ComponentID:    result.ComponentID,
-			UserID:         userID,
-			ContentType:    result.ContentType,
-			IsTextPDF:      isTextPDF,
-			ExtractedText:  extractedText,
-			FileID:         storedFileID,
-			FileType:       storedFileType,
-			StorageBackend: storedStorageBackend,
-			StoragePath:    storedStoragePath,
-			SizeBytes:      storedSizeBytes,
-		}
-		setDirectImportMetadata(r.Context(), tracker, metadata)
+	setDirectImportMetadata(r.Context(), tracker, metadata)
+	if !result.evaluate {
+		tracker.Completed(r.Context(), "")
+	} else {
 		tracker.Processing(r.Context())
-		if err := h.DocumentUploadedPublisher.PublishDocumentUploaded(evt); err != nil {
-			if statusErr := h.DB.UpdateGearDocumentProcessingStatus(r.Context(), userID, result.ID, "failed"); statusErr != nil {
-				slog.Warn("failed to mark document upload event failure", "doc_id", result.ID, "error", statusErr)
-			} else {
-				result.ProcessingStatus = "failed"
-			}
+		if err := h.startDocumentEvaluation(r.Context(), result); err != nil {
 			failPendingDirectDocumentSteps(metadata)
 			metadata["document_processing"] = map[string]any{
 				"status": "failed",
@@ -352,14 +273,10 @@ func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, 
 			}
 			setDirectImportMetadata(r.Context(), tracker, metadata)
 			tracker.Completed(r.Context(), "")
-			slog.Warn("failed to publish document uploaded event", "error", err)
 		}
-	} else {
-		setDirectImportMetadata(r.Context(), tracker, metadata)
-		tracker.Completed(r.Context(), "")
 	}
 
-	httputil.WriteJSON(w, http.StatusCreated, result)
+	httputil.WriteJSON(w, http.StatusCreated, result.GearDocument)
 }
 
 func (h *Handler) UploadGearDocument(w http.ResponseWriter, r *http.Request) {

@@ -37,7 +37,7 @@ func (e *ExecutionEnvelope) attemptOperation(ctx context.Context, c operationCal
 		// disconnected may still have a committed change and follow-up work.
 		probe := attempt == actionCompletionAttempts || ctx.Err() != nil
 		row, done, err := e.operationAttempt(ctx, c, check, probe)
-		if !probe && c.tool.retryWorkshop(err, done.err) {
+		if !probe && c.retryWorkshop(err, done.err) {
 			workshopAttempts++
 			if workshopAttempts >= database.WorkshopAttempts {
 				return database.AgentOperation{}, database.ErrWorkshopBusy
@@ -100,6 +100,11 @@ func (e *ExecutionEnvelope) operationAttempt(ctx context.Context, c operationCal
 	var done completedWrite
 	db := e.Deps.DB
 	f := c.filter()
+	if !probe && c.prepareErr == nil && c.payload != nil && c.payload.account != nil {
+		var closeWork func()
+		closeWork, c.prepareErr = c.payload.account.openAttempt(ctx)
+		defer closeWork()
+	}
 	tx, err := db.BeginAuditSlot(ctx, c.UserID, f.AccessID, f.CallID, true)
 	if err != nil {
 		return empty, done, err
@@ -117,7 +122,7 @@ func (e *ExecutionEnvelope) operationAttempt(ctx context.Context, c operationCal
 		return empty, done, ErrOperationUnknown
 	}
 	if c.prepareErr != nil {
-		return empty, done, c.prepareErr
+		return empty, done, e.refusedReceipt(ctx, tx, &c, c.prepareErr)
 	}
 	if c.decline {
 		old.Preview = nil
@@ -201,12 +206,19 @@ func (e *ExecutionEnvelope) executeOperation(ctx context.Context, tx pgx.Tx, c *
 	if !c.tool.Workshop && c.prepared.NeedsApproval && (c.id == 0 || c.prepared.PreviewHash != c.seen) {
 		return done, nil
 	}
-	if !c.tool.Workshop && c.payload.ImmediateResult != nil {
-		done.result = c.payload.ImmediateResult
+	finished := c.payload.ImmediateResult
+	if c.payload.account != nil {
+		var err error
+		if finished, err = c.payload.account.beginChange(ctx, tx); err != nil {
+			return done, err
+		}
+	}
+	if !c.tool.Workshop && finished != nil {
+		done.result = finished
 	} else {
 		done = e.runWrite(ctx, tx, c.tool, &row, c.payload, nil, c)
 		if done.execErr != nil {
-			return done, done.execErr
+			return done, e.refusedReceipt(ctx, tx, c, done.execErr)
 		}
 	}
 	if c.tool.Workshop && c.prepared.PreviewHash != "" {

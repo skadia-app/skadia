@@ -29,6 +29,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
+	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
 const (
@@ -42,6 +43,8 @@ type agentServer struct {
 	*accessServer
 	// routing answers the route calculations.
 	routing string
+	// library is the folder of the files that all instances share.
+	library string
 }
 
 func withTools(t *testing.T, test func(*testing.T, *agentServer)) {
@@ -59,7 +62,7 @@ func withTools(t *testing.T, test func(*testing.T, *agentServer)) {
 				t.Fatal(err)
 			}
 			t.Cleanup(db.ReadonlyPool.Close)
-			s := &agentServer{&accessServer{t: t, db: db, fixture: testdb.Open(t)}, routing.URL}
+			s := &agentServer{&accessServer{t: t, db: db, fixture: testdb.Open(t)}, routing.URL, t.TempDir()}
 			s.router = s.instance(true)
 			test(t, s)
 		})
@@ -91,6 +94,7 @@ func (s *agentServer) instance(keys bool) http.Handler {
 	return buildTestRouterWith(s.t, s.db, keys, func(cfg *config.Config, h *handler.Handler) {
 		cfg.BRouterURL, cfg.BRouterSegmentsDir, cfg.BRouterProfilesDir = s.routing, segments, profiles
 		h.Config = &handler.HandlerConfig{BRouterURL: cfg.BRouterURL}
+		h.ShadowFS = shadowfs.NewUnifiedShadowFS(s.db.Pool, shadowfs.NewLocalBackend(s.library), nil, "local", s.library, shadowfs.NewSchemaRenderer(), nil, 0, "", "", "")
 		wireAgent(h, cfg)
 		// It holds a connection of the pool that ends with the test.
 		s.t.Cleanup(h.Confirm.Close)

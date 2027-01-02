@@ -16,9 +16,12 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/event"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
@@ -120,7 +123,7 @@ func TestUploadGearDocumentSizeLimit(t *testing.T) {
 	userID := insertTestUser(t, pool)
 	gearID := insertTestGear(t, pool, userID, "Test Bike", "bike", "bike")
 	h := &Handler{DB: &database.DB{Pool: pool}, ShadowFS: newActivityPhotoStorageTestFS(t, pool)}
-	for size, want := range map[int]int{maxDocumentBytes: http.StatusCreated, maxDocumentBytes + 1: http.StatusBadRequest} {
+	for size, want := range map[int]int{model.MaxGearDocumentBytes: http.StatusCreated, model.MaxGearDocumentBytes + 1: http.StatusBadRequest} {
 		data := make([]byte, size)
 		copy(data, "%PDF-1.4\n")
 		w := httptest.NewRecorder()
@@ -340,6 +343,27 @@ func TestUploadGearPDFTracksProcessingImportLogWhenDocumentEventIsPublished(t *t
 	}
 }
 
+// The service would propose the costs of a receipt again that a program recorded.
+func TestUploadRecordedReceiptIsNotEvaluated(t *testing.T) {
+	enableMLServiceForTest(t)
+	pool := testdb.Open(t)
+	strictPool, accounts := strict.Open(t)
+	userID := insertTestUser(t, pool)
+	gearID := insertTestGear(t, pool, userID, "Test Bike", "bike", "bike")
+	pdf := []byte("%PDF-1.4\n%%EOF\n")
+	if _, err := pool.Exec(t.Context(), `INSERT INTO agent_import_origins (user_id, kind, source, external_id, access_id, file_hash, target_id, target_own, end_reason, entries)
+		VALUES ($1, 'receipt', 'example shop', '1', gen_random_uuid(), encode(sha256($2), 'hex'), gen_random_uuid(), true, 'done', '[]')`, userID, pdf); err != nil {
+		t.Fatal(err)
+	}
+	pub := &recordingDocumentPublisher{}
+	h := &Handler{DB: &database.DB{Pool: strictPool, Accounts: accounts}, ShadowFS: newActivityPhotoStorageTestFS(t, strictPool), DocumentUploadedPublisher: pub}
+	rr, req := httptest.NewRecorder(), newGearDocumentUploadRequest(t, userID, gearID, "receipt.pdf", "application/pdf", pdf, "receipt")
+	h.UploadGearDocument(rr, req.WithContext(dbaccount.As(req.Context(), userID)))
+	if rr.Code != http.StatusCreated || len(pub.events) != 0 || strings.Contains(rr.Body.String(), "pending") {
+		t.Errorf("status %d, %d evaluations: %s", rr.Code, len(pub.events), rr.Body)
+	}
+}
+
 func TestUploadGearPDFSurvivesSynchronousProcessedCallback(t *testing.T) {
 	enableMLServiceForTest(t)
 
@@ -454,32 +478,32 @@ func TestUploadGearPDFPublishFailureKeepsUploadCompleted(t *testing.T) {
 	}
 }
 
-func TestUploadGearPDFDoesNotPublishWhenFileLinkFailsAndCleansStoredFile(t *testing.T) {
+func TestUploadGearPDFDoesNotPublishWhenItIsNotStoredAndCleansFile(t *testing.T) {
 	enableMLServiceForTest(t)
 
 	pool := fusionTestPool(t)
 	if _, err := pool.Exec(context.Background(), `
-		CREATE OR REPLACE FUNCTION fail_gear_document_file_link_for_test()
+		CREATE OR REPLACE FUNCTION fail_gear_document_for_test()
 		RETURNS trigger AS $$
 		BEGIN
-			IF NEW.original_filename = 'link-fails.pdf' THEN
-				RAISE EXCEPTION 'forced gear document file_id link failure';
+			IF NEW.original_filename = 'not-stored.pdf' THEN
+				RAISE EXCEPTION 'forced gear document failure';
 			END IF;
 			RETURN NEW;
 		END
 		$$ LANGUAGE plpgsql;
-		DROP TRIGGER IF EXISTS fail_gear_document_file_link_for_test ON gear_documents;
-		CREATE TRIGGER fail_gear_document_file_link_for_test
-		BEFORE UPDATE OF file_id ON gear_documents
+		DROP TRIGGER IF EXISTS fail_gear_document_for_test ON gear_documents;
+		CREATE TRIGGER fail_gear_document_for_test
+		BEFORE INSERT ON gear_documents
 		FOR EACH ROW
-		EXECUTE FUNCTION fail_gear_document_file_link_for_test();
+		EXECUTE FUNCTION fail_gear_document_for_test();
 	`); err != nil {
-		t.Fatalf("install file-link failure trigger: %v", err)
+		t.Fatalf("install failure trigger: %v", err)
 	}
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `
-			DROP TRIGGER IF EXISTS fail_gear_document_file_link_for_test ON gear_documents;
-			DROP FUNCTION IF EXISTS fail_gear_document_file_link_for_test();
+			DROP TRIGGER IF EXISTS fail_gear_document_for_test ON gear_documents;
+			DROP FUNCTION IF EXISTS fail_gear_document_for_test();
 		`)
 	})
 
@@ -490,35 +514,35 @@ func TestUploadGearPDFDoesNotPublishWhenFileLinkFailsAndCleansStoredFile(t *test
 	pub := &recordingDocumentPublisher{}
 	h := &Handler{DB: db, ShadowFS: fs, DocumentUploadedPublisher: pub}
 
-	req := newGearDocumentUploadRequest(t, userID, gearID, "link-fails.pdf", "application/pdf", []byte("%PDF-1.4\n%%EOF\n"), "manual")
+	req := newGearDocumentUploadRequest(t, userID, gearID, "not-stored.pdf", "application/pdf", []byte("%PDF-1.4\n%%EOF\n"), "manual")
 	rr := httptest.NewRecorder()
 	h.UploadGearDocument(rr, req)
 	if rr.Code != http.StatusInternalServerError {
-		t.Fatalf("UploadGearDocument link failure status = %d, want 500; body=%s", rr.Code, rr.Body.String())
+		t.Fatalf("UploadGearDocument status after failure = %d, want 500; body=%s", rr.Code, rr.Body.String())
 	}
 	if len(pub.events) != 0 {
-		t.Fatalf("published document events after file link failure = %d, want 0", len(pub.events))
+		t.Fatalf("published document events after failure = %d, want 0", len(pub.events))
 	}
 
 	var docRows, fileRows int
 	if err := pool.QueryRow(context.Background(), `
 		SELECT COUNT(*)
 		FROM gear_documents
-		WHERE user_id = $1 AND gear_id = $2 AND original_filename = 'link-fails.pdf'`,
+		WHERE user_id = $1 AND gear_id = $2 AND original_filename = 'not-stored.pdf'`,
 		userID, gearID,
 	).Scan(&docRows); err != nil {
-		t.Fatalf("count gear documents after link failure: %v", err)
+		t.Fatalf("count gear documents after failure: %v", err)
 	}
 	if err := pool.QueryRow(context.Background(), `
 		SELECT COUNT(*)
 		FROM user_files
-		WHERE user_id = $1 AND file_name = 'link-fails.pdf'`,
+		WHERE user_id = $1 AND file_name = 'not-stored.pdf'`,
 		userID,
 	).Scan(&fileRows); err != nil {
-		t.Fatalf("count stored files after link failure: %v", err)
+		t.Fatalf("count stored files after failure: %v", err)
 	}
 	if docRows != 0 || fileRows != 0 {
-		t.Fatalf("rows after file link failure = gear_documents %d user_files %d, want 0/0", docRows, fileRows)
+		t.Fatalf("rows after failure = gear_documents %d user_files %d, want 0/0", docRows, fileRows)
 	}
 }
 

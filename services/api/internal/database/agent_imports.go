@@ -116,7 +116,7 @@ type ImportAcceptance struct {
 	// Ignored means that the file differs from the accepted one and was not
 	// taken, because the entry never begins again.
 	Ignored bool
-	// Err is ErrAgentFileUnknown, ErrImportDetails or an error of
+	// Err is ErrAgentFileUnknown, ErrNotRecording, ErrImportDetails or an error of
 	// ImportEntryError. The entry is unchanged then.
 	Err error
 }
@@ -128,6 +128,8 @@ var (
 	ErrImportEntryName = errors.New("the entry has no usable ID")
 	// ErrImportSource means that no service can be called like this.
 	ErrImportSource = errors.New("the service has no usable name")
+	// ErrNotRecording means that the file is a document.
+	ErrNotRecording = errors.New("the file is no recording")
 	// ErrImportDetails means that a text or a tag ID cannot be stored.
 	ErrImportDetails = errors.New("the entry has unusable details")
 )
@@ -209,8 +211,7 @@ func AcceptRecordingsTx(ctx context.Context, tx pgx.Tx, userID, accessID string,
 		if results[i].Err = cmp.Or(ImportEntryError(seen, e.ExternalID), e.Details.normalize()); results[i].Err != nil {
 			continue
 		}
-		var hash string
-		e.FileID, hash, err = UseAgentFileTx(ctx, tx, userID, accessID, e.FileID)
+		file, err := UseAgentFileTx(ctx, tx, userID, accessID, e.FileID)
 		if errors.Is(err, ErrAgentFileUnknown) {
 			results[i].Err = err
 			continue
@@ -218,11 +219,16 @@ func AcceptRecordingsTx(ctx context.Context, tx pgx.Tx, userID, accessID string,
 		if err != nil {
 			return nil, err
 		}
-		if before := known[e.ExternalID]; !before.State.Again() {
-			results[i].ImportStatus, results[i].Ignored = before, !before.MadeOf(hash, "")
+		if file.Format == "pdf" {
+			results[i].Err = ErrNotRecording
 			continue
 		}
-		if err := acceptRecordingTx(ctx, tx, userID, accessID, source, hash, e); err != nil {
+		e.FileID = file.ID
+		if before := known[e.ExternalID]; !before.State.Again() {
+			results[i].ImportStatus, results[i].Ignored = before, !before.MadeOf(file.Hash, "")
+			continue
+		}
+		if err := acceptRecordingTx(ctx, tx, userID, accessID, source, file.Hash, e); err != nil {
 			return nil, err
 		}
 		results[i].State = ImportWaiting

@@ -35,6 +35,7 @@ internal/agent/tools/bound_write.go *ExecutionEnvelope.inWriteSlot:BeginAuditSlo
 internal/agent/tools/import_execute.go executeImports:dbaccount.FollowUp
 internal/agent/tools/execution.go *ExecutionEnvelope.beginPendingAuditTx:BeginAuditSlot
 internal/agent/tools/operation_execute.go *ExecutionEnvelope.operationAttempt:BeginAuditSlot
+internal/agent/tools/receipt_call.go executeRecordReceipt:dbaccount.FollowUp
 internal/config/config.go *Config.takeServerLogins:env:API_DATABASE_URL
 internal/config/config.go *Config.takeServerLogins:env:MAPWORK_DATABASE_URL
 internal/config/config.go *Config.takeServerLogins:env:ML_DATABASE_URL

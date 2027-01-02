@@ -52,6 +52,8 @@ func refusedImport(err error) importResult {
 		return invalidImport("unknown_file")
 	case errors.Is(err, database.ErrGPXTags):
 		return invalidImport("tags_gone")
+	case errors.Is(err, database.ErrNotRecording):
+		return invalidImport("not_a_recording")
 	case errors.Is(err, agentimport.ErrNotGPX):
 		return invalidImport("not_gpx")
 	case errors.Is(err, routing.ErrGPXSize):

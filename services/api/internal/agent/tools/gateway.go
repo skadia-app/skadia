@@ -262,11 +262,11 @@ func (e *ExecutionEnvelope) recheckRights(ctx context.Context, tx pgx.Tx, tool *
 	return rights, e.Registry.checkRights(tool, decision{args: args, access: access, rights: rights})
 }
 
-// Imports lock the account last, after saving the batch in the account
+// Imports and receipts lock the account last, after saving the batch in the account
 // role. Recheck both the change and any additional reads under that lock
 // before the transaction can publish the result.
 func (e *ExecutionEnvelope) checkImportRights(ctx context.Context, tx pgx.Tx, c *operationCall) error {
-	if c.payload.imports == nil {
+	if p := c.payload; p != nil && p.imports == nil && p.account == nil {
 		return nil
 	}
 	return database.CheckImportRightTx(ctx, tx, c.UserID, c.Access.ExternalID(), func(a *database.ExternalAccess) bool {

@@ -63,6 +63,7 @@ func open(t testing.TB, dsn string, mode dbaccount.Mode, expected map[string]uin
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg.MaxConns = testdb.PoolConns
 	if len(observers) > 0 {
 		cfg.ConnConfig.Tracer = multitracer.New(observers...)
 	}

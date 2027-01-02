@@ -139,9 +139,10 @@ func (c *operationCall) refreshWorkshopSummary(d database.WorkshopDecision) erro
 	return nil
 }
 
+const errWorkshopInactive = agent.ToolInputError("This change needs an active workshop and confirmed equipment.")
+
 func externalWorkshopError(err error) error {
 	const history = agent.ToolInputError("The workshop cannot apply this change to the recorded history.")
-	const inactive = agent.ToolInputError("This change needs an active workshop and confirmed equipment.")
 	const invalid = agent.ToolInputError("The workshop cannot use these values. Check the input fields.")
 	if e, ok := errors.AsType[*database.WorkshopMountError](err); ok {
 		return workshopMountError(e)
@@ -151,7 +152,7 @@ func externalWorkshopError(err error) error {
 		case database.WorkshopInvalidTime:
 			return agent.ToolInputError("Use a valid workshop date or time that is not in the future.")
 		case database.WorkshopInvalidInactive, database.WorkshopInvalidDecided:
-			return inactive
+			return errWorkshopInactive
 		case database.WorkshopInvalidHistory, database.WorkshopInvalidUnsettled:
 			return history
 		}
@@ -162,7 +163,7 @@ func externalWorkshopError(err error) error {
 	}
 	switch {
 	case errors.Is(err, database.ErrGearNotEditable), errors.Is(err, database.ErrGearWritePathChanged):
-		return inactive
+		return errWorkshopInactive
 	case errors.Is(err, database.ErrWorkshopTarget), errors.Is(err, database.ErrGearNotFound), errors.Is(err, database.ErrComponentNotFound):
 		return agent.ToolInputError("A workshop identifier is unknown or unavailable to this access.")
 	case errors.Is(err, database.ErrWorkshopInvalid):

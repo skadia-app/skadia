@@ -16,6 +16,9 @@ func TestDetectFormat(t *testing.T) {
 		`<kml><gpx/></kml>`: "",
 		"<!--" + strings.Repeat(" ", maxProlog) + "--><gpx/>": "",
 		`{"gpx": "<gpx>"}`: "",
+		"%PDF-1.7\n%...":   "pdf",
+		"text %PDF-1.7":    "",
+		"\r\n %PDF-1.7\n":  "pdf",
 		"":                 "",
 	} {
 		if got := detectFormat([]byte(content)); got != want {

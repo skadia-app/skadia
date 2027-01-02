@@ -11111,6 +11111,7 @@
         "add_gear_component": "Crea componente Gear",
         "update_gear_component_status": "Modifica stato componente",
         "record_gear_service_event": "Registra evento di service",
+        "record_receipt": "Registra giustificativo",
         "create_chain_rotation": "Crea rotazione catene",
         "mount_workshop_parts": "Montare componenti del Workshop",
         "update_gear_default_predicates": "Modifica regole Gear predefinite",
@@ -12150,6 +12151,9 @@
         },
         "record_gear_service_event": {
           "summary": "Registra {{description}} per il componente {{component}} del {{date}}"
+        },
+        "record_receipt": {
+          "summary": "Giustificativo {{number}} di {{seller}}"
         },
         "create_chain_rotation": {
           "summary": "Crea la rotazione catene {{name}} per il Gear {{gear}} con {{count}} componenti",

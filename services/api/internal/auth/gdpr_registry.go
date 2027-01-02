@@ -33,7 +33,7 @@ var GDPRRegistry = map[string]TableCategory{
 	"activity_developer_apps":      Export,
 	"agent_accesses":               Export, // names and rights of the agent accesses, never their keys
 	"agent_operations":             Export, // change history without pending requests
-	"agent_import_origins":         Export, // what agents imported from other services
+	"agent_import_origins":         Export, // what agents imported from other services, and the receipts they recorded
 	"automation_rules":             Export,
 	"best_effort_exclusions":       Export,
 	"best_efforts":                 Export, // ableitbar aber günstig; teuer zu recomputen

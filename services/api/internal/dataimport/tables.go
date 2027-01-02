@@ -764,7 +764,7 @@ func ImportCoverageTableNamesForGDPRGuard() map[string]bool {
 // intentionally not imported by the generic GDPR table path.
 func ImportSkippedTableRationalesForGDPRGuard() map[string]string {
 	return map[string]string{
-		"agent_import_origins":                 "The entries point to activities and routes of the source server; files, courses and times are compared again.",
+		"agent_import_origins":                 "The entries point to activities, routes and documents of the source server; files, courses, times, dates and amounts are compared again.",
 		"best_efforts":                         "Derived activity achievement rows are recomputed from imported activities.",
 		"agent_operations":                     "Change history belongs to the original accesses and audit entries.",
 		"chat_write_trust":                     "Write-trust levels are consent to run writes without a click; an imported account starts at ask and confirms each model again.",

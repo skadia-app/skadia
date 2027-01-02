@@ -112,23 +112,24 @@ func readAgentFile(ctx context.Context, q Querier, condition, userID, fileID str
 	return &file, nil
 }
 
-// UseAgentFileTx returns the ID and the hash of a file of the access.
+// UseAgentFileTx returns a file of the access without its content.
 // From now on the file only stays for a short time, or as long as entries need
 // it.
-func UseAgentFileTx(ctx context.Context, tx pgx.Tx, userID, accessID, fileID string) (id, hash string, err error) {
+func UseAgentFileTx(ctx context.Context, tx pgx.Tx, userID, accessID, fileID string) (file AgentFile, err error) {
 	parsed, err := uuid.Parse(fileID)
 	if err != nil {
-		return "", "", ErrAgentFileUnknown
+		return AgentFile{}, ErrAgentFileUnknown
 	}
 	err = tx.QueryRow(ctx, `UPDATE agent_files SET expires_at = clock_timestamp() + $4
-		WHERE user_id = $1 AND access_id = $2 AND id = $3 AND expires_at > clock_timestamp() RETURNING id::text, content_hash`, userID, accessID, parsed, agentFileUsed).Scan(&id, &hash)
+		WHERE user_id = $1 AND access_id = $2 AND id = $3 AND expires_at > clock_timestamp() RETURNING id::text, content_hash, format`, userID, accessID, parsed, agentFileUsed).
+		Scan(&file.ID, &file.Hash, &file.Format)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", ErrAgentFileUnknown
+		return AgentFile{}, ErrAgentFileUnknown
 	}
 	if err != nil {
-		return "", "", fmt.Errorf("use handed over file: %w", err)
+		return AgentFile{}, fmt.Errorf("use handed over file: %w", err)
 	}
-	return id, hash, nil
+	return file, nil
 }
 
 // RemoveAgentFiles removes the files of the account that nothing needs any more.
