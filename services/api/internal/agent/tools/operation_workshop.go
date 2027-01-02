@@ -157,8 +157,8 @@ func externalWorkshopError(err error) error {
 		}
 		return invalid
 	}
-	if _, ok := errors.AsType[*database.GearMetadataPatchError](err); ok {
-		return invalid
+	if patch, ok := errors.AsType[*database.GearMetadataPatchError](err); ok {
+		return mapGearMetadataPatchError(patch)
 	}
 	switch {
 	case errors.Is(err, database.ErrGearNotEditable), errors.Is(err, database.ErrGearWritePathChanged):

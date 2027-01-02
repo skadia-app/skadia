@@ -3,6 +3,8 @@ package handler
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/agent/tools"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -102,5 +105,14 @@ func TestAgentOperationAnswers(t *testing.T) {
 		if want, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
 			t.Errorf("%s differs from %s (%v):\n%s", name, path, err, got)
 		}
+	}
+}
+
+func TestAgentOperationBusyWorkshop(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeAgentOperationError(rec, httptest.NewRequest(http.MethodPost, "/approve", nil), database.ErrWorkshopBusy)
+	var problem agentOperationProblem
+	if json.Unmarshal(rec.Body.Bytes(), &problem) != nil || rec.Code != http.StatusConflict || problem.Code != "operation_busy" {
+		t.Fatalf("%d: %s", rec.Code, rec.Body.String())
 	}
 }

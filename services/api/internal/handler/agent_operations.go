@@ -252,7 +252,7 @@ func writeAgentOperationError(w http.ResponseWriter, r *http.Request, err error)
 		problem.Code, problem.Detail = "operation_unavailable", "this installation cannot make the change right now"
 	case errors.Is(err, database.ErrRuleVersionMismatch), errors.Is(err, agent.ErrToolForbidden), errors.Is(err, database.ErrNotFound), errors.Is(err, database.ErrAccessNotFound):
 		problem.Code, problem.Detail = "operation_outdated", "what the change was meant for is gone or was changed"
-	case errors.Is(err, database.ErrPurgeInProgress), errors.Is(err, tools.ErrRuleApplyRunning):
+	case errors.Is(err, database.ErrWorkshopBusy), errors.Is(err, database.ErrPurgeInProgress), errors.Is(err, tools.ErrRuleApplyRunning):
 		problem.Code, problem.Detail = "operation_busy", "other work on this data is still running"
 	case errors.Is(err, tools.ErrOperationUnknown), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		problem.Code, problem.Detail = "operation_unclear", "it is not known whether the change was made, load the list again"
