@@ -615,6 +615,7 @@ func TestNegateInclineStr(t *testing.T) {
 	tests := []struct{ in, want string }{
 		{"15%", "-15%"},
 		{"-10%", "10%"},
+		{"+8%", "-8%"},
 		{"up", "down"},
 		{"down", "up"},
 		{"steep", "-steep"},
@@ -631,6 +632,19 @@ func TestNegateInclineStr(t *testing.T) {
 		if got != tt.want {
 			t.Errorf("NegateInclineStr(%q) = %q, want %q", tt.in, got, tt.want)
 		}
+	}
+}
+
+func TestReverseDirection(t *testing.T) {
+	tags := RawTags{Incline: "+8%", CyclewayLeft: "track", Sidewalk: "right"}
+	tags.reverseDirection()
+	t1, t2 := EncodeOSMTags(&tags), EncodeEdgeTags2(&tags, &RawEnrichment{})
+	want := RawTags{Incline: "-8%", CyclewayRight: "track", Sidewalk: "left"}
+	if t1 != EncodeOSMTags(&want) || t2 != EncodeEdgeTags2(&want, &RawEnrichment{}) {
+		t.Errorf("reversed tags = %+v, want %+v", tags, want)
+	}
+	if got := ParseIncline("+8%"); got != ParseIncline("8%") || got == 0 {
+		t.Errorf("incline +8%% = %d", got)
 	}
 }
 

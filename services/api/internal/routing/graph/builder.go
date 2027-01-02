@@ -562,9 +562,8 @@ func StreamTopology(ctx context.Context, pool *pgxpool.Pool, totalWays int64,
 			slices.Reverse(coords)
 			oneway = true
 			tags.Oneway = true
-			tags.Incline = NegateInclineStr(tags.Incline)
-			// Re-encode BOTH tags because oneway is in tags1 bit 36,
-			// incline is in tags2 bits 47-54.
+			tags.reverseDirection()
+			// Re-encode BOTH tags: each holds values that depend on the direction.
 			tags1 = EncodeOSMTags(&tags)
 			tags2 = EncodeEdgeTags2(&tags, &enrichment)
 		}

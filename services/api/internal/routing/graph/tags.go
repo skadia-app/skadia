@@ -740,8 +740,20 @@ func vfScaleRange(start, end string) uint8 {
 	return hi
 }
 
+// reverseDirection turns the tags that depend on the direction of the way, for
+// a way whose coordinates are reversed.
+func (t *RawTags) reverseDirection() {
+	t.Incline = NegateInclineStr(t.Incline)
+	t.CyclewayLeft, t.CyclewayRight = t.CyclewayRight, t.CyclewayLeft
+	switch t.Sidewalk {
+	case "left":
+		t.Sidewalk = "right"
+	case "right":
+		t.Sidewalk = "left"
+	}
+}
+
 // NegateInclineStr reverses the sign of an OSM incline string.
-// Used when reversing way coordinates for oneway=-1.
 func NegateInclineStr(s string) string {
 	switch s {
 	case "up":
@@ -758,7 +770,7 @@ func NegateInclineStr(s string) string {
 	if strings.HasPrefix(s, "-") {
 		return s[1:]
 	}
-	return "-" + s
+	return "-" + strings.TrimPrefix(s, "+")
 }
 
 // --- Display short codes (F26) ---
