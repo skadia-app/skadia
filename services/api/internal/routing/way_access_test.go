@@ -25,15 +25,15 @@ func TestEdgeCost_NoBonusOpensABlockedWay(t *testing.T) {
 	cost := costsOf(t, cheap)
 	for _, highway := range []string{"cycleway", "primary"} {
 		for _, surface := range []string{"dirt", "earth", "ground", "mud", "grass", "sand", "snow", "ice"} {
-			if got := cost(encodeTags(highway, surface), tags2); !got.Blocked() {
+			way := graph.RawTags{Highway: highway, Surface: surface, Foot: "no"}
+			if got := cost(graph.EncodeOSMTags(&way), tags2); !got.Blocked() {
 				t.Errorf("%s with surface %s: cost = %v, want blocked", highway, surface, got.Flat)
 			}
 		}
 	}
 }
 
-// How a way may be used follows from its tags alone, so it is the same for all
-// bike profiles. Trekking stands for them, because it uses every kind of way here.
+// Trekking covers all these way types. Rated mountain bike trails are tested separately.
 func TestWayAccess(t *testing.T) {
 	const (
 		open = iota
@@ -62,7 +62,7 @@ func TestWayAccess(t *testing.T) {
 		{"access=private, bicycle=permissive", graph.RawTags{Highway: "track", Access: "private", Bicycle: "permissive"}, use{open, closed}},
 		{"access=no, bicycle=destination", graph.RawTags{Highway: "track", Access: "no", Bicycle: "destination"}, use{destination, closed}},
 		{"access=private, bicycle=customers", graph.RawTags{Highway: "track", Access: "private", Bicycle: "customers"}, use{open, closed}},
-		{"access=no, foot=yes", graph.RawTags{Highway: "path", Access: "no", Foot: "yes"}, use{closed, open}},
+		{"access=no, foot=yes", graph.RawTags{Highway: "path", Access: "no", Foot: "yes"}, use{pushing, open}},
 		{"access=private, foot=designated", graph.RawTags{Highway: "path", Access: "private", Foot: "designated"}, use{closed, open}},
 		{"access=private, foot=permissive", graph.RawTags{Highway: "path", Access: "private", Foot: "permissive"}, use{closed, open}},
 		{"access=destination, both released", graph.RawTags{Highway: "service", Access: "destination", Bicycle: "yes", Foot: "yes"}, use{open, open}},
@@ -154,8 +154,7 @@ func TestWayAccess_ReleasedTrunkRoads(t *testing.T) {
 	}
 }
 
-// A rural way with a bad surface has a fixed price for road bikes. What access costs
-// comes on top of it.
+// An access surcharge applies on top of the cost of the surface.
 func TestEdgeCost_AccessCountsOnUnpavedRoads(t *testing.T) {
 	cost := costsOf(t, ProfileConfig{Profile: "road"})
 	price := func(tags graph.RawTags) float32 {
@@ -233,12 +232,17 @@ func TestLandmarkClosure_CountsNoAccessRule(t *testing.T) {
 func TestRoute_PushesBikesOnlyForShortWays(t *testing.T) {
 	const footway, residential = uint64(graph.HighwayFootway), uint64(graph.HighwayResidential)
 	oneWay := graph.EncodeOSMTags(&graph.RawTags{Highway: "residential", Oneway: true, OnewayBicycle: true})
+	dirt := encodeTags("path", "dirt")
 	for _, tc := range []struct {
 		name     string
 		shortcut int // length of the way from 0 to 1, in cm
 		tags     uint64
 		wantM    float64
 	}{
+		{"short dirt connection", 2_000, dirt, 20},
+		{"long dirt connection", 40_000, dirt, 1_600},
+		{"short without release", 2_000, footway, 20},
+		{"long without release", 40_000, footway, 1_600},
 		{"short", 2_000, footway | uint64(graph.AccessNo)<<27, 20},
 		{"long", 40_000, footway | uint64(graph.AccessNo)<<27, 1_600},
 		{"short, also closed to walkers", 2_000, footway | uint64(graph.AccessNo)<<27 | uint64(graph.AccessNo)<<30, 1_600},
@@ -255,7 +259,11 @@ func TestRoute_PushesBikesOnlyForShortWays(t *testing.T) {
 				{0, 2, 80_000, int(residential)}, {2, 0, 80_000, int(residential)},
 				{2, 1, 80_000, int(residential)}, {1, 2, 80_000, int(residential)},
 			})
-			cfg, err := BuildCostConfig(ProfileConfig{Profile: "trekking", TurnCost: new(float32(0))})
+			profile := "trekking"
+			if tc.tags == dirt {
+				profile = "road"
+			}
+			cfg, err := BuildCostConfig(ProfileConfig{Profile: profile, TurnCost: new(float32(0))})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -314,6 +322,8 @@ func TestSnapToEdge_FollowsTheAccessRule(t *testing.T) {
 		{"open path", graph.RawTags{Highway: "path"}, 10, bike, false},
 		{"private way", graph.RawTags{Highway: "track", Access: "private"}, 60, bike, true},
 		{"private way released for bikes", graph.RawTags{Highway: "track", Access: "private", Bicycle: "yes"}, 60, bike, false},
+		{"footway without release", graph.RawTags{Highway: "footway"}, 10, bike, false},
+		{"footway closed to walkers", graph.RawTags{Highway: "footway", Foot: "no"}, 10, bike, true},
 		{"bikes not allowed, open to walkers", graph.RawTags{Highway: "footway", Bicycle: "no"}, 10, bike, false},
 		{"closed to bikes and walkers", graph.RawTags{Highway: "footway", Bicycle: "no", Foot: "no"}, 10, bike, true},
 		{"main road with a sidewalk, no bikes", graph.RawTags{Highway: "primary", Bicycle: "no", Sidewalk: "both"}, 60, bike, false},
@@ -339,5 +349,73 @@ func TestSnapToEdge_FollowsTheAccessRule(t *testing.T) {
 				t.Errorf("costs %v and %v to the ends of a usable way", ve.CostA, ve.CostB)
 			}
 		})
+	}
+}
+
+func TestBikeAccessOnWalkingWays(t *testing.T) {
+	for _, name := range []string{"mtb", "gravel", "trekking", "road"} {
+		cost := costsOf(t, ProfileConfig{Profile: name})
+		for _, hw := range []string{"footway", "bridleway", "pedestrian"} {
+			for _, tc := range []struct {
+				way           graph.RawTags
+				push, blocked bool
+			}{
+				{graph.RawTags{}, true, false},
+				{graph.RawTags{Access: "yes"}, true, false},
+				{graph.RawTags{Access: "no", Foot: "yes"}, true, false},
+				{graph.RawTags{Access: "no", Foot: "yes", MtbScale: "0"}, true, false},
+				{graph.RawTags{MtbScale: "0"}, name != "mtb", false},
+				{graph.RawTags{MtbScale: "0", Bicycle: "no"}, true, false},
+				{graph.RawTags{MtbScale: "0", Bicycle: "private"}, false, true},
+				{graph.RawTags{MtbScale: "0", Access: "private", Foot: "yes"}, false, true},
+				{graph.RawTags{Foot: "no"}, false, true},
+				{graph.RawTags{Foot: "private"}, false, true},
+				{graph.RawTags{Bicycle: "permissive"}, false, false},
+				{graph.RawTags{Bicycle: "yes", Foot: "no"}, false, false},
+				{graph.RawTags{Bicycle: "designated"}, false, false},
+				{graph.RawTags{Bicycle: "customers"}, false, false},
+				{graph.RawTags{Bicycle: "destination"}, false, false},
+			} {
+				tc.way.Highway, tc.way.Surface = hw, "asphalt"
+				tags := graph.EncodeOSMTags(&tc.way)
+				for _, dir := range []uint64{tags, graph.OppositeDirection(tags)} {
+					got := cost(dir, 0)
+					if got.Blocked() != tc.blocked || !tc.blocked && (got.CostMin() >= 1+pushingBikePenalty) != tc.push {
+						t.Errorf("%s %+v: got %+v, want push=%v blocked=%v", name, tc.way, got, tc.push, tc.blocked)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestWayAccessFootReleaseForPushing(t *testing.T) {
+	for _, profile := range []string{"mtb", "gravel", "trekking", "road"} {
+		cost := costsOf(t, ProfileConfig{Profile: profile})
+		for _, hw := range []string{"motorway", "trunk", "primary", "residential", "track", "path", "footway", "cycleway", "bridleway", "pedestrian", "steps", "via_ferrata"} {
+			way := graph.RawTags{Highway: hw, Surface: "asphalt", Access: "no", Foot: "yes", MtbScale: "0"}
+			implicit := cost(graph.EncodeOSMTags(&way), 0)
+			way.Bicycle = "no"
+			explicit := cost(graph.EncodeOSMTags(&way), 0)
+			if implicit != explicit {
+				t.Errorf("%s %s: missing bicycle tag %+v, explicit prohibition %+v", profile, hw, implicit, explicit)
+			}
+			way.Access, way.Bicycle = "private", ""
+			if !cost(graph.EncodeOSMTags(&way), 0).Blocked() {
+				t.Errorf("%s %s: opened private way", profile, hw)
+			}
+		}
+	}
+}
+
+func TestWayAccessPushingToDestination(t *testing.T) {
+	cost := costsOf(t, ProfileConfig{Profile: "trekking"})
+	for _, way := range []graph.RawTags{{Highway: "footway"}, {Highway: "path", Bicycle: "no"}} {
+		ordinary := cost(graph.EncodeOSMTags(&way), 0)
+		way.Access = "destination"
+		got := cost(graph.EncodeOSMTags(&way), 0)
+		if ordinary.Blocked() || got.Flat != ordinary.Flat+toDestinationPenalty {
+			t.Errorf("%s: ordinary %v, destination %v", way.Highway, ordinary.Flat, got.Flat)
+		}
 	}
 }

@@ -44,8 +44,7 @@ func TestStepsRespectAccessBeforeCarrying(t *testing.T) {
 	}
 }
 
-// Compare riding and pushing on the same way, including the early return
-// for unpaved connectors. The surcharge must survive every preference.
+// Compare riding and pushing on the same way. The surcharge must survive every preference.
 func TestAccessWithLandscapeAndSurfacePreferences(t *testing.T) {
 	for _, name := range ValidProfileNames {
 		for _, choice := range []string{"paved", "forest_roads", "trails"} {
@@ -72,6 +71,13 @@ func TestAccessWithLandscapeAndSurfacePreferences(t *testing.T) {
 				for _, sf := range []string{"asphalt", "gravel", "mud", ""} {
 					ride := price("track", sf, "yes", "yes")
 					push := price("track", sf, "no", "yes")
+					if name == "road" && sf == "mud" {
+						// This surface already requires pushing even with bicycle access.
+						if ride.Blocked() || ride != push || ride.Flat < 1+pushingBikePenalty {
+							t.Errorf("%s on mud: %+v vs %+v", choice, ride, push)
+						}
+						continue
+					}
 					if ride.Blocked() || push.Blocked() || push.Flat != ride.Flat+pushingBikePenalty || push.CostMin() != ride.CostMin()+pushingBikePenalty {
 						t.Errorf("%s %s on %q: riding %+v, pushing %+v", name, choice, sf, ride, push)
 					}

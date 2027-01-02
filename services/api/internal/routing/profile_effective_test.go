@@ -19,7 +19,7 @@ func TestSameRoutingFindsValuesWithoutEffect(t *testing.T) {
 		same   bool
 	}{
 		{"other path cost", ProfileConfig{Profile: "mtb"}, func(p *ProfileConfig) { p.PathCost = new(float32(3)) }, false},
-		{"path is blocked for road", ProfileConfig{Profile: "road"}, func(p *ProfileConfig) { p.PathCost = new(float32(3)) }, true},
+		{"path price for road", ProfileConfig{Profile: "road"}, func(p *ProfileConfig) { p.PathCost = new(float32(3)) }, false},
 		{"ferries have no cost", ProfileConfig{Profile: "hiking"}, func(p *ProfileConfig) { p.AllowFerries = new(false) }, true},
 		{"steps require opt-in for mtb", ProfileConfig{Profile: "mtb"}, func(p *ProfileConfig) { p.AllowSteps = new(true) }, false},
 		{"unrated via ferrata without a limit", ProfileConfig{Profile: "hiking", MaxViaFerrata: new(0)}, func(p *ProfileConfig) { p.AllowUnscaledViaFerrata = new(true) }, true},
@@ -173,9 +173,6 @@ func TestProfileSettingEffects(t *testing.T) {
 			if key == "allow_ferries" || (key == "path_preference" && name != "mtb") || (name != "hiking" && (key == "max_via_ferrata" || key == "allow_unscaled_via_ferrata")) {
 				continue
 			}
-			if name == "road" && (key == "path_cost" || key == "footway_cost" || key == "bridleway_cost") {
-				continue
-			}
 			t.Run(name+"/"+key, func(t *testing.T) {
 				a, b := profileProbeValues(key)
 				probe := func(value any) float32 {
@@ -301,6 +298,7 @@ func profileProbe(t *testing.T, key string, cfg *CostConfig) float32 {
 			t.Fatalf("missing direction probe for %s", key)
 		}
 		tags.Highway = strings.TrimSuffix(key, "_cost")
+		tags.Bicycle, tags.Surface = "yes", "asphalt"
 		if strings.HasPrefix(tags.Highway, "track_grade") {
 			tags.Tracktype = strings.TrimPrefix(tags.Highway, "track_")
 			tags.Highway = "track"
@@ -355,7 +353,7 @@ func TestGradeLimitsForAllProfiles(t *testing.T) {
 func TestPavedRoadConnectors(t *testing.T) {
 	p := newPreparedEdgeCosts(ProfileConfig{Profile: "road", SurfaceTendency: "paved"})
 	for _, id := range []uint8{1, 2, 3, 4, 5, 6, 7, 32, 33, 34, 35, 36} {
-		if p.unpavedRoad(11, id) || p.surfacePenalty(11, id) != 0 {
+		if p.surfaces[id].push || p.surfaces[id].extra != 0 || p.surfacePenalty(11, id) != 0 {
 			t.Errorf("paved surface %d charged as unpaved", id)
 		}
 	}

@@ -53,3 +53,14 @@ func TestBikeRouteBoostNeverRaisesCost(t *testing.T) {
 		}
 	}
 }
+
+func TestBikeTrafficDefaults(t *testing.T) {
+	tags := encodeTags("tertiary", "asphalt")
+	busy := graph.EncodeEnrichmentTags(&graph.RawEnrichment{TrafficClass: 6})
+	for _, name := range []string{"mtb", "trekking", "gravel"} {
+		cost := costsOf(t, ProfileConfig{Profile: name})
+		if got, want := cost(tags, busy).Flat, cost(tags, 0).Flat+.5; got != want {
+			t.Errorf("%s: busy road costs %v, want %v", name, got, want)
+		}
+	}
+}

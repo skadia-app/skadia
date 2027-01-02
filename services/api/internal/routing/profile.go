@@ -269,7 +269,6 @@ const carryBikeCost = 2 * maxHighwayCost
 
 // profileHighwayCostDefault returns the built-in highway cost factor for a
 // profile/highway/tracktype combination. Called once per closure build (not hot path).
-// Road profile's isPaved logic is handled separately in the closure.
 func profileHighwayCostDefault(profile string, hw, tracktype uint8) float32 {
 	if hw == graph.HighwaySteps && isBikeProfile(profile) {
 		return carryBikeCost
@@ -284,18 +283,17 @@ func profileHighwayCostDefault(profile string, hw, tracktype uint8) float32 {
 	case "gravel":
 		return gravelHighwayCost(hw, tracktype)
 	case "road":
-		return roadHighwayCostDefault(hw)
+		return roadHighwayCostDefault(hw, tracktype)
 	default:
 		return hikingHighwayCost(hw)
 	}
 }
 
 // roadHighwayCostDefault returns the paved-surface cost for Road profile.
-// The isPaved blocking logic is handled at runtime in the closure, not here.
-func roadHighwayCostDefault(hw uint8) float32 {
+func roadHighwayCostDefault(hw, tracktype uint8) float32 {
 	switch hw {
-	case 18:
-		return 1.0 // cycleway
+	case graph.HighwayPath, graph.HighwayCycleway, graph.HighwayFootway, graph.HighwayBridleway:
+		return 1.3 // Like a quiet residential street on the same surface.
 	case 9, 10:
 		return 1.1 // tertiary
 	case 7, 8:
@@ -310,14 +308,16 @@ func roadHighwayCostDefault(hw uint8) float32 {
 		return 1.8 // service (paved)
 	case 21:
 		return 8.0 // pedestrian
-	case 15:
-		return 4.0 // track (paved only)
-	case 16:
-		return costBlocked // path
-	case 17:
-		return costBlocked // footway
-	case 19:
-		return costBlocked // bridleway
+	case graph.HighwayTrack:
+		switch tracktype {
+		case 3:
+			return 10
+		case 4:
+			return 15
+		case 5:
+			return 20
+		}
+		return 1.3
 	case 22:
 		return costBlocked // via_ferrata
 	default:
@@ -539,6 +539,9 @@ func outdoorSurfaceCost(sf uint8) float32 {
 }
 
 func roadSurfaceCost(sf uint8) float32 {
+	if paved := graph.PavedSurface(sf); paved != 0 {
+		sf = paved
+	}
 	switch sf {
 	case 0: // unknown — auf Straßen meist Asphalt
 		return 1.0
@@ -560,20 +563,11 @@ func roadSurfaceCost(sf uint8) float32 {
 		return 2.0
 	case 10: // gravel — Pannengefahr, stark vermeiden
 		return 4.0
-	case 12, 13, 16: // dirt, earth, ground — unfahrbar
-		return costBlocked
-	case 17: // mud
-		return costBlocked
-	case 14: // grass
-		return costBlocked
-	case 18: // sand
-		return costBlocked
-	case 20: // snow
-		return costBlocked
-	case 21: // ice
-		return costBlocked
+	case 11, 15, 24: // pebblestone, grass pavers, unhewn cobblestone
+		return 4
 	default:
-		return 1.1 // unbekannte Oberfläche: auf Straßen meist befestigt
+		// Other mapped materials, including loose and soft ground, require walking.
+		return costBlocked
 	}
 }
 

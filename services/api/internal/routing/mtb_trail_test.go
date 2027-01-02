@@ -174,11 +174,11 @@ func TestMTBPavedWaysKeepTheirPrices(t *testing.T) {
 			"footway":  {Profile: "mtb", FootwayCost: new(float32(50))},
 			"cycleway": {Profile: "mtb", CyclewayCost: new(float32(50))},
 		} {
-			tags := encodeTags(hw, surface)
+			tags := encodeTagsFull(&graph.RawTags{Highway: hw, Surface: surface, Bicycle: "yes"})
 			if costsOf(t, profile)(tags, 0).Flat <= standard(tags, 0).Flat {
 				t.Errorf("%s %s ignores its own price", surface, hw)
 			}
-			rated := encodeTagsFull(&graph.RawTags{Highway: hw, Surface: surface, MtbScale: "2"})
+			rated := encodeTagsFull(&graph.RawTags{Highway: hw, Surface: surface, Bicycle: "yes", MtbScale: "2"})
 			flat := standard(tags, 0)
 			if flat.grade.trail || standard(rated, 0).onGrade(300, 100) != flat || standard(rated, 0).onGrade(-300, 100) != flat {
 				t.Errorf("%s %s priced as a trail", surface, hw)
@@ -195,7 +195,7 @@ func TestMTBUnratedTrails(t *testing.T) {
 	}
 	for _, hw := range []string{"path", "footway", "bridleway"} {
 		for _, w := range []graph.RawTags{{Surface: "ground"}, {Width: "0.4"}, {TrailVisibility: "bad"}, {MtbScale: "2"}, {MtbScale: "1", Smoothness: "very_horrible"}} {
-			w.Highway = "path"
+			w.Highway, w.Bicycle = "path", "yes"
 			path := price(w)
 			w.Highway = hw
 			if got := price(w); got != path {
@@ -203,7 +203,7 @@ func TestMTBUnratedTrails(t *testing.T) {
 			}
 		}
 		for _, smooth := range []string{"", "horrible", "very_horrible"} {
-			w := graph.RawTags{Highway: hw, Surface: "ground", Smoothness: smooth}
+			w := graph.RawTags{Highway: hw, Surface: "ground", Bicycle: "yes", Smoothness: smooth}
 			unknown := price(w)
 			w.MtbScale = "1"
 			rated := price(w)

@@ -37,6 +37,8 @@ const pushingBikePenalty float32 = 20
 
 type preparedSurfaceCosts struct {
 	multiplier, wet, uphill, downhill float32
+	push                              bool
+	extra                             float32
 }
 
 func buildEdgeCostClosure(p ProfileConfig) func(tags1, tags2 uint64) EdgeCostFactors {
@@ -155,6 +157,13 @@ func prepareSurfaceCosts(profile string, wet, directional bool) (costs [64]prepa
 	for i := range costs {
 		sf := uint8(i)
 		costs[i].multiplier = profileSurfaceCost(profile, sf)
+		if isBikeProfile(profile) && costs[i].multiplier >= costBlocked {
+			costs[i].push = true
+			costs[i].multiplier = 1
+		} else if profile == "road" && sf != 0 && graph.PavedSurface(sf) == 0 {
+			// Keep short gravel links possible. Apply the same surcharge on every kind of way.
+			costs[i].extra = 14
+		}
 		if wet {
 			costs[i].wet = wetSurfacePenalty(sf)
 		}
@@ -180,35 +189,33 @@ func wetSurfacePenalty(surface uint8) float32 {
 }
 
 func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
-	use := c.traveller.useOf(tags1, tags2)
+	hw, surface := graph.DecodeHighway(tags1), graph.DecodeSurface(tags1)
+	sf := c.surfaces[surface]
+	use := c.traveller.useOf(tags1, tags2, c.mtb, sf.push)
 	if use == wayClosed {
 		return blockedEdge
 	}
-	hw, surface := graph.DecodeHighway(tags1), graph.DecodeSurface(tags1)
 	sac, mtb, visibility, blocked := c.difficulty(hw, tags1, tags2)
 	if blocked {
 		return blockedEdge
 	}
 	// Pushing costs extra after everything else, so that no bonus makes it cheaper.
 	var penalty, pushing float32
-	switch use {
-	case wayToDestination:
+	if use&wayToDestination != 0 {
 		penalty = toDestinationPenalty
-	case wayPushingBike:
+	}
+	if use&wayPushingBike != 0 {
 		pushing = pushingBikePenalty
 	}
 	// Even rural connectors must be passable. Keep the surcharge outside
 	// route discounts and above the cost floor.
-	rough := c.smoothness[graph.DecodeField(tags1, 20, 4)]
+	smoothness := graph.DecodeField(tags1, 20, 4)
+	rough := c.smoothness[smoothness]
 	if rough == costBlocked {
 		return blockedEdge
 	}
-	sf := c.surfaces[surface]
-	if c.unpavedRoad(hw, surface) {
-		// Rural connectors have a fixed base price, even on surfaces
-		// otherwise closed to road bikes. Wet conditions still apply.
-		return EdgeCostFactors{Flat: 15.0 + penalty + sf.wet + c.surfacePenalty(hw, surface) + rough + pushing}
-	}
+	track := uint8(graph.DecodeField(tags1, 11, 3))
+	highwayCost := c.highwayCost(hw, track)
 	// A short technical link can save a long detour on gravel.
 	// An extra 80 per ten metres is well below the cost of pushing.
 	if c.gravel && mtb >= 2 {
@@ -218,8 +225,7 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 	if c.mtb {
 		grade, rough = c.trailCost(hw, surface, mtb, visibility, tags2, rough)
 	}
-	highwayCost := c.highwayCost(hw, uint8(graph.DecodeField(tags1, 11, 3)))
-	if highwayCost >= costBlocked || sf.multiplier >= costBlocked {
+	if highwayCost >= costBlocked || sf.multiplier >= costBlocked || hw == graph.HighwaySteps && sf.push {
 		return blockedEdge
 	}
 
@@ -229,12 +235,17 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 		return EdgeCostFactors{Flat: highwayCost + penalty}
 	}
 
-	// Preserve the penalty accumulation order and the early connector return.
+	// Preserve the penalty accumulation order.
 	if sac > 6 {
 		sac = 0 // Unknown SAC values use the untagged penalty.
 	}
 	penalty += c.sac[sac]
-	base := highwayCost*sf.multiplier + penalty + sf.wet
+	wayPrice := highwayCost * sf.multiplier
+	if c.road {
+		// The surface surcharge outside the discounts also counts towards the cost of pushing.
+		wayPrice = min(wayPrice, highwayCost+(pushingBikePenalty-sf.extra))
+	}
+	base := wayPrice + penalty + sf.wet
 
 	forestAdd := c.forestAdd(tags2)
 	noiseAdd := c.noiseAdd(tags2)
@@ -259,7 +270,10 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 		hw = graph.HighwayPath
 	}
 	// Charge a surface mismatch above the cost floor, even on cheap paths.
-	extra := c.surfacePenalty(hw, surface) + rough
+	extra := c.surfacePenalty(hw, surface) + rough + sf.extra
+	if c.road && surface == 0 && smoothness != 1 { // excellent smoothness is evidence of a good riding surface
+		extra += roadPathPenalty(hw, track)
+	}
 	if c.directional {
 		return EdgeCostFactors{
 			Flat:  max(1, cost) + extra + pushing,
@@ -283,12 +297,18 @@ func (c *preparedEdgeCosts) blocksViaFerrata(tags uint64) bool {
 	return int(scale) > c.maxVF
 }
 
-func (c *preparedEdgeCosts) unpavedRoad(hw, surface uint8) bool {
-	// Keep rural connectors traversable. Unknown surfaces retain normal costs.
-	if !c.road || surface == 0 || graph.PavedSurface(surface) != 0 {
-		return false
+// Unclassified surfaces on paths give little assurance of a smooth ride.
+// Keep short connections possible without pricing them as asphalt.
+func roadPathPenalty(hw, track uint8) float32 {
+	// Cycleways and grade 1 tracks are usually paved, even when the material is missing.
+	if hw == graph.HighwayCycleway || hw == graph.HighwayTrack && track == 1 {
+		return 1
 	}
-	return hw >= 11 && hw <= 15
+	switch hw {
+	case graph.HighwayPath, graph.HighwayFootway, graph.HighwayBridleway, graph.HighwayTrack:
+		return 9
+	}
+	return 0
 }
 
 func (c *preparedEdgeCosts) highwayCost(hw, track uint8) float32 {

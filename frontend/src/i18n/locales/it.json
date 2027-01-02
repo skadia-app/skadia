@@ -3392,7 +3392,7 @@
       "unscaledViaFerrataWarning": "Attenzione: abilita il routing su way via ferrata senza difficoltà confermata in OSM. La difficoltà reale può essere da K1 a K6. Attivare solo con conoscenza locale.",
       "highway": {
         "title": "Costi per tipo di via",
-        "pavedTracksOnly": "solo vie stabilizzate",
+        "roadTrackHint": "Vale per le strade senza grado indicato. Le strade non pavimentate hanno un costo aggiuntivo.",
         "groups": {
           "trails": "Sentieri",
           "roads": "Strade"

@@ -3392,7 +3392,7 @@
       "unscaledViaFerrataWarning": "Atención, esta opción permite calcular rutas por vías ferratas sin dificultad confirmada en OSM. La dificultad real puede ir de K1 a K6. Actívala solo si conoces la zona.",
       "highway": {
         "title": "Costes por tipo de vía",
-        "pavedTracksOnly": "solo caminos firmes",
+        "roadTrackHint": "Se aplica a las pistas sin grado. Las pistas sin pavimentar tienen un coste adicional.",
         "groups": {
           "trails": "Senderos",
           "roads": "Vías"
