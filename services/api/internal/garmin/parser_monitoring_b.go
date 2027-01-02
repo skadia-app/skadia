@@ -152,6 +152,23 @@ func hsaInterval(processingInterval uint16) time.Duration {
 	return time.Duration(processingInterval) * time.Second
 }
 
+// pulseReading returns a heart rate, or nil where there is none.
+func pulseReading(bpm uint8) *int16 {
+	if bpm == 0 || bpm == basetype.Uint8Invalid {
+		return nil
+	}
+	return new(int16(bpm))
+}
+
+// bodyBatteryReading returns a body battery, or nil where there is none. Negative
+// levels stand for a missing reading.
+func bodyBatteryReading(level int) *int16 {
+	if level < 0 || level > 100 {
+		return nil
+	}
+	return new(int16(level))
+}
+
 // oxygenReading returns an oxygen saturation and its confidence, or nil where
 // the device has none. 0 and 240 stand for a missing reading.
 func oxygenReading(reading, confidence uint8) (pct, conf *int16) {
