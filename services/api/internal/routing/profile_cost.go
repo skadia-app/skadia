@@ -193,6 +193,12 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 		return blockedEdge
 	}
 
+	// Carrying replaces pushing, including where cycling is forbidden.
+	// Keep destination restrictions and exclude all riding discounts.
+	if hw == graph.HighwaySteps && c.traveller == byBike {
+		return EdgeCostFactors{Flat: highwayCost + penalty}
+	}
+
 	// Preserve the penalty accumulation order and the early connector return.
 	if sac > 6 {
 		sac = 0 // Unknown SAC values use the untagged penalty.

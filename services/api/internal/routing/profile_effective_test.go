@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -18,7 +19,7 @@ func TestSameRoutingFindsValuesWithoutEffect(t *testing.T) {
 		{"other path cost", ProfileConfig{Profile: "mtb"}, func(p *ProfileConfig) { p.PathCost = new(float32(3)) }, false},
 		{"path is blocked for road", ProfileConfig{Profile: "road"}, func(p *ProfileConfig) { p.PathCost = new(float32(3)) }, true},
 		{"ferries have no cost", ProfileConfig{Profile: "hiking"}, func(p *ProfileConfig) { p.AllowFerries = new(false) }, true},
-		{"steps are blocked for mtb", ProfileConfig{Profile: "mtb"}, func(p *ProfileConfig) { p.AllowSteps = new(true) }, true},
+		{"steps require opt-in for mtb", ProfileConfig{Profile: "mtb"}, func(p *ProfileConfig) { p.AllowSteps = new(true) }, false},
 		{"unrated via ferrata without a limit", ProfileConfig{Profile: "hiking", MaxViaFerrata: new(0)}, func(p *ProfileConfig) { p.AllowUnscaledViaFerrata = new(true) }, true},
 		{"unrated via ferrata with a limit", ProfileConfig{Profile: "hiking", MaxViaFerrata: new(2)}, func(p *ProfileConfig) { p.AllowUnscaledViaFerrata = new(true) }, false},
 		{"turn cost", ProfileConfig{Profile: "gravel"}, func(p *ProfileConfig) { p.TurnCost = new(float32(77)) }, false},
@@ -119,5 +120,20 @@ func TestCheckedProfile(t *testing.T) {
 	}
 	if _, err := CheckedProfile(ProfileConfig{Profile: "gravel"}, &preds, nil, nil); err == nil {
 		t.Fatal("an incomplete profile passed")
+	}
+}
+
+func TestStepsAcrossProfiles(t *testing.T) {
+	for _, name := range ValidProfileNames {
+		for _, allow := range []bool{false, true} {
+			cfg, err := BuildCostConfig(ProfileConfig{Profile: name, AllowSteps: new(allow), CyclerouteBoost: new(float32(1)), HikerouteBoost: new(float32(1))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := cfg.EdgeCost(graph.EncodeOSMTags(&graph.RawTags{Highway: "steps"}), graph.EncodeEnrichmentTags(&graph.RawEnrichment{IsCycleroute: true, IsHikeroute: true}))
+			if (got.Flat < costBlocked) != allow || allow && (name == "hiking" && got.Flat >= 10 || name != "hiking" && got.Flat <= maxHighwayCost) {
+				t.Errorf("%s allow=%t: %+v", name, allow, got)
+			}
+		}
 	}
 }

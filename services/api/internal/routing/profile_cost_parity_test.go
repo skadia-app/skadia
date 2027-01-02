@@ -15,21 +15,21 @@ import (
 func TestProfileCostExactResults(t *testing.T) {
 	expected := map[string]string{
 		"gravel":           "bbf362664b3ba640",
-		"gravel/custom":    "b2bd7bf801cca79d",
+		"gravel/custom":    "bcf92a869e4b9d1d",
 		"gravel/limited":   "7942f944f919ec89",
 		"hiking":           "d012175b3d79081d",
 		"hiking/custom":    "12c595f56de73e52",
 		"hiking/limited":   "d6875f28e4929783",
 		"landmark":         "a18183acf29092c7",
 		"mtb":              "9857813c00b1cd81",
-		"mtb/custom":       "a998821d024d1800",
+		"mtb/custom":       "0f60e57f479f9a48",
 		"mtb/limited":      "29d11916b7dc68fe",
 		"nil":              "9d2200872d7dcce8",
 		"road":             "6d894bec9af55236",
-		"road/custom":      "d5f4228824afa5a0",
+		"road/custom":      "95f3f96aef071b4c",
 		"road/limited":     "acede33f516f5487",
-		"trekking":         "f12e697ec4f66e4b",
-		"trekking/custom":  "13f3b0273a45afa7",
+		"trekking":         "489ba124f5a3a207",
+		"trekking/custom":  "a29197e969b6a7fd",
 		"trekking/limited": "9520ea62e371c7dd",
 	}
 	tags := profileCostParityTags()

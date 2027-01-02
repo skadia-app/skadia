@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -256,15 +257,23 @@ func effectiveHighwayCost(value *float32, def float32) float32 {
 	if value == nil || def >= costBlocked {
 		return def
 	}
-	return max(0.5, min(*value, 50.0))
+	return max(0.5, min(*value, maxHighwayCost))
 }
 
 // --- Profile-specific highway costs ---
+
+const maxHighwayCost float32 = 50
+
+// Carrying must be dearer than even the highest selectable way cost.
+const carryBikeCost = 2 * maxHighwayCost
 
 // profileHighwayCostDefault returns the built-in highway cost factor for a
 // profile/highway/tracktype combination. Called once per closure build (not hot path).
 // Road profile's isPaved logic is handled separately in the closure.
 func profileHighwayCostDefault(profile string, hw, tracktype uint8) float32 {
+	if hw == graph.HighwaySteps && isBikeProfile(profile) {
+		return carryBikeCost
+	}
 	switch profile {
 	case "hiking":
 		return hikingHighwayCost(hw)
@@ -309,8 +318,6 @@ func roadHighwayCostDefault(hw uint8) float32 {
 		return costBlocked // footway
 	case 19:
 		return costBlocked // bridleway
-	case 20:
-		return costBlocked // steps
 	case 22:
 		return costBlocked // via_ferrata
 	default:
@@ -382,8 +389,6 @@ func mtbHighwayCost(hw uint8) float32 {
 		return 3.0
 	case 21: // pedestrian
 		return 2.0
-	case 20: // steps
-		return costBlocked
 	case 22: // via_ferrata
 		return costBlocked
 	default:
@@ -431,8 +436,6 @@ func trekkingHighwayCost(hw, tracktype uint8) float32 {
 		return 4.0
 	case 19: // bridleway — Reitweg, kein Radweg
 		return 5.0
-	case 20: // steps — nicht fahrbar
-		return 40
 	case 21: // pedestrian — Fußgängerzone
 		return 2.0
 	case 22: // via_ferrata — gesperrt
@@ -482,8 +485,6 @@ func gravelHighwayCost(hw, tracktype uint8) float32 {
 		return 2.5
 	case 19: // bridleway — soft surface, often too soft
 		return 2.5
-	case 20: // steps
-		return costBlocked
 	case 22: // via_ferrata
 		return costBlocked
 	case 21: // pedestrian

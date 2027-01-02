@@ -135,7 +135,7 @@ func validateProfileHighwayCosts(p ProfileConfig) error {
 		{"primary_cost", p.PrimaryCost},
 	}
 	for _, field := range fields {
-		if field.value != nil && (*field.value < 0.5 || *field.value > 50) {
+		if field.value != nil && (*field.value < 0.5 || *field.value > maxHighwayCost) {
 			return fmt.Errorf("%s %.4f out of range [0.5, 50]", field.name, *field.value)
 		}
 	}
