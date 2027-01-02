@@ -103,6 +103,34 @@ func TestSuggestRoutesForUser_RejectedRequests(t *testing.T) {
 	}))
 }
 
+func TestSuggestRoutesForUser_FirstJunctionBeyondBand(t *testing.T) {
+	// The shortest edge in this grid is 1,001 m. Even the nearest
+	// junction is beyond the 750 m upper bound and the cost estimate.
+	req := suggestionRequest(func(r *RouteSuggestionRequest) {
+		r.TargetDistanceM = 1000
+		r.RoundTrip = true
+		r.ProfileConfig = &routing.ProfileConfig{Profile: r.Profile, PathCost: new(float32(50))}
+	})
+	resp, err := newTestRoutingHandler(t).Handler.SuggestRoutesForUser(t.Context(), "", req)
+	if err != nil || !resp.NoCandidates || resp.PartialSearch || len(resp.Suggestions) != 0 {
+		t.Errorf("got %d suggestions, no candidates %t, partial %t, error %v", len(resp.Suggestions), resp.NoCandidates, resp.PartialSearch, err)
+	}
+}
+
+func TestSuggestRoutesForUser_ExpensivePaths(t *testing.T) {
+	// All edges in the grid are paths. At this price the fixed profile
+	// estimate cannot even pay for the first kilometre.
+	req := suggestionRequest(func(r *RouteSuggestionRequest) {
+		r.ProfileConfig = &routing.ProfileConfig{Profile: r.Profile, PathCost: new(float32(50))}
+	})
+	resp := mustSuggest(t, newTestRoutingHandler(t).Handler, "", req)
+	if !slices.ContainsFunc(resp.Suggestions, func(s RouteSuggestion) bool {
+		return s.DistanceM >= req.TargetDistanceM/2
+	}) {
+		t.Fatal("no suggestion made it past half the requested distance")
+	}
+}
+
 // Missing and exaggerated values are replaced before the search.
 func TestSuggestRoutesForUser_NormalizesRequest(t *testing.T) {
 	h := newTestRoutingHandler(t).Handler

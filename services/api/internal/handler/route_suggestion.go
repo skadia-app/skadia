@@ -227,8 +227,8 @@ func (e routeSuggestionError) Error() string {
 // point. The algorithm:
 //
 //  1. Build a CostConfig for the requested BadRouter profile.
-//  2. Run Pareto FindReachableWithCoords to discover nodes reachable within
-//     half the target distance budget (outward leg).
+//  2. Use FindRoundTripNodes to estimate the search budget from the first
+//     active path reaching half the requested distance within the band.
 //  3. Filter by distance band and select candidates via BuildCandidatePool + PickDiverseIndices.
 //  4. For each variant, build a round-trip with quality gate in parallel.
 //  5. Classify loop quality and compute overlap.
@@ -292,14 +292,12 @@ func (h *Handler) SuggestRoutesForUser(ctx context.Context, userID string, req R
 
 	profile := settings.Profile
 	start := routing.LatLon{Lat: req.Start[1], Lon: req.Start[0]}
-	halfDistKm := (req.TargetDistanceM / 1000.0) / 2.0
-	halfBudgetCost := float32(halfDistKm) * cfg.AvgCostPerKm * 1.5
 
-	// Step 1: Pareto findReachable
-	reachable, rs, truncated, err := router.FindReachableWithCoords(
-		ctx, start.Lat, start.Lon, cfg, halfBudgetCost)
+	// Step 1: reach the turnaround distance before fixing the cost limit.
+	reachable, rs, truncated, err := router.FindRoundTripNodes(
+		ctx, start.Lat, start.Lon, cfg, req.TargetDistanceM)
 	if err != nil {
-		slog.Error("suggest routes: FindReachableWithCoords failed", "error", err, "user_id", userID)
+		slog.Error("suggest routes: FindRoundTripNodes failed", "error", err, "user_id", userID)
 		return RouteSuggestionResponse{}, routeSuggestionFailed("reachability query failed")
 	}
 
@@ -782,10 +780,10 @@ func (h *Handler) buildRouteCandidate(
 
 // filterByDistanceBand selects reachable nodes where at least one Pareto state
 // distance falls within [target*lowPct, target*highPct].
-func filterByDistanceBand(reachable []routing.ReachableNode, target, lowPct, highPct float64) []routing.ReachableNode {
+func filterByDistanceBand(reachable []routing.ReachableNode, target, lowPct, highPct float32) []routing.ReachableNode {
 	var out []routing.ReachableNode
-	lowM := float32(target * lowPct)
-	highM := float32(target * highPct)
+	lowM := target * lowPct
+	highM := target * highPct
 	for _, rn := range reachable {
 		for _, s := range rn.States {
 			if s.DistanceM >= lowM && s.DistanceM <= highM {
@@ -810,8 +808,8 @@ func buildCandidatePool(
 	targetDistanceM float64,
 	maxVariants int,
 ) (filtered []routing.ReachableNode, pool []routing.CandidateSelection) {
-	targetHalfDistM := targetDistanceM / 2.0
-	filtered = filterByDistanceBand(reachable, targetHalfDistM, 0.5, 1.5)
+	targetHalfDistM := float32(targetDistanceM / 2)
+	filtered = filterByDistanceBand(reachable, targetHalfDistM, 0.5, routing.MaxTurnaroundFactor)
 	if len(filtered) == 0 {
 		// The start itself is no turning point: the loop would have no length.
 		filtered = slices.DeleteFunc(slices.Clone(reachable), func(n routing.ReachableNode) bool {
