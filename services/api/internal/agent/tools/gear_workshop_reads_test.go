@@ -1,0 +1,249 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
+)
+
+// workshopReads is an account whose workshop was taken over sixty days ago.
+// It writes as the application and reads through the gateway, like a turn.
+type workshopReads struct {
+	gearToolFixture
+	ctx     context.Context
+	deps    *Deps
+	gateway *Gateway
+	at      time.Time
+	ids     map[string]string
+}
+
+func newWorkshopReads(t *testing.T, zone string) *workshopReads {
+	t.Helper()
+	fx := newGearToolFixture(t)
+	if _, err := fx.pool.Exec(t.Context(), `DELETE FROM gear WHERE id=$1`, fx.gearID); err != nil {
+		t.Fatal(err)
+	}
+	pool, accounts := strict.Open(t)
+	fx.db = &database.DB{Pool: pool, Accounts: accounts}
+	if err := fx.db.OpenReadonly(t.Context(), testdb.ReadonlyDSN(t)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(fx.db.ReadonlyPool.Close)
+	reg := NewRegistry()
+	RegisterAll(reg)
+	deps := &Deps{DB: fx.db, Access: accessWith(agent.AccessSettings{ReadScopes: []agent.ReadScope{agent.ScopeGear, agent.ScopeActivities}})}
+	w := &workshopReads{gearToolFixture: fx, ctx: dbaccount.Authenticated(t.Context(), fx.userID, true, true), deps: deps,
+		gateway: NewGateway(reg, deps), at: time.Now().UTC().Truncate(time.Second).AddDate(0, 0, -60), ids: map[string]string{}}
+	w.record(t, w.change("takeover", "account", "", fmt.Sprintf(`{"zone":%q}`, zone)),
+		w.change("create", "gear", "bike", `{"identity":{"typeKey":"bike.road","templateKey":"bike","name":"Road","attributes":{"bike.drivetrain_type":"chain_derailleur","bike.speeds":12}}}`),
+		w.change("create", "part", "chain", `{"identity":{"typeKey":"bike.chain","name":"Chain","attributes":{"bike.speeds":12}}}`),
+		w.change("move", "part", "chain", `{"moves":[{"partId":"chain","gearId":"bike","slot":"chain"}]}`))
+	return w
+}
+
+func (w *workshopReads) change(kind, target, ref, data string) database.WorkshopChange {
+	c := database.WorkshopChange{Kind: kind, At: w.at, Target: database.WorkshopRef{Kind: target}, Data: json.RawMessage(data)}
+	if id := w.ids[ref]; id != "" {
+		c.Target.ID = id
+	} else {
+		c.Target.LocalRef = ref
+	}
+	return c
+}
+
+func (w *workshopReads) record(t *testing.T, changes ...database.WorkshopChange) []string {
+	t.Helper()
+	for i := range changes {
+		changes[i].Order = int64(i)
+	}
+	r := database.WorkshopRequest{RequestID: uuid.NewString(), Changes: changes}
+	// New rides raise the revision as well.
+	if err := w.pool.QueryRow(t.Context(), `SELECT coalesce((SELECT revision::text FROM workshop_accounts WHERE user_id=$1),'0')`, w.userID).Scan(&r.Revision); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := w.db.PreviewWorkshop(w.ctx, w.userID, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Digest = preview.Digest
+	result, err := w.db.CommitWorkshop(w.ctx, w.userID, r)
+	if err != nil {
+		t.Fatalf("%v %+v", err, preview.Issues)
+	}
+	for ref, target := range result.References {
+		w.ids[ref] = target.ID
+	}
+	return result.OperationIDs
+}
+
+func (w *workshopReads) task(target, ref, zone, rest string) database.WorkshopChange {
+	return w.change("service", target, ref, fmt.Sprintf(`{"service":{"task":{"zone":%q,"start":%q,%s}}}`, zone, w.at.Format(time.RFC3339), rest))
+}
+
+// ride records a ride of twenty kilometres with the bike.
+func (w *workshopReads) ride(t *testing.T, daysAgo int) {
+	t.Helper()
+	id, at := uuid.NewString(), time.Now().UTC().AddDate(0, 0, -daysAgo)
+	w.maintenanceExec(t, `INSERT INTO activities (id,user_id,sport_type,started_at,ended_at,file_hash,distance_m,moving_time_s,elapsed_time_s,is_group_secondary)
+ VALUES ($1,$2,'cycling',$3,$4,$5,20000,3600,3600,false)`, id, w.userID, at, at.Add(time.Hour), "workshop-read-"+id)
+	w.maintenanceExec(t, `INSERT INTO activity_gear_assignments (user_id,activity_id,gear_id,role_key,source) VALUES ($1,$2,$3,'primary','user')`, w.userID, id, w.ids["bike"])
+}
+
+// call returns the finished result of the core and its content as JSON.
+func (w *workshopReads) call(t *testing.T, tool, args string) (agent.ToolRuntimeResult, map[string]any, error) {
+	t.Helper()
+	out, err := w.gateway.Read(w.ctx, ReadRequest{
+		Access: agent.Assistant(), UserID: w.userID, ToolName: tool, SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), Args: json.RawMessage(args)})
+	if err != nil {
+		return out.Result, nil, err
+	}
+	raw, err := json.Marshal(out.Result.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data map[string]any
+	if err := json.Unmarshal(raw, &data); err != nil {
+		t.Fatal(err)
+	}
+	return out.Result, data, nil
+}
+
+func (w *workshopReads) read(t *testing.T, tool, args string) map[string]any {
+	t.Helper()
+	_, data, err := w.call(t, tool, args)
+	if err != nil {
+		t.Fatalf("%s(%s): %v", tool, args, err)
+	}
+	return data
+}
+
+// intervals returns the intervals of the only component of an answer by name.
+func (w *workshopReads) intervals(t *testing.T, args string) (component map[string]any, byName map[string]map[string]any) {
+	t.Helper()
+	data := w.read(t, "query_gear_maintenance", args)
+	components := data["components"].([]any)
+	if len(components) != 1 {
+		t.Fatalf("%s: %d components: %v", args, len(components), data)
+	}
+	component, byName = components[0].(map[string]any), map[string]map[string]any{}
+	for _, item := range component["intervals"].([]any) {
+		interval := item.(map[string]any)
+		byName[interval["interval_name"].(string)] = interval
+	}
+	return component, byName
+}
+
+func TestMaintenanceNamesEstimates(t *testing.T) {
+	const zone = "Europe/Berlin"
+	w := newWorkshopReads(t, zone)
+	date := func(days int) string { return time.Now().AddDate(0, 0, days).Format(time.DateOnly) }
+	chain := `{"component_id":"` + w.ids["chain"] + `"}`
+	w.record(t,
+		w.task("part", "chain", zone, `"name":"Replace","conditions":[{"metric":"distance_m","limit":1000000}]`),
+		w.task("part", "chain", zone, `"name":"Both","conditions":[{"metric":"distance_m","limit":1000000},{"metric":"elapsed_days","limit":2000}]`),
+		w.task("part", "chain", zone, `"name":"Fixed","oneOff":true,"date":"`+date(30)+`"`),
+		w.change("rotation", "gear", "bike", `{"rotation":{"kind":"create","group":{"name":"Chains","position":"chain","memberIds":["`+w.ids["chain"]+`"],"interval":{"metric":"distance_m","limit":1000000}}}}`),
+	)
+	w.ride(t, 50)
+
+	_, got := w.intervals(t, chain)
+	for _, name := range []string{"Replace", "Both", "Chains"} {
+		i := got[name]
+		if i == nil || i["estimate_missing_uses"] != 4.0 || i["next_due_estimated"] == true || i["next_due_window"] != nil {
+			t.Errorf("%s with one ride: %v", name, i)
+		}
+	}
+	if i := got["Both"]; i["next_due_at"] == nil || i["next_due_estimated"] != false || i["fixed_due_at"] != nil {
+		t.Errorf("fixed date without an estimate: %v", i)
+	}
+
+	for day := 48; day > 10; day -= 4 {
+		w.ride(t, day)
+	}
+	_, got = w.intervals(t, chain)
+	for _, name := range []string{"Replace", "Both", "Chains"} {
+		i := got[name]
+		window, _ := i["next_due_window"].(map[string]any)
+		if i["next_due_estimated"] != true || window == nil || window["from"] != i["next_due_at"] || window["through"].(string) < window["from"].(string) || i["estimate_missing_uses"] != nil {
+			t.Errorf("%s with regular rides: %v", name, i)
+		}
+	}
+	both := got["Both"]
+	if fixed, _ := both["fixed_due_at"].(string); fixed <= both["next_due_at"].(string) || got["Replace"]["fixed_due_at"] != nil {
+		t.Errorf("fixed date beside the estimate: %v %v", both, got["Replace"])
+	}
+	for _, item := range both["conditions"].([]any) {
+		if c := item.(map[string]any); (c["dueAt"] != nil) != (c["dueEstimated"] == false) || c["metric"] == nil {
+			t.Errorf("condition: %v", c)
+		}
+	}
+	if i := got["Fixed"]; i["next_due_at"] != date(30) || i["next_due_estimated"] != false {
+		t.Errorf("fixed date: %v", i)
+	}
+
+	// The second copy on a part with one interval keeps the date together.
+	w.record(t, w.change("create", "part", "spare", `{"identity":{"typeKey":"bike.chain","name":"Spare"}}`),
+		w.task("part", "spare", zone, `"name":"Check","oneOff":true,"date":"`+date(20)+`"`))
+	part, _ := w.intervals(t, `{"component_id":"`+w.ids["spare"]+`"}`)
+	if part["next_due_at"] != date(20) || part["next_due_estimated"] != false {
+		t.Errorf("copy on the part: %v", part)
+	}
+}
+
+// A part with one interval repeats its estimate whole, and a part that was
+// hardly in use says how many days and uses an estimate still lacks.
+func TestMaintenanceRepeatsEstimatesOnThePart(t *testing.T) {
+	const zone = "Europe/Berlin"
+	w := newWorkshopReads(t, zone)
+	usage := `"name":"Replace","conditions":[{"metric":"distance_m","limit":1000000}]`
+	w.record(t, w.task("part", "chain", zone, usage),
+		w.change("create", "part", "spare", `{"identity":{"typeKey":"bike.chain","name":"Spare"}}`), w.task("part", "spare", zone, usage))
+	for day := 50; day > 10; day -= 4 {
+		w.ride(t, day)
+	}
+	part, got := w.intervals(t, `{"component_id":"`+w.ids["chain"]+`"}`)
+	window, _ := part["next_due_window"].(map[string]any)
+	if part["next_due_estimated"] != true || window == nil {
+		t.Fatalf("part without its estimate: %v", part)
+	}
+	for _, field := range []string{"next_due_at", "next_due_window"} {
+		if !reflect.DeepEqual(part[field], got["Replace"][field]) {
+			t.Errorf("%s: %v on the part, %v on the interval", field, part[field], got["Replace"][field])
+		}
+	}
+	from, err := time.Parse(time.DateOnly, window["from"].(string))
+	through, err2 := time.Parse(time.DateOnly, window["through"].(string))
+	if err != nil || err2 != nil || !from.After(time.Now()) || through.Sub(from) < 6*24*time.Hour {
+		t.Errorf("window: %v", window)
+	}
+	part, got = w.intervals(t, `{"component_id":"`+w.ids["spare"]+`"}`)
+	for _, row := range []map[string]any{part, got["Replace"]} {
+		if row["estimate_missing_days"] != 28.0 || row["estimate_missing_uses"] != 5.0 || row["next_due_at"] != nil {
+			t.Errorf("unused part: %v", row)
+		}
+	}
+}
+
+// An account without the workshop has entered dates only.
+func TestMaintenanceMarksEnteredDates(t *testing.T) {
+	fx := newGearToolFixture(t)
+	component := fx.insertComponent(t, "Drive", "chain")
+	fx.maintenanceExec(t, `INSERT INTO gear_service_intervals (component_id,name,metric_key,interval_type,interval_value,next_due_at)
+ VALUES ($1,'Check','elapsed_days','elapsed_days',100,'2031-02-03T00:00:00Z'),($1,'Oil','distance_m','distance_m',1000,NULL)`, component)
+	for _, item := range fx.maintenanceQuery(t, `{"component_id":"`+component+`"}`)["components"].([]map[string]any)[0]["intervals"].([]map[string]any) {
+		if dated := item["interval_name"] == "Check"; dated && (item["next_due_at"] != "2031-02-03" || item["next_due_estimated"] != false) || !dated && item["next_due_estimated"] != nil {
+			t.Errorf("entered date: %v", item)
+		}
+	}
+}

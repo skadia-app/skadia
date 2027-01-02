@@ -169,7 +169,8 @@ var maintenancePageSQL = maintenanceEvaluationSQL + `, ranked AS (
 		'due_ratio', CASE WHEN r.ratio <= 1.7976931348623157e308 THEN round(r.ratio, 3) END,
 		'last_service_at', (last_service_at AT TIME ZONE 'UTC')::date,
 		'last_service_metric_value', ` + finiteSQL("last_service_metric_value") + `,
-		'next_due_at', (next_due_at AT TIME ZONE 'UTC')::date
+		'next_due_at', (next_due_at AT TIME ZONE 'UTC')::date,
+		'next_due_estimated', CASE WHEN next_due_at IS NOT NULL THEN false END
 	) ORDER BY r.position) AS intervals
 	FROM page p JOIN ranked r USING (component_id)
 	WHERE r.position > @interval_offset::bigint AND r.position - @interval_offset <= @interval_limit

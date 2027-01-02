@@ -17,7 +17,7 @@ func sampleMaintenance() toolProjection {
 		map[string]any{"interval_id": "20000000-0000-4000-8000-000000000001", "interval_name": "Check", "metric_key": "moving_time_s", "unit": "s", "threshold_value": 21600, "current_value": 28800, "due_status": "overdue", "last_service_at": nil},
 		map[string]any{"interval_id": "30000000-0000-4000-8000-000000000001", "interval_name": "Oil", "metric_key": "distance_m", "unit": "m", "threshold_value": 800000, "current_value": 920000, "due_status": "overdue", "last_service_at": nil},
 	}
-	data := map[string]any{"as_of": "2026-01-01T00:00:00Z", "filters": map[string]any{"gear_id": id},
+	data := map[string]any{"version": MaintenanceVersion, "as_of": "2026-01-01T00:00:00Z", "filters": map[string]any{"gear_id": id},
 		"summary": map[string]any{"gear_matches": 1, "components_total": 73, "intervals_total": 2, "overdue": 2, "due_soon": 0, "ok": 0, "unknown": 0},
 		"count":   1, "next_offset": 1, "alerts": intervals,
 		"components": []any{map[string]any{"component_id": "40000000-0000-4000-8000-000000000001", "component_name": "A", "gear_id": id, "gear_name": "Bike", "interval_count": 2, "intervals": intervals, "notes": strings.Repeat("ä\n", 1000)}}}
@@ -41,6 +41,37 @@ func TestMaintenanceProjectionBudgets(t *testing.T) {
 		if budget < 400 && (p.Data != nil || p.Coverage != "unknown" || !p.DetailsLimited) {
 			t.Fatalf("missing marker: %s", raw)
 		}
+	}
+}
+
+// A due date is shown with its marks or not at all, however often a result is
+// shortened.
+func TestMaintenanceProjectionKeepsDatesMarked(t *testing.T) {
+	p := sampleMaintenance()
+	c := p.Data.(map[string]any)["components"].([]any)[0].(map[string]any)
+	due := map[string]any{"next_due_at": "2026-03-01", "next_due_estimated": true, "next_due_window": map[string]any{"from": "2026-03-01", "through": "2026-03-20"},
+		"fixed_due_at": "2026-06-01", "estimate_missing_days": 1, "estimate_missing_uses": 2}
+	CopyMaintenanceDue(c, due)
+	for _, item := range c["intervals"].([]any) {
+		CopyMaintenanceDue(item.(map[string]any), due)
+	}
+	seen := map[int]bool{}
+	for _, budget := range []int{10000, 4096, 1500, 1200, 1000, 800, 500, 400} {
+		p = p.fitBudget(maintenanceTool, budget)
+		raw := marshalReplay(p)
+		dates := strings.Count(raw, `"next_due_at"`)
+		seen[dates] = true
+		for key := range due {
+			if strings.Count(raw, `"`+key+`"`) != dates {
+				t.Errorf("%d: %s without its date: %s", budget, key, raw)
+			}
+		}
+		if p.Data != nil && resultCount(p.Data.(map[string]any)["version"]) != MaintenanceVersion {
+			t.Errorf("%d: form is lost: %s", budget, raw)
+		}
+	}
+	if !seen[3] || !seen[2] || !seen[0] {
+		t.Errorf("budgets miss a step: %v", seen)
 	}
 }
 

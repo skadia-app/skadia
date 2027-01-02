@@ -716,9 +716,11 @@ func executeQueryGearMaintenance(ctx context.Context, deps *Deps, userID string,
 		if c.IntervalCount == 1 && len(c.Intervals) == 1 {
 			// Preserve the original single-interval keys only when unambiguous.
 			for _, key := range []string{"interval_id", "interval_name", "metric_key", "last_service_at",
-				"last_service_metric_value", "next_due_at", "current_value", "due_ratio", "due_status"} {
+				"last_service_metric_value", "current_value", "due_ratio", "due_status"} {
 				row[key] = c.Intervals[0][key]
 			}
+			row["next_due_at"] = nil
+			agent.CopyMaintenanceDue(row, c.Intervals[0])
 			row["interval_value"] = c.Intervals[0]["threshold_value"]
 		}
 		components = append(components, row)
@@ -741,7 +743,8 @@ func executeQueryGearMaintenance(ctx context.Context, deps *Deps, userID string,
 		}
 	}
 	result := map[string]any{
-		"as_of": page.AsOf.UTC().Format(time.RFC3339Nano), "filters": filters,
+		"version": agent.MaintenanceVersion,
+		"as_of":   page.AsOf.UTC().Format(time.RFC3339Nano), "filters": filters,
 		"summary": map[string]any{
 			"gear_matches": page.GearMatches, "components_total": page.ComponentsTotal, "intervals_total": page.IntervalsTotal,
 			"overdue": page.Overdue, "due_soon": page.DueSoon, "ok": page.OK, "unknown": page.Unknown,

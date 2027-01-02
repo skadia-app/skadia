@@ -10,6 +10,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - See what a private zone hides while you draw it. The editor shows your trips and leaves out the lines inside the zone under a light gray veil. The gap follows the zone when you move or resize it. Your other active zones are shown too, and you can switch off the trips.
 - Connected programs with permission to run free queries can use `describe_sql` to see the tables, columns and types available to their access, with units and usage notes.
+- Ask in chat or from a connected agent program when maintenance is due and learn whether the date is fixed or an estimate. An estimate names the range of days, and a fixed date next to it stays visible. If days or rides are still missing for an estimate, the answer says how many.
 - If nothing matches in a period, connected agent programs and the chat assistant learn the date of the last activity that matches the other filters, or that there is none in any period.
 - Connected agent programs and the chat assistant can read several activity statistics in one step, for example distance, ascent and time by month. `aggregate_stats` takes the list `metrics` for this.
 - Add activities without GPS directly from the details of a location tag on the map. The list offers the same search, sport filter and selection as the Assignment panel.

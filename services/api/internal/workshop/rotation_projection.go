@@ -506,7 +506,7 @@ func RotationNotices(views []RotationView) []RotationProgress {
 	var progress []RotationProgress
 	for _, view := range views {
 		if p := view.activeProgress(); p != nil {
-			progress = append(progress, RotationProgress{view.ID, Target{PartTarget, view.ActivePartID}, p.Metric, p.Limit, p.Minimum, p.Complete})
+			progress = append(progress, RotationProgress{view.ID, Target{PartTarget, view.ActivePartID}, p.Metric, p.Limit, p.Minimum, p.Complete, p.Forecast})
 		}
 	}
 	return progress
