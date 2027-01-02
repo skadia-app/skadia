@@ -6,7 +6,7 @@ import { useHeatmapTiles } from '@/hooks/useHeatmapTiles'
 import { DEFAULT_PRIVACY_ZONE_COLOR, safeCssColor } from '@/lib/cssColor'
 import { HEATMAP_MAX_ZOOM, heatmapLineSize, loadHeatmapColor } from '@/lib/mapHeatmap'
 import { crossesItself, privacyZoneShape } from '@/lib/privacyZoneShape'
-import { leavesGap, type FailedTile, type TileErrorEvent } from '@/lib/tileRetry'
+import { watchTileSource } from '@/lib/watchTileSource'
 import { createZoneCutout, CUTOUT_LAYER } from '@/lib/zoneCutout'
 import { useCurrentUserId } from '@/providers/UserProvider'
 
@@ -57,33 +57,6 @@ function addOtherZones(map: maplibregl.Map, zones: PrivacyZone[]) {
   })
 }
 
-/** Reports whether trips are still loading and whether some are missing on the map. */
-function watchTrips(map: maplibregl.Map, report: (state: { loading?: boolean; incomplete?: boolean }) => void) {
-  const failed = new Set<FailedTile>()
-  const update = () => {
-    if (!map.getSource(TRIPS)) return
-    for (const tile of failed) if (!leavesGap(tile)) failed.delete(tile)
-    report({ loading: !map.isSourceLoaded(TRIPS), incomplete: failed.size > 0 })
-  }
-  map.on('sourcedataloading', event => {
-    if (event.sourceId === TRIPS) report({ loading: true })
-  })
-  map.on('sourcedata', event => {
-    if (event.sourceId === TRIPS) update()
-  })
-  // A tile that is no longer needed ends without data, and a tile kept in memory loads without an event.
-  map.on('sourcedataabort', event => {
-    if (event.sourceId === TRIPS) update()
-  })
-  map.on('idle', update)
-  map.on('error', event => {
-    const { sourceId, tile } = event as TileErrorEvent
-    if (sourceId !== TRIPS) return
-    if (tile) failed.add(tile)
-    report({ loading: !!map.getSource(TRIPS) && !map.isSourceLoaded(TRIPS), incomplete: true })
-  })
-}
-
 /**
  * Shows the own trips in the editor of a private zone, without the parts that the active zones
  * hide from others. The edited zone counts with the shape it has on the map, not with its pin.
@@ -122,7 +95,7 @@ export function useZonePreview(mapRef: RefObject<maplibregl.Map | null>, editedI
   )
 
   const attach = useCallback((map: maplibregl.Map) => {
-    watchTrips(map, ({ loading, incomplete }) =>
+    watchTileSource(map, TRIPS, ({ loading, incomplete }) =>
       setTrips(state => {
         const next = { loading: loading ?? state.loading, incomplete: incomplete ?? state.incomplete }
         return next.loading === state.loading && next.incomplete === state.incomplete ? state : next
