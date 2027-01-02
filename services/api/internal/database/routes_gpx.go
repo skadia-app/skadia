@@ -16,10 +16,14 @@ import (
 )
 
 var (
-	ErrGPXDuplicate         = errors.New("route already exists")
 	ErrGPXOperationConflict = errors.New("operation already used for a different request")
 	ErrGPXTags              = errors.New("invalid route tag selection")
 )
+
+// GPXDuplicateError means that the account has a route with exactly this line.
+type GPXDuplicateError struct{ RouteID string }
+
+func (e *GPXDuplicateError) Error() string { return "route already exists" }
 
 type GPXImport struct {
 	Route       model.PlannedRoute
@@ -28,6 +32,9 @@ type GPXImport struct {
 	InputHash   string
 	AllowCopy   bool
 	TagIDs      []string
+	// Admit can refuse the route with an error. It is asked last before the route
+	// is created, when no other import of the account can add one.
+	Admit func(context.Context, pgx.Tx) error
 }
 
 // SaveGPXRouteTx runs in the caller's account transaction. The first statement
@@ -75,6 +82,11 @@ func (db *DB) insertGPXRouteTx(ctx context.Context, tx pgx.Tx, in GPXImport, sou
 	if err := checkGPXDuplicate(ctx, tx, in); err != nil {
 		return "", err
 	}
+	if in.Admit != nil {
+		if err := in.Admit(ctx, tx); err != nil {
+			return "", err
+		}
+	}
 	if len(in.TagIDs) > 0 {
 		if err := LockUserTagAutomationLifecycleTx(ctx, tx, userID); err != nil {
 			return "", err
@@ -116,14 +128,15 @@ func checkGPXDuplicate(ctx context.Context, tx pgx.Tx, in GPXImport) error {
 	if slices.ContainsFunc(in.Line, func(p orb.Point) bool { return p[0] == -180 }) {
 		area = `WHERE user_id=$1 AND geometry && ST_MakeEnvelope(-180,ST_YMin(ST_GeomFromGeoJSON($2)),180,ST_YMax(ST_GeomFromGeoJSON($2)),4326)`
 	}
-	rows, err := tx.Query(ctx, `SELECT waypoints,segments,ST_AsBinary(geometry) FROM planned_routes `+area, in.Route.UserID, in.Route.GeometryGeoJSON)
+	rows, err := tx.Query(ctx, `SELECT id::text,waypoints,segments,ST_AsBinary(geometry) FROM planned_routes `+area, in.Route.UserID, in.Route.GeometryGeoJSON)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
+		var id string
 		var waypoints, segments, wkb []byte
-		if err := rows.Scan(&waypoints, &segments, &wkb); err != nil {
+		if err := rows.Scan(&id, &waypoints, &segments, &wkb); err != nil {
 			return err
 		}
 		var route model.PlannedRoute
@@ -149,7 +162,7 @@ func checkGPXDuplicate(ctx context.Context, tx pgx.Tx, in GPXImport) error {
 			if in.AllowCopy {
 				return nil
 			}
-			return ErrGPXDuplicate
+			return &GPXDuplicateError{id}
 		}
 	}
 	return rows.Err()

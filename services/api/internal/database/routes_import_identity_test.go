@@ -55,7 +55,7 @@ func TestImportedCourseShortGeometryIdentity(t *testing.T) {
 		route := &model.RouteImportData{Name: "Short course", SportType: "cycling", Profile: "outdoor",
 			GeometryGeoJSON: geometry, WaypointsJSON: "[]", SegmentsJSON: "[]", SourcePlatform: new("garmin")}
 		// This is also the JSON importer's ordinary Tier-2 precheck.
-		found, err := db.CheckRouteByGeometryHashFromGeoJSON(ctx, user, geometry)
+		found, err := CheckRouteByGeometryHashFromGeoJSON(ctx, db.Pool, user, geometry)
 		if err != nil || found != nil {
 			t.Fatalf("new short path matched another location: %v, %v", found, err)
 		}

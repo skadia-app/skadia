@@ -42,8 +42,23 @@ func CheckRouteDuplicate(
 		}
 	}
 
+	return FindSimilarRoute(ctx, db.Pool, userID, geojson, totalDistanceM, hausdorffThresholdM, lengthDiffThresholdKm)
+}
+
+// FindSimilarRoute is CheckRouteDuplicate for a route without an ID of its
+// source, so it begins with tier 2.
+func FindSimilarRoute(
+	ctx context.Context,
+	q database.Querier,
+	userID string,
+	geojson string,
+	totalDistanceM float64,
+	hausdorffThresholdM float64,
+	lengthDiffThresholdKm float64,
+) (*RouteDuplicateResult, error) {
+
 	// Tier 2: Geometry Hash (hash computed in DB to avoid float rounding mismatch)
-	existingID, err := db.CheckRouteByGeometryHashFromGeoJSON(ctx, userID, geojson)
+	existingID, err := database.CheckRouteByGeometryHashFromGeoJSON(ctx, q, userID, geojson)
 	if err != nil {
 		return nil, fmt.Errorf("route dup tier-2 hash: %w", err)
 	}
@@ -52,7 +67,7 @@ func CheckRouteDuplicate(
 	}
 
 	// Tier 3: Hausdorff + Length (spatial proximity check)
-	candidates, err := db.FindRouteCandidatesByBBox(ctx, userID, geojson)
+	candidates, err := database.FindRouteCandidatesByBBox(ctx, q, userID, geojson)
 	if err != nil {
 		return nil, fmt.Errorf("route dup tier-3 bbox: %w", err)
 	}

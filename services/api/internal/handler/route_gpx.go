@@ -184,9 +184,10 @@ func (h *Handler) CreateGPXRoute(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	})
+	duplicate, isDuplicate := errors.AsType[*database.GPXDuplicateError](err)
 	switch {
-	case errors.Is(err, database.ErrGPXDuplicate):
-		httputil.WriteProblem(w, http.StatusConflict, "Conflict", err.Error(), "duplicate", r.URL.Path)
+	case isDuplicate:
+		httputil.WriteProblem(w, http.StatusConflict, "Conflict", duplicate.Error(), "duplicate", r.URL.Path)
 	case errors.Is(err, database.ErrGPXOperationConflict):
 		httputil.WriteProblem(w, http.StatusConflict, "Conflict", err.Error(), "operation_conflict", r.URL.Path)
 	case errors.Is(err, database.ErrGPXTags):

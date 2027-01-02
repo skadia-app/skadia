@@ -824,9 +824,9 @@ func routeGeometryHashExpression(geometry string) string {
 
 // CheckRouteByGeometryHashFromGeoJSON computes the geometry hash in DB from GeoJSON and checks for duplicates.
 // Hash is always computed in DB to avoid Go/DB float rounding inconsistency.
-func (db *DB) CheckRouteByGeometryHashFromGeoJSON(ctx context.Context, userID, geojson string) (*string, error) {
+func CheckRouteByGeometryHashFromGeoJSON(ctx context.Context, q Querier, userID, geojson string) (*string, error) {
 	var id string
-	err := db.Pool.QueryRow(ctx,
+	err := q.QueryRow(ctx,
 		`SELECT id FROM planned_routes
 		 WHERE user_id = $1 AND geometry_hash = `+routeGeometryHash("$2"),
 		userID, geojson,
@@ -847,8 +847,8 @@ const routeCandidateArea = `WHERE user_id = $1
 		   )`
 
 // FindRouteCandidatesByBBox finds routes in the bounding box of a given geometry for Hausdorff comparison.
-func (db *DB) FindRouteCandidatesByBBox(ctx context.Context, userID string, geojson string) ([]PlannedRouteCandidate, error) {
-	rows, err := db.Pool.Query(ctx,
+func FindRouteCandidatesByBBox(ctx context.Context, q Querier, userID string, geojson string) ([]PlannedRouteCandidate, error) {
+	rows, err := q.Query(ctx,
 		`SELECT id, name, total_distance_m,
 		        ST_AsGeoJSON(geometry) AS geojson
 		 FROM planned_routes
