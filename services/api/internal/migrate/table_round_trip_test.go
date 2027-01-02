@@ -14,7 +14,7 @@ func TestMigration_AgentRouteReferences_RoundTrip(t *testing.T) {
 }
 
 func TestMigration_GeoNotices_RoundTrip(t *testing.T) {
-	checkTableRoundTrip(t, []string{"geo_notices", "avalanche_reports"}, "geo_notices", "geo_notice_areas", "geo_notice_ways", "geo_notice_sources")
+	checkTableRoundTrip(t, []string{"geo_notices", "avalanche_reports", "weather_warnings"}, "geo_notice_switches", "geo_notices", "geo_notice_areas", "geo_notice_ways", "geo_notice_sources")
 }
 
 // Going back removes the avalanche reports and leaves everything else.
@@ -47,6 +47,21 @@ func TestMigration_AvalancheReports_RoundTrip(t *testing.T) {
 	execRuleSQL(t, tx, `DELETE FROM geo_notice_sources`)
 	notice("synthetic", "closure")
 	notice("avalanche_synthetic", "avalanche")
+	execRuleSQL(t, tx, `INSERT INTO geo_notice_sources (key) VALUES ('weather_dwd');
+		INSERT INTO geo_notices (source_key, external_id, digest, kind, reason, activities, names, descriptions,
+			publisher_id, publisher_name, license_name, license_uri, valid_from, valid_until, end_provisional, time_zone, first_day, one_way, source_updated_at,level,weather)
+		VALUES ('weather_dwd','one','','weather','other','{}','{}','{}','1','Synthetic','Free','',now(),now()+interval '1 day',false,'UTC',current_date,false,now(),1,'{}')`)
+	execRuleSQL(t, tx, migrationSQL(t, "weather_warnings", "down"))
+	if got := stored(); got != "avalanche_synthetic avalanche, synthetic closure" {
+		t.Errorf("after weather rollback: %s", got)
+	}
+	var clean bool
+	if err := tx.QueryRow(ctx, `SELECT NOT EXISTS(SELECT FROM geo_notice_sources WHERE key='weather_dwd')
+		AND NOT EXISTS(SELECT FROM skadia_rules.class WHERE rel='geo_notice_switches')
+		AND NOT EXISTS(SELECT FROM skadia_rules.registration_issues WHERE rel <> '_test_meta')
+		AND (SELECT count(*) FROM skadia_rules.purpose WHERE task='maps' AND rel IN ('geo_notices','geo_notice_sources','geo_notice_areas'))=3`).Scan(&clean); err != nil || !clean {
+		t.Fatalf("weather rollback changed shared access: %v", err)
+	}
 	execRuleSQL(t, tx, files["down"])
 	if got := stored(); got != "synthetic closure" {
 		t.Errorf("after going back: %s", got)

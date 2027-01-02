@@ -19,6 +19,9 @@ var sourcesJSON []byte
 
 // Terms is what was checked about a source.
 type Terms struct {
+	Blocked    bool               `json:"blocked"`
+	Type       string             `json:"type"`
+	Credit     string             `json:"credit"`
 	Key        string             `json:"key"`
 	Name       string             `json:"name"`
 	URL        string             `json:"url"`
@@ -78,6 +81,12 @@ func termsOf(key string) Terms {
 	}
 	return checked[i]
 }
+
+func (t Terms) weatherPermitted() bool {
+	return !t.Blocked && len(t.Licenses) == 1
+}
+
+func (t Terms) avalanche() bool { return t.Type == "avalanche" }
 
 // allows reports whether an entry may be shown: its license is one of the
 // checked ones, by name and address, and somebody is named who has to be.

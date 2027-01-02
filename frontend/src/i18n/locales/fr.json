@@ -528,6 +528,13 @@
       "bavariaLandslides": "Bavière : glissements de terrain (indication de danger)"
     }
   },
+  "weatherSourceAdmin": {
+    "title": "Alertes météo",
+    "description": "Si tu suspends la planification, les alertes restent visibles jusqu’à leur expiration ou jusqu’à ce que les données soient trop anciennes. « Exécuter maintenant » permet une mise à jour sans reprendre la planification. Si tu désactives la source, ses alertes disparaissent pour tout le monde et les mises à jour automatiques et manuelles sont bloquées. Après réactivation, les alertes réapparaissent au prochain téléchargement complet.",
+    "loading": "Chargement des sources des alertes météo…",
+    "saveFailed": "Impossible d’enregistrer le réglage de la source des alertes météo.",
+    "error": "Impossible de charger les sources des alertes météo."
+  },
   "mapLayersAdmin": {
     "title": "Layers de carte (admin)",
     "description": "Layers de tuiles système : ordre, visibilité, URL et capacités.",
@@ -2027,6 +2034,7 @@
       "activityDerivedRefresh": "Mettre à jour les données d'équipement et de remontées",
       "geodataOfflineMap": "Carte hors ligne",
       "trailClosures": "Fermetures de chemins",
+      "weatherWarnings": "Alertes météo",
       "avalancheReports": "Bulletins d'avalanches",
       "valueCheck": "Vérification des valeurs",
       "streamRecompute": "Recalcul des données de parcours",
@@ -15892,6 +15900,10 @@
       "geo_notices_avalanche_bavaria": {
         "label": "Récupérer les bulletins d'avalanches de Bavière",
         "description": "Demande toutes les 15 minutes s'il y a de nouveaux bulletins d'avalanches pour la Bavière et ne les charge que si quelque chose a changé. Les services publient le plus souvent à 17 heures. Il n'y a pas de bulletin en été, ce n'est pas une erreur. Si tu désactives la tâche, les degrés de danger disparaissent de la carte dès que leur bulletin prend fin."
+      },
+      "geo_notices_weather_dwd": {
+        "label": "Récupérer les alertes météo officielles pour l’Allemagne",
+        "description": "Interroge le service météo allemand toutes les trois minutes. En cas d’échec ou si les données sont périmées, la carte masque les alertes."
       },
       "geo_notices_avalanche_switzerland": {
         "label": "Récupérer les bulletins d'avalanches de Suisse",

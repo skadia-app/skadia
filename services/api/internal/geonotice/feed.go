@@ -38,13 +38,16 @@ type Layer string
 const (
 	LayerClosures  Layer = "closures"
 	LayerAvalanche Layer = "avalanche"
+	LayerWeather   Layer = "weather"
 )
 
 // Source is a feed and the rules that differ between sources.
 type Source struct {
 	Terms
 	Feed
-	Layer Layer
+	// Snapshot replaces Signal and Load for sources with conditional requests.
+	Snapshot SnapshotFeed
+	Layer    Layer
 	// TaskKey is the scheduled task that loads the source.
 	TaskKey string
 	Every   time.Duration

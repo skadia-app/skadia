@@ -187,3 +187,29 @@ export const fetchAvalancheStatus = () => apiClient<AvalancheStatus>('/geo-notic
 
 export const fetchAvalancheReport = (region: string) =>
   apiClient<AvalancheReport>(`/geo-notices/avalanche/report?region=${encodeURIComponent(region)}`)
+
+export interface WeatherSource {
+  key: string
+  name: string
+  url: string
+  license: NoticeCredit['license']
+  credit: string
+  enabled: boolean
+  last_success: string | null
+  produced: string | null
+  deadline: string | null
+  state: 'ready' | 'loading' | 'failed' | 'interrupted' | 'license' | 'disabled' | 'stale'
+  unmapped: number
+  changes: number[]
+}
+
+export interface WeatherStatus {
+  server_time: string
+  tile_state: string
+  sources: WeatherSource[]
+}
+
+export const fetchWeatherStatus = () => apiClient<WeatherStatus>('/geo-notices/weather/status')
+
+export const setWeatherSource = ({ key, enabled }: Pick<WeatherSource, 'key' | 'enabled'>) =>
+  apiClient<void>(`/admin/weather-sources/${encodeURIComponent(key)}`, { method: 'PATCH', body: { enabled } })

@@ -124,3 +124,12 @@ task system geo_notices.avalanche_switzerland
 read a GET /api/v1/geo-notices/avalanche/status 200 has=:"Lawinenwarndienst
 read a GET /api/v1/geo-notices/avalanche/report?region=CH-synthetic 200 has=:"Synthetic
 read a GET /api/v1/geo-notices/avalanche/tiles/0/0/0 200 has=CH-synthetic
+
+# One invented warning, available under the state returned by the server.
+task system geo_notices.weather_dwd
+read a GET /api/v1/geo-notices/weather/status 200 has=:"ready" stock=tile_state warning_service=sources.0.key
+read a GET /api/v1/geo-notices/weather/tiles/0/0/0?state=$stock$ 200 has=$warning_service$ foreign=same
+# A point in the body is used only for the lookup.
+read a POST /api/v1/geo-notices/weather/at 200 has=:"Synthetic foreign=same -- {"lon":11.8,"lat":47.2,"state":"$stock$"}
+write admin PATCH /api/v1/admin/weather-sources/weather_dwd 204 -- {"enabled":false}
+read a GET /api/v1/geo-notices/weather/status 200 has=:"disabled"

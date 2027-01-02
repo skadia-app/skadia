@@ -11,6 +11,8 @@ vi.mock('@/components/admin/SystemLayerVisibilityAdminSection', () => ({
   SystemLayerVisibilityAdminSection: () => <div>SystemLayerVisibilityAdminSection</div>,
 }))
 
+vi.mock('@/components/admin/WeatherSourcesSection', () => ({ WeatherSourcesSection: () => null }))
+
 describe('AdminMapLayersSubTab', () => {
   it('holds the map layers and their visibility', () => {
     render(<AdminMapLayersSubTab />)

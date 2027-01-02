@@ -48,8 +48,8 @@ var adminPurposeRoutes = []struct {
 		"POST /email/templates/{key}/preview", "POST /email/templates/{key}/test",
 		"GET /library-settings", "PUT /library-settings",
 	}},
-	{"They write the map layers of the instance; the list of them is read under the settings purpose.", []string{
-		"POST /map-layers", "PATCH /map-layers/{id}", "DELETE /map-layers/{id}", "POST /map-layers/sort", "PATCH /system-layer-visibility/{key}",
+	{"They write the map layers and weather sources of the instance; the list of them is read under the settings purpose.", []string{
+		"POST /map-layers", "PATCH /map-layers/{id}", "DELETE /map-layers/{id}", "POST /map-layers/sort", "PATCH /system-layer-visibility/{key}", "PATCH /weather-sources/{key}",
 	}},
 	{"Background jobs are the work of the instance: the account of an administrator sees none of the system schedules, of the workers or of the runs of other accounts.", []string{
 		"GET /tasks", "GET /task-schedules", "POST /task-schedules", "POST /task-schedules/preview", "PATCH /task-schedules/{id}",

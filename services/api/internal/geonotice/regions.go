@@ -60,7 +60,7 @@ var regionsOf = func() func(service string) []Region {
 func AvalancheServices() []string {
 	var ids []string
 	for _, terms := range checked {
-		if len(terms.Files) == 0 {
+		if !terms.avalanche() {
 			continue
 		}
 		for _, p := range terms.Publishers {

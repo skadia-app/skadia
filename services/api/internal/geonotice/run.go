@@ -29,6 +29,9 @@ const MessageLeftOut = "geo_notices_left_out"
 // it only asks for changes first and is done when there are none. On an
 // error the stored stock stays as it is.
 func (s Source) Run(ctx context.Context, db *pgxpool.Pool, now time.Time, full bool, message func(code string, params map[string]any)) error {
+	if s.Snapshot != nil {
+		return s.refreshSnapshot(ctx, db, full)
+	}
 	stored, err := s.begin(ctx, db, full)
 	if err != nil {
 		return err

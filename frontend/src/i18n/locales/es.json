@@ -528,6 +528,13 @@
       "bavariaLandslides": "Baviera: deslizamientos (indicación de peligro)"
     }
   },
+  "weatherSourceAdmin": {
+    "title": "Avisos meteorológicos",
+    "description": "Si pausas la programación, los avisos siguen visibles hasta que caduquen o los datos queden desactualizados. «Ejecutar ahora» actualiza los avisos una vez sin reanudar la programación. Si desactivas la fuente, sus avisos desaparecen para todos y se bloquean las actualizaciones automáticas y manuales. Cuando vuelvas a activarla, los avisos aparecerán tras la siguiente descarga completa.",
+    "loading": "Cargando fuentes de avisos meteorológicos…",
+    "saveFailed": "No se ha podido guardar la configuración de la fuente de avisos meteorológicos.",
+    "error": "No se han podido cargar las fuentes de avisos meteorológicos."
+  },
   "mapLayersAdmin": {
     "title": "Capas del mapa (administración)",
     "description": "Capas de teselas del sistema, con su orden, visibilidad, URL y capacidades.",
@@ -2026,6 +2033,7 @@
       "activityDerivedRefresh": "Actualizar datos de equipamiento y remontes",
       "geodataOfflineMap": "Mapa sin conexión",
       "trailClosures": "Cierres de caminos",
+      "weatherWarnings": "Avisos meteorológicos",
       "avalancheReports": "Boletines de aludes",
       "valueCheck": "Comprobación de valores",
       "streamRecompute": "Recálculo de los datos del recorrido",
@@ -15892,6 +15900,10 @@
       "geo_notices_avalanche_bavaria": {
         "label": "Obtener los boletines de aludes de Baviera",
         "description": "Consulta cada 15 minutos si hay nuevos boletines de aludes para Baviera y solo los carga si algo ha cambiado. Los servicios publican casi siempre a las 17 h. En verano no hay boletines; no es un error. Si desactivas la tarea, los niveles de peligro desaparecen del mapa en cuanto termina su boletín."
+      },
+      "geo_notices_weather_dwd": {
+        "label": "Obtener los avisos meteorológicos oficiales para Alemania",
+        "description": "Consulta el servicio meteorológico alemán cada tres minutos. El mapa oculta los avisos si la consulta falla o los datos están desactualizados."
       },
       "geo_notices_avalanche_switzerland": {
         "label": "Obtener los boletines de aludes de Suiza",

@@ -98,14 +98,12 @@ func (h *Handler) GetAvalancheTile(w http.ResponseWriter, r *http.Request) {
 // writeNoticeTile answers a tile. A browser may keep it for good only under
 // the state it was made for; otherwise it asks again each time.
 func writeNoticeTile(w http.ResponseWriter, r *http.Request, tile func(ctx context.Context, z, x, y uint32) ([]byte, string, error)) {
-	z, errZ := strconv.ParseUint(chi.URLParam(r, "z"), 10, 32)
-	x, errX := strconv.ParseUint(chi.URLParam(r, "x"), 10, 32)
-	y, errY := strconv.ParseUint(chi.URLParam(r, "y"), 10, 32)
-	if errors.Join(errZ, errX, errY) != nil || z > geonotice.MaxTileZoom || x >= 1<<z || y >= 1<<z {
+	z, x, y, ok := noticeTileCoordinates(r)
+	if !ok {
 		writeGeoNoticeError(w, r, geonotice.ErrNotFound)
 		return
 	}
-	data, state, err := tile(r.Context(), uint32(z), uint32(x), uint32(y))
+	data, state, err := tile(r.Context(), z, x, y)
 	if err != nil {
 		writeGeoNoticeError(w, r, err)
 		return
@@ -122,6 +120,21 @@ func writeNoticeTile(w http.ResponseWriter, r *http.Request, tile func(ctx conte
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
+	sendNoticeTile(w, data)
+}
+
+func noticeTileCoordinates(r *http.Request) (uint32, uint32, uint32, bool) {
+	z, errZ := strconv.ParseUint(chi.URLParam(r, "z"), 10, 32)
+	x, errX := strconv.ParseUint(chi.URLParam(r, "x"), 10, 32)
+	y, errY := strconv.ParseUint(chi.URLParam(r, "y"), 10, 32)
+	if errors.Join(errZ, errX, errY) != nil || z > geonotice.MaxTileZoom || x >= 1<<z || y >= 1<<z {
+		return 0, 0, 0, false
+	}
+	return uint32(z), uint32(x), uint32(y), true
+}
+
+func sendNoticeTile(w http.ResponseWriter, data []byte) {
+	hdr := w.Header()
 	if len(data) == 0 {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -249,12 +262,14 @@ func (h *Handler) FindRouteClosures(w http.ResponseWriter, r *http.Request) {
 func writeGeoNoticeError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case r.Context().Err() != nil: // moving the map gives up many tiles
+	case errors.Is(err, geonotice.ErrWeatherChanged):
+		httputil.WriteError(w, http.StatusConflict, "Conflict", "refresh the weather status", middleware.LoggedPath(r))
 	case errors.Is(err, geonotice.ErrNotFound):
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "no such notice or tile", r.URL.Path)
 	case errors.Is(err, geonotice.ErrRoute):
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 	case errors.Is(err, context.DeadlineExceeded):
-		httputil.WriteError(w, http.StatusServiceUnavailable, "Service Unavailable", "comparing the route took too long", r.URL.Path)
+		httputil.WriteError(w, http.StatusServiceUnavailable, "Service Unavailable", "reading map notices took too long", r.URL.Path)
 	default:
 		slog.Error("geo notices: request failed", "path", middleware.LoggedPath(r), "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "the notices could not be read", r.URL.Path)

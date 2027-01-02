@@ -150,6 +150,10 @@ still carry attribution and usage obligations:
   their publisher, license and link. The checked licenses, the wording of the
   terms and the day of the check are in
   `services/api/internal/geonotice/sources.json`.
+- German weather warnings and their areas come from Deutscher Wetterdienst
+  (<https://dwd.de/warnungen>, <https://creativecommons.org/licenses/by/4.0/>).
+  The original texts are unchanged. Skadia draws the map and its legend.
+  © GeoBasis-DE / BKG 2021 (Daten modifiziert), <https://www.bkg.bund.de/>.
 - Avalanche reports are loaded from the warning services of Tyrol, South Tyrol,
   Trentino and Carinthia (<https://avalanche.report/>), of Bavaria
   (<https://lawinenwarndienst.bayern.de/>) and of Switzerland, the WSL

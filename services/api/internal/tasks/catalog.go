@@ -278,6 +278,9 @@ type SkippedError struct {
 	RetryAfter time.Duration
 	Reason     string
 	Final      bool
+	// PreserveFailures defers the same attempt during a service hold-off.
+	// Only meaningful for a non-final skip.
+	PreserveFailures bool
 }
 
 func (e *SkippedError) Error() string {
