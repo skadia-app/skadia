@@ -17212,13 +17212,28 @@
         "sleep": "Sonno",
         "hrv": "HRV",
         "weight": "Peso",
-        "fitness_age": "Età fitness"
+        "fitness_age": "Età fitness",
+        "courses": "Curve della giornata"
       },
       "completeSince": "Completo dal {{date}}",
       "noValues": "Garmin non ha valori di questo tipo",
       "nothingYet": "Ancora nessuna lettura",
       "readingTo": "Lettura della cronologia, indietro fino a {{month}}",
       "incompleteTo": "Cronologia non ancora completa, letta indietro fino a {{month}}",
+      "curves": {
+        "names": {
+          "heart_rate": "frequenza cardiaca",
+          "body_battery": "Body Battery",
+          "oxygen": "saturazione dell’ossigeno"
+        },
+        "since": "{{curve}} dal {{date}}",
+        "notReadYet": "{{curve}}: ancora nessuna lettura",
+        "readTo": "{{curve}} fino a {{month}}",
+        "reading": "Lettura della cronologia all’indietro: {{curves}}",
+        "incomplete": "Cronologia non ancora completa, letta all’indietro: {{curves}}",
+        "problem": "{{curves}}: {{reason}}",
+        "older": "Le curve della frequenza cardiaca più vecchie sono solo nell’archivio."
+      },
       "skipped_one": "Impossibile importare completamente {{number}} giorno.",
       "skipped_other": "Impossibile importare completamente {{number}} giorni.",
       "problems": {

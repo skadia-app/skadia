@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
 import type {
   GarminConnection,
+  GarminCurve,
   GarminEntry,
   GarminFailure,
   GarminHealth,
@@ -32,7 +33,7 @@ vi.mock('@/providers/UserProvider', () => ({
   useAccountToday: () => '2026-06-15',
 }))
 
-const KINDS: GarminHealthKind[] = ['daily', 'sleep', 'hrv', 'weight', 'fitness_age']
+const KINDS: GarminHealthKind[] = ['daily', 'sleep', 'hrv', 'weight', 'fitness_age', 'courses']
 
 /** The state of all kinds: read completely, except for what is given. */
 function healthWith(changes: Partial<Record<GarminHealthKind, Partial<GarminHealth>>> = {}, all = {}): GarminHealth[] {
@@ -46,7 +47,22 @@ function healthWith(changes: Partial<Record<GarminHealthKind, Partial<GarminHeal
     problem: null,
     retry_at: null,
     ...all,
+    ...(kind === 'courses' && { parts: curvesWith() }),
     ...changes[kind],
+  }))
+}
+/** The three curves of the day, as far as in the example unless given otherwise. */
+function curvesWith(...changes: Partial<GarminCurve>[]): GarminCurve[] {
+  const since = { heart_rate: '2026-03-14', body_battery: '2024-06-03', oxygen: null }
+  return (['heart_rate', 'body_battery', 'oxygen'] as const).map((kind, i) => ({
+    kind,
+    complete: true,
+    since: since[kind],
+    read_back_to: '2023-01-01',
+    skipped: 0,
+    problem: null,
+    retry_at: null,
+    ...changes[i],
   }))
 }
 const healthOff = healthWith({}, { enabled: false, complete: false, since: null, read_back_to: null })
@@ -164,7 +180,8 @@ describe('GarminConnectionPanel', () => {
     api.connectGarmin.mockRejectedValue(new ApiError(422, '', { error: 'garmin_key_rejected' }))
     await user.click(await screen.findByRole('button', { name: 'Garmin verbinden' }))
     await user.selectOptions(screen.getByLabelText('Daten ab'), 'Letzte 30 Tage')
-    await user.click(screen.getByRole('checkbox', { name: 'Gesundheitswerte übernehmen' }))
+    const health = screen.getByRole('checkbox', { name: 'Gesundheitswerte übernehmen' })
+    await user.click(health)
     await user.type(screen.getByLabelText('Schlüssel'), 'wrong{Enter}')
     // The server knows which day is 30 days ago.
     expect(api.connectGarmin.mock.calls[0][0]).toMatchObject({ since: undefined, health: false })
@@ -551,6 +568,84 @@ describe('health values in the settings', () => {
     expect(await row('Schlaf')).toHaveAccessibleDescription(text)
   })
 
+  const unread = { complete: false, since: null, read_back_to: null }
+  const open = { complete: false, since: null, read_back_to: '2025-11-02' }
+  const refused = { problem: 'refused', retry_at: '2026-06-15T13:30:00Z' }
+  const older = 'Ältere Pulskurven gibt es nur im Archiv.'
+  it.each<[string, Partial<GarminHealth>, Partial<GarminConnection>, string]>([
+    ['complete', {}, {}, `Puls seit 14. März 2026 und Body Battery seit 3. Juni 2024 ${older}`],
+    [
+      'complete with days left out',
+      { skipped: 2 },
+      {},
+      `Puls seit 14. März 2026 und Body Battery seit 3. Juni 2024 ${older} 2 Tage ließen sich nicht vollständig übernehmen.`,
+    ],
+    [
+      'complete without any value',
+      { parts: curvesWith({ since: null }, { since: null }) },
+      {},
+      `Garmin hat dazu keine Werte ${older}`,
+    ],
+    ['not read yet', { parts: curvesWith(unread, unread, unread) }, {}, 'Noch nichts gelesen'],
+    [
+      'being read',
+      { parts: curvesWith(open, { ...open, read_back_to: '2025-08-09' }, unread) },
+      {},
+      'Liest Verlauf: Puls zurück bis November 2025 und Body Battery zurück bis August 2025 Sauerstoffsättigung noch nicht gelesen',
+    ],
+    [
+      'partly complete',
+      { parts: curvesWith({}, open) },
+      {},
+      `Puls seit 14. März 2026 Liest Verlauf: Body Battery zurück bis November 2025 ${older}`,
+    ],
+    [
+      'paused',
+      { parts: curvesWith({}, open) },
+      { paused: true },
+      `Puls seit 14. März 2026 Verlauf noch nicht vollständig: Body Battery zurück bis November 2025 ${older}`,
+    ],
+    [
+      'refused for one curve',
+      { parts: curvesWith({}, { ...open, ...refused }, open) },
+      {},
+      `Puls seit 14. März 2026 Liest Verlauf: Sauerstoffsättigung zurück bis November 2025 Verlauf noch nicht vollständig: Body Battery zurück bis November 2025 Body Battery: Garmin gibt diese Werte nicht heraus. Nächster Versuch: heute 13:30 ${older}`,
+    ],
+    [
+      'refused for two curves, with the earlier attempt',
+      { parts: curvesWith({ ...refused, retry_at: '2026-06-15T13:40:00Z' }, refused) },
+      {},
+      `Puls seit 14. März 2026 und Body Battery seit 3. Juni 2024 Puls und Body Battery: Garmin gibt diese Werte nicht heraus. Nächster Versuch: heute 13:30 ${older}`,
+    ],
+    [
+      'refused altogether',
+      { parts: curvesWith({ ...unread, ...refused }, { ...unread, ...refused }, { ...unread, ...refused }) },
+      {},
+      'Noch nichts gelesen Garmin gibt diese Werte nicht heraus. Nächster Versuch: heute 13:30',
+    ],
+    ['switched off', { enabled: false, skipped: 2, parts: curvesWith(refused) }, {}, ''],
+  ])('tells how far the curves of the day are that are %s', async (_, courses, change, text) => {
+    show('settings', { ...connected, ...change, health: healthWith({ courses }) })
+    expect(await row('Tagesverläufe')).toHaveAccessibleDescription(text)
+  })
+
+  it('switches the curves of the day together', async () => {
+    const user = userEvent.setup()
+    const leaves = show('settings', connected)
+    api.updateGarminSettings.mockImplementation(
+      leaves(() => ({ ...connected, health: healthWith({ courses: { enabled: false } }) })),
+    )
+    await user.click(await row('Tagesverläufe'))
+    expect(api.updateGarminSettings.mock.calls[0][0]).toEqual({ health: { courses: false } })
+    await waitFor(async () => expect(await row('Tagesverläufe')).not.toBeChecked())
+  })
+
+  it('shows the other kinds if the server does not know the curves of the day', async () => {
+    show('settings', { ...connected, health: healthWith().filter(({ kind }) => kind !== 'courses') })
+    expect(await row('Fitnessalter')).toBeChecked()
+    expect(screen.queryByRole('switch', { name: 'Tagesverläufe' })).toBeNull()
+  })
+
   it('leaves them out if the server does not know them', async () => {
     show('settings', { ...connected, health: [] })
     expect(await screen.findByRole('button', { name: 'Neuen Schlüssel eintragen' })).toBeInTheDocument()
@@ -590,7 +685,7 @@ describe('health values in the settings', () => {
     api.updateGarminSettings.mockImplementation(leaves(() => connected))
     await user.click(await screen.findByRole('button', { name: 'Gesundheitswerte abrufen' }))
     expect(api.updateGarminSettings.mock.calls[0][0]).toEqual({
-      health: { daily: true, sleep: true, hrv: true, weight: true, fitness_age: true },
+      health: { daily: true, sleep: true, hrv: true, weight: true, fitness_age: true, courses: true },
     })
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Gesundheitswerte abrufen' })).toBeNull())
     for (const box of screen.getAllByRole('switch')) expect(box).toBeChecked()
@@ -615,6 +710,20 @@ describe('health values on the import page', () => {
     ['1 Problem', { health: healthWith({ sleep: { problem: 'refused' } }) }],
     ['2 Probleme', { health: healthWith({ sleep: { problem: 'refused' }, hrv: { ...open, problem: 'new' } }) }],
     ['werden gerade nicht abgerufen', { paused: true, health: healthWith({ sleep: { problem: 'refused' } }) }],
+    ['liest Verlauf', { health: healthWith({ courses: { complete: false, parts: curvesWith({}, open) } }) }],
+    [
+      '1 Problem',
+      {
+        health: healthWith({
+          courses: {
+            complete: false,
+            problem: 'throttled',
+            parts: curvesWith({ problem: 'throttled' }, { ...open, problem: 'refused' }, { problem: 'refused' }),
+          },
+        }),
+        throttled_until: '2026-06-15T12:45:00Z',
+      },
+    ],
     ['werden gerade nicht abgerufen', { key_needed: true }],
     ['werden gerade nicht abgerufen', { problem: 'no_encryption_key' }],
   ])('are summed up as: %s', async (text, change) => {

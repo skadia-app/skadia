@@ -17212,13 +17212,28 @@
         "sleep": "Sommeil",
         "hrv": "HRV",
         "weight": "Poids",
-        "fitness_age": "Âge physique"
+        "fitness_age": "Âge physique",
+        "courses": "Courbes de la journée"
       },
       "completeSince": "Complet depuis le {{date}}",
       "noValues": "Garmin n’a aucune valeur de ce type",
       "nothingYet": "Rien n’a encore été lu",
       "readingTo": "Lecture de l’historique, remonte à {{month}}",
       "incompleteTo": "Historique encore incomplet, remonte à {{month}}",
+      "curves": {
+        "names": {
+          "heart_rate": "fréquence cardiaque",
+          "body_battery": "Body Battery",
+          "oxygen": "saturation en oxygène"
+        },
+        "since": "{{curve}} depuis le {{date}}",
+        "notReadYet": "{{curve}} : pas encore de lecture",
+        "readTo": "{{curve}} jusqu’en {{month}}",
+        "reading": "Lecture de l’historique en remontant : {{curves}}",
+        "incomplete": "Historique encore incomplet, lu en remontant : {{curves}}",
+        "problem": "{{curves}} : {{reason}}",
+        "older": "Les courbes de fréquence cardiaque plus anciennes ne se trouvent que dans l’archive."
+      },
       "skipped_one": "{{number}} jour n’a pas pu être repris entièrement.",
       "skipped_other": "{{number}} jours n’ont pas pu être repris entièrement.",
       "problems": {

@@ -17212,13 +17212,28 @@
         "sleep": "Schlaf",
         "hrv": "HRV",
         "weight": "Gewicht",
-        "fitness_age": "Fitnessalter"
+        "fitness_age": "Fitnessalter",
+        "courses": "Tagesverläufe"
       },
       "completeSince": "Vollständig seit {{date}}",
       "noValues": "Garmin hat dazu keine Werte",
       "nothingYet": "Noch nichts gelesen",
       "readingTo": "Liest Verlauf, zurück bis {{month}}",
       "incompleteTo": "Verlauf noch nicht vollständig, zurück bis {{month}}",
+      "curves": {
+        "names": {
+          "heart_rate": "Puls",
+          "body_battery": "Body Battery",
+          "oxygen": "Sauerstoffsättigung"
+        },
+        "since": "{{curve}} seit {{date}}",
+        "notReadYet": "{{curve}} noch nicht gelesen",
+        "readTo": "{{curve}} zurück bis {{month}}",
+        "reading": "Liest Verlauf: {{curves}}",
+        "incomplete": "Verlauf noch nicht vollständig: {{curves}}",
+        "problem": "{{curves}}: {{reason}}",
+        "older": "Ältere Pulskurven gibt es nur im Archiv."
+      },
       "skipped_one": "{{number}} Tag ließ sich nicht vollständig übernehmen.",
       "skipped_other": "{{number}} Tage ließen sich nicht vollständig übernehmen.",
       "problems": {

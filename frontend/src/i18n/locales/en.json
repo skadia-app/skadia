@@ -17212,13 +17212,28 @@
         "sleep": "Sleep",
         "hrv": "HRV",
         "weight": "Weight",
-        "fitness_age": "Fitness age"
+        "fitness_age": "Fitness age",
+        "courses": "Curves over the day"
       },
       "completeSince": "Complete since {{date}}",
       "noValues": "Garmin has no values for this",
       "nothingYet": "Nothing read yet",
       "readingTo": "Reading history, back to {{month}}",
       "incompleteTo": "History not complete yet, back to {{month}}",
+      "curves": {
+        "names": {
+          "heart_rate": "heart rate",
+          "body_battery": "Body Battery",
+          "oxygen": "oxygen saturation"
+        },
+        "since": "{{curve}} since {{date}}",
+        "notReadYet": "{{curve}} not read yet",
+        "readTo": "{{curve}} back to {{month}}",
+        "reading": "Reading history: {{curves}}",
+        "incomplete": "History not complete yet: {{curves}}",
+        "problem": "{{curves}}: {{reason}}",
+        "older": "Older heart rate curves are only in the archive."
+      },
       "skipped_one": "{{number}} day could not be imported completely.",
       "skipped_other": "{{number}} days could not be imported completely.",
       "problems": {
