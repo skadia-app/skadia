@@ -80,7 +80,7 @@ export function ActivityTable({
   const someSelected = selectedIds.size > 0 && !allOnPageSelected
 
   return (
-    <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">
+    <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-x-auto">
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/50">

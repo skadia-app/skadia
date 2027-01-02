@@ -46,9 +46,7 @@ export function ActivitySelectionBar({
 
       {/* Bulk action bar. */}
       {selectedIds.size > 0 && (
-        <div
-          className={`sticky bottom-0 z-20 bg-white dark:bg-neutral-900 border-t border-neutral-200 dark:border-neutral-800 px-4 py-3 flex items-center gap-3 shadow-[0_-4px_12px_rgba(0,0,0,0.08)]${valueReviewOpen ? ' flex-wrap' : ''}`}
-        >
+        <div className="sticky bottom-0 z-20 bg-white dark:bg-neutral-900 border-t border-neutral-200 dark:border-neutral-800 px-4 py-3 flex flex-wrap items-center gap-3 shadow-[0_-4px_12px_rgba(0,0,0,0.08)]">
           <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mr-auto">
             {t('activities.selectionBar.selected', { count: selectedIds.size })}
           </span>

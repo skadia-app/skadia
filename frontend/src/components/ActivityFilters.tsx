@@ -373,7 +373,7 @@ export default function ActivityFilters({ filters, onChange }: Props) {
   // Tag and gear chips are rendered separately with tri-state cycling
 
   return (
-    <div className="relative" ref={popoverRef}>
+    <div className="sm:relative" ref={popoverRef}>
       {/* Trigger button */}
       <button
         onClick={() => setOpen(!open)}
@@ -398,11 +398,12 @@ export default function ActivityFilters({ filters, onChange }: Props) {
         )}
       </button>
 
-      {/* Popover */}
+      {/* Popover. The button can be anywhere in its row on a phone, where the panel
+          opens below it but keeps to the edges of the nearest positioned parent. */}
       {open && (
         <div
           onMouseDown={e => e.stopPropagation()}
-          className="absolute right-0 top-full mt-1 z-20 w-80 bg-white dark:bg-neutral-900 rounded-xl shadow-lg border border-neutral-200 dark:border-neutral-800"
+          className="absolute max-sm:inset-x-0 max-sm:max-w-80 sm:right-0 sm:top-full sm:w-80 mt-1 z-20 bg-white dark:bg-neutral-900 rounded-xl shadow-lg border border-neutral-200 dark:border-neutral-800"
           style={{ maxHeight: 'calc(100vh - 80px)' }}
         >
           <div className="overflow-y-auto p-4 space-y-4" style={{ maxHeight: 'calc(100vh - 82px)' }}>
