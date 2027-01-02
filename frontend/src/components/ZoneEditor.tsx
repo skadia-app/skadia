@@ -308,7 +308,9 @@ export default function ZoneEditor({
     isDrawing: () => modeRef.current === 'polygon' && (drawingModeRef.current === 'hole' || !polygonClosedRef.current),
     attach: map => {
       restoreZoneDrawing(map, first => {
-        addZoneShapeLayers(map, 'ze', modeRef.current, centerRef.current, radiusRef.current, '#F97316', 0.7, true)
+        addZoneShapeLayers(map, 'ze', modeRef.current, centerRef.current, radiusRef.current, '#F97316', 0.7, {
+          antialias: true,
+        })
         addHolePreviewDrawing(map, modeRef.current)
 
         // ── Restore current editing state ────────────────────────────────────

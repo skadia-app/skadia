@@ -6219,6 +6219,20 @@
       "createRule": "Crear regla"
     },
     "editor": {
+      "preview": {
+        "showTrips": "Mostrar mis salidas",
+        "tripsLoading": "Cargando salidas…",
+        "area": "Dentro del área gris, los demás no ven tus salidas.",
+        "trips": "Las salidas privadas no las ven en ningún caso. Las salidas virtuales y las excluidas del mapa de calor no aparecen en este mapa.",
+        "inactive": "Esta zona está desactivada y no oculta nada hasta que la actives.",
+        "open": "Verás lo que oculta la zona en cuanto el polígono esté cerrado.",
+        "unsavedZone": "La nueva zona se aplica en cuanto la guardes.",
+        "unsavedShape": "Hasta que guardes se aplica la forma anterior.",
+        "crossing": "Las líneas del polígono se cruzan. No se puede mostrar lo que oculta y algunas partes pueden quedar sin protección.",
+        "otherCrossing": "Las líneas de otra zona se cruzan. Aquí solo se ve su borde.",
+        "tripsIncomplete": "No se han podido cargar todas tus salidas.",
+        "zonesFailed": "Tus otras zonas no se han podido cargar y no aparecen en este mapa."
+      },
       "created": "Zona creada",
       "createFailed": "No se pudo crear la zona",
       "updated": "Zona actualizada",

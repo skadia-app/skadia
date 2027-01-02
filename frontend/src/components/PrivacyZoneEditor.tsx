@@ -8,8 +8,11 @@ import { createPrivacyZone, updatePrivacyZone, type PrivacyZone, type SavedPriva
 import ColorPicker from '@/components/ColorPicker'
 import Toggle from '@/components/Toggle'
 import { useToast } from '@/lib/toast'
-import { circlePolygon, clampToCircle, pointInPolygon, centroid, haversineM } from '@/lib/geoUtils'
+import { clampToCircle, pointInPolygon, centroid, haversineM } from '@/lib/geoUtils'
 import { useZoneEditorMap } from '@/hooks/useZoneEditorMap'
+import { useZonePreview } from '@/hooks/useZonePreview'
+import { ZonePreviewNotes } from '@/components/ZonePreviewNotes'
+import { PRIVACY_CIRCLE_CORNERS, privacyCircleCorners, privacyZoneCorners } from '@/lib/privacyZoneShape'
 import { useCommittedRef } from '@/hooks/useCommittedRef'
 import {
   addZoneShapeLayers,
@@ -43,6 +46,8 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
   const mapRef = useRef<maplibregl.Map | null>(null)
   const markerRef = useRef<maplibregl.Marker | null>(null) // circle center or polygon polygon
   const pinMarkerRef = useRef<maplibregl.Marker | null>(null) // offset pin (blue)
+  const preview = useZonePreview(mapRef, zone?.id)
+  const { setOutline } = preview
   // Polygon vertex marker list
   const polyMarkersRef = useRef<maplibregl.Marker[]>([])
   // true while a vertex is being dragged; do not recreate markers in useEffect
@@ -71,19 +76,7 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
   const [pinLng, setPinLng] = useState(zone?.lng ?? 10.45)
 
   // Polygon points: load initial values from GeoJSON when editing a polygon zone
-  const parseInitialPolygon = (): [number, number][] => {
-    if (zone?.zone_type === 'polygon' && zone.polygon) {
-      try {
-        const parsed = JSON.parse(zone.polygon) as GeoJSON.Polygon
-        const ring = parsed.coordinates[0]
-        // Omit the last point (same as the first in a closed polygon)
-        return ring.slice(0, -1) as [number, number][]
-      } catch {
-        return []
-      }
-    }
-    return []
-  }
+  const parseInitialPolygon = () => (zone ? privacyZoneCorners(zone) : [])
 
   const [polygonPoints, setPolygonPoints] = useState<[number, number][]>(parseInitialPolygon)
   const [polygonClosed, setPolygonClosed] = useState(zone?.zone_type === 'polygon' && (zone.polygon ?? '').length > 0)
@@ -152,7 +145,7 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
       // can be stored independently (circle uses center for both lat/lng and geometry)
       if (offsetPinEnabled) {
         // Convert circle to polygon, stored as polygon type
-        const polygonGeoJSON = JSON.stringify(circlePolygon([lng, lat], radius).geometry)
+        const polygonGeoJSON = buildPolygonGeoJSON(privacyCircleCorners([lng, lat], radius))
         if (zone) {
           updateMut.mutate({
             id: zone.id,
@@ -228,7 +221,8 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
 
   // Update circle overlay color and size
   function updateCircle(map: maplibregl.Map, center: [number, number], r: number, c: string) {
-    setCircleDrawing(map, 'zone-circle', center, r)
+    setCircleDrawing(map, 'zone-circle', center, r, PRIVACY_CIRCLE_CORNERS)
+    setOutline(privacyCircleCorners(center, r))
     setShapeColor(map, 'zone-circle-fill', 'zone-circle-border', c)
   }
 
@@ -237,8 +231,9 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
       if (setRingDrawing(map, 'zone-polygon', points, closed)) {
         setShapeColor(map, 'zone-polygon-fill', 'zone-polygon-line', c)
       }
+      setOutline(closed ? points : [])
     },
-    [],
+    [setOutline],
   )
 
   const updateVertexMarkers = useCallback((map: maplibregl.Map, points: [number, number][], c: string) => {
@@ -316,6 +311,20 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
     pinMarkerRef.current = marker
   }, [])
 
+  function placeCenterMarker(map: maplibregl.Map, center: [number, number]) {
+    if (markerRef.current) {
+      markerRef.current.setLngLat(center)
+      return
+    }
+    const marker = new maplibregl.Marker({ color: colorRef.current, draggable: true }).setLngLat(center).addTo(map)
+    marker.on('drag', () => {
+      const pos = marker.getLngLat()
+      updateCircle(map, [pos.lng, pos.lat], radiusRef.current, colorRef.current)
+    })
+    marker.on('dragend', () => handleCenterDragEnd(marker, map))
+    markerRef.current = marker
+  }
+
   function handleCenterDragEnd(marker: maplibregl.Marker, map: maplibregl.Map) {
     const pos = marker.getLngLat()
     setLat(pos.lat)
@@ -344,7 +353,9 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
     cursorScope: 'pze',
     isDrawing: () => zoneModeRef.current === 'polygon' && !polygonClosedRef.current,
     attach: map => {
+      preview.attach(map)
       restoreZoneDrawing(map, first => {
+        preview.restore(map)
         addZoneShapeLayers(
           map,
           'zone',
@@ -353,17 +364,19 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
           radiusRef.current,
           colorRef.current,
           0.6,
+          { filled: false },
         )
-
-        if (first && hasInitialPosition && zoneModeRef.current === 'circle') {
-          const marker = new maplibregl.Marker({ color: colorRef.current, draggable: true })
-            .setLngLat([lngRef.current, latRef.current])
-            .addTo(map)
-          marker.on('dragend', () => handleCenterDragEnd(marker, map))
-          markerRef.current = marker
+        if (zoneModeRef.current === 'circle') {
+          const center: [number, number] = [lngRef.current, latRef.current]
+          updateCircle(map, center, radiusRef.current, colorRef.current)
+          if (first && hasInitialPosition) {
+            placeCenterMarker(map, center)
+            fitDrawingBounds(map, privacyCircleCorners(center, radiusRef.current))
+          }
+          return
         }
 
-        if (zoneModeRef.current === 'polygon' && polygonPointsRef.current.length > 0) {
+        if (polygonPointsRef.current.length > 0) {
           updatePolygonLayer(map, polygonPointsRef.current, polygonClosedRef.current, colorRef.current)
           if (first && polygonPointsRef.current.length >= 3) {
             updateVertexMarkers(map, polygonPointsRef.current, colorRef.current)
@@ -382,15 +395,7 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
           latRef.current = newLat
           lngRef.current = newLng
 
-          if (markerRef.current) {
-            markerRef.current.setLngLat([newLng, newLat])
-          } else {
-            const marker = new maplibregl.Marker({ color: colorRef.current, draggable: true })
-              .setLngLat([newLng, newLat])
-              .addTo(map)
-            marker.on('dragend', () => handleCenterDragEnd(marker, map))
-            markerRef.current = marker
-          }
+          placeCenterMarker(map, [newLng, newLat])
           updateCircle(map, [newLng, newLat], radiusRef.current, colorRef.current)
 
           // Place pin at same location if offset not yet initialised
@@ -408,14 +413,11 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
             updatePolygonLayer(map, pts, true, colorRef.current)
             return
           }
-          const newPt: [number, number] = [e.lngLat.lng, e.lngLat.lat]
-          setPolygonPoints(prev => {
-            const updated = [...prev, newPt]
-            polygonPointsRef.current = updated
-            updatePolygonLayer(map, updated, false, colorRef.current)
-            updateVertexMarkers(map, updated, colorRef.current)
-            return updated
-          })
+          const updated: [number, number][] = [...pts, [e.lngLat.lng, e.lngLat.lat]]
+          polygonPointsRef.current = updated
+          setPolygonPoints(updated)
+          updatePolygonLayer(map, updated, false, colorRef.current)
+          updateVertexMarkers(map, updated, colorRef.current)
         }
       })
 
@@ -423,22 +425,20 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
       map.on('dblclick', e => {
         if (zoneModeRef.current !== 'polygon' || polygonClosedRef.current) return
         e.preventDefault() // Prevent zoom
-        setPolygonPoints(prev => {
-          if (prev.length < 3) return prev
-          polygonClosedRef.current = true
-          setPolygonClosed(true)
-          updatePolygonLayer(map, prev, true, colorRef.current)
-          // Place pin at centroid if offset mode is enabled
-          if (offsetPinEnabledRef.current && !pinMarkerRef.current) {
-            const c = centroid(prev)
-            setPinLat(c[1])
-            setPinLng(c[0])
-            pinLatRef.current = c[1]
-            pinLngRef.current = c[0]
-            syncPinMarker(map, c)
-          }
-          return prev
-        })
+        const pts = polygonPointsRef.current
+        if (pts.length < 3) return
+        polygonClosedRef.current = true
+        setPolygonClosed(true)
+        updatePolygonLayer(map, pts, true, colorRef.current)
+        // Place pin at centroid if offset mode is enabled
+        if (offsetPinEnabledRef.current && !pinMarkerRef.current) {
+          const c = centroid(pts)
+          setPinLat(c[1])
+          setPinLng(c[0])
+          pinLatRef.current = c[1]
+          pinLngRef.current = c[0]
+          syncPinMarker(map, c)
+        }
       })
 
       return () => {
@@ -462,6 +462,7 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
       // Remove polygon markers
       polyMarkersRef.current.forEach(m => m.remove())
       polyMarkersRef.current = []
+      updateCircle(map, [lng, lat], radius, color)
     } else {
       // Remove circle marker
       if (markerRef.current) {
@@ -565,6 +566,12 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
     }
   }
 
+  function shapeChanged(): boolean {
+    if (!zone || zoneMode !== initialMode) return true
+    if (zoneMode === 'circle') return lat !== zone.lat || lng !== zone.lng || radius !== zone.radius_m
+    return !polygonClosed || JSON.stringify(polygonPoints) !== JSON.stringify(parseInitialPolygon())
+  }
+
   const isSaving = createMut.isPending || updateMut.isPending
 
   const canSave = name.trim().length > 0 && (zoneMode === 'circle' || (polygonPoints.length >= 3 && polygonClosed))
@@ -610,6 +617,14 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
       <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">
         <div ref={mapContainerRef} className="h-[400px] w-full" />
       </div>
+
+      <ZonePreviewNotes
+        preview={preview}
+        open={zoneMode === 'polygon' && !polygonClosed}
+        stored={zone != null}
+        changed={shapeChanged()}
+        active={zone?.is_active ?? true}
+      />
 
       {/* Mode-specific hint */}
       {zoneMode === 'circle' ? (

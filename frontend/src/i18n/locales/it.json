@@ -6219,6 +6219,20 @@
       "createRule": "Crea regola"
     },
     "editor": {
+      "preview": {
+        "showTrips": "Mostra le mie uscite",
+        "tripsLoading": "Caricamento delle uscite…",
+        "area": "Nell'area grigia gli altri non vedono le tue uscite.",
+        "trips": "Le uscite private non le vedono comunque. Le uscite virtuali e quelle escluse dalla heatmap non compaiono su questa mappa.",
+        "inactive": "Questa zona è disattivata e non nasconde nulla finché non la attivi.",
+        "open": "Vedrai cosa nasconde la zona appena il poligono sarà chiuso.",
+        "unsavedZone": "La nuova zona vale appena la salvi.",
+        "unsavedShape": "Fino al salvataggio vale la forma precedente.",
+        "crossing": "Le linee del poligono si incrociano. Non è possibile mostrare cosa nasconde e alcune parti possono restare senza protezione.",
+        "otherCrossing": "Le linee di un'altra zona si incrociano. Qui ne è visibile solo il bordo.",
+        "tripsIncomplete": "Alcune delle tue uscite non sono state caricate.",
+        "zonesFailed": "Le altre tue zone non sono state caricate e non compaiono su questa mappa."
+      },
       "created": "Zona creata",
       "createFailed": "Impossibile creare la zona",
       "updated": "Zona aggiornata",

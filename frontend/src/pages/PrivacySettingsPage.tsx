@@ -19,7 +19,7 @@ import { createCommuteRuleFromZones } from '@/api/rules'
 import { HiddenByZoneDialog } from '@/components/HiddenByZoneDialog'
 import PrivacyZoneEditor from '@/components/PrivacyZoneEditor'
 import { ModalShell } from '@/components/ui/ModalShell'
-import { circlePolygon } from '@/lib/geoUtils'
+import { privacyZoneShape } from '@/lib/privacyZoneShape'
 import { useToast } from '@/lib/toast'
 import { useModal } from '@/lib/modal'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -178,27 +178,10 @@ function OverviewMap({ zones, onZoneClick }: OverviewMapProps) {
         const sid = `zone-shape-${i}`
         zoneSourceIdsRef.current.push(sid)
 
-        // GeoJSON geometry by zone type
-        let shapeFeature: GeoJSON.Feature
-        if (zone.zone_type === 'polygon' && zone.polygon) {
-          try {
-            const parsed = JSON.parse(zone.polygon) as GeoJSON.Polygon
-            shapeFeature = {
-              type: 'Feature',
-              properties: { id: zone.id, is_active: zone.is_active },
-              geometry: parsed,
-            }
-          } catch {
-            shapeFeature = {
-              ...circlePolygon([zone.lng, zone.lat], zone.radius_m),
-              properties: { id: zone.id, is_active: zone.is_active },
-            }
-          }
-        } else {
-          shapeFeature = {
-            ...circlePolygon([zone.lng, zone.lat], zone.radius_m),
-            properties: { id: zone.id, is_active: zone.is_active },
-          }
+        const shapeFeature: GeoJSON.Feature = {
+          type: 'Feature',
+          properties: { id: zone.id, is_active: zone.is_active },
+          geometry: privacyZoneShape(zone),
         }
 
         map.addSource(sid, { type: 'geojson', data: shapeFeature })
@@ -259,20 +242,7 @@ function OverviewMap({ zones, onZoneClick }: OverviewMapProps) {
         didFit = true
         const bounds = new maplibregl.LngLatBounds()
         zones.forEach(z => {
-          if (z.zone_type === 'polygon' && z.polygon) {
-            try {
-              const parsed = JSON.parse(z.polygon) as GeoJSON.Polygon
-              parsed.coordinates[0].forEach(pt => bounds.extend(pt as [number, number]))
-            } catch {
-              const r = z.radius_m / 111320
-              bounds.extend([z.lng - r, z.lat - r])
-              bounds.extend([z.lng + r, z.lat + r])
-            }
-          } else {
-            const r = z.radius_m / 111320
-            bounds.extend([z.lng - r, z.lat - r])
-            bounds.extend([z.lng + r, z.lat + r])
-          }
+          for (const point of privacyZoneShape(z).coordinates[0]!) bounds.extend(point as [number, number])
         })
         map.fitBounds(bounds, { padding: 60, maxZoom: 15, duration: 600 })
       }

@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   style: { version: 8, sources: {}, layers: [] } as StyleSpecification | null,
   key: 'base:first',
   apiClient: vi.fn(),
+  listZones: vi.fn(),
+  cutZones: vi.fn(),
   maps: [] as MapDouble[],
   markers: [] as MarkerDouble[],
 }))
@@ -22,7 +24,22 @@ vi.mock('@/api/client', () => ({ apiClient: mocks.apiClient }))
 vi.mock('@/hooks/useBaseMapStyle', () => ({ useBaseMapStyle: () => ({ style: mocks.style, styleKey: mocks.key }) }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 vi.mock('@/lib/toast', () => ({ useToast: () => ({ addToast: vi.fn() }) }))
-vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', units: 'metric' }) }))
+vi.mock('@/providers/UserProvider', () => ({
+  useUser: () => ({ locale: 'en', units: 'metric' }),
+  useCurrentUserId: () => 'synthetic-user',
+}))
+vi.mock('@/api/settings', () => ({ getHeatmapSettings: () => Promise.resolve({}) }))
+vi.mock('@/api/privacy', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/privacy')>()),
+  listPrivacyZones: mocks.listZones,
+}))
+vi.mock('@/lib/zoneCutout', async importOriginal => {
+  const original = await importOriginal<typeof import('@/lib/zoneCutout')>()
+  return {
+    ...original,
+    createZoneCutout: () => ({ addTo: original.createZoneCutout().addTo, setZones: mocks.cutZones }),
+  }
+})
 vi.mock('@/lib/maplibre', () => ({
   Map: vi.fn(function (options: { container: HTMLElement }) {
     return new MapDouble(options.container)
@@ -38,8 +55,12 @@ vi.mock('@/lib/maplibre', () => ({
 
 class MapDouble {
   handlers = new Map<string, Set<Handler>>()
-  sources = new Map<string, { data: unknown; setData: (data: unknown) => void }>()
-  layers = new Set<string>()
+  sources = new Map<string, { data: unknown; tiles?: string[]; setData: (data: unknown) => void }>()
+  /** From bottom to top. */
+  layers: string[] = []
+  custom = new Set<string>()
+  setProjection = vi.fn()
+  setTerrain = vi.fn()
   canvas = document.createElement('canvas')
   loaded = false
   removed = false
@@ -50,7 +71,8 @@ class MapDouble {
   setStyle = vi.fn(() => {
     this.loaded = false
     this.sources.clear()
-    this.layers.clear()
+    // Like the map library: custom layers stay, and the layers of the new style lie above them.
+    this.layers = [...this.layers.filter(id => this.custom.has(id)), 'base']
   })
   remove = vi.fn(() => {
     this.removed = true
@@ -71,11 +93,11 @@ class MapDouble {
     }
     return this.on(event, once)
   }
-  emit(event: string, lng = 20, lat = 10) {
+  emit(event: string, lng = 20, lat = 10, details: object = {}) {
     if (this.removed) return
     if (event === 'load' || event === 'style.load') this.loaded = true
     for (const callback of [...(this.handlers.get(event) ?? [])]) {
-      callback({ lngLat: { lng, lat }, preventDefault: vi.fn() })
+      callback({ lngLat: { lng, lat }, preventDefault: vi.fn(), ...details })
     }
   }
   getCanvas() {
@@ -87,10 +109,11 @@ class MapDouble {
   getSource(id: string) {
     return this.sources.get(id)
   }
-  addSource(id: string, spec: { data: unknown }) {
+  addSource(id: string, spec: { data?: unknown; tiles?: string[] }) {
     if (this.sources.has(id)) throw new Error(`Source already exists: ${id}`)
     const source = {
       data: spec.data,
+      tiles: spec.tiles,
       setData: (data: unknown) => {
         source.data = data
       },
@@ -98,12 +121,31 @@ class MapDouble {
     this.sources.set(id, source)
   }
   getLayer(id: string) {
-    return this.layers.has(id)
+    return this.layers.includes(id)
   }
-  addLayer(layer: { id: string }) {
-    if (this.layers.has(layer.id)) throw new Error(`Layer already exists: ${layer.id}`)
-    this.layers.add(layer.id)
+  indexBefore(id?: string) {
+    if (id && !this.layers.includes(id)) throw new Error(`No such layer: ${id}`)
+    return id ? this.layers.indexOf(id) : this.layers.length
   }
+  addLayer(layer: { id: string; type?: string }, before?: string) {
+    if (this.layers.includes(layer.id)) throw new Error(`Layer already exists: ${layer.id}`)
+    if (layer.type === 'custom') this.custom.add(layer.id)
+    this.layers.splice(this.indexBefore(before), 0, layer.id)
+  }
+  moveLayer(id: string, before?: string) {
+    this.removeLayer(id)
+    this.layers.splice(this.indexBefore(before), 0, id)
+  }
+  removeLayer(id: string) {
+    this.layers = this.layers.filter(layer => layer !== id)
+  }
+  removeSource(id: string) {
+    this.sources.delete(id)
+  }
+  isSourceLoaded() {
+    return this.tripsLoaded
+  }
+  tripsLoaded = true
   project([lng, lat]: [number, number]) {
     return { x: lng * 1000, y: lat * 1000 }
   }
@@ -147,14 +189,14 @@ const zone: PrivacyZone = {
 function editor(initial: PrivacyZone | null = zone) {
   const onClose = vi.fn()
   const onSaved = vi.fn()
-  const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   const ui = () => (
     <QueryClientProvider client={client}>
       <PrivacyZoneEditor zone={initial} onClose={onClose} onSaved={onSaved} />
     </QueryClientProvider>
   )
   const result = render(ui())
-  return { ...result, onClose, onSaved, refresh: () => result.rerender(ui()) }
+  return { ...result, client, onClose, onSaved, refresh: () => result.rerender(ui()) }
 }
 
 function map() {
@@ -176,6 +218,8 @@ beforeEach(() => {
   mocks.maps = []
   mocks.markers = []
   mocks.apiClient.mockReset().mockResolvedValue(zone)
+  mocks.listZones.mockReset().mockResolvedValue([zone])
+  mocks.cutZones.mockReset()
 })
 
 describe('PrivacyZoneEditor map styles', () => {
@@ -200,18 +244,25 @@ describe('PrivacyZoneEditor map styles', () => {
       mocks.key = key
       view.refresh()
       expect(first.sources.size).toBe(0)
-      expect(first.layers.size).toBe(0)
+      expect(first.layers).not.toContain('zone-others')
       load()
       load()
       act(() => first.emit('load'))
-      expect(first.sources.size).toBe(2)
+      expect(first.sources.size).toBe(3)
       expect(first.getSource('zone-circle')!.data).toEqual(originalData)
-      expect(first.layers.size).toBe(4)
+      expect(first.layers).toEqual([
+        'base',
+        'zone-cutout-backdrop',
+        'zone-cutout',
+        'zone-others',
+        'zone-circle-border',
+        'zone-polygon-line',
+      ])
       expect(mocks.markers).toEqual([marker])
     }
     expect(first.setStyle).toHaveBeenCalledTimes(2)
     expect(mocks.maps).toHaveLength(1)
-    expect(first.fitBounds).not.toHaveBeenCalled()
+    expect(first.fitBounds).toHaveBeenCalledOnce()
     expect(mocks.apiClient).not.toHaveBeenCalled()
   })
 
@@ -274,6 +325,7 @@ describe('PrivacyZoneEditor map styles', () => {
 describe('zone drawing on the map', () => {
   it.each(['zone', 'dialog'] as const)('draws and restores the circle and polygon in the %s editor', kind => {
     const prefix = kind === 'zone' ? 'ze' : 'zone'
+    const corners = kind === 'zone' ? 64 : 32
     const label = kind === 'zone' ? 'zoneEditor' : 'privacyZones.editor'
     const onChange = vi.fn()
     const view =
@@ -283,7 +335,7 @@ describe('zone drawing on the map', () => {
     load()
     const instance = map()
     clickMap(21, 11)
-    expect(instance.getSource(`${prefix}-circle`)?.data).toEqual(circlePolygon([21, 11], 300))
+    expect(instance.getSource(`${prefix}-circle`)?.data).toEqual(circlePolygon([21, 11], 300, corners))
     fireEvent.click(screen.getByRole('button', { name: `${label}.polygon` }))
     clickMap(20, 10)
     clickMap(21, 10)
@@ -318,12 +370,12 @@ describe('zone drawing on the map', () => {
     )
     act(() => vertex.handlers.get('dragend')!())
     instance.sources.clear()
-    instance.layers.clear()
+    instance.layers = []
     load()
     expect(instance.getSource(`${prefix}-polygon`)?.data).toEqual(
       collection({ type: 'Polygon', coordinates: [movedRing] }),
     )
-    expect(instance.layers.size).toBe(kind === 'zone' ? 6 : 4)
+    expect(instance.layers).toHaveLength(kind === 'zone' ? 6 : 5)
     expect(mocks.maps).toHaveLength(1)
     view.unmount()
     expect(instance.remove).toHaveBeenCalledOnce()
@@ -337,8 +389,9 @@ describe('zone drawing on the map', () => {
     const instance = map()
     instance.loaded = false
     const prefix = kind === 'zone' ? 'ze' : 'zone'
+    const corners = kind === 'zone' ? 64 : 32
     fireEvent.change(screen.getByRole('slider'), { target: { value: '500' } })
-    expect(instance.getSource(`${prefix}-circle`)?.data).toEqual(circlePolygon([20, 10], 500))
+    expect(instance.getSource(`${prefix}-circle`)?.data).toEqual(circlePolygon([20, 10], 500, corners))
     fireEvent.click(screen.getByRole('button', { name: /\.polygon$/ }))
     expect(instance.setLayoutProperty).toHaveBeenCalledWith(`${prefix}-circle-border`, 'visibility', 'none')
     clickMap(21, 11)
@@ -379,10 +432,184 @@ describe('zone drawing on the map', () => {
       })
     expectRings()
     map().sources.clear()
-    map().layers.clear()
+    map().layers = []
     load()
     expectRings()
     expect(map().getSource('ze-hole-preview')?.data).toEqual({ type: 'FeatureCollection', features: [] })
+  })
+})
+
+describe('preview of what a private zone hides', () => {
+  const note = (key: string) => screen.queryByText(new RegExp(`privacyZones\\.editor\\.preview\\.${key}( |$)`))
+  const cut = () => mocks.cutZones.mock.lastCall![0]
+  const circle = (lng: number, lat: number, radius = 300) =>
+    circlePolygon([lng, lat], radius, 32).geometry.coordinates[0]!.slice(0, -1)
+  const outline = (...points: [number, number][]) =>
+    JSON.stringify({ type: 'Polygon', coordinates: [[...points, points[0]]] })
+  const square: [number, number][] = [
+    [20, 10],
+    [22, 10],
+    [22, 12],
+    [20, 12],
+  ]
+
+  it('cuts the edited circle and follows its center while it is dragged', () => {
+    editor()
+    load()
+    expect(cut()).toEqual([circle(20, 10)])
+    const center = mocks.markers[0]!
+    act(() => {
+      center.setLngLat([20.01, 10.01])
+      center.handlers.get('drag')!()
+    })
+    expect(cut()).toEqual([circle(20.01, 10.01)])
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '500' } })
+    expect(cut()).toEqual([circle(20, 10, 500)])
+  })
+
+  it('cuts the zone and not the surroundings of an offset pin', () => {
+    editor()
+    load()
+    fireEvent.click(screen.getByRole('switch', { name: 'privacyZones.editor.enableOffsetPin' }))
+    const pin = mocks.markers.find(marker => marker.element?.title === 'privacyZones.editor.precisePinTitle')!
+    act(() => {
+      pin.setLngLat([20.001, 10.001])
+      pin.handlers.get('dragend')!()
+    })
+    expect(cut()).toEqual([circle(20, 10)])
+  })
+
+  it('cuts a stored polygon by its outline when its pin is elsewhere', () => {
+    editor({ ...zone, zone_type: 'polygon', polygon: outline(...square), lat: 11.9, lng: 21.9 })
+    load()
+    expect(cut()).toEqual([square])
+  })
+
+  it('cuts nothing while a polygon is open', () => {
+    editor()
+    load()
+    fireEvent.click(screen.getByRole('button', { name: 'privacyZones.editor.polygon' }))
+    for (const [lng, lat] of square) clickMap(lng, lat)
+    expect(cut()).toEqual([])
+    expect(note('open')).toBeVisible()
+    expect(note('unsavedShape')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'privacyZones.editor.closePolygon' }))
+    expect(cut()).toEqual([square])
+    expect(note('area')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'privacyZones.editor.circle' }))
+    expect(cut()).toEqual([circle(20, 10)])
+  })
+
+  it('explains an outline that crosses itself and does not cut it', () => {
+    const bowTie: [number, number][] = [
+      [20, 10],
+      [22, 12],
+      [22, 10],
+      [20, 12],
+    ]
+    editor({ ...zone, zone_type: 'polygon', polygon: outline(...bowTie) })
+    load()
+    expect(cut()).toEqual([])
+    expect(note('crossing')).toBeVisible()
+  })
+
+  it('keeps the gap above the base map and below the borders when the map changes', async () => {
+    const view = editor()
+    load()
+    await waitFor(() => expect(map().layers).toContain('zone-trips'))
+    const order = ['zone-cutout-backdrop', 'zone-trips', 'zone-cutout', 'zone-others']
+    const drawn = () => map().layers.filter(id => id === 'base' || order.includes(id))
+    expect(drawn()).toEqual(order)
+    mocks.key = 'base:second'
+    mocks.style = { version: 8, sources: {}, layers: [] }
+    view.refresh()
+    load()
+    expect(drawn()).toEqual(['base', ...order])
+    expect(map().setProjection).toHaveBeenLastCalledWith({ type: 'mercator' })
+    expect(map().setTerrain).toHaveBeenLastCalledWith(null)
+  })
+
+  it('says until saving that a changed or new shape does not apply yet', async () => {
+    const { unmount } = editor()
+    load()
+    expect(note('unsavedShape')).not.toBeInTheDocument()
+    await waitFor(() => expect(map().getSource('zone-trips')).toBeDefined())
+    const trips = map().getSource('zone-trips')
+    clickMap(20.01, 10)
+    expect(map().getSource('zone-trips')).toBe(trips)
+    expect(note('unsavedShape')).toBeVisible()
+    unmount()
+    editor(null)
+    expect(note('unsavedZone')).toBeVisible()
+  })
+
+  it('explains when another zone crosses itself and keeps what is stored after a failed update', async () => {
+    const polygon = outline([20, 10], [22, 12], [22, 10], [20, 12])
+    mocks.listZones.mockResolvedValue([{ ...zone, id: 'other', zone_type: 'polygon', polygon }])
+    const { client } = editor()
+    load()
+    await waitFor(() => expect(note('otherCrossing')).toBeVisible())
+    expect(cut()).toEqual([circle(20, 10)])
+    mocks.listZones.mockRejectedValue(new Error('unavailable'))
+    await act(() => client.refetchQueries({ queryKey: ['privacy-zones'] }))
+    expect(client.getQueryState(['privacy-zones'])!.status).toBe('error')
+    expect(screen.queryByText('privacyZones.editor.preview.zonesFailed')).not.toBeInTheDocument()
+    expect(note('otherCrossing')).toBeVisible()
+  })
+
+  it('cuts the other active zones too, each with its own shape', async () => {
+    mocks.listZones.mockResolvedValue([
+      { ...zone, radius_m: 900 },
+      { ...zone, id: 'other', lng: 25 },
+      { ...zone, id: 'off', lng: 26, is_active: false },
+    ])
+    editor()
+    load()
+    await waitFor(() => expect(cut()).toHaveLength(2))
+    expect(cut()).toEqual([[...circle(25, 10), circle(25, 10)[0]], circle(20, 10)])
+    expect(map().getSource('zone-others')?.data).toMatchObject({ features: [{ properties: { color: '#123456' } }] })
+  })
+
+  it('hides the trips on request and keeps the gray area', async () => {
+    editor()
+    load()
+    await waitFor(() => expect(map().layers).toContain('zone-trips'))
+    expect(map().getSource('zone-trips')!.tiles![0]).toContain('user_id=synthetic-user')
+    mocks.cutZones.mockClear()
+    fireEvent.click(screen.getByRole('switch', { name: 'privacyZones.editor.preview.showTrips' }))
+    expect(map().layers).not.toContain('zone-trips')
+    expect(mocks.cutZones).not.toHaveBeenCalled()
+    expect(note('trips')).not.toBeInTheDocument()
+  })
+
+  it('says when trips or the other zones are missing', async () => {
+    mocks.listZones.mockRejectedValue(new Error('unavailable'))
+    editor()
+    load()
+    await waitFor(() => expect(map().layers).toContain('zone-trips'))
+    expect(await screen.findByText('privacyZones.editor.preview.zonesFailed')).toBeVisible()
+    const instance = map()
+    const tile = { state: 'errored', uses: 1 }
+    instance.tripsLoaded = false
+    act(() => instance.emit('sourcedataloading', 0, 0, { sourceId: 'zone-trips' }))
+    expect(note('tripsLoading')).toBeVisible()
+    // The map moved on before the tile arrived.
+    instance.tripsLoaded = true
+    act(() => instance.emit('sourcedataabort', 0, 0, { sourceId: 'zone-trips' }))
+    expect(note('tripsLoading')).not.toBeInTheDocument()
+    act(() => instance.emit('error', 0, 0, { sourceId: 'zone-trips', tile }))
+    expect(note('tripsLoading')).not.toBeInTheDocument()
+    expect(note('tripsIncomplete')).toBeVisible()
+    tile.state = 'loaded'
+    act(() => instance.emit('sourcedata', 0, 0, { sourceId: 'zone-trips' }))
+    expect(note('tripsIncomplete')).not.toBeInTheDocument()
+  })
+
+  it('says that an inactive zone hides nothing yet', () => {
+    editor({ ...zone, is_active: false })
+    load()
+    expect(note('inactive')).toBeVisible()
+    expect(cut()).toEqual([circle(20, 10)])
   })
 })
 
@@ -444,8 +671,8 @@ describe('PrivacyZoneEditor save requests', () => {
     expect(mocks.apiClient).not.toHaveBeenCalled()
     save()
     await waitFor(() => expect(mocks.apiClient).toHaveBeenCalledOnce())
-    const ring = Array.from({ length: 64 }, (_, i) => {
-      const angle = (i * 2 * Math.PI) / 64
+    const ring = Array.from({ length: 32 }, (_, i) => {
+      const angle = (i * 2 * Math.PI) / 32
       return [
         20 + (300 * Math.cos(angle)) / (111320 * Math.cos((10 * Math.PI) / 180)),
         10 + (300 * Math.sin(angle)) / 111320,

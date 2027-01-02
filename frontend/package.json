@@ -29,6 +29,7 @@
     "clsx": "^2.1.1",
     "country-flag-icons": "^1.6.20",
     "date-fns": "^4.4.0",
+    "earcut": "^3.2.5",
     "echarts": "^6.1.0",
     "i18next": "^27.2.16",
     "lucide-react": "^1.94.0",

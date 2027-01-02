@@ -6219,6 +6219,20 @@
       "createRule": "Regel erstellen"
     },
     "editor": {
+      "preview": {
+        "showTrips": "Meine Touren anzeigen",
+        "tripsLoading": "Touren werden geladen…",
+        "area": "In der grauen Fläche sehen andere deine Touren nicht.",
+        "trips": "Private Touren sehen sie ohnehin nicht. Virtuelle und von der Heatmap ausgeschlossene Touren fehlen auf dieser Karte.",
+        "inactive": "Diese Zone ist deaktiviert und verbirgt erst etwas, wenn du sie aktivierst.",
+        "open": "Was die Zone verbirgt, siehst du, sobald das Polygon geschlossen ist.",
+        "unsavedZone": "Die neue Zone gilt, sobald du sie speicherst.",
+        "unsavedShape": "Bis zum Speichern gilt die bisherige Form.",
+        "crossing": "Die Linien des Polygons kreuzen sich. Deshalb lässt sich nicht zeigen, was es verbirgt, und Teile können ungeschützt bleiben.",
+        "otherCrossing": "Bei einer anderen Zone kreuzen sich die Linien. Von ihr ist hier nur der Rand zu sehen.",
+        "tripsIncomplete": "Deine Touren konnten nicht vollständig geladen werden.",
+        "zonesFailed": "Deine anderen Zonen konnten nicht geladen werden und fehlen auf dieser Karte."
+      },
       "created": "Zone erstellt",
       "createFailed": "Zone konnte nicht erstellt werden",
       "updated": "Zone aktualisiert",
