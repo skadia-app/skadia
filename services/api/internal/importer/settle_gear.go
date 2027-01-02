@@ -29,5 +29,5 @@ func (s *Service) settleImportedGear(ctx context.Context, userID, activityID str
 		return err
 	}
 	defer unlock()
-	return s.DB.SettleImportGear(ctx, userID, activityID)
+	return s.DB.RecoverImportGear(ctx, userID, activityID)
 }

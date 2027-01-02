@@ -366,7 +366,7 @@ func (db *DB) RemoveActivityGearAssignment(ctx context.Context, userID, activity
 			}
 		}
 		return true, nil
-	})
+	}, false)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}

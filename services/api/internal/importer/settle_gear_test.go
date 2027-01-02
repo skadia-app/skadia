@@ -150,7 +150,7 @@ func TestSettleGearAfterProcessEnded(t *testing.T) {
 
 			// Another import took it up after it was found.
 			e.exec(`UPDATE activities SET import_pending_hash = 'another file', rule_unavailable_sources = '{processing}' WHERE id = $1`, id)
-			if err := e.db.SettleImportGear(ctx, e.user, id); err != nil {
+			if err := e.db.RecoverImportGear(ctx, e.user, id); err != nil {
 				t.Fatal(err)
 			}
 			if read(); unsettled != 1 || usage(e, bike) != want {
