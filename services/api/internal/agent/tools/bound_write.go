@@ -502,7 +502,6 @@ func (e *ExecutionEnvelope) executeBoundWrite(ctx context.Context, tool *Tool, r
 	if no != nil {
 		return nil, e.closeNotStarted(ctx, row, no.err)
 	}
-	ctx = database.WithWorkshopActionState(ctx)
 	until := time.Now().Add(e.Deps.Confirm.BindTTL())
 	if owner != nil {
 		until = owner.WaitUntil()

@@ -1,7 +1,7 @@
 (*agent.AuditWriter).beginAuditTx -> *database.DB.BeginAuditSlot lock=sessionID != "" || toolCallID != "" x1
 (*tools.ExecutionEnvelope).beginPendingAuditTx -> *database.DB.BeginAuditSlot lock=true x1
 (*tools.ExecutionEnvelope).changeOperation -> tools.savedActions.start x1
-(*tools.ExecutionEnvelope).executeConfirmedAuditRow -> tools.savedActions.start x1
+(*tools.ExecutionEnvelope).executeConsumedWrite -> tools.savedActions.start x1
 (*tools.ExecutionEnvelope).inWriteSlot -> *database.DB.BeginAuditSlot lock=true x1
 (*tools.ExecutionEnvelope).operationAttempt -> *database.DB.BeginAuditSlot lock=true x1
 (*tools.ExecutionEnvelope).runWrite -> *dbaccount.Switch.InAgent x1

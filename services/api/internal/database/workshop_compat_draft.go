@@ -29,10 +29,14 @@ type workshopDraft struct {
 // commitWorkshopDraft records the changes build adds to the draft in one
 // request. Without any the result is empty and the journal stays as it is.
 func (db *DB) commitWorkshopDraft(ctx context.Context, userID string, build func(context.Context, pgx.Tx, *workshopDraft) error) (WorkshopResult, error) {
+	return db.workshopWriter(userID).draft(ctx, build)
+}
+
+func (w *WorkshopWriter) draft(ctx context.Context, build func(context.Context, pgx.Tx, *workshopDraft) error) (WorkshopResult, error) {
 	var d *workshopDraft
-	return db.commitWorkshopCompatWith(ctx, userID, nil, workshopCommit{
+	return w.writeWorkshopChanges(ctx, nil, workshopCommit{
 		derive: func(ctx context.Context, tx pgx.Tx, s *workshopSnapshot) ([]WorkshopChange, error) {
-			d = &workshopDraft{s: s, at: time.Now().UTC()}
+			d = &workshopDraft{s: s, at: w.instant()}
 			err := build(ctx, tx, d)
 			return d.changes, err
 		},

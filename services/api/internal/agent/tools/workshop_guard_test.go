@@ -15,6 +15,8 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -22,7 +24,7 @@ func confirmedGearWrite(t *testing.T, fx gearToolFixture, tool, callID, args str
 	t.Helper()
 	envelope := gearWriteEnvelope(t, fx, tool)
 	req := ToolExecutionRequest{Access: agent.Assistant(), UserID: fx.userID, SessionID: uuid.NewString(), ToolCallID: callID, ToolName: tool, Args: json.RawMessage(args)}
-	if _, err := envelope.PrepareConfirmation(t.Context(), req); err != nil {
+	if _, err := envelope.PrepareConfirmation(dbaccount.As(t.Context(), fx.userID), req); err != nil {
 		t.Fatal(err)
 	}
 	confirmEnvelopeTool(t, envelope, req.SessionID, req.ToolCallID)
@@ -147,8 +149,8 @@ func TestWorkshopAssistantReadsServiceHistory(t *testing.T) {
 	}
 }
 
-// The journal entry commits before the action is recorded as executed. When
-// that record fails, completing the action must not repeat the change.
+// A failed completion rolls back the journal and its callbacks. Only the
+// successful attempt may leave a change or run follow-up work.
 func TestWorkshopAssistantCompletesActionOnce(t *testing.T) {
 	fx := switchedGearToolFixture(t)
 	ctx := t.Context()
@@ -204,8 +206,7 @@ func TestWorkshopAssistantCompletesActionOnce(t *testing.T) {
 	}
 }
 
-// Each action holds one connection and needs another one for its journal
-// entry, so many at once must not use up the pool and wait for each other.
+// Simultaneous actions must make progress with a bounded pool.
 func TestWorkshopAssistantActionsShareThePool(t *testing.T) {
 	fx := switchedGearToolFixture(t)
 	cfg := fx.pool.Config()
@@ -265,5 +266,24 @@ func TestAssistantGearWithoutSportsHasNone(t *testing.T) {
 				t.Fatalf("sports: %s, want %s", got, want)
 			}
 		})
+	}
+}
+
+func TestWorkshopAssistantDefaultsOnProposal(t *testing.T) {
+	db, owner := strictEnvelopeDB(t)
+	ctx := dbaccount.As(t.Context(), owner)
+	if res, err := db.RunWorkshopTakeover(ctx, owner, database.WorkshopTakeoverOptions{}); err != nil || res.Outcome != database.WorkshopTakeoverActivated {
+		t.Fatalf("activate: %+v %v", res, err)
+	}
+	fx := gearToolFixture{db: db, userID: owner, pool: testdb.Open(t)}
+	proposal := insertGearWithAttrsAndReview(t, fx, "Proposed bike", "bike", "bike", "pending_review", map[string]any{})
+	envelope, req := confirmedGearWrite(t, fx, "update_gear_default_predicates", "proposal-defaults", `{"gear_id":"`+proposal+`","predicates":[{"sport_type":"cycling"}]}`)
+	if _, err := envelope.ExecuteConfirmed(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	var applied bool
+	if err := fx.pool.QueryRow(t.Context(), `SELECT review_status='pending_review' AND applicable_sport_predicates->0->>'sport_type'='cycling'
+ FROM gear WHERE id=$1 AND user_id=$2`, proposal, fx.userID).Scan(&applied); err != nil || !applied {
+		t.Fatalf("proposal defaults: %v %v", applied, err)
 	}
 }

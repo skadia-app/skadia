@@ -106,72 +106,37 @@ func (db *DB) PrepareGearMetadataPatch(ctx context.Context, userID, gearID strin
 	}
 }
 
-// ApplyGearMetadataPatchAssistant applies a confirmed metadata patch over one
-// of three write paths depending on the account's workshop state and the
-// gear's review status:
-//   - Legacy account: RequireLegacyWorkshopTx before locking the gear row,
-//     then UpdateGearTx inside the action transaction tx.
-//   - Pending proposal on a switched account: shareWorkshop before locking the
-//     gear row, then UpdateGearTx inside tx (no journal entry).
-//   - Confirmed gear on a switched account: commitWorkshopDraft in its own
-//     transaction with the exclusive workshop lock, never holding a gear row
-//     lock in tx. On retry of the same request after an audit completion
-//     failure, an existing journal request record counts as success without
-//     reloading the gear row.
+// ApplyGearMetadataPatchAssistant also serves confirmations prepared before
+// takeover. Unconfirmed proposals stay on the original chat-only path.
 func (db *DB) ApplyGearMetadataPatchAssistant(ctx context.Context, tx pgx.Tx, userID, gearID string, patch GearMetadataPatch) (bool, error) {
-	if state := workshopActionStateFrom(ctx); state != nil && state.settled {
-		return state.unchanged, nil
-	}
-	switched, err := db.WorkshopTakenOver(ctx, userID)
+	w, err := db.WorkshopWriterTx(ctx, tx, userID)
 	if err != nil {
 		return false, err
 	}
-	if !switched {
+	if w == nil {
 		return db.applyGearMetadataPatchLegacyTx(ctx, tx, userID, gearID, patch)
 	}
-	if reqID, ok := peekWorkshopRequestID(ctx, userID); ok {
+	return w.ApplyGearMetadataPatch(ctx, gearID, patch)
+}
+
+func (w *WorkshopWriter) ApplyGearMetadataPatch(ctx context.Context, gearID string, patch GearMetadataPatch) (bool, error) {
+	if reqID, ok := peekWorkshopRequestID(ctx, w.owner); ok {
 		var recorded bool
-		if err := db.Pool.QueryRow(ctx,
-			`SELECT EXISTS (SELECT 1 FROM workshop_requests WHERE user_id = $1 AND id = $2)`,
-			userID, reqID,
-		).Scan(&recorded); err != nil {
-			return false, fmt.Errorf("check workshop request: %w", err)
+		if err := w.tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM workshop_requests WHERE user_id = $1 AND id = $2)`, w.owner, reqID).Scan(&recorded); err != nil {
+			return false, err
 		}
 		if recorded {
-			if state := workshopActionStateFrom(ctx); state != nil {
-				state.settled = true
-				state.unchanged = false
-			}
 			return false, nil
 		}
 	}
-	var review string
-	err = db.Pool.QueryRow(ctx, `SELECT review_status FROM gear WHERE id = $1 AND user_id = $2`, gearID, userID).Scan(&review)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, ErrGearNotFound
-	}
+	review, err := w.gearReview(ctx, gearID)
 	if err != nil {
-		return false, fmt.Errorf("read gear review status: %w", err)
+		return false, err
 	}
-	switch review {
-	case workshop.ReviewConverted:
-		return false, ErrGearNotFound
-	case workshop.ReviewRejected:
-		return false, ErrGearNotEditable
-	case workshop.ReviewPending:
-		return db.applyGearMetadataPatchProposalTx(ctx, tx, userID, gearID, patch)
-	case workshop.ReviewNone, workshop.ReviewConfirmed:
-		unchanged, err := db.applyGearMetadataPatchWorkshop(ctx, userID, gearID, patch)
-		if err == nil {
-			if state := workshopActionStateFrom(ctx); state != nil {
-				state.settled = true
-				state.unchanged = unchanged
-			}
-		}
-		return unchanged, err
-	default:
-		return false, ErrGearNotEditable
+	if review == workshop.ReviewPending {
+		return w.db.applyGearMetadataPatchProposalTx(ctx, w.tx, w.owner, gearID, patch)
 	}
+	return w.applyGearMetadataPatchWorkshop(ctx, gearID, patch)
 }
 
 func (db *DB) applyGearMetadataPatchLegacyTx(ctx context.Context, tx pgx.Tx, userID, gearID string, patch GearMetadataPatch) (bool, error) {
@@ -245,9 +210,9 @@ func (db *DB) applyLockedGearMetadataPatchTx(ctx context.Context, tx pgx.Tx, use
 	return false, nil
 }
 
-func (db *DB) applyGearMetadataPatchWorkshop(ctx context.Context, userID, gearID string, patch GearMetadataPatch) (bool, error) {
+func (w *WorkshopWriter) applyGearMetadataPatchWorkshop(ctx context.Context, gearID string, patch GearMetadataPatch) (bool, error) {
 	var unchanged bool
-	_, err := db.commitWorkshopDraft(WithWorkshopSource(ctx, WorkshopSourceAssistant), userID, func(_ context.Context, _ pgx.Tx, d *workshopDraft) error {
+	_, err := w.draft(ctx, func(_ context.Context, _ pgx.Tx, d *workshopDraft) error {
 		unchanged = false
 		if d.s.takeover == nil {
 			return ErrGearWritePathChanged

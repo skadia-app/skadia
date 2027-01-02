@@ -338,7 +338,12 @@ type workshopCommit struct {
 	// its locks: a snapshot taken before them fails again with every write
 	// that finished while it waited.
 	holdRevision bool
+	// borrowed means the caller already holds the workshop lock and
+	// continues after the journal write with the original projection rights.
+	borrowed bool
 }
+
+const WorkshopAttempts = 10
 
 // Every retry reads the receipt and recomputes the original preview. A
 // serialization retry must never silently approve a new set of effects.
@@ -358,7 +363,7 @@ func (db *DB) commitWorkshop(ctx context.Context, userID string, r WorkshopReque
 			return WorkshopResult{}, invalidWorkshop(WorkshopInvalidRequest, nil)
 		}
 	}
-	attempts := 10
+	attempts := WorkshopAttempts
 	if c.tryLock {
 		attempts = 3
 	}
@@ -389,6 +394,20 @@ func (db *DB) commitWorkshopOnce(ctx context.Context, userID string, r WorkshopR
 		return empty, err
 	}
 	defer tx.Rollback(ctx)
+	result, err := writeWorkshopTx(ctx, tx, userID, r, hash, c)
+	if err != nil {
+		return empty, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return empty, err
+	}
+	return result, nil
+}
+
+// writeWorkshopTx never ends its caller's transaction. In particular,
+// deriving no changes can still leave prepared records to commit.
+func writeWorkshopTx(ctx context.Context, tx pgx.Tx, userID string, r WorkshopRequest, hash string, c workshopCommit) (WorkshopResult, error) {
+	var empty WorkshopResult
 	if c.tryLock {
 		// Legacy writers only try the shared side of this lock. Waiting here
 		// would make all of them fail until the current holder finishes.
@@ -397,12 +416,14 @@ func (db *DB) commitWorkshopOnce(ctx context.Context, userID string, r WorkshopR
 		} else if !locked {
 			return empty, ErrWorkshopBusy
 		}
-	} else if err := lockWorkshop(ctx, tx, userID); err != nil {
-		return empty, err
+	} else if !c.borrowed {
+		if err := lockWorkshop(ctx, tx, userID); err != nil {
+			return empty, err
+		}
 	}
 	var old WorkshopResult
 	var matches bool
-	err = tx.QueryRow(ctx, `SELECT COALESCE(body_hash=$3 AND digest=$4,false),COALESCE(result,'{}')
+	err := tx.QueryRow(ctx, `SELECT COALESCE(body_hash=$3 AND digest=$4,false),COALESCE(result,'{}')
  FROM workshop_requests WHERE user_id=$1 AND id=$2`, userID, r.RequestID, hash, r.Digest).Scan(&matches, &old)
 	if err == nil {
 		// The server names a derived request after its cause, see
@@ -415,30 +436,48 @@ func (db *DB) commitWorkshopOnce(ctx context.Context, userID string, r WorkshopR
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return empty, err
 	}
+	if err := c.prepareWorkshop(ctx, tx, userID); err != nil {
+		return empty, err
+	}
+	return applyWorkshopTx(ctx, tx, userID, r, hash, c)
+}
+
+func (c workshopCommit) prepareWorkshop(ctx context.Context, tx pgx.Tx, userID string) error {
 	if c.prepare != nil || c.holdRevision {
 		// Other writers of equipment lock the account row last, when their
 		// transaction raises the revision. Lock in the same order; prepare
 		// may take a part number from the account row.
 		if err := lockWorkshopInventory(ctx, tx, userID); err != nil {
-			return empty, err
+			return err
+		}
+	}
+	if c.holdRevision && !c.borrowed {
+		if err := ensureWorkshopAccount(ctx, tx, userID); err != nil {
+			return err
 		}
 	}
 	if c.holdRevision {
-		if err := ensureWorkshopAccount(ctx, tx, userID); err != nil {
-			return empty, err
-		}
-		if err := holdWorkshopRevision(ctx, tx, userID); err != nil {
-			return empty, err
+		if err := holdWorkshopRevision(ctx, tx, userID, c.borrowed); err != nil {
+			return err
 		}
 	}
 	if c.prepare != nil {
 		if err := c.prepare(ctx, tx); err != nil {
-			return empty, err
+			return err
 		}
 	}
-	if err := ensureWorkshopAccount(ctx, tx, userID); err != nil {
-		return empty, err
+	if !c.borrowed {
+		return ensureWorkshopAccount(ctx, tx, userID)
 	}
+	active, err := workshopActive(ctx, tx, userID)
+	if err == nil && !active {
+		return ErrGearWritePathChanged
+	}
+	return err
+}
+
+func applyWorkshopTx(ctx context.Context, tx pgx.Tx, userID string, r WorkshopRequest, hash string, c workshopCommit) (WorkshopResult, error) {
+	var empty WorkshopResult
 	s, err := loadWorkshopSnapshot(ctx, tx, userID)
 	if err != nil {
 		return empty, err
@@ -449,7 +488,7 @@ func (db *DB) commitWorkshopOnce(ctx context.Context, userID string, r WorkshopR
 				return empty, err
 			}
 			if len(r.Changes) == 0 {
-				return empty, tx.Commit(ctx)
+				return empty, nil
 			}
 		}
 		// A derived change has no client preview to compare against.
@@ -474,48 +513,102 @@ func (db *DB) commitWorkshopOnce(ctx context.Context, userID string, r WorkshopR
 	if len(preview.blocking()) > 0 {
 		return empty, &WorkshopInvalidError{Condition: WorkshopInvalidUnsettled, Issues: preview.blocking()}
 	}
+	return c.storeWorkshop(ctx, tx, s, r, hash, preview, p)
+}
+
+func (s *workshopSnapshot) lockWorkshopEffects(ctx context.Context, tx pgx.Tx) error {
+	userID := s.owner
+	var err error
 	if s.merge != nil {
 		// Beyond the approved evidence, the user may have taken the merged
 		// gear off activities, which now applies to the primary.
 		var affected []string
 		if affected, err = queryGearMergeActivities(ctx, tx, gearMergeActivitiesSQL, userID, s.mergeSource.ID); err != nil {
-			return empty, err
+			return err
 		}
 		if err = lockWorkshopActivities(ctx, tx, userID, append(affected, s.merge.ActivityIDs...)); err != nil {
-			return empty, err
+			return err
 		}
 	}
 	if err = lockWorkshopConversionActivities(ctx, tx, userID, s.conversions); err != nil {
-		return empty, err
+		return err
 	}
 	if err = s.applyAssignmentDecisions(ctx, tx); err != nil {
-		return empty, err
+		return err
 	}
 	if err = lockWorkshopInventory(ctx, tx, userID); err != nil {
-		return empty, err
+		return err
 	}
+	return nil
+}
+
+func (s *workshopSnapshot) writeWorkshopProjection(ctx context.Context, tx pgx.Tx, p workshop.Projection) error {
+	userID := s.owner
+	var err error
 	if err = ownWorkshopProjection(ctx, tx, userID); err != nil {
-		return empty, err
+		return err
 	}
 	if err = insertWorkshopIdentities(ctx, tx, userID, s.registrations); err != nil {
-		return empty, err
+		return err
 	}
 	if err = applyWorkshopConversions(ctx, tx, userID, s.conversions); err != nil {
-		return empty, err
+		return err
 	}
 	if s.merge != nil {
 		if err = s.applyMerge(ctx, tx); err != nil {
-			return empty, err
+			return err
 		}
 	}
 	if err = s.projectEdits(ctx, tx, p); err != nil {
-		return empty, err
+		return err
 	}
 	for i, item := range s.items {
 		if item.Target.Kind == workshop.GearTarget && p.Redirects[item.Target.ID] != "" || p.Merges[item.Target] != (workshop.Target{}) {
 			s.items[i].Review = workshop.ReviewConverted
 		}
 	}
+	return nil
+}
+
+func (c workshopCommit) storeWorkshop(ctx context.Context, tx pgx.Tx, s *workshopSnapshot, r WorkshopRequest, hash string, preview WorkshopPreview, p workshop.Projection) (WorkshopResult, error) {
+	var empty WorkshopResult
+	if err := s.lockWorkshopEffects(ctx, tx); err != nil {
+		return empty, err
+	}
+	var err error
+	var previous string
+	if c.borrowed {
+		if err = tx.QueryRow(ctx, "SELECT COALESCE(current_setting('skadia.workshop_projection_owner',true),'')").Scan(&previous); err != nil {
+			return empty, err
+		}
+	}
+	if err = s.writeWorkshopProjection(ctx, tx, p); err != nil {
+		return empty, err
+	}
+	out, err := s.publishWorkshopRequest(ctx, tx, r, hash, preview, p)
+	if err != nil {
+		return empty, err
+	}
+	if c.borrowed {
+		if err = ownWorkshopProjection(ctx, tx, previous); err != nil {
+			return empty, err
+		}
+		if _, err = tx.Exec(ctx, "SET CONSTRAINTS workshop_flush_revisions DEFERRED"); err != nil {
+			return empty, err
+		}
+	}
+	if c.record != nil {
+		if err := c.record(ctx, tx, preview, out.Revision); err != nil {
+			return empty, err
+		}
+	}
+	return out, nil
+}
+
+func (s *workshopSnapshot) publishWorkshopRequest(ctx context.Context, tx pgx.Tx, r WorkshopRequest, hash string, preview WorkshopPreview, p workshop.Projection) (WorkshopResult, error) {
+	var empty WorkshopResult
+	var err error
+	userID := s.owner
 	out := WorkshopResult{RequestID: r.RequestID, References: preview.References}
 	for _, op := range preview.Operations {
 		out.OperationIDs = append(out.OperationIDs, op.ID)
@@ -529,14 +622,6 @@ func (db *DB) commitWorkshopOnce(ctx context.Context, userID string, r WorkshopR
 		return empty, err
 	}
 	if err := appendWorkshopOperations(ctx, tx, userID, preview.Operations); err != nil {
-		return empty, err
-	}
-	if c.record != nil {
-		if err := c.record(ctx, tx, preview, out.Revision); err != nil {
-			return empty, err
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
 		return empty, err
 	}
 	return out, nil

@@ -499,7 +499,7 @@ func TestUpdateGearMetadataApprovedProposalBeforeExecuteUsesWorkshopJournal(t *t
 	}
 }
 
-func TestUpdateGearMetadataWorkshopRetryAfterAuditFailAndConversionCountsAsSingleSuccess(t *testing.T) {
+func TestUpdateGearMetadataWorkshopRetryAfterAuditFailure(t *testing.T) {
 	fx := switchedGearToolFixture(t)
 	ctx := t.Context()
 
@@ -522,7 +522,7 @@ func TestUpdateGearMetadataWorkshopRetryAfterAuditFailAndConversionCountsAsSingl
 		}
 	}
 
-	t.Run("conversion between attempt 1 and attempt 2 of same call succeeds once", func(t *testing.T) {
+	t.Run("conversion after rollback prevents a stale success", func(t *testing.T) {
 		created, err := fx.db.CreateGear(ctx, fx.userID, &model.GearCreate{
 			Name:       "Journal Tank",
 			Type:       "dive_tank",
@@ -552,13 +552,10 @@ func TestUpdateGearMetadataWorkshopRetryAfterAuditFailAndConversionCountsAsSingl
 		attempts := 0
 		wrapped.ExecuteWrite = func(callCtx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
 			attempts++
-			res, err := orig.ExecuteWrite(callCtx, deps, userID, args)
-			if err == nil && attempts == 1 {
-				// Convert the gear right after attempt 1 commits its journal
-				// entry and before the audit UPDATE rolls back.
+			if attempts == 2 {
 				markConverted(created.ID)
 			}
-			return res, err
+			return orig.ExecuteWrite(callCtx, deps, userID, args)
 		}
 		reg := NewRegistry()
 		reg.Register(&wrapped)
@@ -568,14 +565,14 @@ func TestUpdateGearMetadataWorkshopRetryAfterAuditFailAndConversionCountsAsSingl
 
 		editsBefore := fx.journal(t, "edit")
 		args := fmt.Sprintf(`{"gear_id":"%s","fields":{"attribute_changes":{"volume":{"value":12,"unit":"l"}}}}`, created.ID)
-		if _, _, err := runConfirmedGearMetadataUpdate(t, envelope, fx.userID, "retry-conv", args); err != nil {
-			t.Fatalf("retry after conversion failed: %v", err)
+		if _, _, err := runConfirmedGearMetadataUpdate(t, envelope, fx.userID, "retry-conv", args); !errors.Is(err, agent.ErrToolForbidden) {
+			t.Fatalf("retry after conversion: %v", err)
 		}
 		if attempts != 2 {
 			t.Fatalf("ExecuteWrite attempts = %d, want 2", attempts)
 		}
-		if got := fx.journal(t, "edit") - editsBefore; got != 1 {
-			t.Fatalf("journal edits added = %d, want 1", got)
+		if got := fx.journal(t, "edit") - editsBefore; got != 0 {
+			t.Fatalf("journal edits added = %d, want 0", got)
 		}
 	})
 
@@ -644,7 +641,7 @@ func TestUpdateGearMetadataWorkshopRetryAfterAuditFailAndConversionCountsAsSingl
 	})
 }
 
-func TestUpdateGearMetadataWorkshopUnchangedRetryPreservesConcurrentAppChange(t *testing.T) {
+func TestUpdateGearMetadataWorkshopRetryReevaluatesNoOp(t *testing.T) {
 	fx := switchedGearToolFixture(t)
 	ctx := t.Context()
 	created, err := fx.db.CreateGear(ctx, fx.userID, &model.GearCreate{
@@ -680,17 +677,15 @@ func TestUpdateGearMetadataWorkshopUnchangedRetryPreservesConcurrentAppChange(t 
 	attempts := 0
 	wrapped.ExecuteWrite = func(callCtx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
 		attempts++
-		res, err := orig.ExecuteWrite(callCtx, deps, userID, args)
-		if err == nil && attempts == 1 {
-			// Attempt 1 found the gear already matching "steel" (unchanged).
-			// Before attempt 2 retries audit completion, the app changes the same key.
+		if attempts == 2 {
+			// The first attempt found no change, but rolled back with the audit.
 			if _, updErr := fx.db.UpdateGear(ctx, created.ID, &model.GearUpdate{
 				Attributes: map[string]any{"serial_number": "SN-UNCH-1", "material": "aluminum"},
 			}); updErr != nil {
 				t.Fatalf("concurrent app update: %v", updErr)
 			}
 		}
-		return res, err
+		return orig.ExecuteWrite(callCtx, deps, userID, args)
 	}
 	reg := NewRegistry()
 	reg.Register(&wrapped)
@@ -706,15 +701,15 @@ func TestUpdateGearMetadataWorkshopUnchangedRetryPreservesConcurrentAppChange(t 
 	if attempts != 2 {
 		t.Fatalf("ExecuteWrite attempts = %d, want 2", attempts)
 	}
-	if m, _ := res.(map[string]any); m["status"] != "ok" || m["unchanged"] != true {
-		t.Fatalf("result = %#v, want status=ok unchanged=true", res)
+	if m, _ := res.(map[string]any); m["status"] != "ok" || m["unchanged"] == true {
+		t.Fatalf("expected the fresh attempt to apply the change: %#v", res)
 	}
 	g, err := fx.db.GetGear(ctx, created.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if g.Attributes["material"] != "aluminum" {
-		t.Fatalf("material = %#v, want app value aluminum preserved", g.Attributes["material"])
+	if g.Attributes["material"] != "steel" {
+		t.Fatalf("material = %#v, want confirmed value steel", g.Attributes["material"])
 	}
 }
 

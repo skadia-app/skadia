@@ -128,12 +128,13 @@ func CreateGearTool() *Tool {
 		InputSchema:          createGearInputSchema,
 		Permission:           PermissionWriteSafe,
 		ExternalWrite:        ExternalWritePolicy{Unavailable: "workshop entries commit separately"},
+		Workshop:             true,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeCreateGear,
 		SummaryParams:        []string{"components", "gear", "type"},
-		ExecuteWrite:         executeCreateGear,
+		ExecuteWrite:         workshopWrite(executeCreateGear),
 	}
 }
 
@@ -149,13 +150,14 @@ func UpdateGearMetadataTool() *Tool {
 		InputSchema:          updateGearMetadataInputSchema,
 		Permission:           PermissionWriteSafe,
 		ExternalWrite:        ExternalWritePolicy{Unavailable: "workshop entries commit separately"},
+		Workshop:             true,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		PrepareWrite:         prepareUpdateGearMetadata,
 		SummaryForUser:       summarizeUpdateGearMetadata,
 		SummaryParams:        []string{"fields", "gear"},
-		ExecuteWrite:         executeUpdateGearMetadata,
+		ExecuteWrite:         workshopWrite(executeUpdateGearMetadata),
 	}
 }
 
@@ -170,12 +172,13 @@ func RetireGearTool() *Tool {
 		InputSchema:          retireGearInputSchema,
 		Permission:           PermissionWriteSafe,
 		ExternalWrite:        ExternalWritePolicy{Unavailable: "workshop entries commit separately"},
+		Workshop:             true,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeRetireGear,
 		SummaryParams:        []string{"gear"},
-		ExecuteWrite:         executeRetireGear,
+		ExecuteWrite:         workshopWrite(executeRetireGear),
 	}
 }
 
@@ -271,8 +274,8 @@ func executeCreateGear(ctx context.Context, deps *WriteExecutionDeps, userID str
 		Components:                components,
 	}
 	var g *model.Gear
-	if err := assistantWrite(ctx, deps, userID, func(ctx context.Context) (err error) {
-		g, err = deps.DB.CreateGear(ctx, userID, create)
+	if err := assistantWrite(ctx, deps, userID, func(w *database.WorkshopWriter) (err error) {
+		g, err = w.CreateGear(ctx, create)
 		return err
 	}, func() (err error) {
 		g, err = deps.DB.CreateGearTx(ctx, deps.Tx, userID, create)
@@ -452,7 +455,12 @@ func executeUpdateGearMetadata(ctx context.Context, deps *WriteExecutionDeps, us
 	if deps == nil || deps.DB == nil || deps.Tx == nil {
 		return nil, fmt.Errorf("database transaction is not configured")
 	}
-	unchanged, err := deps.DB.ApplyGearMetadataPatchAssistant(ctx, deps.Tx, userID, in.GearID, patch)
+	var unchanged bool
+	if deps.workshop != nil {
+		unchanged, err = deps.workshop.ApplyGearMetadataPatch(ctx, in.GearID, patch)
+	} else {
+		unchanged, err = deps.DB.ApplyGearMetadataPatchAssistant(ctx, deps.Tx, userID, in.GearID, patch)
+	}
 	if err != nil {
 		return nil, mapGearMetadataPatchError(err)
 	}
@@ -464,8 +472,8 @@ func executeUpdateGearMetadata(ctx context.Context, deps *WriteExecutionDeps, us
 }
 
 func updateGear(ctx context.Context, deps *WriteExecutionDeps, userID, gearID string, update *model.GearUpdate) (g *model.Gear, err error) {
-	err = assistantWrite(ctx, deps, userID, func(ctx context.Context) (err error) {
-		g, err = deps.DB.UpdateGear(ctx, gearID, update)
+	err = assistantWrite(ctx, deps, userID, func(w *database.WorkshopWriter) (err error) {
+		g, err = w.UpdateGear(ctx, gearID, update)
 		return err
 	}, func() (err error) {
 		g, err = deps.DB.UpdateGearTx(ctx, deps.Tx, gearID, update)
@@ -488,13 +496,13 @@ func executeRetireGear(ctx context.Context, deps *WriteExecutionDeps, userID str
 	if err := requireOwnedGear(ctx, deps, in.GearID, userID); err != nil {
 		return nil, err
 	}
-	if err := assistantWrite(ctx, deps, userID, func(ctx context.Context) error {
+	if err := assistantWrite(ctx, deps, userID, func(w *database.WorkshopWriter) error {
 		// The workshop records the retirement at the stated date.
 		var date string
 		if in.RetirementDateISO != nil {
 			date = strings.TrimSpace(*in.RetirementDateISO)
 		}
-		return deps.DB.RecordGearStatus(ctx, userID, in.GearID, "retired", date)
+		return w.RecordGearStatus(ctx, in.GearID, "retired", date)
 	}, func() error {
 		if in.RetirementDateISO != nil {
 			if _, err := deps.DB.UpdateGearTx(ctx, deps.Tx, in.GearID, &model.GearUpdate{RetiredAt: trimPtr(in.RetirementDateISO)}); err != nil {
@@ -647,7 +655,7 @@ func summarizeSetActivityGear(ctx context.Context, deps *Deps, userID string, ar
 }
 
 func requireOwnedGear(ctx context.Context, deps *WriteExecutionDeps, gearID, userID string) error {
-	owned, err := deps.DB.GearOwnedBy(ctx, gearID, userID)
+	owned, err := database.GearOwnedByOn(ctx, deps.Tx, gearID, userID)
 	if err != nil {
 		return err
 	}

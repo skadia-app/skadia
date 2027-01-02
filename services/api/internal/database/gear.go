@@ -476,11 +476,15 @@ func (db *DB) VerifyGearOwnership(ctx context.Context, gearID, userID string) er
 }
 
 func (db *DB) GearOwnedBy(ctx context.Context, gearID, userID string) (bool, error) {
+	return GearOwnedByOn(ctx, db.Pool, gearID, userID)
+}
+
+func GearOwnedByOn(ctx context.Context, q Querier, gearID, userID string) (bool, error) {
 	if strings.TrimSpace(userID) == "" {
 		return false, fmt.Errorf("userID must not be empty")
 	}
 	var owned bool
-	if err := db.Pool.QueryRow(ctx,
+	if err := q.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM gear WHERE id = $1 AND user_id = $2 AND `+workshop.NotConvertedSQL+`)`,
 		gearID, userID,
 	).Scan(&owned); err != nil {

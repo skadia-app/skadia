@@ -155,12 +155,13 @@ func AddGearComponentTool() *Tool {
 		InputSchema:          addGearComponentInputSchema,
 		Permission:           PermissionWriteSafe,
 		ExternalWrite:        ExternalWritePolicy{Unavailable: "workshop entries commit separately"},
+		Workshop:             true,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeAddGearComponent,
 		SummaryParams:        []string{"component", "gear", "type"},
-		ExecuteWrite:         executeAddGearComponent,
+		ExecuteWrite:         workshopWrite(executeAddGearComponent),
 	}
 }
 
@@ -177,12 +178,13 @@ func UpdateGearComponentStatusTool() *Tool {
 		InputSchema:          updateGearComponentStatusInputSchema,
 		Permission:           PermissionWriteSafe,
 		ExternalWrite:        ExternalWritePolicy{Unavailable: "workshop entries commit separately"},
+		Workshop:             true,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeUpdateGearComponentStatus,
 		SummaryParams:        []string{"component", "status"},
-		ExecuteWrite:         executeUpdateGearComponentStatus,
+		ExecuteWrite:         workshopWrite(executeUpdateGearComponentStatus),
 	}
 }
 
@@ -199,12 +201,13 @@ func RecordGearServiceEventTool() *Tool {
 		InputSchema:          recordGearServiceEventInputSchema,
 		Permission:           PermissionWriteSafe,
 		ExternalWrite:        ExternalWritePolicy{Unavailable: "workshop entries commit separately"},
+		Workshop:             true,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeRecordGearServiceEvent,
 		SummaryParams:        []string{"component", "date", "description"},
-		ExecuteWrite:         executeRecordGearServiceEvent,
+		ExecuteWrite:         workshopWrite(executeRecordGearServiceEvent),
 	}
 }
 
@@ -221,13 +224,14 @@ func CreateChainRotationTool() *Tool {
 		InputSchema:          createChainRotationInputSchema,
 		Permission:           PermissionWriteSafe,
 		ExternalWrite:        ExternalWritePolicy{Unavailable: "workshop entries commit separately"},
+		Workshop:             true,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		PrepareWrite:         prepareCreateChainRotation,
 		SummaryForUser:       summarizeCreateChainRotation,
 		SummaryParams:        []string{"count", "gear", "name"},
-		ExecuteWrite:         executeCreateChainRotation,
+		ExecuteWrite:         workshopWrite(executeCreateChainRotation),
 	}
 }
 
@@ -242,12 +246,13 @@ func UpdateGearDefaultPredicatesTool() *Tool {
 		InputSchema:          updateGearDefaultPredicatesInputSchema,
 		Permission:           PermissionWriteSafe,
 		ExternalWrite:        ExternalWritePolicy{Unavailable: "workshop entries commit separately"},
+		Workshop:             true,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeUpdateGearDefaultPredicates,
 		SummaryParams:        []string{"count", "gear"},
-		ExecuteWrite:         executeUpdateGearDefaultPredicates,
+		ExecuteWrite:         workshopWrite(executeUpdateGearDefaultPredicates),
 	}
 }
 
@@ -394,8 +399,8 @@ func executeAddGearComponent(ctx context.Context, deps *WriteExecutionDeps, user
 		PresetGearTypeKey: trimPtr(in.PresetGearTypeKey),
 	}
 	var component *model.GearComponent
-	if err := assistantWrite(ctx, deps, userID, func(ctx context.Context) (err error) {
-		component, err = deps.DB.CreateComponent(ctx, in.GearID, create)
+	if err := assistantWrite(ctx, deps, userID, func(w *database.WorkshopWriter) (err error) {
+		component, err = w.CreateComponent(ctx, in.GearID, create)
 		return err
 	}, func() (err error) {
 		component, err = database.CreateComponentTx(ctx, deps.Tx, in.GearID, create)
@@ -420,8 +425,8 @@ func executeUpdateGearComponentStatus(ctx context.Context, deps *WriteExecutionD
 	if err != nil {
 		return nil, err
 	}
-	if err := assistantWrite(ctx, deps, userID, func(ctx context.Context) error {
-		return deps.DB.UpdateComponentStatus(ctx, in.ComponentID, userID, in.Status)
+	if err := assistantWrite(ctx, deps, userID, func(w *database.WorkshopWriter) error {
+		return w.UpdateComponentStatus(ctx, in.ComponentID, in.Status)
 	}, func() error {
 		return ownedComponentError(database.UpdateComponentStatusTx(ctx, deps.Tx, in.ComponentID, userID, in.Status))
 	}); err != nil {
@@ -454,8 +459,8 @@ func executeRecordGearServiceEvent(ctx context.Context, deps *WriteExecutionDeps
 		Notes:       in.Notes,
 	}
 	var event *model.GearServiceEvent
-	if err := assistantWrite(ctx, deps, userID, func(ctx context.Context) (err error) {
-		event, err = deps.DB.CreateServiceEvent(ctx, in.ComponentID, create)
+	if err := assistantWrite(ctx, deps, userID, func(w *database.WorkshopWriter) (err error) {
+		event, err = w.CreateServiceEvent(ctx, in.ComponentID, create)
 		return err
 	}, func() (err error) {
 		event, err = database.InsertServiceEventOwnerVerified(ctx, deps.Tx, in.ComponentID, create)
@@ -517,8 +522,8 @@ func executeCreateChainRotation(ctx context.Context, deps *WriteExecutionDeps, u
 		SwapIntervalMetricKey: in.SwapIntervalMetricKey, SwapIntervalValue: in.SwapIntervalValue,
 	}
 	var groupID string
-	if err := assistantWrite(ctx, deps, userID, func(ctx context.Context) error {
-		group, err := deps.DB.CreateChainRotation(ctx, userID, in.GearID, create)
+	if err := assistantWrite(ctx, deps, userID, func(w *database.WorkshopWriter) error {
+		group, err := w.CreateChainRotation(ctx, in.GearID, create)
 		if err != nil {
 			return err
 		}

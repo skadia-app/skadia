@@ -82,6 +82,8 @@ type Tool struct {
 	// RepeatsFinished lets a finished write answer a repeated call without
 	// preparing it again, when what it was prepared from can be gone.
 	RepeatsFinished func(finished, repeated json.RawMessage) bool
+	// Workshop changes run with the account's equipment locked.
+	Workshop bool
 	// Bound ties a reserved call to its request, card and deadline.
 	Bound *BoundWrite
 
@@ -190,7 +192,8 @@ type PreparedWrite struct {
 
 type WriteExecutionDeps struct {
 	*Deps
-	Tx pgx.Tx
+	Tx       pgx.Tx
+	workshop *database.WorkshopWriter
 	// Taken is what BoundWrite.Take removed for this change.
 	Taken []byte
 	// AfterCommit work runs on its own once the action is recorded as executed.
