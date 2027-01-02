@@ -3,9 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { useBaseMapStyle, type UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
 import { useGlobalSportSettings } from '@/lib/globalSportSettings'
 import * as gl from '@/lib/maplibre'
-import { leavesGap, type FailedTile, type TileErrorEvent } from '@/lib/tileRetry'
-import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { useActivityLayers } from '../useActivityLayers'
+import { useMapSurface } from '../useMapSurface'
 import { cameraOf, effectiveFilters, type Camera, type Selection, type Side } from './comparison'
 import { Divider } from './Divider'
 import './compare.css'
@@ -46,11 +45,18 @@ const none: string[] = []
 function Surface({ side, pair, data, userId, style }: { style: NonNullable<Catalog['style']> } & PaneProps) {
   const { t } = useTranslation()
   const container = useRef<HTMLDivElement>(null)
-  const mapRef = useRef<gl.Map | null>(null)
-  const [version, setVersion] = useState(0)
-  const [failed, setFailed] = useState(false)
-  const [incomplete, setIncomplete] = useState(false)
-  const [loading, setLoading] = useState(true)
+  const { mapRef, version, failed, incomplete, loading } = useMapSurface({
+    container,
+    style,
+    camera: pair.camera,
+    interactive: side === 'left',
+    attach: map => {
+      map.addControl(new gl.AttributionControl({ compact: true }), side === 'left' ? 'bottom-left' : 'bottom-right')
+      if (side === 'left') map.addControl(new gl.NavigationControl(), 'top-left')
+      else map.getCanvas().tabIndex = -1
+      return pair.attach(side, map)
+    },
+  })
   const { customColors } = useGlobalSportSettings()
   const filters = effectiveFilters(data)
   const { waitingForTiles } = useActivityLayers({
@@ -62,54 +68,6 @@ function Surface({ side, pair, data, userId, style }: { style: NonNullable<Catal
     highlightedTrackIds: none,
     globalSportColors: customColors,
   })
-
-  // The style fingerprint keys this component, so old events and tiles never carry over.
-  useEffect(() => {
-    if (!container.current) return
-    let map: gl.Map
-    try {
-      map = new gl.Map({
-        container: container.current,
-        ...pair.camera(),
-        interactive: side === 'left',
-        trackResize: false,
-        attributionControl: false,
-        transformRequest: mapRequestTransform,
-      })
-    } catch {
-      setFailed(true)
-      return
-    }
-    mapRef.current = map
-    map.addControl(new gl.AttributionControl({ compact: true }), side === 'left' ? 'bottom-left' : 'bottom-right')
-    if (side === 'left') map.addControl(new gl.NavigationControl(), 'top-left')
-    else map.getCanvas().tabIndex = -1
-    const detachStatus = watchSurface(map, {
-      ready: () => {
-        setFailed(false)
-        setVersion(v => v + 1)
-      },
-      fail: () => setFailed(true),
-      setLoading,
-      setIncomplete,
-    })
-    // Keep the transform out of the constructor. Otherwise removing a pending
-    // style also waits for its load event, which may never arrive.
-    try {
-      map.setStyle(style, {
-        transformStyle: (_, next) => ({ ...next, projection: { type: 'mercator' }, terrain: undefined }),
-      })
-    } catch {
-      setFailed(true)
-    }
-    const detach = pair.attach(side, map)
-    return () => {
-      detachStatus()
-      detach()
-      mapRef.current = null
-      map.remove()
-    }
-  }, [pair, side])
 
   const blocked = failed || !version
   const status = failed
@@ -126,56 +84,6 @@ function Surface({ side, pair, data, userId, style }: { style: NonNullable<Catal
       {status && <Status side={side} message={t('map.compare.' + status)} />}
     </>
   )
-}
-
-interface Feedback {
-  ready: () => void
-  fail: () => void
-  setLoading: (loading: boolean) => void
-  setIncomplete: (incomplete: boolean) => void
-}
-
-function watchSurface(map: gl.Map, feedback: Feedback) {
-  let ready = false
-  let styleError = false
-  const failedSources = new Map<string, gl.Source>()
-  const gaps = new Set<FailedTile>()
-  function refresh() {
-    for (const tile of gaps) if (!leavesGap(tile)) gaps.delete(tile)
-    for (const [id, source] of failedSources) {
-      if (map.getSource(id) !== source) failedSources.delete(id)
-    }
-    feedback.setIncomplete(styleError || failedSources.size > 0 || gaps.size > 0)
-  }
-  const listeners = [
-    map.on('error', event => {
-      if (!ready) return feedback.fail()
-      const { tile, sourceId } = event as TileErrorEvent
-      if (tile) gaps.add(tile)
-      else if (sourceId) {
-        const source = map.getSource(sourceId)
-        if (source) failedSources.set(sourceId, source)
-      } else styleError = true
-      refresh()
-    }),
-    map.on('sourcedata', event => {
-      if (event.sourceDataType === 'metadata' && failedSources.delete(event.sourceId)) refresh()
-    }),
-    map.on('webglcontextlost', feedback.fail),
-    map.on('style.load', () => {
-      ready = true
-      styleError = false
-      feedback.ready()
-    }),
-    map.on('dataloading', () => feedback.setLoading(true)),
-    map.on('idle', () => {
-      refresh()
-      feedback.setLoading(false)
-    }),
-  ]
-  return () => {
-    for (const listener of listeners) listener.unsubscribe()
-  }
 }
 
 function Status({ side, message, fallback }: { side: Side; message: string; fallback?: boolean }) {
