@@ -22,6 +22,7 @@ type TrackPreviewPhoto struct {
 	ID         string `json:"id"`
 	IsVideo    bool   `json:"is_video"`
 	ThumbURL   string `json:"thumb_url"`
+	CardURL    string `json:"card_url"`
 	PreviewURL string `json:"preview_url"`
 }
 

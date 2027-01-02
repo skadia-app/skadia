@@ -337,6 +337,9 @@ none connecting a Garmin account and choosing what it brings stays with the pers
   POST /api/v1/import/garmin/connection/selection
   PUT /api/v1/import/garmin/connection/key
 
+none a smaller copy of a picture for a page; the picture itself has its own route
+  GET /api/v1/photos/{photoID}/card
+
 none a picture of the terrain for a page, without data to read
   GET /api/v1/elevation/relief
 

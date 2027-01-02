@@ -52,7 +52,7 @@ func (h *Handler) ListPhotoFeed(w http.ResponseWriter, r *http.Request) {
 	thumbs := h.batchFetchThumbs(r.Context(), photoIDs, userID)
 
 	for i := range rows {
-		fillFeedPhotoURLs(&rows[i].Photo)
+		setPhotoURLs(&rows[i].Photo)
 		if thumbs != nil {
 			rows[i].Photo.ThumbFileID = thumbs[rows[i].Photo.ID]
 		}
@@ -114,22 +114,13 @@ func (h *Handler) SearchPhotos(w http.ResponseWriter, r *http.Request) {
 	thumbs := h.batchFetchThumbs(r.Context(), photoIDs, userID)
 
 	for i := range results {
-		fillFeedPhotoURLs(&results[i].Photo)
+		setPhotoURLs(&results[i].Photo)
 		if thumbs != nil {
 			results[i].Photo.ThumbFileID = thumbs[results[i].Photo.ID]
 		}
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, results)
-}
-
-// fillFeedPhotoURLs setzt ThumbURL/PreviewURL/FullURL anhand der Photo-ID.
-// Kein /api/v1/-Präfix — wird vom Frontend-API-Client hinzugefügt.
-func fillFeedPhotoURLs(p *model.ActivityPhoto) {
-	base := "/photos/" + p.ID
-	p.ThumbURL = base + "/thumb"
-	p.FullURL = base + "/full"
-	p.PreviewURL = base + "/preview"
 }
 
 // groupPhotoFeedRows gruppiert DB-Zeilen in PhotoFeedGroup-Slices.

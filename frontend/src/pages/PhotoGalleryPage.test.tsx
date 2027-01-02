@@ -84,4 +84,26 @@ describe('PhotoGalleryPage deployment capabilities', () => {
 
     expect(await screen.findByPlaceholderText(/Fotos durchsuchen/i)).toBeInTheDocument()
   })
+
+  it.each([
+    [1, ['preview']],
+    [2, ['card', 'card']],
+    [3, ['card', 'card', 'preview']],
+  ])('loads %i photos of a day in sizes that fit their tiles', async (count, sizes) => {
+    const photos = sizes.map((_, n) => ({
+      id: `p${n}`,
+      original_filename: `p${n}.jpg`,
+      content_type: 'image/jpeg',
+      card_url: `/p${n}/card`,
+      preview_url: `/p${n}/preview`,
+    }))
+    mocks.listPhotoFeed.mockResolvedValue({
+      groups: [{ group_key: '2026-05-10', group_type: 'day', photos }],
+      total: count,
+    })
+    renderGallery()
+
+    const tiles = await screen.findAllByAltText(/^p\d\.jpg$/)
+    expect(tiles.map(tile => tile.getAttribute('src'))).toEqual(sizes.map((size, n) => `/p${n}/${size}`))
+  })
 })

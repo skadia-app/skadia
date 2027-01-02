@@ -541,7 +541,7 @@ function SidebarTile({ photo, positioned, saving, onDragStart, onDragEnd }: Side
       }
     >
       <AuthenticatedImage
-        src={photo.thumb_url}
+        src={photo.card_url}
         alt={photo.original_filename}
         className="w-full h-28 object-contain bg-neutral-950 pointer-events-none"
       />

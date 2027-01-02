@@ -13,7 +13,9 @@ vi.mock('@/api/activityPhotos', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/activityPhotos')>()),
   listActivityPhotos: vi.fn(),
 }))
-vi.mock('@/components/AuthenticatedImage', () => ({ default: ({ alt }: { alt: string }) => <img alt={alt} /> }))
+vi.mock('@/components/AuthenticatedImage', () => ({
+  default: ({ src, alt }: { src: string; alt: string }) => <img src={src} alt={alt} />,
+}))
 
 const photo: ActivityPhoto = {
   id: 'photo-1',
@@ -25,6 +27,7 @@ const photo: ActivityPhoto = {
   lng: 7.25,
   created_at: '2026-05-10T10:00:00Z',
   thumb_url: '/thumb',
+  card_url: '/card',
   preview_url: '/preview',
   full_url: '/full',
 }
@@ -50,7 +53,9 @@ describe('place of a photo', () => {
         </ToastProvider>
       </QueryClientProvider>,
     )
-    await userEvent.click(await screen.findByAltText('sample.jpg'))
+    const tile = await screen.findByAltText('sample.jpg')
+    expect(tile).toHaveAttribute('src', '/card')
+    await userEvent.click(tile)
     expect(screen.getByText(/45\.50000/).textContent).toBe(want)
   })
 })

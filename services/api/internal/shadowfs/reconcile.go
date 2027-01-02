@@ -252,14 +252,21 @@ func (j *ReconcileJob) deleteMissing(ctx context.Context, backend string, f miss
 	}
 	// L60: Include user_id as defense-in-depth to prevent accidental cross-user
 	// deletion if the id column ever has an unexpected collision.
-	tag, err := j.pool.Exec(dbaccount.As(ctx, f.userID),
+	ctx = dbaccount.As(ctx, f.userID)
+	tag, err := j.pool.Exec(ctx,
 		`DELETE FROM user_files uf WHERE id = $1 AND user_id = $2 AND storage_backend = $3
 		    AND storage_path = $4 AND updated_at = $5 AND NOT is_renaming AND `+database.ActiveFileSQL,
 		f.id, f.userID, backend, f.path, f.updatedAt)
 	if err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() > 0, nil
+	if tag.RowsAffected() == 0 {
+		return false, nil
+	}
+	if err := j.deleteCopies(ctx, f.userID, f.id); err != nil {
+		slog.Warn("shadowfs reconcile: some copies of a missing file are left", "file_id", f.id, "error", err)
+	}
+	return true, nil
 }
 
 // ---------- Check 2: Dangling records ----------

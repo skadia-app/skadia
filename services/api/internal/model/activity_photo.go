@@ -31,6 +31,7 @@ type ActivityPhoto struct {
 	Height *int   `json:"height,omitempty" db:"height"`
 	// Computed URLs (nicht in DB)
 	ThumbURL    string `json:"thumb_url,omitempty"`
+	CardURL     string `json:"card_url,omitempty"`    // for tiles, up to 800 px
 	PreviewURL  string `json:"preview_url,omitempty"` // large preview (WQHD/4K) or same as full_url
 	FullURL     string `json:"full_url,omitempty"`
 	ThumbFileID string `json:"thumb_file_id,omitempty"` // user_files.id of the thumbnail (ShadowFS)

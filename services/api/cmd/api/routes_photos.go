@@ -15,6 +15,7 @@ func mountPhotoRoutes(r chi.Router, h *handler.Handler) {
 	r.Patch("/activities/{id}/photos/{photoID}", h.PatchActivityPhotoLocation)
 	r.Delete("/activities/{id}/photos/{photoID}", h.DeleteActivityPhoto)
 	r.Get("/photos/{photoID}/thumb", h.StreamActivityPhotoThumb)
+	r.Get("/photos/{photoID}/card", h.StreamActivityPhotoCard)
 	r.Get("/photos/{photoID}/full", h.StreamActivityPhotoFull)
 	r.Get("/photos/{photoID}/preview", h.StreamActivityPhotoPreview)
 	r.Get("/map/photos", h.ListMapPhotos)

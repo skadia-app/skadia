@@ -11,6 +11,7 @@ export interface TrackPreviewPhoto {
   id: string
   is_video: boolean
   thumb_url: string
+  card_url: string
   preview_url: string
 }
 

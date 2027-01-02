@@ -236,6 +236,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 		"/api/v1/photos/search",
 		"/api/v1/map/photos",
 		"/api/v1/photos/{photoID}/thumb",
+		"/api/v1/photos/{photoID}/card",
 		"/api/v1/photos/{photoID}/full",
 		"/api/v1/photos/{photoID}/preview",
 		"/api/v1/tags",

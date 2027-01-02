@@ -23,6 +23,7 @@ vi.mock('@/api/activityPhotos', async importOriginal => ({
     {
       id: 'photo',
       thumb_url: '/photos/photo/thumb',
+      card_url: '/photos/photo/card',
       preview_url: '/photos/photo/preview',
       full_url: '/photos/photo/full',
       original_filename: 'photo.jpg',
@@ -31,6 +32,7 @@ vi.mock('@/api/activityPhotos', async importOriginal => ({
       id: 'clip',
       original_filename: 'clip',
       thumb_url: '/photos/clip/thumb',
+      card_url: '/photos/clip/card',
       preview_url: '/photos/clip/preview',
       full_url: '/photos/clip/full',
       content_type: 'video/mp4',
@@ -107,9 +109,9 @@ it('opens photos and playable videos from the same location gallery through the 
     const { container } = renderPopup(tag)
     fireEvent.click(await screen.findByText(i18n.t('map.locationTags.galleryCount', { count: 2 })))
     const [thumb, clip] = await screen.findAllByRole('presentation')
-    expect(apiDownload).toHaveBeenCalledWith('/photos/photo/thumb')
+    expect(apiDownload).toHaveBeenCalledWith('/photos/photo/card')
     fireEvent.click(thumb)
-    await waitFor(() => expect(apiDownload).toHaveBeenCalledWith('/photos/photo/full'))
+    await waitFor(() => expect(apiDownload).toHaveBeenCalledWith('/photos/photo/preview'))
     fireEvent.click(screen.getByAltText('photo.jpg'))
     fireEvent.click(clip)
     await waitFor(() => expect(apiDownload).toHaveBeenCalledWith('/photos/clip/full'))

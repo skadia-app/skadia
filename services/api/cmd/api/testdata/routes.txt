@@ -287,6 +287,7 @@ required      GET    /api/v1/personal-records
 required      GET    /api/v1/personal-records/history
 required      GET    /api/v1/photos
 required      GET    /api/v1/photos/search
+required      GET    /api/v1/photos/{photoID}/card
 required      GET    /api/v1/photos/{photoID}/full
 required      GET    /api/v1/photos/{photoID}/preview
 required      GET    /api/v1/photos/{photoID}/thumb

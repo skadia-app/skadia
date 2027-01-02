@@ -80,7 +80,7 @@ function PreviewPhoto({ item }: Pick<TrackPreviewCardProps, 'item'>) {
     <div className="h-36 w-full bg-neutral-100 dark:bg-neutral-800 relative overflow-hidden">
       <AuthenticatedImage
         key={item.first_photo.id}
-        src={item.first_photo.is_video ? item.first_photo.thumb_url : item.first_photo.preview_url}
+        src={item.first_photo.card_url}
         fallbackSrc={item.first_photo.thumb_url}
         alt=""
         className="w-full h-full object-cover"

@@ -84,7 +84,7 @@ export function PhotoLightbox({ selectedPhoto, onClose }: { selectedPhoto: MapPh
         onClick={e => e.stopPropagation()}
       >
         <AuthenticatedImage
-          src={selectedPhoto.thumb_url.replace('/thumb', '/full')}
+          src={selectedPhoto.thumb_url.replace('/thumb', '/preview')}
           alt={selectedPhoto.activity_title ?? t('map.locationTags.photoAlt')}
           className="w-full object-contain max-h-96"
         />

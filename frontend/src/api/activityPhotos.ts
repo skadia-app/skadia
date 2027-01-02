@@ -13,7 +13,8 @@ export interface ActivityPhoto {
   location_source?: 'exif' | 'activity_track' | 'manual'
   created_at: string
   thumb_url: string
-  preview_url: string // large preview (2048/4K) — same as full_url when no preview was generated
+  card_url: string // for tiles, up to 800 px, a still picture for videos too
+  preview_url: string // large preview, same as full_url when no preview was generated
   full_url: string
   // Video fields (optional, only present for video files)
   is_video?: boolean

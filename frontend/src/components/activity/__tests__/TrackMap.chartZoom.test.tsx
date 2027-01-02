@@ -619,6 +619,7 @@ describe('TrackMap photo download lifetime', () => {
     lat: 30,
     lng: 12,
     thumb_url: '/photos/test/thumb',
+    card_url: '/photos/test/card',
     preview_url: '/photos/test/preview',
     full_url: '/photos/test/full',
   }

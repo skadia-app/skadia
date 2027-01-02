@@ -96,7 +96,7 @@ function TagLightbox({ photo, onClose }: { photo: ActivityPhoto; onClose: () => 
         <AuthenticatedMedia photo={photo} className="max-w-full max-h-full rounded shadow-2xl" />
       ) : (
         <AuthenticatedImage
-          src={photo.full_url}
+          src={photo.preview_url || photo.full_url}
           alt={photo.original_filename}
           className="max-w-full max-h-full object-contain rounded shadow-2xl"
         />
