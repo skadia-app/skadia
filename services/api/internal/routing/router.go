@@ -811,12 +811,13 @@ func (r *UnifiedRouter) routeLegPass1(ctx context.Context,
 	res0 *routeResult, maxCost float32,
 ) (*RouteResult, error) {
 	trackIndex := buildTrackIndexUnified(res0.state, res0.bestDstNode, noParent)
-	pass1MaxCost := res0.totalCost * cfg.Pass0Coefficient * cfg.Pass0Coefficient
+	budget := res0.totalCost * cfg.Pass0Coefficient * cfg.Pass0Coefficient
 	res1, err := findRouteUnified(ctx, r.reader, srcVE, dstVE, 0, res0.bestDstNode, cfg,
-		0, pass1MaxCost, trackIndex, nil, nil)
-	if errors.Is(err, ErrNoRoute) {
-		// Pass 0 only compares the elevations at the nodes. A hill between them can
-		// cost more than the budget from pass 0, but there is a route.
+		0, budget, trackIndex, nil, nil)
+	if errors.Is(err, ErrNoRoute) || err == nil && res1.totalCost > budget {
+		// The budget is an estimate. Pass 0 only compares the elevations at the nodes,
+		// and the landmarks can overrate what is left. Only a route within the budget,
+		// with all of its costs, is known to be the cheapest one.
 		res1, err = findRouteUnified(ctx, r.reader, srcVE, dstVE, 0, res0.bestDstNode, cfg, 0, maxCost, nil, nil, nil)
 	}
 	if err != nil {

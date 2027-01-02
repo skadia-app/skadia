@@ -373,6 +373,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Hiking routes stay off ways that are closed to walkers, and use ways that are released for them even if the way is otherwise closed or private.
 - Routes can use a trunk road where it is explicitly released for bikes or for walkers. One-way trunk roads stay closed to bikes, and motorways to everyone.
 - A route point placed on a via ferrata stays there if your limit allows its grade. Points no longer land on ways the profile must not use.
+- In rare cases, the route planner missed the best route, for example when a short way led over a hill. It now looks again without a limit.
 - Save an adjusted routing profile without having to pick its sport again.
 - Maintenance that is less than a day overdue names the time in hours or minutes. Before, the notice said “Overdue by 0 days”.
 - “Recreate previews” replaces existing thumbnails and previews. Before, it skipped every photo that already had one, so a new preview size had no effect on them, and it ignored the chosen size. Previews of videos show a frame from the middle, as after an import. The job reports an error if a photo fails.
