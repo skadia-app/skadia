@@ -301,7 +301,7 @@ local tag_keys = {
     camping = {'tents', 'fee', 'shower'},
     barrier = {'access', 'bicycle', 'foot', 'locked'},
     wind_turbine = {'height', 'rotor:diameter', 'operator', 'manufacturer'},
-    way = {'name:de', 'name:en', 'alt_name', 'description'},
+    way = {'name:de', 'name:en', 'alt_name', 'description', 'area'},
     via_ferrata = {'name:de', 'name:en', 'alt_name', 'description', 'climbing:grade:uiaa', 'operator'},
     ferry = {'name:de', 'name:en', 'alt_name', 'description', 'duration'},
     piste = {'ref', 'operator'},
@@ -369,6 +369,10 @@ local routable_highways = {
     trunk=true, trunk_link=true,
     motorway=true, motorway_link=true,
 }
+
+-- Areas to walk across. They come in with their outline, so that the ways
+-- that end at a square stay connected.
+local walkable_areas = {pedestrian=true, footway=true, path=true}
 
 -- Traffic in a ring goes one way, also where no tag says so.
 local ring_junctions = {roundabout=true, circular=true}
@@ -818,7 +822,7 @@ function osm2pgsql.process_way(object)
     -- Wege (Routing-Netzwerk)
     if (import_all or import_ways) then
         local hw = tags.highway
-        if hw and routable_highways[hw] and tags.area ~= 'yes' then
+        if hw and routable_highways[hw] and (tags.area ~= 'yes' or walkable_areas[hw]) then
             local lanes_val = nil
             if tags.lanes then
                 local n = tonumber(tags.lanes)

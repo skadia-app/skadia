@@ -182,6 +182,15 @@ func importScenes() []scene {
 				{"trekking", east, west, direct, aside},
 			},
 		},
+		{
+			name: "square",
+			ways: []sceneWay{
+				{"highway=pedestrian,area=yes", []place{{400, 0}, {400, 100}, {600, 100}, {600, 0}, {400, 0}}},
+				{"highway=living_street", []place{west, {400, 0}}},
+				{"highway=living_street", []place{{600, 100}, {1000, 100}}},
+			},
+			trips: []trip{{"hiking", west, place{1000, 100}, place{600, 100}, place{500, 500}}},
+		},
 		{name: "trail for mountain bikes", ways: directOrAround("highway=path,mtb=designated"), check: mtbRoute},
 		{name: "trail built for mountain bikes", ways: directOrAround("highway=path,mtb:scale:imba=2"), check: mtbRoute},
 	}

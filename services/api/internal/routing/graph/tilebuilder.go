@@ -123,7 +123,6 @@ func DiscoverTileIDs(ctx context.Context, pool *pgxpool.Pool) ([]uint32, error) 
 		     generate_series(FLOOR(ST_YMin(geom))::int, FLOOR(ST_YMax(geom))::int) AS lat,
 		     generate_series(FLOOR(ST_XMin(geom))::int, FLOOR(ST_XMax(geom))::int) AS lon
 		WHERE highway IS NOT NULL AND highway != 'construction'
-		  AND (tags->>'area') IS DISTINCT FROM 'yes'
 		ORDER BY tile_id`)
 	if err != nil {
 		return nil, fmt.Errorf("discover tiles: %w", err)

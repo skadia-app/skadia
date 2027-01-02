@@ -19,11 +19,13 @@ func TestSegmentWayMatchesKeepOrderAndCoverage(t *testing.T) {
 	}
 	defer pool.Close()
 	_, err = pool.Exec(ctx, `CREATE TEMP TABLE osm_ways (
- highway text, geom geometry(LineString,4326), surface text, sac_scale text, mtb_scale text, length_m float8);
+ highway text, geom geometry(LineString,4326), surface text, sac_scale text, mtb_scale text, length_m float8, tags jsonb);
  INSERT INTO osm_ways(highway,geom,surface,length_m) VALUES
  ('path',ST_GeomFromText('LINESTRING(1 2,1.001 2)',4326),'asphalt',120),
  ('path',ST_GeomFromText('LINESTRING(1 3,1.001 3)',4326),'gravel',80),
- ('construction',ST_GeomFromText('LINESTRING(1 4,1.001 4)',4326),NULL,10);`)
+ ('construction',ST_GeomFromText('LINESTRING(1 4,1.001 4)',4326),NULL,10);
+ INSERT INTO osm_ways(highway,geom,length_m,tags) VALUES
+ ('pedestrian',ST_GeomFromText('LINESTRING(1 5,1.001 5,1.001 5.001,1 5)',4326),400,'{"area":"yes"}');`)
 	if err != nil {
 		t.Fatal(err)
 	}

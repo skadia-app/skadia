@@ -7,6 +7,7 @@ import (
 
 	"github.com/paulmach/orb"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/osm/osmtables"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
@@ -185,7 +186,7 @@ func matchEdgesViaPostGIS(
 			SELECT surface, sac_scale, mtb_scale, length_m
 			FROM osm_ways
 			WHERE highway IS NOT NULL AND highway != 'construction'
-			  AND geom && ST_Expand(p.pt, $3)
+			  AND geom && ST_Expand(p.pt, $3) AND NOT `+osmtables.SquareOutline+`
 			ORDER BY geom <-> p.pt
 			LIMIT 1
 		) w

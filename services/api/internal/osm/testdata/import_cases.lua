@@ -101,6 +101,13 @@ for _, no in ipairs({'no', 'false', '0'}) do
     check_road({highway='path', bridge=no, tunnel=no}, {bridge=false, tunnel=false})
 end
 
+-- Squares come in with their outline, other areas do not.
+for highway, count in pairs({pedestrian=1, footway=1, path=1, service=0, track=0}) do
+    local matches = process(osm2pgsql.process_way, {highway=highway, area='yes'}, true)
+    assert(#matches == count, highway .. ' area: got ' .. #matches)
+    assert(count == 0 or matches[1].geom == 'line')
+end
+
 -- The routing tiles read these tags by name.
 for _, key in ipairs({'motorroad', 'vehicle', 'mtb', 'mtb:scale:imba', 'oneway:bicycle', 'oneway:mtb', 'oneway:foot'}) do
     for _, highway in ipairs({'path', 'via_ferrata'}) do

@@ -2,6 +2,7 @@ package geosearch
 
 import (
 	"math"
+	"slices"
 
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 )
@@ -152,6 +153,26 @@ func collapseStreetSegments(segments []streetSegment) []Result {
 		}
 	}
 	return results
+}
+
+// withoutStreetSquares leaves out the outline of a square (no length) next to
+// a street of its name. It would bring the street nearer to the reference
+// point than it is, or join it to another one.
+func withoutStreetSquares(segments []streetSegment) []streetSegment {
+	length := make(map[int64]float64, len(segments))
+	for _, seg := range segments {
+		length[seg.osmID] = seg.lengthM
+	}
+	atStreet := map[int64]bool{}
+	for _, seg := range segments {
+		for _, id := range seg.near {
+			atStreet[seg.osmID] = atStreet[seg.osmID] || length[id] > 0
+			atStreet[id] = atStreet[id] || seg.lengthM > 0
+		}
+	}
+	return slices.DeleteFunc(segments, func(seg streetSegment) bool {
+		return seg.lengthM == 0 && atStreet[seg.osmID]
+	})
 }
 
 // streetGroups assigns segments to streets.
