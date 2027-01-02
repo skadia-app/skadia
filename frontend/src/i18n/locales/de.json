@@ -2160,6 +2160,12 @@
         "title": "Garmin braucht einen neuen Schlüssel",
         "body": "Garmin nimmt deinen Schlüssel nicht mehr an. Trage einen neuen ein, damit es weitergeht."
       }
+    },
+    "agent": {
+      "changeWaiting": {
+        "title": "„{{access}}“ möchte etwas ändern",
+        "body": "Sieh dir an, was sich ändern würde, und gib es frei oder lehne es ab."
+      }
     }
   },
   "admin": {
@@ -11014,7 +11020,8 @@
       "end": {
         "title": "Zugang beenden",
         "message": "„{{name}}“ beenden? Das Agentenprogramm verliert sofort den Zugriff. Das lässt sich nicht rückgängig machen.",
-        "confirm": "Beenden"
+        "confirm": "Beenden",
+        "waiting": "Wartet noch eine Änderung dieses Zugangs auf deine Freigabe, wird sie dann nicht mehr ausgeführt."
       },
       "toasts": {
         "saved": "Zugang gespeichert",
@@ -11041,6 +11048,71 @@
         },
         "access_changed": "Der Zugang wurde inzwischen an anderer Stelle geändert. Es wurde nichts gespeichert. Hier steht jetzt der aktuelle Stand: Prüfe ihn und speichere noch einmal.",
         "invalid_write_scopes": "Die gewählten Änderungsrechte passen nicht mehr zu dieser Installation. Lade die Seite neu und versuche es noch einmal."
+      },
+      "changes": {
+        "title": "Wartet auf deine Freigabe",
+        "description": "Verbundene Programme möchten diese Änderungen machen. Bis du etwas freigibst, ist nichts davon geschehen.",
+        "none": "Gerade wartet nichts auf deine Freigabe.",
+        "loadError": "Wartende Änderungen konnten nicht geladen werden.",
+        "showMore": "Weitere anzeigen",
+        "requestedBy": "Angefragt von „{{name}}“ am {{date}}",
+        "renamed": "{{name}} (heißt jetzt {{current}})",
+        "contentChanged": "Der Inhalt hat sich geändert, seit die Seite ihn zuerst gezeigt hat. Es wurde nichts ausgeführt. Hier steht die neue Fassung, entscheide bitte noch einmal.",
+        "expires": "Entscheidest du nichts, verfällt die Anfrage am {{date}} und es ändert sich nichts.",
+        "actions": {
+          "approve": "Freigeben",
+          "decline": "Ablehnen"
+        },
+        "consequences": {
+          "delete_tag": "Das Tag verschwindet von allen Aktivitäten und Routen. Das lässt sich nicht rückgängig machen.",
+          "merge_tags": "Das erste Tag gibt es danach nicht mehr. Das lässt sich nicht rückgängig machen.",
+          "delete_automation_rule": "Die Regel ist danach weg und lässt sich nicht wiederherstellen. Was sie schon geändert hat, bleibt.",
+          "apply_automation_rule_retroactively": "Skadia wendet die Regel dann im Hintergrund an. Was sie an deinen Aktivitäten ändert, lässt sich nicht gesammelt rückgängig machen.",
+          "update_tag": "Liegt das Tag an einem anderen Ort, können sich die Wetterdaten der verknüpften Aktivitäten ändern. Den bisherigen Stand stellt Skadia nicht wieder her.",
+          "create_routing_profile_variant": "Es entsteht ein neues Profil. Vorhandene Profile bleiben, wie sie sind.",
+          "other": "Den bisherigen Stand stellt Skadia danach nicht von selbst wieder her.",
+          "active_rule": "Wann die Regel arbeitet, bestimmt ihr Auslöser. Skadia fragt dich dann nicht noch einmal. Schaltest du sie ab, bleibt bestehen, was sie schon geändert hat."
+        },
+        "done": {
+          "approved": "Freigegeben und ausgeführt",
+          "started": "Freigegeben. Skadia wendet die Regel im Hintergrund an, sobald der Auftrag an der Reihe ist.",
+          "declined": "Abgelehnt. Es wurde nichts geändert."
+        },
+        "alreadyDecided": {
+          "approved": "Diese Änderung wurde schon freigegeben und ausgeführt.",
+          "started": "Diese Änderung wurde schon freigegeben. Skadia wendet die Regel im Hintergrund an, sobald der Auftrag an der Reihe ist.",
+          "declined": "Diese Änderung wurde schon abgelehnt. Es wurde nichts geändert.",
+          "expired": "Die Anfrage ist verfallen. Es wurde nichts geändert.",
+          "ended": "Der Zugang wurde beendet. Es wurde nichts geändert."
+        },
+        "states": {
+          "pending": "Wartet auf deine Freigabe",
+          "direct": "Sofort ausgeführt",
+          "approved": "Freigegeben und ausgeführt",
+          "started": "Freigegeben, Auftrag angenommen",
+          "declined": "Abgelehnt",
+          "expired": "Verfallen, nichts geändert",
+          "ended": "Zugang beendet, nichts geändert"
+        },
+        "errors": {
+          "operation_area_closed": "Das geht gerade nicht, weil der Zugang einen nötigen Bereich nicht lesen oder ändern darf: {{areas}}. Erlaube es beim Zugang unter „Bearbeiten“ oder lehne die Änderung ab.",
+          "operation_unavailable": "Diese Installation kann die Änderung gerade nicht ausführen. Es wurde nichts geändert. Versuche es später noch einmal oder lehne sie ab.",
+          "operation_outdated": "Was geändert werden sollte, gibt es nicht mehr oder wurde inzwischen bearbeitet. Es wurde nichts geändert. Lehne die Änderung ab, das Programm kann sie neu einreichen.",
+          "operation_invalid": "Die Änderung ist so nicht mehr möglich. Es wurde nichts geändert. Lehne sie ab, das Programm kann sie neu einreichen.",
+          "operation_busy": "Skadia arbeitet gerade noch an diesen Daten. Es wurde nichts geändert. Versuche es in ein paar Minuten noch einmal.",
+          "operation_unclear": "Es ist nicht sicher, ob deine Entscheidung angekommen ist. Sieh in der Liste und im Verlauf nach.",
+          "operation_not_found": "Diese Anfrage gibt es nicht mehr."
+        },
+        "history": {
+          "title": "Verlauf",
+          "description": "Was verbundene Programme geändert haben oder ändern wollten, das Neueste zuerst.",
+          "filter": "Zugang",
+          "allAccesses": "Alle Zugänge",
+          "endedAccess": "{{name}} (beendet)",
+          "sameName": "{{name}}, Nr. {{number}}",
+          "loadError": "Der Verlauf konnte nicht geladen werden.",
+          "showMore": "Ältere anzeigen"
+        }
       }
     },
     "mapFullscreen": {

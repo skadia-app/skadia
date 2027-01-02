@@ -2160,6 +2160,12 @@
         "title": "Garmin necesita una clave nueva",
         "body": "Garmin ya no acepta tu clave. Introduce una nueva para continuar."
       }
+    },
+    "agent": {
+      "changeWaiting": {
+        "title": "«{{access}}» quiere cambiar algo",
+        "body": "Mira qué cambiaría y apruébalo o recházalo."
+      }
     }
   },
   "admin": {
@@ -11014,7 +11020,8 @@
       "end": {
         "title": "Finalizar acceso",
         "message": "¿Finalizar «{{name}}»? El programa de agente pierde el acceso de inmediato. Esto no se puede deshacer.",
-        "confirm": "Finalizar"
+        "confirm": "Finalizar",
+        "waiting": "Si un cambio de este acceso aún espera tu aprobación, ya no se hará."
       },
       "toasts": {
         "saved": "Acceso guardado",
@@ -11041,6 +11048,71 @@
         },
         "access_changed": "Entretanto, el acceso se cambió en otro lugar. No se ha guardado nada. Ahora ves el estado actual: revísalo y guarda de nuevo.",
         "invalid_write_scopes": "Los permisos de cambio elegidos ya no corresponden a esta instalación. Recarga la página e inténtalo de nuevo."
+      },
+      "changes": {
+        "title": "Esperando tu aprobación",
+        "description": "Programas conectados quieren hacer estos cambios. Mientras no apruebes algo, no ha ocurrido nada.",
+        "none": "Ahora mismo nada espera tu aprobación.",
+        "loadError": "No se pudieron cargar los cambios pendientes.",
+        "showMore": "Mostrar más",
+        "requestedBy": "Solicitado por «{{name}}» el {{date}}",
+        "renamed": "{{name}} (ahora se llama {{current}})",
+        "contentChanged": "El contenido ha cambiado desde que esta página lo mostró por primera vez. No se ha hecho nada. Esta es la nueva versión, decide de nuevo.",
+        "expires": "Si no decides, la solicitud caduca el {{date}} y no cambia nada.",
+        "actions": {
+          "approve": "Aprobar",
+          "decline": "Rechazar"
+        },
+        "consequences": {
+          "delete_tag": "El tag desaparece de todas las actividades y rutas. Esto no se puede deshacer.",
+          "merge_tags": "El primer tag dejará de existir. Esto no se puede deshacer.",
+          "delete_automation_rule": "La regla desaparece y no se puede recuperar. Lo que ya ha cambiado se queda.",
+          "apply_automation_rule_retroactively": "Skadia aplica entonces la regla en segundo plano. Lo que cambie en tus actividades no se puede deshacer de una sola vez.",
+          "update_tag": "Si el tag cambia de lugar, los datos meteorológicos de las actividades vinculadas pueden cambiar. Skadia no restaura el estado anterior.",
+          "create_routing_profile_variant": "Se crea un perfil nuevo. Los perfiles existentes se quedan como están.",
+          "other": "Skadia no restaura por sí sola el estado anterior.",
+          "active_rule": "El activador de la regla determina cuándo trabaja. Skadia no vuelve a preguntarte entonces. Desactivarla no deshace lo que haya cambiado."
+        },
+        "done": {
+          "approved": "Aprobado y hecho",
+          "started": "Aprobado. Skadia aplica la regla en segundo plano en cuanto le toca el turno.",
+          "declined": "Rechazado. No se ha cambiado nada."
+        },
+        "alreadyDecided": {
+          "approved": "Este cambio ya se aprobó y se hizo.",
+          "started": "Este cambio ya se aprobó. Skadia aplica la regla en segundo plano en cuanto le toca el turno.",
+          "declined": "Este cambio ya se rechazó. No se ha cambiado nada.",
+          "expired": "La solicitud ha caducado. No se ha cambiado nada.",
+          "ended": "El acceso se finalizó. No se ha cambiado nada."
+        },
+        "states": {
+          "pending": "Esperando tu aprobación",
+          "direct": "Hecho al momento",
+          "approved": "Aprobado y hecho",
+          "started": "Aprobado, tarea aceptada",
+          "declined": "Rechazado",
+          "expired": "Caducado, sin cambios",
+          "ended": "Acceso finalizado, sin cambios"
+        },
+        "errors": {
+          "operation_area_closed": "Ahora no es posible porque el acceso no puede leer o cambiar un área necesaria: {{areas}}. Permítelo con «Editar» en el acceso o rechaza el cambio.",
+          "operation_unavailable": "Esta instalación no puede hacer el cambio ahora mismo. No se ha cambiado nada. Inténtalo más tarde o recházalo.",
+          "operation_outdated": "Lo que se iba a cambiar ya no existe o se ha editado entretanto. No se ha cambiado nada. Rechaza el cambio; el programa puede volver a enviarlo.",
+          "operation_invalid": "El cambio ya no es posible así. No se ha cambiado nada. Recházalo; el programa puede volver a enviarlo.",
+          "operation_busy": "Skadia todavía está trabajando con estos datos. No se ha cambiado nada. Inténtalo de nuevo en unos minutos.",
+          "operation_unclear": "No es seguro que tu decisión haya llegado. Mira la lista y el historial.",
+          "operation_not_found": "Esta solicitud ya no existe."
+        },
+        "history": {
+          "title": "Historial",
+          "description": "Lo que los programas conectados cambiaron o querían cambiar, primero lo más reciente.",
+          "filter": "Acceso",
+          "allAccesses": "Todos los accesos",
+          "endedAccess": "{{name}} (finalizado)",
+          "sameName": "{{name}}, n.º {{number}}",
+          "loadError": "No se pudo cargar el historial.",
+          "showMore": "Mostrar anteriores"
+        }
       }
     },
     "mapFullscreen": {

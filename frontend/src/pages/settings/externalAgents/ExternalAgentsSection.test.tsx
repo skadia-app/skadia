@@ -2,8 +2,10 @@ import '@testing-library/jest-dom/vitest'
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentRightsCatalog, ExternalAccess, ExternalAccessList } from '@/api/agentAccess'
+import type { AgentOperationPage } from '@/api/agentOperations'
 import { ToastContainer } from '@/components/Toast'
 import { ToastProvider } from '@/lib/toast'
 import { AGENT_RIGHTS_CATALOG_KEY } from '@/hooks/useAgentRightsCatalog'
@@ -91,6 +93,9 @@ describe('ExternalAgentsSection', () => {
 
   function answer({ method, path, body }: Call): [number, unknown] {
     if (path === '/agent/rights-catalog') return [200, catalog]
+    if (path.startsWith('/agent/operations')) {
+      return [200, { operations: [], next_before: null, accesses: [] } satisfies AgentOperationPage]
+    }
     if (method === 'GET') return [200, list]
     if (method === 'POST') {
       const id = path.split('/')[3]
@@ -156,10 +161,12 @@ describe('ExternalAgentsSection', () => {
     client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 5 * 60 * 1000 } } })
     return render(
       <QueryClientProvider client={client}>
-        <ToastProvider>
-          <ExternalAgentsSection />
-          <ToastContainer />
-        </ToastProvider>
+        <MemoryRouter>
+          <ToastProvider>
+            <ExternalAgentsSection />
+            <ToastContainer />
+          </ToastProvider>
+        </MemoryRouter>
       </QueryClientProvider>,
     )
   }

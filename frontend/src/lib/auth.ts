@@ -3,6 +3,7 @@
 // Cross-tab sync via BroadcastChannel ensures all tabs share the same token
 // without persisting it to storage.
 
+import { loginAddress } from './loginAddress'
 import { isPublicPath } from './publicPaths'
 import { initMeasurementSync, updateMeasurementAccount } from './measurementSession'
 import { withRefreshLock } from './refreshLock'
@@ -288,8 +289,7 @@ export async function apiFetch(
 /** Redirect to login, preserving the current URL as returnTo parameter. */
 export function redirectToLogin(): void {
   if (isPublicPath(window.location.pathname)) return
-  const returnTo = window.location.pathname + window.location.search
-  window.location.href = `/login?returnTo=${encodeURIComponent(returnTo)}`
+  window.location.href = loginAddress(window.location)
 }
 
 /**

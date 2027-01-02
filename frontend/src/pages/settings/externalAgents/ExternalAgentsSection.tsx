@@ -22,10 +22,13 @@ import { SettingsSection } from '@/components/ui/SettingsSection'
 import { Spinner } from '@/components/ui/Spinner'
 import { AGENT_RIGHTS_CATALOG_KEY, useAgentRightsCatalog } from '@/hooks/useAgentRightsCatalog'
 import { useToast } from '@/lib/toast'
+import { AgentChangeHistory } from './AgentChangeHistory'
+import { AGENT_OPERATIONS_KEY } from './agentChanges'
 import { ExternalAgentForm } from './ExternalAgentForm'
 import { ExternalAgentKeyDialog } from './ExternalAgentKeyDialog'
 import { ExternalAgentRow } from './ExternalAgentRow'
 import { EXTERNAL_AGENTS_KEY as KEY, externalAccessError } from './externalAgents'
+import { PendingAgentChanges } from './PendingAgentChanges'
 
 const ACCESSES_KEY = ['agent-access', 'external'] as const
 
@@ -40,7 +43,10 @@ type OpenDialog =
 
 const sameAreas = (a: string[], b: string[]) => a.length === b.length && a.every(area => b.includes(area))
 
-/** Accesses of agent programs outside Skadia: what each may read and change, and the key it connects with. */
+/**
+ * Agent programs outside Skadia: the changes that wait for the user, what each access may read and change, the key it
+ * connects with, and what the programs changed.
+ */
 export function ExternalAgentsSection() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -160,6 +166,7 @@ export function ExternalAgentsSection() {
       setDialog(null)
       addToast({ type: 'success', title: t(`${KEY}.toasts.ended`) })
       void refresh()
+      void queryClient.invalidateQueries({ queryKey: AGENT_OPERATIONS_KEY })
     },
     onError,
   })
@@ -194,6 +201,8 @@ export function ExternalAgentsSection() {
 
   return (
     <SettingsSection title={t(`${KEY}.title`)} description={t(`${KEY}.description`)}>
+      <PendingAgentChanges />
+
       {!data &&
         (isError ? (
           <div className="flex flex-wrap items-center gap-3">
@@ -268,6 +277,8 @@ export function ExternalAgentsSection() {
         </div>
       )}
 
+      <AgentChangeHistory />
+
       {dialog?.kind === 'create' && (
         <ExternalAgentForm
           isPending={create.isPending}
@@ -308,7 +319,7 @@ export function ExternalAgentsSection() {
       {dialog?.kind === 'end' && (
         <ConfirmModal
           title={t(`${KEY}.end.title`)}
-          message={t(`${KEY}.end.message`, { name: dialog.access.name })}
+          message={[t(`${KEY}.end.message`, { name: dialog.access.name }), t(`${KEY}.end.waiting`)]}
           confirmLabel={t(`${KEY}.end.confirm`)}
           isPending={end.isPending}
           onConfirm={() => end.mutate(dialog.access.id)}

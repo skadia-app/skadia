@@ -2160,6 +2160,12 @@
         "title": "Garmin needs a new key",
         "body": "Garmin no longer accepts your key. Enter a new one to continue."
       }
+    },
+    "agent": {
+      "changeWaiting": {
+        "title": "“{{access}}” wants to change something",
+        "body": "See what would change, then approve or decline it."
+      }
     }
   },
   "admin": {
@@ -11014,7 +11020,8 @@
       "end": {
         "title": "End access",
         "message": "End “{{name}}”? The agent program loses access immediately. This cannot be undone.",
-        "confirm": "End"
+        "confirm": "End",
+        "waiting": "If a change of this access still waits for your approval, it will then no longer be made."
       },
       "toasts": {
         "saved": "Access saved",
@@ -11041,6 +11048,71 @@
         },
         "access_changed": "The access was changed elsewhere in the meantime. Nothing was saved. You now see the current state: check it and save again.",
         "invalid_write_scopes": "The selected change permissions no longer match this installation. Reload the page and try again."
+      },
+      "changes": {
+        "title": "Waiting for your approval",
+        "description": "Connected programs want to make these changes. None of this has happened until you approve it.",
+        "none": "Nothing is waiting for your approval right now.",
+        "loadError": "Waiting changes could not be loaded.",
+        "showMore": "Show more",
+        "requestedBy": "Requested by “{{name}}” on {{date}}",
+        "renamed": "{{name}} (now called {{current}})",
+        "contentChanged": "The content has changed since this page first showed it. Nothing was done. This is the new version, please decide again.",
+        "expires": "If you do not decide, the request expires on {{date}} and nothing changes.",
+        "actions": {
+          "approve": "Approve",
+          "decline": "Decline"
+        },
+        "consequences": {
+          "delete_tag": "The tag disappears from all activities and routes. This cannot be undone.",
+          "merge_tags": "The first tag will no longer exist. This cannot be undone.",
+          "delete_automation_rule": "The rule will be gone and cannot be restored. What it has already changed stays.",
+          "apply_automation_rule_retroactively": "Skadia then applies the rule in the background. What it changes in your activities cannot be undone in one go.",
+          "update_tag": "If the tag moves to another place, the weather data of the linked activities can change. Skadia does not restore the previous state.",
+          "create_routing_profile_variant": "This creates a new profile. Existing profiles stay as they are.",
+          "other": "Skadia does not restore the previous state on its own afterwards.",
+          "active_rule": "When the rule runs depends on its trigger. Skadia does not ask you again then. Switching it off does not undo what it has changed."
+        },
+        "done": {
+          "approved": "Approved and done",
+          "started": "Approved. Skadia applies the rule in the background as soon as it is its turn.",
+          "declined": "Declined. Nothing was changed."
+        },
+        "alreadyDecided": {
+          "approved": "This change was already approved and made.",
+          "started": "This change was already approved. Skadia applies the rule in the background as soon as it is its turn.",
+          "declined": "This change was already declined. Nothing was changed.",
+          "expired": "The request has expired. Nothing was changed.",
+          "ended": "The access was ended. Nothing was changed."
+        },
+        "states": {
+          "pending": "Waiting for your approval",
+          "direct": "Done right away",
+          "approved": "Approved and done",
+          "started": "Approved, job accepted",
+          "declined": "Declined",
+          "expired": "Expired, nothing changed",
+          "ended": "Access ended, nothing changed"
+        },
+        "errors": {
+          "operation_area_closed": "This is not possible right now because the access may not read or change an area it needs: {{areas}}. Allow it with “Edit” at the access, or decline the change.",
+          "operation_unavailable": "This installation cannot make the change right now. Nothing was changed. Try again later or decline it.",
+          "operation_outdated": "What was to be changed no longer exists or was edited in the meantime. Nothing was changed. Decline the change, the program can submit it again.",
+          "operation_invalid": "The change is no longer possible like this. Nothing was changed. Decline it, the program can submit it again.",
+          "operation_busy": "Skadia is still working on this data. Nothing was changed. Try again in a few minutes.",
+          "operation_unclear": "It is not certain whether your decision arrived. Check the list and the history.",
+          "operation_not_found": "This request no longer exists."
+        },
+        "history": {
+          "title": "History",
+          "description": "What connected programs changed or wanted to change, newest first.",
+          "filter": "Access",
+          "allAccesses": "All accesses",
+          "endedAccess": "{{name}} (ended)",
+          "sameName": "{{name}}, no. {{number}}",
+          "loadError": "The history could not be loaded.",
+          "showMore": "Show older"
+        }
       }
     },
     "mapFullscreen": {

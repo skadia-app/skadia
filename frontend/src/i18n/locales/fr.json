@@ -2160,6 +2160,12 @@
         "title": "Garmin demande une nouvelle clé",
         "body": "Garmin n’accepte plus ta clé. Saisis-en une nouvelle pour continuer."
       }
+    },
+    "agent": {
+      "changeWaiting": {
+        "title": "« {{access}} » veut modifier quelque chose",
+        "body": "Regarde ce qui changerait, puis autorise ou refuse."
+      }
     }
   },
   "admin": {
@@ -11014,7 +11020,8 @@
       "end": {
         "title": "Mettre fin à l’accès",
         "message": "Mettre fin à « {{name}} » ? Le programme d’agent perd aussitôt l’accès. Cette action est irréversible.",
-        "confirm": "Mettre fin"
+        "confirm": "Mettre fin",
+        "waiting": "Si une modification de cet accès attend encore ton accord, elle ne sera alors plus effectuée."
       },
       "toasts": {
         "saved": "Accès enregistré",
@@ -11041,6 +11048,71 @@
         },
         "access_changed": "L’accès a été modifié ailleurs entre-temps. Rien n’a été enregistré. Tu vois maintenant l’état actuel : vérifie-le et enregistre de nouveau.",
         "invalid_write_scopes": "Les droits de modification choisis ne correspondent plus à cette installation. Recharge la page et réessaie."
+      },
+      "changes": {
+        "title": "En attente de ton accord",
+        "description": "Des programmes connectés veulent faire ces modifications. Rien n’est fait tant que tu n’as pas donné ton accord.",
+        "none": "Rien n’attend ton accord pour l’instant.",
+        "loadError": "Impossible de charger les modifications en attente.",
+        "showMore": "Afficher plus",
+        "requestedBy": "Demandé par « {{name}} » le {{date}}",
+        "renamed": "{{name}} (s’appelle maintenant {{current}})",
+        "contentChanged": "Le contenu a changé depuis que cette page l’a affiché pour la première fois. Rien n’a été fait. Voici la nouvelle version, décide à nouveau.",
+        "expires": "Si tu ne décides pas, la demande expire le {{date}} et rien ne change.",
+        "actions": {
+          "approve": "Autoriser",
+          "decline": "Refuser"
+        },
+        "consequences": {
+          "delete_tag": "Le tag disparaît de toutes les activités et de tous les itinéraires. Cette action est irréversible.",
+          "merge_tags": "Le premier tag n’existera plus. Cette action est irréversible.",
+          "delete_automation_rule": "La règle disparaît et ne peut pas être restaurée. Ce qu’elle a déjà modifié reste.",
+          "apply_automation_rule_retroactively": "Skadia applique alors la règle en arrière-plan. Ce qu’elle modifie dans tes activités ne peut pas être annulé en une seule fois.",
+          "update_tag": "Si le tag change de lieu, les données météo des activités liées peuvent changer. Skadia ne rétablit pas l’état précédent.",
+          "create_routing_profile_variant": "Un nouveau profil est créé. Les profils existants restent inchangés.",
+          "other": "Skadia ne rétablit pas de lui-même l’état précédent.",
+          "active_rule": "C’est le déclencheur de la règle qui détermine quand elle agit. Skadia ne te redemande alors rien. La désactiver n’annule pas ce qu’elle a modifié."
+        },
+        "done": {
+          "approved": "Autorisée et effectuée",
+          "started": "Autorisée. Skadia applique la règle en arrière-plan dès que son tour arrive.",
+          "declined": "Refusée. Rien n’a été modifié."
+        },
+        "alreadyDecided": {
+          "approved": "Cette modification a déjà été autorisée et effectuée.",
+          "started": "Cette modification a déjà été autorisée. Skadia applique la règle en arrière-plan dès que son tour arrive.",
+          "declined": "Cette modification a déjà été refusée. Rien n’a été modifié.",
+          "expired": "La demande a expiré. Rien n’a été modifié.",
+          "ended": "L’accès a pris fin. Rien n’a été modifié."
+        },
+        "states": {
+          "pending": "En attente de ton accord",
+          "direct": "Effectuée immédiatement",
+          "approved": "Autorisée et effectuée",
+          "started": "Autorisée, tâche acceptée",
+          "declined": "Refusée",
+          "expired": "Expirée, rien n’a changé",
+          "ended": "Accès terminé, rien n’a changé"
+        },
+        "errors": {
+          "operation_area_closed": "Ce n’est pas possible pour l’instant, car l’accès ne peut pas lire ou modifier un domaine nécessaire : {{areas}}. Autorise-le avec « Modifier » dans l’accès ou refuse la modification.",
+          "operation_unavailable": "Cette installation ne peut pas effectuer la modification pour l’instant. Rien n’a été modifié. Réessaie plus tard ou refuse-la.",
+          "operation_outdated": "Ce qui devait être modifié n’existe plus ou a été modifié entre-temps. Rien n’a été modifié. Refuse la modification, le programme pourra la soumettre à nouveau.",
+          "operation_invalid": "La modification n’est plus possible telle quelle. Rien n’a été modifié. Refuse-la, le programme pourra la soumettre à nouveau.",
+          "operation_busy": "Skadia travaille encore sur ces données. Rien n’a été modifié. Réessaie dans quelques minutes.",
+          "operation_unclear": "Il n’est pas certain que ta décision soit arrivée. Regarde dans la liste et dans l’historique.",
+          "operation_not_found": "Cette demande n’existe plus."
+        },
+        "history": {
+          "title": "Historique",
+          "description": "Ce que les programmes connectés ont modifié ou voulaient modifier, du plus récent au plus ancien.",
+          "filter": "Accès",
+          "allAccesses": "Tous les accès",
+          "endedAccess": "{{name}} (terminé)",
+          "sameName": "{{name}}, n° {{number}}",
+          "loadError": "Impossible de charger l’historique.",
+          "showMore": "Afficher les plus anciens"
+        }
       }
     },
     "mapFullscreen": {
