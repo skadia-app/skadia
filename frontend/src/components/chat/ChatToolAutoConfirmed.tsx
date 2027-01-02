@@ -1,8 +1,8 @@
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, ChevronRight, Zap } from 'lucide-react'
+import ConfirmationPreview from './ConfirmationPreview'
 import { useConfirmText } from './confirmFormat'
-import RuleConfirmationPreview from './RuleConfirmationPreview'
 import type { ToolConfirmRequest } from './ChatToolConfirm'
 
 interface ChatToolAutoConfirmedProps {
@@ -49,19 +49,7 @@ export default function ChatToolAutoConfirmed({ request }: ChatToolAutoConfirmed
               ? t('chatPage.confirm.autoConfirmed.hidePreview')
               : t('chatPage.confirm.autoConfirmed.showPreview')}
           </button>
-          {expanded && rulePreview && (
-            <div id={previewId}>
-              <RuleConfirmationPreview preview={rulePreview} />
-            </div>
-          )}
-          {expanded && previewText && (
-            <pre
-              id={previewId}
-              className="mt-2 max-h-48 overflow-auto rounded-md border border-neutral-200 bg-white/80 p-2 text-[11px] leading-4 text-neutral-700 dark:border-neutral-700 dark:bg-neutral-950/60 dark:text-neutral-200"
-            >
-              {previewText}
-            </pre>
-          )}
+          {expanded && <ConfirmationPreview id={previewId} previewText={previewText} rulePreview={rulePreview} />}
         </div>
       )}
     </div>

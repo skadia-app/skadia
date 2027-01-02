@@ -9,8 +9,8 @@ import {
   type ConfirmationSource,
 } from '@/api/chat'
 import { cn } from '@/lib/utils'
+import ConfirmationPreview from './ConfirmationPreview'
 import { useConfirmText } from './confirmFormat'
-import RuleConfirmationPreview from './RuleConfirmationPreview'
 import type { SessionGrantChange } from './useSessionWriteTrust'
 import type { WriteSummaryParams } from './writeSummary'
 
@@ -175,12 +175,7 @@ function ConfirmationCard({ request, onConfirmed, onDeclined, onSetSessionGrant 
         {displaySummary}
       </div>
       <div className="mt-1 font-mono text-[11px] text-neutral-500">{request.tool}</div>
-      {rulePreview && <RuleConfirmationPreview preview={rulePreview} />}
-      {previewText && (
-        <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md border border-amber-200 bg-white/80 p-2 text-[11px] leading-4 text-neutral-700 dark:border-amber-900/70 dark:bg-neutral-950/60 dark:text-neutral-200">
-          {previewText}
-        </pre>
-      )}
+      <ConfirmationPreview previewText={previewText} rulePreview={rulePreview} highlighted />
       {!isReadOnly && isAutoReason(request.autoConfirmReason) && (
         <div
           className={cn(
