@@ -1230,7 +1230,7 @@ func TestResolveQueuedPhotoRestoresReplacementWhenQueueResolveFails(t *testing.T
 					queueChanges++
 					var err error
 					if tc.changeQueue == "deleted" {
-						err = svc.DB.DeleteImportQueueItem(ctx, queued.QueueEntryID, userID)
+						_, err = svc.DB.DeleteImportQueueItem(ctx, queued.QueueEntryID, userID)
 					} else {
 						err = svc.DB.UpdateImportQueueStatus(ctx, queued.QueueEntryID, userID, "dismissed", nil)
 					}
@@ -1440,7 +1440,7 @@ func TestDiscardedPhotoIsNotQueuedAgain(t *testing.T) {
 	}
 	discard := func() {
 		t.Helper()
-		if err := svc.DB.DeleteImportQueueItem(ctx, process(userID, "queued").QueueEntryID, userID); err != nil {
+		if _, err := svc.DB.DeleteImportQueueItem(ctx, process(userID, "queued").QueueEntryID, userID); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1454,7 +1454,7 @@ func TestDiscardedPhotoIsNotQueuedAgain(t *testing.T) {
 	process(userID, "duplicate")
 
 	other := process(otherUserID, "queued")
-	if err := svc.DB.DeleteImportQueueItem(ctx, other.QueueEntryID, userID); err != nil {
+	if _, err := svc.DB.DeleteImportQueueItem(ctx, other.QueueEntryID, userID); err != nil {
 		t.Fatal(err)
 	}
 	process(otherUserID, "duplicate") // still queued: another account cannot discard it
@@ -1492,7 +1492,7 @@ func TestDiscardedPhotoStillFindsItsActivity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.DB.DeleteImportQueueItem(ctx, queued.QueueEntryID, userID); err != nil {
+	if _, err := svc.DB.DeleteImportQueueItem(ctx, queued.QueueEntryID, userID); err != nil {
 		t.Fatal(err)
 	}
 	var startedAt time.Time
@@ -1508,8 +1508,8 @@ func TestDiscardedPhotoStillFindsItsActivity(t *testing.T) {
 	assertIgnoredPhotos(t, svc, userID, 0)
 }
 
-// The queue still asks about a photo that reached its activity another way. A
-// discard there counts once the photo is no longer stored.
+// The question about a photo that reached its activity another way is closed.
+// Discarding it from a page that still shows it means nothing for the photo.
 func TestDiscardedEntryOfStoredPhoto(t *testing.T) {
 	ctx := t.Context()
 	svc, pool, userID, activityID := newPhotoServiceStorageFixture(t)
@@ -1523,14 +1523,14 @@ func TestDiscardedEntryOfStoredPhoto(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.DB.DeleteImportQueueItem(ctx, queued.QueueEntryID, userID); err != nil {
+	if _, err := svc.DB.DeleteImportQueueItem(ctx, queued.QueueEntryID, userID); err != nil {
 		t.Fatal(err)
 	}
 	assertIgnoredPhotos(t, svc, userID, 0)
 	if _, err := pool.Exec(ctx, `DELETE FROM activity_photos WHERE id = $1`, stored.PhotoID); err != nil {
 		t.Fatal(err)
 	}
-	assertIgnoredPhotos(t, svc, userID, 1)
+	assertIgnoredPhotos(t, svc, userID, 0)
 }
 
 // The new photo row exists already when its thumbnail is written.
@@ -1549,7 +1549,7 @@ func TestDiscardUndoesRunningAssignment(t *testing.T) {
 			return
 		}
 		discards++
-		if err := svc.DB.DeleteImportQueueItem(ctx, queued.QueueEntryID, userID); err != nil {
+		if _, err := svc.DB.DeleteImportQueueItem(ctx, queued.QueueEntryID, userID); err != nil {
 			t.Error(err)
 		}
 	}}

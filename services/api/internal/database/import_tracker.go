@@ -3,7 +3,6 @@ package database
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"log/slog"
 	"time"
 
@@ -102,17 +101,7 @@ func (t *ImportTracker) Queued(ctx context.Context, queueID string) {
 	if t.logID == "" {
 		return
 	}
-	elapsed := int(time.Since(t.start).Milliseconds())
-	meta, _ := json.Marshal(map[string]string{"queue_id": queueID})
-	_, err := t.db.Pool.Exec(ctx, `
-		UPDATE import_log
-		SET status = 'queued',
-		    duration_ms = $2,
-		    metadata = COALESCE(metadata, '{}'::jsonb) || $3::jsonb
-		WHERE id = $1`,
-		t.logID, elapsed, meta,
-	)
-	if err != nil {
+	if err := t.queueTx(ctx, t.db.Pool, queueID); err != nil {
 		slog.Warn("import_log: failed to set queued", "id", t.logID, "reason", importdiag.LogReason(err))
 	}
 }

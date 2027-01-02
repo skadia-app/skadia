@@ -23,8 +23,8 @@ read a GET /api/v1/custom-maps/$map$/markers/$marker$/image 200 has=image/ forei
 write b POST /api/v1/custom-maps 201 other=id -- {"name":"Synthetic other"}
 send b GET /api/v1/custom-maps/$other$/markers/$marker$/image 404 owner=a foreign=404
 
-# Imports.
-write a POST /api/v1/upload/media 200 -- @png files
+# Imports. A picture that is on no activity yet, so that it waits for an answer.
+write a POST /api/v1/upload/media 200 -- @png files 12
 rows a imports.sql
 read a GET /api/v1/import-queue 200 queued=0.id has=synthetic.png
 read a GET /api/v1/import-queue/count 200 has=:2

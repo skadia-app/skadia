@@ -189,35 +189,17 @@ func (h *Handler) DeleteImportQueueItem(w http.ResponseWriter, r *http.Request) 
 	}
 	id := chi.URLParam(r, "id")
 
-	// Capture ShadowFS file IDs before deleting the queue item; cleanup only
-	// runs after the DB row is gone so a failed DB delete cannot leave a row
-	// pointing at removed objects.
-	var fileIDs []struct {
-		metaKey string
-		fileID  string
-	}
-	if h.ShadowFS != nil {
-		item, itemErr := h.DB.GetImportQueueItem(r.Context(), id, userID)
-		if itemErr == nil && item != nil && item.Metadata != nil {
-			for _, metaKey := range []string{"file_store_id", "file_store_id_thumb"} {
-				if fileID, ok := item.Metadata[metaKey].(string); ok && fileID != "" {
-					fileIDs = append(fileIDs, struct {
-						metaKey string
-						fileID  string
-					}{metaKey: metaKey, fileID: fileID})
-				}
-			}
-		}
-	}
-
-	if err := h.DB.DeleteImportQueueItem(r.Context(), id, userID); err != nil {
+	fileIDs, err := h.DB.DeleteImportQueueItem(r.Context(), id, userID)
+	if err != nil {
 		slog.Error("delete import queue item failed", "id", id, "reason", importdiag.LogReason(err))
 		httputil.WriteProblem(w, http.StatusInternalServerError, "Internal Error", "database error", "", "")
 		return
 	}
-	for _, entry := range fileIDs {
-		if delErr := h.ShadowFS.Delete(r.Context(), userID, entry.fileID); delErr != nil {
-			slog.Warn("delete import queue item: shadowfs delete failed", "queue_id", id, "file_id", entry.fileID, "meta_key", entry.metaKey, "reason", importdiag.LogReason(delErr))
+	if h.ShadowFS != nil {
+		for _, fileID := range fileIDs {
+			if delErr := h.ShadowFS.Delete(r.Context(), userID, fileID); delErr != nil {
+				slog.Warn("delete import queue item: shadowfs delete failed", "queue_id", id, "file_id", fileID, "reason", importdiag.LogReason(delErr))
+			}
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)

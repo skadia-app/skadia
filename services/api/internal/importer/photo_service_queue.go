@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/photofile"
@@ -23,7 +25,7 @@ func (s *Service) ResolveQueuedPhoto(ctx context.Context, userID, queueEntryID, 
 }
 
 func (s *Service) ResolveQueuedPhotoWithOptions(callerCtx context.Context, userID, queueEntryID, targetActivityID string, opts PhotoProcessOptions) (*PhotoResult, error) {
-	item, file, err := s.readQueuedPhoto(callerCtx, userID, queueEntryID)
+	file, err := s.readQueuedPhoto(callerCtx, userID, queueEntryID)
 	if err != nil {
 		return nil, err
 	}
@@ -35,18 +37,18 @@ func (s *Service) ResolveQueuedPhotoWithOptions(callerCtx context.Context, userI
 		return nil, err
 	}
 	defer finish()
-	// The question may have been answered in the meantime.
-	if _, err := s.pendingQueuedPhoto(processingCtx, userID, queueEntryID); err != nil {
+	// The question may have been answered or got another file in the meantime.
+	item, err := s.pendingQueuedPhoto(processingCtx, userID, queueEntryID)
+	if err != nil {
 		return nil, err
 	}
-
-	shadowFSID, _ := item.Metadata["file_store_id"].(string)
-	opts.replacedFileIDs = []string{shadowFSID}
+	questionFiles := item.StoredFileIDs()
+	opts.replacedFileIDs = questionFiles
 	// A restored original stays even if the answer is undone.
 	if existing, err := s.DB.GetActivityPhotoByHash(processingCtx, userID, file.hash); err != nil {
 		return nil, fmt.Errorf("look up queued photo: %w", err)
 	} else if existing != nil {
-		if err := s.restorePhotoOriginal(processingCtx, userID, existing, file, opts.replacedFileIDs); err != nil {
+		if err := s.restorePhotoOriginal(processingCtx, userID, existing, file, questionFiles); err != nil {
 			return nil, err
 		}
 	}
@@ -62,7 +64,11 @@ func (s *Service) ResolveQueuedPhotoWithOptions(callerCtx context.Context, userI
 		},
 		func(ctx context.Context, result *PhotoResult) error {
 			// 4. Cleanup: mark resolved + delete temp files
-			if resolveErr := s.DB.ResolvePendingPhotoImportQueueItem(ctx, queueEntryID, userID, targetActivityID, result.Status == "duplicate_phash"); resolveErr != nil {
+			similar, answer := result.Status == "duplicate_phash", targetActivityID
+			if !similar && result.ActivityID != "" {
+				answer = result.ActivityID // The photo stays where it was before.
+			}
+			if resolveErr := s.DB.ResolvePendingPhotoImportQueueItem(ctx, queueEntryID, userID, answer, similar); resolveErr != nil {
 				if cleanupErr := s.compensateFailedQueuedPhotoResolve(processingCtx, userID, result, mutationSnapshot); cleanupErr != nil {
 					return fmt.Errorf("resolve import queue item: %w; cleanup assigned photo: %v", resolveErr, cleanupErr)
 				}
@@ -72,8 +78,10 @@ func (s *Service) ResolveQueuedPhotoWithOptions(callerCtx context.Context, userI
 			for _, effect := range afterResolution {
 				effect()
 			}
-			thumbFileID, _ := item.Metadata["file_store_id_thumb"].(string)
-			if cleanupErr := s.cleanupResolvedQueuedPhoto(processingCtx, userID, shadowFSID, thumbFileID); cleanupErr != nil {
+			if similar {
+				s.closePhotoQuestions(processingCtx, userID, file, answer, true)
+			}
+			if cleanupErr := s.cleanupResolvedQueuedPhoto(processingCtx, userID, questionFiles...); cleanupErr != nil {
 				// The assignment is committed. Preserve success rather than invite
 				// another assignment, but make incomplete staging cleanup explicit.
 				slog.Warn("importer: resolved photo staging cleanup incomplete", "queue_id", queueEntryID, "reason", importdiag.LogReason(cleanupErr))
@@ -85,8 +93,11 @@ func (s *Service) ResolveQueuedPhotoWithOptions(callerCtx context.Context, userI
 // pendingQueuedPhoto returns a photo of the user that still waits for an answer.
 func (s *Service) pendingQueuedPhoto(ctx context.Context, userID, queueEntryID string) (*database.ImportQueueItem, error) {
 	item, err := s.DB.GetImportQueueItem(ctx, queueEntryID, userID)
-	if err != nil || item == nil {
-		return nil, fmt.Errorf("queue item not found: %w", err)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, database.ErrPhotoImportQueueNotPending // A discarded question is deleted.
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get queue item: %w", err)
 	}
 	if !slices.Contains(database.PhotoQueueTypes, item.QueueType) {
 		return nil, fmt.Errorf("queue item is not a photo (got %q)", item.QueueType)
@@ -100,28 +111,28 @@ func (s *Service) pendingQueuedPhoto(ctx context.Context, userID, queueEntryID s
 // readQueuedPhoto reads a waiting photo and its file again. What was stored with
 // the question only counts where the file says nothing: a time without an
 // offset may have been read in another time zone then.
-func (s *Service) readQueuedPhoto(ctx context.Context, userID, queueEntryID string) (*database.ImportQueueItem, photoFile, error) {
+func (s *Service) readQueuedPhoto(ctx context.Context, userID, queueEntryID string) (photoFile, error) {
 	item, err := s.pendingQueuedPhoto(ctx, userID, queueEntryID)
 	if err != nil {
-		return nil, photoFile{}, err
+		return photoFile{}, err
 	}
 	fileID, _ := item.Metadata["file_store_id"].(string)
 	if fileID == "" || s.ShadowFS == nil {
-		return nil, photoFile{}, fmt.Errorf("no storage backend configured")
+		return photoFile{}, fmt.Errorf("no storage backend configured")
 	}
 	data, err := s.readStoredPhoto(ctx, userID, fileID)
 	if err != nil {
 		// An answer that came first also removes the file.
 		if _, pendingErr := s.pendingQueuedPhoto(ctx, userID, queueEntryID); errors.Is(pendingErr, database.ErrPhotoImportQueueNotPending) {
-			return nil, photoFile{}, pendingErr
+			return photoFile{}, pendingErr
 		}
-		return nil, photoFile{}, err
+		return photoFile{}, err
 	}
 	source := photoMetadataFromQueueItem(item)
 	if detected, _ := photofile.DetectMediaType(data, item.OriginalFilename); strings.HasPrefix(detected, "image/") || strings.HasPrefix(detected, "video/") {
 		source.ContentType = detected
 	}
-	return item, readPhotoFile(data, source), nil
+	return readPhotoFile(data, source), nil
 }
 
 func (s *Service) readStoredPhoto(ctx context.Context, userID, fileID string) ([]byte, error) {

@@ -9,23 +9,22 @@ import (
 // keeps them out of the import queue: uploading a photo or an import that finds
 // its activity still adds it.
 
-const ignoreQueuedPhotoSQL = `
-	INSERT INTO import_ignored_photos (user_id, file_hash)
-	SELECT q.user_id, f.file_hash
-	FROM import_queue q
-	JOIN user_files f ON f.user_id = q.user_id AND f.id::text = q.metadata->>'file_store_id'
-	WHERE q.id = $1 AND q.user_id = $2 AND q.status = 'pending'
-	  AND q.queue_type = 'image_no_match'
-	  AND f.file_hash IS NOT NULL
-	FOR UPDATE OF q
-	ON CONFLICT DO NOTHING`
-
-// ignoreQueuedPhoto remembers the photo of a pending queue item from an import.
-// It must run before the item is changed. It does nothing for other items and
-// for old items without a fingerprint. The lock on the item keeps a photo that
+// ignoreQueuedPhoto remembers the photo of a pending question. It must run
+// before the question is changed. It does nothing for other items and for old
+// questions whose photo is unknown. The lock on the question keeps a photo that
 // was just assigned from being remembered.
 func ignoreQueuedPhoto(ctx context.Context, q Querier, id, userID string) error {
-	if _, err := q.Exec(ctx, ignoreQueuedPhotoSQL, id, userID); err != nil {
+	if _, err := q.Exec(ctx, `
+		INSERT INTO import_ignored_photos (user_id, file_hash)
+		SELECT photo.user_id, photo.hash
+		FROM (
+			SELECT q.user_id, `+photoQuestionHashSQL+` AS hash
+			FROM import_queue q
+			WHERE q.id = $1 AND q.user_id = $2 AND q.status = 'pending' AND q.queue_type = ANY($3)
+			FOR UPDATE OF q
+		) photo
+		WHERE photo.hash IS NOT NULL
+		ON CONFLICT DO NOTHING`, id, userID, PhotoQueueTypes); err != nil {
 		return fmt.Errorf("ignore queued photo: %w", err)
 	}
 	return nil
@@ -36,13 +35,6 @@ func (db *DB) IgnoreImportPhoto(ctx context.Context, userID, hash string) error 
 	_, err := db.Pool.Exec(ctx, `
 		INSERT INTO import_ignored_photos (user_id, file_hash) VALUES ($1, $2)
 		ON CONFLICT DO NOTHING`, userID, hash)
-	return err
-}
-
-// UnignoreImportPhoto lets imports queue the photo again.
-func (db *DB) UnignoreImportPhoto(ctx context.Context, userID, hash string) error {
-	_, err := db.Pool.Exec(ctx, `
-		DELETE FROM import_ignored_photos WHERE user_id = $1 AND file_hash = $2`, userID, hash)
 	return err
 }
 

@@ -172,7 +172,7 @@ func TestDiscardedQueueItemKeepsTheFileOfItsTwin(t *testing.T) {
 			var queueIDs []string
 			for range 2 {
 				result := h.queueMediaFile(httptest.NewRequestWithContext(ctx, http.MethodPost, "/upload", nil),
-					user, "receipt.pdf", "application/pdf", data, "pdf_untyped", nil)
+					user, "receipt.pdf", "application/pdf", data, "pdf_untyped")
 				if result.QueueID == nil {
 					t.Fatalf("file was not queued: %#v", result)
 				}

@@ -37,13 +37,14 @@ func newQueuedPhoto(t *testing.T, db *DB, queueType string) (userID, queueID str
 	return userID, queueID
 }
 
+// Every discarded photo counts, other files do not.
 func TestOnlyDiscardedImportPhotosAreIgnored(t *testing.T) {
 	db := &DB{Pool: testdb.Open(t)}
 	for queueType, want := range map[string]int{
-		"image_no_match": 1, "image_no_exif": 0, "image_ambiguous": 0, "pdf_untyped": 0, "duplicate": 0,
+		"image_no_match": 1, "image_no_exif": 1, "image_ambiguous": 1, "pdf_untyped": 0, "duplicate": 0,
 	} {
 		userID, queueID := newQueuedPhoto(t, db, queueType)
-		if err := db.DeleteImportQueueItem(t.Context(), queueID, userID); err != nil {
+		if _, err := db.DeleteImportQueueItem(t.Context(), queueID, userID); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := db.CountIgnoredImportPhotos(t.Context(), userID); err != nil || got != want {
@@ -80,7 +81,10 @@ func discardDuringAssignment(t *testing.T, queueType string) {
 		t.Fatal(err)
 	}
 	discarded := make(chan error, 1)
-	go func() { discarded <- db.DeleteImportQueueItem(ctx, queueID, userID) }()
+	go func() {
+		_, err := db.DeleteImportQueueItem(ctx, queueID, userID)
+		discarded <- err
+	}()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		var waiting bool
 		if err := db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity

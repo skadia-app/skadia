@@ -52,6 +52,13 @@ type PhotoProcessOptions struct {
 	// LeaveOut says that the activity the service lists the photo for was
 	// deleted. Without another one the photo is not queued.
 	LeaveOut bool
+	// Uploaded says that the user uploaded the photo by hand. Without an activity
+	// the user is then asked for it even after discarding the photo before.
+	Uploaded bool
+	// Tracker is the entry of the photo in the import log. A new question and
+	// this entry waiting for it are stored together. All other outcomes are left
+	// to the caller. Optional.
+	Tracker *database.ImportTracker
 	// ListedByService says that the service lists the photo for the activity. A
 	// photo that an earlier import attached to the whole multisport recording
 	// or to another leg of it then moves to this leg.

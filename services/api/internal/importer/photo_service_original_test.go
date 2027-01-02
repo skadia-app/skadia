@@ -270,6 +270,10 @@ func TestEditedOriginalIsNeverDeleted(t *testing.T) {
 			_, err := q.attach(photo, activity)
 			return err
 		},
+		"answer about the same photo": func(q *photoTest, photo []byte, activity string) error {
+			_, err := q.svc.ResolveQueuedPhoto(q.ctx, q.user, q.twin(photo), activity)
+			return err
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			q, photo, activity, photoID, original := prepare(t, 600)
@@ -288,6 +292,10 @@ func TestMissingOriginalOfAPhotoWithoutActivityIsRestored(t *testing.T) {
 	for name, deliver := range map[string]func(q *photoTest, photo []byte, activity string) error{
 		"upload to the activity": func(q *photoTest, photo []byte, activity string) error {
 			_, err := q.attach(photo, activity)
+			return err
+		},
+		"answer": func(q *photoTest, photo []byte, activity string) error {
+			_, err := q.svc.ResolveQueuedPhoto(q.ctx, q.user, q.want(photo, true, "queued").QueueEntryID, activity)
 			return err
 		},
 	} {
