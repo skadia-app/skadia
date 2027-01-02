@@ -174,7 +174,8 @@ function transferFields(input: TransferInput, state: Decisions, templateFields: 
   return { attributes, fields, omitted, blocked }
 }
 
-const recurring = (t: ServiceTask) => !t.oneOff && !t.date && !!t.conditions?.length && !t.invalidDefinition
+/** Whether another part can continue the task. The API applies the same rule, see intervalTransfer.test.ts. */
+export const recurring = (t: ServiceTask) => !t.oneOff && !t.date && !!t.conditions?.length && !t.invalidDefinition
 
 type TaskSources = Required<Pick<Decisions, 'templateTasks' | 'typeTasks' | 'priorTasks'>>
 
