@@ -10,8 +10,8 @@ import (
 func TestNewPhotoRecordMetadata(t *testing.T) {
 	takenAt, lat, lng := time.Unix(100, 0), 0.0, -0.5
 	req := activityPhotoImport{
-		userID: "user-a", target: &photoHolder{id: "activity-a"}, fileHash: "hash-a",
-		file:  photoFile{data: []byte("sample"), source: PhotoMetadata{OriginalFilename: "sample.jpg"}},
+		userID: "user-a", target: &photoHolder{id: "activity-a"},
+		file:  photoFile{data: []byte("sample"), hash: "hash-a", source: PhotoMetadata{OriginalFilename: "sample.jpg"}},
 		media: activityPhotoMedia{contentType: "image/jpeg", pHashOK: true, pHash: 0},
 	}
 	photo := newActivityPhotoRecord(req, photoDetails{takenAt: &takenAt, lat: &lat, lng: &lng, locationSource: "exif"}, "file-a", 32, 16)

@@ -29,8 +29,11 @@ func (s *Service) storeActivityPhotoOriginal(ctx context.Context, userID, activi
 	if s.ShadowFS == nil {
 		return "", fmt.Errorf("shadowfs not configured")
 	}
-	parentType := "activity"
-	parentID := activityID
+	// Photos from earlier versions can be without an activity.
+	var parentType, parentID *string
+	if activityID != "" {
+		parentType, parentID = new("activity"), &activityID
+	}
 	rec, err := s.ShadowFS.Put(ctx, shadowfs.FileEntry{
 		UserID:             userID,
 		FileType:           "media",
@@ -38,8 +41,8 @@ func (s *Service) storeActivityPhotoOriginal(ctx context.Context, userID, activi
 		FileName:           meta.OriginalFilename,
 		SizeBytes:          int64(len(photoBytes)),
 		FileHash:           fileHash,
-		ParentType:         &parentType,
-		ParentID:           &parentID,
+		ParentType:         parentType,
+		ParentID:           parentID,
 		QuotaCreditFileIDs: replacedFileIDs,
 	}, bytes.NewReader(photoBytes))
 	if err != nil {
@@ -59,32 +62,47 @@ func (s *Service) deleteStoredPhotoOriginal(ctx context.Context, userID, fileID,
 	}
 }
 
-func (s *Service) finalizeReplacedPhotoOriginal(ctx context.Context, userID, oldFileID, newFileID string) error {
+// finalizeReplacedPhotoOriginal archives the file that was the original of a
+// photo until now. Only if there is nothing left of it, its record goes away.
+func (s *Service) finalizeReplacedPhotoOriginal(ctx context.Context, userID, photoID, oldFileID, newFileID string) {
 	if s.ShadowFS == nil || oldFileID == "" {
-		return nil
+		return
 	}
-	return runQueuedPhotoCleanup(ctx, func(ctx context.Context) error {
-		var backend string
-		if err := s.DB.Pool.QueryRow(ctx,
-			`SELECT storage_backend FROM user_files WHERE id = $1 AND user_id = $2`,
-			oldFileID, userID,
-		).Scan(&backend); err != nil {
-			return fmt.Errorf("load replaced photo original backend: %w", err)
+	if err := runQueuedPhotoCleanup(ctx, func(ctx context.Context) error {
+		state, err := s.checkStoredFile(ctx, userID, oldFileID, 0)
+		if err != nil {
+			return err
 		}
-		if backend == "s3" {
-			_, err := s.DB.Pool.Exec(ctx,
-				`UPDATE user_files
+		if state == shadowfs.FileMissing {
+			return s.cleanupResolvedQueuedPhoto(ctx, userID, oldFileID)
+		}
+		return s.archivePhotoOriginal(ctx, userID, oldFileID, newFileID)
+	}); err != nil {
+		slog.Warn("importer: archive replaced photo original failed", "photo_id", photoID, "old_file_id", oldFileID, "new_file_id", newFileID, "reason", importdiag.LogReason(err))
+	}
+}
+
+func (s *Service) archivePhotoOriginal(ctx context.Context, userID, oldFileID, newFileID string) error {
+	var backend string
+	if err := s.DB.Pool.QueryRow(ctx,
+		`SELECT storage_backend FROM user_files WHERE id = $1 AND user_id = $2`,
+		oldFileID, userID,
+	).Scan(&backend); err != nil {
+		return fmt.Errorf("load replaced photo original backend: %w", err)
+	}
+	if backend == "s3" {
+		_, err := s.DB.Pool.Exec(ctx,
+			`UPDATE user_files
 			 SET status = 'archived', replaced_by = $1, has_sidecar = false, updated_at = NOW()
 			 WHERE id = $2 AND user_id = $3`,
-				newFileID, oldFileID, userID,
-			)
-			if err != nil {
-				return fmt.Errorf("archive replaced s3 photo original: %w", err)
-			}
-			return nil
+			newFileID, oldFileID, userID,
+		)
+		if err != nil {
+			return fmt.Errorf("archive replaced s3 photo original: %w", err)
 		}
-		return s.ShadowFS.Archive(ctx, userID, oldFileID, newFileID)
-	})
+		return nil
+	}
+	return s.ShadowFS.Archive(ctx, userID, oldFileID, newFileID)
 }
 
 func (s *Service) archivePreviousPhotoDerivatives(ctx context.Context, userID, photoID, fileType, replacementID string) {

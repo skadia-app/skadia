@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -669,68 +670,50 @@ type PhotoHashRow struct {
 	LocationSource *string
 }
 
+// photoHashColumns are the fields of a PhotoHashRow in their order.
+const photoHashColumns = `id, COALESCE(activity_id::text, ''), COALESCE(file_id::text, ''),
+	phash, width, height, taken_at, lat, lng, location_source`
+
 // GetActivityPhotoHashes returns photo IDs and pHashes for an activity (for pHash comparison).
 func (db *DB) GetActivityPhotoHashes(ctx context.Context, activityID string) ([]PhotoHashRow, error) {
 	rows, err := db.Pool.Query(ctx,
-		`SELECT id, COALESCE(activity_id::text, ''), COALESCE(file_id::text, ''), phash, width, height, taken_at, lat, lng, location_source
-			 FROM activity_photos
+		`SELECT `+photoHashColumns+` FROM activity_photos
 			 WHERE activity_id = $1 AND phash IS NOT NULL`,
 		activityID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var result []PhotoHashRow
-	for rows.Next() {
-		var r PhotoHashRow
-		if err := rows.Scan(&r.ID, &r.ActivityID, &r.FileID, &r.PHash, &r.Width, &r.Height, &r.TakenAt, &r.Lat, &r.Lng, &r.LocationSource); err != nil {
-			return nil, err
-		}
-		result = append(result, r)
-	}
-	return result, rows.Err()
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[PhotoHashRow])
 }
 
 // GetUserActivityPhotoHashes returns all pHash-backed activity photos for a user.
 func (db *DB) GetUserActivityPhotoHashes(ctx context.Context, userID string) ([]PhotoHashRow, error) {
 	rows, err := db.Pool.Query(ctx,
-		`SELECT id, COALESCE(activity_id::text, ''), COALESCE(file_id::text, ''), phash, width, height, taken_at, lat, lng, location_source
-				 FROM activity_photos
-				 WHERE user_id = $1 AND activity_id IS NOT NULL AND phash IS NOT NULL`,
+		`SELECT `+photoHashColumns+` FROM activity_photos
+			 WHERE user_id = $1 AND activity_id IS NOT NULL AND phash IS NOT NULL`,
 		userID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var result []PhotoHashRow
-	for rows.Next() {
-		var r PhotoHashRow
-		if err := rows.Scan(&r.ID, &r.ActivityID, &r.FileID, &r.PHash, &r.Width, &r.Height, &r.TakenAt, &r.Lat, &r.Lng, &r.LocationSource); err != nil {
-			return nil, err
-		}
-		result = append(result, r)
-	}
-	return result, rows.Err()
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[PhotoHashRow])
 }
 
 // GetActivityPhotoByHash returns the existing user-wide exact duplicate photo, if any.
 func (db *DB) GetActivityPhotoByHash(ctx context.Context, userID, hash string) (*PhotoHashRow, error) {
-	var r PhotoHashRow
-	err := db.Pool.QueryRow(ctx,
-		`SELECT id, COALESCE(activity_id::text, ''), COALESCE(file_id::text, ''), phash, width, height, taken_at, lat, lng, location_source
-			 FROM activity_photos
+	rows, err := db.Pool.Query(ctx,
+		`SELECT `+photoHashColumns+` FROM activity_photos
 			 WHERE user_id = $1 AND file_hash = $2
 			 ORDER BY created_at DESC
 			 LIMIT 1`,
-		userID, hash,
-	).Scan(&r.ID, &r.ActivityID, &r.FileID, &r.PHash, &r.Width, &r.Height, &r.TakenAt, &r.Lat, &r.Lng, &r.LocationSource)
+		userID, hash)
 	if err != nil {
-		if err == pgx.ErrNoRows {
-			return nil, nil
-		}
 		return nil, err
 	}
-	return &r, nil
+	photo, err := pgx.CollectExactlyOneRow(rows, pgx.RowToAddrOfStructByPos[PhotoHashRow])
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return photo, err
 }
 
 // UpdateActivityPhotoPHash updates the pHash for a photo.

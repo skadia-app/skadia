@@ -47,7 +47,6 @@ var ErrActivityPhotoLimitExceeded = importdiag.ErrActivityPhotoLimitExceeded
 
 type PhotoProcessOptions struct {
 	EnforceActivityPhotoLimit bool
-	NetStorageFileID          string
 	// FoundByTime says that the activity was found with PhotoSearchTime.
 	FoundByTime bool
 	// LeaveOut says that the activity the service lists the photo for was
@@ -58,6 +57,9 @@ type PhotoProcessOptions struct {
 	// or to another leg of it then moves to this leg.
 	ListedByService          bool
 	pendingResolutionEffects *[]func()
+	// replacedFileIDs are files that go away once the photo is stored. They do
+	// not count towards the quota.
+	replacedFileIDs []string
 }
 
 type ActivityPhotoLimitError struct {

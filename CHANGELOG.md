@@ -380,6 +380,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- If the original of a photo is missing from the storage, uploading or importing the same photo again restores it with its thumbnail and preview. Before, the photo counted as already present and stayed without a file. If you edited the original in the library folder, the same photo becomes the original again and your edited file is archived. If the storage cannot be reached, you get an error, and nothing is replaced or deleted.
 - After you choose a place in the search on a map, the keys belong to the map again. In the segment editor you can hold the space bar and drag to move the map while drawing freehand; before, the search field kept the space bar and a line was drawn.
 - The lists of routes and segments keep the entries already shown if loading more fails while you scroll. A note with a button to try again appears at the end of the list, and scrolling then loads on. Before, an error page replaced the whole list.
 - Scrolling to the end of the list of activities, routes or segments no longer discards a refresh that is running in the background. The next entries load once it is done.

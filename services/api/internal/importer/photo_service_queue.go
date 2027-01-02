@@ -41,8 +41,14 @@ func (s *Service) ResolveQueuedPhotoWithOptions(callerCtx context.Context, userI
 	}
 
 	shadowFSID, _ := item.Metadata["file_store_id"].(string)
-	if opts.NetStorageFileID == "" {
-		opts.NetStorageFileID = shadowFSID
+	opts.replacedFileIDs = []string{shadowFSID}
+	// A restored original stays even if the answer is undone.
+	if existing, err := s.DB.GetActivityPhotoByHash(processingCtx, userID, file.hash); err != nil {
+		return nil, fmt.Errorf("look up queued photo: %w", err)
+	} else if existing != nil {
+		if err := s.restorePhotoOriginal(processingCtx, userID, existing, file, opts.replacedFileIDs); err != nil {
+			return nil, err
+		}
 	}
 	mutationSnapshot, err := s.snapshotQueuedPhotoMutationState(processingCtx, userID)
 	if err != nil {
