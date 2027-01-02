@@ -415,7 +415,12 @@ func (h *Handler) suggestionCostConfig(ctx context.Context, userID string, req R
 		apply(&profileCfg.TrafficPenalty, prefs.LowTraffic)
 	}
 
-	cfg, err := routing.BuildCostConfig(profileCfg)
+	// A suggested loop stays on land: nobody asked for a crossing, and the last ship
+	// back may be gone. The settings for further legs keep the choice of the user, who
+	// gets a ferry by placing points on both sides.
+	onLand := profileCfg
+	onLand.AllowFerries = new(false)
+	cfg, err := routing.BuildCostConfig(onLand)
 	if err != nil {
 		slog.Error("suggest routes: BuildCostConfig failed", "error", err, "profile", profileCfg.Profile)
 		return nil, routing.ProfileConfig{}, routeSuggestionFailed("failed to build cost config")

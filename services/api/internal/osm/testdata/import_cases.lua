@@ -80,18 +80,36 @@ check_road({highway='tertiary', junction='yes'}, {oneway=false, oneway_bicycle=f
 check_road({highway='tertiary', junction='roundabout', oneway='unclear'}, {oneway=true})
 check_road({highway='tertiary', oneway='reversible'}, {oneway=false, oneway_bicycle=false, oneway_reverse=false})
 
+-- The tags that make an object a way of the given kind.
+local function way(kind, tags)
+    tags[kind == 'ferry' and 'route' or 'highway'] = kind
+    return tags
+end
+
 -- Other spellings mean the same, on every kind of way.
-for _, highway in ipairs({'path', 'via_ferrata'}) do
+for _, highway in ipairs({'path', 'via_ferrata', 'ferry'}) do
     for yes, no in pairs({yes='no', ['true']='false', ['1']='0'}) do
-        check_road({highway=highway, oneway=yes, ['oneway:bicycle']=no},
+        check_road(way(highway, {oneway=yes, ['oneway:bicycle']=no}),
                    {oneway=true, oneway_bicycle=false, oneway_reverse=false})
-        check_road({highway=highway, oneway=no}, {oneway=false, oneway_bicycle=false})
-        local row = check_road({highway=highway, motorroad=yes, ['oneway:foot']=yes, ['oneway:mtb']='reverse'}, {})
+        check_road(way(highway, {oneway=no}), {oneway=false, oneway_bicycle=false})
+        local row = check_road(way(highway, {motorroad=yes, ['oneway:foot']=yes, ['oneway:mtb']='reverse'}), {})
         assert(row.tags.motorroad == 'yes' and row.tags['oneway:foot'] == 'yes' and row.tags['oneway:mtb'] == '-1')
     end
-    check_road({highway=highway, oneway='reverse'}, {oneway=false, oneway_bicycle=true, oneway_reverse=true})
-    check_road({highway=highway, access='private', foot='yes', bicycle='no', horse='no'},
+    check_road(way(highway, {oneway='reverse'}), {oneway=false, oneway_bicycle=true, oneway_reverse=true})
+    check_road(way(highway, {access='private', foot='yes', bicycle='no', horse='no'}),
                {access='private', foot='yes', bicycle='no', horse='no'})
+end
+
+-- A ferry may also be a road, but not one for motor traffic only.
+for _, tags in ipairs({{}, {highway='service'}, {highway='primary', motorroad='no'}, {motorroad='yes'}}) do
+    tags.route = 'ferry'
+    local matches = process(osm2pgsql.process_way, tags, true)
+    assert(matches[#matches].highway == 'ferry', 'the ferry is missing')
+end
+for _, tags in ipairs({{highway='motorway'}, {highway='motorway_link'}, {highway='trunk'}, {highway='trunk_link'},
+                       {highway='primary', motorroad='yes'}, {highway='primary', motorroad='1'}}) do
+    tags.route = 'ferry'
+    assert(check_road(tags, {}).highway == tags.highway, 'a road for motor traffic is no ferry')
 end
 
 -- Bridges and tunnels may name their kind.
@@ -110,8 +128,8 @@ end
 
 -- The routing tiles read these tags by name.
 for _, key in ipairs({'motorroad', 'vehicle', 'mtb', 'mtb:scale:imba', 'oneway:bicycle', 'oneway:mtb', 'oneway:foot'}) do
-    for _, highway in ipairs({'path', 'via_ferrata'}) do
-        local row = check_road({highway=highway, [key]='value'}, {highway=highway})
+    for _, highway in ipairs({'path', 'via_ferrata', 'ferry'}) do
+        local row = check_road(way(highway, {[key]='value'}), {highway=highway})
         assert(row.tags[key] == 'value', key .. ' is lost')
     end
 end

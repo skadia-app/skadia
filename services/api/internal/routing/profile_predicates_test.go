@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -69,6 +70,41 @@ func TestLoadProfilesFromDirFillsAndValidatesPredicates(t *testing.T) {
 	}
 	if !reflect.DeepEqual(mtb.SportTypes, []string{"cycling"}) {
 		t.Fatalf("mtb sport types = %#v, want canonical [cycling]", mtb.SportTypes)
+	}
+}
+
+// Installations can have profile files from before the setting for ferries.
+func TestLoadBuiltinProfiles_FerriesAreOnUnlessSwitchedOff(t *testing.T) {
+	old := loadedBuiltins.Load()
+	t.Cleanup(func() { loadedBuiltins.Store(old) })
+	current, err := BuiltinProfile("hiking")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		inFile *bool
+		want   bool
+	}{{nil, true}, {new(true), true}, {new(false), false}} {
+		current.AllowFerries = tc.inFile
+		data, err := json.Marshal(current)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "hiking.json"), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadBuiltinProfiles(dir); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := BuiltinProfile("hiking")
+		if err != nil {
+			t.Fatal(err)
+		}
+		open := !builtCosts(t, ProfileConfig{Profile: "hiking"}).EdgeCost(graph.EncodeOSMTags(testFerry), 0).Blocked()
+		if loaded.AllowFerries == nil || *loaded.AllowFerries != tc.want || open != tc.want {
+			t.Errorf("file %s: setting %v, ferries open %v, want %v", data, loaded.AllowFerries, open, tc.want)
+		}
 	}
 }
 

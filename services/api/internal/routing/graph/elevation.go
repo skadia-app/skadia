@@ -8,8 +8,8 @@ import (
 
 // finishElevations turns the sampled heights of the nodes and edge profiles of g
 // into the stored ones. Up to here, dem.NoData marks a place without a
-// measurement, so that leveling the bridges and tunnels can tell it from a place
-// at sea level. What is still missing then counts as sea level.
+// measurement, so that leveling the bridges, tunnels and ferries can tell it from
+// a place at sea level. What is still missing then counts as sea level.
 // For loaded see levelStructures.
 func finishElevations(g *Graph, loaded *[4]float64) {
 	levelStructures(g, loaded)

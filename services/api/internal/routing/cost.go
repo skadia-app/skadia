@@ -30,7 +30,7 @@ type EdgeCostFactors struct {
 	Flat     float32 // costfactor for flat terrain
 	Up       float32 // uphillcostfactor (0 = use Flat)
 	Down     float32 // downhillcostfactor (0 = use Flat)
-	WayClass uint8   // 0=normal, 1=ferry, 2=mainroad — for initialcost tracking
+	WayClass uint8   // wayClassFerry, or 0 for every way on land
 	grade    trailGrade
 }
 

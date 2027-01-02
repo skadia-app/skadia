@@ -235,6 +235,7 @@ export const FIELD_METADATA: FieldMeta[] = [
   },
   {
     key: 'allow_ferries',
+    hint: true,
     labelKey: `routePlanner.profileEditor.fields.allow_ferries.label`,
     type: 'boolean',
     section: 'difficulty',

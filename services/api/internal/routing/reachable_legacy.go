@@ -40,7 +40,6 @@ func findReachableLegacy(ctx context.Context, reader GraphReader, src uint64,
 		pathState PathState
 		lastDX    float32
 		lastDY    float32
-		lastWC    uint8
 		handle    uint64 // incoming edge handle
 		// Coverage accumulators: distance-weighted sums (normalized_value * meters)
 		// Divide by covDistSum for path-average [0, 1]
@@ -94,7 +93,7 @@ func findReachableLegacy(ctx context.Context, reader GraphReader, src uint64,
 				return
 			}
 
-			hr := propagateHysteresis(ns.pathState, ev.DeltaEle*100, int32(ev.Dist)*10, cfg)
+			hr := ecf.climb(ns.pathState, ev, nil, nil, cfg)
 
 			cf := ecf.slopeWeighted(hr.UpWeight, hr.DownWeight)
 			distCost := float32(ev.Dist) / 100.0 * cf
@@ -103,16 +102,7 @@ func findReachableLegacy(ctx context.Context, reader GraphReader, src uint64,
 				curLon, curLat, ev.TargetLon, ev.TargetLat,
 				ns.lastDX, ns.lastDY, cfg.TurnCost, ev.Dist)
 
-			var initialCost float32
-			if ns.lastWC != ecf.WayClass && ns.lastWC > 0 {
-				if ecf.WayClass == 1 || ns.lastWC == 1 {
-					initialCost = 10000
-				} else {
-					initialCost = cfg.TurnCost * 2
-				}
-			}
-
-			newCost := ns.cost + distCost + hr.ElevCost + initialCost + turnCost
+			newCost := ns.cost + distCost + hr.ElevCost + ecf.boardingCost(reader, cfg, entry.NodeID, ev.Target) + turnCost
 
 			if newCost > maxBudget {
 				return
@@ -135,7 +125,6 @@ func findReachableLegacy(ctx context.Context, reader GraphReader, src uint64,
 					pathState:       hr.State,
 					lastDX:          newDX,
 					lastDY:          newDY,
-					lastWC:          ecf.WayClass,
 					handle:          ev.ElevHandle,
 					covForestSum:    newCovForest,
 					covNoiseSum:     newCovNoise,

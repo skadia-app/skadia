@@ -190,11 +190,12 @@ func BuildRouteResultFromEdges(
 		})
 	}
 
-	result.describeWays(lineWays{firstPoint: edgeCoordStart, tags1: edgeTags1, tags2: edgeTags2, fromM: edgeStartDistM, toM: edgeEndDistM})
+	ways := lineWays{firstPoint: edgeCoordStart, tags1: edgeTags1, tags2: edgeTags2, fromM: edgeStartDistM, toM: edgeEndDistM}
+	result.describeWays(ways)
 
 	if len(profile) > 0 {
 		// The search only knows the elevations at the nodes.
-		result.AscentM, result.DescentM = climbOf(profile)
+		result.AscentM, result.DescentM = ways.climbOf(profile)
 		result.setProfile(profile, edgeEndDistM[len(edges)-1])
 	}
 

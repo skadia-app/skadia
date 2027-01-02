@@ -47,6 +47,8 @@ func TestApplyDetails(t *testing.T) {
 
 		{"trunk road", RawTags{Highway: "trunk", Oneway: true, OnewayBicycle: true}, wayDetails{"oneway:bicycle": "-1"},
 			RawTags{Highway: "trunk", Oneway: true, OnewayBicycle: true, SingleDirection: true}},
+		{"ferry", RawTags{Highway: "ferry", Oneway: true, OnewayBicycle: true, OnewayReverse: true}, wayDetails{"vehicle": "no"},
+			RawTags{Highway: "ferry", Vehicle: "no", Oneway: true, OnewayBicycle: true, OnewayReverse: true, SingleDirection: true}},
 		{"steps one-way for bikes only", RawTags{Highway: "steps"}, wayDetails{"oneway:bicycle": "yes"},
 			RawTags{Highway: "steps", Oneway: true, OnewayBicycle: true}},
 		{"one-way for walkers", RawTags{Highway: "path"}, wayDetails{"oneway:foot": "yes"},

@@ -70,12 +70,16 @@ var highwayEnum = map[string]uint8{
 	"unclassified": 13, "service": 14, "track": 15, "path": 16,
 	"footway": 17, "cycleway": 18, "bridleway": 19, "steps": 20,
 	"pedestrian": 21, "via_ferrata": 22,
+	// Tiles do not keep unknown kinds apart from ferries. The import only passes on
+	// ways of these kinds (TestEveryImportedWayHasAKind).
+	"ferry": 0,
 }
 
 // Highway enum constants. Values mirror highwayEnum above; keep the two in
 // sync. Exported so callers can compare DecodeHighway() results without
 // hardcoding magic numbers.
 const (
+	HighwayFerry         uint8 = 0
 	HighwayMotorway      uint8 = 1
 	HighwayMotorwayLink  uint8 = 2
 	HighwayTrunk         uint8 = 3
@@ -99,6 +103,19 @@ const (
 	HighwayPedestrian    uint8 = 21
 	HighwayViaFerrata    uint8 = 22
 )
+
+// IsFerry reports whether a way is a ferry.
+func IsFerry(tags1 uint64) bool { return DecodeHighway(tags1) == HighwayFerry }
+
+// Climb returns the height difference in decimeters along an edge between its
+// nodes at and target. Nobody climbs on board: piers of different height do not
+// make a crossing harder.
+func (g *Graph) Climb(edge, at, target uint32) int32 {
+	if IsFerry(g.EdgeTags1[edge]) {
+		return 0
+	}
+	return g.NodeEle[target] - g.NodeEle[at]
+}
 
 var surfaceEnum = map[string]uint8{
 	"asphalt": 1, "concrete": 2, "paving_stones": 3, "sett": 4,

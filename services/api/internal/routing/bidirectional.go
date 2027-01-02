@@ -48,7 +48,7 @@ func RunBackwardSearch(reader GraphReader, dstA, dstB uint64,
 				return
 			}
 
-			edgeCost := float32(ev.Dist) / 100.0 * ecf.CostMin()
+			edgeCost := float32(ev.Dist)/100.0*ecf.CostMin() + ecf.boardingCost(reader, cfg, ev.Target, entry.NodeID)
 			newCost := entry.Cost + edgeCost
 
 			if newCost > result.UpperBound {

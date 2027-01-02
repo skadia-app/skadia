@@ -3174,6 +3174,7 @@
       "createOffroadSegment": "Créer un segment offroad",
       "distance": "Distance",
       "estimatedTime": "Durée estimée",
+      "ferryNote": "⛴️ Ferry {{distance}} : la durée estimée ne comprend ni l'attente ni la traversée. Vérifie d'abord les horaires et si les vélos sont acceptés.",
       "ascent": "Montée",
       "descent": "Descente",
       "showHeatmap": "Afficher Heatmap",
@@ -3344,7 +3345,8 @@
           "hint": "À vélo, les escaliers impliquent de porter le vélo."
         },
         "allow_ferries": {
-          "label": "Autoriser les ferries"
+          "label": "Autoriser les ferries",
+          "hint": "Un ferry n'est utilisé que s'il évite un détour important. Les boucles proposées n'en utilisent jamais."
         },
         "forest_bonus": {
           "label": "Bonus forêt",
@@ -13236,6 +13238,7 @@
       "trunk": "Voie rapide",
       "offroad": "Offroad",
       "viaFerrata": "Via ferrata",
+      "ferry": "Ferry",
       "unknown": "Inconnu"
     }
   },
@@ -15817,7 +15820,7 @@
       "derivedOutdated": "Données dérivées obsolètes"
     },
     "hints": {
-      "olderContent": "Cette zone n’a pas encore été importée avec la version actuelle. Un nouvel import reprend davantage de détails pour la planification d’itinéraires, par exemple les ronds-points, les chemins fermés et les places.",
+      "olderContent": "Cette zone n’a pas encore été importée avec la version actuelle. Un nouvel import reprend davantage de détails pour la planification d’itinéraires, par exemple les ronds-points, les chemins fermés, les places et les règles des ferries.",
       "olderRoutingData": "Les données de routage de cette zone ont été construites avec une version antérieure. Une reconstruction tire davantage des données cartographiques, par exemple les revêtements, les niveaux VTT et les ponts. Elle peut durer plusieurs heures et ne démarre pas d’elle-même.",
       "autoOff": "mises à jour automatiques désactivées",
       "scheduleOff": "mises à jour automatiques désactivées (planification désactivée)",

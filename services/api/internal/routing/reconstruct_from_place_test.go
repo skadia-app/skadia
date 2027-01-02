@@ -264,6 +264,7 @@ type testWay struct {
 	from, to int
 	between  [][2]float64
 	oneway   bool
+	tags     *graph.RawTags // a path without them
 }
 
 // makeWays builds a graph whose ways have the length of their lines. The search
@@ -277,10 +278,14 @@ func makeWays(nodes [][2]float64, ways []testWay) *graph.Graph {
 	for _, w := range ways {
 		line := slices.Concat([][2]float64{nodes[w.from]}, w.between, [][2]float64{nodes[w.to]})
 		cm, from, to := lengthCm(line), w.from+2, w.to+2
-		edges = append(edges, [4]int{from, to, cm, 16})
+		tags1 := uint64(graph.HighwayPath)
+		if w.tags != nil {
+			tags1 = graph.EncodeOSMTags(w.tags)
+		}
+		edges = append(edges, [4]int{from, to, cm, int(tags1)})
 		lines[[3]int{from, to, cm}] = append(lines[[3]int{from, to, cm}], line)
 		if !w.oneway {
-			edges = append(edges, [4]int{to, from, cm, 16})
+			edges = append(edges, [4]int{to, from, cm, int(graph.OppositeDirection(tags1))})
 			back := slices.Clone(line)
 			slices.Reverse(back)
 			lines[[3]int{to, from, cm}] = append(lines[[3]int{to, from, cm}], back)

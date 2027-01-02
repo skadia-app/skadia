@@ -97,6 +97,7 @@ export const HIGHWAY_COLORS: Record<string, string> = {
   // Other
   steps: '#78716c', // stone gray
   via_ferrata: '#a21caf', // purple (via ferrata)
+  ferry: '#0e7490', // water
   offroad: '#b91c1c', // red
   unknown: '#d1d5db',
 }
@@ -125,6 +126,7 @@ const HIGHWAY_LABEL_KEYS: Record<string, string> = {
   secondary_link: 'secondary',
   tertiary_link: 'tertiary',
   via_ferrata: 'viaFerrata',
+  ferry: 'ferry',
   unknown: 'unknown',
 }
 

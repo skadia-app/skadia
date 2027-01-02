@@ -15,6 +15,7 @@
   "max_trail_visibility": 0,
   "trail_visibility_penalty": 0.0,
   "allow_steps": false,
+  "allow_ferries": true,
   "path_preference": 15,
   "forest_bonus": 0.3,
   "noise_penalty": 0.2,

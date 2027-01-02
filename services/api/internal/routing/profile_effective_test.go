@@ -20,7 +20,8 @@ func TestSameRoutingFindsValuesWithoutEffect(t *testing.T) {
 	}{
 		{"other path cost", ProfileConfig{Profile: "mtb"}, func(p *ProfileConfig) { p.PathCost = new(float32(3)) }, false},
 		{"path price for road", ProfileConfig{Profile: "road"}, func(p *ProfileConfig) { p.PathCost = new(float32(3)) }, false},
-		{"ferries have no cost", ProfileConfig{Profile: "hiking"}, func(p *ProfileConfig) { p.AllowFerries = new(false) }, true},
+		{"ferries switched off", ProfileConfig{Profile: "hiking"}, func(p *ProfileConfig) { p.AllowFerries = new(false) }, false},
+		{"ferries at their default", ProfileConfig{Profile: "hiking"}, func(p *ProfileConfig) { p.AllowFerries = new(true) }, true},
 		{"steps require opt-in for mtb", ProfileConfig{Profile: "mtb"}, func(p *ProfileConfig) { p.AllowSteps = new(true) }, false},
 		{"unrated via ferrata without a limit", ProfileConfig{Profile: "hiking", MaxViaFerrata: new(0)}, func(p *ProfileConfig) { p.AllowUnscaledViaFerrata = new(true) }, true},
 		{"unrated via ferrata with a limit", ProfileConfig{Profile: "hiking", MaxViaFerrata: new(2)}, func(p *ProfileConfig) { p.AllowUnscaledViaFerrata = new(true) }, false},
@@ -170,7 +171,7 @@ func TestProfileSettingEffects(t *testing.T) {
 	for _, name := range ValidProfileNames {
 		for _, key := range ProfileConfigOverrideParamKeys() {
 			// Imported settings and unavailable controls aren't offered by the editor.
-			if key == "allow_ferries" || (key == "path_preference" && name != "mtb") || (name != "hiking" && (key == "max_via_ferrata" || key == "allow_unscaled_via_ferrata")) {
+			if (key == "path_preference" && name != "mtb") || (name != "hiking" && (key == "max_via_ferrata" || key == "allow_unscaled_via_ferrata")) {
 				continue
 			}
 			t.Run(name+"/"+key, func(t *testing.T) {
@@ -204,7 +205,7 @@ func TestProfileSettingEffects(t *testing.T) {
 
 func profileProbeValues(key string) (any, any) {
 	switch key {
-	case "allow_steps", "allow_unscaled_via_ferrata":
+	case "allow_steps", "allow_unscaled_via_ferrata", "allow_ferries":
 		return true, false
 	case "wet_weather":
 		return false, true
@@ -264,6 +265,8 @@ func profileProbe(t *testing.T, key string, cfg *CostConfig) float32 {
 		return propagateHysteresis(PathState{}, 9000, 100000, cfg).ElevCost
 	case "allow_steps":
 		tags.Highway = "steps"
+	case "allow_ferries":
+		tags.Highway = "ferry"
 	case "allow_unscaled_via_ferrata":
 		tags.Highway = "via_ferrata"
 	case "max_via_ferrata":

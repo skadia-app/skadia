@@ -66,7 +66,7 @@ func TestSingleGraphReaderEdgeElevProfile_MultiEdge(t *testing.T) {
 		Offsets:         []uint32{0, 1, 2, 3, 3},
 		Targets:         []uint32{1, 2, 3},
 		EdgeDist:        []uint32{10000, 10000, 10000},
-		EdgeTags1:       []uint64{0, 0, 0},
+		EdgeTags1:       []uint64{16, 16, 16},
 		EdgeTags2:       []uint64{0, 0, 0},
 		EdgeOSMIdx:      []uint32{0, 0, 0},
 		OSMIDPool:       []int64{1},

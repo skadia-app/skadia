@@ -9,25 +9,29 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/dem"
 )
 
-// structureLink connects two nodes of a bridge or tunnel, seen from one of them.
+// structureLink connects two nodes of a bridge, tunnel or ferry, seen from one of them.
 type structureLink struct {
 	from, to uint32
 	dist     uint32 // centimeters
 }
 
 // isStructure reports whether an edge lies on a bridge or in a tunnel, where
-// the terrain model shows the valley below or the mountain above.
-func isStructure(tags1 uint64) bool { return DecodeBool(tags1, 38) || DecodeBool(tags1, 39) }
+// the terrain model shows the valley below or the mountain above, or is a ferry,
+// where it shows islands and bridges on the line.
+func isStructure(tags1 uint64) bool {
+	return DecodeBool(tags1, 38) || DecodeBool(tags1, 39) || IsFerry(tags1)
+}
 
-// levelStructures replaces the terrain heights on bridges and in tunnels by a
-// straight line between their ends. Several connected parts, also branching
-// ones, count as one structure.
+// levelStructures replaces the terrain heights on bridges, in tunnels and on
+// ferries by a straight line between their ends. Several connected parts, also
+// branching ones, count as one structure.
 //
 // The terrain is right where a structure meets another way or ends. Steps do
 // not count: they lead from the ground to a deck above it. An end outside
 // loaded, the area whose ways are in the graph (nil = all), does not count
 // either: the structure may go on there. Nor does an end without a measurement
-// (dem.NoData). A structure without any known end keeps its heights.
+// (dem.NoData). A ferry floats on the terrain: every measured place where it
+// begins, ends or meets another one counts. A structure without any known end keeps its heights.
 func levelStructures(g *Graph, loaded *[4]float64) {
 	ground, links := structureLinks(g)
 	if len(links) == 0 {
@@ -54,7 +58,7 @@ func levelStructures(g *Graph, loaded *[4]float64) {
 	if len(g.EdgeElevProf) > 0 {
 		levelStructureProfiles(g, heights)
 	}
-	slog.Info("leveled bridges and tunnels", "nodes", moved)
+	slog.Info("leveled bridges, tunnels and ferries", "nodes", moved)
 }
 
 // groundContact tells what a node has to do with the ground.
@@ -83,6 +87,13 @@ func structureLinks(g *Graph) (ground []groundContact, links []structureLink) {
 			switch {
 			case isStructure(g.EdgeTags1[ei]):
 				links = append(links, structureLink{from, to, g.EdgeDist[ei]}, structureLink{to, from, g.EdgeDist[ei]})
+				if IsFerry(g.EdgeTags1[ei]) {
+					for _, pier := range []uint32{from, to} {
+						if g.NodeEle[pier] != dem.NoData {
+							ground[pier] = onGround
+						}
+					}
+				}
 			case DecodeHighway(g.EdgeTags1[ei]) != HighwaySteps:
 				afterFrom, beforeTo := g.NodeEle[to], g.NodeEle[from]
 				if len(g.EdgeElevProf) > 0 {

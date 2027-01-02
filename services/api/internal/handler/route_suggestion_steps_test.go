@@ -552,6 +552,32 @@ func TestLandscapeSliderCosts(t *testing.T) {
 	}
 }
 
+// Loops stay on land. What the user chose for ferries still counts for the legs
+// they add to the loop afterwards.
+func TestSuggestionsUseNoFerries(t *testing.T) {
+	h := &Handler{}
+	ferry := graph.EncodeOSMTags(&graph.RawTags{Highway: "ferry"})
+	for _, profile := range routing.ValidProfileNames {
+		for _, allow := range []*bool{nil, new(true), new(false)} {
+			req := RouteSuggestionRequest{Profile: profile, ProfileSportOverride: true, ProfileConfig: &routing.ProfileConfig{Profile: profile, AllowFerries: allow}}
+			cfg, further, err := h.suggestionCostConfig(t.Context(), "", req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !cfg.EdgeCost(ferry, 0).Blocked() {
+				t.Errorf("%s: a loop may use a ferry", profile)
+			}
+			legs, err := routing.BuildCostConfig(further)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if open := !legs.EdgeCost(ferry, 0).Blocked(); open != (allow == nil || *allow) {
+				t.Errorf("%s: further legs may use a ferry: %v", profile, open)
+			}
+		}
+	}
+}
+
 func TestSuggestionDifficultyExplicitLimits(t *testing.T) {
 	h := &Handler{}
 	for _, profile := range routing.ValidProfileNames {

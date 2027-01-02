@@ -115,6 +115,45 @@ function renderPanel(overrides: Partial<RoutePlannerPanelProps> = {}) {
   return render(<RoutePlannerPanel {...props} />, { wrapper: Wrapper })
 }
 
+describe('ferry on the route', () => {
+  const leg = (crossing: string) =>
+    ({
+      id: 'leg',
+      mode: 'routed',
+      distance_m: 5400,
+      sub_segments: [
+        { from_idx: 0, to_idx: 1, from_dist_m: 0, to_dist_m: 200, highway: 'path', surface: '' },
+        { from_idx: 1, to_idx: 2, from_dist_m: 200, to_dist_m: 5400, highway: crossing, surface: '' },
+      ],
+    }) as unknown as RoutePlannerPanelProps['segments'][number]
+  const route = (crossing: string, time_override = false) =>
+    ({
+      waypoints: [
+        { id: 'a', latlng: [47, 11], type: 'start' },
+        { id: 'b', latlng: [47, 11.1], type: 'end' },
+      ],
+      segments: [leg(crossing)],
+      totalDistanceM: 5400,
+      estimatedTimeMin: 3,
+      editingRoute: { name: 'Test', time_override },
+    }) as Partial<RoutePlannerPanelProps>
+  const note = /Fähre 5,2 km: Die geschätzte Zeit enthält weder Wartezeit noch Überfahrt/
+
+  it('says next to the time that the crossing is missing', () => {
+    renderPanel(route('ferry'))
+    expect(screen.getByText('Geschätzte Zeit').parentElement?.nextElementSibling).toHaveTextContent(note)
+  })
+
+  it.each([
+    ['without a ferry', route('cycleway')],
+    ['with a time of the user', route('ferry', true)],
+  ])('says nothing %s', (_, props) => {
+    renderPanel(props)
+    expect(screen.getByText('Geschätzte Zeit')).toBeInTheDocument()
+    expect(screen.queryByText(note)).not.toBeInTheDocument()
+  })
+})
+
 describe('RoutePlannerPanel capability gates', () => {
   beforeEach(() => {
     mockUserPrefs.locale = 'de'

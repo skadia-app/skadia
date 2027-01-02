@@ -140,10 +140,13 @@ func BuildCostConfig(p ProfileConfig) (*CostConfig, error) {
 	return cfg, nil
 }
 
-// DefaultCostConfig returns a CostConfig for the default trekking profile;
-// nil while the profiles are not loaded.
+// DefaultProfileName is the profile of a request that names none.
+const DefaultProfileName = "trekking"
+
+// DefaultCostConfig returns a CostConfig for the default profile; nil while the
+// profiles are not loaded.
 func DefaultCostConfig() *CostConfig {
-	cfg, _ := BuildCostConfig(ProfileConfig{Profile: "trekking"})
+	cfg, _ := BuildCostConfig(ProfileConfig{Profile: DefaultProfileName})
 	return cfg
 }
 
@@ -683,10 +686,10 @@ func surfaceDownhillMod(sf uint8, wet bool) float32 {
 // for A*. If you add a new blocking cost-path, add the permissive flag here AND
 // extend TestLandmarkClosure_PermissiveFlags.
 //
-// Current permissive flags (5):
+// Current permissive flags (6):
 //
 //	MaxSacScale=6, MaxMtbScale=6, AllowSteps=true,
-//	MaxViaFerrata=6, AllowUnscaledViaFerrata=true.
+//	MaxViaFerrata=6, AllowUnscaledViaFerrata=true, AllowFerries=true.
 func landmarkClosureProfile() ProfileConfig {
 	allowUnscaled := true
 	return ProfileConfig{
