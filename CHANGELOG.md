@@ -341,6 +341,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - Photos of routes come as thumbnail and preview in their size. `GET /api/v1/routes/{id}/photos/{photoId}/thumb` and `…/preview` always sent the original.
 - The large view of a photo on the map shows the preview. It loaded the original, which took long and stayed empty for videos and for formats that browsers cannot show, such as HEIC.
+- Two Spanish texts for map markers use “marcador” like all the others.
 - The Assignment panel on the map no longer shows an empty list when loading fails, and offers to try again. “Select all” applies to the visible activities and keeps a selection hidden by a filter. Activities that left the list are no longer assigned along with others.
 - Maintenance that is less than a day overdue names the time in hours or minutes. Before, the notice said “Overdue by 0 days”.
 - “Recreate previews” replaces existing thumbnails and previews. Before, it skipped every photo that already had one, so a new preview size had no effect on them, and it ignored the chosen size. Previews of videos show a frame from the middle, as after an import. The job reports an error if a photo fails.
