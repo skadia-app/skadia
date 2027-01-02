@@ -27,7 +27,7 @@ const ImportQueueTab = lazy(() => import('@/components/ImportQueueTab'))
 export type ImportSource = ExportImportSource | 'komoot'
 type TabId = ImportSource | 'queue'
 
-export function ImportSourcePanel({ source }: { source: ImportSource }) {
+export function ImportSourcePanel({ source, jobId }: { source: ImportSource; jobId?: string }) {
   const { data: capabilities, isPending: capsLoading } = useQuery({
     queryKey: ['capabilities'],
     queryFn: getCapabilities,
@@ -35,10 +35,11 @@ export function ImportSourcePanel({ source }: { source: ImportSource }) {
   })
   const pathImportEnabled = capabilities?.import_path_enabled ?? false
 
-  if (source === 'komoot') return <KomootImportPanel />
-  if (source === 'garmin') return <GarminImportPanel pathImportEnabled={pathImportEnabled} capsLoading={capsLoading} />
+  if (source === 'komoot') return <KomootImportPanel jobId={jobId} />
+  const shared = { pathImportEnabled, capsLoading, jobId }
+  if (source === 'garmin') return <GarminImportPanel {...shared} />
 
-  return <ExportImportPanel platform={source} pathImportEnabled={pathImportEnabled} capsLoading={capsLoading} />
+  return <ExportImportPanel platform={source} {...shared} />
 }
 
 export default function ImportPage() {

@@ -5022,6 +5022,7 @@
       "queue": "Coda"
     },
     "hub": {
+      "recording": "Registrazione",
       "title": "Import",
       "description": "Import, elementi da verificare, coda attiva e cronologia in un unico punto.",
       "tablistAria": "Viste import",

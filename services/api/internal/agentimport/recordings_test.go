@@ -252,6 +252,11 @@ func TestStorageLimit(t *testing.T) {
 	if got := e.imported("1", file, e.details(), database.ImportFailed); got.Detail != FailureStorageLimit || e.activities() != 0 {
 		t.Errorf("without room: %+v, %d activities", got, e.activities())
 	}
+	var named int
+	e.read(`SELECT count(*) FROM import_log WHERE user_id = $1 AND status = 'error' AND (metadata->>'started_at')::timestamptz = $2`, &named, e.user, morning)
+	if named != 1 {
+		t.Error("the failed import does not say when the recording began")
+	}
 	store(len(file))
 	got := e.imported("1", file, e.details(), database.ImportCreated)
 	var originals int

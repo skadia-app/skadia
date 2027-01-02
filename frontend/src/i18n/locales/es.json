@@ -5022,6 +5022,7 @@
       "queue": "Cola"
     },
     "hub": {
+      "recording": "Grabación",
       "title": "Importaciones",
       "description": "Importaciones, elementos pendientes de revisión, cola activa e historial en un solo lugar.",
       "tablistAria": "Vistas de importación",

@@ -144,6 +144,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			tracker.Skipped(ctx, "date_parse_error", nil)
 			continue
 		}
+		tracker.SetStartedAt(ctx, startedAt)
 
 		// --- Date filter ---
 		// The first activity decides for all that are imported with it.

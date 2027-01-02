@@ -5022,6 +5022,7 @@
       "queue": "Queue"
     },
     "hub": {
+      "recording": "Recording",
       "title": "Imports",
       "description": "Import, open review items, active queue, and history in one place.",
       "tablistAria": "Import views",

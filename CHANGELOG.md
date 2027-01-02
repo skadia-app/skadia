@@ -182,6 +182,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Changed
 
 - Use Run now in Administration or the Workshop to run a task once while its schedule stays off. A request made during a recurring run queues one follow-up, subject to the usual minimum interval. Switching off cancels a waiting request. If a one-off has already started, you cannot run it again while its schedule is off, even after a failure, skip or cancellation. Tasks switched off by the server or their source remain unavailable.
+- Your Garmin, Strava and Komoot imports in the list of jobs at the top lead to their page: a running one to its progress, also if you started it in another browser, a finished one to the import history.
+- The import history shows the title of the imported activity and when it began, instead of a number. Photos and other additions also name their kind. Failed recordings show when they began, as long as the file could be read. Entries that failed before this update keep their number. API clients find `activity_title`, `started_at` and `timezone` in the entries of `GET /api/v1/imports`.
 - Connected programs can read up to 2,000 rows and 400,000 characters per free query. Results stop at a complete row and indicate whether more rows are available. The chat assistant keeps its 100-row limit. Both report when a row exceeds the 16 MiB read limit.
 - Gear that was only suggested is marked as taken from documents in results for the chat assistant and connected agent programs, like other text from documents.
 - Connected agent programs learn at the start what an outing, a leg and a recording are, which values include lifts and which period counts if a question names none.

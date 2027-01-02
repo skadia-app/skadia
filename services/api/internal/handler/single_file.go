@@ -128,6 +128,8 @@ func (h *Handler) importSingleFile(ctx context.Context, userID string, source fi
 		write(func(ctx context.Context) { tracker.Error(ctx, err) })
 		return singleFileResult{}, &importError{importErrParse, err}
 	}
+	start, _ := importer.RecordingPeriod(sessions)
+	write(func(ctx context.Context) { tracker.SetStartedAt(ctx, start) })
 	result, err := h.finishFileActivities(ctx, userID, source, filename, format, hash, content, sessions)
 	if err != nil {
 		write(func(ctx context.Context) { tracker.Error(ctx, err) })

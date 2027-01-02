@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { useUser } from '@/providers/UserProvider'
 import { useTranslation } from 'react-i18next'
@@ -35,7 +36,31 @@ export function jobCancelRoute(
   return viewer.isAdmin ? 'admin' : null
 }
 
-export function JobRow({ job, viewer }: { job: ActiveJob; viewer: JobViewer }) {
+const IMPORT_SOURCES: Partial<Record<ActiveJob['job_type'], string>> = {
+  garmin_import: 'garmin',
+  strava_import: 'strava',
+  komoot_import: 'komoot',
+}
+
+/**
+ * The page that shows a job: the progress of a running import, the history for one
+ * that ended. Undefined without a page and for the job of another account.
+ */
+export function jobPage(
+  job: Pick<ActiveJob, 'id' | 'job_type' | 'status' | 'user_id'>,
+  viewer: JobViewer,
+): string | undefined {
+  if (!viewer.userId || job.user_id !== viewer.userId) return undefined
+  // The connection shows its state at any time.
+  if (job.job_type === 'garmin.fetch') return '/imports?source=garmin'
+  const source = IMPORT_SOURCES[job.job_type]
+  if (!source) return undefined
+  return job.status === 'running'
+    ? `/imports?source=${source}&job=${encodeURIComponent(job.id)}`
+    : '/imports?view=history'
+}
+
+export function JobRow({ job, viewer, onOpen }: { job: ActiveJob; viewer: JobViewer; onOpen?: () => void }) {
   const { t } = useTranslation()
   const { addToast } = useToast()
   // 'pending' while the request is in flight, 'requested' once the server took it.
@@ -49,6 +74,18 @@ export function JobRow({ job, viewer }: { job: ActiveJob; viewer: JobViewer }) {
     ? t('jobs.segmentEntity', { name: job.entity_name ?? t('jobs.segmentFallback') })
     : getJobTypeLabel(job.job_type)
 
+  const page = jobPage(job, viewer)
+  const content = (
+    <>
+      <p className="text-xs font-medium text-neutral-800 dark:text-neutral-200 truncate">
+        {label}
+        {isOSMJob && job.entity_name && <span className="font-normal text-neutral-400"> ({job.entity_name})</span>}
+      </p>
+
+      <ActiveJobProgress job={job} t={t} />
+    </>
+  )
+
   return (
     <div className="flex items-center gap-3 py-2 border-b border-neutral-100 dark:border-neutral-800 last:border-0">
       <div className="flex-shrink-0">
@@ -57,14 +94,17 @@ export function JobRow({ job, viewer }: { job: ActiveJob; viewer: JobViewer }) {
         {job.status === 'failed' && <X size={13} className="text-red-500" />}
         {job.status === 'cancelled' && <Ban size={13} className="text-neutral-400" />}
       </div>
-      <div className="flex-1 min-w-0">
-        <p className="text-xs font-medium text-neutral-800 dark:text-neutral-200 truncate">
-          {label}
-          {isOSMJob && job.entity_name && <span className="font-normal text-neutral-400"> ({job.entity_name})</span>}
-        </p>
-
-        <ActiveJobProgress job={job} t={t} />
-      </div>
+      {page ? (
+        <Link
+          to={page}
+          onClick={onOpen}
+          className="-mx-1 flex-1 min-w-0 rounded px-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT transition-colors"
+        >
+          {content}
+        </Link>
+      ) : (
+        <div className="flex-1 min-w-0">{content}</div>
+      )}
       {cancelRoute &&
         (cancelRequested ? (
           <span className="flex-shrink-0 text-xs text-neutral-400 dark:text-neutral-500" aria-live="polite">
@@ -271,7 +311,7 @@ export default function ActiveJobsIndicator() {
                   <EnrichmentRow key={entry.activityId} entry={entry} />
                 ))}
                 {runningJobs.map(job => (
-                  <JobRow key={job.id} job={job} viewer={viewer} />
+                  <JobRow key={job.id} job={job} viewer={viewer} onOpen={() => setOpen(false)} />
                 ))}
               </div>
             )}
@@ -289,7 +329,7 @@ export default function ActiveJobsIndicator() {
                   <EnrichmentRow key={entry.activityId} entry={entry} />
                 ))}
                 {recentJobs.map(job => (
-                  <JobRow key={job.id} job={job} viewer={viewer} />
+                  <JobRow key={job.id} job={job} viewer={viewer} onOpen={() => setOpen(false)} />
                 ))}
               </div>
             )}

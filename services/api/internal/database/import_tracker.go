@@ -78,6 +78,20 @@ func (t *ImportTracker) SetImportType(ctx context.Context, importType string) {
 	}
 }
 
+// SetStartedAt notes when the recording began. It tells the entries of imports
+// apart that failed or whose activity was deleted.
+func (t *ImportTracker) SetStartedAt(ctx context.Context, at time.Time) {
+	if t.logID == "" || at.IsZero() {
+		return
+	}
+	if _, err := t.db.Pool.Exec(ctx, `
+		UPDATE import_log SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('started_at', $2::text)
+		WHERE id = $1`, t.logID, historyTime(at),
+	); err != nil {
+		slog.Warn("import_log: failed to set the start", "id", t.logID, "reason", importdiag.LogReason(err))
+	}
+}
+
 // Queued marks the entry as 'queued' — a terminal status for files stored in
 // import_queue awaiting manual type/activity assignment. Unlike 'pending',
 // this is NOT picked up by useImportQueue (which polls 'pending,processing'),

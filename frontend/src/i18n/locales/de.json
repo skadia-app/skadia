@@ -5022,6 +5022,7 @@
       "queue": "Warteschlange"
     },
     "hub": {
+      "recording": "Aufzeichnung",
       "title": "Imports",
       "description": "Importieren, offene Prüfungen, aktive Warteschlange und Verlauf an einem Ort.",
       "tablistAria": "Import-Ansichten",

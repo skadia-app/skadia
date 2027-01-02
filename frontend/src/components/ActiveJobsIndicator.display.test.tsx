@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ActiveJob } from '@/api/jobs'
 import { i18n } from '@/i18n/i18n'
@@ -33,6 +34,11 @@ function makeJob(status: ActiveJob['status']): ActiveJob {
   }
 }
 
+function Address() {
+  const { pathname, search } = useLocation()
+  return <p>{pathname + search}</p>
+}
+
 describe('active jobs popover', () => {
   beforeEach(async () => {
     clearAll()
@@ -41,6 +47,43 @@ describe('active jobs popover', () => {
     mocks.isAnyActive = false
     mocks.transitions.mockClear()
     await i18n.changeLanguage('en')
+  })
+
+  it.each([
+    ['garmin.fetch', 'running', '/imports?source=garmin'],
+    ['garmin.fetch', 'failed', '/imports?source=garmin'],
+    ['garmin_import', 'running', '/imports?source=garmin&job=job-1'],
+    ['strava_import', 'running', '/imports?source=strava&job=job-1'],
+    ['komoot_import', 'running', '/imports?source=komoot&job=job-1'],
+    ['strava_import', 'completed', '/imports?view=history'],
+    ['komoot_import', 'failed', '/imports?view=history'],
+    ['garmin_import', 'cancelled', '/imports?view=history'],
+    ['strava_import', 'cancelled', '/imports?view=history'],
+    ['komoot_import', 'cancelled', '/imports?view=history'],
+  ] as const)('leads from %s (%s) to its page and closes', async (job_type, status, page) => {
+    mocks.jobs = [{ ...makeJob(status), id: 'job-1', job_type, user_id: 'viewer' }]
+    mocks.isAnyActive = status === 'running'
+    render(
+      <MemoryRouter>
+        <ActiveJobsIndicator />
+        <Address />
+      </MemoryRouter>,
+    )
+    await userEvent.click(screen.getByRole('button'))
+    await userEvent.click(screen.getByRole('link'))
+    expect(screen.getByText(page)).toBeInTheDocument()
+    expect(screen.queryByText('Jobs')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    { job_type: 'garmin.fetch', user_id: 'someone-else' },
+    { job_type: 'activity_recompute', user_id: 'viewer' },
+  ] as const)('does not link $job_type of $user_id', async job => {
+    mocks.jobs = [{ ...makeJob('running'), ...job }]
+    mocks.isAnyActive = true
+    render(<ActiveJobsIndicator />)
+    await userEvent.click(screen.getByTitle('Running jobs'))
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
   })
 
   it.each([false, true])('hides an empty indicator with loaded=%s', loaded => {

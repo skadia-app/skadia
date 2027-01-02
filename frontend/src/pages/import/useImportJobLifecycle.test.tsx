@@ -9,18 +9,21 @@ const fetchJob = vi.fn<(id: string, signal: AbortSignal) => Promise<{ status: st
 const onReconnect = vi.fn()
 const onStoredSelection = vi.fn()
 
-function mount() {
+function mount(requestedJobId?: string) {
   const acknowledged = { current: false }
   return {
     acknowledged,
-    ...renderHook(() =>
-      useImportJobReconnect({
-        storageKey,
-        hasAcknowledgedJobRef: acknowledged,
-        fetchJob,
-        onReconnect,
-        onStoredSelection,
-      }),
+    ...renderHook(
+      (requested?: string) =>
+        useImportJobReconnect({
+          storageKey,
+          requestedJobId: requested,
+          hasAcknowledgedJobRef: acknowledged,
+          fetchJob,
+          onReconnect,
+          onStoredSelection,
+        }),
+      { initialProps: requestedJobId },
     ),
   }
 }
@@ -54,6 +57,36 @@ describe('import reconnect', () => {
       expect(localStorage.getItem(storageKey)).toBe(saved)
     },
   )
+
+  it.each([saved, null, 'not json'])('shows a requested job in place of the saved one: %s', async stored => {
+    if (stored) localStorage.setItem(storageKey, stored)
+    else localStorage.removeItem(storageKey)
+    fetchJob.mockResolvedValue({ status: 'running' })
+    mount('other-job')
+    await advance(0)
+    expect(fetchJob).toHaveBeenCalledExactlyOnceWith('other-job', expect.any(AbortSignal))
+    expect(onReconnect).toHaveBeenCalledExactlyOnceWith('other-job')
+    expect(onStoredSelection).not.toHaveBeenCalled()
+  })
+
+  it('shows a job requested after an import that was started here', async () => {
+    fetchJob.mockResolvedValue({ status: 'running' })
+    const panel = mount()
+    panel.acknowledged.current = true
+    await advance(0)
+    expect(onReconnect).not.toHaveBeenCalled()
+    panel.rerender('other-job')
+    await advance(0)
+    expect(onReconnect).toHaveBeenCalledExactlyOnceWith('other-job')
+  })
+
+  it('keeps an import that is started while a requested job loads', async () => {
+    fetchJob.mockResolvedValue({ status: 'running' })
+    const panel = mount('other-job')
+    panel.acknowledged.current = true
+    await advance(0)
+    expect(onReconnect).not.toHaveBeenCalled()
+  })
 
   it('abandons a hung initial read and ignores its late terminal response', async () => {
     let resolve!: (job: { status: string }) => void

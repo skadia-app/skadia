@@ -59,6 +59,11 @@ type ImportLogEntry struct {
 	BatchID        *string         `json:"batch_id,omitempty"`
 	SkipReason     *string         `json:"skip_reason,omitempty"`
 	ImportType     *string         `json:"import_type,omitempty"`
-	CreatedAt      time.Time       `json:"created_at"`
-	UpdatedAt      time.Time       `json:"updated_at"`
+	// What was recorded, to recognize the entry: the title of the activity and when
+	// it began. Without an activity the begin is that of the file, if known.
+	ActivityTitle string     `json:"activity_title,omitempty"`
+	StartedAt     *time.Time `json:"started_at,omitempty"`
+	Timezone      *string    `json:"timezone,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
 }

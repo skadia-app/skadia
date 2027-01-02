@@ -125,6 +125,30 @@ describe.each(['garmin', 'strava', 'komoot'] as const)('%s job polling', source 
     localStorage.removeItem(`skadia-import-job-${source}`)
   })
 
+  it('shows a requested import after one that was started here ended', async () => {
+    localStorage.removeItem(`skadia-import-job-${source}`)
+    readJob.mockImplementation(async path => importJob(path.endsWith('/local-job') ? 'completed' : 'running'))
+    startJob.mockResolvedValue({ job_id: 'local-job' })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const panel = (jobId?: string) => (
+      <QueryClientProvider client={client}>
+        <ImportSourcePanel source={source} jobId={jobId} />
+      </QueryClientProvider>
+    )
+    const view = render(panel())
+    await startFromWizard(source, view.container)
+    await advance(2000)
+    expect(screen.getByText('Abgeschlossen')).toBeInTheDocument()
+
+    view.rerender(panel('other-job'))
+    await advance(0)
+    // Nothing of the ended import is left while the other one is read.
+    expect(screen.queryByText('Abgeschlossen')).not.toBeInTheDocument()
+    await advance(2000)
+    expect(readJob.mock.lastCall?.[0]).toBe(`/import/${source}/jobs/other-job`)
+    expect(screen.queryByText('Abgeschlossen')).not.toBeInTheDocument()
+  })
+
   it('does not overlap slow polls and stops on completion', async () => {
     const slowPoll = deferred<ImportJob>()
     readJob.mockResolvedValueOnce(importJob('running')).mockReturnValue(slowPoll.promise)

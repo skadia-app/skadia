@@ -396,7 +396,7 @@ func TestStravaStorageAndMediaDiagnostics(t *testing.T) {
 		t.Errorf("activity storage failure: %+v %v", result, err)
 	}
 	var count int
-	if err := db.Pool.QueryRow(ctx, "SELECT count(*) FROM import_log WHERE user_id = $1 AND status = 'error' AND error_msg = 'storage quota exceeded'", user).Scan(&count); err != nil || count != 2 {
+	if err := db.Pool.QueryRow(ctx, "SELECT count(*) FROM import_log WHERE user_id = $1 AND status = 'error' AND error_msg = 'storage quota exceeded' AND (import_type = 'video' OR metadata ? 'started_at')", user).Scan(&count); err != nil || count != 2 {
 		t.Errorf("safe quota errors in history: %d %v", count, err)
 	}
 	// A NUL in the gear column reaches the database lookup, while the
