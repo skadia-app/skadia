@@ -92,3 +92,51 @@ func TestDetailsDecideWhoMayUseAWay(t *testing.T) {
 		}
 	}
 }
+
+// Exercise every value of the five-bit way kind and all eight packed
+// access values, including combinations hidden by tag precedence.
+func TestPathBanAccessMatrix(t *testing.T) {
+	if _, err := routing.LoadBuiltinProfiles("../../../../../config/badrouter"); err != nil {
+		t.Fatal(err)
+	}
+	values := []string{"", "yes", "no", "private", "permissive", "destination", "customers", "designated"}
+	allowed := [32]bool{graph.HighwayPath: true, graph.HighwayTrack: true, graph.HighwayCycleway: true, graph.HighwayFootway: true, graph.HighwayBridleway: true}
+	for _, profile := range []string{"hiking", "trekking", "mtb", "gravel", "road"} {
+		p := routing.ProfileConfig{Profile: profile}
+		normal, err := routing.BuildCostConfig(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opted, err := routing.RouteCosts(p, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		simple := func(value string) bool { return value != "private" && value != "customers" && value != "destination" }
+		for hw, eligible := range allowed {
+			for _, foot := range values {
+				for _, access := range values {
+					for _, bike := range values {
+						for _, vehicle := range values {
+							tags := graph.RawTags{Access: access, Bicycle: bike, Foot: foot}
+							tags.ApplyDetails(map[string]string{"ban_candidate": "1", "vehicle": vehicle})
+							word := graph.EncodeOSMTags(&tags) | uint64(hw)
+							want := normal.EdgeCost(word, 0)
+							ban := bike == "no" || bike == "" && (access == "no" || vehicle == "no")
+							walking := foot != "no" && (foot != "" || access != "no")
+							if eligible && profile != "hiking" && ban && walking && simple(foot) && simple(access) && simple(vehicle) {
+								plain := graph.RawTags{Access: access, Foot: foot}
+								if access == "no" {
+									plain.Access = ""
+								}
+								want = normal.EdgeCost(graph.EncodeOSMTags(&plain)|uint64(hw), 0)
+							}
+							if got := opted.EdgeCost(word, 0); got != want {
+								t.Fatalf("%s kind %d access=%q bicycle=%q vehicle=%q foot=%q: got %+v, want %+v", profile, hw, access, bike, vehicle, foot, got, want)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}

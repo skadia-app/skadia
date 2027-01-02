@@ -41,6 +41,36 @@ func bicycleAccess(t *RawTags) uint8 {
 	}
 }
 
+// hasPlainBan records only an effective, unambiguous "no". Check before
+// packing: private vehicle access can disappear behind bicycle=no, and
+// dismount and motor roads would become indistinguishable from bans.
+func (t *RawTags) hasPlainBan(d wayDetails) bool {
+	if d["ban_candidate"] != "1" || d["motorroad"] != "" && d["motorroad"] != "no" || t.ViaFerrataScale != "" {
+		return false
+	}
+	// A direction for walkers can replace the direction for a closed
+	// path in applyOneway. The original bike direction is then lost.
+	if d["oneway:foot"] == "yes" || d["oneway:foot"] == "-1" {
+		return false
+	}
+	for _, v := range [...]string{t.Access, t.Vehicle, t.Bicycle, t.Foot} {
+		switch accessEnum[v] {
+		case AccessPrivate, AccessCustomers, AccessDestination:
+			return false
+		case AccessUnknown:
+			if v != "" {
+				return false
+			}
+		}
+	}
+	if t.SacScale != "" && sacScaleEnum[t.SacScale] == 0 || t.MtbScale != "" && ParseMtbScale(t.MtbScale) == 0 ||
+		t.MtbScaleUphill != "" && ParseMtbScale(t.MtbScaleUphill) == 0 || t.Smoothness != "" && smoothnessEnum[t.Smoothness] == 0 ||
+		t.TrailVisibility != "" && trailVisibilityEnum[t.TrailVisibility] == 0 {
+		return false
+	}
+	return !t.openToRiding()
+}
+
 // openToRiding reports whether the access tags let bikes ride on the way.
 func (t *RawTags) openToRiding() bool {
 	switch bicycleAccess(t) {

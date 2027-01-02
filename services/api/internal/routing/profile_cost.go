@@ -11,6 +11,7 @@ import (
 // Whether and how a way may be used is decided by traveller alone.
 type preparedEdgeCosts struct {
 	traveller                                traveller
+	ignorePathBans                           bool
 	mtb, gravel                              bool
 	pathPreference                           float32
 	road, directional                        bool
@@ -190,10 +191,20 @@ func wetSurfacePenalty(surface uint8) float32 {
 	}
 }
 
+// A ban on riding may already allow pushing. Count it only if the
+// permission actually changes, using the same profile and surface rules.
+func (c *preparedEdgeCosts) changedUse(tags1, tags2 uint64) bool {
+	if !pathBan(tags1) {
+		return false
+	}
+	push := c.surfaces[graph.DecodeSurface(tags1)].push
+	return c.traveller.useOf(tags1, tags2, c.mtb, push, true) != c.traveller.useOf(tags1, tags2, c.mtb, push, false)
+}
+
 func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 	hw, surface := graph.DecodeHighway(tags1), graph.DecodeSurface(tags1)
 	sf := c.surfaces[surface]
-	use := c.traveller.useOf(tags1, tags2, c.mtb, sf.push)
+	use := c.traveller.useOf(tags1, tags2, c.mtb, sf.push, c.ignorePathBans)
 	if use == wayClosed {
 		return blockedEdge
 	}

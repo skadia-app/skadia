@@ -83,10 +83,11 @@ func (h *Handler) RouteCalculate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		From   [2]float64             `json:"from"` // [lat, lon]
-		To     [2]float64             `json:"to"`   // [lat, lon]
-		Via    [][2]float64           `json:"via"`  // optional [[lat, lon], ...]
-		Config *routing.ProfileConfig `json:"config"`
+		From           [2]float64             `json:"from"` // [lat, lon]
+		To             [2]float64             `json:"to"`   // [lat, lon]
+		Via            [][2]float64           `json:"via"`  // optional [[lat, lon], ...]
+		Config         *routing.ProfileConfig `json:"config"`
+		IgnorePathBans bool                   `json:"ignore_path_bans"`
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -121,7 +122,7 @@ func (h *Handler) RouteCalculate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	cfg, err := routeCostConfig(req.Config)
+	cfg, err := routeCostConfig(req.Config, req.IgnorePathBans)
 	if errors.Is(err, routing.ErrProfilesNotLoaded) {
 		writeFeatureUnavailable(w, r, capabilities.KeyBadRouter, capabilities.ReasonMissingProfiles)
 		return
@@ -182,6 +183,7 @@ func (h *Handler) RouteCalculate(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("route failed",
 			"from", req.From, "to", req.To,
 			"via_count", len(req.Via),
+			"ignore_path_bans", cfg.IgnoresPathBans(),
 			"duration_ms", duration.Milliseconds(),
 			"status", failure.Status,
 			"error", err)
@@ -192,6 +194,7 @@ func (h *Handler) RouteCalculate(w http.ResponseWriter, r *http.Request) {
 		"mode", "unified",
 		"from", req.From, "to", req.To,
 		"via_count", len(req.Via),
+		"ignore_path_bans", cfg.IgnoresPathBans(),
 		"distance_m", result.DistanceM,
 		"ascent_m", result.AscentM,
 		"duration_ms", duration.Milliseconds(),
@@ -208,6 +211,9 @@ func (h *Handler) RouteCalculate(w http.ResponseWriter, r *http.Request) {
 	// needs to attach profile-related extras, use a different key
 	// (e.g., "elevation_profile_meta").
 	extras := map[string]any{}
+	if m := result.IgnoredPathBansM(cfg); m != nil {
+		extras["ignored_path_bans_m"] = *m
+	}
 
 	if len(result.EdgeTags1) > 0 {
 		ranges := computeAllRanges(result.EdgeCoordStart, result.EdgeTags1, result.EdgeTags2, len(result.Coordinates)-1)
@@ -283,7 +289,7 @@ func (h *Handler) HandleGetProfileDefaults(w http.ResponseWriter, r *http.Reques
 // routeCostConfig returns the cost configuration of a route request: the named
 // profile, or the default one without a name, with the overrides of the request.
 // It returns routing.ErrProfilesNotLoaded while no profiles are loaded.
-func routeCostConfig(c *routing.ProfileConfig) (*routing.CostConfig, error) {
+func routeCostConfig(c *routing.ProfileConfig, ignorePathBans bool) (*routing.CostConfig, error) {
 	if !routing.ProfilesLoaded() {
 		return nil, routing.ErrProfilesNotLoaded
 	}
@@ -292,5 +298,5 @@ func routeCostConfig(c *routing.ProfileConfig) (*routing.CostConfig, error) {
 		p = *c
 	}
 	p.Profile = cmp.Or(p.Profile, routing.DefaultProfileName)
-	return routing.BuildCostConfig(p)
+	return routing.RouteCosts(p, ignorePathBans)
 }

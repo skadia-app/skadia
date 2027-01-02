@@ -2941,6 +2941,17 @@
     }
   },
   "routePlanner": {
+    "pathBans": {
+      "label": "Ignorar prohibiciones de circular en bici por caminos",
+      "title": "¿Ignorar prohibiciones de circular en bici por caminos?",
+      "warning": "Usa esta opción solo si conoces el camino y la prohibición se ha indicado por error. El mapa puede contener errores. Respeta las señales del lugar.",
+      "data": "Solo se aplica a caminos abiertos a peatones. Quedan excluidos los caminos cerrados para todos, las carreteras y los caminos privados.",
+      "limits": "Puede que tengas que empujar la bici. Se necesita una nueva importación del mapa.",
+      "confirm": "Ignorar prohibiciones para bicicletas",
+      "active": "Se ignoran las prohibiciones para bicicletas en caminos.",
+      "distance": "Se han ignorado prohibiciones para bicicletas en {{distance}}.",
+      "none": "No se ha ignorado ninguna prohibición. Con mapas antiguos, las prohibiciones se mantienen."
+    },
     "suggestion": {
       "toastFailed": "No se pudo sugerir la ruta",
       "calculating": "Calculando...",
@@ -3469,6 +3480,7 @@
         "drawLeg": "Segmento dibujado",
         "routeLeg": "Segmento calculado",
         "shapeLeg": "Segmento modelado",
+        "changePathBans": "Cambió el tratamiento de las prohibiciones para bicicletas",
         "changeProfile": "Perfil cambiado",
         "changeEngine": "Router cambiado",
         "clear": "Ruta vaciada",
@@ -15820,7 +15832,7 @@
       "derivedOutdated": "Datos derivados desactualizados"
     },
     "hints": {
-      "olderContent": "Esta zona aún no se ha importado con la versión actual. Una nueva importación incorpora más detalles para planificar rutas, por ejemplo rotondas, caminos cerrados, plazas y normas de los ferris.",
+      "olderContent": "Esta zona aún no se ha importado con la versión actual. Una nueva importación incorpora las normas de los ferris y permite distinguir las prohibiciones para bicicletas en caminos de los cierres para todo el mundo.",
       "olderRoutingData": "Los datos de enrutamiento de esta zona se generaron con una versión anterior. Una reconstrucción aprovecha más los datos cartográficos, por ejemplo firmes, grados de BTT y puentes. Puede tardar varias horas y no empieza por sí sola.",
       "autoOff": "actualizaciones automáticas desactivadas",
       "scheduleOff": "actualizaciones automáticas desactivadas (programación desactivada)",

@@ -2941,6 +2941,17 @@
     }
   },
   "routePlanner": {
+    "pathBans": {
+      "label": "Radverbote auf Wegen ignorieren",
+      "title": "Radverbote auf Wegen ignorieren?",
+      "warning": "Nutze die Ausnahme nur, wenn du den Weg kennst und das Radverbot falsch eingetragen ist. Die Karte kann irren. Schilder vor Ort gelten.",
+      "data": "Der Planer ignoriert Radverbote nur auf Wegen, die zu Fuß offen sind. Ganz gesperrte Wege, Straßen und Privatwege bleiben ausgenommen.",
+      "limits": "Du musst das Rad eventuell schieben. Die Ausnahme erfordert einen neuen Kartenimport.",
+      "confirm": "Radverbote ignorieren",
+      "active": "Radverbote auf Wegen werden ignoriert.",
+      "distance": "Auf {{distance}} wurden Radverbote ignoriert.",
+      "none": "Kein Radverbot ignoriert. Mit älteren Kartendaten bleiben Verbote bestehen."
+    },
     "suggestion": {
       "toastFailed": "Vorschlag fehlgeschlagen",
       "calculating": "Wird berechnet...",
@@ -3469,6 +3480,7 @@
         "drawLeg": "Abschnitt gezeichnet",
         "routeLeg": "Abschnitt berechnet",
         "shapeLeg": "Abschnitt geformt",
+        "changePathBans": "Umgang mit Radverboten geändert",
         "changeProfile": "Profil geändert",
         "changeEngine": "Router gewechselt",
         "clear": "Route geleert",
@@ -15820,7 +15832,7 @@
       "failedNoStep": "Fehlgeschlagen: {{reason}}"
     },
     "hints": {
-      "olderContent": "Dieses Gebiet wurde noch nicht mit der aktuellen Version importiert. Ein neuer Import übernimmt mehr Angaben für die Routenplanung, zum Beispiel Kreisverkehre, gesperrte Wege, Plätze und Regeln für Fähren.",
+      "olderContent": "Dieses Gebiet wurde noch nicht mit der aktuellen Version importiert. Ein neuer Import übernimmt Regeln für Fähren und hilft dem Planer, Radverbote auf Wegen von allgemeinen Sperrungen zu unterscheiden.",
       "olderRoutingData": "Die Routing-Daten dieses Gebiets wurden mit einer früheren Version gebaut. Ein Neubau liest mehr aus den Kartendaten, zum Beispiel Beläge, Brücken und Schwierigkeitsgrade von Trails. Er kann mehrere Stunden dauern und beginnt nicht von selbst.",
       "autoOff": "automatische Updates aus",
       "scheduleOff": "automatische Updates aus (Zeitplan ausgeschaltet)",

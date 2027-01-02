@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useCapabilities } from './useCapabilities'
 import { hasGpxOriginals, originalsPreserved } from './routePlanner/gpxOriginal'
 import { isGpxOriginal, routeMeasurements } from './routePlanner/legElevations'
@@ -10,6 +10,8 @@ import {
   legKeysWithoutLine,
   withDismissedFailures,
   wouldRecalculateEngine,
+  withPathBanChoice,
+  withRecalculation,
 } from './routePlanner/legWork'
 import { writeStoredProfile } from './routePlanner/profileNames'
 import { plannerGpxSaveError } from './routePlanner/routePayload'
@@ -20,6 +22,7 @@ import { useAvailableEngine } from './routePlanner/useAvailableEngine'
 import { useLegQueue } from './routePlanner/useLegQueue'
 import { useRouteLoading } from './routePlanner/useRouteLoading'
 import { useRouteSaving } from './routePlanner/useRouteSaving'
+import { bikeProfile, ignoredPathBansM } from './routePlanner/pathBans'
 import { useRouting } from './routePlanner/useRouting'
 import { useWaypointEditing, type EditOriginalOptions } from './routePlanner/useWaypointEditing'
 
@@ -61,6 +64,34 @@ export function useRoutePlanner(paused = false) {
   const waypoints = useWaypointEditing(planner)
   const offroad = useOffroadEditing(planner)
   const loading = useRouteLoading(planner, capabilities.data, resetScalePin)
+  const [askingAt, setAskingAt] = useState<number | null>(null)
+  useEffect(() => {
+    if (askingAt !== null && askingAt !== revision) setAskingAt(null)
+  }, [askingAt, revision])
+  const { getRevision } = planner
+  const changePathBans = useCallback(
+    (confirmed = false) => {
+      const s = getState()
+      if (s.routingEngine !== 'badrouter' || s.substituteProfiles.badrouter || !bikeProfile(s.profileConfig.profile))
+        return
+      if (!s.pathBans && !confirmed) {
+        setAskingAt(getRevision())
+        return
+      }
+      commit('changePathBans', current => withRecalculation(withPathBanChoice(current, confirmed), !confirmed))
+    },
+    [getState, getRevision, commit],
+  )
+  const prompt =
+    askingAt === revision
+      ? {
+          cancel: () => setAskingAt(null),
+          confirm: () => {
+            setAskingAt(null)
+            if (getRevision() === askingAt) changePathBans(true)
+          },
+        }
+      : null
   const { forceMigrateAndSave, ...saving } = useRouteSaving(planner, loading.loadRoute, paused)
   const { segments, waypoints: places, savedProfile, loadedRoute, gpxDraft } = state
   const { elevationProfile, totals } = useMemo(
@@ -107,6 +138,10 @@ export function useRoutePlanner(paused = false) {
 
   return {
     waypoints: state.waypoints,
+    ignorePathBans: !!state.pathBans,
+    ignoredPathBansM: isCalculating || hasUnresolvedLine(state) ? undefined : ignoredPathBansM(state),
+    togglePathBans: () => changePathBans(),
+    pathBanPrompt: prompt,
     segments: state.segments,
     sportType: state.sportType,
     subType: state.subType,

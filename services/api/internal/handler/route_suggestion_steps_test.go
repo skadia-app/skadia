@@ -604,3 +604,16 @@ func TestSuggestionDifficultyExplicitLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestPathBanSuggestions(t *testing.T) {
+	h := newTestRoutingHandler(t).Handler
+	for _, profile := range []string{"hiking", "trekking"} {
+		req := suggestionRequest(nil)
+		req.Profile, req.IgnorePathBans, req.ProfileSportOverride = profile, true, true
+		for _, s := range mustSuggest(t, h, "", req).Suggestions {
+			if m := s.IgnoredPathBansM; (m != nil) != (profile == "trekking") || m != nil && *m != 0 {
+				t.Errorf("%s: metres %v", profile, m)
+			}
+		}
+	}
+}

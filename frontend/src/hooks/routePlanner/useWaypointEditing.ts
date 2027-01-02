@@ -15,6 +15,7 @@ import {
   withPendingLegs,
   withWaypoints,
 } from './legWork'
+import { ignoredPathBansM } from './pathBans'
 import { isGpxOriginal } from './routeAxis'
 import type { Planner, RoutePlannerState } from './state'
 import { mergeSegmentStatsForState, segmentKey } from './stats'
@@ -54,6 +55,10 @@ function withoutLineMarker(s: RoutePlannerState, wpId: string): RoutePlannerStat
   return {
     ...s,
     statsCache,
+    pathBans: s.pathBans && {
+      ...s.pathBans,
+      [segmentKey(joined)]: ignoredPathBansM({ pathBans: s.pathBans, segments: [into, from] }),
+    },
     segments: s.segments.flatMap(seg => (seg === into ? [joined] : seg === from ? [] : [seg])),
   }
 }

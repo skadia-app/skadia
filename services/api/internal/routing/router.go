@@ -72,14 +72,37 @@ type VirtualEndpoint struct {
 	OrigLon float64
 }
 
+// IgnoresPathBans reports the effective choice after checking the profile.
+func (cfg *CostConfig) IgnoresPathBans() bool { return cfg.changedUse != nil }
+
+// Projected endpoints can leave towards either end, even on one-way
+// edges. Never introduce that shortcut on a newly available one-way path.
+func (cfg *CostConfig) isPlace(tags1, tags2 uint64) bool {
+	if cfg.IgnoresPathBans() && graph.DecodeOneway(tags1) && graph.DecodeOnewayBicycle(tags1) && cfg.changedUse(tags1, tags2) {
+		return false
+	}
+	return cfg.EdgeCost(tags1, tags2).isPlace()
+}
+
+// Direct routes and via legs must use the same estimate. Avoid relying on
+// precomputed costs when riding may replace pushing a bike.
+func (r *UnifiedRouter) landmarkEstimate(dst *VirtualEndpoint, cfg *CostConfig) *LandmarkHeuristic {
+	if altDisabled || cfg.IgnoresPathBans() {
+		return nil
+	}
+	meta := r.reader.LandmarkMeta()
+	if meta == nil || meta.LandmarkCount == 0 {
+		return nil
+	}
+	return NewDualLandmarkHeuristic(r.reader, dst.GlobalA, dst.GlobalB, dst.CostA, dst.CostB, SelectLandmarkSet(cfg, meta))
+}
+
 // snapToEdge projects (lat, lon) onto the nearest usable graph edge and
 // returns a VirtualEndpoint with pre-computed partial-edge costs to both
 // adjacent nodes. This is the foundation for sub-edge start/destination
 // placement (edge projection routing).
 func (r *UnifiedRouter) snapToEdge(lat, lon float64, cfg *CostConfig) (*VirtualEndpoint, error) {
-	proj, ok := r.reader.FindNearestEdge(lat, lon, func(tags1, tags2 uint64) bool {
-		return cfg.EdgeCost(tags1, tags2).isPlace()
-	})
+	proj, ok := r.reader.FindNearestEdge(lat, lon, cfg.isPlace)
 	if !ok {
 		return nil, ErrNoRoute
 	}
@@ -393,14 +416,7 @@ func (r *UnifiedRouter) Route(ctx context.Context, req RouteRequest,
 		return result, nil
 	}
 
-	// Dual-destination landmark heuristic (admissible: min over both endpoints).
-	meta := r.reader.LandmarkMeta()
-	setID := SelectLandmarkSet(cfg, meta)
-	var landmarkH *LandmarkHeuristic
-	if !altDisabled && meta != nil && meta.LandmarkCount > 0 {
-		landmarkH = NewDualLandmarkHeuristic(r.reader,
-			dstVE.GlobalA, dstVE.GlobalB, dstVE.CostA, dstVE.CostB, setID)
-	}
+	landmarkH := r.landmarkEstimate(dstVE, cfg)
 
 	// Bidirectional backward search with dual seeds (pruning boundary for Pass0).
 	var bwd *BackwardResult
@@ -568,14 +584,7 @@ func (r *UnifiedRouter) RouteVia(ctx context.Context, waypoints []LatLon,
 			continue
 		}
 
-		// Dual landmark heuristic per leg.
-		meta := r.reader.LandmarkMeta()
-		setID := SelectLandmarkSet(cfg, meta)
-		var landmarkH *LandmarkHeuristic
-		if !altDisabled && meta != nil && meta.LandmarkCount > 0 {
-			landmarkH = NewDualLandmarkHeuristic(r.reader,
-				dstVE.GlobalA, dstVE.GlobalB, dstVE.CostA, dstVE.CostB, setID)
-		}
+		landmarkH := r.landmarkEstimate(dstVE, cfg)
 
 		// Pass 0.
 		res0, err := findRouteUnified(ctx, r.reader, srcVE, dstVE, 0, 0, cfg,
@@ -726,7 +735,7 @@ func (r *UnifiedRouter) nodeHasUsableEdge(nodeID uint64, cfg *CostConfig) bool {
 		if usable {
 			return
 		}
-		if cfg.EdgeCost(ev.Tags1, ev.Tags2).isPlace() {
+		if cfg.isPlace(ev.Tags1, ev.Tags2) {
 			usable = true
 		}
 	})

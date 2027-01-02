@@ -17,7 +17,7 @@ export function useAvailableEngine({ state, patch }: Planner, capabilities: Capa
     const renewed = new Map<symbol, symbol>()
     patch(s =>
       s.routingEngine === 'badrouter' && isNewRoute(s)
-        ? withRenewedTokens({ ...s, routingEngine: 'brouter' }, renewed)
+        ? withRenewedTokens({ ...s, routingEngine: 'brouter', pathBans: null }, renewed)
         : s,
     )
   }, [mustSwitch, patch])

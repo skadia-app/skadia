@@ -117,7 +117,7 @@ describe('AreaTable', () => {
     ])
     const area = row('Region A')
     expect(area).toHaveTextContent('aktuell')
-    expect(area).toHaveTextContent(/Kreisverkehre, gesperrte Wege, Plätze und Regeln für Fähren/)
+    expect(area).toHaveTextContent(/Regeln für Fähren .* Radverbote auf Wegen/)
     expect(row('Region B')).not.toHaveTextContent(/aktuellen Version/)
     expect(row('Region C')).not.toHaveTextContent(/aktuellen Version/)
     expect(h.onAction).not.toHaveBeenCalled()

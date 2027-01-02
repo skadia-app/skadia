@@ -29,7 +29,7 @@ const (
 //
 // An unknown value counts as a missing one, because the tiles do not keep it.
 // Customers pass like everybody else: a route cannot know who is one.
-func (t traveller) useOf(tags1, tags2 uint64, mountainBike, unrideable bool) wayUse {
+func (t traveller) useOf(tags1, tags2 uint64, mountainBike, unrideable, ignorePathBans bool) wayUse {
 	highway := graph.DecodeHighway(tags1)
 	// Motorways stay closed whatever their tags say.
 	if highway == graph.HighwayMotorway || highway == graph.HighwayMotorwayLink {
@@ -38,12 +38,22 @@ func (t traveller) useOf(tags1, tags2 uint64, mountainBike, unrideable bool) way
 	// On a trunk road the general tag is meant for cars.
 	trunk := highway == graph.HighwayTrunk || highway == graph.HighwayTrunkLink
 	general := graph.DecodeAccess(tags1)
-	walking := useByTags(graph.DecodeFoot(tags1), general, trunk)
+	foot := graph.DecodeFoot(tags1)
+	walking := useByTags(foot, general, trunk)
 	if t == onFoot {
 		return walking
 	}
 
 	bicycle := graph.DecodeBicycle(tags1)
+	// Never lift a closure for pedestrians. Customers count as ordinary
+	// traffic elsewhere, but cannot justify an exception here.
+	if t == byBike && ignorePathBans && walking == wayOpen && pathBan(tags1) &&
+		foot != graph.AccessCustomers && general != graph.AccessCustomers {
+		bicycle = graph.AccessUnknown
+		if general == graph.AccessNo {
+			general = graph.AccessUnknown
+		}
+	}
 	riding := useByTags(bicycle, general, trunk)
 	if t == onFootOrByBike {
 		if walking == wayClosed && riding == wayClosed {
@@ -77,6 +87,19 @@ func (t traveller) useOf(tags1, tags2 uint64, mountainBike, unrideable bool) way
 		return pushingUse(riding, walking)
 	}
 	return riding
+}
+
+// pathBan is the complete list of ways on which a plain ban can be
+// ignored. New kinds, unknown kinds and all roads stay outside this list.
+func pathBan(tags1 uint64) bool {
+	if !graph.DecodePlainBan(tags1) {
+		return false
+	}
+	switch graph.DecodeHighway(tags1) {
+	case graph.HighwayPath, graph.HighwayTrack, graph.HighwayFootway, graph.HighwayBridleway, graph.HighwayCycleway:
+		return true
+	}
+	return false
 }
 
 // Only mountain bikes infer rideability from a trail rating (including S0).

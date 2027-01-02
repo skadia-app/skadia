@@ -2941,6 +2941,17 @@
     }
   },
   "routePlanner": {
+    "pathBans": {
+      "label": "Ignorer les interdictions de circuler à vélo sur les chemins",
+      "title": "Ignorer les interdictions de circuler à vélo sur les chemins ?",
+      "warning": "Utilise cette option uniquement si tu connais le chemin et que l’interdiction a été indiquée par erreur. La carte peut se tromper. Respecte les panneaux sur place.",
+      "data": "Seuls les chemins ouverts aux piétons sont concernés. Les chemins fermés à tous, les routes et les voies privées restent exclus.",
+      "limits": "Tu devras peut-être pousser ton vélo. Un nouvel import de la carte est nécessaire.",
+      "confirm": "Ignorer les interdictions à vélo",
+      "active": "Les interdictions de circuler à vélo sur les chemins sont ignorées.",
+      "distance": "Interdictions ignorées sur {{distance}}.",
+      "none": "Aucune interdiction ignorée. Avec une carte ancienne, les interdictions restent en vigueur."
+    },
     "suggestion": {
       "toastFailed": "Suggestion d'itinéraire échouée",
       "calculating": "Calcul en cours...",
@@ -3469,6 +3480,7 @@
         "drawLeg": "Segment tracé",
         "routeLeg": "Segment calculé",
         "shapeLeg": "Segment modelé",
+        "changePathBans": "Prise en compte des interdictions à vélo modifiée",
         "changeProfile": "Profil modifié",
         "changeEngine": "Routeur changé",
         "clear": "Itinéraire effacé",
@@ -15820,7 +15832,7 @@
       "derivedOutdated": "Données dérivées obsolètes"
     },
     "hints": {
-      "olderContent": "Cette zone n’a pas encore été importée avec la version actuelle. Un nouvel import reprend davantage de détails pour la planification d’itinéraires, par exemple les ronds-points, les chemins fermés, les places et les règles des ferries.",
+      "olderContent": "Cette zone n’a pas encore été importée avec la version actuelle. Un nouvel import inclut les règles des ferries et aide à distinguer les chemins interdits aux vélos de ceux fermés à tous.",
       "olderRoutingData": "Les données de routage de cette zone ont été construites avec une version antérieure. Une reconstruction tire davantage des données cartographiques, par exemple les revêtements, les niveaux VTT et les ponts. Elle peut durer plusieurs heures et ne démarre pas d’elle-même.",
       "autoOff": "mises à jour automatiques désactivées",
       "scheduleOff": "mises à jour automatiques désactivées (planification désactivée)",

@@ -3,6 +3,7 @@ import { AlertTriangle, Info } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { RouteSuggestion } from '@/api/routes'
 import type { VariantDescriptor } from '@/api/routes'
+import { PathBanResult } from './PathBanResult'
 import { suggestedLengthM } from '@/hooks/routePlanner/suggestion'
 import { INTERACTIVE_DESCRIPTOR_KEYS } from '@/lib/descriptorFilter'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -122,6 +123,7 @@ function SuggestionList({
                 }
               }}
             >
+              {s.ignored_path_bans_m !== undefined && <PathBanResult metres={s.ignored_path_bans_m} />}
               {/* Row 1: Numeric line — Color dot + Label + Distance + Ascent + Descent + Loop badge + Button */}
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 @lg:flex-nowrap @lg:gap-x-3">
                 {/* Color dot */}

@@ -262,6 +262,7 @@ export interface LandscapePreferences {
 }
 
 export interface RouteSuggestionParams {
+  ignore_path_bans?: boolean
   start: [number, number]
   end?: [number, number]
   round_trip: boolean
@@ -763,6 +764,7 @@ export async function computeInternalRoute(
   config?: ProfileConfig,
   via?: [number, number][],
   signal?: AbortSignal,
+  ignorePathBans = false,
 ): Promise<GeoJSON.FeatureCollection> {
   return apiClient('/routing/route-internal', {
     method: 'POST',
@@ -772,6 +774,7 @@ export async function computeInternalRoute(
       to,
       ...(via && via.length > 0 ? { via } : {}),
       config: config ?? { profile: 'hiking' },
+      ...(ignorePathBans && { ignore_path_bans: true }),
     },
   })
 }
@@ -803,6 +806,7 @@ export interface VariantDescriptor {
 }
 
 export interface RouteSuggestion {
+  ignored_path_bans_m?: number
   variant: number
   profile: string
   profile_id?: string

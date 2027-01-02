@@ -76,3 +76,4 @@
 - Dashboard: latest trip, recent, to do, without lifts, usual HRV = “usual for you” (mean of the 60 days before, not “baseline”). HRV levels = low / unbalanced / balanced, normal range = “normal 55 to 67 ms”, readiness factors = Sleep, HRV, Load, Recovery, measures = Time, Distance, Ascent, Descent.
 - Dashboard, years: week from (counted from 1 January, no calendar week), strongest year, biggest trip, most ascent/descent (of the trips of a week; biggest trip if there is none), first time at the top, around this time.
 - Route planner: ferry = ferry (switch “Allow ferries”, note on the result and kind of way), crossing = the trip on a ferry, loop = suggested round trip.
+- cycling ban on a path = cycling ban on a path (“Ignore cycling bans on paths”).

@@ -1,3 +1,5 @@
+import { bikeProfile } from '@/hooks/routePlanner/pathBans'
+import { PathBanResult } from './PathBanResult'
 import { gpxSaveMessage } from './gpxSaveMessage'
 import { memo, useMemo, useState, useCallback, useLayoutEffect, useRef } from 'react'
 import { AlertTriangle } from 'lucide-react'
@@ -261,6 +263,9 @@ export interface RoutePlannerPanelProps {
   segments: RouteSegment[]
   profileConfig: ProfileConfig
   substituteProfile?: boolean
+  ignorePathBans?: boolean
+  ignoredPathBansM?: number
+  onTogglePathBans?: () => void
   showHeatmap: boolean
   // Routing engine
   routingEngine: 'badrouter' | 'brouter'
@@ -394,6 +399,9 @@ export default function RoutePlannerPanel({
   segments,
   profileConfig,
   substituteProfile,
+  ignorePathBans,
+  ignoredPathBansM,
+  onTogglePathBans,
   showHeatmap,
   routingEngine,
   brouterProfile,
@@ -909,6 +917,19 @@ export default function RoutePlannerPanel({
                   </div>
                 </div>
               )}
+              {!substituteProfile && bikeProfile(profileConfig.profile) && onTogglePathBans && (
+                <div className="border-t border-neutral-100 px-3 dark:border-neutral-800">
+                  <label className="flex min-h-11 items-center gap-2 text-xs text-neutral-700 dark:text-neutral-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="size-4 shrink-0 accent-accent-DEFAULT focus-visible:ring-2 focus-visible:ring-accent-DEFAULT"
+                      checked={!!ignorePathBans}
+                      onChange={onTogglePathBans}
+                    />
+                    {t('routePlanner.pathBans.label')}
+                  </label>
+                </div>
+              )}
               {/* Offroad snap threshold (BadRouter only) */}
               <div className="px-3 py-2 border-t border-neutral-100 dark:border-neutral-800">
                 <div className="space-y-1">
@@ -1012,6 +1033,11 @@ export default function RoutePlannerPanel({
 
         {/* ── Fixed lower area (stats + buttons) ────────────────────────── */}
         <div className="flex-shrink-0 border-t border-neutral-100 dark:border-neutral-800">
+          {ignorePathBans && (
+            <div role="status" className="mx-3 mt-2">
+              <PathBanResult metres={ignoredPathBansM} />
+            </div>
+          )}
           {/* Route statistics */}
           {hasRoute && (
             <div className="mx-3 mt-2 mb-2 rounded-lg bg-neutral-50 dark:bg-neutral-800/60 px-3 py-2 grid grid-cols-2 gap-x-4 gap-y-1">

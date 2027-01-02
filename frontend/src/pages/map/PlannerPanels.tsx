@@ -87,6 +87,9 @@ export function PlannerSidebar({
             waypoints={planner.waypoints}
             segments={planner.segments}
             profileConfig={planner.profile.config}
+            ignorePathBans={planner.ignorePathBans}
+            ignoredPathBansM={planner.ignoredPathBansM}
+            onTogglePathBans={planner.togglePathBans}
             substituteProfile={planner.use.profile === ''}
             showHeatmap={viewMode === 'heatmap'}
             routingEngine={planner.routingEngine}
@@ -178,6 +181,20 @@ export function PlannerDialogs({
   })()
   return (
     <>
+      {planner.pathBanPrompt && (
+        <ConfirmModal
+          title={t('routePlanner.pathBans.title')}
+          message={[
+            t('routePlanner.pathBans.warning'),
+            t('routePlanner.pathBans.data'),
+            t('routePlanner.pathBans.limits'),
+          ]}
+          confirmLabel={t('routePlanner.pathBans.confirm')}
+          confirmClass="bg-accent-DEFAULT hover:bg-accent-600"
+          onClose={planner.pathBanPrompt.cancel}
+          onConfirm={planner.pathBanPrompt.confirm}
+        />
+      )}
       {/* Route Suggestion Dialog */}
       {showSuggestionDialog &&
         routeSuggestionAvailable &&
@@ -197,6 +214,7 @@ export function PlannerDialogs({
             <RouteSuggestionDialog
               start={start}
               startLabel={startLabel}
+              ignorePathBans={planner.ignorePathBans}
               plannerProfile={
                 planner.routingEngine === 'badrouter' && planner.use.profile ? planner.profile.config : undefined
               }

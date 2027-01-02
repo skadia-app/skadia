@@ -197,3 +197,111 @@ describe('useRoutePlanner reads the current state in actions', () => {
     }
   })
 })
+
+describe('path bans belong to one route', () => {
+  const { reset, renderReady } = createCurrentStateFixture()
+  beforeEach(reset)
+
+  it('restores and copies the confirmed choice without a prompt or a new calculation', async () => {
+    const { updateRoute } = await import('@/api/routes')
+    const { result } = await renderReady()
+    const route = makeTestRoute({ profile: 'mtb', routing_engine: 'badrouter' })
+    const line = okRoute([
+      [1, 1],
+      [1.01, 1],
+    ])
+    Object.assign(line.features[0].properties, { ignored_path_bans_m: 32 })
+    computeInternalRouteMock.mockResolvedValue(line)
+    act(() => result.current.loadRoute(route))
+    act(() => result.current.togglePathBans())
+    await act(async () => result.current.pathBanPrompt!.confirm())
+    await act(async () => {
+      await result.current.profile.saveRouteAsync({})
+    })
+    const payload = vi.mocked(updateRoute).mock.calls.at(-1)![1]
+    expect(payload.enrichment?.routing_profile).toMatchObject({
+      profile: 'mtb',
+      ignore_path_bans: true,
+      ignored_path_bans_m: [32],
+    })
+    const saved = makeTestRoute({ ...route, enrichment: payload.enrichment })
+    act(() => result.current.close())
+    await act(async () => result.current.loadRoute(saved))
+    expect(result.current.pathBanPrompt).toBeNull()
+    expect(result.current.ignorePathBans).toBe(true)
+    expect(computeInternalRouteMock).toHaveBeenCalledTimes(1)
+    expect(result.current.ignoredPathBansM).toBe(32)
+    expect(result.current.profile.config).toEqual({ profile: 'mtb' })
+    await act(async () => result.current.profile.setAndRecalculate({ profile: 'hiking' }))
+    expect(result.current.ignorePathBans).toBe(false)
+    act(() => result.current.togglePathBans())
+    expect(result.current.pathBanPrompt).toBeNull()
+    computeInternalRouteMock.mockClear()
+    await act(async () => result.current.loadRouteDraft(saved))
+    expect(result.current.pathBanPrompt).toBeNull()
+    expect(result.current.ignorePathBans).toBe(true)
+    expect(result.current.ignoredPathBansM).toBe(32)
+    expect(computeInternalRouteMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps the existing line while enabling or changing bike profiles but drops it when disabling', async () => {
+    const { result } = await renderReady()
+    const route = makeTestRoute({ profile: 'mtb', routing_engine: 'badrouter' })
+    act(() => result.current.loadRoute(route))
+    computeInternalRouteMock.mockImplementation(() => new Promise(() => {}))
+    act(() => result.current.togglePathBans())
+    await act(async () => result.current.pathBanPrompt!.confirm())
+    expect(result.current.segments[0].geometry).toEqual(route.segments[0].geometry)
+    await act(async () => result.current.profile.setAndRecalculate({ profile: 'gravel' }))
+    expect(result.current.segments[0].geometry).toEqual(route.segments[0].geometry)
+    await act(async () => result.current.togglePathBans())
+    expect(result.current.segments).toHaveLength(0)
+  })
+
+  it('renews a confirmed replacement already in flight when the access rules change', async () => {
+    const { result } = await renderReady()
+    const route = makeTestRoute({ profile: 'gravel', routing_engine: 'badrouter' })
+    route.segments[0].gpx_original = true
+    act(() => result.current.loadRoute(route))
+    computeInternalRouteMock.mockReturnValueOnce(new Promise(() => {}))
+    await act(async () => result.current.profile.setAndRecalculate({ profile: 'mtb' }, { replaceOriginals: true }))
+    const request = computeInternalRouteMock.mock.calls.at(-1)!
+    act(() => result.current.togglePathBans())
+    await act(async () => result.current.pathBanPrompt!.confirm())
+    expect(request[4].aborted).toBe(true)
+    expect(computeInternalRouteMock.mock.calls.at(-1)?.[5]).toBe(true)
+  })
+
+  it('restores a confirmed choice on redo and keeps it when moving a point', async () => {
+    const { result } = await renderReady()
+    act(() => result.current.loadRoute(makeTestRoute({ profile: 'mtb', routing_engine: 'badrouter' })))
+    act(() => result.current.togglePathBans())
+    expect(result.current.ignorePathBans).toBe(false)
+    act(() => result.current.pathBanPrompt!.cancel())
+    expect(computeInternalRouteMock).not.toHaveBeenCalled()
+    const line = okRoute([
+      [1, 1],
+      [1.01, 1],
+    ])
+    Object.assign(line.features[0].properties, { ignored_path_bans_m: 25 })
+    computeInternalRouteMock.mockResolvedValue(line)
+    act(() => result.current.togglePathBans())
+    await act(async () => result.current.pathBanPrompt!.confirm())
+    expect(result.current.ignoredPathBansM).toBe(25)
+    await act(async () => result.current.moveWaypoint('wp1', [1, 1]))
+    expect(computeInternalRouteMock.mock.calls.at(-1)?.[5]).toBe(true)
+    expect(result.current.profile.config).toEqual({ profile: 'mtb' })
+    act(() => result.current.undo())
+    act(() => result.current.undo())
+    expect(result.current.ignorePathBans).toBe(false)
+    const calls = computeInternalRouteMock.mock.calls.length
+    act(() => result.current.redo())
+    expect(result.current.pathBanPrompt).toBeNull()
+    expect(computeInternalRouteMock).toHaveBeenCalledTimes(calls)
+    expect(result.current.ignorePathBans).toBe(true)
+    await act(async () => result.current.togglePathBans())
+    expect(result.current.pathBanPrompt).toBeNull()
+    expect(result.current.ignorePathBans).toBe(false)
+    expect(computeInternalRouteMock.mock.calls.at(-1)?.[5]).toBeUndefined()
+  })
+})

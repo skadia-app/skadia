@@ -37,3 +37,39 @@ func TestBicycleAccess(t *testing.T) {
 		}
 	}
 }
+
+// Older imports cannot tell whether a vehicle restriction was lost. Even a
+// new tile made from those rows must keep the spare bit clear.
+func TestPlainBan(t *testing.T) {
+	for _, tc := range []struct {
+		raw     RawTags
+		details wayDetails
+		want    bool
+	}{
+		{RawTags{Bicycle: "no"}, nil, false},
+		{RawTags{Access: "no"}, wayDetails{"vehicle": "no"}, false},
+		{RawTags{Bicycle: "no"}, wayDetails{"ban_candidate": "1"}, true},
+		{RawTags{Access: "no"}, wayDetails{"ban_candidate": "1"}, true},
+		{RawTags{}, wayDetails{"ban_candidate": "1", "vehicle": "no"}, true},
+		{RawTags{Access: "no", Bicycle: "yes"}, wayDetails{"ban_candidate": "1"}, false},
+		{RawTags{Bicycle: "no"}, wayDetails{"ban_candidate": "1", "vehicle": "private"}, false},
+		{RawTags{Access: "private", Bicycle: "no"}, wayDetails{"ban_candidate": "1"}, false},
+		{RawTags{Bicycle: "private", Access: "no"}, wayDetails{"ban_candidate": "1"}, false},
+		{RawTags{Bicycle: "dismount", Access: "no"}, wayDetails{"ban_candidate": "1"}, false},
+		{RawTags{Bicycle: "no"}, wayDetails{"ban_candidate": "1", "motorroad": "yes"}, false},
+		{RawTags{Bicycle: "unspecified", Access: "no"}, wayDetails{"ban_candidate": "1"}, false},
+		{RawTags{Bicycle: "no", Access: "unspecified"}, wayDetails{"ban_candidate": "1"}, false},
+		{RawTags{Bicycle: "no"}, wayDetails{"ban_candidate": "1", "vehicle": "unspecified"}, false},
+		{RawTags{Bicycle: "no", ViaFerrataScale: "unknown"}, wayDetails{"ban_candidate": "1"}, false},
+	} {
+		raw := tc.raw
+		raw.Highway = "path"
+		raw.applyDetails(tc.details)
+		word := EncodeOSMTags(&raw)
+		for _, v := range []uint64{word, OppositeDirection(word), WithoutDirection(word)} {
+			if DecodeBool(v, 63) != tc.want {
+				t.Errorf("%+v %v: bit 63 = %t", tc.raw, tc.details, !tc.want)
+			}
+		}
+	}
+}

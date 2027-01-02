@@ -244,3 +244,32 @@ func TestRouteViabrouterFailureWithoutGeodataStaysNoRoute(t *testing.T) {
 		t.Fatalf("failure = %+v, want no_route with the router's text", f)
 	}
 }
+
+func TestPathBanRequest(t *testing.T) {
+	h := newTestRoutingHandler(t).Handler
+	for _, tc := range []struct {
+		fields  string
+		enabled bool
+	}{
+		{`"ignore_path_bans":true`, true},
+		{`"config":{"uphill_cost":7},"ignore_path_bans":true`, true},
+		{`"config":{"profile":"trekking","ignore_path_bans":true}`, false},
+		{`"config":{"profile":"hiking"},"ignore_path_bans":true`, false},
+		{`"config":{"profile":"trekking"},"ignore_path_bans":true`, true},
+	} {
+		w := postRouteCalculate(h, `{"from":[48.990,12.100],"to":[48.954,12.154],`+tc.fields+`}`)
+		var fc struct {
+			Features []struct {
+				Properties struct {
+					Metres *float64 `json:"ignored_path_bans_m"`
+				} `json:"properties"`
+			} `json:"features"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &fc); err != nil || len(fc.Features) != 1 {
+			t.Fatalf("invalid result %d: %v", w.Code, err)
+		}
+		if m := fc.Features[0].Properties.Metres; (m != nil) != tc.enabled || m != nil && *m != 0 {
+			t.Errorf("%s: metres %v", tc.fields, m)
+		}
+	}
+}

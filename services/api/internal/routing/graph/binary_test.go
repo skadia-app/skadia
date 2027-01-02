@@ -22,7 +22,7 @@ func TestSerializeDeserializeRoundTrip(t *testing.T) {
 			{From: 1, To: 0, OSMID: 100, Tags: RawTags{Highway: "residential", Surface: "asphalt"}},
 			{From: 1, To: 2, OSMID: 100, Tags: RawTags{Highway: "residential"}},
 			{From: 2, To: 1, OSMID: 100, Tags: RawTags{Highway: "residential"}},
-			{From: 0, To: 3, OSMID: 200, Tags: RawTags{Highway: "path", Oneway: true}},
+			{From: 0, To: 3, OSMID: 200, Tags: RawTags{Highway: "path", Oneway: true, Bicycle: "no", plainBan: true}},
 		},
 		NodeTags:  []uint8{0, BarrierGate, 0, 0},
 		NodeCount: 4,

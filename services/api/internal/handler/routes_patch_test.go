@@ -430,3 +430,18 @@ func TestApplyRoutePatch_ListEntriesDoNotInheritFields(t *testing.T) {
 		t.Errorf("segments = %+v, want one without approach and profile", r.Segments)
 	}
 }
+
+func TestPathBanSettings(t *testing.T) {
+	for _, raw := range []string{`{"profile":"mtb"}`, `{"profile":"mtb","ignore_path_bans":true,"ignored_path_bans_m":[0,1.5]}`} {
+		route := model.PlannedRoute{Profile: "mtb", Enrichment: json.RawMessage(`{"routing_profile":` + raw + `}`)}
+		if err := validateRouteSettings(&route, nil); err != nil {
+			t.Errorf("rejected %s: %v", raw, err)
+		}
+	}
+	for _, raw := range []string{`"ignore_path_bans":1`, `"ignore_path_bans":null`, `"ignored_path_bans_m":[-1]`, `"ignored_path_bans_m":[null]`, `"ignored_path_bans_m":[1e400]`, `"ignored_path_bans_m":"2"`} {
+		route := model.PlannedRoute{Profile: "mtb", Enrichment: json.RawMessage(`{"routing_profile":{"profile":"mtb",` + raw + `}}`)}
+		if validateRouteSettings(&route, nil) == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+}

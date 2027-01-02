@@ -2941,6 +2941,17 @@
     }
   },
   "routePlanner": {
+    "pathBans": {
+      "label": "Ignora i divieti di transito in bici sui sentieri",
+      "title": "Ignorare i divieti di transito in bici sui sentieri?",
+      "warning": "Usa questa opzione solo se conosci il sentiero e il divieto è stato indicato per errore. La mappa può essere sbagliata. Rispetta i cartelli sul posto.",
+      "data": "Vale solo per i sentieri aperti ai pedoni. Restano esclusi i sentieri chiusi a tutti, le strade e le vie private.",
+      "limits": "Potresti dover spingere la bici. Serve una nuova importazione della mappa.",
+      "confirm": "Ignora i divieti per le bici",
+      "active": "I divieti di transito in bici sui sentieri vengono ignorati.",
+      "distance": "Divieti ignorati per {{distance}}.",
+      "none": "Nessun divieto ignorato. Con mappe meno recenti i divieti restano in vigore."
+    },
     "suggestion": {
       "toastFailed": "Suggerimento percorso non riuscito",
       "calculating": "Calcolo in corso...",
@@ -3469,6 +3480,7 @@
         "drawLeg": "Segmento disegnato",
         "routeLeg": "Segmento calcolato",
         "shapeLeg": "Segmento modellato",
+        "changePathBans": "Gestione dei divieti per le bici modificata",
         "changeProfile": "Profilo modificato",
         "changeEngine": "Router cambiato",
         "clear": "Percorso svuotato",
@@ -15820,7 +15832,7 @@
       "derivedOutdated": "Dati derivati obsoleti"
     },
     "hints": {
-      "olderContent": "Questa zona non è ancora stata importata con la versione attuale. Una nuova importazione riprende più dettagli per la pianificazione dei percorsi, per esempio rotatorie, vie chiuse, piazze e regole dei traghetti.",
+      "olderContent": "Questa zona non è ancora stata importata con la versione attuale. Una nuova importazione include le regole dei traghetti e aiuta a distinguere i sentieri vietati alle bici da quelli chiusi a tutti.",
       "olderRoutingData": "I dati di routing di questa zona sono stati creati con una versione precedente. Una ricostruzione ricava di più dai dati cartografici, per esempio fondo, gradi MTB e ponti. Può richiedere diverse ore e non parte da sola.",
       "autoOff": "aggiornamenti automatici disattivati",
       "scheduleOff": "aggiornamenti automatici disattivati (pianificazione disattivata)",

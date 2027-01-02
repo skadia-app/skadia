@@ -49,7 +49,13 @@ function withoutLines(s: RoutePlannerState, keys: ReadonlySet<string>, waypoints
   const segments = segmentsInWaypointOrder(kept, waypoints)
   if (segments.length === s.segments.length && segments.every((segment, i) => segment === s.segments[i])) return s
   const statsCache = without(s.statsCache, keys)
-  return { ...s, segments, statsCache, routeStats: completeStats(segments, statsCache) }
+  return {
+    ...s,
+    segments,
+    statsCache,
+    pathBans: s.pathBans && without(s.pathBans, keys),
+    routeStats: completeStats(segments, statsCache),
+  }
 }
 
 /** The error of a saved line refers to that line and its waypoints. */
@@ -266,6 +272,17 @@ const replacedDrawings = (s: RoutePlannerState) => {
   return openLegs(s).filter(key => drawn.has(key))
 }
 
+// A pending replacement of a GPX original keeps its confirmation, but
+// its old answer must not cross a change in access rules.
+export function withPathBanChoice(s: RoutePlannerState, enabled: boolean): RoutePlannerState {
+  if (Boolean(s.pathBans) === enabled) return s
+  return {
+    ...withRenewedTokens(s, new Map()),
+    pathBans: enabled ? Object.fromEntries(s.segments.map(leg => [segmentKey(leg), 0])) : null,
+    lineProfile: undefined,
+  }
+}
+
 /** Originals keep their lines until replaced. Drawings stay unless a way is to replace them. */
 export function withRecalculation(
   s: RoutePlannerState,
@@ -298,6 +315,7 @@ export function wouldRecalculateEngine(
   routingEngine: RoutePlannerState['routingEngine'],
 ): boolean {
   if (s.routingEngine === routingEngine) return false
+  if (s.pathBans) return true
   const replaced = replacedDrawings(s)
   const isCurrent = !s.dirtyEngines[routingEngine] && openLegs(s).length === replaced.length
   return !(s.loadedRoute !== null && s.segments.length > 0 && isCurrent)
@@ -310,7 +328,7 @@ export function withRoutingEngine(
   replaceOriginals = false,
 ) {
   if (s.routingEngine === routingEngine) return s
-  const next = { ...s, routingEngine }
+  const next = { ...withPathBanChoice(s, false), routingEngine }
   const replaced = replacedDrawings(s)
   return !wouldRecalculateEngine(s, routingEngine)
     ? withPendingLegs(next, replaced)
@@ -340,6 +358,7 @@ export function withRoutedLeg(
   token: symbol,
   segment: RouteSegment,
   stats: RouteStats | null,
+  ignoredM?: number,
 ): RoutePlannerState {
   const key = segmentKey(segment)
   if (!isPending(s, key, token)) return s
@@ -350,6 +369,7 @@ export function withRoutedLeg(
   const routed: RoutePlannerState = {
     ...next,
     lineProfile: plannerProfile(s),
+    pathBans: s.pathBans && { ...s.pathBans, [key]: ignoredM },
     substituteProfiles: { ...s.substituteProfiles, [s.routingEngine]: false },
     // In a saved state, the leg had failed and was tried again. The server does not have its line.
     savedRevision: null,
