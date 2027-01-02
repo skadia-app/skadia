@@ -44,6 +44,7 @@
   "node_modules/decode-named-character-reference",
   "node_modules/dequal",
   "node_modules/devlop",
+  "node_modules/earcut",
   "node_modules/echarts",
   "node_modules/echarts/node_modules/tslib",
   "node_modules/es-toolkit",

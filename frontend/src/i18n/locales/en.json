@@ -6219,6 +6219,20 @@
       "createRule": "Create rule"
     },
     "editor": {
+      "preview": {
+        "showTrips": "Show my trips",
+        "tripsLoading": "Loading trips…",
+        "area": "Others do not see your trips inside the gray area.",
+        "trips": "They never see private trips. Virtual trips and trips excluded from the heatmap are missing on this map.",
+        "inactive": "This zone is inactive and hides nothing until you activate it.",
+        "open": "You see what the zone hides as soon as the polygon is closed.",
+        "unsavedZone": "The new zone applies as soon as you save it.",
+        "unsavedShape": "The previous shape applies until you save.",
+        "crossing": "The lines of the polygon cross. What it hides cannot be shown, and parts may stay unprotected.",
+        "otherCrossing": "The lines of another zone cross. Only its border is shown here.",
+        "tripsIncomplete": "Some of your trips could not be loaded.",
+        "zonesFailed": "Your other zones could not be loaded and are missing on this map."
+      },
       "created": "Zone created",
       "createFailed": "Zone could not be created",
       "updated": "Zone updated",

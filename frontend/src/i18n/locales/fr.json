@@ -6219,6 +6219,20 @@
       "createRule": "Créer la règle"
     },
     "editor": {
+      "preview": {
+        "showTrips": "Afficher mes sorties",
+        "tripsLoading": "Chargement des sorties…",
+        "area": "Dans la zone grise, les autres ne voient pas tes sorties.",
+        "trips": "Ils ne voient de toute façon pas tes sorties privées. Les sorties virtuelles et celles exclues de la heatmap n'apparaissent pas sur cette carte.",
+        "inactive": "Cette zone est désactivée et ne masque rien tant que tu ne l'actives pas.",
+        "open": "Tu verras ce que la zone masque dès que le polygone sera fermé.",
+        "unsavedZone": "La nouvelle zone s'applique dès que tu l'enregistres.",
+        "unsavedShape": "La forme précédente s'applique jusqu'à l'enregistrement.",
+        "crossing": "Les lignes du polygone se croisent. Impossible de montrer ce qu'il masque, et certaines parties peuvent rester sans protection.",
+        "otherCrossing": "Les lignes d'une autre zone se croisent. Seul son contour est affiché ici.",
+        "tripsIncomplete": "Certaines de tes sorties n'ont pas pu être chargées.",
+        "zonesFailed": "Tes autres zones n'ont pas pu être chargées et n'apparaissent pas sur cette carte."
+      },
       "created": "Zone créée",
       "createFailed": "La zone n'a pas pu être créée",
       "updated": "Zone mise à jour",

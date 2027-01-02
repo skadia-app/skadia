@@ -15,6 +15,8 @@ interface ShapeLayerStyle {
   polygon?: boolean
   dash?: number[]
   antialias?: boolean
+  /** False when the area is marked in another way. */
+  filled?: boolean
 }
 
 function addShapePair(
@@ -26,7 +28,7 @@ function addShapePair(
   if (!map.getSource(id)) map.addSource(id, { type: 'geojson', data: data() })
   const fill = `${id}-fill`
   const line = `${id}-${style.polygon ? 'line' : 'border'}`
-  if (!map.getLayer(fill))
+  if (style.filled !== false && !map.getLayer(fill))
     map.addLayer({
       id: fill,
       type: 'fill',
@@ -63,18 +65,20 @@ export function addZoneShapeLayers(
   radius: number,
   color: string,
   circleLineOpacity: number,
-  antialias = false,
+  { antialias = false, filled = true }: Pick<ShapeLayerStyle, 'antialias' | 'filled'> = {},
 ) {
   addShapePair(map, `${prefix}-circle`, () => circlePolygon(center, radius), {
     color,
     visible: visibility(mode, 'circle'),
     lineOpacity: circleLineOpacity,
+    filled,
   })
   addShapePair(map, `${prefix}-polygon`, emptyFeatures, {
     color,
     visible: visibility(mode, 'polygon'),
     lineOpacity: 0.7,
     polygon: true,
+    filled,
     antialias,
     dash: [3, 2],
   })
@@ -90,9 +94,9 @@ export function addHolePreviewDrawing(map: maplibregl.Map, mode: ShapeMode) {
   })
 }
 
-export function setCircleDrawing(map: maplibregl.Map, id: string, center: Point, radius: number) {
+export function setCircleDrawing(map: maplibregl.Map, id: string, center: Point, radius: number, corners?: number) {
   const source = map.getSource(id) as maplibregl.GeoJSONSource | undefined
-  source?.setData(circlePolygon(center, radius))
+  source?.setData(circlePolygon(center, radius, corners))
 }
 
 export function closeDrawingRing(points: Point[]): Point[] {

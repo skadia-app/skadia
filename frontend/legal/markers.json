@@ -1,6 +1,7 @@
 {
   "node_modules/@radix-ui/utils": "4a328c6ddb2d9a853422dc103dac1114cd1e793e009b72ec98be25cbeb9e9226",
   "node_modules/@tanstack/query-core": "cd3be5efcc37bbe62bcf4861fd51370d80b9eb696e432afdba60508904bfe80b",
+  "node_modules/earcut": "668418144aec6375f323ca494be727e5d7e1bd1f9ea3ddd2538ace9707a3cb84",
   "node_modules/echarts": "263a220fd40beb90a6c7c3e0fc08e2128f8266b77bd99aee23d5c9c0b6dd69d3",
   "node_modules/echarts/node_modules/tslib": "424de7b1d921d5112cce7b85810df6d596d69f024d6c97e995d062a2110e5cae",
   "node_modules/lucide-react": "9989f8d382a4835585e737cce3e26f0ea687b695e7f0fe06b54666f1b8b6ee9a",

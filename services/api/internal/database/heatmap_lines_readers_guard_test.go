@@ -50,6 +50,7 @@ var heatmapLinesPlaces = map[string]string{
 	"services/martin/config.yaml":                                                "tile source behind the tile proxy",
 	"scripts/cleanup_heatmap_teleport.sql":                                       "removes rows by hand",
 	"frontend/src/lib/mapHeatmap.ts":                                             "address of the tiles for the signed-in account",
+	"frontend/src/hooks/useZonePreview.ts":                                       "the owner draws a zone over the own trips",
 	"frontend/src/pages/map/activityLayers.ts":                                   "name of the layer in those tiles",
 }
 
