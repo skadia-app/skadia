@@ -95,6 +95,12 @@ func TestMigration_HeatmapLinesMvtActivityID_LiveMVT(t *testing.T) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// A later migration moved the body into another function. Undo it first.
+	_, sharedDown := migrationSQLFilesByTopic(t, "map_for_others")
+	if _, err := tx.Exec(ctx, sharedDown); err != nil {
+		t.Fatalf("undo map_for_others: %v", err)
+	}
+
 	var def string
 	if err := tx.QueryRow(ctx, `SELECT pg_get_functiondef('heatmap_lines_mvt(integer,integer,integer,json)'::regprocedure)`).Scan(&def); err != nil {
 		t.Fatalf("read heatmap_lines_mvt definition: %v", err)

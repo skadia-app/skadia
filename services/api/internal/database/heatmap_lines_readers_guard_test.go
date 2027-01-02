@@ -31,6 +31,8 @@ import (
 var heatmapLinesObjects = map[string]string{
 	"function skadia_map_matches":        "checks line availability within the requested account when choosing a device",
 	"function skadia_filtered_map_lines": "does not limit the account: every caller has to add user_id = ...",
+	"function skadia_map_shared_matches": "names which of the account's trips on its map are released",
+	"function skadia_map_tile":           "limits the rows to the account it is asked for; only the account itself may ask. For the view of others it leaves out private zones and trips that are not released",
 	"function heatmap_lines_mvt":         "limits the rows to user_id of the parameters, which the tile proxy sets to the signed-in account",
 }
 
@@ -47,6 +49,8 @@ var heatmapLinesPlaces = map[string]string{
 	"services/api/internal/database/map_search.sql":                              "the owner searches the map",
 	"services/api/internal/database/map_search_allowed.sql":                      "the owner searches the map",
 	"services/api/internal/database/map_passage_source.sql":                      "the owner compares passages on the map",
+	"services/api/internal/database/shared_map_db.go:sharedMapSummarySQL":        "counts the account's own trips and the released ones",
+	"services/api/internal/database/shared_map_db.go:SharedMapTile":              "the owner looks at the own map without what others do not see",
 	"services/martin/config.yaml":                                                "tile source behind the tile proxy",
 	"scripts/cleanup_heatmap_teleport.sql":                                       "removes rows by hand",
 	"frontend/src/lib/mapHeatmap.ts":                                             "address of the tiles for the signed-in account",

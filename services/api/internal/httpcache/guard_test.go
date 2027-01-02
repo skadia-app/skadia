@@ -47,6 +47,7 @@ var policyWriters = map[string]allowance{
 	"internal/handler/map_viewport.go":                   {1, "map preferences"},
 	"internal/handler/offline_basemap.go":                {4, "basemap revisions and tiles"},
 	"internal/handler/route_photos.go":                   {1, "route photos"},
+	"internal/handler/shared_map.go":                     {2, "what others see of an account's map: counts and tiles"},
 	"internal/handler/summits.go":                        {1, "summit tile version"},
 	"internal/handler/tile_proxy.go":                     {3, "map tiles, catalog, TileJSON and errors"},
 	"internal/handler/workshop.go":                       {1, "workshop answers"},

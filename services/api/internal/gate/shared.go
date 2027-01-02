@@ -11,7 +11,7 @@ import (
 var ErrBusy = errors.New("gate: busy")
 
 // Shared admits requests for costly work that all users share, such as pictures
-// of an area. A user does one at a time and holds few places among those that
+// of an area. A user does few at a time and holds few places among those that
 // wait. It is safe for concurrent use.
 type Shared struct {
 	users   *Gate[string]
@@ -22,6 +22,7 @@ type Shared struct {
 // SharedLimits are the limits of a Shared gate.
 type SharedLimits struct {
 	AtOnce         int // for all users together
+	PerUser        int // at once; 0 means one
 	Waiting        int // for all users together
 	WaitingPerUser int
 	Timeout        time.Duration // the longest wait
@@ -30,7 +31,7 @@ type SharedLimits struct {
 // NewShared returns a gate with the limits.
 func NewShared(l SharedLimits) *Shared {
 	return &Shared{
-		users:   New[string](1, l.WaitingPerUser),
+		users:   New[string](max(1, l.PerUser), l.WaitingPerUser),
 		all:     New[struct{}](l.AtOnce, l.Waiting),
 		timeout: l.Timeout,
 	}
