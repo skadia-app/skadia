@@ -12,8 +12,7 @@ import type { UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
 interface MapLayerPickerProps {
   catalog: UseBaseMapStyleResult
   setBaseStyle: (style: BaseStyle) => void
-  /** The layers above the base map, none for a map without them. */
-  panel?: LayerPanelState
+  panel: LayerPanelState
   baseStylesCollapsed: boolean
   baseStylesFullRowRef: RefObject<HTMLDivElement | null>
   /** The row shown while the base styles are collapsed. */
@@ -55,7 +54,7 @@ export function MapLayerPicker({
     return () => document.removeEventListener('keydown', handleEscape)
   }, [layerMenuOpen, layerPanelOpen])
 
-  const panelProps = panel && { ...panel, open: layerPanelOpen, onOpenChange: setLayerPanelOpen }
+  const panelProps = { ...panel, open: layerPanelOpen, onOpenChange: setLayerPanelOpen }
 
   const choices = baseMapChoices(baseLayers, disabledLayers)
 
@@ -101,20 +100,16 @@ export function MapLayerPicker({
         className={`absolute bottom-[var(--map-controls-bottom,1rem)] left-4 z-20 max-w-[calc(100%-2rem)] flex items-stretch shadow-md ${baseStylesCollapsed ? 'invisible pointer-events-none' : ''}`}
       >
         {/* Scrollable base-layer area — overflow-hidden kept here so LayerPanel can overflow upward */}
-        <div
-          className={`${panelProps ? 'rounded-l-lg' : 'rounded-lg'} overflow-hidden border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm flex-shrink min-w-0`}
-        >
+        <div className="rounded-l-lg overflow-hidden border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm flex-shrink min-w-0">
           <div className="flex overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <MapLayerRow layers={choices}>{layer => renderOption(layer, false)}</MapLayerRow>
           </div>
         </div>
         {/* LayerPanel — sibling outside overflow-hidden so its dropdown can overflow upward.
             No blur here: it would tie the dropdown to the button instead of the row. */}
-        {panelProps && (
-          <div className="border border-l-0 border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 rounded-r-lg flex-shrink-0">
-            <LayerPanel {...panelProps} />
-          </div>
-        )}
+        <div className="border border-l-0 border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 rounded-r-lg flex-shrink-0">
+          <LayerPanel {...panelProps} />
+        </div>
       </div>
       {baseStylesCollapsed && (
         <div className="absolute bottom-[var(--map-controls-bottom,1rem)] left-4 z-20 flex max-w-[calc(100%-2rem)] flex-wrap items-end gap-1">
@@ -132,7 +127,7 @@ export function MapLayerPicker({
                 {layer => renderOption(layer, true)}
               </MapLayerSections>
             </RowMenu>
-            {panelProps && <LayerPanel buttonRounded {...panelProps} />}
+            <LayerPanel buttonRounded {...panelProps} />
           </div>
           {children}
         </div>

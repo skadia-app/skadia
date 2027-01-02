@@ -1,4 +1,4 @@
-import { useState, type ReactNode, type Ref, type RefObject } from 'react'
+import { useState, type ReactNode, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TerraIncognitaCoverage } from '@/api/terraIncognita'
 import { RowMenu } from '@/components/map/RowMenu'
@@ -20,22 +20,10 @@ interface ViewModePickerProps extends ViewChoiceProps {
   isMapTilesLoading: boolean
   terraIncognitaFetching?: boolean
   terraIncognitaData?: TerraIncognitaCoverage
-  /** What the map shows right now, or why it cannot show it. */
+  /** What the map shows right now. */
   notice?: string | null
   /** Further controls above the view modes. */
   children?: ReactNode
-}
-
-/** Whether the focus was on the view that is shown, in buttons or a menu that are gone now, or nowhere. */
-export function focusLost(group: RefObject<HTMLElement | null>) {
-  const focused = document.activeElement
-  return !focused || focused === document.body || !!group.current?.contains(focused)
-}
-
-/** Puts the focus on the view that is shown, where the pressed button went away with its map. */
-export function focusView(group: RefObject<HTMLElement | null>, menu: RefObject<HTMLElement | null>) {
-  const button = menu.current ?? group.current?.querySelector<HTMLElement>('[aria-pressed=true]')
-  button?.focus({ preventScroll: true })
 }
 
 function useViewLabels(): Record<MapView, string> {
@@ -50,7 +38,7 @@ function useViewLabels(): Record<MapView, string> {
 }
 
 /** The views as a menu, for a map that is too narrow for the buttons. */
-export function ViewModeMenu({ view, onSelect, buttonRef }: ViewChoiceProps & { buttonRef?: Ref<HTMLButtonElement> }) {
+export function ViewModeMenu({ view, onSelect }: ViewChoiceProps) {
   const { t } = useTranslation()
   const labels = useViewLabels()
   const [open, setOpen] = useState(false)
@@ -59,7 +47,6 @@ export function ViewModeMenu({ view, onSelect, buttonRef }: ViewChoiceProps & { 
       title={t('map.viewModes.label')}
       open={open}
       onOpenChange={setOpen}
-      buttonRef={buttonRef}
       label={<span className="truncate">{labels[view]}</span>}
     >
       {(['off', 'tracks', 'heatmap', 'shared', 'terra_incognita'] as const).map(choice => (
@@ -150,6 +137,10 @@ export function ViewModePicker({
         {notice && (
           <p className="rounded-lg bg-neutral-800/90 px-3 py-1.5 text-center text-xs font-medium text-white shadow-md dark:bg-neutral-100/95 dark:text-neutral-900">
             {notice}
+            {/* Only the heatmap shows what others see. */}
+            {view === 'shared' && (
+              <span className="block font-normal opacity-80">{t('map.sharedView.otherLayers')}</span>
+            )}
           </p>
         )}
       </div>

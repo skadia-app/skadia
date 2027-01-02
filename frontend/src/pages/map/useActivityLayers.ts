@@ -7,6 +7,7 @@ import { fetchTerraIncognita } from '@/api/terraIncognita'
 import { removeTerraIncognitaLayers, addTerraIncognitaLayers } from '@/lib/mapTerraIncognita'
 import type { MapFilterState, ViewMode } from '@/lib/mapFilterState'
 import type { MapRef } from './mapRef'
+import { useSharedHeatmap } from './useSharedHeatmap'
 import { reconcileMapLayerOrder, type LayerOrderRef } from './mapLayerOrder'
 import {
   activityOpacityScale,
@@ -23,6 +24,8 @@ interface ActivityLayerOptions {
   currentUserId: string
   filters: MapFilterState
   viewMode: ViewMode
+  /** Whether the heatmap shows what others may see. */
+  shared?: boolean
   searching?: boolean
   highlightedTrackIds: readonly string[]
   globalSportColors: Record<string, string>
@@ -35,6 +38,7 @@ export function useActivityLayers({
   currentUserId,
   filters,
   viewMode,
+  shared = false,
   searching,
   highlightedTrackIds,
   globalSportColors,
@@ -45,6 +49,14 @@ export function useActivityLayers({
     filters,
     searching,
   )
+  const { tileUrl: sharedTileUrl, notice: sharedNotice } = useSharedHeatmap({
+    mapRef,
+    styleVersion,
+    userId: currentUserId,
+    active: shared,
+    filters,
+    own: { teleportThresholdM, revision: searchSettings.revision, waiting },
+  })
   const { data: terraIncognitaData, isFetching: terraIncognitaFetching } = useQuery({
     queryKey: ['terra-incognita'],
     queryFn: () => fetchTerraIncognita(),
@@ -64,13 +76,15 @@ export function useActivityLayers({
     if (!map || !styleVersion) return
     removeOverlayLayers(map)
     removeTerraIncognitaLayers(map)
+    // The address of the own tiles also changes when trips do, which then asks for the shared ones again.
+    const shownUrl = shared ? sharedTileUrl : tileUrl
     if (viewMode === 'terra_incognita') {
       if (rings?.length) addTerraIncognitaLayers(map, rings)
-    } else if (viewMode !== 'off' && tileUrl) {
-      addLayers(map, viewMode, tileUrl)
+    } else if (viewMode !== 'off' && shownUrl) {
+      addLayers(map, viewMode, shownUrl)
     }
     if (applyOrderRef) reconcileMapLayerOrder(map, applyOrderRef.current)
-  }, [mapRef, applyOrderRef, styleVersion, rings, viewMode, tileUrl])
+  }, [mapRef, applyOrderRef, styleVersion, rings, viewMode, tileUrl, shared, sharedTileUrl])
 
   useEffect(() => {
     const map = mapRef.current
@@ -102,5 +116,12 @@ export function useActivityLayers({
     }
     applyTrackHighlight(map, highlightedTrackIds)
   }, [mapRef, highlightedTrackIds, viewMode, filters.opacity, styleVersion])
-  return { teleportThresholdM, searchSettings, waitingForTiles: waiting, terraIncognitaData, terraIncognitaFetching }
+  return {
+    teleportThresholdM,
+    searchSettings,
+    waitingForTiles: waiting,
+    sharedNotice,
+    terraIncognitaData,
+    terraIncognitaFetching,
+  }
 }

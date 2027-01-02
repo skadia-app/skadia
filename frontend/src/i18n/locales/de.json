@@ -1193,20 +1193,17 @@
     "terraIncognitaDiscovered": "{{area}} km² entdeckt",
     "sharedView": {
       "own": "Meine Heatmap",
-      "title": "Was andere sehen",
-      "count_one": "Was andere sehen: {{shared}} von {{total}} Tour",
-      "count_other": "Was andere sehen: {{shared}} von {{total}} Touren",
+      "title": "Heatmap: was andere sehen",
+      "count_one": "Heatmap: was andere sehen ({{shared}} von {{total}} Tour)",
+      "count_other": "Heatmap: was andere sehen ({{shared}} von {{total}} Touren)",
+      "otherLayers": "Die übrigen Ebenen sind deine eigenen.",
       "filteredOut": "Deine Filter schließen alle Touren aus.",
       "noTrips": "Auf deiner Karte sind noch keine Touren.",
       "failed": "Es ließ sich nicht feststellen, was andere sehen.",
       "incomplete": "Die Karte ist nicht vollständig geladen.",
-      "blockedBy": "Was andere sehen: erst möglich, wenn „{{tool}}“ geschlossen ist.",
-      "blocked": "Was andere sehen: erst möglich, wenn das offene Werkzeug geschlossen ist.",
-      "notReady": "Die Karte ist noch nicht bereit.",
       "stateOwn": "Meine Heatmap, erste von zwei Ansichten",
-      "stateShared": "Was andere sehen, zweite von zwei Ansichten",
-      "switch": "Noch einmal klicken, um zwischen deiner Heatmap und dem, was andere sehen, zu wechseln",
-      "filters": "Die Filter deiner Karte gelten auch hier. Ändern kannst du sie in deiner eigenen Ansicht."
+      "stateShared": "Heatmap: was andere sehen, zweite von zwei Ansichten",
+      "switch": "Noch einmal klicken, um zwischen deiner Heatmap und der Heatmap, wie andere sie sehen, zu wechseln"
     },
     "viewModes": {
       "label": "Ansicht",
