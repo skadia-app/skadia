@@ -65,14 +65,13 @@ describe('invalidateQueriesForCompletedJob', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-track-summary', 'activity-1'] })
   })
 
-  it('refreshes the lift candidates and their inspector after a single-activity recompute', () => {
+  it('refreshes the lift candidates after a single-activity recompute', () => {
     const queryClient = new QueryClient()
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
 
     invalidateQueriesForCompletedJob(queryClient, makeJob({ job_type: 'activity_recompute', entity_id: 'activity-1' }))
 
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['lift-candidates', 'activity-1'] })
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['lift-candidates-inspector', 'activity-1'] })
   })
 
   it.each(['activity_recompute', 'activity_recompute_all'])(
@@ -104,7 +103,6 @@ describe('invalidateQueriesForCompletedJob', () => {
         ['activity-sensors', 'activity-1'],
         ['activity-track-summary', 'activity-1'],
         ['lift-candidates', 'activity-1'],
-        ['lift-candidates-inspector', 'activity-1'],
         ['activity-value-check', 'activity-1'],
         ['activity-value-check-status', 'activity-1'],
       ])
@@ -771,6 +769,20 @@ describe('useActiveJobs job transitions', () => {
       expect(notification).not.toHaveBeenCalled()
     },
   )
+
+  it.each([
+    ['running', 'completed'],
+    ['running', 'failed'],
+    ['unseen', 'completed'],
+    ['unseen', 'failed'],
+  ] as const)('reloads the lifts after a detection that was %s and %s', async (before, status) => {
+    const job = makeJob({ job_type: 'lift_recompute', entity_id: 'activity-1', status: 'running' })
+    const { invalidateSpy, push } = await setupHook(before === 'running' ? [job] : [])
+    invalidateSpy.mockClear()
+    await push([{ ...job, status }])
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity', 'activity-1'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['lift-candidates', 'activity-1'] })
+  })
 
   it('a completed real run notifies and refreshes; a completed dry run only notifies', async () => {
     const { invalidateSpy, push } = await setupHook([

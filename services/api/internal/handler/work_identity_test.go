@@ -289,7 +289,12 @@ func TestDirectLiftWork(t *testing.T) {
 		if err := pool.QueryRow(ctx, "SELECT id FROM background_jobs WHERE user_id=$1 AND job_type='lift_recompute' ORDER BY started_at DESC LIMIT 1", e.userID).Scan(&job); err != nil {
 			t.Fatal(err)
 		}
-		if status := waitForJobEnd(t, pool, job); status != "completed" {
+		// The activity has no recording, so a detection cannot run.
+		want := "completed"
+		if enabled {
+			want = "failed"
+		}
+		if status := waitForJobEnd(t, pool, job); status != want {
 			t.Fatal(enabled, status)
 		}
 	}

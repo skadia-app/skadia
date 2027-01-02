@@ -53,14 +53,12 @@ import { featureAvailable } from '@/lib/deploymentCapabilities'
 
 export function shouldRenderLiftSection(
   activity: Pick<Activity, 'lift_count' | 'lift_detection_osm_override' | 'lift_detection_heuristic_override'>,
-  unreviewedCandidateCount: number,
+  candidateCount: number,
   candidatesFailed = false,
 ): boolean {
   const detectionDisabledForActivity =
     activity.lift_detection_osm_override === false && activity.lift_detection_heuristic_override === false
-  return (
-    (activity.lift_count ?? 0) > 0 || unreviewedCandidateCount > 0 || detectionDisabledForActivity || candidatesFailed
-  )
+  return (activity.lift_count ?? 0) > 0 || candidateCount > 0 || detectionDisabledForActivity || candidatesFailed
 }
 
 export default function ActivityDetailPage() {
@@ -336,7 +334,7 @@ export default function ActivityDetailPage() {
       <IntervalSection activityId={activity.id} sportType={activity.sport_type} />
 
       {/* Lift rides */}
-      {shouldRenderLiftSection(activity, unreviewedLiftCandidateCount, liftCandidatesFailed) ? (
+      {shouldRenderLiftSection(activity, liftCandidates?.length ?? 0, liftCandidatesFailed) ? (
         <LiftSection
           activity={activity}
           onToggleExclude={async v => {

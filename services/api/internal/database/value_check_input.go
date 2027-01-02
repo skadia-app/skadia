@@ -487,10 +487,10 @@ func loadValueCheckWindowContext(ctx context.Context, q Querier, activityID stri
 	}
 
 	liftRows, err := q.Query(ctx, `
-		SELECT started_at, ended_at
-		FROM activity_lift_candidates
-		WHERE activity_id = $1 AND NOT rejected_by_user
-		ORDER BY started_at`, activityID)
+		SELECT l.started_at, l.ended_at
+		FROM activity_lift_candidates l
+		WHERE l.activity_id = $1 AND `+liftNotRejectedSQL("l")+`
+		ORDER BY l.started_at`, activityID)
 	if err != nil {
 		return nil, nil, false, fmt.Errorf("value check lifts query: %w", err)
 	}
@@ -549,7 +549,7 @@ func loadValueCheckSiblingKeys(ctx context.Context, q Querier, activityID string
 			SELECT array_agg(l.started_at ORDER BY l.started_at) AS starts,
 			       array_agg(l.ended_at ORDER BY l.started_at) AS ends
 			FROM activity_lift_candidates l
-			WHERE l.activity_id = a.id AND NOT l.rejected_by_user
+			WHERE l.activity_id = a.id AND `+liftNotRejectedSQL("l")+`
 		) lf
 		ORDER BY sib.activity_id`, activityID, valueCheckMaxSiblings, valueCheckEventTimer)
 	if err != nil {

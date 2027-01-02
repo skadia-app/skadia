@@ -55,6 +55,17 @@ type liftRun struct {
 	// the run removes them also if the sport has no lifts, and it waits for
 	// another run instead of relying on its result.
 	replace bool
+	// require says that the user asked for this detection: it waits for another
+	// run, too, but if it cannot detect any lifts, it fails with ErrNoLiftDetection
+	// and leaves the stored ones alone.
+	require bool
+	// onlyLift is the id of a stored lift from map data. The run only stores the
+	// ride of this lift and changes no other one. Without the detection from map
+	// data it fails like with require.
+	onlyLift string
+	// discardDecisions forgets which lifts the user confirmed or rejected. That
+	// happens together with storing the lifts found, never without them.
+	discardDecisions bool
 	// derivedFollows says that the caller recomputes the results derived from
 	// the stream afterwards, bulk that it runs over many activities.
 	derivedFollows, bulk bool
@@ -93,6 +104,11 @@ type liftResult struct {
 	// liftRangesQueued records derived work already queued by the replacement.
 	liftRangesQueued bool
 }
+
+// ErrNoLiftDetection is the result of a required detection (liftRun.require) that
+// cannot run: it is switched off for the activity, or there is nothing to detect
+// lifts in or with.
+var ErrNoLiftDetection = errors.New("lift detection cannot run for the activity")
 
 // liftLockWait is how long a run that has to replace the lifts waits for another.
 const liftLockWait = time.Minute
@@ -150,8 +166,7 @@ func replaceStreamLifts(
 	// Without this lock, two callers (e.g. cron retry + manual retry, or two
 	// stream-enrichment pipeline runs) can race on the DELETE → INSERT
 	// sequence below. That race produces duplicated rows on the audit-row
-	// path (lookupCanonicalSegmentEffortIDTx's `ORDER BY created_at DESC LIMIT
-	// 1` becomes non-deterministic) and orphaned segment_efforts.
+	// path and orphaned segment_efforts.
 	//
 	// The lock is session-scoped on a dedicated connection that is held
 	// until the function returns (database.TryLiftLock). A lock that ends
@@ -166,14 +181,14 @@ func replaceStreamLifts(
 	// if the stored lifts have to be replaced: the other worker can have read
 	// the earlier recording.
 	var wait time.Duration
-	if run.replace {
+	if run.replace || run.require {
 		wait = liftLockWait
 	}
 	lock, err := db.TryLiftLock(ctx, activityID, wait)
 	if err != nil {
 		return liftResult{}, fmt.Errorf("enrichStreamLifts: %w", err)
 	}
-	if lock == nil && run.replace {
+	if lock == nil && wait > 0 {
 		return liftResult{}, errors.New("enrichStreamLifts: another run still holds the lifts of the activity")
 	}
 	if lock == nil {
@@ -195,6 +210,9 @@ func replaceStreamLifts(
 		subType = *act.SubType
 	}
 	if !lifts.IsLiftRelevant(act.SportType, subType, act.IsIndoor, act.IsElectric, act.IsVirtual) {
+		if run.require {
+			return liftResult{}, ErrNoLiftDetection
+		}
 		if !run.replace {
 			return liftResult{}, nil
 		}
@@ -225,6 +243,9 @@ func replaceStreamLifts(
 	// Cleanup must run before returning, so stale candidates cannot reappear
 	// when detection is enabled again.
 	if !opts.Heuristic && !opts.OSMSnap {
+		if run.require {
+			return liftResult{}, ErrNoLiftDetection
+		}
 		slog.Debug("enrichStreamLifts: both heuristic and OSM-snap disabled, cleaning up stale candidates",
 			"activity_id", activityID)
 		return clearStreamLifts(ctx, db, userID, activityID, run)
@@ -233,13 +254,17 @@ func replaceStreamLifts(
 	// empty-OSM fallback: when osm_lifts is empty the snap stages cannot run, but
 	// the heuristic detector still does — its rides land as unsegmented
 	// heuristic candidates (the user-confirm flow takes over from there).
-	var hasOSM bool
-	if err := db.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM osm_lifts LIMIT 1)").Scan(&hasOSM); err != nil {
-		return liftResult{}, fmt.Errorf("enrichStreamLifts: check osm_lifts: %w", err)
+	hasOSM, err := db.HasOSMLifts(ctx)
+	if err != nil {
+		return liftResult{}, fmt.Errorf("enrichStreamLifts: %w", err)
 	}
 	if !hasOSM {
 		slog.Info("enrichStreamLifts: osm_lifts is empty — running heuristic detector without snap pipeline",
 			"activity_id", activityID)
+	}
+	canDetect := opts.Heuristic || hasOSM
+	if run.require && !canDetect || run.onlyLift != "" && (!opts.OSMSnap || !hasOSM) {
+		return liftResult{}, ErrNoLiftDetection
 	}
 
 	// Verify track exists (user_id guard prevents cross-user reads).
@@ -253,6 +278,9 @@ func replaceStreamLifts(
 		return liftResult{}, fmt.Errorf("enrichStreamLifts: check track: %w", err)
 	}
 	if !trackExists {
+		if run.require {
+			return liftResult{}, ErrNoLiftDetection
+		}
 		return liftResult{}, nil
 	}
 
@@ -260,7 +288,13 @@ func replaceStreamLifts(
 	if err != nil {
 		return liftResult{}, err
 	}
-	result, osmMatches, err := persistStreamLiftPlan(ctx, db, userID, activityID, plan, run)
+	var result liftResult
+	var osmMatches int
+	if run.onlyLift != "" {
+		result, err = storeRideOfLift(ctx, db, userID, activityID, plan, run.onlyLift)
+	} else {
+		result, osmMatches, err = persistStreamLiftPlan(ctx, db, userID, activityID, plan, run)
+	}
 	if err != nil {
 		return result, err
 	}
@@ -274,7 +308,7 @@ func replaceStreamLifts(
 		"osm_matches", osmMatches,
 		"heuristic_rides", len(plan.rides),
 	)
-	result.detected = opts.Heuristic || (opts.OSMSnap && hasOSM)
+	result.detected = canDetect
 	return result, nil
 }
 
@@ -364,8 +398,8 @@ type knownLift struct {
 // knownLiftsTx locks the activity first, so that no lift is confirmed or rejected
 // until the detection has stored its result.
 func knownLiftsTx(ctx context.Context, tx pgx.Tx, userID, activityID string) ([]knownLift, error) {
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM activities WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`, activityID, userID); err != nil {
-		return nil, fmt.Errorf("lock activity of the lifts: %w", err)
+	if err := lockLiftActivityTx(ctx, tx, userID, activityID); err != nil {
+		return nil, err
 	}
 	rows, err := tx.Query(ctx, `
 		SELECT started_at, ended_at, confirmed FROM activity_lift_candidates
@@ -378,6 +412,13 @@ func knownLiftsTx(ctx context.Context, tx pgx.Tx, userID, activityID string) ([]
 		return nil, fmt.Errorf("load known lifts: %w", err)
 	}
 	return known, nil
+}
+
+func lockLiftActivityTx(ctx context.Context, tx pgx.Tx, userID, activityID string) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM activities WHERE id = $1 AND user_id = $2 FOR NO KEY UPDATE`, activityID, userID); err != nil {
+		return fmt.Errorf("lock activity of the lifts: %w", err)
+	}
+	return nil
 }
 
 // keepLiftReviewTx confirms the detected lifts that the user had confirmed. If
@@ -404,6 +445,21 @@ func keepLiftReviewTx(ctx context.Context, tx pgx.Tx, activityID string, known [
 			  AND NOT `+isKnown+` AND k.confirmed IS NOT NULL))`,
 		activityID, starts, ends, confirmed); err != nil {
 		return fmt.Errorf("ask for a review of new lifts: %w", err)
+	}
+	return nil
+}
+
+// discardLiftDecisionsTx removes the rejected lifts that cleanupLiftDetectionTx
+// leaves, and asks for a new review of the activity.
+func discardLiftDecisionsTx(ctx context.Context, tx pgx.Tx, userID, activityID string) error {
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM activity_lift_candidates alc
+		USING activities a
+		WHERE alc.activity_id = $1 AND a.id = alc.activity_id AND a.user_id = $2`, activityID, userID); err != nil {
+		return fmt.Errorf("discard rejected lifts: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE activities SET lifts_acknowledged_at = NULL WHERE id = $1 AND user_id = $2`, activityID, userID); err != nil {
+		return fmt.Errorf("discard the lift review: %w", err)
 	}
 	return nil
 }
@@ -687,7 +743,7 @@ func liftCandidateEligibility(ctx context.Context, tx pgx.Tx, userID, activityID
 // thread it back to the audit-candidate insert.
 //
 // Tx-bound: the INSERT must be visible to subsequent statements in the same
-// Tx (lookupCanonicalSegmentEffortIDTx + ON CONFLICT semantics for
+// Tx (ON CONFLICT semantics for
 // insertAuditCandidateTx) and must roll back together with the rest of the
 // rebuild on any failure.
 func insertSegmentEffortTx(
@@ -733,8 +789,8 @@ func insertSegmentEffortTx(
 // Symmetric soft-reject pre-check (paired with InsertHeuristicCandidateIfNotRejected
 // and the comment block above it in lift_detection_db.go): before writing the
 // audit-row we query for ANY soft-rejected row (regardless of source) within
-// ±5 s of the new boundaries. If one exists we return nil silently — the
-// rejected row stays as-is, no audit-row is upserted, and the user's reject
+// ±5 s of the new boundaries. If one exists, no audit-row is upserted, the
+// rejected row only gets the link to the effort, and the user's reject
 // persists across re-enrichment AND across OSM data imports.
 //
 // Why the pre-check lives here and not just at the SnapAction-entry guard
@@ -750,24 +806,30 @@ func insertSegmentEffortTx(
 // arrives here.
 //
 // Tx contract: the INSERT runs on tx so it commits atomically with the
-// rest of the rebuild. The IsRejectedAnySourceInWindow read intentionally
-// runs on db.Pool: rejected_by_user rows are preserved across the Tx's
-// destructive cleanup (the DELETE filters NOT alc.rejected_by_user) and
-// are not modified inside the Tx, so a separate-connection
-// READ COMMITTED snapshot returns the same rows the Tx would see.
+// rest of the rebuild. So does the IsRejectedAnySourceInWindow read: only the
+// Tx knows if it has discarded the decisions of the user.
 func insertAuditCandidateTx(
 	ctx context.Context,
-	db *database.DB,
 	tx pgx.Tx,
 	userID, activityID string,
 	ride lifts.LiftRide,
 	segmentEffortID string,
 ) error {
-	suppressed, err := db.IsRejectedAnySourceInWindow(ctx, activityID, ride.StartedAt, ride.EndedAt)
+	suppressed, err := database.IsRejectedAnySourceInWindow(ctx, tx, activityID, ride.StartedAt, ride.EndedAt)
 	if err != nil {
 		return fmt.Errorf("check rejected window: %w", err)
 	}
 	if suppressed {
+		// The ride of a merge is stored for its other lifts. It counts whole, so
+		// the rejected one stays a part of it, as before the detection. The ends of
+		// the lift are known again, so its meters are due.
+		if _, err := tx.Exec(ctx, `
+			UPDATE activity_lift_candidates alc SET segment_effort_id = $4, meters_due_at = '-infinity'
+			WHERE alc.activity_id = $1 AND alc.rejected_by_user AND alc.segment_effort_id IS NULL
+			  AND `+database.SameLiftSQL("alc", "$2::timestamptz", "$3::timestamptz"),
+			activityID, ride.StartedAt, ride.EndedAt, segmentEffortID); err != nil {
+			return fmt.Errorf("link the rejected lift: %w", err)
+		}
 		return nil
 	}
 	_, err = tx.Exec(ctx, `
@@ -836,26 +898,6 @@ func insertHeuristicCandidateTx(
 		return fmt.Errorf("insert: %w", err)
 	}
 	return nil
-}
-
-// lookupCanonicalSegmentEffortIDTx returns the id of the segment_effort
-// that the canonical Stage-2 ride just inserted (matched by activity_id +
-// started_at). Runs on the caller-supplied Tx so the just-inserted
-// canonical row is visible (the destructive cleanup + rebuild commits
-// atomically; a separate-connection lookup would not see the row yet).
-// Returns the empty string when not found — caller treats that as "no
-// canonical row" and skips the audit insert.
-func lookupCanonicalSegmentEffortIDTx(ctx context.Context, tx pgx.Tx, activityID string, startedAt time.Time) (string, error) {
-	var id string
-	err := tx.QueryRow(ctx, `
-		SELECT id FROM segment_efforts
-		WHERE activity_id = $1 AND started_at = $2 AND is_cable_hold_merge = true
-		ORDER BY created_at DESC LIMIT 1
-	`, activityID, startedAt).Scan(&id)
-	if err != nil {
-		return "", fmt.Errorf("lookup: %w", err)
-	}
-	return id, nil
 }
 
 // stage3Row holds the derived metrics for one Stage-3 plan entry after the
@@ -930,7 +972,7 @@ func insertStage3SegmentEffortsBatched(
 		if !ok {
 			continue
 		}
-		suppressed, err := db.IsRejectedAnySourceInWindow(ctx, activityID, row.startedAt, row.endedAt)
+		suppressed, err := database.IsRejectedAnySourceInWindow(ctx, tx, activityID, row.startedAt, row.endedAt)
 		if err != nil {
 			return 0, fmt.Errorf("stage3 check rejected window: %w", err)
 		}

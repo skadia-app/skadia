@@ -7499,7 +7499,7 @@
         }
       },
       "toasts": {
-        "jobNotStarted": "Le recalcul n’est pas apparu comme job actif",
+        "mapDataMissing": "Sans données cartographiques, aucune remontée ne peut être détectée. Active l’heuristique.",
         "alreadyRejected": "La remontée est déjà rejetée",
         "jobAlreadyRunning": "Le job est déjà en cours. Patiente un instant.",
         "recalculateFailed": "Nouvelle détection échouée",
@@ -7527,6 +7527,7 @@
         "review": "Vérifier",
         "undo": "Annuler",
         "restore": "Restaurer",
+        "findRide": "Rechercher à nouveau le trajet",
         "endMultiSelect": "Terminer la sélection multiple",
         "multiSelect": "Sélection multiple",
         "recalculate": "Détecter à nouveau",
@@ -7541,10 +7542,16 @@
       "empty": "Aucun trajet en remontée trouvé",
       "selectedCount_one": "{{count}} sélectionné",
       "selectedCount_other": "{{count}} sélectionnés",
+      "rideMissing": "Ne compte pas : la détection avec les données cartographiques n’a pas trouvé ce trajet.",
       "recalculate": {
         "title": "Détecter à nouveau ?",
-        "message": "Rejeter tous les trajets en remontée détectés pour cette activité et relancer la détection ? Des remontées déjà rejetées peuvent être proposées à nouveau.",
+        "message": "Supprimer tous les trajets en remontée détectés pour cette activité et relancer la détection ? Tes confirmations et tes rejets seront aussi perdus. Les remontées détectées à nouveau ne comptent qu’une fois confirmées.",
         "confirm": "Oui, détecter à nouveau"
+      },
+      "turnOff": {
+        "title": "Désactiver la détection des remontées ?",
+        "message": "Supprimer tous les trajets en remontée de cette activité et ne plus en détecter ? Tes confirmations et tes rejets seront aussi perdus.",
+        "confirm": "Oui, désactiver"
       },
       "title": "Vérifier les remontées",
       "openHelp": "Ouvrir l’aide sur la détection des remontées",
@@ -12924,8 +12931,11 @@
   "liftSection": {
     "title": "Trajets en remontée",
     "detectionDisabled": "Détection des remontées désactivée pour cette activité",
+    "detecting": "Nouvelle détection des remontées …",
     "unconfirmedCount_one": "1 trajet en remontée non confirmé",
     "unconfirmedCount_other": "{{count}} trajets en remontée non confirmés",
+    "rejectedCount_one": "{{count}} trajet en remontée rejeté",
+    "rejectedCount_other": "{{count}} trajets en remontée rejetés",
     "review": "Vérifier",
     "rideCount_one": "1 trajet en remontée",
     "rideCount_other": "{{count}} trajets en remontée",

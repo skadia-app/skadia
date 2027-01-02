@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -112,16 +113,40 @@ func getLiftCandidates(ctx context.Context, tx pgx.Tx, activityID string, filter
 	return result, rows.Err()
 }
 
-// lockActivityOfLiftTx locks the activity of a lift candidate of the user, or
-// returns pgx.ErrNoRows. Every change of lifts locks in the same order, so that
-// two of them cannot block each other: the activity, the efforts
-// (LockImportedLiftEffortsTx) where it replaces them, then the candidates.
+// ErrLiftDetectionRunning refuses a decision about lifts that a detection the
+// user has asked for is about to discard.
+var ErrLiftDetectionRunning = errors.New("the lifts of the activity are being detected again")
+
+// refuseDuringLiftDetectionTx returns ErrLiftDetectionRunning while such a
+// detection of the activity runs. The caller has locked the activity. The
+// detection takes the same lock before it discards the decisions, and its job
+// exists before that, so no decision gets lost in between.
+func refuseDuringLiftDetectionTx(ctx context.Context, tx pgx.Tx, userID, activityID string) error {
+	running, _, err := runningLiftRecomputeJob(ctx, tx, userID, activityID)
+	if err != nil {
+		return fmt.Errorf("check for a running lift detection: %w", err)
+	}
+	if running {
+		return ErrLiftDetectionRunning
+	}
+	return nil
+}
+
+// lockActivityOfLiftTx locks the activity of a lift candidate of the user for a
+// decision about the lift. It returns pgx.ErrNoRows without such a candidate and
+// ErrLiftDetectionRunning if the decision would be discarded. Every change of
+// lifts locks in the same order, so that two of them cannot block each other: the
+// activity, the efforts (LockImportedLiftEffortsTx) where it replaces them, then
+// the candidates.
 func lockActivityOfLiftTx(ctx context.Context, tx pgx.Tx, userID, candidateID string) error {
-	var one int
-	return tx.QueryRow(ctx, `
-		SELECT 1 FROM activities a
+	var activityID string
+	if err := tx.QueryRow(ctx, `
+		SELECT a.id::text FROM activities a
 		WHERE a.id = (SELECT activity_id FROM activity_lift_candidates WHERE id = $1) AND a.user_id = $2
-		FOR NO KEY UPDATE`, candidateID, userID).Scan(&one)
+		FOR NO KEY UPDATE`, candidateID, userID).Scan(&activityID); err != nil {
+		return err
+	}
+	return refuseDuringLiftDetectionTx(ctx, tx, userID, activityID)
 }
 
 // ConfirmLiftCandidate flips a candidate's confirmed flag and recomputes the
@@ -274,55 +299,57 @@ func (db *DB) UnconfirmLiftCandidate(ctx context.Context, userID, candidateID, a
 //
 // The owner check uses a JOIN to activities so a wrong-owner candidateID
 // produces a 0-row UPDATE → pgx.ErrNoRows → 404. The same WHERE clause
-// also enforces "must currently be rejected" (rejected_by_user = true) —
-// restoring a non-rejected row is a no-op that returns 404 so the
-// frontend can surface a stale-state error.
+// also enforces that there is something to restore: the lift is rejected, or
+// it lacks its ride from map data, because storing that failed or was not
+// possible before. Otherwise it returns 404 so the frontend can surface a
+// stale-state error.
 //
 // Returns the activity_id of the restored candidate so the handler can
-// recompute aggregates and re-fire rules.
+// recompute aggregates and re-fire rules. lostEffort says that the ride of the
+// lift from map data was removed while it was rejected: it does not count, also
+// not after a confirmation, until the detection has stored the ride again.
 //
 // lift review workflow
-func (db *DB) RestoreLiftCandidate(ctx context.Context, userID, candidateID string) (string, error) {
+func (db *DB) RestoreLiftCandidate(ctx context.Context, userID, candidateID string) (activityID string, lostEffort bool, err error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
-		return "", fmt.Errorf("restore lift candidate: begin tx: %w", err)
+		return "", false, fmt.Errorf("restore lift candidate: begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
 	if err := lockActivityOfLiftTx(ctx, tx, userID, candidateID); err != nil {
-		return "", err
+		return "", false, err
 	}
-	// The WHERE clause enforces owner + must-be-rejected; either failure
-	// surfaces as ErrNoRows.
-	var activityID string
+	// The WHERE clause enforces the owner and that something is to be restored;
+	// either failure surfaces as ErrNoRows.
 	if err := tx.QueryRow(ctx, `
 		UPDATE activity_lift_candidates alc
-		SET    rejected_by_user = false,
-		       confirmed = false
+		SET    confirmed = alc.confirmed AND NOT alc.rejected_by_user,
+		       rejected_by_user = false
 		FROM   activities a
 		WHERE  alc.id = $1
 		  AND  a.id = alc.activity_id
 		  AND  a.user_id = $2
-		  AND  alc.rejected_by_user = true
-		RETURNING alc.activity_id
-	`, candidateID, userID).Scan(&activityID); err != nil {
-		return "", err
+		  AND  (alc.rejected_by_user OR alc.source = 'osm' AND alc.segment_effort_id IS NULL)
+		RETURNING alc.activity_id, alc.source = 'osm' AND alc.segment_effort_id IS NULL
+	`, candidateID, userID).Scan(&activityID, &lostEffort); err != nil {
+		return "", false, err
 	}
 
 	gearIDs, _, err := db.recomputeLiftStatsTx(ctx, tx, userID, activityID)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	// Lifts are check inputs of the governed totals.
 	if _, err := enqueueValueRecheckIDsTx(ctx, tx, []string{activityID}, false); err != nil {
-		return "", err
+		return "", false, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return "", fmt.Errorf("restore lift candidate: commit: %w", err)
+		return "", false, fmt.Errorf("restore lift candidate: commit: %w", err)
 	}
 	db.afterLiftStatsCommit(ctx, userID, activityID, gearIDs)
 	db.StartQueuedRecompute(ctx, userID)
-	return activityID, nil
+	return activityID, lostEffort, nil
 }
 
 // CopyLiftDecisionsTx gives the second part of a split the lifts of activityID

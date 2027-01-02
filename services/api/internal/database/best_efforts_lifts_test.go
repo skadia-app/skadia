@@ -127,7 +127,7 @@ func TestChangedLiftsQueueRecompute(t *testing.T) {
 
 	f.exec(t, `UPDATE activity_lift_candidates SET rejected_by_user = false WHERE activity_id = $1`, f.activityID)
 	f.recomputeLifts(t, WithDerivedFollows())
-	if err := f.db.RecalculateActivityLifts(t.Context(), f.userID, f.activityID, nil); err != nil {
+	if err := f.db.RecalculateActivityLifts(t.Context(), f.userID, f.activityID); err != nil {
 		t.Fatal(err)
 	}
 	if !f.takeQueued(t, f.activityID) {

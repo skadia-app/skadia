@@ -27,15 +27,12 @@ import (
 // candidates → 1 segment_effort) and Stage 3 method-A-only inserts
 // (1 audit candidate → 1 segment_effort).
 //
-// soft-reject review: the segment_efforts arm filters out
-// efforts whose audit-row has been soft-rejected by the user. The predicate
-// is "NOT EXISTS a rejected audit-row referencing this effort" rather than
-// a JOIN on segment_effort_id — Stage 2 cable-hold merges produce one
-// canonical effort with N audit-rows, and a JOIN would N-fold the count
-// of every kept merge. The NOT EXISTS form is also correct for
-// segment_efforts that have no audit-row at all (pre-audit-row data): the
-// sub-select returns zero rows, the predicate is true, the effort is
-// counted normally.
+// A ride of several lifts (Stage 2 cable-hold merge: one canonical effort with
+// N audit-rows) counts as a whole while the user has confirmed at least one of
+// them and not rejected it, and not at all once all are rejected. The
+// detection keeps that: it stores such a ride again and leaves its rejected
+// lifts linked to it. A JOIN on segment_effort_id would N-fold the count. An
+// effort without any audit-row (pre-audit-row data) is counted.
 type recomputeOpts struct {
 	skipGearRefresh  bool
 	derivedFollows   bool
@@ -187,23 +184,16 @@ func (o recomputeOpts) needsDerivedRecompute(aggregatesChanged bool) bool {
 // knows its ascent. se.is_reverse says how the map draws the lift and nothing
 // about up or down.
 func countedSnappedLiftsSQL(activity string) string {
-	recorded := func(column string) string {
-		return `(SELECT SUM(alc.` + column + `) FROM activity_lift_candidates alc
-		        WHERE alc.segment_effort_id = se.id AND alc.activity_id = se.activity_id)`
-	}
 	return `
 		SELECT se.started_at, se.started_at + make_interval(secs => se.elapsed_time_s) AS ended_at,
 		       se.elapsed_time_s AS duration_s, se.distance_m,
-		       COALESCE(` + recorded("ascent_m") + `, se.elevation_gain_m) AS ascent_m,
-		       ` + recorded("descent_m") + ` AS descent_m
+		       COALESCE(recorded.ascent_m, se.elevation_gain_m) AS ascent_m,
+		       recorded.descent_m
 		FROM segment_efforts se
 		JOIN segments s ON s.id = se.segment_id
+		LEFT JOIN (` + liftRideMetersSQL(activity) + `) recorded ON recorded.id = se.id
 		WHERE se.activity_id = ` + activity + ` AND ` + ImportedLiftSQL("s") + `
 		  AND se.superseded_at IS NULL
-		  AND NOT EXISTS (
-			SELECT 1 FROM activity_lift_candidates alc
-			WHERE alc.segment_effort_id = se.id AND alc.activity_id = se.activity_id AND alc.rejected_by_user = true
-		  )
 		  AND (
 			EXISTS (
 				SELECT 1 FROM activity_lift_candidates alc
@@ -216,6 +206,41 @@ func countedSnappedLiftsSQL(activity string) string {
 				WHERE alc.segment_effort_id = se.id AND alc.activity_id = se.activity_id
 			)
 		  )`
+}
+
+// liftRideMetersSQL selects the ascent and descent of the rides of an activity
+// on imported lifts, by the id of the effort: the sum of their lifts. Lifts of
+// one ride can overlap if a later detection found the ride with other times.
+// The time they share counts for the earliest one, and the others contribute
+// the share of their meters that belongs to the rest of their time.
+func liftRideMetersSQL(activity string) string {
+	return `
+		SELECT part.segment_effort_id AS id,
+		       SUM(part.ascent_m * part.share) AS ascent_m, SUM(part.descent_m * part.share) AS descent_m
+		FROM (
+			SELECT lift.segment_effort_id, lift.ascent_m, lift.descent_m,
+			       CASE WHEN lift.counted_until > lift.started_at
+			            THEN GREATEST(EXTRACT(EPOCH FROM lift.ended_at - lift.counted_until) / NULLIF(EXTRACT(EPOCH FROM lift.ended_at - lift.started_at), 0), 0)::float8
+			            ELSE 1 END AS share
+			FROM (
+				SELECT alc.segment_effort_id, alc.started_at, alc.ended_at, alc.ascent_m, alc.descent_m,
+				       MAX(alc.ended_at) OVER (PARTITION BY alc.segment_effort_id ORDER BY alc.started_at, alc.id
+				                               ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS counted_until
+				FROM activity_lift_candidates alc
+				WHERE alc.activity_id = ` + activity + ` AND alc.segment_effort_id IS NOT NULL
+			) lift
+		) part
+		GROUP BY part.segment_effort_id`
+}
+
+// liftNotRejectedSQL returns the condition that the ride of lift, an alias of
+// activity_lift_candidates, is not rejected. A ride of several lifts is only
+// rejected with all of them.
+func liftNotRejectedSQL(lift string) string {
+	return `(NOT ` + lift + `.rejected_by_user OR EXISTS (
+		SELECT 1 FROM activity_lift_candidates other
+		WHERE other.activity_id = ` + lift + `.activity_id AND other.segment_effort_id = ` + lift + `.segment_effort_id
+		  AND NOT other.rejected_by_user))`
 }
 
 // With countUnconfirmed, candidates count before the user has confirmed them

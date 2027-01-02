@@ -117,6 +117,7 @@ var contentReadersWithoutRule = map[string]contentReaderClass{
 	"internal/dataimport/conflicts.go:fkTargetExists":                                       contentUpkeep,
 	"internal/enrichment/lift_enrich.go:clearStreamLifts":                                   contentUpkeep,
 	"internal/enrichment/lift_enrich.go:loadOSMLiftCandidates":                              contentUpkeep,
+	"internal/enrichment/lift_restore.go:storeRideOfLift":                                   contentUpkeep,
 	"internal/database/checkpoint_courses.go:rebuildCheckpointCourseProjectionTx":           contentUpkeep,
 	"internal/database/governance.go:rebuildGovernanceActorTargetProjectionTx":              contentUpkeep,
 	"internal/database/governance.go:governanceTargetRightsSQL":                             contentUpkeep,

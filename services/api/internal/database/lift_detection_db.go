@@ -45,18 +45,13 @@ func (db *DB) TryLiftLock(ctx context.Context, activityID string, within time.Du
 		dbutil.SessionLockWait{Poll: 10 * time.Millisecond, LogEvery: time.Second, Limit: within})
 }
 
-// GetLiftDetectionOverride returns the per-activity override pointers for
-// lift detection. Returns (nil, nil, nil) when both DB columns are NULL.
-// Caller must have verified ownership before calling.
-func (db *DB) GetLiftDetectionOverride(ctx context.Context, activityID string) (osm, heuristic *bool, err error) {
-	err = db.Pool.QueryRow(ctx,
-		`SELECT lift_detection_osm_override, lift_detection_heuristic_override FROM activities WHERE id = $1`,
-		activityID,
-	).Scan(&osm, &heuristic)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil, nil
+// HasOSMLifts reports whether lifts from map data are imported.
+func (db *DB) HasOSMLifts(ctx context.Context) (bool, error) {
+	var has bool
+	if err := db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM osm_lifts)`).Scan(&has); err != nil {
+		return false, fmt.Errorf("check osm_lifts: %w", err)
 	}
-	return osm, heuristic, err
+	return has, nil
 }
 
 // SetLiftDetectionOverride writes the provided override values for an activity.
@@ -111,8 +106,12 @@ func (db *DB) ResetLiftDetectionOverride(ctx context.Context, userID, activityID
 // translate back.
 // Returns (true, &jobID, nil) when found; (false, nil, nil) when not found.
 func (db *DB) HasRunningLiftRecomputeJob(ctx context.Context, userID, activityID string) (bool, *string, error) {
+	return runningLiftRecomputeJob(ctx, db.Pool, userID, activityID)
+}
+
+func runningLiftRecomputeJob(ctx context.Context, q Querier, userID, activityID string) (bool, *string, error) {
 	var jobID string
-	err := db.Pool.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT id FROM background_jobs
 		WHERE user_id = $1
 		  AND entity_id = $2
@@ -290,9 +289,9 @@ func (db *DB) IsOSMRejectedInWindow(ctx context.Context, activityID string, star
 // insert site where the ON CONFLICT (activity_id, started_at) DO UPDATE
 // would otherwise silently flip a rejected heuristic row's source to 'osm'
 // while retaining its rejection.
-func (db *DB) IsRejectedAnySourceInWindow(ctx context.Context, activityID string, startedAt, endedAt time.Time) (bool, error) {
+func IsRejectedAnySourceInWindow(ctx context.Context, q Querier, activityID string, startedAt, endedAt time.Time) (bool, error) {
 	var exists bool
-	err := db.Pool.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1 FROM activity_lift_candidates
 			WHERE activity_id = $1

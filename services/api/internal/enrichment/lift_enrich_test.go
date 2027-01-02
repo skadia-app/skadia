@@ -1469,7 +1469,7 @@ func TestDetectStreamLiftsKeepsConfirmed(t *testing.T) {
 	if !asked() {
 		t.Error("a new lift does not ask for a review")
 	}
-	if err := db.RecalculateActivityLifts(ctx, user, activity, nil); err != nil {
+	if err := db.RecalculateActivityLifts(ctx, user, activity); err != nil {
 		t.Fatal(err)
 	}
 	detect(3, 0)

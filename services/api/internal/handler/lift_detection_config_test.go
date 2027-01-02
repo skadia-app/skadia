@@ -733,7 +733,7 @@ func TestRecalculateActivityLifts_RequestCancelAfterJobInsertDoesNotStrandJob(t 
 	t.Fatalf("lift_recompute job remained %q after request cancellation", status)
 }
 
-func TestDispatchLiftReEnrichmentBackground_SettingsErrorPropagates(t *testing.T) {
+func TestDetectLiftsAgain_SettingsErrorPropagates(t *testing.T) {
 	h, db := liftDetectionConfigSetup(t)
 	userID := insertTestUser(t, db.Pool)
 	activityID := insertMinimalActivity(t, db, userID)
@@ -741,8 +741,8 @@ func TestDispatchLiftReEnrichmentBackground_SettingsErrorPropagates(t *testing.T
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if err := h.dispatchLiftReEnrichmentBackground(ctx, userID, activityID, nil); err == nil {
-		t.Fatal("dispatchLiftReEnrichmentBackground returned nil for settings load failure")
+	if err := h.detectLiftsAgain(ctx, userID, activityID, ""); err == nil {
+		t.Fatal("detectLiftsAgain returned nil for settings load failure")
 	}
 }
 

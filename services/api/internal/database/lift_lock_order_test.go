@@ -28,7 +28,7 @@ func TestLiftReviewLocksActivityBeforeLifts(t *testing.T) {
 			return db.UnconfirmLiftCandidate(ctx, user, lift, activity)
 		}},
 		"restore": {true, func(db *database.DB, ctx context.Context, user, activity, lift string) error {
-			_, err := db.RestoreLiftCandidate(ctx, user, lift)
+			_, _, err := db.RestoreLiftCandidate(ctx, user, lift)
 			return err
 		}},
 		"reset all": {true, func(db *database.DB, ctx context.Context, user, activity, lift string) error {

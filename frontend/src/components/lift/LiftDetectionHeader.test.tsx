@@ -65,6 +65,7 @@ async function renderHeader(props: {
   onJobStarted?: () => void
   config?: LiftDetectionConfigResponse
   osmSnapAvailable?: boolean
+  hasLiftsToDiscard?: boolean
 }) {
   const { default: LiftDetectionHeader } = await import('./LiftDetectionHeader')
   const config = props.config ?? makeConfig()
@@ -76,6 +77,7 @@ async function renderHeader(props: {
       jobRunning={props.jobRunning ?? false}
       onJobStarted={props.onJobStarted ?? vi.fn()}
       osmSnapAvailable={props.osmSnapAvailable}
+      hasLiftsToDiscard={props.hasLiftsToDiscard ?? false}
     />,
     { wrapper },
   )
@@ -216,7 +218,7 @@ describe('LiftDetectionHeader — automatic recompute on toggle', () => {
     const onJobStarted = vi.fn()
     mockPut.mockResolvedValue(undefined)
     mockApiFetch.mockResolvedValue(
-      new Response('{}', {
+      new Response('{"code":"LIFT_RECOMPUTE_RUNNING"}', {
         status: 409,
         headers: { 'Content-Type': 'application/json' },
       }),
@@ -262,6 +264,38 @@ describe('LiftDetectionHeader — automatic recompute on toggle', () => {
     })
     expect(mockPut).not.toHaveBeenCalled()
     expect(mockApiFetch).not.toHaveBeenCalled()
+    // Nothing was changed, so the switch shows the stored setting again.
+    expect(screen.getByTestId('toggle-osm').querySelector('button')!.getAttribute('aria-checked')).toBe('true')
+  })
+
+  it.each([
+    ['LIFT_MAP_DATA_MISSING', 'lift.review.toasts.mapDataMissing'],
+    ['LIFT_DETECTION_OFF', 'lift.detectionHeader.masterOff'],
+  ])('says why nothing was detected and shows the stored setting: %s', async (code, text) => {
+    mockPut.mockImplementation(async () => {
+      mockGet.mockResolvedValue(makeConfig({ override: { osm: null, heuristic: false } }))
+    })
+    mockApiFetch.mockResolvedValue(
+      new Response(JSON.stringify({ code }), { status: 409, headers: { 'Content-Type': 'application/json' } }),
+    )
+    const onJobStarted = vi.fn()
+    await renderHeader({ onJobStarted })
+    const heuristic = () => screen.getByTestId('toggle-heuristic').querySelector('button')!
+    await waitFor(() => expect(heuristic()).toBeTruthy())
+    fireEvent.click(heuristic())
+    expect(await screen.findByText(i18n.t(text))).toBeTruthy()
+    expect(heuristic().getAttribute('aria-checked')).toBe('false')
+    expect(onJobStarted).not.toHaveBeenCalled()
+  })
+
+  it('shows the stored setting again when the change could not be saved', async () => {
+    mockPut.mockRejectedValue(new Error('offline'))
+    await renderHeader({})
+    const osm = () => screen.getByTestId('toggle-osm').querySelector('button')!
+    await waitFor(() => expect(osm()).toBeTruthy())
+    fireEvent.click(osm())
+    expect(await screen.findByText('offline')).toBeTruthy()
+    expect(osm().getAttribute('aria-checked')).toBe('true')
   })
 
   it('does not invalidate lift success queries when recalculate-all fails', async () => {
@@ -292,16 +326,68 @@ describe('LiftDetectionHeader — automatic recompute on toggle', () => {
 
       const successInvalidations = invalidateSpy.mock.calls.filter(([arg]) => {
         const key = (arg as { queryKey?: unknown[] } | undefined)?.queryKey
-        return (
-          Array.isArray(key) &&
-          key[1] === 'act-1' &&
-          (key[0] === 'lift-candidates' || key[0] === 'lift-candidates-inspector' || key[0] === 'activity')
-        )
+        return Array.isArray(key) && key[1] === 'act-1' && (key[0] === 'lift-candidates' || key[0] === 'activity')
       })
       expect(successInvalidations).toEqual([])
     } finally {
       invalidateSpy.mockRestore()
     }
+  })
+})
+
+describe('LiftDetectionHeader — question before lifts are discarded', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockFetchActiveJobs.mockResolvedValue({ jobs: [] })
+    mockPut.mockResolvedValue(undefined)
+    mockDelete.mockResolvedValue(undefined)
+    mockApiFetch.mockResolvedValue({ ok: true, status: 202 })
+  })
+
+  const osmSwitch = () => screen.getByTestId('toggle-osm').querySelector('button')!
+
+  it('changes nothing until the switch is confirmed', async () => {
+    await renderHeader({ hasLiftsToDiscard: true })
+    await waitFor(() => expect(osmSwitch()).toBeTruthy())
+
+    fireEvent.click(osmSwitch())
+    expect(screen.getByText('Neu erkennen?')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
+    expect(screen.queryByText('Neu erkennen?')).toBeNull()
+    expect(osmSwitch().getAttribute('aria-checked')).toBe('true')
+    expect(mockFetchActiveJobs).not.toHaveBeenCalled()
+    expect(mockPut).not.toHaveBeenCalled()
+
+    fireEvent.click(osmSwitch())
+    fireEvent.click(screen.getByRole('button', { name: 'Ja, neu erkennen' }))
+    await waitFor(() => expect(osmSwitch().getAttribute('aria-checked')).toBe('false'))
+    await waitFor(() =>
+      expect(mockApiFetch).toHaveBeenCalledWith('/api/v1/activities/act-1/lifts/recalculate-all', { method: 'POST' }),
+    )
+    expect(mockPut).toHaveBeenCalledWith('act-1', { osm: false, heuristic: true })
+  })
+
+  it('says that no lifts are detected any more when the last mode is switched off', async () => {
+    await renderHeader({
+      hasLiftsToDiscard: true,
+      config: makeConfig({ override: { osm: true, heuristic: false } }),
+    })
+    await waitFor(() => expect(osmSwitch()).toBeTruthy())
+
+    fireEvent.click(osmSwitch())
+    expect(screen.getByText('Lift-Erkennung ausschalten?')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Ja, ausschalten' }))
+    await waitFor(() => expect(mockPut).toHaveBeenCalledWith('act-1', { osm: false, heuristic: false }))
+  })
+
+  it('asks before the activity setting is reset', async () => {
+    await renderHeader({ hasLiftsToDiscard: true, config: makeConfig({ override: { osm: false, heuristic: null } }) })
+    fireEvent.click(await screen.findByTestId('override-badge'))
+    expect(screen.getByText('Neu erkennen?')).toBeTruthy()
+    expect(mockDelete).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ja, neu erkennen' }))
+    await waitFor(() => expect(mockDelete).toHaveBeenCalledWith('act-1'))
   })
 })
 

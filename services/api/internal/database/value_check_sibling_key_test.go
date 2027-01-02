@@ -243,12 +243,32 @@ func TestValueCheckKey_SiblingWindowContext(t *testing.T) {
 	}
 
 	step("sibling lift restore", func() {
-		if _, err := db.RestoreLiftCandidate(ctx, userID, liftA); err != nil {
+		if _, _, err := db.RestoreLiftCandidate(ctx, userID, liftA); err != nil {
 			t.Fatalf("restore: %v", err)
 		}
 	}, true)
 	if k.Hash() != h0 {
 		t.Fatalf("restored state does not give the first hash back")
+	}
+
+	// A ride of several lifts stays a lift as a whole while one of them is not
+	// rejected.
+	oneRide := uuid.NewString()
+	step("sibling lifts of one ride, one rejected", func() {
+		if _, err := pool.Exec(ctx, `UPDATE activity_lift_candidates SET segment_effort_id = $2 WHERE activity_id = $1`, sibA, oneRide); err != nil {
+			t.Fatalf("link: %v", err)
+		}
+		if err := db.RejectLiftCandidate(ctx, userID, liftA, sibA); err != nil {
+			t.Fatalf("reject: %v", err)
+		}
+	}, false)
+	step("sibling lifts of one ride, all rejected", func() {
+		if err := db.RejectLiftCandidate(ctx, userID, vskLiftID(t, ctx, pool, sibA, 900), sibA); err != nil {
+			t.Fatalf("reject: %v", err)
+		}
+	}, true)
+	if got := vskSibling(t, k, sibA).Lifts; len(got) != 0 {
+		t.Fatalf("lifts after rejecting the whole ride = %v", got)
 	}
 
 	// The check reads every lift that is not rejected; confirming one does

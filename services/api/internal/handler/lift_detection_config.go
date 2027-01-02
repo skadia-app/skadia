@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -32,6 +33,17 @@ type liftDetectionOverride struct {
 	Heuristic *bool `json:"heuristic"`
 }
 
+// liftDetectionOpts returns the kinds of lift detection that the settings of the
+// user and of the activity switch on, and which of them this installation offers.
+func (h *Handler) liftDetectionOpts(ctx context.Context, s database.ActivityLiftSettings) (chosen, effective lifts.LiftDetectionOpts) {
+	chosen = lifts.EffectiveLiftDetectionOpts(s.Enabled, s.OSM, s.Heuristic, s.OSMOverride, s.HeuristicOverride)
+	effective = chosen
+	if h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != "" {
+		effective.OSMSnap = false
+	}
+	return chosen, effective
+}
+
 // GetLiftDetectionConfig handles GET /api/v1/activities/{id}/lifts/detection-config.
 // Returns the effective resolved options, the raw user-level setting, and the
 // per-activity override pointers. User B accessing User A's activity → 404.
@@ -52,19 +64,7 @@ func (h *Handler) GetLiftDetectionConfig(w http.ResponseWriter, r *http.Request)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "", r.URL.Path)
 		return
 	}
-	overrideOSM := settings.OSMOverride
-	overrideHeuristic := settings.HeuristicOverride
-
-	effective := lifts.EffectiveLiftDetectionOpts(
-		settings.Enabled,
-		settings.OSM,
-		settings.Heuristic,
-		overrideOSM,
-		overrideHeuristic,
-	)
-	if h.featureNotAvailableReasonWithContext(r.Context(), capabilities.KeyOSMLiftSnap) != "" {
-		effective.OSMSnap = false
-	}
+	_, effective := h.liftDetectionOpts(r.Context(), settings)
 
 	resp := liftDetectionConfigResponse{
 		MasterEnabled: settings.Enabled,
@@ -73,8 +73,8 @@ func (h *Handler) GetLiftDetectionConfig(w http.ResponseWriter, r *http.Request)
 			Heuristic: settings.Heuristic,
 		},
 		Override: liftDetectionOverride{
-			OSM:       overrideOSM,
-			Heuristic: overrideHeuristic,
+			OSM:       settings.OSMOverride,
+			Heuristic: settings.HeuristicOverride,
 		},
 		Effective: liftDetectionPair{
 			OSM:       effective.OSMSnap,

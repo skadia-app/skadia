@@ -7499,7 +7499,7 @@
         }
       },
       "toasts": {
-        "jobNotStarted": "Recalculation did not appear as an active job",
+        "mapDataMissing": "Lifts cannot be detected without map data. Turn on the heuristic.",
         "alreadyRejected": "Lift is already rejected",
         "jobAlreadyRunning": "Job is already running - please wait",
         "recalculateFailed": "Detection failed",
@@ -7527,6 +7527,7 @@
         "review": "Review",
         "undo": "Undo",
         "restore": "Restore",
+        "findRide": "Look for the ride again",
         "endMultiSelect": "End multi-select",
         "multiSelect": "Multi-select",
         "recalculate": "Detect again",
@@ -7541,10 +7542,16 @@
       "empty": "No lift rides found",
       "selectedCount_one": "{{count}} selected",
       "selectedCount_other": "{{count}} selected",
+      "rideMissing": "Does not count: detection with map data has not found this ride.",
       "recalculate": {
         "title": "Detect again?",
-        "message": "Discard all detected lift rides for this activity and detect them again? Previously rejected lifts may be suggested again.",
+        "message": "Discard all detected lift rides of this activity and detect them again? What you confirmed and rejected is lost, too. The newly detected lifts only count once you confirm them.",
         "confirm": "Yes, detect again"
+      },
+      "turnOff": {
+        "title": "Turn off lift detection?",
+        "message": "Discard all lift rides of this activity and stop detecting them? What you confirmed and rejected is lost, too.",
+        "confirm": "Yes, turn off"
       },
       "title": "Review lifts",
       "openHelp": "Open lift detection help",
@@ -12924,8 +12931,11 @@
   "liftSection": {
     "title": "Lift rides",
     "detectionDisabled": "Lift detection is disabled for this activity",
+    "detecting": "Detecting lifts again …",
     "unconfirmedCount_one": "1 lift ride unconfirmed",
     "unconfirmedCount_other": "{{count}} lift rides unconfirmed",
+    "rejectedCount_one": "{{count}} lift ride rejected",
+    "rejectedCount_other": "{{count}} lift rides rejected",
     "review": "Review",
     "rideCount_one": "1 lift ride",
     "rideCount_other": "{{count}} lift rides",

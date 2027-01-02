@@ -193,7 +193,6 @@ const UNAFFECTED: Record<string, string[]> = {
     'value-review-bulk-job',
     'activity-value-check-expect',
     'activity-value-check-poll',
-    'lift-recompute-poll',
     'import-queue',
     'import-queue-count',
     'import-queue-ignored-photos',
@@ -211,10 +210,7 @@ const UNAFFECTED: Record<string, string[]> = {
     'developer-fields',
     'dive-info',
   ],
-  'derived from the stored stream by detection, not from the governed values': [
-    'lift-candidates',
-    'lift-candidates-inspector',
-  ],
+  'derived from the stored stream by detection, not from the governed values': ['lift-candidates'],
   'enrichment state and geo data of an activity, independent of the totals': [
     'enrichment-status',
     'enrichment-settings',

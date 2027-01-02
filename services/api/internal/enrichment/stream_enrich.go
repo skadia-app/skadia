@@ -218,6 +218,19 @@ type StreamEnrichmentSettings struct {
 	// activity instead of leaving the result to it.
 	ReplaceLifts bool
 
+	// RequireLifts says that the user asked for a new detection of the lifts. It
+	// waits for another detection of the activity, too. If it cannot run, the
+	// stored lifts stay and the result is ErrNoLiftDetection.
+	RequireLifts bool
+
+	// OnlyLift limits the detection to the ride of this stored lift from map data
+	// (its id) and leaves all other lifts as they are. It goes with RequireLifts.
+	OnlyLift string
+
+	// DiscardLiftDecisions forgets the confirmed and rejected lifts as soon as
+	// the new ones are stored.
+	DiscardLiftDecisions bool
+
 	// Segments gathers the lifts from map data whose efforts were replaced. Set
 	// it in runs over many activities and refresh it at their end. Without it
 	// the detection refreshes the segments itself.
@@ -262,6 +275,9 @@ func (s StreamEnrichmentSettings) liftRun() liftRun {
 		skipGearRefresh:     s.SkipGearRefresh,
 		forceDisableOSMSnap: s.ForceDisableOSMSnap,
 		replace:             s.ReplaceLifts,
+		require:             s.RequireLifts,
+		onlyLift:            s.OnlyLift,
+		discardDecisions:    s.DiscardLiftDecisions,
 		segments:            s.Segments,
 		derivedFollows:      s.DerivedFollows,
 		bulk:                s.Bulk,
@@ -339,10 +355,19 @@ func RunStreamEnrichment(ctx context.Context, db *database.DB, userID, activityI
 	if err != nil {
 		return err
 	}
-	if act == nil || parent {
+	if act == nil {
+		return nil
+	}
+	if parent {
+		if settings.RequireLifts {
+			return ErrNoLiftDetection
+		}
 		return nil
 	}
 	var moduleErr error
+	if settings.RequireLifts && (!act.HasGPS || isWaterSport(act.SportType)) {
+		return ErrNoLiftDetection
+	}
 	if !act.HasGPS {
 		if err := settleWithoutPositions(ctx, db, userID, activityID, settings, positionSources); err != nil {
 			slog.Warn("stream enrichment: results that need positions were not all removed", "activity_id", activityID, "error", err)
@@ -363,6 +388,9 @@ func RunStreamEnrichment(ctx context.Context, db *database.DB, userID, activityI
 	}
 	if len(stream) == 0 {
 		slog.Debug("stream enrichment: empty stream, nothing to do", "activity_id", activityID)
+		if settings.RequireLifts {
+			return ErrNoLiftDetection
+		}
 		if act.HasGPS {
 			return nil
 		}
@@ -409,6 +437,9 @@ func runLiftModule(ctx context.Context, db *database.DB, userID, activityID stri
 		return fmt.Errorf("stream enrichment module lifts: %w", err)
 	}
 	if !settings.EnableLiftDetection {
+		if settings.RequireLifts {
+			return nil, failed(ErrNoLiftDetection), nil
+		}
 		if !settings.ReplaceLifts {
 			slog.Debug("stream enrichment module disabled, skipping", "module", "lifts", "activity_id", activityID)
 			return nil, nil, nil

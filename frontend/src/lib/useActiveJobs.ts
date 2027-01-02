@@ -71,7 +71,6 @@ function invalidateActivityRecomputeQueries(queryClient: QueryClient, activityId
     'activity-sensors',
     'activity-track-summary',
     'lift-candidates',
-    'lift-candidates-inspector',
   ]) {
     queryClient.invalidateQueries({ queryKey: [key, activityId] })
   }
@@ -276,6 +275,7 @@ const SILENT_REFRESH_JOB_TYPES: ReadonlySet<string> = new Set([
   'recording_group_sports',
   'activity_recompute',
   'activity_recompute_all',
+  'lift_recompute',
   'recompute_all_tss',
   'recompute_multisport',
   'segment_effort_zones',
@@ -288,6 +288,7 @@ function isActivityImport(job: ActiveJob) {
 /** Jobs that save step by step: a failed one may have changed activities or results before. */
 const PARTIAL_RESULT_JOB_TYPES: ReadonlySet<string> = new Set([
   'counting_refresh',
+  'lift_recompute',
   'recompute_all_tss',
   'segment_effort_zones',
   'stream_recompute',

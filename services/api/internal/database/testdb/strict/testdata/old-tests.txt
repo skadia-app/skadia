@@ -886,7 +886,7 @@ internal/handler/komoot_import_test.go 4
 internal/handler/lap_detection_effective_test.go 1
 internal/handler/lease_jobs_fair_test.go 6
 internal/handler/lease_jobs_test.go 1
-internal/handler/lift_candidates_bulk_test.go 17
+internal/handler/lift_candidates_bulk_test.go 16
 internal/handler/lift_candidates_race_test.go 1
 internal/handler/lift_candidates_rule_trigger_test.go 4
 internal/handler/lift_candidates_test.go 12
