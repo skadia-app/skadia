@@ -35,3 +35,22 @@ func (t ServiceTask) Recurring() bool {
 func (t ServiceTask) Continue(at time.Time, zone string) TaskDefinition {
 	return TaskDefinition{Key: t.Key, Name: t.Name, Start: at, StartStated: true, Zone: zone, WarningPercent: t.WarningPercent, Conditions: slices.Clone(t.Conditions)}
 }
+
+// SameInterval compares the limits of recurring tasks without changing their
+// display order. A missing warning uses the catalog default.
+func (t TaskDefinition) SameInterval(other TaskDefinition) bool {
+	if catalog.WarningPercent(t.WarningPercent) != catalog.WarningPercent(other.WarningPercent) || len(t.Conditions) != len(other.Conditions) {
+		return false
+	}
+	counts := make(map[MaintenanceCondition]int, len(t.Conditions))
+	for _, c := range t.Conditions {
+		counts[c]++
+	}
+	for _, c := range other.Conditions {
+		if counts[c] == 0 {
+			return false
+		}
+		counts[c]--
+	}
+	return true
+}

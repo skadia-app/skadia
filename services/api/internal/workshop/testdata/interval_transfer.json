@@ -9,6 +9,12 @@
     { "name": "a part with its own task", "old": "bike.chain", "new": "bike.chain", "tasks": 1, "takesOver": false },
     { "name": "a part with its own measurements", "old": "bike.chain", "new": "bike.chain", "series": 1, "takesOver": false }
   ],
+  "rules": [
+    { "name": "reordered limits", "a": { "conditions": [{ "metric": "distance_m", "limit": 300000 }, { "metric": "moving_time_s", "limit": 3600 }] }, "b": { "conditions": [{ "metric": "moving_time_s", "limit": 3600, "lead": 0 }, { "metric": "distance_m", "limit": 300000 }] }, "same": true },
+    { "name": "explicit default", "a": { "conditions": [{ "metric": "distance_m", "limit": 300000 }] }, "b": { "warningPercent": 90, "conditions": [{ "metric": "distance_m", "limit": 300000 }] }, "same": true },
+    { "name": "warning disabled", "a": { "conditions": [{ "metric": "distance_m", "limit": 300000 }] }, "b": { "warningPercent": 0, "conditions": [{ "metric": "distance_m", "limit": 300000 }] }, "same": false },
+    { "name": "different lead", "a": { "conditions": [{ "metric": "distance_m", "limit": 300000 }] }, "b": { "conditions": [{ "metric": "distance_m", "limit": 300000, "lead": 1000 }] }, "same": false }
+  ],
   "tasks": [
     { "name": "distance", "task": { "conditions": [{ "metric": "distance_m", "limit": 300000 }] }, "recurring": true },
     { "name": "once", "task": { "oneOff": true, "conditions": [{ "metric": "distance_m", "limit": 300000 }] }, "recurring": false },

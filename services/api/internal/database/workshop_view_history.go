@@ -32,12 +32,11 @@ func (x *workshopSelection) evidence() error {
 		}
 		for _, s := range append(spans, x.effective[q.Part]...) {
 			if s.Start.Equal(start) && x.matchSpan(s) && v.Range.Overlaps(s.Window()) {
-				interval = v.Range.Clip(s.Window())
-				v.IntervalTotals, err = x.usage.index.Counters(workshop.CounterQuery{Target: target, Mode: workshop.Period, Start: interval.Start, End: interval.End,
-					Openings: x.projection.Openings[target]})
+				bar, err := x.interval(WorkshopMount{Span: s})
 				if err != nil {
 					return err
 				}
+				interval, v.IntervalTotals = bar.Visible, bar.Totals
 				break
 			}
 		}

@@ -48,7 +48,7 @@ export function confirmationOf(item: TaskDecision | MeasureDecision) {
   return [item.id, item.choice, 'match' in item && item.match?.id].filter(Boolean).join('/')
 }
 const canonical = (conditions: TaskCondition[] = []) => conditions.map(c => [c.metric, c.limit, c.lead ?? 0]).sort()
-function sameRule(a: Rule, b: Rule) {
+export function sameRule(a: Rule, b: Rule) {
   return (
     warningPercent(a.warningPercent) === warningPercent(b.warningPercent) &&
     deepEqual(canonical(a.conditions), canonical(b.conditions))

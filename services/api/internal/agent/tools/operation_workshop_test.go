@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -142,14 +143,7 @@ func (b *beforeWorkshopLock) TraceQueryEnd(_ context.Context, _ *pgx.Conn, q pgx
 func TestWorkshopOperationRetriesAfterAccountLock(t *testing.T) {
 	trace := &beforeWorkshopLock{}
 	f := newWorkshopOperations(t, true, trace)
-	blocker, err := f.db.Begin(f.ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer blocker.Rollback(f.ctx)
-	if _, err := blocker.Exec(f.ctx, "SELECT FROM workshop_accounts WHERE user_id=$1 FOR NO KEY UPDATE", f.req.UserID); err != nil {
-		t.Fatal(err)
-	}
+	blocker := f.blockWorkshopAccount(t)
 	trace.release = func() {
 		if err := blocker.Rollback(f.ctx); err != nil {
 			t.Fatal(err)
@@ -246,8 +240,14 @@ func TestWorkshopOperationLaterRemoval(t *testing.T) {
 		}
 	}
 	got, err := f.a.ApproveOperation(f.ctx, f.req.UserID, o.ID, o.PreviewHash)
-	if trace.edit != nil || err == nil || !strings.Contains(err.Error(), "history") {
+	if trace.edit != nil || !errors.Is(err, ErrWorkshopOvertaken) {
 		t.Fatalf("outdated approval: %s %v", got.State, err)
+	}
+	if _, err := f.b.ApproveOperation(f.ctx, f.req.UserID, o.ID, o.PreviewHash); !errors.Is(err, ErrWorkshopOvertaken) {
+		t.Fatalf("already stored: %v", err)
+	}
+	if declined, err := f.b.DeclineOperation(f.ctx, f.req.UserID, o.ID); err != nil || declined.State != OperationDeclined {
+		t.Fatalf("decline: %s %v", declined.State, err)
 	}
 	f.assert(t, "SELECT count(*)=1 AND min(effective_at)>$3 FROM workshop_operations WHERE user_id=$1 AND target_id=$2 AND kind='status'", f.req.UserID, part, o.RequestedAt)
 }
@@ -278,6 +278,64 @@ func TestWorkshopOperationReasons(t *testing.T) {
 		_, err := f.a.SubmitOperation(f.ctx, f.req)
 		if err == nil || !strings.Contains(failedChange(f.req, err).Summary, tc.reason) {
 			t.Fatalf("expected %s, got %v", tc.reason, err)
+		}
+	}
+}
+
+func (f *operationFixture) blockWorkshopAccount(t *testing.T) pgx.Tx {
+	t.Helper()
+	blocker, err := f.db.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = blocker.Rollback(f.ctx) })
+	if _, err := blocker.Exec(f.ctx, "SELECT FROM workshop_accounts WHERE user_id=$1 FOR NO KEY UPDATE", f.req.UserID); err != nil {
+		t.Fatal(err)
+	}
+
+	return blocker
+}
+
+func TestWorkshopOperationBusyApproval(t *testing.T) {
+	f := newWorkshopOperations(t, true)
+	bike := f.workshopCall(t, "create_gear", string(f.req.Args), OperationExecuted)
+	part := f.workshopCall(t, "add_gear_component", `{"gear_id":"`+bike+`","name":"Private chain","type":"chain"}`, OperationExecuted)
+	f.workshopCall(t, "update_gear_component_status", `{"component_id":"`+part+`","status":"stored"}`, OperationPending)
+	o := f.latest(t)
+	blocker := f.blockWorkshopAccount(t)
+	approve := func() (AccountOperation, error) {
+		return f.a.ApproveOperation(f.ctx, f.req.UserID, o.ID, o.PreviewHash)
+	}
+	if _, err := approve(); !errors.Is(err, database.ErrWorkshopBusy) {
+		t.Fatalf("blocked approval: %v", err)
+	}
+	if err := blocker.Rollback(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if pending := f.latest(t); pending.ID != o.ID || pending.State != OperationPending || pending.PreviewHash != o.PreviewHash {
+		t.Fatal("blocked approval changed")
+	}
+	f.assert(t, "SELECT gear_id=$2 FROM gear_components WHERE id=$1", part, bike)
+	if got, err := approve(); err != nil || got.State != OperationExecuted {
+		t.Fatalf("retry: %s %v", got.State, err)
+	}
+	f.assert(t, "SELECT count(*)=1 FROM workshop_operations WHERE user_id=$1 AND kind='status' AND target_id=$2", f.req.UserID, part)
+}
+
+func TestWorkshopOperationAttributeReasons(t *testing.T) {
+	f := newWorkshopOperations(t, true)
+	bike := f.workshopCall(t, "create_gear", string(f.req.Args), OperationExecuted)
+	f.req.ToolName = "update_gear_metadata"
+	for key, want := range map[string]string{"gtin": "gtin must be a valid", "PrivateKey": "unknown attribute"} {
+		f.req.RequestID = uuid.NewString()
+		f.req.Args = json.RawMessage(fmt.Sprintf(`{"gear_id":%q,"fields":{"attribute_changes":{%q:"PrivateValue"}}}`, bike, key))
+		_, err := f.a.SubmitOperation(f.ctx, f.req)
+		if err == nil {
+			t.Fatalf("accepted %s", key)
+		}
+		got := failedChange(f.req, err).Summary
+		if !strings.Contains(got, want) || strings.Contains(got, "Private") {
+			t.Errorf("%s: %s", key, got)
 		}
 	}
 }

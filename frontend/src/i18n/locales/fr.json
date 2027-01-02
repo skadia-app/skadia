@@ -10094,6 +10094,7 @@
         "replacedBy": "remplacé par",
         "inPart": "dans {{name}}",
         "gearReading": "Total de {{name}} · {{value}}",
+        "removedUsageUnknown": "{{name}} · Date de montage inconnue · {{value}}",
         "removedUsage": "{{name}} depuis le {{date}} · {{value}}",
         "before": "Dernière activité avant",
         "after": "Première activité après",
@@ -11289,6 +11290,7 @@
           "operation_unavailable": "Cette installation ne peut pas effectuer la modification pour l’instant. Rien n’a été modifié. Réessaie plus tard ou refuse-la.",
           "operation_outdated": "Ce qui devait être modifié n’existe plus ou a été modifié entre-temps. Rien n’a été modifié. Refuse la modification, le programme pourra la soumettre à nouveau.",
           "operation_invalid": "La modification n’est plus possible telle quelle. Rien n’a été modifié. Refuse-la, le programme pourra la soumettre à nouveau.",
+          "operation_workshop_overtaken": "L’emplacement ou le statut a changé depuis la demande. Rien n’a été modifié. Refuse la demande. Si la modification reste nécessaire, le programme doit envoyer une nouvelle demande.",
           "operation_busy": "Skadia travaille encore sur ces données. Rien n’a été modifié. Réessaie dans quelques minutes.",
           "operation_unclear": "Il n’est pas certain que ta décision soit arrivée. Regarde dans la liste et dans l’historique.",
           "operation_not_found": "Cette demande n’existe plus."
@@ -11940,6 +11942,7 @@
           "removedUnknown": "{{part}} · Montage sur {{place}}, début inconnu · Démontage le {{until}}",
           "usage": "Utilisation avant le démontage · Activités {{activities}} · {{distance}} · {{time}} en mouvement",
           "usageAtLeast": "Utilisation avant le démontage, au moins · Activités {{activities}} · {{distance}} · {{time}} en mouvement",
+          "usageEstimated": "Utilisation estimée avant le démontage · Activités {{activities}} · {{distance}} · {{time}} en mouvement",
           "outcome": "{{part}} · Ensuite : {{state}}",
           "intervals": "Intervalle d’entretien repris, compté à nouveau dès le montage · {{name}} · {{rule}}",
           "keepFill": "Conserver le liquide · {{name}}",

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"maps"
-	"reflect"
 	"slices"
 	"time"
 
@@ -285,7 +284,7 @@ func (d *mountPlanner) mountable(part workshop.Target, day string) error {
 func (m WorkshopPlacement) choosePlace(places []workshop.MountPlace) (workshop.MountPlace, error) {
 	var slots []string
 	places = slices.DeleteFunc(slices.Clone(places), func(p workshop.MountPlace) bool {
-		return m.Slot != "" && p.Slot != m.Slot || m.Side != "" && p.Side != m.Side
+		return m.Slot != "" && p.Slot != m.Slot || m.Side != "" && !p.Editor && p.Side != m.Side
 	})
 	for _, p := range places {
 		slots = append(slots, p.Slot)
@@ -527,7 +526,7 @@ func mergedIntervals(tasks []workshop.TaskDefinition) ([]workshop.TaskDefinition
 		i := slices.IndexFunc(out, func(o workshop.TaskDefinition) bool { return task.Key != "" && o.Key == task.Key })
 		if i < 0 {
 			out = append(out, task)
-		} else if !reflect.DeepEqual(out[i].Conditions, task.Conditions) || !reflect.DeepEqual(out[i].WarningPercent, task.WarningPercent) {
+		} else if !out[i].SameInterval(task) {
 			return nil, mountRefused(WorkshopMountIntervals)
 		}
 	}

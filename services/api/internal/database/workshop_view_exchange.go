@@ -25,8 +25,9 @@ type WorkshopExchange struct {
 	// Moves of temporary occupants covered by this replacement, even across pages.
 	IntermediateOperationIDs []string `json:"intermediateOperationIds,omitempty"`
 	// RemovedSince and RemovedTotals cover the mounting that ended.
-	RemovedSince  time.Time      `json:"removedSince,omitzero"`
-	RemovedTotals WorkshopTotals `json:"removedTotals,omitempty"`
+	RemovedSince        time.Time      `json:"removedSince,omitzero"`
+	RemovedSinceUnknown bool           `json:"removedSinceUnknown,omitempty"`
+	RemovedTotals       WorkshopTotals `json:"removedTotals,omitempty"`
 	// GearTotals is the device's own reading at the change.
 	GearTotals WorkshopTotals `json:"gearTotals,omitempty"`
 	// Before and After are the device's activities around the change.
@@ -82,6 +83,9 @@ func (x *workshopSelection) exchangeBatches(shown map[string]bool) map[exchangeB
 func (x *workshopSelection) exchanges() error {
 	if len(x.v.Operations)+len(x.v.Audit) == 0 {
 		return nil
+	}
+	if _, err := x.mountStarts(); err != nil {
+		return err
 	}
 	shown := map[string]bool{}
 	ended, begun, children := indexExchanges(x.projection.Timeline.Direct)
@@ -368,7 +372,13 @@ func (x *workshopSelection) removal(op workshop.Operation, d workshop.DirectSpan
 	for _, m := range x.mounts[d.PartID] {
 		if m.GearID == e.GearID && m.End.Equal(op.At) && d.MountedSince().Before(op.At) {
 			e.RemovedSince = m.Start
+			e.RemovedSinceUnknown = x.legacyStarts.unknown(d.PartID, m.Start, workshopGear(m.GearID), x.position(d.PartID, m.Start))
+			return e
 		}
+	}
+	// The direct attachment can predate the assembly's time on the bike.
+	if original, ok := spanAt(x.direct[d.PartID], e.RemovedSince); ok {
+		e.RemovedSinceUnknown = x.legacyStarts.unknown(d.PartID, e.RemovedSince, directParent(original), original.Slot)
 	}
 	return e
 }
@@ -465,7 +475,7 @@ func (x *workshopSelection) readExchange(e *WorkshopExchange, at time.Time, ride
 	var err error
 	if e.RemovedPartID != "" && e.RemovedSince.Before(at) {
 		e.RemovedTotals, err = x.usage.index.Counters(workshop.CounterQuery{Target: workshopPart(e.RemovedPartID), Mode: workshop.Period, Start: e.RemovedSince, End: at,
-			Openings: x.projection.Openings[workshopPart(e.RemovedPartID)]})
+			StartUnknown: e.RemovedSinceUnknown, Openings: x.projection.Openings[workshopPart(e.RemovedPartID)]})
 		if err != nil {
 			return err
 		}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -214,7 +215,7 @@ func TestWorkshopMountUnclearNeighbour(t *testing.T) {
 	// Named as replaced it leaves its place, wherever that was.
 	swap := x.onBike(wheel, "wheel_front", 40)
 	swap.Replaces = []WorkshopReplacement{{old, workshop.StatusStored}}
-	if d, _ := x.installed(swap); d.Direct || len(d.Removals) != 1 || !d.Removals[0].SinceUnknown || len(d.Installations[0].Other) != 0 {
+	if d, _ := x.installed(swap); d.Direct || len(d.Removals) != 1 || !d.Removals[0].SinceUnknown || !d.Removals[0].AtLeast || len(d.Installations[0].Other) != 0 {
 		t.Fatalf("replaced %+v", d)
 	}
 }
@@ -290,6 +291,17 @@ func TestPlaceRivalsWithoutPosition(t *testing.T) {
 		if !slices.Contains(got, want) {
 			t.Errorf("%s: %v", typeKey, got)
 		}
+	}
+}
+
+func TestWorkshopMountOpenSideNeedsEditor(t *testing.T) {
+	m := WorkshopPlacement{Slot: workshop.BikeRight, Side: "right"}
+	p, err := m.choosePlace([]workshop.MountPlace{{Slot: m.Slot, Editor: true}})
+	if err != nil || !p.Editor {
+		t.Fatalf("open side: %+v %v", p, err)
+	}
+	if _, err := m.choosePlace([]workshop.MountPlace{{Slot: m.Slot, Side: "left"}}); err == nil {
+		t.Fatal("accepted the wrong side")
 	}
 }
 
@@ -414,5 +426,33 @@ func TestWorkshopMountMergesIntervals(t *testing.T) {
 	swap.FreshIntervals = true
 	if d, _ := x.installed(swap); len(d.Removals) != 2 || len(d.Installations[0].Intervals) != 0 {
 		t.Fatalf("%+v", d)
+	}
+}
+
+func TestWorkshopMountIntervalExamples(t *testing.T) {
+	raw, err := os.ReadFile("../workshop/testdata/interval_transfer.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var examples struct {
+		Rules []struct {
+			Name string
+			A, B workshop.TaskDefinition
+			Same bool
+		}
+	}
+	if err := json.Unmarshal(raw, &examples); err != nil || len(examples.Rules) == 0 {
+		t.Fatalf("examples: %v", err)
+	}
+	for _, x := range examples.Rules {
+		x.A.Key, x.B.Key = "wax", "wax"
+		got, err := mergedIntervals([]workshop.TaskDefinition{x.A, x.B})
+		if x.Same {
+			if err != nil || len(got) != 1 || !slices.Equal(got[0].Conditions, x.A.Conditions) {
+				t.Errorf("%s: %+v %v", x.Name, got, err)
+			}
+		} else if e, ok := errors.AsType[*WorkshopMountError](err); !ok || e.Reason != WorkshopMountIntervals {
+			t.Errorf("%s: %v", x.Name, err)
+		}
 	}
 }

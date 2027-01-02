@@ -62,8 +62,9 @@ function removalLines(
     typeof removal.distanceM === 'number' &&
     typeof removal.movingTimeS === 'number'
   ) {
+    const usage = removal.estimated ? 'usageEstimated' : removal.atLeast ? 'usageAtLeast' : 'usage'
     lines.push(
-      t(removal.atLeast ? `${key}.usageAtLeast` : `${key}.usage`, {
+      t(`${key}.${usage}`, {
         activities: fmtNumber(removal.activities),
         distance: units.formatDistance(removal.distanceM),
         time: fmtDuration(removal.movingTimeS),

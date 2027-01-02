@@ -132,6 +132,16 @@ it('names positions, past and open uses, and what older records do not know', ()
         distanceM: 50000,
         movingTimeS: 3600,
       },
+      {
+        part: 'Axle',
+        gear: 'Bike',
+        since: at,
+        until,
+        estimated: true,
+        activities: 3,
+        distanceM: 32000,
+        movingTimeS: 600,
+      },
       { part: 'Link', gear: 'Bike', since: at, until, sinceUnknown: true, carried: true },
     ],
     installations: [
@@ -150,6 +160,7 @@ it('names positions, past and open uses, and what older records do not know', ()
     const lines = result.split('\n')
     expect(lines).toContain(t(`${key}.carriedUnknown`, { part: 'Link', place: 'Bike', until: date(until) }))
     expect(lines).toContain(t(`${key}.usageAtLeast`, { activities: '2', distance: '50 km', time: fmtDuration(3600) }))
+    expect(lines).toContain(t(`${key}.usageEstimated`, { activities: '3', distance: '32 km', time: fmtDuration(600) }))
     expect(result).toContain('Bike · Meine Klemme')
     expect(lines.filter(line => line.startsWith('Tyre') && line.includes(date(at)))).toHaveLength(2)
     expect(lines.filter(line => line.startsWith('Tyre') && line.includes(date(until)))).toHaveLength(1)

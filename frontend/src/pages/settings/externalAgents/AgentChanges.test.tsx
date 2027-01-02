@@ -192,6 +192,7 @@ describe('changes of connected programs', () => {
     [{ code: 'operation_unavailable' }, /kann die Änderung gerade nicht ausführen/],
     [{ code: 'operation_outdated' }, /wurde inzwischen bearbeitet/],
     [{ code: 'operation_invalid' }, /so nicht mehr möglich/],
+    [{ code: 'operation_workshop_overtaken' }, /Einbauort oder der Status.*Lehne die Anfrage ab.*neu einreichen/],
     [{ code: 'operation_busy' }, /arbeitet gerade noch/],
   ])('says why a change cannot be made and lets the user decline it', async (body, text) => {
     decision = { status: 409, body }

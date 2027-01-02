@@ -106,6 +106,14 @@ func TestServiceConversionMeasurementOrderingAndConflicts(t *testing.T) {
 	if l.Events[0].TaskIDs[0] != "a-task" || l.Points[0].SeriesID != "a" {
 		t.Fatal("mutated source")
 	}
+	reordered := serviceLedgerFor(t, ops, LegacyServices{})
+	for i := range reordered.Tasks {
+		reordered.Tasks[i].Conditions = append(reordered.Tasks[i].Conditions, MaintenanceCondition{Metric: DistanceM, Limit: 500})
+	}
+	slices.Reverse(reordered.Tasks[1].Conditions)
+	if merged, _, err := reordered.applyTransfer(v.transfer(), CostLedger{}); err != nil || len(merged.Tasks) != 1 {
+		t.Fatalf("reordered limits: %+v %v", merged.Tasks, err)
+	}
 	for _, edit := range []func(*ServiceLedger){
 		func(x *ServiceLedger) { x.Points[1].Value = .4 },
 		func(x *ServiceLedger) { x.Series[1].Unit = "mm" },

@@ -167,7 +167,7 @@ func (d *workshopDraft) status(t workshop.Target, state string, at time.Time) er
 		return err
 	}
 	if d.review != nil && statusOvertaken(d.s.projection, t, d.review.Submitted) {
-		return workshopConflict(WorkshopConflictHistory)
+		return workshopConflict(WorkshopConflictOvertaken)
 	}
 	if t.Kind == workshop.PartTarget {
 		if state != workshop.StatusStored && state != workshop.StatusRetired {

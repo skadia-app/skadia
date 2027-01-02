@@ -73,3 +73,27 @@ func TestWorkshopDecisionLaterMove(t *testing.T) {
 		t.Fatal("gear status")
 	}
 }
+
+func TestWorkshopDecisionUsageCertainty(t *testing.T) {
+	for _, tc := range []struct {
+		certainty         workshop.Certainty
+		minimum, estimate bool
+	}{
+		{workshop.CertaintyExact, false, false}, {workshop.CertaintyMinimum, true, false}, {workshop.CertaintyEstimate, false, true},
+	} {
+		var s workshopSnapshot
+		var impact WorkshopMountImpact
+		m := WorkshopMountUse{PartID: "chain", GearID: "bike", Start: workshopViewDay(1, 1)}
+		impact.Before.Effective = []WorkshopMountUse{m}
+		m.End = workshopViewDay(2, 1)
+		m.Totals = WorkshopTotals{workshop.DistanceM: {MetricCertainty: workshop.MetricCertainty{Certainty: tc.certainty}}}
+		if tc.estimate {
+			m.Totals[workshop.Uses] = workshop.Counter{Certainty: workshop.CertaintyMinimum}
+		}
+		impact.After.Effective = []WorkshopMountUse{m}
+		got, err := s.reviewRemovals(impact, workshop.Projection{}, m.End)
+		if err != nil || len(got) != 1 || got[0].AtLeast != tc.minimum || got[0].Estimated != tc.estimate {
+			t.Errorf("%s: %+v %v", tc.certainty, got, err)
+		}
+	}
+}
