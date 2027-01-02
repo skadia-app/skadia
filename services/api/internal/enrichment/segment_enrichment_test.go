@@ -99,3 +99,12 @@ func TestBuildScaleSuggestion_TieLeavesDominantEmptyButMaxIntact(t *testing.T) {
 		t.Fatalf("expected Max=T4 (numerically highest), got %q", s.Max)
 	}
 }
+
+// The scale of a segment ends at S5, so an S6 way may not suggest a grade that
+// cannot be saved.
+func TestAggregateEdgesCapsMtbScaleAtTheSegmentScale(t *testing.T) {
+	resp := aggregateEdgesToSegmentEnrichment([]edgeSample{{mtbID: 7, lengthM: 100}}, 1.0)
+	if resp.MtbScale == nil || resp.MtbScale.Max != "S5" {
+		t.Fatalf("MtbScale = %+v, want S5", resp.MtbScale)
+	}
+}

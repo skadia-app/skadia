@@ -10,7 +10,7 @@ import (
 func TestPackedScaleLimitsAndLabels(t *testing.T) {
 	cfg := buildEdgeCostClosure(ProfileConfig{Profile: "hiking", MaxSacScale: new(6), MaxMtbScale: new(5)})
 	sacNames := [...]string{"", "T1", "T2", "T3", "T4", "T5", "T6", ""}
-	mtbNames := [...]string{"", "S0", "S1", "S2", "S3", "S4", "S5", ""}
+	mtbNames := [...]string{"", "S0", "S1", "S2", "S3", "S4", "S5", "S6"}
 	for sac := range uint64(8) {
 		for mtb := range uint64(8) {
 			tags := uint64(graph.HighwayPath) | sac<<14 | mtb<<17 | 1<<62

@@ -135,14 +135,6 @@ var sacScaleEnum = map[string]uint8{
 	"alpine_hiking": 4, "demanding_alpine_hiking": 5, "difficult_alpine_hiking": 6,
 }
 
-var mtbScaleEnum = map[string]uint8{
-	"0": 1, "1": 2, "2": 3, "3": 4, "4": 5, "5": 6,
-}
-
-var mtbScaleUphillEnum = map[string]uint8{
-	"0": 1, "1": 2, "2": 3, "3": 4, "4": 5, "5": 6,
-}
-
 // viaFerrataScaleEnum: Reverse-Lookup-Basis für ViaFerrataScaleName (Display).
 // Encoding läuft via ParseViaFerrataScale (toleranter Parser, Spec v5 §4.1.1).
 var viaFerrataScaleEnum = map[string]uint8{
@@ -215,7 +207,7 @@ func EncodeOSMTags(t *RawTags) uint64 {
 	v |= uint64(ParseSurface(t.Surface)) << 5
 	v |= uint64(tracktypeEnum[t.Tracktype]) << 11
 	v |= uint64(sacScaleEnum[t.SacScale]) << 14
-	v |= uint64(mtbScaleEnum[t.MtbScale]) << 17
+	v |= uint64(ParseMtbScale(t.MtbScale)) << 17
 	v |= uint64(smoothnessEnum[t.Smoothness]) << 20
 	v |= uint64(accessEnum[t.Access]) << 24
 	v |= uint64(accessEnum[t.Bicycle]) << 27
@@ -309,7 +301,7 @@ func EncodeEdgeTags2(t *RawTags, e *RawEnrichment) uint64 {
 	v |= uint64(routeNetworkEnum[e.HikerouteNetwork]) << 24
 	v |= uint64(clamp(e.LanduseClass, 0, 7)) << 27
 	// OSM extended (bits 30-57)
-	v |= uint64(mtbScaleUphillEnum[t.MtbScaleUphill]) << 30
+	v |= uint64(ParseMtbScale(t.MtbScaleUphill)) << 30
 	v |= uint64(ParseViaFerrataScale(t.ViaFerrataScale)) << 33
 	v |= uint64(trailVisibilityEnum[t.TrailVisibility]) << 36
 	v |= uint64(ParseWidth(t.Width)) << 39
@@ -378,7 +370,7 @@ func DecodeSurface(v uint64) uint8 { return uint8((v >> 5) & 0x3F) }
 func DecodeSacScale(v uint64) uint8 { return uint8((v >> 14) & 0x07) }
 
 // DecodeMtbScale extracts the mtb_scale enum (bits 17-19 of EdgeTags1).
-// Returns 0 if not tagged, 1..6 for S0..S5.
+// Returns 0 if not tagged, 1..7 for S0..S6.
 func DecodeMtbScale(v uint64) uint8 { return uint8((v >> 17) & 0x07) }
 
 // DecodeAccess extracts the access enum (bits 24-26).
@@ -488,8 +480,6 @@ var highwayNames = reverseMap(highwayEnum)
 var surfaceNames = reverseMap(surfaceEnum)
 var tracktypeNames = reverseMap(tracktypeEnum)
 var sacScaleNames = reverseMap(sacScaleEnum)
-var mtbScaleNames = reverseMap(mtbScaleEnum)
-var mtbScaleUphillNames = reverseMap(mtbScaleUphillEnum)
 var viaFerrataScaleNames = reverseMap(viaFerrataScaleEnum)
 var trailVisibilityNames = reverseMap(trailVisibilityEnum)
 var sidewalkNames = reverseMap(sidewalkEnum)
@@ -513,12 +503,6 @@ func TrackTypeName(v uint8) string { return tracktypeNames[v] }
 
 // SacScaleName returns the string name for a sac_scale enum value.
 func SacScaleName(v uint8) string { return sacScaleNames[v] }
-
-// MtbScaleName returns the string name for an mtb_scale enum value.
-func MtbScaleName(v uint8) string { return mtbScaleNames[v] }
-
-// MtbScaleUphillName returns the string name for an mtb_scale_uphill enum value.
-func MtbScaleUphillName(v uint8) string { return mtbScaleUphillNames[v] }
 
 // ViaFerrataScaleName returns the string name for a via_ferrata_scale enum value.
 func ViaFerrataScaleName(v uint8) string { return viaFerrataScaleNames[v] }
@@ -768,10 +752,10 @@ func NegateInclineStr(s string) string {
 
 // --- Display short codes (F26) ---
 
-// MtbScaleShort maps encoded mtb_scale (1..6) to user-facing "S0".."S5".
+// MtbScaleShort maps encoded mtb_scale (1..7) to user-facing "S0".."S6".
 // Empty string for unknown/out-of-range.
 func MtbScaleShort(v uint8) string {
-	if v < 1 || v > 6 {
+	if v < 1 || v > MtbScaleMax {
 		return ""
 	}
 	// encoded 1→S0, 2→S1, …

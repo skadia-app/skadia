@@ -138,8 +138,8 @@ func TestEncodeEdgeTags2_ExtendedOSM(t *testing.T) {
 	}
 	encoded := EncodeEdgeTags2(&tags, &RawEnrichment{})
 
-	if got := DecodeField(encoded, 30, 3); got != uint64(mtbScaleUphillEnum["3"]) {
-		t.Errorf("mtb_scale_uphill: got %d, want %d", got, mtbScaleUphillEnum["3"])
+	if got := DecodeField(encoded, 30, 3); got != uint64(ParseMtbScale("3")) {
+		t.Errorf("mtb_scale_uphill: got %d, want %d", got, ParseMtbScale("3"))
 	}
 	if got := DecodeField(encoded, 33, 3); got != uint64(viaFerrataScaleEnum["K4"]) {
 		t.Errorf("via_ferrata_scale: got %d, want %d", got, viaFerrataScaleEnum["K4"])
@@ -263,8 +263,8 @@ func TestEncodeDecodeAllFields(t *testing.T) {
 	if got := DecodeField(encoded, 14, 3); got != uint64(sacScaleEnum["mountain_hiking"]) {
 		t.Errorf("sac_scale: got %d, want %d", got, sacScaleEnum["mountain_hiking"])
 	}
-	if got := DecodeField(encoded, 17, 3); got != uint64(mtbScaleEnum["2"]) {
-		t.Errorf("mtb_scale: got %d, want %d", got, mtbScaleEnum["2"])
+	if got := DecodeField(encoded, 17, 3); got != uint64(ParseMtbScale("2")) {
+		t.Errorf("mtb_scale: got %d, want %d", got, ParseMtbScale("2"))
 	}
 	if got := DecodeField(encoded, 20, 4); got != uint64(smoothnessEnum["bad"]) {
 		t.Errorf("smoothness: got %d, want %d", got, smoothnessEnum["bad"])
@@ -399,7 +399,7 @@ func TestDecodeMtbScaleUphill(t *testing.T) {
 		tags := &RawTags{MtbScaleUphill: name}
 		v := EncodeEdgeTags2(tags, &RawEnrichment{})
 		got := DecodeMtbScaleUphill(v)
-		want := mtbScaleUphillEnum[name]
+		want := ParseMtbScale(name)
 		if got != want {
 			t.Errorf("MtbScaleUphill %q: got %d, want %d", name, got, want)
 		}
@@ -561,8 +561,8 @@ func TestDecodeAllEdgeTags2Combined(t *testing.T) {
 	if got := DecodeLanduseClass(v); got != 4 {
 		t.Errorf("LanduseClass: got %d, want 4", got)
 	}
-	if got := DecodeMtbScaleUphill(v); got != mtbScaleUphillEnum["3"] {
-		t.Errorf("MtbScaleUphill: got %d, want %d", got, mtbScaleUphillEnum["3"])
+	if got := DecodeMtbScaleUphill(v); got != ParseMtbScale("3") {
+		t.Errorf("MtbScaleUphill: got %d, want %d", got, ParseMtbScale("3"))
 	}
 	if got := DecodeViaFerrataScale(v); got != viaFerrataScaleEnum["K4"] {
 		t.Errorf("ViaFerrataScale: got %d, want %d", got, viaFerrataScaleEnum["K4"])

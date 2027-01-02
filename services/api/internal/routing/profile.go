@@ -685,7 +685,7 @@ func surfaceDownhillMod(sf uint8, wet bool) float32 {
 //
 // Current permissive flags (5):
 //
-//	MaxSacScale=6, MaxMtbScale=5, AllowSteps=true,
+//	MaxSacScale=6, MaxMtbScale=6, AllowSteps=true,
 //	MaxViaFerrata=6, AllowUnscaledViaFerrata=true.
 func landmarkClosureProfile() ProfileConfig {
 	allowUnscaled := true
@@ -700,7 +700,7 @@ func landmarkClosureProfile() ProfileConfig {
 		ElevBufferReduce:        new(float32(0.01)),
 		MaxSacScale:             new(6),         // allow everything
 		SacPreferred:            new(0),         // no preference penalty
-		MaxMtbScale:             new(5),         // allow everything
+		MaxMtbScale:             new(6),         // allow everything, also S6, which no user profile can allow
 		MaxViaFerrata:           new(6),         // allow everything
 		AllowUnscaledViaFerrata: &allowUnscaled, // allow unscaled VF (admissibility)
 		AllowSteps:              new(true),

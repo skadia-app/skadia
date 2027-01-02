@@ -7,7 +7,21 @@ import (
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
+
+// Every grade that an evaluation of a route can name has a rank.
+func TestRouteProfileRanksEveryMTBGrade(t *testing.T) {
+	coords := [][]float64{{1, 1}, {1, 1.001}, {1, 1.002}}
+	for grade := uint8(1); grade <= graph.MtbScaleMax; grade++ {
+		level := graph.MtbScaleShort(grade)
+		s := routeProfileBuildScale(map[string][]routeProfileCoordRange{level: {{From: 0, To: 1}}}, nil,
+			routeProfileMTBRanks, coords, routeProfileTotalDistanceM(coords))
+		if s.MaxLevelRank == nil || *s.MaxLevelRank != int(grade)-1 || s.KnownDistanceM <= 0 {
+			t.Errorf("%s: rank %v over %.0f m, want %d", level, s.MaxLevelRank, s.KnownDistanceM, grade-1)
+		}
+	}
+}
 
 func TestRouteProfileDifficultyScales(t *testing.T) {
 	db, userID := routeSubTypeTestDB(t)

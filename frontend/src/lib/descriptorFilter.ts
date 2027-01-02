@@ -26,8 +26,8 @@ export function filterSubSegmentsByDescriptor(
     case 'mtb_technical':
       return segments.filter(
         s =>
-          ['S2', 'S3', 'S4', 'S5'].includes(s.mtb_scale ?? '') ||
-          ['S2', 'S3', 'S4', 'S5'].includes(s.mtb_scale_uphill ?? ''),
+          ['S2', 'S3', 'S4', 'S5', 'S6'].includes(s.mtb_scale ?? '') ||
+          ['S2', 'S3', 'S4', 'S5', 'S6'].includes(s.mtb_scale_uphill ?? ''),
       )
     case 'alpine_hiking':
       return segments.filter(s => ['T4', 'T5', 'T6'].includes(s.sac_scale ?? ''))

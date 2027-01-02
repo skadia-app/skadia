@@ -146,7 +146,7 @@ func encodeSacScale(raw uint8) uint64 {
 	return uint64(raw&0x07) << 14
 }
 
-// encodeMtbScale packs an MTB raw value (1..6 → S0..S5, per MtbScaleShort) into
+// encodeMtbScale packs an MTB raw value (1..7 → S0..S6, per MtbScaleShort) into
 // Tags1 bits 17-19.
 func encodeMtbScale(raw uint8) uint64 {
 	return uint64(raw&0x07) << 17
@@ -279,7 +279,7 @@ func TestComputeAllRanges_MatchesIndividualCalls(t *testing.T) {
 	//   edge 1: forest(30 — below threshold), protected(0), SAC T1 (raw=1), MTB S0 (raw=1), VF K1 (raw=1)
 	//   edge 2: forest(80), protected(2), SAC T3 (raw=3), MTB S2 (raw=3), VF K3 (raw=3)
 	//   edge 3: highway=22, VF unknown (vfScale=0) — K?
-	//   edge 4: forest(90), protected(3), SAC T6 (raw=6), MTB S5 (raw=6), VF K6 (raw=6)
+	//   edge 4: forest(90), protected(3), SAC T6 (raw=6), MTB S6 (raw=7), VF K6 (raw=6)
 	edgeCoordStart := []int{0, 5, 10, 15, 20}
 	lastCoordIdx := 24
 
@@ -288,7 +288,7 @@ func TestComputeAllRanges_MatchesIndividualCalls(t *testing.T) {
 		encodeSacScale(1) | encodeMtbScale(1),              // edge 1: T1, S0
 		encodeSacScale(3) | encodeMtbScale(3),              // edge 2: T3, S2
 		uint64(22) | encodeSacScale(0) | encodeMtbScale(0), // edge 3: via_ferrata hw, no SAC/MTB
-		encodeSacScale(6) | encodeMtbScale(6),              // edge 4: T6, S5
+		encodeSacScale(6) | encodeMtbScale(7),              // edge 4: T6, S6
 	}
 	edgeTags2 := []uint64{
 		encodeForestPct(70) | encodeProtectedArea(1) | encodeVfScale(3), // edge 0

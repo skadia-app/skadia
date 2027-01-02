@@ -26,7 +26,7 @@ const (
 )
 
 var SacLevels = [6]string{"T1", "T2", "T3", "T4", "T5", "T6"}
-var MtbLevels = [6]string{"S0", "S1", "S2", "S3", "S4", "S5"}
+var MtbLevels = [graph.MtbScaleMax]string{"S0", "S1", "S2", "S3", "S4", "S5", "S6"}
 var VfLevels = [6]string{"K1", "K2", "K3", "K4", "K5", "K6"}
 
 func ContiguousRangesFromMatch(matches []bool, edgeCoordStart []int, lastCoordIdx int) []CoordRange {
@@ -79,10 +79,13 @@ func ComputeAllRanges(edgeCoordStart []int, edgeTags1 []uint64, edgeTags2 []uint
 	forestM := make([]bool, n)
 	protectedM := make([]bool, n)
 	vfUnknownM := make([]bool, n)
-	var sacM, mtbM, vfM [6][]bool
+	var sacM, vfM [6][]bool
+	var mtbM [len(MtbLevels)][]bool
+	for i := range mtbM {
+		mtbM[i] = make([]bool, n)
+	}
 	for i := range 6 {
 		sacM[i] = make([]bool, n)
-		mtbM[i] = make([]bool, n)
 		vfM[i] = make([]bool, n)
 	}
 
@@ -103,7 +106,7 @@ func ComputeAllRanges(edgeCoordStart []int, edgeTags1 []uint64, edgeTags2 []uint
 		}
 
 		mtbRaw := uint8((t1 >> 17) & 0x07)
-		if mtbRaw >= 1 && mtbRaw <= 6 {
+		if mtbRaw >= 1 && mtbRaw <= graph.MtbScaleMax {
 			mtbM[mtbRaw-1][i] = true
 		}
 
@@ -133,7 +136,7 @@ func ComputeAllRanges(edgeCoordStart []int, edgeTags1 []uint64, edgeTags2 []uint
 	for i, level := range MtbLevels {
 		if ranges := ContiguousRangesFromMatch(mtbM[i], edgeCoordStart, lastCoordIdx); len(ranges) > 0 {
 			if result.Mtb == nil {
-				result.Mtb = make(map[string][]CoordRange, 6)
+				result.Mtb = make(map[string][]CoordRange, len(MtbLevels))
 			}
 			result.Mtb[level] = ranges
 		}

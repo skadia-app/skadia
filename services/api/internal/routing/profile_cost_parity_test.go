@@ -20,7 +20,7 @@ func TestProfileCostExactResults(t *testing.T) {
 		"hiking":           "d012175b3d79081d",
 		"hiking/custom":    "68fe40dfd7a08974",
 		"hiking/limited":   "df6c793d417cbeb9",
-		"landmark":         "a18183acf29092c7",
+		"landmark":         "56b43e9512115c0f",
 		"mtb":              "baf9ffb62338c90c",
 		"mtb/custom":       "3dc4298a04863708",
 		"mtb/limited":      "96206fcc02b486bf",

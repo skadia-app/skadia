@@ -1,6 +1,6 @@
-// Map layer colors: six-step green (T1/S0) to red (T6/S5) gradient.
+// Map layer colors: green (T1/S0) to red (T6/S5) gradient, then dark red for S6.
 // Used by MapPage for SAC/MTB-colored segment overlays, where visually
-// separating all six levels is useful. Badges/UI dots use
+// separating all levels is useful. Badges/UI dots use
 // SAC_BADGE_COLORS/MTB_BADGE_COLORS instead (DAV convention).
 export const SAC_COLORS = {
   T1: '#22c55e',
@@ -18,6 +18,7 @@ export const MTB_COLORS = {
   S3: '#f97316',
   S4: '#ef4444',
   S5: '#991b1b',
+  S6: '#450a0a',
 } as const
 
 // DAV Bavaria convention: ski-slope colors blue < red < black.
@@ -49,6 +50,7 @@ export const MTB_DAV_COLOR_NAMES: Record<string, DavColorName> = {
   S3: 'black',
   S4: 'black',
   S5: 'black',
+  S6: 'black',
 }
 
 // Hex variants for inline styles (badge dots, etc.). Consumers that need the

@@ -3,11 +3,11 @@ import { rangeLine } from './coordRanges'
 import { cumulativeDistancesM } from './geoUtils'
 
 const SAC_ORDER = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6'] as const
-const MTB_ORDER = ['S0', 'S1', 'S2', 'S3', 'S4', 'S5'] as const
+const MTB_ORDER = ['S0', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6'] as const
 const VF_ORDER = ['K1', 'K2', 'K3', 'K4', 'K5', 'K6'] as const
 
 export interface ScaleBadgeLevel {
-  level: string // "T1".."T6" for SAC, "S0".."S5" for MTB
+  level: string // "T1".."T6" for SAC, "S0".."S6" for MTB
   pct: number // 0-1 share of route length
   km: number // cumulative distance in km
 }

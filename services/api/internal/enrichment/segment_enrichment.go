@@ -248,9 +248,9 @@ func aggregateEdgesToSegmentEnrichment(edges []edgeSample, coverage float64) *Se
 			sacTotals[key] += e.lengthM
 			sacLen += e.lengthM
 		}
-		if e.mtbID >= 1 && e.mtbID <= 6 {
-			key := fmt.Sprintf("S%d", e.mtbID-1)
-			mtbTotals[key] += e.lengthM
+		if e.mtbID >= 1 {
+			// The scale of a segment ends at S5.
+			mtbTotals[graph.MtbScaleShort(min(e.mtbID, 6))] += e.lengthM
 			mtbLen += e.lengthM
 		}
 	}
