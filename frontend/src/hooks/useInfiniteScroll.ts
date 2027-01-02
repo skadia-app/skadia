@@ -3,7 +3,7 @@ import type { UseInfiniteQueryResult } from '@tanstack/react-query'
 
 type Pages = Pick<
   UseInfiniteQueryResult,
-  'hasNextPage' | 'isFetchingNextPage' | 'fetchNextPage' | 'isError' | 'isFetchNextPageError' | 'refetch'
+  'hasNextPage' | 'isFetching' | 'fetchNextPage' | 'isError' | 'isFetchNextPageError' | 'refetch'
 >
 
 interface Options {
@@ -18,7 +18,7 @@ interface Options {
  * end of the list; it may come and go with the rows.
  */
 export function useInfiniteScroll(query: Pages, { enabled = true, rootMargin }: Options) {
-  const { hasNextPage, isFetchingNextPage, fetchNextPage, isError, isFetchNextPageError, refetch } = query
+  const { hasNextPage, isFetching, fetchNextPage, isError, isFetchNextPageError, refetch } = query
   const [sentinel, sentinelRef] = useState<HTMLElement | null>(null)
 
   useEffect(() => {
@@ -28,13 +28,16 @@ export function useInfiniteScroll(query: Pages, { enabled = true, rootMargin }: 
     const observer = new IntersectionObserver(
       entries => {
         // Several changes can arrive at once, the newest last.
-        if (entries.at(-1)?.isIntersecting && hasNextPage && !isFetchingNextPage) void fetchNextPage()
+        if (!entries.at(-1)?.isIntersecting || !hasNextPage || isFetching) return
+        // A refresh that has just begun goes on. When it is done, a new
+        // observer reports the end again.
+        void fetchNextPage({ cancelRefetch: false })
       },
       { rootMargin },
     )
     observer.observe(sentinel)
     return () => observer.disconnect()
-  }, [enabled, rootMargin, sentinel, isError, hasNextPage, isFetchingNextPage, fetchNextPage])
+  }, [enabled, rootMargin, sentinel, isError, hasNextPage, isFetching, fetchNextPage])
 
   /** Reads again what failed: the next page, or else the pages already shown. */
   const retryLoad = useCallback(() => {

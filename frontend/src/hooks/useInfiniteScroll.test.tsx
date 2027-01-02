@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useInfiniteQuery } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { answerLater, settle } from '@/test/intersectionObserver'
 import { useInfiniteScroll } from './useInfiniteScroll'
@@ -8,6 +8,8 @@ type Entry = { isIntersecting: boolean }
 
 /** What a new observer reports, as the browser would. */
 let reported: Entry[]
+/** Reports `reported` to the observers in place. */
+let scrollToEnd: () => void
 let readPage: (page: number) => Promise<string>
 
 function List() {
@@ -38,13 +40,17 @@ function renderList() {
 
 beforeEach(() => {
   readPage = vi.fn((page: number) => answerLater(`page ${page}`))
+  const observers = new Set<() => void>()
+  scrollToEnd = () => observers.forEach(report => report())
   vi.stubGlobal(
     'IntersectionObserver',
     class {
       private connected = true
       constructor(private callback: (entries: Entry[]) => void) {}
       observe() {
-        setTimeout(() => this.connected && this.callback(reported))
+        const report = () => this.connected && this.callback(reported)
+        observers.add(report)
+        setTimeout(report)
       }
       disconnect() {
         this.connected = false
@@ -75,4 +81,29 @@ it('goes by the newest state when the browser reports several at once', async ()
   renderList()
   await settle()
   expect(readPage).toHaveBeenCalledTimes(3)
+})
+
+it('lets a background refresh finish before it reads on', async () => {
+  reported = [{ isIntersecting: false }]
+  const client = renderList()
+  await settle()
+
+  reported = [{ isIntersecting: true }]
+  let finishRefresh = () => {}
+  readPage = vi.fn((page: number) =>
+    page === 0
+      ? new Promise<string>(resolve => {
+          finishRefresh = () => resolve('page 0 refreshed')
+        })
+      : answerLater(`page ${page}`),
+  )
+  act(() => void client.invalidateQueries({ queryKey: ['list'] }))
+  // The end comes into view while the refresh runs.
+  scrollToEnd()
+  await settle()
+  expect(readPage).toHaveBeenCalledTimes(1)
+
+  finishRefresh()
+  await settle()
+  expect(screen.getByText('page 0 refreshed, page 1, page 2')).toBeTruthy()
 })
