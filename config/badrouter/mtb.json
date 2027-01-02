@@ -18,6 +18,7 @@
   "path_preference": 15,
   "forest_bonus": 0.3,
   "noise_penalty": 0.2,
+  "traffic_penalty": 0.5,
   "cycleroute_boost": 0.2,
   "turn_cost": 30,
   "pass0_coefficient": 1.5,
