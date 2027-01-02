@@ -150,9 +150,6 @@ func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, areas []R
 	if strings.TrimSpace(userID) == "" {
 		return nil, false, fmt.Errorf("user_id is required")
 	}
-	if maxRows <= 0 {
-		maxRows = 100
-	}
 
 	query := NewSQLQuery(sql)
 	if err := query.Validate(); err != nil {
@@ -201,21 +198,22 @@ func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, areas []R
 	if err != nil {
 		return nil, false, err
 	}
-	rows, err := tx.Query(ctx, limited)
+	queryCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	rows, err := tx.Query(queryCtx, limited)
 	if err != nil {
 		return nil, false, sqlQueryError(err)
 	}
 	defer rows.Close()
-
-	result, err := collectRows(rows, maxRows+1)
-	if err != nil {
-		return nil, false, sqlQueryError(err)
+	result, more, err := collectRows(rows, maxRows, AccessFrom(ctx).IsExternal())
+	if err != nil || more {
+		// Close alone drains the entire query. Cancel the remaining work before
+		// closing, then roll back this read-only transaction.
+		stop()
+		return result, more, sqlQueryError(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, false, err
-	}
-	if len(result) > maxRows {
-		return result[:maxRows], true, nil
 	}
 	return result, false, nil
 }
@@ -275,34 +273,64 @@ func verifyReadonlyRole(ctx context.Context, tx pgx.Tx) (string, error) {
 	return dbrole.ForDatabase(dbrole.SQLAgent, database), nil
 }
 
-func collectRows(rows pgx.Rows, maxRows int) ([]map[string]any, error) {
+func collectRows(rows pgx.Rows, maxRows int, external bool) ([]map[string]any, bool, error) {
+	if maxRows <= 0 {
+		maxRows = 100
+		if external {
+			maxRows = ExternalSQLRows
+		}
+	}
 	fields := rows.FieldDescriptions()
 	names := make(map[string]bool, len(fields))
 	for _, field := range fields {
 		if names[field.Name] {
-			return nil, sqlColumnNames
+			return nil, false, sqlColumnNames
 		}
 		names[field.Name] = true
 	}
 	result := make([]map[string]any, 0)
+	var budget sqlPageBudget
 	for rows.Next() {
-		values, err := rows.Values()
-		if err != nil {
-			return nil, err
+		if len(result) == maxRows {
+			return result, true, nil
 		}
-		row := make(map[string]any, len(fields))
-		for i, field := range fields {
-			if row[field.Name], err = readableID(field.DataTypeOID, values[i]); err != nil {
-				return nil, err
-			}
+		row, err := readSQLRow(rows)
+		if err != nil {
+			return nil, false, err
+		}
+		fits, err := budget.accept(fields, row, len(result), external)
+		if err != nil {
+			return nil, false, err
+		}
+		if !fits {
+			return result, true, nil
 		}
 		result = append(result, row)
-		if maxRows > 0 && len(result) >= maxRows {
-			rows.Close()
-			return result, rows.Err()
+	}
+	// Keep a complete external prefix even if the driver rejected the next
+	// row before we could count it. Both callers can ignore a large lookahead.
+	if readerRowTooLarge(rows.Err()) && (len(result) == maxRows || external && len(result) > 0) {
+		return result, true, nil
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	return result, false, nil
+}
+
+func readSQLRow(rows pgx.Rows) (map[string]any, error) {
+	values, err := rows.Values()
+	if err != nil {
+		return nil, err
+	}
+	fields := rows.FieldDescriptions()
+	row := make(map[string]any, len(fields))
+	for i, field := range fields {
+		if row[field.Name], err = readableID(field.DataTypeOID, values[i]); err != nil {
+			return nil, err
 		}
 	}
-	return result, rows.Err()
+	return row, nil
 }
 
 // readableID turns the driver's bytes for a column of type uuid or uuid[], or

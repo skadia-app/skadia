@@ -94,6 +94,10 @@ const runSQLTool = "run_sql"
 // core: the outcome, the reason and a text without internals. The kind of the
 // error decides, never its wording. The error itself is for the log only.
 func FailedCall(access AccessRef, tool string, err error) ToolRuntimeResult {
+	if tool != runSQLTool && readerRowTooLarge(err) {
+		return ToolRuntimeResult{Outcome: OutcomeFailed, ReasonCode: "invalid_input", Reason: ReasonInvalidInput,
+			Summary: readerSizeHint}
+	}
 	result := failedCall(access, err)
 	if tool == runSQLTool && result.Outcome == OutcomeFailed {
 		result.Summary = "The query failed."

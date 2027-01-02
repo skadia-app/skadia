@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgproto3"
 )
 
 type functionMissing struct{}
@@ -44,6 +45,7 @@ func TestFailedCallReasons(t *testing.T) {
 		"not offered":    {ErrToolNotOffered, OutcomeBlocked, "unavailable", ReasonToolUnavailable, "not available for this turn", ""},
 		"unknown tool":   {ErrUnknownTool, OutcomeFailed, "execution_failed", ReasonToolUnavailable, "unknown tool", ""},
 		"function":       {functionMissing{}, OutcomeBlocked, "unavailable", ReasonNotInstalled, "this installation does not have", ""},
+		"oversized row":  {&pgproto3.ExceededMaxBodyLenErr{}, OutcomeFailed, "invalid_input", ReasonInvalidInput, "16 MiB", ""},
 		"reader":         {ReaderUnavailableError{}, OutcomeBlocked, "unavailable", ReasonNotInstalled, "the assistant's read access", "Skadia's read access"},
 		"free queries":   {FreeQueriesUnavailableError{}, OutcomeBlocked, "unavailable", ReasonNotInstalled, "free database queries are not set up", ""},
 		"foreign entry":  {ErrToolForbidden, OutcomeFailed, "execution_failed", ReasonForbidden, "insufficient permissions", ""},
@@ -87,6 +89,10 @@ func TestFailedCallReasons(t *testing.T) {
 
 // Every caller gets the hints to a failed query, not only the chat.
 func TestFailedQueryHints(t *testing.T) {
+	if code, _, counts := SQLDiagnostic(&pgproto3.ExceededMaxBodyLenErr{}); code != "sql_row_size" || !counts {
+		t.Error("a repeated oversized query must count toward the retry limit")
+	}
+
 	for err, want := range map[error]ToolRuntimeResult{
 		ErrSQLArguments:          {Outcome: OutcomeFailed, ReasonCode: "sql_arguments", Reason: ReasonInvalidInput, Summary: ErrSQLArguments.Error()},
 		sqlColumnNames:           {Outcome: OutcomeFailed, ReasonCode: "sql_field", Reason: ReasonInvalidInput, Summary: sqlColumnNames.Error()},

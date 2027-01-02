@@ -3,8 +3,12 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgproto3"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 // SQL diagnostics are safe for the model. Never include SQL, identifiers,
@@ -49,9 +53,22 @@ func (e sqlFailure) Error() string {
 	}
 }
 
+func readerRowTooLarge(err error) bool {
+	_, ok := errors.AsType[*pgproto3.ExceededMaxBodyLenErr](err)
+	return ok
+}
+
+var readerSizeHint = fmt.Sprintf("A row exceeds the %d MiB read limit. Ask for fewer fields or shorten large text, geometry or binary values.", database.MaxReadonlyMessageBytes>>20)
+
 // SQLDiagnostic returns a fixed reason and hint and whether this attempt
 // counts toward the current message's SQL failure limit.
 func SQLDiagnostic(err error) (code, hint string, deterministic bool) {
+	if readerRowTooLarge(err) {
+		return "sql_row_size", readerSizeHint, true
+	}
+	if wide, ok := errors.AsType[wideSQLRow](err); ok {
+		return "sql_row_size", wide.Error(), true
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return string(sqlTimeout), sqlTimeout.Error(), false
 	}
