@@ -111,7 +111,7 @@ describe('GearPage', () => {
 
     expect(await screen.findByText('Bergrad 600')).toBeInTheDocument()
     await waitFor(() => {
-      expect(downloadGearDocumentBlob).toHaveBeenCalledWith('doc-photo')
+      expect(downloadGearDocumentBlob).toHaveBeenCalledWith('doc-photo', 'card')
     })
     expect(container.querySelector('img')).toHaveAttribute('src', 'blob:doc-photo')
   })

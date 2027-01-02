@@ -177,6 +177,7 @@ describe('TrackInspectorPopover', () => {
             id: 'p1',
             is_video: false,
             thumb_url: '/photos/p1/thumb',
+            card_url: '/photos/p1/card',
             preview_url: '/photos/p1/preview',
           },
         }),
@@ -186,7 +187,7 @@ describe('TrackInspectorPopover', () => {
     })
 
     const img = document.querySelector('img')
-    expect(img).toHaveAttribute('src', '/photos/p1/preview')
+    expect(img).toHaveAttribute('src', '/photos/p1/card')
     expect(screen.getByText('1/5')).toBeInTheDocument()
   })
 

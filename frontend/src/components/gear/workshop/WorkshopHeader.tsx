@@ -426,7 +426,7 @@ function WorkshopGearPhoto({
   type: string
   suspension?: boolean
 }) {
-  const { src, onError } = useDocumentImage(documentId)
+  const { src, onError } = useDocumentImage(documentId, 'card')
   const Icon = photoIcons[scope as keyof typeof photoIcons] ?? Package
   const art = !src && gearArt({ type, scope, suspension })
   if (art) return <div className="h-9 w-[4.4rem] shrink-0 sm:h-20 sm:w-[9.7rem]">{art}</div>

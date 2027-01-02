@@ -371,7 +371,7 @@ describe('GearDetailPage tabs', () => {
 
     try {
       const { unmount } = renderPage()
-      await waitFor(() => expect(downloadGearDocumentBlob).toHaveBeenCalledWith('photo-1'))
+      await waitFor(() => expect(downloadGearDocumentBlob).toHaveBeenCalledWith('photo-1', 'card'))
       unmount()
       finishDownload('blob:late-photo')
       await waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:late-photo'))

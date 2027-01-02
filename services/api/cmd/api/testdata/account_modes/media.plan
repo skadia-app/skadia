@@ -9,6 +9,7 @@ read a GET /api/v1/photos 200 has=$photo$
 read a GET /api/v1/photos/search?q=synthetic 200 has=$photo$
 read a GET /api/v1/map/photos?bbox=0,0,2,2 200 has=$photo$
 read a GET /api/v1/photos/$photo$/thumb 200 has=image/ foreign=404
+read a GET /api/v1/photos/$photo$/card 200 has=image/ foreign=404
 read a GET /api/v1/photos/$photo$/preview 200 has=image/ foreign=404
 read a GET /api/v1/photos/$photo$/full 200 has=image/png foreign=404
 write a POST /api/v1/tags/$tag$/cover-image 200 cover=cover_file_id foreign=404 -- @png image

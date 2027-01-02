@@ -156,6 +156,8 @@ func TestAPIKeyOldGearRoutesBeforeAndAfterTakeover(t *testing.T) {
 		{"GET", "/gear/components/{id}/documents", "/gear/components/{chain}/documents", "", "", 200},
 		{"POST", "/gear/components/{id}/documents", "/gear/components/{chain}/documents", "", "", 400},
 		{"GET", "/gear/documents/{docId}/download", "/gear/documents/{document}/download", "", "", 404},
+		{"GET", "/gear/documents/{docId}/thumb", "/gear/documents/{document}/thumb", "", "", 404},
+		{"GET", "/gear/documents/{docId}/card", "/gear/documents/{document}/card", "", "", 404},
 		{"DELETE", "/gear/documents/{docId}", "/gear/documents/{document}", "", "", 204},
 
 		{"POST", "/gear/{id}/merge/preview", "/gear/{other}/merge/preview", `{"merge_from_id":"{twin}"}`, "digest", 200},

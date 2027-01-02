@@ -216,7 +216,7 @@ export function LocationTagDetails({ selectedLocationTag, details, onClose, onAd
                       }
                     }}
                   >
-                    <AuthenticatedImage src={photo.thumb_url} alt="" className="w-full h-full object-cover" />
+                    <AuthenticatedImage src={photo.card_url} alt="" className="w-full h-full object-cover" />
                   </div>
                 ))}
               </div>

@@ -186,6 +186,7 @@ func loadTrackPreviewPhotos(ctx context.Context, q Querier, userID string, pageI
 				ID:         photoID,
 				IsVideo:    isVideo,
 				ThumbURL:   "/photos/" + photoID + "/thumb",
+				CardURL:    "/photos/" + photoID + "/card",
 				PreviewURL: "/photos/" + photoID + "/preview",
 			}
 		}

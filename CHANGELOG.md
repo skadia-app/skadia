@@ -8,6 +8,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- `GET /api/v1/photos/{photoID}/card` returns a photo with up to 800 pixels, for videos a still picture if there is one. Photos name the address in `card_url`.
+- `GET /api/v1/gear/documents/{docId}/thumb` and `…/card` return pictures of gear with up to 200 and 800 pixels.
 - If nothing matches in a period, connected agent programs and the chat assistant learn the date of the last activity that matches the other filters, or that there is none in any period.
 - Connected agent programs and the chat assistant can read several activity statistics in one step, for example distance, ascent and time by month. `aggregate_stats` takes the list `metrics` for this.
 - Add activities without GPS directly from the details of a location tag on the map. The list offers the same search, sport filter and selection as the Assignment panel.
@@ -150,6 +152,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- Photo tiles use a new size of up to 800 pixels. The photos in an activity, at location tags and in the list for placing photos on the map are no longer blurry. Photos side by side in the gallery and the cards on the map load faster, because they no longer use the large preview. The image is made the first time it is shown, so a page with many photos takes longer once.
+- Photos of your gear load faster. Cards, tiles and the workshop load small versions instead of the original.
 - Connected agent programs learn at the start what an outing, a leg and a recording are, which values include lifts and which period counts if a question names none.
 - When a connected agent program or the chat assistant lists your equipment, each entry says whether it is whole gear or a part, such as a chain that was added as equipment of its own. Both are counted separately.
 - Connected agent programs and the chat assistant get each date once, as YYYY-MM-DD, and durations, speed and pace also as numbers with the unit in the field name, such as `duration_s`, `speed_kmh` and `pace_s_per_km`. A recording without a known duration no longer shows up with 0 minutes.
@@ -335,6 +339,9 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Photos of routes come as thumbnail and preview in their size. `GET /api/v1/routes/{id}/photos/{photoId}/thumb` and `…/preview` always sent the original.
+- The large view of a photo on the map shows the preview. It loaded the original, which took long and stayed empty for videos and for formats that browsers cannot show, such as HEIC.
+- Two Spanish texts for map markers use “marcador” like all the others.
 - The Assignment panel on the map no longer shows an empty list when loading fails, and offers to try again. “Select all” applies to the visible activities and keeps a selection hidden by a filter. Activities that left the list are no longer assigned along with others.
 - Maintenance that is less than a day overdue names the time in hours or minutes. Before, the notice said “Overdue by 0 days”.
 - “Recreate previews” replaces existing thumbnails and previews. Before, it skipped every photo that already had one, so a new preview size had no effect on them, and it ignored the chosen size. Previews of videos show a frame from the middle, as after an import. The job reports an error if a photo fails.

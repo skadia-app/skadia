@@ -32,6 +32,8 @@ read a GET /api/v1/gear/$bike$/documents 200 has=$receipt$ foreign=404
 read a GET /api/v1/gear/$bike$/setups 200 has=$setup$ foreign=404
 read a GET /api/v1/gear/$bike$/chain-rotation 200 rotation=id has=$part$ foreign=404
 read a GET /api/v1/gear/documents/$receipt$/download 200 has=image/png foreign=404
+read a GET /api/v1/gear/documents/$receipt$/thumb 200 has=image/ foreign=404
+read a GET /api/v1/gear/documents/$receipt$/card 200 has=image/ foreign=404
 read a GET /api/v1/gear/components/$part$/documents 200 has=$manual$ foreign=404
 read a GET /api/v1/gear/components/$second$/history 200 has=$twin$ foreign=404
 read a GET /api/v1/gear/components/$part$/services 200 has=$service$ foreign=404

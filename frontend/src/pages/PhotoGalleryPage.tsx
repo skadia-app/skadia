@@ -259,7 +259,7 @@ function PhotoGrid({
     <div className="flex flex-col gap-2">
       {/* First row: 2 columns */}
       {photos.length === 1 ? (
-        <PhotoThumb photo={photos[0]} onClick={() => onOpen(photos, 0)} />
+        <PhotoThumb photo={photos[0]} onClick={() => onOpen(photos, 0)} fullWidth />
       ) : (
         <div className="grid grid-cols-2 gap-2">
           {photos.slice(0, 2).map((photo, idx) => (
@@ -270,7 +270,7 @@ function PhotoGrid({
 
       {/* Remaining rows: full width */}
       {photos.slice(2).map((photo, idx) => (
-        <PhotoThumb key={photo.id} photo={photo} onClick={() => onOpen(photos, idx + 2)} fullWidth />
+        <PhotoThumb key={photo.id} photo={photo} onClick={() => onOpen(photos, idx + 2)} fullWidth flat />
       ))}
     </div>
   )
@@ -282,21 +282,24 @@ function PhotoThumb({
   photo,
   onClick,
   fullWidth = false,
+  flat = false,
 }: {
   photo: ActivityPhoto
   onClick: () => void
   fullWidth?: boolean
+  flat?: boolean
 }) {
   return (
     <button
       onClick={onClick}
       className={cn(
         'relative block overflow-hidden rounded-lg bg-neutral-100 dark:bg-neutral-800 group cursor-pointer w-full',
-        fullWidth ? 'aspect-[21/9]' : 'aspect-[4/3]',
+        flat ? 'aspect-[21/9]' : 'aspect-[4/3]',
       )}
     >
       <AuthenticatedImage
-        src={photo.preview_url}
+        // A tile over the whole width needs more than the size for tiles.
+        src={fullWidth ? photo.preview_url : photo.card_url}
         alt={photo.original_filename}
         className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
       />

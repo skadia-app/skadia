@@ -2,7 +2,13 @@ import { useState, useEffect, useRef } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { X } from 'lucide-react'
-import { uploadGearDocument, deleteGearDocument, downloadGearDocumentBlob, uploadComponentDocument } from '@/api/gear'
+import {
+  uploadGearDocument,
+  deleteGearDocument,
+  downloadGearDocumentBlob,
+  uploadComponentDocument,
+  type GearImageSize,
+} from '@/api/gear'
 import { gearCard, gearCardHeader, gearCardTitle } from './gearCard'
 import type { GearDocument } from '@/api/types'
 import { checkedDocument, uploadFailure } from '@/lib/documentUpload'
@@ -118,7 +124,7 @@ function PhotoButton({
       onClick={onClick}
       className="block size-full cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-DEFAULT"
     >
-      <AuthenticatedGearImage docId={image.id} className={imageClassName} alt="" />
+      <AuthenticatedGearImage docId={image.id} size="card" className={imageClassName} alt="" />
     </button>
   )
 }
@@ -376,7 +382,17 @@ function ImageLightbox({
 }
 
 /** Renders a gear document image using an authenticated fetch (Blob URL). */
-function AuthenticatedGearImage({ docId, className, alt }: { docId: string; className?: string; alt?: string }) {
+function AuthenticatedGearImage({
+  docId,
+  size,
+  className,
+  alt,
+}: {
+  docId: string
+  size?: GearImageSize
+  className?: string
+  alt?: string
+}) {
   const { t } = useTranslation()
   const [blobUrl, setBlobUrl] = useState<string | null>(null)
   const [error, setError] = useState(false)
@@ -384,7 +400,7 @@ function AuthenticatedGearImage({ docId, className, alt }: { docId: string; clas
   useEffect(() => {
     let url: string | null = null
     let disposed = false
-    downloadGearDocumentBlob(docId)
+    downloadGearDocumentBlob(docId, size)
       .then(u => {
         if (disposed) {
           URL.revokeObjectURL(u)
@@ -400,7 +416,7 @@ function AuthenticatedGearImage({ docId, className, alt }: { docId: string; clas
       disposed = true
       if (url) URL.revokeObjectURL(url)
     }
-  }, [docId])
+  }, [docId, size])
 
   if (error) {
     return (

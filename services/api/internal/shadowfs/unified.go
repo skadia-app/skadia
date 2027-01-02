@@ -708,6 +708,8 @@ func (u *UnifiedShadowFS) deleteWithCleanup(ctx context.Context, userID, fileID 
 		return false, fmt.Errorf("shadowfs: delete record: %w", err)
 	}
 	storagePath, fileType, backend := file.storagePath, file.fileType, file.backend
+	copiesPending := u.deleteCopies(ctx, userID, fileID)
+	defer func() { cleanupPending = cleanupPending || copiesPending }()
 
 	be, err := u.backendFor(backend)
 	if err != nil {

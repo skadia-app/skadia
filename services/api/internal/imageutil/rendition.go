@@ -16,6 +16,10 @@ type Rendition struct {
 // Thumbnail is the small copy for lists, grids and map markers.
 var Thumbnail = Rendition{MaxEdge: 200, Quality: 80}
 
+// Card is the copy for photo tiles and cards, sharp on displays with a high
+// pixel density too.
+var Card = Rendition{MaxEdge: 800, Quality: 85}
+
 // Values of the preview size setting. Each one names the longest edge.
 const (
 	PreviewSize1080p    = "1080p" // 1920 px

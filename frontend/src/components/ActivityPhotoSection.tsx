@@ -176,7 +176,7 @@ export default function ActivityPhotoSection({ activityId }: Props) {
                       className="w-full h-full rounded-lg overflow-hidden cursor-pointer border border-neutral-200 dark:border-neutral-700 hover:border-accent-400 transition-colors"
                     >
                       <AuthenticatedImage
-                        src={photo.thumb_url}
+                        src={photo.card_url}
                         alt={photo.original_filename}
                         className="w-full h-full object-cover"
                       />

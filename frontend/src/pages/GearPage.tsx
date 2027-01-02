@@ -370,7 +370,7 @@ function GearCardImage({ gearId }: { gearId: string }) {
 
     let url: string | null = null
     let cancelled = false
-    downloadGearDocumentBlob(firstPhoto.id)
+    downloadGearDocumentBlob(firstPhoto.id, 'card')
       .then(nextUrl => {
         if (cancelled) {
           URL.revokeObjectURL(nextUrl)

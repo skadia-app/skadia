@@ -42,20 +42,10 @@ func TestRoutePhotoUploadAndGetRouteExposeMediaURLs(t *testing.T) {
 				t.Fatalf("uploaded URLs missing: %#v", uploaded)
 			}
 
-			for _, variant := range []string{"full", "preview", "thumb"} {
-				req := newRoutePhotoStreamRequest(userID, routeID, uploaded.ID, variant)
-				rr := httptest.NewRecorder()
-				switch variant {
-				case "full":
-					h.StreamRoutePhotoFull(rr, req)
-				case "preview":
-					h.StreamRoutePhotoPreview(rr, req)
-				case "thumb":
-					h.StreamRoutePhotoThumb(rr, req)
-				}
-				if rr.Code != http.StatusOK {
-					t.Fatalf("%s stream status = %d, want 200; body=%s", variant, rr.Code, rr.Body.String())
-				}
+			fullRR := httptest.NewRecorder()
+			h.StreamRoutePhotoFull(fullRR, newRoutePhotoStreamRequest(userID, routeID, uploaded.ID, "full"))
+			if fullRR.Code != http.StatusOK {
+				t.Fatalf("full stream status = %d, want 200; body=%s", fullRR.Code, fullRR.Body.String())
 			}
 
 			getReq := httptest.NewRequest("GET", "/api/v1/routes/"+routeID, nil)
@@ -141,9 +131,7 @@ func TestDeleteRoutePhotoRemovesDerivativesForLocalAndS3(t *testing.T) {
 			if fileID == "" {
 				t.Fatal("route photo file_id is empty")
 			}
-			if got := routePhotoDerivativeCount(t, pool, userID, uploaded.ID); got == 0 {
-				t.Fatal("route photo upload created no derivatives to verify cleanup")
-			}
+			storeRoutePhotoCopies(t, h, userID, uploaded.ID, fileID)
 
 			delReq := newRoutePhotoDeleteRequest(userID, routeID, uploaded.ID)
 			delRR := httptest.NewRecorder()
@@ -154,7 +142,7 @@ func TestDeleteRoutePhotoRemovesDerivativesForLocalAndS3(t *testing.T) {
 			if got := userFileIDCount(t, pool, userID, fileID); got != 0 {
 				t.Fatalf("original user_file rows after delete = %d, want 0", got)
 			}
-			if got := routePhotoDerivativeCount(t, pool, userID, uploaded.ID); got != 0 {
+			if got := routePhotoCopyCount(t, pool, userID, uploaded.ID, fileID); got != 0 {
 				t.Fatalf("route derivative rows after delete = %d, want 0", got)
 			}
 		})

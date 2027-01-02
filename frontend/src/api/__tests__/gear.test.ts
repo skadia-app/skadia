@@ -163,5 +163,8 @@ describe('downloadGearDocument', () => {
 
     await expect(downloadGearDocument('doc-1')).resolves.toBe(blob)
     expect(apiDownloadSpy).toHaveBeenCalledWith('/gear/documents/doc-1/download')
+
+    await expect(downloadGearDocument('doc-1', 'card')).resolves.toBe(blob)
+    expect(apiDownloadSpy).toHaveBeenCalledWith('/gear/documents/doc-1/card')
   })
 })

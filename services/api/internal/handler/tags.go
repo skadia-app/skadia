@@ -441,7 +441,7 @@ func (h *Handler) UploadTagCoverImage(w http.ResponseWriter, r *http.Request) {
 
 	// Generate and store thumbnail (best-effort, non-fatal).
 	if coverFileID != "" {
-		if thumbData, thumbErr := imageutil.Resize(data, 800, 800, 85); thumbErr == nil && thumbData != nil {
+		if thumbData, thumbErr := imageutil.Resize(data, imageutil.Card.MaxEdge, imageutil.Card.MaxEdge, imageutil.Card.Quality); thumbErr == nil && thumbData != nil {
 			_, _ = h.ShadowFS.Put(r.Context(), shadowfs.FileEntry{
 				UserID:      userID,
 				FileType:    "thumb",

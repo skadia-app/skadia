@@ -23,6 +23,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/imageutil"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/outbound"
@@ -231,51 +232,98 @@ func (h *Handler) DeleteActivityPhoto(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// StreamActivityPhotoThumb handles GET /api/v1/photos/{photoID}/thumb.
 func (h *Handler) StreamActivityPhotoThumb(w http.ResponseWriter, r *http.Request) {
-	userID, ok := httputil.RequireUserID(w, r)
+	h.streamPhotoRendition(w, r, importer.PhotoThumb)
+}
+
+// StreamActivityPhotoPreview handles GET /api/v1/photos/{photoID}/preview.
+func (h *Handler) StreamActivityPhotoPreview(w http.ResponseWriter, r *http.Request) {
+	h.streamPhotoRendition(w, r, importer.PhotoPreview)
+}
+
+// StreamActivityPhotoCard handles GET /api/v1/photos/{photoID}/card, the size
+// for photo tiles. It is made from the preview, which is upright, readable and
+// quick to load whatever the original is, or else from the original.
+func (h *Handler) StreamActivityPhotoCard(w http.ResponseWriter, r *http.Request) {
+	userID, photo, ok := h.requestedPhoto(w, r)
 	if !ok {
 		return
 	}
-	photoID := chi.URLParam(r, "photoID")
-	photo, err := h.DB.GetActivityPhoto(r.Context(), photoID, userID)
-	if err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "photo not found", r.URL.Path)
+	img := storedImage{fileID: h.photoRenditionFileID(r.Context(), userID, photo.ID, importer.PhotoPreview), contentType: "image/jpeg"}
+	if img.fileID == "" && photo.FileID != nil && strings.HasPrefix(photo.ContentType, "image/") {
+		img = storedImage{fileID: *photo.FileID, contentType: photo.ContentType, fileName: photo.OriginalFilename}
+	}
+	if img.fileID == "" {
+		// A video without a preview still has a thumbnail.
+		h.streamPhotoRendition(w, r, importer.PhotoThumb)
 		return
 	}
-
-	// ShadowFS path: look up a dedicated thumb file registered against this photo.
-	if h.ShadowFS != nil {
-		var thumbFileID string
-		_ = h.DB.Pool.QueryRow(r.Context(),
-			`SELECT id::text FROM user_files
-			 WHERE user_id = $1 AND file_type = 'thumb'
-			   AND parent_type = 'photo' AND parent_id = $2
-			   AND status = 'active'
-			 ORDER BY created_at DESC LIMIT 1`,
-			userID, photoID,
-		).Scan(&thumbFileID)
-		if thumbFileID != "" {
-			resolved, resolveErr := h.ShadowFS.Resolve(r.Context(), userID, thumbFileID)
-			if resolveErr == nil {
-				serveResolvedFile(w, r, resolved)
-				return
-			}
-			slog.Warn("stream photo thumb: ShadowFS.Resolve thumb failed",
-				"photo_id", photoID, "thumb_file_id", thumbFileID, "error", resolveErr)
-		}
-		// Fallback: serve original via ShadowFS.
-		if photo.FileID != nil && *photo.FileID != "" {
-			resolved, resolveErr := h.ShadowFS.Resolve(r.Context(), userID, *photo.FileID)
-			if resolveErr == nil {
-				serveResolvedFile(w, r, resolved)
-				return
-			}
-			slog.Warn("stream photo thumb: ShadowFS.Resolve original failed",
-				"photo_id", photoID, "file_id", *photo.FileID, "error", resolveErr)
-		}
+	resolved, err := h.resolveImageCopy(r.Context(), userID, img, imageutil.Card)
+	if err != nil {
+		// The preview was deleted or replaced in the meantime.
+		h.streamPhotoRendition(w, r, importer.PhotoPreview)
+		return
 	}
+	serveResolvedFile(w, r, resolved)
+}
 
-	httputil.WriteError(w, http.StatusNotFound, "Not Found", "thumbnail not available", r.URL.Path)
+// requestedPhoto loads the photo named in the address if it belongs to the
+// user, and answers the request otherwise.
+func (h *Handler) requestedPhoto(w http.ResponseWriter, r *http.Request) (userID string, photo model.ActivityPhoto, ok bool) {
+	userID, ok = httputil.RequireUserID(w, r)
+	if !ok {
+		return "", photo, false
+	}
+	photo, err := h.DB.GetActivityPhoto(r.Context(), chi.URLParam(r, "photoID"), userID)
+	if err != nil || h.ShadowFS == nil {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "photo not found", r.URL.Path)
+		return "", photo, false
+	}
+	return userID, photo, true
+}
+
+// photoRenditionFileID returns the file of the newest thumbnail or preview of a
+// photo, or "" if it has none.
+func (h *Handler) photoRenditionFileID(ctx context.Context, userID, photoID string, kind importer.PhotoRendition) string {
+	var id string
+	err := h.DB.Pool.QueryRow(ctx,
+		`SELECT id::text FROM user_files
+		 WHERE user_id = $1 AND file_type = $3
+		   AND parent_type = 'photo' AND parent_id = $2
+		   AND status = 'active'
+		 ORDER BY created_at DESC LIMIT 1`,
+		userID, photoID, string(kind),
+	).Scan(&id)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		slog.Warn("look up photo rendition failed", "photo_id", photoID, "kind", kind, "error", err)
+	}
+	return id
+}
+
+// streamPhotoRendition sends the thumbnail or preview of a photo, or the photo
+// itself if it has none.
+func (h *Handler) streamPhotoRendition(w http.ResponseWriter, r *http.Request, kind importer.PhotoRendition) {
+	userID, photo, ok := h.requestedPhoto(w, r)
+	if !ok {
+		return
+	}
+	fileIDs := []string{h.photoRenditionFileID(r.Context(), userID, photo.ID, kind)}
+	if photo.FileID != nil {
+		fileIDs = append(fileIDs, *photo.FileID)
+	}
+	for _, fileID := range fileIDs {
+		if fileID == "" {
+			continue
+		}
+		resolved, err := h.ShadowFS.Resolve(r.Context(), userID, fileID)
+		if err == nil {
+			serveResolvedFile(w, r, resolved)
+			return
+		}
+		slog.Warn("stream photo: ShadowFS.Resolve failed", "photo_id", photo.ID, "kind", kind, "file_id", fileID, "error", err)
+	}
+	httputil.WriteError(w, http.StatusNotFound, "Not Found", string(kind)+" not available", r.URL.Path)
 }
 
 func (h *Handler) StreamActivityPhotoFull(w http.ResponseWriter, r *http.Request) {
@@ -377,53 +425,6 @@ func (h *Handler) writePhotoMetaSidecar(ctx context.Context, userID, fileID stri
 		return err
 	}
 	return h.ShadowFS.PutCompanion(ctx, userID, fileID, ".meta", sidecarBytes)
-}
-
-func (h *Handler) StreamActivityPhotoPreview(w http.ResponseWriter, r *http.Request) {
-	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
-		return
-	}
-	photoID := chi.URLParam(r, "photoID")
-	photo, err := h.DB.GetActivityPhoto(r.Context(), photoID, userID)
-	if err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "photo not found", r.URL.Path)
-		return
-	}
-
-	// ShadowFS path: look up a dedicated preview file registered against this photo.
-	if h.ShadowFS != nil {
-		var previewFileID string
-		_ = h.DB.Pool.QueryRow(r.Context(),
-			`SELECT id::text FROM user_files
-			 WHERE user_id = $1 AND file_type = 'preview'
-			   AND parent_type = 'photo' AND parent_id = $2
-			   AND status = 'active'
-			 ORDER BY created_at DESC LIMIT 1`,
-			userID, photoID,
-		).Scan(&previewFileID)
-		if previewFileID != "" {
-			resolved, resolveErr := h.ShadowFS.Resolve(r.Context(), userID, previewFileID)
-			if resolveErr == nil {
-				serveResolvedFile(w, r, resolved)
-				return
-			}
-			slog.Warn("stream photo preview: ShadowFS.Resolve preview failed",
-				"photo_id", photoID, "preview_file_id", previewFileID, "error", resolveErr)
-		}
-		// Fallback: serve original via ShadowFS.
-		if photo.FileID != nil && *photo.FileID != "" {
-			resolved, resolveErr := h.ShadowFS.Resolve(r.Context(), userID, *photo.FileID)
-			if resolveErr == nil {
-				serveResolvedFile(w, r, resolved)
-				return
-			}
-			slog.Warn("stream photo preview: ShadowFS.Resolve original failed",
-				"photo_id", photoID, "file_id", *photo.FileID, "error", resolveErr)
-		}
-	}
-
-	httputil.WriteError(w, http.StatusNotFound, "Not Found", "preview not available", r.URL.Path)
 }
 
 // RecomputePhotoPreviews makes the previews of all photos of the user anew in
@@ -603,6 +604,7 @@ func (h *Handler) batchFetchThumbs(ctx context.Context, photoIDs []string, userI
 func setPhotoURLs(p *model.ActivityPhoto) {
 	base := "/photos/" + p.ID
 	p.ThumbURL = base + "/thumb"
+	p.CardURL = base + "/card"
 	p.FullURL = base + "/full"
 	p.PreviewURL = base + "/preview"
 }
