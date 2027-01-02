@@ -12,6 +12,7 @@ import { ToastContainer } from './Toast'
 import { COMPACT_QUERY } from './segment-editor/useDetailsSheet'
 import SegmentEditorModal, { type SegmentEditorModalProps } from './SegmentEditorModal'
 import * as client from '@/api/client'
+import * as auth from '@/lib/auth'
 import type { Segment } from '@/api/segments'
 import { i18n } from '@/i18n/i18n'
 import { ModalProvider } from '@/lib/modal'
@@ -98,6 +99,7 @@ class TestMap {
   addImage = () => {}
   resize = () => {}
   fitBounds = () => {}
+  flyTo = vi.fn()
   getCenter = () => ({ lng: 12, lat: 47 })
   getZoom = () => 12
   jumpTo = vi.fn()
@@ -322,6 +324,31 @@ function dragPoint(map: TestMap, from: [number, number], to: [number, number]) {
 const savedLine = (): [number, number][] => {
   const { geojson_track } = createSegment.mock.lastCall![0] as { geojson_track: string }
   return JSON.parse(geojson_track).coordinates
+}
+
+/** Chooses a place in the search by keyboard, as someone does who then goes on working on the map. */
+async function choosePlace(map: TestMap) {
+  const found = { name: 'Synthetic Place', type: 'settlement', lat: 47, lng: 12, source: 'local' }
+  const search = vi
+    .spyOn(auth, 'apiFetch')
+    .mockImplementation(async () => new Response(JSON.stringify({ results: [found] })))
+  onTestFinished(() => search.mockRestore())
+  const input = screen.getByPlaceholderText('Ort suchen...')
+  // The test map's canvas is not part of the page by itself. It belongs where the map is, around the search.
+  const canvas = map.getCanvas()
+  canvas.tabIndex = 0
+  input.closest('.top-3')!.parentElement!.append(canvas)
+  // The pointer rests above the map.
+  vi.spyOn(canvas, 'matches').mockImplementation(selector => selector === ':hover')
+
+  act(() => input.focus())
+  fireEvent.change(input, { target: { value: 'Synthetic' } })
+  await screen.findByRole('option', { name: 'Synthetic Place' })
+  // The field keeps the space bar while someone types.
+  expect(fireEvent.keyDown(input, { key: ' ' })).toBe(true)
+  fireEvent.keyDown(input, { key: 'ArrowDown' })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  return canvas
 }
 
 const isDrawing = () => screen.queryByRole('button', { name: 'Fertig' }) !== null
@@ -1632,6 +1659,39 @@ describe('Drawing freehand', () => {
     expect(isUnderPointer).toHaveBeenCalled()
   })
 
+  it('leaves the map the space bar right after a place was chosen in the search', async () => {
+    const onClose = vi.fn()
+    const { map } = openFreehand({ onClose })
+    click(map, [12.001, 46.999])
+    const canvas = await choosePlace(map)
+
+    expect(fireEvent.keyDown(document.activeElement!, { key: ' ' })).toBe(false)
+    expect(canvas.style.cursor).toBe('grab')
+    fireEvent.keyUp(document.activeElement!, { key: ' ' })
+    expect(canvas).toHaveFocus()
+
+    // From there, Escape ends the drawing and leaves the line alone.
+    fireEvent.keyDown(canvas, { key: 'Escape' })
+    expect(isDrawing()).toBe(false)
+    expect(count()).toBe(1)
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('goes on drawing when the Enter that chose a place is held down', async () => {
+    const { map } = openFreehand()
+    click(map, [12.001, 46.999])
+    const canvas = await choosePlace(map)
+    const before = pointPositions(map)
+
+    fireEvent.keyDown(canvas, { key: 'Enter', repeat: true })
+    expect(isDrawing()).toBe(true)
+    // A held arrow key still moves the selected point.
+    fireEvent.keyDown(canvas, { key: 'ArrowUp', repeat: true })
+    expect(pointPositions(map)).not.toEqual(before)
+    fireEvent.keyDown(canvas, { key: 'Enter' })
+    expect(isDrawing()).toBe(false)
+  })
+
   it('selects and inserts points of the finished line with a click, and drags the map beside it', () => {
     const { map } = openFreehand()
     click(map, [12.01, 46.99])
@@ -2206,6 +2266,17 @@ describe('Changing an existing course', () => {
   })
   const marks = () => screen.getAllByRole('slider').map(el => Number(el.getAttribute('aria-valuenow')))
   const escapeCourse = () => fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+
+  it('gives the map the focus and the space bar once a place is chosen in the search', async () => {
+    const { map } = openCourse()
+    click('Neu zeichnen')
+    click('Freihand')
+    const canvas = await choosePlace(map)
+
+    expect(canvas).toHaveFocus()
+    expect(fireEvent.keyDown(canvas, { key: ' ' })).toBe(false)
+    expect(canvas.style.cursor).toBe('grab')
+  })
 
   const take = 'Aus einer Fahrt übernehmen'
   const time = (i: number) => new Date(1000 * i).toISOString()

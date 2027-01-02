@@ -48,6 +48,9 @@ export default function GeoSearch({
       : { center: [result.lng, result.lat], zoom: placeSearchZoom(result, 14) }
     map.flyTo({ ...camera, duration: 1500 })
     choose(result)
+    // The place is chosen, so the keys belong to the map again, such as the space bar that moves it. The map
+    // rather than the page, so that a dialog around it keeps the focus and its keys.
+    map.getCanvas().focus({ preventScroll: true })
     onCoordinateChange?.(point)
   }
 

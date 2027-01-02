@@ -376,6 +376,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- After you choose a place in the search on a map, the keys belong to the map again. In the segment editor you can hold the space bar and drag to move the map while drawing freehand; before, the search field kept the space bar and a line was drawn.
 - A workshop change confirmed in chat is saved together with its result. If saving fails, the change rolls back too.
 - The rolling year comparison and the sport picker in its full-screen view count activities on the local day they began. On accounts without workshop history, activity rules use the local recording day to check the last day of gear use.
 - For accounts with many activities, Skadia finds out faster which recordings belong to the same trip.

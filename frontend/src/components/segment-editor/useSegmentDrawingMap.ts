@@ -403,7 +403,10 @@ export function useSegmentDrawingKeys(
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || hasOwnUndo(e.target)) return
       const inWorkArea = e.target === document.body || workAreaRef.current?.contains(e.target as Node)
       const step = inWorkArea ? arrowStep(e) : null
-      const handled = step ? nudgeSelected(...step) : e.key === 'Enter' && !isPressable(e.target) && finishDrawing()
+      // A held Enter is one press: after it chose a place in the search, its repeats arrive at the map.
+      const handled = step
+        ? nudgeSelected(...step)
+        : e.key === 'Enter' && !e.repeat && !isPressable(e.target) && finishDrawing()
       if (!handled) return
       e.preventDefault()
       e.stopPropagation()

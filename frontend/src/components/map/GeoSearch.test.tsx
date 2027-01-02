@@ -12,8 +12,19 @@ vi.mock('@/lib/auth', () => ({
 
 const mockedApiFetch = vi.mocked(apiFetch)
 
+/** Like the map's canvas, which can take the focus. */
+function mapCanvas() {
+  const canvas = document.body.appendChild(document.createElement('canvas'))
+  canvas.tabIndex = 0
+  return canvas
+}
+
 describe('GeoSearch', () => {
+  let canvas: HTMLCanvasElement
+  const getCanvas = () => canvas
+
   beforeEach(() => {
+    canvas = mapCanvas()
     vi.useFakeTimers()
     mockedApiFetch.mockResolvedValue(
       new Response(
@@ -34,13 +45,14 @@ describe('GeoSearch', () => {
   })
 
   afterEach(() => {
+    canvas.remove()
     vi.useRealTimers()
     vi.clearAllMocks()
   })
 
   it('searches through the backend endpoint and flies to the selected result', async () => {
     const flyTo = vi.fn()
-    const mapRef = { current: { flyTo } } as any
+    const mapRef = { current: { flyTo, getCanvas } } as any
     render(<GeoSearch mapRef={mapRef} embedded />)
 
     fireEvent.change(screen.getByPlaceholderText('Ort suchen...'), {
@@ -143,6 +155,7 @@ describe('GeoSearch', () => {
     const mapRef = {
       current: {
         flyTo,
+        getCanvas,
         getZoom: () => 10,
         getMaxZoom: () => 22,
         getContainer: () => ({ clientHeight: 600 }),
@@ -160,6 +173,7 @@ describe('GeoSearch', () => {
 
     if (method === 'Enter') fireEvent.keyDown(input, { key: 'Enter' })
     else fireEvent.click(row)
+    expect(canvas).toHaveFocus()
     expect(flyTo).toHaveBeenCalledWith({ center: [-45.6789012, 12.3456789], zoom: 17, duration: 1500 })
     expect(onCoordinateChange).toHaveBeenLastCalledWith({ lat: 12.3456789, lng: -45.6789012 })
     expect(input).toHaveValue('12.345679, -45.678901')
@@ -168,6 +182,28 @@ describe('GeoSearch', () => {
     fireEvent.click(screen.getByRole('button'))
     expect(onCoordinateChange).toHaveBeenLastCalledWith(null)
     expect(input).toHaveValue('')
+  })
+
+  it.each(['Enter', 'click'])('gives the focus to the map once a place is chosen by %s', async method => {
+    const mapRef = { current: { flyTo: vi.fn(), getCanvas } } as any
+    render(<GeoSearch mapRef={mapRef} embedded />)
+    const input = screen.getByRole('combobox')
+    act(() => input.focus())
+    fireEvent.change(input, { target: { value: 'Synthetic' } })
+    await act(async () => {
+      vi.advanceTimersByTime(500)
+      for (let i = 0; i < 5; i++) await Promise.resolve()
+    })
+    // Typing and moving through the list stay in the field.
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    expect(input).toHaveFocus()
+
+    if (method === 'Enter') fireEvent.keyDown(input, { key: 'Enter' })
+    else fireEvent.click(screen.getByRole('option', { name: 'Synthetic Place' }))
+
+    expect(canvas).toHaveFocus()
+    expect(input).toHaveValue('Synthetic Place')
+    expect(screen.queryByRole('option')).not.toBeInTheDocument()
   })
 
   it.each([
