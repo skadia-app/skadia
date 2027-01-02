@@ -392,6 +392,26 @@ describe('sending to the assistant while dictation runs', () => {
     expect(chat()).toHaveValue('')
   })
 
+  it('keeps the message for another look when words are missing', async () => {
+    mocks.recognizeSpeech.mockImplementation(async (pcm: Int16Array): Promise<Recognized> => {
+      const speech = pcm.length > 0
+      return { text: speech ? 'Hal' : '', samples: pcm.length, speech, incomplete: speech }
+    })
+    await dictate()
+    enter()
+    await wait(1_000)
+    expect(onSend).not.toHaveBeenCalled()
+    expect(chat()).toHaveValue('Erster Teil Hal')
+    const title = 'Ein Teil der Aufnahme wurde nicht erkannt. Prüfe den Text.'
+    // Later hints must not replace it.
+    expect(mocks.addToast).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ title, duration: 0, group: 'dictation-incomplete' }),
+    )
+    enter()
+    await wait()
+    expect(onSend).toHaveBeenCalledExactlyOnceWith('Erster Teil Hal', 'one')
+  })
+
   it('gives the message back with the last words when it could not be sent', async () => {
     onSend.mockResolvedValue(false)
     await dictate()

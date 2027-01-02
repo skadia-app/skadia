@@ -27,6 +27,8 @@ export interface Recognized {
   /** How much of the audio is done with. */
   samples: number
   speech: boolean
+  /** The model stopped early, so words are missing. */
+  incomplete?: boolean
 }
 
 export type RequestProblem =
@@ -56,6 +58,8 @@ export type Failure = 'tooSlow' | 'behind' | 'failed' | 'off' | 'signedOut'
 export interface TranscriberPorts {
   recognize: (pcm: Int16Array<ArrayBuffer>, final: boolean, signal: AbortSignal) => Promise<Recognized>
   onText: (text: string) => void
+  /** Words are missing in the text. Asking again would not bring them. */
+  onIncomplete: () => void
   onSilence: () => void
   onDone: () => void
   onFailure: (failure: Failure) => void
@@ -203,6 +207,7 @@ export class Transcriber {
     // Everything up to the rest is done, so the second request for it is not needed.
     if (this.recorded - this.audio.length >= this.restSince) this.restRequests = 0
     if (answer.text) this.ports.onText(answer.text)
+    if (answer.incomplete) this.ports.onIncomplete()
     if (this.closed) return
     if (this.recording && this.silent >= samples(TIMING.silence)) this.ports.onSilence()
 

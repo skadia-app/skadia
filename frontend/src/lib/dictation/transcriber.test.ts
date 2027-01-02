@@ -14,7 +14,7 @@ interface Request {
 }
 
 let requests: Request[]
-const ports = { onText: vi.fn(), onSilence: vi.fn(), onDone: vi.fn(), onFailure: vi.fn() }
+const ports = { onText: vi.fn(), onIncomplete: vi.fn(), onSilence: vi.fn(), onDone: vi.fn(), onFailure: vi.fn() }
 
 beforeEach(() => {
   vi.useFakeTimers()

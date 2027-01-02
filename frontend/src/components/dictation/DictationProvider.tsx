@@ -20,6 +20,7 @@ const HOLD_MS = 300
 const STATUS_REFRESH_MS = 60_000
 const HINTS = 'dictation-hints'
 const UNFINISHED = 'dictation-unfinished'
+const INCOMPLETE = 'dictation-incomplete'
 
 const AVAILABILITY: Record<SpeechStatus['state'], DictationAvailability> = {
   off: 'hidden',
@@ -39,10 +40,10 @@ export function DictationProvider({ children }: { children: ReactNode }) {
   const { availability, refresh } = useAvailability()
   const { choice } = useSpeechLanguage(availability !== 'hidden')
 
-  const notify = ({ keep, ...toast }: Message) => {
-    // A hint replaces the one before. What still holds audio or text stays.
-    if (!keep) clearGroup(HINTS)
-    addToast({ ...toast, group: keep ? UNFINISHED : HINTS })
+  const notify = ({ group = HINTS, ...toast }: Message) => {
+    // A notice replaces the one before of its kind. What still holds audio or text stays.
+    if (group !== UNFINISHED) clearGroup(group)
+    addToast({ ...toast, group })
   }
   const show = (notice: Notice) => notify(toastOf(notice, t, text => void copy(text)))
   const copy = async (text: string) => {
@@ -130,6 +131,7 @@ export function DictationProvider({ children }: { children: ReactNode }) {
       controller.discard()
       clearGroup(HINTS)
       clearGroup(UNFINISHED)
+      clearGroup(INCOMPLETE)
     },
     [controller, clearGroup],
   )
@@ -175,7 +177,8 @@ function useAvailability(): { availability: DictationAvailability; refresh: () =
 }
 
 interface Message extends Omit<Toast, 'id' | 'group'> {
-  keep?: boolean
+  /** Hints by default. */
+  group?: string
 }
 
 type Translate = ReturnType<typeof useTranslation>['t']
@@ -186,6 +189,8 @@ function toastOf(notice: Notice, t: Translate, copy: (text: string) => void): Me
       return { type: 'error', title: t(`dictation.microphone.${notice.problem}`), duration: 0 }
     case 'silence':
       return { type: 'info', title: t('dictation.silence') }
+    case 'incomplete':
+      return { type: 'warning', title: t('dictation.incomplete'), duration: 0, group: INCOMPLETE }
     case 'off':
       return { type: 'warning', title: t('dictation.off'), duration: 0 }
     case 'unfinished':
@@ -193,7 +198,7 @@ function toastOf(notice: Notice, t: Translate, copy: (text: string) => void): Me
         type: 'error',
         title: t(`dictation.unfinished.${notice.failure}`),
         duration: 0,
-        keep: true,
+        group: UNFINISHED,
         action: { label: t('dictation.retry'), onClick: notice.retry },
       }
     case 'leftover':
@@ -202,7 +207,7 @@ function toastOf(notice: Notice, t: Translate, copy: (text: string) => void): Me
         title: t('dictation.leftover'),
         message: notice.text,
         duration: 0,
-        keep: true,
+        group: UNFINISHED,
         action: { label: t('dictation.copy'), onClick: () => copy(notice.text) },
       }
   }

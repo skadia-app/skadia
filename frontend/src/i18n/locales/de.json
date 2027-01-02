@@ -17605,6 +17605,7 @@
       "broken": "Die Aufnahme ließ sich nicht starten."
     },
     "silence": "Aufnahme beendet, weil eine Minute lang niemand gesprochen hat.",
+    "incomplete": "Ein Teil der Aufnahme wurde nicht erkannt. Prüfe den Text.",
     "off": "Die Spracheingabe wurde ausgeschaltet. Die Aufnahme ist beendet.",
     "unfinished": {
       "tooSlow": "Der Server ist für das gewählte Modell zu langsam. Deine Aufnahme ist noch da.",

@@ -17605,6 +17605,7 @@
       "broken": "L’enregistrement n’a pas pu démarrer."
     },
     "silence": "Enregistrement arrêté, car personne n’a parlé pendant une minute.",
+    "incomplete": "Une partie de l’enregistrement n’a pas été reconnue. Relis le texte.",
     "off": "La dictée a été désactivée. L’enregistrement est terminé.",
     "unfinished": {
       "tooSlow": "Le serveur est trop lent pour le modèle choisi. Ton enregistrement est encore là.",

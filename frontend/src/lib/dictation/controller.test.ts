@@ -251,3 +251,22 @@ it('measures loudness on a scale that fits voices, and notices a dead microphone
   expect(meter.levels[2]).toBeGreaterThan(0.3)
   expect(meter.levels[4]).toBe(1)
 })
+
+it('counts the text as complete when the user went on after the notice about missing words', async () => {
+  const missing = [true, false]
+  recognize.mockImplementation(async pcm => {
+    const speech = pcm.length > 0
+    return { text: speech ? 'Teil' : '', samples: pcm.length, speech, incomplete: speech && missing.shift() }
+  })
+  await start()
+  for (let i = 0; i < 20; i++) speak()
+  await later()
+  expect(notify).toHaveBeenCalledExactlyOnceWith({ kind: 'incomplete' })
+  expect(field.value).toBe('Teil')
+  speak()
+  const complete = controller.complete(field)
+  await later(200)
+  expect(await complete).toBe(true)
+  expect(field.value).toBe('Teil Teil')
+  expect(notify).toHaveBeenCalledOnce()
+})

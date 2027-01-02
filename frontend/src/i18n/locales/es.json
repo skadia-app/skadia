@@ -17605,6 +17605,7 @@
       "broken": "No se ha podido iniciar la grabación."
     },
     "silence": "Grabación terminada porque nadie ha hablado durante un minuto.",
+    "incomplete": "No se ha reconocido una parte de la grabación. Revisa el texto.",
     "off": "El dictado se ha desactivado. La grabación ha terminado.",
     "unfinished": {
       "tooSlow": "El servidor es demasiado lento para el modelo elegido. Tu grabación sigue ahí.",

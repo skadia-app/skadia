@@ -17605,6 +17605,7 @@
       "broken": "The recording could not be started."
     },
     "silence": "Recording stopped because nobody spoke for a minute.",
+    "incomplete": "Part of the recording was not recognized. Check the text.",
     "off": "Dictation was switched off. The recording has ended.",
     "unfinished": {
       "tooSlow": "The server is too slow for the chosen model. Your recording is still there.",
