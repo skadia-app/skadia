@@ -16,6 +16,8 @@ import (
 type Client struct {
 	baseURL    string
 	httpClient *http.Client
+	// speechClient has no time limit of its own: the calls set one each.
+	speechClient *http.Client
 }
 
 const (
@@ -30,6 +32,7 @@ func NewClient(baseURL string) *Client {
 		httpClient: &http.Client{
 			Timeout: requestTimeout,
 		},
+		speechClient: &http.Client{},
 	}
 }
 

@@ -2324,6 +2324,40 @@
       "available": "Betriebsbereit",
       "unavailable": "Nicht bereit"
     },
+    "speechModel": {
+      "title": "Spracheingabe",
+      "description": "Dieses Modell wandelt gesprochenen Text in geschriebenen um. Die Auswahl gilt für alle. Ton und Text bleiben auf diesem Server und werden nicht gespeichert.",
+      "installed": "Geladen",
+      "sizes": "Download {{download}}, belegt beim Erkennen etwa {{memory}} Speicher",
+      "progress": "Fortschritt des Downloads",
+      "apply": "Übernehmen",
+      "download": "Modell laden",
+      "loadFailed": "Der Zustand der Spracheingabe konnte nicht geladen werden.",
+      "saveFailed": "Die Auswahl konnte nicht gespeichert werden.",
+      "downloadFailed": "Der Download konnte nicht gestartet werden.",
+      "models": {
+        "off": {
+          "label": "Aus",
+          "description": "Keine Spracheingabe. Geladene Modelle bleiben auf dem Server."
+        },
+        "nano": {
+          "label": "Nano",
+          "description": "Schnell. Empfohlen für Server ohne Grafikkarte."
+        },
+        "large": {
+          "label": "Groß",
+          "description": "Versteht genauer, braucht aber mehr Rechenleistung. Empfohlen mit Grafikkarte."
+        }
+      },
+      "states": {
+        "unavailable": "Der ML-Dienst antwortet nicht oder kennt dieses Modell noch nicht.",
+        "missing": "Das Modell ist noch nicht auf dem Server.",
+        "loading": "Das Modell wird geladen: {{present}} von {{size}}.",
+        "checking": "Das Modell wird geprüft.",
+        "ready": "Das Modell ist bereit.",
+        "failed": "Das Modell ist gestört: {{reason}}."
+      }
+    },
     "notifications": {
       "title": "Benachrichtigungen",
       "description": "Benachrichtigungen dieses Browsers und registrierte Geräte.",
@@ -2783,6 +2817,7 @@
       "photoModels": {
         "image_model": "Bildmodell",
         "text_model": "Textmodell",
+        "speech_model": "Sprachmodell",
         "states": {
           "cpu": "CPU",
           "gpu": "Grafikkarte",
@@ -2790,6 +2825,8 @@
           "loading": "Lädt",
           "ready": "Bereit",
           "unused": "Noch nicht gebraucht",
+          "missing": "Noch nicht geladen",
+          "off": "Ausgeschaltet",
           "failed": "Gestört",
           "unknown": "Unbekannt"
         },
@@ -2806,6 +2843,7 @@
           "source": "Downloadquelle nicht verfügbar",
           "checksum": "Prüfsumme stimmt nicht",
           "runtime": "Modellfehler",
+          "recording": "Testaufnahme fehlt",
           "unknown": "Unbekannter Grund"
         }
       },
@@ -2842,6 +2880,7 @@
         "ml_not_ready": "ML-Dienst ist noch nicht bereit.",
         "ml_photo_model_unavailable": "Ein Modell der Fotosuche ist nicht verfügbar.",
         "ml_roles_unavailable": "ML-Rollen sind nicht vollständig verfügbar.",
+        "ml_speech_model_unavailable": "Das Modell der Spracheingabe ist nicht verfügbar.",
         "ml_status_unavailable": "Interner ML-Status ist nicht erreichbar.",
         "ml_unreachable": "ML-Dienst ist nicht erreichbar.",
         "nats_not_configured": "NATS ist nicht konfiguriert.",

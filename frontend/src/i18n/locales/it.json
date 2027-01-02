@@ -2324,6 +2324,40 @@
       "available": "Pronto",
       "unavailable": "Non pronto"
     },
+    "speechModel": {
+      "title": "Dettatura",
+      "description": "Questo modello trasforma il parlato in testo. La scelta vale per tutti. Audio e testo restano su questo server e non vengono salvati.",
+      "installed": "Scaricato",
+      "sizes": "Download {{download}}, usa circa {{memory}} di memoria durante il riconoscimento",
+      "progress": "Avanzamento del download",
+      "apply": "Applica",
+      "download": "Scarica il modello",
+      "loadFailed": "Impossibile caricare lo stato della dettatura.",
+      "saveFailed": "Impossibile salvare la scelta.",
+      "downloadFailed": "Impossibile avviare il download.",
+      "models": {
+        "off": {
+          "label": "Disattivata",
+          "description": "Nessuna dettatura. I modelli scaricati restano sul server."
+        },
+        "nano": {
+          "label": "Nano",
+          "description": "Veloce. Consigliato per i server senza scheda grafica."
+        },
+        "large": {
+          "label": "Grande",
+          "description": "Più preciso, ma richiede più potenza di calcolo. Consigliato con una scheda grafica."
+        }
+      },
+      "states": {
+        "unavailable": "Il servizio ML non risponde o non conosce ancora questo modello.",
+        "missing": "Il modello non è ancora sul server.",
+        "loading": "Download del modello: {{present}} di {{size}}.",
+        "checking": "Verifica del modello in corso.",
+        "ready": "Il modello è pronto.",
+        "failed": "Il modello non è disponibile: {{reason}}."
+      }
+    },
     "notifications": {
       "title": "Notifiche",
       "description": "Notifiche di questo browser e dispositivi registrati.",
@@ -2783,6 +2817,7 @@
       "photoModels": {
         "image_model": "Modello per le immagini",
         "text_model": "Modello per il testo",
+        "speech_model": "Modello vocale",
         "states": {
           "cpu": "CPU",
           "gpu": "Scheda grafica",
@@ -2790,6 +2825,8 @@
           "loading": "Caricamento",
           "ready": "Pronto",
           "unused": "Non ancora utilizzato",
+          "missing": "Non ancora scaricato",
+          "off": "Disattivato",
           "failed": "Non disponibile",
           "unknown": "Sconosciuto"
         },
@@ -2806,6 +2843,7 @@
           "source": "Origine del download non disponibile",
           "checksum": "Somma di controllo errata",
           "runtime": "Errore del modello",
+          "recording": "Registrazione di prova mancante",
           "unknown": "Motivo sconosciuto"
         }
       },
@@ -2842,6 +2880,7 @@
         "ml_not_ready": "Servizio ML non ancora pronto.",
         "ml_photo_model_unavailable": "Un modello per la ricerca di foto non è disponibile.",
         "ml_roles_unavailable": "Ruoli ML non completamente disponibili.",
+        "ml_speech_model_unavailable": "Il modello per la dettatura non è disponibile.",
         "ml_status_unavailable": "Stato ML interno non raggiungibile.",
         "ml_unreachable": "Servizio ML non raggiungibile.",
         "nats_not_configured": "NATS non configurato.",

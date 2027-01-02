@@ -120,6 +120,15 @@ func ParseGeodataMaxBBoxSqDeg(v string) (float64, error) {
 	return n, nil
 }
 
+// SpeechModelKey names the setting for the model that recognizes dictation.
+const (
+	SpeechModelKey = "speech.model"
+	SpeechModelOff = "off"
+)
+
+// SpeechModels are the models an admin can choose, as the ML service names them.
+var SpeechModels = []string{"nano", "large"}
+
 // MaintenanceWindow is the value of the tasks.maintenance_window setting:
 // geodata work that no admin requested starts only between Start and End
 // (local times "HH:MM" in the tasks.timezone zone) while Enabled is set.
@@ -664,6 +673,16 @@ var AllKeys = []KeyDef{
 	{
 		Key: GeodataRequestsEnabledKey, Default: "false", Group: "geodata",
 		Validate: boolString(GeodataRequestsEnabledKey),
+	},
+	// A stored model that no longer exists counts as the default.
+	{
+		Key: SpeechModelKey, Default: SpeechModelOff, Group: "speech",
+		Validate: func(v string) error {
+			if v != SpeechModelOff && !slices.Contains(SpeechModels, v) {
+				return fmt.Errorf("%s must be %s or one of %s, got %q", SpeechModelKey, SpeechModelOff, strings.Join(SpeechModels, ", "), v)
+			}
+			return nil
+		},
 	},
 	{
 		Key: WorkshopAutoTakeoverKey, EnvVar: "WORKSHOP_AUTO_TAKEOVER", Default: "true", Group: "workshop",

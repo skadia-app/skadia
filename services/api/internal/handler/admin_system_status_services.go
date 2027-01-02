@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
+	"github.com/skadia-app/skadia/services/api/internal/ml"
 	"github.com/skadia-app/skadia/services/api/internal/systemstatus"
 )
 
@@ -132,22 +134,24 @@ func (h *Handler) collectMLSnapshot(ctx context.Context) (systemstatus.MLSnapsho
 			return snap, nil
 		}
 		var payload struct {
-			Service       string                        `json:"service"`
-			GitCommit     string                        `json:"git_commit"`
-			CommitTime    string                        `json:"commit_time"`
-			BuildTime     string                        `json:"build_time"`
-			ImageDigest   string                        `json:"image_digest"`
-			ConfigVersion string                        `json:"config_version"`
-			Metrics       any                           `json:"metrics"`
-			ImageModel    systemstatus.PhotoModelStatus `json:"image_model"`
-			TextModel     systemstatus.PhotoModelStatus `json:"text_model"`
-			Superuser     bool                          `json:"database_superuser"`
+			Service       string                   `json:"service"`
+			GitCommit     string                   `json:"git_commit"`
+			CommitTime    string                   `json:"commit_time"`
+			BuildTime     string                   `json:"build_time"`
+			ImageDigest   string                   `json:"image_digest"`
+			ConfigVersion string                   `json:"config_version"`
+			Metrics       any                      `json:"metrics"`
+			ImageModel    systemstatus.ModelStatus `json:"image_model"`
+			TextModel     systemstatus.ModelStatus `json:"text_model"`
+			Superuser     bool                     `json:"database_superuser"`
+			SpeechModel   *ml.SpeechState          `json:"speech_model"`
 			LLMBroker     struct {
 				Status string            `json:"status"`
 				Roles  map[string]string `json:"roles"`
 			} `json:"llm_broker"`
 		}
-		if getJSONWithInternalSecret(ctx, client, base+"/status", h.Config.MLCallbackSecret, &payload) == nil {
+		speechModel, speechState := h.speechModel()
+		if getJSONWithInternalSecret(ctx, client, base+"/status?speech_model="+url.QueryEscape(speechModel), h.Config.MLCallbackSecret, &payload) == nil {
 			snap.StatusAccessible = true
 			snap.Version = payload.GitCommit
 			snap.Build = systemstatus.BuildInfo{
@@ -163,6 +167,7 @@ func (h *Handler) collectMLSnapshot(ctx context.Context) (systemstatus.MLSnapsho
 			}
 			snap.ImageModel = payload.ImageModel
 			snap.TextModel = payload.TextModel
+			snap.SpeechModel = speechModelStatus(speechState, payload.SpeechModel)
 			snap.Superuser = payload.Superuser
 			snap.MetricsAvailable = payload.Metrics != nil
 			snap.LLMBrokerStatus = payload.LLMBroker.Status
@@ -178,6 +183,18 @@ func (h *Handler) collectMLSnapshot(ctx context.Context) (systemstatus.MLSnapsho
 		return snap, &snap.Build
 	}
 	return snap, nil
+}
+
+// speechModelStatus shows a model that is ready by where it calculates. Without
+// an answer about it, off says why there is none.
+func speechModelStatus(off string, state *ml.SpeechState) systemstatus.ModelStatus {
+	if state == nil {
+		return systemstatus.ModelStatus{State: off}
+	}
+	if state.State == "ready" && state.RunsOn != nil {
+		return systemstatus.ModelStatus{State: state.RunsOn.State, Name: state.RunsOn.Name, Reason: state.RunsOn.Reason}
+	}
+	return systemstatus.ModelStatus{State: state.State, Reason: state.Reason}
 }
 
 func (h *Handler) collectBRouterComponent(_ context.Context, caps capabilities.Capabilities) systemstatus.ComponentStatus {
@@ -350,8 +367,8 @@ func probeHTTPStatusOK(ctx context.Context, client *http.Client, url, token stri
 	return resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices
 }
 
-func getJSONWithInternalSecret(ctx context.Context, client *http.Client, url, token string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func getJSONWithInternalSecret(ctx context.Context, client *http.Client, address, token string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return err
 	}

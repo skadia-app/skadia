@@ -21,6 +21,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
+	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/systemstatus"
 )
@@ -371,18 +372,24 @@ func TestCollectMLSnapshotUsesInternalStatusForBuildAndRoles(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
 		case "/status":
+			if r.URL.Query().Get("speech_model") != "nano" {
+				t.Errorf("status asked with %s", r.URL.RawQuery)
+			}
 			if r.Header.Get("X-ML-Callback-Secret") != "status-secret" {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"service":"ml","git_commit":"abc123","commit_time":"2026-05-17T09:58:00Z","build_time":"2026-05-17T10:00:00Z","config_version":"1","metrics":{"processed":2},"database_superuser":true,"image_model":{"state":"gpu","name":"Intel Example"},"text_model":{"state":"ready"},"llm_broker":{"status":"degraded","roles":{"document_extract":"configured","vision":"not_configured"}}}`))
+			_, _ = w.Write([]byte(`{"service":"ml","git_commit":"abc123","commit_time":"2026-05-17T09:58:00Z","build_time":"2026-05-17T10:00:00Z","config_version":"1","metrics":{"processed":2},"database_superuser":true,"image_model":{"state":"gpu","name":"Intel Example"},"text_model":{"state":"ready"},"speech_model":{"state":"ready","reason":"","runs_on":{"state":"cpu","reason":"memory"}},"llm_broker":{"status":"degraded","roles":{"document_extract":"configured","vision":"not_configured"}}}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	t.Cleanup(ml.Close)
-	h := &Handler{Config: &HandlerConfig{DeploymentProfile: "full", MLServiceURL: ml.URL, MLCallbackSecret: "status-secret"}}
+	h := &Handler{
+		Config:   &HandlerConfig{DeploymentProfile: "full", MLServiceURL: ml.URL, MLCallbackSecret: "status-secret"},
+		Settings: settings.NewStoreForTest(map[string]string{settings.SpeechModelKey: "nano"}),
+	}
 
 	snap, build := h.collectMLSnapshot(context.Background())
 	got := systemstatus.MLStatusFromSnapshot(snap)
@@ -393,7 +400,8 @@ func TestCollectMLSnapshotUsesInternalStatusForBuildAndRoles(t *testing.T) {
 	if !snap.Superuser {
 		t.Error("the snapshot does not say that the service works as a superuser")
 	}
-	if got.Details["image_model"] != "gpu" || got.Details["image_model_name"] != "Intel Example" || got.Details["text_model"] != "ready" {
+	if got.Details["image_model"] != "gpu" || got.Details["image_model_name"] != "Intel Example" || got.Details["text_model"] != "ready" ||
+		got.Details["speech_model"] != "cpu" || got.Details["speech_model_reason"] != "memory" {
 		t.Errorf("ML snapshot missing model states: %+v", got)
 	}
 	if got.State != "degraded" || got.ReasonCode != "ml_roles_unavailable" {

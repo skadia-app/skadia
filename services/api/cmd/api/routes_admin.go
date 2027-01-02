@@ -93,6 +93,7 @@ func mountAdminRoutes(
 		r.Get("/system-status", h.GetAdminSystemStatus)
 		r.Get("/system-status/export", h.GetAdminSystemStatusExport)
 		r.Get("/encryption", h.GetAdminEncryption)
+		r.Get("/speech", h.GetAdminSpeech)
 
 		// ShadowFS dashboard & reconciliation
 		// The overview counts the files of all accounts.

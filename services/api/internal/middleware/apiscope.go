@@ -603,6 +603,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	// System diagnostics & Storage
 	add(http.MethodGet, "/api/v1/admin/system-status", adminScope(ScopeAdminOps))
 	add(http.MethodGet, "/api/v1/admin/system-status/export", adminScope(ScopeAdminOps))
+	add(http.MethodGet, "/api/v1/admin/speech", adminScope(ScopeAdminOps))
 	add(http.MethodGet, "/api/v1/admin/storage", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/storage/reconcile", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/storage/backfill-thumbnails", adminScope(ScopeAdminOps))

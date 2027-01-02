@@ -63,6 +63,7 @@
 - Menú de ubicación — location tag = tag de ubicación, pointer coordinates = Coordenadas del puntero, map scale = Escala del mapa.
 - Regla (mapa) — ruler = regla, measurement = medición, measurement point = punto de medición, leg = tramo, straight line = línea recta, along paths = por caminos, bearing = rumbo, perimeter = perímetro, area (encerrada) = área, elevation profile = perfil de elevación.
 - Búsqueda de fotos — graphics card = tarjeta gráfica, graphics memory = memoria gráfica, retry = nuevo intento.
+- Dictado — dictation = dictado, speech model = modelo de voz.
 - Vista previa GPX — course = recorrido, track = track, GPX route = ruta GPX, standalone waypoint = punto de paso independiente.
 - GPX — Guardar como ruta · El recorrido ya existe · Guardar una copia de todos modos.
 - Menú del mapa — Herramientas.

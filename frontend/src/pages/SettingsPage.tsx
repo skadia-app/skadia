@@ -13,6 +13,7 @@ import AdminSettingsTab from '@/pages/settings/AdminSettingsTab'
 import { type AdminSubTab, resolveAdminSubTab } from '@/pages/settings/adminSubTabs'
 import { ExternalAgentsSection } from '@/pages/settings/externalAgents/ExternalAgentsSection'
 import { MLServiceSection } from '@/pages/settings/MLServiceSection'
+import { SpeechModelSection } from '@/pages/settings/SpeechModelSection'
 import { NotificationSettingsSection } from '@/pages/settings/NotificationSettingsSection'
 import { ValuePlausibilitySettingsSection } from '@/pages/settings/ValuePlausibilitySettingsSection'
 import { UserCustomLayersSection } from '@/components/UserCustomLayersSection'
@@ -138,6 +139,7 @@ export default function SettingsPage() {
             <div role="tabpanel" id="settings-panel-ai" aria-labelledby="settings-tab-ai" className="space-y-8">
               {isAdmin && <LLMSettingsPage />}
               {isAdmin && featureConfigured(capabilities, 'ml_service') && <MLServiceSection />}
+              {isAdmin && featureConfigured(capabilities, 'ml_service') && <SpeechModelSection />}
               <NotificationSettingsSection />
               <UserLLMModelSettings />
               <ChatProfileSettings />

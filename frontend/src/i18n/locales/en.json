@@ -2324,6 +2324,40 @@
       "available": "Ready",
       "unavailable": "Not ready"
     },
+    "speechModel": {
+      "title": "Dictation",
+      "description": "This model turns speech into text. The choice applies to everyone. Audio and text stay on this server and are not stored.",
+      "installed": "Downloaded",
+      "sizes": "Download {{download}}, uses about {{memory}} of memory during recognition",
+      "progress": "Download progress",
+      "apply": "Apply",
+      "download": "Download model",
+      "loadFailed": "The state of dictation could not be loaded.",
+      "saveFailed": "The choice could not be saved.",
+      "downloadFailed": "The download could not be started.",
+      "models": {
+        "off": {
+          "label": "Off",
+          "description": "No dictation. Downloaded models stay on the server."
+        },
+        "nano": {
+          "label": "Nano",
+          "description": "Fast. Recommended for servers without a graphics card."
+        },
+        "large": {
+          "label": "Large",
+          "description": "More accurate, but needs more computing power. Recommended with a graphics card."
+        }
+      },
+      "states": {
+        "unavailable": "The ML service does not respond or does not know this model yet.",
+        "missing": "The model is not on the server yet.",
+        "loading": "Downloading the model: {{present}} of {{size}}.",
+        "checking": "Checking the model.",
+        "ready": "The model is ready.",
+        "failed": "The model is unavailable: {{reason}}."
+      }
+    },
     "notifications": {
       "title": "Notifications",
       "description": "Notifications in this browser, and registered devices.",
@@ -2783,6 +2817,7 @@
       "photoModels": {
         "image_model": "Image model",
         "text_model": "Text model",
+        "speech_model": "Speech model",
         "states": {
           "cpu": "CPU",
           "gpu": "Graphics card",
@@ -2790,6 +2825,8 @@
           "loading": "Loading",
           "ready": "Ready",
           "unused": "Not used yet",
+          "missing": "Not downloaded yet",
+          "off": "Off",
           "failed": "Unavailable",
           "unknown": "Unknown"
         },
@@ -2806,6 +2843,7 @@
           "source": "Download source unavailable",
           "checksum": "Checksum mismatch",
           "runtime": "Model error",
+          "recording": "Test recording missing",
           "unknown": "Unknown reason"
         }
       },
@@ -2842,6 +2880,7 @@
         "ml_not_ready": "ML service is not ready yet.",
         "ml_photo_model_unavailable": "A photo search model is unavailable.",
         "ml_roles_unavailable": "ML roles are not fully available.",
+        "ml_speech_model_unavailable": "The dictation model is unavailable.",
         "ml_status_unavailable": "Internal ML status is unreachable.",
         "ml_unreachable": "ML service is unreachable.",
         "nats_not_configured": "NATS is not configured.",

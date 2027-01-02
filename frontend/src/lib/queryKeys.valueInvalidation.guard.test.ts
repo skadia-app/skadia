@@ -318,6 +318,7 @@ const UNAFFECTED: Record<string, string[]> = {
     'admin-map-layers',
     'admin-encryption',
     'admin-settings',
+    'admin-speech',
     'admin-storage-dashboard',
     'admin-system-status',
     'admin-user-api-keys',
