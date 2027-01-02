@@ -3174,6 +3174,7 @@
       "createOffroadSegment": "Offroad-Segment anlegen",
       "distance": "Distanz",
       "estimatedTime": "Geschätzte Zeit",
+      "ferryNote": "⛴️ Fähre {{distance}}: Die geschätzte Zeit enthält weder Wartezeit noch Überfahrt. Prüfe vorher den Fahrplan und ob Räder mitdürfen.",
       "ascent": "Aufstieg",
       "descent": "Abstieg",
       "showHeatmap": "Heatmap anzeigen",
@@ -3344,7 +3345,8 @@
           "hint": "Mit dem Rad zählen Treppen als Tragepassage."
         },
         "allow_ferries": {
-          "label": "Fähren erlaubt"
+          "label": "Fähren erlaubt",
+          "hint": "Fähren zählen nur, wenn sie einen deutlichen Umweg sparen. Vorgeschlagene Rundtouren nutzen keine."
         },
         "forest_bonus": {
           "label": "Waldbonus",
@@ -13236,6 +13238,7 @@
       "trunk": "Schnellstraße",
       "offroad": "Offroad",
       "viaFerrata": "Klettersteig",
+      "ferry": "Fähre",
       "unknown": "Unbekannt"
     }
   },

@@ -19,6 +19,7 @@ import { extractElevationProfile, isDrawn } from '@/hooks/routePlanner/geometry'
 import { isGpxOriginal, segmentLengthM } from '@/hooks/routePlanner/routeAxis'
 import { fmtDurationMin } from '@/lib/format'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { ferryMeters } from '@/lib/routeSurfaceAggregation'
 import type { RouteCalculationError, SegmentKey } from '@/hooks/useRoutePlanner'
 import type { GpxSaveBlockReason } from '@/hooks/routePlanner/routePayload'
 import ProfileEditor from './ProfileEditor'
@@ -621,6 +622,8 @@ export default function RoutePlannerPanel({
     }
   }, [waypoints.length, onClearRoute])
 
+  // A time the user entered may well include the crossing.
+  const ferryM = editingRoute?.time_override ? 0 : ferryMeters(segments)
   const anyElevationEstimated = segments.some(s => s.elevation_estimated === true)
 
   // Waypoints in a place without routing data, marked in the list.
@@ -1028,6 +1031,11 @@ export default function RoutePlannerPanel({
                   {estimatedTimeMin != null ? fmtDurationMin(estimatedTimeMin) : '—'}
                 </div>
               </div>
+              {ferryM > 0 && (
+                <p className="col-span-2 text-xs text-neutral-600 dark:text-neutral-300">
+                  {t('routePlanner.panel.ferryNote', { distance: formatDistanceCompact(ferryM) })}
+                </p>
+              )}
               <div>
                 <div className="text-[10px] text-green-600 dark:text-green-500 uppercase tracking-wide">
                   {t('routePlanner.panel.ascent')}

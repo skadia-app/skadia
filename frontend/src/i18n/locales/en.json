@@ -3174,6 +3174,7 @@
       "createOffroadSegment": "Create offroad segment",
       "distance": "Distance",
       "estimatedTime": "Estimated time",
+      "ferryNote": "⛴️ Ferry {{distance}}: The estimated time leaves out waiting and crossing. Check the timetable first and whether bikes are allowed.",
       "ascent": "Ascent",
       "descent": "Descent",
       "showHeatmap": "Show Heatmap",
@@ -3344,7 +3345,8 @@
           "hint": "On a bike route, steps mean carrying the bike."
         },
         "allow_ferries": {
-          "label": "Allow ferries"
+          "label": "Allow ferries",
+          "hint": "Ferries are only used if they save a clear detour. Suggested loops never use one."
         },
         "forest_bonus": {
           "label": "Forest bonus",
@@ -13236,6 +13238,7 @@
       "trunk": "Trunk road",
       "offroad": "Offroad",
       "viaFerrata": "Via ferrata",
+      "ferry": "Ferry",
       "unknown": "Unknown"
     }
   },

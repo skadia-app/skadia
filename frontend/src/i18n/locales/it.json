@@ -3174,6 +3174,7 @@
       "createOffroadSegment": "Crea segmento offroad",
       "distance": "Distanza",
       "estimatedTime": "Tempo stimato",
+      "ferryNote": "⛴️ Traghetto {{distance}}: il tempo stimato non comprende l'attesa e la traversata. Controlla prima gli orari e se le bici sono ammesse.",
       "ascent": "Salita",
       "descent": "Discesa",
       "showHeatmap": "Mostra Heatmap",
@@ -3344,7 +3345,8 @@
           "hint": "In bici, le scale richiedono di portare la bici in spalla."
         },
         "allow_ferries": {
-          "label": "Consenti traghetti"
+          "label": "Consenti traghetti",
+          "hint": "I traghetti vengono usati solo se evitano una deviazione importante. I percorsi ad anello suggeriti non ne usano mai."
         },
         "forest_bonus": {
           "label": "Bonus bosco",
@@ -13236,6 +13238,7 @@
       "trunk": "Superstrada",
       "offroad": "Offroad",
       "viaFerrata": "Via ferrata",
+      "ferry": "Traghetto",
       "unknown": "Sconosciuto"
     }
   },

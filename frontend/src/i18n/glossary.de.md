@@ -75,3 +75,4 @@
 - Saved checkpoint course = Gespeicherter Checkpoint-Kurs.
 - Dashboard: latest trip = letzte Tour, recent = Zuletzt, to do = Offen, without lifts = ohne Lift, usual HRV = „sonst bei dir“ (Mittel der 60 Tage davor, nicht „Basislinie“). HRV levels = niedrig / unausgeglichen / ausgeglichen, normal range = „normal 55 bis 67 ms“, readiness factors = Schlaf, HRV, Belastung, Erholung, measures = Dauer, Strecke, Aufstieg, Abstieg.
 - Dashboard, Jahre: week from = Woche ab (ab 1. Januar gezählt, keine Kalenderwoche), strongest year = Stärkstes Jahr, biggest trip = Größte Tour, most ascent/descent = Meister Aufstieg/Abstieg, first time at the top = Zum ersten Mal oben, around this time = Um diese Zeit.
+- Routenplaner: ferry = Fähre (Plural Fähren; Schalter „Fähren erlaubt“, Hinweis am Ergebnis und Wegart), crossing = Überfahrt, loop = Rundtour.

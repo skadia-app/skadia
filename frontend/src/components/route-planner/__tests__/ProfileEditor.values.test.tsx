@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { readFileSync } from 'node:fs'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { getProfileDefaults, type ProfileDefaultsResponse } from '@/api/routes'
@@ -139,6 +139,25 @@ describe('ProfileEditor values', () => {
     act(() => setConfig({ profile: 'gravel', path_preference: 7 }))
     await screen.findByText('Radrouten-Boost')
     expect(screen.queryByText('Trailvorliebe')).not.toBeInTheDocument()
+  })
+
+  it('switches ferries off for every profile and drops the value at its default', async () => {
+    for (const profile of ['hiking', 'road']) {
+      vi.mocked(getProfileDefaults).mockResolvedValue({ ...defaults, profile, allow_ferries: true })
+      const { onChange } = renderEditor({ profile })
+      await screen.findByText('Fähren erlaubt').catch(() => {
+        fireEvent.click(screen.getByRole('button', { name: /Schwierigkeit/ }))
+      })
+      const toggle = await screen.findByRole('switch', { name: 'Fähren erlaubt' })
+      expect(toggle).toBeChecked()
+      fireEvent.click(toggle)
+      expect(onChange).toHaveBeenLastCalledWith({ profile, allow_ferries: false })
+      // The name and the note switch as well, each click once.
+      fireEvent.click(screen.getByText(/deutlichen Umweg sparen/))
+      expect(onChange).toHaveBeenLastCalledWith({ profile })
+      expect(onChange).toHaveBeenCalledTimes(2)
+      cleanup()
+    }
   })
 
   it('offers to load missing defaults again', async () => {

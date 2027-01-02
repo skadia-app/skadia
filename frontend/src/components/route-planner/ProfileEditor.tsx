@@ -180,16 +180,18 @@ interface SwitchFieldProps {
 
 function SwitchField({ label, value, hint, onChange }: SwitchFieldProps) {
   return (
-    <div className="flex items-start justify-between gap-2">
-      <div className="flex-1 min-w-0">
+    <label className="flex items-start justify-between gap-2 cursor-pointer">
+      <span className="flex-1 min-w-0">
         <span className="text-xs text-neutral-700 dark:text-neutral-300">{label}</span>
-        {hint && <p className="text-[10px] text-neutral-400 dark:text-neutral-500 leading-snug">{hint}</p>}
-      </div>
+        {hint && <span className="block text-[10px] text-neutral-400 dark:text-neutral-500 leading-snug">{hint}</span>}
+      </span>
       <button
+        type="button"
         role="switch"
+        aria-label={label}
         aria-checked={value}
         onClick={() => onChange(!value)}
-        className={`relative inline-flex h-4 w-8 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none mt-0.5 ${
+        className={`relative inline-flex h-4 w-8 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT focus-visible:ring-offset-2 dark:focus-visible:ring-offset-neutral-900 mt-0.5 ${
           value ? 'bg-[var(--color-accent-DEFAULT,#F97316)]' : 'bg-neutral-300 dark:bg-neutral-600'
         }`}
       >
@@ -199,7 +201,7 @@ function SwitchField({ label, value, hint, onChange }: SwitchFieldProps) {
           }`}
         />
       </button>
-    </div>
+    </label>
   )
 }
 
@@ -414,7 +416,6 @@ function Section({ title, children, onReset, defaultOpen = false }: SectionProps
 function sectionFields(section: FieldSection, profile: string) {
   return FIELD_METADATA.filter(field => {
     if (field.section !== section) return false
-    if (field.key === 'allow_ferries') return false
     if (field.key === 'path_preference') return profile === 'mtb'
     return field.key !== 'max_via_ferrata' || profile === 'hiking'
   })

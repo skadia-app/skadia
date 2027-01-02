@@ -75,3 +75,4 @@
 - Saved checkpoint course = Parcours à checkpoints enregistré.
 - Tableau de bord : latest trip = dernière sortie, recent = Récemment, to do = À traiter, without lifts = hors remontées mécaniques, usual HRV = « d’habitude » (moyenne des 60 jours précédents). HRV levels = basse / déséquilibrée / équilibrée, normal range = « normale 55 à 67 ms », readiness factors = Sommeil, HRV, Charge, Récupération, measures = Durée, Distance, Montée, Descente.
 - Tableau de bord, années : week from = Semaine à partir du (comptée depuis le 1er janvier), strongest year = Meilleure année, biggest trip = Plus grande sortie, most ascent/descent = Plus forte montée/descente, first time at the top = Premières fois au sommet, around this time = À cette période.
+- Planificateur d'itinéraires : ferry = ferry (pluriel ferries ; option « Autoriser les ferries », mention sur le résultat et type de voie), crossing = traversée, loop = boucle.

@@ -3174,6 +3174,7 @@
       "createOffroadSegment": "Créer un segment offroad",
       "distance": "Distance",
       "estimatedTime": "Durée estimée",
+      "ferryNote": "⛴️ Ferry {{distance}} : la durée estimée ne comprend ni l'attente ni la traversée. Vérifie d'abord les horaires et si les vélos sont acceptés.",
       "ascent": "Montée",
       "descent": "Descente",
       "showHeatmap": "Afficher Heatmap",
@@ -3344,7 +3345,8 @@
           "hint": "À vélo, les escaliers impliquent de porter le vélo."
         },
         "allow_ferries": {
-          "label": "Autoriser les ferries"
+          "label": "Autoriser les ferries",
+          "hint": "Un ferry n'est utilisé que s'il évite un détour important. Les boucles proposées n'en utilisent jamais."
         },
         "forest_bonus": {
           "label": "Bonus forêt",
@@ -13236,6 +13238,7 @@
       "trunk": "Voie rapide",
       "offroad": "Offroad",
       "viaFerrata": "Via ferrata",
+      "ferry": "Ferry",
       "unknown": "Inconnu"
     }
   },

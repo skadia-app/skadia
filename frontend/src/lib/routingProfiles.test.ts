@@ -114,6 +114,33 @@ describe('route duration', () => {
     expect(estimate(100, 16.9)).toBe(uphill)
     expect(estimate(0, 10)).toBe(flat)
   })
+  it('leaves the crossing out of the time', () => {
+    const [way] = leg.sub_segments
+    const length = way.to_dist_m
+    const ferry = { ...way, highway: 'ferry', walking_min_per_km: undefined, ascent_m_per_km: undefined }
+    const withFerry = {
+      ...leg,
+      distance_m: leg.distance_m + 5000,
+      sub_segments: [
+        way,
+        {
+          ...ferry,
+          from_idx: way.to_idx,
+          to_idx: way.to_idx + 1,
+          from_dist_m: length,
+          to_dist_m: length + 5000,
+        },
+      ],
+    }
+    for (const profile of ['hiking', 'mtb']) {
+      expect(estimatedRouteMinutes([withFerry], profile)).toBe(estimatedRouteMinutes([leg], profile))
+      // A point at each pier leaves a leg that is only the crossing.
+      expect(estimatedRouteMinutes([leg, { ...leg, sub_segments: [ferry] }], profile)).toBe(
+        estimatedRouteMinutes([leg], profile),
+      )
+      expect(estimatedRouteMinutes([{ ...leg, sub_segments: [ferry] }], profile)).toBeUndefined()
+    }
+  })
   it('never shows a partial estimate', () => {
     expect(estimatedRouteMinutes([], 'hiking')).toBeUndefined()
     expect(

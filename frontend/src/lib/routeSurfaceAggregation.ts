@@ -32,6 +32,16 @@ const ridingRates: Record<string, { kmPerHour: number; climbMPerHour: number }> 
   road: { kmPerHour: 25, climbMPerHour: 750 },
 }
 
+const isFerry = (way: RouteSubSegment) => way.highway === 'ferry'
+
+/** The distance on ferries, which the estimated time leaves out. */
+export function ferryMeters(legs: readonly Pick<RouteSegment, 'sub_segments'>[]): number {
+  return legs
+    .flatMap(leg => leg.sub_segments ?? [])
+    .filter(isFerry)
+    .reduce((sum, way) => sum + ((way.to_dist_m ?? 0) - (way.from_dist_m ?? 0)), 0)
+}
+
 function minutesPerKm(way: RouteSubSegment, profile: string) {
   if (profile === 'hiking' || way.highway === 'steps') return way.walking_min_per_km
   const ascent = way.ascent_m_per_km
@@ -44,24 +54,32 @@ function minutesPerKm(way: RouteSubSegment, profile: string) {
 
 type TimedLeg = Pick<RouteSegment, 'mode' | 'distance_m' | 'total_distance_m' | 'sub_segments' | 'geometry'>
 
+// The own travel time. Nobody knows how long the wait for a ferry and the
+// crossing take, so the result names the ferry instead.
 function legMinutes(leg: TimedLeg, profile: string) {
   if (leg.mode !== 'routed' || !leg.sub_segments?.length) return
   let covered = 0
+  let onBoard = 0
   let duration = 0
   let last = 0
   for (const way of leg.sub_segments) {
     const { from_dist_m: start, to_dist_m: end } = way
-    const pace = minutesPerKm(way, profile)
-    if (start == null || end == null || end < start || !pace || pace <= 0) return
-    if (way.from_idx !== last) return
+    if (start == null || end == null || end < start || way.from_idx !== last) return
     last = way.to_idx
     const distance = end - start
+    if (isFerry(way)) {
+      onBoard += distance
+      continue
+    }
+    const pace = minutesPerKm(way, profile)
+    if (!pace || pace <= 0) return
     duration += distance * pace
     covered += distance
   }
-  if (covered <= 0 || (leg.geometry && last !== leg.geometry.coordinates.length - 1)) return
+  if (leg.geometry && last !== leg.geometry.coordinates.length - 1) return
+  if (covered <= 0) return onBoard > 0 ? 0 : undefined
 
-  return ((duration / covered) * (leg.total_distance_m ?? leg.distance_m)) / 1000
+  return ((duration / covered) * Math.max(0, (leg.total_distance_m ?? leg.distance_m) - onBoard)) / 1000
 }
 
 export function estimatedRouteMinutes(legs: readonly TimedLeg[], profile: string): number | undefined {
