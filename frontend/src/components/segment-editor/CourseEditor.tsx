@@ -106,6 +106,8 @@ function useDraft(points: CoursePoint[], segmentID: string) {
     cancelSlider,
     line,
     range,
+    // The editor itself sets the marks inside the course only together with a change of the course.
+    partSelected: range[0] !== 0 || range[1] !== line.lengthM,
     active,
     select,
     move,
@@ -130,7 +132,8 @@ function Editor({ segment, points, onClose }: Props & { points: CoursePoint[] })
   const { history, line, drawing, piece, preview, ride } = draft
   const request = useCourseSave(segment, line.coords, onClose)
   const { current, baseline, mutation, conflict, reload } = request
-  const discard = useDiscardQuestion(request.changed || !!piece || !!ride.picked || !!ride.extension, onClose)
+  const unsaved = request.changed || draft.partSelected || !!piece || !!ride.picked || !!ride.extension
+  const discard = useDiscardQuestion(unsaved, onClose)
   const blocked = !!mutation.question || mutation.isPending || discard.isAsking
   const initial = useMemo(() => measureCourse(points).mapCoords.map(([lng, lat]) => ({ lng, lat })), [points])
   const map = useSegmentEditorMap({ mode: 'course', trackPoints: initial })

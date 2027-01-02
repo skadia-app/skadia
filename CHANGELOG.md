@@ -382,6 +382,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Closing the editor for a segment course now asks first if you moved the start or finish mark without shortening yet, and the browser warns you when you reload the page or close the tab. Before, the marked stretch was gone.
 - After you choose a place in the search on a map, the keys belong to the map again. In the segment editor you can hold the space bar and drag to move the map while drawing freehand; before, the search field kept the space bar and a line was drawn.
 - The lists of routes and segments keep the entries already shown if loading more fails while you scroll. A note with a button to try again appears at the end of the list, and scrolling then loads on. Before, an error page replaced the whole list.
 - Scrolling to the end of the list of activities, routes or segments no longer discards a refresh that is running in the background. The next entries load once it is done.
