@@ -44,12 +44,8 @@ func TestPackedDirectionCosts(t *testing.T) {
 					tags |= 1 << 37
 				}
 				want := cfg(plain, 0)
-				if profile == "trekking" && reverse && oneway {
-					if bicycle {
-						want = EdgeCostFactors{Flat: costBlocked}
-					} else {
-						want.Flat += 4
-					}
+				if profile == "trekking" && reverse && oneway && bicycle {
+					want = blockedEdge
 				}
 				if got := cfg(tags, 0); got != want {
 					t.Fatalf("cost = %+v, want %+v", got, want)

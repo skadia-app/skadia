@@ -228,9 +228,9 @@ type EdgeProjection struct {
 // spatial grid. It first searches a 5×5 cell neighbourhood; if nothing is found,
 // it expands to 9×9. An edge is found from the cells of its two nodes, so the
 // middle of a way of several kilometres can be missed. An optional filter can
-// reject edges by tags1. Of the two directions of a way it returns the same one
+// reject edges by their tags. Of the two directions of a way it returns the same one
 // for every place on that way.
-func (g *Graph) FindNearestEdgeLocal(lat, lon float64, filter func(tags1 uint64) bool) (EdgeProjection, bool) {
+func (g *Graph) FindNearestEdgeLocal(lat, lon float64, filter func(tags1, tags2 uint64) bool) (EdgeProjection, bool) {
 	if g.Grid == nil || g.NodeCount == 0 {
 		return EdgeProjection{}, false
 	}
@@ -248,7 +248,7 @@ func (g *Graph) FindNearestEdgeLocal(lat, lon float64, filter func(tags1 uint64)
 // nearestEdgeInRadius returns the edge closest to (lat, lon) and its source node,
 // from the grid cells within the given radius around that point.
 func (g *Graph) nearestEdgeInRadius(lat, lon, cosLat float64, radius int,
-	filter func(tags1 uint64) bool) (bestFrom, bestEdge uint32, found bool) {
+	filter func(tags1, tags2 uint64) bool) (bestFrom, bestEdge uint32, found bool) {
 
 	bestM := math.MaxFloat64
 	nodeDistM := func(node uint32) float64 {
@@ -268,7 +268,7 @@ func (g *Graph) nearestEdgeInRadius(lat, lon, cosLat float64, radius int,
 				continue
 			}
 			toNode := g.Targets[edge]
-			if (fromM+nodeDistM(toNode)-longestM)/2 >= bestM || (filter != nil && !filter(g.EdgeTags1[edge])) {
+			if (fromM+nodeDistM(toNode)-longestM)/2 >= bestM || (filter != nil && !filter(g.EdgeTags1[edge], g.EdgeTags2[edge])) {
 				continue
 			}
 			if _, _, distM := closestPointOnPolyline(lat, lon, getEdgeGeometry(g, edge, node, toNode), cosLat); distM < bestM {
@@ -307,11 +307,11 @@ func (g *Graph) nodesAround(lat, lon float64, radius int) iter.Seq[uint32] {
 // inOneDirection returns the place on the same direction for both edges of a
 // way, which are equally close to it: the one in which the way was mapped,
 // unless the filter rejects it.
-func (g *Graph) inOneDirection(place EdgeProjection, filter func(tags1 uint64) bool) EdgeProjection {
+func (g *Graph) inOneDirection(place EdgeProjection, filter func(tags1, tags2 uint64) bool) EdgeProjection {
 	for other := g.Offsets[place.NodeB]; other < g.Offsets[place.NodeB+1]; other++ {
 		tags1 := g.EdgeTags1[other]
 		if g.Targets[other] != place.NodeA || tags1 > place.EdgeTags1 ||
-			(tags1 == place.EdgeTags1 && other >= place.EdgeIdx) || (filter != nil && !filter(tags1)) {
+			(tags1 == place.EdgeTags1 && other >= place.EdgeIdx) || (filter != nil && !filter(tags1, g.EdgeTags2[other])) {
 			continue
 		}
 		if back := g.projectOnEdge(place.ProjLat, place.ProjLon, place.NodeB, other); back.IsSamePlace(place) {

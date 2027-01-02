@@ -283,7 +283,7 @@ func (r *TiledGraphReader) NearestNode(lat, lon float64) (uint64, float64, bool)
 	return MakeGlobalNodeID(bestTile, bestLocal), bestDist, true
 }
 
-func (r *TiledGraphReader) FindNearestEdge(lat, lon float64, filter func(tags1 uint64) bool) (graph.EdgeProjection, bool) {
+func (r *TiledGraphReader) FindNearestEdge(lat, lon float64, filter func(tags1, tags2 uint64) bool) (graph.EdgeProjection, bool) {
 	primaryTileID := graph.TileIDFromCoord(lat, lon)
 	g := r.tile(primaryTileID)
 	if g == nil {

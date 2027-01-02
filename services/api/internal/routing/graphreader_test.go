@@ -229,7 +229,7 @@ func TestSingleGraphReaderFindNearestEdge_Filter(t *testing.T) {
 	g := makePassableTestGraph()
 	reader := &SingleGraphReader{G: g, TileID: 0}
 
-	blockAll := func(tags1 uint64) bool { return false }
+	blockAll := func(_, _ uint64) bool { return false }
 	_, ok := reader.FindNearestEdge(47.05, 8.05, blockAll)
 	if ok {
 		t.Error("expected no edge when filter blocks all")

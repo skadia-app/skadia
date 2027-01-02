@@ -138,17 +138,33 @@ var trailVisibilityEnum = map[string]uint8{
 }
 
 var sidewalkEnum = map[string]uint8{
-	"yes": 1, "both": 2, "left": 3, "right": 4, "no": 5,
+	"yes": 1, "both": 2, "left": 3, "right": 4, "no": SidewalkNo,
 }
+
+// SidewalkNo is the value of DecodeSidewalk for a road known to have none.
+const SidewalkNo uint8 = 5
 
 var smoothnessEnum = map[string]uint8{
 	"excellent": 1, "good": 2, "intermediate": 3, "bad": 4,
 	"very_bad": 5, "horrible": 6, "very_horrible": 7, "impassable": 8,
 }
 
+// Values of DecodeAccess, DecodeBicycle and DecodeFoot. AccessUnknown stands for
+// a missing tag and for every value not listed here.
+const (
+	AccessUnknown     uint8 = 0
+	AccessYes         uint8 = 1
+	AccessNo          uint8 = 2
+	AccessPrivate     uint8 = 3
+	AccessPermissive  uint8 = 4
+	AccessDestination uint8 = 5
+	AccessCustomers   uint8 = 6
+	AccessDesignated  uint8 = 7
+)
+
 var accessEnum = map[string]uint8{
-	"yes": 1, "no": 2, "private": 3, "permissive": 4,
-	"destination": 5, "customers": 6, "designated": 7,
+	"yes": AccessYes, "no": AccessNo, "private": AccessPrivate, "permissive": AccessPermissive,
+	"destination": AccessDestination, "customers": AccessCustomers, "designated": AccessDesignated,
 }
 
 var cyclewayEnum = map[string]uint8{
@@ -349,6 +365,18 @@ func DecodeMtbScale(v uint64) uint8 { return uint8((v >> 17) & 0x07) }
 
 // DecodeAccess extracts the access enum (bits 24-26).
 func DecodeAccess(v uint64) uint8 { return uint8((v >> 24) & 0x07) }
+
+// DecodeBicycle extracts the access of bikes (bits 27-29), with the values of DecodeAccess.
+func DecodeBicycle(v uint64) uint8 { return uint8((v >> 27) & 0x07) }
+
+// DecodeFoot extracts the access of walkers (bits 30-32), with the values of DecodeAccess.
+func DecodeFoot(v uint64) uint8 { return uint8((v >> 30) & 0x07) }
+
+// DecodeOneway reports whether a way has a one-way direction (bit 36).
+func DecodeOneway(v uint64) bool { return (v>>36)&1 == 1 }
+
+// DecodeOnewayBicycle reports whether the one-way direction also counts for bikes (bit 37).
+func DecodeOnewayBicycle(v uint64) bool { return (v>>37)&1 == 1 }
 
 // DecodeBool extracts a single boolean bit at position pos.
 func DecodeBool(v uint64, pos int) bool { return (v>>pos)&1 == 1 }

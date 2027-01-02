@@ -367,6 +367,13 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The Assignment panel on the map no longer shows an empty list when loading fails, and offers to try again. “Select all” applies to the visible activities and keeps a selection hidden by a filter. Activities that left the list are no longer assigned along with others.
 - Route suggestions can use your current planner settings. A custom profile with the same name as a built-in one now works as selected. When you accept a suggestion and extend the route, the new section uses the same profile and difficulty limits. `POST /api/v1/routes/suggest` accepts `profile_id` for a saved profile or `profile_config` together with its base `profile`. Each suggestion includes the settings used.
 - Saved routes keep their settings when you reopen or edit them, even if you changed or deleted the profile. Renaming a route keeps its original profile. If the planner does not recognize it, you can see which profile it will use when you recalculate.
+- Bike routes may use one-way streets against the direction without a detour where this is allowed for bikes.
+- The route planner uses trails that are released for bikes even if the way is otherwise closed or private. Before, a route made a detour around them.
+- Bike routes no longer lead along ways where cycling is prohibited as if they were open. Where walking is allowed, a route can include a short stretch to push the bike. Where it is not, the way is closed. The same goes for main roads closed to bikes, unless they have a sidewalk or are released for walkers.
+- Hiking routes stay off ways that are closed to walkers, and use ways that are released for them even if the way is otherwise closed or private.
+- Routes can use a trunk road where it is explicitly released for bikes or for walkers. One-way trunk roads stay closed to bikes, and motorways to everyone.
+- A route point placed on a via ferrata stays there if your limit allows its grade. Points no longer land on ways the profile must not use.
+- In rare cases, the route planner missed the best route, for example when a short way led over a hill. It now looks again without a limit.
 - Save an adjusted routing profile without having to pick its sport again.
 - Maintenance that is less than a day overdue names the time in hours or minutes. Before, the notice said “Overdue by 0 days”.
 - “Recreate previews” replaces existing thumbnails and previews. Before, it skipped every photo that already had one, so a new preview size had no effect on them, and it ignored the chosen size. Previews of videos show a frame from the middle, as after an import. The job reports an error if a photo fails.

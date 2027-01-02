@@ -72,15 +72,14 @@ type VirtualEndpoint struct {
 	OrigLon float64
 }
 
-// snapToEdge projects (lat, lon) onto the nearest passable graph edge and
+// snapToEdge projects (lat, lon) onto the nearest usable graph edge and
 // returns a VirtualEndpoint with pre-computed partial-edge costs to both
 // adjacent nodes. This is the foundation for sub-edge start/destination
 // placement (edge projection routing).
 func (r *UnifiedRouter) snapToEdge(lat, lon float64, cfg *CostConfig) (*VirtualEndpoint, error) {
-	filter := func(tags1 uint64) bool {
-		return cfg.EdgeCost(tags1, 0).Flat < costBlocked
-	}
-	proj, ok := r.reader.FindNearestEdge(lat, lon, filter)
+	proj, ok := r.reader.FindNearestEdge(lat, lon, func(tags1, tags2 uint64) bool {
+		return !cfg.EdgeCost(tags1, tags2).Blocked()
+	})
 	if !ok {
 		return nil, ErrNoRoute
 	}
@@ -98,14 +97,19 @@ func (r *UnifiedRouter) snapToEdge(lat, lon float64, cfg *CostConfig) (*VirtualE
 	return ve, nil
 }
 
+// edgeCostAt returns the cost factors of the edge a place is on.
+func (r *UnifiedRouter) edgeCostAt(place graph.EdgeProjection, cfg *CostConfig) EdgeCostFactors {
+	return cfg.EdgeCost(place.EdgeTags1, r.reader.EdgeTags2(place.EdgeHandle))
+}
+
 // costOfPart returns what the way costs from one of its ends to the place, and the
 // state of a search that begins at the place and reaches that end. Like the lookup,
-// it leaves out what can block a way in one direction or for its difficulty: the
-// place is on the way, so a route has to use it.
+// it leaves out what blocks a way in one direction only: the place is on the way,
+// so a route has to use it.
 func (r *UnifiedRouter) costOfPart(ve *VirtualEndpoint, end uint64, endEleDm int32, cfg *CostConfig) (toPlace float32, atEnd nodeState) {
 	distM := ve.distanceToEndM(end)
 	proj := ve.Proj
-	ecf, penalty := cfg.EdgeCost(proj.EdgeTags1, 0), lookupWayPenalty(proj.EdgeHandle, r.reader, cfg.WayPenalties)
+	ecf, penalty := r.edgeCostAt(proj, cfg), lookupWayPenalty(proj.EdgeHandle, r.reader, cfg.WayPenalties)
 	cost := func(climbDm int32) (float32, PathState) {
 		h := propagateHysteresis(PathState{}, climbDm*100, int32(distM*1000), cfg)
 		return (float32(distM)*ecf.Flat + h.ElevCost) * penalty, h.State
@@ -317,7 +321,7 @@ func (r *UnifiedRouter) routeSameEdge(srcVE *VirtualEndpoint, dst graph.EdgeProj
 	// directDist + endpoint-elevation delta in dm. The endpoint elevations
 	// come from the sliced profile (master truth) when available, falling
 	// back to ProjEleDm (DEM-rounded but consistent with the snap helper).
-	ecf := cfg.EdgeCost(proj.EdgeTags1, 0)
+	ecf := r.edgeCostAt(proj, cfg)
 	distCm := directDist * 100
 
 	startEleM := slicedProfile[0].EleM
@@ -709,14 +713,14 @@ func (r *UnifiedRouter) snapToNode(lat, lon float64, cfg *CostConfig) (uint64, f
 }
 
 // nodeHasUsableEdge checks whether at least one outgoing edge from nodeID
-// has a cost below costBlocked for the given profile.
+// is usable for the given profile.
 func (r *UnifiedRouter) nodeHasUsableEdge(nodeID uint64, cfg *CostConfig) bool {
 	usable := false
 	r.reader.ForEachEdge(nodeID, func(ev EdgeView) {
 		if usable {
 			return
 		}
-		if cfg.EdgeCost(ev.Tags1, ev.Tags2).Flat < costBlocked {
+		if !cfg.EdgeCost(ev.Tags1, ev.Tags2).Blocked() {
 			usable = true
 		}
 	})
@@ -807,12 +811,13 @@ func (r *UnifiedRouter) routeLegPass1(ctx context.Context,
 	res0 *routeResult, maxCost float32,
 ) (*RouteResult, error) {
 	trackIndex := buildTrackIndexUnified(res0.state, res0.bestDstNode, noParent)
-	pass1MaxCost := res0.totalCost * cfg.Pass0Coefficient * cfg.Pass0Coefficient
+	budget := res0.totalCost * cfg.Pass0Coefficient * cfg.Pass0Coefficient
 	res1, err := findRouteUnified(ctx, r.reader, srcVE, dstVE, 0, res0.bestDstNode, cfg,
-		0, pass1MaxCost, trackIndex, nil, nil)
-	if errors.Is(err, ErrNoRoute) {
-		// Pass 0 only compares the elevations at the nodes. A hill between them can
-		// cost more than the budget from pass 0, but there is a route.
+		0, budget, trackIndex, nil, nil)
+	if errors.Is(err, ErrNoRoute) || err == nil && res1.totalCost > budget {
+		// The budget is an estimate. Pass 0 only compares the elevations at the nodes,
+		// and the landmarks can overrate what is left. Only a route within the budget,
+		// with all of its costs, is known to be the cheapest one.
 		res1, err = findRouteUnified(ctx, r.reader, srcVE, dstVE, 0, res0.bestDstNode, cfg, 0, maxCost, nil, nil, nil)
 	}
 	if err != nil {

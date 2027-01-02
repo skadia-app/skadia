@@ -54,7 +54,7 @@ func TestFindNearestEdgeLocal_Basic(t *testing.T) {
 
 func TestFindNearestEdgeLocal_Filter(t *testing.T) {
 	g := makeEdgeProjectionTestGraph()
-	blockAll := func(tags1 uint64) bool { return false }
+	blockAll := func(_, _ uint64) bool { return false }
 	_, ok := g.FindNearestEdgeLocal(47.005, 8.005, blockAll)
 	if ok {
 		t.Error("expected no edge when filter blocks everything")
@@ -119,7 +119,7 @@ func makeWays(lines ...[][2]float64) *Graph {
 			}
 			g.Targets = append(g.Targets, at(line[len(line)-1]))
 			g.EdgeDist = append(g.EdgeDist, uint32(math.Round(lengthM*100)))
-			g.EdgeTags1 = append(g.EdgeTags1, tags1)
+			g.EdgeTags1, g.EdgeTags2 = append(g.EdgeTags1, tags1), append(g.EdgeTags2, 0)
 			g.EdgeGeomOff = append(g.EdgeGeomOff, uint32(len(g.EdgeGeomLat)))
 		}
 		for _, line := range lines {
@@ -162,7 +162,7 @@ func TestFindNearestEdgeLocal_OneDirectionForAWholeWay(t *testing.T) {
 		}
 	}
 
-	onlyReverse := func(tags1 uint64) bool { return DecodeIsReverse(tags1) }
+	onlyReverse := func(tags1, _ uint64) bool { return DecodeIsReverse(tags1) }
 	if proj, ok := g.FindNearestEdgeLocal(47.01, 11.01, onlyReverse); !ok || proj.NodeA != 1 {
 		t.Errorf("edge from node %d (found: %v), want the only one the filter accepts", proj.NodeA, ok)
 	}

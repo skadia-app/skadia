@@ -728,11 +728,15 @@ func landmarkClosureProfile() ProfileConfig {
 // preprocessing. It uses the hiking profile as base (most universal for outdoor
 // routing) with ALL enrichment/preference weights zeroed out so that landmark
 // distances represent pure infrastructure + elevation cost — a guaranteed lower
-// bound for any real profile that adds enrichment penalties on top.
+// bound for any real profile that adds enrichment penalties on top. A way counts
+// as open when walkers or bikes may use it, because the tiles have one set of
+// distances for all profiles.
 //
 // See landmarkClosureProfile for the admissibility contract and permissive-flag list.
 func BuildLandmarkEdgeCostClosure() func(tags1, tags2 uint64) EdgeCostFactors {
-	return buildEdgeCostClosure(landmarkClosureProfile())
+	c := newPreparedEdgeCosts(landmarkClosureProfile())
+	c.traveller = onFootOrByBike
+	return c.edgeCost
 }
 
 // setAvgCostPerKm sets the calibrated average cost per km for isochrone budget calculation.

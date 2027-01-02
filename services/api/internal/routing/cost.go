@@ -25,13 +25,21 @@ const (
 
 // EdgeCostFactors are pure costfactor multipliers (NOT pre-multiplied by distance).
 // The A*-Loop computes: distM * interpolated_costfactor.
-// Blocked edges: Flat >= costBlocked (10000).
+// Blocked() tells whether a profile may use the edge at all.
 type EdgeCostFactors struct {
 	Flat     float32 // costfactor for flat terrain
 	Up       float32 // uphillcostfactor (0 = use Flat)
 	Down     float32 // downhillcostfactor (0 = use Flat)
 	WayClass uint8   // 0=normal, 1=ferry, 2=mainroad — for initialcost tracking
 }
+
+// blockedEdge is the answer for an edge the profile must not use. It is returned
+// before any calculation, so that no bonus or factor can make the edge usable.
+var blockedEdge = EdgeCostFactors{Flat: costBlocked}
+
+// Blocked reports whether the profile must not use the edge. Every search asks
+// this way, so that all of them see the same network.
+func (ecf EdgeCostFactors) Blocked() bool { return ecf.Flat >= costBlocked }
 
 // slopeWeighted blends the terrain factors without changing the caller's
 // elevation, distance, or way-transition costs. Zero slope factors use Flat.
