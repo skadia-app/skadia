@@ -118,6 +118,65 @@ func importScenes() []scene {
 			ways:  directOrAround("highway=track,tracktype=grade1,vehicle=no,bicycle=yes"),
 			trips: []trip{{"trekking", west, east, direct, aside}},
 		},
+		{
+			name: "one-way for bikes only",
+			ways: directOrAround("highway=cycleway,oneway:bicycle=yes"),
+			trips: []trip{
+				{"trekking", west, east, direct, aside},
+				{"trekking", east, west, aside, direct},
+				{"hiking", east, west, direct, aside},
+			},
+		},
+		{
+			name: "one-way for mountain bikes",
+			ways: directOrAround("highway=path,oneway:mtb=yes"),
+			trips: []trip{
+				{"mtb", west, east, direct, aside},
+				{"mtb", east, west, aside, direct},
+				{"hiking", east, west, direct, aside},
+			},
+		},
+		{
+			name: "one-way street with mountain bikes the other way",
+			ways: directOrAround("highway=residential,surface=asphalt,oneway=yes,oneway:mtb=-1"),
+			trips: []trip{
+				{"trekking", west, east, direct, aside},
+				{"trekking", east, west, aside, direct},
+			},
+		},
+		{
+			name: "one-way for walkers",
+			ways: directOrAround("highway=path,oneway:foot=reverse"),
+			trips: []trip{
+				{"hiking", west, east, aside, direct},
+				{"hiking", east, west, direct, aside},
+			},
+		},
+		{
+			name: "bike trail against the walkers",
+			ways: directOrAround("highway=path,bicycle=designated,oneway:bicycle=yes,oneway:foot=-1"),
+			trips: []trip{
+				{"mtb", west, east, direct, aside},
+				{"mtb", east, west, aside, direct},
+				{"hiking", east, west, aside, direct},
+			},
+		},
+		{
+			name: "one-way street with bikes both ways",
+			ways: directOrAround("highway=residential,surface=asphalt,oneway=yes,oneway:bicycle=no"),
+			trips: []trip{
+				{"trekking", west, east, direct, aside},
+				{"trekking", east, west, direct, aside},
+			},
+		},
+		{
+			name: "one-way street with bikes the other way",
+			ways: directOrAround("highway=residential,surface=asphalt,oneway=yes,oneway:bicycle=-1"),
+			trips: []trip{
+				{"trekking", west, east, aside, direct},
+				{"trekking", east, west, direct, aside},
+			},
+		},
 	}
 }
 

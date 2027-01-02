@@ -35,6 +35,18 @@ func bicycleAccess(t *RawTags) uint8 {
 	}
 }
 
+// openToRiding reports whether the access tags let bikes ride on the way.
+func (t *RawTags) openToRiding() bool {
+	switch bicycleAccess(t) {
+	case AccessNo, AccessPrivate:
+		return false
+	case AccessUnknown:
+		return !isClosure(t.Access)
+	default:
+		return true
+	}
+}
+
 // isClosure reports an access value that closes the way.
 func isClosure(value string) bool { return value == "no" || value == "private" }
 

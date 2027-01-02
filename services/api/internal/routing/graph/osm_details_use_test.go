@@ -25,6 +25,8 @@ func TestDetailsDecideWhoMayUseAWay(t *testing.T) {
 		// Roads for motor vehicles only.
 		{"motorroad, all released", tags{Highway: "primary", Bicycle: "yes", Foot: "yes", Sidewalk: "both"},
 			details{"motorroad": "yes", "mtb": "designated", "vehicle": "yes"}, closed, closed, closed},
+		{"motorroad with a one-way for walkers", tags{Highway: "primary", Bicycle: "yes", Foot: "yes"},
+			details{"motorroad": "yes", "oneway:foot": "yes", "oneway:bicycle": "-1"}, closed, closed, closed},
 		{"motorway, all released", tags{Highway: "motorway", Bicycle: "yes", Foot: "yes"},
 			details{"vehicle": "yes", "mtb": "designated"}, closed, closed, closed},
 
@@ -43,6 +45,18 @@ func TestDetailsDecideWhoMayUseAWay(t *testing.T) {
 		{"vehicle=yes, access=no", tags{Highway: "track", Access: "no"}, details{"vehicle": "yes"}, closed, closed, closed},
 		{"vehicle=yes on a trunk road", tags{Highway: "trunk", Foot: "yes"}, details{"vehicle": "yes"}, closed, closed, open},
 		{"vehicle=destination, access=destination", tags{Highway: "track", Access: "destination"}, details{"vehicle": "destination"}, destination, destination, destination},
+
+		// One-way tags.
+		{"oneway:mtb=-1 in a one-way street", tags{Highway: "residential", Oneway: true, OnewayBicycle: true},
+			details{"oneway:mtb": "-1"}, open, closed, open},
+		{"oneway:foot=yes, oneway:bicycle=-1", tags{Highway: "path", Foot: "yes", Bicycle: "designated"},
+			details{"oneway:foot": "yes", "oneway:bicycle": "-1"}, open, closed, closed},
+		{"oneway:foot=yes, released for bikes", tags{Highway: "path", Bicycle: "yes"}, details{"oneway:foot": "yes"}, open, open, closed},
+		{"oneway:foot=yes", tags{Highway: "path"}, details{"oneway:foot": "yes"}, open, closed, open},
+		{"oneway:foot=yes, oneway:bicycle=-1, private for bikes", tags{Highway: "path", Foot: "yes", Bicycle: "private"},
+			details{"oneway:foot": "yes", "oneway:bicycle": "-1"}, closed, closed, open},
+		{"oneway:foot=yes, oneway:bicycle=-1, access=private", tags{Highway: "path", Access: "private", Foot: "yes"},
+			details{"oneway:foot": "yes", "oneway:bicycle": "-1"}, closed, closed, open},
 	} {
 		use := func(profile string, tags1 uint64) string {
 			cfg, err := routing.BuildCostConfig(routing.ProfileConfig{Profile: profile})

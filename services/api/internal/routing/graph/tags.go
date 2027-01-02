@@ -34,6 +34,7 @@ type RawTags struct {
 	Oneway          bool
 	OnewayBicycle   bool
 	OnewayReverse   bool
+	SingleDirection bool // the one-way direction counts for everybody, not for bikes alone
 	Bridge          bool
 	Tunnel          bool
 	Ford            bool
