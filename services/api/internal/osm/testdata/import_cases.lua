@@ -92,6 +92,13 @@ for _, highway in ipairs({'path', 'via_ferrata'}) do
                {access='private', foot='yes', bicycle='no', horse='no'})
 end
 
+-- Bridges and tunnels may name their kind.
+check_road({highway='path', bridge='viaduct'}, {bridge=true, tunnel=false})
+check_road({highway='path', tunnel='building_passage'}, {bridge=false, tunnel=true})
+for _, no in ipairs({'no', 'false', '0'}) do
+    check_road({highway='path', bridge=no, tunnel=no}, {bridge=false, tunnel=false})
+end
+
 -- Derive the inputs from the importer, never from the filter. Probe every
 -- tag access with both forms of classifier values: string literals and
 -- bare keys in sets (e.g. restaurant=true). Keep only objects for which

@@ -80,6 +80,19 @@ func importScenes() []scene {
 				}
 			},
 		},
+		{
+			name: "viaduct",
+			ways: []sceneWay{
+				{"highway=cycleway,bridge=viaduct", []place{{300, 0}, {700, 0}}},
+				{"highway=cycleway", []place{west, {300, 0}}},
+				{"highway=cycleway", []place{{700, 0}, east}},
+			},
+			check: func(t *testing.T, tags1, _ uint64) {
+				if !graph.DecodeBool(tags1, 38) {
+					t.Error("the viaduct is no bridge")
+				}
+			},
+		},
 	}
 }
 

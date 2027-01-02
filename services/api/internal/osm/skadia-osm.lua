@@ -363,7 +363,7 @@ local routable_highways = {
 local ring_junctions = {roundabout=true, circular=true}
 
 -- Other spellings of yes and no and of a one-way against the line.
-local switch_keys = {'oneway', 'oneway:bicycle'}
+local switch_keys = {'oneway', 'oneway:bicycle', 'bridge', 'tunnel'}
 local switch_values = {['true']='yes', ['1']='yes', ['false']='no', ['0']='no', reverse='-1'}
 
 local function normalize_switches(tags)
@@ -386,6 +386,11 @@ local function add_access(row, tags)
     row.oneway_reverse = oneway == '-1'
     row.oneway_bicycle = tags['oneway:bicycle'] ~= 'no' and (row.oneway or row.oneway_reverse)
     return row
+end
+
+-- A bridge or tunnel can also name its kind, such as viaduct.
+local function is_structure(value)
+    return value ~= nil and value ~= 'no'
 end
 
 local function add_aerodrome(tags, results)
@@ -834,8 +839,8 @@ function osm2pgsql.process_way(object)
                 maxspeed          = tags.maxspeed,
                 motor_vehicle     = tags.motor_vehicle,
                 ski               = tags.ski,
-                bridge            = (tags.bridge == 'yes') or false,
-                tunnel            = (tags.tunnel == 'yes') or false,
+                bridge            = is_structure(tags.bridge),
+                tunnel            = is_structure(tags.tunnel),
                 ford              = (tags.ford == 'yes') or false,
                 lit               = (tags.lit == 'yes') or false,
                 winter_service    = (tags.winter_service == 'yes') or false,
