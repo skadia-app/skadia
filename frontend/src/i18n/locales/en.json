@@ -12318,6 +12318,7 @@
         "sql_grouping": "The query groups its columns incorrectly.",
         "sql_operation": "This type of query is not allowed.",
         "sql_statement": "The query format is invalid.",
+        "sql_row_size": "A result row is too large. Fewer fields or shortened texts and geometries help.",
         "sql_limit": "SQL queries are paused for this message after two errors.",
         "invalid_reference": "A reference in the rule condition could not be checked.",
         "legacy_time_of_day": "The old time-of-day condition cannot be checked.",

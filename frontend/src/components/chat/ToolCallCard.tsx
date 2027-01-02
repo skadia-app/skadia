@@ -36,6 +36,7 @@ const REASONS = new Set([
   'sql_grouping',
   'sql_operation',
   'sql_statement',
+  'sql_row_size',
   'sql_limit',
   'sql_repeat',
   'invalid_reference',

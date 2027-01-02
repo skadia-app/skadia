@@ -14,12 +14,20 @@ type SQLColumn struct {
 	Hint string `json:"hint,omitempty"`
 }
 
+// Laps and splits keep what the device recorded. Only the totals in activities
+// follow a value decision.
+const (
+	recordedPart  = "As recorded by the device. The sum can differ from the effective total in activities; use that one for totals."
+	recordedLifts = " Can include lifts."
+)
+
 // Notes annotate visible columns only. They never grant access.
 var sqlColumnNotes = map[string]struct{ unit, hint string }{
 	"activities.elapsed_time_s":             {"s", "Includes pauses."},
 	"activities.moving_time_s":              {"s", "Time in motion."},
 	"activities.distance_m":                 {"m", "Effective activity total including lifts."},
 	"activities.elevation_gain_m":           {"m", "Effective activity total including lifts."},
+	"activities.elevation_loss_m":           {"m", "Effective activity total including lifts."},
 	"activities.avg_speed_ms":               {"m/s", "Multiply by 3.6 for km/h."},
 	"activities.avg_heart_rate":             {"bpm", ""},
 	"activities.avg_power_w":                {"W", ""},
@@ -29,8 +37,14 @@ var sqlColumnNotes = map[string]struct{ unit, hint string }{
 	"activity_photos.duration_s":            {"s", "Video duration, otherwise null."},
 	"activity_detected_laps.elapsed_time_s": {"s", ""},
 	"activity_detected_laps.avg_heart_rate": {"bpm", ""},
-	"activity_laps.total_elapsed_time_s":    {"s", "Device value."},
-	"activity_splits.total_elapsed_time_s":  {"s", "Device value."},
+	"activity_laps.total_elapsed_time_s":    {"s", recordedPart},
+	"activity_laps.total_distance_m":        {"m", recordedPart + recordedLifts},
+	"activity_laps.total_ascent_m":          {"m", recordedPart + recordedLifts},
+	"activity_laps.total_descent_m":         {"m", recordedPart + recordedLifts},
+	"activity_splits.total_elapsed_time_s":  {"s", recordedPart},
+	"activity_splits.total_distance_m":      {"m", recordedPart + recordedLifts},
+	"activity_splits.total_ascent_m":        {"m", recordedPart + recordedLifts},
+	"activity_splits.total_descent_m":       {"m", recordedPart + recordedLifts},
 	"segment_efforts.elapsed_time_s":        {"s", "Use query_segments for times, counts and records."},
 	"segment_efforts.distance_m":            {"m", ""},
 	"segment_efforts.elevation_gain_m":      {"m", ""},

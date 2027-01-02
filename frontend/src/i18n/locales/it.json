@@ -12318,6 +12318,7 @@
         "sql_grouping": "La richiesta raggruppa le colonne in modo errato.",
         "sql_operation": "Questo tipo di richiesta non è consentito.",
         "sql_statement": "Il formato della richiesta non è valido.",
+        "sql_row_size": "Una riga del risultato è troppo grande. Aiutano meno campi oppure testi e geometrie abbreviati.",
         "sql_limit": "Dopo due errori, le query SQL sono sospese per questo messaggio.",
         "invalid_reference": "Non è stato possibile verificare un riferimento nella condizione della regola.",
         "legacy_time_of_day": "Non è possibile verificare la vecchia condizione sull’ora del giorno.",

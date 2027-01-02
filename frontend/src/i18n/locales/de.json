@@ -12318,6 +12318,7 @@
         "sql_grouping": "Die Abfrage gruppiert ihre Spalten falsch.",
         "sql_operation": "Diese Art von Abfrage ist nicht erlaubt.",
         "sql_statement": "Die Abfrage hat eine ungültige Form.",
+        "sql_row_size": "Eine Ergebniszeile ist zu groß. Weniger Felder oder gekürzte Texte und Geometrien helfen.",
         "sql_limit": "Nach zwei Fehlern sind weitere SQL-Abfragen für diese Nachricht ausgesetzt.",
         "invalid_reference": "Ein Bezug in der Regelbedingung lässt sich nicht prüfen.",
         "legacy_time_of_day": "Die frühere Tageszeitbedingung lässt sich nicht prüfen.",

@@ -12318,6 +12318,7 @@
         "sql_grouping": "La consulta agrupa mal sus columnas.",
         "sql_operation": "Este tipo de consulta no está permitido.",
         "sql_statement": "El formato de la consulta no es válido.",
+        "sql_row_size": "Una fila del resultado es demasiado grande. Ayuda usar menos campos o acortar textos y geometrías.",
         "sql_limit": "Tras dos errores, se han suspendido las consultas SQL para este mensaje.",
         "invalid_reference": "No se pudo comprobar una referencia en la condición de la regla.",
         "legacy_time_of_day": "No se puede comprobar la condición antigua de hora del día.",
