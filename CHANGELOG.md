@@ -359,6 +359,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Bike routes use the bike grade first and ignore hiking grades on forest roads. Mountain bikes default to S2 and T2, gravel bikes to S1 and T1, and trekking bikes to S0 and T1. Gravel routes can use short S1 links to avoid long detours. Trekking routes may need a detour or lose a connection. Custom profiles inherit missing limits. Saved values stay in effect, including old defaults. A zero limit means S0 or T0. Saved routes change only when recalculated.
 - Bike routes avoid rough surfaces according to the type of bike and exclude ways marked impassable. Following a marked cycle route no longer makes a path less attractive.
 - For accounts with many activities, Skadia finds out faster which recordings belong to the same trip.
 - Opening an old gear link in the workshop now leads to the current part even if the gear was converted to a part and later merged with another one.

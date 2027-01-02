@@ -11,6 +11,7 @@ import (
 // Whether and how a way may be used is decided by traveller alone.
 type preparedEdgeCosts struct {
 	traveller                                traveller
+	gravel                                   bool
 	road, directional                        bool
 	maxSac, maxMtb, maxVF, maxVisibility     int
 	allowUnscaledVF, allowSteps              bool
@@ -51,6 +52,7 @@ func newPreparedEdgeCosts(p ProfileConfig) *preparedEdgeCosts {
 		p.SurfaceTendency = ""
 	}
 	return &preparedEdgeCosts{
+		gravel:            p.Profile == "gravel",
 		traveller:         who,
 		road:              p.Profile == "road",
 		directional:       directional,
@@ -175,26 +177,9 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 	if use == wayClosed {
 		return blockedEdge
 	}
-	// What is open may still be too difficult for the profile.
 	hw, surface := graph.DecodeHighway(tags1), graph.DecodeSurface(tags1)
-	if (hw == graph.HighwaySteps && !c.allowSteps) || (hw == graph.HighwayViaFerrata && c.blocksViaFerrata(tags2)) {
-		return blockedEdge
-	}
-	sac := graph.DecodeSacScale(tags1)
-	if ExceedsDifficulty(c.maxSac, int(sac)) {
-		return blockedEdge
-	}
-	// MTB grades are stored one-based (zero means untagged).
-	mtb := graph.DecodeMtbScale(tags1)
-	if ExceedsDifficulty(c.maxMtb, int(mtb)-1) {
-		return blockedEdge
-	}
-	// Visibility remains lazy: disabled profiles never decode the field.
-	var visibility uint8
-	if c.maxVisibility > 0 || c.visibilityPenalty > 0 {
-		visibility = graph.DecodeTrailVisibility(tags2)
-	}
-	if c.maxVisibility > 0 && visibility > 0 && int(visibility) > c.maxVisibility {
+	sac, mtb, visibility, blocked := c.difficulty(hw, tags1, tags2)
+	if blocked {
 		return blockedEdge
 	}
 	// Pushing costs extra after everything else, so that no bonus makes it cheaper.
@@ -216,6 +201,11 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 		// Rural connectors have a fixed base price, even on surfaces
 		// otherwise closed to road bikes. Wet conditions still apply.
 		return EdgeCostFactors{Flat: 15.0 + penalty + sf.wet + c.surfacePenalty(hw, surface) + rough + pushing}
+	}
+	// A short technical link can save a long detour on gravel.
+	// An extra 80 per ten metres is well below the cost of pushing.
+	if c.gravel && mtb >= 2 {
+		rough += 8
 	}
 	highwayCost := c.highwayCost(hw, uint8(graph.DecodeField(tags1, 11, 3)))
 	if highwayCost >= costBlocked || sf.multiplier >= costBlocked {
@@ -248,7 +238,7 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 		base = base*(1.0-c.hikeBoost) + 1.0*c.hikeBoost
 	}
 	var visibilityAdd float32
-	if c.visibilityPenalty > 0 && visibility >= 3 {
+	if c.visibilityPenalty > 0 && visibility >= 3 && int(visibility) < len(tvSeverity) {
 		visibilityAdd = c.visibilityPenalty * tvSeverity[visibility]
 	}
 	cost := base + forestAdd + noiseAdd + trafficAdd + visibilityAdd - protectedSub
