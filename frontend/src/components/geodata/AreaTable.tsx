@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle, CalendarClock, Check, CircleDot, Clock, Loader2, MoreHorizontal, X } from 'lucide-react'
 import {
+  GEO_DERIVED_FEATURES,
   GEO_ERROR_CODES,
   type GeoArea,
   type GeoAreaAction,
@@ -346,6 +347,25 @@ function areaImportHints(
             {t('geodata.actions.reimport')}
           </button>
         )}
+      </span>,
+    )
+  } else if (
+    // A new import builds the routing data again anyway.
+    GEO_DERIVED_FEATURES.some(f => (area.features_status[f]?.cells_older_content ?? 0) > 0) &&
+    area.state !== 'working' &&
+    area.state !== 'deleting'
+  ) {
+    hints.push(
+      <span key="older-routing-data">
+        {t('geodata.hints.olderRoutingData')}{' '}
+        <button
+          type="button"
+          className={linkButtonClass}
+          disabled={disabled || area.requested_ops.includes('rebuild')}
+          onClick={() => onAction(area, 'rebuild')}
+        >
+          {t('geodata.actions.rebuild')}
+        </button>
       </span>,
     )
   }

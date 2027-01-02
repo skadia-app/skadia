@@ -1100,8 +1100,8 @@ func TestLandmarkClosure_PermissiveFlags(t *testing.T) {
 	if cfg.MaxSacScale == nil || *cfg.MaxSacScale < 6 {
 		t.Errorf("MaxSacScale MUST be >= 6 for admissibility; got %v", cfg.MaxSacScale)
 	}
-	if cfg.MaxMtbScale == nil || *cfg.MaxMtbScale < 5 {
-		t.Errorf("MaxMtbScale MUST be >= 5 for admissibility; got %v", cfg.MaxMtbScale)
+	if cfg.MaxMtbScale == nil || *cfg.MaxMtbScale < 6 {
+		t.Errorf("MaxMtbScale MUST be >= 6 for admissibility; got %v", cfg.MaxMtbScale)
 	}
 	if cfg.AllowSteps == nil || !*cfg.AllowSteps {
 		t.Errorf("AllowSteps MUST be true for admissibility; got %v", cfg.AllowSteps)
@@ -1243,4 +1243,20 @@ func TestProfileDefaults_MatchRouterCosts(t *testing.T) {
 			t.Errorf("FootwayCost = %v, want the value of the file, 3", defaults.FootwayCost)
 		}
 	})
+}
+
+// S6 has to stay passable in the landmark distances: a profile without a limit
+// may use it. Every limit a user can set blocks it.
+func TestMtbScaleS6NeedsAProfileWithoutLimit(t *testing.T) {
+	tags := graph.EncodeOSMTags(&graph.RawTags{Highway: "path", MtbScale: "6"})
+	if got := BuildLandmarkEdgeCostClosure()(tags, 0).Flat; got >= costBlocked {
+		t.Errorf("landmark cost of S6 = %v, want passable", got)
+	}
+	if got := buildEdgeCostClosure(ProfileConfig{Profile: "mtb", MaxMtbScale: new(5)})(tags, 0).Flat; got < costBlocked {
+		t.Errorf("cost of S6 with limit S5 = %v, want blocked", got)
+	}
+	tags = graph.EncodeOSMTags(&graph.RawTags{Highway: "path", MtbScale: "3+"})
+	if got := buildEdgeCostClosure(ProfileConfig{Profile: "mtb", MaxMtbScale: new(2)})(tags, 0).Flat; got < costBlocked {
+		t.Errorf("cost of 3+ with limit S2 = %v, want blocked", got)
+	}
 }

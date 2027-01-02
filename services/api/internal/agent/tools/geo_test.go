@@ -396,7 +396,7 @@ func TestBuildSearchPOIsNearbyRejectsOutOfRangeCoordinates(t *testing.T) {
 func TestBuildSearchTrailsSQLDifficultyFilters(t *testing.T) {
 	sql, params, err := buildSearchTrailsByDifficultySQL(searchTrailsByDifficultyArgs{
 		Lat: 47.2, Lng: 11.4, MaxSacScale: "demanding_mountain_hiking", MaxMTBScale: "S2", Surface: "gravel",
-	})
+	}, []string{"0", "1-", "2+", "1.5", "0;2", "2;3", "3-", "6", "unknown"})
 	if err != nil {
 		t.Fatalf("buildSearchTrailsByDifficultySQL returned error: %v", err)
 	}
@@ -414,20 +414,40 @@ func TestBuildSearchTrailsSQLDifficultyFilters(t *testing.T) {
 	if !ok {
 		t.Fatalf("mtb param type = %T, want []string", params[4])
 	}
-	if strings.Join(mtbValues, ",") != "0,1,2" {
-		t.Fatalf("mtb values = %#v, want 0..2", mtbValues)
+	if want := []string{"0", "1-", "2+", "1.5", "0;2"}; !slices.Equal(mtbValues, want) {
+		t.Fatalf("mtb values = %q, want %q", mtbValues, want)
+	}
+}
+
+func TestSearchTrailsReadsGradedMTBScales(t *testing.T) {
+	pool, ctx := testdb.Open(t), context.Background()
+	const easy, hard = -7000201, -7000202
+	for id, scale := range map[int64]string{easy: "1+", hard: "2-3"} {
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO osm_ways (osm_id, highway, mtb_scale, geom)
+			VALUES ($1, 'path', $2, ST_GeomFromText('LINESTRING(-125.01 -48.5, -125 -48.5)', 4326))`, id, scale); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM osm_ways WHERE osm_id = ANY($1)`, []int64{easy, hard})
+	})
+	trails := readAs(t, nil)("00000000-0000-4000-8000-000000000001", "search_trails_by_difficulty",
+		`{"lat": -48.5, "lng": -125, "max_mtb_scale": "S2"}`)["trails"].([]map[string]any)
+	if len(trails) != 1 || trails[0]["mtb_scale"] != "1+" {
+		t.Errorf("trails up to S2 = %v, want only the one with 1+", trails)
 	}
 }
 
 func TestBuildSearchTrailsSQLRejectsInvalidDifficulty(t *testing.T) {
 	if _, _, err := buildSearchTrailsByDifficultySQL(searchTrailsByDifficultyArgs{
 		Lat: 47.2, Lng: 11.4, MaxSacScale: "not-a-scale",
-	}); err == nil {
+	}, nil); err == nil {
 		t.Fatal("buildSearchTrailsByDifficultySQL accepted invalid SAC scale")
 	}
 	if _, _, err := buildSearchTrailsByDifficultySQL(searchTrailsByDifficultyArgs{
 		Lat: 47.2, Lng: 11.4, MaxMTBScale: "S9",
-	}); err == nil {
+	}, nil); err == nil {
 		t.Fatal("buildSearchTrailsByDifficultySQL accepted invalid MTB scale")
 	}
 }

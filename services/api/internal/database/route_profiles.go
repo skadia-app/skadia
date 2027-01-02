@@ -16,7 +16,7 @@ import (
 
 var (
 	routeProfileSACRanks        = map[string]int{"T1": 1, "T2": 2, "T3": 3, "T4": 4, "T5": 5, "T6": 6}
-	routeProfileMTBRanks        = map[string]int{"S0": 0, "S1": 1, "S2": 2, "S3": 3, "S4": 4, "S5": 5}
+	routeProfileMTBRanks        = map[string]int{"S0": 0, "S1": 1, "S2": 2, "S3": 3, "S4": 4, "S5": 5, "S6": 6}
 	routeProfileViaFerrataRanks = map[string]int{"K1": 1, "K2": 2, "K3": 3, "K4": 4, "K5": 5, "K6": 6}
 )
 

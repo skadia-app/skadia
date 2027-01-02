@@ -171,6 +171,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- After an update, Admin → Geodata says which areas have routing data of an earlier version. It stays usable and nothing builds it again by itself. Build it again with the button in the hint when you want the improvements; this can take several hours. `GET /api/v1/admin/geodata/areas` returns the number of such cells as `cells_older_content`.
 - Connected programs can read up to 2,000 rows and 400,000 characters per free query. Results stop at a complete row and indicate whether more rows are available. The chat assistant keeps its 100-row limit. Both report when a row exceeds the 16 MiB read limit.
 - Gear that was only suggested is marked as taken from documents in results for the chat assistant and connected agent programs, like other text from documents.
 - Connected agent programs learn at the start what an outing, a leg and a recording are, which values include lifts and which period counts if a question names none.
@@ -359,6 +360,13 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Routes from Skadia's own router know the surface of ways that the map data only calls paved or unpaved, gives in detail (such as concrete plates) or as a list. Of a list, the worst surface counts. Before, such ways had no known surface, so a road bike could be sent over loose ground. Takes effect for activities evaluated from now on, and for routes when the routing data of an area is built again.
+- Mountain bike grades such as 3+, 2- or 1-2 count in the routes of Skadia's own router. A plus or minus stays within its grade, and of a range the harder end counts. Grade 6 is now a grade of its own, S6, and lies above every limit you can set. Before, such trails had no known grade and passed every limit. Takes effect for activities evaluated from now on, and for routes when the routing data of an area is built again. The chat assistant finds such trails at once when you ask for trails up to a grade.
+- Bridges and tunnels no longer add artificial climbing to routes of Skadia's own router. Their height runs evenly from one end to the other, also over several parts, instead of following the valley below or the mountain above. Takes effect when the routing data of an area is built again.
+- Bike routes of Skadia's own router prefer the cycle path where signs require it over the road next to it. Where cyclists have to dismount, the bike is pushed, so a route avoids such places unless the way around is long. Before, both signs were ignored. Takes effect when the routing data of an area is built again.
+- Hiking routes of Skadia's own router can go against the one-way direction of paths, tracks and pedestrian zones, and bike routes where it is released for bikes. Before, the other direction was missing, so a route went around. Takes effect when the routing data of an area is built again.
+- Gradients, cycle paths and sidewalks are on the right side and in the right direction on ways that the map data draws against their one-way direction. Takes effect when the routing data of an area is built again.
+- While routing data is being built again, new routes no longer continue at a wrong place at the edge of an area that is already finished.
 - Mountain bike and trekking routes now favor quieter roads when traffic data is available. Saved traffic settings still apply.
 - Road bike routes favor quiet paved roads and can use paved paths and shared footways open to bikes. When the surface is unknown, the planner favors cycleways and grade 1 tracks over other paths and tracks. It avoids rough tracks and never charges more for riding on gravel than for pushing on the same way. You can adjust path, footway and bridleway costs in the profile editor. The new S0 and T1 limits can mean a long detour around technical trails. Saved settings still apply.
 - Bike routes avoid footways, pedestrian areas and bridleways without bicycle access. Where walking is allowed, short connections can still involve pushing the bike. Mountain bikes can use trails with a mountain bike grade unless access is restricted.

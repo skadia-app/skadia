@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/paulmach/orb"
 	"github.com/paulmach/orb/encoding/wkb"
@@ -82,15 +83,7 @@ func BuildFromWays(ways []RawWay, elevations []int32) *Graph {
 
 	if len(elevations) >= int(g.NodeCount) {
 		copy(g.NodeEle, elevations[:g.NodeCount])
-
-		isBridge := make([]bool, g.NodeCount)
-		for _, e := range topo.Edges {
-			if e.Tags.Bridge || e.Tags.Tunnel {
-				isBridge[e.From] = true
-				isBridge[e.To] = true
-			}
-		}
-		InterpolateMissing(g.NodeEle, isBridge)
+		finishElevations(g, nil)
 	}
 
 	g = PruneWCC(g, 100)
@@ -115,22 +108,13 @@ func bboxWhereClause(bbox *[4]float64) string {
 	)
 }
 
-// isStrictOneway returns true if oneway=yes on this highway type applies to ALL
-// profiles (no reverse edge should be created). Trails and motorways are strict;
-// streets are vehicle-only (reverse edge created, cost closure decides per-profile).
-func isStrictOneway(highway string, tags *RawTags) bool {
+// isStrictOneway reports the kinds of ways whose one-way direction counts for
+// everybody, so that they get no edge in the other direction. Everywhere else
+// walkers and released bikes may go against it: the edge exists, and the access
+// rule of the router decides who may use it.
+func isStrictOneway(highway string) bool {
 	switch highway {
-	case "motorway", "motorway_link", "trunk", "trunk_link":
-		return true
-	case "path", "footway", "bridleway", "steps", "via_ferrata", "pedestrian":
-		return true
-	case "track":
-		// Paved farm tracks (grade1/2, no trail ratings) are road-like.
-		// Unknown tracktype ("") is treated as strict (conservative default).
-		if (tags.Tracktype == "grade1" || tags.Tracktype == "grade2") &&
-			tags.SacScale == "" && tags.MtbScale == "" {
-			return false
-		}
+	case "motorway", "motorway_link", "trunk", "trunk_link", "steps", "via_ferrata":
 		return true
 	default:
 		return false
@@ -219,6 +203,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, outputPath string,
 
 		report("elevation_edges", 0)
 		SampleEdgeElevationProfilesFromReader(demReader, g)
+		finishElevations(g, bbox)
 		report("elevation_edges", 100)
 	} else {
 		slog.Info("no DEM reader provided, skipping elevation",
@@ -278,6 +263,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, outputPath string,
 	report("spatial_index", 100)
 
 	g.BuildTime = time.Now()
+	g.Content = ContentVersion
 
 	if outputPath != "" {
 		report("serialize", 0)
@@ -322,6 +308,29 @@ const waysQuery = `
 		COALESCE(sidewalk, '')
 	FROM osm_ways
 	WHERE highway != 'construction'`
+
+// mtbRouteWays returns the ways of the signposted mountain bike routes that
+// touch the bounding box. Like the other route memberships they only count when
+// route and member come from the same source.
+func mtbRouteWays(ctx context.Context, pool *pgxpool.Pool, bbox *[4]float64) (map[int64]bool, error) {
+	rows, err := pool.Query(ctx, `
+		SELECT DISTINCT m.way_osm_id
+		FROM osm_routes r
+		JOIN osm_route_members m ON m.route_osm_id = r.osm_id AND m.source_region = r.source_region
+		WHERE r.route = 'mtb'`+bboxWhereClause(bbox))
+	if err != nil {
+		return nil, fmt.Errorf("mountain bike routes: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, fmt.Errorf("mountain bike routes: %w", err)
+	}
+	ways := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		ways[id] = true
+	}
+	return ways, nil
+}
 
 // StreamTopology streams ways from PostGIS in two passes and builds a compact
 // topology with transfer-node elimination (TNE).
@@ -446,6 +455,11 @@ func StreamTopology(ctx context.Context, pool *pgxpool.Pool, totalWays int64,
 		return 0, false
 	}
 
+	mtbRoutes, err := mtbRouteWays(ctx, pool, bbox)
+	if err != nil {
+		return nil, err
+	}
+
 	pass2Query := waysQuery + bboxWhereClause(bbox)
 	rows2, err := pool.Query(ctx, pass2Query)
 	if err != nil {
@@ -502,6 +516,7 @@ func StreamTopology(ctx context.Context, pool *pgxpool.Pool, totalWays int64,
 			Oneway: oneway, OnewayBicycle: onewayBicycle, OnewayReverse: onewayReverse,
 			Bridge: bridge, Tunnel: tunnel, Ford: ford, Lit: lit,
 			Segregated: segregated, BicycleRoad: bicycleRoad,
+			MtbRoute: mtbRoutes[osmID],
 		}
 		var coords []Coord
 		if geomRaw2, err2 := wkb.Unmarshal(geomWKB); err2 == nil {
@@ -547,16 +562,13 @@ func StreamTopology(ctx context.Context, pool *pgxpool.Pool, totalWays int64,
 			slices.Reverse(coords)
 			oneway = true
 			tags.Oneway = true
-			tags.Incline = NegateInclineStr(tags.Incline)
-			// Re-encode BOTH tags because oneway is in tags1 bit 36,
-			// incline is in tags2 bits 47-54.
+			tags.reverseDirection()
+			// Re-encode BOTH tags: each holds values that depend on the direction.
 			tags1 = EncodeOSMTags(&tags)
 			tags2 = EncodeEdgeTags2(&tags, &enrichment)
 		}
 
-		// Strict oneway (trails, motorways): no reverse edge.
-		// Vehicle oneway (streets): reverse edge created, cost closure decides.
-		isOneway := oneway && isStrictOneway(highway, &tags)
+		isOneway := oneway && isStrictOneway(highway)
 
 		// Generate edges between consecutive network nodes.
 		// Node IDs are looked up via binary search (no map needed).

@@ -125,6 +125,33 @@ describe('AreaTable', () => {
     expect(h.onAction).toHaveBeenCalledWith(expect.objectContaining({ id: 'region-a' }), 'reimport')
   })
 
+  it('offers the rebuild for routing data of an earlier version and starts nothing itself', async () => {
+    const status = { state: 'ok' as const, cells_present: 4, cells_empty: 0, cells_failed: 0, cells_total: 4 }
+    const features_status = { routing_badrouter: { ...status, cells_older_content: 4 } }
+    const features = ['osm_data', 'routing_badrouter'] as GeoArea['features']
+    const h = renderTable([
+      makeArea({ features, features_status }),
+      makeArea({ id: 'region-b', label: 'Region B', features, features_status: { routing_badrouter: status } }),
+      makeArea({ id: 'region-c', label: 'Region C', features, features_status, state: 'working' }),
+      makeArea({
+        id: 'region-d',
+        label: 'Region D',
+        features,
+        features_status,
+        osm: { ...makeArea().osm, older_content: true },
+      }),
+    ])
+    const area = row('Region A')
+    expect(area).toHaveTextContent('aktuell')
+    expect(area).toHaveTextContent(/mit einer früheren Version gebaut/)
+    for (const other of ['Region B', 'Region C', 'Region D']) {
+      expect(row(other)).not.toHaveTextContent(/mit einer früheren Version gebaut/)
+    }
+    expect(h.onAction).not.toHaveBeenCalled()
+    await userEvent.click(within(area).getByRole('button', { name: 'Alle abgeleiteten Daten neu bauen' }))
+    expect(h.onAction).toHaveBeenCalledWith(expect.objectContaining({ id: 'region-a' }), 'rebuild')
+  })
+
   describe('offline map', () => {
     const mapOnly = (overrides: Partial<GeoArea> = {}) =>
       makeArea({

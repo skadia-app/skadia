@@ -15818,6 +15818,7 @@
     },
     "hints": {
       "olderContent": "Dieses Gebiet wurde noch nicht mit der aktuellen Version importiert. Ein neuer Import kann zum Beispiel Hütten, Gaststätten und Läden ergänzen, die als Gebäude eingetragen sind.",
+      "olderRoutingData": "Die Routing-Daten dieses Gebiets wurden mit einer früheren Version gebaut. Ein Neubau liest mehr aus den Kartendaten, zum Beispiel Beläge, Brücken und Schwierigkeitsgrade von Trails. Er kann mehrere Stunden dauern und beginnt nicht von selbst.",
       "autoOff": "automatische Updates aus",
       "scheduleOff": "automatische Updates aus (Zeitplan ausgeschaltet)",
       "oldAutoOff": "Kartendaten {{age}} alt, automatische Updates aus",

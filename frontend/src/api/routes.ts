@@ -836,7 +836,7 @@ export interface RouteSuggestion {
   forest_ranges?: CoordRange[]
   protected_ranges?: CoordRange[]
   sac_ranges?: Record<string, CoordRange[]> // keys 'T1'..'T6'
-  mtb_ranges?: Record<string, CoordRange[]> // keys 'S0'..'S5'
+  mtb_ranges?: Record<string, CoordRange[]> // keys 'S0'..'S6'
   summits_passed?: PassedSummit[]
 
   // Via-Ferrata (Spec v5 §4.1.5a, Invariant I9).

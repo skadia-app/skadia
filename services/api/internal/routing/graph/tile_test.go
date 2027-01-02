@@ -57,3 +57,15 @@ func TestNeighborTileIDs(t *testing.T) {
 		t.Errorf("north neighbor %d not in %v", north, neighbors[:count])
 	}
 }
+
+func TestTileCovers(t *testing.T) {
+	id := TileIDFromCoord(47.5, 8.5)
+	for _, tc := range []struct {
+		lat, lon float64
+		want     bool
+	}{{47.5, 8.5, true}, {46.99, 9.01, true}, {46.97, 8.5, false}, {48.03, 8.5, false}, {47.5, 7.97, false}, {47.5, 9.03, false}} {
+		if got := TileCovers(id, tc.lat, tc.lon); got != tc.want {
+			t.Errorf("TileCovers(%v, %v) = %v, want %v", tc.lat, tc.lon, got, tc.want)
+		}
+	}
+}

@@ -185,6 +185,11 @@ export interface GeoFeatureStatus {
    * need a rebuild). Absent on servers that do not compare versions.
    */
   cells_outdated?: number
+  /**
+   * Cells that are current, but would hold more of the map data if they were
+   * built again. Nothing builds them by itself.
+   */
+  cells_older_content?: number
   /** `offline_map`: the newest error among the area's cells; absent without one. */
   error?: GeoErrorInfo | null
 }

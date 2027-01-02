@@ -15818,6 +15818,7 @@
     },
     "hints": {
       "olderContent": "Questa zona non è ancora stata importata con la versione attuale. Una nuova importazione può aggiungere, per esempio, rifugi, ristoranti e negozi segnati come edifici.",
+      "olderRoutingData": "I dati di routing di questa zona sono stati creati con una versione precedente. Una ricostruzione ricava di più dai dati cartografici, per esempio fondo, gradi MTB e ponti. Può richiedere diverse ore e non parte da sola.",
       "autoOff": "aggiornamenti automatici disattivati",
       "scheduleOff": "aggiornamenti automatici disattivati (pianificazione disattivata)",
       "oldAutoOff": "Dati cartografici vecchi di {{age}}, aggiornamenti automatici disattivati",

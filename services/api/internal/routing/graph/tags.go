@@ -39,6 +39,9 @@ type RawTags struct {
 	Lit             bool
 	Segregated      bool
 	BicycleRoad     bool
+	// MtbRoute marks a way of a signposted mountain bike route. It comes from
+	// the route relations and not from a tag of the way.
+	MtbRoute bool
 }
 
 // RawEnrichment holds the values of a way that are not raw OSM tags: its
@@ -135,14 +138,6 @@ var sacScaleEnum = map[string]uint8{
 	"alpine_hiking": 4, "demanding_alpine_hiking": 5, "difficult_alpine_hiking": 6,
 }
 
-var mtbScaleEnum = map[string]uint8{
-	"0": 1, "1": 2, "2": 3, "3": 4, "4": 5, "5": 6,
-}
-
-var mtbScaleUphillEnum = map[string]uint8{
-	"0": 1, "1": 2, "2": 3, "3": 4, "4": 5, "5": 6,
-}
-
 // viaFerrataScaleEnum: Reverse-Lookup-Basis für ViaFerrataScaleName (Display).
 // Encoding läuft via ParseViaFerrataScale (toleranter Parser, Spec v5 §4.1.1).
 var viaFerrataScaleEnum = map[string]uint8{
@@ -208,17 +203,18 @@ var routeNetworkEnum = map[string]uint8{
 //	24-26: access (3), 27-29: bicycle (3), 30-32: foot (3), 33-35: horse (3),
 //	36: oneway, 37: oneway_bicycle, 38: bridge, 39: tunnel, 40: ford, 41: lit,
 //	42-44: cycleway (3), 45-52: maxspeed (8), 53-55: lanes (3),
-//	56: segregated, 57: bicycle_road, 58-60: cycleway_side (3), 61-63: reserve
+//	56: segregated, 57: bicycle_road, 58-60: cycleway_side (3),
+//	61: reverse edge (see DecodeIsReverse), 62: mtb_route, 63: reserve
 func EncodeOSMTags(t *RawTags) uint64 {
 	var v uint64
 	v |= uint64(highwayEnum[t.Highway])
-	v |= uint64(surfaceEnum[t.Surface]) << 5
+	v |= uint64(ParseSurface(t.Surface)) << 5
 	v |= uint64(tracktypeEnum[t.Tracktype]) << 11
 	v |= uint64(sacScaleEnum[t.SacScale]) << 14
-	v |= uint64(mtbScaleEnum[t.MtbScale]) << 17
+	v |= uint64(ParseMtbScale(t.MtbScale)) << 17
 	v |= uint64(smoothnessEnum[t.Smoothness]) << 20
 	v |= uint64(accessEnum[t.Access]) << 24
-	v |= uint64(accessEnum[t.Bicycle]) << 27
+	v |= uint64(bicycleAccess(t)) << 27
 	v |= uint64(accessEnum[t.Foot]) << 30
 	v |= uint64(accessEnum[t.Horse]) << 33
 	if t.Oneway {
@@ -250,6 +246,9 @@ func EncodeOSMTags(t *RawTags) uint64 {
 		v |= 1 << 57
 	}
 	v |= uint64(encodeCyclewaySide(t)) << 58
+	if t.MtbRoute {
+		v |= 1 << 62
+	}
 	return v
 }
 
@@ -309,7 +308,7 @@ func EncodeEdgeTags2(t *RawTags, e *RawEnrichment) uint64 {
 	v |= uint64(routeNetworkEnum[e.HikerouteNetwork]) << 24
 	v |= uint64(clamp(e.LanduseClass, 0, 7)) << 27
 	// OSM extended (bits 30-57)
-	v |= uint64(mtbScaleUphillEnum[t.MtbScaleUphill]) << 30
+	v |= uint64(ParseMtbScale(t.MtbScaleUphill)) << 30
 	v |= uint64(ParseViaFerrataScale(t.ViaFerrataScale)) << 33
 	v |= uint64(trailVisibilityEnum[t.TrailVisibility]) << 36
 	v |= uint64(ParseWidth(t.Width)) << 39
@@ -378,7 +377,7 @@ func DecodeSurface(v uint64) uint8 { return uint8((v >> 5) & 0x3F) }
 func DecodeSacScale(v uint64) uint8 { return uint8((v >> 14) & 0x07) }
 
 // DecodeMtbScale extracts the mtb_scale enum (bits 17-19 of EdgeTags1).
-// Returns 0 if not tagged, 1..6 for S0..S5.
+// Returns 0 if not tagged, 1..7 for S0..S6.
 func DecodeMtbScale(v uint64) uint8 { return uint8((v >> 17) & 0x07) }
 
 // DecodeAccess extracts the access enum (bits 24-26).
@@ -473,6 +472,10 @@ func WithoutDirection(v uint64) uint64 { return v &^ (1 << 61) }
 // OppositeDirection returns the tags of the same way in its other direction.
 func OppositeDirection(v uint64) uint64 { return v ^ (1 << 61) }
 
+// DecodeIsMtbRoute extracts mtb_route (bit 62 of EdgeTags1). Tiles built before
+// the bit was introduced never have it.
+func DecodeIsMtbRoute(v uint64) bool { return (v>>62)&1 == 1 }
+
 func clamp(v, lo, hi int) int {
 	if v < lo {
 		return lo
@@ -488,8 +491,6 @@ var highwayNames = reverseMap(highwayEnum)
 var surfaceNames = reverseMap(surfaceEnum)
 var tracktypeNames = reverseMap(tracktypeEnum)
 var sacScaleNames = reverseMap(sacScaleEnum)
-var mtbScaleNames = reverseMap(mtbScaleEnum)
-var mtbScaleUphillNames = reverseMap(mtbScaleUphillEnum)
 var viaFerrataScaleNames = reverseMap(viaFerrataScaleEnum)
 var trailVisibilityNames = reverseMap(trailVisibilityEnum)
 var sidewalkNames = reverseMap(sidewalkEnum)
@@ -513,12 +514,6 @@ func TrackTypeName(v uint8) string { return tracktypeNames[v] }
 
 // SacScaleName returns the string name for a sac_scale enum value.
 func SacScaleName(v uint8) string { return sacScaleNames[v] }
-
-// MtbScaleName returns the string name for an mtb_scale enum value.
-func MtbScaleName(v uint8) string { return mtbScaleNames[v] }
-
-// MtbScaleUphillName returns the string name for an mtb_scale_uphill enum value.
-func MtbScaleUphillName(v uint8) string { return mtbScaleUphillNames[v] }
 
 // ViaFerrataScaleName returns the string name for a via_ferrata_scale enum value.
 func ViaFerrataScaleName(v uint8) string { return viaFerrataScaleNames[v] }
@@ -745,8 +740,20 @@ func vfScaleRange(start, end string) uint8 {
 	return hi
 }
 
+// reverseDirection turns the tags that depend on the direction of the way, for
+// a way whose coordinates are reversed.
+func (t *RawTags) reverseDirection() {
+	t.Incline = NegateInclineStr(t.Incline)
+	t.CyclewayLeft, t.CyclewayRight = t.CyclewayRight, t.CyclewayLeft
+	switch t.Sidewalk {
+	case "left":
+		t.Sidewalk = "right"
+	case "right":
+		t.Sidewalk = "left"
+	}
+}
+
 // NegateInclineStr reverses the sign of an OSM incline string.
-// Used when reversing way coordinates for oneway=-1.
 func NegateInclineStr(s string) string {
 	switch s {
 	case "up":
@@ -763,15 +770,15 @@ func NegateInclineStr(s string) string {
 	if strings.HasPrefix(s, "-") {
 		return s[1:]
 	}
-	return "-" + s
+	return "-" + strings.TrimPrefix(s, "+")
 }
 
 // --- Display short codes (F26) ---
 
-// MtbScaleShort maps encoded mtb_scale (1..6) to user-facing "S0".."S5".
+// MtbScaleShort maps encoded mtb_scale (1..7) to user-facing "S0".."S6".
 // Empty string for unknown/out-of-range.
 func MtbScaleShort(v uint8) string {
-	if v < 1 || v > 6 {
+	if v < 1 || v > MtbScaleMax {
 		return ""
 	}
 	// encoded 1→S0, 2→S1, …

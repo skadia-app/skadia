@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"hash/crc32"
+	"io"
 	"log/slog"
 	"math"
 	"os"
@@ -147,6 +148,9 @@ func Serialize(g *Graph, path string) error {
 	}
 	le.PutUint64(header[52:60], uint64(bt.Unix()))
 	le.PutUint16(header[60:62], sectionCnt)
+	// Zero in tiles from before the content version existed, and not read by
+	// the programs of that time.
+	le.PutUint16(header[62:64], g.Content)
 
 	crcHash := crc32.New(castagnoliTable)
 
@@ -224,6 +228,7 @@ func Deserialize(path string) (*Graph, error) {
 		NodeCount: le.Uint32(data[8:12]),
 		EdgeCount: le.Uint32(data[12:16]),
 		Version:   version,
+		Content:   le.Uint16(data[62:64]),
 	}
 	poolSize := le.Uint32(data[16:20])
 	g.BBox[0] = math.Float64frombits(le.Uint64(data[20:28]))
@@ -371,6 +376,24 @@ func Deserialize(path string) (*Graph, error) {
 	return g, nil
 }
 
+// TileVersions reads the format and the content version from the header of the
+// tile file at path.
+func TileVersions(path string) (format uint32, content uint16, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer f.Close()
+	var h [HeaderSize]byte
+	if _, err := io.ReadFull(f, h[:]); err != nil {
+		return 0, 0, fmt.Errorf("read header: %w", err)
+	}
+	if string(h[0:4]) != Magic {
+		return 0, 0, fmt.Errorf("invalid magic: %q", h[0:4])
+	}
+	return le.Uint32(h[4:8]), le.Uint16(h[62:64]), nil
+}
+
 // DeserializeMmap loads a graph from a binary file using mmap.
 // Hot sections (Offsets, Targets, EdgeDist, etc.) are copied to the Go heap.
 // Cold sections (EdgeGeomLat, EdgeGeomLon, EdgeElevProf, EdgeOSMIdx) are
@@ -427,6 +450,7 @@ func DeserializeMmap(path string) (*Graph, error) {
 		NodeCount: le.Uint32(data[8:12]),
 		EdgeCount: le.Uint32(data[12:16]),
 		Version:   version,
+		Content:   le.Uint16(data[62:64]),
 		mmapData:  data,
 		mmapFile:  f,
 	}

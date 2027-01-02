@@ -3,7 +3,7 @@ package graph
 import "testing"
 
 func TestMtbScaleShort(t *testing.T) {
-	cases := map[uint8]string{0: "", 1: "S0", 2: "S1", 3: "S2", 6: "S5", 7: ""}
+	cases := map[uint8]string{0: "", 1: "S0", 2: "S1", 3: "S2", 6: "S5", 7: "S6", 8: ""}
 	for v, want := range cases {
 		if got := MtbScaleShort(v); got != want {
 			t.Errorf("MtbScaleShort(%d)=%q want %q", v, got, want)

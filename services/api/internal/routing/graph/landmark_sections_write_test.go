@@ -140,3 +140,27 @@ func TestWriteLandmarkSectionsForSet_CarriesEarlierSetsOver(t *testing.T) {
 		t.Fatal("tile 100 has set B")
 	}
 }
+
+// The preprocessing rewrites the tiles, but reads nothing anew from the map
+// data: the version of the content has to stay that of the build.
+func TestWriteLandmarkSectionsForSet_KeepsTheContentVersion(t *testing.T) {
+	dir := t.TempDir()
+	tiles, dists := writeLandmarkTestTiles(t, dir)
+	path := TileFilePath(dir, 101)
+	g, err := Deserialize(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Content = 7
+	if err := Serialize(g, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteLandmarkSectionsForSet(dir, tiles, &LandmarkMetaData{LandmarkCount: 1}, SectionLandmarkDistA, dists); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[uint32]uint16{100: 0, 101: 7} {
+		if format, content, err := TileVersions(TileFilePath(dir, id)); err != nil || format != FormatVersion || content != want {
+			t.Errorf("tile %d: format %d, content %d, %v, want content %d", id, format, content, err, want)
+		}
+	}
+}

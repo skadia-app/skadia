@@ -196,6 +196,8 @@ export function useRouteDescriptorLayers({
               MTB_COLORS.S4,
               'S5',
               MTB_COLORS.S5,
+              'S6',
+              MTB_COLORS.S6,
               'K1',
               VF_COLORS.K1,
               'K2',

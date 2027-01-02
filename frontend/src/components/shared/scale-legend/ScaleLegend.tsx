@@ -14,7 +14,7 @@ interface Props {
 }
 
 const SAC_LEVELS = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6'] as const
-const MTB_LEVELS = ['S0', 'S1', 'S2', 'S3', 'S4', 'S5'] as const
+const MTB_LEVELS = ['S0', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6'] as const
 const VF_LEVELS = ['K1', 'K2', 'K3', 'K4', 'K5', 'K6'] as const
 
 export default function ScaleLegend({ kind, hasUnknownVf }: Props) {

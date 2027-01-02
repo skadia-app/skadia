@@ -15818,6 +15818,7 @@
     },
     "hints": {
       "olderContent": "This area has not been imported with the current version yet. A new import can add places mapped as buildings, such as huts, restaurants and shops.",
+      "olderRoutingData": "The routing data of this area was built with an earlier version. Building it again reads more from the map data, for example surfaces, mountain bike grades and bridges. It can take several hours and does not start by itself.",
       "autoOff": "automatic updates off",
       "scheduleOff": "automatic updates off (schedule switched off)",
       "oldAutoOff": "Map data {{age}} old, automatic updates off",

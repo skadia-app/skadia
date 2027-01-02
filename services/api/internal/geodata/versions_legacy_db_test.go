@@ -9,16 +9,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
 
 // writeTileHeader writes a routing tile file whose header carries format
-// version v, with the given mtime (the format cache keys on size and mtime).
-func writeTileHeader(t *testing.T, path string, v uint32, mtime time.Time) {
+// version v and the given content version, with the given mtime (the header
+// cache keys on size and mtime).
+func writeTileHeader(t *testing.T, path string, v uint32, content uint16, mtime time.Time) {
 	t.Helper()
-	b := make([]byte, 16)
+	b := make([]byte, graph.HeaderSize)
 	copy(b, graph.Magic)
 	binary.LittleEndian.PutUint32(b[4:8], v)
+	binary.LittleEndian.PutUint16(b[62:64], content)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -68,11 +72,11 @@ func TestVersionsDB_LegacyTileInAnOlderFormatIsOutdated(t *testing.T) {
 	}
 	path := filepath.Join(dir, "tile_70_80.bin")
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	writeTileHeader(t, path, graph.FormatVersion, t0)
+	writeTileHeader(t, path, graph.FormatVersion, graph.ContentVersion, t0)
 	if outdated() {
 		t.Fatal("a tile in the current format is outdated")
 	}
-	writeTileHeader(t, path, graph.FormatVersion-1, t0.Add(time.Minute))
+	writeTileHeader(t, path, graph.FormatVersion-1, graph.ContentVersion, t0.Add(time.Minute))
 	if !outdated() {
 		t.Fatal("a tile in an older format is current")
 	}
@@ -84,7 +88,7 @@ func TestVersionsDB_LegacyTileInAnOlderFormatIsOutdated(t *testing.T) {
 	}
 
 	// A stored version decides alone: the header is not read.
-	writeTileHeader(t, path, graph.FormatVersion-1, t0.Add(2*time.Minute))
+	writeTileHeader(t, path, graph.FormatVersion-1, graph.ContentVersion, t0.Add(2*time.Minute))
 	cur, err := InputVersions(ctx, tx, env, KindRoutingTile, []string{"70_80"}, areas)
 	if err != nil {
 		t.Fatal(err)
@@ -138,5 +142,77 @@ func TestVersionsDB_BuildVersionBumpReachesLegacyCells(t *testing.T) {
 		if err != nil || !slices.Equal(st.Outdated, []string{c.cell}) {
 			t.Fatalf("%s after a build version bump: %+v, %v", c.kind, st, err)
 		}
+	}
+}
+
+// Tiles built before the content version existed are told apart by their
+// file, but nothing builds them by itself: no run, no update and no monthly
+// rebuild. Once their inputs change they are outdated like any other tile.
+func TestVersionsDB_OlderTileContentNeedsNoWork(t *testing.T) {
+	pool, _ := strict.Open(t)
+	ctx := dbaccount.System(t.Context(), dbaccount.Maps)
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	env := VersionEnv{Dirs: Dirs{Routing: t.TempDir()}}
+	a := testVersionArea("vc", 2, BBox{MinLon: 80.2, MinLat: 70.2, MaxLon: 84.8, MaxLat: 70.8}, FeatureRoutingBadRouter)
+	a.DerivedGeneration[FeatureRoutingBadRouter] = 2
+	areas := []Area{a}
+	const older, olderUnversioned, current, unreadable, missing = "70_80", "70_81", "70_82", "70_83", "70_84"
+	cells := []string{older, olderUnversioned, current, unreadable, missing}
+	origin := OriginBuild
+	var rows []Artifact
+	for _, c := range cells {
+		rows = append(rows, Artifact{Kind: KindRoutingTile, Cell: c, State: ArtifactPresent, Origin: &origin})
+	}
+	if err := UpsertArtifacts(ctx, tx, rows); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := InputVersions(ctx, tx, env, KindRoutingTile, []string{older, current, unreadable, missing}, areas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SetInputVersions(ctx, tx, KindRoutingTile, stored); err != nil {
+		t.Fatal(err)
+	}
+	file := func(cell string) string { return filepath.Join(env.Dirs.Routing, "tile_"+cell+".bin") }
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	writeTileHeader(t, file(older), graph.FormatVersion, graph.ContentVersion-1, t0)
+	writeTileHeader(t, file(olderUnversioned), graph.FormatVersion, graph.ContentVersion-1, t0)
+	writeTileHeader(t, file(current), graph.FormatVersion, graph.ContentVersion, t0)
+	if err := os.WriteFile(file(unreadable), []byte("not a tile"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	status, err := AreaCellStatus(ctx, tx, env, a, areas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := status[KindRoutingTile]
+	if want := []string{older, olderUnversioned}; !slices.Equal(st.OlderContent, want) || len(st.All()) != 0 {
+		t.Fatalf("status = %+v, want older content %v and no work", st, want)
+	}
+	var work WorkState
+	work.SetCells(status)
+	if work.cellsDue(KindRoutingTile) {
+		t.Error("older content counts as due")
+	}
+
+	// A program of the version before replaces a file without changing its inputs.
+	writeTileHeader(t, file(current), graph.FormatVersion, 0, t0.Add(time.Minute))
+	st, err = CellsToBuild(ctx, tx, env, KindRoutingTile, []string{current}, areas)
+	if err != nil || len(st.All()) != 0 || !slices.Equal(st.OlderContent, []string{current}) {
+		t.Errorf("status after an older build = %+v, %v, want older content", st, err)
+	}
+
+	areas[0].OSMGeneration, areas[0].DerivedGeneration[FeatureRoutingBadRouter] = 3, 3
+	st, err = CellsToBuild(ctx, tx, env, KindRoutingTile, []string{older, olderUnversioned}, areas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{older}; !slices.Equal(st.Outdated, want) || !slices.Equal(st.OlderContent, []string{olderUnversioned}) {
+		t.Errorf("status after an import = %+v, want %v outdated", st, want)
 	}
 }

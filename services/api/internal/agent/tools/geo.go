@@ -16,6 +16,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/osm/pois"
+	graphpkg "github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
 
 var geoFeatureCategoryMap = map[string]string{
@@ -218,7 +219,11 @@ func executeSearchTrailsByDifficulty(ctx context.Context, deps *Deps, _ string, 
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode search_trails_by_difficulty args: %w", err)
 	}
-	sql, params, err := buildSearchTrailsByDifficultySQL(args)
+	spellings, err := mtbSpellingsNearby(ctx, deps, args)
+	if err != nil {
+		return nil, err
+	}
+	sql, params, err := buildSearchTrailsByDifficultySQL(args, spellings)
 	if err != nil {
 		return nil, err
 	}
@@ -466,20 +471,48 @@ WHERE ST_DWithin(geom::geography, ` + target + `::geography, ` + radiusParam + `
 	return sql, params
 }
 
-func buildSearchTrailsByDifficultySQL(args searchTrailsByDifficultyArgs) (string, []any, error) {
-	if !validLatLng(args.Lat, args.Lng) {
-		return "", nil, fmt.Errorf("coordinates out of range")
-	}
-	radius := clampIntPtr(args.RadiusM, 10000, 1, 100000)
-	limit := clampIntPtr(args.Limit, 20, 1, 100)
-	params := []any{args.Lng, args.Lat, radius}
-	sql := `
-SELECT name, highway, sac_scale, mtb_scale, surface, tracktype,
-       length_m, avg_slope,
-       ST_Distance(geom::geography, ST_Point($1,$2)::geography) AS dist_m
+// trailsNearbySQL selects the trails of search_trails_by_difficulty before its
+// other filters. Its parameters are $1 to $3: longitude, latitude and radius.
+const trailsNearbySQL = `
 FROM osm_ways
 WHERE ST_DWithin(geom::geography, ST_Point($1,$2)::geography, $3)
   AND highway IN ('path', 'footway', 'track', 'bridleway', 'cycleway', 'steps')`
+
+func (a searchTrailsByDifficultyArgs) areaParams() []any {
+	return []any{a.Lng, a.Lat, clampIntPtr(a.RadiusM, 10000, 1, 100000)}
+}
+
+// mtbSpellingsNearby returns the values of mtb:scale in the searched area, as
+// they are in the map data ("1", "2+", "0;1"), if the search has a limit for them.
+func mtbSpellingsNearby(ctx context.Context, deps *Deps, args searchTrailsByDifficultyArgs) ([]string, error) {
+	if args.MaxMTBScale == "" || !validLatLng(args.Lat, args.Lng) {
+		return nil, nil
+	}
+	rows, err := queryRows(ctx, deps, "SELECT DISTINCT mtb_scale"+trailsNearbySQL+" AND mtb_scale IS NOT NULL", args.areaParams()...)
+	if err != nil {
+		return nil, err
+	}
+	spellings := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if s, ok := row["mtb_scale"].(string); ok {
+			spellings = append(spellings, s)
+		}
+	}
+	return spellings, nil
+}
+
+// buildSearchTrailsByDifficultySQL returns the query for args. mtbSpellings are
+// those of mtbSpellingsNearby.
+func buildSearchTrailsByDifficultySQL(args searchTrailsByDifficultyArgs, mtbSpellings []string) (string, []any, error) {
+	if !validLatLng(args.Lat, args.Lng) {
+		return "", nil, fmt.Errorf("coordinates out of range")
+	}
+	limit := clampIntPtr(args.Limit, 20, 1, 100)
+	params := args.areaParams()
+	sql := `
+SELECT name, highway, sac_scale, mtb_scale, surface, tracktype,
+       length_m, avg_slope,
+       ST_Distance(geom::geography, ST_Point($1,$2)::geography) AS dist_m` + trailsNearbySQL
 	if args.MaxSacScale != "" {
 		maxLevel := sacScaleOrder[args.MaxSacScale]
 		if maxLevel == 0 {
@@ -499,9 +532,11 @@ WHERE ST_DWithin(geom::geography, ST_Point($1,$2)::geography, $3)
 		if err != nil {
 			return "", nil, err
 		}
-		allowed := make([]string, 0, maxLevel+1)
-		for i := 0; i <= maxLevel; i++ {
-			allowed = append(allowed, strconv.Itoa(i))
+		allowed := make([]string, 0, len(mtbSpellings))
+		for _, s := range mtbSpellings {
+			if grade := int(graphpkg.ParseMtbScale(s)); grade > 0 && grade-1 <= maxLevel {
+				allowed = append(allowed, s)
+			}
 		}
 		params = append(params, allowed)
 		sql += fmt.Sprintf(" AND (mtb_scale IS NULL OR mtb_scale = ANY($%d))", len(params))
