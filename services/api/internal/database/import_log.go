@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/activitytitle"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -18,18 +19,25 @@ func (db *DB) InsertImportLog(ctx context.Context, entry model.ImportLogEntry) (
 	if entry.SkipReason != nil {
 		entry.SkipReason = new(importdiag.SkipReason(*entry.SkipReason))
 	}
+	var startedAt *string
+	if entry.StartedAt != nil {
+		startedAt = new(historyTime(*entry.StartedAt))
+	}
 	var id string
 	err := db.Pool.QueryRow(ctx, `
 		INSERT INTO import_log
 			(user_id, source_platform, filename, file_hash, file_size_bytes,
 			 status, activity_id, error_msg, duration_ms, metadata, batch_id, skip_reason,
 			 import_type)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
+			CASE WHEN $14::text IS NULL THEN $10::jsonb
+			     ELSE COALESCE($10::jsonb, '{}'::jsonb) || jsonb_build_object('started_at', $14::text) END,
+			$11, $12, $13)
 		RETURNING id`,
 		entry.UserID, entry.SourcePlatform, entry.Filename, entry.FileHash,
 		entry.FileSizeBytes, entry.Status, entry.ActivityID, importdiag.HistoryReason(entry.ErrorMsg),
 		entry.DurationMs, entry.Metadata, entry.BatchID, entry.SkipReason,
-		entry.ImportType,
+		entry.ImportType, startedAt,
 	).Scan(&id)
 	if err != nil {
 		return "", fmt.Errorf("insert import log: %w", err)
@@ -201,10 +209,10 @@ func (db *DB) ListImportLog(ctx context.Context, userID string, statusFilter []s
 	args := []any{userID}
 	paramIdx := 2
 
-	whereClause := "WHERE user_id = $1"
+	whereClause := "WHERE l.user_id = $1"
 
 	if len(statusFilter) > 0 {
-		whereClause += " AND status IN (" + sqlParameters(paramIdx, len(statusFilter)) + ")"
+		whereClause += " AND l.status IN (" + sqlParameters(paramIdx, len(statusFilter)) + ")"
 		for _, s := range statusFilter {
 			args = append(args, s)
 		}
@@ -212,34 +220,36 @@ func (db *DB) ListImportLog(ctx context.Context, userID string, statusFilter []s
 	}
 
 	if sourcePlatform != "" {
-		whereClause += fmt.Sprintf(" AND source_platform = $%d", paramIdx)
+		whereClause += fmt.Sprintf(" AND l.source_platform = $%d", paramIdx)
 		args = append(args, sourcePlatform)
 		paramIdx++
 	}
 
 	if importType == "unknown" {
-		whereClause += " AND import_type IS NULL"
+		whereClause += " AND l.import_type IS NULL"
 	} else if importType != "" {
-		whereClause += fmt.Sprintf(" AND import_type = $%d", paramIdx)
+		whereClause += fmt.Sprintf(" AND l.import_type = $%d", paramIdx)
 		args = append(args, importType)
 		paramIdx++
 	}
 
 	var total int
-	countSQL := "SELECT COUNT(*) FROM import_log " + whereClause
+	countSQL := "SELECT COUNT(*) FROM import_log l " + whereClause
 	if err := db.Pool.QueryRow(ctx, countSQL, args...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count import log: %w", err)
 	}
 
 	dataSQL := fmt.Sprintf(`
-		SELECT id, user_id, source_platform, filename, file_hash, file_size_bytes,
-		       status, activity_id, error_msg, duration_ms, metadata,
-		       batch_id, skip_reason, import_type, created_at, updated_at
-		FROM import_log
+		SELECT l.id, l.user_id, l.source_platform, l.filename, l.file_hash, l.file_size_bytes,
+		       l.status, l.activity_id, l.error_msg, l.duration_ms, l.metadata,
+		       l.batch_id, l.skip_reason, l.import_type, l.created_at, l.updated_at,
+		       CASE WHEN a.id IS NULL THEN '' ELSE %s END, a.started_at, NULLIF(a.timezone, '')
+		FROM import_log l
+		LEFT JOIN activities a ON a.id = l.activity_id AND a.user_id = l.user_id
 		%s
-		ORDER BY created_at DESC
+		ORDER BY l.created_at DESC
 		LIMIT $%d OFFSET $%d`,
-		whereClause, paramIdx, paramIdx+1,
+		activitytitle.DisplayTitleSQLWithPublicSettings("a"), whereClause, paramIdx, paramIdx+1,
 	)
 	args = append(args, limit, offset)
 
@@ -258,6 +268,7 @@ func (db *DB) ListImportLog(ctx context.Context, userID string, statusFilter []s
 			&entry.FileHash, &entry.FileSizeBytes, &entry.Status, &entry.ActivityID,
 			&entry.ErrorMsg, &entry.DurationMs, &metaBytes, &entry.BatchID,
 			&entry.SkipReason, &entry.ImportType, &entry.CreatedAt, &entry.UpdatedAt,
+			&entry.ActivityTitle, &entry.StartedAt, &entry.Timezone,
 		); err != nil {
 			return nil, 0, fmt.Errorf("scan import log: %w", err)
 		}
@@ -267,6 +278,9 @@ func (db *DB) ListImportLog(ctx context.Context, userID string, statusFilter []s
 		}
 		if metaBytes != nil {
 			entry.Metadata = json.RawMessage(metaBytes)
+		}
+		if entry.StartedAt == nil {
+			entry.StartedAt = historyStart(metaBytes)
 		}
 		if privateHistory(entry.SourcePlatform) {
 			entry.Filename = ""
@@ -302,6 +316,21 @@ func (db *DB) CleanupStaleProcessing(ctx context.Context, olderThan time.Duratio
 	}
 	return int(result.RowsAffected()), nil
 }
+
+// historyStart returns when the recording of an entry began, nil if that was not
+// noted.
+func historyStart(raw []byte) *time.Time {
+	var metadata struct {
+		StartedAt *time.Time `json:"started_at"`
+	}
+	if json.Unmarshal(raw, &metadata) != nil {
+		return nil
+	}
+	return metadata.StartedAt
+}
+
+// historyTime is how the history stores when a recording began.
+func historyTime(at time.Time) string { return at.UTC().Format(time.RFC3339) }
 
 func privateHistory(platform string) bool {
 	switch platform {

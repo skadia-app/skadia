@@ -184,6 +184,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 			continue
 		}
 		data := sessions[0]
+		tracker.SetStartedAt(ctx, data.StartedAt)
 		if format == "fit" && params.ImportService != nil {
 			if len(sessions) > 1 {
 				// Date filter before identity claims or storing the original.

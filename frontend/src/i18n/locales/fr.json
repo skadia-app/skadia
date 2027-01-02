@@ -5022,6 +5022,7 @@
       "queue": "File d'attente"
     },
     "hub": {
+      "recording": "Enregistrement",
       "title": "Importations",
       "description": "Importations, éléments à vérifier, file d'attente active et historique au même endroit.",
       "tablistAria": "Vues d'import",

@@ -195,7 +195,7 @@ func TestArchiveLeavesOutDeletedActivities(t *testing.T) {
 			}
 			// The history has one entry per recording and none for a leg.
 			var history bool
-			if err := a.owner.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM import_log WHERE user_id = $1 AND skip_reason = 'deleted')`,
+			if err := a.owner.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM import_log WHERE user_id = $1 AND skip_reason = 'deleted' AND metadata ? 'started_at')`,
 				a.user).Scan(&history); err != nil || history != (tc.deleted+tc.kept > 0 && !strings.HasPrefix(tc.name, "leg")) {
 				t.Errorf("deletion in the history = %t, %v", history, err)
 			}

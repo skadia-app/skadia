@@ -136,9 +136,10 @@ func TestHotfolderKeepsEditsAndOtherRecording(t *testing.T) {
 		t.Errorf("the file did not add the kind of ride: %q, %v", subType, err)
 	}
 	var status, reason string
-	if err := f.pool.QueryRow(t.Context(), `SELECT status, COALESCE(skip_reason, '') FROM import_log WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`,
-		f.userID).Scan(&status, &reason); err != nil || status != "skipped" || reason != "edits_kept" {
-		t.Errorf("history = %s %q, %v, want skipped edits_kept", status, reason, err)
+	var started bool
+	if err := f.pool.QueryRow(t.Context(), `SELECT status, COALESCE(skip_reason, ''), metadata ? 'started_at' FROM import_log WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`,
+		f.userID).Scan(&status, &reason, &started); err != nil || status != "skipped" || reason != "edits_kept" || !started {
+		t.Errorf("history = %s %q, start %t, %v, want skipped edits_kept with the start", status, reason, started, err)
 	}
 	if put(recording) {
 		t.Error("the stored recording was not removed")

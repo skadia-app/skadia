@@ -133,6 +133,28 @@ const pdfItem: ImportQueueItem = {
 }
 
 describe('ImportsPage', () => {
+  it('names what was imported in the history', async () => {
+    const started_at = '2024-05-12T12:00:00Z'
+    mocks.getImports.mockResolvedValue({
+      entries: [
+        makeLogEntry({ id: 'a', filename: '', activity_title: 'Runde am See', started_at, timezone: 'Asia/Tokyo' }),
+        makeLogEntry({ id: 'p', filename: '', import_type: 'photo', activity_title: 'Runde am See' }),
+        makeLogEntry({ id: 'b', filename: '', status: 'error', error_msg: 'database error', started_at }),
+        makeLogEntry({ id: 'c', filename: '' }),
+        makeLogEntry({ id: 'd', filename: 'tour.gpx' }),
+      ],
+      total: 5,
+    })
+    renderImportsPage('/imports?view=history')
+    expect(await screen.findByText('Runde am See')).toBeInTheDocument()
+    expect(screen.getByText('Foto · Runde am See')).toBeInTheDocument()
+    expect(screen.getByText(/2024, 21:00/)).toBeInTheDocument()
+    expect(screen.getByText('Aufzeichnung')).toBeInTheDocument()
+    expect(screen.getAllByText(/12\. ?(Mai|05\.) ?2024/)).toHaveLength(2)
+    expect(screen.getByText('Eintrag 4')).toBeInTheDocument()
+    expect(screen.getByText('tour.gpx')).toBeInTheDocument()
+  })
+
   beforeEach(async () => {
     await i18n.changeLanguage('de')
     vi.clearAllMocks()

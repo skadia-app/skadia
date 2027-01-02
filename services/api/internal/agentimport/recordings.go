@@ -179,7 +179,7 @@ func (i Recordings) advance(ctx context.Context, run *database.ImportRun, userID
 // must not go on.
 func (i Recordings) attempt(ctx context.Context, userID string, attempt *database.ImportAttempt) (fault bool, err error) {
 	started := time.Now()
-	failure := i.importFile(ctx, userID, attempt)
+	start, failure := i.importFile(ctx, userID, attempt)
 	if errors.Is(failure, database.ErrImportAttemptOver) || errors.Is(context.Cause(ctx), tasks.ErrCauseOwnershipLost) {
 		return false, database.ErrImportAttemptOver
 	}
@@ -198,7 +198,7 @@ func (i Recordings) attempt(ctx context.Context, userID string, attempt *databas
 		return fault, err
 	}
 	if !end.Returned {
-		i.report(settling, userID, attempt.TargetID, end, failure, time.Since(started))
+		i.report(settling, userID, attempt.TargetID, start, end, failure, time.Since(started))
 	}
 	if end.Detail == FailureTooSlow {
 		return false, importutil.ErrReadingTooLong
@@ -246,20 +246,22 @@ func outcome(err error) (end database.ImportOutcome, known bool) {
 	return end, false
 }
 
-// importFile imports the file of an attempt.
-func (i Recordings) importFile(ctx context.Context, userID string, attempt *database.ImportAttempt) error {
+// importFile imports the file of an attempt. It also returns when the recording
+// began, zero if the file could not be read.
+func (i Recordings) importFile(ctx context.Context, userID string, attempt *database.ImportAttempt) (start time.Time, err error) {
 	file, err := i.DB.ImportFile(ctx, userID, attempt)
 	if errors.Is(err, database.ErrAgentFileUnknown) {
-		return &fileError{FailureFileGone}
+		return start, &fileError{FailureFileGone}
 	}
 	if err != nil {
-		return err
+		return start, err
 	}
 	name := "recording." + file.Format
 	sessions, err := i.read(ctx, file, name)
 	if err != nil {
-		return err
+		return start, err
 	}
+	start, _ = importer.RecordingPeriod(sessions)
 	meta := importer.ImportMetadata{
 		SourcePlatform: Platform, ConflictStrategy: importer.StrategySkip, PreserveExistingSport: true,
 		SkipDeleted: true, KeepExisting: true, CompareTimes: true, TargetID: attempt.TargetID,
@@ -271,18 +273,21 @@ func (i Recordings) importFile(ctx context.Context, userID string, attempt *data
 		tags := importer.MultisportActivitySchemaTagsInput(file.Format, Platform, sessions)
 		meta.SaveOriginal = importer.RecordingStore(i.Files, userID, name, file.Hash, file.Content, tags)
 		_, err := i.Service.ProcessMultisport(ctx, userID, sessions, file.Content, file.Hash, file.Format, name, meta)
-		return err
+		return start, err
 	}
 	tags := importer.ActivitySchemaTagsInputFromData(file.Format, Platform, sessions[0])
 	meta.SaveOriginal = importer.RecordingStore(i.Files, userID, name, file.Hash, file.Content, tags)
 	_, err = i.Service.FinishActivity(ctx, userID, sessions[0], file.Content, file.Format, name, meta)
-	return err
+	return start, err
 }
 
 // report inserts only a terminal history row. An attempt that lost ownership
 // never reaches this point and a crash cannot leave a running entry behind.
-func (i Recordings) report(ctx context.Context, userID, target string, end database.ImportOutcome, failure error, duration time.Duration) {
+func (i Recordings) report(ctx context.Context, userID, target string, start time.Time, end database.ImportOutcome, failure error, duration time.Duration) {
 	entry := model.ImportLogEntry{UserID: userID, SourcePlatform: Platform, ImportType: new(model.ImportTypeActivity), DurationMs: new(int(duration.Milliseconds()))}
+	if !start.IsZero() {
+		entry.StartedAt = &start
+	}
 	switch {
 	case failure == nil:
 		entry.Status, entry.ActivityID = "completed", new(target)

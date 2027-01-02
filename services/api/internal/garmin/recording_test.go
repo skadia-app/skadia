@@ -59,7 +59,7 @@ func TestRecordingImport_New(t *testing.T) {
 		t.Errorf("ride stored with %d, %q, %q, %q, %v", garminID, subType, source, title, err)
 	}
 	var history int
-	if err := a.owner.QueryRow(t.Context(), `SELECT count(*) FROM import_log WHERE user_id = $1 AND source_platform = 'garmin' AND status = 'completed'`, a.user).
+	if err := a.owner.QueryRow(t.Context(), `SELECT count(*) FROM import_log WHERE user_id = $1 AND source_platform = 'garmin' AND status = 'completed' AND metadata->>'started_at' IS NOT NULL`, a.user).
 		Scan(&history); err != nil || history != 2 {
 		t.Errorf("%d entries in the history, %v", history, err)
 	}

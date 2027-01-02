@@ -28,7 +28,7 @@ import { useGarminConnection } from '@/components/garmin/useGarminConnection'
 import { ImportUploadPanel } from '@/components/ImportHub'
 import ImportQueueTab from '@/components/ImportQueueTab'
 import { ImportSourcePanel, type ImportSource } from '@/pages/ImportPage'
-import { fmtDate, fmtNumber } from '@/lib/format'
+import { fmtDate, fmtDateTimeMedium, fmtNumber } from '@/lib/format'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -53,6 +53,19 @@ function parseView(value: string | null): ViewId | null {
 
 function parseSource(value: string | null): ImportSource | null {
   return value === 'garmin' || value === 'strava' || value === 'komoot' ? value : null
+}
+
+/** What was imported: the file, the activity, or when the recording of a private history began. */
+function entryName(entry: ImportLogEntry, index: number, t: TFunction): string {
+  if (entry.filename) return entry.filename
+  // Photos and other additions carry the title of their activity, too.
+  const type = entry.import_type
+  if (entry.activity_title)
+    return type && type !== 'activity'
+      ? `${t(`importsPage.hub.types.${type}`, { defaultValue: type })} · ${entry.activity_title}`
+      : entry.activity_title
+  if (entry.started_at) return t('importsPage.hub.recording')
+  return t('importsPage.diagnostics.item', { index })
 }
 
 function elapsedLabel(createdAt: string, t: TFunction): string {
@@ -334,9 +347,17 @@ function QueueCard({ entry, index }: { entry: ImportLogEntry; index: number }) {
 
       {/* Info */}
       <div className="flex-1 min-w-0">
-        <p className="text-sm font-mono text-neutral-800 dark:text-neutral-200 truncate">
-          {entry.filename || t('importsPage.diagnostics.item', { index })}
+        <p
+          className={`text-sm text-neutral-800 dark:text-neutral-200 truncate ${entry.filename ? 'font-mono' : ''}`}
+          title={entryName(entry, index, t)}
+        >
+          {entryName(entry, index, t)}
         </p>
+        {entry.started_at && (
+          <p className="text-xs text-neutral-500 dark:text-neutral-400">
+            {fmtDateTimeMedium(entry.started_at, entry.timezone)}
+          </p>
+        )}
         <div className="mt-1">
           <StatusBadge status={entry.status} />
         </div>
@@ -588,9 +609,17 @@ function HistoryRow({ entry, index, isExpanded, onToggleExpand }: HistoryRowProp
 
         {/* Filename */}
         <td className="px-3 py-2.5 max-w-[200px]">
-          <span className="font-mono text-xs text-neutral-800 dark:text-neutral-200 truncate block">
-            {entry.filename || t('importsPage.diagnostics.item', { index })}
+          <span
+            className={`text-xs text-neutral-800 dark:text-neutral-200 truncate block ${entry.filename ? 'font-mono' : ''}`}
+            title={entryName(entry, index, t)}
+          >
+            {entryName(entry, index, t)}
           </span>
+          {entry.started_at && (
+            <span className="block text-xs text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
+              {fmtDateTimeMedium(entry.started_at, entry.timezone)}
+            </span>
+          )}
         </td>
 
         {/* Status */}

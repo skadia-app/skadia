@@ -14,6 +14,11 @@ export interface ImportLogEntry {
   duration_ms?: number
   metadata?: Record<string, unknown>
   import_type?: string
+  activity_title?: string
+  /** When the recording began. */
+  started_at?: string
+  /** Time zone of the activity. */
+  timezone?: string
   created_at: string
   updated_at: string
 }

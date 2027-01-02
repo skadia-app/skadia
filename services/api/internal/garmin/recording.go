@@ -50,6 +50,7 @@ func (i RecordingImporter) Import(ctx context.Context, userID string, r Recordin
 	tracker := i.DB.NewImportTracker(ctx, userID, "garmin", "", nil, nil, model.ImportTypeActivity)
 	tracker.Processing(ctx)
 	tracker.SetFileHash(ctx, hash)
+	tracker.SetStartedAt(ctx, sessions[0].StartedAt)
 	meta := importer.ImportMetadata{
 		SourcePlatform: "garmin", GarminActivityID: r.ActivityID, ConflictStrategy: importer.StrategySkip,
 		PreserveExistingSport: true, SkipDeleted: true, WantedSince: r.WantedSince, KeepExisting: true,
