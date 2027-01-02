@@ -264,6 +264,24 @@ func TestLineIndexDistanceIsExact(t *testing.T) {
 	}
 }
 
+func TestFarthestPointPlanarLooksAtEveryLeg(t *testing.T) {
+	random := rand.New(rand.NewPCG(17, 18))
+	for _, n := range []int{2, 10, 100, 1000} {
+		for name, pair := range linePairs(n, random) {
+			want := 0.0
+			for _, p := range pair[0] {
+				want = max(want, pointToLineStringDistancePlanar(p, pair[1]))
+			}
+			if got := FarthestPointPlanar(pair[0], pair[1]); got != want {
+				t.Errorf("%s, %d points: got %v, want %v", name, n, got, want)
+			}
+		}
+	}
+	if got := FarthestPointPlanar(orb.LineString{{0, 0}}, nil); !math.IsInf(got, 1) {
+		t.Errorf("distance from an empty line is %v", got)
+	}
+}
+
 // The calculated end of a leg can lie beyond its last point. Here it is closer
 // than the next leg, which starts at the same point in another leaf.
 func TestLineIndexAllowsForRounding(t *testing.T) {
