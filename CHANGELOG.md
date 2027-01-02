@@ -381,6 +381,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Scrolling to the end of the list of activities, routes or segments no longer discards a refresh that is running in the background. The next entries load once it is done.
 - With endless scrolling, the list of activities no longer reports the rows of the previous search as all activities of the new one while that is still loading.
 - The activities list says when a page you jump to or a refresh in the background could not be loaded, and offers to try again. Before, nothing happened.
+- If the activities list gets shorter than the page you are on, for example after deleting, it goes back to the last page with activities instead of showing an empty table.
 - A workshop change confirmed in chat is saved together with its result. If saving fails, the change rolls back too.
 - The rolling year comparison and the sport picker in its full-screen view count activities on the local day they began. On accounts without workshop history, activity rules use the local recording day to check the last day of gear use.
 - For accounts with many activities, Skadia finds out faster which recordings belong to the same trip.

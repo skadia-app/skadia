@@ -51,8 +51,8 @@ const listRequests = () =>
     .filter(path => path.startsWith('/activities?'))
     .map(path => new URLSearchParams(path.slice(path.indexOf('?') + 1)))
 
-function renderPage(search = '') {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function renderPage(search = '', staleTime = 0) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime } } })
   render(
     <QueryClientProvider client={qc}>
       <I18nextProvider i18n={i18n}>
@@ -228,5 +228,52 @@ describe('ActivitiesPage list states', () => {
     await settle()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(pageInput()).toHaveValue(1)
+  })
+
+  it('goes back to the last page with rows when the list got shorter', async () => {
+    answer = threePages
+    const qc = renderPage()
+    await screen.findByText(titles[0])
+    fireEvent.change(pageInput(), { target: { value: '3' } })
+    fireEvent.keyDown(pageInput(), { key: 'Enter' })
+    await screen.findByText(titles[2])
+
+    // The rides of the second and third page are gone. The first page is shown from
+    // the cache at first, so the new title tells when its new answer is there.
+    const left = { ...ride, id: 'act-0', title: 'Synthetic ride left over' }
+    answer = params => answerLater({ ...page(params.has('cursor') ? [] : [left]), total: 1 })
+    await act(() => qc.invalidateQueries({ queryKey: ['activities'] }))
+    expect(await screen.findByText(left.title)).toBeInTheDocument()
+    expect(pageInput()).toHaveValue(1)
+    expect(screen.queryByText(i18n.t('activities.page.noMatches'))).not.toBeInTheDocument()
+  })
+
+  it('starts a search on page one, also when its answer for the old page is still cached', async () => {
+    // A search finds only the first page; the last page of the whole list is past its end.
+    answer = params =>
+      params.has('search') ? answerLater({ ...page(params.has('cursor') ? [] : [ride]), total: 1 }) : threePages(params)
+    // As in the app, an answer counts as current for some minutes.
+    renderPage('', 5 * 60 * 1000)
+    await screen.findByText(titles[0])
+    const goToPageThree = async () => {
+      fireEvent.change(pageInput(), { target: { value: '3' } })
+      fireEvent.keyDown(pageInput(), { key: 'Enter' })
+      await screen.findByText(titles[2])
+    }
+    const search = async (value: string) => {
+      fireEvent.change(screen.getByPlaceholderText(i18n.t('activities.search.placeholder')), { target: { value } })
+      // The search starts after a pause in typing.
+      await act(() => new Promise<void>(resolve => setTimeout(resolve, 320)))
+      await settle()
+    }
+
+    await goToPageThree()
+    await search('one')
+    expect(pageInput()).toHaveValue(1)
+    await search('')
+    await goToPageThree()
+    await search('one')
+    expect(pageInput()).toHaveValue(1)
+    expect(screen.getByText(titles[0])).toBeInTheDocument()
   })
 })

@@ -366,6 +366,16 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
     }
   }
 
+  // A list can get shorter than the page shown, for example after deleting.
+  const pastTheEnd =
+    !isInfinite && pageIndex > 0 && !!pageData && !isPlaceholderData && !pageFailed && pageData.activities.length === 0
+  useLayoutEffect(() => {
+    // After a filter change the reset to the first page runs after this effect.
+    // Until then the old page can have a cached answer for the new filters.
+    if (previousFilterKeyRef.current !== filterKey) return
+    if (pastTheEnd && !pageFetching) goToPage(pageIndex - 1)
+  }, [pastTheEnd, pageFetching, pageIndex, filterKey]) // eslint-disable-line react-hooks/exhaustive-deps
+
   function onPageSizeChange(size: PageSize) {
     setPageSize(size)
     if (jumpDate) {
@@ -505,10 +515,11 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
   function emptyState(): EmptyState | null {
     if (activities.length > 0) return null
     // Rows kept from the previous list say nothing about the one being read.
-    if (isInfinite ? infinitePending || infinitePlaceholder : pagePending || isPlaceholderData) return 'loading'
+    if (isInfinite ? infinitePending || infinitePlaceholder : pagePending || isPlaceholderData || pastTheEnd)
+      return 'loading'
     if (loadFailed) return 'error'
     if (jumpDate || filtersToParams(filters).toString()) return 'noMatch'
-    // A page past the end of a list has no rows either, but the list is not empty.
+    // The list may have got rows since this page was read.
     return (isInfinite ? infiniteData?.pages[0]?.total : pageData?.total) === 0 ? 'none' : null
   }
 
