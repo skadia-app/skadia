@@ -126,7 +126,7 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 			}
 		} else {
 			orphanResult, orphanErr := params.ImportService.ProcessOrphanPhotoWithOptions(ctx, params.UserID, data, photoMeta,
-				importer.PhotoProcessOptions{LeaveOut: ofDeleted[mediaUUID(relPath)]})
+				importer.PhotoProcessOptions{LeaveOut: ofDeleted[mediaUUID(relPath)], Tracker: tracker})
 			if orphanErr != nil {
 				reason := importutil.SafeErrorReason(orphanErr)
 				slog.Warn("strava media: ProcessOrphanPhoto failed", "module", "media", "row", i+1, "format", mediaFmt, "reason", importutil.LogReason(orphanErr))
@@ -136,8 +136,7 @@ func (m *MediaImporter) Import(ctx context.Context, params ImportParams) (*Impor
 			}
 			switch orphanResult.Status {
 			case "queued":
-				result.Imported++
-				tracker.Queued(ctx, orphanResult.QueueEntryID)
+				result.Imported++ // The entry already waits for the question.
 			case "matched":
 				result.Imported++
 				tracker.Completed(ctx, orphanResult.ActivityID)

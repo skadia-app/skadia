@@ -293,7 +293,8 @@
       "assignFailed": "Fehler beim Zuordnen",
       "resolveConflictFailed": "Konflikt konnte nicht aufgelöst werden",
       "invalidSportTuple": "Diese Sportart kann so nicht übernommen werden. Wähle eine genaue Sportart.",
-      "loadFailed": "Fehler beim Laden der Warteschlange."
+      "loadFailed": "Fehler beim Laden der Warteschlange.",
+      "photoQuestionClosed": "Dieses Foto wurde inzwischen zugeordnet oder verworfen."
     },
     "page": {
       "title": "Ungeklärte Importe",

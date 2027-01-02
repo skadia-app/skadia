@@ -10,11 +10,12 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/phash"
+	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
 func (s *Service) findActivityPhotoNearDuplicate(ctx context.Context, req activityPhotoImport) (*PhotoResult, error) {
 	userID, photoBytes := req.userID, req.file.data
-	fileHash, media, enrichSettings := req.fileHash, req.media, req.settings
+	fileHash, media, enrichSettings := req.file.hash, req.media, req.settings
 	// 4. pHash duplicate check against existing photos for this user.
 	if media.pHashOK {
 		existing, err := s.DB.GetUserActivityPhotoHashes(ctx, userID)
@@ -55,8 +56,18 @@ func (s *Service) findActivityPhotoNearDuplicate(ctx context.Context, req activi
 				}
 				newPixels := newW * newH
 
-				if newPixels > existingPixels && existingPixels > 0 {
-					slog.Info("importer: phash duplicate with higher resolution, replacing", "photo", matchedPhoto.ID, "old_pixels", existingPixels, "new_pixels", newPixels)
+				larger := newPixels > existingPixels && existingPixels > 0
+				lost := false
+				if !larger {
+					// A file of another size is still the one the user has.
+					state, err := s.checkStoredFile(ctx, userID, matchedPhoto.FileID, 0)
+					if err != nil {
+						return nil, err
+					}
+					lost = state == shadowfs.FileMissing
+				}
+				if larger || lost {
+					slog.Info("importer: phash duplicate with higher resolution or without original, replacing", "photo", matchedPhoto.ID, "lost", lost, "old_pixels", existingPixels, "new_pixels", newPixels)
 
 					return s.replaceActivityPhotoOriginal(ctx, replaceActivityPhotoOriginalRequest{
 						userID:       userID,
@@ -71,6 +82,7 @@ func (s *Service) findActivityPhotoNearDuplicate(ctx context.Context, req activi
 						height:       newH,
 						details:      details,
 						previousFile: matchedPhoto.FileID,
+						lost:         lost,
 						videoMeta:    media.videoMeta,
 						settings:     enrichSettings,
 						opts:         req.opts,
@@ -91,7 +103,11 @@ func (s *Service) findActivityPhotoNearDuplicate(ctx context.Context, req activi
 // finalizeExactActivityPhotoDuplicate adds what the file and its source say to
 // the photo the user already has of it. The photo stays on its activity unless
 // it has none or the service lists it for another leg of its recording.
+// Its original is stored again if it is missing or has changed.
 func (s *Service) finalizeExactActivityPhotoDuplicate(ctx context.Context, existing *database.PhotoHashRow, userID string, target *photoHolder, file photoFile, opts PhotoProcessOptions) (*PhotoResult, error) {
+	if err := s.restorePhotoOriginal(ctx, userID, existing, file, opts.replacedFileIDs); err != nil {
+		return nil, err
+	}
 	if existing.ActivityID == "" && target != nil {
 		return s.reattachActivityPhoto(ctx, existing, userID, target, file, opts)
 	}

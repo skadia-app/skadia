@@ -159,7 +159,13 @@ type PhotoResult struct {
 
 // OrphanResult is returned by ProcessOrphanPhoto.
 type OrphanResult struct {
-	Status       string // "matched" | "queued" | "duplicate" | "left_out"
-	ActivityID   string // only if "matched"
-	QueueEntryID string // only if "queued"
+	Status string // "matched" | "queued" | "duplicate" | "left_out"
+	// ActivityID is the activity the photo is on, or the one a similar photo
+	// is on.
+	ActivityID    string
+	ActivityTitle *string // only for uploads that are "matched"
+	QueueEntryID  string  // only if "queued"
+	QueueType     string  // only if "queued"
+	Replaced      bool    // "matched" in place of a smaller similar photo
+	similar       bool    // "duplicate" of a photo that only looks the same
 }

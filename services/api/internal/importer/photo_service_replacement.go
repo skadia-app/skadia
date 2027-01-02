@@ -25,6 +25,7 @@ type replaceActivityPhotoOriginalRequest struct {
 	height       int
 	details      photoDetails
 	previousFile string
+	lost         bool // the original is missing, so that any size replaces it
 	videoMeta    *imageutil.VideoMeta
 	settings     *model.EnrichmentSettings
 	opts         PhotoProcessOptions
@@ -80,7 +81,7 @@ func (s *Service) replaceActivityPhotoOriginal(ctx context.Context, req replaceA
 		currentPixels = *currentWidth * *currentHeight
 	}
 	newPixels := req.width * req.height
-	if currentPixels > 0 && newPixels <= currentPixels {
+	if !req.lost && currentPixels > 0 && newPixels <= currentPixels {
 		if err := fillPhotoDetails(ctx, tx, req.userID, req.photoID, req.details); err != nil {
 			return nil, err
 		}
@@ -94,7 +95,7 @@ func (s *Service) replaceActivityPhotoOriginal(ctx context.Context, req replaceA
 	if oldFileID == "" {
 		oldFileID = req.previousFile
 	}
-	newFileID, err := s.storeActivityPhotoOriginal(ctx, req.userID, req.activityID, req.photoBytes, req.meta, req.contentType, req.fileHash, oldFileID)
+	newFileID, err := s.storeActivityPhotoOriginal(ctx, req.userID, req.activityID, req.photoBytes, req.meta, req.contentType, req.fileHash, append([]string{oldFileID}, req.opts.replacedFileIDs...)...)
 	if err != nil {
 		return nil, fmt.Errorf("replace photo store original: %w", err)
 	}
@@ -168,10 +169,8 @@ func (s *Service) finishReplacedPhotoStorage(ctx context.Context, req replaceAct
 				slog.Warn("importer: ignore replaced photo failed", "photo_id", req.photoID, "reason", importdiag.LogReason(err))
 			}
 		}
-		if oldFileID != "" && oldFileID != newFileID && s.ShadowFS != nil {
-			if err := s.finalizeReplacedPhotoOriginal(ctx, req.userID, oldFileID, newFileID); err != nil {
-				slog.Warn("importer: archive replaced photo original failed", "photo_id", req.photoID, "old_file_id", oldFileID, "new_file_id", newFileID, "reason", importdiag.LogReason(err))
-			}
+		if oldFileID != newFileID {
+			s.finalizeReplacedPhotoOriginal(ctx, req.userID, req.photoID, oldFileID, newFileID)
 		}
 
 		if err := ctx.Err(); err != nil {

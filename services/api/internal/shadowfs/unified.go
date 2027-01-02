@@ -231,7 +231,7 @@ func CheckQuota(ctx context.Context, fs ShadowFS, entry FileEntry) error {
 
 func diskUsageBeforeUpload(ctx context.Context, q database.Querier, entry FileEntry) (int64, error) {
 	if entry.FileType != "edit" {
-		return diskUsageWithQuotaCredit(ctx, q, entry.UserID, entry.QuotaCreditFileID)
+		return diskUsageWithQuotaCredit(ctx, q, entry.UserID, entry.QuotaCreditFileIDs...)
 	}
 	old, err := previousEdits(ctx, q, entry, false)
 	if err != nil {
@@ -249,7 +249,8 @@ func diskUsageWithQuotaCredit(ctx context.Context, q database.Querier, userID st
 	if err != nil {
 		return 0, err
 	}
-	if len(creditFileIDs) == 0 || (len(creditFileIDs) == 1 && creditFileIDs[0] == "") {
+	creditFileIDs = slices.DeleteFunc(slices.Clone(creditFileIDs), func(id string) bool { return id == "" })
+	if len(creditFileIDs) == 0 {
 		return used, nil
 	}
 	var credit int64
@@ -513,14 +514,45 @@ func (u *UnifiedShadowFS) requireStored(ctx context.Context, rec FileRecord) err
 	if err != nil {
 		return err
 	}
-	exists, err := be.Exists(ctx, rec.StoragePath, u.bucketOpts(rec.FileType))
-	if err != nil {
-		return err
-	}
-	if !exists {
-		return fmt.Errorf("not found in %s storage", rec.StorageBackend)
+	if _, err := be.Size(ctx, rec.StoragePath, u.bucketOpts(rec.FileType)); err != nil {
+		return fmt.Errorf("%s storage: %w", rec.StorageBackend, err)
 	}
 	return nil
+}
+
+// CheckFile implements ShadowFS.
+func (u *UnifiedShadowFS) CheckFile(ctx context.Context, userID, fileID string, size int64) (FileState, error) {
+	if fileID == "" {
+		return FileMissing, nil
+	}
+	for missingAt := ""; ; {
+		be, path, opts, err := u.availableFile(ctx, userID, fileID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return FileMissing, nil
+		}
+		if err != nil {
+			return FileMissing, err
+		}
+		stored, err := be.Size(ctx, path, opts)
+		if errors.Is(err, ErrNotFound) {
+			if path == missingAt {
+				return FileMissing, nil
+			}
+			// It may have been moved since its path was read.
+			missingAt = path
+			continue
+		}
+		if err != nil {
+			return FileMissing, fmt.Errorf("shadowfs: check file: %w", err)
+		}
+		switch {
+		case stored == 0:
+			return FileMissing, nil
+		case size != 0 && stored != size:
+			return FileChanged, nil
+		}
+		return FileIntact, nil
+	}
 }
 
 // register adds a written file to user_files. With OncePerContent it returns
@@ -554,7 +586,7 @@ func (u *UnifiedShadowFS) register(ctx context.Context, entry FileEntry, file Fi
 		if entry.OncePerContent && rec.Status != "active" {
 			return errors.New("shadowfs: file is being deleted; retry import")
 		}
-		return checkRegisteredQuota(ctx, tx, entry.UserID, entry.QuotaCreditFileID, maxUserBytes)
+		return checkRegisteredQuota(ctx, tx, entry.UserID, entry.QuotaCreditFileIDs, maxUserBytes)
 	})
 	if err != nil {
 		return FileRecord{}, err
@@ -562,11 +594,11 @@ func (u *UnifiedShadowFS) register(ctx context.Context, entry FileEntry, file Fi
 	return rec, nil
 }
 
-func checkRegisteredQuota(ctx context.Context, tx pgx.Tx, userID, creditID string, maxUserBytes int64) error {
+func checkRegisteredQuota(ctx context.Context, tx pgx.Tx, userID string, creditIDs []string, maxUserBytes int64) error {
 	if maxUserBytes <= 0 {
 		return nil
 	}
-	used, err := diskUsageWithQuotaCredit(ctx, tx, userID, creditID)
+	used, err := diskUsageWithQuotaCredit(ctx, tx, userID, creditIDs...)
 	if err != nil {
 		return fmt.Errorf("quota check: %w", err)
 	}

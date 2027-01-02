@@ -293,7 +293,8 @@
       "assignFailed": "Error assigning",
       "resolveConflictFailed": "Conflict could not be resolved",
       "invalidSportTuple": "This sport can't be applied as is. Choose a specific sport.",
-      "loadFailed": "Error loading queue."
+      "loadFailed": "Error loading queue.",
+      "photoQuestionClosed": "This photo has been assigned or discarded in the meantime."
     },
     "page": {
       "title": "Unresolved imports",

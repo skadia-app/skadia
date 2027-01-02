@@ -177,7 +177,7 @@ func registerEditTx(ctx context.Context, tx pgx.Tx, entry FileEntry, file FileRe
 		}
 	}
 	// The old sizes have already been replaced. No further credit applies.
-	return rec, old, checkRegisteredQuota(ctx, tx, entry.UserID, "", limit)
+	return rec, old, checkRegisteredQuota(ctx, tx, entry.UserID, nil, limit)
 }
 
 func linkActivityEdit(ctx context.Context, tx pgx.Tx, rec FileRecord) error {

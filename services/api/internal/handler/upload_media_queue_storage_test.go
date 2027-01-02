@@ -24,17 +24,15 @@ func TestUploadMediaQueuedItemUsesShadowFSStorageMetadata(t *testing.T) {
 
 			req := httptest.NewRequest("POST", "/api/v1/upload/media", nil)
 			req = req.WithContext(withUserAndAdmin(req.Context(), userID, false))
-			result := h.queueMediaFile(
+			result := h.processMediaImage(
 				req,
 				userID,
 				"synthetic-manual-orphan-"+target+".jpg",
 				"image/jpeg",
 				jpegTestImage(t, 32, 32, color.RGBA{R: 40, G: 80, B: 160, A: 255}, 90),
-				"image_no_match",
-				nil,
 			)
 			if result.Status != "queued" || result.QueueID == nil {
-				t.Fatalf("queueMediaFile result = %#v, want queued with queue id", result)
+				t.Fatalf("upload result = %#v, want queued with queue id", result)
 			}
 
 			items, err := db.ListImportQueue(context.Background(), userID, "all")

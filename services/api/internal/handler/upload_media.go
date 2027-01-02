@@ -8,17 +8,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/skadia-app/skadia/services/api/internal/photofile"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
@@ -123,64 +120,48 @@ func (h *Handler) processMediaImage(r *http.Request, userID, filename, ct string
 	tracker := h.DB.NewImportTracker(r.Context(), userID, "upload", filename, &sz, nil, model.ImportTypePhoto)
 	tracker.SetFileHash(r.Context(), hash)
 
-	finaliseQueued := func(res mediaUploadResult) mediaUploadResult {
-		switch {
-		case res.QueueID != nil:
-			tracker.Queued(r.Context(), *res.QueueID)
-		case res.Error != nil:
-			tracker.Error(r.Context(), errors.New(*res.Error))
-		default:
-			// Defensive: queueMediaFile should always return either QueueID or Error.
-			// Without this branch, the tracker would stay 'pending' forever and keep
-			// being polled by the queue indicator.
-			tracker.Error(r.Context(), fmt.Errorf("queueMediaFile returned without QueueID or Error"))
+	if h.ImportService == nil {
+		err := errors.New("processing failed")
+		tracker.Error(r.Context(), err)
+		return mediaUploadResult{Status: "error", Error: new(err.Error())}
+	}
+	result, err := h.ImportService.ProcessOrphanPhotoWithOptions(r.Context(), userID, data, importer.PhotoMetadata{
+		OriginalFilename: filename,
+		ContentType:      ct,
+	}, importer.PhotoProcessOptions{
+		EnforceActivityPhotoLimit: true,
+		Uploaded:                  true,
+		Tracker:                   tracker,
+	})
+	if limit, ok := errors.AsType[*importer.ActivityPhotoLimitError](err); ok {
+		tracker.Skipped(r.Context(), "limit_reached", &limit.ActivityID)
+		return mediaUploadResult{
+			Status:     "skipped_limit_reached",
+			ActivityID: &limit.ActivityID,
+			Error:      new("activity photo limit exceeded"),
+			ErrorCode:  new(codeActivityPhotoLimitReached),
 		}
-		return res
 	}
-
-	own := photofile.ReadMetadata(data, ct)
-	if own.TakenAt == nil {
-		return finaliseQueued(h.queueMediaFile(r, userID, filename, ct, data, "image_no_exif", nil))
-	}
-	takenAt, err := importer.PhotoSearchTime(r.Context(), h.DB, userID, own.TakenAt)
-	queueMeta := mediaPhotoQueueMetadata(takenAt, own.Lat, own.Lng, nil)
-	var matches []database.ActivityTimeMatch
-	if err == nil {
-		matches, err = h.DB.FindActivitiesCoveringTime(r.Context(), userID, *takenAt)
+	if errors.Is(err, shadowfs.ErrQuotaExceeded) {
+		tracker.Error(r.Context(), errors.New("storage quota exceeded"))
+		return mediaUploadResult{Status: "storage_quota_exceeded", Error: new("storage quota exceeded"), ErrorCode: new(codeStorageQuotaExceeded)}
 	}
 	if err != nil {
-		slog.Error("upload media: find activities by time failed", "reason", importdiag.LogReason(err))
-		return finaliseQueued(h.queueMediaFile(r, userID, filename, ct, data, "image_ambiguous", queueMeta))
+		slog.Error("upload media: process photo failed", "reason", importdiag.LogReason(err))
+		reason := importdiag.SafeErrorReason(err)
+		tracker.Error(r.Context(), errors.New(reason))
+		return mediaUploadResult{Status: "error", Error: &reason}
 	}
-
-	switch len(matches) {
-	case 1:
-		result := h.autoAssignPhoto(r, userID, filename, ct, data, matches[0])
-		switch result.Status {
-		case "assigned":
-			if result.ActivityID != nil {
-				tracker.Completed(r.Context(), *result.ActivityID)
-			}
-		case "duplicate":
-			tracker.Skipped(r.Context(), "duplicate", result.ActivityID)
-		case "skipped_limit_reached":
-			tracker.Skipped(r.Context(), "limit_reached", result.ActivityID)
-		case "storage_quota_exceeded", "error":
-			if result.Error != nil {
-				tracker.Error(r.Context(), errors.New(*result.Error))
-			}
-		}
-		return result
-	case 0:
-		return finaliseQueued(h.queueMediaFile(r, userID, filename, ct, data, "image_ambiguous", queueMeta))
-	default:
-		candidateIDs := make([]string, len(matches))
-		for i, m := range matches {
-			candidateIDs[i] = m.ID
-		}
-		meta := mediaPhotoQueueMetadata(takenAt, own.Lat, own.Lng, map[string]any{"candidate_ids": candidateIDs})
-		return finaliseQueued(h.queueMediaFile(r, userID, filename, ct, data, "image_ambiguous", meta))
+	switch {
+	case result.Status == "queued":
+		// The entry already waits for the question.
+		return mediaUploadResult{Status: "queued", QueueID: &result.QueueEntryID, QueueType: &result.QueueType}
+	case result.Status == "duplicate" || result.Replaced:
+		tracker.Skipped(r.Context(), "duplicate", &result.ActivityID)
+		return mediaUploadResult{Status: "duplicate", ActivityID: &result.ActivityID}
 	}
+	tracker.Completed(r.Context(), result.ActivityID)
+	return mediaUploadResult{Status: "assigned", ActivityID: &result.ActivityID, ActivityTitle: result.ActivityTitle}
 }
 
 // processMediaPDF handles a single PDF file in the media upload flow.
@@ -191,7 +172,7 @@ func (h *Handler) processMediaPDF(r *http.Request, userID, filename, ct string, 
 	tracker := h.DB.NewImportTracker(r.Context(), userID, "upload", filename, &sz, nil, model.ImportTypeDocument)
 	tracker.SetFileHash(r.Context(), hash)
 
-	res := h.queueMediaFile(r, userID, filename, ct, data, "pdf_untyped", nil)
+	res := h.queueMediaFile(r, userID, filename, ct, data, "pdf_untyped")
 	if res.QueueID != nil {
 		tracker.Queued(r.Context(), *res.QueueID)
 	} else if res.Error != nil {
@@ -203,84 +184,13 @@ func (h *Handler) processMediaPDF(r *http.Request, userID, filename, ct string, 
 	return res
 }
 
-// autoAssignPhoto assigns a photo to the activity that its time led to,
-// through the shared activity-photo import pipeline.
-func (h *Handler) autoAssignPhoto(
-	r *http.Request,
-	userID, filename, ct string,
-	data []byte,
-	match database.ActivityTimeMatch,
-) mediaUploadResult {
-	if h.ImportService == nil {
-		errMsg := "processing failed"
-		return mediaUploadResult{Status: "error", Error: &errMsg}
-	}
-
-	result, err := h.ImportService.ProcessPhotoWithOptions(r.Context(), userID, match.ID, data, importer.PhotoMetadata{
-		OriginalFilename: filename,
-		ContentType:      ct,
-	}, importer.PhotoProcessOptions{
-		EnforceActivityPhotoLimit: true,
-		FoundByTime:               true,
-	})
-	if err != nil {
-		if errors.Is(err, importer.ErrActivityPhotoLimitExceeded) {
-			errMsg := "activity photo limit exceeded"
-			errCode := codeActivityPhotoLimitReached
-			return mediaUploadResult{
-				Status:     "skipped_limit_reached",
-				ActivityID: &match.ID,
-				Error:      &errMsg,
-				ErrorCode:  &errCode,
-			}
-		}
-		if errors.Is(err, shadowfs.ErrQuotaExceeded) {
-			errMsg := "storage quota exceeded"
-			errCode := codeStorageQuotaExceeded
-			return mediaUploadResult{Status: "storage_quota_exceeded", Error: &errMsg, ErrorCode: &errCode}
-		}
-		slog.Error("upload media: ProcessPhoto failed", "reason", importdiag.LogReason(err))
-		errMsg := importdiag.SafeErrorReason(err)
-		return mediaUploadResult{Status: "error", Error: &errMsg}
-	}
-
-	if result.Status == "duplicate_exact" || result.Status == "duplicate_phash" || result.Status == "replaced" {
-		activityID := result.ActivityID
-		if activityID == "" {
-			activityID = match.ID
-		}
-		return mediaUploadResult{Status: "duplicate", ActivityID: &activityID}
-	}
-
-	activityID := match.ID
-	return mediaUploadResult{
-		Status:        "assigned",
-		ActivityID:    &activityID,
-		ActivityTitle: match.Title,
-	}
-}
-
-func mediaPhotoQueueMetadata(takenAt *time.Time, lat, lng *float64, extra map[string]any) map[string]any {
-	meta := map[string]any{}
-	if extra != nil {
-		maps.Copy(meta, extra)
-	}
-	if takenAt != nil {
-		meta["taken_at"] = takenAt.UTC().Format(time.RFC3339Nano)
-	}
-	if lat != nil && lng != nil {
-		meta["lat"], meta["lng"], meta["location_source"] = *lat, *lng, "exif"
-	}
-	return meta
-}
-
-// queueMediaFile stores the file via ShadowFS and creates an import_queue entry for manual review.
+// queueMediaFile stores a PDF via ShadowFS and creates an import_queue entry for
+// manual review. The importer asks about photos.
 func (h *Handler) queueMediaFile(
 	r *http.Request,
 	userID, filename, ct string,
 	data []byte,
 	queueType string,
-	extraMeta map[string]any,
 ) mediaUploadResult {
 	hash := fmt.Sprintf("%x", sha256.Sum256(data))
 
@@ -305,13 +215,11 @@ func (h *Handler) queueMediaFile(
 	}
 	queueFileID := rec.ID
 
-	meta := map[string]any{}
-	if extraMeta != nil {
-		maps.Copy(meta, extraMeta)
+	meta := map[string]any{
+		"file_store_id":   queueFileID,
+		"storage_backend": rec.StorageBackend,
+		"storage_path":    rec.StoragePath,
 	}
-	meta["file_store_id"] = queueFileID
-	meta["storage_backend"] = rec.StorageBackend
-	meta["storage_path"] = rec.StoragePath
 
 	fileSize := int64(len(data))
 	storageBackend := rec.StorageBackend

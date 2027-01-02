@@ -43,15 +43,22 @@ func (s *Service) RefreshPhotoRendition(ctx context.Context, userID, photoID str
 		return err
 	}
 	defer finish()
-	if same, err := s.photoHasFile(ctx, userID, photoID, *photo.FileID); err != nil || !same {
+	sourceKey := *photo.FileID
+	if photo.FileHash != nil && *photo.FileHash != "" {
+		sourceKey = *photo.FileHash
+	}
+	return s.storePhotoRendition(ctx, userID, photoID, *photo.FileID, sourceKey, kind, rendered)
+}
+
+// storePhotoRendition stores a copy made from the given original and removes the
+// ones it replaces. rendered is nil if the original serves as this copy. It does
+// nothing if the photo has another original now. The caller holds the photo lock.
+func (s *Service) storePhotoRendition(ctx context.Context, userID, photoID, fileID, sourceKey string, kind PhotoRendition, rendered []byte) error {
+	if same, err := s.photoHasFile(ctx, userID, photoID, fileID); err != nil || !same {
 		return err
 	}
 	newID := ""
 	if rendered != nil {
-		sourceKey := *photo.FileID
-		if photo.FileHash != nil && *photo.FileHash != "" {
-			sourceKey = *photo.FileHash
-		}
 		entry := shadowfs.PhotoDerivative(userID, photoID, sourceKey, string(kind), rendered)
 		// The same content must not lead to the record of an archived copy.
 		entry.DistinctUpload = true
@@ -62,7 +69,7 @@ func (s *Service) RefreshPhotoRendition(ctx context.Context, userID, photoID str
 		newID = rec.ID
 		// Deleting a photo takes no lock and may have looked for copies before
 		// this one was stored.
-		if same, err := s.photoHasFile(ctx, userID, photoID, *photo.FileID); err != nil || !same {
+		if same, err := s.photoHasFile(ctx, userID, photoID, fileID); err != nil || !same {
 			return errors.Join(err, runQueuedPhotoCleanup(ctx, func(ctx context.Context) error {
 				return s.ShadowFS.Delete(ctx, userID, newID)
 			}))

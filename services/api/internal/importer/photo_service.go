@@ -3,8 +3,6 @@ package importer
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"log/slog"
 
@@ -34,34 +32,39 @@ func (s *Service) processPhotoFile(ctx context.Context, userID, activityID strin
 		return nil, err
 	}
 	defer finish()
-	return s.processPhotoWithOptionsLocked(ctx, userID, activityID, file, opts)
+	result, err := s.processPhotoWithOptionsLocked(ctx, userID, activityID, file, opts)
+	if err == nil && result.Status == "duplicate_phash" {
+		// The photo only looks like another one, so a question about it stays.
+		_, err = s.refreshPhotoQuestion(ctx, userID, file, nil, nil)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 // processPhotoWithOptionsLocked requires the user's photo dedup lock. Queue
 // resolution keeps that lock until its mutation is either accepted or undone.
 func (s *Service) processPhotoWithOptionsLocked(ctx context.Context, userID, activityID string, file photoFile, opts PhotoProcessOptions) (*PhotoResult, error) {
-	hashArr := sha256.Sum256(file.data)
-	fileHash := hex.EncodeToString(hashArr[:])
-	result, err := s.processHashedPhoto(ctx, userID, activityID, file, fileHash, opts)
+	waiting, err := s.DB.WaitingPhotoQuestions(ctx, userID, file.size(), file.hash)
 	if err != nil {
 		return nil, err
 	}
-	switch result.Status {
-	case "created", "replaced", "duplicate_exact":
-		// The photo is on an activity now, so an earlier discard no longer counts.
-		// A discard during a queue assignment undoes the assignment and stays.
-		opts.afterPhotoResolution(func() {
-			if err := runQueuedPhotoCleanup(ctx, func(ctx context.Context) error {
-				return s.DB.UnignoreImportPhoto(ctx, userID, fileHash)
-			}); err != nil {
-				slog.Warn("importer: clear discarded photo failed", "reason", importdiag.LogReason(err))
-			}
-		})
+	opts.replacedFileIDs = append(opts.replacedFileIDs, questionFileIDs(waiting)...)
+	result, err := s.processHashedPhoto(ctx, userID, activityID, file, opts)
+	if err != nil {
+		return nil, err
+	}
+	if result.Status != "duplicate_phash" && result.ActivityID != "" {
+		// The photo is on an activity now, so no question about it is open and an
+		// earlier discard no longer counts. A discard during a queue assignment
+		// undoes the assignment and stays.
+		opts.afterPhotoResolution(func() { s.closePhotoQuestions(ctx, userID, file, result.ActivityID, false) })
 	}
 	return result, nil
 }
 
-func (s *Service) processHashedPhoto(ctx context.Context, userID, activityID string, file photoFile, fileHash string, opts PhotoProcessOptions) (*PhotoResult, error) {
+func (s *Service) processHashedPhoto(ctx context.Context, userID, activityID string, file photoFile, opts PhotoProcessOptions) (*PhotoResult, error) {
 	target, err := s.photoHolder(ctx, userID, activityID)
 	if err != nil {
 		return nil, err
@@ -77,7 +80,7 @@ func (s *Service) processHashedPhoto(ctx context.Context, userID, activityID str
 	}
 
 	// 1. SHA256 exact dedup
-	if existing, err := s.DB.GetActivityPhotoByHash(ctx, userID, fileHash); err == nil && existing != nil {
+	if existing, err := s.DB.GetActivityPhotoByHash(ctx, userID, file.hash); err == nil && existing != nil {
 		return s.finalizeExactActivityPhotoDuplicate(ctx, existing, userID, target, file, opts)
 	} else if err != nil {
 		return nil, fmt.Errorf("lookup exact activity photo duplicate: %w", err)
@@ -89,7 +92,7 @@ func (s *Service) processHashedPhoto(ctx context.Context, userID, activityID str
 	}
 	req := activityPhotoImport{
 		userID: userID, target: target, file: file, opts: opts,
-		fileHash: fileHash, media: media, settings: enrichSettings,
+		media: media, settings: enrichSettings,
 	}
 
 	if result, err := s.findActivityPhotoNearDuplicate(ctx, req); result != nil || err != nil {
@@ -103,7 +106,6 @@ type activityPhotoImport struct {
 	target   *photoHolder // nil for a photo without an activity
 	file     photoFile
 	opts     PhotoProcessOptions
-	fileHash string
 	media    activityPhotoMedia
 	settings *model.EnrichmentSettings
 }
@@ -117,7 +119,7 @@ func (req activityPhotoImport) activityID() string {
 
 func (s *Service) createActivityPhoto(ctx context.Context, req activityPhotoImport) (*PhotoResult, error) {
 	userID, activityID, photoBytes, meta, opts := req.userID, req.activityID(), req.file.data, req.file.source, req.opts
-	fileHash, media, enrichSettings := req.fileHash, req.media, req.settings
+	fileHash, media, enrichSettings := req.file.hash, req.media, req.settings
 	// 5. No duplicate — insert new photo.
 	var releaseCreateGuard func()
 	if opts.EnforceActivityPhotoLimit && s.ActivityPhotoCreateGuard != nil && activityID != "" {
@@ -155,7 +157,7 @@ func (s *Service) createActivityPhoto(ctx context.Context, req activityPhotoImpo
 	s3Key := fmt.Sprintf("activity-photos/%s/%s%s", userID, fileHash, media.ext)
 	s3KeyThumb := fmt.Sprintf("activity-photos/%s/%s_thumb.jpg", userID, fileHash)
 
-	shadowFileID, storeErr := s.storeActivityPhotoOriginal(ctx, userID, activityID, photoBytes, meta, media.contentType, fileHash, opts.NetStorageFileID)
+	shadowFileID, storeErr := s.storeActivityPhotoOriginal(ctx, userID, activityID, photoBytes, meta, media.contentType, fileHash, opts.replacedFileIDs...)
 	if storeErr != nil {
 		slog.Warn("importer: ShadowFS.Put photo failed", "reason", importdiag.LogReason(storeErr))
 		return nil, fmt.Errorf("store activity photo original: %w", storeErr)
@@ -237,149 +239,63 @@ func (s *Service) storeActivityPhotoDerivatives(ctx context.Context, userID, pho
 	return thumbID, previewID
 }
 
-// ProcessOrphanPhoto handles a photo without a known activity.
-// If an activity covers the time the photo was taken, the photo is imported
-// for it (status: "matched", or "duplicate" if the user already has it).
-// Otherwise the photo is stored in ShadowFS and a corresponding import_queue
-// record (queue_type="image_no_match") is created (status: "queued"), unless
-// the user already has the photo, is still to assign it or discarded it
-// (status: "duplicate").
+// ProcessOrphanPhoto handles a photo without a known activity. The status of
+// the result says what became of it:
+//   - "duplicate": the user has the photo on an activity already, or one that
+//     looks the same. An import also says so if the photo waits for an answer
+//     or was discarded.
+//   - "matched": it was imported for the activity that its time leads to.
+//   - "queued": the user is asked for the activity in the import queue.
+//   - "left_out": see PhotoProcessOptions.LeaveOut.
 func (s *Service) ProcessOrphanPhoto(ctx context.Context, userID string, photoBytes []byte, meta PhotoMetadata) (*OrphanResult, error) {
 	return s.ProcessOrphanPhotoWithOptions(ctx, userID, photoBytes, meta, PhotoProcessOptions{})
 }
 
-// ProcessOrphanPhotoWithOptions is ProcessOrphanPhoto for a photo that may have
-// to be left out (status: "left_out").
 func (s *Service) ProcessOrphanPhotoWithOptions(ctx context.Context, userID string, photoBytes []byte, meta PhotoMetadata, opts PhotoProcessOptions) (*OrphanResult, error) {
 	file := readPhotoFile(photoBytes, meta)
-	takenAt, err := PhotoSearchTime(ctx, s.DB, userID, file.own.TakenAt)
-	if err != nil {
-		return nil, fmt.Errorf("read time of orphan photo: %w", err)
-	}
-	if takenAt == nil {
-		takenAt = meta.TakenAt
-	}
-
-	// 1. Time-based activity lookup
-	if takenAt != nil {
-		activityID, err := s.DB.FindActivityIDAtTime(ctx, userID, *takenAt)
-		if err != nil {
-			if opts.LeaveOut {
-				return nil, fmt.Errorf("find activity of orphan photo: %w", err)
-			}
-			slog.Warn("importer: FindActivityIDAtTime failed", "reason", importdiag.LogReason(err))
-		}
-		if activityID != "" {
-			opts.FoundByTime = true
-			result, err := s.processPhotoFile(ctx, userID, activityID, file, opts)
-			if err != nil {
-				return nil, fmt.Errorf("process orphan photo (matched): %w", err)
-			}
-			switch result.Status {
-			case "duplicate_exact", "duplicate_phash":
-				return &OrphanResult{Status: "duplicate", ActivityID: activityID, QueueEntryID: result.PhotoID}, nil
-			}
-			return &OrphanResult{Status: "matched", ActivityID: activityID, QueueEntryID: result.PhotoID}, nil
-		}
-	}
-
-	// 2. No match — store and enqueue for manual review. The lock keeps a
-	// second import from queueing the photo between the check and the insert.
 	ctx, finish, err := startPhotoProcessing(ctx, userID, s.lockUserPhotoDedup)
 	if err != nil {
 		return nil, err
 	}
 	defer finish()
-	hashArr := sha256.Sum256(photoBytes)
-	fileHash := hex.EncodeToString(hashArr[:])
-	known, err := s.DB.PhotoNeedsNoQuestion(ctx, userID, int64(len(photoBytes)), fileHash)
+
+	existing, err := s.DB.GetActivityPhotoByHash(ctx, userID, file.hash)
 	if err != nil {
 		return nil, fmt.Errorf("look up orphan photo: %w", err)
 	}
-	if known {
-		return &OrphanResult{Status: "duplicate"}, nil
+	if existing != nil && existing.ActivityID != "" {
+		return s.importFoundPhoto(ctx, userID, database.ActivityTimeMatch{ID: existing.ActivityID}, file, opts)
 	}
-	if opts.LeaveOut {
-		return &OrphanResult{Status: "left_out"}, nil
-	}
-
-	ct := file.source.ContentType
-
-	// Best effort: without a thumbnail the question shows the photo itself.
-	thumbData, err := renderPhoto(ctx, PhotoThumb, photoBytes, ct, fileExtFromContentType(ct, meta.OriginalFilename), 0, nil)
+	search, err := s.searchPhotoActivity(ctx, userID, file, opts.Uploaded)
 	if err != nil {
-		slog.Warn("importer: thumbnail of queued photo failed", "reason", importdiag.LogReason(err))
+		return nil, err
 	}
-
-	fileSize := int64(len(photoBytes))
-	queueMeta := photoQueueMetadata(file, takenAt)
-
-	if s.ShadowFS != nil {
-		// ShadowFS path: store original via ShadowFS (assigned to _temp internally).
-		rec, putErr := s.ShadowFS.Put(ctx, shadowfs.FileEntry{
-			UserID:      userID,
-			FileType:    "media",
-			ContentType: ct,
-			FileName:    meta.OriginalFilename,
-			SizeBytes:   fileSize,
-			FileHash:    fileHash,
-			Tags:        map[string]string{"queue_type": "image_no_match"},
-		}, bytes.NewReader(photoBytes))
-		if putErr != nil {
-			return nil, fmt.Errorf("shadowfs put orphan photo: %w", putErr)
-		}
-		queueMeta["file_store_id"] = rec.ID
-		queueMeta["storage_backend"] = rec.StorageBackend
-		queueMeta["storage_path"] = rec.StoragePath
-
-		// Store thumbnail via ShadowFS (best-effort).
-		if thumbData != nil {
-			thumbName := fileHash + "_thumb.jpg"
-			thumbRec, thumbErr := s.ShadowFS.Put(ctx, shadowfs.FileEntry{
-				UserID:      userID,
-				FileType:    "thumb",
-				ContentType: "image/jpeg",
-				FileName:    thumbName,
-				SizeBytes:   int64(len(thumbData)),
-				FileHash:    fileHash + "_thumb",
-				Tags:        map[string]string{"queue_type": "image_no_match_thumb"},
-				// Another queued photo can have the same thumbnail.
-				DistinctUpload: true,
-			}, bytes.NewReader(thumbData))
-			if thumbErr == nil {
-				queueMeta["file_store_id_thumb"] = thumbRec.ID
-				queueMeta["storage_backend_thumb"] = thumbRec.StorageBackend
-				queueMeta["storage_path_thumb"] = thumbRec.StoragePath
-			} else {
-				slog.Warn("importer: orphan thumb ShadowFS.Put failed", "reason", importdiag.LogReason(thumbErr))
-			}
-		}
-	} else {
-		return nil, fmt.Errorf("no storage backend configured")
+	if len(search.matches) != 1 {
+		return s.askAboutPhoto(ctx, userID, file, search, opts)
 	}
-
-	storageBackend, _ := queueMeta["storage_backend"].(string)
-	storagePath, _ := queueMeta["storage_path"].(string)
-	queueItem := database.ImportQueueItem{
-		UserID:           userID,
-		QueueType:        "image_no_match",
-		OriginalFilename: meta.OriginalFilename,
-		ContentType:      ct,
-		FileSizeBytes:    &fileSize,
-		StorageBackend:   &storageBackend,
-		StoragePath:      &storagePath,
-		Metadata:         queueMeta,
+	opts.FoundByTime = true
+	result, err := s.importFoundPhoto(ctx, userID, search.matches[0], file, opts)
+	if err == nil && result.similar {
+		_, err = s.refreshPhotoQuestion(ctx, userID, file, &search, nil)
 	}
-	entryID, err := s.DB.CreateImportQueueItem(ctx, queueItem)
 	if err != nil {
-		if fileID, ok := queueMeta["file_store_id"].(string); ok && fileID != "" {
-			s.deleteStoredPhotoOriginal(ctx, userID, fileID, "orphan queue rollback")
-		}
-		if fileID, ok := queueMeta["file_store_id_thumb"].(string); ok && fileID != "" {
-			s.deleteStoredPhotoOriginal(ctx, userID, fileID, "orphan queue thumb rollback")
-		}
-		return nil, fmt.Errorf("create import queue item: %w", err)
+		return nil, err
 	}
+	return result, nil
+}
 
-	return &OrphanResult{Status: "queued", QueueEntryID: entryID}, nil
+// importFoundPhoto imports a photo for the activity it was found to belong to.
+func (s *Service) importFoundPhoto(ctx context.Context, userID string, activity database.ActivityTimeMatch, file photoFile, opts PhotoProcessOptions) (*OrphanResult, error) {
+	photo, err := s.processPhotoWithOptionsLocked(ctx, userID, activity.ID, file, opts)
+	if err != nil {
+		return nil, fmt.Errorf("process orphan photo (matched): %w", err)
+	}
+	result := &OrphanResult{
+		Status: "matched", ActivityID: photo.ActivityID, ActivityTitle: activity.Title,
+		Replaced: photo.Status == "replaced", similar: photo.Status == "duplicate_phash",
+	}
+	if result.similar || photo.Status == "duplicate_exact" {
+		result.Status = "duplicate"
+	}
+	return result, nil
 }

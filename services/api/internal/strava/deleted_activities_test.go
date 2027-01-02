@@ -366,7 +366,7 @@ func TestMediaOfDeletedActivities(t *testing.T) {
 				var photos, waiting int
 				if err := e.trimImport.db.Pool.QueryRow(t.Context(), `SELECT
 					(SELECT count(*) FROM activity_photos p JOIN activities a ON a.id = p.activity_id WHERE a.user_id = $1 AND `+tc.kept+`),
-					(SELECT count(*) FROM import_queue WHERE user_id = $1 AND queue_type = 'image_no_match')`, e.user).Scan(&photos, &waiting); err != nil {
+					(SELECT count(*) FROM import_queue WHERE user_id = $1 AND queue_type LIKE 'image_%')`, e.user).Scan(&photos, &waiting); err != nil {
 					t.Fatal(err)
 				}
 				if got != want || photos != 1 || waiting != queued {

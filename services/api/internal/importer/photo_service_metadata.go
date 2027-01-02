@@ -6,7 +6,7 @@ import (
 
 func newActivityPhotoRecord(req activityPhotoImport, details photoDetails, shadowFileID string, imgWidth, imgHeight int) model.ActivityPhoto {
 	userID, activityID, photoBytes, meta := req.userID, req.activityID(), req.file.data, req.file.source
-	fileHash, media := req.fileHash, req.media
+	fileHash, media := req.file.hash, req.media
 	// Build DB model
 	var actIDPtr *string
 	if activityID != "" {

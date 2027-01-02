@@ -109,7 +109,7 @@ func TestDeleteImportQueueItem_FlipsImportLogToSkipped(t *testing.T) {
 		t.Fatalf("insert log: %v", err)
 	}
 
-	if err := db.DeleteImportQueueItem(ctx, queueID, userID); err != nil {
+	if _, err := db.DeleteImportQueueItem(ctx, queueID, userID); err != nil {
 		t.Fatalf("delete queue: %v", err)
 	}
 

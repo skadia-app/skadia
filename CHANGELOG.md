@@ -380,6 +380,13 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Skadia asks only once about a photo it cannot assign, no matter how often you upload or import it. As soon as the photo is on an activity, the question disappears from the import queue and its file is removed. Before, a photo uploaded twice waited twice, and a question stayed open although the photo had been added. Existing surplus questions are closed when their photo comes again or you answer one of them, also if Skadia keeps a nearly identical photo instead.
+- Uploading a photo you discarded in the import queue asks about it again. Imports still do not, now for every photo you discard, also those you uploaded and those without a capture time.
+- A photo in the import queue whose file is missing gets it back when you upload or import the photo again, and can then be assigned.
+- Questions about uploaded and imported photos follow the same rules and always have a thumbnail if the photo is large. `POST /api/v1/upload/media` now also returns the `queue_type` `image_no_match`, for a photo with a time but without a matching activity. `image_ambiguous` always comes with suggestions.
+- If the original of a photo is missing from the storage, uploading or importing the same photo again restores it with its thumbnail and preview. Before, the photo counted as already present and stayed without a file. If you edited the original in the library folder, the same photo becomes the original again and your edited file is archived. If the storage cannot be reached, you get an error, and nothing is replaced or deleted.
+- If a photo in the import queue was assigned or discarded in another window, answering or discarding it there says so and updates the list. The API returns HTTP 409 with the code `photo_question_closed` instead of HTTP 500 for an answer. It now also does so when a question that was answered or closed is to be discarded or opened again.
+- An upload you cancel no longer stays in progress in the import history.
 - After you choose a place in the search on a map, the keys belong to the map again. In the segment editor you can hold the space bar and drag to move the map while drawing freehand; before, the search field kept the space bar and a line was drawn.
 - The lists of routes and segments keep the entries already shown if loading more fails while you scroll. A note with a button to try again appears at the end of the list, and scrolling then loads on. Before, an error page replaced the whole list.
 - Scrolling to the end of the list of activities, routes or segments no longer discards a refresh that is running in the background. The next entries load once it is done.

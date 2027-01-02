@@ -2,6 +2,8 @@ package importer
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -17,9 +19,12 @@ import (
 // the type of the file always set, and what the file says itself.
 type photoFile struct {
 	data   []byte
+	hash   string // SHA-256
 	source PhotoMetadata
 	own    photofile.Metadata
 }
+
+func (f photoFile) size() int64 { return int64(len(f.data)) }
 
 // readPhotoFile reads what the import needs to know from the file. It takes
 // long enough to be done before the photos of the account are locked.
@@ -27,7 +32,8 @@ func readPhotoFile(data []byte, source PhotoMetadata) photoFile {
 	if source.ContentType == "" {
 		source.ContentType, _ = photofile.DetectMediaType(data, source.OriginalFilename)
 	}
-	file := photoFile{data: data, source: source}
+	sum := sha256.Sum256(data)
+	file := photoFile{data: data, hash: hex.EncodeToString(sum[:]), source: source}
 	if strings.HasPrefix(source.ContentType, "image/") {
 		file.own = photofile.ReadMetadata(data, source.ContentType)
 	}

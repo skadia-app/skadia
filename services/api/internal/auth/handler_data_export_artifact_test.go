@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -285,7 +286,11 @@ func (s *testExportShadowFS) Put(context.Context, shadowfs.FileEntry, io.Reader)
 func (s *testExportShadowFS) Get(context.Context, string, string) (io.ReadCloser, error) {
 	return io.NopCloser(strings.NewReader("")), nil
 }
-func (s *testExportShadowFS) Delete(context.Context, string, string) error   { return nil }
+func (s *testExportShadowFS) Delete(context.Context, string, string) error { return nil }
+func (s *testExportShadowFS) CheckFile(context.Context, string, string, int64) (shadowfs.FileState, error) {
+	return shadowfs.FileMissing, errors.New("not implemented")
+}
+
 func (s *testExportShadowFS) DeleteAllForUser(context.Context, string) error { return nil }
 func (s *testExportShadowFS) List(context.Context, string, *string) ([]shadowfs.FileRecord, error) {
 	return nil, nil

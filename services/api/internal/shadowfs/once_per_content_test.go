@@ -408,7 +408,7 @@ func TestActivityContentBelongsToOneOwner(t *testing.T) {
 			if again := put(a, false); again.ID == first.ID || target == "s3" && again.StoragePath == first.StoragePath {
 				t.Fatal("reused an archived object")
 			}
-			entry.QuotaCreditFileID = second.ID
+			entry.QuotaCreditFileIDs = []string{second.ID}
 			entry.ParentID = new(uuid.NewString())
 			if _, err := fs.Put(ctx, entry, bytes.NewReader(body)); !errors.Is(err, ErrOriginalOwnerGone) {
 				t.Fatalf("missing owner: %v", err)

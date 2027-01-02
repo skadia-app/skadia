@@ -14,10 +14,12 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/photofile/exiftest"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
@@ -27,7 +29,7 @@ func TestUploadMediaAutoAssignUsesActivityPhotoDedupPipeline(t *testing.T) {
 	db := &database.DB{Pool: pool}
 	userID := insertTestUser(t, pool)
 	activityA := insertMinimalActivity(t, db, userID)
-	activityB := insertMinimalActivity(t, db, userID)
+	activityB, duringB := insertActivityWithPhotoTime(t, db, userID, 100*24*time.Hour)
 	setHandlerPhotoPhashThreshold(t, pool, userID, 8)
 
 	fs := newActivityPhotoStorageTestFS(t, pool)
@@ -49,18 +51,14 @@ func TestUploadMediaAutoAssignUsesActivityPhotoDedupPipeline(t *testing.T) {
 		t.Fatalf("first ProcessPhoto status = %q, want created", created.Status)
 	}
 
-	second := pngTestImage(t, 48, 48)
-	title := "second activity"
+	second := exiftest.JPEG(t, jpegPatternTestImage(t, 48, 48, 80), duringB)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/upload/media", nil)
 	req = req.WithContext(withUserAndAdmin(req.Context(), userID, false))
 
-	result := h.autoAssignPhoto(req, userID, "activity-b.png", "image/png", second, database.ActivityTimeMatch{
-		ID:    activityB,
-		Title: &title,
-	})
+	result := h.processMediaImage(req, userID, "activity-b.jpg", "image/jpeg", second)
 
-	if result.Status != "duplicate" {
-		t.Fatalf("autoAssignPhoto status = %q, want duplicate", result.Status)
+	if result.Status != "duplicate" || *result.ActivityID != activityA {
+		t.Fatalf("upload during %s = %+v, want a duplicate of the photo on %s", activityB, result, activityA)
 	}
 	if got := handlerActiveMediaCount(t, pool, userID); got != 1 {
 		t.Fatalf("active media user_files after auto-assign duplicate = %d, want 1", got)
@@ -102,33 +100,11 @@ func TestUploadedPhotoWithoutCaptureTimeCanBeAssigned(t *testing.T) {
 	}
 }
 
-func TestMediaPhotoQueueMetadataPreservesExifFields(t *testing.T) {
-	takenAt := time.Date(2026, 5, 12, 15, 30, 0, 123, time.UTC)
-	lat, lng := 47.1, 11.2
-
-	meta := mediaPhotoQueueMetadata(&takenAt, &lat, &lng, map[string]any{
-		"candidate_ids": []string{"a", "b"},
-	})
-
-	if meta["taken_at"] != takenAt.Format(time.RFC3339Nano) {
-		t.Fatalf("taken_at metadata = %v, want %s", meta["taken_at"], takenAt.Format(time.RFC3339Nano))
-	}
-	if meta["lat"] != lat || meta["lng"] != lng {
-		t.Fatalf("gps metadata = (%v,%v), want (%f,%f)", meta["lat"], meta["lng"], lat, lng)
-	}
-	if meta["location_source"] != "exif" {
-		t.Fatalf("location_source metadata = %v, want exif", meta["location_source"])
-	}
-	if meta["candidate_ids"] == nil {
-		t.Fatal("candidate_ids metadata was not preserved")
-	}
-}
-
 func TestUploadMediaAutoAssignSkipsWhenActivityPhotoLimitReached(t *testing.T) {
 	pool := fusionTestPool(t)
 	db := &database.DB{Pool: pool}
 	userID := insertTestUser(t, pool)
-	activityID := insertMinimalActivity(t, db, userID)
+	activityID, during := insertActivityWithPhotoTime(t, db, userID, 0)
 	store := settings.NewStoreForTest(map[string]string{"limits.max_activity_photos_per_activity": "1"})
 	fs := newActivityPhotoStorageTestFS(t, pool)
 	svc := importer.NewService(db, fs, nil)
@@ -155,15 +131,13 @@ func TestUploadMediaAutoAssignSkipsWhenActivityPhotoLimitReached(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/upload/media", nil)
 	req = req.WithContext(withUserAndAdmin(req.Context(), userID, false))
-	result := h.autoAssignPhoto(req, userID, "new.jpg", "image/jpeg", jpegPatternTestImage(t, 48, 48, 90), database.ActivityTimeMatch{
-		ID: activityID,
-	})
+	result := h.processMediaImage(req, userID, "new.jpg", "image/jpeg", exiftest.JPEG(t, jpegPatternTestImage(t, 48, 48, 90), during))
 
-	if result.Status != "skipped_limit_reached" {
-		t.Fatalf("autoAssignPhoto status = %q, want skipped_limit_reached", result.Status)
+	if result.Status != "skipped_limit_reached" || *result.ActivityID != activityID {
+		t.Fatalf("upload = %+v, want skipped_limit_reached for %s", result, activityID)
 	}
 	if result.ErrorCode == nil || *result.ErrorCode != codeActivityPhotoLimitReached {
-		t.Fatalf("autoAssignPhoto error_code = %v, want %q", result.ErrorCode, codeActivityPhotoLimitReached)
+		t.Fatalf("upload error_code = %v, want %q", result.ErrorCode, codeActivityPhotoLimitReached)
 	}
 	if got := handlerActivityPhotoRowCount(t, pool, userID); got != 1 {
 		t.Fatalf("activity photo rows after skipped media upload = %d, want 1", got)
@@ -174,7 +148,7 @@ func TestUploadMediaAutoAssignReportsStorageQuotaExceededStatus(t *testing.T) {
 	pool := fusionTestPool(t)
 	db := &database.DB{Pool: pool}
 	userID := insertTestUser(t, pool)
-	activityID := insertMinimalActivity(t, db, userID)
+	_, during := insertActivityWithPhotoTime(t, db, userID, 0)
 	dir := t.TempDir()
 	fs := shadowfs.NewUnifiedShadowFS(pool, shadowfs.NewLocalBackend(dir), nil, "local", dir, shadowfs.NewSchemaRenderer(), nil, 1, "", "", "")
 	h := &Handler{
@@ -185,15 +159,13 @@ func TestUploadMediaAutoAssignReportsStorageQuotaExceededStatus(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/upload/media", nil)
 	req = req.WithContext(withUserAndAdmin(req.Context(), userID, false))
-	result := h.autoAssignPhoto(req, userID, "quota.jpg", "image/jpeg", jpegPatternTestImage(t, 48, 48, 90), database.ActivityTimeMatch{
-		ID: activityID,
-	})
+	result := h.processMediaImage(req, userID, "quota.jpg", "image/jpeg", exiftest.JPEG(t, jpegPatternTestImage(t, 48, 48, 90), during))
 
 	if result.Status != "storage_quota_exceeded" {
-		t.Fatalf("autoAssignPhoto status = %q, want storage_quota_exceeded", result.Status)
+		t.Fatalf("upload status = %q, want storage_quota_exceeded", result.Status)
 	}
 	if result.ErrorCode == nil || *result.ErrorCode != codeStorageQuotaExceeded {
-		t.Fatalf("autoAssignPhoto error_code = %v, want %q", result.ErrorCode, codeStorageQuotaExceeded)
+		t.Fatalf("upload error_code = %v, want %q", result.ErrorCode, codeStorageQuotaExceeded)
 	}
 }
 
@@ -245,7 +217,7 @@ func TestQueueMediaFileRollbackIgnoresRequestCancellation(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/upload/media", nil)
 	req = req.WithContext(withUserAndAdmin(ctx, userID, false))
 
-	result := h.queueMediaFile(req, userID, "rollback.jpg", "image/jpeg", []byte("image bytes"), "image_no_exif", nil)
+	result := h.queueMediaFile(req, userID, "rollback.pdf", "application/pdf", []byte("file bytes"), "pdf_untyped")
 	if result.Status != "error" {
 		t.Fatalf("queueMediaFile status = %q, want error", result.Status)
 	}
@@ -278,6 +250,10 @@ func (fs *cancelAfterPutShadowFS) Delete(ctx context.Context, userID, fileID str
 		fs.deleteSawCanceledContext = true
 	}
 	return nil
+}
+
+func (fs *cancelAfterPutShadowFS) CheckFile(context.Context, string, string, int64) (shadowfs.FileState, error) {
+	return shadowfs.FileMissing, errors.New("not implemented")
 }
 
 func (fs *cancelAfterPutShadowFS) DeleteAllForUser(context.Context, string) error {
@@ -330,6 +306,20 @@ func (fs *cancelAfterPutShadowFS) GetCompanionAt(context.Context, string) ([]byt
 
 func (fs *cancelAfterPutShadowFS) DeleteCompanionAt(context.Context, string) error {
 	return errors.New("not implemented")
+}
+
+// insertActivityWithPhotoTime adds an activity of half an hour and returns what
+// a camera writes to a photo taken during it.
+func insertActivityWithPhotoTime(t *testing.T, db *database.DB, userID string, ago time.Duration) (string, exiftest.Tags) {
+	t.Helper()
+	start := time.Now().UTC().Truncate(time.Second).Add(-ago)
+	activity, err := db.InsertActivity(t.Context(), userID, &model.ActivityData{
+		SportType: "cycling", StartedAt: start, EndedAt: start.Add(30 * time.Minute), FileHash: uuid.NewString(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return activity.ID, exiftest.Tags{Original: start.Add(10 * time.Minute).Format("2006:01:02 15:04:05"), OriginalOffset: "+00:00"}
 }
 
 func setHandlerPhotoPhashThreshold(t *testing.T, pool *pgxpool.Pool, userID string, threshold int) {

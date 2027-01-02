@@ -293,7 +293,8 @@
       "assignFailed": "Erreur lors de l'affectation",
       "resolveConflictFailed": "Le conflit n'a pas pu être résolu",
       "invalidSportTuple": "Ce sport ne peut pas être appliqué tel quel. Choisis un sport précis.",
-      "loadFailed": "Erreur lors du chargement de la file."
+      "loadFailed": "Erreur lors du chargement de la file.",
+      "photoQuestionClosed": "Cette photo a été affectée ou ignorée entre-temps."
     },
     "page": {
       "title": "Imports non résolus",

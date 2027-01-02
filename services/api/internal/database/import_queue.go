@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -38,12 +39,38 @@ func (i ImportQueueItem) SportQuestion() *model.SportConflictMeta {
 	return model.ParseSportConflictMeta(raw)
 }
 
+const importQueueColumns = `id, user_id, queue_type, status, original_filename, content_type,
+		       file_size_bytes, storage_backend, storage_path, metadata, created_at, resolved_at`
+
+func scanImportQueueItem(row pgx.Row) (ImportQueueItem, error) {
+	var item ImportQueueItem
+	var metaRaw []byte
+	if err := row.Scan(
+		&item.ID, &item.UserID, &item.QueueType, &item.Status,
+		&item.OriginalFilename, &item.ContentType,
+		&item.FileSizeBytes, &item.StorageBackend, &item.StoragePath,
+		&metaRaw, &item.CreatedAt, &item.ResolvedAt,
+	); err != nil {
+		return ImportQueueItem{}, err
+	}
+	if metaRaw != nil {
+		_ = json.Unmarshal(metaRaw, &item.Metadata)
+	}
+	if item.Metadata == nil {
+		item.Metadata = map[string]any{}
+	}
+	return item, nil
+}
+
+func collectImportQueueItems(rows pgx.Rows) ([]ImportQueueItem, error) {
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (ImportQueueItem, error) { return scanImportQueueItem(row) })
+}
+
 // ListImportQueue returns all queue items for the user, optionally filtered by status.
 // status="" or status="all" returns all items.
 func (db *DB) ListImportQueue(ctx context.Context, userID, status string) ([]ImportQueueItem, error) {
 	query := `
-		SELECT id, user_id, queue_type, status, original_filename, content_type,
-		       file_size_bytes, storage_backend, storage_path, metadata, created_at, resolved_at
+		SELECT ` + importQueueColumns + `
 		FROM import_queue
 		WHERE user_id = $1`
 	args := []any{userID}
@@ -58,29 +85,7 @@ func (db *DB) ListImportQueue(ctx context.Context, userID, status string) ([]Imp
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	items := make([]ImportQueueItem, 0)
-	for rows.Next() {
-		var item ImportQueueItem
-		var metaRaw []byte
-		if err := rows.Scan(
-			&item.ID, &item.UserID, &item.QueueType, &item.Status,
-			&item.OriginalFilename, &item.ContentType,
-			&item.FileSizeBytes, &item.StorageBackend, &item.StoragePath,
-			&metaRaw, &item.CreatedAt, &item.ResolvedAt,
-		); err != nil {
-			return nil, err
-		}
-		if metaRaw != nil {
-			_ = json.Unmarshal(metaRaw, &item.Metadata)
-		}
-		if item.Metadata == nil {
-			item.Metadata = map[string]any{}
-		}
-		items = append(items, item)
-	}
-	return items, rows.Err()
+	return collectImportQueueItems(rows)
 }
 
 // CountPendingImportQueue returns the number of pending items for the user.
@@ -94,7 +99,12 @@ func (db *DB) CountPendingImportQueue(ctx context.Context, userID string) (int, 
 }
 
 // CreateImportQueueItem inserts a new item and returns its generated ID.
+// A question about a photo comes from CreatePhotoQuestion instead.
 func (db *DB) CreateImportQueueItem(ctx context.Context, item ImportQueueItem) (string, error) {
+	return insertImportQueueItem(ctx, db.Pool, item)
+}
+
+func insertImportQueueItem(ctx context.Context, q Querier, item ImportQueueItem) (string, error) {
 	id := uuid.New().String()
 
 	metaJSON, err := json.Marshal(item.Metadata)
@@ -102,7 +112,7 @@ func (db *DB) CreateImportQueueItem(ctx context.Context, item ImportQueueItem) (
 		metaJSON = []byte("{}")
 	}
 
-	_, err = db.Pool.Exec(ctx, `
+	_, err = q.Exec(ctx, `
 		INSERT INTO import_queue
 			(id, user_id, queue_type, status, original_filename, content_type,
 			 file_size_bytes, storage_backend, storage_path, metadata)
@@ -117,105 +127,84 @@ func (db *DB) CreateImportQueueItem(ctx context.Context, item ImportQueueItem) (
 // When status is 'dismissed', the corresponding import_log entry (linked via
 // metadata->>'queue_id') is flipped from 'queued' to 'skipped' in the same
 // transaction so the UI reflects the dismissal immediately.
+// For a question about a photo that no longer waits, see keepClosedPhotoQuestion.
 func (db *DB) UpdateImportQueueStatus(ctx context.Context, id, userID, status string, resolvedAt *time.Time) error {
-	if status != "dismissed" {
-		_, err := db.Pool.Exec(ctx, `
+	err := pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if err := keepClosedPhotoQuestion(ctx, tx, id, userID, status); err != nil {
+			return err
+		}
+		if status == "dismissed" {
+			if err := ignoreQueuedPhoto(ctx, tx, id, userID); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `
 			UPDATE import_queue
 			SET status = $1, resolved_at = $2
-			WHERE id = $3 AND user_id = $4
-		`, status, resolvedAt, id, userID)
-		return err
-	}
-
-	tx, err := db.Pool.Begin(ctx)
+			WHERE id = $3 AND user_id = $4`,
+			status, resolvedAt, id, userID,
+		); err != nil {
+			return err
+		}
+		if status == "dismissed" {
+			return skipQueuedLogEntries(ctx, tx, id, userID)
+		}
+		return nil
+	})
 	if err != nil {
-		return fmt.Errorf("dismiss queue: begin tx: %w", err)
+		return fmt.Errorf("update queue status: %w", err)
 	}
-	defer tx.Rollback(ctx)
-
-	if err := ignoreQueuedPhoto(ctx, tx, id, userID); err != nil {
-		return fmt.Errorf("dismiss queue: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE import_queue
-		SET status = $1, resolved_at = $2
-		WHERE id = $3 AND user_id = $4`,
-		status, resolvedAt, id, userID,
-	); err != nil {
-		return fmt.Errorf("dismiss queue: update queue: %w", err)
-	}
-
-	if _, err := tx.Exec(ctx, `
-		UPDATE import_log
-		SET status = 'skipped', updated_at = NOW()
-		WHERE user_id = $1
-		  AND status = 'queued'
-		  AND metadata->>'queue_id' = $2`,
-		userID, id,
-	); err != nil {
-		return fmt.Errorf("dismiss queue: update log: %w", err)
-	}
-
-	return tx.Commit(ctx)
+	return nil
 }
 
-// DeleteImportQueueItem hard-deletes an item (dismiss). Imports do not ask
-// about a discarded photo again.
-func (db *DB) DeleteImportQueueItem(ctx context.Context, id, userID string) error {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("delete queue: begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
-	if err := ignoreQueuedPhoto(ctx, tx, id, userID); err != nil {
-		return fmt.Errorf("delete queue: %w", err)
-	}
-	// The item before its log entry, in the same order as an assignment.
-	if _, err := tx.Exec(ctx,
-		`DELETE FROM import_queue WHERE id = $1 AND user_id = $2`,
-		id, userID,
-	); err != nil {
-		return fmt.Errorf("delete queue: delete item: %w", err)
-	}
-
-	if _, err := tx.Exec(ctx, `
+// skipQueuedLogEntries ends the entries of the import log that wait for a
+// discarded item.
+func skipQueuedLogEntries(ctx context.Context, tx pgx.Tx, id, userID string) error {
+	_, err := tx.Exec(ctx, `
 		UPDATE import_log
 		SET status = 'skipped', updated_at = NOW()
 		WHERE user_id = $1
 		  AND status = 'queued'
 		  AND metadata->>'queue_id' = $2`,
-		userID, id,
-	); err != nil {
-		return fmt.Errorf("delete queue: update log: %w", err)
-	}
+		userID, id)
+	return err
+}
 
-	return tx.Commit(ctx)
+// DeleteImportQueueItem hard-deletes an item (dismiss) and returns the files
+// stored for it, which the caller deletes. Imports do not ask about a discarded
+// photo again. For a question about a photo that no longer waits, see
+// keepClosedPhotoQuestion. An item that is gone already is no error.
+func (db *DB) DeleteImportQueueItem(ctx context.Context, id, userID string) (fileIDs []string, err error) {
+	// The item before its log entry, in the same order as an assignment. Its
+	// files can have changed until now.
+	var metadata map[string]any
+	err = pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		if err := keepClosedPhotoQuestion(ctx, tx, id, userID, "dismissed"); err != nil {
+			return err
+		}
+		if err := ignoreQueuedPhoto(ctx, tx, id, userID); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx,
+			`DELETE FROM import_queue WHERE id = $1 AND user_id = $2 RETURNING COALESCE(metadata, '{}')`,
+			id, userID,
+		).Scan(&metadata); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		return skipQueuedLogEntries(ctx, tx, id, userID)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("delete queue item: %w", err)
+	}
+	return queueFileIDs(metadata), nil
 }
 
 // GetImportQueueItem returns a single item by ID for the given user.
 func (db *DB) GetImportQueueItem(ctx context.Context, id, userID string) (*ImportQueueItem, error) {
-	var item ImportQueueItem
-	var metaRaw []byte
-	err := db.Pool.QueryRow(ctx, `
-		SELECT id, user_id, queue_type, status, original_filename, content_type,
-		       file_size_bytes, storage_backend, storage_path, metadata, created_at, resolved_at
-		FROM import_queue
-		WHERE id = $1 AND user_id = $2
-	`, id, userID).Scan(
-		&item.ID, &item.UserID, &item.QueueType, &item.Status,
-		&item.OriginalFilename, &item.ContentType,
-		&item.FileSizeBytes, &item.StorageBackend, &item.StoragePath,
-		&metaRaw, &item.CreatedAt, &item.ResolvedAt,
-	)
+	item, err := scanImportQueueItem(db.Pool.QueryRow(ctx,
+		`SELECT `+importQueueColumns+` FROM import_queue WHERE id = $1 AND user_id = $2`, id, userID))
 	if err != nil {
 		return nil, err
-	}
-	if metaRaw != nil {
-		_ = json.Unmarshal(metaRaw, &item.Metadata)
-	}
-	if item.Metadata == nil {
-		item.Metadata = map[string]any{}
 	}
 	return &item, nil
 }
@@ -268,15 +257,7 @@ func (db *DB) ResolveImportQueueItem(ctx context.Context, id, userID, activityID
 	return db.resolveImportQueueItem(ctx, id, userID, activityID, false, false)
 }
 
-// ErrPhotoImportQueueNotPending means an assignment no longer has a pending photo to resolve.
-var ErrPhotoImportQueueNotPending = errors.New("photo queue item is no longer pending")
-
-// PhotoQueueTypes are the queue types of a photo that waits for an activity:
-// uploaded without a capture time, uploaded without exactly one matching
-// activity, and imported without an activity.
-var PhotoQueueTypes = []string{"image_no_exif", "image_ambiguous", "image_no_match"}
-
-// ResolvePendingPhotoImportQueueItem acknowledges exactly one pending unmatched photo.
+// ResolvePendingPhotoImportQueueItem acknowledges exactly one pending photo.
 // A missing or already handled item leaves both the queue and its import log untouched.
 // notStored means Skadia kept a nearly identical photo instead of this file;
 // imports then do not ask about the file again.

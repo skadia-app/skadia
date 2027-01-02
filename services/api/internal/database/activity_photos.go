@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -110,6 +111,7 @@ func (db *DB) UpdateActivityPhotoLocation(ctx context.Context, id, userID string
 // multisport recording or, by its time, to one of its legs, to the leg the
 // service lists it for. A photo that got there in another way stays: one
 // uploaded under another name, and one the user assigned in the import queue.
+// A question that was closed on its own says nothing about the user.
 func (db *DB) MoveImportedPhotoToLeg(ctx context.Context, userID, photoID, legID, filename string) (moved bool, err error) {
 	tag, err := db.Pool.Exec(ctx, `
 		UPDATE activity_photos p SET activity_id = leg.id
@@ -120,7 +122,8 @@ func (db *DB) MoveImportedPhotoToLeg(ctx context.Context, userID, photoID, legID
 			AND p.activity_id = holder.id AND p.source_activity_id IS NULL AND p.original_filename = $4
 			AND NOT EXISTS (
 				SELECT 1 FROM import_queue q
-				WHERE q.user_id = $1 AND q.queue_type = ANY($5) AND q.status = 'resolved' AND q.original_filename = $4)`,
+				WHERE q.user_id = $1 AND q.queue_type = ANY($5) AND q.status = 'resolved' AND q.original_filename = $4
+					AND q.metadata->>'auto_closed' IS NULL)`,
 		userID, photoID, legID, filename, PhotoQueueTypes)
 	if err != nil {
 		return false, fmt.Errorf("move photo to leg: %w", err)
@@ -380,21 +383,6 @@ func (db *DB) ActivityPhotoExistsBySizeAndHash(ctx context.Context, userID strin
 	err := db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM activity_photos
   WHERE user_id=$1 AND file_size_bytes=$2 AND file_hash=$3)`, userID, size, hash).Scan(&exists)
 	return exists, err
-}
-
-// PhotoNeedsNoQuestion reports whether the user has the photo on an activity,
-// is still to choose one for it in the import queue or is not to be asked
-// about it again.
-func (db *DB) PhotoNeedsNoQuestion(ctx context.Context, userID string, size int64, hash string) (bool, error) {
-	var known bool
-	err := db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM activity_photos
-  WHERE user_id=$1 AND file_size_bytes=$2 AND file_hash=$3 AND activity_id IS NOT NULL)
- OR EXISTS(SELECT 1 FROM import_queue q
-  JOIN user_files f ON f.user_id=q.user_id AND f.id::text=q.metadata->>'file_store_id'
-  WHERE q.user_id=$1 AND q.queue_type='image_no_match' AND q.status='pending'
-    AND f.size_bytes=$2 AND f.file_hash=$3)
- OR EXISTS(SELECT 1 FROM import_ignored_photos WHERE user_id=$1 AND file_hash=$3)`, userID, size, hash).Scan(&known)
-	return known, err
 }
 
 // PhotoFeedRow ist ein internes Scan-Ziel für ListPhotoFeed.
@@ -669,68 +657,50 @@ type PhotoHashRow struct {
 	LocationSource *string
 }
 
+// photoHashColumns are the fields of a PhotoHashRow in their order.
+const photoHashColumns = `id, COALESCE(activity_id::text, ''), COALESCE(file_id::text, ''),
+	phash, width, height, taken_at, lat, lng, location_source`
+
 // GetActivityPhotoHashes returns photo IDs and pHashes for an activity (for pHash comparison).
 func (db *DB) GetActivityPhotoHashes(ctx context.Context, activityID string) ([]PhotoHashRow, error) {
 	rows, err := db.Pool.Query(ctx,
-		`SELECT id, COALESCE(activity_id::text, ''), COALESCE(file_id::text, ''), phash, width, height, taken_at, lat, lng, location_source
-			 FROM activity_photos
+		`SELECT `+photoHashColumns+` FROM activity_photos
 			 WHERE activity_id = $1 AND phash IS NOT NULL`,
 		activityID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var result []PhotoHashRow
-	for rows.Next() {
-		var r PhotoHashRow
-		if err := rows.Scan(&r.ID, &r.ActivityID, &r.FileID, &r.PHash, &r.Width, &r.Height, &r.TakenAt, &r.Lat, &r.Lng, &r.LocationSource); err != nil {
-			return nil, err
-		}
-		result = append(result, r)
-	}
-	return result, rows.Err()
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[PhotoHashRow])
 }
 
 // GetUserActivityPhotoHashes returns all pHash-backed activity photos for a user.
 func (db *DB) GetUserActivityPhotoHashes(ctx context.Context, userID string) ([]PhotoHashRow, error) {
 	rows, err := db.Pool.Query(ctx,
-		`SELECT id, COALESCE(activity_id::text, ''), COALESCE(file_id::text, ''), phash, width, height, taken_at, lat, lng, location_source
-				 FROM activity_photos
-				 WHERE user_id = $1 AND activity_id IS NOT NULL AND phash IS NOT NULL`,
+		`SELECT `+photoHashColumns+` FROM activity_photos
+			 WHERE user_id = $1 AND activity_id IS NOT NULL AND phash IS NOT NULL`,
 		userID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var result []PhotoHashRow
-	for rows.Next() {
-		var r PhotoHashRow
-		if err := rows.Scan(&r.ID, &r.ActivityID, &r.FileID, &r.PHash, &r.Width, &r.Height, &r.TakenAt, &r.Lat, &r.Lng, &r.LocationSource); err != nil {
-			return nil, err
-		}
-		result = append(result, r)
-	}
-	return result, rows.Err()
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[PhotoHashRow])
 }
 
 // GetActivityPhotoByHash returns the existing user-wide exact duplicate photo, if any.
 func (db *DB) GetActivityPhotoByHash(ctx context.Context, userID, hash string) (*PhotoHashRow, error) {
-	var r PhotoHashRow
-	err := db.Pool.QueryRow(ctx,
-		`SELECT id, COALESCE(activity_id::text, ''), COALESCE(file_id::text, ''), phash, width, height, taken_at, lat, lng, location_source
-			 FROM activity_photos
+	rows, err := db.Pool.Query(ctx,
+		`SELECT `+photoHashColumns+` FROM activity_photos
 			 WHERE user_id = $1 AND file_hash = $2
 			 ORDER BY created_at DESC
 			 LIMIT 1`,
-		userID, hash,
-	).Scan(&r.ID, &r.ActivityID, &r.FileID, &r.PHash, &r.Width, &r.Height, &r.TakenAt, &r.Lat, &r.Lng, &r.LocationSource)
+		userID, hash)
 	if err != nil {
-		if err == pgx.ErrNoRows {
-			return nil, nil
-		}
 		return nil, err
 	}
-	return &r, nil
+	photo, err := pgx.CollectExactlyOneRow(rows, pgx.RowToAddrOfStructByPos[PhotoHashRow])
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return photo, err
 }
 
 // UpdateActivityPhotoPHash updates the pHash for a photo.

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Match the one-minute budget for detached multi-file activity cleanup.
@@ -31,14 +33,15 @@ func runQueuedPhotoCleanup(ctx context.Context, cleanup func(context.Context) er
 	return cleanupCtx.Err()
 }
 
-func (s *Service) cleanupResolvedQueuedPhoto(ctx context.Context, userID, originalID, thumbID string) error {
+func (s *Service) cleanupResolvedQueuedPhoto(ctx context.Context, userID string, fileIDs ...string) error {
 	return runQueuedPhotoCleanup(ctx, func(cleanupCtx context.Context) error {
 		var cleanupErr error
-		for _, fileID := range []string{originalID, thumbID} {
+		for _, fileID := range fileIDs {
 			if fileID == "" {
 				continue
 			}
-			if err := s.ShadowFS.Delete(cleanupCtx, userID, fileID); err != nil {
+			// A file without a record is gone already.
+			if err := s.ShadowFS.Delete(cleanupCtx, userID, fileID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("delete queued photo file %s: %w", fileID, err))
 			}
 		}

@@ -3,7 +3,6 @@ package database
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"log/slog"
 	"time"
 
@@ -92,6 +91,15 @@ func (t *ImportTracker) SetStartedAt(ctx context.Context, at time.Time) {
 	}
 }
 
+// importOutcomeTimeout limits how long writing the outcome of an import takes.
+const importOutcomeTimeout = 30 * time.Second
+
+// outcomeContext lets an entry get its outcome although the request or job has
+// been canceled meanwhile. Otherwise it would stay in progress forever.
+func outcomeContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), importOutcomeTimeout)
+}
+
 // Queued marks the entry as 'queued' — a terminal status for files stored in
 // import_queue awaiting manual type/activity assignment. Unlike 'pending',
 // this is NOT picked up by useImportQueue (which polls 'pending,processing'),
@@ -102,17 +110,9 @@ func (t *ImportTracker) Queued(ctx context.Context, queueID string) {
 	if t.logID == "" {
 		return
 	}
-	elapsed := int(time.Since(t.start).Milliseconds())
-	meta, _ := json.Marshal(map[string]string{"queue_id": queueID})
-	_, err := t.db.Pool.Exec(ctx, `
-		UPDATE import_log
-		SET status = 'queued',
-		    duration_ms = $2,
-		    metadata = COALESCE(metadata, '{}'::jsonb) || $3::jsonb
-		WHERE id = $1`,
-		t.logID, elapsed, meta,
-	)
-	if err != nil {
+	ctx, cancel := outcomeContext(ctx)
+	defer cancel()
+	if err := t.queueTx(ctx, t.db.Pool, queueID); err != nil {
 		slog.Warn("import_log: failed to set queued", "id", t.logID, "reason", importdiag.LogReason(err))
 	}
 }
@@ -183,6 +183,8 @@ func (t *ImportTracker) CompletedWithWarning(ctx context.Context, activityID str
 	if activityID != "" {
 		actPtr = &activityID
 	}
+	ctx, cancel := outcomeContext(ctx)
+	defer cancel()
 	if err := t.db.UpdateImportLogStatus(ctx, t.logID, "completed", msg, actPtr, &elapsed); err != nil {
 		slog.Warn("import_log: failed to set completed", "id", t.logID, "reason", importdiag.LogReason(err))
 	}
@@ -202,6 +204,8 @@ func (t *ImportTracker) Skipped(ctx context.Context, reason string, activityID *
 	if reason != "" {
 		reasonPtr = new(importdiag.SkipReason(reason))
 	}
+	ctx, cancel := outcomeContext(ctx)
+	defer cancel()
 	_, err := t.db.Pool.Exec(ctx, `
 		UPDATE import_log
 		SET status = 'skipped', activity_id = $2, skip_reason = $3, duration_ms = $4
@@ -221,6 +225,8 @@ func (t *ImportTracker) Error(ctx context.Context, err error) {
 	}
 	elapsed := int(time.Since(t.start).Milliseconds())
 	msg := importdiag.SafeErrorReason(err)
+	ctx, cancel := outcomeContext(ctx)
+	defer cancel()
 	if dbErr := t.db.UpdateImportLogStatus(ctx, t.logID, "error", &msg, nil, &elapsed); dbErr != nil {
 		slog.Warn("import_log: failed to set error", "id", t.logID, "reason", importdiag.LogReason(dbErr))
 	}

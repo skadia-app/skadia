@@ -293,7 +293,8 @@
       "assignFailed": "Errore durante l'assegnazione",
       "resolveConflictFailed": "Impossibile risolvere il conflitto",
       "invalidSportTuple": "Questo sport non può essere applicato così com'è. Scegli uno sport specifico.",
-      "loadFailed": "Errore nel caricamento della coda."
+      "loadFailed": "Errore nel caricamento della coda.",
+      "photoQuestionClosed": "Nel frattempo questa foto è stata assegnata o scartata."
     },
     "page": {
       "title": "Importazioni irrisolte",

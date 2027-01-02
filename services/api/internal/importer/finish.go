@@ -38,7 +38,7 @@ func OriginalFileStore(fs shadowfs.ShadowFS, entry shadowfs.FileEntry, content [
 		if owner != "" {
 			file.ParentType, file.ParentID = new("activity"), &owner
 			file.OncePerContent, file.DistinctUpload = true, true
-			file.QuotaCreditFileID = previous
+			file.QuotaCreditFileIDs = []string{previous}
 		}
 		return fs.Put(ctx, file, bytes.NewReader(content))
 	}

@@ -4,12 +4,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '@/api/client'
 import type { ImportQueueItem } from '@/api/importQueue'
+import { fetchActivities } from '@/api/activities'
 import { i18n } from '@/i18n/i18n'
 import ImportQueueTab from '../ImportQueueTab'
 
 const mocks = vi.hoisted(() => ({
   fetchImportQueue: vi.fn(),
+  assignQueueItem: vi.fn(),
   patchQueueItem: vi.fn(),
   deleteQueueItem: vi.fn(),
   downloadQueueFile: vi.fn(),
@@ -23,7 +26,7 @@ vi.mock('@/providers/UserProvider', () => ({ useUser: () => ({ locale: 'en', uni
 
 vi.mock('@/api/importQueue', () => ({
   fetchImportQueue: mocks.fetchImportQueue,
-  assignQueueItem: vi.fn(),
+  assignQueueItem: mocks.assignQueueItem,
   patchQueueItem: mocks.patchQueueItem,
   deleteQueueItem: mocks.deleteQueueItem,
   resolvePdfQueueItem: vi.fn(),
@@ -32,6 +35,8 @@ vi.mock('@/api/importQueue', () => ({
   fetchIgnoredPhotoCount: mocks.fetchIgnoredPhotoCount,
   clearIgnoredPhotos: mocks.clearIgnoredPhotos,
 }))
+
+vi.mock('@/api/activities', () => ({ fetchActivities: vi.fn(async () => ({ activities: [] })) }))
 
 vi.mock('@/api/gear', () => ({ fetchGear: vi.fn(async () => []) }))
 
@@ -139,6 +144,52 @@ describe('ImportQueueTab triage', () => {
     askAgain()
     await waitFor(() => expect(screen.queryByText(/no longer ask about/)).not.toBeInTheDocument())
     expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }))
+  })
+
+  it.each(['image_ambiguous', 'image_no_match'] as const)('removes a %s answered in another window', async type => {
+    vi.mocked(fetchActivities).mockResolvedValue({
+      activities: [{ id: 'ride', title: 'Synthetic ride', sport_type: 'cycling', started_at: '2031-05-04T09:00:00Z' }],
+    } as never)
+    const candidates = [{ activity_id: 'ride', activity_title: 'Synthetic ride', started_at: '2031-05-04T09:00:00Z' }]
+    renderQueue([queueItem('photo', type, { metadata: { ambiguous_candidates: candidates } })])
+    const choose = async () => {
+      if (type === 'image_no_match') fireEvent.focus(await screen.findByRole('textbox'))
+      const choice = await screen.findByRole('button', { name: /Synthetic ride/ })
+      fireEvent.mouseDown(choice)
+      fireEvent.click(choice)
+      fireEvent.click(screen.getByRole('button', { name: 'Assign' }))
+    }
+    mocks.assignQueueItem.mockRejectedValueOnce(new ApiError(500, 'synthetic'))
+    await choose()
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(mocks.addToast).not.toHaveBeenCalled()
+
+    mocks.assignQueueItem.mockRejectedValueOnce(new ApiError(409, 'synthetic', { code: 'photo_question_closed' }))
+    mocks.fetchImportQueue.mockResolvedValue([])
+    fireEvent.click(screen.getByRole('button', { name: 'Assign' }))
+    expect(await screen.findByText('No open items')).toBeInTheDocument()
+    expect(mocks.assignQueueItem).toHaveBeenLastCalledWith('photo', 'ride')
+    expect(mocks.addToast).toHaveBeenCalledWith({
+      type: 'info',
+      title: 'This photo has been assigned or discarded in the meantime.',
+    })
+  })
+
+  it('removes a photo that can no longer be discarded', async () => {
+    mocks.deleteQueueItem.mockRejectedValueOnce(new ApiError(500, 'synthetic'))
+    renderQueue([queueItem('photo', 'image_no_match')])
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(mocks.addToast).not.toHaveBeenCalled()
+
+    mocks.deleteQueueItem.mockRejectedValueOnce(new ApiError(409, 'synthetic', { code: 'photo_question_closed' }))
+    mocks.fetchImportQueue.mockResolvedValue([])
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(await screen.findByText('No open items')).toBeInTheDocument()
+    expect(mocks.addToast).toHaveBeenCalledWith({
+      type: 'info',
+      title: 'This photo has been assigned or discarded in the meantime.',
+    })
   })
 
   it('filters by type and returns to all entries when the last one of a type is done', async () => {

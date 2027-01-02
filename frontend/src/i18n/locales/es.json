@@ -293,7 +293,8 @@
       "assignFailed": "Error al asignar",
       "resolveConflictFailed": "No se pudo resolver el conflicto",
       "invalidSportTuple": "Este deporte no se puede aplicar tal cual. Elige un deporte concreto.",
-      "loadFailed": "Error al cargar la cola."
+      "loadFailed": "Error al cargar la cola.",
+      "photoQuestionClosed": "Entretanto, esta foto se ha asignado o descartado."
     },
     "page": {
       "title": "Importaciones sin resolver",

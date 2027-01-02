@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -37,13 +38,14 @@ func newQueuedPhoto(t *testing.T, db *DB, queueType string) (userID, queueID str
 	return userID, queueID
 }
 
+// Every discarded photo counts, other files do not.
 func TestOnlyDiscardedImportPhotosAreIgnored(t *testing.T) {
 	db := &DB{Pool: testdb.Open(t)}
 	for queueType, want := range map[string]int{
-		"image_no_match": 1, "image_no_exif": 0, "image_ambiguous": 0, "pdf_untyped": 0, "duplicate": 0,
+		"image_no_match": 1, "image_no_exif": 1, "image_ambiguous": 1, "pdf_untyped": 0, "duplicate": 0,
 	} {
 		userID, queueID := newQueuedPhoto(t, db, queueType)
-		if err := db.DeleteImportQueueItem(t.Context(), queueID, userID); err != nil {
+		if _, err := db.DeleteImportQueueItem(t.Context(), queueID, userID); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := db.CountIgnoredImportPhotos(t.Context(), userID); err != nil || got != want {
@@ -52,15 +54,29 @@ func TestOnlyDiscardedImportPhotosAreIgnored(t *testing.T) {
 	}
 }
 
-// A discard that arrives while the photo is being assigned waits for the
-// assignment, without a deadlock, and then finds nothing left to remember.
-func TestDiscardDuringAssignmentIsNotIgnored(t *testing.T) {
-	for _, queueType := range PhotoQueueTypes {
-		t.Run(queueType, func(t *testing.T) { discardDuringAssignment(t, queueType) })
+// Who discards or reopens a question while the photo is being assigned waits for
+// the assignment, without a deadlock, and then leaves the question as it is.
+func TestAssignedPhotoQuestionStaysClosed(t *testing.T) {
+	setStatus := func(status string) func(context.Context, *DB, string, string) error {
+		return func(ctx context.Context, db *DB, queueID, userID string) error {
+			return db.UpdateImportQueueStatus(ctx, queueID, userID, status, nil)
+		}
+	}
+	for name, change := range map[string]func(context.Context, *DB, string, string) error{
+		"delete": func(ctx context.Context, db *DB, queueID, userID string) error {
+			_, err := db.DeleteImportQueueItem(ctx, queueID, userID)
+			return err
+		},
+		"dismiss": setStatus("dismissed"),
+		"reopen":  setStatus("pending"),
+	} {
+		for _, queueType := range PhotoQueueTypes {
+			t.Run(name+" "+queueType, func(t *testing.T) { changeDuringAssignment(t, queueType, change) })
+		}
 	}
 }
 
-func discardDuringAssignment(t *testing.T, queueType string) {
+func changeDuringAssignment(t *testing.T, queueType string, change func(ctx context.Context, db *DB, queueID, userID string) error) {
 	db := &DB{Pool: testdb.Open(t)}
 	ctx := t.Context()
 	userID, queueID := newQueuedPhoto(t, db, queueType)
@@ -79,21 +95,20 @@ func discardDuringAssignment(t *testing.T, queueType string) {
 	if _, err := assignment.Exec(ctx, `UPDATE import_queue SET status = 'resolved' WHERE id = $1`, queueID); err != nil {
 		t.Fatal(err)
 	}
-	discarded := make(chan error, 1)
-	go func() { discarded <- db.DeleteImportQueueItem(ctx, queueID, userID) }()
+	changed := make(chan error, 1)
+	go func() { changed <- change(ctx, db, queueID, userID) }()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		var waiting bool
 		if err := db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
 			WHERE datname = current_database() AND wait_event_type = 'Lock'
-			  AND (query LIKE '%import_ignored_photos%' OR query LIKE '%DELETE FROM import_queue%')
-			  AND pid <> pg_backend_pid())`).Scan(&waiting); err != nil {
+			  AND $1 = ANY(pg_blocking_pids(pid)))`, assignment.Conn().PgConn().PID()).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("the discard does not wait for the assignment")
+			t.Fatal("the change does not wait for the assignment")
 		}
 	}
 	if _, err := assignment.Exec(ctx, `UPDATE import_log SET status = 'completed' WHERE id = $1`, logID); err != nil {
@@ -102,8 +117,11 @@ func discardDuringAssignment(t *testing.T, queueType string) {
 	if err := assignment.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-discarded; err != nil {
-		t.Fatal(err)
+	if err := <-changed; !errors.Is(err, ErrPhotoImportQueueNotPending) {
+		t.Errorf("change = %v, want %v", err, ErrPhotoImportQueueNotPending)
+	}
+	if item, err := db.GetImportQueueItem(ctx, queueID, userID); err != nil || item.Status != "resolved" {
+		t.Errorf("question = %+v, %v, want it to stay resolved", item, err)
 	}
 	if got, err := db.CountIgnoredImportPhotos(ctx, userID); err != nil || got != 0 {
 		t.Fatalf("ignored photos = %d, error %v, want 0", got, err)

@@ -23,8 +23,8 @@ read a GET /api/v1/custom-maps/$map$/markers/$marker$/image 200 has=image/ forei
 write b POST /api/v1/custom-maps 201 other=id -- {"name":"Synthetic other"}
 send b GET /api/v1/custom-maps/$other$/markers/$marker$/image 404 owner=a foreign=404
 
-# Imports.
-write a POST /api/v1/upload/media 200 -- @png files
+# Imports. A picture that is on no activity yet, so that it waits for an answer.
+write a POST /api/v1/upload/media 200 -- @png files 12
 rows a imports.sql
 read a GET /api/v1/import-queue 200 queued=0.id has=synthetic.png
 read a GET /api/v1/import-queue/count 200 has=:2
@@ -71,10 +71,10 @@ write a DELETE /api/v1/activities/$ride$/photos/$photo$ 204 foreign=404
 # What waits for a decision after an upload.
 write b POST /api/v1/upload/media 200 -- @png files
 read b GET /api/v1/import-queue 200 waiting=0.id has=synthetic.png
-send b POST /api/v1/import-queue/$waiting$/assign 404 owner=a foreign=500 -- {"activity_id":"$act$"}
+send b POST /api/v1/import-queue/$waiting$/assign 404 owner=a foreign=409 -- {"activity_id":"$act$"}
 write a POST /api/v1/import-queue/$queued$/assign 201 foreign=404 -- {"activity_id":"$act$"}
-write a PATCH /api/v1/import-queue/$queued$ 204 foreign=204 -- {"status":"pending"}
-write a DELETE /api/v1/import-queue/$queued$ 204 foreign=204
+write b PATCH /api/v1/import-queue/$waiting$ 204 foreign=204 -- {"status":"dismissed"}
+write b DELETE /api/v1/import-queue/$waiting$ 204 foreign=204
 write a DELETE /api/v1/import-queue/ignored-photos 204
 write a POST /api/v1/import-queue/resolve-settled 200
 write a POST /api/v1/gear 201 bike=id -- {"name":"Synthetic bike","type":"bike"}

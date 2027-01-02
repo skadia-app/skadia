@@ -79,6 +79,11 @@ export function isImportUploadBusy(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409 && error.json?.code === 'import_upload_busy'
 }
 
+/** The photo question was answered, closed or discarded in the meantime. */
+export function isPhotoQuestionClosed(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.json?.code === 'photo_question_closed'
+}
+
 function courseReason(value: string) {
   const prefix = 'invalid segment course: '
   return value.startsWith(prefix) ? segmentCourseReason(value.slice(prefix.length)) : undefined

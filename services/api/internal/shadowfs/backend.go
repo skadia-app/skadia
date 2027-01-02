@@ -30,6 +30,11 @@ type StorageBackend interface {
 	// Exists checks if a file exists.
 	Exists(ctx context.Context, path string, opts *BackendOpts) (bool, error)
 
+	// Size returns the size of a file, or ErrNotFound if the storage answered
+	// that it does not have it. A storage that is not there itself, such as a
+	// library that is not mounted or a missing bucket, is another error.
+	Size(ctx context.Context, path string, opts *BackendOpts) (int64, error)
+
 	// ListFunc iterates all object paths under a prefix, calling fn for each.
 	// Streaming — no unbounded []string. Stops on first fn error.
 	ListFunc(ctx context.Context, prefix string, opts *BackendOpts, fn func(path string) error) error

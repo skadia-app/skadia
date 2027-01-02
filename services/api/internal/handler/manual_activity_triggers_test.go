@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -91,7 +92,11 @@ func (m *handlerTestShadowFS) Put(ctx context.Context, entry shadowfs.FileEntry,
 func (m *handlerTestShadowFS) Get(_ context.Context, _, _ string) (io.ReadCloser, error) {
 	return io.NopCloser(bytes.NewReader(nil)), nil
 }
-func (m *handlerTestShadowFS) Delete(_ context.Context, _, _ string) error           { return nil }
+func (m *handlerTestShadowFS) Delete(_ context.Context, _, _ string) error { return nil }
+func (m *handlerTestShadowFS) CheckFile(context.Context, string, string, int64) (shadowfs.FileState, error) {
+	return shadowfs.FileMissing, errors.New("not implemented")
+}
+
 func (m *handlerTestShadowFS) DeleteAllForUser(_ context.Context, _ string) error    { return nil }
 func (m *handlerTestShadowFS) DeleteCompanions(_ context.Context, _, _ string) error { return nil }
 func (m *handlerTestShadowFS) List(_ context.Context, _ string, _ *string) ([]shadowfs.FileRecord, error) {

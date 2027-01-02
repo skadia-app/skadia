@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -174,11 +175,24 @@ func (h *Handler) PatchImportQueueItem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.DB.UpdateImportQueueStatus(r.Context(), id, userID, req.Status, resolvedAt); err != nil {
+		if writePhotoQuestionClosed(w, err) {
+			return
+		}
 		slog.Error("update import queue status failed", "id", id, "reason", importdiag.LogReason(err))
 		httputil.WriteProblem(w, http.StatusInternalServerError, "Internal Error", "database error", "", "")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// writePhotoQuestionClosed answers a request about a photo question that was
+// answered, closed or discarded in the meantime.
+func writePhotoQuestionClosed(w http.ResponseWriter, err error) bool {
+	if !errors.Is(err, database.ErrPhotoImportQueueNotPending) {
+		return false
+	}
+	httputil.WriteProblem(w, http.StatusConflict, "Conflict", "the question about this photo is no longer open", codePhotoQuestionClosed, "")
+	return true
 }
 
 // DeleteImportQueueItem handles DELETE /api/v1/import-queue/{id}
@@ -189,35 +203,20 @@ func (h *Handler) DeleteImportQueueItem(w http.ResponseWriter, r *http.Request) 
 	}
 	id := chi.URLParam(r, "id")
 
-	// Capture ShadowFS file IDs before deleting the queue item; cleanup only
-	// runs after the DB row is gone so a failed DB delete cannot leave a row
-	// pointing at removed objects.
-	var fileIDs []struct {
-		metaKey string
-		fileID  string
-	}
-	if h.ShadowFS != nil {
-		item, itemErr := h.DB.GetImportQueueItem(r.Context(), id, userID)
-		if itemErr == nil && item != nil && item.Metadata != nil {
-			for _, metaKey := range []string{"file_store_id", "file_store_id_thumb"} {
-				if fileID, ok := item.Metadata[metaKey].(string); ok && fileID != "" {
-					fileIDs = append(fileIDs, struct {
-						metaKey string
-						fileID  string
-					}{metaKey: metaKey, fileID: fileID})
-				}
-			}
+	fileIDs, err := h.DB.DeleteImportQueueItem(r.Context(), id, userID)
+	if err != nil {
+		if writePhotoQuestionClosed(w, err) {
+			return
 		}
-	}
-
-	if err := h.DB.DeleteImportQueueItem(r.Context(), id, userID); err != nil {
 		slog.Error("delete import queue item failed", "id", id, "reason", importdiag.LogReason(err))
 		httputil.WriteProblem(w, http.StatusInternalServerError, "Internal Error", "database error", "", "")
 		return
 	}
-	for _, entry := range fileIDs {
-		if delErr := h.ShadowFS.Delete(r.Context(), userID, entry.fileID); delErr != nil {
-			slog.Warn("delete import queue item: shadowfs delete failed", "queue_id", id, "file_id", entry.fileID, "meta_key", entry.metaKey, "reason", importdiag.LogReason(delErr))
+	if h.ShadowFS != nil {
+		for _, fileID := range fileIDs {
+			if delErr := h.ShadowFS.Delete(r.Context(), userID, fileID); delErr != nil {
+				slog.Warn("delete import queue item: shadowfs delete failed", "queue_id", id, "file_id", fileID, "reason", importdiag.LogReason(delErr))
+			}
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -256,7 +255,7 @@ func (h *Handler) AssignImportQueueItem(w http.ResponseWriter, r *http.Request) 
 		EnforceActivityPhotoLimit: true,
 	})
 	if err != nil {
-		if writeMediaUploadProblem(w, r, err) {
+		if writeMediaUploadProblem(w, r, err) || writePhotoQuestionClosed(w, err) {
 			return
 		}
 		slog.Error("assign queue item: ResolveQueuedPhoto failed", "id", id, "reason", importdiag.LogReason(err))
@@ -364,16 +363,16 @@ func (h *Handler) ResolvePDFQueueItem(w http.ResponseWriter, r *http.Request) {
 
 	parentType := "gear"
 	stored, err := h.ShadowFS.Put(r.Context(), shadowfs.FileEntry{
-		UserID:            userID,
-		FileType:          "document",
-		ContentType:       item.ContentType,
-		FileName:          item.OriginalFilename,
-		SizeBytes:         int64(len(data)),
-		FileHash:          hashStr,
-		ParentType:        &parentType,
-		ParentID:          &req.GearID,
-		Tags:              map[string]string{"doc_type": req.DocType},
-		QuotaCreditFileID: queueFileID,
+		UserID:             userID,
+		FileType:           "document",
+		ContentType:        item.ContentType,
+		FileName:           item.OriginalFilename,
+		SizeBytes:          int64(len(data)),
+		FileHash:           hashStr,
+		ParentType:         &parentType,
+		ParentID:           &req.GearID,
+		Tags:               map[string]string{"doc_type": req.DocType},
+		QuotaCreditFileIDs: []string{queueFileID},
 	}, bytes.NewReader(data))
 	if err != nil {
 		slog.Error("resolve PDF queue item: ShadowFS.Put failed", "id", id, "reason", importdiag.LogReason(err))
