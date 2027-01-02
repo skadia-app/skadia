@@ -20,7 +20,7 @@ type ImportMetadata struct {
 	excludedStravaID int64
 	// RecordingDescription is the optional text of the whole multisport recording.
 	RecordingDescription string
-	SourcePlatform       string           // "garmin" | "strava" | "komoot" | "webui" | "url" | "hotfolder"
+	SourcePlatform       string           // "garmin" | "strava" | "komoot" | "webui" | "url" | "hotfolder" | "agent"
 	ParentID             string           // non-empty for multisport child activities
 	ConflictStrategy     ConflictStrategy // "enrich_missing" | "replace_all" | "skip" — empty = enrich_missing
 	// ImportGearIDs are resolved for this owner and belong to the multisport
