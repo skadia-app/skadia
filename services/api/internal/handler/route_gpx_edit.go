@@ -56,9 +56,15 @@ func patchPlannedRoute(current *model.PlannedRoute, fields map[string]json.RawMe
 			return err
 		}
 	}
+	previousEnrichment := current.Enrichment
 	sportWasOpen := current.SportType == sport.UnknownSportType
 	if err := applyRoutePatch(current, fields); err != nil {
 		return err
+	}
+	if _, changed := fields["enrichment"]; changed {
+		if err := validateRouteSettings(current, previousEnrichment); err != nil {
+			return err
+		}
 	}
 	if !sportWasOpen || sport.CanonicalSportTypeID(current.SportType) != sport.UnknownSportType {
 		if err := database.NormalizeNewRouteSport(current); err != nil {
@@ -103,6 +109,7 @@ func validGPXCoordinates(points [][]*float64, latFirst bool) bool {
 func validateGPXFields(fields map[string]json.RawMessage) error {
 	if raw, ok := fields["enrichment"]; ok && !bytes.Equal(raw, []byte("null")) {
 		var stats struct {
+			RoutingProfile  json.RawMessage         `json:"routing_profile"`
 			Version         int                     `json:"enrichment_version"`
 			ForestPct       *float64                `json:"forest_pct"`
 			ProtectedPct    *float64                `json:"protected_pct"`

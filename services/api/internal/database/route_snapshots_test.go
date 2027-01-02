@@ -1,6 +1,7 @@
 package database
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -47,6 +48,7 @@ func TestCreatePlannedRouteSnapshotIsIdempotentAndVersionChecked(t *testing.T) {
 		t.Fatalf("GetRoute: %v", err)
 	}
 	loaded.Name = "snapshot route edited"
+	loaded.Enrichment = []byte(`{"enrichment_version":1,"forest_pct":20,"routing_profile":{"profile":"mtb","max_mtb_scale":1,"profile_id":"personal"}}`)
 	if err := db.UpdateRoute(ctx, loaded, route.Version); err != nil {
 		t.Fatalf("UpdateRoute: %v", err)
 	}
@@ -75,6 +77,9 @@ func TestCreatePlannedRouteSnapshotIsIdempotentAndVersionChecked(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("CreatePlannedRouteSnapshot changed: %v", err)
+	}
+	if !bytes.Contains(current.Enrichment, []byte("personal")) || bytes.Contains(changed.Enrichment, []byte("routing_profile")) || !bytes.Contains(changed.Enrichment, []byte("forest_pct")) {
+		t.Fatalf("owner enrichment %s, publication enrichment %s", current.Enrichment, changed.Enrichment)
 	}
 	if changed.ID == first.ID || changed.SnapshotHash == first.SnapshotHash {
 		t.Fatalf("changed route reused snapshot: first=%#v changed=%#v", first, changed)

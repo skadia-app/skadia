@@ -183,3 +183,49 @@ func TestGPXProtectedWrites(t *testing.T) {
 	patch(`"2"`, `{"gpx_edit_version":1,"replace_gpx_original":true,"segments":`+string(replacement)+`}`, 200)
 	patch(`"3"`, `{"gpx_edit_version":1,"segments":`+string(segments)+`}`, 409)
 }
+
+func TestGPXPlannerProfile(t *testing.T) {
+	fields := map[string]json.RawMessage{"enrichment": []byte(`{"enrichment_version":1,"routing_profile":{"profile":"mtb","max_mtb_scale":1}}`)}
+	if err := validateGPXFields(fields); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStoredPlannerProfile(t *testing.T) {
+	for _, tc := range []struct {
+		name, settings string
+		valid          bool
+	}{
+		{"new option", `{"profile":"hiking","max_sac_scale":1,"future":true}`, true},
+		{"range", `{"profile":"hiking","uphill_cost":300}`, false},
+		{"base", `{"profile":"mtb"}`, false},
+		{"shape", `{"profile":"hiking","turn_cost":"fast"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := json.RawMessage(`{"enrichment_version":1,"routing_profile":` + tc.settings + `}`)
+			fields := map[string]json.RawMessage{"enrichment": raw, "gpx_edit_version": []byte("1")}
+			for _, protected := range []bool{false, true} {
+				route := originalRouteFixture()
+				if !protected {
+					route.Segments = nil
+				}
+				if err := patchPlannedRoute(&route, fields); (err == nil) != tc.valid {
+					t.Errorf("protected %v: %v", protected, err)
+				}
+			}
+		})
+	}
+}
+
+func TestRenameWithLegacyProfileLimits(t *testing.T) {
+	route := originalRouteFixture()
+	route.Enrichment = []byte(`{"enrichment_version":1,"routing_profile":{"profile":"hiking","uphill_cost":300}}`)
+	fields := map[string]json.RawMessage{
+		"name":             []byte(`"Another name"`),
+		"gpx_edit_version": []byte("1"),
+		"enrichment":       []byte(`{"enrichment_version":1,"routing_profile":{"uphill_cost":300, "profile":"hiking"}}`),
+	}
+	if err := patchPlannedRoute(&route, fields); err != nil {
+		t.Fatal(err)
+	}
+}

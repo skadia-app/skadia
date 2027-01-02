@@ -3107,6 +3107,8 @@
       "brouterProfiles": {
         "trekkingBike": "Trekking (Rad)"
       },
+      "adjustedProfile": "angepasst",
+      "substituteProfile": "Für diese Route ist kein bekanntes Profil gespeichert. Wenn du die Route neu berechnest, verwendet und speichert der Planer das angezeigte Profil.",
       "profileSaved": "Profil gespeichert",
       "profileSaveFailed": "Profil speichern fehlgeschlagen",
       "profileDeleted": "Profil gelöscht",

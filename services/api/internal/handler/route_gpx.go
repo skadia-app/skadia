@@ -95,6 +95,9 @@ func decodeGPXRoute(raw json.RawMessage, route *model.PlannedRoute) error {
 	if routing.DecodeRouteJSON(raw, route) != nil {
 		return errGPXFields
 	}
+	if err := validateRouteSettings(route, nil); err != nil {
+		return err
+	}
 	if err := database.NormalizeNewRouteSport(route); err != nil {
 		return errGPXFields
 	}

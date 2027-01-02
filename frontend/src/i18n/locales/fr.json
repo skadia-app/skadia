@@ -3107,6 +3107,8 @@
       "brouterProfiles": {
         "trekkingBike": "Trekking (vélo)"
       },
+      "adjustedProfile": "modifié",
+      "substituteProfile": "Aucun profil connu n’est enregistré pour cet itinéraire. Si tu recalcules l’itinéraire, le planificateur utilisera et enregistrera le profil affiché.",
       "profileSaved": "Profil enregistré",
       "profileSaveFailed": "Échec de l'enregistrement du profil",
       "profileDeleted": "Profil supprimé",

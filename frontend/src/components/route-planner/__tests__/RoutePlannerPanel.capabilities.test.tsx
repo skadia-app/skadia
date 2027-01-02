@@ -284,6 +284,30 @@ describe('RoutePlannerPanel capability gates', () => {
     return screen.findByText('Auf Standard zurücksetzen')
   }
 
+  it('marks only the chosen custom profile with a shared base', async () => {
+    vi.mocked(fetchAllProfiles).mockResolvedValueOnce({
+      profiles: ['one', 'two'].map(id => ({
+        id,
+        name: id,
+        source: 'user',
+        engine: 'badrouter',
+        base_profile: 'mtb',
+        editable: true,
+        config: { profile: 'road' },
+        sport_types: ['cycling'],
+      })),
+    })
+    const onProfileChange = vi.fn()
+    const config = { profile: 'mtb', profile_id: 'one', max_mtb_scale: 1 }
+    renderPanel({ badRouterAvailable: true, profileConfig: config, onProfileChange })
+    expect(await screen.findByTitle('one')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTitle('one')).toHaveTextContent('angepasst')
+    const second = screen.getByTitle('two')
+    expect(second).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(second)
+    expect(onProfileChange).toHaveBeenCalledWith(expect.objectContaining({ profile: 'mtb', profile_id: 'two' }))
+  })
+
   it('resets a profile to its name', async () => {
     const onProfileChange = vi.fn()
     renderPanel({ badRouterAvailable: true, profileConfig: { profile: 'mtb', uphill_cost: 3 }, onProfileChange })

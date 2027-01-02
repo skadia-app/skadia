@@ -64,6 +64,124 @@ describe('useRoutePlanner routing profile', () => {
     expect(calculatedProfiles()).toMatchObject([{ profile: expected }])
   })
 
+  it('saves an activity draft with the planner engine', async () => {
+    const { createRoute } = await import('@/api/routes')
+    const { result } = await renderReady()
+    const route = makeTestRoute({ profile: 'mtb', routing_engine: null })
+    vi.mocked(createRoute).mockResolvedValueOnce(route)
+    act(() => result.current.loadRouteDraft(route))
+    await act(async () => {
+      await result.current.profile.saveRouteAsync({ name: 'Ride' })
+    })
+    expect(vi.mocked(createRoute).mock.lastCall?.[0]).toMatchObject({ profile: 'mtb', routing_engine: 'badrouter' })
+  })
+
+  it('records the actual engine when a saved line is recalculated on open', async () => {
+    const { updateRoute } = await import('@/api/routes')
+    const { result } = await renderReady()
+    const route = makeTestRoute({ profile: 'mtb', routing_engine: null })
+    await act(async () =>
+      result.current.loadRoute({
+        ...route,
+        segments: [],
+        geometry_geojson: JSON.stringify(route.segments[0].geometry),
+      }),
+    )
+    await waitFor(() => expect(result.current.lazyFillPendingSave).toBe(true))
+    await act(async () => {
+      await result.current.profile.saveRouteAsync({})
+    })
+    expect(vi.mocked(updateRoute).mock.lastCall?.[1]).toMatchObject({ profile: 'mtb', routing_engine: 'badrouter' })
+  })
+
+  it('keeps newer settings on rename but only computes with the ones it understands', async () => {
+    const { updateRoute } = await import('@/api/routes')
+    const { result } = await renderReady()
+    const known = { profile: 'mtb', max_mtb_scale: 1, uphill_cost: 300 }
+    const stored = { ...known, future: true }
+    await act(async () =>
+      result.current.loadRoute(
+        makeTestRoute({
+          profile: 'mtb',
+          routing_engine: 'badrouter',
+          enrichment: { enrichment_version: 1, routing_profile: stored },
+        }),
+      ),
+    )
+    expect(result.current.profile.config).toEqual(known)
+    await act(async () => {
+      await result.current.profile.saveRouteAsync({ name: 'Ride' })
+    })
+    expect(vi.mocked(updateRoute).mock.lastCall?.[1].enrichment?.routing_profile).toEqual(stored)
+    await act(async () => result.current.moveWaypoint('wp2', [1, 2]))
+    expect(calculatedProfiles()).toEqual([known])
+  })
+
+  it('keeps the settings of a route without resolving a possibly changed or deleted profile', async () => {
+    const { updateRoute } = await import('@/api/routes')
+    const { result } = await renderReady()
+    const config = { profile: 'mtb', profile_id: 'own', max_mtb_scale: 1, allow_steps: false, turn_cost: 0 }
+    const route = makeTestRoute({
+      profile: 'mtb',
+      routing_engine: 'badrouter',
+      enrichment: { enrichment_version: 1, routing_profile: config },
+    })
+    await act(async () => result.current.loadRoute(route))
+    expect(result.current.profile.config).toEqual(config)
+    await act(async () => result.current.moveWaypoint('wp2', [1, 2]))
+    expect(calculatedProfiles()).toEqual([{ profile: 'mtb', max_mtb_scale: 1, allow_steps: false, turn_cost: 0 }])
+    await act(async () => {
+      await result.current.profile.saveRouteAsync({})
+    })
+    expect(vi.mocked(updateRoute).mock.lastCall?.[1]).toMatchObject({
+      profile: 'mtb',
+      enrichment: { routing_profile: config },
+    })
+    await act(async () => result.current.profile.setAndRecalculate({ profile: 'mtb' }))
+    act(() => result.current.undo())
+    expect(result.current.profile.config).toEqual(config)
+    act(() => result.current.redo())
+    expect(result.current.profile.config).toEqual({ profile: 'mtb' })
+  })
+
+  it('preserves an unknown profile until recalculation, even across a save and undo', async () => {
+    const { updateRoute } = await import('@/api/routes')
+    const { result } = await renderReady()
+    const save = async (expected: string) => {
+      await act(async () => {
+        await result.current.profile.saveRouteAsync({ name: 'New name' })
+      })
+      expect(vi.mocked(updateRoute).mock.lastCall?.[1].profile).toBe(expected)
+    }
+    await act(async () => result.current.loadRoute(makeTestRoute({ profile: 'outdoor', routing_engine: 'badrouter' })))
+    await save('outdoor')
+    await act(async () => result.current.moveWaypoint('wp2', [1, 2]))
+    await save('hiking')
+    act(() => result.current.undo())
+    await save('outdoor')
+    expect(result.current.use.profile).toBe('')
+    act(() => result.current.redo())
+    await save('hiking')
+  })
+
+  it('keeps the original engine until an edit actually uses another one', async () => {
+    const { updateRoute } = await import('@/api/routes')
+    const { result } = await renderReady()
+    await act(async () => result.current.loadRoute(makeTestRoute({ profile: 'external', routing_engine: 'brouter' })))
+    act(() => result.current.setRoutingEngine('badrouter'))
+    const save = async () => {
+      await act(async () => {
+        await result.current.profile.saveRouteAsync({})
+      })
+      return vi.mocked(updateRoute).mock.lastCall?.[1]
+    }
+    expect(await save()).toMatchObject({ profile: 'external', routing_engine: 'brouter' })
+    await act(async () => result.current.profile.setAndRecalculate({ profile: 'hiking' }))
+    expect(await save()).toMatchObject({ profile: 'hiking', routing_engine: 'badrouter' })
+    act(() => result.current.undo())
+    expect(await save()).toMatchObject({ profile: 'external', routing_engine: 'brouter' })
+  })
+
   it('takes the profile of the last loaded route', async () => {
     const { result } = await renderReady()
     const draft = makeTestRoute({ profile: 'mtb' })

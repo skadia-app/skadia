@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { getProfileDefaults, type ProfileDefaultsResponse } from '@/api/routes'
 import { isFeatureUnavailableError } from '@/lib/deploymentCapabilities'
+import { sameProfile, type ProfileConfig } from '@/lib/routingProfiles'
 import { CAPABILITIES_QUERY_KEY } from './useCapabilities'
 
 const profileDefaultsKey = (profile: string) => ['routing-profile-defaults', profile] as const
@@ -28,6 +29,16 @@ export function useRoutingProfileDefaults(profile: string, enabled = true) {
 }
 
 /** The values as far as they have been loaded. */
-export function loadedProfileDefaults(queryClient: QueryClient, profile: string) {
+function loadedProfileDefaults(queryClient: QueryClient, profile: string) {
   return queryClient.getQueryData<ProfileDefaultsResponse>(profileDefaultsKey(profile))
+}
+
+/** Choosing a substitute explicitly confirms a new profile, even when its values are unchanged. */
+export function alreadySelectedProfile(
+  client: QueryClient,
+  current: ProfileConfig,
+  next: ProfileConfig,
+  substitute: boolean,
+) {
+  return !substitute && sameProfile(next, current, loadedProfileDefaults(client, current.profile))
 }

@@ -1,3 +1,4 @@
+import { routingValues } from '@/lib/routingProfiles'
 import { useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { computeInternalRoute, type Capabilities, type PlannedRoute, type RouteSuggestion } from '@/api/routes'
@@ -15,7 +16,7 @@ import { routeWithGeometryFallback, sampleViaPointsFromGeometry } from './legacy
 import { isGpxOriginal, needsElevationFill, savedProfileOf } from './legElevations'
 import { openLegs, withMissingElevations, withReplacedSegments } from './legWork'
 import { placeOnRecalculatedLine, splitAtWaypoints } from './waypointLegs'
-import { profileNameForRoute, writeStoredProfile } from './profileNames'
+import { writeStoredProfile } from './profileNames'
 import { routingFailureOf, savedLineError, type RoutingFailure } from './routingErrors'
 import { emptyRoute, routeProfiles, savedRouteState, sportOf, type Planner, type RoutePlannerState } from './state'
 import { ROUTE_TOASTS } from './useRouteSaving'
@@ -23,14 +24,21 @@ import { suggestedLeg, suggestedProfile } from './suggestion'
 import { extractRouteStatsFromFeature, routeStatsForLoadedRoute, segmentKey, statsFromSuggestion } from './stats'
 import type { EditOriginalOptions } from './useWaypointEditing'
 
-function withLoadedRoute(state: RoutePlannerState, route: PlannedRoute, saved: boolean): RoutePlannerState {
+function withLoadedRoute(
+  state: RoutePlannerState,
+  route: PlannedRoute,
+  saved: boolean,
+  profiles: ReturnType<typeof routeProfiles>,
+): RoutePlannerState {
   return {
     ...emptyRoute(state),
     ...(saved ? savedRouteState(route) : sportOf(route)),
     routeSchemaVersion: saved ? migrationSchemaVersion(route) : null,
     waypoints: route.waypoints,
     segments: route.segments,
-    ...routeProfiles(route),
+    ...profiles,
+    // A draft from an activity has no previous choice of engine to preserve.
+    lineProfile: saved || route.routing_engine ? profiles.lineProfile : undefined,
     savedProfile: savedProfileOf(route),
     routeStats: routeStatsForLoadedRoute(route),
     routingEngine: route.routing_engine ?? state.routingEngine,
@@ -49,7 +57,10 @@ function joinedLegs(route: PlannedRoute): { line: GeoJSON.LineString; cuts: numb
 
 // Legacy routes may have only a saved line. Sample it as vias while retaining
 // the original line until the built-in router returns usable geometry.
-async function hydrateSavedLine(route: PlannedRoute): Promise<Partial<RoutePlannerState>> {
+async function hydrateSavedLine(
+  route: PlannedRoute,
+  config: RoutePlannerState['profileConfig'],
+): Promise<Partial<RoutePlannerState>> {
   const from = route.waypoints[0]
   const to = route.waypoints[route.waypoints.length - 1]
   const { line, cuts } = joinedLegs(route)
@@ -60,7 +71,7 @@ async function hydrateSavedLine(route: PlannedRoute): Promise<Partial<RoutePlann
   })
 
   try {
-    const result = await computeInternalRoute(from.latlng, to.latlng, { profile: profileNameForRoute(route) }, via)
+    const result = await computeInternalRoute(from.latlng, to.latlng, routingValues(config), via)
     const failure = routingFailureOf(result)
     if (failure) return fail(failure)
     const feature = result.features[0]
@@ -107,14 +118,20 @@ export function useRouteLoading(
       const route = { ...loaded, segments: segmentsInWaypointOrder(segments, waypoints) }
       const saved = mode === 'saved'
       const gpxDraft = mode === 'gpxDraft'
+      const profiles = routeProfiles(route)
       const hasSavedLine =
-        saved && incoming.segments.length === 0 && !badRouterMissing.current && route.segments.length > 0
+        saved &&
+        incoming.segments.length === 0 &&
+        !badRouterMissing.current &&
+        route.segments.length > 0 &&
+        !profiles.substituteProfiles.badrouter &&
+        route.routing_engine !== 'brouter'
       const lacksElevations = !gpxDraft && (saved ? needsMigration(route) : route.segments.some(needsElevationFill))
       // Only the owning request can finish the pending load, in all states that still wait for it.
       const token = hasSavedLine || lacksElevations ? Symbol() : null
       reset(
         s => ({
-          ...withLoadedRoute(s, route, saved),
+          ...withLoadedRoute(s, route, saved, profiles),
           ...(gpxDraft && { gpxDraft: { name: route.name } }),
           pendingFill: token,
         }),
@@ -128,11 +145,16 @@ export function useRouteLoading(
       // Migration fills missing profiles in memory. Only a newly routed
       // saved line sets the pending-save hint.
       if (hasSavedLine) {
-        void hydrateSavedLine(route).then(changes =>
+        void hydrateSavedLine(route, profiles.profileConfig).then(changes =>
           finish(s => {
             // Legs that were edited meanwhile replace the saved line anyway.
             const unchanged = s.segments === route.segments && openLegs(s).length === 0
-            return withMissingElevations(unchanged ? { ...s, ...changes } : s)
+            if (!unchanged) return withMissingElevations(s)
+            const lineProfile =
+              changes.segments && s.lineProfile
+                ? { ...s.lineProfile, routing_engine: 'badrouter' as const }
+                : s.lineProfile
+            return withMissingElevations({ ...s, ...changes, lineProfile })
           }),
         )
       } else {

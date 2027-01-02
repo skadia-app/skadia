@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   FIELD_METADATA,
+  WAY_COST_LIMITS,
   effectiveProfile,
   withProfileValue,
   withoutProfileValues,
@@ -92,7 +93,7 @@ interface SliderFieldProps {
   editValue: string
   onStartEdit: (key: string, currentValue: number) => void
   onEditChange: (v: string) => void
-  onCommitEdit: (key: string, min: number) => void
+  onCommitEdit: (key: string, min: number, max: number) => void
   onCancelEdit: () => void
 }
 
@@ -127,13 +128,15 @@ function SliderField({
           <input
             type="number"
             step="any"
+            min={min}
+            max={max}
             autoFocus
             value={editValue}
             onChange={e => onEditChange(e.target.value)}
             onFocus={e => e.target.select()}
-            onBlur={() => onCommitEdit(fieldKey, min)}
+            onBlur={() => onCommitEdit(fieldKey, min, max)}
             onKeyDown={e => {
-              if (e.key === 'Enter') onCommitEdit(fieldKey, min)
+              if (e.key === 'Enter') onCommitEdit(fieldKey, min, max)
               else if (e.key === 'Escape') onCancelEdit()
             }}
             className="w-16 text-xs font-mono tabular-nums text-right bg-neutral-100 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-600 rounded px-1 py-0 focus:outline-none focus:border-[var(--color-accent-DEFAULT,#F97316)]"
@@ -247,7 +250,7 @@ interface HighwayCostSliderProps {
   editValue: string
   onStartEdit: (key: string, currentValue: number) => void
   onEditChange: (v: string) => void
-  onCommitEdit: (key: string, min: number) => void
+  onCommitEdit: (key: string, min: number, max: number) => void
   onCancelEdit: () => void
 }
 
@@ -273,7 +276,7 @@ function HighwayCostSlider({
   const displayVal = fmtNumber(slider.value, 1)
   const defaultDisplay = defaultValue !== null ? fmtNumber(defaultValue, 1) : t('routePlanner.profileEditor.blocked')
   const isEditing = editingField === fieldKey
-  const hwMin = 0.5
+  const hwMin = WAY_COST_LIMITS.min
   const hwMax = 10
   const isOverMax = slider.value > hwMax
 
@@ -305,13 +308,14 @@ function HighwayCostSlider({
             <input
               type="number"
               step="any"
+              {...WAY_COST_LIMITS}
               autoFocus
               value={editValue}
               onChange={e => onEditChange(e.target.value)}
               onFocus={e => e.target.select()}
-              onBlur={() => onCommitEdit(fieldKey, hwMin)}
+              onBlur={() => onCommitEdit(fieldKey, hwMin, WAY_COST_LIMITS.max)}
               onKeyDown={e => {
-                if (e.key === 'Enter') onCommitEdit(fieldKey, hwMin)
+                if (e.key === 'Enter') onCommitEdit(fieldKey, hwMin, WAY_COST_LIMITS.max)
                 else if (e.key === 'Escape') onCancelEdit()
               }}
               className="w-14 text-xs font-mono tabular-nums text-right bg-neutral-100 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-600 rounded px-1 py-0 focus:outline-none focus:border-[var(--color-accent-DEFAULT,#F97316)]"
@@ -420,10 +424,10 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
     setInitialEditValue(String(currentValue))
   }
 
-  function handleCommitEdit(key: string, min: number) {
+  function handleCommitEdit(key: string, min: number, max: number) {
     const parsed = parseFloat(editValue)
     if (!isNaN(parsed) && editValue !== initialEditValue) {
-      updateField(key as keyof ProfileConfig, Math.max(min, parsed))
+      updateField(key as keyof ProfileConfig, Math.min(max, Math.max(min, parsed)))
     }
     setEditingField(null)
   }

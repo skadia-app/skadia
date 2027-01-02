@@ -7,14 +7,18 @@ import { gpxPath, type GpxPathError } from './gpxPath'
 import { confirmedGpxMetadata, gpxMetadataError, type GpxMetadata, type GpxRoute } from './gpxRoute'
 import { isGpxOriginal, routeElevationProfile } from './legElevations'
 import { hasUnresolvedLine } from './legWork'
-import type { RoutePlannerState } from './state'
+import { plannerProfile, type RoutePlannerState } from './state'
 import { serializeRouteStats } from './stats'
 
 function plannerFields(state: RoutePlannerState) {
+  const { routing_profile, ...fields } = state.lineProfile ?? plannerProfile(state)
+  const stats = state.routeStats && serializeRouteStats(state.routeStats)
   return {
-    profile: state.routingEngine === 'brouter' ? state.brouterProfile : state.profileConfig.profile,
-    routing_engine: state.routingEngine,
-    enrichment: state.routeStats ? { enrichment_version: 1, ...serializeRouteStats(state.routeStats) } : null,
+    ...fields,
+    enrichment:
+      stats || routing_profile !== undefined
+        ? { enrichment_version: 1, ...stats, ...(routing_profile !== undefined && { routing_profile }) }
+        : null,
   }
 }
 
@@ -118,7 +122,12 @@ function originalRoutePatch(state: RoutePlannerState, options?: RoutePayloadOpti
       ? ({ gpx_edit_version: 1, replace_gpx_original: true } as const)
       : ({ gpx_edit_version: 1 } as const)
   const fields = state.segments.every(isGpxOriginal)
-    ? { profile: state.loadedRoute.profile, routing_engine: null, enrichment: null }
+    ? {
+        profile: state.loadedRoute.profile,
+        routing_engine: null,
+        // A rename keeps the file's metadata. Removing a routed extension drops its settings.
+        enrichment: state.loadedRoute.segments.every(isGpxOriginal) ? state.loadedRoute.enrichment : null,
+      }
     : plannerFields(state)
   return {
     ...result.path,

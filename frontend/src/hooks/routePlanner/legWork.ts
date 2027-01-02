@@ -2,7 +2,7 @@ import type { RouteSegment, RouteWaypoint } from '@/api/routes'
 import { assignWaypointTypes, drawnSegment, isDrawn, segmentsInWaypointOrder, type ControlPoint } from './geometry'
 import { isGpxOriginal, needsElevationFill } from './legElevations'
 import { legFailureError, type LegFailure, type RouteCalculationError } from './routingErrors'
-import type { RoutePlannerState } from './state'
+import { plannerProfile, type RoutePlannerState } from './state'
 import { mergeSegmentStatsForState, pairKey, segmentKey, withReplacedLine, type RouteStats } from './stats'
 
 /**
@@ -349,6 +349,8 @@ export function withRoutedLeg(
   if (stats) statsCache[key] = stats
   const routed: RoutePlannerState = {
     ...next,
+    lineProfile: plannerProfile(s),
+    substituteProfiles: { ...s.substituteProfiles, [s.routingEngine]: false },
     // In a saved state, the leg had failed and was tried again. The server does not have its line.
     savedRevision: null,
     statsCache,

@@ -70,6 +70,7 @@ export function PlannerSidebar({
             waypoints={planner.waypoints}
             segments={planner.segments}
             profileConfig={planner.profile.config}
+            substituteProfile={planner.use.profile === ''}
             showHeatmap={viewMode === 'heatmap'}
             routingEngine={planner.routingEngine}
             brouterProfile={planner.brouterProfile}

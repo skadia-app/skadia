@@ -3107,6 +3107,8 @@
       "brouterProfiles": {
         "trekkingBike": "Trekking (bici)"
       },
+      "adjustedProfile": "modificato",
+      "substituteProfile": "Per questo percorso non è stato salvato alcun profilo riconosciuto. Se ricalcoli il percorso, il pianificatore userà e salverà il profilo mostrato.",
       "profileSaved": "Profilo salvato",
       "profileSaveFailed": "Salvataggio profilo non riuscito",
       "profileDeleted": "Profilo eliminato",
