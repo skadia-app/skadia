@@ -380,6 +380,10 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Uploaded and imported photos without a named activity now find it by the same rules. A trip that was under way when the photo was taken comes first, otherwise one at most five minutes before or after the photo. Before, an import could pick the next trip because its start was closer, and an upload asked about a photo taken a minute before the start.
+- If a photo has a location, Skadia compares it with the track. Within 500 metres it decides between several trips, and more than 10 kilometres away Skadia asks you instead of assigning the photo. Virtual and indoor activities are not compared.
+- Several recordings of the same trip no longer lead to a question. The photo goes to the main recording of a group, to the result of a merge, or to the leg of a multisport activity in which it was taken. Photos of two nearly equal recordings without a group all go to the same one.
+- Photos without a time zone are read in the time zone of the trip they belong to, also while Skadia looks for the trip. In the hour that clocks show twice in autumn, the time closer to the trip counts.
 - Skadia asks only once about a photo it cannot assign, no matter how often you upload or import it. As soon as the photo is on an activity, the question disappears from the import queue and its file is removed. Before, a photo uploaded twice waited twice, and a question stayed open although the photo had been added. Existing surplus questions are closed when their photo comes again or you answer one of them, also if Skadia keeps a nearly identical photo instead.
 - Uploading a photo you discarded in the import queue asks about it again. Imports still do not, now for every photo you discard, also those you uploaded and those without a capture time.
 - A photo in the import queue whose file is missing gets it back when you upload or import the photo again, and can then be assigned.

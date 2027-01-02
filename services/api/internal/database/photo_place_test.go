@@ -103,11 +103,11 @@ func TestEstimatePhotoPlace(t *testing.T) {
 		}
 	}
 
-	found, err := db.GetPhotoActivity(dbaccount.As(t.Context(), user), user, trimmed)
-	if err != nil || found.TimeZone != "Asia/Tokyo" || !found.Window.Start.Equal(at(20)) || !found.Window.End.Equal(at(40)) {
+	found, err := db.PhotoActivityTour(dbaccount.As(t.Context(), user), user, trimmed)
+	if err != nil || found.ZoneName != "Asia/Tokyo" || !found.Main.Window.Start.Equal(at(20)) || !found.Main.Window.End.Equal(at(40)) {
 		t.Errorf("activity of a photo = %+v, %v", found, err)
 	}
-	if _, err := db.GetPhotoActivity(dbaccount.As(t.Context(), other), other, trimmed); !errors.Is(err, ErrActivityNotFound) {
+	if _, err := db.PhotoActivityTour(dbaccount.As(t.Context(), other), other, trimmed); !errors.Is(err, ErrActivityNotFound) {
 		t.Errorf("activity of another account: %v, want not found", err)
 	}
 }

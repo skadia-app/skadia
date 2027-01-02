@@ -121,14 +121,10 @@ func (s *Service) finalizeExactActivityPhotoDuplicate(ctx context.Context, exist
 		}
 		if !moved {
 			var err error
-			if holder, err = s.photoHolder(ctx, userID, existing.ActivityID); err != nil {
+			if holder, err = s.photoHolder(ctx, userID, existing.ActivityID, PhotoProcessOptions{}); err != nil {
 				return nil, err
 			}
 		}
-	}
-	if holder != nil {
-		// The time zone of its activity counts, however the file got here.
-		holder.foundByTime = false
 	}
 	details, err := s.photoDetails(ctx, userID, holder, file, *existing)
 	if err != nil {

@@ -12,7 +12,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/photofile"
-	"github.com/skadia-app/skadia/services/api/internal/timezone"
+	"github.com/skadia-app/skadia/services/api/internal/phototour"
 )
 
 // photoFile is a photo or video to import: what its source says about it, with
@@ -62,22 +62,29 @@ func (f photoFile) place() (lat, lng *float64, locationSource string) {
 // photoHolder is the activity a photo is on or comes to.
 type photoHolder struct {
 	id string
-	database.PhotoActivity
-	// foundByTime says that the time of the photo, read in the time zone of the
-	// account, led to the activity.
-	foundByTime bool
+	// takenAt is when the photo was taken, if the search for its tour found out.
+	takenAt *time.Time
+	// tour is used to read the time of the photo otherwise: the tour that the
+	// user chose, or else the activity alone.
+	tour phototour.Tour
 }
 
-// photoHolder returns an activity of the user, or nil without an ID.
-func (s *Service) photoHolder(ctx context.Context, userID, activityID string) (*photoHolder, error) {
-	if activityID == "" {
+// photoHolder returns an activity of the user, or nil without an ID. opts say
+// what led to the activity, if anything did.
+func (s *Service) photoHolder(ctx context.Context, userID, activityID string, opts PhotoProcessOptions) (*photoHolder, error) {
+	switch {
+	case activityID == "":
 		return nil, nil
+	case opts.takenAt != nil:
+		return &photoHolder{id: activityID, takenAt: opts.takenAt}, nil
+	case opts.tour != nil:
+		return &photoHolder{id: activityID, tour: *opts.tour}, nil
 	}
-	activity, err := s.DB.GetPhotoActivity(ctx, userID, activityID)
+	alone, err := s.DB.PhotoActivityTour(ctx, userID, activityID)
 	if err != nil {
 		return nil, err
 	}
-	return &photoHolder{id: activityID, PhotoActivity: activity}, nil
+	return &photoHolder{id: activityID, tour: alone}, nil
 }
 
 // photoDetails returns when and where a photo was taken that is on holder, or
@@ -92,10 +99,12 @@ func (s *Service) photoDetails(ctx context.Context, userID string, holder *photo
 	case captured.Local && holder == nil:
 		// The time of the source does not help either: in a question it is this
 		// clock reading in the time zone of the account.
+	case captured.Local && holder.takenAt != nil:
+		details.takenAt = holder.takenAt
 	default:
-		at, err := photoInstant(ctx, s.DB, userID, *captured, holder)
-		if err != nil {
-			return photoDetails{}, err
+		at := captured.Time
+		if captured.Local {
+			at = holder.tour.ReadClock(at)
 		}
 		details.takenAt = &at
 	}
@@ -121,51 +130,6 @@ func (s *Service) photoDetails(ctx context.Context, userID string, holder *photo
 		details.lat, details.lng, details.locationSource = &place.Lat, &place.Lng, "activity_track"
 	}
 	return details, nil
-}
-
-// photoInstant returns when a photo was taken. A time without an offset is
-// read in the time zone of the activity, or in that of the account if the
-// activity has no usable one, was only found by this time or is nil. In an
-// hour that clocks show twice, the reading during the activity counts, or else
-// the earlier one.
-func photoInstant(ctx context.Context, db *database.DB, userID string, captured photofile.CaptureTime, holder *photoHolder) (time.Time, error) {
-	if !captured.Local {
-		return captured.Time, nil
-	}
-	var zone *time.Location
-	if holder != nil && !holder.foundByTime {
-		zone, _ = timezone.LoadRecorded(holder.TimeZone)
-	}
-	if zone == nil {
-		name, err := db.AccountTimeZone(ctx, userID)
-		if err != nil {
-			return time.Time{}, err
-		}
-		_, zone = timezone.Resolve(name)
-	}
-	earlier, later := timezone.ClockTimes(captured.Time, zone)
-	if holder != nil && !holder.during(earlier) && holder.during(later) {
-		return later.UTC(), nil
-	}
-	return earlier.UTC(), nil
-}
-
-func (h *photoHolder) during(at time.Time) bool {
-	return !at.Before(h.Window.Start) && !at.After(h.Window.End)
-}
-
-// PhotoSearchTime returns the time to search the activity of a photo with, or
-// nil if its file has none. Without an offset it is read in the time zone of
-// the account. Import the photo with PhotoProcessOptions.FoundByTime then.
-func PhotoSearchTime(ctx context.Context, db *database.DB, userID string, captured *photofile.CaptureTime) (*time.Time, error) {
-	if captured == nil {
-		return nil, nil
-	}
-	at, err := photoInstant(ctx, db, userID, *captured, nil)
-	if err != nil {
-		return nil, err
-	}
-	return &at, nil
 }
 
 // fillPhotoDetails adds what a stored photo lacks. A place is only added as a

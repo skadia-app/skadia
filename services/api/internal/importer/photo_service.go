@@ -9,6 +9,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/phototour"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
@@ -65,12 +66,9 @@ func (s *Service) processPhotoWithOptionsLocked(ctx context.Context, userID, act
 }
 
 func (s *Service) processHashedPhoto(ctx context.Context, userID, activityID string, file photoFile, opts PhotoProcessOptions) (*PhotoResult, error) {
-	target, err := s.photoHolder(ctx, userID, activityID)
+	target, err := s.photoHolder(ctx, userID, activityID, opts)
 	if err != nil {
 		return nil, err
-	}
-	if target != nil {
-		target.foundByTime = opts.FoundByTime
 	}
 
 	// Load enrichment settings once — used for pHash threshold, preview size, and clip frames.
@@ -244,7 +242,7 @@ func (s *Service) storeActivityPhotoDerivatives(ctx context.Context, userID, pho
 //   - "duplicate": the user has the photo on an activity already, or one that
 //     looks the same. An import also says so if the photo waits for an answer
 //     or was discarded.
-//   - "matched": it was imported for the activity that its time leads to.
+//   - "matched": it was imported for the tour that it was found to belong to.
 //   - "queued": the user is asked for the activity in the import queue.
 //   - "left_out": see PhotoProcessOptions.LeaveOut.
 func (s *Service) ProcessOrphanPhoto(ctx context.Context, userID string, photoBytes []byte, meta PhotoMetadata) (*OrphanResult, error) {
@@ -264,17 +262,17 @@ func (s *Service) ProcessOrphanPhotoWithOptions(ctx context.Context, userID stri
 		return nil, fmt.Errorf("look up orphan photo: %w", err)
 	}
 	if existing != nil && existing.ActivityID != "" {
-		return s.importFoundPhoto(ctx, userID, database.ActivityTimeMatch{ID: existing.ActivityID}, file, opts)
+		return s.importFoundPhoto(ctx, userID, phototour.Activity{ID: existing.ActivityID}, file, opts)
 	}
-	search, err := s.searchPhotoActivity(ctx, userID, file, opts.Uploaded)
+	search, err := s.searchPhotoTour(ctx, userID, file)
 	if err != nil {
 		return nil, err
 	}
-	if len(search.matches) != 1 {
+	if search.found == nil {
 		return s.askAboutPhoto(ctx, userID, file, search, opts)
 	}
-	opts.FoundByTime = true
-	result, err := s.importFoundPhoto(ctx, userID, search.matches[0], file, opts)
+	opts.takenAt = &search.found.At
+	result, err := s.importFoundPhoto(ctx, userID, search.found.ActivityAt(search.found.At), file, opts)
 	if err == nil && result.similar {
 		_, err = s.refreshPhotoQuestion(ctx, userID, file, &search, nil)
 	}
@@ -285,14 +283,17 @@ func (s *Service) ProcessOrphanPhotoWithOptions(ctx context.Context, userID stri
 }
 
 // importFoundPhoto imports a photo for the activity it was found to belong to.
-func (s *Service) importFoundPhoto(ctx context.Context, userID string, activity database.ActivityTimeMatch, file photoFile, opts PhotoProcessOptions) (*OrphanResult, error) {
+func (s *Service) importFoundPhoto(ctx context.Context, userID string, activity phototour.Activity, file photoFile, opts PhotoProcessOptions) (*OrphanResult, error) {
 	photo, err := s.processPhotoWithOptionsLocked(ctx, userID, activity.ID, file, opts)
 	if err != nil {
 		return nil, fmt.Errorf("process orphan photo (matched): %w", err)
 	}
 	result := &OrphanResult{
-		Status: "matched", ActivityID: photo.ActivityID, ActivityTitle: activity.Title,
+		Status: "matched", ActivityID: photo.ActivityID,
 		Replaced: photo.Status == "replaced", similar: photo.Status == "duplicate_phash",
+	}
+	if activity.Title != "" {
+		result.ActivityTitle = &activity.Title
 	}
 	if result.similar || photo.Status == "duplicate_exact" {
 		result.Status = "duplicate"

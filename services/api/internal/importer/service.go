@@ -22,6 +22,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/phototour"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/sidecar"
@@ -47,8 +48,6 @@ var ErrActivityPhotoLimitExceeded = importdiag.ErrActivityPhotoLimitExceeded
 
 type PhotoProcessOptions struct {
 	EnforceActivityPhotoLimit bool
-	// FoundByTime says that the activity was found with PhotoSearchTime.
-	FoundByTime bool
 	// LeaveOut says that the activity the service lists the photo for was
 	// deleted. Without another one the photo is not queued.
 	LeaveOut bool
@@ -62,7 +61,12 @@ type PhotoProcessOptions struct {
 	// ListedByService says that the service lists the photo for the activity. A
 	// photo that an earlier import attached to the whole multisport recording
 	// or to another leg of it then moves to this leg.
-	ListedByService          bool
+	ListedByService bool
+	// takenAt is when the photo was taken, as the search for its tour found out.
+	takenAt *time.Time
+	// tour is the tour that the answer of the user led to. The time of the photo
+	// is read in its time zone then.
+	tour                     *phototour.Tour
 	pendingResolutionEffects *[]func()
 	// replacedFileIDs are files that go away once the photo is stored. They do
 	// not count towards the quota.

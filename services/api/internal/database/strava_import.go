@@ -2,9 +2,7 @@ package database
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -84,25 +82,6 @@ func (db *DB) CompleteStravaImportJob(ctx context.Context, jobID string, outcome
 // im BackgroundJob-Format zurück, damit sie in der Statusleiste erscheinen.
 func (db *DB) ListActiveStravaImportJobs(ctx context.Context, userID string) ([]BackgroundJob, error) {
 	return db.listActiveImportJobs(ctx, userID, listedStravaImportJobsSQL, "Strava-Import", "strava_import")
-}
-
-// FindActivityIDAtTime returns the ID of the activity that was running at the given time.
-// Returns an empty string if no matching activity is found.
-func (db *DB) FindActivityIDAtTime(ctx context.Context, userID string, ts time.Time) (string, error) {
-	var id string
-	err := db.Pool.QueryRow(ctx,
-		`SELECT id FROM activities
-			 WHERE user_id = $1
-			   AND started_at <= $2::timestamptz + INTERVAL '30 minutes'
-			   AND (ended_at IS NULL OR ended_at >= $2::timestamptz - INTERVAL '30 minutes')
-			 ORDER BY ABS(EXTRACT(EPOCH FROM (started_at - $2)))
-		 LIMIT 1`,
-		userID, ts,
-	).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
-	}
-	return id, err
 }
 
 // FailStravaImportJob marks a running job as failed.

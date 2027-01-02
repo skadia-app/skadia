@@ -176,12 +176,13 @@ func TestUploadedPhotoFindsItsActivity(t *testing.T) {
 		return f.h.processMediaImage(req, f.user, "sample.jpg", "image/jpeg", f.photo(tags))
 	}
 	t.Run("activity of that time", func(t *testing.T) {
-		// Until the activity is known, a time without an offset is one of the account.
-		if result := upload(exiftest.Tags{Original: "2026:05:09 21:30:00"}); result.Status != "assigned" || *result.ActivityID != f.ride {
+		// A time without an offset is one of the time zone of the ride.
+		if result := upload(exiftest.Tags{Original: "2026:05:10 10:30:00"}); result.Status != "assigned" || *result.ActivityID != f.ride {
 			t.Fatalf("upload = %+v, want the ride", result)
 		}
 		f.check(f.ride, "2026-05-10 01:30 10.030,20.000 activity_track")
 	})
+	f.activity("Asia/Tokyo", 20*time.Minute, 50) // Now only the user can tell.
 	for _, stored := range []string{"", "2026-05-10T10:30:00Z"} {
 		t.Run(fmt.Sprintf("answer with %q in the question", stored), func(t *testing.T) {
 			f.exec(`DELETE FROM activity_photos WHERE user_id = $1`, f.user)

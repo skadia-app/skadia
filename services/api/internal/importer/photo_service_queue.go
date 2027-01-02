@@ -52,6 +52,13 @@ func (s *Service) ResolveQueuedPhotoWithOptions(callerCtx context.Context, userI
 			return nil, err
 		}
 	}
+	tours, err := s.DB.PhotoToursOf(processingCtx, userID, []string{targetActivityID})
+	if err != nil {
+		return nil, err
+	}
+	if tour, ok := tours[targetActivityID]; ok {
+		opts.tour = &tour
+	}
 	mutationSnapshot, err := s.snapshotQueuedPhotoMutationState(processingCtx, userID)
 	if err != nil {
 		return nil, err

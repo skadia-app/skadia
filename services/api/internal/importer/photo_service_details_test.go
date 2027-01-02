@@ -15,6 +15,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/photofile"
 	"github.com/skadia-app/skadia/services/api/internal/photofile/exiftest"
+	"github.com/skadia-app/skadia/services/api/internal/phototour"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
@@ -22,7 +23,9 @@ import (
 func TestPhotoTimeInTheHourShownTwice(t *testing.T) {
 	first := time.Date(2026, 10, 25, 0, 30, 0, 0, time.UTC)
 	second := first.Add(time.Hour)
-	captured := photofile.CaptureTime{Time: time.Date(2026, 10, 25, 2, 30, 0, 0, time.UTC), Local: true}
+	file := photoFile{own: photofile.Metadata{TakenAt: &photofile.CaptureTime{Time: time.Date(2026, 10, 25, 2, 30, 0, 0, time.UTC), Local: true}}}
+	place := database.PhotoHashRow{Lat: new(1.0), Lng: new(1.0)} // Known, so that no track is read.
+	svc := &Service{}
 	for _, tc := range []struct {
 		name       string
 		start, end time.Duration // of the activity, from first
@@ -31,17 +34,19 @@ func TestPhotoTimeInTheHourShownTwice(t *testing.T) {
 		{"during the first", -time.Hour, 10 * time.Minute, first},
 		{"during the second", 50 * time.Minute, 3 * time.Hour, second},
 		{"during both", -time.Hour, 3 * time.Hour, first},
-		{"on another day", 24 * time.Hour, 25 * time.Hour, first},
+		{"just after the first", -time.Hour, -2 * time.Minute, first},
+		{"just before the second", 62 * time.Minute, 3 * time.Hour, second},
+		{"as close to both", 29 * time.Minute, 31 * time.Minute, first},
 	} {
 		window := activitytime.Window{Start: first.Add(tc.start), End: first.Add(tc.end)}
-		holder := &photoHolder{TimeZone: "Europe/Berlin", Window: window}
-		if got, err := photoInstant(t.Context(), nil, "", captured, holder); err != nil || !got.Equal(tc.want) {
-			t.Errorf("activity %s: %v, %v, want %v", tc.name, got, err, tc.want)
+		holder := &photoHolder{tour: phototour.New("", []phototour.Recording{{TimeZone: "Europe/Berlin", Window: window}}, "UTC")}
+		if got, err := svc.photoDetails(t.Context(), "", holder, file, place); err != nil || !got.takenAt.Equal(tc.want) {
+			t.Errorf("activity %s: %v, %v, want %v", tc.name, got.takenAt, err, tc.want)
 		}
 	}
-	captured.Local = false
-	if got, err := photoInstant(t.Context(), nil, "", captured, nil); err != nil || !got.Equal(captured.Time) {
-		t.Errorf("time with an offset = %v, %v", got, err)
+	file.own.TakenAt.Local = false
+	if got, err := svc.photoDetails(t.Context(), "", nil, file, place); err != nil || !got.takenAt.Equal(file.own.TakenAt.Time) {
+		t.Errorf("time with an offset = %v, %v", got.takenAt, err)
 	}
 }
 

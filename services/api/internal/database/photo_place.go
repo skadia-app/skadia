@@ -2,13 +2,11 @@ package database
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/skadia-app/skadia/services/api/internal/activitytime"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 )
 
@@ -21,38 +19,6 @@ const (
 	photoGapLengthM = 100
 )
 
-// PhotoActivity is what an activity says about the time of its photos.
-type PhotoActivity struct {
-	TimeZone string // as stored, which can be empty or unknown
-	Window   activitytime.Window
-}
-
-// GetPhotoActivity returns the activity of the user that a photo belongs to,
-// or ErrActivityNotFound.
-func (db *DB) GetPhotoActivity(ctx context.Context, userID, activityID string) (PhotoActivity, error) {
-	var activity PhotoActivity
-	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
-		var start time.Time
-		var end *time.Time
-		var elapsed *int
-		if err := tx.QueryRow(ctx, `
-			SELECT COALESCE(timezone, ''), started_at, ended_at, elapsed_time_s
-			FROM activities WHERE id = $1 AND user_id = $2`, activityID, userID).
-			Scan(&activity.TimeZone, &start, &end, &elapsed); err != nil {
-			return err
-		}
-		activity.Window, _ = activitytime.Stored(start, end, elapsed, nil)
-		return nil
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return PhotoActivity{}, ErrActivityNotFound
-	}
-	if err != nil {
-		return PhotoActivity{}, fmt.Errorf("get activity of a photo: %w", err)
-	}
-	return activity, nil
-}
-
 // PhotoPlace is where a photo was taken.
 type PhotoPlace struct{ Lat, Lng float64 }
 
@@ -64,8 +30,12 @@ type PhotoPlace struct{ Lat, Lng float64 }
 // they can show a part that was cut off here.
 func (db *DB) EstimatePhotoPlace(ctx context.Context, userID, activityID string, at time.Time) (*PhotoPlace, error) {
 	var before, after *trackPoint
-	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) (err error) {
-		before, after, err = photoPointsAround(ctx, tx, userID, activityID, at)
+	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		recordings, err := photoRecordings(ctx, tx, userID, activityID)
+		if err != nil {
+			return err
+		}
+		before, after, err = photoPointsAround(ctx, tx, userID, recordings, at)
 		return err
 	})
 	if err != nil {
@@ -86,13 +56,29 @@ func (db *DB) EstimatePhotoPlace(ctx context.Context, userID, activityID string,
 	return &nearest.PhotoPlace, nil
 }
 
-// photoPointsAround returns the last shown point up to the given time and the
-// first one from then on, each nil if there is none.
-func photoPointsAround(ctx context.Context, tx pgx.Tx, userID, activityID string, at time.Time) (before, after *trackPoint, err error) {
-	recordings, err := photoRecordings(ctx, tx, userID, activityID)
-	if err != nil {
-		return nil, nil, err
+// PhotoPlacesAround returns where the shown tracks of the user's activities
+// were last before the given time and first after it, as far as that was not
+// longer ago or later than within.
+func (db *DB) PhotoPlacesAround(ctx context.Context, userID string, activityIDs []string, at time.Time, within time.Duration) ([]PhotoPlace, error) {
+	var before, after *trackPoint
+	if err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) (err error) {
+		before, after, err = photoPointsAround(ctx, tx, userID, activityIDs, at)
+		return err
+	}); err != nil {
+		return nil, fmt.Errorf("find places around the time of a photo: %w", err)
 	}
+	var places []PhotoPlace
+	for _, point := range []*trackPoint{before, after} {
+		if point != nil && point.at.Sub(at).Abs() <= within {
+			places = append(places, point.PhotoPlace)
+		}
+	}
+	return places, nil
+}
+
+// photoPointsAround returns the last shown point of the recordings up to the
+// given time and the first one from then on, each nil if there is none.
+func photoPointsAround(ctx context.Context, tx pgx.Tx, userID string, recordings []string, at time.Time) (before, after *trackPoint, err error) {
 	for _, id := range recordings {
 		earlier, err := photoTrackPoint(ctx, tx, userID, id, at, false)
 		if err != nil {

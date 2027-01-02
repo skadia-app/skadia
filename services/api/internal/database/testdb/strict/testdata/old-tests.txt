@@ -338,7 +338,7 @@ internal/database/optional_step_test.go 1
 internal/database/outing_conditions_test.go 1
 internal/database/ownership_helpers_test.go 1
 internal/database/photo_embedding_retry_test.go 2
-internal/database/photo_import_title_test.go 4
+internal/database/photo_import_title_test.go 3
 internal/database/photo_search_test.go 2
 internal/database/privacy_track_public_test.go 13
 internal/database/recorded_gear_test.go 1

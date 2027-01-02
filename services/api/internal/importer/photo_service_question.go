@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
-	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
@@ -21,47 +20,11 @@ import (
 // that has found its activity are closed. The caller holds the photo lock of
 // the account.
 
-// photoSearch is what the search for the activity of a photo led to.
-type photoSearch struct {
-	takenAt *time.Time
-	// matches is the activity of the photo if there is exactly one. Several
-	// ones are suggestions for the user.
-	matches []database.ActivityTimeMatch
-}
-
-// searchPhotoActivity looks for the activity of a photo by its time. An upload
-// only takes an activity the photo was taken during, an import the closest one.
-func (s *Service) searchPhotoActivity(ctx context.Context, userID string, file photoFile, uploaded bool) (photoSearch, error) {
-	takenAt, err := PhotoSearchTime(ctx, s.DB, userID, file.own.TakenAt)
-	if err != nil {
-		return photoSearch{}, fmt.Errorf("read time of a photo: %w", err)
-	}
-	if takenAt == nil {
-		takenAt = file.source.TakenAt
-	}
-	search := photoSearch{takenAt: takenAt}
-	if takenAt == nil {
-		return search, nil
-	}
-	if uploaded {
-		search.matches, err = s.DB.FindActivitiesCoveringTime(ctx, userID, *takenAt)
-	} else {
-		var id string
-		if id, err = s.DB.FindActivityIDAtTime(ctx, userID, *takenAt); id != "" {
-			search.matches = []database.ActivityTimeMatch{{ID: id}}
-		}
-	}
-	if err != nil {
-		return photoSearch{}, fmt.Errorf("find activity of a photo: %w", err)
-	}
-	return search, nil
-}
-
 func (p photoSearch) questionType() string {
 	switch {
 	case p.takenAt == nil:
 		return "image_no_exif"
-	case len(p.matches) > 0:
+	case len(p.suggested) > 0:
 		return "image_ambiguous"
 	}
 	return "image_no_match"
@@ -74,10 +37,10 @@ func (p photoSearch) describe(metadata map[string]any, file photoFile) {
 		delete(metadata, key)
 	}
 	maps.Copy(metadata, photoQueueMetadata(file, p.takenAt))
-	if len(p.matches) > 0 {
-		ids := make([]string, len(p.matches))
-		for i, match := range p.matches {
-			ids[i] = match.ID
+	if len(p.suggested) > 0 {
+		ids := make([]string, len(p.suggested))
+		for i, tour := range p.suggested {
+			ids[i] = tour.Main.ID
 		}
 		metadata["candidate_ids"] = ids
 	}

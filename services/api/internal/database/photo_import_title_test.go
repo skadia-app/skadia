@@ -118,28 +118,6 @@ func TestPhotoSurfacesUseGeneratedTitleUnlessManual(t *testing.T) {
 	}
 }
 
-func TestFindActivitiesCoveringTimeUsesAutoTitleForEmptySourceUnlessManual(t *testing.T) {
-	ctx := context.Background()
-	db, userID := photoImportTitleTestDB(t)
-	startedAt := time.Now().UTC().Truncate(time.Second)
-	insertTitleActivity(t, db, userID, "   ", "Generated picker title", false, startedAt)
-	insertTitleActivity(t, db, userID, "Manual picker title", "Generated ignored", true, startedAt.Add(-5*time.Minute))
-
-	matches, err := db.FindActivitiesCoveringTime(ctx, userID, startedAt.Add(10*time.Minute))
-	if err != nil {
-		t.Fatalf("FindActivitiesCoveringTime: %v", err)
-	}
-	if len(matches) != 2 {
-		t.Fatalf("matches len = %d, want 2", len(matches))
-	}
-	if matches[0].Title == nil || *matches[0].Title != "Generated picker title" {
-		t.Fatalf("first title = %#v, want generated title", matches[0].Title)
-	}
-	if matches[1].Title == nil || *matches[1].Title != "Manual picker title" {
-		t.Fatalf("second title = %#v, want manual title", matches[1].Title)
-	}
-}
-
 func TestPhotoFeedTrackKeepsShapeWithFewPoints(t *testing.T) {
 	ctx := context.Background()
 	db, userID := photoImportTitleTestDB(t)
