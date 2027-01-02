@@ -10,6 +10,7 @@ import {
   type ActivityFilterState,
 } from '@/components/ActivityFilters'
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll'
+import { REPORT_OFFLINE } from '@/lib/offlineQuery'
 import { useOpenCaseCount } from '@/lib/useOpenCaseCount'
 
 // A size of 0 enables infinite scrolling.
@@ -287,6 +288,7 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
     queryFn: () => fetchActivities(cursor, pageSize as number, effectiveSortBy, effectiveSortDir, apiFilters),
     enabled: !isInfinite,
     placeholderData: keepPreviousData,
+    ...REPORT_OFFLINE,
   })
 
   useLayoutEffect(() => {
@@ -319,17 +321,21 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
     getNextPageParam: last => last.next_cursor ?? undefined,
     enabled: isInfinite,
     placeholderData: keepPreviousData,
+    ...REPORT_OFFLINE,
   })
   const {
     data: infiniteData,
     hasNextPage,
-    isFetchingNextPage,
     isPending: infinitePending,
     isFetching: infiniteFetching,
     isError: infiniteFailed,
     isPlaceholderData: infinitePlaceholder,
   } = infiniteQuery
-  const { sentinelRef, retryLoad: retryInfinite } = useInfiniteScroll(infiniteQuery, {
+  const {
+    sentinelRef,
+    retryLoad: retryInfinite,
+    isLoadingMore,
+  } = useInfiniteScroll(infiniteQuery, {
     enabled: isInfinite,
     rootMargin: '200px',
   })
@@ -418,6 +424,7 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
         const data = await queryClient.fetchQuery({
           queryKey: ['activities', cur, pageSize, effectiveSortBy, effectiveSortDir, filterKey],
           queryFn: () => fetchActivities(cur, pageSize as number, effectiveSortBy, effectiveSortDir, apiFilters),
+          networkMode: REPORT_OFFLINE.networkMode,
         })
         // A cursor walk belongs to the list that started it, not to later filters.
         if (jumpContextRef.current !== jumpContext) return
@@ -557,7 +564,7 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
     retryLoad,
     resetListFilters,
     isFetching,
-    isFetchingNextPage,
+    isLoadingMore,
     hasNextPage,
     showsPreviousList: isInfinite ? infinitePlaceholder : isPlaceholderData,
     sentinelRef,

@@ -1,5 +1,6 @@
 import { RoutesGpxPreview } from '@/components/GpxPreview'
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll'
+import { REPORT_OFFLINE } from '@/lib/offlineQuery'
 import { useGpxPreview } from '@/hooks/useGpxPreview'
 import { RouteSketch } from '@/components/route-planner/RouteSketch'
 import { useSportColor } from '@/lib/globalSportSettings'
@@ -469,9 +470,10 @@ export default function RoutesPage() {
     initialPageParam: 0,
     getNextPageParam: nextRoutesOffset,
     staleTime: 30_000,
+    ...REPORT_OFFLINE,
   })
-  const { data: routesResponse, hasNextPage, isFetching, isFetchingNextPage, isLoading, isError } = routesQuery
-  const { sentinelRef, retryLoad } = useInfiniteScroll(routesQuery, { rootMargin: '600px 0px' })
+  const { data: routesResponse, hasNextPage, isFetching, isLoading, isError } = routesQuery
+  const { sentinelRef, retryLoad, isLoadingMore } = useInfiniteScroll(routesQuery, { rootMargin: '600px 0px' })
 
   const routes = useMemo(() => routesResponse?.pages.flatMap(page => page.routes) ?? [], [routesResponse])
   const totalRoutes = routesResponse?.pages[0]?.total ?? 0
@@ -774,7 +776,7 @@ export default function RoutesPage() {
             ))}
           </div>
           <div ref={sentinelRef} className="h-12 flex items-center justify-center text-xs text-neutral-400">
-            {isFetchingNextPage
+            {isLoadingMore
               ? t('routesPage.pagination.loadingMore')
               : !hasNextPage && !isError && filteredRoutes.length > ROUTES_PAGE_LIMIT
                 ? t('routesPage.pagination.allLoaded')

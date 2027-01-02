@@ -206,7 +206,7 @@ interface ActivityListSentinelProps {
     | 'activities'
     | 'hasNextPage'
     | 'isFetching'
-    | 'isFetchingNextPage'
+    | 'isLoadingMore'
     | 'loadFailed'
     | 'retryLoad'
     | 'sentinelRef'
@@ -221,7 +221,7 @@ export function ActivityListSentinel({ listing }: ActivityListSentinelProps) {
     activities,
     hasNextPage,
     isFetching,
-    isFetchingNextPage,
+    isLoadingMore,
     loadFailed,
     retryLoad,
     sentinelRef,
@@ -230,9 +230,7 @@ export function ActivityListSentinel({ listing }: ActivityListSentinelProps) {
   } = listing
   return (
     <div ref={sentinelRef} className="flex justify-center py-6">
-      {isFetchingNextPage && (
-        <span className="text-sm text-neutral-400">{t('activities.infiniteScroll.loadingMore')}</span>
-      )}
+      {isLoadingMore && <span className="text-sm text-neutral-400">{t('activities.infiniteScroll.loadingMore')}</span>}
       {loadFailed && !isFetching && activities.length > 0 && (
         <LoadFailed onRetry={retryLoad} text={t('activities.page.loadFailed')} />
       )}

@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -77,6 +77,7 @@ beforeEach(async () => {
   answer(threePages)
 })
 afterEach(() => {
+  onlineManager.setOnline(true)
   vi.unstubAllGlobals()
   vi.mocked(fetchSegments).mockReset()
 })
@@ -157,5 +158,16 @@ describe('SegmentsPage loading more', () => {
     expect(screen.getByText('Another first climb')).toBeInTheDocument()
     expect(screen.getByText(names[2])).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('reports a missing connection and reads the list when it is back', async () => {
+    onlineManager.setOnline(false)
+    answer(failLater)
+    renderPage()
+    expect(await screen.findByText(i18n.t('segmentsList.loadError'))).toBeInTheDocument()
+
+    answer(threePages)
+    act(() => onlineManager.setOnline(true))
+    expect(await screen.findByText(names[0])).toBeInTheDocument()
   })
 })

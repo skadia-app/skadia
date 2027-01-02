@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
@@ -87,7 +87,10 @@ beforeEach(async () => {
   mocks.apiFetch.mockImplementation(() => Promise.resolve(new Response('[]', { status: 200 })))
 })
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  onlineManager.setOnline(true)
+  vi.unstubAllGlobals()
+})
 
 describe('ActivitiesPage list states', () => {
   it('says that the list is loading', async () => {
@@ -275,5 +278,16 @@ describe('ActivitiesPage list states', () => {
     await search('one')
     expect(pageInput()).toHaveValue(1)
     expect(screen.getByText(titles[0])).toBeInTheDocument()
+  })
+
+  it('reports a missing connection and reads the list when it is back', async () => {
+    onlineManager.setOnline(false)
+    answer = failLater
+    renderPage()
+    expect(await screen.findByText(i18n.t('activities.page.loadFailed'))).toBeInTheDocument()
+
+    answer = threePages
+    act(() => onlineManager.setOnline(true))
+    expect(await screen.findByText(titles[0])).toBeInTheDocument()
   })
 })

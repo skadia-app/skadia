@@ -14,6 +14,7 @@ import { getMe } from '@/api/auth'
 import { useModal } from '@/lib/modal'
 import { useToast } from '@/lib/toast'
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll'
+import { REPORT_OFFLINE } from '@/lib/offlineQuery'
 import { useSegmentRecalculation } from '@/hooks/useSegmentRecalculation'
 import { comparisonTab, SEGMENT_TAB_PARAM } from '@/lib/segmentTabs'
 import { segmentGroupColor } from '@/lib/sportGroupColors'
@@ -325,9 +326,10 @@ export default function SegmentsPage() {
     getNextPageParam: lastPage => (lastPage.has_more ? lastPage.next_cursor : undefined),
     initialPageParam: undefined as string | undefined,
     enabled: !hasExplicitEmptySegmentTypes,
+    ...REPORT_OFFLINE,
   })
-  const { data, hasNextPage, isFetching, isFetchingNextPage, isLoading, isError } = segmentsQuery
-  const { sentinelRef, retryLoad } = useInfiniteScroll(segmentsQuery, { rootMargin: '600px 0px' })
+  const { data, hasNextPage, isFetching, isLoading, isError } = segmentsQuery
+  const { sentinelRef, retryLoad, isLoadingMore } = useInfiniteScroll(segmentsQuery, { rootMargin: '600px 0px' })
 
   const segments = useMemo(() => data?.pages.flatMap(p => p.segments) ?? [], [data])
   const segmentRecomputeAvailable = featureAvailable(capabilities, 'segment_recompute')
@@ -1093,9 +1095,9 @@ export default function SegmentsPage() {
         </div>
       )}
 
-      {hasNextPage && (
+      {(hasNextPage || isLoadingMore) && (
         <div ref={sentinelRef} className="h-8 flex items-center justify-center mt-4">
-          {isFetchingNextPage && <span className="text-sm text-neutral-400">{t('common.loading')}</span>}
+          {isLoadingMore && <span className="text-sm text-neutral-400">{t('common.loading')}</span>}
         </div>
       )}
       {isError && !isFetching && (

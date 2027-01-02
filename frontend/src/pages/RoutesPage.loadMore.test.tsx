@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -65,6 +65,7 @@ beforeEach(async () => {
   answer(threePages)
 })
 afterEach(() => {
+  onlineManager.setOnline(true)
   vi.unstubAllGlobals()
   vi.resetAllMocks()
 })
@@ -141,6 +142,31 @@ describe('RoutesPage loading more', () => {
     await settle()
     expect(screen.getByText('Another first loop')).toBeInTheDocument()
     expect(screen.getByText(names[1])).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('reports a missing connection and reads the list when it is back', async () => {
+    onlineManager.setOnline(false)
+    answer(failLater)
+    renderPage()
+    expect(await screen.findByText(i18n.t('routesPage.loadError'))).toBeInTheDocument()
+
+    answer(threePages)
+    act(() => onlineManager.setOnline(true))
+    expect(await screen.findByText(names[0])).toBeInTheDocument()
+  })
+
+  it('says that it loads while all pages are read again after a failure', async () => {
+    renderPage()
+    await settle()
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+
+    answer(() => new Promise(() => {}))
+    act(() => onlineManager.setOnline(false))
+    act(() => onlineManager.setOnline(true))
+    await settle()
+    expect(screen.getByText(names[0])).toBeInTheDocument()
+    expect(screen.getByText(i18n.t('routesPage.pagination.loadingMore'))).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })

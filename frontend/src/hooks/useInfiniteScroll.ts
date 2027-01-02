@@ -3,7 +3,7 @@ import type { UseInfiniteQueryResult } from '@tanstack/react-query'
 
 type Pages = Pick<
   UseInfiniteQueryResult,
-  'hasNextPage' | 'isFetching' | 'fetchNextPage' | 'isError' | 'isFetchNextPageError' | 'refetch'
+  'hasNextPage' | 'isFetching' | 'isFetchingNextPage' | 'fetchNextPage' | 'isError' | 'isFetchNextPageError' | 'refetch'
 >
 
 interface Options {
@@ -18,7 +18,7 @@ interface Options {
  * end of the list; it may come and go with the rows.
  */
 export function useInfiniteScroll(query: Pages, { enabled = true, rootMargin }: Options) {
-  const { hasNextPage, isFetching, fetchNextPage, isError, isFetchNextPageError, refetch } = query
+  const { hasNextPage, isFetching, isFetchingNextPage, fetchNextPage, isError, isFetchNextPageError, refetch } = query
   const [sentinel, sentinelRef] = useState<HTMLElement | null>(null)
 
   useEffect(() => {
@@ -45,5 +45,10 @@ export function useInfiniteScroll(query: Pages, { enabled = true, rootMargin }: 
     else void refetch()
   }, [isFetchNextPageError, fetchNextPage, refetch])
 
-  return { sentinelRef, retryLoad }
+  return {
+    sentinelRef,
+    retryLoad,
+    /** The end of the list is being read, or the whole list again after a failure. */
+    isLoadingMore: isFetchingNextPage || (isError && isFetching),
+  }
 }
