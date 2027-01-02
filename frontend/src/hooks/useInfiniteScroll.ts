@@ -66,7 +66,10 @@ export function useInfiniteScroll(query: Pages, { enabled = true, rootMargin }: 
   return {
     sentinelRef,
     retryLoad,
-    /** The end of the list is being read, or the whole list again after a failure. */
-    isLoadingMore: isFetchingNextPage || (isError && isFetching),
+    /**
+     * The end of the list is being read, or the whole list again after a failure. A refresh also
+     * counts while there is more to read, because the next page waits for it.
+     */
+    isLoadingMore: isFetchingNextPage || (isFetching && (isError || hasNextPage)),
   }
 }
