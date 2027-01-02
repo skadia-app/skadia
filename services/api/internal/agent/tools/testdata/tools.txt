@@ -57,6 +57,9 @@ gear
   update_gear_component_status | write | everyone | gear | none | one object | gear_component_detail | -
   update_gear_default_predicates | write | everyone | gear | none | one object, broad | - | -
   update_gear_metadata | write | everyone | gear | none | one object | - | -
+  workshop_costs | read | everyone | gear, documents | none | - | - | -
+  workshop_mounts | read | everyone | gear | none | - | - | -
+  workshop_parts | read | everyone | gear | none | - | - | -
 
 documents_photos
   search_documents | read | everyone | documents | external | - | - | -

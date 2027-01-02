@@ -134,7 +134,7 @@ func TestToolsExistForTheirAudience(t *testing.T) {
 			t.Errorf("%s called by %s: %v, reason %q", tc.name, tc.access, err, out.Result.Reason)
 		}
 	}
-	raw, _ := json.Marshal(reg.CapabilityManifest(agent.NewAccessRights(settings)))
+	raw, _ := json.Marshal(reg.CapabilityManifest(agent.NewAccessRights(settings), agent.ProfileResolution{}))
 	if manifest := string(raw); strings.Contains(manifest, "for_external") || !strings.Contains(manifest, "for_chat") || !strings.Contains(manifest, "for_everyone") {
 		t.Errorf("overview of the assistant: %s", manifest)
 	}

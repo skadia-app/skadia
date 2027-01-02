@@ -190,7 +190,11 @@ func compressOldToolResults(messages []conversationMessage) {
 	cutoff := boundaries[len(boundaries)-2]
 	for i := range cutoff {
 		if messages[i].Role == "tool" && !messages[i].IsMeta && !messages[i].IsReplay {
-			messages[i].reduce(400)
+			// A workshop page is already bounded by the turn budget. Keep
+			// earlier entries while paging unless the context actually fills.
+			if !IsWorkshopRead(messages[i].tool) {
+				messages[i].reduce(400)
+			}
 		}
 	}
 }

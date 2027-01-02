@@ -427,7 +427,7 @@ func (r *Registry) inManifest(tool *Tool, rights agent.AccessRights) bool {
 // CapabilityManifest lists the tools of the assistant per group. Tools the user
 // closed by switching off a data area are left out; write tools the user has
 // not enabled are listed.
-func (r *Registry) CapabilityManifest(rights agent.AccessRights) []map[string]any {
+func (r *Registry) CapabilityManifest(rights agent.AccessRights, profile agent.ProfileResolution) []map[string]any {
 	if r == nil {
 		return nil
 	}
@@ -439,7 +439,7 @@ func (r *Registry) CapabilityManifest(rights agent.AccessRights) []map[string]an
 	areas := map[ToolGroup]*areaEntry{}
 	for _, name := range r.sortedNames() {
 		tool := r.tools[name]
-		if !r.inManifest(tool, rights) {
+		if !profile.OffersTool(agent.Assistant(), name) || !r.inManifest(tool, rights) {
 			continue
 		}
 		entry := areas[tool.Group]

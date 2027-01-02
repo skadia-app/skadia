@@ -93,7 +93,7 @@ func newProjection(tool, raw string, status ResultStatus) toolProjection {
 		return p
 	}
 	switch tool {
-	case "list_automation_rules", "list_tags":
+	case "list_automation_rules", "list_tags", "workshop_parts", "workshop_mounts", "workshop_costs":
 		if _, ok := data["entries"].([]any); ok && data["total"] != nil {
 			p.Coverage = "complete"
 			p.DetailsLimited = p.DetailsLimited || data["details_limited"] == true
@@ -159,6 +159,8 @@ func (p toolProjection) fitBudget(tool string, budget int) toolProjection {
 	if !fitToolResult(tool, p.ResultStatus, original, try) {
 		p.Coverage = "unknown"
 		p.Data = nil
+	} else if data, ok := p.Data.(map[string]any); ok && IsWorkshopRead(tool) && data["status"] == "result_too_large" {
+		p.Coverage = "unknown"
 	}
 	return p
 }
@@ -179,6 +181,8 @@ func fitToolResult(tool string, status ResultStatus, original any, try func(any)
 		return fits
 	}
 	switch {
+	case IsWorkshopRead(tool) && status.Outcome == OutcomeSucceeded:
+		return fitResultPage(obj, "entries", try) || try(map[string]any{"status": "result_too_large", "message": "The workshop entry or totals do not fit. Narrow the selection or use a larger result budget."})
 	case tool == "dry_run_rule" && status.Outcome == OutcomeSucceeded:
 		return fitRuleSample(obj, try)
 	case tool == "preview_activity_selection" && status.Outcome == OutcomeSucceeded && obj["executable"] != nil:

@@ -68,6 +68,7 @@ type ToolCatalog struct {
 
 // ToolCatalogRequest selects the caller-specific view of the registry.
 type ToolCatalogRequest struct {
+	Profile ProfileResolution
 	UserID  string
 	Access  AccessRef
 	IsAdmin bool
@@ -92,7 +93,7 @@ func (a *Agent) toolCatalog(ctx context.Context, userID string, isAdmin bool, pr
 		return ToolCatalog{Unavailable: map[string]string{}}
 	}
 	return WithModelFacingSchemas(a.tools.ToolCatalog(ctx, ToolCatalogRequest{
-		UserID: userID, IsAdmin: isAdmin, SQLEnabled: profileAllowsSQL(profile),
+		UserID: userID, IsAdmin: isAdmin, Profile: ProfileResolutionFrom(ctx), SQLEnabled: profileAllowsSQL(profile),
 	}))
 }
 

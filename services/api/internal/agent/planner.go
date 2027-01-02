@@ -97,7 +97,7 @@ func unroutedCoreReadTools(profile *ModelProfile) []string {
 		"get_isochrone",
 		"query_coverage",
 	}
-	return append(core, capabilityGated...)
+	return append(append(core, capabilityGated...), workshopReads...)
 }
 
 func profileAllowsSQL(profile *ModelProfile) bool {

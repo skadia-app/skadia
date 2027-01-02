@@ -110,6 +110,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 
 	resolvedProfile, profileResolution := resolveProfileFromSetting(setting, hasSetting, a.defaultProfile, cfg.Model, cfg.ContextWindow)
 	profile := &resolvedProfile
+	ctx = WithProfileResolution(ctx, profileResolution)
 	slog.Debug("chat profile resolved",
 		"budget_profile", profileResolution.BudgetProfile,
 		"budget_resolved_from", profileResolution.BudgetResolvedFrom,

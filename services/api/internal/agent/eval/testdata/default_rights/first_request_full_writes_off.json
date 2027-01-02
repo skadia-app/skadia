@@ -348,7 +348,10 @@
     "search_pois_on_route",
     "search_routes",
     "search_trails_by_difficulty",
-    "suggest_route_goal"
+    "suggest_route_goal",
+    "workshop_costs",
+    "workshop_mounts",
+    "workshop_parts"
   ],
   "rest": {
     "model": "model",

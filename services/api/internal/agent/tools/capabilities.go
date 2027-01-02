@@ -20,15 +20,15 @@ func AgentCapabilityManifestTool(reg *Registry) *Tool {
 		Permission:  PermissionRead,
 		AuditMode:   AuditNone,
 		ExecuteRead: func(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
-			return executeAgentCapabilityManifest(reg, agent.AccessRightsFrom(ctx)), nil
+			return executeAgentCapabilityManifest(reg, agent.AccessRightsFrom(ctx), agent.ProfileResolutionFrom(ctx)), nil
 		},
 	}
 }
 
-func executeAgentCapabilityManifest(reg *Registry, rights agent.AccessRights) map[string]any {
+func executeAgentCapabilityManifest(reg *Registry, rights agent.AccessRights, profile agent.ProfileResolution) map[string]any {
 	capabilities := []map[string]any(nil)
 	if reg != nil {
-		capabilities = reg.CapabilityManifest(rights)
+		capabilities = reg.CapabilityManifest(rights, profile)
 	}
 	manifest := map[string]any{
 		"status":       "ok",

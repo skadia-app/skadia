@@ -238,10 +238,16 @@ func (s *Server) call(from caller, name string, args json.RawMessage) (mcp.Resul
 	case err != nil:
 		return toolText(textInternal, true), nil
 	}
-	if utf8.RuneCountInString(outcome.Summary) > maxResultChars {
-		return toolText(textTooLarge, true), nil
-	}
 	text := outcome.Summary
+	if utf8.RuneCountInString(text) > maxResultChars {
+		if !agent.IsWorkshopRead(name) || outcome.Outcome != agent.OutcomeSucceeded {
+			return toolText(textTooLarge, true), nil
+		}
+		var ok bool
+		if text, ok = agent.FitWorkshopPage(text, maxResultChars); !ok {
+			return toolText(textTooLarge, true), nil
+		}
+	}
 	if outcome.Result != nil && !outcome.NoForeignText {
 		text = foreignTextNote + text
 	}

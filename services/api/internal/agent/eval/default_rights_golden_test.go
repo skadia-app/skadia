@@ -90,6 +90,8 @@ func productionRuntime(reg *tools.Registry, settings agent.AccessSettings) *tool
 	return tools.NewAgentToolRuntime(tools.NewGateway(reg, &tools.Deps{Access: fixedAccess(settings)}))
 }
 
+var largeProfile = agent.ProfileResolution{BudgetProfile: "large", CapabilityProfile: "large"}
+
 func TestDefaultRightsCatalog(t *testing.T) {
 	reg := newFixtureRegistry()
 	type toolEntry struct {
@@ -116,7 +118,7 @@ func TestDefaultRightsCatalog(t *testing.T) {
 		runtime := productionRuntime(reg, settings)
 		for _, isAdmin := range []bool{false, true} {
 			for _, sql := range []bool{false, true} {
-				catalog := runtime.ToolCatalog(t.Context(), agent.ToolCatalogRequest{UserID: harnessUserID, IsAdmin: isAdmin, SQLEnabled: sql})
+				catalog := runtime.ToolCatalog(t.Context(), agent.ToolCatalogRequest{Profile: largeProfile, UserID: harnessUserID, IsAdmin: isAdmin, SQLEnabled: sql})
 				entry := catalogCase{Visible: []string{}, Unavailable: catalog.Unavailable, DisabledWrites: catalog.DisabledWrites}
 				for _, info := range catalog.Visible {
 					entry.Visible = append(entry.Visible, info.Name)
@@ -186,12 +188,43 @@ func TestDefaultRightsFirstRequest(t *testing.T) {
 // firstRequest runs a turn through the agent with the production tool runtime
 // and returns the first request sent to the model.
 func firstRequest(t *testing.T, reg *tools.Registry, mode string, settings agent.AccessSettings) llmwire.ChatRequest {
+	return profileRequest(t, reg, mode, settings, "large", "", 1_000_000)
+}
+
+func TestWorkshopKeepsSmallRequestsUnchanged(t *testing.T) {
+	full, previous := newFixtureRegistry(), tools.NewRegistry()
+	for _, name := range full.Names() {
+		if !agent.IsWorkshopRead(name) {
+			tool, _ := full.Get(name)
+			previous.Register(tool)
+		}
+	}
+	for _, tc := range []struct {
+		base, capability string
+		window           int
+	}{{"tiny", "", 1_000_000}, {"small", "", 1_000_000}, {"custom", "small", 1_000_000}, {"custom", "large", 12000}} {
+		for _, mode := range []string{"auto", agent.ExposureDomains} {
+			request := func(reg *tools.Registry) []byte {
+				raw, err := json.Marshal(profileRequest(t, reg, mode, agent.DefaultAccessSettings(), tc.base, tc.capability, tc.window))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return raw
+			}
+			if !bytes.Equal(request(full), request(previous)) {
+				t.Errorf("workshop changed first request for %+v in %s", tc, mode)
+			}
+		}
+	}
+}
+
+func profileRequest(t *testing.T, reg *tools.Registry, mode string, settings agent.AccessSettings, base, capability string, window int) llmwire.ChatRequest {
 	t.Helper()
 	runtime := productionRuntime(reg, settings)
-	setting, _ := json.Marshal(map[string]any{"base_profile": "large", "overrides": map[string]any{"tool_exposure": mode}})
+	setting, _ := json.Marshal(map[string]any{"base_profile": base, "capability_profile": capability, "overrides": map[string]any{"tool_exposure": mode}})
 	var first llmwire.ChatRequest
 	a := agent.New(agent.Config{
-		LLMResolver:  harnessResolver(harnessConnection{BaseURL: "http://llm.test/v1", ModelName: "model", ContextWindow: 1_000_000}),
+		LLMResolver:  harnessResolver(harnessConnection{BaseURL: "http://llm.test/v1", ModelName: "model", ContextWindow: window}),
 		ProfileStore: fixtureProfileStore{setting: setting},
 		Skills:       loadHarnessSkills(t),
 		Tools:        runtime,
@@ -221,7 +254,7 @@ func TestDefaultRightsManifest(t *testing.T) {
 	out := map[string]any{}
 	for name, settings := range writeSettings(reg) {
 		runtime := productionRuntime(reg, settings)
-		result, err := runtime.Execute(t.Context(), agent.ToolRuntimeRequest{
+		result, err := runtime.Execute(agent.WithProfileResolution(t.Context(), largeProfile), agent.ToolRuntimeRequest{
 			UserID: harnessUserID, SessionID: harnessSessionID, ToolCallID: "c1",
 			ToolName: "get_agent_capability_manifest", Args: json.RawMessage(`{}`),
 		}, nil)

@@ -1,0 +1,158 @@
+package tools
+
+import (
+	"cmp"
+	"maps"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
+)
+
+// Whitelist the fields of the read model. In particular, keep the metadata,
+// journal, activity names, document titles and notes out of results.
+func workshopResult(p *database.WorkshopPage, q database.WorkshopRead) map[string]any {
+	rows := make([]map[string]any, 0, q.Limit)
+	out := map[string]any{"revision": p.Revision, "as_of": p.Now, "zone": p.Zone}
+	for key, t := range map[string]workshop.Target{"part": q.Part, "gear": q.Gear, "holder": q.Holder} {
+		if t.ID != "" {
+			out[key] = map[string]any{"requested": t, "current": p.Targets[key]}
+		}
+	}
+	if q.From != "" {
+		out["from"], out["through"] = q.From, q.Through
+	}
+	switch q.Collection {
+	case "parts":
+		out["pending_proposals"] = p.Pending
+		for _, part := range p.Parts {
+			rows = append(rows, workshopPartEntry(part))
+		}
+	case "mounts":
+		out["opening_balances_included"] = false
+		for _, m := range p.Mounts {
+			row := map[string]any{"part_id": m.PartID, "gear_id": m.GearID, "position": m.Position,
+				"start": m.Start, "ongoing": m.End.IsZero(), "continues_before": m.ContinuesBefore,
+				"continues_after": m.ContinuesAfter, "usage": workshopCounters(m.Totals)}
+			row["start_unknown"] = m.StartUnknown
+			if label, ok := p.Labels[workshop.Target{Kind: workshop.PartTarget, ID: m.PartID}]; ok {
+				row["part_name"], row["type_key"] = label.Name, label.TypeKey
+			}
+			if !m.End.IsZero() {
+				row["end"] = m.End
+			}
+			rows = append(rows, row)
+		}
+	case "costs":
+		rows = workshopBookings(p, q, out)
+	}
+	maps.Copy(out, catalogPage(p.Total, q.Offset, rows))
+	return out
+}
+
+func workshopCounters(totals database.WorkshopTotals) map[string]any {
+	out := make(map[string]any, len(totals))
+	for metric, c := range totals {
+		value := map[string]any{"value": c.Value, "unit": metric.Unit(), "certainty": c.Certainty}
+		if c.Estimated {
+			value["minimum"] = c.Minimum
+		}
+		out[string(metric)] = value
+	}
+	return out
+}
+
+func workshopPartEntry(part database.WorkshopRow) map[string]any {
+	at := part.Today
+	row := map[string]any{
+		"part_id": part.Target.ID, "part_number": part.Number, "name": part.Name, "brand": part.Brand,
+		"model": part.Model, "type_key": part.TypeKey, "status": at.State, "available": at.Free,
+		"gear_id": at.GearID, "slot": at.Slot, "bike_position": at.BikePosition, "position": at.Position,
+		"needs_position": at.NeedsPosition, "lifetime": workshopCounters(part.Lifetime),
+	}
+	if holder := at.Holder(); holder.ID != "" {
+		row["holder_id"], row["holder_kind"] = holder.ID, holder.Kind
+	}
+	if !at.Since.IsZero() {
+		row["mount_start_unknown"] = part.MountStartUnknown
+		row["mounted_since"], row["since_mount"] = at.Since, workshopCounters(part.SinceMount)
+	}
+	if at.ParentID != "" && !at.DirectSince.IsZero() {
+		row["attachment_start_unknown"] = part.AttachmentStartUnknown
+		row["attached_since"], row["since_attachment"] = at.DirectSince, workshopCounters(part.SinceDirect)
+	}
+	return row
+}
+
+func workshopBookings(p *database.WorkshopPage, q database.WorkshopRead, out map[string]any) []map[string]any {
+	report := p.Costs
+	out["basis"] = "account"
+	if p.Targets["gear"].Kind == workshop.GearTarget {
+		out["basis"] = "Paid by this gear. A purchase is not attributed to it just because the part is now mounted on it."
+	} else if len(p.Targets) > 0 {
+		out["basis"] = "part"
+	}
+	totals := make([]map[string]any, 0, len(report.Totals))
+	out["undated_included_in_totals"] = q.From == ""
+	for _, total := range report.Totals {
+		sum := map[string]any{"currency": total.Currency, "amount": total.Amount, "complete": total.Complete}
+		if total.PerKm != nil {
+			sum["per_km"] = *total.PerKm
+		}
+		if total.PerMovingHour != nil {
+			sum["per_moving_hour"] = *total.PerMovingHour
+		}
+		totals = append(totals, sum)
+	}
+	out["totals"], out["known_total"] = totals, len(totals) > 0
+	out["incomplete_reasons_by_currency"] = report.IncompleteCurrencies()
+	counts := map[workshop.CostIssueCode]int{}
+	reasons := map[string][]workshop.CostIssueCode{}
+	ambiguous := map[string]bool{}
+	for _, issue := range report.Issues {
+		counts[issue.Code]++
+		if issue.ReceiptID != "" {
+			ambiguous[issue.ReceiptID] = true
+		} else {
+			reasons[issue.PostingID] = append(reasons[issue.PostingID], issue.Code)
+		}
+	}
+	out["issue_counts"] = counts
+	return workshopPostingRows(p, reasons, ambiguous)
+}
+
+func workshopPostingRows(p *database.WorkshopPage, reasons map[string][]workshop.CostIssueCode, ambiguous map[string]bool) []map[string]any {
+	report := p.Costs
+	rows := make([]map[string]any, 0, len(report.Postings))
+	for _, b := range report.Postings {
+		issues := reasons[b.ID]
+		receipts := make([]map[string]any, 0, len(b.ReceiptIDs))
+		for _, id := range b.ReceiptIDs {
+			receipts = append(receipts, map[string]any{"id": id, "exists": !p.DeletedReceipts[id]})
+			if ambiguous[id] {
+				issues = append(issues, workshop.CostIssueAmbiguousReceipt)
+			}
+		}
+		row := map[string]any{"id": b.ID, "kind": b.Kind, "state": b.State, "undated": b.At.IsZero(),
+			"amount": cmp.Or(b.Amount, "unknown"), "currency": cmp.Or(b.Currency, "unknown"),
+			"target": "unknown", "payer": "unknown", "receipts": receipts}
+		if len(issues) > 0 {
+			row["issues"] = issues
+		}
+		if b.Target.ID != "" {
+			row["target"] = b.Target
+			if label, ok := p.Labels[b.Target]; ok {
+				row["target_name"], row["target_type_key"] = label.Name, label.TypeKey
+			}
+		}
+		if b.PayerGearID != "" {
+			row["payer"], row["payer_gear_id"] = "gear", b.PayerGearID
+		} else if b.Storage {
+			row["payer"] = "storage"
+		}
+		if !b.At.IsZero() {
+			row["at"] = b.At
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}

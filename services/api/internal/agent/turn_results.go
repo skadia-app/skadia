@@ -123,7 +123,7 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 	result.PreviewOnly = result.PreviewOnly || info.Preview || exposure.catalog.PreviewTools[call.Name]
 	p := newProjection(call.Name, result.Summary, result.ResultStatus)
 	seen := p.fitBudget(call.Name, turn.limit)
-	card := p.fitBudget(call.Name, 500)
+	card := p.resultCard(call.Name, seen)
 	event.Type = EventToolResult
 	event.ResultStatus = card.ResultStatus
 	event.NotExecuted = overLimit || !loaded || skipSQL != ""
@@ -155,6 +155,26 @@ func skippedResult(reason, summary string) ToolRuntimeResult {
 	return ToolRuntimeResult{Outcome: OutcomeSkipped, ReasonCode: reason, Summary: summary}
 }
 
+// Workshop entries can exceed the card budget individually. Summarize
+// the page seen by the model without turning a successful call into an error.
+func (p toolProjection) resultCard(tool string, seen toolProjection) toolProjection {
+	if !IsWorkshopRead(tool) || seen.Outcome != OutcomeSucceeded {
+		return p.fitBudget(tool, 500)
+	}
+	page, _ := seen.Data.(map[string]any)
+	if _, ok := page["entries"].([]any); !ok {
+		return seen.fitBudget(tool, 500)
+	}
+	summary := map[string]any{}
+	for _, key := range []string{"total", "offset", "count", "next_offset", "zone", "from", "through", "revision"} {
+		if v, ok := page[key]; ok {
+			summary[key] = v
+		}
+	}
+	seen.Data = summary
+	return seen
+}
+
 func (p toolProjection) cardText() string {
 	if p.Data == nil {
 		return ""
@@ -183,6 +203,9 @@ func (m conversationMessage) usable() bool {
 	}
 	switch d := p.Data.(type) {
 	case map[string]any:
+		if IsWorkshopRead(m.tool) && d["status"] == "result_too_large" {
+			return false
+		}
 		if m.tool == weatherTool && weatherValuesOmitted(d) {
 			return false
 		}

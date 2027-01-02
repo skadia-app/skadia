@@ -529,3 +529,23 @@ func setFloat(value any, dst *float64) {
 		}
 	}
 }
+
+type profileResolutionKey struct{}
+
+// WithProfileResolution carries both resolved axes through a chat turn,
+// including calls to the capability manifest.
+func WithProfileResolution(ctx context.Context, profile ProfileResolution) context.Context {
+	return context.WithValue(ctx, profileResolutionKey{}, profile)
+}
+
+func ProfileResolutionFrom(ctx context.Context) ProfileResolution {
+	p, _ := ctx.Value(profileResolutionKey{}).(ProfileResolution)
+	return p
+}
+
+// OffersTool applies the model restriction before classifying a name as
+// known. Unresolved axes give chat the smaller offer.
+func (p ProfileResolution) OffersTool(access AccessRef, name string) bool {
+	largeEnough := func(axis string) bool { return axis == "medium" || axis == "large" }
+	return access.IsExternal() || !IsWorkshopRead(name) || largeEnough(p.BudgetProfile) && largeEnough(p.CapabilityProfile)
+}

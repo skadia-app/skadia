@@ -26,6 +26,9 @@ var thirdPartyTextSources = regexp.MustCompile(`(?i)\b(?:FROM|JOIN)\s+(?:public\
 // third-party tables its code reaches with the reviewed reason why the
 // result still carries no third-party text from them.
 var noneToolSourceReviews = map[string]map[string]string{
+	"workshop_parts":  {"gear_documents": "only the costs branch checks receipts, parts return confirmed inventory only"},
+	"workshop_mounts": {"gear_documents": "only the costs branch checks receipts, intervals return positions and counters"},
+	"workshop_costs":  {"gear_documents": "only receipt IDs and existence flags leave the workshop reader"},
 	"gear_service_events": {
 		"gear_documents": "not read: currentWorkshop, which loads the history, fills the type WorkshopView, and the walk also follows the function of that name with its photo IDs and receipt titles; the result has only the user's own entries and the item's name and type",
 	},

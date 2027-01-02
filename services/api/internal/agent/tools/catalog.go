@@ -81,6 +81,9 @@ func (r *Registry) catalog(req agent.ToolCatalogRequest, rights agent.AccessRigh
 		capability: capability,
 	}
 	for _, name := range r.sortedNames() {
+		if !req.Profile.OffersTool(req.Access, name) {
+			continue
+		}
 		tool := r.tools[name]
 		write := tool.Permission != PermissionRead
 		preview := tool.isPreview()

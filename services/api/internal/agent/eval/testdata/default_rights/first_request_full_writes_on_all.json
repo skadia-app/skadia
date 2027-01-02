@@ -374,7 +374,10 @@
     "update_gear_component_status",
     "update_gear_default_predicates",
     "update_gear_metadata",
-    "update_tag"
+    "update_tag",
+    "workshop_costs",
+    "workshop_mounts",
+    "workshop_parts"
   ],
   "rest": {
     "model": "model",

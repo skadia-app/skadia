@@ -51,8 +51,9 @@ var refusedWithout = map[agent.ReadScope][]string{
 		"gear_component_detail", "gear_list", "gear_service_events", "gear_summary", "get_gear_for_activity",
 		"get_gear_stats", "query_gear_maintenance", "record_gear_service_event", "retire_gear", "set_activity_gear",
 		"update_gear_component_status", "update_gear_default_predicates", "update_gear_metadata",
+		"workshop_costs", "workshop_mounts", "workshop_parts",
 	},
-	agent.ScopeDocuments:     {"get_gear_documents", "search_documents"},
+	agent.ScopeDocuments:     {"get_gear_documents", "search_documents", "workshop_costs"},
 	agent.ScopeDocumentsText: {},
 	agent.ScopePhotos:        {"search_photos_by_content"},
 	agent.ScopePlanning: {
@@ -127,7 +128,7 @@ func TestRevokedScopeClosesItsToolsInCatalogAndCall(t *testing.T) {
 			access.settings.ReadScopes = append(access.settings.ReadScopes, agent.ScopeDocumentsText)
 			access.revoke(scope.ID)
 			gateway := NewGateway(reg, &Deps{Access: access.load})
-			catalog := NewAgentToolRuntime(gateway).ToolCatalog(t.Context(), agent.ToolCatalogRequest{UserID: "user", SQLEnabled: true})
+			catalog := NewAgentToolRuntime(gateway).ToolCatalog(t.Context(), agent.ToolCatalogRequest{Profile: largeProfile, UserID: "user", SQLEnabled: true})
 			var closedAreas []agent.ReadScope
 			if scope.Kind == agent.ScopeKindArea {
 				closedAreas = []agent.ReadScope{scope.ID}
@@ -385,7 +386,7 @@ func TestUnreadableRightsLeaveOnlyPublicTools(t *testing.T) {
 	for name, loader := range map[string]agent.AccessLoader{"failing": access.load, "missing": nil} {
 		t.Run(name, func(t *testing.T) {
 			gateway := NewGateway(reg, &Deps{Access: loader})
-			catalog := NewAgentToolRuntime(gateway).ToolCatalog(t.Context(), agent.ToolCatalogRequest{UserID: "user", IsAdmin: true, SQLEnabled: true})
+			catalog := NewAgentToolRuntime(gateway).ToolCatalog(t.Context(), agent.ToolCatalogRequest{Profile: largeProfile, UserID: "user", IsAdmin: true, SQLEnabled: true})
 			if !catalog.RightsUnavailable || catalog.DisabledWrites != 0 || len(catalog.DisabledAreas) != 0 {
 				t.Errorf("catalog blames the user: %d writes, areas %v", catalog.DisabledWrites, catalog.DisabledAreas)
 			}

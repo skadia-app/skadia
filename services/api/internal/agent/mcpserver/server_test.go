@@ -437,3 +437,28 @@ func TestManyCalls(t *testing.T) {
 		}
 	})
 }
+
+func TestWorkshopRepliesKeepWholeEntries(t *testing.T) {
+	entry := strings.Repeat("ü", maxResultChars/2)
+	core := &fakeCore{read: func(context.Context, tools.ReadRequest) (tools.ReadOutcome, error) {
+		return done(`{"entries":["` + entry + `","` + entry + `"],"count":2,"total":5,"offset":3,"revision":"7"}`)
+	}}
+	s := New(core, 1)
+	read := func() reply {
+		return serve(t, s, request(signedIn(t.Context(), "user", "access"), older, "tools/call", call("workshop_parts")))
+	}
+	got := read()
+	var page struct {
+		Entries  []string
+		Count    int
+		Next     int `json:"next_offset"`
+		Revision string
+	}
+	if got.Result.IsError || json.Unmarshal([]byte(got.text()), &page) != nil || len(page.Entries) != 1 || page.Entries[0] != entry || page.Count != 1 || page.Next != 4 || page.Revision != "7" {
+		t.Fatalf("shortened page: %.160s", got.raw)
+	}
+	entry += entry
+	if got := read(); !got.Result.IsError || got.text() != textTooLarge {
+		t.Fatalf("oversized entry: %.160s", got.raw)
+	}
+}
