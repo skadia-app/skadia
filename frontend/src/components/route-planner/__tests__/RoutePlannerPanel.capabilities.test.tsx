@@ -8,7 +8,7 @@ import RoutePlannerPanel from '../RoutePlannerPanel'
 import { ModalProvider } from '@/lib/modal'
 import { i18n } from '@/i18n/i18n'
 import { ToastProvider } from '@/lib/toast'
-import { createProfile } from '@/api/routingProfiles'
+import { createProfile, fetchAllProfiles } from '@/api/routingProfiles'
 import * as routesApi from '@/api/routes'
 
 const mockUserPrefs = vi.hoisted((): { locale: string; units: 'metric' | 'imperial' } => ({
@@ -306,6 +306,25 @@ describe('RoutePlannerPanel capability gates', () => {
 
   it('saves a profile with all values once the defaults are loaded', async () => {
     const defaults = { profile: 'hiking', uphill_cost: 7, turn_cost: 20 } as routesApi.ProfileDefaultsResponse
+    const base = {
+      engine: 'badrouter' as const,
+      base_profile: 'hiking',
+      config: null,
+      sport_types: ['hiking'],
+    }
+    vi.mocked(fetchAllProfiles).mockResolvedValueOnce({
+      profiles: [
+        { ...base, id: 'custom', name: 'hiking', source: 'user', editable: true, predicates: [{ sport: 'walking' }] },
+        {
+          ...base,
+          id: 'system',
+          name: 'Wandern',
+          source: 'system',
+          editable: false,
+          predicates: [{ sport: 'hiking' }],
+        },
+      ],
+    })
     let arrive!: () => void
     vi.mocked(routesApi.getProfileDefaults).mockReturnValueOnce(
       new Promise(resolve => {
@@ -313,6 +332,7 @@ describe('RoutePlannerPanel capability gates', () => {
       }),
     )
     renderPanel({ badRouterAvailable: true, profileConfig: { profile: 'hiking', uphill_cost: 3 } })
+    await screen.findByTitle('hiking')
     await openProfileMenu()
     const save = screen.getByRole('menuitem', { name: /Profil speichern/ })
     expect(save).toHaveAttribute('aria-disabled', 'true')
@@ -328,6 +348,7 @@ describe('RoutePlannerPanel capability gates', () => {
     await waitFor(() => expect(createProfile).toHaveBeenCalled())
     expect(vi.mocked(createProfile).mock.lastCall![0]).toMatchObject({
       name: 'Testprofil',
+      predicates: [{ sport: 'hiking' }],
       base_profile: 'hiking',
       config: { uphill_cost: 3, turn_cost: 20 },
     })

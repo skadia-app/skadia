@@ -374,10 +374,14 @@ export default function RoutePlannerPanel({
 
   const { badRouterProfiles, customBadRouterProfiles, brouterOptions } = usePlannerProfileChoices()
 
-  // Current BadRouter profile entry from API (for defaults reset and delete)
-  const currentBadRouterEntry = badRouterProfiles.find(p => p.name === profileConfig.profile)
+  const currentBadRouterEntry = badRouterProfiles.find(
+    p => p.source === 'system' && p.base_profile === profileConfig.profile,
+  )
 
   const { data: profileDefaults } = useRoutingProfileDefaults(profileConfig.profile, badRouterAvailable)
+  const canSaveProfile = Boolean(
+    profileDefaults && (currentBadRouterEntry || profileConfig.predicates?.length || profileConfig.sport_types?.length),
+  )
   const snapThreshold = useSliderValue(effectiveProfile(profileConfig, profileDefaults).snap_threshold_m!, value =>
     onProfileChange(withProfileValue(profileConfig, 'snap_threshold_m', value, profileDefaults)),
   )
@@ -421,7 +425,7 @@ export default function RoutePlannerPanel({
 
   function handleSaveProfile() {
     const name = saveProfileName.trim()
-    if (!badRouterAvailable || !name || !profileDefaults) return
+    if (!badRouterAvailable || !name || !canSaveProfile) return
     // A saved profile holds all values, so later changes of the defaults do not affect it.
     const config = effectiveProfile(profileConfig, profileDefaults)
     createMutation.mutate(buildCreateProfilePayload(name, config, currentBadRouterEntry))
@@ -680,7 +684,7 @@ export default function RoutePlannerPanel({
                       {t('routePlanner.panel.resetToDefault')}
                     </DropdownMenuItem>
                     <DropdownMenuItem
-                      disabled={!profileDefaults}
+                      disabled={!canSaveProfile}
                       onClick={() => {
                         setSaveProfileName('')
                         setShowSaveDialog(true)
@@ -819,7 +823,7 @@ export default function RoutePlannerPanel({
                     />
                     <button
                       onClick={handleSaveProfile}
-                      disabled={!saveProfileName.trim() || !profileDefaults || createMutation.isPending}
+                      disabled={!saveProfileName.trim() || !canSaveProfile || createMutation.isPending}
                       className="px-2.5 py-1.5 rounded-md bg-accent-DEFAULT text-white text-xs font-medium hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
                     >
                       OK
