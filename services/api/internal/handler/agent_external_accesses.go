@@ -264,7 +264,7 @@ func (h *Handler) PutExternalAccess(w http.ResponseWriter, r *http.Request) {
 	if !h.admitReadScopes(w, r, scopes, readScopesFrom(current.ReadScopes)) {
 		return
 	}
-	access, err := h.DB.UpdateExternalAccess(r.Context(), userID, id, name, scopeNames(scopes))
+	access, err := h.DB.UpdateExternalAccess(r.Context(), userID, id, database.ExternalAccessChange{Name: name, ReadScopes: scopeNames(scopes)})
 	if err != nil {
 		writeExternalAccessError(w, r, err)
 		return

@@ -46,6 +46,7 @@ func TestMigration_AgentExternalAccesses_RoundTrip(t *testing.T) {
 		return out
 	}
 	// Restore the schema before operations referenced the access key.
+	exec(migrationScripts(t, "agent_write_areas")["down"])
 	exec(migrationScripts(t, "agent_operations")["down"])
 	installed := state()
 	if !strings.Contains(installed, "agent_accesses t t") || strings.Contains(installed, "Classify reference") {

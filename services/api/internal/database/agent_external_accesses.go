@@ -20,15 +20,23 @@ var (
 	// ErrAccessNotFound reports an ID that names no external access of the
 	// account. It does not tell why.
 	ErrAccessNotFound = errors.New("access not found")
+	// ErrAccessChanged reports rights that were changed after the caller read
+	// them. Nothing was stored.
+	ErrAccessChanged = errors.New("access changed in the meantime")
 )
 
-// ExternalAccess is the access of a program outside of Skadia. It has no write
-// rights: the columns for them have no effect on this kind of access. The
-// state is that of its current key.
+// ExternalAccess is the access of a program outside of Skadia. The columns with
+// the write rights of the assistant have no effect on it. The state is that of
+// its current key.
 type ExternalAccess struct {
-	ID           string
-	Name         string
-	ReadScopes   []string
+	ID         string
+	Name       string
+	ReadScopes []string
+	// WriteScopes are the areas the program may change, always a part of
+	// ReadScopes.
+	WriteScopes []string
+	// UpdatedAt changes with every stored change of the access.
+	UpdatedAt    time.Time
 	Status       string // "active" | "expired" | "revoked"
 	KeyPrefix    string
 	CreatedAt    time.Time
@@ -74,7 +82,7 @@ func ExternalAccessTx(ctx context.Context, tx pgx.Tx, userID, accessID string) (
 // not revoked, or else the one revoked last.
 func externalAccessesTx(ctx context.Context, tx pgx.Tx, userID string, accessID *string) ([]ExternalAccess, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT a.id::text, a.name, a.read_scopes, a.created_at, COALESCE(k.key_prefix, ''), k.created_at,
+		SELECT a.id::text, a.name, a.read_scopes, a.write_scopes, a.updated_at, a.created_at, COALESCE(k.key_prefix, ''), k.created_at,
 		       k.expires_at, k.revoked_at, k.last_used_at, k.id IS NULL
 		  FROM agent_accesses a
 		  LEFT JOIN LATERAL (
@@ -90,10 +98,10 @@ func externalAccessesTx(ctx context.Context, tx pgx.Tx, userID string, accessID 
 	now := time.Now()
 	accesses, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (ExternalAccess, error) {
 		var access ExternalAccess
-		var scopes []byte
+		var scopes, writeScopes []byte
 		var revokedAt *time.Time
 		var withoutKey bool
-		if err := row.Scan(&access.ID, &access.Name, &scopes, &access.CreatedAt, &access.KeyPrefix, &access.KeyCreatedAt,
+		if err := row.Scan(&access.ID, &access.Name, &scopes, &writeScopes, &access.UpdatedAt, &access.CreatedAt, &access.KeyPrefix, &access.KeyCreatedAt,
 			&access.ExpiresAt, &revokedAt, &access.LastUsedAt, &withoutKey); err != nil {
 			return access, err
 		}
@@ -102,7 +110,10 @@ func externalAccessesTx(ctx context.Context, tx pgx.Tx, userID string, accessID 
 			access.Status = "revoked"
 		}
 		var err error
-		access.ReadScopes, err = textElements(scopes)
+		if access.ReadScopes, err = textElements(scopes); err != nil {
+			return access, err
+		}
+		access.WriteScopes, err = textElements(writeScopes)
 		return access, err
 	})
 	if err != nil {
@@ -171,21 +182,48 @@ func (db *DB) issueAccessKeyTx(ctx context.Context, tx pgx.Tx, accessID, name st
 	return err
 }
 
-// UpdateExternalAccess replaces the name and the read scopes. The key takes the
-// new name.
-func (db *DB) UpdateExternalAccess(ctx context.Context, userID, accessID, name string, readScopes []string) (*ExternalAccess, error) {
-	scopes, err := json.Marshal(nonNil(readScopes))
+// ExternalAccessChange is what the user stores for an access.
+type ExternalAccessChange struct {
+	Name       string
+	ReadScopes []string
+	// WriteScopes replace the stored areas; nil keeps those that can still be
+	// read.
+	WriteScopes []string
+	// Seen is the UpdatedAt the user decided on. If set, a newer state wins and
+	// the change returns ErrAccessChanged.
+	Seen *time.Time
+}
+
+// UpdateExternalAccess replaces the name and the rights. The key takes the new
+// name. The table itself takes write rights away with the read rights.
+func (db *DB) UpdateExternalAccess(ctx context.Context, userID, accessID string, change ExternalAccessChange) (*ExternalAccess, error) {
+	scopes, err := json.Marshal(nonNil(change.ReadScopes))
 	if err != nil {
 		return nil, fmt.Errorf("marshal read scopes: %w", err)
 	}
+	var writeScopes []byte
+	if change.WriteScopes != nil {
+		if writeScopes, err = json.Marshal(change.WriteScopes); err != nil {
+			return nil, fmt.Errorf("marshal write scopes: %w", err)
+		}
+	}
 	var access *ExternalAccess
 	err = db.changeExternalAccess(ctx, userID, accessID, func(tx pgx.Tx, _ string) error {
-		if _, err := tx.Exec(ctx, `
-			UPDATE agent_accesses SET name = $3, read_scopes = $4::jsonb, updated_at = now()
-			 WHERE id = $1 AND user_id = $2`, accessID, userID, name, scopes); err != nil {
+		// The time always moves on, also after the clock went back: two states
+		// with the same time would look like one.
+		tag, err := tx.Exec(ctx, `
+			UPDATE agent_accesses
+			   SET name = $3, read_scopes = $4::jsonb, write_scopes = COALESCE($5::jsonb, write_scopes),
+			       updated_at = greatest(clock_timestamp(), updated_at + interval '1 microsecond')
+			 WHERE id = $1 AND user_id = $2 AND ($6::timestamptz IS NULL OR updated_at = $6)`,
+			accessID, userID, change.Name, scopes, writeScopes, change.Seen)
+		if err != nil {
 			return fmt.Errorf("update external access: %w", err)
 		}
-		if err := db.RenameAccessAPIKeysTx(ctx, tx, userID, accessID, name); err != nil {
+		if tag.RowsAffected() == 0 {
+			return ErrAccessChanged
+		}
+		if err := db.RenameAccessAPIKeysTx(ctx, tx, userID, accessID, change.Name); err != nil {
 			return err
 		}
 		access, err = ExternalAccessTx(ctx, tx, userID, accessID)

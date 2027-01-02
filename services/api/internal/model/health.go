@@ -15,6 +15,10 @@ type HealthOrigin struct {
 	LegacyAt         time.Time // where earlier versions stored a measurement with that key
 	Provisional      []string  // fields whose day was still running when the export was made
 
+	// ByProgram marks an entry a program outside of Skadia sends for the user.
+	// It can add values and correct entries of the same kind, and nothing else.
+	ByProgram bool
+
 	// NotStored lists the fields that lost to a better source. Set on return
 	// from a write.
 	NotStored []string

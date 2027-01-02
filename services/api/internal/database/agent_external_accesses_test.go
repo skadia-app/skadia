@@ -85,7 +85,7 @@ func TestExternalAccessKeyAndEndAtTheSameTime(t *testing.T) {
 				_, err := db.EndExternalAccess(ctx, userID, access.ID)
 				return err
 			}, func() error {
-				_, err := db.UpdateExternalAccess(ctx, userID, access.ID, "Later", nil)
+				_, err := db.UpdateExternalAccess(ctx, userID, access.ID, ExternalAccessChange{Name: "Later"})
 				return err
 			}, func() error {
 				_, err := db.RevokeAllUserAPIKeys(ctx, userID, userID)
@@ -312,7 +312,7 @@ func TestAssistantIsNoExternalAccess(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, get := db.GetExternalAccess(ctx, userID, id)
-		_, update := db.UpdateExternalAccess(ctx, userID, id, "Agent", nil)
+		_, update := db.UpdateExternalAccess(ctx, userID, id, ExternalAccessChange{Name: "Agent"})
 		_, replace := db.ReplaceExternalAccessKey(ctx, id, newAccessKey(userID))
 		_, end := db.EndExternalAccess(ctx, userID, id)
 		for name, err := range map[string]error{"read": get, "update": update, "new key": replace, "end": end} {
