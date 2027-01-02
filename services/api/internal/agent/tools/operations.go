@@ -130,13 +130,14 @@ func (t *Tool) inputFor(access agent.AccessRef) json.RawMessage {
 	return out
 }
 
-// Only a single non-destructive change may be enabled for direct use.
+// Workshop tools also accept compound requests. The journal plan must
+// independently prove that their effects qualify for direct execution.
 func (t *Tool) allowsExternalWrite() bool {
 	if !t.ExternalWrite.Enabled() || t.RequiresAdmin || t.Bound != nil || t.ExecuteWrite == nil {
 		return false
 	}
 	return t.ExternalWrite.Mode == ExternalApproval ||
-		(t.Permission == PermissionWriteSafe && t.Impact.Objects == ObjectsOne)
+		(t.Permission == PermissionWriteSafe && (t.Impact.Objects == ObjectsOne || t.Workshop && t.ExternalWrite.MayNeedApproval))
 }
 
 // RequestIDPattern is the form of the ID a program gives each of its changes.

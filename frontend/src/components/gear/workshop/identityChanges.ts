@@ -58,15 +58,6 @@ export function identityValues(
     }),
   )
   const typed = { ...row, typeKey: item.typeKey, identity: { ...recorded, ...item, fields } as WorkshopIdentity }
-  const flags = (modifiers?: object | null) => {
-    const values = new Map<string, unknown>(Object.entries(modifiers ?? {}))
-    return GearApplicableModifierKeys.flatMap(key => {
-      const value = values.get(key)
-      return value == null
-        ? []
-        : `${modifierLabel(key, language)}: ${t(value ? 'gearPages.form.yes' : 'gearPages.form.no')}`
-    })
-  }
   const template =
     recorded?.definition?.template?.key === item.templateKey
       ? recorded?.definition?.template
@@ -90,14 +81,12 @@ export function identityValues(
     ['condition', 'workshop.editor.condition', item.condition && t(`workshop.editor.${item.condition}`)],
     ['purchasedAt', 'gearPages.form.purchaseDate', item.purchasedAt && formatLocalDay(item.purchasedAt, language)],
     ['weight', 'gearPages.form.weight', item.weightG == null ? undefined : weightText(item.weightG, units, language)],
-    ['modifiers', 'gearPages.form.features', flags(item.modifiers).join('\n')],
+    ['modifiers', 'gearPages.form.features', modifierTexts(item.modifiers, t, language).join('\n')],
     [
       'sports',
       'gearPages.form.defaultSports',
       item.applicableSportPredicates
-        ?.map(({ sport_type, sub_type, modifiers }) =>
-          [sportDetailLabel(sport_type, sub_type, language), ...flags(modifiers)].join(', '),
-        )
+        ?.map(({ sport_type, sub_type, modifiers }) => workshopSportText(sport_type, sub_type, modifiers, t, language))
         .join('\n'),
     ],
   ]
@@ -116,4 +105,24 @@ export function identityValues(
       : []),
     ...(item.notes ? [{ key: 'notes', label: t('gearPages.form.notes'), value: item.notes }] : []),
   ]
+}
+
+function modifierTexts(modifiers: object | null | undefined, t: TFunction, language: SupportedLanguage) {
+  const values = new Map<string, unknown>(Object.entries(modifiers ?? {}))
+  return GearApplicableModifierKeys.flatMap(key => {
+    const value = values.get(key)
+    return value == null
+      ? []
+      : `${modifierLabel(key, language)}: ${t(value ? 'gearPages.form.yes' : 'gearPages.form.no')}`
+  })
+}
+
+export function workshopSportText(
+  sport: string,
+  subtype: string | null | undefined,
+  modifiers: object | null | undefined,
+  t: TFunction,
+  language: SupportedLanguage,
+) {
+  return [sportDetailLabel(sport, subtype, language), ...modifierTexts(modifiers, t, language)].join(', ')
 }

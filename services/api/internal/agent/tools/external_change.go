@@ -181,6 +181,8 @@ func failedChange(req OperationRequest, err error) agent.ToolRuntimeResult {
 		return refused(agent.ReasonQuotaExhausted, "Error: nothing was changed. Too many changes of this access already wait for the user. Ask the user to decide about them in Skadia first.")
 	case errors.Is(err, database.ErrRuleVersionMismatch):
 		return refused(agent.ReasonInvalidInput, "Error: nothing was changed, because the rule is no longer the one you read. Read it again and send the change with a new request_id.")
+	case errors.Is(err, database.ErrWorkshopBusy):
+		return refused(agent.ReasonInternal, "Error: the workshop is busy. Nothing was changed. Retry with the same request_id.")
 	case errors.Is(err, database.ErrPurgeInProgress):
 		return refused(agent.ReasonInternal, "Error: nothing was changed, because Skadia is deleting data of this account right now. Try again later with the same request_id.")
 	case errors.Is(err, agent.ErrToolForbidden), errors.Is(err, database.ErrNotFound):

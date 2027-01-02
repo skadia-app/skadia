@@ -565,8 +565,8 @@ const (
 const maxConcurrentActions = 8
 
 // actionSlots admits confirmed actions. An action holds the transaction that
-// records its outcome while its tool reads, or commits a change to the
-// workshop journal, over another connection. Without a bound, enough actions
+// records its outcome while its tool reads over another
+// connection. Without a bound, enough actions
 // at once would hold every connection and wait for each other forever.
 var actionSlots = make(chan struct{}, maxConcurrentActions)
 
@@ -646,9 +646,28 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 	req.Args = consumedArgs
 	// The consumed confirmation is authoritative for its source.
 	source = confirmedAuditSource(consumed)
-	actionCtx := database.WithWorkshopActionState(ctx)
-	done := e.completeWrite(actionCtx, tx, tool, row, req.Args, nil, caller, source)
-	for attempt := 1; done.err != nil && attempt < actionCompletionAttempts && ctx.Err() == nil; attempt++ {
+	return e.executeConsumedWrite(ctx, tx, tool, row, req, caller, source, existing)
+}
+
+// A retry takes a fresh slot transaction without consuming the confirmation again.
+func (e *ExecutionEnvelope) executeConsumedWrite(ctx context.Context, tx pgx.Tx, tool *Tool, row *database.AgentAuditRow, req ToolExecutionRequest, caller CallerContext, source string, existing existingActionFunc) (any, error) {
+	var auditRow *database.AgentAuditRow
+	var err error
+	done := e.completeWrite(ctx, tx, tool, row, req.Args, nil, caller, source)
+	for attempts, unclear := 1, 0; ctx.Err() == nil; attempts++ {
+		if tool.retryWorkshop(done.execErr, done.err) {
+			if attempts >= database.WorkshopAttempts {
+				done.execErr, done.err = workshopToolError(database.ErrWorkshopBusy), nil
+				break
+			}
+		} else if done.err != nil {
+			unclear++
+			if unclear >= actionCompletionAttempts {
+				break
+			}
+		} else {
+			break
+		}
 		if tx, auditRow, err = e.beginPendingAuditTx(ctx, req); err != nil {
 			done.err = err
 			continue
@@ -657,7 +676,7 @@ func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, action
 			e.startUnreported(ctx, done)
 			return existing(auditRow)
 		}
-		done = e.completeWrite(actionCtx, tx, tool, row, req.Args, nil, caller, source)
+		done = e.completeWrite(ctx, tx, tool, row, req.Args, nil, caller, source)
 	}
 	if done.execErr != nil {
 		_ = e.audit().CompletePendingWithSource(ctx, row.UserID, row.ID, string(ActionStatusError), source, actionDetailJSON(caller, "", done.execErr.Error(), nil))
@@ -681,12 +700,20 @@ type completedWrite struct {
 
 // runWrite lends the transaction to the tool and reserves any follow-up job
 // before either kind of caller saves the outcome.
-func (e *ExecutionEnvelope) runWrite(ctx context.Context, tx pgx.Tx, tool *Tool, row *database.AgentAuditRow, args json.RawMessage, taken []byte) (out completedWrite) {
+func (e *ExecutionEnvelope) runWrite(ctx context.Context, tx pgx.Tx, tool *Tool, row *database.AgentAuditRow, args json.RawMessage, taken []byte, operation *operationCall) (out completedWrite) {
 	deps := &WriteExecutionDeps{Deps: e.Deps, Tx: tx, Taken: taken, AfterCommit: &out.saved.hooks}
 	out.execErr = e.Deps.DB.Accounts.InAgent(ctx, tx, func(call context.Context) error {
 		out.saved.call = call
+		request := database.WithWorkshopRequest(call, fmt.Sprintf("assistant-action:%d", row.ID))
+		execute := func() (any, error) {
+			return tool.ExecuteWrite(request, deps, row.UserID, args)
+		}
 		var runErr error
-		out.result, runErr = tool.ExecuteWrite(database.WithWorkshopRequest(call, fmt.Sprintf("assistant-action:%d", row.ID)), deps, row.UserID, args)
+		if operation != nil && tool.Workshop {
+			out.result, runErr = operation.runWorkshop(call, deps, execute)
+		} else {
+			out.result, runErr = execute()
+		}
 		return runErr
 	})
 	if out.execErr != nil {
@@ -697,15 +724,9 @@ func (e *ExecutionEnvelope) runWrite(ctx context.Context, tx pgx.Tx, tool *Tool,
 }
 
 // completeWrite runs the write in tx and saves it together with its outcome.
-//
-// A journal entry of the workshop commits before this transaction and
-// carries the name of the action. Completing the action can therefore be
-// repeated: a write in tx was rolled back, and a workshop result from an
-// earlier attempt of this call (including an unchanged no-op) is preserved
-// by the workshop state in ctx.
 func (e *ExecutionEnvelope) completeWrite(ctx context.Context, tx pgx.Tx, tool *Tool, row *database.AgentAuditRow, args json.RawMessage, taken []byte, caller CallerContext, source string) (out completedWrite) {
 	defer tx.Rollback(context.WithoutCancel(ctx))
-	out = e.runWrite(ctx, tx, tool, row, args, taken)
+	out = e.runWrite(ctx, tx, tool, row, args, taken, nil)
 	if out.execErr != nil {
 		return out
 	}

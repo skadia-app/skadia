@@ -16,7 +16,34 @@ import (
 // updateGearDerived records the changed details of the gear, its retirement
 // and its list of parts. It returns nil for gear the workshop does not keep.
 func (db *DB) updateGearDerived(ctx context.Context, userID, gearID string, update *model.GearUpdate) (*model.Gear, error) {
-	_, err := db.commitWorkshopDraft(ctx, userID, func(ctx context.Context, tx pgx.Tx, d *workshopDraft) error {
+	return db.workshopWriter(userID).UpdateGear(ctx, gearID, update)
+}
+
+func (w *WorkshopWriter) gearReview(ctx context.Context, gearID string) (string, error) {
+	var review string
+	err := w.tx.QueryRow(ctx, `SELECT review_status FROM gear WHERE id = $1 AND user_id = $2`, gearID, w.owner).Scan(&review)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrGearNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	return review, nil
+}
+
+func (w *WorkshopWriter) UpdateGear(ctx context.Context, gearID string, update *model.GearUpdate) (*model.Gear, error) {
+	// The chat also edits defaults on proposals. These have no identity
+	// in the journal and must remain in the caller's transaction.
+	if w.tx != nil && w.review == nil {
+		review, err := w.gearReview(ctx, gearID)
+		if err != nil {
+			return nil, err
+		}
+		if !workshop.Confirmed(review) {
+			return w.db.UpdateGearTx(ctx, w.tx, gearID, update)
+		}
+	}
+	_, err := w.draft(ctx, func(ctx context.Context, tx pgx.Tx, d *workshopDraft) error {
 		return d.updateGear(ctx, tx, gearID, update)
 	})
 	if errors.Is(err, ErrWorkshopTarget) {
@@ -25,7 +52,7 @@ func (db *DB) updateGearDerived(ctx context.Context, userID, gearID string, upda
 	if err != nil {
 		return nil, err
 	}
-	return db.ownedGear(ctx, userID, gearID)
+	return ownedGearOn(ctx, w.reader(), w.owner, gearID)
 }
 
 func (d *workshopDraft) updateGear(ctx context.Context, tx pgx.Tx, gearID string, u *model.GearUpdate) error {
@@ -225,7 +252,11 @@ func (d *workshopDraft) partType(value *string) string {
 }
 
 func (db *DB) ownedComponent(ctx context.Context, userID, id string) (*model.GearComponent, error) {
-	c, err := scanComponent(db.Pool.QueryRow(ctx, `SELECT `+componentSelectCols+` FROM gear_components WHERE user_id=$1 AND id=$2`, userID, id))
+	return ownedComponentOn(ctx, db.Pool, userID, id)
+}
+
+func ownedComponentOn(ctx context.Context, q Querier, userID, id string) (*model.GearComponent, error) {
+	c, err := scanComponent(q.QueryRow(ctx, `SELECT `+componentSelectCols+` FROM gear_components WHERE user_id=$1 AND id=$2`, userID, id))
 	if err != nil {
 		return nil, fmt.Errorf("read component: %w", err)
 	}

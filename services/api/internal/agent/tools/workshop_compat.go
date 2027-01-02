@@ -2,27 +2,52 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
-// assistantWrite changes equipment on behalf of the assistant. For an account
-// whose equipment is kept in the workshop, derived records a journal change in
-// its own transaction, before the tool takes any lock; legacy writes in the
-// tool's transaction. An error tells the user what to do next.
-func assistantWrite(ctx context.Context, deps *WriteExecutionDeps, userID string, derived func(context.Context) error, legacy func() error) error {
-	switched, err := deps.DB.WorkshopTakenOver(ctx, userID)
-	switch {
-	case err != nil:
-	case switched:
-		err = derived(database.WithWorkshopSource(ctx, database.WorkshopSourceAssistant))
-	default:
-		if err = database.RequireLegacyWorkshopTx(ctx, deps.Tx, userID); err == nil {
-			err = legacy()
+const workshopApproval = " If the plan changes before saving, the user has to approve the new plan in Skadia."
+const workshopPlacementApproval = " If two parts of the same type have no clear positions, the user has to approve the installation in Skadia."
+
+type workshopExecution func(context.Context, *WriteExecutionDeps, string, json.RawMessage) (any, error)
+
+// A known rollback can be retried from fresh workshop state. An
+// uncertain commit must follow the normal audit recovery path instead.
+func (t *Tool) retryWorkshop(writeErr, commitErr error) bool {
+	return t != nil && t.Workshop && (database.RetryWorkshop(writeErr) || database.RetryWorkshop(commitErr))
+}
+
+// Select the write path before the tool reads ownership or placement.
+func workshopWrite(run workshopExecution) workshopExecution {
+	return func(ctx context.Context, d *WriteExecutionDeps, owner string, args json.RawMessage) (any, error) {
+		if d.externalWorkshop {
+			return run(ctx, d, owner, args)
 		}
+		var err error
+		d.workshop, err = d.DB.WorkshopWriterTx(ctx, d.Tx, owner)
+		if err != nil {
+			return nil, workshopToolError(err)
+		}
+		return run(ctx, d, owner, args)
 	}
-	return workshopToolError(err)
+}
+
+// assistantWrite keeps both the legacy path and the journal in the audit
+// transaction. Only the chat may reach an account awaiting takeover.
+func assistantWrite(ctx context.Context, deps *WriteExecutionDeps, userID string, derived func(*database.WorkshopWriter) error, legacy func() error) error {
+	if deps.workshop != nil {
+		err := derived(deps.workshop)
+		if deps.externalWorkshop {
+			return err
+		}
+		return workshopToolError(err)
+	}
+	if err := database.RequireLegacyWorkshopTx(ctx, deps.Tx, userID); err != nil {
+		return workshopToolError(err)
+	}
+	return workshopToolError(legacy())
 }
 
 var workshopToolExplanations = map[string]string{

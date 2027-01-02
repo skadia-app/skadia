@@ -101,28 +101,6 @@ type workshopRequestName struct {
 	commits int
 }
 
-type workshopActionStateKey struct{}
-
-type workshopActionState struct {
-	settled   bool
-	unchanged bool
-}
-
-// WithWorkshopActionState attaches per-invocation state shared across retry
-// attempts of a single confirmed action so a confirmed workshop path that
-// already succeeded (including as an unchanged no-op) is not re-executed when
-// only audit completion retries.
-// The state holds one result: a tool may apply at most one change through it
-// per confirmed action.
-func WithWorkshopActionState(ctx context.Context) context.Context {
-	return context.WithValue(ctx, workshopActionStateKey{}, &workshopActionState{})
-}
-
-func workshopActionStateFrom(ctx context.Context) *workshopActionState {
-	state, _ := ctx.Value(workshopActionStateKey{}).(*workshopActionState)
-	return state
-}
-
 // WithWorkshopRequest names the cause of the changes derived in ctx, such as
 // a confirmed assistant action. A caller that runs again for the same cause,
 // because what follows the journal entry failed, gets the recorded result
@@ -156,9 +134,7 @@ func peekWorkshopRequestID(ctx context.Context, userID string) (string, bool) {
 	return formatWorkshopRequestID(userID, name.cause, name.commits+1), true
 }
 
-// WorkshopTakenOver reports whether the account's equipment is kept in the
-// workshop journal. Callers holding a transaction must ask before they take
-// any workshop lock: a derived change commits in its own transaction.
+// WorkshopTakenOver reports whether the account uses the journal.
 func (db *DB) WorkshopTakenOver(ctx context.Context, userID string) (bool, error) {
 	return workshopActive(ctx, db.Pool, userID)
 }
@@ -266,15 +242,19 @@ func componentCreateIdentity(c model.GearComponentInput) (workshop.IdentityInput
 // createGearDerived registers the gear and its initial parts, mounted on it
 // from now on, in one journal request.
 func (db *DB) createGearDerived(ctx context.Context, userID string, create *model.GearCreate) (*model.Gear, error) {
-	changes, err := gearCreateChanges(create, time.Now().UTC())
+	return db.workshopWriter(userID).CreateGear(ctx, create)
+}
+
+func (w *WorkshopWriter) CreateGear(ctx context.Context, create *model.GearCreate) (*model.Gear, error) {
+	changes, err := gearCreateChanges(create, w.instant())
 	if err != nil {
 		return nil, err
 	}
-	result, err := db.commitWorkshopCompat(ctx, userID, changes)
+	result, err := w.writeWorkshopChanges(ctx, changes, workshopCommit{})
 	if err != nil {
 		return nil, err
 	}
-	return db.ownedGear(ctx, userID, result.References[changes[0].Target.LocalRef].ID)
+	return ownedGearOn(ctx, w.reader(), w.owner, result.References[changes[0].Target.LocalRef].ID)
 }
 
 // gearCreateChanges registers the gear first and then its parts.
@@ -315,26 +295,34 @@ func gearCreateChanges(create *model.GearCreate, at time.Time) ([]WorkshopChange
 }
 
 func (db *DB) ownedGear(ctx context.Context, userID, id string) (*model.Gear, error) {
-	g, err := scanGear(db.Pool.QueryRow(ctx, `SELECT `+gearSelectCols+` FROM gear WHERE user_id=$1 AND id=$2`, userID, id))
+	return ownedGearOn(ctx, db.Pool, userID, id)
+}
+
+func ownedGearOn(ctx context.Context, q Querier, userID, id string) (*model.Gear, error) {
+	g, err := scanGear(q.QueryRow(ctx, `SELECT `+gearSelectCols+` FROM gear WHERE user_id=$1 AND id=$2`, userID, id))
 	if err != nil {
 		return nil, fmt.Errorf("read gear: %w", err)
 	}
 	if g == nil {
 		return nil, ErrGearNotFound
 	}
-	return gearWithComponents(ctx, db.Pool, g)
+	return gearWithComponents(ctx, q, g)
 }
 
 // createComponentDerived registers the part and mounts it on the gear from
 // now on, as the older endpoint did.
 func (db *DB) createComponentDerived(ctx context.Context, userID, gearID string, create *model.GearComponentCreate) (*model.GearComponent, error) {
-	result, err := db.commitWorkshopDraft(ctx, userID, func(_ context.Context, _ pgx.Tx, d *workshopDraft) error {
+	return db.workshopWriter(userID).CreateComponent(ctx, gearID, create)
+}
+
+func (w *WorkshopWriter) CreateComponent(ctx context.Context, gearID string, create *model.GearComponentCreate) (*model.GearComponent, error) {
+	result, err := w.draft(ctx, func(_ context.Context, _ pgx.Tx, d *workshopDraft) error {
 		return d.createPart("part", componentInput(create), gearID, d.at)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return db.ownedComponent(ctx, userID, result.References["part"].ID)
+	return ownedComponentOn(ctx, w.reader(), w.owner, result.References["part"].ID)
 }
 
 func componentInput(create *model.GearComponentCreate) model.GearComponentInput {
@@ -371,10 +359,14 @@ func (db *DB) approveGearDerived(ctx context.Context, userID, gearID string) (*m
 // RecordGearStatus records a gear status change on a switched account at
 // the stated timestamp or day, or now when when is empty.
 func (db *DB) RecordGearStatus(ctx context.Context, userID, gearID, status, when string) error {
+	return db.workshopWriter(userID).RecordGearStatus(ctx, gearID, status, when)
+}
+
+func (w *WorkshopWriter) RecordGearStatus(ctx context.Context, gearID, status, when string) error {
 	if status != workshop.StatusActive && status != workshop.StatusStored && status != workshop.StatusRetired {
 		return invalidWorkshopf(WorkshopInvalidData, "gear status %q", status)
 	}
-	_, err := db.commitWorkshopDraft(ctx, userID, func(_ context.Context, _ pgx.Tx, d *workshopDraft) error {
+	_, err := w.draft(ctx, func(_ context.Context, _ pgx.Tx, d *workshopDraft) error {
 		gear := workshopGear(gearID)
 		at, err := d.statusTime(gear, status, when)
 		if err != nil {
@@ -391,6 +383,10 @@ func (db *DB) RecordGearStatus(ctx context.Context, userID, gearID, status, when
 // workshopInstantIn reads a timestamp or a calendar day; a day starts at
 // midnight in zone.
 func workshopInstantIn(zone, value string) (time.Time, error) {
+	return workshopInstantBefore(zone, value, time.Now())
+}
+
+func workshopInstantBefore(zone, value string, now time.Time) (time.Time, error) {
 	value = strings.TrimSpace(value)
 	at, err := time.Parse(time.RFC3339Nano, value)
 	if err != nil {
@@ -402,7 +398,7 @@ func workshopInstantIn(zone, value string) (time.Time, error) {
 			return time.Time{}, invalidWorkshopf(WorkshopInvalidTime, "date %q", value)
 		}
 	}
-	if at.After(time.Now()) {
+	if at.After(now) {
 		return time.Time{}, invalidWorkshopf(WorkshopInvalidTime, "future date")
 	}
 	return at.UTC(), nil
@@ -411,7 +407,15 @@ func workshopInstantIn(zone, value string) (time.Time, error) {
 // componentStatusDerived takes a part off its gear into storage or
 // retirement. Putting a part back into use needs a chosen place.
 func (db *DB) componentStatusDerived(ctx context.Context, userID, componentID, status string) error {
-	return db.componentDerived(ctx, userID, func(d *workshopDraft) error {
+	return db.workshopWriter(userID).UpdateComponentStatus(ctx, componentID, status)
+}
+
+func (w *WorkshopWriter) UpdateComponentStatus(ctx context.Context, componentID, status string) error {
+	_, err := w.draft(ctx, func(_ context.Context, _ pgx.Tx, d *workshopDraft) error {
 		return d.status(workshopPart(componentID), status, d.at)
 	})
+	if errors.Is(err, ErrWorkshopTarget) {
+		return ErrComponentNotFound
+	}
+	return err
 }

@@ -52,11 +52,18 @@ func (d *workshopDraft) rotationPosition(gearID string, members []string) (strin
 // createChainRotationDerived records a rotation of the parts in the stated
 // order. It changes no mount.
 func (db *DB) createChainRotationDerived(ctx context.Context, userID, gearID string, create *ChainRotationGroupCreate) (*model.ChainRotationGroup, error) {
+	return db.workshopWriter(userID).CreateChainRotation(ctx, gearID, create)
+}
+
+func (w *WorkshopWriter) CreateChainRotation(ctx context.Context, gearID string, create *ChainRotationGroupCreate) (*model.ChainRotationGroup, error) {
+	if err := checkRotationMetric(create.SwapIntervalMetricKey); err != nil {
+		return nil, err
+	}
 	interval, err := rotationLimit(create.SwapIntervalMetricKey, create.SwapIntervalValue, create.SwapIntervalKM, create.SwapIntervalHM)
 	if err != nil {
 		return nil, err
 	}
-	result, err := db.commitWorkshopDraft(ctx, userID, func(_ context.Context, _ pgx.Tx, d *workshopDraft) error {
+	result, err := w.draft(ctx, func(_ context.Context, _ pgx.Tx, d *workshopDraft) error {
 		if _, err := d.s.resolve(workshop.GearTarget, gearID); err != nil {
 			return ErrGearNotFound
 		}
@@ -78,7 +85,10 @@ func (db *DB) createChainRotationDerived(ctx context.Context, userID, gearID str
 	if err != nil {
 		return nil, err
 	}
-	return db.chainRotation(ctx, userID, gearID, result.OperationIDs[0])
+	if w.tx != nil {
+		return &model.ChainRotationGroup{ID: result.OperationIDs[0]}, nil
+	}
+	return w.db.chainRotation(ctx, w.owner, gearID, result.OperationIDs[0])
 }
 
 func (d *workshopDraft) rotationGroup(id string) (workshop.RotationGroup, error) {

@@ -79,17 +79,31 @@ func lockWorkshopInventory(ctx context.Context, tx pgx.Tx, owner string) error {
 	return nil
 }
 
-// holdWorkshopRevision keeps the revision of owner until tx ends: writers of
+// Once we hold the revision until the end of the transaction, writers of
 // the source data wait at the end of their transaction. One of them may hold
 // a row tx still needs. tx gives up before the server looks for deadlocks
 // (deadlock_timeout, one second by default), so that it is never the other
 // writer that fails.
-func holdWorkshopRevision(ctx context.Context, tx pgx.Tx, owner string) error {
+func limitWorkshopWait(ctx context.Context, tx pgx.Tx) error {
+	if err := dbaccount.SetLocal(ctx, tx, "lock_timeout", "500ms"); err != nil {
+		return fmt.Errorf("limit lock waits: %w", err)
+	}
+	return nil
+}
+
+// Borrowed transactions already hold the audit record. Bound their wait
+// on the revision too. Independent writers keep their usual queue position.
+func holdWorkshopRevision(ctx context.Context, tx pgx.Tx, owner string, borrowed bool) error {
+	if borrowed {
+		if err := limitWorkshopWait(ctx, tx); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.Exec(ctx, `SELECT FROM workshop_accounts WHERE user_id=$1 FOR NO KEY UPDATE`, owner); err != nil {
 		return fmt.Errorf("lock workshop account: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout='500ms'`); err != nil {
-		return fmt.Errorf("limit lock waits: %w", err)
+	if !borrowed {
+		return limitWorkshopWait(ctx, tx)
 	}
 	return nil
 }

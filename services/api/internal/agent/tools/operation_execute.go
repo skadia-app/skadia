@@ -26,14 +26,28 @@ func (e *ExecutionEnvelope) changeOperation(ctx context.Context, c operationCall
 			defer release()
 		}
 	}
+	return e.attemptOperation(ctx, c, check)
+}
+
+func (e *ExecutionEnvelope) attemptOperation(ctx context.Context, c operationCall, check func(context.Context) error) (database.AgentOperation, error) {
 	var prior completedWrite
-	for attempt := 0; attempt <= actionCompletionAttempts; attempt++ {
+	workshopAttempts := 0
+	for attempt := 0; attempt <= actionCompletionAttempts; {
 		// After the last attempt only inspect the locked slot. A caller that
 		// disconnected may still have a committed change and follow-up work.
 		probe := attempt == actionCompletionAttempts || ctx.Err() != nil
 		row, done, err := e.operationAttempt(ctx, c, check, probe)
+		if !probe && c.tool.retryWorkshop(err, done.err) {
+			workshopAttempts++
+			if workshopAttempts >= database.WorkshopAttempts {
+				return database.AgentOperation{}, database.ErrWorkshopBusy
+			}
+			c.prepareErr = e.prepareOperation(ctx, &c)
+			continue
+		}
 		if done.err != nil {
 			prior = done
+			attempt++
 			continue
 		}
 		if attempt > 0 {
@@ -113,6 +127,7 @@ func (e *ExecutionEnvelope) operationAttempt(ctx context.Context, c operationCal
 		}
 		c.prepared = old
 	} else {
+		c.prepared.RequestedAt = old.RequestedAt
 		done, err = e.applyOperation(ctx, tx, &c, check)
 		if err != nil {
 			return empty, done, err
@@ -152,7 +167,6 @@ func (c *operationCall) save(ctx context.Context, tx pgx.Tx) (database.AgentOper
 
 func (e *ExecutionEnvelope) applyOperation(ctx context.Context, tx pgx.Tx, c *operationCall, check func(context.Context) error) (completedWrite, error) {
 	var done completedWrite
-	db := e.Deps.DB
 	rights, denied := e.recheckRights(ctx, tx, c.tool, c.UserID, c.Access, c.Args)
 	if denied != nil {
 		return done, denied
@@ -165,6 +179,12 @@ func (e *ExecutionEnvelope) applyOperation(ctx context.Context, tx pgx.Tx, c *op
 			return done, err
 		}
 	}
+	return e.executeOperation(agent.WithAccessRights(ctx, rights), tx, c)
+}
+
+func (e *ExecutionEnvelope) executeOperation(ctx context.Context, tx pgx.Tx, c *operationCall) (completedWrite, error) {
+	db := e.Deps.DB
+	var done completedWrite
 	row := database.AgentAuditRow{ID: c.id, UserID: c.UserID, SessionID: c.Access.ExternalID(), ToolCallID: operationCallID(c.RequestID), ToolName: c.ToolName}
 	if c.id == 0 {
 		claimed, stored, err := db.ClaimAuditSlot(ctx, tx, row)
@@ -175,18 +195,22 @@ func (e *ExecutionEnvelope) applyOperation(ctx context.Context, tx pgx.Tx, c *op
 			return done, ErrOperationConflict
 		}
 		row.ID = stored.ID
+		c.prepared.RequestedAt = stored.RequestedAt
 	}
 	c.prepared.ID = row.ID
-	if c.prepared.NeedsApproval && (c.id == 0 || c.prepared.PreviewHash != c.seen) {
+	if !c.tool.Workshop && c.prepared.NeedsApproval && (c.id == 0 || c.prepared.PreviewHash != c.seen) {
 		return done, nil
 	}
-	if c.payload.ImmediateResult != nil {
+	if !c.tool.Workshop && c.payload.ImmediateResult != nil {
 		done.result = c.payload.ImmediateResult
 	} else {
-		done = e.runWrite(agent.WithAccessRights(ctx, rights), tx, c.tool, &row, c.payload.Args, nil)
+		done = e.runWrite(ctx, tx, c.tool, &row, c.payload.Args, nil, c)
 		if done.execErr != nil {
 			return done, done.execErr
 		}
+	}
+	if c.tool.Workshop && c.prepared.PreviewHash != "" {
+		return done, nil
 	}
 	result, err := json.Marshal(sanitizeAuditValue(done.result))
 	if err != nil {

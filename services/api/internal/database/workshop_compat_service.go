@@ -69,10 +69,14 @@ func (d *workshopDraft) firstRecord(t workshop.Target) time.Time {
 // serviceEventDerived records completed work on a part. The interval names
 // the task it resets.
 func (db *DB) serviceEventDerived(ctx context.Context, userID, componentID string, create *ServiceEventCreate) (*model.GearServiceEvent, error) {
+	return db.workshopWriter(userID).CreateServiceEvent(ctx, componentID, create)
+}
+
+func (w *WorkshopWriter) CreateServiceEvent(ctx context.Context, componentID string, create *ServiceEventCreate) (*model.GearServiceEvent, error) {
 	if create.Cost != nil {
 		return nil, workshopConflict(WorkshopConflictCost)
 	}
-	result, err := db.commitWorkshopDraft(ctx, userID, func(_ context.Context, _ pgx.Tx, d *workshopDraft) error {
+	result, err := w.draft(ctx, func(_ context.Context, _ pgx.Tx, d *workshopDraft) error {
 		at, err := d.statedTime(create.PerformedAt)
 		if err != nil {
 			return err

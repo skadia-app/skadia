@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { formatWorkshopPreview } from './workshopPreview'
 import { renderWriteSummary } from './writeSummary'
 import { formatPlannedRoutePreview } from './plannedRoutePreview'
 import { formatRoutingVariantPreview } from './routingVariantPreview'
@@ -184,6 +185,7 @@ function formatPreview(
 
     const lines: string[] = []
     const kind = textValue(preview.kind)
+    if (kind === 'workshop') return formatWorkshopPreview(preview, t, formatDistance, locale)
     if (kind === 'routing_profile_variant') return formatRoutingVariantPreview(preview, t, locale)
     if (kind === 'planned_route') return formatPlannedRoutePreview(preview, t, formatDistance, locale)
     if (kind === 'external_read') {

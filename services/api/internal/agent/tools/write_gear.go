@@ -127,13 +127,15 @@ func CreateGearTool() *Tool {
 		Description:          "Create a new top-level gear item such as a bike, shoes, watch, or sensor after user confirmation. Do not use for components such as chains, tires, cassettes, brake pads, forks, or shocks; attach those as components. Gear without applicable_sport_predicates is not picked by default for new activities.",
 		InputSchema:          createGearInputSchema,
 		Permission:           PermissionWriteSafe,
-		ExternalWrite:        ExternalWritePolicy{Unavailable: "workshop entries commit separately"},
+		ExternalDescription:  "Create equipment and optional new parts in the workshop. For prices use record_receipt if available, or record the cost in Skadia." + workshopPlacementApproval,
+		ExternalWrite:        ExternalWritePolicy{Mode: ExternalDirect, MayNeedApproval: true},
+		Workshop:             true,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeCreateGear,
 		SummaryParams:        []string{"components", "gear", "type"},
-		ExecuteWrite:         executeCreateGear,
+		ExecuteWrite:         workshopWrite(executeCreateGear),
 	}
 }
 
@@ -148,14 +150,16 @@ func UpdateGearMetadataTool() *Tool {
 		Description:          "Update safe metadata fields on an existing gear item after user confirmation.",
 		InputSchema:          updateGearMetadataInputSchema,
 		Permission:           PermissionWriteSafe,
-		ExternalWrite:        ExternalWritePolicy{Unavailable: "workshop entries commit separately"},
+		ExternalDescription:  "Update the name, brand, model, notes or attributes of confirmed equipment in the workshop." + workshopApproval,
+		ExternalWrite:        ExternalWritePolicy{Mode: ExternalDirect, MayNeedApproval: true},
+		Workshop:             true,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		PrepareWrite:         prepareUpdateGearMetadata,
 		SummaryForUser:       summarizeUpdateGearMetadata,
 		SummaryParams:        []string{"fields", "gear"},
-		ExecuteWrite:         executeUpdateGearMetadata,
+		ExecuteWrite:         workshopWrite(executeUpdateGearMetadata),
 	}
 }
 
@@ -169,13 +173,15 @@ func RetireGearTool() *Tool {
 		Description:          "Retire a whole gear item such as a bike or shoe, not a component, after user confirmation.",
 		InputSchema:          retireGearInputSchema,
 		Permission:           PermissionWriteSafe,
-		ExternalWrite:        ExternalWritePolicy{Unavailable: "workshop entries commit separately"},
+		ExternalDescription:  "Retire equipment in the workshop. The user has to approve a retirement before today in Skadia.",
+		ExternalWrite:        ExternalWritePolicy{Mode: ExternalDirect, MayNeedApproval: true},
+		Workshop:             true,
 		RequiresConfirmation: true,
 		AuditMode:            AuditWrite,
 		IsUserOwned:          true,
 		SummaryForUser:       summarizeRetireGear,
 		SummaryParams:        []string{"gear"},
-		ExecuteWrite:         executeRetireGear,
+		ExecuteWrite:         workshopWrite(executeRetireGear),
 	}
 }
 
@@ -271,8 +277,8 @@ func executeCreateGear(ctx context.Context, deps *WriteExecutionDeps, userID str
 		Components:                components,
 	}
 	var g *model.Gear
-	if err := assistantWrite(ctx, deps, userID, func(ctx context.Context) (err error) {
-		g, err = deps.DB.CreateGear(ctx, userID, create)
+	if err := assistantWrite(ctx, deps, userID, func(w *database.WorkshopWriter) (err error) {
+		g, err = w.CreateGear(ctx, create)
 		return err
 	}, func() (err error) {
 		g, err = deps.DB.CreateGearTx(ctx, deps.Tx, userID, create)
@@ -282,6 +288,10 @@ func executeCreateGear(ctx context.Context, deps *WriteExecutionDeps, userID str
 	}
 	componentResults := make([]map[string]any, 0, len(g.Components))
 	for _, component := range g.Components {
+		if deps.externalWorkshop {
+			componentResults = append(componentResults, map[string]any{"component_id": component.ID})
+			continue
+		}
 		componentResults = append(componentResults, map[string]any{
 			"component_id": component.ID,
 			"name":         component.Name,
@@ -419,6 +429,9 @@ func prepareUpdateGearMetadata(ctx context.Context, deps *Deps, userID string, a
 	}
 	gearName, err := deps.DB.PrepareGearMetadataPatch(ctx, userID, in.GearID, patch)
 	if err != nil {
+		if calledFromOutside(ctx) {
+			return nil, externalWorkshopError(err)
+		}
 		return nil, mapGearMetadataPatchError(err)
 	}
 	preparedArgs, err := json.Marshal(in)
@@ -436,11 +449,11 @@ func prepareUpdateGearMetadata(ctx context.Context, deps *Deps, userID string, a
 	if len(in.Fields.AttributeChanges) > 0 {
 		preview["attribute_keys"] = slices.Sorted(maps.Keys(in.Fields.AttributeChanges))
 	}
+	summary := workshopSummary("update_gear_metadata", map[string]any{"gear": gearName, "fields": fields})
 	return &PreparedWrite{
-		Summary:       fmt.Sprintf("Update gear %s: %s", gearName, fields),
-		SummaryParams: map[string]any{"gear": gearName, "fields": fields},
-		Preview:       preview,
-		Args:          preparedArgs,
+		Summary: summary.Text, SummaryParams: summary.Params,
+		Preview: preview,
+		Args:    preparedArgs,
 	}, nil
 }
 
@@ -452,8 +465,16 @@ func executeUpdateGearMetadata(ctx context.Context, deps *WriteExecutionDeps, us
 	if deps == nil || deps.DB == nil || deps.Tx == nil {
 		return nil, fmt.Errorf("database transaction is not configured")
 	}
-	unchanged, err := deps.DB.ApplyGearMetadataPatchAssistant(ctx, deps.Tx, userID, in.GearID, patch)
+	var unchanged bool
+	if deps.workshop != nil {
+		unchanged, err = deps.workshop.ApplyGearMetadataPatch(ctx, in.GearID, patch)
+	} else {
+		unchanged, err = deps.DB.ApplyGearMetadataPatchAssistant(ctx, deps.Tx, userID, in.GearID, patch)
+	}
 	if err != nil {
+		if deps.externalWorkshop {
+			return nil, err
+		}
 		return nil, mapGearMetadataPatchError(err)
 	}
 	res := map[string]any{"affected_id": in.GearID, "gear_id": in.GearID, "status": "ok"}
@@ -464,8 +485,8 @@ func executeUpdateGearMetadata(ctx context.Context, deps *WriteExecutionDeps, us
 }
 
 func updateGear(ctx context.Context, deps *WriteExecutionDeps, userID, gearID string, update *model.GearUpdate) (g *model.Gear, err error) {
-	err = assistantWrite(ctx, deps, userID, func(ctx context.Context) (err error) {
-		g, err = deps.DB.UpdateGear(ctx, gearID, update)
+	err = assistantWrite(ctx, deps, userID, func(w *database.WorkshopWriter) (err error) {
+		g, err = w.UpdateGear(ctx, gearID, update)
 		return err
 	}, func() (err error) {
 		g, err = deps.DB.UpdateGearTx(ctx, deps.Tx, gearID, update)
@@ -488,13 +509,13 @@ func executeRetireGear(ctx context.Context, deps *WriteExecutionDeps, userID str
 	if err := requireOwnedGear(ctx, deps, in.GearID, userID); err != nil {
 		return nil, err
 	}
-	if err := assistantWrite(ctx, deps, userID, func(ctx context.Context) error {
+	if err := assistantWrite(ctx, deps, userID, func(w *database.WorkshopWriter) error {
 		// The workshop records the retirement at the stated date.
 		var date string
 		if in.RetirementDateISO != nil {
 			date = strings.TrimSpace(*in.RetirementDateISO)
 		}
-		return deps.DB.RecordGearStatus(ctx, userID, in.GearID, "retired", date)
+		return w.RecordGearStatus(ctx, in.GearID, "retired", date)
 	}, func() error {
 		if in.RetirementDateISO != nil {
 			if _, err := deps.DB.UpdateGearTx(ctx, deps.Tx, in.GearID, &model.GearUpdate{RetiredAt: trimPtr(in.RetirementDateISO)}); err != nil {
@@ -605,10 +626,7 @@ func summarizeUpdateGearMetadata(ctx context.Context, deps *Deps, userID string,
 		return WriteSummary{}, err
 	}
 	fields := strings.Join(updateGearFieldNames(in), ", ")
-	return WriteSummary{
-		Text:   fmt.Sprintf("Update gear %s: %s", gearName, fields),
-		Params: map[string]any{"gear": gearName, "fields": fields},
-	}, nil
+	return workshopSummary("update_gear_metadata", map[string]any{"gear": gearName, "fields": fields}), nil
 }
 
 func summarizeRetireGear(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
@@ -620,10 +638,7 @@ func summarizeRetireGear(ctx context.Context, deps *Deps, userID string, args js
 	if err != nil {
 		return WriteSummary{}, err
 	}
-	return WriteSummary{
-		Text:   fmt.Sprintf("Retire gear %s", gearName),
-		Params: map[string]any{"gear": gearName},
-	}, nil
+	return workshopSummary("retire_gear", map[string]any{"gear": gearName}), nil
 }
 
 func summarizeSetActivityGear(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (WriteSummary, error) {
@@ -647,7 +662,7 @@ func summarizeSetActivityGear(ctx context.Context, deps *Deps, userID string, ar
 }
 
 func requireOwnedGear(ctx context.Context, deps *WriteExecutionDeps, gearID, userID string) error {
-	owned, err := deps.DB.GearOwnedBy(ctx, gearID, userID)
+	owned, err := database.GearOwnedByOn(ctx, deps.Tx, gearID, userID)
 	if err != nil {
 		return err
 	}
@@ -747,4 +762,31 @@ func trimPtr(s *string) *string {
 	}
 	trimmed := strings.TrimSpace(*s)
 	return &trimmed
+}
+
+// Use the same sentences for the initial summary and for a name that
+// changed before the transaction acquired the workshop lock.
+func workshopSummary(tool string, p map[string]any) WriteSummary {
+	var text string
+	switch tool {
+	case "update_gear_metadata":
+		text = fmt.Sprintf("Update gear %s: %s", p["gear"], p["fields"])
+	case "retire_gear":
+		text = fmt.Sprintf("Retire gear %s", p["gear"])
+	case "create_chain_rotation":
+		text = fmt.Sprintf("Create chain rotation %s for gear %s with %v components", p["name"], p["gear"], p["count"])
+	case "add_gear_component":
+		text = fmt.Sprintf("Add component %s (%s) to gear %s", p["component"], p["type"], p["gear"])
+	case "update_gear_component_status":
+		text = fmt.Sprintf("Set status of component %s to %s", p["component"], p["status"])
+	case "record_gear_service_event":
+		description := p["description"]
+		if description == "" {
+			description = "Service event"
+		}
+		text = fmt.Sprintf("Record %s for component %s on %s", description, p["component"], p["date"])
+	case "update_gear_default_predicates":
+		text = fmt.Sprintf("Replace default predicates of gear %s (%v predicates)", p["gear"], p["count"])
+	}
+	return WriteSummary{Text: text, Params: p}
 }
