@@ -1,7 +1,8 @@
-import type { ComponentPropsWithoutRef } from 'react'
-import ReactMarkdown, { type Components, type ExtraProps } from 'react-markdown'
+import { type ComponentPropsWithoutRef, useMemo } from 'react'
+import ReactMarkdown, { type Components, type ExtraProps, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { ImageIcon } from 'lucide-react'
+import { markdownDates, type MarkdownDateOptions } from '@/lib/markdownDates'
 import { imageLinkHref, isAutoLoadableImageSrc } from '@/lib/markdownImages'
 
 /**
@@ -34,16 +35,24 @@ function MarkdownImage({ src, alt, title }: ComponentPropsWithoutRef<'img'> & Ex
 }
 
 const MARKDOWN_COMPONENTS: Components = { img: MarkdownImage }
-const REMARK_PLUGINS = [remarkGfm]
+
+interface MarkdownContentProps extends MarkdownDateOptions {
+  children: string
+}
 
 /**
  * Renders Markdown text (GitHub flavour). Use this for every Markdown shown in
  * the UI instead of react-markdown directly: it keeps images from foreign
- * servers from loading without a click.
+ * servers from loading without a click, and shows dates in the format of the
+ * locale.
  */
-export default function MarkdownContent({ children }: { children: string }) {
+export default function MarkdownContent({ children, locale, streaming = false }: MarkdownContentProps) {
+  const plugins = useMemo<Options['remarkPlugins']>(
+    () => [remarkGfm, [markdownDates, { locale, streaming }]],
+    [locale, streaming],
+  )
   return (
-    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>
+    <ReactMarkdown remarkPlugins={plugins} components={MARKDOWN_COMPONENTS}>
       {children}
     </ReactMarkdown>
   )

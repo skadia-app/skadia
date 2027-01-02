@@ -262,13 +262,15 @@ export default function ChatMessageList({ messages, thinking, onSetSessionGrant,
                 <div className="prose prose-sm dark:prose-invert max-w-none">
                   {msg.readStatus === 'failed' && msg.codedTail ? (
                     <>
-                      <MarkdownContent>{msg.content}</MarkdownContent>
+                      <MarkdownContent locale={locale}>{msg.content}</MarkdownContent>
                       <p className="font-medium text-amber-800 dark:text-amber-300">
                         {renderAgentCode(t, i18n, msg.codedTail.code, msg.codedTail.params, msg.codedTail.fallback)}
                       </p>
                     </>
                   ) : (
-                    <MarkdownContent>{textOf(msg)}</MarkdownContent>
+                    <MarkdownContent locale={locale} streaming={msg.isStreaming}>
+                      {textOf(msg)}
+                    </MarkdownContent>
                   )}
                   {msg.isStreaming && (
                     <span className="inline-block w-1 h-4 bg-current ml-0.5 animate-pulse align-bottom" />
