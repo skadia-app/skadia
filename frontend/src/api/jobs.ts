@@ -32,6 +32,7 @@ export interface ActiveJob {
     | 'phash_backfill'
     // Syncs & imports
     | 'garmin_import'
+    | 'agent.import'
     | 'garmin.fetch'
     | 'strava_import'
     | 'komoot_import'

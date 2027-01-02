@@ -2,6 +2,7 @@ package agentimport
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/xml"
 	"errors"
 	"io"
@@ -54,8 +55,10 @@ func holdsTooMuch(format string, content []byte) bool {
 
 // fitMessages says what the messages of a local type are.
 type fitMessages struct {
-	number typedef.MesgNum
-	start  int // where the start of a session stands in its message, 0 if nowhere
+	number    typedef.MesgNum
+	sport     int
+	bigEndian bool
+	start     int // where the start of a session stands in its message, 0 if nowhere
 }
 
 func readFITDefinition(b []byte) fitMessages {
@@ -63,29 +66,60 @@ func readFITDefinition(b []byte) fitMessages {
 	if b[2] == 1 { // big-endian
 		number = uint16(b[3])<<8 | uint16(b[4])
 	}
-	m := fitMessages{number: typedef.MesgNum(number)}
+	m := fitMessages{number: typedef.MesgNum(number), bigEndian: b[2] == 1}
 	at := 1
 	for i := range int(b[5]) {
 		field, size := b[6+3*i], int(b[7+3*i])
 		if m.number == typedef.MesgNumSession && field == fieldnum.SessionStartTime && size == 4 {
 			m.start = at
 		}
+		if m.number == typedef.MesgNumSession && field == fieldnum.SessionSport && size == 1 {
+			m.sport = at
+		}
 		at += size
 	}
 	return m
 }
 
-// fitHoldsTooMuch counts the points of a FIT file for each session that begins at
-// the same time, because the parser gives all of them to each of these. It also
-// bounds the other messages, which are smaller.
+// Keep the cost of partitioning a recording bounded even when there are
+// few points. A multisport summary is not a leg.
+const maxFITSessions = 128
+
+type fitCounts struct {
+	starts                                map[uint32]int
+	points, shared, sessions, copied, all int
+}
+
+func (c *fitCounts) add(m fitMessages, b []byte) {
+	c.all++
+	switch m.number {
+	case typedef.MesgNumRecord:
+		c.points++
+	case typedef.MesgNumDeveloperDataId, typedef.MesgNumFieldDescription,
+		typedef.MesgNumDeviceInfo, typedef.MesgNumUserProfile, typedef.MesgNumZonesTarget:
+		// collectSessionFITMessages carries all of these over to every leg.
+		c.copied++
+	case typedef.MesgNumSession:
+		if m.sport > 0 && m.sport < len(b) && typedef.Sport(b[m.sport]) == typedef.SportMultisport {
+			return
+		}
+		c.sessions++
+		if m.start > 0 && m.start+4 <= len(b) {
+			start := binary.LittleEndian.Uint32(b[m.start:])
+			if m.bigEndian {
+				start = binary.BigEndian.Uint32(b[m.start:])
+			}
+			c.starts[start]++
+			c.shared = max(c.shared, c.starts[start])
+		}
+	}
+}
+
+// The parser assigns the same points to every leg with the same start.
 func fitHoldsTooMuch(content []byte) bool {
-	var (
-		types       [16]fitMessages
-		starts      = map[[4]byte]int{}
-		points, all int
-		shared      = 1
-		tooMuch     = errors.New("too many messages")
-	)
+	var types [16]fitMessages
+	c := fitCounts{starts: map[uint32]int{}, shared: 1}
+	tooMuch := errors.New("too many messages")
 	_, err := decoder.NewRaw().Decode(bytes.NewReader(content), func(flag decoder.RawFlag, b []byte) error {
 		switch flag {
 		case decoder.RawFlagMesgDef:
@@ -95,16 +129,9 @@ func fitHoldsTooMuch(content []byte) bool {
 			if b[0]&0x80 != 0 { // with a compressed time
 				local = b[0] >> 5 & 0x03
 			}
-			all++
-			switch m := types[local]; {
-			case m.number == typedef.MesgNumRecord:
-				points++
-			case m.start > 0:
-				start := [4]byte(b[m.start : m.start+4])
-				starts[start]++
-				shared = max(shared, starts[start])
-			}
-			if points*shared > MaxRecordingPoints || all > 10*MaxRecordingPoints {
+			c.add(types[local], b)
+			if c.sessions > maxFITSessions || c.copied*max(1, c.sessions) > MaxRecordingPoints ||
+				c.points*c.shared > MaxRecordingPoints || c.all > 10*MaxRecordingPoints {
 				return tooMuch
 			}
 		}

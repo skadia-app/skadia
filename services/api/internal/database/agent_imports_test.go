@@ -433,3 +433,28 @@ func TestForEachAgentImportAccount(t *testing.T) {
 		t.Error("an account with settled entries only was visited")
 	}
 }
+
+func TestAgentImportDue(t *testing.T) {
+	f := newImportFixture(t)
+	check := func(want bool) {
+		t.Helper()
+		if due, err := f.db.AgentImportDue(f.ctx, f.user); err != nil || due != want {
+			t.Fatalf("due=%v, %v", due, err)
+		}
+	}
+	check(false)
+	first := f.accept()
+	check(true)
+	if err := f.create(f.begin(first), nil); err != nil {
+		t.Fatal(err)
+	}
+	f.newRecording()
+	f.begin(f.accept())
+	f.exec("UPDATE users SET is_active=false WHERE id=$1", f.user)
+	check(false)
+	if f.status("1").State != ImportFinishing || f.status("2").State != ImportCancelled {
+		t.Fatal(f.status("1"), f.status("2"))
+	}
+	f.exec("UPDATE users SET is_active=true WHERE id=$1", f.user)
+	check(true)
+}

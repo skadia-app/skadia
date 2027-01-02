@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -24,6 +25,9 @@ import (
 
 // Platform names these imports in the import history and as the source of a sport.
 const Platform = "agent"
+
+// TaskKey identifies the recording import for one account.
+const TaskKey = "agent.import"
 
 // Why an entry failed.
 const (
@@ -49,8 +53,25 @@ const (
 // every second. An import holds several kilobytes for each of them in memory.
 const MaxRecordingPoints = 200_000
 
+// RecordingSlot limits a server to one run. A parser keeps its own reference
+// until it actually returns, even if the run has stopped waiting for it.
+type RecordingSlot struct{ users atomic.Int32 }
+
+func (s *RecordingSlot) acquire() bool { return s == nil || s.users.CompareAndSwap(0, 1) }
+func (s *RecordingSlot) retain() {
+	if s != nil {
+		s.users.Add(1)
+	}
+}
+func (s *RecordingSlot) release() {
+	if s != nil {
+		s.users.Add(-1)
+	}
+}
+
 // Recordings imports the recordings that external programs handed over.
 type Recordings struct {
+	Slot     *RecordingSlot
 	DB       *database.DB
 	Service  *importer.Service
 	Files    shadowfs.ShadowFS // nil without a store for originals
@@ -73,6 +94,10 @@ type RunResult struct {
 // have had their turn, the time is over or ctx ends. What is left over is for the
 // next run, also one of another process. It also removes files that nothing needs.
 func (i Recordings) Run(ctx context.Context, userID string, until time.Time, progress func(done, all int)) (result RunResult, err error) {
+	if !i.Slot.acquire() {
+		return result, &tasks.SkippedError{Reason: "recording_import_busy", RetryAfter: time.Minute}
+	}
+	defer i.Slot.release()
 	run, err := i.DB.BeginImportRun(ctx, userID)
 	if run == nil {
 		return RunResult{Waits: err == nil}, err
@@ -96,6 +121,10 @@ func (i Recordings) Run(ctx context.Context, userID string, until time.Time, pro
 		tried, fault, err := i.advance(ctx, run, userID, origin)
 		if tried {
 			result.Tried++
+		}
+		if errors.Is(err, importutil.ErrReadingTooLong) {
+			// The attempt has a permanent result, but the parser may still be busy.
+			break
 		}
 		if errors.Is(err, database.ErrImportAttemptOver) {
 			result.Waits = true // another run has taken over
@@ -170,6 +199,9 @@ func (i Recordings) attempt(ctx context.Context, userID string, attempt *databas
 	}
 	if !end.Returned {
 		i.report(settling, userID, attempt.TargetID, end, failure, time.Since(started))
+	}
+	if end.Detail == FailureTooSlow {
+		return false, importutil.ErrReadingTooLong
 	}
 	return fault, ctx.Err()
 }
@@ -272,7 +304,9 @@ func (i Recordings) read(ctx context.Context, file *database.AgentFile, name str
 	if file.Format == "fit" && garmin.HoldsNoActivity(file.Content) {
 		return nil, &fileError{FailureNoActivity}
 	}
+	i.Slot.retain()
 	sessions, err := importutil.ReadWithin(ctx, i.ReadTime, func() ([]*model.ActivityData, error) {
+		defer i.Slot.release()
 		if holdsTooMuch(file.Format, file.Content) {
 			return nil, &fileError{FailureTooLarge}
 		}

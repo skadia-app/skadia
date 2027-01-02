@@ -1875,6 +1875,7 @@
       "osmUpdate": "OSM-Region aktualisieren",
       "osmUpdateAll": "Alle OSM-Regionen aktualisieren",
       "garminImport": "Garmin-Import",
+      "agentImport": "Aufzeichnungen importieren",
       "garminFetch": "Garmin-Abruf",
       "stravaImport": "Strava-Import",
       "komootImport": "Komoot-Import",
@@ -4905,6 +4906,7 @@
         "allStatuses": "Alle Status"
       },
       "platforms": {
+        "agent": "Externer Agent",
         "gdprImport": "DSGVO-Import",
         "hotfolder": "Hotfolder",
         "upload": "Upload",
@@ -15645,6 +15647,14 @@
       "activities_recompute": {
         "label": "Aktivitäten neu verarbeiten",
         "description": "Verarbeitet Aktivitäten mit dem gewählten Umfang erneut: sofort, einmalig geplant, regelmäßig oder nach Kartenupdates."
+      },
+      "agent_import": {
+        "label": "Aufzeichnungen importieren",
+        "description": "Importiert Aufzeichnungen, die ein externer Agent hochgeladen hat."
+      },
+      "agent_due": {
+        "label": "Ausstehende Importe starten",
+        "description": "Startet ausstehende Importe externer Agenten und entfernt abgelaufene Dateien."
       },
       "garmin_fetch": {
         "label": "Aktivitäten von Garmin abrufen",

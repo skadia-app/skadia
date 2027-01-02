@@ -508,3 +508,44 @@ func TestLateRecordingCompletion(t *testing.T) {
 		t.Fatal("late completion not settled")
 	}
 }
+
+func TestRecordingSlot(t *testing.T) {
+	slot := new(RecordingSlot)
+	if !slot.acquire() {
+		t.Fatal("first run refused")
+	}
+	slot.retain() // The reader is still running when the first account leaves.
+	slot.release()
+	service := Recordings{Slot: slot}
+	_, err := service.Run(t.Context(), "second", time.Now(), nil)
+	if skip, ok := errors.AsType[*tasks.SkippedError](err); !ok || skip.Final || skip.RetryAfter <= 0 {
+		t.Fatalf("second account lost its pending run: %v", err)
+	}
+	slot.release()
+	if !slot.acquire() {
+		t.Fatal("slot not returned when the reader finished")
+	}
+	slot.release()
+}
+
+func TestRecordingSlotRetriesOtherAccount(t *testing.T) {
+	a, b := newEnv(t), newEnv(t)
+	a.offer("first", ride(morning, "logbook"), database.ImportDetails{})
+	b.offer("second", ride(morning, "logbook"), database.ImportDetails{})
+	first, second := a.recordings(a.db), b.recordings(b.db)
+	first.Slot = new(RecordingSlot)
+	second.Slot = first.Slot
+	until := time.Now().Add(time.Minute)
+	var pending bool
+	_, err := first.Run(a.ctx, a.user, until, func(done, all int) {
+		_, err := second.Run(b.ctx, b.user, until, nil)
+		skip, ok := errors.AsType[*tasks.SkippedError](err)
+		pending = ok && !skip.Final && skip.RetryAfter > 0
+	})
+	if err != nil || !pending || b.status("second").State != database.ImportWaiting {
+		t.Fatalf("second run not pending: %v, %v", pending, err)
+	}
+	if result, err := second.Run(b.ctx, b.user, until, nil); err != nil || result.Tried != 1 || b.status("second").State != database.ImportCreated {
+		t.Fatalf("second run: %+v, %v", result, err)
+	}
+}

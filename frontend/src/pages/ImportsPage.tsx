@@ -103,10 +103,11 @@ function getPlatformConfig(platform: string): PlatformConfig {
         labelKey: 'importsPage.hub.platforms.hotfolder',
         badgeClass: 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400',
       }
+    case 'agent':
     case 'upload':
       return {
         icon: <Upload className={iconSize} />,
-        labelKey: 'importsPage.hub.platforms.upload',
+        labelKey: platform === 'agent' ? 'importsPage.hub.platforms.agent' : 'importsPage.hub.platforms.upload',
         badgeClass: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
       }
     case 'url':
@@ -434,6 +435,7 @@ function HistorySection() {
           <option value="">{t('importsPage.hub.filters.allSources')}</option>
           <option value="hotfolder">{t('importsPage.hub.platforms.hotfolder')}</option>
           <option value="upload">{t('importsPage.hub.platforms.upload')}</option>
+          <option value="agent">{t('importsPage.hub.platforms.agent')}</option>
           <option value="url">{t('importsPage.hub.platforms.url')}</option>
           <option value="garmin">Garmin</option>
           <option value="strava">Strava</option>

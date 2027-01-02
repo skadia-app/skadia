@@ -26,6 +26,7 @@ const COUNT_LABELS = new Map([
   ['activity_recompute', 'jobs.progress.activities'],
   ['fusion_queue_compute', 'jobs.progress.recordingPairs'],
   ['garmin_import', 'jobs.progress.categories'],
+  ['agent.import', 'jobs.progress.activities'],
   ['garmin.fetch', 'jobs.progress.activities'],
   ['strava_import', 'jobs.progress.categories'],
   ['komoot_import', 'jobs.progress.tours'],

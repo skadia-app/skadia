@@ -523,6 +523,7 @@ func modeKnownKeys(routes modeRoutes) map[string]string {
 		task(def)
 	}
 	registerGarminTasks(task, new(handler.Handler))
+	registerAgentImportTasks(task, new(handler.Handler))
 	task(tasks.Definition{Key: handler.RecomputeTaskKey})
 	return known
 }

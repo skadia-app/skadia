@@ -362,3 +362,37 @@ func (r *ImportRun) decideTx(ctx context.Context, tx pgx.Tx, originID string, ri
 	}
 	return ImportStep{Attempt: &attempt}, nil
 }
+
+// AgentImportDue does the housekeeping that cannot depend on starting a user
+// task. In particular, disabled accounts never get to run one.
+func (db *DB) AgentImportDue(ctx context.Context, userID string) (bool, error) {
+	due, err := db.checkImportRun(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	return due, db.RemoveAgentFiles(ctx, userID)
+}
+
+func (db *DB) checkImportRun(ctx context.Context, userID string) (bool, error) {
+	run, err := db.BeginImportRun(ctx, userID)
+	if run == nil {
+		return false, err
+	}
+	defer run.End()
+	ids, err := run.Open(ctx)
+	if err != nil || len(ids) == 0 {
+		return false, err
+	}
+	var active bool
+	if err := run.lock.Conn().QueryRow(ctx, "SELECT is_active AND deleted_at IS NULL FROM users WHERE id=$1", userID).Scan(&active); err != nil || active {
+		return active, err
+	}
+	for _, id := range ids {
+		// Decide checks the account again under lock. A restored account
+		// must not lose a waiting entry in the meantime.
+		if _, err := run.Decide(ctx, id, nil, false); err != nil {
+			return false, err
+		}
+	}
+	return false, nil
+}

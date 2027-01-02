@@ -1875,6 +1875,7 @@
       "osmUpdate": "Update OSM region",
       "osmUpdateAll": "Update all OSM regions",
       "garminImport": "Garmin import",
+      "agentImport": "Import recordings",
       "garminFetch": "Garmin fetch",
       "stravaImport": "Strava import",
       "komootImport": "Komoot import",
@@ -4905,6 +4906,7 @@
         "allStatuses": "All statuses"
       },
       "platforms": {
+        "agent": "External agent",
         "gdprImport": "GDPR import",
         "hotfolder": "Hotfolder",
         "upload": "Upload",
@@ -15645,6 +15647,14 @@
       "activities_recompute": {
         "label": "Reprocess activities",
         "description": "Reprocesses activities with the chosen scope: right away, once at a planned time, regularly or after map data updates."
+      },
+      "agent_import": {
+        "label": "Import recordings",
+        "description": "Imports recordings uploaded by an external agent."
+      },
+      "agent_due": {
+        "label": "Start pending imports",
+        "description": "Starts pending imports from external agents and removes expired files."
       },
       "garmin_fetch": {
         "label": "Fetch activities from Garmin",

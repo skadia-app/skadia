@@ -1875,6 +1875,7 @@
       "osmUpdate": "Aggiorna regione OSM",
       "osmUpdateAll": "Aggiorna tutte le regioni OSM",
       "garminImport": "Import Garmin",
+      "agentImport": "Importa registrazioni",
       "garminFetch": "Recupero Garmin",
       "stravaImport": "Import Strava",
       "komootImport": "Import Komoot",
@@ -4905,6 +4906,7 @@
         "allStatuses": "Tutti gli stati"
       },
       "platforms": {
+        "agent": "Agente esterno",
         "gdprImport": "Import GDPR",
         "hotfolder": "Cartella monitorata",
         "upload": "Upload",
@@ -15645,6 +15647,14 @@
       "activities_recompute": {
         "label": "Rielabora attività",
         "description": "Rielabora le attività con l'ambito scelto: subito, una volta all'ora pianificata, regolarmente o dopo gli aggiornamenti dei dati cartografici."
+      },
+      "agent_import": {
+        "label": "Importa registrazioni",
+        "description": "Importa le registrazioni caricate da un agente esterno."
+      },
+      "agent_due": {
+        "label": "Avvia le importazioni in attesa",
+        "description": "Avvia le importazioni in attesa dagli agenti esterni e rimuove i file scaduti."
       },
       "garmin_fetch": {
         "label": "Recupera le attività da Garmin",
