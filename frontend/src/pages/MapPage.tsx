@@ -66,7 +66,7 @@ import { useGeographicOverlays } from './map/useGeographicOverlays'
 import { PlannerSidebar, PlannerDialogs, PlannerProfile } from './map/PlannerPanels'
 import { MapLayerPicker } from './map/MapLayerPicker'
 import { OverlayTimes } from './map/OverlayTimes'
-import { ViewModePicker } from './map/ViewModePicker'
+import { ViewModeMenu, ViewModePicker } from './map/ViewModePicker'
 import { LocationDialogs } from './map/LocationDialogs'
 import { LocationTagPopup } from './map/LocationTagPopup'
 
@@ -201,7 +201,7 @@ function LoadedMapPage() {
     searchFits,
     topButtonsFit,
     baseStylesCollapsed,
-    viewModesRaised,
+    viewModesCollapsed,
   } = useMapLayout({
     suspended: !!cover,
     mouseCoordinatesEnabled: mouseCoordinates.enabled,
@@ -392,6 +392,7 @@ function LoadedMapPage() {
           {/* --map-controls-left: room for the zoom and undo buttons. In a low window they are side by side. */}
           <div
             ref={mapRelativeRef}
+            data-map-area
             className={`relative flex-1 min-h-0 overflow-hidden [--map-controls-left:3rem] pointer-coarse:[--map-controls-left:4rem] ${reserveUndo ? '[@media(height<30rem)]:[--map-controls-left:7.5rem] pointer-coarse:[@media(height<30rem)]:[--map-controls-left:9rem]' : ''}`}
           >
             <RoutePlannerMap
@@ -467,12 +468,14 @@ function LoadedMapPage() {
                 baseStylesCollapsed={baseStylesCollapsed}
                 baseStylesFullRowRef={baseStylesFullRowRef}
                 collapsedRowRef={collapsedRowRef}
-              />
+              >
+                {viewModesCollapsed && <ViewModeMenu view={viewMode} onSelect={setViewMode} />}
+              </MapLayerPicker>
               <ViewModePicker
                 viewModeGroupRef={viewModeGroupRef}
-                raised={viewModesRaised}
-                viewMode={viewMode}
-                setViewMode={setViewMode}
+                collapsed={viewModesCollapsed}
+                view={viewMode}
+                onSelect={setViewMode}
                 isMapTilesLoading={isMapTilesLoading || waitingForTiles}
                 terraIncognitaFetching={terraIncognitaFetching}
                 terraIncognitaData={terraIncognitaData}

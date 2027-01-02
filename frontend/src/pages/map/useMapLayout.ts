@@ -56,17 +56,18 @@ type RowBounds = {
   map: DOMRect
   layers?: DOMRect
   view?: DOMRect
-  raised: boolean
+  /** Whether the view modes are a menu in the row of the layers. */
+  viewCollapsed: boolean
   legend?: DOMRect
   buttons?: DOMRect
   scale?: DOMRect
   coordinates?: DOMRect
 }
 
-function legendOffset({ legend, layers, view }: RowBounds, viewRaise: number) {
+function legendOffset({ legend, layers, view, viewCollapsed }: RowBounds) {
   if (!legend?.width) return 0
   const aboveLayers = layers && overlaps(legend, layers) ? layers.height + GAP_PX : 0
-  const aboveViews = view && overlaps(legend, view) ? viewRaise + view.height + GAP_PX : 0
+  const aboveViews = !viewCollapsed && view && overlaps(legend, view) ? view.height + GAP_PX : 0
   return Math.max(aboveLayers, aboveViews)
 }
 
@@ -83,13 +84,12 @@ function reserveRows(mapElement: HTMLElement, map: DOMRect, layerHeight: number,
 }
 
 function readoutLayout(mapElement: HTMLElement, bounds: RowBounds, mouseCoordinatesEnabled: boolean): BottomLayout {
-  const { map, layers, view, raised, legend, buttons, scale, coordinates } = bounds
-  const occupied = [layers, raised ? undefined : view, legend].filter((rect): rect is DOMRect => !!rect?.width)
+  const { map, layers, view, viewCollapsed, legend, buttons, scale, coordinates } = bounds
+  const occupied = [layers, viewCollapsed ? undefined : view, legend].filter((rect): rect is DOMRect => !!rect?.width)
   const { left, width } = horizontalRoom(map, occupied)
   const layerHeight = layers?.height ?? 0
-  const viewRaise = raised ? Math.max(36, layerHeight + GAP_PX) : 0
   const reservedBottom = Number.parseFloat(mapElement.style.getPropertyValue('--map-controls-bottom')) || EDGE_PX
-  const rowHeight = Math.max(layerHeight, viewRaise + (view?.height ?? 0))
+  const rowHeight = Math.max(layerHeight, viewCollapsed ? 0 : (view?.height ?? 0))
   reserveRows(mapElement, map, layerHeight, rowHeight)
   const readoutHeight = Math.max(scale?.height ?? 0, coordinates?.height ?? 0)
   const availableHeight = map.height - reservedBottom - rowHeight - Math.max(0, (buttons?.bottom ?? map.top) - map.top)
@@ -101,7 +101,7 @@ function readoutLayout(mapElement: HTMLElement, bounds: RowBounds, mouseCoordina
     readoutLeftPx: left - map.left,
     showMapScale,
     showMouseCoordinates,
-    difficultyLegendOffsetPx: legendOffset(bounds, viewRaise),
+    difficultyLegendOffsetPx: legendOffset(bounds),
   }
 }
 
@@ -136,7 +136,7 @@ export function useMapLayout({ suspended = false, mouseCoordinatesEnabled = fals
   const [toolsCollapsed, setToolsCollapsed] = useState(false)
   const [topButtonsFit, setTopButtonsFit] = useState(true)
   const [baseStylesCollapsed, setBaseStylesCollapsedState] = useState(false)
-  const [viewModesRaised, setViewModesRaised] = useState(false)
+  const [viewModesCollapsed, setViewModesCollapsed] = useState(false)
   function measureToolbar(map?: DOMRect, buttons?: DOMRect) {
     const search = boundsOf(searchRef)
     const placement = searchPlacement(map, buttons, boundsOf(topAreaRef), search)
@@ -167,9 +167,11 @@ export function useMapLayout({ suspended = false, mouseCoordinatesEnabled = fals
       if (base?.width && view?.width) {
         setBaseStylesCollapsedState(base.right + GAP_PX > view.left)
       }
-      // Even the short row has no place beside the view modes on a phone.
-      const raised = !!collapsed && !!view && collapsed.right + GAP_PX > view.left
-      setViewModesRaised(raised)
+      // Even the short row has no place beside the view modes on a phone. They then become a
+      // menu at its end, which is left out here: it must not decide on itself.
+      const viewCollapsed = !!collapsed && !!view && collapsed.right + GAP_PX > view.left
+      setViewModesCollapsed(viewCollapsed)
+      const row = viewCollapsed ? collapsedRowRef.current?.parentElement?.getBoundingClientRect() : collapsed
       if (!map || !mapElement) return
 
       const next = readoutLayout(
@@ -177,9 +179,9 @@ export function useMapLayout({ suspended = false, mouseCoordinatesEnabled = fals
         {
           map,
           buttons,
-          layers: baseStylesCollapsed ? collapsed : base,
+          layers: baseStylesCollapsed ? row : base,
           view,
-          raised,
+          viewCollapsed,
           legend: boundsOf(difficultyLegendRef),
           scale: boundsOf(mapScaleRef),
           coordinates: boundsOf(mouseCoordinatesRef),
@@ -209,6 +211,7 @@ export function useMapLayout({ suspended = false, mouseCoordinatesEnabled = fals
     ]) {
       if (ref.current) ro.observe(ref.current)
     }
+    if (collapsedRowRef.current?.parentElement) ro.observe(collapsedRowRef.current.parentElement)
     // Attribution's measured reservation is set as an inline custom property.
     const bottomOffsetObserver = new MutationObserver(schedule)
     if (mapRelativeRef.current) bottomOffsetObserver.observe(mapRelativeRef.current, { attributeFilter: ['style'] })
@@ -236,7 +239,7 @@ export function useMapLayout({ suspended = false, mouseCoordinatesEnabled = fals
     searchFits,
     topButtonsFit,
     baseStylesCollapsed,
-    viewModesRaised,
+    viewModesCollapsed,
     mapScaleRef,
     mouseCoordinatesRef,
     difficultyLegendRef,

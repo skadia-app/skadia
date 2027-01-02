@@ -1192,6 +1192,7 @@
     },
     "terraIncognitaDiscovered": "{{area}} km² découverts",
     "viewModes": {
+      "label": "Vue",
       "off": "Désactivé",
       "tracks": "Tracks",
       "heatmap": "Heatmap",
