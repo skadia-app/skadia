@@ -34,10 +34,11 @@ type trip struct {
 
 // scene is a small map of its own, with what the router has to make of it.
 type scene struct {
-	name  string
-	ways  []sceneWay
-	trips []trip
-	check func(t *testing.T, tags1, tags2 uint64) // of the first way
+	name   string
+	ways   []sceneWay
+	routes []string // tags of route relations over the first way
+	trips  []trip
+	check  func(t *testing.T, tags1, tags2 uint64) // of the first way
 }
 
 var (
@@ -191,6 +192,22 @@ func importScenes() []scene {
 			},
 			trips: []trip{{"hiking", west, place{1000, 100}, place{600, 100}, place{500, 500}}},
 		},
+		{
+			name:   "nameless mountain bike route",
+			ways:   directOrAround("highway=path"),
+			routes: []string{"route=mtb"},
+			check:  mtbRoute,
+		},
+		{
+			name:   "nameless cycle route",
+			ways:   directOrAround("highway=track"),
+			routes: []string{"route=bicycle,network=rcn"},
+			check: func(t *testing.T, _, tags2 uint64) {
+				if !graph.DecodeIsCycleroute(tags2) {
+					t.Error("the way is not marked as a cycle route")
+				}
+			},
+		},
 		{name: "trail for mountain bikes", ways: directOrAround("highway=path,mtb=designated"), check: mtbRoute},
 		{name: "trail built for mountain bikes", ways: directOrAround("highway=path,mtb:scale:imba=2"), check: mtbRoute},
 	}
@@ -209,7 +226,7 @@ func mapFile(scenes []scene) string {
 		place
 	}
 	nodes := map[node]int{}
-	var ways strings.Builder
+	var ways, relations strings.Builder
 	for i, s := range scenes {
 		first := 1000 * (i + 1)
 		for k, w := range s.ways {
@@ -223,13 +240,16 @@ func mapFile(scenes []scene) string {
 			}
 			fmt.Fprintf(&ways, "w%d v1 T%s N%s\n", first+k, w.tags, strings.Join(refs, ","))
 		}
+		for k, tags := range s.routes {
+			fmt.Fprintf(&relations, "r%d v1 Ttype=route,%s Mw%d@\n", first+k, tags, first)
+		}
 	}
 	var file strings.Builder
 	for _, n := range slices.SortedFunc(maps.Keys(nodes), func(a, b node) int { return cmp.Compare(nodes[a], nodes[b]) }) {
 		lat, lng := n.at(n.scene)
 		fmt.Fprintf(&file, "n%d v1 T x%.7f y%.7f\n", nodes[n], lng, lat)
 	}
-	return file.String() + ways.String()
+	return file.String() + ways.String() + relations.String()
 }
 
 // The import, the build of the routing graph and the router have to agree on

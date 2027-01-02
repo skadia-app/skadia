@@ -1066,6 +1066,8 @@ local valid_route_types = {
     horse=true,
 }
 
+local nameless_routes = {bicycle=true, mtb=true}
+
 -- ============================================================
 -- process_relation: Grenzen, Flächen, Routen
 -- ============================================================
@@ -1206,9 +1208,11 @@ function osm2pgsql.process_relation(object)
         if tags.type == 'route' then
             local route_type = tags.route
             if route_type and valid_route_types[route_type] then
-                -- Nur benannte Routen importieren — anonyme Connector-Relationen
-                -- (keine Identität, duplizieren nur Geometrie) ausfiltern
-                if tags.name or tags.ref then
+                -- Nameless relations only repeat the geometry of other routes.
+                -- For bikes they are signposted links between named ones, which
+                -- the routing tiles need. Searches leave them out, they have no
+                -- name to find.
+                if tags.name or tags.ref or nameless_routes[route_type] then
                     local ml = object:as_multilinestring()
                     if ml then
                         tables.routes:insert({

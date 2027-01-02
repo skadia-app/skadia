@@ -116,6 +116,14 @@ for _, key in ipairs({'motorroad', 'vehicle', 'mtb', 'mtb:scale:imba', 'oneway:b
     end
 end
 
+-- Nameless routes count for bikes only.
+for route, count in pairs({bicycle=1, mtb=1, hiking=0, foot=0, ferry=0}) do
+    local matches = process(osm2pgsql.process_relation, {type='route', route=route})
+    local routes = 0
+    for _, row in ipairs(matches) do if row.route == route then routes = routes + 1 end end
+    assert(routes == count, route .. ' without a name: got ' .. routes)
+end
+
 -- Derive the inputs from the importer, never from the filter. Probe every
 -- tag access with both forms of classifier values: string literals and
 -- bare keys in sets (e.g. restaurant=true). Keep only objects for which
