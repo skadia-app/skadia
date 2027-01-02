@@ -40,12 +40,12 @@ export function MeasureSwitch({
     'min-w-0 px-2.5 py-1.5 text-left text-[13px]/5 wrap-anywhere tabular-nums text-neutral-600 dark:text-neutral-400'
 
   // Nothing to choose from.
-  if (measures.length === 1) return <div className={cn(box, '-mx-2.5')}>{shown(measures[0])}</div>
+  if (measures.length === 1) return <div className={cn(box, '-ml-2.5')}>{shown(measures[0])}</div>
   return (
     <div
       role="group"
       aria-label={t('dashboardPage.measureSwitch', { section: label })}
-      className={cn('-mx-2.5 grid gap-1', large ? 'grid-cols-2 md:grid-cols-4' : 'auto-cols-fr grid-flow-col')}
+      className={cn('-ml-2.5 grid gap-1', large ? 'grid-cols-2 md:grid-cols-4' : 'auto-cols-fr grid-flow-col')}
     >
       {measures.map(measure => (
         <button
