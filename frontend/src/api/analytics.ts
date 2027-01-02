@@ -581,7 +581,7 @@ export async function fetchRunningFormTrend(from?: string, to?: string): Promise
   return apiClient(`/running-form/trend${qs ? `?${qs}` : ''}`)
 }
 
-/** The HRV of the last seven days; a value is null if there are too few nights. */
+/** The HRV of the last seven days. The mean is null without any night, and can be that of a single one. */
 export interface HRVToday {
   mean_ms: number | null
   /** What is normal for the account, from the 60 days before. */

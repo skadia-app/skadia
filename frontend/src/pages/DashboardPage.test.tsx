@@ -579,6 +579,21 @@ describe('HRV', () => {
     expect(slider).toHaveAttribute('aria-valuetext', '61 ms, Mo., 15. Juni')
   })
 
+  it('shows one or two nights without judging them', async () => {
+    const days = DAYS.map((date, i) => ({ date, rmssd_ms: i === 0 ? 40 : i === 1 ? 44 : null }))
+    vi.mocked(fetchHRVToday).mockResolvedValue(hrv(42, { baseline_ms: 60, limits, days }))
+    renderPage()
+    const shown = await section('HRV')
+    expect(shown).toHaveTextContent('42ms')
+    expect(within(shown).getByText('2 Nächte')).toBeInTheDocument()
+    expect(within(shown).queryByText('niedrig')).not.toBeInTheDocument()
+
+    vi.mocked(fetchHRVToday).mockResolvedValue(hrv(42, { baseline_ms: 60, days }))
+    await act(() => client.invalidateQueries({ queryKey: ['analytics', 'hrv-today'] }))
+    await waitFor(() => expect(fetchHRVToday).toHaveBeenCalledTimes(2))
+    expect(within(shown).getByText('2 Nächte')).toBeInTheDocument()
+  })
+
   it.each([
     [58.3, 54.9, '6 Nächte, 3 ms höher als sonst bei dir'],
     [50.2, 54.9, '6 Nächte, 5 ms niedriger als sonst bei dir'],
