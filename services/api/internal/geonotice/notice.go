@@ -20,6 +20,7 @@ const (
 	KindHint    = "hint"
 	// KindAvalanche is an avalanche report, with its details in Report.
 	KindAvalanche = "avalanche"
+	KindWeather   = "weather"
 )
 
 // ReasonOther stands for a reason without a name of its own.
@@ -79,13 +80,15 @@ type Notice struct {
 	Ways           []Way
 	Areas          []Area
 	UpdatedAt      time.Time
-	Report         *Report // of an avalanche report, else nil
+	Weather        *Warning `json:",omitempty"`
+	Report         *Report  // of an avalanche report, else nil
 }
 
 // Area is one geometry of a notice and the place of its symbol.
 type Area struct {
-	Geometry orb.Geometry
-	Symbol   orb.Point
+	Geometry  orb.Geometry
+	Symbol    orb.Point
+	Elevation *Elevation `json:",omitempty"`
 	// Region and Names (by language) are set when the area is a region that
 	// the source knows by an identifier.
 	Region string

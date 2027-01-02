@@ -72,8 +72,8 @@ async function reportsOf(address: string): Promise<Bulletin[] | null> {
   return bulletins
 }
 
-const WITH_REPORTS = SOURCES.filter((source): source is CheckedSource & { files: Record<string, string> } =>
-  Boolean(source.files),
+const WITH_REPORTS = SOURCES.filter(
+  (source): source is CheckedSource & { files: Record<string, string> } => source.type === 'avalanche',
 )
 
 describe.each(WITH_REPORTS)('$key', ({ files, publishers }) => {

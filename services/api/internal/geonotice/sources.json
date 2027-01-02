@@ -1,7 +1,56 @@
 {
   "sources": [
     {
+      "key": "weather_dwd",
+      "type": "weather",
+      "name": "Deutscher Wetterdienst",
+      "url": "https://dwd.de/warnungen",
+      "api": "https://opendata.dwd.de/weather/alerts/cap/COMMUNEUNION_EVENT_STAT/Z_CAP_C_EDZW_LATEST_PVW_STATUS_PREMIUMEVENT_COMMUNEUNION_DE.zip",
+      "checked": "2027-01-02",
+      "own": true,
+      "credit": "© GeoBasis-DE / BKG 2021 (Daten modifiziert)",
+      "terms": [
+        {
+          "page": "https://www.dwd.de/copyright",
+          "texts": [
+            "Zu den Geodaten zählen alle bereitgestellten meteorologischen Wetter- und Klimainformationen mit Ortsbezug."
+          ]
+        }
+      ],
+      "licenses": [
+        {
+          "name": "CC BY 4.0",
+          "uri": "https://creativecommons.org/licenses/by/4.0/",
+          "attribution": true
+        }
+      ],
+      "publishers": [],
+      "documents": [
+        {
+          "url": "https://www.dwd.de/DE/leistungen/opendata/help/warnungen/cap_dwd_profile_de_pdf_2_1_14.pdf?__blob=publicationFile&v=3",
+          "sha256": "54a9a61c9e61510005afd5b19abfb7affe5b595bfb1df69300bfe673776d8b93"
+        },
+        {
+          "url": "https://www.dwd.de/DE/leistungen/opendata/help/warnungen/cap_dwd_implementation_notes_de_pdf.pdf?__blob=publicationFile&v=5",
+          "sha256": "5a6513820ed60d98047d453e071a066a144c0a7f23697a10335b8681976d03e9"
+        },
+        {
+          "url": "https://opendata.dwd.de/README.txt",
+          "sha256": "e5f2e884e21cc5517a77969acdba3f2921da3f5b753d52526917ac8134661d3b"
+        },
+        {
+          "url": "https://www.dwd.de/DE/leistungen/opendata/help/warnungen/dwd_warnings_products_overview_de_pdf.pdf?__blob=publicationFile&v=7",
+          "sha256": "8744a543a2a5869db045456cad1e622794ec2e028decc9d0d174ae678df1f3c3"
+        },
+        {
+          "url": "https://sg.geodatenzentrum.de/web_public/gdz/datenquellen/datenquellen_hochwasseratlas.pdf",
+          "sha256": "d6b7e93f177969fbc73a536938ccea59eb70c77831285a5bae539d7e7660d621"
+        }
+      ]
+    },
+    {
       "key": "digitize_the_planet",
+      "type": "closures",
       "name": "Digitize the Planet",
       "url": "https://digitizetheplanet.org/",
       "api": "https://platform.digitizetheplanet.org/api/v2/",
@@ -68,6 +117,7 @@
     },
     {
       "key": "avalanche_euregio",
+      "type": "avalanche",
       "name": "avalanche.report",
       "url": "https://avalanche.report/",
       "api": "https://avalanche.report/bulletins/latest/",
@@ -119,6 +169,7 @@
     },
     {
       "key": "avalanche_carinthia",
+      "type": "avalanche",
       "name": "avalanche.report",
       "url": "https://avalanche.report/",
       "api": "https://avalanche.report/bulletins/latest/",
@@ -149,6 +200,7 @@
     },
     {
       "key": "avalanche_bavaria",
+      "type": "avalanche",
       "name": "Lawinenwarndienst Bayern",
       "url": "https://lawinenwarndienst.bayern.de/",
       "api": "https://static.de-by.lawinen-warnung.eu/bulletins/latest/",
@@ -184,6 +236,7 @@
     },
     {
       "key": "avalanche_switzerland",
+      "type": "avalanche",
       "name": "WSL-Institut für Schnee- und Lawinenforschung SLF",
       "url": "https://www.slf.ch/",
       "api": "https://aws.slf.ch/api/bulletin/caaml",

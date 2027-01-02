@@ -3,6 +3,9 @@ import path from 'node:path'
 
 /** A source of notices with what was checked about its license. */
 export interface CheckedSource {
+  type: 'closures' | 'avalanche' | 'weather'
+  credit?: string
+  documents?: { url: string; sha256: string }[]
   key: string
   name: string
   api: string

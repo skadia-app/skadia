@@ -38,7 +38,7 @@ type reportFeed struct {
 func AvalancheReports() []Source {
 	var sources []Source
 	for _, terms := range checked {
-		if len(terms.Files) == 0 {
+		if !terms.avalanche() {
 			continue
 		}
 		var hosts []string

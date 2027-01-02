@@ -75,24 +75,31 @@ func (s Source) save(ctx context.Context, db *pgxpool.Pool, st stock, loads int6
 			slog.Info("geo notices: another run stored a newer stock", "source", s.Key)
 			return nil
 		}
-		digests, err := s.storedDigests(ctx, tx)
-		if err != nil {
-			return fmt.Errorf("read the stored notices: %w", err)
-		}
-		gone, err := tx.Exec(ctx, `DELETE FROM geo_notices WHERE source_key = $1 AND external_id <> ALL($2)`,
-			s.Key, append([]string{}, st.keep...))
-		if err != nil {
-			return fmt.Errorf("delete notices: %w", err)
-		}
-		batch, err := s.changes(st.store, digests)
-		if err != nil {
-			return err
-		}
-		changed := gone.RowsAffected() > 0 || batch.Len() > 0
-		if err := tx.SendBatch(ctx, batch).Close(); err != nil {
-			return fmt.Errorf("store notices: %w", err)
-		}
-		if _, err := tx.Exec(ctx, `
+		return s.replace(ctx, tx, st, signal, now)
+	})
+}
+
+// replace is shared by daily feeds and conditional snapshots. The caller
+// already holds the source row lock and has checked ownership.
+func (s Source) replace(ctx context.Context, tx pgx.Tx, st stock, signal string, now time.Time) error {
+	digests, err := s.storedDigests(ctx, tx)
+	if err != nil {
+		return fmt.Errorf("read the stored notices: %w", err)
+	}
+	gone, err := tx.Exec(ctx, `DELETE FROM geo_notices WHERE source_key = $1 AND external_id <> ALL($2)`,
+		s.Key, append([]string{}, st.keep...))
+	if err != nil {
+		return fmt.Errorf("delete notices: %w", err)
+	}
+	batch, err := s.changes(st.store, digests)
+	if err != nil {
+		return err
+	}
+	changed := gone.RowsAffected() > 0 || batch.Len() > 0
+	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+		return fmt.Errorf("store notices: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
 			UPDATE geo_notice_sources
 			SET revision = CASE WHEN $2 THEN gen_random_uuid() ELSE revision END,
 			    loads = loads + 1, signal = $3, last_success_at = greatest(last_success_at, $4),
@@ -101,11 +108,10 @@ func (s Source) save(ctx context.Context, db *pgxpool.Pool, st stock, loads int6
 			    unconfirmed = (SELECT coalesce(jsonb_object_agg(p, coalesce(unconfirmed->p, to_jsonb(last_success_at))), '{}')
 			                   FROM unnest($8::text[]) AS p)
 			WHERE key = $1`,
-			s.Key, changed, signal, now, st.left.skipped, st.left.unlicensed, st.left.detail, st.unconfirmed); err != nil {
-			return fmt.Errorf("record the stock: %w", err)
-		}
-		return nil
-	})
+		s.Key, changed, signal, now, st.left.skipped, st.left.unlicensed, st.left.detail, st.unconfirmed); err != nil {
+		return fmt.Errorf("record the stock: %w", err)
+	}
+	return nil
 }
 
 // storedDigests returns the digests of the stored notices by the number the
@@ -162,10 +168,10 @@ func queueNotice(batch *pgx.Batch, source, digest string, e Entry) error {
 		INSERT INTO geo_notices (source_key, external_id, digest, kind, reason, activities, names, descriptions,
 			publisher_id, publisher_name, publisher_url, organization_name, organization_url,
 			license_name, license_uri, url, valid_from, valid_until, end_provisional, time_zone, first_day,
-			day_from, day_until, one_way, source_updated_at, level, report)
+			day_from, day_until, one_way, source_updated_at, level, report, weather)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, nullif($11, ''), nullif($12, ''), nullif($13, ''),
 			$14, $15, nullif($16, ''), $17, $18, $19, $20, $21::text::date,
-			nullif($22, '')::time, nullif($23, '')::time, $24, $25, nullif($26::int, 0), $27)
+			nullif($22, '')::time, nullif($23, '')::time, $24, $25, nullif($26::int, 0), $27, $28)
 		ON CONFLICT (source_key, external_id) DO UPDATE SET
 			digest = excluded.digest, kind = excluded.kind, reason = excluded.reason, activities = excluded.activities,
 			names = excluded.names, descriptions = excluded.descriptions,
@@ -176,11 +182,11 @@ func queueNotice(batch *pgx.Batch, source, digest string, e Entry) error {
 			time_zone = excluded.time_zone, first_day = excluded.first_day,
 			day_from = excluded.day_from, day_until = excluded.day_until,
 			one_way = excluded.one_way, source_updated_at = excluded.source_updated_at,
-			level = excluded.level, report = excluded.report`,
+			level = excluded.level, report = excluded.report, weather = excluded.weather`,
 		source, e.ID, digest, n.Kind, n.Reason, n.Activities, n.Names, n.Descriptions,
 		e.Publisher.ID, e.Publisher.Name, e.Publisher.URL, e.Organization.Name, e.Organization.URL,
 		e.License.Name, e.License.URI, n.URL, n.From, n.Until, n.EndProvisional, n.Zone, n.From.In(zone).Format(time.DateOnly),
-		n.DayFrom, n.DayUntil, n.OneWay, n.UpdatedAt, n.Report.level(), n.Report)
+		n.DayFrom, n.DayUntil, n.OneWay, n.UpdatedAt, n.level(), n.Report, n.Weather)
 
 	const id = `(SELECT id FROM geo_notices WHERE source_key = $1 AND external_id = $2)`
 	batch.Queue(`DELETE FROM geo_notice_areas WHERE notice_id = `+id, source, e.ID)
@@ -191,11 +197,11 @@ func queueNotice(batch *pgx.Batch, source, digest string, e Entry) error {
 		}
 		// Areas can cross themselves; tiles need valid ones.
 		batch.Queue(`
-			INSERT INTO geo_notice_areas (notice_id, geom, symbol, region, names)
-			SELECT `+id+`, CASE WHEN ST_Dimension(g) = 2 THEN ST_CollectionExtract(ST_MakeValid(g), 3) ELSE g END,
-			       ST_SetSRID(ST_MakePoint($4, $5), 4326), nullif($6, ''), $7
+			INSERT INTO geo_notice_areas (notice_id, geom, symbol, region, names, elevation)
+			SELECT `+id+`, CASE WHEN $8::jsonb IS NOT NULL THEN CASE WHEN ST_IsValid(g) THEN g END WHEN ST_Dimension(g) = 2 THEN ST_CollectionExtract(ST_MakeValid(g), 3) ELSE g END,
+			       CASE WHEN $8::jsonb IS NOT NULL THEN ST_PointOnSurface(g) ELSE ST_SetSRID(ST_MakePoint($4, $5), 4326) END, nullif($6, ''), $7, $8
 			FROM (SELECT ST_GeomFromWKB($3::bytea, 4326) AS g) AS area`,
-			source, e.ID, geom, a.Symbol.Lon(), a.Symbol.Lat(), a.Region, a.Names)
+			source, e.ID, geom, a.Symbol.Lon(), a.Symbol.Lat(), a.Region, a.Names, a.Elevation)
 	}
 	batch.Queue(`DELETE FROM geo_notice_ways WHERE notice_id = `+id, source, e.ID)
 	for i, w := range n.Ways {

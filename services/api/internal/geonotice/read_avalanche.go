@@ -88,6 +88,16 @@ func (r Reader) AvalancheStatus(ctx context.Context, now time.Time) (AvalancheSt
 	return out, nil
 }
 
+// Both area layers use the same clipping bounds, time fields and
+// authorization join. Each layer selects its own attributes and kinds.
+const areaTileHits = `extract(epoch FROM n.valid_from)::bigint AS "from",
+			       extract(epoch FROM n.valid_until)::bigint AS until,
+			       a.geom, a.symbol, t.envelope
+			FROM tile t
+			JOIN geo_notice_areas a ON a.geom && ST_MakeEnvelope($7, $8, $9, $10, 4326)
+			JOIN geo_notices n ON n.id = a.notice_id
+			JOIN allowed USING (source_key, license_name, license_uri)`
+
 // AvalancheTile returns a vector tile with the regions and the place of the
 // number in each of them, like Tile. The regions are part of it from the
 // first zoom on: the overview is what the layer is for.
@@ -100,13 +110,7 @@ func (r Reader) AvalancheTile(ctx context.Context, z, x, y uint32) (data []byte,
 		hit AS (
 			SELECT a.region, n.level,
 			       coalesce(n.report->>'no_level' = ANY($11::text[]), false) AS gap,
-			       extract(epoch FROM n.valid_from)::bigint AS "from",
-			       extract(epoch FROM n.valid_until)::bigint AS until,
-			       a.geom, a.symbol, t.envelope
-			FROM tile t
-			JOIN geo_notice_areas a ON a.geom && ST_MakeEnvelope($7, $8, $9, $10, 4326)
-			JOIN geo_notices n ON n.id = a.notice_id
-			JOIN allowed USING (source_key, license_name, license_uri)
+				   `+areaTileHits+`
 			WHERE a.region IS NOT NULL
 		),
 		regions AS (
