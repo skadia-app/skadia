@@ -16,9 +16,11 @@ func LineCoveredPlanar(line, other orb.LineString, limit float64) bool {
 	if len(line) == 0 || len(other) == 0 {
 		return false
 	}
+	index := newLineIndex(other)
 	distances := make([]float64, len(line))
+	near := 0 // the next point is usually close to the same legs
 	for i, p := range line {
-		if distances[i] = pointToLineStringDistancePlanar(p, other); distances[i] > limit {
+		if distances[i], near = index.distance(p, near); distances[i] > limit {
 			return false
 		}
 	}
@@ -28,7 +30,7 @@ func LineCoveredPlanar(line, other orb.LineString, limit float64) bool {
 		if (distances[i-1]+distances[i]+pointDistancePlanar(line[i-1], line[i]))/2 <= limit {
 			continue
 		}
-		if !edgeCoveredPlanar(line[i-1], line[i], other, limit) {
+		if !edgeCoveredPlanar(line[i-1], line[i], index, limit) {
 			return false
 		}
 	}
@@ -40,21 +42,23 @@ type span struct{ from, to float64 }
 
 // edgeCoveredPlanar reports whether the parts of the edge near each segment of
 // other leave no gap.
-func edgeCoveredPlanar(p, q orb.Point, other orb.LineString, limit float64) bool {
+func edgeCoveredPlanar(p, q orb.Point, other *lineIndex, limit float64) bool {
 	const rounding = 1e-9
 	reach := orb.Bound{Min: p, Max: p}.Extend(q).Pad(limit)
 	var near []span
-	for i := range max(1, len(other)-1) {
-		a, b := other[i], other[min(i+1, len(other)-1)]
-		// Most segments are far away.
-		if max(a[0], b[0]) < reach.Min[0] || min(a[0], b[0]) > reach.Max[0] ||
-			max(a[1], b[1]) < reach.Min[1] || min(a[1], b[1]) > reach.Max[1] {
-			continue
+	other.eachLeaf(1, &reach, func(points orb.LineString) {
+		for i := range max(1, len(points)-1) {
+			a, b := points[i], points[min(i+1, len(points)-1)]
+			// Most segments are far away.
+			if max(a[0], b[0]) < reach.Min[0] || min(a[0], b[0]) > reach.Max[0] ||
+				max(a[1], b[1]) < reach.Min[1] || min(a[1], b[1]) > reach.Max[1] {
+				continue
+			}
+			if s, ok := spanNearSegment(p, q, a, b, limit); ok {
+				near = append(near, s)
+			}
 		}
-		if s, ok := spanNearSegment(p, q, a, b, limit); ok {
-			near = append(near, s)
-		}
-	}
+	})
 	slices.SortFunc(near, func(a, b span) int { return cmp.Compare(a.from, b.from) })
 	covered := 0.0
 	for _, s := range near {

@@ -70,26 +70,6 @@ func TestLineCoveredPlanarAcceptsRidesAlongTheLine(t *testing.T) {
 	}
 }
 
-// A long line at a constant distance near the limit needs the exact
-// calculation for every edge.
-func BenchmarkLineCoveredPlanar(b *testing.B) {
-	var line, ride orb.LineString
-	for i := range 2000 {
-		line = append(line, orb.Point{float64(i) * 5, 0})
-		ride = append(ride, orb.Point{float64(i) * 5, 29})
-	}
-	b.Run("points", func(b *testing.B) {
-		for b.Loop() {
-			FarthestPointPlanar(line, ride)
-		}
-	})
-	b.Run("whole line", func(b *testing.B) {
-		for b.Loop() {
-			LineCoveredPlanar(line, ride, 30)
-		}
-	})
-}
-
 // Measuring at many points along the line must give the same answer.
 func TestLineCoveredPlanarAgreesWithSampling(t *testing.T) {
 	const limit, margin = 30.0, 0.2
