@@ -181,6 +181,7 @@ describe('GarminConnectionPanel', () => {
     await user.click(await screen.findByRole('button', { name: 'Garmin verbinden' }))
     await user.selectOptions(screen.getByLabelText('Daten ab'), 'Letzte 30 Tage')
     const health = screen.getByRole('checkbox', { name: 'Gesundheitswerte übernehmen' })
+    expect(health).toHaveAccessibleDescription(/Fitnessalter und die Tagesverläufe von Puls, Body Battery/)
     await user.click(health)
     await user.type(screen.getByLabelText('Schlüssel'), 'wrong{Enter}')
     // The server knows which day is 30 days ago.
