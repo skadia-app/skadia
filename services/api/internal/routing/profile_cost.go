@@ -180,7 +180,7 @@ func wetSurfacePenalty(surface uint8) float32 {
 }
 
 func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
-	use := c.traveller.useOf(tags1, tags2)
+	use := c.traveller.useOf(tags1, tags2, c.mtb)
 	if use == wayClosed {
 		return blockedEdge
 	}
@@ -191,10 +191,10 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 	}
 	// Pushing costs extra after everything else, so that no bonus makes it cheaper.
 	var penalty, pushing float32
-	switch use {
-	case wayToDestination:
+	if use&wayToDestination != 0 {
 		penalty = toDestinationPenalty
-	case wayPushingBike:
+	}
+	if use&wayPushingBike != 0 {
 		pushing = pushingBikePenalty
 	}
 	// Even rural connectors must be passable. Keep the surcharge outside

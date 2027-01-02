@@ -17,10 +17,10 @@ const (
 type wayUse uint8
 
 const (
-	wayClosed wayUse = iota
-	wayOpen
-	wayToDestination // open only for those who have a destination there
-	wayPushingBike   // closed for riding, but open on foot
+	wayClosed        wayUse = 0
+	wayOpen          wayUse = 1
+	wayToDestination wayUse = 2 // open only for those who have a destination there
+	wayPushingBike   wayUse = 4 // may combine with wayToDestination
 )
 
 // useOf is the only place that interprets the access tags and one-way directions.
@@ -29,7 +29,7 @@ const (
 //
 // An unknown value counts as a missing one, because the tiles do not keep it.
 // Customers pass like everybody else: a route cannot know who is one.
-func (t traveller) useOf(tags1, tags2 uint64) wayUse {
+func (t traveller) useOf(tags1, tags2 uint64, mountainBike bool) wayUse {
 	highway := graph.DecodeHighway(tags1)
 	// Motorways stay closed whatever their tags say. Ferries are stored without a kind.
 	if highway <= graph.HighwayMotorwayLink {
@@ -60,10 +60,38 @@ func (t traveller) useOf(tags1, tags2 uint64) wayUse {
 	if trunk && graph.DecodeOneway(tags1) {
 		return wayClosed
 	}
-	if bicycle == graph.AccessNo && walking != wayClosed && !trunk && hasRoomToWalk(highway, tags1, tags2) {
-		return wayPushingBike
+	if bicycle == graph.AccessUnknown {
+		// A general prohibition has the same effect as an explicit bicycle prohibition.
+		bicycle = general
+		riding = useWithoutBicycleTag(tags1, mountainBike, riding, walking)
+	}
+	if bicycle == graph.AccessNo {
+		if trunk || walking == wayClosed || !hasRoomToWalk(highway, tags1, tags2) {
+			return wayClosed
+		}
+		return pushingUse(riding, walking)
 	}
 	return riding
+}
+
+// Only mountain bikes infer rideability from a trail rating (including S0).
+// The rating cannot override a closure or an explicit bicycle tag.
+func useWithoutBicycleTag(tags1 uint64, mountainBike bool, riding, walking wayUse) wayUse {
+	switch graph.DecodeHighway(tags1) {
+	case graph.HighwayFootway, graph.HighwayPedestrian, graph.HighwayBridleway:
+		if walking == wayClosed || riding == wayClosed {
+			return wayClosed
+		}
+		if !mountainBike || graph.DecodeMtbScale(tags1) == 0 {
+			return pushingUse(riding, walking)
+		}
+	}
+	return riding
+}
+
+// Pushing does not cancel a destination restriction on either mode.
+func pushingUse(riding, walking wayUse) wayUse {
+	return wayPushingBike | ((riding | walking) & wayToDestination)
 }
 
 func useByTags(own, general uint8, onlyIfReleased bool) wayUse {
