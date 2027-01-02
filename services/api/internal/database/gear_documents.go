@@ -137,14 +137,6 @@ func (db *DB) DeleteGearDocument(ctx context.Context, docID, userID string) (fil
 	return "", nil
 }
 
-// UpdateGearDocumentFileID sets the file_id (ShadowFS registry ID) on a gear document.
-func (db *DB) UpdateGearDocumentFileID(ctx context.Context, docID, fileID string) error {
-	_, err := db.Pool.Exec(ctx,
-		`UPDATE gear_documents SET file_id = $1 WHERE id = $2`,
-		fileID, docID)
-	return err
-}
-
 // deleteSubjectPhotos deletes the photos that match where ($2 is the
 // subject ID) and returns their files as cleanup candidates.
 func deleteSubjectPhotos(ctx context.Context, tx pgx.Tx, userID, where, subjectID string) ([]string, error) {

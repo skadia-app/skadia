@@ -13,9 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/httpcache"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
@@ -382,8 +380,6 @@ func (h *Handler) ResolvePDFQueueItem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	title := item.OriginalFilename
-	shouldProcessDocument := h.DocumentUploadedPublisher != nil &&
-		h.featureNotAvailableReasonWithContext(r.Context(), capabilities.KeyDocumentML) == ""
 	doc := &model.GearDocument{
 		UserID:           userID,
 		GearID:           &req.GearID,
@@ -393,12 +389,8 @@ func (h *Handler) ResolvePDFQueueItem(w http.ResponseWriter, r *http.Request) {
 		ContentType:      item.ContentType,
 		FileSizeBytes:    int64(len(data)),
 		FileHash:         &hashStr,
-		FileID:           &stored.ID,
 	}
-	if shouldProcessDocument {
-		doc.ProcessingStatus = "pending"
-	}
-	result, err := h.DB.InsertGearDocument(r.Context(), doc)
+	result, err := h.storeUploadedDocument(r.Context(), doc, stored, data, true)
 	if err != nil {
 		h.discardUploadedFile(r.Context(), userID, stored.ID)
 		if gearDocumentTargetGone(err) {
@@ -408,29 +400,6 @@ func (h *Handler) ResolvePDFQueueItem(w http.ResponseWriter, r *http.Request) {
 		slog.Error("resolve PDF queue item: insert gear document failed", "id", id, "reason", importdiag.LogReason(err))
 		httputil.WriteProblem(w, http.StatusInternalServerError, "Database error", "database error", "", "")
 		return
-	}
-
-	var extractedText *string
-	var isTextPDF bool
-	if text := extractPDFText(r.Context(), data); text != "" {
-		extractedText = &text
-		isTextPDF = true
-		var updateErr error
-		if shouldProcessDocument {
-			updateErr = h.DB.UpdateGearDocumentExtractedText(r.Context(), userID, result.ID, text)
-		} else {
-			updateErr = h.DB.UpdateGearDocumentText(r.Context(), userID, result.ID, text)
-		}
-		if updateErr != nil {
-			slog.Warn("resolve PDF queue item: failed to update extracted text", "doc_id", result.ID, "reason", importdiag.LogReason(updateErr))
-		} else {
-			result.ExtractedText = &text
-			if shouldProcessDocument {
-				result.ProcessingStatus = "pending"
-			} else {
-				result.ProcessingStatus = "processed"
-			}
-		}
 	}
 
 	if err := h.DB.ResolveImportQueueItem(r.Context(), id, userID, ""); err != nil {
@@ -449,9 +418,9 @@ func (h *Handler) ResolvePDFQueueItem(w http.ResponseWriter, r *http.Request) {
 	if delErr := h.ShadowFS.Delete(r.Context(), userID, queueFileID); delErr != nil {
 		slog.Warn("resolve PDF queue item: delete queued file failed", "id", id, "file_id", queueFileID, "reason", importdiag.LogReason(delErr))
 	}
-	if shouldProcessDocument {
+	if result.evaluate {
 		importMeta := directDocumentImportMetadata("gear_document", result.ID, stored.ID, "gear_id", req.GearID, req.DocType, item.ContentType, true)
-		if isTextPDF && extractedText != nil {
+		if result.text != nil {
 			markDirectDocumentStep(importMeta, "text_extraction", "completed")
 		}
 		if importMetaBytes, marshalErr := json.Marshal(importMeta); marshalErr != nil {
@@ -459,32 +428,14 @@ func (h *Handler) ResolvePDFQueueItem(w http.ResponseWriter, r *http.Request) {
 		} else if err := h.DB.SetQueuedDocumentImportProcessing(r.Context(), userID, id, importMetaBytes); err != nil {
 			slog.Warn("resolve PDF queue item: failed to mark import log processing", "queue_id", id, "reason", importdiag.LogReason(err))
 		}
-		evt := event.DocumentUploadedEvent{
-			DocID:          result.ID,
-			GearID:         result.GearID,
-			ComponentID:    result.ComponentID,
-			UserID:         userID,
-			ContentType:    result.ContentType,
-			IsTextPDF:      isTextPDF,
-			ExtractedText:  extractedText,
-			FileID:         stored.ID,
-			FileType:       stored.FileType,
-			StorageBackend: stored.StorageBackend,
-			StoragePath:    stored.StoragePath,
-			SizeBytes:      stored.SizeBytes,
-		}
-		if err := h.DocumentUploadedPublisher.PublishDocumentUploaded(evt); err != nil {
-			if statusErr := h.DB.UpdateGearDocumentProcessingStatus(r.Context(), userID, result.ID, "failed"); statusErr != nil {
-				slog.Warn("resolve PDF queue item: failed to mark document event failure", "doc_id", result.ID, "reason", importdiag.LogReason(statusErr))
-			}
+		if err := h.startDocumentEvaluation(r.Context(), result); err != nil {
 			if logErr := h.DB.SetQueuedDocumentImportError(r.Context(), userID, id, importdiag.SafeErrorReason(err)); logErr != nil {
 				slog.Warn("resolve PDF queue item: failed to mark import log event failure", "queue_id", id, "reason", importdiag.LogReason(logErr))
 			}
-			slog.Warn("resolve PDF queue item: failed to publish document uploaded event", "reason", importdiag.LogReason(err))
 		}
 	}
 
-	httputil.WriteJSON(w, http.StatusCreated, result)
+	httputil.WriteJSON(w, http.StatusCreated, result.GearDocument)
 }
 
 // GetImportQueueItemThumb handles GET /api/v1/import-queue/{id}/thumb
