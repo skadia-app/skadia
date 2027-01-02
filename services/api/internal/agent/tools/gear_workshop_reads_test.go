@@ -235,6 +235,47 @@ func TestMaintenanceRepeatsEstimatesOnThePart(t *testing.T) {
 	}
 }
 
+// Work recorded with a date only keeps its day in every zone, whatever zone
+// its task has. A fixed date belongs to the zone of its task.
+func TestMaintenanceDaysFollowTheWorkshop(t *testing.T) {
+	for _, tc := range []struct{ workshop, task string }{
+		{"Europe/Berlin", "America/Los_Angeles"}, {"America/Los_Angeles", "Europe/Berlin"}, {"Pacific/Auckland", "UTC"},
+	} {
+		w := newWorkshopReads(t, tc.workshop)
+		zone, err := time.LoadLocation(tc.workshop)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tasks := w.record(t, w.task("part", "chain", tc.task, `"name":"Wax","conditions":[{"metric":"elapsed_days","limit":400}]`),
+			w.task("part", "chain", tc.task, `"name":"Replace","oneOff":true,"date":"2035-05-06"`))
+		year, month, day := time.Now().In(zone).AddDate(0, 0, -10).Date()
+		worked := time.Date(year, month, day, 0, 0, 0, 0, zone)
+		service := w.change("service", "part", "chain", `{"service":{"event":{"taskIds":["`+tasks[0]+`"],"description":"Waxed"}}}`)
+		service.At = worked
+		w.record(t, service)
+
+		want := worked.Format(time.DateOnly)
+		component, intervals := w.intervals(t, `{"component_id":"`+w.ids["chain"]+`"}`)
+		if at := component["last_service_event_at"].(string); at[:len(want)] != want {
+			t.Errorf("%s: last work on the part: %s, want %s", tc.workshop, at, want)
+		}
+		if got := intervals["Wax"]["last_service_at"]; got != want {
+			t.Errorf("%s: last work on the task: %v, want %s", tc.workshop, got, want)
+		}
+		if since := intervals["Wax"]["conditions"].([]any)[0].(map[string]any)["since"].(string); since[:len(want)] != want {
+			t.Errorf("%s: start of the condition: %s, want %s", tc.workshop, since, want)
+		}
+		if got := intervals["Replace"]["next_due_at"]; got != "2035-05-06" {
+			t.Errorf("%s: fixed date: %v", tc.workshop, got)
+		}
+		event := w.read(t, "gear_service_events", `{"component_id":"`+w.ids["chain"]+`"}`)["events"].([]any)[0].(map[string]any)
+		at, err := time.Parse(time.RFC3339Nano, event["performed_at"].(string))
+		if err != nil || !at.Equal(worked) || at.Format(time.DateOnly) != want {
+			t.Errorf("%s: work: %v, want %s", tc.workshop, event, want)
+		}
+	}
+}
+
 // An account without the workshop has entered dates only.
 func TestMaintenanceMarksEnteredDates(t *testing.T) {
 	fx := newGearToolFixture(t)

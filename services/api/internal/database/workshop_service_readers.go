@@ -104,7 +104,9 @@ type ServiceHistoryEntry struct {
 }
 
 // GetServiceHistory lists the work done on one part, or on the gear and the
-// parts on it now, newest first. Items of other accounts have none.
+// parts on it now, newest first. Items of other accounts have none. A taken
+// over workshop states the time of its work in its own zone, so that work
+// recorded with a date only keeps its day.
 func GetServiceHistory(ctx context.Context, pool *pgxpool.Pool, owner, gearID, componentID string) ([]ServiceHistoryEntry, error) {
 	out := []ServiceHistoryEntry{}
 	err := withMaintenanceReader(ctx, pool, owner, func(tx pgx.Tx) error {
@@ -114,6 +116,10 @@ func GetServiceHistory(ctx context.Context, pool *pgxpool.Pool, owner, gearID, c
 		}
 		if x == nil {
 			out, err = readServiceHistory(ctx, tx, owner, gearID, componentID)
+			return err
+		}
+		zone, err := workshop.LoadZone(x.projection.Zone)
+		if err != nil {
 			return err
 		}
 		for _, item := range x.items {
@@ -133,7 +139,9 @@ func GetServiceHistory(ctx context.Context, pool *pgxpool.Pool, owner, gearID, c
 				return err
 			}
 			for _, e := range events {
-				out = append(out, ServiceHistoryEntry{e, item.Name, item.TypeKey})
+				entry := ServiceHistoryEntry{e, item.Name, item.TypeKey}
+				entry.PerformedAt = entry.at().In(zone).Format(time.RFC3339Nano)
+				out = append(out, entry)
 			}
 		}
 		slices.SortStableFunc(out, func(a, b ServiceHistoryEntry) int { return b.at().Compare(a.at()) })

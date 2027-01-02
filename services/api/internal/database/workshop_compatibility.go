@@ -113,6 +113,22 @@ type maintenanceCondition struct {
 	DueEstimated *bool `json:"dueEstimated,omitempty"`
 }
 
+// maintenanceConditions shows when a condition started in the zone of the
+// workshop, like the work that started it.
+func maintenanceConditions(conditions []workshop.ConditionStatus, zone *time.Location) []maintenanceCondition {
+	out := make([]maintenanceCondition, len(conditions))
+	for i, c := range conditions {
+		if !c.Since.IsZero() {
+			c.Since = c.Since.In(zone)
+		}
+		out[i].ConditionStatus = c
+		if !c.DueAt.IsZero() {
+			out[i].DueEstimated = new(false)
+		}
+	}
+	return out
+}
+
 // maintenanceDue states the next date together with whether it is an
 // estimate. An estimate is a range of days of the workshop, its first day
 // being the next date, and leaves a fixed date of the task visible. A fixed
@@ -177,16 +193,9 @@ func legacyMaintenanceInterval(n workshop.Notice, a model.MaintenanceAlert, zone
 			fields["threshold_value"] = nil
 		}
 		if n.Task != nil {
-			conditions := make([]maintenanceCondition, len(n.Task.Conditions))
-			for i, c := range n.Task.Conditions {
-				conditions[i].ConditionStatus = c
-				if !c.DueAt.IsZero() {
-					conditions[i].DueEstimated = new(false)
-				}
-			}
-			fields["conditions"] = conditions
+			fields["conditions"] = maintenanceConditions(n.Task.Conditions, zone)
 			if n.Task.LastServiceID != "" {
-				fields["last_service_at"] = n.Task.Since.Format(time.DateOnly)
+				fields["last_service_at"] = n.Task.Since.In(zone).Format(time.DateOnly)
 			}
 		}
 	}
@@ -288,7 +297,7 @@ func (x *workshopSelection) legacyMaintenance(ctx context.Context, tx pgx.Tx, f 
 		fields["total_elevation_gain_m"] = totals.Gain
 		fields["total_activities"] = totals.Uses
 		if at := last[t]; !at.IsZero() {
-			fields["last_service_event_at"] = at
+			fields["last_service_event_at"] = at.In(zone)
 		}
 		cap := 2
 		if f.ComponentID != "" {
