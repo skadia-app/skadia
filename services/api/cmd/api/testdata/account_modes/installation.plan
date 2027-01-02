@@ -111,3 +111,16 @@ read a GET /api/v1/geo-notices/1 200 has=:"Synthetic
 read a GET /api/v1/geo-notices/tiles/0/0/0 200 has=2026-05-01
 # The request holds the line of a route, and nothing of it is stored.
 read a POST /api/v1/geo-notices/route-closures 200 has=:"Synthetic -- {"lines":[[[10.99,47],[11.01,47]]],"routing_engine":"badrouter","profile":"hiking","sport_type":"hiking"}
+
+# Avalanche reports are the same for everyone, too, each from a local source.
+# Their tables belong to no account, so the steps below show what was loaded.
+task system geo_notices.avalanche_euregio
+# As above, only the source differs.
+task system geo_notices.avalanche_carinthia
+# As above, only the source differs.
+task system geo_notices.avalanche_bavaria
+# As above, only the source differs.
+task system geo_notices.avalanche_switzerland
+read a GET /api/v1/geo-notices/avalanche/status 200 has=:"Lawinenwarndienst
+read a GET /api/v1/geo-notices/avalanche/report?region=CH-synthetic 200 has=:"Synthetic
+read a GET /api/v1/geo-notices/avalanche/tiles/0/0/0 200 has=CH-synthetic

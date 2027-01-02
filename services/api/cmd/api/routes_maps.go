@@ -28,12 +28,15 @@ func mountMapRoutes(r chi.Router, authRL *middleware.RateLimiter, h *handler.Han
 	r.With(tileRL).Get("/map-layers/{id}/tiles/{z}/{x}/{y}", h.GetMapLayerTile)
 
 	// Notices about places that apply for a limited time (session only, too)
+	noticeTileRL := middleware.RateLimitPerUserProblem(middleware.NewRateLimiter(shutdownCtx), "notice-tile:", 60, 600)
 	r.Get("/geo-notices/status", h.GetGeoNoticeStatus)
-	r.With(middleware.RateLimitPerUserProblem(middleware.NewRateLimiter(shutdownCtx), "notice-tile:", 60, 600)).
-		Get("/geo-notices/tiles/{z}/{x}/{y}", h.GetGeoNoticeTile)
+	r.With(noticeTileRL).Get("/geo-notices/tiles/{z}/{x}/{y}", h.GetGeoNoticeTile)
 	r.Get("/geo-notices/{id}", h.GetGeoNotice)
 	r.With(middleware.RateLimitPerUserProblem(middleware.NewRateLimiter(shutdownCtx), "notice-route:", 1, 20)).
 		Post("/geo-notices/route-closures", h.FindRouteClosures)
+	r.Get("/geo-notices/avalanche/status", h.GetAvalancheStatus)
+	r.With(noticeTileRL).Get("/geo-notices/avalanche/tiles/{z}/{x}/{y}", h.GetAvalancheTile)
+	r.Get("/geo-notices/avalanche/report", h.GetAvalancheReport)
 
 	// The own map as others see it (session only). Nothing is kept: a change
 	// of a zone or of what is shared counts with the next request.

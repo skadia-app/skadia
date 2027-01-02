@@ -37,6 +37,32 @@ func (h *Handler) GetGeoNoticeStatus(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, status)
 }
 
+// GetAvalancheStatus answers the same for the avalanche reports, with the
+// state of each warning service.
+//
+// GET /api/v1/geo-notices/avalanche/status
+func (h *Handler) GetAvalancheStatus(w http.ResponseWriter, r *http.Request) {
+	status, err := h.AvalancheReports.AvalancheStatus(r.Context(), time.Now())
+	if err != nil {
+		writeGeoNoticeError(w, r, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, status)
+}
+
+// GetAvalancheReport answers the report for a region. The region is no part
+// of the path: the log would show which area somebody looks at.
+//
+// GET /api/v1/geo-notices/avalanche/report?region=…
+func (h *Handler) GetAvalancheReport(w http.ResponseWriter, r *http.Request) {
+	report, err := h.AvalancheReports.RegionReport(r.Context(), r.URL.Query().Get("region"), time.Now())
+	if err != nil {
+		writeGeoNoticeError(w, r, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, report)
+}
+
 // GetGeoNotice answers everything about one notice.
 //
 // GET /api/v1/geo-notices/{id}
@@ -54,11 +80,24 @@ func (h *Handler) GetGeoNotice(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, detail)
 }
 
-// GetGeoNoticeTile answers a vector tile. A browser may keep it for good only
-// under the state it was made for; otherwise it asks again each time.
+// GetGeoNoticeTile answers a vector tile with closures and hints.
 //
 // GET /api/v1/geo-notices/tiles/{z}/{x}/{y}?state=…
 func (h *Handler) GetGeoNoticeTile(w http.ResponseWriter, r *http.Request) {
+	writeNoticeTile(w, r, h.GeoNotices.Tile)
+}
+
+// GetAvalancheTile answers a vector tile with the regions of the avalanche
+// reports.
+//
+// GET /api/v1/geo-notices/avalanche/tiles/{z}/{x}/{y}?state=…
+func (h *Handler) GetAvalancheTile(w http.ResponseWriter, r *http.Request) {
+	writeNoticeTile(w, r, h.AvalancheReports.AvalancheTile)
+}
+
+// writeNoticeTile answers a tile. A browser may keep it for good only under
+// the state it was made for; otherwise it asks again each time.
+func writeNoticeTile(w http.ResponseWriter, r *http.Request, tile func(ctx context.Context, z, x, y uint32) ([]byte, string, error)) {
 	z, errZ := strconv.ParseUint(chi.URLParam(r, "z"), 10, 32)
 	x, errX := strconv.ParseUint(chi.URLParam(r, "x"), 10, 32)
 	y, errY := strconv.ParseUint(chi.URLParam(r, "y"), 10, 32)
@@ -66,7 +105,7 @@ func (h *Handler) GetGeoNoticeTile(w http.ResponseWriter, r *http.Request) {
 		writeGeoNoticeError(w, r, geonotice.ErrNotFound)
 		return
 	}
-	data, state, err := h.GeoNotices.Tile(r.Context(), uint32(z), uint32(x), uint32(y))
+	data, state, err := tile(r.Context(), uint32(z), uint32(x), uint32(y))
 	if err != nil {
 		writeGeoNoticeError(w, r, err)
 		return

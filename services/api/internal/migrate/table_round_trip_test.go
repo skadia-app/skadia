@@ -14,7 +14,61 @@ func TestMigration_AgentRouteReferences_RoundTrip(t *testing.T) {
 }
 
 func TestMigration_GeoNotices_RoundTrip(t *testing.T) {
-	checkTableRoundTrip(t, []string{"geo_notices"}, "geo_notices", "geo_notice_areas", "geo_notice_ways", "geo_notice_sources")
+	checkTableRoundTrip(t, []string{"geo_notices", "avalanche_reports"}, "geo_notices", "geo_notice_areas", "geo_notice_ways", "geo_notice_sources")
+}
+
+// Going back removes the avalanche reports and leaves everything else.
+func TestMigration_AvalancheReports_RoundTrip(t *testing.T) {
+	ctx := t.Context()
+	files := map[string]string{}
+	for _, way := range []string{"up", "down"} {
+		files[way] = migrationSQL(t, "avalanche_reports", way)
+	}
+	tx, err := testdb.Open(t).Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	notice := func(source, kind string) {
+		t.Helper()
+		execRuleSQL(t, tx, `INSERT INTO geo_notice_sources (key) VALUES ($1) ON CONFLICT DO NOTHING`, source)
+		execRuleSQL(t, tx, `INSERT INTO geo_notices (source_key, external_id, digest, kind, reason, activities, names, descriptions,
+				publisher_id, publisher_name, license_name, license_uri, valid_from, valid_until, end_provisional, time_zone, first_day, one_way, source_updated_at)
+			VALUES ($1, $2, '', $2, 'other', '{snow}', '{}', '{}', '1', 'Synthetic', 'Free', '', now(), now() + interval '1 day', false, 'UTC', current_date, false, now())`, source, kind)
+	}
+	stored := func() (names string) {
+		t.Helper()
+		if err := tx.QueryRow(ctx, `SELECT coalesce(string_agg(s.key || ' ' || coalesce(n.kind, '-'), ', ' ORDER BY s.key), '')
+			FROM geo_notice_sources s LEFT JOIN geo_notices n ON n.source_key = s.key WHERE s.key LIKE 'avalanche%' OR s.key = 'synthetic'`).Scan(&names); err != nil {
+			t.Fatal(err)
+		}
+		return names
+	}
+	execRuleSQL(t, tx, `DELETE FROM geo_notice_sources`)
+	notice("synthetic", "closure")
+	notice("avalanche_synthetic", "avalanche")
+	execRuleSQL(t, tx, files["down"])
+	if got := stored(); got != "synthetic closure" {
+		t.Errorf("after going back: %s", got)
+	}
+	execRuleSQL(t, tx, files["up"])
+	notice("avalanche_synthetic", "avalanche")
+	if got := stored(); got != "avalanche_synthetic avalanche, synthetic closure" {
+		t.Errorf("after going forward again: %s", got)
+	}
+}
+
+func migrationSQL(t *testing.T, migration, way string) string {
+	t.Helper()
+	names, err := filepath.Glob("migrations/*_" + migration + "." + way + ".sql")
+	if err != nil || len(names) != 1 {
+		t.Fatalf("%s migration: %q, %v", way, names, err)
+	}
+	raw, err := os.ReadFile(names[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
 }
 
 func migrationScripts(t *testing.T, migrations ...string) map[string]string {
@@ -22,18 +76,10 @@ func migrationScripts(t *testing.T, migrations ...string) map[string]string {
 	files := map[string]string{}
 	for _, migration := range migrations {
 		for _, way := range []string{"up", "down"} {
-			names, err := filepath.Glob("migrations/*_" + migration + "." + way + ".sql")
-			if err != nil || len(names) != 1 {
-				t.Fatalf("%s migration: %q, %v", way, names, err)
-			}
-			raw, err := os.ReadFile(names[0])
-			if err != nil {
-				t.Fatal(err)
-			}
-			if way == "up" {
-				files[way] += string(raw)
+			if sql := migrationSQL(t, migration, way); way == "up" {
+				files[way] += sql
 			} else {
-				files[way] = string(raw) + files[way]
+				files[way] = sql + files[way]
 			}
 		}
 	}

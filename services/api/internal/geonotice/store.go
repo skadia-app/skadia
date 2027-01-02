@@ -22,6 +22,7 @@ type storedState struct {
 	loads   int64
 	notices int
 	left    leftOut
+	issues  map[string]storedIssue // by publisher, of a source with issues
 }
 
 // begin reads the state of the source. full forgets the signal of the last
@@ -41,6 +42,11 @@ func (s Source) begin(ctx context.Context, db *pgxpool.Pool, full bool) (storedS
 		Scan(&st.signal, &st.loads, &st.left.skipped, &st.left.unlicensed, &st.left.detail, &st.notices)
 	if err != nil {
 		return storedState{}, fmt.Errorf("read the source: %w", err)
+	}
+	if s.Issues {
+		if st.issues, err = s.storedIssues(ctx, db); err != nil {
+			return storedState{}, fmt.Errorf("read the stored issues: %w", err)
+		}
 	}
 	return st, nil
 }
@@ -90,9 +96,12 @@ func (s Source) save(ctx context.Context, db *pgxpool.Pool, st stock, loads int6
 			UPDATE geo_notice_sources
 			SET revision = CASE WHEN $2 THEN gen_random_uuid() ELSE revision END,
 			    loads = loads + 1, signal = $3, last_success_at = greatest(last_success_at, $4),
-			    skipped = $5, unlicensed = $6, left_out = $7
+			    skipped = $5, unlicensed = $6, left_out = $7,
+			    -- The last success before is when the source last had them.
+			    unconfirmed = (SELECT coalesce(jsonb_object_agg(p, coalesce(unconfirmed->p, to_jsonb(last_success_at))), '{}')
+			                   FROM unnest($8::text[]) AS p)
 			WHERE key = $1`,
-			s.Key, changed, signal, now, st.left.skipped, st.left.unlicensed, st.left.detail); err != nil {
+			s.Key, changed, signal, now, st.left.skipped, st.left.unlicensed, st.left.detail, st.unconfirmed); err != nil {
 			return fmt.Errorf("record the stock: %w", err)
 		}
 		return nil
@@ -153,10 +162,10 @@ func queueNotice(batch *pgx.Batch, source, digest string, e Entry) error {
 		INSERT INTO geo_notices (source_key, external_id, digest, kind, reason, activities, names, descriptions,
 			publisher_id, publisher_name, publisher_url, organization_name, organization_url,
 			license_name, license_uri, url, valid_from, valid_until, end_provisional, time_zone, first_day,
-			day_from, day_until, one_way, source_updated_at)
+			day_from, day_until, one_way, source_updated_at, level, report)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, nullif($11, ''), nullif($12, ''), nullif($13, ''),
 			$14, $15, nullif($16, ''), $17, $18, $19, $20, $21::text::date,
-			nullif($22, '')::time, nullif($23, '')::time, $24, $25)
+			nullif($22, '')::time, nullif($23, '')::time, $24, $25, nullif($26::int, 0), $27)
 		ON CONFLICT (source_key, external_id) DO UPDATE SET
 			digest = excluded.digest, kind = excluded.kind, reason = excluded.reason, activities = excluded.activities,
 			names = excluded.names, descriptions = excluded.descriptions,
@@ -166,11 +175,12 @@ func queueNotice(batch *pgx.Batch, source, digest string, e Entry) error {
 			valid_from = excluded.valid_from, valid_until = excluded.valid_until, end_provisional = excluded.end_provisional,
 			time_zone = excluded.time_zone, first_day = excluded.first_day,
 			day_from = excluded.day_from, day_until = excluded.day_until,
-			one_way = excluded.one_way, source_updated_at = excluded.source_updated_at`,
+			one_way = excluded.one_way, source_updated_at = excluded.source_updated_at,
+			level = excluded.level, report = excluded.report`,
 		source, e.ID, digest, n.Kind, n.Reason, n.Activities, n.Names, n.Descriptions,
 		e.Publisher.ID, e.Publisher.Name, e.Publisher.URL, e.Organization.Name, e.Organization.URL,
 		e.License.Name, e.License.URI, n.URL, n.From, n.Until, n.EndProvisional, n.Zone, n.From.In(zone).Format(time.DateOnly),
-		n.DayFrom, n.DayUntil, n.OneWay, n.UpdatedAt)
+		n.DayFrom, n.DayUntil, n.OneWay, n.UpdatedAt, n.Report.level(), n.Report)
 
 	const id = `(SELECT id FROM geo_notices WHERE source_key = $1 AND external_id = $2)`
 	batch.Queue(`DELETE FROM geo_notice_areas WHERE notice_id = `+id, source, e.ID)
@@ -181,11 +191,11 @@ func queueNotice(batch *pgx.Batch, source, digest string, e Entry) error {
 		}
 		// Areas can cross themselves; tiles need valid ones.
 		batch.Queue(`
-			INSERT INTO geo_notice_areas (notice_id, geom, symbol)
+			INSERT INTO geo_notice_areas (notice_id, geom, symbol, region, names)
 			SELECT `+id+`, CASE WHEN ST_Dimension(g) = 2 THEN ST_CollectionExtract(ST_MakeValid(g), 3) ELSE g END,
-			       ST_SetSRID(ST_MakePoint($4, $5), 4326)
+			       ST_SetSRID(ST_MakePoint($4, $5), 4326), nullif($6, ''), $7
 			FROM (SELECT ST_GeomFromWKB($3::bytea, 4326) AS g) AS area`,
-			source, e.ID, geom, a.Symbol.Lon(), a.Symbol.Lat())
+			source, e.ID, geom, a.Symbol.Lon(), a.Symbol.Lat(), a.Region, a.Names)
 	}
 	batch.Queue(`DELETE FROM geo_notice_ways WHERE notice_id = `+id, source, e.ID)
 	for i, w := range n.Ways {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -17,9 +18,9 @@ type localNotices struct{}
 
 func (localNotices) Signal(context.Context, time.Time) (string, error) { return "local", nil }
 
-func (localNotices) Load(context.Context, time.Time) ([]geonotice.Entry, error) {
+func (localNotices) Load(context.Context, time.Time, string) (geonotice.Loaded, error) {
 	start := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
-	return []geonotice.Entry{{
+	return geonotice.Loaded{Entries: []geonotice.Entry{{
 		ID:        "synthetic-notice",
 		License:   geonotice.License{Name: "CC0 1.0", URI: "https://creativecommons.org/publicdomain/zero/1.0/"},
 		Publisher: geonotice.Party{ID: "1", Name: "Synthetic publisher"},
@@ -29,7 +30,30 @@ func (localNotices) Load(context.Context, time.Time) ([]geonotice.Entry, error) 
 			From: start, Until: start.AddDate(200, 0, 0), Zone: "UTC", UpdatedAt: start,
 			Areas: []geonotice.Area{{Geometry: orb.Point{11, 47}, Symbol: orb.Point{11, 47}}},
 		},
-	}}, nil
+	}}}, nil
+}
+
+// localReports is a source of one invented avalanche report.
+type localReports struct{ terms geonotice.Terms }
+
+func (localReports) Signal(context.Context, time.Time) (string, error) { return "local", nil }
+
+func (l localReports) Load(context.Context, time.Time, string) (geonotice.Loaded, error) {
+	start := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	service := l.terms.Publishers[0]
+	return geonotice.Loaded{Entries: []geonotice.Entry{{
+		ID: service.ID + "/synthetic", License: l.terms.Licenses[0].License, Publisher: geonotice.Party{ID: service.ID, Name: service.Name},
+		Notice: &geonotice.Notice{
+			Kind: geonotice.KindAvalanche, Reason: geonotice.ReasonOther, Activities: []string{geonotice.ActivitySnow},
+			Names: map[string]string{"en": "Synthetic report"}, Descriptions: map[string]string{},
+			From: start, Until: start.AddDate(200, 0, 0), Zone: "UTC", UpdatedAt: start,
+			Areas: []geonotice.Area{{
+				Geometry: orb.Polygon{{{11, 47}, {12, 47}, {12, 48}, {11, 47}}}, Symbol: orb.Point{11.6, 47.2},
+				Region: service.ID + "-synthetic", Names: map[string]string{"en": "Synthetic region"},
+			}},
+			Report: &geonotice.Report{Ratings: []geonotice.Rating{{Level: 2}}, Problems: []geonotice.Problem{}},
+		},
+	}}}, nil
 }
 
 // localNoticeTasks replaces geoNoticeTasks in a server that a test starts:
@@ -38,6 +62,9 @@ func localNoticeTasks(maps *pgxpool.Pool) []tasks.Definition {
 	var defs []tasks.Definition
 	for _, s := range geoNoticeSources() {
 		s.Feed = localNotices{}
+		if s.Layer == geonotice.LayerAvalanche {
+			s.Feed = localReports{s.Terms}
+		}
 		def := s.Task(maps)
 		def.Builtin.RunAtStart = false
 		defs = append(defs, def)
@@ -47,20 +74,30 @@ func localNoticeTasks(maps *pgxpool.Pool) []tasks.Definition {
 
 func TestGeoNoticeTasks(t *testing.T) {
 	cat := tasks.NewCatalog()
-	for _, def := range geoNoticeTasks(nil) {
+	defs := geoNoticeTasks(nil)
+	for i, source := range geoNoticeSources() {
+		def := defs[i]
 		cat.Register(def)
-		if def.Hidden || def.Builtin == nil || !def.Builtin.RunAtStart || def.Builtin.Required || def.Builtin.Timing.IntervalSeconds != 3600 {
-			t.Errorf("%s: want a visible hourly task that runs at start and that admins can switch off: %+v", def.Key, def.Builtin)
+		// A source lasts longer than an evening, a report does not.
+		every, least := time.Hour, 3*time.Hour
+		if source.Layer == geonotice.LayerAvalanche {
+			every, least = 15*time.Minute, 2*time.Hour
+		}
+		if def.Hidden || def.Builtin == nil || !def.Builtin.RunAtStart || def.Builtin.Required || def.Builtin.Timing.IntervalSeconds != int(every.Seconds()) {
+			t.Errorf("%s: want a visible task that runs at start and every %s and that admins can switch off: %+v", def.Key, every, def.Builtin)
+		}
+		if source.Layer == geonotice.LayerAvalanche && slices.Max(def.Retry) > every {
+			t.Errorf("%s: a failure makes the next attempt wait for %s", def.Key, slices.Max(def.Retry))
 		}
 		var wait time.Duration
 		for _, d := range def.Retry {
 			wait += d
 		}
-		if wait < 3*time.Hour {
+		if wait < least {
 			t.Errorf("%s: the retries end after %s, before a maintenance of a source is over", def.Key, wait)
 		}
 	}
-	if len(cat.All()) == 0 {
-		t.Error("no source has a task")
+	if len(cat.All()) != 5 {
+		t.Errorf("%d sources have a task", len(cat.All()))
 	}
 }

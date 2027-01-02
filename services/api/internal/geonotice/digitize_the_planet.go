@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -46,6 +47,7 @@ func DigitizeThePlanet(client *httpfetch.Client, base string) Source {
 	}
 	return Source{
 		Terms:   terms,
+		Layer:   LayerClosures,
 		Feed:    &platformFeed{client: client, base: base, terms: terms},
 		TaskKey: "geo_notices." + platformKey,
 		Every:   time.Hour,
@@ -53,6 +55,8 @@ func DigitizeThePlanet(client *httpfetch.Client, base string) Source {
 		// room for a schedule that an admin set to once a day.
 		StaleAfter:    26 * time.Hour,
 		MaxUnreadable: 0.1,
+		// More than three hours: the source can be down for maintenance.
+		Retry: []time.Duration{5 * time.Minute, 15 * time.Minute, 40 * time.Minute, time.Hour, 75 * time.Minute},
 	}
 }
 
@@ -86,7 +90,7 @@ func (f *platformFeed) Signal(ctx context.Context, day time.Time) (string, error
 	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
-func (f *platformFeed) Load(ctx context.Context, day time.Time) ([]Entry, error) {
+func (f *platformFeed) Load(ctx context.Context, day time.Time, signal string) (Loaded, error) {
 	var sources []struct {
 		ID   int64  `json:"id"`
 		Name string `json:"name"`
@@ -94,7 +98,7 @@ func (f *platformFeed) Load(ctx context.Context, day time.Time) ([]Entry, error)
 	}
 	left := int64(maxStockBytes)
 	if err := getJSON(ctx, f.client, f.base+"closures-and-notices-sources", &left, &sources); err != nil {
-		return nil, err
+		return Loaded{}, err
 	}
 	publishers := map[int64]Party{}
 	for _, s := range sources {
@@ -106,13 +110,18 @@ func (f *platformFeed) Load(ctx context.Context, day time.Time) ([]Entry, error)
 		"ends_after": {day.AddDate(0, 0, -1).Format(time.DateOnly)}, "fields": {"all"},
 	}, func(r platformRecord) string { return r.UUID })
 	if err != nil {
-		return nil, err
+		return Loaded{}, err
+	}
+	if again, err := f.Signal(ctx, day); err != nil {
+		return Loaded{}, err
+	} else if again != signal {
+		return Loaded{}, errors.New("the source changed while it was read")
 	}
 	entries := make([]Entry, 0, len(records))
 	for _, r := range records {
 		entries = append(entries, f.entry(r, publishers))
 	}
-	return entries, nil
+	return Loaded{Entries: entries}, nil
 }
 
 // allPages reads a listing to its end. It fails unless every page names the

@@ -1943,6 +1943,7 @@
       "activityDerivedRefresh": "Aggiorna dati di attrezzatura e lift",
       "geodataOfflineMap": "Mappa offline",
       "trailClosures": "Chiusure dei sentieri",
+      "avalancheReports": "Bollettini valanghe",
       "valueCheck": "Controllo dei valori",
       "streamRecompute": "Ricalcolo dei dati del percorso",
       "activitySportChanges": "Aggiorna i valori dopo un cambio di sport",
@@ -15681,6 +15682,7 @@
       "insufficient_disk": "Spazio su disco insufficiente",
       "owner_not_permitted": "Disattivata, perché il proprietario non è più autorizzato a eseguirla",
       "geo_notices_left_out": "Non ripresi: avvisi con licenza non verificata ({{unlicensed}}), voci inutilizzabili ({{skipped}}).",
+      "geo_notices_gaps": "Incompleto: zone con confini sconosciuti ({{regions}}), bollettini senza un grado di pericolo leggibile ({{reports}}).",
       "failedWithoutReason": "L’esecuzione non è riuscita. Il messaggio tecnico è riportato sotto."
     },
     "catalog": {
@@ -15794,6 +15796,22 @@
       "geo_notices_digitize_the_planet": {
         "label": "Recupera le chiusure dei sentieri",
         "description": "Carica ogni ora i sentieri e le falesie chiusi da Digitize the Planet. Senza modifiche bastano poche richieste; una volta al giorno e con l'avvio manuale carica tutto. Se disattivi l'operazione, l'ultimo stato resta visibile e dopo 26 ore risulta non aggiornato."
+      },
+      "geo_notices_avalanche_euregio": {
+        "label": "Recupera i bollettini valanghe di Tirolo, Alto Adige e Trentino",
+        "description": "Chiede ogni 15 minuti se ci sono nuovi bollettini valanghe per Tirolo, Alto Adige e Trentino e li carica solo se qualcosa è cambiato. I servizi pubblicano per lo più alle 17. In estate non ci sono bollettini: non è un errore. Se disattivi l'operazione, i gradi di pericolo spariscono dalla mappa appena il loro bollettino scade."
+      },
+      "geo_notices_avalanche_carinthia": {
+        "label": "Recupera i bollettini valanghe della Carinzia",
+        "description": "Chiede ogni 15 minuti se ci sono nuovi bollettini valanghe per la Carinzia e li carica solo se qualcosa è cambiato. I servizi pubblicano per lo più alle 17. In estate non ci sono bollettini: non è un errore. Se disattivi l'operazione, i gradi di pericolo spariscono dalla mappa appena il loro bollettino scade."
+      },
+      "geo_notices_avalanche_bavaria": {
+        "label": "Recupera i bollettini valanghe della Baviera",
+        "description": "Chiede ogni 15 minuti se ci sono nuovi bollettini valanghe per la Baviera e li carica solo se qualcosa è cambiato. I servizi pubblicano per lo più alle 17. In estate non ci sono bollettini: non è un errore. Se disattivi l'operazione, i gradi di pericolo spariscono dalla mappa appena il loro bollettino scade."
+      },
+      "geo_notices_avalanche_switzerland": {
+        "label": "Recupera i bollettini valanghe della Svizzera",
+        "description": "Chiede ogni 15 minuti se ci sono nuovi bollettini valanghe per la Svizzera e li carica solo se qualcosa è cambiato. I servizi pubblicano per lo più alle 17. In estate non ci sono bollettini: non è un errore. Se disattivi l'operazione, i gradi di pericolo spariscono dalla mappa appena il loro bollettino scade."
       }
     },
     "errors": {

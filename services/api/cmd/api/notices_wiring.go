@@ -1,6 +1,8 @@
 package main
 
 import (
+	"slices"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -11,7 +13,12 @@ import (
 
 // geoNoticeSources returns the sources of notices that Skadia knows.
 func geoNoticeSources() []geonotice.Source {
-	return []geonotice.Source{geonotice.DigitizeThePlanet(nil, "")}
+	return append([]geonotice.Source{geonotice.DigitizeThePlanet(nil, "")}, geonotice.AvalancheReports()...)
+}
+
+// geoNoticeReader returns a reader of the notices of one layer of the map.
+func geoNoticeReader(db *pgxpool.Pool, layer geonotice.Layer) geonotice.Reader {
+	return geonotice.Reader{DB: db, Sources: slices.DeleteFunc(geoNoticeSources(), func(s geonotice.Source) bool { return s.Layer != layer })}
 }
 
 // geoNoticeTasks returns the tasks that load the sources with the
@@ -32,5 +39,6 @@ func registerGeoNotices(register func(tasks.Definition), h *handler.Handler, db 
 	for _, def := range geoNoticeTasks(db.MapPool()) {
 		register(def)
 	}
-	h.GeoNotices = geonotice.Reader{DB: db.Pool, Sources: geoNoticeSources()}
+	h.GeoNotices = geoNoticeReader(db.Pool, geonotice.LayerClosures)
+	h.AvalancheReports = geoNoticeReader(db.Pool, geonotice.LayerAvalanche)
 }

@@ -441,6 +441,24 @@ describe('getFailure', () => {
     })
   })
 
+  it.each([
+    ['euregio', 'Lawinenberichte für Tirol, Südtirol und das Trentino abrufen'],
+    ['carinthia', 'Lawinenberichte für Kärnten abrufen'],
+    ['bavaria', 'Lawinenberichte für Bayern abrufen'],
+    ['switzerland', 'Lawinenberichte für die Schweiz abrufen'],
+  ])('labels the fetch of avalanche reports: %s', (source, label) => {
+    expect(getTaskLabel(`geo_notices.avalanche_${source}`)).toBe(label)
+    expect(getTaskDescription(`geo_notices.avalanche_${source}`)).toMatch(/^Fragt alle 15 Minuten/)
+  })
+
+  it('labels the gaps of avalanche reports', () => {
+    const params = { regions: 2, reports: 1, detail: 'XX-01, XX-02' }
+    expect(getRunMessage({ message_code: 'geo_notices_gaps', params })).toEqual({
+      text: 'Lückenhaft: Gebiete ohne bekannte Grenzen (2), Berichte ohne lesbare Gefahrenstufe (1).',
+      detail: 'XX-01, XX-02',
+    })
+  })
+
   it('names the area and the reason of a refused planned change', () => {
     const failure = getFailure({
       message_code: 'geodata.errors.planned_change_refused',

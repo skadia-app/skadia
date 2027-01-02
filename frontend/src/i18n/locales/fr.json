@@ -1943,6 +1943,7 @@
       "activityDerivedRefresh": "Mettre à jour les données d'équipement et de remontées",
       "geodataOfflineMap": "Carte hors ligne",
       "trailClosures": "Fermetures de chemins",
+      "avalancheReports": "Bulletins d'avalanches",
       "valueCheck": "Vérification des valeurs",
       "streamRecompute": "Recalcul des données de parcours",
       "activitySportChanges": "Mettre à jour les valeurs après un changement de sport",
@@ -15681,6 +15682,7 @@
       "insufficient_disk": "Espace disque insuffisant",
       "owner_not_permitted": "Désactivée, car le propriétaire n'est plus autorisé à exécuter cette tâche",
       "geo_notices_left_out": "Non repris : avis dont la licence n'est pas vérifiée ({{unlicensed}}), entrées inutilisables ({{skipped}}).",
+      "geo_notices_gaps": "Incomplet : régions aux limites inconnues ({{regions}}), bulletins sans degré de danger lisible ({{reports}}).",
       "failedWithoutReason": "L’exécution a échoué. Le message technique figure ci-dessous."
     },
     "catalog": {
@@ -15794,6 +15796,22 @@
       "geo_notices_digitize_the_planet": {
         "label": "Récupérer les fermetures de chemins",
         "description": "Charge toutes les heures les chemins et rochers d'escalade fermés depuis Digitize the Planet. Sans changement, quelques requêtes suffisent ; une fois par jour et au lancement manuel, tout est chargé. Si tu désactives la tâche, le dernier état reste visible et est considéré comme obsolète après 26 heures."
+      },
+      "geo_notices_avalanche_euregio": {
+        "label": "Récupérer les bulletins d'avalanches du Tyrol, du Haut-Adige et du Trentin",
+        "description": "Demande toutes les 15 minutes s'il y a de nouveaux bulletins d'avalanches pour le Tyrol, le Haut-Adige et le Trentin et ne les charge que si quelque chose a changé. Les services publient le plus souvent à 17 heures. Il n'y a pas de bulletin en été, ce n'est pas une erreur. Si tu désactives la tâche, les degrés de danger disparaissent de la carte dès que leur bulletin prend fin."
+      },
+      "geo_notices_avalanche_carinthia": {
+        "label": "Récupérer les bulletins d'avalanches de Carinthie",
+        "description": "Demande toutes les 15 minutes s'il y a de nouveaux bulletins d'avalanches pour la Carinthie et ne les charge que si quelque chose a changé. Les services publient le plus souvent à 17 heures. Il n'y a pas de bulletin en été, ce n'est pas une erreur. Si tu désactives la tâche, les degrés de danger disparaissent de la carte dès que leur bulletin prend fin."
+      },
+      "geo_notices_avalanche_bavaria": {
+        "label": "Récupérer les bulletins d'avalanches de Bavière",
+        "description": "Demande toutes les 15 minutes s'il y a de nouveaux bulletins d'avalanches pour la Bavière et ne les charge que si quelque chose a changé. Les services publient le plus souvent à 17 heures. Il n'y a pas de bulletin en été, ce n'est pas une erreur. Si tu désactives la tâche, les degrés de danger disparaissent de la carte dès que leur bulletin prend fin."
+      },
+      "geo_notices_avalanche_switzerland": {
+        "label": "Récupérer les bulletins d'avalanches de Suisse",
+        "description": "Demande toutes les 15 minutes s'il y a de nouveaux bulletins d'avalanches pour la Suisse et ne les charge que si quelque chose a changé. Les services publient le plus souvent à 17 heures. Il n'y a pas de bulletin en été, ce n'est pas une erreur. Si tu désactives la tâche, les degrés de danger disparaissent de la carte dès que leur bulletin prend fin."
       }
     },
     "errors": {

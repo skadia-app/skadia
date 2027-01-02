@@ -376,6 +376,8 @@ answer.last_success time
 /api/v1/geo-notices/status.tile_state secret
 /api/v1/geo-notices/route-closures.server_time time
 /api/v1/geo-notices/route-closures.tile_state secret
+/api/v1/geo-notices/avalanche/status.server_time time
+/api/v1/geo-notices/avalanche/status.tile_state secret
 
 # The change starts work in the background, and its answer shows how far that
 # has come. The rows afterwards show the result.

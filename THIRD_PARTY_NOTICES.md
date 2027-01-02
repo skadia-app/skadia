@@ -150,6 +150,20 @@ still carry attribution and usage obligations:
   their publisher, license and link. The checked licenses, the wording of the
   terms and the day of the check are in
   `services/api/internal/geonotice/sources.json`.
+- Avalanche reports are loaded from the warning services of Tyrol, South Tyrol,
+  Trentino and Carinthia (<https://avalanche.report/>), of Bavaria
+  (<https://lawinenwarndienst.bayern.de/>) and of Switzerland, the WSL
+  Institute for Snow and Avalanche Research SLF (<https://www.slf.ch/>). They
+  are licensed under CC BY 4.0. Skadia shortens and edits them and says so,
+  names the service and links to its report. The wording of the terms and the
+  day of the check are in `services/api/internal/geonotice/sources.json`.
+- The outlines and names of the regions in
+  `services/api/internal/geonotice/regions/` are committed. They are generated
+  by `services/api/cmd/gen-avalanche-regions` from the EAWS regions
+  (<https://gitlab.com/eaws/eaws-regions>), which are dedicated to the public
+  domain under CC0 1.0. The WSL Institute for Snow and Avalanche Research SLF
+  states CC BY 4.0 for the warning regions of Switzerland on its own site, so
+  the layer names it with a link.
 - Protomaps PMTiles are used for offline basemap workflows. Preserve the
   Protomaps and OpenStreetMap attribution required by the downloaded data.
 - The PMTiles archive format code in `services/api/internal/offlinemap/pmtiles/`

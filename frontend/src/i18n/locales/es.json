@@ -1942,6 +1942,7 @@
       "activityDerivedRefresh": "Actualizar datos de equipamiento y remontes",
       "geodataOfflineMap": "Mapa sin conexión",
       "trailClosures": "Cierres de caminos",
+      "avalancheReports": "Boletines de aludes",
       "valueCheck": "Comprobación de valores",
       "streamRecompute": "Recálculo de los datos del recorrido",
       "activitySportChanges": "Actualizar los valores tras un cambio de deporte",
@@ -15681,6 +15682,7 @@
       "insufficient_disk": "No hay suficiente espacio en disco",
       "owner_not_permitted": "Desactivada porque el propietario ya no puede ejecutar esta tarea",
       "geo_notices_left_out": "No incluidos: avisos con licencia sin comprobar ({{unlicensed}}), entradas inservibles ({{skipped}}).",
+      "geo_notices_gaps": "Incompleto: zonas con límites desconocidos ({{regions}}), boletines sin un nivel de peligro legible ({{reports}}).",
       "failedWithoutReason": "La ejecución ha fallado. El mensaje técnico aparece debajo."
     },
     "catalog": {
@@ -15794,6 +15796,22 @@
       "geo_notices_digitize_the_planet": {
         "label": "Obtener cierres de caminos",
         "description": "Carga cada hora los caminos y las zonas de escalada cerrados desde Digitize the Planet. Sin cambios bastan unas pocas consultas; una vez al día y al iniciarla a mano se carga todo. Si desactivas la tarea, el último estado sigue visible y se considera desactualizado tras 26 horas."
+      },
+      "geo_notices_avalanche_euregio": {
+        "label": "Obtener los boletines de aludes de Tirol, Tirol del Sur y Trentino",
+        "description": "Consulta cada 15 minutos si hay nuevos boletines de aludes para Tirol, Tirol del Sur y Trentino y solo los carga si algo ha cambiado. Los servicios publican casi siempre a las 17 h. En verano no hay boletines; no es un error. Si desactivas la tarea, los niveles de peligro desaparecen del mapa en cuanto termina su boletín."
+      },
+      "geo_notices_avalanche_carinthia": {
+        "label": "Obtener los boletines de aludes de Carintia",
+        "description": "Consulta cada 15 minutos si hay nuevos boletines de aludes para Carintia y solo los carga si algo ha cambiado. Los servicios publican casi siempre a las 17 h. En verano no hay boletines; no es un error. Si desactivas la tarea, los niveles de peligro desaparecen del mapa en cuanto termina su boletín."
+      },
+      "geo_notices_avalanche_bavaria": {
+        "label": "Obtener los boletines de aludes de Baviera",
+        "description": "Consulta cada 15 minutos si hay nuevos boletines de aludes para Baviera y solo los carga si algo ha cambiado. Los servicios publican casi siempre a las 17 h. En verano no hay boletines; no es un error. Si desactivas la tarea, los niveles de peligro desaparecen del mapa en cuanto termina su boletín."
+      },
+      "geo_notices_avalanche_switzerland": {
+        "label": "Obtener los boletines de aludes de Suiza",
+        "description": "Consulta cada 15 minutos si hay nuevos boletines de aludes para Suiza y solo los carga si algo ha cambiado. Los servicios publican casi siempre a las 17 h. En verano no hay boletines; no es un error. Si desactivas la tarea, los niveles de peligro desaparecen del mapa en cuanto termina su boletín."
       }
     },
     "errors": {

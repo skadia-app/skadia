@@ -4,8 +4,9 @@ name: Map templates
 # and the shipped weather maps, including radar composites, whether they still
 # send images to browsers, still offer the layers and still name the terms of use
 # that were checked. Does the same for the terms and licenses of the trail
-# closures (services/api/internal/geonotice/sources.json). A failed scheduled
-# run opens an issue.
+# closures and avalanche reports (services/api/internal/geonotice/sources.json),
+# and compares the shipped regions of the reports with their source. A failed
+# scheduled run opens an issue.
 
 on:
   schedule:
@@ -30,6 +31,7 @@ on:
       - frontend/src/lib/wmsCapabilities.ts
       - frontend/src/lib/wmsTime.ts
       - frontend/vitest.live.config.ts
+      - services/api/internal/geonotice/regions/**
       - services/api/internal/geonotice/sources.json
       - services/api/internal/migrate/migrations/*_map_layers_weather.up.sql
       - services/api/internal/migrate/migrations/*_map_layers_radar.*.sql

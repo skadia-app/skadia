@@ -1943,6 +1943,7 @@
       "activityDerivedRefresh": "Ausrüstungs- und Liftdaten aktualisieren",
       "geodataOfflineMap": "Offline-Karte",
       "trailClosures": "Wegsperrungen",
+      "avalancheReports": "Lawinenberichte",
       "valueCheck": "Wertprüfung",
       "streamRecompute": "Verlaufsdaten neu berechnen",
       "activitySportChanges": "Werte nach Sportwechsel aktualisieren",
@@ -15681,6 +15682,7 @@
       "insufficient_disk": "Nicht genug Speicherplatz",
       "owner_not_permitted": "Abgeschaltet, weil der Besitzer diese Aufgabe nicht mehr ausführen darf",
       "geo_notices_left_out": "Nicht übernommen: Meldungen mit ungeprüfter Lizenz ({{unlicensed}}), unbrauchbare Einträge ({{skipped}}).",
+      "geo_notices_gaps": "Lückenhaft: Gebiete ohne bekannte Grenzen ({{regions}}), Berichte ohne lesbare Gefahrenstufe ({{reports}}).",
       "failedWithoutReason": "Der Lauf ist fehlgeschlagen. Die technische Meldung steht darunter."
     },
     "catalog": {
@@ -15794,6 +15796,22 @@
       "geo_notices_digitize_the_planet": {
         "label": "Wegsperrungen abrufen",
         "description": "Lädt stündlich gesperrte Wege und Kletterfelsen von Digitize the Planet. Ohne Änderung genügen wenige Anfragen; einmal am Tag und beim Start von Hand wird der ganze Bestand geladen. Schaltest du die Aufgabe ab, bleibt der letzte Stand sichtbar und gilt nach 26 Stunden als veraltet."
+      },
+      "geo_notices_avalanche_euregio": {
+        "label": "Lawinenberichte für Tirol, Südtirol und das Trentino abrufen",
+        "description": "Fragt alle 15 Minuten nach neuen Lawinenberichten für Tirol, Südtirol und das Trentino und lädt sie nur, wenn sich etwas geändert hat. Die Dienste veröffentlichen meist um 17 Uhr. Im Sommer gibt es keine Berichte, das ist kein Fehler. Schaltest du die Aufgabe ab, verschwinden die Gefahrenstufen von der Karte, sobald ihr Bericht endet."
+      },
+      "geo_notices_avalanche_carinthia": {
+        "label": "Lawinenberichte für Kärnten abrufen",
+        "description": "Fragt alle 15 Minuten nach neuen Lawinenberichten für Kärnten und lädt sie nur, wenn sich etwas geändert hat. Die Dienste veröffentlichen meist um 17 Uhr. Im Sommer gibt es keine Berichte, das ist kein Fehler. Schaltest du die Aufgabe ab, verschwinden die Gefahrenstufen von der Karte, sobald ihr Bericht endet."
+      },
+      "geo_notices_avalanche_bavaria": {
+        "label": "Lawinenberichte für Bayern abrufen",
+        "description": "Fragt alle 15 Minuten nach neuen Lawinenberichten für Bayern und lädt sie nur, wenn sich etwas geändert hat. Die Dienste veröffentlichen meist um 17 Uhr. Im Sommer gibt es keine Berichte, das ist kein Fehler. Schaltest du die Aufgabe ab, verschwinden die Gefahrenstufen von der Karte, sobald ihr Bericht endet."
+      },
+      "geo_notices_avalanche_switzerland": {
+        "label": "Lawinenberichte für die Schweiz abrufen",
+        "description": "Fragt alle 15 Minuten nach neuen Lawinenberichten für die Schweiz und lädt sie nur, wenn sich etwas geändert hat. Die Dienste veröffentlichen meist um 17 Uhr. Im Sommer gibt es keine Berichte, das ist kein Fehler. Schaltest du die Aufgabe ab, verschwinden die Gefahrenstufen von der Karte, sobald ihr Bericht endet."
       }
     },
     "errors": {
