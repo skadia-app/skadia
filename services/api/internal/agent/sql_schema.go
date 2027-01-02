@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"slices"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -53,6 +52,7 @@ var sqlColumnNotes = map[string]struct{ unit, hint string }{
 	"segment_efforts.avg_power_w":           {"W", ""},
 	"planned_routes.estimated_time_min":     {"min", ""},
 	"planned_routes.total_distance_m":       {"m", ""},
+	"automation_rules.name":                 {"", "Use list_automation_rules for what a rule does."},
 	"tags.activity_count":                   {"", "Not maintained. Use resolve_entity."},
 }
 
@@ -93,7 +93,7 @@ func (a *SQLAgent) DescribeSQL(ctx context.Context, userID string, rights Access
 			if err := rows.Scan(&table, &column.Name, &column.Type); err != nil {
 				return err
 			}
-			if limited, ok := sqlLimitedTables[table]; ok && !slices.Contains(limited.shown, column.Name) {
+			if !SQLColumnShown(table, column.Name) {
 				continue
 			}
 			note := sqlColumnNotes[table+"."+column.Name]
