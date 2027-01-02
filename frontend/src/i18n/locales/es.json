@@ -2981,6 +2981,7 @@
         "mixed": "Mixto",
         "paved": "Asfalto"
       },
+      "useProfile": "Usar el valor del perfil",
       "maxSacScale": "Escala SAC máxima (dificultad)",
       "maxMtbScale": "Escala MTB máxima (dificultad técnica)",
       "sac": {
@@ -2990,7 +2991,8 @@
         "t3": "T3 - Exigente",
         "t4": "T4 - Senderismo alpino",
         "t5": "T5 - Senderismo alpino exigente",
-        "t6": "T6 - Senderismo alpino difícil"
+        "t6": "T6 - Senderismo alpino difícil",
+        "untagged": "Solo caminos sin clasificación SAC"
       },
       "mtb": {
         "none": "Sin restricción",
@@ -3163,8 +3165,8 @@
       "loadingProfileDefaults": "Cargando valores predeterminados del perfil...",
       "saveProfileTitle": "Guardar perfil",
       "profileNamePlaceholder": "Nombre del perfil...",
-      "offroadThreshold": "Umbral offroad",
-      "offroadThresholdDescription": "Distancia máxima al siguiente camino durante Snap",
+      "offroadThreshold": "Mostrar el acceso al camino",
+      "offroadThresholdDescription": "Si el punto está más lejos del camino, la ruta muestra el acceso como un tramo aparte.",
       "profile": "Perfil",
       "setWaypointsHint": "Haz clic en el mapa para colocar waypoints",
       "noRouteFound": "No se encontró ruta",
@@ -3259,7 +3261,7 @@
       "profiles": {
         "hiking": {
           "label": "Senderismo",
-          "description": "Senderismo alpino, SAC T1-T4"
+          "description": "Senderismo, SAC T1 a T3 por defecto"
         },
         "mtb": {
           "label": "MTB",
@@ -3311,19 +3313,19 @@
         },
         "elev_buffer_reduce": {
           "label": "Reducción de margen",
-          "hint": "Rapidez con la que se reduce el margen (0=nunca, 1=inmediato)"
+          "hint": "Con 0, todo el desnivel que supere el margen cuenta de inmediato. Los demás valores indican cuánto se reduce el margen por metro recorrido."
         },
         "max_sac_scale": {
           "label": "Escala SAC máx.",
-          "hint": "0=camino, 1=T1, 2=T2, 3=T3, 4=T4, 5=T5, 6=T6"
+          "hint": "0 permite solo caminos sin clasificación SAC. Del 1 al 6, el límite va de T1 a T6. ∞ quita el límite."
         },
         "sac_preferred": {
           "label": "Nivel SAC preferido",
-          "hint": "Las rutas por debajo de este nivel se prefieren ligeramente"
+          "hint": "Este nivel es el ideal. A igual diferencia, un nivel superior cuesta más que uno inferior."
         },
         "max_mtb_scale": {
           "label": "Escala MTB máx.",
-          "hint": "0=S0, 1=S1, 2=S2, 3=S3, 4=S4, 5=S5"
+          "hint": "Del 0 al 5, el límite va de S0 a S5. ∞ quita el límite."
         },
         "max_via_ferrata": {
           "label": "Dificultad máx. de vía ferrata",
@@ -3338,7 +3340,8 @@
           "hint": "Sobrecoste por nivel (0.0=desactivado, 0.5=moderado, 1.0=fuerte)"
         },
         "allow_steps": {
-          "label": "Permitir escaleras"
+          "label": "Permitir escaleras",
+          "hint": "En las rutas en bici, las escaleras implican cargar con la bici."
         },
         "allow_ferries": {
           "label": "Permitir ferris"
@@ -3361,11 +3364,11 @@
         },
         "cycleroute_boost": {
           "label": "Boost ruta ciclista",
-          "hint": "Descuento para rutas ciclistas señalizadas (<1 = preferido)"
+          "hint": "0 desactiva la preferencia. Con 1 tiene el máximo peso."
         },
         "hikeroute_boost": {
           "label": "Boost ruta de senderismo",
-          "hint": "Descuento para senderos señalizados (<1 = preferido)"
+          "hint": "0 desactiva la preferencia. Con 1 tiene el máximo peso."
         },
         "path_preference": {
           "label": "Preferencia por senderos",
@@ -3378,9 +3381,6 @@
         "turn_cost": {
           "label": "Coste de giros",
           "hint": "Coste adicional por giro"
-        },
-        "initial_cost_road": {
-          "label": "Coste inicial vía"
         },
         "pass0_coefficient": {
           "label": "Coeficiente pass",
@@ -11732,7 +11732,7 @@
           "ownBase": "Base: {{name}} ({{kind}}, perfil propio)",
           "sharedBase": "Base: {{name}} ({{kind}}, perfil compartido)",
           "changes": "Cambios",
-          "snapThreshold": "Distancia máxima de un punto a un camino (m)",
+          "snapThreshold": "Mostrar accesos de más de (m)",
           "noLimit": "sin límite",
           "notDefault": "La base no cambia. La variante no pasa a ser el perfil predeterminado."
         },

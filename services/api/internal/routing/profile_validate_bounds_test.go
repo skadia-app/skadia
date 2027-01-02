@@ -32,7 +32,6 @@ func TestProfileValidationBoundsAndOrder(t *testing.T) {
 		{"HikerouteBoost", func(p *ProfileConfig, v float32) { p.HikerouteBoost = new(float32(v)) }, func(p *ProfileConfig) { p.HikerouteBoost = nil }, 0, 1, "hikeroute_boost %.4f out of range [0, 1]"},
 		{"PathPreference", func(p *ProfileConfig, v float32) { p.PathPreference = new(float32(v)) }, func(p *ProfileConfig) { p.PathPreference = nil }, 0, 30, "path_preference %.2f out of range [0, 30]"},
 		{"TurnCost", func(p *ProfileConfig, v float32) { p.TurnCost = new(float32(v)) }, func(p *ProfileConfig) { p.TurnCost = nil }, 0, 150, "turn_cost %.2f out of range [0, 150]"},
-		{"InitialCostRoad", func(p *ProfileConfig, v float32) { p.InitialCostRoad = new(float32(v)) }, func(p *ProfileConfig) { p.InitialCostRoad = nil }, 0, 50000, "initial_cost_road %.2f out of range [0, 50000]"},
 		{"Pass0Coefficient", func(p *ProfileConfig, v float32) { p.Pass0Coefficient = new(float32(v)) }, func(p *ProfileConfig) { p.Pass0Coefficient = nil }, 1.0, 5.0, "pass0_coefficient %.4f out of range [1.0, 5.0]"},
 		{"SnapThresholdM", func(p *ProfileConfig, v float32) { p.SnapThresholdM = new(float32(v)) }, func(p *ProfileConfig) { p.SnapThresholdM = nil }, 10, 500, "snap_threshold_m %.2f out of range [10, 500]"},
 		{"PathCost", func(p *ProfileConfig, v float32) { p.PathCost = new(v) }, func(p *ProfileConfig) { p.PathCost = nil }, 0.5, 50, "path_cost %.4f out of range [0.5, 50]"},
@@ -66,7 +65,16 @@ func TestProfileValidationBoundsAndOrder(t *testing.T) {
 					t.Fatalf("boundary %v: %v", value, err)
 				}
 			}
-			for _, value := range []float32{field.low - 1, field.high + 1} {
+			below := field.low - 1
+			if field.name == "MaxSacScale" || field.name == "MaxMtbScale" {
+				var unlimited ProfileConfig
+				field.set(&unlimited, -1)
+				if err := ValidateProfileConfig(unlimited); err != nil {
+					t.Fatal(err)
+				}
+				below = -2
+			}
+			for _, value := range []float32{below, field.high + 1} {
 				var p ProfileConfig
 				field.set(&p, value)
 				var formatted any = value

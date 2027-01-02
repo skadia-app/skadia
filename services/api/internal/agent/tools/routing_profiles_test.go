@@ -252,7 +252,7 @@ func TestListRoutingProfiles(t *testing.T) {
 		t.Errorf("own values: %v", values)
 	}
 	theirs := listedProfile(all, shared.ID)
-	if theirs == nil || theirs["editable"] != false || theirs["difficulty_limits"].(map[string]any)["max_mtb_scale"] != "no_limit" {
+	if theirs == nil || theirs["editable"] != false || theirs["difficulty_limits"].(map[string]any)["max_mtb_scale"] != 0 {
 		t.Errorf("shared profile: %v", theirs)
 	}
 	if bad := listedProfile(all, broken.ID); bad == nil || len(bad["suited_for"].([]profileUse)) != 0 || strings.Contains(mustRouteJSON(t, bad), "secret") {

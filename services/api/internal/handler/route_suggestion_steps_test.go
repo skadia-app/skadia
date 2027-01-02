@@ -270,7 +270,7 @@ func TestSuggestRoutesForUser_ProfileSettings(t *testing.T) {
 		"grade of profile": {change: func(r *RouteSuggestionRequest) { r.Profile = easy }, avgFlat: 1.05},
 		"grade of request": {change: func(r *RouteSuggestionRequest) { r.MaxSacScale = new(1) }, avgFlat: 1.05},
 		"cost of profile":  {change: func(r *RouteSuggestionRequest) { r.Profile = costly }, graded: true, avgFlat: 4.05},
-		"paved ways":       {change: func(r *RouteSuggestionRequest) { r.SurfaceTendency = "paved" }, graded: true, avgFlat: 3.05},
+		"paved ways":       {change: func(r *RouteSuggestionRequest) { r.SurfaceTendency = "paved" }, graded: true, avgFlat: 1.05 + 0.5},
 	} {
 		t.Run(name, func(t *testing.T) {
 			graded := false

@@ -36,12 +36,12 @@ type suggestRouteGoalArgs struct {
 }
 
 type goalDifficulty struct {
-	MaxSacScale difficultyGrade `json:"max_sac_scale"`
-	MaxMtbScale difficultyGrade `json:"max_mtb_scale"`
+	MaxSacScale *difficultyGrade `json:"max_sac_scale"`
+	MaxMtbScale *difficultyGrade `json:"max_mtb_scale"`
 }
 
 // difficultyGrade is a limit given as "T3", "S2" or the same number. The
-// schema admits no other value; zero stands for none.
+// pointer distinguishes an omitted wish from an explicit zero or -1.
 type difficultyGrade int
 
 func (g *difficultyGrade) UnmarshalJSON(raw []byte) error {
@@ -54,11 +54,8 @@ func (g *difficultyGrade) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-func (g difficultyGrade) limit() *int {
-	if g <= 0 {
-		return nil
-	}
-	return new(int(g))
+func (g *difficultyGrade) limit() *int {
+	return (*int)(g)
 }
 
 func SuggestRouteGoalTool() *Tool {
@@ -76,9 +73,9 @@ func SuggestRouteGoalTool() *Tool {
 			"difficulty.max_via_ferrata", "difficulty.climbing_grade", "difficulty.difficulty_intent",
 		)},
 		Description: "Suggest round trips from a start point with a chosen routing profile. profile_key is a key from list_routing_profiles suited for round_trip. " +
-			"Distance and ascent are wishes: report what each variant achieves. Difficulty limits only cover ways with a known grade and promise no safety. " +
+			"Distance and ascent are wishes: report what each variant achieves. Omit grades to inherit the profile. You may only tighten its limits. Zero means T0 or S0. Difficulty limits only cover ways with a known grade and promise no safety. " +
 			"Without a sport_query promise no sport. Suggestions cannot be saved.",
-		InputSchema:      json.RawMessage(`{"type":"object","required":["start","profile_key"],"properties":{"start":{"type":"object","properties":{"ref":{"type":"string"},"lat":{"type":"number"},"lng":{"type":"number"}},"additionalProperties":false},"profile_key":{"type":"string","minLength":1},"round_trip":{"type":"boolean","description":"Always true"},"target_distance_m":{"type":"number","minimum":1,"description":"Default 10000"},"target_ascent_m":{"type":"number","minimum":0},"ascent_tolerance_pct":{"type":"number","minimum":0,"description":"Only with target_ascent_m, default 20"},"sport_query":{"type":"string","minLength":1,"description":"Complete name of one sport"},"difficulty":{"type":"object","properties":{"max_sac_scale":{"oneOf":[{"type":"string","enum":["T1","T2","T3","T4","T5","T6"]},{"type":"integer","minimum":1,"maximum":6}]},"max_mtb_scale":{"oneOf":[{"type":"string","enum":["S1","S2","S3","S4","S5"]},{"type":"integer","minimum":1,"maximum":5}]}},"additionalProperties":false},"surface_tendency":{"type":"string","enum":["trails","forest_roads","mixed","paved"]},"modifiers":{"type":"object","properties":{"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"}},"additionalProperties":false},"max_variants":{"type":"integer","minimum":1,"maximum":5,"description":"Default 3"}},"additionalProperties":false}`),
+		InputSchema:      json.RawMessage(`{"type":"object","required":["start","profile_key"],"properties":{"start":{"type":"object","properties":{"ref":{"type":"string"},"lat":{"type":"number"},"lng":{"type":"number"}},"additionalProperties":false},"profile_key":{"type":"string","minLength":1},"round_trip":{"type":"boolean","description":"Always true"},"target_distance_m":{"type":"number","minimum":1,"description":"Default 10000"},"target_ascent_m":{"type":"number","minimum":0},"ascent_tolerance_pct":{"type":"number","minimum":0,"description":"Only with target_ascent_m, default 20"},"sport_query":{"type":"string","minLength":1,"description":"Complete name of one sport"},"difficulty":{"type":"object","properties":{"max_sac_scale":{"oneOf":[{"type":"string","enum":["T0","T1","T2","T3","T4","T5","T6"]},{"type":"integer","minimum":-1,"maximum":6}]},"max_mtb_scale":{"oneOf":[{"type":"string","enum":["S0","S1","S2","S3","S4","S5"]},{"type":"integer","minimum":-1,"maximum":5}]}},"additionalProperties":false},"surface_tendency":{"type":"string","enum":["trails","forest_roads","mixed","paved"]},"modifiers":{"type":"object","properties":{"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"}},"additionalProperties":false},"max_variants":{"type":"integer","minimum":1,"maximum":5,"description":"Default 3"}},"additionalProperties":false}`),
 		Permission:       PermissionRead,
 		RateLimitPerHour: 30,
 		Timeout:          75 * time.Second,
@@ -166,7 +163,7 @@ func goalProfile(ctx context.Context, deps *Deps, userID string, points []routeR
 	}
 	if len(replaced) > 0 {
 		return routingProfile{}, &routeBlock{
-			reason: "surface_replaces_own_values", nextStep: "ask_for_mixed_or_another_profile",
+			reason: "surface_replaces_own_values", nextStep: "ask_to_omit_surface_tendency_or_choose_another_profile",
 			details: map[string]any{"fields": replaced},
 		}, nil
 	}
@@ -205,10 +202,14 @@ func limitBlock(cfg routing.ProfileConfig, wanted goalDifficulty) (*routeBlock, 
 	for _, l := range []struct {
 		field string
 		own   *int
-		want  difficultyGrade
+		want  *difficultyGrade
 	}{{"max_sac_scale", complete.MaxSacScale, wanted.MaxSacScale}, {"max_mtb_scale", complete.MaxMtbScale, wanted.MaxMtbScale}} {
-		if l.want > 0 && l.own != nil && *l.own > 0 && int(l.want) > *l.own {
-			stricter[l.field] = *l.own
+		if l.want == nil {
+			continue
+		}
+		own := routing.DifficultyLimit(l.own)
+		if own >= 0 && (*l.want == -1 || routing.ExceedsDifficulty(own, int(*l.want))) {
+			stricter[l.field] = own
 			fields = append(fields, l.field)
 		}
 	}

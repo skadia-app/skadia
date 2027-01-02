@@ -27,9 +27,9 @@ type ProfileConfig struct {
 	ElevBufferReduce  *float32 `json:"elev_buffer_reduce,omitempty"`
 
 	// Difficulty
-	MaxSacScale             *int     `json:"max_sac_scale,omitempty"`              // 0-6
+	MaxSacScale             *int     `json:"max_sac_scale,omitempty"`              // -1 removes the limit, 0-6
 	SacPreferred            *int     `json:"sac_preferred,omitempty"`              // 0-6
-	MaxMtbScale             *int     `json:"max_mtb_scale,omitempty"`              // 0-5
+	MaxMtbScale             *int     `json:"max_mtb_scale,omitempty"`              // -1 removes the limit, 0-5
 	MaxViaFerrata           *int     `json:"max_via_ferrata,omitempty"`            // 0-6
 	AllowUnscaledViaFerrata *bool    `json:"allow_unscaled_via_ferrata,omitempty"` // default nil = false (sicher)
 	MaxTrailVisibility      *int     `json:"max_trail_visibility,omitempty"`       // 0-6 (0 or unset = no limit)
@@ -38,20 +38,20 @@ type ProfileConfig struct {
 	AllowFerries            *bool    `json:"allow_ferries,omitempty"`
 
 	// Enrichment weights (0=ignore, 1=full BRouter-calibrated effect)
-	ForestBonus    *float32 `json:"forest_bonus,omitempty"`
-	NoisePenalty   *float32 `json:"noise_penalty,omitempty"`
-	TrafficPenalty *float32 `json:"traffic_penalty,omitempty"`
-	ProtectedBonus *float32 `json:"protected_bonus,omitempty"`
+	SurfaceTendency string   `json:"surface_tendency,omitempty"`
+	ForestBonus     *float32 `json:"forest_bonus,omitempty"`
+	NoisePenalty    *float32 `json:"noise_penalty,omitempty"`
+	TrafficPenalty  *float32 `json:"traffic_penalty,omitempty"`
+	ProtectedBonus  *float32 `json:"protected_bonus,omitempty"`
 
 	// Route adherence
 	CyclerouteBoost *float32 `json:"cycleroute_boost,omitempty"`
 	HikerouteBoost  *float32 `json:"hikeroute_boost,omitempty"`
 
 	// Behavior
-	WetWeather      *bool    `json:"wet_weather,omitempty"`
-	PathPreference  *float32 `json:"path_preference,omitempty"` // 0-30
-	TurnCost        *float32 `json:"turn_cost,omitempty"`       // 0-150
-	InitialCostRoad *float32 `json:"initial_cost_road,omitempty"`
+	WetWeather     *bool    `json:"wet_weather,omitempty"`
+	PathPreference *float32 `json:"path_preference,omitempty"` // 0-30
+	TurnCost       *float32 `json:"turn_cost,omitempty"`       // 0-150
 
 	// A*
 	Pass0Coefficient *float32 `json:"pass0_coefficient,omitempty"`
@@ -169,6 +169,7 @@ func MergeProfile(base, override ProfileConfig) ProfileConfig {
 	mergePtr(&m.TrailVisibilityPenalty, override.TrailVisibilityPenalty)
 	mergePtrBool(&m.AllowSteps, override.AllowSteps)
 	mergePtrBool(&m.AllowFerries, override.AllowFerries)
+	ApplySurfaceTendency(&m, override.SurfaceTendency)
 	mergePtr(&m.ForestBonus, override.ForestBonus)
 	mergePtr(&m.NoisePenalty, override.NoisePenalty)
 	mergePtr(&m.TrafficPenalty, override.TrafficPenalty)
@@ -178,7 +179,6 @@ func MergeProfile(base, override ProfileConfig) ProfileConfig {
 	mergePtrBool(&m.WetWeather, override.WetWeather)
 	mergePtr(&m.PathPreference, override.PathPreference)
 	mergePtr(&m.TurnCost, override.TurnCost)
-	mergePtr(&m.InitialCostRoad, override.InitialCostRoad)
 	mergePtr(&m.Pass0Coefficient, override.Pass0Coefficient)
 	mergePtr(&m.SnapThresholdM, override.SnapThresholdM)
 	mergePtr(&m.PathCost, override.PathCost)
@@ -721,7 +721,6 @@ func landmarkClosureProfile() ProfileConfig {
 		WetWeather:      new(false),
 		PathPreference:  new(float32(0)),
 		TurnCost:        new(float32(0)),
-		InitialCostRoad: new(float32(0)),
 	}
 }
 
@@ -786,17 +785,17 @@ type ProfileDefaultsResponse struct {
 	AllowSteps              *bool    `json:"allow_steps"`
 	AllowFerries            *bool    `json:"allow_ferries"`
 	// Enrichment weights
-	ForestBonus    *float32 `json:"forest_bonus"`
-	NoisePenalty   *float32 `json:"noise_penalty"`
-	TrafficPenalty *float32 `json:"traffic_penalty"`
-	ProtectedBonus *float32 `json:"protected_bonus"`
+	SurfaceTendency string   `json:"surface_tendency"`
+	ForestBonus     *float32 `json:"forest_bonus"`
+	NoisePenalty    *float32 `json:"noise_penalty"`
+	TrafficPenalty  *float32 `json:"traffic_penalty"`
+	ProtectedBonus  *float32 `json:"protected_bonus"`
 	// Route adherence
 	CyclerouteBoost *float32 `json:"cycleroute_boost"`
 	HikerouteBoost  *float32 `json:"hikeroute_boost"`
 	// Behavior
-	WetWeather      *bool    `json:"wet_weather"`
-	PathPreference  *float32 `json:"path_preference"`
-	InitialCostRoad *float32 `json:"initial_cost_road"`
+	WetWeather     *bool    `json:"wet_weather"`
+	PathPreference *float32 `json:"path_preference"`
 	// Snap
 	SnapThresholdM *float32 `json:"snap_threshold_m"`
 	// Highway costs — null means permanently blocked for this profile
@@ -832,6 +831,9 @@ func ProfileDefaults(name string) (*ProfileDefaultsResponse, error) {
 
 // describeProfile returns the values the router uses for a complete profile.
 func describeProfile(base ProfileConfig) *ProfileDefaultsResponse {
+	if base.SurfaceTendency == "" {
+		base.SurfaceTendency = "mixed"
+	}
 	name := base.Profile
 	r := &ProfileDefaultsResponse{
 		Profile:           name,
@@ -855,18 +857,18 @@ func describeProfile(base ProfileConfig) *ProfileDefaultsResponse {
 		AllowSteps:              base.AllowSteps,
 		AllowFerries:            base.AllowFerries,
 		// Enrichment
-		ForestBonus:    base.ForestBonus,
-		NoisePenalty:   base.NoisePenalty,
-		TrafficPenalty: base.TrafficPenalty,
-		ProtectedBonus: base.ProtectedBonus,
+		SurfaceTendency: base.SurfaceTendency,
+		ForestBonus:     base.ForestBonus,
+		NoisePenalty:    base.NoisePenalty,
+		TrafficPenalty:  base.TrafficPenalty,
+		ProtectedBonus:  base.ProtectedBonus,
 		// Route adherence
 		CyclerouteBoost: base.CyclerouteBoost,
 		HikerouteBoost:  base.HikerouteBoost,
 		// Behavior
-		WetWeather:      base.WetWeather,
-		PathPreference:  base.PathPreference,
-		InitialCostRoad: base.InitialCostRoad,
-		SnapThresholdM:  new(effectiveSnapThresholdM(base)),
+		WetWeather:     base.WetWeather,
+		PathPreference: base.PathPreference,
+		SnapThresholdM: new(effectiveSnapThresholdM(base)),
 	}
 
 	// The loaded profile comes first, as in buildEdgeCostClosure.
@@ -896,39 +898,21 @@ func describeProfile(base ProfileConfig) *ProfileDefaultsResponse {
 	return r
 }
 
-// ApplySurfaceTendency applies highway-cost multipliers for a surface tendency preset.
-// Multipliers are relative to the profile's built-in defaults.
-// Same package as profileHighwayCostDefault — direct access, no export needed.
+// ApplySurfaceTendency keeps the choice separate from the cost of each kind
+// of way. A new choice replaces the last one, without compounding multipliers.
 func ApplySurfaceTendency(p *ProfileConfig, tendency string) {
-	if tendency == "" || tendency == "mixed" {
-		return
+	if tendency != "" {
+		p.SurfaceTendency = tendency
 	}
-	profile := p.Profile
-	mul := func(target **float32, hw, tracktype uint8, m float32) {
-		def := profileHighwayCostDefault(profile, hw, tracktype)
-		if def >= costBlocked {
-			return
-		}
-		v := max(float32(0.5), min(def*m, float32(50.0)))
-		*target = &v
+}
+
+// ValidSurfaceTendency accepts an omitted choice or one of the planner presets.
+func ValidSurfaceTendency(value string) bool {
+	switch value {
+	case "", "mixed", "trails", "forest_roads", "paved":
+		return true
 	}
-	switch tendency {
-	case "trails":
-		mul(&p.PathCost, 16, 0, 0.5)
-		mul(&p.TrackCost, 15, 0, 0.8)
-		mul(&p.ResidentialCost, 11, 0, 2.0)
-		mul(&p.TertiaryCost, 9, 0, 2.0)
-	case "forest_roads":
-		mul(&p.TrackCost, 15, 0, 0.5)
-		mul(&p.TrackGrade1Cost, 15, 1, 0.6)
-		mul(&p.PathCost, 16, 0, 1.5)
-		mul(&p.ResidentialCost, 11, 0, 1.5)
-	case "paved":
-		mul(&p.ResidentialCost, 11, 0, 0.5)
-		mul(&p.CyclewayCost, 18, 0, 0.5)
-		mul(&p.PathCost, 16, 0, 3.0)
-		mul(&p.TrackCost, 15, 0, 2.0)
-	}
+	return false
 }
 
 const (

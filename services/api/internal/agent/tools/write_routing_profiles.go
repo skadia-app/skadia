@@ -39,6 +39,9 @@ func RegisterRoutingProfileWriteTools(reg *Registry) {
 var variantInput = InputHelp{Explain: true, Correct: retiredInputs("activate_for", "intent", "name_hint")}
 
 func CreateRoutingProfileVariantTool() *Tool {
+	const variantSettings = "base_profile_key is a key from list_routing_profiles suited for variant_base; " +
+		"with that intent the list also names the settings changes can hold. " +
+		"For max_sac_scale and max_mtb_scale, -1 removes the limit and 0 sets T0 (ungraded only) or S0 respectively."
 	return &Tool{
 		Name:        "create_routing_profile_variant",
 		Group:       GroupRouting,
@@ -46,9 +49,10 @@ func CreateRoutingProfileVariantTool() *Tool {
 		ForeignText: ForeignTextNone,
 		Impact:      impactSingle,
 		Input:       variantInput,
-		Description: "Save a changed copy of a routing profile under a new name, after the user confirms it. base_profile_key is a key from list_routing_profiles suited for variant_base; " +
-			"with that intent the list also names the settings changes can hold. Ask the user for the name. The base stays as it is and the copy is not made a default.",
-		ExternalDescription:  "Ask the user to let a changed copy of a routing profile be saved under a new name. Nothing changes until the user approves it in Skadia. base_profile_key is a key from list_routing_profiles suited for variant_base; with that intent the list also names the settings changes can hold. The base stays as it is and the copy is not made a default.",
+		Description: "Save a changed copy of a routing profile under a new name, after the user confirms it. " +
+			variantSettings + " Ask the user for the name. The base stays as it is and the copy is not made a default.",
+		ExternalDescription: "Ask the user to let a changed copy of a routing profile be saved under a new name. Nothing changes until the user approves it in Skadia. " +
+			variantSettings + " The base stays as it is and the copy is not made a default.",
 		InputSchema:          createRoutingProfileVariantInputSchema,
 		Permission:           PermissionWriteSafe,
 		ExternalWrite:        ExternalWritePolicy{Mode: ExternalApproval, ServerFields: []string{"prepared_base_version"}},

@@ -87,6 +87,13 @@ func validateProfileElevation(p ProfileConfig) error {
 }
 
 func validateProfileDifficulty(p ProfileConfig) error {
+	// -1 explicitly clears an inherited limit. It is not a grade.
+	if p.MaxSacScale != nil && *p.MaxSacScale == -1 {
+		p.MaxSacScale = nil
+	}
+	if p.MaxMtbScale != nil && *p.MaxMtbScale == -1 {
+		p.MaxMtbScale = nil
+	}
 	return validateProfileIntBounds([]profileIntBound{
 		{p.MaxSacScale, 0, 6, "max_sac_scale %d out of range [0, 6]"},
 		{p.SacPreferred, 0, 6, "sac_preferred %d out of range [0, 6]"},
@@ -96,6 +103,9 @@ func validateProfileDifficulty(p ProfileConfig) error {
 }
 
 func validateProfilePreferences(p ProfileConfig) error {
+	if !ValidSurfaceTendency(p.SurfaceTendency) {
+		return fmt.Errorf("unknown surface_tendency %q", p.SurfaceTendency)
+	}
 	return validateProfileFloatBounds([]profileFloatBound{
 		{p.ForestBonus, 0, 1, "forest_bonus %.4f out of range [0, 1]"},
 		{p.NoisePenalty, 0, 1, "noise_penalty %.4f out of range [0, 1]"},
@@ -105,7 +115,6 @@ func validateProfilePreferences(p ProfileConfig) error {
 		{p.HikerouteBoost, 0, 1, "hikeroute_boost %.4f out of range [0, 1]"},
 		{p.PathPreference, 0, 30, "path_preference %.2f out of range [0, 30]"},
 		{p.TurnCost, 0, 150, "turn_cost %.2f out of range [0, 150]"},
-		{p.InitialCostRoad, 0, 50000, "initial_cost_road %.2f out of range [0, 50000]"},
 		{p.Pass0Coefficient, 1.0, 5.0, "pass0_coefficient %.4f out of range [1.0, 5.0]"},
 		{p.SnapThresholdM, 10, 500, "snap_threshold_m %.2f out of range [10, 500]"},
 	})

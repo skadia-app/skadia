@@ -1,6 +1,6 @@
 import { apiClient, apiDownload, ApiError, apiResponse, apiUpload, storeETagForPath } from './client'
 import type { Tag } from './tags'
-import type { ProfileConfig } from '@/lib/routingProfiles'
+import type { ProfileConfig, SurfaceTendency } from '@/lib/routingProfiles'
 import type { RouteSubSegment } from '@/lib/routeSurfaceAggregation'
 import type { ModifierFilters } from '@/lib/sportPredicates'
 import { setGeodataVersion } from '@/lib/mapRequestTransform'
@@ -274,8 +274,8 @@ export interface RouteSuggestionParams {
   profile?: string
   profile_id?: string
   profile_config?: ProfileConfig
-  landscape_prefs?: LandscapePreferences
-  surface_tendency?: 'trails' | 'forest_roads' | 'mixed' | 'paved'
+  landscape_prefs?: Partial<LandscapePreferences>
+  surface_tendency?: SurfaceTendency
   max_sac_scale?: number
   max_mtb_scale?: number
   target_ascent_m?: number
@@ -717,6 +717,7 @@ export interface ProfileDefaultsResponse {
   allow_steps: boolean | null
   allow_ferries: boolean | null
   // Enrichment weights
+  surface_tendency: SurfaceTendency | null
   forest_bonus: number | null
   noise_penalty: number | null
   traffic_penalty: number | null
@@ -728,7 +729,6 @@ export interface ProfileDefaultsResponse {
   wet_weather: boolean | null
   path_preference: number | null
   turn_cost: number | null
-  initial_cost_road: number | null
   pass0_coefficient: number | null
   snap_threshold_m: number | null
   // Highway costs — null means permanently blocked for this profile

@@ -21,6 +21,8 @@ func TestSuggestRouteGoalSchema(t *testing.T) {
 	const call = `{"start":{"lat":48,"lng":11},"profile_key":"x"`
 	for _, args := range []string{
 		call + `}`,
+		call + `,"difficulty":{"max_sac_scale":"T0","max_mtb_scale":0}}`,
+		call + `,"difficulty":{"max_sac_scale":-1,"max_mtb_scale":"S0"}}`,
 		call + `,"round_trip":true,"difficulty":{"max_sac_scale":"T3","max_mtb_scale":2},"max_variants":5}`,
 		call + `,"surface_tendency":"mixed","modifiers":{"is_electric":true},"sport_query":"mtb"}`,
 	} {
@@ -36,7 +38,7 @@ func TestSuggestRouteGoalSchema(t *testing.T) {
 		call + `,"avoid_feature_refs":["x"]}`:            "avoid_feature_refs",
 		call + `,"difficulty":{"max_via_ferrata":"K3"}}`: "difficulty.max_via_ferrata",
 		call + `,"difficulty":{"max_sac_scale":"T7"}}`:   "max_sac_scale",
-		call + `,"difficulty":{"max_mtb_scale":0}}`:      "max_mtb_scale",
+		call + `,"difficulty":{"max_mtb_scale":-2}}`:     "max_mtb_scale",
 		call + `,"max_variants":6}`:                      "max_variants",
 		call + `,"target_distance_m":0}`:                 "target_distance_m",
 		call + `,"surface_tendency":"synthetic-secret"}`: "surface_tendency",
@@ -140,6 +142,17 @@ func TestSuggestRouteGoalPassesTheChosenProfileAndEveryWish(t *testing.T) {
 	if out := completedRead(SuggestRouteGoalTool(), got); out.Outcome != agent.OutcomeSucceeded {
 		t.Errorf("outcome %q", out.Outcome)
 	}
+
+	asked = nil
+	trails := insertOwnRoutingProfile(t, fx.owner, fx.userID, "Synthetic Trails", "mtb", `{"surface_tendency":"trails"}`, sport.ModifierFilters{})
+	key := `"profile_key":"` + trails.ID + `"`
+	blocked := suggest(key + `,"surface_tendency":"mixed"`)
+	if blocked["reason"] != "surface_replaces_own_values" || blocked["next_step"] != "ask_to_omit_surface_tendency_or_choose_another_profile" || len(asked) != 0 {
+		t.Errorf("mixed would replace the profile's surface: %v", blocked)
+	}
+	if retry := suggest(key); retry["status"] != "ok" || len(asked) != 1 || asked[0].Profile == nil || asked[0].Profile.ID != trails.ID || asked[0].SurfaceTendency != "" {
+		t.Errorf("omitting the surface should use the chosen profile without an override: %v", retry)
+	}
 }
 
 // What the search would ignore or override stops the call before the search.
@@ -147,7 +160,7 @@ func TestSuggestRouteGoalAsksInsteadOfGuessing(t *testing.T) {
 	fx := newProfileFixture(t)
 	name := "Synthetic " + uuid.NewString()
 	shared := insertSharedRoutingProfile(t, fx.owner, name, "mtb", `{}`)
-	own := insertOwnRoutingProfile(t, fx.owner, fx.userID, name, "mtb", `{"path_cost":3}`, sport.ModifierFilters{})
+	own := insertOwnRoutingProfile(t, fx.owner, fx.userID, name, "mtb", `{"path_cost":3,"surface_tendency":"paved"}`, sport.ModifierFilters{})
 	electric := insertOwnRoutingProfile(t, fx.owner, fx.userID, "Synthetic Electric", "mtb", `{}`, sport.ModifierFilters{IsElectric: new(true)})
 	broken := insertOwnRoutingProfile(t, fx.owner, fx.userID, "Synthetic Broken", "mtb", `{"forest_bonus":"synthetic-secret"}`, sport.ModifierFilters{})
 	for _, tc := range []struct{ name, args, reason, holds string }{
@@ -160,7 +173,7 @@ func TestSuggestRouteGoalAsksInsteadOfGuessing(t *testing.T) {
 		{"drive not named with a sport", `"profile_key":"` + electric.ID + `","sport_query":"mtb"`, "profile_needs_more_detail", `"fields":["is_electric"]`},
 		{"other drive", `"profile_key":"` + electric.ID + `","modifiers":{"is_electric":false}`, "profile_does_not_fit_the_request", ""},
 		{"limit above the profile", `"profile_key":"` + shared.ID + `","difficulty":{"max_mtb_scale":"S4"}`, "profile_limit_is_stricter", `"profile_limits":{"max_mtb_scale":2}`},
-		{"surface against own values", `"profile_key":"` + own.ID + `","surface_tendency":"trails"`, "surface_replaces_own_values", `"fields":["path_cost"]`},
+		{"surface against own values", `"profile_key":"` + own.ID + `","surface_tendency":"trails"`, "surface_replaces_own_values", `"fields":["surface_tendency"]`},
 	} {
 		got, err := executeSuggestRouteGoal(fx.ctx(t), fx.deps, fx.userID, json.RawMessage(`{"start":{"lat":48,"lng":11},`+tc.args+`}`))
 		if err != nil {
@@ -225,11 +238,15 @@ func TestGoalLimits(t *testing.T) {
 		wanted       goalDifficulty
 		fields       []string
 	}{
-		{"mtb", `{}`, goalDifficulty{MaxMtbScale: 2}, nil},
-		{"mtb", `{}`, goalDifficulty{MaxMtbScale: 3}, []string{"max_mtb_scale"}},
-		{"mtb", `{"max_mtb_scale":0}`, goalDifficulty{MaxMtbScale: 3}, nil},
-		{"mtb", `{"max_mtb_scale":4}`, goalDifficulty{MaxMtbScale: 3}, nil},
-		{"hiking", `{"max_sac_scale":1}`, goalDifficulty{MaxSacScale: 2}, []string{"max_sac_scale"}},
+		{"mtb", `{}`, goalDifficulty{MaxMtbScale: new(difficultyGrade(2))}, nil},
+		{"mtb", `{}`, goalDifficulty{MaxMtbScale: new(difficultyGrade(3))}, []string{"max_mtb_scale"}},
+		{"mtb", `{"max_mtb_scale":0}`, goalDifficulty{MaxMtbScale: new(difficultyGrade(3))}, []string{"max_mtb_scale"}},
+		{"trekking", `{"max_mtb_scale":0}`, goalDifficulty{MaxMtbScale: new(difficultyGrade(-1))}, []string{"max_mtb_scale"}},
+		{"gravel", `{"max_mtb_scale":-1}`, goalDifficulty{MaxMtbScale: new(difficultyGrade(3))}, nil},
+		{"hiking", `{"max_sac_scale":0}`, goalDifficulty{MaxSacScale: new(difficultyGrade(1))}, []string{"max_sac_scale"}},
+		{"hiking", `{"max_sac_scale":0}`, goalDifficulty{}, nil},
+		{"mtb", `{"max_mtb_scale":4}`, goalDifficulty{MaxMtbScale: new(difficultyGrade(3))}, nil},
+		{"hiking", `{"max_sac_scale":1}`, goalDifficulty{MaxSacScale: new(difficultyGrade(2))}, []string{"max_sac_scale"}},
 	} {
 		cfg, err := row(tc.base, tc.config).config()
 		if err != nil {
@@ -246,5 +263,15 @@ func TestGoalLimits(t *testing.T) {
 		if !slices.Equal(fields, tc.fields) {
 			t.Errorf("%s %s with %+v: %v, want %v", tc.base, tc.config, tc.wanted, fields, tc.fields)
 		}
+	}
+}
+
+func TestGoalGradePresence(t *testing.T) {
+	var d goalDifficulty
+	if err := json.Unmarshal([]byte(`{"max_sac_scale":"T0"}`), &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.MaxMtbScale.limit() != nil || d.MaxSacScale.limit() == nil || *d.MaxSacScale.limit() != 0 {
+		t.Errorf("omitted and explicit limits: %+v", d)
 	}
 }

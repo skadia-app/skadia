@@ -16,7 +16,7 @@ describe('sameProfile', () => {
   it.each<[string, ProfileConfig, ProfileConfig, boolean]>([
     ['a default written out', hiking(), hiking({ uphill_cost: 7 }), true],
     ['the default snap distance written out', hiking(), hiking({ snap_threshold_m: 100 }), true],
-    ['an unset value written as 0', hiking(), hiking({ max_mtb_scale: 0 }), true],
+    ['a real zero limit', hiking(), hiking({ max_mtb_scale: 0 }), false],
     [
       'reordered filters',
       hiking({ modifier_filters: { is_electric: true, is_indoor: false } }),
@@ -39,6 +39,20 @@ describe('sameProfile', () => {
 })
 
 describe('withProfileValue', () => {
+  it.each([-1, 0])('reopens the selected limit %d over a built-in ceiling', limit => {
+    const base = { ...defaults, max_sac_scale: 3 }
+    const selected = withProfileValue(hiking(), 'max_sac_scale', limit, base)
+    const reopened = readProfileConfig(JSON.parse(JSON.stringify(selected)), 'hiking')
+    expect(reopened).toEqual(hiking({ max_sac_scale: limit }))
+    expect(sameProfile(selected, hiking(), base)).toBe(false)
+  })
+
+  it('keeps surface and landscape selections on a saved line', () => {
+    const saved = hiking({ surface_tendency: 'paved', noise_penalty: 0.6 })
+    expect(readProfileConfig(saved, 'hiking')).toEqual(saved)
+    expect(sameProfile(saved, hiking(), defaults)).toBe(false)
+  })
+
   it('leaves out a value that equals the default', () => {
     expect(withProfileValue(hiking({ uphill_cost: 9 }), 'uphill_cost', 7, defaults)).toEqual(hiking())
     expect(withProfileValue(hiking(), 'allow_steps', false, defaults)).toEqual(hiking({ allow_steps: false }))

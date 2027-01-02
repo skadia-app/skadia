@@ -2,6 +2,9 @@ import { useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   FIELD_METADATA,
+  type FieldMeta,
+  SURFACE_OPTIONS,
+  type SurfaceTendency,
   WAY_COST_LIMITS,
   effectiveProfile,
   withProfileValue,
@@ -210,6 +213,7 @@ interface IntSegmentedProps {
 }
 
 function IntSegmented({ label, value, min, max, hint, onChange }: IntSegmentedProps) {
+  const { t } = useTranslation()
   const options = Array.from({ length: max - min + 1 }, (_, i) => min + i)
 
   return (
@@ -226,7 +230,13 @@ function IntSegmented({ label, value, min, max, hint, onChange }: IntSegmentedPr
                 : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-200 dark:hover:bg-neutral-700'
             }`}
           >
-            {opt}
+            {opt === -1 ? (
+              <span title={t('routePlanner.suggestion.mtb.none')} aria-label={t('routePlanner.suggestion.mtb.none')}>
+                ∞
+              </span>
+            ) : (
+              opt
+            )}
           </button>
         ))}
       </div>
@@ -400,6 +410,20 @@ function Section({ title, children, onReset, defaultOpen = false }: SectionProps
 
 // ─── ProfileEditor ─────────────────────────────────────────────────────────
 
+// Keep unsupported imported options intact, including on section reset.
+function sectionFields(section: FieldSection, profile: string) {
+  return FIELD_METADATA.filter(field => {
+    if (field.section !== section) return false
+    if (field.key === 'path_preference' || field.key === 'allow_ferries') return false
+    return field.key !== 'max_via_ferrata' || profile === 'hiking'
+  })
+}
+
+function minimumValue(field: FieldMeta) {
+  if (field.key === 'max_mtb_scale' || field.key === 'max_sac_scale') return -1
+  return field.min ?? 0
+}
+
 export interface ProfileEditorProps {
   config: ProfileConfig
   onChange: (config: ProfileConfig) => void
@@ -441,9 +465,9 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
   }
 
   function resetSection(section: FieldSection) {
-    const keys = FIELD_METADATA.filter(f => f.section === section).map(f => f.key)
-    // Shown below the via ferrata level instead of as a field of its own.
-    if (section === 'difficulty') keys.push('allow_unscaled_via_ferrata')
+    const keys = sectionFields(section, currentProfile).map(f => f.key)
+    if (section === 'environment') keys.push('surface_tendency')
+    if (keys.includes('max_via_ferrata')) keys.push('allow_unscaled_via_ferrata')
     onChange(withoutProfileValues(config, keys))
   }
 
@@ -635,7 +659,7 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
 
       {/* Collapsible sections */}
       {sections.map((section, idx) => {
-        const fields = FIELD_METADATA.filter(f => f.section === section)
+        const fields = sectionFields(section, currentProfile)
         if (fields.length === 0) return null
         const shownFields = serverDefaults ? fields : []
 
@@ -646,6 +670,22 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
             onReset={() => resetSection(section)}
             defaultOpen={idx === 0}
           >
+            {section === 'environment' && serverDefaults && (
+              <label className="block text-xs text-neutral-700 dark:text-neutral-300">
+                {t('routePlanner.suggestion.surfaceLabel')}
+                <select
+                  className="mt-1 w-full rounded-md border border-neutral-300 bg-white px-2 py-1 dark:border-neutral-700 dark:bg-neutral-900"
+                  value={values.surface_tendency ?? 'mixed'}
+                  onChange={event => updateField('surface_tendency', event.target.value as SurfaceTendency)}
+                >
+                  {SURFACE_OPTIONS.map(option => (
+                    <option key={option.value} value={option.value}>
+                      {t(option.labelKey)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {shownFields.map(field => {
               if (field.type === 'boolean') {
                 return (
@@ -659,7 +699,8 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
                 )
               }
 
-              const numVal = Number(values[field.key] ?? field.min ?? 0)
+              const minimum = minimumValue(field)
+              const numVal = Number(values[field.key] ?? minimum)
 
               if (field.type === 'int') {
                 if (field.key === 'max_via_ferrata') {
@@ -669,7 +710,7 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
                       <IntSegmented
                         label={t(`routePlanner.profileEditor.fields.${field.key}.label`)}
                         value={vfVal}
-                        min={field.min ?? 0}
+                        min={minimum}
                         max={field.max ?? 6}
                         hint={field.hint ? t(`routePlanner.profileEditor.fields.${field.key}.hint`) : undefined}
                         onChange={v => updateField(field.key, v as ProfileConfig[typeof field.key])}
@@ -706,7 +747,7 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
                     key={field.key}
                     label={t(`routePlanner.profileEditor.fields.${field.key}.label`)}
                     value={Math.round(numVal)}
-                    min={field.min ?? 0}
+                    min={minimum}
                     max={field.max ?? 10}
                     hint={field.hint ? t(`routePlanner.profileEditor.fields.${field.key}.hint`) : undefined}
                     onChange={v => updateField(field.key, v as ProfileConfig[typeof field.key])}
@@ -720,7 +761,7 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
                   key={field.key}
                   label={t(`routePlanner.profileEditor.fields.${field.key}.label`)}
                   value={numVal}
-                  min={field.min ?? 0}
+                  min={minimum}
                   max={field.max ?? 1}
                   step={field.step ?? 0.1}
                   unit={field.unit}
