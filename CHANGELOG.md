@@ -359,6 +359,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Mountain bike routes favor rated trails on descents and level ground. They avoid difficult climbs and keep the selected prices for paved paths, footways and cycleways. Custom profiles inherit the new trail preference and climbing cost unless they have saved values of their own.
 - Bike routes use the bike grade first and ignore hiking grades on forest roads. Mountain bikes default to S2 and T2, gravel bikes to S1 and T1, and trekking bikes to S0 and T1. Gravel routes can use short S1 links to avoid long detours. Trekking routes may need a detour or lose a connection. Custom profiles inherit missing limits. Saved values stay in effect, including old defaults. A zero limit means S0 or T0. Saved routes change only when recalculated.
 - Bike routes avoid rough surfaces according to the type of bike and exclude ways marked impassable. Following a marked cycle route no longer makes a path less attractive.
 - For accounts with many activities, Skadia finds out faster which recordings belong to the same trip.

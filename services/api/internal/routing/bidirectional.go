@@ -41,7 +41,9 @@ func RunBackwardSearch(reader GraphReader, dstA, dstB uint64,
 		}
 
 		reader.ForEachInEdge(entry.NodeID, func(ev EdgeView) {
-			ecf := cfg.EdgeCost(ev.Tags1, ev.Tags2)
+			// Incoming views point to the source. Price the forward ride to this node.
+			ev.DeltaEle = -ev.DeltaEle
+			ecf := ev.travelCost(cfg.EdgeCost)
 			if ecf.Blocked() {
 				return
 			}

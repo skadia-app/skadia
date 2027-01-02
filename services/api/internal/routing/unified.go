@@ -253,7 +253,7 @@ func findRouteUnified(ctx context.Context, reader GraphReader,
 		}
 
 		reader.ForEachEdge(entry.NodeID, func(ev EdgeView) {
-			ecf := cfg.EdgeCost(ev.Tags1, ev.Tags2)
+			ecf := ev.travelCost(cfg.EdgeCost)
 			if ecf.Blocked() {
 				return // impassable
 			}
@@ -511,7 +511,7 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 				if ev.ElevHandle != edgeHandle {
 					return
 				}
-				ecfRaw := cfg.EdgeCostRaw(ev.Tags1, ev.Tags2)
+				ecfRaw := ev.travelCost(cfg.EdgeCostRaw)
 				edgeDistM := float32(ev.Dist) / 100.0
 
 				distSum += edgeDistM

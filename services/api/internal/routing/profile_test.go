@@ -964,7 +964,7 @@ func TestEdgeCostInteraction_BlockGate_PerProfile(t *testing.T) {
 }
 
 func TestPhaseA_AllProfilesFastPathActive(t *testing.T) {
-	// With JSON seeds 0/0.0, no profile should decode trail_visibility.
+	// With the visibility control off, only unrated MTB paths need the fallback.
 	profiles := []string{"hiking", "mtb", "trekking", "gravel", "road"}
 	tags1Path := uint64(16)
 	for _, name := range profiles {
@@ -975,6 +975,12 @@ func TestPhaseA_AllProfilesFastPathActive(t *testing.T) {
 		closure := buildEdgeCostClosure(base)
 		cfNoTv := closure(tags1Path, 0).Flat
 		cfWithTv := closure(tags1Path, uint64(5)<<36).Flat // tv=horrible in tags2
+		if name == "mtb" {
+			if cfWithTv <= cfNoTv {
+				t.Error("unrated MTB path should cost more with poor visibility")
+			}
+			continue
+		}
 		if cfNoTv != cfWithTv {
 			t.Errorf("profile %q: initial-visibility must ignore trail_visibility — %f vs %f",
 				name, cfNoTv, cfWithTv)

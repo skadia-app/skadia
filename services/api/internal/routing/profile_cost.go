@@ -11,7 +11,8 @@ import (
 // Whether and how a way may be used is decided by traveller alone.
 type preparedEdgeCosts struct {
 	traveller                                traveller
-	gravel                                   bool
+	mtb, gravel                              bool
+	pathPreference                           float32
 	road, directional                        bool
 	maxSac, maxMtb, maxVF, maxVisibility     int
 	allowUnscaledVF, allowSteps              bool
@@ -51,8 +52,14 @@ func newPreparedEdgeCosts(p ProfileConfig) *preparedEdgeCosts {
 	if p.SurfaceTendency == "mixed" {
 		p.SurfaceTendency = ""
 	}
+	var preference float32
+	if p.Profile == "mtb" {
+		preference = deref32(p.PathPreference) / 100
+	}
 	return &preparedEdgeCosts{
+		mtb:               p.Profile == "mtb",
 		gravel:            p.Profile == "gravel",
+		pathPreference:    preference,
 		traveller:         who,
 		road:              p.Profile == "road",
 		directional:       directional,
@@ -207,6 +214,10 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 	if c.gravel && mtb >= 2 {
 		rough += 8
 	}
+	var grade trailGrade
+	if c.mtb {
+		grade, rough = c.trailCost(hw, surface, mtb, visibility, tags2, rough)
+	}
 	highwayCost := c.highwayCost(hw, uint8(graph.DecodeField(tags1, 11, 3)))
 	if highwayCost >= costBlocked || sf.multiplier >= costBlocked {
 		return blockedEdge
@@ -242,16 +253,22 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 		visibilityAdd = c.visibilityPenalty * tvSeverity[visibility]
 	}
 	cost := base + forestAdd + noiseAdd + trafficAdd + visibilityAdd - protectedSub
+	// Keep the configured way price, but use the same trail classification
+	// when evaluating the rider's surface preference.
+	if grade.trail {
+		hw = graph.HighwayPath
+	}
 	// Charge a surface mismatch above the cost floor, even on cheap paths.
 	extra := c.surfacePenalty(hw, surface) + rough
 	if c.directional {
 		return EdgeCostFactors{
-			Flat: max(1, cost) + extra + pushing,
-			Up:   max(1, cost+sf.uphill) + extra + pushing,
-			Down: max(1, cost+sf.downhill) + extra + pushing,
+			Flat:  max(1, cost) + extra + pushing,
+			Up:    max(1, cost+sf.uphill) + extra + pushing,
+			Down:  max(1, cost+sf.downhill) + extra + pushing,
+			grade: grade,
 		}
 	}
-	return EdgeCostFactors{Flat: max(1, cost) + extra + pushing}
+	return EdgeCostFactors{Flat: max(1, cost) + extra + pushing, grade: grade}
 }
 
 func (c *preparedEdgeCosts) blocksViaFerrata(tags uint64) bool {

@@ -108,7 +108,7 @@ func findReachable(ctx context.Context, reader GraphReader, src uint64,
 		curLat, curLon, _ := reader.NodeCoord(entry.nodeID)
 
 		reader.ForEachEdge(entry.nodeID, func(ev EdgeView) {
-			ecf := cfg.EdgeCost(ev.Tags1, ev.Tags2)
+			ecf := ev.travelCost(cfg.EdgeCost)
 			if ecf.Blocked() {
 				return
 			}

@@ -112,7 +112,7 @@ func (r *UnifiedRouter) costOfPart(ve *VirtualEndpoint, end uint64, endEleDm int
 	ecf, penalty := r.edgeCostAt(proj, cfg), lookupWayPenalty(proj.EdgeHandle, r.reader, cfg.WayPenalties)
 	cost := func(climbDm int32) (float32, PathState) {
 		h := propagateHysteresis(PathState{}, climbDm*100, int32(distM*1000), cfg)
-		return (float32(distM)*ecf.Flat + h.ElevCost) * penalty, h.State
+		return (float32(distM)*ecf.onGrade(climbDm, float32(distM)).Flat + h.ElevCost) * penalty, h.State
 	}
 	toPlace, _ = cost(proj.ProjEleDm - endEleDm)
 	fromPlace, state := cost(endEleDm - proj.ProjEleDm)
@@ -336,7 +336,7 @@ func (r *UnifiedRouter) routeSameEdge(srcVE *VirtualEndpoint, dst graph.EdgeProj
 	hyst := propagateHysteresis(PathState{}, deltaEleDm*100, int32(distCm)*10, cfg)
 
 	// Slope-weighted cost factor interpolation.
-	cf := ecf.slopeWeighted(hyst.UpWeight, hyst.DownWeight)
+	cf := ecf.onGrade(deltaEleDm, float32(directDist)).slopeWeighted(hyst.UpWeight, hyst.DownWeight)
 	cost := float64(float32(distCm)/100.0*cf + hyst.ElevCost)
 
 	result := &RouteResult{
