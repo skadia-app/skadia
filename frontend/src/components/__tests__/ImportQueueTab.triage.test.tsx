@@ -242,6 +242,40 @@ describe('ImportQueueTab triage', () => {
     await waitFor(() => expect(mocks.assignQueueItem).toHaveBeenCalledWith('photo', 'run'))
   })
 
+  it.each(['image_ambiguous', 'image_no_match', 'image_no_exif'] as const)(
+    'drops the chosen activity of a %s when the user searches on',
+    async type => {
+      vi.mocked(fetchActivities).mockResolvedValue({
+        activities: [{ id: 'hike', title: 'Synthetic hike', sport_type: 'hiking', started_at: '2031-05-04T09:00:00Z' }],
+      } as never)
+      const ambiguous_candidates = [suggestion('ride', 'Synthetic ride', 'UTC')]
+      renderQueue([queueItem('photo', type, { metadata: { ambiguous_candidates } })])
+      const search = await screen.findByRole('textbox')
+      const assign = screen.getByRole('button', { name: 'Assign' })
+      const pick = async () => {
+        fireEvent.focus(search)
+        fireEvent.click(await screen.findByRole('button', { name: /Synthetic hike/ }))
+        expect(search).toHaveValue('Synthetic hike')
+        expect(assign).toBeEnabled()
+      }
+      for (const value of ['Synthetic hi', '']) {
+        await pick()
+        fireEvent.change(search, { target: { value } })
+        expect(search).toHaveValue(value)
+        expect(assign).toBeDisabled()
+      }
+      if (type === 'image_ambiguous') {
+        const ride = screen.getByRole('button', { name: /Synthetic ride/ })
+        fireEvent.click(ride)
+        expect(assign).toBeEnabled()
+        fireEvent.change(search, { target: { value: 'hike' } })
+        expect(ride).toHaveAttribute('aria-pressed', 'false')
+        expect(assign).toBeDisabled()
+      }
+      expect(mocks.assignQueueItem).not.toHaveBeenCalled()
+    },
+  )
+
   it('removes a photo that can no longer be discarded', async () => {
     mocks.deleteQueueItem.mockRejectedValueOnce(new ApiError(500, 'synthetic'))
     renderQueue([queueItem('photo', 'image_no_match')])

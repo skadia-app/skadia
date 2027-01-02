@@ -102,9 +102,18 @@ function isImageQueueItem(item: ImportQueueItem): boolean {
 // Activity search dropdown (shared)
 // ---------------------------------------------------------------------------
 
+/** What stands in the search field, and the activity if it was picked from the list. */
+interface ActivitySearch {
+  text: string
+  activityId: string
+}
+
+const EMPTY_SEARCH: ActivitySearch = { text: '', activityId: '' }
+
 interface ActivitySearchDropdownProps {
-  value: string
-  onChange: (activityId: string, activityTitle: string) => void
+  value: ActivitySearch
+  /** Also called while the user types, which drops the activity picked before. */
+  onChange: (search: ActivitySearch) => void
   placeholder?: string
 }
 
@@ -112,7 +121,7 @@ function ActivitySearchDropdown({ value, onChange, placeholder }: ActivitySearch
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
   const locale = localeForLanguage(language)
-  const [query, setQuery] = useState('')
+  const query = value.activityId ? '' : value.text
   const [open, setOpen] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -137,9 +146,9 @@ function ActivitySearchDropdown({ value, onChange, placeholder }: ActivitySearch
       <input
         ref={inputRef}
         type="text"
-        value={query || value}
+        value={value.text}
         onChange={e => {
-          setQuery(e.target.value)
+          onChange({ text: e.target.value, activityId: '' })
           setOpen(true)
         }}
         onFocus={() => setOpen(true)}
@@ -156,8 +165,8 @@ function ActivitySearchDropdown({ value, onChange, placeholder }: ActivitySearch
               // Not every browser focuses a clicked button. The list must not close before the click.
               onMouseDown={event => event.preventDefault()}
               onClick={() => {
-                onChange(a.id, displayActivityTitle(a, sportLabel(a.sport_type, a.sub_type, { language })))
-                setQuery('')
+                const title = displayActivityTitle(a, sportLabel(a.sport_type, a.sub_type, { language }))
+                onChange({ text: title, activityId: a.id })
                 inputRef.current?.focus()
                 setOpen(false)
               }}
@@ -298,8 +307,7 @@ function PhotoAnswer({ item, activityId, onRefresh }: ItemProps & { activityId: 
 
 function ImageNoExifItem({ item, onRefresh }: ItemProps) {
   const { t } = useTranslation()
-  const [selectedActivityId, setSelectedActivityId] = useState('')
-  const [selectedActivityTitle, setSelectedActivityTitle] = useState('')
+  const [search, setSearch] = useState(EMPTY_SEARCH)
 
   return (
     <div className="space-y-3">
@@ -315,14 +323,11 @@ function ImageNoExifItem({ item, onRefresh }: ItemProps) {
         </div>
       </div>
       <ActivitySearchDropdown
-        value={selectedActivityTitle}
-        onChange={(id, title) => {
-          setSelectedActivityId(id)
-          setSelectedActivityTitle(title)
-        }}
+        value={search}
+        onChange={setSearch}
         placeholder={t('importQueue.selectActivityPlaceholder')}
       />
-      <PhotoAnswer item={item} activityId={selectedActivityId} onRefresh={onRefresh} />
+      <PhotoAnswer item={item} activityId={search.activityId} onRefresh={onRefresh} />
     </div>
   )
 }
@@ -330,12 +335,13 @@ function ImageNoExifItem({ item, onRefresh }: ItemProps) {
 function ImageAmbiguousItem({ item, onRefresh }: ItemProps) {
   const { t, i18n } = useTranslation()
   const locale = localeForLanguage(supportedLanguageFrom(i18n.language))
-  const [chosenId, setChosenId] = useState('')
-  const [searchedTitle, setSearchedTitle] = useState('')
+  const [suggestedId, setSuggestedId] = useState('')
+  const [search, setSearch] = useState(EMPTY_SEARCH)
 
   const candidates = item.metadata?.ambiguous_candidates ?? []
   // A suggestion can be gone once the list has loaded again.
-  const selectedActivityId = searchedTitle || candidates.some(c => c.activity_id === chosenId) ? chosenId : ''
+  const selectedActivityId =
+    search.activityId || (candidates.some(c => c.activity_id === suggestedId) ? suggestedId : '')
 
   return (
     <div className="space-y-3">
@@ -352,8 +358,8 @@ function ImageAmbiguousItem({ item, onRefresh }: ItemProps) {
               type="button"
               aria-pressed={selectedActivityId === c.activity_id}
               onClick={() => {
-                setChosenId(c.activity_id)
-                setSearchedTitle('')
+                setSuggestedId(c.activity_id)
+                setSearch(EMPTY_SEARCH)
               }}
               className={`flex w-full cursor-pointer flex-wrap items-baseline gap-x-2 rounded-lg border px-3 py-1.5 text-left text-xs transition-colors focus-visible:ring-2 focus-visible:ring-accent-DEFAULT focus-visible:outline-none ${
                 selectedActivityId === c.activity_id
@@ -370,10 +376,10 @@ function ImageAmbiguousItem({ item, onRefresh }: ItemProps) {
         </div>
       )}
       <ActivitySearchDropdown
-        value={searchedTitle}
-        onChange={(id, title) => {
-          setChosenId(id)
-          setSearchedTitle(title)
+        value={search}
+        onChange={changed => {
+          setSuggestedId('')
+          setSearch(changed)
         }}
         placeholder={candidates.length > 0 ? t('importQueue.otherActivityPlaceholder') : undefined}
       />
