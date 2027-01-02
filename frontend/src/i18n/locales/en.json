@@ -2993,9 +2993,14 @@
         }
       },
       "groups": {
+        "input": "Input",
         "editing": "Editing"
       },
       "items": {
+        "dictation": {
+          "name": "Dictate",
+          "description": "A short press starts and stops recording in the text field. Hold the keys to record until you let go. Esc discards."
+        },
         "undo": {
           "name": "Undo",
           "description": "Takes back the last step in the route planner, the ruler or the segment editor."
@@ -3004,7 +3009,17 @@
           "name": "Redo",
           "description": "Restores the step that was taken back."
         }
-      }
+      },
+      "dictationOff": "Dictation is not available right now."
+    },
+    "speechLanguage": {
+      "title": "Dictation language",
+      "description": "The language you speak when you dictate text.",
+      "label": "Language",
+      "interface": "Same as the interface",
+      "auto": "Detect automatically",
+      "autoHint": "Skadia may mix up the language of short passages.",
+      "saveFailed": "The language could not be saved."
     }
   },
   "units": {
@@ -17444,5 +17459,37 @@
       "too_many_requests": "Those were many attempts in a short time. Wait a moment.",
       "other": "That did not work. Try again later."
     }
+  },
+  "dictation": {
+    "start": "Dictate",
+    "stop": "Stop recording",
+    "phases": {
+      "recording": "Recording",
+      "recognizing": "recognizing"
+    },
+    "muted": "No sound from the microphone",
+    "noField": "Put the cursor into a text field first.",
+    "unavailable": {
+      "insecure": "The browser only allows the microphone over HTTPS or on localhost.",
+      "loading": "The model for dictation is still loading.",
+      "failed": "Dictation is not working right now."
+    },
+    "microphone": {
+      "denied": "The browser does not let Skadia use the microphone. Allow it in the settings of this site.",
+      "missing": "No microphone found.",
+      "busy": "Another program is using the microphone.",
+      "broken": "The recording could not be started."
+    },
+    "silence": "Recording stopped because nobody spoke for a minute.",
+    "off": "Dictation was switched off. The recording has ended.",
+    "unfinished": {
+      "tooSlow": "The server is too slow for the chosen model. Your recording is still there.",
+      "behind": "The server cannot keep up. The recording has ended but is still there.",
+      "failed": "The rest of the recording was not recognized. It is still there."
+    },
+    "retry": "Try again",
+    "leftover": "This text no longer fitted into the field.",
+    "copy": "Copy",
+    "copyFailed": "The text could not be copied."
   }
 }

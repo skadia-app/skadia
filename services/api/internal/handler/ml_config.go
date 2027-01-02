@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -14,10 +15,19 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/ml"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func validateMLUserSetting(key string, body any) error {
+	if key == "speech_language" {
+		// "interface" follows the user interface, "auto" leaves it to the model.
+		language, _ := body.(string)
+		if language != "interface" && language != "auto" && !slices.Contains(ml.SpeechLanguages, language) {
+			return fmt.Errorf("invalid speech_language")
+		}
+		return nil
+	}
 	if key != "chat_profile" {
 		return nil
 	}
@@ -326,6 +336,7 @@ func (h *Handler) resolveToolAgentProfileMetadata(ctx context.Context, userID st
 // validMLUserSettingKeys is the allowlist of accepted user-level ML setting keys.
 var validMLUserSettingKeys = map[string]bool{
 	"chat_profile":      true,
+	"speech_language":   true,
 	"notify_enrichment": true,
 	"notify_anomaly":    true,
 	"notify_gear":       true,

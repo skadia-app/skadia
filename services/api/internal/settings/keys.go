@@ -676,7 +676,7 @@ var AllKeys = []KeyDef{
 	},
 	// A stored model that no longer exists counts as the default.
 	{
-		Key: SpeechModelKey, Default: SpeechModelOff, Group: "speech",
+		Key: SpeechModelKey, Default: "nano", Group: "speech",
 		Validate: func(v string) error {
 			if v != SpeechModelOff && !slices.Contains(SpeechModels, v) {
 				return fmt.Errorf("%s must be %s or one of %s, got %q", SpeechModelKey, SpeechModelOff, strings.Join(SpeechModels, ", "), v)

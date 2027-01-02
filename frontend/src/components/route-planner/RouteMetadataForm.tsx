@@ -1,3 +1,4 @@
+import { DictationTextarea } from '@/components/dictation/DictationTextarea'
 import { useId, useState, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -265,7 +266,7 @@ export default function RouteMetadataForm({ values, onChange }: Props) {
       {/* Description */}
       <div>
         <label className={labelClass}>{t('routePlanner.metadata.description')}</label>
-        <textarea
+        <DictationTextarea
           value={values.description}
           onChange={e => update({ description: e.target.value })}
           rows={3}

@@ -2993,9 +2993,14 @@
         }
       },
       "groups": {
+        "input": "Entrada",
         "editing": "Edición"
       },
       "items": {
+        "dictation": {
+          "name": "Dictar",
+          "description": "Una pulsación breve inicia y detiene la grabación en el campo de texto. Mantén las teclas para grabar hasta que las sueltes. Esc descarta."
+        },
         "undo": {
           "name": "Deshacer",
           "description": "Deshace el último paso en el planificador, la regla o el editor de segmentos."
@@ -3004,7 +3009,17 @@
           "name": "Rehacer",
           "description": "Recupera el paso deshecho."
         }
-      }
+      },
+      "dictationOff": "El dictado no está disponible en este momento."
+    },
+    "speechLanguage": {
+      "title": "Idioma del dictado",
+      "description": "El idioma que hablas cuando dictas un texto.",
+      "label": "Idioma",
+      "interface": "Como la interfaz",
+      "auto": "Detectar automáticamente",
+      "autoHint": "En fragmentos cortos, Skadia puede confundir el idioma.",
+      "saveFailed": "No se ha podido guardar el idioma."
     }
   },
   "units": {
@@ -17444,5 +17459,37 @@
       "too_many_requests": "Han sido muchos intentos en poco tiempo. Espera un momento.",
       "other": "No ha funcionado. Inténtalo más tarde."
     }
+  },
+  "dictation": {
+    "start": "Dictar",
+    "stop": "Detener la grabación",
+    "phases": {
+      "recording": "Grabando",
+      "recognizing": "reconociendo"
+    },
+    "muted": "No llega sonido del micrófono",
+    "noField": "Pon primero el cursor en un campo de texto.",
+    "unavailable": {
+      "insecure": "El navegador solo permite el micrófono por HTTPS o en localhost.",
+      "loading": "El modelo para el dictado todavía se está cargando.",
+      "failed": "El dictado no funciona en este momento."
+    },
+    "microphone": {
+      "denied": "El navegador no deja que Skadia use el micrófono. Permítelo en los ajustes de este sitio.",
+      "missing": "No se ha encontrado ningún micrófono.",
+      "busy": "Otro programa está usando el micrófono.",
+      "broken": "No se ha podido iniciar la grabación."
+    },
+    "silence": "Grabación terminada porque nadie ha hablado durante un minuto.",
+    "off": "El dictado se ha desactivado. La grabación ha terminado.",
+    "unfinished": {
+      "tooSlow": "El servidor es demasiado lento para el modelo elegido. Tu grabación sigue ahí.",
+      "behind": "El servidor no da abasto. La grabación ha terminado, pero sigue ahí.",
+      "failed": "No se ha reconocido el resto de la grabación. Sigue ahí."
+    },
+    "retry": "Reintentar",
+    "leftover": "Este texto ya no cabía en el campo.",
+    "copy": "Copiar",
+    "copyFailed": "No se pudo copiar el texto."
   }
 }

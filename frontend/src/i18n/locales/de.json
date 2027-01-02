@@ -2993,9 +2993,14 @@
         }
       },
       "groups": {
+        "input": "Eingabe",
         "editing": "Bearbeiten"
       },
       "items": {
+        "dictation": {
+          "name": "Diktieren",
+          "description": "Kurz drücken startet und beendet die Aufnahme im Textfeld. Gedrückt halten nimmt auf, bis du loslässt. Esc verwirft."
+        },
         "undo": {
           "name": "Rückgängig",
           "description": "Nimmt den letzten Schritt im Routenplaner, am Lineal oder im Segment-Editor zurück."
@@ -3004,7 +3009,17 @@
           "name": "Wiederholen",
           "description": "Stellt den zurückgenommenen Schritt wieder her."
         }
-      }
+      },
+      "dictationOff": "Die Spracheingabe ist gerade nicht verfügbar."
+    },
+    "speechLanguage": {
+      "title": "Sprache beim Diktieren",
+      "description": "In welcher Sprache du sprichst, wenn du Text diktierst.",
+      "label": "Sprache",
+      "interface": "Wie die Oberfläche",
+      "auto": "Automatisch erkennen",
+      "autoHint": "Bei kurzen Abschnitten kann Skadia die Sprache verwechseln.",
+      "saveFailed": "Die Sprache konnte nicht gespeichert werden."
     }
   },
   "units": {
@@ -17444,5 +17459,37 @@
       "too_many_requests": "Das waren viele Versuche in kurzer Zeit. Warte einen Moment.",
       "other": "Das hat nicht geklappt. Versuche es später noch einmal."
     }
+  },
+  "dictation": {
+    "start": "Diktieren",
+    "stop": "Aufnahme beenden",
+    "phases": {
+      "recording": "Aufnahme läuft",
+      "recognizing": "wird erkannt"
+    },
+    "muted": "Kein Ton vom Mikrofon",
+    "noField": "Setze den Cursor zuerst in ein Textfeld.",
+    "unavailable": {
+      "insecure": "Der Browser gibt das Mikrofon nur über HTTPS oder auf localhost frei.",
+      "loading": "Das Modell für die Spracheingabe lädt noch.",
+      "failed": "Die Spracheingabe ist gerade gestört."
+    },
+    "microphone": {
+      "denied": "Der Browser lässt Skadia nicht an das Mikrofon. Erlaube es in den Einstellungen dieser Seite.",
+      "missing": "Kein Mikrofon gefunden.",
+      "busy": "Ein anderes Programm benutzt das Mikrofon.",
+      "broken": "Die Aufnahme ließ sich nicht starten."
+    },
+    "silence": "Aufnahme beendet, weil eine Minute lang niemand gesprochen hat.",
+    "off": "Die Spracheingabe wurde ausgeschaltet. Die Aufnahme ist beendet.",
+    "unfinished": {
+      "tooSlow": "Der Server ist für das gewählte Modell zu langsam. Deine Aufnahme ist noch da.",
+      "behind": "Der Server kommt nicht hinterher. Die Aufnahme ist beendet, aber noch da.",
+      "failed": "Der Rest der Aufnahme wurde nicht erkannt. Sie ist noch da."
+    },
+    "retry": "Erneut versuchen",
+    "leftover": "Dieser Text passte nicht mehr in das Feld.",
+    "copy": "Kopieren",
+    "copyFailed": "Der Text konnte nicht kopiert werden."
   }
 }

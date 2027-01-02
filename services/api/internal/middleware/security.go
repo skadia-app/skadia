@@ -42,7 +42,7 @@ func SecurityHeaders(appIsHTTPS func() bool) func(http.Handler) http.Handler {
 			// without a Referer, so a stricter policy breaks the default base
 			// layers. Sensitive responses override this per handler.
 			w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
-			w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+			w.Header().Set("Permissions-Policy", "camera=(), microphone=(self), geolocation=(), payment=(), usb=()")
 			w.Header().Set("X-XSS-Protection", "0")
 
 			if appIsHTTPS() {

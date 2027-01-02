@@ -1,3 +1,4 @@
+import { DictationTextarea } from '@/components/dictation/DictationTextarea'
 import { useEffect, useRef, useId, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft } from 'lucide-react'
@@ -450,7 +451,7 @@ function NewVersionOptionCard({
         <label htmlFor={noteId} className="block text-xs font-medium text-neutral-600 dark:text-neutral-400">
           {t('segmentEdit.change.noteLabel')}
         </label>
-        <textarea
+        <DictationTextarea
           id={noteId}
           rows={2}
           value={draft.note}

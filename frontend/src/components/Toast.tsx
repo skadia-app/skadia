@@ -69,7 +69,11 @@ export function ToastItem({ toast }: ToastItemProps) {
       <div className="flex-1 flex items-start gap-3 min-w-0">
         <div className="min-w-0 flex-1">
           <div className={`${styles.text} font-semibold text-sm`}>{toast.title}</div>
-          {toast.message && <div className={`${styles.text} text-xs mt-1 opacity-90`}>{toast.message}</div>}
+          {toast.message && (
+            <div className={`${styles.text} text-xs mt-1 max-h-40 overflow-y-auto wrap-break-word opacity-90`}>
+              {toast.message}
+            </div>
+          )}
         </div>
         {toast.action && (
           <button

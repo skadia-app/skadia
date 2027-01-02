@@ -63,7 +63,7 @@
 - Ortsmenü — location tag = Standort-Tag, pointer coordinates = Mauskoordinaten, map scale = Kartenmaßstab.
 - Lineal (Karte) — ruler = Lineal, measurement = Messung, measurement point = Messpunkt, leg = Abschnitt, straight line = Luftlinie, along paths = entlang von Wegen, bearing = Richtung, perimeter = Umfang, area (enclosed) = Fläche, elevation profile = Höhenprofil.
 - Fotosuche — graphics card = Grafikkarte, graphics memory = Grafikspeicher, retry = erneuter Versuch.
-- Spracheingabe — dictation = Spracheingabe (diktieren als Verb), speech model = Sprachmodell nur im Systemstatus, sonst „Modell“.
+- Spracheingabe — dictation = Spracheingabe (diktieren als Verb), speech model = Sprachmodell nur im Systemstatus, sonst „Modell“, recording = Aufnahme, recognizing = wird erkannt.
 - GPX-Vorschau — course = Strecke, track = Track, GPX route = GPX-Route, standalone waypoint = freier Wegpunkt.
 - GPX — Als Route speichern · Strecke bereits vorhanden · Trotzdem als Kopie speichern.
 - Kartenmenü — Werkzeuge.

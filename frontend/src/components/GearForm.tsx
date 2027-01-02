@@ -1,3 +1,4 @@
+import { DictationTextarea } from '@/components/dictation/DictationTextarea'
 import { useTranslation } from 'react-i18next'
 import { GEAR_CATEGORY_SCOPES, gearCategoryLabel, type GearCategoryScope } from '@/lib/gearSchemaTypes'
 import { useUser } from '@/providers/UserProvider'
@@ -168,7 +169,7 @@ export default function GearForm(props: GearFormProps) {
       {/* Notes */}
       <div className={fieldClass}>
         <label htmlFor="gear-notes">{t('gearPages.form.notes')}</label>
-        <textarea
+        <DictationTextarea
           id="gear-notes"
           value={fields.notes}
           onChange={e => form.setField('notes', e.target.value)}

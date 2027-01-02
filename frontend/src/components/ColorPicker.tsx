@@ -1,6 +1,7 @@
 import { memo, useRef, useState, useEffect, useEffectEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
+import { NO_DICTATION } from '@/lib/dictation/textField'
 
 export interface ColorPickerProps {
   value: string
@@ -372,6 +373,7 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, mixed, label, class
               }}
               maxLength={7}
               spellCheck={false}
+              {...NO_DICTATION}
               className="w-full px-2 py-1 text-xs font-mono rounded border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 text-neutral-800 dark:text-neutral-200 outline-none focus:border-accent-400 dark:focus:border-accent-DEFAULT uppercase"
               placeholder="#RRGGBB"
             />

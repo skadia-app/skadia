@@ -24,6 +24,9 @@ vi.mock('@/lib/toast', () => ({
   ToastProvider: ({ children }: { children: React.ReactNode }) => children,
 }))
 vi.mock('@/lib/modal', () => ({ ModalProvider: ({ children }: { children: React.ReactNode }) => children }))
+vi.mock('@/components/dictation/DictationProvider', () => ({
+  DictationProvider: ({ children }: { children: React.ReactNode }) => children,
+}))
 vi.mock('@/components/Toast', () => ({ ToastContainer: () => null }))
 vi.mock('@/components/Modal', () => ({ ModalContainer: () => null }))
 vi.mock('@/components/ErrorBoundary', () => ({ default: ({ children }: { children: React.ReactNode }) => children }))

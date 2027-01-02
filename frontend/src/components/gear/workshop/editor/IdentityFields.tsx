@@ -1,3 +1,4 @@
+import { DictationTextarea } from '@/components/dictation/DictationTextarea'
 import { type ReactNode, useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { deepEqual } from '@/lib/deepEqual'
@@ -406,14 +407,15 @@ export function IdentityFields({
               <p className={`mt-1 ${mutedClass}`}>{t('gearZones.componentDetail.presetGearTypeHelp')}</p>
             </div>
           )}
-          <label className={fieldClass}>
-            {t('gearPages.form.notes')}
-            <textarea
+          <div className={fieldClass}>
+            <label htmlFor={`${uid}-notes`}>{t('gearPages.form.notes')}</label>
+            <DictationTextarea
+              id={`${uid}-notes`}
               className={inputClass}
               value={identity.notes ?? ''}
               onChange={e => patch({ notes: e.target.value })}
             />
-          </label>
+          </div>
           <LinksEditor links={identity.links ?? []} inputClass={inputClass} onChange={links => patch({ links })} />
         </Section>
         <Section

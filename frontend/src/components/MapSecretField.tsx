@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { MapLayer } from '@/api/mapLayers'
+import { NO_DICTATION } from '@/lib/dictation/textField'
 import { addressToSave, type MapLayerForm, type SecretProblem, usesSecret } from '@/lib/mapLayerForm'
 import { hasSecretPlaceholder, tileServers } from '@/lib/tileTemplate'
 import { cn } from '@/lib/utils'
@@ -61,6 +62,7 @@ export default function MapSecretField({ id, form, stored, problem, onChange }: 
             autoComplete="off"
             autoCapitalize="none"
             spellCheck={false}
+            {...NO_DICTATION}
             aria-invalid={ambiguous}
             aria-describedby={`${id}-header-hint ${id}-header-problem`}
             className={INPUT}

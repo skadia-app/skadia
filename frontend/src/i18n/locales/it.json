@@ -2993,9 +2993,14 @@
         }
       },
       "groups": {
+        "input": "Inserimento",
         "editing": "Modifica"
       },
       "items": {
+        "dictation": {
+          "name": "Detta",
+          "description": "Una pressione breve avvia e ferma la registrazione nel campo di testo. Tieni premuti i tasti per registrare finché non li lasci. Esc annulla."
+        },
         "undo": {
           "name": "Annulla",
           "description": "Annulla l’ultimo passaggio nel pianificatore, nel righello o nell’editor dei segmenti."
@@ -3004,7 +3009,17 @@
           "name": "Ripeti",
           "description": "Ripristina il passaggio annullato."
         }
-      }
+      },
+      "dictationOff": "La dettatura al momento non è disponibile."
+    },
+    "speechLanguage": {
+      "title": "Lingua della dettatura",
+      "description": "La lingua che parli quando detti un testo.",
+      "label": "Lingua",
+      "interface": "Come l’interfaccia",
+      "auto": "Rileva automaticamente",
+      "autoHint": "Nei passaggi brevi Skadia può confondere la lingua.",
+      "saveFailed": "Non è stato possibile salvare la lingua."
     }
   },
   "units": {
@@ -17444,5 +17459,37 @@
       "too_many_requests": "Sono stati molti tentativi in poco tempo. Attendi un momento.",
       "other": "Non ha funzionato. Riprova più tardi."
     }
+  },
+  "dictation": {
+    "start": "Detta",
+    "stop": "Ferma la registrazione",
+    "phases": {
+      "recording": "Registrazione in corso",
+      "recognizing": "riconoscimento"
+    },
+    "muted": "Nessun suono dal microfono",
+    "noField": "Metti prima il cursore in un campo di testo.",
+    "unavailable": {
+      "insecure": "Il browser consente il microfono solo tramite HTTPS o su localhost.",
+      "loading": "Il modello per la dettatura è ancora in caricamento.",
+      "failed": "La dettatura al momento non funziona."
+    },
+    "microphone": {
+      "denied": "Il browser non lascia usare il microfono a Skadia. Consentilo nelle impostazioni di questo sito.",
+      "missing": "Nessun microfono trovato.",
+      "busy": "Un altro programma sta usando il microfono.",
+      "broken": "Non è stato possibile avviare la registrazione."
+    },
+    "silence": "Registrazione terminata perché nessuno ha parlato per un minuto.",
+    "off": "La dettatura è stata disattivata. La registrazione è terminata.",
+    "unfinished": {
+      "tooSlow": "Il server è troppo lento per il modello scelto. La tua registrazione c’è ancora.",
+      "behind": "Il server non riesce a stare al passo. La registrazione è terminata, ma c’è ancora.",
+      "failed": "Il resto della registrazione non è stato riconosciuto. C’è ancora."
+    },
+    "retry": "Riprova",
+    "leftover": "Questo testo non entrava più nel campo.",
+    "copy": "Copia",
+    "copyFailed": "Non è stato possibile copiare il testo."
   }
 }

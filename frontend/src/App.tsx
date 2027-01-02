@@ -10,6 +10,7 @@ import { ToastProvider, useToast } from '@/lib/toast'
 import { ModalProvider } from '@/lib/modal'
 import ConfirmModal from '@/components/ConfirmModal'
 import Layout from '@/components/Layout'
+import { DictationProvider } from '@/components/dictation/DictationProvider'
 import AuthGuard from '@/components/AuthGuard'
 import { AdminGuard } from '@/components/AdminGuard'
 import { MustChangePasswordGuard } from '@/components/MustChangePasswordGuard'
@@ -231,7 +232,14 @@ export default function App() {
                     <Route element={<AuthGuard />}>
                       <Route element={<UserProviderLayout />}>
                         <Route element={<MustChangePasswordGuard />}>
-                          <Route path="/" element={<Layout />}>
+                          <Route
+                            path="/"
+                            element={
+                              <DictationProvider>
+                                <Layout />
+                              </DictationProvider>
+                            }
+                          >
                             <Route index element={<Navigate to="/dashboard" replace />} />
                             <Route path="dashboard" element={<DashboardPage />} />
                             <Route path="photos" element={<PhotoGalleryPage />} />

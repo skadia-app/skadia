@@ -2993,9 +2993,14 @@
         }
       },
       "groups": {
+        "input": "Saisie",
         "editing": "Édition"
       },
       "items": {
+        "dictation": {
+          "name": "Dicter",
+          "description": "Un appui bref démarre et arrête l’enregistrement dans le champ de texte. Maintiens les touches pour enregistrer jusqu’à ce que tu les relâches. Échap annule."
+        },
         "undo": {
           "name": "Annuler",
           "description": "Annule la dernière étape dans le planificateur, la règle ou l’éditeur de segments."
@@ -3004,7 +3009,17 @@
           "name": "Rétablir",
           "description": "Rétablit l’étape annulée."
         }
-      }
+      },
+      "dictationOff": "La dictée n’est pas disponible pour le moment."
+    },
+    "speechLanguage": {
+      "title": "Langue de la dictée",
+      "description": "La langue que tu parles quand tu dictes du texte.",
+      "label": "Langue",
+      "interface": "Comme l’interface",
+      "auto": "Détecter automatiquement",
+      "autoHint": "Skadia peut se tromper de langue pour les passages courts.",
+      "saveFailed": "La langue n’a pas pu être enregistrée."
     }
   },
   "units": {
@@ -17444,5 +17459,37 @@
       "too_many_requests": "Cela fait beaucoup de tentatives en peu de temps. Patiente un instant.",
       "other": "Cela n’a pas fonctionné. Réessaie plus tard."
     }
+  },
+  "dictation": {
+    "start": "Dicter",
+    "stop": "Arrêter l’enregistrement",
+    "phases": {
+      "recording": "Enregistrement en cours",
+      "recognizing": "reconnaissance"
+    },
+    "muted": "Aucun son du micro",
+    "noField": "Place d’abord le curseur dans un champ de texte.",
+    "unavailable": {
+      "insecure": "Le navigateur n’autorise le micro que via HTTPS ou sur localhost.",
+      "loading": "Le modèle de la dictée est en cours de chargement.",
+      "failed": "La dictée ne fonctionne pas pour le moment."
+    },
+    "microphone": {
+      "denied": "Le navigateur ne laisse pas Skadia utiliser le micro. Autorise-le dans les réglages de ce site.",
+      "missing": "Aucun micro trouvé.",
+      "busy": "Un autre programme utilise le micro.",
+      "broken": "L’enregistrement n’a pas pu démarrer."
+    },
+    "silence": "Enregistrement arrêté, car personne n’a parlé pendant une minute.",
+    "off": "La dictée a été désactivée. L’enregistrement est terminé.",
+    "unfinished": {
+      "tooSlow": "Le serveur est trop lent pour le modèle choisi. Ton enregistrement est encore là.",
+      "behind": "Le serveur ne suit pas. L’enregistrement est terminé, mais il est encore là.",
+      "failed": "Le reste de l’enregistrement n’a pas été reconnu. Il est encore là."
+    },
+    "retry": "Réessayer",
+    "leftover": "Ce texte ne tenait plus dans le champ.",
+    "copy": "Copier",
+    "copyFailed": "Le texte n’a pas pu être copié."
   }
 }

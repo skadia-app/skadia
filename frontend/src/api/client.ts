@@ -4,6 +4,7 @@ import { authSession } from '@/lib/authSession'
 export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api/v1'
 
 interface RequestOptions extends Omit<RequestInit, 'body'> {
+  /** Sent as JSON, except for a Blob, whose bytes go as they are. */
   body?: unknown
   retryAfterRefresh?: boolean
 }
@@ -160,8 +161,9 @@ function doFetch(path: string, options: RequestOptions): Promise<Response> {
     headers['Authorization'] = `Bearer ${token}`
   }
 
+  const binary = options.body instanceof Blob ? options.body : undefined
   if (options.body !== undefined && options.body !== null) {
-    headers['Content-Type'] = 'application/json'
+    headers['Content-Type'] = binary ? 'application/octet-stream' : 'application/json'
   }
 
   // Inject If-Match for write methods that target a previously-cached
@@ -181,7 +183,7 @@ function doFetch(path: string, options: RequestOptions): Promise<Response> {
     ...fetchOptions,
     headers,
     credentials: 'include',
-    body: options.body != null ? JSON.stringify(options.body) : undefined,
+    body: binary ?? (options.body != null ? JSON.stringify(options.body) : undefined),
   })
 }
 

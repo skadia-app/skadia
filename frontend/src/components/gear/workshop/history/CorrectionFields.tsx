@@ -1,3 +1,4 @@
+import { DictationTextarea } from '@/components/dictation/DictationTextarea'
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { WorkshopAssemblyAction, WorkshopEffects, WorkshopOperation } from '@/api/workshop'
@@ -186,6 +187,7 @@ export function CorrectionFields({
     entries: readonly WorkshopOperation[]
   }) {
   const { t } = useTranslation()
+  const noteId = useId()
   const moved = drift && (props.activityLabel?.(drift.activityId) || t('workshop.history.activity.untitled'))
   const timeContext = correctionTimeContext(operation, draft, context, drift, moved)
   const resolved = resolveChangeTime(draft.time, timeContext)
@@ -301,9 +303,10 @@ export function CorrectionFields({
               }
             />
           </label>
-          <label className={fieldClass}>
-            {t('workshop.history.correction.note')}
-            <textarea
+          <div className={fieldClass}>
+            <label htmlFor={noteId}>{t('workshop.history.correction.note')}</label>
+            <DictationTextarea
+              id={noteId}
               className={inputClass}
               rows={2}
               value={service.event.notes ?? ''}
@@ -314,7 +317,7 @@ export function CorrectionFields({
                 })
               }
             />
-          </label>
+          </div>
         </>
       )}
     </div>
@@ -415,6 +418,7 @@ function ActionCorrection({
   }) {
   const { t } = useTranslation()
   const problemId = useId()
+  const noteId = useId()
   const problem = amountProblem(action, amount, setSize)
   return (
     <fieldset className="grid gap-2 rounded-lg border border-neutral-200 p-2 dark:border-neutral-700">
@@ -452,15 +456,16 @@ function ActionCorrection({
         selected={action.taskIds ?? []}
         onChange={taskIds => onChange({ ...action, taskIds })}
       />
-      <label className={fieldClass}>
-        {t('workshop.history.correction.note')}
-        <textarea
+      <div className={fieldClass}>
+        <label htmlFor={noteId}>{t('workshop.history.correction.note')}</label>
+        <DictationTextarea
+          id={noteId}
           className={inputClass}
           rows={2}
           value={action.note ?? ''}
           onChange={event => onChange({ ...action, note: event.target.value })}
         />
-      </label>
+      </div>
     </fieldset>
   )
 }

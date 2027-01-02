@@ -721,6 +721,7 @@ export default function ChatPage() {
 
       {/* Input */}
       <ChatInput
+        conversation={activeSessionId}
         onSend={handleSend}
         onCancel={abortActiveStream}
         disabled={isStreaming}

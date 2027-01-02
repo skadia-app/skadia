@@ -1,3 +1,4 @@
+import { DictationTextarea } from '@/components/dictation/DictationTextarea'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -594,17 +595,21 @@ export default function ActivityQuickEditModal({
               </div>
             </div>
 
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-neutral-500 dark:text-neutral-400">
+            <div>
+              <label
+                htmlFor="activity-quick-edit-description"
+                className="mb-1 block text-xs font-medium text-neutral-500 dark:text-neutral-400"
+              >
                 {t('activityQuickEdit.fields.description')}
-              </span>
-              <textarea
+              </label>
+              <DictationTextarea
+                id="activity-quick-edit-description"
                 value={draft.description}
                 onChange={e => patchDraft({ description: e.target.value })}
                 rows={4}
                 className="w-full resize-y rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-900 outline-none focus:border-accent-400 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
               />
-            </label>
+            </div>
 
             <div className="grid gap-4 md:grid-cols-2">
               <label className="block">

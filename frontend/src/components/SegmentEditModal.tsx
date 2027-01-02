@@ -1,3 +1,4 @@
+import { DictationTextarea } from '@/components/dictation/DictationTextarea'
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -472,7 +473,7 @@ function SegmentEditForm({
             className={AUTH_INPUT_CLASS}
           />
 
-          <textarea
+          <DictationTextarea
             aria-label={t('segmentEdit.fields.description')}
             value={description}
             onChange={e => setDescription(e.target.value)}

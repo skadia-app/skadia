@@ -63,7 +63,7 @@
 - Menu del luogo — location tag = tag di luogo, pointer coordinates = Coordinate del puntatore, map scale = Scala della mappa.
 - Righello (mappa) — ruler = righello, measurement = misurazione, measurement point = punto di misurazione, leg = tratto, straight line = linea d’aria, along paths = lungo i percorsi, bearing = direzione, perimeter = perimetro, area (delimitata) = area, elevation profile = profilo altimetrico.
 - Ricerca di foto — graphics card = scheda grafica, graphics memory = memoria grafica, retry = nuovo tentativo.
-- Dettatura — dictation = dettatura, speech model = modello vocale.
+- Dettatura — dictation = dettatura, speech model = modello vocale, recording = registrazione, recognizing = riconoscimento.
 - Anteprima GPX — course = tracciato, track = traccia, GPX route = percorso GPX, standalone waypoint = punto indipendente.
 - GPX — Salva come percorso · Il tracciato esiste già · Salva comunque una copia.
 - Menu della mappa — Strumenti.
