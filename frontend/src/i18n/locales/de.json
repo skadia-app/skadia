@@ -17245,7 +17245,7 @@
       },
       "connect": {
         "label": "Gesundheitswerte übernehmen",
-        "hint": "Tageswerte, Schlaf, HRV, Gewicht, Fitnessalter und die Tagesverläufe von Puls, Body Battery und Sauerstoffsättigung, so weit sie bei Garmin zurückreichen. Skadia beginnt damit gleich nach dem Verbinden."
+        "hint": "Tageswerte, Schlaf, HRV, Gewicht, Fitnessalter und die Tagesverläufe von Puls, Body Battery und Sauerstoffsättigung, so weit sie bei Garmin zurückreichen. Skadia beginnt damit gleich nach dem Verbinden. „Daten ab“ gilt nur für Aktivitäten."
       },
       "overview": {
         "off": "Gesundheitswerte: ausgeschaltet",

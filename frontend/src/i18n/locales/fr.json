@@ -17245,7 +17245,7 @@
       },
       "connect": {
         "label": "Importer les données de santé",
-        "hint": "Valeurs quotidiennes, sommeil, HRV, poids, âge physique et courbes de la journée (fréquence cardiaque, Body Battery et saturation en oxygène), aussi loin que Garmin remonte. Skadia commence juste après la connexion."
+        "hint": "Valeurs quotidiennes, sommeil, HRV, poids, âge physique et courbes de la journée (fréquence cardiaque, Body Battery et saturation en oxygène), aussi loin que Garmin remonte. Skadia commence juste après la connexion. « Données depuis » ne s’applique qu’aux activités."
       },
       "overview": {
         "off": "Données de santé : désactivées",

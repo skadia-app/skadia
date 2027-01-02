@@ -17245,7 +17245,7 @@
       },
       "connect": {
         "label": "Import health data",
-        "hint": "Daily values, sleep, HRV, weight, fitness age and the curves over the day for heart rate, Body Battery and oxygen saturation, as far back as Garmin has them. Skadia starts right after connecting."
+        "hint": "Daily values, sleep, HRV, weight, fitness age and the curves over the day for heart rate, Body Battery and oxygen saturation, as far back as Garmin has them. Skadia starts right after connecting. “Data from” only applies to activities."
       },
       "overview": {
         "off": "Health data: switched off",

@@ -17245,7 +17245,7 @@
       },
       "connect": {
         "label": "Importa i dati sulla salute",
-        "hint": "Valori giornalieri, sonno, HRV, peso, età fitness e le curve della giornata di frequenza cardiaca, Body Battery e saturazione dell’ossigeno, fin dove arriva Garmin. Skadia inizia subito dopo il collegamento."
+        "hint": "Valori giornalieri, sonno, HRV, peso, età fitness e le curve della giornata di frequenza cardiaca, Body Battery e saturazione dell’ossigeno, fin dove arriva Garmin. Skadia inizia subito dopo il collegamento. «Dati dal» vale solo per le attività."
       },
       "overview": {
         "off": "Dati sulla salute: disattivati",
