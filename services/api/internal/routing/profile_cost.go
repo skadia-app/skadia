@@ -177,9 +177,6 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 		sac = 0 // Unknown SAC values use the untagged penalty.
 	}
 	penalty += c.sac[sac]
-	if c.bike && graph.DecodeBool(tags1, 36) && graph.DecodeIsReverse(tags1) {
-		penalty += reversePenalty(hw)
-	}
 	base := highwayCost*sf.multiplier + penalty + sf.wet
 
 	forestAdd := c.forestAdd(tags2)
@@ -253,19 +250,6 @@ func accessPenalty(access uint8) float32 {
 func footOnlyAccess(tags uint64) bool {
 	bicycle, foot := uint8(graph.DecodeField(tags, 27, 3)), uint8(graph.DecodeField(tags, 30, 3))
 	return bicycle == 2 && (foot == 1 || foot == 7)
-}
-
-func reversePenalty(hw uint8) float32 {
-	switch hw {
-	case 5, 6:
-		return 50
-	case 7, 8:
-		return 30
-	case 9, 10:
-		return 20
-	default:
-		return 4
-	}
 }
 
 func (c *preparedEdgeCosts) forestAdd(tags uint64) float32 {

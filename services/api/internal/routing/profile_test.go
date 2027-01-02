@@ -332,30 +332,22 @@ func TestEdgeCost_AccessFootOnly_BikePenalty(t *testing.T) {
 	}
 }
 
-func TestEdgeCost_OnewayReverse_BikePenalty(t *testing.T) {
-	// primary + oneway + reverse direction
-	tags := encodeTagsFull(&graph.RawTags{
-		Highway: "primary",
-		Oneway:  true,
-	})
-	// Set reverse bit (bit 61)
-	tags |= 1 << 61
-
-	g := testGraph(tags, nil)
-
-	cfg, _ := BuildCostConfig(ProfileConfig{Profile: "trekking"})
-	ecf := cfg.EdgeCost(g.EdgeTags1[0], g.EdgeTags2[0])
-
-	// Without reverse, primary costfactor is 3.0 for trekking
-	tagsNoRev := encodeTagsFull(&graph.RawTags{Highway: "primary", Oneway: true})
-	gFwd := testGraph(tagsNoRev, nil)
-	ecfFwd := cfg.EdgeCost(gFwd.EdgeTags1[0], gFwd.EdgeTags2[0])
-
-	// Reverse penalty for primary = +50
-	diff := ecf.Flat - ecfFwd.Flat
-	if diff < 40 || diff > 60 {
-		t.Errorf("oneway reverse penalty for primary = %f, expected ~50 (rev=%f, fwd=%f)",
-			diff, ecf.Flat, ecfFwd.Flat)
+// The import sets OnewayBicycle where the direction of the street also counts for
+// bikes. Without it, bikes may ride both ways and pay nothing extra.
+func TestEdgeCost_ReleasedContraflowIsNormalRiding(t *testing.T) {
+	const reverse = 1 << 61
+	for _, highway := range []string{"primary", "secondary", "tertiary", "residential", "cycleway"} {
+		released := encodeTagsFull(&graph.RawTags{Highway: highway, Oneway: true})
+		closed := encodeTagsFull(&graph.RawTags{Highway: highway, Oneway: true, OnewayBicycle: true})
+		for _, profile := range []string{"trekking", "mtb", "gravel", "road"} {
+			cost := costsOf(t, ProfileConfig{Profile: profile})
+			if with, against := cost(released, 0), cost(released|reverse, 0); against != with {
+				t.Errorf("%s on %s: %v against the cars, %v with them, want the same", profile, highway, against, with)
+			}
+			if !cost(closed|reverse, 0).Blocked() {
+				t.Errorf("%s on %s: the wrong way in a one-way street is open", profile, highway)
+			}
+		}
 	}
 }
 
@@ -767,7 +759,7 @@ func TestOnewayReverseEdgeCostClosure(t *testing.T) {
 		t.Errorf("trekking profile allowed on reverse vehicle-oneway residential, want blocked")
 	}
 
-	// Bike profile with oneway_bicycle=false: should be ALLOWED (with penalty, not blocked)
+	// Bike profile with oneway_bicycle=false: should be ALLOWED like any other direction
 	residentialTagsNoBike := &graph.RawTags{
 		Highway:       "residential",
 		Oneway:        true,
@@ -778,7 +770,7 @@ func TestOnewayReverseEdgeCostClosure(t *testing.T) {
 	tags2NoBike := graph.EncodeEdgeTags2(residentialTagsNoBike, &graph.RawEnrichment{})
 	trekkingCostNoBike := trekkingCfg.EdgeCost(reverseTags1NoBike, tags2NoBike)
 	if trekkingCostNoBike.Flat >= costBlocked {
-		t.Errorf("trekking profile blocked on reverse residential with oneway_bicycle=false, want allowed (penalized)")
+		t.Errorf("trekking profile blocked on reverse residential with oneway_bicycle=false, want allowed")
 	}
 }
 
