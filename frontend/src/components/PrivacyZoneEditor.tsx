@@ -253,7 +253,7 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
         const updated = [...polygonPointsRef.current]
         updated[idx] = position
         polygonPointsRef.current = updated
-        if (map.isStyleLoaded()) updatePolygonLayer(map, updated, polygonClosedRef.current, colorRef.current)
+        updatePolygonLayer(map, updated, polygonClosedRef.current, colorRef.current)
         if (offsetPinEnabledRef.current) clampPinToPolygon(map, updated)
       },
       onDragEnd: () => {
@@ -405,19 +405,15 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
           if (nearFirstVertex(map, pts, [e.lngLat.lng, e.lngLat.lat])) {
             polygonClosedRef.current = true
             setPolygonClosed(true)
-            if (map.isStyleLoaded()) {
-              updatePolygonLayer(map, pts, true, colorRef.current)
-            }
+            updatePolygonLayer(map, pts, true, colorRef.current)
             return
           }
           const newPt: [number, number] = [e.lngLat.lng, e.lngLat.lat]
           setPolygonPoints(prev => {
             const updated = [...prev, newPt]
             polygonPointsRef.current = updated
-            if (map.isStyleLoaded()) {
-              updatePolygonLayer(map, updated, false, colorRef.current)
-              updateVertexMarkers(map, updated, colorRef.current)
-            }
+            updatePolygonLayer(map, updated, false, colorRef.current)
+            updateVertexMarkers(map, updated, colorRef.current)
             return updated
           })
         }
@@ -431,9 +427,7 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
           if (prev.length < 3) return prev
           polygonClosedRef.current = true
           setPolygonClosed(true)
-          if (map.isStyleLoaded()) {
-            updatePolygonLayer(map, prev, true, colorRef.current)
-          }
+          updatePolygonLayer(map, prev, true, colorRef.current)
           // Place pin at centroid if offset mode is enabled
           if (offsetPinEnabledRef.current && !pinMarkerRef.current) {
             const c = centroid(prev)
@@ -458,31 +452,26 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
   useEffect(() => {
     zoneModeRef.current = zoneMode
     const map = mapRef.current
-    if (!map || !map.isStyleLoaded()) return
+    if (!map) return
 
     setMapEditorCursor(mapContainerRef.current!, 'pze', 'crosshair')
 
-    const apply = () => {
-      setZoneDrawingMode(map, 'zone', zoneMode)
+    setZoneDrawingMode(map, 'zone', zoneMode)
 
-      if (zoneMode === 'circle') {
-        // Remove polygon markers
-        polyMarkersRef.current.forEach(m => m.remove())
-        polyMarkersRef.current = []
-      } else {
-        // Remove circle marker
-        if (markerRef.current) {
-          markerRef.current.remove()
-          markerRef.current = null
-        }
-        // Show existing polygon points
-        updatePolygonLayer(map, polygonPoints, polygonClosed, color)
-        updateVertexMarkers(map, polygonPoints, color)
+    if (zoneMode === 'circle') {
+      // Remove polygon markers
+      polyMarkersRef.current.forEach(m => m.remove())
+      polyMarkersRef.current = []
+    } else {
+      // Remove circle marker
+      if (markerRef.current) {
+        markerRef.current.remove()
+        markerRef.current = null
       }
+      // Show existing polygon points
+      updatePolygonLayer(map, polygonPoints, polygonClosed, color)
+      updateVertexMarkers(map, polygonPoints, color)
     }
-
-    if (map.isStyleLoaded()) apply()
-    else map.once('style.load', apply)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [zoneMode])
 
@@ -492,17 +481,13 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
     if (!map) return
 
     colorRef.current = color
-    const apply = () => {
-      if (zoneMode === 'circle') {
-        updateCircle(map, [lng, lat], radius, color)
-      } else {
-        updatePolygonLayer(map, polygonPoints, polygonClosed, color)
-        // Update vertex marker color
-        updateVertexMarkers(map, polygonPoints, color)
-      }
+    if (zoneMode === 'circle') {
+      updateCircle(map, [lng, lat], radius, color)
+    } else {
+      updatePolygonLayer(map, polygonPoints, polygonClosed, color)
+      // Update vertex marker color
+      updateVertexMarkers(map, polygonPoints, color)
     }
-    if (map.isStyleLoaded()) apply()
-    else map.once('style.load', apply)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [radius, lat, lng, color])
 
@@ -511,16 +496,12 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
     const map = mapRef.current
     if (!map || zoneMode !== 'polygon') return
 
-    const apply = () => {
-      updatePolygonLayer(map, polygonPoints, polygonClosed, color)
-      // Do not recreate markers while a vertex is being dragged;
-      // that would destroy the active drag marker
-      if (!isDraggingVertexRef.current) {
-        updateVertexMarkers(map, polygonPoints, color)
-      }
+    updatePolygonLayer(map, polygonPoints, polygonClosed, color)
+    // Do not recreate markers while a vertex is being dragged;
+    // that would destroy the active drag marker
+    if (!isDraggingVertexRef.current) {
+      updateVertexMarkers(map, polygonPoints, color)
     }
-    if (map.isStyleLoaded()) apply()
-    else map.once('style.load', apply)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [polygonPoints, polygonClosed])
 
@@ -541,9 +522,7 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
       setPinLng(initLng)
       pinLatRef.current = initLat
       pinLngRef.current = initLng
-      const apply = () => syncPinMarker(map, [initLng, initLat])
-      if (map.isStyleLoaded()) apply()
-      else map.once('style.load', apply)
+      syncPinMarker(map, [initLng, initLat])
     } else {
       // Remove pin marker
       if (pinMarkerRef.current) {
@@ -559,7 +538,7 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
     setPolygonClosed(true)
     polygonClosedRef.current = true
     const map = mapRef.current
-    if (map && map.isStyleLoaded()) {
+    if (map) {
       updatePolygonLayer(map, polygonPoints, true, color)
     }
     // If offset pin enabled, place pin at centroid
@@ -569,9 +548,7 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
       setPinLng(c[0])
       pinLatRef.current = c[1]
       pinLngRef.current = c[0]
-      const apply = () => syncPinMarker(map, c)
-      if (map.isStyleLoaded()) apply()
-      else map.once('style.load', apply)
+      syncPinMarker(map, c)
     }
   }
 
@@ -581,7 +558,7 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
     polygonClosedRef.current = false
     polygonPointsRef.current = []
     const map = mapRef.current
-    if (map && map.isStyleLoaded()) {
+    if (map) {
       updatePolygonLayer(map, [], false, color)
       polyMarkersRef.current.forEach(m => m.remove())
       polyMarkersRef.current = []

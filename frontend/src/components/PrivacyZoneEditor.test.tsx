@@ -329,6 +329,25 @@ describe('zone drawing on the map', () => {
     expect(instance.remove).toHaveBeenCalledOnce()
   })
 
+  it.each(['zone', 'dialog'] as const)('follows changes in the %s editor while tiles are still loading', kind => {
+    if (kind === 'zone') {
+      render(<ZoneEditor value={{ mode: 'circle', center: [20, 10], radiusM: 300 }} onChange={vi.fn()} />)
+    } else editor()
+    load()
+    const instance = map()
+    instance.loaded = false
+    const prefix = kind === 'zone' ? 'ze' : 'zone'
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '500' } })
+    expect(instance.getSource(`${prefix}-circle`)?.data).toEqual(circlePolygon([20, 10], 500))
+    fireEvent.click(screen.getByRole('button', { name: /\.polygon$/ }))
+    expect(instance.setLayoutProperty).toHaveBeenCalledWith(`${prefix}-circle-border`, 'visibility', 'none')
+    clickMap(21, 11)
+    expect(instance.getSource(`${prefix}-polygon`)?.data).toEqual({
+      type: 'FeatureCollection',
+      features: [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [[21, 11]] } }],
+    })
+  })
+
   it('restores a drawn cutout together with the outer ring', () => {
     const ring = [
       [20, 10],
