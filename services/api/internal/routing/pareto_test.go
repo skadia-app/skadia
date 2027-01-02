@@ -208,7 +208,7 @@ func (r *tinyTestReader) NearestNode(_, _ float64) (uint64, float64, bool) {
 	panic("tinyTestReader: NearestNode not implemented")
 }
 
-func (r *tinyTestReader) FindNearestEdge(_, _ float64, _ func(uint64) bool) (graph.EdgeProjection, bool) {
+func (r *tinyTestReader) FindNearestEdge(_, _ float64, _ func(tags1, tags2 uint64) bool) (graph.EdgeProjection, bool) {
 	panic("tinyTestReader: FindNearestEdge not implemented")
 }
 

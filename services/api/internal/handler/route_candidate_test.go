@@ -41,7 +41,7 @@ func (m *mockGraphReader) ForEachEdge(_ uint64, _ func(routing.EdgeView))   {}
 func (m *mockGraphReader) ForEachInEdge(_ uint64, _ func(routing.EdgeView)) {}
 func (m *mockGraphReader) NodeCoord(_ uint64) (int32, int32, int32)         { return 0, 0, 0 }
 func (m *mockGraphReader) NearestNode(_, _ float64) (uint64, float64, bool) { return 0, 0, false }
-func (m *mockGraphReader) FindNearestEdge(_, _ float64, _ func(uint64) bool) (graph.EdgeProjection, bool) {
+func (m *mockGraphReader) FindNearestEdge(_, _ float64, _ func(tags1, tags2 uint64) bool) (graph.EdgeProjection, bool) {
 	return graph.EdgeProjection{}, false
 }
 func (m *mockGraphReader) EdgeElevProfile(_ uint64) ([]int32, []uint16) { return nil, nil }

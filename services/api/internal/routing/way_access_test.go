@@ -282,3 +282,62 @@ func TestRoute_PushesBikesOnlyForShortWays(t *testing.T) {
 		})
 	}
 }
+
+// A place belongs on the nearest way the profile may use, and all tags of the way count.
+func TestSnapToEdge_FollowsTheAccessRule(t *testing.T) {
+	// The first way is the nearest one. The second one is a road beside it.
+	waysAt := func(t *testing.T, near graph.RawTags, roadM float64) *UnifiedRouter {
+		t.Helper()
+		lat := 47 + roadM/111_195
+		g := makeTestGraph([][3]float64{{47, 11, 5000}, {47, 11.002, 5000}, {lat, 11, 5000}, {lat, 11.002, 5000}}, [][4]int{
+			{0, 1, 15_200, 0}, {1, 0, 15_200, 0},
+			{2, 3, 15_200, int(graph.HighwayResidential)}, {3, 2, 15_200, int(graph.HighwayResidential)},
+		})
+		tags1, tags2 := graph.EncodeOSMTags(&near), graph.EncodeEdgeTags2(&near, &graph.RawEnrichment{})
+		for edge := range 2 {
+			g.EdgeTags1[edge], g.EdgeTags2[edge] = tags1, tags2
+		}
+		return newTestRouter(g)
+	}
+	bike := ProfileConfig{Profile: "trekking"}
+	climber := ProfileConfig{Profile: "hiking", MaxViaFerrata: new(3)}
+	viaFerrata := func(scale string) graph.RawTags {
+		return graph.RawTags{Highway: "via_ferrata", ViaFerrataScale: scale}
+	}
+	for _, tc := range []struct {
+		name    string
+		near    graph.RawTags
+		roadM   float64
+		profile ProfileConfig
+		onRoad  bool
+	}{
+		{"open path", graph.RawTags{Highway: "path"}, 10, bike, false},
+		{"private way", graph.RawTags{Highway: "track", Access: "private"}, 60, bike, true},
+		{"private way released for bikes", graph.RawTags{Highway: "track", Access: "private", Bicycle: "yes"}, 60, bike, false},
+		{"bikes not allowed, open to walkers", graph.RawTags{Highway: "footway", Bicycle: "no"}, 10, bike, false},
+		{"closed to bikes and walkers", graph.RawTags{Highway: "footway", Bicycle: "no", Foot: "no"}, 10, bike, true},
+		{"main road with a sidewalk, no bikes", graph.RawTags{Highway: "primary", Bicycle: "no", Sidewalk: "both"}, 60, bike, false},
+		{"main road without a sidewalk, no bikes", graph.RawTags{Highway: "primary", Bicycle: "no"}, 60, bike, true},
+		{"walkers not allowed", graph.RawTags{Highway: "path", Foot: "no"}, 60, climber, true},
+		{"via ferrata within the limit", viaFerrata("2"), 60, climber, false},
+		{"via ferrata above the limit", viaFerrata("5"), 60, climber, true},
+		{"via ferrata without a grade", viaFerrata(""), 60, climber, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := BuildCostConfig(tc.profile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ve, err := waysAt(t, tc.near, tc.roadM).snapToEdge(47, 11.001, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if onRoad := ve.GlobalA >= 2; onRoad != tc.onRoad {
+				t.Errorf("place on the road: %v, want %v", onRoad, tc.onRoad)
+			}
+			if ve.CostA >= costBlocked || ve.CostB >= costBlocked {
+				t.Errorf("costs %v and %v to the ends of a usable way", ve.CostA, ve.CostB)
+			}
+		})
+	}
+}

@@ -154,7 +154,7 @@ func (m *buildRouteReaderMock) LandmarkDistsPageInto(_ LandmarkSetID, _ uint32, 
 func (m *buildRouteReaderMock) LandmarkMeta() *graph.LandmarkMetaData { return nil }
 func (m *buildRouteReaderMock) GraphAt(_, _ float64) *graph.Graph     { return nil }
 func (m *buildRouteReaderMock) HasTilesFor(_, _, _, _ float64) bool   { return false }
-func (m *buildRouteReaderMock) FindNearestEdge(_, _ float64, _ func(uint64) bool) (graph.EdgeProjection, bool) {
+func (m *buildRouteReaderMock) FindNearestEdge(_, _ float64, _ func(tags1, tags2 uint64) bool) (graph.EdgeProjection, bool) {
 	return graph.EdgeProjection{}, false
 }
 
