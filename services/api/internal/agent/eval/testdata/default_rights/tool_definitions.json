@@ -3199,7 +3199,7 @@
   },
   "search_photos_by_content": {
     "name": "search_photos_by_content",
-    "description": "Search the user's activity photos by visual content using text embeddings.",
+    "description": "Search the user's activity photos by visual content using text embeddings. Returns the closest photos, best first, even if none shows the subject. similarity only orders them and is normally low.",
     "input_schema": {
       "type": "object",
       "properties": {

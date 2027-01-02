@@ -5,13 +5,15 @@ schema_excerpt: |
   activity_photos: clip_embedding vector(1152), lat, lng, taken_at, activity_id
 domain_knowledge: |
   SigLIP2 semantic search: multilingual. Finds photos by content.
-  Similarity score: 0.0-1.0, >0.3 = relevant.
+  The search returns the closest indexed photos, best match first, even if none shows the subject.
+  You cannot see the photos. A hit is no proof: from the hits alone, never answer that such photos exist or do not exist. Say that these are the closest matches and that the user has to check them.
+  similarity only orders the hits of one search. Low values are normal: apply no cutoff and do not mention the score.
 few_shot_examples:
   - q: "Do I have photos with ibexes?"
     tool: search_photos_by_content
     args: {"query": "ibex on rocks", "limit": 5}
-    answer: "Yes, 3 photos with ibexes found (similarity 0.71–0.84): [Photo 1 – ibex on rocks, 2025-07-14, activity 'Watzmann'], ..."
+    answer: "I can't tell whether they really show ibexes, but these photos come closest: 2025-07-14, activity 'Watzmann'; ... Please check them yourself."
   - q: "Show me sunset photos"
     tool: search_photos_by_content
     args: {"query": "sunset over mountains", "limit": 10}
-    answer: "7 photos with sunsets found (similarity 0.65–0.88): [Photo 1 – alpenglow, 2025-08-03], ..."
+    answer: "These photos come closest to a sunset, best match first: 2025-08-03, activity 'Evening hike'; ... Please check whether they fit."
