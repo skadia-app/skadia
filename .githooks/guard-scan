@@ -1647,6 +1647,16 @@ STRIP_RUNNER_HOME_SED='s#/hom[e]/runne[r]/# #g'
 # Package registry and release download URLs are not private file names.
 NPM_URL_SED='s#https://registry\.npmjs\.org/(@[A-Za-z0-9._-]+/)?[A-Za-z0-9._-]+/-/[A-Za-z0-9._-]+\.tgz([^[:alnum:]_.-]|$)# \2#g'
 RELEASE_URL_SED='s#https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/releases/download/[A-Za-z0-9._${}-]+/[A-Za-z0-9._${}-]+\.(tar\.gz|tgz|zip)([^[:alnum:]_.-]|$)# \2#g'
+# Addresses of official weather and flood data that the list of notice sources
+# may name. Only these complete addresses, each directly between double quotes,
+# and only in this file are no private file names.
+NOTICE_SOURCES_PATH='services/api/internal/geonotice/sources.json'
+NOTICE_SOURCE_URL_RE='https://opendata[.]dwd[.]de/weather/alerts/cap/COMMUNEUNION_EVENT_STAT/Z_CAP_C_EDZW_LATEST_PVW_STATUS_PREMIUMEVENT_COMMUNEUNION_DE[.]zip'
+NOTICE_SOURCE_URL_RE+='|https://www[.]dwd[.]de/DE/leistungen/opendata/help/warnungen/cap_dwd_profile_de_pdf_2_1_14[.]pdf[?]__blob=publicationFile&v=3'
+NOTICE_SOURCE_URL_RE+='|https://www[.]dwd[.]de/DE/leistungen/opendata/help/warnungen/cap_dwd_implementation_notes_de_pdf[.]pdf[?]__blob=publicationFile&v=5'
+NOTICE_SOURCE_URL_RE+='|https://www[.]dwd[.]de/DE/leistungen/opendata/help/warnungen/dwd_warnings_products_overview_de_pdf[.]pdf[?]__blob=publicationFile&v=7'
+NOTICE_SOURCE_URL_RE+='|https://sg[.]geodatenzentrum[.]de/web_public/gdz/datenquellen/datenquellen_hochwasseratlas[.]pdf'
+NOTICE_SOURCE_URL_SED="s#\"($NOTICE_SOURCE_URL_RE)\"#\"\"#g"
 TOKEN_CLEANUP_SED="s/^[^[:alnum:]_.${HB}-]+//; s/[^[:alnum:]_${HB}-]+\$//"
 
 # commit-message profile.
@@ -4330,10 +4340,10 @@ scan_changes() {
     # 10 e-mail-exempt path 11 added/modified/type-changed (staged and range)
     # 12 new local-only path 13 size-exempt basename 14 lock file
     # 15 opaque-run allowlist 16 media sign-off list 17 denied path
-    # 18 local path in the file name
-    # The 18 flag positions are not the 15 regex classes below (pc.1 to
+    # 18 local path in the file name 19 list of notice sources
+    # The 19 flag positions are not the 15 regex classes below (pc.1 to
     # pc.15). Flag 3 combines classes 3, 4 and 5, flag 4 classes 4, 5 and 6;
-    # flags 7, 8 and 16 come from fixed names, flag 11 from the status and
+    # flags 7, 8, 16 and 19 come from fixed names, flag 11 from the status and
     # flag 15 from the opaque-run allowlist; from class 7 on the numbers
     # shift (class 7 is flag 5, class 8 flag 6, classes 9 to 12 flags 9, 10,
     # 12 and 13, class 13 flag 14, class 14 flag 17, class 15 flag 18). The
@@ -4379,7 +4389,8 @@ scan_changes() {
     fi
     read_opaque_allowlist > "$W/opaque.allow"
     read_filename_template_allowlist
-    FC="$W/fclass.tsv" xawk -F '\t' -v OFS='\t' -v mode="$MODE" -v signoff="$MEDIA_SIGNOFF_PATH" '
+    FC="$W/fclass.tsv" xawk -F '\t' -v OFS='\t' -v mode="$MODE" -v signoff="$MEDIA_SIGNOFF_PATH" \
+        -v notices="$NOTICE_SOURCES_PATH" '
         BEGIN { for (i = 1; i <= 15; i++) cls[ARGV[i]] = i }
         FILENAME == ARGV[16] {
             if (substr($0, length($0)) == "/") oprefix[++nop] = $0
@@ -4408,7 +4419,8 @@ scan_changes() {
             so = ($11 == signoff) ? 1 : 0
             dn = h[14, r] ? 1 : 0
             lp = h[15, r] ? 1 : 0
-            flags = g t p w a d n y j e s pn sx lk oa so dn lp
+            ns = ($11 == notices) ? 1 : 0
+            flags = g t p w a d n y j e s pn sx lk oa so dn lp ns
             print $1, $2, flags, $11 > ENVIRON["FC"]
             print $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, flags, $11
         }
@@ -4847,12 +4859,12 @@ scan_changes() {
         select_records c5 -E -i -e "$SENSITIVE_FILENAME_PREFILTER_RE"
         : > "$W/h5"
         if [ -s "$W/c5.r" ]; then
-            xawk -F '\t' 'FILENAME == ARGV[1] { n[FNR] = substr($4, 7, 1); y[FNR] = substr($4, 8, 1); next }
+            xawk -F '\t' 'FILENAME == ARGV[1] { n[FNR] = substr($4, 7, 1); y[FNR] = substr($4, 8, 1); s[FNR] = substr($4, 19, 1); next }
                   FILENAME == ARGV[2] { r[FNR] = $0; next }
-                  { g = "O"; if (n[r[FNR]] == "1") g = "N"; else if (y[r[FNR]] == "1") g = "Y"; print g "\t" $0 }' \
+                  { g = "O"; if (n[r[FNR]] == "1") g = "N"; else if (y[r[FNR]] == "1") g = "Y"; else if (s[r[FNR]] == "1") g = "S"; print g "\t" $0 }' \
                 "$W/lines.cls" "$W/c5.r" "$W/c5.t" > "$W/c5.p"
             xsed -E -e "/^N${TAB}/ $NPM_URL_SED" -e "/^Y${TAB}/ $RELEASE_URL_SED" \
-                -e "s/^[NYO]${TAB}//" "$W/c5.p" > "$W/c5.u"
+                -e "/^S${TAB}/ $NOTICE_SOURCE_URL_SED" -e "s/^[NYSO]${TAB}//" "$W/c5.p" > "$W/c5.u"
             # Standalone diffs do not prove the source context before a
             # hunk. Keep their strict filename classification unchanged.
             if [ "$MODE" != "diff" ]; then
