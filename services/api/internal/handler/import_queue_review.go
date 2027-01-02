@@ -4,12 +4,15 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"slices"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/phototour"
 )
 
 // queueActivityKey names the metadata field with the activity an item is about.
@@ -30,13 +33,18 @@ func (h *Handler) importQueueReviews(ctx context.Context, userID, status string)
 	if err != nil {
 		return nil, err
 	}
-	var activityIDs []string
+	var activityIDs, suggestedIDs []string
 	for _, item := range items {
 		if id := queueActivityID(item); id != "" {
 			activityIDs = append(activityIDs, id)
 		}
+		suggestedIDs = append(suggestedIDs, suggestedActivityIDs(item)...)
 	}
 	activities, err := h.DB.ActivityPreviews(ctx, userID, activityIDs)
+	if err != nil {
+		return nil, err
+	}
+	tours, err := h.DB.PhotoToursOf(ctx, userID, suggestedIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -48,8 +56,61 @@ func (h *Handler) importQueueReviews(ctx context.Context, userID, status string)
 			reviews[i].Activity = activity
 			reviews[i].Settled = openSportQuestion(item) && settled[activity.ID]
 		}
+		addPhotoSuggestions(reviews[i].Metadata, suggestedActivityIDs(item), tours)
 	}
 	return reviews, nil
+}
+
+// suggestedActivityIDs returns the activities stored with a question about a
+// photo, the most likely one first. Old questions name them in another place.
+func suggestedActivityIDs(item database.ImportQueueItem) []string {
+	if item.QueueType != "image_ambiguous" {
+		return nil
+	}
+	var ids []string
+	stored, _ := item.Metadata["candidate_ids"].([]any)
+	for _, raw := range stored {
+		if id, _ := raw.(string); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	candidates, _ := item.Metadata["ambiguous_candidates"].([]any)
+	for _, raw := range candidates {
+		candidate, _ := raw.(map[string]any)
+		if id, _ := candidate["activity_id"].(string); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// photoSuggestion is a tour that a photo may belong to. Its times are meant in
+// its time zone.
+type photoSuggestion struct {
+	ActivityID    string    `json:"activity_id"`
+	ActivityTitle string    `json:"activity_title"`
+	StartedAt     time.Time `json:"started_at"`
+	Timezone      string    `json:"timezone"`
+}
+
+// addPhotoSuggestions names the tours that the suggested activities belong to
+// today, each once. Activities that are gone are left out.
+func addPhotoSuggestions(metadata map[string]any, activityIDs []string, tours map[string]phototour.Tour) {
+	var ids []string
+	var suggestions []photoSuggestion
+	for _, id := range activityIDs {
+		tour, ok := tours[id]
+		if !ok || slices.Contains(ids, tour.Main.ID) {
+			continue
+		}
+		ids = append(ids, tour.Main.ID)
+		suggestions = append(suggestions, photoSuggestion{
+			ActivityID: tour.Main.ID, ActivityTitle: tour.Main.Title, StartedAt: tour.Main.Window.Start.UTC(), Timezone: tour.ZoneName,
+		})
+	}
+	if len(ids) > 0 {
+		metadata["candidate_ids"], metadata["ambiguous_candidates"] = ids, suggestions
+	}
 }
 
 func openSportQuestion(item database.ImportQueueItem) bool {

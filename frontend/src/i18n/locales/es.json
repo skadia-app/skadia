@@ -240,6 +240,7 @@
     "pendingCount_one": "{{count}} elemento espera revisión.",
     "pendingCount_other": "{{count}} elementos esperan revisión.",
     "activitySearchPlaceholder": "Buscar actividad...",
+    "otherActivityPlaceholder": "Buscar otra actividad...",
     "selectActivityPlaceholder": "Seleccionar actividad...",
     "possibleActivities": "Actividades posibles:",
     "duplicateOf": "Posible duplicado de",
@@ -247,7 +248,7 @@
     "noFilename": "No hay nombre de archivo disponible",
     "itemTypes": {
       "image_no_exif": "Falta fecha de captura",
-      "image_ambiguous": "Imagen - varias actividades",
+      "image_ambiguous": "Imagen - elegir actividad",
       "image_no_match": "Imagen sin actividad",
       "pdf_untyped": "PDF sin categoría",
       "duplicate": "Posible duplicado",

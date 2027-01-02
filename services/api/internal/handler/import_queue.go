@@ -66,6 +66,7 @@ type importQueueReview struct {
 	Settled bool `json:"settled,omitempty"`
 }
 
+// queueReview returns the item without what it refers to, see importQueueReviews.
 func queueReview(item database.ImportQueueItem) importQueueReview {
 	meta := make(map[string]any)
 	switch item.QueueType {
@@ -88,32 +89,6 @@ func queueReview(item database.ImportQueueItem) importQueueReview {
 			if value, ok := item.Metadata[key].(bool); ok {
 				meta[key] = value
 			}
-		}
-	case "image_ambiguous":
-		ids, _ := item.Metadata["candidate_ids"].([]any)
-		var candidateIDs []string
-		for _, id := range ids {
-			if value, ok := id.(string); ok {
-				candidateIDs = append(candidateIDs, value)
-			}
-		}
-		if len(candidateIDs) > 0 {
-			meta["candidate_ids"] = candidateIDs
-		}
-		candidates, _ := item.Metadata["ambiguous_candidates"].([]any)
-		var choices []map[string]string
-		for _, raw := range candidates {
-			candidate, _ := raw.(map[string]any)
-			id, _ := candidate["activity_id"].(string)
-			if id == "" {
-				continue
-			}
-			title, _ := candidate["activity_title"].(string)
-			startedAt, _ := candidate["started_at"].(string)
-			choices = append(choices, map[string]string{"activity_id": id, "activity_title": title, "started_at": startedAt})
-		}
-		if len(choices) > 0 {
-			meta["ambiguous_candidates"] = choices
 		}
 	}
 	return importQueueReview{

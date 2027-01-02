@@ -240,6 +240,7 @@
     "pendingCount_one": "{{count}} elemento attende la revisione.",
     "pendingCount_other": "{{count}} elementi attendono la revisione.",
     "activitySearchPlaceholder": "Cerca attività...",
+    "otherActivityPlaceholder": "Cerca un'altra attività...",
     "selectActivityPlaceholder": "Seleziona attività...",
     "possibleActivities": "Attività possibili:",
     "duplicateOf": "Possibile duplicato di",
@@ -247,7 +248,7 @@
     "noFilename": "Nessun nome file disponibile",
     "itemTypes": {
       "image_no_exif": "Data di acquisizione mancante",
-      "image_ambiguous": "Immagine - più attività",
+      "image_ambiguous": "Immagine - scegli un'attività",
       "image_no_match": "Immagine senza attività",
       "pdf_untyped": "PDF senza categoria",
       "duplicate": "Possibile duplicato",

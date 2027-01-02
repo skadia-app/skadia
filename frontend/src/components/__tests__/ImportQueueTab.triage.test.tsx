@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
@@ -61,6 +61,13 @@ const queueItem = (id: string, item_type: ImportQueueItem['item_type'], fields: 
   ...fields,
 })
 
+const suggestion = (activity_id: string, activity_title: string, timezone: string) => ({
+  activity_id,
+  activity_title,
+  started_at: '2031-05-04T20:30:00Z',
+  timezone,
+})
+
 function renderQueue(items: ImportQueueItem[]) {
   mocks.fetchImportQueue.mockResolvedValue(items)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -72,7 +79,7 @@ function renderQueue(items: ImportQueueItem[]) {
       </QueryClientProvider>
     ),
   })
-  return { invalidate }
+  return { invalidate, queryClient }
 }
 
 describe('ImportQueueTab triage', () => {
@@ -173,6 +180,66 @@ describe('ImportQueueTab triage', () => {
       type: 'info',
       title: 'This photo has been assigned or discarded in the meantime.',
     })
+  })
+
+  it('suggests tours with their local time and always offers the search', async () => {
+    vi.mocked(fetchActivities).mockResolvedValue({
+      activities: [{ id: 'hike', title: 'Synthetic hike', sport_type: 'hiking', started_at: '2031-05-04T09:00:00Z' }],
+    } as never)
+    renderQueue([
+      queueItem('photo', 'image_ambiguous', {
+        metadata: {
+          ambiguous_candidates: [suggestion('ride', 'Synthetic ride', 'Asia/Tokyo'), suggestion('run', '', 'UTC')],
+        },
+      }),
+    ])
+
+    const suggestions = await screen.findByRole('group', { name: 'Possible activities:' })
+    const ride = within(suggestions).getByRole('button', { name: /^Synthetic ride.*05\/05\/2031, 05:30 AM$/ })
+    const run = within(suggestions).getByRole('button', { name: /^Untitled.*05\/04\/2031, 08:30 PM$/ })
+    expect(screen.getAllByText('Image - choose an activity')).not.toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'Assign' })).toBeDisabled()
+    fireEvent.click(run)
+    fireEvent.click(ride)
+    expect(ride).toHaveAttribute('aria-pressed', 'true')
+    expect(run).toHaveAttribute('aria-pressed', 'false')
+
+    const search = screen.getByRole('textbox', { name: 'Search another activity...' })
+    fireEvent.focus(search)
+    fireEvent.click(await screen.findByRole('button', { name: /Synthetic hike/ }))
+    expect(search).toHaveValue('Synthetic hike')
+    expect(ride).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByRole('button', { name: /Synthetic hike/ })).not.toBeInTheDocument()
+
+    // A suggestion replaces what was found, and the other way round.
+    fireEvent.click(ride)
+    expect(search).toHaveValue('')
+    fireEvent.change(search, { target: { value: 'hike' } })
+    fireEvent.click(await screen.findByRole('button', { name: /Synthetic hike/ }))
+    mocks.assignQueueItem.mockResolvedValue({})
+    fireEvent.click(screen.getByRole('button', { name: 'Assign' }))
+    await waitFor(() => expect(mocks.assignQueueItem).toHaveBeenCalledWith('photo', 'hike'))
+  })
+
+  it('forgets a chosen suggestion that is gone when the list loads again', async () => {
+    const photo = (...suggestions: ReturnType<typeof suggestion>[]) =>
+      queueItem('photo', 'image_ambiguous', { metadata: { ambiguous_candidates: suggestions } })
+    const ride = suggestion('ride', 'Synthetic ride', 'UTC')
+    const run = suggestion('run', 'Synthetic run', 'UTC')
+    const { queryClient } = renderQueue([photo(ride, run)])
+    fireEvent.click(await screen.findByRole('button', { name: /Synthetic ride/ }))
+    const assign = screen.getByRole('button', { name: 'Assign' })
+    expect(assign).toBeEnabled()
+
+    mocks.fetchImportQueue.mockResolvedValue([photo(run)])
+    await act(() => queryClient.invalidateQueries())
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Synthetic ride/ })).not.toBeInTheDocument())
+    expect(assign).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: /Synthetic run/ }))
+    mocks.assignQueueItem.mockResolvedValue({})
+    fireEvent.click(assign)
+    await waitFor(() => expect(mocks.assignQueueItem).toHaveBeenCalledWith('photo', 'run'))
   })
 
   it('removes a photo that can no longer be discarded', async () => {

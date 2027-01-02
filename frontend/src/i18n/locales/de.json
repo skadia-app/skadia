@@ -240,6 +240,7 @@
     "pendingCount_one": "{{count}} Eintrag wartet auf Bearbeitung.",
     "pendingCount_other": "{{count}} Einträge warten auf Bearbeitung.",
     "activitySearchPlaceholder": "Aktivität suchen...",
+    "otherActivityPlaceholder": "Andere Aktivität suchen...",
     "selectActivityPlaceholder": "Aktivität auswählen...",
     "possibleActivities": "Mögliche Aktivitäten:",
     "duplicateOf": "Mögliches Duplikat von",
@@ -247,7 +248,7 @@
     "noFilename": "Kein Dateiname verfügbar",
     "itemTypes": {
       "image_no_exif": "Kein Aufnahmedatum",
-      "image_ambiguous": "Bild - mehrere Aktivitäten",
+      "image_ambiguous": "Bild - Aktivität wählen",
       "image_no_match": "Bild ohne Aktivität",
       "pdf_untyped": "PDF ohne Kategorie",
       "duplicate": "Mögliches Duplikat",
