@@ -23,7 +23,10 @@ import (
 // healthAccount is one whose Garmin account has health values.
 type healthAccount struct {
 	*account
-	health    garmintest.Health
+	health garmintest.Health
+	// curves are the values over a day in Garmin, by kind and day. send has the
+	// server answer with them.
+	curves    map[database.GarminHealthKind]map[string][]int
 	today     time.Time
 	published int // how often the readiness was to be computed again
 	// kept are the values stored before days passed, as stored lists them.
@@ -35,6 +38,10 @@ type healthAccount struct {
 func newHealthAccount(t *testing.T, n int) *healthAccount {
 	t.Helper()
 	a := &healthAccount{account: newAccount(t, n), health: garmintest.Health{FitnessAge: map[string]float64{}}}
+	a.curves = map[database.GarminHealthKind]map[string][]int{}
+	for _, kind := range database.GarminCurves {
+		a.curves[kind] = map[string][]int{}
+	}
 	t.Cleanup(func() {
 		_, _ = a.owner.Exec(context.Background(), `DELETE FROM background_jobs WHERE user_id = $1`, a.user)
 	})
@@ -62,8 +69,57 @@ func switchAll(c *database.GarminConnection, on bool) {
 
 func (a *healthAccount) day(ago int) string { return a.today.AddDate(0, 0, -ago).Format(time.DateOnly) }
 
+// send gives Garmin the values of the account.
+func (a *healthAccount) send() {
+	a.health.Pulse, a.health.BodyBattery, a.health.Oxygen = nil, nil, nil
+	for kind, days := range a.curves {
+		for day, values := range days {
+			var readings []garmintest.Reading
+			for i, v := range values {
+				readings = append(readings, garmintest.Reading{At: parseDay(day).Add(10*time.Hour + time.Duration(i)*3*time.Minute), Value: new(float64(v))})
+			}
+			switch kind {
+			case database.GarminPulse:
+				a.health.Pulse = append(a.health.Pulse, garmintest.PulseOf(day, readings...))
+			case database.GarminBodyBattery:
+				a.health.BodyBattery = append(a.health.BodyBattery, garmintest.BodyBatteryOf(day, readings...))
+			case database.GarminOxygen:
+				a.health.Oxygen = append(a.health.Oxygen, garmintest.OxygenOf(day, readings...))
+			}
+		}
+	}
+	a.garmin.SetHealth("key", a.health)
+}
+
+// curve gives Garmin values over these days, and names them in the list of days.
+func (a *healthAccount) curve(kind database.GarminHealthKind, ago ...int) {
+	for _, n := range ago {
+		a.curves[kind][a.day(n)] = []int{60 + n%30, 61 + n%30}
+	}
+	a.name(kind, ago...)
+}
+
+// name has the list of days name a value of a kind for these days.
+func (a *healthAccount) name(kind database.GarminHealthKind, ago ...int) {
+	for _, n := range ago {
+		i := slices.IndexFunc(a.health.Days, func(d garminapi.DailySummary) bool { return d.CalendarDate == a.day(n) })
+		if i < 0 {
+			i, a.health.Days = len(a.health.Days), append(a.health.Days, garminapi.DailySummary{CalendarDate: a.day(n)})
+		}
+		switch d := &a.health.Days[i]; kind {
+		case database.GarminPulse:
+			d.HeartRate = &garminapi.HeartRateV2{RestingValue: new(float64(45 + n%10))}
+		case database.GarminBodyBattery:
+			d.BodyBattery = &garminapi.BodyBatteryV2{MaxValue: new(90.0)}
+		case database.GarminOxygen:
+			d.PulseOx = &garminapi.PulseOxV2{AvgValue: new(96.0)}
+		}
+	}
+	a.send()
+}
+
 // wear gives Garmin values of a watch for these days, counted back from today.
-// A day without a pulse has no resting one.
+// A day without a pulse has no resting one, and no curves either.
 func (a *healthAccount) wear(pulse bool, ago ...int) {
 	for _, n := range ago {
 		day := a.day(n)
@@ -78,14 +134,18 @@ func (a *healthAccount) wear(pulse bool, ago ...int) {
 		a.health.HRV = append(a.health.HRV, garminapi.HRVSummary{CalendarDate: day, LastNightAvg: new(float64(50 + n%20))})
 		a.health.FitnessAge[day] = 30 + float64(n%90)/10
 	}
-	a.garmin.SetHealth("key", a.health)
+	if pulse && a.curves != nil {
+		a.curve(database.GarminPulse, ago...)
+		a.curve(database.GarminBodyBattery, ago...)
+	}
+	a.send()
 }
 
 func (a *healthAccount) weigh(ago int, grams float64) {
 	at := float64(a.today.AddDate(0, 0, -ago).Add(6 * time.Hour).UnixMilli())
 	a.health.Weights = append(a.health.Weights, garminapi.DailyWeightSummary{SummaryDate: a.day(ago),
 		AllWeightMetrics: []garminapi.DateWeight{{CalendarDate: a.day(ago), Weight: &grams, TimestampGMT: &at}}})
-	a.garmin.SetHealth("key", a.health)
+	a.send()
 }
 
 // stored lists all values, each with its kind and day first.
@@ -97,6 +157,8 @@ func (a *healthAccount) stored() []string {
 		UNION ALL SELECT 'hrv ' || (measured_at_utc AT TIME ZONE 'UTC')::date || ' ' || rmssd_ms::int FROM health_snapshots WHERE user_id = $1
 		UNION ALL SELECT 'weight ' || (measured_at_utc AT TIME ZONE 'UTC')::date || ' ' || weight_g FROM health_weight_entries WHERE user_id = $1
 		UNION ALL SELECT 'fitness_age ' || calendar_date || ' ' || round(fitness_age::numeric, 1) FROM health_fitness_age WHERE user_id = $1
+		UNION ALL SELECT kind || ' ' || (ts AT TIME ZONE 'UTC')::date || ' ' || string_agg(value::text, ',' ORDER BY ts) FROM health_monitoring_samples,
+			LATERAL (VALUES ('heart_rate', heart_rate), ('body_battery', body_battery), ('oxygen', spo2_pct)) v(kind, value) WHERE user_id = $1 AND value IS NOT NULL GROUP BY kind, (ts AT TIME ZONE 'UTC')::date
 		ORDER BY 1`, a.user)
 	if err != nil {
 		a.t.Fatal(err)
@@ -143,6 +205,11 @@ func (a *healthAccount) expected() (list []string) {
 	for day, age := range a.health.FitnessAge {
 		list = append(list, fmt.Sprintf("fitness_age %s %.1f", day, age))
 	}
+	for kind, days := range a.curves {
+		for day, values := range days {
+			list = append(list, fmt.Sprintf("%s %s %s", kind, day, strings.ReplaceAll(strings.Trim(fmt.Sprint(values), "[]"), " ", ",")))
+		}
+	}
 	slices.Sort(list)
 	return list
 }
@@ -157,11 +224,11 @@ func (a *healthAccount) wantValues(step string, want []string) {
 	}
 }
 
-// wantDone checks that every kind has its whole history.
+// wantDone checks that every kind that is switched on has its whole history.
 func (a *healthAccount) wantDone(step string) {
 	a.t.Helper()
 	for _, h := range a.connection().Health {
-		if !h.Complete || h.Problem != "" || len(h.SkippedDays) > 0 {
+		if h.Enabled && (!h.Complete || h.Problem != "" || len(h.SkippedDays) > 0) {
 			a.t.Errorf("%s: %+v", step, h)
 		}
 	}
@@ -171,7 +238,8 @@ func (a *healthAccount) wantDone(step string) {
 // older, for whole days also the days of all values.
 func (a *healthAccount) later(d time.Duration) {
 	a.t.Helper()
-	a.exec(`UPDATE garmin_connections SET next_fetch_at = next_fetch_at - $2::interval, throttled_until = throttled_until - $2::interval WHERE user_id = $1`, a.user, d)
+	a.exec(`UPDATE garmin_connections SET next_fetch_at = next_fetch_at - $2::interval, throttled_until = throttled_until - $2::interval,
+		day_requests = ARRAY(SELECT at - $2::interval FROM unnest(day_requests) at) WHERE user_id = $1`, a.user, d)
 	a.exec(`UPDATE garmin_health SET due_at = due_at - $2::interval, retry_at = retry_at - $2::interval, read_at = read_at - $2::interval WHERE user_id = $1`, a.user, d)
 	if days := int(d / (24 * time.Hour)); days > 0 {
 		a.age(days)
@@ -186,7 +254,7 @@ func (a *healthAccount) age(days int) {
 		f := strings.SplitN(v, " ", 3)
 		a.kept[i] = f[0] + " " + back(f[1]) + " " + f[2]
 	}
-	for _, table := range []string{"health_daily_summary", "health_sleep", "health_snapshots", "health_weight_entries", "health_fitness_age"} {
+	for _, table := range []string{"health_daily_summary", "health_sleep", "health_snapshots", "health_weight_entries", "health_fitness_age", "health_monitoring_samples"} {
 		a.exec(`DELETE FROM `+table+` WHERE user_id = $1`, a.user)
 	}
 	a.exec(`UPDATE garmin_health SET read_back_to = read_back_to - $2::int, first_day = first_day - $2::int, worn_since = worn_since - $2::int, year_read = year_read - $2::int,
@@ -214,7 +282,13 @@ func (a *healthAccount) age(days int) {
 	for day, age := range before.FitnessAge {
 		a.health.FitnessAge[back(day)] = age
 	}
-	a.garmin.SetHealth("key", a.health)
+	for kind, days := range a.curves {
+		a.curves[kind] = map[string][]int{}
+		for day, values := range days {
+			a.curves[kind][back(day)] = values
+		}
+	}
+	a.send()
 }
 
 // wantDue checks when the next fetch of any kind is due, -1 for never.
@@ -301,7 +375,7 @@ func TestFetchHealth(t *testing.T) {
 	}
 
 	// Nothing changed, so nothing follows.
-	a.later(partPause)
+	a.later(time.Hour)
 	a.change(func(c *database.GarminConnection) { c.IntervalMinutes = 15 })
 	a.fetch("once more", tasks.ErrNothingToDo)
 	if a.wantDue("once more", time.Hour); a.published != 1 {
@@ -361,7 +435,7 @@ func TestFetchHealth_Interrupted(t *testing.T) {
 					if garmintest.AskedFor(r).Kind != "" {
 						requests++
 					}
-					return requests == 5 && tc.stop(a, cancel, w)
+					return requests == 8+runs%4 && tc.stop(a, cancel, w) // never the same place
 				})
 				a.ctx = ctx
 				if err := a.fetcher.Fetch(ctx, a.user, a); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, tasks.ErrNothingToDo) {
@@ -387,6 +461,18 @@ func TestFetchHealth_Interrupted(t *testing.T) {
 	}
 }
 
+// withoutCurves leaves the fitness age as the only kind with a request for each day.
+func (a *healthAccount) withoutCurves() {
+	a.t.Helper()
+	a.change(func(c *database.GarminConnection) {
+		for _, kind := range database.GarminCurves {
+			c.SwitchHealth(kind, false)
+		}
+	})
+	a.curves = nil
+	a.send()
+}
+
 // A long history neither holds up new activities nor asks too often.
 func TestFetchHealth_LongHistory(t *testing.T) {
 	a := newHealthAccount(t, 2)
@@ -398,16 +484,17 @@ func TestFetchHealth_LongHistory(t *testing.T) {
 	a.health.Nights, a.health.HRV = nil, nil
 	a.garmin.SetHealth("key", a.health)
 	a.change(func(c *database.GarminConnection) { c.IntervalMinutes = 0 })
+	a.withoutCurves()
 	a.fetch("first part", nil, 2, 1)
 	a.wantState("first part", counts{Present: 2}, "", -1)
-	if n := a.count()[garmintest.FitnessAge]; n < 290 || n > partRequests {
+	if n := a.count()[garmintest.FitnessAge]; n < 290 || n > database.GarminDayRequests {
 		t.Errorf("asked %d times", n)
 	}
 	c := a.connection()
 	if h := c.HealthOf(database.GarminFitnessAge); h.Complete || c.FetchedAt == nil {
 		t.Errorf("%+v", h)
 	}
-	a.wantDue("first part", partPause)
+	a.wantDue("first part", time.Hour)
 	for range 2 { // neither a restart nor the account gets around it
 		a.change(func(c *database.GarminConnection) {
 			c.SwitchHealth(database.GarminFitnessAge, false)
@@ -423,7 +510,7 @@ func TestFetchHealth_LongHistory(t *testing.T) {
 		a.exec(`DELETE FROM deleted_recordings WHERE user_id = $1`, a.user)
 	}
 	for range 2 {
-		a.later(partPause)
+		a.later(time.Hour)
 		a.fetch("next part", tasks.ErrNothingToDo)
 	}
 	a.wantValues("all parts", a.expected())
@@ -433,6 +520,7 @@ func TestFetchHealth_LongHistory(t *testing.T) {
 
 // One kind that does not work holds up nothing else.
 func TestFetchHealth_KindFails(t *testing.T) {
+	waiting := append([]database.GarminHealthKind{database.GarminSleep, database.GarminHRV, database.GarminFitnessAge}, database.GarminCurves...)
 	for _, tc := range []struct {
 		kind    string
 		of      database.GarminHealthKind
@@ -447,14 +535,18 @@ func TestFetchHealth_KindFails(t *testing.T) {
 		{kind: garmintest.HRV, of: database.GarminHRV, status: http.StatusOK, problem: database.GarminProblemUnreadable},
 		{kind: garmintest.FitnessAge, of: database.GarminFitnessAge, status: http.StatusInternalServerError, problem: database.GarminProblemUnavailable},
 		{kind: garmintest.Days, of: database.GarminDaily, status: http.StatusInternalServerError, problem: database.GarminProblemUnavailable,
-			waits: []database.GarminHealthKind{database.GarminSleep, database.GarminHRV, database.GarminFitnessAge}},
+			waits: waiting},
+		{kind: garmintest.Pulse, of: database.GarminPulse, status: http.StatusInternalServerError, problem: database.GarminProblemUnavailable},
+		{kind: garmintest.BodyBattery, of: database.GarminBodyBattery, status: http.StatusForbidden, problem: database.GarminProblemRefused},
+		{kind: garmintest.Oxygen, of: database.GarminOxygen, status: http.StatusOK, problem: database.GarminProblemUnreadable},
 		// The first request of a fetch.
 		{kind: garmintest.Days, of: database.GarminDaily, status: http.StatusUnauthorized, problem: database.GarminProblemRefused,
-			waits: []database.GarminHealthKind{database.GarminSleep, database.GarminHRV, database.GarminFitnessAge}},
+			waits: waiting},
 	} {
 		t.Run(fmt.Sprintf("%s %d", tc.of, tc.status), func(t *testing.T) {
 			a := newHealthAccount(t, 2)
 			a.fill()
+			a.curve(database.GarminOxygen, 1, 90)
 			a.change(func(c *database.GarminConnection) { c.IntervalMinutes = 0 })
 			a.refuseKind(tc.kind, tc.status, "")
 			a.fetch("first", nil, 2, 1)
@@ -480,7 +572,7 @@ func TestFetchHealth_KindFails(t *testing.T) {
 			}
 			recent := slices.DeleteFunc(a.expected(), func(v string) bool {
 				kind, rest, _ := strings.Cut(v, " ")
-				return kind == string(tc.of) || len(tc.waits) > 0 && kind == string(database.GarminFitnessAge) || slices.Contains(tc.waits, database.GarminHealthKind(kind)) && rest[:len(time.DateOnly)] < a.day(recentDays)
+				return kind == string(tc.of) || len(tc.waits) > 0 && database.GarminHealthKind(kind).ByDay() || slices.Contains(tc.waits, database.GarminHealthKind(kind)) && rest[:len(time.DateOnly)] < a.day(recentDays)
 			})
 			a.wantValues("failed", recent)
 
@@ -609,6 +701,7 @@ func (a *healthAccount) fitnessAges() (days []string) {
 // first. Wherever that ends, the next fetch goes on, and nothing is left out.
 func TestFetchHealth_ManyDays(t *testing.T) {
 	a := newHealthAccount(t, 0)
+	a.withoutCurves()
 	a.wear(true, 334)
 	a.fetch("before", tasks.ErrNothingToDo)
 	a.later(24 * time.Hour)
@@ -620,10 +713,10 @@ func TestFetchHealth_ManyDays(t *testing.T) {
 	a.fitnessAges()
 	a.fetch("first part", tasks.ErrNothingToDo)
 	asked := a.fitnessAges()
-	if len(asked) < 290 || len(asked) > partRequests || asked[0] != a.day(0) {
+	if len(asked) < 290 || len(asked) > database.GarminDayRequests || asked[0] != a.day(0) {
 		t.Errorf("asked %d times, first for %s", len(asked), asked[0])
 	}
-	a.wantDue("first part", partPause)
+	a.wantDue("first part", time.Hour)
 	a.change(func(*database.GarminConnection) {})
 	a.fetch("no sooner on request", tasks.ErrNothingToDo)
 	if n := len(a.fitnessAges()); n > 0 {
@@ -651,7 +744,7 @@ func TestFetchHealth_ManyDays(t *testing.T) {
 	runs := 0
 	for ; runs < 20 && a.connection().HealthOf(database.GarminFitnessAge).ReadAt == nil; runs++ {
 		throttleAt(8)
-		a.later(partPause)
+		a.later(time.Hour)
 		a.fetch("throttled", tasks.ErrNothingToDo)
 		if a.connection().HealthOf(database.GarminFitnessAge).ReadAt == nil {
 			wantWait("went on", 15*time.Minute)
@@ -742,7 +835,7 @@ func TestFetchHealth_SecondWatch(t *testing.T) {
 // However long nothing was fetched, no day is left out, also not of those that the
 // watch had not sent before.
 func TestFetchHealth_LongPause(t *testing.T) {
-	for days, step := range map[int]int{60: 1, 730: 3} {
+	for days, step := range map[int]int{60: 1, 730: 6} {
 		t.Run(fmt.Sprint(days), func(t *testing.T) {
 			a := newHealthAccount(t, 0)
 			a.wear(true, 20)
@@ -1017,7 +1110,12 @@ func TestFetchHealth_Private(t *testing.T) {
 	a.garmin.SetHealth("key", a.health)
 	a.weigh(3, 7654321e6)
 	a.garmin.Refuse(func(w http.ResponseWriter, r *http.Request) bool {
-		if garmintest.AskedFor(r).Kind != garmintest.Nights {
+		switch garmintest.AskedFor(r).Kind {
+		case garmintest.Pulse:
+			_, _ = w.Write([]byte(`{"heartRateValueDescriptors":[{"key":"timestamp","index":0},{"key":"heartrate","index":1}],"heartRateValues":[[7654321,"7654321"]]}`))
+			return true
+		case garmintest.Nights:
+		default:
 			return false
 		}
 		_, _ = w.Write([]byte(`[{"calendarDate":7654321,"sleepStartTimestampGMT":"7654321"}, 7654321`))
@@ -1025,7 +1123,7 @@ func TestFetchHealth_Private(t *testing.T) {
 	})
 	a.fetch("odd answers", tasks.ErrNothingToDo)
 	b.fetch("off", tasks.ErrNothingToDo)
-	if c := a.connection(); c.HealthOf(database.GarminSleep).Problem != database.GarminProblemUnreadable || len(c.HealthOf(database.GarminHRV).SkippedDays) != 1 || len(c.HealthOf(database.GarminWeight).SkippedDays) != 1 {
+	if c := a.connection(); c.HealthOf(database.GarminSleep).Problem != database.GarminProblemUnreadable || len(c.HealthOf(database.GarminHRV).SkippedDays) != 1 || len(c.HealthOf(database.GarminWeight).SkippedDays) != 1 || c.HealthOf(database.GarminPulse).Problem != database.GarminProblemUnreadable {
 		t.Errorf("%+v", c.Health)
 	}
 	if got := b.stored(); len(got) > 0 || len(b.garmin.Asked()) > 0 {
@@ -1033,7 +1131,7 @@ func TestFetchHealth_Private(t *testing.T) {
 	}
 	// As one account nobody sees the state of another one.
 	var visible int
-	if err := a.fetcher.DB.Pool.QueryRow(b.ctx, `SELECT count(*) FROM garmin_health WHERE user_id = $1`, a.user).Scan(&visible); err != nil || visible > 0 {
+	if err := a.fetcher.DB.Pool.QueryRow(b.ctx, `SELECT (SELECT count(*) FROM garmin_health WHERE user_id = $1) + (SELECT count(*) FROM health_monitoring_samples WHERE user_id = $1)`, a.user).Scan(&visible); err != nil || visible > 0 {
 		t.Errorf("sees %d rows, %v", visible, err)
 	}
 	a.exec(`ALTER TABLE health_weight_entries RENAME TO health_weight_entries_gone`)

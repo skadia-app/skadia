@@ -432,7 +432,7 @@ func TestMigration_OwnMapFullTracks_Concurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The current code deletes, which also uses tables of later migrations.
-	for _, topic := range []string{"deleted_recordings", "garmin_connections", "garmin_fetch", "garmin_health"} {
+	for _, topic := range []string{"deleted_recordings", "garmin_connections", "garmin_fetch", "garmin_health", "garmin_day_requests"} {
 		later, err := fs.Glob(migrationFS, "migrations/*_"+topic+".up.sql")
 		if err != nil || len(later) != 1 {
 			t.Fatalf("migration %s: %v, %v", topic, later, err)

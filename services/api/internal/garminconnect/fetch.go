@@ -114,7 +114,6 @@ type pass struct {
 
 	// readiness is set once a value changed on which the readiness depends.
 	readiness *bool
-	asked     int // requests for health values
 	health    healthDays
 }
 

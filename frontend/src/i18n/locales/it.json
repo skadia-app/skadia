@@ -17140,7 +17140,7 @@
     "description": "Skadia recupera automaticamente le nuove attività dal tuo account Garmin e, se vuoi, i dati sulla salute. Ti serve una chiave che crei tu stesso su Garmin.",
     "archive": {
       "title": "Importa da un archivio di esportazione",
-      "hint": "Solo nell’archivio: attrezzatura, preparazione all’allenamento, pressione arteriosa, carico di allenamento di Garmin, punteggi parziali del sonno e frequenza cardiaca durante il giorno."
+      "hint": "Solo nell’archivio: attrezzatura, preparazione all’allenamento, pressione arteriosa, carico di allenamento di Garmin, punteggi parziali del sonno e curve della frequenza cardiaca più vecchie di circa quattro mesi."
     },
     "state": {
       "connected": "Collegato",
@@ -17212,13 +17212,28 @@
         "sleep": "Sonno",
         "hrv": "HRV",
         "weight": "Peso",
-        "fitness_age": "Età fitness"
+        "fitness_age": "Età fitness",
+        "courses": "Curve della giornata"
       },
       "completeSince": "Completo dal {{date}}",
       "noValues": "Garmin non ha valori di questo tipo",
       "nothingYet": "Ancora nessuna lettura",
       "readingTo": "Lettura della cronologia, indietro fino a {{month}}",
       "incompleteTo": "Cronologia non ancora completa, letta indietro fino a {{month}}",
+      "curves": {
+        "names": {
+          "heart_rate": "frequenza cardiaca",
+          "body_battery": "Body Battery",
+          "oxygen": "saturazione dell’ossigeno"
+        },
+        "since": "{{curve}} dal {{date}}",
+        "notReadYet": "{{curve}}: ancora nessuna lettura",
+        "readTo": "{{curve}} fino a {{month}}",
+        "reading": "Lettura della cronologia all’indietro: {{curves}}",
+        "incomplete": "Cronologia non ancora completa, letta all’indietro: {{curves}}",
+        "problem": "{{curves}}: {{reason}}",
+        "older": "Le curve della frequenza cardiaca più vecchie sono solo nell’archivio."
+      },
       "skipped_one": "Impossibile importare completamente {{number}} giorno.",
       "skipped_other": "Impossibile importare completamente {{number}} giorni.",
       "problems": {
@@ -17230,7 +17245,7 @@
       },
       "connect": {
         "label": "Importa i dati sulla salute",
-        "hint": "Valori giornalieri, sonno, HRV, peso ed età fitness con tutta la cronologia. Skadia inizia subito dopo il collegamento."
+        "hint": "Valori giornalieri, sonno, HRV, peso, età fitness e le curve della giornata di frequenza cardiaca, Body Battery e saturazione dell’ossigeno, fin dove arriva Garmin. Skadia inizia subito dopo il collegamento. «Dati dal» vale solo per le attività."
       },
       "overview": {
         "off": "Dati sulla salute: disattivati",

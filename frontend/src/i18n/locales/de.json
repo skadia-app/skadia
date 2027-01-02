@@ -17140,7 +17140,7 @@
     "description": "Skadia holt neue Aktivitäten und auf Wunsch Gesundheitswerte automatisch aus deinem Garmin-Konto. Du brauchst dafür einen Schlüssel, den du bei Garmin selbst erstellst.",
     "archive": {
       "title": "Aus Export-Archiv importieren",
-      "hint": "Nur im Archiv: Ausrüstung, Trainingsbereitschaft, Blutdruck, Garmins Trainingslast, Teilnoten des Schlafs und der Puls über den Tag."
+      "hint": "Nur im Archiv: Ausrüstung, Trainingsbereitschaft, Blutdruck, Garmins Trainingslast, Teilnoten des Schlafs und Pulskurven, die älter als etwa vier Monate sind."
     },
     "state": {
       "connected": "Verbunden",
@@ -17212,13 +17212,28 @@
         "sleep": "Schlaf",
         "hrv": "HRV",
         "weight": "Gewicht",
-        "fitness_age": "Fitnessalter"
+        "fitness_age": "Fitnessalter",
+        "courses": "Tagesverläufe"
       },
       "completeSince": "Vollständig seit {{date}}",
       "noValues": "Garmin hat dazu keine Werte",
       "nothingYet": "Noch nichts gelesen",
       "readingTo": "Liest Verlauf, zurück bis {{month}}",
       "incompleteTo": "Verlauf noch nicht vollständig, zurück bis {{month}}",
+      "curves": {
+        "names": {
+          "heart_rate": "Puls",
+          "body_battery": "Body Battery",
+          "oxygen": "Sauerstoffsättigung"
+        },
+        "since": "{{curve}} seit {{date}}",
+        "notReadYet": "{{curve}} noch nicht gelesen",
+        "readTo": "{{curve}} zurück bis {{month}}",
+        "reading": "Liest Verlauf: {{curves}}",
+        "incomplete": "Verlauf noch nicht vollständig: {{curves}}",
+        "problem": "{{curves}}: {{reason}}",
+        "older": "Ältere Pulskurven gibt es nur im Archiv."
+      },
       "skipped_one": "{{number}} Tag ließ sich nicht vollständig übernehmen.",
       "skipped_other": "{{number}} Tage ließen sich nicht vollständig übernehmen.",
       "problems": {
@@ -17230,7 +17245,7 @@
       },
       "connect": {
         "label": "Gesundheitswerte übernehmen",
-        "hint": "Tageswerte, Schlaf, HRV, Gewicht und Fitnessalter mit dem ganzen Verlauf. Skadia beginnt damit gleich nach dem Verbinden."
+        "hint": "Tageswerte, Schlaf, HRV, Gewicht, Fitnessalter und die Tagesverläufe von Puls, Body Battery und Sauerstoffsättigung, so weit sie bei Garmin zurückreichen. Skadia beginnt damit gleich nach dem Verbinden. „Daten ab“ gilt nur für Aktivitäten."
       },
       "overview": {
         "off": "Gesundheitswerte: ausgeschaltet",

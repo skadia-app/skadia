@@ -73,19 +73,19 @@ func (c *monitoringBCollector) addHSAHeartRate(msg *proto.Message) {
 		return
 	}
 	interval := hsaInterval(hsa.ProcessingInterval)
-	for i, hr := range hsa.HeartRate {
-		if hr == 0 || hr == basetype.Uint8Invalid { // no reading
+	for i, raw := range hsa.HeartRate {
+		hr := pulseReading(raw)
+		if hr == nil {
 			continue
 		}
 		ts := hsa.Timestamp.Add(time.Duration(i) * interval)
 		if ts.Before(minSaneTimestamp) {
 			continue
 		}
-		hrVal := int16(hr)
 		c.hsaHR = append(c.hsaHR, model.MonitoringSample{
 			UserID:    c.userID,
 			TS:        ts,
-			HeartRate: &hrVal,
+			HeartRate: hr,
 		})
 	}
 }
@@ -98,19 +98,18 @@ func (c *monitoringBCollector) addHSABodyBattery(msg *proto.Message) {
 	c.hasHsaBB = true
 	interval := hsaInterval(hsa.ProcessingInterval)
 	for i, v := range hsa.Level {
-		// Blank: -16 → NULL. Valid range: 0-100.
-		if v == -16 || v < 0 || v > 100 {
+		bb := bodyBatteryReading(int(v))
+		if bb == nil {
 			continue
 		}
 		ts := hsa.Timestamp.Add(time.Duration(i) * interval)
 		if ts.Before(minSaneTimestamp) {
 			continue
 		}
-		bb := int16(v)
 		c.hsaBB = append(c.hsaBB, model.MonitoringSample{
 			UserID:      c.userID,
 			TS:          ts,
-			BodyBattery: &bb,
+			BodyBattery: bb,
 		})
 	}
 }

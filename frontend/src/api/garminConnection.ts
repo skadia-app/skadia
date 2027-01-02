@@ -10,12 +10,10 @@ export interface GarminCounts {
   skipped: number
 }
 
-export type GarminHealthKind = 'daily' | 'sleep' | 'hrv' | 'weight' | 'fitness_age'
+export type GarminHealthKind = 'daily' | 'sleep' | 'hrv' | 'weight' | 'fitness_age' | 'courses'
 
-/** How far the values of one kind are read. */
-export interface GarminHealth {
-  kind: GarminHealthKind
-  enabled: boolean
+/** How far values are read. */
+export interface GarminProgress {
   /** The whole history is read. */
   complete: boolean
   /** The first day with a value. */
@@ -26,6 +24,18 @@ export interface GarminHealth {
   skipped: number
   problem: string | null
   retry_at: string | null
+}
+
+/** One curve of the day. */
+export interface GarminCurve extends GarminProgress {
+  kind: 'heart_rate' | 'body_battery' | 'oxygen'
+}
+
+export interface GarminHealth extends GarminProgress {
+  kind: GarminHealthKind
+  enabled: boolean
+  /** The curves of `courses`. They share its switch, each is read on its own. */
+  parts?: GarminCurve[]
 }
 
 export interface GarminConnection {

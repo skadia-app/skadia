@@ -23,9 +23,8 @@ func (c *monitoringBCollector) addMonitoring(msg *proto.Message) {
 	hasField := false
 
 	// HeartRate (field 27, uint8)
-	if mon.HeartRate != basetype.Uint8Invalid && mon.HeartRate > 0 {
-		hr := int16(mon.HeartRate)
-		s.HeartRate = &hr
+	if hr := pulseReading(mon.HeartRate); hr != nil {
+		s.HeartRate = hr
 		hasField = true
 	}
 
@@ -91,13 +90,11 @@ func (c *monitoringBCollector) addLegacyStress(msg *proto.Message) {
 	// its change; it follows the stress.
 	bbVal := msg.FieldValueByNum(3)
 	if bbVal.Valid(basetype.Sint8) {
-		bb := bbVal.Int8()
-		if bb >= 0 && bb <= 100 {
-			bbInt16 := int16(bb)
+		if bb := bodyBatteryReading(int(bbVal.Int8())); bb != nil {
 			c.legacyBB = append(c.legacyBB, model.MonitoringSample{
 				UserID:      c.userID,
 				TS:          ts,
-				BodyBattery: &bbInt16,
+				BodyBattery: bb,
 			})
 		}
 	}
