@@ -13,6 +13,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/routing"
 )
 
 // RouteDraftFromActivity returns a planned-route payload derived from an
@@ -223,7 +224,7 @@ func buildRouteDraftFromActivity(activity *model.Activity, userID string, gpsPoi
 		IsIndoor:           activity.IsIndoor,
 		IsVirtual:          activity.IsVirtual,
 		IsCommute:          activity.IsCommute,
-		Profile:            sportTypeToProfile(activity.SportType, activity.SubType),
+		Profile:            routing.ProfileForSport(activity.SportType, activity.SubType),
 		GeometryGeoJSON:    string(gjBytes),
 		Waypoints:          waypoints,
 		Segments:           segments,
@@ -269,31 +270,4 @@ func derefFloat64(f *float64) float64 {
 		return 0
 	}
 	return *f
-}
-
-// sportTypeToProfile returns a routing profile name for a given sport type.
-func sportTypeToProfile(sportType string, subType *string) string {
-	sub := ""
-	if subType != nil {
-		sub = *subType
-	}
-	switch sportType {
-	case "cycling":
-		switch sub {
-		case "mountain", "downhill":
-			return "mtb"
-		case "gravel_cycling":
-			return "gravel"
-		case "road":
-			return "road"
-		default:
-			return "trekking"
-		}
-	case "running":
-		return "hiking"
-	case "hiking", "walking", "mountaineering":
-		return "hiking"
-	default:
-		return "hiking"
-	}
 }

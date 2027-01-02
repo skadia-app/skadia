@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { gpxDrawing } from './drawing'
 import { parseGpx } from './parse'
 import { limits } from './preview'
+import samples from './samples.json'
 import { checkLimit } from './lines'
 
 const file = (text: string | Uint8Array<ArrayBuffer>, name = 'example.GpX') =>
@@ -141,6 +142,28 @@ describe('local GPX contents', () => {
   it('requires UTF-8 bytes and a single uncompressed GPX file', async () => {
     expect(await parseGpx(file(new Uint8Array([0xff])))).toEqual({ error: 'encoding' })
     expect(await parseGpx(file(gpx(marker), 'test.gpx.gz'))).toEqual({ error: 'file' })
+  })
+})
+
+// The server reads the same samples, see ReadGPXFile in services/api/internal/routing.
+describe('samples shared with the server', () => {
+  it.each(samples)('$name', async ({ xml, error, lines }) => {
+    const result = await parseGpx(file(xml))
+    if ('error' in result) return expect(result.error).toBe(error)
+    expect(error).toBeUndefined()
+    expect(
+      result.preview.lines.map(({ kind, source, part, parts, name, type, coordinates, profile }) => ({
+        kind,
+        source,
+        part,
+        parts,
+        name,
+        type,
+        // A negative zero is the same place.
+        coordinates: coordinates.map(([lng, lat]) => [lng + 0, lat + 0]),
+        heights: profile.map(p => (p.ele_m === null ? null : p.ele_m + 0)),
+      })),
+    ).toEqual(lines)
   })
 })
 
