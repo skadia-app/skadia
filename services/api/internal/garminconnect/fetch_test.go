@@ -22,6 +22,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/garminapi"
 	"github.com/skadia-app/skadia/services/api/internal/garminapi/garmintest"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore"
 	"github.com/skadia-app/skadia/services/api/internal/secretstore/secretstoretest"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -252,7 +253,7 @@ func TestFetch_BadFiles(t *testing.T) {
 	a.garmin.SetFile(8, garmintest.Archive(nil))
 	a.garmin.SetFile(7, garmintest.Archive(map[string]string{"a.fit": "one", "b.fit": "another"}))
 	a.before = func(id int64) error {
-		return map[int64]error{10: garminapi.ErrTooLarge, 5: garmin.ErrUnreadable, 4: garmin.ErrReadingTooLong}[id]
+		return map[int64]error{10: garminapi.ErrTooLarge, 5: importutil.ErrUnreadable, 4: importutil.ErrReadingTooLong}[id]
 	}
 	a.garmin.Refuse(func(w http.ResponseWriter, r *http.Request) bool {
 		status, ok := map[int64]int{6: http.StatusNotFound, 3: http.StatusInternalServerError, 2: http.StatusForbidden}[garmintest.FileID(r)]

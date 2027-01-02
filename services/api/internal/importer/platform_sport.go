@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -114,27 +116,31 @@ func (p *PlatformSport) compare(stored *model.Activity, data *model.ActivityData
 	return c
 }
 
-// settleSport asks the user about contradicting sports and, if the reported
-// one wins, corrects the activity. stored is the activity before this import,
-// nil if the import has just created it. replaces is set if the recording is
-// about to take the place of the stored one. It reports whether the activity
-// has changed.
-func (s *Service) settleSport(ctx context.Context, userID, activityID string, stored *model.Activity, data *model.ActivityData, meta ImportMetadata, replaces bool) (bool, error) {
-	p := meta.PlatformSport
+// sportDecision is what follows from the sport a service reports: a question to
+// the user or a sport that needs none, and the sport the activity gets, if any.
+type sportDecision struct {
+	metadata func(activityID string) map[string]any
+	ask      bool
+	sport    *database.SportCorrection
+}
+
+// decide compares the sports. It returns nil if nothing is to be done. stored is
+// the activity before this import, nil if the import has just created it.
+// replaces is set if the recording is about to take the place of the stored one.
+func (p *PlatformSport) decide(stored *model.Activity, data *model.ActivityData, replaces bool) *sportDecision {
 	if p == nil || stored != nil && p.sportChosen(stored) {
-		return false, nil
+		return nil
 	}
 	c := p.compare(stored, data, replaces)
 	final := sportCorrection(c.final)
 	if stored != nil && !replaces && !isDifferentFile(stored, data) {
 		final.Recording = data
 	}
-	settle := s.DB.SettleReportedSport
-	if p.Contradicts(c.conflict.File) {
+	ask := p.Contradicts(c.conflict.File)
+	if ask {
 		if c.open != nil && !replaces && platformSide(c.open) == p.Reported && fileSide(c.open) == c.conflict.File {
-			return false, nil // nothing new since the question was asked
+			return nil // nothing new since the question was asked
 		}
-		settle = s.DB.ReportSportConflict
 		if c.takenOver || replaces {
 			final.ParsedSportType, final.ParsedSubType = p.recorded.Sport, p.recorded.SubType
 		}
@@ -144,27 +150,52 @@ func (s *Service) settleSport(ctx context.Context, userID, activityID string, st
 			final = nil
 		}
 		if final == nil && stored != nil && stored.SportConflictMeta != nil {
-			return false, nil // the user is already being asked
+			return nil // the user is already being asked
 		}
 	} else {
 		if c.open == nil && !c.follows {
-			return false, nil
+			return nil
 		}
 		// Less detail than before is no reason to change the sport.
 		if current, _ := StoredSport(stored); c.open == nil && !current.Contradicts(c.final) {
-			return false, nil
+			return nil
 		}
 		// The reference names another sport if a rule had changed the stored one.
 		if c.open == nil || replaces || stored.ParsedSportType != nil && *stored.ParsedSportType == c.final.Sport {
 			final.ParsedSportType, final.ParsedSubType = c.final.Sport, c.final.SubType
 		}
 	}
-	changed, err := settle(ctx, userID, activityID, c.conflict.metadata(activityID), final)
+	return &sportDecision{metadata: c.conflict.metadata, ask: ask, sport: final}
+}
+
+// applyTx carries the decision out for an activity created in the same
+// transaction. The caller passes the result to AfterSportSettlement.
+func (d *sportDecision) applyTx(ctx context.Context, tx pgx.Tx, db *database.DB, userID, activityID string) (database.SportSettlement, error) {
+	settle := db.SettleReportedSportTx
+	if d.ask {
+		settle = db.ReportSportConflictTx
+	}
+	return settle(ctx, tx, userID, activityID, d.metadata(activityID), d.sport)
+}
+
+// settleSport asks the user about contradicting sports and, if the reported
+// one wins, corrects the activity. The parameters are those of decide. It
+// reports whether the activity has changed.
+func (s *Service) settleSport(ctx context.Context, userID, activityID string, stored *model.Activity, data *model.ActivityData, meta ImportMetadata, replaces bool) (bool, error) {
+	d := meta.PlatformSport.decide(stored, data, replaces)
+	if d == nil {
+		return false, nil
+	}
+	settle := s.DB.SettleReportedSport
+	if d.ask {
+		settle = s.DB.ReportSportConflict
+	}
+	changed, err := settle(ctx, userID, activityID, d.metadata(activityID), d.sport)
 	if err != nil {
 		if changed {
 			s.reconcileStoredActivity(ctx, stored)
 		}
-		return changed, fmt.Errorf("settle %s sport: %w", p.Source, err)
+		return changed, fmt.Errorf("settle %s sport: %w", meta.PlatformSport.Source, err)
 	}
 	return changed, nil
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -52,6 +54,20 @@ type ImportMetadata struct {
 	// it is and only names it in the result. The interrupted import of the same
 	// file is still completed.
 	KeepExisting bool
+	// CompareTimes also takes a recording for deleted that began and ended like a
+	// deleted one. It is for a source that can list it again with another file.
+	CompareTimes bool
+	// Create stores a new activity in a transaction of the caller, who adds what
+	// has to exist together with it. It can also refuse the activity. insert
+	// returns the ID, and nothing else may use the transaction at the same time.
+	// With Create, an activity that already stands for the recording ends the
+	// import with a *RecordingExistsError and stays as it is.
+	Create func(ctx context.Context, insert func(context.Context, pgx.Tx) (string, error)) error
+	// TargetID is the activity whose interrupted import this one completes. The
+	// import neither looks for another one nor creates any, and what the activity
+	// says about itself stays. It fails with database.ErrRecordingChanged if the
+	// activity does not wait for this file.
+	TargetID string
 	// legDeleted means that a leg without an activity was deleted.
 	legDeleted bool
 	// A recording that was originally imported unsplit must keep its identity.

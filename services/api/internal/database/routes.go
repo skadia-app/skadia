@@ -10,7 +10,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/paulmach/orb"
 
+	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
@@ -739,14 +741,6 @@ func (db *DB) RemoveRouteTag(ctx context.Context, routeID, tagID string) error {
 	return nil
 }
 
-// PlannedRouteCandidate is used for Hausdorff-based route deduplication.
-type PlannedRouteCandidate struct {
-	ID             string
-	Name           string
-	TotalDistanceM *float64
-	GeoJSON        string
-}
-
 // CheckRouteBySource checks if a route from this platform+id already exists.
 // Returns the existing route's ID, or nil if not found.
 func (db *DB) CheckRouteBySource(ctx context.Context, userID, platform, sourceID string) (*string, error) {
@@ -824,9 +818,9 @@ func routeGeometryHashExpression(geometry string) string {
 
 // CheckRouteByGeometryHashFromGeoJSON computes the geometry hash in DB from GeoJSON and checks for duplicates.
 // Hash is always computed in DB to avoid Go/DB float rounding inconsistency.
-func (db *DB) CheckRouteByGeometryHashFromGeoJSON(ctx context.Context, userID, geojson string) (*string, error) {
+func CheckRouteByGeometryHashFromGeoJSON(ctx context.Context, q Querier, userID, geojson string) (*string, error) {
 	var id string
-	err := db.Pool.QueryRow(ctx,
+	err := q.QueryRow(ctx,
 		`SELECT id FROM planned_routes
 		 WHERE user_id = $1 AND geometry_hash = `+routeGeometryHash("$2"),
 		userID, geojson,
@@ -840,35 +834,40 @@ func (db *DB) CheckRouteByGeometryHashFromGeoJSON(ctx context.Context, userID, g
 	return &id, nil
 }
 
-const routeCandidateArea = `WHERE user_id = $1
-		   AND ST_Intersects(
-		       ST_Expand(ST_GeomFromGeoJSON($2)::geometry, 0.01),
-		       geometry
-		   )`
+// RouteCandidate is a stored route in the area of another one.
+type RouteCandidate struct {
+	ID   string
+	Line orb.LineString
+}
 
-// FindRouteCandidatesByBBox finds routes in the bounding box of a given geometry for Hausdorff comparison.
-func (db *DB) FindRouteCandidatesByBBox(ctx context.Context, userID string, geojson string) ([]PlannedRouteCandidate, error) {
-	rows, err := db.Pool.Query(ctx,
-		`SELECT id, name, total_distance_m,
-		        ST_AsGeoJSON(geometry) AS geojson
-		 FROM planned_routes
-		 `+routeCandidateArea,
-		userID, geojson,
-	)
+// VisitRouteCandidates visits the routes of the account near a line in GeoJSON
+// whose length differs from distanceM by at most lengthDiffM, until visit returns
+// false. An unknown length, also a distanceM of 0, differs from none.
+func VisitRouteCandidates(ctx context.Context, q Querier, userID, geojson string, distanceM, lengthDiffM float64, visit func(RouteCandidate) bool) error {
+	// The subquery reads the line once and not for every stored route.
+	rows, err := q.Query(ctx, `SELECT id::text, ST_AsBinary(geometry) FROM planned_routes
+		WHERE user_id = $1 AND ST_Intersects((SELECT ST_Expand(ST_GeomFromGeoJSON($2)::geometry, 0.01)), geometry)
+			AND ($3::float8 <= 0 OR total_distance_m IS NULL OR abs(total_distance_m - $3) <= $4)`, userID, geojson, distanceM, lengthDiffM)
 	if err != nil {
-		return nil, fmt.Errorf("find route candidates: %w", err)
+		return fmt.Errorf("find route candidates: %w", err)
 	}
 	defer rows.Close()
-
-	var candidates []PlannedRouteCandidate
 	for rows.Next() {
-		var c PlannedRouteCandidate
-		if err := rows.Scan(&c.ID, &c.Name, &c.TotalDistanceM, &c.GeoJSON); err != nil {
-			return nil, fmt.Errorf("scan route candidate: %w", err)
+		var c RouteCandidate
+		var wkb []byte
+		if err := rows.Scan(&c.ID, &wkb); err != nil {
+			return fmt.Errorf("scan route candidate: %w", err)
 		}
-		candidates = append(candidates, c)
+		geometry, err := geo.UnmarshalWKB(wkb)
+		if err != nil {
+			return fmt.Errorf("read route candidate: %w", err)
+		}
+		c.Line, _ = geometry.(orb.LineString)
+		if !visit(c) {
+			return nil
+		}
 	}
-	return candidates, rows.Err()
+	return rows.Err()
 }
 
 // CreateRouteFromImport inserts a route with source tracking and DB-computed geometry hash.

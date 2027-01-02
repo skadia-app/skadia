@@ -1,0 +1,530 @@
+[
+  {
+    "name": "joins touching segments of a track, but not separate tracks or routes",
+    "xml": "<gpx version=\"1.1\"><metadata><name>Test</name></metadata><rte><rtept lat=\"0\" lon=\"0\"/><rtept lat=\"0\" lon=\"1\"/></rte><trk><name>A &amp; B</name><type>running</type><trkseg><trkpt lon=\"0\" lat=\"0\"><ele>0</ele></trkpt><trkpt lon=\"1\" lat=\"0\"></trkpt><trkpt lon=\"1\" lat=\"0\"><ele>-5</ele></trkpt></trkseg><trkseg><trkpt lon=\"1\" lat=\"0\"><ele>20</ele></trkpt><trkpt lon=\"2\" lat=\"0\"><ele>NaN</ele></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt></trkseg><trkseg><trkpt lon=\"0.5\" lat=\"0\"></trkpt><trkpt lon=\"1\" lat=\"0\"></trkpt></trkseg></trk><trk><trkseg><trkpt lon=\"1\" lat=\"0\"></trkpt><trkpt lon=\"2\" lat=\"0\"></trkpt></trkseg></trk><wpt lat=\"2\" lon=\"3\"><name>Hut</name></wpt></gpx>",
+    "lines": [
+      {
+        "kind": "rte",
+        "source": 1,
+        "part": 1,
+        "parts": 1,
+        "name": "",
+        "type": "",
+        "coordinates": [
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            0
+          ]
+        ],
+        "heights": [
+          null,
+          null
+        ]
+      },
+      {
+        "kind": "trk",
+        "source": 2,
+        "part": 1,
+        "parts": 2,
+        "name": "A & B",
+        "type": "running",
+        "coordinates": [
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            0
+          ],
+          [
+            2,
+            0
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "heights": [
+          0,
+          -5,
+          null,
+          null
+        ]
+      },
+      {
+        "kind": "trk",
+        "source": 2,
+        "part": 2,
+        "parts": 2,
+        "name": "A & B",
+        "type": "running",
+        "coordinates": [
+          [
+            0.5,
+            0
+          ],
+          [
+            1,
+            0
+          ]
+        ],
+        "heights": [
+          null,
+          null
+        ]
+      },
+      {
+        "kind": "trk",
+        "source": 3,
+        "part": 1,
+        "parts": 1,
+        "name": "",
+        "type": "",
+        "coordinates": [
+          [
+            1,
+            0
+          ],
+          [
+            2,
+            0
+          ]
+        ],
+        "heights": [
+          null,
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a damaged segment in the middle interrupts a track",
+    "xml": "<gpx version=\"1.1\"><trk><trkseg><trkpt lon=\"1\" lat=\"0\"></trkpt><trkpt lon=\"2\" lat=\"0\"></trkpt></trkseg><trkseg><trkpt lon=\"2\" lat=\"0\"></trkpt><trkpt lon=\"181\" lat=\"0\"></trkpt><trkpt lon=\"3\" lat=\"0\"></trkpt></trkseg><trkseg><trkpt lon=\"3\" lat=\"0\"></trkpt><trkpt lon=\"4\" lat=\"0\"></trkpt></trkseg></trk></gpx>",
+    "lines": [
+      {
+        "kind": "trk",
+        "source": 1,
+        "part": 1,
+        "parts": 2,
+        "name": "",
+        "type": "",
+        "coordinates": [
+          [
+            1,
+            0
+          ],
+          [
+            2,
+            0
+          ]
+        ],
+        "heights": [
+          null,
+          null
+        ]
+      },
+      {
+        "kind": "trk",
+        "source": 1,
+        "part": 2,
+        "parts": 2,
+        "name": "",
+        "type": "",
+        "coordinates": [
+          [
+            3,
+            0
+          ],
+          [
+            4,
+            0
+          ]
+        ],
+        "heights": [
+          null,
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "name": "an empty segment interrupts a track also where it goes on at the same place",
+    "xml": "<gpx version=\"1.1\"><trk><trkseg><trkpt lon=\"1\" lat=\"0\"></trkpt><trkpt lon=\"2\" lat=\"0\"></trkpt></trkseg><trkseg></trkseg><trkseg><trkpt lon=\"2\" lat=\"0\"></trkpt><trkpt lon=\"1\" lat=\"0\"></trkpt></trkseg></trk></gpx>",
+    "lines": [
+      {
+        "kind": "trk",
+        "source": 1,
+        "part": 1,
+        "parts": 2,
+        "name": "",
+        "type": "",
+        "coordinates": [
+          [
+            1,
+            0
+          ],
+          [
+            2,
+            0
+          ]
+        ],
+        "heights": [
+          null,
+          null
+        ]
+      },
+      {
+        "kind": "trk",
+        "source": 1,
+        "part": 2,
+        "parts": 2,
+        "name": "",
+        "type": "",
+        "coordinates": [
+          [
+            2,
+            0
+          ],
+          [
+            1,
+            0
+          ]
+        ],
+        "heights": [
+          null,
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a segment without length interrupts a track",
+    "xml": "<gpx version=\"1.1\"><trk><trkseg><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"1e-200\" lat=\"0\"></trkpt></trkseg><trkseg><trkpt lon=\"1e-200\" lat=\"0\"></trkpt><trkpt lon=\"1\" lat=\"0\"></trkpt></trkseg></trk></gpx>",
+    "lines": [
+      {
+        "kind": "trk",
+        "source": 1,
+        "part": 1,
+        "parts": 1,
+        "name": "",
+        "type": "",
+        "coordinates": [
+          [
+            1e-200,
+            0
+          ],
+          [
+            1,
+            0
+          ]
+        ],
+        "heights": [
+          null,
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "name": "repeated points count once and the first known height stays",
+    "xml": "<gpx version=\"1.1\"><trk><trkseg><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"><ele> 7.5 </ele></trkpt><trkpt lon=\"0\" lat=\"0\"><ele>8</ele></trkpt><trkpt lon=\"1\" lat=\"0\"><ele>1e2</ele></trkpt></trkseg></trk></gpx>",
+    "lines": [
+      {
+        "kind": "trk",
+        "source": 1,
+        "part": 1,
+        "parts": 1,
+        "name": "",
+        "type": "",
+        "coordinates": [
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            0
+          ]
+        ],
+        "heights": [
+          7.5,
+          100
+        ]
+      }
+    ]
+  },
+  {
+    "name": "of several heights the first valid one counts",
+    "xml": "<gpx version=\"1.1\"><trk><trkseg><trkpt lon=\"0\" lat=\"0\"><ele>high</ele><ele>12</ele><ele>13</ele></trkpt><trkpt lon=\"1\" lat=\"0\"><ele>0x10</ele></trkpt></trkseg></trk></gpx>",
+    "lines": [
+      {
+        "kind": "trk",
+        "source": 1,
+        "part": 1,
+        "parts": 1,
+        "name": "",
+        "type": "",
+        "coordinates": [
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            0
+          ]
+        ],
+        "heights": [
+          12,
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "name": "the date line has one spelling",
+    "xml": "<gpx version=\"1.1\" xmlns=\"http://www.topografix.com/GPX/1/1\"><trk><trkseg><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"180\" lat=\"0\"></trkpt></trkseg><trkseg><trkpt lon=\"-180\" lat=\"0\"><ele>0</ele></trkpt><trkpt lon=\"-179\" lat=\"0\"></trkpt></trkseg></trk></gpx>",
+    "lines": [
+      {
+        "kind": "trk",
+        "source": 1,
+        "part": 1,
+        "parts": 1,
+        "name": "",
+        "type": "",
+        "coordinates": [
+          [
+            179,
+            0
+          ],
+          [
+            -180,
+            0
+          ],
+          [
+            -179,
+            0
+          ]
+        ],
+        "heights": [
+          null,
+          0,
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "name": "elements count only in the namespace and place of GPX",
+    "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><g:gpx version=\"1.0\" xmlns:g=\"http://www.topografix.com/GPX/1/0\" xmlns:x=\"urn:other\"><g:trk><x:name>No</x:name><g:extensions><g:name>No</g:name></g:extensions><g:name>Ye<!-- -->s<x:b>no</x:b></g:name><g:trkseg><g:trkpt lon=\"0\" lat=\"0\"><g:extensions><g:ele>1</g:ele></g:extensions></g:trkpt><x:trkpt lon=\"5\" lat=\"5\"/><g:trkpt lon=\"1\" lat=\"-1\"/></g:trkseg></g:trk></g:gpx>",
+    "lines": [
+      {
+        "kind": "trk",
+        "source": 1,
+        "part": 1,
+        "parts": 1,
+        "name": "Yes",
+        "type": "",
+        "coordinates": [
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            -1
+          ]
+        ],
+        "heights": [
+          null,
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "name": "negative zero is zero",
+    "xml": "<gpx version=\"1.1\"><trk><trkseg><trkpt lon=\"-0\" lat=\"-0.0\"><ele>-0</ele></trkpt><trkpt lon=\"1\" lat=\"0\"></trkpt></trkseg></trk></gpx>",
+    "lines": [
+      {
+        "kind": "trk",
+        "source": 1,
+        "part": 1,
+        "parts": 1,
+        "name": "",
+        "type": "",
+        "coordinates": [
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            0
+          ]
+        ],
+        "heights": [
+          0,
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "name": "the last name counts, without the white space around it",
+    "xml": "<gpx version=\"1.1\"><trk><name>First</name><trkseg><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"1\" lat=\"0\"></trkpt></trkseg><name>\n <![CDATA[<Last>]]> </name></trk></gpx>",
+    "lines": [
+      {
+        "kind": "trk",
+        "source": 1,
+        "part": 1,
+        "parts": 1,
+        "name": "<Last>",
+        "type": "",
+        "coordinates": [
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            0
+          ]
+        ],
+        "heights": [
+          null,
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a long name is shortened by characters, not bytes",
+    "xml": "<gpx version=\"1.1\"><trk><name>ööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööö</name><trkseg><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"1\" lat=\"0\"></trkpt></trkseg></trk></gpx>",
+    "lines": [
+      {
+        "kind": "trk",
+        "source": 1,
+        "part": 1,
+        "parts": 1,
+        "name": "ööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööööö…",
+        "type": "",
+        "coordinates": [
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            0
+          ]
+        ],
+        "heights": [
+          null,
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "name": "a file with waypoints only has no lines",
+    "xml": "<gpx version=\"1.1\"><wpt lat=\"0\" lon=\"0\"/></gpx>",
+    "lines": []
+  },
+  {
+    "name": "a byte order mark is no content",
+    "xml": "﻿<gpx version=\"1.1\"><wpt lat=\"0\" lon=\"0\"/></gpx>",
+    "lines": []
+  },
+  {
+    "name": "no usable point",
+    "xml": "<gpx version=\"1.1\"><wpt lat=\"0x1\" lon=\"0\"/><trk><trkseg><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt></trkseg></trk></gpx>",
+    "error": "empty"
+  },
+  {
+    "name": "places beyond the map",
+    "xml": "<gpx version=\"1.1\"><wpt lat=\"85.0512\" lon=\"1\"/><rte><rtept lat=\"\" lon=\"0\"/><rtept lat=\"1\" lon=\"0\"/></rte></gpx>",
+    "error": "empty"
+  },
+  {
+    "name": "no content",
+    "xml": "",
+    "error": "xml"
+  },
+  {
+    "name": "a second root",
+    "xml": "<gpx version=\"1.1\"><wpt lat=\"0\" lon=\"0\"/></gpx><more/>",
+    "error": "xml"
+  },
+  {
+    "name": "text after the root",
+    "xml": "<gpx version=\"1.1\"><wpt lat=\"0\" lon=\"0\"/></gpx>more",
+    "error": "xml"
+  },
+  {
+    "name": "an element that is not closed",
+    "xml": "<gpx version=\"1.1\"><wpt lat=\"0\" lon=\"0\"/><broken></gpx>",
+    "error": "xml"
+  },
+  {
+    "name": "a prefix without a namespace",
+    "xml": "<gpx version=\"1.1\"><wpt lat=\"0\" lon=\"0\"/><x:y/></gpx>",
+    "error": "xml"
+  },
+  {
+    "name": "an attribute given twice",
+    "xml": "<gpx version=\"1.1\"><wpt lat=\"0\" lon=\"0\"/><wpt lat=\"0\" lat=\"1\" lon=\"0\"/></gpx>",
+    "error": "xml"
+  },
+  {
+    "name": "an unknown entity",
+    "xml": "<gpx version=\"1.1\"><wpt lat=\"0\" lon=\"0\"/><name>&unknown;</name></gpx>",
+    "error": "xml"
+  },
+  {
+    "name": "a document type",
+    "xml": "<!DOCTYPE gpx><gpx version=\"1.1\"><wpt lat=\"0\" lon=\"0\"/></gpx>",
+    "error": "doctype"
+  },
+  {
+    "name": "another encoding",
+    "xml": "<?xml version=\"1.0\" encoding=\"latin1\"?><gpx version=\"1.1\"><wpt lat=\"0\" lon=\"0\"/></gpx>",
+    "error": "encoding"
+  },
+  {
+    "name": "another namespace",
+    "xml": "<gpx version=\"1.1\" xmlns=\"urn:other\"><wpt lat=\"0\" lon=\"0\"/></gpx>",
+    "error": "format"
+  },
+  {
+    "name": "the namespace of another version",
+    "xml": "<gpx version=\"1.0\" xmlns=\"http://www.topografix.com/GPX/1/1\"><wpt lat=\"0\" lon=\"0\"/></gpx>",
+    "error": "format"
+  },
+  {
+    "name": "no version",
+    "xml": "<gpx><wpt lat=\"0\" lon=\"0\"/></gpx>",
+    "error": "format"
+  },
+  {
+    "name": "another root",
+    "xml": "<kml version=\"1.1\"/>",
+    "error": "format"
+  },
+  {
+    "name": "elements nested too deep",
+    "xml": "<gpx version=\"1.1\"><wpt lat=\"0\" lon=\"0\"/><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></gpx>",
+    "error": "depth"
+  },
+  {
+    "name": "lines that are too long together",
+    "xml": "<gpx version=\"1.1\"><trk><trkseg><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt></trkseg></trk><trk><trkseg><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt><trkpt lon=\"179\" lat=\"0\"></trkpt><trkpt lon=\"0\" lat=\"0\"></trkpt></trkseg></trk></gpx>",
+    "error": "distanceM"
+  }
+]

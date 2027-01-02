@@ -52,7 +52,7 @@ func TestCheckRouteByGeometryHashFromGeoJSONMatches3DGeometry(t *testing.T) {
 	}
 
 	// Exact same 3D GeoJSON must match the stored ST_Force2D geometry_hash.
-	got, err := db.CheckRouteByGeometryHashFromGeoJSON(ctx, userID, geom3D)
+	got, err := CheckRouteByGeometryHashFromGeoJSON(ctx, db.Pool, userID, geom3D)
 	if err != nil {
 		t.Fatalf("CheckRouteByGeometryHashFromGeoJSON(3D): %v", err)
 	}
@@ -61,7 +61,7 @@ func TestCheckRouteByGeometryHashFromGeoJSONMatches3DGeometry(t *testing.T) {
 	}
 
 	// Same 2D path with different Z elevation must still match the 2D geometry hash.
-	gotDiffElev, err := db.CheckRouteByGeometryHashFromGeoJSON(ctx, userID, geom3DDiffElev)
+	gotDiffElev, err := CheckRouteByGeometryHashFromGeoJSON(ctx, db.Pool, userID, geom3DDiffElev)
 	if err != nil {
 		t.Fatalf("CheckRouteByGeometryHashFromGeoJSON(3D diff elev): %v", err)
 	}
@@ -70,7 +70,7 @@ func TestCheckRouteByGeometryHashFromGeoJSONMatches3DGeometry(t *testing.T) {
 	}
 
 	// Same 2D GeoJSON without elevation must match.
-	got2D, err := db.CheckRouteByGeometryHashFromGeoJSON(ctx, userID, geom2D)
+	got2D, err := CheckRouteByGeometryHashFromGeoJSON(ctx, db.Pool, userID, geom2D)
 	if err != nil {
 		t.Fatalf("CheckRouteByGeometryHashFromGeoJSON(2D): %v", err)
 	}
@@ -79,7 +79,7 @@ func TestCheckRouteByGeometryHashFromGeoJSONMatches3DGeometry(t *testing.T) {
 	}
 
 	// Different geometry must not match.
-	gotOther, err := db.CheckRouteByGeometryHashFromGeoJSON(ctx, userID, geomOther)
+	gotOther, err := CheckRouteByGeometryHashFromGeoJSON(ctx, db.Pool, userID, geomOther)
 	if err != nil {
 		t.Fatalf("CheckRouteByGeometryHashFromGeoJSON(other): %v", err)
 	}
@@ -89,7 +89,7 @@ func TestCheckRouteByGeometryHashFromGeoJSONMatches3DGeometry(t *testing.T) {
 
 	// Another user's lookup must not match (user_id isolation).
 	otherUserID := uuid.NewString()
-	gotOtherUser, err := db.CheckRouteByGeometryHashFromGeoJSON(ctx, otherUserID, geom3D)
+	gotOtherUser, err := CheckRouteByGeometryHashFromGeoJSON(ctx, db.Pool, otherUserID, geom3D)
 	if err != nil {
 		t.Fatalf("CheckRouteByGeometryHashFromGeoJSON(other user): %v", err)
 	}

@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -12,16 +11,14 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/garmin"
-	"github.com/skadia-app/skadia/services/api/internal/gpximport"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/publicerr"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
-	"github.com/skadia-app/skadia/services/api/internal/tcximport"
 )
 
 const defaultActivityUploadLimit = 50 << 20
@@ -126,7 +123,7 @@ func (h *Handler) importSingleFile(ctx context.Context, userID string, source fi
 			return singleFileResult{nonActivityFIT: &fit}, nil
 		}
 	}
-	sessions, err := parseSingleFile(content, filename, format)
+	sessions, err := importutil.ParseImport(content, filename, format)
 	if err != nil {
 		write(func(ctx context.Context) { tracker.Error(ctx, err) })
 		return singleFileResult{}, &importError{importErrParse, err}
@@ -146,25 +143,6 @@ func (h *Handler) importSingleFile(ctx context.Context, userID string, source fi
 	})
 	result.hash = hash
 	return result, nil
-}
-
-func parseSingleFile(content []byte, filename, format string) ([]*model.ActivityData, error) {
-	var data *model.ActivityData
-	var err error
-	switch format {
-	case "fit":
-		return fitimport.ParseMultiSessionFIT(content, filename)
-	case "gpx":
-		data, err = gpximport.ParseGPX(bytes.NewReader(content), filename)
-	case "tcx":
-		data, err = tcximport.ParseTCX(bytes.NewReader(content), filename)
-	default:
-		return nil, errors.New("unsupported format")
-	}
-	if err != nil {
-		return nil, err
-	}
-	return []*model.ActivityData{data}, nil
 }
 
 func (h *Handler) finishFileActivities(ctx context.Context, userID string, source fileSource, name, format, hash string, content []byte, sessions []*model.ActivityData) (singleFileResult, error) {

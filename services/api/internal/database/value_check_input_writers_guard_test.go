@@ -1,6 +1,7 @@
 package database
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -797,38 +798,58 @@ func (g *checkInputGraph) coversAt(f *checkInputFunc, pos token.Pos, held string
 	return false
 }
 
-// uncoveredPaths returns the call paths through f's write (or call) at pos
-// that reach no re-check: f covers it, f is an exception, f is an uncalled
-// writer, or else every caller must cover its call of f. Above a reference
-// (ref: the function on the path escapes as a value) no position or queue
-// call covers anything, only an exception ends the path. A caller already
-// on the path (recursion) adds nothing. Every path is explored, so every
-// exception that ends one is marked used.
-func (g *checkInputGraph) uncoveredPaths(f *checkInputFunc, pos token.Pos, held string, ref bool, onPath map[string]bool, exceptions map[string]string, used map[string]bool) [][]string {
-	if !ref && g.coversAt(f, pos, held) {
-		return nil
+// uncoveredPaths returns call paths through f's write at pos that reach no
+// re-check: a function on the path covers it, is an exception, is an uncalled
+// writer, or else every caller must cover its call of it. Above a reference
+// (the function on the path escapes as a value) no position or queue call
+// covers anything, only an exception ends the path. Every call is followed, so
+// every exception that ends a path is marked used. But each is followed once,
+// and a function without callers is named with one path to it: the number of
+// all paths grows exponentially with a name that many methods share.
+func (g *checkInputGraph) uncoveredPaths(f *checkInputFunc, pos token.Pos, held string, exceptions map[string]string, used map[string]bool) [][]string {
+	type call struct {
+		fn  *checkInputFunc
+		pos token.Pos
+		ref bool
 	}
-	if _, ok := exceptions[f.key]; ok {
-		used[f.key] = true
-		return nil
+	type step struct {
+		call
+		from int // the step of the callee
 	}
-	callers := g.callers[f.key]
-	if len(callers) == 0 {
-		if _, ok := checkInputUncalledWriters[f.key]; ok {
-			used[f.key] = true
-			return nil
-		}
-		return [][]string{{f.key + " (no caller re-checks)"}}
-	}
-	onPath[f.key] = true
-	defer delete(onPath, f.key)
+	steps := []step{{call{f, pos, false}, -1}}
+	seen := map[call]bool{steps[0].call: true}
 	var out [][]string
-	for _, c := range callers {
-		if onPath[c.fn.key] {
+	for i := 0; i < len(steps); i++ {
+		s := steps[i]
+		if i > 0 {
+			held = ""
+		}
+		if !s.ref && g.coversAt(s.fn, s.pos, held) {
 			continue
 		}
-		for _, p := range g.uncoveredPaths(c.fn, c.pos, "", ref || c.ref, onPath, exceptions, used) {
-			out = append(out, append([]string{f.key}, p...))
+		if _, ok := exceptions[s.fn.key]; ok {
+			used[s.fn.key] = true
+			continue
+		}
+		callers := g.callers[s.fn.key]
+		if _, ok := checkInputUncalledWriters[s.fn.key]; ok && len(callers) == 0 {
+			used[s.fn.key] = true
+			continue
+		}
+		for _, c := range callers {
+			next := call{c.fn, c.pos, s.ref || c.ref}
+			if !seen[next] {
+				seen[next] = true
+				steps = append(steps, step{next, i})
+			}
+		}
+		if len(callers) == 0 {
+			path := []string{s.fn.key + " (no caller re-checks)"}
+			for at := s.from; at >= 0; at = steps[at].from {
+				path = append(path, steps[at].fn.key)
+			}
+			slices.Reverse(path)
+			out = append(out, path)
 		}
 	}
 	return out
@@ -883,7 +904,7 @@ func uncoveredCheckInputWrites(g *checkInputGraph, exceptions map[string]string,
 	var out []string
 	for _, f := range g.funcs {
 		for _, w := range f.writes {
-			for _, path := range g.uncoveredPaths(f, w.pos, w.held, false, map[string]bool{}, exceptions, used) {
+			for _, path := range g.uncoveredPaths(f, w.pos, w.held, exceptions, used) {
 				out = append(out, f.file+":"+strconv.Itoa(w.line)+" "+w.what+": no value re-check on the path "+strings.Join(path, " <- "))
 			}
 		}
@@ -1070,6 +1091,13 @@ func mergeNotAnInput() { exec("MERGE INTO gear g USING (SELECT 1) x ON false WHE
 func updateDeviceNotAnInput() { exec("UPDATE devices SET product_name = $2 WHERE id = $1") }
 `,
 	}
+	// Methods that share a name and call each other by it have more paths
+	// between them than memory can hold.
+	for i := range 40 {
+		files[fmt.Sprintf("shared%d.go", i)] = fmt.Sprintf("package synthetic\n\ntype shared%d struct{}\n\nfunc (shared%d) share(x any) { x.share(nil) }\n", i, i)
+	}
+	files["shared0.go"] += "\nfunc enterShared(x any) { x.share(nil) }\n"
+	files["shared39.go"] = strings.Replace(files["shared39.go"], "{ x.share", "{ exec(\"DELETE FROM recording_groups\"); x.share", 1)
 	for name, src := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
 			t.Fatal(err)
@@ -1082,6 +1110,7 @@ func updateDeviceNotAnInput() { exec("UPDATE devices SET product_name = $2 WHERE
 		got = append(got, path)
 	}
 	want := []string{
+		"internal/synthetic/shared39.go:share <- internal/synthetic/shared0.go:enterShared (no caller re-checks)",
 		"internal/synthetic/writers.go:copyHeld (no caller re-checks)",
 		"internal/synthetic/writers.go:copySensors (no caller re-checks)",
 		"internal/synthetic/writers.go:deleteDevice (no caller re-checks)",

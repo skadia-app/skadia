@@ -205,6 +205,30 @@ func (u *UnifiedShadowFS) effectiveMaxUserBytes(ctx context.Context) int64 {
 	return u.maxUserBytes
 }
 
+func (u *UnifiedShadowFS) checkQuota(ctx context.Context, entry FileEntry, maxUserBytes int64) error {
+	if maxUserBytes <= 0 {
+		return nil
+	}
+	used, err := diskUsageBeforeUpload(ctx, u.pool, entry)
+	if err != nil {
+		return fmt.Errorf("shadowfs: quota check: %w", err)
+	}
+	if used+entry.SizeBytes > maxUserBytes {
+		return fmt.Errorf("%w: used %d + %d > %d", ErrQuotaExceeded, used, entry.SizeBytes, maxUserBytes)
+	}
+	return nil
+}
+
+// CheckQuota returns ErrQuotaExceeded if Put would refuse a new file of this size.
+// A store without a quota has room for every file.
+func CheckQuota(ctx context.Context, fs ShadowFS, entry FileEntry) error {
+	u, ok := fs.(*UnifiedShadowFS)
+	if !ok {
+		return nil
+	}
+	return u.checkQuota(ctx, entry, u.effectiveMaxUserBytes(ctx))
+}
+
 func diskUsageBeforeUpload(ctx context.Context, q database.Querier, entry FileEntry) (int64, error) {
 	if entry.FileType != "edit" {
 		return diskUsageWithQuotaCredit(ctx, q, entry.UserID, entry.QuotaCreditFileID)
@@ -355,14 +379,8 @@ func (u *UnifiedShadowFS) PutStream(ctx context.Context, entry FileEntry, data i
 	if entry.FileType != "thumb" && entry.FileType != "preview" {
 		maxUserBytes = u.effectiveMaxUserBytes(ctx)
 	}
-	if maxUserBytes > 0 {
-		used, err := diskUsageBeforeUpload(ctx, u.pool, entry)
-		if err != nil {
-			return FileRecord{}, fmt.Errorf("shadowfs: quota check: %w", err)
-		}
-		if used+entry.SizeBytes > maxUserBytes {
-			return FileRecord{}, fmt.Errorf("%w: used %d + %d > %d", ErrQuotaExceeded, used, entry.SizeBytes, maxUserBytes)
-		}
+	if err := u.checkQuota(ctx, entry, maxUserBytes); err != nil {
+		return FileRecord{}, err
 	}
 
 	ext := sanitizeExt(filepath.Ext(entry.FileName))

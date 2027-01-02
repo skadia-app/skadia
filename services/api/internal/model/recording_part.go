@@ -62,6 +62,7 @@ func (d *ActivityData) PartOfRecording() *ActivityData {
 		ImportGearCandidates:  d.ImportGearCandidates,
 		ImportGearUnavailable: d.ImportGearUnavailable,
 		ImportGearOutcome:     d.ImportGearOutcome,
+		MoreRecordings:        d.MoreRecordings,
 		Reported:              d.Reported,
 
 		FileHash:             d.FileHash,

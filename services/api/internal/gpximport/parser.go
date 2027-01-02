@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -119,6 +120,9 @@ func ParseGPX(r io.Reader, filename string) (*model.ActivityData, error) {
 		IsElectric:      modifiers.IsElectric,
 		IsVirtual:       modifiers.IsVirtual,
 		RecordingDevice: recordingDevice,
+		MoreRecordings: slices.ContainsFunc(gpx.Tracks[1:], func(other gpxTrack) bool {
+			return slices.ContainsFunc(other.Segments, func(seg gpxSegment) bool { return len(seg.Points) > 0 })
+		}),
 	}
 
 	// 1. Parse raw track points into StreamPoints before consolidation so

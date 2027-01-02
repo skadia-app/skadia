@@ -2,6 +2,7 @@ package geo
 
 import (
 	"math"
+	"math/rand"
 	"testing"
 
 	"github.com/paulmach/orb"
@@ -129,4 +130,35 @@ func TestFarthestPointPlanar(t *testing.T) {
 			t.Errorf("got %f, want 0", got)
 		}
 	})
+}
+
+// HausdorffWithin gives the same answer as the distance, also right at it.
+func TestHausdorffWithin(t *testing.T) {
+	r := rand.New(rand.NewSource(1))
+	line := func() (ls orb.LineString) {
+		for range 1 + r.Intn(8) {
+			ls = append(ls, orb.Point{2 + r.Float64()/100, 1 + r.Float64()/100})
+		}
+		return ls
+	}
+	within := 0
+	for range 2000 {
+		a, b := line(), line()
+		distance := HausdorffDistance(a, b)
+		for _, limit := range []float64{0, 100, 500, math.Nextafter(distance, 0), distance} {
+			got := HausdorffWithin(a, b, limit)
+			if got != (distance <= limit) {
+				t.Fatalf("%v and %v: %g m, within %g m = %v", a, b, distance, limit, got)
+			}
+			if got && limit == 500 {
+				within++
+			}
+		}
+	}
+	if within == 0 {
+		t.Error("no lines are close to each other")
+	}
+	if HausdorffWithin(nil, line(), 1e9) || HausdorffWithin(line(), nil, 1e9) {
+		t.Error("an empty line is close to another one")
+	}
 }

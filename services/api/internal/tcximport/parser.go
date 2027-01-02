@@ -47,6 +47,7 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 		IsElectric:      modifiers.IsElectric,
 		IsVirtual:       modifiers.IsVirtual,
 		RecordingDevice: recordingDevice,
+		MoreRecordings:  len(tcx.Activities.Activity) > 1,
 	}
 
 	data.StartedAt, _ = time.Parse(time.RFC3339, act.ID)

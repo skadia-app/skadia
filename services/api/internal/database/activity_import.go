@@ -147,6 +147,18 @@ func setReplacedFileIdentity(ctx context.Context, q Querier, id, fileHash, forma
 	return nil
 }
 
+// SetImportedTitleTx stores the title that the source gives an activity created in
+// the same transaction.
+func SetImportedTitleTx(ctx context.Context, tx pgx.Tx, userID, id, title string) error {
+	if title == "" {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE activities SET title = $3 WHERE user_id = $1 AND id = $2`, userID, id, title); err != nil {
+		return fmt.Errorf("set imported title: %w", err)
+	}
+	return nil
+}
+
 // CompleteActivityImport consumes the exact pending attempt under the
 // post-process lock (or the recording lock for an aggregate).
 func (db *DB) CompleteActivityImport(ctx context.Context, userID, id, hash string) error {
@@ -509,4 +521,41 @@ func (db *DB) UpdateImportSettings(ctx context.Context, userID string, s *model.
 		}
 		return invalidateFusionCacheOn(ctx, tx, userID)
 	})
+}
+
+// unsettledImportGearSQL holds for an activity whose import stored everything, but
+// ended before the totals of its gear were settled.
+func unsettledImportGearSQL(alias string) string {
+	return alias + `.import_pending_hash IS NULL AND 'processing' = ANY(` + alias + `.rule_unavailable_sources)`
+}
+
+// SettleImportGear does what FinishRuleGearImport does after an import, if the
+// activity still needs it once it is locked.
+func (db *DB) SettleImportGear(ctx context.Context, userID, activityID string) error {
+	return db.changeAndRefreshUsage(ctx, userID, activityID, nil, false, func(tx pgx.Tx) (ids []string, err error) {
+		err = tx.QueryRow(ctx, `SELECT (a.rule_pending_gear_ids || ARRAY(
+			SELECT gear_id FROM activity_gear_assignments WHERE user_id = $1 AND activity_id = $2))::text[]
+			FROM activities a WHERE a.user_id = $1 AND a.id = $2`, userID, activityID).Scan(&ids)
+		return ids, err
+	}, func(tx pgx.Tx) (bool, error) {
+		tag, err := tx.Exec(ctx, `UPDATE activities a SET rule_pending_gear_ids = '{}', rule_gear_handoff_until = NULL,
+				rule_unavailable_sources = array_remove(rule_unavailable_sources, 'processing')
+			WHERE a.user_id = $1 AND a.id = $2 AND `+unsettledImportGearSQL("a"), userID, activityID)
+		return tag.RowsAffected() > 0, err
+	})
+}
+
+// UnsettledImportGear returns those of an activity and its legs whose import
+// stored everything, but ended before the totals of their gear were settled.
+func (db *DB) UnsettledImportGear(ctx context.Context, userID, activityID string) ([]string, error) {
+	rows, err := db.Pool.Query(ctx, `SELECT a.id::text FROM activities a
+		WHERE a.user_id = $1 AND (a.id = $2 OR a.parent_id = $2) AND `+unsettledImportGearSQL("a")+` ORDER BY a.id`, userID, activityID)
+	if err != nil {
+		return nil, fmt.Errorf("read unsettled gear of import: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("read unsettled gear of import: %w", err)
+	}
+	return ids, nil
 }

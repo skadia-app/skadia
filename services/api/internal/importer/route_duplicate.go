@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
@@ -42,8 +41,23 @@ func CheckRouteDuplicate(
 		}
 	}
 
+	return FindSimilarRoute(ctx, db.Pool, userID, geojson, totalDistanceM, hausdorffThresholdM, lengthDiffThresholdKm)
+}
+
+// FindSimilarRoute is CheckRouteDuplicate for a route without an ID of its
+// source, so it begins with tier 2.
+func FindSimilarRoute(
+	ctx context.Context,
+	q database.Querier,
+	userID string,
+	geojson string,
+	totalDistanceM float64,
+	hausdorffThresholdM float64,
+	lengthDiffThresholdKm float64,
+) (*RouteDuplicateResult, error) {
+
 	// Tier 2: Geometry Hash (hash computed in DB to avoid float rounding mismatch)
-	existingID, err := db.CheckRouteByGeometryHashFromGeoJSON(ctx, userID, geojson)
+	existingID, err := database.CheckRouteByGeometryHashFromGeoJSON(ctx, q, userID, geojson)
 	if err != nil {
 		return nil, fmt.Errorf("route dup tier-2 hash: %w", err)
 	}
@@ -52,30 +66,17 @@ func CheckRouteDuplicate(
 	}
 
 	// Tier 3: Hausdorff + Length (spatial proximity check)
-	candidates, err := db.FindRouteCandidatesByBBox(ctx, userID, geojson)
-	if err != nil {
-		return nil, fmt.Errorf("route dup tier-3 bbox: %w", err)
-	}
-
-	newTrackLS := geo.SimplifyDouglasPeucker(latLngToLineString(geoJSONToLatLngs(geojson)), 20)
-	lengthDiffM := lengthDiffThresholdKm * 1000
-
-	for _, c := range candidates {
-		// Length filter first (cheap — avoids Hausdorff for obviously different routes)
-		if c.TotalDistanceM != nil && totalDistanceM > 0 {
-			if math.Abs(*c.TotalDistanceM-totalDistanceM) > lengthDiffM {
-				continue
-			}
+	newLine := geo.SimplifyDouglasPeucker(latLngToLineString(geoJSONToLatLngs(geojson)), 20)
+	var similar *RouteDuplicateResult
+	if err := database.VisitRouteCandidates(ctx, q, userID, geojson, totalDistanceM, lengthDiffThresholdKm*1000, func(c database.RouteCandidate) bool {
+		if geo.HausdorffWithin(newLine, geo.SimplifyDouglasPeucker(c.Line, 20), hausdorffThresholdM) {
+			similar = &RouteDuplicateResult{ExistingRouteID: c.ID, Confidence: "hausdorff"}
 		}
-		// Hausdorff distance (expensive — O(n*m))
-		candidateTrackLS := geo.SimplifyDouglasPeucker(latLngToLineString(geoJSONToLatLngs(c.GeoJSON)), 20)
-		dist := geo.HausdorffDistance(newTrackLS, candidateTrackLS)
-		if dist <= hausdorffThresholdM {
-			return &RouteDuplicateResult{ExistingRouteID: c.ID, Confidence: "hausdorff"}, nil
-		}
+		return similar == nil
+	}); err != nil {
+		return nil, fmt.Errorf("route dup tier-3: %w", err)
 	}
-
-	return nil, nil
+	return similar, nil
 }
 
 // geoJSONToLatLngs extracts coordinate pairs from a GeoJSON LineString or MultiLineString.

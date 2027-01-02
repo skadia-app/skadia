@@ -16,6 +16,30 @@ func HausdorffDistance(a, b orb.LineString) float64 {
 	return max(directedHausdorff(a, b), directedHausdorff(b, a))
 }
 
+// HausdorffWithin reports whether HausdorffDistance is at most limit. It is much
+// faster, because it stops at the first point that is too far from the other line.
+func HausdorffWithin(a, b orb.LineString, limit float64) bool {
+	return len(a) > 0 && len(b) > 0 && directedWithin(a, b, limit) && directedWithin(b, a, limit)
+}
+
+func directedWithin(a, b orb.LineString, limit float64) bool {
+	at := 0 // the last match, because neighbors usually have neighbors nearby
+	for _, p := range a {
+		near := false
+		for i := range b {
+			q := b[(at+i)%len(b)]
+			if DistanceHaversine(p[1], p[0], q[1], q[0]) <= limit {
+				at, near = (at+i)%len(b), true
+				break
+			}
+		}
+		if !near {
+			return false
+		}
+	}
+	return true
+}
+
 // FarthestPointPlanar returns how far the farthest point of line is from other,
 // for lines in a projection with Euclidean distances. Only the points of line
 // count, not the way between them; LineCoveredPlanar measures that too.

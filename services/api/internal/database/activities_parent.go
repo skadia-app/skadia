@@ -30,21 +30,27 @@ func (db *DB) InsertMultisportParent(ctx context.Context, act *model.Activity) e
 	return nil
 }
 
+// InsertMultisportParentTx is InsertMultisportParent within a transaction. The
+// caller reports the import with ActivityImported once it has committed.
+func InsertMultisportParentTx(ctx context.Context, tx pgx.Tx, act *model.Activity) error {
+	return insertMultisportParent(ctx, tx, act)
+}
+
 func insertMultisportParent(ctx context.Context, q rowQuerier, act *model.Activity) error {
 	return q.QueryRow(ctx, `
 		INSERT INTO activities (
 			id, user_id, sport_type, sub_type, title, started_at, file_hash,
 			is_indoor, is_electric, is_virtual, exclude_from_heatmap, has_gps,
 			visibility, enrichment_status, garmin_activity_id, strava_activity_id, komoot_tour_id,
-			source, import_pending_hash, rule_unavailable_sources, description
+			source, import_pending_hash, rule_unavailable_sources, description, ended_at
 		)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $15, 'complete', $12,
 			(SELECT $13::bigint WHERE NOT EXISTS (SELECT 1 FROM activities WHERE user_id = $2 AND strava_activity_id = $13)),
-			$14, $16, $17, $18, $19)
+			$14, $16, $17, $18, $19, $20)
 		RETURNING strava_activity_id`,
 		act.ID, act.UserID, act.SportType, act.SubType, act.Title, act.StartedAt, act.FileHash,
 		act.IsIndoor, act.IsElectric, act.IsVirtual, act.HasGPS, act.GarminActivityID, act.StravaActivityID, act.KomootTourID,
-		visibilityOrDefault(act.Visibility), act.Source, act.ImportPendingHash, ImportRuleSources(), act.Description,
+		visibilityOrDefault(act.Visibility), act.Source, act.ImportPendingHash, ImportRuleSources(), act.Description, act.EndedAt,
 	).Scan(&act.StravaActivityID)
 }
 

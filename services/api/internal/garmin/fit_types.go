@@ -75,6 +75,10 @@ var fitTypes = map[uint8]fitType{
 	fitFileTypeSport: {model.ImportTypeMonitoring, processSportFIT},
 }
 
+// HoldsNoActivity reports whether a FIT file is of a type that Skadia reads, but
+// not as an activity.
+func HoldsNoActivity(data []byte) bool { return fitTypes[readFITFileType(data)].process != nil }
+
 // RouteFITByType imports a FIT file that is not an activity.
 func RouteFITByType(ctx context.Context, db *database.DB, fs shadowfs.ShadowFS, data []byte, userID string, ftype uint8) (FITResult, error) {
 	kind := fitTypes[ftype]

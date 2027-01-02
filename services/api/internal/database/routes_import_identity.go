@@ -31,7 +31,7 @@ func (db *DB) CreateRouteFromImportIfAbsent(ctx context.Context, userID string, 
 			return *found, false, nil
 		}
 	}
-	found, err := db.CheckRouteByGeometryHashFromGeoJSON(ctx, userID, r.GeometryGeoJSON)
+	found, err := CheckRouteByGeometryHashFromGeoJSON(ctx, db.Pool, userID, r.GeometryGeoJSON)
 	if err != nil {
 		return "", false, err
 	}
