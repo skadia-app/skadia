@@ -111,11 +111,11 @@ func TestActivityTitlesAtScale(t *testing.T) {
 		t.Error("missing groups")
 	}
 	seg := querySegmentsArgs{DateFrom: "2019-01-01", IncludeEfforts: true}
-	filters, err := seg.effortFilters()
+	filters, err := seg.effortFilters(selectionToday)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sql, args := buildQuerySegmentsSQL(user, seg, filters)
+	sql, args := buildQuerySegmentsSQL(user, seg, filters, database.OutingCalendar{})
 	if rows := measure("segments", sql, args); len(rows) != 1 || rows[0]["pr_activity_title"] != "Test ride" || rows[0]["effort_count"] != int64(2500) {
 		t.Errorf("unexpected segment: %v", rows)
 	}

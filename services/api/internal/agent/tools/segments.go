@@ -7,9 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
-
+	"github.com/skadia-app/skadia/services/api/internal/calendar"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
@@ -62,16 +63,26 @@ func executeQuerySegments(ctx context.Context, deps *Deps, userID string, raw js
 	if err != nil {
 		return nil, err
 	}
-	return querySegments(ctx, pool, userID, args)
+	today := func() (time.Time, error) { return statisticsToday(ctx, deps, userID) }
+	return querySegments(ctx, pool, userID, today, args)
 }
 
-func querySegments(ctx context.Context, pool *pgxpool.Pool, userID string, args querySegmentsArgs) (map[string]any, error) {
-	filters, err := args.effortFilters()
+func querySegments(ctx context.Context, pool *pgxpool.Pool, userID string, today func() (time.Time, error), args querySegmentsArgs) (map[string]any, error) {
+	filters, err := args.effortFilters(today)
 	if err != nil {
 		return nil, err
 	}
-	sql, params := buildQuerySegmentsSQL(userID, args, filters)
-	rows, err := queryRowsFromPoolForUser(ctx, pool, userID, sql, params...)
+	var result map[string]any
+	err = withStatistics(ctx, &Deps{Readonly: pool}, userID, func(tx pgx.Tx, cal database.OutingCalendar) error {
+		result, err = readSegments(ctx, tx, userID, args, filters, cal)
+		return err
+	})
+	return result, err
+}
+
+func readSegments(ctx context.Context, tx pgx.Tx, userID string, args querySegmentsArgs, filters SegmentEffortFilters, cal database.OutingCalendar) (map[string]any, error) {
+	sql, params := buildQuerySegmentsSQL(userID, args, filters, cal)
+	rows, err := statisticsRows(ctx, tx, sql, params)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +104,7 @@ func querySegments(ctx context.Context, pool *pgxpool.Pool, userID string, args 
 		segmentIDs = append(segmentIDs, stringValue(row["id"]))
 	}
 	if args.includeEfforts() && len(segmentIDs) > 0 {
-		effortsBySegment, err := queryRecentSegmentEfforts(ctx, pool, userID, segmentIDs, filters)
+		effortsBySegment, err := queryRecentSegmentEfforts(ctx, tx, userID, segmentIDs, filters, cal)
 		if err != nil {
 			return nil, err
 		}
@@ -116,7 +127,9 @@ func querySegments(ctx context.Context, pool *pgxpool.Pool, userID string, args 
 	}, nil
 }
 
-func (args querySegmentsArgs) effortFilters() (SegmentEffortFilters, error) {
+// effortFilters limits a call without a start to the last days, today included,
+// as in the list of activities.
+func (args querySegmentsArgs) effortFilters(today func() (time.Time, error)) (SegmentEffortFilters, error) {
 	criteria, err := normalizeActivitySelectionCriteria(activitySelectionCriteria{
 		SportQuery: args.SportQuery,
 		SportType:  args.SportType,
@@ -131,6 +144,21 @@ func (args querySegmentsArgs) effortFilters() (SegmentEffortFilters, error) {
 	if err != nil {
 		return SegmentEffortFilters{}, err
 	}
+	dates := calendar.Range{From: criteria.DateFrom, To: criteria.DateTo}
+	if dates.From == "" {
+		day, err := today()
+		if err != nil {
+			return SegmentEffortFilters{}, err
+		}
+		window, err := calendar.LastDays(day, args.days())
+		if err != nil {
+			return SegmentEffortFilters{}, agent.ToolInputError(err.Error())
+		}
+		dates.From = window.From
+		if dates.To == "" {
+			dates.To = window.To
+		}
+	}
 	return SegmentEffortFilters{
 		SportType:     criteria.SportType,
 		SubType:       criteria.SubType,
@@ -139,11 +167,13 @@ func (args querySegmentsArgs) effortFilters() (SegmentEffortFilters, error) {
 		IsVirtual:     criteria.IsVirtual,
 		IsCommute:     criteria.IsCommute,
 		InLeaderboard: args.inLeaderboard(),
-		Period:        criteria.dates.withDefaultStart(time.Now().UTC(), args.days()),
+		Dates:         dates,
 	}, nil
 }
 
-func buildQuerySegmentsSQL(userID string, args querySegmentsArgs, filters SegmentEffortFilters) (string, []any) {
+// buildQuerySegmentsSQL dates an effort by the local day its activity began, like
+// the lists of activities and the segment page.
+func buildQuerySegmentsSQL(userID string, args querySegmentsArgs, filters SegmentEffortFilters, cal database.OutingCalendar) (string, []any) {
 	// Of what the account may see, only its own and public segments.
 	segmentConditions := []string{
 		"(s.created_by = $1::uuid OR s.visibility = 'public')",
@@ -161,9 +191,9 @@ func buildQuerySegmentsSQL(userID string, args querySegmentsArgs, filters Segmen
 		having = "HAVING COUNT(se.id) > 0\n"
 	}
 	sql := `WITH effort_matches AS (
-			SELECT se.id, se.segment_id, se.started_at, se.elapsed_time_s, a.id::text AS activity_id
+			SELECT se.id, se.segment_id, se.started_at, local_day, se.elapsed_time_s, a.id::text AS activity_id
 			FROM ` + database.CountedEffortsOfUserSQL("$1::uuid") + ` se
-			JOIN activities a ON a.id = se.activity_id AND a.user_id = se.user_id
+			JOIN activities a ON a.id = se.activity_id AND a.user_id = se.user_id` + cal.RecordingDaySQL(&params) + `
 		WHERE ` + strings.Join(effortConditions, " AND ") + `
 	)
 	SELECT best.*, ` + rankedTitleSQL("best.pr_activity_id") + ` AS _pr_activity_title FROM (
@@ -172,9 +202,9 @@ func buildQuerySegmentsSQL(userID string, args querySegmentsArgs, filters Segmen
 	       s.elevation_gain_m,
 	       COALESCE(COUNT(se.id), 0) AS effort_count,
 	       MIN(se.elapsed_time_s) AS pr_seconds,
-	       (array_agg(se.started_at::date ORDER BY se.elapsed_time_s ASC NULLS LAST, se.started_at ASC))[1] AS pr_date,
-	       (array_agg(se.activity_id ORDER BY se.elapsed_time_s ASC NULLS LAST, se.started_at ASC))[1] AS pr_activity_id,
-	       MAX(se.started_at)::date AS last_attempt
+	       (array_agg(se.local_day ORDER BY se.elapsed_time_s ASC NULLS LAST, se.started_at ASC, se.id))[1] AS pr_date,
+	       (array_agg(se.activity_id ORDER BY se.elapsed_time_s ASC NULLS LAST, se.started_at ASC, se.id))[1] AS pr_activity_id,
+	       (array_agg(se.local_day ORDER BY se.started_at DESC NULLS LAST, se.id))[1] AS last_attempt
 		FROM segments s
 			LEFT JOIN effort_matches se ON se.segment_id = s.id
 			WHERE ` + strings.Join(segmentConditions, " AND ") + `
@@ -185,15 +215,16 @@ func buildQuerySegmentsSQL(userID string, args querySegmentsArgs, filters Segmen
 	return sql, params
 }
 
-func queryRecentSegmentEfforts(ctx context.Context, pool *pgxpool.Pool, userID string, segmentIDs []string, filters SegmentEffortFilters) (map[string][]map[string]any, error) {
+func queryRecentSegmentEfforts(ctx context.Context, tx pgx.Tx, userID string, segmentIDs []string, filters SegmentEffortFilters, cal database.OutingCalendar) (map[string][]map[string]any, error) {
 	conditions := []string{"se.segment_id = ANY($2::uuid[])"}
 	params := []any{userID, segmentIDs}
 	conditions, params = applySegmentEffortFilters(conditions, params, filters)
-	rows, err := queryRowsFromPoolForUser(ctx, pool, userID, `SELECT se.segment_id::text AS segment_id, se.started_at::date AS date, se.elapsed_time_s, se.avg_heart_rate
+	dayJoin := cal.RecordingDaySQL(&params)
+	rows, err := statisticsRows(ctx, tx, `SELECT se.segment_id::text AS segment_id, local_day AS date, se.elapsed_time_s, se.avg_heart_rate
 		FROM `+database.CountedEffortsOfUserSQL("$1::uuid")+` se
-		JOIN activities a ON a.id = se.activity_id AND a.user_id = se.user_id
+		JOIN activities a ON a.id = se.activity_id AND a.user_id = se.user_id`+dayJoin+`
 		WHERE `+strings.Join(conditions, " AND ")+`
-		ORDER BY se.started_at DESC`, params...)
+		ORDER BY se.started_at DESC, se.id`, params)
 	if err != nil {
 		return nil, err
 	}

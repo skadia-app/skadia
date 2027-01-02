@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/skadia-app/skadia/services/api/internal/calendar"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
@@ -20,7 +21,7 @@ type ActivityFilters struct {
 }
 
 type SegmentEffortFilters struct {
-	Period        []periodBound
+	Dates         calendar.Range
 	SportType     string
 	SubType       *string
 	IsElectric    *bool
@@ -108,11 +109,10 @@ func normalizeAgentCountryCodes(in []string) []string {
 	return out
 }
 
+// applySegmentEffortFilters limits the efforts se. The dates are those of local_day,
+// the day shown for an effort (OutingCalendar.RecordingDaySQL).
 func applySegmentEffortFilters(conditions []string, params []any, filters SegmentEffortFilters) ([]string, []any) {
-	for _, bound := range filters.Period {
-		params = append(params, bound.at)
-		conditions = append(conditions, fmt.Sprintf("se.started_at %s $%d", bound.operator, len(params)))
-	}
+	conditions, params = activityWindow{dates: filters.Dates}.dayConditions(conditions, params)
 	if filters.SportType != "" {
 		params = append(params, filters.SportType)
 		conditions = append(conditions, fmt.Sprintf("se.sport_type = $%d", len(params)))
