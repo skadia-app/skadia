@@ -144,8 +144,9 @@ export default function PrivacyZoneEditor({ zone, onClose, onSaved }: Props) {
     // When offset pin is enabled: lat/lng in DB = pin (true position)
     //                             polygon/zone geometry = masking boundary
     // When offset pin disabled: lat/lng = zone center (legacy)
-    const saveLat = offsetPinEnabled ? pinLat : lat
-    const saveLng = offsetPinEnabled ? pinLng : lng
+    // A pin outside the zone goes back to its center, as the editor says.
+    const center: [number, number] = zoneMode === 'polygon' ? centroid(polygonPoints) : [lng, lat]
+    const [saveLng, saveLat] = offsetPinEnabled && pinInsideZone ? [pinLng, pinLat] : center
 
     if (zoneMode === 'circle') {
       // When offset is enabled for a circle, convert to polygon so pin and boundary

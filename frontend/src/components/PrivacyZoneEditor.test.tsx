@@ -614,6 +614,21 @@ describe('preview of what a private zone hides', () => {
 })
 
 describe('PrivacyZoneEditor save requests', () => {
+  it('puts a pin that is outside a newly drawn zone back to its center when saving', async () => {
+    editor()
+    load()
+    fireEvent.click(screen.getByRole('switch', { name: 'privacyZones.editor.enableOffsetPin' }))
+    fireEvent.click(screen.getByRole('button', { name: 'privacyZones.editor.polygon' }))
+    clickMap(30, 10)
+    clickMap(33, 10)
+    clickMap(30, 13)
+    clickMap(30, 10)
+    expect(screen.getByText('privacyZones.editor.pinOutside')).toBeVisible()
+    save()
+    await waitFor(() => expect(mocks.apiClient).toHaveBeenCalledOnce())
+    expect(mocks.apiClient.mock.lastCall![1].body).toMatchObject({ lng: 31, lat: 11, zone_type: 'polygon' })
+  })
+
   it.each([false, true])('hands over the answer of the server when editing=%s', async editing => {
     const answer = { ...zone, hidden_segments: [{ id: 'segment-1', name: 'Example climb' }] }
     mocks.apiClient.mockResolvedValue(answer)
