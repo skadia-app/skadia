@@ -101,7 +101,7 @@ func (r *Registry) RequiredAreas(name string) []agent.ReadScope {
 	return out
 }
 
-// WriteTools lists the registered write tools by area and name.
+// WriteTools lists the write tools of the assistant by area and name.
 func (r *Registry) WriteTools() []agent.WriteToolInfo {
 	out := []agent.WriteToolInfo{}
 	for _, scope := range agent.ReadScopes() {

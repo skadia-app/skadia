@@ -52,6 +52,7 @@ gear
   get_gear_documents | read | everyone | documents | external | - | - | -
   get_gear_for_activity | read | everyone | gear | suggested_gear | - | - | -
   get_gear_stats | read | everyone | gear | suggested_gear | - | - | -
+  mount_workshop_parts | write | external | gear | none | several objects | workshop_places | own description
   query_gear_maintenance | read | everyone | gear | suggested_gear | - | - | -
   record_gear_service_event | write | everyone | gear | none | one object | gear_component_detail | own description
   retire_gear | write | everyone | gear | none | one object | - | own description

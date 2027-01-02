@@ -562,7 +562,8 @@ func TestWriteToolsRunWithListedRights(t *testing.T) {
 
 	reg := NewRegistry()
 	RegisterAll(reg)
-	for _, tool := range writeToolNames(reg) {
+	// Changes only for programs outside run in the tests of their operations.
+	for _, tool := range assistantWriteToolNames(reg) {
 		if ran[tool] == 0 {
 			t.Errorf("%s did not run; add a case for every write tool", tool)
 		}
@@ -626,6 +627,7 @@ func refusedObjects(t *testing.T, other gearToolFixture) {
 			q(`{"activity_id":"%s","gear_id":"%s","role_key":"primary"}`, own, other.gearID)},
 		"batch_set_activity_gear": {q(`{"selection_ref":"%s","gear_id":"%s","role_key":"primary"}`, theirs, fx.gearID),
 			q(`{"selection_ref":"%s","gear_id":"%s","role_key":"primary"}`, mine, other.gearID)},
+		"mount_workshop_parts": {q(`{"mounts":[{"part_id":"%s","holder_id":"%s","holder_kind":"gear","day":"2026-05-13"}]}`, part, fx.gearID)},
 		// These name no object.
 		"create_tag": nil, "create_gear": nil, "record_health_metric": nil,
 	}

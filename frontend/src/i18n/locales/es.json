@@ -11019,6 +11019,7 @@
         "update_gear_component_status": "Modificar estado del componente",
         "record_gear_service_event": "Registrar evento de service",
         "create_chain_rotation": "Crear rotación de cadenas",
+        "mount_workshop_parts": "Montar piezas del taller",
         "update_gear_default_predicates": "Modificar las reglas predeterminadas del equipamiento",
         "import_recordings": "Importar grabaciones",
         "import_routes": "Importar rutas",
@@ -11842,12 +11843,22 @@
         "workshop": {
           "effective": "{{name}} · A partir del {{time}} ({{zone}})",
           "installed": "{{part}} · Montaje en {{place}} a partir del {{since}}",
+          "used": "{{part}} · Cuenta en {{place}} desde el {{since}}",
+          "usedUntil": "{{part}} · Cuenta en {{place}} desde el {{since}} hasta el {{until}}",
           "carried": "{{part}} permanece en el conjunto · En {{place}} desde el {{since}} hasta el {{until}}",
-          "other": "Otras piezas del mismo tipo en este soporte · {{names}}",
+          "carriedUnknown": "{{part}} permanece en el conjunto · En {{place}} hasta el {{until}}, inicio desconocido",
+          "other": "Otras piezas que podrían estar en esta posición · {{names}}",
           "tasks": "Tareas de mantenimiento · {{names}}",
           "members": "Piezas de la rotación · {{names}}",
           "removed": "{{part}} · Montaje en {{place}} desde el {{since}} · Desmontaje el {{until}}",
+          "removedUnknown": "{{part}} · Montaje en {{place}}, inicio desconocido · Desmontaje el {{until}}",
           "usage": "Uso hasta el desmontaje · Actividades {{activities}} · {{distance}} · {{time}} en movimiento",
+          "usageAtLeast": "Uso hasta el desmontaje, como mínimo · Actividades {{activities}} · {{distance}} · {{time}} en movimiento",
+          "outcome": "{{part}} · Después: {{state}}",
+          "intervals": "Intervalo de mantenimiento que continúa y se cuenta desde el montaje · {{name}} · {{rule}}",
+          "keepFill": "Conservar el líquido · {{name}}",
+          "discardFill": "Desechar el líquido · {{name}}",
+          "counts": "Las actividades desde el montaje cuentan para la pieza nueva.",
           "unchanged": "Ya se ha alcanzado el estado solicitado. No cambiará nada."
         },
         "tagLocation": {
@@ -12051,6 +12062,11 @@
           "summary": "Crear la rotación de cadenas {{name}} para el equipamiento {{gear}} con {{count}} componentes",
           "summary_one": "Crear la rotación de cadenas {{name}} para el equipamiento {{gear}} con {{count}} componente",
           "summary_other": "Crear la rotación de cadenas {{name}} para el equipamiento {{gear}} con {{count}} componentes"
+        },
+        "mount_workshop_parts": {
+          "summary": "Montar {{count}} piezas del almacén",
+          "summary_one": "Montar {{count}} pieza del almacén",
+          "summary_other": "Montar {{count}} piezas del almacén"
         },
         "update_gear_default_predicates": {
           "summary": "Reemplazar las condiciones predeterminadas del equipamiento {{gear}} ({{count}} condiciones)",

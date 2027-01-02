@@ -32,6 +32,14 @@ func allWriteToolNames(reg *Registry) []string {
 	return names
 }
 
+// assistantWriteToolNames leaves out the changes only programs outside can make.
+func assistantWriteToolNames(reg *Registry) []string {
+	return slices.DeleteFunc(writeToolNames(reg), func(name string) bool {
+		tool, _ := reg.Get(name)
+		return !tool.Audience.includes(agent.Assistant())
+	})
+}
+
 func TestToolRequiresNameRegisteredTools(t *testing.T) {
 	reg := catalogTestRegistry()
 	for _, name := range reg.Names() {
@@ -75,7 +83,7 @@ func TestCatalogVisibilityAndReasons(t *testing.T) {
 	reg := catalogTestRegistry()
 
 	none := reg.Catalog(agent.ToolCatalogRequest{Access: agent.Assistant(), SQLEnabled: true}, defaultRights(), nil)
-	writeCount := len(writeToolNames(reg))
+	writeCount := len(assistantWriteToolNames(reg))
 	if none.DisabledWrites != writeCount {
 		t.Errorf("DisabledWrites = %d, want %d", none.DisabledWrites, writeCount)
 	}

@@ -11019,6 +11019,7 @@
         "update_gear_component_status": "Change component status",
         "record_gear_service_event": "Record service event",
         "create_chain_rotation": "Create chain rotation",
+        "mount_workshop_parts": "Install workshop parts",
         "update_gear_default_predicates": "Change gear defaults",
         "import_recordings": "Import recordings",
         "import_routes": "Import routes",
@@ -11842,12 +11843,22 @@
         "workshop": {
           "effective": "{{name}} · Effective from {{time}} ({{zone}})",
           "installed": "{{part}} · Install on {{place}} from {{since}}",
+          "used": "{{part}} · Counts on {{place}} from {{since}}",
+          "usedUntil": "{{part}} · Counts on {{place}} from {{since}} to {{until}}",
           "carried": "{{part}} stays on the assembly · On {{place}} from {{since}} to {{until}}",
-          "other": "Other parts of the same type on this holder · {{names}}",
+          "carriedUnknown": "{{part}} stays on the assembly · On {{place}} until {{until}}, start not known",
+          "other": "Other parts that may be in this place · {{names}}",
           "tasks": "Maintenance tasks · {{names}}",
           "members": "Parts in the rotation · {{names}}",
           "removed": "{{part}} · Mounted on {{place}} since {{since}} · Removal on {{until}}",
+          "removedUnknown": "{{part}} · Mounted on {{place}}, start not known · Removal on {{until}}",
           "usage": "Usage up to removal · Activities {{activities}} · {{distance}} · {{time}} moving time",
+          "usageAtLeast": "Usage up to removal, at least · Activities {{activities}} · {{distance}} · {{time}} moving time",
+          "outcome": "{{part}} · Afterwards: {{state}}",
+          "intervals": "Maintenance interval taken over, counted anew from installation · {{name}} · {{rule}}",
+          "keepFill": "Keep fill · {{name}}",
+          "discardFill": "Discard fill · {{name}}",
+          "counts": "Activities from the installation on count towards the new part.",
           "unchanged": "The requested change is already in place. Nothing will change."
         },
         "tagLocation": {
@@ -12051,6 +12062,11 @@
           "summary": "Create chain rotation {{name}} for gear {{gear}} with {{count}} components",
           "summary_one": "Create chain rotation {{name}} for gear {{gear}} with {{count}} component",
           "summary_other": "Create chain rotation {{name}} for gear {{gear}} with {{count}} components"
+        },
+        "mount_workshop_parts": {
+          "summary": "Install {{count}} parts from stock",
+          "summary_one": "Install {{count}} part from stock",
+          "summary_other": "Install {{count}} parts from stock"
         },
         "update_gear_default_predicates": {
           "summary": "Replace default predicates of gear {{gear}} ({{count}} predicates)",
