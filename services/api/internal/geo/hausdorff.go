@@ -45,12 +45,15 @@ func directedWithin(a, b orb.LineString, limit float64) bool {
 // count, not the way between them; LineCoveredPlanar measures that too.
 // Returns math.Inf(1) if either LineString is empty.
 func FarthestPointPlanar(line, other orb.LineString) float64 {
-	if len(line) == 0 {
+	if len(line) == 0 || len(other) == 0 {
 		return math.Inf(1)
 	}
-	farthest := 0.0
+	index := newLineIndex(other)
+	farthest, near := 0.0, 0
 	for _, p := range line {
-		farthest = max(farthest, pointToLineStringDistancePlanar(p, other))
+		var distance float64
+		distance, near = index.distance(p, near)
+		farthest = max(farthest, distance)
 	}
 	return farthest
 }
