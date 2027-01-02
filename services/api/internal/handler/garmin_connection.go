@@ -77,31 +77,77 @@ type garminConnectionResponse struct {
 // garminHealthResponse is how far a kind of health values was fetched. Of one that
 // is switched off it only says that.
 type garminHealthResponse struct {
-	Kind       database.GarminHealthKind `json:"kind"`
-	Enabled    bool                      `json:"enabled"`
-	Complete   bool                      `json:"complete"`     // the whole history was read
-	Since      *string                   `json:"since"`        // the first day with a value
-	ReadBackTo *string                   `json:"read_back_to"` // how far back the history was read
-	Skipped    int                       `json:"skipped"`      // days that could not be read or stored
-	Problem    *string                   `json:"problem"`
-	RetryAt    *time.Time                `json:"retry_at"` // null without a problem, or if only the account can try again
+	Kind    database.GarminHealthKind `json:"kind"`
+	Enabled bool                      `json:"enabled"`
+	garminProgress
+	// Parts are all curves of GarminCourses, which the rest sums up. Other kinds
+	// have none.
+	Parts []garminCurveResponse `json:"parts,omitempty"`
+}
+
+type garminCurveResponse struct {
+	Kind database.GarminHealthKind `json:"kind"`
+	garminProgress
+}
+
+type garminProgress struct {
+	Complete   bool       `json:"complete"`     // the whole history was read
+	Since      *string    `json:"since"`        // the first day with a value
+	ReadBackTo *string    `json:"read_back_to"` // how far back the history was read
+	Skipped    int        `json:"skipped"`      // days that could not be read or stored
+	Problem    *string    `json:"problem"`
+	RetryAt    *time.Time `json:"retry_at"` // null without a problem, or if only the account can try again
 }
 
 func newGarminHealth(c *database.GarminConnection) []garminHealthResponse {
 	list := make([]garminHealthResponse, len(database.GarminHealthSwitches))
 	for i, kind := range database.GarminHealthSwitches {
-		h := c.HealthOf(kind)
-		list[i] = garminHealthResponse{Kind: h.Kind, Enabled: h.Enabled}
-		if !h.Enabled {
+		if list[i].Kind = kind; kind != database.GarminCourses {
+			list[i].Enabled, list[i].garminProgress = c.HealthOf(kind).Enabled, newGarminProgress(c, kind)
 			continue
 		}
-		list[i].Complete, list[i].Skipped = h.Complete, len(h.SkippedDays)
-		list[i].Since, list[i].ReadBackTo = formatGarminDay(h.FirstDay), formatGarminDay(h.ReadBackTo)
-		if problem, retry := c.HealthProblem(h.Kind); problem != "" {
-			list[i].Problem, list[i].RetryAt = &problem, retry
+		list[i].Enabled, list[i].garminProgress = c.HealthOf(database.GarminCurves[0]).Enabled, newGarminProgress(c, database.GarminCurves...)
+		for _, curve := range database.GarminCurves {
+			list[i].Parts = append(list[i].Parts, garminCurveResponse{curve, newGarminProgress(c, curve)})
 		}
 	}
 	return list
+}
+
+// newGarminProgress sums up kinds with the same switch: the first day with a value
+// of any, the day back to which those still to be read got, and the first problem.
+func newGarminProgress(c *database.GarminConnection, kinds ...database.GarminHealthKind) garminProgress {
+	sum := garminProgress{Complete: true}
+	unread := slices.DeleteFunc(slices.Clone(kinds), func(kind database.GarminHealthKind) bool { return c.HealthOf(kind).Complete })
+	if len(unread) == 0 {
+		unread = kinds
+	}
+	back := c.HealthOf(unread[0]).ReadBackTo
+	for _, kind := range unread[1:] {
+		if h := c.HealthOf(kind); h.ReadBackTo == nil || back != nil && h.ReadBackTo.After(*back) {
+			back = h.ReadBackTo
+		}
+	}
+	var since *time.Time
+	var skipped []time.Time
+	for _, kind := range kinds {
+		h := c.HealthOf(kind)
+		if !h.Enabled {
+			return garminProgress{}
+		}
+		sum.Complete = sum.Complete && h.Complete
+		if h.FirstDay != nil && (since == nil || h.FirstDay.Before(*since)) {
+			since = h.FirstDay
+		}
+		skipped = append(skipped, h.SkippedDays...)
+		if problem, retry := c.HealthProblem(kind); problem != "" && sum.Problem == nil {
+			sum.Problem, sum.RetryAt = &problem, retry
+		}
+	}
+	slices.SortFunc(skipped, time.Time.Compare)
+	sum.Skipped = len(slices.CompactFunc(skipped, time.Time.Equal))
+	sum.Since, sum.ReadBackTo = formatGarminDay(since), formatGarminDay(back)
+	return sum
 }
 
 func formatGarminDay(day *time.Time) *string {

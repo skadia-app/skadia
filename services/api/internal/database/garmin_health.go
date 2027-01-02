@@ -30,6 +30,9 @@ const (
 	GarminPulse       GarminHealthKind = "heart_rate"
 	GarminBodyBattery GarminHealthKind = "body_battery"
 	GarminOxygen      GarminHealthKind = "oxygen"
+
+	// GarminCourses is only the switch of GarminCurves and has no state of its own.
+	GarminCourses GarminHealthKind = "courses"
 )
 
 // GarminHealthKinds are all kinds in the order in which their recent days are
@@ -39,10 +42,10 @@ var GarminHealthKinds = []GarminHealthKind{GarminDaily, GarminSleep, GarminHRV, 
 
 // GarminHealthSwitches are what an account switches, in the order in which it is
 // shown.
-var GarminHealthSwitches = []GarminHealthKind{GarminDaily, GarminSleep, GarminHRV, GarminWeight, GarminFitnessAge}
+var GarminHealthSwitches = []GarminHealthKind{GarminDaily, GarminSleep, GarminHRV, GarminWeight, GarminFitnessAge, GarminCourses}
 
 // GarminCurves are the kinds with the values over a day, in the order in which they
-// are shown. They have one switch.
+// are shown. GarminCourses switches them together.
 var GarminCurves = []GarminHealthKind{GarminPulse, GarminBodyBattery, GarminOxygen}
 
 // needsDays tells whether the history of a kind ends where the list of days has
@@ -191,6 +194,12 @@ func (c *GarminConnection) HealthOf(kind GarminHealthKind) *GarminHealth {
 // SwitchHealth turns a kind on or off. Turned on again, its whole history is
 // read anew.
 func (c *GarminConnection) SwitchHealth(kind GarminHealthKind, on bool) {
+	if kind == GarminCourses {
+		for _, curve := range GarminCurves {
+			c.SwitchHealth(curve, on)
+		}
+		return
+	}
 	h := c.HealthOf(kind)
 	if !on || h.Enabled {
 		h.Enabled = on
