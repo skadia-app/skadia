@@ -693,6 +693,14 @@ func ownedActivityName(ctx context.Context, deps *Deps, activityID, userID strin
 	if err != nil {
 		return "", err
 	}
+	return activitySummaryName(a, userID, params)
+}
+
+func activitySummaryName(a *model.Activity, userID string, params map[string]any) (string, error) {
+	// The activity can disappear between checking ownership and loading it.
+	if a == nil || a.UserID != database.CanonicalUUID(userID) {
+		return "", agent.ErrToolForbidden
+	}
 	name := ""
 	if a.DisplayTitle != nil {
 		name = singleLineName(*a.DisplayTitle)

@@ -658,3 +658,9 @@ func TestAddGearComponentRejectsNonFinitePurchaseDate(t *testing.T) {
 		t.Fatalf("components = %d (%v), want 1", n, err)
 	}
 }
+
+func TestActivitySummaryAfterRemoval(t *testing.T) {
+	if _, err := activitySummaryName(nil, uuid.NewString(), map[string]any{}); !errors.Is(err, agent.ErrToolForbidden) {
+		t.Fatalf("missing activity: %v", err)
+	}
+}
