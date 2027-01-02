@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils'
 import { ExportImportPanel } from './ExportImportPanel'
 
 /** The own Garmin account, and below it the import of an export archive. */
-export function GarminImportPanel(props: { pathImportEnabled: boolean; capsLoading: boolean }) {
+export function GarminImportPanel(props: { pathImportEnabled: boolean; capsLoading: boolean; jobId?: string }) {
   const { t } = useTranslation()
   const contentId = useId()
   const [archiveOpen, setArchiveOpen] = useState(false)

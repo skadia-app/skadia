@@ -694,6 +694,7 @@ export default function ImportsPage() {
     const next = new URLSearchParams(searchParams)
     next.set('view', view)
     next.delete('source')
+    next.delete('job')
     setSearchParams(next, { replace: false })
   }
 
@@ -701,6 +702,7 @@ export default function ImportsPage() {
     const next = new URLSearchParams(searchParams)
     next.set('view', 'import')
     next.set('source', source)
+    next.delete('job')
     setSearchParams(next, { replace: false })
   }
 
@@ -744,6 +746,7 @@ export default function ImportsPage() {
       {activeView === 'import' && (
         <ImportStartSection
           activeSource={activeSource}
+          jobId={searchParams.get('job') ?? undefined}
           onSelectSource={setSource}
           onGoToReview={() => setView('review')}
           onNavigate={navigate}
@@ -770,11 +773,13 @@ export default function ImportsPage() {
 
 function ImportStartSection({
   activeSource,
+  jobId,
   onSelectSource,
   onGoToReview,
   onNavigate,
 }: {
   activeSource: ImportSource | null
+  jobId?: string
   onSelectSource: (source: ImportSource) => void
   onGoToReview: () => void
   onNavigate: (path: string) => void
@@ -841,7 +846,7 @@ function ImportStartSection({
           </div>
           {IMPORT_SOURCES.map(source => (
             <div key={source} className={activeSource === source ? undefined : 'hidden'}>
-              <ImportSourcePanel source={source} />
+              <ImportSourcePanel source={source} jobId={activeSource === source ? jobId : undefined} />
             </div>
           ))}
         </section>

@@ -31,11 +31,19 @@ interface ExportImportPanelProps {
   platform: ExportImportSource
   pathImportEnabled: boolean
   capsLoading: boolean
+  /** Running import to show, also one that another browser started. */
+  jobId?: string
   /** Called when an import begins, or when one is found that still runs. */
   onImporting?: () => void
 }
 
-export function ExportImportPanel({ platform, pathImportEnabled, capsLoading, onImporting }: ExportImportPanelProps) {
+export function ExportImportPanel({
+  platform,
+  pathImportEnabled,
+  capsLoading,
+  jobId: requestedJobId,
+  onImporting,
+}: ExportImportPanelProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const STORAGE_KEY = `skadia-import-job-${platform}`
@@ -92,9 +100,14 @@ export function ExportImportPanel({ platform, pathImportEnabled, capsLoading, on
 
   useImportJobReconnect({
     storageKey: STORAGE_KEY,
+    requestedJobId,
     hasAcknowledgedJobRef,
     fetchJob: source.fetchJob,
     onReconnect: savedId => {
+      if (savedId !== jobId) {
+        setJob(null)
+        clearLog()
+      }
       setJobId(savedId)
       setPhase('import')
       setImporting(true)

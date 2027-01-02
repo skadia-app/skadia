@@ -39,7 +39,7 @@ function errorText(error: unknown, t: TFunction): string {
 
 type KomootPhase = 'login' | 'scan' | 'config' | 'import'
 
-export function KomootImportPanel() {
+export function KomootImportPanel({ jobId: requestedJobId }: { jobId?: string }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const STORAGE_KEY = 'skadia-import-job-komoot'
@@ -144,6 +144,7 @@ export function KomootImportPanel() {
 
   useImportJobReconnect({
     storageKey: STORAGE_KEY,
+    requestedJobId,
     hasAcknowledgedJobRef,
     fetchJob: getKomootImportJob,
     onStoredSelection: (selection: KomootImportSelection) => {
@@ -153,6 +154,10 @@ export function KomootImportPanel() {
       setImportPhotos(selection.importPhotos)
     },
     onReconnect: savedId => {
+      if (savedId !== jobId) {
+        setJob(null)
+        clearLog()
+      }
       restoredJobIdRef.current = savedId
       setAlreadyRunning(false)
       setJobId(savedId)
