@@ -9,6 +9,8 @@ import {
   paramsToFilters,
   type ActivityFilterState,
 } from '@/components/ActivityFilters'
+import { useInfiniteScroll } from '@/hooks/useInfiniteScroll'
+import { REPORT_OFFLINE } from '@/lib/offlineQuery'
 import { useOpenCaseCount } from '@/lib/useOpenCaseCount'
 
 // A size of 0 enables infinite scrolling.
@@ -135,6 +137,8 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
   const [total, setTotal] = useState<number | null>(null)
   const [isJumping, setIsJumping] = useState(false)
   const isJumpingRef = useRef(false)
+  /** The page a jump could not reach, until another page or list is shown or the list itself fails. */
+  const [failedJump, setFailedJump] = useState<number | null>(null)
   const [jumpDate, setJumpDate] = useState('')
   const [infiniteKey, setInfiniteKey] = useState(0)
   const [infiniteInitialCursor, setInfiniteInitialCursor] = useState<string | undefined>(undefined)
@@ -284,6 +288,7 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
     queryFn: () => fetchActivities(cursor, pageSize as number, effectiveSortBy, effectiveSortDir, apiFilters),
     enabled: !isInfinite,
     placeholderData: keepPreviousData,
+    ...REPORT_OFFLINE,
   })
 
   useLayoutEffect(() => {
@@ -308,18 +313,7 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
   }, [pageData, pageIndex, cursor, cursors, isInfinite, isPlaceholderData])
 
   // Infinite list.
-  const {
-    data: infiniteData,
-    fetchNextPage,
-    hasNextPage,
-    isFetchingNextPage,
-    isPending: infinitePending,
-    isFetching: infiniteFetching,
-    isError: infiniteFailed,
-    isFetchNextPageError,
-    isPlaceholderData: infinitePlaceholder,
-    refetch: refetchInfinite,
-  } = useInfiniteQuery({
+  const infiniteQuery = useInfiniteQuery({
     queryKey: ['activities-infinite', infiniteKey, effectiveSortBy, effectiveSortDir, filterKey],
     queryFn: ({ pageParam }) =>
       fetchActivities(pageParam as string | undefined, 20, effectiveSortBy, effectiveSortDir, apiFilters),
@@ -327,30 +321,31 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
     getNextPageParam: last => last.next_cursor ?? undefined,
     enabled: isInfinite,
     placeholderData: keepPreviousData,
+    ...REPORT_OFFLINE,
+  })
+  const {
+    data: infiniteData,
+    hasNextPage,
+    isPending: infinitePending,
+    isFetching: infiniteFetching,
+    isError: infiniteFailed,
+    isPlaceholderData: infinitePlaceholder,
+  } = infiniteQuery
+  const {
+    sentinelRef,
+    retryLoad: retryInfinite,
+    isLoadingMore,
+  } = useInfiniteScroll(infiniteQuery, {
+    enabled: isInfinite,
+    rootMargin: '200px',
   })
 
   useEffect(() => {
-    if (infiniteData?.pages[0]?.total != null) setTotal(infiniteData.pages[0].total)
-  }, [infiniteData])
+    // Rows kept from the previous list say nothing about the one being read.
+    if (!infinitePlaceholder && infiniteData?.pages[0]?.total != null) setTotal(infiniteData.pages[0].total)
+  }, [infiniteData, infinitePlaceholder])
 
-  // Infinite-scroll sentinel
-  const sentinelRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    // A new observer reports a visible end of the list at once. After a failure
-    // that would ask again without end, so only the retry button goes on.
-    if (!isInfinite || infiniteFailed || !sentinelRef.current) return
-    const el = sentinelRef.current
-    const observer = new IntersectionObserver(
-      entries => {
-        if (entries[0]?.isIntersecting && hasNextPage && !isFetchingNextPage) {
-          void fetchNextPage()
-        }
-      },
-      { rootMargin: '200px' },
-    )
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [isInfinite, infiniteFailed, hasNextPage, isFetchingNextPage, fetchNextPage])
+  useEffect(() => setFailedJump(null), [context, pageIndex, pageFailed])
 
   // Pagination navigation.
   function goToPage(idx: number) {
@@ -376,6 +371,16 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
       clearSelection()
     }
   }
+
+  // A list can get shorter than the page shown, for example after deleting.
+  const pastTheEnd =
+    !isInfinite && pageIndex > 0 && !!pageData && !isPlaceholderData && !pageFailed && pageData.activities.length === 0
+  useLayoutEffect(() => {
+    // After a filter change the reset to the first page runs after this effect.
+    // Until then the old page can have a cached answer for the new filters.
+    if (previousFilterKeyRef.current !== filterKey) return
+    if (pastTheEnd && !pageFetching) goToPage(pageIndex - 1)
+  }, [pastTheEnd, pageFetching, pageIndex, filterKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   function onPageSizeChange(size: PageSize) {
     setPageSize(size)
@@ -409,6 +414,7 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
     if (isJumpingRef.current) return
     isJumpingRef.current = true
     setIsJumping(true)
+    setFailedJump(null)
     const jumpContext = jumpContextRef.current
     const cursorRevision = cursorRevisionRef.current
     let localCursors = [...cursors]
@@ -418,6 +424,7 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
         const data = await queryClient.fetchQuery({
           queryKey: ['activities', cur, pageSize, effectiveSortBy, effectiveSortDir, filterKey],
           queryFn: () => fetchActivities(cur, pageSize as number, effectiveSortBy, effectiveSortDir, apiFilters),
+          networkMode: REPORT_OFFLINE.networkMode,
         })
         // A cursor walk belongs to the list that started it, not to later filters.
         if (jumpContextRef.current !== jumpContext) return
@@ -435,6 +442,10 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
       setPageIndex(targetIdx)
       setPageInput(String(targetIdx + 1))
       clearSelection()
+    } catch (_) {
+      if (jumpContextRef.current !== jumpContext) return
+      setPageInput(String(pageIndex + 1))
+      setFailedJump(targetIdx)
     } finally {
       isJumpingRef.current = false
       setIsJumping(false)
@@ -511,17 +522,17 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
   function emptyState(): EmptyState | null {
     if (activities.length > 0) return null
     // Rows kept from the previous list say nothing about the one being read.
-    if (isInfinite ? infinitePending || infinitePlaceholder : pagePending || isPlaceholderData) return 'loading'
+    if (isInfinite ? infinitePending || infinitePlaceholder : pagePending || isPlaceholderData || pastTheEnd)
+      return 'loading'
     if (loadFailed) return 'error'
     if (jumpDate || filtersToParams(filters).toString()) return 'noMatch'
-    // A page past the end of a list has no rows either, but the list is not empty.
+    // The list may have got rows since this page was read.
     return (isInfinite ? infiniteData?.pages[0]?.total : pageData?.total) === 0 ? 'none' : null
   }
 
   function retryLoad() {
-    if (!isInfinite) void refetchPage()
-    else if (isFetchNextPageError) void fetchNextPage()
-    else void refetchInfinite()
+    if (isInfinite) retryInfinite()
+    else void refetchPage()
   }
 
   function resetListFilters() {
@@ -553,8 +564,9 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
     retryLoad,
     resetListFilters,
     isFetching,
-    isFetchingNextPage,
+    isLoadingMore,
     hasNextPage,
+    showsPreviousList: isInfinite ? infinitePlaceholder : isPlaceholderData,
     sentinelRef,
     total,
     totalPages,
@@ -564,6 +576,8 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
     pageInput,
     setPageInput,
     isJumping,
+    failedJumpPage: failedJump === null ? null : failedJump + 1,
+    retryJump: () => failedJump !== null && void jumpToPage(failedJump),
     goToPage,
     submitPageInput,
     jumpDate,

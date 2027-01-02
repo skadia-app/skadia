@@ -5,7 +5,7 @@ import { Profiler, type ProfilerOnRenderCallback } from 'react'
 import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import type { SegmentEditorModalProps } from '@/components/SegmentEditorModal'
-import SegmentsPage, { shouldFetchNextSegmentPage } from '../SegmentsPage'
+import SegmentsPage from '../SegmentsPage'
 import { cacheSegmentResults, expectSegmentResultsOutdated } from '@/test/segmentResults'
 
 const mocks = vi.hoisted(() => ({
@@ -693,41 +693,5 @@ describe('SegmentsPage filters', () => {
     expect((await card('Imported lift')).queryByTitle('Meine Zeiten')).not.toBeInTheDocument()
     expect((await card('Drawn lift')).getByTitle('Matching neu berechnen')).toBeInTheDocument()
     expect((await card('Imported lift')).queryByTitle('Matching neu berechnen')).not.toBeInTheDocument()
-  })
-})
-
-describe('shouldFetchNextSegmentPage', () => {
-  it('only fetches when the sentinel is visible, another page exists, and no page fetch is running', () => {
-    expect(
-      shouldFetchNextSegmentPage({
-        isIntersecting: true,
-        hasNextPage: true,
-        isFetchingNextPage: false,
-      }),
-    ).toBe(true)
-
-    expect(
-      shouldFetchNextSegmentPage({
-        isIntersecting: false,
-        hasNextPage: true,
-        isFetchingNextPage: false,
-      }),
-    ).toBe(false)
-
-    expect(
-      shouldFetchNextSegmentPage({
-        isIntersecting: true,
-        hasNextPage: false,
-        isFetchingNextPage: false,
-      }),
-    ).toBe(false)
-
-    expect(
-      shouldFetchNextSegmentPage({
-        isIntersecting: true,
-        hasNextPage: true,
-        isFetchingNextPage: true,
-      }),
-    ).toBe(false)
   })
 })

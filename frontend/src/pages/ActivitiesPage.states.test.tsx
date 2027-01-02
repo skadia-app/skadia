@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ActivitiesResponse, Activity } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
+import { answerLater, failLater, settle, stubVisibleListEnd } from '@/test/intersectionObserver'
 
 const mocks = vi.hoisted(() => ({ apiClient: vi.fn(), apiFetch: vi.fn() }))
 
@@ -50,9 +51,9 @@ const listRequests = () =>
     .filter(path => path.startsWith('/activities?'))
     .map(path => new URLSearchParams(path.slice(path.indexOf('?') + 1)))
 
-function renderPage(search = '') {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+function renderPage(search = '', staleTime = 0) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime } } })
+  render(
     <QueryClientProvider client={qc}>
       <I18nextProvider i18n={i18n}>
         <MemoryRouter initialEntries={[`/activities${search}`]}>
@@ -61,14 +62,17 @@ function renderPage(search = '') {
       </I18nextProvider>
     </QueryClientProvider>,
   )
+  return qc
 }
 
-// Effects run when act ends, so a single long wait would allow only one more round of a loop.
-async function settle() {
-  for (let round = 0; round < 8; round++) {
-    await act(() => new Promise<void>(resolve => setTimeout(resolve, 20)))
-  }
+/** Three pages with one ride each. */
+const titles = ['Synthetic ride one', 'Synthetic ride two', 'Synthetic ride three']
+const threePages = (params: URLSearchParams) => {
+  const index = Number(params.get('cursor') ?? 0)
+  const next = index < 2 ? String(index + 1) : null
+  return answerLater({ ...page([{ ...ride, id: `act-${index}`, title: titles[index] }], next), total: 60 })
 }
+const pageInput = () => screen.getByRole('spinbutton')
 
 beforeEach(async () => {
   await i18n.changeLanguage('de')
@@ -83,7 +87,10 @@ beforeEach(async () => {
   mocks.apiFetch.mockImplementation(() => Promise.resolve(new Response('[]', { status: 200 })))
 })
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  onlineManager.setOnline(true)
+  vi.unstubAllGlobals()
+})
 
 describe('ActivitiesPage list states', () => {
   it('says that the list is loading', async () => {
@@ -136,25 +143,7 @@ describe('ActivitiesPage list states', () => {
   })
 
   it('loads a failed next page again only on request', async () => {
-    // As in a browser, a new observer reports right away that the end of the list is in view.
-    vi.stubGlobal(
-      'IntersectionObserver',
-      class {
-        private connected = true
-        constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
-        observe() {
-          setTimeout(() => this.connected && this.callback([{ isIntersecting: true }]))
-        }
-        disconnect() {
-          this.connected = false
-        }
-      },
-    )
-    // The answer takes a moment, so that the list is seen as loading before it fails.
-    const failLater = () =>
-      new Promise<never>((_, reject) => {
-        setTimeout(() => reject(new Error('boom')), 5)
-      })
+    stubVisibleListEnd()
     answer = params => (params.has('cursor') ? failLater() : Promise.resolve(page([ride], 'next')))
     renderPage()
     await screen.findByText('Synthetic ride one')
@@ -175,5 +164,130 @@ describe('ActivitiesPage list states', () => {
     fireEvent.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
     expect(await screen.findByText('Synthetic ride two')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('does not count rows of the previous list as all rows of the new one', async () => {
+    stubVisibleListEnd()
+    answer = params => (params.has('search') ? new Promise(() => {}) : answerLater(page([ride])))
+    renderPage()
+    await screen.findByText('Synthetic ride one')
+    fireEvent.click(screen.getByTitle(i18n.t('activities.pageSize.infinite')))
+    await settle()
+    expect(screen.getByText(i18n.t('activities.infiniteScroll.allLoaded', { total: '1' }))).toBeInTheDocument()
+
+    vi.useFakeTimers()
+    fireEvent.change(screen.getByPlaceholderText(i18n.t('activities.search.placeholder')), { target: { value: 'two' } })
+    act(() => vi.advanceTimersByTime(300))
+    vi.useRealTimers()
+    await settle()
+    expect(listRequests().at(-1)?.get('search')).toBe('two')
+    expect(screen.queryByText(/Aktivitäten geladen/)).not.toBeInTheDocument()
+    expect(screen.queryByText(i18n.t('activities.page.total', { total: '1' }))).not.toBeInTheDocument()
+  })
+
+  it('reports a failed jump to a page and repeats it on request', async () => {
+    answer = params => (params.get('cursor') === '1' ? failLater() : threePages(params))
+    renderPage()
+    await screen.findByText(titles[0])
+    fireEvent.change(pageInput(), { target: { value: '3' } })
+    fireEvent.keyDown(pageInput(), { key: 'Enter' })
+    await settle()
+    expect(screen.getByRole('alert')).toHaveTextContent(i18n.t('activities.pagination.jumpFailed', { page: 3 }))
+    expect(screen.getByText(titles[0])).toBeInTheDocument()
+    expect(pageInput()).toHaveValue(1)
+
+    answer = threePages
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
+    expect(await screen.findByText(titles[2])).toBeInTheDocument()
+    expect(pageInput()).toHaveValue(3)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('reports a failed background refresh of a page and keeps its rows', async () => {
+    const qc = renderPage()
+    await screen.findByText(titles[0])
+    answer = failLater
+    await act(() => qc.invalidateQueries({ queryKey: ['activities'] }))
+    await settle()
+    expect(screen.getByText(titles[0])).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(i18n.t('activities.page.loadFailed'))
+
+    answer = threePages
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
+    await settle()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('reports a page from the address once when the list fails as well', async () => {
+    answer = failLater
+    renderPage('?page=3')
+    await settle()
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(screen.getByRole('alert')).toHaveTextContent(i18n.t('activities.page.loadFailed'))
+
+    answer = threePages
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
+    expect(await screen.findByText(titles[0])).toBeInTheDocument()
+    await settle()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(pageInput()).toHaveValue(1)
+  })
+
+  it('goes back to the last page with rows when the list got shorter', async () => {
+    answer = threePages
+    const qc = renderPage()
+    await screen.findByText(titles[0])
+    fireEvent.change(pageInput(), { target: { value: '3' } })
+    fireEvent.keyDown(pageInput(), { key: 'Enter' })
+    await screen.findByText(titles[2])
+
+    // The rides of the second and third page are gone. The first page is shown from
+    // the cache at first, so the new title tells when its new answer is there.
+    const left = { ...ride, id: 'act-0', title: 'Synthetic ride left over' }
+    answer = params => answerLater({ ...page(params.has('cursor') ? [] : [left]), total: 1 })
+    await act(() => qc.invalidateQueries({ queryKey: ['activities'] }))
+    expect(await screen.findByText(left.title)).toBeInTheDocument()
+    expect(pageInput()).toHaveValue(1)
+    expect(screen.queryByText(i18n.t('activities.page.noMatches'))).not.toBeInTheDocument()
+  })
+
+  it('starts a search on page one, also when its answer for the old page is still cached', async () => {
+    // A search finds only the first page; the last page of the whole list is past its end.
+    answer = params =>
+      params.has('search') ? answerLater({ ...page(params.has('cursor') ? [] : [ride]), total: 1 }) : threePages(params)
+    // As in the app, an answer counts as current for some minutes.
+    renderPage('', 5 * 60 * 1000)
+    await screen.findByText(titles[0])
+    const goToPageThree = async () => {
+      fireEvent.change(pageInput(), { target: { value: '3' } })
+      fireEvent.keyDown(pageInput(), { key: 'Enter' })
+      await screen.findByText(titles[2])
+    }
+    const search = async (value: string) => {
+      fireEvent.change(screen.getByPlaceholderText(i18n.t('activities.search.placeholder')), { target: { value } })
+      // The search starts after a pause in typing.
+      await act(() => new Promise<void>(resolve => setTimeout(resolve, 320)))
+      await settle()
+    }
+
+    await goToPageThree()
+    await search('one')
+    expect(pageInput()).toHaveValue(1)
+    await search('')
+    await goToPageThree()
+    await search('one')
+    expect(pageInput()).toHaveValue(1)
+    expect(screen.getByText(titles[0])).toBeInTheDocument()
+  })
+
+  it('reports a missing connection and reads the list when it is back', async () => {
+    onlineManager.setOnline(false)
+    answer = failLater
+    renderPage()
+    expect(await screen.findByText(i18n.t('activities.page.loadFailed'))).toBeInTheDocument()
+
+    answer = threePages
+    act(() => onlineManager.setOnline(true))
+    expect(await screen.findByText(titles[0])).toBeInTheDocument()
   })
 })

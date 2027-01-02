@@ -377,6 +377,12 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Fixed
 
 - After you choose a place in the search on a map, the keys belong to the map again. In the segment editor you can hold the space bar and drag to move the map while drawing freehand; before, the search field kept the space bar and a line was drawn.
+- The lists of routes and segments keep the entries already shown if loading more fails while you scroll. A note with a button to try again appears at the end of the list, and scrolling then loads on. Before, an error page replaced the whole list.
+- Scrolling to the end of the list of activities, routes or segments no longer discards a refresh that is running in the background. The next entries load once it is done.
+- With endless scrolling, the list of activities no longer reports the rows of the previous search as all activities of the new one while that is still loading.
+- The activities list says when a page you jump to or a refresh in the background could not be loaded, and offers to try again. Before, nothing happened.
+- If the activities list gets shorter than the page you are on, for example after deleting, it goes back to the last page with activities instead of showing an empty table.
+- Without a network connection, the lists of activities, routes and segments say that they could not be loaded and load when the connection is back. Before, the activities list kept saying that it is loading, and the routes list could look empty.
 - A workshop change confirmed in chat is saved together with its result. If saving fails, the change rolls back too.
 - The rolling year comparison and the sport picker in its full-screen view count activities on the local day they began. On accounts without workshop history, activity rules use the local recording day to check the last day of gear use.
 - For accounts with many activities, Skadia finds out faster which recordings belong to the same trip.

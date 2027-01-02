@@ -696,7 +696,8 @@
       "previous": "Indietro",
       "page": "Pagina",
       "of": "di {{total}}",
-      "next": "Avanti"
+      "next": "Avanti",
+      "jumpFailed": "Impossibile caricare la pagina {{page}}."
     },
     "row": {
       "selectActivity": "Seleziona attività {{title}}",
