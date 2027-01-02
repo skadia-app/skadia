@@ -24,7 +24,7 @@ export function WorkshopThumbnail({
 }) {
   const frame = useRef<HTMLSpanElement>(null)
   const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined')
-  const { src, onError } = useDocumentImage(documentId, visible)
+  const { src, onError } = useDocumentImage(documentId, size === 'small' ? 'thumb' : 'card', visible)
 
   useEffect(() => {
     const node = frame.current

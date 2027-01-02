@@ -210,7 +210,7 @@ describe('GearPage in the workshop', () => {
     renderPage()
     await screen.findByText('Alpha skis')
     expect(screen.getAllByTestId('workshop-thumbnail')).toHaveLength(1)
-    await waitFor(() => expect(downloadGearDocument).toHaveBeenCalledExactlyOnceWith('photo-a'))
+    await waitFor(() => expect(downloadGearDocument).toHaveBeenCalledExactlyOnceWith('photo-a', 'card'))
   })
 
   it('keeps the original page while the account is not taken over', async () => {

@@ -40,6 +40,8 @@ func mountGearRoutes(r chi.Router, h *handler.Handler) {
 		r.Get("/gear/{id}/documents", h.ListGearDocuments)
 		r.Delete("/gear/documents/{docId}", h.DeleteGearDocument)
 		r.Get("/gear/documents/{docId}/download", h.DownloadGearDocument)
+		r.Get("/gear/documents/{docId}/thumb", h.StreamGearDocumentThumb)
+		r.Get("/gear/documents/{docId}/card", h.StreamGearDocumentCard)
 		r.Get("/gear/{id}/setups", h.ListBikeSetups)
 		r.Post("/gear/{id}/setups", h.CreateBikeSetup)
 		r.Get("/gear/{id}/chain-rotation", h.GetChainRotation)

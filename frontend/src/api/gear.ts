@@ -286,8 +286,12 @@ export function getGearDocumentUrl(docId: string): string {
   return `${API_BASE}/gear/documents/${docId}/download`
 }
 
-/** Fetch a gear document's content using the auth token */
-export async function downloadGearDocument(docId: string): Promise<Blob> {
+/** Smaller copies of an image document: 200 px for small symbols, 800 px for tiles and cards. */
+export type GearImageSize = 'thumb' | 'card'
+
+/** Fetch a gear document's content using the auth token, or a smaller copy of an image document. */
+export async function downloadGearDocument(docId: string, size?: GearImageSize): Promise<Blob> {
+  if (size) return (await apiDownload(`/gear/documents/${docId}/${size}`)).blob
   return (await downloadGearDocumentFile(docId)).blob
 }
 
@@ -298,8 +302,8 @@ export async function downloadGearDocumentFile(docId: string): Promise<{ blob: B
 }
 
 /** Fetch a gear document as an object URL using the auth token; the caller revokes it. */
-export async function downloadGearDocumentBlob(docId: string): Promise<string> {
-  return URL.createObjectURL(await downloadGearDocument(docId))
+export async function downloadGearDocumentBlob(docId: string, size?: GearImageSize): Promise<string> {
+  return URL.createObjectURL(await downloadGearDocument(docId, size))
 }
 
 export async function uploadComponentDocument(componentId: string, file: File): Promise<GearDocument> {

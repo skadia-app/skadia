@@ -49,7 +49,7 @@ describe('WorkshopThumbnail', () => {
     act(() => observed[0]([{ isIntersecting: true }]))
     expect(await screen.findByRole('img', { name: 'Spare tyre' })).toHaveAttribute('src', 'blob:thumbnail')
     expect(screen.getByRole('img')).toHaveAttribute('loading', 'lazy')
-    expect(downloadGearDocument).toHaveBeenCalledExactlyOnceWith('photo-1')
+    expect(downloadGearDocument).toHaveBeenCalledExactlyOnceWith('photo-1', 'thumb')
   })
 
   it('releases a photo a few minutes after no row shows it', async () => {
