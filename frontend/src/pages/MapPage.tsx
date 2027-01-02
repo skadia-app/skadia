@@ -24,7 +24,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { MeData } from '@/api/auth'
 import { apiClient } from '@/api/client'
 import type * as maplibregl from '@/lib/maplibre'
-import { INITIAL_MAP_CENTER, INITIAL_MAP_ZOOM } from '@/lib/mapViewport'
+import { createViewportWriter, INITIAL_MAP_CENTER, INITIAL_MAP_ZOOM } from '@/lib/mapViewport'
 import MapFilters from '@/components/MapFilters'
 import CustomMapsPanel from '@/components/CustomMapsPanel'
 import IndoorAssignPanel from '@/components/IndoorAssignPanel'
@@ -66,7 +66,9 @@ import { useGeographicOverlays } from './map/useGeographicOverlays'
 import { PlannerSidebar, PlannerDialogs, PlannerProfile } from './map/PlannerPanels'
 import { MapLayerPicker } from './map/MapLayerPicker'
 import { OverlayTimes } from './map/OverlayTimes'
-import { ViewModeMenu, ViewModePicker } from './map/ViewModePicker'
+import { SharedMapCover } from './map/SharedMapCover'
+import { useMapNotice } from './map/useMapNotice'
+import { focusView, ViewModeMenu, ViewModePicker, type MapView } from './map/ViewModePicker'
 import { LocationDialogs } from './map/LocationDialogs'
 import { LocationTagPopup } from './map/LocationTagPopup'
 
@@ -86,11 +88,11 @@ export default function MapPage() {
 }
 
 interface Cover {
-  view: 'maps' | 'periods' | 'summits'
+  view: 'maps' | 'periods' | 'summits' | 'shared'
   camera: Camera
 }
 
-// Both temporary views keep the original map owner and return camera.
+// The temporary views keep the original map owner and return camera.
 // A cover hides the map entirely. Area search only pauses editors.
 function useMapTools(mapInstance: maplibregl.Map | null, userId: string, measuring: boolean, previewing: boolean) {
   const [cover, setCover] = useState<Cover | null>(null)
@@ -328,6 +330,53 @@ function LoadedMapPage() {
     setCover({ view, camera })
     setStyleVersion(0)
   }
+  const [notice, showNotice] = useMapNotice()
+  const viewMenuRef = useRef<HTMLButtonElement>(null)
+  const focusViewOnReturn = useRef(false)
+  function openToolName(): string | null {
+    if (searching) return t('map.tourSearch.title')
+    if (showIndoorAssign) return t('map.assignment')
+    return gpx.open ? 'GPX' : null
+  }
+  /** Why the map cannot show right now what others see, null when it can. */
+  function sharedViewBlocked(): string | null {
+    const tool = openToolName()
+    if (tool) return t('map.sharedView.blockedBy', { tool })
+    if (!canMeasure || measuring) return t('map.sharedView.blocked')
+    if (!catalog.layer || !currentUserId || !mapReadyForTool()) return t('map.sharedView.notReady')
+    return null
+  }
+  function selectView(view: MapView) {
+    if (view !== 'shared') {
+      setViewMode(view)
+      showNotice(view === 'heatmap' ? t('map.sharedView.own') : null)
+      return
+    }
+    const blocked = sharedViewBlocked()
+    showNotice(blocked)
+    if (blocked || !mapInstance) return
+    setViewMode('heatmap')
+    inspector?.onClose()
+    tags.closePopup()
+    location.close()
+    closureCard.close()
+    mapInstance.stop()
+    const camera = cameraOf(mapInstance)
+    setReturnCamera(camera)
+    setCover({ view, camera })
+    setStyleVersion(0)
+  }
+  const [saveViewport] = useState(createViewportWriter)
+  function keepSharedCamera(camera: Camera) {
+    setReturnCamera(camera)
+    saveViewport({ ...getViewportSnapshot(), center: camera.center, zoom: camera.zoom })
+  }
+  function leaveSharedView(view: Exclude<MapView, 'shared'>, camera: Camera) {
+    focusViewOnReturn.current = true
+    setReturnCamera(camera)
+    closeCover()
+    selectView(view)
+  }
   const canOpenSearch = search.available && canMeasure && !paused
   function openSearch(start?: SearchStart) {
     if (!canOpenSearch || !mapReadyForTool() || mapInstance?.isMoving() || otherDialogOpen()) return
@@ -386,7 +435,7 @@ function LoadedMapPage() {
           />
         )}
         <div hidden={paused}>
-          {plannerAvailable && <PlannerSidebar {...route.sidebar} viewMode={viewMode} setViewMode={setViewMode} />}
+          {plannerAvailable && <PlannerSidebar {...route.sidebar} viewMode={viewMode} setViewMode={selectView} />}
         </div>
         <div className="flex flex-col flex-1 min-h-0 min-w-0" style={fullCanvas ? undefined : padding}>
           {/* --map-controls-left: room for the zoom and undo buttons. In a low window they are side by side. */}
@@ -405,7 +454,9 @@ function LoadedMapPage() {
                 if (returnCamera) {
                   map.jumpTo(returnCamera)
                   setReturnCamera(null)
-                  map.getCanvas().focus({ preventScroll: true })
+                  if (focusViewOnReturn.current) focusView(viewModeGroupRef, viewMenuRef)
+                  else map.getCanvas().focus({ preventScroll: true })
+                  focusViewOnReturn.current = false
                 }
                 markStyleApplied()
                 setMapInstance(map)
@@ -469,13 +520,14 @@ function LoadedMapPage() {
                 baseStylesFullRowRef={baseStylesFullRowRef}
                 collapsedRowRef={collapsedRowRef}
               >
-                {viewModesCollapsed && <ViewModeMenu view={viewMode} onSelect={setViewMode} />}
+                {viewModesCollapsed && <ViewModeMenu view={viewMode} onSelect={selectView} buttonRef={viewMenuRef} />}
               </MapLayerPicker>
               <ViewModePicker
                 viewModeGroupRef={viewModeGroupRef}
                 collapsed={viewModesCollapsed}
                 view={viewMode}
-                onSelect={setViewMode}
+                onSelect={selectView}
+                notice={notice}
                 isMapTilesLoading={isMapTilesLoading || waitingForTiles}
                 terraIncognitaFetching={terraIncognitaFetching}
                 terraIncognitaData={terraIncognitaData}
@@ -693,7 +745,27 @@ function LoadedMapPage() {
       {cover?.view === 'summits' && (
         <SummitCollectionCover camera={cover.camera} baseLayer={catalog.selectedKey} close={closeCover} />
       )}
-      {cover && cover.view !== 'summits' && (
+      {cover?.view === 'shared' && (
+        <SharedMapCover
+          camera={cover.camera}
+          userId={currentUserId}
+          catalog={catalog}
+          setBaseStyle={setBaseStyle}
+          filters={filters}
+          filterPanel={
+            <FilterDrawer hidden={false} filterPanelVisible={filterPanelVisible} toggleFilters={toggleFilters}>
+              <p className="px-3 pt-3 text-xs text-neutral-600 dark:text-neutral-300">{t('map.sharedView.filters')}</p>
+              <div inert className="opacity-60">
+                {filterPanel}
+              </div>
+            </FilterDrawer>
+          }
+          padding={padding}
+          onMoved={keepSharedCamera}
+          leave={leaveSharedView}
+        />
+      )}
+      {(cover?.view === 'maps' || cover?.view === 'periods') && (
         <div className="fixed inset-x-0 bottom-0 top-14 z-40">
           <MapComparison
             camera={cover.camera}

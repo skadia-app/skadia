@@ -1,19 +1,44 @@
+import { createRef } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { i18n } from '@/i18n/i18n'
-import { ViewModeMenu } from './ViewModePicker'
+import { type MapView, ViewModeMenu, ViewModePicker } from './ViewModePicker'
 
-it('offers the views in the menu of a narrow map', () => {
+it.each<[MapView, MapView]>([
+  ['tracks', 'heatmap'],
+  ['heatmap', 'shared'],
+  ['shared', 'heatmap'],
+])('goes from %s to %s with a click on the heatmap', (view, next) => {
   const onSelect = vi.fn()
-  render(<ViewModeMenu view="tracks" onSelect={onSelect} />)
-  const label = i18n.t('map.viewModes.tracks')
-  const trigger = screen.getByRole('button', { name: i18n.t('map.viewModes.label') + label })
+  render(
+    <ViewModePicker
+      viewModeGroupRef={createRef()}
+      collapsed={false}
+      view={view}
+      onSelect={onSelect}
+      isMapTilesLoading={false}
+    />,
+  )
+  const heatmap = screen.getByRole('button', { name: new RegExp('^' + i18n.t('map.viewModes.heatmap')) })
+  expect(heatmap).toHaveAttribute('aria-pressed', String(view !== 'tracks'))
+  fireEvent.click(heatmap)
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(next)
+})
+
+it('offers both heatmaps by name in the menu of a narrow map', () => {
+  const onSelect = vi.fn()
+  render(<ViewModeMenu view="shared" onSelect={onSelect} />)
+  const label = i18n.t('map.viewModes.heatmapShared')
+  const trigger = screen.getByRole('button', { name: i18n.t('map.viewModes.label') + ':' + label })
   fireEvent.click(trigger)
   expect(screen.getByRole('button', { name: label })).toHaveAttribute('aria-pressed', 'true')
   fireEvent.keyDown(document, { key: 'Escape' })
   expect(trigger).toHaveAttribute('aria-expanded', 'false')
   fireEvent.click(trigger)
-  fireEvent.click(screen.getByRole('button', { name: i18n.t('map.viewModes.heatmap') }))
+  const choice = screen.getByRole('button', { name: i18n.t('map.viewModes.heatmap') })
+  choice.focus()
+  fireEvent.click(choice)
+  expect(trigger).toHaveFocus()
   expect(onSelect).toHaveBeenCalledExactlyOnceWith('heatmap')
   expect(trigger).toHaveAttribute('aria-expanded', 'false')
 })

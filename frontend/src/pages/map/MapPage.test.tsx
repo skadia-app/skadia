@@ -105,6 +105,7 @@ function makeMap() {
     getPitch: () => 18,
     getRoll: () => 0,
     isMoving: () => false,
+    stop: vi.fn(),
     jumpTo: vi.fn(),
     easeTo: vi.fn(),
     fitBounds: vi.fn(),
@@ -2351,3 +2352,184 @@ it.each(['projectiontransition', 'terrain'])(
     vi.mocked(apiClient).mockImplementation(original)
   },
 )
+
+const heatmapButton = () => screen.getByRole('button', { name: new RegExp('^' + i18n.t('map.viewModes.heatmap')) })
+const ownHeatmap = () => screen.queryByText(i18n.t('map.sharedView.stateOwn'))
+const sharedHeatmap = () => screen.queryByText(i18n.t('map.sharedView.stateShared'))
+
+async function openSharedView(summary: () => Promise<unknown> = async () => ({ total: 1098, shared: 2 })) {
+  const original = vi.mocked(apiClient).getMockImplementation()!
+  vi.mocked(apiClient).mockImplementation((path, options) =>
+    path.startsWith('/shared-map/summary') ? (summary() as never) : original(path, options),
+  )
+  if (!ownHeatmap()) fireEvent.click(heatmapButton())
+  expect(screen.getByText(i18n.t('map.sharedView.own'))).toBeVisible()
+  const own = map
+  fireEvent.click(heatmapButton())
+  expect(sharedHeatmap()).toBeInTheDocument()
+  expect(map).not.toBe(own)
+  map.emit('style.load')
+  return own
+}
+
+it('shows what others see on the second click and the own map again on the third', async () => {
+  await renderPage()
+  map.emit('style.load')
+  const own = await openSharedView()
+  expect(own.stop).toHaveBeenCalled()
+  expect(own.remove).toHaveBeenCalledOnce()
+  expect(mapOptions).toMatchObject({ center: [1, 2], zoom: 8, bearing: 23, pitch: 18 })
+  expect(heatmapButton()).toHaveFocus()
+  await screen.findByText('Was andere sehen: 2 von 1.098 Touren')
+  const shared = map
+  await waitFor(() => expect(shared.getLayer('heatmap-base')).toBe(true))
+  const tiles = new URL(shared.getSource('heatmap')!.tiles![0])
+  expect(tiles.pathname).toBe('/api/v1/shared-map/tiles/%7Bz%7D/%7Bx%7D/%7By%7D')
+  expect(tiles.searchParams.has('user_id')).toBe(false)
+  expect(shared.getLayer('waters-layer')).toBe(false)
+  expect(screen.getByText(i18n.t('map.segments'))).not.toBeVisible()
+
+  // Another base map keeps the view, and the section shown last is handed back.
+  fireEvent.click(screen.getByRole('button', { name: 'second' }))
+  expect(shared.remove).toHaveBeenCalledOnce()
+  expect(sharedHeatmap()).toBeInTheDocument()
+  map.emit('style.load')
+  map.getZoom.mockReturnValue(11)
+  map.emit('move')
+  fireEvent.click(heatmapButton())
+  expect(mapOptions).not.toMatchObject({ zoom: 8 })
+  map.emit('style.load')
+  expect(map.jumpTo).toHaveBeenCalledWith(expect.objectContaining({ center: [1, 2], zoom: 11 }))
+  expect(ownHeatmap()).toBeInTheDocument()
+  expect(heatmapButton()).toHaveFocus()
+  await waitFor(() => expect(map.getSource('heatmap')!.tiles![0]).toContain('user_id='))
+})
+
+it.each(['tracks', 'off', 'terraIncognitaShort'])('leaves what others see for the own map with %s', async view => {
+  await renderPage()
+  map.emit('style.load')
+  await openSharedView()
+  const button = () => screen.getByRole('button', { name: i18n.t('map.viewModes.' + view) })
+  fireEvent.click(button())
+  map.emit('style.load')
+  expect(button()).toHaveAttribute('aria-pressed', 'true')
+  expect(sharedHeatmap()).toBeNull()
+  expect(screen.getByText(i18n.t('map.segments'))).toBeVisible()
+})
+
+it('takes over the filters for the tiles and the count, and only shows them', async () => {
+  await renderPage()
+  map.emit('style.load')
+  fireEvent.change(screen.getByPlaceholderText('CH, IT'), { target: { value: 'IT' } })
+  await openSharedView()
+  await screen.findByText(/Was andere sehen: 2/)
+  const summary = vi.mocked(apiClient).mock.calls.find(([path]) => path.startsWith('/shared-map/summary'))![0]
+  const asked = new URL(summary, location.origin).searchParams
+  await waitFor(() => expect(map.getSource('heatmap')).toBeDefined())
+  const drawn = new URL(map.getSource('heatmap')!.tiles![0]).searchParams
+  expect(asked.get('country_codes')).toBe('IT')
+  expect(asked.get('teleport_threshold_m')).toBe('350')
+  expect(drawn.toString()).toBe(asked.toString())
+  // The hidden own map keeps its own copy.
+  const shown = screen.getAllByPlaceholderText('CH, IT').at(-1)!
+  expect(shown).toHaveValue('IT')
+  expect(shown.closest('[inert]')).not.toBeNull()
+  expect(screen.getByText(i18n.t('map.sharedView.filters'))).toBeVisible()
+})
+
+it.each([
+  ['nothing is shared', async () => ({ total: 1098, shared: 0 }), 'Was andere sehen: 0 von 1.098 Touren'],
+  ['there are no trips', async () => ({ total: 0, shared: 0 }), 'map.sharedView.noTrips'],
+  ['the count fails', () => Promise.reject(new Error('example')), 'map.sharedView.failed'],
+])('keeps the text while %s', async (_, summary, text) => {
+  await renderPage()
+  map.emit('style.load')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+  await openSharedView(summary)
+  expect(await screen.findByText(i18n.t(text))).toBeVisible()
+  act(() => void vi.advanceTimersByTime(10_000))
+  expect(screen.getByText(i18n.t(text))).toBeVisible()
+})
+
+it('says that the map is incomplete instead of a count when its tiles fail', async () => {
+  await renderPage()
+  map.emit('style.load')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+  await openSharedView()
+  await screen.findByText(/Was andere sehen: 2/)
+  act(() => void vi.advanceTimersByTime(4000))
+  expect(screen.queryByText(/Was andere sehen: 2/)).toBeNull()
+  map.emit('error', { tile: { state: 'errored', uses: 1 }, sourceId: 'heatmap' })
+  expect(screen.getByText(i18n.t('map.sharedView.incomplete'))).toBeVisible()
+  expect(screen.queryByText(/Was andere sehen: 2/)).toBeNull()
+})
+
+it('keeps the draft of the planner while showing what others see', async () => {
+  await renderPage()
+  map.emit('style.load')
+  fireEvent.click(screen.getByTitle(i18n.t('map.routePlanner')))
+  fireEvent.click(screen.getByTitle(i18n.t('map.hideRoutePlanner')))
+  map.emit('click', { point: { x: 20, y: 25 }, lngLat: { lng: 1, lat: 2 }, originalEvent: { button: 0 } })
+  const point = waypointsOnMap()
+  expect(point).toHaveLength(1)
+  await openSharedView()
+  fireEvent.click(heatmapButton())
+  map.emit('style.load')
+  await waitFor(() => expect(waypointsOnMap()).toEqual(point))
+})
+
+it('keeps a measurement while showing what others see', async () => {
+  await renderPage()
+  map.emit('style.load')
+  contextMenu()
+  fireEvent.click(screen.getByText(i18n.t('map.ruler.start')))
+  closeRuler()
+  const points = rulerPoints()
+  expect(points).toHaveLength(1)
+  await openSharedView()
+  expect(rulerPoints()).toBeUndefined()
+  fireEvent.click(heatmapButton())
+  map.emit('style.load')
+  await waitFor(() => expect(rulerPoints()).toEqual(points))
+})
+
+it('remembers the section chosen while showing what others see', async () => {
+  await renderPage()
+  map.emit('style.load')
+  await openSharedView()
+  map.getZoom.mockReturnValue(13)
+  map.emit('move')
+  map.emit('moveend')
+  expect(loadViewport()).toMatchObject({ center: [1, 2], zoom: 13, viewMode: 'heatmap' })
+  act(() => void window.dispatchEvent(new Event('pagehide')))
+  expect(sharedHeatmap()).toBeNull()
+  map.emit('style.load')
+  expect(map.jumpTo).toHaveBeenCalledWith(expect.objectContaining({ zoom: 13 }))
+})
+
+it('says that the filters leave nothing for a period that ends before it starts', async () => {
+  await renderPage()
+  map.emit('style.load')
+  const [from, to] = document.querySelectorAll('input[type=date]')
+  fireEvent.change(from, { target: { value: '2025-02-01' } })
+  fireEvent.change(to, { target: { value: '2025-01-01' } })
+  await openSharedView()
+  expect(screen.getByText(i18n.t('map.sharedView.filteredOut'))).toBeVisible()
+  expect(map.getSource('heatmap')).toBeUndefined()
+  expect(vi.mocked(apiClient).mock.calls.some(([path]) => path.startsWith('/shared-map/summary'))).toBe(false)
+})
+
+it('names the tool that needs the map instead of showing what others see', async () => {
+  await renderPage({ withSearch: true })
+  map.emit('style.load')
+  fireEvent.click(heatmapButton())
+  fireEvent.click(searchButton())
+  const own = map
+  fireEvent.click(heatmapButton())
+  expect(screen.getByText(i18n.t('map.sharedView.blockedBy', { tool: i18n.t('map.tourSearch.title') }))).toBeVisible()
+  expect(map).toBe(own)
+  expect(ownHeatmap()).toBeInTheDocument()
+  fireEvent.click(exitSearch())
+  fireEvent.click(heatmapButton())
+  expect(sharedHeatmap()).toBeInTheDocument()
+})
