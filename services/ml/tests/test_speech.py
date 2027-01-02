@@ -543,9 +543,10 @@ async def test_a_stuck_process_of_either_model_blocks_the_card_for_both(tmp_path
 
 async def test_removed_file_is_missing_and_not_downloaded(tmp_path, dictation, monkeypatch):
     speech, _ = dictation
+    asked = []
 
     async def install(self):
-        pytest.fail("Nobody asked for a download")
+        asked.append(self)
 
     monkeypatch.setattr(ModelFiles, "_install", install)
     (tmp_path / "nano").unlink()
@@ -556,6 +557,25 @@ async def test_removed_file_is_missing_and_not_downloaded(tmp_path, dictation, m
             await asyncio.sleep(0.01)
     (tmp_path / "large").unlink()
     assert (await speech.state("large"))["state"] != "ready"
+    assert asked == []
+
+
+@pytest.mark.parametrize("choice", [None, "large"])
+async def test_a_model_that_is_no_longer_chosen_is_not_downloaded_again(tmp_path, dictation, monkeypatch, choice):
+    speech, _ = dictation
+    asked = []
+
+    async def install(self):
+        asked.append(self)
+
+    monkeypatch.setattr(ModelFiles, "_install", install)
+    await speech.select("nano")
+    await speech.select(choice)
+    (tmp_path / "nano").unlink()
+    async with asyncio.timeout(5):
+        while (await speech.state("nano"))["state"] != "missing":
+            await asyncio.sleep(0.01)
+    assert asked == []
 
 
 async def test_a_choice_during_the_end_of_a_download_counts(tmp_path, monkeypatch):

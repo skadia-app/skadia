@@ -172,9 +172,9 @@ class SpeechProcess(ModelProcess):
         # One choice after the other, or a new one gets lost while a download ends.
         async with self._choice:
             for files in unused:
-                if files.loading:
-                    await files.close()
-                    files.reason = ""
+                # Also without a running download, or a later check would start one.
+                await files.close()
+                files.reason = ""
             if model is not None:
                 for files in self._sets(model):
                     if files.loading and files.reason:
