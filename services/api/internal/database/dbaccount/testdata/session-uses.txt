@@ -32,6 +32,7 @@ internal/agent/sql_agent.go *SQLAgent.withSQLReader:role
 internal/agent/tools/actions.go *ExecutionEnvelope.runWrite:InAgent
 internal/agent/tools/actions.go savedActions.start:SavedWork
 internal/agent/tools/bound_write.go *ExecutionEnvelope.inWriteSlot:BeginAuditSlot
+internal/agent/tools/import_execute.go executeImports:dbaccount.FollowUp
 internal/agent/tools/execution.go *ExecutionEnvelope.beginPendingAuditTx:BeginAuditSlot
 internal/agent/tools/operation_execute.go *ExecutionEnvelope.operationAttempt:BeginAuditSlot
 internal/config/config.go *Config.takeServerLogins:env:API_DATABASE_URL

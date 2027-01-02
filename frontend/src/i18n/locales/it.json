@@ -10921,6 +10921,8 @@
         "record_gear_service_event": "Registra evento di service",
         "create_chain_rotation": "Crea rotazione catene",
         "update_gear_default_predicates": "Modifica regole Gear predefinite",
+        "import_recordings": "Importa registrazioni",
+        "import_routes": "Importa percorsi",
         "update_activity_metadata": "Modifica metadati attività",
         "rename_activity": "Rinomina attività",
         "tag_activity": "Tagga attività",
@@ -11852,6 +11854,12 @@
       "unknown": "Decisione sconosciuta",
       "confirmedDone": "Confermato",
       "tools": {
+        "import_recordings": {
+          "summary": "Registrazioni inviate per l’importazione ({{count}})"
+        },
+        "import_routes": {
+          "summary": "Percorsi inviati per l’importazione ({{count}})"
+        },
         "update_activity_metadata": {
           "summary": "Modifica l'attività '{{activity}}': {{fields}}"
         },

@@ -38,6 +38,11 @@ func (e *ExecutionEnvelope) SubmitOperation(ctx context.Context, r OperationRequ
 	}
 	c := operationCall{OperationRequest: r}
 	ctx, denied := e.authorizeOperation(ctx, &c)
+	if c.tool != nil && c.tool.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.tool.Timeout)
+		defer cancel()
+	}
 	if !requestIDPattern.MatchString(r.RequestID) {
 		return OperationStatus{}, cmp.Or[error](denied, textNoRequestID)
 	}
@@ -80,7 +85,14 @@ func (e *ExecutionEnvelope) SubmitOperation(ctx context.Context, r OperationRequ
 func (c *operationCall) mayCheckStatus(denied error) bool {
 	refusal, ok := errors.AsType[*agent.AccessDeniedError](denied)
 	knownAccess := ok && refusal.Reason != agent.ToolUnavailableRights
-	return (knownAccess || errors.Is(denied, agent.ErrFunctionUnavailable)) && validateArgs(c.tool.Name, c.tool.Input, c.tool.inputFor(c.Access), c.Args) == nil
+	if !knownAccess && !errors.Is(denied, agent.ErrFunctionUnavailable) {
+		return false
+	}
+	schema := c.tool.ExternalWrite.CreateBatch
+	if schema == nil {
+		schema = c.tool.inputFor(c.Access)
+	}
+	return validateArgs(c.tool.Name, c.tool.Input, schema, c.Args) == nil
 }
 
 func (c *operationCall) matches(o database.AgentOperation) bool {
@@ -139,7 +151,7 @@ func (e *ExecutionEnvelope) authorizeOperation(ctx context.Context, c *operation
 		return ctx, agent.ErrToolNotForAccess
 	}
 	c.tool = t
-	ctx, no := e.authorize(ctx, ToolExecutionRequest{UserID: c.UserID, Access: c.Access, ToolName: c.ToolName, Args: c.Args})
+	ctx, no := e.authorizeArgs(ctx, ToolExecutionRequest{UserID: c.UserID, Access: c.Access, ToolName: c.ToolName, Args: c.Args}, t.ExternalWrite.CreateBatch)
 	if no != nil {
 		return ctx, no.err
 	}

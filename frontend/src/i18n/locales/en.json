@@ -10921,6 +10921,8 @@
         "record_gear_service_event": "Record service event",
         "create_chain_rotation": "Create chain rotation",
         "update_gear_default_predicates": "Change gear defaults",
+        "import_recordings": "Import recordings",
+        "import_routes": "Import routes",
         "update_activity_metadata": "Change activity metadata",
         "rename_activity": "Rename activity",
         "tag_activity": "Tag activity",
@@ -11852,6 +11854,12 @@
       "unknown": "Decision unknown",
       "confirmedDone": "Confirmed",
       "tools": {
+        "import_recordings": {
+          "summary": "Recordings submitted for import ({{count}})"
+        },
+        "import_routes": {
+          "summary": "Routes submitted for import ({{count}})"
+        },
         "update_activity_metadata": {
           "summary": "Update activity '{{activity}}': {{fields}}"
         },

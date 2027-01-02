@@ -2,14 +2,18 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/geosearch"
 )
 
 // Only the results cross into the reader. The account, quota keys, windows
 // and limits are chosen here, independently of tool input.
 type readServices struct {
+	prepareImports              func(agent.ReadScope, json.RawMessage, importRequest) (*PreparedWrite, error)
+	importStatus                func(statusQuery) (any, error)
 	day                         func() (time.Time, error)
 	peekWeather, consumeWeather func() map[string]any
 	places                      placeQuota
@@ -31,7 +35,11 @@ func bindReadServices(ctx context.Context, deps *Deps, userID string) *readServi
 		references = noReferences{}
 	}
 	return &readServices{
-		day: func() (time.Time, error) { return statisticsToday(ctx, deps, userID) },
+		prepareImports: func(area agent.ReadScope, item json.RawMessage, req importRequest) (*PreparedWrite, error) {
+			return req.prepare(ctx, deps.DB, userID, area, item)
+		},
+		importStatus: func(q statusQuery) (any, error) { return q.read(ctx, deps.DB, userID) },
+		day:          func() (time.Time, error) { return statisticsToday(ctx, deps, userID) },
 		peekWeather: func() map[string]any {
 			return peekLiveWeatherQuota(ctx, deps, userID, liveWeatherConfigFromEnv(), time.Now().UTC())
 		},

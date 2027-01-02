@@ -700,13 +700,13 @@ type completedWrite struct {
 
 // runWrite lends the transaction to the tool and reserves any follow-up job
 // before either kind of caller saves the outcome.
-func (e *ExecutionEnvelope) runWrite(ctx context.Context, tx pgx.Tx, tool *Tool, row *database.AgentAuditRow, args json.RawMessage, taken []byte, operation *operationCall) (out completedWrite) {
-	deps := &WriteExecutionDeps{Deps: e.Deps, Tx: tx, Taken: taken, AfterCommit: &out.saved.hooks}
+func (e *ExecutionEnvelope) runWrite(ctx context.Context, tx pgx.Tx, tool *Tool, row *database.AgentAuditRow, payload *PreparedWrite, taken []byte, operation *operationCall) (out completedWrite) {
+	deps := &WriteExecutionDeps{imports: payload.imports, Deps: e.Deps, Tx: tx, Taken: taken, AfterCommit: &out.saved.hooks}
 	out.execErr = e.Deps.DB.Accounts.InAgent(ctx, tx, func(call context.Context) error {
 		out.saved.call = call
 		request := database.WithWorkshopRequest(call, fmt.Sprintf("assistant-action:%d", row.ID))
 		execute := func() (any, error) {
-			return tool.ExecuteWrite(request, deps, row.UserID, args)
+			return tool.ExecuteWrite(request, deps, row.UserID, payload.Args)
 		}
 		var runErr error
 		if operation != nil && tool.Workshop {
@@ -726,7 +726,7 @@ func (e *ExecutionEnvelope) runWrite(ctx context.Context, tx pgx.Tx, tool *Tool,
 // completeWrite runs the write in tx and saves it together with its outcome.
 func (e *ExecutionEnvelope) completeWrite(ctx context.Context, tx pgx.Tx, tool *Tool, row *database.AgentAuditRow, args json.RawMessage, taken []byte, caller CallerContext, source string) (out completedWrite) {
 	defer tx.Rollback(context.WithoutCancel(ctx))
-	out = e.runWrite(ctx, tx, tool, row, args, taken, nil)
+	out = e.runWrite(ctx, tx, tool, row, &PreparedWrite{Args: args}, taken, nil)
 	if out.execErr != nil {
 		return out
 	}
@@ -843,6 +843,7 @@ func (e *ExecutionEnvelope) preparePayload(ctx context.Context, tool *Tool, prep
 			out.SummaryParams = prepared.SummaryParams
 			out.Preview = prepared.Preview
 			out.ExternalScopes = prepared.ExternalScopes
+			out.imports = prepared.imports
 			out.ExternalApproval = prepared.ExternalApproval
 			out.RequireManualConfirm = prepared.RequireManualConfirm
 			out.checkPending = prepared.checkPending

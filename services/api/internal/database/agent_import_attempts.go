@@ -86,12 +86,12 @@ func (db *DB) withImportOrigins(ctx context.Context, userID string, change func(
 	})
 }
 
-// checkImportRightTx locks the row of the user and checks the account and the
+// CheckImportRightTx locks the row of the user and checks the account and the
 // access. Every change of an access locks that row first, and inserting an
 // activity writes it, so nothing may lock it before the activity: an import of
 // the same file that waits for it would hold the entry of the file's hash. Without
 // an access it only checks the account.
-func checkImportRightTx(ctx context.Context, tx pgx.Tx, userID, accessID string, right ImportRight) error {
+func CheckImportRightTx(ctx context.Context, tx pgx.Tx, userID, accessID string, right ImportRight) error {
 	var active bool
 	if err := tx.QueryRow(ctx, `SELECT is_active AND deleted_at IS NULL AND ($2 OR NOT must_change_password) FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID, accessID == "").Scan(&active); err != nil {
 		return fmt.Errorf("lock account for import: %w", err)
@@ -125,7 +125,7 @@ func (db *DB) CreateImportTarget(ctx context.Context, userID string, attempt *Im
 			userID, attempt.OriginID, id, nonNil(attempt.Notes)); err != nil {
 			return fmt.Errorf("link import target: %w", err)
 		}
-		if err := checkImportRightTx(ctx, tx, userID, attempt.AccessID, right); err != nil {
+		if err := CheckImportRightTx(ctx, tx, userID, attempt.AccessID, right); err != nil {
 			return err
 		}
 		attempt.TargetID = id
@@ -346,7 +346,7 @@ func (r *ImportRun) decideTx(ctx context.Context, tx pgx.Tx, originID string, ri
 	if created {
 		accessID = "" // goes on although the access has ended
 	}
-	switch err := checkImportRightTx(ctx, tx, r.userID, accessID, right); {
+	switch err := CheckImportRightTx(ctx, tx, r.userID, accessID, right); {
 	case errors.Is(err, ErrImportAccessEnded) && created:
 		return step, nil // until the account is active again
 	case errors.Is(err, ErrImportAccessEnded):

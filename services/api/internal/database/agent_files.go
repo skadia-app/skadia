@@ -44,7 +44,7 @@ type AgentFile struct {
 // holding any lock while the client transfers the file.
 func (db *DB) CheckUploadAccess(ctx context.Context, userID, accessID string, right ImportRight) error {
 	return db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
-		return checkImportRightTx(ctx, tx, userID, accessID, right)
+		return CheckImportRightTx(ctx, tx, userID, accessID, right)
 	})
 }
 
@@ -60,7 +60,7 @@ func (db *DB) StoreAgentFile(ctx context.Context, userID, accessID string, right
 		if err != nil {
 			return err
 		}
-		return checkImportRightTx(ctx, tx, userID, accessID, right)
+		return CheckImportRightTx(ctx, tx, userID, accessID, right)
 	})
 	if err != nil {
 		return "", fmt.Errorf("store handed over file: %w", err)

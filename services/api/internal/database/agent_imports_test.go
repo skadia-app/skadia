@@ -174,6 +174,7 @@ func TestImportsAfterAccessOrAccountEnded(t *testing.T) {
 	}{
 		{"access", `DELETE FROM agent_accesses WHERE user_id = $1`, ""},
 		{"key", `UPDATE user_api_keys SET revoked_at = now() WHERE user_id = $1`, ""},
+		{"password reset", `UPDATE users SET must_change_password = true WHERE id = $1`, ""},
 		{"account", `UPDATE users SET is_active = false WHERE id = $1`, `UPDATE users SET is_active = true WHERE id = $1`},
 		{"marked account", `UPDATE users SET deleted_at = now() WHERE id = $1`, `UPDATE users SET deleted_at = NULL WHERE id = $1`},
 	} {

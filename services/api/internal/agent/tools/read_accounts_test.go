@@ -62,6 +62,7 @@ var readCases = map[string]struct{ args, has string }{
 	"dry_run_rule":                   {`{"rule_id":"$rule$"}`, `"total_activities":3`},
 	"describe_sql":                   {`{}`, `"tags"`},
 	"prepare_file_upload":            {`{}`, `"synthetic_upload":true`},
+	"get_import_status":              {`{"source":"test","kind":"recording"}`, `"entries":[]`},
 	"get_change_status":              {`{}`, `"changes":[]`},
 	"run_sql":                        {`{"sql":"SELECT name FROM tags"}`, `Own Tag`},
 	"list_routing_profiles":          {`{}`, `Own Gravel`},
@@ -165,7 +166,7 @@ func TestReadToolsKeepAccountsApart(t *testing.T) {
 	}
 	reg := b.gateway.Registry
 	for _, name := range reg.Names() {
-		if slices.Contains(writeToolNames(reg), name) {
+		if slices.Contains(allWriteToolNames(reg), name) {
 			continue
 		}
 		call, ok := readCases[name]

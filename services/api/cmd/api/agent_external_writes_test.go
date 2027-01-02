@@ -280,7 +280,7 @@ func TestExternalAgentsChangeOnlyTheirAreas(t *testing.T) {
 			return `{"name":"Synthetic agent","read_scopes":` + read + `,"write_scopes":` + write + `,"version":"` + version + `"}`
 		}
 		s.want(http.StatusBadRequest, "invalid_write_scopes", user.token, http.MethodPut, path, put(`["tags"]`, `["activities"]`, version))
-		s.want(http.StatusBadRequest, "invalid_write_scopes", user.token, http.MethodPut, path, put(`["routes"]`, `["routes"]`, version))
+		s.want(http.StatusBadRequest, "invalid_write_scopes", user.token, http.MethodPut, path, put(`["photos"]`, `["photos"]`, version))
 		s.want(http.StatusBadRequest, "invalid_version", user.token, http.MethodPut, path, `{"name":"Synthetic agent","read_scopes":["tags"],"write_scopes":["tags"]}`)
 
 		// Another window takes the right away. The older one cannot restore it.

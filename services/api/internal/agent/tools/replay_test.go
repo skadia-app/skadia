@@ -22,6 +22,7 @@ func TestReplayNeverTools(t *testing.T) {
 		"describe_sql",
 		"dry_run_rule",
 		"get_gear_documents",
+		"get_import_status",
 		"list_automation_rules",
 		"list_tags",
 		"prepare_file_upload",

@@ -204,13 +204,16 @@ func (e *ExecutionEnvelope) executeOperation(ctx context.Context, tx pgx.Tx, c *
 	if !c.tool.Workshop && c.payload.ImmediateResult != nil {
 		done.result = c.payload.ImmediateResult
 	} else {
-		done = e.runWrite(ctx, tx, c.tool, &row, c.payload.Args, nil, c)
+		done = e.runWrite(ctx, tx, c.tool, &row, c.payload, nil, c)
 		if done.execErr != nil {
 			return done, done.execErr
 		}
 	}
 	if c.tool.Workshop && c.prepared.PreviewHash != "" {
 		return done, nil
+	}
+	if err := e.checkImportRights(ctx, tx, c); err != nil {
+		return done, err
 	}
 	result, err := json.Marshal(sanitizeAuditValue(done.result))
 	if err != nil {
