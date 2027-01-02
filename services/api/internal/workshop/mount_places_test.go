@@ -289,3 +289,25 @@ func TestMountPlacesInPersonalLayout(t *testing.T) {
 		}
 	}
 }
+
+func TestMountPlacesPersonalLeverWithoutStandardSlots(t *testing.T) {
+	r, _ := placesFixture(true)
+	for _, holder := range []AssemblyDefinition{newPart("bike.wheel"), newPart("bike.handlebar")} {
+		layout := r.Templates["bike"]
+		layout.Key = catalog.PersonalPrefix + "custom"
+		layout.Slots = []catalog.WorkshopSlot{{Key: BikeRight, ComponentType: "bike.shift_lever"}}
+		holder.Template = &layout
+		holder.Target.ID = "holder"
+		p := Projection{Definitions: map[Target]AssemblyDefinition{holder.Target: holder}}
+		lever := newPart("bike.shift_lever")
+		for _, side := range []string{BikeLeft, BikeRight} {
+			if _, ok := BikePlace(r, holder, lever, BikeRight, side); !ok {
+				t.Fatalf("%s: expected %s to fit", holder.TypeKey, side)
+			}
+		}
+		places := p.MountPlaces(r, holder.Target, lever, day(2))
+		if len(places) != 1 || !places[0].Editor || places[0].Slot != BikeRight || places[0].Side != "" {
+			t.Errorf("%s: %+v", holder.TypeKey, places)
+		}
+	}
+}

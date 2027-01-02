@@ -104,21 +104,20 @@ func (p Projection) holderPlaces(r catalog.Registry, holder Target, part Assembl
 	recorded := p.DefinitionAt(holder, at).resolve(r)
 	layout := recorded.layout(r)
 	var out []MountPlace
-	add := func(s catalog.WorkshopSlot, unsure []string) {
+	add := func(s catalog.WorkshopSlot, unsure []string, sideOpen bool) {
 		place := MountPlace{Holder: holder, Slot: s.Key, Labels: s.Labels, Several: TakesSeveral(recorded, part, s.Key),
-			Unsure: unsure, alternative: s.Alternative}
+			Unsure: unsure, alternative: s.Alternative, Editor: sideOpen}
 		if p.fitsOutside(r, &place, part, at) {
+			if sideOpen {
+				place.Side = ""
+			}
 			out = append(out, place)
 		}
 	}
 	if BikePart(r, part) != "" {
 		for _, s := range bikePlaceSlots(r, recorded) {
 			if takes, sideOpen := takesBikePart(r, recorded, part, s.Key); takes {
-				before := len(out)
-				add(s, nil)
-				for i := range out[before:] {
-					out[before+i].Editor = sideOpen
-				}
+				add(s, nil, sideOpen)
 			}
 		}
 		return out, len(out) > 0
@@ -126,7 +125,7 @@ func (p Projection) holderPlaces(r catalog.Registry, holder Target, part Assembl
 	fitting, _ := layout.fittingSlots(r, part)
 	for _, s := range fitting {
 		if unsure, ok := settles(CheckCompatibility(r, layout, part, s.Key)); ok {
-			add(s, unsure)
+			add(s, unsure, false)
 		}
 	}
 	if holder.Kind != PartTarget || len(fitting) > 0 || part.isFill() {
@@ -135,7 +134,7 @@ func (p Projection) holderPlaces(r catalog.Registry, holder Target, part Assembl
 	// Some types name the parts they sit on instead of a position.
 	if d, ok := r.Part(part.TypeKey); ok && slices.ContainsFunc(d.MountsOn, func(key string) bool { return layout.matches(r, key) }) {
 		if unsure, ok := settles(CheckCompatibility(r, layout, part, "")); ok {
-			add(catalog.WorkshopSlot{}, unsure)
+			add(catalog.WorkshopSlot{}, unsure, false)
 		}
 		return out, true
 	}
@@ -148,7 +147,13 @@ func takesBikePart(r catalog.Registry, holder, part AssemblyDefinition, slot str
 	if _, ok := BikePlace(r, holder, part, slot, ""); ok {
 		return true, false
 	}
-	open := slices.ContainsFunc(standardBikeSlots(r, holder), func(s catalog.WorkshopSlot) bool {
+	// A personal layout can take a shifter even where the holder has
+	// no standard positions. Only BikePlace can decide which sides fit.
+	candidates := standardBikeSlots(r, holder)
+	if IsBikeShifter(r, part) {
+		candidates = []catalog.WorkshopSlot{{Key: BikeLeft}, {Key: BikeRight}}
+	}
+	open := slices.ContainsFunc(candidates, func(s catalog.WorkshopSlot) bool {
 		_, ok := BikePlace(r, holder, part, slot, s.Key)
 		return ok
 	})

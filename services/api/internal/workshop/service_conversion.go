@@ -6,8 +6,6 @@ import (
 	"maps"
 	"slices"
 	"time"
-
-	"github.com/skadia-app/skadia/services/api/internal/gear/catalog"
 )
 
 // References recorded on the destination after conversion still use the
@@ -211,8 +209,7 @@ func (out *ServiceLedger) convertDefinitions(l ServiceLedger, source, target Tar
 			continue
 		}
 		b := &out.Tasks[idx]
-		if a.Zone != b.Zone || a.InvalidDefinition || b.InvalidDefinition || !slices.Equal(a.Conditions, b.Conditions) ||
-			catalog.WarningPercent(a.WarningPercent) != catalog.WarningPercent(b.WarningPercent) {
+		if a.Zone != b.Zone || a.InvalidDefinition || b.InvalidDefinition || !a.Definition().SameInterval(b.Definition()) {
 			return fmt.Errorf("conflicting recurring task %q", a.Key)
 		}
 		// The earlier known start keeps all historical completions valid.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -293,6 +294,17 @@ func TestPlaceRivalsWithoutPosition(t *testing.T) {
 	}
 }
 
+func TestWorkshopMountOpenSideNeedsEditor(t *testing.T) {
+	m := WorkshopPlacement{Slot: workshop.BikeRight, Side: "right"}
+	p, err := m.choosePlace([]workshop.MountPlace{{Slot: m.Slot, Editor: true}})
+	if err != nil || !p.Editor {
+		t.Fatalf("open side: %+v %v", p, err)
+	}
+	if _, err := m.choosePlace([]workshop.MountPlace{{Slot: m.Slot, Side: "left"}}); err == nil {
+		t.Fatal("accepted the wrong side")
+	}
+}
+
 func TestWorkshopMountRefuses(t *testing.T) {
 	x := newMountTest(t)
 	chain, other := x.part(0, "bike.chain", "Chain", ""), x.part(0, "bike.chain", "Other", `,"purchasedAt":"`+x.day(5)+`"`)
@@ -414,5 +426,33 @@ func TestWorkshopMountMergesIntervals(t *testing.T) {
 	swap.FreshIntervals = true
 	if d, _ := x.installed(swap); len(d.Removals) != 2 || len(d.Installations[0].Intervals) != 0 {
 		t.Fatalf("%+v", d)
+	}
+}
+
+func TestWorkshopMountIntervalExamples(t *testing.T) {
+	raw, err := os.ReadFile("../workshop/testdata/interval_transfer.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var examples struct {
+		Rules []struct {
+			Name string
+			A, B workshop.TaskDefinition
+			Same bool
+		}
+	}
+	if err := json.Unmarshal(raw, &examples); err != nil || len(examples.Rules) == 0 {
+		t.Fatalf("examples: %v", err)
+	}
+	for _, x := range examples.Rules {
+		x.A.Key, x.B.Key = "wax", "wax"
+		got, err := mergedIntervals([]workshop.TaskDefinition{x.A, x.B})
+		if x.Same {
+			if err != nil || len(got) != 1 || !slices.Equal(got[0].Conditions, x.A.Conditions) {
+				t.Errorf("%s: %+v %v", x.Name, got, err)
+			}
+		} else if e, ok := errors.AsType[*WorkshopMountError](err); !ok || e.Reason != WorkshopMountIntervals {
+			t.Errorf("%s: %v", x.Name, err)
+		}
 	}
 }
