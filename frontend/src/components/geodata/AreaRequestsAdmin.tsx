@@ -11,11 +11,13 @@ import { DictationTextarea } from '@/components/dictation/DictationTextarea'
 import { useId, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { ListEnd } from '@/components/ListEnd'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { ModalShell } from '@/components/ui/ModalShell'
 import Toggle from '@/components/Toggle'
 import { useToast } from '@/lib/toast'
 import { getAdminSettings, putAdminSettings } from '@/api/adminSettings'
+import { REPORT_OFFLINE } from '@/lib/offlineQuery'
 import { ADMIN_SETTINGS_KEY } from '@/lib/queryKeys'
 import {
   GEODATA_ADMIN_REQUESTS_KEY,
@@ -348,12 +350,14 @@ export default function AreaRequestsAdmin({ areas, canApprove, onApprove }: Area
   const filterId = useId()
   const [filter, setFilter] = useState<Filter>('pending')
   const [decision, setDecision] = useState<Decision | null>(null)
-  const { data, isLoading, isError, hasNextPage, fetchNextPage, isFetchingNextPage } = useInfiniteQuery({
+  const requestsQuery = useInfiniteQuery({
     queryKey: [...GEODATA_ADMIN_REQUESTS_KEY, filter],
     queryFn: ({ pageParam }) => fetchAdminGeoAreaRequests(filter === 'all' ? undefined : filter, pageParam),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: last => last.next_cursor ?? undefined,
+    ...REPORT_OFFLINE,
   })
+  const { data, isLoading, isError } = requestsQuery
   const requests = data?.pages.flatMap(p => p.requests) ?? []
 
   return (
@@ -376,14 +380,12 @@ export default function AreaRequestsAdmin({ areas, canApprove, onApprove }: Area
           ))}
         </select>
       </div>
-      {isError ? (
-        <p role="alert" className="text-sm text-red-700 dark:text-red-400">
-          {t('geodata.requests.admin.loadError')}
-        </p>
-      ) : isLoading ? (
+      {isLoading ? (
         <p className="text-sm text-neutral-500">{t('common.loading')}</p>
       ) : requests.length === 0 ? (
-        <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('geodata.requests.admin.empty')}</p>
+        !isError && (
+          <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('geodata.requests.admin.empty')}</p>
+        )
       ) : (
         <ul className="divide-y divide-neutral-100 dark:divide-neutral-800/60">
           {requests.map(r => (
@@ -398,11 +400,12 @@ export default function AreaRequestsAdmin({ areas, canApprove, onApprove }: Area
           ))}
         </ul>
       )}
-      {hasNextPage && (
-        <button type="button" className={secondaryButton} disabled={isFetchingNextPage} onClick={() => fetchNextPage()}>
-          {t('geodata.requests.admin.loadMore')}
-        </button>
-      )}
+      <ListEnd
+        query={requestsQuery}
+        failedText={t('geodata.requests.admin.loadError')}
+        moreText={t('geodata.requests.admin.loadMore')}
+        buttonClass={secondaryButton}
+      />
       {decision && <DecisionDialog decision={decision} areas={areas} onClose={() => setDecision(null)} />}
     </SettingsSection>
   )

@@ -5815,7 +5815,7 @@
     "sortByAdded": "Added",
     "emptyTitle": "No photos yet",
     "emptyDescription": "Photos can be uploaded while editing an activity.",
-    "loading": "Loading…",
+    "loadError": "Photos could not be loaded.",
     "loadMore": "Load more",
     "today": "Today",
     "yesterday": "Yesterday",
@@ -14564,6 +14564,7 @@
     "untitled": "Untitled workout",
     "steps": "{{count}} steps",
     "loadMore": "Load more",
+    "loadError": "Workouts could not be loaded.",
     "title": "Workouts",
     "completedCount": "Completed {{count}}×"
   },

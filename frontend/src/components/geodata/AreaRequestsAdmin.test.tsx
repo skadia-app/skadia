@@ -1,11 +1,12 @@
 import '@testing-library/jest-dom/vitest'
 import type { ReactNode } from 'react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
 import type { GeoAdminAreaRequest, GeoAdminAreaRequests } from '@/api/geodata'
+import { i18n } from '@/i18n/i18n'
 import AreaRequestsAdmin from './AreaRequestsAdmin'
 import { makeAdminRequest, makeArea } from './geodataTestData'
 
@@ -212,6 +213,77 @@ describe('AreaRequestsAdmin', () => {
       mocks.list.mockRejectedValue(new Error('HTTP 500'))
       renderAdmin()
       expect(await screen.findByText('Die Anfragen konnten nicht geladen werden.')).toBeInTheDocument()
+      expect(screen.queryByText(i18n.t('geodata.requests.admin.empty'))).not.toBeInTheDocument()
+
+      mocks.list.mockResolvedValue(page([makeAdminRequest({ note: 'First page' })]))
+      await userEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
+      expect(await screen.findByText('Notiz: First page')).toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+
+    it('lets the list reload after a decision before it loads more', async () => {
+      mocks.list.mockResolvedValue(page([makeAdminRequest({ note: 'Declined soon' })], 'next-1'))
+      renderAdmin()
+      await userEvent.click(await screen.findByRole('button', { name: /ablehnen/i }))
+      let finishReload = (_: GeoAdminAreaRequests) => {}
+      mocks.list.mockImplementation((_status?: string, cursor?: string) =>
+        cursor
+          ? Promise.resolve(page([makeAdminRequest({ id: 'req-3', note: 'Next page' })]))
+          : new Promise(resolve => {
+              finishReload = resolve
+            }),
+      )
+      await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Ablehnen' }))
+      await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(2))
+      const more = await screen.findByRole('button', { name: /^(Weitere laden|Laden\.\.\.)$/ })
+      await userEvent.click(more)
+      expect(mocks.list).toHaveBeenCalledTimes(2)
+      expect(more).toBeDisabled()
+      expect(screen.getByRole('status')).toHaveTextContent('Laden...')
+
+      finishReload(page([makeAdminRequest({ id: 'req-2', note: 'Still open' })], 'next-2'))
+      expect(await screen.findByText('Notiz: Still open')).toBeInTheDocument()
+      expect(screen.queryByText('Notiz: Declined soon')).not.toBeInTheDocument()
+      expect(screen.getByRole('status')).toBeEmptyDOMElement()
+      await userEvent.click(screen.getByRole('button', { name: 'Weitere laden' }))
+      expect(await screen.findByText('Notiz: Next page')).toBeInTheDocument()
+      expect(mocks.list).toHaveBeenLastCalledWith('pending', 'next-2')
+    })
+
+    it('reports a missing connection', async () => {
+      onlineManager.setOnline(false)
+      try {
+        mocks.list.mockRejectedValue(new Error('offline'))
+        renderAdmin()
+        expect(await screen.findByRole('alert')).toBeInTheDocument()
+      } finally {
+        cleanup()
+        onlineManager.setOnline(true)
+      }
+    })
+
+    it('keeps the requests when a further page or a refresh fails', async () => {
+      mocks.list.mockResolvedValue(page([makeAdminRequest({ note: 'First page' })], 'next-1'))
+      renderAdmin()
+      const more = await screen.findByRole('button', { name: 'Weitere laden' })
+      mocks.list.mockRejectedValue(new Error('HTTP 500'))
+      await userEvent.click(more)
+      expect(await screen.findByRole('alert')).toHaveTextContent('Die Anfragen konnten nicht geladen werden.')
+      expect(screen.getByText('Notiz: First page')).toBeInTheDocument()
+
+      mocks.list.mockResolvedValue(page([makeAdminRequest({ id: 'req-2', note: 'Second page' })]))
+      await userEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
+      expect(await screen.findByText('Notiz: Second page')).toBeInTheDocument()
+      expect(mocks.list).toHaveBeenLastCalledWith('pending', 'next-1')
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+      // Declining reads the list again.
+      mocks.list.mockRejectedValue(new Error('HTTP 500'))
+      await userEvent.click(screen.getAllByRole('button', { name: /ablehnen/i })[0])
+      await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Ablehnen' }))
+      expect(await screen.findByRole('alert')).toBeInTheDocument()
+      expect(screen.getByText('Notiz: First page')).toBeInTheDocument()
+      expect(screen.getByText('Notiz: Second page')).toBeInTheDocument()
     })
   })
 

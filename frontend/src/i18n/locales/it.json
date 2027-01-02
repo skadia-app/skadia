@@ -5815,7 +5815,7 @@
     "sortByAdded": "Aggiunta",
     "emptyTitle": "Ancora nessuna foto",
     "emptyDescription": "Le foto possono essere caricate durante la modifica di un'attività.",
-    "loading": "Caricamento…",
+    "loadError": "Impossibile caricare le foto.",
     "loadMore": "Carica altro",
     "today": "Oggi",
     "yesterday": "Ieri",
@@ -14564,6 +14564,7 @@
     "untitled": "Allenamento senza titolo",
     "steps": "Fasi: {{count}}",
     "loadMore": "Carica altro",
+    "loadError": "Impossibile caricare gli allenamenti.",
     "title": "Allenamenti",
     "completedCount": "Completato {{count}}×"
   },

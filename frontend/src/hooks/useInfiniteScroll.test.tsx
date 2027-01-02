@@ -19,10 +19,11 @@ function List() {
     initialPageParam: 0,
     getNextPageParam: (_, pages) => (pages.length < 3 ? pages.length : undefined),
   })
-  const { sentinelRef } = useInfiniteScroll(query, { rootMargin: '0px' })
+  const { sentinelRef, isLoadingMore } = useInfiniteScroll(query, { rootMargin: '0px' })
   return (
     <>
       <p>{query.data?.pages.join(', ')}</p>
+      {isLoadingMore && <p>loading more</p>}
       <div ref={sentinelRef} />
     </>
   )
@@ -106,4 +107,47 @@ it('lets a background refresh finish before it reads on', async () => {
   finishRefresh()
   await settle()
   expect(screen.getByText('page 0 refreshed, page 1, page 2')).toBeTruthy()
+})
+
+it('reads on when an answer arrives before the list is seen loading', async () => {
+  reported = [{ isIntersecting: true }]
+  readPage = vi.fn((page: number) => Promise.resolve(`page ${page}`))
+  renderList()
+  await settle()
+  expect(screen.getByText('page 0, page 1, page 2')).toBeTruthy()
+  expect(readPage).toHaveBeenCalledTimes(3)
+})
+
+it('says that it loads while the pages are read again and more are to come', async () => {
+  reported = [{ isIntersecting: false }]
+  const client = renderList()
+  await settle()
+  expect(screen.queryByText('loading more')).toBeNull()
+
+  let finishRefresh = () => {}
+  readPage = () =>
+    new Promise<string>(resolve => {
+      finishRefresh = () => resolve('page 0 refreshed')
+    })
+  act(() => void client.invalidateQueries({ queryKey: ['list'] }))
+  await settle()
+  expect(screen.getByText('loading more')).toBeTruthy()
+
+  finishRefresh()
+  await settle()
+  expect(screen.getByText('page 0 refreshed')).toBeTruthy()
+  expect(screen.queryByText('loading more')).toBeNull()
+})
+
+it('does not say that it loads while a complete list is read again', async () => {
+  reported = [{ isIntersecting: true }]
+  const client = renderList()
+  await settle()
+  expect(screen.getByText('page 0, page 1, page 2')).toBeTruthy()
+
+  readPage = vi.fn(() => new Promise<string>(() => {}))
+  act(() => void client.invalidateQueries({ queryKey: ['list'] }))
+  await settle()
+  expect(readPage).toHaveBeenCalledTimes(1)
+  expect(screen.queryByText('loading more')).toBeNull()
 })
