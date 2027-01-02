@@ -427,6 +427,12 @@ func (r *UnifiedRouter) Route(ctx context.Context, req RouteRequest,
 	// Pass 0: inadmissible A* (passCoeff > 1), with dual landmark heuristic.
 	res0, err := findRouteUnified(ctx, r.reader, srcVE, dstVE, 0, 0, cfg,
 		cfg.Pass0Coefficient, 0, nil, landmarkH, bwd)
+	if bwd != nil && errors.Is(err, ErrNoRoute) {
+		// A cost estimate based on straight-line distance can exclude
+		// every path. Retry only when the backward bound was used.
+		res0, err = findRouteUnified(ctx, r.reader, srcVE, dstVE, 0, 0, cfg,
+			cfg.Pass0Coefficient, 0, nil, landmarkH, nil)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("pass0: %w", err)
 	}
