@@ -82,7 +82,11 @@ func newAccount(t *testing.T, n int) *account {
 	pool, accounts := strict.Open(t)
 	a := &account{t: t, owner: testdb.Open(t), user: uuid.NewString(), garmin: &garmintest.Server{}}
 	a.exec(`INSERT INTO users (id, username, email, registration_source) VALUES ($1::uuid, 'fetch-' || $1, 'fetch-' || $1 || '@example.test', 'test')`, a.user)
-	t.Cleanup(func() { _, _ = a.owner.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, a.user) })
+	t.Cleanup(func() {
+		if _, err := a.owner.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, a.user); err != nil {
+			t.Errorf("clean up the account: %v", err)
+		}
+	})
 	a.ctx = dbaccount.As(t.Context(), a.user)
 	a.list(n)
 	a.fetcher = Fetcher{

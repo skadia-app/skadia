@@ -56,8 +56,8 @@ func TestImportQueueReviewFiltersLegacyMetadata(t *testing.T) {
 				t.Fatalf("lost assignment fields: %s", body)
 			}
 		case "image_ambiguous":
-			if !strings.Contains(string(body), "activity-1") {
-				t.Fatalf("lost candidate: %s", body)
+			if len(review.Metadata) != 0 {
+				t.Fatalf("stored suggestions without their tours: %s", body)
 			}
 		}
 	}

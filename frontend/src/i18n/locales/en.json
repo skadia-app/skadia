@@ -240,6 +240,7 @@
     "pendingCount_one": "{{count}} item is waiting for review.",
     "pendingCount_other": "{{count}} items are waiting for review.",
     "activitySearchPlaceholder": "Search activity...",
+    "otherActivityPlaceholder": "Search another activity...",
     "selectActivityPlaceholder": "Select activity...",
     "possibleActivities": "Possible activities:",
     "duplicateOf": "Possible duplicate of",
@@ -247,7 +248,7 @@
     "noFilename": "No filename available",
     "itemTypes": {
       "image_no_exif": "Missing capture date",
-      "image_ambiguous": "Image - multiple activities",
+      "image_ambiguous": "Image - choose an activity",
       "image_no_match": "Image without activity",
       "pdf_untyped": "PDF without category",
       "duplicate": "Possible duplicate",

@@ -141,7 +141,7 @@ func TestPhotoQuestionType(t *testing.T) {
 	if again := q.want(dated, true, "queued"); again.QueueEntryID != id {
 		t.Errorf("question %s, want %s", again.QueueEntryID, id)
 	}
-	if got, want := q.text(questionTypeSQL, id), fmt.Sprintf(`image_ambiguous ["%s", "%s"]`, late, early); got != want {
+	if got, want := q.text(questionTypeSQL, id), fmt.Sprintf(`image_ambiguous ["%s", "%s"]`, early, late); got != want {
 		t.Errorf("question = %s, want %s", got, want)
 	}
 }
@@ -591,12 +591,10 @@ func TestPhotoOfAVanishedActivityLeavesNothing(t *testing.T) {
 
 func TestPhotoSearchErrorIsNoQuestion(t *testing.T) {
 	q := newPhotoTest(t, 0)
-	for _, uploaded := range []bool{true, false} {
-		ctx, cancel := context.WithCancel(q.ctx)
-		cancel()
-		if search, err := q.svc.searchPhotoActivity(ctx, q.user, readPhotoFile(q.photo(60), PhotoMetadata{ContentType: "image/jpeg"}), uploaded); err == nil {
-			t.Errorf("uploaded %t: %+v, want an error", uploaded, search)
-		}
+	ctx, cancel := context.WithCancel(q.ctx)
+	cancel()
+	if search, err := q.svc.searchPhotoTour(ctx, q.user, readPhotoFile(q.photo(60), PhotoMetadata{ContentType: "image/jpeg"})); err == nil {
+		t.Errorf("search = %+v, want an error", search)
 	}
 }
 

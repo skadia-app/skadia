@@ -20,6 +20,9 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
+// healthTables are the tables that hold the fetched values.
+var healthTables = []string{"health_daily_summary", "health_sleep", "health_snapshots", "health_weight_entries", "health_fitness_age", "health_monitoring_samples"}
+
 // healthAccount is one whose Garmin account has health values.
 type healthAccount struct {
 	*account
@@ -43,7 +46,12 @@ func newHealthAccount(t *testing.T, n int) *healthAccount {
 		a.curves[kind] = map[string][]int{}
 	}
 	t.Cleanup(func() {
-		_, _ = a.owner.Exec(context.Background(), `DELETE FROM background_jobs WHERE user_id = $1`, a.user)
+		// These rows keep the account from being deleted.
+		for _, table := range append([]string{"background_jobs"}, healthTables...) {
+			if _, err := a.owner.Exec(context.Background(), `DELETE FROM `+table+` WHERE user_id = $1`, a.user); err != nil {
+				t.Errorf("clean up %s: %v", table, err)
+			}
+		}
 	})
 	switch hour := time.Now().UTC().Hour(); {
 	case hour < 6:
@@ -254,7 +262,7 @@ func (a *healthAccount) age(days int) {
 		f := strings.SplitN(v, " ", 3)
 		a.kept[i] = f[0] + " " + back(f[1]) + " " + f[2]
 	}
-	for _, table := range []string{"health_daily_summary", "health_sleep", "health_snapshots", "health_weight_entries", "health_fitness_age", "health_monitoring_samples"} {
+	for _, table := range healthTables {
 		a.exec(`DELETE FROM `+table+` WHERE user_id = $1`, a.user)
 	}
 	a.exec(`UPDATE garmin_health SET read_back_to = read_back_to - $2::int, first_day = first_day - $2::int, worn_since = worn_since - $2::int, year_read = year_read - $2::int,

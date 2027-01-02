@@ -209,44 +209,6 @@ func (db *DB) GetImportQueueItem(ctx context.Context, id, userID string) (*Impor
 	return &item, nil
 }
 
-// FindActivitiesCoveringTime returns activities whose time window contains ts.
-func (db *DB) FindActivitiesCoveringTime(ctx context.Context, userID string, ts time.Time) ([]ActivityTimeMatch, error) {
-	activityTitleSQL := ActivityDisplayTitleSQL("a")
-	rows, err := db.Pool.Query(ctx, `
-		SELECT a.id,
-		       `+activityTitleSQL+` AS title,
-		       a.started_at, a.ended_at
-		FROM activities a
-		WHERE a.user_id = $1
-		  AND a.started_at <= $2
-		  AND a.ended_at >= $2
-		ORDER BY a.started_at DESC
-		LIMIT 10
-	`, userID, ts)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var result []ActivityTimeMatch
-	for rows.Next() {
-		var m ActivityTimeMatch
-		if err := rows.Scan(&m.ID, &m.Title, &m.StartedAt, &m.EndedAt); err != nil {
-			return nil, err
-		}
-		result = append(result, m)
-	}
-	return result, rows.Err()
-}
-
-// ActivityTimeMatch is a lightweight activity record used for time-based matching.
-type ActivityTimeMatch struct {
-	ID        string     `json:"id"`
-	Title     *string    `json:"title,omitempty"`
-	StartedAt time.Time  `json:"started_at"`
-	EndedAt   *time.Time `json:"ended_at,omitempty"`
-}
-
 // ResolveImportQueueItem marks a queue item as resolved AND flips the
 // corresponding import_log entry (linked via metadata->>'queue_id') from
 // 'queued' to 'completed'. Both updates run in one transaction so the UI

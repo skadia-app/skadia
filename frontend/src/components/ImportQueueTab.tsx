@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useRef } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -23,7 +23,7 @@ import { isInvalidSportTupleError, resolveSportConflict } from '@/api/sportConfl
 import { fetchActivities } from '@/api/activities'
 import { invalidateImportReview } from '@/lib/importReviewInvalidation'
 import { displayActivityTitle } from '@/lib/activityTitle'
-import { fmtBytes, fmtDateCompact, fmtDateMedium, fmtDateNumeric } from '@/lib/format'
+import { fmtBytes, fmtDateCompact, fmtDateMedium, fmtDateTime } from '@/lib/format'
 import { importSourceLabel } from '@/lib/importSource'
 import { invalidateAfterSportAnswer } from '@/lib/sportConflictInvalidation'
 import { sportLabel } from '@/lib/sportTaxonomy'
@@ -102,9 +102,18 @@ function isImageQueueItem(item: ImportQueueItem): boolean {
 // Activity search dropdown (shared)
 // ---------------------------------------------------------------------------
 
+/** What stands in the search field, and the activity if it was picked from the list. */
+interface ActivitySearch {
+  text: string
+  activityId: string
+}
+
+const EMPTY_SEARCH: ActivitySearch = { text: '', activityId: '' }
+
 interface ActivitySearchDropdownProps {
-  value: string
-  onChange: (activityId: string, activityTitle: string) => void
+  value: ActivitySearch
+  /** Also called while the user types, which drops the activity picked before. */
+  onChange: (search: ActivitySearch) => void
   placeholder?: string
 }
 
@@ -112,8 +121,9 @@ function ActivitySearchDropdown({ value, onChange, placeholder }: ActivitySearch
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
   const locale = localeForLanguage(language)
-  const [query, setQuery] = useState('')
+  const query = value.activityId ? '' : value.text
   const [open, setOpen] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
 
   const { data } = useQuery({
     queryKey: ['activities-search', query],
@@ -124,17 +134,26 @@ function ActivitySearchDropdown({ value, onChange, placeholder }: ActivitySearch
   const activities = data?.activities ?? []
 
   return (
-    <div className="relative">
+    <div
+      className="relative"
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+      }}
+      onKeyDown={event => {
+        if (event.key === 'Escape') setOpen(false)
+      }}
+    >
       <input
+        ref={inputRef}
         type="text"
-        value={query || value}
+        value={value.text}
         onChange={e => {
-          setQuery(e.target.value)
+          onChange({ text: e.target.value, activityId: '' })
           setOpen(true)
         }}
         onFocus={() => setOpen(true)}
-        onBlur={() => setTimeout(() => setOpen(false), 150)}
         placeholder={placeholder ?? t('importQueue.activitySearchPlaceholder')}
+        aria-label={placeholder ?? t('importQueue.activitySearchPlaceholder')}
         className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-1.5 text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT"
       />
       {open && activities.length > 0 && (
@@ -143,9 +162,12 @@ function ActivitySearchDropdown({ value, onChange, placeholder }: ActivitySearch
             <button
               key={a.id}
               type="button"
-              onMouseDown={() => {
-                onChange(a.id, displayActivityTitle(a, sportLabel(a.sport_type, a.sub_type, { language })))
-                setQuery('')
+              // Not every browser focuses a clicked button. The list must not close before the click.
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => {
+                const title = displayActivityTitle(a, sportLabel(a.sport_type, a.sub_type, { language }))
+                onChange({ text: title, activityId: a.id })
+                inputRef.current?.focus()
                 setOpen(false)
               }}
               className="cursor-pointer w-full px-3 py-2 text-left text-sm hover:bg-neutral-50 dark:hover:bg-neutral-800 text-neutral-800 dark:text-neutral-200 truncate"
@@ -285,8 +307,7 @@ function PhotoAnswer({ item, activityId, onRefresh }: ItemProps & { activityId: 
 
 function ImageNoExifItem({ item, onRefresh }: ItemProps) {
   const { t } = useTranslation()
-  const [selectedActivityId, setSelectedActivityId] = useState('')
-  const [selectedActivityTitle, setSelectedActivityTitle] = useState('')
+  const [search, setSearch] = useState(EMPTY_SEARCH)
 
   return (
     <div className="space-y-3">
@@ -302,14 +323,11 @@ function ImageNoExifItem({ item, onRefresh }: ItemProps) {
         </div>
       </div>
       <ActivitySearchDropdown
-        value={selectedActivityTitle}
-        onChange={(id, title) => {
-          setSelectedActivityId(id)
-          setSelectedActivityTitle(title)
-        }}
+        value={search}
+        onChange={setSearch}
         placeholder={t('importQueue.selectActivityPlaceholder')}
       />
-      <PhotoAnswer item={item} activityId={selectedActivityId} onRefresh={onRefresh} />
+      <PhotoAnswer item={item} activityId={search.activityId} onRefresh={onRefresh} />
     </div>
   )
 }
@@ -317,10 +335,14 @@ function ImageNoExifItem({ item, onRefresh }: ItemProps) {
 function ImageAmbiguousItem({ item, onRefresh }: ItemProps) {
   const { t, i18n } = useTranslation()
   const locale = localeForLanguage(supportedLanguageFrom(i18n.language))
-  const [selectedActivityId, setSelectedActivityId] = useState('')
-  const [selectedActivityTitle, setSelectedActivityTitle] = useState('')
+  const [suggestedId, setSuggestedId] = useState('')
+  const [search, setSearch] = useState(EMPTY_SEARCH)
 
   const candidates = item.metadata?.ambiguous_candidates ?? []
+  // Forget a suggestion that disappeared, even if a later refresh brings it back.
+  const currentSuggestion = candidates.some(c => c.activity_id === suggestedId) ? suggestedId : ''
+  if (suggestedId !== currentSuggestion) setSuggestedId(currentSuggestion)
+  const selectedActivityId = search.activityId || currentSuggestion
 
   return (
     <div className="space-y-3">
@@ -329,37 +351,39 @@ function ImageAmbiguousItem({ item, onRefresh }: ItemProps) {
         {item.file_size && <p className="text-xs text-neutral-400">{fmtBytes(item.file_size)}</p>}
       </div>
       {candidates.length > 0 && (
-        <div className="space-y-1">
+        <div role="group" aria-label={t('importQueue.possibleActivities')} className="space-y-1">
           <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('importQueue.possibleActivities')}</p>
           {candidates.map(c => (
             <button
               key={c.activity_id}
               type="button"
+              aria-pressed={selectedActivityId === c.activity_id}
               onClick={() => {
-                setSelectedActivityId(c.activity_id)
-                setSelectedActivityTitle(c.activity_title)
+                setSuggestedId(c.activity_id)
+                setSearch(EMPTY_SEARCH)
               }}
-              className={`cursor-pointer w-full text-left px-3 py-1.5 rounded-lg text-xs transition-colors ${
+              className={`flex w-full cursor-pointer flex-wrap items-baseline gap-x-2 rounded-lg border px-3 py-1.5 text-left text-xs transition-colors focus-visible:ring-2 focus-visible:ring-accent-DEFAULT focus-visible:outline-none ${
                 selectedActivityId === c.activity_id
-                  ? 'bg-accent-DEFAULT/10 border border-accent-DEFAULT text-accent-DEFAULT'
-                  : 'border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-50 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-300'
+                  ? 'bg-accent-DEFAULT/10 border-accent-DEFAULT text-accent-DEFAULT'
+                  : 'border-neutral-200 dark:border-neutral-700 hover:bg-neutral-50 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-300'
               }`}
             >
-              {c.activity_title}
-              <span className="ml-2 text-neutral-400">{fmtDateNumeric(c.started_at, undefined, locale)}</span>
+              <span className="min-w-0 break-words">{c.activity_title || t('common.untitled')}</span>
+              <span className="text-neutral-500 dark:text-neutral-400">
+                {fmtDateTime(c.started_at, c.timezone, locale)}
+              </span>
             </button>
           ))}
         </div>
       )}
-      {candidates.length === 0 && (
-        <ActivitySearchDropdown
-          value={selectedActivityTitle}
-          onChange={(id, title) => {
-            setSelectedActivityId(id)
-            setSelectedActivityTitle(title)
-          }}
-        />
-      )}
+      <ActivitySearchDropdown
+        value={search}
+        onChange={changed => {
+          setSuggestedId('')
+          setSearch(changed)
+        }}
+        placeholder={candidates.length > 0 ? t('importQueue.otherActivityPlaceholder') : undefined}
+      />
       <PhotoAnswer item={item} activityId={selectedActivityId} onRefresh={onRefresh} />
     </div>
   )

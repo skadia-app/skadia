@@ -28,7 +28,8 @@ export interface ImportQueueItem {
     error?: string
     duplicate_of?: string
     duplicate_of_title?: string
-    ambiguous_candidates?: Array<{ activity_id: string; activity_title: string; started_at: string }>
+    /** Tours a photo may belong to, the most likely one first. Missing time zone: an older server. */
+    ambiguous_candidates?: Array<{ activity_id: string; activity_title: string; started_at: string; timezone?: string }>
     activity_id?: string
     // Sport conflict source tuples (see SportConflictMetaFields).
     platform_sport?: string

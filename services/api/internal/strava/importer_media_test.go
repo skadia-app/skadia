@@ -93,7 +93,7 @@ func TestMediaGetTimeAndPlace(t *testing.T) {
 	files := map[string]exiftest.Tags{
 		"listed": {Original: "2026:05:10 10:30:00"}, // in Tokyo, where the ride was
 		"bare":   {},
-		"found":  {Original: "2026:05:09 21:00:00"}, // in New York, as nothing else is known
+		"found":  {Original: "2026:05:10 10:00:00"}, // there as well, which the search finds out
 	}
 	const first = "found 10 01:00 10,20 activity_track\nlisted 10 01:30 10.5,20 activity_track"
 	run(3, 0, "bare - - -\n"+first, files)
