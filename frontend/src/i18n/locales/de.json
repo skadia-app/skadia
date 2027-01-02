@@ -2160,6 +2160,12 @@
         "title": "Garmin braucht einen neuen Schlüssel",
         "body": "Garmin nimmt deinen Schlüssel nicht mehr an. Trage einen neuen ein, damit es weitergeht."
       }
+    },
+    "agent": {
+      "changeWaiting": {
+        "title": "„{{access}}“ möchte etwas ändern",
+        "body": "Sieh dir an, was sich ändern würde, und gib es frei oder lehne es ab."
+      }
     }
   },
   "admin": {
@@ -10935,7 +10941,7 @@
     },
     "externalAgents": {
       "title": "Externe Agenten",
-      "description": "Verbinde dein eigenes Agentenprogramm mit Skadia. Jeder Zugang hat einen eigenen Schlüssel und liest nur, was du freigibst. Ändern kann er nichts.",
+      "description": "Verbinde dein eigenes Agentenprogramm mit Skadia. Jeder Zugang hat einen eigenen Schlüssel und liest nur, was du freigibst. Ändern darf er erst etwas, wenn du es beim Bearbeiten erlaubst.",
       "loadError": "Zugänge konnten nicht geladen werden.",
       "keysDisabled": "API-Schlüssel sind in dieser Installation abgeschaltet. Vorhandene Zugänge können sich nicht verbinden, du kannst sie aber weiter bearbeiten und beenden.",
       "empty": "Noch kein Zugang. Lege einen an und trage danach Adresse und Schlüssel in deinem Agentenprogramm ein.",
@@ -10958,14 +10964,38 @@
         "expiredOn": "Abgelaufen am {{date}}",
         "noExpiry": "Ohne Ablauf",
         "expiredHint": "Der Schlüssel ist abgelaufen. Mit einem neuen Schlüssel kannst du den Zugang weiterverwenden.",
-        "revokedHint": "Der Schlüssel wurde widerrufen. Mit einem neuen Schlüssel kannst du den Zugang weiterverwenden."
+        "revokedHint": "Der Schlüssel wurde widerrufen. Mit einem neuen Schlüssel kannst du den Zugang weiterverwenden.",
+        "changes": "Darf ändern: {{areas}}",
+        "changesNothing": "Darf nichts ändern"
       },
       "form": {
         "createTitle": "Zugang anlegen",
         "editTitle": "Zugang bearbeiten",
         "name": "Name",
         "namePlaceholder": "z. B. Agent auf dem Laptop",
-        "creating": "Wird angelegt…"
+        "creating": "Wird angelegt…",
+        "write": {
+          "title": "Lesen und ändern",
+          "description": "Der Schalter neben einem Bereich erlaubt das Lesen, „Darf ändern“ darunter zusätzlich Änderungen. Öffentliche Kartendaten und der Dienststatus sind immer lesbar.",
+          "label": "Darf ändern",
+          "needsReading": "Geht erst, wenn das Programm den Bereich lesen darf.",
+          "approval": {
+            "never": "Sofort, ohne Nachfrage:",
+            "sometimes": "Meist sofort, in heiklen Fällen erst nach deiner Freigabe:",
+            "always": "Erst nach deiner Freigabe:"
+          },
+          "toolNeeds": "{{tool}} (braucht Lesezugriff auf: {{areas}})",
+          "notes": {
+            "activities": "Bisherige Titel und Angaben stellt Skadia nicht wieder her. Das Programm kann Tags auch entfernen. Automatisierungsregeln setzen ein entferntes Tag nicht wieder.",
+            "health": "Das Programm kann auch Werte berichtigen, die von Hand eingetragen wurden. Gemessene Werte und Werte, mit denen du eine Messung ausdrücklich ersetzt hast, bleiben.",
+            "gear": "Die bisherige Hauptausrüstung der Aktivität wird dabei ersetzt.",
+            "tags": "Für Regeln genügt dieses Recht, auch wenn sie andere Bereiche ändern, zum Beispiel Titel oder Sportart. Nutzt eine Regel Ausrüstung, muss das Programm die Ausrüstung auch lesen dürfen. Wann eine Regel arbeitet, bestimmt ihr Auslöser. Skadia fragt dich dann nicht noch einmal. Schickt eine Regel Daten nach außen oder bezieht sie frühere Uploads ein, musst du sie vorher freigeben."
+          },
+          "warning": "Erlaube nur Änderungen, die du wirklich brauchst: Ein Programm kann auch durch fremde Texte, die es liest, zu Änderungen verleitet werden, die du nicht wolltest.",
+          "later": "Ein neuer Zugang liest nur. Was er ändern darf, stellst du danach über „Bearbeiten“ ein.",
+          "unknown": "Was der Zugang ändern darf, lässt sich gerade nicht einstellen. Vermutlich wird Skadia gerade aktualisiert. Versuche es in ein paar Minuten noch einmal.",
+          "unavailable": "Gerade lässt sich hier nichts ändern. Sobald es wieder geht, gilt das Recht weiter, wenn du es nicht ausschaltest."
+        }
       },
       "scopeDescriptions": {
         "documents_text": "Erkannter Text aus deinen Dokumenten. Er kann Adressen, Namen oder Beträge enthalten.",
@@ -10990,11 +11020,16 @@
       "end": {
         "title": "Zugang beenden",
         "message": "„{{name}}“ beenden? Das Agentenprogramm verliert sofort den Zugriff. Das lässt sich nicht rückgängig machen.",
-        "confirm": "Beenden"
+        "confirm": "Beenden",
+        "waiting": "Wartet noch eine Änderung dieses Zugangs auf deine Freigabe, wird sie dann nicht mehr ausgeführt."
       },
       "toasts": {
         "saved": "Zugang gespeichert",
-        "ended": "Zugang beendet"
+        "ended": "Zugang beendet",
+        "writeUnconfirmed": {
+          "title": "Änderungsrechte nicht bestätigt",
+          "message": "Ob das Programm jetzt etwas ändern darf, ist nicht sicher: Eine ältere Version von Skadia hat geantwortet, vermutlich läuft gerade eine Aktualisierung. Prüfe den Zugang in ein paar Minuten noch einmal."
+        }
       },
       "errors": {
         "invalid_name": "Gib einen Namen mit höchstens 100 Zeichen ein.",
@@ -11010,6 +11045,73 @@
         "noAnswer": {
           "create": "Die Antwort ist nicht angekommen. Schließe das Fenster und sieh in der Liste nach: Ist der Zugang da, erstelle für ihn einen neuen Schlüssel.",
           "renew": "Die Antwort ist nicht angekommen. Der bisherige Schlüssel gilt möglicherweise nicht mehr. Erstelle den neuen Schlüssel noch einmal."
+        },
+        "access_changed": "Der Zugang wurde inzwischen an anderer Stelle geändert. Es wurde nichts gespeichert. Hier steht jetzt der aktuelle Stand: Prüfe ihn und speichere noch einmal.",
+        "invalid_write_scopes": "Die gewählten Änderungsrechte passen nicht mehr zu dieser Installation. Lade die Seite neu und versuche es noch einmal."
+      },
+      "changes": {
+        "title": "Wartet auf deine Freigabe",
+        "description": "Verbundene Programme möchten diese Änderungen machen. Bis du etwas freigibst, ist nichts davon geschehen.",
+        "none": "Gerade wartet nichts auf deine Freigabe.",
+        "loadError": "Wartende Änderungen konnten nicht geladen werden.",
+        "showMore": "Weitere anzeigen",
+        "requestedBy": "Angefragt von „{{name}}“ am {{date}}",
+        "renamed": "{{name}} (heißt jetzt {{current}})",
+        "contentChanged": "Der Inhalt hat sich geändert, seit die Seite ihn zuerst gezeigt hat. Es wurde nichts ausgeführt. Hier steht die neue Fassung, entscheide bitte noch einmal.",
+        "expires": "Entscheidest du nichts, verfällt die Anfrage am {{date}} und es ändert sich nichts.",
+        "actions": {
+          "approve": "Freigeben",
+          "decline": "Ablehnen"
+        },
+        "consequences": {
+          "delete_tag": "Das Tag verschwindet von allen Aktivitäten und Routen. Das lässt sich nicht rückgängig machen.",
+          "merge_tags": "Das erste Tag gibt es danach nicht mehr. Das lässt sich nicht rückgängig machen.",
+          "delete_automation_rule": "Die Regel ist danach weg und lässt sich nicht wiederherstellen. Was sie schon geändert hat, bleibt.",
+          "apply_automation_rule_retroactively": "Skadia wendet die Regel dann im Hintergrund an. Was sie an deinen Aktivitäten ändert, lässt sich nicht gesammelt rückgängig machen.",
+          "update_tag": "Liegt das Tag an einem anderen Ort, können sich die Wetterdaten der verknüpften Aktivitäten ändern. Den bisherigen Stand stellt Skadia nicht wieder her.",
+          "create_routing_profile_variant": "Es entsteht ein neues Profil. Vorhandene Profile bleiben, wie sie sind.",
+          "other": "Den bisherigen Stand stellt Skadia danach nicht von selbst wieder her.",
+          "active_rule": "Wann die Regel arbeitet, bestimmt ihr Auslöser. Skadia fragt dich dann nicht noch einmal. Schaltest du sie ab, bleibt bestehen, was sie schon geändert hat."
+        },
+        "done": {
+          "approved": "Freigegeben und ausgeführt",
+          "started": "Freigegeben. Skadia wendet die Regel im Hintergrund an, sobald der Auftrag an der Reihe ist.",
+          "declined": "Abgelehnt. Es wurde nichts geändert."
+        },
+        "alreadyDecided": {
+          "approved": "Diese Änderung wurde schon freigegeben und ausgeführt.",
+          "started": "Diese Änderung wurde schon freigegeben. Skadia wendet die Regel im Hintergrund an, sobald der Auftrag an der Reihe ist.",
+          "declined": "Diese Änderung wurde schon abgelehnt. Es wurde nichts geändert.",
+          "expired": "Die Anfrage ist verfallen. Es wurde nichts geändert.",
+          "ended": "Der Zugang wurde beendet. Es wurde nichts geändert."
+        },
+        "states": {
+          "pending": "Wartet auf deine Freigabe",
+          "direct": "Sofort ausgeführt",
+          "approved": "Freigegeben und ausgeführt",
+          "started": "Freigegeben, Auftrag angenommen",
+          "declined": "Abgelehnt",
+          "expired": "Verfallen, nichts geändert",
+          "ended": "Zugang beendet, nichts geändert"
+        },
+        "errors": {
+          "operation_area_closed": "Das geht gerade nicht, weil der Zugang einen nötigen Bereich nicht lesen oder ändern darf: {{areas}}. Erlaube es beim Zugang unter „Bearbeiten“ oder lehne die Änderung ab.",
+          "operation_unavailable": "Diese Installation kann die Änderung gerade nicht ausführen. Es wurde nichts geändert. Versuche es später noch einmal oder lehne sie ab.",
+          "operation_outdated": "Was geändert werden sollte, gibt es nicht mehr oder wurde inzwischen bearbeitet. Es wurde nichts geändert. Lehne die Änderung ab, das Programm kann sie neu einreichen.",
+          "operation_invalid": "Die Änderung ist so nicht mehr möglich. Es wurde nichts geändert. Lehne sie ab, das Programm kann sie neu einreichen.",
+          "operation_busy": "Skadia arbeitet gerade noch an diesen Daten. Es wurde nichts geändert. Versuche es in ein paar Minuten noch einmal.",
+          "operation_unclear": "Es ist nicht sicher, ob deine Entscheidung angekommen ist. Sieh in der Liste und im Verlauf nach.",
+          "operation_not_found": "Diese Anfrage gibt es nicht mehr."
+        },
+        "history": {
+          "title": "Verlauf",
+          "description": "Was verbundene Programme geändert haben oder ändern wollten, das Neueste zuerst.",
+          "filter": "Zugang",
+          "allAccesses": "Alle Zugänge",
+          "endedAccess": "{{name}} (beendet)",
+          "sameName": "{{name}}, Nr. {{number}}",
+          "loadError": "Der Verlauf konnte nicht geladen werden.",
+          "showMore": "Ältere anzeigen"
         }
       }
     },
@@ -11678,7 +11780,10 @@
           "groups": "Bedingungsgruppen",
           "none": "Keine",
           "retroactive": "Beim Neuverarbeiten frühere Uploads einbeziehen",
-          "unknownTarget": "Unbekanntes Ziel"
+          "unknownTarget": "Unbekanntes Ziel",
+          "selectedActivities": "Aktivitäten in der Auswahl",
+          "reachesOlder": "Die Regel kann auch Aktivitäten ändern, die es vor ihr schon gab.",
+          "onlyMatching": "Die Regel ändert davon nur die Aktivitäten, auf die sie passt."
         },
         "externalRead": {
           "purpose": "Zweck",
@@ -11756,14 +11861,14 @@
           "summary": "Tag '{{tag}}' ändern: {{fields}}"
         },
         "delete_tag": {
-          "summary": "Tag „{{tag}}“ löschen ({{zone}}). Direkte Aktivitätszuordnungen ({{direct_assignments}}) · Routenverknüpfungen ({{routes}}) · Entfernungsvermerke ({{removals}}) · Regeln mit Verweis auf das Tag ({{rules}}).",
+          "summary": "Tag „{{tag}}“ löschen ({{zone}}).\nDirekte Aktivitätszuordnungen ({{direct_assignments}}) · Routenverknüpfungen ({{routes}}) · Entfernungsvermerke ({{removals}}) · Regeln mit Verweis auf das Tag ({{rules}}).",
           "summaryLegacy": "Tag '{{tag}}' löschen - betrifft {{assignments}} Aktivitätszuordnungen, {{zone}}, {{routes}} Routenverknüpfungen und {{removals}} Einträge im Entfernungsverlauf",
           "summaryWithRules": "Tag '{{tag}}' löschen - betrifft {{assignments}} Aktivitätszuordnungen, {{zone}}, {{routes}} Routenverknüpfungen, {{removals}} Einträge im Entfernungsverlauf und {{count}} Automatisierungsregeln",
           "summaryWithRules_one": "Tag '{{tag}}' löschen - betrifft {{assignments}} Aktivitätszuordnungen, {{zone}}, {{routes}} Routenverknüpfungen, {{removals}} Einträge im Entfernungsverlauf und {{count}} Automatisierungsregel",
           "summaryWithRules_other": "Tag '{{tag}}' löschen - betrifft {{assignments}} Aktivitätszuordnungen, {{zone}}, {{routes}} Routenverknüpfungen, {{removals}} Einträge im Entfernungsverlauf und {{count}} Automatisierungsregeln"
         },
         "merge_tags": {
-          "summaryWithImpact": "„{{source}}“ mit „{{target}}“ zusammenführen und „{{source}}“ löschen. Quellaktivitäten ({{assignments}}) · Neu am Ziel ({{transferable_assignments}}) · Bereits am Ziel ({{already_present_assignments}}) · Wegen der Sportart ausgeschlossen ({{discarded_assignments}}) · Betroffene Regeln ({{rules}}) · Routenverknüpfungen der Quelle ({{routes}}). {{zone_effect}}",
+          "summaryWithImpact": "„{{source}}“ mit „{{target}}“ zusammenführen und „{{source}}“ löschen.\nQuellaktivitäten ({{assignments}}) · Neu am Ziel ({{transferable_assignments}}) · Bereits am Ziel ({{already_present_assignments}}) · Wegen der Sportart ausgeschlossen ({{discarded_assignments}}) · Betroffene Regeln ({{rules}}) · Routenverknüpfungen der Quelle ({{routes}}). {{zone_effect}}",
           "zoneEffect": {
             "none": "Beide Tags haben keine Zone.",
             "transfer": "Das Ziel übernimmt die Zone der Quelle.",
@@ -11883,7 +11988,31 @@
         "mergeRules_one": "aktualisiert {{count}} Automatisierungsregel",
         "mergeRules_other": "aktualisiert {{count}} Automatisierungsregeln",
         "mergeDiscarded_one": "verwirft {{count}} nicht zulässige Aktivitätszuordnung",
-        "mergeDiscarded_other": "verwirft {{count}} nicht zulässige Aktivitätszuordnungen"
+        "mergeDiscarded_other": "verwirft {{count}} nicht zulässige Aktivitätszuordnungen",
+        "fields": {
+          "title": "Titel",
+          "description": "Beschreibung",
+          "sport_type": "Sportart",
+          "sub_type": "Unterart",
+          "name": "Name",
+          "brand": "Marke",
+          "model_name": "Modell",
+          "notes": "Notizen",
+          "metadata": "Angaben",
+          "color": "Farbe",
+          "text_color": "Textfarbe",
+          "location": "Ort",
+          "is_active": "Aktiv",
+          "priority": "Priorität",
+          "trigger_event": "Auslöser",
+          "stop_on_match": "Weitere Regeln stoppen",
+          "apply_retroactively": "Frühere Uploads einbeziehen",
+          "conditions": "Bedingungen",
+          "condition_groups": "Bedingungsgruppen",
+          "conditions_logic": "Verknüpfung der Bedingungen",
+          "actions": "Aktionen",
+          "branches": "Verzweigungen"
+        }
       },
       "autoConfirmed": {
         "label": "Automatisch bestätigt",

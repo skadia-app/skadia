@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { type ReactNode, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AgentRights, AgentRightsCatalog, CatalogReadScope, CatalogWriteTool } from '@/api/agentAccess'
 import Toggle from '@/components/Toggle'
@@ -14,35 +14,45 @@ interface AgentRightsEditorProps {
   disabled?: boolean
 }
 
-function withName(list: string[], name: string, included: boolean): string[] {
+export function withName(list: string[], name: string, included: boolean): string[] {
   const rest = list.filter(item => item !== name)
   return included ? [...rest, name] : rest
 }
 
 interface SwitchRowProps {
   label: string
-  description: string
+  /** Name of the switch where the label alone is ambiguous. */
+  switchLabel?: string
+  description: ReactNode
   checked: boolean
   disabled?: boolean
   className?: string
   onChange: (checked: boolean) => void
 }
 
-function SwitchRow({ label, description, checked, disabled, className = '', onChange }: SwitchRowProps) {
+export function SwitchRow({
+  label,
+  switchLabel = label,
+  description,
+  checked,
+  disabled,
+  className = '',
+  onChange,
+}: SwitchRowProps) {
   const descriptionId = useId()
   return (
     <div className={`flex items-start justify-between gap-4 ${className}`}>
       <div className="min-w-0 flex-1">
         <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{label}</div>
-        <p id={descriptionId} className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+        <div id={descriptionId} className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
           {description}
-        </p>
+        </div>
       </div>
       <Toggle
         checked={checked}
         onChange={onChange}
         disabled={disabled}
-        aria-label={label}
+        aria-label={switchLabel}
         aria-describedby={descriptionId}
       />
     </div>
@@ -56,6 +66,10 @@ interface AgentReadScopesEditorProps {
   disabled?: boolean
   /** Replaces the description of single scopes where the general one does not fit. */
   descriptions?: Readonly<Record<string, string>>
+  /** Replaces the heading and its text where the list holds more than what may be read. */
+  heading?: { title: string; description: string }
+  /** Further content below an area. */
+  renderBelow?: (scope: CatalogReadScope) => ReactNode
 }
 
 /** Sets what an agent may read. */
@@ -65,6 +79,8 @@ export function AgentReadScopesEditor({
   onChange,
   disabled = false,
   descriptions = {},
+  heading,
+  renderBelow,
 }: AgentReadScopesEditorProps) {
   const { t } = useTranslation()
   const readable = new Set(value)
@@ -84,8 +100,12 @@ export function AgentReadScopesEditor({
   return (
     <div className="space-y-3">
       <div>
-        <h3 className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{t(`${KEY}.read.title`)}</h3>
-        <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">{t(`${KEY}.read.description`)}</p>
+        <h3 className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+          {heading?.title ?? t(`${KEY}.read.title`)}
+        </h3>
+        <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
+          {heading?.description ?? t(`${KEY}.read.description`)}
+        </p>
       </div>
       <div className={BOX}>
         {scopes
@@ -94,6 +114,7 @@ export function AgentReadScopesEditor({
             <div key={scope.id}>
               {scopeRow(scope)}
               {scopes.filter(option => option.parent === scope.id && option.available).map(scopeRow)}
+              {renderBelow?.(scope)}
             </div>
           ))}
       </div>

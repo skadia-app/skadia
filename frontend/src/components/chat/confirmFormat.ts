@@ -11,8 +11,17 @@ import { isRecord } from '@/lib/isRecord'
 import { textValue } from '@/lib/textValue'
 import { fmtDateCompact, fmtDateTime, fmtDateTimeSeconds, fmtNumber } from '@/lib/format'
 
+/** The part of a confirmation that says what would change. */
+export type ConfirmSubject = Pick<ToolConfirmRequest, 'tool' | 'summary' | 'summaryParams' | 'preview'>
+
+export interface ConfirmText {
+  summary: string
+  previewText: string
+  rulePreview: Record<string, unknown> | null
+}
+
 // Localized summary and preview text of a confirmation card.
-export function useConfirmText(request: ToolConfirmRequest) {
+export function useConfirmText(request: ConfirmSubject): ConfirmText {
   const { t, i18n } = useTranslation()
   const { formatDistance } = useUnitFormatters()
   const locale = i18n.language || 'de'
@@ -25,8 +34,8 @@ export function useConfirmText(request: ToolConfirmRequest) {
   return { summary, previewText, rulePreview }
 }
 
-function formatConfirmSummary(
-  request: ToolConfirmRequest,
+export function formatConfirmSummary(
+  request: ConfirmSubject,
   t: TFunction,
   i18n: { exists: (key: string) => boolean },
 ): string {
@@ -218,6 +227,8 @@ function formatPreview(
       lines.push(formatObjectLines(preview.cap, '  '))
     }
     if (lines.length > 0) return lines.join('\n')
+    // Bare IDs tell the user nothing, and the summary names what they stand for.
+    if (isRecord(preview.arguments) && Object.keys(preview.arguments).every(key => key.endsWith('_id'))) return ''
   }
   try {
     return JSON.stringify(preview, null, 2)

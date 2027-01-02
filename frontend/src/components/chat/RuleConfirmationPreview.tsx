@@ -55,6 +55,8 @@ export default function RuleConfirmationPreview({ preview }: { preview: Record<s
   const rule = preview.rule
   if (!isRecord(rule)) return <p>{t('ruleEditor.unreadable')}</p>
   const branches = effectiveBranches(rule)
+  // Included rules always do, whatever their setting says.
+  const reachesOlder = preview.reaches_older_activities === true
   const trigger = textValue(rule.trigger_event)
   const conditionLogic = rule.conditions_logic
   const logicChange = changes.find(change => change.field === 'conditions_logic')
@@ -251,10 +253,11 @@ export default function RuleConfirmationPreview({ preview }: { preview: Record<s
         {['trigger_event', 'is_active', 'priority', 'stop_on_match', 'apply_retroactively'].map(field => (
           <div key={field} className="contents">
             <dt className="text-neutral-500 dark:text-neutral-400">{t(labels[field])}</dt>
-            <dd>{display(field, rule[field])}</dd>
+            <dd>{display(field, field === 'apply_retroactively' ? reachesOlder || rule[field] : rule[field])}</dd>
           </div>
         ))}
       </dl>
+      {reachesOlder && <p className="font-semibold">{t('chatPage.confirm.preview.rule.reachesOlder')}</p>}
       {branches?.map((branch, index) => (
         <div key={index} className="border-l-2 border-neutral-300 pl-3 dark:border-neutral-700">
           <p>
@@ -272,9 +275,10 @@ export default function RuleConfirmationPreview({ preview }: { preview: Record<s
       {typeof preview.activity_count === 'number' && (
         <div>
           <p>
-            <strong>{t('chatPage.confirm.preview.affectedActivities')}</strong>{' '}
+            <strong>{t('chatPage.confirm.preview.rule.selectedActivities')}</strong>{' '}
             {fmtNumber(preview.activity_count, {}, i18n.language)}
           </p>
+          <p>{t('chatPage.confirm.preview.rule.onlyMatching')}</p>
           {textValue(filter.from) && (
             <p>
               {t('chatPage.confirm.preview.rule.from')} {textValue(filter.from)}

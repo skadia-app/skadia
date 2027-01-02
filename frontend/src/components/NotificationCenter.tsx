@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import {
   Bell,
+  Bot,
   CheckCircle2,
   EyeOff,
   XCircle,
@@ -15,6 +16,7 @@ import {
   GitMerge,
   X,
 } from 'lucide-react'
+import { AGENT_CHANGES_ID } from '@/lib/loginAddress'
 import { cn } from '@/lib/utils'
 import { apiClient } from '@/api/client'
 import { i18n } from '@/i18n/i18n'
@@ -43,6 +45,7 @@ export interface NotificationItem {
 const NOTIFICATION_LINKS: Record<string, string> = {
   'notifications.privacy.segmentsHidden': '/segments?zone_hidden=true',
   'notifications.privacy.targetObjectsHidden': '/objects?own_private=true',
+  'notifications.agent.changeWaiting': `/settings?tab=ai#${AGENT_CHANGES_ID}`,
   'notifications.garmin.done': '/imports?source=garmin',
   'notifications.garmin.keyExpires': '/imports?source=garmin',
   'notifications.garmin.keyNeeded': '/imports?source=garmin',
@@ -115,6 +118,8 @@ function NotificationIcon({ category }: { category: string }) {
       return <MessageCircle className="w-4 h-4 text-neutral-400 shrink-0 mt-0.5" />
     case 'privacy':
       return <EyeOff className="w-4 h-4 text-neutral-400 shrink-0 mt-0.5" />
+    case 'agent':
+      return <Bot className="w-4 h-4 text-accent-DEFAULT shrink-0 mt-0.5" />
     case 'fusion':
       return <GitMerge className="w-4 h-4 text-accent-DEFAULT shrink-0 mt-0.5" />
     default:

@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next'
-import type { CatalogReadScope } from '@/api/agentAccess'
+import type { CatalogReadScope, ExternalWriteArea } from '@/api/agentAccess'
 import { API_BASE, ApiError } from '@/api/client'
 
 export const EXTERNAL_AGENTS_KEY = 'components.externalAgents'
@@ -35,16 +35,18 @@ export function mcpConfiguration(address: string, key: string): string {
 const ERROR_CODES: ReadonlySet<string> = new Set([
   'invalid_name',
   'invalid_read_scopes',
+  'invalid_write_scopes',
   'invalid_expiry',
   'session_expired',
   'api_keys_disabled',
   'access_not_found',
   'max_accesses_reached',
   'feature_unavailable',
+  'access_changed',
 ])
 
 /** Without an answer of the server it is open whether the request took effect. */
-function answerMissing(error: unknown): boolean {
+export function answerMissing(error: unknown): boolean {
   return !(error instanceof ApiError) || error.status === 502 || error.status === 504
 }
 
@@ -56,4 +58,9 @@ export function externalAccessError(error: unknown, t: TFunction, issuing?: 'cre
   if (error instanceof ApiError && error.status === 429) return t(`${EXTERNAL_AGENTS_KEY}.errors.too_many_requests`)
   if (error instanceof ApiError && error.status === 401) return t(`${EXTERNAL_AGENTS_KEY}.errors.session_expired`)
   return t(`${EXTERNAL_AGENTS_KEY}.errors.other`)
+}
+
+/** Whether a program can change anything in the area at present. */
+export function offersChanges(areas: ExternalWriteArea[], id: string): boolean {
+  return areas.find(area => area.id === id)?.tools.some(tool => tool.available) ?? false
 }

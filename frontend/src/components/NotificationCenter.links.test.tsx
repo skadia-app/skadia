@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { readFileSync } from 'node:fs'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,9 +11,14 @@ vi.mock('@/api/client', () => ({ apiClient: mocks.apiClient }))
 
 import NotificationCenter from './NotificationCenter'
 
+// The server is tested with the same file. It is not there when only the frontend is built, so it is no import.
+const notification = JSON.parse(
+  readFileSync('../services/api/internal/handler/testdata/agent_operations/notification.json', 'utf8'),
+)
+
 function Address() {
-  const { pathname, search } = useLocation()
-  return <output>{pathname + search}</output>
+  const { pathname, search, hash } = useLocation()
+  return <output>{pathname + search + hash}</output>
 }
 
 describe('NotificationCenter links', () => {
@@ -53,5 +59,23 @@ describe('NotificationCenter links', () => {
     fireEvent.click(screen.getByRole('link', { name: title }))
     expect(screen.getByRole('status')).toHaveTextContent(address)
     expect(screen.queryByText('Something else')).not.toBeInTheDocument()
+  })
+
+  it('opens the changes that wait for an approval', async () => {
+    mocks.apiClient.mockResolvedValue({
+      unread_count: 1,
+      items: [{ ...notification, title: 'English text' }],
+    })
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/dashboard']}>
+          <NotificationCenter />
+          <Address />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    fireEvent.click(screen.getByRole('button'))
+    fireEvent.click(await screen.findByRole('link', { name: '„Example planner“ möchte etwas ändern' }))
+    expect(screen.getByRole('status')).toHaveTextContent('/settings?tab=ai#agent-changes')
   })
 })

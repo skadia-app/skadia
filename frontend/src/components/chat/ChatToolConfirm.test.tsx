@@ -642,6 +642,28 @@ describe('automation rule confirmation', () => {
     expect(container).toHaveTextContent(`${i18n.t('counting.rule.counts')} · ${i18n.t('counting.areas.gear.label')}`)
   })
 
+  it('says when a rule also changes older activities, also against the setting of an included rule', () => {
+    const show = (more: object) => (
+      <ChatToolConfirm
+        request={request({
+          tool: 'enable_automation_rule',
+          preview: { ...preview, rule: { ...rule, priority: 0, apply_retroactively: false }, ...more },
+        })}
+        onConfirmed={vi.fn()}
+        onDeclined={vi.fn()}
+      />
+    )
+    const older = i18n.t('chatPage.confirm.preview.rule.reachesOlder')
+    const setting = () => screen.getByText(i18n.t('chatPage.confirm.preview.rule.retroactive')).nextElementSibling
+    const { rerender } = render(show({}))
+    expect(screen.queryByText(older)).not.toBeInTheDocument()
+    expect(setting()).toHaveTextContent(i18n.t('common.no'))
+    rerender(show({ reaches_older_activities: true }))
+    expect(screen.getByText(older)).toBeInTheDocument()
+    expect(setting()).toHaveTextContent(i18n.t('common.yes'))
+    expect(screen.getByText(i18n.t('ruleEditor.priority')).nextElementSibling).toHaveTextContent('0')
+  })
+
   it('shows a nested rule and masked changes without offering a session grant', () => {
     const url = 'https://owner:never-show@receiver.example/path?key=private-value#private-anchor'
     const webhook = { action: 'webhook', params: { url } }
@@ -760,7 +782,7 @@ describe('automation rule confirmation', () => {
         onDeclined={vi.fn()}
       />,
     )
-    expect(container).toHaveTextContent(/Betroffene Aktivitäten\s*0/)
+    expect(container).toHaveTextContent(/Aktivitäten in der Auswahl\s*0/)
     expect(container).toHaveTextContent(/Von 2026-01-01.*Bis 2026-01-31.*Laufen/)
     expect(screen.queryByRole('note')).not.toBeInTheDocument()
   })

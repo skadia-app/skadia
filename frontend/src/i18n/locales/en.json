@@ -2160,6 +2160,12 @@
         "title": "Garmin needs a new key",
         "body": "Garmin no longer accepts your key. Enter a new one to continue."
       }
+    },
+    "agent": {
+      "changeWaiting": {
+        "title": "“{{access}}” wants to change something",
+        "body": "See what would change, then approve or decline it."
+      }
     }
   },
   "admin": {
@@ -10935,7 +10941,7 @@
     },
     "externalAgents": {
       "title": "External agents",
-      "description": "Connect your own agent program to Skadia. Each access has its own key and reads only what you allow. It cannot change anything.",
+      "description": "Connect your own agent program to Skadia. Each access has its own key and reads only what you allow. It can change something only after you allow that when editing it.",
       "loadError": "Accesses could not be loaded.",
       "keysDisabled": "API keys are switched off in this installation. Existing accesses cannot connect, but you can still edit and end them.",
       "empty": "No access yet. Create one, then enter the address and key in your agent program.",
@@ -10958,14 +10964,38 @@
         "expiredOn": "Expired on {{date}}",
         "noExpiry": "No expiry",
         "expiredHint": "The key has expired. Create a new key to keep using this access.",
-        "revokedHint": "The key was revoked. Create a new key to keep using this access."
+        "revokedHint": "The key was revoked. Create a new key to keep using this access.",
+        "changes": "May change: {{areas}}",
+        "changesNothing": "May not change anything"
       },
       "form": {
         "createTitle": "Create access",
         "editTitle": "Edit access",
         "name": "Name",
         "namePlaceholder": "e.g. Agent on my laptop",
-        "creating": "Creating…"
+        "creating": "Creating…",
+        "write": {
+          "title": "Read and change",
+          "description": "The switch next to an area allows reading, “May change” below it allows changes as well. Public map data and the service status can always be read.",
+          "label": "May change",
+          "needsReading": "Only possible once the program may read this area.",
+          "approval": {
+            "never": "Right away, without asking:",
+            "sometimes": "Usually right away, in sensitive cases only after you approve:",
+            "always": "Only after you approve:"
+          },
+          "toolNeeds": "{{tool}} (needs read access to: {{areas}})",
+          "notes": {
+            "activities": "Skadia does not restore earlier titles and details. The program can also remove tags. Automation rules do not set a removed tag again.",
+            "health": "The program can also correct values that were entered by hand. Measured values and values with which you explicitly replaced a measurement stay.",
+            "gear": "This replaces the main gear the activity had before.",
+            "tags": "This right is enough for rules, even if they change other areas, for example title or sport. If a rule uses gear, the program must also be allowed to read gear. When a rule runs depends on its trigger. Skadia does not ask you again then. If a rule sends data elsewhere or includes earlier uploads, you have to approve it first."
+          },
+          "warning": "Only allow changes you really need: texts from others that a program reads can mislead it into changes you did not want.",
+          "later": "A new access only reads. You set what it may change afterwards with “Edit”.",
+          "unknown": "What this access may change cannot be set right now. Skadia is probably being updated. Try again in a few minutes.",
+          "unavailable": "Nothing can be changed here at present. Once it is possible again, the right still applies unless you switch it off."
+        }
       },
       "scopeDescriptions": {
         "documents_text": "Recognized text from your documents. It can contain addresses, names, or amounts.",
@@ -10990,11 +11020,16 @@
       "end": {
         "title": "End access",
         "message": "End “{{name}}”? The agent program loses access immediately. This cannot be undone.",
-        "confirm": "End"
+        "confirm": "End",
+        "waiting": "If a change of this access still waits for your approval, it will then no longer be made."
       },
       "toasts": {
         "saved": "Access saved",
-        "ended": "Access ended"
+        "ended": "Access ended",
+        "writeUnconfirmed": {
+          "title": "Change permissions not confirmed",
+          "message": "It is not certain whether the program may change anything now: an older version of Skadia answered, probably because an update is running. Check the access again in a few minutes."
+        }
       },
       "errors": {
         "invalid_name": "Enter a name with at most 100 characters.",
@@ -11010,6 +11045,73 @@
         "noAnswer": {
           "create": "The answer did not arrive. Close this window and check the list: if the access is there, create a new key for it.",
           "renew": "The answer did not arrive. The current key may no longer work. Create the new key again."
+        },
+        "access_changed": "The access was changed elsewhere in the meantime. Nothing was saved. You now see the current state: check it and save again.",
+        "invalid_write_scopes": "The selected change permissions no longer match this installation. Reload the page and try again."
+      },
+      "changes": {
+        "title": "Waiting for your approval",
+        "description": "Connected programs want to make these changes. None of this has happened until you approve it.",
+        "none": "Nothing is waiting for your approval right now.",
+        "loadError": "Waiting changes could not be loaded.",
+        "showMore": "Show more",
+        "requestedBy": "Requested by “{{name}}” on {{date}}",
+        "renamed": "{{name}} (now called {{current}})",
+        "contentChanged": "The content has changed since this page first showed it. Nothing was done. This is the new version, please decide again.",
+        "expires": "If you do not decide, the request expires on {{date}} and nothing changes.",
+        "actions": {
+          "approve": "Approve",
+          "decline": "Decline"
+        },
+        "consequences": {
+          "delete_tag": "The tag disappears from all activities and routes. This cannot be undone.",
+          "merge_tags": "The first tag will no longer exist. This cannot be undone.",
+          "delete_automation_rule": "The rule will be gone and cannot be restored. What it has already changed stays.",
+          "apply_automation_rule_retroactively": "Skadia then applies the rule in the background. What it changes in your activities cannot be undone in one go.",
+          "update_tag": "If the tag moves to another place, the weather data of the linked activities can change. Skadia does not restore the previous state.",
+          "create_routing_profile_variant": "This creates a new profile. Existing profiles stay as they are.",
+          "other": "Skadia does not restore the previous state on its own afterwards.",
+          "active_rule": "When the rule runs depends on its trigger. Skadia does not ask you again then. Switching it off does not undo what it has changed."
+        },
+        "done": {
+          "approved": "Approved and done",
+          "started": "Approved. Skadia applies the rule in the background as soon as it is its turn.",
+          "declined": "Declined. Nothing was changed."
+        },
+        "alreadyDecided": {
+          "approved": "This change was already approved and made.",
+          "started": "This change was already approved. Skadia applies the rule in the background as soon as it is its turn.",
+          "declined": "This change was already declined. Nothing was changed.",
+          "expired": "The request has expired. Nothing was changed.",
+          "ended": "The access was ended. Nothing was changed."
+        },
+        "states": {
+          "pending": "Waiting for your approval",
+          "direct": "Done right away",
+          "approved": "Approved and done",
+          "started": "Approved, job accepted",
+          "declined": "Declined",
+          "expired": "Expired, nothing changed",
+          "ended": "Access ended, nothing changed"
+        },
+        "errors": {
+          "operation_area_closed": "This is not possible right now because the access may not read or change an area it needs: {{areas}}. Allow it with “Edit” at the access, or decline the change.",
+          "operation_unavailable": "This installation cannot make the change right now. Nothing was changed. Try again later or decline it.",
+          "operation_outdated": "What was to be changed no longer exists or was edited in the meantime. Nothing was changed. Decline the change, the program can submit it again.",
+          "operation_invalid": "The change is no longer possible like this. Nothing was changed. Decline it, the program can submit it again.",
+          "operation_busy": "Skadia is still working on this data. Nothing was changed. Try again in a few minutes.",
+          "operation_unclear": "It is not certain whether your decision arrived. Check the list and the history.",
+          "operation_not_found": "This request no longer exists."
+        },
+        "history": {
+          "title": "History",
+          "description": "What connected programs changed or wanted to change, newest first.",
+          "filter": "Access",
+          "allAccesses": "All accesses",
+          "endedAccess": "{{name}} (ended)",
+          "sameName": "{{name}}, no. {{number}}",
+          "loadError": "The history could not be loaded.",
+          "showMore": "Show older"
         }
       }
     },
@@ -11678,7 +11780,10 @@
           "groups": "Condition groups",
           "none": "None",
           "retroactive": "Include earlier uploads when reprocessing",
-          "unknownTarget": "Unknown target"
+          "unknownTarget": "Unknown target",
+          "selectedActivities": "Activities in the selection",
+          "reachesOlder": "The rule can also change activities that existed before it.",
+          "onlyMatching": "The rule only changes those that match it."
         },
         "externalRead": {
           "purpose": "Purpose",
@@ -11756,14 +11861,14 @@
           "summary": "Update tag '{{tag}}': {{fields}}"
         },
         "delete_tag": {
-          "summary": "Delete tag ‘{{tag}}’ ({{zone}}). Direct activity links ({{direct_assignments}}) · Route links ({{routes}}) · Removal records ({{removals}}) · Rules that reference this tag ({{rules}}).",
+          "summary": "Delete tag ‘{{tag}}’ ({{zone}}).\nDirect activity links ({{direct_assignments}}) · Route links ({{routes}}) · Removal records ({{removals}}) · Rules that reference this tag ({{rules}}).",
           "summaryLegacy": "Delete tag '{{tag}}' - affects {{assignments}} activity assignments, {{zone}}, {{routes}} route links and {{removals}} removal history entries",
           "summaryWithRules": "Delete tag '{{tag}}' - affects {{assignments}} activity assignments, {{zone}}, {{routes}} route links, {{removals}} removal history entries and {{count}} automation rules",
           "summaryWithRules_one": "Delete tag '{{tag}}' - affects {{assignments}} activity assignments, {{zone}}, {{routes}} route links, {{removals}} removal history entries and {{count}} automation rule",
           "summaryWithRules_other": "Delete tag '{{tag}}' - affects {{assignments}} activity assignments, {{zone}}, {{routes}} route links, {{removals}} removal history entries and {{count}} automation rules"
         },
         "merge_tags": {
-          "summaryWithImpact": "Merge ‘{{source}}’ into ‘{{target}}’ and delete ‘{{source}}’. Source activities ({{assignments}}) · Newly tagged ({{transferable_assignments}}) · Already tagged ({{already_present_assignments}}) · Ineligible for their sport ({{discarded_assignments}}) · Rules to update ({{rules}}) · Source route links ({{routes}}). {{zone_effect}}",
+          "summaryWithImpact": "Merge ‘{{source}}’ into ‘{{target}}’ and delete ‘{{source}}’.\nSource activities ({{assignments}}) · Newly tagged ({{transferable_assignments}}) · Already tagged ({{already_present_assignments}}) · Ineligible for their sport ({{discarded_assignments}}) · Rules to update ({{rules}}) · Source route links ({{routes}}). {{zone_effect}}",
           "zoneEffect": {
             "none": "Neither tag has a zone.",
             "transfer": "The source zone moves to the target.",
@@ -11883,7 +11988,31 @@
         "mergeRules_one": "updates {{count}} automation rule",
         "mergeRules_other": "updates {{count}} automation rules",
         "mergeDiscarded_one": "discards {{count}} ineligible activity assignment",
-        "mergeDiscarded_other": "discards {{count}} ineligible activity assignments"
+        "mergeDiscarded_other": "discards {{count}} ineligible activity assignments",
+        "fields": {
+          "title": "title",
+          "description": "description",
+          "sport_type": "sport",
+          "sub_type": "sub-type",
+          "name": "name",
+          "brand": "brand",
+          "model_name": "model",
+          "notes": "notes",
+          "metadata": "details",
+          "color": "color",
+          "text_color": "text color",
+          "location": "location",
+          "is_active": "active",
+          "priority": "priority",
+          "trigger_event": "trigger",
+          "stop_on_match": "stop further rules",
+          "apply_retroactively": "include earlier uploads",
+          "conditions": "conditions",
+          "condition_groups": "condition groups",
+          "conditions_logic": "condition logic",
+          "actions": "actions",
+          "branches": "branches"
+        }
       },
       "autoConfirmed": {
         "label": "Confirmed automatically",

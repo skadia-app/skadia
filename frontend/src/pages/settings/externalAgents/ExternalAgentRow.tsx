@@ -1,8 +1,8 @@
 import { useTranslation } from 'react-i18next'
-import type { CatalogReadScope, ExternalAccess } from '@/api/agentAccess'
+import type { CatalogReadScope, ExternalAccess, ExternalWriteArea } from '@/api/agentAccess'
 import { KeyStatusBadge } from '@/components/apiKeys/KeyStatusBadge'
 import { fmtDateTimeMedium } from '@/lib/format'
-import { EXTERNAL_AGENTS_KEY as KEY } from './externalAgents'
+import { EXTERNAL_AGENTS_KEY as KEY, offersChanges } from './externalAgents'
 
 const ACTION =
   'cursor-pointer rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors pointer-coarse:py-2.5 sm:px-3 disabled:cursor-not-allowed disabled:opacity-50'
@@ -13,6 +13,7 @@ interface ExternalAgentRowProps {
   access: ExternalAccess
   /** Undefined until the catalog is loaded; the row does not depend on it. */
   scopes?: CatalogReadScope[]
+  writeAreas?: ExternalWriteArea[]
   apiKeysEnabled: boolean
   /** The current state is being loaded for editing. */
   isOpeningEdit: boolean
@@ -24,6 +25,7 @@ interface ExternalAgentRowProps {
 export function ExternalAgentRow({
   access,
   scopes,
+  writeAreas,
   apiKeysEnabled,
   isOpeningEdit,
   onEdit,
@@ -39,6 +41,11 @@ export function ExternalAgentRow({
     if (scope?.parent !== undefined && !access.read_scopes.includes(scope.parent)) return []
     const area = t(`components.agentRights.scopes.${id}.label`)
     return [scope?.available === false ? t(`${KEY}.list.areaUnavailable`, { area }) : area]
+  })
+
+  const changeable = access.write_scopes?.map(id => {
+    const area = t(`components.agentRights.scopes.${id}.label`)
+    return writeAreas && !offersChanges(writeAreas, id) ? t(`${KEY}.list.areaUnavailable`, { area }) : area
   })
 
   const expiry = !access.expires_at
@@ -66,6 +73,13 @@ export function ExternalAgentRow({
             ? t(`${KEY}.list.reads`, { areas: readable.join(', ') })
             : t(`${KEY}.list.readsPublicOnly`)}
         </p>
+        {changeable && (
+          <p className="text-sm text-neutral-700 dark:text-neutral-300">
+            {changeable.length > 0
+              ? t(`${KEY}.list.changes`, { areas: changeable.join(', ') })
+              : t(`${KEY}.list.changesNothing`)}
+          </p>
+        )}
         <p className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-neutral-500 dark:text-neutral-400">
           <span>{lastUsed}</span>
           {access.key_prefix && (

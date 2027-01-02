@@ -2160,6 +2160,12 @@
         "title": "Garmin richiede una nuova chiave",
         "body": "Garmin non accetta più la tua chiave. Inseriscine una nuova per continuare."
       }
+    },
+    "agent": {
+      "changeWaiting": {
+        "title": "«{{access}}» vuole modificare qualcosa",
+        "body": "Guarda cosa cambierebbe, poi approva o rifiuta."
+      }
     }
   },
   "admin": {
@@ -10935,7 +10941,7 @@
     },
     "externalAgents": {
       "title": "Agenti esterni",
-      "description": "Collega il tuo programma agente a Skadia. Ogni accesso ha una propria chiave e legge solo ciò che consenti. Non può modificare nulla.",
+      "description": "Collega il tuo programma agente a Skadia. Ogni accesso ha una propria chiave e legge solo ciò che consenti. Può modificare qualcosa solo se lo consenti modificando l’accesso.",
       "loadError": "Impossibile caricare gli accessi.",
       "keysDisabled": "Le chiavi API sono disattivate in questa installazione. Gli accessi esistenti non possono collegarsi, ma puoi ancora modificarli e terminarli.",
       "empty": "Ancora nessun accesso. Creane uno, poi inserisci indirizzo e chiave nel tuo programma agente.",
@@ -10958,14 +10964,38 @@
         "expiredOn": "Scaduto il {{date}}",
         "noExpiry": "Senza scadenza",
         "expiredHint": "La chiave è scaduta. Crea una nuova chiave per continuare a usare questo accesso.",
-        "revokedHint": "La chiave è stata revocata. Crea una nuova chiave per continuare a usare questo accesso."
+        "revokedHint": "La chiave è stata revocata. Crea una nuova chiave per continuare a usare questo accesso.",
+        "changes": "Può modificare: {{areas}}",
+        "changesNothing": "Non può modificare nulla"
       },
       "form": {
         "createTitle": "Crea accesso",
         "editTitle": "Modifica accesso",
         "name": "Nome",
         "namePlaceholder": "es. Agente sul portatile",
-        "creating": "Creazione…"
+        "creating": "Creazione…",
+        "write": {
+          "title": "Leggere e modificare",
+          "description": "L’interruttore accanto a un’area consente la lettura, «Può modificare» sotto consente anche le modifiche. I dati cartografici pubblici e lo stato del servizio sono sempre leggibili.",
+          "label": "Può modificare",
+          "needsReading": "Possibile solo se il programma può leggere quest’area.",
+          "approval": {
+            "never": "Subito, senza chiedere:",
+            "sometimes": "Di solito subito, nei casi delicati solo dopo la tua approvazione:",
+            "always": "Solo dopo la tua approvazione:"
+          },
+          "toolNeeds": "{{tool}} (richiede accesso in lettura a: {{areas}})",
+          "notes": {
+            "activities": "Skadia non ripristina titoli e dati precedenti. Il programma può anche rimuovere tag. Le regole di automazione non assegnano di nuovo un tag rimosso.",
+            "health": "Il programma può anche correggere valori inseriti a mano. I valori misurati e quelli con cui hai sostituito espressamente una misurazione restano.",
+            "gear": "Sostituisce l’attrezzatura principale che l’attività aveva finora.",
+            "tags": "Questo permesso basta per le regole, anche se modificano altre aree, per esempio il titolo o lo sport. Se una regola usa l’attrezzatura, il programma deve poter leggere anche l’attrezzatura. Quando una regola lavora dipende dalla sua attivazione. Skadia allora non te lo chiede di nuovo. Se una regola invia dati altrove o include gli upload precedenti, devi prima approvarla."
+          },
+          "warning": "Consenti solo le modifiche di cui hai davvero bisogno: i testi di altri letti da un programma possono indurlo a fare modifiche che non volevi.",
+          "later": "Un nuovo accesso può solo leggere. Ciò che può modificare si imposta dopo con «Modifica».",
+          "unknown": "Al momento non è possibile impostare ciò che questo accesso può modificare. Probabilmente Skadia è in aggiornamento. Riprova tra qualche minuto.",
+          "unavailable": "Al momento qui non si può modificare nulla. Appena sarà di nuovo possibile, il permesso varrà ancora, se non lo disattivi."
+        }
       },
       "scopeDescriptions": {
         "documents_text": "Testo riconosciuto nei tuoi documenti. Può contenere indirizzi, nomi o importi.",
@@ -10990,11 +11020,16 @@
       "end": {
         "title": "Termina accesso",
         "message": "Terminare «{{name}}»? Il programma agente perde subito l’accesso. L’operazione non può essere annullata.",
-        "confirm": "Termina"
+        "confirm": "Termina",
+        "waiting": "Se una modifica di questo accesso è ancora in attesa della tua approvazione, non verrà più eseguita."
       },
       "toasts": {
         "saved": "Accesso salvato",
-        "ended": "Accesso terminato"
+        "ended": "Accesso terminato",
+        "writeUnconfirmed": {
+          "title": "Permessi di modifica non confermati",
+          "message": "Non è certo se il programma ora possa modificare qualcosa: ha risposto una versione precedente di Skadia, probabilmente è in corso un aggiornamento. Ricontrolla l’accesso tra qualche minuto."
+        }
       },
       "errors": {
         "invalid_name": "Inserisci un nome di massimo 100 caratteri.",
@@ -11010,6 +11045,73 @@
         "noAnswer": {
           "create": "La risposta non è arrivata. Chiudi questa finestra e controlla l’elenco: se l’accesso c’è, crea una nuova chiave per quell’accesso.",
           "renew": "La risposta non è arrivata. La chiave attuale potrebbe non funzionare più. Crea un’altra nuova chiave."
+        },
+        "access_changed": "Nel frattempo l’accesso è stato modificato altrove. Non è stato salvato nulla. Ora vedi lo stato attuale: controllalo e salva di nuovo.",
+        "invalid_write_scopes": "I permessi di modifica scelti non corrispondono più a questa installazione. Ricarica la pagina e riprova."
+      },
+      "changes": {
+        "title": "In attesa della tua approvazione",
+        "description": "Alcuni programmi collegati vogliono fare queste modifiche. Finché non approvi, non è successo nulla.",
+        "none": "Al momento nulla attende la tua approvazione.",
+        "loadError": "Impossibile caricare le modifiche in attesa.",
+        "showMore": "Mostra altre",
+        "requestedBy": "Richiesto da «{{name}}» il {{date}}",
+        "renamed": "{{name}} (ora si chiama {{current}})",
+        "contentChanged": "Il contenuto è cambiato da quando questa pagina l’ha mostrato per la prima volta. Non è stato eseguito nulla. Questa è la nuova versione, decidi di nuovo.",
+        "expires": "Se non decidi, la richiesta scade il {{date}} e non cambia nulla.",
+        "actions": {
+          "approve": "Approva",
+          "decline": "Rifiuta"
+        },
+        "consequences": {
+          "delete_tag": "Il tag scompare da tutte le attività e da tutti i percorsi. Non si può annullare.",
+          "merge_tags": "Il primo tag non esisterà più. Non si può annullare.",
+          "delete_automation_rule": "La regola sparisce e non può essere ripristinata. Ciò che ha già modificato rimane.",
+          "apply_automation_rule_retroactively": "Skadia applica poi la regola in background. Ciò che modifica nelle tue attività non può essere annullato in una volta sola.",
+          "update_tag": "Se il tag cambia luogo, i dati meteo delle attività collegate possono cambiare. Skadia non ripristina lo stato precedente.",
+          "create_routing_profile_variant": "Viene creato un nuovo profilo. I profili esistenti restano invariati.",
+          "other": "Skadia non ripristina da sola lo stato precedente.",
+          "active_rule": "Quando la regola lavora dipende dalla sua attivazione. Skadia allora non te lo chiede di nuovo. Disattivarla non annulla ciò che ha modificato."
+        },
+        "done": {
+          "approved": "Approvata ed eseguita",
+          "started": "Approvata. Skadia applica la regola in background appena arriva il suo turno.",
+          "declined": "Rifiutata. Non è stato modificato nulla."
+        },
+        "alreadyDecided": {
+          "approved": "Questa modifica è già stata approvata ed eseguita.",
+          "started": "Questa modifica è già stata approvata. Skadia applica la regola in background appena arriva il suo turno.",
+          "declined": "Questa modifica è già stata rifiutata. Non è stato modificato nulla.",
+          "expired": "La richiesta è scaduta. Non è stato modificato nulla.",
+          "ended": "L’accesso è stato terminato. Non è stato modificato nulla."
+        },
+        "states": {
+          "pending": "In attesa della tua approvazione",
+          "direct": "Eseguita subito",
+          "approved": "Approvata ed eseguita",
+          "started": "Approvata, incarico accettato",
+          "declined": "Rifiutata",
+          "expired": "Scaduta, nulla è cambiato",
+          "ended": "Accesso terminato, nulla è cambiato"
+        },
+        "errors": {
+          "operation_area_closed": "Al momento non è possibile, perché l’accesso non può leggere o modificare un’area necessaria: {{areas}}. Consentilo con «Modifica» nell’accesso oppure rifiuta la modifica.",
+          "operation_unavailable": "Al momento questa installazione non può eseguire la modifica. Non è stato modificato nulla. Riprova più tardi o rifiutala.",
+          "operation_outdated": "Ciò che doveva essere modificato non esiste più o è stato modificato nel frattempo. Non è stato modificato nulla. Rifiuta la modifica, il programma può inviarla di nuovo.",
+          "operation_invalid": "La modifica non è più possibile in questa forma. Non è stato modificato nulla. Rifiutala, il programma può inviarla di nuovo.",
+          "operation_busy": "Skadia sta ancora lavorando su questi dati. Non è stato modificato nulla. Riprova tra qualche minuto.",
+          "operation_unclear": "Non è certo se la tua decisione sia arrivata. Controlla l’elenco e la cronologia.",
+          "operation_not_found": "Questa richiesta non esiste più."
+        },
+        "history": {
+          "title": "Cronologia",
+          "description": "Ciò che i programmi collegati hanno modificato o volevano modificare, dal più recente.",
+          "filter": "Accesso",
+          "allAccesses": "Tutti gli accessi",
+          "endedAccess": "{{name}} (terminato)",
+          "sameName": "{{name}}, n. {{number}}",
+          "loadError": "Impossibile caricare la cronologia.",
+          "showMore": "Mostra precedenti"
         }
       }
     },
@@ -11678,7 +11780,10 @@
           "groups": "Gruppi di condizioni",
           "none": "Nessuno",
           "retroactive": "Includi gli upload precedenti nella rielaborazione",
-          "unknownTarget": "Destinazione sconosciuta"
+          "unknownTarget": "Destinazione sconosciuta",
+          "selectedActivities": "Attività nella selezione",
+          "reachesOlder": "La regola può modificare anche attività che esistevano già prima.",
+          "onlyMatching": "La regola modifica solo quelle a cui corrisponde."
         },
         "externalRead": {
           "purpose": "Scopo",
@@ -11756,14 +11861,14 @@
           "summary": "Modifica il tag '{{tag}}': {{fields}}"
         },
         "delete_tag": {
-          "summary": "Elimina il tag «{{tag}}» ({{zone}}). Collegamenti diretti alle attività ({{direct_assignments}}) · Collegamenti ai percorsi ({{routes}}) · Rimozioni registrate ({{removals}}) · Regole che usano il tag ({{rules}}).",
+          "summary": "Elimina il tag «{{tag}}» ({{zone}}).\nCollegamenti diretti alle attività ({{direct_assignments}}) · Collegamenti ai percorsi ({{routes}}) · Rimozioni registrate ({{removals}}) · Regole che usano il tag ({{rules}}).",
           "summaryLegacy": "Elimina il tag '{{tag}}' - interessa {{assignments}} assegnazioni di attività, {{zone}}, {{routes}} collegamenti a percorsi e {{removals}} voci della cronologia di rimozione",
           "summaryWithRules": "Elimina il tag '{{tag}}' - interessa {{assignments}} assegnazioni di attività, {{zone}}, {{routes}} collegamenti a percorsi, {{removals}} voci della cronologia di rimozione e {{count}} regole di automazione",
           "summaryWithRules_one": "Elimina il tag '{{tag}}' - interessa {{assignments}} assegnazioni di attività, {{zone}}, {{routes}} collegamenti a percorsi, {{removals}} voci della cronologia di rimozione e {{count}} regola di automazione",
           "summaryWithRules_other": "Elimina il tag '{{tag}}' - interessa {{assignments}} assegnazioni di attività, {{zone}}, {{routes}} collegamenti a percorsi, {{removals}} voci della cronologia di rimozione e {{count}} regole di automazione"
         },
         "merge_tags": {
-          "summaryWithImpact": "Unisci «{{source}}» a «{{target}}» ed elimina «{{source}}». Attività di origine ({{assignments}}) · Ricevono il tag di destinazione ({{transferable_assignments}}) · Hanno già il tag ({{already_present_assignments}}) · Escluse per il tipo di sport ({{discarded_assignments}}) · Regole da aggiornare ({{rules}}) · Collegamenti del tag di origine ai percorsi ({{routes}}). {{zone_effect}}",
+          "summaryWithImpact": "Unisci «{{source}}» a «{{target}}» ed elimina «{{source}}».\nAttività di origine ({{assignments}}) · Ricevono il tag di destinazione ({{transferable_assignments}}) · Hanno già il tag ({{already_present_assignments}}) · Escluse per il tipo di sport ({{discarded_assignments}}) · Regole da aggiornare ({{rules}}) · Collegamenti del tag di origine ai percorsi ({{routes}}). {{zone_effect}}",
           "zoneEffect": {
             "none": "Nessuno dei due tag ha una zona.",
             "transfer": "Il tag di destinazione eredita la zona del tag di origine.",
@@ -11883,7 +11988,31 @@
         "mergeRules_one": "aggiorna {{count}} regola di automazione",
         "mergeRules_other": "aggiorna {{count}} regole di automazione",
         "mergeDiscarded_one": "scarta {{count}} associazione a un'attività non idonea",
-        "mergeDiscarded_other": "scarta {{count}} associazioni ad attività non idonee"
+        "mergeDiscarded_other": "scarta {{count}} associazioni ad attività non idonee",
+        "fields": {
+          "title": "titolo",
+          "description": "descrizione",
+          "sport_type": "sport",
+          "sub_type": "sottotipo",
+          "name": "nome",
+          "brand": "marca",
+          "model_name": "modello",
+          "notes": "note",
+          "metadata": "dati",
+          "color": "colore",
+          "text_color": "colore del testo",
+          "location": "luogo",
+          "is_active": "attiva",
+          "priority": "priorità",
+          "trigger_event": "attivazione",
+          "stop_on_match": "ferma le altre regole",
+          "apply_retroactively": "includi upload precedenti",
+          "conditions": "condizioni",
+          "condition_groups": "gruppi di condizioni",
+          "conditions_logic": "collegamento delle condizioni",
+          "actions": "azioni",
+          "branches": "rami"
+        }
       },
       "autoConfirmed": {
         "label": "Confermato automaticamente",

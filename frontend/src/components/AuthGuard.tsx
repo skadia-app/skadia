@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { isAuthenticated, sessionTemporarilyUnavailable, tryRestoreSession } from '@/lib/auth'
 import { useAuthSessionRevision } from '@/lib/authSession'
+import { loginAddress } from '@/lib/loginAddress'
 
 export default function AuthGuard() {
   const { t } = useTranslation()
@@ -45,8 +46,7 @@ export default function AuthGuard() {
   }
 
   if (!authed) {
-    const returnTo = encodeURIComponent(location.pathname + location.search)
-    return <Navigate to={`/login?returnTo=${returnTo}`} replace />
+    return <Navigate to={loginAddress(location)} replace />
   }
 
   return <Outlet key={sessionRevision} />

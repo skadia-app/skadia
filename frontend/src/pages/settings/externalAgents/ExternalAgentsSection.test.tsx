@@ -2,10 +2,13 @@ import '@testing-library/jest-dom/vitest'
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentRightsCatalog, ExternalAccess, ExternalAccessList } from '@/api/agentAccess'
+import type { AgentOperationPage } from '@/api/agentOperations'
 import { ToastContainer } from '@/components/Toast'
 import { ToastProvider } from '@/lib/toast'
+import { AGENT_RIGHTS_CATALOG_KEY } from '@/hooks/useAgentRightsCatalog'
 import { ExternalAgentsSection } from './ExternalAgentsSection'
 
 const KEY = `ska_${'k'.repeat(43)}`
@@ -34,6 +37,23 @@ function testCatalog(): AgentRightsCatalog {
         available: true,
       },
     ],
+    external_write_areas: [
+      {
+        id: 'activities',
+        tools: [
+          { name: 'rename_activity', approval: 'never', requires_areas: ['activities'], available: true },
+          { name: 'set_activity_gear', approval: 'never', requires_areas: ['activities', 'gear'], available: true },
+        ],
+      },
+      {
+        id: 'health',
+        tools: [{ name: 'record_health_metric', approval: 'never', requires_areas: ['health'], available: true }],
+      },
+      {
+        id: 'photos',
+        tools: [{ name: 'delete_tag', approval: 'always', requires_areas: ['photos'], available: false }],
+      },
+    ],
   }
 }
 
@@ -42,6 +62,8 @@ function access(overrides: Partial<ExternalAccess> = {}): ExternalAccess {
     id: 'a-1',
     name: 'Agent am Schreibtisch',
     read_scopes: ['activities', 'documents'],
+    write_scopes: [],
+    version: '1',
     status: 'active',
     key_prefix: 'ska_aaaaaaaa',
     created_at: '2026-12-01T10:00:00Z',
@@ -71,6 +93,9 @@ describe('ExternalAgentsSection', () => {
 
   function answer({ method, path, body }: Call): [number, unknown] {
     if (path === '/agent/rights-catalog') return [200, catalog]
+    if (path.startsWith('/agent/operations')) {
+      return [200, { operations: [], next_before: null, accesses: [] } satisfies AgentOperationPage]
+    }
     if (method === 'GET') return [200, list]
     if (method === 'POST') {
       const id = path.split('/')[3]
@@ -136,10 +161,12 @@ describe('ExternalAgentsSection', () => {
     client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 5 * 60 * 1000 } } })
     return render(
       <QueryClientProvider client={client}>
-        <ToastProvider>
-          <ExternalAgentsSection />
-          <ToastContainer />
-        </ToastProvider>
+        <MemoryRouter>
+          <ToastProvider>
+            <ExternalAgentsSection />
+            <ToastContainer />
+          </ToastProvider>
+        </MemoryRouter>
       </QueryClientProvider>,
     )
   }
@@ -179,8 +206,9 @@ describe('ExternalAgentsSection', () => {
     expect(within(dialog).getByRole('switch', { name: 'Freie Abfragen' })).toHaveAccessibleDescription(
       /nur die Bereiche, die du hier freigibst/,
     )
-    // Nothing about changes: such an access only reads.
-    expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument()
+    // A new access only reads.
+    expect(within(dialog).queryByRole('switch', { name: /Darf ändern/ })).not.toBeInTheDocument()
+    expect(within(dialog).getByText(/Ein neuer Zugang liest nur/)).toBeInTheDocument()
 
     const submit = within(dialog).getByRole('button', { name: 'Zugang anlegen' })
     expect(submit).toBeDisabled()
@@ -257,7 +285,12 @@ describe('ExternalAgentsSection', () => {
     await user.type(await screen.findByRole('textbox', { name: 'Name' }), ' 2')
     await user.click(button('Speichern'))
     await waitFor(() => expect(writes()).toHaveLength(1))
-    expect(writes()[0].body).toEqual({ name: 'Agent am Schreibtisch 2', read_scopes: ['activities'] })
+    expect(writes()[0].body).toEqual({
+      name: 'Agent am Schreibtisch 2',
+      read_scopes: ['activities'],
+      write_scopes: [],
+      version: '1',
+    })
   })
 
   it('does not open an access that was ended elsewhere', async () => {
@@ -377,7 +410,12 @@ describe('ExternalAgentsSection', () => {
       {
         method: 'PUT',
         path: '/agent/accesses/a-1',
-        body: { name: 'Agent am Schreibtisch', read_scopes: ['activities', 'documents', 'health'] },
+        body: {
+          name: 'Agent am Schreibtisch',
+          read_scopes: ['activities', 'documents', 'health'],
+          write_scopes: [],
+          version: '1',
+        },
       },
     ])
   })
@@ -491,5 +529,150 @@ describe('ExternalAgentsSection', () => {
     refusals = {}
     await user.click(button('Erneut versuchen'))
     expect(await screen.findByText(/Noch kein Zugang/)).toBeInTheDocument()
+  })
+
+  describe('what a program may change', () => {
+    async function openEdit() {
+      renderSection()
+      await user.click(await screen.findByRole('button', { name: 'Bearbeiten: Agent am Schreibtisch' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Zugang bearbeiten' })
+      await within(dialog).findByRole('switch', { name: 'Aktivitäten' })
+      return dialog
+    }
+
+    it('allows changes per area and says which of them wait for the user', async () => {
+      list.accesses = [access()]
+      const dialog = await openEdit()
+      expect(screen.getByText('Darf nichts ändern')).toBeInTheDocument()
+      // Only areas in which something can be changed here have the switch.
+      expect(within(dialog).getAllByRole('switch', { name: /Darf ändern/ })).toHaveLength(2)
+      const write = within(dialog).getByRole('switch', { name: 'Aktivitäten: Darf ändern' })
+      expect(write).toHaveAccessibleDescription(
+        /Sofort, ohne Nachfrage: Aktivität umbenennen und Gear .* \(braucht Lesezugriff auf: Ausrüstung\)/,
+      )
+      expect(within(dialog).getByRole('switch', { name: 'Gesundheit: Darf ändern' })).toBeDisabled()
+      await user.click(write)
+      await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+      expect(await screen.findByText('Darf ändern: Aktivitäten')).toBeInTheDocument()
+      expect(writes()[0].body).toMatchObject({ write_scopes: ['activities'], version: '1' })
+    })
+
+    it('says in the list when nothing can be changed in an area at present', async () => {
+      list.accesses = [access({ write_scopes: ['activities', 'photos'] })]
+      renderSection()
+      expect(await screen.findByText('Darf ändern: Aktivitäten, Fotos (nicht verfügbar)')).toBeInTheDocument()
+    })
+
+    it('takes changing away with reading and does not bring it back', async () => {
+      list.accesses = [access({ write_scopes: ['activities'] })]
+      const dialog = await openEdit()
+      const read = within(dialog).getByRole('switch', { name: 'Aktivitäten' })
+      const write = within(dialog).getByRole('switch', { name: 'Aktivitäten: Darf ändern' })
+      expect(write).toBeChecked()
+      await user.click(read)
+      expect(write).not.toBeChecked()
+      expect(write).toBeDisabled()
+      await user.click(read)
+      expect(write).toBeEnabled()
+      expect(write).not.toBeChecked()
+      await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+      await waitFor(() => expect(writes()).toHaveLength(1))
+      expect(writes()[0].body).toMatchObject({ read_scopes: ['documents', 'activities'], write_scopes: [] })
+    })
+
+    it('starts again from the stored state when another window was faster', async () => {
+      list.accesses = [access({ write_scopes: ['activities'] })]
+      const dialog = await openEdit()
+      await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), ' 2')
+      // The other window takes the right away.
+      list = { ...list, accesses: [access({ write_scopes: [], version: '2' })] }
+      refusals['PUT /agent/accesses/a-1'] = { status: 409, code: 'access_changed' }
+      await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+
+      const again = await screen.findByRole('dialog', { name: 'Zugang bearbeiten' })
+      expect(await within(again).findByRole('alert')).toHaveTextContent(/Es wurde nichts gespeichert/)
+      expect(within(again).getByRole('switch', { name: 'Aktivitäten: Darf ändern' })).not.toBeChecked()
+      expect(within(again).getByRole('textbox', { name: 'Name' })).toHaveValue('Agent am Schreibtisch')
+      expect(screen.queryByText('Zugang gespeichert')).not.toBeInTheDocument()
+
+      refusals = {}
+      await user.click(within(again).getByRole('button', { name: 'Speichern' }))
+      await screen.findByText('Zugang gespeichert')
+      expect(writes()[1].body).toMatchObject({ write_scopes: [], version: '2' })
+    })
+
+    it.each([
+      ['granting', [], true],
+      ['withdrawing', ['activities'], true],
+      ['only renaming', ['activities'], false],
+    ])('does not take %s as stored when an older instance answers', async (_, before, toggles) => {
+      list.accesses = [access({ write_scopes: before })]
+      const dialog = await openEdit()
+      if (toggles) await user.click(within(dialog).getByRole('switch', { name: 'Aktivitäten: Darf ändern' }))
+      else await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), ' 2')
+      const old = access()
+      delete old.write_scopes
+      delete old.version
+      const regular = vi.mocked(fetch).getMockImplementation()
+      vi.mocked(fetch).mockImplementation(async (input, init) =>
+        init?.method === 'PUT'
+          ? new Response(JSON.stringify(old), { headers: { 'Content-Type': 'application/json' } })
+          : (regular as typeof fetch)(input, init),
+      )
+      await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+      const notice = toggles ? 'Änderungsrechte nicht bestätigt' : 'Zugang gespeichert'
+      expect(await screen.findByText(notice)).toBeInTheDocument()
+      if (toggles) expect(screen.queryByText('Zugang gespeichert')).not.toBeInTheDocument()
+    })
+
+    it('offers no switches while an older instance answers', async () => {
+      const old = access()
+      delete old.write_scopes
+      delete old.version
+      list.accesses = [old]
+      const dialog = await openEdit()
+      expect(within(dialog).queryByRole('switch', { name: /Darf ändern/ })).not.toBeInTheDocument()
+      expect(within(dialog).getByText(/lässt sich gerade nicht einstellen/)).toBeInTheDocument()
+      await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+      await waitFor(() => expect(writes()).toHaveLength(1))
+      expect(writes()[0].body).toEqual({ name: 'Agent am Schreibtisch', read_scopes: ['activities', 'documents'] })
+    })
+
+    it('does not add a right that the form no longer offers', async () => {
+      list.accesses = [access()]
+      const dialog = await openEdit()
+      const write = () => within(dialog).queryByRole('switch', { name: 'Aktivitäten: Darf ändern' })
+      await user.click(write() as HTMLElement)
+      // Meanwhile the installation loses the function.
+      for (const tool of catalog.external_write_areas?.[0].tools ?? []) tool.available = false
+      await client.refetchQueries({ queryKey: AGENT_RIGHTS_CATALOG_KEY })
+      await waitFor(() => expect(write()).not.toBeInTheDocument())
+      await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+      await waitFor(() => expect(writes()).toHaveLength(1))
+      expect(writes()[0].body).toMatchObject({ write_scopes: [] })
+    })
+
+    it('lets the user take a right away while nothing can be changed in the area', async () => {
+      list.accesses = [access({ read_scopes: ['activities', 'photos'], write_scopes: ['photos'] })]
+      const dialog = await openEdit()
+      const write = within(dialog).getByRole('switch', { name: 'Fotos: Darf ändern' })
+      expect(write).toHaveAccessibleDescription(/Gerade lässt sich hier nichts ändern/)
+      await user.click(write)
+      await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+      await waitFor(() => expect(writes()).toHaveLength(1))
+      expect(writes()[0].body).toMatchObject({ write_scopes: [] })
+    })
+
+    it('still takes a right away when an older instance answers in between', async () => {
+      list.accesses = [access({ write_scopes: ['activities'] })]
+      const dialog = await openEdit()
+      await user.click(within(dialog).getByRole('switch', { name: 'Aktivitäten: Darf ändern' }))
+      delete catalog.external_write_areas
+      await client.refetchQueries({ queryKey: AGENT_RIGHTS_CATALOG_KEY })
+      expect(await within(dialog).findByText(/lässt sich gerade nicht einstellen/)).toBeInTheDocument()
+      await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+      await waitFor(() => expect(writes()).toHaveLength(1))
+      expect(writes()[0].body).toMatchObject({ write_scopes: [], version: '1' })
+    })
   })
 })
