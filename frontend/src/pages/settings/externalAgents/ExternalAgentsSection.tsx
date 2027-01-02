@@ -7,6 +7,7 @@ import {
   createExternalAccess,
   endExternalAccess,
   type ExternalAccess,
+  type ExternalAccessChange,
   type ExternalAccessList,
   type ExternalAccessSettings,
   getExternalAccesses,
@@ -33,10 +34,13 @@ const NETWORK_MODE = 'always'
 
 type OpenDialog =
   | { kind: 'create' }
-  | { kind: 'edit' | 'renew' | 'end'; access: ExternalAccess }
+  | { kind: 'edit'; access: ExternalAccess; outdated?: boolean }
+  | { kind: 'renew' | 'end'; access: ExternalAccess }
   | { kind: 'key'; title: string; secret: string }
 
-/** Accesses of agent programs outside Skadia: what each may read, and the key it connects with. */
+const sameAreas = (a: string[], b: string[]) => a.length === b.length && a.every(area => b.includes(area))
+
+/** Accesses of agent programs outside Skadia: what each may read and change, and the key it connects with. */
 export function ExternalAgentsSection() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -75,16 +79,17 @@ export function ExternalAgentsSection() {
     onSuccess: refresh,
     onError,
   })
+  async function loadAccesses() {
+    const list = await getExternalAccesses()
+    queryClient.setQueryData<ExternalAccessList>(ACCESSES_KEY, list)
+    return list
+  }
   // Saving replaces name and areas, so the form starts from the current state: an area switched off elsewhere must not
   // come back with a new name.
   const openEdit = useMutation({
     networkMode: NETWORK_MODE,
     // Asks the server directly: the cached list counts as fresh for minutes.
-    mutationFn: async (_id: string) => {
-      const list = await getExternalAccesses()
-      queryClient.setQueryData<ExternalAccessList>(ACCESSES_KEY, list)
-      return list
-    },
+    mutationFn: async (_id: string) => loadAccesses(),
   })
   const startEdit = (id: string) =>
     // Callbacks of this call are dropped when another dialog is opened first.
@@ -99,11 +104,39 @@ export function ExternalAgentsSection() {
     })
   const update = useMutation({
     networkMode: NETWORK_MODE,
-    mutationFn: ({ id, settings }: { id: string; settings: ExternalAccessSettings }) =>
-      updateExternalAccess(id, settings),
-    onSuccess: () => {
+    mutationFn: async ({ access, settings }: { access: ExternalAccess; settings: ExternalAccessChange }) => {
+      try {
+        return { saved: await updateExternalAccess(access.id, settings) }
+      } catch (error) {
+        if (!(error instanceof ApiError && error.json?.code === 'access_changed')) throw error
+        // Nothing was stored. The form starts again from what is stored now.
+        const current = (await loadAccesses()).accesses.find(item => item.id === access.id)
+        if (!current) throw new ApiError(404, '', { code: 'access_not_found' })
+        return { current }
+      }
+    },
+    onSuccess: ({ saved, current }, { access, settings }) => {
+      if (current) return setDialog({ kind: 'edit', access: current, outdated: true })
+      queryClient.setQueryData<ExternalAccessList>(
+        ACCESSES_KEY,
+        list => list && { ...list, accesses: list.accesses.map(item => (item.id === saved.id ? saved : item)) },
+      )
       setDialog(null)
-      addToast({ type: 'success', title: t(`${KEY}.toasts.saved`) })
+      // An older server instance stores name and readable areas, but ignores what may be changed.
+      const unconfirmed =
+        settings.write_scopes !== undefined &&
+        saved.write_scopes === undefined &&
+        !sameAreas(settings.write_scopes, access.write_scopes ?? [])
+      addToast(
+        unconfirmed
+          ? {
+              type: 'warning',
+              title: t(`${KEY}.toasts.writeUnconfirmed.title`),
+              message: t(`${KEY}.toasts.writeUnconfirmed.message`),
+              duration: 0,
+            }
+          : { type: 'success', title: t(`${KEY}.toasts.saved`) },
+      )
       void refresh()
     },
     onError,
@@ -198,6 +231,7 @@ export function ExternalAgentsSection() {
                   key={access.id}
                   access={access}
                   scopes={catalog.data?.read_scopes}
+                  writeAreas={catalog.data?.external_write_areas}
                   apiKeysEnabled={data.api_keys_enabled}
                   isOpeningEdit={openEdit.isPending && openEdit.variables === access.id}
                   onEdit={() => startEdit(access.id)}
@@ -244,10 +278,11 @@ export function ExternalAgentsSection() {
       )}
       {dialog?.kind === 'edit' && (
         <ExternalAgentForm
+          key={dialog.access.version}
           access={dialog.access}
           isPending={update.isPending}
-          error={errorText(update.error)}
-          onSubmit={settings => update.mutate({ id: dialog.access.id, settings })}
+          error={errorText(update.error) ?? (dialog.outdated ? t(`${KEY}.errors.access_changed`) : null)}
+          onSubmit={settings => update.mutate({ access: dialog.access, settings })}
           onClose={close}
         />
       )}

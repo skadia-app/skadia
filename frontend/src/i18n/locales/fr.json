@@ -10935,7 +10935,7 @@
     },
     "externalAgents": {
       "title": "Agents externes",
-      "description": "Connecte ton propre programme d’agent à Skadia. Chaque accès a sa propre clé et ne lit que ce que tu autorises. Il ne peut rien modifier.",
+      "description": "Connecte ton propre programme d’agent à Skadia. Chaque accès a sa propre clé et ne lit que ce que tu autorises. Il ne peut modifier quelque chose que si tu l’autorises en modifiant l’accès.",
       "loadError": "Impossible de charger les accès.",
       "keysDisabled": "Les clés API sont désactivées dans cette installation. Les accès existants ne peuvent pas se connecter, mais tu peux toujours les modifier et y mettre fin.",
       "empty": "Aucun accès pour l’instant. Crée-en un, puis saisis l’adresse et la clé dans ton programme d’agent.",
@@ -10958,14 +10958,38 @@
         "expiredOn": "Expiré le {{date}}",
         "noExpiry": "Sans expiration",
         "expiredHint": "La clé a expiré. Crée une nouvelle clé pour continuer à utiliser cet accès.",
-        "revokedHint": "La clé a été révoquée. Crée une nouvelle clé pour continuer à utiliser cet accès."
+        "revokedHint": "La clé a été révoquée. Crée une nouvelle clé pour continuer à utiliser cet accès.",
+        "changes": "Peut modifier : {{areas}}",
+        "changesNothing": "Ne peut rien modifier"
       },
       "form": {
         "createTitle": "Créer un accès",
         "editTitle": "Modifier l’accès",
         "name": "Nom",
         "namePlaceholder": "ex. Agent sur mon portable",
-        "creating": "Création…"
+        "creating": "Création…",
+        "write": {
+          "title": "Lire et modifier",
+          "description": "L’interrupteur à côté d’un domaine autorise la lecture, « Peut modifier » en dessous autorise aussi les modifications. Les données cartographiques publiques et l’état du service sont toujours lisibles.",
+          "label": "Peut modifier",
+          "needsReading": "Possible seulement si le programme peut lire ce domaine.",
+          "approval": {
+            "never": "Immédiatement, sans demander :",
+            "sometimes": "En général immédiatement, dans les cas sensibles seulement après ton accord :",
+            "always": "Seulement après ton accord :"
+          },
+          "toolNeeds": "{{tool}} (nécessite l’accès en lecture à : {{areas}})",
+          "notes": {
+            "activities": "Skadia ne rétablit pas les anciens titres et informations. Le programme peut aussi retirer des tags. Les règles d’automatisation ne remettent pas un tag retiré.",
+            "health": "Le programme peut aussi corriger des valeurs saisies à la main. Les valeurs mesurées et celles par lesquelles tu as expressément remplacé une mesure restent.",
+            "gear": "Cela remplace l’équipement principal que l’activité avait jusque-là.",
+            "tags": "Ce droit suffit pour les règles, même si elles modifient d’autres domaines, par exemple le titre ou le sport. Si une règle utilise l’équipement, le programme doit aussi pouvoir lire l’équipement. C’est le déclencheur d’une règle qui détermine quand elle agit. Skadia ne te redemande alors rien. Si une règle envoie des données ailleurs ou inclut les imports antérieurs, tu dois d’abord donner ton accord."
+          },
+          "warning": "N’autorise que les modifications dont tu as vraiment besoin : des textes d’autres personnes lus par un programme peuvent l’amener à faire des modifications que tu ne voulais pas.",
+          "later": "Un nouvel accès ne fait que lire. Tu règles ensuite ce qu’il peut modifier avec « Modifier ».",
+          "unknown": "Il n’est pas possible de régler pour l’instant ce que cet accès peut modifier. Skadia est sans doute en cours de mise à jour. Réessaie dans quelques minutes.",
+          "unavailable": "Rien ne peut être modifié ici pour le moment. Dès que ce sera de nouveau possible, le droit s’appliquera encore, sauf si tu le désactives."
+        }
       },
       "scopeDescriptions": {
         "documents_text": "Texte reconnu dans tes documents. Il peut contenir des adresses, des noms ou des montants.",
@@ -10994,7 +11018,11 @@
       },
       "toasts": {
         "saved": "Accès enregistré",
-        "ended": "Accès terminé"
+        "ended": "Accès terminé",
+        "writeUnconfirmed": {
+          "title": "Droits de modification non confirmés",
+          "message": "Il n’est pas certain que le programme puisse maintenant modifier quelque chose : une version plus ancienne de Skadia a répondu, sans doute à cause d’une mise à jour en cours. Vérifie l’accès dans quelques minutes."
+        }
       },
       "errors": {
         "invalid_name": "Saisis un nom de 100 caractères au maximum.",
@@ -11010,7 +11038,9 @@
         "noAnswer": {
           "create": "La réponse n’est pas arrivée. Ferme cette fenêtre et regarde la liste : si l’accès y figure, crée une nouvelle clé pour lui.",
           "renew": "La réponse n’est pas arrivée. La clé actuelle ne fonctionne peut-être plus. Crée encore une fois une nouvelle clé."
-        }
+        },
+        "access_changed": "L’accès a été modifié ailleurs entre-temps. Rien n’a été enregistré. Tu vois maintenant l’état actuel : vérifie-le et enregistre de nouveau.",
+        "invalid_write_scopes": "Les droits de modification choisis ne correspondent plus à cette installation. Recharge la page et réessaie."
       }
     },
     "mapFullscreen": {

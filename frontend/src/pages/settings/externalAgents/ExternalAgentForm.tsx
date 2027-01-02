@@ -1,35 +1,44 @@
 import { type FormEvent, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { ExternalAccess, ExternalAccessSettings } from '@/api/agentAccess'
-import { AgentReadScopesEditor } from '@/components/AgentRightsEditor'
+import type { CatalogReadScope, ExternalAccess, ExternalAccessChange } from '@/api/agentAccess'
+import { AgentReadScopesEditor, withName } from '@/components/AgentRightsEditor'
 import { KeyExpiryField } from '@/components/apiKeys/KeyExpiryField'
 import { defaultKeyExpiry, keyExpiryDays } from '@/components/apiKeys/keyExpiry'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { Spinner } from '@/components/ui/Spinner'
 import { useAgentRightsCatalog } from '@/hooks/useAgentRightsCatalog'
 import { AUTH_INPUT_CLASS } from '@/pages/auth/styles'
-import { defaultReadScopes, EXTERNAL_AGENTS_KEY as KEY } from './externalAgents'
+import { ExternalWriteRow } from './ExternalWriteRow'
+import { defaultReadScopes, EXTERNAL_AGENTS_KEY as KEY, offersChanges } from './externalAgents'
 
 interface ExternalAgentFormProps {
   /** The access to edit; without it the form creates one. */
   access?: ExternalAccess
   isPending: boolean
   error: string | null
-  onSubmit: (settings: ExternalAccessSettings, expiresInDays: number | null) => void
+  onSubmit: (settings: ExternalAccessChange, expiresInDays: number | null) => void
   onClose: () => void
 }
 
-/** Name and readable areas of an access, for a new one also how long its key is valid. */
+/**
+ * Name and areas of an access, for a new one also how long its key is valid. A new access only reads, so what it may
+ * change is set once it exists.
+ */
 export function ExternalAgentForm({ access, isPending, error, onSubmit, onClose }: ExternalAgentFormProps) {
   const { t } = useTranslation()
   const id = useId()
   const catalog = useAgentRightsCatalog()
   const [name, setName] = useState(access?.name ?? '')
   const [chosenScopes, setChosenScopes] = useState<string[] | null>(access?.read_scopes ?? null)
+  const [writeScopes, setWriteScopes] = useState(access?.write_scopes ?? [])
   const [expiry, setExpiry] = useState(defaultKeyExpiry)
 
   const scopes = catalog.data?.read_scopes
   const readScopes = chosenScopes ?? (scopes ? defaultReadScopes(scopes) : [])
+  const writeAreas = catalog.data?.external_write_areas ?? []
+  // An older server instance does not name what may be changed.
+  const canChooseWrites = access?.version !== undefined && writeAreas.length > 0
+  const readable = new Set(readScopes)
   const expiresInDays = keyExpiryDays(expiry)
   const canSubmit =
     scopes !== undefined && name.trim() !== '' && (access !== undefined || expiresInDays !== undefined) && !isPending
@@ -40,8 +49,43 @@ export function ExternalAgentForm({ access, isPending, error, onSubmit, onClose 
     // An area can lose its function while the form is open. The editor then hides it, so it must not be sent.
     const missing = new Set(scopes.filter(scope => !scope.available).map(scope => scope.id))
     const read_scopes = readScopes.filter(scope => !missing.has(scope) || access?.read_scopes.includes(scope))
-    onSubmit({ name: name.trim(), read_scopes }, expiresInDays)
+    const settings = { name: name.trim(), read_scopes }
+    // Whatever the catalog says by now, a right that was taken away is sent, and only one the form still offers is added.
+    const write_scopes = writeScopes.filter(
+      scope =>
+        read_scopes.includes(scope) && (access?.write_scopes?.includes(scope) || offersChanges(writeAreas, scope)),
+    )
+    onSubmit(access?.version ? { ...settings, write_scopes, version: access.version } : settings, expiresInDays)
   }
+
+  // Changing needs reading. Once reading is off, changing does not come back with it.
+  function changeReadScopes(next: string[]) {
+    setChosenScopes(next)
+    setWriteScopes(chosen => chosen.filter(scope => next.includes(scope)))
+  }
+
+  function renderWriteRow({ id: scope }: CatalogReadScope) {
+    const area = writeAreas.find(entry => entry.id === scope)
+    return (
+      area && (
+        <ExternalWriteRow
+          area={area}
+          stored={access?.write_scopes?.includes(scope) === true}
+          readable={readable}
+          checked={writeScopes.includes(scope)}
+          disabled={isPending}
+          onChange={checked => setWriteScopes(withName(writeScopes, scope, checked))}
+        />
+      )
+    )
+  }
+
+  const writeNote = () => {
+    if (canChooseWrites) return 'warning'
+    if (access) return 'unknown'
+    return writeAreas.length > 0 ? 'later' : undefined
+  }
+  const note = writeNote()
 
   return (
     <ModalShell
@@ -80,8 +124,12 @@ export function ExternalAgentForm({ access, isPending, error, onSubmit, onClose 
           <AgentReadScopesEditor
             scopes={scopes}
             value={readScopes}
-            onChange={setChosenScopes}
+            onChange={changeReadScopes}
             disabled={isPending}
+            {...(canChooseWrites && {
+              heading: { title: t(`${KEY}.form.write.title`), description: t(`${KEY}.form.write.description`) },
+              renderBelow: renderWriteRow,
+            })}
             descriptions={{
               documents_text: t(`${KEY}.scopeDescriptions.documents_text`),
               sql: t(`${KEY}.scopeDescriptions.sql`),
@@ -103,6 +151,10 @@ export function ExternalAgentForm({ access, isPending, error, onSubmit, onClose 
           </div>
         ) : (
           <Spinner />
+        )}
+
+        {scopes && note && (
+          <p className="text-sm text-neutral-700 dark:text-neutral-300">{t(`${KEY}.form.write.${note}`)}</p>
         )}
 
         {!access && <KeyExpiryField id={`${id}-expiry`} value={expiry} onChange={setExpiry} disabled={isPending} />}

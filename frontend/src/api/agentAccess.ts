@@ -24,9 +24,27 @@ export interface CatalogWriteTool {
   required_capabilities?: string[]
 }
 
+/** A change a program outside Skadia can make. */
+export interface ExternalWriteTool {
+  name: string
+  /** Whether the user has to approve such a change: in no case, in some, in every one. */
+  approval: 'never' | 'sometimes' | 'always'
+  /** Every area that must be readable for it. */
+  requires_areas: string[]
+  available: boolean
+}
+
+/** An area in which a program outside Skadia can be allowed to change something. */
+export interface ExternalWriteArea {
+  id: string
+  tools: ExternalWriteTool[]
+}
+
 export interface AgentRightsCatalog {
   read_scopes: CatalogReadScope[]
   write_tools: CatalogWriteTool[]
+  /** Missing in answers of an older server instance. */
+  external_write_areas?: ExternalWriteArea[]
 }
 
 export interface AgentRights {
@@ -56,6 +74,10 @@ export interface ExternalAccess {
   id: string
   name: string
   read_scopes: string[]
+  /** Areas the program may change. Missing when an older server instance answers, which neither knows nor stores them. */
+  write_scopes?: string[]
+  /** Names this state of name and areas; goes back to the server with `write_scopes`. */
+  version?: string
   /** State of the current key; an expired or revoked one is replaced with a new key. */
   status: 'active' | 'expired' | 'revoked'
   /** Empty when the access has no key at all. */
@@ -78,6 +100,10 @@ export interface ExternalAccessSettings {
   name: string
   read_scopes: string[]
 }
+
+/** A change without `write_scopes` keeps the stored ones. */
+export type ExternalAccessChange = ExternalAccessSettings &
+  ({ write_scopes: string[]; version: string } | { write_scopes?: undefined; version?: undefined })
 
 /** Lifetime of a new key; `null` for a key without expiry. */
 export interface ExternalKeyLifetime {
@@ -103,7 +129,7 @@ export function createExternalAccess(
   return apiClient<IssuedExternalAccess>('/agent/accesses', { method: 'POST', body: settings, retryAfterRefresh: true })
 }
 
-export function updateExternalAccess(id: string, settings: ExternalAccessSettings): Promise<ExternalAccess> {
+export function updateExternalAccess(id: string, settings: ExternalAccessChange): Promise<ExternalAccess> {
   return apiClient<ExternalAccess>(externalAccessPath(id), { method: 'PUT', body: settings })
 }
 

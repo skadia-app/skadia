@@ -10935,7 +10935,7 @@
     },
     "externalAgents": {
       "title": "Externe Agenten",
-      "description": "Verbinde dein eigenes Agentenprogramm mit Skadia. Jeder Zugang hat einen eigenen Schlüssel und liest nur, was du freigibst. Ändern kann er nichts.",
+      "description": "Verbinde dein eigenes Agentenprogramm mit Skadia. Jeder Zugang hat einen eigenen Schlüssel und liest nur, was du freigibst. Ändern darf er erst etwas, wenn du es beim Bearbeiten erlaubst.",
       "loadError": "Zugänge konnten nicht geladen werden.",
       "keysDisabled": "API-Schlüssel sind in dieser Installation abgeschaltet. Vorhandene Zugänge können sich nicht verbinden, du kannst sie aber weiter bearbeiten und beenden.",
       "empty": "Noch kein Zugang. Lege einen an und trage danach Adresse und Schlüssel in deinem Agentenprogramm ein.",
@@ -10958,14 +10958,38 @@
         "expiredOn": "Abgelaufen am {{date}}",
         "noExpiry": "Ohne Ablauf",
         "expiredHint": "Der Schlüssel ist abgelaufen. Mit einem neuen Schlüssel kannst du den Zugang weiterverwenden.",
-        "revokedHint": "Der Schlüssel wurde widerrufen. Mit einem neuen Schlüssel kannst du den Zugang weiterverwenden."
+        "revokedHint": "Der Schlüssel wurde widerrufen. Mit einem neuen Schlüssel kannst du den Zugang weiterverwenden.",
+        "changes": "Darf ändern: {{areas}}",
+        "changesNothing": "Darf nichts ändern"
       },
       "form": {
         "createTitle": "Zugang anlegen",
         "editTitle": "Zugang bearbeiten",
         "name": "Name",
         "namePlaceholder": "z. B. Agent auf dem Laptop",
-        "creating": "Wird angelegt…"
+        "creating": "Wird angelegt…",
+        "write": {
+          "title": "Lesen und ändern",
+          "description": "Der Schalter neben einem Bereich erlaubt das Lesen, „Darf ändern“ darunter zusätzlich Änderungen. Öffentliche Kartendaten und der Dienststatus sind immer lesbar.",
+          "label": "Darf ändern",
+          "needsReading": "Geht erst, wenn das Programm den Bereich lesen darf.",
+          "approval": {
+            "never": "Sofort, ohne Nachfrage:",
+            "sometimes": "Meist sofort, in heiklen Fällen erst nach deiner Freigabe:",
+            "always": "Erst nach deiner Freigabe:"
+          },
+          "toolNeeds": "{{tool}} (braucht Lesezugriff auf: {{areas}})",
+          "notes": {
+            "activities": "Bisherige Titel und Angaben stellt Skadia nicht wieder her. Das Programm kann Tags auch entfernen. Automatisierungsregeln setzen ein entferntes Tag nicht wieder.",
+            "health": "Das Programm kann auch Werte berichtigen, die von Hand eingetragen wurden. Gemessene Werte und Werte, mit denen du eine Messung ausdrücklich ersetzt hast, bleiben.",
+            "gear": "Die bisherige Hauptausrüstung der Aktivität wird dabei ersetzt.",
+            "tags": "Für Regeln genügt dieses Recht, auch wenn sie andere Bereiche ändern, zum Beispiel Titel oder Sportart. Nutzt eine Regel Ausrüstung, muss das Programm die Ausrüstung auch lesen dürfen. Wann eine Regel arbeitet, bestimmt ihr Auslöser. Skadia fragt dich dann nicht noch einmal. Schickt eine Regel Daten nach außen oder bezieht sie frühere Uploads ein, musst du sie vorher freigeben."
+          },
+          "warning": "Erlaube nur Änderungen, die du wirklich brauchst: Ein Programm kann auch durch fremde Texte, die es liest, zu Änderungen verleitet werden, die du nicht wolltest.",
+          "later": "Ein neuer Zugang liest nur. Was er ändern darf, stellst du danach über „Bearbeiten“ ein.",
+          "unknown": "Was der Zugang ändern darf, lässt sich gerade nicht einstellen. Vermutlich wird Skadia gerade aktualisiert. Versuche es in ein paar Minuten noch einmal.",
+          "unavailable": "Gerade lässt sich hier nichts ändern. Sobald es wieder geht, gilt das Recht weiter, wenn du es nicht ausschaltest."
+        }
       },
       "scopeDescriptions": {
         "documents_text": "Erkannter Text aus deinen Dokumenten. Er kann Adressen, Namen oder Beträge enthalten.",
@@ -10994,7 +11018,11 @@
       },
       "toasts": {
         "saved": "Zugang gespeichert",
-        "ended": "Zugang beendet"
+        "ended": "Zugang beendet",
+        "writeUnconfirmed": {
+          "title": "Änderungsrechte nicht bestätigt",
+          "message": "Ob das Programm jetzt etwas ändern darf, ist nicht sicher: Eine ältere Version von Skadia hat geantwortet, vermutlich läuft gerade eine Aktualisierung. Prüfe den Zugang in ein paar Minuten noch einmal."
+        }
       },
       "errors": {
         "invalid_name": "Gib einen Namen mit höchstens 100 Zeichen ein.",
@@ -11010,7 +11038,9 @@
         "noAnswer": {
           "create": "Die Antwort ist nicht angekommen. Schließe das Fenster und sieh in der Liste nach: Ist der Zugang da, erstelle für ihn einen neuen Schlüssel.",
           "renew": "Die Antwort ist nicht angekommen. Der bisherige Schlüssel gilt möglicherweise nicht mehr. Erstelle den neuen Schlüssel noch einmal."
-        }
+        },
+        "access_changed": "Der Zugang wurde inzwischen an anderer Stelle geändert. Es wurde nichts gespeichert. Hier steht jetzt der aktuelle Stand: Prüfe ihn und speichere noch einmal.",
+        "invalid_write_scopes": "Die gewählten Änderungsrechte passen nicht mehr zu dieser Installation. Lade die Seite neu und versuche es noch einmal."
       }
     },
     "mapFullscreen": {

@@ -10935,7 +10935,7 @@
     },
     "externalAgents": {
       "title": "External agents",
-      "description": "Connect your own agent program to Skadia. Each access has its own key and reads only what you allow. It cannot change anything.",
+      "description": "Connect your own agent program to Skadia. Each access has its own key and reads only what you allow. It can change something only after you allow that when editing it.",
       "loadError": "Accesses could not be loaded.",
       "keysDisabled": "API keys are switched off in this installation. Existing accesses cannot connect, but you can still edit and end them.",
       "empty": "No access yet. Create one, then enter the address and key in your agent program.",
@@ -10958,14 +10958,38 @@
         "expiredOn": "Expired on {{date}}",
         "noExpiry": "No expiry",
         "expiredHint": "The key has expired. Create a new key to keep using this access.",
-        "revokedHint": "The key was revoked. Create a new key to keep using this access."
+        "revokedHint": "The key was revoked. Create a new key to keep using this access.",
+        "changes": "May change: {{areas}}",
+        "changesNothing": "May not change anything"
       },
       "form": {
         "createTitle": "Create access",
         "editTitle": "Edit access",
         "name": "Name",
         "namePlaceholder": "e.g. Agent on my laptop",
-        "creating": "Creating…"
+        "creating": "Creating…",
+        "write": {
+          "title": "Read and change",
+          "description": "The switch next to an area allows reading, “May change” below it allows changes as well. Public map data and the service status can always be read.",
+          "label": "May change",
+          "needsReading": "Only possible once the program may read this area.",
+          "approval": {
+            "never": "Right away, without asking:",
+            "sometimes": "Usually right away, in sensitive cases only after you approve:",
+            "always": "Only after you approve:"
+          },
+          "toolNeeds": "{{tool}} (needs read access to: {{areas}})",
+          "notes": {
+            "activities": "Skadia does not restore earlier titles and details. The program can also remove tags. Automation rules do not set a removed tag again.",
+            "health": "The program can also correct values that were entered by hand. Measured values and values with which you explicitly replaced a measurement stay.",
+            "gear": "This replaces the main gear the activity had before.",
+            "tags": "This right is enough for rules, even if they change other areas, for example title or sport. If a rule uses gear, the program must also be allowed to read gear. When a rule runs depends on its trigger. Skadia does not ask you again then. If a rule sends data elsewhere or includes earlier uploads, you have to approve it first."
+          },
+          "warning": "Only allow changes you really need: texts from others that a program reads can mislead it into changes you did not want.",
+          "later": "A new access only reads. You set what it may change afterwards with “Edit”.",
+          "unknown": "What this access may change cannot be set right now. Skadia is probably being updated. Try again in a few minutes.",
+          "unavailable": "Nothing can be changed here at present. Once it is possible again, the right still applies unless you switch it off."
+        }
       },
       "scopeDescriptions": {
         "documents_text": "Recognized text from your documents. It can contain addresses, names, or amounts.",
@@ -10994,7 +11018,11 @@
       },
       "toasts": {
         "saved": "Access saved",
-        "ended": "Access ended"
+        "ended": "Access ended",
+        "writeUnconfirmed": {
+          "title": "Change permissions not confirmed",
+          "message": "It is not certain whether the program may change anything now: an older version of Skadia answered, probably because an update is running. Check the access again in a few minutes."
+        }
       },
       "errors": {
         "invalid_name": "Enter a name with at most 100 characters.",
@@ -11010,7 +11038,9 @@
         "noAnswer": {
           "create": "The answer did not arrive. Close this window and check the list: if the access is there, create a new key for it.",
           "renew": "The answer did not arrive. The current key may no longer work. Create the new key again."
-        }
+        },
+        "access_changed": "The access was changed elsewhere in the meantime. Nothing was saved. You now see the current state: check it and save again.",
+        "invalid_write_scopes": "The selected change permissions no longer match this installation. Reload the page and try again."
       }
     },
     "mapFullscreen": {

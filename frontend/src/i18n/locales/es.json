@@ -10935,7 +10935,7 @@
     },
     "externalAgents": {
       "title": "Agentes externos",
-      "description": "Conecta tu propio programa de agente con Skadia. Cada acceso tiene su propia clave y solo lee lo que permites. No puede cambiar nada.",
+      "description": "Conecta tu propio programa de agente con Skadia. Cada acceso tiene su propia clave y solo lee lo que permites. Solo puede cambiar algo si lo permites al editar el acceso.",
       "loadError": "No se pudieron cargar los accesos.",
       "keysDisabled": "Las claves API están desactivadas en esta instalación. Los accesos existentes no pueden conectarse, pero puedes seguir editándolos y finalizándolos.",
       "empty": "Todavía no hay ningún acceso. Crea uno y después introduce la dirección y la clave en tu programa de agente.",
@@ -10958,14 +10958,38 @@
         "expiredOn": "Caducó el {{date}}",
         "noExpiry": "Sin caducidad",
         "expiredHint": "La clave ha caducado. Crea una nueva clave para seguir usando este acceso.",
-        "revokedHint": "La clave se revocó. Crea una nueva clave para seguir usando este acceso."
+        "revokedHint": "La clave se revocó. Crea una nueva clave para seguir usando este acceso.",
+        "changes": "Puede cambiar: {{areas}}",
+        "changesNothing": "No puede cambiar nada"
       },
       "form": {
         "createTitle": "Crear acceso",
         "editTitle": "Editar acceso",
         "name": "Nombre",
         "namePlaceholder": "p. ej. Agente en el portátil",
-        "creating": "Creando…"
+        "creating": "Creando…",
+        "write": {
+          "title": "Leer y cambiar",
+          "description": "El interruptor junto a un área permite leerla; «Puede cambiar», debajo, permite además hacer cambios. Los datos cartográficos públicos y el estado del servicio siempre se pueden leer.",
+          "label": "Puede cambiar",
+          "needsReading": "Solo es posible si el programa puede leer esta área.",
+          "approval": {
+            "never": "Al momento, sin preguntar:",
+            "sometimes": "Normalmente al momento, en casos delicados solo tras tu aprobación:",
+            "always": "Solo tras tu aprobación:"
+          },
+          "toolNeeds": "{{tool}} (necesita acceso de lectura a: {{areas}})",
+          "notes": {
+            "activities": "Skadia no restablece los títulos y datos anteriores. El programa también puede quitar tags. Las reglas de automatización no vuelven a poner un tag quitado.",
+            "health": "El programa también puede corregir valores introducidos a mano. Los valores medidos y aquellos con los que hayas sustituido expresamente una medición se mantienen.",
+            "gear": "Sustituye el equipamiento principal que tenía la actividad.",
+            "tags": "Este permiso basta para las reglas, aunque cambien otras áreas, por ejemplo el título o el deporte. Si una regla usa equipamiento, el programa también debe poder leer el equipamiento. El activador de una regla determina cuándo trabaja. Skadia no vuelve a preguntarte entonces. Si una regla envía datos fuera o incluye las cargas anteriores, antes tienes que aprobarla."
+          },
+          "warning": "Permite solo los cambios que de verdad necesites: los textos de otras personas que lee un programa pueden inducirlo a hacer cambios que no querías.",
+          "later": "Un acceso nuevo solo lee. Lo que puede cambiar se ajusta después con «Editar».",
+          "unknown": "Ahora mismo no se puede ajustar lo que puede cambiar este acceso. Probablemente Skadia se está actualizando. Inténtalo de nuevo en unos minutos.",
+          "unavailable": "Ahora mismo no se puede cambiar nada aquí. Cuando vuelva a ser posible, el permiso seguirá valiendo si no lo desactivas."
+        }
       },
       "scopeDescriptions": {
         "documents_text": "Texto reconocido en tus documentos. Puede contener direcciones, nombres o importes.",
@@ -10994,7 +11018,11 @@
       },
       "toasts": {
         "saved": "Acceso guardado",
-        "ended": "Acceso finalizado"
+        "ended": "Acceso finalizado",
+        "writeUnconfirmed": {
+          "title": "Permisos de cambio sin confirmar",
+          "message": "No es seguro si el programa puede cambiar algo ahora: ha respondido una versión anterior de Skadia, probablemente hay una actualización en curso. Revisa el acceso de nuevo en unos minutos."
+        }
       },
       "errors": {
         "invalid_name": "Introduce un nombre de 100 caracteres como máximo.",
@@ -11010,7 +11038,9 @@
         "noAnswer": {
           "create": "La respuesta no ha llegado. Cierra esta ventana y mira la lista: si el acceso está ahí, crea una nueva clave para él.",
           "renew": "La respuesta no ha llegado. Es posible que la clave actual ya no funcione. Vuelve a crear una clave nueva."
-        }
+        },
+        "access_changed": "Entretanto, el acceso se cambió en otro lugar. No se ha guardado nada. Ahora ves el estado actual: revísalo y guarda de nuevo.",
+        "invalid_write_scopes": "Los permisos de cambio elegidos ya no corresponden a esta instalación. Recarga la página e inténtalo de nuevo."
       }
     },
     "mapFullscreen": {
