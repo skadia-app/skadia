@@ -187,7 +187,7 @@ func (b *RouteBatch) SaveTx(ctx context.Context, tx pgx.Tx, source database.Impo
 		if result.Err != nil {
 			continue // the file stays for a corrected entry
 		}
-		if _, _, err := database.UseAgentFileTx(ctx, tx, b.userID, b.accessID, c.FileID); err != nil && !errors.Is(err, database.ErrAgentFileUnknown) {
+		if _, err := database.UseAgentFileTx(ctx, tx, b.userID, b.accessID, c.FileID); err != nil && !errors.Is(err, database.ErrAgentFileUnknown) {
 			return nil, err
 		}
 	}

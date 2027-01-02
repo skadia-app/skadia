@@ -12,14 +12,18 @@ import (
 	"github.com/muktihari/fit/profile/untyped/fieldnum"
 
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
+	"github.com/skadia-app/skadia/services/api/internal/storedfile"
 )
 
 // maxProlog is how much can come before the first element of an XML file.
 const maxProlog = 64 << 10
 
-// detectFormat returns "fit", "gpx" or "tcx", or nothing for other content. In XML
-// the first element decides, whatever its prefix or a comment before it says.
+// detectFormat returns "fit", "gpx", "tcx" or "pdf", or nothing for other content.
+// In XML the first element decides, whatever its prefix or a comment before it says.
 func detectFormat(content []byte) string {
+	if storedfile.IsPDF(content) {
+		return "pdf"
+	}
 	if !bytes.HasPrefix(content, []byte("<")) && importutil.DetectFormat(content, "") == "fit" {
 		return "fit"
 	}

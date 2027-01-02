@@ -71,19 +71,15 @@ func gearDocumentTargetGone(err error) bool {
 		errors.Is(err, database.ErrServiceEventNotFound) || ok && pgErr.Code == "23503"
 }
 
-// maxDocumentBytes is the largest file of a gear document. The upload dialog
-// states the same limit (MAX_DOCUMENT_BYTES).
-const maxDocumentBytes = 30 << 20
-
 // processDocumentUpload implements the shared multipart upload pipeline used by
 // UploadGearDocument and UploadComponentDocument. It writes the HTTP response
 // directly and returns false on any error so callers can return immediately.
 func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, userID string, cfg docUploadConfig) {
 	httputil.AcceptUpload(w, r)
 	// The form around the file must not take from the size allowed for the file.
-	r.Body = http.MaxBytesReader(w, r.Body, maxDocumentBytes+1<<20)
+	r.Body = http.MaxBytesReader(w, r.Body, model.MaxGearDocumentBytes+1<<20)
 	defer removeFormFiles(r)
-	if err := r.ParseMultipartForm(maxDocumentBytes); err != nil {
+	if err := r.ParseMultipartForm(model.MaxGearDocumentBytes); err != nil {
 		if httputil.WriteUploadStalled(w, r, err) {
 			return
 		}
@@ -101,7 +97,7 @@ func (h *Handler) processDocumentUpload(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	defer file.Close()
-	if header.Size > maxDocumentBytes {
+	if header.Size > model.MaxGearDocumentBytes {
 		httputil.WriteError(w, http.StatusBadRequest, "File too large", "Maximum file size is 30MB", r.URL.Path)
 		return
 	}

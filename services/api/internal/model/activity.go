@@ -1250,6 +1250,10 @@ type BikeSetupUpdate struct {
 	CaptureComponents *bool           `json:"capture_components,omitempty"`
 }
 
+// MaxGearDocumentBytes is the largest file of a gear document. The upload dialog
+// states the same limit (MAX_DOCUMENT_BYTES).
+const MaxGearDocumentBytes = 30 << 20
+
 // GearDocument represents a document/image attached to a gear item.
 type GearDocument struct {
 	ID               string          `json:"id"`

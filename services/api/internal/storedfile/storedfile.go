@@ -78,6 +78,11 @@ func IsDocumentContentType(ct string) bool {
 	return documentContentTypes[normalize(ct)]
 }
 
+// IsPDF reports whether the bytes are those of a PDF. White space may come first.
+func IsPDF(data []byte) bool {
+	return bytes.HasPrefix(bytes.TrimLeftFunc(data, unicode.IsSpace), []byte("%PDF-"))
+}
+
 // ClassifyDocument returns the normalised content type (lower case, without
 // parameters) of an uploaded document. The bytes decide when they are a PDF
 // or an image; otherwise the declared type is kept (some formats, such as
@@ -88,7 +93,7 @@ func ClassifyDocument(declared string, data []byte) string {
 	detected := http.DetectContentType(data)
 	ct := detected
 	switch {
-	case bytes.HasPrefix(bytes.TrimSpace(data), []byte("%PDF-")):
+	case IsPDF(data):
 		ct = "application/pdf"
 	case strings.HasPrefix(detected, "image/"):
 	case declared != "":

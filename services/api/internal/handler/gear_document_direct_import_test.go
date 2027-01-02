@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/event"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
@@ -120,7 +120,7 @@ func TestUploadGearDocumentSizeLimit(t *testing.T) {
 	userID := insertTestUser(t, pool)
 	gearID := insertTestGear(t, pool, userID, "Test Bike", "bike", "bike")
 	h := &Handler{DB: &database.DB{Pool: pool}, ShadowFS: newActivityPhotoStorageTestFS(t, pool)}
-	for size, want := range map[int]int{maxDocumentBytes: http.StatusCreated, maxDocumentBytes + 1: http.StatusBadRequest} {
+	for size, want := range map[int]int{model.MaxGearDocumentBytes: http.StatusCreated, model.MaxGearDocumentBytes + 1: http.StatusBadRequest} {
 		data := make([]byte, size)
 		copy(data, "%PDF-1.4\n")
 		w := httptest.NewRecorder()
