@@ -44,6 +44,7 @@ type RawTags struct {
 	// MtbRoute marks a way of a signposted mountain bike route. It comes from
 	// the route relations and not from a tag of the way.
 	MtbRoute bool
+	plainBan bool
 }
 
 // RawEnrichment holds the values of a way that are not raw OSM tags: its
@@ -223,7 +224,7 @@ var routeNetworkEnum = map[string]uint8{
 //	36: oneway, 37: oneway_bicycle, 38: bridge, 39: tunnel, 40: ford, 41: lit,
 //	42-44: cycleway (3), 45-52: maxspeed (8), 53-55: lanes (3),
 //	56: segregated, 57: bicycle_road, 58-60: cycleway_side (3),
-//	61: reverse edge (see DecodeIsReverse), 62: mtb_route, 63: reserve
+//	61: reverse edge (see DecodeIsReverse), 62: mtb_route, 63: plain access ban (see DecodePlainBan)
 func EncodeOSMTags(t *RawTags) uint64 {
 	var v uint64
 	v |= uint64(highwayEnum[t.Highway])
@@ -265,6 +266,9 @@ func EncodeOSMTags(t *RawTags) uint64 {
 		v |= 1 << 57
 	}
 	v |= uint64(encodeCyclewaySide(t)) << 58
+	if t.plainBan {
+		v |= 1 << 63
+	}
 	if t.MtbRoute {
 		v |= 1 << 62
 	}
@@ -490,6 +494,10 @@ func WithoutDirection(v uint64) uint64 { return v &^ (1 << 61) }
 
 // OppositeDirection returns the tags of the same way in its other direction.
 func OppositeDirection(v uint64) uint64 { return v ^ (1 << 61) }
+
+// DecodePlainBan reports a prohibition which the import could distinguish
+// from other restrictions. In older tiles the bit is always clear.
+func DecodePlainBan(v uint64) bool { return DecodeBool(v, 63) }
 
 // DecodeIsMtbRoute extracts mtb_route (bit 62 of EdgeTags1). Tiles built before
 // the bit was introduced never have it.

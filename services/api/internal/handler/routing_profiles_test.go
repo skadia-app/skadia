@@ -17,17 +17,17 @@ func TestRouteCostConfigWithoutProfiles(t *testing.T) {
 			t.Fatalf("restore profiles: %v", err)
 		}
 	})
-	if cfg, err := routeCostConfig(nil); err != nil || cfg == nil {
+	if cfg, err := routeCostConfig(nil, false); err != nil || cfg == nil {
 		t.Fatalf("loaded: %v %v", cfg, err)
 	}
-	if _, err := routeCostConfig(&routing.ProfileConfig{Profile: "nope"}); err == nil || errors.Is(err, routing.ErrProfilesNotLoaded) {
+	if _, err := routeCostConfig(&routing.ProfileConfig{Profile: "nope"}, false); err == nil || errors.Is(err, routing.ErrProfilesNotLoaded) {
 		t.Fatalf("unknown profile: %v", err)
 	}
 	// An empty profile directory loads no profile.
 	_, _ = routing.LoadBuiltinProfiles(t.TempDir())
 	up := float32(2)
 	for _, c := range []*routing.ProfileConfig{nil, {UphillCost: &up}, {Profile: "trekking"}} {
-		if cfg, err := routeCostConfig(c); cfg != nil || !errors.Is(err, routing.ErrProfilesNotLoaded) {
+		if cfg, err := routeCostConfig(c, false); cfg != nil || !errors.Is(err, routing.ErrProfilesNotLoaded) {
 			t.Fatalf("config %+v: %v %v", c, cfg, err)
 		}
 	}
@@ -39,7 +39,7 @@ func TestRouteCostConfigWithoutAName(t *testing.T) {
 	for _, name := range []string{"", routing.DefaultProfileName} {
 		for _, allowed := range []bool{true, false} {
 			request := &routing.ProfileConfig{Profile: name, AllowFerries: &allowed, UphillCost: new(float32(7))}
-			cfg, err := routeCostConfig(request)
+			cfg, err := routeCostConfig(request, true)
 			if err != nil {
 				t.Fatal(err)
 			}

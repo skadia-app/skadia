@@ -110,6 +110,12 @@ func isBikeProfile(profile string) bool {
 
 // BuildCostConfig merges user overrides into a built-in profile and produces a CostConfig.
 func BuildCostConfig(p ProfileConfig) (*CostConfig, error) {
+	return RouteCosts(p, false)
+}
+
+// RouteCosts applies the exception to this calculation alone. It never
+// enters the profile catalogue or defaults.
+func RouteCosts(p ProfileConfig, ignorePathBans bool) (*CostConfig, error) {
 	base, err := BuiltinProfile(p.Profile)
 	if err != nil {
 		return nil, err
@@ -130,7 +136,12 @@ func BuildCostConfig(p ProfileConfig) (*CostConfig, error) {
 	}
 
 	cfg.MaxLatentCost = cfg.ElevMaxBuffer * max(cfg.UphillCost, cfg.DownhillCost)
-	cfg.EdgeCost = buildEdgeCostClosure(merged)
+	costs := newPreparedEdgeCosts(merged)
+	if ignorePathBans && costs.traveller == byBike {
+		costs.ignorePathBans = true
+		cfg.changedUse = costs.changedUse
+	}
+	cfg.EdgeCost = costs.edgeCost
 	setAvgCostPerKm(cfg, p.Profile)
 
 	cfg.SnapThresholdM = effectiveSnapThresholdM(merged)

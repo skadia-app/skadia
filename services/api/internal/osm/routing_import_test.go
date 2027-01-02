@@ -36,11 +36,12 @@ type trip struct {
 
 // scene is a small map of its own, with what the router has to make of it.
 type scene struct {
-	name   string
-	ways   []sceneWay
-	routes []string // tags of route relations over the first way
-	trips  []trip
-	check  func(t *testing.T, tags1, tags2 uint64) // of the first way
+	name         string
+	ways         []sceneWay
+	routes       []string // tags of route relations over the first way
+	trips        []trip
+	ignoringBans []trip
+	check        func(t *testing.T, tags1, tags2 uint64) // of the first way
 }
 
 var (
@@ -123,12 +124,28 @@ func importScenes() []scene {
 			},
 		},
 		{
-			name: "closed to vehicles",
-			ways: directOrAround("highway=track,tracktype=grade1,vehicle=no"),
+			name:         "closed to vehicles",
+			ignoringBans: []trip{{"trekking", west, east, direct, aside}},
+			ways:         directOrAround("highway=track,tracktype=grade1,vehicle=no,motor_vehicle=no,lit=no,horse=no,check_date=2024-01-02"),
 			trips: []trip{
 				{"trekking", west, east, aside, direct},
 				{"hiking", west, east, direct, aside},
 			},
+		},
+		{
+			name:         "explicit bicycle ban on a private path",
+			ways:         directOrAround("highway=cycleway,vehicle=private,bicycle=no"),
+			ignoringBans: []trip{{"trekking", west, east, aside, direct}},
+		},
+		{
+			name:         "motor road marked as a path",
+			ways:         directOrAround("highway=cycleway,motorroad=yes,bicycle=no"),
+			ignoringBans: []trip{{"trekking", west, east, aside, direct}},
+		},
+		{
+			name:         "one-way path with a ban",
+			ways:         directOrAround("highway=cycleway,oneway=-1,access=no,foot=yes"),
+			ignoringBans: []trip{{"trekking", west, east, aside, direct}, {"trekking", east, west, direct, aside}},
 		},
 		{
 			name:  "closed to vehicles but not to bikes",
@@ -321,6 +338,18 @@ func TestRoutingFollowsImportedTags(t *testing.T) {
 	pool, _ := bindMaps(t, login, 4)
 	ctx := dbaccount.System(t.Context(), dbaccount.Maps)
 	scenes, dir := importScenes(), t.TempDir()
+	noException := func(t *testing.T, word, _ uint64) {
+		t.Helper()
+		if graph.DecodePlainBan(word) {
+			t.Error("unsafe path marked as eligible")
+		}
+	}
+	for _, tag := range []string{"military=danger_area", "construction=yes", "hazard=rockfall", "abandoned=yes", "ladder=yes", "tunnel=yes", "motor_vehicle=private", "bicycle:conditional=yes", "unknown_key=yes", "surface=unknown", "note=closure", "horse=private", "bridge=yes", "access=customers", "access=destination", "foot=customers", "foot=destination"} {
+		scenes = append(scenes, scene{name: tag, check: noException, ways: directOrAround("highway=track,tracktype=grade1,bicycle=no," + tag), ignoringBans: []trip{{"trekking", west, east, aside, direct}}})
+	}
+	for _, tag := range []string{"access=no", "access=no,name=Closed", "bicycle=no,foot=no", "vehicle=no,foot=private"} {
+		scenes = append(scenes, scene{name: tag, ways: directOrAround("highway=track,tracktype=grade1," + tag), ignoringBans: []trip{{"trekking", west, east, aside, direct}}})
+	}
 	p := Pipeline{Pool: pool, DataDir: dir, DBURL: dsn}
 	cfg := PipelineConfig{Categories: CategoryIDs(), LocalPBFOnly: true, SourcePath: writeExtractSource(t, dir, "scenes", mapFile(scenes))}
 	if err := p.RunPerRegionErr(ctx, Region{ID: "sample", Label: "Sample", Continent: "test"}, cfg, &phaseRecorder{}); err != nil {
@@ -348,15 +377,18 @@ func TestRoutingFollowsImportedTags(t *testing.T) {
 				s.check(t, g.EdgeTags1[edge], g.EdgeTags2[edge])
 			}
 			for _, trip := range s.trips {
-				trip.run(t, router, i)
+				trip.run(t, router, i, false)
+			}
+			for _, trip := range s.ignoringBans {
+				trip.run(t, router, i, true)
 			}
 		})
 	}
 }
 
-func (tr trip) run(t *testing.T, router *routing.UnifiedRouter, scene int) {
+func (tr trip) run(t *testing.T, router *routing.UnifiedRouter, scene int, ignorePathBans bool) {
 	t.Helper()
-	cfg, err := routing.BuildCostConfig(routing.ProfileConfig{Profile: tr.profile})
+	cfg, err := routing.RouteCosts(routing.ProfileConfig{Profile: tr.profile}, ignorePathBans)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,6 +405,12 @@ func (tr trip) run(t *testing.T, router *routing.UnifiedRouter, scene int) {
 	if err != nil {
 		t.Errorf("%s from %v to %v: %v", tr.profile, tr.from, tr.to, err)
 		return
+	}
+	if ignorePathBans {
+		got := *result.IgnoredPathBansM(cfg)
+		if tr.over == direct && math.Abs(got-400) > 2 || tr.over != direct && got != 0 {
+			t.Errorf("ignored bans for %.1f m on route over %v", got, tr.over)
+		}
 	}
 	passes := func(p place) bool {
 		lat, lng := p.at(scene)

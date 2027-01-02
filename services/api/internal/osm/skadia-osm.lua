@@ -391,11 +391,71 @@ local function normalize_switches(tags)
     end
 end
 
+-- Only mark ways whose entire set of tags is understood. Free text is
+-- limited to descriptive fields. The router checks walking access before
+-- considering an exception for a bike.
+local function choices(words)
+    local values = {}
+    for value in words:gmatch('%S+') do values[value] = true end
+    return values
+end
+
+local simple_access = choices('yes no permissive designated')
+local direction = choices('yes no -1')
+-- The graph retains the numbered grade with either modifier.
+local mtb_grade = choices('0 0+ 1- 1 1+ 2- 2 2+ 3- 3 3+ 4- 4 4+ 5- 5 5+ 6- 6')
+local yes_no = choices('yes no')
+local only_no = choices('no')
+local survey_dates = choices('check_date check_date:surface check_date:smoothness survey:date')
+local path_fields = {
+    highway=choices('path track footway bridleway cycleway'),
+    -- Keep identifiers and provenance, but notes can explain a closure.
+    name=true, source=true, ref=true,
+    access=simple_access, vehicle=simple_access, foot=simple_access, bicycle=simple_access,
+    oneway=direction, ['oneway:bicycle']=direction,
+    -- Bans for individual motor vehicles and skis do not restrict bicycles.
+    motor_vehicle=only_no, motorcar=only_no, motorcycle=only_no, snowmobile=only_no, ski=only_no,
+    -- Simple rules for animals say nothing about ownership or bicycle access.
+    horse=choices('yes no designated'), dog=choices('yes no leashed'),
+    -- Lighting, lane separation and wheelchair access describe facilities.
+    lit=yes_no, segregated=yes_no, wheelchair=choices('yes'),
+    -- These materials and slope directions have known graph representations.
+    surface=choices([[asphalt paved tarmac concrete cement concrete:plates concrete:lanes
+                      paving_stones sett cobblestone brick compacted fine_gravel gravel
+                      unpaved pebblestone dirt earth soil grass grass_paver ground sand woodchips]]),
+    incline=choices('up down flat 0%'),
+    tracktype=choices('grade1 grade2 grade3 grade4 grade5'),
+    smoothness=choices('excellent good intermediate bad very_bad horrible very_horrible'),
+    sac_scale=choices('hiking mountain_hiking demanding_mountain_hiking alpine_hiking demanding_alpine_hiking difficult_alpine_hiking'),
+    ['mtb:scale']=mtb_grade, ['mtb:scale:uphill']=mtb_grade,
+    trail_visibility=choices('excellent good intermediate bad horrible no'),
+}
+
+local function plain_ban_candidate(tags)
+    if tags.access ~= 'no' and tags.bicycle ~= 'no' and tags.vehicle ~= 'no' then return false end
+    for key, value in pairs(tags) do
+        if key == 'width' then
+            if not value:match('^%d+%.?%d*$') or tonumber(value) <= 0 then return false end
+        elseif survey_dates[key] then
+            -- A survey date records an observation, not an access schedule.
+            if not value:match('^%d%d%d%d%-%d%d%-%d%d$') then return false end
+        else
+            local field = path_fields[key]
+            if not field or (field ~= true and not field[value]) then return false end
+        end
+    end
+    return true
+end
+
 -- Add who may use a way, and in which direction, to its row.
 local function add_access(row, tags)
     local oneway = tags.oneway
     if oneway ~= 'yes' and oneway ~= 'no' and oneway ~= '-1' then
         oneway = ring_junctions[tags.junction] and 'yes'
+    end
+    if plain_ban_candidate(tags) then
+        row.tags = row.tags or {}
+        row.tags.ban_candidate = '1'
     end
     row.access         = tags.access
     row.foot           = tags.foot

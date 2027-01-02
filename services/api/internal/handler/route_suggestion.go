@@ -96,6 +96,7 @@ func boolPtrValue(v *bool) bool {
 
 // RouteSuggestionRequest is the request body for POST /api/v1/routes/suggest.
 type RouteSuggestionRequest struct {
+	IgnorePathBans bool `json:"ignore_path_bans,omitempty"`
 	// Start is [longitude, latitude] of the starting point.
 	Start [2]float64 `json:"start"`
 	// End is an optional fixed end point. If omitted the route returns to Start (round-trip).
@@ -139,11 +140,12 @@ type RouteSuggestionRequest struct {
 
 // RouteSuggestion is a single suggested route variant returned by SuggestRoutes.
 type RouteSuggestion struct {
-	Variant       int                   `json:"variant"`
-	Profile       string                `json:"profile"`
-	ProfileID     string                `json:"profile_id,omitempty"`
-	ProfileConfig routing.ProfileConfig `json:"profile_config"`
-	ViaPoint      [2]float64            `json:"via_point"`
+	IgnoredPathBansM *float64              `json:"ignored_path_bans_m,omitempty"`
+	Variant          int                   `json:"variant"`
+	Profile          string                `json:"profile"`
+	ProfileID        string                `json:"profile_id,omitempty"`
+	ProfileConfig    routing.ProfileConfig `json:"profile_config"`
+	ViaPoint         [2]float64            `json:"via_point"`
 
 	VariantID       string `json:"variant_id"`
 	VariantLabelKey string `json:"variant_label_key"`
@@ -340,7 +342,7 @@ func (h *Handler) SuggestRoutesForUser(ctx context.Context, userID string, req R
 	// Step 6: Build the response.
 	summits := h.summitsPerVariant(ctx, userID, labeled)
 	for i, lr := range labeled {
-		resp.Suggestions = append(resp.Suggestions, newRouteSuggestion(i+1, settings, req, lr, summits[i]))
+		resp.Suggestions = append(resp.Suggestions, newRouteSuggestion(i+1, settings, req, lr, summits[i], cfg))
 	}
 	return resp, nil
 }
@@ -420,7 +422,7 @@ func (h *Handler) suggestionCostConfig(ctx context.Context, userID string, req R
 	// gets a ferry by placing points on both sides.
 	onLand := profileCfg
 	onLand.AllowFerries = new(false)
-	cfg, err := routing.BuildCostConfig(onLand)
+	cfg, err := routing.RouteCosts(onLand, req.IgnorePathBans)
 	if err != nil {
 		slog.Error("suggest routes: BuildCostConfig failed", "error", err, "profile", profileCfg.Profile)
 		return nil, routing.ProfileConfig{}, routeSuggestionFailed("failed to build cost config")
@@ -624,7 +626,7 @@ func ascentTargetAchieved(req RouteSuggestionRequest, ascentM float64) bool {
 }
 
 // newRouteSuggestion describes a selected route in the response.
-func newRouteSuggestion(variant int, settings routing.ProfileConfig, req RouteSuggestionRequest, lr LabeledRoute, summits []database.PassedSummit) RouteSuggestion {
+func newRouteSuggestion(variant int, settings routing.ProfileConfig, req RouteSuggestionRequest, lr LabeledRoute, summits []database.PassedSummit, cfg *routing.CostConfig) RouteSuggestion {
 	c := lr.Candidate
 	merged := c.Merged
 
@@ -640,6 +642,7 @@ func newRouteSuggestion(variant int, settings routing.ProfileConfig, req RouteSu
 		Profile:                settings.Profile,
 		ProfileID:              req.ProfileID,
 		ProfileConfig:          settings,
+		IgnoredPathBansM:       merged.IgnoredPathBansM(cfg),
 		ViaPoint:               [2]float64{c.ViaLon, c.ViaLat},
 		VariantID:              lr.VariantID,
 		VariantLabelKey:        lr.VariantLabelKey,

@@ -85,6 +85,7 @@ func (ecf EdgeCostFactors) CostMin() float32 {
 // CostConfig holds the routing cost configuration.
 // EdgeCost is a closure created from the sport profile.
 type CostConfig struct {
+	changedUse func(tags1, tags2 uint64) bool
 	// Elevation Hysteresis
 	UphillCost        float32
 	DownhillCost      float32

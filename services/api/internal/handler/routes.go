@@ -295,13 +295,29 @@ func validateRouteSettings(route *model.PlannedRoute, previous json.RawMessage) 
 	}
 	var settings struct {
 		routing.ProfileConfig
-		ProfileID string `json:"profile_id,omitempty"`
+		ProfileID      string          `json:"profile_id,omitempty"`
+		IgnorePathBans json.RawMessage `json:"ignore_path_bans"`
+		IgnoredMetres  json.RawMessage `json:"ignored_path_bans_m"`
 	}
 	if err := json.Unmarshal(raw, &settings); err != nil {
 		return errors.New("invalid routing profile settings")
 	}
 	if settings.Profile == "" || settings.Profile != route.Profile {
 		return errors.New("routing profile settings must match the route profile")
+	}
+	if flag := string(settings.IgnorePathBans); flag != "" && flag != "true" && flag != "false" {
+		return errors.New("invalid path closure setting")
+	}
+	if settings.IgnoredMetres != nil {
+		var lengths []*float64
+		if json.Unmarshal(settings.IgnoredMetres, &lengths) != nil || lengths == nil {
+			return errors.New("invalid path closure distances")
+		}
+		for _, m := range lengths {
+			if m == nil || *m < 0 {
+				return errors.New("invalid path closure distance")
+			}
+		}
 	}
 	return routing.ValidateProfileConfig(settings.ProfileConfig)
 }

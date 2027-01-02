@@ -112,6 +112,44 @@ for _, tags in ipairs({{highway='motorway'}, {highway='motorway_link'}, {highway
     assert(check_road(tags, {}).highway == tags.highway, 'a road for motor traffic is no ferry')
 end
 
+-- A route tag may also appear on a way that looks like a path. Neither
+-- copy of a ferry nor a path with an uncertain direction may be released.
+for _, row in ipairs(process(osm2pgsql.process_way, {highway='path', route='ferry', bicycle='no'})) do
+    assert(not (row.tags and row.tags.ban_candidate))
+end
+for _, key in ipairs({'oneway', 'oneway:bicycle', 'oneway:vehicle', 'vehicle:backward'}) do
+    local row = check_road({highway='path', access='no', [key]='unclear'}, {})
+    assert(not (row.tags and row.tags.ban_candidate))
+end
+
+-- Descriptive details may accompany a ban. Always check the values too.
+local described = {
+    highway='path', bicycle='no', horse='no', motor_vehicle='no', motorcar='no',
+    motorcycle='no', ski='no', snowmobile='no', dog='leashed', lit='yes',
+    segregated='no', wheelchair='yes', surface='unpaved', incline='up',
+    ['mtb:scale']='1+', ['mtb:scale:uphill']='2-', check_date='2024-01-02',
+    ['check_date:surface']='2024-01-03',
+}
+local candidate = check_road(described, {})
+assert(candidate.tags and candidate.tags.ban_candidate == '1', 'expected a simple ban')
+for key, value in pairs({
+    note='reason', description='reason', operator='group', ownership='private',
+    access='customers', foot='destination', vehicle='customers',
+    horse='private', motor_vehicle='private', motorcar='private', motorcycle='private',
+    lit='limited', segregated='unknown', incline='steep', ['mtb:scale']='1+;unknown',
+    check_date='sometimes', ['access:conditional']='no @ (winter)', bridge='yes',
+    ['check_date:construction']='2024-01-01', informal='yes',
+}) do
+    local row = check_road({highway='track', bicycle='no', [key]=value}, {})
+    assert(not (row.tags and row.tags.ban_candidate), key)
+end
+
+local plain = {highway='track', vehicle='no', width='2.5', surface='gravel'}
+assert(check_road(plain, {}).tags.ban_candidate == '1')
+load_importer('SKADIA_IMPORT_WAYS')
+assert(check_road(plain, {}).tags.ban_candidate == '1')
+load_importer()
+
 -- Bridges and tunnels may name their kind.
 check_road({highway='path', bridge='viaduct'}, {bridge=true, tunnel=false})
 check_road({highway='path', tunnel='building_passage'}, {bridge=false, tunnel=true})

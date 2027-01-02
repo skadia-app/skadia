@@ -82,6 +82,28 @@ type RouteResult struct {
 	ApproachToProfile []ElevationPoint `json:"-"`
 }
 
+// IgnoredPathBansM includes partial ways and all legs but no approaches.
+// Only the aggregate leaves the router. A zero distinguishes a calculation
+// that used the option without encountering a ban from an ordinary request.
+func (r *RouteResult) IgnoredPathBansM(cfg *CostConfig) *float64 {
+	if !cfg.IgnoresPathBans() {
+		return nil
+	}
+	var metres float64
+	// A segment starts at its first way. All its ways share the access,
+	// type and surface used by the profile. Skip intermediate approaches.
+	i := 0
+	for _, s := range r.Segments {
+		for i < len(r.EdgeCoordStart) && r.EdgeCoordStart[i] < s.FromIdx {
+			i++
+		}
+		if i < len(r.EdgeCoordStart) && r.EdgeCoordStart[i] == s.FromIdx && cfg.changedUse(r.EdgeTags1[i], r.EdgeTags2[i]) {
+			metres += s.ToDistM - s.FromDistM
+		}
+	}
+	return &metres
+}
+
 // AvgFlat returns the distance-weighted average flat cost factor of this route.
 func (r *RouteResult) AvgFlat() float32 {
 	if r.DistSum == 0 {

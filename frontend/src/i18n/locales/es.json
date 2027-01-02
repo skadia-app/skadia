@@ -15820,7 +15820,7 @@
       "derivedOutdated": "Datos derivados desactualizados"
     },
     "hints": {
-      "olderContent": "Esta zona aún no se ha importado con la versión actual. Una nueva importación incorpora más detalles para planificar rutas, por ejemplo rotondas, caminos cerrados, plazas y normas de los ferris.",
+      "olderContent": "Esta zona aún no se ha importado con la versión actual. Una nueva importación incorpora las normas de los ferris y permite distinguir las prohibiciones para bicicletas en caminos de los cierres para todo el mundo.",
       "olderRoutingData": "Los datos de enrutamiento de esta zona se generaron con una versión anterior. Una reconstrucción aprovecha más los datos cartográficos, por ejemplo firmes, grados de BTT y puentes. Puede tardar varias horas y no empieza por sí sola.",
       "autoOff": "actualizaciones automáticas desactivadas",
       "scheduleOff": "actualizaciones automáticas desactivadas (programación desactivada)",

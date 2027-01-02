@@ -139,7 +139,8 @@ const (
 	// 1: surfaces, trail grades, bridges, access, trail routes, one-way paths.
 	// 2: roundabouts, closed roads and more one-way rules, from a new import.
 	// 3: one-way ferries and those closed to vehicles, from a new import.
-	ContentVersion uint16 = 3
+	// 4: distinguish bike bans on paths from other restrictions, from a new import.
+	ContentVersion uint16 = 4
 	HeaderSize     int    = 64
 	EleChunkSize   uint32 = 65536
 )
