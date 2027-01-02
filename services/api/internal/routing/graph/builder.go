@@ -82,15 +82,7 @@ func BuildFromWays(ways []RawWay, elevations []int32) *Graph {
 
 	if len(elevations) >= int(g.NodeCount) {
 		copy(g.NodeEle, elevations[:g.NodeCount])
-
-		isBridge := make([]bool, g.NodeCount)
-		for _, e := range topo.Edges {
-			if e.Tags.Bridge || e.Tags.Tunnel {
-				isBridge[e.From] = true
-				isBridge[e.To] = true
-			}
-		}
-		InterpolateMissing(g.NodeEle, isBridge)
+		finishElevations(g, nil)
 	}
 
 	g = PruneWCC(g, 100)
@@ -219,6 +211,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, outputPath string,
 
 		report("elevation_edges", 0)
 		SampleEdgeElevationProfilesFromReader(demReader, g)
+		finishElevations(g, bbox)
 		report("elevation_edges", 100)
 	} else {
 		slog.Info("no DEM reader provided, skipping elevation",
