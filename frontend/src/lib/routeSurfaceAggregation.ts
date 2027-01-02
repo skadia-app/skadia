@@ -1,8 +1,11 @@
+import type { RouteSegment } from '@/api/routes'
 import { haversineM } from '@/lib/geoUtils'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export interface RouteSubSegment {
+  walking_min_per_km?: number
+  ascent_m_per_km?: number
   from_idx: number
   to_idx: number
   from_dist_m?: number // NEW — optional for backward-compat with pre-Phase-1 DB entries
@@ -17,6 +20,59 @@ export interface RouteSubSegment {
   mtb_scale_uphill?: string
   via_ferrata_scale?: string
   trail_visibility?: string
+}
+
+// Typical recreational speeds on level ground and sustained climbing rates.
+// Allow less progress with luggage or on technical terrain. Descents get no
+// speed bonus because the route does not tell us how fast they can be ridden.
+const ridingRates: Record<string, { kmPerHour: number; climbMPerHour: number }> = {
+  mtb: { kmPerHour: 12, climbMPerHour: 500 },
+  trekking: { kmPerHour: 18, climbMPerHour: 450 },
+  gravel: { kmPerHour: 20, climbMPerHour: 600 },
+  road: { kmPerHour: 25, climbMPerHour: 750 },
+}
+
+function minutesPerKm(way: RouteSubSegment, profile: string) {
+  if (profile === 'hiking' || way.highway === 'steps') return way.walking_min_per_km
+  const ascent = way.ascent_m_per_km
+  if (ascent == null || ascent < 0) return
+  const rate = ridingRates[profile]
+  // Horizontal and vertical progress happen together. The slower component
+  // dominates without a sudden change of pace at a particular gradient.
+  return 60 * Math.hypot(1 / rate.kmPerHour, ascent / rate.climbMPerHour)
+}
+
+type TimedLeg = Pick<RouteSegment, 'mode' | 'distance_m' | 'total_distance_m' | 'sub_segments' | 'geometry'>
+
+function legMinutes(leg: TimedLeg, profile: string) {
+  if (leg.mode !== 'routed' || !leg.sub_segments?.length) return
+  let covered = 0
+  let duration = 0
+  let last = 0
+  for (const way of leg.sub_segments) {
+    const { from_dist_m: start, to_dist_m: end } = way
+    const pace = minutesPerKm(way, profile)
+    if (start == null || end == null || end < start || !pace || pace <= 0) return
+    if (way.from_idx !== last) return
+    last = way.to_idx
+    const distance = end - start
+    duration += distance * pace
+    covered += distance
+  }
+  if (covered <= 0 || (leg.geometry && last !== leg.geometry.coordinates.length - 1)) return
+
+  return ((duration / covered) * (leg.total_distance_m ?? leg.distance_m)) / 1000
+}
+
+export function estimatedRouteMinutes(legs: readonly TimedLeg[], profile: string): number | undefined {
+  if (profile !== 'hiking' && !Object.hasOwn(ridingRates, profile)) return
+  let minutes = 0
+  for (const leg of legs) {
+    const duration = legMinutes(leg, profile)
+    if (duration == null) return
+    minutes += duration
+  }
+  return minutes > 0 && Number.isFinite(minutes) ? Math.max(1, Math.round(minutes)) : undefined
 }
 
 export interface RouteSurfaceData {

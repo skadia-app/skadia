@@ -3173,7 +3173,7 @@
       "noRouteDescription": "Zwischen den Wegpunkten gibt es keinen Weg im Netzwerk.",
       "createOffroadSegment": "Offroad-Segment anlegen",
       "distance": "Distanz",
-      "estimatedTime": "Zeit (est.)",
+      "estimatedTime": "Geschätzte Zeit",
       "ascent": "Aufstieg",
       "descent": "Abstieg",
       "showHeatmap": "Heatmap anzeigen",

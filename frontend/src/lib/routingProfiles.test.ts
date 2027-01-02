@@ -1,3 +1,4 @@
+import { estimatedRouteMinutes } from './routeSurfaceAggregation'
 import { describe, expect, it } from 'vitest'
 import type { ProfileDefaultsResponse } from '@/api/routes'
 import { readProfileConfig, sameProfile, withProfileValue, type ProfileConfig } from './routingProfiles'
@@ -67,4 +68,65 @@ it('retains individual known filters from newer profiles', () => {
   expect(
     readProfileConfig({ profile: 'mtb', modifier_filters: { is_electric: false, future: true, is_indoor: 1 } }, 'mtb'),
   ).toEqual({ profile: 'mtb', modifier_filters: { is_electric: false } })
+})
+
+describe('route duration', () => {
+  const leg = {
+    mode: 'routed' as const,
+    distance_m: 1000,
+    sub_segments: [
+      {
+        from_idx: 0,
+        to_idx: 1,
+        highway: 'track',
+        surface: 'gravel',
+        from_dist_m: 0,
+        to_dist_m: 1000,
+        walking_min_per_km: 12,
+        ascent_m_per_km: 0,
+      },
+    ],
+  }
+  it('adds legs before rounding and scales the baseline by profile', () => {
+    expect(estimatedRouteMinutes([leg, leg], 'hiking')).toBe(24)
+    expect(estimatedRouteMinutes([leg, leg], 'mtb')).toBeLessThan(24)
+  })
+  it.each([
+    ['mtb', 50, 130],
+    ['trekking', 33, 137],
+    ['gravel', 30, 104],
+    ['road', 24, 84],
+  ] as const)('estimates ten kilometres by %s on flats, climbs and descents', (profile, flat, uphill) => {
+    const estimate = (ascent: number, walking: number) =>
+      estimatedRouteMinutes(
+        [
+          {
+            ...leg,
+            distance_m: 10000,
+            sub_segments: [
+              { ...leg.sub_segments[0], to_dist_m: 10000, walking_min_per_km: walking, ascent_m_per_km: ascent },
+            ],
+          },
+        ],
+        profile,
+      )
+    expect(estimate(0, 12)).toBe(flat)
+    expect(estimate(100, 16.9)).toBe(uphill)
+    expect(estimate(0, 10)).toBe(flat)
+  })
+  it('never shows a partial estimate', () => {
+    expect(estimatedRouteMinutes([], 'hiking')).toBeUndefined()
+    expect(
+      estimatedRouteMinutes(
+        [{ ...leg, sub_segments: [{ ...leg.sub_segments[0], ascent_m_per_km: undefined }] }],
+        'road',
+      ),
+    ).toBeUndefined()
+    const old = { ...leg.sub_segments[0], walking_min_per_km: undefined }
+    expect(estimatedRouteMinutes([{ ...leg, sub_segments: [old] }], 'hiking')).toBeUndefined()
+    const partial = { ...leg.sub_segments[0], from_idx: 1, to_idx: 2 }
+    expect(estimatedRouteMinutes([{ ...leg, sub_segments: [partial] }], 'hiking')).toBeUndefined()
+    expect(estimatedRouteMinutes([leg, { ...leg, sub_segments: [] }], 'hiking')).toBeUndefined()
+    expect(estimatedRouteMinutes([{ ...leg, mode: 'offroad' }], 'hiking')).toBeUndefined()
+  })
 })

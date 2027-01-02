@@ -3173,7 +3173,7 @@
       "noRouteDescription": "Il n'existe aucun chemin dans le réseau entre les points de passage.",
       "createOffroadSegment": "Créer un segment offroad",
       "distance": "Distance",
-      "estimatedTime": "Temps (est.)",
+      "estimatedTime": "Durée estimée",
       "ascent": "Montée",
       "descent": "Descente",
       "showHeatmap": "Afficher Heatmap",

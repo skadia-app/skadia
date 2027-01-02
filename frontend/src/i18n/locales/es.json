@@ -3173,7 +3173,7 @@
       "noRouteDescription": "No hay ningún camino de red entre los waypoints.",
       "createOffroadSegment": "Crear segmento offroad",
       "distance": "Distancia",
-      "estimatedTime": "Tiempo (est.)",
+      "estimatedTime": "Tiempo estimado",
       "ascent": "Ascenso",
       "descent": "Descenso",
       "showHeatmap": "Mostrar Heatmap",

@@ -3173,7 +3173,7 @@
       "noRouteDescription": "Non esiste un percorso di rete tra i waypoint.",
       "createOffroadSegment": "Crea segmento offroad",
       "distance": "Distanza",
-      "estimatedTime": "Tempo (stim.)",
+      "estimatedTime": "Tempo stimato",
       "ascent": "Salita",
       "descent": "Discesa",
       "showHeatmap": "Mostra Heatmap",
@@ -3341,7 +3341,7 @@
         },
         "allow_steps": {
           "label": "Consenti scale",
-          "hint": "In bici, le scale richiedono di portare la bici a mano."
+          "hint": "In bici, le scale richiedono di portare la bici in spalla."
         },
         "allow_ferries": {
           "label": "Consenti traghetti"
