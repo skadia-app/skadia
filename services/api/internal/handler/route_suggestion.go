@@ -24,11 +24,11 @@ import (
 
 // LandscapePreferences holds per-dimension landscape preference weights (0–10).
 type LandscapePreferences struct {
-	Forest     int `json:"forest"`      // 0-10
-	Water      int `json:"water"`       // 0-10 (uses RiverProximity including lakes)
-	Protected  int `json:"protected"`   // 0-10
-	LowNoise   int `json:"low_noise"`   // 0-10
-	LowTraffic int `json:"low_traffic"` // 0-10
+	Forest     int      `json:"forest"`      // 0-10
+	Water      int      `json:"water"`       // 0-10 (uses RiverProximity including lakes)
+	Protected  int      `json:"protected"`   // 0-10
+	LowNoise   *float32 `json:"low_noise"`   // 0-10
+	LowTraffic *float32 `json:"low_traffic"` // 0-10
 }
 
 // profileMap maps incoming profile names to BadRouter profile names.
@@ -126,9 +126,9 @@ type RouteSuggestionRequest struct {
 	LandscapePrefs *LandscapePreferences `json:"landscape_prefs,omitempty"`
 	// SurfaceTendency selects a surface-type preset: "trails", "forest_roads", "paved", or "mixed".
 	SurfaceTendency string `json:"surface_tendency,omitempty"`
-	// MaxSacScale overrides the profile's SAC difficulty limit (0–6).
+	// MaxSacScale overrides the profile's SAC difficulty limit (0–6, -1 removes the limit).
 	MaxSacScale *int `json:"max_sac_scale,omitempty"`
-	// MaxMtbScale overrides the profile's MTB difficulty limit (0–5).
+	// MaxMtbScale overrides the profile's MTB difficulty limit (0–5, -1 removes the limit).
 	MaxMtbScale *int `json:"max_mtb_scale,omitempty"`
 	// Ascent targeting
 	TargetAscentM      *float64 `json:"target_ascent_m,omitempty"`
@@ -369,14 +369,18 @@ func normalizeSuggestionRequest(req *RouteSuggestionRequest) error {
 	if req.TargetDistanceM <= 0 {
 		req.TargetDistanceM = 10000 // default 10 km
 	}
-	switch req.SurfaceTendency {
-	case "", "trails", "forest_roads", "mixed", "paved":
-	default:
+	if !routing.ValidSurfaceTendency(req.SurfaceTendency) {
 		return badRouteSuggestionRequest("surface_tendency must be one of: trails, forest_roads, mixed, paved")
 	}
 
 	if lp := req.LandscapePrefs; lp != nil {
-		for _, weight := range []*int{&lp.Forest, &lp.Water, &lp.Protected, &lp.LowNoise, &lp.LowTraffic} {
+		for _, weight := range []*int{&lp.Forest, &lp.Water, &lp.Protected} {
+			*weight = max(0, min(*weight, 10))
+		}
+		for _, weight := range []*float32{lp.LowNoise, lp.LowTraffic} {
+			if weight == nil {
+				continue
+			}
 			*weight = max(0, min(*weight, 10))
 		}
 	}
@@ -395,12 +399,21 @@ func (h *Handler) suggestionCostConfig(ctx context.Context, userID string, req R
 		return nil, routing.ProfileConfig{}, err
 	}
 	if req.MaxSacScale != nil {
-		profileCfg.MaxSacScale = new(max(0, min(*req.MaxSacScale, 6)))
+		profileCfg.MaxSacScale = new(max(-1, min(*req.MaxSacScale, 6)))
 	}
 	if req.MaxMtbScale != nil {
-		profileCfg.MaxMtbScale = new(max(0, min(*req.MaxMtbScale, 5)))
+		profileCfg.MaxMtbScale = new(max(-1, min(*req.MaxMtbScale, 5)))
 	}
 	routing.ApplySurfaceTendency(&profileCfg, req.SurfaceTendency)
+	if prefs := req.LandscapePrefs; prefs != nil {
+		apply := func(target **float32, value *float32) {
+			if value != nil {
+				*target = new(*value / 10)
+			}
+		}
+		apply(&profileCfg.NoisePenalty, prefs.LowNoise)
+		apply(&profileCfg.TrafficPenalty, prefs.LowTraffic)
+	}
 
 	cfg, err := routing.BuildCostConfig(profileCfg)
 	if err != nil {

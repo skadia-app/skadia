@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"reflect"
 	"regexp"
 	"slices"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
+	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -152,13 +154,13 @@ func TestSuggestRoutesForUser_NormalizesRequest(t *testing.T) {
 		t.Errorf("50 variants asked for: %d suggestions, want at most 5", len(got))
 	}
 
-	prefs := &LandscapePreferences{Forest: -1, Water: 11, Protected: 5, LowNoise: 10, LowTraffic: 100}
+	prefs := &LandscapePreferences{Forest: -1, Water: 11, Protected: 5, LowNoise: new(float32(10)), LowTraffic: new(float32(100))}
 	sac, mtb := 9, -1
 	mustSuggest(t, h, "", suggestionRequest(func(r *RouteSuggestionRequest) {
 		r.LandscapePrefs, r.MaxSacScale, r.MaxMtbScale = prefs, &sac, &mtb
 	}))
-	if want := (LandscapePreferences{Water: 10, Protected: 5, LowNoise: 10, LowTraffic: 10}); *prefs != want {
-		t.Errorf("landscape preferences = %+v, want %+v", *prefs, want)
+	if got := [5]float32{float32(prefs.Forest), float32(prefs.Water), float32(prefs.Protected), *prefs.LowNoise, *prefs.LowTraffic}; got != [5]float32{0, 10, 5, 10, 10} {
+		t.Errorf("landscape preferences = %v", got)
 	}
 	if sac != 9 || mtb != -1 {
 		t.Errorf("grades of the caller changed to %d and %d", sac, mtb)
@@ -493,6 +495,86 @@ func TestSuggestedProfileSettings(t *testing.T) {
 		}
 		if err != nil || json.Unmarshal(raw, &result) != nil || result.Config.TurnCost == nil || *result.Config.TurnCost != 9 || result.Config.MaxSacScale == nil || *result.Config.MaxSacScale != 1 {
 			t.Fatalf("suggestion config: %+v", result.Config)
+		}
+	}
+}
+
+func TestLandscapeSliderCosts(t *testing.T) {
+	h := &Handler{}
+	cases := map[string]graph.RawEnrichment{
+		"low_noise":   {NoiseScore: 80},
+		"low_traffic": {TrafficClass: 5},
+	}
+	fields := reflect.TypeFor[LandscapePreferences]()
+	for field := range fields.Fields() {
+		key := field.Tag.Get("json")
+		// The three coverage sliders do not override the routing profile.
+		if key == "forest" || key == "water" || key == "protected" {
+			continue
+		}
+		exposure, ok := cases[key]
+		if !ok {
+			t.Fatalf("missing direction check for %s", key)
+		}
+		for _, profile := range routing.ValidProfileNames {
+			t.Run(profile+"/"+key, func(t *testing.T) {
+				var prior float32
+				for _, weight := range []int{0, 5, 10} {
+					raw, _ := json.Marshal(map[string]int{key: weight})
+					req := RouteSuggestionRequest{Profile: profile}
+					if err := json.Unmarshal(raw, &req.LandscapePrefs); err != nil {
+						t.Fatal(err)
+					}
+					cfg, p, err := h.suggestionCostConfig(t.Context(), "", req)
+					if err != nil {
+						t.Fatal(err)
+					}
+					replay, err := routing.BuildCostConfig(p)
+					if err != nil {
+						t.Fatal(err)
+					}
+					cost := func(e graph.RawEnrichment) float32 {
+						tags1, tags2 := uint64(graph.HighwayResidential), graph.EncodeEnrichmentTags(&e)
+						got := cfg.EdgeCost(tags1, tags2)
+						if replay.EdgeCost(tags1, tags2) != got {
+							t.Error("setting not preserved")
+						}
+						return got.Flat
+					}
+					delta := cost(exposure) - cost(graph.RawEnrichment{})
+					if weight == 0 && delta != 0 || weight > 0 && delta <= prior {
+						t.Errorf("at %d: preference margin %v after %v", weight, delta, prior)
+					}
+					prior = delta
+				}
+			})
+		}
+	}
+}
+
+func TestSuggestionDifficultyExplicitLimits(t *testing.T) {
+	h := &Handler{}
+	for _, profile := range routing.ValidProfileNames {
+		for _, limit := range []int{-1, 0, 1} {
+			req := RouteSuggestionRequest{Profile: profile, MaxMtbScale: &limit, MaxSacScale: &limit}
+			cfg, p, err := h.suggestionCostConfig(t.Context(), "", req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := json.Marshal(p)
+			var saved routing.ProfileConfig
+			if err := json.Unmarshal(raw, &saved); err != nil {
+				t.Fatal(err)
+			}
+			if saved.MaxMtbScale == nil || *saved.MaxMtbScale != limit || saved.MaxSacScale == nil || *saved.MaxSacScale != limit || routing.ValidateProfileConfig(saved) != nil {
+				t.Errorf("%s limit %d: %s", profile, limit, raw)
+			}
+			for _, tags := range []graph.RawTags{{Highway: "cycleway", SacScale: "hiking"}, {Highway: "cycleway", MtbScale: "1"}} {
+				flat := cfg.EdgeCost(graph.EncodeOSMTags(&tags), 0).Flat
+				if (flat >= 10_000) != (limit == 0) {
+					t.Errorf("%s limit %d for %+v: %v", profile, limit, tags, flat)
+				}
+			}
 		}
 	}
 }
