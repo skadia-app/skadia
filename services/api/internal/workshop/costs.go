@@ -54,6 +54,7 @@ type CurrencyCost struct {
 // Undated lists the charges a bounded report cannot place in its period.
 // They are shown for review apart from Postings and never affect Totals.
 type CostReport struct {
+	incomplete       map[string]map[CostIssueCode]int
 	Totals           []CurrencyCost `json:"totals"`
 	Postings         []CostPosting  `json:"postings"`
 	Undated          []CostPosting  `json:"undated"`
@@ -96,7 +97,16 @@ func (l Ledger) costReport(q CostQuery, counters map[Metric]Counter) CostReport 
 		Totals: []CurrencyCost{}, Postings: []CostPosting{}, Undated: []CostPosting{}, RelatedPurchases: []CostPosting{}, Issues: []CostIssue{},
 	}
 	amounts := make(map[string]*big.Rat)
-	incomplete := make(map[string]bool)
+	block := func(currency string, code CostIssueCode) {
+		key := currencyKey(currency)
+		if out.incomplete == nil {
+			out.incomplete = make(map[string]map[CostIssueCode]int)
+		}
+		if out.incomplete[key] == nil {
+			out.incomplete[key] = map[CostIssueCode]int{}
+		}
+		out.incomplete[key][code]++
+	}
 	reviewReceipts := make(map[string]bool)
 	related := make(map[string]bool, len(q.RelatedParts))
 	for _, id := range q.RelatedParts {
@@ -106,7 +116,7 @@ func (l Ledger) costReport(q CostQuery, counters map[Metric]Counter) CostReport 
 	addIssue := func(p CostPosting, code CostIssueCode, blocksTotal bool) {
 		out.Issues = append(out.Issues, CostIssue{PostingID: p.ID, Code: code})
 		if blocksTotal {
-			incomplete[currencyKey(p.Currency)] = true
+			block(p.Currency, code)
 		}
 	}
 
@@ -177,17 +187,47 @@ func (l Ledger) costReport(q CostQuery, counters map[Metric]Counter) CostReport 
 	}
 	for _, id := range slices.Sorted(maps.Keys(reviewReceipts)) {
 		out.Issues = append(out.Issues, CostIssue{ReceiptID: id, Code: CostIssueAmbiguousReceipt})
-		incomplete[currencyKey(l.receipts[id].Currency)] = true
+		block(l.receipts[id].Currency, CostIssueAmbiguousReceipt)
 	}
 
 	for _, code := range slices.Sorted(maps.Keys(amounts)) {
 		amount := amounts[code]
-		total := CurrencyCost{Currency: code, Amount: costDecimal(amount, 18), Complete: !incomplete[""] && !incomplete[code]}
+		total := CurrencyCost{Currency: code, Amount: costDecimal(amount, 18), Complete: out.incomplete[""] == nil && out.incomplete[code] == nil}
 		if total.Complete {
 			total.PerKm = costRate(amount, counters[DistanceM], 1000)
 			total.PerMovingHour = costRate(amount, counters[MovingTimeS], 3600)
 		}
 		out.Totals = append(out.Totals, total)
+	}
+	return out
+}
+
+// IncompleteReasons counts the issues that prevented a complete sum.
+// Issues without a known currency affect every displayed total.
+func (r CostReport) IncompleteReasons(currency string) map[CostIssueCode]int {
+	counts := map[CostIssueCode]int{}
+	maps.Copy(counts, r.incomplete[""])
+	if currency != "" {
+		for code, n := range r.incomplete[currency] {
+			counts[code] += n
+		}
+	}
+	return counts
+}
+
+// IncompleteCurrencies also includes currencies without a single known price.
+// Leave their sums absent, even when another currency has a known total.
+func (r CostReport) IncompleteCurrencies() map[string]map[CostIssueCode]int {
+	out := map[string]map[CostIssueCode]int{}
+	for code := range r.incomplete {
+		if code != "" {
+			out[code] = r.IncompleteReasons(code)
+		}
+	}
+	for _, total := range r.Totals {
+		if !total.Complete && out[total.Currency] == nil {
+			out[total.Currency] = r.IncompleteReasons(total.Currency)
+		}
 	}
 	return out
 }

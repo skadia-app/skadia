@@ -39,7 +39,9 @@ func (p Projection) current(t Target) Target {
 	return t
 }
 
-// holder also follows a gear that was converted to a part.
+// Holder resolves historical references through merges and gear conversions.
+func (p Projection) Holder(t Target) Target { return p.holder(t) }
+
 func (p Projection) holder(t Target) Target {
 	t = p.current(t)
 	if id := p.Redirects[t.ID]; t.Kind == GearTarget && id != "" {

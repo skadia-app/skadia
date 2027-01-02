@@ -49,6 +49,10 @@ func validateWorkshopCostDocuments(ctx context.Context, q Querier, userID string
 // loadReceiptDocuments reads which receipts among ids no longer exist and
 // the display names of the others: their title, else the uploaded file name.
 func loadReceiptDocuments(ctx context.Context, q Querier, userID string, ids []string) (deleted map[string]bool, titles map[string]string, err error) {
+	return receiptDocuments(ctx, q, userID, ids, true)
+}
+
+func receiptDocuments(ctx context.Context, q Querier, userID string, ids []string, withTitles bool) (deleted map[string]bool, titles map[string]string, err error) {
 	if len(ids) == 0 {
 		return nil, nil, nil
 	}
@@ -60,7 +64,11 @@ func loadReceiptDocuments(ctx context.Context, q Querier, userID string, ids []s
 			documents[i] = &parsed
 		}
 	}
-	rows, err := q.Query(ctx, `SELECT r.ref,d.id IS NULL,coalesce(nullif(btrim(d.title),''),nullif(btrim(d.original_filename),''),'')
+	titleSQL := `''`
+	if withTitles {
+		titleSQL = `coalesce(nullif(btrim(d.title),''),nullif(btrim(d.original_filename),''),'')`
+	}
+	rows, err := q.Query(ctx, `SELECT r.ref,d.id IS NULL,`+titleSQL+`
  FROM unnest($2::text[],$3::uuid[]) r(ref,document) LEFT JOIN gear_documents d ON d.user_id=$1 AND d.id=r.document`, userID, ids, documents)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read receipts: %w", err)
