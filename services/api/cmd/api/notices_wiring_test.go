@@ -56,6 +56,20 @@ func (l localReports) Load(context.Context, time.Time, string) (geonotice.Loaded
 	}}}, nil
 }
 
+type localWarnings struct{ terms geonotice.Terms }
+
+func (l localWarnings) Fetch(context.Context, string) (geonotice.Snapshot, error) {
+	start := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	return geonotice.Snapshot{Produced: time.Now().UTC(), Entries: []geonotice.Entry{{
+		ID: "synthetic-warning", License: l.terms.Licenses[0].License, Publisher: geonotice.Party{ID: l.terms.Key, Name: l.terms.Name},
+		Notice: &geonotice.Notice{Kind: geonotice.KindWeather, Reason: geonotice.ReasonOther, Activities: []string{},
+			Names: map[string]string{}, Descriptions: map[string]string{}, From: start, Until: start.AddDate(200, 0, 0), Zone: "UTC", UpdatedAt: start,
+			Weather: &geonotice.Warning{Level: 2, Severity: "Moderate", Event: "Synthetic wind", Published: start, Language: "en"},
+			Areas:   []geonotice.Area{{Geometry: orb.Polygon{{{11, 47}, {12, 47}, {12, 48}, {11, 47}}}, Elevation: &geonotice.Elevation{}}},
+		},
+	}}}, nil
+}
+
 // localNoticeTasks replaces geoNoticeTasks in a server that a test starts:
 // the tasks ask no service, and run only when the test starts them.
 func localNoticeTasks(maps *pgxpool.Pool) []tasks.Definition {
@@ -64,6 +78,9 @@ func localNoticeTasks(maps *pgxpool.Pool) []tasks.Definition {
 		s.Feed = localNotices{}
 		if s.Layer == geonotice.LayerAvalanche {
 			s.Feed = localReports{s.Terms}
+		}
+		if s.Layer == geonotice.LayerWeather {
+			s.Snapshot = localWarnings{s.Terms}
 		}
 		def := s.Task(maps)
 		def.Builtin.RunAtStart = false
@@ -83,6 +100,9 @@ func TestGeoNoticeTasks(t *testing.T) {
 		if source.Layer == geonotice.LayerAvalanche {
 			every, least = 15*time.Minute, 2*time.Hour
 		}
+		if source.Layer == geonotice.LayerWeather {
+			every, least = 3*time.Minute, 9*time.Minute
+		}
 		if def.Hidden || def.Builtin == nil || !def.Builtin.RunAtStart || def.Builtin.Required || def.Builtin.Timing.IntervalSeconds != int(every.Seconds()) {
 			t.Errorf("%s: want a visible task that runs at start and every %s and that admins can switch off: %+v", def.Key, every, def.Builtin)
 		}
@@ -97,7 +117,7 @@ func TestGeoNoticeTasks(t *testing.T) {
 			t.Errorf("%s: the retries end after %s, before a maintenance of a source is over", def.Key, wait)
 		}
 	}
-	if len(cat.All()) != 5 {
+	if len(cat.All()) != 6 {
 		t.Errorf("%d sources have a task", len(cat.All()))
 	}
 }

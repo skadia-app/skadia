@@ -74,6 +74,7 @@ export const JOB_TYPE_LABEL_KEYS: Record<string, string> = {
   'geodata.change_area': 'geodataChangeArea',
   'geodata.offline_map': 'geodataOfflineMap',
   'geo_notices.digitize_the_planet': 'trailClosures',
+  'geo_notices.weather_dwd': 'weatherWarnings',
   'geo_notices.avalanche_euregio': 'avalancheReports',
   'geo_notices.avalanche_carinthia': 'avalancheReports',
   'geo_notices.avalanche_bavaria': 'avalancheReports',

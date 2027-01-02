@@ -425,3 +425,13 @@ answer.last_success time
 # row may change places.
 /api/v1/admin/audit-log.entries set
 /api/v1/admin/audit-log.id number
+
+# Freshness of a current national warning snapshot.
+geo_notice_switches.changed_at time
+geo_notice_sources.next_request_at later 3m
+geo_notice_sources.produced_at time
+geo_notice_sources.loaded_from time
+/api/v1/geo-notices/weather/status.server_time time
+/api/v1/geo-notices/weather/status.tile_state secret
+/api/v1/geo-notices/weather/status.produced time
+/api/v1/geo-notices/weather/status.deadline later 8m

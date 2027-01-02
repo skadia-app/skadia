@@ -241,6 +241,8 @@ required      GET    /api/v1/geo-notices/avalanche/status
 required      GET    /api/v1/geo-notices/avalanche/tiles/{z}/{x}/{y}
 required      GET    /api/v1/geo-notices/status
 required      GET    /api/v1/geo-notices/tiles/{z}/{x}/{y}
+required      GET    /api/v1/geo-notices/weather/status
+required      GET    /api/v1/geo-notices/weather/tiles/{z}/{x}/{y}
 required      GET    /api/v1/geo-notices/{id}
 required      GET    /api/v1/geo/area-map
 required      GET    /api/v1/geo/search
@@ -404,6 +406,7 @@ admin         PATCH  /api/v1/admin/llm-config/{role}/eval-waiver
 admin         PATCH  /api/v1/admin/map-layers/{id}
 admin         PATCH  /api/v1/admin/system-layer-visibility/{key}
 admin         PATCH  /api/v1/admin/task-schedules/{id}
+admin         PATCH  /api/v1/admin/weather-sources/{key}
 required      PATCH  /api/v1/gear/components/{id}/status
 required      PATCH  /api/v1/gear/{id}/review
 required      PATCH  /api/v1/gear/{id}/status
@@ -591,6 +594,7 @@ required      POST   /api/v1/gear/{id}/merge
 required      POST   /api/v1/gear/{id}/merge/preview
 required      POST   /api/v1/gear/{id}/setups
 required      POST   /api/v1/geo-notices/route-closures
+required      POST   /api/v1/geo-notices/weather/at
 required      POST   /api/v1/geodata/requests
 required      POST   /api/v1/governance-scopes
 required      POST   /api/v1/governance-scopes/{id}/bindings

@@ -151,6 +151,7 @@ func mountAdminRoutes(
 		manage.Patch("/map-layers/{id}", h.PatchMapLayer)
 		manage.Delete("/map-layers/{id}", h.DeleteMapLayer)
 		manage.Post("/map-layers/sort", h.BulkSortMapLayers)
+		manage.Patch("/weather-sources/{key}", h.SetWeatherSource)
 		manage.Patch("/system-layer-visibility/{key}", h.PatchSystemLayerVisibility)
 	})
 }

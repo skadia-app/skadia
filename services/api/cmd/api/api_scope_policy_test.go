@@ -105,6 +105,7 @@ func TestAPIScopePolicy_ChiWalkParityAndSecurityInvariants(t *testing.T) {
 	sensitivePrefixes := []string{
 		"/api/v1/admin/users",
 		"/api/v1/admin/settings",
+		"/api/v1/admin/weather-sources",
 		"/api/v1/admin/llm-config",
 		"/api/v1/admin/audit-log",
 		"/api/v1/admin/streams/dedup/apply",
@@ -240,7 +241,7 @@ func TestAPIScopePolicy_ChiWalkParityAndSecurityInvariants(t *testing.T) {
 		}
 	}
 
-	// 7. Geodata: the areas list and the area requests of users are
+	// 7. Geodata: the areas list, area requests and weather warning reads are
 	// session only; a request's rectangle and note never reach an API key.
 	for _, rk := range []middleware.RouteKey{
 		route(http.MethodGet, "/api/v1/geodata/areas"),
@@ -248,6 +249,9 @@ func TestAPIScopePolicy_ChiWalkParityAndSecurityInvariants(t *testing.T) {
 		route(http.MethodGet, "/api/v1/geodata/requests"),
 		route(http.MethodPost, "/api/v1/geodata/requests"),
 		route(http.MethodDelete, "/api/v1/geodata/requests/{id}"),
+		route(http.MethodGet, "/api/v1/geo-notices/weather/status"),
+		route(http.MethodGet, "/api/v1/geo-notices/weather/tiles/{z}/{x}/{y}"),
+		route(http.MethodPost, "/api/v1/geo-notices/weather/at"),
 	} {
 		if _, ok := validRoutes[rk]; !ok {
 			t.Errorf("user geodata route %s %s is not registered", rk.Method, rk.Pattern)

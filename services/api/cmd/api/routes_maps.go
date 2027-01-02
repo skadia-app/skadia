@@ -38,6 +38,10 @@ func mountMapRoutes(r chi.Router, authRL *middleware.RateLimiter, h *handler.Han
 	r.With(noticeTileRL).Get("/geo-notices/avalanche/tiles/{z}/{x}/{y}", h.GetAvalancheTile)
 	r.Get("/geo-notices/avalanche/report", h.GetAvalancheReport)
 
+	r.Get("/geo-notices/weather/status", h.GetWeatherStatus)
+	r.With(noticeTileRL).Get("/geo-notices/weather/tiles/{z}/{x}/{y}", h.GetWeatherTile)
+	r.With(middleware.RateLimitPerUserProblem(middleware.NewRateLimiter(shutdownCtx), "weather-point:", 10, 60)).Post("/geo-notices/weather/at", h.WeatherAt)
+
 	// The own map as others see it (session only). Nothing is kept: a change
 	// of a zone or of what is shared counts with the next request.
 	r.Get("/shared-map/summary", h.GetSharedMapSummary)

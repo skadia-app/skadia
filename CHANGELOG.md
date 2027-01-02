@@ -8,6 +8,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- Administrators can turn off German weather warnings under Admin → Map layers. By default the server checks the Deutscher Wetterdienst for warnings every three minutes. The signed-in map can request the source status, warning areas and original texts at a point. Outdated or unverified warnings are withheld.
 - Connected programs can import FIT, GPX and TCX recordings in the background and create planned routes from GPX files. Allow changes to activities or routes for that access. The program can request a one-hour token with `prepare_file_upload`, send each file to `POST /api/v1/mcp/files`, check progress and repeat an import without creating duplicates.
 - Decide under External agents in the AI settings what each connected program may change. When you edit an access, every area says which changes run right away and which wait for you. Waiting changes, for example deleting or merging tags and applying a rule to older activities, appear at the top with what they do and what stays. You approve or decline them there, and a notification points to them. The history shows what programs changed or wanted to change.
 - The assistant shows what triggers a rule and which fields a change affects in your language, and says that a rule changes only the matching activities of a selection. It also says when a rule can change activities that existed before it.

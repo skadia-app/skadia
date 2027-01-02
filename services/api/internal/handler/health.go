@@ -122,6 +122,7 @@ type Handler struct {
 	GeoNotices geonotice.Reader
 	// AvalancheReports reads the notices that are avalanche reports.
 	AvalancheReports geonotice.Reader
+	WeatherWarnings  geonotice.Reader
 
 	// Geodata serves the geodata areas (admin API and the user list); nil
 	// answers 503 on those routes.

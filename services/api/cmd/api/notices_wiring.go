@@ -13,7 +13,8 @@ import (
 
 // geoNoticeSources returns the sources of notices that Skadia knows.
 func geoNoticeSources() []geonotice.Source {
-	return append([]geonotice.Source{geonotice.DigitizeThePlanet(nil, "")}, geonotice.AvalancheReports()...)
+	sources := append([]geonotice.Source{geonotice.DigitizeThePlanet(nil, "")}, geonotice.AvalancheReports()...)
+	return append(sources, geonotice.WeatherWarnings()...)
 }
 
 // geoNoticeReader returns a reader of the notices of one layer of the map.
@@ -40,5 +41,6 @@ func registerGeoNotices(register func(tasks.Definition), h *handler.Handler, db 
 		register(def)
 	}
 	h.GeoNotices = geoNoticeReader(db.Pool, geonotice.LayerClosures)
+	h.WeatherWarnings = geoNoticeReader(db.Pool, geonotice.LayerWeather)
 	h.AvalancheReports = geoNoticeReader(db.Pool, geonotice.LayerAvalanche)
 }

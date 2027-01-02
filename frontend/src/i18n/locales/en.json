@@ -528,6 +528,13 @@
       "bavariaLandslides": "Bavaria: landslides (hazard indication)"
     }
   },
+  "weatherSourceAdmin": {
+    "title": "Weather warnings",
+    "description": "If you pause the schedule, warnings stay visible until they expire or the data becomes stale. “Run now” fetches them once and leaves the schedule paused. Turning the source off hides its warnings for everyone and blocks both scheduled and manual requests. After you turn it back on, warnings appear only after a full download.",
+    "loading": "Loading weather warning sources…",
+    "saveFailed": "Could not save the weather warning source setting.",
+    "error": "Could not load weather warning sources."
+  },
   "mapLayersAdmin": {
     "title": "Map layers (admin)",
     "description": "System-wide tile layers: order, visibility, URL, and capabilities.",
@@ -2027,6 +2034,7 @@
       "activityDerivedRefresh": "Update gear and lift data",
       "geodataOfflineMap": "Offline map",
       "trailClosures": "Trail closures",
+      "weatherWarnings": "Weather warnings",
       "avalancheReports": "Avalanche reports",
       "valueCheck": "Value check",
       "streamRecompute": "Recompute stream data",
@@ -15892,6 +15900,10 @@
       "geo_notices_avalanche_bavaria": {
         "label": "Fetch avalanche reports for Bavaria",
         "description": "Asks for new avalanche reports for Bavaria every 15 minutes and only loads them when something has changed. The services mostly publish at 5 pm. There are no reports in summer; that is not an error. If you switch the task off, the danger levels disappear from the map as soon as their report ends."
+      },
+      "geo_notices_weather_dwd": {
+        "label": "Fetch official weather warnings for Germany",
+        "description": "Checks the German weather service every three minutes. The map hides warnings if a request fails or the data is out of date."
       },
       "geo_notices_avalanche_switzerland": {
         "label": "Fetch avalanche reports for Switzerland",

@@ -528,6 +528,13 @@
       "bavariaLandslides": "Baviera: frane (indicazione di pericolo)"
     }
   },
+  "weatherSourceAdmin": {
+    "title": "Allerte meteo",
+    "description": "Se sospendi la pianificazione, le allerte restano visibili finché non scadono o i dati diventano obsoleti. «Esegui ora» aggiorna le allerte una volta senza riattivare la pianificazione. Se disattivi la fonte, le sue allerte scompaiono per tutti e gli aggiornamenti automatici e manuali vengono bloccati. Dopo la riattivazione le allerte ricompaiono solo al primo download completo.",
+    "loading": "Caricamento delle fonti delle allerte meteo…",
+    "saveFailed": "Impossibile salvare le impostazioni della fonte delle allerte meteo.",
+    "error": "Impossibile caricare le fonti delle allerte meteo."
+  },
   "mapLayersAdmin": {
     "title": "Layer mappa (admin)",
     "description": "Layer tile di sistema: ordine, visibilità, URL e capacità.",
@@ -2027,6 +2034,7 @@
       "activityDerivedRefresh": "Aggiorna dati di attrezzatura e lift",
       "geodataOfflineMap": "Mappa offline",
       "trailClosures": "Chiusure dei sentieri",
+      "weatherWarnings": "Allerte meteo",
       "avalancheReports": "Bollettini valanghe",
       "valueCheck": "Controllo dei valori",
       "streamRecompute": "Ricalcolo dei dati del percorso",
@@ -15892,6 +15900,10 @@
       "geo_notices_avalanche_bavaria": {
         "label": "Recupera i bollettini valanghe della Baviera",
         "description": "Chiede ogni 15 minuti se ci sono nuovi bollettini valanghe per la Baviera e li carica solo se qualcosa è cambiato. I servizi pubblicano per lo più alle 17. In estate non ci sono bollettini: non è un errore. Se disattivi l'operazione, i gradi di pericolo spariscono dalla mappa appena il loro bollettino scade."
+      },
+      "geo_notices_weather_dwd": {
+        "label": "Scarica le allerte meteo ufficiali per la Germania",
+        "description": "Interroga il servizio meteo tedesco ogni tre minuti. Se la richiesta fallisce o i dati sono obsoleti, la mappa nasconde le allerte."
       },
       "geo_notices_avalanche_switzerland": {
         "label": "Recupera i bollettini valanghe della Svizzera",

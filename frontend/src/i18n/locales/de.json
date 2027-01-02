@@ -528,6 +528,13 @@
       "bavariaLandslides": "Rutschungen Bayern (Gefahrenhinweis)"
     }
   },
+  "weatherSourceAdmin": {
+    "title": "Wetterwarnungen",
+    "description": "Pausierst du den Zeitplan, bleiben die Warnungen sichtbar, bis sie ablaufen oder die Daten zu alt sind. „Jetzt ausführen“ ruft sie einmal ab. Der Zeitplan bleibt pausiert. Schaltest du die Quelle aus, verschwinden ihre Warnungen für alle. Auch ein Abruf von Hand ist dann gesperrt. Nach dem Einschalten erscheinen die Warnungen erst nach einem vollständigen Abruf.",
+    "loading": "Quellen für Wetterwarnungen werden geladen …",
+    "saveFailed": "Die Einstellung für die Warnquelle konnte nicht gespeichert werden.",
+    "error": "Die Quellen für Wetterwarnungen konnten nicht geladen werden."
+  },
   "mapLayersAdmin": {
     "title": "Karten-Layer (Admin)",
     "description": "Systemweite Kachel-Layer: Reihenfolge, Sichtbarkeit, URL und Fähigkeiten.",
@@ -2027,6 +2034,7 @@
       "activityDerivedRefresh": "Ausrüstungs- und Liftdaten aktualisieren",
       "geodataOfflineMap": "Offline-Karte",
       "trailClosures": "Wegsperrungen",
+      "weatherWarnings": "Wetterwarnungen",
       "avalancheReports": "Lawinenberichte",
       "valueCheck": "Wertprüfung",
       "streamRecompute": "Verlaufsdaten neu berechnen",
@@ -15892,6 +15900,10 @@
       "geo_notices_avalanche_bavaria": {
         "label": "Lawinenberichte für Bayern abrufen",
         "description": "Fragt alle 15 Minuten nach neuen Lawinenberichten für Bayern und lädt sie nur, wenn sich etwas geändert hat. Die Dienste veröffentlichen meist um 17 Uhr. Im Sommer gibt es keine Berichte, das ist kein Fehler. Schaltest du die Aufgabe ab, verschwinden die Gefahrenstufen von der Karte, sobald ihr Bericht endet."
+      },
+      "geo_notices_weather_dwd": {
+        "label": "Amtliche Wetterwarnungen für Deutschland abrufen",
+        "description": "Fragt alle drei Minuten den Deutschen Wetterdienst ab. Bei einem Fehler oder veraltetem Stand blendet die Karte die Warnungen aus."
       },
       "geo_notices_avalanche_switzerland": {
         "label": "Lawinenberichte für die Schweiz abrufen",

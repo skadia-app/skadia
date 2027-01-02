@@ -335,6 +335,9 @@ none the words of the warning services come from outside, and a level alone must
   GET /api/v1/geo-notices/avalanche/report
   GET /api/v1/geo-notices/avalanche/status
   GET /api/v1/geo-notices/avalanche/tiles/{z}/{x}/{y}
+  GET /api/v1/geo-notices/weather/status
+  GET /api/v1/geo-notices/weather/tiles/{z}/{x}/{y}
+  POST /api/v1/geo-notices/weather/at
 
 none connecting a Garmin account and choosing what it brings stays with the person
   DELETE /api/v1/import/garmin/connection
