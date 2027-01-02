@@ -281,9 +281,16 @@ func routeSettings(raw json.RawMessage) json.RawMessage {
 	return fields.Settings
 }
 
+// Older clients can echo settings that a newer client cannot interpret.
+// Compare the whole JSON value, including fields unknown to this server.
+func sameRouteJSON(a, b json.RawMessage) bool {
+	var x, y any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
+}
+
 func validateRouteSettings(route *model.PlannedRoute, previous json.RawMessage) error {
 	raw := routeSettings(route.Enrichment)
-	if len(raw) == 0 || string(raw) == "null" {
+	if len(raw) == 0 || string(raw) == "null" || sameRouteJSON(raw, routeSettings(previous)) {
 		return nil
 	}
 	var settings struct {
@@ -296,15 +303,7 @@ func validateRouteSettings(route *model.PlannedRoute, previous json.RawMessage) 
 	if settings.Profile == "" || settings.Profile != route.Profile {
 		return errors.New("routing profile settings must match the route profile")
 	}
-	if err := routing.ValidateProfileConfig(settings.ProfileConfig); err != nil {
-		// A rename must not require changing limits accepted by older versions.
-		var old routing.ProfileConfig
-		if json.Unmarshal(routeSettings(previous), &old) == nil && reflect.DeepEqual(old, settings.ProfileConfig) {
-			return nil
-		}
-		return err
-	}
-	return nil
+	return routing.ValidateProfileConfig(settings.ProfileConfig)
 }
 
 // CreateRoute creates a new planned route for the authenticated user.

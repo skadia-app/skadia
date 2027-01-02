@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ProfileDefaultsResponse } from '@/api/routes'
-import { sameProfile, withProfileValue, type ProfileConfig } from './routingProfiles'
+import { readProfileConfig, sameProfile, withProfileValue, type ProfileConfig } from './routingProfiles'
 
 const defaults = {
   profile: 'hiking',
@@ -17,6 +17,12 @@ describe('sameProfile', () => {
     ['a default written out', hiking(), hiking({ uphill_cost: 7 }), true],
     ['the default snap distance written out', hiking(), hiking({ snap_threshold_m: 100 }), true],
     ['an unset value written as 0', hiking(), hiking({ max_mtb_scale: 0 }), true],
+    [
+      'reordered filters',
+      hiking({ modifier_filters: { is_electric: true, is_indoor: false } }),
+      hiking({ modifier_filters: { is_indoor: false, is_electric: true } }),
+      true,
+    ],
     ['an empty filter', hiking(), hiking({ modifier_filters: {} }), true],
     ['another value', hiking(), hiking({ uphill_cost: 8 }), false],
     ['a default switched off', hiking(), hiking({ allow_steps: false }), false],
@@ -41,4 +47,10 @@ describe('withProfileValue', () => {
   it('keeps every set value while the defaults are missing', () => {
     expect(withProfileValue(hiking(), 'uphill_cost', 7, undefined)).toEqual(hiking({ uphill_cost: 7 }))
   })
+})
+
+it('retains individual known filters from newer profiles', () => {
+  expect(
+    readProfileConfig({ profile: 'mtb', modifier_filters: { is_electric: false, future: true, is_indoor: 1 } }, 'mtb'),
+  ).toEqual({ profile: 'mtb', modifier_filters: { is_electric: false } })
 })

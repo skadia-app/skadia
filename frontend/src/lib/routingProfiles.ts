@@ -446,7 +446,14 @@ export function validProfileConfig(config: unknown): config is ProfileConfig {
  * send only the individual settings this client knows how to use. */
 export function readProfileConfig(raw: unknown, profile: string): ProfileConfig | undefined {
   if (!isRecord(raw) || raw.profile !== profile) return undefined
-  const options = Object.entries(raw).filter(([key, value]) => key !== 'name' && validOption(key, value))
+  const { modifier_filters, ...rest } = raw
+  const options = Object.entries(rest).filter(([key, value]) => key !== 'name' && validOption(key, value))
+  if (isRecord(modifier_filters)) {
+    const known = Object.entries(modifier_filters).filter(
+      ([key, value]) => modifiers.has(key) && typeof value === 'boolean',
+    )
+    if (known.length) options.push(['modifier_filters', Object.fromEntries(known)])
+  }
   return { ...Object.fromEntries(options), profile }
 }
 
@@ -484,6 +491,7 @@ const DEFAULT_SNAP_THRESHOLD_M = 100
 /** Comparable form of a profile value. The router reads an unset value as 0 or off. */
 function comparable(value: unknown): string {
   const empty = !value || (typeof value === 'object' && Object.keys(value).length === 0)
+  if (isRecord(value) && !empty) return JSON.stringify(value, Object.keys(value).sort())
   return JSON.stringify(empty ? null : value)
 }
 

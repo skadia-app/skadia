@@ -18,7 +18,15 @@ import { openLegs, withMissingElevations, withReplacedSegments } from './legWork
 import { placeOnRecalculatedLine, splitAtWaypoints } from './waypointLegs'
 import { writeStoredProfile } from './profileNames'
 import { routingFailureOf, savedLineError, type RoutingFailure } from './routingErrors'
-import { emptyRoute, routeProfiles, savedRouteState, sportOf, type Planner, type RoutePlannerState } from './state'
+import {
+  emptyRoute,
+  plannerProfile,
+  routeProfiles,
+  savedRouteState,
+  sportOf,
+  type Planner,
+  type RoutePlannerState,
+} from './state'
 import { ROUTE_TOASTS } from './useRouteSaving'
 import { suggestedLeg, suggestedProfile } from './suggestion'
 import { extractRouteStatsFromFeature, routeStatsForLoadedRoute, segmentKey, statsFromSuggestion } from './stats'
@@ -150,10 +158,9 @@ export function useRouteLoading(
             // Legs that were edited meanwhile replace the saved line anyway.
             const unchanged = s.segments === route.segments && openLegs(s).length === 0
             if (!unchanged) return withMissingElevations(s)
-            const lineProfile =
-              changes.segments && s.lineProfile
-                ? { ...s.lineProfile, routing_engine: 'badrouter' as const }
-                : s.lineProfile
+            const lineProfile = changes.segments
+              ? plannerProfile({ ...s, profileConfig: profiles.profileConfig, routingEngine: 'badrouter' })
+              : s.lineProfile
             return withMissingElevations({ ...s, ...changes, lineProfile })
           }),
         )
