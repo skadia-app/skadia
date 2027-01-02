@@ -129,10 +129,10 @@ func TestGetTrackPreviews_LineAndNet(t *testing.T) {
 	if items[gym].TrackGeoJSON != nil {
 		t.Error("line of an activity without a track")
 	}
-	if net := items[whole].WithoutLifts; net == nil || !net.Deducted || *net.ElevationGainM != 400 || net.DistanceM != nil {
+	if net := items[whole].WithoutLifts; net == nil || !net.Deducted || net.LiftsDeducted != (model.LiftsDeducted{Ascent: true}) || *net.ElevationGainM != 400 || net.DistanceM != nil {
 		t.Errorf("without lifts %+v", net)
 	}
-	if net := items[single].WithoutLifts; net == nil || net.Deducted || *net.DistanceM != 1000 {
+	if net := items[single].WithoutLifts; net == nil || net.Deducted || net.LiftsDeducted != (model.LiftsDeducted{}) || *net.DistanceM != 1000 {
 		t.Errorf("activity without lifts %+v", net)
 	}
 }

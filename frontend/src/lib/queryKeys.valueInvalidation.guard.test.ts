@@ -262,6 +262,7 @@ const UNAFFECTED: Record<string, string[]> = {
     'map-current-image',
     'map-time-check',
     'elevation-relief',
+    'area-map',
     'system-layer-keys',
     'heatmap-settings',
     'privacy-zones',

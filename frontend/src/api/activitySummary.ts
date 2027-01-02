@@ -32,8 +32,10 @@ export interface WithoutLifts {
   distance_m?: number
   elevation_gain_m?: number
   elevation_loss_m?: number
-  /** Whether any of the values is smaller than the recorded one. */
-  deducted: boolean
+  /** Which values are smaller than the recorded ones. Missing from an older server. */
+  lifts_deducted?: { distance: boolean; ascent: boolean; descent: boolean }
+  /** Whether any of them is. An older server tells no more than this. */
+  deducted?: boolean
 }
 
 /** A summary with the track for a small picture. */

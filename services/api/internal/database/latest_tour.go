@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -14,39 +15,50 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-// maxTourPoints is the most points GetLatestTour returns for all lines together.
+// maxTourPoints is the most points GetLatestActivity returns for all lines together.
 // A recording often has more than 15,000.
 const maxTourPoints = 800
 
-// GetLatestTour returns the newest activity of the activity list that has a
-// track covered outside, or nil. A recording group stands for its primary
-// recording. Whether the activity counts in statistics does not matter.
-func (db *DB) GetLatestTour(ctx context.Context, userID string) (*model.LatestTour, error) {
-	// The track is read after the search. If the activity is deleted in between,
-	// the second search finds the one before it.
+// recentTourDays is how many days, today included, a tour outside is shown
+// although something without a track came after it.
+const recentTourDays = 7
+
+// GetLatestActivity returns what the dashboard shows at the top, a tour or an
+// activity without a track, or neither for an account without activities.
+//
+// The newest tour covered outside in the last days comes first, else the newest
+// listed activity. A recording group stands for its primary recording. Whether
+// the activity counts in statistics does not matter.
+func (db *DB) GetLatestActivity(ctx context.Context, userID string) (*model.LatestTour, *model.LatestActivity, error) {
+	// The recording is read after the search. If the activity is deleted in
+	// between, the second search finds the one before it.
 	for range 2 {
-		tour, legs, err := db.findLatestTour(ctx, userID)
-		if tour == nil || err != nil {
-			return nil, err
+		found, err := db.findLatestActivity(ctx, userID, time.Now())
+		if found == nil || err != nil {
+			return nil, nil, err
 		}
-		lines, err := db.tourLines(ctx, userID, legs)
-		if err != nil {
-			return nil, err
-		}
-		if len(lines) == 0 {
+		if len(found.trackLegs) > 0 {
+			lines, err := db.tourLines(ctx, userID, found.trackLegs)
+			if err != nil {
+				return nil, nil, err
+			}
+			if len(lines) > 0 {
+				return &model.LatestTour{
+					ActivitySummary: found.ActivitySummary, WithoutLifts: found.WithoutLifts, Lines: thinTour(lines, maxTourPoints),
+				}, nil, nil
+			}
 			continue
 		}
-		for _, line := range lines {
-			for _, p := range line {
-				if p.ElevationM != nil && (tour.MaxElevationM == nil || *p.ElevationM > *tour.MaxElevationM) {
-					tour.MaxElevationM = p.ElevationM
-				}
-			}
+		found.Pulse, err = db.activityPulse(ctx, userID, found.StartedAt, found.legs)
+		if errors.Is(err, ErrActivityNotFound) {
+			continue
 		}
-		tour.Lines = thinTour(lines, maxTourPoints)
-		return tour, nil
+		if err != nil {
+			return nil, nil, err
+		}
+		return nil, &found.LatestActivity, nil
 	}
-	return nil, nil
+	return nil, nil, nil
 }
 
 // tourLines returns the tracks of the recordings, without deleted ones. The
@@ -70,40 +82,69 @@ func (db *DB) tourLines(ctx context.Context, userID string, legs []string) ([][]
 	return lines, nil
 }
 
-// findLatestTour returns the activity and the recordings with its track. Having
-// GPS is not enough: some activities are marked so without a stored track.
-func (db *DB) findLatestTour(ctx context.Context, userID string) (*model.LatestTour, []string, error) {
-	var tour *model.LatestTour
-	var legs []string
-	err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
-		var filter OutingFilter
-		found := &model.LatestTour{}
-		dest := append(activitySummaryDest(&found.ActivitySummary), withoutLiftsDest(&found.WithoutLifts)...)
-		err := tx.QueryRow(ctx, `
-			SELECT `+activitySummarySQL("a")+`, `+withoutLiftsSQL+`, latest.legs
-			FROM (
-				SELECT a.id, parts.legs
-				FROM activities a
-				CROSS JOIN LATERAL (
-					SELECT array_agg(source.id::text ORDER BY r.source_started_at, r.source_id) AS legs
-					FROM `+trackPartsSQL(outdoorTrackSQL+` AND ST_NPoints(t.track_full) > 1`)+`
-				) parts
-				WHERE `+filter.ListedSQL()+` AND parts.legs IS NOT NULL
-				ORDER BY a.started_at DESC, a.id DESC
-				LIMIT 1
-			) latest
-			JOIN activities a ON a.id = latest.id `+ActivityNetJoinSQL(),
-			filter.QueryArgs(accountID)...).Scan(append(dest, &legs)...)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
+// latestActivity has the recordings of the activity, and those of them with a
+// track covered outside.
+type latestActivity struct {
+	model.LatestActivity
+	legs, trackLegs []string
+}
+
+// findLatestActivity chooses what GetLatestActivity returns, or nil. Having GPS
+// is not enough for a tour: some activities are marked so without a stored track.
+func (db *DB) findLatestActivity(ctx context.Context, userID string, now time.Time) (*latestActivity, error) {
+	var latest *latestActivity
+	err := db.withOutingSnapshot(ctx, userID, func(tx pgx.Tx, accountID string, cal OutingCalendar) error {
+		profile, err := readRequestAccountProfile(ctx, tx)
 		if err != nil {
-			return fmt.Errorf("find the latest tour: %w", err)
+			return err
 		}
-		tour = found
-		return nil
+		first := CalendarDay(now.In(profile.Location)).AddDate(0, 0, 1-recentTourDays)
+		// The instants on both sides of the day only keep the search short.
+		latest, err = queryLatestActivity(ctx, tx, accountID, now, func(filter *OutingFilter) string {
+			zone := cal.zoneSQL(filter.Arg)
+			return ` AND parts.track_legs IS NOT NULL AND a.started_at > ` + filter.Arg(first.AddDate(0, 0, -2)) + `
+				AND ` + localDateSQL("a.started_at", zone("a.timezone")) + ` >= ` + filter.Arg(first.Format(time.DateOnly)) + `::date`
+		})
+		if latest != nil || err != nil {
+			return err
+		}
+		latest, err = queryLatestActivity(ctx, tx, accountID, now, func(*OutingFilter) string { return "" })
+		return err
 	})
-	return tour, legs, err
+	return latest, err
+}
+
+// queryLatestActivity returns the newest listed activity that meets the
+// condition. One that begins more than a day from now has a wrong time.
+func queryLatestActivity(ctx context.Context, tx pgx.Tx, accountID string, now time.Time, condition func(*OutingFilter) string) (*latestActivity, error) {
+	var filter OutingFilter
+	where := ` AND a.started_at <= ` + filter.Arg(now.AddDate(0, 0, 1)) + condition(&filter)
+	found := &latestActivity{}
+	dest := append(activitySummaryDest(&found.ActivitySummary), withoutLiftsDest(&found.WithoutLifts)...)
+	err := tx.QueryRow(ctx, `
+		SELECT `+activitySummarySQL("a")+`, `+withoutLiftsSQL+`, a.max_heart_rate, latest.track_legs,
+		       (SELECT array_agg(r.source_id::text ORDER BY r.source_started_at, r.source_id)
+		        FROM public.skadia_activity_recording_sources r WHERE r.root_id = a.id AND r.user_id = a.user_id)
+		FROM (
+			SELECT a.id, parts.track_legs
+			FROM activities a
+			CROSS JOIN LATERAL (
+				SELECT array_agg(source.id::text ORDER BY r.source_started_at, r.source_id) AS track_legs
+				FROM `+trackPartsSQL(outdoorTrackSQL+` AND ST_NPoints(t.track_full) > 1`)+`
+			) parts
+			WHERE `+filter.ListedSQL()+where+`
+			ORDER BY a.started_at DESC, a.id DESC
+			LIMIT 1
+		) latest
+		JOIN activities a ON a.id = latest.id `+ActivityNetJoinSQL(),
+		filter.QueryArgs(accountID)...).Scan(append(dest, &found.MaxHeartRate, &found.trackLegs, &found.legs)...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find the latest activity: %w", err)
+	}
+	return found, nil
 }
 
 // tourLine returns the track of one recording. Its distance starts at from.

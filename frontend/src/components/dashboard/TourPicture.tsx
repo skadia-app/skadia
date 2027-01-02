@@ -1,114 +1,103 @@
-import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import type { TourPoint } from '@/api/activities'
+import type { AreaMap } from '@/api/areaMap'
 import { useTheme } from '@/lib/theme'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { cn } from '@/lib/utils'
-import { ReliefCredit } from './ReliefCredit'
-import { pointAt, reliefPath, tourProfile, tourView, trackPath } from './tourView'
+import { mapLabels } from './mapLabels'
+import { PictureCredit } from './PictureCredit'
+import { POINT_CLASS, PointLabel, SLIDER_CLASS } from './PointLabel'
+import {
+  areaMapQuery,
+  elevationRange,
+  reliefPath,
+  terrainStrength,
+  tourProfile,
+  tourView,
+  trackPath,
+  type PictureArea,
+} from './tourView'
+import { useAreaMap } from './useAreaMap'
 import { useElementSize } from './useElementSize'
 import { useReliefPicture } from './useReliefPicture'
+import { useScrub } from './useScrub'
 
-/** The size of the picture and of its placeholder. */
-export const TOUR_PICTURE_SIZE = 'h-[370px] sm:h-[470px] lg:h-[540px] rounded-t-2xl'
+/** Below this width only few names have room. */
+const NARROW = 640
 
 interface Props {
   lines: TourPoint[][]
   href: string
-}
-
-/** The highest of the points. */
-function highest(points: readonly TourPoint[]): TourPoint | undefined {
-  let top: TourPoint | undefined
-  for (const point of points) {
-    if (point[3] !== null && (top === undefined || point[3] > top[3]!)) top = point
-  }
-  return top
+  className: string
 }
 
 /**
- * The track on the terrain, with the elevation profile as the lower edge. A
- * pointer over the picture, a finger or the arrow keys move a point along both.
+ * The track on a map and, where there are mountains, on the terrain. The
+ * elevation profile is cut out of the lower edge. A pointer over the picture, a
+ * finger or the arrow keys move a point along both.
  */
-export function TourPicture({ lines, href }: Props) {
+export function TourPicture({ lines, href, className }: Props) {
   const { t } = useTranslation()
   const { theme } = useTheme()
   const { formatElevation, formatDistanceCompact } = useUnitFormatters()
   const frame = useRef<HTMLDivElement>(null)
   const size = useElementSize(frame)
 
-  const { view, profile, track, points, top } = useMemo(() => {
+  const points = useMemo(() => lines.flat(), [lines])
+  const { view, profile, track, strength } = useMemo(() => {
     const view = tourView(lines, size)
-    const points = lines.flat()
     return {
       view,
       profile: tourProfile(lines, size),
       track: view ? trackPath(lines, view) : '',
-      points,
-      top: highest(points),
+      strength: terrainStrength(elevationRange(lines)),
     }
   }, [lines, size])
 
-  const relief = view?.relief ?? null
-  const picture = useReliefPicture(relief && reliefPath(relief, theme, window.devicePixelRatio || 1))
+  const area = view?.area ?? null
+  const map = useAreaMap(area && areaMapQuery(area))
+  const picture = useReliefPicture(area && strength > 0 ? reliefPath(area, theme, window.devicePixelRatio || 1) : null)
 
-  // Without a choice the highest point is shown.
-  const [chosen, setChosen] = useState<{ of: TourPoint[][]; point: TourPoint } | null>(null)
-  // A point of an earlier track is not on this one.
-  const point = chosen?.of === lines ? chosen.point : top
-  const choose = (next: TourPoint | undefined) =>
-    setChosen(current => {
-      if (!next) return null
-      if (current?.of === lines && current.point === next) return current
-      return { of: lines, point: next }
-    })
+  const labels = useMemo(
+    () =>
+      map && view?.area
+        ? mapLabels(
+            map,
+            view.area,
+            size,
+            lines.map(line => line.map(([lng, lat]) => view.project(lng, lat))),
+            (from, to) => profile?.top(from, to) ?? size.height,
+            { most: size.width < NARROW ? 4 : 9, summits: picture !== null },
+          )
+        : [],
+    [map, view, size, lines, profile, picture],
+  )
+
   const total = points.at(-1)?.[2] ?? 0
+  const { point, frame: pointer, slider } = useScrub(points, at => at[2], total)
   const text = (at: TourPoint) =>
     at[3] === null
       ? formatDistanceCompact(at[2])
       : t('dashboardPage.profilePoint', { elevation: formatElevation(at[3]), distance: formatDistanceCompact(at[2]) })
-
-  function follow(event: PointerEvent<HTMLDivElement>) {
-    const { left, width } = event.currentTarget.getBoundingClientRect()
-    if (width > 0) choose(pointAt(points, ((event.clientX - left) / width) * total))
-  }
-
-  function step(event: KeyboardEvent) {
-    if (!point) return
-    const change = {
-      ArrowRight: total / 100,
-      ArrowUp: total / 100,
-      ArrowLeft: -total / 100,
-      ArrowDown: -total / 100,
-      PageUp: total / 10,
-      PageDown: -total / 10,
-      Home: -total,
-      End: total,
-    }[event.key]
-    if (change === undefined) return
-    event.preventDefault()
-    const next = pointAt(points, point[2] + change)
-    // Where points are far apart, the closest one can be the same again.
-    choose((next === point ? points[points.indexOf(point) + Math.sign(change)] : next) ?? point)
-  }
+  const start = points[0] && view?.project(points[0][0], points[0][1])
+  const marked = point && view?.project(point[0], point[1])
 
   return (
     <div
       ref={frame}
       // A finger that moves up or down still scrolls the page.
-      className={cn('relative touch-pan-y overflow-hidden bg-neutral-100 dark:bg-neutral-900', TOUR_PICTURE_SIZE)}
-      onPointerMove={profile ? follow : undefined}
-      // After a finger is lifted the point stays where it was.
-      onPointerLeave={event => event.pointerType !== 'touch' && setChosen(null)}
+      className={cn('relative touch-pan-y overflow-hidden bg-[#eef0ea] dark:bg-[#1b1d1c]', className)}
+      {...(profile ? pointer : {})}
     >
-      {relief && picture && (
+      {area && picture && (
         <img
           src={picture}
           alt=""
           draggable={false}
-          className="absolute max-w-none"
-          style={{ left: relief.left, top: relief.top, width: relief.width, height: relief.height }}
+          className="absolute max-w-none [filter:contrast(.72)_brightness(1.13)_saturate(.9)] dark:[filter:contrast(.8)_brightness(.95)_saturate(.8)]"
+          style={{ left: area.left, top: area.top, width: area.width, height: area.height, opacity: strength }}
         />
       )}
       <svg
@@ -118,69 +107,85 @@ export function TourPicture({ lines, href }: Props) {
         strokeLinejoin="round"
         strokeLinecap="round"
       >
-        <path d={track} className="stroke-white dark:stroke-neutral-950" strokeOpacity={0.85} strokeWidth={6.5} />
+        {area && map && <MapForms map={map} area={area} terrain={picture ? strength : 0} />}
+        <path d={track} className="stroke-white dark:stroke-neutral-950" strokeOpacity={0.9} strokeWidth={6.5} />
         <path d={track} className="stroke-accent-DEFAULT" strokeWidth={3.25} />
-        {profile && (
+        {start && <circle cx={start[0]} cy={start[1]} r={7} strokeWidth={3} className={POINT_CLASS} />}
+        {labels.map(({ name, kind, x, y }) => (
+          <text
+            key={`${name} ${x} ${y}`}
+            x={x}
+            y={y}
+            textAnchor="middle"
+            dominantBaseline="central"
+            paintOrder="stroke"
+            strokeWidth={3.5}
+            className={cn(
+              'fill-[#4a4a46] stroke-[#f6f7f3] font-medium dark:fill-[#c3c3bd] dark:stroke-[#161716]',
+              kind === 'city' ? 'text-[15px]' : 'text-[13px]',
+            )}
+          >
+            {name}
+          </text>
+        ))}
+        {profile && <path d={profile.ground} className="fill-white dark:fill-neutral-950" />}
+        {profile && point && marked && (
           <>
-            <path d={profile.ground} className="fill-white dark:fill-neutral-950" />
-            <path d={profile.line} className="stroke-accent-DEFAULT" strokeWidth={2} />
+            <circle cx={marked[0]} cy={marked[1]} r={7.5} strokeWidth={3} className={POINT_CLASS} />
+            {point[3] !== null && (
+              <circle cx={profile.x(point[2])} cy={profile.y(point[3])} r={5} strokeWidth={2} className={POINT_CLASS} />
+            )}
           </>
-        )}
-        {profile && view && point && (
-          <TourPointMarks point={point} at={view.project(point[0], point[1])} profile={profile} />
         )}
       </svg>
       {/* The title below is the link for keyboard and screen reader. */}
       <Link to={href} tabIndex={-1} aria-hidden="true" draggable={false} className="absolute inset-0" />
-      {profile && point && (
-        <>
-          <div
-            role="slider"
-            tabIndex={0}
-            aria-label={t('dashboardPage.profile')}
-            aria-valuemin={0}
-            aria-valuemax={Math.round(total)}
-            aria-valuenow={Math.round(point[2])}
-            aria-valuetext={text(point)}
-            onKeyDown={step}
-            onPointerDown={follow}
-            onBlur={() => setChosen(null)}
-            style={{ height: profile.hitHeight }}
-            className="absolute inset-x-0 bottom-0 cursor-crosshair focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-DEFAULT"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -translate-x-1/2 -translate-y-[calc(100%+12px)] whitespace-nowrap rounded-lg bg-neutral-900 px-2.5 py-1 text-xs font-medium tabular-nums text-white dark:bg-neutral-100 dark:text-neutral-900"
-            style={{
-              left: `clamp(5rem, ${profile.x(point[2])}px, calc(100% - 5rem))`,
-              top: point[3] === null ? size.height - 12 : profile.y(point[3]),
-            }}
-          >
-            {text(point)}
-          </div>
-        </>
+      {profile && points.length > 0 && (
+        <div
+          {...slider}
+          aria-label={t('dashboardPage.profile')}
+          aria-valuetext={text(point ?? points[0])}
+          style={{ height: profile.hitHeight }}
+          className={SLIDER_CLASS}
+        />
       )}
-      {relief && picture && <ReliefCredit />}
+      {profile && point && (
+        <PointLabel
+          text={text(point)}
+          x={profile.x(point[2])}
+          y={point[3] === null ? size.height - 12 : profile.y(point[3])}
+        />
+      )}
+      <PictureCredit map={map !== null} relief={picture !== null} />
     </div>
   )
 }
 
-function TourPointMarks({
-  point,
-  at: [x, y],
-  profile,
-}: {
-  point: TourPoint
-  at: [number, number]
-  profile: { x: (distanceM: number) => number; y: (elevationM: number) => number }
-}) {
-  const mark = 'fill-accent-DEFAULT stroke-white dark:stroke-neutral-950'
+/** The map in quiet colours, which step back where the terrain is shown. */
+function MapForms({ map, area, terrain }: { map: AreaMap; area: PictureArea; terrain: number }) {
+  const line = { vectorEffect: 'non-scaling-stroke' } as const
+  const edge = 'stroke-[#d3cfc6] dark:stroke-[#1b1d1c]'
+  const road = 'stroke-white dark:stroke-[#454441]'
+  const roads = 1 - 0.62 * terrain
   return (
-    <>
-      <circle cx={x} cy={y} r={7.5} strokeWidth={3} className={mark} />
-      {point[3] !== null && (
-        <circle cx={profile.x(point[2])} cy={profile.y(point[3])} r={5} strokeWidth={2} className={mark} />
-      )}
-    </>
+    <svg
+      x={area.left}
+      y={area.top}
+      width={area.width}
+      height={area.height}
+      viewBox={`0 0 ${map.width} ${map.height}`}
+      preserveAspectRatio="none"
+    >
+      <path d={map.forest} opacity={1 - 0.7 * terrain} className="fill-[#d2dfcb] dark:fill-[#1f2c24]" />
+      <path d={map.built_up} opacity={1 - 0.45 * terrain} className="fill-[#e3dfd8] dark:fill-[#2a2927]" />
+      <path d={map.water} className="fill-[#b5d2df] dark:fill-[#1c3645]" />
+      <path d={map.river} strokeWidth={1.75} className="stroke-[#b5d2df] dark:stroke-[#1c3645]" {...line} />
+      <g opacity={roads}>
+        <path d={map.road} strokeWidth={3} className={edge} {...line} />
+        <path d={map.road} strokeWidth={1.75} className={road} {...line} />
+        <path d={map.main_road} strokeWidth={5} className={edge} {...line} />
+        <path d={map.main_road} strokeWidth={3.5} className={road} {...line} />
+      </g>
+    </svg>
   )
 }

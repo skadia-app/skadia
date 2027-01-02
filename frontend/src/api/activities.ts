@@ -91,14 +91,30 @@ export type TourPoint = readonly [lng: number, lat: number, distanceM: number, e
 
 export interface LatestTour extends ActivitySummary {
   without_lifts: WithoutLifts
-  max_elevation_m?: number
   /** One line per leg of a multisport activity; the distance goes on from one to the next. */
   lines: TourPoint[][]
 }
 
-/** The newest activity with a track covered outside, or null without one. */
-export async function fetchLatestTour(): Promise<LatestTour | null> {
-  return (await apiClient<{ tour: LatestTour | null }>('/activities/latest-tour')).tour
+/** Seconds since the start and beats per minute. */
+export type PulsePoint = readonly [second: number, heartRate: number]
+
+export interface LatestActivity extends ActivitySummary {
+  without_lifts: WithoutLifts
+  max_heart_rate?: number
+  /** One line per stretch without a gap; null if there are too few values for a curve. */
+  pulse: PulsePoint[][] | null
+}
+
+/** A tour covered outside or another activity, at most one of them. */
+export interface Latest {
+  tour: LatestTour | null
+  /** Missing from a server that does not know it yet. */
+  activity?: LatestActivity | null
+}
+
+/** What the dashboard shows at the top. */
+export function fetchLatest(): Promise<Latest> {
+  return apiClient<Latest>('/activities/latest-tour')
 }
 
 function readRecording<T>(path: string, signal?: AbortSignal) {

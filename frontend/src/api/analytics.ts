@@ -586,6 +586,30 @@ export interface HRVToday {
   mean_ms: number | null
   /** What is normal for the account, from the 60 days before. */
   baseline_ms: number | null
+  /** The last seven days, today included, the oldest first. */
+  days: { date: string; rmssd_ms: number | null }[]
+  /** The limits of the normal range as the device stated them, in ascending order. */
+  limits: { low_upper_ms: number; balanced_lower_ms: number; balanced_upper_ms: number } | null
+}
+
+/** Sums without lift rides. */
+export interface TrainingSums {
+  activities: number
+  moving_time_s: number
+  distance_m: number
+  elevation_gain_m: number
+  elevation_loss_m: number
+  lifts_deducted: { distance: boolean; ascent: boolean; descent: boolean }
+}
+
+export interface RecentTraining {
+  /** Today and the six days before it, the oldest first. */
+  days: (TrainingSums & { date: string })[]
+  total: TrainingSums
+}
+
+export function fetchRecentTraining(): Promise<RecentTraining> {
+  return apiClient('/analytics/recent-training')
 }
 
 export async function fetchHRVToday(): Promise<HRVToday> {
