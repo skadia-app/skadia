@@ -51,7 +51,14 @@ func readAs(t *testing.T, tracer pgx.QueryTracer) func(user, tool, args string) 
 		if err := ValidateToolArgs(tool, json.RawMessage(args)); err != nil {
 			t.Fatalf("%s %s: %v", name, args, err)
 		}
-		got, err := tool.ExecuteRead(dbaccount.As(t.Context(), user), deps, user, json.RawMessage(args))
+		ctx := dbaccount.As(t.Context(), user)
+		var got any
+		var err error
+		if tool.ExecutePreview != nil {
+			got, err = tool.ExecutePreview(ctx, &PreviewExecutionDeps{Readonly: reader, today: selectionToday}, user, json.RawMessage(args))
+		} else {
+			got, err = tool.ExecuteRead(ctx, deps, user, json.RawMessage(args))
+		}
 		if err != nil {
 			t.Fatalf("%s %s: %v", name, args, err)
 		}
@@ -163,8 +170,8 @@ func TestEmptyResultsNameTheLatestMatch(t *testing.T) {
 		{seed.UserID, `,"sport_type":"alpine_skiing"`, "2026-02-14", "2026-02-14"},
 		{seed.UserID, `,"tag_name":"brick"`, "2026-01-31", "2026-02-01"}, // the outing began the day before its last leg
 		{seed.UserID, `,"gear_id":"` + seed.Bike + `"`, "2026-03-10", "2026-03-10"},
-		{seed.UserID, `,"is_commute":true`, "2026-03-10", "unknown"}, // the list reads the flag of the recording, not the tag
-		{seed.UserID, `,"country_codes":["FR"]`, "", ""},             // only the other account was there
+		{seed.UserID, `,"is_commute":true`, "2026-03-10", "2026-03-10"}, // by the tag, the flag is not set
+		{seed.UserID, `,"country_codes":["FR"]`, "", ""},                // only the other account was there
 		{seed.UserID, `,"min_distance_km":500`, "", ""},
 		{seed.OtherID, `,"country_codes":["IT"]`, "2026-03-11", "2026-03-11"},
 		{seed.OtherID, `,"sport_type":"alpine_skiing"`, "", ""},
@@ -175,12 +182,6 @@ func TestEmptyResultsNameTheLatestMatch(t *testing.T) {
 				want = tc.listed
 			}
 			got := read(tc.user, tool, args+tc.filter+"}")
-			if want == "unknown" {
-				if got["latest_match_date"] != nil || got["no_match_in_any_period"] != nil {
-					t.Errorf("%s %s: %v", tool, tc.filter, got)
-				}
-				continue
-			}
 			if want == "" && (got["no_match_in_any_period"] != true || got["latest_match_date"] != nil) || want != "" && (got["latest_match_date"] != want || got["no_match_in_any_period"] != nil) {
 				t.Errorf("%s %s: %v, want %q", tool, tc.filter, got, want)
 			}

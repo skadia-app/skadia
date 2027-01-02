@@ -100,7 +100,24 @@ func (f *OutingFilter) taggedSQL(tags []uuid.UUID) string {
 // none. The flag sets the system tag, but not the other way round, and an account
 // can lack the tag.
 func (f *OutingFilter) Commute(want *bool) {
-	f.anyOrNone("a.is_commute OR "+systemTagSQL("is_commute"), want)
+	f.anyOrNone(commuteSQL(), want)
+}
+
+func commuteSQL() string { return "a.is_commute OR " + systemTagSQL("is_commute") }
+
+// CommuteSQL is OutingFilter.Commute for a query that selects single recordings:
+// the condition that activity a belongs to an outing that is a commute, or to one
+// that is not. So the legs of an outing and its other devices are found together.
+// The sources of a fusion have no outing of their own and go by themselves. $1 is
+// the id of the user.
+func CommuteSQL(want bool) string {
+	recordings := "(" + recordingsOfOutingsSQL("$1") + ")"
+	commutes := `(` + commuteSQL() + ` OR a.id IN (SELECT of_outing.activity_id FROM ` + recordings + ` of_outing
+		WHERE (of_outing.outing_id IN (` + outingsOfRecordingsSQL(recordings, "$1", commuteSQL()) + `)) IS TRUE)) IS TRUE`
+	if want {
+		return commutes
+	}
+	return "NOT (" + commutes + ")"
 }
 
 // Race keeps the outings with the system tag for a race at any of their

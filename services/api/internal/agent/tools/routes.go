@@ -364,7 +364,7 @@ func buildSearchRoutesSQL(userID string, args searchRoutesArgs, now time.Time) (
 		conditions = append(conditions, fmt.Sprintf("a.id = $%d", len(params)))
 	}
 	limit := clampIntPtr(args.Limit, 10, 1, 50)
-	sql := "SELECT " + activityRowColumns("", "") + ", a.sport_type, a.sub_type, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, a.started_at::date AS date, " +
+	sql := "SELECT " + activityRowColumns("", "") + ", a.sport_type, a.sub_type, a.is_electric, a.is_indoor, a.is_virtual, " + commuteColumn(args.IsCommute) + ", a.started_at::date AS date, " +
 		liftValuesSQL("distance_km", "net.net_distance_m", "a.distance_m", distanceThresholdM, "ROUND((%s / 1000.0)::numeric, 1)::float8") + ", " +
 		activityAscent + " " +
 		"FROM activities a " + activityNetJoin + " WHERE " + strings.Join(conditions, " AND ") + fmt.Sprintf(" ORDER BY a.started_at DESC LIMIT %d", limit)

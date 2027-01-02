@@ -36,7 +36,9 @@ describe('isAutoLoadableImageSrc', () => {
 
 describe('MarkdownContent', () => {
   it('loads an image from the own origin', () => {
-    const { container } = render(<MarkdownContent>{'![Track overview](/assets/overview.png)'}</MarkdownContent>)
+    const { container } = render(
+      <MarkdownContent locale="de-DE">{'![Track overview](/assets/overview.png)'}</MarkdownContent>,
+    )
     const img = container.querySelector('img')
     expect(img).not.toBeNull()
     expect(img?.getAttribute('src')).toBe('/assets/overview.png')
@@ -45,7 +47,9 @@ describe('MarkdownContent', () => {
 
   it('shows an image from another server as a link instead of loading it', () => {
     const { container } = render(
-      <MarkdownContent>{'Look: ![Summit view](https://img.example.net/view.png "Summit")'}</MarkdownContent>,
+      <MarkdownContent locale="de-DE">
+        {'Look: ![Summit view](https://img.example.net/view.png "Summit")'}
+      </MarkdownContent>,
     )
     expect(container.querySelector('img')).toBeNull()
     const link = screen.getByRole('link', { name: /Summit view/ })
@@ -56,14 +60,16 @@ describe('MarkdownContent', () => {
   })
 
   it('shows the link address when the image has no description', () => {
-    const { container } = render(<MarkdownContent>{'![](https://img.example.net/x.png)'}</MarkdownContent>)
+    const { container } = render(
+      <MarkdownContent locale="de-DE">{'![](https://img.example.net/x.png)'}</MarkdownContent>,
+    )
     expect(container.querySelector('img')).toBeNull()
     expect(screen.getByRole('link', { name: '(https://img.example.net/x.png)' })).toBeInTheDocument()
   })
 
   it('renders neither image nor link for data: and blob: sources', () => {
     const { container } = render(
-      <MarkdownContent>
+      <MarkdownContent locale="de-DE">
         {`![Inline](data:image/png;base64,iVBORw0KGgo=) ![Local](blob:${ORIGIN}/0b6c3c1e-1111-4222-8333-944455556666)`}
       </MarkdownContent>,
     )
@@ -73,7 +79,7 @@ describe('MarkdownContent', () => {
   })
 
   it('renders no image and no link for a source it cannot open', () => {
-    const { container } = render(<MarkdownContent>{'![Plan](javascript:alert(1))'}</MarkdownContent>)
+    const { container } = render(<MarkdownContent locale="de-DE">{'![Plan](javascript:alert(1))'}</MarkdownContent>)
     expect(container.querySelector('img')).toBeNull()
     expect(container.querySelector('a')).toBeNull()
     expect(container).toHaveTextContent('Plan')
@@ -100,6 +106,26 @@ describe('ChatMessageList', () => {
       'href',
       'https://img.example.net/map.png?id=42',
     )
+  })
+})
+
+describe('dates in the chat', () => {
+  const answer = { id: 'a1', role: 'assistant' as const, content: 'Zuletzt am 2026-12-06' }
+
+  it('show in the format of the user without changing the message', () => {
+    const { container } = render(
+      <ChatMessageList messages={[{ id: 'u1', role: 'user', content: 'Was war am 2026-12-06?' }, answer]} />,
+    )
+    expect(container).toHaveTextContent('Zuletzt am 06.12.2026')
+    expect(container).toHaveTextContent('Was war am 2026-12-06?')
+    expect(answer.content).toBe('Zuletzt am 2026-12-06')
+  })
+
+  it('change in the last paragraph when the answer is complete', () => {
+    const { container, rerender } = render(<ChatMessageList messages={[{ ...answer, isStreaming: true }]} />)
+    expect(container).toHaveTextContent('Zuletzt am 2026-12-06')
+    rerender(<ChatMessageList messages={[{ ...answer, isStreaming: false }]} />)
+    expect(container).toHaveTextContent('Zuletzt am 06.12.2026')
   })
 })
 

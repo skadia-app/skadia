@@ -50,7 +50,7 @@ func TestQuerySegmentsFiltersBySegmentEffortUserID(t *testing.T) {
 		_, _ = pool.Exec(ctx, `DELETE FROM segments WHERE id = $1::uuid`, ids.segmentID)
 	})
 
-	got, err := querySegments(ctx, pool, ownerID, querySegmentsArgs{
+	got, err := querySegments(ctx, pool, ownerID, selectionToday, querySegmentsArgs{
 		Query:          "Hill Repeat",
 		IncludeEfforts: true,
 		Days:           365,
@@ -119,7 +119,7 @@ func TestQuerySegmentsDefaultWindowExcludesOldPR(t *testing.T) {
 		t.Fatalf("insert old effort: %v", err)
 	}
 
-	got, err := querySegments(ctx, pool, ownerID, querySegmentsArgs{
+	got, err := querySegments(ctx, pool, ownerID, selectionToday, querySegmentsArgs{
 		Query:          "Hill Repeat",
 		IncludeEfforts: true,
 		Days:           365,
@@ -161,7 +161,7 @@ func TestQuerySegmentsFindsAccessibleSegmentWithoutEfforts(t *testing.T) {
 		t.Fatalf("insert segment: %v", err)
 	}
 
-	got, err := querySegments(ctx, pool, ownerID, querySegmentsArgs{
+	got, err := querySegments(ctx, pool, ownerID, selectionToday, querySegmentsArgs{
 		Query: "fixture segment", IncludeEfforts: false, Days: 365, Limit: 5,
 	})
 	if err != nil {
@@ -184,7 +184,7 @@ func TestQuerySegmentsFindsAccessibleSegmentWithoutEfforts(t *testing.T) {
 		t.Fatalf("effort_status = %#v, want no_matching_efforts", segments[0]["effort_status"])
 	}
 
-	got, err = querySegments(ctx, pool, ownerID, querySegmentsArgs{
+	got, err = querySegments(ctx, pool, ownerID, selectionToday, querySegmentsArgs{
 		Query: "fixture segment", IncludeEfforts: true, Days: 365, Limit: 5,
 	})
 	if err != nil {
@@ -229,7 +229,7 @@ func TestQuerySegmentsCanUseWiderWindowForHistoricalPR(t *testing.T) {
 		t.Fatalf("insert old effort: %v", err)
 	}
 
-	got, err := querySegments(ctx, pool, ownerID, querySegmentsArgs{
+	got, err := querySegments(ctx, pool, ownerID, selectionToday, querySegmentsArgs{
 		Query:          "Hill Repeat",
 		IncludeEfforts: true,
 		Days:           1000,
@@ -265,7 +265,7 @@ func TestQuerySegmentsAppliesEffortFilters(t *testing.T) {
 		_, _ = pool.Exec(ctx, `DELETE FROM segments WHERE id = $1::uuid`, ids.segmentID)
 	})
 
-	got, err := querySegments(ctx, pool, ownerID, querySegmentsArgs{
+	got, err := querySegments(ctx, pool, ownerID, selectionToday, querySegmentsArgs{
 		Query:         "Hill Repeat",
 		Days:          365,
 		Limit:         5,
@@ -318,7 +318,7 @@ func TestQuerySegmentsDefaultsToLeaderboardEfforts(t *testing.T) {
 		t.Fatalf("insert excluded effort: %v", err)
 	}
 
-	got, err := querySegments(ctx, pool, ownerID, querySegmentsArgs{Query: "Hill Repeat", IncludeEfforts: true, Limit: 5})
+	got, err := querySegments(ctx, pool, ownerID, selectionToday, querySegmentsArgs{Query: "Hill Repeat", IncludeEfforts: true, Limit: 5})
 	if err != nil {
 		t.Fatalf("querySegments: %v", err)
 	}
@@ -333,18 +333,18 @@ func TestQuerySegmentsResolvesSportQuery(t *testing.T) {
 		SportQuery: "Gravel",
 		Limit:      5,
 	}
-	filters, err := args.effortFilters()
+	filters, err := args.effortFilters(selectionToday)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sql, params := buildQuerySegmentsSQL("00000000-0000-0000-0000-0000000bb103", args, filters)
-	for _, want := range []string{"se.sport_type = $3", "se.sub_type = $4"} {
+	sql, params := buildQuerySegmentsSQL("00000000-0000-0000-0000-0000000bb103", args, filters, database.OutingCalendar{})
+	for _, want := range []string{"se.sport_type = $4", "se.sub_type = $5"} {
 		if !strings.Contains(sql, want) {
 			t.Fatalf("segment SQL missing %q:\n%s", want, sql)
 		}
 	}
-	if params[2] != "cycling" || params[3] != "gravel_cycling" {
-		t.Fatalf("sport params = %#v, want cycling/gravel_cycling", params[2:])
+	if params[3] != "cycling" || params[4] != "gravel_cycling" {
+		t.Fatalf("sport params = %#v, want cycling/gravel_cycling", params[3:])
 	}
 }
 
@@ -473,7 +473,7 @@ func TestQuerySegmentsReturnsCountingEfforts(t *testing.T) {
 	effort(secondary, 270, nil)
 	effort(primary, 200, &at)
 
-	got, err := querySegments(ctx, db.ReadonlyPool, ownerID, querySegmentsArgs{Query: "Hill Repeat", IncludeEfforts: true, Limit: 5})
+	got, err := querySegments(ctx, db.ReadonlyPool, ownerID, selectionToday, querySegmentsArgs{Query: "Hill Repeat", IncludeEfforts: true, Limit: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -508,7 +508,7 @@ func TestQuerySegmentsDoesNotExposeVersionNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, viewer := range []string{ownerID, otherID} {
-		got, err := querySegments(ctx, db.ReadonlyPool, viewer, querySegmentsArgs{Query: "Hill Repeat", IncludeEfforts: false, Limit: 5})
+		got, err := querySegments(ctx, db.ReadonlyPool, viewer, selectionToday, querySegmentsArgs{Query: "Hill Repeat", IncludeEfforts: false, Limit: 5})
 		if err != nil {
 			t.Fatalf("querySegments for %s: %v", viewer, err)
 		}
