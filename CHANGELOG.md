@@ -171,6 +171,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- After an update, Admin → Geodata says which areas have routing data of an earlier version. It stays usable and nothing builds it again by itself. Build it again with the button in the hint when you want the improvements; this can take several hours. `GET /api/v1/admin/geodata/areas` returns the number of such cells as `cells_older_content`.
 - Connected programs can read up to 2,000 rows and 400,000 characters per free query. Results stop at a complete row and indicate whether more rows are available. The chat assistant keeps its 100-row limit. Both report when a row exceeds the 16 MiB read limit.
 - Gear that was only suggested is marked as taken from documents in results for the chat assistant and connected agent programs, like other text from documents.
 - Connected agent programs learn at the start what an outing, a leg and a recording are, which values include lifts and which period counts if a question names none.

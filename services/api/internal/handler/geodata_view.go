@@ -158,7 +158,10 @@ type GeodataFeatureStatus struct {
 	CellsTotal   int    `json:"cells_total"`
 	// CellsOutdated counts the present or empty cells of the area built
 	// from inputs that changed since (they need a rebuild).
-	CellsOutdated      int        `json:"cells_outdated"`
+	CellsOutdated int `json:"cells_outdated"`
+	// CellsOlderContent counts the cells that are current, but would hold more
+	// of the map data if they were built again. Only an admin starts that.
+	CellsOlderContent  int        `json:"cells_older_content,omitempty"`
 	BuiltFromTimestamp *time.Time `json:"built_from_timestamp,omitempty"`
 	// Error is the newest error among the area's cells (offline_map only;
 	// a code of the offline map runs with its params).
@@ -180,7 +183,7 @@ type areaViewInputs struct {
 	artifacts map[geodata.CellKind]map[string]geodata.Artifact // rows per kind, by cell
 	hires     map[string]bool                                  // HGT cell ids with a higher-resolution file
 	period    *int64                                           // shortest refresh period, seconds
-	outdated  map[string]map[geodata.CellKind]int              // outdated cells per area and kind
+	cells     map[string]map[geodata.CellKind]cellCounts       // cells behind the current build per area and kind
 	planned   map[string][]geodata.PlannedChange               // pending planned changes per area
 	offline   map[string]geodata.OfflineAreaState              // offline map state per area with offline_map
 }
@@ -200,7 +203,7 @@ func (g *GeodataHandler) areaViews(ctx context.Context, ids []string, withContin
 	if err != nil {
 		return nil, err
 	}
-	in.outdated = g.outdatedCells(ctx, areas, all)
+	in.cells = g.cellCounts(ctx, areas, all)
 	out := make([]GeodataAreaView, 0, len(areas))
 	for _, a := range areas {
 		v := buildAreaView(a, in)
@@ -284,14 +287,18 @@ func (g *GeodataHandler) loadViewInputs(ctx context.Context, areas []geodata.Are
 	return in, nil
 }
 
-// outdatedCells counts, per area and grid kind of its features, the cells
+// cellCounts holds the numbers of a kind's cells in an area that CellsToBuild
+// finds outdated or with older content.
+type cellCounts struct{ outdated, olderContent int }
+
+// cellCounts counts, per area and grid kind of its features, the cells
 // whose stored input version differs from the current one (CellsToBuild
 // under the current policy). all are every area: shared cells take their
 // inputs from each area they lie in. The counts come from the handler's
 // outdatedCache while its key still holds. A failure is logged and leaves
 // the area without counts: the overview still shows the rest.
-func (g *GeodataHandler) outdatedCells(ctx context.Context, areas, all []geodata.Area) map[string]map[geodata.CellKind]int {
-	out := make(map[string]map[geodata.CellKind]int, len(areas))
+func (g *GeodataHandler) cellCounts(ctx context.Context, areas, all []geodata.Area) map[string]map[geodata.CellKind]cellCounts {
+	out := make(map[string]map[geodata.CellKind]cellCounts, len(areas))
 	if len(areas) == 0 {
 		return out
 	}
@@ -316,16 +323,16 @@ func (g *GeodataHandler) outdatedCells(ctx context.Context, areas, all []geodata
 	}
 	// One reading of the builder files for every area of the view.
 	env := g.versionEnv(policy).Snapshot()
-	computed := make(map[string]map[geodata.CellKind]int, len(missing))
+	computed := make(map[string]map[geodata.CellKind]cellCounts, len(missing))
 	for _, a := range missing {
 		st, err := geodata.AreaCellStatus(ctx, g.DB, env, a, all)
 		if err != nil {
 			slog.Warn("geodata: comparing the cell versions of an area failed", "area", a.ID, "error", err)
 			continue
 		}
-		counts := make(map[geodata.CellKind]int, len(st))
+		counts := make(map[geodata.CellKind]cellCounts, len(st))
 		for kind, cs := range st {
-			counts[kind] = len(cs.Outdated)
+			counts[kind] = cellCounts{outdated: len(cs.Outdated), olderContent: len(cs.OlderContent)}
 		}
 		out[a.ID] = counts
 		computed[a.ID] = counts
@@ -354,7 +361,7 @@ type outdatedCountCache struct {
 
 type outdatedEntry struct {
 	at     time.Time
-	counts map[geodata.CellKind]int
+	counts map[geodata.CellKind]cellCounts
 }
 
 // outdatedCaches holds the cache of each handler (one per process in
@@ -366,7 +373,7 @@ func (g *GeodataHandler) outdatedCache() *outdatedCountCache {
 	return c.(*outdatedCountCache)
 }
 
-func (c *outdatedCountCache) get(key, area string, now time.Time) (map[geodata.CellKind]int, bool) {
+func (c *outdatedCountCache) get(key, area string, now time.Time) (map[geodata.CellKind]cellCounts, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.key != key {
@@ -379,7 +386,7 @@ func (c *outdatedCountCache) get(key, area string, now time.Time) (map[geodata.C
 	return e.counts, true
 }
 
-func (c *outdatedCountCache) put(key string, counts map[string]map[geodata.CellKind]int, now time.Time) {
+func (c *outdatedCountCache) put(key string, counts map[string]map[geodata.CellKind]cellCounts, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.key != key {
@@ -680,7 +687,8 @@ func featureStatus(a geodata.Area, f geodata.Feature, working bool, in areaViewI
 			}
 		}
 		complete = st.CellsPresent+st.CellsEmpty == st.CellsTotal
-		st.CellsOutdated = in.outdated[a.ID][k]
+		counts := in.cells[a.ID][k]
+		st.CellsOutdated, st.CellsOlderContent = counts.outdated, counts.olderContent
 	}
 	derived := f.IsDerived()
 	built := a.DerivedGeneration[f]

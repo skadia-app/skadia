@@ -52,6 +52,7 @@ type Graph struct {
 	NodeCount uint32
 	EdgeCount uint32
 	Version   uint32
+	Content   uint16 // ContentVersion of the build
 	BuildTime time.Time
 	BBox      [4]float64 // minLat, minLon, maxLat, maxLon
 
@@ -131,8 +132,14 @@ const (
 const (
 	Magic                = "FRGR"
 	FormatVersion uint32 = 4 // v4: separated EdgeGeomOff/EdgeElevOff after DP + SectionEdgeElevSegDist for hysteresis
-	HeaderSize    int    = 64
-	EleChunkSize  uint32 = 65536
+
+	// ContentVersion is a number that developers bump when a better build reads
+	// more from the same map data, while tiles built before stay correct and
+	// usable. Tiles from before it existed have 0.
+	// 1: surfaces, trail grades, bridges, access, trail routes, one-way paths.
+	ContentVersion uint16 = 1
+	HeaderSize     int    = 64
+	EleChunkSize   uint32 = 65536
 )
 
 // Section type constants for the binary section directory.

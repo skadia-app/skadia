@@ -3,7 +3,6 @@ package geodata
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -332,75 +331,68 @@ func hashFile(path string) (string, error) {
 	return h.hash, nil
 }
 
-// tileFormats caches the format version in the header of routing tile
-// files by path, size and mtime: CellsToBuild reads it for every tile
-// without a stored version.
-var tileFormats = struct {
+// tileHeaders caches the versions in the header of routing tile files by
+// path, size and mtime: CellsToBuild reads them for every tile.
+var tileHeaders = struct {
 	sync.Mutex
-	m map[string]tileFormat
-}{m: map[string]tileFormat{}}
+	m map[string]tileHeader
+}{m: map[string]tileHeader{}}
 
-type tileFormat struct {
+type tileHeader struct {
 	size    int64
 	mtime   time.Time
-	version uint32
+	format  uint32
+	content uint16
 	ok      bool
 }
 
-// tileFileFormat returns the format version in the header of the routing
-// tile file at path. ok is false when the file is missing, cannot be read or
-// has no tile header: nothing can be told from it then.
-func tileFileFormat(path string) (version uint32, ok bool) {
-	fi, err := os.Stat(path)
-	if err != nil || !fi.Mode().IsRegular() {
-		return 0, false
-	}
-	tileFormats.Lock()
-	f, hit := tileFormats.m[path]
-	tileFormats.Unlock()
-	if hit && f.size == fi.Size() && f.mtime.Equal(fi.ModTime()) {
-		return f.version, f.ok
-	}
-	f = tileFormat{size: fi.Size(), mtime: fi.ModTime()}
-	f.version, f.ok = readTileFormat(path)
-	tileFormats.Lock()
-	tileFormats.m[path] = f
-	tileFormats.Unlock()
-	return f.version, f.ok
-}
-
-// readTileFormat reads the format version from the tile header (magic,
-// then the version, little endian).
-func readTileFormat(path string) (uint32, bool) {
-	file, err := os.Open(path)
-	if err != nil {
-		return 0, false
-	}
-	defer file.Close()
-	var h [8]byte
-	if _, err := io.ReadFull(file, h[:]); err != nil || string(h[0:4]) != graph.Magic {
-		return 0, false
-	}
-	return binary.LittleEndian.Uint32(h[4:8]), true
-}
-
-// tileFormatOutdated reports whether the file of routing tile id in dir
-// carries another format version than graph.FormatVersion. A missing or
-// unreadable file tells nothing (false): the inventory decides about it.
-func tileFormatOutdated(dir, id string) bool {
+// readTileHeader returns the header of the file of routing tile id in dir. ok
+// is false when the file is missing, cannot be read or has no tile header:
+// nothing can be told from it then, and the inventory decides about it.
+func readTileHeader(dir, id string) (h tileHeader, ok bool) {
 	if dir == "" {
-		return false
+		return h, false
 	}
 	c, err := ParseCell(KindRoutingTile, id)
 	if err != nil {
-		return false
+		return h, false
 	}
 	name, ok := c.FileName()
 	if !ok {
-		return false
+		return h, false
 	}
-	v, ok := tileFileFormat(filepath.Join(dir, name))
-	return ok && v != graph.FormatVersion
+	path := filepath.Join(dir, name)
+	fi, err := os.Stat(path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return h, false
+	}
+	tileHeaders.Lock()
+	h, hit := tileHeaders.m[path]
+	tileHeaders.Unlock()
+	if hit && h.size == fi.Size() && h.mtime.Equal(fi.ModTime()) {
+		return h, h.ok
+	}
+	h = tileHeader{size: fi.Size(), mtime: fi.ModTime()}
+	h.format, h.content, err = graph.TileVersions(path)
+	h.ok = err == nil
+	tileHeaders.Lock()
+	tileHeaders.m[path] = h
+	tileHeaders.Unlock()
+	return h, h.ok
+}
+
+// tileFormatOutdated reports whether the file of routing tile id in dir
+// carries another format version than graph.FormatVersion.
+func tileFormatOutdated(dir, id string) bool {
+	h, ok := readTileHeader(dir, id)
+	return ok && h.format != graph.FormatVersion
+}
+
+// tileContentOlder reports whether the file of routing tile id in dir was
+// built with an older graph.ContentVersion.
+func tileContentOlder(dir, id string) bool {
+	h, ok := readTileHeader(dir, id)
+	return ok && h.content < graph.ContentVersion
 }
 
 // segmentBuilderFiles returns the content hashes of the profile files the
@@ -568,10 +560,16 @@ type CellStatus struct {
 	Missing  []string // no row: never built or downloaded
 	Failed   []string // the last build or download failed
 	Outdated []string // present or empty, built from inputs that changed since
+	// OlderContent lists the present routing tiles that are current, but were
+	// built with an older graph.ContentVersion, as the header of their file
+	// tells. They need no work: building all of them takes hours, and an
+	// outdated cell would start that with the next update. The administration
+	// points to the rebuild, which an admin starts.
+	OlderContent []string
 }
 
 // All returns every cell needing work: missing, failed and outdated, in id
-// order.
+// order. Cells with older content are not among them.
 func (s CellStatus) All() []string {
 	out := slices.Concat(s.Missing, s.Failed, s.Outdated)
 	slices.Sort(out)
@@ -657,8 +655,11 @@ func CellsToBuild(ctx context.Context, q Querier, env VersionEnv, kind CellKind,
 				outdated = *tilesVersioned
 			}
 		}
-		if outdated {
+		switch {
+		case outdated:
 			st.Outdated = append(st.Outdated, id)
+		case kind == KindRoutingTile && r.State == ArtifactPresent && tileContentOlder(env.Dirs.Routing, id):
+			st.OlderContent = append(st.OlderContent, id)
 		}
 	}
 	return st, nil

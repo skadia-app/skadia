@@ -77,9 +77,9 @@ func TestGeodataView_OutdatedCountsAreCachedPerVersion(t *testing.T) {
 func TestOutdatedCountCache(t *testing.T) {
 	c := &outdatedCountCache{}
 	t0 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
-	counts := map[geodata.CellKind]int{geodata.KindRoutingTile: 2}
-	c.put("k1", map[string]map[geodata.CellKind]int{"a": counts}, t0)
-	if got, ok := c.get("k1", "a", t0.Add(time.Minute)); !ok || got[geodata.KindRoutingTile] != 2 {
+	counts := map[geodata.CellKind]cellCounts{geodata.KindRoutingTile: {outdated: 2, olderContent: 1}}
+	c.put("k1", map[string]map[geodata.CellKind]cellCounts{"a": counts}, t0)
+	if got, ok := c.get("k1", "a", t0.Add(time.Minute)); !ok || got[geodata.KindRoutingTile] != counts[geodata.KindRoutingTile] {
 		t.Fatalf("hit = %v %v", got, ok)
 	}
 	if _, ok := c.get("k1", "b", t0); ok {
@@ -91,7 +91,7 @@ func TestOutdatedCountCache(t *testing.T) {
 	if _, ok := c.get("k1", "a", t0.Add(outdatedCacheMaxAge)); ok {
 		t.Fatal("hit after the maximum age")
 	}
-	c.put("k2", map[string]map[geodata.CellKind]int{"b": counts}, t0)
+	c.put("k2", map[string]map[geodata.CellKind]cellCounts{"b": counts}, t0)
 	if _, ok := c.get("k2", "a", t0); ok {
 		t.Fatal("an entry of the old key survived the new key")
 	}

@@ -263,6 +263,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, outputPath string,
 	report("spatial_index", 100)
 
 	g.BuildTime = time.Now()
+	g.Content = ContentVersion
 
 	if outputPath != "" {
 		report("serialize", 0)

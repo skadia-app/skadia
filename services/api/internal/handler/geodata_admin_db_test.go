@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -24,6 +25,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
+	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
@@ -862,6 +864,25 @@ func (e *geoTestEnv) seedGeoArtifacts(kind geodata.CellKind, cells ...string) {
 	}
 }
 
+// writeTileHeader writes the file of a routing tile with the given content
+// version; the file holds nothing but its header.
+func (e *geoTestEnv) writeTileHeader(cell string, content uint16) {
+	e.t.Helper()
+	c, err := geodata.ParseCell(geodata.KindRoutingTile, cell)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	name, _ := c.FileName()
+	header := make([]byte, graph.HeaderSize)
+	copy(header, graph.Magic)
+	binary.LittleEndian.PutUint32(header[4:8], graph.FormatVersion)
+	binary.LittleEndian.PutUint16(header[62:64], content)
+	path := filepath.Join(e.h.Volumes.Dirs.Routing, name)
+	if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, header, 0o644)); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
 // expectCleanupCell asserts a 422 with code that names cell in
 // details.cell.
 func (e *geoTestEnv) expectCleanupCell(rr *httptest.ResponseRecorder, code, cell string) {
@@ -1174,11 +1195,14 @@ func TestGeodataAPI_CellsOutdated(t *testing.T) {
 	e.settle("liechtenstein")
 	tiles := geodata.CellIDsFor(geodata.KindRoutingTile, geodata.RegionBBox(mustRegion(t, "liechtenstein")))
 	e.seedGeoArtifacts(geodata.KindRoutingTile, tiles...)
+	for _, id := range tiles {
+		e.writeTileHeader(id, graph.ContentVersion-1)
+	}
 
 	// Rows without a version count as current while the derived data was
 	// built from the current import.
 	a := e.area("liechtenstein")
-	if st := a.FeaturesStatus["routing_badrouter"]; st.CellsOutdated != 0 || st.State != featureStateOK {
+	if st := a.FeaturesStatus["routing_badrouter"]; st.CellsOutdated != 0 || st.State != featureStateOK || st.CellsOlderContent != len(tiles) {
 		t.Fatalf("unversioned = %+v", st)
 	}
 	if a.State != areaStateOK {
@@ -1204,7 +1228,8 @@ func TestGeodataAPI_CellsOutdated(t *testing.T) {
 		t.Errorf("areas JSON lacks cells_outdated: %s", rr.Body.String())
 	}
 
-	// The current version: current again.
+	// The current version, built again: current again.
+	e.writeTileHeader(tiles[0], graph.ContentVersion)
 	cur, err := geodata.InputVersions(ctx, e.tx, e.h.versionEnv(geodata.Policy{}), geodata.KindRoutingTile,
 		[]string{tiles[0]}, mustAreas(t, e))
 	if err != nil {
@@ -1213,7 +1238,7 @@ func TestGeodataAPI_CellsOutdated(t *testing.T) {
 	if err := geodata.SetInputVersions(ctx, e.tx, geodata.KindRoutingTile, cur); err != nil {
 		t.Fatal(err)
 	}
-	if st := e.area("liechtenstein").FeaturesStatus["routing_badrouter"]; st.CellsOutdated != 0 || st.State != featureStateOK {
+	if st := e.area("liechtenstein").FeaturesStatus["routing_badrouter"]; st.CellsOutdated != 0 || st.State != featureStateOK || st.CellsOlderContent != len(tiles)-1 {
 		t.Errorf("current version = %+v", st)
 	}
 }
