@@ -11289,6 +11289,7 @@
           "operation_unavailable": "Esta instalación no puede hacer el cambio ahora mismo. No se ha cambiado nada. Inténtalo más tarde o recházalo.",
           "operation_outdated": "Lo que se iba a cambiar ya no existe o se ha editado entretanto. No se ha cambiado nada. Rechaza el cambio; el programa puede volver a enviarlo.",
           "operation_invalid": "El cambio ya no es posible así. No se ha cambiado nada. Recházalo; el programa puede volver a enviarlo.",
+          "operation_workshop_overtaken": "La posición de montaje o el estado ha cambiado desde la solicitud. No se ha modificado nada. Rechaza la solicitud. Si el cambio sigue siendo necesario, el programa debe enviar una nueva solicitud.",
           "operation_busy": "Skadia todavía está trabajando con estos datos. No se ha cambiado nada. Inténtalo de nuevo en unos minutos.",
           "operation_unclear": "No es seguro que tu decisión haya llegado. Mira la lista y el historial.",
           "operation_not_found": "Esta solicitud ya no existe."
@@ -11940,6 +11941,7 @@
           "removedUnknown": "{{part}} · Montaje en {{place}}, inicio desconocido · Desmontaje el {{until}}",
           "usage": "Uso hasta el desmontaje · Actividades {{activities}} · {{distance}} · {{time}} en movimiento",
           "usageAtLeast": "Uso hasta el desmontaje, como mínimo · Actividades {{activities}} · {{distance}} · {{time}} en movimiento",
+          "usageEstimated": "Uso estimado hasta el desmontaje · Actividades {{activities}} · {{distance}} · {{time}} en movimiento",
           "outcome": "{{part}} · Después: {{state}}",
           "intervals": "Intervalo de mantenimiento que continúa y se cuenta desde el montaje · {{name}} · {{rule}}",
           "keepFill": "Conservar el líquido · {{name}}",

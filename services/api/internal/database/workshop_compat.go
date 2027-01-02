@@ -28,6 +28,8 @@ import (
 const (
 	// The request rewrites or removes recorded history.
 	WorkshopConflictHistory = "history"
+	// A later move or status supersedes an external status request.
+	WorkshopConflictOvertaken = "overtaken"
 	// The request needs a position, an assembly or a time that only the
 	// workshop can choose.
 	WorkshopConflictMount = "mount"

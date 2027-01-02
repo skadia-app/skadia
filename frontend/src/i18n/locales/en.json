@@ -11289,6 +11289,7 @@
           "operation_unavailable": "This installation cannot make the change right now. Nothing was changed. Try again later or decline it.",
           "operation_outdated": "What was to be changed no longer exists or was edited in the meantime. Nothing was changed. Decline the change, the program can submit it again.",
           "operation_invalid": "The change is no longer possible like this. Nothing was changed. Decline it, the program can submit it again.",
+          "operation_workshop_overtaken": "The mounting location or status has changed since this request. Nothing was changed. Decline the request. If the change is still needed, the program must submit a new request.",
           "operation_busy": "Skadia is still working on this data. Nothing was changed. Try again in a few minutes.",
           "operation_unclear": "It is not certain whether your decision arrived. Check the list and the history.",
           "operation_not_found": "This request no longer exists."
@@ -11940,6 +11941,7 @@
           "removedUnknown": "{{part}} · Mounted on {{place}}, start not known · Removal on {{until}}",
           "usage": "Usage up to removal · Activities {{activities}} · {{distance}} · {{time}} moving time",
           "usageAtLeast": "Usage up to removal, at least · Activities {{activities}} · {{distance}} · {{time}} moving time",
+          "usageEstimated": "Estimated usage up to removal · Activities {{activities}} · {{distance}} · {{time}} moving time",
           "outcome": "{{part}} · Afterwards: {{state}}",
           "intervals": "Maintenance interval taken over, counted anew from installation · {{name}} · {{rule}}",
           "keepFill": "Keep fill · {{name}}",

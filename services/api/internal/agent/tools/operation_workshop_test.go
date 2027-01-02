@@ -240,8 +240,14 @@ func TestWorkshopOperationLaterRemoval(t *testing.T) {
 		}
 	}
 	got, err := f.a.ApproveOperation(f.ctx, f.req.UserID, o.ID, o.PreviewHash)
-	if trace.edit != nil || err == nil || !strings.Contains(err.Error(), "history") {
+	if trace.edit != nil || !errors.Is(err, ErrWorkshopOvertaken) {
 		t.Fatalf("outdated approval: %s %v", got.State, err)
+	}
+	if _, err := f.b.ApproveOperation(f.ctx, f.req.UserID, o.ID, o.PreviewHash); !errors.Is(err, ErrWorkshopOvertaken) {
+		t.Fatalf("already stored: %v", err)
+	}
+	if declined, err := f.b.DeclineOperation(f.ctx, f.req.UserID, o.ID); err != nil || declined.State != OperationDeclined {
+		t.Fatalf("decline: %s %v", declined.State, err)
 	}
 	f.assert(t, "SELECT count(*)=1 AND min(effective_at)>$3 FROM workshop_operations WHERE user_id=$1 AND target_id=$2 AND kind='status'", f.req.UserID, part, o.RequestedAt)
 }

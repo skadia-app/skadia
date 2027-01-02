@@ -52,6 +52,7 @@ const ERROR_CODES: ReadonlySet<string> = new Set([
   'operation_unavailable',
   'operation_outdated',
   'operation_invalid',
+  'operation_workshop_overtaken',
   'operation_busy',
   'operation_not_found',
 ])

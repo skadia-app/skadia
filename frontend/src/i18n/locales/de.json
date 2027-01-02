@@ -11289,6 +11289,7 @@
           "operation_unavailable": "Diese Installation kann die Änderung gerade nicht ausführen. Es wurde nichts geändert. Versuche es später noch einmal oder lehne sie ab.",
           "operation_outdated": "Was geändert werden sollte, gibt es nicht mehr oder wurde inzwischen bearbeitet. Es wurde nichts geändert. Lehne die Änderung ab, das Programm kann sie neu einreichen.",
           "operation_invalid": "Die Änderung ist so nicht mehr möglich. Es wurde nichts geändert. Lehne sie ab, das Programm kann sie neu einreichen.",
+          "operation_workshop_overtaken": "Seit der Anfrage hat sich der Einbauort oder der Status geändert. Es wurde nichts geändert. Lehne die Anfrage ab. Falls noch nötig, muss das Programm die Änderung neu einreichen.",
           "operation_busy": "Skadia arbeitet gerade noch an diesen Daten. Es wurde nichts geändert. Versuche es in ein paar Minuten noch einmal.",
           "operation_unclear": "Es ist nicht sicher, ob deine Entscheidung angekommen ist. Sieh in der Liste und im Verlauf nach.",
           "operation_not_found": "Diese Anfrage gibt es nicht mehr."
@@ -11940,6 +11941,7 @@
           "removedUnknown": "{{part}} · Montiert an {{place}}, Beginn nicht bekannt · Ausbau am {{until}}",
           "usage": "Nutzung bis zum Ausbau · Aktivitäten {{activities}} · {{distance}} · {{time}} in Bewegung",
           "usageAtLeast": "Nutzung bis zum Ausbau, mindestens · Aktivitäten {{activities}} · {{distance}} · {{time}} in Bewegung",
+          "usageEstimated": "Geschätzte Nutzung bis zum Ausbau · Aktivitäten {{activities}} · {{distance}} · {{time}} in Bewegung",
           "outcome": "{{part}} · Danach: {{state}}",
           "intervals": "Übernommenes Wartungsintervall, ab dem Einbau neu gezählt · {{name}} · {{rule}}",
           "keepFill": "Füllung beibehalten · {{name}}",

@@ -10,6 +10,9 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
 )
 
+// ErrWorkshopOvertaken calls for a new request even if the status now matches.
+const ErrWorkshopOvertaken = agent.ToolInputError("The location or status changed after submission. Submit a new request if the change is still needed.")
+
 func (c *operationCall) validateWorkshopReferences() error {
 	var in struct {
 		Gear      *string  `json:"gear_id"`
@@ -170,6 +173,8 @@ func externalWorkshopError(err error) error {
 	case database.IsWorkshopPreviewRequired(err):
 		reason, _ := database.WorkshopConflictReason(err)
 		switch reason {
+		case database.WorkshopConflictOvertaken:
+			return ErrWorkshopOvertaken
 		case database.WorkshopConflictCost:
 			return agent.ToolInputError("Use record_receipt for prices if available, or record the cost in Skadia.")
 		case database.WorkshopConflictMount:

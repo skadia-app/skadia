@@ -134,7 +134,8 @@ type WorkshopRemoval struct {
 	DistanceM   float64 `json:"distanceM"`
 	MovingTimeS float64 `json:"movingTimeS"`
 	// AtLeast marks usage that the activities prove only in part.
-	AtLeast bool `json:"atLeast,omitempty"`
+	AtLeast   bool `json:"atLeast,omitempty"`
+	Estimated bool `json:"estimated,omitempty"`
 }
 
 func (r *WorkshopReview) check(s *workshopSnapshot, preview WorkshopPreview, p workshop.Projection) error {
@@ -439,7 +440,7 @@ func (s *workshopSnapshot) reviewRemovals(impact WorkshopMountImpact, p workshop
 		use := WorkshopRemoval{PartID: m.PartID, Part: s.byTarget[workshopPart(m.PartID)].Name, GearID: m.GearID, Gear: s.byTarget[gear].Name,
 			WorkshopSpot: recordedSpot(p, gear, m.Position, m.Start), Since: m.Start, Until: m.End, Activities: m.Activities, DistanceM: m.DistanceM, MovingTimeS: m.MovingTimeS,
 			SinceUnknown: starts.unknown(m.PartID, m.Start, gear, m.Position)}
-		use.AtLeast = m.Totals.atLeast()
+		use.qualifyUsage(m.Totals)
 		i := slices.IndexFunc(out, func(r WorkshopRemoval) bool { return r.PartID == m.PartID })
 		if use.Carried = i < 0; use.Carried {
 			out = append(out, use)
@@ -474,19 +475,23 @@ func (s *workshopSnapshot) countStored(removals []WorkshopRemoval, counted map[s
 			return err
 		}
 		r.Activities, r.DistanceM, r.MovingTimeS = c[workshop.Uses].Value, c[workshop.DistanceM].Value, c[workshop.MovingTimeS].Value
-		r.AtLeast = WorkshopTotals(c).atLeast()
+		r.qualifyUsage(c)
 	}
 	return nil
 }
 
-// atLeast reports whether the activities prove the shown usage only in part.
-func (t WorkshopTotals) atLeast() bool {
+// A provisional value can overstate usage, so an estimate takes precedence
+// over a lower bound when the three readings share one label.
+func (r *WorkshopRemoval) qualifyUsage(t WorkshopTotals) {
 	for _, metric := range []workshop.Metric{workshop.Uses, workshop.DistanceM, workshop.MovingTimeS} {
-		if t[metric].Certainty == workshop.CertaintyMinimum {
-			return true
+		switch t[metric].Certainty {
+		case workshop.CertaintyEstimate:
+			r.Estimated, r.AtLeast = true, false
+			return
+		case workshop.CertaintyMinimum:
+			r.AtLeast = true
 		}
 	}
-	return false
 }
 
 func changedIdentityFields(old, next workshop.IdentityInput) (map[string]json.RawMessage, map[string]json.RawMessage) {

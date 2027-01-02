@@ -108,11 +108,13 @@ func TestAgentOperationAnswers(t *testing.T) {
 	}
 }
 
-func TestAgentOperationBusyWorkshop(t *testing.T) {
-	rec := httptest.NewRecorder()
-	writeAgentOperationError(rec, httptest.NewRequest(http.MethodPost, "/approve", nil), database.ErrWorkshopBusy)
-	var problem agentOperationProblem
-	if json.Unmarshal(rec.Body.Bytes(), &problem) != nil || rec.Code != http.StatusConflict || problem.Code != "operation_busy" {
-		t.Fatalf("%d: %s", rec.Code, rec.Body.String())
+func TestAgentOperationWorkshopConflicts(t *testing.T) {
+	for err, code := range map[error]string{database.ErrWorkshopBusy: "operation_busy", tools.ErrWorkshopOvertaken: "operation_workshop_overtaken"} {
+		rec := httptest.NewRecorder()
+		writeAgentOperationError(rec, httptest.NewRequest(http.MethodPost, "/approve", nil), err)
+		var problem agentOperationProblem
+		if json.Unmarshal(rec.Body.Bytes(), &problem) != nil || rec.Code != http.StatusConflict || problem.Code != code {
+			t.Fatalf("%d: %s", rec.Code, rec.Body.String())
+		}
 	}
 }
