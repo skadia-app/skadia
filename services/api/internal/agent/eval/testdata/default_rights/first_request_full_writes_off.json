@@ -351,7 +351,8 @@
     "suggest_route_goal",
     "workshop_costs",
     "workshop_mounts",
-    "workshop_parts"
+    "workshop_parts",
+    "workshop_places"
   ],
   "rest": {
     "model": "model",

@@ -4474,5 +4474,52 @@
         }
       }
     }
+  },
+  "workshop_places": {
+    "name": "workshop_places",
+    "description": "Find the places a part can take on a bike and on the assemblies mounted there. Supply exactly one part_id or type_key. State free means free since day, occupied needs a replacement, unclear may be taken by a part without an exact position, workshop_only can only be decided in the workshop. unsure lists what the compatibility check cannot tell, such as missing measurements. part_mountable says whether the part itself is in storage and may be installed, not whether a place is free. For a type_key the places are suggestions. Copy IDs unchanged. Continue with next_offset as offset and the same filters. Restart at offset 0 if revision changes.",
+    "input_schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "gear_id": {
+          "type": "string",
+          "format": "uuid",
+          "minLength": 36,
+          "maxLength": 36
+        },
+        "part_id": {
+          "type": "string",
+          "format": "uuid",
+          "minLength": 36,
+          "maxLength": 36
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "type_key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact part type key, for a part that does not exist yet"
+        },
+        "day": {
+          "type": "string",
+          "format": "date",
+          "minLength": 10,
+          "maxLength": 10,
+          "description": "Installation day in the workshop time zone, today by default"
+        }
+      },
+      "required": [
+        "gear_id"
+      ]
+    }
   }
 }

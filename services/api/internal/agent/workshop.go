@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 )
 
-var workshopReads = []string{"workshop_parts", "workshop_mounts", "workshop_costs"}
+var workshopReads = []string{"workshop_parts", "workshop_mounts", "workshop_costs", "workshop_places"}
 
 func IsWorkshopRead(name string) bool { return slices.Contains(workshopReads, name) }
 

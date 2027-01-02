@@ -159,7 +159,7 @@ tool create_chain_rotation
 tool get_gear_documents
   GET /api/v1/gear/{id}/documents
 
-tool workshop_parts, workshop_mounts, workshop_costs
+tool workshop_parts, workshop_mounts, workshop_costs, workshop_places
   GET /api/v1/gear/workshop
   GET /api/v1/gear/components/{id}/history
   GET /api/v1/gear/{id}/costs

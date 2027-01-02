@@ -68,6 +68,9 @@ func TestWorkshopReadsValidateBeforeQuery(t *testing.T) {
 		{"mounts", `{"gear_id":"11111111-1111-4111-8111-111111111111","part_id":"22222222-2222-4222-8222-222222222222"}`},
 		{"costs", `{"from":"2026-02-01"}`}, {"costs", `{"from":"2026-02-30","through":"2026-03-01"}`},
 		{"costs", `{"gear_id":"11111111-1111-4111-8111-11111111111x"}`}, {"costs", `{"offset":-1}`}, {"parts", `{"limit":201}`},
+		{"places", `{"gear_id":"11111111-1111-4111-8111-111111111111"}`}, {"places", `{"type_key":"bike.chain"}`},
+		{"places", `{"gear_id":"11111111-1111-4111-8111-111111111111","part_id":"22222222-2222-4222-8222-222222222222","type_key":"bike.chain"}`},
+		{"places", `{"gear_id":"11111111-1111-4111-8111-111111111111","type_key":"bike.chain","day":"2026-02-30"}`},
 	} {
 		_, err := gateway.Read(t.Context(), ReadRequest{UserID: "user", Access: agent.ExternalAccess(uuid.NewString()), ToolName: "workshop_" + tc.name, Args: json.RawMessage(tc.args)})
 		if err == nil || errors.Is(err, agent.ReaderUnavailableError{}) {
@@ -147,9 +150,13 @@ func TestWorkshopCostsAndAccounts(t *testing.T) {
 	}
 	w.gateway.Deps.Access = grantedAccess()
 	other := newWorkshopReads(t, "UTC")
-	for _, name := range []string{"workshop_parts", "workshop_mounts", "workshop_costs"} {
+	for _, name := range []string{"workshop_parts", "workshop_mounts", "workshop_costs", "workshop_places"} {
 		for _, id := range []string{other.ids["bike"], uuid.NewString()} {
-			if got := w.read(t, name, `{"gear_id":"`+id+`"}`); !reflect.DeepEqual(got, map[string]any{"status": "not_found"}) {
+			args := `{"gear_id":"` + id + `"}`
+			if name == "workshop_places" {
+				args = `{"gear_id":"` + id + `","type_key":"bike.chain"}`
+			}
+			if got := w.read(t, name, args); !reflect.DeepEqual(got, map[string]any{"status": "not_found"}) {
 				t.Fatal(got)
 			}
 		}
@@ -244,6 +251,9 @@ func TestWorkshopReadsFollowConvertedGear(t *testing.T) {
 func checkWorkshopRedirect(t *testing.T, w *workshopReads, kind, id, newKind, primary string) {
 	t.Helper()
 	for _, tool := range workshopTools() {
+		if tool.Name == "workshop_places" {
+			continue
+		}
 		read := func(k, v string) map[string]any {
 			return w.read(t, tool.Name, fmt.Sprintf(`{"%s_id":%q}`, k, v))
 		}
@@ -261,7 +271,11 @@ func TestWorkshopTakeoverAndProposals(t *testing.T) {
 	w.gateway.Deps.Access = grantedAccess()
 	w.suggest(t)
 	for _, tool := range workshopTools() {
-		page := w.read(t, tool.Name, `{"gear_id":"`+w.gearID+`"}`)
+		args := `{"gear_id":"` + w.gearID + `"}`
+		if tool.Name == "workshop_places" {
+			args = `{"gear_id":"` + w.gearID + `","type_key":"bike.chain"}`
+		}
+		page := w.read(t, tool.Name, args)
 		if page["status"] != "workshop_inactive" || !strings.Contains(fmt.Sprint(page["message"]), "gear_list") {
 			t.Fatal(page)
 		}

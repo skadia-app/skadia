@@ -93,7 +93,7 @@ func newProjection(tool, raw string, status ResultStatus) toolProjection {
 		return p
 	}
 	switch tool {
-	case "list_automation_rules", "list_tags", "workshop_parts", "workshop_mounts", "workshop_costs":
+	case "list_automation_rules", "list_tags", "workshop_parts", "workshop_mounts", "workshop_costs", "workshop_places":
 		if _, ok := data["entries"].([]any); ok && data["total"] != nil {
 			p.Coverage = "complete"
 			p.DetailsLimited = p.DetailsLimited || data["details_limited"] == true

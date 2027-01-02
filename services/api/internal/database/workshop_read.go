@@ -20,7 +20,9 @@ type WorkshopRead struct {
 	Gear, Part, Holder      workshop.Target
 	Search, TypeKey, Status string
 	From, Through           string
-	Offset, Limit           int
+	// Day is the day of an installation, today if empty.
+	Day           string
+	Offset, Limit int
 }
 
 type WorkshopPage struct {
@@ -33,6 +35,11 @@ type WorkshopPage struct {
 	Costs           workshop.CostReport
 	DeletedReceipts map[string]bool
 	Labels          map[workshop.Target]WorkshopLabel
+	// Places are judged from Day until today. NotMountable says why the part
+	// cannot be installed anywhere at the moment.
+	Places       []WorkshopPlace
+	Day          string
+	NotMountable WorkshopMountReason
 }
 
 type WorkshopLabel struct {
@@ -85,6 +92,8 @@ func ReadWorkshop(ctx context.Context, pool *pgxpool.Pool, owner string, q Works
 			return x.readMounts(q, target, page)
 		case "costs":
 			return x.readCosts(ctx, tx, q, target, page)
+		case "places":
+			return x.readPlaces(ctx, tx, q, page)
 		default:
 			return invalidWorkshop(WorkshopInvalidQuery, nil)
 		}

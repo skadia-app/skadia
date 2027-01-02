@@ -460,6 +460,10 @@
     "workshop_parts": {
       "area": "gear",
       "summary": "Find workshop parts, stock, current mounts and usage."
+    },
+    "workshop_places": {
+      "area": "gear",
+      "summary": "Find the places a part can take on a bike and on the assemblies mounted there."
     }
   },
   "read_tools": [
@@ -515,7 +519,8 @@
     "search_trails_by_difficulty",
     "workshop_costs",
     "workshop_mounts",
-    "workshop_parts"
+    "workshop_parts",
+    "workshop_places"
   ],
   "preview_tools": [
     "dry_run_rule",
@@ -579,7 +584,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -675,7 +681,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -769,7 +776,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -865,7 +873,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -959,7 +968,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -1055,7 +1065,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -1149,7 +1160,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -1245,7 +1257,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -1367,7 +1380,8 @@
         "update_tag",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "describe_sql": "not_for_this_access",
@@ -1463,7 +1477,8 @@
         "update_tag",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "describe_sql": "not_for_this_access",
@@ -1557,7 +1572,8 @@
         "update_tag",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "describe_sql": "not_for_this_access",
@@ -1653,7 +1669,8 @@
         "update_tag",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "describe_sql": "not_for_this_access",
@@ -1719,7 +1736,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -1815,7 +1833,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -1909,7 +1928,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -2005,7 +2025,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -2102,7 +2123,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -2198,7 +2220,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -2292,7 +2315,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
@@ -2388,7 +2412,8 @@
         "suggest_route_goal",
         "workshop_costs",
         "workshop_mounts",
-        "workshop_parts"
+        "workshop_parts",
+        "workshop_places"
       ],
       "unavailable": {
         "add_gear_component": "disabled_by_user",
