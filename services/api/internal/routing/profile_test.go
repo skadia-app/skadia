@@ -310,28 +310,6 @@ func TestEdgeCost_3Costfactor_Hiking(t *testing.T) {
 	}
 }
 
-func TestEdgeCost_AccessFootOnly_BikePenalty(t *testing.T) {
-	// bicycle=no, foot=yes → +4.0 for bike profiles
-	tags := encodeTagsFull(&graph.RawTags{
-		Highway: "path",
-		Bicycle: "no",
-		Foot:    "yes",
-	})
-	g := testGraph(tags, nil)
-
-	cfgBike, _ := BuildCostConfig(ProfileConfig{Profile: "trekking"})
-	cfgFoot, _ := BuildCostConfig(ProfileConfig{Profile: "hiking"})
-
-	ecfBike := cfgBike.EdgeCost(g.EdgeTags1[0], g.EdgeTags2[0])
-	ecfFoot := cfgFoot.EdgeCost(g.EdgeTags1[0], g.EdgeTags2[0])
-
-	// Bike profile should have +4.0 penalty
-	if ecfBike.Flat < ecfFoot.Flat+3.0 {
-		t.Errorf("bike penalty for foot-only: bike=%f, foot=%f, expected bike >= foot+3",
-			ecfBike.Flat, ecfFoot.Flat)
-	}
-}
-
 // The import sets OnewayBicycle where the direction of the street also counts for
 // bikes. Without it, bikes may ride both ways and pay nothing extra.
 func TestEdgeCost_ReleasedContraflowIsNormalRiding(t *testing.T) {

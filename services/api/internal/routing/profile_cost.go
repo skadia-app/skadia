@@ -8,8 +8,10 @@ import (
 
 // preparedEdgeCosts snapshots profile values once, before traversing any edges.
 // The routing and permissive landmark closures share this calculation path.
+// Whether and how a way may be used is decided by traveller alone.
 type preparedEdgeCosts struct {
-	bike, road, directional                  bool
+	traveller                                traveller
+	road, directional                        bool
 	maxSac, maxMtb, maxVF, maxVisibility     int
 	allowUnscaledVF, allowSteps              bool
 	forest, noise, traffic, protected        float32
@@ -19,6 +21,15 @@ type preparedEdgeCosts struct {
 	sac                                      [7]float32
 	surfaces                                 [64]preparedSurfaceCosts
 }
+
+// toDestinationPenalty is added for a way that is open only to those who have a
+// destination there.
+const toDestinationPenalty float32 = 1
+
+// pushingBikePenalty is added per metre where a bike has to be pushed. Riding costs
+// about 1 to 4, so pushing for 50 m pays off if it saves about one kilometre: enough
+// to cross a square or a bridge, too much for a whole path.
+const pushingBikePenalty float32 = 20
 
 type preparedSurfaceCosts struct {
 	multiplier, wet, uphill, downhill float32
@@ -30,8 +41,12 @@ func buildEdgeCostClosure(p ProfileConfig) func(tags1, tags2 uint64) EdgeCostFac
 
 func newPreparedEdgeCosts(p ProfileConfig) *preparedEdgeCosts {
 	directional := p.Profile == "hiking" || p.Profile == "mtb"
+	who := onFoot
+	if isBikeProfile(p.Profile) {
+		who = byBike
+	}
 	return &preparedEdgeCosts{
-		bike:              isBikeProfile(p.Profile),
+		traveller:         who,
 		road:              p.Profile == "road",
 		directional:       directional,
 		maxSac:            derefInt(p.MaxSacScale),
@@ -74,6 +89,8 @@ func prepareHighwayCosts(p ProfileConfig) (costs [32]float32) {
 	override(p.TertiaryCost, 9, 10)
 	override(p.SecondaryCost, 7, 8)
 	override(p.PrimaryCost, 5, 6)
+	// A trunk road released for bikes or walkers is a main road like any other.
+	costs[graph.HighwayTrunk], costs[graph.HighwayTrunkLink] = costs[graph.HighwayPrimary], costs[graph.HighwayPrimaryLink]
 	return costs
 }
 
@@ -134,13 +151,13 @@ func wetSurfacePenalty(surface uint8) float32 {
 }
 
 func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
-	hw, surface, access := graph.DecodeHighway(tags1), graph.DecodeSurface(tags1), graph.DecodeAccess(tags1)
-
-	// Traversability gates. Foot profiles may traverse against vehicle traffic.
-	if c.blocksReverse(tags1) || access == 3 || (access == 2 && c.bike) {
+	use := c.traveller.useOf(tags1, tags2)
+	if use == wayClosed {
 		return blockedEdge
 	}
-	if hw <= 4 || (hw == graph.HighwaySteps && !c.allowSteps) || (hw == graph.HighwayViaFerrata && c.blocksViaFerrata(tags2)) {
+	// What is open may still be too difficult for the profile.
+	hw, surface := graph.DecodeHighway(tags1), graph.DecodeSurface(tags1)
+	if (hw == graph.HighwaySteps && !c.allowSteps) || (hw == graph.HighwayViaFerrata && c.blocksViaFerrata(tags2)) {
 		return blockedEdge
 	}
 	sac := graph.DecodeSacScale(tags1)
@@ -160,8 +177,16 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 	if c.maxVisibility > 0 && visibility > 0 && int(visibility) > c.maxVisibility {
 		return blockedEdge
 	}
+	// Pushing costs extra after everything else, so that no bonus makes it cheaper.
+	var penalty, pushing float32
+	switch use {
+	case wayToDestination:
+		penalty = toDestinationPenalty
+	case wayPushingBike:
+		pushing = pushingBikePenalty
+	}
 	if c.unpavedRoad(hw, surface) {
-		return EdgeCostFactors{Flat: 15.0}
+		return EdgeCostFactors{Flat: 15.0 + penalty + pushing}
 	}
 	highwayCost, sf := c.highwayCost(hw, uint8(graph.DecodeField(tags1, 11, 3))), c.surfaces[surface]
 	if highwayCost >= costBlocked || sf.multiplier >= costBlocked {
@@ -169,10 +194,6 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 	}
 
 	// Preserve the penalty accumulation order and the early connector return.
-	penalty := accessPenalty(access)
-	if c.bike && footOnlyAccess(tags1) {
-		penalty += 4.0
-	}
 	if sac > 6 {
 		sac = 0 // Unknown SAC values use the untagged penalty.
 	}
@@ -197,13 +218,9 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 	}
 	cost := base + forestAdd + noiseAdd + trafficAdd + visibilityAdd - protectedSub
 	if c.directional {
-		return EdgeCostFactors{Flat: max(1.0, cost), Up: max(1.0, cost+sf.uphill), Down: max(1.0, cost+sf.downhill), WayClass: 0}
+		return EdgeCostFactors{Flat: max(1.0, cost) + pushing, Up: max(1.0, cost+sf.uphill) + pushing, Down: max(1.0, cost+sf.downhill) + pushing, WayClass: 0}
 	}
-	return EdgeCostFactors{Flat: max(1.0, cost), WayClass: 0}
-}
-
-func (c *preparedEdgeCosts) blocksReverse(tags uint64) bool {
-	return graph.DecodeIsReverse(tags) && graph.DecodeBool(tags, 36) && c.bike && graph.DecodeBool(tags, 37)
+	return EdgeCostFactors{Flat: max(1.0, cost) + pushing, WayClass: 0}
 }
 
 func (c *preparedEdgeCosts) blocksViaFerrata(tags uint64) bool {
@@ -234,22 +251,6 @@ func (c *preparedEdgeCosts) highwayCost(hw, track uint8) float32 {
 		return c.highway[hw]
 	}
 	return 2.0
-}
-
-func accessPenalty(access uint8) float32 {
-	switch access {
-	case 2:
-		return 10 // no (foot profile only; bikes already blocked)
-	case 5:
-		return 1.0 // destination
-	default:
-		return 0
-	}
-}
-
-func footOnlyAccess(tags uint64) bool {
-	bicycle, foot := uint8(graph.DecodeField(tags, 27, 3)), uint8(graph.DecodeField(tags, 30, 3))
-	return bicycle == 2 && (foot == 1 || foot == 7)
 }
 
 func (c *preparedEdgeCosts) forestAdd(tags uint64) float32 {
