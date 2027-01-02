@@ -246,7 +246,7 @@ func TestSlowLatestMatchIsLeftOut(t *testing.T) {
 
 // The catalog tells whole gear from the parts that older versions kept as
 // entries of their own. Nothing is guessed about a type it does not know.
-func TestGearListTellsGearFromParts(t *testing.T) {
+func TestGearToolsTellGearFromParts(t *testing.T) {
 	pool := testdb.Open(t)
 	seed := testdb.SeedOutings(t, pool)
 	kinds := map[string]string{
@@ -260,18 +260,27 @@ func TestGearListTellsGearFromParts(t *testing.T) {
 		}
 	}
 	read := readAs(t, nil)
-	got := read(seed.UserID, "gear_list", `{}`)
-	rows := got["gear"].([]map[string]any)
-	for _, row := range rows {
-		if want := kinds[row["type"].(string)]; fmt.Sprint(row["kind"]) != want {
-			t.Errorf("%q is %v, want %s", row["type"], row["kind"], want)
+	for tool, args := range map[string]string{"gear_list": `{}`, "get_gear_stats": `{}`, "find_gear": `{"query":"e","limit":20}`} {
+		got := read(seed.UserID, tool, args)
+		rows := got["gear"].([]map[string]any)
+		for _, row := range rows {
+			if want := kinds[row["type"].(string)]; fmt.Sprint(row["kind"]) != want {
+				t.Errorf("%s: %q is %v, want %s", tool, row["type"], row["kind"], want)
+			}
+		}
+		if len(rows) != len(kinds) {
+			t.Errorf("%s: %d entries", tool, len(rows))
+		}
+		if tool != "find_gear" && (got["gear_count"] != 4 || got["part_count"] != 4 || got["unknown_kind_count"] != 2) {
+			t.Errorf("%s: counts: %v", tool, got)
 		}
 	}
-	if len(rows) != len(kinds) || got["count"] != 10 || got["gear_count"] != 4 || got["part_count"] != 4 || got["unknown_kind_count"] != 2 {
-		t.Errorf("counts: %v", got)
-	}
-	got = read(seed.UserID, "gear_list", `{"type":"shoes"}`)
-	if _, unknown := got["unknown_kind_count"]; got["gear_count"] != 1 || got["part_count"] != 0 || unknown {
+	got := read(seed.UserID, "gear_list", `{"type":"shoes"}`)
+	if _, unknown := got["unknown_kind_count"]; got["gear_count"] != 1 || got["part_count"] != 0 || got["count"] != 1 || unknown {
 		t.Errorf("shoes: %v", got)
+	}
+	got = read(seed.UserID, "get_gear_stats", `{"gear_type":"none"}`)
+	if got["gear_count"] != 0 || got["part_count"] != 0 {
+		t.Errorf("no entry: %v", got)
 	}
 }

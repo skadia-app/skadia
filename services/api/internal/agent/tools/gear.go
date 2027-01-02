@@ -360,6 +360,7 @@ func executeGetGearStats(ctx context.Context, deps *Deps, userID string, args js
 	}
 
 	var gear []map[string]any
+	var counts entryCounts
 	if err := withReadonlyPoolUserTx(ctx, pool, userID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT id::text, name, type, brand, model,
@@ -372,12 +373,45 @@ func executeGetGearStats(ctx context.Context, deps *Deps, userID string, args js
 			return fmt.Errorf("get gear stats: %w", err)
 		}
 		defer rows.Close()
-		gear, err = scanGearStatRows(rows)
+		if gear, err = scanGearStatRows(rows); err != nil {
+			return err
+		}
+		counts, err = nameEntryKinds(ctx, tx, userID, gear)
 		return err
 	}); err != nil {
 		return nil, err
 	}
-	return map[string]any{"gear": gear}, nil
+	return counts.addTo(map[string]any{"gear": gear}), nil
+}
+
+// entryCounts counts entries of the equipment list by their kind.
+type entryCounts map[gearpkg.EntryKind]int
+
+// nameEntryKinds says for each entry by its type whether it is whole gear or
+// a part, and counts both.
+func nameEntryKinds(ctx context.Context, tx pgx.Tx, userID string, entries []map[string]any) (entryCounts, error) {
+	counts := entryCounts{}
+	if len(entries) == 0 {
+		return counts, nil
+	}
+	kindOf, err := database.GearEntryKindsTx(ctx, tx, userID)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		kind := kindOf(stringValue(entry["type"]))
+		entry["kind"] = kind
+		counts[kind]++
+	}
+	return counts, nil
+}
+
+func (c entryCounts) addTo(result map[string]any) map[string]any {
+	result["gear_count"], result["part_count"] = c[gearpkg.EntryGear], c[gearpkg.EntryPart]
+	if unknown := c[gearpkg.EntryUnknown]; unknown > 0 {
+		result["unknown_kind_count"] = unknown
+	}
+	return result
 }
 
 type getGearForActivityArgs struct {
@@ -460,7 +494,7 @@ func executeGearList(ctx context.Context, deps *Deps, userID string, args json.R
 	}
 
 	var gear []map[string]any
-	counts := map[gearpkg.EntryKind]int{}
+	var counts entryCounts
 	if err := withReadonlyPoolUserTx(ctx, pool, userID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT id::text, name, type, scope, brand, model, status, is_retired,
@@ -473,28 +507,15 @@ func executeGearList(ctx context.Context, deps *Deps, userID string, args json.R
 			return fmt.Errorf("gear list: %w", err)
 		}
 		defer rows.Close()
-		if gear, err = scanGearListRows(rows); err != nil || len(gear) == 0 {
+		if gear, err = scanGearListRows(rows); err != nil {
 			return err
 		}
-		catalog, _, err := database.GearCatalogForDisplayTx(ctx, tx, userID)
-		if err != nil {
-			return fmt.Errorf("gear list: %w", err)
-		}
-		types := catalog.ComponentTypeResolver()
-		for _, entry := range gear {
-			kind := types.EntryKind(stringValue(entry["type"]))
-			entry["kind"] = kind
-			counts[kind]++
-		}
-		return nil
+		counts, err = nameEntryKinds(ctx, tx, userID, gear)
+		return err
 	}); err != nil {
 		return nil, err
 	}
-	result := map[string]any{"gear": gear, "count": len(gear), "gear_count": counts[gearpkg.EntryGear], "part_count": counts[gearpkg.EntryPart]}
-	if unknown := counts[gearpkg.EntryUnknown]; unknown > 0 {
-		result["unknown_kind_count"] = unknown
-	}
-	return result, nil
+	return counts.addTo(map[string]any{"gear": gear, "count": len(gear)}), nil
 }
 
 type gearComponentDetailArgs struct {

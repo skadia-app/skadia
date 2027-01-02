@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
@@ -193,11 +195,22 @@ func executeFindGear(ctx context.Context, deps *Deps, userID string, raw json.Ra
 		  AND ($4::boolean OR COALESCE(is_retired, false) = false)
 		ORDER BY is_retired ASC, name ASC
 		LIMIT $5`
-	rows, err := queryRowsForUser(ctx, deps, userID, sql, userID, "%"+database.EscapeLike(strings.TrimSpace(args.Query))+"%", strings.TrimSpace(args.Type), args.IncludeRetired, limit)
-	if err != nil {
+	var gear []map[string]any
+	if err := withReadonlyUserTx(ctx, deps, userID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, sql, userID, "%"+database.EscapeLike(strings.TrimSpace(args.Query))+"%", strings.TrimSpace(args.Type), args.IncludeRetired, limit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		if gear, err = collectToolRows(rows); err != nil {
+			return err
+		}
+		_, err = nameEntryKinds(ctx, tx, userID, gear)
+		return err
+	}); err != nil {
 		return nil, err
 	}
-	return map[string]any{"gear": rows, "count": len(rows)}, nil
+	return map[string]any{"gear": gear, "count": len(gear)}, nil
 }
 
 func executeGetBackgroundJobStatus(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
