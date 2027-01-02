@@ -33,8 +33,8 @@ type zeroCoordinateGeocoder struct {
 	positions [][2]float64
 }
 
-func (g *zeroCoordinateGeocoder) Reverse(_ context.Context, _ *database.DB, _ string, lat, lng float64) (*GeoResult, error) {
-	g.positions = append(g.positions, [2]float64{lat, lng})
+func (g *zeroCoordinateGeocoder) Reverse(_ context.Context, _ *database.DB, _ string, spot Spot) (*GeoResult, error) {
+	g.positions = append(g.positions, [2]float64{spot.Lat, spot.Lng})
 	return &GeoResult{City: "Testville", Country: "Testland"}, nil
 }
 

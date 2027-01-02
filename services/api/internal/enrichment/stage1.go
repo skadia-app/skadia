@@ -81,7 +81,7 @@ func runStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 	correctStage1DEM(ctx, activityID, data)
 
 	if mode == stage1Standalone || mode == stage1Fusion && !data.HasGPS {
-		_ = addLocationFields(ctx, db, userID, data, geocoder, fields)
+		_ = addLocationFields(ctx, db, userID, activityID, data, geocoder, fields)
 	}
 
 	if mode == stage1Standalone {

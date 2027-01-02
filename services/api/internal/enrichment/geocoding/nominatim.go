@@ -56,8 +56,12 @@ type nominatimResponse struct {
 // Reverse implements Provider. Returns (nil, nil) when the API responds with
 // "no result" (empty address block, or jsonv2 error-key such as "Unable to
 // geocode").
-func (n *Nominatim) Reverse(ctx context.Context, lat, lng float64, lang string) (*Result, error) {
-	// Validate and coord-round BEFORE waiting on the global 1 req/s limiter.
+func (n *Nominatim) Reverse(ctx context.Context, at OutsidePosition, lang string) (*Result, error) {
+	lat, lng, err := at.coordinates()
+	if err != nil {
+		return nil, fmt.Errorf("nominatim: %w", err)
+	}
+	// Validate BEFORE waiting on the global 1 req/s limiter.
 	// Otherwise a misconfigured base URL (or invalid coords → rejected by
 	// the caller) would still consume a rate-limiter token, delaying the
 	// next legitimate request by up to a full second.
@@ -71,8 +75,6 @@ func (n *Nominatim) Reverse(ctx context.Context, lat, lng float64, lang string) 
 		return nil, fmt.Errorf("nominatim base url: %w", err)
 	}
 
-	lat = RoundCoord(lat)
-	lng = RoundCoord(lng)
 	if lang == "" {
 		lang = "de,en"
 	}

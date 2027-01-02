@@ -2,34 +2,13 @@ package geocoding
 
 import "testing"
 
-func TestRoundCoord(t *testing.T) {
-	cases := []struct {
-		in   float64
-		want float64
-	}{
-		{47.26891234, 47.269},
-		{11.3931112, 11.393},
-		{-0.0004999, 0.000},
-		{-0.0005001, -0.001},
-		{47.2685, 47.269}, // banker's? — math.Round rounds half-away-from-zero
-		{0, 0},
-	}
-	for _, c := range cases {
-		got := RoundCoord(c.in)
-		// allow tiny FP drift
-		if got < c.want-1e-9 || got > c.want+1e-9 {
-			t.Errorf("RoundCoord(%v) = %v, want %v", c.in, got, c.want)
-		}
-	}
-}
-
 func TestCacheKey(t *testing.T) {
 	cases := []struct {
 		in   float64
 		want int
 	}{
-		{47.26891234, 47269},
-		{11.3931112, 11393},
+		{47.269, 47269},
+		{11.393, 11393},
 		{-47.26891234, -47269},
 		{0, 0},
 	}

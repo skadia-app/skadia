@@ -112,7 +112,7 @@ func (ivNoWeather) FetchReadings(context.Context, []enrichment.WeatherRequest) (
 
 type ivNoGeocoder struct{}
 
-func (ivNoGeocoder) Reverse(context.Context, *database.DB, string, float64, float64) (*enrichment.GeoResult, error) {
+func (ivNoGeocoder) Reverse(context.Context, *database.DB, string, enrichment.Spot) (*enrichment.GeoResult, error) {
 	return nil, nil
 }
 

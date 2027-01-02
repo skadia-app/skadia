@@ -33,7 +33,7 @@ func TestPhotonReverse_FirstFeature(t *testing.T) {
 
 	p := &Photon{BaseURL: publicEndpoint(t, srv), Timeout: 2 * time.Second}
 	withRelaxedLimiters(t)
-	got, err := p.Reverse(context.Background(), 47.8, 13.04, "de")
+	got, err := p.Reverse(context.Background(), OutsidePosition{47.8, 13.04, true}, "de")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -58,7 +58,7 @@ func TestPhotonReverse_CityFallsBackToCounty(t *testing.T) {
 
 	p := &Photon{BaseURL: publicEndpoint(t, srv), Timeout: 2 * time.Second}
 	withRelaxedLimiters(t)
-	got, err := p.Reverse(context.Background(), 47.2, 11.9, "de")
+	got, err := p.Reverse(context.Background(), OutsidePosition{47.2, 11.9, true}, "de")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestPhotonReverse_CityFallsBackToCounty(t *testing.T) {
 func TestPhotonReverse_RejectsPrivateBaseURL(t *testing.T) {
 	p := &Photon{BaseURL: "http://169.254.169.254/latest/meta-data/", Timeout: 2 * time.Second}
 	withRelaxedLimiters(t)
-	_, err := p.Reverse(context.Background(), 1, 1, "de")
+	_, err := p.Reverse(context.Background(), OutsidePosition{1, 1, true}, "de")
 	if err == nil {
 		t.Fatal("expected SSRF-rejection error for AWS metadata URL, got nil")
 	}
@@ -90,7 +90,7 @@ func TestPhotonReverse_NoFeatures(t *testing.T) {
 
 	p := &Photon{BaseURL: publicEndpoint(t, srv), Timeout: 2 * time.Second}
 	withRelaxedLimiters(t)
-	got, err := p.Reverse(context.Background(), 0, 0, "de")
+	got, err := p.Reverse(context.Background(), OutsidePosition{0, 0, true}, "de")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -125,13 +125,13 @@ func TestPhotonReverse_RateLimiterWaits(t *testing.T) {
 	p := &Photon{BaseURL: publicEndpoint(t, srv), Timeout: 2 * time.Second}
 
 	// Drain the bucket: first call consumes the sole token.
-	if _, err := p.Reverse(context.Background(), 1, 1, "de"); err != nil {
+	if _, err := p.Reverse(context.Background(), OutsidePosition{1, 1, true}, "de"); err != nil {
 		t.Fatalf("first call failed: %v", err)
 	}
 
 	// Second call must wait ~1s for the next token. Measure the wait.
 	start := time.Now()
-	if _, err := p.Reverse(context.Background(), 1, 1, "de"); err != nil {
+	if _, err := p.Reverse(context.Background(), OutsidePosition{1, 1, true}, "de"); err != nil {
 		t.Fatalf("second call failed: %v", err)
 	}
 	waited := time.Since(start)
@@ -163,7 +163,7 @@ func TestPhotonReverse_BaseURLWithFragment(t *testing.T) {
 
 	p := &Photon{BaseURL: publicEndpoint(t, srv) + "/reverse#frag", Timeout: 2 * time.Second}
 	withRelaxedLimiters(t)
-	got, err := p.Reverse(context.Background(), 47.2, 11.4, "de")
+	got, err := p.Reverse(context.Background(), OutsidePosition{47.2, 11.4, true}, "de")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestPhotonReverse_AsksForLanguagesInTheHeader(t *testing.T) {
 	p := &Photon{BaseURL: publicEndpoint(t, srv) + "/reverse", Timeout: 2 * time.Second}
 	withRelaxedLimiters(t)
 	for lang, want := range map[string]string{"de,en": "de,en", "": "de,en", "it,en": "it,en"} {
-		if _, err := p.Reverse(context.Background(), 47.2, 11.4, lang); err != nil {
+		if _, err := p.Reverse(context.Background(), OutsidePosition{47.2, 11.4, true}, lang); err != nil {
 			t.Fatalf("lang %q: %v", lang, err)
 		}
 		if header != want || query.Has("lang") {
@@ -221,7 +221,7 @@ func TestPhotonReverse_AddsReversePath(t *testing.T) {
 		{"/reverse?key=abc", "/reverse", "abc"},
 	} {
 		p := &Photon{BaseURL: base + tt.entered, Timeout: 2 * time.Second}
-		if _, err := p.Reverse(context.Background(), 47.2, 11.4, "de"); err != nil {
+		if _, err := p.Reverse(context.Background(), OutsidePosition{47.2, 11.4, true}, "de"); err != nil {
 			t.Fatalf("entered %q: %v", tt.entered, err)
 		}
 		if path != tt.path || key != tt.key {
@@ -250,7 +250,7 @@ func TestPhotonReverse_TakesTheNameOfATownHit(t *testing.T) {
 		`"type":"house","name":"Example Shop","city":"Exampletown","county":"Example County"`: "Exampletown",
 	} {
 		body = `{"features":[{"properties":{` + properties + `}}]}`
-		got, err := p.Reverse(context.Background(), 47.2, 11.4, "de")
+		got, err := p.Reverse(context.Background(), OutsidePosition{47.2, 11.4, true}, "de")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -283,7 +283,7 @@ func TestPublicPhotonIsAskedOnceASecond(t *testing.T) {
 		return err
 	}
 
-	if _, err := (&Photon{Client: client}).Reverse(t.Context(), 47.2, 11.4, "de"); err != nil {
+	if _, err := (&Photon{Client: client}).Reverse(t.Context(), OutsidePosition{47.2, 11.4, true}, "de"); err != nil {
 		t.Fatal(err)
 	}
 	for _, base := range []string{"", "https://Photon.Komoot.IO./api"} {

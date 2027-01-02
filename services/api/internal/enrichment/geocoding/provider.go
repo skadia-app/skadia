@@ -33,7 +33,8 @@ func (r *Result) Empty() bool {
 
 // Provider is the interface implemented by Nominatim and Photon adapters.
 // Implementations MUST:
-//   - round lat/lng to 3 decimals BEFORE the outbound request (privacy, ~100 m),
+//   - return an error without a request for the zero OutsidePosition,
+//   - send the coordinates of the OutsidePosition as they are (already rounded),
 //   - honour the per-call context timeout,
 //   - set a User-Agent header identifying Skadia,
 //   - return (nil, nil) for "no match" (not an error),
@@ -42,7 +43,7 @@ type Provider interface {
 	Name() string
 	// Endpoint returns the address the user entered, "" for the public service.
 	Endpoint() string
-	Reverse(ctx context.Context, lat, lng float64, lang string) (*Result, error)
+	Reverse(ctx context.Context, at OutsidePosition, lang string) (*Result, error)
 }
 
 // The User-Agent sent on every outbound request is a static identifier built

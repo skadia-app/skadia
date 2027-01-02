@@ -9,13 +9,13 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-func addLocationFields(ctx context.Context, db *database.DB, userID string, data *model.ActivityData, geocoder ReverseGeocoder, fields map[string]any) error {
+func addLocationFields(ctx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, geocoder ReverseGeocoder, fields map[string]any) error {
 	var result error
 	// Reverse geocoding (PostGIS primary; optional external fallback via user
 	// settings — Nominatim or Photon when osm_boundaries has no match).
 	// Skip virtual activities: GPS is simulated.
 	if hasStartPosition(data) && !data.IsVirtual {
-		geo, err := geocoder.Reverse(ctx, db, userID, data.StartLat, data.StartLng)
+		geo, err := geocoder.Reverse(ctx, db, userID, Spot{Lat: data.StartLat, Lng: data.StartLng, ActivityID: activityID})
 		result = errors.Join(result, err)
 		if geo != nil && err == nil {
 			if geo.City != "" {
@@ -33,7 +33,7 @@ func addLocationFields(ctx context.Context, db *database.DB, userID string, data
 		}
 	}
 	if (data.EndLat != 0 || data.EndLng != 0) && !data.IsVirtual {
-		geo, err := geocoder.Reverse(ctx, db, userID, data.EndLat, data.EndLng)
+		geo, err := geocoder.Reverse(ctx, db, userID, Spot{Lat: data.EndLat, Lng: data.EndLng, ActivityID: activityID, End: true})
 		result = errors.Join(result, err)
 		if geo != nil && err == nil {
 			if geo.City != "" {
@@ -57,7 +57,7 @@ func RefreshImportLocations(ctx context.Context, db *database.DB, userID, activi
 	fields := map[string]any{"start_city": nil, "start_state": nil, "start_country": nil, "start_country_code": nil, "end_city": nil, "end_country": nil, "end_country_code": nil}
 	if data.HasGPS {
 		_, geocoder := resolveStage1Deps(deps)
-		if err := addLocationFields(ctx, db, userID, data, geocoder, fields); err != nil {
+		if err := addLocationFields(ctx, db, userID, activityID, data, geocoder, fields); err != nil {
 			return err
 		}
 	}

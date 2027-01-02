@@ -42,7 +42,7 @@ func (p *lookupProbe) FetchReadings(context.Context, []enrichment.WeatherRequest
 	return nil, nil
 }
 
-func (p *lookupProbe) Reverse(context.Context, *database.DB, string, float64, float64) (*enrichment.GeoResult, error) {
+func (p *lookupProbe) Reverse(context.Context, *database.DB, string, enrichment.Spot) (*enrichment.GeoResult, error) {
 	p.places.Add(1)
 	return &enrichment.GeoResult{City: "Synthetic City"}, nil
 }

@@ -1,4 +1,4 @@
-package enrichment
+package geocoding
 
 import (
 	"bufio"
@@ -10,8 +10,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/skadia-app/skadia/services/api/internal/enrichment/geocoding"
 )
 
 // geocodeResponseTransport delivers parsed HTTP responses without a network
@@ -35,7 +33,7 @@ func captureGeocodeResponseLogs(t *testing.T) *bytes.Buffer {
 	return &logs
 }
 
-func TestReverseThroughCache_MalformedTrailerDoesNotLogRequest(t *testing.T) {
+func TestCacheReverse_MalformedTrailerDoesNotLogRequest(t *testing.T) {
 	const endpoint = "https://account:credential-marker@geo.example/reverse?key=query-marker"
 	for _, name := range []string{"nominatim", "photon"} {
 		t.Run(name, func(t *testing.T) {
@@ -52,12 +50,12 @@ func TestReverseThroughCache_MalformedTrailerDoesNotLogRequest(t *testing.T) {
 					"2\r\n{}\r\n0\r\n" + req.URL.RawQuery + "\r\n\r\n"
 				return http.ReadResponse(bufio.NewReader(strings.NewReader(wire)), req)
 			})}
-			var provider geocoding.Provider = &geocoding.Nominatim{BaseURL: endpoint, Client: client}
+			var provider Provider = &Nominatim{BaseURL: endpoint, Client: client}
 			if name == "photon" {
-				provider = &geocoding.Photon{BaseURL: endpoint, Client: client}
+				provider = &Photon{BaseURL: endpoint, Client: client}
 			}
 
-			if got := reverseThroughCache(t.Context(), nil, provider, 1, 2); got != nil {
+			if got := NewCache(nil).Reverse(t.Context(), provider, OutsidePosition{1, 2, true}); got != nil {
 				t.Fatalf("result = %+v, want no result for an unreadable response", got)
 			}
 			if calls != 1 {
@@ -92,9 +90,9 @@ func TestNominatim_ErrorBodyKeepsSoftMissWithoutLoggingDetails(t *testing.T) {
 		wire := fmt.Sprintf("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
 		return http.ReadResponse(bufio.NewReader(strings.NewReader(wire)), req)
 	})}
-	provider := &geocoding.Nominatim{BaseURL: endpoint, Client: client}
+	provider := &Nominatim{BaseURL: endpoint, Client: client}
 
-	result, err := provider.Reverse(t.Context(), 1, 2, "en")
+	result, err := provider.Reverse(t.Context(), OutsidePosition{1, 2, true}, "en")
 	if result != nil || err != nil {
 		t.Fatalf("result = %+v, error = %v, want the existing soft miss", result, err)
 	}

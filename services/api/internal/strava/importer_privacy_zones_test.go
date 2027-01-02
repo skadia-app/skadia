@@ -28,7 +28,7 @@ func (noopWeatherFetcher) FetchReadings(context.Context, []enrichment.WeatherReq
 
 type noopReverseGeocoder struct{}
 
-func (noopReverseGeocoder) Reverse(context.Context, *database.DB, string, float64, float64) (*enrichment.GeoResult, error) {
+func (noopReverseGeocoder) Reverse(context.Context, *database.DB, string, enrichment.Spot) (*enrichment.GeoResult, error) {
 	return nil, nil
 }
 

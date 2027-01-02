@@ -38,8 +38,8 @@ type positionTestGeocoder struct {
 	calls [][2]float64
 }
 
-func (g *positionTestGeocoder) Reverse(_ context.Context, _ *database.DB, _ string, lat, lng float64) (*GeoResult, error) {
-	g.calls = append(g.calls, [2]float64{lat, lng})
+func (g *positionTestGeocoder) Reverse(_ context.Context, _ *database.DB, _ string, spot Spot) (*GeoResult, error) {
+	g.calls = append(g.calls, [2]float64{spot.Lat, spot.Lng})
 	return &GeoResult{City: "Resolved"}, nil
 }
 
@@ -68,7 +68,7 @@ func TestAddLocationFieldsEndpointPositions(t *testing.T) {
 			}
 			geocoder := &positionTestGeocoder{}
 			fields := map[string]any{}
-			if err := addLocationFields(context.Background(), nil, "", data, geocoder, fields); err != nil {
+			if err := addLocationFields(context.Background(), nil, "", "", data, geocoder, fields); err != nil {
 				t.Fatalf("addLocationFields: %v", err)
 			}
 			if !slices.Equal(geocoder.calls, tt.wantCalls) {
