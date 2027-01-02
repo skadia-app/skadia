@@ -152,13 +152,16 @@ func requirePercentage(t *testing.T, got map[string]storedEnrichment, key string
 
 // Without a coverage reader the fallback has no source for forest and
 // protected areas. It stores no share for them, also when the way still
-// carries values in its old columns: these are not read.
+// carries values in its old columns: these are not read. The outline of a square
+// is no way one takes, although it is nearer.
 func TestTrackAnalysisSQL_StoresNoForestOrProtectedShare(t *testing.T) {
 	pool := testdb.Open(t)
 	db := &database.DB{Pool: pool}
 	activityID := insertTrackAnalysisActivity(t, pool, trackTestLine)
-	insertTrackTestWay(t, pool, -8300001, trackTestLine, "path",
+	insertTrackTestWay(t, pool, -8300001, "LINESTRING(-140.5 12.30003, -140.499 12.30003)", "path",
 		", surface, sac_scale, forest_pct, protected_area", ", 'gravel', 'mountain_hiking', 80, 1")
+	insertTrackTestWay(t, pool, -8300004, "LINESTRING(-140.5 12.3, -140.499 12.3, -140.499 12.299, -140.5 12.3)", "pedestrian",
+		", surface, tags", `, 'paving_stones', '{"area":"yes"}'`)
 
 	if err := enrichTrackAnalysisSQL(context.Background(), db, nil, activityID, bothTrackAnalyses); err != nil {
 		t.Fatalf("enrichTrackAnalysisSQL: %v", err)

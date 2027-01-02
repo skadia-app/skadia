@@ -18,6 +18,7 @@ type RawTags struct {
 	TrailVisibility string
 	Smoothness      string
 	Access          string
+	Vehicle         string
 	Bicycle         string
 	Foot            string
 	Horse           string
@@ -33,6 +34,7 @@ type RawTags struct {
 	Oneway          bool
 	OnewayBicycle   bool
 	OnewayReverse   bool
+	SingleDirection bool // the one-way direction counts for everybody, not for bikes alone
 	Bridge          bool
 	Tunnel          bool
 	Ford            bool

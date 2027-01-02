@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/edgetags"
+	"github.com/skadia-app/skadia/services/api/internal/osm/osmtables"
 )
 
 // TrackResampleSpacingM is the uniform point spacing used when resampling tracks
@@ -90,7 +91,7 @@ func matchTrackPointsSQLTx(ctx context.Context, tx pgx.Tx, activityID string) ([
 		    LEFT JOIN LATERAL (
 		        SELECT w.surface, w.highway, w.osm_id, w.geom
 		        FROM osm_ways w
-		        WHERE w.geom && ST_Expand(rp.pt, $3)
+		        WHERE w.geom && ST_Expand(rp.pt, $3) AND NOT `+osmtables.SquareOutline+`
 		        ORDER BY w.geom <-> rp.pt
 		        LIMIT 1
 		    ) w ON true

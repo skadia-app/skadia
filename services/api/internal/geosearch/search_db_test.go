@@ -10,7 +10,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 )
 
 // localSearchTestTx opens a transaction on the test database with a small
@@ -378,6 +380,9 @@ func TestLocalSearchCollapsesStreetSegments(t *testing.T) {
 		way{-950007, "Wzxroad", "track", 10.020, 0.001},
 		way{-950001, "Wzxroad", "service", 10.500, 0.001},
 	)
+	// The outline of a square is longer than every segment of the street.
+	insertSquare(t, tx, -950010, "Wzxroad", 10.021)
+	insertSquare(t, tx, -950011, "Wzxplaza", 10.021)
 
 	got, err := searchLocal(NewLocalDBSearcher(tx), ctx, SearchOptions{Query: "Wzxroad", Type: "all", Limit: 5})
 	if err != nil {
@@ -404,6 +409,62 @@ func TestLocalSearchCollapsesStreetSegments(t *testing.T) {
 	}
 	if d := got[0].DistanceM; d == nil || *d > 1 {
 		t.Fatalf("merged street distance = %v, want 0 (the reference point is on its last segment)", d)
+	}
+
+	// A square without a street of its name can be found, too.
+	got, err = searchLocal(NewLocalDBSearcher(tx), ctx, SearchOptions{Query: "Wzxplaza", Type: "street", Limit: 1})
+	if err != nil {
+		t.Fatalf("SearchLocal: %v", err)
+	}
+	if keys := resultKeys(got); strings.Join(keys, ",") != "Wzxplaza/street/pedestrian" {
+		t.Fatalf("results = %q, want the square", keys)
+	}
+}
+
+// insertSquare adds the outline of a square, about 76 m wide, east of lng.
+func insertSquare(t *testing.T, tx pgx.Tx, id int64, name string, lng float64) {
+	t.Helper()
+	if _, err := tx.Exec(context.Background(), `INSERT INTO osm_ways (osm_id, name, highway, geom, length_m, tags)
+		VALUES ($1, $2, 'pedestrian', ST_Translate(ST_GeomFromText('LINESTRING(0 47, 0.001 47, 0.001 47.001, 0 47)', 4326), $3, 0), 9000, '{"area":"yes"}')`,
+		id, name, lng); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A square between two streets of its name, 1.4 km apart, neither joins them
+// nor brings them nearer, whether its id is lower or higher than theirs.
+func TestLocalSearchKeepsStreetsAtASquareApart(t *testing.T) {
+	seed := testdb.Open(t)
+	remove := func() {
+		if _, err := seed.Exec(context.Background(), `DELETE FROM osm_ways WHERE osm_id BETWEEN -951005 AND -951003`); err != nil {
+			t.Error(err)
+		}
+	}
+	remove()
+	t.Cleanup(remove)
+	if err := pgx.BeginFunc(t.Context(), seed, func(tx pgx.Tx) error {
+		insertWays(t, tx,
+			testWay{-951005, "Wzyroad", "residential", 10.000, 0.001},
+			testWay{-951003, "Wzyroad", "secondary", 10.020, 0.001},
+		)
+		insertSquare(t, tx, -951004, "Wzyroad", 10.010)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pool, _ := strict.Open(t)
+	ctx := dbaccount.As(t.Context(), "00000000-0000-4000-8000-000000951000")
+	got, err := searchLocal(NewLocalDBSearcher(pool), ctx, SearchOptions{
+		Query: "Wzyroad", Type: "street", Limit: 5, Near: &Point{Lat: 47, Lng: 10.0108},
+	})
+	if err != nil {
+		t.Fatalf("SearchLocal: %v", err)
+	}
+	if keys := resultKeys(got); strings.Join(keys, ",") != "Wzyroad/street/secondary,Wzyroad/street/residential" {
+		t.Fatalf("results = %q, want both streets", keys)
+	}
+	if d := got[0].DistanceM; d == nil || *d < 600 {
+		t.Fatalf("distance of the street = %v, want about 700 m, not that of the square", d)
 	}
 }
 

@@ -13,23 +13,42 @@ package graph
 //     there the value counts as a missing tag.
 //
 // Neither of them opens a private way, not even for pushing the bike.
+//
+// Without a value for bikes that is understood, the tag for all vehicles can
+// close the way. It never opens one: "vehicle=yes" says nothing about bikes
+// that the general access would not say, too.
 func bicycleAccess(t *RawTags) uint8 {
-	general := accessEnum[t.Access]
-	switch t.Bicycle {
-	case "dismount":
-		if general == AccessPrivate {
-			return AccessPrivate
-		}
-		return AccessNo
-	case "use_sidepath":
-		if general == AccessNo || general == AccessPrivate || isWalkersWay(t.Highway) {
-			return AccessUnknown
-		}
+	closed := AccessNo
+	if t.Access == "private" || t.Vehicle == "private" {
+		closed = AccessPrivate
+	}
+	own := accessEnum[t.Bicycle]
+	switch {
+	case own != AccessUnknown:
+		return own
+	case t.Bicycle == "dismount", isClosure(t.Vehicle):
+		return closed
+	case t.Bicycle == "use_sidepath" && !isClosure(t.Access) && !isWalkersWay(t.Highway):
 		return AccessDestination
 	default:
-		return accessEnum[t.Bicycle]
+		return AccessUnknown
 	}
 }
+
+// openToRiding reports whether the access tags let bikes ride on the way.
+func (t *RawTags) openToRiding() bool {
+	switch bicycleAccess(t) {
+	case AccessNo, AccessPrivate:
+		return false
+	case AccessUnknown:
+		return !isClosure(t.Access)
+	default:
+		return true
+	}
+}
+
+// isClosure reports an access value that closes the way.
+func isClosure(value string) bool { return value == "no" || value == "private" }
 
 // isWalkersWay reports the kinds of way where bikes need a release of their own.
 func isWalkersWay(highway string) bool {

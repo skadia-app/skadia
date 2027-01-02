@@ -49,6 +49,12 @@ func All() []Table {
 	}
 }
 
+// SquareOutline is the SQL condition on osm_ways for the outline of a square.
+// It is there for the routing tiles, where it joins the ways that end at the
+// square. Nobody travels along it on purpose, and its length is that of the
+// whole circumference.
+const SquareOutline = `COALESCE(tags->>'area' = 'yes', false)`
+
 // Names returns the tables with the given region assignment.
 func Names(region Region) []string {
 	var names []string

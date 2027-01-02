@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/osm/osmtables"
 	"github.com/skadia-app/skadia/services/api/internal/osm/pois"
 )
 
@@ -165,6 +166,11 @@ func buildStreetSearchQuery(in queryInput) builtQuery {
 				LIMIT $2`)
 }
 
+// segmentColumns are the columns of a street segment. The outline of a square
+// has no length: it may be found by its name, but not next to a street of that
+// name (withoutStreetSquares).
+const segmentColumns = `osm_id, highway, geom, CASE WHEN ` + osmtables.SquareOutline + ` THEN 0 ELSE length_m END AS length_m`
+
 // streetSegmentsQuery completes a street query. names selects up to limit
 // street names (columns lname, name, match_kind, sim). Each name reads at
 // most streetSegmentsPerName segments with the name index: in osm_id order,
@@ -179,7 +185,7 @@ func streetSegmentsQuery(in queryInput, a *queryArgs, area, names string) builtQ
 	perName := streetSegmentsPerName(in.limit)
 	segments := a.add(perName)
 	pt := a.point(in.near)
-	from := `SELECT osm_id, highway, geom, length_m
+	from := `SELECT ` + segmentColumns + `
 	         FROM osm_ways
 	         WHERE name IS NOT NULL AND lower(name) COLLATE "C" = n.lname AND name = n.name` + area
 	lateral := from + ` ORDER BY osm_id LIMIT ` + segments
@@ -241,7 +247,7 @@ func buildStreetGapQuery(in queryInput, segments []streetSegment, gaps []streetG
 	branches := make([]string, len(gaps))
 	for i, g := range gaps {
 		name := a.add(g.name) + `::text`
-		branches[i] = `(SELECT osm_id, highway, geom, length_m
+		branches[i] = `(SELECT ` + segmentColumns + `
 	             FROM osm_ways
 	             WHERE ` + name + ` = n.name
 	               AND name IS NOT NULL AND lower(name) COLLATE "C" = lower(` + name + `) AND name = ` + name + `
@@ -251,7 +257,7 @@ func buildStreetGapQuery(in queryInput, segments []streetSegment, gaps []streetG
 	             ORDER BY osm_id
 	             LIMIT ` + strconv.Itoa(maxConnectingSegments) + `)`
 	}
-	lateral := `SELECT osm_id, highway, geom, length_m
+	lateral := `SELECT ` + segmentColumns + `
 	            FROM osm_ways
 	            WHERE osm_id = ANY(` + known + `) AND name = n.name
 	            UNION ALL

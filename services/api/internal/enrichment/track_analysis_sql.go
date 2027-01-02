@@ -8,6 +8,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/edgetags"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/osm/osmtables"
 	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
 
@@ -122,7 +123,7 @@ func computeScalePercentagesSQLTx(ctx context.Context, tx pgx.Tx, activityID str
 		        SELECT w.highway, w.surface, w.sac_scale, w.mtb_scale,
 		               w.via_ferrata_scale, w.geom
 		        FROM osm_ways w
-		        WHERE w.geom && ST_Expand(rp.pt, $3)
+		        WHERE w.geom && ST_Expand(rp.pt, $3) AND NOT `+osmtables.SquareOutline+`
 		        ORDER BY w.geom <-> rp.pt
 		        LIMIT 1
 		    ) w ON true

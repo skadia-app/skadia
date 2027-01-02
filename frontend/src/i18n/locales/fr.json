@@ -15817,7 +15817,7 @@
       "derivedOutdated": "Données dérivées obsolètes"
     },
     "hints": {
-      "olderContent": "Cette zone n’a pas encore été importée avec la version actuelle. Un nouvel import peut ajouter par exemple des refuges, des restaurants et des magasins cartographiés comme bâtiments.",
+      "olderContent": "Cette zone n’a pas encore été importée avec la version actuelle. Un nouvel import reprend davantage de détails pour la planification d’itinéraires, par exemple les ronds-points, les chemins fermés et les places.",
       "olderRoutingData": "Les données de routage de cette zone ont été construites avec une version antérieure. Une reconstruction tire davantage des données cartographiques, par exemple les revêtements, les niveaux VTT et les ponts. Elle peut durer plusieurs heures et ne démarre pas d’elle-même.",
       "autoOff": "mises à jour automatiques désactivées",
       "scheduleOff": "mises à jour automatiques désactivées (planification désactivée)",

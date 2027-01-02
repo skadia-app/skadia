@@ -305,7 +305,8 @@ const waysQuery = `
 		COALESCE(trail_visibility, ''),
 		COALESCE(width, ''),
 		COALESCE(incline, ''),
-		COALESCE(sidewalk, '')
+		COALESCE(sidewalk, ''),
+		NULLIF(tags - '{name:de,name:en,alt_name,description}'::text[], '{}')
 	FROM osm_ways
 	WHERE highway != 'construction'`
 
@@ -482,6 +483,7 @@ func StreamTopology(ctx context.Context, pool *pgxpool.Pool, totalWays int64,
 		var cyclerouteNetwork, hikerouteNetwork string
 		var mtbScaleUphill, viaFerrataScale, trailVisibility string
 		var width, incline, sidewalk string
+		var details wayDetails
 
 		err := rows2.Scan(
 			&osmID, &geomWKB,
@@ -496,6 +498,7 @@ func StreamTopology(ctx context.Context, pool *pgxpool.Pool, totalWays int64,
 			&cyclerouteNetwork, &hikerouteNetwork,
 			&mtbScaleUphill, &viaFerrataScale, &trailVisibility,
 			&width, &incline, &sidewalk,
+			&details,
 		)
 		if err != nil {
 			rows2.Close()
@@ -518,6 +521,7 @@ func StreamTopology(ctx context.Context, pool *pgxpool.Pool, totalWays int64,
 			Segregated: segregated, BicycleRoad: bicycleRoad,
 			MtbRoute: mtbRoutes[osmID],
 		}
+		tags.applyDetails(details)
 		var coords []Coord
 		if geomRaw2, err2 := wkb.Unmarshal(geomWKB); err2 == nil {
 			if ls2, ok2 := geomRaw2.(orb.LineString); ok2 {
@@ -552,23 +556,15 @@ func StreamTopology(ctx context.Context, pool *pgxpool.Pool, totalWays int64,
 			enrichment.TrafficClass = computeTrafficFromCoverage(cd, highway)
 		}
 
+		// A one-way direction against the line: reverse the line, so that the
+		// forward edge runs in the direction that is allowed. Elevation profiles
+		// follow, because the geometry is written after this.
+		if tags.OnewayReverse {
+			slices.Reverse(coords)
+			tags.reverseDirection()
+		}
 		tags1 := EncodeOSMTags(&tags)
 		tags2 := EncodeEdgeTags2(&tags, &enrichment)
-
-		// Handle oneway=-1: reverse coords so forward edge = real direction.
-		// DEM-based elevation profiles are automatically correct because
-		// geometry is written to WaySegments AFTER this coord reversal.
-		if onewayReverse {
-			slices.Reverse(coords)
-			oneway = true
-			tags.Oneway = true
-			tags.reverseDirection()
-			// Re-encode BOTH tags: each holds values that depend on the direction.
-			tags1 = EncodeOSMTags(&tags)
-			tags2 = EncodeEdgeTags2(&tags, &enrichment)
-		}
-
-		isOneway := oneway && isStrictOneway(highway)
 
 		// Generate edges between consecutive network nodes.
 		// Node IDs are looked up via binary search (no map needed).
@@ -627,7 +623,7 @@ func StreamTopology(ctx context.Context, pool *pgxpool.Pool, totalWays int64,
 		}
 
 		if len(waySegments) > 0 {
-			if err := ew.WriteWay(osmID, tags1, tags2, isOneway, waySegments); err != nil {
+			if err := ew.WriteWay(osmID, tags1, tags2, tags.SingleDirection, waySegments); err != nil {
 				rows2.Close()
 				return nil, fmt.Errorf("write way: %w", err)
 			}

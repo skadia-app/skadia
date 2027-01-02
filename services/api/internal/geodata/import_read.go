@@ -12,7 +12,7 @@ import (
 // ImportContentVersion tracks what users get from a fresh import. Raise
 // it only for added or corrected map content, never for technical changes.
 // Update the geodata.hints.olderContent example in every locale with it.
-const ImportContentVersion = 1
+const ImportContentVersion = 2
 
 // ImportState lives beside the step timings in last_run_stats. Older
 // workers replace attempt on every checkpoint, but merge only completed

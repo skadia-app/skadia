@@ -423,6 +423,8 @@ func (l *localSearch) queryStreets(ctx context.Context, q builtQuery, similar bo
 			found.capped[seg.result.Name] = true
 		}
 	}
+	// Only now: a square counts for the budget of its name, too.
+	found.segments = withoutStreetSquares(segments)
 	return found, nil
 }
 
@@ -472,6 +474,7 @@ func (l *localSearch) connectStreets(ctx context.Context, in queryInput, found *
 		seg.connecting = true
 		found.segments = append(found.segments, seg)
 	}
+	found.segments = withoutStreetSquares(found.segments)
 	return nil
 }
 
