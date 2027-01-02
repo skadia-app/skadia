@@ -97,5 +97,6 @@ capabilities
   get_agent_capability_manifest | read | chat | public | none | - | - | -
 
 other
+  describe_sql | read | external | sql | none | - | - | -
   resolve_entity | read | everyone | activities for entity_type=activity, gear for entity_type=gear, routes for entity_type=route, activities for entity_type=segment, tags for entity_type=tag | external unless the arguments rule it out | - | - | -
-  run_sql | read | everyone | sql | external | - | - | -
+  run_sql | read | everyone | sql | external | - | - | own description

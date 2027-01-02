@@ -31,14 +31,15 @@ func RunSQLTool() *Tool {
 		Group:  GroupOther,
 		Rights: rightsIn(agent.ScopeSQL),
 		// Free SQL can read map tables and public segments.
-		ForeignText: ForeignTextExternal,
-		Input:       InputHelp{Verify: checkSQLArgument},
-		Description: "Execute a validated read-only SQL query against Skadia data. activity_laps and activity_splits hold the values recorded by the device, which can differ from the activity totals in activities when a value decision applies (activity_value_decisions.source other than file); prefer activities for totals. When you add up or count activities, leave out those with exclude_from_totals, and also those whose parent_id refers to such an activity. For times, records and counts on segments use query_segments: segment_efforts also holds times that do not count. tags.activity_count is not maintained; use resolve_entity for the number of activities with a tag." + sqlColumnHints,
-		InputSchema: runSQLInputSchema,
-		Permission:  PermissionRead,
-		AuditMode:   AuditRead,
-		IsUserOwned: true,
-		ExecuteRead: executeRunSQL,
+		ForeignText:         ForeignTextExternal,
+		Input:               InputHelp{Verify: checkSQLArgument},
+		Description:         "Execute a validated read-only SQL query against Skadia data. activity_laps and activity_splits hold the values recorded by the device, which can differ from the activity totals in activities when a value decision applies (activity_value_decisions.source other than file); prefer activities for totals. When you add up or count activities, leave out those with exclude_from_totals, and also those whose parent_id refers to such an activity. For times, records and counts on segments use query_segments: segment_efforts also holds times that do not count. tags.activity_count is not maintained; use resolve_entity for the number of activities with a tag." + sqlColumnHints,
+		ExternalDescription: fmt.Sprintf("Run a read-only SQL query against Skadia data. Use describe_sql for available columns, units and usage notes. Use unique result names and ST_AsText for geometries. Results contain up to %d rows and %d characters. Use a stable ORDER BY and advance OFFSET by count when has_more is true.", agent.ExternalSQLRows, agent.ExternalResultChars),
+		InputSchema:         runSQLInputSchema,
+		Permission:          PermissionRead,
+		AuditMode:           AuditRead,
+		IsUserOwned:         true,
+		ExecuteRead:         executeRunSQL,
 	}
 }
 

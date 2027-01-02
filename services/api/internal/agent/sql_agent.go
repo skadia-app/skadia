@@ -144,78 +144,81 @@ func (q SQLQuery) Validate() error {
 // Tables outside areas return no rows; the database decides that, whatever
 // AnalyzeSQL recognizes in the query.
 func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, areas []ReadScope, maxRows int) ([]map[string]any, bool, error) {
-	if a == nil || a.db == nil || a.db.ReadonlyPool == nil {
-		return nil, false, ReaderUnavailableError{}
-	}
-	if strings.TrimSpace(userID) == "" {
-		return nil, false, fmt.Errorf("user_id is required")
+	if err := a.checkReader(ctx, userID); err != nil {
+		return nil, false, err
 	}
 
 	query := NewSQLQuery(sql)
 	if err := query.Validate(); err != nil {
 		return nil, false, fmt.Errorf("SQL validation failed: %w", err)
 	}
-	if err := a.db.Accounts.CheckAccount(ctx, userID); err != nil {
+	if current, err := a.currentSQLTables(ctx, userID, query.Tables()); err != nil {
 		return nil, false, err
+	} else if len(current) != len(query.Tables()) {
+		return nil, false, sqlSource
 	}
-	if err := a.checkCurrentSources(ctx, query, userID); err != nil {
-		return nil, false, err
-	}
-
-	tx, err := a.db.ReadonlyPool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return nil, false, err
-	}
-	defer tx.Rollback(ctx)
-	// scanSQL reads a backslash in '...' as an ordinary character.
-	if tx.Conn().PgConn().ParameterStatus("standard_conforming_strings") != "on" {
-		return nil, false, errors.New("free queries need standard_conforming_strings = on")
-	}
-	agentRole, err := verifyReadonlyRole(ctx, tx)
-	if err != nil {
-		return nil, false, err
-	}
-	// Set RLS context BEFORE switching to skadia_sql_agent so
-	// skadia_sql_agent itself requires zero EXECUTE privilege on set_config.
-	if err := dbaccount.SetAccount(ctx, tx, userID); err != nil {
-		return nil, false, fmt.Errorf("set local rls context: %w", err)
-	}
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.sql_agent_areas', $1, true)", sqlAreaSetting(areas)); err != nil {
-		return nil, false, fmt.Errorf("set local data areas: %w", err)
-	}
-	if _, err := tx.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{agentRole}.Sanitize()); err != nil {
-		return nil, false, fmt.Errorf("switch to sql agent role: %w", err)
-	}
-	// Setting the rights needs a superuser login and a start of the program.
-	if err := queryrights.Check(ctx, tx); errors.Is(err, queryrights.ErrOpen) {
-		return nil, false, FreeQueriesUnavailableError{}
-	} else if err != nil {
-		return nil, false, err
-	}
-
 	// The checks above have read the query as it was sent.
 	limited, err := limitSQLColumns(query.Text)
 	if err != nil {
 		return nil, false, err
 	}
-	queryCtx, stop := context.WithCancel(ctx)
-	defer stop()
-	rows, err := tx.Query(queryCtx, limited)
+	var result []map[string]any
+	var more bool
+	err = a.withSQLReader(ctx, userID, areas, func(tx pgx.Tx) error {
+		queryCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		rows, err := tx.Query(queryCtx, limited)
+		if err != nil {
+			return sqlQueryError(err)
+		}
+		defer rows.Close()
+		result, more, err = collectRows(rows, maxRows, AccessFrom(ctx).IsExternal())
+		if err != nil || more {
+			// Close alone drains the entire query. Cancel the remaining work before
+			// closing, then roll back this read-only transaction.
+			stop()
+			return sqlQueryError(err)
+		}
+		return nil
+	})
+	return result, more, err
+}
+
+func (a *SQLAgent) withSQLReader(ctx context.Context, userID string, areas []ReadScope, read func(pgx.Tx) error) error {
+	tx, err := a.db.ReadonlyPool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return nil, false, sqlQueryError(err)
+		return err
 	}
-	defer rows.Close()
-	result, more, err := collectRows(rows, maxRows, AccessFrom(ctx).IsExternal())
-	if err != nil || more {
-		// Close alone drains the entire query. Cancel the remaining work before
-		// closing, then roll back this read-only transaction.
-		stop()
-		return result, more, sqlQueryError(err)
+	defer tx.Rollback(ctx)
+	// scanSQL reads a backslash in '...' as an ordinary character.
+	if tx.Conn().PgConn().ParameterStatus("standard_conforming_strings") != "on" {
+		return errors.New("free queries need standard_conforming_strings = on")
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, false, err
+	agentRole, err := verifyReadonlyRole(ctx, tx)
+	if err != nil {
+		return err
 	}
-	return result, false, nil
+	// Set RLS context BEFORE switching to skadia_sql_agent so
+	// skadia_sql_agent itself requires zero EXECUTE privilege on set_config.
+	if err := dbaccount.SetAccount(ctx, tx, userID); err != nil {
+		return fmt.Errorf("set local rls context: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.sql_agent_areas', $1, true)", sqlAreaSetting(areas)); err != nil {
+		return fmt.Errorf("set local data areas: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{agentRole}.Sanitize()); err != nil {
+		return fmt.Errorf("switch to sql agent role: %w", err)
+	}
+	// Setting the rights needs a superuser login and a start of the program.
+	if err := queryrights.Check(ctx, tx); errors.Is(err, queryrights.ErrOpen) {
+		return FreeQueriesUnavailableError{}
+	} else if err != nil {
+		return err
+	}
+
+	// Neither operation persists anything. A partial page can also leave
+	// the reader cancelled, so always roll back rather than committing.
+	return read(tx)
 }
 
 // sqlAreaSetting is the value of app.sql_agent_areas. Only known data areas
@@ -230,13 +233,18 @@ func sqlAreaSetting(areas []ReadScope) string {
 	return strings.Join(names, ",")
 }
 
+func closedSQLArea(table string, rights AccessRights) (ReadScope, bool) {
+	area, scoped := SQLTableArea(table)
+	return area, scoped && !rights.CanRead(area)
+}
+
 // ClosedAreas returns the data areas of the tables a query names that
 // rights does not open, in display order. It exists for a clear message;
 // a table AnalyzeSQL misses yields no rows.
 func (q SQLQuery) ClosedAreas(rights AccessRights) []ReadScope {
 	closed := map[ReadScope]bool{}
 	for _, table := range q.Tables() {
-		if area, ok := SQLTableArea(table); ok && !rights.CanRead(area) {
+		if area, blocked := closedSQLArea(table, rights); blocked {
 			closed[area] = true
 		}
 	}
@@ -248,18 +256,29 @@ func (q SQLQuery) ClosedAreas(rights AccessRights) []ReadScope {
 // answer from the journal.
 var journalKept = []string{"gear_service_events", "gear_service_intervals"}
 
-func (a *SQLAgent) checkCurrentSources(ctx context.Context, query SQLQuery, userID string) error {
-	if !slices.ContainsFunc(query.Tables(), func(table string) bool { return slices.Contains(journalKept, table) }) {
-		return nil
+func (a *SQLAgent) checkReader(ctx context.Context, userID string) error {
+	if a == nil || a.db == nil || a.db.ReadonlyPool == nil {
+		return ReaderUnavailableError{}
+	}
+	if strings.TrimSpace(userID) == "" {
+		return fmt.Errorf("user_id is required")
+	}
+	return a.db.Accounts.CheckAccount(ctx, userID)
+}
+
+func (a *SQLAgent) currentSQLTables(ctx context.Context, userID string, tables []string) ([]string, error) {
+	kept := func(table string) bool { return slices.Contains(journalKept, table) }
+	if !slices.ContainsFunc(tables, kept) {
+		return tables, nil
 	}
 	switched, err := a.db.WorkshopTakenOver(ctx, userID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if switched {
-		return sqlSource
+		return slices.DeleteFunc(slices.Clone(tables), kept), nil
 	}
-	return nil
+	return tables, nil
 }
 
 func verifyReadonlyRole(ctx context.Context, tx pgx.Tx) (string, error) {

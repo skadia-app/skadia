@@ -20,7 +20,7 @@ var updateToolOverview = flag.Bool("update-tools", false, "rewrite testdata/tool
 
 func TestEveryToolIsDescribed(t *testing.T) {
 	reg := catalogTestRegistry()
-	ungrouped := []string{"resolve_entity", "run_sql"}
+	ungrouped := []string{"resolve_entity", "run_sql", "describe_sql"}
 	for _, name := range reg.Names() {
 		tool, _ := reg.Get(name)
 		if missing := tool.undescribed(); len(missing) > 0 {

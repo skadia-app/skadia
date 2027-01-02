@@ -36,8 +36,8 @@ func TestEveryToolDeclaresRights(t *testing.T) {
 				t.Errorf("tool %s: %q is not an area", name, area)
 			}
 		}
-		if (tool.Name == "run_sql") != slices.Equal(entry.Areas, []agent.ReadScope{agent.ScopeSQL}) {
-			t.Errorf("tool %s: only run_sql needs the sql right, got %v", name, entry.Areas)
+		if (tool.Name == "run_sql" || tool.Name == "describe_sql") != slices.Equal(entry.Areas, []agent.ReadScope{agent.ScopeSQL}) {
+			t.Errorf("tool %s: only free query tools need the sql right, got %v", name, entry.Areas)
 		}
 		public := slices.Contains(entry.Areas, agent.ScopePublic)
 		if public && len(entry.Areas) != 1 {

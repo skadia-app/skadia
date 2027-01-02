@@ -162,9 +162,7 @@ func TestUnknownAccessMayDoNothing(t *testing.T) {
 	}
 	// The counter-test: the same tools answer the assistant.
 	gateway := NewAgentToolRuntime(NewGateway(reg, &Deps{Access: stored}))
-	if catalog := gateway.ToolCatalog(ctx, agent.ToolCatalogRequest{UserID: userID, SQLEnabled: true}); len(catalog.Visible) != len(reg.Names()) {
-		t.Errorf("the assistant sees %d of %d tools: %v", len(catalog.Visible), len(reg.Names()), catalog.Unavailable)
-	}
+	checkAssistantCatalog(t, reg, gateway.ToolCatalog(ctx, agent.ToolCatalogRequest{UserID: userID, SQLEnabled: true}))
 }
 
 // The last check before a change reads over the connection the change holds.

@@ -93,6 +93,11 @@ func TestFailedQueryHints(t *testing.T) {
 		t.Error("a repeated oversized query must count toward the retry limit")
 	}
 
+	for _, err := range []error{sqlSource, sqlCatalog, sqlField} {
+		if !strings.Contains(FailedCall(ExternalAccess("id"), runSQLTool, err).Summary, "describe_sql") || FailedCall(Assistant(), runSQLTool, err).Summary != err.Error() {
+			t.Errorf("unexpected schema guidance for %v", err)
+		}
+	}
 	for err, want := range map[error]ToolRuntimeResult{
 		ErrSQLArguments:          {Outcome: OutcomeFailed, ReasonCode: "sql_arguments", Reason: ReasonInvalidInput, Summary: ErrSQLArguments.Error()},
 		sqlColumnNames:           {Outcome: OutcomeFailed, ReasonCode: "sql_field", Reason: ReasonInvalidInput, Summary: sqlColumnNames.Error()},

@@ -285,6 +285,7 @@ func RegisterAll(reg *Registry) {
 	RegisterSegmentTools(reg)
 	reg.Register(SearchPhotosByContentTool())
 	reg.Register(RunSQLTool())
+	reg.Register(describeSQLTool())
 	RegisterTagTools(reg)
 	RegisterRuleWriteTools(reg)
 	RegisterRulePreviewTools(reg)

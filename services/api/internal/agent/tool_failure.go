@@ -103,6 +103,9 @@ func FailedCall(access AccessRef, tool string, err error) ToolRuntimeResult {
 		result.Summary = "The query failed."
 		if code, hint, _ := SQLDiagnostic(err); code != "" {
 			result.ReasonCode, result.Summary, result.Reason = code, hint, ReasonInvalidInput
+			if access.IsExternal() && (errors.Is(err, sqlSource) || errors.Is(err, sqlCatalog) || errors.Is(err, sqlField)) {
+				result.Summary += " Use describe_sql to check available tables and columns."
+			}
 			if code == string(sqlTimeout) {
 				result.Reason = ReasonTimedOut
 			}
