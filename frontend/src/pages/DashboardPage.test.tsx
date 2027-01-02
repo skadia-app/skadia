@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchActivities, fetchLatest, type LatestActivity, type LatestTour } from '@/api/activities'
+import { fetchActivities, fetchLatest, type LatestActivity, type LatestTour, type TourPoint } from '@/api/activities'
 import {
   fetchHRVToday,
   fetchReadiness,
@@ -352,11 +352,12 @@ describe('latest tour', () => {
     expect(within(shown).getByText(/do not incur any liability/)).toBeInTheDocument()
   })
 
-  it('shows a flat tour without terrain and with its average speed', async () => {
+  it('shows a flat tour without terrain, with its ascent and the average of the time next to it', async () => {
     vi.mocked(fetchLatest).mockResolvedValue({
       tour: {
         ...tour,
-        avg_speed_ms: 5,
+        // With the breaks, as many devices record it.
+        avg_speed_ms: 2.5,
         without_lifts: { distance_m: 18000, elevation_gain_m: 90, elevation_loss_m: 88, lifts_deducted: none },
         lines: [tour.lines[0].map(([lng, lat, distance], i) => [lng, lat, distance, 50 + i * 40])],
       },
@@ -365,10 +366,32 @@ describe('latest tour', () => {
     renderPage()
     const shown = await section('Letzte Tour')
     expect(await within(shown).findByText('<b>Testdorf</b>')).toBeInTheDocument()
-    expect(within(shown).getByText('18,0 km/h')).toBeInTheDocument()
-    expect(within(shown).queryByText(/Aufstieg/)).not.toBeInTheDocument()
+    // 18 km in 1:30 h.
+    expect(within(shown).getByText('12,0 km/h')).toBeInTheDocument()
+    expect(within(shown).getByText('90 m')).toBeInTheDocument()
+    expect(within(shown).queryByText(/Abstieg/)).not.toBeInTheDocument()
     expect(within(shown).queryByText('Testkopf')).not.toBeInTheDocument()
     expect(apiDownload).not.toHaveBeenCalled()
+  })
+
+  it('says that a lift is left out of the ascent of a flat tour, and tells no speed without its distance', async () => {
+    const flat = (lifts: object) => ({
+      tour: {
+        ...tour,
+        without_lifts: { distance_m: 18000, elevation_gain_m: 90, lifts_deducted: { ...none, ...lifts } },
+        lines: [tour.lines[0].map(([lng, lat, distance]): TourPoint => [lng, lat, distance, 50])],
+      },
+      activity: null,
+    })
+    vi.mocked(fetchLatest).mockResolvedValue(flat({ ascent: true }))
+    renderPage()
+    const shown = await section('Letzte Tour')
+    expect(within(shown).getByText('ohne Lift')).toBeInTheDocument()
+    expect(within(shown).getByText('12,0 km/h')).toBeInTheDocument()
+    vi.mocked(fetchLatest).mockResolvedValue(flat({ distance: true }))
+    await act(() => client.invalidateQueries({ queryKey: ['activities', 'latest-tour'] }))
+    await waitFor(() => expect(within(shown).queryByText('12,0 km/h')).not.toBeInTheDocument())
+    expect(within(shown).getByText('ohne Lift')).toBeInTheDocument()
   })
 
   it('shows the heart rate of an activity without a track', async () => {
