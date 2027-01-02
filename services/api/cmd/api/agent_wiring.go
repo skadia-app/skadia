@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
@@ -77,6 +78,9 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 	// is only called per request, after startup wiring is complete.
 	toolDeps.CapabilityProvider = h.RuntimeCapabilities
 	h.AgentWriteTools = toolRegistry.WriteTools
+	h.AgentExternalWrites = toolRegistry.ExternalWrites
+	h.AgentOperations = gateway
+	toolDeps.ApprovalPage = approvalPage(h)
 	toolDeps.RouteGoalSuggester = routeGoalSuggester(h)
 	toolDeps.CoverageAtPoint = h.CoverageAtPoint
 	// The graph manager is attached to h later during startup.
@@ -84,6 +88,21 @@ func wireAgent(h *handler.Handler, cfg *config.Config) {
 		return h.GraphManager.Isochrone(ctx, req)
 	}
 	toolDeps.StartTagLocationBackfill = h.StartTagLocationBackfill
+}
+
+// approvalPage returns the address of the list of waiting changes. Programs pass
+// it on to the user, so it has to be complete.
+func approvalPage(h *handler.Handler) func() string {
+	return func() string {
+		if h.Settings == nil {
+			return ""
+		}
+		address, err := h.Settings.AppURL()
+		if err != nil {
+			return ""
+		}
+		return strings.TrimRight(address, "/") + "/settings?tab=ai#agent-changes"
+	}
 }
 
 func routeGoalSuggester(h *handler.Handler) agenttools.RouteGoalSuggester {

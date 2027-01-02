@@ -1,0 +1,11 @@
+{
+  "type": "about:blank",
+  "title": "Conflict",
+  "status": 409,
+  "detail": "the access may not read or change what the change needs",
+  "code": "operation_area_closed",
+  "instance": "/api/v1/agent/operations/42/approve",
+  "areas": [
+    "gear"
+  ]
+}

@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,15 +28,22 @@ import (
 // externalAccessResponse is an access of a program outside of Skadia. Status,
 // prefix, expiry and last use are those of its current key.
 type externalAccessResponse struct {
-	ID           string            `json:"id"`
-	Name         string            `json:"name"`
-	ReadScopes   []agent.ReadScope `json:"read_scopes"`
-	Status       string            `json:"status"`
-	KeyPrefix    string            `json:"key_prefix"`
-	CreatedAt    time.Time         `json:"created_at"`
-	KeyCreatedAt *time.Time        `json:"key_created_at"`
-	ExpiresAt    *time.Time        `json:"expires_at"`
-	LastUsedAt   *time.Time        `json:"last_used_at"`
+	ID         string            `json:"id"`
+	Name       string            `json:"name"`
+	ReadScopes []agent.ReadScope `json:"read_scopes"`
+	// WriteScopes are the areas the program may change, always a part of
+	// ReadScopes. An answer without them comes from an older process, which
+	// stored no change of them.
+	WriteScopes []agent.ReadScope `json:"write_scopes"`
+	// Version names the state of name and rights. A request that sets
+	// write_scopes has to send the version its user saw.
+	Version      string     `json:"version"`
+	Status       string     `json:"status"`
+	KeyPrefix    string     `json:"key_prefix"`
+	CreatedAt    time.Time  `json:"created_at"`
+	KeyCreatedAt *time.Time `json:"key_created_at"`
+	ExpiresAt    *time.Time `json:"expires_at"`
+	LastUsedAt   *time.Time `json:"last_used_at"`
 }
 
 type externalAccessListResponse struct {
@@ -56,6 +66,8 @@ type externalAccessRequest struct {
 	ExpiresInDays     json.RawMessage `json:"expires_in_days"`
 	WriteEnabled      json.RawMessage `json:"write_enabled"`
 	AllowedWriteTools json.RawMessage `json:"allowed_write_tools"`
+	WriteScopes       json.RawMessage `json:"write_scopes"`
+	Version           *string         `json:"version"`
 }
 
 func badAccessRequest(w http.ResponseWriter, r *http.Request, code, detail string) {
@@ -63,8 +75,8 @@ func badAccessRequest(w http.ResponseWriter, r *http.Request, code, detail strin
 }
 
 // decodeExternalAccessRequest reads the one JSON object of a request, or
-// answers it. Write rights are refused in all of them: a caller must not take
-// an ignored field for a granted right.
+// answers it. The write rights of the assistant are refused in all of them: a
+// caller must not take an ignored field for a granted right.
 func decodeExternalAccessRequest(w http.ResponseWriter, r *http.Request) (req externalAccessRequest, ok bool) {
 	body := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 	err := body.Decode(&req)
@@ -78,7 +90,7 @@ func decodeExternalAccessRequest(w http.ResponseWriter, r *http.Request) (req ex
 		return req, false
 	}
 	if req.WriteEnabled != nil || req.AllowedWriteTools != nil {
-		badAccessRequest(w, r, "write_rights_unsupported", "an external access can only read")
+		badAccessRequest(w, r, "write_rights_unsupported", "an external access has write_scopes instead of single write tools")
 		return req, false
 	}
 	return req, true
@@ -103,6 +115,55 @@ func (h *Handler) externalAccessRights(w http.ResponseWriter, r *http.Request, r
 		return "", nil, false
 	}
 	return name, h.knownAccessSettings(r.Context(), settings).ReadScopes, true
+}
+
+// externalWriteScopes returns the checked areas a request lets the program
+// change and the state of the access its user saw, or answers the request.
+// Without the field both are nil, and the stored areas stay.
+func (h *Handler) externalWriteScopes(w http.ResponseWriter, r *http.Request, req externalAccessRequest, readable []agent.ReadScope) (scopes []string, seen *time.Time, ok bool) {
+	if req.WriteScopes == nil {
+		return nil, nil, true
+	}
+	var names *[]string
+	if json.Unmarshal(req.WriteScopes, &names) != nil || names == nil {
+		badAccessRequest(w, r, "invalid_write_scopes", "write_scopes must be a list of areas")
+		return nil, nil, false
+	}
+	areas := h.changeableAreas()
+	scopes = []string{}
+	for _, name := range *names {
+		area := agent.ReadScope(name)
+		switch {
+		case !slices.Contains(areas, area):
+			badAccessRequest(w, r, "invalid_write_scopes", fmt.Sprintf("nothing can be changed in this area: %q", name))
+			return nil, nil, false
+		case !slices.Contains(readable, area):
+			badAccessRequest(w, r, "invalid_write_scopes", fmt.Sprintf("changing needs reading: %q", name))
+			return nil, nil, false
+		case !slices.Contains(scopes, name):
+			scopes = append(scopes, name)
+		}
+	}
+	if req.Version != nil {
+		seen, ok = parseAccessVersion(*req.Version)
+	}
+	if !ok {
+		badAccessRequest(w, r, "invalid_version", "write_scopes needs the version of the access it was decided on")
+		return nil, nil, false
+	}
+	return scopes, seen, true
+}
+
+// The version of an access is its time of change in microseconds, the
+// precision of the database. Callers only hand it back.
+func accessVersion(at time.Time) string { return strconv.FormatInt(at.UnixMicro(), 10) }
+
+func parseAccessVersion(version string) (*time.Time, bool) {
+	micros, err := strconv.ParseInt(version, 10, 64)
+	if err != nil {
+		return nil, false
+	}
+	return new(time.UnixMicro(micros).UTC()), true
 }
 
 // newExternalAccessKey draws a key for the expiry of a request, or answers it.
@@ -155,6 +216,8 @@ func writeExternalAccessError(w http.ResponseWriter, r *http.Request, err error)
 	switch {
 	case errors.Is(err, database.ErrAccessNotFound):
 		httputil.WriteProblem(w, http.StatusNotFound, "Not Found", "access not found", "access_not_found", r.URL.Path)
+	case errors.Is(err, database.ErrAccessChanged):
+		httputil.WriteProblem(w, http.StatusConflict, "Conflict", "the access was changed in the meantime", "access_changed", r.URL.Path)
 	case errors.Is(err, database.ErrMaxAccessesReached):
 		httputil.WriteProblem(w, http.StatusConflict, "Conflict", "the account has the highest number of external accesses", "max_accesses_reached", r.URL.Path)
 	case errors.Is(err, database.ErrSessionsEnded), errors.Is(err, database.ErrAccountInactive):
@@ -168,8 +231,9 @@ func writeExternalAccessError(w http.ResponseWriter, r *http.Request, err error)
 func (h *Handler) externalAccessResponse(ctx context.Context, access database.ExternalAccess) externalAccessResponse {
 	return externalAccessResponse{
 		ID: access.ID, Name: access.Name, Status: access.Status, KeyPrefix: access.KeyPrefix,
-		ReadScopes: h.knownAccessSettings(ctx, agent.AccessSettings{ReadScopes: readScopesFrom(access.ReadScopes)}).ReadScopes,
-		CreatedAt:  access.CreatedAt, KeyCreatedAt: access.KeyCreatedAt, ExpiresAt: access.ExpiresAt, LastUsedAt: access.LastUsedAt,
+		ReadScopes:  h.knownAccessSettings(ctx, agent.AccessSettings{ReadScopes: readScopesFrom(access.ReadScopes)}).ReadScopes,
+		WriteScopes: h.changeableScopes(access.WriteScopes), Version: accessVersion(access.UpdatedAt),
+		CreatedAt: access.CreatedAt, KeyCreatedAt: access.KeyCreatedAt, ExpiresAt: access.ExpiresAt, LastUsedAt: access.LastUsedAt,
 	}
 }
 
@@ -219,6 +283,10 @@ func (h *Handler) CreateExternalAccess(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if req.WriteScopes != nil {
+		badAccessRequest(w, r, "invalid_write_scopes", "a new access can only read, change it to let it write")
+		return
+	}
 	name, scopes, ok := h.externalAccessRights(w, r, req)
 	if !ok || !h.admitReadScopes(w, r, scopes, nil) {
 		return
@@ -256,6 +324,10 @@ func (h *Handler) PutExternalAccess(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	writeScopes, seen, ok := h.externalWriteScopes(w, r, req, scopes)
+	if !ok {
+		return
+	}
 	current, err := h.DB.GetExternalAccess(r.Context(), userID, id)
 	if err != nil {
 		writeExternalAccessError(w, r, err)
@@ -264,12 +336,16 @@ func (h *Handler) PutExternalAccess(w http.ResponseWriter, r *http.Request) {
 	if !h.admitReadScopes(w, r, scopes, readScopesFrom(current.ReadScopes)) {
 		return
 	}
-	access, err := h.DB.UpdateExternalAccess(r.Context(), userID, id, database.ExternalAccessChange{Name: name, ReadScopes: scopeNames(scopes)})
+	access, err := h.DB.UpdateExternalAccess(r.Context(), userID, id, database.ExternalAccessChange{
+		Name: name, ReadScopes: scopeNames(scopes), WriteScopes: writeScopes, Seen: seen,
+	})
 	if err != nil {
 		writeExternalAccessError(w, r, err)
 		return
 	}
-	h.logAccessEvent(r, userID, "agent_access_changed", access.ID, access.Name, map[string]string{"read_scopes": strings.Join(access.ReadScopes, ",")})
+	h.logAccessEvent(r, userID, "agent_access_changed", access.ID, access.Name, map[string]string{
+		"read_scopes": strings.Join(access.ReadScopes, ","), "write_scopes": strings.Join(access.WriteScopes, ","),
+	})
 	httputil.WriteJSONNoCache(w, http.StatusOK, h.externalAccessResponse(r.Context(), *access))
 }
 
@@ -285,6 +361,10 @@ func (h *Handler) ReplaceExternalAccessKey(w http.ResponseWriter, r *http.Reques
 	}
 	req, ok := decodeExternalAccessRequest(w, r)
 	if !ok {
+		return
+	}
+	if req.WriteScopes != nil {
+		badAccessRequest(w, r, "invalid_write_scopes", "a new key changes no rights, change the access instead")
 		return
 	}
 	key, text, ok := h.newExternalAccessKey(w, r, userID, req.ExpiresInDays)

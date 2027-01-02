@@ -65,6 +65,10 @@ type Handler struct {
 	WriteTrust agent.TrustStore
 	// AgentWriteTools lists the write tools a user can enable for an agent.
 	AgentWriteTools func() []agent.WriteToolInfo
+	// AgentExternalWrites lists what a program outside of Skadia can be allowed
+	// to change, and AgentOperations holds what such programs did.
+	AgentExternalWrites func() []agent.ExternalWriteInfo
+	AgentOperations     AgentOperations
 	// ExternalAgents answers programs outside of Skadia that read with the
 	// key of an external access.
 	ExternalAgents http.Handler

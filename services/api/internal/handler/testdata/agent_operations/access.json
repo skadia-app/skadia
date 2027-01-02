@@ -1,0 +1,18 @@
+{
+  "id": "11111111-1111-4111-8111-111111111111",
+  "name": "Example planner",
+  "read_scopes": [
+    "activities",
+    "tags"
+  ],
+  "write_scopes": [
+    "tags"
+  ],
+  "version": "1935736200000000",
+  "status": "active",
+  "key_prefix": "sk_example12",
+  "created_at": "2031-05-04T08:30:00Z",
+  "key_created_at": "2031-05-04T08:30:00Z",
+  "expires_at": null,
+  "last_used_at": null
+}

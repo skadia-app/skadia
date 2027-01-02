@@ -1,0 +1,71 @@
+{
+  "operations": [
+    {
+      "id": 42,
+      "access": {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Example planner",
+        "ended": false
+      },
+      "tool": "apply_automation_rule_retroactively",
+      "state": "pending",
+      "needs_approval": true,
+      "requested_at": "2031-05-04T08:30:00Z",
+      "completed_at": null,
+      "expires_at": "2031-06-03T08:30:00Z",
+      "summary": "Apply rule 'Evening rides' retroactively to 3 activities",
+      "summary_params": {
+        "rule": "Evening rides"
+      },
+      "preview": {
+        "kind": "automation_rule",
+        "rule": {
+          "name": "Evening rides",
+          "trigger_event": "on_import",
+          "is_active": true,
+          "priority": 0,
+          "stop_on_match": false,
+          "apply_retroactively": false,
+          "conditions_logic": "and",
+          "conditions": [
+            {
+              "field": "sport_type",
+              "op": "eq",
+              "value": "cycling"
+            }
+          ],
+          "condition_groups": [],
+          "actions": [
+            {
+              "action": "set_title",
+              "params": {
+                "template": "Evening ride"
+              }
+            }
+          ],
+          "branches": null
+        },
+        "target_names": {},
+        "sensitive_actions": [],
+        "filter": {
+          "sport_type": "cycling"
+        },
+        "activity_count": 3
+      },
+      "preview_hash": "a1b2"
+    }
+  ],
+  "next_before": null,
+  "accesses": [
+    {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "name": "Example planner",
+      "ended": false
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222222",
+      "name": "Example reader",
+      "ended": true
+    }
+  ]
+}
