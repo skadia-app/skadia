@@ -42,21 +42,10 @@ func TestDateOnlyDefaultsPreserveExplicitEnd(t *testing.T) {
 	handler := Handler{}
 	for _, text := range []string{"0001-01-01", "2024-02-29"} {
 		request := httptest.NewRequest("GET", "/analytics/hrv?to="+text, nil)
-		_, direct := parseDateOnly(request)
+		_, direct := parseDateOnlyBounds(request)
 		_, account, ok := handler.accountDates(httptest.NewRecorder(), request, "")
-		if !ok || direct.Format(time.DateOnly) != text || account.Format(time.DateOnly) != text {
-			t.Fatalf("explicit %s: direct = %s, account = %s, ok = %v", text, direct, account, ok)
-		}
-	}
-}
-
-func TestDateOnlyDefaultsUseNowForMissingOrInvalidEnd(t *testing.T) {
-	for _, query := range []string{"", "?to=", "?to=2025-02-29"} {
-		before := time.Now()
-		_, to := parseDateOnly(httptest.NewRequest("GET", "/analytics/hrv"+query, nil))
-		after := time.Now()
-		if to.Before(before) || to.After(after) {
-			t.Errorf("query %q: default end = %s, want current time", query, to)
+		if !ok || direct == nil || direct.Format(time.DateOnly) != text || account.Format(time.DateOnly) != text {
+			t.Fatalf("explicit %s: direct = %v, account = %s, ok = %v", text, direct, account, ok)
 		}
 	}
 }

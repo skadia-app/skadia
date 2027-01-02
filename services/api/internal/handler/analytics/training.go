@@ -658,18 +658,11 @@ func (h *Handler) GetYearProgressionRolling(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	dimensions := parseDimensions(r.URL.Query())
-	filter := dimensions.outings(true)
-	fromDate, toDate := parseDateOnly(r)
-	if fromDate.IsZero() {
-		fromDate = time.Date(time.Now().Year()-5, 1, 1, 0, 0, 0, 0, time.UTC)
-	} else {
-		filter.Whole("a.started_at >= " + filter.Arg(fromDate))
+	fromDate, toDate, dimensions, ok := h.rollingDates(w, r, userID)
+	if !ok {
+		return
 	}
-	if toDate.IsZero() {
-		toDate = time.Now()
-	}
-	filter.Whole("a.started_at <= " + filter.Arg(toDate))
+	filter := dimensions.outings()
 
 	rows, err := h.DB.GetYearProgressionRolling(ctx, userID, metric, periodDays, granularity, filter, fromDate, toDate)
 	if err != nil {
@@ -717,4 +710,27 @@ func (h *Handler) GetYearProgressionRolling(w http.ResponseWriter, r *http.Reque
 		BestYear:    bestYear,
 	}
 	httputil.WriteJSON(w, http.StatusOK, resp)
+}
+
+// rollingDates separates the chart span from an explicit limit on its inputs.
+func (h *Handler) rollingDates(w http.ResponseWriter, r *http.Request, userID string) (time.Time, time.Time, AnalyticsFilter, bool) {
+	dimensions := parseDimensions(r.URL.Query())
+	fromDate, end := parseDateOnlyBounds(r)
+	if !fromDate.IsZero() {
+		// An explicit lower bound also limits the first window's input.
+		dimensions.From = fromDate.Format(time.DateOnly)
+	}
+	if fromDate.IsZero() || end == nil {
+		today, ok := h.accountToday(w, r, userID)
+		if !ok {
+			return time.Time{}, time.Time{}, AnalyticsFilter{}, false
+		}
+		if end == nil {
+			end = &today
+		}
+		if fromDate.IsZero() {
+			fromDate = time.Date(today.Year()-5, 1, 1, 0, 0, 0, 0, time.UTC)
+		}
+	}
+	return fromDate, *end, dimensions, true
 }

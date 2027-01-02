@@ -81,64 +81,12 @@ func TestParseFilters_Seasons(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// parseDateOnly — backwards-compat tests for pure-aggregate handlers
-// ---------------------------------------------------------------------------
-
-// TestParseDateOnly_ExtractsFromTo verifies that from/to are parsed correctly.
-func TestParseDateOnly_ExtractsFromTo(t *testing.T) {
-	r := httptest.NewRequest("GET", "/analytics/hrv?from=2024-01-01&to=2024-12-31", nil)
-	from, to := parseDateOnly(r)
-	if from.Format("2006-01-02") != "2024-01-01" {
-		t.Errorf("from = %s, want 2024-01-01", from.Format("2006-01-02"))
-	}
-	if to.Format("2006-01-02") != "2024-12-31" {
-		t.Errorf("to = %s, want 2024-12-31", to.Format("2006-01-02"))
-	}
-}
-
-// TestParseDateOnly_IgnoresActivityFilters verifies that extra params (sport_type, tags, etc.)
-// have no effect — the returned from/to are identical to the variant without them.
-// This is the backwards-compat guarantee for pure-aggregate handlers.
-func TestParseDateOnly_IgnoresActivityFilters(t *testing.T) {
-	withExtra := httptest.NewRequest("GET", "/analytics/hrv?sport_type=foo&tags=bar&from=2024-01-01&to=2024-12-31", nil)
-	withoutExtra := httptest.NewRequest("GET", "/analytics/hrv?from=2024-01-01&to=2024-12-31", nil)
-
-	fromA, toA := parseDateOnly(withExtra)
-	fromB, toB := parseDateOnly(withoutExtra)
-
-	if !fromA.Equal(fromB) {
-		t.Errorf("from mismatch: with-extra=%s, without-extra=%s", fromA, fromB)
-	}
-	if !toA.Equal(toB) {
-		t.Errorf("to mismatch: with-extra=%s, without-extra=%s", toA, toB)
-	}
-}
-
-// TestParseDateOnly_DefaultToNow verifies that a missing "to" defaults to today (not zero).
-func TestParseDateOnly_DefaultToNow(t *testing.T) {
-	r := httptest.NewRequest("GET", "/analytics/hrv?from=2024-01-01", nil)
-	_, to := parseDateOnly(r)
-	if to.IsZero() {
-		t.Error("to must default to time.Now(), got zero value")
-	}
-}
-
-// TestParseDateOnly_EmptyFromIsZero verifies that a missing "from" stays zero (no lower bound).
-func TestParseDateOnly_EmptyFromIsZero(t *testing.T) {
-	r := httptest.NewRequest("GET", "/analytics/hrv", nil)
-	from, _ := parseDateOnly(r)
-	if !from.IsZero() {
-		t.Errorf("from must be zero when absent, got %s", from)
-	}
-}
-
-// ---------------------------------------------------------------------------
 // Handler 401 early-return — pure-aggregate handlers (no DB needed)
 // ---------------------------------------------------------------------------
 
 // TestPureAggregateHandlers_NoUserID verifies that HRV, Sleep, and Weight handlers
 // return 401 before any DB call when no user identity is present. This also confirms
-// that the parseDateOnly refactor does not introduce any panic on missing user.
+// that the parseDateOnlyBounds refactor does not introduce any panic on missing user.
 func TestPureAggregateHandlers_NoUserID(t *testing.T) {
 	h := &Handler{DB: nil}
 
@@ -244,7 +192,7 @@ func TestAnalyticsFilter_IsCommuteAndIsRaceMatchBySystemCode(t *testing.T) {
 		"is_commute=false": actSysRace + actCustomCommute + actCustomRace + actPlain,
 	} {
 		filter := mustParseFilters(t, httptest.NewRequest("GET", "/analytics?"+query, nil))
-		stats, err := db.GetLifetimeStats(ctx, userID, filter.outings(false))
+		stats, err := db.GetLifetimeStats(ctx, userID, filter.outings())
 		if err != nil {
 			t.Fatalf("%s: %v", query, err)
 		}

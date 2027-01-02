@@ -39,35 +39,30 @@ func (h *Handler) GetSportTypeStats(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"sport_types": stats})
 }
 
-// parseSportStatsRange parses optional from/to query params. Accepted formats:
-// YYYY-MM-DD (interpreted as UTC midnight) or RFC 3339 timestamp. `to` is
-// expanded to end-of-day when given as a date so the inclusive upper bound
-// covers the full day.
-func parseSportStatsRange(q url.Values) (*time.Time, *time.Time, error) {
-	parse := func(s string, endOfDay bool) (*time.Time, error) {
+// Dates select local outing days. RFC 3339 timestamps remain exact instants.
+func parseSportStatsRange(q url.Values) (*database.SportStatsBound, *database.SportStatsBound, error) {
+	parse := func(s string) (*database.SportStatsBound, error) {
 		if s == "" {
 			return nil, nil
 		}
-		if t, err := time.Parse("2006-01-02", s); err == nil {
-			if endOfDay {
-				t = t.Add(24*time.Hour - time.Second)
-			}
-			return &t, nil
+		if t, err := time.Parse(time.DateOnly, s); err == nil {
+			return &database.SportStatsBound{Time: t, DateOnly: true}, nil
 		}
 		if t, err := time.Parse(time.RFC3339, s); err == nil {
-			return &t, nil
+			return &database.SportStatsBound{Time: t}, nil
 		}
 		return nil, fmt.Errorf("invalid date %q (want YYYY-MM-DD or RFC3339)", s)
 	}
-	from, err := parse(q.Get("from"), false)
+	from, err := parse(q.Get("from"))
 	if err != nil {
 		return nil, nil, err
 	}
-	to, err := parse(q.Get("to"), true)
+	to, err := parse(q.Get("to"))
 	if err != nil {
 		return nil, nil, err
 	}
-	if from != nil && to != nil && to.Before(*from) {
+	// A mixed range depends on the zone of each outing.
+	if from != nil && to != nil && from.DateOnly == to.DateOnly && to.Before(from.Time) {
 		return nil, nil, fmt.Errorf("to is before from")
 	}
 	return from, to, nil

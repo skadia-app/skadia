@@ -241,18 +241,18 @@ func TestGetYearProgressionRollingBadParams(t *testing.T) {
 
 // ---------------------------------------------------------------------------
 // TestGetPMCBackwardsCompat (F004)
-// GetPMC uses parseDateOnly, which ignores activity-filter params. Both requests
+// GetPMC uses parseDateOnlyBounds, which ignores activity-filter params. Both requests
 // (with and without sport_type/tags) must produce an identical response. Because
 // there is no fixture database in this package, the test verifies structural
 // equivalence: both code paths must call RequireUserID before touching the DB,
 // so both return 401 with an identical body when no user identity is present.
-// This proves parseDateOnly's extra-param-ignore contract is in force for GetPMC.
+// This proves parseDateOnlyBounds's extra-param-ignore contract is in force for GetPMC.
 // ---------------------------------------------------------------------------
 
 func TestGetPMCBackwardsCompat(t *testing.T) {
 	h := &Handler{DB: nil}
 
-	// Variant A: extra activity-filter params that parseDateOnly must ignore.
+	// Variant A: extra activity-filter params that parseDateOnlyBounds must ignore.
 	reqA := httptest.NewRequest("GET", "/analytics/pmc?sport_type=foo&tags=bar&from=2024-01-01&to=2024-12-31", nil)
 	rrA := httptest.NewRecorder()
 	h.GetPMC(rrA, reqA)

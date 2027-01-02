@@ -373,7 +373,7 @@ func TestSportTypeStatsCountVisibleActivitiesInRange(t *testing.T) {
 	f.membership(t, merged, source)
 	f.exec(t, `UPDATE activities SET sport_type = 'running', exclude_from_stats = true WHERE id = $1`, excluded)
 	f.exec(t, `UPDATE activities SET sport_type = 'hiking', started_at = started_at - INTERVAL '10 days' WHERE id = $1`, earlier)
-	counts := func(from, to *time.Time) map[string]int {
+	counts := func(from, to *SportStatsBound) map[string]int {
 		t.Helper()
 		rows, err := f.db.GetSportTypeStats(t.Context(), f.userID, from, to)
 		if err != nil {
@@ -389,7 +389,7 @@ func TestSportTypeStatsCountVisibleActivitiesInRange(t *testing.T) {
 		t.Errorf("all sports = %v, want %v", got, want)
 	}
 	from, to := f.day.AddDate(0, 0, -1), f.day.AddDate(0, 0, 1)
-	if got, want := counts(&from, &to), map[string]int{"cycling": 1, "running": 1}; !maps.Equal(got, want) {
+	if got, want := counts(&SportStatsBound{Time: from}, &SportStatsBound{Time: to}), map[string]int{"cycling": 1, "running": 1}; !maps.Equal(got, want) {
 		t.Errorf("sports in the range = %v, want %v", got, want)
 	}
 }

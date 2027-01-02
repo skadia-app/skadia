@@ -122,8 +122,11 @@ func (c OutingCalendar) Apply(filter OutingFilter) OutingFilter {
 
 // outingDay is outing_day outside the database: the local date on which an outing
 // with this recorded zone began, or that of UTC without a valid zone.
-func outingDay(startedAt time.Time, zone *string) string {
-	if zone != nil && *zone != "" {
+func outingDay(startedAt time.Time, zones ...*string) string {
+	for _, zone := range zones {
+		if zone == nil || *zone == "" {
+			continue
+		}
 		name := cmp.Or(outingZoneLinks[*zone], *zone)
 		if location, err := timezone.LoadRecorded(name); err == nil {
 			return startedAt.In(location).Format(time.DateOnly)
@@ -192,10 +195,23 @@ func (c OutingCalendar) RecordingDayJoinSQL(args *[]any) string {
 	zone := func(alias string) string { return known(alias + ".timezone") }
 	return ` CROSS JOIN LATERAL (
 		SELECT COALESCE(` + zone("a") + `, ` + zone("whole") + `, (
-			SELECT ` + zone("a") + ` FROM activities a
-			WHERE a.user_id = $1 AND a.parent_id = whole.id AND ` + multisportParentIDSQL + ` IS NOT NULL
-			  AND ` + zone("a") + ` IS NOT NULL
-			ORDER BY a.started_at, a.id LIMIT 1
+			` + recordingLegZonesSQL(zone("a"), " AND "+zone("a")+" IS NOT NULL") + ` LIMIT 1
 		)) AS zone OFFSET 0
 	) local_zone CROSS JOIN LATERAL (SELECT ` + localDateSQL("a.started_at", "local_zone.zone") + ` AS local_day) recording_date `
+}
+
+// Both a snapshot read and a locked recording use the first leg with a
+// usable zone when neither the recording nor its parent has one.
+func recordingLegZonesSQL(zone, condition string) string {
+	return `SELECT ` + zone + ` FROM activities a
+ WHERE a.user_id = $1 AND a.parent_id = whole.id AND ` + multisportParentIDSQL + ` IS NOT NULL` + condition + `
+ ORDER BY a.started_at, a.id`
+}
+
+// A write cannot validate a snapshot of all zones before locking the row.
+// Read related zones in the statement snapshot. Only the candidate is locked.
+// outingDay uses the application zone database, so a zone missing only from
+// the SQL server can still be resolved here.
+func recordingZonesSQL() string {
+	return `CASE WHEN whole.id IS NULL THEN ARRAY[a.timezone] ELSE ARRAY[a.timezone, whole.timezone] || ARRAY(` + recordingLegZonesSQL("a.timezone", "") + `) END`
 }

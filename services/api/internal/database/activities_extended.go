@@ -155,6 +155,13 @@ type SportTypeStatRow struct {
 	Count     int     `json:"count"`
 }
 
+// SportStatsBound keeps a calendar date distinct from an exact timestamp,
+// including a timestamp at midnight.
+type SportStatsBound struct {
+	time.Time
+	DateOnly bool
+}
+
 // GetSportTypeStats returns the number of activities per sport tuple for a user,
 // ordered by count descending. A multisport activity counts once for each sport
 // of its legs and once as multisport, but not for the changes between them. A
@@ -163,18 +170,14 @@ type SportTypeStatRow struct {
 // activities left out of the statistics are included. When from/to are non-nil,
 // restricts to activities whose start falls in [from, to] (inclusive lower,
 // inclusive upper); a leg follows its multisport activity.
-func (db *DB) GetSportTypeStats(ctx context.Context, userID string, from, to *time.Time) ([]SportTypeStatRow, error) {
-	args := []any{userID}
-	period := ""
-	if from != nil {
-		args = append(args, *from)
-		period += fmt.Sprintf(" AND whole.started_at >= $%d", len(args))
-	}
-	if to != nil {
-		args = append(args, *to)
-		period += fmt.Sprintf(" AND whole.started_at <= $%d", len(args))
-	}
-	q := `SELECT a.sport_type, a.sub_type, COUNT(DISTINCT counted.outing_id)::int AS count
+func (db *DB) GetSportTypeStats(ctx context.Context, userID string, from, to *SportStatsBound) ([]SportTypeStatRow, error) {
+	var result []SportTypeStatRow
+	err := db.withRequestReadSnapshot(ctx, userID, func(tx pgx.Tx, accountID string) error {
+		period, args, err := sportStatsPeriod(ctx, tx, accountID, from, to)
+		if err != nil {
+			return err
+		}
+		q := `SELECT a.sport_type, a.sub_type, COUNT(DISTINCT counted.outing_id)::int AS count
 		FROM skadia_counted_activities counted
 		JOIN activities a ON a.id = counted.activity_id
 		JOIN activities whole ON whole.id = counted.outing_id
@@ -182,21 +185,46 @@ func (db *DB) GetSportTypeStats(ctx context.Context, userID string, from, to *ti
 		  AND (counted.is_whole OR a` + hasSportSQL + `)` + period + `
 		GROUP BY a.sport_type, a.sub_type
 		ORDER BY count DESC`
-	rows, err := db.Pool.Query(ctx, q, args...)
+		rows, err := tx.Query(ctx, q, args...)
+		if err != nil {
+			return err
+		}
+		result, err = pgx.CollectRows(rows, pgx.RowToStructByPos[SportTypeStatRow])
+		return err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("get sport type stats: %w", err)
 	}
-	defer rows.Close()
-	var result []SportTypeStatRow
-	for rows.Next() {
-		var row SportTypeStatRow
-		if err := rows.Scan(&row.SportType, &row.SubType, &row.Count); err != nil {
-			return nil, fmt.Errorf("scan sport type stat: %w", err)
-		}
-		result = append(result, row)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("get sport type stats: %w", err)
-	}
 	return result, nil
+}
+
+// sportStatsPeriod compares timestamps directly and dates in the zone of the whole.
+func sportStatsPeriod(ctx context.Context, tx pgx.Tx, accountID string, from, to *SportStatsBound) (string, []any, error) {
+	var args OutingFilter
+	period := ""
+	var first, last *time.Time
+	if from != nil {
+		if from.DateOnly {
+			first = &from.Time
+		} else {
+			period += " AND whole.started_at >= " + args.Arg(from.Time)
+		}
+	}
+	if to != nil {
+		if to.DateOnly {
+			last = &to.Time
+		} else {
+			period += " AND whole.started_at <= " + args.Arg(to.Time)
+		}
+	}
+	if first != nil || last != nil {
+		cal, err := ReadOutingCalendar(ctx, tx, accountID)
+		if err != nil {
+			return "", nil, err
+		}
+		day := localDateSQL("whole.started_at", cal.zoneSQL(args.Arg)("whole.timezone"))
+		// Evaluate the local date once even with two bounds.
+		period += " AND " + day + " <@ daterange(" + args.Arg(first) + "::date, " + args.Arg(last) + "::date, '[]')"
+	}
+	return period, args.QueryArgs(accountID), nil
 }

@@ -66,21 +66,8 @@ func parseDateOnlyBounds(r *http.Request) (from time.Time, to *time.Time) {
 	return
 }
 
-// parseDateOnly reads only the "from" and "to" query params (YYYY-MM-DD).
-// All other query params are silently ignored. This is intentional for
-// pure-aggregate handlers whose DB queries do not apply activity filters.
-// from defaults to the zero value (no lower bound); to defaults to now.
-func parseDateOnly(r *http.Request) (from, to time.Time) {
-	from, end := parseDateOnlyBounds(r)
-	if end != nil {
-		return from, *end
-	}
-	return from, time.Now()
-}
-
-// accountDates is parseDateOnly for values stored per calendar day: without a
-// valid "to" the range ends on the account's current day, which can differ from the
-// server's. If that day cannot be read, it answers the request and ok is false.
+// accountDates defaults a missing or invalid "to" to the account's current
+// day. If that day cannot be read, it answers the request and ok is false.
 func (h *Handler) accountDates(w http.ResponseWriter, r *http.Request, userID string) (from, to time.Time, ok bool) {
 	from, end := parseDateOnlyBounds(r)
 	if end != nil {
@@ -107,7 +94,7 @@ func parseOutingFilter(w http.ResponseWriter, r *http.Request) (database.OutingF
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 		return database.OutingFilter{}, false
 	}
-	return f.outings(false), true
+	return f.outings(), true
 }
 
 func parseFilters(r *http.Request) (AnalyticsFilter, error) {
@@ -262,10 +249,10 @@ func splitSportTypeFilter(raw string) ([]string, []string) {
 // apply to each unit, so that of a triathlon only the matching legs stay.
 // Conditions on the outing apply to all of it, and limits of distance and
 // elevation to what the units left add up to.
-func (f *AnalyticsFilter) outings(rolling bool) database.OutingFilter {
+func (f *AnalyticsFilter) outings() database.OutingFilter {
 	var out database.OutingFilter
 	f.addUnitConditions(&out)
-	f.addOutingConditions(&out, rolling)
+	f.addOutingConditions(&out)
 
 	out.DistanceBetween(f.DistMin, f.DistMax)
 	if f.ElevMin != nil {
@@ -314,18 +301,10 @@ func (f *AnalyticsFilter) addUnitConditions(out *database.OutingFilter) {
 	out.Modifiers(f.IsElectric, f.IsIndoor, f.IsVirtual)
 }
 
-func (f *AnalyticsFilter) addOutingConditions(out *database.OutingFilter, rolling bool) {
-	// Rolling charts still use timestamp filters, including their weekdays.
-	day := "outing.outing_day"
-	condition := out.Totals
-	if rolling {
-		day = "a.started_at"
-		condition = out.Whole
-	} else {
-		out.LocalDates(f.Range)
-	}
+func (f *AnalyticsFilter) addOutingConditions(out *database.OutingFilter) {
+	out.LocalDates(f.Range)
 	if len(f.Weekdays) > 0 {
-		condition("EXTRACT(DOW FROM " + day + ") = ANY(" + out.Arg(f.Weekdays) + ")")
+		out.Totals("EXTRACT(DOW FROM outing.outing_day) = ANY(" + out.Arg(f.Weekdays) + ")")
 	}
 	var months []int
 	for _, season := range f.Seasons {
@@ -341,7 +320,7 @@ func (f *AnalyticsFilter) addOutingConditions(out *database.OutingFilter, rollin
 		}
 	}
 	if len(months) > 0 {
-		condition("EXTRACT(MONTH FROM " + day + ") = ANY(" + out.Arg(months) + ")")
+		out.Totals("EXTRACT(MONTH FROM outing.outing_day) = ANY(" + out.Arg(months) + ")")
 	}
 	// Weather filters require an activity_weather join that preserves one row per activity.
 	// Keep the parsed parameters ignored until that query shape is implemented.
