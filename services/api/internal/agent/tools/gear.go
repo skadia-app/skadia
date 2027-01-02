@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -666,8 +667,11 @@ func executeQueryGearMaintenance(ctx context.Context, deps *Deps, userID string,
 	req.GearQuery = strings.TrimSpace(req.GearQuery)
 	req.ComponentType = strings.TrimSpace(req.ComponentType)
 	req.Status = strings.TrimSpace(req.Status)
-	if req.Offset < 0 || (req.IntervalOffset != nil && (*req.IntervalOffset < 0 || componentID == "")) {
-		return nil, fmt.Errorf("offsets must be nonnegative and interval_offset requires component_id")
+	// An interval offset with the gear alone pages the tasks of the gear itself.
+	ownTasks := req.IntervalOffset != nil && componentID == "" && gearID != "" && req.Offset == 0
+	errOffsets := errors.New("offsets must be nonnegative and interval_offset requires component_id")
+	if req.Offset < 0 || (req.IntervalOffset != nil && (*req.IntervalOffset < 0 || componentID == "" && !ownTasks)) {
+		return nil, errOffsets
 	}
 	pool, err := requireReadPool(deps, "query_gear_maintenance")
 	if err != nil {
@@ -675,7 +679,7 @@ func executeQueryGearMaintenance(ctx context.Context, deps *Deps, userID string,
 	}
 	filter := database.GearMaintenanceFilter{
 		GearID: gearID, ComponentID: componentID, ComponentType: req.ComponentType,
-		Status: req.Status, IncludeRetired: req.IncludeRetired,
+		Status: req.Status, IncludeRetired: req.IncludeRetired, OwnTasks: ownTasks,
 	}
 	if req.GearQuery != "" {
 		filter.GearPattern = "%" + database.EscapeLike(req.GearQuery) + "%"
@@ -688,6 +692,9 @@ func executeQueryGearMaintenance(ctx context.Context, deps *Deps, userID string,
 	if err != nil {
 		return nil, fmt.Errorf("query gear maintenance: %w", err)
 	}
+	if ownTasks && len(page.Components) == 0 {
+		return nil, errOffsets
+	}
 	filters := map[string]any{}
 	for key, value := range map[string]string{
 		"gear_id": gearID, "gear_query": req.GearQuery, "component_id": componentID,
@@ -699,6 +706,9 @@ func executeQueryGearMaintenance(ctx context.Context, deps *Deps, userID string,
 	}
 	if req.IncludeRetired {
 		filters["include_retired"] = true
+	}
+	if ownTasks {
+		filters[agent.OwnTasksFilter] = true
 	}
 	components := make([]map[string]any, 0, len(page.Components))
 	alerts := []map[string]any{}

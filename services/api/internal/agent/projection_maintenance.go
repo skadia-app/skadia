@@ -8,6 +8,10 @@ const maintenanceTool = "query_gear_maintenance"
 // every due date says whether it is an estimate.
 const MaintenanceVersion = 2
 
+// OwnTasksFilter says in the filters of a result that it has only the tasks of
+// the gear itself and not those of its components.
+const OwnTasksFilter = "own_tasks_only"
+
 // maintenanceDueFields belong together: a date without the rest would read
 // like a fixed one.
 var maintenanceDueFields = []string{"next_due_at", "next_due_estimated", "next_due_window", "fixed_due_at",
@@ -73,6 +77,18 @@ func fitMaintenance(data map[string]any, try func(any) bool) bool {
 	}
 	if len(dated) > 0 && try(page(dated)) {
 		return true
+	}
+	// A page of one target is read in order, and the next page continues after
+	// its last entry. Show fewer entries then, or no names, but their dates.
+	filters, _ := data["filters"].(map[string]any)
+	if len(components) == 1 && (filters["component_id"] != nil || filters[OwnTasksFilter] != nil) {
+		c, _ := components[0].(map[string]any)
+		intervals, _ := c["intervals"].([]any)
+		for _, names := range []bool{true, false} {
+			if fitPrefix(len(intervals), 1, func(n int) bool { return try(page([]any{compact(c, n, names, true)})) }) {
+				return true
+			}
+		}
 	}
 	// Prefer urgent intervals to optional names, ratios and usage fields.
 	var visible []any

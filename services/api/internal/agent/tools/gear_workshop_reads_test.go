@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -272,6 +273,72 @@ func TestMaintenanceDaysFollowTheWorkshop(t *testing.T) {
 		at, err := time.Parse(time.RFC3339Nano, event["performed_at"].(string))
 		if err != nil || !at.Equal(worked) || at.Format(time.DateOnly) != want {
 			t.Errorf("%s: work: %v, want %s", tc.workshop, event, want)
+		}
+	}
+}
+
+// Tasks of the gear itself have no component. The offset an answer names for
+// them leads to the next ones, each exactly once.
+func TestMaintenancePagesTasksOfTheGear(t *testing.T) {
+	w := newWorkshopReads(t, "Europe/Berlin")
+	bike := `{"gear_id":"` + w.ids["bike"] + `","interval_offset":%d%s}`
+	if _, _, err := w.call(t, "query_gear_maintenance", fmt.Sprintf(bike, 0, "")); err == nil {
+		t.Error("gear without own tasks was paged")
+	}
+	var tasks []database.WorkshopChange
+	for i := range 23 {
+		tasks = append(tasks, w.task("gear", "bike", "Europe/Berlin", fmt.Sprintf(`"name":"Check %02d","conditions":[{"metric":"distance_m","limit":%d}]`, i, (i+1)*100000)))
+	}
+	tasks = append(tasks, w.task("part", "chain", "Europe/Berlin", `"name":"Wax","conditions":[{"metric":"distance_m","limit":300000}]`))
+	w.record(t, tasks...)
+
+	rows := func(args string) []any {
+		data := w.read(t, "query_gear_maintenance", args)
+		if own := data["filters"].(map[string]any)[agent.OwnTasksFilter]; (own == true) != strings.Contains(args, "interval_offset") {
+			t.Errorf("%s: own tasks only: %v", args, own)
+		}
+		return data["components"].([]any)
+	}
+	seen, next := map[string]int{}, 0.0
+	for _, item := range rows(`{"gear_id":"` + w.ids["bike"] + `"}`) {
+		row := item.(map[string]any)
+		if row["component_id"] != nil {
+			continue
+		}
+		for _, interval := range row["intervals"].([]any) {
+			seen[interval.(map[string]any)["interval_name"].(string)]++
+		}
+		next, _ = row["next_interval_offset"].(float64)
+	}
+	if next != 2 {
+		t.Fatalf("the gear names offset %v", next)
+	}
+	// Offset 0 leaves out the parts as well, and the answer says so.
+	if page := rows(fmt.Sprintf(bike, 0, "")); len(page) != 1 || page[0].(map[string]any)["component_id"] != nil {
+		t.Errorf("first page of the gear: %v", page)
+	}
+	for next > 0 {
+		page := rows(fmt.Sprintf(bike, int(next), ""))
+		row := page[0].(map[string]any)
+		if len(page) != 1 || row["component_id"] != nil || row["interval_count"] != 23.0 {
+			t.Fatalf("not only the tasks of the gear: %v", page)
+		}
+		for _, interval := range row["intervals"].([]any) {
+			seen[interval.(map[string]any)["interval_name"].(string)]++
+		}
+		next, _ = row["next_interval_offset"].(float64)
+	}
+	if len(seen) != 23 || seen["Wax"] != 0 {
+		t.Errorf("tasks: %v", seen)
+	}
+	for name, n := range seen {
+		if n != 1 {
+			t.Errorf("%s appears %d times", name, n)
+		}
+	}
+	for _, rest := range []string{`,"offset":1`, `,"component_type":"bike.chain"`, `,"status":"stored"`, `,"gear_query":"Other"`} {
+		if _, got, err := w.call(t, "query_gear_maintenance", fmt.Sprintf(bike, 0, rest)); err == nil {
+			t.Errorf("%s: %v", rest, got)
 		}
 	}
 }

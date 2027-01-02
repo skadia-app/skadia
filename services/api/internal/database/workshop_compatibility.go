@@ -250,7 +250,7 @@ func (x *workshopSelection) legacyMaintenance(ctx context.Context, tx pgx.Tx, f 
 			if _, ok := x.rank[t]; !ok {
 				continue
 			}
-		} else if !roots[cmp.Or(state.GearID, state.PresumedGearID)] || f.ComponentID != "" && t.ID != f.ComponentID || f.ComponentType != "" && item.TypeKey != f.ComponentType {
+		} else if f.OwnTasks || !roots[cmp.Or(state.GearID, state.PresumedGearID)] || f.ComponentID != "" && t.ID != f.ComponentID || f.ComponentType != "" && item.TypeKey != f.ComponentType {
 			continue
 		}
 		targets = append(targets, t)
@@ -300,7 +300,7 @@ func (x *workshopSelection) legacyMaintenance(ctx context.Context, tx pgx.Tx, f 
 			fields["last_service_event_at"] = at.In(zone)
 		}
 		cap := 2
-		if f.ComponentID != "" {
+		if f.ComponentID != "" || f.OwnTasks {
 			cap = 20
 		}
 		intervals := details[t][min(intervalOffset, len(details[t])):]

@@ -18,6 +18,9 @@ type GearMaintenanceFilter struct {
 	ComponentID    string
 	Status         string
 	IncludeRetired bool
+	// OwnTasks leaves only the tasks of the gear itself and pages them like
+	// those of one component. Only a workshop has such tasks.
+	OwnTasks bool
 }
 
 func (f GearMaintenanceFilter) args(userID string) pgx.StrictNamedArgs {
@@ -213,6 +216,9 @@ func GetGearMaintenance(ctx context.Context, pool *pgxpool.Pool, userID string, 
 		if current != nil {
 			p, err = current.legacyMaintenance(ctx, tx, filter, limit, offset, intervalOffset)
 			return err
+		}
+		if filter.OwnTasks {
+			return nil
 		}
 		return tx.QueryRow(ctx, maintenancePageSQL, args).Scan(
 			&p.AsOf, &p.GearMatches, &p.ComponentsTotal, &p.IntervalsTotal, &p.Overdue, &p.DueSoon, &p.OK, &p.Unknown, &p.Components)
