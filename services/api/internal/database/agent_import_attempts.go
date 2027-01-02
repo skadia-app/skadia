@@ -258,8 +258,11 @@ func (r *ImportRun) End() { r.lock.Unlock() }
 // accepted. Like Decide it uses the connection of the lock, so that runs do not
 // wait for each other's connections.
 func (r *ImportRun) Open(ctx context.Context) ([]string, error) {
-	rows, err := r.lock.Conn().Query(ctx, `SELECT id::text FROM agent_import_origins
-		WHERE user_id = $1 AND end_reason IS NULL AND target_own IS NOT false ORDER BY accepted_at, id`, r.userID)
+	rows, err := r.lock.Conn().Query(ctx, `SELECT o.id::text FROM agent_import_origins o
+  WHERE o.user_id = $1 AND o.target_own IS NOT false AND (o.end_reason IS NULL OR
+   o.end_reason = 'incomplete' AND (`+unsettledOriginSQL+` OR NOT EXISTS (
+   SELECT 1 FROM activities a WHERE a.user_id=o.user_id AND a.id=o.target_id AND a.import_pending_hash=o.file_hash)))
+  ORDER BY o.accepted_at, o.id`, r.userID)
 	if err != nil {
 		return nil, fmt.Errorf("read open imports: %w", err)
 	}
@@ -309,11 +312,11 @@ func (r *ImportRun) decideTx(ctx context.Context, tx pgx.Tx, originID string, ri
 		attempts                   int
 		exists, pending, unsettled bool
 	)
-	err = tx.QueryRow(ctx, `SELECT o.access_id::text, o.file_id::text, o.file_hash, COALESCE(o.target_id::text, ''), o.details, o.attempts,
+	err = tx.QueryRow(ctx, `SELECT o.access_id::text, COALESCE(o.file_id::text, ''), o.file_hash, COALESCE(o.target_id::text, ''), o.details, o.attempts,
 			a.id IS NOT NULL, COALESCE(a.import_pending_hash = o.file_hash, false),
-			EXISTS (SELECT 1 FROM activities p WHERE p.user_id = o.user_id AND (p.id = o.target_id OR p.parent_id = o.target_id) AND `+unsettledImportGearSQL("p")+`)
+			`+unsettledOriginSQL+`
 		FROM agent_import_origins o LEFT JOIN activities a ON a.id = o.target_id AND a.user_id = o.user_id
-		WHERE o.user_id = $1 AND o.id = $2 AND o.kind = 'recording' AND o.end_reason IS NULL AND o.target_own IS NOT false`, r.userID, originID).
+		WHERE o.user_id = $1 AND o.id = $2 AND o.kind = 'recording' AND (o.end_reason IS NULL OR o.end_reason='incomplete') AND o.target_own IS NOT false`, r.userID, originID).
 		Scan(&attempt.AccessID, &attempt.FileID, &attempt.FileHash, &attempt.TargetID, &details, &attempts, &exists, &pending, &unsettled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return step, nil

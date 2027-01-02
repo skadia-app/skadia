@@ -149,9 +149,8 @@ func (i Recordings) advance(ctx context.Context, run *database.ImportRun, userID
 // attempt carries out an attempt and stores how it ended. After an error the run
 // must not go on.
 func (i Recordings) attempt(ctx context.Context, userID string, attempt *database.ImportAttempt) (fault bool, err error) {
-	tracker := i.DB.NewImportTracker(ctx, userID, Platform, "", nil, nil, model.ImportTypeActivity)
-	tracker.Processing(ctx)
-	failure := i.importFile(ctx, userID, attempt, tracker)
+	started := time.Now()
+	failure := i.importFile(ctx, userID, attempt)
 	if errors.Is(failure, database.ErrImportAttemptOver) || errors.Is(context.Cause(ctx), tasks.ErrCauseOwnershipLost) {
 		return false, database.ErrImportAttemptOver
 	}
@@ -169,8 +168,8 @@ func (i Recordings) attempt(ctx context.Context, userID string, attempt *databas
 	if err := i.DB.EndImportAttempt(settling, userID, attempt, end); err != nil {
 		return fault, err
 	}
-	if failure != nil {
-		report(settling, tracker, failure)
+	if !end.Returned {
+		i.report(settling, userID, attempt.TargetID, end, failure, time.Since(started))
 	}
 	return fault, ctx.Err()
 }
@@ -215,8 +214,8 @@ func outcome(err error) (end database.ImportOutcome, known bool) {
 	return end, false
 }
 
-// importFile imports the file of an attempt and stores a success in the history.
-func (i Recordings) importFile(ctx context.Context, userID string, attempt *database.ImportAttempt, tracker *database.ImportTracker) error {
+// importFile imports the file of an attempt.
+func (i Recordings) importFile(ctx context.Context, userID string, attempt *database.ImportAttempt) error {
 	file, err := i.DB.ImportFile(ctx, userID, attempt)
 	if errors.Is(err, database.ErrAgentFileUnknown) {
 		return &fileError{FailureFileGone}
@@ -236,43 +235,35 @@ func (i Recordings) importFile(ctx context.Context, userID string, attempt *data
 	if attempt.TargetID == "" {
 		i.describe(ctx, userID, attempt, file, sessions, &meta)
 	}
-	var result importutil.ImportResult
 	if len(sessions) > 1 {
 		tags := importer.MultisportActivitySchemaTagsInput(file.Format, Platform, sessions)
 		meta.SaveOriginal = importer.RecordingStore(i.Files, userID, name, file.Hash, file.Content, tags)
-		recording, err := i.Service.ProcessMultisport(ctx, userID, sessions, file.Content, file.Hash, file.Format, name, meta)
-		if err != nil {
-			return err
-		}
-		settling, cancel := afterStop(ctx)
-		defer cancel()
-		result.ReportMultisport(settling, tracker, recording)
-		return nil
+		_, err := i.Service.ProcessMultisport(ctx, userID, sessions, file.Content, file.Hash, file.Format, name, meta)
+		return err
 	}
 	tags := importer.ActivitySchemaTagsInputFromData(file.Format, Platform, sessions[0])
 	meta.SaveOriginal = importer.RecordingStore(i.Files, userID, name, file.Hash, file.Content, tags)
-	activity, err := i.Service.FinishActivity(ctx, userID, sessions[0], file.Content, file.Format, name, meta)
-	if err != nil {
-		return err
-	}
-	settling, cancel := afterStop(ctx)
-	defer cancel()
-	result.ReportActivity(settling, tracker, activity, nil)
-	return nil
+	_, err = i.Service.FinishActivity(ctx, userID, sessions[0], file.Content, file.Format, name, meta)
+	return err
 }
 
-// report stores a failed or refused import in the history.
-func report(ctx context.Context, tracker *database.ImportTracker, err error) {
-	var result importutil.ImportResult
-	if result.SkipDeleted(ctx, tracker, err, func() string { return "" }) {
-		return
+// report inserts only a terminal history row. An attempt that lost ownership
+// never reaches this point and a crash cannot leave a running entry behind.
+func (i Recordings) report(ctx context.Context, userID, target string, end database.ImportOutcome, failure error, duration time.Duration) {
+	entry := model.ImportLogEntry{UserID: userID, SourcePlatform: Platform, ImportType: new(model.ImportTypeActivity), DurationMs: new(int(duration.Milliseconds()))}
+	switch {
+	case failure == nil:
+		entry.Status, entry.ActivityID = "completed", new(target)
+	case end.Reason == database.ImportDeleted:
+		entry.Status, entry.SkipReason = "skipped", new("deleted")
+	case end.ExistingID != "" || end.SimilarID != "":
+		entry.Status, entry.SkipReason, entry.ActivityID = "skipped", new("duplicate"), new(end.ExistingID+end.SimilarID)
+	default:
+		entry.Status, entry.ErrorMsg = "error", new(importutil.SafeErrorReason(failure))
 	}
-	end, _ := outcome(err)
-	if id := end.ExistingID + end.SimilarID; id != "" {
-		tracker.Skipped(ctx, "duplicate", &id)
-		return
+	if _, err := i.DB.InsertImportLog(ctx, entry); err != nil {
+		slog.Warn("could not record import history", "reason", importutil.LogReason(err))
 	}
-	tracker.Error(ctx, errors.New(importutil.SafeErrorReason(err)))
 }
 
 // read returns the recording in a file, or a *fileError if it has none that can be

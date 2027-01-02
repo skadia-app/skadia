@@ -391,7 +391,7 @@ func TestAbandonedAttemptImportsNothing(t *testing.T) {
 		state := func() (s string) {
 			e.read(`SELECT concat_ws(' ', (SELECT string_agg(row(o.*)::text, ',') FROM agent_import_origins o WHERE user_id = $1),
 				(SELECT string_agg(row(a.id, a.title, a.updated_at, a.import_pending_hash)::text, ',' ORDER BY a.id) FROM activities a WHERE user_id = $1),
-				(SELECT string_agg(row(l.status, l.activity_id)::text, ',' ORDER BY l.id) FROM import_log l WHERE user_id = $1 AND status <> 'processing'))`, &s, e.user)
+				(SELECT string_agg(row(l.status, l.activity_id)::text, ',' ORDER BY l.id) FROM import_log l WHERE user_id = $1))`, &s, e.user)
 			return s
 		}
 		before := state()
@@ -477,5 +477,34 @@ func TestRunWithoutRight(t *testing.T) {
 		if got := e.status("1"); got.State != database.ImportCancelled || e.activities() != 0 {
 			t.Errorf("granted %d times: %+v, %d activities", granted, got, e.activities())
 		}
+	}
+}
+
+func TestLateRecordingCompletion(t *testing.T) {
+	e := newEnv(t)
+	target := e.imported("1", ride(morning, "synthetic"), e.details(), database.ImportCreated).TargetID
+	e.exec(`UPDATE agent_import_origins SET end_reason='incomplete', attempts=$2 WHERE user_id=$1`, e.user, database.MaxImportAttempts)
+	e.exec(`DELETE FROM agent_files WHERE user_id=$1`, e.user)
+	e.exec(`UPDATE activities SET rule_unavailable_sources='{processing}' WHERE id=$1`, target)
+	if got := e.status("1"); got.State != database.ImportFinishing {
+		t.Errorf("before settling: %s", got.State)
+	}
+	visited := false
+	err := e.db.ForEachAgentImportAccount(e.t.Context(), func(_ context.Context, id string) error {
+		if id == e.user {
+			visited = true
+		}
+		return nil
+	})
+	if err != nil || !visited {
+		t.Fatalf("timer visits account: %t, %v", visited, err)
+	}
+	if got := e.run(); got.Tried != 0 {
+		t.Fatal("tried an exhausted entry")
+	}
+	var settled bool
+	e.read(`SELECT NOT ('processing'=ANY(rule_unavailable_sources)) FROM activities WHERE id=$1`, &settled, target)
+	if !settled || e.status("1").State != database.ImportCreated {
+		t.Fatal("late completion not settled")
 	}
 }
