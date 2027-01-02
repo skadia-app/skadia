@@ -585,14 +585,21 @@ func executeGearServiceEvents(ctx context.Context, deps *Deps, userID string, ar
 	}
 	events := []map[string]any{}
 	for _, e := range entries[:min(limit, len(entries))] {
-		events = append(events, map[string]any{
+		event := map[string]any{
 			"id":             e.ID,
 			"performed_at":   e.PerformedAt,
 			"description":    nullableString(e.Description),
 			"notes":          nullableString(e.Notes),
 			"component_name": e.ItemName,
 			"component_type": e.ItemType,
-		})
+		}
+		// The name above is that of the gear for work on the gear itself.
+		if e.GearID != "" {
+			event["gear_id"] = e.GearID
+		} else {
+			event["component_id"] = e.ComponentID
+		}
+		events = append(events, event)
 	}
 	return map[string]any{"events": events, "count": len(events)}, nil
 }

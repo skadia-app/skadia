@@ -18,23 +18,21 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 )
 
-// workshopReads is an account whose workshop was taken over sixty days ago.
-// It writes as the application and reads through the gateway, like a turn.
+// workshopReads writes as the application and reads through the gateway, like
+// a turn.
 type workshopReads struct {
 	gearToolFixture
 	ctx     context.Context
-	deps    *Deps
 	gateway *Gateway
 	at      time.Time
 	ids     map[string]string
 }
 
-func newWorkshopReads(t *testing.T, zone string) *workshopReads {
+// newGearReads is an account with one bike that has not taken over its
+// workshop.
+func newGearReads(t *testing.T) *workshopReads {
 	t.Helper()
 	fx := newGearToolFixture(t)
-	if _, err := fx.pool.Exec(t.Context(), `DELETE FROM gear WHERE id=$1`, fx.gearID); err != nil {
-		t.Fatal(err)
-	}
 	pool, accounts := strict.Open(t)
 	fx.db = &database.DB{Pool: pool, Accounts: accounts}
 	if err := fx.db.OpenReadonly(t.Context(), testdb.ReadonlyDSN(t)); err != nil {
@@ -44,8 +42,16 @@ func newWorkshopReads(t *testing.T, zone string) *workshopReads {
 	reg := NewRegistry()
 	RegisterAll(reg)
 	deps := &Deps{DB: fx.db, Access: accessWith(agent.AccessSettings{ReadScopes: []agent.ReadScope{agent.ScopeGear, agent.ScopeActivities}})}
-	w := &workshopReads{gearToolFixture: fx, ctx: dbaccount.Authenticated(t.Context(), fx.userID, true, true), deps: deps,
+	return &workshopReads{gearToolFixture: fx, ctx: dbaccount.Authenticated(t.Context(), fx.userID, true, true),
 		gateway: NewGateway(reg, deps), at: time.Now().UTC().Truncate(time.Second).AddDate(0, 0, -60), ids: map[string]string{}}
+}
+
+// newWorkshopReads is an account that took over an empty workshop sixty days
+// ago and then entered a bike with a chain.
+func newWorkshopReads(t *testing.T, zone string) *workshopReads {
+	t.Helper()
+	w := newGearReads(t)
+	w.maintenanceExec(t, `DELETE FROM gear WHERE id=$1`, w.gearID)
 	w.record(t, w.change("takeover", "account", "", fmt.Sprintf(`{"zone":%q}`, zone)),
 		w.change("create", "gear", "bike", `{"identity":{"typeKey":"bike.road","templateKey":"bike","name":"Road","attributes":{"bike.drivetrain_type":"chain_derailleur","bike.speeds":12}}}`),
 		w.change("create", "part", "chain", `{"identity":{"typeKey":"bike.chain","name":"Chain","attributes":{"bike.speeds":12}}}`),
@@ -343,15 +349,49 @@ func TestMaintenancePagesTasksOfTheGear(t *testing.T) {
 	}
 }
 
+// Each work names the part it was done on, or the gear for work on the gear
+// itself, in an ID that the other gear tools accept.
+func TestServiceEventsNameTheirItem(t *testing.T) {
+	w := newWorkshopReads(t, "Europe/Berlin")
+	w.at = w.at.Add(time.Hour)
+	w.record(t, w.change("service", "part", "chain", `{"service":{"event":{"description":"Waxed"}}}`),
+		w.change("service", "gear", "bike", `{"service":{"event":{"description":"Washed"}}}`))
+	want := map[string][2]any{"Waxed": {w.ids["chain"], nil}, "Washed": {nil, w.ids["bike"]}}
+	events := w.read(t, "gear_service_events", `{"gear_id":"`+w.ids["bike"]+`"}`)["events"].([]any)
+	for _, item := range events {
+		event := item.(map[string]any)
+		if got := [2]any{event["component_id"], event["gear_id"]}; got != want[event["description"].(string)] {
+			t.Errorf("work names %v: %v", got, event)
+		}
+	}
+	if len(events) != 2 {
+		t.Errorf("events: %v", events)
+	}
+
+	w = newGearReads(t)
+	component := w.insertComponent(t, "Drive", "chain")
+	w.maintenanceExec(t, `INSERT INTO gear_service_events (component_id,description,performed_at) VALUES ($1,'Oiled',now())`, component)
+	events = w.read(t, "gear_service_events", `{"gear_id":"`+w.gearID+`"}`)["events"].([]any)
+	if event := events[0].(map[string]any); len(events) != 1 || event["component_id"] != component || event["gear_id"] != nil {
+		t.Errorf("without the workshop: %v", events)
+	}
+}
+
 // An account without the workshop has entered dates only.
 func TestMaintenanceMarksEnteredDates(t *testing.T) {
-	fx := newGearToolFixture(t)
-	component := fx.insertComponent(t, "Drive", "chain")
-	fx.maintenanceExec(t, `INSERT INTO gear_service_intervals (component_id,name,metric_key,interval_type,interval_value,next_due_at)
+	w := newGearReads(t)
+	component := w.insertComponent(t, "Drive", "chain")
+	w.maintenanceExec(t, `INSERT INTO gear_service_intervals (component_id,name,metric_key,interval_type,interval_value,next_due_at)
  VALUES ($1,'Check','elapsed_days','elapsed_days',100,'2031-02-03T00:00:00Z'),($1,'Oil','distance_m','distance_m',1000,NULL)`, component)
-	for _, item := range fx.maintenanceQuery(t, `{"component_id":"`+component+`"}`)["components"].([]map[string]any)[0]["intervals"].([]map[string]any) {
-		if dated := item["interval_name"] == "Check"; dated && (item["next_due_at"] != "2031-02-03" || item["next_due_estimated"] != false) || !dated && item["next_due_estimated"] != nil {
-			t.Errorf("entered date: %v", item)
-		}
+	_, got := w.intervals(t, `{"component_id":"`+component+`"}`)
+	if i := got["Check"]; i["next_due_at"] != "2031-02-03" || i["next_due_estimated"] != false {
+		t.Errorf("entered date: %v", i)
+	}
+	if i := got["Oil"]; i["next_due_at"] != nil || i["next_due_estimated"] != nil {
+		t.Errorf("no date: %v", i)
+	}
+	// Such an account has no tasks of the gear itself.
+	if _, _, err := w.call(t, "query_gear_maintenance", `{"gear_id":"`+w.gearID+`","interval_offset":0}`); err == nil {
+		t.Error("tasks of the gear itself were paged")
 	}
 }

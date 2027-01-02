@@ -97,10 +97,10 @@ func (db *DB) ListServiceEvents(ctx context.Context, owner, part string) ([]mode
 }
 
 // ServiceHistoryEntry is completed work with the equipment or part it was
-// done on. Work on the equipment itself names no component.
+// done on. Work on the equipment itself names GearID and no component.
 type ServiceHistoryEntry struct {
 	model.GearServiceEvent
-	ItemName, ItemType string
+	GearID, ItemName, ItemType string
 }
 
 // GetServiceHistory lists the work done on one part, or on the gear and the
@@ -118,36 +118,45 @@ func GetServiceHistory(ctx context.Context, pool *pgxpool.Pool, owner, gearID, c
 			out, err = readServiceHistory(ctx, tx, owner, gearID, componentID)
 			return err
 		}
-		zone, err := workshop.LoadZone(x.projection.Zone)
-		if err != nil {
-			return err
-		}
-		for _, item := range x.items {
-			t := item.Target
-			switch {
-			case !workshop.Confirmed(item.Review):
-				continue
-			case componentID != "":
-				if t != workshopPart(componentID) {
-					continue
-				}
-			case t != workshopGear(gearID) && x.projection.Lifecycle.At(t, x.v.Now).GearID != gearID:
-				continue
-			}
-			events, err := x.serviceEvents(ctx, tx, t)
-			if err != nil {
-				return err
-			}
-			for _, e := range events {
-				entry := ServiceHistoryEntry{e, item.Name, item.TypeKey}
-				entry.PerformedAt = entry.at().In(zone).Format(time.RFC3339Nano)
-				out = append(out, entry)
-			}
-		}
-		slices.SortStableFunc(out, func(a, b ServiceHistoryEntry) int { return b.at().Compare(a.at()) })
-		return nil
+		out, err = x.workHistory(ctx, tx, gearID, componentID)
+		return err
 	})
 	return out, err
+}
+
+func (x *workshopSelection) workHistory(ctx context.Context, tx pgx.Tx, gearID, componentID string) ([]ServiceHistoryEntry, error) {
+	zone, err := workshop.LoadZone(x.projection.Zone)
+	if err != nil {
+		return nil, err
+	}
+	out := []ServiceHistoryEntry{}
+	for _, item := range x.items {
+		t := item.Target
+		switch {
+		case !workshop.Confirmed(item.Review):
+			continue
+		case componentID != "":
+			if t != workshopPart(componentID) {
+				continue
+			}
+		case t != workshopGear(gearID) && x.projection.Lifecycle.At(t, x.v.Now).GearID != gearID:
+			continue
+		}
+		events, err := x.serviceEvents(ctx, tx, t)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range events {
+			entry := ServiceHistoryEntry{GearServiceEvent: e, ItemName: item.Name, ItemType: item.TypeKey}
+			if t.Kind == workshop.GearTarget {
+				entry.GearID = t.ID
+			}
+			entry.PerformedAt = entry.at().In(zone).Format(time.RFC3339Nano)
+			out = append(out, entry)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b ServiceHistoryEntry) int { return b.at().Compare(a.at()) })
+	return out, nil
 }
 
 func (e ServiceHistoryEntry) at() time.Time {
