@@ -5,13 +5,11 @@ import type { GeoNotice, NoticeSourceStatus } from '@/api/geoNotices'
 import { fmtDate } from '@/lib/format'
 import { escapeHtml } from '@/lib/html'
 import { overlayPrefix } from '@/lib/mapOverlay'
+import type { NoticeLayer } from '@/lib/noticeTiles'
 import { canvasSummitMarkerRasteriser, SUMMIT_MARKER_PIXEL_RATIO, SUMMIT_MARKER_VIEWBOX } from '@/lib/summitMarkers'
 import type { SummitMarkerPart } from '@/lib/summitMarkers'
 
 type Expression = maplibregl.ExpressionSpecification
-type ClosureLayer = Extract<maplibregl.LayerSpecification, { type: 'fill' | 'line' | 'symbol' }> & {
-  filter: maplibregl.FilterSpecification
-}
 
 /** The source, and the id under which the menu moves its lines and areas. */
 export const TRAIL_CLOSURES = 'trail-closures'
@@ -30,7 +28,6 @@ export const CLOSURE_SYMBOL_LAYERS = ['trail-closure-symbols-along', 'trail-clos
 /** Lines and areas are part of the tiles from this zoom level on. */
 const SHAPES_FROM_ZOOM = 8
 const SYMBOLS_ALONG_FROM_ZOOM = 13
-const MAX_TILE_ZOOM = 14
 
 const DAY_S = 24 * 60 * 60
 /** Notices that start later than this are not shown yet. */
@@ -108,17 +105,6 @@ export function closureAttribution(sources: readonly Pick<NoticeSourceStatus, 'n
   return [...new Set(names)].map(name => escapeHtml(name)).join(', ')
 }
 
-export const closureTiles = (tileState: string): [string] => [
-  `${window.location.origin}/api/v1/geo-notices/tiles/{z}/{x}/{y}?state=${encodeURIComponent(tileState)}`,
-]
-
-export const closureSource = (tileState: string, attribution: string): maplibregl.VectorSourceSpecification => ({
-  type: 'vector',
-  tiles: closureTiles(tileState),
-  maxzoom: MAX_TILE_ZOOM,
-  attribution,
-})
-
 export interface ClosureView {
   /** Time of the server in seconds. */
   now: number
@@ -129,7 +115,7 @@ export interface ClosureView {
 }
 
 /** The layers in drawing order. */
-export function closureLayers({ now, climbing, startLabel }: ClosureView): ClosureLayer[] {
+export function closureLayers({ now, climbing, startLabel }: ClosureView): NoticeLayer[] {
   const shown = (...conditions: Expression[]): maplibregl.FilterSpecification => [
     'all',
     ...conditions,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type * as maplibregl from '@/lib/maplibre'
 import { useGeoNoticeStatus, useServerTime } from '@/hooks/useGeoNoticeStatus'
@@ -10,28 +10,19 @@ import {
   CLOSURE_SYMBOL_LAYERS,
   closureAttribution,
   closureLayers,
-  closureSource,
-  closureTiles,
   TRAIL_CLOSURES,
   type ClosureView,
 } from '@/lib/trailClosures'
 import { closuresAt, leaveClosureOrSegment } from './mapHitTest'
-import { reconcileMapLayerOrder, type LayerOrderRef } from './mapLayerOrder'
+import type { LayerOrderRef } from './mapLayerOrder'
 import type { MapRef } from './mapRef'
+import { useNoticeLayers, type NoticeDrawing } from './useNoticeLayers'
 
-function removeLayers(map: maplibregl.Map, view: ClosureView) {
-  for (const { id } of closureLayers(view)) if (map.getLayer(id)) map.removeLayer(id)
-  if (map.getSource(TRAIL_CLOSURES)) map.removeSource(TRAIL_CLOSURES)
-}
-
-/** Notices start and end while the map is open. */
-function updateLayers(map: maplibregl.Map, view: ClosureView) {
-  for (const { id, filter, layout, paint } of closureLayers(view)) {
-    if (!map.getLayer(id)) continue
-    map.setFilter(id, filter)
-    for (const [name, value] of Object.entries(layout ?? {})) map.setLayoutProperty(id, name as never, value as never)
-    for (const [name, value] of Object.entries(paint ?? {})) map.setPaintProperty(id, name as never, value as never)
-  }
+const DRAWING: NoticeDrawing<ClosureView> = {
+  source: TRAIL_CLOSURES,
+  path: '/geo-notices/tiles',
+  layers: closureLayers,
+  addImages: addClosureImages,
 }
 
 /** Draws the closed trails while their layer is switched on. */
@@ -46,39 +37,15 @@ function useClosureLayers(mapRef: MapRef, styleVersion: number, overlays: MapOve
     (): ClosureView => ({ now, climbing, startLabel: date => t('map.closures.startsOn', { date }) }),
     [now, climbing, t, i18n.language],
   )
-  const viewRef = useRef(view)
-  viewRef.current = view
-
-  const tileState = status?.tile_state
-  const tileStateRef = useRef(tileState)
-  tileStateRef.current = tileState
-  const loaded = tileState !== undefined
-  const attribution = status && closureAttribution(status.sources)
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map || styleVersion === 0 || !shown || !loaded || attribution === undefined) return
-    addClosureImages(map)
-    if (!map.getSource(TRAIL_CLOSURES)) map.addSource(TRAIL_CLOSURES, closureSource(tileStateRef.current!, attribution))
-    for (const layer of closureLayers(viewRef.current)) if (!map.getLayer(layer.id)) map.addLayer(layer)
-    reconcileMapLayerOrder(map, order.current)
-    return () => {
-      // A new base map or the end of the page has removed the style already.
-      if (mapRef.current === map && map.style) removeLayers(map, viewRef.current)
-    }
-  }, [mapRef, styleVersion, shown, loaded, attribution, order])
-
-  // New tiles replace the old ones without an empty map in between.
-  useEffect(() => {
-    const source = mapRef.current?.getSource<maplibregl.VectorTileSource>(TRAIL_CLOSURES)
-    if (!source || tileState === undefined) return
-    const [address] = closureTiles(tileState)
-    // `source.tiles` is missing until the source has loaded.
-    if (source.serialize().tiles?.[0] !== address) source.setTiles([address])
-  }, [mapRef, tileState])
-
-  useEffect(() => {
-    if (mapRef.current && styleVersion !== 0) updateLayers(mapRef.current, view)
-  }, [mapRef, styleVersion, view])
+  useNoticeLayers(DRAWING, {
+    mapRef,
+    styleVersion,
+    shown,
+    order,
+    tileState: status?.tile_state,
+    attribution: status && closureAttribution(status.sources),
+    view,
+  })
   return shown
 }
 

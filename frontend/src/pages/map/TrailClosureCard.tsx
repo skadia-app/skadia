@@ -1,19 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { ChevronLeft, ChevronRight, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { ApiError } from '@/api/client'
-import { fetchGeoNotice, type GeoNotice, type NoticeParty } from '@/api/geoNotices'
+import { fetchGeoNotice, type GeoNotice } from '@/api/geoNotices'
 import { NoticeCredit } from '@/components/map/NoticeCredit'
-import { computeInitialPopoverPosition } from '@/components/map/trackInspectorGeometry'
-import { Spinner } from '@/components/ui/Spinner'
 import { fmtDateMedium, fmtDateTime } from '@/lib/format'
 import { languageName, noticeText } from '@/lib/noticeText'
+import { CARD_BUTTON, CardPlaceholder, CardRow, MapCard, PartyName } from './MapCard'
 import type { ClosureSelection } from './useTrailClosures'
-
-const INSETS = { top: 12, right: 12, bottom: 12, left: 12 }
-const ICON_BUTTON =
-  'p-1 rounded-md text-neutral-500 hover:text-neutral-800 hover:bg-neutral-200/60 dark:hover:text-neutral-200 dark:hover:bg-neutral-800 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed pointer-coarse:p-2.5'
 
 // Always with the year: a notice can last from one into the next.
 const fmtNoticeDay = (day: string) => fmtDateMedium(day, 'UTC')
@@ -28,24 +23,6 @@ export function usePeriod({ first_day, last_day, end_provisional, day_from, day_
       : t('map.closures.period', { from, until: fmtNoticeDay(last_day) })
   if (!day_from || !day_until) return days
   return `${days}, ${t('map.closures.daily', { from: day_from, until: day_until })}`
-}
-
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex gap-2">
-      <dt className="w-24 shrink-0 text-neutral-500 dark:text-neutral-400">{label}</dt>
-      <dd className="min-w-0 flex-1">{children}</dd>
-    </div>
-  )
-}
-
-function PartyName({ party: { name, url } }: { party: NoticeParty }) {
-  if (!url) return name
-  return (
-    <a href={url} target="_blank" rel="noopener noreferrer" className="text-accent-DEFAULT hover:underline">
-      {name}
-    </a>
-  )
 }
 
 function NoticeDetails({ notice }: { notice: GeoNotice }) {
@@ -63,17 +40,17 @@ function NoticeDetails({ notice }: { notice: GeoNotice }) {
         {title?.text ?? t(`map.closures.kinds.${notice.kind}`)}
       </h3>
       <dl className="space-y-1">
-        <Row label={t('map.closures.when')}>
+        <CardRow label={t('map.closures.when')}>
           {period}
           {notice.end_provisional && (
             <div>{t('map.closures.provisionalEnd', { date: fmtNoticeDay(notice.last_day) })}</div>
           )}
-        </Row>
-        <Row label={t('map.closures.reason')}>{t(`map.closures.reasons.${notice.reason}`)}</Row>
-        <Row label={t('map.closures.affected')}>
+        </CardRow>
+        <CardRow label={t('map.closures.reason')}>{t(`map.closures.reasons.${notice.reason}`)}</CardRow>
+        <CardRow label={t('map.closures.affected')}>
           {affected}
           {notice.one_way && <div>{t('map.closures.oneWay')}</div>}
-        </Row>
+        </CardRow>
       </dl>
       <div>
         <p lang={text?.foreign ?? undefined} className="whitespace-pre-line">
@@ -98,20 +75,20 @@ function NoticeDetails({ notice }: { notice: GeoNotice }) {
         </a>
       )}
       <dl className="space-y-1 border-t border-neutral-200 pt-2 dark:border-neutral-800">
-        <Row label={t('map.closures.publisher')}>
+        <CardRow label={t('map.closures.publisher')}>
           <PartyName party={notice.publisher} />
-        </Row>
+        </CardRow>
         {notice.organization && (
-          <Row label={t('map.closures.organization')}>
+          <CardRow label={t('map.closures.organization')}>
             <PartyName party={notice.organization} />
-          </Row>
+          </CardRow>
         )}
-        <Row label={t('map.closures.credit')}>
+        <CardRow label={t('map.closures.credit')}>
           <NoticeCredit credit={notice.credit} source={notice.source} />
-        </Row>
-        <Row label={t('map.closures.loadedFrom')}>
+        </CardRow>
+        <CardRow label={t('map.closures.loadedFrom')}>
           <PartyName party={notice.source} />
-        </Row>
+        </CardRow>
       </dl>
       {notice.last_success && (
         <p className={notice.stale ? 'text-amber-700 dark:text-amber-300' : 'text-neutral-500 dark:text-neutral-400'}>
@@ -146,51 +123,16 @@ export function TrailClosureCard({
   })
   const gone = error instanceof ApiError && error.status === 404
 
-  const panelRef = useRef<HTMLDivElement>(null)
-  const [position, setPosition] = useState(point)
-  useLayoutEffect(() => {
-    const [panel, container] = [panelRef.current, containerRef.current]
-    if (!panel || !container) return
-    const place = () => {
-      const size = { width: container.clientWidth, height: container.clientHeight }
-      const own = { width: panel.offsetWidth, height: panel.offsetHeight }
-      setPosition(computeInitialPopoverPosition(point, size, own, INSETS))
-    }
-    place()
-    const observer = new ResizeObserver(place)
-    observer.observe(panel)
-    observer.observe(container)
-    return () => observer.disconnect()
-  }, [point, containerRef])
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return
-      if (document.querySelector('[aria-modal="true"], [role="menu"], [role="listbox"]')) return
-      e.preventDefault()
-      onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
-
   return (
-    <div
-      ref={panelRef}
-      role="dialog"
-      aria-label={t('map.closures.card')}
-      style={{ '--x': `${position.x}px`, '--y': `${position.y}px` } as React.CSSProperties}
-      className="absolute z-30 flex max-h-[min(26rem,calc(100%-1.5rem))] flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white text-xs text-neutral-700 shadow-xl max-sm:inset-x-2 max-sm:bottom-2 max-sm:max-h-[60%] sm:left-(--x) sm:top-(--y) sm:w-80 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300"
-    >
-      <div className="flex items-center gap-1 border-b border-neutral-200 bg-neutral-50 py-1.5 pr-1.5 pl-3 dark:border-neutral-800 dark:bg-neutral-900/70">
-        <span className="min-w-0 flex-1 truncate font-semibold">
-          {notice ? t(`map.closures.kinds.${notice.kind}`) : t('map.closures.card')}
-        </span>
-        {ids.length > 1 && (
+    <MapCard
+      label={t('map.closures.card')}
+      title={notice ? t(`map.closures.kinds.${notice.kind}`) : t('map.closures.card')}
+      actions={
+        ids.length > 1 && (
           <>
             <button
               type="button"
-              className={ICON_BUTTON}
+              className={CARD_BUTTON}
               aria-label={t('map.closures.previous')}
               disabled={index === 0}
               onClick={() => setIndex(index - 1)}
@@ -202,7 +144,7 @@ export function TrailClosureCard({
             </span>
             <button
               type="button"
-              className={ICON_BUTTON}
+              className={CARD_BUTTON}
               aria-label={t('map.closures.next')}
               disabled={index === ids.length - 1}
               onClick={() => setIndex(index + 1)}
@@ -210,33 +152,21 @@ export function TrailClosureCard({
               <ChevronRight className="h-4 w-4" />
             </button>
           </>
-        )}
-        <button type="button" className={ICON_BUTTON} aria-label={t('common.close')} onClick={onClose}>
-          <X className="h-4 w-4" />
-        </button>
-      </div>
-      <div className="min-h-0 overflow-y-auto [overflow-wrap:anywhere]">
-        {gone ? (
-          <p className="px-3 py-3">{t('map.closures.gone')}</p>
-        ) : notice ? (
-          <NoticeDetails notice={notice} />
-        ) : error ? (
-          <div className="flex items-center justify-between gap-2 px-3 py-3">
-            <p>{t('map.closures.loadFailed')}</p>
-            <button
-              type="button"
-              className="text-accent-DEFAULT hover:underline cursor-pointer"
-              onClick={() => void refetch()}
-            >
-              {t('common.retry')}
-            </button>
-          </div>
-        ) : (
-          <div className="flex justify-center py-4">
-            <Spinner />
-          </div>
-        )}
-      </div>
-    </div>
+        )
+      }
+      point={point}
+      containerRef={containerRef}
+      onClose={onClose}
+    >
+      {gone ? (
+        <CardPlaceholder message={t('map.closures.gone')} />
+      ) : notice ? (
+        <NoticeDetails notice={notice} />
+      ) : error ? (
+        <CardPlaceholder message={t('map.closures.loadFailed')} onRetry={() => void refetch()} />
+      ) : (
+        <CardPlaceholder />
+      )}
+    </MapCard>
   )
 }
