@@ -2981,6 +2981,7 @@
         "mixed": "Gemischt",
         "paved": "Asphalt"
       },
+      "useProfile": "Wie im Profil",
       "maxSacScale": "Maximale SAC-Skala (Schwierigkeit)",
       "maxMtbScale": "Maximale MTB-Skala (technische Schwierigkeit)",
       "sac": {
@@ -2990,7 +2991,8 @@
         "t3": "T3 - Anspruchsvoll",
         "t4": "T4 - Alpinwandern",
         "t5": "T5 - Anspruchsvolles Alpinwandern",
-        "t6": "T6 - Schwieriges Alpinwandern"
+        "t6": "T6 - Schwieriges Alpinwandern",
+        "untagged": "Nur Wege ohne SAC-Angabe"
       },
       "mtb": {
         "none": "Keine Einschränkung",
@@ -3163,15 +3165,15 @@
       "loadingProfileDefaults": "Lade Profil-Defaults...",
       "saveProfileTitle": "Profil speichern",
       "profileNamePlaceholder": "Profilname...",
-      "offroadThreshold": "Offroad-Schwelle",
-      "offroadThresholdDescription": "Maximale Distanz zum nächsten Weg beim Snap",
+      "offroadThreshold": "Zugang zum Weg anzeigen",
+      "offroadThresholdDescription": "Liegt der Punkt weiter vom Weg entfernt, zeigt die Route den Zugang als eigenen Abschnitt.",
       "profile": "Profil",
       "setWaypointsHint": "Klicke auf die Karte, um Wegpunkte zu setzen",
       "noRouteFound": "Keine Route gefunden",
       "noRouteDescription": "Zwischen den Wegpunkten gibt es keinen Weg im Netzwerk.",
       "createOffroadSegment": "Offroad-Segment anlegen",
       "distance": "Distanz",
-      "estimatedTime": "Zeit (est.)",
+      "estimatedTime": "Geschätzte Zeit",
       "ascent": "Aufstieg",
       "descent": "Abstieg",
       "showHeatmap": "Heatmap anzeigen",
@@ -3259,7 +3261,7 @@
       "profiles": {
         "hiking": {
           "label": "Wandern",
-          "description": "Alpines Wandern, SAC T1-T4"
+          "description": "Wandern, standardmäßig SAC T1–T3"
         },
         "mtb": {
           "label": "MTB",
@@ -3311,19 +3313,19 @@
         },
         "elev_buffer_reduce": {
           "label": "Puffer-Reduktion",
-          "hint": "Wie schnell der Puffer abbaut (0=nie, 1=sofort)"
+          "hint": "Bei 0 zählt der gesamte Höhenunterschied über dem Puffer sofort. Sonst bestimmt der Wert, wie viel pro Wegmeter abgebaut wird."
         },
         "max_sac_scale": {
           "label": "Max. SAC-Skala",
-          "hint": "0=Weg, 1=T1, 2=T2, 3=T3, 4=T4, 5=T5, 6=T6"
+          "hint": "0 lässt nur Wege ohne SAC-Angabe zu. 1 bis 6 entsprechen T1 bis T6. ∞ hebt die Grenze auf."
         },
         "sac_preferred": {
           "label": "Bevorzugte SAC-Stufe",
-          "hint": "Wege unter dieser Stufe werden leicht bevorzugt"
+          "hint": "Wege auf dieser Stufe passen am besten. Schwierigere Wege kosten mehr als leichtere mit gleicher Abweichung."
         },
         "max_mtb_scale": {
           "label": "Max. MTB-Skala",
-          "hint": "0=S0, 1=S1, 2=S2, 3=S3, 4=S4, 5=S5"
+          "hint": "0 bis 5 entsprechen S0 bis S5. ∞ hebt die Grenze auf."
         },
         "max_via_ferrata": {
           "label": "Max. Klettersteig",
@@ -3338,7 +3340,8 @@
           "hint": "Kosten-Aufschlag pro Stufe (0.0=aus, 0.5=moderat, 1.0=stark)"
         },
         "allow_steps": {
-          "label": "Treppen erlaubt"
+          "label": "Treppen erlaubt",
+          "hint": "Mit dem Rad zählen Treppen als Tragepassage."
         },
         "allow_ferries": {
           "label": "Fähren erlaubt"
@@ -3361,11 +3364,11 @@
         },
         "cycleroute_boost": {
           "label": "Radrouten-Boost",
-          "hint": "Rabatt auf markierte Radrouten (<1 = bevorzugt)"
+          "hint": "0 schaltet die Vorliebe aus. Bei 1 ist sie am stärksten."
         },
         "hikeroute_boost": {
           "label": "Wanderrouten-Boost",
-          "hint": "Rabatt auf markierte Wanderwege (<1 = bevorzugt)"
+          "hint": "0 schaltet die Vorliebe aus. Bei 1 ist sie am stärksten."
         },
         "path_preference": {
           "label": "Pfad-Präferenz",
@@ -3378,9 +3381,6 @@
         "turn_cost": {
           "label": "Abbiegekosten",
           "hint": "Zusatzkosten pro Abbiegung"
-        },
-        "initial_cost_road": {
-          "label": "Startkosten Straße"
         },
         "pass0_coefficient": {
           "label": "Pass-Koeffizient",
@@ -11732,7 +11732,7 @@
           "ownBase": "Basis: {{name}} ({{kind}}, eigenes Profil)",
           "sharedBase": "Basis: {{name}} ({{kind}}, gemeinsames Profil)",
           "changes": "Änderungen",
-          "snapThreshold": "Größter Abstand eines Punktes zum Weg (m)",
+          "snapThreshold": "Zugang bei größerem Abstand anzeigen (m)",
           "noLimit": "keine Grenze",
           "notDefault": "Die Basis bleibt unverändert. Die Variante wird nicht zum Standardprofil."
         },

@@ -16,6 +16,7 @@ type preparedEdgeCosts struct {
 	allowUnscaledVF, allowSteps              bool
 	forest, noise, traffic, protected        float32
 	cycleBoost, hikeBoost, visibilityPenalty float32
+	surfaceChoice                            string
 	highway                                  [32]float32
 	track                                    [6]float32
 	sac                                      [7]float32
@@ -45,16 +46,20 @@ func newPreparedEdgeCosts(p ProfileConfig) *preparedEdgeCosts {
 	if isBikeProfile(p.Profile) {
 		who = byBike
 	}
+	if p.SurfaceTendency == "mixed" {
+		p.SurfaceTendency = ""
+	}
 	return &preparedEdgeCosts{
 		traveller:         who,
 		road:              p.Profile == "road",
 		directional:       directional,
-		maxSac:            derefInt(p.MaxSacScale),
-		maxMtb:            derefInt(p.MaxMtbScale),
+		maxSac:            DifficultyLimit(p.MaxSacScale),
+		maxMtb:            DifficultyLimit(p.MaxMtbScale),
 		maxVF:             derefInt(p.MaxViaFerrata),
 		maxVisibility:     derefInt(p.MaxTrailVisibility),
 		allowUnscaledVF:   derefBool(p.AllowUnscaledViaFerrata),
 		allowSteps:        derefBool(p.AllowSteps),
+		surfaceChoice:     p.SurfaceTendency,
 		forest:            deref32(p.ForestBonus),
 		noise:             deref32(p.NoisePenalty),
 		traffic:           deref32(p.TrafficPenalty),
@@ -64,9 +69,22 @@ func newPreparedEdgeCosts(p ProfileConfig) *preparedEdgeCosts {
 		visibilityPenalty: deref32(p.TrailVisibilityPenalty),
 		highway:           prepareHighwayCosts(p),
 		track:             prepareTrackCosts(p),
-		sac:               prepareSacPenalties(derefInt(p.MaxSacScale), derefInt(p.SacPreferred)),
+		sac:               prepareSacPenalties(DifficultyLimit(p.MaxSacScale), derefInt(p.SacPreferred)),
 		surfaces:          prepareSurfaceCosts(p.Profile, derefBool(p.WetWeather), directional),
 	}
+}
+
+// ExceedsDifficulty compares zero-based limits, including explicit S0 and T0.
+func ExceedsDifficulty(limit, grade int) bool {
+	return limit >= 0 && grade > limit
+}
+
+// DifficultyLimit normalizes a missing ceiling to the explicit no-limit value.
+func DifficultyLimit(p *int) int {
+	if p == nil {
+		return -1
+	}
+	return *p
 }
 
 func prepareHighwayCosts(p ProfileConfig) (costs [32]float32) {
@@ -109,7 +127,7 @@ func prepareSacPenalties(maxSac, preferred int) (penalties [7]float32) {
 		switch {
 		case s == preferred:
 			penalties[s] = 0
-		case maxSac > 0 && s > maxSac:
+		case ExceedsDifficulty(maxSac, s):
 			penalties[s] = 9000
 		case diff < 0:
 			penalties[s] = float32(math.Pow(1.05, float64(-diff)) - 1)
@@ -161,12 +179,12 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 		return blockedEdge
 	}
 	sac := graph.DecodeSacScale(tags1)
-	if c.maxSac > 0 && sac > 0 && int(sac) > c.maxSac {
+	if ExceedsDifficulty(c.maxSac, int(sac)) {
 		return blockedEdge
 	}
 	// MTB grades are stored one-based (zero means untagged).
 	mtb := graph.DecodeMtbScale(tags1)
-	if c.maxMtb > 0 && mtb > 0 && int(mtb) > c.maxMtb+1 {
+	if ExceedsDifficulty(c.maxMtb, int(mtb)-1) {
 		return blockedEdge
 	}
 	// Visibility remains lazy: disabled profiles never decode the field.
@@ -185,12 +203,21 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 	case wayPushingBike:
 		pushing = pushingBikePenalty
 	}
+	sf := c.surfaces[surface]
 	if c.unpavedRoad(hw, surface) {
-		return EdgeCostFactors{Flat: 15.0 + penalty + pushing}
+		// Rural connectors have a fixed base price, even on surfaces
+		// otherwise closed to road bikes. Wet conditions still apply.
+		return EdgeCostFactors{Flat: 15.0 + penalty + sf.wet + c.surfacePenalty(hw, surface) + pushing}
 	}
-	highwayCost, sf := c.highwayCost(hw, uint8(graph.DecodeField(tags1, 11, 3))), c.surfaces[surface]
+	highwayCost := c.highwayCost(hw, uint8(graph.DecodeField(tags1, 11, 3)))
 	if highwayCost >= costBlocked || sf.multiplier >= costBlocked {
 		return blockedEdge
+	}
+
+	// Carrying replaces pushing, including where cycling is forbidden.
+	// Keep destination restrictions and exclude all riding discounts.
+	if hw == graph.HighwaySteps && c.traveller == byBike {
+		return EdgeCostFactors{Flat: highwayCost + penalty}
 	}
 
 	// Preserve the penalty accumulation order and the early connector return.
@@ -217,10 +244,16 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 		visibilityAdd = c.visibilityPenalty * tvSeverity[visibility]
 	}
 	cost := base + forestAdd + noiseAdd + trafficAdd + visibilityAdd - protectedSub
+	// Charge a surface mismatch above the cost floor, even on cheap paths.
+	extra := c.surfacePenalty(hw, surface)
 	if c.directional {
-		return EdgeCostFactors{Flat: max(1.0, cost) + pushing, Up: max(1.0, cost+sf.uphill) + pushing, Down: max(1.0, cost+sf.downhill) + pushing, WayClass: 0}
+		return EdgeCostFactors{
+			Flat: max(1, cost) + extra + pushing,
+			Up:   max(1, cost+sf.uphill) + extra + pushing,
+			Down: max(1, cost+sf.downhill) + extra + pushing,
+		}
 	}
-	return EdgeCostFactors{Flat: max(1.0, cost) + pushing, WayClass: 0}
+	return EdgeCostFactors{Flat: max(1, cost) + extra + pushing}
 }
 
 func (c *preparedEdgeCosts) blocksViaFerrata(tags uint64) bool {
@@ -237,7 +270,7 @@ func (c *preparedEdgeCosts) blocksViaFerrata(tags uint64) bool {
 
 func (c *preparedEdgeCosts) unpavedRoad(hw, surface uint8) bool {
 	// Keep rural connectors traversable. Unknown surfaces retain normal costs.
-	if !c.road || surface == 0 || (surface >= 1 && surface <= 7) {
+	if !c.road || surface == 0 || graph.PavedSurface(surface) != 0 {
 		return false
 	}
 	return hw >= 11 && hw <= 15
@@ -287,4 +320,39 @@ func (c *preparedEdgeCosts) protectedSub(tags uint64) float32 {
 		}
 	}
 	return 0
+}
+
+// An unknown material is halfway between a match and a known mismatch.
+// Tracks of every grade take part. Way type matters for trails and forest
+// roads, but never substitutes for the recorded surface.
+func (c *preparedEdgeCosts) surfacePenalty(hw, surface uint8) float32 {
+	if c.surfaceChoice == "" || c.surfaceChoice == "mixed" {
+		return 0
+	}
+	paved := graph.PavedSurface(surface) != 0
+	var penalty float32
+	switch c.surfaceChoice {
+	case "paved":
+		if paved {
+			return 0
+		}
+	case "forest_roads":
+		if hw != graph.HighwayTrack {
+			penalty = 1
+		}
+		if surface >= 8 && surface <= 11 {
+			return penalty
+		}
+	case "trails":
+		if hw != graph.HighwayPath {
+			penalty = 1
+		}
+		if surface != 0 && !paved {
+			return penalty
+		}
+	}
+	if surface == 0 {
+		return penalty + .5
+	}
+	return penalty + 1
 }

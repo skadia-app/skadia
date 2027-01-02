@@ -2981,6 +2981,7 @@
         "mixed": "Misto",
         "paved": "Asfalto"
       },
+      "useProfile": "Usa il valore del profilo",
       "maxSacScale": "Scala SAC massima (difficoltà)",
       "maxMtbScale": "Scala MTB massima (difficoltà tecnica)",
       "sac": {
@@ -2990,7 +2991,8 @@
         "t3": "T3 - Impegnativo",
         "t4": "T4 - Escursionismo alpino",
         "t5": "T5 - Escursionismo alpino impegnativo",
-        "t6": "T6 - Escursionismo alpino difficile"
+        "t6": "T6 - Escursionismo alpino difficile",
+        "untagged": "Solo percorsi senza classificazione SAC"
       },
       "mtb": {
         "none": "Nessuna restrizione",
@@ -3163,15 +3165,15 @@
       "loadingProfileDefaults": "Caricamento default del profilo...",
       "saveProfileTitle": "Salva profilo",
       "profileNamePlaceholder": "Nome profilo...",
-      "offroadThreshold": "Soglia offroad",
-      "offroadThresholdDescription": "Distanza massima dal prossimo percorso durante lo Snap",
+      "offroadThreshold": "Mostra l’accesso al sentiero",
+      "offroadThresholdDescription": "Se il punto è più lontano dal sentiero, il percorso mostra l’accesso come tratto separato.",
       "profile": "Profilo",
       "setWaypointsHint": "Clicca sulla mappa per posizionare waypoint",
       "noRouteFound": "Nessun percorso trovato",
       "noRouteDescription": "Non esiste un percorso di rete tra i waypoint.",
       "createOffroadSegment": "Crea segmento offroad",
       "distance": "Distanza",
-      "estimatedTime": "Tempo (stim.)",
+      "estimatedTime": "Tempo stimato",
       "ascent": "Salita",
       "descent": "Discesa",
       "showHeatmap": "Mostra Heatmap",
@@ -3259,7 +3261,7 @@
       "profiles": {
         "hiking": {
           "label": "Escursionismo",
-          "description": "Escursionismo alpino, SAC T1-T4"
+          "description": "Escursionismo, SAC da T1 a T3 per impostazione predefinita"
         },
         "mtb": {
           "label": "MTB",
@@ -3311,19 +3313,19 @@
         },
         "elev_buffer_reduce": {
           "label": "Riduzione buffer",
-          "hint": "Quanto rapidamente il buffer decade (0=mai, 1=subito)"
+          "hint": "A 0 conta subito tutto il dislivello oltre la soglia. Gli altri valori indicano quanto si riduce la riserva per metro percorso."
         },
         "max_sac_scale": {
           "label": "Scala SAC max.",
-          "hint": "0=sentiero, 1=T1, 2=T2, 3=T3, 4=T4, 5=T5, 6=T6"
+          "hint": "0 ammette solo percorsi senza classificazione SAC. Da 1 a 6 il limite va da T1 a T6. ∞ rimuove il limite."
         },
         "sac_preferred": {
           "label": "Livello SAC preferito",
-          "hint": "I percorsi sotto questo livello sono leggermente preferiti"
+          "hint": "Questo livello è ideale. A parità di scarto, un livello superiore costa più di uno inferiore."
         },
         "max_mtb_scale": {
           "label": "Scala MTB max.",
-          "hint": "0=S0, 1=S1, 2=S2, 3=S3, 4=S4, 5=S5"
+          "hint": "Da 0 a 5 il limite va da S0 a S5. ∞ rimuove il limite."
         },
         "max_via_ferrata": {
           "label": "Via ferrata max.",
@@ -3338,7 +3340,8 @@
           "hint": "Sovrapprezzo per livello (0.0=off, 0.5=moderato, 1.0=forte)"
         },
         "allow_steps": {
-          "label": "Consenti scale"
+          "label": "Consenti scale",
+          "hint": "In bici, le scale richiedono di portare la bici in spalla."
         },
         "allow_ferries": {
           "label": "Consenti traghetti"
@@ -3361,11 +3364,11 @@
         },
         "cycleroute_boost": {
           "label": "Boost ciclovia",
-          "hint": "Sconto per ciclovie segnalate (<1 = preferito)"
+          "hint": "0 disattiva la preferenza. A 1 la preferenza è massima."
         },
         "hikeroute_boost": {
           "label": "Boost sentiero escursionistico",
-          "hint": "Sconto per sentieri escursionistici segnalati (<1 = preferito)"
+          "hint": "0 disattiva la preferenza. A 1 la preferenza è massima."
         },
         "path_preference": {
           "label": "Preferenza sentieri",
@@ -3378,9 +3381,6 @@
         "turn_cost": {
           "label": "Costo svolte",
           "hint": "Costo aggiuntivo per svolta"
-        },
-        "initial_cost_road": {
-          "label": "Costo iniziale strada"
         },
         "pass0_coefficient": {
           "label": "Coefficiente pass",
@@ -11732,7 +11732,7 @@
           "ownBase": "Base: {{name}} ({{kind}}, profilo personale)",
           "sharedBase": "Base: {{name}} ({{kind}}, profilo condiviso)",
           "changes": "Modifiche",
-          "snapThreshold": "Distanza massima di un punto da un percorso (m)",
+          "snapThreshold": "Mostra gli accessi più lunghi di (m)",
           "noLimit": "nessun limite",
           "notDefault": "La base resta invariata. La variante non diventa il profilo predefinito."
         },

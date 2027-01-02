@@ -109,6 +109,66 @@ describe('RouteSuggestionDialog modifier controls', () => {
     )
   })
 
+  it('lets a saved Gravel profile drop its S0 limit and change the inherited hiking limit', async () => {
+    const base = (await fetchAllProfiles()).profiles[0]
+    const gravel = {
+      ...base,
+      base_profile: 'gravel',
+      predicates: [{ sport: 'cycling', sub_type: 'gravel_cycling' }],
+      config: { max_mtb_scale: -1, max_sac_scale: 1 },
+    }
+    vi.mocked(fetchAllProfiles).mockResolvedValueOnce({
+      profiles: [gravel, { ...gravel, id: 'legacy', source: 'user', config: { max_mtb_scale: 0 } }],
+    })
+    renderDialog({ profile: 'gravel' })
+    const profile = await screen.findByLabelText('Routing-Profil')
+    expect(screen.queryByLabelText(/MTB-Skala/)).not.toBeInTheDocument()
+    fireEvent.change(profile, { target: { value: 'legacy' } })
+    const mtb = screen.getByLabelText(/MTB-Skala/)
+    const sac = screen.getByLabelText(/SAC-Skala/)
+    expect(mtb).toHaveValue('0')
+    expect(sac).toHaveValue('1')
+    fireEvent.change(mtb, { target: { value: '-1' } })
+    fireEvent.change(sac, { target: { value: '2' } })
+    await clickSubmit()
+    await waitFor(() =>
+      expect(mockSuggestRoute).toHaveBeenCalledWith(
+        expect.objectContaining({ profile_id: 'legacy', max_mtb_scale: -1, max_sac_scale: 2 }),
+      ),
+    )
+  })
+
+  it('uses the new profile limits after leaving a planner snapshot', async () => {
+    const base = (await fetchAllProfiles()).profiles[0]
+    vi.mocked(fetchAllProfiles).mockResolvedValueOnce({
+      profiles: [{ ...base, base_profile: 'gravel', config: { max_mtb_scale: -1, max_sac_scale: 1 } }],
+    })
+    renderDialog({ profile: 'gravel', max_mtb_scale: 0, max_sac_scale: 2 })
+    const profile = await screen.findByLabelText('Routing-Profil')
+    fireEvent.change(screen.getByLabelText(/MTB-Skala/), { target: { value: '3' } })
+    fireEvent.change(screen.getByLabelText(/SAC-Skala/), { target: { value: '-1' } })
+    fireEvent.change(profile, { target: { value: base.id } })
+    expect(screen.queryByLabelText(/MTB-Skala/)).not.toBeInTheDocument()
+    expect(screen.getByLabelText(/SAC-Skala/)).toHaveValue('1')
+    await clickSubmit()
+    await waitFor(() => expect(mockSuggestRoute).toHaveBeenCalled())
+    expect(mockSuggestRoute.mock.calls[0][0].max_mtb_scale).toBeUndefined()
+    expect(mockSuggestRoute.mock.calls[0][0].max_sac_scale).toBe(1)
+  })
+
+  it('discards a difficulty override when the sport changes even if the same profile matches', async () => {
+    renderDialog({ profile: 'trekking', max_sac_scale: 2 })
+    fireEvent.change(await screen.findByLabelText(/SAC-Skala/), { target: { value: '0' } })
+    fireEvent.change(screen.getByLabelText('Sportart'), { target: { value: 'cycling::gravel_cycling' } })
+    expect(screen.getByLabelText(/SAC-Skala/)).toHaveValue('2')
+    await clickSubmit()
+    await waitFor(() =>
+      expect(mockSuggestRoute).toHaveBeenCalledWith(
+        expect.objectContaining({ sub_type: 'gravel_cycling', max_sac_scale: 2 }),
+      ),
+    )
+  })
+
   it('can suggest with the planner settings after the catalogue entry is gone', async () => {
     renderDialog({ profile: 'trekking', profile_id: 'gone', turn_cost: 13 })
     await clickSubmit()

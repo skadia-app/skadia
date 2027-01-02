@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math"
 	"unicode/utf8"
 
@@ -39,13 +40,29 @@ func checkGPXEdit(fields map[string]json.RawMessage) (replace bool, err error) {
 	return replace, validateGPXFields(fields)
 }
 
+func checkedGPXFields(current *model.PlannedRoute, fields map[string]json.RawMessage) (map[string]json.RawMessage, error) {
+	// Unmarshalling null into a string keeps its old value, and malformed
+	// UTF-8 would silently be replaced before metadata validation.
+	if name, ok := fields["name"]; ok && (!utf8.Valid(name) || bytes.Equal(name, []byte("null"))) {
+		return nil, errGPXFields
+	}
+	// Echoing an unchanged, possibly newer enrichment is a metadata edit.
+	if raw, ok := fields["enrichment"]; ok && sameRouteJSON(raw, current.Enrichment) {
+		fields = maps.Clone(fields)
+		delete(fields, "enrichment")
+	}
+	return fields, nil
+}
+
 func patchPlannedRoute(current *model.PlannedRoute, fields map[string]json.RawMessage) error {
 	original := current.Segments
 	protected := routing.HasGPXOriginal(original)
-	// Unmarshalling null into a string keeps its old value, and malformed
-	// UTF-8 would silently be replaced before metadata validation.
-	if name, ok := fields["name"]; protected && ok && (!utf8.Valid(name) || bytes.Equal(name, []byte("null"))) {
-		return errGPXFields
+	if protected {
+		var err error
+		fields, err = checkedGPXFields(current, fields)
+		if err != nil {
+			return err
+		}
 	}
 	edit := protected && editsGPXGeometry(fields)
 	var replace bool

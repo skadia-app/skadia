@@ -1,5 +1,7 @@
 package enrichment
 
+import "github.com/skadia-app/skadia/services/api/internal/routing/graph"
+
 // surfaceIDToGroup maps OSM-surface-enum-IDs (1..37, see routing/graph/tags.go
 // surfaceEnum) onto the German parent-group labels used by
 // frontend/src/lib/surfaceConstants.ts SURFACE_GROUP_KEYS. Backend persists only
@@ -14,14 +16,17 @@ package enrichment
 // Non-segment callers (activity-enrichment, route-surface aggregation) keep
 // using this canonical mapper for data fidelity.
 func surfaceIDToGroup(id uint8) string {
+	if paved := graph.PavedSurface(id); paved != 0 {
+		id = paved
+	}
 	switch id {
 	case 1:
 		return "Asphalt"
-	case 2, 34, 35:
+	case 2:
 		return "Beton"
-	case 3, 4, 5, 24, 32:
+	case 3, 4, 5, 24:
 		return "Pflaster"
-	case 6, 36:
+	case 6:
 		return "Metall"
 	case 7, 19:
 		return "Holz"
@@ -41,8 +46,6 @@ func surfaceIDToGroup(id uint8) string {
 		return "Fels"
 	case 26, 27, 28, 29, 30, 31:
 		return "Sportbelag"
-	case 33:
-		return "Asphalt"
 	default:
 		return ""
 	}
@@ -66,11 +69,14 @@ func surfaceIDToGroup(id uint8) string {
 // and route-surface aggregation continue to use surfaceIDToGroup for full
 // OSM fidelity.
 func surfaceIDToGroupForSegment(id uint8) string {
+	if paved := graph.PavedSurface(id); paved != 0 {
+		id = paved
+	}
 	switch id {
-	case 2, 34, 35:
+	case 2:
 		// concrete* → Asphalt (segment-editor merges these two in the dropdown)
 		return "Asphalt"
-	case 6, 7, 19, 36:
+	case 6, 7, 19:
 		// metal / wood / woodchips / metal_grid — not offered in segment dropdown
 		return ""
 	default:

@@ -79,7 +79,11 @@ describe('useRoutePlanner routing profile', () => {
   it('records the actual engine when a saved line is recalculated on open', async () => {
     const { updateRoute } = await import('@/api/routes')
     const { result } = await renderReady()
-    const route = makeTestRoute({ profile: 'mtb', routing_engine: null })
+    const route = makeTestRoute({
+      profile: 'mtb',
+      routing_engine: null,
+      enrichment: { enrichment_version: 1, routing_profile: { profile: 'mtb', turn_cost: 13, future: true } },
+    })
     await act(async () =>
       result.current.loadRoute({
         ...route,
@@ -92,6 +96,10 @@ describe('useRoutePlanner routing profile', () => {
       await result.current.profile.saveRouteAsync({})
     })
     expect(vi.mocked(updateRoute).mock.lastCall?.[1]).toMatchObject({ profile: 'mtb', routing_engine: 'badrouter' })
+    expect(vi.mocked(updateRoute).mock.lastCall?.[1].enrichment?.routing_profile).toEqual({
+      profile: 'mtb',
+      turn_cost: 13,
+    })
   })
 
   it('keeps newer settings on rename but only computes with the ones it understands', async () => {

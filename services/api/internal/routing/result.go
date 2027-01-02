@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/skadia-app/skadia/services/api/internal/elevfilter"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 )
 
@@ -113,19 +114,21 @@ type LatLonEle struct {
 
 // RouteSegment describes a contiguous section with the same OSM way properties.
 type RouteSegment struct {
-	FromIdx         int     `json:"from_idx"`
-	ToIdx           int     `json:"to_idx"`
-	FromDistM       float64 `json:"from_dist_m"` // cumulative distance (m) at segment start; 0 for first segment
-	ToDistM         float64 `json:"to_dist_m"`   // cumulative distance (m) at segment end; enables elevation-chart hover
-	Highway         string  `json:"highway"`
-	Surface         string  `json:"surface"`
-	SacScale        string  `json:"sac_scale,omitempty"`
-	MtbScale        string  `json:"mtb_scale,omitempty"`
-	Tracktype       string  `json:"tracktype,omitempty"`
-	OsmWayID        int64   `json:"osm_way_id"`
-	MtbScaleUphill  string  `json:"mtb_scale_uphill,omitempty"`
-	ViaFerrataScale string  `json:"via_ferrata_scale,omitempty"`
-	TrailVisibility string  `json:"trail_visibility,omitempty"`
+	WalkingMinPerKm float64  `json:"walking_min_per_km,omitempty"`
+	AscentMPerKm    *float64 `json:"ascent_m_per_km,omitempty"`
+	FromIdx         int      `json:"from_idx"`
+	ToIdx           int      `json:"to_idx"`
+	FromDistM       float64  `json:"from_dist_m"` // cumulative distance (m) at segment start; 0 for first segment
+	ToDistM         float64  `json:"to_dist_m"`   // cumulative distance (m) at segment end; enables elevation-chart hover
+	Highway         string   `json:"highway"`
+	Surface         string   `json:"surface"`
+	SacScale        string   `json:"sac_scale,omitempty"`
+	MtbScale        string   `json:"mtb_scale,omitempty"`
+	Tracktype       string   `json:"tracktype,omitempty"`
+	OsmWayID        int64    `json:"osm_way_id"`
+	MtbScaleUphill  string   `json:"mtb_scale_uphill,omitempty"`
+	ViaFerrataScale string   `json:"via_ferrata_scale,omitempty"`
+	TrailVisibility string   `json:"trail_visibility,omitempty"`
 }
 
 // PassStats contains timing/expansion metrics for debugging.
@@ -189,7 +192,7 @@ func (r *RouteResult) buildProperties() map[string]any {
 		"ascent_m":          int(r.AscentM),
 		"descent_m":         int(r.DescentM),
 		"cost":              int(r.Cost),
-		"segments":          r.Segments,
+		"segments":          r.segmentsWithPace(),
 		"stats":             r.PassStats,
 		"elevation_profile": r.ElevationProfile, // nil pointer → JSON null; set → dereferenced array
 	}
@@ -210,6 +213,55 @@ func (r *RouteResult) buildProperties() map[string]any {
 		props["approach_to_m"] = int(haversineSum(r.ApproachTo))
 	}
 	return props
+}
+
+// Keep pace with the way so split and joined legs can reuse it. Normalize to
+// one kilometre before Estimate rounds, even for very short ways.
+func (r *RouteResult) segmentsWithPace() []RouteSegment {
+	segments := slices.Clone(r.Segments)
+	if len(segments) == 0 {
+		return segments
+	}
+	// Smooth the entire leg across way boundaries. Do not fill missing
+	// samples: a partial elevation profile cannot give a complete time.
+	elevations := make([]float64, len(r.Coordinates))
+	distances := make([]float64, len(r.Coordinates))
+	for i, point := range r.Coordinates {
+		if !point.EleValid {
+			return segments
+		}
+		elevations[i] = point.Ele
+		if i > 0 {
+			prev := r.Coordinates[i-1]
+			distances[i] = distances[i-1] + geo.DistanceHaversine(prev.Lat, prev.Lon, point.Lat, point.Lon)
+		}
+	}
+	heights := elevfilter.SmoothElevation(elevations, distances)
+	var inputs []SegmentInput
+	for i, seg := range segments {
+		if seg.FromIdx < 0 || seg.FromIdx >= seg.ToIdx || seg.ToIdx >= len(heights) {
+			continue
+		}
+		distance := distances[seg.ToIdx] - distances[seg.FromIdx]
+		if distance <= 0 {
+			continue
+		}
+		scale := 1000 / distance
+		inputs = inputs[:0]
+		ascent := 0.0
+		for j := seg.FromIdx + 1; j <= seg.ToIdx; j++ {
+			d := distances[j] - distances[j-1]
+			if d <= 0 {
+				continue
+			}
+			change := (heights[j] - heights[j-1]) * scale
+			ascent += max(0, change)
+			inputs = append(inputs, SegmentInput{DistanceM: d * scale, ElevationGain: max(0, change), ElevationLoss: max(0, -change), SAC: SACScale(seg.SacScale), Surface: Surface(seg.Surface)})
+		}
+		segments[i].AscentMPerKm = &ascent
+		segments[i].WalkingMinPerKm = Estimate(EstimateParams{Segments: inputs}).ToblerTimeMin
+	}
+	return segments
 }
 
 func haversineSum(pts []LatLonEle) float64 {

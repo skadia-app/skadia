@@ -2981,6 +2981,7 @@
         "mixed": "Mixed",
         "paved": "Asphalt"
       },
+      "useProfile": "Use profile setting",
       "maxSacScale": "Maximum SAC scale (difficulty)",
       "maxMtbScale": "Maximum MTB scale (technical difficulty)",
       "sac": {
@@ -2990,7 +2991,8 @@
         "t3": "T3 - Demanding",
         "t4": "T4 - Alpine hiking",
         "t5": "T5 - Demanding alpine hiking",
-        "t6": "T6 - Difficult alpine hiking"
+        "t6": "T6 - Difficult alpine hiking",
+        "untagged": "Only ways without a SAC rating"
       },
       "mtb": {
         "none": "No restriction",
@@ -3163,15 +3165,15 @@
       "loadingProfileDefaults": "Loading profile defaults...",
       "saveProfileTitle": "Save profile",
       "profileNamePlaceholder": "Profile name...",
-      "offroadThreshold": "Offroad threshold",
-      "offroadThresholdDescription": "Maximum distance to the next path during Snap",
+      "offroadThreshold": "Show approach to the way",
+      "offroadThresholdDescription": "If the point is farther from the way, the route shows the approach as a separate section.",
       "profile": "Profile",
       "setWaypointsHint": "Click the map to place waypoints",
       "noRouteFound": "No route found",
       "noRouteDescription": "There is no network path between the waypoints.",
       "createOffroadSegment": "Create offroad segment",
       "distance": "Distance",
-      "estimatedTime": "Time (est.)",
+      "estimatedTime": "Estimated time",
       "ascent": "Ascent",
       "descent": "Descent",
       "showHeatmap": "Show Heatmap",
@@ -3259,7 +3261,7 @@
       "profiles": {
         "hiking": {
           "label": "Hiking",
-          "description": "Alpine hiking, SAC T1-T4"
+          "description": "Hiking, SAC T1–T3 by default"
         },
         "mtb": {
           "label": "MTB",
@@ -3311,19 +3313,19 @@
         },
         "elev_buffer_reduce": {
           "label": "Buffer reduction",
-          "hint": "How quickly the buffer decays (0=never, 1=immediate)"
+          "hint": "At 0, all elevation above the buffer counts immediately. Other values set how much the buffer drains per metre travelled."
         },
         "max_sac_scale": {
           "label": "Max. SAC scale",
-          "hint": "0=path, 1=T1, 2=T2, 3=T3, 4=T4, 5=T5, 6=T6"
+          "hint": "0 allows only ways without a SAC rating. 1 to 6 mean T1 to T6. ∞ removes the limit."
         },
         "sac_preferred": {
           "label": "Preferred SAC level",
-          "hint": "Routes below this level are slightly preferred"
+          "hint": "This level is the best match. Going above it costs more than going the same number of levels below it."
         },
         "max_mtb_scale": {
           "label": "Max. MTB scale",
-          "hint": "0=S0, 1=S1, 2=S2, 3=S3, 4=S4, 5=S5"
+          "hint": "0 to 5 mean S0 to S5. ∞ removes the limit."
         },
         "max_via_ferrata": {
           "label": "Max. Via Ferrata",
@@ -3338,7 +3340,8 @@
           "hint": "Cost surcharge per level (0.0=off, 0.5=moderate, 1.0=strong)"
         },
         "allow_steps": {
-          "label": "Allow steps"
+          "label": "Allow steps",
+          "hint": "On a bike route, steps mean carrying the bike."
         },
         "allow_ferries": {
           "label": "Allow ferries"
@@ -3361,11 +3364,11 @@
         },
         "cycleroute_boost": {
           "label": "Bike-route boost",
-          "hint": "Discount for marked bike routes (<1 = preferred)"
+          "hint": "0 turns the preference off. 1 gives it the most weight."
         },
         "hikeroute_boost": {
           "label": "Hiking-route boost",
-          "hint": "Discount for marked hiking routes (<1 = preferred)"
+          "hint": "0 turns the preference off. 1 gives it the most weight."
         },
         "path_preference": {
           "label": "Path preference",
@@ -3378,9 +3381,6 @@
         "turn_cost": {
           "label": "Turn cost",
           "hint": "Additional cost per turn"
-        },
-        "initial_cost_road": {
-          "label": "Initial road cost"
         },
         "pass0_coefficient": {
           "label": "Pass coefficient",
@@ -11732,7 +11732,7 @@
           "ownBase": "Based on: {{name}} ({{kind}}, your profile)",
           "sharedBase": "Based on: {{name}} ({{kind}}, shared profile)",
           "changes": "Changes",
-          "snapThreshold": "Largest distance from a point to a way (m)",
+          "snapThreshold": "Show approaches longer than (m)",
           "noLimit": "no limit",
           "notDefault": "The base stays unchanged. The variant does not become the default profile."
         },

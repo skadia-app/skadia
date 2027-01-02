@@ -108,6 +108,24 @@ var surfaceEnum = map[string]uint8{
 	"metal_grid": 36, "stepping_stones": 37,
 }
 
+// PavedSurface returns the canonical paved material or zero for other
+// surfaces. Preserve the original IDs in tiles and reported way details.
+func PavedSurface(id uint8) uint8 {
+	switch id {
+	case 1, 2, 3, 4, 5, 6, 7:
+		return id
+	case 32:
+		return 3 // brick
+	case 33:
+		return 1 // chipseal
+	case 34, 35:
+		return 2 // concrete plates and lanes
+	case 36:
+		return 6 // metal grid
+	}
+	return 0
+}
+
 var tracktypeEnum = map[string]uint8{
 	"grade1": 1, "grade2": 2, "grade3": 3, "grade4": 4, "grade5": 5,
 }

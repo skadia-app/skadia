@@ -5,10 +5,19 @@ import type { ModifierFilters, SportPredicate } from '@/lib/sportPredicates'
 
 // ─── Profile Config Types ──────────────────────────────────────────────────
 
+export const SURFACE_OPTIONS = [
+  { value: 'trails', labelKey: 'routePlanner.suggestion.surface.trails' },
+  { value: 'forest_roads', labelKey: 'routePlanner.suggestion.surface.forestRoads' },
+  { value: 'mixed', labelKey: 'routePlanner.suggestion.surface.mixed' },
+  { value: 'paved', labelKey: 'routePlanner.suggestion.surface.paved' },
+] as const
+export type SurfaceTendency = (typeof SURFACE_OPTIONS)[number]['value']
+
 export interface ProfileConfig {
   profile: string
   /** Selection only. Calculations always use the accompanying values. */
   profile_id?: string
+  surface_tendency?: SurfaceTendency
   sport_types?: string[]
   predicates?: SportPredicate[]
   modifier_filters?: ModifierFilters
@@ -37,7 +46,6 @@ export interface ProfileConfig {
   wet_weather?: boolean
   path_preference?: number
   turn_cost?: number
-  initial_cost_road?: number
   pass0_coefficient?: number
   // Offroad / snap
   snap_threshold_m?: number
@@ -220,6 +228,7 @@ export const FIELD_METADATA: FieldMeta[] = [
   },
   {
     key: 'allow_steps',
+    hint: true,
     labelKey: `routePlanner.profileEditor.fields.allow_steps.label`,
     type: 'boolean',
     section: 'difficulty',
@@ -324,15 +333,6 @@ export const FIELD_METADATA: FieldMeta[] = [
     hint: true,
   },
   {
-    key: 'initial_cost_road',
-    labelKey: `routePlanner.profileEditor.fields.initial_cost_road.label`,
-    type: 'number',
-    min: 0.0,
-    max: 50000,
-    step: 100,
-    section: 'behavior',
-  },
-  {
     key: 'pass0_coefficient',
     labelKey: `routePlanner.profileEditor.fields.pass0_coefficient.label`,
     type: 'number',
@@ -368,7 +368,6 @@ const numericKeys: (keyof ProfileDefaultsResponse & keyof ProfileConfig)[] = [
   'hikeroute_boost',
   'path_preference',
   'turn_cost',
-  'initial_cost_road',
   'pass0_coefficient',
   'snap_threshold_m',
   'path_cost',
@@ -400,6 +399,7 @@ const scalarKeys = [...numericKeys, ...boolKeys]
 
 /** Validate the type of a stored override, including options without editor sliders. */
 function validProfileScalar(key: string, value: unknown) {
+  if (key === 'surface_tendency') return SURFACE_OPTIONS.some(o => o.value === value)
   if (boolKeys.some(k => k === key)) return typeof value === 'boolean'
   if (!numericKeys.some(k => k === key)) return false
   // Manual profile edits can exceed slider maxima. Preserve the actual request.
@@ -446,7 +446,14 @@ export function validProfileConfig(config: unknown): config is ProfileConfig {
  * send only the individual settings this client knows how to use. */
 export function readProfileConfig(raw: unknown, profile: string): ProfileConfig | undefined {
   if (!isRecord(raw) || raw.profile !== profile) return undefined
-  const options = Object.entries(raw).filter(([key, value]) => key !== 'name' && validOption(key, value))
+  const { modifier_filters, ...rest } = raw
+  const options = Object.entries(rest).filter(([key, value]) => key !== 'name' && validOption(key, value))
+  if (isRecord(modifier_filters)) {
+    const known = Object.entries(modifier_filters).filter(
+      ([key, value]) => modifiers.has(key) && typeof value === 'boolean',
+    )
+    if (known.length) options.push(['modifier_filters', Object.fromEntries(known)])
+  }
   return { ...Object.fromEntries(options), profile }
 }
 
@@ -465,7 +472,10 @@ export function profileSnapshot(config: ProfileConfig): ProfileConfig | undefine
 
 /** Convert a server ProfileDefaultsResponse into a ProfileConfig. */
 function serverResponseToConfig(resp: ProfileDefaultsResponse): ProfileConfig {
-  const cfg: ProfileConfig = { profile: resp.profile }
+  const cfg: ProfileConfig = {
+    profile: resp.profile,
+    ...(resp.surface_tendency && { surface_tendency: resp.surface_tendency }),
+  }
 
   // null means a blocked way type or a field the profile does not set.
   for (const k of scalarKeys) {
@@ -484,6 +494,7 @@ const DEFAULT_SNAP_THRESHOLD_M = 100
 /** Comparable form of a profile value. The router reads an unset value as 0 or off. */
 function comparable(value: unknown): string {
   const empty = !value || (typeof value === 'object' && Object.keys(value).length === 0)
+  if (isRecord(value) && !empty) return JSON.stringify(value, Object.keys(value).sort())
   return JSON.stringify(empty ? null : value)
 }
 
@@ -506,7 +517,11 @@ export function sameProfile(
   if (a.profile !== b.profile) return false
   const [first, second] = [effectiveProfile(a, defaults), effectiveProfile(b, defaults)]
   const keys = Object.keys({ ...first, ...second }) as (keyof ProfileConfig)[]
-  return keys.every(key => comparable(first[key]) === comparable(second[key]))
+  return keys.every(key => {
+    if (key === 'surface_tendency') return (first[key] ?? 'mixed') === (second[key] ?? 'mixed')
+    if (key === 'max_mtb_scale' || key === 'max_sac_scale') return (first[key] ?? -1) === (second[key] ?? -1)
+    return comparable(first[key]) === comparable(second[key])
+  })
 }
 
 export function withoutProfileValues(config: ProfileConfig, keys: readonly (keyof ProfileConfig)[]): ProfileConfig {

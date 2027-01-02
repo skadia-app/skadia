@@ -1,5 +1,5 @@
 import { gpxSaveMessage } from '@/components/route-planner/gpxSaveMessage'
-import { useId, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import ConfirmModal from '@/components/ConfirmModal'
 import { ModalShell } from '@/components/ui/ModalShell'
@@ -9,6 +9,7 @@ import RouteSaveDialog from '@/components/route-planner/RouteSaveDialog'
 import RouteProfileChart from '@/components/route-planner/RouteProfileChart'
 import RouteSurfacesBar from '@/components/route-planner/RouteSurfacesBar'
 import RouteComparisonPanel from '@/components/route-planner/RouteComparisonPanel'
+import { estimatedRouteMinutes } from '@/lib/routeSurfaceAggregation'
 import { useToast } from '@/lib/toast'
 import { isInteractiveDescriptorKey } from '@/lib/descriptorFilter'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -17,6 +18,21 @@ import type { useMapPlanner } from './useMapPlanner'
 
 type Planner = ReturnType<typeof useMapPlanner>
 type SidebarProps = Planner['sidebar'] & { viewMode: ViewMode; setViewMode: (mode: ViewMode) => void }
+
+function usePlannerMinutes(planner: SidebarProps['planner'], active: boolean) {
+  const { segments, loadedRoute, isCalculating, calculationError, routingEngine } = planner
+  const profile =
+    active &&
+    !loadedRoute?.time_override &&
+    !isCalculating &&
+    !calculationError &&
+    planner.use.profile &&
+    routingEngine === 'badrouter'
+      ? planner.profile.config.profile
+      : undefined
+  const estimate = useMemo(() => (profile ? estimatedRouteMinutes(segments, profile) : undefined), [segments, profile])
+  return loadedRoute?.time_override ? loadedRoute.estimated_time_min : estimate
+}
 
 export function PlannerSidebar({
   planner,
@@ -35,6 +51,7 @@ export function PlannerSidebar({
   setViewMode,
 }: SidebarProps) {
   const { t } = useTranslation()
+  const minutes = usePlannerMinutes(planner, plannerActive)
   return (
     <div
       className={`absolute left-0 top-0 bottom-0 z-10 w-72 flex flex-row-reverse transition-transform duration-200 ease-in-out ${plannerActive && plannerPanelOpen ? 'translate-x-0' : '-translate-x-[calc(100%-1.25rem)]'}`}
@@ -81,7 +98,7 @@ export function PlannerSidebar({
             totalDistanceM={planner.totals.distance_m}
             totalElevationGain={planner.totals.elevation_gain}
             totalElevationLoss={planner.totals.elevation_loss}
-            estimatedTimeMin={undefined}
+            estimatedTimeMin={minutes}
             onProfileDialogChange={setProfileDialogOpen}
             onProfileChange={cfg => void originalProtection.actions.setProfileAndRecalculate(cfg)}
             onRemoveWaypoint={originalProtection.actions.removeWaypoint}

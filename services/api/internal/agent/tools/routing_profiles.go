@@ -383,11 +383,9 @@ func (p routingProfile) listItem(open []string) map[string]any {
 	return item
 }
 
-// difficultyLimit describes a limit of a profile. Zero lets every grade pass,
-// so it is no limit.
 func difficultyLimit(limit *int) any {
-	if limit == nil || *limit <= 0 {
-		return "no_limit"
+	if grade := routing.DifficultyLimit(limit); grade >= 0 {
+		return grade
 	}
-	return *limit
+	return "no_limit"
 }

@@ -229,3 +229,33 @@ func TestRenameWithLegacyProfileLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRenameAfterChangingOnlyProfile(t *testing.T) {
+	r := originalRouteFixture()
+	r.Segments = nil
+	r.Enrichment = []byte(`{"routing_profile":{"profile":"hiking","future":1}}`)
+	if err := patchPlannedRoute(&r, map[string]json.RawMessage{"profile": []byte(`"mtb"`)}); err != nil {
+		t.Fatal(err)
+	}
+	fields := map[string]json.RawMessage{"name": []byte(`"New name"`), "enrichment": []byte(`{"routing_profile":{"future":1,"profile":"hiking"}}`)}
+	if err := patchPlannedRoute(&r, fields); err != nil {
+		t.Fatal(err)
+	}
+	fields["enrichment"] = []byte(`{"routing_profile":{"future":2,"profile":"hiking"}}`)
+	if err := patchPlannedRoute(&r, fields); err == nil {
+		t.Error("changed settings must match the new profile")
+	}
+}
+
+func TestGPXRenamePreservesUnknownEnrichment(t *testing.T) {
+	r := originalRouteFixture()
+	r.Enrichment = []byte(`{"future":true,"enrichment_version":2}`)
+	fields := map[string]json.RawMessage{"name": []byte(`"New name"`), "enrichment": []byte(`{"enrichment_version":2, "future":true}`), "gpx_edit_version": []byte("1")}
+	if err := patchPlannedRoute(&r, fields); err != nil {
+		t.Fatal(err)
+	}
+	fields["enrichment"] = []byte(`{"enrichment_version":2,"future":false}`)
+	if err := patchPlannedRoute(&r, fields); err == nil {
+		t.Fatal("changed enrichment was accepted")
+	}
+}

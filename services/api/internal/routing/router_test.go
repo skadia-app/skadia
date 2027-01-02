@@ -3,6 +3,7 @@ package routing
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"strings"
@@ -1214,5 +1215,63 @@ func TestAddApproach_WaysWithoutElevations(t *testing.T) {
 	wantM := haversineSum(result.ApproachFrom) + result.DistanceM + haversineSum(result.ApproachTo)
 	if len(result.ApproachFrom) == 0 || len(result.ApproachTo) == 0 || math.Abs(result.TotalDistanceM-wantM) > 1 {
 		t.Errorf("TotalDistanceM = %.0f, want %.0f", result.TotalDistanceM, wantM)
+	}
+}
+
+func TestComputeTurnCostLocalDirections(t *testing.T) {
+	// At 45 degrees a longitude delta of sqrt(2) spans one latitude unit.
+	const lat = 450000000
+	_, dx, dy := computeTurnCost(0, lat, 14142, lat+10000, 0, 0, 90, 30000)
+	cost, _, _ := computeTurnCost(14142, lat+10000, 28284, lat, dx, dy, 90, 30000)
+	if math.Abs(float64(cost-90)) > .01 {
+		t.Errorf("right turn cost %f, want 90", cost)
+	}
+	cost, _, _ = computeTurnCost(0, lat, 10000, lat, 0, 1, 90, 30000)
+	if cost != 90 {
+		t.Errorf("north to east cost %f, want 90", cost)
+	}
+}
+
+func TestRouteWalkingPace(t *testing.T) {
+	pace := func(climb float64, valid bool) float64 {
+		result := RouteResult{Coordinates: []LatLonEle{{EleValid: true}, {Lon: .009, Ele: climb, EleValid: valid}}, Segments: []RouteSegment{{ToIdx: 1, ToDistM: 1000, Surface: "asphalt"}}}
+		var data struct {
+			Features []struct {
+				Properties struct {
+					Segments []struct {
+						Pace float64 `json:"walking_min_per_km"`
+					}
+				}
+			}
+		}
+		if err := json.Unmarshal(result.ToGeoJSON(), &data); err != nil {
+			t.Fatal(err)
+		}
+		gain := result.segmentsWithPace()[0].AscentMPerKm
+		if valid && (gain == nil || math.Abs(*gain-max(0, climb)) > .2) || !valid && gain != nil {
+			t.Errorf("unexpected ascent at %v, valid %t: %v", climb, valid, gain)
+		}
+		return data.Features[0].Properties.Segments[0].Pace
+	}
+	if flat, up, down, missing := pace(0, true), pace(100, true), pace(-50, true), pace(0, false); flat != 11.9 || up != 16.9 || down != 10 || missing != 0 {
+		t.Errorf("flat %v, uphill %v, downhill %v, missing %v", flat, up, down, missing)
+	}
+}
+
+func TestSmoothedWalkingPace(t *testing.T) {
+	// Split every 10 m so the filter needs samples from adjacent ways.
+	r := RouteResult{}
+	for i := range 101 {
+		r.Coordinates = append(r.Coordinates, LatLonEle{Lon: float64(i) * .00009, EleValid: true, Ele: float64(i%2) * 2})
+		if i > 0 {
+			r.Segments = append(r.Segments, RouteSegment{FromIdx: i - 1, ToIdx: i, Surface: "asphalt"})
+		}
+	}
+	var sum float64
+	for _, s := range r.segmentsWithPace() {
+		sum += s.WalkingMinPerKm
+	}
+	if avg := sum / 100; math.Abs(avg-11.9) > .5 {
+		t.Errorf("noisy flat kilometre takes %.1f minutes, want about 11.9", avg)
 	}
 }

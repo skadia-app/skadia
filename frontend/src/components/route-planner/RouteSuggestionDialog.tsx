@@ -4,7 +4,14 @@ import { useTranslation } from 'react-i18next'
 import { refusalDetail } from '@/api/client'
 import { suggestRoute, type RouteSuggestionParams, type RouteSuggestionResponse } from '@/api/routes'
 import type { RoutingProfileEntry } from '@/api/routingProfiles'
-import { profileSnapshot, routingValues, type ProfileConfig } from '@/lib/routingProfiles'
+import {
+  SURFACE_OPTIONS,
+  type SurfaceTendency,
+  profileSnapshot,
+  readProfileConfig,
+  routingValues,
+  type ProfileConfig,
+} from '@/lib/routingProfiles'
 import { systemProfileFor, usePlannerProfileChoices } from './usePlannerProfileChoices'
 import { useAccentColor } from '@/lib/accentColor'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
@@ -26,15 +33,9 @@ const MIN_TARGET_DISTANCE_M = 1000
 const MAX_TARGET_DISTANCE_M = 100_000
 const DEFAULT_TARGET_DISTANCE_M = 20_000
 
-const SURFACE_OPTIONS = [
-  { value: 'trails', labelKey: 'routePlanner.suggestion.surface.trails' },
-  { value: 'forest_roads', labelKey: 'routePlanner.suggestion.surface.forestRoads' },
-  { value: 'mixed', labelKey: 'routePlanner.suggestion.surface.mixed' },
-  { value: 'paved', labelKey: 'routePlanner.suggestion.surface.paved' },
-] as const
-
 const SAC_SCALE_OPTIONS = [
-  { value: 0, labelKey: 'routePlanner.suggestion.sac.none' },
+  { value: -1, labelKey: 'routePlanner.suggestion.sac.none' },
+  { value: 0, labelKey: 'routePlanner.suggestion.sac.untagged' },
   { value: 1, labelKey: 'routePlanner.suggestion.sac.t1' },
   { value: 2, labelKey: 'routePlanner.suggestion.sac.t2' },
   { value: 3, labelKey: 'routePlanner.suggestion.sac.t3' },
@@ -56,14 +57,53 @@ const MTB_SCALE_OPTIONS = [
 // Profiles that indicate hiking/trekking base for SAC display
 const HIKING_BASE_PROFILES = new Set(['hiking', 'trekking', 'mountaineering', 'walking'])
 
+function DifficultyLimit({
+  scale,
+  value,
+  inherited,
+  onChange,
+}: {
+  scale: 'sac' | 'mtb'
+  value: number | undefined
+  inherited: number | undefined
+  onChange: (value: number | undefined) => void
+}) {
+  const { t } = useTranslation()
+  const { accent } = useAccentColor()
+  const id = `rsd-${scale}-scale`
+  const options = scale === 'sac' ? SAC_SCALE_OPTIONS : MTB_SCALE_OPTIONS
+  return (
+    <div>
+      <label htmlFor={id} className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1.5">
+        {t(scale === 'sac' ? 'routePlanner.suggestion.maxSacScale' : 'routePlanner.suggestion.maxMtbScale')}
+      </label>
+      <select
+        id={id}
+        value={value ?? ''}
+        onChange={e => onChange(e.target.value === '' ? undefined : Number(e.target.value))}
+        className="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm text-neutral-900 dark:text-neutral-50 focus:outline-none focus:ring-2"
+        style={{ '--tw-ring-color': accent.shade400 } as React.CSSProperties}
+      >
+        {inherited == null && <option value="">{t('routePlanner.suggestion.useProfile')}</option>}
+        {options.map(opt => (
+          <option key={opt.value} value={opt.value}>
+            {t(opt.labelKey)}
+          </option>
+        ))}
+      </select>
+    </div>
+  )
+}
+
 interface PreferenceSliderProps {
+  step?: number
   label: string
   value: number
   onChange: (v: number) => void
   accentColor: string
 }
 
-function PreferenceSlider({ label, value, onChange, accentColor }: PreferenceSliderProps) {
+function PreferenceSlider({ label, value, onChange, accentColor, step = 1 }: PreferenceSliderProps) {
   return (
     <div className="flex items-center gap-3">
       <span className="w-36 text-xs text-neutral-600 dark:text-neutral-400 shrink-0">{label}</span>
@@ -71,7 +111,7 @@ function PreferenceSlider({ label, value, onChange, accentColor }: PreferenceSli
         type="range"
         min={0}
         max={10}
-        step={1}
+        step={step}
         value={value}
         onChange={e => onChange(Number(e.target.value))}
         className="flex-1 h-1.5 rounded-full appearance-none cursor-pointer accent-[var(--slider-accent)]"
@@ -183,6 +223,7 @@ function useSuggestionChoices(
     filteredProfiles,
     selectedProfileEntry,
     trekking,
+    defaults: systemProfileFor(badRouterProfiles, selectedProfileEntry?.base_profile)?.config,
     snapshot: selectedProfileEntry === current ? plannerProfile : undefined,
   }
 }
@@ -190,6 +231,60 @@ function useSuggestionChoices(
 function suggestionSelection(entry: RoutingProfileEntry, snapshot?: ProfileConfig) {
   if (snapshot) return { profile: snapshot.profile, profile_config: routingValues(snapshot) }
   return entry.source === 'system' ? { profile: entry.base_profile } : { profile_id: entry.id }
+}
+
+function useSuggestionPreferences(
+  selectedProfileEntry: RoutingProfileEntry | undefined,
+  defaults: RoutingProfileEntry['config'] | undefined,
+  snapshot: ProfileConfig | undefined,
+  sportKey: string,
+) {
+  // Noise and traffic inherit the profile until the user sets a weight.
+  const [preferences, setPreferences] = useState<NonNullable<RouteSuggestionParams['landscape_prefs']>>({
+    forest: 5,
+    water: 3,
+    protected: 3,
+  })
+  const [surface, setSurface] = useState<SurfaceTendency>()
+  const [sac, setSac] = useState<number>()
+  const [mtb, setMtb] = useState<number>()
+  const baseProfile = selectedProfileEntry?.base_profile ?? ''
+
+  // Follow the effective selection, including automatic changes after filtering the catalogue.
+  useEffect(() => {
+    setSac(undefined)
+    setMtb(undefined)
+  }, [sportKey, selectedProfileEntry?.id, baseProfile, snapshot?.profile_id])
+
+  const values: ProfileConfig = readProfileConfig(
+    { ...defaults, ...(snapshot ?? selectedProfileEntry?.config), profile: baseProfile },
+    baseProfile,
+  ) ?? { profile: baseProfile }
+  // Even an inherited zero restricts the route. Keep the control visible when the user lifts it.
+  const showSacScale = HIKING_BASE_PROFILES.has(baseProfile) || (values.max_sac_scale ?? -1) >= 0
+  const showMtbScale = (selectedProfileEntry && isMtbProfile(selectedProfileEntry)) || (values.max_mtb_scale ?? -1) >= 0
+  const surfaceTendency = surface ?? values.surface_tendency ?? 'mixed'
+  const maxSacScale = sac ?? values.max_sac_scale
+  const maxMtbScale = mtb ?? values.max_mtb_scale
+  const weight = (key: keyof typeof preferences, value?: number) => ({
+    value: preferences[key] ?? Math.round((value ?? 0) * 100) / 10,
+    onChange: (v: number) => setPreferences(prev => ({ ...prev, [key]: v })),
+  })
+
+  return {
+    values,
+    weight,
+    surfaceTendency,
+    setSurface,
+    sacLimit: showSacScale && { value: maxSacScale, inherited: values.max_sac_scale, onChange: setSac },
+    mtbLimit: showMtbScale && { value: maxMtbScale, inherited: values.max_mtb_scale, onChange: setMtb },
+    params: {
+      landscape_prefs: preferences,
+      surface_tendency: surface,
+      max_sac_scale: showSacScale ? maxSacScale : undefined,
+      max_mtb_scale: showMtbScale ? maxMtbScale : undefined,
+    },
+  }
 }
 
 export interface RouteSuggestionDialogProps {
@@ -234,20 +329,6 @@ export default function RouteSuggestionDialog({
   const [selectedProfile, setSelectedProfile] = useState<string>('')
   const [profileSportOverride, setProfileSportOverride] = useState(false)
 
-  // Landscape preferences (0–10)
-  const [forest, setForest] = useState(5)
-  const [water, setWater] = useState(3)
-  const [protectedArea, setProtectedArea] = useState(3)
-  const [lowNoise, setLowNoise] = useState(5)
-  const [lowTraffic, setLowTraffic] = useState(5)
-
-  // Surface tendency
-  const [surfaceTendency, setSurfaceTendency] = useState<'trails' | 'forest_roads' | 'mixed' | 'paved'>('mixed')
-
-  // Difficulty scales (0 = no restriction for SAC, -1 = no restriction for MTB)
-  const [maxSacScale, setMaxSacScale] = useState<number>(0)
-  const [maxMtbScale, setMaxMtbScale] = useState<number>(-1)
-
   // Track last coverage_available for badge display
   const [lastCoverageAvailable, setLastCoverageAvailable] = useState<boolean | null>(null)
 
@@ -255,12 +336,8 @@ export default function RouteSuggestionDialog({
     setDistanceInput(formatDistanceInputValue(distanceM))
   }, [distanceM, unitOptions.units, distanceDisplayDigits])
 
-  const { sportType, subType, filteredProfiles, selectedProfileEntry, trekking, snapshot } = useSuggestionChoices(
-    plannerProfile,
-    selectedProfile,
-    chosenSport,
-    isElectric,
-  )
+  const { sportType, subType, filteredProfiles, selectedProfileEntry, trekking, defaults, snapshot } =
+    useSuggestionChoices(plannerProfile, selectedProfile, chosenSport, isElectric)
   const requestModifiers: ModifierFilters | undefined = isElectric ? { is_electric: true } : undefined
   const selectedProfileRequiresCyclingSubType = selectedProfileEntry
     ? requiredCyclingSubTypeForBroadSelection(selectedProfileEntry)
@@ -268,11 +345,16 @@ export default function RouteSuggestionDialog({
   const profileNeedsBroadCyclingDecision =
     sportType === 'cycling' && !subType && selectedProfileRequiresCyclingSubType !== null
   const broadCyclingDecisionIsMountain = selectedProfileRequiresCyclingSubType === 'mountain'
-  const baseProfile = selectedProfileEntry?.base_profile ?? ''
-  const showSacScale = HIKING_BASE_PROFILES.has(baseProfile)
-  const showMtbScale = selectedProfileEntry ? isMtbProfile(selectedProfileEntry) : false
-
   const selectedSportKey = `${sportType}::${subType ?? ''}`
+  const {
+    values,
+    weight,
+    surfaceTendency,
+    setSurface,
+    sacLimit,
+    mtbLimit,
+    params: preferences,
+  } = useSuggestionPreferences(selectedProfileEntry, defaults, snapshot, selectedSportKey)
 
   const handleSportChange = (key: string) => {
     const [sport, sub = ''] = key.split('::')
@@ -309,16 +391,7 @@ export default function RouteSuggestionDialog({
         modifiers: requestModifiers,
         ...suggestionSelection(selectedProfileEntry, snapshot),
         profile_sport_override: profileSportOverride || undefined,
-        landscape_prefs: {
-          forest,
-          water,
-          protected: protectedArea,
-          low_noise: lowNoise,
-          low_traffic: lowTraffic,
-        },
-        surface_tendency: surfaceTendency,
-        max_sac_scale: showSacScale && maxSacScale > 0 ? maxSacScale : undefined,
-        max_mtb_scale: showMtbScale && maxMtbScale >= 0 ? maxMtbScale : undefined,
+        ...preferences,
       }
       const result = await suggestRoute(params)
       // A detached snapshot never needs a catalogue lookup. Keep its selection for the planner.
@@ -553,32 +626,29 @@ export default function RouteSuggestionDialog({
           <div className="space-y-2.5">
             <PreferenceSlider
               label={t('routePlanner.suggestion.landscapePrefs.forest')}
-              value={forest}
-              onChange={setForest}
+              {...weight('forest')}
               accentColor={accent.shade500}
             />
             <PreferenceSlider
               label={t('routePlanner.suggestion.landscapePrefs.water')}
-              value={water}
-              onChange={setWater}
+              {...weight('water')}
               accentColor={accent.shade500}
             />
             <PreferenceSlider
               label={t('routePlanner.suggestion.landscapePrefs.protectedArea')}
-              value={protectedArea}
-              onChange={setProtectedArea}
+              {...weight('protected')}
               accentColor={accent.shade500}
             />
             <PreferenceSlider
               label={t('routePlanner.suggestion.landscapePrefs.lowNoise')}
-              value={lowNoise}
-              onChange={setLowNoise}
+              step={0.5}
+              {...weight('low_noise', values.noise_penalty)}
               accentColor={accent.shade500}
             />
             <PreferenceSlider
               label={t('routePlanner.suggestion.landscapePrefs.lowTraffic')}
-              value={lowTraffic}
-              onChange={setLowTraffic}
+              step={0.5}
+              {...weight('low_traffic', values.traffic_penalty)}
               accentColor={accent.shade500}
             />
           </div>
@@ -595,7 +665,7 @@ export default function RouteSuggestionDialog({
           <select
             id="rsd-surface"
             value={surfaceTendency}
-            onChange={e => setSurfaceTendency(e.target.value as typeof surfaceTendency)}
+            onChange={e => setSurface(e.target.value as SurfaceTendency)}
             className="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm text-neutral-900 dark:text-neutral-50 focus:outline-none focus:ring-2"
             style={{ '--tw-ring-color': accent.shade400 } as React.CSSProperties}
           >
@@ -607,55 +677,8 @@ export default function RouteSuggestionDialog({
           </select>
         </div>
 
-        {/* SAC scale for hiking profiles */}
-        {showSacScale && (
-          <div>
-            <label
-              htmlFor="rsd-sac-scale"
-              className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1.5"
-            >
-              {t('routePlanner.suggestion.maxSacScale')}
-            </label>
-            <select
-              id="rsd-sac-scale"
-              value={maxSacScale}
-              onChange={e => setMaxSacScale(Number(e.target.value))}
-              className="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm text-neutral-900 dark:text-neutral-50 focus:outline-none focus:ring-2"
-              style={{ '--tw-ring-color': accent.shade400 } as React.CSSProperties}
-            >
-              {SAC_SCALE_OPTIONS.map(opt => (
-                <option key={opt.value} value={opt.value}>
-                  {t(opt.labelKey)}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        {/* MTB scale for MTB profiles */}
-        {showMtbScale && (
-          <div>
-            <label
-              htmlFor="rsd-mtb-scale"
-              className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1.5"
-            >
-              {t('routePlanner.suggestion.maxMtbScale')}
-            </label>
-            <select
-              id="rsd-mtb-scale"
-              value={maxMtbScale}
-              onChange={e => setMaxMtbScale(Number(e.target.value))}
-              className="w-full px-3 py-2 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm text-neutral-900 dark:text-neutral-50 focus:outline-none focus:ring-2"
-              style={{ '--tw-ring-color': accent.shade400 } as React.CSSProperties}
-            >
-              {MTB_SCALE_OPTIONS.map(opt => (
-                <option key={opt.value} value={opt.value}>
-                  {t(opt.labelKey)}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
+        {sacLimit && <DifficultyLimit scale="sac" {...sacLimit} />}
+        {mtbLimit && <DifficultyLimit scale="mtb" {...mtbLimit} />}
       </div>
 
       {/* Footer */}
