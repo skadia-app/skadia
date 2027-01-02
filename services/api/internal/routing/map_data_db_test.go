@@ -313,3 +313,34 @@ func TestBuildKeepsTheCyclingRules(t *testing.T) {
 		})
 	}
 }
+
+// Against a one-way path, walkers may go and bikes only where it is released.
+func TestBuildKeepsBothDirectionsOfOnewayPaths(t *testing.T) {
+	const passage = -7000121
+	east, west := mapPlace{500, 0}, mapPlace{-500, 0}
+	for _, highway := range []string{"path", "footway", "bridleway", "pedestrian", "track"} {
+		for _, released := range []bool{false, true} {
+			m := buildTestMap(t, nil,
+				mapWay{id: -7000122, columns: map[string]any{"highway": "path"}, line: []mapPlace{{-600, 0}, {-200, 0}}},
+				mapWay{id: -7000123, columns: map[string]any{"highway": "path"}, line: []mapPlace{{200, 0}, {600, 0}}},
+				mapWay{id: passage, columns: map[string]any{
+					"highway": highway, "oneway": true, "oneway_bicycle": !released,
+				}, line: []mapPlace{{-200, 0}, {200, 0}}},
+			)
+			for _, tc := range []struct {
+				profile  string
+				from, to mapPlace
+				want     bool
+			}{
+				{"hiking", west, east, true}, {"hiking", east, west, true},
+				{"trekking", west, east, true}, {"trekking", east, west, released},
+			} {
+				_, err := m.tryRoute(t, ProfileConfig{Profile: tc.profile}, tc.from, tc.to)
+				if got := err == nil; got != tc.want {
+					t.Errorf("one-way %s, released for bikes %v: %s from %v to %v = %v (%v), want %v",
+						highway, released, tc.profile, tc.from, tc.to, got, err, tc.want)
+				}
+			}
+		}
+	}
+}

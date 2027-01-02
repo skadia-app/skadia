@@ -1,6 +1,8 @@
 package routing
 
 import (
+	"math"
+	"math/rand/v2"
 	"slices"
 	"testing"
 
@@ -68,6 +70,80 @@ func TestRoute_OverratedByTheLandmarks(t *testing.T) {
 	if want := routeWithoutLimit(t, r, from, to, cfg); got.Cost != want.Cost || !slices.Equal(got.EdgeHandles, want.EdgeHandles) {
 		t.Errorf("%.0f m for %v, want %.0f m for %v", got.DistanceM, got.Cost, want.DistanceM, want.Cost)
 	}
+}
+
+// A rebuilt tile may hold a direction that the landmark distances do not know
+// yet, which makes them overrate the rest of the way. Whatever they say, the
+// route stays the cheapest one.
+func TestRoute_LandmarksOlderThanTheWays(t *testing.T) {
+	const nodes = 14
+	rng := rand.New(rand.NewPCG(1, 2))
+	cfg, err := BuildCostConfig(ProfileConfig{Profile: "hiking"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	overrated := 0
+	for range 150 {
+		places := make([][3]float64, nodes)
+		for i := range places {
+			places[i] = [3]float64{47 + rng.Float64()*0.01, 11 + rng.Float64()*0.015, 0}
+		}
+		meters := func(a, b int) int {
+			lat, lng := places[a][0]-places[b][0], (places[a][1]-places[b][1])*math.Cos(47*math.Pi/180)
+			return int(111_195*math.Hypot(lat, lng)) + 1
+		}
+		var before, now [][4]int // before, every third way had one direction only
+		for a := range nodes {
+			for _, b := range []int{(a + 1) % nodes, rng.IntN(nodes)} {
+				if a == b {
+					continue
+				}
+				there := [4]int{a, b, meters(a, b) * 100, int(graph.HighwayPath)}
+				back := [4]int{b, a, there[2], there[3]}
+				now = append(now, there, back)
+				before = append(before, there)
+				if rng.IntN(3) > 0 {
+					before = append(before, back)
+				}
+			}
+		}
+		from, to := 0, nodes/2
+		g := makeTestGraph(places, now)
+		g.LandmarkMeta = &graph.LandmarkMetaData{LandmarkCount: 1, UphillThreshold: 7, DownhillThreshold: 7}
+		stale, current := distancesFrom(nodes, 3, before), distancesFrom(nodes, from, now)
+		if math.Abs(float64(stale[from]-stale[to])) > float64(current[to])+1 {
+			overrated++
+		}
+		r := NewUnifiedRouter(&wrongLandmarks{&SingleGraphReader{G: g}, stale}, 1, 1, nil)
+		start, end := [2]float64{places[from][0], places[from][1]}, [2]float64{places[to][0], places[to][1]}
+		got, err := routeBothWays(t, r, start, end, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := routeWithoutLimit(t, r, start, end, cfg); got.Cost > want.Cost*1.0001 {
+			t.Errorf("%.0f m for %v, want %.0f m for %v", got.DistanceM, got.Cost, want.DistanceM, want.Cost)
+		}
+	}
+	if overrated < 10 {
+		t.Errorf("only %d cases with overrated distances, want more to compare", overrated)
+	}
+}
+
+// distancesFrom returns the shortest distances in metres from a node.
+func distancesFrom(nodes, from int, edges [][4]int) []float32 {
+	dist := make([]float32, nodes)
+	for i := range dist {
+		dist[i] = math.MaxFloat32
+	}
+	dist[from] = 0
+	for range nodes {
+		for _, e := range edges {
+			if d := dist[e[0]] + float32(e[2])/100; dist[e[0]] < math.MaxFloat32 && d < dist[e[1]] {
+				dist[e[1]] = d
+			}
+		}
+	}
+	return dist
 }
 
 // steepConfig makes climbs and main roads costly and turns free.

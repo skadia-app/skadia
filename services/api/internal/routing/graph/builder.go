@@ -107,22 +107,13 @@ func bboxWhereClause(bbox *[4]float64) string {
 	)
 }
 
-// isStrictOneway returns true if oneway=yes on this highway type applies to ALL
-// profiles (no reverse edge should be created). Trails and motorways are strict;
-// streets are vehicle-only (reverse edge created, cost closure decides per-profile).
-func isStrictOneway(highway string, tags *RawTags) bool {
+// isStrictOneway reports the kinds of ways whose one-way direction counts for
+// everybody, so that they get no edge in the other direction. Everywhere else
+// walkers and released bikes may go against it: the edge exists, and the access
+// rule of the router decides who may use it.
+func isStrictOneway(highway string) bool {
 	switch highway {
-	case "motorway", "motorway_link", "trunk", "trunk_link":
-		return true
-	case "path", "footway", "bridleway", "steps", "via_ferrata", "pedestrian":
-		return true
-	case "track":
-		// Paved farm tracks (grade1/2, no trail ratings) are road-like.
-		// Unknown tracktype ("") is treated as strict (conservative default).
-		if (tags.Tracktype == "grade1" || tags.Tracktype == "grade2") &&
-			tags.SacScale == "" && tags.MtbScale == "" {
-			return false
-		}
+	case "motorway", "motorway_link", "trunk", "trunk_link", "steps", "via_ferrata":
 		return true
 	default:
 		return false
@@ -547,9 +538,7 @@ func StreamTopology(ctx context.Context, pool *pgxpool.Pool, totalWays int64,
 			tags2 = EncodeEdgeTags2(&tags, &enrichment)
 		}
 
-		// Strict oneway (trails, motorways): no reverse edge.
-		// Vehicle oneway (streets): reverse edge created, cost closure decides.
-		isOneway := oneway && isStrictOneway(highway, &tags)
+		isOneway := oneway && isStrictOneway(highway)
 
 		// Generate edges between consecutive network nodes.
 		// Node IDs are looked up via binary search (no map needed).
