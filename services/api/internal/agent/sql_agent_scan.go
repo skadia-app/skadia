@@ -50,6 +50,41 @@ func (s sqlScan) words() []string {
 	return out
 }
 
+// fields lists the names after a dot, in the form PostgreSQL looks them up.
+// Besides a column each of them can be a function of the value before the dot
+// (queryrights.NamesOther).
+func (s sqlScan) fields() []string {
+	var out []string
+	for _, token := range s.tokens {
+		var part strings.Builder
+		quoted, field := false, false
+		flush := func() {
+			if field && part.Len() > 0 {
+				out = append(out, part.String())
+			}
+			part.Reset()
+		}
+		for i := 0; i < len(token.text); i++ {
+			switch ch := token.text[i]; {
+			case ch == '"' && quoted && i+1 < len(token.text) && token.text[i+1] == '"':
+				part.WriteByte(ch)
+				i++
+			case ch == '"':
+				quoted = !quoted
+			case quoted:
+				part.WriteByte(ch)
+			case ch == '.':
+				flush()
+				field = true
+			default:
+				part.WriteString(pgFoldASCII(token.text[i : i+1]))
+			}
+		}
+		flush()
+	}
+	return out
+}
+
 // comparesUserID reports whether the query compares a column user_id with =.
 func (s sqlScan) comparesUserID() bool {
 	for i, token := range s.tokens[:max(len(s.tokens)-1, 0)] {

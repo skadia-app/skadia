@@ -18,12 +18,20 @@ type sqlTableColumns struct {
 //
 // segment_efforts: the stored ranks give each traversal a place of its own.
 // Leaderboards and the dedicated segment tools give each person one place and
-// compute it when they are asked.
+// compute it when they are asked. The gear of an activity is in
+// activity_gear_assignments, which has the data area of its own.
+//
+// automation_rules, tags: list_automation_rules tells connected programs what a
+// rule does, if they may read every area its definition uses. The conditions of
+// a tag have the same form.
+//
+// osm_import_regions: where the map files come from and are kept is a matter
+// of the administration.
 var sqlLimitedTables = map[string]sqlTableColumns{
 	"segment_efforts": {
 		shown: []string{
 			"id", "segment_id", "segment_version_id", "activity_id", "user_id", "started_at", "elapsed_time_s",
-			"is_reverse", "sport_type", "sub_type", "gear_id", "avg_power_w", "avg_heart_rate", "avg_speed_ms",
+			"is_reverse", "sport_type", "sub_type", "avg_power_w", "avg_heart_rate", "avg_speed_ms",
 			"in_leaderboard", "created_at", "distance_m", "elevation_gain_m",
 			"is_lift_segment_match", "is_method_a_only", "is_cable_hold_merge",
 			"matching_contract_key", "matching_contract_version", "match_source_type", "match_source_id",
@@ -36,14 +44,44 @@ var sqlLimitedTables = map[string]sqlTableColumns{
 			"superseded_at", "superseded_reason", "superseded_by_recalculation_run_id",
 			"created_by_recalculation_run_id", "leaderboard_equivalence_group_id", "in_privacy_zone",
 		},
-		hidden: []string{"rank_overall", "is_personal_best", "personal_rank", "is_segment_record"},
+		hidden: []string{"rank_overall", "is_personal_best", "personal_rank", "is_segment_record", "gear_id"},
 	},
+	"automation_rules": {
+		shown: []string{
+			"id", "user_id", "name", "is_active", "priority", "times_applied", "created_at", "conditions_logic",
+			"is_system", "system_type", "trigger_event", "stop_on_match", "apply_retroactively",
+			"last_evaluated_at", "last_matched_count", "last_warning_at", "last_warning_code", "version", "updated_at",
+		},
+		hidden: []string{"conditions", "condition_groups", "actions", "branches", "last_warning_message", "gear_delivery_digest"},
+	},
+	"tags": {
+		shown: []string{
+			"id", "user_id", "name", "color", "text_color", "category", "is_system", "activity_count", "created_at",
+			"is_auto", "description", "conditions_logic", "lat", "lng", "has_automation", "cover_file_id", "system_code",
+		},
+		hidden: []string{"conditions", "condition_groups"},
+	},
+	"osm_import_regions": {
+		shown: []string{
+			"region_id", "label", "continent", "imported_at", "pbf_date", "pbf_size_bytes", "import_duration_s",
+			"categories", "status", "last_sequence_number", "data_date", "last_updated_at", "update_duration_s",
+		},
+		hidden: []string{"pbf_path", "replication_url"},
+	},
+}
+
+// SQLColumnShown reports whether free queries read a column of one of their
+// tables. It knows only the columns sqlLimitedTables leaves out.
+func SQLColumnShown(table, column string) bool {
+	limited, ok := sqlLimitedTables[table]
+	return !ok || slices.Contains(limited.shown, column)
 }
 
 // limitSQLColumns returns the query as it is executed: every table of
 // sqlLimitedTables that sql names is covered by a selection of the same name
-// with only the shown columns. A name of the selection reaches the table in no
-// other way, since a schema-qualified name does not pass ValidateSQL. So the
+// with only the shown columns. A name in the query reaches the table in no
+// other way, since a schema-qualified name does not pass ValidateSQL. Functions
+// that read a table named in a value are not on the list of allowed ones. So the
 // hidden columns are missing from whole rows, positions and conversions as
 // well, and naming one fails like any unknown column, while a column the query
 // defines under such a name works.

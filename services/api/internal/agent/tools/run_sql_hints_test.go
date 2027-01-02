@@ -80,21 +80,24 @@ func TestSegmentSkillNamesRealColumns(t *testing.T) {
 	}
 }
 
-// databaseColumns returns every "table.column" of the installed schema.
+// databaseColumns returns every "table.column" of the installed schema that
+// free queries do not leave out.
 func databaseColumns(t *testing.T) map[string]bool {
 	t.Helper()
-	rows, err := testdb.Open(t).Query(t.Context(), `SELECT table_name || '.' || column_name FROM information_schema.columns WHERE table_schema = 'public'`)
+	rows, err := testdb.Open(t).Query(t.Context(), `SELECT table_name::text, column_name::text FROM information_schema.columns WHERE table_schema = 'public'`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
 	out := map[string]bool{}
 	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
+		var table, column string
+		if err := rows.Scan(&table, &column); err != nil {
 			t.Fatal(err)
 		}
-		out[name] = true
+		if agent.SQLColumnShown(table, column) {
+			out[table+"."+column] = true
+		}
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
