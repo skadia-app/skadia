@@ -20,6 +20,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -374,5 +375,33 @@ func TestClosedPhotoQuestionIsAConflict(t *testing.T) {
 	}
 	if rec := discard(other); rec.Code != http.StatusNoContent {
 		t.Errorf("other item, discard once it is done = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// The user leaves the page while the photo waits for another import.
+func TestAbortedUploadDoesNotStayInProgress(t *testing.T) {
+	q := newPhotoQuestions(t)
+	other, err := q.fixture.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Rollback(t.Context()) //nolint:errcheck
+	if _, err := other.Exec(t.Context(), `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "activity_photo_dedup:"+q.user); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(q.ctx)
+	defer cancel()
+	done := make(chan mediaUploadResult, 1)
+	go func() {
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/upload/media", nil)
+		done <- q.h.processMediaImage(req, q.user, "synthetic.jpg", "image/jpeg", jpegPatternTestImage(t, 48, 48, 90))
+	}()
+	testdb.WaitForResult(t, t.Context(), q.fixture, `SELECT EXISTS (SELECT FROM import_log WHERE user_id = $1 AND file_hash IS NOT NULL)`, q.user)
+	cancel()
+	if result := <-done; result.Status != "error" {
+		t.Errorf("upload = %+v, want an error", result)
+	}
+	if got := q.text(`SELECT status FROM import_log WHERE user_id = $1`, q.user); got != "error" {
+		t.Errorf("import log = %s, want error", got)
 	}
 }
