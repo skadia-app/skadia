@@ -8,8 +8,8 @@ import (
 
 // activityListFilter returns the filters of the activity list. Sports, gear and
 // the properties electric, indoor and virtual have to fit one and the same unit,
-// such as a leg of a multisport activity, and a tag may be at any recording, as
-// in the statistics. The other filters look at the listed activity alone.
+// such as a leg of a multisport activity, and a tag or a commute may be at any
+// recording, as in the statistics. The other filters look at the listed activity alone.
 func activityListFilter(filters model.ActivityFilters) OutingFilter {
 	var f OutingFilter
 	if len(filters.SportPredicates) > 0 {
@@ -27,6 +27,7 @@ func activityListFilter(filters model.ActivityFilters) OutingFilter {
 
 	f.AnyTag(filters.IncludeTags)
 	f.NoTag(filters.ExcludeTags)
+	f.Commute(filters.IsCommute)
 
 	// The activity-local date uses both started_at and timezone, so the
 	// (user_id, started_at) index can restrict the user but not the local date.
@@ -35,9 +36,6 @@ func activityListFilter(filters model.ActivityFilters) OutingFilter {
 	}
 	if filters.DateTo != "" {
 		f.Whole(activityLocalDateSQL("a") + " <= " + f.Arg(filters.DateTo) + "::date")
-	}
-	if filters.IsCommute != nil {
-		f.Whole("a.is_commute = " + f.Arg(*filters.IsCommute))
 	}
 	if filters.HasGPS != nil {
 		f.Whole("a.has_gps = " + f.Arg(*filters.HasGPS))

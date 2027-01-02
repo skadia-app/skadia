@@ -169,41 +169,43 @@ func TestBuildQueryActivitiesSQLSupportsDateMaxDistanceAndTag(t *testing.T) {
 }
 
 func TestActivitySelectionDefaultsToBoundedRecentWindow(t *testing.T) {
-	plan, err := buildActivitySelectionPlan("user-1", activitySelectionCriteria{SportType: "running"}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC), ownRecording)
+	selection, err := prepareActivitySelection(activitySelectionCriteria{SportType: "running"}, fixedAgentToolDay)
 	if err != nil {
 		t.Fatal(err)
 	}
+	plan := selection.plan("user-1")
 	where := strings.Join(plan.Conditions, " AND ")
-	if !strings.Contains(where, "a.user_id = $1") || !strings.Contains(where, "a.started_at >= $2") {
+	if !strings.Contains(where, "a.user_id = $1") || !strings.Contains(where, "local_day >= $2::date") {
 		t.Fatalf("selection did not apply default date bound:\n%s", where)
 	}
-	if got := plan.CriteriaForResponse["default_days_applied"]; got != true {
+	if got := selection.criteria["default_days_applied"]; got != true {
 		t.Fatalf("default_days_applied = %#v, want true", got)
 	}
-	if got := plan.CriteriaForResponse["days"]; got != defaultActivitySelectionDays {
+	if got := selection.criteria["days"]; got != defaultActivitySelectionDays {
 		t.Fatalf("days = %#v, want %d", got, defaultActivitySelectionDays)
 	}
-	if !reflect.DeepEqual(plan.Params[:2], []any{"user-1", dateOnly(2026, 4, 12)}) {
-		t.Fatalf("params prefix = %#v", plan.Params[:2])
+	if !reflect.DeepEqual(plan.Params[:3], []any{"user-1", "2026-04-13", "2026-05-12"}) {
+		t.Fatalf("params prefix = %#v", plan.Params[:3])
 	}
 }
 
 func TestActivitySelectionResolvesNaturalSportQuery(t *testing.T) {
-	plan, err := buildActivitySelectionPlan("user-1", activitySelectionCriteria{
+	selection, err := prepareActivitySelection(activitySelectionCriteria{
 		SportQuery: "last swim",
 		Days:       new(365),
-	}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC), ownRecording)
+	}, fixedAgentToolDay)
 	if err != nil {
 		t.Fatal(err)
 	}
+	plan := selection.plan("user-1")
 	where := strings.Join(plan.Conditions, " AND ")
-	if !strings.Contains(where, "a.sport_type = $3") {
+	if !strings.Contains(where, "a.sport_type = $4") {
 		t.Fatalf("selection did not add sport_type filter:\n%s", where)
 	}
-	if got := plan.Params[2]; got != "swimming" {
+	if got := plan.Params[3]; got != "swimming" {
 		t.Fatalf("sport_type param = %#v, want swimming", got)
 	}
-	if got := plan.CriteriaForResponse["sport_query"]; got != "last swim" {
+	if got := selection.criteria["sport_query"]; got != "last swim" {
 		t.Fatalf("sport_query response = %#v, want original query", got)
 	}
 }
@@ -263,11 +265,11 @@ func TestStatisticsResolveNaturalSportQueryAndDefaultPeriod(t *testing.T) {
 }
 
 func TestActivitySelectionRejectsConflictingNaturalSportQuery(t *testing.T) {
-	_, err := buildActivitySelectionPlan("user-1", activitySelectionCriteria{
+	_, err := prepareActivitySelection(activitySelectionCriteria{
 		SportQuery: "last swim",
 		SportType:  "running",
 		Days:       new(365),
-	}, time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC), ownRecording)
+	}, fixedAgentToolDay)
 	if err == nil || !strings.Contains(err.Error(), "sport_query conflicts with sport_type") {
 		t.Fatalf("err = %v, want sport_query conflict", err)
 	}
@@ -310,7 +312,7 @@ func TestActivityToolsCountMergedRecordingsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	summits := queryGeoFeaturesArgs{FeatureType: "summit"}
-	places, err := buildGeoVisitsSQL(userID, summits, now)
+	places, err := fixturePlaces(userID, summits, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,14 +324,14 @@ func TestActivityToolsCountMergedRecordingsOnce(t *testing.T) {
 		t.Fatalf("geo features = %v, err = %v; want one visit", rows, err)
 	}
 	summits.ActivityIDs = []string{source}
-	places, err = buildGeoVisitsSQL(userID, summits, now)
+	places, err = fixturePlaces(userID, summits, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if rows, err := queryRowsForUser(ctx, deps, userID, places.listSQL(summits), places.params...); err != nil || len(rows) != 1 {
 		t.Fatalf("geo features of a named activity = %v, err = %v; want its visit", rows, err)
 	}
-	routesSQL, params, _, err := buildSearchRoutesSQL(userID, searchRoutesArgs{}, now)
+	routesSQL, params, err := fixtureRoutes(userID, searchRoutesArgs{}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -868,11 +870,11 @@ func TestAssistantSelectsVisibleActivities(t *testing.T) {
 	sql, _, _, err := buildQueryActivitiesSQL("user-1", queryActivitiesArgs{}, now)
 	_, where, _ := strings.Cut(sql, " WHERE a.user_id = $1 AND local_day")
 	check("search", where, err)
-	plan, err := buildActivitySelectionPlan("user-1", activitySelectionCriteria{}, now, ownRecording)
+	selection, err := prepareActivitySelection(activitySelectionCriteria{}, fixedAgentToolDay)
 	if err != nil {
 		t.Fatal(err)
 	}
-	check("selection for write tools", strings.Join(plan.Conditions, " AND "), nil)
+	check("selection for write tools", strings.Join(selection.plan("user-1").Conditions, " AND "), nil)
 }
 
 // The sums of the assistant follow the statistics, also with the rights of its

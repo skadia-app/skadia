@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
@@ -153,11 +154,16 @@ func executeQueryActivityTerrainSummary(ctx context.Context, deps *Deps, userID 
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode query_activity_terrain_summary args: %w", err)
 	}
-	sql, params, criteria, err := buildActivityTerrainSummarySQL(userID, args, time.Now().UTC())
+	selection, err := args.selection(accountToday(ctx, deps, userID))
 	if err != nil {
 		return nil, err
 	}
-	rows, err := queryActivityContextRows(ctx, deps, userID, sql, params...)
+	var rows []map[string]any
+	err = withStatistics(ctx, deps, userID, func(tx pgx.Tx, cal database.OutingCalendar) error {
+		sql, params := buildActivityTerrainSummarySQL(userID, args, selection, cal)
+		rows, err = statisticsRows(ctx, tx, sql, params)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +173,7 @@ func executeQueryActivityTerrainSummary(ctx context.Context, deps *Deps, userID 
 	return map[string]any{
 		"activities": rows,
 		"count":      len(rows),
-		"criteria":   criteria,
+		"criteria":   selection.criteria,
 		"status":     terrainSummaryStatus(rows),
 	}, nil
 }
@@ -214,7 +220,8 @@ func overlayTerrainGradeStats(ctx context.Context, deps *Deps, rows []map[string
 	return nil
 }
 
-func buildActivityTerrainSummarySQL(userID string, args queryActivityTerrainSummaryArgs, now time.Time) (string, []any, map[string]any, error) {
+// selection bounds the local day of each recording, like the list of activities.
+func (args queryActivityTerrainSummaryArgs) selection(today func() (time.Time, error)) (activitySelection, error) {
 	criteria := activitySelectionCriteria{
 		SportQuery:  args.SportQuery,
 		SportType:   args.SportType,
@@ -232,26 +239,28 @@ func buildActivityTerrainSummarySQL(userID string, args queryActivityTerrainSumm
 	if args.ActivityID != "" {
 		parsed, err := uuid.Parse(args.ActivityID)
 		if err != nil {
-			return "", nil, nil, agent.ToolInputError("activity_id must be a UUID")
+			return activitySelection{}, agent.ToolInputError("activity_id must be a UUID")
 		}
 		criteria.ActivityIDs = []string{parsed.String()}
 		criteria.AllHistory = true
 	}
-	plan, err := buildActivitySelectionPlan(userID, criteria, now, ownRecording)
-	if err != nil {
-		return "", nil, nil, err
-	}
+	w, err := prepareWindow(criteria, defaultActivitySelectionDays, today)
+	return activitySelection{activityWindow: w}, err
+}
+
+func buildActivityTerrainSummarySQL(userID string, args queryActivityTerrainSummaryArgs, selection activitySelection, cal database.OutingCalendar) (string, []any) {
+	plan := selection.plan(userID)
 	limit := clampIntPtr(args.Limit, 10, 1, 50)
 	sql := `WITH selected AS (
-	SELECT a.id, ` + titleColumns(plan.TitlePattern, "") + `, a.sport_type, a.sub_type, a.started_at,
+	SELECT a.id, ` + titleColumns(plan.TitlePattern, "") + `, a.sport_type, a.sub_type, a.started_at, local_day,
 	       ` + activityMeasures + ", " + activityDescent + `, a.min_elevation_m, a.max_elevation_m,
 	       a.avg_grade_pct, a.avg_pos_grade_pct, a.avg_neg_grade_pct, a.max_pos_grade_pct, a.max_neg_grade_pct
-	FROM activities a ` + activityNetJoin + `
+	FROM activities a ` + activityNetJoin + cal.RecordingDayJoinSQL(&plan.Params) + `
 	WHERE ` + strings.Join(plan.Conditions, " AND ") + fmt.Sprintf(`
 	ORDER BY a.started_at DESC NULLS LAST, a.id
 	LIMIT %d
 )
-SELECT s.id::text AS activity_id, s._title, s._matched_title, s.sport_type, s.sub_type, s.started_at,
+SELECT s.id::text AS activity_id, s._title, s._matched_title, s.sport_type, s.sub_type, s.started_at, to_char(s.local_day, 'YYYY-MM-DD') AS local_date,
        s.distance_m, s.distance_m_with_lifts, s.elevation_gain_m, s.elevation_gain_m_with_lifts,
        s.elevation_loss_m, s.elevation_loss_m_with_lifts, s.min_elevation_m, s.max_elevation_m,
        s.avg_grade_pct, s.avg_pos_grade_pct, s.avg_neg_grade_pct, s.max_pos_grade_pct, s.max_neg_grade_pct,
@@ -287,7 +296,7 @@ SELECT s.id::text AS activity_id, s._title, s._matched_title, s.sport_type, s.su
          'note', 'noise and traffic are not stored per activity in activity_enrichments'
        ) AS data_status
 FROM selected s`, limit)
-	return sql, plan.Params, plan.CriteriaForResponse, nil
+	return sql, plan.Params
 }
 
 func liveWeatherConfigFromEnv() liveWeatherConfig {
@@ -473,10 +482,6 @@ func timeFromAny(value any) (time.Time, bool) {
 	default:
 		return time.Time{}, false
 	}
-}
-
-func queryActivityContextRows(ctx context.Context, deps *Deps, userID, sql string, args ...any) ([]map[string]any, error) {
-	return queryRowsForUser(ctx, deps, userID, sql, args...)
 }
 
 func terrainSummaryStatus(rows []map[string]any) string {

@@ -235,7 +235,7 @@ func executeGetActivityDetail(ctx context.Context, deps *Deps, userID string, ra
 func buildActivityDetailSQL(userID string, args recordingArgs, cal database.OutingCalendar) (string, []any) {
 	params := []any{userID, args.id, enrichment.WeatherConditionLabels()}
 	sectionColumn, sectionJoin := detailSectionSQL(args.Section)
-	sql := "SELECT " + activityRowColumns("", "") + ", a.sport_type, a.sub_type, a.is_electric, a.is_indoor, a.is_virtual, a.is_commute, a.started_at, a.elapsed_time_s, a.moving_time_s, a.timer_time_s, " +
+	sql := "SELECT " + activityRowColumns("", "") + ", a.sport_type, a.sub_type, a.is_electric, a.is_indoor, a.is_virtual, " + commuteColumn(nil) + ", a.started_at, a.elapsed_time_s, a.moving_time_s, a.timer_time_s, " +
 		activityMeasures + ", " + excludedFromStatsSQL + `,
 		to_char(local_day, 'YYYY-MM-DD') AS local_date, a.visibility, whole.id::text AS parent_id,
 		a.is_group_secondary, whole.is_group_secondary AS parent_secondary,

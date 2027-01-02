@@ -126,6 +126,18 @@ func TestCommuteFilterIsTheSameInEveryTool(t *testing.T) {
 			}
 		}
 	}
+	// So do rows without the filter.
+	for _, row := range read(seed.UserID, "query_activities", `{"days":36500,"limit":50}`)["activities"].([]map[string]any) {
+		want := slices.ContainsFunc(listed["true"], func(name string) bool { return id[name] == row["id"] })
+		if sport, _ := row["sport"].(string); strings.Contains(sport, "commute") != want {
+			t.Errorf("list without the filter: %v, want commute %v", row, want)
+		}
+	}
+	for name, want := range map[string]bool{"ride": true, "walk": true, "triathlon bike": true, "skiing": false, "duathlon run 1": false} {
+		if got := read(seed.UserID, "get_activity_detail", `{"activity_id":"`+id[name]+`"}`)["activity"].(map[string]any)["is_commute"]; got != want {
+			t.Errorf("details of %s: commute %v, want %v", name, got, want)
+		}
+	}
 	// The source of a fusion is found by its id only and goes by its own flag.
 	exec(`UPDATE activities SET is_commute = true WHERE id = $1`, id["source"])
 	for want, count := range map[string]int{"true": 1, "false": 0} {

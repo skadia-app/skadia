@@ -41,11 +41,11 @@ func visibleUnlessNamed(conditions []string, named bool) []string {
 	return append(conditions, database.VisibleActivitySQL())
 }
 
-// commuteColumn is the value is_commute of a listed recording a. A filter knows
-// more than the flag of the recording, so its rows have the value it asked for.
+// commuteColumn is the value is_commute of a listed recording a of the user $1, by
+// the rule of the filter on commutes. Rows such a filter selected have its value.
 func commuteColumn(filter *bool) string {
 	if filter == nil {
-		return "a.is_commute"
+		return database.CommuteSQL(true) + " AS is_commute"
 	}
 	return fmt.Sprintf("%t AS is_commute", *filter)
 }
@@ -112,7 +112,7 @@ func normalizeAgentCountryCodes(in []string) []string {
 // applySegmentEffortFilters limits the efforts se. The dates are those of local_day,
 // the day shown for an effort (OutingCalendar.RecordingDaySQL).
 func applySegmentEffortFilters(conditions []string, params []any, filters SegmentEffortFilters) ([]string, []any) {
-	conditions, params = activityWindow{dates: filters.Dates}.dayConditions(conditions, params)
+	conditions, params = dayConditions(filters.Dates, conditions, params)
 	if filters.SportType != "" {
 		params = append(params, filters.SportType)
 		conditions = append(conditions, fmt.Sprintf("se.sport_type = $%d", len(params)))

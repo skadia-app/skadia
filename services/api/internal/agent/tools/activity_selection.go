@@ -75,7 +75,6 @@ type activitySelectionCriteria struct {
 	IsCommute         *bool    `json:"is_commute,omitempty"`
 	CountryCodes      []string `json:"country_codes,omitempty"`
 	AllHistory        bool     `json:"all_history,omitempty"`
-	dates             activityDates
 	gear              uuid.UUID
 	statisticsRead    bool
 	matchEmptySubtype bool
@@ -87,9 +86,8 @@ type previewActivitySelectionArgs struct {
 }
 
 type activitySelectionPlan struct {
-	CriteriaForResponse map[string]any
-	Conditions          []string
-	Params              []any
+	Conditions []string
+	Params     []any
 	// OwnTag is the condition that the activity itself has the tag of the criteria,
 	// empty without one.
 	OwnTag       string
@@ -233,7 +231,7 @@ func (s activitySelection) plan(userID string) *activitySelectionPlan {
 		params = append(params, s.filters.ActivityIDs)
 		conditions = append(conditions, fmt.Sprintf("a.id = ANY($%d::uuid[])", len(params)))
 	}
-	conditions, params = s.dayConditions(conditions, params)
+	conditions, params = dayConditions(s.dates, conditions, params)
 	return recordingFilters(s.filters, ownRecording, conditions, params)
 }
 
@@ -394,33 +392,10 @@ const (
 	wholeOuting
 )
 
-// buildActivitySelectionPlan selects the activities a search finds: every
-// visible one, also those left out of the statistics, a multisport activity and
-// each of its legs on their own. For sums see activityOutingFilter, for the
-// recordings of a change activitySelection.
-func buildActivitySelectionPlan(userID string, criteria activitySelectionCriteria, now time.Time, scope recordingScope) (*activitySelectionPlan, error) {
-	normalized, err := normalizeActivitySelectionCriteria(criteria)
-	if err != nil {
-		return nil, err
-	}
-	conditions := []string{"a.user_id = $1"}
-	params := []any{userID}
-
-	if len(normalized.ActivityIDs) > 0 {
-		params = append(params, normalized.ActivityIDs)
-		conditions = append(conditions, fmt.Sprintf("a.id::text = ANY($%d)", len(params)))
-	}
-	period, defaultDaysApplied := resolveActivityPeriod(&normalized, now, defaultActivitySelectionDays)
-	for _, bound := range period {
-		params = append(params, bound.at)
-		conditions = append(conditions, fmt.Sprintf("a.started_at %s $%d", bound.operator, len(params)))
-	}
-
-	plan := recordingFilters(normalized, scope, conditions, params)
-	plan.CriteriaForResponse = activitySelectionCriteriaResponse(normalized, defaultDaysApplied)
-	return plan, nil
-}
-
+// recordingFilters selects the activities a search finds: every visible one, also
+// those left out of the statistics, a multisport activity and each of its legs on
+// their own. For sums see activityOutingFilter, for the recordings of a change
+// activitySelection.
 func recordingFilters(normalized activitySelectionCriteria, scope recordingScope, conditions []string, params []any) *activitySelectionPlan {
 	conditions, params = applyActivityFilters(conditions, params, ActivityFilters{
 		TableAlias:        "a",
@@ -480,23 +455,6 @@ func taggedActivitySQL(name string) string {
 		" WHERE t.user_id = $1 AND lower(t.name) = lower(" + name + "))"
 }
 
-// periodBound limits the start of an activity.
-type periodBound struct {
-	operator string
-	at       time.Time
-}
-
-// resolveActivityPeriod returns the limits of the criteria on the start. Without
-// any it sets the default number of days, unless activities are named or the
-// whole history is wanted.
-func resolveActivityPeriod(criteria *activitySelectionCriteria, now time.Time, defaultDays int) (bounds []periodBound, defaultDaysApplied bool) {
-	defaultDaysApplied = criteria.applyPeriodDefault(defaultDays)
-	if criteria.Days != nil {
-		bounds = append(bounds, periodBound{">=", sinceDate(now.UTC(), *criteria.Days)})
-	}
-	return criteria.dates.bounds(bounds), defaultDaysApplied
-}
-
 func (criteria *activitySelectionCriteria) applyPeriodDefault(defaultDays int) bool {
 	hasExplicitTimeBound := criteria.Days != nil || criteria.DateFrom != "" || criteria.DateTo != ""
 	if hasExplicitTimeBound {
@@ -506,63 +464,6 @@ func (criteria *activitySelectionCriteria) applyPeriodDefault(defaultDays int) b
 		return true
 	}
 	return false
-}
-
-// Place and segment searches retain a lower bound even with only an end date.
-func (dates activityDates) withDefaultStart(now time.Time, days int) []periodBound {
-	if dates.start == nil {
-		dates.start = new(sinceDate(now, days))
-	}
-	return dates.bounds(nil)
-}
-
-func (dates activityDates) bounds(bounds []periodBound) []periodBound {
-	if dates.start != nil {
-		bounds = append(bounds, periodBound{">=", *dates.start})
-	}
-	if dates.end != nil {
-		bounds = append(bounds, periodBound{"<", dates.end.AddDate(0, 0, 1)})
-	}
-	return bounds
-}
-
-type activityDates struct {
-	start, end *time.Time
-}
-
-func parseRecordingDates(start, end string) (activityDates, error) {
-	parse := func(value, field string) (*time.Time, error) {
-		value = strings.TrimSpace(value)
-		if value == "" {
-			return nil, nil
-		}
-		date, err := parseDateOnly(value)
-		if err != nil {
-			return nil, agent.ToolInputError(field + " must be YYYY-MM-DD")
-		}
-		return &date, nil
-	}
-	from, err := parse(start, "date_from")
-	if err != nil {
-		return activityDates{}, err
-	}
-	to, err := parse(end, "date_to")
-	if err != nil {
-		return activityDates{}, err
-	}
-	if from != nil && to != nil && from.After(*to) {
-		return activityDates{}, agent.ToolInputError("date_to precedes date_from")
-	}
-	return activityDates{from, to}, nil
-}
-
-func normalizeActivitySelectionCriteria(criteria activitySelectionCriteria) (activitySelectionCriteria, error) {
-	c, err := normalizeActivityFilters(criteria)
-	if err != nil {
-		return c, err
-	}
-	c.dates, err = parseRecordingDates(c.DateFrom, c.DateTo)
-	return c, err
 }
 
 func validateDistanceBound(field string, km *float64) error {

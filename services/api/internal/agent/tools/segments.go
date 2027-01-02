@@ -10,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
-	"github.com/skadia-app/skadia/services/api/internal/calendar"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
@@ -63,8 +62,7 @@ func executeQuerySegments(ctx context.Context, deps *Deps, userID string, raw js
 	if err != nil {
 		return nil, err
 	}
-	today := func() (time.Time, error) { return statisticsToday(ctx, deps, userID) }
-	return querySegments(ctx, pool, userID, today, args)
+	return querySegments(ctx, pool, userID, accountToday(ctx, deps, userID), args)
 }
 
 func querySegments(ctx context.Context, pool *pgxpool.Pool, userID string, today func() (time.Time, error), args querySegmentsArgs) (map[string]any, error) {
@@ -130,7 +128,7 @@ func readSegments(ctx context.Context, tx pgx.Tx, userID string, args querySegme
 // effortFilters limits a call without a start to the last days, today included,
 // as in the list of activities.
 func (args querySegmentsArgs) effortFilters(today func() (time.Time, error)) (SegmentEffortFilters, error) {
-	criteria, err := normalizeActivitySelectionCriteria(activitySelectionCriteria{
+	criteria, err := normalizeActivityFilters(activitySelectionCriteria{
 		SportQuery: args.SportQuery,
 		SportType:  args.SportType,
 		SubType:    args.SubType,
@@ -138,26 +136,13 @@ func (args querySegmentsArgs) effortFilters(today func() (time.Time, error)) (Se
 		IsIndoor:   args.IsIndoor,
 		IsVirtual:  args.IsVirtual,
 		IsCommute:  args.IsCommute,
-		DateFrom:   args.DateFrom,
-		DateTo:     args.DateTo,
 	})
 	if err != nil {
 		return SegmentEffortFilters{}, err
 	}
-	dates := calendar.Range{From: criteria.DateFrom, To: criteria.DateTo}
-	if dates.From == "" {
-		day, err := today()
-		if err != nil {
-			return SegmentEffortFilters{}, err
-		}
-		window, err := calendar.LastDays(day, args.days())
-		if err != nil {
-			return SegmentEffortFilters{}, agent.ToolInputError(err.Error())
-		}
-		dates.From = window.From
-		if dates.To == "" {
-			dates.To = window.To
-		}
+	dates, err := periodWithStart(args.DateFrom, args.DateTo, args.days(), today)
+	if err != nil {
+		return SegmentEffortFilters{}, err
 	}
 	return SegmentEffortFilters{
 		SportType:     criteria.SportType,

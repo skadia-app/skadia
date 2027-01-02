@@ -103,20 +103,14 @@ func executeResolveEntity(ctx context.Context, deps *Deps, userID string, raw js
 		return nil, fmt.Errorf("decode resolve_entity args: %w", err)
 	}
 	limit := boundedLimit(args.Limit, 10, 20)
-	query := "%" + database.EscapeLike(strings.TrimSpace(args.Query)) + "%"
+	name := strings.TrimSpace(args.Query)
+	query := "%" + database.EscapeLike(name) + "%"
 	var sql string
 	var params []any
 	switch args.EntityType {
 	case "activity":
-		sql = `
-			SELECT a.id::text, ` + titleColumns("$2", "") + `, 'activity' AS entity_type,
-			       a.started_at, a.sport_type, ` + activityDistance + `
-			FROM activities a ` + activityNetJoin + `
-			WHERE a.user_id = $1 AND ` + ownTitleMatches("$2") + `
-			  AND ` + database.VisibleActivitySQL() + `
-			ORDER BY a.started_at DESC
-			LIMIT $3`
-		params = []any{userID, query, limit}
+		rows, err := resolveActivity(ctx, deps, userID, query, limit)
+		return entityMatches(args.EntityType, name, rows), err
 	case "gear":
 		sql = `
 			SELECT id::text, name, 'gear' AS entity_type, type, status, is_retired, ` + workshop.ProposalStatusSQL("") + ` AS review_status
@@ -157,19 +151,43 @@ func executeResolveEntity(ctx context.Context, deps *Deps, userID string, raw js
 	if err != nil {
 		return nil, err
 	}
-	if args.EntityType == "activity" {
-		for _, row := range rows {
-			row["name"] = row["title"]
-			if row["name"] == "" {
-				row["name"] = row["sport_type"]
-			}
-			delete(row, "title")
-		}
-	}
 	if args.EntityType == "gear" {
 		dropMissingProposal(rows...)
 	}
-	return map[string]any{"entity_type": args.EntityType, "query": strings.TrimSpace(args.Query), "matches": rows, "count": len(rows)}, nil
+	return entityMatches(args.EntityType, name, rows), nil
+}
+
+func entityMatches(entityType, query string, rows []map[string]any) map[string]any {
+	return map[string]any{"entity_type": entityType, "query": query, "matches": rows, "count": len(rows)}
+}
+
+func resolveActivity(ctx context.Context, deps *Deps, userID, pattern string, limit int) ([]map[string]any, error) {
+	params := []any{userID, pattern, limit}
+	var rows []map[string]any
+	err := withStatistics(ctx, deps, userID, func(tx pgx.Tx, cal database.OutingCalendar) error {
+		localDay := cal.RecordingDayJoinSQL(&params)
+		var err error
+		rows, err = statisticsRows(ctx, tx, `
+			SELECT a.id::text, `+titleColumns("$2", "")+`, 'activity' AS entity_type,
+			       a.started_at, to_char(local_day, 'YYYY-MM-DD') AS local_date, a.sport_type, `+activityDistance+`
+			FROM activities a `+activityNetJoin+localDay+`
+			WHERE a.user_id = $1 AND `+ownTitleMatches("$2")+`
+			  AND `+database.VisibleActivitySQL()+`
+			ORDER BY a.started_at DESC
+			LIMIT $3`, params)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		row["name"] = row["title"]
+		if row["name"] == "" {
+			row["name"] = row["sport_type"]
+		}
+		delete(row, "title")
+	}
+	return rows, nil
 }
 
 func resolveSegmentEntitySQL() string {

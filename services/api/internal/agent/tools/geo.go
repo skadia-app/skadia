@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/calendar"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/osm/pois"
@@ -149,14 +150,16 @@ func executeQueryGeoFeatures(ctx context.Context, deps *Deps, userID string, raw
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode query_geo_features args: %w", err)
 	}
-	query, err := buildGeoVisitsSQL(userID, args, time.Now().UTC())
+	selection, err := args.selection(accountToday(ctx, deps, userID))
 	if err != nil {
 		return nil, err
 	}
+	var query geoVisits
 	var totalCount int64
 	var rows []map[string]any
 	var grouped []map[string]any
-	if err := withReadonlyUserTx(ctx, deps, userID, func(tx pgx.Tx) error {
+	if err := withStatistics(ctx, deps, userID, func(tx pgx.Tx, cal database.OutingCalendar) error {
+		query = buildGeoVisitsSQL(userID, selection, cal)
 		if err := tx.QueryRow(ctx, query.countSQL(), query.params...).Scan(&totalCount); err != nil {
 			return err
 		}
@@ -228,25 +231,23 @@ func executeSearchTrailsByDifficulty(ctx context.Context, deps *Deps, _ string, 
 
 // geoVisits is a query for the places of a question. with is WITH and the common
 // table expressions, of which the last is visits: name, category, ele, duration_s,
-// lat, lng, started_at, the columns of geoActivityColumns and geoPlaceSQL.
+// lat, lng, started_at, local_day, the columns of geoActivityColumns and geoPlaceSQL.
 type geoVisits struct {
 	with        string
 	params      []any
 	featureType string
 }
 
-// buildGeoVisitsSQL selects the places. Without named activities a place counts
-// once per outing, as in the summit collection of the app: the title and the date
-// are those of the outing, the sport and the other values those of the recording
-// that has the place. If several of the selected ones do, the primary with its legs
-// goes first. Named activities are shown with their own places, as they are.
-func buildGeoVisitsSQL(userID string, args queryGeoFeaturesArgs, now time.Time) (geoVisits, error) {
-	query := geoVisits{params: []any{userID}, featureType: mappedGeoFeatureType(args.FeatureType)}
-	arg := func(value any) string {
-		query.params = append(query.params, value)
-		return "$" + strconv.Itoa(len(query.params))
-	}
-	criteria, err := normalizeActivitySelectionCriteria(activitySelectionCriteria{
+// geoSelection is a checked question for places.
+type geoSelection struct {
+	queryGeoFeaturesArgs
+	filters activitySelectionCriteria
+	dates   calendar.Range
+	named   []uuid.UUID
+}
+
+func (args queryGeoFeaturesArgs) selection(today func() (time.Time, error)) (geoSelection, error) {
+	filters, err := normalizeActivityFilters(activitySelectionCriteria{
 		SportQuery:   args.SportQuery,
 		SportType:    args.SportType,
 		SubType:      args.SubType,
@@ -255,48 +256,60 @@ func buildGeoVisitsSQL(userID string, args queryGeoFeaturesArgs, now time.Time) 
 		IsVirtual:    args.IsVirtual,
 		IsCommute:    args.IsCommute,
 		CountryCodes: args.CountryCodes,
-		DateFrom:     args.DateFrom,
-		DateTo:       args.DateTo,
 	})
 	if err != nil {
-		return geoVisits{}, err
+		return geoSelection{}, err
 	}
-	var limits []string
-	for _, bound := range criteria.dates.withDefaultStart(now, clampIntPtr(args.Days, 365, 1, 36500)) {
-		limits = append(limits, "w.started_at "+bound.operator+" "+arg(bound.at))
+	selection := geoSelection{queryGeoFeaturesArgs: args, filters: filters}
+	for _, id := range args.ActivityIDs {
+		parsed, err := uuid.Parse(id)
+		if err != nil {
+			return geoSelection{}, agent.ToolInputError("activity_ids must be UUIDs")
+		}
+		selection.named = append(selection.named, parsed)
 	}
-	period := strings.Join(limits, " AND ")
+	selection.dates, err = periodWithStart(args.DateFrom, args.DateTo, clampIntPtr(args.Days, 365, 1, 36500), today)
+	return selection, err
+}
+
+// buildGeoVisitsSQL selects the places. Without named activities a place counts
+// once per outing, as in the summit collection of the app: the title and the date
+// are those of the outing, the sport and the other values those of the recording
+// that has the place. If several of the selected ones do, the primary with its legs
+// goes first. Named activities are shown with their own places, as they are. The
+// dates bound the local day the outing began, which is also the one shown.
+func buildGeoVisitsSQL(userID string, args geoSelection, cal database.OutingCalendar) geoVisits {
+	query := geoVisits{params: []any{userID}, featureType: mappedGeoFeatureType(args.FeatureType)}
+	arg := func(value any) string {
+		query.params = append(query.params, value)
+		return "$" + strconv.Itoa(len(query.params))
+	}
+	var outing []string
+	outing, query.params = dayConditions(args.dates, []string{"a.id = r.outing_id", "a.user_id = $1"}, query.params)
+	localDay := cal.RecordingDaySQL(&query.params)
 
 	recordings := database.PlaceRecordingsSQL("$1")
-	named := len(args.ActivityIDs) > 0
+	named := len(args.named) > 0
 	if named {
-		ids := make([]uuid.UUID, 0, len(args.ActivityIDs))
-		for _, id := range args.ActivityIDs {
-			parsed, err := uuid.Parse(id)
-			if err != nil {
-				return geoVisits{}, agent.ToolInputError("activity_ids must be UUIDs")
-			}
-			ids = append(ids, parsed)
-		}
-		recordings = `place_recordings AS (SELECT id AS activity_id, id AS outing_id FROM activities WHERE user_id = $1 AND id = ANY(` + arg(ids) + `::uuid[]))`
+		recordings = `place_recordings AS (SELECT id AS activity_id, id AS outing_id FROM activities WHERE user_id = $1 AND id = ANY(` + arg(args.named) + `::uuid[]))`
 	}
 
 	recording := []string{"a.id = r.activity_id", "a.user_id = $1"}
 	recording, query.params = applyActivityFilters(recording, query.params, ActivityFilters{
 		TableAlias:   "a",
-		SportType:    criteria.SportType,
-		SubType:      criteria.SubType,
-		IsElectric:   criteria.IsElectric,
-		IsIndoor:     criteria.IsIndoor,
-		IsVirtual:    criteria.IsVirtual,
-		IsCommute:    criteria.IsCommute,
-		CountryCodes: criteria.CountryCodes,
+		SportType:    args.filters.SportType,
+		SubType:      args.filters.SubType,
+		IsElectric:   args.filters.IsElectric,
+		IsIndoor:     args.filters.IsIndoor,
+		IsVirtual:    args.filters.IsVirtual,
+		IsCommute:    args.filters.IsCommute,
+		CountryCodes: args.filters.CountryCodes,
 	})
 	// An account can have hundreds of thousands of places, so the recordings are
 	// selected before their places are read. OFFSET 0 keeps the lookup per
 	// recording, as in database.PlacesOfSQL.
 	selected := `, selected AS MATERIALIZED (
-			SELECT r.activity_id, r.outing_id, w.started_at AS outing_started_at,
+			SELECT r.activity_id, r.outing_id, w.started_at AS outing_started_at, w.local_day AS outing_day,
 			       (a.id = r.outing_id OR a.parent_id = r.outing_id) IS TRUE AS of_primary, a.started_at AS recorded_at,
 			       COALESCE(a.sport_type, '') AS sport_type, COALESCE(a.sub_type, '') AS sub_type
 			FROM place_recordings r
@@ -304,7 +317,7 @@ func buildGeoVisitsSQL(userID string, args queryGeoFeaturesArgs, now time.Time) 
 				SELECT a.id, a.parent_id, a.started_at, a.sport_type, a.sub_type FROM activities a WHERE ` + strings.Join(recording, " AND ") + ` OFFSET 0
 			) a
 			CROSS JOIN LATERAL (
-				SELECT w.started_at FROM activities w WHERE w.id = r.outing_id AND ` + period + ` OFFSET 0
+				SELECT a.started_at, local_day FROM activities a ` + localDay + ` WHERE ` + strings.Join(outing, " AND ") + ` OFFSET 0
 			) w
 		), `
 
@@ -338,10 +351,10 @@ func buildGeoVisitsSQL(userID string, args queryGeoFeaturesArgs, now time.Time) 
 	query.with = `WITH ` + recordings + selected + places + `, visits AS (
 			SELECT ` + once + ` ` + values + `,
 			       p.outing_id::text AS activity_id, NULLIF(p.activity_id, p.outing_id)::text AS recorded_in_activity_id,
-			       p.outing_started_at::date AS activity_date, p.outing_started_at AS started_at, p.sport_type, p.sub_type
+			       to_char(p.outing_day, 'YYYY-MM-DD') AS activity_date, p.outing_day AS local_day, p.outing_started_at AS started_at, p.sport_type, p.sub_type
 			FROM ` + source + ranked + `
 		)`
-	return query, nil
+	return query
 }
 
 // geoPlaceKey are the columns of geoPlaceSQL that two visits of the same place
@@ -387,7 +400,7 @@ func (q geoVisits) groupsSQL(args queryGeoFeaturesArgs) string {
 	same := geoPlaceKey // recordings can name a place differently
 	switch args.groupBy() {
 	case "year":
-		label = "EXTRACT(YEAR FROM started_at)::text"
+		label = "EXTRACT(YEAR FROM local_day)::text"
 		same = label
 	case "sport":
 		label = "CASE WHEN sub_type = '' THEN sport_type ELSE sport_type || '/' || sub_type END"
@@ -415,11 +428,11 @@ func geoLimit(args queryGeoFeaturesArgs) int { return clampIntPtr(args.Limit, 20
 func geoRankOrder(orderBy string) string {
 	switch orderBy {
 	case "date":
-		return "activity_date DESC NULLS LAST"
+		return "started_at DESC NULLS LAST"
 	case "name":
 		return "name ASC NULLS LAST"
 	default:
-		return "ele DESC NULLS LAST, activity_date DESC NULLS LAST"
+		return "ele DESC NULLS LAST, started_at DESC NULLS LAST"
 	}
 }
 

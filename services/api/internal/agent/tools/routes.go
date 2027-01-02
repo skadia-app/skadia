@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/calendar"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
@@ -174,11 +176,16 @@ func executeSearchRoutes(ctx context.Context, deps *Deps, userID string, raw jso
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode search_routes args: %w", err)
 	}
-	sql, params, _, err := buildSearchRoutesSQL(userID, args, time.Now().UTC())
+	dates, err := args.period(accountToday(ctx, deps, userID))
 	if err != nil {
 		return nil, err
 	}
-	rows, err := queryRowsForUser(ctx, deps, userID, sql, params...)
+	var rows []map[string]any
+	err = withStatistics(ctx, deps, userID, func(tx pgx.Tx, cal database.OutingCalendar) error {
+		sql, params := buildSearchRoutesSQL(userID, args, dates, cal)
+		rows, err = statisticsRows(ctx, tx, sql, params)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -335,14 +342,26 @@ func (args searchRoutesArgs) locationCondition(index int) string {
 	}
 }
 
-func buildSearchRoutesSQL(userID string, args searchRoutesArgs, now time.Time) (string, []any, int, error) {
-	conditions := []string{"a.user_id = $1", "a.started_at >= $2"}
-	params := []any{userID, sinceDate(now, clampIntPtr(args.Days, 365, 1, 36500))}
+// period also rejects arguments the query cannot use.
+func (args searchRoutesArgs) period(today func() (time.Time, error)) (calendar.Range, error) {
+	if args.LocationRole != "" && strings.TrimSpace(args.LocationName) == "" {
+		return calendar.Range{}, agent.ToolInputError("location_role requires location_name")
+	}
+	if id := strings.TrimSpace(args.ActivityID); id != "" {
+		if _, err := uuid.Parse(id); err != nil {
+			return calendar.Range{}, agent.ToolInputError("activity_id must be a UUID")
+		}
+	}
+	return periodWithStart("", "", clampIntPtr(args.Days, 365, 1, 36500), today)
+}
+
+// buildSearchRoutesSQL shows and selects the local day of each recording, like the
+// list of activities.
+func buildSearchRoutesSQL(userID string, args searchRoutesArgs, dates calendar.Range, cal database.OutingCalendar) (string, []any) {
+	conditions, params := dayConditions(dates, []string{"a.user_id = $1"}, []any{userID})
 	if strings.TrimSpace(args.LocationName) != "" {
 		params = append(params, "%"+database.EscapeLike(args.LocationName)+"%")
 		conditions = append(conditions, args.locationCondition(len(params)))
-	} else if args.LocationRole != "" {
-		return "", nil, 0, agent.ToolInputError("location_role requires location_name")
 	}
 	conditions, params = applyActivityFilters(conditions, params, ActivityFilters{
 		TableAlias:   "a",
@@ -354,21 +373,18 @@ func buildSearchRoutesSQL(userID string, args searchRoutesArgs, now time.Time) (
 		IsCommute:    args.IsCommute,
 		CountryCodes: args.CountryCodes,
 	})
-	conditions = visibleUnlessNamed(conditions, strings.TrimSpace(args.ActivityID) != "")
-	if strings.TrimSpace(args.ActivityID) != "" {
-		activityID, err := uuid.Parse(args.ActivityID)
-		if err != nil {
-			return "", nil, 0, agent.ToolInputError("activity_id must be a UUID")
-		}
+	// period has checked the ID. The database does not read every form that Parse accepts.
+	activityID, err := uuid.Parse(strings.TrimSpace(args.ActivityID))
+	conditions = visibleUnlessNamed(conditions, err == nil)
+	if err == nil {
 		params = append(params, activityID)
-		conditions = append(conditions, fmt.Sprintf("a.id = $%d", len(params)))
+		conditions = append(conditions, fmt.Sprintf("a.id = $%d::uuid", len(params)))
 	}
-	limit := clampIntPtr(args.Limit, 10, 1, 50)
-	sql := "SELECT " + activityRowColumns("", "") + ", a.sport_type, a.sub_type, a.is_electric, a.is_indoor, a.is_virtual, " + commuteColumn(args.IsCommute) + ", a.started_at::date AS date, " +
+	sql := "SELECT " + activityRowColumns("", "") + ", a.sport_type, a.sub_type, a.is_electric, a.is_indoor, a.is_virtual, " + commuteColumn(args.IsCommute) + ", to_char(local_day, 'YYYY-MM-DD') AS date, " +
 		liftValuesSQL("distance_km", "net.net_distance_m", "a.distance_m", distanceThresholdM, "ROUND((%s / 1000.0)::numeric, 1)::float8") + ", " +
 		activityAscent + " " +
-		"FROM activities a " + activityNetJoin + " WHERE " + strings.Join(conditions, " AND ") + fmt.Sprintf(" ORDER BY a.started_at DESC LIMIT %d", limit)
-	return sql, params, limit, nil
+		"FROM activities a " + activityNetJoin + cal.RecordingDayJoinSQL(&params) + " WHERE " + strings.Join(conditions, " AND ") + fmt.Sprintf(" ORDER BY a.started_at DESC LIMIT %d", clampIntPtr(args.Limit, 10, 1, 50))
+	return sql, params
 }
 
 func validLatLng(lat, lng float64) bool {
