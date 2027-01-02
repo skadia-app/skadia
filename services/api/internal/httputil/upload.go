@@ -47,6 +47,13 @@ func AcceptUpload(w http.ResponseWriter, r *http.Request) {
 	acceptUpload(w, r, defaultUploadLimits)
 }
 
+// AcceptUploadWithin applies the same progress deadlines to a shorter transfer.
+func AcceptUploadWithin(w http.ResponseWriter, r *http.Request, total time.Duration) {
+	limits := defaultUploadLimits
+	limits.total = min(limits.total, total)
+	acceptUpload(w, r, limits)
+}
+
 func acceptUpload(w http.ResponseWriter, r *http.Request, limits uploadLimits) {
 	if r.Body == nil || r.Body == http.NoBody {
 		return

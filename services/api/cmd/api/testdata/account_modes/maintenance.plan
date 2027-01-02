@@ -13,3 +13,5 @@ task system maintenance.shadowfs_reconcile changes=a:user_files,b:user_files
 task system maintenance.osm_required_indexes
 rows admin maintenance_done.sql
 task system maintenance.purge_deleted_users changes=b:activities,b:users
+# The plan uses no external access, so there are no files or entries to collect.
+task system agent.due

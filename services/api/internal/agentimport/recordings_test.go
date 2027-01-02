@@ -199,7 +199,7 @@ func TestUnusableFiles(t *testing.T) {
 	settings.Type, settings.TimeCreated = typedef.FileWorkout, morning
 	var long strings.Builder
 	long.WriteString("<trk><trkseg>")
-	for i := range maxPoints + 1 {
+	for i := range MaxRecordingPoints + 1 {
 		fmt.Fprintf(&long, `<trkpt lat="1" lon="2"><time>%s</time></trkpt>`, morning.Add(time.Duration(i)*time.Second).Format(time.RFC3339))
 	}
 	long.WriteString("</trkseg></trk>")
@@ -230,12 +230,12 @@ func TestUnusableFiles(t *testing.T) {
 		t.Errorf("good file: %+v, %d activities", got, e.activities())
 	}
 	// The header of a FIT file is enough to recognize it.
-	large := append([]byte("\x0e\x20\x00\x00\x00\x00\x00\x00.FIT"), make([]byte, maxUnpackedFIT)...)
-	if _, err := StoreFile(e.ctx, e.db, e.user, e.access, func(string) database.ImportRight { return nil }, large); !errors.Is(err, importdiag.ErrFileTooLarge) {
+	large := append([]byte("\x0e\x20\x00\x00\x00\x00\x00\x00.FIT"), make([]byte, MaxUnpackedFIT)...)
+	if _, err := StoreFile(e.ctx, e.db, e.user, e.access, func(string, int) database.ImportRight { return nil }, large); !errors.Is(err, importdiag.ErrFileTooLarge) {
 		t.Errorf("large FIT file: %v", err)
 	}
 	for _, content := range [][]byte{nil, []byte("text"), {0x1f, 0x8b, 1, 2}, []byte("<!-- <gpx> --><kml/>")} {
-		if _, err := StoreFile(e.ctx, e.db, e.user, e.access, func(string) database.ImportRight { return nil }, content); !errors.Is(err, importutil.ErrUnsupportedFormat) {
+		if _, err := StoreFile(e.ctx, e.db, e.user, e.access, func(string, int) database.ImportRight { return nil }, content); !errors.Is(err, importutil.ErrUnsupportedFormat) {
 			t.Errorf("%q was stored: %v", content, err)
 		}
 	}
@@ -391,7 +391,7 @@ func TestAbandonedAttemptImportsNothing(t *testing.T) {
 		state := func() (s string) {
 			e.read(`SELECT concat_ws(' ', (SELECT string_agg(row(o.*)::text, ',') FROM agent_import_origins o WHERE user_id = $1),
 				(SELECT string_agg(row(a.id, a.title, a.updated_at, a.import_pending_hash)::text, ',' ORDER BY a.id) FROM activities a WHERE user_id = $1),
-				(SELECT string_agg(row(l.status, l.activity_id)::text, ',' ORDER BY l.id) FROM import_log l WHERE user_id = $1 AND status <> 'processing'))`, &s, e.user)
+				(SELECT string_agg(row(l.status, l.activity_id)::text, ',' ORDER BY l.id) FROM import_log l WHERE user_id = $1))`, &s, e.user)
 			return s
 		}
 		before := state()
@@ -477,5 +477,75 @@ func TestRunWithoutRight(t *testing.T) {
 		if got := e.status("1"); got.State != database.ImportCancelled || e.activities() != 0 {
 			t.Errorf("granted %d times: %+v, %d activities", granted, got, e.activities())
 		}
+	}
+}
+
+func TestLateRecordingCompletion(t *testing.T) {
+	e := newEnv(t)
+	target := e.imported("1", ride(morning, "synthetic"), e.details(), database.ImportCreated).TargetID
+	e.exec(`UPDATE agent_import_origins SET end_reason='incomplete', attempts=$2 WHERE user_id=$1`, e.user, database.MaxImportAttempts)
+	e.exec(`DELETE FROM agent_files WHERE user_id=$1`, e.user)
+	e.exec(`UPDATE activities SET rule_unavailable_sources='{processing}' WHERE id=$1`, target)
+	if got := e.status("1"); got.State != database.ImportFinishing {
+		t.Errorf("before settling: %s", got.State)
+	}
+	visited := false
+	err := e.db.ForEachAgentImportAccount(e.t.Context(), func(_ context.Context, id string) error {
+		if id == e.user {
+			visited = true
+		}
+		return nil
+	})
+	if err != nil || !visited {
+		t.Fatalf("timer visits account: %t, %v", visited, err)
+	}
+	if got := e.run(); got.Tried != 0 {
+		t.Fatal("tried an exhausted entry")
+	}
+	var settled bool
+	e.read(`SELECT NOT ('processing'=ANY(rule_unavailable_sources)) FROM activities WHERE id=$1`, &settled, target)
+	if !settled || e.status("1").State != database.ImportCreated {
+		t.Fatal("late completion not settled")
+	}
+}
+
+func TestRecordingSlot(t *testing.T) {
+	slot := new(RecordingSlot)
+	if !slot.acquire() {
+		t.Fatal("first run refused")
+	}
+	slot.retain() // The reader is still running when the first account leaves.
+	slot.release()
+	service := Recordings{Slot: slot}
+	_, err := service.Run(t.Context(), "second", time.Now(), nil)
+	if skip, ok := errors.AsType[*tasks.SkippedError](err); !ok || skip.Final || skip.RetryAfter <= 0 {
+		t.Fatalf("second account lost its pending run: %v", err)
+	}
+	slot.release()
+	if !slot.acquire() {
+		t.Fatal("slot not returned when the reader finished")
+	}
+	slot.release()
+}
+
+func TestRecordingSlotRetriesOtherAccount(t *testing.T) {
+	a, b := newEnv(t), newEnv(t)
+	a.offer("first", ride(morning, "logbook"), database.ImportDetails{})
+	b.offer("second", ride(morning, "logbook"), database.ImportDetails{})
+	first, second := a.recordings(a.db), b.recordings(b.db)
+	first.Slot = new(RecordingSlot)
+	second.Slot = first.Slot
+	until := time.Now().Add(time.Minute)
+	var pending bool
+	_, err := first.Run(a.ctx, a.user, until, func(done, all int) {
+		_, err := second.Run(b.ctx, b.user, until, nil)
+		skip, ok := errors.AsType[*tasks.SkippedError](err)
+		pending = ok && !skip.Final && skip.RetryAfter > 0
+	})
+	if err != nil || !pending || b.status("second").State != database.ImportWaiting {
+		t.Fatalf("second run not pending: %v, %v", pending, err)
+	}
+	if result, err := second.Run(b.ctx, b.user, until, nil); err != nil || result.Tried != 1 || b.status("second").State != database.ImportCreated {
+		t.Fatalf("second run: %+v, %v", result, err)
 	}
 }

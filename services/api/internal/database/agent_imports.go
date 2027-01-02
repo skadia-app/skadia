@@ -45,15 +45,18 @@ func (s ImportState) Again() bool {
 	return s == "" || s == ImportSimilar || s == ImportFailed || s == ImportCancelled
 }
 
+var unsettledOriginSQL = `EXISTS (SELECT 1 FROM activities p WHERE p.user_id = o.user_id
+ AND (p.id = o.target_id OR p.parent_id = o.target_id) AND ` + unsettledImportGearSQL("p") + `)`
+
 // importStateSQL reads the state of a row o from the stored facts. The target is
 // the activity or route t. An import that broke off too often is complete after
 // all once the activity no longer waits for the file, for example because the user
 // uploaded it.
-const importStateSQL = `CASE
+var importStateSQL = `CASE
 	WHEN o.end_reason = 'deleted' OR o.target_id IS NOT NULL AND t.id IS NULL THEN 'deleted'
 	WHEN NOT o.target_own THEN 'exists'
 	WHEN o.target_own THEN CASE o.end_reason WHEN 'done' THEN 'created'
-		WHEN 'incomplete' THEN CASE WHEN t.pending = o.file_hash THEN 'incomplete' ELSE 'created' END ELSE 'finishing' END
+		WHEN 'incomplete' THEN CASE WHEN ` + unsettledOriginSQL + ` THEN 'finishing' WHEN t.pending = o.file_hash THEN 'incomplete' ELSE 'created' END ELSE 'finishing' END
 	ELSE COALESCE(o.end_reason, 'waiting') END`
 
 const importTargetsSQL = `LEFT JOIN LATERAL (
@@ -275,5 +278,5 @@ func StoreRouteOriginTx(ctx context.Context, tx pgx.Tx, userID, accessID string,
 // entries, also those that are deactivated.
 func (db *DB) ForEachAgentImportAccount(ctx context.Context, visit func(context.Context, string) error) error {
 	return db.forSelectedUsers(ctx, dbaccount.Jobs, `SELECT user_id FROM agent_files UNION ALL
-		SELECT user_id FROM agent_import_origins WHERE end_reason IS NULL AND target_own IS NOT false`, visit)
+		SELECT user_id FROM agent_import_origins WHERE (end_reason IS NULL OR end_reason = 'incomplete') AND target_own IS NOT false`, visit)
 }

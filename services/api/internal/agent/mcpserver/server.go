@@ -331,7 +331,7 @@ func (s *Server) call(from caller, name string, args json.RawMessage) (mcp.Resul
 // whether something can have changed.
 func (s *Server) change(from caller, name string, args json.RawMessage) (mcp.Result, error) {
 	id, rest := splitRequestID(args)
-	outcome, err := inPlace(s, from, name, false, func(ctx context.Context) (agent.ToolRuntimeResult, error) {
+	outcome, err := inPlace(s, from, name, s.core.RunsAlone(name), func(ctx context.Context) (agent.ToolRuntimeResult, error) {
 		outcome, err := s.core.Change(ctx, tools.OperationRequest{
 			UserID: from.user, Access: from.access, RequestID: id, ToolName: name, Args: rest})
 		if err != nil && outcome.Outcome != agent.OutcomeBlocked {

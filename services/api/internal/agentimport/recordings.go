@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -24,6 +25,9 @@ import (
 
 // Platform names these imports in the import history and as the source of a sport.
 const Platform = "agent"
+
+// TaskKey identifies the recording import for one account.
+const TaskKey = "agent.import"
 
 // Why an entry failed.
 const (
@@ -45,12 +49,29 @@ const (
 	settlingAfterStop = 30 * time.Second // to store what an ended run has done
 )
 
-// maxPoints is the most points of a recording, more than two days with one in
+// MaxRecordingPoints is the most points of a recording, more than two days with one in
 // every second. An import holds several kilobytes for each of them in memory.
-const maxPoints = 200_000
+const MaxRecordingPoints = 200_000
+
+// RecordingSlot limits a server to one run. A parser keeps its own reference
+// until it actually returns, even if the run has stopped waiting for it.
+type RecordingSlot struct{ users atomic.Int32 }
+
+func (s *RecordingSlot) acquire() bool { return s == nil || s.users.CompareAndSwap(0, 1) }
+func (s *RecordingSlot) retain() {
+	if s != nil {
+		s.users.Add(1)
+	}
+}
+func (s *RecordingSlot) release() {
+	if s != nil {
+		s.users.Add(-1)
+	}
+}
 
 // Recordings imports the recordings that external programs handed over.
 type Recordings struct {
+	Slot     *RecordingSlot
 	DB       *database.DB
 	Service  *importer.Service
 	Files    shadowfs.ShadowFS // nil without a store for originals
@@ -73,6 +94,10 @@ type RunResult struct {
 // have had their turn, the time is over or ctx ends. What is left over is for the
 // next run, also one of another process. It also removes files that nothing needs.
 func (i Recordings) Run(ctx context.Context, userID string, until time.Time, progress func(done, all int)) (result RunResult, err error) {
+	if !i.Slot.acquire() {
+		return result, &tasks.SkippedError{Reason: "recording_import_busy", RetryAfter: time.Minute}
+	}
+	defer i.Slot.release()
 	run, err := i.DB.BeginImportRun(ctx, userID)
 	if run == nil {
 		return RunResult{Waits: err == nil}, err
@@ -96,6 +121,10 @@ func (i Recordings) Run(ctx context.Context, userID string, until time.Time, pro
 		tried, fault, err := i.advance(ctx, run, userID, origin)
 		if tried {
 			result.Tried++
+		}
+		if errors.Is(err, importutil.ErrReadingTooLong) {
+			// The attempt has a permanent result, but the parser may still be busy.
+			break
 		}
 		if errors.Is(err, database.ErrImportAttemptOver) {
 			result.Waits = true // another run has taken over
@@ -149,9 +178,8 @@ func (i Recordings) advance(ctx context.Context, run *database.ImportRun, userID
 // attempt carries out an attempt and stores how it ended. After an error the run
 // must not go on.
 func (i Recordings) attempt(ctx context.Context, userID string, attempt *database.ImportAttempt) (fault bool, err error) {
-	tracker := i.DB.NewImportTracker(ctx, userID, Platform, "", nil, nil, model.ImportTypeActivity)
-	tracker.Processing(ctx)
-	failure := i.importFile(ctx, userID, attempt, tracker)
+	started := time.Now()
+	failure := i.importFile(ctx, userID, attempt)
 	if errors.Is(failure, database.ErrImportAttemptOver) || errors.Is(context.Cause(ctx), tasks.ErrCauseOwnershipLost) {
 		return false, database.ErrImportAttemptOver
 	}
@@ -169,8 +197,11 @@ func (i Recordings) attempt(ctx context.Context, userID string, attempt *databas
 	if err := i.DB.EndImportAttempt(settling, userID, attempt, end); err != nil {
 		return fault, err
 	}
-	if failure != nil {
-		report(settling, tracker, failure)
+	if !end.Returned {
+		i.report(settling, userID, attempt.TargetID, end, failure, time.Since(started))
+	}
+	if end.Detail == FailureTooSlow {
+		return false, importutil.ErrReadingTooLong
 	}
 	return fault, ctx.Err()
 }
@@ -215,8 +246,8 @@ func outcome(err error) (end database.ImportOutcome, known bool) {
 	return end, false
 }
 
-// importFile imports the file of an attempt and stores a success in the history.
-func (i Recordings) importFile(ctx context.Context, userID string, attempt *database.ImportAttempt, tracker *database.ImportTracker) error {
+// importFile imports the file of an attempt.
+func (i Recordings) importFile(ctx context.Context, userID string, attempt *database.ImportAttempt) error {
 	file, err := i.DB.ImportFile(ctx, userID, attempt)
 	if errors.Is(err, database.ErrAgentFileUnknown) {
 		return &fileError{FailureFileGone}
@@ -236,43 +267,35 @@ func (i Recordings) importFile(ctx context.Context, userID string, attempt *data
 	if attempt.TargetID == "" {
 		i.describe(ctx, userID, attempt, file, sessions, &meta)
 	}
-	var result importutil.ImportResult
 	if len(sessions) > 1 {
 		tags := importer.MultisportActivitySchemaTagsInput(file.Format, Platform, sessions)
 		meta.SaveOriginal = importer.RecordingStore(i.Files, userID, name, file.Hash, file.Content, tags)
-		recording, err := i.Service.ProcessMultisport(ctx, userID, sessions, file.Content, file.Hash, file.Format, name, meta)
-		if err != nil {
-			return err
-		}
-		settling, cancel := afterStop(ctx)
-		defer cancel()
-		result.ReportMultisport(settling, tracker, recording)
-		return nil
+		_, err := i.Service.ProcessMultisport(ctx, userID, sessions, file.Content, file.Hash, file.Format, name, meta)
+		return err
 	}
 	tags := importer.ActivitySchemaTagsInputFromData(file.Format, Platform, sessions[0])
 	meta.SaveOriginal = importer.RecordingStore(i.Files, userID, name, file.Hash, file.Content, tags)
-	activity, err := i.Service.FinishActivity(ctx, userID, sessions[0], file.Content, file.Format, name, meta)
-	if err != nil {
-		return err
-	}
-	settling, cancel := afterStop(ctx)
-	defer cancel()
-	result.ReportActivity(settling, tracker, activity, nil)
-	return nil
+	_, err = i.Service.FinishActivity(ctx, userID, sessions[0], file.Content, file.Format, name, meta)
+	return err
 }
 
-// report stores a failed or refused import in the history.
-func report(ctx context.Context, tracker *database.ImportTracker, err error) {
-	var result importutil.ImportResult
-	if result.SkipDeleted(ctx, tracker, err, func() string { return "" }) {
-		return
+// report inserts only a terminal history row. An attempt that lost ownership
+// never reaches this point and a crash cannot leave a running entry behind.
+func (i Recordings) report(ctx context.Context, userID, target string, end database.ImportOutcome, failure error, duration time.Duration) {
+	entry := model.ImportLogEntry{UserID: userID, SourcePlatform: Platform, ImportType: new(model.ImportTypeActivity), DurationMs: new(int(duration.Milliseconds()))}
+	switch {
+	case failure == nil:
+		entry.Status, entry.ActivityID = "completed", new(target)
+	case end.Reason == database.ImportDeleted:
+		entry.Status, entry.SkipReason = "skipped", new("deleted")
+	case end.ExistingID != "" || end.SimilarID != "":
+		entry.Status, entry.SkipReason, entry.ActivityID = "skipped", new("duplicate"), new(end.ExistingID+end.SimilarID)
+	default:
+		entry.Status, entry.ErrorMsg = "error", new(importutil.SafeErrorReason(failure))
 	}
-	end, _ := outcome(err)
-	if id := end.ExistingID + end.SimilarID; id != "" {
-		tracker.Skipped(ctx, "duplicate", &id)
-		return
+	if _, err := i.DB.InsertImportLog(ctx, entry); err != nil {
+		slog.Warn("could not record import history", "reason", importutil.LogReason(err))
 	}
-	tracker.Error(ctx, errors.New(importutil.SafeErrorReason(err)))
 }
 
 // read returns the recording in a file, or a *fileError if it has none that can be
@@ -281,7 +304,9 @@ func (i Recordings) read(ctx context.Context, file *database.AgentFile, name str
 	if file.Format == "fit" && garmin.HoldsNoActivity(file.Content) {
 		return nil, &fileError{FailureNoActivity}
 	}
+	i.Slot.retain()
 	sessions, err := importutil.ReadWithin(ctx, i.ReadTime, func() ([]*model.ActivityData, error) {
+		defer i.Slot.release()
 		if holdsTooMuch(file.Format, file.Content) {
 			return nil, &fileError{FailureTooLarge}
 		}
@@ -305,7 +330,7 @@ func (i Recordings) read(ctx context.Context, file *database.AgentFile, name str
 		}
 		points += len(data.Streams)
 	}
-	if points > maxPoints {
+	if points > MaxRecordingPoints {
 		return nil, &fileError{FailureTooLarge}
 	}
 	if start, _ := importer.RecordingPeriod(sessions); start.IsZero() {

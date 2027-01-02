@@ -174,6 +174,7 @@ func TestImportsAfterAccessOrAccountEnded(t *testing.T) {
 	}{
 		{"access", `DELETE FROM agent_accesses WHERE user_id = $1`, ""},
 		{"key", `UPDATE user_api_keys SET revoked_at = now() WHERE user_id = $1`, ""},
+		{"password reset", `UPDATE users SET must_change_password = true WHERE id = $1`, ""},
 		{"account", `UPDATE users SET is_active = false WHERE id = $1`, `UPDATE users SET is_active = true WHERE id = $1`},
 		{"marked account", `UPDATE users SET deleted_at = now() WHERE id = $1`, `UPDATE users SET deleted_at = NULL WHERE id = $1`},
 	} {
@@ -432,4 +433,29 @@ func TestForEachAgentImportAccount(t *testing.T) {
 	if seen() {
 		t.Error("an account with settled entries only was visited")
 	}
+}
+
+func TestAgentImportDue(t *testing.T) {
+	f := newImportFixture(t)
+	check := func(want bool) {
+		t.Helper()
+		if due, err := f.db.AgentImportDue(f.ctx, f.user); err != nil || due != want {
+			t.Fatalf("due=%v, %v", due, err)
+		}
+	}
+	check(false)
+	first := f.accept()
+	check(true)
+	if err := f.create(f.begin(first), nil); err != nil {
+		t.Fatal(err)
+	}
+	f.newRecording()
+	f.begin(f.accept())
+	f.exec("UPDATE users SET is_active=false WHERE id=$1", f.user)
+	check(false)
+	if f.status("1").State != ImportFinishing || f.status("2").State != ImportCancelled {
+		t.Fatal(f.status("1"), f.status("2"))
+	}
+	f.exec("UPDATE users SET is_active=true WHERE id=$1", f.user)
+	check(true)
 }

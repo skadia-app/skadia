@@ -8,6 +8,7 @@ export const JOB_TYPE_LABEL_KEYS: Record<string, string> = {
   osm_update: 'osmUpdate',
   osm_update_all: 'osmUpdateAll',
   garmin_import: 'garminImport',
+  'agent.import': 'agentImport',
   'garmin.fetch': 'garminFetch',
   strava_import: 'stravaImport',
   komoot_import: 'komootImport',

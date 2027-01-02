@@ -19,6 +19,10 @@ func catalogTestRegistry() *Registry {
 }
 
 func writeToolNames(reg *Registry) []string {
+	return slices.DeleteFunc(allWriteToolNames(reg), func(name string) bool { tool, _ := reg.Get(name); return tool.Audience == AudienceExternal })
+}
+
+func allWriteToolNames(reg *Registry) []string {
 	var names []string
 	for _, name := range reg.Names() {
 		if tool, _ := reg.Get(name); tool.Permission != PermissionRead {

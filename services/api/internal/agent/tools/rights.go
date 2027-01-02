@@ -20,6 +20,8 @@ import (
 // These areas decide rights. Tool.Group sorts tools for models with a small
 // context window and must stay independent of them.
 type ToolRights struct {
+	// Upload requires a change right that can use at least one format.
+	Upload bool
 	// Areas are all needed. The first one is the group in the settings.
 	Areas []agent.ReadScope
 	// Property names the argument that decides the area of a call; ByValue
@@ -52,6 +54,9 @@ func (r ToolRights) areasFor(args json.RawMessage) (areas []agent.ReadScope, ok 
 // when nothing is missing. listing asks for the tool as a whole: one readable
 // area is enough when the arguments decide it.
 func (r ToolRights) missing(rights agent.AccessRights, args json.RawMessage, listing bool) (areas []agent.ReadScope, ok bool) {
+	if r.Upload && len(agent.UploadFormats(rights)) == 0 {
+		return nil, false
+	}
 	if listing && len(r.ByValue) > 0 {
 		for _, value := range slices.Sorted(maps.Keys(r.ByValue)) {
 			if rights.CanRead(r.ByValue[value]) {
@@ -102,7 +107,7 @@ func (r *Registry) WriteTools() []agent.WriteToolInfo {
 	for _, scope := range agent.ReadScopes() {
 		for _, name := range r.sortedNames() {
 			tool := r.tools[name]
-			if tool.Permission == PermissionRead || len(tool.Rights.Areas) == 0 || tool.Rights.Areas[0] != scope.ID {
+			if tool.Audience == AudienceExternal || tool.Permission == PermissionRead || len(tool.Rights.Areas) == 0 || tool.Rights.Areas[0] != scope.ID {
 				continue
 			}
 			out = append(out, agent.WriteToolInfo{

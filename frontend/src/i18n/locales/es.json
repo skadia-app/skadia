@@ -1875,6 +1875,7 @@
       "osmUpdate": "Actualizar región OSM",
       "osmUpdateAll": "Actualizar todas las regiones OSM",
       "garminImport": "Import Garmin",
+      "agentImport": "Importar grabaciones",
       "garminFetch": "Descarga de Garmin",
       "stravaImport": "Import Strava",
       "komootImport": "Import Komoot",
@@ -4905,6 +4906,7 @@
         "allStatuses": "Todos los estados"
       },
       "platforms": {
+        "agent": "Agente externo",
         "gdprImport": "Importación GDPR",
         "hotfolder": "Carpeta vigilada",
         "upload": "Subida",
@@ -10919,6 +10921,8 @@
         "record_gear_service_event": "Registrar evento de service",
         "create_chain_rotation": "Crear rotación de cadenas",
         "update_gear_default_predicates": "Modificar las reglas predeterminadas del equipamiento",
+        "import_recordings": "Importar grabaciones",
+        "import_routes": "Importar rutas",
         "update_activity_metadata": "Modificar metadatos de actividad",
         "rename_activity": "Renombrar actividad",
         "tag_activity": "Etiquetar actividad",
@@ -11850,6 +11854,12 @@
       "unknown": "Decisión desconocida",
       "confirmedDone": "Confirmado",
       "tools": {
+        "import_recordings": {
+          "summary": "Grabaciones enviadas para importar ({{count}})"
+        },
+        "import_routes": {
+          "summary": "Rutas enviadas para importar ({{count}})"
+        },
         "update_activity_metadata": {
           "summary": "Modificar la actividad '{{activity}}': {{fields}}"
         },
@@ -15645,6 +15655,14 @@
       "activities_recompute": {
         "label": "Reprocesar actividades",
         "description": "Reprocesa las actividades con el alcance elegido: ahora mismo, una vez a la hora programada, con regularidad o tras las actualizaciones de los datos cartográficos."
+      },
+      "agent_import": {
+        "label": "Importar grabaciones",
+        "description": "Importa las grabaciones que ha subido un agente externo."
+      },
+      "agent_due": {
+        "label": "Iniciar importaciones pendientes",
+        "description": "Inicia las importaciones pendientes de agentes externos y elimina los archivos caducados."
       },
       "garmin_fetch": {
         "label": "Obtener actividades de Garmin",

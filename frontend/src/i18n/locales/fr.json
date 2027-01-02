@@ -1875,6 +1875,7 @@
       "osmUpdate": "Mettre à jour la région OSM",
       "osmUpdateAll": "Mettre à jour toutes les régions OSM",
       "garminImport": "Import Garmin",
+      "agentImport": "Importer les enregistrements",
       "garminFetch": "Récupération Garmin",
       "stravaImport": "Import Strava",
       "komootImport": "Import Komoot",
@@ -4905,6 +4906,7 @@
         "allStatuses": "Tous les statuts"
       },
       "platforms": {
+        "agent": "Agent externe",
         "gdprImport": "Import RGPD",
         "hotfolder": "Dossier surveillé",
         "upload": "Téléversement",
@@ -10919,6 +10921,8 @@
         "record_gear_service_event": "Enregistrer un événement de service",
         "create_chain_rotation": "Créer une rotation de chaînes",
         "update_gear_default_predicates": "Modifier les règles d’attribution par défaut de l’équipement",
+        "import_recordings": "Importer des enregistrements",
+        "import_routes": "Importer des itinéraires",
         "update_activity_metadata": "Modifier les métadonnées d’activité",
         "rename_activity": "Renommer une activité",
         "tag_activity": "Ajouter un tag à une activité",
@@ -11850,6 +11854,12 @@
       "unknown": "Décision inconnue",
       "confirmedDone": "Confirmé",
       "tools": {
+        "import_recordings": {
+          "summary": "Enregistrements envoyés pour import ({{count}})"
+        },
+        "import_routes": {
+          "summary": "Itinéraires envoyés pour import ({{count}})"
+        },
         "update_activity_metadata": {
           "summary": "Modifier l'activité « {{activity}} » : {{fields}}"
         },
@@ -15645,6 +15655,14 @@
       "activities_recompute": {
         "label": "Reprocesser les activités",
         "description": "Reprocesse les activités avec le périmètre choisi : tout de suite, une fois à une heure planifiée, régulièrement ou après les mises à jour des données cartographiques."
+      },
+      "agent_import": {
+        "label": "Importer les enregistrements",
+        "description": "Importe les enregistrements envoyés par un agent externe."
+      },
+      "agent_due": {
+        "label": "Lancer les imports en attente",
+        "description": "Lance les imports en attente des agents externes et supprime les fichiers expirés."
       },
       "garmin_fetch": {
         "label": "Récupérer les activités de Garmin",

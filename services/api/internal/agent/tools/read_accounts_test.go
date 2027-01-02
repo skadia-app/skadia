@@ -61,6 +61,8 @@ var readCases = map[string]struct{ args, has string }{
 	"query_segments":                 {`{"query":"Climb","include_efforts":false}`, `Own Climb`},
 	"dry_run_rule":                   {`{"rule_id":"$rule$"}`, `"total_activities":3`},
 	"describe_sql":                   {`{}`, `"tags"`},
+	"prepare_file_upload":            {`{}`, `"synthetic_upload":true`},
+	"get_import_status":              {`{"source":"test","kind":"recording"}`, `"entries":[]`},
 	"get_change_status":              {`{}`, `"changes":[]`},
 	"run_sql":                        {`{"sql":"SELECT name FROM tags"}`, `Own Tag`},
 	"list_routing_profiles":          {`{}`, `Own Gravel`},
@@ -126,6 +128,10 @@ func TestReadToolsKeepAccountsApart(t *testing.T) {
 	settings := agent.DefaultAccessSettings()
 	settings.ReadScopes = append(settings.ReadScopes, agent.ScopeDocumentsText)
 	deps := b.gateway.Deps
+	settings.WriteScopes = []agent.ReadScope{agent.ScopeActivities}
+	deps.PrepareUpload = func(ctx context.Context, user string) (any, error) {
+		return map[string]bool{"synthetic_upload": user == own.userID && agent.AccessFrom(ctx).ExternalID() == syntheticAccess}, nil
+	}
 	deps.Access = accessWith(settings)
 	deps.SQLAgent = agent.NewSQLAgent(b.db)
 	deps.ML = ml.NewClient(service.URL)
@@ -160,7 +166,7 @@ func TestReadToolsKeepAccountsApart(t *testing.T) {
 	}
 	reg := b.gateway.Registry
 	for _, name := range reg.Names() {
-		if slices.Contains(writeToolNames(reg), name) {
+		if slices.Contains(allWriteToolNames(reg), name) {
 			continue
 		}
 		call, ok := readCases[name]

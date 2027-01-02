@@ -262,6 +262,20 @@ func (e *ExecutionEnvelope) recheckRights(ctx context.Context, tx pgx.Tx, tool *
 	return rights, e.Registry.checkRights(tool, decision{args: args, access: access, rights: rights})
 }
 
+// Imports lock the account last, after saving the batch in the account
+// role. Recheck both the change and any additional reads under that lock
+// before the transaction can publish the result.
+func (e *ExecutionEnvelope) checkImportRights(ctx context.Context, tx pgx.Tx, c *operationCall) error {
+	if c.payload.imports == nil {
+		return nil
+	}
+	return database.CheckImportRightTx(ctx, tx, c.UserID, c.Access.ExternalID(), func(a *database.ExternalAccess) bool {
+		rights := agent.ExternalRights(a)
+		q := decision{args: c.Args, access: c.Access, rights: rights}
+		return e.Registry.checkRights(c.tool, q) == nil && missingScopes(c.ToolName, c.prepared.Scopes, rights) == nil
+	})
+}
+
 // A decision uses the access of the stored request, never one supplied
 // alongside the account holder's approval.
 func storedOperationRequest(user string, o database.AgentOperation) OperationRequest {

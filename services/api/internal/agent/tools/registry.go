@@ -110,10 +110,10 @@ type Tool struct {
 	RequiresAdmin        bool
 	// RateLimitPerHour applies per user and tool in the agent runtime.
 	RateLimitPerHour int
-	// RunsAlone marks a read that runs several queries at once or calculates
+	// RunsAlone marks a tool that runs several queries at once or processes
 	// a route. Calls from outside run one at a time in each process.
 	RunsAlone bool
-	// Timeout bounds read-tool execution in the agent runtime.
+	// Timeout bounds a read or a direct operation including its preparation.
 	Timeout       time.Duration
 	ExternalRead  *ExternalReadRequirement
 	ExternalWrite ExternalWritePolicy
@@ -173,6 +173,8 @@ type WriteSummary struct {
 type openPendingCheck func(context.Context) (check func(context.Context) error, done func(), err error)
 
 type PreparedWrite struct {
+	// Parsed files are carried only within the call, never in the arguments or log.
+	imports *importBatch
 	// Additional scopes used by the final change, including data loaded during preparation.
 	ExternalScopes []agent.ReadScope
 	// ExternalApproval says that the user has to release this change if a
@@ -191,6 +193,7 @@ type PreparedWrite struct {
 }
 
 type WriteExecutionDeps struct {
+	imports *importBatch
 	*Deps
 	Tx               pgx.Tx
 	workshop         *database.WorkshopWriter
@@ -247,7 +250,8 @@ type Deps struct {
 	CapabilityProvider func(context.Context) capabilities.Capabilities
 	// ApprovalPage returns the address at which the user approves the changes
 	// of programs, or nothing if the installation does not know its own.
-	ApprovalPage func() string
+	ApprovalPage  func() string
+	PrepareUpload func(context.Context, string) (any, error)
 }
 
 type RouteGoalSuggester func(ctx context.Context, userID string, req RouteGoalSuggestionRequest) (RouteGoalSuggestionResponse, error)
@@ -304,6 +308,10 @@ func RegisterAll(reg *Registry) {
 	RegisterRulePreviewTools(reg)
 	reg.Register(AgentCapabilityManifestTool(reg))
 	reg.Register(GetChangeStatusTool())
+	reg.Register(prepareFileUploadTool())
+	reg.Register(importStatusTool())
+	reg.Register(importTool(false))
+	reg.Register(importTool(true))
 }
 
 func (r *Registry) Register(t *Tool) {

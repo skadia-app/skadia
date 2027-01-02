@@ -86,14 +86,14 @@ func (db *DB) withImportOrigins(ctx context.Context, userID string, change func(
 	})
 }
 
-// checkImportRightTx locks the row of the user and checks the account and the
+// CheckImportRightTx locks the row of the user and checks the account and the
 // access. Every change of an access locks that row first, and inserting an
 // activity writes it, so nothing may lock it before the activity: an import of
 // the same file that waits for it would hold the entry of the file's hash. Without
 // an access it only checks the account.
-func checkImportRightTx(ctx context.Context, tx pgx.Tx, userID, accessID string, right ImportRight) error {
+func CheckImportRightTx(ctx context.Context, tx pgx.Tx, userID, accessID string, right ImportRight) error {
 	var active bool
-	if err := tx.QueryRow(ctx, `SELECT is_active AND deleted_at IS NULL FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID).Scan(&active); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT is_active AND deleted_at IS NULL AND ($2 OR NOT must_change_password) FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID, accessID == "").Scan(&active); err != nil {
 		return fmt.Errorf("lock account for import: %w", err)
 	}
 	if !active {
@@ -125,7 +125,7 @@ func (db *DB) CreateImportTarget(ctx context.Context, userID string, attempt *Im
 			userID, attempt.OriginID, id, nonNil(attempt.Notes)); err != nil {
 			return fmt.Errorf("link import target: %w", err)
 		}
-		if err := checkImportRightTx(ctx, tx, userID, attempt.AccessID, right); err != nil {
+		if err := CheckImportRightTx(ctx, tx, userID, attempt.AccessID, right); err != nil {
 			return err
 		}
 		attempt.TargetID = id
@@ -258,8 +258,11 @@ func (r *ImportRun) End() { r.lock.Unlock() }
 // accepted. Like Decide it uses the connection of the lock, so that runs do not
 // wait for each other's connections.
 func (r *ImportRun) Open(ctx context.Context) ([]string, error) {
-	rows, err := r.lock.Conn().Query(ctx, `SELECT id::text FROM agent_import_origins
-		WHERE user_id = $1 AND end_reason IS NULL AND target_own IS NOT false ORDER BY accepted_at, id`, r.userID)
+	rows, err := r.lock.Conn().Query(ctx, `SELECT o.id::text FROM agent_import_origins o
+  WHERE o.user_id = $1 AND o.target_own IS NOT false AND (o.end_reason IS NULL OR
+   o.end_reason = 'incomplete' AND (`+unsettledOriginSQL+` OR NOT EXISTS (
+   SELECT 1 FROM activities a WHERE a.user_id=o.user_id AND a.id=o.target_id AND a.import_pending_hash=o.file_hash)))
+  ORDER BY o.accepted_at, o.id`, r.userID)
 	if err != nil {
 		return nil, fmt.Errorf("read open imports: %w", err)
 	}
@@ -309,11 +312,11 @@ func (r *ImportRun) decideTx(ctx context.Context, tx pgx.Tx, originID string, ri
 		attempts                   int
 		exists, pending, unsettled bool
 	)
-	err = tx.QueryRow(ctx, `SELECT o.access_id::text, o.file_id::text, o.file_hash, COALESCE(o.target_id::text, ''), o.details, o.attempts,
+	err = tx.QueryRow(ctx, `SELECT o.access_id::text, COALESCE(o.file_id::text, ''), o.file_hash, COALESCE(o.target_id::text, ''), o.details, o.attempts,
 			a.id IS NOT NULL, COALESCE(a.import_pending_hash = o.file_hash, false),
-			EXISTS (SELECT 1 FROM activities p WHERE p.user_id = o.user_id AND (p.id = o.target_id OR p.parent_id = o.target_id) AND `+unsettledImportGearSQL("p")+`)
+			`+unsettledOriginSQL+`
 		FROM agent_import_origins o LEFT JOIN activities a ON a.id = o.target_id AND a.user_id = o.user_id
-		WHERE o.user_id = $1 AND o.id = $2 AND o.kind = 'recording' AND o.end_reason IS NULL AND o.target_own IS NOT false`, r.userID, originID).
+		WHERE o.user_id = $1 AND o.id = $2 AND o.kind = 'recording' AND (o.end_reason IS NULL OR o.end_reason='incomplete') AND o.target_own IS NOT false`, r.userID, originID).
 		Scan(&attempt.AccessID, &attempt.FileID, &attempt.FileHash, &attempt.TargetID, &details, &attempts, &exists, &pending, &unsettled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return step, nil
@@ -343,7 +346,7 @@ func (r *ImportRun) decideTx(ctx context.Context, tx pgx.Tx, originID string, ri
 	if created {
 		accessID = "" // goes on although the access has ended
 	}
-	switch err := checkImportRightTx(ctx, tx, r.userID, accessID, right); {
+	switch err := CheckImportRightTx(ctx, tx, r.userID, accessID, right); {
 	case errors.Is(err, ErrImportAccessEnded) && created:
 		return step, nil // until the account is active again
 	case errors.Is(err, ErrImportAccessEnded):
@@ -358,4 +361,38 @@ func (r *ImportRun) decideTx(ctx context.Context, tx pgx.Tx, originID string, ri
 		return step, err
 	}
 	return ImportStep{Attempt: &attempt}, nil
+}
+
+// AgentImportDue does the housekeeping that cannot depend on starting a user
+// task. In particular, disabled accounts never get to run one.
+func (db *DB) AgentImportDue(ctx context.Context, userID string) (bool, error) {
+	due, err := db.checkImportRun(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	return due, db.RemoveAgentFiles(ctx, userID)
+}
+
+func (db *DB) checkImportRun(ctx context.Context, userID string) (bool, error) {
+	run, err := db.BeginImportRun(ctx, userID)
+	if run == nil {
+		return false, err
+	}
+	defer run.End()
+	ids, err := run.Open(ctx)
+	if err != nil || len(ids) == 0 {
+		return false, err
+	}
+	var active bool
+	if err := run.lock.Conn().QueryRow(ctx, "SELECT is_active AND deleted_at IS NULL FROM users WHERE id=$1", userID).Scan(&active); err != nil || active {
+		return active, err
+	}
+	for _, id := range ids {
+		// Decide checks the account again under lock. A restored account
+		// must not lose a waiting entry in the meantime.
+		if _, err := run.Decide(ctx, id, nil, false); err != nil {
+			return false, err
+		}
+	}
+	return false, nil
 }

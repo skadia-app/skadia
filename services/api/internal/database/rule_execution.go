@@ -403,7 +403,16 @@ func registerGear(ctx context.Context, tx pgx.Tx, userID, activityID string, ext
 }
 
 func (db *DB) FinishRuleGearImport(ctx context.Context, userID, activityID string, deliver bool) error {
-	return db.refreshUsage(ctx, userID, activityID, nil, deliver)
+	return db.finishGearImport(ctx, userID, activityID, deliver, false)
+}
+
+// RecoverImportGear settles only a completed import that still needs it.
+func (db *DB) RecoverImportGear(ctx context.Context, userID, activityID string) error {
+	return db.finishGearImport(ctx, userID, activityID, false, true)
+}
+
+func (db *DB) finishGearImport(ctx context.Context, userID, activityID string, deliver, recoverOnly bool) error {
+	return db.changeAndRefreshUsage(ctx, userID, activityID, nil, deliver, nil, nil, recoverOnly)
 }
 func (db *DB) RefreshDirectGearUsage(ctx context.Context, userID string, ids []string) error {
 	return db.refreshUsage(ctx, userID, "", ids, true)
@@ -475,7 +484,7 @@ func (db *DB) refreshUsage(ctx context.Context, userID, activityID string, reque
 // Lock the activity before reading the old primary, then lock both gear rows
 // in the same order used by import completion before changing any references.
 func (db *DB) changeAndRefreshKnownUsage(ctx context.Context, userID, activityID string, requested []string, deliver bool, assign func(pgx.Tx) (bool, error)) error {
-	return db.changeAndRefreshUsage(ctx, userID, activityID, requested, deliver, nil, assign)
+	return db.changeAndRefreshUsage(ctx, userID, activityID, requested, deliver, nil, assign, false)
 }
 
 // lockActivitiesForGearChange locks several activities of the user in ID
@@ -516,9 +525,30 @@ func lockActivityForGearChange(ctx context.Context, tx pgx.Tx, userID, activityI
 	return ids, pending, nil
 }
 
+// lockImportActivityGear reads the assignments after locking the activity.
+// A false result stops the refresh, with an error or because recovery is unnecessary.
+func lockImportActivityGear(ctx context.Context, tx pgx.Tx, userID, activityID string, recoverOnly bool) ([]string, bool, error) {
+	// The activity serializes assignment changes. Read the gear in a
+	// fresh snapshot after waiting for its lock.
+	var unsettled bool
+	err := tx.QueryRow(ctx, `SELECT `+unsettledImportGearSQL("a")+` FROM activities a WHERE a.id=$2 AND a.user_id=$1 FOR UPDATE`, userID, activityID).Scan(&unsettled)
+	if recoverOnly && (errors.Is(err, pgx.ErrNoRows) || err == nil && !unsettled) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	var ids []string
+	if err := tx.QueryRow(ctx, `SELECT (a.rule_pending_gear_ids || ARRAY(SELECT gear_id FROM activity_gear_assignments WHERE user_id=$1 AND activity_id=$2))::text[]
+ FROM activities a WHERE a.id=$2 AND a.user_id=$1`, userID, activityID).Scan(&ids); err != nil {
+		return nil, false, err
+	}
+	return ids, true, nil
+}
+
 // Resolve assignment-dependent gear IDs under the activity lock before
 // acquiring the sorted gear locks. An earlier read can miss concurrent adds.
-func (db *DB) changeAndRefreshUsage(ctx context.Context, userID, activityID string, requested []string, deliver bool, resolve func(pgx.Tx) ([]string, error), assign func(pgx.Tx) (bool, error)) error {
+func (db *DB) changeAndRefreshUsage(ctx context.Context, userID, activityID string, requested []string, deliver bool, resolve func(pgx.Tx) ([]string, error), assign func(pgx.Tx) (bool, error), recoverOnly bool) error {
 	var hooks []queuedGearHook
 	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
 		ids := slices.DeleteFunc(slices.Clone(requested), func(id string) bool { return id == "" })
@@ -533,8 +563,10 @@ func (db *DB) changeAndRefreshUsage(ctx context.Context, userID, activityID stri
 				return err
 			}
 		} else if activityID != "" {
-			if err := tx.QueryRow(ctx, `SELECT (a.rule_pending_gear_ids || ARRAY(SELECT gear_id FROM activity_gear_assignments WHERE user_id=$1 AND activity_id=$2))::text[]
- FROM activities a WHERE a.id=$2 AND a.user_id=$1 FOR UPDATE`, userID, activityID).Scan(&ids); err != nil {
+			var finish bool
+			var err error
+			ids, finish, err = lockImportActivityGear(ctx, tx, userID, activityID, recoverOnly)
+			if !finish {
 				return err
 			}
 		}

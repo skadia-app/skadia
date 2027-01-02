@@ -46,22 +46,29 @@ func TestHoldsTooMuch(t *testing.T) {
 		head := append(content[:4:4], byte(size), byte(size>>8), byte(size>>16), byte(size>>24))
 		return append(append(append(head, content[8:14]...), body...), 0, 0)
 	}
+	summary := sessions(MaxRecordingPoints, 1, 1)
+	summary[len(summary)-7] = byte(typedef.SportMultisport)
+	metadata := sessions(MaxRecordingPoints/2+1, 1, 2)
+	metadata[17] = byte(typedef.MesgNumDeviceInfo)
 	for _, c := range []struct {
 		name, format string
 		content      []byte
 		want         bool
 	}{
-		{"GPX", "gpx", []byte(strings.Repeat("<trkpt lat='1'></trkpt>", maxPoints)), false},
-		{"longer GPX", "gpx", []byte(strings.Repeat("<trkpt\nlat='1'></trkpt>", maxPoints+1)), true},
-		{"longer GPX with a prefix", "gpx", []byte(strings.Repeat("<g:trkpt/>", maxPoints+1)), true},
-		{"other elements", "gpx", []byte(strings.Repeat("<trkptx/><wpt/>", maxPoints+1)), false},
-		{"longer TCX", "tcx", []byte(strings.Repeat("<Trackpoint>", maxPoints+1)), true},
-		{"FIT", "fit", fit(20, maxPoints), false},
-		{"longer FIT", "fit", fit(20, maxPoints+1), true},
-		{"other messages", "fit", fit(19, maxPoints+1), false},
-		{"too many other messages", "fit", fit(19, 10*maxPoints+1), true},
-		{"sessions one after another", "fit", sessions(maxPoints/2, 1, 2, 3), false},
-		{"sessions that begin together", "fit", sessions(maxPoints/2, 1, 2, 2, 2), true},
+		{"GPX", "gpx", []byte(strings.Repeat("<trkpt lat='1'></trkpt>", MaxRecordingPoints)), false},
+		{"longer GPX", "gpx", []byte(strings.Repeat("<trkpt\nlat='1'></trkpt>", MaxRecordingPoints+1)), true},
+		{"longer GPX with a prefix", "gpx", []byte(strings.Repeat("<g:trkpt/>", MaxRecordingPoints+1)), true},
+		{"other elements", "gpx", []byte(strings.Repeat("<trkptx/><wpt/>", MaxRecordingPoints+1)), false},
+		{"longer TCX", "tcx", []byte(strings.Repeat("<Trackpoint>", MaxRecordingPoints+1)), true},
+		{"FIT", "fit", fit(20, MaxRecordingPoints), false},
+		{"longer FIT", "fit", fit(20, MaxRecordingPoints+1), true},
+		{"other messages", "fit", fit(19, MaxRecordingPoints+1), false},
+		{"too many other messages", "fit", fit(19, 10*MaxRecordingPoints+1), true},
+		{"sessions one after another", "fit", sessions(MaxRecordingPoints/2, 1, 2, 3), false},
+		{"sessions that begin together", "fit", sessions(MaxRecordingPoints/2, 1, 2, 2, 2), true},
+		{"summary sharing the first start", "fit", summary, false},
+		{"device messages copied to each session", "fit", metadata, true},
+		{"too many sessions", "fit", sessions(0, make([]byte, maxFITSessions+1)...), true},
 		{"damaged FIT", "fit", []byte("\x0e\x20\x00\x00\xff\x00\x00\x00.FIT\x00\x00\x41"), false},
 	} {
 		if got := holdsTooMuch(c.format, c.content); got != c.want {

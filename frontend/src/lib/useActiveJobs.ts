@@ -282,7 +282,7 @@ const SILENT_REFRESH_JOB_TYPES: ReadonlySet<string> = new Set([
 ])
 
 function isActivityImport(job: ActiveJob) {
-  return ['garmin_import', 'garmin.fetch', 'strava_import', 'komoot_import'].includes(job.job_type)
+  return ['agent.import', 'garmin_import', 'garmin.fetch', 'strava_import', 'komoot_import'].includes(job.job_type)
 }
 
 /** Jobs that save step by step: a failed one may have changed activities or results before. */
@@ -312,6 +312,7 @@ const RESTARTED_JOB_TYPES: ReadonlySet<string> = new Set([
  */
 function endsSilently(job: ActiveJob): boolean {
   return (
+    job.job_type === 'agent.import' ||
     job.job_type === 'garmin.fetch' ||
     RESTARTED_JOB_TYPES.has(job.job_type) ||
     (job.status === 'completed' &&

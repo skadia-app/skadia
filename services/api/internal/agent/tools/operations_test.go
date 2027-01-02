@@ -466,6 +466,42 @@ func TestOperationManualAndRights(t *testing.T) {
 	}
 }
 
+// Withdrawing the right to read a supplied tag while an import is being
+// accepted must roll back both the origin and the operation.
+func TestOperationImportLosesTagAccess(t *testing.T) {
+	f := newOperations(t, ExternalDirect)
+	user := f.req.UserID
+	random := strings.ReplaceAll(uuid.NewString()+uuid.NewString(), "-", "")
+	access, err := f.a.Deps.DB.CreateExternalAccess(f.ctx, "Example import", []string{"activities", "tags"}, database.NewAPIKey{UserID: user, Prefix: "ska_" + random[:8], Hash: random})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `UPDATE agent_accesses SET write_scopes='["activities"]' WHERE id=$1`, access.ID)
+	file := uuid.NewString()
+	f.exec(t, `INSERT INTO agent_files(id,user_id,access_id,content_hash,format,content,expires_at)
+ VALUES ($1,$2,$3,repeat('a',64),'gpx','<gpx/>',now()+interval '1 hour')`, file, user, access.ID)
+	tool := importTool(false)
+	f.req.Access = agent.ExternalAccess(access.ID)
+	f.req.ToolName = tool.Name
+	f.req.Args = json.RawMessage(fmt.Sprintf(`{"source":"Archive","entries":[{"external_id":"one","file_id":"%s","tags":["test"]}]}`, file))
+	write := tool.ExecuteWrite
+	tool.ExecuteWrite = func(ctx context.Context, d *WriteExecutionDeps, user string, args json.RawMessage) (any, error) {
+		result, err := write(ctx, d, user, args)
+		if err == nil {
+			f.exec(t, `UPDATE agent_accesses SET read_scopes='["activities"]' WHERE id=$1`, access.ID)
+		}
+		return result, err
+	}
+	f.a.Registry.Register(tool)
+	if _, err := f.a.SubmitOperation(f.ctx, f.req); !errors.Is(err, database.ErrImportAccessEnded) {
+		t.Fatalf("import after withdrawal: %v", err)
+	}
+	f.assert(t, "SELECT count(*)=0 FROM agent_import_origins WHERE user_id=$1", user)
+	if rows, err := f.a.ListOperations(f.ctx, user, OperationPage{Limit: 1}); err != nil || len(rows) != 0 {
+		t.Fatalf("stored operation: %d, %v", len(rows), err)
+	}
+}
+
 func TestOperationChecksRightsAfterPreparation(t *testing.T) {
 	f := newOperations(t, ExternalDirect)
 	tool, _ := f.a.Registry.Get(f.req.ToolName)

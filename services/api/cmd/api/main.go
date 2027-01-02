@@ -323,6 +323,7 @@ func serveWithAccounts(mode dbaccount.Mode, cfg *config.Config) {
 	// The bulk recompute users start, plan or let follow map updates.
 	tasks.Register(h.RecomputeTaskDefinition())
 	registerGarminTasks(tasks.Register, h)
+	registerAgentImportTasks(tasks.Register, h)
 	startGeodataAdoption(cfg, db, taskCfg, geo)
 	seedRoutingProfiles(dbaccount.System(ctx, dbaccount.Maps), cfg, h)
 

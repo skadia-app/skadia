@@ -173,7 +173,7 @@ planned changing the workshop through its own preview, and receipts
   POST /api/v1/gear/components/{id}/transfer
   POST /api/v1/gear/{id}/components/swap
 
-planned accepting files: recordings and tours
+tool import_recordings, import_routes
   POST /api/v1/activities/upload
   POST /api/v1/routes/gpx
 
@@ -356,6 +356,9 @@ none the conversation with the built-in assistant, which is an agent itself
   POST /api/v1/chat/sessions
   POST /api/v1/chat/sessions/{id}/confirm
   POST /api/v1/chat/sessions/{id}/send
+
+tool prepare_file_upload
+  POST /api/v1/mcp/files
 
 none the entrance itself, through which agents from outside use the tools
   POST /api/v1/mcp

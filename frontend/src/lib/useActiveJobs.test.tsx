@@ -618,6 +618,7 @@ describe('useActiveJobs job transitions', () => {
   it.each([
     'fusion_queue_compute',
     'garmin_import',
+    'agent.import',
     'garmin.fetch',
     'strava_import',
     'komoot_import',

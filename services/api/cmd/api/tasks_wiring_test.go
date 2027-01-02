@@ -463,3 +463,16 @@ func TestRegisterGarminTasks(t *testing.T) {
 		t.Errorf("timer: %+v", due)
 	}
 }
+
+func TestRegisterAgentImportTasks(t *testing.T) {
+	cat := tasks.NewCatalog()
+	registerAgentImportTasks(cat.Register, new(handler.Handler))
+	run, ok := cat.Lookup("agent.import")
+	if !ok || run.Scope != tasks.ScopeUser || run.Locality != tasks.Cluster || run.Resource != tasks.ResourceUserFetch || !run.OwnNotices || run.Builtin != nil || run.UserSchedulable {
+		t.Errorf("run: %+v", run)
+	}
+	timer, ok := cat.Lookup("agent.due")
+	if !ok || !timer.Hidden || timer.Origin().Purpose != dbaccount.Jobs || timer.Builtin == nil || !timer.Builtin.RunAtStart || timer.Builtin.Timing.IntervalSeconds != 300 {
+		t.Errorf("timer: %+v", timer)
+	}
+}

@@ -7,6 +7,7 @@ activities
   compare_periods | read | everyone | activities | none | - | - | -
   get_activity_detail | read | everyone | activities | suggested_gear | - | - | -
   get_background_job_status | read | everyone | activities | none | - | - | own description
+  import_recordings | write | external | activities | none | several objects | - | own description
   preview_activity_selection | preview | chat | activities | none | - | - | -
   query_activities | read | everyone | activities | none | - | - | -
   query_records | read | everyone | activities | none | - | - | -
@@ -21,6 +22,7 @@ routing
   get_agent_service_status | read | everyone | public | external unless the arguments rule it out | - | - | -
   get_isochrone | read | everyone | public | none | - | get_agent_service_status, resolve_route_place | one at a time
   get_routing_coverage | read | everyone | public | external | - | - | own description
+  import_routes | write | external | routes | none | several objects | - | own description, one at a time
   list_routing_profiles | read | everyone | planning | none | - | - | own description
   plan_route | preview | everyone | planning | external | - | get_agent_service_status, resolve_route_feature, get_routing_coverage, list_routing_profiles | own description, one at a time
   plan_route_between | preview | everyone | planning | external | - | get_agent_service_status, resolve_route_place, get_routing_coverage, list_routing_profiles | own description, one at a time
@@ -99,6 +101,8 @@ geo
 capabilities
   get_agent_capability_manifest | read | chat | public | none | - | - | -
   get_change_status | read | external | public | none | - | - | -
+  get_import_status | read | external | activities for kind=recording, routes for kind=route | external | - | - | -
+  prepare_file_upload | read | external | upload for enabled imports | none | - | - | -
 
 other
   describe_sql | read | external | sql | none | - | - | -

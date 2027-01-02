@@ -40,6 +40,14 @@ type AgentFile struct {
 	Content []byte
 }
 
+// CheckUploadAccess checks the same account and key as storage, without
+// holding any lock while the client transfers the file.
+func (db *DB) CheckUploadAccess(ctx context.Context, userID, accessID string, right ImportRight) error {
+	return db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		return CheckImportRightTx(ctx, tx, userID, accessID, right)
+	})
+}
+
 // StoreAgentFile keeps a file for the access and returns its ID. The same content
 // again keeps its ID and its place.
 func (db *DB) StoreAgentFile(ctx context.Context, userID, accessID string, right ImportRight, file AgentFile) (id string, err error) {
@@ -52,7 +60,7 @@ func (db *DB) StoreAgentFile(ctx context.Context, userID, accessID string, right
 		if err != nil {
 			return err
 		}
-		return checkImportRightTx(ctx, tx, userID, accessID, right)
+		return CheckImportRightTx(ctx, tx, userID, accessID, right)
 	})
 	if err != nil {
 		return "", fmt.Errorf("store handed over file: %w", err)

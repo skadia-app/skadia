@@ -92,7 +92,7 @@ func (e *env) activities() (n int) {
 // upload hands over a file and returns its ID.
 func (e *env) upload(content []byte) string {
 	e.t.Helper()
-	file, err := StoreFile(e.ctx, e.db, e.user, e.access, func(string) database.ImportRight { return nil }, content)
+	file, err := StoreFile(e.ctx, e.db, e.user, e.access, func(string, int) database.ImportRight { return nil }, content)
 	if err != nil {
 		e.t.Fatal(err)
 	}

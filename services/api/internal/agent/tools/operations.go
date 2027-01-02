@@ -20,6 +20,9 @@ import (
 // ExternalWritePolicy is opt-in. Enabled tools must prepare deterministically
 // and write exclusively in the supplied transaction.
 type ExternalWritePolicy struct {
+	// CreateBatch is the envelope schema for an external creation-only batch.
+	// The tool validates each item independently against its advertised schema.
+	CreateBatch json.RawMessage
 	Mode        ExternalWriteMode
 	Unavailable string
 	// MayNeedApproval says that the preparation of a direct tool can decide
@@ -130,6 +133,7 @@ func (t *Tool) inputFor(access agent.AccessRef) json.RawMessage {
 	return out
 }
 
+// Direct writes affect one object or create new ones without modifying existing ones.
 // Workshop tools also accept compound requests. The journal plan must
 // independently prove that their effects qualify for direct execution.
 func (t *Tool) allowsExternalWrite() bool {
@@ -137,7 +141,8 @@ func (t *Tool) allowsExternalWrite() bool {
 		return false
 	}
 	return t.ExternalWrite.Mode == ExternalApproval ||
-		(t.Permission == PermissionWriteSafe && (t.Impact.Objects == ObjectsOne || t.Workshop && t.ExternalWrite.MayNeedApproval))
+		(t.Permission == PermissionWriteSafe && (t.Impact.Objects == ObjectsOne || t.Workshop && t.ExternalWrite.MayNeedApproval ||
+			t.Audience == AudienceExternal && t.Impact.Objects == ObjectsMany && len(t.ExternalWrite.CreateBatch) > 0))
 }
 
 // RequestIDPattern is the form of the ID a program gives each of its changes.

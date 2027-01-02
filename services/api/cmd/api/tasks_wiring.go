@@ -548,3 +548,9 @@ func installLegacyResumeHooks(l *legacyResumeHooks, h *handler.Handler) {
 	l.canResume = h.CanResumeJob
 	l.resume = h.ResumeJob
 }
+
+func registerAgentImportTasks(register func(tasks.Definition), h *handler.Handler) {
+	register(h.AgentImportTaskDefinition())
+	jobs := dbaccount.WorkOrigin{Source: dbaccount.WorkRow, Purpose: dbaccount.Jobs}
+	register(lightClusterTask("agent.due", jobs, intervalTiming(5*time.Minute), true, h.StartDueAgentImports))
+}

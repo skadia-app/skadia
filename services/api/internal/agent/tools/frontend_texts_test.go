@@ -44,12 +44,12 @@ func TestRightsHaveTextsInEveryLanguage(t *testing.T) {
 				t.Errorf("%s: scope %s has no label or description", name, scope.ID)
 			}
 		}
-		for _, tool := range writeToolNames(reg) {
+		for _, tool := range allWriteToolNames(reg) {
 			if texts.Tools[tool] == "" {
 				t.Errorf("%s: write tool %s has no text", name, tool)
 			}
 		}
-		if len(texts.Scopes) != len(agent.ReadScopes()) || len(texts.Tools) != len(writeToolNames(reg)) {
+		if len(texts.Scopes) != len(agent.ReadScopes()) || len(texts.Tools) != len(allWriteToolNames(reg)) {
 			t.Errorf("%s: %d scopes and %d tools have texts, some of them no longer exist", name, len(texts.Scopes), len(texts.Tools))
 		}
 	}
@@ -60,7 +60,7 @@ func TestRightsHaveTextsInEveryLanguage(t *testing.T) {
 func TestFrontendKeepsNoListOfWriteTools(t *testing.T) {
 	// Builds the sentence of a confirmation for tools with special parameters.
 	exempt := filepath.Join(frontendSource, "components/chat/writeSummary.ts")
-	names := writeToolNames(catalogTestRegistry())
+	names := allWriteToolNames(catalogTestRegistry())
 	scanned := 0
 	err := filepath.WalkDir(frontendSource, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
