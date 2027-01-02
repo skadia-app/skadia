@@ -222,3 +222,24 @@ func TestShouldPruneStatic(t *testing.T) {
 		t.Error("nil should not prune")
 	}
 }
+
+func TestBackwardEstimateCannotRuleOutTheOnlyRoute(t *testing.T) {
+	old := routingBidirectional
+	routingBidirectional = true
+	t.Cleanup(func() { routingBidirectional = old })
+	g := makeTestGraph([][3]float64{{1, 1, 0}, {1, 1.001, 0}, {1, 1.101, 0}, {1, 1.12, 0}, {1, 1.121, 0}}, [][4]int{
+		{0, 1, 11100, 16}, {1, 0, 11100, 16}, {1, 2, 1110000, 11}, {2, 1, 1110000, 11}, {2, 3, 211000, 16}, {3, 2, 211000, 16}, {3, 4, 11100, 16}, {4, 3, 11100, 16},
+	})
+	cfg := simpleCostConfig()
+	cfg.AvgCostPerKm = 1000
+	cfg.EdgeCost = func(tags1, _ uint64) EdgeCostFactors {
+		if graph.DecodeHighway(tags1) == graph.HighwayResidential {
+			return EdgeCostFactors{Flat: 50}
+		}
+		return EdgeCostFactors{Flat: 1}
+	}
+	result, err := newTestRouter(g).Route(t.Context(), RouteRequest{FromLat: 1, FromLon: 1.0005, ToLat: 1, ToLon: 1.1205}, cfg)
+	if err != nil || result.DistanceM < 13000 {
+		t.Fatalf("only route with expensive middle section: %v, %v", result, err)
+	}
+}

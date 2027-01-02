@@ -427,6 +427,12 @@ func (r *UnifiedRouter) Route(ctx context.Context, req RouteRequest,
 	// Pass 0: inadmissible A* (passCoeff > 1), with dual landmark heuristic.
 	res0, err := findRouteUnified(ctx, r.reader, srcVE, dstVE, 0, 0, cfg,
 		cfg.Pass0Coefficient, 0, nil, landmarkH, bwd)
+	if bwd != nil && errors.Is(err, ErrNoRoute) {
+		// A cost estimate based on straight-line distance can exclude
+		// every path. Retry only when the backward bound was used.
+		res0, err = findRouteUnified(ctx, r.reader, srcVE, dstVE, 0, 0, cfg,
+			cfg.Pass0Coefficient, 0, nil, landmarkH, nil)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("pass0: %w", err)
 	}
@@ -596,11 +602,11 @@ func (r *UnifiedRouter) RouteVia(ctx context.Context, waypoints []LatLon,
 	return result, nil
 }
 
-// FindReachable finds all nodes reachable within the given cost budget
+// reachableFrom finds all nodes reachable within the given budget
 // using Pareto-Dijkstra over (cost, ascent). Returns the full reachableState
 // (for later reconstruction) + truncated flag + error.
-func (r *UnifiedRouter) FindReachable(ctx context.Context,
-	lat, lon float64, cfg *CostConfig, maxBudget float32,
+func (r *UnifiedRouter) reachableFrom(ctx context.Context,
+	lat, lon float64, cfg *CostConfig, budget reachBudget,
 ) (*reachableState, bool, error) {
 
 	select {
@@ -615,7 +621,7 @@ func (r *UnifiedRouter) FindReachable(ctx context.Context,
 		return nil, false, ErrNoStartNode
 	}
 
-	rs, err := findReachable(ctx, r.reader, src, cfg, maxBudget)
+	rs, err := findReachable(ctx, r.reader, src, cfg, budget, maxExpansions)
 	if err != nil {
 		return rs, rs != nil && rs.truncated, err
 	}
@@ -679,7 +685,7 @@ func (r *UnifiedRouter) Reader() GraphReader { return r.reader }
 // least one non-blocked outgoing edge for cfg. Uses NearestNodeFiltered on the
 // underlying graph tile to skip motorway/trunk nodes that the profile blocks.
 //
-// Used by FindReachable/FindReachableWithCoords (isochrone). For routing,
+// Used by round trips and isochrones. For routing,
 // use snapToEdge instead (edge projection).
 func (r *UnifiedRouter) snapToNode(lat, lon float64, cfg *CostConfig) (uint64, float64, bool) {
 	// First try unfiltered NearestNode (fast path — works when nearest node is usable).
@@ -728,12 +734,30 @@ func (r *UnifiedRouter) nodeHasUsableEdge(nodeID uint64, cfg *CostConfig) bool {
 }
 
 // FindReachableWithCoords returns reachable nodes with per-state Pareto
-// coverage. Used by SuggestRoutes and Isochrone.
+// coverage within a fixed cost limit.
 func (r *UnifiedRouter) FindReachableWithCoords(ctx context.Context,
 	lat, lon float64, cfg *CostConfig, maxBudget float32,
 ) ([]ReachableNode, *reachableState, bool, error) {
 
-	rs, truncated, err := r.FindReachable(ctx, lat, lon, cfg, maxBudget)
+	return r.reachableWithCoords(ctx, lat, lon, cfg, reachBudget{limit: maxBudget})
+}
+
+// FindRoundTripNodes sizes the search from the requested length of the
+// entire loop. The outward path should reach half of that length.
+func (r *UnifiedRouter) FindRoundTripNodes(ctx context.Context,
+	lat, lon float64, cfg *CostConfig, distanceM float64,
+) ([]ReachableNode, *reachableState, bool, error) {
+	halfM := distanceM / 2
+	return r.reachableWithCoords(ctx, lat, lon, cfg, reachBudget{
+		limit:   float32(halfM/1000) * cfg.AvgCostPerKm * roundTripMargin,
+		targetM: float32(halfM),
+	})
+}
+
+func (r *UnifiedRouter) reachableWithCoords(ctx context.Context,
+	lat, lon float64, cfg *CostConfig, budget reachBudget,
+) ([]ReachableNode, *reachableState, bool, error) {
+	rs, truncated, err := r.reachableFrom(ctx, lat, lon, cfg, budget)
 	if err != nil {
 		return nil, rs, truncated, err
 	}

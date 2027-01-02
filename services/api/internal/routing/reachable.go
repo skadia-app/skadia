@@ -21,15 +21,40 @@ func frontContainsState(front *paretoFront, stateID uint32) bool {
 	return slices.Contains(front.activeIDs, stateID)
 }
 
-// findReachable expands Pareto-Dijkstra from src until all reachable nodes within
-// maxBudget are found. Uses 2D Pareto dominance over (cost, ascent) so each node
-// can hold multiple non-dominated states. Expansion logic mirrors legacy
-// (hysteresis, turn costs, way class penalties, coverage accumulation) but adds
-// per-state ascent/descent/dist/qualitySum accumulators.
-func findReachable(ctx context.Context, reader GraphReader, src uint64,
-	cfg *CostConfig, maxBudget float32,
-) (*reachableState, error) {
+const roundTripMargin = 1.5
 
+// MaxTurnaroundFactor bounds the candidate band relative to half the loop length.
+const MaxTurnaroundFactor = 1.5
+
+// Time bands use a fixed budget. Round trips can exceed the estimate
+// while looking for a path to the target within the turnaround band.
+type reachBudget struct {
+	limit   float32
+	targetM float32
+}
+
+func (b reachBudget) measuring(distanceM float32) bool {
+	return b.targetM > 0 && distanceM <= b.targetM*MaxTurnaroundFactor
+}
+
+func (b reachBudget) allows(distanceM, cost float32) bool {
+	return cost <= b.limit || b.measuring(distanceM)
+}
+
+// The frontier is ordered by cost. A cheap path that jumps across the
+// whole band may still be reachable, but cannot raise the estimate.
+func (b *reachBudget) observe(distanceM, cost float32) {
+	if distanceM >= b.targetM && b.measuring(distanceM) {
+		b.limit = max(b.limit, cost*roundTripMargin)
+		b.targetM = 0
+	}
+}
+
+// findReachable expands Pareto-Dijkstra over cost and ascent. A pending
+// distance target changes neither the queue order nor the resource caps.
+func findReachable(ctx context.Context, reader GraphReader, src uint64,
+	cfg *CostConfig, budget reachBudget, expansionLimit int,
+) (*reachableState, error) {
 	rs := newReachableState()
 	frontier := paretoFrontier{entries: make([]paretoFrontierEntry, 0, 8192)}
 
@@ -58,7 +83,7 @@ func findReachable(ctx context.Context, reader GraphReader, src uint64,
 			}
 		}
 		expansions++
-		if expansions > maxExpansions {
+		if expansions > expansionLimit {
 			rs.markExpansionTruncated()
 			break
 		}
@@ -75,8 +100,9 @@ func findReachable(ctx context.Context, reader GraphReader, src uint64,
 		}
 
 		curState := rs.slab.states[entry.stateID]
-		if curState.cost > maxBudget {
-			continue
+		budget.observe(curState.dist, curState.cost)
+		if !budget.allows(curState.dist, curState.cost) {
+			break
 		}
 
 		curLat, curLon, _ := reader.NodeCoord(entry.nodeID)
@@ -101,7 +127,8 @@ func findReachable(ctx context.Context, reader GraphReader, src uint64,
 			}
 
 			cf := ecf.slopeWeighted(hr.UpWeight, hr.DownWeight)
-			distCost := float32(ev.Dist) / 100.0 * cf
+			edgeDistM := float32(ev.Dist) / 100.0
+			distCost := edgeDistM * cf
 
 			turnCost, newDX, newDY := computeTurnCost(
 				curLon, curLat, ev.TargetLon, ev.TargetLat,
@@ -118,7 +145,8 @@ func findReachable(ctx context.Context, reader GraphReader, src uint64,
 
 			newCost := curState.cost + distCost + hr.ElevCost + initialCost + turnCost
 
-			if newCost > maxBudget {
+			newDist := curState.dist + edgeDistM
+			if !budget.allows(newDist, newCost) {
 				return
 			}
 
@@ -131,9 +159,6 @@ func findReachable(ctx context.Context, reader GraphReader, src uint64,
 			} else {
 				newDescent += -deltaM
 			}
-
-			// Distance accumulation (centimeters -> meters).
-			edgeDistM := float32(ev.Dist) / 100.0
 
 			// Quality sum: unpenalised flat factor * distance.
 			newQualitySum := curState.qualitySum + edgeDistM*rawFlat
@@ -152,7 +177,7 @@ func findReachable(ctx context.Context, reader GraphReader, src uint64,
 				cost:            newCost,
 				ascent:          newAscent,
 				descent:         newDescent,
-				dist:            curState.dist + edgeDistM,
+				dist:            newDist,
 				qualitySum:      newQualitySum,
 				pathState:       hr.State,
 				lastDX:          newDX,
@@ -183,15 +208,30 @@ func findReachable(ctx context.Context, reader GraphReader, src uint64,
 		})
 	}
 
-	// Emit Prometheus metrics after expansion.
-	for _, front := range rs.fronts {
+	rs.finishReachable(budget)
+	return rs, nil
+}
+
+func (rs *reachableState) finishReachable(budget reachBudget) {
+	for node, front := range rs.fronts {
+		// Expensive paths can enter the queue before the limit is known.
+		// Fronts are sorted by cost. Keep slab IDs stable for reconstruction.
+		for n := len(front.activeIDs); n > 0; n-- {
+			state := &rs.slab.states[front.activeIDs[n-1]]
+			if budget.allows(state.dist, state.cost) {
+				break
+			}
+			front.activeIDs = front.activeIDs[:n-1]
+		}
+		if len(front.activeIDs) == 0 {
+			delete(rs.fronts, node)
+			continue
+		}
 		ParetoFrontSize.Observe(float64(len(front.activeIDs)))
 	}
 	if rs.truncated {
 		ParetoTruncatedCount.WithLabelValues(rs.truncatedReason).Inc()
 	}
-
-	return rs, nil
 }
 
 const reachableCheckCancel = 4096

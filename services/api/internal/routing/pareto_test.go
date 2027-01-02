@@ -262,7 +262,7 @@ func TestFindReachablePareto_SmallGraph(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	rs, err := findReachable(ctx, reader, 0, cfg, 50000)
+	rs, err := findReachable(ctx, reader, 0, cfg, reachBudget{limit: 50000}, maxExpansions)
 	if err != nil {
 		t.Fatalf("findReachable: %v", err)
 	}
