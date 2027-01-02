@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -10,10 +11,12 @@ import (
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // One probe serves the streams of an administrator and of another account.
@@ -80,6 +83,63 @@ func TestSendChatMessageStoresTheReplyAsItsAccount(t *testing.T) {
 	// No model is set up here: the stored reply is the error the stream ended with.
 	if w.Code != http.StatusOK || err != nil || len(messages) != 2 || messages[1].Role != "assistant" {
 		t.Fatalf("status %d, %d messages, %v", w.Code, len(messages), err)
+	}
+}
+
+type findingRuntime struct{ failedReadRuntime }
+
+func (*findingRuntime) ResultHasForeignText(_ string, _ json.RawMessage, cleared bool) bool {
+	return !cleared
+}
+
+// A chat is checked as a whole: a call counts although the messages since then
+// fill the history that is loaded, and although its turn ended with an error.
+func TestSendChatMessageChecksTheWholeSession(t *testing.T) {
+	fixture := testdb.Open(t)
+	userID := insertTestUser(t, fixture)
+	pool, sw := strict.Open(t)
+	h := &Handler{DB: &database.DB{Pool: pool, Accounts: sw}}
+	store := agent.NewPostgresTrustStore(h.DB)
+	h.Agent = agent.New(agent.Config{
+		LLMResolver: agent.NewLLMResolver(readTestConfig{}, agent.LLMResolverConfig{}),
+		Tools:       &findingRuntime{}, TrustStore: store,
+		StreamChat: func(context.Context, agent.LLMConfig, llmwire.ChatRequest) agent.ChatStream {
+			return &handlerFakeStream{events: []llmwire.ChatStreamEvent{{Delta: "OK.", FinishReason: "stop"}}}
+		},
+	})
+	ctx := dbaccount.As(t.Context(), userID)
+	for name, tc := range map[string]struct {
+		calls  string
+		failed bool
+		want   bool
+	}{
+		"cleared":         {calls: `[{"tool":"gear_list","result":"1 row","no_foreign_text":true}]`},
+		"without finding": {calls: `[{"tool":"gear_list","result":"1 row"}]`, want: true},
+		"failed turn":     {calls: `[{"tool":"gear_list","result":"1 row"}]`, failed: true, want: true},
+		"unreadable":      {calls: `{"tool":"gear_list"}`, want: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			session, err := h.DB.CreateSession(ctx, userID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			first := &model.ChatMessage{SessionID: session.ID, Role: "assistant", Content: "first", ToolCalls: json.RawMessage(tc.calls), IsError: tc.failed}
+			if _, err := h.DB.CreateMessage(ctx, first); err != nil {
+				t.Fatal(err)
+			}
+			for range 101 {
+				if _, err := h.DB.CreateMessage(ctx, &model.ChatMessage{SessionID: session.ID, Role: "user", Content: "more"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			req := chatPrefsRequest(t, http.MethodPost, "/sessions/"+session.ID+"/send", userID, []byte(`{"message_id":"msg-1","message":"hello"}`))
+			w := httptest.NewRecorder()
+			h.ChatRoutes().ServeHTTP(w, req.WithContext(dbaccount.As(req.Context(), userID)))
+			state, err := store.SessionState(ctx, userID, session.ID)
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "OK.") || err != nil || (state.ForeignContentSeenAt != nil) != tc.want {
+				t.Fatalf("status %d, %+v, %v: %s", w.Code, state, err, w.Body.String())
+			}
+		})
 	}
 }
 

@@ -76,6 +76,48 @@ func TestHistoryToolCallsListsEveryStoredCall(t *testing.T) {
 	}
 }
 
+// What the result of a call was found to be free of is stored with it for the
+// next turn, but never with a call it cannot be tied to, and the browser does
+// not get it.
+func TestChatPersistSinkStoresFindings(t *testing.T) {
+	rec := httptest.NewRecorder()
+	sink := &chatPersistSink{SSESink: agent.NewHTTPSSESink(rec, rec)}
+	want := map[string]bool{"gear_list": true, "find_gear": false, "get_gear_stats": false}
+	for i, e := range []agent.SSEEvent{
+		{ToolCallID: "c1", Tool: "gear_list", NoForeignText: true},
+		{ToolCallID: "c2", Tool: "find_gear"},
+		{Tool: "get_gear_stats", NoForeignText: true},
+	} {
+		e.ID, e.ToolStep = "m1", i+1
+		e.Type = agent.EventToolCall
+		_ = sink.Send(e)
+		e.Type, e.Summary = agent.EventToolResult, "rows"
+		_ = sink.Send(e)
+	}
+	// A result without its call and without an ID.
+	_ = sink.Send(agent.SSEEvent{ID: "m1", Type: agent.EventToolResult, Tool: "gear_service_events", ToolStep: 4, Summary: "rows", NoForeignText: true})
+	want["gear_service_events"] = false
+	raw, err := json.Marshal(sink.snapshot().toolCalls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := historyToolCalls(raw)
+	for _, step := range historyToolSteps(raw) {
+		calls = append(calls, step...)
+	}
+	if len(calls) != 2*len(want) {
+		t.Fatalf("calls: %+v", calls)
+	}
+	for _, call := range calls {
+		if call.NoForeignText != want[call.Tool] {
+			t.Errorf("history: %+v", call)
+		}
+	}
+	if sent := rec.Body.String() + string(clientToolCalls(raw)); strings.Contains(sent, "foreign") {
+		t.Errorf("sent to the browser: %s", sent)
+	}
+}
+
 // TestChatPersistSinkStoresNotExecutedCalls: a call that never reached the
 // tool runtime is stored as not executed, and the history for the next turn
 // carries the marker; a reused call ID never relabels an executed call.

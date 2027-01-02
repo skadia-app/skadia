@@ -358,6 +358,14 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		History:   historyPayload,
 		IsAdmin:   middleware.GetIsAdmin(r.Context()),
 
+		EarlierToolCalls: func(ctx context.Context) ([]agent.HistoryToolCall, error) {
+			messages, err := h.DB.GetSessionToolCalls(ctx, sessionID)
+			var calls []agent.HistoryToolCall
+			for _, raw := range messages {
+				calls = append(calls, historyToolCalls(raw)...)
+			}
+			return calls, err
+		},
 		PreviousTurnTools: previousTools,
 		Locale:            locale,
 		AccountZone:       zone,
@@ -785,7 +793,7 @@ func historyToolCalls(raw json.RawMessage) []agent.HistoryToolCall {
 		if len(args) == 0 {
 			args = call.Args
 		}
-		out = append(out, agent.HistoryToolCall{Tool: call.Tool, Args: args, NotExecuted: call.NotExecuted})
+		out = append(out, agent.HistoryToolCall{Tool: call.Tool, Args: args, NotExecuted: call.NotExecuted, NoForeignText: call.NoForeignText})
 	}
 	return out
 }
@@ -808,8 +816,8 @@ func historyToolSteps(raw json.RawMessage) [][]agent.HistoryToolCall {
 }
 
 // clientToolCalls removes the fields kept only for replay and the
-// write-trust check (model_args, model_result, step, not_executed) from
-// stored tool calls before they are sent to the browser, and the keys of
+// write-trust check (model_args, model_result, step, not_executed,
+// no_foreign_text) from stored tool calls before they are sent to the browser, and the keys of
 // places and route previews from what stays.
 func clientToolCalls(raw json.RawMessage) json.RawMessage {
 	if len(raw) == 0 {
@@ -829,6 +837,7 @@ func clientToolCalls(raw json.RawMessage) json.RawMessage {
 		calls[i].ModelArgs = nil
 		calls[i].ModelResult = ""
 		calls[i].NotExecuted = false
+		calls[i].NoForeignText = false
 	}
 	out, err := json.Marshal(calls)
 	if err != nil {

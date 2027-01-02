@@ -132,10 +132,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 	}
 
 	trust := NewWriteTrustTurn(a.trustStore, req.UserID, req.SessionID, cfg)
-	// Earlier turns can put third-party text back in front of the model.
-	if a.historyHasForeignText(req.History) {
-		trust.MarkForeignContent(ctx)
-	}
+	a.checkEarlierTurns(ctx, req, trust)
 
 	replay := replayOptions{Turns: profile.ReplayTurns, Allowed: exposure.replayAllowed}
 	const defaultResultCharFactor = 200

@@ -92,7 +92,9 @@ type AutoConfirmDecision struct {
 // whether a tool result carries third-party text. A runtime without it
 // counts every registry tool result as third-party text.
 type ForeignTextClassifier interface {
-	ResultHasForeignText(toolName string, args json.RawMessage) bool
+	// cleared says that the result was stored as free of such text. It can
+	// only narrow tools whose result decides.
+	ResultHasForeignText(toolName string, args json.RawMessage, cleared bool) bool
 }
 
 // WriteTrustTurn holds the write-trust state of one turn (one user message).
@@ -105,9 +107,10 @@ type WriteTrustTurn struct {
 	identity    ModelIdentity
 	identityErr error
 
-	mu          sync.Mutex
-	autoCount   int
-	foreignSeen bool
+	mu             sync.Mutex
+	autoCount      int
+	foreignSeen    bool
+	earlierUnknown bool
 }
 
 // NewWriteTrustTurn returns the trust state of a turn for the resolved tool
@@ -135,6 +138,20 @@ func (t *WriteTrustTurn) MarkForeignContent(ctx context.Context) {
 	}
 }
 
+// EarlierTurnsUnknown records that the earlier turns could not be checked. This
+// turn asks then; the next one checks again.
+func (t *WriteTrustTurn) EarlierTurnsUnknown() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.earlierUnknown = true
+}
+
+func (t *WriteTrustTurn) earlierTurnsUnknown() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.earlierUnknown
+}
+
 // ForeignContentSeen reports whether this turn passed third-party text to
 // the model.
 func (t *WriteTrustTurn) ForeignContentSeen() bool {
@@ -160,7 +177,7 @@ func (t *WriteTrustTurn) Decide(ctx context.Context, choiceStep bool, impact Wri
 		return ask(AutoConfirmSensitiveAction)
 	}
 	session, err := t.store.SessionState(ctx, t.userID, t.sessionID)
-	if err != nil {
+	if err != nil || t.earlierTurnsUnknown() {
 		return ask(AutoConfirmUnavailable)
 	}
 	modelLevel, err := t.store.ModelLevel(ctx, t.userID, t.identity.Hash)

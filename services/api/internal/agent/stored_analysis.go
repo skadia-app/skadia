@@ -57,11 +57,20 @@ func fitStoredAnalysis(data map[string]any, try func(any) bool) bool {
 
 // currentResultForm reports whether a stored result still has a form that may
 // be replayed. Clusters and correlations stored without their state are left
-// out. A call that failed or did not run carries no analysis and stays, so
-// that it does not take the other results of its step with it. Readiness
+// out, and so is maintenance stored when its dates did not say whether they
+// are estimates. A call without data stays, such as one that failed or did not
+// run, so that it does not take the other results of its step with it. Readiness
 // results keep their form and are not covered by this.
 func currentResultForm(call HistoryToolCall, p toolProjection) bool {
-	if call.Tool != "get_analytics" || call.Structured && p.failed() {
+	data, hasData := p.Data.(map[string]any)
+	switch {
+	case call.Tool == maintenanceTool:
+		if !call.Structured || !json.Valid([]byte(call.Result)) {
+			return false
+		}
+		// Too little space can leave only the outcome.
+		return !hasData && (p.failed() || p.Data == nil) || resultCount(data["version"]) == MaintenanceVersion
+	case call.Tool != "get_analytics" || call.Structured && p.failed():
 		return true
 	}
 	var args struct {
@@ -73,6 +82,5 @@ func currentResultForm(call HistoryToolCall, p toolProjection) bool {
 	if args.Analysis == "readiness" {
 		return true
 	}
-	data, _ := p.Data.(map[string]any)
 	return call.Structured && resultCount(data["version"]) == StoredAnalysisVersion
 }

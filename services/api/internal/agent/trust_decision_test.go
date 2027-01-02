@@ -400,7 +400,7 @@ type classifyingRuntime struct {
 	foreign map[string]bool
 }
 
-func (r classifyingRuntime) ResultHasForeignText(tool string, _ json.RawMessage) bool {
+func (r classifyingRuntime) ResultHasForeignText(tool string, _ json.RawMessage, _ bool) bool {
 	return r.foreign[tool]
 }
 
@@ -429,17 +429,18 @@ func TestHistoryHasForeignText(t *testing.T) {
 }
 
 // registryClassifyingRuntime classifies like the production runtime: tools
-// in own carry none, every other name (unknown ones included) third-party
-// text. Execute returns err for every call.
+// in own carry none, those in byResult unless the stored result was cleared,
+// every other name (unknown ones included) third-party text. Execute returns err for every call.
 type registryClassifyingRuntime struct {
 	plainRuntime
-	own   map[string]bool
-	err   error
-	calls *[]string
+	own      map[string]bool
+	byResult map[string]bool
+	err      error
+	calls    *[]string
 }
 
-func (r registryClassifyingRuntime) ResultHasForeignText(tool string, _ json.RawMessage) bool {
-	return !r.own[tool]
+func (r registryClassifyingRuntime) ResultHasForeignText(tool string, _ json.RawMessage, cleared bool) bool {
+	return !r.own[tool] && (!r.byResult[tool] || !cleared)
 }
 
 func (r registryClassifyingRuntime) Execute(_ context.Context, req ToolRuntimeRequest, _ SSESink) (ToolRuntimeResult, error) {
@@ -450,7 +451,7 @@ func (r registryClassifyingRuntime) Execute(_ context.Context, req ToolRuntimeRe
 }
 
 func TestHistoryHasForeignTextSkipsCallsThatNeverRan(t *testing.T) {
-	a := &Agent{tools: registryClassifyingRuntime{own: map[string]bool{"query_activities": true}}}
+	a := &Agent{tools: registryClassifyingRuntime{own: map[string]bool{"query_activities": true}, byResult: map[string]bool{"gear_list": true}}}
 	cases := []struct {
 		name string
 		call HistoryToolCall
@@ -462,6 +463,9 @@ func TestHistoryHasForeignTextSkipsCallsThatNeverRan(t *testing.T) {
 		{"unknown name without marker", HistoryToolCall{Tool: "invented_tool"}, true},
 		{"unreadable stored calls", HistoryToolCall{Tool: "unreadable_stored_tool_call"}, true},
 		{"executed own tool", HistoryToolCall{Tool: "query_activities"}, false},
+		{"result that was cleared", HistoryToolCall{Tool: "gear_list", NoForeignText: true}, false},
+		{"result without a finding", HistoryToolCall{Tool: "gear_list"}, true},
+		{"external tool with a finding", HistoryToolCall{Tool: "get_gear_documents", NoForeignText: true}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -472,6 +476,35 @@ func TestHistoryHasForeignTextSkipsCallsThatNeverRan(t *testing.T) {
 			steps := []ChatHistoryMessage{{Role: "assistant", Content: "x", ToolSteps: [][]HistoryToolCall{{tc.call}}}}
 			if got := a.historyHasForeignText(steps); got != tc.want {
 				t.Fatalf("ToolSteps: historyHasForeignText = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// Earlier calls count when the loaded history leaves them out. When they cannot
+// be loaded, only the running turn asks.
+func TestEarlierToolCallsOfTheSessionCount(t *testing.T) {
+	a := &Agent{tools: registryClassifyingRuntime{own: map[string]bool{"query_activities": true}, byResult: map[string]bool{"gear_list": true}}}
+	for name, tc := range map[string]struct {
+		calls      []HistoryToolCall
+		err        error
+		want       string
+		wantStored bool
+	}{
+		"own data":         {calls: []HistoryToolCall{{Tool: "query_activities"}, {Tool: "gear_list", NoForeignText: true}}},
+		"without finding":  {calls: []HistoryToolCall{{Tool: "query_activities"}, {Tool: "gear_list"}}, want: AutoConfirmForeignContent, wantStored: true},
+		"cannot be loaded": {err: errors.New("no connection"), want: AutoConfirmUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := newDecisionStore(t, decisionSetup{level: TrustAutoSingle})
+			turn := NewWriteTrustTurn(store, decisionUser, decisionSession, decisionModelA)
+			a.checkEarlierTurns(t.Context(), ChatRequest{EarlierToolCalls: func(context.Context) ([]HistoryToolCall, error) { return tc.calls, tc.err }}, turn)
+			if d := turn.Decide(t.Context(), false, impactSingleWrite); d.Auto != (tc.want == "") || !d.Auto && d.Reason != tc.want {
+				t.Errorf("decision: %+v, want %q", d, tc.want)
+			}
+			state, err := store.SessionState(t.Context(), decisionUser, decisionSession)
+			if err != nil || (state.ForeignContentSeenAt != nil) != tc.wantStored {
+				t.Errorf("session: %+v, %v", state, err)
 			}
 		})
 	}

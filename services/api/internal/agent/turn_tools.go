@@ -127,17 +127,39 @@ func (a *Agent) publicToolCallArgs(name string, args json.RawMessage) json.RawMe
 	return nil
 }
 
-// resultHasForeignText reports whether a registry tool result can carry
+// resultHasForeignText reports whether the result of a stored call can carry
 // third-party text. Without a classifying runtime every result counts.
-func (a *Agent) resultHasForeignText(toolName string, args json.RawMessage) bool {
-	if isMetaTool(toolName) {
+func (a *Agent) resultHasForeignText(call HistoryToolCall) bool {
+	if isMetaTool(call.Tool) {
 		return false
 	}
 	classifier, ok := a.tools.(ForeignTextClassifier)
 	if !ok {
 		return true
 	}
-	return classifier.ResultHasForeignText(toolName, args)
+	return classifier.ResultHasForeignText(call.Tool, call.Args, call.NoForeignText)
+}
+
+// checkEarlierTurns marks the turn when an earlier one can have put third-party
+// text in front of the model. Answers carry such text on, so the whole session
+// counts and not only the messages that are still loaded.
+func (a *Agent) checkEarlierTurns(ctx context.Context, req ChatRequest, trust *WriteTrustTurn) {
+	if a.historyHasForeignText(req.History) {
+		trust.MarkForeignContent(ctx)
+		return
+	}
+	if req.EarlierToolCalls == nil {
+		return
+	}
+	calls, err := req.EarlierToolCalls(ctx)
+	if err != nil {
+		slog.Warn("chat write trust: loading earlier tool calls failed", "error", err)
+		trust.EarlierTurnsUnknown()
+		return
+	}
+	if a.historyHasForeignText([]ChatHistoryMessage{{ToolCalls: calls}}) {
+		trust.MarkForeignContent(ctx)
+	}
 }
 
 // historyHasForeignText reports whether a stored tool call of the history
@@ -149,13 +171,13 @@ func (a *Agent) resultHasForeignText(toolName string, args json.RawMessage) bool
 func (a *Agent) historyHasForeignText(history []ChatHistoryMessage) bool {
 	for _, item := range history {
 		for _, call := range item.ToolCalls {
-			if !call.NotExecuted && a.resultHasForeignText(call.Tool, call.Args) {
+			if !call.NotExecuted && a.resultHasForeignText(call) {
 				return true
 			}
 		}
 		for _, step := range item.ToolSteps {
 			for _, call := range step {
-				if !call.NotExecuted && a.resultHasForeignText(call.Tool, call.Args) {
+				if !call.NotExecuted && a.resultHasForeignText(call) {
 					return true
 				}
 			}

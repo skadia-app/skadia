@@ -108,6 +108,35 @@ func TestReplayLeavesOutUnjudgedAnalyses(t *testing.T) {
 	}
 }
 
+// Maintenance stored before its dates named estimates, or in a form that
+// cannot be read, is not shown again. A failed call keeps its step.
+func TestReplayLeavesOutUnmarkedMaintenance(t *testing.T) {
+	allow := func(string, json.RawMessage) bool { return true }
+	marked := sampleMaintenance()
+	old := sampleMaintenance()
+	delete(old.Data.(map[string]any), "version")
+	for name, tc := range map[string]struct {
+		result     string
+		structured bool
+		want       bool
+	}{
+		"marked":                        {marshalReplay(marked), true, true},
+		"shortened":                     {marshalReplay(marked.fitBudget(maintenanceTool, 400)), true, true},
+		"unmarked":                      {marshalReplay(old), true, false},
+		"opaque":                        {marshalReplay(marked.Data), false, false},
+		"unreadable":                    {`{"outcome":"succeeded","data":`, true, false},
+		"failed":                        {`{"outcome":"failed","data":"Error: tool execution failed"}`, true, true},
+		"cut off":                       {marshalReplay(marked) + "x", true, false},
+		"failed but with unmarked data": {`{"outcome":"failed","data":{"components":[]}}`, true, false},
+		"no space for data":             {marshalReplay(marked.fitBudget(maintenanceTool, 150)), true, true},
+	} {
+		step := []HistoryToolCall{{Tool: maintenanceTool, Args: json.RawMessage(`{}`), Result: tc.result, Structured: tc.structured}}
+		if got := replayedSteps(1, [][]HistoryToolCall{step}, allow); (len(got) > 0) != tc.want {
+			t.Errorf("%s: replayed %d messages, want %t", name, len(got), tc.want)
+		}
+	}
+}
+
 // The state has to survive the way a result is really stored and read back.
 func TestStoredAnalysisReplaysAsStored(t *testing.T) {
 	p := newProjection("get_analytics", storedAnalysis("groups", 2), ResultStatus{Outcome: OutcomeSucceeded})

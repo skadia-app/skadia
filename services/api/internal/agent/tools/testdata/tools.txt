@@ -5,7 +5,7 @@ activities
   aggregate_stats | read | everyone | activities | none | - | - | -
   aggregate_time_series | read | everyone | activities | none | - | - | -
   compare_periods | read | everyone | activities | none | - | - | -
-  get_activity_detail | read | everyone | activities | none | - | - | -
+  get_activity_detail | read | everyone | activities | suggested_gear | - | - | -
   get_background_job_status | read | everyone | activities | none | - | - | -
   preview_activity_selection | preview | chat | activities | none | - | - | -
   query_activities | read | everyone | activities | none | - | - | -
@@ -42,15 +42,15 @@ gear
   batch_set_activity_gear | write | everyone | gear | none | counted objects | preview_activity_selection | -
   create_chain_rotation | write | everyone | gear | none | several objects | gear_component_detail | -
   create_gear | write | everyone | gear | none | counted objects, broad for some arguments | - | -
-  find_gear | read | everyone | gear | none | - | - | own description
-  gear_component_detail | read | everyone | gear | none | - | - | -
-  gear_list | read | everyone | gear | none | - | - | -
-  gear_service_events | read | everyone | gear | none | - | - | -
+  find_gear | read | everyone | gear | suggested_gear | - | - | own description
+  gear_component_detail | read | everyone | gear | suggested_gear | - | - | -
+  gear_list | read | everyone | gear | suggested_gear | - | - | -
+  gear_service_events | read | everyone | gear | suggested_gear | - | - | -
   gear_summary | read | everyone | gear | none | - | - | -
   get_gear_documents | read | everyone | documents | external | - | - | -
-  get_gear_for_activity | read | everyone | gear | none | - | - | -
-  get_gear_stats | read | everyone | gear | none | - | - | -
-  query_gear_maintenance | read | everyone | gear | none | - | - | -
+  get_gear_for_activity | read | everyone | gear | suggested_gear | - | - | -
+  get_gear_stats | read | everyone | gear | suggested_gear | - | - | -
+  query_gear_maintenance | read | everyone | gear | suggested_gear | - | - | -
   record_gear_service_event | write | everyone | gear | none | one object | gear_component_detail | -
   retire_gear | write | everyone | gear | none | one object | - | -
   set_activity_gear | write | everyone | gear | none | one object | - | -

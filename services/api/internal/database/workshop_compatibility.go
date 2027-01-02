@@ -107,7 +107,58 @@ func (x *workshopSelection) legacyAlerts(scope string) ([]model.MaintenanceAlert
 	return out, nil
 }
 
-func legacyMaintenanceInterval(n workshop.Notice, a model.MaintenanceAlert, page *GearMaintenancePage) map[string]any {
+// maintenanceCondition names its exact calendar date as such.
+type maintenanceCondition struct {
+	workshop.ConditionStatus
+	DueEstimated *bool `json:"dueEstimated,omitempty"`
+}
+
+// maintenanceConditions shows when a condition started in the zone of the
+// workshop, like the work that started it.
+func maintenanceConditions(conditions []workshop.ConditionStatus, zone *time.Location) []maintenanceCondition {
+	out := make([]maintenanceCondition, len(conditions))
+	for i, c := range conditions {
+		if !c.Since.IsZero() {
+			c.Since = c.Since.In(zone)
+		}
+		out[i].ConditionStatus = c
+		if !c.DueAt.IsZero() {
+			out[i].DueEstimated = new(false)
+		}
+	}
+	return out
+}
+
+// maintenanceDue states the next date together with whether it is an
+// estimate. An estimate is a range of days of the workshop, its first day
+// being the next date, and leaves a fixed date of the task visible. A fixed
+// date carries the zone of its task.
+func maintenanceDue(fields map[string]any, n workshop.Notice, zone *time.Location) {
+	var fixed time.Time
+	if n.Task != nil {
+		fixed = n.Task.DueAt
+	}
+	f := n.Forecast
+	switch {
+	case f != nil && f.Estimated:
+		from, through := f.DueWindow.From.In(zone).Format(time.DateOnly), f.DueWindow.Through.In(zone).Format(time.DateOnly)
+		fields["next_due_at"], fields["next_due_estimated"] = from, true
+		fields["next_due_window"] = map[string]any{"from": from, "through": through}
+		if !fixed.IsZero() {
+			fields["fixed_due_at"] = fixed.Format(time.DateOnly)
+		}
+	case !fixed.IsZero():
+		fields["next_due_at"], fields["next_due_estimated"] = fixed.Format(time.DateOnly), false
+	}
+	if f != nil && f.MissingDays > 0 {
+		fields["estimate_missing_days"] = f.MissingDays
+	}
+	if f != nil && f.MissingUses > 0 {
+		fields["estimate_missing_uses"] = f.MissingUses
+	}
+}
+
+func legacyMaintenanceInterval(n workshop.Notice, a model.MaintenanceAlert, zone *time.Location, page *GearMaintenancePage) map[string]any {
 	status := "ok"
 	page.IntervalsTotal++
 	switch {
@@ -142,15 +193,13 @@ func legacyMaintenanceInterval(n workshop.Notice, a model.MaintenanceAlert, page
 			fields["threshold_value"] = nil
 		}
 		if n.Task != nil {
-			fields["conditions"] = n.Task.Conditions
+			fields["conditions"] = maintenanceConditions(n.Task.Conditions, zone)
 			if n.Task.LastServiceID != "" {
-				fields["last_service_at"] = n.Task.Since.Format(time.DateOnly)
+				fields["last_service_at"] = n.Task.Since.In(zone).Format(time.DateOnly)
 			}
 		}
 	}
-	if !n.DueAt.IsZero() {
-		fields["next_due_at"] = n.DueAt.Format(time.DateOnly)
-	}
+	maintenanceDue(fields, n, zone)
 	if a.ThresholdValue > 0 {
 		ratio := a.CurrentValue / a.ThresholdValue
 		if !math.IsInf(ratio, 0) {
@@ -178,6 +227,10 @@ func (x *workshopSelection) legacyMaintenance(ctx context.Context, tx pgx.Tx, f 
 		return page, err
 	}
 	page.GearMatches = len(ids)
+	zone, err := workshop.LoadZone(x.projection.Zone)
+	if err != nil {
+		return page, err
+	}
 	roots := map[string]bool{"": f.GearPattern == "" && f.GearScope == "" && f.GearID == ""}
 	for _, id := range ids {
 		roots[id] = true
@@ -197,7 +250,7 @@ func (x *workshopSelection) legacyMaintenance(ctx context.Context, tx pgx.Tx, f 
 			if _, ok := x.rank[t]; !ok {
 				continue
 			}
-		} else if !roots[cmp.Or(state.GearID, state.PresumedGearID)] || f.ComponentID != "" && t.ID != f.ComponentID || f.ComponentType != "" && item.TypeKey != f.ComponentType {
+		} else if f.OwnTasks || !roots[cmp.Or(state.GearID, state.PresumedGearID)] || f.ComponentID != "" && t.ID != f.ComponentID || f.ComponentType != "" && item.TypeKey != f.ComponentType {
 			continue
 		}
 		targets = append(targets, t)
@@ -205,7 +258,7 @@ func (x *workshopSelection) legacyMaintenance(ctx context.Context, tx pgx.Tx, f 
 	}
 	for _, n := range x.board.Ranked() {
 		if _, ok := details[n.Target]; ok {
-			details[n.Target] = append(details[n.Target], legacyMaintenanceInterval(n, x.legacyAlert(n), &page))
+			details[n.Target] = append(details[n.Target], legacyMaintenanceInterval(n, x.legacyAlert(n), zone, &page))
 		}
 	}
 	page.ComponentsTotal = len(targets)
@@ -244,10 +297,10 @@ func (x *workshopSelection) legacyMaintenance(ctx context.Context, tx pgx.Tx, f 
 		fields["total_elevation_gain_m"] = totals.Gain
 		fields["total_activities"] = totals.Uses
 		if at := last[t]; !at.IsZero() {
-			fields["last_service_event_at"] = at
+			fields["last_service_event_at"] = at.In(zone)
 		}
 		cap := 2
-		if f.ComponentID != "" {
+		if f.ComponentID != "" || f.OwnTasks {
 			cap = 20
 		}
 		intervals := details[t][min(intervalOffset, len(details[t])):]

@@ -10,6 +10,10 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - See what a private zone hides while you draw it. The editor shows your trips and leaves out the lines inside the zone under a light gray veil. The gap follows the zone when you move or resize it. Your other active zones are shown too, and you can switch off the trips.
 - Connected programs with permission to run free queries can use `describe_sql` to see the tables, columns and types available to their access, with units and usage notes.
+- Gear that was only suggested, for example from an uploaded receipt, is marked as open or declined when the chat assistant or a connected agent program lists or finds your gear. You can still find it there.
+- Ask in chat or from a connected agent program for the statistics of your gear and see which entries are whole bikes or shoes and which are parts. `get_gear_stats` counts both, and `find_gear` names the kind of each match, as `gear_list` already does.
+- In chat and in connected agent programs, each entry of the service history names the ID of the part, or of the bike for work on the bike itself. `gear_service_events` returns it as `component_id` or `gear_id`.
+- Ask in chat or from a connected agent program when maintenance is due and learn whether the date is fixed or an estimate. An estimate names the range of days, and a fixed date next to it stays visible. If days or rides are still missing for an estimate, the answer says how many.
 - If nothing matches in a period, connected agent programs and the chat assistant learn the date of the last activity that matches the other filters, or that there is none in any period.
 - Connected agent programs and the chat assistant can read several activity statistics in one step, for example distance, ascent and time by month. `aggregate_stats` takes the list `metrics` for this.
 - Add activities without GPS directly from the details of a location tag on the map. The list offers the same search, sport filter and selection as the Assignment panel.
@@ -158,6 +162,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Changed
 
 - Connected programs can read up to 2,000 rows and 400,000 characters per free query. Results stop at a complete row and indicate whether more rows are available. The chat assistant keeps its 100-row limit. Both report when a row exceeds the 16 MiB read limit.
+- Gear that was only suggested is marked as taken from documents in results for the chat assistant and connected agent programs, like other text from documents.
 - Connected agent programs learn at the start what an outing, a leg and a recording are, which values include lifts and which period counts if a question names none.
 - When a connected agent program or the chat assistant lists your equipment, each entry says whether it is whole gear or a part, such as a chain that was added as equipment of its own. Both are counted separately.
 - Connected agent programs and the chat assistant get each date once, as YYYY-MM-DD, and durations, speed and pace also as numbers with the unit in the field name, such as `duration_s`, `speed_kmh` and `pace_s_per_km`. A recording without a known duration no longer shows up with 0 minutes.
@@ -351,6 +356,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - When you ask the chat assistant or a connected agent program for commutes, lists, places, segments and selections now decide by the same rule as the statistics which activities are commutes. Activities you tagged as a commute by hand were missing from them.
 - Times on segments in answers of the chat assistant and of connected agent programs have the local date on which the activity began, like the list of activities and the segment page. Rides late in the evening or early in the morning could show the day before or after. A period, such as the last seven days, also selects them by this date.
 - Dates the chat assistant writes as 2026-12-06 appear in the date format of your language. Code and links stay as they are.
+- Connected agent programs and the chat assistant can read all maintenance tasks that belong to a bike itself. If it had more than two, the answer named an offset for the rest, and the next request with it was rejected.
+- In chat and in connected agent programs, maintenance and service work that you entered with a date only shows exactly that day. Until now it could appear one day earlier, depending on the time zone of your workshop.
 - The Assignment panel on the map no longer shows an empty list when loading fails, and offers to try again. “Select all” applies to the visible activities and keeps a selection hidden by a filter. Activities that left the list are no longer assigned along with others.
 - Route suggestions can use your current planner settings. A custom profile with the same name as a built-in one now works as selected. When you accept a suggestion and extend the route, the new section uses the same profile and difficulty limits. `POST /api/v1/routes/suggest` accepts `profile_id` for a saved profile or `profile_config` together with its base `profile`. Each suggestion includes the settings used.
 - Saved routes keep their settings when you reopen or edit them, even if you changed or deleted the profile. Renaming a route keeps its original profile. If the planner does not recognize it, you can see which profile it will use when you recalculate.

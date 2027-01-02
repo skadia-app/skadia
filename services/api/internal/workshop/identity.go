@@ -41,6 +41,15 @@ const (
 	NotConvertedSQL = `review_status<>'converted'`
 )
 
+// ProposalStatusSQL is the review_status of a proposal and NULL for all other
+// records. An alias names their table in a join.
+func ProposalStatusSQL(alias string) string {
+	if alias != "" {
+		alias += "."
+	}
+	return "CASE WHEN " + alias + ProposedSQL + " THEN " + alias + "review_status END"
+}
+
 // IdentityInput carries only user-entered metadata. References, opening
 // balances, purchases and changes of location are separate journal facts.
 type IdentityInput struct {

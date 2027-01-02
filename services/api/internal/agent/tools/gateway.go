@@ -322,7 +322,7 @@ func (g *Gateway) Finish(req ToolExecutionRequest, result agent.ToolRuntimeResul
 		result = agent.FailedCall(req.Access, req.ToolName, err)
 	}
 	if g != nil && g.Registry != nil {
-		result.NoForeignText = !RegistryResultHasForeignText(g.Registry, req.ToolName, req.Args)
+		result.NoForeignText = !RegistryResultHasForeignText(g.Registry, req.ToolName, req.Args, result.Result)
 		tool, known := g.Registry.Get(req.ToolName)
 		result.PreviewOnly = known && tool.isPreview()
 	}

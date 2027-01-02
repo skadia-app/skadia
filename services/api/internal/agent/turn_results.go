@@ -127,6 +127,7 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 	event.Type = EventToolResult
 	event.ResultStatus = card.ResultStatus
 	event.NotExecuted = overLimit || !loaded || skipSQL != ""
+	event.NoForeignText = result.NoForeignText
 	event.Summary = model.WithoutRouteKeys(card.cardText())
 	if err := sink.Send(event); err != nil {
 		return conversationMessage{}, "", err

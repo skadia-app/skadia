@@ -111,6 +111,17 @@ func GearCatalogForDisplayTx(ctx context.Context, q Querier, userID string) (gea
 	return workshop.CatalogWithTypes(c, identities), personal, nil
 }
 
+// GearEntryKindsTx returns what decides whether an entry of the equipment
+// list is whole gear or a part, by its recorded type. Own and deleted types of
+// the account count as well. It is the only place for this decision.
+func GearEntryKindsTx(ctx context.Context, q Querier, userID string) (func(typeKey string) gear.EntryKind, error) {
+	c, _, err := GearCatalogForDisplayTx(ctx, q, userID)
+	if err != nil {
+		return nil, fmt.Errorf("read kinds of equipment: %w", err)
+	}
+	return c.ComponentTypeResolver().EntryKind, nil
+}
+
 // loadPersonalTypeIdentities reads the latest identity recorded with each own
 // type of the account.
 func loadPersonalTypeIdentities(ctx context.Context, q Querier, userID string) ([]*workshop.Identity, error) {

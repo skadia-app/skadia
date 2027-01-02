@@ -101,7 +101,7 @@ func newProjection(tool, raw string, status ResultStatus) toolProjection {
 		}
 	case "get_activity_tags":
 		p.DetailsLimited = p.DetailsLimited || data["next_offset"] != nil || resultCount(data["offset"]) > 0
-	case "query_gear_maintenance":
+	case maintenanceTool:
 		if data["summary"] != nil && data["filters"] != nil && data["as_of"] != nil {
 			p.Coverage = "complete"
 			delete(data, "alerts") // These duplicate the ordered interval details.
@@ -191,7 +191,7 @@ func fitToolResult(tool string, status ResultStatus, original any, try func(any)
 		return fitHealthResult(obj, try) || fitGeneric(tool, original, try)
 	case (tool == "tag_activity" || tool == "bulk_tag_activities") && status.Outcome == OutcomeSucceeded:
 		return fitTagAssignment(tool, obj, try)
-	case tool == "query_gear_maintenance" && status.Coverage == "complete":
+	case tool == maintenanceTool && status.Coverage == "complete":
 		return fitMaintenance(obj, try)
 	case tool == "run_sql" && obj["rows"] != nil:
 		return fitCountedRows(obj, "rows", "visible_count", 0, try)
@@ -462,7 +462,7 @@ func fitActivityDetail(data map[string]any, try func(any) bool) bool {
 		"moving_time_s", "duration_s",
 		"photo_count", "geo_tag_count", "visited_country_codes",
 		"recording_group_id", "parent_id", "is_group_secondary", "is_secondary", "is_fusion_source", "visibility", "excluded_from_stats",
-		"weather_condition", "weather_temp_c", "gear_name", "tss", "avg_speed_ms",
+		"weather_condition", "weather_temp_c", "gear_name", "gear_review_status", "tss", "avg_speed_ms",
 		"max_heart_rate", "avg_heart_rate", "avg_power_w",
 	}
 	for _, key := range omitOrder {
@@ -537,81 +537,6 @@ func pickFields(obj map[string]any, keys ...string) map[string]any {
 		}
 	}
 	return out
-}
-
-// Keep each summary inseparable from its target and timestamp. Advance a
-// cursor only over a visible prefix, even after several reductions.
-func fitMaintenance(data map[string]any, try func(any) bool) bool {
-	base := pickFields(data, "summary", "filters", "as_of", "offset", "interval_offset")
-	summary, _ := data["summary"].(map[string]any)
-	components, _ := data["components"].([]any)
-	offset := resultCount(data["offset"])
-	intervalOffset := resultCount(data["interval_offset"])
-	page := func(items []any) map[string]any {
-		out := maps.Clone(base)
-		out["components"] = items
-		out["count"] = len(items)
-		if len(items) > 0 && offset+len(items) < resultCount(summary["components_total"]) {
-			out["next_offset"] = offset + len(items)
-		}
-		return out
-	}
-	// Prefer urgent intervals to optional names, ratios and usage fields.
-	var visible []any
-	for _, item := range components {
-		c, _ := item.(map[string]any)
-		intervals, _ := c["intervals"].([]any)
-		var best map[string]any
-		kept := -1
-		for _, names := range []bool{true, false} {
-			compact := pickFields(c, "component_id", "gear_id", "interval_count")
-			if names {
-				compact = pickFields(c, "component_id", "component_name", "gear_id", "gear_name", "interval_count")
-			}
-			rows := make([]any, 0, len(intervals))
-			for _, raw := range intervals {
-				interval, _ := raw.(map[string]any)
-				row := pickFields(interval, "interval_id", "metric_key", "unit", "threshold_value", "current_value", "due_status", "reported_status")
-				if names && interval["interval_name"] != nil {
-					row["interval_name"] = interval["interval_name"]
-				}
-				rows = append(rows, row)
-			}
-			for n := len(rows); n > kept; n-- {
-				if n == 0 && len(rows) > 0 {
-					break
-				}
-				compact["intervals"] = rows[:n]
-				if n > 0 && intervalOffset+n < resultCount(c["interval_count"]) {
-					compact["next_interval_offset"] = intervalOffset + n
-				} else {
-					delete(compact, "next_interval_offset")
-				}
-				if try(page(append(visible, compact))) {
-					best = compact
-					kept = n
-					break
-				}
-			}
-			if kept == len(rows) {
-				break
-			}
-		}
-		if best == nil {
-			break
-		}
-		visible = append(visible, best)
-		if kept < len(intervals) {
-			break
-		}
-	}
-	if len(visible) > 0 {
-		return try(page(visible))
-	}
-	if len(components) == 0 && data["components"] != nil && try(page([]any{})) {
-		return true
-	}
-	return try(base)
 }
 
 // Counts and totals cover every document, so details and rows are left out

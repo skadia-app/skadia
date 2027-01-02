@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/workshop"
@@ -71,7 +73,7 @@ func FindGearTool() *Tool {
 		Name:                "find_gear",
 		Group:               GroupGear,
 		Rights:              rightsIn(agent.ScopeGear),
-		ForeignText:         ForeignTextNone,
+		ForeignText:         ForeignTextSuggestedGear,
 		Description:         "Find user-owned gear by name and optional type, returning IDs suitable for gear write tools.",
 		ExternalDescription: "Find user-owned gear by name and optional type. The IDs fit the other gear tools.",
 		InputSchema:         json.RawMessage(`{"type":"object","required":["query"],"properties":{"query":{"type":"string","minLength":1},"type":{"type":"string"},"include_retired":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":20}},"additionalProperties":false}`),
@@ -117,7 +119,7 @@ func executeResolveEntity(ctx context.Context, deps *Deps, userID string, raw js
 		params = []any{userID, query, limit}
 	case "gear":
 		sql = `
-			SELECT id::text, name, 'gear' AS entity_type, type, status, is_retired
+			SELECT id::text, name, 'gear' AS entity_type, type, status, is_retired, ` + workshop.ProposalStatusSQL("") + ` AS review_status
 			FROM gear
 			WHERE user_id = $1 AND ` + workshop.NotConvertedSQL + ` AND name ILIKE $2
 			ORDER BY is_retired ASC, name ASC
@@ -164,6 +166,9 @@ func executeResolveEntity(ctx context.Context, deps *Deps, userID string, raw js
 			delete(row, "title")
 		}
 	}
+	if args.EntityType == "gear" {
+		dropMissingProposal(rows...)
+	}
 	return map[string]any{"entity_type": args.EntityType, "query": strings.TrimSpace(args.Query), "matches": rows, "count": len(rows)}, nil
 }
 
@@ -185,7 +190,7 @@ func executeFindGear(ctx context.Context, deps *Deps, userID string, raw json.Ra
 	limit := boundedLimit(args.Limit, 10, 20)
 	sql := `
 		SELECT id::text, name, type, scope, status, is_retired,
-		       total_distance_m, total_time_s, total_activities
+		       total_distance_m, total_time_s, total_activities, ` + workshop.ProposalStatusSQL("") + ` AS review_status
 		FROM gear
 		WHERE user_id = $1 AND ` + workshop.NotConvertedSQL + `
 		  AND name ILIKE $2
@@ -193,11 +198,23 @@ func executeFindGear(ctx context.Context, deps *Deps, userID string, raw json.Ra
 		  AND ($4::boolean OR COALESCE(is_retired, false) = false)
 		ORDER BY is_retired ASC, name ASC
 		LIMIT $5`
-	rows, err := queryRowsForUser(ctx, deps, userID, sql, userID, "%"+database.EscapeLike(strings.TrimSpace(args.Query))+"%", strings.TrimSpace(args.Type), args.IncludeRetired, limit)
-	if err != nil {
+	var gear []map[string]any
+	if err := withReadonlyUserTx(ctx, deps, userID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, sql, userID, "%"+database.EscapeLike(strings.TrimSpace(args.Query))+"%", strings.TrimSpace(args.Type), args.IncludeRetired, limit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		if gear, err = collectToolRows(rows); err != nil {
+			return err
+		}
+		dropMissingProposal(gear...)
+		_, err = nameEntryKinds(ctx, tx, userID, gear)
+		return err
+	}); err != nil {
 		return nil, err
 	}
-	return map[string]any{"gear": rows, "count": len(rows)}, nil
+	return map[string]any{"gear": gear, "count": len(gear)}, nil
 }
 
 func executeGetBackgroundJobStatus(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
@@ -231,4 +248,16 @@ func boundedLimit(value *int, fallback, max int) int {
 		return max
 	}
 	return *value
+}
+
+// dropMissingProposal leaves the marks of suggested gear only in rows that
+// have them.
+func dropMissingProposal(rows ...map[string]any) {
+	for _, row := range rows {
+		for _, key := range suggestedGearKeys {
+			if row[key] == nil {
+				delete(row, key)
+			}
+		}
+	}
 }

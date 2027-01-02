@@ -37,7 +37,7 @@ func TestForeignTextClassification(t *testing.T) {
 			t.Errorf("%s: ResultForeignText = %q, want external", name, got)
 		}
 	}
-	for _, name := range []string{"query_activities", "get_activity_detail", "gear_list", "get_health_status"} {
+	for _, name := range []string{"query_activities", "gear_summary", "get_health_status"} {
 		tool, _ := reg.Get(name)
 		if got := tool.ResultForeignText(json.RawMessage(`{}`)); got != ForeignTextNone {
 			t.Errorf("%s: ResultForeignText = %q, want none", name, got)
@@ -51,7 +51,7 @@ func TestResolveEntityForeignTextPerEntityType(t *testing.T) {
 	tool, _ := reg.Get("resolve_entity")
 	for args, want := range map[string]ForeignText{
 		`{"entity_type":"activity","query":"loop"}`:  ForeignTextNone,
-		`{"entity_type":"gear","query":"bike"}`:      ForeignTextNone,
+		`{"entity_type":"gear","query":"bike"}`:      ForeignTextSuggestedGear,
 		`{"entity_type":"tag","query":"sample"}`:     ForeignTextNone,
 		`{"entity_type":"route","query":"ridge"}`:    ForeignTextNone,
 		`{"entity_type":"segment","query":"climb"}`:  ForeignTextExternal,

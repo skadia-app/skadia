@@ -1,6 +1,9 @@
 package tools
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"slices"
+)
 
 // ForeignText says whether a tool result can carry text that third parties
 // wrote and the user has not reviewed. Once such a result reaches the model,
@@ -28,11 +31,14 @@ const (
 	// photo content, results of external services (geocoding, weather), names
 	// from map data, and objects shared by other users.
 	ForeignTextExternal ForeignText = "external"
+	// ForeignTextSuggestedGear is "none" unless the result names suggested
+	// gear, which is taken from documents. The result itself decides.
+	ForeignTextSuggestedGear ForeignText = "suggested_gear"
 )
 
 // Valid reports whether f is an explicit classification.
 func (f ForeignText) Valid() bool {
-	return f == ForeignTextNone || f == ForeignTextExternal
+	return f == ForeignTextNone || f == ForeignTextExternal || f == ForeignTextSuggestedGear
 }
 
 // ResultForeignText returns the classification of one call's result. It fails
@@ -47,14 +53,47 @@ func (t *Tool) ResultForeignText(args json.RawMessage) ForeignText {
 		}
 		return ForeignTextExternal
 	}
-	if t.ForeignText == ForeignTextNone {
-		return ForeignTextNone
+	if t.ForeignText.Valid() {
+		return t.ForeignText
 	}
 	return ForeignTextExternal
 }
 
-// resolveEntityForeignText: activities, gear, tags and planned routes are
-// owned by the user; segment matches include public segments of others.
+// suggestedGearKeys mark suggested gear in a result, see workshop.ProposalStatusSQL.
+// A row without a suggestion has none of them.
+var suggestedGearKeys = []string{"review_status", "gear_review_status"}
+
+// namesSuggestedGear reports whether a result has an entry that is marked as
+// suggested gear. A result that cannot be read counts as one.
+func namesSuggestedGear(result any) bool {
+	raw, err := json.Marshal(result)
+	if err != nil {
+		return true
+	}
+	var data any
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return true
+	}
+	var named func(any) bool
+	named = func(value any) bool {
+		switch v := value.(type) {
+		case map[string]any:
+			for key, field := range v {
+				if field != nil && slices.Contains(suggestedGearKeys, key) || named(field) {
+					return true
+				}
+			}
+		case []any:
+			return slices.ContainsFunc(v, named)
+		}
+		return false
+	}
+	return named(data)
+}
+
+// resolveEntityForeignText: activities, tags and planned routes are owned by
+// the user, and so is gear apart from suggestions; segment matches include
+// public segments of others.
 func resolveEntityForeignText(args json.RawMessage) ForeignText {
 	var in struct {
 		EntityType string `json:"entity_type"`
@@ -63,8 +102,10 @@ func resolveEntityForeignText(args json.RawMessage) ForeignText {
 		return ForeignTextExternal
 	}
 	switch in.EntityType {
-	case "activity", "gear", "tag", "route":
+	case "activity", "tag", "route":
 		return ForeignTextNone
+	case "gear":
+		return ForeignTextSuggestedGear
 	default:
 		return ForeignTextExternal
 	}

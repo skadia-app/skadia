@@ -17,7 +17,7 @@ func sampleMaintenance() toolProjection {
 		map[string]any{"interval_id": "20000000-0000-4000-8000-000000000001", "interval_name": "Check", "metric_key": "moving_time_s", "unit": "s", "threshold_value": 21600, "current_value": 28800, "due_status": "overdue", "last_service_at": nil},
 		map[string]any{"interval_id": "30000000-0000-4000-8000-000000000001", "interval_name": "Oil", "metric_key": "distance_m", "unit": "m", "threshold_value": 800000, "current_value": 920000, "due_status": "overdue", "last_service_at": nil},
 	}
-	data := map[string]any{"as_of": "2026-01-01T00:00:00Z", "filters": map[string]any{"gear_id": id},
+	data := map[string]any{"version": MaintenanceVersion, "as_of": "2026-01-01T00:00:00Z", "filters": map[string]any{"gear_id": id},
 		"summary": map[string]any{"gear_matches": 1, "components_total": 73, "intervals_total": 2, "overdue": 2, "due_soon": 0, "ok": 0, "unknown": 0},
 		"count":   1, "next_offset": 1, "alerts": intervals,
 		"components": []any{map[string]any{"component_id": "40000000-0000-4000-8000-000000000001", "component_name": "A", "gear_id": id, "gear_name": "Bike", "interval_count": 2, "intervals": intervals, "notes": strings.Repeat("ä\n", 1000)}}}
@@ -41,6 +41,37 @@ func TestMaintenanceProjectionBudgets(t *testing.T) {
 		if budget < 400 && (p.Data != nil || p.Coverage != "unknown" || !p.DetailsLimited) {
 			t.Fatalf("missing marker: %s", raw)
 		}
+	}
+}
+
+// A due date is shown with its marks or not at all, however often a result is
+// shortened.
+func TestMaintenanceProjectionKeepsDatesMarked(t *testing.T) {
+	p := sampleMaintenance()
+	c := p.Data.(map[string]any)["components"].([]any)[0].(map[string]any)
+	due := map[string]any{"next_due_at": "2026-03-01", "next_due_estimated": true, "next_due_window": map[string]any{"from": "2026-03-01", "through": "2026-03-20"},
+		"fixed_due_at": "2026-06-01", "estimate_missing_days": 1, "estimate_missing_uses": 2}
+	CopyMaintenanceDue(c, due)
+	for _, item := range c["intervals"].([]any) {
+		CopyMaintenanceDue(item.(map[string]any), due)
+	}
+	seen := map[int]bool{}
+	for _, budget := range []int{10000, 4096, 1500, 1200, 1000, 800, 500, 400} {
+		p = p.fitBudget(maintenanceTool, budget)
+		raw := marshalReplay(p)
+		dates := strings.Count(raw, `"next_due_at"`)
+		seen[dates] = true
+		for key := range due {
+			if strings.Count(raw, `"`+key+`"`) != dates {
+				t.Errorf("%d: %s without its date: %s", budget, key, raw)
+			}
+		}
+		if p.Data != nil && resultCount(p.Data.(map[string]any)["version"]) != MaintenanceVersion {
+			t.Errorf("%d: form is lost: %s", budget, raw)
+		}
+	}
+	if !seen[3] || !seen[2] || !seen[0] {
+		t.Errorf("budgets miss a step: %v", seen)
 	}
 }
 
@@ -154,6 +185,64 @@ func TestMaintenanceProjectionAdvancesOnlyVisiblePositions(t *testing.T) {
 	}
 	if p.fitBudget(tool, 10000).Data != nil {
 		t.Fatal("discarded evidence reappeared")
+	}
+}
+
+// A page of one target gets shorter before its entries lose their dates, so
+// that every date can be reached. An overview keeps its urgent entries.
+func TestMaintenanceProjectionPagesKeepDates(t *testing.T) {
+	sample := func(filters map[string]any) toolProjection {
+		p := sampleMaintenance()
+		page := p.Data.(map[string]any)
+		page["filters"] = filters
+		c := page["components"].([]any)[0].(map[string]any)
+		interval := c["intervals"].([]any)[0].(map[string]any)
+		intervals := make([]any, 20)
+		for i := range intervals {
+			row := maps.Clone(interval)
+			row["next_due_at"], row["next_due_estimated"] = "2026-03-01", false
+			intervals[i] = row
+		}
+		c["intervals"], c["interval_count"] = intervals, 23
+		return p
+	}
+	for _, filters := range []map[string]any{{"gear_id": "a", OwnTasksFilter: true}, {"component_id": "a"}, {"gear_id": "a"}} {
+		_, overview := filters["gear_id"]
+		overview = overview && filters[OwnTasksFilter] == nil
+		for _, budget := range []int{4096, 2000, 1000} {
+			raw := marshalReplay(sample(filters).fitBudget(maintenanceTool, budget))
+			rows, dates := strings.Count(raw, `"interval_id"`), strings.Count(raw, `"next_due_at"`)
+			if rows == 0 || overview != (dates == 0) || !overview && (dates != rows || !strings.Contains(raw, fmt.Sprintf(`"next_interval_offset":%d`, rows))) {
+				t.Errorf("%v at %d: %s", filters, budget, raw)
+			}
+		}
+	}
+	// A page too short for one entry with its names keeps the date.
+	p := sample(map[string]any{"component_id": "a"})
+	c := p.Data.(map[string]any)["components"].([]any)[0].(map[string]any)
+	c["gear_name"], c["component_name"] = strings.Repeat("g", 200), strings.Repeat("c", 200)
+	raw := marshalReplay(p.fitBudget(maintenanceTool, 900))
+	if strings.Contains(raw, "component_name") || !strings.Contains(raw, `"next_due_at"`) || strings.Count(raw, `"next_due_at"`) != strings.Count(raw, `"interval_id"`) {
+		t.Errorf("long names: %s", raw)
+	}
+}
+
+// The tasks of the gear itself have no component and page the same way.
+func TestMaintenanceProjectionPagesTasksOfTheGear(t *testing.T) {
+	p := sampleMaintenance()
+	page := p.Data.(map[string]any)
+	page["interval_offset"] = 5
+	c := page["components"].([]any)[0].(map[string]any)
+	delete(c, "component_id")
+	delete(c, "component_name")
+	c["interval_count"], c["next_interval_offset"] = 10, 7
+	for _, budget := range []int{10000, 1000, 700} {
+		p = p.fitBudget(maintenanceTool, budget)
+		row := p.Data.(map[string]any)["components"].([]any)[0].(map[string]any)
+		visible := len(row["intervals"].([]any))
+		if visible == 0 || row["gear_id"] == nil || resultCount(row["next_interval_offset"]) != 5+visible {
+			t.Errorf("%d: %s", budget, marshalReplay(p))
+		}
 	}
 }
 

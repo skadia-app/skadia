@@ -18,6 +18,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
+	"github.com/skadia-app/skadia/services/api/internal/workshop"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -210,6 +211,7 @@ func executeGetActivityDetail(ctx context.Context, deps *Deps, userID string, ra
 			delete(activity, key)
 		}
 	}
+	dropMissingProposal(activity)
 	result := map[string]any{"activity": activity}
 	if args.Section != "" {
 		result["section"] = args.Section
@@ -245,7 +247,7 @@ func buildActivityDetailSQL(userID string, args recordingArgs, cal database.Outi
 		"a.start_state, a.start_country, a.start_country_code, a.end_country, a.end_country_code, a.visited_country_codes, " +
 		"a.tss, a.description, w.temp_c AS weather_temp_c, " +
 		"w.condition AS weather_condition, " +
-		"g.name AS gear_name, " +
+		"g.name AS gear_name, " + workshop.ProposalStatusSQL("g") + " AS gear_review_status, " +
 		"(SELECT COUNT(*) FROM activity_photos ap WHERE ap.activity_id = a.id AND ap.user_id = a.user_id) AS photo_count, " +
 		"(SELECT COUNT(*) FROM activity_geo_tags gt WHERE gt.activity_id = a.id) AS geo_tag_count " +
 		"FROM activities a " + activityNetJoin + cal.RecordingDayJoinSQL(&params) +

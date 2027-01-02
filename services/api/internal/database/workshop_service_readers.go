@@ -97,14 +97,19 @@ func (db *DB) ListServiceEvents(ctx context.Context, owner, part string) ([]mode
 }
 
 // ServiceHistoryEntry is completed work with the equipment or part it was
-// done on. Work on the equipment itself names no component.
+// done on. Work on the equipment itself names GearID and no component.
 type ServiceHistoryEntry struct {
 	model.GearServiceEvent
-	ItemName, ItemType string
+	GearID, ItemName, ItemType string
+	// ReviewStatus is set only for suggested equipment, see
+	// workshop.ProposalStatusSQL.
+	ReviewStatus *string
 }
 
 // GetServiceHistory lists the work done on one part, or on the gear and the
-// parts on it now, newest first. Items of other accounts have none.
+// parts on it now, newest first. Items of other accounts have none. A taken
+// over workshop states the time of its work in its own zone, so that work
+// recorded with a date only keeps its day.
 func GetServiceHistory(ctx context.Context, pool *pgxpool.Pool, owner, gearID, componentID string) ([]ServiceHistoryEntry, error) {
 	out := []ServiceHistoryEntry{}
 	err := withMaintenanceReader(ctx, pool, owner, func(tx pgx.Tx) error {
@@ -116,30 +121,45 @@ func GetServiceHistory(ctx context.Context, pool *pgxpool.Pool, owner, gearID, c
 			out, err = readServiceHistory(ctx, tx, owner, gearID, componentID)
 			return err
 		}
-		for _, item := range x.items {
-			t := item.Target
-			switch {
-			case !workshop.Confirmed(item.Review):
-				continue
-			case componentID != "":
-				if t != workshopPart(componentID) {
-					continue
-				}
-			case t != workshopGear(gearID) && x.projection.Lifecycle.At(t, x.v.Now).GearID != gearID:
-				continue
-			}
-			events, err := x.serviceEvents(ctx, tx, t)
-			if err != nil {
-				return err
-			}
-			for _, e := range events {
-				out = append(out, ServiceHistoryEntry{e, item.Name, item.TypeKey})
-			}
-		}
-		slices.SortStableFunc(out, func(a, b ServiceHistoryEntry) int { return b.at().Compare(a.at()) })
-		return nil
+		out, err = x.workHistory(ctx, tx, gearID, componentID)
+		return err
 	})
 	return out, err
+}
+
+func (x *workshopSelection) workHistory(ctx context.Context, tx pgx.Tx, gearID, componentID string) ([]ServiceHistoryEntry, error) {
+	zone, err := workshop.LoadZone(x.projection.Zone)
+	if err != nil {
+		return nil, err
+	}
+	out := []ServiceHistoryEntry{}
+	for _, item := range x.items {
+		t := item.Target
+		switch {
+		case !workshop.Confirmed(item.Review):
+			continue
+		case componentID != "":
+			if t != workshopPart(componentID) {
+				continue
+			}
+		case t != workshopGear(gearID) && x.projection.Lifecycle.At(t, x.v.Now).GearID != gearID:
+			continue
+		}
+		events, err := x.serviceEvents(ctx, tx, t)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range events {
+			entry := ServiceHistoryEntry{GearServiceEvent: e, ItemName: item.Name, ItemType: item.TypeKey}
+			if t.Kind == workshop.GearTarget {
+				entry.GearID = t.ID
+			}
+			entry.PerformedAt = entry.at().In(zone).Format(time.RFC3339Nano)
+			out = append(out, entry)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b ServiceHistoryEntry) int { return b.at().Compare(a.at()) })
+	return out, nil
 }
 
 func (e ServiceHistoryEntry) at() time.Time {
@@ -148,7 +168,7 @@ func (e ServiceHistoryEntry) at() time.Time {
 }
 
 func readServiceHistory(ctx context.Context, tx pgx.Tx, owner, gearID, componentID string) ([]ServiceHistoryEntry, error) {
-	rows, err := tx.Query(ctx, `SELECT `+serviceEventSelectCols+`,c.name,c.type
+	rows, err := tx.Query(ctx, `SELECT `+serviceEventSelectCols+`,c.name,c.type,`+workshop.ProposalStatusSQL("c")+`
  FROM gear_service_events e JOIN gear_components c ON c.id=e.component_id
  WHERE c.user_id=$1 AND CASE WHEN $3<>'' THEN c.id::text=$3 ELSE c.gear_id::text=$2 END
  ORDER BY e.performed_at DESC`, owner, gearID, componentID)
@@ -156,7 +176,7 @@ func readServiceHistory(ctx context.Context, tx pgx.Tx, owner, gearID, component
 		return nil, fmt.Errorf("read service history: %w", err)
 	}
 	return scanList(rows, func(e *ServiceHistoryEntry, row pgx.Row) error {
-		return row.Scan(append(serviceEventFields(&e.GearServiceEvent), &e.ItemName, &e.ItemType)...)
+		return row.Scan(append(serviceEventFields(&e.GearServiceEvent), &e.ItemName, &e.ItemType, &e.ReviewStatus)...)
 	}, "service event", "service history")
 }
 

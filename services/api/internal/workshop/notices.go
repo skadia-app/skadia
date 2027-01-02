@@ -30,6 +30,8 @@ type RotationProgress struct {
 	Limit    float64 `json:"limit"`
 	Minimum  float64 `json:"minimum"`
 	Complete bool    `json:"complete"`
+	// Forecast is the estimate for the interval, for readers in this process.
+	Forecast *TaskForecast `json:"-"`
 }
 
 // NoticeSet is an in-memory join of evaluated sources and current locations.
@@ -73,7 +75,10 @@ type Notice struct {
 	DueAt     time.Time `json:"dueAt,omitzero"`
 	Estimated bool      `json:"estimated,omitempty"`
 	// DueWindow is the task forecast's range for an estimated DueAt.
-	DueWindow   *DueWindow         `json:"dueWindow,omitempty"`
+	DueWindow *DueWindow `json:"dueWindow,omitempty"`
+	// Forecast is the whole estimate of a task or rotation, for readers in
+	// this process. The list of notices ranks and shows a rotation without it.
+	Forecast    *TaskForecast      `json:"-"`
 	Task        *TaskStatus        `json:"task,omitempty"`
 	Measurement *MeasurementStatus `json:"measurement,omitempty"`
 	Rotation    *RotationProgress  `json:"rotation,omitempty"`
@@ -191,8 +196,11 @@ func BuildNotices(input NoticeSet) (NoticeBoard, error) {
 			return NoticeBoard{}, fmt.Errorf("invalid task status for %q", s.ID)
 		}
 		n := Notice{ID: s.ID, Kind: TaskNotice, Target: s.Target, State: s.State, Task: s, DueAt: s.DueAt}
-		if f, ok := forecasts[s.ID]; ok && !f.DueAt.IsZero() {
-			n.DueAt, n.Estimated, n.DueWindow = f.DueAt, f.Estimated, f.DueWindow
+		if f, ok := forecasts[s.ID]; ok {
+			n.Forecast = &f
+			if !f.DueAt.IsZero() {
+				n.DueAt, n.Estimated, n.DueWindow = f.DueAt, f.Estimated, f.DueWindow
+			}
 		}
 		if len(s.Conditions) == 0 {
 			if s.Primary != -1 || !s.OneOff || s.DueAt.IsZero() {
@@ -231,7 +239,7 @@ func BuildNotices(input NoticeSet) (NoticeBoard, error) {
 		// A rotation in plan is listed like a task in plan: under "all",
 		// never as an open notice.
 		state := dueState(r.Minimum, r.Limit, r.Complete, false)
-		if err := add(Notice{ID: r.ID, Kind: RotationNotice, Target: r.Target, State: state, Rotation: r}); err != nil {
+		if err := add(Notice{ID: r.ID, Kind: RotationNotice, Target: r.Target, State: state, Rotation: r, Forecast: r.Forecast}); err != nil {
 			return NoticeBoard{}, err
 		}
 	}

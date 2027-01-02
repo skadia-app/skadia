@@ -149,7 +149,8 @@ func maintenancePage() (json.RawMessage, error) {
 		})
 	}
 	return json.Marshal(map[string]any{
-		"as_of": "2026-01-15T12:00:00Z", "filters": map[string]string{"gear_id": maintenanceBike},
+		"version": agent.MaintenanceVersion,
+		"as_of":   "2026-01-15T12:00:00Z", "filters": map[string]string{"gear_id": maintenanceBike},
 		"summary": map[string]int{"gear_matches": 1, "components_total": 73, "intervals_total": 2, "overdue": 2, "due_soon": 0, "unknown": 0, "ok": 0},
 		"components": []map[string]any{{
 			"component_id": id, "component_name": "Chain", "component_type": "chain",

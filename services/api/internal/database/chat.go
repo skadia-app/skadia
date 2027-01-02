@@ -187,6 +187,29 @@ func (db *DB) GetRecentMessages(ctx context.Context, sessionID string, limit int
 	return messages, rows.Err()
 }
 
+// GetSessionToolCalls returns the stored tool calls of every message of a
+// session, one entry per message, without the results of the calls.
+func (db *DB) GetSessionToolCalls(ctx context.Context, sessionID string) ([]json.RawMessage, error) {
+	rows, err := db.Pool.Query(ctx,
+		`SELECT CASE WHEN jsonb_typeof(tool_calls) = 'array' THEN (
+			SELECT COALESCE(jsonb_agg(CASE WHEN jsonb_typeof(c) = 'object' THEN c - 'result' - 'model_result' ELSE c END), '[]'::jsonb)
+			FROM jsonb_array_elements(tool_calls) c
+		 ) ELSE tool_calls END
+		 FROM chat_messages
+		 WHERE session_id = $1 AND tool_calls IS NOT NULL
+		 ORDER BY created_at, id`,
+		sessionID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get tool calls of chat session: %w", err)
+	}
+	calls, err := pgx.CollectRows(rows, pgx.RowTo[json.RawMessage])
+	if err != nil {
+		return nil, fmt.Errorf("read tool calls of chat session: %w", err)
+	}
+	return calls, nil
+}
+
 // UpdateSessionTitle sets the title of a chat session.
 func (db *DB) UpdateSessionTitle(ctx context.Context, sessionID, title string) error {
 	_, err := db.Pool.Exec(ctx,
