@@ -1,13 +1,13 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { I18nextProvider } from 'react-i18next'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ActivitiesResponse, Activity } from '@/api/types'
 import { i18n } from '@/i18n/i18n'
-import { failLater, settle, stubVisibleListEnd } from '@/test/intersectionObserver'
+import { answerLater, failLater, settle, stubVisibleListEnd } from '@/test/intersectionObserver'
 
 const mocks = vi.hoisted(() => ({ apiClient: vi.fn(), apiFetch: vi.fn() }))
 
@@ -151,5 +151,24 @@ describe('ActivitiesPage list states', () => {
     fireEvent.click(screen.getByRole('button', { name: i18n.t('common.retry') }))
     expect(await screen.findByText('Synthetic ride two')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('does not count rows of the previous list as all rows of the new one', async () => {
+    stubVisibleListEnd()
+    answer = params => (params.has('search') ? new Promise(() => {}) : answerLater(page([ride])))
+    renderPage()
+    await screen.findByText('Synthetic ride one')
+    fireEvent.click(screen.getByTitle(i18n.t('activities.pageSize.infinite')))
+    await settle()
+    expect(screen.getByText(i18n.t('activities.infiniteScroll.allLoaded', { total: '1' }))).toBeInTheDocument()
+
+    vi.useFakeTimers()
+    fireEvent.change(screen.getByPlaceholderText(i18n.t('activities.search.placeholder')), { target: { value: 'two' } })
+    act(() => vi.advanceTimersByTime(300))
+    vi.useRealTimers()
+    await settle()
+    expect(listRequests().at(-1)?.get('search')).toBe('two')
+    expect(screen.queryByText(/Aktivitäten geladen/)).not.toBeInTheDocument()
+    expect(screen.queryByText(i18n.t('activities.page.total', { total: '1' }))).not.toBeInTheDocument()
   })
 })

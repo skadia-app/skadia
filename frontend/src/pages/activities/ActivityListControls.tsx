@@ -210,13 +210,24 @@ interface ActivityListSentinelProps {
     | 'loadFailed'
     | 'retryLoad'
     | 'sentinelRef'
+    | 'showsPreviousList'
     | 'total'
   >
 }
 
 export function ActivityListSentinel({ listing }: ActivityListSentinelProps) {
   const { t, i18n } = useTranslation()
-  const { activities, hasNextPage, isFetching, isFetchingNextPage, loadFailed, retryLoad, sentinelRef, total } = listing
+  const {
+    activities,
+    hasNextPage,
+    isFetching,
+    isFetchingNextPage,
+    loadFailed,
+    retryLoad,
+    sentinelRef,
+    showsPreviousList,
+    total,
+  } = listing
   return (
     <div ref={sentinelRef} className="flex justify-center py-6">
       {isFetchingNextPage && (
@@ -225,7 +236,7 @@ export function ActivityListSentinel({ listing }: ActivityListSentinelProps) {
       {loadFailed && !isFetching && activities.length > 0 && (
         <LoadFailed onRetry={retryLoad} text={t('activities.page.loadFailed')} />
       )}
-      {!hasNextPage && !loadFailed && activities.length > 0 && (
+      {!hasNextPage && !loadFailed && !showsPreviousList && activities.length > 0 && (
         <span className="text-sm text-neutral-400">
           {t('activities.infiniteScroll.allLoaded', {
             total: total == null ? undefined : fmtNumber(total, {}, i18n.language),

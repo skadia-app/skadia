@@ -333,8 +333,9 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
   })
 
   useEffect(() => {
-    if (infiniteData?.pages[0]?.total != null) setTotal(infiniteData.pages[0].total)
-  }, [infiniteData])
+    // Rows kept from the previous list say nothing about the one being read.
+    if (!infinitePlaceholder && infiniteData?.pages[0]?.total != null) setTotal(infiniteData.pages[0].total)
+  }, [infiniteData, infinitePlaceholder])
 
   // Pagination navigation.
   function goToPage(idx: number) {
@@ -538,6 +539,7 @@ export function useActivitiesListing(clearSelection: () => void, userId: string 
     isFetching,
     isFetchingNextPage,
     hasNextPage,
+    showsPreviousList: isInfinite ? infinitePlaceholder : isPlaceholderData,
     sentinelRef,
     total,
     totalPages,
