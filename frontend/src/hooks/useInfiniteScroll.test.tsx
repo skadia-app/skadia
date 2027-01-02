@@ -107,3 +107,12 @@ it('lets a background refresh finish before it reads on', async () => {
   await settle()
   expect(screen.getByText('page 0 refreshed, page 1, page 2')).toBeTruthy()
 })
+
+it('reads on when an answer arrives before the list is seen loading', async () => {
+  reported = [{ isIntersecting: true }]
+  readPage = vi.fn((page: number) => Promise.resolve(`page ${page}`))
+  renderList()
+  await settle()
+  expect(screen.getByText('page 0, page 1, page 2')).toBeTruthy()
+  expect(readPage).toHaveBeenCalledTimes(3)
+})

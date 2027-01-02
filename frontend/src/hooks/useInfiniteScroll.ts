@@ -3,7 +3,14 @@ import type { UseInfiniteQueryResult } from '@tanstack/react-query'
 
 type Pages = Pick<
   UseInfiniteQueryResult,
-  'hasNextPage' | 'isFetching' | 'isFetchingNextPage' | 'fetchNextPage' | 'isError' | 'isFetchNextPageError' | 'refetch'
+  | 'hasNextPage'
+  | 'isFetching'
+  | 'isFetchingNextPage'
+  | 'fetchNextPage'
+  | 'isError'
+  | 'isFetchNextPageError'
+  | 'refetch'
+  | 'dataUpdatedAt'
 >
 
 interface Options {
@@ -18,7 +25,16 @@ interface Options {
  * end of the list; it may come and go with the rows.
  */
 export function useInfiniteScroll(query: Pages, { enabled = true, rootMargin }: Options) {
-  const { hasNextPage, isFetching, isFetchingNextPage, fetchNextPage, isError, isFetchNextPageError, refetch } = query
+  const {
+    hasNextPage,
+    isFetching,
+    isFetchingNextPage,
+    fetchNextPage,
+    isError,
+    isFetchNextPageError,
+    refetch,
+    dataUpdatedAt,
+  } = query
   const [sentinel, sentinelRef] = useState<HTMLElement | null>(null)
 
   useEffect(() => {
@@ -37,7 +53,9 @@ export function useInfiniteScroll(query: Pages, { enabled = true, rootMargin }: 
     )
     observer.observe(sentinel)
     return () => observer.disconnect()
-  }, [enabled, rootMargin, sentinel, isError, hasNextPage, isFetching, fetchNextPage])
+    // An answer can arrive before isFetching was ever rendered as true. Only
+    // dataUpdatedAt tells then that the end has to be looked at again.
+  }, [enabled, rootMargin, sentinel, isError, hasNextPage, isFetching, fetchNextPage, dataUpdatedAt])
 
   /** Reads again what failed: the next page, or else the pages already shown. */
   const retryLoad = useCallback(() => {

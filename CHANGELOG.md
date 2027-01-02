@@ -389,6 +389,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The activities list says when a page you jump to or a refresh in the background could not be loaded, and offers to try again. Before, nothing happened.
 - If the activities list gets shorter than the page you are on, for example after deleting, it goes back to the last page with activities instead of showing an empty table.
 - Without a network connection, the lists of activities, routes and segments say that they could not be loaded and load when the connection is back. Before, the activities list kept saying that it is loading, and the routes list could look empty.
+- Scrolling through activities, routes or segments no longer stops before the end of the list when the server answers very quickly.
 - When an installation date is unknown, the full mounting history, the evidence for the part, the exchange record and the approval all show recorded usage as a minimum. A period entirely within the records can still be exact.
 - A workshop change confirmed in chat is saved together with its result. If saving fails, the change rolls back too.
 - The rolling year comparison and the sport picker in its full-screen view count activities on the local day they began. On accounts without workshop history, activity rules use the local recording day to check the last day of gear use.
