@@ -79,8 +79,9 @@ func SQLColumnShown(table, column string) bool {
 
 // limitSQLColumns returns the query as it is executed: every table of
 // sqlLimitedTables that sql names is covered by a selection of the same name
-// with only the shown columns. A name of the selection reaches the table in no
-// other way, since a schema-qualified name does not pass ValidateSQL. So the
+// with only the shown columns. A name in the query reaches the table in no
+// other way, since a schema-qualified name does not pass ValidateSQL. Functions
+// that read a table named in a value are not on the list of allowed ones. So the
 // hidden columns are missing from whole rows, positions and conversions as
 // well, and naming one fails like any unknown column, while a column the query
 // defines under such a name works.

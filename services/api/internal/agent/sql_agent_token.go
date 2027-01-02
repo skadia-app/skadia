@@ -524,8 +524,7 @@ var sqlSyntaxKeywordsBeforeParen = map[string]bool{
 	"partition": true, "position": true, "precision": true,
 	"returns": true, "right": true, "rollup": true, "row": true,
 	"select": true, "sets": true, "similar": true, "smallint": true, "some": true, "substring": true,
-	"table": true, "text": true, "then": true, "time": true, "timestamp": true, "timestamptz": true,
-	"treat": true, "trim": true,
+	"table": true, "text": true, "then": true, "time": true, "timestamp": true, "timestamptz": true, "trim": true,
 	"union": true, "using": true, "uuid": true,
 	"values": true, "varchar": true, "varying": true,
 	"when": true, "where": true, "window": true, "with": true, "within": true,
@@ -538,6 +537,8 @@ func disallowedSQLFunctions(tokens []string, cteColParenIdx map[int]bool) []stri
 		"current_role":    true,
 		"current_user":    true,
 		"session_user":    true,
+		"system_user":     true,
+		"user":            true,
 	}
 
 	seen := map[string]bool{}

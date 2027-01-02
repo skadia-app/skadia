@@ -56,6 +56,33 @@ func check(ctx context.Context, q querier, role string) error {
 	return nil
 }
 
+// conversions are functions that only change the type of a value. Columns and
+// results are often called like them.
+var conversions = []string{"date", "time", "timestamp", "timestamptz", "timetz", "timezone", "numeric"}
+
+// NamesOther reports whether one of the names, each written like a field as in
+// (value).name, can run a function that is not on the list. PostgreSQL reads
+// such a name as a function of one argument if the value has no field of that
+// name. Immutable functions only calculate with their argument and may stay.
+// The rights of the role do not matter: the list decides.
+func NamesOther(ctx context.Context, tx pgx.Tx, fields []string) (bool, error) {
+	fields = slices.DeleteFunc(slices.Clone(fields), func(name string) bool {
+		return Callable[name] || slices.Contains(conversions, name)
+	})
+	if len(fields) == 0 {
+		return false, nil
+	}
+	// The type name shortens a long identifier as PostgreSQL does.
+	var other bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_catalog.pg_proc p
+		WHERE p.proname = ANY ($1::text[]::name[]) AND p.provolatile <> 'i'
+			AND (p.provariadic <> 0 OR p.pronargs >= 1 AND p.pronargs - p.pronargdefaults <= 1)
+			AND pg_catalog.pg_function_is_visible(p.oid))`, fields).Scan(&other); err != nil {
+		return false, fmt.Errorf("check the fields of a free query: %w", err)
+	}
+	return other, nil
+}
+
 const (
 	agentRole = `public.skadia_db_role('skadia_sql_agent')`
 	groupRole = `public.skadia_db_role('skadia_functions')`

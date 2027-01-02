@@ -165,6 +165,11 @@ func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, areas []R
 	var result []map[string]any
 	var more bool
 	err = a.withSQLReader(ctx, userID, areas, func(tx pgx.Tx) error {
+		if other, err := queryrights.NamesOther(ctx, tx, query.scan.fields()); err != nil {
+			return err
+		} else if other {
+			return sqlOperation
+		}
 		queryCtx, stop := context.WithCancel(ctx)
 		defer stop()
 		rows, err := tx.Query(queryCtx, limited)

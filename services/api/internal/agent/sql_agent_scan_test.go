@@ -115,6 +115,16 @@ func TestScanSQLTableNamedLikeAClause(t *testing.T) {
 	}
 }
 
+func TestScanSQLFields(t *testing.T) {
+	scan, err := scanSQL(`SELECT a.Title, (b) . /* c.d */ "E.f""G" . h, i[1].J, k.*, 1.5, 'l.m', n FROM o -- p.q`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := scan.fields(), []string{"title", `E.f"G`, "h", "j", "5"}; !slices.Equal(got, want) {
+		t.Errorf("fields %q, want %q", got, want)
+	}
+}
+
 func TestScanSQLSpellings(t *testing.T) {
 	for _, tc := range sqlSpellings {
 		t.Run(tc.name, func(t *testing.T) {

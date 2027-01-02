@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -11,9 +12,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 	"github.com/skadia-app/skadia/services/api/internal/database/queryrights"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 )
 
 const (
@@ -242,5 +246,85 @@ func TestSQLAgentStaysOffWithoutFunctionLimit(t *testing.T) {
 	drop()
 	if err := run(); err != nil {
 		t.Errorf("after the function is gone: %v", err)
+	}
+}
+
+// PostgreSQL also runs a function that is written like a field of its argument.
+// Free queries read fields that way and run the functions of the list.
+func TestSQLAgentFieldNotation(t *testing.T) {
+	program := &database.DB{}
+	program.Pool, program.Accounts = strict.Open(t)
+	if err := program.OpenReadonly(t.Context(), testdb.ReadonlyDSN(t)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(program.ReadonlyPool.Close)
+	sqlAgent, userID := NewSQLAgent(program), uuid.NewString()
+	ctx := dbaccount.As(t.Context(), userID)
+	external := WithAccess(ctx, ExternalAccess(uuid.NewString()))
+
+	for function, value := range map[string]string{
+		"pg_try_advisory_xact_lock": "4242::bigint",
+		"pg_sleep_for":              "interval '0 seconds'",
+		"current_setting":           "'TimeZone'::text",
+		"pg_relation_filepath":      "'tags'::regclass",
+		"to_regproc":                "'now'::text",
+		"ts_stat":                   "'SELECT to_tsvector(name) FROM tags'::text",
+		"pg_typeof":                 "1",
+	} {
+		for _, query := range []string{
+			"SELECT (%[2]s).%[1]s AS x",
+			`SELECT (%[2]s) . /* field */ "%[1]s" AS x`,
+			"SELECT (ARRAY[%[2]s])[1].%[1]s AS x",
+			"SELECT (array_agg(%[2]s))[1].%[1]s AS x",
+			"SELECT q.%[1]s AS x FROM unnest(ARRAY[%[2]s]) q",
+			"SELECT 1 AS x FROM unnest(ARRAY[%[2]s]) q WHERE q.%[1]s IS NOT NULL",
+			"SELECT TREAT(%[2]s AS %[1]s) AS x",
+			"SELECT (%[2]s).%[3]s AS x",
+		} {
+			query = fmt.Sprintf(query, function, value, strings.ToUpper(function))
+			for name, ctx := range map[string]context.Context{"assistant": ctx, "external access": external} {
+				if rows, _, err := sqlAgent.ExecuteSQL(ctx, query, userID, everyArea, 1); !errors.Is(err, sqlOperation) {
+					t.Errorf("%s: %s: %v, %v; want a refused operation", name, query, rows, err)
+				}
+			}
+		}
+	}
+	for _, query := range []string{"SELECT user AS x", "SELECT system_user AS x"} {
+		if _, _, err := sqlAgent.ExecuteSQL(ctx, query, userID, everyArea, 1); !errors.Is(err, sqlOperation) {
+			t.Errorf("%s: %v; want a refused operation", query, err)
+		}
+	}
+	for _, query := range []string{
+		"SELECT a.timezone, a.title, t.name, r.version FROM activities a, tags t, automation_rules r",
+		"SELECT p.date, (p).tss AS score FROM pmc_daily p",
+		"SELECT q.name, q.time, q.year, q.text, q.total FROM (SELECT 'a' AS name, now() AS time, 2026 AS year, 'b' AS text, 3 AS total) q",
+		"SELECT (q.title).length AS n FROM (SELECT 'abc'::text AS title) q",
+	} {
+		if _, _, err := sqlAgent.ExecuteSQL(ctx, query, userID, everyArea, 1); err != nil {
+			t.Errorf("%s: %v", query, err)
+		}
+	}
+
+	// A column of a free-query table that shares its name with a function free
+	// queries do not run would be refused, unless the function only converts.
+	rows, err := program.Pool.Query(ctx, `SELECT DISTINCT column_name::text FROM information_schema.columns
+		WHERE table_schema = 'public' AND table_name = ANY($1::text[])`, slices.Collect(maps.Keys(TableWhitelist)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = sqlAgent.withSQLReader(ctx, userID, everyArea, func(tx pgx.Tx) error {
+		for _, column := range columns {
+			if other, err := queryrights.NamesOther(ctx, tx, []string{column}); err != nil || other {
+				t.Errorf("column %s is refused: %t, %v", column, other, err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
