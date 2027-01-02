@@ -60,6 +60,38 @@ check_way({aeroway='aerodrome', area='no'}, 'aerodrome')
 local mixed = process(osm2pgsql.process_way, {aeroway='aerodrome', place='town', name='Zzfield'}, true)
 assert(#mixed == 2 and mixed[1].category == 'aerodrome' and mixed[2].category == 'settlement')
 
+local function check_road(tags, want)
+    local matches = process(osm2pgsql.process_way, tags, true)
+    assert(#matches == 1 and matches[1].geom == 'line', 'expected one road')
+    for key, value in pairs(want) do
+        assert(matches[1][key] == value, key .. ': got ' .. tostring(matches[1][key]))
+    end
+    return matches[1]
+end
+
+-- Traffic in a ring goes one way, unless a tag of its own says otherwise.
+for _, junction in ipairs({'roundabout', 'circular'}) do
+    check_road({highway='tertiary', junction=junction}, {oneway=true, oneway_bicycle=true, oneway_reverse=false})
+    check_road({highway='tertiary', junction=junction, oneway='no'}, {oneway=false, oneway_bicycle=false})
+    check_road({highway='tertiary', junction=junction, oneway='-1'}, {oneway=false, oneway_bicycle=true, oneway_reverse=true})
+    check_road({highway='tertiary', junction=junction, ['oneway:bicycle']='no'}, {oneway=true, oneway_bicycle=false})
+end
+check_road({highway='tertiary', junction='yes'}, {oneway=false, oneway_bicycle=false})
+check_road({highway='tertiary', junction='roundabout', oneway='unclear'}, {oneway=true})
+check_road({highway='tertiary', oneway='reversible'}, {oneway=false, oneway_bicycle=false, oneway_reverse=false})
+
+-- Other spellings mean the same, on every kind of way.
+for _, highway in ipairs({'path', 'via_ferrata'}) do
+    for yes, no in pairs({yes='no', ['true']='false', ['1']='0'}) do
+        check_road({highway=highway, oneway=yes, ['oneway:bicycle']=no},
+                   {oneway=true, oneway_bicycle=false, oneway_reverse=false})
+        check_road({highway=highway, oneway=no}, {oneway=false, oneway_bicycle=false})
+    end
+    check_road({highway=highway, oneway='reverse'}, {oneway=false, oneway_bicycle=true, oneway_reverse=true})
+    check_road({highway=highway, access='private', foot='yes', bicycle='no', horse='no'},
+               {access='private', foot='yes', bicycle='no', horse='no'})
+end
+
 -- Derive the inputs from the importer, never from the filter. Probe every
 -- tag access with both forms of classifier values: string literals and
 -- bare keys in sets (e.g. restaurant=true). Keep only objects for which

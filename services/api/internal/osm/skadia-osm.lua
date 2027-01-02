@@ -302,9 +302,7 @@ local tag_keys = {
     barrier = {'access', 'bicycle', 'foot', 'locked'},
     wind_turbine = {'height', 'rotor:diameter', 'operator', 'manufacturer'},
     way = {'name:de', 'name:en', 'alt_name', 'description'},
-    via_ferrata = {
-        'name:de', 'name:en', 'alt_name', 'description', 'climbing:grade:uiaa', 'operator'
-    },
+    via_ferrata = {'name:de', 'name:en', 'alt_name', 'description', 'climbing:grade:uiaa', 'operator'},
     ferry = {'name:de', 'name:en', 'alt_name', 'description', 'duration'},
     piste = {'ref', 'operator'},
     route = {
@@ -360,6 +358,35 @@ local routable_highways = {
     trunk=true, trunk_link=true,
     motorway=true, motorway_link=true,
 }
+
+-- Traffic in a ring goes one way, also where no tag says so.
+local ring_junctions = {roundabout=true, circular=true}
+
+-- Other spellings of yes and no and of a one-way against the line.
+local switch_keys = {'oneway', 'oneway:bicycle'}
+local switch_values = {['true']='yes', ['1']='yes', ['false']='no', ['0']='no', reverse='-1'}
+
+local function normalize_switches(tags)
+    for _, key in ipairs(switch_keys) do
+        tags[key] = switch_values[tags[key]] or tags[key]
+    end
+end
+
+-- Add who may use a way, and in which direction, to its row.
+local function add_access(row, tags)
+    local oneway = tags.oneway
+    if oneway ~= 'yes' and oneway ~= 'no' and oneway ~= '-1' then
+        oneway = ring_junctions[tags.junction] and 'yes'
+    end
+    row.access         = tags.access
+    row.foot           = tags.foot
+    row.bicycle        = tags.bicycle
+    row.horse          = tags.horse
+    row.oneway         = oneway == 'yes'
+    row.oneway_reverse = oneway == '-1'
+    row.oneway_bicycle = tags['oneway:bicycle'] ~= 'no' and (row.oneway or row.oneway_reverse)
+    return row
+end
 
 local function add_aerodrome(tags, results)
     if (import_all or import_transport) and tags.aeroway == 'aerodrome' then
@@ -770,6 +797,7 @@ end
 
 function osm2pgsql.process_way(object)
     local tags = object.tags
+    normalize_switches(tags)
 
     -- Wege (Routing-Netzwerk)
     if (import_all or import_ways) then
@@ -780,7 +808,7 @@ function osm2pgsql.process_way(object)
                 local n = tonumber(tags.lanes)
                 if n and n > 0 then lanes_val = math.floor(n) end
             end
-            tables.ways:insert({
+            tables.ways:insert(add_access({
                 osm_id            = object.id,
                 name              = tags.name,
                 ref               = tags.ref,
@@ -805,14 +833,7 @@ function osm2pgsql.process_way(object)
                 sidewalk          = tags.sidewalk,
                 maxspeed          = tags.maxspeed,
                 motor_vehicle     = tags.motor_vehicle,
-                access            = tags.access,
-                foot              = tags.foot,
-                bicycle           = tags.bicycle,
-                horse             = tags.horse,
                 ski               = tags.ski,
-                oneway            = (tags.oneway == 'yes' or tags.oneway == '1') or false,
-                oneway_bicycle    = (tags['oneway:bicycle'] ~= 'no' and (tags.oneway == 'yes' or tags.oneway == '1' or tags.oneway == '-1' or tags.oneway == 'reverse')) or false,
-                oneway_reverse    = (tags.oneway == '-1' or tags.oneway == 'reverse') or false,
                 bridge            = (tags.bridge == 'yes') or false,
                 tunnel            = (tags.tunnel == 'yes') or false,
                 ford              = (tags.ford == 'yes') or false,
@@ -822,7 +843,7 @@ function osm2pgsql.process_way(object)
                 operator          = tags.operator,
                 tags              = build_tags(tags, tag_keys.way),
                 geom              = object:as_linestring(),
-            })
+            }, tags))
         end
     end
 
@@ -831,7 +852,7 @@ function osm2pgsql.process_way(object)
     -- route=via_ferrata) modelliert. process_relation unterstützt das aktuell nicht.
     if (import_all or import_ways or import_climbing) then
         if tags.highway == 'via_ferrata' then
-            tables.ways:insert({
+            tables.ways:insert(add_access({
                 osm_id            = object.id,
                 name              = tags.name,
                 ref               = tags.ref,
@@ -840,11 +861,9 @@ function osm2pgsql.process_way(object)
                 via_ferrata_scale = tags.via_ferrata_scale,
                 sac_scale         = tags.sac_scale,
                 trail_visibility  = tags.trail_visibility,
-                access            = tags.access,
-                foot              = tags.foot,
                 tags              = build_tags(tags, tag_keys.via_ferrata),
                 geom              = object:as_linestring(),
-            })
+            }, tags))
         end
     end
 
