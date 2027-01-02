@@ -173,6 +173,7 @@ func (x *workshopSelection) readMounts(q WorkshopRead, target workshop.Target, p
 			return err
 		}
 		x.addLabel(page, workshopPart(s.PartID))
+		x.addLabel(page, workshopGear(s.GearID))
 		page.Mounts = append(page.Mounts, bar)
 	}
 	return nil

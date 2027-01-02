@@ -37,6 +37,9 @@ func workshopResult(p *database.WorkshopPage, q database.WorkshopRead) map[strin
 			if label, ok := p.Labels[workshop.Target{Kind: workshop.PartTarget, ID: m.PartID}]; ok {
 				row["part_name"], row["type_key"] = label.Name, label.TypeKey
 			}
+			if label, ok := p.Labels[workshop.Target{Kind: workshop.GearTarget, ID: m.GearID}]; ok {
+				row["gear_name"] = label.Name
+			}
 			if !m.End.IsZero() {
 				row["end"] = m.End
 			}
