@@ -29,6 +29,7 @@ var policyWriters = map[string]allowance{
 	"internal/handler/activity_photos.go":                {1, "stored files with an optional validator"},
 	"internal/handler/admin_encryption.go":               {1, "encryption status"},
 	"internal/handler/admin_system_status.go":            {2, "system status and its download"},
+	"internal/handler/area_map.go":                       {1, "maps of an area"},
 	"internal/handler/chat.go":                           {1, "chat events"},
 	"internal/handler/coverage_tiles.go":                 {1, "coverage rasters"},
 	"internal/handler/custom_maps.go":                    {1, "marker images"},
@@ -59,6 +60,7 @@ var policyWriters = map[string]allowance{
 // validator.
 var lifetimeUsers = map[string]allowance{
 	"cmd/api/frontend_static.go":           {1, "files of the web application, the same for everyone, under versioned addresses"},
+	"internal/handler/area_map.go":         {1, "maps of an area from public geodata, the same for every account, a day"},
 	"internal/handler/offline_basemap.go":  {1, "basemap tiles, the same for every account; the address changes with each revision"},
 	"internal/handler/coverage_tiles.go":   {1, "coverage rasters built from public geodata, the same for every account"},
 	"internal/handler/elevation_relief.go": {1, "terrain pictures from a public elevation model, the same for every account, a day"},

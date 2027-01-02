@@ -469,6 +469,21 @@ func (h *Handler) GetTrainingVolume(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// GetRecentTraining returns the sums of today and the six days before it, per
+// day and in total.
+func (h *Handler) GetRecentTraining(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	recent, err := h.DB.GetRecentTraining(r.Context(), userID)
+	if err != nil {
+		writeAnalyticsReadError(w, r, "Internal Server Error", "failed to load recent training", err, "user_id", userID)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, recent)
+}
+
 // ---------------------------------------------------------------------------
 // Zone Distribution
 // ---------------------------------------------------------------------------

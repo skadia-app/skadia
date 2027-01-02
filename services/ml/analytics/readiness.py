@@ -76,6 +76,9 @@ from .readiness_scoring import (
     _mix_sources as _mix_sources,
 )
 from .readiness_scoring import (
+    _recovery_time_factor as _recovery_time_factor,
+)
+from .readiness_scoring import (
     _score_to_level as _score_to_level,
 )
 from .readiness_types import (
@@ -316,7 +319,7 @@ async def _compute_readiness_locked(conn, user_id: str, *, rhr_signal: str | Non
         "confidence": confidence,
         "refused": False,
         "refusal_reason": None,
-        "factors": factors_out,
+        "factors": factors_out + _recovery_time_factor(mfr, pref),
         "missing_factors": missing_factors,
         "recommendation_code": recommendation_code,
         "signal_modifier": sig,

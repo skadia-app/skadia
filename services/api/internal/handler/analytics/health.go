@@ -74,7 +74,8 @@ func (h *Handler) GetHRV(w http.ResponseWriter, r *http.Request) {
 }
 
 // GetHRVToday returns the HRV of the last seven days next to the baseline of the
-// account. A value that the days do not allow to tell is null.
+// account, the single days and the limits of the normal range a device stated. A
+// value that the days do not allow to tell is null.
 func (h *Handler) GetHRVToday(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {

@@ -218,3 +218,28 @@ def _mfr_to_factors(mfr: dict, eigen: dict[str, FactorInput] | None = None) -> l
             }
         )
     return factors
+
+
+def _recovery_time_factor(mfr: dict | None, pref: str | None) -> list[dict]:
+    """The recovery the device states, for display next to the other factors.
+
+    It is part of no score, so it has no weight, and there is no own value to
+    switch to. Who wants own values only does not get it.
+    """
+    value = mfr.get("recovery_time_factor_pct") if mfr else None
+    if value is None or pref == "skadia":
+        return []
+    src = mfr.get("source_type") or "garmin"
+    return [
+        {
+            "key": "recovery_time",
+            "value": float(value),
+            "raw_value": float(value),
+            "raw_unit": "pct",
+            "weight": None,
+            "source": src,
+            "stale_hours": None,
+            "missing": False,
+            "available_sources": [src],
+        }
+    ]

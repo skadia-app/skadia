@@ -257,6 +257,7 @@ func TestAnalyticsStatsAfterWebSignIn(t *testing.T) {
 		"/api/v1/analytics/distributions?type=distance_bucket&metric=distance_m",
 		"/api/v1/analytics/yearly-overview",
 		"/api/v1/analytics/streaks",
+		"/api/v1/analytics/recent-training",
 	}
 
 	t.Run("A/B/A isolation over reused connection on all bound routes", func(t *testing.T) {
@@ -365,6 +366,15 @@ func TestAnalyticsStatsAfterWebSignIn(t *testing.T) {
 				}
 				if err := json.Unmarshal(f.get(t, boundRoutes[11], tc.acct.token, http.StatusOK), &st); err != nil || st.MaxStreak != 1 || st.MaxWeekStreak != 1 {
 					t.Fatalf("streaks = %+v (%v)", st, err)
+				}
+
+				var recent database.RecentTraining
+				wantRecent := 0.0
+				if tc.acct == b {
+					wantRecent = tc.dist
+				}
+				if err := json.Unmarshal(f.get(t, boundRoutes[12], tc.acct.token, http.StatusOK), &recent); err != nil || len(recent.Days) != 7 || recent.Total.DistanceM != wantRecent {
+					t.Fatalf("recent-training = %+v (%v), want %v", recent, err, wantRecent)
 				}
 			})
 		}

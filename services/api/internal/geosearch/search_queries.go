@@ -323,6 +323,13 @@ func placeRowsSQL(pt, ref, cond string) string {
 	              WHERE name IS NOT NULL AND ` + placeCategories + cond + `) rows`
 }
 
+// RankedPlacesSQL returns name, subtype, lat and lng of the places that meet
+// cond, a condition on osm_pois with a leading AND, the most prominent first.
+func RankedPlacesSQL(cond string) string {
+	return `SELECT name, subtype, lat, lng FROM (` + placeRowsSQL("", "", cond) + `) places
+	        ORDER BY big DESC, prom DESC, pop DESC, osm_id, object_kind`
+}
+
 // buildPlaceNameQuery returns the places whose name equals or starts with
 // the query, ranked like rankLocalResults ranks places. The names come from
 // two branches: the best names by similarity (an index-only scan without

@@ -145,7 +145,7 @@ func TestRender_LargeAreaInMapProjection(t *testing.T) {
 			found, drop = y, d
 		}
 	}
-	want := (mercator(v.Bounds.North) - mercator(ridge)) / (mercator(v.Bounds.North) - mercator(v.Bounds.South)) * float64(v.Height)
+	want := (Mercator(v.Bounds.North) - Mercator(ridge)) / (Mercator(v.Bounds.North) - Mercator(v.Bounds.South)) * float64(v.Height)
 	if math.Abs(want-float64(v.Height)/2) < 10 {
 		t.Fatal("the view does not tell the projections apart")
 	}
@@ -267,7 +267,7 @@ func TestRender_Busy(t *testing.T) {
 		if err := <-results; !errors.Is(err, ErrNoRelief) {
 			t.Fatalf("last one: %v", err)
 		}
-		if r.users.Keys() != 0 || r.all.Keys() != 0 {
+		if !r.places.Idle() {
 			t.Error("a place is still taken")
 		}
 	})

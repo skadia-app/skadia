@@ -2,8 +2,12 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // HRVToday compares the HRV of the last seven days with what is normal for the
@@ -14,6 +18,24 @@ type HRVToday struct {
 	MeanMS *float64 `json:"mean_ms"`
 	// BaselineMS is the mean of the days before those seven, never of the same days.
 	BaselineMS *float64 `json:"baseline_ms"`
+	// Days are the last seven days, today included, the oldest first.
+	Days []HRVTodayDay `json:"days"`
+	// Limits is nil when no reading of a device in these days has them.
+	Limits *HRVLimits `json:"limits"`
+}
+
+// HRVTodayDay is the HRV value of a day, nil when it has none.
+type HRVTodayDay struct {
+	Date    string   `json:"date"`
+	RmssdMS *float64 `json:"rmssd_ms"`
+}
+
+// HRVLimits are the limits of the normal range as the device stated them. They
+// separate low, unbalanced, balanced and unbalanced above.
+type HRVLimits struct {
+	LowUpperMS      float64 `json:"low_upper_ms"`
+	BalancedLowerMS float64 `json:"balanced_lower_ms"`
+	BalancedUpperMS float64 `json:"balanced_upper_ms"`
 }
 
 const (
@@ -39,14 +61,46 @@ func (db *DB) GetHRVToday(ctx context.Context, userID string) (*HRVToday, error)
 		if err != nil {
 			return nil, fmt.Errorf("get hrv of today: %w", err)
 		}
-		return hrvToday(days, today), nil
+		result := hrvToday(days, today)
+		readings, err := ReadHealthHRV(ctx, r.tx, r.userID, profile.TimeZone, result.Days[0].Date, today.Format(time.DateOnly))
+		if err != nil {
+			return nil, fmt.Errorf("get hrv limits: %w", err)
+		}
+		result.Limits = newestHRVLimits(readings)
+		return result, nil
 	})
+}
+
+// newestHRVLimits needs the readings in ascending order. The reading with the
+// limits need not be the value of its day.
+func newestHRVLimits(readings []model.HealthHRVEntry) *HRVLimits {
+	for _, e := range slices.Backward(readings) {
+		if e.SeriesKind != model.HRVSnapshot || e.ExtraData == nil {
+			continue
+		}
+		var l struct {
+			LowUpper      float64 `json:"baseline_low_upper_ms"`
+			BalancedLower float64 `json:"baseline_balanced_lower_ms"`
+			BalancedUpper float64 `json:"baseline_balanced_upper_ms"`
+		}
+		if json.Unmarshal([]byte(*e.ExtraData), &l) == nil && 0 < l.LowUpper && l.LowUpper < l.BalancedLower && l.BalancedLower < l.BalancedUpper {
+			return &HRVLimits{LowUpperMS: l.LowUpper, BalancedLowerMS: l.BalancedLower, BalancedUpperMS: l.BalancedUpper}
+		}
+	}
+	return nil
 }
 
 // hrvToday needs the days in ascending order, none after today.
 func hrvToday(days []HRVDay, today time.Time) *HRVToday {
 	day := func(back int) string { return today.AddDate(0, 0, -back).Format(time.DateOnly) }
 	yesterday, firstRecent := day(1), day(hrvRecentDays-1)
+
+	result := &HRVToday{Days: make([]HRVTodayDay, hrvRecentDays)}
+	index := make(map[string]int, hrvRecentDays)
+	for i := range result.Days {
+		result.Days[i].Date = day(hrvRecentDays - 1 - i)
+		index[result.Days[i].Date] = i
+	}
 
 	var recentSum, baselineSum float64
 	var recent, baseline int
@@ -57,6 +111,7 @@ func hrvToday(days []HRVDay, today time.Time) *HRVToday {
 		}
 		newest = d.Day.Format(time.DateOnly)
 		if newest >= firstRecent {
+			result.Days[index[newest]].RmssdMS = d.RmssdMS
 			recentSum += *d.RmssdMS
 			recent++
 		} else {
@@ -64,7 +119,6 @@ func hrvToday(days []HRVDay, today time.Time) *HRVToday {
 			baseline++
 		}
 	}
-	result := &HRVToday{}
 	if newest < yesterday || recent < hrvMinRecentDays {
 		return result
 	}

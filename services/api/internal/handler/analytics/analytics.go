@@ -37,6 +37,7 @@ func (h *Handler) Routes() chi.Router {
 	r.Get("/year-progression", h.GetYearProgression)
 	r.Get("/year-progression-rolling", h.GetYearProgressionRolling)
 	r.Get("/training-volume", h.GetTrainingVolume)
+	r.Get("/recent-training", h.GetRecentTraining)
 	r.Get("/zone-distribution", h.GetZoneDistribution)
 	r.Get("/personal-records", h.GetPersonalRecords)
 
