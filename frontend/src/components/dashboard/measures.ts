@@ -45,16 +45,21 @@ export function useMeasureText() {
   const { t } = useTranslation()
   const { options, formatDistanceCompact, formatElevation } = useUnitFormatters()
 
+  const value = (measure: Measure, value: number) => {
+    if (measure === 'time') return fmtDuration(value, 'hours')
+    return measure === 'distance' ? formatDistanceCompact(value) : formatElevation(value)
+  }
+
   return {
     label: (measure: Measure, deducted?: boolean) =>
       deducted
         ? t('dashboardPage.withoutLiftsLabel', { label: t(`dashboardPage.measures.${measure}`) })
         : t(`dashboardPage.measures.${measure}`),
     /** With its unit. */
-    value: (measure: Measure, value: number) => {
-      if (measure === 'time') return fmtDuration(value, 'hours')
-      return measure === 'distance' ? formatDistanceCompact(value) : formatElevation(value)
-    },
+    value,
+    /** With its unit, and with a note if lift rides are left out. */
+    noted: (measure: Measure, sums: Sums) =>
+      `${value(measure, sums[measure])}${sums.deducted[measure] ? ` ${t('dashboardPage.withoutLifts')}` : ''}`,
     /** Of a whole year, without what does not matter there. */
     total: (measure: Measure, value: number) => {
       if (measure === 'time') return `${fmtNumber(Math.round(value / 3600))} h`

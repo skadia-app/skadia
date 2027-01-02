@@ -612,6 +612,47 @@ export function fetchRecentTraining(): Promise<RecentTraining> {
   return apiClient('/analytics/recent-training')
 }
 
+export interface RidgeWeek extends TrainingSums {
+  /** 1 to 52: the first has the days 1 to 7 of the year, the last one also those left over. */
+  week: number
+  /** The ids of the biggest tours. */
+  most_ascent: string
+  most_descent: string
+}
+
+export interface RidgeYear {
+  year: number
+  total: TrainingSums
+  /** Up to the present day of the year. */
+  same_day: TrainingSums
+  /** Those with activities, in order. */
+  weeks: RidgeWeek[]
+}
+
+export interface RidgeTour extends TrainingSums {
+  id: string
+  title: string | null
+  display_title?: string | null
+  title_auto?: string | null
+  title_is_manual: boolean
+  /** The local day on which it began. */
+  date: string
+  sport_type: string
+  sub_type?: string | null
+  is_electric: boolean
+}
+
+export interface YearRidge {
+  today: string
+  /** Those with activities, the newest first. */
+  years: RidgeYear[]
+  tours: RidgeTour[]
+}
+
+export function fetchYearRidge(): Promise<YearRidge> {
+  return apiClient('/analytics/year-ridge')
+}
+
 export async function fetchHRVToday(): Promise<HRVToday> {
   return apiClient('/analytics/hrv/today')
 }

@@ -74,3 +74,4 @@
 - Búsqueda de salidas — passage = paso, between A and B = Entre A y B, show section = Mostrar tramo.
 - Saved checkpoint course = Recorrido con checkpoints guardado.
 - Panel: latest trip = última salida, recent = Recientes, to do = Pendiente, without lifts = sin remontes, usual HRV = «habitual» (media de los 60 días anteriores). HRV levels = baja / desequilibrada / equilibrada, normal range = «normal 55 a 67 ms», readiness factors = Sueño, HRV, Carga, Recuperación, measures = Duración, Distancia, Ascenso, Descenso.
+- Panel, años: week from = Semana desde el (contada desde el 1 de enero), strongest year = Mejor año, biggest trip = Mayor salida, most ascent/descent = Mayor ascenso/descenso, first time at the top = Por primera vez en la cima, around this time = Por estas fechas.

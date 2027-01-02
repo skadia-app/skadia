@@ -3,8 +3,10 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { fetchActivities, fetchLatest } from '@/api/activities'
-import { fetchHRVToday, fetchRecentTraining } from '@/api/analytics'
+import { fetchHRVToday, fetchRecentTraining, fetchYearRidge } from '@/api/analytics'
 import { arrange, type Part } from '@/components/dashboard/arrangement'
+import { EarlierYears } from '@/components/dashboard/EarlierYears'
+import { FirstSummits } from '@/components/dashboard/FirstSummits'
 import { Hrv } from '@/components/dashboard/Hrv'
 import { hasPicture, LatestSection, PICTURE_SIZE } from '@/components/dashboard/LatestSection'
 import { MEASURES, useMeasure } from '@/components/dashboard/measures'
@@ -17,7 +19,7 @@ import { TrainingWeek, trainingSums } from '@/components/dashboard/TrainingWeek'
 import { useReadinessToday } from '@/components/dashboard/useReadinessToday'
 import { useRemember, useRememberedLayout } from '@/components/dashboard/useRememberedLayout'
 import { useWeight, Weight } from '@/components/dashboard/Weight'
-import { useYears, yearSums, YearSummary } from '@/components/dashboard/YearSummary'
+import { YearSection } from '@/components/dashboard/YearSection'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { cn } from '@/lib/utils'
 import { useAccountToday } from '@/providers/UserProvider'
@@ -60,7 +62,11 @@ export default function DashboardPage() {
   const readiness = useReadinessToday()
   const weight = useWeight()
   const open = useOpenTasks()
-  const years = useYears(today)
+  const ridge = useQuery({
+    queryKey: ['activities', 'year-ridge', today],
+    queryFn: fetchYearRidge,
+    staleTime: 2 * 60_000,
+  })
 
   const mean = hrv.data?.mean_ms ?? null
   const anyOpen = open.tasks.length > 0 || open.failed.length > 0
@@ -86,11 +92,14 @@ export default function DashboardPage() {
   const health = showReadiness || showHrv
 
   const week = training.data && trainingSums(training.data.total)
-  const year = years.stats && yearSums(years.stats)
+  const shownYear = ridge.data?.years.at(0)
+  // The ranges also show what only an earlier year has.
+  const years = ridge.data?.years.map(({ total }) => trainingSums(total))
   // As long as a part is loading, the chosen measure may still come.
-  const loading = training.isPending || (!years.stats && !years.failed && years.year !== null)
+  const loading = training.isPending || ridge.isPending
   const measures = MEASURES.filter(
-    option => option === 'time' || !!week?.[option] || !!year?.[option] || (loading && option === wanted),
+    option =>
+      option === 'time' || !!week?.[option] || years?.some(sums => sums[option] > 0) || (loading && option === wanted),
   )
   const measure = measures.includes(wanted) ? wanted : 'time'
   const switching = { measures, measure, onMeasure: setMeasure }
@@ -220,18 +229,20 @@ export default function DashboardPage() {
         )}
       </div>
 
-      {years.failed ? (
-        <SectionError message={t('dashboardPage.errors.year')} onRetry={years.retry} />
-      ) : years.year === null ? null : years.stats && years.before ? (
-        <YearSummary
-          year={years.year}
-          running={years.running}
-          stats={years.stats}
-          before={years.before}
-          {...switching}
-        />
+      {ridge.data ? (
+        shownYear && (
+          <>
+            <YearSection ridge={ridge.data} {...switching} />
+            <div className="grid gap-x-10 gap-y-11 empty:hidden md:grid-cols-2 xl:gap-x-[clamp(36px,3vw,64px)]">
+              <FirstSummits year={shownYear.year} />
+              <EarlierYears ridge={ridge.data} measure={measure} />
+            </div>
+          </>
+        )
+      ) : ridge.isPending ? (
+        <Skeleton className="h-96" />
       ) : (
-        <Skeleton className="h-32" />
+        <SectionError message={t('dashboardPage.errors.year')} onRetry={() => void ridge.refetch()} />
       )}
     </div>
   )
