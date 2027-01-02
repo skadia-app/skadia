@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -1485,6 +1487,7 @@ func TestOperationExportArchive(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		writeZipJSON(zw, "columns.json", columnsMapToExported(map[string][]columnInfo{"agent_operations": cols}))
 		_, err = exportTable(ctx, zw, tx, path, "agent_operations", "user_id = $1", cols, user)
 		return err
 	})
@@ -1503,7 +1506,13 @@ func TestOperationExportArchive(t *testing.T) {
 	if len(rows) != 2 {
 		t.Fatal(len(rows))
 	}
+	var listed map[string][]string
+	readJSONFromZip(t, zr, "columns.json", &listed)
+	slices.Sort(listed["agent_operations"])
 	for _, row := range rows {
+		if names := slices.Sorted(maps.Keys(row)); !slices.Equal(names, listed["agent_operations"]) {
+			t.Errorf("columns.json lists %v, the data have %v", listed["agent_operations"], names)
+		}
 		if row["state"] != row["request_id"] || row["tool_name"] != "sample" || row["requested_at"] == nil || (row["completed_at"] != nil) != (row["state"] == "executed") {
 			t.Error("incomplete change history")
 		}

@@ -1,25 +1,35 @@
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AgentOperation, AgentOperationAccess } from '@/api/agentOperations'
 import { Spinner } from '@/components/ui/Spinner'
 import { fmtDateTimeMedium } from '@/lib/format'
-import { AGENT_CHANGES_KEY, accessLabel, changeAccessName, changeStateKey, useAgentOperations } from './agentChanges'
+import {
+  AGENT_CHANGES_KEY,
+  accessLabel,
+  changeAccessName,
+  changeStateKey,
+  type NamedAccess,
+  useAgentOperations,
+} from './agentChanges'
 import { LoadError, ShowMore } from './listParts'
 import { useChangeText } from './useChangeText'
 
 const KEY = `${AGENT_CHANGES_KEY}.history`
 
-function HistoryEntry({ operation, accesses }: { operation: AgentOperation; accesses: AgentOperationAccess[] }) {
+function HistoryEntry({ operation, known }: { operation: AgentOperation; known: NamedAccess[] }) {
   const { t } = useTranslation()
   const { title } = useChangeText(operation)
   return (
-    <li className="space-y-0.5 px-3 py-2.5 sm:px-4">
+    <li
+      tabIndex={-1}
+      className="space-y-0.5 rounded-lg px-3 py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT sm:px-4"
+    >
       <p className="text-sm text-neutral-900 wrap-anywhere dark:text-neutral-100">{title}</p>
       <p className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-neutral-500 wrap-anywhere dark:text-neutral-400">
         <span className="font-medium text-neutral-700 dark:text-neutral-300">
           {t(`${AGENT_CHANGES_KEY}.states.${changeStateKey(operation)}`)}
         </span>
-        <span>{changeAccessName(operation.access, accesses, t)}</span>
+        <span>{changeAccessName(operation.access, known, t)}</span>
         <time dateTime={operation.requested_at}>{fmtDateTimeMedium(operation.requested_at)}</time>
       </p>
     </li>
@@ -27,20 +37,21 @@ function HistoryEntry({ operation, accesses }: { operation: AgentOperation; acce
 }
 
 /** What connected programs changed or wanted to change, newest first. */
-export function AgentChangeHistory() {
+export function AgentChangeHistory({ known }: { known: NamedAccess[] }) {
   const { t } = useTranslation()
   const filterId = useId()
   const [accessId, setAccessId] = useState('')
   // The unfiltered list also names the accesses, so it stays loaded.
   const all = useAgentOperations('all')
   const filtered = useAgentOperations('all', accessId || undefined)
+  const entries = useRef<HTMLUListElement>(null)
   const accesses = all.data?.pages[0]?.accesses ?? []
   // Nothing was ever changed.
   if (accesses.length === 0 && !all.isError) return null
 
   const operations = filtered.data?.pages.flatMap(page => page.operations)
   const label = (access: AgentOperationAccess) => {
-    const name = accessLabel(access, accesses, t)
+    const name = accessLabel(access, known, t)
     return access.ended ? t(`${KEY}.endedAccess`, { name }) : name
   }
 
@@ -72,16 +83,21 @@ export function AgentChangeHistory() {
           </div>
         )}
       </div>
+      {/* Without a selection both are the same list, and its own error stands below. */}
+      {accessId && all.isError && !filtered.isError && <LoadError text={t(`${KEY}.accessesError`)} query={all} />}
       {operations && (
-        <ul className="divide-y divide-neutral-100 rounded-lg border border-neutral-200 dark:divide-neutral-800/80 dark:border-neutral-800">
+        <ul
+          ref={entries}
+          className="divide-y divide-neutral-100 rounded-lg border border-neutral-200 dark:divide-neutral-800/80 dark:border-neutral-800"
+        >
           {operations.map(operation => (
-            <HistoryEntry key={operation.id} operation={operation} accesses={accesses} />
+            <HistoryEntry key={operation.id} operation={operation} known={known} />
           ))}
         </ul>
       )}
       {filtered.isLoading && <Spinner />}
       {filtered.isError && <LoadError text={t(`${KEY}.loadError`)} query={filtered} />}
-      <ShowMore query={filtered} label={t(`${KEY}.showMore`)} />
+      <ShowMore query={filtered} list={entries} label={t(`${KEY}.showMore`)} />
     </div>
   )
 }

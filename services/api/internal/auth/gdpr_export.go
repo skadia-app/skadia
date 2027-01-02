@@ -92,6 +92,12 @@ func isDenied(table, column string) bool {
 	return slices.Contains(denied, column)
 }
 
+// exportJoined names the columns a table gets in the export from another one.
+// The data and columns.json both read it, so that neither lacks one.
+var exportJoined = map[string][]string{
+	"agent_operations": {"tool_name", "requested_at", "completed_at", "state"},
+}
+
 // buildExportQuery constructs a SELECT statement for the given table that:
 //   - skips denied columns (ExportDenyColumns)
 //   - rewrites GEOMETRY columns as ST_AsGeoJSON(col)::jsonb AS col
@@ -127,10 +133,10 @@ func buildExportQuery(cols []columnInfo, table, where string) (string, []columnI
 	if table == "agent_operations" {
 		source = "(SELECT o.*, a.tool_name, a.requested_at, a.completed_at, " +
 			database.AgentOperationStateSQL + " AS state" + database.AgentOperationFromSQL + ") history"
-		for _, name := range []string{"tool_name", "requested_at", "completed_at", "state"} {
-			selects = append(selects, name)
-			activeCols = append(activeCols, columnInfo{Name: name})
-		}
+	}
+	for _, name := range exportJoined[table] {
+		selects = append(selects, name)
+		activeCols = append(activeCols, columnInfo{Name: name})
 	}
 	query := fmt.Sprintf("SELECT %s FROM %s", strings.Join(selects, ", "), source)
 	if where != "" {
@@ -327,7 +333,7 @@ func introspectAllTables(ctx context.Context, pool querier, tables []string) (ma
 
 // columnsMapToExported converts the introspected column cache into the
 // {table: [col, ...]} shape used by columns.json. Denied columns are filtered
-// out via isDenied; geometry columns retain their original name (the export
+// out via isDenied, and joined ones are added; geometry columns retain their original name (the export
 // data contains GeoJSON via ST_AsGeoJSON in buildExportQuery).
 //
 // The importer (Phase 3) must consult information_schema on the target DB
@@ -342,6 +348,7 @@ func columnsMapToExported(cache map[string][]columnInfo) map[string][]string {
 			}
 			names = append(names, col.Name)
 		}
+		names = append(names, exportJoined[table]...)
 		if len(names) > 0 {
 			out[table] = names
 		}

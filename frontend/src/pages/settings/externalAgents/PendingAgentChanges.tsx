@@ -6,7 +6,7 @@ import { useAgentRightsCatalog } from '@/hooks/useAgentRightsCatalog'
 import { useHashJump } from '@/hooks/useHashJump'
 import { AGENT_CHANGES_ID } from '@/lib/loginAddress'
 import { AgentChangeCard } from './AgentChangeCard'
-import { AGENT_CHANGES_KEY as KEY, useAgentOperations } from './agentChanges'
+import { AGENT_CHANGES_KEY as KEY, type NamedAccess, useAgentOperations } from './agentChanges'
 import { LoadError, ShowMore } from './listParts'
 
 /** Longer than the pause within a double click. */
@@ -45,7 +45,7 @@ function useMovingList(ids: number[], shown: string | undefined) {
 }
 
 /** Changes of connected programs that run only after the user approves them. */
-export function PendingAgentChanges() {
+export function PendingAgentChanges({ known }: { known: NamedAccess[] }) {
   const { t } = useTranslation()
   const { hash, key } = useLocation()
   const titleId = useId()
@@ -64,8 +64,8 @@ export function PendingAgentChanges() {
   }, [linked, key, refetch])
 
   const operations = data?.pages.flatMap(page => page.operations) ?? []
-  const accesses = data?.pages[0]?.accesses ?? []
-  const used = accesses.length > 0
+  const used = (data?.pages[0]?.accesses.length ?? 0) > 0
+  const entries = useRef<HTMLUListElement>(null)
   const { list, resting, onFocus } = useMovingList(
     operations.map(operation => operation.id),
     data && operations.map(operation => `${operation.id}:${operation.preview_hash}`).join(),
@@ -100,12 +100,12 @@ export function PendingAgentChanges() {
             )}
           </div>
           {operations.length > 0 && (
-            <ul className="space-y-3">
+            <ul ref={entries} className="space-y-3">
               {operations.map(operation => (
                 <AgentChangeCard
                   key={operation.id}
                   operation={operation}
-                  accesses={accesses}
+                  known={known}
                   destructive={!harmless.has(operation.tool)}
                   resting={resting}
                 />
@@ -117,7 +117,7 @@ export function PendingAgentChanges() {
           )}
           {query.isLoading && <Spinner />}
           {query.isError && <LoadError text={t(`${KEY}.loadError`)} query={query} />}
-          <ShowMore query={query} label={t(`${KEY}.showMore`)} />
+          <ShowMore query={query} list={entries} label={t(`${KEY}.showMore`)} />
         </>
       )}
     </div>

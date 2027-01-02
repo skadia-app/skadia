@@ -11131,6 +11131,7 @@
       }
     },
     "externalAgents": {
+      "sameName": "{{name}}, ID {{id}}",
       "title": "Agentes externos",
       "description": "Conecta tu propio programa de agente con Skadia. Cada acceso tiene su propia clave y solo lee lo que permites. Solo puede cambiar algo si lo permites al editar el acceso.",
       "loadError": "No se pudieron cargar los accesos.",
@@ -11301,8 +11302,8 @@
           "filter": "Acceso",
           "allAccesses": "Todos los accesos",
           "endedAccess": "{{name}} (finalizado)",
-          "sameName": "{{name}}, n.º {{number}}",
           "loadError": "No se pudo cargar el historial.",
+          "accessesError": "No se pudo actualizar la selección de accesos. Los nombres pueden estar desactualizados.",
           "showMore": "Mostrar anteriores"
         }
       }
@@ -12318,6 +12319,7 @@
         "sql_grouping": "La consulta agrupa mal sus columnas.",
         "sql_operation": "Este tipo de consulta no está permitido.",
         "sql_statement": "El formato de la consulta no es válido.",
+        "sql_row_size": "Una fila del resultado es demasiado grande. Ayuda usar menos campos o acortar textos y geometrías.",
         "sql_limit": "Tras dos errores, se han suspendido las consultas SQL para este mensaje.",
         "invalid_reference": "No se pudo comprobar una referencia en la condición de la regla.",
         "legacy_time_of_day": "No se puede comprobar la condición antigua de hora del día.",

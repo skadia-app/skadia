@@ -559,6 +559,101 @@ func TestExternalAgentsKeepGearRulesClosed(t *testing.T) {
 	})
 }
 
+// A program sees what a rule does as soon as it may read every area the rule
+// uses, the same ones it needs to change it, and never the address of a webhook.
+func TestExternalAgentsReadRuleDefinitions(t *testing.T) {
+	withTools(t, func(t *testing.T, s *agentServer) {
+		user := s.user(false)
+		var gear string
+		if err := s.fixture.QueryRow(t.Context(), `INSERT INTO gear (user_id, name, type, scope) VALUES ($1, 'Synthetic Bike', 'bike', 'bike') RETURNING id::text`, user.id).Scan(&gear); err != nil {
+			t.Fatal(err)
+		}
+		access := s.writer(user, []string{"activities", "gear", "tags"}, []string{"tags"})
+		const when = `[{"field":"sport_type","op":"eq","value":"cycling"}]`
+		add := func(name, conditions, actions, branches string) (id string) {
+			t.Helper()
+			if err := s.fixture.QueryRow(t.Context(), `INSERT INTO automation_rules (user_id, name, priority, trigger_event, conditions, actions, branches) VALUES ($1, $2, 1, 'on_import', $3, $4, $5) RETURNING id::text`,
+				user.id, name, conditions, actions, branches).Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			return id
+		}
+		const hook = `{"action":"webhook","params":{"url":"https://receiver.example/synthetic-path?key=synthetic-key"}}`
+		rename := add("Rename", when, `[{"action":"set_name","params":{"template":"Synthetic title"}}]`, `[]`)
+		geared := add("Gear", when, `[{"action":"set_gear","params":{"gear_id":"`+gear+`"}}]`, `[]`)
+		flat := add("Hook", when, `[`+hook+`]`, `[]`)
+		branched := add("Hook in a branch", `[]`, `[]`, `[{"type":"if","condition_groups":[{"logic":"and","conditions":`+when+`}],"actions":[{"action":"set_indoor","params":{"indoor":true}}]},{"type":"else","actions":[`+hook+`]}]`)
+		unknown := add("Unknown action", when, `[{"action":"synthetic_future_action","params":{"target":"https://receiver.example/synthetic-path"}}]`, `[]`)
+		future := add("Unknown condition", `[{"field":"synthetic_future_field","op":"eq","value":"synthetic-key"}]`, `[{"action":"set_indoor","params":{"indoor":true}}]`, `[]`)
+		type listed struct {
+			ID               string
+			Check            string
+			Definition       map[string]any
+			DefinitionReason string   `json:"definition_reason"`
+			DefinitionNeeds  []string `json:"definition_needs"`
+			CheckNeeds       []string `json:"check_needs"`
+		}
+		read := func() map[string]listed {
+			t.Helper()
+			text := s.use(access.Key, "list_automation_rules", `{"limit":20}`).text()
+			for _, secret := range []string{"receiver.example", "synthetic-path", "synthetic-key"} {
+				if strings.Contains(text, secret) {
+					t.Errorf("the list shows %q: %s", secret, text)
+				}
+			}
+			var page struct{ Entries []listed }
+			if err := json.Unmarshal([]byte(text), &page); err != nil {
+				t.Fatalf("%v: %s", err, text)
+			}
+			rows := map[string]listed{}
+			for _, row := range page.Entries {
+				rows[row.ID] = row
+			}
+			return rows
+		}
+		shows := func(row listed, parts ...string) {
+			t.Helper()
+			raw, _ := json.Marshal(row.Definition)
+			for _, part := range parts {
+				if !strings.Contains(string(raw), part) || row.DefinitionReason != "" || row.DefinitionNeeds != nil {
+					t.Errorf("the definition lacks %s: %+v", part, row)
+				}
+			}
+		}
+		rows := read()
+		shows(rows[rename], `"field":"sport_type"`, `"conditions_logic":"and"`, `"template":"Synthetic title"`)
+		shows(rows[geared], `"gear_id":"`+gear+`"`)
+		shows(rows[flat], `"action":"webhook"`, `"url":"[hidden]"`)
+		shows(rows[branched], `"indoor":true`, `"type":"else"`, `"url":"[hidden]"`)
+		for _, id := range []string{unknown, future} {
+			if row := rows[id]; row.Definition != nil || row.DefinitionReason != "invalid_definition" {
+				t.Errorf("unknown content: %+v", row)
+			}
+		}
+		if row := rows[rename]; row.Check != "checked" || row.CheckNeeds != nil {
+			t.Errorf("check: %+v", row)
+		}
+		// What the list shows can be sent back, but never a hidden address.
+		s.refused(access.Key, "update_automation_rule", "synthetic:hidden", `{"rule_id":"`+flat+`","fields":{"actions":[{"action":"webhook","params":{"url":"[hidden]"}}]}}`, "invalid_params at actions[0].params")
+		if kept := s.count(`SELECT count(*) FROM automation_rules WHERE id = $1 AND actions::text LIKE '%synthetic-key%'`, flat); kept != 1 {
+			t.Error("the address of the webhook is gone")
+		}
+
+		s.permit(user, access.Access.ID, []string{"tags"}, []string{"tags"})
+		rows = read()
+		shows(rows[rename], `"template":"Synthetic title"`)
+		if row := rows[rename]; row.Check != "not_checked" || !slices.Equal(row.CheckNeeds, []string{"activities", "gear"}) {
+			t.Errorf("check without its areas: %+v", row)
+		}
+		for _, id := range []string{geared, unknown, future} {
+			if row := rows[id]; row.Definition != nil || row.DefinitionReason != "access_required" || !slices.Equal(row.DefinitionNeeds, []string{"gear"}) {
+				t.Errorf("rule with gear: %+v", row)
+			}
+		}
+		s.refused(access.Key, "update_automation_rule", "synthetic:gear", `{"rule_id":"`+geared+`","fields":{"name":"Synthetic"}}`, "gear")
+	})
+}
+
 // Only the signed-in person decides, once, and about the content they saw.
 func TestExternalAgentsCannotRelease(t *testing.T) {
 	withTools(t, func(t *testing.T, s *agentServer) {

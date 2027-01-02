@@ -11,7 +11,7 @@ import itLocale from '@/i18n/locales/it.json'
 import ToolCallCard from './ToolCallCard'
 
 describe('ToolCallCard', () => {
-  it.each(['invalid_input', 'route_preview_gone', 'sql_grouping'] as const)(
+  it.each(['invalid_input', 'route_preview_gone', 'sql_grouping', 'sql_row_size'] as const)(
     'shows the localized %s reason and hides technical summaries',
     reason => {
       render(
@@ -170,11 +170,12 @@ describe('ToolCallCard', () => {
     }
   })
 
-  it('provides invalid_input, route_preview_gone and sql_grouping reason translations in all five locales', () => {
+  it('provides invalid_input, route_preview_gone, sql_grouping and sql_row_size reason translations in all five locales', () => {
     for (const catalog of [de, en, fr, itLocale, es]) {
       expect(catalog.chatPage.toolCard.reason.invalid_input.trim().length).toBeGreaterThan(0)
       expect(catalog.chatPage.toolCard.reason.route_preview_gone.trim().length).toBeGreaterThan(0)
       expect(catalog.chatPage.toolCard.reason.sql_grouping.trim().length).toBeGreaterThan(0)
+      expect(catalog.chatPage.toolCard.reason.sql_row_size.trim().length).toBeGreaterThan(0)
     }
   })
 })

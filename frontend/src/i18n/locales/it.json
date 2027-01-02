@@ -11131,6 +11131,7 @@
       }
     },
     "externalAgents": {
+      "sameName": "{{name}}, ID {{id}}",
       "title": "Agenti esterni",
       "description": "Collega il tuo programma agente a Skadia. Ogni accesso ha una propria chiave e legge solo ciò che consenti. Può modificare qualcosa solo se lo consenti modificando l’accesso.",
       "loadError": "Impossibile caricare gli accessi.",
@@ -11301,8 +11302,8 @@
           "filter": "Accesso",
           "allAccesses": "Tutti gli accessi",
           "endedAccess": "{{name}} (terminato)",
-          "sameName": "{{name}}, n. {{number}}",
           "loadError": "Impossibile caricare la cronologia.",
+          "accessesError": "Impossibile aggiornare la scelta degli accessi. I nomi mostrati possono non essere aggiornati.",
           "showMore": "Mostra precedenti"
         }
       }
@@ -12318,6 +12319,7 @@
         "sql_grouping": "La richiesta raggruppa le colonne in modo errato.",
         "sql_operation": "Questo tipo di richiesta non è consentito.",
         "sql_statement": "Il formato della richiesta non è valido.",
+        "sql_row_size": "Una riga del risultato è troppo grande. Aiutano meno campi oppure testi e geometrie abbreviati.",
         "sql_limit": "Dopo due errori, le query SQL sono sospese per questo messaggio.",
         "invalid_reference": "Non è stato possibile verificare un riferimento nella condizione della regola.",
         "legacy_time_of_day": "Non è possibile verificare la vecchia condizione sull’ora del giorno.",

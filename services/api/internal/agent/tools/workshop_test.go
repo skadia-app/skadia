@@ -138,7 +138,7 @@ func TestWorkshopPartsAndMounts(t *testing.T) {
 	page := w.read(t, "workshop_mounts", fmt.Sprintf(`{"part_id":%q,"from":%q,"through":%q}`, part, from, through))
 	mount := firstWorkshopEntry(t, page)
 	distance := mount["usage"].(map[string]any)["distance_m"].(map[string]any)
-	if mount["part_name"] != "Tire" || mount["type_key"] != "bike.tire" || page["zone"] != "Europe/Berlin" || mount["gear_id"] != bike || mount["ongoing"] != false || mount["continues_before"] != true || mount["continues_after"] != true || distance["value"] != 20000.0 {
+	if mount["part_name"] != "Tire" || mount["gear_name"] != "Road" || mount["type_key"] != "bike.tire" || page["zone"] != "Europe/Berlin" || mount["gear_id"] != bike || mount["ongoing"] != false || mount["continues_before"] != true || mount["continues_after"] != true || distance["value"] != 20000.0 {
 		t.Fatal(page)
 	}
 }

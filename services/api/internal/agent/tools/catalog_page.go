@@ -95,7 +95,7 @@ func catalogPage(total, offset int, rows []map[string]any) map[string]any {
 		limited = true
 	}
 	for _, row := range rows {
-		limited = limited || row["name_limited"] == true || row["category_limited"] == true || row["check"] == "not_checked"
+		limited = limited || row["name_limited"] == true || row["category_limited"] == true || row["check"] == "not_checked" || row["definition_reason"] != nil
 	}
 	if limited {
 		page["details_limited"] = true

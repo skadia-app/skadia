@@ -6,7 +6,7 @@ interface MarkdownNode {
   type: string
   value?: string
   children?: MarkdownNode[]
-  position?: { end: { line: number } }
+  position?: { start: { offset?: number }; end: { line: number; offset?: number } }
 }
 
 export interface MarkdownDateOptions {
@@ -31,8 +31,11 @@ const ANY_DAY = new RegExp(DAY, 'g')
 const BLOCKS = new Set(['paragraph', 'heading', 'tableCell'])
 const LINKS = new Set(['link', 'linkReference'])
 
-/** Formats the days of a block. Emphasis does not separate the parts of a name or a timestamp. */
-function formatBlock(block: MarkdownNode, locale: string) {
+/**
+ * Formats the days of a block. Emphasis does not separate the parts of a name or a timestamp. `source` is the block as
+ * it was written.
+ */
+function formatBlock(block: MarkdownNode, locale: string, source: string) {
   const parts: { node: MarkdownNode; start: number }[] = []
   let text = ''
   const read = (node: MarkdownNode) => {
@@ -60,8 +63,12 @@ function formatBlock(block: MarkdownNode, locale: string) {
       if (start !== undefined) starts.length = start
     } else if (isCalendarDay(match[0])) starts.push(match.index)
   }
-  if (starts.length === 0) return
-  const dates = new Set(starts)
+  // The text no longer shows which brackets were escaped, and those form no pair.
+  // Any of the others can then be the ends of a link.
+  const open = /\\[[\]]/.test(source) ? text.indexOf('[') : -1
+  const close = text.lastIndexOf(']')
+  const dates = new Set(open < 0 ? starts : starts.filter(start => start < open || start > close))
+  if (dates.size === 0) return
   for (const { node, start } of parts) {
     node.value = node.value?.replace(ANY_DAY, (day, index: number) =>
       dates.has(start + index) ? fmtDateCompact(day, 'UTC', locale) : day,
@@ -79,11 +86,14 @@ function formatBlock(block: MarkdownNode, locale: string) {
  * after it is complete. Before that, the line can still belong to the block.
  */
 export function markdownDates({ locale, streaming = false }: MarkdownDateOptions) {
-  return (tree: MarkdownNode) => {
+  return (tree: MarkdownNode, file?: { value: unknown }) => {
+    const written = String(file?.value ?? '')
     const lastLine = tree.position?.end.line ?? 0
     const visit = (node: MarkdownNode) => {
       if (!BLOCKS.has(node.type)) node.children?.forEach(visit)
-      else if (!streaming || (node.position?.end.line ?? lastLine) + 1 < lastLine) formatBlock(node, locale)
+      else if (!streaming || (node.position?.end.line ?? lastLine) + 1 < lastLine) {
+        formatBlock(node, locale, written.slice(node.position?.start.offset, node.position?.end.offset))
+      }
     }
     visit(tree)
   }

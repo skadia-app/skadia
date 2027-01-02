@@ -1,9 +1,10 @@
+import { useMemo } from 'react'
 import type { TFunction } from 'i18next'
 import { type QueryClient, useInfiniteQuery } from '@tanstack/react-query'
 import { type AgentOperation, type AgentOperationAccess, getAgentOperations } from '@/api/agentOperations'
 import { ApiError } from '@/api/client'
 import { invalidateTagLifecycleQueries } from '@/lib/tagInvalidation'
-import { answerMissing, EXTERNAL_AGENTS_KEY, externalAccessError } from './externalAgents'
+import { answerMissing, EXTERNAL_AGENTS_KEY, externalAccessError, useExternalAccesses } from './externalAgents'
 
 export const AGENT_CHANGES_KEY = `${EXTERNAL_AGENTS_KEY}.changes`
 
@@ -32,19 +33,45 @@ export function changeStateKey({ state, needs_approval, tool }: AgentOperation):
   return tool === BACKGROUND_TOOL ? 'started' : 'approved'
 }
 
-/** Names may repeat, so accesses with the same one are numbered. `accesses` is the list the server sends with changes. */
-export function accessLabel(access: AgentOperationAccess, accesses: AgentOperationAccess[], t: TFunction): string {
-  const same = accesses.filter(other => other.name === access.name)
-  return same.length > 1
-    ? t(`${AGENT_CHANGES_KEY}.history.sameName`, { name: access.name, number: same.indexOf(access) + 1 })
-    : access.name
+export type NamedAccess = Pick<AgentOperationAccess, 'id' | 'name'>
+
+/**
+ * Every access with its present or last name: those in use, and the ended ones that once sent a change. All lists name
+ * their accesses by it, so that the same access is called the same everywhere. For the section, which hands it on: used
+ * in every entry it would load the lists again with each new one.
+ */
+export function useKnownAccesses(): NamedAccess[] {
+  const { data: inUse, dataUpdatedAt: inUseAt } = useExternalAccesses()
+  const { data: waiting, dataUpdatedAt: waitingAt } = useAgentOperations('pending')
+  const { data: all, dataUpdatedAt: allAt } = useAgentOperations('all')
+  return useMemo(() => {
+    // The name that was loaded last counts: another window can have renamed the access.
+    const sources: { at: number; accesses?: NamedAccess[] }[] = [
+      { at: waitingAt, accesses: waiting?.pages[0]?.accesses },
+      { at: allAt, accesses: all?.pages[0]?.accesses },
+      { at: inUseAt, accesses: inUse?.accesses },
+    ]
+    const known = new Map<string, NamedAccess>()
+    for (const { accesses } of sources.sort((a, b) => a.at - b.at)) {
+      for (const access of accesses ?? []) known.set(access.id, access)
+    }
+    return [...known.values()]
+  }, [inUse, inUseAt, waiting, waitingAt, all, allAt])
+}
+
+/** Names may repeat. The beginning of the ID then tells the accesses apart; unlike a number it never changes. */
+export function accessLabel(access: NamedAccess, known: NamedAccess[], t: TFunction): string {
+  const { id, name } = known.find(other => other.id === access.id) ?? access
+  return known.some(other => other.id !== id && other.name === name)
+    ? t(`${EXTERNAL_AGENTS_KEY}.sameName`, { name, id: id.slice(0, 6) })
+    : name
 }
 
 /** The name at the time of the change, and the present one if the access was renamed since. */
-export function changeAccessName(access: AgentOperationAccess, accesses: AgentOperationAccess[], t: TFunction): string {
-  const present = accesses.find(other => other.id === access.id)
+export function changeAccessName(access: NamedAccess, known: NamedAccess[], t: TFunction): string {
+  const present = known.find(other => other.id === access.id)
   if (!present) return access.name
-  const current = accessLabel(present, accesses, t)
+  const current = accessLabel(present, known, t)
   return present.name === access.name ? current : t(`${AGENT_CHANGES_KEY}.renamed`, { name: access.name, current })
 }
 

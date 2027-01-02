@@ -11131,6 +11131,7 @@
       }
     },
     "externalAgents": {
+      "sameName": "{{name}}, ID {{id}}",
       "title": "Agents externes",
       "description": "Connecte ton propre programme d’agent à Skadia. Chaque accès a sa propre clé et ne lit que ce que tu autorises. Il ne peut modifier quelque chose que si tu l’autorises en modifiant l’accès.",
       "loadError": "Impossible de charger les accès.",
@@ -11301,8 +11302,8 @@
           "filter": "Accès",
           "allAccesses": "Tous les accès",
           "endedAccess": "{{name}} (terminé)",
-          "sameName": "{{name}}, n° {{number}}",
           "loadError": "Impossible de charger l’historique.",
+          "accessesError": "Impossible d’actualiser le choix des accès. Les noms affichés peuvent être obsolètes.",
           "showMore": "Afficher les plus anciens"
         }
       }
@@ -12318,6 +12319,7 @@
         "sql_grouping": "La requête regroupe mal ses colonnes.",
         "sql_operation": "Ce type de requête n’est pas autorisé.",
         "sql_statement": "Le format de la requête est incorrect.",
+        "sql_row_size": "Une ligne du résultat est trop volumineuse. Moins de champs ou des textes et géométries raccourcis aident.",
         "sql_limit": "Après deux erreurs, les requêtes SQL sont suspendues pour ce message.",
         "invalid_reference": "Une référence dans la condition de la règle n’a pas pu être vérifiée.",
         "legacy_time_of_day": "L’ancienne condition sur le moment de la journée ne peut pas être vérifiée.",

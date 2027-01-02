@@ -29,6 +29,8 @@ describe('dates in rendered Markdown', () => {
     ['# Tour 2026-12-06', 'Tour 06.12.2026'],
     ['_2026-12-06_ und ~~2026-12-07~~', '06.12.2026 und 07.12.2026'],
     ['2026-12-06 [Tour](/a), [x] 2026-12-07', '06.12.2026 Tour, [x] 07.12.2026'],
+    ['2026-12-05 \\[x\\] 2026-12-06', '05.12.2026 [x] 06.12.2026'],
+    ['2026-12-05 x\\] 2026-12-06', '05.12.2026 x] 06.12.2026'],
     ['Am **2026-12-06**: `km` 2026-12-07', 'Am 06.12.2026: km 07.12.2026'],
   ])('replace the day in %j', (text, want) => {
     expect(shown(text)).toHaveTextContent(want)
@@ -45,7 +47,7 @@ describe('dates in rendered Markdown', () => {
     '2026-12-06(1).gpx, 2026-12-06[1].fit',
     '2026-12-06  10:15, 2026-12-06\t10:15, 2026-12-06\u00a010:15',
     '[Tour 2026-12-06] und [Tour 2026-12-06][id]',
-    '[Tour [Notiz] 2026-12-06] und 2026-12-06~.fit, 2026-12-06-(1).gpx',
+    '[Tour [Notiz] 2026-12-06] und 2026-12-06~.fit, 2026-12-06-(1).gpx, 2026-12-06~1.gpx',
   ])('leave %j as it is', text => {
     expect(shown(text).textContent).toBe(text)
   })
@@ -108,16 +110,20 @@ describe('dates in a text that is still being written', () => {
     '2026-12-06 | km\n---|---\n2026-12-07 | 12\n2026-12-08 | 13\n\nEnde',
     'Zur [Tour 2026-12-06][id] und [2026-12-06]\n\nAm 2026-12-07\n\n[id]: /activities/1\n[2026-12-06]: /a',
     '[a \\] 2026-12-06 x](/u)\n\nEnde',
+    '[a \\] 2026-12-06 x][id]\n\nEnde 2026-12-07.\n\n[id]: /activities/1',
+    '2026-12-05 [a \\[ 2026-12-06 x][id] 2026-12-07\n\n[id]: /activities/1\n\nEnde',
     '[Tour [Notiz] 2026-12-06][id]\n\nEnde 2026-12-07.\n\n[id]: /activities/1',
   ])('never change back in %j', text => {
-    const final = shown(text).textContent ?? ''
-    let formatted = 0
-    for (let end = 1; end <= text.length; end++) {
-      const step = shown(text.slice(0, end), { streaming: true }).textContent ?? ''
-      const now = step.match(/\d\d\.12\.2026/g)?.length ?? 0
-      expect(now, step).toBeGreaterThanOrEqual(formatted)
-      formatted = now
+    // The days in the order of the text, each by its place.
+    const formatted = new Map<number, string>()
+    const compare = (step: string) => {
+      const days = step.match(/\d{4}-\d\d-\d\d|\d\d\.12\.2026/g) ?? []
+      for (const [place, day] of formatted) expect(days[place], step).toBe(day)
+      for (const [place, day] of days.entries()) if (day.endsWith('.2026')) formatted.set(place, day)
     }
-    expect(final.match(/\d\d\.12\.2026/g)?.length ?? 0).toBeGreaterThanOrEqual(formatted)
+    for (let end = 1; end <= text.length; end++) {
+      compare(shown(text.slice(0, end), { streaming: true }).textContent ?? '')
+    }
+    compare(shown(text).textContent ?? '')
   })
 })

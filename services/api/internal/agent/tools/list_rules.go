@@ -23,7 +23,7 @@ func ListAutomationRulesTool() *Tool {
 		ForeignText:         ForeignTextNone,
 		Input:               catalogInput,
 		Description:         "Page own rules (2 by default). Filter by literal stored name fragment OR rule_id. Select by full name only if total=1 and intent clear. Labels may translate or collide: ask by ID, recheck it before edits. Never select by page position or shortened text. Total counts rules. Show each once, separating stored warning (possibly older) from current structure, reference and manual action checks. Report unchecked rows. Gear delivery false means preview only. No proof of runs, sending or consent.",
-		ExternalDescription: "Page own rules (2 by default). Filter by literal stored name fragment OR rule_id. Select by full name only if total=1 and intent clear. Labels may translate or collide: ask by ID. Never select by page position or shortened text. Total counts rules. Show each once, separating stored warning (possibly older) from current structure, reference and manual action checks. Report unchecked rows. Gear delivery false means preview only. No proof of runs, sending or consent.",
+		ExternalDescription: "Page own rules (2 by default). Filter by literal stored name fragment OR rule_id. Select by full name only if total=1 and intent clear. Labels may translate or collide: ask by ID. Never select by page position or shortened text. Total counts rules. Show each once, separating stored warning (possibly older) from current structure, reference and manual action checks. Report unchecked rows. Gear delivery false means preview only. No proof of runs, sending or consent. definition holds conditions and actions as update_automation_rule takes them; webhook addresses stay hidden, so leave actions or branches with one out of an update. definition_needs and check_needs name areas this access may not read.",
 		InputSchema:         json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","minLength":1},"rule_id":{"type":"string","format":"uuid"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":20}},"additionalProperties":false}`),
 		Permission:          PermissionRead, IsUserOwned: true, Replay: ReplayNever,
 		ExecuteRead: executeListAutomationRules,
@@ -35,8 +35,7 @@ func executeListAutomationRules(ctx context.Context, deps *Deps, userID string, 
 }
 
 func rulePage(ctx context.Context, tx pgx.Tx, userID string, in catalogArgs) (map[string]any, error) {
-	rights := agent.AccessRightsFrom(ctx)
-	check := rights.CanRead(agent.ScopeActivities) && rights.CanRead(agent.ScopeGear)
+	checkNeeds := unreadable(ctx, agent.ScopeActivities, agent.ScopeGear)
 	items, total, err := database.RulePage(ctx, tx, userID, trimmedStringValue(in.Query), trimmedStringValue(in.RuleID), in.Offset, in.Limit)
 	if err != nil {
 		return nil, err
@@ -44,7 +43,13 @@ func rulePage(ctx context.Context, tx pgx.Tx, userID string, in catalogArgs) (ma
 	rows := make([]map[string]any, 0, len(items))
 	for _, rule := range items {
 		row := ruleListEntry(rule)
-		if check {
+		if calledFromOutside(ctx) {
+			describeListedRule(ctx, rule, row)
+			if len(checkNeeds) > 0 {
+				row["check_needs"] = checkNeeds
+			}
+		}
+		if len(checkNeeds) == 0 {
 			if err := checkListedRule(ctx, tx, userID, rule, row); err != nil {
 				return nil, err
 			}
@@ -52,6 +57,21 @@ func rulePage(ctx context.Context, tx pgx.Tx, userID string, in catalogArgs) (ma
 		rows = append(rows, row)
 	}
 	return catalogPage(total, in.Offset, rows), nil
+}
+
+// describeListedRule adds what a rule does, if the program may read every area
+// the rule uses: the same ones it needs to change it.
+func describeListedRule(ctx context.Context, rule model.AutomationRule, row map[string]any) {
+	if missing := unreadable(ctx, ruleScopes(rule)...); len(missing) > 0 {
+		row["definition_reason"], row["definition_needs"] = "access_required", missing
+		return
+	}
+	definition, ok := rules.VisibleDefinition(rule)
+	if !ok {
+		row["definition_reason"] = "invalid_definition"
+		return
+	}
+	row["definition"] = definition
 }
 
 func ruleListEntry(rule model.AutomationRule) map[string]any {

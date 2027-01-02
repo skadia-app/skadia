@@ -40,6 +40,14 @@ func TestSQLDescriptionMatchesProjection(t *testing.T) {
 			t.Errorf("note for unavailable column %s", key)
 		}
 	}
+	// Every distance and elevation that can hold lifts says so.
+	for _, column := range []string{"activities.distance_m", "activities.elevation_gain_m", "activities.elevation_loss_m",
+		"activity_laps.total_distance_m", "activity_laps.total_ascent_m", "activity_laps.total_descent_m",
+		"activity_splits.total_distance_m", "activity_splits.total_ascent_m", "activity_splits.total_descent_m"} {
+		if note := sqlColumnNotes[column]; note.unit != "m" || !strings.Contains(note.hint, "lifts") {
+			t.Errorf("note for %s: %+v", column, note)
+		}
+	}
 	err = a.withSQLReader(ctx, user, rights.ReadableAreas(), func(tx pgx.Tx) error {
 		for table := range TableWhitelist {
 			query := NewSQLQuery("SELECT * FROM " + table + " LIMIT 0")

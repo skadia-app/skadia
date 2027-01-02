@@ -201,7 +201,7 @@ func TestListAndIntroduction(t *testing.T) {
 			method, params = "server/discover", ""
 		}
 		got = serve(t, s, request(ctx, version, method, params))
-		for _, part := range []string{"Sunday, 2026-03-01", "Europe/Vienna", "only read", "next_offset", "third parties", "An outing is", "legs", "A recording is", "_with_lifts", "30 days", "365", "- health: health values"} {
+		for _, part := range []string{"Sunday, 2026-03-01", "Europe/Vienna", "only read", "next_offset", "third parties", "An outing is", "legs", "A recording is", "_with_lifts", "laps and splits can include them", "30 days", "365", "- health: health values"} {
 			if !strings.Contains(got.Result.Instructions, part) {
 				t.Errorf("%q: the introduction lacks %q: %s", version, part, got.raw)
 			}
