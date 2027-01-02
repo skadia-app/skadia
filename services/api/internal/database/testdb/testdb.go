@@ -80,9 +80,10 @@ func isTestDatabaseName(name string) bool {
 	return true
 }
 
-// sharedPoolConns is the size of the pool Open returns. It is fixed, so that
-// a test does not run out of connections only on machines with few cores.
-const sharedPoolConns = 16
+// PoolConns is the size of the pools for tests, also of those of strict. It is
+// fixed, so that a test does not run out of connections only on machines with
+// few cores.
+const PoolConns = 16
 
 // releaseWait is how long a test may take after its end to give back the
 // connections it took from the shared pool. Background work that holds one may
@@ -122,7 +123,7 @@ func Open(t testing.TB) *pgxpool.Pool {
 			shared.err = err
 			return
 		}
-		cfg.MaxConns = sharedPoolConns
+		cfg.MaxConns = PoolConns
 		shared.pool, shared.err = pgxpool.NewWithConfig(context.Background(), cfg)
 	})
 	if shared.err != nil {
