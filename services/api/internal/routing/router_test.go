@@ -1216,3 +1216,17 @@ func TestAddApproach_WaysWithoutElevations(t *testing.T) {
 		t.Errorf("TotalDistanceM = %.0f, want %.0f", result.TotalDistanceM, wantM)
 	}
 }
+
+func TestComputeTurnCostLocalDirections(t *testing.T) {
+	// At 45 degrees a longitude delta of sqrt(2) spans one latitude unit.
+	const lat = 450000000
+	_, dx, dy := computeTurnCost(0, lat, 14142, lat+10000, 0, 0, 90, 30000)
+	cost, _, _ := computeTurnCost(14142, lat+10000, 28284, lat, dx, dy, 90, 30000)
+	if math.Abs(float64(cost-90)) > .01 {
+		t.Errorf("right turn cost %f, want 90", cost)
+	}
+	cost, _, _ = computeTurnCost(0, lat, 10000, lat, 0, 1, 90, 30000)
+	if cost != 90 {
+		t.Errorf("north to east cost %f, want 90", cost)
+	}
+}

@@ -11,7 +11,8 @@ import "math"
 func computeTurnCost(curLon, curLat, targetLon, targetLat int32,
 	lastDX, lastDY, turnCostBase float32, edgeDistCm uint32) (turnCost, newDX, newDY float32) {
 
-	edgeDX := float32(targetLon - curLon)
+	// Project both components into the local horizontal plane before normalizing.
+	edgeDX := float32(targetLon-curLon) * float32(math.Cos(float64(curLat)*degToRadFP))
 	edgeDY := float32(targetLat - curLat)
 	lenSq := edgeDX*edgeDX + edgeDY*edgeDY
 	if lenSq > 0 {
@@ -20,8 +21,8 @@ func computeTurnCost(curLon, curLat, targetLon, targetLat int32,
 		newDY = edgeDY * invLen
 	}
 
-	if turnCostBase > 0 && lastDX != 0 && lenSq > 0 {
-		cosAngle := lastDX*newDX + lastDY*newDY
+	if turnCostBase > 0 && (lastDX != 0 || lastDY != 0) && lenSq > 0 {
+		cosAngle := max(-1, min(1, lastDX*newDX+lastDY*newDY))
 		// Scale turn cost by edge distance: short edges (< 200m) get proportionally
 		// less turn cost. Without this, TNE edges in pedestrian zones (2-50m) accumulate
 		// 60+ turn costs that blow the pass0 budget for 2km routes.
