@@ -26,7 +26,8 @@ import (
 var routePhotoParent = "route_photo"
 
 // UploadRoutePhoto handles POST /api/v1/routes/{id}/photos
-// Accepts a multipart form with a "photo" field, generates thumbnails, uploads to ShadowFS.
+// Accepts a multipart form with a "photo" field and stores the photo. Its smaller
+// copies are made when they are first asked for.
 func (h *Handler) UploadRoutePhoto(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -110,21 +111,6 @@ func (h *Handler) UploadRoutePhoto(w http.ResponseWriter, r *http.Request) {
 		defer releaseLimit()
 	}
 
-	previewSize := ""
-	if settings, err := h.DB.GetEnrichmentSettings(r.Context(), userID); err == nil {
-		previewSize = settings.PhotoPreviewSize
-	}
-	src := imageutil.Source{Data: data, ContentType: ct, Ext: fileExtForContentType(ct, header.Filename)}
-	render := func(kind string, target imageutil.Rendition) []byte {
-		out, err := imageutil.Render(r.Context(), src, target)
-		if err != nil {
-			slog.Warn("route photo rendition failed", "kind", kind, "error", err)
-		}
-		return out
-	}
-	thumbData := render("thumb", imageutil.Thumbnail)
-	previewData := render("preview", imageutil.Preview(previewSize, ct))
-
 	// Capture context for cleanup closures — request context may be cancelled after response.
 	cleanupCtx := context.WithoutCancel(r.Context())
 
@@ -151,14 +137,9 @@ func (h *Handler) UploadRoutePhoto(w http.ResponseWriter, r *http.Request) {
 	}
 	photoFileID := rec.ID
 
-	// Track ShadowFS file IDs for cleanup on failure.
-	var storedFileIDs []string
-	storedFileIDs = append(storedFileIDs, photoFileID)
 	cleanup := func() {
-		for _, fid := range storedFileIDs {
-			if delErr := h.ShadowFS.Delete(cleanupCtx, userID, fid); delErr != nil {
-				slog.Warn("shadowfs orphan cleanup failed", "file_id", fid, "error", delErr)
-			}
+		if delErr := h.ShadowFS.Delete(cleanupCtx, userID, photoFileID); delErr != nil {
+			slog.Warn("shadowfs orphan cleanup failed", "file_id", photoFileID, "error", delErr)
 		}
 	}
 
@@ -196,45 +177,6 @@ func (h *Handler) UploadRoutePhoto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	routePhotoID := saved.ID
-	// Upload thumbnail to ShadowFS.
-	if thumbData != nil {
-		thumbRec, thumbErr := h.ShadowFS.Put(r.Context(), shadowfs.FileEntry{
-			UserID:      userID,
-			FileType:    "thumb",
-			ContentType: "image/jpeg",
-			FileName:    "thumb_200x200.jpg",
-			SizeBytes:   int64(len(thumbData)),
-			ParentType:  &routePhotoParent,
-			ParentID:    &routePhotoID,
-			Tags:        map[string]string{"role": "photo_thumb", "source_hash": hash},
-		}, bytes.NewReader(thumbData))
-		if thumbErr != nil {
-			slog.Warn("shadowfs upload route thumb failed", "error", thumbErr)
-		} else {
-			storedFileIDs = append(storedFileIDs, thumbRec.ID)
-		}
-	}
-
-	// Upload preview to ShadowFS.
-	if previewData != nil {
-		previewRec, prevErr := h.ShadowFS.Put(r.Context(), shadowfs.FileEntry{
-			UserID:      userID,
-			FileType:    "thumb",
-			ContentType: "image/jpeg",
-			FileName:    "preview.jpg",
-			SizeBytes:   int64(len(previewData)),
-			ParentType:  &routePhotoParent,
-			ParentID:    &routePhotoID,
-			Tags:        map[string]string{"role": "photo_preview", "source_hash": hash},
-		}, bytes.NewReader(previewData))
-		if prevErr != nil {
-			slog.Warn("shadowfs upload route preview failed", "error", prevErr)
-		} else {
-			storedFileIDs = append(storedFileIDs, previewRec.ID)
-		}
-	}
-
 	setDirectImportMetadata(r.Context(), tracker, map[string]any{
 		"target_type":  "route_photo",
 		"target_id":    saved.ID,
@@ -263,86 +205,85 @@ func setRoutePhotoListURLs(routeID string, photos []model.RoutePhoto) {
 	}
 }
 
+// StreamRoutePhotoFull handles GET /api/v1/routes/{id}/photos/{photoId}/full.
 func (h *Handler) StreamRoutePhotoFull(w http.ResponseWriter, r *http.Request) {
-	h.streamRoutePhotoVariant(w, r, "full")
-}
-
-func (h *Handler) StreamRoutePhotoThumb(w http.ResponseWriter, r *http.Request) {
-	h.streamRoutePhotoVariant(w, r, "thumb")
-}
-
-func (h *Handler) StreamRoutePhotoPreview(w http.ResponseWriter, r *http.Request) {
-	h.streamRoutePhotoVariant(w, r, "preview")
-}
-
-func (h *Handler) streamRoutePhotoVariant(w http.ResponseWriter, r *http.Request, variant string) {
-	userID, ok := httputil.RequireUserID(w, r)
+	userID, photo, ok := h.requestedRoutePhoto(w, r)
 	if !ok {
 		return
 	}
-	routeID := chi.URLParam(r, "id")
-	photoID := chi.URLParam(r, "photoId")
-
-	if h.ShadowFS == nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "photo not available", r.URL.Path)
-		return
-	}
-
-	if _, err := h.DB.GetRoute(r.Context(), routeID, userID); err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "photo not found", r.URL.Path)
-		return
-	}
-	photo, err := h.DB.GetRoutePhoto(r.Context(), routeID, photoID, userID)
-	if err != nil {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "photo not found", r.URL.Path)
-		return
-	}
-
-	fileID := photo.FileID
-	if variant != "full" {
-		role := "photo_thumb"
-		if variant == "preview" {
-			role = "photo_preview"
-		}
-		_ = h.DB.Pool.QueryRow(r.Context(),
-			`SELECT id::text FROM user_files
-			 WHERE user_id = $1
-			   AND parent_type = 'route_photo'
-			   AND parent_id = $2
-			   AND file_type = 'thumb'
-			   AND tags->>'role' = $3
-			   AND status = 'active'
-			 ORDER BY created_at DESC
-			 LIMIT 1`,
-			userID, photoID, role,
-		).Scan(&fileID)
-	}
-	if fileID == "" {
-		fileID = photo.FileID
-	}
-	if fileID == "" {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "photo not available", r.URL.Path)
-		return
-	}
-
-	rc, getErr := h.ShadowFS.Get(r.Context(), userID, fileID)
+	rc, getErr := h.ShadowFS.Get(r.Context(), userID, photo.fileID)
 	if getErr != nil {
-		slog.Warn("stream route photo: ShadowFS.Get failed", "route_id", routeID, "photo_id", photoID, "variant", variant, "file_id", fileID, "error", getErr)
+		slog.Warn("stream route photo: ShadowFS.Get failed", "file_id", photo.fileID, "error", getErr)
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "photo not available", r.URL.Path)
 		return
 	}
 	defer rc.Close()
 
-	contentType, fileName, sizeBytes := h.routePhotoFileMetadata(r.Context(), userID, fileID)
+	fileName := photo.fileName
 	if fileName == "" {
 		fileName = "route-photo"
 	}
-	storedfile.SetServeHeaders(w.Header(), contentType, fileName)
+	storedfile.SetServeHeaders(w.Header(), photo.contentType, fileName)
 	httpcache.Set(w.Header(), httpcache.NoStore)
-	if sizeBytes > 0 {
-		w.Header().Set("Content-Length", strconv.FormatInt(sizeBytes, 10))
+	if photo.sizeBytes > 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(photo.sizeBytes, 10))
 	}
 	io.Copy(w, rc) //nolint:errcheck
+}
+
+// StreamRoutePhotoThumb handles GET /api/v1/routes/{id}/photos/{photoId}/thumb.
+func (h *Handler) StreamRoutePhotoThumb(w http.ResponseWriter, r *http.Request) {
+	if userID, photo, ok := h.requestedRoutePhoto(w, r); ok {
+		h.serveImageCopy(w, r, userID, photo.storedImage, imageutil.Thumbnail)
+	}
+}
+
+// StreamRoutePhotoPreview handles GET /api/v1/routes/{id}/photos/{photoId}/preview.
+// The copy has the preview size the user has set.
+func (h *Handler) StreamRoutePhotoPreview(w http.ResponseWriter, r *http.Request) {
+	userID, photo, ok := h.requestedRoutePhoto(w, r)
+	if !ok {
+		return
+	}
+	size := ""
+	if settings, err := h.DB.GetEnrichmentSettings(r.Context(), userID); err != nil {
+		slog.Warn("route photo preview: load settings failed", "error", err)
+	} else {
+		size = settings.PhotoPreviewSize
+	}
+	h.serveImageCopy(w, r, userID, photo.storedImage, imageutil.Preview(size, photo.contentType))
+}
+
+type routePhotoFile struct {
+	storedImage
+	sizeBytes int64
+}
+
+// requestedRoutePhoto loads the file of the route photo named in the address if
+// route and photo belong to the user, and answers the request otherwise.
+func (h *Handler) requestedRoutePhoto(w http.ResponseWriter, r *http.Request) (userID string, file routePhotoFile, ok bool) {
+	userID, ok = httputil.RequireUserID(w, r)
+	if !ok {
+		return "", file, false
+	}
+	notFound := func(detail string) (string, routePhotoFile, bool) {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", detail, r.URL.Path)
+		return "", routePhotoFile{}, false
+	}
+	routeID := chi.URLParam(r, "id")
+	if _, err := h.DB.GetRoute(r.Context(), routeID, userID); err != nil {
+		return notFound("photo not found")
+	}
+	photo, err := h.DB.GetRoutePhoto(r.Context(), routeID, chi.URLParam(r, "photoId"), userID)
+	if err != nil {
+		return notFound("photo not found")
+	}
+	if h.ShadowFS == nil || photo.FileID == "" {
+		return notFound("photo not available")
+	}
+	file.fileID = photo.FileID
+	file.contentType, file.fileName, file.sizeBytes = h.routePhotoFileMetadata(r.Context(), userID, photo.FileID)
+	return userID, file, true
 }
 
 func (h *Handler) routePhotoFileMetadata(ctx context.Context, userID, fileID string) (contentType, fileName string, sizeBytes int64) {
@@ -382,8 +323,7 @@ func (h *Handler) DeleteRoutePhoto(w http.ResponseWriter, r *http.Request) {
 		if delErr := h.ShadowFS.Delete(r.Context(), userID, fileID); delErr != nil {
 			slog.Warn("delete route photo: ShadowFS.Delete failed", "file_id", fileID, "error", delErr)
 		}
-		// Delete all derivatives (thumb, preview) registered under parent_type/parent_id.
-		// Route photo derivatives are stored with parent_type='route_photo' and parent_id=photoID.
+		// Uploads used to store thumbnails and previews for the photo ID.
 		derivRows, derivErr := h.DB.Pool.Query(r.Context(),
 			`SELECT id::text FROM user_files
 			 WHERE user_id = $1 AND parent_type = 'route_photo' AND parent_id = $2`,

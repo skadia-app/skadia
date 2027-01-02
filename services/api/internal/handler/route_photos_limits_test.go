@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/imageutil"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
@@ -197,9 +198,7 @@ func TestDeleteRoutePhotoRemovesDerivatives(t *testing.T) {
 	if fileID == "" {
 		t.Fatal("route photo file_id is empty")
 	}
-	if got := routePhotoDerivativeCount(t, pool, userID, photoID); got == 0 {
-		t.Fatal("route photo upload created no derivatives to verify cleanup")
-	}
+	storeRoutePhotoCopies(t, h, userID, photoID, fileID)
 
 	delReq := newRoutePhotoDeleteRequest(userID, routeID, photoID)
 	delRR := httptest.NewRecorder()
@@ -210,7 +209,7 @@ func TestDeleteRoutePhotoRemovesDerivatives(t *testing.T) {
 	if got := userFileIDCount(t, pool, userID, fileID); got != 0 {
 		t.Fatalf("original user_file rows after delete = %d, want 0", got)
 	}
-	if got := routePhotoDerivativeCount(t, pool, userID, photoID); got != 0 {
+	if got := routePhotoCopyCount(t, pool, userID, photoID, fileID); got != 0 {
 		t.Fatalf("route derivative rows after delete = %d, want 0", got)
 	}
 }
@@ -264,9 +263,7 @@ func TestDeleteRouteRemovesRoutePhotoDerivatives(t *testing.T) {
 	if fileID == "" {
 		t.Fatal("route photo file_id is empty")
 	}
-	if got := routePhotoDerivativeCount(t, pool, userID, photoID); got == 0 {
-		t.Fatal("route photo upload created no derivatives to verify cleanup")
-	}
+	storeRoutePhotoCopies(t, h, userID, photoID, fileID)
 
 	delReq := newRouteDeleteRequest(userID, routeID)
 	delRR := httptest.NewRecorder()
@@ -277,7 +274,7 @@ func TestDeleteRouteRemovesRoutePhotoDerivatives(t *testing.T) {
 	if got := userFileIDCount(t, pool, userID, fileID); got != 0 {
 		t.Fatalf("original user_file rows after route delete = %d, want 0", got)
 	}
-	if got := routePhotoDerivativeCount(t, pool, userID, photoID); got != 0 {
+	if got := routePhotoCopyCount(t, pool, userID, photoID, fileID); got != 0 {
 		t.Fatalf("route derivative rows after route delete = %d, want 0", got)
 	}
 }
@@ -433,14 +430,30 @@ func installRoutePhotoFileLinkFailureTrigger(t *testing.T, pool *pgxpool.Pool) {
 	})
 }
 
-func routePhotoDerivativeCount(t *testing.T, pool *pgxpool.Pool, userID, photoID string) int {
+// storeRoutePhotoCopies stores a copy as the API makes it, and a thumbnail as
+// uploads stored it before.
+func storeRoutePhotoCopies(t *testing.T, h *Handler, userID, photoID, fileID string) {
+	t.Helper()
+	img := storedImage{fileID: fileID, contentType: "image/jpeg"}
+	if id, err := h.imageCopy(t.Context(), userID, img, imageutil.Thumbnail); err != nil || id == "" {
+		t.Fatalf("make copy: %q, %v", id, err)
+	}
+	if _, err := h.ShadowFS.Put(t.Context(), shadowfs.FileEntry{
+		UserID: userID, FileType: "thumb", FileName: "thumb_200x200.jpg", ContentType: "image/jpeg",
+		ParentType: new("route_photo"), ParentID: &photoID,
+	}, strings.NewReader("thumb")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func routePhotoCopyCount(t *testing.T, pool *pgxpool.Pool, userID, photoID, fileID string) int {
 	t.Helper()
 	var count int
 	if err := pool.QueryRow(context.Background(),
-		`SELECT COUNT(*) FROM user_files WHERE user_id = $1 AND parent_type = 'route_photo' AND parent_id = $2`,
-		userID, photoID,
+		`SELECT COUNT(*) FROM user_files WHERE user_id = $1 AND parent_id IN ($2, $3)`,
+		userID, photoID, fileID,
 	).Scan(&count); err != nil {
-		t.Fatalf("count route photo derivatives: %v", err)
+		t.Fatalf("count route photo copies: %v", err)
 	}
 	return count
 }
