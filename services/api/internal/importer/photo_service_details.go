@@ -64,27 +64,29 @@ type photoHolder struct {
 	id string
 	// takenAt is when the photo was taken, if the search for its tour found out.
 	takenAt *time.Time
-	// tour is used to read the time of the photo otherwise: the tour that the
-	// user chose, or else the activity alone.
+	// tour is what the activity belongs to. Otherwise its clock tells the time.
 	tour phototour.Tour
 }
 
-// photoHolder returns an activity of the user, or nil without an ID. opts say
-// what led to the activity, if anything did.
-func (s *Service) photoHolder(ctx context.Context, userID, activityID string, opts PhotoProcessOptions) (*photoHolder, error) {
-	switch {
-	case activityID == "":
+// photoHolder returns an activity of the user, or nil without an ID. takenAt is
+// for an activity that the search for the tour of the photo led to.
+func (s *Service) photoHolder(ctx context.Context, userID, activityID string, takenAt *time.Time) (*photoHolder, error) {
+	if activityID == "" {
 		return nil, nil
-	case opts.takenAt != nil:
-		return &photoHolder{id: activityID, takenAt: opts.takenAt}, nil
-	case opts.tour != nil:
-		return &photoHolder{id: activityID, tour: *opts.tour}, nil
 	}
-	alone, err := s.DB.PhotoActivityTour(ctx, userID, activityID)
+	holder := &photoHolder{id: activityID, takenAt: takenAt}
+	if takenAt != nil {
+		return holder, nil
+	}
+	tours, err := s.DB.PhotoToursOf(ctx, userID, []string{activityID})
 	if err != nil {
 		return nil, err
 	}
-	return &photoHolder{id: activityID, tour: alone}, nil
+	var ok bool
+	if holder.tour, ok = tours[activityID]; !ok {
+		return nil, database.ErrActivityNotFound
+	}
+	return holder, nil
 }
 
 // photoDetails returns when and where a photo was taken that is on holder, or

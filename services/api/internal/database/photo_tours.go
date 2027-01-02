@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -29,32 +28,6 @@ func scanPhotoActivity(row pgx.Row, more ...any) (phototour.Activity, error) {
 	var a phototour.Activity
 	err := row.Scan(append(more, &a.ID, &a.Title, &a.TimeZone, &a.Window.Start, &a.Window.End, &a.HasTrack, &a.PlaceUnknown, &a.HasPhotos)...)
 	return a, err
-}
-
-// PhotoActivityTour returns an activity of the user as a tour of its own, also
-// one that is not shown, or ErrActivityNotFound.
-func (db *DB) PhotoActivityTour(ctx context.Context, userID, activityID string) (phototour.Tour, error) {
-	var tour phototour.Tour
-	err := db.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
-		activity, err := scanPhotoActivity(tx.QueryRow(ctx,
-			`SELECT `+photoActivitySQL+` FROM activities a WHERE a.id = $1 AND a.user_id = $2`, activityID, userID))
-		if err != nil {
-			return err
-		}
-		zone, err := ReadAccountTimeZone(ctx, tx, userID)
-		if err != nil {
-			return err
-		}
-		tour = phototour.New(activityID, []phototour.Recording{{Activity: activity}}, zone)
-		return nil
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return phototour.Tour{}, ErrActivityNotFound
-	}
-	if err != nil {
-		return phototour.Tour{}, fmt.Errorf("get activity of a photo: %w", err)
-	}
-	return tour, nil
 }
 
 // PhotoToursDuring returns the tours of the user with a recording that was on

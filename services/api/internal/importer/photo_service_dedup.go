@@ -121,7 +121,7 @@ func (s *Service) finalizeExactActivityPhotoDuplicate(ctx context.Context, exist
 		}
 		if !moved {
 			var err error
-			if holder, err = s.photoHolder(ctx, userID, existing.ActivityID, PhotoProcessOptions{}); err != nil {
+			if holder, err = s.photoHolder(ctx, userID, existing.ActivityID, nil); err != nil {
 				return nil, err
 			}
 		}

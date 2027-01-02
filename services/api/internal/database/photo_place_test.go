@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -103,11 +102,11 @@ func TestEstimatePhotoPlace(t *testing.T) {
 		}
 	}
 
-	found, err := db.PhotoActivityTour(dbaccount.As(t.Context(), user), user, trimmed)
-	if err != nil || found.ZoneName != "Asia/Tokyo" || !found.Main.Window.Start.Equal(at(20)) || !found.Main.Window.End.Equal(at(40)) {
-		t.Errorf("activity of a photo = %+v, %v", found, err)
+	tours, err := db.PhotoToursOf(dbaccount.As(t.Context(), user), user, []string{ride})
+	if found := tours[ride]; err != nil || found.ZoneName != "Asia/Tokyo" || !found.Main.Window.Start.Equal(at(0)) || !found.Main.Window.End.Equal(at(60)) {
+		t.Errorf("tour of an activity = %+v, %v", found, err)
 	}
-	if _, err := db.PhotoActivityTour(dbaccount.As(t.Context(), other), other, trimmed); !errors.Is(err, ErrActivityNotFound) {
-		t.Errorf("activity of another account: %v, want not found", err)
+	if tours, err := db.PhotoToursOf(dbaccount.As(t.Context(), other), other, []string{ride}); err != nil || len(tours) != 0 {
+		t.Errorf("activity of another account: %+v, %v, want no tour", tours, err)
 	}
 }

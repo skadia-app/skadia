@@ -66,7 +66,7 @@ func (s *Service) processPhotoWithOptionsLocked(ctx context.Context, userID, act
 }
 
 func (s *Service) processHashedPhoto(ctx context.Context, userID, activityID string, file photoFile, opts PhotoProcessOptions) (*PhotoResult, error) {
-	target, err := s.photoHolder(ctx, userID, activityID, opts)
+	target, err := s.photoHolder(ctx, userID, activityID, opts.takenAt)
 	if err != nil {
 		return nil, err
 	}

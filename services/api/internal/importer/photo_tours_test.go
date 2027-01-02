@@ -244,6 +244,23 @@ func TestPhotoOfADeletedActivityIsLeftOutBetweenTours(t *testing.T) {
 	q.check("left out", 0, 0, 0, 0, 0)
 }
 
+// A photo uploaded to one device of a group is read like one the user assigns to
+// it, also when it comes again for another activity.
+func TestPhotoOfADeviceIsReadInTheZoneOfItsGroup(t *testing.T) {
+	q := newPhotoTest(t, 0)
+	main, second, other := q.tour(testTour{from: 0, to: 60, zone: "Asia/Tokyo"}), q.tour(testTour{from: 0, to: 60}), q.tour(testTour{from: 6000, to: 6060})
+	q.group(main, second)
+	at := questionTime.Add(30 * time.Minute)
+	photo := q.photoWith(1, exiftest.Tags{Original: clockReading(at, "Asia/Tokyo")})
+	for _, tc := range []struct{ step, target string }{{"uploaded", second}, {"uploaded again", second}, {"uploaded to another activity", other}} {
+		if result, err := q.attach(photo, tc.target); err != nil || result.ActivityID != second {
+			q.Fatalf("%s = %+v, %v, want the photo on %s", tc.step, result, err, second)
+		}
+		q.wantTime(at)
+		q.exec(`UPDATE activity_photos SET taken_at = NULL WHERE user_id = $1`, q.user)
+	}
+}
+
 // wantTime compares the time stored with the newest photo.
 func (q *photoTest) wantTime(want time.Time) {
 	q.Helper()
