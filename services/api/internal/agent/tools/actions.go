@@ -726,6 +726,16 @@ func (e *ExecutionEnvelope) runWrite(ctx context.Context, tx pgx.Tx, tool *Tool,
 // completeWrite runs the write in tx and saves it together with its outcome.
 func (e *ExecutionEnvelope) completeWrite(ctx context.Context, tx pgx.Tx, tool *Tool, row *database.AgentAuditRow, args json.RawMessage, taken []byte, caller CallerContext, source string) (out completedWrite) {
 	defer tx.Rollback(context.WithoutCancel(ctx))
+	// The user can take a right back while the write waits for its turn. A bound
+	// write has asked again itself.
+	if tool.Bound == nil {
+		rights, denied := e.recheckRights(ctx, tx, tool, row.UserID, caller.Access, args)
+		if denied != nil {
+			out.execErr = denied
+			return out
+		}
+		ctx = agent.WithAccessRights(ctx, rights)
+	}
 	out = e.runWrite(ctx, tx, tool, row, &PreparedWrite{Args: args}, taken, nil)
 	if out.execErr != nil {
 		return out

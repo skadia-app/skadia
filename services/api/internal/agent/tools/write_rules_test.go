@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -596,5 +597,128 @@ func TestRuleConfirmationResolvesOnlyOwnedTargets(t *testing.T) {
 		if len(names) != 2 || names[own] != "Local label" || names[schedule] != "agenttools.rule_target" {
 			t.Fatalf("readonly=%v: target names = %v", readonly, names)
 		}
+	}
+}
+
+// A rule that uses the gear stays closed to an assistant that may not read the
+// gear. Switching it off and deleting it take effects away and stay possible.
+func TestAssistantKeepsGearRulesClosed(t *testing.T) {
+	db, user := strictEnvelopeDB(t)
+	fixture := testdb.Open(t)
+	ctx := dbaccount.Authenticated(t.Context(), user, true, true)
+	e := ruleWriteEnvelope(t, db.Pool, user)
+	e.Deps.DB, e.Deps.Audit = db, agent.NewAuditWriter(db)
+	access := &changingAccess{}
+	e.Deps.Access = access.load
+	open := func(missing ...agent.ReadScope) {
+		access.settings = defaultSettings("create_automation_rule", "update_automation_rule", "enable_automation_rule",
+			"disable_automation_rule", "delete_automation_rule", "apply_automation_rule_retroactively")
+		access.revoke(missing...)
+	}
+	var gear string
+	if err := fixture.QueryRow(t.Context(), `INSERT INTO gear (user_id, name, type, scope) VALUES ($1, 'Synthetic Bike', 'bike', 'bike') RETURNING id::text`, user).Scan(&gear); err != nil {
+		t.Fatal(err)
+	}
+	state := func() (got string) {
+		t.Helper()
+		if err := fixture.QueryRow(t.Context(), `SELECT COALESCE(string_agg(id::text||':'||version||':'||is_active, ',' ORDER BY id), '') FROM automation_rules WHERE user_id=$1`, user).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	prepare := func(tool, args string) (ToolExecutionRequest, error) {
+		req := ToolExecutionRequest{Access: agent.Assistant(), UserID: user, SessionID: uuid.NewString(), ToolCallID: uuid.NewString(), ToolName: tool, Args: json.RawMessage(args)}
+		_, err := e.PrepareConfirmation(ctx, req)
+		return req, err
+	}
+	run := func(tool, args string) map[string]any {
+		t.Helper()
+		req, err := prepare(tool, args)
+		if err != nil {
+			t.Fatalf("%s: %v", tool, err)
+		}
+		confirmEnvelopeTool(t, e, req.SessionID, req.ToolCallID)
+		result, err := e.ExecuteConfirmed(ctx, req)
+		if err != nil {
+			t.Fatalf("%s: %v", tool, err)
+		}
+		out, _ := result.(map[string]any)
+		return out
+	}
+	needsGear := func(what string, err error) {
+		t.Helper()
+		if denied, ok := errors.AsType[*agent.AccessDeniedError](err); !ok || !slices.Equal(denied.Areas, []agent.ReadScope{agent.ScopeGear}) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	const when = `[{"field":"sport_type","op":"eq","value":"cycling"}]`
+	const calm = `[{"action":"set_name","params":{"template":"Synthetic"}}]`
+	for name, parts := range map[string][2]string{
+		"action":    {when, `[{"action":"set_gear","params":{"gear_id":"` + gear + `"}}]`},
+		"title":     {when, `[{"action":"set_name","params":{"template":"With {gear_name}"}}]`},
+		"condition": {`[{"field":"gear_id","op":"eq","value":"` + gear + `"}]`, calm},
+	} {
+		draft := `{"name":"Synthetic gear rule","conditions":` + parts[0] + `,"actions":` + parts[1] + `}`
+		open()
+		rule, _ := run("create_automation_rule", draft)["rule_id"].(string)
+		other, _ := run("create_automation_rule", `{"name":"Synthetic calm rule","conditions":`+when+`,"actions":`+calm+`}`)["rule_id"].(string)
+		id := `{"rule_id":"` + rule + `"}`
+		calls := map[string][2]string{
+			"create":        {"create_automation_rule", draft},
+			"rename":        {"update_automation_rule", `{"rule_id":"` + rule + `","fields":{"name":"Synthetic new name"}}`},
+			"take gear out": {"update_automation_rule", `{"rule_id":"` + rule + `","fields":{"conditions":` + when + `,"actions":` + calm + `}}`},
+			"put gear in":   {"update_automation_rule", `{"rule_id":"` + other + `","fields":{"conditions":` + parts[0] + `,"actions":` + parts[1] + `}}`},
+			"enable":        {"enable_automation_rule", id},
+			"apply":         {"apply_automation_rule_retroactively", id},
+		}
+		before := state()
+		for what, call := range calls {
+			open(agent.ScopeGear)
+			_, err := prepare(call[0], call[1])
+			needsGear(name+", "+what, err)
+
+			// The area closes while the confirmation is open.
+			open()
+			req, err := prepare(call[0], call[1])
+			if err != nil {
+				t.Fatalf("%s, %s: %v", name, what, err)
+			}
+			open(agent.ScopeGear)
+			confirmEnvelopeTool(t, e, req.SessionID, req.ToolCallID)
+			_, err = e.ExecuteConfirmed(ctx, req)
+			needsGear(name+", confirmed "+what, err)
+		}
+		// Or while the confirmed change waits for its turn.
+		open()
+		req, err := prepare("enable_automation_rule", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loads := 0
+		e.Deps.Access = func(ctx context.Context, user string, ref agent.AccessRef) (*agent.AccessSettings, error) {
+			if loads++; loads > 1 {
+				access.revoke(agent.ScopeGear)
+			}
+			return access.load(ctx, user, ref)
+		}
+		confirmEnvelopeTool(t, e, req.SessionID, req.ToolCallID)
+		_, err = e.ExecuteConfirmed(ctx, req)
+		needsGear(name+", closed while waiting", err)
+		e.Deps.Access = access.load
+		if after := state(); after != before {
+			t.Errorf("%s: the rules changed from %s to %s", name, before, after)
+		}
+		open()
+		for _, what := range []string{"rename", "enable", "put gear in", "take gear out"} {
+			run(calls[what][0], calls[what][1])
+		}
+		run("update_automation_rule", `{"rule_id":"`+rule+`","fields":{"conditions":`+parts[0]+`,"actions":`+parts[1]+`}}`)
+		run("update_automation_rule", `{"rule_id":"`+other+`","fields":{"conditions":`+when+`,"actions":`+calm+`}}`)
+		open(agent.ScopeGear)
+		// Rules without gear stay open, and so does taking effects away.
+		run("update_automation_rule", `{"rule_id":"`+other+`","fields":{"name":"Synthetic new name"}}`)
+		run("enable_automation_rule", `{"rule_id":"`+other+`"}`)
+		run("disable_automation_rule", id)
+		run("delete_automation_rule", id)
 	}
 }

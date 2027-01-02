@@ -295,6 +295,9 @@ func prepareApplyAutomationRuleRetroactively(ctx context.Context, deps *Deps, us
 	if !automation.CanApplyManually(*rule) {
 		return nil, errRuleNotApplicable
 	}
+	if err := requireRuleAreas(ctx, "apply_automation_rule_retroactively", *rule); err != nil {
+		return nil, err
+	}
 	filter, err := database.ParseActivityRuleFilter(args.From, args.To, args.SportType)
 	if err != nil {
 		return nil, agent.ArgumentError(err)
@@ -338,6 +341,9 @@ func executeApplyAutomationRuleRetroactively(ctx context.Context, deps *WriteExe
 	}
 	if !automation.CanApplyManually(*rule) {
 		return nil, errRuleNotApplicable
+	}
+	if err := requireRuleAreas(ctx, "apply_automation_rule_retroactively", *rule); err != nil {
+		return nil, err
 	}
 	activityIDs, _, err := database.ListActivityIDsForUserFiltered(ctx, deps.Tx, userID, filter, 0)
 	if err != nil {

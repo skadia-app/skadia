@@ -255,6 +255,9 @@ func executeCreateAutomationRule(ctx context.Context, deps *WriteExecutionDeps, 
 	if err := json.Unmarshal(args, &create); err != nil {
 		return nil, err
 	}
+	if err := requireRuleAreas(ctx, "create_automation_rule", ruleFromCreate(&create)); err != nil {
+		return nil, err
+	}
 	rule, err := deps.DB.CreateRuleTx(ctx, deps.Tx, userID, &create)
 	if err != nil {
 		return nil, err
@@ -267,7 +270,7 @@ func executeUpdateAutomationRule(ctx context.Context, deps *WriteExecutionDeps, 
 	if err != nil {
 		return nil, err
 	}
-	return applyRuleEdit(ctx, deps, userID, in)
+	return applyRuleEdit(ctx, deps, userID, "update_automation_rule", in)
 }
 
 func executeDeleteAutomationRule(ctx context.Context, deps *WriteExecutionDeps, userID string, args json.RawMessage) (any, error) {
@@ -289,16 +292,48 @@ func executeToggleAutomationRule(ctx context.Context, deps *WriteExecutionDeps, 
 	if err != nil {
 		return nil, err
 	}
-	return applyRuleEdit(ctx, deps, userID, updateAutomationRuleArgs{
+	return applyRuleEdit(ctx, deps, userID, ruleEditTool(&active), updateAutomationRuleArgs{
 		RuleID: in.RuleID, ExpectedVersion: in.ExpectedVersion, Fields: model.AutomationRuleUpdate{IsActive: &active},
 	})
 }
 
-func applyRuleEdit(ctx context.Context, deps *WriteExecutionDeps, userID string, in updateAutomationRuleArgs) (any, error) {
+const disableRuleTool = "disable_automation_rule"
+
+// ruleEditTool names the tool that edits a rule, or only switches it if active
+// is set.
+func ruleEditTool(active *bool) string {
+	switch {
+	case active == nil:
+		return "update_automation_rule"
+	case *active:
+		return "enable_automation_rule"
+	}
+	return disableRuleTool
+}
+
+func applyRuleEdit(ctx context.Context, deps *WriteExecutionDeps, userID, tool string, in updateAutomationRuleArgs) (any, error) {
 	if in.ExpectedVersion == nil {
 		return nil, database.ErrRuleVersionMismatch
 	}
 	in.Fields.ExpectedVersion = in.ExpectedVersion
+	before, err := deps.DB.GetRuleForUpdateTx(ctx, deps.Tx, in.RuleID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if before == nil {
+		return nil, agent.ErrToolForbidden
+	}
+	if before.Version != *in.ExpectedVersion {
+		return nil, database.ErrRuleVersionMismatch
+	}
+	// Before the update looks up anything the rule refers to.
+	candidate, err := prepareCandidateRule(*before, in.Fields, nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireRuleAreas(ctx, tool, *before, candidate); err != nil {
+		return nil, err
+	}
 	rule, err := deps.DB.UpdateRuleTx(ctx, deps.Tx, in.RuleID, userID, &in.Fields)
 	if err != nil {
 		return nil, err
@@ -331,6 +366,9 @@ func prepareRuleCreate(ctx context.Context, deps *Deps, userID string, args json
 		return nil, err
 	}
 	candidate := ruleFromCreate(create)
+	if err := requireRuleAreas(ctx, "create_automation_rule", candidate); err != nil {
+		return nil, err
+	}
 	preview, err := previewRule(ctx, deps, userID, candidate, nil)
 	if err != nil {
 		return nil, err
@@ -344,14 +382,39 @@ func prepareRuleCreate(ctx context.Context, deps *Deps, userID string, args json
 	}, nil
 }
 
-// ruleScopes are the areas a program must be able to read, next to those of its
-// tool, before a rule acts for it. A rule can carry the name of the gear into a
-// title, or tell by a tag which gear was used.
-func ruleScopes(rule model.AutomationRule) []agent.ReadScope {
-	if rules.NeedsGear(rule) {
+// ruleScopes are the areas an access must be able to read, next to those of its
+// tool, before it sees what rules do or lets them act. A rule can carry the name
+// of the gear into a title, or tell by a tag which gear was used.
+func ruleScopes(list ...model.AutomationRule) []agent.ReadScope {
+	if slices.ContainsFunc(list, rules.NeedsGear) {
 		return []agent.ReadScope{agent.ScopeGear}
 	}
 	return nil
+}
+
+// requireRuleAreas refuses a call whose access may not read everything the rules
+// use. The preparation asks before anybody confirms, and the write asks again:
+// the user can close an area while the confirmation is open. Switching a rule off
+// takes effects away and needs no other area.
+func requireRuleAreas(ctx context.Context, tool string, list ...model.AutomationRule) error {
+	if tool == disableRuleTool {
+		return nil
+	}
+	if missing := unreadable(ctx, ruleScopes(list...)...); len(missing) > 0 {
+		return &agent.AccessDeniedError{Tool: tool, Reason: agent.ToolUnavailableDisabledByUser, Areas: missing}
+	}
+	return nil
+}
+
+// unreadable returns those of the areas that the running call may not read.
+func unreadable(ctx context.Context, areas ...agent.ReadScope) (missing []agent.ReadScope) {
+	rights := agent.AccessRightsFrom(ctx)
+	for _, area := range areas {
+		if !rights.CanRead(area) {
+			missing = append(missing, area)
+		}
+	}
+	return missing
 }
 
 func ruleFromCreate(create *model.AutomationRuleCreate) model.AutomationRule {
@@ -409,6 +472,10 @@ func prepareRuleEdit(active *bool) rulePreparation {
 			}
 			payload = in
 		}
+		tool := ruleEditTool(active)
+		if err := requireRuleAreas(ctx, tool, *current, candidate); err != nil {
+			return nil, err
+		}
 		if err := checkRuleEdit(ctx, deps, userID, *current, candidate, in.Fields); err != nil {
 			return nil, err
 		}
@@ -422,11 +489,11 @@ func prepareRuleEdit(active *bool) rulePreparation {
 		}
 		out := &PreparedWrite{Args: pinned, SummaryParams: map[string]any{"rule": current.Name}, Preview: preview}
 		// Switching a rule off takes effects away and never waits.
-		if active == nil || *active {
+		if tool != disableRuleTool {
 			out.RequireManualConfirm = len(preview.SensitiveActions) > 0
 			// Storing it is then a change of many activities.
 			preview.ReachesOlder = automation.ReachesOlderActivities(candidate)
-			out.ExternalScopes, out.ExternalApproval = slices.Concat(ruleScopes(*current), ruleScopes(candidate)), preview.ReachesOlder
+			out.ExternalScopes, out.ExternalApproval = ruleScopes(*current, candidate), preview.ReachesOlder
 		}
 		if active == nil {
 			fields := strings.Join(updateAutomationRuleFieldNames(in), ", ")

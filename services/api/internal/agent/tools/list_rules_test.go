@@ -88,6 +88,11 @@ func TestRuleCatalog(t *testing.T) {
 	if page := read("{}"); page["total"] != 3 || page["count"] != 2 || page["next_offset"] != 2 {
 		t.Fatal(page)
 	}
+	for _, key := range []string{"definition", "definition_needs", "check_needs"} {
+		if row := entry(b); row[key] != nil {
+			t.Errorf("the assistant's list grew by %s", key)
+		}
+	}
 	if row := entry(b); row["diagnostic"] != (model.RuleDiagnostic{Code: "external_suppressed", Path: "actions[0].action"}) || row["delivery_enabled"] != nil {
 		t.Fatal(row)
 	}

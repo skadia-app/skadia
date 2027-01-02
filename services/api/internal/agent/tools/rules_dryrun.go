@@ -218,8 +218,8 @@ func loadDryRunRule(ctx context.Context, tx pgx.Tx, db *database.DB, userID stri
 		}
 		r = ruleFromCreate(draft)
 	}
-	if rules.NeedsGear(r) && !agent.AccessRightsFrom(ctx).CanRead(agent.ScopeGear) {
-		return r, &agent.AccessDeniedError{Tool: "dry_run_rule", Reason: agent.ToolUnavailableDisabledByUser, Areas: []agent.ReadScope{agent.ScopeGear}}
+	if err := requireRuleAreas(ctx, "dry_run_rule", r); err != nil {
+		return r, err
 	}
 	if draft != nil {
 		codes, err := database.RuleTagCodes(ctx, tx, userID)

@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -245,6 +247,72 @@ func NeedsGear(r model.AutomationRule) bool {
 		}
 	}
 	return false
+}
+
+// HiddenWebhookURL stands for the address of a webhook, which often holds a
+// secret.
+const HiddenWebhookURL = "[hidden]"
+
+// VisibleDefinition returns what a rule does in the form it is written in, but
+// without the addresses of its webhooks. ok is false if a stored rule holds
+// something this version does not know: nobody can say what that reveals.
+func VisibleDefinition(r model.AutomationRule) (definition map[string]any, ok bool) {
+	var p parsedRule
+	if p.decode(r) != nil || !slices.Contains(Triggers, r.TriggerEvent) || !knownFields(ConditionGroup{Conditions: p.flat}) || !knownFields(p.groups...) || !hideWebhookURLs(p.actions) {
+		return nil, false
+	}
+	for _, b := range p.branches {
+		if !knownFields(b.Groups...) || !hideWebhookURLs(b.Actions) {
+			return nil, false
+		}
+	}
+	out := map[string]any{"stop_on_match": r.StopOnMatch, "apply_retroactively": r.ApplyRetroactive}
+	if len(p.flat) > 0 {
+		out["conditions"], out["conditions_logic"] = p.flat, r.ConditionsLogic
+	}
+	if len(p.groups) > 0 {
+		out["condition_groups"] = p.groups
+	}
+	if len(p.actions) > 0 {
+		out["actions"] = p.actions
+	}
+	if len(p.branches) > 0 {
+		out["branches"] = p.branches
+	}
+	return out, true
+}
+
+func knownFields(groups ...ConditionGroup) bool {
+	for _, g := range groups {
+		for _, c := range g.Conditions {
+			if _, ok := fieldIndex[c.Field]; !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// hideWebhookURLs replaces the addresses in place and keeps only the
+// parameters an action has.
+func hideWebhookURLs(actions []Action) bool {
+	for i, a := range actions {
+		def, known := actionIndex[a.Action]
+		var params map[string]json.RawMessage
+		if !known || len(a.Params) > 0 && json.Unmarshal(a.Params, &params) != nil {
+			return false
+		}
+		maps.DeleteFunc(params, func(name string, _ json.RawMessage) bool { return !slices.Contains(def.Params, name) })
+		if a.Action == "webhook" {
+			params = map[string]json.RawMessage{"url": json.RawMessage(strconv.Quote(HiddenWebhookURL))}
+		}
+		raw, err := json.Marshal(params)
+		if err != nil {
+			return false
+		}
+		actions[i].Params = raw
+	}
+	return true
 }
 
 func actionNeedsGear(a Action) bool {
