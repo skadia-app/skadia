@@ -503,3 +503,19 @@ func TestLineWays_ClimbGoesOnAfterAFerry(t *testing.T) {
 		}
 	}
 }
+
+// Without a terrain model, tiles have offsets of elevations but no elevations.
+func TestRoute_TilesWithoutElevations(t *testing.T) {
+	g := makeWays([][2]float64{{47.5, 11.495}, {47.5, 11.5}, {47.5, 11.504}, {47.5, 11.51}}, []testWay{
+		{from: 0, to: 1, tags: testStreet}, {from: 1, to: 2, tags: testFerry}, {from: 2, to: 3, tags: testStreet},
+	})
+	g.EdgeElevOff = slices.Clone(g.EdgeGeomOff)
+	clear(g.NodeEle)
+	route, err := routeBothWays(t, newTestRouter(g), [2]float64{47.5, 11.497}, [2]float64{47.5, 11.507}, builtCosts(t, ProfileConfig{Profile: "hiking"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ferryM(route) == 0 || route.AscentM != 0 || route.DescentM != 0 {
+		t.Errorf("%.0f m on board, climb %.1f m, descent %.1f m", ferryM(route), route.AscentM, route.DescentM)
+	}
+}

@@ -97,6 +97,10 @@ func (ecf EdgeCostFactors) isPlace() bool {
 // to the other: the stored distances end at 655 m, and in tiles built before
 // graph.Build leveled ferries, the elevations are those of islands and bridges.
 func edgeElevProfile(g *graph.Graph, edge uint32) ([]int32, []uint16) {
+	// Tiles built without a terrain model have places for elevations, but none.
+	if len(g.EdgeElevProf) == 0 {
+		return nil, nil
+	}
 	start, end := g.EdgeElevOff[edge], g.EdgeElevOff[edge+1]
 	elevs := g.EdgeElevProf[start:end]
 	if len(elevs) <= 1 || len(g.EdgeElevSegDist) == 0 {

@@ -362,6 +362,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Routes work where the routing data was built without elevation data. Before, such a request could fail.
 - Routes from Skadia's own router know the surface of ways that the map data only calls paved or unpaved, gives in detail (such as concrete plates) or as a list. Of a list, the worst surface counts. Before, such ways had no known surface, so a road bike could be sent over loose ground. Takes effect for activities evaluated from now on, and for routes when the routing data of an area is built again.
 - Mountain bike grades such as 3+, 2- or 1-2 count in the routes of Skadia's own router. A plus or minus stays within its grade, and of a range the harder end counts. Grade 6 is now a grade of its own, S6, and lies above every limit you can set. Before, such trails had no known grade and passed every limit. Takes effect for activities evaluated from now on, and for routes when the routing data of an area is built again. The chat assistant finds such trails at once when you ask for trails up to a grade.
 - Bridges and tunnels no longer add artificial climbing to routes of Skadia's own router. Their height runs evenly from one end to the other, also over several parts, instead of following the valley below or the mountain above. Takes effect when the routing data of an area is built again.
