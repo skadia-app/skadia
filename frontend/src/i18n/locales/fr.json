@@ -11678,7 +11678,9 @@
           "groups": "Groupes de conditions",
           "none": "Aucun",
           "retroactive": "Inclure les imports antérieurs lors du retraitement",
-          "unknownTarget": "Cible inconnue"
+          "unknownTarget": "Cible inconnue",
+          "selectedActivities": "Activités dans la sélection",
+          "onlyMatching": "La règle ne modifie que celles auxquelles elle correspond."
         },
         "externalRead": {
           "purpose": "Objet",
@@ -11756,14 +11758,14 @@
           "summary": "Modifier le tag « {{tag}} » : {{fields}}"
         },
         "delete_tag": {
-          "summary": "Supprimer le tag « {{tag}} » ({{zone}}). Liens directs avec des activités ({{direct_assignments}}) · Liens avec des itinéraires ({{routes}}) · Retraits enregistrés ({{removals}}) · Règles qui utilisent ce tag ({{rules}}).",
+          "summary": "Supprimer le tag « {{tag}} » ({{zone}}).\nLiens directs avec des activités ({{direct_assignments}}) · Liens avec des itinéraires ({{routes}}) · Retraits enregistrés ({{removals}}) · Règles qui utilisent ce tag ({{rules}}).",
           "summaryLegacy": "Supprimer le tag « {{tag}} » - concerne {{assignments}} attributions d'activités, {{zone}}, {{routes}} liens de routes et {{removals}} entrées de l'historique de retrait",
           "summaryWithRules": "Supprimer le tag « {{tag}} » - concerne {{assignments}} attributions d'activités, {{zone}}, {{routes}} liens de routes, {{removals}} entrées de l'historique de retrait et {{count}} règles d'automatisation",
           "summaryWithRules_one": "Supprimer le tag « {{tag}} » - concerne {{assignments}} attributions d'activités, {{zone}}, {{routes}} liens de routes, {{removals}} entrées de l'historique de retrait et {{count}} règle d'automatisation",
           "summaryWithRules_other": "Supprimer le tag « {{tag}} » - concerne {{assignments}} attributions d'activités, {{zone}}, {{routes}} liens de routes, {{removals}} entrées de l'historique de retrait et {{count}} règles d'automatisation"
         },
         "merge_tags": {
-          "summaryWithImpact": "Fusionner « {{source}} » avec « {{target}} » et supprimer « {{source}} ». Activités du tag source ({{assignments}}) · Recevront le tag cible ({{transferable_assignments}}) · Ont déjà le tag cible ({{already_present_assignments}}) · Exclues en raison du sport ({{discarded_assignments}}) · Règles à modifier ({{rules}}) · Liens du tag source avec des itinéraires ({{routes}}). {{zone_effect}}",
+          "summaryWithImpact": "Fusionner « {{source}} » avec « {{target}} » et supprimer « {{source}} ».\nActivités du tag source ({{assignments}}) · Recevront le tag cible ({{transferable_assignments}}) · Ont déjà le tag cible ({{already_present_assignments}}) · Exclues en raison du sport ({{discarded_assignments}}) · Règles à modifier ({{rules}}) · Liens du tag source avec des itinéraires ({{routes}}). {{zone_effect}}",
           "zoneEffect": {
             "none": "Aucun des deux tags n’a de zone.",
             "transfer": "Le tag cible reprend la zone du tag source.",
@@ -11883,7 +11885,31 @@
         "mergeRules_one": "met à jour {{count}} règle d'automatisation",
         "mergeRules_other": "met à jour {{count}} règles d'automatisation",
         "mergeDiscarded_one": "abandonne {{count}} association à une activité non éligible",
-        "mergeDiscarded_other": "abandonne {{count}} associations à des activités non éligibles"
+        "mergeDiscarded_other": "abandonne {{count}} associations à des activités non éligibles",
+        "fields": {
+          "title": "titre",
+          "description": "description",
+          "sport_type": "sport",
+          "sub_type": "sous-type",
+          "name": "nom",
+          "brand": "marque",
+          "model_name": "modèle",
+          "notes": "notes",
+          "metadata": "informations",
+          "color": "couleur",
+          "text_color": "couleur du texte",
+          "location": "lieu",
+          "is_active": "active",
+          "priority": "priorité",
+          "trigger_event": "déclencheur",
+          "stop_on_match": "arrêter les règles suivantes",
+          "apply_retroactively": "inclure les uploads antérieurs",
+          "conditions": "conditions",
+          "condition_groups": "groupes de conditions",
+          "conditions_logic": "lien entre les conditions",
+          "actions": "actions",
+          "branches": "branches"
+        }
       },
       "autoConfirmed": {
         "label": "Confirmé automatiquement",

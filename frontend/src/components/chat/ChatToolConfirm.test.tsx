@@ -760,7 +760,7 @@ describe('automation rule confirmation', () => {
         onDeclined={vi.fn()}
       />,
     )
-    expect(container).toHaveTextContent(/Betroffene Aktivitäten\s*0/)
+    expect(container).toHaveTextContent(/Aktivitäten in der Auswahl\s*0/)
     expect(container).toHaveTextContent(/Von 2026-01-01.*Bis 2026-01-31.*Laufen/)
     expect(screen.queryByRole('note')).not.toBeInTheDocument()
   })

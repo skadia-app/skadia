@@ -77,6 +77,18 @@ describe('renderWriteSummary', () => {
     ).toBe('spo2 =  für 2026-05-12 erfassen')
   })
 
+  it('names changed fields and triggers in the language of the user', () => {
+    expect(renderWriteSummary(t, ex, 'update_automation_rule', { rule: 'R', fields: 'is_active, actions' }, 'x')).toBe(
+      "Regel 'R' ändern: Aktiv, Aktionen",
+    )
+    expect(renderWriteSummary(t, ex, 'update_tag', { tag: 'T', fields: 'color, frame_size' }, 'x')).toBe(
+      "Tag 'T' ändern: Farbe, frame_size",
+    )
+    expect(renderWriteSummary(t, ex, 'create_automation_rule', { rule: 'R', trigger: 'on_import' }, 'x')).not.toContain(
+      'on_import',
+    )
+  })
+
   it('uses plural forms for count', () => {
     expect(renderWriteSummary(t, ex, 'start_recompute_activities', { count: 1 }, 'x')).toBe('1 Aktivität neu berechnen')
     expect(renderWriteSummary(t, ex, 'start_recompute_activities', { count: 5 }, 'x')).toBe(

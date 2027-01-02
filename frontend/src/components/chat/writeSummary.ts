@@ -2,12 +2,37 @@ import type { TFunction } from 'i18next'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { fmtDateMedium } from '@/lib/format'
 import { sportLabel } from '@/lib/sportTaxonomy'
+import { TRIGGER_LABEL_KEYS } from '../rule-editor/catalog'
 
 export type WriteSummaryParams = Record<string, string | number>
+
+const triggerName = (t: TFunction, trigger: string): string =>
+  Object.hasOwn(TRIGGER_LABEL_KEYS, trigger)
+    ? t(TRIGGER_LABEL_KEYS[trigger as keyof typeof TRIGGER_LABEL_KEYS])
+    : trigger
+
+/** Names a list of changed fields. Fields without a name of their own stay as they are. */
+const fieldNames = (t: TFunction, i18n: { exists: (key: string) => boolean }, fields: string): string =>
+  fields
+    .split(', ')
+    .map(field => {
+      const key = `chatPage.confirm.summaryValues.fields.${field}`
+      return i18n.exists(key) ? t(key) : field
+    })
+    .join(', ')
 
 // Parameters whose raw backend code is translated before interpolation,
 // via chatPage.confirm.summaryValues.<param>.<value>.
 const ENUM_PARAMS = ['action', 'kind', 'zone', 'status', 'metric'] as const
+
+/** A text may have a line break of its own. One in a name must not look like it. */
+const inOneLine = (params: WriteSummaryParams): WriteSummaryParams =>
+  Object.fromEntries(
+    Object.entries(params).map(([name, value]) => [
+      name,
+      typeof value === 'string' ? value.replace(/\s+/g, ' ') : value,
+    ]),
+  )
 
 /**
  * Renders a write-tool confirmation summary through
@@ -25,13 +50,15 @@ export function renderWriteSummary(
   const key = `chatPage.confirm.tools.${tool}.summary`
   if (!i18n.exists(key)) return fallback
 
-  const resolved = localizeActivity(t, params, i18n.language)
+  const resolved = localizeActivity(t, inOneLine(params), i18n.language)
   for (const param of ENUM_PARAMS) {
     const raw = resolved[param]
     if (typeof raw !== 'string') continue
     const valueKey = `chatPage.confirm.summaryValues.${param}.${raw}`
     if (i18n.exists(valueKey)) resolved[param] = t(valueKey)
   }
+  if (typeof resolved.trigger === 'string') resolved.trigger = triggerName(t, resolved.trigger)
+  if (typeof resolved.fields === 'string') resolved.fields = fieldNames(t, i18n, resolved.fields)
   if (tool === 'record_gear_service_event' && resolved.description === '') {
     resolved.description = t('chatPage.confirm.summaryValues.description.empty')
   }

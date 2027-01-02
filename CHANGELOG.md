@@ -8,6 +8,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- The assistant shows what triggers a rule and which fields a change affects in your language, and says that a rule changes only the matching activities of a selection.
 - See what a private zone hides while you draw it. The editor shows your trips and leaves out the lines inside the zone under a light gray veil. The gap follows the zone when you move or resize it. Your other active zones are shown too, and you can switch off the trips.
 - Connected programs with permission to run free queries can use `describe_sql` to see the tables, columns and types available to their access, with units and usage notes.
 - Connected agent programs can change data in the areas you allow for an access: activities, tags and rules, gear, health values and routing profiles. They can for example create a rule, test it and correct it. No access can change anything until you allow it. Deleting, merging, applying a rule to existing activities and rules with sensitive actions always wait for your approval in Skadia. Measured health values are never replaced. A notification tells you when a change waits. The settings page for this follows; until then the rights and decisions are available through the API.

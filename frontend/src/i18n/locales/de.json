@@ -11678,7 +11678,9 @@
           "groups": "Bedingungsgruppen",
           "none": "Keine",
           "retroactive": "Beim Neuverarbeiten frühere Uploads einbeziehen",
-          "unknownTarget": "Unbekanntes Ziel"
+          "unknownTarget": "Unbekanntes Ziel",
+          "selectedActivities": "Aktivitäten in der Auswahl",
+          "onlyMatching": "Die Regel ändert davon nur die Aktivitäten, auf die sie passt."
         },
         "externalRead": {
           "purpose": "Zweck",
@@ -11756,14 +11758,14 @@
           "summary": "Tag '{{tag}}' ändern: {{fields}}"
         },
         "delete_tag": {
-          "summary": "Tag „{{tag}}“ löschen ({{zone}}). Direkte Aktivitätszuordnungen ({{direct_assignments}}) · Routenverknüpfungen ({{routes}}) · Entfernungsvermerke ({{removals}}) · Regeln mit Verweis auf das Tag ({{rules}}).",
+          "summary": "Tag „{{tag}}“ löschen ({{zone}}).\nDirekte Aktivitätszuordnungen ({{direct_assignments}}) · Routenverknüpfungen ({{routes}}) · Entfernungsvermerke ({{removals}}) · Regeln mit Verweis auf das Tag ({{rules}}).",
           "summaryLegacy": "Tag '{{tag}}' löschen - betrifft {{assignments}} Aktivitätszuordnungen, {{zone}}, {{routes}} Routenverknüpfungen und {{removals}} Einträge im Entfernungsverlauf",
           "summaryWithRules": "Tag '{{tag}}' löschen - betrifft {{assignments}} Aktivitätszuordnungen, {{zone}}, {{routes}} Routenverknüpfungen, {{removals}} Einträge im Entfernungsverlauf und {{count}} Automatisierungsregeln",
           "summaryWithRules_one": "Tag '{{tag}}' löschen - betrifft {{assignments}} Aktivitätszuordnungen, {{zone}}, {{routes}} Routenverknüpfungen, {{removals}} Einträge im Entfernungsverlauf und {{count}} Automatisierungsregel",
           "summaryWithRules_other": "Tag '{{tag}}' löschen - betrifft {{assignments}} Aktivitätszuordnungen, {{zone}}, {{routes}} Routenverknüpfungen, {{removals}} Einträge im Entfernungsverlauf und {{count}} Automatisierungsregeln"
         },
         "merge_tags": {
-          "summaryWithImpact": "„{{source}}“ mit „{{target}}“ zusammenführen und „{{source}}“ löschen. Quellaktivitäten ({{assignments}}) · Neu am Ziel ({{transferable_assignments}}) · Bereits am Ziel ({{already_present_assignments}}) · Wegen der Sportart ausgeschlossen ({{discarded_assignments}}) · Betroffene Regeln ({{rules}}) · Routenverknüpfungen der Quelle ({{routes}}). {{zone_effect}}",
+          "summaryWithImpact": "„{{source}}“ mit „{{target}}“ zusammenführen und „{{source}}“ löschen.\nQuellaktivitäten ({{assignments}}) · Neu am Ziel ({{transferable_assignments}}) · Bereits am Ziel ({{already_present_assignments}}) · Wegen der Sportart ausgeschlossen ({{discarded_assignments}}) · Betroffene Regeln ({{rules}}) · Routenverknüpfungen der Quelle ({{routes}}). {{zone_effect}}",
           "zoneEffect": {
             "none": "Beide Tags haben keine Zone.",
             "transfer": "Das Ziel übernimmt die Zone der Quelle.",
@@ -11883,7 +11885,31 @@
         "mergeRules_one": "aktualisiert {{count}} Automatisierungsregel",
         "mergeRules_other": "aktualisiert {{count}} Automatisierungsregeln",
         "mergeDiscarded_one": "verwirft {{count}} nicht zulässige Aktivitätszuordnung",
-        "mergeDiscarded_other": "verwirft {{count}} nicht zulässige Aktivitätszuordnungen"
+        "mergeDiscarded_other": "verwirft {{count}} nicht zulässige Aktivitätszuordnungen",
+        "fields": {
+          "title": "Titel",
+          "description": "Beschreibung",
+          "sport_type": "Sportart",
+          "sub_type": "Unterart",
+          "name": "Name",
+          "brand": "Marke",
+          "model_name": "Modell",
+          "notes": "Notizen",
+          "metadata": "Angaben",
+          "color": "Farbe",
+          "text_color": "Textfarbe",
+          "location": "Ort",
+          "is_active": "Aktiv",
+          "priority": "Priorität",
+          "trigger_event": "Auslöser",
+          "stop_on_match": "Weitere Regeln stoppen",
+          "apply_retroactively": "Frühere Uploads einbeziehen",
+          "conditions": "Bedingungen",
+          "condition_groups": "Bedingungsgruppen",
+          "conditions_logic": "Verknüpfung der Bedingungen",
+          "actions": "Aktionen",
+          "branches": "Verzweigungen"
+        }
       },
       "autoConfirmed": {
         "label": "Automatisch bestätigt",

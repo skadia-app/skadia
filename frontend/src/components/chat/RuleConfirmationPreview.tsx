@@ -272,9 +272,10 @@ export default function RuleConfirmationPreview({ preview }: { preview: Record<s
       {typeof preview.activity_count === 'number' && (
         <div>
           <p>
-            <strong>{t('chatPage.confirm.preview.affectedActivities')}</strong>{' '}
+            <strong>{t('chatPage.confirm.preview.rule.selectedActivities')}</strong>{' '}
             {fmtNumber(preview.activity_count, {}, i18n.language)}
           </p>
+          <p>{t('chatPage.confirm.preview.rule.onlyMatching')}</p>
           {textValue(filter.from) && (
             <p>
               {t('chatPage.confirm.preview.rule.from')} {textValue(filter.from)}
