@@ -99,6 +99,12 @@ func sourceUses(path string, src []byte) (string, error) {
 						return "", fmt.Errorf("%s: repeated %s in %s", path, e.Sel.Name, owner)
 					}
 					add(e.Sel.Name)
+				// COPY is refused for tables with row policies, the
+				// helper of this package works for every table.
+				case "CopyFrom":
+					if x, ok := e.X.(*ast.Ident); !ok || packages[x.Name] != "dbaccount" {
+						add("CopyFrom")
+					}
 				case "MapPool", "InstallMaps", "InstallReadonly", "InstallSetup":
 					add(e.Sel.Name)
 				case "InSystem":
@@ -253,6 +259,14 @@ func extra(){ _=s.InAgent; s.SavedWork(ctx); _=d.BeginAuditSlot }`))
 	if _, err := sourceUses("extra.go", []byte(`package tools
 func extra(){ d.BeginAuditSlot(); d.BeginAuditSlot() }`)); err == nil {
 		t.Fatal("duplicate audit opener")
+	}
+	// A bulk copy goes through the helper.
+	got, err = sourceUses("extra.go", []byte(`package database
+import "github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+func shared(){ _, _ = dbaccount.CopyFrom(ctx, tx, "t", nil, src) }
+func direct(){ _, _ = tx.CopyFrom(ctx, id, nil, src) }`))
+	if err != nil || got != "direct:CopyFrom" {
+		t.Fatalf("direct bulk copy: %q, %v", got, err)
 	}
 	// Work that waits for the account's rights is listed by caller.
 	got, err = sourceUses("extra.go", []byte(`package database

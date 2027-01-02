@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -145,7 +146,7 @@ func copyRRIntervalsTx(ctx context.Context, tx pgx.Tx, activityID string, interv
 	if len(intervals) == 0 {
 		return nil
 	}
-	_, err := tx.CopyFrom(ctx, pgx.Identifier{"activity_rr_intervals"}, []string{"activity_id", "seq", "rr_ms"},
+	_, err := dbaccount.CopyFrom(ctx, tx, "activity_rr_intervals", []string{"activity_id", "seq", "rr_ms"},
 		pgx.CopyFromSlice(len(intervals), func(i int) ([]any, error) { return []any{activityID, i, int16(intervals[i])}, nil }))
 	if err != nil {
 		return fmt.Errorf("copy rr intervals: %w", err)

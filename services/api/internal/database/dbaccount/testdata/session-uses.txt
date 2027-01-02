@@ -50,6 +50,7 @@ internal/database/database.go openServerPool:InstallMaps
 internal/database/database.go openServerPool:InstallSetup
 internal/database/database.go openServerPool:pgxpool.NewWithConfig
 internal/database/dev_user.go global:app.current_user_id
+internal/database/health_monitoring.go *DB.InsertMonitoringSamples:CopyFrom
 internal/database/request_tx.go *DB.withRequestActivityScope:app.current_user_id
 internal/database/request_tx.go *DB.withRequestActivityScope:role
 internal/database/server_logins.go CheckServerLogins:env:API_DATABASE_URL
