@@ -17,7 +17,9 @@ import (
 	"github.com/muktihari/fit/proto"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 )
 
 func TestStepsImporter_UDSHydrationAndWellnessFilter(t *testing.T) {
@@ -366,7 +368,7 @@ func runJSONArchive(t *testing.T, p ImportParams, files map[string]string) []str
 	if len(detected) != 1 || !detected[0].Available {
 		t.Fatalf("health archive not detected: %+v", detected)
 	}
-	report, err := registry.RunModules(t.Context(), nil, p)
+	report, err := registry.RunModules(dbaccount.As(t.Context(), p.UserID), nil, p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -457,12 +459,46 @@ func TestStepsImporter_LegacyMeasurementsAndZoneChange(t *testing.T) {
 			t.Fatal(err)
 		}
 		weights, err := p.DB.GetHealthWeight(ctx, p.UserID, "2026-06-14T00:00:00Z", "2026-06-18T00:00:00Z")
-		if err != nil || len(weights) != 4 || weights[0].SourceType != "manual" || !weights[1].MeasuredAtUTC.Equal(time.Date(2026, 6, 15, 12, 0, 0, 0, loc)) || !weights[2].MeasuredAtUTC.Equal(time.Date(2026, 6, 16, 0, 0, 0, 0, time.UTC)) || !weights[3].MeasuredAtUTC.Equal(time.Date(2026, 6, 17, 12, 0, 0, 0, loc)) {
+		if err != nil || len(weights) != 4 || weights[0].SourceType != "manual" || !weights[1].MeasuredAtUTC.Equal(time.Date(2026, 6, 15, 12, 0, 0, 0, loc)) || !weights[2].MeasuredAtUTC.Equal(time.Date(2026, 6, 16, 12, 0, 0, 0, loc)) || !weights[3].MeasuredAtUTC.Equal(time.Date(2026, 6, 17, 12, 0, 0, 0, loc)) {
 			t.Fatalf("weights %s: %+v %v", zone, weights, err)
 		}
 		pressures, err := p.DB.GetHealthBloodPressure(ctx, p.UserID, "2026-06-14T00:00:00Z", "2026-06-18T00:00:00Z")
 		if err != nil || len(pressures) != 2 || pressures[i].SourceType != "manual" || !pressures[1-i].MeasuredAtUTC.Equal(time.Date(2026, 6, 15, 8, 30, 0, 0, loc)) {
 			t.Fatalf("blood pressure %s: %+v %v", zone, pressures, err)
+		}
+	}
+}
+
+// A value that the account confirmed stays at the time where it stands, and no
+// import reports that as a failure.
+func TestStepsImporter_ConfirmedMeasurementStays(t *testing.T) {
+	p := healthJSONUser(t)
+	seed := p.DB.Pool
+	pool, accounts := strict.Open(t)
+	p.DB = &database.DB{Pool: pool, Accounts: accounts}
+	ctx := t.Context()
+	archive := map[string]string{
+		weightFile: `[{"weight":{"weight":72800,"date":[2026,6,16]}}]`,
+		"DI_CONNECT/DI-Connect-Wellness/BloodPressureFile_A.json": `[{"bloodPressure":{"systolic":117,"diastolic":76},"metaData":{"calendarDate":[2026,6,15,8,30,0]}}]`,
+	}
+	for _, zone := range []string{"America/New_York", "Europe/Berlin"} {
+		if _, err := seed.Exec(ctx, `UPDATE users SET timezone=$2 WHERE id=$1`, p.UserID, zone); err != nil {
+			t.Fatal(err)
+		}
+		if errs := runJSONArchive(t, p, archive); len(errs) > 0 {
+			t.Fatalf("%s: %v", zone, errs)
+		}
+		for _, table := range []string{"health_weight_entries", "health_blood_pressure"} {
+			var at []string
+			if err := seed.QueryRow(ctx, `SELECT array_agg(to_char(measured_at_utc AT TIME ZONE 'America/New_York', 'HH24:MI')) FROM `+table+` WHERE user_id=$1`, p.UserID).Scan(&at); err != nil {
+				t.Fatal(err)
+			}
+			if want := map[string]string{"health_weight_entries": "12:00", "health_blood_pressure": "08:30"}[table]; len(at) != 1 || at[0] != want {
+				t.Errorf("%s: %s at %v, want %s", zone, table, at, want)
+			}
+			if _, err := seed.Exec(ctx, `UPDATE `+table+` SET source_type='manual_override' WHERE user_id=$1`, p.UserID); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 }

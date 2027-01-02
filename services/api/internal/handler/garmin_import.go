@@ -104,7 +104,11 @@ func (h *Handler) UploadGarminZIP(w http.ResponseWriter, r *http.Request) {
 // runGarminImport runs the modules, starts the matching of imported segments and
 // stores the outcome of the job. A completed run invalidates the analytics.
 func (h *Handler) runGarminImport(ctx context.Context, cb importJobCallbacks, logTag string, modules []string, params garmin.ImportParams) {
-	report, err := h.buildGarminRegistry().RunModules(ctx, modules, params)
+	var report importutil.RunReport
+	err := h.DB.CollectLoadChanges(ctx, params.UserID, func(ctx context.Context) (err error) {
+		report, err = h.buildGarminRegistry().RunModules(ctx, modules, params)
+		return err
+	})
 	h.startSegmentRecalculationRuns("garmin-import")
 	if !cb.finish(ctx, params.JobID, report, err) {
 		return

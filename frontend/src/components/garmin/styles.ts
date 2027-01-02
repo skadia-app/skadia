@@ -10,3 +10,5 @@ export const HINT = 'text-xs text-neutral-500 dark:text-neutral-400'
 export const LINK = 'text-accent-DEFAULT hover:underline'
 export const ERROR =
   'rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-800 dark:bg-red-950/30 dark:text-red-200'
+export const CHECKBOX =
+  'h-4 w-4 shrink-0 cursor-pointer rounded accent-accent-DEFAULT disabled:cursor-default disabled:opacity-50'

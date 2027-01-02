@@ -3,6 +3,8 @@ package dataimport
 import (
 	"math"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // healthProvenance checks the recorded sources (metric_meta) of an imported
@@ -56,9 +58,9 @@ func validHealthReading(entry map[string]any, limit time.Time) bool {
 			micros, ok = value.(float64)
 			ok = ok && micros == math.Trunc(micros) && micros <= float64(limit.UnixMicro())
 		case "export":
-			day, isText := value.(string)
-			at, err := time.Parse(time.DateOnly, day)
-			ok = isText && err == nil && !at.After(limit)
+			state, _ := value.(string)
+			at, valid := model.ValidExportState(state)
+			ok = valid && !at.After(limit)
 		case "pos":
 			pos, isList := value.([]any)
 			if isList && len(pos) == 2 {

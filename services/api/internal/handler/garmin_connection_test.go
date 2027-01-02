@@ -12,6 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/garminapi"
 	"github.com/skadia-app/skadia/services/api/internal/garminapi/garmintest"
 	"github.com/skadia-app/skadia/services/api/internal/garminconnect"
@@ -26,6 +31,7 @@ const (
 type garminFixture struct {
 	*testing.T
 	h      *Handler
+	db     *pgxpool.Pool // for seeding rows and reading them back
 	user   string
 	garmin *garmintest.Server
 	log    *bytes.Buffer
@@ -33,13 +39,19 @@ type garminFixture struct {
 
 func newGarminFixture(t *testing.T) garminFixture {
 	h, user := komootImportTestHandler(t)
-	server := &garmintest.Server{}
-	h.Config, h.GarminAPI = &HandlerConfig{Secrets: testSecrets}, server.Client(t)
-	f := garminFixture{T: t, h: h, user: user, garmin: server, log: &bytes.Buffer{}}
+	f := garminFixture{T: t, h: h, db: h.DB.Pool, user: user, garmin: &garmintest.Server{}, log: &bytes.Buffer{}}
+	pool, accounts := strict.Open(t)
+	h.DB = &database.DB{Pool: pool, Accounts: accounts}
+	h.Config, h.GarminAPI = &HandlerConfig{Secrets: testSecrets}, f.garmin.Client(t)
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(f.log, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	return f
+}
+
+// account is the context of a request of the account.
+func (f garminFixture) account() context.Context {
+	return context.WithValue(dbaccount.As(f.Context(), f.user), middleware.UserIDKey, f.user)
 }
 
 // call sends a request and compares the status and, of a failure, the code.
@@ -47,7 +59,7 @@ func (f garminFixture) call(serve http.HandlerFunc, body string, status int, cod
 	f.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
 	rec := httptest.NewRecorder()
-	serve(rec, req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, f.user)))
+	serve(rec, req.WithContext(f.account()))
 	for _, text := range []string{rec.Body.String(), f.log.String()} {
 		for _, secret := range []string{garminKey, garminOtherKey, "token-of"} {
 			if strings.Contains(text, secret) {
@@ -124,7 +136,7 @@ func TestConnectGarmin(t *testing.T) {
 		t.Errorf("since %q", c.Since)
 	}
 	var stored string
-	if err := f.h.DB.Pool.QueryRow(t.Context(), `SELECT api_key_enc FROM garmin_connections WHERE user_id = $1`, f.user).Scan(&stored); err != nil || strings.Contains(stored, garminKey) {
+	if err := f.db.QueryRow(t.Context(), `SELECT api_key_enc FROM garmin_connections WHERE user_id = $1`, f.user).Scan(&stored); err != nil || strings.Contains(stored, garminKey) {
 		t.Errorf("stored key: %v", err)
 	}
 	asked := f.garmin.Requests()
@@ -138,7 +150,7 @@ func TestConnectGarmin(t *testing.T) {
 	f.garmin.Set(garminOtherKey)
 	f.call(f.h.ReplaceGarminKey, `{"api_key":"`+garminOtherKey+`"}`, http.StatusConflict, "garmin_unknown_account")
 	var after string
-	if err := f.h.DB.Pool.QueryRow(t.Context(), `SELECT api_key_enc FROM garmin_connections WHERE user_id = $1`, f.user).Scan(&after); err != nil || after != stored {
+	if err := f.db.QueryRow(t.Context(), `SELECT api_key_enc FROM garmin_connections WHERE user_id = $1`, f.user).Scan(&after); err != nil || after != stored {
 		t.Errorf("the key was replaced: %v", err)
 	}
 	f.garmin.Set(garminOtherKey, garminRide(3, 5, "2026-05-02"))
@@ -213,7 +225,7 @@ func TestCompareAndSelectGarmin(t *testing.T) {
 	f := newGarminFixture(t)
 	exec := func(sql string, args ...any) {
 		t.Helper()
-		if _, err := f.h.DB.Pool.Exec(t.Context(), sql, append([]any{f.user}, args...)...); err != nil {
+		if _, err := f.db.Exec(t.Context(), sql, append([]any{f.user}, args...)...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -270,10 +282,10 @@ func TestCompareAndSelectGarmin(t *testing.T) {
 	// The chosen one arrives as a file without an ID and is deleted again.
 	exec(`INSERT INTO activities (user_id, sport_type, file_hash, started_at, ended_at) VALUES ($1, 'cycling', 'three', '2026-05-03 08:00Z', '2026-05-03 08:30Z')`)
 	var uploaded string
-	if err := f.h.DB.Pool.QueryRow(t.Context(), `SELECT id FROM activities WHERE user_id = $1 AND file_hash = 'three'`, f.user).Scan(&uploaded); err != nil {
+	if err := f.db.QueryRow(t.Context(), `SELECT id FROM activities WHERE user_id = $1 AND file_hash = 'three'`, f.user).Scan(&uploaded); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.h.DB.DeleteActivities(t.Context(), f.user, []string{uploaded}); err != nil {
+	if _, err := f.h.DB.DeleteActivities(f.account(), f.user, []string{uploaded}); err != nil {
 		t.Fatal(err)
 	}
 	compare("deleted again", 2, "[5]", "[4,3]")

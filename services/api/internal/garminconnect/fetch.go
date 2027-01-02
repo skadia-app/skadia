@@ -29,8 +29,8 @@ const (
 	maxRecording = 500 << 20
 )
 
-// Fetcher imports what an account does not have from Garmin. What is left to do
-// is not stored: every fetch compares Garmin's list again.
+// Fetcher imports what an account does not have from Garmin. Which activities are
+// left to import is not stored: every fetch compares Garmin's list again.
 type Fetcher struct {
 	Service
 	Recordings interface {
@@ -42,17 +42,24 @@ type Fetcher struct {
 }
 
 // Fetch works until nothing is due any more or it ran long enough. It returns
-// tasks.ErrNothingToDo if it did not begin with any recording. The connection
-// tells what went wrong, so this is no error either.
+// tasks.ErrNothingToDo if it did not begin with any recording, so health values
+// alone leave no run in the history. The connection tells what went wrong, so
+// this is no error either.
 func (f Fetcher) Fetch(ctx context.Context, userID string, report tasks.Reporter) error {
 	until, tried := time.Now().Add(cmp.Or(f.runs, longEnough)), 0
 	if f.sleep == nil {
 		f.sleep = sleep
 	}
+	readiness := false
+	defer func() {
+		if publish := f.DB.HealthAnalyticsInvalidation(userID, "sleep", true); readiness && publish != nil {
+			publish(context.WithoutCancel(ctx))
+		}
+	}()
 	for {
 		c, err := f.DB.BeginGarminFetch(ctx, userID)
 		if err == nil {
-			p := pass{Fetcher: f, user: userID, c: c, until: until, report: report, tried: tried}
+			p := pass{Fetcher: f, user: userID, c: c, until: until, report: report, tried: tried, readiness: &readiness}
 			end, problem := p.run(ctx)
 			tried = p.tried
 			if errors.Is(context.Cause(ctx), tasks.ErrCauseOwnershipLost) {
@@ -102,6 +109,13 @@ type pass struct {
 	key     string
 	session *garminapi.Session
 	listed  []int64
+	// answered is set once Garmin answered a request with the key.
+	answered bool
+
+	// readiness is set once a value changed on which the readiness depends.
+	readiness *bool
+	asked     int // requests for health values
+	health    healthDays
 }
 
 func (p *pass) run(ctx context.Context) (end database.GarminFetchEnd, problem string) {
@@ -118,6 +132,30 @@ func (p *pass) run(ctx context.Context) (end database.GarminFetchEnd, problem st
 		}
 		return database.GarminFetchKeyUnreadable, database.GarminProblemKeyUnreadable
 	}
+	// Whether Garmin works at all is told by the exchange of the key and, if it is
+	// their time, by the list of activities.
+	if err := p.ask(ctx, nil); err != nil {
+		return p.refused(err)
+	}
+	late := p.throttledKinds()
+	if err := p.fetchHealth(ctx, without(database.GarminHealthKinds, late)); err != nil {
+		return p.ending(err)
+	}
+	if p.c.Activities {
+		if end, problem = p.activities(ctx); end != database.GarminFetchDone {
+			return end, problem
+		}
+		p.c.ActivitiesDone = ctx.Err() == nil
+	}
+	// A kind that made Garmin ask for fewer requests holds up nothing else.
+	if err := p.fetchHealth(ctx, late); err != nil {
+		return p.ending(err)
+	}
+	return database.GarminFetchDone, ""
+}
+
+// activities imports the missing ones.
+func (p *pass) activities(ctx context.Context) (end database.GarminFetchEnd, problem string) {
 	var list []garminapi.Activity
 	if err := p.ask(ctx, func(session *garminapi.Session) (err error) {
 		list, err = readList(ctx, session, p.c.Since)
@@ -151,7 +189,7 @@ func (p *pass) run(ctx context.Context) (end database.GarminFetchEnd, problem st
 	return p.load(ctx, found.Missing)
 }
 
-// refused ends a fetch that got no list.
+// refused ends a fetch that got no access or no list.
 func (p *pass) refused(err error) (end database.GarminFetchEnd, problem string) {
 	if _, ok := errors.AsType[*WaitError](err); ok {
 		return database.GarminFetchThrottled, database.GarminProblemThrottled
@@ -160,15 +198,17 @@ func (p *pass) refused(err error) (end database.GarminFetchEnd, problem string) 
 	case errors.Is(err, garminapi.ErrRejected), errors.Is(err, garminapi.ErrForbidden):
 		return database.GarminFetchKeyRejected, database.GarminProblemKeyRejected
 	case garminapi.IsUnavailable(err):
-		slog.Warn("garmin fetch: no list", "error", err)
+		slog.Warn("garmin fetch: no answer", "error", err)
 		return database.GarminFetchDisrupted, database.GarminProblemUnavailable
 	}
 	return p.broken(err)
 }
 
+// broken ends a fetch because something in Skadia does not work. An error of the
+// database can contain values, so only its kind is logged.
 func (p *pass) broken(err error) (end database.GarminFetchEnd, problem string) {
 	if !errors.Is(err, context.Canceled) {
-		slog.Error("garmin fetch broke off", "error", err)
+		slog.Error("garmin fetch broke off", "error", importutil.LogReason(err))
 	}
 	return database.GarminFetchDisrupted, database.GarminProblemStorage
 }
@@ -317,19 +357,23 @@ func reasonOf(err error) (database.GarminFaultOf, string) {
 	return database.GarminServiceFault, database.GarminFailureStorage
 }
 
-// ask sends requests with the token of the fetch. It opens another session if the
+// ask sends requests with the token of the fetch, or only opens a session if read
+// is nil. It opens another session if the
 // token has expired, and waits once if Garmin asks for a short time. Otherwise
-// that is a *WaitError.
+// that is a *WaitError. An *accessError means that there is no session.
 func (p *pass) ask(ctx context.Context, read func(*garminapi.Session) error) error {
 	reopened, waited := false, false
 	for {
 		var err error
 		fresh := p.session == nil
 		if fresh {
-			p.session, err = p.Garmin.Open(ctx, p.key)
+			if p.session, err = p.Garmin.Open(ctx, p.key); err != nil {
+				err = &accessError{err}
+			}
 		}
-		if err == nil {
+		if err == nil && read != nil {
 			err = read(p.session)
+			p.answered = p.answered || err == nil
 		}
 		throttled, ok := errors.AsType[*garminapi.ThrottledError](err)
 		switch {
@@ -351,6 +395,11 @@ func (p *pass) ask(ctx context.Context, read func(*garminapi.Session) error) err
 		}
 	}
 }
+
+// accessError is a failed exchange of the key for access to the account.
+type accessError struct{ error }
+
+func (e *accessError) Unwrap() error { return e.error }
 
 func sleep(ctx context.Context, d time.Duration) error {
 	timer := time.NewTimer(d)

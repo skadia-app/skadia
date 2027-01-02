@@ -101,13 +101,15 @@ func newHealthStatement(table, columns string) healthStatement {
 		return fmt.Sprintf("to_jsonb(jsonb_populate_record(NULL::%s, %s::jsonb))", table, param)
 	}
 	patch := typedPatch("$3")
-	// The second column names the submitted fields whose stored value differs.
+	// The second column describes what became of the submitted fields, see
+	// healthOutcome.
 	returning := func(candidate string) string {
 		return fmt.Sprintf(` RETURNING (to_jsonb(current_row) - 'metric_meta') || jsonb_build_object('extra_data',current_row.extra_data::text),
-    (SELECT array_agg(k ORDER BY k)
-       FROM (SELECT to_jsonb(current_row) AS stored OFFSET 0) AS once, jsonb_each(%s) AS offered(k,v)
-      WHERE v <> 'null' AND k NOT IN ('source_type','metric_meta','title','time_of_day','created_at')
-        AND v IS DISTINCT FROM once.stored->k)`, candidate)
+    (SELECT jsonb_build_object(
+         'not_stored', jsonb_agg(k ORDER BY k) FILTER (WHERE v IS DISTINCT FROM once.stored->k),
+         'changed', jsonb_agg(k ORDER BY k) FILTER (WHERE once.stored->k IS DISTINCT FROM COALESCE(once.previous->k, 'null')))
+       FROM (SELECT to_jsonb(current_row) AS stored, to_jsonb(old) AS previous OFFSET 0) AS once, jsonb_each(%s) AS offered(k,v)
+      WHERE v <> 'null' AND k NOT IN ('source_type','metric_meta','title','time_of_day','created_at'))`, candidate)
 	}
 	list := strings.Join(fields, ", ")
 	// Both paths type the input and merge it into an empty row. On a
@@ -151,22 +153,34 @@ func checkHealthMerge(ctx context.Context, tx pgx.Tx, query string, args ...any)
 	return healthMergeError(tx.QueryRow(ctx, query, args...).Scan(nil))
 }
 
+// healthOutcome describes a write for the fields it offered, see
+// model.HealthOrigin.
+type healthOutcome struct {
+	NotStored []string `json:"not_stored"`
+	Changed   []string `json:"changed"`
+}
+
 // writeHealth runs a merge statement. An entry by a person receives the stored
 // row, so the caller can show the values that count.
 func writeHealth(ctx context.Context, q healthWriter, query, source string, origin *model.HealthOrigin, record any, args ...any) error {
+	raw, err := mergeHealth(ctx, q, query, origin, args...)
+	if err == nil && model.IsManualSource(source) {
+		err = json.Unmarshal(raw, record)
+	}
+	return err
+}
+
+// mergeHealth runs a merge statement and returns the stored row as JSON.
+func mergeHealth(ctx context.Context, q healthWriter, query string, origin *model.HealthOrigin, args ...any) ([]byte, error) {
 	var raw []byte
-	var notStored []string
-	err := q.QueryRow(ctx, query, args...).Scan(&raw, &notStored)
-	if err != nil {
-		return healthMergeError(err)
+	var outcome healthOutcome
+	if err := q.QueryRow(ctx, query, args...).Scan(&raw, &outcome); err != nil {
+		return nil, healthMergeError(err)
 	}
 	if origin != nil {
-		origin.NotStored = notStored
+		origin.NotStored, origin.Changed = outcome.NotStored, outcome.Changed
 	}
-	if model.IsManualSource(source) {
-		return json.Unmarshal(raw, record)
-	}
-	return nil
+	return raw, nil
 }
 
 // healthPatch is the JSON form of a partial sleep record with its provenance.
@@ -233,10 +247,11 @@ const withOrigin = ` || CASE WHEN metric_meta IS NULL THEN '{"metric_meta":{"all
 
 // reconcileMeasurement moves the rows under which earlier imports stored the
 // same measurement to its present time. It finds them by the key of the
-// measurement or, if they have none, by the legacy time and the predicate
-// match on the values ($5 and up). Manual rows and independently recorded
-// measurements are never candidates. Table and predicate come exclusively from
-// fixed text.
+// measurement or the one that earlier versions gave it. Rows without a key are
+// found by the legacy time and the predicate match on the values ($5 and up).
+// Independently recorded measurements are never candidates. If the account corrected
+// or confirmed the measurement, that row stays and the result is ErrHealthConflict.
+// Table and predicate come exclusively from fixed text.
 func reconcileMeasurement(ctx context.Context, tx pgx.Tx, statement healthStatement, uid, source string, at time.Time, o model.HealthOrigin, match string, values ...any) error {
 	if o.MeasurementKey == "" || source != "garmin" {
 		return nil
@@ -247,20 +262,34 @@ func reconcileMeasurement(ctx context.Context, tx pgx.Tx, statement healthStatem
 	}
 	// Two readings of the same local time are at most 26 hours apart. The
 	// bounds let the search use the index.
-	where := ` WHERE user_id=$1 AND measured_at_utc<>$2
-        AND measured_at_utc BETWEEN $2::timestamptz - interval '2 days' AND $2::timestamptz + interval '2 days'
-        AND source_type='garmin' AND (metric_meta->>'key'=$3 OR (metric_meta IS NULL AND measured_at_utc=$4 AND ` + match + `))`
+	const around = ` WHERE user_id=$1 AND measured_at_utc BETWEEN $2::timestamptz - interval '2 days' AND $2::timestamptz + interval '2 days'`
+	const near = around + ` AND source_type='garmin'`
+	var confirmed bool
+	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM "+table+around+" AND measured_at_utc<>$2 AND metric_meta->>'key' IN ($3,$4) AND source_type=ANY($5))",
+		uid, at, o.MeasurementKey, o.LegacyKey, []string{model.ManualSource(false), model.ManualSource(true)}).Scan(&confirmed); err != nil {
+		return err
+	}
+	if confirmed {
+		return ErrHealthConflict
+	}
+	if o.LegacyKey != "" {
+		if _, err := tx.Exec(ctx, "UPDATE "+table+" SET metric_meta=jsonb_set(metric_meta,'{key}',to_jsonb($3::text))"+near+
+			" AND metric_meta->>'key'=$4", uid, at, o.MeasurementKey, o.LegacyKey); err != nil {
+			return err
+		}
+	}
+	where := near + ` AND measured_at_utc<>$2
+        AND (metric_meta->>'key'=$3 OR (metric_meta IS NULL AND measured_at_utc=$4 AND ` + match + `))`
 	args := append([]any{uid, at, o.MeasurementKey, o.LegacyAt}, values...)
-	_, err := tx.Exec(ctx, "UPDATE "+table+" SET measured_at_utc=$2"+where+
-		" AND NOT EXISTS(SELECT 1 FROM "+table+" WHERE user_id=$1 AND measured_at_utc=$2)", args...)
+	// Several rows can be the same measurement. One moves, the others join it.
+	_, err := tx.Exec(ctx, "UPDATE "+table+" SET measured_at_utc=$2 WHERE user_id=$1 AND measured_at_utc=(SELECT min(measured_at_utc) FROM "+table+where+
+		") AND NOT EXISTS(SELECT 1 FROM "+table+" WHERE user_id=$1 AND measured_at_utc=$2)", args...)
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "23505" {
 		return ErrHealthConflict
 	}
 	if err != nil {
 		return err
 	}
-	// An already occupied time can contain a newer reading. Only supplement
-	// missing fields. Any conflict rolls the deletion back with the upsert.
 	rows, err := tx.Query(ctx, "DELETE FROM "+table+" AS prior"+where+" RETURNING to_jsonb(prior)"+withOrigin, args...)
 	if err != nil {
 		return err
@@ -276,15 +305,9 @@ func reconcileMeasurement(ctx context.Context, tx pgx.Tx, statement healthStatem
 	if model.IsManualSource(owner) {
 		return ErrHealthConflict
 	}
-	for _, raw := range previous {
-		var patch []byte
-		err = tx.QueryRow(ctx, `SELECT jsonb_object_agg(k,v) FROM `+table+` dest
-            CROSS JOIN jsonb_each($3::jsonb) AS item(k,v)
-            WHERE dest.user_id=$1 AND dest.measured_at_utc=$2
-              AND (k IN ('source_type','metric_meta') OR to_jsonb(dest)->>k IS NULL)`, uid, at, raw).Scan(&patch)
-		if err != nil {
-			return err
-		}
+	// The newer state counts, like for every other write. Any conflict rolls the
+	// deletion back with the upsert.
+	for _, patch := range previous {
 		if err := writeHealth(ctx, tx, statement.partial, "garmin", nil, nil, uid, at, patch); err != nil {
 			return err
 		}

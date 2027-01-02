@@ -10,6 +10,24 @@ export interface GarminCounts {
   skipped: number
 }
 
+export type GarminHealthKind = 'daily' | 'sleep' | 'hrv' | 'weight' | 'fitness_age'
+
+/** How far the values of one kind are read. */
+export interface GarminHealth {
+  kind: GarminHealthKind
+  enabled: boolean
+  /** The whole history is read. */
+  complete: boolean
+  /** The first day with a value. */
+  since: string | null
+  /** The earliest day that is read. */
+  read_back_to: string | null
+  /** Days and records that could not be taken over. */
+  skipped: number
+  problem: string | null
+  retry_at: string | null
+}
+
 export interface GarminConnection {
   id: string
   key_expires_on: string | null
@@ -28,6 +46,8 @@ export interface GarminConnection {
   problem: string | null
   key_needed: boolean
   counts: GarminCounts | null
+  /** One entry per kind, in the order to show. */
+  health: GarminHealth[]
 }
 
 export interface GarminFailure {
@@ -77,25 +97,35 @@ export interface GarminSelection {
   load: number[]
 }
 
-export type GarminSettings = Partial<Pick<GarminConnection, 'since' | 'interval_minutes' | 'paused' | 'key_expires_on'>>
+export type GarminSettings = Partial<
+  Pick<GarminConnection, 'since' | 'interval_minutes' | 'paused' | 'key_expires_on'>
+> & {
+  health?: Partial<Record<GarminHealthKind, boolean>>
+}
 
 const PATH = '/import/garmin/connection'
 
+/** A server of the previous version does not name health values. */
+const withHealth = (c: GarminConnection): GarminConnection => ({ ...c, health: c.health ?? [] })
+
 async function change(path: string, method: string, body?: unknown): Promise<GarminConnection> {
-  return (await apiClient<{ connection: GarminConnection }>(PATH + path, { method, body })).connection
+  return withHealth((await apiClient<{ connection: GarminConnection }>(PATH + path, { method, body })).connection)
 }
 
 export async function fetchGarminState(): Promise<GarminState> {
   const state = await apiClient<{ connection: GarminConnection | null; failures?: GarminFailure[] }>(PATH)
-  return { connection: state.connection, failures: state.failures ?? [] }
+  return { connection: state.connection && withHealth(state.connection), failures: state.failures ?? [] }
 }
 
-/** Without `since`, the server takes the last 30 days. */
-export const connectGarmin = (key: GarminKey & { since?: GarminSince }) => change('', 'POST', key)
+/** Without `since`, the server takes the last 30 days, without `health` no health values. */
+export const connectGarmin = (key: GarminKey & { since?: GarminSince; health?: boolean }) => change('', 'POST', key)
 export const replaceGarminKey = (key: GarminKey) => change('/key', 'PUT', key)
 export const updateGarminSettings = (settings: GarminSettings) => change('', 'PATCH', settings)
 export const fetchFromGarmin = () => change('/fetch', 'POST')
 export const retryGarminFailures = () => change('/retry', 'POST')
 export const selectGarminActivities = (selection: GarminSelection) => change('/selection', 'POST', selection)
-export const compareGarmin = () => apiClient<GarminComparison>(`${PATH}/compare`, { method: 'POST' })
+export async function compareGarmin(): Promise<GarminComparison> {
+  const found = await apiClient<GarminComparison>(`${PATH}/compare`, { method: 'POST' })
+  return { ...found, connection: withHealth(found.connection) }
+}
 export const disconnectGarmin = () => apiClient<void>(PATH, { method: 'DELETE' })

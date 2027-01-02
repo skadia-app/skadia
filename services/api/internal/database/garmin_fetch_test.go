@@ -52,6 +52,7 @@ func (g *garminFetch) begin() {
 
 func (g *garminFetch) finish(end GarminFetchEnd, problem string) bool {
 	g.t.Helper()
+	g.c.ActivitiesDone = end == GarminFetchDone
 	current, err := g.FinishGarminFetch(g.ctx, g.user, g.c, end, problem)
 	if err != nil {
 		g.t.Fatal(err)
@@ -80,7 +81,9 @@ func (g *garminFetch) wantDue(step string, want time.Duration) {
 
 func (g *garminFetch) found(counts GarminCounts) {
 	g.t.Helper()
-	g.must(g.SaveGarminFindings(g.ctx, g.user, GarminFindings{ConnectionID: g.c.ID, Since: g.c.Since, Change: g.c.Change, Counts: counts}))
+	if _, err := g.SaveGarminFindings(g.ctx, g.user, GarminFindings{ConnectionID: g.c.ID, Since: g.c.Since, Change: g.c.Change, Counts: counts}); err != nil {
+		g.t.Fatal(err)
+	}
 }
 
 func (g *garminFetch) attempt(id int64) time.Time {
@@ -120,6 +123,14 @@ func (g *garminFetch) wantNotices(step string, want ...string) {
 	}
 }
 
+// healthDue has only weights to fetch, at a time.
+func healthDue(at string) string { return kindDue("weight", at) }
+
+func kindDue(kind, at string) string {
+	return `WITH c AS (UPDATE garmin_connections SET selection_confirmed = false WHERE user_id = $1)
+		INSERT INTO garmin_health (user_id, kind, enabled, due_at) VALUES ($1, '` + kind + `', true, ` + at + `)`
+}
+
 func TestDueGarminConnections(t *testing.T) {
 	withDeletedRecordings(t, func(t *testing.T, f deletedFixture) {
 		want, users := map[string]bool{}, map[string]string{}
@@ -137,6 +148,10 @@ func TestDueGarminConnections(t *testing.T) {
 			{"no longer throttled", `UPDATE garmin_connections SET throttled_until = now() - interval '1 minute' WHERE user_id = $1`, true},
 			{"later", `UPDATE garmin_connections SET next_fetch_at = now() + interval '1 minute' WHERE user_id = $1`, false},
 			{"only on request", `UPDATE garmin_connections SET next_fetch_at = NULL WHERE user_id = $1`, false},
+			{"health values before the selection", healthDue("now()"), true},
+			{"health values later", healthDue("now() + interval '1 minute'"), false},
+			{"health values only on request", healthDue("NULL"), false},
+			{"health values of a newer server", kindDue("unknown", "now()"), false},
 			{"inactive account", `UPDATE users SET is_active = false WHERE id = $1`, false},
 			{"deleted account", `UPDATE users SET deleted_at = now() WHERE id = $1`, false},
 		} {

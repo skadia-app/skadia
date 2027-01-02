@@ -33,6 +33,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
+	"github.com/skadia-app/skadia/services/api/internal/garminapi"
 	"github.com/skadia-app/skadia/services/api/internal/garminapi/garmintest"
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
@@ -124,6 +125,19 @@ func modeServices(t *testing.T, mail *modeMail) []string {
 	mux.Handle("POST /personalapitoken-service/", garmin)
 	mux.Handle("GET /activitylist-service/", garmin)
 	mux.Handle("GET /download-service/", garmin)
+	day := modeDay.AddDate(0, 0, -3).Format(time.DateOnly)
+	wake := modeDay.AddDate(0, 0, -3).Truncate(24 * time.Hour).Add(5 * time.Hour)
+	garmin.SetHealth("synthetic", garmintest.Health{
+		Days:   []garminapi.DailySummary{{CalendarDate: day, Movement: &garminapi.MovementV2{Steps: &garminapi.MovementValueV2{Value: new(5000.0)}}, HeartRate: &garminapi.HeartRateV2{RestingValue: new(50.0)}}},
+		Nights: []garminapi.DailySleep{{CalendarDate: day, SleepStartTimestampGMT: new(wake.Add(-7 * time.Hour).UnixMilli()), SleepEndTimestampGMT: new(wake.UnixMilli())}},
+		HRV:    []garminapi.HRVSummary{{CalendarDate: day, LastNightAvg: new(55.0)}},
+		Weights: []garminapi.DailyWeightSummary{{SummaryDate: day,
+			AllWeightMetrics: []garminapi.DateWeight{{CalendarDate: day, Weight: new(70000.0), TimestampGMT: new(float64(wake.UnixMilli()))}}}},
+		FitnessAge: map[string]float64{day: 33},
+	})
+	for _, service := range []string{"usersummary", "sleep", "hrv", "weight", "fitnessage"} {
+		mux.Handle("GET /"+service+"-service/", garmin)
+	}
 	mux.HandleFunc("GET /brouter", func(w http.ResponseWriter, _ *http.Request) {
 		answer(w, json.RawMessage(`{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"track-length":"1200","messages":[]},"geometry":{"type":"LineString","coordinates":[[1,1,500],[1.005,1.01,520]]}}]}`))
 	})

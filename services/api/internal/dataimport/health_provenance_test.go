@@ -21,6 +21,13 @@ func TestHealthProvenance(t *testing.T) {
 		"no source":       {`{` + valid + `,"total_steps":{"at":5}}`, `{` + valid + `}`},
 		"future reading":  {`{` + valid + `,"total_steps":{"source":"garmin","at":1810000000000000}}`, `{` + valid + `}`},
 		"future export":   {`{` + valid + `,"total_steps":{"source":"garmin","export":"2027-01-01"}}`, `{` + valid + `}`},
+		"day with a time": {`{"total_steps":{"source":"garmin","export":"2026-05-09T00:05:00"}}`, `{"total_steps":{"source":"garmin","export":"2026-05-09T00:05:00"}}`},
+		"future time":     {`{` + valid + `,"total_steps":{"source":"garmin","export":"2026-05-12T00:00:00"}}`, `{` + valid + `}`},
+		"time in a zone":  {`{` + valid + `,"total_steps":{"source":"garmin","export":"2026-05-09T00:05:00Z"}}`, `{` + valid + `}`},
+		"time fraction":   {`{` + valid + `,"total_steps":{"source":"garmin","export":"2026-05-09T00:05:00.5"}}`, `{` + valid + `}`},
+		"short hour":      {`{` + valid + `,"total_steps":{"source":"garmin","export":"2026-05-09T0:05:00"}}`, `{` + valid + `}`},
+		"time in minutes": {`{` + valid + `,"total_steps":{"source":"garmin","export":"2026-05-09T00:05"}}`, `{` + valid + `}`},
+		"state no text":   {`{` + valid + `,"total_steps":{"source":"garmin","export":20260509}}`, `{` + valid + `}`},
 		"wrong types":     {`{` + valid + `,"total_steps":{"source":"garmin","at":"now"},"fit_offset":"x","date_only":"yes","key":4}`, `{` + valid + `}`},
 		"wrong position":  {`{` + valid + `,"total_steps":{"source":"garmin","pos":["A.json"]}}`, `{` + valid + `}`},
 		"offset too wide": {`{` + valid + `,"fit_offset":90000}`, `{` + valid + `}`},
@@ -48,7 +55,7 @@ func TestHealthProvenance(t *testing.T) {
 func TestHealthProvenanceRoundTrip(t *testing.T) {
 	pool := testDB(t)
 	userID := createTestUser(t, pool)
-	const meta = `{"resting_heart_rate": {"at": 1778400000000000, "source": "garmin_fit"}, "resting_heart_rate_7d_avg": {"export": "2026-05-09", "source": "garmin"}}`
+	const meta = `{"resting_heart_rate": {"at": 1778400000000000, "source": "garmin_fit"}, "resting_heart_rate_7d_avg": {"export": "2026-05-09T08:15:00", "source": "garmin"}}`
 	src := openZipSource(t, buildExportZip(t, zipBuildOpts{
 		columns: map[string][]string{
 			"health_daily_summary":    {"user_id", "calendar_date", "source_type", "resting_heart_rate", "resting_heart_rate_7d_avg", "metric_meta"},

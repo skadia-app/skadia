@@ -3,15 +3,24 @@ import { fetchGarminState, type GarminConnection, type GarminState } from '@/api
 import { useActiveJobs } from '@/lib/useActiveJobs'
 import { GARMIN_CONNECTION_KEY } from '@/lib/queryKeys'
 
+/** Whether there is anything to fetch. Health values do not wait for the selection of activities. */
+export function garminHasWork(c: GarminConnection): boolean {
+  return c.selection_confirmed || c.health.some(health => health.enabled)
+}
+
 /** Whether the server fetches by itself or on request. */
 export function garminIsActive(c: GarminConnection): boolean {
-  return c.selection_confirmed && !c.paused && !c.key_needed
+  return garminHasWork(c) && !c.paused && !c.key_needed
+}
+
+/** Whether Garmin asked for a break that is not over yet. */
+export function garminIsThrottled(c: GarminConnection, now = Date.now()): boolean {
+  return c.throttled_until !== null && Date.parse(c.throttled_until) > now
 }
 
 /** Whether the server is about to fetch: due, and nothing in the way. */
 export function garminFetchDue(c: GarminConnection, now = Date.now()): boolean {
-  const waits = c.throttled_until !== null && Date.parse(c.throttled_until) > now
-  return !waits && c.next_fetch_at !== null && Date.parse(c.next_fetch_at) <= now
+  return !garminIsThrottled(c, now) && c.next_fetch_at !== null && Date.parse(c.next_fetch_at) <= now
 }
 
 /** How long to wait before asking for news, in milliseconds. */

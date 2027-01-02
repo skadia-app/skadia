@@ -24,11 +24,13 @@ type Server struct {
 	requests int
 	files    map[int64][]byte
 	loaded   []int64
+	asked    []Asked
 }
 
 type account struct {
 	token      string
 	activities []garminapi.Activity
+	health     Health
 }
 
 // Activity is an entry of the list. local and gmt are like 2026-05-01 08:00:00.
@@ -46,7 +48,7 @@ func (s *Server) Set(key string, activities ...garminapi.Activity) {
 	if s.accounts == nil {
 		s.accounts = map[string]account{}
 	}
-	s.accounts[key] = account{token: "token-of-" + key, activities: activities}
+	s.accounts[key] = account{token: "token-of-" + key, activities: activities, health: s.accounts[key].health}
 }
 
 // SetFile has the server send this instead of an archive with a recording.
@@ -111,6 +113,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if id != 0 {
 		s.loaded = append(s.loaded, id)
 	}
+	asked := AskedFor(r)
+	if asked.Kind != "" {
+		s.asked = append(s.asked, asked)
+	}
 	s.mu.Unlock()
 	if refuse != nil && refuse(w, r) {
 		return
@@ -119,7 +125,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	account, known := s.accounts[strings.TrimPrefix(secret, "token-of-")]
 	s.mu.Unlock()
-	asked := slices.IndexFunc(account.activities, func(a garminapi.Activity) bool { return *a.ActivityID == id })
+	listed := slices.IndexFunc(account.activities, func(a garminapi.Activity) bool { return *a.ActivityID == id })
 	switch path := r.URL.Path; {
 	case !known:
 		w.WriteHeader(http.StatusUnauthorized)
@@ -127,8 +133,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(account.token))
 	case scheme == "Bearer" && path == "/activitylist-service/activities/search/activities":
 		_ = json.NewEncoder(w).Encode(page(account.activities, r))
-	case scheme == "Bearer" && asked >= 0:
-		_, _ = w.Write(s.file(*account.activities[asked].ActivityID))
+	case scheme == "Bearer" && listed >= 0:
+		_, _ = w.Write(s.file(*account.activities[listed].ActivityID))
+	case scheme == "Bearer" && asked.Kind != "":
+		account.health.answer(w, asked)
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}

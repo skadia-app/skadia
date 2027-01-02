@@ -4,7 +4,13 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
-import type { GarminConnection, GarminEntry, GarminFailure } from '@/api/garminConnection'
+import type {
+  GarminConnection,
+  GarminEntry,
+  GarminFailure,
+  GarminHealth,
+  GarminHealthKind,
+} from '@/api/garminConnection'
 import { GarminConnectionPanel } from './GarminConnectionPanel'
 
 const api = vi.hoisted(() => ({
@@ -26,6 +32,25 @@ vi.mock('@/providers/UserProvider', () => ({
   useAccountToday: () => '2026-06-15',
 }))
 
+const KINDS: GarminHealthKind[] = ['daily', 'sleep', 'hrv', 'weight', 'fitness_age']
+
+/** The state of all kinds: read completely, except for what is given. */
+function healthWith(changes: Partial<Record<GarminHealthKind, Partial<GarminHealth>>> = {}, all = {}): GarminHealth[] {
+  return KINDS.map(kind => ({
+    kind,
+    enabled: true,
+    complete: true,
+    since: '2019-03-12',
+    read_back_to: '2008-01-01',
+    skipped: 0,
+    problem: null,
+    retry_at: null,
+    ...all,
+    ...changes[kind],
+  }))
+}
+const healthOff = healthWith({}, { enabled: false, complete: false, since: null, read_back_to: null })
+
 const connected: GarminConnection = {
   id: 'c1',
   key_expires_on: '2027-02-01',
@@ -42,6 +67,7 @@ const connected: GarminConnection = {
   problem: null,
   key_needed: false,
   counts: { present: 831, missing: 69, failed: 3, skipped: 4 },
+  health: healthWith(),
 }
 
 const entry = (id: number, day: string): GarminEntry => ({
@@ -106,6 +132,7 @@ describe('GarminConnectionPanel', () => {
       api_key: 'synthetic-key',
       key_expires_on: null,
       since: 'all',
+      health: true,
     })
 
     // Everything missing is chosen, and only the newest year is open.
@@ -137,9 +164,10 @@ describe('GarminConnectionPanel', () => {
     api.connectGarmin.mockRejectedValue(new ApiError(422, '', { error: 'garmin_key_rejected' }))
     await user.click(await screen.findByRole('button', { name: 'Garmin verbinden' }))
     await user.selectOptions(screen.getByLabelText('Daten ab'), 'Letzte 30 Tage')
+    await user.click(screen.getByRole('checkbox', { name: 'Gesundheitswerte übernehmen' }))
     await user.type(screen.getByLabelText('Schlüssel'), 'wrong{Enter}')
     // The server knows which day is 30 days ago.
-    expect(api.connectGarmin.mock.calls[0][0]).toMatchObject({ since: undefined })
+    expect(api.connectGarmin.mock.calls[0][0]).toMatchObject({ since: undefined, health: false })
     expect(await screen.findByRole('alert')).toHaveTextContent('Garmin nimmt diesen Schlüssel nicht an.')
     expect(screen.getByLabelText('Schlüssel')).toHaveValue('wrong')
   })
@@ -171,6 +199,7 @@ describe('GarminConnectionPanel', () => {
     api.replaceGarminKey.mockImplementation(leaves(() => connected))
     await user.click(await screen.findByRole('button', { name: 'Auswahl öffnen' }))
     await user.click(await screen.findByRole('button', { name: 'Neuen Schlüssel eintragen' }))
+    expect(screen.queryByRole('checkbox', { name: 'Gesundheitswerte übernehmen' })).toBeNull()
     await user.type(screen.getByLabelText('Schlüssel'), 'another{Enter}')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(api.replaceGarminKey).toHaveBeenCalledWith({ api_key: 'another', key_expires_on: null })
@@ -331,7 +360,24 @@ describe('GarminConnectionPanel', () => {
   })
 
   it.each<[string, Partial<GarminConnection>, string, string[]]>([
-    ['the selection is open', { selection_confirmed: false, counts: null }, 'Auswahl offen', ['Auswahl öffnen']],
+    [
+      'the selection is open',
+      { selection_confirmed: false, counts: null, health: healthOff },
+      'Auswahl offen',
+      ['Auswahl öffnen'],
+    ],
+    [
+      'health values are fetched while the selection is open',
+      { selection_confirmed: false, counts: null },
+      'Nächster Abruf: heute 13:05',
+      ['Auswahl öffnen', 'Jetzt abrufen', 'Anhalten'],
+    ],
+    [
+      'it is paused while the selection is open',
+      { selection_confirmed: false, counts: null, paused: true },
+      'Angehalten',
+      ['Auswahl öffnen', 'Fortsetzen'],
+    ],
     ['it is paused', { paused: true }, 'Angehalten', ['Fortsetzen', 'Mit Garmin vergleichen']],
     [
       'another key is needed',
@@ -395,10 +441,10 @@ describe('GarminConnectionPanel', () => {
     expect(button('Jetzt abrufen')).toBeDisabled()
   })
 
-  it('says that a paused import finishes what it began', async () => {
+  it('says that a paused connection finishes what it began', async () => {
     jobs.current = [{ job_type: 'garmin.fetch', status: 'running' }]
     show('import', { ...connected, paused: true })
-    expect(await screen.findByText('Die laufende Aufnahme wird noch fertig importiert.')).toBeInTheDocument()
+    expect(await screen.findByText('Skadia schließt noch ab, was gerade läuft.')).toBeInTheDocument()
   })
 
   it('takes back an earlier day', async () => {
@@ -454,9 +500,132 @@ describe('GarminConnectionPanel', () => {
     api.disconnectGarmin.mockImplementation(leaves(() => null))
     await user.click(await screen.findByRole('button', { name: 'Verbindung trennen' }))
     const dialog = screen.getByRole('dialog')
-    expect(dialog).toHaveTextContent('Deine Aktivitäten und der Importverlauf bleiben.')
+    expect(dialog).toHaveTextContent('Deine Aktivitäten, Gesundheitswerte und der Importverlauf bleiben.')
     await user.click(within(dialog).getByRole('button', { name: 'Verbindung trennen' }))
     expect(await screen.findByRole('button', { name: 'Garmin verbinden' })).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('does not count activities before their selection is confirmed', async () => {
+    show('import', { ...connected, selection_confirmed: false, counts: null, new_activities: 0 })
+    expect(await screen.findByText('Letzter erfolgreicher Abruf: heute 12:05')).toBeInTheDocument()
+  })
+})
+
+describe('health values in the settings', () => {
+  const row = (name: string) => screen.findByRole('switch', { name })
+
+  it.each<[string, Partial<GarminHealth>, Partial<GarminConnection>, string]>([
+    ['complete', {}, {}, 'Vollständig seit 12. März 2019'],
+    ['complete without any value', { since: null }, {}, 'Garmin hat dazu keine Werte'],
+    ['not read yet', { complete: false, read_back_to: null }, {}, 'Noch nichts gelesen'],
+    ['reading', { complete: false, read_back_to: '2023-05-02' }, {}, 'Liest Verlauf, zurück bis Mai 2023'],
+    ['left out', { skipped: 2 }, {}, 'Vollständig seit 12. März 2019 2 Tage ließen sich nicht vollständig übernehmen.'],
+    [
+      'refused',
+      { complete: false, read_back_to: '2023-05-02', problem: 'refused', retry_at: '2026-06-15T13:30:00Z' },
+      {},
+      'Verlauf noch nicht vollständig, zurück bis Mai 2023 Garmin gibt diese Werte nicht heraus. Nächster Versuch: heute 13:30',
+    ],
+    [
+      'stopped by a problem the page does not know',
+      { problem: 'synthetic', retry_at: '2026-06-15T12:00:00Z' },
+      {},
+      'Vollständig seit 12. März 2019 Der Abruf dieser Werte ist fehlgeschlagen.',
+    ],
+    [
+      'paused',
+      { complete: false, read_back_to: '2023-05-02', problem: 'unavailable', retry_at: '2026-06-15T13:30:00Z' },
+      { paused: true },
+      'Verlauf noch nicht vollständig, zurück bis Mai 2023 Garmin hat diese Werte nicht geliefert.',
+    ],
+    [
+      'throttled like everything else',
+      { complete: false, read_back_to: '2023-05-02', problem: 'throttled', retry_at: '2026-06-15T12:45:00Z' },
+      { throttled_until: '2026-06-15T12:45:00Z', problem: 'throttled' },
+      'Verlauf noch nicht vollständig, zurück bis Mai 2023',
+    ],
+    ['switched off', { enabled: false, skipped: 2, problem: 'refused' }, {}, ''],
+  ])('tells how far a kind is that is %s', async (_, sleep, change, text) => {
+    show('settings', { ...connected, ...change, health: healthWith({ sleep }) })
+    expect(await row('Schlaf')).toHaveAccessibleDescription(text)
+  })
+
+  it('leaves them out if the server does not know them', async () => {
+    show('settings', { ...connected, health: [] })
+    expect(await screen.findByRole('button', { name: 'Neuen Schlüssel eintragen' })).toBeInTheDocument()
+    expect(screen.queryByText('Gesundheitswerte')).not.toBeInTheDocument()
+  })
+
+  it('switches one kind, and shows the choice while it is saved', async () => {
+    const user = userEvent.setup()
+    const leaves = show('settings', connected)
+    let answer = () => {}
+    api.updateGarminSettings.mockImplementationOnce(async (change: never) => {
+      await new Promise<void>(resolve => (answer = resolve))
+      return leaves(() => ({ ...connected, health: healthWith({ sleep: { enabled: false } }) }))(change)
+    })
+    await user.click(await row('Schlaf'))
+    expect(api.updateGarminSettings.mock.calls[0][0]).toEqual({ health: { sleep: false } })
+    expect(await row('Schlaf')).not.toBeChecked()
+    expect(await row('HRV')).toBeChecked()
+    expect(screen.queryByRole('button', { name: 'Gesundheitswerte abrufen' })).toBeNull()
+    answer()
+    await waitFor(async () => expect(await row('Schlaf')).toHaveAccessibleDescription(''))
+    expect(await row('Schlaf')).not.toBeChecked()
+  })
+
+  it('puts a switch back and says so if saving fails', async () => {
+    const user = userEvent.setup()
+    show('settings', connected)
+    api.updateGarminSettings.mockRejectedValue(new ApiError(500, ''))
+    await user.click(await row('Schlaf'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Das hat nicht geklappt.')
+    expect(await row('Schlaf')).toBeChecked()
+  })
+
+  it('switches everything on with one button', async () => {
+    const user = userEvent.setup()
+    const leaves = show('settings', { ...connected, health: healthOff })
+    api.updateGarminSettings.mockImplementation(leaves(() => connected))
+    await user.click(await screen.findByRole('button', { name: 'Gesundheitswerte abrufen' }))
+    expect(api.updateGarminSettings.mock.calls[0][0]).toEqual({
+      health: { daily: true, sleep: true, hrv: true, weight: true, fitness_age: true },
+    })
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Gesundheitswerte abrufen' })).toBeNull())
+    for (const box of screen.getAllByRole('switch')) expect(box).toBeChecked()
+  })
+})
+
+describe('health values on the import page', () => {
+  const open = { complete: false, read_back_to: '2023-05-02' }
+  it.each<[string, Partial<GarminConnection>]>([
+    ['aktuell', {}],
+    ['liest Verlauf', { health: healthWith({ hrv: open }) }],
+    ['liest Verlauf', { health: healthWith({ hrv: open }), selection_confirmed: false, counts: null }],
+    ['Verlauf noch nicht vollständig', { health: healthWith({ hrv: open }), problem: 'other_import' }],
+    [
+      'Verlauf noch nicht vollständig',
+      {
+        health: healthWith({ hrv: { ...open, problem: 'throttled' } }),
+        problem: 'throttled',
+        throttled_until: '2026-06-15T12:45:00Z',
+      },
+    ],
+    ['1 Problem', { health: healthWith({ sleep: { problem: 'refused' } }) }],
+    ['2 Probleme', { health: healthWith({ sleep: { problem: 'refused' }, hrv: { ...open, problem: 'new' } }) }],
+    ['werden gerade nicht abgerufen', { paused: true, health: healthWith({ sleep: { problem: 'refused' } }) }],
+    ['werden gerade nicht abgerufen', { key_needed: true }],
+    ['werden gerade nicht abgerufen', { problem: 'no_encryption_key' }],
+  ])('are summed up as: %s', async (text, change) => {
+    show('import', { ...connected, ...change })
+    expect(await screen.findByText(`Gesundheitswerte: ${text}`)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Ansehen' })).toHaveAttribute('href', '/settings?tab=import')
+  })
+
+  it('lead to the switches if all are off', async () => {
+    show('import', { ...connected, health: healthOff })
+    expect(await screen.findByText('Gesundheitswerte: ausgeschaltet')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Einschalten' })).toHaveAttribute('href', '/settings?tab=import')
   })
 })

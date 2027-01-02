@@ -17137,10 +17137,10 @@
     "connectTitle": "Connect directly",
     "recommended": "Recommended",
     "connect": "Connect Garmin",
-    "description": "Skadia fetches new activities from your Garmin account automatically. This needs a key that you create at Garmin yourself.",
+    "description": "Skadia fetches new activities and, if you like, health data from your Garmin account automatically. This needs a key that you create at Garmin yourself.",
     "archive": {
       "title": "Import from an export archive",
-      "hint": "For everything the connection does not fetch: gear and health data such as sleep, training readiness and blood pressure."
+      "hint": "Only in the archive: gear, training readiness, blood pressure, Garmin’s training load, partial sleep scores and heart rate over the day."
     },
     "state": {
       "connected": "Connected",
@@ -17150,7 +17150,7 @@
       "blocked": "Cannot fetch"
     },
     "keyNeeded": "Garmin no longer accepts your key. Enter a new one to continue.",
-    "selectionOpen": "Skadia does not import anything yet. First check what is missing and deselect what you do not want. This can include activities you deleted in Skadia earlier.",
+    "selectionOpen": "Skadia does not import any activities yet. First check what is missing and deselect what you do not want. This can include activities you deleted in Skadia earlier.",
     "earlierOpen": "The earlier start ({{since}}) only applies once you confirm the selection.",
     "keepSince": "Drop the earlier start",
     "openSelection": "Open selection",
@@ -17161,7 +17161,7 @@
     "history": "View in history",
     "running": "Fetching",
     "cancelHint": "Cancelling the running job only ends this fetch. “Pause” also stops the following ones.",
-    "finishing": "Skadia still finishes the recording it is importing.",
+    "finishing": "Skadia still finishes what it is working on.",
     "today": "today {{time}}",
     "lastFetch": "Last successful fetch: {{time}}",
     "newActivities_one": "{{number}} new activity",
@@ -17198,9 +17198,51 @@
       "all": "All activities",
       "from": "Activities from {{date}}",
       "apply": "Apply",
-      "connectHint": "After connecting, Skadia shows what is missing. Nothing is imported until you confirm.",
+      "connectHint": "After connecting, Skadia shows which activities are missing. They are only imported once you confirm.",
       "laterHint": "The day on which an activity starts counts. A later date deletes nothing.",
       "earlierHint": "Skadia then shows what is missing from the time before. Nothing of it is imported until you confirm."
+    },
+    "health": {
+      "title": "Health data",
+      "hint": "Skadia reads the whole history and then keeps fetching new values. Switching off deletes nothing. If you switch on again, Skadia reads the history anew.",
+      "fetchAll": "Fetch health data",
+      "archiveOnly": "Training readiness and blood pressure are only in the Garmin archive.",
+      "kinds": {
+        "daily": "Daily values",
+        "sleep": "Sleep",
+        "hrv": "HRV",
+        "weight": "Weight",
+        "fitness_age": "Fitness age"
+      },
+      "completeSince": "Complete since {{date}}",
+      "noValues": "Garmin has no values for this",
+      "nothingYet": "Nothing read yet",
+      "readingTo": "Reading history, back to {{month}}",
+      "incompleteTo": "History not complete yet, back to {{month}}",
+      "skipped_one": "{{number}} day could not be imported completely.",
+      "skipped_other": "{{number}} days could not be imported completely.",
+      "problems": {
+        "refused": "Garmin does not hand out these values.",
+        "unreadable": "Skadia could not read the answer from Garmin.",
+        "unavailable": "Garmin did not deliver these values.",
+        "throttled": "Garmin asked for a break.",
+        "other": "Fetching these values failed."
+      },
+      "connect": {
+        "label": "Import health data",
+        "hint": "Daily values, sleep, HRV, weight and fitness age with their whole history. Skadia starts right after connecting."
+      },
+      "overview": {
+        "off": "Health data: switched off",
+        "stopped": "Health data: not being fetched at the moment",
+        "problems_one": "Health data: {{number}} problem",
+        "problems_other": "Health data: {{number}} problems",
+        "incomplete": "Health data: history not complete yet",
+        "reading": "Health data: reading history",
+        "current": "Health data: up to date",
+        "show": "View",
+        "turnOn": "Switch on"
+      }
     },
     "key": {
       "connectTitle": "Connect Garmin",
@@ -17219,7 +17261,7 @@
       "action": "Disconnect",
       "title": "Disconnect from Garmin?",
       "removed": "Skadia deletes the key, the settings and the list of failed attempts.",
-      "kept": "Your activities and the import history stay. Skadia also still remembers what you deleted or deselected."
+      "kept": "Your activities, health data and the import history stay. Skadia also still remembers what you deleted or deselected."
     },
     "selection": {
       "title": "Compare with Garmin",

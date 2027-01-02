@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import type { ExternalWriteArea, ExternalWriteTool } from '@/api/agentAccess'
-import { SwitchRow } from '@/components/AgentRightsEditor'
+import { SwitchRow } from '@/components/ui/SwitchRow'
 import { formatList } from '@/lib/format'
 import { EXTERNAL_AGENTS_KEY as KEY } from './externalAgents'
 

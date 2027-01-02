@@ -14,7 +14,7 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { cn } from '@/lib/utils'
 import { useUser } from '@/providers/UserProvider'
 import { garminErrorCode, garminErrorLabel, garminProblemLabel, garminSinceLabel } from './garminLabels'
-import { ERROR, HINT, PRIMARY, SECONDARY } from './styles'
+import { CHECKBOX, ERROR, HINT, PRIMARY, SECONDARY } from './styles'
 import { storeGarminConnection, useGarminAction } from './useGarminConnection'
 
 /** Whether to import an entry, for those that the account decided about. */
@@ -324,9 +324,6 @@ function EntryList({ title, entries, chosen, failed, onChoose }: ListProps & { t
     </div>
   )
 }
-
-const CHECKBOX =
-  'h-4 w-4 shrink-0 cursor-pointer rounded accent-accent-DEFAULT disabled:cursor-default disabled:opacity-50'
 
 /** Chooses all entries at once. The space around the box belongs to it, for fingers. */
 function GroupBox({ label, children, entries, chosen, onChoose }: ListProps & { label?: string; children?: string }) {

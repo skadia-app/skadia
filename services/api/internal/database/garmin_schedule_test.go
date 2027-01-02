@@ -69,15 +69,16 @@ func TestGarminFetchEnds(t *testing.T) {
 		{name: "cancelled and only on request", end: GarminFetchCancelled, missing: 1, want: -1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := &GarminConnection{IntervalMinutes: tc.interval, Counts: &GarminCounts{Missing: tc.missing}, now: garminNow}
+			c := &GarminConnection{Confirmed: true, IntervalMinutes: tc.interval, Counts: &GarminCounts{Missing: tc.missing}, NextFetchAt: &started, now: garminNow}
 			c.begin()
+			done := tc.end == GarminFetchDone
 			var retry *time.Time
 			if tc.retry > 0 {
 				retry = new(garminNow.Add(tc.retry))
 			}
-			c.finish(tc.end, "problem", started, retry)
+			c.finish(tc.end, "problem", &GarminConnection{Activities: c.Activities, ActivitiesDone: done, now: started}, retry)
 			wantNext(t, tc.name, c, tc.want)
-			if done := tc.end == GarminFetchDone; (c.FetchedAt != nil) != done || c.Problem != "problem" {
+			if (c.FetchedAt != nil) != done || c.Problem != "problem" {
 				t.Errorf("fetched at %v, problem %q", c.FetchedAt, c.Problem)
 			}
 			if disrupted := tc.end == GarminFetchDisrupted; (c.failures == 1) != disrupted {
@@ -89,11 +90,12 @@ func TestGarminFetchEnds(t *testing.T) {
 
 // Fetches that break off wait longer and longer, whether they say so or not.
 func TestGarminFetchesBackOff(t *testing.T) {
-	c := &GarminConnection{IntervalMinutes: 60, now: garminNow}
+	c := &GarminConnection{Confirmed: true, IntervalMinutes: 60, now: garminNow}
 	for _, minutes := range []int{5, 10, 20, 40, 60, 60} {
+		c.NextFetchAt = &garminNow
 		c.begin()
 		wantNext(t, "broken off", c, minutes)
-		c.finish(GarminFetchDisrupted, GarminProblemUnavailable, garminNow, nil)
+		c.finish(GarminFetchDisrupted, GarminProblemUnavailable, c, nil)
 		wantNext(t, "disrupted", c, minutes)
 	}
 	c.acted()
@@ -103,7 +105,7 @@ func TestGarminFetchesBackOff(t *testing.T) {
 	c.begin()
 	wantNext(t, "first again", c, 5)
 	c.failures = 0 // a recording was imported
-	c.finish(GarminFetchDisrupted, "", garminNow, nil)
+	c.finish(GarminFetchDisrupted, "", c, nil)
 	wantNext(t, "disrupted after a recording", c, 5)
 }
 
@@ -126,7 +128,7 @@ func TestGarminActions(t *testing.T) {
 
 	c.toldKey, c.toldExpiry = true, true
 	for _, needed := range []bool{false, true} {
-		c.finish(GarminFetchKeyRejected, GarminProblemKeyRejected, garminNow, nil)
+		c.finish(GarminFetchKeyRejected, GarminProblemKeyRejected, &GarminConnection{Activities: true}, nil)
 		if c.NeedsKey() != needed {
 			t.Errorf("needs a key: %t, want %t", c.NeedsKey(), needed)
 		}
@@ -139,11 +141,18 @@ func TestGarminActions(t *testing.T) {
 	}
 }
 
-// The number of new activities is that since everything was there.
+// The number of new activities is that since everything was there. It stays until
+// there is another new one.
 func TestGarminNewActivities(t *testing.T) {
-	for missing, want := range map[int]int{0: 0, 3: 7} {
+	for missing, want := range map[int]int{0: 1, 3: 8} {
 		c := &GarminConnection{NewActivities: 7, Counts: &GarminCounts{Missing: missing}, now: garminNow}
-		if c.begin(); c.NewActivities != want {
+		c.begin()
+		c.settled(true, false)
+		c.settled(false, false)
+		if c.NewActivities != 7 {
+			t.Errorf("%d missing: %d new without a new one", missing, c.NewActivities)
+		}
+		if c.settled(true, true); c.NewActivities != want {
 			t.Errorf("%d missing: %d new, want %d", missing, c.NewActivities, want)
 		}
 	}

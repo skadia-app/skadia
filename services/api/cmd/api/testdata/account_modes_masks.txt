@@ -109,6 +109,11 @@ garmin_connections.fetched_at time
 # When the next fetch is due depends on how far the last one got.
 garmin_connections.next_fetch_at any
 answer.next_fetch_at any
+garmin_health.read_at time
+garmin_health.retry_at later 1h
+garmin_health.due_at any
+# Until when the values of a platform are complete: when they were fetched.
+*.export time
 answer.fetched_at time
 answer.connected_at time
 garmin_import_jobs.completed_at time

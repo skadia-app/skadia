@@ -835,8 +835,6 @@ internal/handler/fusion_streams_test.go 2
 internal/handler/fusion_totals_test.go 3
 internal/handler/fusion_value_totals_test.go 7
 internal/handler/fusion_warnings_test.go 1
-internal/handler/garmin_connection_test.go 3
-internal/handler/garmin_fetch_test.go 2
 internal/handler/garmin_import_scan_test.go 1
 internal/handler/gear_crud_test.go 41
 internal/handler/gear_delete_test.go 3

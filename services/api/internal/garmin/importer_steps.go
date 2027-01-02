@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/importdiag"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -339,8 +340,12 @@ func readJSONFiles[T any](ctx context.Context, src ExportSource, glob, category 
 	}
 }
 
-// fail records an entry that was not saved. name is its date for the account.
+// fail records an entry that was not saved. name is its date for the account. That
+// the account corrected or confirmed the value is no failure: its value stays.
 func (pos healthPosition) fail(result *ImportResult, category, name string, err error) {
+	if errors.Is(err, database.ErrHealthConflict) {
+		return
+	}
 	pos.add(result, importutil.FailedEntryNotSaved, category, "", name, importutil.SafeErrorReason(err), importutil.LogReason(err))
 }
 
@@ -456,33 +461,17 @@ func validBPM(v *int) *int {
 func (rec *garminUDSRecord) summary(userID, state string) *model.HealthDailySummary {
 	bbMin, bbMax := parseBodyBattery(rec.BodyBattery)
 	hydrationML, hydrationGoalML := parseHydration(rec.Hydration)
-	origin := model.HealthOrigin{ExportState: state}
-	if state != "" && rec.CalendarDate >= state {
-		origin.Provisional = []string{"resting_heart_rate", "resting_heart_rate_7d_avg"}
-	}
-	return &model.HealthDailySummary{
-		Origin:                origin,
-		UserID:                userID,
-		CalendarDate:          rec.CalendarDate,
-		TotalSteps:            rec.TotalSteps,
-		StepGoal:              rec.DailyStepGoal,
-		RestingHeartRate:      validBPM(rec.CurrentDayRestingHeartRate),
-		RestingHeartRate7dAvg: validBPM(rec.RestingHeartRate),
-		MinHeartRate:          rec.MinHeartRate,
-		MaxHeartRate:          rec.MaxHeartRate,
-		TotalCalories:         rec.TotalKilocalories,
-		ActiveCalories:        rec.ActiveKilocalories,
-		BmrCalories:           rec.BmrKilocalories,
-		TotalDistanceM:        rec.TotalDistanceMeters,
-		HighlyActiveSeconds:   rec.HighlyActiveSeconds,
-		ActiveSeconds:         rec.ActiveSeconds,
-		StressAvg:             parseStressAverage(rec.AllDayStress),
-		BodyBatteryMin:        bbMin,
-		BodyBatteryMax:        bbMax,
-		HydrationML:           hydrationML,
-		HydrationGoalML:       hydrationGoalML,
-		SourceType:            "garmin",
-	}
+	s := newDailySummary(userID, rec.CalendarDate, state)
+	s.TotalSteps, s.StepGoal = rec.TotalSteps, rec.DailyStepGoal
+	s.RestingHeartRate, s.RestingHeartRate7dAvg = validBPM(rec.CurrentDayRestingHeartRate), validBPM(rec.RestingHeartRate)
+	s.MinHeartRate, s.MaxHeartRate = rec.MinHeartRate, rec.MaxHeartRate
+	s.TotalCalories, s.ActiveCalories, s.BmrCalories = rec.TotalKilocalories, rec.ActiveKilocalories, rec.BmrKilocalories
+	s.TotalDistanceM = rec.TotalDistanceMeters
+	s.HighlyActiveSeconds, s.ActiveSeconds = rec.HighlyActiveSeconds, rec.ActiveSeconds
+	s.StressAvg = parseStressAverage(rec.AllDayStress)
+	s.BodyBatteryMin, s.BodyBatteryMax = bbMin, bbMax
+	s.HydrationML, s.HydrationGoalML = hydrationML, hydrationGoalML
+	return s
 }
 
 // hasReadings reports whether the day has a value that was measured or entered.
@@ -528,12 +517,6 @@ func parseHydration(raw json.RawMessage) (amountML, goalML *float64) {
 	}
 	if len(raw) == 0 || json.Unmarshal(raw, &hydration) != nil {
 		return nil, nil
-	}
-	positive := func(v *float64) *float64 {
-		if v == nil || *v <= 0 {
-			return nil
-		}
-		return v
 	}
 	return positive(hydration.ValueInML), cmp.Or(positive(hydration.GoalInML), positive(hydration.BaseGoalInML))
 }
@@ -635,33 +618,16 @@ func (s *StepsImporter) importSleep(ctx context.Context, params ImportParams, st
 			continue
 		}
 
-		sleep := &model.HealthSleep{
-			Origin:          model.HealthOrigin{ExportState: state},
-			UserID:          params.UserID,
-			CalendarDate:    rec.CalendarDate,
-			SleepStartUTC:   &startUTC,
-			SleepEndUTC:     &endUTC,
-			DeepSeconds:     rec.DeepSleepSeconds,
-			LightSeconds:    rec.LightSleepSeconds,
-			RemSeconds:      rec.RemSleepSeconds,
-			AwakeSeconds:    rec.AwakeSleepSeconds,
-			RespirationAvg:  rec.AverageRespiration,
-			AwakeCount:      rec.AwakeCount,
-			AvgSleepStress:  rec.AvgSleepStress,
-			RestlessMoments: rec.RestlessMomentCount,
-			SourceType:      "garmin",
-		}
+		sleep := newSleepNight(params.UserID, rec.CalendarDate, state, startUTC, endUTC)
+		sleep.DeepSeconds, sleep.LightSeconds = rec.DeepSleepSeconds, rec.LightSleepSeconds
+		sleep.RemSeconds, sleep.AwakeSeconds = rec.RemSleepSeconds, rec.AwakeSleepSeconds
+		sleep.RespirationAvg, sleep.AwakeCount, sleep.AvgSleepStress = rec.AverageRespiration, rec.AwakeCount, rec.AvgSleepStress
+		sleep.RestlessMoments = rec.RestlessMomentCount
 		rec.SleepScores.apply(sleep)
 
 		nights = append(nights, night{pos, sleep})
 	}
-	// Device files may have stored a night under the day before. The latest
-	// night first collects its row before the night of that day needs the
-	// place, and the longest sleep of a day first keeps its device scores.
-	slices.SortStableFunc(nights, func(a, b night) int {
-		length := func(s *model.HealthSleep) time.Duration { return s.SleepEndUTC.Sub(*s.SleepStartUTC) }
-		return cmp.Or(cmp.Compare(b.sleep.CalendarDate, a.sleep.CalendarDate), cmp.Compare(length(b.sleep), length(a.sleep)))
-	})
+	slices.SortStableFunc(nights, func(a, b night) int { return CompareNights(a.sleep, b.sleep) })
 	total := 0
 	for _, n := range nights {
 		if ctx.Err() != nil {
@@ -800,22 +766,7 @@ func (s *StepsImporter) importWeight(ctx context.Context, params ImportParams, s
 			pos.report(result, "weight", "measured_at", exportTimeText(rec.Weight.TimestampGMT), "invalid timestamp format")
 			continue
 		}
-		entry := &model.HealthWeightEntry{
-			Origin:        model.HealthOrigin{ExportState: state, MeasurementKey: measurement.key, LegacyAt: measurement.legacy},
-			UserID:        params.UserID,
-			MeasuredAtUTC: measurement.instant,
-			WeightG:       int(rec.Weight.Weight), // Already in grams.
-			SourceType:    "garmin",
-		}
-		if rec.Weight.BMI > 0 {
-			v := rec.Weight.BMI
-			entry.BMI = &v
-		}
-		if rec.Weight.BodyFat > 0 {
-			v := rec.Weight.BodyFat
-			entry.BodyFatPct = &v
-		}
-
+		entry := weightEntry(params.UserID, state, measurement, rec.Weight.Weight, rec.Weight.BMI, rec.Weight.BodyFat)
 		if err := params.DB.UpsertHealthWeightEntry(ctx, entry); err != nil {
 			pos.fail(result, "weight", measurement.instant.In(loc).Format(time.DateOnly), err)
 			continue
@@ -941,14 +892,7 @@ func (s *StepsImporter) importFitnessAge(ctx context.Context, params ImportParam
 		if len(calDate) > 10 {
 			calDate = calDate[:10]
 		}
-		age := rec.CurrentBioAge
-		fa := &model.HealthFitnessAge{
-			Origin:       model.HealthOrigin{ExportState: state},
-			UserID:       params.UserID,
-			CalendarDate: calDate,
-			FitnessAge:   &age,
-			SourceType:   "garmin",
-		}
+		fa := newFitnessAge(params.UserID, calDate, state, rec.CurrentBioAge)
 		if err := params.DB.UpsertHealthFitnessAge(ctx, fa); err != nil {
 			pos.fail(result, "fitness_age", calDate, err)
 			continue

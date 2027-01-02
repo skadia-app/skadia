@@ -14,11 +14,11 @@ import (
 // The connection of an account to its Garmin account, and what Skadia knows
 // about the entries of Garmin's list beyond what the activities tell.
 //
-// Everything that writes locks in this order: activities, the connection, its
-// entries, the remembered deletions. The one exception is the group of a merged
-// recording, whose activities a deferred trigger locks at the commit; deletions
-// run again if that ends in a deadlock. No lock is held during a request to
-// Garmin.
+// Everything that writes locks in this order: activities, the connection with
+// the state of its health values, its entries, the remembered deletions. The one
+// exception is the group of a merged recording, whose activities a deferred
+// trigger locks at the commit; deletions run again if that ends in a deadlock. No
+// lock is held during a request to Garmin.
 
 var (
 	ErrGarminNotConnected = errors.New("no Garmin account is connected")
@@ -52,8 +52,19 @@ type GarminConnection struct {
 	// Problem tells why the last fetch did not end as planned, empty if it did.
 	Problem       string
 	FetchedAt     *time.Time // the last fetch without a problem
-	NewActivities int        // what the last fetches imported
+	NewActivities int        // what the last fetches with new ones imported
 	Counts        *GarminCounts
+	// Health has the state of every kind, in the order of GarminHealthKinds.
+	Health []GarminHealth
+
+	// Activities tells a fetch that it is time for them, and the fetch notes in
+	// ActivitiesDone that nothing stopped it there.
+	Activities, ActivitiesDone bool
+
+	// countsAnew means that the next new activity is the first after everything
+	// was there.
+	countsAnew   bool
+	storedHealth []GarminHealth // as read
 
 	failures, throttles, keyRejections int
 	toldDone, toldExpiry, toldKey      bool
@@ -63,6 +74,10 @@ type GarminConnection struct {
 // GarminCounts is how many entries of Garmin's list since GarminConnection.Since
 // are there, still missing, failed or left out.
 type GarminCounts struct{ Present, Missing, Failed, Skipped int }
+
+// Began returns the time of the database when the connection was read, for a fetch
+// when it began.
+func (c *GarminConnection) Began() time.Time { return c.now }
 
 // ListedSince is the first day of the period that a selection is about.
 func (c *GarminConnection) ListedSince() time.Time {
@@ -114,6 +129,10 @@ func readGarminConnection(ctx context.Context, q Querier, userID, lock string) (
 	if present != nil {
 		c.Counts = &GarminCounts{*present, *missing, *failed, *skipped}
 	}
+	if c.Health, err = readGarminHealth(ctx, q, userID); err != nil {
+		return nil, err
+	}
+	c.storedHealth = slices.Clone(c.Health)
 	return &c, nil
 }
 
@@ -123,19 +142,33 @@ func (db *DB) GetGarminConnection(ctx context.Context, userID string) (*GarminCo
 }
 
 // CreateGarminConnection stores the key, its expiry, the owner and the period of
-// a new connection. The rest starts with the defaults.
-func (db *DB) CreateGarminConnection(ctx context.Context, userID string, c GarminConnection) error {
-	tag, err := db.Pool.Exec(ctx, `
-		INSERT INTO garmin_connections (user_id, api_key_enc, key_expires_on, garmin_owner_id, since)
-		VALUES ($1, $2, $3, $4, $5) ON CONFLICT (user_id) DO NOTHING`,
-		userID, c.EncryptedKey, c.KeyExpiresOn, c.OwnerID, c.Since)
-	if err != nil {
-		return fmt.Errorf("create Garmin connection: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrGarminConnected
-	}
-	return nil
+// a new connection. The rest starts with the defaults. health has all kinds of
+// health values fetched.
+func (db *DB) CreateGarminConnection(ctx context.Context, userID string, c GarminConnection, health bool) error {
+	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO garmin_connections (user_id, api_key_enc, key_expires_on, garmin_owner_id, since)
+			VALUES ($1, $2, $3, $4, $5) ON CONFLICT (user_id) DO NOTHING`,
+			userID, c.EncryptedKey, c.KeyExpiresOn, c.OwnerID, c.Since)
+		if err != nil {
+			return fmt.Errorf("create Garmin connection: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrGarminConnected
+		}
+		if !health {
+			return nil
+		}
+		created, err := readGarminConnection(ctx, tx, userID, " FOR UPDATE")
+		if err != nil {
+			return err
+		}
+		for _, kind := range GarminHealthKinds {
+			created.SwitchHealth(kind, true)
+		}
+		created.scheduleHealth(created.now)
+		return created.save(ctx, tx, userID)
+	})
 }
 
 // UpdateGarminConnection is an action of the account: change changes the
@@ -180,7 +213,7 @@ func (c *GarminConnection) save(ctx context.Context, tx pgx.Tx, userID string) e
 		c.failures, c.throttles, c.keyRejections, c.toldDone, c.toldExpiry, c.toldKey); err != nil {
 		return fmt.Errorf("save Garmin connection: %w", err)
 	}
-	return nil
+	return c.saveHealth(ctx, tx, userID)
 }
 
 // DeleteGarminConnection forgets the key, the settings and what was still to be
