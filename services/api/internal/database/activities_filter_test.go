@@ -190,7 +190,7 @@ func TestActivityListWithoutLegsToFilter(t *testing.T) {
 }
 
 // These filters look at the listed activity itself, not at its legs or at another
-// device. Only the search also reads the titles of the other devices.
+// device. Only the search and the commute filter also read the other recordings.
 func TestActivityListOwnConditions(t *testing.T) {
 	db := &DB{Pool: testdb.Open(t)}
 	seed := testdb.SeedOutings(t, db.Pool)
@@ -226,6 +226,7 @@ func TestActivityListOwnConditions(t *testing.T) {
 			SELECT id, started_at, started_at + interval '5 minutes', 300, 1000, 200, 0, 'high', `+state+` FROM activities WHERE id = $1`, id[activity])
 	}
 	exec(`UPDATE activities SET is_commute = true, has_gps = true WHERE id = $1`, id["ride"])
+	exec(`INSERT INTO activity_tags (activity_id, tag_id, assigned_by) SELECT $1, id, 'manual' FROM tags WHERE user_id = $2 AND system_code = 'is_commute'`, id["merged"], seed.UserID)
 	exec(`UPDATE activities SET title = 'Evening round' WHERE id = $1`, id["ride"])
 	exec(`UPDATE activities SET title_auto = 'Round trip' WHERE id = $1`, id["merged"])
 
@@ -238,8 +239,9 @@ func TestActivityListOwnConditions(t *testing.T) {
 		filters model.ActivityFilters
 		want    []string
 	}{
-		{"commute", model.ActivityFilters{IsCommute: new(true)}, []string{"ride"}},
-		{"no commute", model.ActivityFilters{IsCommute: new(false)}, others},
+		// By the flag of a second device and of a leg, and by the tag alone.
+		{"commute", model.ActivityFilters{IsCommute: new(true)}, []string{"ride", "skiing", "duathlon", "merged"}},
+		{"no commute", model.ActivityFilters{IsCommute: new(false)}, []string{"triathlon", "partial", "multisport"}},
 		{"GPS", model.ActivityFilters{HasGPS: new(true)}, []string{"ride"}},
 		{"no GPS", model.ActivityFilters{HasGPS: new(false)}, others},
 		{"position", model.ActivityFilters{HasLocation: new(true)}, []string{"ride"}},
@@ -260,5 +262,16 @@ func TestActivityListOwnConditions(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			checkListed(t, db, seed.UserID, id, tt.filters, tt.want...)
 		})
+	}
+
+	// The list names the flag of each row itself, like the detail.
+	page, err := db.ListActivities(t.Context(), seed.UserID, "", 100, "started_at", "desc", model.ActivityFilters{IsCommute: new(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range page.Activities {
+		if a.IsCommute != (a.ID == id["ride"]) {
+			t.Errorf("commute flag of %v: %v", namesOf(id, []string{a.ID}), a.IsCommute)
+		}
 	}
 }

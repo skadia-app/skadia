@@ -244,6 +244,7 @@ func TestOutingFiltersWithoutStatistics(t *testing.T) {
 			SportTypes: []string{"cycling"}, IsIndoor: new(false), ExcludeGear: []uuid.UUID{uuid.New()},
 			IncludeTags: id, ExcludeTags: []uuid.UUID{uuid.New()},
 		},
+		"list without commutes": {IsCommute: new(false)},
 	} {
 		listed := activityListFilter(filters)
 		check(name, "SELECT count(*) FROM activities a WHERE "+listed.ListedSQL(), listed.QueryArgs(f.userID)...)
