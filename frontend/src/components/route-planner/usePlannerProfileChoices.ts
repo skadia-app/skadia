@@ -15,8 +15,18 @@ const BROUTER_PROFILES_FALLBACK: { value: string; labelKey: string }[] = [
   { value: 'shortest', labelKey: 'routePlanner.metadata.brouterProfiles.shortest' },
 ]
 
+export function systemProfileFor(profiles: RoutingProfileEntry[], key: string | undefined) {
+  return profiles.find(p => p.source === 'system' && p.base_profile === key)
+}
+
 export function profileConfigForEntry(entry: RoutingProfileEntry): ProfileConfig {
-  return { profile: entry.base_profile, ...entry.config }
+  return {
+    ...entry.config,
+    profile: entry.base_profile,
+    ...(entry.source !== 'system' && { profile_id: entry.id }),
+    ...(entry.predicates?.length && { predicates: entry.predicates }),
+    ...(entry.modifier_filters && { modifier_filters: entry.modifier_filters }),
+  }
 }
 
 export function usePlannerProfileChoices(enabled = true) {

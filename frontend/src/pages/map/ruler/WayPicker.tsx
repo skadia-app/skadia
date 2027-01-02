@@ -5,6 +5,7 @@ import { DEFAULT_ROUTING_PROFILE, readStoredProfile } from '@/hooks/routePlanner
 import { INITIAL_STATE } from '@/hooks/routePlanner/state'
 import type { useRoutePlanner } from '@/hooks/useRoutePlanner'
 import { deepEqual } from '@/lib/deepEqual'
+import { routingValues } from '@/lib/routingProfiles'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { PROFILE_LABELS, PROFILE_ORDER } from '@/lib/profileLabels'
 import type { WayProfile } from './types'
@@ -37,7 +38,7 @@ function profileChoices(
       })
     }
     for (const entry of customBadRouterProfiles) {
-      const profile = { engine: 'badrouter', config: profileConfigForEntry(entry) } as const
+      const profile = { engine: 'badrouter', config: routingValues(profileConfigForEntry(entry)) } as const
       if (isUsable(profile)) choices.push({ id: `custom:${entry.id}`, profile, label: entry.name })
     }
   }
@@ -77,7 +78,7 @@ export function useWayChoices(planner: ReturnType<typeof useRoutePlanner>, activ
     () =>
       engine === 'brouter'
         ? { engine, name }
-        : { engine, config: active ? structuredClone(config) : { profile: stored } },
+        : { engine, config: active ? structuredClone(routingValues(config)) : { profile: stored } },
     [active, config, engine, name, stored],
   )
 

@@ -51,7 +51,7 @@ export function serializeRouteStats(stats: RouteStats): Record<string, unknown> 
 }
 
 export function deserializeRouteStats(enrichment: Record<string, unknown> | null | undefined): RouteStats | null {
-  if (enrichment?.enrichment_version !== 1) return null
+  if (enrichment?.enrichment_version !== 1 || !enrichmentKeys.some(key => key in enrichment)) return null
   return { ...enrichmentFields(enrichment), coordinates: [] }
 }
 

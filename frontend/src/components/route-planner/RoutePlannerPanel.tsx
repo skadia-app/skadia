@@ -7,7 +7,13 @@ import type { RouteWaypoint, RouteSegment, PlannedRoute } from '@/api/routes'
 import { useToast } from '@/lib/toast'
 import { useModal } from '@/lib/modal'
 import type { ProfileConfig } from '@/lib/routingProfiles'
-import { effectiveProfile, withProfileValue } from '@/lib/routingProfiles'
+import {
+  effectiveProfile,
+  routingValues,
+  sameProfile,
+  SNAP_DISTANCE_LIMITS,
+  withProfileValue,
+} from '@/lib/routingProfiles'
 import { useRoutingProfileDefaults } from '@/hooks/useRoutingProfileDefaults'
 import { extractElevationProfile, isDrawn } from '@/hooks/routePlanner/geometry'
 import { isGpxOriginal, segmentLengthM } from '@/hooks/routePlanner/routeAxis'
@@ -18,7 +24,12 @@ import type { GpxSaveBlockReason } from '@/hooks/routePlanner/routePayload'
 import ProfileEditor from './ProfileEditor'
 import RouteFailureNotice from './RouteFailureNotice'
 import { useSliderValue } from './useSliderValue'
-import { profileConfigForEntry, ROUTING_PROFILES_QUERY_KEY, usePlannerProfileChoices } from './usePlannerProfileChoices'
+import {
+  profileConfigForEntry,
+  ROUTING_PROFILES_QUERY_KEY,
+  systemProfileFor,
+  usePlannerProfileChoices,
+} from './usePlannerProfileChoices'
 import { UndoRedoButtons, type UndoControls } from '@/components/shared/UndoRedoButtons'
 import {
   createProfile,
@@ -220,7 +231,7 @@ export function buildCreateProfilePayload(
   profileConfig: ProfileConfig,
   currentBadRouterEntry?: RoutingProfileEntry,
 ) {
-  const config = { ...profileConfig } as Record<string, unknown>
+  const config = { ...routingValues(profileConfig) }
   const baseProfile = profileConfig.profile
   const predicates = profileConfig.predicates?.length ? profileConfig.predicates : currentBadRouterEntry?.predicates
   const modifierFilters = profileConfig.modifier_filters ?? currentBadRouterEntry?.modifier_filters ?? {}
@@ -238,7 +249,7 @@ export function buildCreateProfilePayload(
   return {
     name,
     base_profile: baseProfile,
-    sport_types: currentBadRouterEntry?.sport_types ?? profileConfig.sport_types ?? [],
+    sport_types: profileConfig.sport_types ?? currentBadRouterEntry?.sport_types ?? [],
     config,
   }
 }
@@ -248,6 +259,7 @@ export interface RoutePlannerPanelProps {
   waypoints: RouteWaypoint[]
   segments: RouteSegment[]
   profileConfig: ProfileConfig
+  substituteProfile?: boolean
   showHeatmap: boolean
   // Routing engine
   routingEngine: 'badrouter' | 'brouter'
@@ -315,10 +327,72 @@ function useSaveHints({
   return { gpxBlockMessage, saveHint }
 }
 
+function useProfileSelection(
+  profileConfig: ProfileConfig,
+  routingEngine: RoutePlannerPanelProps['routingEngine'],
+  badRouterAvailable: boolean,
+) {
+  const { badRouterProfiles, customBadRouterProfiles, brouterOptions } = usePlannerProfileChoices()
+
+  const selectedEntry = customBadRouterProfiles.find(p => p.id === profileConfig.profile_id)
+  const currentBadRouterEntry = selectedEntry ?? systemProfileFor(badRouterProfiles, profileConfig.profile)
+
+  const { data: profileDefaults } = useRoutingProfileDefaults(profileConfig.profile, badRouterAvailable)
+  const adjusted =
+    selectedEntry &&
+    !sameProfile(routingValues(profileConfig), routingValues(profileConfigForEntry(selectedEntry)), profileDefaults)
+  const canSaveProfile = Boolean(
+    profileDefaults && (currentBadRouterEntry || profileConfig.predicates?.length || profileConfig.sport_types?.length),
+  )
+  return {
+    showProfileEditor: routingEngine === 'badrouter' && badRouterAvailable,
+    customBadRouterProfiles,
+    brouterOptions,
+    selectedEntry,
+    currentBadRouterEntry,
+    profileDefaults,
+    adjusted,
+    canSaveProfile,
+  }
+}
+
+function CustomProfileButton({
+  entry,
+  selected,
+  adjusted,
+  onSelect,
+}: {
+  entry: RoutingProfileEntry
+  selected: boolean
+  adjusted?: boolean
+  onSelect: (entry: RoutingProfileEntry) => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <button
+      aria-pressed={selected}
+      onClick={() => onSelect(entry)}
+      className={`flex-1 text-left px-2 py-1 rounded text-xs transition-colors cursor-pointer truncate ${
+        selected
+          ? 'bg-accent-DEFAULT/10 text-accent-DEFAULT font-medium'
+          : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+      }`}
+      title={entry.name}
+    >
+      {entry.name}
+      {selected && adjusted && <span className="ml-1">({t('routePlanner.panel.adjustedProfile')})</span>}
+      {entry.source === 'filesystem' && (
+        <span className="ml-1 text-[9px] text-neutral-400 dark:text-neutral-500">(fs)</span>
+      )}
+    </button>
+  )
+}
+
 export default function RoutePlannerPanel({
   waypoints,
   segments,
   profileConfig,
+  substituteProfile,
   showHeatmap,
   routingEngine,
   brouterProfile,
@@ -365,19 +439,22 @@ export default function RoutePlannerPanel({
   const [saveProfileName, setSaveProfileName] = useState('')
   const importInputRef = useRef<HTMLInputElement | null>(null)
 
-  const showProfileEditor = routingEngine === 'badrouter' && badRouterAvailable
+  const {
+    showProfileEditor,
+    customBadRouterProfiles,
+    brouterOptions,
+    selectedEntry,
+    currentBadRouterEntry,
+    profileDefaults,
+    adjusted,
+    canSaveProfile,
+  } = useProfileSelection(profileConfig, routingEngine, badRouterAvailable)
   useLayoutEffect(() => {
     if (!showProfileEditor || !showSaveDialog) return
     onProfileDialogChange?.(true)
     return () => onProfileDialogChange?.(false)
   }, [showProfileEditor, showSaveDialog, onProfileDialogChange])
 
-  const { badRouterProfiles, customBadRouterProfiles, brouterOptions } = usePlannerProfileChoices()
-
-  // Current BadRouter profile entry from API (for defaults reset and delete)
-  const currentBadRouterEntry = badRouterProfiles.find(p => p.name === profileConfig.profile)
-
-  const { data: profileDefaults } = useRoutingProfileDefaults(profileConfig.profile, badRouterAvailable)
   const snapThreshold = useSliderValue(effectiveProfile(profileConfig, profileDefaults).snap_threshold_m!, value =>
     onProfileChange(withProfileValue(profileConfig, 'snap_threshold_m', value, profileDefaults)),
   )
@@ -421,7 +498,7 @@ export default function RoutePlannerPanel({
 
   function handleSaveProfile() {
     const name = saveProfileName.trim()
-    if (!badRouterAvailable || !name || !profileDefaults) return
+    if (!badRouterAvailable || !name || !canSaveProfile) return
     // A saved profile holds all values, so later changes of the defaults do not affect it.
     const config = effectiveProfile(profileConfig, profileDefaults)
     createMutation.mutate(buildCreateProfilePayload(name, config, currentBadRouterEntry))
@@ -630,6 +707,11 @@ export default function RoutePlannerPanel({
             </div>
           </div>
 
+          {substituteProfile && (
+            <p role="status" className="px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+              {t('routePlanner.panel.substituteProfile')}
+            </p>
+          )}
           {/* Profile editor (BadRouter) or BRouter profile selector */}
           {showProfileEditor ? (
             <>
@@ -680,7 +762,7 @@ export default function RoutePlannerPanel({
                       {t('routePlanner.panel.resetToDefault')}
                     </DropdownMenuItem>
                     <DropdownMenuItem
-                      disabled={!profileDefaults}
+                      disabled={!canSaveProfile}
                       onClick={() => {
                         setSaveProfileName('')
                         setShowSaveDialog(true)
@@ -728,21 +810,12 @@ export default function RoutePlannerPanel({
                   <div className="space-y-1">
                     {customBadRouterProfiles.map(p => (
                       <div key={p.id} className="flex items-center gap-1.5">
-                        <button
-                          onClick={() => handleSelectProfile(p)}
-                          className={`flex-1 text-left px-2 py-1 rounded text-xs transition-colors cursor-pointer truncate ${
-                            profileConfig.profile === p.base_profile &&
-                            !badRouterProfiles.find(s => s.source === 'system' && s.name === profileConfig.profile)
-                              ? 'bg-accent-DEFAULT/10 text-accent-DEFAULT font-medium'
-                              : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
-                          }`}
-                          title={p.name}
-                        >
-                          {p.name}
-                          {p.source === 'filesystem' && (
-                            <span className="ml-1 text-[9px] text-neutral-400 dark:text-neutral-500">(fs)</span>
-                          )}
-                        </button>
+                        <CustomProfileButton
+                          entry={p}
+                          selected={selectedEntry === p}
+                          adjusted={adjusted}
+                          onSelect={handleSelectProfile}
+                        />
                         {/* Export */}
                         <button
                           onClick={() => void handleExportProfile(p.id, p.name)}
@@ -819,7 +892,7 @@ export default function RoutePlannerPanel({
                     />
                     <button
                       onClick={handleSaveProfile}
-                      disabled={!saveProfileName.trim() || !profileDefaults || createMutation.isPending}
+                      disabled={!saveProfileName.trim() || !canSaveProfile || createMutation.isPending}
                       className="px-2.5 py-1.5 rounded-md bg-accent-DEFAULT text-white text-xs font-medium hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
                     >
                       OK
@@ -846,8 +919,7 @@ export default function RoutePlannerPanel({
                   </div>
                   <input
                     type="range"
-                    min={10}
-                    max={500}
+                    {...SNAP_DISTANCE_LIMITS}
                     step={10}
                     value={snapThreshold.value}
                     {...snapThreshold.handlers}

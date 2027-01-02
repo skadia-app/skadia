@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { RouteSegment, RouteSuggestion, RouteWaypoint } from '@/api/routes'
-import { loadedProfileDefaults } from '@/hooks/useRoutingProfileDefaults'
+import { alreadySelectedProfile } from '@/hooks/useRoutingProfileDefaults'
 import type { RoutingEngine, SegmentKey, useRoutePlanner } from '@/hooks/useRoutePlanner'
 import { adjacentOriginals, findOriginalVertexAt, originalReplacementDecision } from '@/hooks/routePlanner/gpxOriginal'
 import { legKey, legKeys } from '@/hooks/routePlanner/legWork'
@@ -9,7 +9,7 @@ import { isGpxOriginal, segmentCoordinates, segmentLengthM } from '@/hooks/route
 import { segmentKey } from '@/hooks/routePlanner/stats'
 import { joinLegs } from '@/hooks/routePlanner/waypointLegs'
 import { gpxPosition, samePlace } from '@/lib/gpx/lines'
-import { sameProfile, type ProfileConfig } from '@/lib/routingProfiles'
+import type { ProfileConfig } from '@/lib/routingProfiles'
 
 export type OriginalPrompt =
   | {
@@ -189,7 +189,7 @@ export function useOriginalProtection(planner: ReturnType<typeof useRoutePlanner
   const setProfileAndRecalculate = useCallback(
     (config: ProfileConfig) => {
       const current = planner.profile.config
-      if (sameProfile(config, current, loadedProfileDefaults(queryClient, current.profile))) return
+      if (alreadySelectedProfile(queryClient, current, config, planner.use.profile === '')) return
       const affected = planner.segments.filter(isGpxOriginal)
       if (!affected.length) {
         planner.profile.setAndRecalculate(config)
@@ -202,7 +202,7 @@ export function useOriginalProtection(planner: ReturnType<typeof useRoutePlanner
 
   const setBrouterProfile = useCallback(
     (profile: string) => {
-      if (planner.brouterProfile === profile) return
+      if (planner.use.profile && planner.brouterProfile === profile) return
       const wouldRecalc = planner.routingEngine === 'brouter' && planner.waypoints.length >= 2
       const affected = wouldRecalc ? planner.segments.filter(isGpxOriginal) : []
       if (!affected.length) {

@@ -19,6 +19,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/dbaccount"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb/strict"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 func suggestionRequest(change func(*RouteSuggestionRequest)) RouteSuggestionRequest {
@@ -423,5 +424,47 @@ func TestSuggestRoutesForUserColdCapabilities(t *testing.T) {
 	ctx := dbaccount.AsReadOnly(dbaccount.As(t.Context(), user))
 	if _, err := h.SuggestRoutesForUser(ctx, user, RouteSuggestionRequest{}); err == nil || pool.Stat().AcquireCount() == 0 {
 		t.Fatalf("expected a fresh capability check without a loaded graph: %v", err)
+	}
+}
+
+func TestSuggestionProfileID(t *testing.T) {
+	owner := fusionTestPool(t)
+	user, other := insertTestUser(t, owner), insertTestUser(t, owner)
+	pool, accounts := strict.Open(t)
+	h := newTestRoutingHandler(t).Handler
+	h.DB = &database.DB{Pool: pool, Accounts: accounts}
+	ctx := dbaccount.As(t.Context(), user)
+	p, err := h.DB.CreateRoutingProfile(ctx, user, "mtb", "hiking", routing.DefaultPredicates("hiking"), sport.ModifierFilters{}, []byte(`{"turn_cost":12}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var req RouteSuggestionRequest
+	if err := json.Unmarshal([]byte(`{"profile_id":"`+p.ID+`","sport_type":"hiking"}`), &req); err != nil {
+		t.Fatal(err)
+	}
+	got, err := h.suggestionProfile(ctx, user, req)
+	if err != nil || got.Profile != "hiking" || got.TurnCost == nil || *got.TurnCost != 12 {
+		t.Errorf("id lookup: %+v, %v", got, err)
+	}
+	req.ProfileSportOverride = true
+	if _, err := h.suggestionProfile(dbaccount.As(t.Context(), other), other, req); err == nil {
+		t.Fatal("foreign profile accepted")
+	}
+}
+
+func TestSuggestedProfileSettings(t *testing.T) {
+	h := newTestRoutingHandler(t).Handler
+	req := suggestionRequest(nil)
+	if err := json.Unmarshal([]byte(`{"profile_config":{"profile":"hiking","turn_cost":9},"max_sac_scale":1}`), &req); err != nil {
+		t.Fatal(err)
+	}
+	for _, suggestion := range mustSuggest(t, h, "", req).Suggestions {
+		raw, err := json.Marshal(suggestion)
+		var result struct {
+			Config routing.ProfileConfig `json:"profile_config"`
+		}
+		if err != nil || json.Unmarshal(raw, &result) != nil || result.Config.TurnCost == nil || *result.Config.TurnCost != 9 || result.Config.MaxSacScale == nil || *result.Config.MaxSacScale != 1 {
+			t.Fatalf("suggestion config: %+v", result.Config)
+		}
 	}
 }

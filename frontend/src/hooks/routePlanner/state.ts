@@ -1,7 +1,7 @@
 import { useCallback } from 'react'
 import type { PlannedRoute, RouteWaypoint, RouteSegment } from '@/api/routes'
 import { useEditHistory } from '@/hooks/useEditHistory'
-import type { ProfileConfig } from '@/lib/routingProfiles'
+import { readProfileConfig, profileSnapshot, type ProfileConfig } from '@/lib/routingProfiles'
 import {
   brouterProfileForRoute,
   profileNameForRoute,
@@ -38,6 +38,8 @@ export interface RoutePlannerState {
   segments: RouteSegment[]
   /** Built-in profile with the values the user has changed. The server adds the others. */
   profileConfig: ProfileConfig
+  /** Identity of the existing line in this history step. Saving rebinds loadedRoute in every step. */
+  lineProfile?: { profile: string; routing_engine: RoutingEngine | null; routing_profile?: unknown }
   sportType: string
   subType: string | null
   isElectric: boolean
@@ -181,9 +183,18 @@ export function routeProfiles(route: PlannedRoute) {
     !route.routing_engine && route.segments.some(isGpxOriginal)
       ? brouterProfileForRoute({ routing_engine: 'brouter', profile })
       : brouterProfileForRoute(route)
+  const stored = route.enrichment?.routing_profile
   const substitute = !isRoutingProfile(route.profile?.trim())
+  const config = !substitute && route.routing_engine !== 'brouter' ? readProfileConfig(stored, profile) : undefined
   return {
-    profileConfig: { profile },
+    profileConfig: config ?? { profile },
+    lineProfile: route.segments.every(isGpxOriginal)
+      ? undefined
+      : {
+          profile: route.profile,
+          routing_engine: route.routing_engine ?? null,
+          routing_profile: stored,
+        },
     substituteProfiles: {
       badrouter: substitute,
       brouter: route.routing_engine === 'brouter' ? !brouterProfile : substitute,
@@ -193,12 +204,12 @@ export function routeProfiles(route: PlannedRoute) {
 }
 
 /** What the planner takes from the route it edits, after loading and after saving it. */
-export function savedRouteState(route: PlannedRoute) {
+export function savedRouteState(route: PlannedRoute, currentRevision = false) {
   return {
     loadedRoute: route,
     gpxDraft: null,
     ...sportOf(route),
-    ...(!route.routing_engine && route.segments.some(isGpxOriginal) && routeProfiles(route)),
+    ...(currentRevision && !route.routing_engine && route.segments.some(isGpxOriginal) && routeProfiles(route)),
   } satisfies Partial<RoutePlannerState>
 }
 
@@ -214,6 +225,19 @@ export function sportOf(route: PlannedRoute) {
   } satisfies Partial<RoutePlannerState>
 }
 
+type ProfileSelection = Pick<RoutePlannerState, 'routingEngine' | 'profileConfig' | 'brouterProfile'>
+
+function plannerProfileKey(s: ProfileSelection) {
+  return s.routingEngine === 'brouter' ? s.brouterProfile : s.profileConfig.profile
+}
+
+export function plannerProfile(s: ProfileSelection) {
+  const routing_engine = s.routingEngine
+  const profile = plannerProfileKey(s)
+  if (routing_engine === 'brouter') return { profile, routing_engine }
+  return { profile, routing_engine, routing_profile: profileSnapshot(s.profileConfig) }
+}
+
 /** What the planned route is used for, as far as it is known. */
 export interface RouteUse {
   routing_engine: RoutingEngine
@@ -224,10 +248,9 @@ export interface RouteUse {
 }
 
 export function routeUse(s: RoutePlannerState): RouteUse {
-  const profile = s.routingEngine === 'brouter' ? s.brouterProfile : s.profileConfig.profile
   return {
     routing_engine: s.routingEngine,
-    profile: s.substituteProfiles[s.routingEngine] ? '' : profile,
+    profile: s.substituteProfiles[s.routingEngine] ? '' : plannerProfileKey(s),
     sport_type: s.hasOwnSport ? s.sportType : '',
   }
 }

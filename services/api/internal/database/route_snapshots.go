@@ -1,6 +1,7 @@
 package database
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,6 +14,27 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
+// Only the owner needs the planner settings. Keep them out of the
+// publication snapshot and its hash, including when there are no way details.
+func publicationEnrichment(raw json.RawMessage) (json.RawMessage, error) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || raw[0] != '{' {
+		return raw, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	if _, ok := fields["routing_profile"]; !ok {
+		return raw, nil
+	}
+	delete(fields, "routing_profile")
+	if len(fields) == 0 || len(fields) == 1 && fields["enrichment_version"] != nil {
+		return nil, nil
+	}
+	return json.Marshal(fields)
+}
+
 func (db *DB) CreatePlannedRouteSnapshot(ctx context.Context, input model.CreatePlannedRouteSnapshotInput) (*model.PlannedRouteSnapshot, error) {
 	route, err := db.GetRoute(ctx, input.RouteID, input.UserID)
 	if err != nil {
@@ -22,6 +44,10 @@ func (db *DB) CreatePlannedRouteSnapshot(ctx context.Context, input model.Create
 		return nil, ErrVersionMismatch
 	}
 
+	route.Enrichment, err = publicationEnrichment(route.Enrichment)
+	if err != nil {
+		return nil, fmt.Errorf("prepare route snapshot enrichment: %w", err)
+	}
 	waypointsJSON, err := json.Marshal(route.Waypoints)
 	if err != nil {
 		return nil, fmt.Errorf("marshal route snapshot waypoints: %w", err)

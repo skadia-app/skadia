@@ -2927,6 +2927,7 @@
       "sport": "Sport",
       "routingProfile": "Profil de routage",
       "noProfiles": "Aucun profil trouvé pour ce sport",
+      "plannerSettings": "Réglages actuels du planificateur",
       "customProfile": "profil personnalisé",
       "profileDecision": {
         "noSubtype": "Cette sélection d'itinéraire n'a pas de sous-type Cycling spécifique.",
@@ -3107,6 +3108,8 @@
       "brouterProfiles": {
         "trekkingBike": "Trekking (vélo)"
       },
+      "adjustedProfile": "modifié",
+      "substituteProfile": "Aucun profil connu n’est enregistré pour cet itinéraire. Si tu recalcules l’itinéraire, le planificateur utilisera et enregistrera le profil affiché.",
       "profileSaved": "Profil enregistré",
       "profileSaveFailed": "Échec de l'enregistrement du profil",
       "profileDeleted": "Profil supprimé",

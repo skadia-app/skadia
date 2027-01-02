@@ -38,6 +38,25 @@ describe('GPX originals in the route planner', () => {
     )
   })
 
+  it.each([false, true])('preserves stored settings when renaming an original (mixed: %s)', async mixed => {
+    const { updateRoute } = await import('@/api/routes')
+    const { result } = await renderReady()
+    const route = gpxRoute(mixed)
+    if (mixed) {
+      const leg = route.segments[1]
+      const distances = cumulativeDistancesM(leg.geometry!.coordinates)
+      leg.distance_m = distances.at(-1)!
+      leg.elevation_profile = distances.map(dist_m => ({ dist_m, ele_m: 50 }))
+    }
+    const stored = { profile: route.profile, max_sac_scale: 1, future: true }
+    route.enrichment = { enrichment_version: 1, routing_profile: stored }
+    act(() => result.current.loadRoute(route))
+    await act(async () => {
+      await result.current.profile.saveRouteAsync({ name: 'Walk' })
+    })
+    expect(vi.mocked(updateRoute).mock.lastCall?.[1].enrichment?.routing_profile).toEqual(stored)
+  })
+
   it.each(['loadRoute', 'loadRouteDraft'] as const)('keeps an all-null original idle on %s', async load => {
     const { result } = await renderReady()
     const requests = await holdRequests()

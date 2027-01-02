@@ -116,7 +116,7 @@ export function useRouteSaving(
           ...s,
           ...geometryAfterSave(s, rev, route),
           gpxSaveScope,
-          ...savedRouteState(route),
+          ...savedRouteState(route, rev === expectedRevision),
           savedRevision: expectedRevision,
         }
         if (rev !== expectedRevision) return next
@@ -292,7 +292,7 @@ export function useRouteSaving(
         // Undo after saving a replacement must never re-invent removed original markings.
         const geometry = hadOriginals ? geometryAfterSave(s, revision, saved) : {}
         // The sport can be chosen while saving, and the server may complete it.
-        const next = { ...s, ...geometry, ...savedRouteState(saved), savedRevision }
+        const next = { ...s, ...geometry, ...savedRouteState(saved, revision === savedRevision), savedRevision }
         if (revision !== savedRevision) return next
         return {
           ...next,

@@ -2927,6 +2927,7 @@
       "sport": "Sport",
       "routingProfile": "Routing profile",
       "noProfiles": "No profiles found for this sport",
+      "plannerSettings": "Current planner settings",
       "customProfile": "custom profile",
       "profileDecision": {
         "noSubtype": "This route selection has no specific Cycling subtype.",
@@ -3107,6 +3108,8 @@
       "brouterProfiles": {
         "trekkingBike": "Trekking (bike)"
       },
+      "adjustedProfile": "adjusted",
+      "substituteProfile": "This route has no saved profile the planner recognizes. If you recalculate the route, the planner will use and save the profile shown.",
       "profileSaved": "Profile saved",
       "profileSaveFailed": "Profile save failed",
       "profileDeleted": "Profile deleted",

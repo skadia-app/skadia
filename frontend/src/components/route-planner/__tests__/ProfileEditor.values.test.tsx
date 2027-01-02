@@ -1,10 +1,11 @@
 import '@testing-library/jest-dom/vitest'
+import { readFileSync } from 'node:fs'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { getProfileDefaults, type ProfileDefaultsResponse } from '@/api/routes'
-import type { ProfileConfig } from '@/lib/routingProfiles'
+import { FIELD_METADATA, SNAP_DISTANCE_LIMITS, WAY_COST_LIMITS, type ProfileConfig } from '@/lib/routingProfiles'
 import ProfileEditor from '../ProfileEditor'
 
 vi.mock('@/api/routes', () => ({ getProfileDefaults: vi.fn() }))
@@ -81,6 +82,23 @@ describe('ProfileEditor values', () => {
   beforeEach(() => {
     vi.mocked(getProfileDefaults).mockReset()
     vi.mocked(getProfileDefaults).mockResolvedValue(defaults)
+  })
+
+  it('uses the bounds exercised by the API validation tests', () => {
+    // The API test asserts each exact field name and range at both boundaries.
+    const source = readFileSync('../services/api/internal/routing/profile_validate_bounds_test.go', 'utf8')
+    const ranges = source.matchAll(/"(\w+) %[^"]+ out of range \[([\d.]+), ([\d.]+)\]"/g)
+    const bounds = Object.fromEntries(
+      Array.from(ranges, ([, key, min, max]) => [key, { min: Number(min), max: Number(max) }]),
+    )
+    for (const field of FIELD_METADATA) {
+      // The API accepts any trail visibility value.
+      if (field.type === 'boolean' || field.key === 'max_trail_visibility' || field.key === 'trail_visibility_penalty')
+        continue
+      expect(bounds[field.key], field.key).toEqual({ min: field.min, max: field.max })
+    }
+    for (const key of WAY_COSTS) expect(bounds[key], key).toEqual(WAY_COST_LIMITS)
+    expect(bounds.snap_threshold_m).toEqual(SNAP_DISTANCE_LIMITS)
   })
 
   it('selects a profile once and shows its defaults when they arrive', async () => {
@@ -164,6 +182,19 @@ describe('ProfileEditor values', () => {
     expect(slider).toHaveValue('11')
     fireEvent.pointerUp(slider)
     expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [/Höhe/, UPHILL, 'uphill_cost', 200],
+    [/Wegekosten/, 'Pfad', 'path_cost', 50],
+  ] as const)('limits typed %s values to the accepted maximum', async (section, label, key, max) => {
+    const { onChange } = renderEditor()
+    const { number, row } = await field(section, label)
+    fireEvent.click(number())
+    const input = within(row).getByRole('spinbutton')
+    fireEvent.change(input, { target: { value: '301' } })
+    fireEvent.blur(input)
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ profile: 'hiking', [key]: max })
   })
 
   it('reports a typed number only after an edit', async () => {

@@ -1,3 +1,4 @@
+import { routingValues } from '@/lib/routingProfiles'
 import { useCallback, useEffect, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { computeInternalRoute, computeRoute, type Capabilities, type RouteWaypoint } from '@/api/routes'
@@ -16,7 +17,7 @@ const MAX_REQUESTS = 2
 function requestLeg(s: RoutePlannerState, from: RouteWaypoint, to: RouteWaypoint, signal: AbortSignal) {
   return s.routingEngine === 'brouter'
     ? computeRoute([from.latlng, to.latlng], s.brouterProfile, signal)
-    : computeInternalRoute(from.latlng, to.latlng, s.profileConfig, undefined, signal)
+    : computeInternalRoute(from.latlng, to.latlng, routingValues(s.profileConfig), undefined, signal)
 }
 
 type Requests = Map<symbol, AbortController>

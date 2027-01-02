@@ -4,6 +4,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import RouteSuggestionDialog from '../RouteSuggestionDialog'
 import { ToastProvider } from '@/lib/toast'
+import { fetchAllProfiles } from '@/api/routingProfiles'
+import type { ProfileConfig } from '@/lib/routingProfiles'
 import { suggestRoute } from '@/api/routes'
 
 const mockUserPrefs = vi.hoisted((): { locale: string; units: 'metric' | 'imperial' } => ({
@@ -39,14 +41,14 @@ vi.mock('@/api/routes', () => ({
 
 const mockSuggestRoute = suggestRoute as ReturnType<typeof vi.fn>
 
-function renderDialog() {
+function renderDialog(plannerProfile?: ProfileConfig) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   return render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
-        <RouteSuggestionDialog start={[10, 48]} onClose={vi.fn()} onResult={vi.fn()} />
+        <RouteSuggestionDialog plannerProfile={plannerProfile} start={[10, 48]} onClose={vi.fn()} onResult={vi.fn()} />
       </ToastProvider>
     </QueryClientProvider>,
   )
@@ -63,6 +65,61 @@ describe('RouteSuggestionDialog modifier controls', () => {
     mockUserPrefs.locale = 'de'
     mockUserPrefs.units = 'metric'
     mockSuggestRoute.mockClear()
+  })
+
+  it.each([
+    ['mtb', 'mountain'],
+    ['gravel', 'gravel_cycling'],
+  ])('takes the subtype from the %s base profile once loaded', async (profile, sub_type) => {
+    const base = (await fetchAllProfiles()).profiles[0]
+    vi.mocked(fetchAllProfiles).mockResolvedValueOnce({
+      profiles: [{ ...base, base_profile: profile, predicates: [{ sport: 'cycling', sub_type }] }],
+    })
+    renderDialog({ profile })
+    await clickSubmit()
+    await waitFor(() => expect(mockSuggestRoute).toHaveBeenCalledWith(expect.objectContaining({ profile, sub_type })))
+  })
+
+  it.each([
+    { sport_types: ['running'], predicates: undefined, sub_type: undefined },
+    { sport_types: ['running'], predicates: [], sub_type: undefined },
+    { sport_types: ['cycling'], predicates: [{ sport: 'running', sub_type: 'trail' }], sub_type: 'trail' },
+  ])('prefers the saved sport mapping over the cycling base (%j)', async ({ sport_types, predicates, sub_type }) => {
+    const profile_config = { profile: 'trekking', sport_types, ...(predicates && { predicates }) }
+    renderDialog(profile_config)
+    await clickSubmit()
+    await waitFor(() =>
+      expect(mockSuggestRoute).toHaveBeenCalledWith(
+        expect.objectContaining({ sport_type: 'running', sub_type, profile_config }),
+      ),
+    )
+  })
+
+  it('sends the selected ID instead of resolving a custom name as a system key', async () => {
+    const base = (await fetchAllProfiles()).profiles[0]
+    vi.mocked(fetchAllProfiles).mockResolvedValueOnce({
+      profiles: [base, { ...base, id: 'second', source: 'user', editable: true }],
+    })
+    renderDialog()
+    const select = await screen.findByRole('combobox', { name: /Routing-Profil/ })
+    fireEvent.change(select, { target: { value: 'second' } })
+    await clickSubmit()
+    await waitFor(() =>
+      expect(mockSuggestRoute).toHaveBeenCalledWith(expect.objectContaining({ profile_id: 'second' })),
+    )
+  })
+
+  it('can suggest with the planner settings after the catalogue entry is gone', async () => {
+    renderDialog({ profile: 'trekking', profile_id: 'gone', turn_cost: 13 })
+    await clickSubmit()
+    await waitFor(() =>
+      expect(mockSuggestRoute).toHaveBeenCalledWith(
+        expect.objectContaining({
+          profile: 'trekking',
+          profile_config: { profile: 'trekking', turn_cost: 13 },
+        }),
+      ),
+    )
   })
 
   it('hides non-routing modifiers from the normal suggestion form', () => {

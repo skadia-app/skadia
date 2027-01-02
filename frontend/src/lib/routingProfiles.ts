@@ -1,3 +1,5 @@
+import { isRecord } from '@/lib/isRecord'
+import { modifierKeysForCapability } from '@/lib/sportModifiers'
 import type { ProfileDefaultsResponse } from '@/api/routes'
 import type { ModifierFilters, SportPredicate } from '@/lib/sportPredicates'
 
@@ -5,6 +7,8 @@ import type { ModifierFilters, SportPredicate } from '@/lib/sportPredicates'
 
 export interface ProfileConfig {
   profile: string
+  /** Selection only. Calculations always use the accompanying values. */
+  profile_id?: string
   sport_types?: string[]
   predicates?: SportPredicate[]
   modifier_filters?: ModifierFilters
@@ -72,6 +76,10 @@ export interface FieldMeta {
   section: FieldSection
   hint?: true
 }
+
+// Typed way costs can go beyond the range of the slider.
+export const WAY_COST_LIMITS = { min: 0.5, max: 50 }
+export const SNAP_DISTANCE_LIMITS = { min: 10, max: 500 }
 
 export const FIELD_METADATA: FieldMeta[] = [
   // Elevation
@@ -391,13 +399,68 @@ const boolKeys: (keyof ProfileDefaultsResponse & keyof ProfileConfig)[] = [
 const scalarKeys = [...numericKeys, ...boolKeys]
 
 /** Validate the type of a stored override, including options without editor sliders. */
-export function validProfileScalar(key: string, value: unknown) {
+function validProfileScalar(key: string, value: unknown) {
   if (boolKeys.some(k => k === key)) return typeof value === 'boolean'
   if (!numericKeys.some(k => k === key)) return false
   // Manual profile edits can exceed slider maxima. Preserve the actual request.
   return FIELD_METADATA.find(field => field.key === key)?.type === 'int'
     ? Number.isInteger(value)
     : Number.isFinite(value)
+}
+
+const modifiers = new Set<string>(modifierKeysForCapability('modifier_filter'))
+
+function named(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+function validPredicate(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    named(value.sport) &&
+    (value.sub_type === undefined || typeof value.sub_type === 'string') &&
+    Object.keys(value).every(key => key === 'sport' || key === 'sub_type')
+  )
+}
+
+function validOption(key: string, value: unknown): boolean {
+  // Full profiles may include the imported name. Unset editor fields are omitted in JSON.
+  if (value === undefined) return true
+  if (key === 'profile' || key === 'name' || key === 'profile_id') return named(value)
+  if (key === 'sport_types') return Array.isArray(value) && value.every(named)
+  if (key === 'predicates') return Array.isArray(value) && value.every(validPredicate)
+  if (key === 'modifier_filters')
+    return isRecord(value) && Object.entries(value).every(([k, v]) => modifiers.has(k) && typeof v === 'boolean')
+  return validProfileScalar(key, value)
+}
+
+export function validProfileConfig(config: unknown): config is ProfileConfig {
+  return (
+    isRecord(config) &&
+    named(config.profile) &&
+    Object.entries(config).every(([key, option]) => validOption(key, option))
+  )
+}
+
+/** Other versions may store more options. Keep their raw copy on the line and
+ * send only the individual settings this client knows how to use. */
+export function readProfileConfig(raw: unknown, profile: string): ProfileConfig | undefined {
+  if (!isRecord(raw) || raw.profile !== profile) return undefined
+  const options = Object.entries(raw).filter(([key, value]) => key !== 'name' && validOption(key, value))
+  return { ...Object.fromEntries(options), profile }
+}
+
+/** The router takes the values, never a catalogue reference or display name. */
+export function routingValues(config: ProfileConfig & { name?: string }): ProfileConfig {
+  const { profile_id: _id, name: _name, ...values } = config
+  return { ...Object.fromEntries(Object.entries(values).filter(([, value]) => value != null)), profile: config.profile }
+}
+
+/** A plain built-in profile needs only its key. Keep the selection alongside any overrides. */
+export function profileSnapshot(config: ProfileConfig): ProfileConfig | undefined {
+  const values = routingValues(config)
+  if (config.profile_id) return { ...values, profile_id: config.profile_id }
+  return Object.keys(values).length > 1 ? values : undefined
 }
 
 /** Convert a server ProfileDefaultsResponse into a ProfileConfig. */

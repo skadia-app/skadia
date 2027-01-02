@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
 import { clearETagCache } from '@/api/client'
 import type { PlannedRoute } from '@/api/routes'
+import type { RoutingProfileEntry } from '@/api/routingProfiles'
 import { ToastContainer } from '@/components/Toast'
 import { clearMigrationCache } from '@/hooks/migrateRoute'
 import type { UseBaseMapStyleResult } from '@/hooks/useBaseMapStyle'
@@ -75,6 +76,20 @@ const profile: PlannedRoute['elevation_profile'] = [
   { dist_m: 3000, ele_m: 520 },
 ]
 
+/** Every server brings its base profiles. This one is used by the planned route. */
+const gravel: RoutingProfileEntry = {
+  id: 'gravel',
+  name: 'gravel',
+  engine: 'badrouter',
+  base_profile: 'gravel',
+  sport_types: ['cycling'],
+  predicates: [{ sport: 'cycling', sub_type: 'gravel' }],
+  modifier_filters: {},
+  source: 'system',
+  config: null,
+  editable: false,
+}
+
 /** What the server answers no matter what is stored. */
 const settings: Record<string, unknown> = {
   '/me': { user_id: 'example', locale: 'de', units: 'metric' },
@@ -85,7 +100,7 @@ const settings: Record<string, unknown> = {
     route_suggestion: true,
     features: { routing: available, brouter: available, badrouter: available, route_suggestion: available },
   },
-  '/routing/profiles': { profiles: [] },
+  '/routing/profiles': { profiles: [gravel] },
   '/geo-notices/route-closures': makeRouteClosures(),
   '/geo-notices/status': { server_time: '2030-01-10T12:00:00Z', tile_state: 'a', sources: [] },
   '/tags': [

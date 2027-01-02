@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -268,6 +269,44 @@ func parseOptionalBoolPointer(raw string) (*bool, error) {
 	return &v, nil
 }
 
+// Keep the raw settings in enrichment so clients with different sets of
+// routing options can edit the same route. Validate only fields we know.
+func routeSettings(raw json.RawMessage) json.RawMessage {
+	var fields struct {
+		Settings json.RawMessage `json:"routing_profile"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil {
+		return nil // Older non-object enrichment has no profile.
+	}
+	return fields.Settings
+}
+
+func validateRouteSettings(route *model.PlannedRoute, previous json.RawMessage) error {
+	raw := routeSettings(route.Enrichment)
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var settings struct {
+		routing.ProfileConfig
+		ProfileID string `json:"profile_id,omitempty"`
+	}
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		return errors.New("invalid routing profile settings")
+	}
+	if settings.Profile == "" || settings.Profile != route.Profile {
+		return errors.New("routing profile settings must match the route profile")
+	}
+	if err := routing.ValidateProfileConfig(settings.ProfileConfig); err != nil {
+		// A rename must not require changing limits accepted by older versions.
+		var old routing.ProfileConfig
+		if json.Unmarshal(routeSettings(previous), &old) == nil && reflect.DeepEqual(old, settings.ProfileConfig) {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
 // CreateRoute creates a new planned route for the authenticated user.
 // POST /api/v1/routes
 func (h *Handler) CreateRoute(w http.ResponseWriter, r *http.Request) {
@@ -286,6 +325,10 @@ func (h *Handler) CreateRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	route.UserID = userID
+	if err := validateRouteSettings(&route, nil); err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		return
+	}
 	if err := database.NormalizeNewRouteSport(&route); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 		return
@@ -415,7 +458,7 @@ func applyRoutePatch(route *model.PlannedRoute, fields map[string]json.RawMessag
 			route.ElevationProfile = append(route.ElevationProfile[:0], raw...)
 			continue
 		case "enrichment":
-			route.Enrichment = append(route.Enrichment[:0], raw...)
+			route.Enrichment = append(json.RawMessage(nil), raw...)
 			continue
 		case "routing_engine":
 			target = &route.RoutingEngine

@@ -114,6 +114,9 @@ type RouteSuggestionRequest struct {
 	Modifiers *sport.ModifierFilters `json:"modifiers,omitempty"`
 	// Profile is the routing profile (e.g. "hiking", "mtb", "gravel") or a custom profile name.
 	Profile string `json:"profile"`
+	// Choose a visible catalogue row by ID, or use the planner values with their base key.
+	ProfileID     string                 `json:"profile_id,omitempty"`
+	ProfileConfig *routing.ProfileConfig `json:"profile_config,omitempty"`
 	// StoredProfile is the chosen profile of an internal caller, in place of
 	// Profile: a name can stand for several profiles.
 	StoredProfile *database.RoutingProfile `json:"-"`
@@ -136,9 +139,11 @@ type RouteSuggestionRequest struct {
 
 // RouteSuggestion is a single suggested route variant returned by SuggestRoutes.
 type RouteSuggestion struct {
-	Variant  int        `json:"variant"`
-	Profile  string     `json:"profile"`
-	ViaPoint [2]float64 `json:"via_point"`
+	Variant       int                   `json:"variant"`
+	Profile       string                `json:"profile"`
+	ProfileID     string                `json:"profile_id,omitempty"`
+	ProfileConfig routing.ProfileConfig `json:"profile_config"`
+	ViaPoint      [2]float64            `json:"via_point"`
 
 	VariantID       string `json:"variant_id"`
 	VariantLabelKey string `json:"variant_label_key"`
@@ -280,11 +285,12 @@ func (h *Handler) SuggestRoutesForUser(ctx context.Context, userID string, req R
 	if router == nil {
 		return RouteSuggestionResponse{}, routeSuggestionUnavailable(capabilities.ReasonMissingArtifacts)
 	}
-	cfg, profile, err := h.suggestionCostConfig(ctx, userID, req)
+	cfg, settings, err := h.suggestionCostConfig(ctx, userID, req)
 	if err != nil {
 		return RouteSuggestionResponse{}, err
 	}
 
+	profile := settings.Profile
 	start := routing.LatLon{Lat: req.Start[1], Lon: req.Start[0]}
 	halfDistKm := (req.TargetDistanceM / 1000.0) / 2.0
 	halfBudgetCost := float32(halfDistKm) * cfg.AvgCostPerKm * 1.5
@@ -336,7 +342,7 @@ func (h *Handler) SuggestRoutesForUser(ctx context.Context, userID string, req R
 	// Step 6: Build the response.
 	summits := h.summitsPerVariant(ctx, userID, labeled)
 	for i, lr := range labeled {
-		resp.Suggestions = append(resp.Suggestions, newRouteSuggestion(i+1, profile, req, lr, summits[i]))
+		resp.Suggestions = append(resp.Suggestions, newRouteSuggestion(i+1, settings, req, lr, summits[i]))
 	}
 	return resp, nil
 }
@@ -384,11 +390,11 @@ func normalizeSuggestionRequest(req *RouteSuggestionRequest) error {
 }
 
 // suggestionCostConfig returns the costs of the requested profile with the
-// limits and the surfaces of the request, and the name of its base profile.
-func (h *Handler) suggestionCostConfig(ctx context.Context, userID string, req RouteSuggestionRequest) (*routing.CostConfig, string, error) {
+// limits and the surfaces of the request, and the settings to use for further legs.
+func (h *Handler) suggestionCostConfig(ctx context.Context, userID string, req RouteSuggestionRequest) (*routing.CostConfig, routing.ProfileConfig, error) {
 	profileCfg, err := h.suggestionProfile(ctx, userID, req)
 	if err != nil {
-		return nil, "", err
+		return nil, routing.ProfileConfig{}, err
 	}
 	if req.MaxSacScale != nil {
 		profileCfg.MaxSacScale = new(max(0, min(*req.MaxSacScale, 6)))
@@ -401,27 +407,27 @@ func (h *Handler) suggestionCostConfig(ctx context.Context, userID string, req R
 	cfg, err := routing.BuildCostConfig(profileCfg)
 	if err != nil {
 		slog.Error("suggest routes: BuildCostConfig failed", "error", err, "profile", profileCfg.Profile)
-		return nil, "", routeSuggestionFailed("failed to build cost config")
+		return nil, routing.ProfileConfig{}, routeSuggestionFailed("failed to build cost config")
 	}
-	return cfg, profileCfg.Profile, nil
+	profileCfg.Name = ""
+	return cfg, profileCfg, nil
 }
 
-// suggestionProfile returns the requested system profile or, if there is none
-// of that name, the custom profile of the user or of all users. The profile
-// has to suit the requested sport unless the user insists on it.
+// A catalogue ID, an inline configuration and an internal selection are
+// mutually exclusive. Only older clients select custom profiles by name.
 func (h *Handler) suggestionProfile(ctx context.Context, userID string, req RouteSuggestionRequest) (routing.ProfileConfig, error) {
-	if chosen := req.StoredProfile; chosen != nil {
-		switch {
-		case req.Profile != "":
+	if req.StoredProfile != nil {
+		if req.Profile != "" || req.ProfileID != "" || req.ProfileConfig != nil {
 			return routing.ProfileConfig{}, badRouteSuggestionRequest("two routing profiles given")
-		case !routingProfileMatchesSuggestionRequest(*chosen, req):
-			return routing.ProfileConfig{}, badRouteSuggestionRequest("profile does not match requested sport tuple")
 		}
-		cfg, err := routing.StoredProfile(chosen.BaseProfile, chosen.Config)
-		if err != nil {
-			return routing.ProfileConfig{}, badRouteSuggestionRequest("routing profile cannot be read")
-		}
-		return cfg, nil
+		req.ProfileSportOverride = false
+		return storedSuggestionProfile(req.StoredProfile, req)
+	}
+	if req.ProfileID != "" && (req.Profile != "" || req.ProfileConfig != nil) {
+		return routing.ProfileConfig{}, badRouteSuggestionRequest("two routing profiles given")
+	}
+	if req.ProfileConfig != nil {
+		return plannerSuggestionProfile(*req.ProfileConfig, req)
 	}
 	if name := profileMap[req.Profile]; name != "" {
 		if !req.ProfileSportOverride && !builtinProfileMatchesSuggestionRequest(name, req) {
@@ -429,19 +435,54 @@ func (h *Handler) suggestionProfile(ctx context.Context, userID string, req Rout
 		}
 		return routing.ProfileConfig{Profile: name}, nil
 	}
+	return h.catalogSuggestionProfile(ctx, userID, req)
+}
 
+func (h *Handler) catalogSuggestionProfile(ctx context.Context, userID string, req RouteSuggestionRequest) (routing.ProfileConfig, error) {
 	if h.DB == nil {
 		return routing.ProfileConfig{}, badRouteSuggestionRequest("unknown routing profile")
 	}
-	custom, err := h.DB.GetRoutingProfileByNameOrGlobal(ctx, userID, req.Profile)
-	if err != nil || custom == nil {
+	var chosen *database.RoutingProfile
+	var err error
+	if req.ProfileID != "" {
+		chosen, err = database.VisibleRoutingProfile(ctx, h.DB.Pool, userID, req.ProfileID)
+	} else {
+		chosen, err = h.DB.GetRoutingProfileByNameOrGlobal(ctx, userID, req.Profile)
+	}
+	if err != nil || chosen == nil {
 		return routing.ProfileConfig{}, badRouteSuggestionRequest("unknown routing profile")
 	}
-	if !req.ProfileSportOverride && !routingProfileMatchesSuggestionRequest(*custom, req) {
+	return storedSuggestionProfile(chosen, req)
+}
+
+func plannerSuggestionProfile(cfg routing.ProfileConfig, req RouteSuggestionRequest) (routing.ProfileConfig, error) {
+	if cfg.Profile == "" || cfg.Profile != req.Profile {
+		return routing.ProfileConfig{}, badRouteSuggestionRequest("invalid routing profile settings")
+	}
+	if err := routing.ValidateProfileConfig(cfg); err != nil {
+		return routing.ProfileConfig{}, badRouteSuggestionRequest(err.Error())
+	}
+	preds := cfg.Predicates
+	if len(preds) == 0 && len(cfg.SportTypes) == 0 {
+		preds = routing.DefaultPredicates(cfg.Profile)
+	}
+	mapping := database.RoutingProfile{Predicates: preds, SportTypes: cfg.SportTypes, ModifierFilters: cfg.ModifierFilters}
+	if !req.ProfileSportOverride && !routingProfileMatchesSuggestionRequest(mapping, req) {
 		return routing.ProfileConfig{}, badRouteSuggestionRequest("profile does not match requested sport tuple")
 	}
-	profileCfg, _ := routing.StoredProfile(custom.BaseProfile, custom.Config)
-	return profileCfg, nil
+	return cfg, nil
+}
+
+func storedSuggestionProfile(chosen *database.RoutingProfile, req RouteSuggestionRequest) (routing.ProfileConfig, error) {
+	if !req.ProfileSportOverride && !routingProfileMatchesSuggestionRequest(*chosen, req) {
+		return routing.ProfileConfig{}, badRouteSuggestionRequest("profile does not match requested sport tuple")
+	}
+	cfg, err := routing.StoredProfile(chosen.BaseProfile, chosen.Config)
+	if err != nil {
+		return routing.ProfileConfig{}, badRouteSuggestionRequest("routing profile cannot be read")
+	}
+	cfg.Predicates, cfg.SportTypes, cfg.ModifierFilters = chosen.Predicates, chosen.SportTypes, chosen.ModifierFilters
+	return cfg, nil
 }
 
 // buildRouteCandidates builds the loops of the pool in parallel and returns
@@ -567,7 +608,7 @@ func ascentTargetAchieved(req RouteSuggestionRequest, ascentM float64) bool {
 }
 
 // newRouteSuggestion describes a selected route in the response.
-func newRouteSuggestion(variant int, profile string, req RouteSuggestionRequest, lr LabeledRoute, summits []database.PassedSummit) RouteSuggestion {
+func newRouteSuggestion(variant int, settings routing.ProfileConfig, req RouteSuggestionRequest, lr LabeledRoute, summits []database.PassedSummit) RouteSuggestion {
 	c := lr.Candidate
 	merged := c.Merged
 
@@ -580,7 +621,9 @@ func newRouteSuggestion(variant int, profile string, req RouteSuggestionRequest,
 
 	return RouteSuggestion{
 		Variant:                variant,
-		Profile:                profile,
+		Profile:                settings.Profile,
+		ProfileID:              req.ProfileID,
+		ProfileConfig:          settings,
 		ViaPoint:               [2]float64{c.ViaLon, c.ViaLat},
 		VariantID:              lr.VariantID,
 		VariantLabelKey:        lr.VariantLabelKey,

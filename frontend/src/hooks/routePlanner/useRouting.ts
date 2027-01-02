@@ -2,9 +2,9 @@ import { useCallback } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { Capabilities } from '@/api/routes'
-import { loadedProfileDefaults } from '@/hooks/useRoutingProfileDefaults'
+import { alreadySelectedProfile } from '@/hooks/useRoutingProfileDefaults'
 import { featureMissing, featureReason } from '@/lib/deploymentCapabilities'
-import { sameProfile, type ProfileConfig } from '@/lib/routingProfiles'
+import type { ProfileConfig } from '@/lib/routingProfiles'
 import { useToast } from '@/lib/toast'
 import { withRecalculation, withRoutingEngine } from './legWork'
 import { writeStoredProfile } from './profileNames'
@@ -20,13 +20,14 @@ export function useRouting({ getState, commit }: Planner, capabilities: Capabili
   // The old line stays visible until the new one arrives.
   const setProfileAndRecalculate = useCallback(
     (config: ProfileConfig, options?: EditOriginalOptions) => {
-      const current = getState().profileConfig
-      if (sameProfile(config, current, loadedProfileDefaults(queryClient, current.profile))) return
+      const { profileConfig, substituteProfiles } = getState()
+      if (alreadySelectedProfile(queryClient, profileConfig, config, substituteProfiles.badrouter)) return
       commit('changeProfile', s =>
         withRecalculation(
           {
             ...s,
             profileConfig: config,
+            lineProfile: undefined,
             substituteProfiles: { ...s.substituteProfiles, badrouter: false },
             dirtyEngines: { ...s.dirtyEngines, [s.routingEngine]: true },
           },
@@ -59,10 +60,11 @@ export function useRouting({ getState, commit }: Planner, capabilities: Capabili
   const setBrouterProfile = useCallback(
     (profile: string, options?: EditOriginalOptions) => {
       commit('changeProfile', s => {
-        if (s.brouterProfile === profile) return s
+        if (!s.substituteProfiles.brouter && s.brouterProfile === profile) return s
         const next = {
           ...s,
           brouterProfile: profile,
+          lineProfile: undefined,
           substituteProfiles: { ...s.substituteProfiles, brouter: false },
           dirtyEngines: { ...s.dirtyEngines, brouter: true },
         }

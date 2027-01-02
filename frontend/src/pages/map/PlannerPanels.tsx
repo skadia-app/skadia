@@ -70,6 +70,7 @@ export function PlannerSidebar({
             waypoints={planner.waypoints}
             segments={planner.segments}
             profileConfig={planner.profile.config}
+            substituteProfile={planner.use.profile === ''}
             showHeatmap={viewMode === 'heatmap'}
             routingEngine={planner.routingEngine}
             brouterProfile={planner.brouterProfile}
@@ -179,6 +180,9 @@ export function PlannerDialogs({
             <RouteSuggestionDialog
               start={start}
               startLabel={startLabel}
+              plannerProfile={
+                planner.routingEngine === 'badrouter' && planner.use.profile ? planner.profile.config : undefined
+              }
               onClose={() => setShowSuggestionDialog(false)}
               onResult={response => {
                 if (response.suggestions.length === 0) {
