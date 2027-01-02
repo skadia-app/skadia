@@ -359,6 +359,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Bike routes avoid rough surfaces according to the type of bike and exclude ways marked impassable. Following a marked cycle route no longer makes a path less attractive.
 - For accounts with many activities, Skadia finds out faster which recordings belong to the same trip.
 - Opening an old gear link in the workshop now leads to the current part even if the gear was converted to a part and later merged with another one.
 - New summits appear in the summit collection as soon as an import or a new evaluation of an activity is finished. The list could keep its old entries for some minutes.

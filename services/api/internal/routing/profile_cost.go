@@ -21,6 +21,7 @@ type preparedEdgeCosts struct {
 	track                                    [6]float32
 	sac                                      [7]float32
 	surfaces                                 [64]preparedSurfaceCosts
+	smoothness                               [16]float32
 }
 
 // toDestinationPenalty is added for a way that is open only to those who have a
@@ -70,6 +71,7 @@ func newPreparedEdgeCosts(p ProfileConfig) *preparedEdgeCosts {
 		highway:           prepareHighwayCosts(p),
 		track:             prepareTrackCosts(p),
 		sac:               prepareSacPenalties(DifficultyLimit(p.MaxSacScale), derefInt(p.SacPreferred)),
+		smoothness:        smoothnessCosts(p.Profile),
 		surfaces:          prepareSurfaceCosts(p.Profile, derefBool(p.WetWeather), directional),
 	}
 }
@@ -203,11 +205,17 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 	case wayPushingBike:
 		pushing = pushingBikePenalty
 	}
+	// Even rural connectors must be passable. Keep the surcharge outside
+	// route discounts and above the cost floor.
+	rough := c.smoothness[graph.DecodeField(tags1, 20, 4)]
+	if rough == costBlocked {
+		return blockedEdge
+	}
 	sf := c.surfaces[surface]
 	if c.unpavedRoad(hw, surface) {
 		// Rural connectors have a fixed base price, even on surfaces
 		// otherwise closed to road bikes. Wet conditions still apply.
-		return EdgeCostFactors{Flat: 15.0 + penalty + sf.wet + c.surfacePenalty(hw, surface) + pushing}
+		return EdgeCostFactors{Flat: 15.0 + penalty + sf.wet + c.surfacePenalty(hw, surface) + rough + pushing}
 	}
 	highwayCost := c.highwayCost(hw, uint8(graph.DecodeField(tags1, 11, 3)))
 	if highwayCost >= costBlocked || sf.multiplier >= costBlocked {
@@ -233,7 +241,7 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 	protectedSub := c.protectedSub(tags2)
 	// Apply boosts sequentially, then additive enrichment. Do not reassociate
 	// these float32 expressions: all three directional costs use this result.
-	if c.cycleBoost > 0 && graph.DecodeIsCycleroute(tags2) {
+	if base > 1 && c.cycleBoost > 0 && graph.DecodeIsCycleroute(tags2) {
 		base = base*(1.0-c.cycleBoost) + 1.0*c.cycleBoost
 	}
 	if c.hikeBoost > 0 && graph.DecodeIsHikeroute(tags2) {
@@ -245,7 +253,7 @@ func (c *preparedEdgeCosts) edgeCost(tags1, tags2 uint64) EdgeCostFactors {
 	}
 	cost := base + forestAdd + noiseAdd + trafficAdd + visibilityAdd - protectedSub
 	// Charge a surface mismatch above the cost floor, even on cheap paths.
-	extra := c.surfacePenalty(hw, surface)
+	extra := c.surfacePenalty(hw, surface) + rough
 	if c.directional {
 		return EdgeCostFactors{
 			Flat: max(1, cost) + extra + pushing,
