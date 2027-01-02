@@ -73,7 +73,11 @@ it('keeps only an explicit visit across replacements and consumes it on browser 
   await screen.findByText('one?tab=power')
   fireEvent.click(screen.getByText('Recording'))
   await screen.findByText('two')
-  history.back()
+  await act(async () => {
+    const returned = new Promise(resolve => window.addEventListener('popstate', resolve, { once: true }))
+    history.back()
+    await returned
+  })
   expect(await screen.findByRole('button', { name: 'Edited' })).toBeVisible()
   expect(location.pathname).toBe('/map')
   fireEvent.keyDown(window, { key: 'b' })
