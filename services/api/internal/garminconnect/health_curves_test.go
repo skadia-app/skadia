@@ -170,6 +170,15 @@ func TestFetchCurves_BodyBattery(t *testing.T) {
 	bad.BodyBatteryValueDescriptorDTOList = nil
 	sent := a.health
 	sent.BodyBattery = append(slices.Clone(sent.BodyBattery), bad)
+	// More than one answer without any value. Of a day without the watch the columns
+	// are not described.
+	for _, n := range daysAgo(600, 670) {
+		empty := garmintest.BodyBatteryOf(a.day(n), garmintest.Reading{At: parseDay(a.day(n))}, garmintest.Reading{At: parseDay(a.day(n)).Add(15 * time.Minute)})
+		if n%3 > 0 {
+			empty.BodyBatteryValueDescriptorDTOList = nil
+		}
+		sent.BodyBattery = append(sent.BodyBattery, empty)
+	}
 	a.garmin.SetHealth("key", sent)
 	a.fetch("history", tasks.ErrNothingToDo)
 	if n := len(a.asked()[garmintest.BodyBattery]); n > 31 {
