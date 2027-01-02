@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -193,6 +194,11 @@ func statisticsToday(ctx context.Context, deps *Deps, userID string) (time.Time,
 	return calendar.AccountDay(time.Now(), zone), nil
 }
 
+// accountToday is statisticsToday for a period that may not need it.
+func accountToday(ctx context.Context, deps *Deps, userID string) func() (time.Time, error) {
+	return func() (time.Time, error) { return statisticsToday(ctx, deps, userID) }
+}
+
 type statisticsSelection struct {
 	filter database.OutingFilter
 	activityWindow
@@ -230,9 +236,30 @@ func prepareWindow(criteria activitySelectionCriteria, defaultDays int, today fu
 	return activityWindow{c, activitySelectionCriteriaResponse(c, applied), dates}, nil
 }
 
+// periodWithStart is the period of a search that always has a start: without one it
+// covers the last days, today included, also if only the end is given.
+func periodWithStart(from, to string, days int, today func() (time.Time, error)) (calendar.Range, error) {
+	dates, err := calendar.ParseFields(from, to, "date_from", "date_to", false)
+	if err != nil {
+		return calendar.Range{}, agent.ToolInputError(err.Error())
+	}
+	if dates.From != "" {
+		return dates, nil
+	}
+	day, err := today()
+	if err != nil {
+		return calendar.Range{}, err
+	}
+	window, err := calendar.LastDays(day, days)
+	if err != nil {
+		return calendar.Range{}, agent.ToolInputError(err.Error())
+	}
+	return calendar.Range{From: window.From, To: cmp.Or(dates.To, window.To)}, nil
+}
+
 // dayConditions bounds the local start day of single recordings.
-func (w activityWindow) dayConditions(conditions []string, params []any) ([]string, []any) {
-	for _, bound := range []struct{ op, day string }{{">=", w.dates.From}, {"<=", w.dates.To}} {
+func dayConditions(dates calendar.Range, conditions []string, params []any) ([]string, []any) {
+	for _, bound := range []struct{ op, day string }{{">=", dates.From}, {"<=", dates.To}} {
 		if bound.day != "" {
 			params = append(params, bound.day)
 			conditions = append(conditions, fmt.Sprintf("local_day %s $%d::date", bound.op, len(params)))

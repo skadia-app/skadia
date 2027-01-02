@@ -112,7 +112,7 @@ func normalizeAgentCountryCodes(in []string) []string {
 // applySegmentEffortFilters limits the efforts se. The dates are those of local_day,
 // the day shown for an effort (OutingCalendar.RecordingDaySQL).
 func applySegmentEffortFilters(conditions []string, params []any, filters SegmentEffortFilters) ([]string, []any) {
-	conditions, params = activityWindow{dates: filters.Dates}.dayConditions(conditions, params)
+	conditions, params = dayConditions(filters.Dates, conditions, params)
 	if filters.SportType != "" {
 		params = append(params, filters.SportType)
 		conditions = append(conditions, fmt.Sprintf("se.sport_type = $%d", len(params)))

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/calendar"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
@@ -246,41 +248,59 @@ func insertRouteToolUser(t *testing.T, pool *pgxpool.Pool, prefix string) string
 	return userID
 }
 
+// fixtureRoutes is the query of executeSearchRoutes without corrected zones.
+func fixtureRoutes(userID string, args searchRoutesArgs, now time.Time) (string, []any, error) {
+	dates, err := args.period(func() (time.Time, error) { return calendar.Day(now), nil })
+	if err != nil {
+		return "", nil, err
+	}
+	sql, params := buildSearchRoutesSQL(userID, args, dates, database.OutingCalendar{})
+	return sql, params, nil
+}
+
 func TestBuildSearchRoutesSQLAppliesUserAndActivityFilters(t *testing.T) {
 	commute := true
 	limitArg := 200
 	args := searchRoutesArgs{LocationName: "Innsbruck", SportType: "cycling", IsCommute: &commute, Limit: &limitArg}
-	sql, params, limit, err := buildSearchRoutesSQL("00000000-0000-0000-0000-000000000001", args, fixedAgentToolNow())
+	sql, params, err := fixtureRoutes("00000000-0000-0000-0000-000000000001", args, fixedAgentToolNow())
 	if err != nil {
 		t.Fatalf("buildSearchRoutesSQL returned error: %v", err)
 	}
 	for _, want := range []string{
 		"FROM activities a",
 		"a.user_id = $1",
-		"(a.start_city ILIKE $3 OR a.start_state ILIKE $3)",
-		"a.sport_type = $4",
+		"(a.start_city ILIKE $4 OR a.start_state ILIKE $4)",
+		"a.sport_type = $5",
 		database.CommuteSQL(true),
+		"LIMIT 50",
 	} {
 		if !strings.Contains(sql, want) {
 			t.Fatalf("SQL missing %q:\n%s", want, sql)
 		}
 	}
-	if limit != 50 {
-		t.Fatalf("limit = %d, want clamp to 50", limit)
-	}
-	if len(params) != 4 {
-		t.Fatalf("params len = %d, want 4", len(params))
+	if want := []any{"00000000-0000-0000-0000-000000000001", "2025-05-13", "2026-05-12", "%Innsbruck%", "cycling"}; !slices.Equal(params, want) {
+		t.Fatalf("params = %v, want %v", params, want)
 	}
 }
 
 func TestBuildSearchRoutesSQLFiltersByVisitedCountryCodes(t *testing.T) {
 	args := searchRoutesArgs{CountryCodes: []string{"CH", "IT"}}
-	sql, _, _, err := buildSearchRoutesSQL("00000000-0000-0000-0000-000000000001", args, fixedAgentToolNow())
+	sql, _, err := fixtureRoutes("00000000-0000-0000-0000-000000000001", args, fixedAgentToolNow())
 	if err != nil {
 		t.Fatalf("buildSearchRoutesSQL returned error: %v", err)
 	}
 	if !strings.Contains(sql, "a.visited_country_codes &&") {
 		t.Fatalf("SQL missing visited-country filter:\n%s", sql)
+	}
+}
+
+func TestBuildSearchRoutesSQLReadsEveryFormOfAnID(t *testing.T) {
+	const id = "00000000-0000-4000-8000-000000000001"
+	for _, given := range []string{id, " urn:uuid:" + id, "{" + id + "}"} {
+		_, params, err := fixtureRoutes(id, searchRoutesArgs{ActivityID: given}, fixedAgentToolNow())
+		if err != nil || !slices.Contains(params, any(uuid.MustParse(id))) {
+			t.Errorf("%q: %v, %v", given, params, err)
+		}
 	}
 }
 

@@ -45,15 +45,16 @@ func TestBuildActivityTerrainSummarySQLScopesActivityAndEnrichments(t *testing.T
 		ActivityID: "00000000-0000-0000-0000-0000000000a1",
 		Limit:      new(500),
 	}
-	sql, params, criteria, err := buildActivityTerrainSummarySQL("00000000-0000-0000-0000-000000000001", args, fixedAgentToolNow())
+	selection, err := args.selection(fixedAgentToolDay)
 	if err != nil {
-		t.Fatalf("buildActivityTerrainSummarySQL returned error: %v", err)
+		t.Fatalf("selection returned error: %v", err)
 	}
+	sql, params := buildActivityTerrainSummarySQL("00000000-0000-0000-0000-000000000001", args, selection, database.OutingCalendar{})
 
 	for _, want := range []string{
 		"FROM activities a",
 		"a.user_id = $1",
-		"a.id::text = ANY($2)",
+		"a.id = ANY($2::uuid[])",
 		"FROM activity_enrichments e WHERE e.activity_id = s.id AND e.category = 'surface'",
 		"FROM activity_enrichments e WHERE e.activity_id = s.id AND e.category = 'highway'",
 		"'ranges', e.ranges",
@@ -74,8 +75,8 @@ func TestBuildActivityTerrainSummarySQLScopesActivityAndEnrichments(t *testing.T
 	if len(params) != 2 {
 		t.Fatalf("params len = %d, want user and activity ids", len(params))
 	}
-	if got := criteria["activity_ids"]; got == nil {
-		t.Fatalf("criteria missing activity_ids: %#v", criteria)
+	if got := selection.criteria["activity_ids"]; got == nil {
+		t.Fatalf("criteria missing activity_ids: %#v", selection.criteria)
 	}
 }
 
@@ -86,13 +87,14 @@ func TestBuildActivityTerrainSummarySQLUsesSelectionFilters(t *testing.T) {
 		DateFrom:   "2026-05-01",
 		DateTo:     "2026-05-12",
 	}
-	sql, params, criteria, err := buildActivityTerrainSummarySQL("user-1", args, time.Date(2026, 5, 13, 12, 0, 0, 0, time.UTC))
+	selection, err := args.selection(fixedAgentToolDay)
 	if err != nil {
-		t.Fatalf("buildActivityTerrainSummarySQL returned error: %v", err)
+		t.Fatalf("selection returned error: %v", err)
 	}
+	sql, params := buildActivityTerrainSummarySQL("user-1", args, selection, database.OutingCalendar{})
 	for _, want := range []string{
-		"a.started_at >= $2",
-		"a.started_at < $3",
+		"local_day >= $2::date",
+		"local_day <= $3::date",
 		"a.sport_type = $4",
 		"a.sub_type = $5",
 		"a.title ILIKE $6",
@@ -104,8 +106,8 @@ func TestBuildActivityTerrainSummarySQLUsesSelectionFilters(t *testing.T) {
 	if len(params) != 6 {
 		t.Fatalf("params len = %d, want 6", len(params))
 	}
-	if criteria["title_search"] != "training loop" {
-		t.Fatalf("criteria title_search = %#v, want training loop", criteria["title_search"])
+	if selection.criteria["title_search"] != "training loop" {
+		t.Fatalf("criteria title_search = %#v, want training loop", selection.criteria["title_search"])
 	}
 }
 

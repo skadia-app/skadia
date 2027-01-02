@@ -268,7 +268,7 @@ type recordingQuery func(string, activityWindow, database.OutingCalendar) (strin
 // readRecordings also returns what an empty result says about other periods.
 func readRecordings(ctx context.Context, deps *Deps, userID string, filters activitySelectionCriteria, days int, query, latest recordingQuery) (activityWindow, []map[string]any, latestMatch, error) {
 	var other latestMatch
-	w, err := prepareWindow(filters, days, func() (time.Time, error) { return statisticsToday(ctx, deps, userID) })
+	w, err := prepareWindow(filters, days, accountToday(ctx, deps, userID))
 	if err != nil {
 		return w, nil, other, err
 	}
@@ -489,7 +489,7 @@ func (args queryActivitiesArgs) query(userID string, w activityWindow, cal datab
 	if sortCol == "" {
 		sortCol = validActivitySorts["date"]
 	}
-	conditions, params := w.dayConditions([]string{"a.user_id = $1"}, []any{userID})
+	conditions, params := dayConditions(w.dates, []string{"a.user_id = $1"}, []any{userID})
 	plan := recordingFilters(w.filters, wholeOuting, conditions, params)
 	otherTag := ""
 	if plan.OwnTag != "" {
@@ -584,12 +584,4 @@ func sinceDate(now time.Time, days int) time.Time {
 
 func dateOnly(year int, month time.Month, day int) time.Time {
 	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
-}
-
-func parseDateOnly(value string) (time.Time, error) {
-	t, err := time.Parse("2006-01-02", value)
-	if err != nil {
-		return time.Time{}, err
-	}
-	return dateOnly(t.Year(), t.Month(), t.Day()), nil
 }

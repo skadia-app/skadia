@@ -100,7 +100,7 @@ func TestActivityTitlesAtScale(t *testing.T) {
 	}
 	exec(reader)
 	geo := queryGeoFeaturesArgs{DateFrom: "2019-01-01", GroupBy: "feature"}
-	q, err := buildGeoVisitsSQL(user, geo, fixedAgentToolNow())
+	q, err := fixturePlaces(user, geo, fixedAgentToolNow())
 	if err != nil {
 		t.Fatal(err)
 	}

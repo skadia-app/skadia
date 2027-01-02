@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/calendar"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -199,13 +200,23 @@ func TestGeoFeaturesTellPlacesApart(t *testing.T) {
 }
 
 func TestGeoVisitsSelection(t *testing.T) {
-	day := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
-	window, err := buildGeoVisitsSQL("user", queryGeoFeaturesArgs{DateFrom: " 2025-01-01 ", DateTo: " 2025-01-01 "}, fixedAgentToolNow())
-	if err != nil || !slices.Contains(window.params, any(day)) || !slices.Contains(window.params, any(day.AddDate(0, 0, 1))) {
-		t.Errorf("window %v, error %v", window.params, err)
+	for _, tc := range []struct {
+		args queryGeoFeaturesArgs
+		want []any
+	}{
+		{queryGeoFeaturesArgs{DateFrom: " 2025-01-01 ", DateTo: " 2025-01-02 "}, []any{"user", "2025-01-01", "2025-01-02"}},
+		{queryGeoFeaturesArgs{DateFrom: "2025-01-01"}, []any{"user", "2025-01-01"}},
+		{queryGeoFeaturesArgs{Days: new(10), DateTo: "2026-05-05"}, []any{"user", "2026-05-03", "2026-05-05"}},
+		{queryGeoFeaturesArgs{}, []any{"user", "2025-05-13", "2026-05-12"}},
+		{queryGeoFeaturesArgs{SportQuery: "e-bike"}, []any{"user", "2025-05-13", "2026-05-12", "cycling", true}},
+	} {
+		window, err := fixturePlaces("user", tc.args, fixedAgentToolNow())
+		if err != nil || !slices.Equal(window.params, tc.want) {
+			t.Errorf("%+v: window %v, error %v, want %v", tc.args, window.params, err, tc.want)
+		}
 	}
 	subType := "trail"
-	query, err := buildGeoVisitsSQL("user", queryGeoFeaturesArgs{FeatureType: "lake", SubType: &subType, Limit: new(500)}, fixedAgentToolNow())
+	query, err := fixturePlaces("user", queryGeoFeaturesArgs{FeatureType: "lake", SubType: &subType, Limit: new(500)}, fixedAgentToolNow())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +227,7 @@ func TestGeoVisitsSelection(t *testing.T) {
 		t.Errorf("limit = %d, want 100", got)
 	}
 	for _, args := range []queryGeoFeaturesArgs{{ActivityIDs: []string{"no id"}}, {DateTo: "tomorrow"}, {DateFrom: "yesterday"}} {
-		if _, err := buildGeoVisitsSQL("user", args, fixedAgentToolNow()); err == nil {
+		if _, err := fixturePlaces("user", args, fixedAgentToolNow()); err == nil {
 			t.Errorf("%+v: no error", args)
 		}
 	}
@@ -258,7 +269,7 @@ func TestGeoFeaturesWithoutStatistics(t *testing.T) {
 		{FeatureType: "summit", SportType: "cycling", GroupBy: "year", MinElevation: new(1000.0), DateFrom: "2020-01-01"},
 		{FeatureType: "gastronomy", SportType: "cycling", GroupBy: "year", DateFrom: "2020-01-01"},
 	} {
-		query, err := buildGeoVisitsSQL(userID, args, fixedAgentToolNow())
+		query, err := fixturePlaces(userID, args, fixedAgentToolNow())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -419,6 +430,17 @@ func TestBuildSearchTrailsSQLRejectsInvalidDifficulty(t *testing.T) {
 	}); err == nil {
 		t.Fatal("buildSearchTrailsByDifficultySQL accepted invalid MTB scale")
 	}
+}
+
+func fixedAgentToolDay() (time.Time, error) { return calendar.Day(fixedAgentToolNow()), nil }
+
+// fixturePlaces is the query of executeQueryGeoFeatures without corrected zones.
+func fixturePlaces(userID string, args queryGeoFeaturesArgs, now time.Time) (geoVisits, error) {
+	selection, err := args.selection(func() (time.Time, error) { return calendar.Day(now), nil })
+	if err != nil {
+		return geoVisits{}, err
+	}
+	return buildGeoVisitsSQL(userID, selection, database.OutingCalendar{}), nil
 }
 
 func fixedAgentToolNow() time.Time {
