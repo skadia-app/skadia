@@ -652,6 +652,10 @@ func (r *recordingStatusBackend) Delete(context.Context, string, *shadowfs.Backe
 	return nil
 }
 
+func (r *recordingStatusBackend) Size(context.Context, string, *shadowfs.BackendOpts) (int64, error) {
+	return 1, nil
+}
+
 func (r *recordingStatusBackend) Exists(context.Context, string, *shadowfs.BackendOpts) (bool, error) {
 	return true, nil
 }

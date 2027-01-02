@@ -364,16 +364,16 @@ func (h *Handler) ResolvePDFQueueItem(w http.ResponseWriter, r *http.Request) {
 
 	parentType := "gear"
 	stored, err := h.ShadowFS.Put(r.Context(), shadowfs.FileEntry{
-		UserID:            userID,
-		FileType:          "document",
-		ContentType:       item.ContentType,
-		FileName:          item.OriginalFilename,
-		SizeBytes:         int64(len(data)),
-		FileHash:          hashStr,
-		ParentType:        &parentType,
-		ParentID:          &req.GearID,
-		Tags:              map[string]string{"doc_type": req.DocType},
-		QuotaCreditFileID: queueFileID,
+		UserID:             userID,
+		FileType:           "document",
+		ContentType:        item.ContentType,
+		FileName:           item.OriginalFilename,
+		SizeBytes:          int64(len(data)),
+		FileHash:           hashStr,
+		ParentType:         &parentType,
+		ParentID:           &req.GearID,
+		Tags:               map[string]string{"doc_type": req.DocType},
+		QuotaCreditFileIDs: []string{queueFileID},
 	}, bytes.NewReader(data))
 	if err != nil {
 		slog.Error("resolve PDF queue item: ShadowFS.Put failed", "id", id, "reason", importdiag.LogReason(err))

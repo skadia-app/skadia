@@ -230,6 +230,47 @@ func (b *LocalBackend) Exists(ctx context.Context, path string, opts *BackendOpt
 	return false, err
 }
 
+func (b *LocalBackend) Size(_ context.Context, path string, _ *BackendOpts) (int64, error) {
+	if err := ValidateRelPath(b.basePath, path); err != nil {
+		return 0, fmt.Errorf("path traversal blocked: %w", err)
+	}
+	root, err := os.OpenRoot(b.basePath)
+	if err != nil {
+		return 0, fmt.Errorf("open library: %w", err)
+	}
+	defer root.Close()
+	info, err := root.Stat(filepath.Clean(path))
+	if errors.Is(err, os.ErrNotExist) {
+		if err := requireEntries(root); err != nil {
+			return 0, err
+		}
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return 0, errors.New("not a regular file")
+	}
+	return info.Size(), nil
+}
+
+// requireEntries returns an error for an empty library. The folder of a mount
+// that is missing is empty, but one that lost a file still has its folders.
+func requireEntries(root *os.Root) error {
+	dir, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if _, err := dir.ReadDir(1); errors.Is(err, io.EOF) {
+		return errors.New("library folder is empty: check the mount")
+	} else if err != nil {
+		return err
+	}
+	return nil
+}
+
 func (b *LocalBackend) ListFunc(ctx context.Context, prefix string, opts *BackendOpts, fn func(string) error) error {
 	if err := ValidateRelPath(b.basePath, prefix); err != nil {
 		return fmt.Errorf("path traversal blocked: %w", err)

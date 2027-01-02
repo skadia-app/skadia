@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -221,7 +222,11 @@ func (s *tagRestoreTestShadowFS) Get(_ context.Context, _, _ string) (io.ReadClo
 	return nil, shadowfs.ErrNotFound
 }
 
-func (s *tagRestoreTestShadowFS) Delete(_ context.Context, _, _ string) error        { return nil }
+func (s *tagRestoreTestShadowFS) Delete(_ context.Context, _, _ string) error { return nil }
+func (s *tagRestoreTestShadowFS) CheckFile(context.Context, string, string, int64) (shadowfs.FileState, error) {
+	return shadowfs.FileMissing, errors.New("not implemented")
+}
+
 func (s *tagRestoreTestShadowFS) DeleteAllForUser(_ context.Context, _ string) error { return nil }
 func (s *tagRestoreTestShadowFS) List(_ context.Context, _ string, _ *string) ([]shadowfs.FileRecord, error) {
 	return nil, nil

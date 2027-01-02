@@ -25,22 +25,22 @@ func (opts PhotoProcessOptions) afterPhotoResolution(effect func()) {
 	*opts.pendingResolutionEffects = append(*opts.pendingResolutionEffects, effect)
 }
 
-func (s *Service) storeActivityPhotoOriginal(ctx context.Context, userID, activityID string, photoBytes []byte, meta PhotoMetadata, contentType, fileHash, quotaCreditFileID string) (string, error) {
+func (s *Service) storeActivityPhotoOriginal(ctx context.Context, userID, activityID string, photoBytes []byte, meta PhotoMetadata, contentType, fileHash string, replacedFileIDs ...string) (string, error) {
 	if s.ShadowFS == nil {
 		return "", fmt.Errorf("shadowfs not configured")
 	}
 	parentType := "activity"
 	parentID := activityID
 	rec, err := s.ShadowFS.Put(ctx, shadowfs.FileEntry{
-		UserID:            userID,
-		FileType:          "media",
-		ContentType:       contentType,
-		FileName:          meta.OriginalFilename,
-		SizeBytes:         int64(len(photoBytes)),
-		FileHash:          fileHash,
-		ParentType:        &parentType,
-		ParentID:          &parentID,
-		QuotaCreditFileID: quotaCreditFileID,
+		UserID:             userID,
+		FileType:           "media",
+		ContentType:        contentType,
+		FileName:           meta.OriginalFilename,
+		SizeBytes:          int64(len(photoBytes)),
+		FileHash:           fileHash,
+		ParentType:         &parentType,
+		ParentID:           &parentID,
+		QuotaCreditFileIDs: replacedFileIDs,
 	}, bytes.NewReader(photoBytes))
 	if err != nil {
 		return "", err

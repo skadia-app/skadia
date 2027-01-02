@@ -263,6 +263,10 @@ type cancelAfterPutShadowFS struct {
 	deleteSawCanceledContext bool
 }
 
+func (fs *cancelAfterPutShadowFS) CheckFile(context.Context, string, string, int64) (shadowfs.FileState, error) {
+	return shadowfs.FileMissing, errors.New("not implemented")
+}
+
 func (fs *cancelAfterPutShadowFS) Put(ctx context.Context, entry shadowfs.FileEntry, data io.Reader) (shadowfs.FileRecord, error) {
 	fs.cancel()
 	return shadowfs.FileRecord{ID: "queued-file-id", UserID: entry.UserID}, nil

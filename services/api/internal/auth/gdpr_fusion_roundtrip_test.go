@@ -27,6 +27,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -173,7 +174,11 @@ func (r *roundtripShadowFS) Put(_ context.Context, _ shadowfs.FileEntry, _ io.Re
 func (r *roundtripShadowFS) Get(_ context.Context, _, _ string) (io.ReadCloser, error) {
 	return io.NopCloser(strings.NewReader("")), nil
 }
-func (r *roundtripShadowFS) Delete(_ context.Context, _, _ string) error        { return nil }
+func (r *roundtripShadowFS) Delete(_ context.Context, _, _ string) error { return nil }
+func (r *roundtripShadowFS) CheckFile(context.Context, string, string, int64) (shadowfs.FileState, error) {
+	return shadowfs.FileMissing, errors.New("not implemented")
+}
+
 func (r *roundtripShadowFS) DeleteAllForUser(_ context.Context, _ string) error { return nil }
 func (r *roundtripShadowFS) List(_ context.Context, _ string, _ *string) ([]shadowfs.FileRecord, error) {
 	return nil, nil

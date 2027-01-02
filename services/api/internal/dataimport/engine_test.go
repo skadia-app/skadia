@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -166,7 +167,11 @@ func (m *mockShadowFS) Get(_ context.Context, _, _ string) (io.ReadCloser, error
 	return io.NopCloser(strings.NewReader("")), nil
 }
 
-func (m *mockShadowFS) Delete(_ context.Context, _, _ string) error           { return nil }
+func (m *mockShadowFS) Delete(_ context.Context, _, _ string) error { return nil }
+func (m *mockShadowFS) CheckFile(context.Context, string, string, int64) (shadowfs.FileState, error) {
+	return shadowfs.FileMissing, errors.New("not implemented")
+}
+
 func (m *mockShadowFS) DeleteAllForUser(_ context.Context, _ string) error    { return nil }
 func (m *mockShadowFS) DeleteCompanions(_ context.Context, _, _ string) error { return nil }
 

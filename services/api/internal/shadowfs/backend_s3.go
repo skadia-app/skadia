@@ -273,15 +273,33 @@ func (b *S3Backend) exists(ctx context.Context, path string, opts *BackendOpts, 
 		Key:    aws.String(path),
 	}, options...)
 	if err != nil {
-		if _, ok := errors.AsType[*s3types.NoSuchKey](err); ok {
-			return false, nil
-		}
-		if _, ok := errors.AsType[*s3types.NotFound](err); ok {
+		if objectMissing(err) {
 			return false, nil
 		}
 		return false, fmt.Errorf("s3 head %s: %w", path, err)
 	}
 	return true, nil
+}
+
+func objectMissing(err error) bool {
+	_, noKey := errors.AsType[*s3types.NoSuchKey](err)
+	_, notFound := errors.AsType[*s3types.NotFound](err)
+	return noKey || notFound
+}
+
+func (b *S3Backend) Size(ctx context.Context, path string, opts *BackendOpts) (int64, error) {
+	head, err := b.client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(b.bucket(opts)), Key: aws.String(path)})
+	if err == nil {
+		return aws.ToInt64(head.ContentLength), nil
+	}
+	if !objectMissing(err) {
+		return 0, fmt.Errorf("s3 head %s: %w", path, err)
+	}
+	// The answer is the same when the whole bucket is missing.
+	if err := b.PingBucket(ctx, b.bucket(opts)); err != nil {
+		return 0, err
+	}
+	return 0, ErrNotFound
 }
 
 func (b *S3Backend) deleteKeys(ctx context.Context, bucket string, keys []string) (map[string]error, error) {

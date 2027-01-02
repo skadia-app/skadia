@@ -179,6 +179,10 @@ func (b *recordingStreamingBackend) Delete(_ context.Context, path string, _ *Ba
 	delete(b.objects, path)
 	return nil
 }
+func (b *recordingStreamingBackend) Size(context.Context, string, *BackendOpts) (int64, error) {
+	return 0, ErrNotFound
+}
+
 func (b *recordingStreamingBackend) Exists(context.Context, string, *BackendOpts) (bool, error) {
 	return false, nil
 }

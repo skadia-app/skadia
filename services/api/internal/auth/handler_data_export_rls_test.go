@@ -1433,7 +1433,11 @@ func (s *rlsTestExportShadowFS) Put(context.Context, shadowfs.FileEntry, io.Read
 func (s *rlsTestExportShadowFS) Get(context.Context, string, string) (io.ReadCloser, error) {
 	return io.NopCloser(strings.NewReader("")), nil
 }
-func (s *rlsTestExportShadowFS) Delete(context.Context, string, string) error   { return nil }
+func (s *rlsTestExportShadowFS) Delete(context.Context, string, string) error { return nil }
+func (s *rlsTestExportShadowFS) CheckFile(context.Context, string, string, int64) (shadowfs.FileState, error) {
+	return shadowfs.FileMissing, errors.New("not implemented")
+}
+
 func (s *rlsTestExportShadowFS) DeleteAllForUser(context.Context, string) error { return nil }
 func (s *rlsTestExportShadowFS) List(context.Context, string, *string) ([]shadowfs.FileRecord, error) {
 	return nil, nil

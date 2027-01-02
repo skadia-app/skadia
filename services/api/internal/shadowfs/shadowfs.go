@@ -12,10 +12,28 @@ import (
 // when the requested object does not exist in the underlying storage.
 var ErrNotFound = errors.New("shadowfs: object not found")
 
+// FileState is what the storage has of a file.
+type FileState int
+
+const (
+	// FileMissing stands for a file without a record, without content or that
+	// the storage does not have. Nothing is lost by giving it up.
+	FileMissing FileState = iota
+	// FileChanged stands for a file with content of another size: somebody
+	// edited it, or it is damaged.
+	FileChanged
+	// FileIntact is a file the caller can rely on to give up another copy of it.
+	FileIntact
+)
+
 // ShadowFS is the unified storage abstraction for all user files.
 type ShadowFS interface {
 	Put(ctx context.Context, entry FileEntry, data io.Reader) (FileRecord, error)
 	Get(ctx context.Context, userID, fileID string) (io.ReadCloser, error)
+	// CheckFile compares a stored file with the size it should have, without
+	// reading it. A size of 0 stands for an unknown one. A storage that cannot be
+	// asked is an error and never means that the file is missing.
+	CheckFile(ctx context.Context, userID, fileID string, size int64) (FileState, error)
 	Delete(ctx context.Context, userID, fileID string) error
 	DeleteAllForUser(ctx context.Context, userID string) error
 	List(ctx context.Context, userID string, fileType *string) ([]FileRecord, error)
@@ -105,9 +123,9 @@ type FileEntry struct {
 	// type with the same content. Activity originals also have to belong to
 	// the same activity.
 	OncePerContent bool
-	// QuotaCreditFileID lets callers replace/assign one already-active file
-	// without temporarily mutating its status just to pass the quota precheck.
-	QuotaCreditFileID string
+	// QuotaCreditFileIDs are active files that the new one replaces. They do
+	// not count towards the quota. Empty IDs are ignored.
+	QuotaCreditFileIDs []string
 	// LinkActivityEdits saves an editor draft and its activity link together.
 	// Account restores link their files separately, after importing activities.
 	LinkActivityEdits bool

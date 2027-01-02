@@ -59,7 +59,7 @@ func TestPhotoOriginalStorageMetadata(t *testing.T) {
 	parentType, parentID := "activity", "activity-a"
 	want := shadowfs.FileEntry{
 		UserID: "user-a", FileType: "media", ContentType: "image/jpeg", FileName: "sample.jpg",
-		SizeBytes: 6, FileHash: "hash-a", ParentType: &parentType, ParentID: &parentID, QuotaCreditFileID: "credit-a",
+		SizeBytes: 6, FileHash: "hash-a", ParentType: &parentType, ParentID: &parentID, QuotaCreditFileIDs: []string{"credit-a"},
 	}
 	if !reflect.DeepEqual(fs.entries, []shadowfs.FileEntry{want}) || string(fs.data[0]) != "sample" {
 		t.Fatalf("stored entries = %#v, bytes = %q", fs.entries, fs.data)
