@@ -14,6 +14,7 @@ import {
 } from './geometry'
 import { routeWithGeometryFallback, sampleViaPointsFromGeometry } from './legacyGeometry'
 import { isGpxOriginal, needsElevationFill, savedProfileOf } from './legElevations'
+import { bikeProfile, savedPathBans } from './pathBans'
 import { openLegs, withMissingElevations, withReplacedSegments } from './legWork'
 import { placeOnRecalculatedLine, splitAtWaypoints } from './waypointLegs'
 import { writeStoredProfile } from './profileNames'
@@ -127,8 +128,10 @@ export function useRouteLoading(
       const saved = mode === 'saved'
       const gpxDraft = mode === 'gpxDraft'
       const profiles = routeProfiles(route)
+      const pathBans = gpxDraft ? null : savedPathBans(incoming)
       const hasSavedLine =
         saved &&
+        !pathBans &&
         incoming.segments.length === 0 &&
         !badRouterMissing.current &&
         route.segments.length > 0 &&
@@ -140,6 +143,7 @@ export function useRouteLoading(
       reset(
         s => ({
           ...withLoadedRoute(s, route, saved, profiles),
+          pathBans,
           ...(gpxDraft && { gpxDraft: { name: route.name } }),
           pendingFill: token,
         }),
@@ -211,6 +215,10 @@ export function useRouteLoading(
       const load = (st: RoutePlannerState): RoutePlannerState => ({
         ...emptyRoute(st),
         ...suggestedProfile(s, st),
+        pathBans:
+          bikeProfile(s.profile) && s.ignored_path_bans_m !== undefined
+            ? { [segmentKey(segment)]: s.ignored_path_bans_m }
+            : null,
         waypoints,
         segments: [segment],
         statsCache: { [segmentKey(segment)]: stats },

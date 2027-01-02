@@ -1,3 +1,4 @@
+import type { PathBans } from './pathBans'
 import { useCallback } from 'react'
 import type { PlannedRoute, RouteWaypoint, RouteSegment } from '@/api/routes'
 import { useEditHistory } from '@/hooks/useEditHistory'
@@ -29,11 +30,13 @@ export type PlannerStep =
   | 'routeLeg'
   | 'shapeLeg'
   | 'changeProfile'
+  | 'changePathBans'
   | 'changeEngine'
   | 'clear'
   | 'applySuggestion'
 
 export interface RoutePlannerState {
+  pathBans: PathBans
   waypoints: RouteWaypoint[]
   segments: RouteSegment[]
   /** Built-in profile with the values the user has changed. The server adds the others. */
@@ -84,6 +87,7 @@ export interface RoutePlannerState {
 }
 
 export const INITIAL_STATE: RoutePlannerState = {
+  pathBans: null,
   waypoints: [],
   segments: [],
   profileConfig: { profile: DEFAULT_ROUTING_PROFILE },

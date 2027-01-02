@@ -6,7 +6,8 @@ import { alreadySelectedProfile } from '@/hooks/useRoutingProfileDefaults'
 import { featureMissing, featureReason } from '@/lib/deploymentCapabilities'
 import type { ProfileConfig } from '@/lib/routingProfiles'
 import { useToast } from '@/lib/toast'
-import { withRecalculation, withRoutingEngine } from './legWork'
+import { withPathBanChoice, withRecalculation, withRoutingEngine } from './legWork'
+import { bikeProfile } from './pathBans'
 import { writeStoredProfile } from './profileNames'
 import type { RoutingEngine } from './routingErrors'
 import type { Planner } from './state'
@@ -17,7 +18,7 @@ export function useRouting({ getState, commit }: Planner, capabilities: Capabili
   const { addToast } = useToast()
   const queryClient = useQueryClient()
 
-  // The old line stays visible until the new one arrives.
+  // Keep the old line while calculating unless it may rely on a cycling ban exception.
   const setProfileAndRecalculate = useCallback(
     (config: ProfileConfig, options?: EditOriginalOptions) => {
       const { profileConfig, substituteProfiles } = getState()
@@ -25,13 +26,13 @@ export function useRouting({ getState, commit }: Planner, capabilities: Capabili
       commit('changeProfile', s =>
         withRecalculation(
           {
-            ...s,
+            ...withPathBanChoice(s, Boolean(s.pathBans) && bikeProfile(config.profile)),
             profileConfig: config,
             lineProfile: undefined,
             substituteProfiles: { ...s.substituteProfiles, badrouter: false },
             dirtyEngines: { ...s.dirtyEngines, [s.routingEngine]: true },
           },
-          false,
+          Boolean(s.pathBans) && !bikeProfile(config.profile),
           Boolean(options?.replaceOriginals),
         ),
       )

@@ -79,6 +79,15 @@ export function useMapPlanner(
   const roomBesidePanel = useMediaQuery('(min-width: 40rem) and (min-height: 30rem)', true)
 
   const planner = useRoutePlanner(paused)
+  const previousBans = useRef(planner.ignorePathBans)
+  useLayoutEffect(() => {
+    if (previousBans.current === planner.ignorePathBans) return
+    previousBans.current = planner.ignorePathBans
+    // Also invalidate a response still in flight under the old rules.
+    setShowSuggestionDialog(false)
+    setRouteSuggestions(null)
+    setSuggestionPartialSearch(false)
+  }, [planner.ignorePathBans, setShowSuggestionDialog])
   const originalProtection = useOriginalProtection(planner, paused)
   const { addToast, removeToast, toasts } = useToast()
   const preT0HoverToastRef = useRef<symbol | null>(null)
@@ -478,6 +487,7 @@ export function useMapPlanner(
   // Register MapLibre click handlers for route editing
   const drag = useRouteEditor(mapRef, routeEditorState, plannerActive, styleVersion, { paused })
   const dialogOpen =
+    Boolean(planner.pathBanPrompt) ||
     showSaveDialog ||
     showSuggestionDialog ||
     profileDialogOpen ||

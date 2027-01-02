@@ -13,6 +13,7 @@ import {
   type ProfileConfig,
 } from '@/lib/routingProfiles'
 import { systemProfileFor, usePlannerProfileChoices } from './usePlannerProfileChoices'
+import { bikeProfile } from '@/hooks/routePlanner/pathBans'
 import { useAccentColor } from '@/lib/accentColor'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import {
@@ -293,6 +294,7 @@ export interface RouteSuggestionDialogProps {
   /** Optional label shown in header when start is a user-placed waypoint (falls back to map-position wording otherwise) */
   startLabel?: string
   plannerProfile?: ProfileConfig
+  ignorePathBans?: boolean
   onClose: () => void
   /** Called with the returned route suggestion response */
   onResult: (response: RouteSuggestionResponse) => void
@@ -302,6 +304,7 @@ export default function RouteSuggestionDialog({
   start,
   startLabel,
   plannerProfile,
+  ignorePathBans,
   onClose,
   onResult,
 }: RouteSuggestionDialogProps) {
@@ -380,6 +383,7 @@ export default function RouteSuggestionDialog({
     }
   }
 
+  const useException = ignorePathBans && bikeProfile(selectedProfileEntry?.base_profile)
   const mutation = useMutation({
     mutationFn: async () => {
       const params: RouteSuggestionParams = {
@@ -390,6 +394,7 @@ export default function RouteSuggestionDialog({
         sub_type: subType,
         modifiers: requestModifiers,
         ...suggestionSelection(selectedProfileEntry, snapshot),
+        ...(useException && { ignore_path_bans: true }),
         profile_sport_override: profileSportOverride || undefined,
         ...preferences,
       }
@@ -490,6 +495,11 @@ export default function RouteSuggestionDialog({
             className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1.5"
           >
             {t('routePlanner.suggestion.routingProfile')}
+            {useException && (
+              <span className="block text-xs text-amber-800 dark:text-amber-200">
+                {t('routePlanner.pathBans.label')}
+              </span>
+            )}
           </label>
           {filteredProfiles.length === 0 ? (
             <p className="text-xs text-neutral-400 dark:text-neutral-500 italic">

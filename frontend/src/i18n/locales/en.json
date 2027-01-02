@@ -2941,6 +2941,17 @@
     }
   },
   "routePlanner": {
+    "pathBans": {
+      "label": "Ignore cycling bans on paths",
+      "title": "Ignore cycling bans on paths?",
+      "warning": "Use this only if you know the path and the cycling ban is marked by mistake. The map can be wrong. Follow local signs.",
+      "data": "Only paths open to walkers qualify. Paths closed to everyone, roads and private ways remain excluded.",
+      "limits": "You may still need to push your bike. This option requires a new map import.",
+      "confirm": "Ignore cycling bans",
+      "active": "Ignoring cycling bans on paths.",
+      "distance": "Cycling bans ignored for {{distance}}.",
+      "none": "No cycling bans ignored. With older map data, bans stay in effect."
+    },
     "suggestion": {
       "toastFailed": "Route suggestion failed",
       "calculating": "Calculating...",
@@ -3469,6 +3480,7 @@
         "drawLeg": "Segment drawn",
         "routeLeg": "Segment calculated",
         "shapeLeg": "Segment shaped",
+        "changePathBans": "Changed how cycling bans are handled",
         "changeProfile": "Profile changed",
         "changeEngine": "Router changed",
         "clear": "Route cleared",

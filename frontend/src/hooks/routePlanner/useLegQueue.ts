@@ -17,7 +17,14 @@ const MAX_REQUESTS = 2
 function requestLeg(s: RoutePlannerState, from: RouteWaypoint, to: RouteWaypoint, signal: AbortSignal) {
   return s.routingEngine === 'brouter'
     ? computeRoute([from.latlng, to.latlng], s.brouterProfile, signal)
-    : computeInternalRoute(from.latlng, to.latlng, routingValues(s.profileConfig), undefined, signal)
+    : computeInternalRoute(
+        from.latlng,
+        to.latlng,
+        routingValues(s.profileConfig),
+        undefined,
+        signal,
+        ...(s.pathBans ? [true] : []),
+      )
 }
 
 type Requests = Map<symbol, AbortController>
@@ -76,7 +83,15 @@ export function useLegQueue(
         } else {
           const feature = answer.features[0]
           const segment = buildSegmentFromFeature(from, to, feature)
-          patch(now => withRoutedLeg(now, token, segment, extractRouteStatsFromFeature(feature)))
+          patch(now =>
+            withRoutedLeg(
+              now,
+              token,
+              segment,
+              extractRouteStatsFromFeature(feature),
+              feature.properties?.ignored_path_bans_m,
+            ),
+          )
         }
       } catch (err) {
         // A cancelled request says nothing about the leg.

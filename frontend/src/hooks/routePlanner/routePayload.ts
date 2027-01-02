@@ -8,10 +8,12 @@ import { confirmedGpxMetadata, gpxMetadataError, type GpxMetadata, type GpxRoute
 import { isGpxOriginal, routeElevationProfile } from './legElevations'
 import { hasUnresolvedLine } from './legWork'
 import { plannerProfile, type RoutePlannerState } from './state'
+import { pathBanSettings } from './pathBans'
 import { serializeRouteStats } from './stats'
 
 function plannerFields(state: RoutePlannerState) {
-  const { routing_profile, ...fields } = state.lineProfile ?? plannerProfile(state)
+  const { routing_profile: raw, ...fields } = state.lineProfile ?? plannerProfile(state)
+  const routing_profile = pathBanSettings(state, fields.profile, raw)
   const stats = state.routeStats && serializeRouteStats(state.routeStats)
   return {
     ...fields,

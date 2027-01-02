@@ -2941,6 +2941,17 @@
     }
   },
   "routePlanner": {
+    "pathBans": {
+      "label": "Radverbote auf Wegen ignorieren",
+      "title": "Radverbote auf Wegen ignorieren?",
+      "warning": "Nutze die Ausnahme nur, wenn du den Weg kennst und das Radverbot falsch eingetragen ist. Die Karte kann irren. Schilder vor Ort gelten.",
+      "data": "Der Planer ignoriert Radverbote nur auf Wegen, die zu Fuß offen sind. Ganz gesperrte Wege, Straßen und Privatwege bleiben ausgenommen.",
+      "limits": "Du musst das Rad eventuell schieben. Die Ausnahme erfordert einen neuen Kartenimport.",
+      "confirm": "Radverbote ignorieren",
+      "active": "Radverbote auf Wegen werden ignoriert.",
+      "distance": "Auf {{distance}} wurden Radverbote ignoriert.",
+      "none": "Kein Radverbot ignoriert. Mit älteren Kartendaten bleiben Verbote bestehen."
+    },
     "suggestion": {
       "toastFailed": "Vorschlag fehlgeschlagen",
       "calculating": "Wird berechnet...",
@@ -3469,6 +3480,7 @@
         "drawLeg": "Abschnitt gezeichnet",
         "routeLeg": "Abschnitt berechnet",
         "shapeLeg": "Abschnitt geformt",
+        "changePathBans": "Umgang mit Radverboten geändert",
         "changeProfile": "Profil geändert",
         "changeEngine": "Router gewechselt",
         "clear": "Route geleert",
